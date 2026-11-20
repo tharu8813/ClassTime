@@ -37,3 +37,9 @@ VS Code의 디버깅은 **ClassTime 앱 자체의 JavaScript 코드를 디버깅
 ## 오프라인 사용
 
 이 기능은 로컬 127.0.0.1 주소로만 디버거에 연결합니다. 인터넷을 사용하지 않지만, 최초 `npm.cmd install`과 컴파일러/SDK 설치 시에는 인터넷이 필요할 수 있습니다. 디버그 포트 9222/9229는 **개발할 때만** 열어야 하며, 배포용 앱에는 포함하지 않습니다.
+
+## 화면 파일 경로 검사
+
+Vite는 멀티페이지 입력인 `src/student.html`, `src/teacher.html`을 각각 `dist/src/student.html`, `dist/src/teacher.html`로 빌드합니다. Electron의 `classtime://app/src/{role}.html` URL 및 VS Code 디버거의 페이지 필터는 동일한 경로를 사용해야 합니다.
+
+`npm.cmd run build:ui`는 Vite 빌드가 끝난 뒤 두 HTML 파일의 존재 여부를 확인합니다. 오류가 생기면 `dist/src/` 파일을 확인하세요.

@@ -9,7 +9,7 @@ const root = path.resolve(__dirname, '..');
 const js = name => JSON.parse(fs.readFileSync(path.join(root, '.vscode', name), 'utf8'));
 
 test('학생·선생님 웹 페이지의 원격 디버깅 대상 구별', () => {
-  const page = role => ({ type: 'page', url: `classtime://app/${role}.html`, webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/id' });
+  const page = role => ({ type: 'page', url: `classtime://app/src/${role}.html`, webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/id' });
   assert.equal(isClassTimePage(page('student'), 'student'), true);
   assert.equal(isClassTimePage(page('teacher'), 'teacher'), true);
   assert.equal(isClassTimePage(page('student'), 'teacher'), false);

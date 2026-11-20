@@ -6,7 +6,7 @@
   "main": "electron/main.cjs",
   "scripts": {
     "test": "node --test --test-concurrency=2 tests/*.test.cjs",
-    "build:ui": "vite build",
+    "build:ui": "vite build && node scripts/check-ui-build.cjs",
     "start": "npm run start:student",
     "start:student": "npm run build:ui && electron . --student",
     "start:teacher": "npm run build:ui && electron . --teacher",

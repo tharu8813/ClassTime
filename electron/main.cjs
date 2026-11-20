@@ -9,6 +9,7 @@ const { normalizeLesson, normalizeResult, createLesson, createResult, gradeSumma
 const { executeCode, gradeCode } = require('../core/multi-runner.cjs');
 const { JavaLanguageServer } = require('../core/java-language-server.cjs');
 const { determineRole } = require('./role.cjs');
+const { appPageUrl } = require('./app-page.cjs');
 
 // Bind the Chromium debugger to localhost only for explicit VS Code sessions.
 if (!app.isPackaged && process.argv.includes('--classtime-vscode-debug')) {
@@ -188,7 +189,7 @@ app.whenReady().then(async () => {
   if (javaLanguageServer) javaLanguageServer.on('diagnostics', result => {
     if (!win.isDestroyed()) win.webContents.send('java:lsp:diagnostics', result);
   });
-  await win.loadURL(`classtime://app/${ROLE}.html`);
+  await win.loadURL(appPageUrl(ROLE));
   // Developer tools only in explicit debug sessions. No network-dependent UI.
   if (!app.isPackaged && process.argv.includes('--devtools')) win.webContents.openDevTools({ mode: 'detach' });
 }).catch(error => { dialog.showErrorBox('ClassTime 실행 오류', error.stack || String(error)); app.quit(); });

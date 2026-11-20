@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const net = require('node:net');
 const { spawn, spawnSync } = require('node:child_process');
+const { appPageUrl, appPageFile } = require('../electron/app-page.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const PORT_MAIN = 9229;
@@ -16,7 +17,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 function isClassTimePage(target, role) {
   return Boolean(target && target.type === 'page' && target.webSocketDebuggerUrl &&
-    target.url === `classtime://app/${role}.html`);
+    target.url === appPageUrl(role));
 }
 
 function isPortOccupied(port) {
@@ -79,6 +80,11 @@ async function run(role) {
   const vite = path.resolve(path.dirname(vitePackageFile), viteCommand);
   const result = spawnSync(process.execPath, [vite, 'build'], { cwd: ROOT, stdio: 'inherit', timeout: 120000 });
   if (result.error || result.status !== 0) throw new Error(`UI 빌드 실패: ${result.error?.message || `exit ${result.status}`}`);
+  for (const appRole of ['student', 'teacher']) {
+    if (!fs.existsSync(appPageFile(path.join(ROOT, 'dist'), appRole))) {
+      throw new Error(`UI 빌드 파일을 찾을 수 없습니다: ${appPageFile(path.join(ROOT, 'dist'), appRole)}`);
+    }
+  }
 
   const electronPath = require.resolve('electron', { paths: [ROOT] });
   const electronBinary = require(electronPath);
