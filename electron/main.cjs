@@ -10,6 +10,11 @@ const { executeCode, gradeCode } = require('../core/multi-runner.cjs');
 const { JavaLanguageServer } = require('../core/java-language-server.cjs');
 const { determineRole } = require('./role.cjs');
 
+// Bind the Chromium debugger to localhost only for explicit VS Code sessions.
+if (!app.isPackaged && process.argv.includes('--classtime-vscode-debug')) {
+  app.commandLine.appendSwitch('remote-debugging-port', '9222');
+  app.commandLine.appendSwitch('remote-debugging-address', '127.0.0.1');
+}
 const ROLE = determineRole({ packaged: app.isPackaged });
 app.setName(ROLE === 'teacher' ? 'ClassTime Teacher' : 'ClassTime Student');
 protocol.registerSchemesAsPrivileged([{

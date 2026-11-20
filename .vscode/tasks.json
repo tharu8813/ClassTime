@@ -5,33 +5,75 @@
       "label": "ClassTime: 전체 테스트",
       "type": "shell",
       "command": "npm.cmd",
-      "args": ["test"],
-      "group": { "kind": "test", "isDefault": true },
+      "args": [
+        "test"
+      ],
+      "group": {
+        "kind": "test",
+        "isDefault": true
+      },
       "problemMatcher": []
     },
     {
       "label": "ClassTime: UI 빌드",
       "type": "shell",
       "command": "npm.cmd",
-      "args": ["run", "build:ui"],
+      "args": [
+        "run",
+        "build:ui"
+      ],
       "group": "build",
       "problemMatcher": []
     },
     {
-      "label": "ClassTime: 학생 앱 디버깅 시작",
-      "type": "shell",
-      "command": "npm.cmd",
-      "args": ["run", "debug:student"],
+      "label": "ClassTime: 학생 디버그 호스트 준비",
+      "type": "process",
+      "command": "node",
+      "args": [
+        "scripts/vscode-debug-host.cjs",
+        "student"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
       "isBackground": true,
-      "problemMatcher": []
+      "problemMatcher": {
+        "owner": "classtime-debug",
+        "pattern": {
+          "regexp": "^(CLASSTIME_DEBUG_.*)$",
+          "message": 1
+        },
+        "background": {
+          "activeOnStart": true,
+          "beginsPattern": "^CLASSTIME_DEBUG_START$",
+          "endsPattern": "^CLASSTIME_DEBUG_READY$"
+        }
+      }
     },
     {
-      "label": "ClassTime: 선생님 앱 디버깅 시작",
-      "type": "shell",
-      "command": "npm.cmd",
-      "args": ["run", "debug:teacher"],
+      "label": "ClassTime: 선생님 디버그 호스트 준비",
+      "type": "process",
+      "command": "node",
+      "args": [
+        "scripts/vscode-debug-host.cjs",
+        "teacher"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
       "isBackground": true,
-      "problemMatcher": []
+      "problemMatcher": {
+        "owner": "classtime-debug",
+        "pattern": {
+          "regexp": "^(CLASSTIME_DEBUG_.*)$",
+          "message": 1
+        },
+        "background": {
+          "activeOnStart": true,
+          "beginsPattern": "^CLASSTIME_DEBUG_START$",
+          "endsPattern": "^CLASSTIME_DEBUG_READY$"
+        }
+      }
     }
   ]
 }

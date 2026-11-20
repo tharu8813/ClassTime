@@ -2,28 +2,28 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "ClassTime: Electron Main 연결 (9229)",
-      "type": "node",
+      "name": "ClassTime: Main 연결 (이미 실행 중인 앱)",
+      "type": "pwa-node",
       "request": "attach",
       "address": "127.0.0.1",
       "port": 9229,
-      "restart": false,
+      "timeout": 30000,
       "skipFiles": ["<node_internals>/**", "${workspaceFolder}/node_modules/**"],
       "sourceMaps": true
     },
     {
-      "name": "ClassTime: Renderer 연결 (9222)",
+      "name": "ClassTime: Renderer 연결 (이미 실행 중인 앱)",
       "type": "pwa-chrome",
       "request": "attach",
       "address": "127.0.0.1",
       "port": 9222,
+      "timeout": 30000,
       "webRoot": "${workspaceFolder}",
-      "sourceMaps": true,
-      "urlFilter": "classtime://app/*"
+      "sourceMaps": true
     },
     {
       "name": "ClassTime: JavaScript 단위 테스트",
-      "type": "node",
+      "type": "pwa-node",
       "request": "launch",
       "program": "${workspaceFolder}/tests/course-v2.test.cjs",
       "cwd": "${workspaceFolder}",
@@ -33,8 +33,22 @@
   ],
   "compounds": [
     {
+      "name": "ClassTime: 학생 앱 F5 자동 디버깅",
+      "configurations": ["ClassTime: Main 연결 (이미 실행 중인 앱)", "ClassTime: Renderer 연결 (이미 실행 중인 앱)"],
+      "preLaunchTask": "ClassTime: 학생 디버그 호스트 준비",
+      "stopAll": true
+    },
+    {
+      "name": "ClassTime: 선생님 앱 F5 자동 디버깅",
+      "configurations": ["ClassTime: Main 연결 (이미 실행 중인 앱)", "ClassTime: Renderer 연결 (이미 실행 중인 앱)"],
+      "preLaunchTask": "ClassTime: 선생님 디버그 호스트 준비",
+      "stopAll": true
+    },
+    {
       "name": "ClassTime: Main + Renderer 동시 연결",
-      "configurations": ["ClassTime: Electron Main 연결 (9229)", "ClassTime: Renderer 연결 (9222)"]
+      "configurations": ["ClassTime: Main 연결 (이미 실행 중인 앱)", "ClassTime: Renderer 연결 (이미 실행 중인 앱)"],
+      "preLaunchTask": "ClassTime: 학생 디버그 호스트 준비",
+      "stopAll": true
     }
   ]
 }

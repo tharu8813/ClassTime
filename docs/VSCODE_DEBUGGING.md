@@ -1,65 +1,39 @@
 # VS Code에서 ClassTime 디버깅하기
 
-## 1. 개발 도구 설치
+## F5 한 번으로 실행·연결 (권장)
 
-- Node.js 22 이상과 npm
-- Visual Studio Code (내장 JavaScript Debugger)
-- 개발 중 실행하려는 언어의 로컬 실행 도구: JDK, Python, GCC/G++, .NET SDK
+1. VS Code에서 **ClassTime 저장소의 루트 폴더**를 엽니다 (`package.json`이 보이는 폴더).
+2. 최초 한 번 `npm.cmd install`로 의존성을 설치합니다.
+3. `Ctrl+Shift+D` → 실행 구성에서 **ClassTime: 학생 앱 F5 자동 디버깅** 또는 **ClassTime: 선생님 앱 F5 자동 디버깅**을 선택합니다.
+4. **F5**를 누르면 Vite UI 빌드 → Electron 실행 → `classtime://app/student.html` 혹은 `teacher.html` 로드 감지 → 메인(9229) 및 화면(9222) 디버거 연결 순서로 진행됩니다.
+5. Electron 창을 닫으면 디버그 호스트도 종료됩니다. 다시 F5를 누를 때에는 이전 ClassTime Electron 창과 디버그 세션을 종료해야 합니다.
 
-## 2. 앱 실행하기
+기존 **ClassTime: Main + Renderer 동시 연결** 항목도 학생용 자동 실행 구성으로 연결했습니다. 디버거 대상이 준비되기 전에 접속하지 않도록 `scripts/vscode-debug-host.cjs`가 Chromium `/json/list`에서 페이지를 감지할 때까지 기다립니다.
 
-VS Code에서 프로젝트 폴더를 열고 **터미널 > 새 터미널**에서:
+## 중단점 추천
 
-```powershell
-npm.cmd install
-npm.cmd test
-npm.cmd run debug:student
-```
+| 파일 | 디버깅 대상 |
+|---|---|
+| `electron/main.cjs` | 파일 열기·저장, IPC 채널, Student/Teacher 구분 |
+| `src/student.js` | 문제 선택, Monaco Editor, 실행/채점 버튼 |
+| `src/teacher.js` | 교사 수업 편집·내보내기 |
+| `core/multi-runner.cjs` | Java/Python/C/C++/C# 실행·컴파일·채점 |
+| `core/course-v2.cjs` | `.classtime` 스키마 및 결과 형식 |
 
-선생님 앱은 `npm.cmd run debug:teacher`로 실행할 수 있습니다. `debug:*`는 Vite로 Renderer 코드를 빌드하며 JS 소스맵을 생성한 뒤 Electron 개발자 도구를 엽니다.
+`npm.cmd run debug:student` / `npm.cmd run debug:teacher`는 터미널 수동 디버깅용으로 계속 사용할 수 있습니다. 이 경우에는 VS Code의 **연결 (이미 실행 중인 앱)** 구성을 개별 선택할 수 있습니다.
 
-## 3. 중단점으로 추적하기
+## 오류가 발생할 때
 
-1. VS Code 왼쪽 `실행 및 디버그` 화면으로 이동합니다.
-2. `ClassTime: Main + Renderer 동시 연결`을 선택하고 실행합니다.
-3. Electron 메인 로직은 `electron/main.cjs`에, 학생 UI 로직은 `src/student.js`, 선생님 UI 로직은 `src/teacher.js`에 중단점을 설정합니다.
-4. Java/C/C++/Python/C# 실행·채점 문제라면 `core/multi-runner.cjs`에 중단점을 두세요.
-5. Electron을 종료한 후 다시 `npm.cmd run debug:*`를 실행하면 새 소스 코드로 빌드합니다.
+**`Could not find any debuggable target at http://127.0.0.1:9222`**
 
-| 디버그 항목 | 포트 | 대상으로 하는 코드 |
-|---|---:|---|
-| Node Inspector | 9229 | Electron 메인, 파일 I/O, 채점 실행기 |
-| Chromium DevTools | 9222 | 학생/선생님 Renderer, Monaco, 이벤트 |
+- 대부분 앱이 실행되기 전에 Renderer `attach`를 눌렀거나, 이전 `urlFilter`가 실제 페이지를 제외해서 발생합니다. `F5 자동 디버깅` 구성을 사용하세요.
+- 포트가 이미 사용 중이면 디버그 호스트가 시작을 중단하고 명확한 오류를 출력합니다. 이전 ClassTime 창을 종료하세요.
+- 터미널에서 `Invoke-RestMethod http://127.0.0.1:9222/json/list`를 입력했을 때 `type: page`, `url: classtime://app/student.html` 또는 `teacher.html`이 보여야 합니다.
+- `npm.cmd run build:ui`가 실패한다면 빌드 오류를 먼저 수정하세요.
+- 화면만 보이고 브레이크포인트가 동작하지 않는다면 `src/student.js`, `src/teacher.js` 파일의 소스맵 매핑을 확인하세요.
 
-브레이크포인트가 멈추지 않으면 Electron의 포트가 열려 있는지, 이전 프로세스가 포트를 사용 중이지 않은지 확인하세요. `--inspect=9229`와 `--remote-debugging-port=9222`는 **개발 중 로컬 PC에서만** 사용하세요. 운영 배포판에는 포함되지 않습니다.
+VS Code의 디버깅은 **ClassTime 앱 자체의 JavaScript 코드를 디버깅**하는 기능입니다. 학생이 작성한 Java/Python/C/C++/C# 코드를 줄 단위 디버깅하는 기능은 별도 개발 대상입니다.
 
-## 4. UI를 고치고 다시 실행하는 법
+## 오프라인 사용
 
-새로운 Renderer 코드가 빌드될 때마다 소스맵이 생성되므로 VS Code에서 원래 JS 파일과 대응시킬 수 있습니다. 현재 `debug:*` 명령은 자동 Hot Reload가 아닌 **빌드 후 실행** 방식입니다. 수정한 소스 코드는 앱을 다시 시작해야 적용됩니다.
-
-선택적으로 VS Code의 `터미널 > 작업 실행`에서 `ClassTime: UI 빌드`나 `ClassTime: 전체 테스트`를 선택할 수도 있습니다.
-
-## 5. 채점 버그 진단
-
-```
-code:grade (Renderer)
-→ ipcMain.handle('code:grade', ...) (electron/main.cjs)
-→ gradeCode() (core/multi-runner.cjs)
-→ prepare() → runBinary() → compareOutput()
-→ 결과 전송 → Renderer 피드백
-```
-
-`core/multi-runner.cjs`를 단위 테스트로 확인하려면:
-
-```powershell
-node --test tests/multi-runner.test.cjs
-node --test tests/code-five-languages.test.cjs
-```
-
-**주의:** 여기서 의미하는 디버깅은 *ClassTime 개발 과정의 Electron/JavaScript 디버깅*입니다. 학생이 작성한 C#/Java/C/C++/Python 코드를 단계별 실행하는 기능은 아직 ClassTime UI에 포함되지 않았습니다.
-
-## 6. 편의 설정
-
-- `.vscode/settings.json`은 `.classtime`, `.classprogress`, `.classresult`를 JSON으로 인식합니다.
-- `jsconfig.json`은 소스 코드 탐색과 JavaScript 정의 이동을 위한 편집기 구성을 제공합니다.
-- `.vscode/extensions.json`에는 Java/Python/C/C++/C# 개발을 위한 확장 추천을 정리했습니다.
+이 기능은 로컬 127.0.0.1 주소로만 디버거에 연결합니다. 인터넷을 사용하지 않지만, 최초 `npm.cmd install`과 컴파일러/SDK 설치 시에는 인터넷이 필요할 수 있습니다. 디버그 포트 9222/9229는 **개발할 때만** 열어야 하며, 배포용 앱에는 포함하지 않습니다.
