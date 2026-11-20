@@ -1,0 +1,12 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "allowJs": true,
+    "checkJs": false,
+    "resolveJsonModule": true
+  },
+  "include": ["core/**/*.cjs", "electron/**/*.cjs", "src/**/*", "scripts/**/*.cjs", "tests/**/*.cjs"],
+  "exclude": ["node_modules", "dist", "release", "vendor"]
+}

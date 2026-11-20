@@ -57,3 +57,9 @@ node --test tests/code-five-languages.test.cjs
 ```
 
 **주의:** 여기서 의미하는 디버깅은 *ClassTime 개발 과정의 Electron/JavaScript 디버깅*입니다. 학생이 작성한 C#/Java/C/C++/Python 코드를 단계별 실행하는 기능은 아직 ClassTime UI에 포함되지 않았습니다.
+
+## 6. 편의 설정
+
+- `.vscode/settings.json`은 `.classtime`, `.classprogress`, `.classresult`를 JSON으로 인식합니다.
+- `jsconfig.json`은 소스 코드 탐색과 JavaScript 정의 이동을 위한 편집기 구성을 제공합니다.
+- `.vscode/extensions.json`에는 Java/Python/C/C++/C# 개발을 위한 확장 추천을 정리했습니다.

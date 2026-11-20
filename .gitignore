@@ -16,3 +16,5 @@ vendor/mingw/*
 !vendor/mingw/README.md
 vendor/dotnet/*
 !vendor/dotnet/README.md
+vendor/jdtls/*
+!vendor/jdtls/README.md
