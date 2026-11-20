@@ -1,0 +1,205 @@
+import * as monaco from 'monaco-editor/editor';
+import 'monaco-editor/features/register.all';
+import 'monaco-editor/languages/definitions/java/register';
+import 'monaco-editor/languages/definitions/python/register';
+import 'monaco-editor/languages/definitions/cpp/register';
+import 'monaco-editor/languages/definitions/csharp/register';
+import EditorWorker from 'monaco-editor/editor/editor.worker?worker';
+import { api, el, action, clear, shell, badge, toast, showError } from './shared/dom.mjs';
+import './workspace.css';
+self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
+
+const LANG = {
+  java: ['Java', 'Main.java', 'java', 'public class Main {\n    public static void main(String[] args) {\n        // 코드를 작성하세요.\n    }\n}\n'],
+  python: ['Python', 'main.py', 'python', '# 코드를 작성하세요.\n'],
+  c: ['C', 'main.c', 'cpp', '#include <stdio.h>\n\nint main(void) {\n    // 코드를 작성하세요.\n    return 0;\n}\n'],
+  cpp: ['C++', 'main.cpp', 'cpp', '#include <iostream>\n\nint main() {\n    // 코드를 작성하세요.\n    return 0;\n}\n'],
+  csharp: ['C#', 'Program.cs', 'csharp', 'using System;\n\nConsole.WriteLine("Hello, ClassTime!");\n']
+};
+const root = document.getElementById('app');
+let course = { id: '', title: '새 코딩 수업', description: '', tasks: [] };
+let selected = -1, editor = null, records = [], mode = 'edit';
+const uuid = () => crypto.randomUUID();
+const createTask = (language = 'java') => ({ id: uuid(), title: '새 문제', language, description: '',
+  hint: '', points: 10, starterCode: LANG[language][3], tests: [{ input: '', expectedOutput: '', visibility: 'public' }] });
+function dispose() { editor?.dispose(); editor = null; }
+function option(value, name) { const item = el('option', '', name); item.value = value; return item; }
+function field(label, value, onChange, multi = false) {
+  const wrap = el('label', 'field'); wrap.append(el('span', 'field-label', label));
+  const input = el(multi ? 'textarea' : 'input', 'field-input');
+  input.value = String(value ?? ''); if (multi) input.rows = 3;
+  input.addEventListener('input', () => onChange(input.value)); wrap.append(input);
+  return { wrap, input };
+}
+function layout() {
+  dispose(); clear(root);
+  const outer = shell('teacher', 'TEACHER', '선생님용 독립 프로그램');
+  const bar = el('div', 'teacher-header');
+  const title = el('div', 'teacher-title');
+  title.append(el('span', 'section-label', '수업 제작 및 관리'), el('h1', '', 'ClassTime Teacher'));
+  const tabs = el('div', 'mode-switch');
+  tabs.append(action('수업 제작', () => { mode = 'edit'; layout(); }, `switch-tab ${mode === 'edit' ? 'active' : ''}`),
+    action('제출 결과 확인', () => { mode = 'results'; layout(); }, `switch-tab ${mode === 'results' ? 'active' : ''}`));
+  bar.append(title, tabs); outer.append(bar);
+  if (mode === 'edit') renderEditor(outer); else renderResults(outer);
+  root.append(outer);
+}
+function renderEditor(outer) {
+  const content = el('div', 'teacher-content');
+  const sidebar = el('aside', 'teacher-sidebar');
+  sidebar.append(el('span', 'section-label', '수업 정보'));
+  sidebar.append(field('수업 제목', course.title, v => { course.title = v; }).wrap,
+    field('수업 소개', course.description, v => { course.description = v; }, true).wrap);
+  const fileActions = el('div', 'stack-gap');
+  fileActions.append(action('기존 수업 불러오기', async () => {
+    const file = await api.invoke('lesson:open'); if (!file) return;
+    course = { id: file.id, title: file.title, description: file.description || '',
+      tasks: file.tasks.map(t => ({ ...t, tests: t.tests.map(test => ({ ...test })) })) };
+    selected = course.tasks.length ? 0 : -1; layout(); toast('수업 파일을 불러왔어요.', 'success');
+  }, 'button subtle full'));
+  fileActions.append(action('수업 파일 저장', async () => {
+    if (!course.title.trim()) throw new Error('수업 제목을 입력하세요.');
+    if (!course.tasks.length) throw new Error('문제를 하나 이상 추가하세요.');
+    syncCode();
+    const saved = await api.invoke('lesson:save', course);
+    if (saved) { course.id = saved.lesson.id; toast('수업 파일을 저장했어요. 학생에게 전달할 수 있습니다.', 'success'); }
+  }, 'button primary full'));
+  sidebar.append(fileActions);
+  const row = el('div', 'space-between');
+  row.append(el('span', 'section-label', `문제 목록 (${course.tasks.length})`),
+    action('+ 추가', () => { syncCode(); course.tasks.push(createTask()); selected = course.tasks.length - 1; layout(); }, 'button compact primary'));
+  sidebar.append(row);
+  const list = el('nav', 'teacher-task-list');
+  course.tasks.forEach((t, index) => {
+    const item = action('', () => { syncCode(); selected = index; layout(); }, `nav-task ${selected === index ? 'selected' : ''}`);
+    item.append(el('span', 'nav-index', String(index + 1)), el('span', 'nav-task-title', t.title), badge(LANG[t.language][0]));
+    list.append(item);
+  });
+  sidebar.append(list);
+  const canvas = el('main', 'teacher-canvas');
+  if (selected < 0 || !course.tasks.length) {
+    const empty = el('div', 'teacher-empty'); empty.append(el('div', 'illustration-symbol', '+'),
+      el('h2', '', '첫 문제를 만들어 볼까요?'),
+      el('p', 'muted', '문제 설명, 시작 코드, 자동 채점 테스트를 설정할 수 있어요.'),
+      action('문제 추가하기', () => { course.tasks.push(createTask()); selected = 0; layout(); }, 'button primary'));
+    canvas.append(empty);
+  } else renderTaskEditor(canvas);
+  content.append(sidebar, canvas); outer.append(content);
+}
+function syncCode() { if (editor && selected >= 0 && course.tasks[selected]) course.tasks[selected].starterCode = editor.getValue(); }
+function renderTaskEditor(canvas) {
+  const t = course.tasks[selected];
+  const heading = el('div', 'space-between teacher-task-heading');
+  const label = el('div'); label.append(el('span', 'section-label', `문제 ${selected + 1} / ${course.tasks.length}`),
+    el('h2', '', t.title));
+  heading.append(label, action('문제 삭제', () => {
+    if (!confirm('이 문제를 삭제할까요?')) return;
+    course.tasks.splice(selected, 1); selected = Math.min(selected, course.tasks.length - 1); layout();
+  }, 'button danger'));
+  canvas.append(heading);
+  const form = el('div', 'task-form');
+  const row = el('div', 'form-grid');
+  const title = field('문제 제목', t.title, value => { t.title = value; label.querySelector('h2').textContent = value; });
+  const langLabel = el('label', 'field'); langLabel.append(el('span', 'field-label', '프로그래밍 언어'));
+  const select = el('select', 'field-input');
+  for (const [id, entry] of Object.entries(LANG)) select.append(option(id, entry[0]));
+  select.value = t.language;
+  select.addEventListener('change', () => {
+    const oldDefault = LANG[t.language][3]; const code = editor.getValue();
+    t.language = select.value;
+    t.starterCode = code === oldDefault ? LANG[t.language][3] : code;
+    layout();
+  });
+  langLabel.append(select);
+  const points = field('배점', t.points, value => { t.points = Number(value); });
+  points.input.type = 'number'; points.input.min = '1'; points.input.max = '100';
+  row.append(title.wrap, langLabel, points.wrap); form.append(row);
+  const description = field('문제 설명', t.description, v => { t.description = v; }, true);
+  description.input.rows = 4; description.input.placeholder = '학생이 수행해야 할 작업을 설명하세요.';
+  const hint = field('힌트 (선택)', t.hint, v => { t.hint = v; }, true);
+  hint.input.rows = 2;
+  form.append(description.wrap, hint.wrap);
+  const codebar = el('div', 'space-between section-subhead');
+  codebar.append(el('strong', '', `시작 코드 · ${LANG[t.language][1]}`), el('span', 'small-muted', '학생이 수업을 열 때 보게 되는 코드'));
+  const codeHost = el('div', 'teacher-code-host');
+  form.append(codebar, codeHost);
+  const testHead = el('div', 'space-between section-subhead');
+  testHead.append(el('strong', '', '자동 채점 테스트'),
+    action('+ 테스트 추가', () => { t.tests.push({ input: '', expectedOutput: '', visibility: 'public' }); renderTests(); }, 'button compact'));
+  form.append(testHead);
+  const testHost = el('div', 'test-grid'); form.append(testHost);
+  form.append(el('p', 'small-muted', '비공개 테스트도 오프라인 수업 파일 내부에서 확인할 수 있어요. 고신뢰 시험에는 사용하지 마세요.'));
+  canvas.append(form);
+  editor = monaco.editor.create(codeHost, { value: t.starterCode, language: LANG[t.language][2], theme: 'vs-dark',
+    automaticLayout: true, minimap: { enabled: false }, fontSize: 13, lineHeight: 22, tabSize: 4,
+    scrollBeyondLastLine: false, quickSuggestions: true });
+  editor.onDidChangeModelContent(() => { t.starterCode = editor.getValue(); });
+  function renderTests() {
+    clear(testHost);
+    t.tests.forEach((test, index) => {
+      const card = el('div', 'test-card');
+      const top = el('div', 'space-between');
+      const vis = el('select', 'test-select');
+      vis.append(option('public', '공개 테스트'), option('hidden', '비공개 테스트'));
+      vis.value = test.visibility || 'public'; vis.addEventListener('change', () => { test.visibility = vis.value; });
+      top.append(el('strong', '', `테스트 ${index + 1}`), vis,
+        action('삭제', () => { if (t.tests.length === 1) return toast('최소 하나의 테스트가 필요해요.', 'error');
+          t.tests.splice(index, 1); renderTests(); }, 'button compact danger'));
+      const columns = el('div', 'test-columns');
+      const inp = field('표준 입력', test.input, v => { test.input = v; }, true);
+      const out = field('예상 출력', test.expectedOutput, v => { test.expectedOutput = v; }, true);
+      inp.input.rows = 2; out.input.rows = 2;
+      columns.append(inp.wrap, out.wrap); card.append(top, columns); testHost.append(card);
+    });
+  }
+  renderTests();
+}
+function renderResults(outer) {
+  const page = el('main', 'results-page');
+  const overview = el('div', 'space-between');
+  const left = el('div'); left.append(el('h2', '', '제출 파일 확인'),
+    el('p', 'muted', '여러 학생의 .classresult 파일을 한 번에 불러와 성적을 비교하세요.'));
+  const right = el('div', 'row-buttons');
+  right.append(action('결과 파일 여러 개 열기', async () => {
+    const loaded = await api.invoke('result:open-many'); if (!loaded) return;
+    records = loaded; layout(); toast(`${records.length}개 결과를 불러왔어요.`, 'success');
+  }, 'button primary'));
+  right.append(action('CSV 내보내기', async () => {
+    if (!records.some(r => r.result)) throw new Error('내보낼 결과가 없습니다.');
+    const file = await api.invoke('report:csv', records);
+    if (file) toast('CSV 결과가 저장됐어요.', 'success');
+  }, 'button subtle'));
+  overview.append(left, right); page.append(overview);
+  if (!records.length) {
+    const empty = el('div', 'teacher-empty'); empty.append(el('div', 'illustration-symbol', '▤'),
+      el('h2', '', '아직 불러온 제출 파일이 없어요'),
+      el('p', 'muted', '학생들이 제출한 결과 파일을 선택하면 여기서 확인할 수 있어요.'));
+    page.append(empty);
+  } else {
+    const list = el('div', 'result-cards');
+    records.forEach(record => {
+      const item = el('details', 'result-card');
+      const name = record.result?.studentName || '읽을 수 없는 결과';
+      const title = record.result?.lessonTitle || record.filename.split(/[\\/]/).pop();
+      const summary = el('summary', 'result-summary');
+      summary.append(el('strong', '', name), el('span', 'muted', title));
+      if (record.summary) summary.append(badge(`${record.summary.passed}/${record.summary.total} 통과`, record.summary.passed === record.summary.total ? 'success' : ''),
+        badge(`${record.summary.score}/${record.summary.max}점`));
+      if (record.error) summary.append(badge('파일 오류', 'danger'));
+      item.append(summary);
+      if (record.error) item.append(el('p', 'error-text', record.error));
+      if (record.result) {
+        for (const [index, task] of record.result.tasks.entries()) {
+          const sub = el('details', 'answer-card');
+          sub.append(el('summary', '', `${index + 1}. ${task.title || task.id} · ${task.passed ? '통과' : '미통과'}`),
+            el('pre', 'code-preview', task.code)); item.append(sub);
+        }
+      }
+      list.append(item);
+    });
+    page.append(list);
+  }
+  page.append(el('p', 'warning-note', '오프라인 제출 결과는 수정·위조할 수 있습니다. 참고용 학습 기록으로 사용하세요.'));
+  outer.append(page);
+}
+layout();

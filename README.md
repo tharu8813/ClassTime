@@ -1,89 +1,101 @@
-# ClassTime v0.1 Starter
+# ClassTime 0.2 | 두 개의 오프라인 코딩 교육 앱
 
-오프라인 우선 Windows 코딩 교육 IDE의 **기능 검증용 초기 소스**입니다. 완성된 설치 프로그램이 아닙니다.
+ClassTime v0.2는 **학생용 ClassTime Student**와 **선생님용 ClassTime Teacher**를 별도의 실행 진입점으로 분리한 리워크입니다. 같은 오프라인 파일 규격으로 수업을 주고받지만, 선생님 앱에는 코드 실행 기능을 노출하지 않고 학생 앱에는 수업 제작 기능을 노출하지 않습니다.
 
-## 구현된 소스 범위
+> **상태: 개발용 미리보기.** 화면/오프라인 Windows 설치 파일은 실제 Windows에서 아직 검증하지 않았습니다. 다중 언어의 컴파일러·SDK 바이너리는 이 소스에 포함되어 있지 않습니다. OS 수준 실행 격리도 아직 없으므로 신뢰할 수 없는 학생 코드를 학교 PC에서 실행하지 마세요.
 
-- 선생님 모드: 제목/문제/시작코드/공개 테스트 작성, `.classtime` JSON 수업 파일 생성
-- 학생 모드: `.classtime` 파일 열기, 문제 읽기, Monaco Java 코드 편집, 코드 실행(F5), 입력/출력 보기
-- Java 로컬 컴파일/실행, 테스트 자동 채점, 편집한 코드 자동 저장
-- 학생 이름별 로컬 진행 상태 저장, 전체 재채점 후 `.classresult` 내보내기
-- 선생님 모드에서 `.classresult` 불러와 결과/코드 보기
-- 학생 앱 실행 중 인터넷 요청 차단, 외부 CDN 불사용
+## 제공 기능
 
-**현재 구현되지 않은 것:** Java 지능형 자동완성(JDT LS), 저장된 진도 파일 수동 내보내기, 오류 위치 정밀 표시, 코드 디버거, OS 수준 실행 격리, 정식 설치 패키지 제공, end-to-end GUI 검증, 결과 위·변조 방지.
+| 앱 | 기능 |
+|---|---|
+| Student | 수업 열기, 자동 진도 복구, Monaco 편집기, F5 실행, Ctrl+Enter 채점, Ctrl+S 저장, 문제 이동, 힌트, 결과 `.classresult` 내보내기 |
+| Teacher | 혼합 언어 수업 제작, 문제별 언어 선택, 테스트 케이스 편집, 기존 `.classtime` 수정, 제출 파일 일괄 열기, CSV 내보내기 |
+| 공통 | 오프라인 파일 규격 v2, v1 Java 수업 호환, UTF-8 기반 출력 비교 및 Windows 한글 대응, 인터넷 호출 차단 |
 
-## 개발 PC에서 실행
+지원 언어: **Java, Python, C, C++, C#**. Java는 기본 코드 자동완성과 선택적 로컬 JDT LS를 지원합니다. Python/C/C++/C#은 Monaco 문법 하이라이트와 기본 편집 기능을 제공하며 고급 언어 서버 통합은 후속 작업입니다.
 
-**개발 환경:** Node.js 22 이상, Java JDK 17 이상, npm 필요. 설치 단계에는 인터넷이 필요할 수 있습니다. 최종 학생용 배포판에는 의존성 및 JDK를 모두 포함하도록 설계합니다.
+## 개발 환경 실행 (Windows PowerShell)
+
+Node.js와 npm을 설치한 뒤 프로젝트 폴더에서:
 
 ```powershell
-npm install
-npm test
-npm start
+npm.cmd install
+npm.cmd test
+npm.cmd run start:student
 ```
 
-`npm start`는 Vite를 로컬에서 빌드한 뒤 Electron 창을 엽니다. 서버나 회원가입이 필요하지 않습니다.
+선생님 앱:
 
-테스트용 수업 파일: `samples/Java_1교시.classtime`
+```powershell
+npm.cmd run start:teacher
+```
 
-## 학생용 완전 오프라인 설치 패키지를 만들려면
+**최초 npm 설치에는 인터넷이 필요할 수 있지만, 실제 앱의 수업 진행/채점/제출에는 인터넷이 필요하지 않습니다.** 개발 실행에는 선택한 언어의 컴파일러/인터프리터가 PC에 설치되어 있어야 합니다.
 
-1. 개발 PC에서 `npm install`을 마칩니다.
-2. 라이선스 조건을 확인한 재배포 가능 JDK의 **전체 폴더**를 `vendor/jdk/`에 복사합니다. Windows라면 `vendor/jdk/bin/java.exe`, `vendor/jdk/bin/javac.exe`가 있어야 합니다.
-3. Windows 개발 PC에서 `npm run dist:win`을 실행합니다.
-4. 만들어진 설치 파일을 네트워크가 끊긴 PC에서 테스트해야 완전 오프라인이라고 검증할 수 있습니다.
+| 언어 | 개발용 실행 도구 |
+|---|---|
+| Java | JDK (`java`, `javac`) |
+| Python | Python 3 (`python` on Windows, `python3` on Linux) |
+| C | GCC (`gcc`) |
+| C++ | G++ (`g++`) |
+| C# | .NET 8 SDK (`dotnet`) |
 
-현재 코드에는 JDK 바이너리가 포함되지 않습니다. `dist:win`은 JDK 누락 시 중단하게 만들었습니다. `node_modules`와 외부 의존성도 zip에 들어있지 않습니다.
+JDT LS는 `vendor/jdtls`와 Java 25+가 있어야 사용할 수 있습니다. 없어도 기본 Java 자동완성이 실행됩니다.
 
-## 파일
+## 수업 및 제출 흐름
 
-- `.classtime`: 선생님 수업 JSON, 스키마 v1, 코드·테스트 포함
-- `.classprogress`: 자동 저장되는 진도 JSON, Electron 사용자 데이터 폴더의 progress 디렉터리
-- `.classresult`: 학생 코드와 채점 결과 JSON, 학생이 경로를 지정해 내보내기
+1. 선생님 앱에서 수업을 만들고 문제별로 언어·시작 코드·채점 테스트를 설정해 `.classtime`을 저장합니다.
+2. 학생에게 USB/공유 폴더/파일 전송 등으로 수업 파일을 제공합니다.
+3. 학생은 Student를 열고 이름을 입력한 뒤 `.classtime`을 엽니다. 지난 진도는 같은 수업 ID와 이름으로 자동 복구됩니다.
+4. 각 문제에서 코드를 작성하고 실행/채점한 뒤 `.classresult`를 저장합니다.
+5. 선생님은 여러 결과 파일을 선택해 채점 현황과 코드를 보고 CSV를 내보냅니다.
 
-기본적으로 출력 비교는 줄 끝 CRLF/공백에 조금 관대하며, 테스트 1개당 실행 제한 5초와 출력 상한 64KiB가 적용됩니다.
+예제 수업: `samples/Java_1교시.classtime` (v1), `samples/ClassTime_5_languages.classtime` (v2).
 
-## 중요한 보안 주의
+## VS Code 디버깅
 
-**이 소스를 학교 실습실에 그대로 배포하지 마세요.** 현재 실행기는 임시 폴더에서 별도 Java 프로세스를 실행하지만, 학생 코드가 시스템 파일·네트워크·하위 프로세스 등에 접근하는 것을 운영체제 수준에서 차단하지 못합니다. 5초 제한과 JVM 힙 제한은 샌드박스가 아닙니다. 실제 배포 전 Windows 격리 실행 설계 및 테스트가 반드시 필요합니다.
+**[docs/VSCODE_DEBUGGING.md](docs/VSCODE_DEBUGGING.md)**에 시작 방법과 브레이크포인트 안내가 있습니다.
 
-오프라인 파일에는 테스트와 점수가 노출되므로 고신뢰 시험 채점·부정행위 방지 용도로 사용하지 마세요.
+```powershell
+npm.cmd run debug:student
+# 또는
+npm.cmd run debug:teacher
+```
 
-상세 요구사항은 [docs/PRODUCT_SPEC.md](docs/PRODUCT_SPEC.md)를 참조하세요.
+그다음 VS Code `실행 및 디버그`에서 `ClassTime: Main + Renderer 동시 연결`을 선택하세요. 메인 프로세스는 `localhost:9229`, Renderer는 `localhost:9222`에 연결합니다. `.vscode/tasks.json`에는 UI 빌드, 전체 테스트, 앱 디버깅 시작 작업을 넣었습니다. Electron 창에 개발자 도구도 함께 열립니다.
 
+## Windows 설치 패키지
 
-## 2026-11-21 실행 오류 수정 안내
+```powershell
+npm.cmd run dist:teacher
+npm.cmd run dist:student
+```
 
-- Monaco 0.56+에서 변경된 지원 모듈 경로(`monaco-editor/editor`, Java 등록, editor worker)를 사용합니다.
-- 개발 모드의 Java 컴파일러(`javac`)와 실행기(`java`)가 서로 다른 JDK에서 선택되지 않도록 같은 JDK의 `bin` 디렉터리를 우선 사용합니다.
-- Java 테스트가 실패하면 종료 코드뿐 아니라 stderr/stdout도 테스트 결과에 출력합니다.
-- PowerShell에서 `npm.ps1` 실행이 차단되면 `npm.cmd install`, `npm.cmd test`, `npm.cmd start`를 사용하세요.
-- 기존 소스 폴더에 `src/main.js`, `core/java-runner.cjs`, `tests/java-runner.test.cjs` 3개 파일만 덮어써도 됩니다. 이 경우 이미 설치된 `node_modules`를 그대로 사용하세요.
-- `npm audit fix --force`는 Electron/Vite 의존성의 주요 버전을 변경할 수 있으니 무턱대고 실행하지 마세요.
+학생용 패키징은 `vendor/jdk`, `vendor/python`, `vendor/mingw`, `vendor/dotnet`의 주요 실행 바이너리가 없으면 중단합니다. **바이너리 존재 확인은 완전한 오프라인 동작을 보증하지 않습니다.** SDK 전체·표준 라이브러리·런타임·라이선스 포함 여부, C# SDK의 오프라인 복원, JDT LS 버전 및 실행을 새 Windows VM에서 검증해야 합니다. 교사용은 컴파일러 번들 없이 패키징합니다.
 
-## 2026-11-21 기본 Java 자동완성 패치
+출력 폴더: `release/student`, `release/teacher`.
 
-- `src/java-completion.mjs`는 **완전 오프라인**에서 동작하는 기본 자동완성 목록을 등록합니다.
-- `Sys` → `System`, `System.out.println`; `System.out.pr` → `print`/`println`/`printf`; `Math.sq` → `sqrt`.
-- `Scanner sc` 및 `String name`과 같은 단순한 변수 선언을 찾아 관련 메서드 후보를 제안합니다.
-- `sout`, `main`, `fori`, `if`, `while` 등 코드 조각(snippet)을 지원합니다.
-- Ctrl+Space로 제안 요청, Tab으로 수락하도록 에디터 설정을 추가했습니다.
-- 이 기능은 가벼운 **규칙 기반 자동완성**입니다. 모든 Java API, import 자동 삽입, 프로젝트 타입 분석, 실시간 컴파일 오류 진단 등 VS Code급 Java IntelliSense는 제공하지 않습니다. 향후 JDT Language Server 연동이 필요합니다.
-- 코드 저장·실행·채점 로직은 변경하지 않았습니다.
+## 구조
 
+```
+core/course-v2.cjs       공통 수업·제출 규격과 v1 호환
+core/multi-runner.cjs    Java/Python/C/C++/C# 실행·채점
+src/student.js           학생용 UI
+src/teacher.js           선생님용 UI
+src/shared/              공유 UI 유틸
+src/workspace.css        공통 디자인 시스템
+electron/role.cjs        두 앱의 역할 식별
+electron/main.cjs        파일 I/O, 실행기, IPC 제한
+config/electron-builder.cjs  역할별 독립 배포 설정
+.vscode/                  VS Code 디버그·테스트 구성
+```
 
-## 2026-11-21 Java 자동완성 v2 보강
+## 중요한 안전 한계
 
-기존 `Scanner sc`에서 `sc` 자체가 제안되지 않던 현상을 수정했습니다. 변수·매개변수·필드·직접 만든 메서드,
-기초 타입 추론과 연쇄 호출, 범위 제한, 자동 import 등을 추가했습니다. 테스트 37개가 통과했습니다.
-자세한 지원 범위 및 한계는 [docs/JAVA_AUTOCOMPLETE_V2.md](docs/JAVA_AUTOCOMPLETE_V2.md)를 참고하세요.
-**JDT LS 기반 전체 Java IntelliSense는 아직 구현되지 않았습니다.**
+- **현재 실행기는 OS 샌드박스가 아닙니다.** 시간·출력 크기 제한만으로 파일 삭제, 다른 프로세스, 외부 장치, 악성 코드 실행을 막지 못합니다. 학교 배포 전 저권한 사용자/격리 프로세스/파일 접근 정책/네트워크 차단이 추가되어야 합니다.
+- 앱 자체의 HTTP(S) 연결을 차단하지만 **학생이 실행한 프로그램의 네트워크 접근까지 막는 것은 아닙니다.**
+- `.classtime`에 포함된 비공개 테스트는 학생도 읽을 수 있고 `.classresult`는 변조 가능합니다. 부정행위 방지가 필요한 공식 시험용으로 사용하면 안 됩니다.
+- JDT LS 고급 자동완성은 Java에만 선택적으로 연결됩니다. 다른 언어의 실시간 컴파일 진단/디버거는 후속 구현 범위입니다.
+- 현재 통합 테스트는 OS 환경에 설치된 도구만 검증합니다. .NET SDK가 없는 환경에서는 C# 실행 테스트가 건너뛰어집니다.
 
-## 2026-11 patch: Korean grading and offline JDT LS bridge
-
-- Windows Korean CP949 stdout/UTF-8 mismatches are corrected in
-  `core/java-runner.cjs` with explicit Java output encodings and a CP949 fallback.
-- The local JDT LS integration is **optional**: if JDT LS and Java 25+ aren't
-  provided, the app keeps the built-in Java completion provider.
-- See `docs/KOREAN_OUTPUT_ENCODING_FIX.md` and `docs/JDTLS_OFFLINE.md`.
+기존 v0.1 파일은 삭제하거나 변경하지 않고, v2 수업을 추가 저장하는 방식으로 운영할 수 있습니다.

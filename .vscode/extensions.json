@@ -1,0 +1,10 @@
+{
+  "recommendations": [
+    "dbaeumer.vscode-eslint",
+    "ms-vscode.js-debug",
+    "ms-python.python",
+    "ms-vscode.cpptools",
+    "ms-dotnettools.csharp",
+    "vscjava.vscode-java-pack"
+  ]
+}

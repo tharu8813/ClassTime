@@ -5,3 +5,16 @@ release/
 .DS_Store
 vendor/jdk/*
 !vendor/jdk/README.md
+
+# distribution and local SDKs
+release/
+.vite/
+.vscode-test/
+vendor/python/*
+!vendor/python/README.md
+vendor/mingw/*
+!vendor/mingw/README.md
+vendor/dotnet/*
+!vendor/dotnet/README.md
+vendor/jdtls/*
+!vendor/jdtls/README.md

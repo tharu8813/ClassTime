@@ -1,0 +1,40 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "ClassTime: Electron Main 연결 (9229)",
+      "type": "node",
+      "request": "attach",
+      "address": "127.0.0.1",
+      "port": 9229,
+      "restart": false,
+      "skipFiles": ["<node_internals>/**", "${workspaceFolder}/node_modules/**"],
+      "sourceMaps": true
+    },
+    {
+      "name": "ClassTime: Renderer 연결 (9222)",
+      "type": "pwa-chrome",
+      "request": "attach",
+      "address": "127.0.0.1",
+      "port": 9222,
+      "webRoot": "${workspaceFolder}",
+      "sourceMaps": true,
+      "urlFilter": "classtime://app/*"
+    },
+    {
+      "name": "ClassTime: JavaScript 단위 테스트",
+      "type": "node",
+      "request": "launch",
+      "program": "${workspaceFolder}/tests/course-v2.test.cjs",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "skipFiles": ["<node_internals>/**"]
+    }
+  ],
+  "compounds": [
+    {
+      "name": "ClassTime: Main + Renderer 동시 연결",
+      "configurations": ["ClassTime: Electron Main 연결 (9229)", "ClassTime: Renderer 연결 (9222)"]
+    }
+  ]
+}
