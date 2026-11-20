@@ -9,3 +9,11 @@ test('C++ 컴파일 실행', { skip: !available('g++') }, async () => { const co
 test('Java 기존 실행기와 다른 새 실행기', { skip: !available('javac') }, async () => { const code='public class Main { public static void main(String[] a){System.out.println("안녕");} }'; const r=await executeCode({language:'java',code}); assert.equal(r.stdout.trim(),'안녕',JSON.stringify(r)); });
 test('컴파일 오류를 종료 코드와 함께 반환', { skip: !available('gcc') }, async () => { const r=await executeCode({language:'c',code:'int main() { broken }'}); assert.equal(r.stage,'compile'); assert.notEqual(r.exitCode,0); });
 test('C# .NET 8 SDK 있을 때 채점', { skip: !available('dotnet') }, async () => { const code='Console.WriteLine("안녕");'; const r=await executeCode({ language:'csharp',code }); assert.equal(r.stdout.trim(),'안녕',JSON.stringify(r)); });
+
+test('C# ModuleInitializer로 UTF-8 콘솔 초기화 준비', () => {
+  const { csharpConsoleBootstrap } = require('../core/multi-runner.cjs');
+  const content = csharpConsoleBootstrap();
+  assert.match(content, /ModuleInitializer/);
+  assert.match(content, /OutputEncoding = utf8/);
+  assert.match(content, /InputEncoding = utf8/);
+});

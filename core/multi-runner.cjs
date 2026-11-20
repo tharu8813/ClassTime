@@ -75,6 +75,18 @@ function toolFor(language, name, toolchains = {}) {
   }
   return findTool(name, [toolchains[name] ? path.join(toolchains[name], 'bin') : ''].filter(Boolean));
 }
+function csharpConsoleBootstrap() {
+  return `namespace ClassTime.Runtime {
+    internal static class Utf8Console {
+      [System.Runtime.CompilerServices.ModuleInitializer]
+      internal static void Setup() {
+        var utf8 = new System.Text.UTF8Encoding(false);
+        System.Console.InputEncoding = utf8;
+        System.Console.OutputEncoding = utf8;
+      }
+    }
+  }`;
+}
 function csharpProject() {
   return `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>disable</Nullable><NuGetAudit>false</NuGetAudit></PropertyGroup></Project>`;
 }
@@ -82,7 +94,7 @@ async function prepare(language, code, dir, toolchains) {
   const info = LANGUAGES[language];
   const source = path.join(dir, info.filename);
   await fs.writeFile(source, code, 'utf8');
-  if (language === 'python') return { launch: toolFor('python', process.platform === 'win32' ? 'python' : 'python3', toolchains), args: ['-I', '-B', source], dir };
+  if (language === 'python') return { launch: toolFor('python', process.platform === 'win32' ? 'python' : 'python3', toolchains), args: ['-I', '-X', 'utf8', '-B', source], dir };
   if (language === 'java') {
     const compile = await runBinary(toolFor('java', 'javac', toolchains), ['-encoding', 'UTF-8', '-d', dir, source], dir, '', COMPILE_LIMIT);
     if (compile.exitCode !== 0 || compile.timedOut || compile.overflow) return { compile };
@@ -91,12 +103,13 @@ async function prepare(language, code, dir, toolchains) {
   if (language === 'c' || language === 'cpp') {
     const target = path.join(dir, executableName('program'));
     const compiler = toolFor(language, language === 'c' ? 'gcc' : 'g++', toolchains);
-    const compile = await runBinary(compiler, ['-std=' + (language === 'c' ? 'c11' : 'c++17'), '-O0', '-o', target, source], dir, '', COMPILE_LIMIT);
+    const compile = await runBinary(compiler, ['-std=' + (language === 'c' ? 'c11' : 'c++17'), '-O0', '-finput-charset=UTF-8', '-fexec-charset=UTF-8', '-o', target, source], dir, '', COMPILE_LIMIT);
     if (compile.exitCode !== 0 || compile.timedOut || compile.overflow) return { compile };
     return { launch: target, args: [], dir };
   }
   if (language === 'csharp') {
     await fs.writeFile(path.join(dir, 'ClassTime.csproj'), csharpProject(), 'utf8');
+    await fs.writeFile(path.join(dir, 'ClassTimeConsole.cs'), csharpConsoleBootstrap(), 'utf8');
     await fs.writeFile(path.join(dir, 'NuGet.Config'), '<configuration><packageSources><clear /></packageSources></configuration>', 'utf8');
     const dotnet = toolFor('csharp', 'dotnet', toolchains);
     const compile = await runBinary(dotnet, ['build', 'ClassTime.csproj', '-o', path.join(dir, 'out'), '--nologo', '-v:q', '--ignore-failed-sources'], dir, '', COMPILE_LIMIT);
@@ -134,4 +147,4 @@ async function gradeCode({ language, code, tests, toolchains = {} }) {
     return { passed: details.every(d => d.passed), details };
   });
 }
-module.exports = { executeCode, gradeCode, runBinary, LANGUAGES, killTree, toolFor };
+module.exports = { executeCode, gradeCode, runBinary, LANGUAGES, killTree, toolFor, csharpConsoleBootstrap };
