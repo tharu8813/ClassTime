@@ -11,6 +11,7 @@ const MAX_CODE = 150000;
 const MAX_INPUT = 10000;
 const MAX_LOG = 65536;
 const TIMEOUT_MS = 5000;
+const COMPILE_TIMEOUT_MS = 30000;
 
 // Java on Korean Windows can write CP949 even when its source was compiled
 // with UTF-8. Decode completed byte streams, never individual chunks, and
@@ -26,7 +27,7 @@ function decodeJavaOutput(bytes, platform = process.platform) {
     return new TextDecoder('utf-8').decode(buffer);
   }
 }
-function runProcess(binary, args, cwd, stdin = '') {
+function runProcess(binary, args, cwd, stdin = '', timeoutMs = TIMEOUT_MS) {
   return new Promise(resolve => {
     let done = false, stdoutBuffers = [], stderrBuffers = [];
     let stdoutLength = 0, stderrLength = 0, timedOut = false, overflow = false;
@@ -43,7 +44,7 @@ function runProcess(binary, args, cwd, stdin = '') {
         overflow: false, error: error.message });
       return;
     }
-    const timer = setTimeout(() => { timedOut = true; cp.kill('SIGKILL'); }, TIMEOUT_MS);
+    const timer = setTimeout(() => { timedOut = true; cp.kill('SIGKILL'); }, timeoutMs);
     const finish = result => {
       if (done) return;
       done = true;
@@ -105,7 +106,7 @@ async function executeJava({ code, input = '', jdkPath = null }) {
     const out = path.join(tmp, 'classes');
     await fs.mkdir(out);
     await fs.writeFile(src, code, 'utf8');
-    const compile = await runProcess(runtimeBinary(jdkPath, 'javac'), ['-encoding', 'UTF-8', '-d', out, src], tmp);
+    const compile = await runProcess(runtimeBinary(jdkPath, 'javac'), ['-encoding', 'UTF-8', '-d', out, src], tmp, '', COMPILE_TIMEOUT_MS);
     if (compile.exitCode !== 0) return { stage: 'compile', ...friendlyRunResult(compile) };
     const run = await runProcess(runtimeBinary(jdkPath, 'java'), ['-Xmx128m', '-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8',
       '-Dstderr.encoding=UTF-8', '-Dsun.stdout.encoding=UTF-8',
