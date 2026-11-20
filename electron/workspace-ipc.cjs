@@ -7,7 +7,7 @@ const { writeAtomic } = require('../core/atomic-file.cjs');
 const { resolveSettings } = require('../core/workspace.cjs');
 const { runJava, judgeJava } = require('../core/java-engine.cjs');
 
-function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), userData = null) {
+function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), userData = null, runners = { runJava, judgeJava }) {
   let filename = null, lastBackup = 0;
   const recentFile = userData ? require('node:path').join(userData, 'recent-workspaces.json') : null;
   let recent = [];
@@ -117,7 +117,9 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     execution = new AbortController();
     try {
       const options = { files: problem.files, libraries: workspace.libraries.filter(l => problem.libraryIds.includes(l.id)), settings, toolchains: getToolchains(), signal: execution.signal };
-      return payload.mode === 'check' ? judgeJava({ ...options, problem, tests: problem.tests.filter(t => t.visibility === 'public') }) : runJava({ ...options, input: payload.input || '' });
+      return await (payload.mode === 'check'
+        ? runners.judgeJava({ ...options, problem, tests: problem.tests.filter(t => t.visibility === 'public') })
+        : runners.runJava({ ...options, input: payload.input || '' }));
     } finally { execution = null; }
   });
   ipcMain.handle('workspace:stop', () => { execution?.abort(); return true; });
