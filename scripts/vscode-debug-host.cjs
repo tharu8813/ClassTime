@@ -2,6 +2,7 @@
 
 /** Launch Electron and announce readiness only when Chromium has a ClassTime page target. */
 const path = require('node:path');
+const fs = require('node:fs');
 const http = require('node:http');
 const net = require('node:net');
 const { spawn, spawnSync } = require('node:child_process');
@@ -71,7 +72,11 @@ async function run(role) {
   }
 
   // Use Node directly, not npm.ps1 (blocked by default PowerShell policies on many Windows PCs).
-  const vite = require.resolve('vite/bin/vite.js', { paths: [ROOT] });
+  const vitePackageFile = require.resolve('vite/package.json', { paths: [ROOT] });
+  const vitePackage = JSON.parse(fs.readFileSync(vitePackageFile, 'utf8'));
+  const viteCommand = typeof vitePackage.bin === 'string' ? vitePackage.bin : vitePackage.bin?.vite;
+  if (!viteCommand) throw new Error('Vite 실행 파일을 찾을 수 없습니다. npm.cmd install을 확인하세요.');
+  const vite = path.resolve(path.dirname(vitePackageFile), viteCommand);
   const result = spawnSync(process.execPath, [vite, 'build'], { cwd: ROOT, stdio: 'inherit', timeout: 120000 });
   if (result.error || result.status !== 0) throw new Error(`UI 빌드 실패: ${result.error?.message || `exit ${result.status}`}`);
 
