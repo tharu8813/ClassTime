@@ -8,7 +8,7 @@ const { TextDecoder } = require('node:util');
 const { compareOutput } = require('./formats.cjs');
 const { LANGUAGES } = require('./course-v2.cjs');
 
-const TIME_LIMIT = 5000, COMPILE_LIMIT = 15000, OUTPUT_LIMIT = 65536;
+const TIME_LIMIT = 5000, COMPILE_LIMIT = 30000, OUTPUT_LIMIT = 65536;
 function decodeOutput(buf) {
   if (!buf?.length) return '';
   try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); }
