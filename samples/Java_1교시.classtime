@@ -1,0 +1,32 @@
+{
+  "kind": "classtime.lesson",
+  "schemaVersion": 1,
+  "id": "example-java-lesson-001",
+  "title": "Java 1교시: 입력과 출력",
+  "language": "java",
+  "createdAt": "2026-11-21T00:00:00.000Z",
+  "tasks": [
+    {
+      "id": "sum-001",
+      "title": "두 정수의 합",
+      "description": "표준 입력에서 정수 두 개를 입력받아 합계를 출력하세요. 예: 3 5 → 8",
+      "starterCode": "import java.util.Scanner;\n\npublic class Main {\n    public static void main(String[] args) {\n        Scanner sc = new Scanner(System.in);\n        // 이 부분을 완성하세요.\n    }\n}\n",
+      "tests": [
+        { "input": "3 5\n", "expectedOutput": "8\n" },
+        { "input": "-5 3\n", "expectedOutput": "-2\n" },
+        { "input": "0 0\n", "expectedOutput": "0\n" }
+      ]
+    },
+    {
+      "id": "even-002",
+      "title": "짝수인지 판별하기",
+      "description": "표준 입력에서 정수 1개를 받아 짝수면 '짝수', 홀수면 '홀수'를 출력하세요.",
+      "starterCode": "import java.util.Scanner;\n\npublic class Main {\n    public static void main(String[] args) {\n        Scanner sc = new Scanner(System.in);\n        // 이 부분을 완성하세요.\n    }\n}\n",
+      "tests": [
+        { "input": "8\n", "expectedOutput": "짝수\n" },
+        { "input": "3\n", "expectedOutput": "홀수\n" },
+        { "input": "-2\n", "expectedOutput": "짝수\n" }
+      ]
+    }
+  ]
+}
