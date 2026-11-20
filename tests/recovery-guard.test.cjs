@@ -13,12 +13,11 @@ const { createWorkspace } = require('../core/workspace.cjs');
 
 test('프로필 삭제 전에 학생 데이터베이스의 복구용 사본을 만든다', async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-profile-guard-'));
-  t.after(() => fs.rm(root, { recursive: true, force: true }));
   const handlers = new Map();
   const ipc = { handle: (channel, handler) => handlers.set(channel, handler) };
   const dialog = { showMessageBox: async () => ({ response: 0 }) };
   const learning = registerLearningHandlers(ipc, dialog, root);
-  t.after(() => learning.close());
+  t.after(async () => { learning.close(); await fs.rm(root, { recursive: true, force: true }); });
   const invoke = (channel, data) => handlers.get(channel)({}, data);
   const student = invoke('student:profile:create', { name: '학생', className: '1', number: '2' });
   invoke('student:profile:select', { id: student.id });
