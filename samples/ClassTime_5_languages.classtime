@@ -1,0 +1,91 @@
+{
+  "kind": "classtime.lesson",
+  "schemaVersion": 2,
+  "id": "65a9a8d7-33f8-4d6a-a642-eef626e8fcbd",
+  "title": "ClassTime 5개 언어 체험 수업",
+  "description": "다섯 가지 프로그래밍 언어로 같은 문장을 출력해 보세요.",
+  "createdAt": "2026-11-20T17:50:49.688Z",
+  "tasks": [
+    {
+      "id": "aa1f0637-6375-4e9d-ba10-ed8b8dd4a2e6",
+      "title": "Java: 문자열 출력",
+      "description": "콘솔에 정확히 Hello, ClassTime!을 출력하세요.",
+      "language": "java",
+      "starterCode": "public class Main { public static void main(String[] args) { System.out.println(\"Hello, ClassTime!\"); } }",
+      "tests": [
+        {
+          "input": "",
+          "expectedOutput": "Hello, ClassTime!\n",
+          "visibility": "public"
+        }
+      ],
+      "hint": "",
+      "points": 10
+    },
+    {
+      "id": "476eeef9-c00d-4f78-af86-32a7b9ee5042",
+      "title": "Python: 문자열 출력",
+      "description": "콘솔에 정확히 Hello, ClassTime!을 출력하세요.",
+      "language": "python",
+      "starterCode": "print(\"Hello, ClassTime!\")",
+      "tests": [
+        {
+          "input": "",
+          "expectedOutput": "Hello, ClassTime!\n",
+          "visibility": "public"
+        }
+      ],
+      "hint": "",
+      "points": 10
+    },
+    {
+      "id": "82666bea-b92f-4b43-ad54-6ce645ec4443",
+      "title": "C: 문자열 출력",
+      "description": "콘솔에 정확히 Hello, ClassTime!을 출력하세요.",
+      "language": "c",
+      "starterCode": "#include <stdio.h>\nint main(void){puts(\"Hello, ClassTime!\");return 0;}",
+      "tests": [
+        {
+          "input": "",
+          "expectedOutput": "Hello, ClassTime!\n",
+          "visibility": "public"
+        }
+      ],
+      "hint": "",
+      "points": 10
+    },
+    {
+      "id": "eaf78777-3da7-4d69-8015-60a646346c8e",
+      "title": "C++: 문자열 출력",
+      "description": "콘솔에 정확히 Hello, ClassTime!을 출력하세요.",
+      "language": "cpp",
+      "starterCode": "#include <iostream>\nint main(){std::cout<<\"Hello, ClassTime!\"<<std::endl;return 0;}",
+      "tests": [
+        {
+          "input": "",
+          "expectedOutput": "Hello, ClassTime!\n",
+          "visibility": "public"
+        }
+      ],
+      "hint": "",
+      "points": 10
+    },
+    {
+      "id": "85213508-d0c6-4b11-8f74-418a3c910098",
+      "title": "C#: 문자열 출력",
+      "description": "콘솔에 정확히 Hello, ClassTime!을 출력하세요.",
+      "language": "csharp",
+      "starterCode": "using System;\nConsole.WriteLine(\"Hello, ClassTime!\");",
+      "tests": [
+        {
+          "input": "",
+          "expectedOutput": "Hello, ClassTime!\n",
+          "visibility": "public"
+        }
+      ],
+      "hint": "",
+      "points": 10
+    }
+  ],
+  "importedFromV1": false
+}

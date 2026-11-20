@@ -1,6 +1,9 @@
 import { defineConfig } from 'vite';
+import { resolve } from 'node:path';
 export default defineConfig({
   base: './',
-  root: 'src',
-  build: { outDir: '../dist', emptyOutDir: true, target: 'es2022' }
+  build: {
+    sourcemap: true,
+    rollupOptions: { input: { student: resolve('src/student.html'), teacher: resolve('src/teacher.html') } }
+  }
 });

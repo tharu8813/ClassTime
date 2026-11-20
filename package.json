@@ -1,15 +1,19 @@
 {
   "name": "classtime",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Offline-first programming classroom IDE prototype",
+  "description": "Offline ClassTime student and teacher desktop applications with five-language practice and grading",
   "main": "electron/main.cjs",
   "scripts": {
     "test": "node --test tests/*.test.cjs",
     "build:ui": "vite build",
-    "start": "npm run build:ui && electron .",
-    "check:bundle": "node scripts/check-bundle.cjs",
-    "dist:win": "npm run build:ui && npm run check:bundle && electron-builder --win nsis"
+    "start": "npm run start:student",
+    "start:student": "npm run build:ui && electron . --student",
+    "start:teacher": "npm run build:ui && electron . --teacher",
+    "debug:student": "npm run build:ui && electron --inspect=9229 --remote-debugging-port=9222 . --student --devtools",
+    "debug:teacher": "npm run build:ui && electron --inspect=9229 --remote-debugging-port=9222 . --teacher --devtools",
+    "dist:student": "node scripts/package-windows.cjs student",
+    "dist:teacher": "node scripts/package-windows.cjs teacher"
   },
   "dependencies": {
     "monaco-editor": "^0.57.0"
@@ -18,17 +22,5 @@
     "electron": "^45.0.0",
     "electron-builder": "^26.0.12",
     "vite": "^7.2.0"
-  },
-  "build": {
-    "appId": "edu.classtime.desktop",
-    "productName": "ClassTime",
-    "asar": true,
-    "files": ["electron/**/*", "core/**/*", "dist/**/*", "package.json"],
-    "extraResources": [
-      {"from": "vendor/jdk", "to": "jdk", "filter": ["**/*"]},
-      {"from": "vendor/jdtls", "to": "jdtls", "filter": ["**/*"]}
-    ],
-    "win": {"target": ["nsis"]},
-    "nsis": {"oneClick": false, "allowToChangeInstallationDirectory": true}
   }
 }
