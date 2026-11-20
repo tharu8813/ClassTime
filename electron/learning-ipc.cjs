@@ -36,7 +36,7 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
     const decision = await dialog.showMessageBox({ type: 'warning', buttons: ['프로필과 학습 기록 삭제', '취소'], defaultId: 1, cancelId: 1,
       message: `${target.className}반 ${target.number}번 ${target.name}의 이 PC 학습 기록을 삭제할까요?`, detail: '프로필·학습 코드·로컬 복원 지점을 삭제합니다. 별도 DB 백업과 내보낸 결과 파일은 남으며 백업 관리 또는 파일 탐색기에서 별도로 삭제할 수 있습니다.' });
     if (decision.response !== 0) return false;
-    requireIdle(); store.deleteProfile(target.id); if (student?.id === target.id) { student = null; workspaceId = null; } return true;
+    requireIdle(); backup(true); store.deleteProfile(target.id); if (student?.id === target.id) { student = null; workspaceId = null; } return true;
   });
   ipcMain.handle('student:backup', async () => {
     requireStudent(); requireIdle(); const choice = await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] });
@@ -138,7 +138,9 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
       if (!checking) return { result };
       store.mutate(current.profile.id, current.workspace.id, session => finishAttempt(session, item.problem.id, attempt.id, result));
       const session = store.get(current.profile.id, current.workspace.id);
-      return { result: feedback(result, item.settings.feedback), session: display(session), availability: availability(session, item.problem.id) };
+      let warning;
+      try { backup(); } catch (error) { warning = `정답 확인 상태는 저장됐지만 별도 백업이 실패했습니다: ${error.message}`; }
+      return { result: feedback(result, item.settings.feedback), session: display(session), availability: availability(session, item.problem.id), warning };
     } finally { execution = null; }
   }
   ipcMain.handle('student:run', (_e, p) => execute(p, false));

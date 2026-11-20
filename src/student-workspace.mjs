@@ -116,6 +116,7 @@ export async function bootStudentWorkspace(monaco, root, legacyHome) {
         await flush();
         const response = await api.invoke(checking ? 'student:check' : 'student:run', { problemId: selected, input: input.input.value });
         output.textContent = checking ? `${response.result.passed ? '통과' : response.result.infrastructure ? '채점 환경 오류 · 횟수 복구' : '미통과'}${response.result.score === undefined ? '' : ` · ${response.result.score ?? '-'}점`}\n${response.result.error || ''}\n` + response.result.details.map(d => `${d.passed ? '✓' : '✗'} ${d.stage}\n${d.stderr || d.error || ''}${d.stdout === undefined ? '' : '\n실제: ' + d.stdout}${d.expectedOutput === undefined ? '' : '\n예상: ' + d.expectedOutput}`).join('\n') : formatError(response.result);
+        if (response.warning) toast(response.warning, 'error');
         await flush(); session = await api.invoke('student:current');
         if (checking) {
           const text = output.textContent;

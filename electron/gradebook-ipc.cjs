@@ -27,7 +27,11 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains)
     withBook(filename, book => book.recordVerification(id, result)); return result;
   }
   ipcMain.handle('teacher:gradebook', () => withBook(workspaceApi.getFilename(), book => ({ students: book.students(), records: book.records(), approvals: book.approvalHistory() })));
-  ipcMain.handle('teacher:student-save', (_e, p) => withBook(workspaceApi.getFilename(), book => book.editStudent({ ...p, id: p?.id || require('node:crypto').randomUUID() })));
+  ipcMain.handle('teacher:student-save', (_e, p) => {
+    const filename = workspaceApi.getFilename();
+    protect(filename, true);
+    return withBook(filename, book => book.editStudent({ ...p, id: p?.id || require('node:crypto').randomUUID() }));
+  });
   ipcMain.handle('teacher:import-results', async (event) => {
     const filename = workspaceApi.getFilename(), workspaceId = openWorkspace(filename).workspace.id;
     const choice = await dialog.showOpenDialog({ properties: ['openFile', 'multiSelections'], filters: [{ name: 'ClassTime 전체 제출', extensions: ['classresult'] }] });
@@ -50,11 +54,15 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains)
     return results;
   });
   ipcMain.handle('teacher:approve', (_e, p) => {
-    const filename = workspaceApi.getFilename(); withBook(filename, book => book.approve(p?.profileId, p?.targetId || p?.profileId, p?.reject === true)); protect(filename); return true;
+    const filename = workspaceApi.getFilename(); protect(filename, true);
+    withBook(filename, book => book.approve(p?.profileId, p?.targetId || p?.profileId, p?.reject === true)); return true;
   });
   ipcMain.handle('teacher:verification-history', (_e, p) => withBook(workspaceApi.getFilename(), book => book.history(p?.id)));
   ipcMain.handle('teacher:regrade', async (_e, p) => {
-    const filename = workspaceApi.getFilename(); queue = queue.catch(() => {}).then(async () => { const result = await verify(filename, p?.id, p?.currentCriteria === true); protect(filename); return result; }); return queue;
+    const filename = workspaceApi.getFilename(); queue = queue.catch(() => {}).then(async () => {
+      protect(filename, true);
+      return verify(filename, p?.id, p?.currentCriteria === true);
+    }); return queue;
   });
   ipcMain.handle('teacher:compare', (_e, p) => withBook(workspaceApi.getFilename(), book => {
     const first = book.submission(p?.first), second = book.submission(p?.second);
