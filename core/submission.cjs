@@ -1,0 +1,76 @@
+'use strict';
+const { encodePackage, decodePackage } = require('./package-engine.cjs');
+const { normalizeWorkspace } = require('./workspace.cjs');
+const { profile, newSession, updateCodes, sources } = require('./learning.cjs');
+const { sourceHash } = require('./java-engine.cjs');
+const assert = (value, message) => { if (!value) throw new Error(message); };
+async function createSubmission(session) {
+  const workspace = structuredClone(session.workspace), missingLibraries = workspace.libraries.map(({ id, name, sha256, purpose }) => ({ id, name, sha256, purpose }));
+  workspace.libraries = [];
+  for (const lesson of workspace.lessons) for (const problem of lesson.problems) { problem.libraryIds = []; problem.teacherNotes = ''; problem.tests = problem.tests.filter(t => t.visibility === 'public'); }
+  const entries = [{ path: 'profile.json', data: JSON.stringify(session.profile) },
+    { path: 'progress.json', data: JSON.stringify({ schemaVersion: 1, workspace, progress: session.progress, conflicts: session.conflicts, archived: session.archived, missingLibraries }) }];
+  for (const lesson of session.workspace.lessons) for (const problem of lesson.problems) for (const file of sources(session, problem)) entries.push({ path: `submission/${problem.id}/${file.id}.java`, data: file.content });
+  return encodePackage('classtime.submission', entries, { workspaceId: workspace.id, distributionId: session.distribution.id,
+    distributionHash: session.distribution.contentHash, contentVersion: session.distribution.metadata.contentVersion, runtime: { platform: process.platform, node: process.versions.node } });
+}
+async function readSubmission(buffer) {
+  const decoded = await decodePackage(buffer, 'classtime.submission');
+  const student = profile(JSON.parse(decoded.entries.get('profile.json')?.toString('utf8')));
+  const saved = JSON.parse(decoded.entries.get('progress.json')?.toString('utf8'));
+  assert(saved.schemaVersion === 1 && saved.progress && Array.isArray(saved.missingLibraries), '학습 상태 형식 오류');
+  const workspace = normalizeWorkspace(saved.workspace);
+  assert(workspace.id === decoded.manifest.metadata?.workspaceId && typeof decoded.manifest.metadata.distributionId === 'string' && /^[a-f0-9]{64}$/.test(decoded.manifest.metadata.distributionHash), '제출 배포 식별 정보 오류');
+  assert(workspace.libraries.length === 0, '제출에 실행 라이브러리를 포함할 수 없습니다.');
+  const distribution = { id: decoded.manifest.metadata.distributionId, contentHash: decoded.manifest.metadata.distributionHash, metadata: { workspaceId: workspace.id, contentVersion: decoded.manifest.metadata.contentVersion } };
+  const session = newSession(student, workspace, distribution), expected = new Set(['profile.json', 'progress.json']);
+  for (const lesson of workspace.lessons) for (const problem of lesson.problems) {
+    assert(!problem.teacherNotes && problem.tests.every(t => t.visibility === 'public'), '제출의 교사 전용 데이터 오류');
+    for (const file of problem.files) {
+      const key = `submission/${problem.id}/${file.id}.java`; expected.add(key);
+      const data = decoded.entries.get(key); assert(data && data.length <= 600000, '제출 소스 누락/크기 오류');
+      const code = data.toString('utf8'); assert(code.length <= 150000, '제출 코드 크기 오류');
+      session.codes[file.id] = code;
+      assert(!file.readOnly || code === file.content, '읽기 전용 시작 코드가 변경되었습니다.');
+    }
+    const p = saved.progress[problem.id];
+    assert(p && Number.isInteger(p.used) && p.used >= 0 && p.used <= 1000 && ['bonusUsed', 'everPassed', 'currentPassed', 'unlocked', 'needsCheck'].every(key => typeof p[key] === 'boolean'), '진도/추가 확인 상태 오류');
+    assert(Array.isArray(p.attempts) && p.attempts.length <= 2000 && Number.isFinite(p.bestScore) && p.bestScore >= 0, '확인 이력 오류');
+    const ids = new Set();
+    for (const attempt of p.attempts) {
+      assert(typeof attempt.id === 'string' && !ids.has(attempt.id) && ['finished', 'system-error'].includes(attempt.status) && typeof attempt.charged === 'boolean' && typeof attempt.bonus === 'boolean', '확인 시도 형식 오류');
+      ids.add(attempt.id);
+      assert(Array.isArray(attempt.files) && attempt.files.length <= 100 && attempt.files.every(f => typeof f.id === 'string' && typeof f.path === 'string' && typeof f.content === 'string' && f.content.length <= 150000) && sourceHash(attempt.files) === attempt.sourceHash, '확인 시도 소스 해시 오류');
+    }
+    assert(p.attempts.filter(a => a.bonus && a.charged).length <= 1, '추가 확인 중복 사용 기록');
+    assert(!p.currentPassed || p.lastPassedHash === sourceHash(sources(session, problem)), '현재 정답 소스 해시 불일치');
+    session.progress[problem.id] = structuredClone(p);
+  }
+  assert(decoded.entries.size === expected.size && [...decoded.entries.keys()].every(key => expected.has(key)), '예상하지 못한 제출 파일');
+  session.missingLibraries = saved.missingLibraries;
+  session.archived = Array.isArray(saved.archived) ? saved.archived : [];
+  session.conflicts = Array.isArray(saved.conflicts) ? saved.conflicts : [];
+  return { session, manifest: decoded.manifest };
+}
+function restoreSubmission(existing, imported) {
+  assert(!existing || existing.workspace.id === imported.workspace.id, '워크스페이스가 다릅니다.');
+  const restored = structuredClone(imported);
+  if (existing) {
+    assert(existing.distribution.id === imported.distribution.id && existing.distribution.contentHash === imported.distribution.contentHash, '먼저 제출 파일과 같은 버전의 수업을 열어 주세요.');
+    const actual = newSession(existing.profile, existing.workspace, existing.distribution);
+    for (const id of Object.keys(actual.progress)) {
+      assert(imported.progress[id], '복원할 문제 진도가 없습니다.');
+      actual.progress[id] = structuredClone(imported.progress[id]);
+    }
+    // Use the already imported course as the authority for policies and file permissions.
+    const changes = {};
+    for (const lesson of actual.workspace.lessons) for (const problem of lesson.problems) for (const file of problem.files) {
+      assert(typeof imported.codes[file.id] === 'string', '복원 코드가 없습니다.'); changes[file.id] = imported.codes[file.id];
+    }
+    updateCodes(actual, changes);
+    restored.workspace = actual.workspace; restored.codes = actual.codes; restored.missingLibraries = [];
+    for (const [id, progress] of Object.entries(restored.progress)) progress.bonusUsed ||= existing.progress[id]?.bonusUsed === true;
+  }
+  return restored;
+}
+module.exports = { createSubmission, readSubmission, restoreSubmission };

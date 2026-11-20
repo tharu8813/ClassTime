@@ -1,4 +1,8 @@
 node_modules/
+native-bin/
+.runtime-test/
+.runtime-download/
+.ui-smoke/
 dist/
 release/
 *.log

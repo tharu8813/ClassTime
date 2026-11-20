@@ -1,0 +1,123 @@
+'use strict';
+const { randomUUID } = require('node:crypto');
+const { normalizeWorkspace, resolveSettings } = require('./workspace.cjs');
+const { sourceHash } = require('./java-engine.cjs');
+const assert = (value, message) => { if (!value) throw new Error(message); };
+function profile(raw) {
+  assert(raw && typeof raw === 'object', '학생 정보 오류');
+  for (const key of ['name', 'className', 'number']) assert(typeof raw[key] === 'string' && raw[key].trim() && raw[key].length <= 100 && !/[\x00-\x1f]/.test(raw[key]), '이름·반·번호를 모두 입력하세요.');
+  assert(typeof raw.id === 'string' && /^[\w-]{1,100}$/.test(raw.id), '학생 프로필 ID 오류');
+  return { id: raw.id, name: raw.name.trim(), className: raw.className.trim(), number: raw.number.trim() };
+}
+function newSession(student, workspace, distribution) {
+  const session = { schemaVersion: 1, profile: profile(student), workspace: normalizeWorkspace(workspace), distribution,
+    codes: {}, progress: {}, conflicts: [], archived: [], selectedProblem: null };
+  for (const lesson of session.workspace.lessons) lesson.problems.forEach((problem, index) => {
+    session.progress[problem.id] = { used: 0, bonusUsed: false, everPassed: false, lastPassedHash: null, currentPassed: false,
+      bestScore: 0, unlocked: index === 0 || resolveSettings(session.workspace, lesson, problem).progression === 'free', attempts: [], needsCheck: false };
+    for (const file of problem.files) session.codes[file.id] = file.content;
+  });
+  for (const lesson of session.workspace.lessons) lesson.problems.forEach((problem, index) => {
+    const settings = resolveSettings(session.workspace, lesson, problem);
+    if (session.progress[problem.id].unlocked && settings.attemptLimit === 0 && settings.unlockOnExhaustion && lesson.problems[index + 1]) session.progress[lesson.problems[index + 1].id].unlocked = true;
+  });
+  return session;
+}
+function locate(session, problemId) {
+  const lesson = session.workspace.lessons.find(l => l.problems.some(p => p.id === problemId)), problem = lesson?.problems.find(p => p.id === problemId);
+  assert(problem, '문제가 없습니다.');
+  return { lesson, problem, progress: session.progress[problem.id], settings: resolveSettings(session.workspace, lesson, problem) };
+}
+function sources(session, problem) { return problem.files.map(f => ({ ...f, content: session.codes[f.id] ?? f.content })); }
+function updateCodes(session, codes) {
+  assert(codes && typeof codes === 'object' && !Array.isArray(codes) && Object.keys(codes).length <= 10000, '코드 저장 형식 오류');
+  const files = new Map(session.workspace.lessons.flatMap(l => l.problems.flatMap(p => p.files.map(f => [f.id, { file: f, problemId: p.id }]))));
+  for (const [id, code] of Object.entries(codes)) {
+    const item = files.get(id), file = item?.file; assert(file && typeof code === 'string' && code.length <= 150000, '알 수 없는 파일 또는 코드 크기 오류');
+    assert(session.progress[item.problemId].unlocked || code === session.codes[id], '잠긴 문제는 수정할 수 없습니다.');
+    assert(!file.readOnly || code === (session.codes[id] ?? file.content), '읽기 전용 파일은 수정할 수 없습니다.');
+  }
+  Object.assign(session.codes, codes);
+  for (const lesson of session.workspace.lessons) for (const problem of lesson.problems) {
+    const p = session.progress[problem.id], hash = sourceHash(sources(session, problem));
+    if (p.currentPassed && p.lastPassedHash !== hash) { p.currentPassed = false; p.needsCheck = true; }
+  }
+}
+function availability(session, problemId) {
+  const { problem, progress, settings } = locate(session, problemId);
+  const remaining = Math.max(0, settings.attemptLimit - progress.used);
+  const bonus = !remaining && progress.everPassed && progress.lastPassedHash !== sourceHash(sources(session, problem)) && !progress.bonusUsed;
+  return { remaining, bonus, pending: progress.attempts.some(a => a.status === 'pending'), canCheck: progress.unlocked && (remaining > 0 || bonus) };
+}
+function beginAttempt(session, problemId) {
+  const { problem, progress } = locate(session, problemId), available = availability(session, problemId);
+  assert(!available.pending, '이미 정답 확인 중입니다.'); assert(available.canCheck, '정답 확인 기회가 없거나 잠긴 문제입니다.');
+  const files = sources(session, problem);
+  const attempt = { id: randomUUID(), status: 'pending', charged: true, bonus: available.remaining === 0,
+    sourceHash: sourceHash(files), files: structuredClone(files), startedAt: new Date().toISOString(), result: null };
+  if (attempt.bonus) progress.bonusUsed = true; else progress.used++;
+  progress.attempts.push(attempt); return structuredClone(attempt);
+}
+function finishAttempt(session, problemId, attemptId, result) {
+  const { lesson, problem, progress, settings } = locate(session, problemId);
+  const attempt = progress.attempts.find(a => a.id === attemptId);
+  assert(attempt?.status === 'pending', '이미 처리했거나 알 수 없는 확인 시도입니다.');
+  attempt.status = result.infrastructure ? 'system-error' : 'finished'; attempt.result = result; attempt.finishedAt = new Date().toISOString();
+  if (result.infrastructure) {
+    attempt.charged = false; if (attempt.bonus) progress.bonusUsed = false; else progress.used--;
+    return;
+  }
+  progress.bestScore = Math.max(progress.bestScore, result.score || 0);
+  if (result.passed) { progress.everPassed = true; progress.lastPassedHash = attempt.sourceHash; }
+  progress.currentPassed = result.passed && attempt.sourceHash === sourceHash(sources(session, problem));
+  progress.needsCheck = progress.everPassed && !progress.currentPassed;
+  const exhausted = settings.attemptLimit <= progress.used;
+  const index = lesson.problems.indexOf(problem), next = lesson.problems[index + 1];
+  if (next && (result.passed || (exhausted && settings.unlockOnExhaustion))) session.progress[next.id].unlocked = true;
+}
+function recoverPending(session) {
+  for (const lesson of session.workspace.lessons) for (const problem of lesson.problems) {
+    for (const attempt of session.progress[problem.id].attempts.filter(a => a.status === 'pending')) {
+      finishAttempt(session, problem.id, attempt.id, { passed: false, score: null, infrastructure: true, details: [], error: '이전 실행이 중단되어 확인 기회를 복구했습니다.' });
+    }
+  }
+  return session;
+}
+function feedback(result, level) {
+  const visible = structuredClone(result);
+  visible.details = visible.details.filter(d => d.visibility === 'public');
+  if (level === 'minimal') { delete visible.score; visible.details = visible.details.filter(d => d.stage === 'compile'); }
+  if (['minimal', 'basic'].includes(level)) visible.details = visible.details.filter(d => d.stage === 'compile').map(d => ({ stage: d.stage, stderr: d.stderr, error: d.error, passed: d.passed }));
+  else if (level === 'detailed') visible.details = visible.details.map(({ expectedOutput, stdout, ...rest }) => rest);
+  return visible;
+}
+function updateSession(session, incoming, distribution) {
+  incoming = normalizeWorkspace(incoming); assert(incoming.id === session.workspace.id, '다른 워크스페이스입니다.');
+  const fresh = newSession(session.profile, incoming, distribution), oldProblems = new Map(session.workspace.lessons.flatMap(l => l.problems.map(p => [p.id, p])));
+  fresh.archived = [...(session.archived || [])]; fresh.conflicts = [...(session.conflicts || [])];
+  for (const lesson of incoming.lessons) for (const problem of lesson.problems) {
+    const archived = [...(session.archived || [])].reverse().find(a => a.problem?.id === problem.id);
+    const old = oldProblems.get(problem.id) || archived?.problem; if (!old) continue;
+    fresh.progress[problem.id] = structuredClone(session.progress[problem.id] || archived.progress);
+    const oldFiles = new Map(old.files.map(f => [f.id, f]));
+    for (const file of problem.files) {
+      const previous = oldFiles.get(file.id); if (!previous) continue;
+      const code = session.codes[file.id] ?? archived?.files?.find(f => f.id === file.id)?.content ?? previous.content;
+      if (code !== previous.content) {
+        fresh.codes[file.id] = code;
+        if (file.content !== previous.content || file.path !== previous.path || file.readOnly !== previous.readOnly) fresh.conflicts.push({ problemId: problem.id, fileId: file.id, path: file.path, previousStarter: previous.content, incomingStarter: file.content, studentCode: code });
+      }
+      oldFiles.delete(file.id);
+    }
+    for (const file of oldFiles.values()) fresh.archived.push({ problemId: old.id, file, code: session.codes[file.id] ?? file.content });
+    const criteriaChanged = JSON.stringify(old.tests) !== JSON.stringify(problem.tests) || old.gradingVersion !== problem.gradingVersion;
+    if (criteriaChanged || fresh.progress[problem.id].lastPassedHash !== sourceHash(sources(fresh, problem))) {
+      fresh.progress[problem.id].currentPassed = false; fresh.progress[problem.id].needsCheck = fresh.progress[problem.id].everPassed;
+    }
+    oldProblems.delete(problem.id);
+  }
+  for (const problem of oldProblems.values()) fresh.archived.push({ problem, progress: session.progress[problem.id], files: sources(session, problem) });
+  fresh.selectedProblem = incoming.lessons.some(l => l.problems.some(p => p.id === session.selectedProblem)) ? session.selectedProblem : null;
+  return fresh;
+}
+module.exports = { profile, newSession, locate, sources, updateCodes, availability, beginAttempt, finishAttempt, recoverPending, feedback, updateSession };

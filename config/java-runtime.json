@@ -1,0 +1,10 @@
+{
+  "distribution": "Eclipse Temurin",
+  "javaVersion": 25,
+  "version": "25.0.5.1+2",
+  "url": "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jdk_x64_windows_hotspot_25.0.5.1_2.zip",
+  "sha256": "849d380ab0a64d9098e7d3a2de28beb73841c3b255c8284f019ccd8748c5eb5b",
+  "license": "GPL-2.0-with-classpath-exception",
+  "sourceUrl": "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jdk-sources_25.0.5.1_2.tar.gz",
+  "releasePage": "https://github.com/adoptium/temurin25-binaries/releases/tag/jdk-25.0.5.1%2B2"
+}

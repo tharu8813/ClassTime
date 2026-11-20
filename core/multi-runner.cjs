@@ -30,7 +30,7 @@ function killTree(proc) {
     try { process.kill(-proc.pid, 'SIGKILL'); } catch { try { proc.kill('SIGKILL'); } catch {} }
   }
 }
-function runBinary(binary, args, cwd, stdin = '', limit = TIME_LIMIT) {
+function runBinary(binary, args, cwd, stdin = '', limit = TIME_LIMIT, signal, onOverflow) {
   return new Promise(resolve => {
     let child; let closed = false, timedOut = false, overflow = false, error = null;
     const out = [], err = []; let size = 0;
@@ -39,10 +39,13 @@ function runBinary(binary, args, cwd, stdin = '', limit = TIME_LIMIT) {
         stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: cleanEnv() });
     } catch (ex) { resolve({ exitCode: -1, stdout: '', stderr: '', error: ex.message, timedOut: false, overflow: false }); return; }
     const timer = setTimeout(() => { timedOut = true; killTree(child); }, limit);
+    const abort = () => killTree(child);
+    signal?.addEventListener('abort', abort, { once: true });
+    if (signal?.aborted) abort();
     const collect = (chunk, target) => {
       const remaining = OUTPUT_LIMIT - size;
       if (remaining > 0) { const part = chunk.subarray(0, remaining); target.push(part); size += part.length; }
-      if (chunk.length > remaining) { overflow = true; killTree(child); }
+      if (chunk.length > remaining && !overflow) { overflow = true; if (onOverflow) onOverflow(); else killTree(child); }
     };
     child.stdout.on('data', b => collect(b, out));
     child.stderr.on('data', b => collect(b, err));
@@ -50,9 +53,9 @@ function runBinary(binary, args, cwd, stdin = '', limit = TIME_LIMIT) {
     child.stdin.end(stdin, 'utf8');
     child.on('error', ex => { error = ex.message; });
     child.on('close', code => {
-      if (closed) return; closed = true; clearTimeout(timer);
+      if (closed) return; closed = true; clearTimeout(timer); signal?.removeEventListener('abort', abort);
       resolve({ exitCode: code ?? -1, stdout: decodeOutput(Buffer.concat(out)), stderr: decodeOutput(Buffer.concat(err)),
-        timedOut, overflow, error });
+        timedOut, overflow, error, canceled: signal?.aborted === true });
     });
   });
 }
@@ -70,6 +73,7 @@ function toolFor(language, name, toolchains = {}) {
     return configured;
   }
   if (name === 'java' || name === 'javac') {
+    if (toolchains.jdk) return path.join(toolchains.jdk, 'bin', executableName(name));
     return findTool(name, [toolchains.jdk ? path.join(toolchains.jdk, 'bin') : '',
       process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, 'bin') : ''].filter(Boolean));
   }
@@ -126,12 +130,18 @@ async function withPrepared(language, code, toolchains, callback) {
   finally { await fs.rm(dir, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 }).catch(() => {}); }
 }
 async function executeCode({ language, code, input = '', toolchains = {} }) {
+  if (language === 'java' && (toolchains.sandboxRoot || toolchains.requireIsolation)) return require('./java-engine.cjs').runJava({ files: [{ id: 'main', path: 'Main.java', content: code }], settings: { comparison: 'trim-lines' }, toolchains, input });
   if (typeof input !== 'string' || input.length > 10000) throw new Error('입력은 10,000자 이하여야 합니다.');
   return withPrepared(language, code, toolchains, async prep => prep.compile
     ? { stage: 'compile', ...prep.compile }
     : { stage: 'run', ...(await runBinary(prep.launch, prep.args, prep.dir, input)) });
 }
 async function gradeCode({ language, code, tests, toolchains = {} }) {
+  if (language === 'java' && (toolchains.sandboxRoot || toolchains.requireIsolation)) {
+    const result = await require('./java-engine.cjs').judgeJava({ files: [{ id: 'main', path: 'Main.java', content: code }], problem: { points: 1 },
+      tests: tests.map((t, i) => ({ ...t, id: String(i), type: 'console', weight: 1, required: true, visibility: t.visibility || 'public' })), settings: { comparison: 'trim-lines' }, toolchains });
+    return { ...result, details: result.details.map((d, i) => ({ ...d, number: i + 1 })) };
+  }
   if (!Array.isArray(tests) || !tests.length || tests.length > 30) throw new Error('테스트 케이스는 1~30개여야 합니다.');
   for (const t of tests) if (typeof t.input !== 'string' || t.input.length > 10000 || typeof t.expectedOutput !== 'string' || t.expectedOutput.length > 10000) throw new Error('테스트 형식 오류');
   return withPrepared(language, code, toolchains, async prep => {

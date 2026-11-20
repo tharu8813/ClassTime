@@ -9,6 +9,7 @@ import { registerJavaCompletion } from './java-completion.mjs';
 import { setupJavaLsp } from './java-lsp.mjs';
 import { api, el, action, clear, shell, badge, formatError, showError, toast, validateName } from './shared/dom.mjs';
 import './workspace.css';
+import { bootStudentWorkspace } from './student-workspace.mjs';
 
 self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
 const javaLsp = setupJavaLsp(monaco, api);
@@ -70,6 +71,7 @@ function renderHome() {
     renderWorkspace();
   }, 'button primary large');
   card.append(nameRow, open);
+  card.append(action('새 학습 공간으로 돌아가기', () => bootStudentWorkspace(monaco, appRoot, renderHome), 'button subtle'));
   const info = el('div', 'welcome-info');
   info.append(el('div', 'info-line', '01  수업 파일 열기'), el('div', 'info-line', '02  코드 작성 및 실행'),
     el('div', 'info-line', '03  자동 채점 및 제출 파일 저장'));
@@ -250,4 +252,4 @@ function renderWorkspace() {
     } finally { busy = false; submit.disabled = false; }
   }
 }
-renderHome();
+bootStudentWorkspace(monaco, appRoot, renderHome).catch(showError);

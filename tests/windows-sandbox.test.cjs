@@ -1,0 +1,41 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
+const http = require('node:http');
+const { runJava } = require('../core/java-engine.cjs');
+const { buildSandbox } = require('../scripts/build-sandbox.cjs');
+const helper = process.platform === 'win32' ? buildSandbox() : null;
+const toolchains = { sandboxRoot: path.resolve('.runtime-test'), sandboxHelper: helper };
+test('Windows AppContainer는 외부 파일 읽기·쓰기·네트워크·환경 비밀을 차단', { skip: !helper }, async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-secret-')), secret = path.join(root, 'outside.txt');
+  fs.writeFileSync(secret, 'private');
+  const server = http.createServer((req, res) => { res.end('network allowed'); });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const prior = process.env.CLASSTIME_TEST_SECRET; process.env.CLASSTIME_TEST_SECRET = 'never pass this';
+  t.after(() => { if (prior === undefined) delete process.env.CLASSTIME_TEST_SECRET; else process.env.CLASSTIME_TEST_SECRET = prior;
+    server.close(); assert.ok(path.resolve(root).startsWith(path.resolve(os.tmpdir()) + path.sep)); fs.rmSync(root, { recursive: true, force: true }); });
+  const source = `import java.nio.file.*; import java.net.*; public class Main { public static void main(String[] a) throws Exception {
+    try { Files.readString(Path.of(${JSON.stringify(secret)})); System.out.println("READ ALLOWED"); } catch(Exception e) { System.out.println("read denied"); }
+    try { Files.writeString(Path.of(${JSON.stringify(secret)}),"changed"); System.out.println("WRITE ALLOWED"); } catch(Exception e) { System.out.println("write denied"); }
+    try { new Socket("127.0.0.1",${server.address().port}).close(); System.out.println("NETWORK ALLOWED"); } catch(Exception e) { System.out.println("network denied"); }
+    System.out.println("secret="+System.getenv("CLASSTIME_TEST_SECRET"));
+    Files.writeString(Path.of("allowed.txt"),"working file"); System.out.println(Files.readString(Path.of("allowed.txt")));
+  } }`;
+  const result = await runJava({ files: [{ id: 'm', path: 'Main.java', content: source }], toolchains });
+  assert.equal(result.exitCode, 0, JSON.stringify(result)); assert.equal(result.isolated, true);
+  assert.equal(result.stdout.replace(/\r/g, ''), 'read denied\nwrite denied\nnetwork denied\nsecret=null\nworking file\n');
+  assert.equal(fs.readFileSync(secret, 'utf8'), 'private');
+});
+test('Windows 격리 실행의 시간 초과·취소·출력 한도', { skip: !helper }, async () => {
+  const infinite = [{ id: 'm', path: 'Main.java', content: 'public class Main { public static void main(String[] a) { while(true){} } }' }];
+  const timed = await runJava({ files: infinite, settings: { timeLimitMs: 200 }, toolchains }); assert.equal(timed.timedOut, true, JSON.stringify(timed));
+  const controller = new AbortController(), pending = runJava({ files: infinite, signal: controller.signal, toolchains });
+  const timer = setTimeout(() => controller.abort(), 1000); const canceled = await pending; clearTimeout(timer); assert.equal(canceled.canceled, true, JSON.stringify(canceled));
+  const flooded = await runJava({ files: [{ id: 'm', path: 'Main.java', content: 'public class Main { public static void main(String[] a) { while(true)System.out.println("0123456789"); } }' }], toolchains });
+  assert.equal(flooded.overflow, true, JSON.stringify(flooded)); assert.ok(flooded.stdout.length <= 65536);
+});
+test('내장 Temurin 25 환경에서 Java 8 소스 호환 실행', { skip: !helper || !fs.existsSync('vendor/jdk/bin/java.exe') }, async () => {
+  const result = await runJava({ files: [{ id: 'm', path: 'Main.java', content: 'public class Main { public static void main(String[] a){System.out.println(8);} }' }],
+    toolchains: { ...toolchains, jdk: path.resolve('vendor/jdk') }, settings: { javaVersion: 8 } });
+  assert.equal(result.exitCode, 0, JSON.stringify(result)); assert.equal(result.stdout.trim(), '8'); assert.match(result.runtime.javaVersion, /^25\./); assert.equal(result.runtime.sourceRelease, 8); assert.equal(result.runtime.isolated, true);
+});

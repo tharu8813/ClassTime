@@ -1,0 +1,29 @@
+import { el, labeled } from './dom.mjs';
+export function authoringPolicy(host, target, inherited, changed) {
+  const numeric = [['attemptLimit', '정답 확인 횟수', 0, 1000], ['javaVersion', 'Java 소스 버전', 8, 99],
+    ['passPercent', '통과 기준 (%)', 1, 100], ['timeLimitMs', '실행 제한 (ms)', 100, 60000],
+    ['memoryMb', 'Java 힙 제한 (MB)', 32, 1024], ['localWeight', '로컬 가중치 (0~1)', 0, 1]];
+  for (const [key, title, min, max] of numeric) {
+    const field = labeled(`${title} · 빈 값은 상속`, target.settings[key] ?? '');
+    field.input.type = 'number'; field.input.min = min; field.input.max = max; field.input.step = key === 'localWeight' ? '0.01' : '1';
+    field.input.placeholder = String(inherited[key] ?? '프로그램 기본값');
+    field.input.addEventListener('change', () => { if (field.input.value === '') delete target.settings[key]; else target.settings[key] = Number(field.input.value); changed(); }); host.append(field.wrap);
+  }
+  const main = labeled('실행 클래스 · 빈 값은 상속', target.settings.mainClass ?? ''); main.input.placeholder = inherited.mainClass || 'Main';
+  main.input.addEventListener('change', () => { if (main.input.value) target.settings.mainClass = main.input.value; else delete target.settings.mainClass; changed(); }); host.append(main.wrap);
+  for (const [key, title, options] of [
+    ['exhaustionAction', '확인 소진 후', [['auto', '자동 이동'], ['manual', '수동 이동'], ['practice', '계속 연습']]],
+    ['feedback', '피드백 공개', [['minimal', '최소'], ['basic', '기본'], ['detailed', '상세'], ['full', '전체']]],
+    ['comparison', '출력 비교', [['strict', '엄격 비교'], ['trim-lines', '줄 끝 공백 무시'], ['whitespace', '공백 구분 무시']]],
+    ['officialScore', '공식 성적', [['private', '비공개 테스트'], ['public', '로컬 테스트'], ['weighted', '가중 평균']]],
+    ['partialCredit', '부분 점수', [['true', '허용'], ['false', '허용 안 함']]],
+    ['unlockOnExhaustion', '소진 시 다음 문제 해제', [['true', '해제'], ['false', '유지']]]
+  ]) {
+    const field = el('label', 'field'); field.append(el('span', 'field-label', title)); const select = el('select', 'field-input');
+    const inheritedLabel = options.find(([value]) => value === String(inherited[key]))?.[1] || '프로그램 기본값';
+    for (const [value, label] of [['', `상속 (${inheritedLabel})`], ...options]) { const option = el('option', '', label); option.value = value; select.append(option); }
+    select.value = target.settings[key] === undefined ? '' : String(target.settings[key]);
+    select.addEventListener('change', () => { if (!select.value) delete target.settings[key]; else target.settings[key] = ['partialCredit', 'unlockOnExhaustion'].includes(key) ? select.value === 'true' : select.value; changed(); });
+    field.append(select); host.append(field);
+  }
+}

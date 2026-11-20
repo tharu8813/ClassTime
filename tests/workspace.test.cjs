@@ -1,0 +1,58 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { createWorkspace, normalizeWorkspace, resolveSettings, validSourcePath, DEFAULT_SETTINGS, migrateLesson } = require('../core/workspace.cjs');
+
+function fixture() {
+  const w = createWorkspace('자바 수업');
+  w.lessons.push({ id: 'lesson-1', title: '기초', settings: {}, problems: [{ id: 'problem-1', title: '출력',
+    description: '', points: 10, type: 'console', settings: {}, files: [{ id: 'file-1', path: 'Main.java', content: 'class Main {}', readOnly: false }] }] });
+  return w;
+}
+test('워크스페이스 JSON 왕복 및 제목/순서 변경 시 ID 보존', () => {
+  const w = fixture(); const ids = [w.id, w.lessons[0].id, w.lessons[0].problems[0].id];
+  w.title = '변경'; w.lessons[0].title = '이름 변경';
+  const reopened = normalizeWorkspace(JSON.stringify(w));
+  assert.deepEqual([reopened.id, reopened.lessons[0].id, reopened.lessons[0].problems[0].id], ids);
+  assert.deepEqual(reopened.lessons[0].problems[0].files, w.lessons[0].problems[0].files);
+});
+test('문제 → 수업 → 워크스페이스 → 프로그램 설정 상속, null은 상속', () => {
+  const w = fixture(), l = w.lessons[0], p = l.problems[0];
+  w.settings = { javaVersion: 21, progression: 'sequential' };
+  l.settings = { javaVersion: 25 }; p.settings = { javaVersion: null, progression: 'free' };
+  assert.deepEqual(resolveSettings(w, l, p), { ...DEFAULT_SETTINGS, javaVersion: 25, progression: 'free' });
+  assert.throws(() => normalizeWorkspace({ ...w, settings: { privateWeight: 1 } }), /지원하지 않는 설정/);
+});
+test('기존 수업 명시적 이관은 원본을 보존하고 같은 고유 ID를 생성', () => {
+  const raw = { kind: 'classtime.lesson', schemaVersion: 1, id: 'legacy', title: '이전', language: 'java',
+    tasks: [{ id: 't1', title: '첫 문제', description: '', starterCode: 'class Main {}', tests: [{ input: '', expectedOutput: '1', visibility: 'hidden' }] }] };
+  const before = JSON.stringify(raw), first = migrateLesson(raw), second = migrateLesson(raw);
+  assert.deepEqual(first, second); assert.equal(JSON.stringify(raw), before);
+  assert.equal(first.lessons[0].problems[0].tests[0].visibility, 'private');
+});
+test('위험한 Windows 경로와 경로 이탈 거부', () => {
+  for (const path of ['../Main.java', '/Main.java', 'C:/Main.java', 'a\\Main.java', 'a//Main.java', 'a/./Main.java',
+    'NUL.java', 'aux/Main.java', 'Main.java:stream', 'a /Main.java', 'a./Main.java', 'bad?.java']) assert.equal(validSourcePath(path), false, path);
+  assert.equal(validSourcePath('학교/Main.java'), true);
+});
+test('전역 ID와 대소문자만 다른 파일 경로 중복 거부', () => {
+  const w = fixture(), p = w.lessons[0].problems[0];
+  p.files.push({ ...p.files[0], id: 'file-2', path: 'main.JAVA' });
+  assert.throws(() => normalizeWorkspace(w), /중복 파일 경로/);
+  p.files.pop(); p.id = w.id;
+  assert.throws(() => normalizeWorkspace(w), /고유 ID/);
+});
+test('미지원 버전, 파일 권한 및 소스 크기 검증', () => {
+  const w = fixture();
+  assert.throws(() => normalizeWorkspace({ ...w, schemaVersion: 999 }), /버전/);
+  w.lessons[0].problems[0].files[0].readOnly = 'false';
+  assert.throws(() => normalizeWorkspace(w), /권한/);
+  w.lessons[0].problems[0].files[0].readOnly = false;
+  w.lessons[0].problems[0].files[0].content = 'x'.repeat(150001);
+  assert.throws(() => normalizeWorkspace(w), /내용/);
+});
+test('딕셔너리 예약 키와 대소문자만 다른 고유 ID 거부', () => {
+  const w = fixture(); w.lessons[0].problems[0].files[0].id = '__proto__';
+  assert.throws(() => normalizeWorkspace(w), /고유 ID/);
+  w.lessons[0].problems[0].files[0].id = 'LESSON-1'; assert.throws(() => normalizeWorkspace(w), /고유 ID/);
+});

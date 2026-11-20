@@ -63,6 +63,7 @@ function stopTree(child) {
 }
 
 async function run(role) {
+  require('./ensure-sandbox.cjs');
   process.stdout.write('CLASSTIME_DEBUG_START\n');
   if (!['student', 'teacher'].includes(role)) throw new Error('학생 또는 선생님 모드를 지정해야 합니다.');
 

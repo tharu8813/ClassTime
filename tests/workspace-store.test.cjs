@@ -1,0 +1,99 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const { DatabaseSync } = require('node:sqlite');
+const { WorkspaceStore, openWorkspace, updateWorkspace } = require('../core/workspace-store.cjs');
+const { createWorkspace } = require('../core/workspace.cjs');
+
+function setup(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'classtime-workspace-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const filename = path.join(dir, '학교.classworkspace');
+  const store = new WorkspaceStore(filename, { create: true });
+  const state = store.save(createWorkspace('처음'), 0, 'create'); store.close();
+  return { filename, state };
+}
+test('생성·저장·재열기, 무변경 저장은 새 백업을 만들지 않음', t => {
+  const { filename, state } = setup(t);
+  assert.deepEqual(openWorkspace(filename), state);
+  const next = structuredClone(state.workspace); next.title = '수정';
+  const saved = updateWorkspace(filename, s => s.save(next, state.revision));
+  assert.equal(saved.revision, 2);
+  assert.deepEqual(openWorkspace(filename).workspace, next);
+  updateWorkspace(filename, s => {
+    assert.equal(s.save(next, 2).revision, 2);
+    assert.equal(s.history().length, 2);
+  });
+});
+test('복원 전 현재 작업 보존 및 복원 되돌리기', t => {
+  const { filename, state } = setup(t);
+  updateWorkspace(filename, s => {
+    s.save({ ...state.workspace, title: '새 작업' }, 1);
+    const restored = s.restore(1, 2);
+    assert.equal(restored.workspace.title, '처음'); assert.equal(restored.revision, 3);
+    assert.equal(s.restore(2, 3).workspace.title, '새 작업');
+    assert.equal(s.history().length, 4);
+  });
+});
+test('동시 수정, 잘못된 데이터, ID 변경은 기존 저장본 유지', t => {
+  const { filename, state } = setup(t);
+  updateWorkspace(filename, s => {
+    assert.throws(() => s.save({ ...state.workspace, title: 'stale' }, 0), /다른 창/);
+    assert.throws(() => s.save({ ...state.workspace, title: '' }, 1), /제목/);
+    assert.throws(() => s.save(createWorkspace(), 1), /ID/);
+    assert.throws(() => s.restore(999, 1), /손상/);
+    assert.deepEqual(s.load(), state);
+    assert.equal(s.history().length, 1);
+  });
+});
+test('다른 DB와 미래 스키마는 변경하지 않고 거부', t => {
+  const { filename } = setup(t);
+  const db = new DatabaseSync(filename); db.exec('PRAGMA user_version = 99'); db.close();
+  const before = fs.readFileSync(filename);
+  assert.throws(() => openWorkspace(filename), /버전/);
+  assert.throws(() => new WorkspaceStore(filename, { create: true }), /존재/);
+  assert.deepEqual(fs.readFileSync(filename), before);
+});
+test('해시 불일치 저장본은 열기와 저장을 차단', t => {
+  const { filename, state } = setup(t);
+  const db = new DatabaseSync(filename); db.exec("UPDATE revisions SET document = '{}' WHERE revision = 1"); db.close();
+  const before = fs.readFileSync(filename);
+  assert.throws(() => openWorkspace(filename), /손상/);
+  assert.throws(() => updateWorkspace(filename, s => s.save(state.workspace, 1)), /손상/);
+  assert.deepEqual(fs.readFileSync(filename), before);
+});
+test('저장 트랜잭션 도중 프로세스 종료 후 마지막 완료 저장본 복구', t => {
+  const { filename, state } = setup(t);
+  const child = spawnSync(process.execPath, ['-e', `
+    const { DatabaseSync } = require('node:sqlite');
+    const db = new DatabaseSync(process.argv[1]);
+    db.exec("BEGIN IMMEDIATE; UPDATE revisions SET document = '{}' WHERE revision = 1;");
+    process.exit(23);
+  `, filename], { windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
+  assert.equal(child.status, 23, child.stderr?.toString());
+  assert.deepEqual(openWorkspace(filename), state);
+});
+test('일반 소스 파일과 별도 DB 백업은 원본 DB를 잃어도 복원 가능', t => {
+  const { filename, state } = setup(t);
+  const workspace = structuredClone(state.workspace);
+  workspace.lessons.push({ id: 'l', title: '수업', settings: {}, problems: [{ id: 'p', title: '문제', description: '', type: 'console', points: 10,
+    settings: {}, files: [{ id: 'f', path: '학교/Main.java', content: 'class Main {}', readOnly: false }] }] });
+  const saved = updateWorkspace(filename, s => s.save(workspace, 1));
+  const sourceDir = fs.readdirSync(`${filename}.files`).find(name => name.startsWith('2-'));
+  assert.equal(fs.readFileSync(path.join(`${filename}.files`, sourceDir, 'l/p/학교/Main.java'), 'utf8'), 'class Main {}');
+  const store = new WorkspaceStore(filename); const backup = store.backup(); store.close();
+  fs.unlinkSync(filename);
+  assert.deepEqual(openWorkspace(backup), saved);
+});
+test('일반 소스 저장 실패 시 DB 트랜잭션도 롤백', t => {
+  const { filename, state } = setup(t);
+  const root = `${filename}.files`;
+  const manifestDir = fs.readdirSync(root)[0];
+  fs.writeFileSync(path.join(root, manifestDir, 'manifest.json'), '{}');
+  assert.throws(() => updateWorkspace(filename, s => s.save(state.workspace, 1)), /손상/);
+  assert.deepEqual(openWorkspace(filename), state);
+});

@@ -1,0 +1,46 @@
+'use strict';
+const { openWorkspace } = require('../core/workspace-store.cjs');
+const { newSession, updateCodes, locate, sources, beginAttempt, finishAttempt, availability, feedback } = require('../core/learning.cjs');
+const { judgeJava, runJava } = require('../core/java-engine.cjs');
+function registerPreviewHandlers(ipcMain, workspaceApi, getToolchains, createWindow) {
+  const previews = new Map();
+  const requirePreview = event => { const preview = previews.get(event.sender.id); if (!preview) throw new Error('학생 미리보기 창에서만 사용할 수 있습니다.'); return preview; };
+  ipcMain.handle('workspace:preview', async (event, p) => {
+    const workspace = openWorkspace(workspaceApi.getFilename()).workspace;
+    for (const lesson of workspace.lessons) for (const problem of lesson.problems) { problem.tests = problem.tests.filter(t => t.visibility === 'public'); problem.teacherNotes = ''; }
+    const session = newSession({ id: 'preview', name: '학생 미리보기', className: '미리보기', number: '0' }, workspace,
+      { id: 'preview', contentHash: '0'.repeat(64), metadata: { workspaceId: workspace.id, contentVersion: 1 } });
+    if (p?.problemId && session.progress[p.problemId]) { session.progress[p.problemId].unlocked = true; session.selectedProblem = p.problemId; }
+    const win = createWindow(event.sender.getOwnerBrowserWindow());
+    const id = win.webContents.id;
+    previews.set(id, { session, execution: null });
+    win.on('closed', () => { previews.get(id)?.execution?.abort(); previews.delete(id); });
+    return true;
+  });
+  ipcMain.handle('preview:info', event => { const preview = requirePreview(event); return { preview: true, profile: preview.session.profile, workspaceId: preview.session.workspace.id }; });
+  for (const name of ['open', 'current']) ipcMain.handle(`preview:${name}`, event => structuredClone(requirePreview(event).session));
+  ipcMain.handle('preview:save', (event, p) => {
+    const { session } = requirePreview(event); updateCodes(session, p?.codes);
+    if (p?.selectedProblem && locate(session, p.selectedProblem).progress.unlocked) session.selectedProblem = p.selectedProblem;
+    return { session: structuredClone(session) };
+  });
+  ipcMain.handle('preview:stop', event => { requirePreview(event).execution?.abort(); return true; });
+  for (const mode of ['run', 'check']) ipcMain.handle(`preview:${mode}`, async (event, p) => {
+    const preview = requirePreview(event), { session } = preview;
+    if (preview.execution) throw new Error('이미 실행 중입니다.');
+    const { lesson, problem, settings } = locate(session, p?.problemId);
+    if (!session.progress[problem.id].unlocked) throw new Error('잠긴 문제입니다.');
+    if (!problem.tests.length && mode === 'check') throw new Error('학생 로컬 테스트가 없습니다.');
+    const attempt = mode === 'check' ? beginAttempt(session, problem.id) : null;
+    const controller = new AbortController(); preview.execution = controller;
+    let result;
+    try {
+      const options = { files: attempt?.files || sources(session, problem), settings, libraries: session.workspace.libraries.filter(l => problem.libraryIds.includes(l.id)), toolchains: getToolchains(), signal: controller.signal };
+      try { result = mode === 'check' ? await judgeJava({ ...options, problem, tests: problem.tests }) : await runJava({ ...options, input: p.input || '' }); }
+      catch (error) { result = { passed: false, score: null, infrastructure: true, error: error.message, details: [] }; }
+      if (attempt) finishAttempt(session, problem.id, attempt.id, result);
+      return { result: attempt ? feedback(result, settings.feedback) : result, session: structuredClone(session), availability: availability(session, problem.id) };
+    } finally { preview.execution = null; }
+  });
+}
+module.exports = { registerPreviewHandlers };

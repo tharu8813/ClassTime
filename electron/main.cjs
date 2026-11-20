@@ -6,7 +6,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { pathToFileURL } = require('node:url');
 const { normalizeLesson, normalizeResult, createLesson, createResult, gradeSummary, LANGUAGES } = require('../core/course-v2.cjs');
-const { executeCode, gradeCode } = require('../core/multi-runner.cjs');
+const { executeCode, gradeCode, runBinary } = require('../core/multi-runner.cjs');
 const { JavaLanguageServer } = require('../core/java-language-server.cjs');
 const { determineRole } = require('./role.cjs');
 const { appPageUrl } = require('./app-page.cjs');
@@ -18,11 +18,20 @@ if (!app.isPackaged && process.argv.includes('--classtime-vscode-debug')) {
 }
 const ROLE = determineRole({ packaged: app.isPackaged });
 app.setName(ROLE === 'teacher' ? 'ClassTime Teacher' : 'ClassTime Student');
+// Keep the teacher data directory stable across the Editor rename.
+if (!app.isPackaged) {
+  const dataArgument = process.argv.find(value => value.startsWith('--classtime-data='));
+  if (dataArgument) {
+    const directory = path.resolve(dataArgument.slice('--classtime-data='.length)); fsSync.mkdirSync(directory, { recursive: true }); app.setPath('userData', directory);
+  }
+}
 protocol.registerSchemesAsPrivileged([{
   scheme: 'classtime', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true }
 }]);
 const MAX_FILE_BYTES = 5_000_000;
 let javaLanguageServer = null;
+let learning = null;
+let externalJdk = null;
 
 function validateName(name) {
   if (typeof name !== 'string' || !name.trim() || name.length > 100) throw new Error('학생 이름을 100자 이내로 입력하세요.');
@@ -60,12 +69,17 @@ async function chooseSave(ext, suggested, data, json = true) {
   return filename;
 }
 function getToolchains() {
-  if (!app.isPackaged) return {};
+  const isolation = { requireIsolation: true, junitJar: app.isPackaged ? path.join(process.resourcesPath, 'junit', 'junit-platform-console-standalone-1.14.4.jar') : path.resolve(__dirname, '..', 'vendor', 'junit', 'junit-platform-console-standalone-1.14.4.jar'), ...(process.platform === 'win32' ? {
+    sandboxRoot: path.join(app.getPath('userData'), 'isolated-runtime'),
+    sandboxHelper: app.isPackaged ? path.join(process.resourcesPath, 'native', 'ClassTimeSandbox.exe') : path.resolve(__dirname, '..', 'native-bin', 'ClassTimeSandbox.exe')
+  } : {}) };
+  const localJdk = path.resolve(__dirname, '..', 'vendor', 'jdk');
+  if (!app.isPackaged) return { ...isolation, ...(externalJdk || fsSync.existsSync(path.join(localJdk, 'bin', 'java.exe')) ? { jdk: externalJdk || localJdk } : {}) };
   const vendor = process.resourcesPath;
   // The distributable is checked by scripts/check-toolchains.cjs before packaging.
-  return { jdk: path.join(vendor, 'jdk'), python: path.join(vendor, 'python'),
-    c: path.join(vendor, 'mingw', 'bin'), cpp: path.join(vendor, 'mingw', 'bin'),
-    csharp: path.join(vendor, 'dotnet') };
+  const optional = (folder, binary) => fsSync.existsSync(path.join(vendor, folder, binary)) ? path.join(vendor, folder) : undefined;
+  return { ...isolation, jdk: externalJdk || path.join(vendor, 'jdk'), python: optional('python', 'python.exe'),
+    c: optional(path.join('mingw', 'bin'), 'gcc.exe'), cpp: optional(path.join('mingw', 'bin'), 'g++.exe'), csharp: optional('dotnet', 'dotnet.exe') };
 }
 function toolchainStatus() {
   const toolchains = getToolchains();
@@ -82,10 +96,31 @@ function toolchainStatus() {
     return [language, { available, label: LANGUAGES[language].label }];
   }));
 }
-function registerHandlers() {
+async function registerHandlers() {
   ipcMain.handle('app:info', () => ({ role: ROLE, version: app.getVersion(), packaged: app.isPackaged }));
   ipcMain.handle('lesson:open', () => chooseOpen('classtime', normalizeLesson));
+  ipcMain.handle('toolchains:select-jdk', async () => {
+    const choice = await dialog.showOpenDialog({ properties: ['openDirectory'] });
+    if (choice.canceled || !choice.filePaths[0]) return null;
+    const candidate = choice.filePaths[0], suffix = process.platform === 'win32' ? '.exe' : '';
+    const [java, javac] = await Promise.all(['java', 'javac'].map(name => runBinary(path.join(candidate, 'bin', name + suffix), ['-version'], app.getPath('userData'), '', 5000)));
+    if (java.error || javac.error || java.exitCode !== 0 || javac.exitCode !== 0 || java.timedOut || javac.timedOut) throw new Error('bin/java와 bin/javac를 실행할 수 있는 JDK 폴더를 선택하세요.');
+    externalJdk = candidate; await writeAtomic(path.join(app.getPath('userData'), 'java-runtime.json'), { jdk: candidate });
+    return { path: candidate, javaVersion: java.stderr || java.stdout, compilerVersion: javac.stderr || javac.stdout };
+  });
   if (ROLE === 'student') {
+    try { learning = require('./learning-ipc.cjs').registerLearningHandlers(ipcMain, dialog, app.getPath('userData'), getToolchains); }
+    catch (error) {
+      const decision = await dialog.showMessageBox({ type: 'error', buttons: ['백업 파일로 복구', '종료'], defaultId: 1, cancelId: 1, message: '학생 학습 저장소를 읽지 못했습니다.', detail: error.message });
+      if (decision.response !== 0) throw error;
+      const choice = await dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: 'ClassTime 학습 DB 백업', extensions: ['classworkspace', 'sqlite'] }] });
+      if (choice.canceled || !choice.filePaths[0]) throw error;
+      require('../core/learning-store.cjs').validateLearningDatabase(choice.filePaths[0]);
+      const current = path.join(app.getPath('userData'), 'learning.sqlite');
+      await fs.copyFile(current, `${current}.damaged-${crypto.randomUUID()}`);
+      await require('../core/atomic-file.cjs').writeAtomic(current, await fs.readFile(choice.filePaths[0]));
+      learning = require('./learning-ipc.cjs').registerLearningHandlers(ipcMain, dialog, app.getPath('userData'), getToolchains);
+    }
     ipcMain.handle('toolchains:status', toolchainStatus);
     ipcMain.handle('progress:load', async (_event, { lessonId, studentName }) => {
       try {
@@ -122,6 +157,15 @@ function registerHandlers() {
     ipcMain.handle('java:lsp:complete', (_event, data) => javaLanguageServer.complete(data));
     ipcMain.handle('java:lsp:close', () => javaLanguageServer.closeDocument());
   } else {
+    const workspaceApi = require('./workspace-ipc.cjs').registerWorkspaceHandlers(ipcMain, dialog, getToolchains, app.getPath('userData'));
+    require('./gradebook-ipc.cjs').registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains);
+    require('./preview-ipc.cjs').registerPreviewHandlers(ipcMain, workspaceApi, getToolchains, parent => {
+      const preview = new BrowserWindow({ parent, width: 1280, height: 900, minWidth: 960, minHeight: 640, backgroundColor: '#0d1420', autoHideMenuBar: true,
+        webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, additionalArguments: ['--classtime-preview'] } });
+      preview.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      preview.loadURL(appPageUrl('student')).catch(error => { dialog.showErrorBox('미리보기 오류', error.message); preview.close(); });
+      return preview;
+    });
     ipcMain.handle('lesson:save', async (_event, draft) => {
       const lesson = createLesson(draft);
       const filename = await chooseSave('classtime', 'ClassTime_수업.classtime', lesson);
@@ -163,6 +207,10 @@ function configureOffline() {
   sess.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] }, (_details, callback) => callback({ cancel: true }));
 }
 app.whenReady().then(async () => {
+  try {
+    const preferences = JSON.parse(await fs.readFile(path.join(app.getPath('userData'), 'java-runtime.json'), 'utf8'));
+    if (typeof preferences.jdk === 'string' && preferences.jdk.length <= 1000) externalJdk = preferences.jdk;
+  } catch (error) { if (error.code !== 'ENOENT') console.warn('Java 환경 설정을 읽지 못해 기본 환경을 사용합니다.'); }
   const distRoot = path.resolve(__dirname, '..', 'dist');
   protocol.handle('classtime', request => {
     try {
@@ -178,14 +226,20 @@ app.whenReady().then(async () => {
     javaLanguageServer = new JavaLanguageServer({ userData: app.getPath('userData'), packaged: app.isPackaged,
       resourcePath: process.resourcesPath, projectPath: path.resolve(__dirname, '..') });
   }
-  registerHandlers();
+  await registerHandlers();
   const win = new BrowserWindow({
     width: 1380, height: 900, minWidth: 960, minHeight: 640, backgroundColor: '#0d1420',
-    title: ROLE === 'teacher' ? 'ClassTime Teacher' : 'ClassTime Student',
+    title: ROLE === 'teacher' ? 'ClassTime Editor' : 'ClassTime Student',
     autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true }
   });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  if (!app.isPackaged) {
+    win.webContents.on('console-message', event => { if (event.level === 'error') console.error(`[renderer] ${event.message}`); });
+    win.webContents.on('render-process-gone', (_event, details) => console.error('[renderer stopped]', details.reason));
+    win.webContents.on('did-fail-load', (_event, code, message) => console.error('[page load failed]', code, message));
+    win.webContents.on('did-finish-load', () => console.log('[ClassTime] UI loaded'));
+  }
   if (javaLanguageServer) javaLanguageServer.on('diagnostics', result => {
     if (!win.isDestroyed()) win.webContents.send('java:lsp:diagnostics', result);
   });
@@ -193,5 +247,5 @@ app.whenReady().then(async () => {
   // Developer tools only in explicit debug sessions. No network-dependent UI.
   if (!app.isPackaged && process.argv.includes('--devtools')) win.webContents.openDevTools({ mode: 'detach' });
 }).catch(error => { dialog.showErrorBox('ClassTime 실행 오류', error.stack || String(error)); app.quit(); });
-app.on('before-quit', () => javaLanguageServer?.stop());
+app.on('before-quit', () => { javaLanguageServer?.stop(); learning?.close(); });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
