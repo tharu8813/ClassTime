@@ -120,3 +120,26 @@ test('저장 공간이 가득 차면 학생의 마지막 저장본을 그대로 
   assert.equal(store.get(student.id, workspace.id).codes.f, 'next code');
   assert.deepEqual(store.history(student.id, workspace.id).map(entry => entry.reason), ['after']);
 });
+
+test('검증 이력은 실행 환경을 함께 보여 주고 환경이 바뀐 기록을 표시한다', async () => {
+  const { describeVerifications, runtimeSummary } = await import('../src/shared/verification-view.mjs');
+  assert.equal(runtimeSummary({ runtime: { javaVersion: '21.0.1', isolated: true, platform: 'win32' } }), 'Java 21.0.1 · 격리 실행 · win32');
+  assert.equal(runtimeSummary({ runtime: { javaVersion: 'unknown', isolated: false } }), 'Java 버전 미상 · 격리 없음');
+  assert.equal(runtimeSummary({}), '실행 환경 기록 없음');
+  // Newest first, as the history query returns them.
+  const described = describeVerifications([
+    { id: 'c', score: 10, runtime: { javaVersion: '21.0.1', isolated: true, platform: 'win32' } },
+    { id: 'b', score: 10, runtime: { javaVersion: '21.0.1', isolated: true, platform: 'win32' } },
+    { id: 'a', score: 8, runtime: { javaVersion: '17.0.9', isolated: true, platform: 'win32' } }
+  ]);
+  assert.deepEqual(described.map(entry => entry.changed), [false, false, true]);
+  assert.match(described[2].runtimeLabel, /17\.0\.9/);
+  // A verification that never ran has no environment to compare, so it is not flagged.
+  const withUnavailable = describeVerifications([
+    { id: 'b', score: 10, runtime: { javaVersion: '21.0.1', isolated: true } },
+    { id: 'a', score: null, status: 'unavailable' }
+  ]);
+  assert.deepEqual(withUnavailable.map(entry => entry.changed), [false, false]);
+  assert.equal(withUnavailable[1].runtimeLabel, '실행 환경 기록 없음');
+  assert.deepEqual(describeVerifications().length, 0);
+});

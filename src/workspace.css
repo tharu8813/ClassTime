@@ -349,6 +349,7 @@ button.ide-status-item:hover { background: #ffffff1f; color: var(--text-strong);
 .pill.blue { color: #9cd0ff; border-color: #2b5f90; background: #10263a; }
 .pill.success { color: #8fe0a6; border-color: #2b6340; background: #132a1d; }
 .pill.danger { color: #f2a8a3; border-color: #7d3733; background: #2d1917; }
+.pill.warn { color: #e8c877; border-color: #6b5420; background: #2b2412; margin-left: 6px; }
 .toast-host { position: fixed; right: 18px; bottom: 34px; z-index: 90; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
 .toast {
   max-width: 420px; padding: 10px 14px; line-height: 1.5; font-size: 12px;

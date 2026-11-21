@@ -1,4 +1,6 @@
-import { api, el, action, labeled, clear, showError, toast } from './shared/dom.mjs';
+import { api, el, action, labeled, clear, showError, toast, badge } from './shared/dom.mjs';
+import { describeVerifications } from './shared/verification-view.mjs';
+import { readIdeSettings } from './shared/ide-settings.mjs';
 let diff = null, models = [];
 export function disposeGradebook() { diff?.dispose(); diff = null; models.forEach(m => m.dispose()); models = []; }
 export async function renderGradebook(outer, monaco) {
@@ -48,8 +50,14 @@ export async function renderGradebook(outer, monaco) {
       action('현재 문제 기준으로 재채점', async () => { await api.invoke('teacher:regrade', { id: record.id, currentCriteria: true }); await refresh(); }, 'button subtle'),
       action('검증 이력', async () => {
         const history = await api.invoke('teacher:verification-history', { id: record.id }), host = el('div', 'result-cards');
-        for (const verification of history) {
-          const entry = el('details', 'answer-card'); entry.append(el('summary', '', `${new Date(verification.createdAt).toLocaleString()} · ${verification.status} · ${verification.score ?? '검증 불가'}점`), el('pre', 'code-preview', JSON.stringify(verification, null, 2))); host.append(entry);
+        for (const { verification, runtimeLabel, changed } of describeVerifications(history)) {
+          const entry = el('details', 'answer-card');
+          const summaryRow = el('summary', '', `${new Date(verification.createdAt).toLocaleString()} · ${verification.status} · ${verification.score ?? '검증 불가'}점`);
+          summaryRow.append(el('span', 'small-muted', ` ${runtimeLabel}`));
+          // A score produced on a different JDK is not comparable, so say so instead of hiding it.
+          if (changed) summaryRow.append(badge('실행 환경 다름', 'warn'));
+          entry.append(summaryRow, el('pre', 'code-preview', JSON.stringify(verification, null, 2)));
+          host.append(entry);
         }
         card.append(host);
       }, 'button subtle'));
@@ -62,7 +70,7 @@ export async function renderGradebook(outer, monaco) {
     const selector = el('select', 'field-input'); selector.setAttribute('aria-label', '비교 파일');
     for (let i = 0; i < files.length; i++) { const option = el('option', '', files[i].path + (files[i].before === null ? ' (추가)' : files[i].after === null ? ' (삭제)' : '')); option.value = String(i); selector.append(option); }
     const host = el('div', 'diff-host'); section.append(selector, host);
-    diff = monaco.editor.createDiffEditor(host, { theme: 'vs-dark', readOnly: true, automaticLayout: true, renderSideBySide: true });
+    diff = monaco.editor.createDiffEditor(host, { theme: readIdeSettings().theme, readOnly: true, automaticLayout: true, renderSideBySide: true });
     const display = () => {
       models.forEach(m => m.dispose()); const file = files[Number(selector.value) || 0];
       models = [monaco.editor.createModel(file.before || '', 'java'), monaco.editor.createModel(file.after || '', 'java')]; diff.setModel({ original: models[0], modified: models[1] });
