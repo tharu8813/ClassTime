@@ -4,6 +4,9 @@ const { randomUUID } = require('node:crypto');
 const { sha } = require('./package-engine.cjs');
 const { sourceHash, judgeJava } = require('./java-engine.cjs');
 const { resolveSettings } = require('./workspace.cjs');
+// SQLite aborts the transaction itself on errors such as a full disk, and a ROLLBACK
+// after that throws over the real cause. Roll back only when one is still open.
+function rollback(db) { try { db.exec('ROLLBACK'); } catch { /* already rolled back */ } }
 const identity = profile => JSON.stringify([profile.name, profile.className, profile.number]);
 
 class Gradebook {
@@ -40,7 +43,7 @@ class Gradebook {
       this.db.prepare('INSERT INTO submissions VALUES(?, ?, ?, ?, ?, ?, ?, NULL, ?)').run(manifest.id, session.profile.id,
         approved ? session.profile.id : null, workspaceId, JSON.stringify(session), JSON.stringify(manifest), new Date().toISOString(), approved ? 'pending-verification' : 'pending-approval');
       this.db.exec('COMMIT');
-    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+    } catch (error) { rollback(this.db); throw error; }
     return { id: manifest.id, duplicate: false };
   }
   submission(id) {
@@ -66,7 +69,7 @@ class Gradebook {
         this.db.prepare("UPDATE submissions SET student_id = ?, status = CASE WHEN score IS NULL THEN 'pending-verification' ELSE 'verified' END WHERE profile_id = ? AND student_id IS NULL").run(targetId, profileId);
       }
       this.db.exec('COMMIT');
-    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+    } catch (error) { rollback(this.db); throw error; }
   }
   editStudent(raw) {
     const checked = require('./learning.cjs').profile(raw);
@@ -83,7 +86,7 @@ class Gradebook {
         this.db.prepare('UPDATE submissions SET score = ?, status = ? WHERE id = ?').run(verification.score, submission.student_id ? 'verified' : 'pending-approval', submissionId);
       } else this.db.prepare('UPDATE submissions SET status = ? WHERE id = ?').run(submission.student_id ? verification.status : 'pending-approval', submissionId);
       this.db.exec('COMMIT');
-    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+    } catch (error) { rollback(this.db); throw error; }
   }
   history(submissionId) { return this.db.prepare('SELECT document, created_at AS createdAt FROM verifications WHERE submission_id = ? ORDER BY rowid DESC').all(submissionId).map(r => ({ ...JSON.parse(r.document), createdAt: r.createdAt })); }
 }

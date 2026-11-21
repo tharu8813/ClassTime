@@ -3,6 +3,9 @@ const { DatabaseSync } = require('node:sqlite');
 const { randomUUID } = require('node:crypto');
 const { profile, recoverPending } = require('./learning.cjs');
 const { backupPath } = require('./workspace-files.cjs');
+// SQLite aborts the transaction itself on errors such as a full disk, and a ROLLBACK
+// after that throws over the real cause. Roll back only when one is still open.
+function rollback(db) { try { db.exec('ROLLBACK'); } catch { /* already rolled back */ } }
 function validateLearningDatabase(filename) {
   const db = new DatabaseSync(filename, { readOnly: true });
   try {
@@ -41,7 +44,7 @@ class LearningStore {
       this.db.prepare('DELETE FROM snapshots WHERE profile_id = ?').run(profileId);
       this.db.prepare('DELETE FROM profiles WHERE id = ?').run(profileId);
       this.db.exec('COMMIT');
-    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+    } catch (error) { rollback(this.db); throw error; }
   }
   list(profileId) { return this.db.prepare('SELECT workspace_id AS id, document, updated_at AS updatedAt FROM sessions WHERE profile_id = ? ORDER BY updated_at DESC').all(profileId).map(r => ({ id: r.id, title: JSON.parse(r.document).workspace.title, updatedAt: r.updatedAt })); }
   get(profileId, workspaceId) {
@@ -62,7 +65,7 @@ class LearningStore {
       const previous = this.get(session.profile.id, session.workspace.id);
       if (previous) this.snapshot(previous, reason);
       this.put(session); this.db.exec('COMMIT'); return session;
-    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+    } catch (error) { rollback(this.db); throw error; }
   }
   history(profileId, workspaceId) { return this.db.prepare('SELECT id, reason, created_at AS createdAt FROM snapshots WHERE profile_id = ? AND workspace_id = ? ORDER BY rowid DESC').all(profileId, workspaceId); }
   snapshotSession(id, profileId, workspaceId) {
@@ -74,7 +77,7 @@ class LearningStore {
     try {
       const session = this.get(profileId, workspaceId); if (!session) throw new Error('저장된 학습 공간이 없습니다.');
       const result = callback(session); this.put(session); this.db.exec('COMMIT'); return result ?? session;
-    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+    } catch (error) { rollback(this.db); throw error; }
   }
   recover() {
     for (const row of this.db.prepare('SELECT profile_id, workspace_id, document FROM sessions').all()) {

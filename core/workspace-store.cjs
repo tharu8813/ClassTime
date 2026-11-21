@@ -3,6 +3,9 @@ const { DatabaseSync } = require('node:sqlite');
 const { createHash } = require('node:crypto');
 const { normalizeWorkspace } = require('./workspace.cjs');
 const { materialize, backupPath } = require('./workspace-files.cjs');
+// SQLite aborts the transaction itself on errors such as a full disk, and a ROLLBACK
+// after that throws over the real cause. Roll back only when one is still open.
+function rollback(db) { try { db.exec('ROLLBACK'); } catch { /* already rolled back */ } }
 
 const APPLICATION_ID = 0x43545753; // CTWS, a teacher's local database, never a student package.
 const hash = text => createHash('sha256').update(text).digest('hex');
@@ -56,7 +59,7 @@ class WorkspaceStore {
             this.db.exec(`INSERT INTO ${table} SELECT * FROM legacy_grades.${table}`);
           }
           this.db.prepare('INSERT INTO imports VALUES(?)').run('legacy-gradebook'); this.db.exec('COMMIT');
-        } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+        } catch (error) { rollback(this.db); throw error; }
         finally { this.db.exec('DETACH DATABASE legacy_grades'); }
       }
     } catch (error) { this.db.close(); throw error; }
@@ -97,7 +100,7 @@ class WorkspaceStore {
       this.db.prepare('INSERT INTO current VALUES(1, ?) ON CONFLICT(singleton) DO UPDATE SET revision = excluded.revision').run(revision);
       this.db.exec('COMMIT');
       return { workspace: JSON.parse(document), revision };
-    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+    } catch (error) { rollback(this.db); throw error; }
   }
   restore(revision, expectedRevision) {
     if (!Number.isSafeInteger(revision) || revision < 1) throw new Error('복원 버전 오류');
