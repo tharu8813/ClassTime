@@ -160,7 +160,7 @@ async function registerHandlers() {
     const workspaceApi = require('./workspace-ipc.cjs').registerWorkspaceHandlers(ipcMain, dialog, getToolchains, app.getPath('userData'));
     require('./gradebook-ipc.cjs').registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains);
     require('./preview-ipc.cjs').registerPreviewHandlers(ipcMain, workspaceApi, getToolchains, parent => {
-      const preview = new BrowserWindow({ parent, width: 1280, height: 900, minWidth: 960, minHeight: 640, backgroundColor: '#0d1420', autoHideMenuBar: true,
+      const preview = new BrowserWindow({ parent, width: 1280, height: 900, minWidth: 960, minHeight: 640, backgroundColor: '#1e1e1e', autoHideMenuBar: true,
         webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, additionalArguments: ['--classtime-preview'] } });
       preview.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
       preview.loadURL(appPageUrl('student')).catch(error => { dialog.showErrorBox('미리보기 오류', error.message); preview.close(); });
@@ -228,7 +228,7 @@ app.whenReady().then(async () => {
   }
   await registerHandlers();
   const win = new BrowserWindow({
-    width: 1380, height: 900, minWidth: 960, minHeight: 640, backgroundColor: '#0d1420',
+    width: 1380, height: 900, minWidth: 960, minHeight: 640, backgroundColor: '#1e1e1e',
     title: ROLE === 'teacher' ? 'ClassTime Editor' : 'ClassTime Student',
     autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true }
@@ -246,6 +246,20 @@ app.whenReady().then(async () => {
   await win.loadURL(appPageUrl(ROLE));
   // Developer tools only in explicit debug sessions. No network-dependent UI.
   if (!app.isPackaged && process.argv.includes('--devtools')) win.webContents.openDevTools({ mode: 'detach' });
+  // Development-only UI smoke capture: `electron . --teacher --capture=<png>` writes the
+  // first painted frame and exits, so Windows layout checks need no manual screenshots.
+  const capture = app.isPackaged ? null : process.argv.find(argument => argument.startsWith('--capture='));
+  if (capture) {
+    const target = path.resolve(capture.slice('--capture='.length));
+    setTimeout(async () => {
+      try {
+        const image = await win.capturePage();
+        await fs.writeFile(target, image.toPNG());
+        console.log(`[ClassTime] UI capture saved to ${target}`);
+      } catch (error) { console.error('[ClassTime] UI capture failed', error); }
+      app.quit();
+    }, Number(process.env.CLASSTIME_CAPTURE_DELAY_MS || 2500));
+  }
 }).catch(error => { dialog.showErrorBox('ClassTime 실행 오류', error.stack || String(error)); app.quit(); });
 app.on('before-quit', () => { javaLanguageServer?.stop(); learning?.close(); });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

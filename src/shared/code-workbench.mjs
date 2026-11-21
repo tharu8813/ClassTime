@@ -12,20 +12,41 @@ export function renderMarkdown(host, text) {
     host.append(el(heading ? `h${heading[1].length}` : 'p', 'markdown-line', heading ? heading[2] : line));
   }
 }
-export function createCodeWorkbench(monaco, host, { problem, language = 'java', editable = true, onChange = () => {}, onSave = () => {}, onRun, onCheck, onStop }) {
+// `shell` is an optional IDE frame (src/shared/ide-shell.mjs). With it, file tabs, the
+// toolbar and the cursor position live in the real IDE chrome instead of inside the editor box.
+export function createCodeWorkbench(monaco, host, { problem, language = 'java', editable = true, shell = null,
+  onChange = () => {}, onSave = () => {}, onRun, onCheck, onStop }) {
   const settings = readIdeSettings(), models = new Map(), views = new Map(), markers = new Map(), disposables = [];
   let selected = null, disposed = false;
   const outer = el('section', `code-workbench description-${settings.descriptionView}`);
-  const toolbar = el('div', 'run-toolbar');
+  const toolbar = el('div', shell ? 'ide-toolbar' : 'run-toolbar');
   const describe = el('div', 'workbench-description'); renderMarkdown(describe, problem.description);
   const tabs = el('div', 'file-tabs'), editorHost = el('div', 'workbench-editor');
+  const splitRow = el('div', 'workbench-split');
   const status = el('div', 'workbench-status'); status.setAttribute('role', 'status');
+  const descriptionSlot = shell?.panelView?.('problems') || null;
+  function report(text, slot = 'file', options) {
+    status.textContent = text;
+    shell?.setStatus?.(slot, text, options);
+  }
   const editor = monaco.editor.create(editorHost, { theme: settings.theme, automaticLayout: true, fontSize: settings.fontSize,
     minimap: { enabled: settings.minimap }, lineNumbers: settings.lineNumbers ? 'on' : 'off', tabSize: 4, insertSpaces: true,
-    scrollBeyondLastLine: false, fontFamily: 'Cascadia Code, Consolas, monospace' });
+    scrollBeyondLastLine: false, renderLineHighlight: 'all', smoothScrolling: !settings.reducedMotion,
+    fontFamily: 'Cascadia Code, Consolas, D2Coding, monospace' });
   function options() {
     editor.updateOptions({ fontSize: settings.fontSize, minimap: { enabled: settings.minimap }, lineNumbers: settings.lineNumbers ? 'on' : 'off' });
     monaco.editor.setTheme(settings.theme); writeIdeSettings(settings);
+  }
+  function placeDescription() {
+    outer.className = `code-workbench description-${settings.descriptionView}`;
+    if (settings.descriptionView === 'tabs' && descriptionSlot) {
+      // Tab view moves the statement into the bottom panel so the editor keeps the full width.
+      descriptionSlot.append(describe); describe.hidden = false; editorHost.hidden = false;
+    } else {
+      if (describe.parentElement !== splitRow) splitRow.append(describe);
+      describe.hidden = settings.descriptionView === 'tabs';
+      editorHost.hidden = settings.descriptionView === 'tabs' && !descriptionSlot;
+    }
   }
   function select(file) {
     if (selected) views.set(selected.id, editor.saveViewState());
@@ -37,9 +58,15 @@ export function createCodeWorkbench(monaco, host, { problem, language = 'java', 
     }
     editor.setModel(models.get(file.id)); editor.restoreViewState(views.get(file.id));
     monaco.editor.setModelMarkers(models.get(file.id), 'classtime-compiler', markers.get(file.id) || []);
-    editorHost.hidden = false; if (settings.descriptionView === 'tabs') describe.hidden = true;
+    if (settings.descriptionView !== 'tabs' || descriptionSlot) editorHost.hidden = false;
     editor.updateOptions({ readOnly: !editable && file.readOnly });
-    status.textContent = `${file.path}${!editable && file.readOnly ? ' · 읽기 전용' : ''}`;
+    const readOnly = !editable && file.readOnly;
+    report(`${file.path}${readOnly ? ' · 읽기 전용' : ''}`, 'file', { tone: readOnly ? 'warn' : '' });
+    shell?.setStatus?.('language', language === 'java' ? 'Java' : language, { side: 'right' });
+    if (shell?.breadcrumb) {
+      clear(shell.breadcrumb);
+      shell.breadcrumb.append(el('span', '', problem.title || '문제'), el('span', 'crumb-arrow', '›'), el('span', '', file.path));
+    }
     for (const child of tabs.children) child.classList.toggle('selected', child.dataset.fileId === file.id);
   }
   for (const file of problem.files) {
@@ -50,18 +77,21 @@ export function createCodeWorkbench(monaco, host, { problem, language = 'java', 
     if (!selected || (!editable && selected.readOnly) || language !== 'java') return;
     const model = editor.getModel(); editor.executeEdits('classtime-format', [{ range: model.getFullModelRange(), text: formatJava(model.getValue()) }]);
   }
-  toolbar.append(action('저장 Ctrl+S', onSave, 'button subtle'), action('코드 정리 Ctrl+Shift+F', format, 'button subtle'));
-  if (onRun) toolbar.append(action('실행 F5', onRun, 'button primary'));
-  if (onCheck) toolbar.append(action('정답 확인 Ctrl+Enter', onCheck, 'button green'));
-  if (onStop) toolbar.append(action('중지 Shift+F5', onStop, 'button subtle'));
-  toolbar.append(action(settings.descriptionView === 'tabs' ? '설명 분할 보기' : '설명 탭 보기', () => {
+  function toggleDescriptionView() {
     settings.descriptionView = settings.descriptionView === 'tabs' ? 'split' : 'tabs';
-    outer.className = `code-workbench description-${settings.descriptionView}`; describe.hidden = false; editorHost.hidden = settings.descriptionView === 'tabs';
-    writeIdeSettings(settings);
-  }, 'button subtle'));
+    writeIdeSettings(settings); placeDescription();
+    if (settings.descriptionView === 'tabs') shell?.showPanelTab?.('problems');
+    descriptionToggle.textContent = settings.descriptionView === 'tabs' ? '설명 분할 보기' : '설명 탭 보기';
+  }
+  if (onRun) toolbar.append(action('▶ 실행 F5', onRun, 'button primary'));
+  if (onCheck) toolbar.append(action('✓ 정답 확인 Ctrl+Enter', onCheck, 'button green'));
+  if (onStop) toolbar.append(action('■ 중지 Shift+F5', onStop, 'button subtle'));
+  toolbar.append(action('저장 Ctrl+S', onSave, 'button subtle'), action('코드 정리 Ctrl+Shift+F', format, 'button subtle'));
+  const descriptionToggle = action(settings.descriptionView === 'tabs' ? '설명 분할 보기' : '설명 탭 보기', toggleDescriptionView, 'button subtle');
+  toolbar.append(descriptionToggle);
   toolbar.append(action('문제 설명', () => {
-    if (settings.descriptionView === 'tabs') { describe.hidden = false; editorHost.hidden = true; }
-    else describe.hidden = !describe.hidden;
+    if (settings.descriptionView === 'tabs') shell?.showPanelTab?.('problems');
+    else { describe.hidden = !describe.hidden; }
   }, 'button subtle'));
   const preferences = el('details', 'ide-preferences'); preferences.append(el('summary', '', '편집기 설정'));
   const font = labeled('글꼴 크기', settings.fontSize); font.input.type = 'number'; font.input.min = 10; font.input.max = 32;
@@ -94,16 +124,22 @@ export function createCodeWorkbench(monaco, host, { problem, language = 'java', 
       catch (error) { f.input.value = settings.shortcuts[key]; showError(error); }
     }); preferences.append(f.wrap);
   }
-  outer.append(toolbar, preferences, describe, tabs, editorHost, status); host.append(outer);
+  splitRow.append(editorHost, describe);
+  if (shell?.tabStrip) { clear(shell.tabStrip); shell.tabStrip.append(tabs); outer.append(toolbar, splitRow, status); }
+  else outer.append(toolbar, preferences, tabs, splitRow, status);
+  host.append(outer);
+  placeDescription();
   if (problem.files[0]) select(problem.files[0]);
   disposables.push(editor.onDidChangeCursorPosition(event => {
-    if (selected) status.textContent = `${selected.path} · ${language}${!editable && selected.readOnly ? ' · 읽기 전용' : ''} · ${event.position.lineNumber}:${event.position.column}`;
+    shell?.setStatus?.('cursor', `줄 ${event.position.lineNumber}, 열 ${event.position.column}`, { side: 'right' });
+    if (selected && !shell) status.textContent = `${selected.path} · ${language}${!editable && selected.readOnly ? ' · 읽기 전용' : ''} · ${event.position.lineNumber}:${event.position.column}`;
   }));
   bindCommands();
   editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Comma, () => { preferences.open = !preferences.open; });
-  return { editor, selectFile: select, setMarkers: (fileId, markers) => {
-    if (models.has(fileId)) monaco.editor.setModelMarkers(models.get(fileId), 'classtime-compiler', markers);
-  }, setDiagnostics(result) {
+  return { editor, preferences, toolbar, settings, selectFile: select, toggleDescriptionView,
+    setMarkers: (fileId, markers) => {
+      if (models.has(fileId)) monaco.editor.setModelMarkers(models.get(fileId), 'classtime-compiler', markers);
+    }, setDiagnostics(result) {
     markers.clear();
     const details = result.details || [result];
     for (const detail of details) {
@@ -117,5 +153,14 @@ export function createCodeWorkbench(monaco, host, { problem, language = 'java', 
       }
     }
     for (const [id, model] of models) monaco.editor.setModelMarkers(model, 'classtime-compiler', markers.get(id) || []);
-  }, dispose() { if (disposed) return; disposed = true; commandIds.forEach(d => d.dispose()); disposables.forEach(d => d.dispose()); editor.dispose(); models.forEach(m => m.dispose()); } };
+    const total = [...markers.values()].reduce((sum, list) => sum + list.length, 0);
+    shell?.setStatus?.('diagnostics', total ? `⊗ ${total} 오류` : '⊘ 오류 없음', { side: 'left', tone: total ? 'err' : '' });
+    return total;
+  }, dispose() {
+    if (disposed) return; disposed = true;
+    commandIds.forEach(d => d.dispose()); disposables.forEach(d => d.dispose());
+    editor.dispose(); models.forEach(m => m.dispose());
+    if (shell?.tabStrip) clear(shell.tabStrip);
+    describe.remove?.();
+  } };
 }

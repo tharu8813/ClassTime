@@ -1,6 +1,9 @@
 export const IDE_DEFAULTS = Object.freeze({ theme: 'vs-dark', fontSize: 14, minimap: false, lineNumbers: true,
   panelSide: 'left', descriptionView: 'split', reducedMotion: false, sidebarWidth: 285, outputHeight: 210,
+  sidebarCollapsed: false, panelCollapsed: false, activePanelTab: 'console', activeView: 'explorer',
   shortcuts: { save: 'Ctrl+S', run: 'F5', stop: 'Shift+F5', check: 'Ctrl+Enter', format: 'Ctrl+Shift+F', nextFile: 'Ctrl+Tab', palette: 'Ctrl+Shift+P' } });
+export const PANEL_TABS = Object.freeze(['console', 'problems', 'tests', 'diagnostics']);
+export const SIDE_VIEWS = Object.freeze(['explorer', 'properties', 'tests', 'run']);
 export function validateShortcuts(shortcuts) {
   const seen = new Set();
   for (const key of Object.keys(IDE_DEFAULTS.shortcuts)) {
@@ -21,11 +24,21 @@ export function readIdeSettings(storage = globalThis.localStorage) {
       minimap: s.minimap === true, lineNumbers: s.lineNumbers !== false,
       panelSide: s.panelSide === 'right' ? 'right' : 'left', descriptionView: s.descriptionView === 'tabs' ? 'tabs' : 'split',
       reducedMotion: s.reducedMotion === true,
-      sidebarWidth: Number.isFinite(s.sidebarWidth) ? Math.max(220, Math.min(500, s.sidebarWidth)) : 285,
-      outputHeight: Number.isFinite(s.outputHeight) ? Math.max(120, Math.min(500, s.outputHeight)) : 210 };
+      sidebarWidth: Number.isFinite(s.sidebarWidth) ? Math.max(180, Math.min(620, s.sidebarWidth)) : 285,
+      outputHeight: Number.isFinite(s.outputHeight) ? Math.max(90, Math.min(640, s.outputHeight)) : 210,
+      sidebarCollapsed: s.sidebarCollapsed === true, panelCollapsed: s.panelCollapsed === true,
+      activePanelTab: PANEL_TABS.includes(s.activePanelTab) ? s.activePanelTab : 'console',
+      activeView: SIDE_VIEWS.includes(s.activeView) ? s.activeView : 'explorer' };
   } catch { return { ...IDE_DEFAULTS, shortcuts: { ...IDE_DEFAULTS.shortcuts } }; }
 }
 export function writeIdeSettings(settings) {
   localStorage.setItem(`classtime.ide.${globalThis.classtimeSettingsScope || 'teacher'}`, JSON.stringify(settings));
-  document.documentElement.dataset.reducedMotion = String(settings.reducedMotion);
+  applyIdeChrome(settings);
+}
+// Themes and motion are document-wide so Monaco and the surrounding IDE chrome stay in step.
+export function applyIdeChrome(settings) {
+  const root = globalThis.document?.documentElement;
+  if (!root?.dataset) return;
+  root.dataset.reducedMotion = String(settings.reducedMotion);
+  root.dataset.theme = settings.theme === 'vs' ? 'light' : settings.theme === 'hc-black' ? 'contrast' : 'dark';
 }

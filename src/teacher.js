@@ -5,7 +5,8 @@ import 'monaco-editor/languages/definitions/python/register';
 import 'monaco-editor/languages/definitions/cpp/register';
 import 'monaco-editor/languages/definitions/csharp/register';
 import EditorWorker from 'monaco-editor/editor/editor.worker?worker';
-import { api, el, action, clear, shell, badge, toast, showError } from './shared/dom.mjs';
+import { api, el, action, clear, badge, toast, showError } from './shared/dom.mjs';
+import { createIdeShell } from './shared/ide-shell.mjs';
 import './workspace.css';
 import { renderTeacherWorkspace, flushWorkspace, disposeWorkspaceEditor } from './teacher-workspace.mjs';
 import { renderGradebook, disposeGradebook } from './teacher-gradebook.mjs';
@@ -22,7 +23,7 @@ const LANG = {
 };
 const root = document.getElementById('app');
 let course = { id: '', title: '새 코딩 수업', description: '', tasks: [] };
-let selected = -1, editor = null, records = [], mode = 'workspace';
+let selected = -1, editor = null, records = [], mode = 'workspace', ide = null;
 const uuid = () => crypto.randomUUID();
 const createTask = (language = 'java') => ({ id: uuid(), title: '새 문제', language, description: '',
   hint: '', points: 10, starterCode: LANG[language][3], tests: [{ input: '', expectedOutput: '', visibility: 'public' }] });
@@ -38,26 +39,29 @@ function field(label, value, onChange, multi = false) {
 function layout() {
   disposeWorkspaceEditor();
   disposeGradebook();
-  dispose(); clear(root);
-  const outer = shell('teacher', 'EDITOR', '교사용 수업 제작 프로그램');
-  const bar = el('div', 'teacher-header');
-  const title = el('div', 'teacher-title');
-  title.append(el('span', 'section-label', '수업 제작 및 관리'), el('h1', '', 'ClassTime Editor'));
+  dispose(); ide?.dispose(); clear(root);
+  ide = createIdeShell({ role: 'teacher', roleLabel: 'EDITOR', subtitle: 'ClassTime Editor — 교사용 수업 제작',
+    views: ['explorer', 'properties', 'tests', 'run'], panels: ['console', 'problems', 'tests', 'diagnostics'] });
   const tabs = el('div', 'mode-switch');
   const switchMode = async next => { syncCode(); await flushWorkspace(); mode = next; layout(); };
-  tabs.append(action('워크스페이스', () => switchMode('workspace'), `switch-tab ${mode === 'workspace' ? 'active' : ''}`),
-    action('수업 제작', () => switchMode('edit'), `switch-tab ${mode === 'edit' ? 'active' : ''}`),
-    action('공식 성적', () => switchMode('gradebook'), `switch-tab ${mode === 'gradebook' ? 'active' : ''}`),
-    action('이전 제출 결과', () => switchMode('results'), `switch-tab ${mode === 'results' ? 'active' : ''}`));
-  bar.append(title, tabs); outer.append(bar);
-  if (mode === 'workspace') renderTeacherWorkspace(outer, monaco);
-  else if (mode === 'gradebook') renderGradebook(outer, monaco).catch(showError);
-  else if (mode === 'edit') renderEditor(outer); else renderResults(outer);
-  root.append(outer);
+  for (const [id, label] of [['workspace', '워크스페이스'], ['edit', '수업 제작'], ['gradebook', '공식 성적'], ['results', '이전 제출 결과']])
+    tabs.append(action(label, () => switchMode(id), `switch-tab ${mode === id ? 'active' : ''}`));
+  ide.titleActions.append(tabs);
+  ide.setStatus('mode', { workspace: '워크스페이스', edit: '수업 제작', gradebook: '공식 성적', results: '제출 결과' }[mode]);
+  ide.setStatus('offline', '● 오프라인', { side: 'right', tone: 'ok', title: '모든 기능이 인터넷 없이 동작합니다.' });
+  if (mode === 'workspace') renderTeacherWorkspace(ide, monaco);
+  else {
+    ide.sidebarHeading(mode === 'edit' ? '수업 제작' : mode === 'gradebook' ? '공식 성적' : '제출 결과');
+    const host = el('div', 'ide-page-host');
+    ide.editorArea.append(host);
+    if (mode === 'gradebook') renderGradebook(host, monaco).catch(showError);
+    else if (mode === 'edit') renderEditor(host, ide); else renderResults(host);
+  }
+  root.append(ide.element);
 }
-function renderEditor(outer) {
-  const content = el('div', 'teacher-content');
-  const sidebar = el('aside', 'teacher-sidebar');
+function renderEditor(outer, shell) {
+  const content = el('div', shell ? 'ide-page-body' : 'teacher-content');
+  const sidebar = shell ? shell.clearView('explorer') : el('aside', 'teacher-sidebar');
   sidebar.append(el('span', 'section-label', '수업 정보'));
   sidebar.append(field('수업 제목', course.title, v => { course.title = v; }).wrap,
     field('수업 소개', course.description, v => { course.description = v; }, true).wrap);
@@ -95,7 +99,8 @@ function renderEditor(outer) {
       action('문제 추가하기', () => { course.tasks.push(createTask()); selected = 0; layout(); }, 'button primary'));
     canvas.append(empty);
   } else renderTaskEditor(canvas);
-  content.append(sidebar, canvas); outer.append(content);
+  if (shell) content.append(canvas); else content.append(sidebar, canvas);
+  outer.append(content);
 }
 function syncCode() { if (editor && selected >= 0 && course.tasks[selected]) course.tasks[selected].starterCode = editor.getValue(); }
 function renderTaskEditor(canvas) {
