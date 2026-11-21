@@ -47,7 +47,7 @@ export async function bootStudentWorkspace(monaco, root, legacyHome) {
   async function chooseProfile() {
     await flush(); session = null; pending = {}; selected = null;
     const layout = renderShell(), page = el('main', 'results-page start-page'); layout.append(page);
-    const card = el('section', 'start-card'); page.append(card);
+    const card = el('section', 'start-card narrow'); page.append(card);
     card.append(el('h1', '', '학생 로그인'), el('p', 'muted', '이름·반·번호를 확인한 후 내 학습 공간을 엽니다.'));
     const profiles = await api.invoke('student:profiles');
     if (profiles.length) card.append(el('h3', 'start-section', '저장된 프로필'));

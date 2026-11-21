@@ -211,3 +211,79 @@ test('프레임은 보조 기술을 위한 역할과 상태 속성을 노출한�
   assert.equal(splitter.getAttribute('aria-valuenow'), String(ide.settings.sidebarWidth));
   assert.ok(splitter.getAttribute('aria-label'));
 });
+
+test('메뉴 막대는 키보드만으로 열고 이동할 수 있다', async t => {
+  installDom(t);
+  const { createIdeShell } = await import('../src/shared/ide-shell.mjs');
+  let ran = '';
+  const ide = createIdeShell({ role: 'teacher', menus: [
+    { label: '파일', items: [
+      { label: '저장', run: () => { ran = '저장'; } },
+      { separator: true },
+      { label: '닫기', disabled: true, run: () => { ran = '닫기'; } },
+      { label: '내보내기', run: () => { ran = '내보내기'; } }
+    ] },
+    { label: '보기', items: [{ label: '패널', run: () => { ran = '패널'; } }] }
+  ] });
+  t.after(() => ide.dispose());
+  const buttons = ide.element.all(node => node.classList.contains('ide-menu-button'));
+  const lists = ide.element.all(node => node.classList.contains('ide-menu-list'));
+  // One tab stop for the whole bar.
+  assert.equal(buttons[0].tabIndex, 0);
+  assert.equal(buttons[1].tabIndex, -1);
+  const key = (node, k) => node.dispatchEvent(Object.assign(new Event('keydown'), { key: k, preventDefault() {} }));
+  key(buttons[0], 'ArrowDown');
+  assert.equal(lists[0].hidden, false, '아래 화살표가 메뉴를 열어야 한다');
+  assert.equal(buttons[0].getAttribute('aria-expanded'), 'true');
+  const items = lists[0].all(node => node.classList.contains('ide-menu-item'));
+  assert.equal(items[0].focused, true, '첫 항목으로 초점이 가야 한다');
+  key(lists[0], 'ArrowDown');
+  assert.equal(items[2].focused, true, '사용할 수 없는 항목은 건너뛴다');
+  key(lists[0], 'End');
+  items[2].dispatchEvent(new Event('click'));
+  await Promise.resolve();
+  assert.equal(ran, '내보내기');
+  assert.equal(lists[0].hidden, true, '항목 실행 후 메뉴가 닫혀야 한다');
+  // Arrow keys move between menus, Escape returns focus to the menu button.
+  key(buttons[0], 'ArrowDown');
+  key(lists[0], 'ArrowRight');
+  assert.equal(lists[0].hidden, true);
+  assert.equal(lists[1].hidden, false, '오른쪽 화살표가 다음 메뉴를 열어야 한다');
+  assert.equal(buttons[1].tabIndex, 0);
+  key(lists[1], 'Escape');
+  assert.equal(lists[1].hidden, true);
+  assert.equal(buttons[1].focused, true);
+});
+
+test('팔레트는 최근 실행한 명령을 먼저 보여 준다', async t => {
+  const dom = installDom(t);
+  const { createIdeShell } = await import('../src/shared/ide-shell.mjs');
+  const ide = createIdeShell({ role: 'student', menus: [
+    { label: '실행', items: [{ label: '정답 확인', run: () => {} }, { label: '중지', run: () => {} }] }
+  ] });
+  t.after(() => ide.dispose());
+  const labels = () => [...ide.palette.list.children].map(row => row.find(node => node.classList.contains('ide-palette-label')).textContent);
+  ide.openPalette();
+  const before = labels();
+  assert.notEqual(before[0], '중지');
+  // Running a command moves it to the top of the unfiltered list and marks it.
+  ide.palette.input.value = '중지';
+  ide.palette.input.dispatchEvent(new Event('input'));
+  ide.palette.input.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Enter' }));
+  await Promise.resolve();
+  ide.openPalette();
+  assert.equal(labels()[0], '중지', '최근 실행한 명령이 맨 위로 와야 한다');
+  assert.equal(ide.palette.list.children[0].classList.contains('recent'), true);
+  assert.deepEqual(ide.palette.recent(), ['실행/중지']);
+  // The order survives a new frame because it is stored, and typing restores match order.
+  ide.palette.input.value = '정답';
+  ide.palette.input.dispatchEvent(new Event('input'));
+  assert.equal(labels()[0], '정답 확인');
+  const second = createIdeShell({ role: 'student', menus: [
+    { label: '실행', items: [{ label: '정답 확인', run: () => {} }, { label: '중지', run: () => {} }] }
+  ] });
+  t.after(() => second.dispose());
+  second.openPalette();
+  assert.equal([...second.palette.list.children].map(row => row.find(node => node.classList.contains('ide-palette-label')).textContent)[0], '중지');
+  assert.ok(dom.store.get('classtime.palette.recent'));
+});

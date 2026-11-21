@@ -594,3 +594,12 @@ html[data-reduced-motion='true'] *::after {
 .field-warning { color: var(--err); font-size: 11px; }
 .field-warning[hidden] { display: none; }
 .field.has-conflict .field-input { border-color: var(--err); }
+.ide-palette-item.recent .ide-palette-label::after {
+  content: '최근'; margin-left: 8px; padding: 0 5px; border-radius: 8px;
+  background: var(--bg-hover); color: var(--text-dim); font-size: 10px;
+}
+.ide-palette-item.active.recent .ide-palette-label::after, .ide-palette-item.recent:hover:not(:disabled) .ide-palette-label::after { background: rgba(255, 255, 255, 0.18); color: #e9f3ff; }
+.ide-menu-item:focus-visible, .ide-menu-button:focus-visible, .ide-palette-item:focus-visible { outline: 1px solid var(--focus); outline-offset: -2px; }
+.start-card.narrow { max-width: 560px; }
+.start-card .profile-form { display: flex; flex-direction: column; gap: 10px; }
+.start-card .profile-form .field-input { width: 100%; }

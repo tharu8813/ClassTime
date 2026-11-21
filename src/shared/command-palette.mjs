@@ -17,6 +17,20 @@ function score(command, query) {
   return 500;
 }
 
+const RECENT_KEY = 'classtime.palette.recent';
+const RECENT_LIMIT = 8;
+// Recently used commands come first while nothing is typed, so repeat work is one Enter away.
+function readRecent(storage = globalThis.localStorage) {
+  try {
+    const list = JSON.parse(storage?.getItem(RECENT_KEY) || '[]');
+    return Array.isArray(list) ? list.filter(id => typeof id === 'string').slice(0, RECENT_LIMIT) : [];
+  } catch { return []; }
+}
+function writeRecent(list, storage = globalThis.localStorage) {
+  try { storage?.setItem(RECENT_KEY, JSON.stringify(list.slice(0, RECENT_LIMIT))); } catch { /* storage is optional */ }
+}
+const commandId = command => `${command.group || ''}/${command.label}`;
+
 export function createCommandPalette() {
   const overlay = el('div', 'ide-palette-overlay');
   overlay.hidden = true;
@@ -35,14 +49,18 @@ export function createCommandPalette() {
   box.append(input, list, empty);
   overlay.append(box);
 
-  let commands = [], matches = [], active = 0;
+  let commands = [], matches = [], active = 0, recent = readRecent();
 
   function render() {
     const query = String(input.value || '').trim().toLowerCase();
     matches = commands
-      .map(command => ({ command, rank: score(command, query) }))
+      .map(command => ({ command, rank: score(command, query), recent: recent.indexOf(commandId(command)) }))
       .filter(entry => entry.rank >= 0)
-      .sort((a, b) => a.rank - b.rank)
+      .sort((a, b) => {
+        if (a.rank !== b.rank) return a.rank - b.rank;
+        if (a.recent !== b.recent) return (a.recent < 0 ? Infinity : a.recent) - (b.recent < 0 ? Infinity : b.recent);
+        return 0;
+      })
       .slice(0, 50)
       .map(entry => entry.command);
     active = 0;
@@ -53,6 +71,7 @@ export function createCommandPalette() {
       row.type = 'button';
       row.setAttribute('role', 'option');
       if (command.group) row.append(el('span', 'ide-palette-group', command.group));
+      if (!query && recent.includes(commandId(command))) row.classList?.add('recent');
       row.append(el('span', 'ide-palette-label', command.label));
       if (command.shortcut) row.append(el('span', 'ide-palette-shortcut', command.shortcut));
       row.disabled = command.disabled === true;
@@ -75,10 +94,13 @@ export function createCommandPalette() {
   function run(index = active) {
     const command = matches[index];
     if (!command || command.disabled) return;
+    recent = [commandId(command), ...recent.filter(id => id !== commandId(command))].slice(0, RECENT_LIMIT);
+    writeRecent(recent);
     close();
     Promise.resolve().then(command.run).catch(showError);
   }
   function open() {
+    recent = readRecent();
     overlay.hidden = false;
     input.value = '';
     render();
@@ -99,7 +121,7 @@ export function createCommandPalette() {
   return {
     element: overlay, input, list,
     setCommands(next) { commands = (next || []).filter(command => command && command.label && typeof command.run === 'function'); if (!overlay.hidden) render(); },
-    open, close,
+    open, close, recent: () => recent.slice(),
     toggle() { if (overlay.hidden) open(); else close(); },
     get isOpen() { return !overlay.hidden; },
     commands: () => commands.slice()

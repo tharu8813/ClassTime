@@ -228,7 +228,12 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
   const palette = createCommandPalette();
   let openMenu = null, openMenuButton = null, menuCommands = [];
   function closeMenus() {
-    if (openMenu) { openMenu.hidden = true; openMenu = null; }
+    if (openMenu) {
+      openMenu.hidden = true;
+      const pane = menuPanes.find(entry => entry.list === openMenu);
+      if (pane) pane.activeItem = null;
+      openMenu = null;
+    }
     if (openMenuButton) { openMenuButton.setAttribute?.('aria-expanded', 'false'); openMenuButton = null; }
   }
   // Layout commands belong to the frame itself, so the palette offers them in every role.
@@ -254,8 +259,48 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     }
   };
   window.addEventListener('keydown', paletteKey);
+  // Menu bar keyboard model: one tab stop for the whole bar, arrows move between
+  // menus and items, Escape returns focus to the menu that was open.
+  const menuPanes = [];
+  function focusMenuButton(index) {
+    const pane = menuPanes[(index + menuPanes.length) % menuPanes.length];
+    if (!pane) return;
+    for (const other of menuPanes) other.button.tabIndex = other === pane ? 0 : -1;
+    pane.button.focus?.();
+    return pane;
+  }
+  function openMenuPane(pane, { focusFirst = false } = {}) {
+    closeMenus();
+    pane.list.hidden = false;
+    openMenu = pane.list;
+    openMenuButton = pane.button;
+    pane.button.setAttribute('aria-expanded', 'true');
+    focusMenuButton(menuPanes.indexOf(pane));
+    if (focusFirst) focusMenuItem(pane, 0);
+  }
+  function enabledItems(pane) { return pane.items.filter(item => !item.disabled); }
+  function focusMenuItem(pane, index) {
+    const items = enabledItems(pane);
+    if (!items.length) return;
+    const target = items[(index + items.length) % items.length];
+    pane.activeItem = target;
+    target.focus?.();
+  }
+  function stepMenuItem(pane, delta) {
+    const items = enabledItems(pane);
+    if (!items.length) return;
+    const current = items.indexOf(pane.activeItem);
+    focusMenuItem(pane, current < 0 ? (delta > 0 ? 0 : items.length - 1) : current + delta);
+  }
+  function siblingMenu(pane, delta, { keepOpen }) {
+    const next = menuPanes[(menuPanes.indexOf(pane) + delta + menuPanes.length) % menuPanes.length];
+    if (!next) return;
+    if (keepOpen) openMenuPane(next, { focusFirst: true });
+    else { closeMenus(); focusMenuButton(menuPanes.indexOf(next)); }
+  }
   function setMenus(definitions) {
     clear(menubar);
+    menuPanes.length = 0;
     for (const menu of definitions) {
       const wrap = el('div', 'ide-menu');
       const button = el('button', 'ide-menu-button', menu.label);
@@ -278,6 +323,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
           entry.setAttribute('aria-checked', String(item.checked === true));
         }
         entry.disabled = item.disabled === true;
+        entry.tabIndex = -1;
         entry.addEventListener('click', () => {
           closeMenus();
           Promise.resolve().then(item.run).catch(showError);
@@ -291,6 +337,27 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
           list.hidden = false; openMenu = list; openMenuButton = button;
           button.setAttribute('aria-expanded', 'true');
         }
+      });
+      const pane = { button, list, items: list.children ? [...list.children].filter(node => node.tag === 'button' || node.tagName === 'BUTTON') : [], activeItem: null };
+      menuPanes.push(pane);
+      button.tabIndex = menuPanes.length === 1 ? 0 : -1;
+      button.addEventListener('keydown', event => {
+        if (event.key === 'ArrowRight') { event.preventDefault?.(); siblingMenu(pane, 1, { keepOpen: openMenu === pane.list }); }
+        else if (event.key === 'ArrowLeft') { event.preventDefault?.(); siblingMenu(pane, -1, { keepOpen: openMenu === pane.list }); }
+        else if (event.key === 'ArrowDown' || event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault?.();
+          if (openMenu === pane.list) focusMenuItem(pane, 0);
+          else openMenuPane(pane, { focusFirst: true });
+        } else if (event.key === 'Escape' && openMenu === pane.list) { event.preventDefault?.(); closeMenus(); }
+      });
+      list.addEventListener('keydown', event => {
+        if (event.key === 'ArrowDown') { event.preventDefault?.(); stepMenuItem(pane, 1); }
+        else if (event.key === 'ArrowUp') { event.preventDefault?.(); stepMenuItem(pane, -1); }
+        else if (event.key === 'Home') { event.preventDefault?.(); focusMenuItem(pane, 0); }
+        else if (event.key === 'End') { event.preventDefault?.(); focusMenuItem(pane, enabledItems(pane).length - 1); }
+        else if (event.key === 'ArrowRight') { event.preventDefault?.(); siblingMenu(pane, 1, { keepOpen: true }); }
+        else if (event.key === 'ArrowLeft') { event.preventDefault?.(); siblingMenu(pane, -1, { keepOpen: true }); }
+        else if (event.key === 'Escape' || event.key === 'Tab') { closeMenus(); pane.button.focus?.(); }
       });
       wrap.append(button, list);
       menubar.append(wrap);
