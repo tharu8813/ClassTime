@@ -74,6 +74,22 @@
           "endsPattern": "^CLASSTIME_DEBUG_READY$"
         }
       }
+    },
+    {
+      "label": "ClassTime: 디버그 호스트 종료",
+      "type": "process",
+      "command": "node",
+      "args": [
+        "scripts/vscode-debug-stop.cjs"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "silent",
+        "panel": "dedicated"
+      },
+      "problemMatcher": []
     }
   ]
 }

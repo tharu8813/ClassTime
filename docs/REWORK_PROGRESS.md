@@ -290,3 +290,24 @@ Phase 1 전체를 완료 처리하지 않는다. 다음 구현은 위 저장·�
 
 - 스크린 리더(NVDA 등) 실사용 점검.
 - PR #3 분리 여부 결정.
+
+## VS Code 디버깅 점검 (2026-11-22)
+
+`.vscode`의 `launch.json`·`tasks.json`·`settings.json`·`extensions.json`을 읽고, 디버그 호스트(`scripts/vscode-debug-host.cjs`)를 실제로 실행해 확인했다.
+
+### 정상 동작
+
+- `node scripts/vscode-debug-host.cjs teacher|student`는 UI를 빌드하고 Electron을 `--inspect=127.0.0.1:9229 --remote-debugging-port=9222`로 띄운 뒤, 역할에 맞는 화면 대상이 보일 때만 `CLASSTIME_DEBUG_READY`를 출력한다. 교사·학생 모두 준비 완료까지 확인했고 대상 URL은 `classtime://app/src/<역할>.html`, 메인 프로세스 검사기도 9229에서 응답했다.
+- 포트가 이미 사용 중이면 시작 전에 이유를 설명하고 멈춘다.
+
+### 고친 문제
+
+1. **화면(Renderer) 디버깅에서 소스 맵이 연결되지 않음.** 앱은 `classtime://` 사용자 스킴으로 서비스된다. 소스 맵 자체는 정상 제공되지만(요청 200), 그 안의 경로는 `classtime://app/src/...`로 풀린다. js-debug는 기본값으로 이 스킴을 작업 폴더에 대응시키지 않고(`sourceMapPathOverrides`), `resolveSourceMapLocations`가 `${workspaceFolder}/**`로 제한되어 있어 소스 맵을 아예 불러오지 않는다. 즉 `src/*.mjs`에 찍은 중단점이 붙지 않는다. 두 설정을 추가해 `classtime://app/src/*` → `${workspaceFolder}/src/*`로 연결하고 `classtime://**`를 허용했다.
+2. **디버깅을 멈춰도 앱과 호스트가 남아 포트를 붙잡음.** 다음 F5가 "포트가 이미 사용 중" 오류로 실패한다. `scripts/vscode-debug-stop.cjs`를 추가하고 세 컴파운드에 `postDebugTask`로 연결했다. 이 스크립트는 명령줄에 `--classtime-vscode-debug` 표시가 있는 프로세스만 종료하므로 사용자의 다른 Electron·Node 창은 건드리지 않는다. 실행 중인 디버그 세션에 적용해 9222·9229가 해제되는 것을 확인했다.
+3. 단위 테스트 구성이 `tests/course-v2.test.cjs` 한 파일로 고정되어 있었다. 열려 있는 파일을 그대로 디버깅하는 "현재 테스트 파일" 구성을 추가했다.
+
+### 검증
+
+- 교사·학생 디버그 호스트를 각각 실행해 준비 완료 → 대상 확인 → 종료 스크립트로 정리까지 확인했다.
+- `node --test --test-timeout=180000 --test-concurrency=2 tests/*.test.cjs`: 142개 중 137개 통과, C/C++ 도구 미설치로 5개 건너뜀, 실패 0개. 새 검사는 소스 맵 연결 설정, 컴파운드의 종료 task 연결, 종료 대상 선별(표시가 붙은 프로세스만)을 확인한다.
+- VS Code UI에서의 중단점 적중 자체는 이 환경에서 실행할 수 없어 확인하지 못했다. 설정 수정 후 F5로 한 번 확인이 필요하다.
