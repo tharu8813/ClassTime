@@ -1,5 +1,6 @@
 import { el, clear, showError } from './dom.mjs';
-import { readIdeSettings, writeIdeSettings, applyIdeChrome, PANEL_TABS, SIDE_VIEWS } from './ide-settings.mjs';
+import { readIdeSettings, writeIdeSettings, applyIdeChrome, matchesShortcut, PANEL_TABS, SIDE_VIEWS } from './ide-settings.mjs';
+import { createCommandPalette } from './command-palette.mjs';
 
 // A single IDE frame for both roles: menu bar, activity bar, dockable side panel,
 // editor area with file tabs, bottom output panel and a status bar (REWORK 5.1, Q38).
@@ -20,6 +21,7 @@ function dragHandle(className, onMove, onDone, orientation) {
   const handle = el('div', `ide-splitter ${className}`);
   handle.setAttribute('role', 'separator');
   handle.setAttribute('aria-orientation', orientation);
+  handle.setAttribute('aria-label', orientation === 'vertical' ? '사이드 패널 너비 조절' : '하단 패널 높이 조절');
   handle.tabIndex = 0;
   let active = false;
   const move = event => { if (active) { onMove(event); event.preventDefault?.(); } };
@@ -50,6 +52,8 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
   brand.append(el('span', 'ide-logo', 'CT'), el('span', 'ide-product', title));
   if (roleLabel) brand.append(el('span', 'ide-role', roleLabel));
   const menubar = el('nav', 'ide-menubar');
+  menubar.setAttribute('role', 'menubar');
+  menubar.setAttribute('aria-label', '주 메뉴');
   const titleCenter = el('div', 'ide-window-title', subtitle);
   const titleActions = el('div', 'ide-title-actions');
   titlebar.append(brand, menubar, titleCenter, titleActions);
@@ -59,7 +63,11 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
 
   const body = el('div', 'ide-body');
   const activityBar = el('div', 'ide-activitybar');
+  activityBar.setAttribute('role', 'tablist');
+  activityBar.setAttribute('aria-label', '사이드 뷰 선택');
+  activityBar.setAttribute('aria-orientation', 'vertical');
   const sidebar = el('aside', 'ide-sidebar');
+  sidebar.setAttribute('aria-label', '사이드 패널');
   const sidebarTitle = el('div', 'ide-sidebar-title');
   const sidebarHeading = el('span', 'ide-sidebar-heading', '탐색기');
   const sidebarTools = el('div', 'ide-sidebar-tools');
@@ -74,13 +82,18 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
   const panel = el('div', 'ide-panel');
   const panelTabs = el('div', 'ide-panel-tabs');
   const panelTabList = el('div', 'ide-panel-tablist');
+  panelTabList.setAttribute('role', 'tablist');
+  panelTabList.setAttribute('aria-label', '하단 패널 탭');
   const panelTools = el('div', 'ide-panel-tools');
   panelTabs.append(panelTabList, panelTools);
   const panelBody = el('div', 'ide-panel-body');
   panel.append(panelTabs, panelBody);
 
   const statusBar = el('footer', 'ide-statusbar');
+  statusBar.setAttribute('role', 'contentinfo');
+  statusBar.setAttribute('aria-label', '상태 표시줄');
   const statusLeft = el('div', 'ide-status-left');
+  statusLeft.setAttribute('aria-live', 'polite');
   const statusRight = el('div', 'ide-status-right');
   statusBar.append(statusLeft, statusRight);
 
@@ -95,12 +108,18 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     writeIdeSettings(settings);
     sidebarHeading.textContent = VIEW_LABELS[id] || id;
     for (const [key, node] of viewBodies) node.hidden = key !== id;
-    for (const [key, button] of viewButtons) button.classList?.toggle('active', key === id);
+    for (const [key, button] of viewButtons) {
+      button.classList?.toggle('active', key === id);
+      button.setAttribute?.('aria-selected', String(key === id));
+    }
     applyLayout();
   }
   for (const id of views) {
     const view = el('div', 'ide-view');
     view.dataset.view = id;
+    view.id = `ide-view-${id}`;
+    view.setAttribute('role', 'tabpanel');
+    view.setAttribute('aria-label', VIEW_LABELS[id] || id);
     view.hidden = true;
     viewBodies.set(id, view);
     sidebarBody.append(view);
@@ -108,6 +127,8 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
       if (settings.activeView === id && !settings.sidebarCollapsed) toggleSidebar();
       else showView(id);
     }, 'ide-activity-item');
+    button.setAttribute('role', 'tab');
+    button.setAttribute('aria-controls', `ide-view-${id}`);
     viewButtons.set(id, button);
     activityBar.append(button);
   }
@@ -123,17 +144,25 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     if (!restore) settings.panelCollapsed = false;
     writeIdeSettings(settings);
     for (const [key, node] of panelBodies) node.hidden = key !== id;
-    for (const [key, button] of panelButtons) button.classList?.toggle('active', key === id);
+    for (const [key, button] of panelButtons) {
+      button.classList?.toggle('active', key === id);
+      button.setAttribute?.('aria-selected', String(key === id));
+    }
     applyLayout();
   }
   for (const id of panels) {
     const content = el('div', 'ide-panel-view');
     content.dataset.panel = id;
+    content.id = `ide-panel-${id}`;
+    content.setAttribute('role', 'tabpanel');
+    content.setAttribute('aria-label', PANEL_LABELS[id] || id);
     content.hidden = true;
     panelBodies.set(id, content);
     panelBody.append(content);
     const button = el('button', 'ide-panel-tab', PANEL_LABELS[id] || id);
     button.type = 'button';
+    button.setAttribute('role', 'tab');
+    button.setAttribute('aria-controls', `ide-panel-${id}`);
     button.addEventListener('click', () => showPanelTab(id));
     panelButtons.set(id, button);
     panelTabList.append(button);
@@ -164,6 +193,13 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     panelBody.hidden = settings.panelCollapsed;
     panelSplit.handle.hidden = settings.panelCollapsed;
     panelFold.textContent = settings.panelCollapsed ? '▲' : '▼';
+    panelFold.setAttribute?.('aria-expanded', String(!settings.panelCollapsed));
+    sideSplit.handle.setAttribute?.('aria-valuenow', String(settings.sidebarWidth));
+    sideSplit.handle.setAttribute?.('aria-valuemin', '180');
+    sideSplit.handle.setAttribute?.('aria-valuemax', '620');
+    panelSplit.handle.setAttribute?.('aria-valuenow', String(settings.outputHeight));
+    panelSplit.handle.setAttribute?.('aria-valuemin', '90');
+    panelSplit.handle.setAttribute?.('aria-valuemax', '640');
   }
 
   const sideSplit = dragHandle('ide-splitter-vertical', event => {
@@ -189,17 +225,46 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
   else body.append(activityBar, sidebar, sideSplit.handle, main);
 
   // -- menu bar ---------------------------------------------------------
-  let openMenu = null;
-  function closeMenus() { if (openMenu) { openMenu.hidden = true; openMenu = null; } }
+  const palette = createCommandPalette();
+  let openMenu = null, openMenuButton = null, menuCommands = [];
+  function closeMenus() {
+    if (openMenu) { openMenu.hidden = true; openMenu = null; }
+    if (openMenuButton) { openMenuButton.setAttribute?.('aria-expanded', 'false'); openMenuButton = null; }
+  }
+  // Layout commands belong to the frame itself, so the palette offers them in every role.
+  function frameCommands() {
+    const list = [
+      { group: '보기', label: '사이드 패널 접기/펼치기', shortcut: 'Ctrl+B', run: toggleSidebar },
+      { group: '보기', label: '하단 패널 접기/펼치기', shortcut: 'Ctrl+J', run: togglePanel },
+      { group: '보기', label: `사이드 패널을 ${settings.panelSide === 'left' ? '오른쪽' : '왼쪽'}으로 이동`, run: () => dockSidebar(settings.panelSide === 'left' ? 'right' : 'left') }
+    ];
+    for (const id of viewBodies.keys()) list.push({ group: '보기', label: `${VIEW_LABELS[id] || id} 뷰 열기`, run: () => showView(id) });
+    for (const id of panelBodies.keys()) list.push({ group: '패널', label: `${PANEL_LABELS[id] || id} 패널 열기`, run: () => showPanelTab(id) });
+    return list;
+  }
+  function refreshCommands() { palette.setCommands([...menuCommands, ...frameCommands()]); }
   window.addEventListener('click', event => { if (openMenu && !menubar.contains?.(event.target)) closeMenus(); });
   window.addEventListener('keydown', event => { if (event.key === 'Escape') closeMenus(); });
+  const paletteKey = event => {
+    if (event.key === 'F1' || matchesShortcut(event, settings.shortcuts.palette)) {
+      event.preventDefault?.();
+      closeMenus();
+      refreshCommands();
+      palette.toggle();
+    }
+  };
+  window.addEventListener('keydown', paletteKey);
   function setMenus(definitions) {
     clear(menubar);
     for (const menu of definitions) {
       const wrap = el('div', 'ide-menu');
       const button = el('button', 'ide-menu-button', menu.label);
       button.type = 'button';
+      button.setAttribute('aria-haspopup', 'true');
+      button.setAttribute('aria-expanded', 'false');
       const list = el('div', 'ide-menu-list');
+      list.setAttribute('role', 'menu');
+      list.setAttribute('aria-label', menu.label);
       list.hidden = true;
       for (const item of menu.items || []) {
         if (item.separator) { list.append(el('div', 'ide-menu-separator')); continue; }
@@ -207,7 +272,11 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
         entry.type = 'button';
         entry.append(el('span', 'ide-menu-label', item.label));
         if (item.shortcut) entry.append(el('span', 'ide-menu-shortcut', item.shortcut));
-        if (item.checked !== undefined) entry.classList?.add(item.checked ? 'checked' : 'unchecked');
+        entry.setAttribute('role', 'menuitem');
+        if (item.checked !== undefined) {
+          entry.classList?.add(item.checked ? 'checked' : 'unchecked');
+          entry.setAttribute('aria-checked', String(item.checked === true));
+        }
         entry.disabled = item.disabled === true;
         entry.addEventListener('click', () => {
           closeMenus();
@@ -218,11 +287,19 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
       button.addEventListener('click', () => {
         const wasOpen = openMenu === list;
         closeMenus();
-        if (!wasOpen) { list.hidden = false; openMenu = list; }
+        if (!wasOpen) {
+          list.hidden = false; openMenu = list; openMenuButton = button;
+          button.setAttribute('aria-expanded', 'true');
+        }
       });
       wrap.append(button, list);
       menubar.append(wrap);
     }
+    // The palette mirrors the menus, so each role declares its commands only once.
+    menuCommands = (definitions || []).flatMap(menu => (menu.items || [])
+      .filter(item => !item.separator && typeof item.run === 'function')
+      .map(item => ({ group: menu.label, label: item.label, shortcut: item.shortcut, disabled: item.disabled === true, run: item.run })));
+    refreshCommands();
   }
   setMenus(menus);
 
@@ -243,7 +320,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     return item;
   }
 
-  outer.append(titlebar, toasts, body, statusBar);
+  outer.append(titlebar, toasts, body, statusBar, palette.element);
   showView(settings.activeView, { restore: true });
   showPanelTab(settings.activePanelTab, { restore: true });
   applyLayout();
@@ -254,11 +331,15 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     view: id => viewBodies.get(id),
     panelView: id => panelBodies.get(id),
     showView, showPanelTab, setMenus, setStatus, toggleSidebar, togglePanel, dockSidebar,
+    palette, openPalette: () => { refreshCommands(); palette.open(); },
     setSubtitle: text => { titleCenter.textContent = text || ''; },
     sidebarHeading: text => { sidebarHeading.textContent = text; },
     clearView(id) { const node = viewBodies.get(id); if (node) clear(node); return node; },
     clearPanel(id) { const node = panelBodies.get(id); if (node) clear(node); return node; },
-    dispose() { sideSplit.release(); panelSplit.release(); closeMenus(); }
+    dispose() {
+      sideSplit.release(); panelSplit.release(); closeMenus(); palette.close();
+      globalThis.window?.removeEventListener?.('keydown', paletteKey);
+    }
   };
 }
 

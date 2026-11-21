@@ -21,6 +21,7 @@ const LANG = {
   cpp: ['C++', 'main.cpp', 'cpp', '#include <iostream>\n\nint main() {\n    // 코드를 작성하세요.\n    return 0;\n}\n'],
   csharp: ['C#', 'Program.cs', 'csharp', 'using System;\n\nConsole.WriteLine("Hello, ClassTime!");\n']
 };
+const MODE_LABELS = { workspace: '워크스페이스', edit: '수업 제작', gradebook: '공식 성적', results: '이전 제출 결과' };
 const root = document.getElementById('app');
 let course = { id: '', title: '새 코딩 수업', description: '', tasks: [] };
 let selected = -1, editor = null, records = [], mode = 'workspace', ide = null;
@@ -43,54 +44,103 @@ function layout() {
   ide = createIdeShell({ role: 'teacher', roleLabel: 'EDITOR', subtitle: 'ClassTime Editor — 교사용 수업 제작',
     views: ['explorer', 'properties', 'tests', 'run'], panels: ['console', 'problems', 'tests', 'diagnostics'] });
   const tabs = el('div', 'mode-switch');
-  const switchMode = async next => { syncCode(); await flushWorkspace(); mode = next; layout(); };
-  for (const [id, label] of [['workspace', '워크스페이스'], ['edit', '수업 제작'], ['gradebook', '공식 성적'], ['results', '이전 제출 결과']])
+  for (const [id, label] of Object.entries(MODE_LABELS))
     tabs.append(action(label, () => switchMode(id), `switch-tab ${mode === id ? 'active' : ''}`));
   ide.titleActions.append(tabs);
-  ide.setStatus('mode', { workspace: '워크스페이스', edit: '수업 제작', gradebook: '공식 성적', results: '제출 결과' }[mode]);
+  ide.setStatus('mode', MODE_LABELS[mode]);
   ide.setStatus('offline', '● 오프라인', { side: 'right', tone: 'ok', title: '모든 기능이 인터넷 없이 동작합니다.' });
   if (mode === 'workspace') renderTeacherWorkspace(ide, monaco);
   else {
-    ide.sidebarHeading(mode === 'edit' ? '수업 제작' : mode === 'gradebook' ? '공식 성적' : '제출 결과');
+    ide.sidebarHeading(MODE_LABELS[mode]);
     const host = el('div', 'ide-page-host');
     ide.editorArea.append(host);
-    if (mode === 'gradebook') renderGradebook(host, monaco).catch(showError);
+    if (mode === 'gradebook') { ide.setMenus([viewMenu(), gotoMenu()]); renderGradebook(host, monaco).catch(showError); }
     else if (mode === 'edit') renderEditor(host, ide); else renderResults(host);
   }
   root.append(ide.element);
 }
+const switchMode = async next => { syncCode(); await flushWorkspace(); mode = next; layout(); };
+// Every mode gets the same view and navigation menus, so the menu bar is never empty
+// and the command palette (Ctrl+Shift+P) can reach each command by name.
+function viewMenu() {
+  return { label: '보기', items: [
+    { label: '사이드 패널 접기/펼치기', shortcut: 'Ctrl+B', run: () => ide.toggleSidebar() },
+    { label: '하단 패널 접기/펼치기', shortcut: 'Ctrl+J', run: () => ide.togglePanel() },
+    { label: '명령 팔레트', shortcut: 'Ctrl+Shift+P', run: () => ide.openPalette() },
+    { label: '사이드 패널 좌우 이동', run: () => ide.dockSidebar(ide.settings.panelSide === 'left' ? 'right' : 'left') },
+    { separator: true },
+    { label: '탐색기 보기', run: () => ide.showView('explorer') },
+    { label: '속성 보기', run: () => ide.showView('properties') }
+  ] };
+}
+function gotoMenu() {
+  return { label: '이동', items: Object.entries(MODE_LABELS)
+    .map(([id, label]) => ({ label, checked: mode === id, run: () => switchMode(id) })) };
+}
 function renderEditor(outer, shell) {
   const content = el('div', shell ? 'ide-page-body' : 'teacher-content');
   const sidebar = shell ? shell.clearView('explorer') : el('aside', 'teacher-sidebar');
-  sidebar.append(el('span', 'section-label', '수업 정보'));
-  sidebar.append(field('수업 제목', course.title, v => { course.title = v; }).wrap,
-    field('수업 소개', course.description, v => { course.description = v; }, true).wrap);
-  const fileActions = el('div', 'stack-gap');
-  fileActions.append(action('기존 수업 불러오기', async () => {
+  const openLesson = async () => {
     const file = await api.invoke('lesson:open'); if (!file) return;
     course = { id: file.id, title: file.title, description: file.description || '',
       tasks: file.tasks.map(t => ({ ...t, tests: t.tests.map(test => ({ ...test })) })) };
     selected = course.tasks.length ? 0 : -1; layout(); toast('수업 파일을 불러왔어요.', 'success');
-  }, 'button subtle full'));
-  fileActions.append(action('수업 파일 저장', async () => {
+  };
+  const saveLesson = async () => {
     if (!course.title.trim()) throw new Error('수업 제목을 입력하세요.');
     if (!course.tasks.length) throw new Error('문제를 하나 이상 추가하세요.');
     syncCode();
     const saved = await api.invoke('lesson:save', course);
     if (saved) { course.id = saved.lesson.id; toast('수업 파일을 저장했어요. 학생에게 전달할 수 있습니다.', 'success'); }
-  }, 'button primary full'));
-  sidebar.append(fileActions);
-  const row = el('div', 'space-between');
-  row.append(el('span', 'section-label', `문제 목록 (${course.tasks.length})`),
-    action('+ 추가', () => { syncCode(); course.tasks.push(createTask()); selected = course.tasks.length - 1; layout(); }, 'button compact primary'));
-  sidebar.append(row);
-  const list = el('nav', 'teacher-task-list');
+  };
+  const addTask = () => { syncCode(); course.tasks.push(createTask()); selected = course.tasks.length - 1; layout(); };
+  const removeTask = () => {
+    if (selected < 0 || !course.tasks.length) return;
+    if (!confirm('이 문제를 삭제할까요?')) return;
+    course.tasks.splice(selected, 1); selected = Math.min(selected, course.tasks.length - 1); layout();
+  };
+  if (shell) {
+    shell.setMenus([
+      { label: '파일', items: [
+        { label: '기존 수업 불러오기', run: openLesson },
+        { label: '수업 파일 저장', shortcut: 'Ctrl+S', run: saveLesson }
+      ] },
+      { label: '문제', items: [
+        { label: '문제 추가', run: addTask },
+        { label: '선택한 문제 삭제', disabled: selected < 0, run: removeTask }
+      ] },
+      viewMenu(), gotoMenu()
+    ]);
+    clear(shell.sidebarTools);
+    const addButton = action('+', addTask, 'ide-icon-button');
+    addButton.title = '문제 추가';
+    shell.sidebarTools.append(addButton);
+    shell.setStatus('counts', `문제 ${course.tasks.length}개`, { side: 'right' });
+  }
+  // The explorer holds only the lesson tree; lesson fields live in the properties view.
+  const tree = el('nav', 'ide-tree');
+  const lessonRow = action('', () => { syncCode(); selected = -1; shell?.showView('properties'); layout(); },
+    `ide-tree-group ${selected < 0 ? 'selected' : ''}`);
+  lessonRow.append(el('span', 'nav-index', '▤'), el('span', 'nav-task-title', course.title || '이름 없는 수업'));
+  tree.append(lessonRow);
   course.tasks.forEach((t, index) => {
-    const item = action('', () => { syncCode(); selected = index; layout(); }, `nav-task ${selected === index ? 'selected' : ''}`);
+    const item = action('', () => { syncCode(); selected = index; layout(); },
+      `nav-task ide-tree-indent ${selected === index ? 'selected' : ''}`);
     item.append(el('span', 'nav-index', String(index + 1)), el('span', 'nav-task-title', t.title), badge(LANG[t.language][0]));
-    list.append(item);
+    tree.append(item);
   });
-  sidebar.append(list);
+  if (!course.tasks.length) tree.append(el('p', 'small-muted ide-tree-indent', '문제가 없어요. + 버튼으로 추가하세요.'));
+  sidebar.append(tree);
+  const info = shell ? shell.clearView('properties') : sidebar;
+  info.append(el('span', 'section-label', '수업 정보'));
+  info.append(field('수업 제목', course.title, v => {
+    course.title = v;
+    lessonRow.querySelector('.nav-task-title').textContent = v || '이름 없는 수업';
+  }).wrap, field('수업 소개', course.description, v => { course.description = v; }, true).wrap);
+  const fileActions = el('div', 'stack-gap');
+  fileActions.append(action('기존 수업 불러오기', openLesson, 'button subtle full'));
+  fileActions.append(action('수업 파일 저장', saveLesson, 'button primary full'));
+  info.append(fileActions);
   const canvas = el('main', 'teacher-canvas');
   if (selected < 0 || !course.tasks.length) {
     const empty = el('div', 'teacher-empty'); empty.append(el('div', 'illustration-symbol', '+'),
@@ -172,19 +222,25 @@ function renderTaskEditor(canvas) {
 }
 function renderResults(outer) {
   const page = el('main', 'results-page');
+  const openResults = async () => {
+    const loaded = await api.invoke('result:open-many'); if (!loaded) return;
+    records = loaded; layout(); toast(`${loaded.length}개 결과를 불러왔어요.`, 'success');
+  };
+  const exportCsv = async () => {
+    if (!records.some(r => r.result)) throw new Error('내보낼 결과가 없습니다.');
+    const file = await api.invoke('report:csv', records);
+    if (file) toast('CSV 결과가 저장됐어요.', 'success');
+  };
+  ide?.setMenus([{ label: '파일', items: [
+    { label: '결과 파일 여러 개 열기', run: openResults },
+    { label: 'CSV 내보내기', disabled: !records.length, run: exportCsv }
+  ] }, viewMenu(), gotoMenu()]);
   const overview = el('div', 'space-between');
   const left = el('div'); left.append(el('h2', '', '제출 파일 확인'),
     el('p', 'muted', '여러 학생의 .classresult 파일을 한 번에 불러와 성적을 비교하세요.'));
   const right = el('div', 'row-buttons');
-  right.append(action('결과 파일 여러 개 열기', async () => {
-    const loaded = await api.invoke('result:open-many'); if (!loaded) return;
-    records = loaded; layout(); toast(`${records.length}개 결과를 불러왔어요.`, 'success');
-  }, 'button primary'));
-  right.append(action('CSV 내보내기', async () => {
-    if (!records.some(r => r.result)) throw new Error('내보낼 결과가 없습니다.');
-    const file = await api.invoke('report:csv', records);
-    if (file) toast('CSV 결과가 저장됐어요.', 'success');
-  }, 'button subtle'));
+  right.append(action('결과 파일 여러 개 열기', openResults, 'button primary'));
+  right.append(action('CSV 내보내기', exportCsv, 'button subtle'));
   overview.append(left, right); page.append(overview);
   if (!records.length) {
     const empty = el('div', 'teacher-empty'); empty.append(el('div', 'illustration-symbol', '▤'),
@@ -218,4 +274,10 @@ function renderResults(outer) {
   page.append(el('p', 'warning-note', '오프라인 제출 결과는 수정·위조할 수 있습니다. 참고용 학습 기록으로 사용하세요.'));
   outer.append(page);
 }
+// Layout shortcuts are registered once at boot so re-rendering never stacks listeners.
+window.addEventListener('keydown', event => {
+  if (!ide || !event.ctrlKey || event.shiftKey || event.altKey) return;
+  if (event.key === 'b') { event.preventDefault(); ide.toggleSidebar(); }
+  if (event.key === 'j') { event.preventDefault(); ide.togglePanel(); }
+});
 layout();

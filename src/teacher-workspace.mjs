@@ -89,6 +89,7 @@ export function renderTeacherWorkspace(outer, monaco) {
       { label: '보기', items: [
         { label: '탐색기 표시/숨기기', shortcut: 'Ctrl+B', run: ide.toggleSidebar },
         { label: '패널 표시/숨기기', shortcut: 'Ctrl+J', run: ide.togglePanel },
+        { label: '명령 팔레트', shortcut: 'Ctrl+Shift+P', run: () => ide.openPalette() },
         { label: '패널 좌우 이동', run: () => { ide.dockSidebar(ide.settings.panelSide === 'left' ? 'right' : 'left'); render(); } }
       ] }
     ]);
@@ -264,6 +265,7 @@ export function renderTeacherWorkspace(outer, monaco) {
         { label: '보기', items: [
           { label: '탐색기 표시/숨기기', shortcut: 'Ctrl+B', run: ide.toggleSidebar },
           { label: '패널 표시/숨기기', shortcut: 'Ctrl+J', run: ide.togglePanel },
+          { label: '명령 팔레트', shortcut: 'Ctrl+Shift+P', run: () => ide.openPalette() },
           { label: '패널 좌우 이동', run: () => { ide.dockSidebar(ide.settings.panelSide === 'left' ? 'right' : 'left'); render(); } },
           { separator: true },
           { label: '문제 설명 분할/탭 전환', run: () => workbench?.toggleDescriptionView() },

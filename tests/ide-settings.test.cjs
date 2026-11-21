@@ -8,3 +8,21 @@ test('개인 편집기 설정은 정책을 포함하지 않고 잘못된 값과 
   assert.throws(() => validateShortcuts({ ...IDE_DEFAULTS.shortcuts, run: 'Shift+Ctrl+F' }), /충돌|예약/);
   assert.throws(() => validateShortcuts({ ...IDE_DEFAULTS.shortcuts, run: 'anything' }), /형식/);
 });
+test('단축키 충돌은 충돌한 두 동작 모두에 안내 문구를 만든다', async () => {
+  const { shortcutIssues, matchesShortcut, canonicalShortcut, IDE_DEFAULTS } = await import('../src/shared/ide-settings.mjs');
+  const issues = shortcutIssues({ ...IDE_DEFAULTS.shortcuts, run: 'Ctrl+S' });
+  assert.match(issues.run, /충돌/);
+  assert.match(issues.save, /충돌/);
+  assert.match(issues.run, /저장/, '충돌 상대 동작의 이름을 알려야 한다');
+  assert.equal(issues.check, undefined);
+  // 예약된 조합과 형식 오류는 해당 항목에만 표시한다.
+  assert.match(shortcutIssues({ ...IDE_DEFAULTS.shortcuts, run: 'Shift+Ctrl+F' }).run, /충돌|예약/);
+  assert.match(shortcutIssues({ ...IDE_DEFAULTS.shortcuts, format: 'Ctrl+K', run: 'Shift+Ctrl+F' }).run, /예약/);
+  assert.match(shortcutIssues({ ...IDE_DEFAULTS.shortcuts, run: 'nope' }).run, /형식/);
+  assert.deepEqual(shortcutIssues(IDE_DEFAULTS.shortcuts), {});
+  assert.equal(canonicalShortcut('Shift+Ctrl+F'), 'Ctrl+Shift+F');
+  assert.equal(matchesShortcut({ ctrlKey: true, shiftKey: true, key: 'p' }, 'Ctrl+Shift+P'), true);
+  assert.equal(matchesShortcut({ ctrlKey: true, key: 'p' }, 'Ctrl+Shift+P'), false);
+  assert.equal(matchesShortcut({ key: 'F5' }, 'F5'), true);
+  assert.equal(matchesShortcut({ ctrlKey: true, key: 'F5' }, 'F5'), false);
+});

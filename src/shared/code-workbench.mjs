@@ -1,6 +1,6 @@
 import { el, action, clear, labeled, showError } from './dom.mjs';
 import { formatJava } from './java-format.mjs';
-import { readIdeSettings, writeIdeSettings, validateShortcuts } from './ide-settings.mjs';
+import { readIdeSettings, writeIdeSettings, validateShortcuts, shortcutIssues, SHORTCUT_LABELS } from './ide-settings.mjs';
 
 const languages = { java: 'java', python: 'python', c: 'cpp', cpp: 'cpp', csharp: 'csharp' };
 export function renderMarkdown(host, text) {
@@ -107,7 +107,7 @@ export function createCodeWorkbench(monaco, host, { problem, language = 'java', 
   let commandIds = [];
   const callbacks = { save: onSave, run: onRun, stop: onStop, check: onCheck, format,
     nextFile: () => { const index = problem.files.indexOf(selected); if (problem.files.length) select(problem.files[(index + 1) % problem.files.length]); },
-    palette: () => editor.trigger('classtime', 'editor.action.quickCommand') };
+    palette: () => (shell?.openPalette ? shell.openPalette() : editor.trigger('classtime', 'editor.action.quickCommand')) };
   function bindCommands() {
     commandIds.forEach(command => command.dispose()); commandIds = [];
     for (const [key, binding] of Object.entries(settings.shortcuts)) {
@@ -117,13 +117,43 @@ export function createCodeWorkbench(monaco, host, { problem, language = 'java', 
       commandIds.push(editor.addAction({ id: `classtime-${key}`, label: `ClassTime ${key}`, keybindings: [value], run: () => Promise.resolve(callbacks[key]()).catch(showError) }));
     }
   }
-  for (const [key, title] of [['save', '저장'], ['run', '실행'], ['stop', '중지'], ['check', '정답 확인'], ['format', '코드 정리'], ['nextFile', '파일 탭 전환'], ['palette', '명령 팔레트']]) {
-    const f = labeled(`${title} 단축키`, settings.shortcuts[key]);
-    f.input.addEventListener('change', () => {
-      try { settings.shortcuts = validateShortcuts({ ...settings.shortcuts, [key]: f.input.value }); writeIdeSettings(settings); bindCommands(); }
-      catch (error) { f.input.value = settings.shortcuts[key]; showError(error); }
-    }); preferences.append(f.wrap);
+  // Shortcut fields warn in place: a conflict marks both actions, not just the edited field.
+  const shortcutFields = new Map();
+  function showShortcutIssues(draft = settings.shortcuts) {
+    const issues = shortcutIssues(draft);
+    for (const [key, entry] of shortcutFields) {
+      const message = issues[key] || '';
+      entry.warning.textContent = message;
+      entry.warning.hidden = !message;
+      entry.wrap.classList?.toggle('has-conflict', Boolean(message));
+      entry.input.setAttribute('aria-invalid', String(Boolean(message)));
+    }
+    return issues;
   }
+  for (const key of Object.keys(SHORTCUT_LABELS)) {
+    const f = labeled(`${SHORTCUT_LABELS[key]} 단축키`, settings.shortcuts[key]);
+    const warning = el('span', 'field-warning');
+    warning.hidden = true;
+    warning.setAttribute('role', 'alert');
+    f.input.id = `shortcut-${key}`;
+    warning.id = `shortcut-${key}-warning`;
+    f.input.setAttribute('aria-describedby', warning.id);
+    f.wrap.append(warning);
+    shortcutFields.set(key, { input: f.input, wrap: f.wrap, warning });
+    // Typing warns without discarding the entry; only a committed change is stored.
+    f.input.addEventListener('input', () => showShortcutIssues({ ...settings.shortcuts, [key]: f.input.value }));
+    f.input.addEventListener('change', () => {
+      try {
+        settings.shortcuts = validateShortcuts({ ...settings.shortcuts, [key]: f.input.value });
+        writeIdeSettings(settings); bindCommands(); showShortcutIssues();
+      } catch (error) {
+        showShortcutIssues({ ...settings.shortcuts, [key]: f.input.value });
+        showError(error);
+      }
+    });
+    preferences.append(f.wrap);
+  }
+  showShortcutIssues();
   splitRow.append(editorHost, describe);
   if (shell?.tabStrip) { clear(shell.tabStrip); shell.tabStrip.append(tabs); outer.append(toolbar, splitRow, status); }
   else outer.append(toolbar, preferences, tabs, splitRow, status);
