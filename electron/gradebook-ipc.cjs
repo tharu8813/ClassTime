@@ -38,6 +38,8 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains)
     if (choice.canceled) return null;
     protect(filename, true);
     const results = [];
+    // Anything past the per-batch cap is reported, never dropped without telling the teacher.
+    const skipped = choice.filePaths.slice(300);
     for (const selected of choice.filePaths.slice(0, 300)) {
       try {
         if ((await fs.stat(selected)).size > LIMITS.compressed) throw new Error('제출 크기 제한 초과');
@@ -50,6 +52,7 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains)
       } catch (error) { results.push({ filename: selected, error: error.message }); }
       if (event.sender && !event.sender.isDestroyed()) event.sender.send('teacher:verification', { completed: results.length, total: Math.min(choice.filePaths.length, 300) });
     }
+    for (const selected of skipped) results.push({ filename: selected, error: `한 번에 ${300}개까지만 가져옵니다. 나머지는 다시 선택해 주세요.` });
     protect(filename, true);
     return results;
   });
