@@ -11,6 +11,7 @@ import './workspace.css';
 import { renderTeacherWorkspace, flushWorkspace, disposeWorkspaceEditor } from './teacher-workspace.mjs';
 import { renderGradebook, disposeGradebook } from './teacher-gradebook.mjs';
 import { registerJavaCompletion } from './java-completion.mjs';
+import { readIdeSettings } from './shared/ide-settings.mjs';
 self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
 registerJavaCompletion(monaco);
 
@@ -196,9 +197,11 @@ function renderTaskEditor(canvas) {
   const testHost = el('div', 'test-grid'); form.append(testHost);
   form.append(el('p', 'small-muted', '비공개 테스트도 오프라인 수업 파일 내부에서 확인할 수 있어요. 고신뢰 시험에는 사용하지 마세요.'));
   canvas.append(form);
-  editor = monaco.editor.create(codeHost, { value: t.starterCode, language: LANG[t.language][2], theme: 'vs-dark',
-    automaticLayout: true, minimap: { enabled: false }, fontSize: 13, lineHeight: 22, tabSize: 4,
-    scrollBeyondLastLine: false, quickSuggestions: true });
+  // The starter-code editor follows the same appearance settings as the problem editors.
+  const preferences = readIdeSettings();
+  editor = monaco.editor.create(codeHost, { value: t.starterCode, language: LANG[t.language][2], theme: preferences.theme,
+    automaticLayout: true, minimap: { enabled: preferences.minimap }, fontSize: preferences.fontSize, lineHeight: 22, tabSize: 4,
+    lineNumbers: preferences.lineNumbers ? 'on' : 'off', scrollBeyondLastLine: false, quickSuggestions: true });
   editor.onDidChangeModelContent(() => { t.starterCode = editor.getValue(); });
   function renderTests() {
     clear(testHost);
