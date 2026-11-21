@@ -237,17 +237,28 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     if (openMenuButton) { openMenuButton.setAttribute?.('aria-expanded', 'false'); openMenuButton = null; }
   }
   // Layout commands belong to the frame itself, so the palette offers them in every role.
+  // Each carries the words a role's own menu would use for the same action, so a role
+  // that already offers it in its menus does not appear twice in the palette.
   function frameCommands() {
     const list = [
-      { group: '보기', label: '사이드 패널 접기/펼치기', shortcut: 'Ctrl+B', run: toggleSidebar },
-      { group: '보기', label: '하단 패널 접기/펼치기', shortcut: 'Ctrl+J', run: togglePanel },
-      { group: '보기', label: `사이드 패널을 ${settings.panelSide === 'left' ? '오른쪽' : '왼쪽'}으로 이동`, run: () => dockSidebar(settings.panelSide === 'left' ? 'right' : 'left') }
+      { group: '보기', label: '사이드 패널 접기/펼치기', shortcut: 'Ctrl+B', run: toggleSidebar, like: ['사이드패널', '탐색기'] },
+      { group: '보기', label: '하단 패널 접기/펼치기', shortcut: 'Ctrl+J', run: togglePanel, like: ['하단패널', '패널표시'] },
+      { group: '보기', label: `사이드 패널을 ${settings.panelSide === 'left' ? '오른쪽' : '왼쪽'}으로 이동`, run: () => dockSidebar(settings.panelSide === 'left' ? 'right' : 'left'), like: ['좌우이동'] }
     ];
-    for (const id of viewBodies.keys()) list.push({ group: '보기', label: `${VIEW_LABELS[id] || id} 뷰 열기`, run: () => showView(id) });
-    for (const id of panelBodies.keys()) list.push({ group: '패널', label: `${PANEL_LABELS[id] || id} 패널 열기`, run: () => showPanelTab(id) });
+    for (const id of viewBodies.keys()) list.push({ group: '보기', label: `${VIEW_LABELS[id] || id} 뷰 열기`, run: () => showView(id), like: [squeeze(VIEW_LABELS[id] || id)] });
+    for (const id of panelBodies.keys()) list.push({ group: '패널', label: `${PANEL_LABELS[id] || id} 패널 열기`, run: () => showPanelTab(id), like: [squeeze(PANEL_LABELS[id] || id)] });
     return list;
   }
-  function refreshCommands() { palette.setCommands([...menuCommands, ...frameCommands()]); }
+  const squeeze = text => String(text || '').replace(/\s+/g, '');
+  function refreshCommands() {
+    const taken = menuCommands.map(command => squeeze(command.label));
+    const extra = frameCommands().filter(command => {
+      const label = squeeze(command.label);
+      const hints = [label, ...(command.like || [])];
+      return !taken.some(existing => hints.some(hint => existing === label || existing.includes(hint)));
+    }).map(({ like, ...command }) => command);
+    palette.setCommands([...menuCommands, ...extra]);
+  }
   window.addEventListener('click', event => { if (openMenu && !menubar.contains?.(event.target)) closeMenus(); });
   window.addEventListener('keydown', event => { if (event.key === 'Escape') closeMenus(); });
   const paletteKey = event => {

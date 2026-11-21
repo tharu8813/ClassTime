@@ -287,3 +287,26 @@ test('팔레트는 최근 실행한 명령을 먼저 보여 준다', async t => 
   assert.equal([...second.palette.list.children].map(row => row.find(node => node.classList.contains('ide-palette-label')).textContent)[0], '중지');
   assert.ok(dom.store.get('classtime.palette.recent'));
 });
+
+test('역할 메뉴가 이미 제공하는 레이아웃 명령은 팔레트에 중복되지 않는다', async t => {
+  installDom(t);
+  const { createIdeShell } = await import('../src/shared/ide-shell.mjs');
+  const ide = createIdeShell({ role: 'teacher', menus: [
+    { label: '보기', items: [
+      { label: '사이드 패널 접기/펼치기', shortcut: 'Ctrl+B', run: () => {} },
+      { label: '패널 표시/숨기기', shortcut: 'Ctrl+J', run: () => {} },
+      { label: '사이드 패널 좌우 이동', run: () => {} },
+      { label: '콘솔', run: () => {} }
+    ] }
+  ] });
+  t.after(() => ide.dispose());
+  const labels = ide.palette.commands().map(command => command.label);
+  const count = text => labels.filter(label => label.includes(text)).length;
+  assert.equal(count('접기/펼치기'), 1, '메뉴에 있는 명령을 프레임이 다시 넣지 않아야 한다');
+  assert.equal(count('표시/숨기기'), 1);
+  assert.equal(count('좌우 이동'), 1);
+  assert.equal(count('콘솔'), 1);
+  // Commands the role does not offer still come from the frame.
+  assert.ok(labels.includes('진단 패널 열기'));
+  assert.ok(labels.includes('탐색기 뷰 열기'));
+});
