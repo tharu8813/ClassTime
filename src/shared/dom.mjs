@@ -25,6 +25,8 @@ export function showError(error) { toast(error?.message || String(error), 'error
 export function toast(message, type = 'info') {
   const box = document.getElementById('toast-host') || document.body;
   const item = el('div', `toast ${type}`, message);
+  item.setAttribute('role', type === 'error' ? 'alert' : 'status');
+  item.setAttribute('aria-atomic', 'true');
   box.append(item);
   setTimeout(() => item.remove(), 6000);
 }

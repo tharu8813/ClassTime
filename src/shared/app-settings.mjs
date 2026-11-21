@@ -1,0 +1,61 @@
+import { api, el, action, labeled, toast } from './dom.mjs';
+import { IDE_DEFAULTS, readIdeSettings, writeIdeSettings } from './ide-settings.mjs';
+
+let active = null;
+export function openAppSettings({ role = document.body.dataset.role || 'teacher' } = {}) {
+  if (active?.isConnected) { active.focus(); return active; }
+  const previous = document.activeElement, dialog = el('dialog', 'app-settings-dialog'); active = dialog;
+  let cleaned = false;
+  const cleanup = () => { if (cleaned) return; cleaned = true; dialog.remove(); if (active === dialog) active = null; if (previous?.isConnected) previous.focus(); };
+  const close = () => { dialog.close(); cleanup(); };
+  dialog.setAttribute('aria-label', '앱 설정');
+  const feedback = el('p', 'field-warning'); feedback.setAttribute('role', 'alert');
+  const settingAction = (label, handler, className) => action(label, () => Promise.resolve().then(handler).catch(error => {
+    feedback.textContent = error.message || String(error); feedback.scrollIntoView?.({ block: 'nearest' });
+  }), className);
+  const header = el('div', 'space-between'); header.append(el('h2', '', '앱 설정'), settingAction('닫기', close, 'button subtle')); dialog.append(header, feedback);
+  const settings = readIdeSettings(), controls = new Map();
+  const section = title => { const group = el('section', 'settings-section'); group.append(el('h3', '', title)); dialog.append(group); return group; };
+  const general = section('일반'); general.append(el('p', 'small-muted', '화면 언어 · 한국어'));
+  function select(group, key, label, choices) {
+    const field = el('label', 'field'); field.append(el('span', 'field-label', label)); const input = el('select', 'field-input');
+    for (const [value, title] of choices) { const option = el('option', '', title); option.value = value; input.append(option); }
+    input.value = settings[key]; field.append(input); group.append(field); controls.set(key, input);
+  }
+  select(general, role === 'student' ? 'studentStart' : 'teacherStart', role === 'student' ? '프로필 확인 후 시작 화면' : '앱 시작 화면', role === 'student'
+    ? [['home', '학습 공간'], ['recent', '최근 수업 이어하기']]
+    : [['workspace', '워크스페이스'], ['edit', '기존 수업 제작'], ['gradebook', '공식 성적'], ['results', '이전 제출 결과']]);
+  const appearance = section('모양과 편집기');
+  select(appearance, 'theme', '테마', [['vs-dark', '어두운 테마'], ['vs', '밝은 테마'], ['hc-black', '고대비 테마']]);
+  select(appearance, 'accent', '강조색', [['blue', '파랑'], ['green', '초록'], ['orange', '주황']]);
+  select(appearance, 'fontFamily', '코드 글꼴', [['cascadia', 'Cascadia Code'], ['consolas', 'Consolas'], ['d2coding', 'D2Coding']]);
+  appearance.append(el('p', 'small-muted', '설치되지 않은 글꼴은 Consolas 또는 시스템 고정폭 글꼴로 표시합니다. 고대비 테마에서는 전용 강조색을 유지합니다.'));
+  const font = labeled('글꼴 크기', settings.fontSize); font.input.type = 'number'; font.input.min = 10; font.input.max = 32; appearance.append(font.wrap); controls.set('fontSize', font.input);
+  for (const [key, title] of [['autoIndent', '자동 들여쓰기'], ['completion', '자동완성 제안'], ['minimap', '미니맵'], ['lineNumbers', '줄 번호'], ['reducedMotion', '애니메이션 줄이기']]) {
+    const field = labeled(title); field.input.type = 'checkbox'; field.input.checked = settings[key]; appearance.append(field.wrap); controls.set(key, field.input);
+  }
+  const storage = section('저장 위치'), storageText = el('p', 'small-muted', '저장 위치를 확인하고 있습니다…'); storage.append(storageText);
+  const showStorage = info => { storageText.textContent = `학습·설정 데이터: ${info.userData}\n기본 내보내기 폴더: ${info.saveDirectory || '시스템 기본값'}${info.configWarning ? '\n' + info.configWarning : ''}`; };
+  api.invoke('settings:storage').then(showStorage).catch(error => { storageText.textContent = error.message; });
+  storage.append(settingAction('기본 내보내기 폴더 선택', async () => { const result = await api.invoke('settings:save-folder'); if (result) showStorage(result); }, 'button subtle'),
+    settingAction('내보내기 폴더 기본값 복원', async () => showStorage(await api.invoke('settings:save-folder', { reset: true })), 'button subtle'),
+    el('p', 'small-muted', '새 파일 저장 대화상자의 시작 위치이며 이 앱의 모든 프로필에 공통으로 적용됩니다. 기존 학습 DB와 백업은 이동하지 않습니다. 백업 위치는 백업 기능에서 선택하세요.'));
+  const advanced = section('고급'), diagnostic = el('pre', 'terminal settings-diagnostic', '검사 결과와 최근 오류 로그가 여기에 표시됩니다.');
+  advanced.append(settingAction('실행 환경·오류 로그 확인', async () => { diagnostic.textContent = JSON.stringify(await api.invoke('settings:diagnostics'), null, 2); }, 'button subtle'),
+    settingAction('데이터 무결성 검사', async () => { const result = await api.invoke('settings:check-data'); diagnostic.textContent = result.message; }, 'button subtle'), diagnostic);
+  const actions = el('div', 'row-buttons');
+  actions.append(settingAction('설정 저장', () => {
+    const fontSize = Number(controls.get('fontSize').value);
+    if (!Number.isInteger(fontSize) || fontSize < 10 || fontSize > 32) { controls.get('fontSize').focus(); throw new Error('글꼴 크기는 10~32 사이 정수로 입력하세요.'); }
+    const next = readIdeSettings();
+    for (const [key, input] of controls) next[key] = input.type === 'checkbox' ? input.checked : key === 'fontSize' ? fontSize : input.value;
+    writeIdeSettings(next); close(); toast('설정을 저장했습니다.', 'success');
+  }, 'button primary'), settingAction('개인 화면·편집기 설정 초기화', () => {
+    if (!confirm('현재 프로필의 화면·편집기·단축키 설정을 초기화할까요? 코드·진도·성적과 저장 위치는 유지합니다.')) return;
+    writeIdeSettings(IDE_DEFAULTS); close(); toast('개인 설정을 초기화했습니다.', 'success');
+  }, 'button subtle'));
+  dialog.append(actions);
+  dialog.addEventListener('close', cleanup);
+  dialog.addEventListener('cancel', event => { event.preventDefault(); close(); });
+  document.body.append(dialog); dialog.showModal(); return dialog;
+}

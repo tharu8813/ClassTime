@@ -1,29 +1,40 @@
 import { el, action, clear, labeled, showError } from './dom.mjs';
 import { formatJava } from './java-format.mjs';
-import { readIdeSettings, writeIdeSettings, validateShortcuts, shortcutIssues, SHORTCUT_LABELS } from './ide-settings.mjs';
+import { readIdeSettings, writeIdeSettings, validateShortcuts, shortcutIssues, SHORTCUT_LABELS, FONT_FAMILIES, watchIdeSettings } from './ide-settings.mjs';
+import { openAppSettings } from './app-settings.mjs';
+import { renderMarkdown } from './markdown.mjs';
+import { javaFileWarnings } from './java-source.mjs';
+import { editorStateKey, readEditorState, writeEditorState } from './editor-state.mjs';
 
 const languages = { java: 'java', python: 'python', c: 'cpp', cpp: 'cpp', csharp: 'csharp' };
-export function renderMarkdown(host, text) {
-  clear(host); let code = null;
-  for (const line of String(text).split('\n')) {
-    if (line.startsWith('```')) { if (code) code = null; else { code = el('pre', 'code-preview'); host.append(code); } continue; }
-    if (code) { code.textContent += line + '\n'; continue; }
-    const heading = /^(#{1,4})\s+(.*)$/.exec(line);
-    host.append(el(heading ? `h${heading[1].length}` : 'p', 'markdown-line', heading ? heading[2] : line));
-  }
-}
+export { renderMarkdown } from './markdown.mjs';
 // `shell` is an optional IDE frame (src/shared/ide-shell.mjs). With it, file tabs, the
 // toolbar and the cursor position live in the real IDE chrome instead of inside the editor box.
-export function createCodeWorkbench(monaco, host, { problem, language = 'java', editable = true, shell = null,
+export function createCodeWorkbench(monaco, host, { problem, workspaceId = null, language = 'java', editable = true, shell = null,
   onChange = () => {}, onSave = () => {}, onRun, onCheck, onStop }) {
   const settings = readIdeSettings(), models = new Map(), views = new Map(), markers = new Map(), disposables = [];
   let selected = null, disposed = false;
+  const lifecycleWindow = window;
+  const stateKey = editorStateKey(workspaceId, problem.id), savedView = readEditorState(stateKey, problem.files);
+  let viewTimer = null;
   const outer = el('section', `code-workbench description-${settings.descriptionView}`);
   const toolbar = el('div', shell ? 'ide-toolbar' : 'run-toolbar');
-  const describe = el('div', 'workbench-description'); renderMarkdown(describe, problem.description);
+  const describe = el('div', 'workbench-description');
+  function refreshDescription() {
+    renderMarkdown(describe, problem.description);
+    if (problem.learningObjectives) describe.append(el('h3', '', '학습 목표'), el('p', 'markdown-line', problem.learningObjectives));
+    const difficulty = { beginner: '기초', intermediate: '중급', advanced: '고급' }[problem.difficulty];
+    if (difficulty) describe.append(el('p', 'small-muted', `난이도 · ${difficulty}`));
+    for (const [index, example] of (problem.examples || []).entries()) {
+      describe.append(el('h3', '', `예제 ${index + 1}`), el('h4', '', '입력'), el('pre', 'code-preview', example.input),
+        el('h4', '', '출력'), el('pre', 'code-preview', example.output));
+    }
+  }
+  refreshDescription();
   const tabs = el('div', 'file-tabs'), editorHost = el('div', 'workbench-editor');
   const splitRow = el('div', 'workbench-split');
   const status = el('div', 'workbench-status'); status.setAttribute('role', 'status');
+  const sourceWarning = el('p', 'warning-note'); sourceWarning.hidden = true; sourceWarning.setAttribute('role', 'status');
   const descriptionSlot = shell?.panelView?.('problems') || null;
   function report(text, slot = 'file', options) {
     status.textContent = text;
@@ -32,11 +43,32 @@ export function createCodeWorkbench(monaco, host, { problem, language = 'java', 
   const editor = monaco.editor.create(editorHost, { theme: settings.theme, automaticLayout: true, fontSize: settings.fontSize,
     minimap: { enabled: settings.minimap }, lineNumbers: settings.lineNumbers ? 'on' : 'off', tabSize: 4, insertSpaces: true,
     scrollBeyondLastLine: false, renderLineHighlight: 'all', smoothScrolling: !settings.reducedMotion,
-    fontFamily: 'Cascadia Code, Consolas, D2Coding, monospace' });
-  function options() {
-    editor.updateOptions({ fontSize: settings.fontSize, minimap: { enabled: settings.minimap }, lineNumbers: settings.lineNumbers ? 'on' : 'off' });
-    monaco.editor.setTheme(settings.theme); writeIdeSettings(settings);
+    fontFamily: FONT_FAMILIES[settings.fontFamily], autoIndent: settings.autoIndent ? 'full' : 'none',
+    quickSuggestions: settings.completion, suggestOnTriggerCharacters: settings.completion });
+  function rememberView() {
+    if (!selected) return;
+    const position = editor.getPosition?.();
+    savedView.selectedFileId = selected.id;
+    if (position) savedView.files[selected.id] = { lineNumber: position.lineNumber, column: position.column,
+      scrollTop: editor.getScrollTop?.() || 0, scrollLeft: editor.getScrollLeft?.() || 0 };
   }
+  function saveView() { clearTimeout(viewTimer); viewTimer = null; rememberView(); writeEditorState(stateKey, savedView); }
+  function scheduleView() { clearTimeout(viewTimer); viewTimer = setTimeout(saveView, 300); }
+  function sourceDiagnostics(file) {
+    const warnings = language === 'java' ? javaFileWarnings(file) : [];
+    monaco.editor.setModelMarkers(models.get(file.id), 'classtime-source-name', warnings.map(warning => ({
+      severity: monaco.MarkerSeverity?.Warning || 4, message: warning.message, startLineNumber: warning.lineNumber,
+      endLineNumber: warning.lineNumber, startColumn: 1, endColumn: 1000
+    })));
+    if (selected?.id === file.id) { sourceWarning.textContent = warnings.map(warning => warning.message).join('\n'); sourceWarning.hidden = !warnings.length; }
+  }
+  function applyOptions() {
+    editor.updateOptions({ fontSize: settings.fontSize, fontFamily: FONT_FAMILIES[settings.fontFamily], minimap: { enabled: settings.minimap },
+      lineNumbers: settings.lineNumbers ? 'on' : 'off', smoothScrolling: !settings.reducedMotion,
+      autoIndent: settings.autoIndent ? 'full' : 'none', quickSuggestions: settings.completion, suggestOnTriggerCharacters: settings.completion });
+    monaco.editor.setTheme(settings.theme);
+  }
+  function options() { applyOptions(); writeIdeSettings(settings); }
   function placeDescription() {
     outer.className = `code-workbench description-${settings.descriptionView}`;
     if (settings.descriptionView === 'tabs' && descriptionSlot) {
@@ -49,14 +81,21 @@ export function createCodeWorkbench(monaco, host, { problem, language = 'java', 
     }
   }
   function select(file) {
-    if (selected) views.set(selected.id, editor.saveViewState());
+    if (selected) { rememberView(); views.set(selected.id, editor.saveViewState()); }
     selected = file;
     if (!models.has(file.id)) {
       const model = monaco.editor.createModel(file.content, languages[language] || 'java');
       models.set(file.id, model);
-      disposables.push(model.onDidChangeContent(() => { file.content = model.getValue(); onChange(file); }));
+      disposables.push(model.onDidChangeContent(() => { file.content = model.getValue(); sourceDiagnostics(file); onChange(file); }));
     }
-    editor.setModel(models.get(file.id)); editor.restoreViewState(views.get(file.id));
+    editor.setModel(models.get(file.id));
+    if (views.has(file.id)) editor.restoreViewState(views.get(file.id));
+    else if (savedView.files[file.id]) {
+      const { lineNumber, column, scrollTop, scrollLeft } = savedView.files[file.id];
+      const position = models.get(file.id).validatePosition?.({ lineNumber, column }) || { lineNumber, column };
+      editor.setPosition?.(position); editor.setScrollPosition?.({ scrollTop, scrollLeft });
+    }
+    sourceDiagnostics(file); saveView();
     monaco.editor.setModelMarkers(models.get(file.id), 'classtime-compiler', markers.get(file.id) || []);
     if (settings.descriptionView !== 'tabs' || descriptionSlot) editorHost.hidden = false;
     editor.updateOptions({ readOnly: !editable && file.readOnly });
@@ -97,9 +136,10 @@ export function createCodeWorkbench(monaco, host, { problem, language = 'java', 
   const font = labeled('글꼴 크기', settings.fontSize); font.input.type = 'number'; font.input.min = 10; font.input.max = 32;
   font.input.addEventListener('change', () => { settings.fontSize = Math.max(10, Math.min(32, Number(font.input.value) || 14)); options(); });
   preferences.append(font.wrap);
+  const toggles = new Map();
   for (const [key, label] of [['minimap', '미니맵'], ['lineNumbers', '줄 번호'], ['reducedMotion', '애니메이션 줄이기']]) {
     const f = labeled(label); f.input.type = 'checkbox'; f.input.checked = settings[key];
-    f.input.addEventListener('change', () => { settings[key] = f.input.checked; options(); }); preferences.append(f.wrap);
+    f.input.addEventListener('change', () => { settings[key] = f.input.checked; options(); }); preferences.append(f.wrap); toggles.set(key, f.input);
   }
   const theme = el('select', 'field-input'); theme.setAttribute('aria-label', '편집기 테마');
   for (const [value, label] of [['vs-dark', '어두운 테마'], ['vs', '밝은 테마'], ['hc-black', '고대비 테마']]) { const o = el('option', '', label); o.value = value; theme.append(o); }
@@ -155,18 +195,30 @@ export function createCodeWorkbench(monaco, host, { problem, language = 'java', 
   }
   showShortcutIssues();
   splitRow.append(editorHost, describe);
-  if (shell?.tabStrip) { clear(shell.tabStrip); shell.tabStrip.append(tabs); outer.append(toolbar, splitRow, status); }
-  else outer.append(toolbar, preferences, tabs, splitRow, status);
+  if (shell?.tabStrip) { clear(shell.tabStrip); shell.tabStrip.append(tabs); outer.append(toolbar, sourceWarning, splitRow, status); }
+  else outer.append(toolbar, preferences, tabs, sourceWarning, splitRow, status);
   host.append(outer);
   placeDescription();
-  if (problem.files[0]) select(problem.files[0]);
+  const initialFile = problem.files.find(file => file.id === savedView.selectedFileId) || problem.files[0];
+  if (initialFile) select(initialFile);
   disposables.push(editor.onDidChangeCursorPosition(event => {
+    scheduleView();
     shell?.setStatus?.('cursor', `줄 ${event.position.lineNumber}, 열 ${event.position.column}`, { side: 'right' });
     if (selected && !shell) status.textContent = `${selected.path} · ${language}${!editable && selected.readOnly ? ' · 읽기 전용' : ''} · ${event.position.lineNumber}:${event.position.column}`;
   }));
+  if (editor.onDidScrollChange) disposables.push(editor.onDidScrollChange(scheduleView));
+  lifecycleWindow.addEventListener('beforeunload', saveView);
   bindCommands();
-  editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Comma, () => { preferences.open = !preferences.open; });
-  return { editor, preferences, toolbar, settings, selectFile: select, toggleDescriptionView,
+  editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Comma, () => openAppSettings());
+  const stopSettings = watchIdeSettings(next => {
+    const shortcutsChanged = JSON.stringify(settings.shortcuts) !== JSON.stringify(next.shortcuts);
+    Object.assign(settings, next); applyOptions(); placeDescription();
+    font.input.value = settings.fontSize; theme.value = settings.theme;
+    for (const [key, input] of toggles) input.checked = settings[key];
+    for (const [key, field] of shortcutFields) field.input.value = settings.shortcuts[key];
+    if (shortcutsChanged) bindCommands(); showShortcutIssues();
+  });
+  return { editor, preferences, toolbar, settings, selectFile: select, toggleDescriptionView, refreshDescription,
     setMarkers: (fileId, markers) => {
       if (models.has(fileId)) monaco.editor.setModelMarkers(models.get(fileId), 'classtime-compiler', markers);
     }, setDiagnostics(result) {
@@ -187,7 +239,9 @@ export function createCodeWorkbench(monaco, host, { problem, language = 'java', 
     shell?.setStatus?.('diagnostics', total ? `⊗ ${total} 오류` : '⊘ 오류 없음', { side: 'left', tone: total ? 'err' : '' });
     return total;
   }, dispose() {
-    if (disposed) return; disposed = true;
+    if (disposed) return; saveView(); disposed = true;
+    stopSettings();
+    lifecycleWindow.removeEventListener?.('beforeunload', saveView);
     commandIds.forEach(d => d.dispose()); disposables.forEach(d => d.dispose());
     editor.dispose(); models.forEach(m => m.dispose());
     if (shell?.tabStrip) clear(shell.tabStrip);

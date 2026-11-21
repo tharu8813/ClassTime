@@ -1,9 +1,11 @@
 export const IDE_DEFAULTS = Object.freeze({ theme: 'vs-dark', fontSize: 14, minimap: false, lineNumbers: true,
+  fontFamily: 'cascadia', accent: 'blue', autoIndent: true, completion: true, teacherStart: 'workspace', studentStart: 'home',
   panelSide: 'left', descriptionView: 'split', reducedMotion: false, sidebarWidth: 285, outputHeight: 210,
   sidebarCollapsed: false, panelCollapsed: false, activePanelTab: 'console', activeView: 'explorer',
   shortcuts: { save: 'Ctrl+S', run: 'F5', stop: 'Shift+F5', check: 'Ctrl+Enter', format: 'Ctrl+Shift+F', nextFile: 'Ctrl+Tab', palette: 'Ctrl+Shift+P' } });
 export const PANEL_TABS = Object.freeze(['console', 'problems', 'tests', 'diagnostics']);
 export const SIDE_VIEWS = Object.freeze(['explorer', 'properties', 'tests', 'run']);
+export const FONT_FAMILIES = Object.freeze({ cascadia: 'Cascadia Code, Consolas, monospace', consolas: 'Consolas, monospace', d2coding: 'D2Coding, Consolas, monospace' });
 export const SHORTCUT_LABELS = Object.freeze({ save: '저장', run: '실행', stop: '중지', check: '정답 확인',
   format: '코드 정리', nextFile: '파일 탭 전환', palette: '명령 팔레트' });
 const SHORTCUT_PATTERN = /^(?:(?:Ctrl|Shift|Alt)\+)*(?:[A-Z]|F(?:[1-9]|1[0-2])|Enter|Tab)$/;
@@ -55,22 +57,38 @@ export function matchesShortcut(event, binding) {
 export function readIdeSettings(storage = globalThis.localStorage) {
   try {
     const s = JSON.parse(storage.getItem(`classtime.ide.${globalThis.classtimeSettingsScope || 'teacher'}`) || '{}');
-    let shortcuts; try { shortcuts = validateShortcuts({ ...IDE_DEFAULTS.shortcuts, ...s.shortcuts }); } catch { shortcuts = { ...IDE_DEFAULTS.shortcuts }; }
-    return { ...IDE_DEFAULTS, shortcuts, theme: ['vs-dark', 'vs', 'hc-black'].includes(s.theme) ? s.theme : IDE_DEFAULTS.theme,
-      fontSize: Number.isInteger(s.fontSize) && s.fontSize >= 10 && s.fontSize <= 32 ? s.fontSize : 14,
-      minimap: s.minimap === true, lineNumbers: s.lineNumbers !== false,
-      panelSide: s.panelSide === 'right' ? 'right' : 'left', descriptionView: s.descriptionView === 'tabs' ? 'tabs' : 'split',
-      reducedMotion: s.reducedMotion === true,
-      sidebarWidth: Number.isFinite(s.sidebarWidth) ? Math.max(180, Math.min(620, s.sidebarWidth)) : 285,
-      outputHeight: Number.isFinite(s.outputHeight) ? Math.max(90, Math.min(640, s.outputHeight)) : 210,
-      sidebarCollapsed: s.sidebarCollapsed === true, panelCollapsed: s.panelCollapsed === true,
-      activePanelTab: PANEL_TABS.includes(s.activePanelTab) ? s.activePanelTab : 'console',
-      activeView: SIDE_VIEWS.includes(s.activeView) ? s.activeView : 'explorer' };
-  } catch { return { ...IDE_DEFAULTS, shortcuts: { ...IDE_DEFAULTS.shortcuts } }; }
+    return normalizeIdeSettings(s);
+  } catch { return normalizeIdeSettings({}); }
+}
+export function normalizeIdeSettings(s = {}) {
+  if (!s || typeof s !== 'object') s = {};
+  let shortcuts; try { shortcuts = validateShortcuts({ ...IDE_DEFAULTS.shortcuts, ...s.shortcuts }); } catch { shortcuts = { ...IDE_DEFAULTS.shortcuts }; }
+  return { ...IDE_DEFAULTS, shortcuts, theme: ['vs-dark', 'vs', 'hc-black'].includes(s.theme) ? s.theme : IDE_DEFAULTS.theme,
+    fontSize: Number.isInteger(s.fontSize) && s.fontSize >= 10 && s.fontSize <= 32 ? s.fontSize : 14,
+    fontFamily: Object.hasOwn(FONT_FAMILIES, s.fontFamily) ? s.fontFamily : 'cascadia',
+    accent: ['blue', 'green', 'orange'].includes(s.accent) ? s.accent : 'blue', autoIndent: s.autoIndent !== false, completion: s.completion !== false,
+    teacherStart: ['workspace', 'edit', 'gradebook', 'results'].includes(s.teacherStart) ? s.teacherStart : 'workspace',
+    studentStart: s.studentStart === 'recent' ? 'recent' : 'home',
+    minimap: s.minimap === true, lineNumbers: s.lineNumbers !== false,
+    panelSide: s.panelSide === 'right' ? 'right' : 'left', descriptionView: s.descriptionView === 'tabs' ? 'tabs' : 'split',
+    reducedMotion: s.reducedMotion === true,
+    sidebarWidth: Number.isFinite(s.sidebarWidth) ? Math.max(180, Math.min(620, s.sidebarWidth)) : 285,
+    outputHeight: Number.isFinite(s.outputHeight) ? Math.max(90, Math.min(640, s.outputHeight)) : 210,
+    sidebarCollapsed: s.sidebarCollapsed === true, panelCollapsed: s.panelCollapsed === true,
+    activePanelTab: PANEL_TABS.includes(s.activePanelTab) ? s.activePanelTab : 'console',
+    activeView: SIDE_VIEWS.includes(s.activeView) ? s.activeView : 'explorer' };
 }
 export function writeIdeSettings(settings) {
-  localStorage.setItem(`classtime.ide.${globalThis.classtimeSettingsScope || 'teacher'}`, JSON.stringify(settings));
-  applyIdeChrome(settings);
+  const normalized = normalizeIdeSettings(settings), scope = globalThis.classtimeSettingsScope || 'teacher';
+  localStorage.setItem(`classtime.ide.${scope}`, JSON.stringify(normalized));
+  applyIdeChrome(normalized);
+  if (typeof CustomEvent === 'function') globalThis.window?.dispatchEvent?.(new CustomEvent('classtime:settings', { detail: { scope, settings: normalized } }));
+}
+export function watchIdeSettings(callback) {
+  const target = globalThis.window, scope = globalThis.classtimeSettingsScope || 'teacher';
+  const listener = event => { if (event.detail?.scope === scope) callback(event.detail.settings); };
+  target?.addEventListener?.('classtime:settings', listener);
+  return () => target?.removeEventListener?.('classtime:settings', listener);
 }
 // Themes and motion are document-wide so Monaco and the surrounding IDE chrome stay in step.
 export function applyIdeChrome(settings) {
@@ -78,4 +96,5 @@ export function applyIdeChrome(settings) {
   if (!root?.dataset) return;
   root.dataset.reducedMotion = String(settings.reducedMotion);
   root.dataset.theme = settings.theme === 'vs' ? 'light' : settings.theme === 'hc-black' ? 'contrast' : 'dark';
+  root.dataset.accent = settings.accent || 'blue';
 }

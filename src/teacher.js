@@ -11,7 +11,7 @@ import './workspace.css';
 import { renderTeacherWorkspace, flushWorkspace, disposeWorkspaceEditor } from './teacher-workspace.mjs';
 import { renderGradebook, disposeGradebook } from './teacher-gradebook.mjs';
 import { registerJavaCompletion } from './java-completion.mjs';
-import { readIdeSettings } from './shared/ide-settings.mjs';
+import { readIdeSettings, FONT_FAMILIES } from './shared/ide-settings.mjs';
 self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
 registerJavaCompletion(monaco);
 
@@ -25,7 +25,7 @@ const LANG = {
 const MODE_LABELS = { workspace: '워크스페이스', edit: '수업 제작', gradebook: '공식 성적', results: '이전 제출 결과' };
 const root = document.getElementById('app');
 let course = { id: '', title: '새 코딩 수업', description: '', tasks: [] };
-let selected = -1, editor = null, records = [], mode = 'workspace', ide = null;
+let selected = -1, editor = null, records = [], mode = readIdeSettings().teacherStart, ide = null;
 const uuid = () => crypto.randomUUID();
 const createTask = (language = 'java') => ({ id: uuid(), title: '새 문제', language, description: '',
   hint: '', points: 10, starterCode: LANG[language][3], tests: [{ input: '', expectedOutput: '', visibility: 'public' }] });
@@ -200,8 +200,10 @@ function renderTaskEditor(canvas) {
   // The starter-code editor follows the same appearance settings as the problem editors.
   const preferences = readIdeSettings();
   editor = monaco.editor.create(codeHost, { value: t.starterCode, language: LANG[t.language][2], theme: preferences.theme,
-    automaticLayout: true, minimap: { enabled: preferences.minimap }, fontSize: preferences.fontSize, lineHeight: 22, tabSize: 4,
-    lineNumbers: preferences.lineNumbers ? 'on' : 'off', scrollBeyondLastLine: false, quickSuggestions: true });
+    automaticLayout: true, minimap: { enabled: preferences.minimap }, fontSize: preferences.fontSize, tabSize: 4,
+    fontFamily: FONT_FAMILIES[preferences.fontFamily], autoIndent: preferences.autoIndent ? 'full' : 'none',
+    lineNumbers: preferences.lineNumbers ? 'on' : 'off', scrollBeyondLastLine: false,
+    quickSuggestions: preferences.completion, suggestOnTriggerCharacters: preferences.completion });
   editor.onDidChangeModelContent(() => { t.starterCode = editor.getValue(); });
   function renderTests() {
     clear(testHost);
@@ -282,5 +284,11 @@ window.addEventListener('keydown', event => {
   if (!ide || !event.ctrlKey || event.shiftKey || event.altKey) return;
   if (event.key === 'b') { event.preventDefault(); ide.toggleSidebar(); }
   if (event.key === 'j') { event.preventDefault(); ide.togglePanel(); }
+});
+window.addEventListener('classtime:settings', event => {
+  const settings = event.detail.settings; monaco.editor.setTheme(settings.theme);
+  editor?.updateOptions({ fontSize: settings.fontSize, fontFamily: FONT_FAMILIES[settings.fontFamily],
+    minimap: { enabled: settings.minimap }, lineNumbers: settings.lineNumbers ? 'on' : 'off',
+    autoIndent: settings.autoIndent ? 'full' : 'none', quickSuggestions: settings.completion, suggestOnTriggerCharacters: settings.completion });
 });
 layout();

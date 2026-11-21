@@ -1,5 +1,5 @@
 import { api, el, action, labeled, clear, showError, toast, badge } from './shared/dom.mjs';
-import { describeVerifications } from './shared/verification-view.mjs';
+import { describeVerifications, runtimeSummary } from './shared/verification-view.mjs';
 import { readIdeSettings } from './shared/ide-settings.mjs';
 let diff = null, models = [];
 export function disposeGradebook() { diff?.dispose(); diff = null; models.forEach(m => m.dispose()); models = []; }
@@ -19,6 +19,15 @@ export async function renderGradebook(outer, monaco) {
       await refresh();
     } finally { unsubscribe?.(); status.remove(); }
   }, 'button primary'), action('새로 고침', refresh, 'button subtle'));
+  const exportScope = el('select', 'field-input gradebook-export-scope'); exportScope.setAttribute('aria-label', '성적표 내보내기 범위');
+  for (const [value, label] of [['latest', '승인 학생별 최신 제출'], ['all', '전체 제출 이력']]) { const option = el('option', '', label); option.value = value; exportScope.append(option); }
+  exportScope.value = 'latest';
+  top.append(exportScope, action('공식 성적표 CSV 저장', async () => {
+    const result = await api.invoke('teacher:export-csv', { scope: exportScope.value });
+    if (result) toast(`${result.count}개 기록을 CSV로 저장했습니다.`, 'success');
+  }, 'button subtle'));
+  page.append(el('p', 'small-muted', '학생별 최신 제출은 접수 순서 기준입니다. 미승인·미확정 점수는 비워 두며, 최신 제출의 점수가 없다고 이전 제출 점수로 채우지 않습니다.'));
+  const comparisonHost = el('section', 'result-cards'); page.append(comparisonHost);
   const registration = el('details', 'test-card'); registration.append(el('summary', '', '학생 등록'));
   const fields = Object.fromEntries([['name', '이름'], ['className', '반'], ['number', '번호']].map(([key, label]) => [key, labeled(label)]));
   Object.values(fields).forEach(f => registration.append(f.wrap));
@@ -30,6 +39,10 @@ export async function renderGradebook(outer, monaco) {
     const edits = Object.fromEntries([['name', '이름'], ['className', '반'], ['number', '번호']].map(([key, title]) => [key, labeled(title, student[key])]));
     Object.values(edits).forEach(f => section.append(f.wrap));
     section.append(action('학생 정보 저장', async () => { await api.invoke('teacher:student-save', { id: student.id, ...Object.fromEntries(Object.entries(edits).map(([key, f]) => [key, f.input.value])) }); await refresh(); }, 'button subtle'));
+    section.append(action('학생 기록 삭제', async () => {
+      const result = await api.invoke('teacher:student-delete', { id: student.id });
+      if (result) { await refresh(); toast(`학생 기록을 삭제했습니다. 복구용 백업: ${result.backup}`, 'success'); }
+    }, 'button danger'));
     if (student.status !== 'approved') {
       const targets = el('select', 'field-input'); targets.setAttribute('aria-label', '기존 학생 연결');
       for (const target of [student, ...data.students.filter(s => s.id !== student.id && s.status === 'approved')]) {
@@ -40,7 +53,26 @@ export async function renderGradebook(outer, monaco) {
     }
     page.append(section);
   }
+  const approvalHistory = el('details', 'test-card');
+  approvalHistory.append(el('summary', '', `학생 승인 처리 이력 (${(data.approvals || []).length})`),
+    el('p', 'small-muted', '최근 처리부터 표시합니다. 학생 이름·반·번호는 현재 등록 정보를 기준으로 표시합니다.'));
+  const studentLabel = id => {
+    const student = data.students.find(item => item.id === id);
+    return student ? `${student.className}반 ${student.number}번 ${student.name}` : '학생 정보 없음';
+  };
+  if (!data.approvals?.length) approvalHistory.append(el('p', 'muted', '아직 승인 처리 이력이 없습니다.'));
+  for (const entry of data.approvals || []) {
+    const row = el('div', 'answer-card');
+    const decision = entry.action === 'reject' ? '등록 거절' : entry.profile_id === entry.target_id ? '신규 학생 승인' : '기존 학생 연결';
+    row.append(el('strong', '', decision), el('p', '', studentLabel(entry.profile_id)));
+    if (entry.action !== 'reject' && entry.profile_id !== entry.target_id) row.append(el('p', '', `연결 대상: ${studentLabel(entry.target_id)}`));
+    const time = el('time', 'small-muted', new Date(entry.created_at).toLocaleString()); time.setAttribute('datetime', entry.created_at); row.append(time);
+    row.title = `요청 프로필: ${entry.profile_id} · 대상: ${entry.target_id}`;
+    approvalHistory.append(row);
+  }
+  page.append(approvalHistory);
   const list = el('section', 'result-cards'); page.append(list);
+  if (!data.records.length) list.append(el('p', 'muted', '가져온 제출이 없습니다. 제출 파일을 가져오면 공식 점수와 코드 비교를 확인할 수 있습니다.'));
   for (const record of data.records) {
     const card = el('details', 'result-card'), summary = el('summary', 'result-summary');
     summary.append(el('strong', '', `${record.profile.name} · 제출 ${record.sequence}`), el('span', '', record.studentId && record.score !== null ? `공식 ${record.score}점 · ${record.status}` : `미확정 · ${record.status}`), el('span', 'muted', new Date(record.receivedAt).toLocaleString()));
@@ -61,20 +93,50 @@ export async function renderGradebook(outer, monaco) {
         }
         card.append(host);
       }, 'button subtle'));
+    card.append(action('제출 기록 삭제', async () => {
+      const result = await api.invoke('teacher:submission-delete', { id: record.id });
+      if (result) { await refresh(); toast(`제출 기록을 삭제했습니다. 복구용 백업: ${result.backup}`, 'success'); }
+    }, 'button danger'));
     list.append(card);
   }
+  let comparing = false;
   top.append(action('선택한 두 제출 코드 비교', async () => {
+    if (comparing) return;
     if (selected.size !== 2) throw new Error('같은 학생의 제출 두 개를 선택하세요.');
-    const [first, second] = [...selected], files = await api.invoke('teacher:compare', { first, second });
-    disposeGradebook(); const section = el('section', 'result-cards'); page.append(section);
-    const selector = el('select', 'field-input'); selector.setAttribute('aria-label', '비교 파일');
-    for (let i = 0; i < files.length; i++) { const option = el('option', '', files[i].path + (files[i].before === null ? ' (추가)' : files[i].after === null ? ' (삭제)' : '')); option.value = String(i); selector.append(option); }
-    const host = el('div', 'diff-host'); section.append(selector, host);
-    diff = monaco.editor.createDiffEditor(host, { theme: readIdeSettings().theme, readOnly: true, automaticLayout: true, renderSideBySide: true });
-    const display = () => {
-      models.forEach(m => m.dispose()); const file = files[Number(selector.value) || 0];
-      models = [monaco.editor.createModel(file.before || '', 'java'), monaco.editor.createModel(file.after || '', 'java')]; diff.setModel({ original: models[0], modified: models[1] });
-    };
-    selector.addEventListener('change', display); if (files.length) display();
+    comparing = true;
+    try {
+      const [first, second] = [...selected], comparison = await api.invoke('teacher:compare', { first, second });
+      if (!page.isConnected) return;
+      const { files, before, after, scoreChange } = comparison;
+      disposeGradebook(); clear(comparisonHost);
+      const section = el('section', 'result-cards'); comparisonHost.append(section);
+      section.append(el('h3', '', `제출 ${before.sequence} → 제출 ${after.sequence} · 코드와 공식 점수 비교`),
+        el('p', 'small-muted', '교사가 파일을 가져온 순서로 이전·이후를 정합니다. 왼쪽은 이전, 오른쪽은 이후 제출입니다.'));
+      for (const [label, item] of [['이전', before], ['이후', after]]) {
+        section.append(el('p', '', `${label} 제출 ${item.sequence} · ${item.score === null ? '공식 점수 미확정' : `공식 ${item.score}점`}`),
+          el('p', 'small-muted', runtimeSummary(item)));
+        if (item.score !== null && item.status !== 'verified') section.append(el('p', 'warning-note', `${label} 제출은 최근 검증을 완료하지 못해 이전 공식 점수를 유지하고 있습니다.`));
+      }
+      const change = el('p', scoreChange.notice ? 'warning-note' : 'notification', scoreChange.notice || `점수 변화: ${scoreChange.delta > 0 ? '+' : ''}${scoreChange.delta}점`);
+      change.setAttribute('role', 'status'); section.append(change);
+      section.append(action('비교 닫기', () => { disposeGradebook(); clear(comparisonHost); }, 'button subtle'));
+      if (!files.length) { section.append(el('p', 'muted', '비교할 소스 파일이 없습니다.')); return; }
+      const selector = el('select', 'field-input'); selector.setAttribute('aria-label', '비교 파일');
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i], renamed = file.beforePath && file.afterPath && file.beforePath !== file.afterPath;
+        const label = renamed ? `${file.beforePath} → ${file.afterPath} (이름 변경)` : file.path;
+        const option = el('option', '', label + (file.before === null ? ' (추가)' : file.after === null ? ' (삭제)' : ''));
+        option.value = String(i); selector.append(option);
+      }
+      const host = el('div', 'diff-host'); section.append(selector, host);
+      diff = monaco.editor.createDiffEditor(host, { theme: readIdeSettings().theme, readOnly: true, automaticLayout: true, renderSideBySide: true });
+      const display = () => {
+        const file = files[Number(selector.value) || 0], previous = models;
+        models = [monaco.editor.createModel(file.before || '', 'java'), monaco.editor.createModel(file.after || '', 'java')];
+        diff.setModel({ original: models[0], modified: models[1] }); previous.forEach(model => model.dispose());
+      };
+      selector.addEventListener('change', display); if (files.length) display();
+      section.scrollIntoView?.({ block: 'nearest' });
+    } finally { comparing = false; }
   }, 'button subtle'));
 }

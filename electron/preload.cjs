@@ -2,6 +2,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 const allow = new Set([
   'app:info', 'lesson:open', 'lesson:save', 'result:open-many', 'report:csv',
+  'settings:storage', 'settings:save-folder', 'settings:diagnostics', 'settings:check-data',
   'workspace:create', 'workspace:open', 'workspace:save', 'workspace:history', 'workspace:restore', 'workspace:backup',
   'workspace:import-legacy', 'workspace:publish',
   'workspace:recent', 'workspace:open-recent',
@@ -14,6 +15,7 @@ const allow = new Set([
   'student:import-legacy-progress',
   'student:profile:delete', 'student:backup', 'student:backups', 'student:backup:delete',
   'teacher:gradebook', 'teacher:import-results', 'teacher:approve', 'teacher:student-save', 'teacher:verification-history', 'teacher:regrade', 'teacher:compare',
+  'teacher:student-delete', 'teacher:submission-delete', 'teacher:export-csv',
   'progress:load', 'progress:save', 'toolchains:status', 'code:run', 'code:grade', 'result:save',
   'java:lsp:open', 'java:lsp:change', 'java:lsp:complete', 'java:lsp:close', 'java:lsp:status'
 ]);

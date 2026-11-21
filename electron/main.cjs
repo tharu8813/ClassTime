@@ -32,6 +32,7 @@ const MAX_FILE_BYTES = 5_000_000;
 let javaLanguageServer = null;
 let learning = null;
 let externalJdk = null;
+let fileDialogs = dialog, settingsService = null, workspaceApi = null;
 
 function validateName(name) {
   if (typeof name !== 'string' || !name.trim() || name.length > 100) throw new Error('학생 이름을 100자 이내로 입력하세요.');
@@ -61,7 +62,7 @@ async function chooseOpen(ext, parse) {
   return result.canceled || !result.filePaths[0] ? null : readDocument(result.filePaths[0], parse);
 }
 async function chooseSave(ext, suggested, data, json = true) {
-  const result = await dialog.showSaveDialog({ defaultPath: suggested,
+  const result = await fileDialogs.showSaveDialog({ defaultPath: suggested,
     filters: [{ name: `ClassTime ${ext}`, extensions: [ext] }] });
   if (result.canceled || !result.filePath) return null;
   const filename = result.filePath.toLowerCase().endsWith(`.${ext}`) ? result.filePath : `${result.filePath}.${ext}`;
@@ -91,12 +92,15 @@ function toolchainStatus() {
     const bundled = app.isPackaged;
     const subdir = language === 'java' ? path.join(toolchains.jdk || '', 'bin') :
       language === 'python' ? toolchains.python : language === 'csharp' ? toolchains.csharp : toolchains.c;
-    const paths = bundled ? [subdir] : (process.env.PATH || '').split(path.delimiter);
+    const paths = [...(subdir ? [subdir] : []), ...(!bundled ? (process.env.PATH || '').split(path.delimiter) : [])];
     const available = names.every(name => paths.some(dir => dir && fsSync.existsSync(path.join(dir, name + exe))));
     return [language, { available, label: LANGUAGES[language].label }];
   }));
 }
 async function registerHandlers() {
+  settingsService = require('./settings-ipc.cjs').registerSettingsHandlers(ipcMain, dialog, { userData: app.getPath('userData'), role: ROLE,
+    version: app.getVersion(), toolchainStatus, getWorkspaceFilename: () => { try { return workspaceApi?.getFilename(); } catch { return null; } } });
+  fileDialogs = settingsService.dialogs;
   ipcMain.handle('app:info', () => ({ role: ROLE, version: app.getVersion(), packaged: app.isPackaged }));
   ipcMain.handle('lesson:open', () => chooseOpen('classtime', normalizeLesson));
   ipcMain.handle('toolchains:select-jdk', async () => {
@@ -109,7 +113,7 @@ async function registerHandlers() {
     return { path: candidate, javaVersion: java.stderr || java.stdout, compilerVersion: javac.stderr || javac.stdout };
   });
   if (ROLE === 'student') {
-    try { learning = require('./learning-ipc.cjs').registerLearningHandlers(ipcMain, dialog, app.getPath('userData'), getToolchains); }
+    try { learning = require('./learning-ipc.cjs').registerLearningHandlers(ipcMain, fileDialogs, app.getPath('userData'), getToolchains); }
     catch (error) {
       const decision = await dialog.showMessageBox({ type: 'error', buttons: ['백업 파일로 복구', '종료'], defaultId: 1, cancelId: 1, message: '학생 학습 저장소를 읽지 못했습니다.', detail: error.message });
       if (decision.response !== 0) throw error;
@@ -119,7 +123,7 @@ async function registerHandlers() {
       const current = path.join(app.getPath('userData'), 'learning.sqlite');
       await fs.copyFile(current, `${current}.damaged-${crypto.randomUUID()}`);
       await require('../core/atomic-file.cjs').writeAtomic(current, await fs.readFile(choice.filePaths[0]));
-      learning = require('./learning-ipc.cjs').registerLearningHandlers(ipcMain, dialog, app.getPath('userData'), getToolchains);
+      learning = require('./learning-ipc.cjs').registerLearningHandlers(ipcMain, fileDialogs, app.getPath('userData'), getToolchains);
     }
     ipcMain.handle('toolchains:status', toolchainStatus);
     ipcMain.handle('progress:load', async (_event, { lessonId, studentName }) => {
@@ -157,8 +161,8 @@ async function registerHandlers() {
     ipcMain.handle('java:lsp:complete', (_event, data) => javaLanguageServer.complete(data));
     ipcMain.handle('java:lsp:close', () => javaLanguageServer.closeDocument());
   } else {
-    const workspaceApi = require('./workspace-ipc.cjs').registerWorkspaceHandlers(ipcMain, dialog, getToolchains, app.getPath('userData'));
-    require('./gradebook-ipc.cjs').registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains);
+    workspaceApi = require('./workspace-ipc.cjs').registerWorkspaceHandlers(ipcMain, fileDialogs, getToolchains, app.getPath('userData'));
+    require('./gradebook-ipc.cjs').registerGradebookHandlers(ipcMain, fileDialogs, workspaceApi, getToolchains);
     require('./preview-ipc.cjs').registerPreviewHandlers(ipcMain, workspaceApi, getToolchains, parent => {
       const preview = new BrowserWindow({ parent, width: 1280, height: 900, minWidth: 960, minHeight: 640, backgroundColor: '#1e1e1e', autoHideMenuBar: true,
         webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, additionalArguments: ['--classtime-preview'] } });
@@ -184,12 +188,6 @@ async function registerHandlers() {
     });
     ipcMain.handle('report:csv', async (_event, records) => {
       if (!Array.isArray(records) || records.length > 300) throw new Error('결과 목록이 너무 큽니다.');
-      // Neutralize spreadsheet formula execution in exported cells.
-      const cell = value => {
-        let s = String(value ?? '').replace(/\0/g, '');
-        if (/^[\s\t\r\n]*[=+@\-]/.test(s)) s = `'${s}`;
-        return `"${s.replace(/"/g, '""')}"`;
-      };
       const rows = [['학생', '수업', '통과', '전체', '점수', '만점', '제출일']];
       for (const entry of records) {
         if (!entry?.result) continue;
@@ -197,7 +195,7 @@ async function registerHandlers() {
         const stats = gradeSummary(result);
         rows.push([result.studentName, result.lessonTitle, stats.passed, stats.total, stats.score, stats.max, result.submittedAt || '']);
       }
-      return chooseSave('csv', 'ClassTime_채점결과.csv', '\ufeff' + rows.map(row => row.map(cell).join(',')).join('\r\n'), false);
+      return chooseSave('csv', 'ClassTime_채점결과.csv', require('../core/csv.cjs').encodeCsv(rows), false);
     });
   }
 }
@@ -234,6 +232,8 @@ app.whenReady().then(async () => {
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true }
   });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('console-message', event => { if (event.level === 'error') settingsService?.log(event.message); });
+  win.webContents.on('render-process-gone', (_event, details) => settingsService?.log(`화면 프로세스 종료: ${details.reason}`));
   if (!app.isPackaged) {
     win.webContents.on('console-message', event => { if (event.level === 'error') console.error(`[renderer] ${event.message}`); });
     win.webContents.on('render-process-gone', (_event, details) => console.error('[renderer stopped]', details.reason));

@@ -77,3 +77,79 @@ test('피드백 수준은 비공개 테스트와 기대값을 노출하지 않�
   assert.equal(feedback(grade, 'full').details.length, 1); assert.equal(feedback(grade, 'minimal').score, undefined);
   assert.equal(feedback(grade, 'detailed').details[0].expectedOutput, undefined);
 });
+
+test('상속된 채점 정책·배점·유형 변경은 재확인하되 접근권과 과거 정답은 유지한다', () => {
+  for (const change of [
+    w => { w.settings.passPercent = 80; },
+    w => { w.lessons[0].settings.comparison = 'whitespace'; },
+    w => { w.lessons[0].problems[0].settings.javaVersion = 21; },
+    w => { w.lessons[0].problems[0].points = 20; },
+    w => { w.lessons[0].problems[0].type = 'method'; }
+  ]) {
+    const s = fixture(), attempt = beginAttempt(s, 'p1'); finishAttempt(s, 'p1', attempt.id, result(true));
+    const w = structuredClone(s.workspace); change(w);
+    const updated = updateSession(s, w, s.distribution);
+    assert.equal(updated.progress.p1.currentPassed, false);
+    assert.equal(updated.progress.p1.needsCheck, true);
+    assert.equal(updated.progress.p1.everPassed, true);
+    assert.equal(updated.progress.p1.bestScore, 10);
+    assert.equal(updated.progress.p2.unlocked, true);
+    assert.deepEqual(updated.progress.p1.attempts, s.progress.p1.attempts);
+  }
+});
+
+test('설명·진행 설정 변경과 문제에서 덮어쓴 상위 설정 변경은 정답을 해제하지 않는다', () => {
+  const s = fixture(); s.workspace.lessons[0].problems[0].settings.passPercent = 100;
+  const attempt = beginAttempt(s, 'p1'); finishAttempt(s, 'p1', attempt.id, result(true));
+  const w = structuredClone(s.workspace); w.settings.passPercent = 80; w.settings.feedback = 'full';
+  w.settings.attemptLimit = 5; w.lessons[0].problems[0].description = '설명 수정';
+  assert.equal(updateSession(s, w, s.distribution).progress.p1.currentPassed, true);
+});
+
+test('연결된 JAR 내용 변경은 현재 정답을 해제한다', () => {
+  const s = fixture();
+  s.workspace.libraries = [{ id: 'lib', name: 'helper.jar', data: Buffer.from([80, 75, 3, 4]).toString('base64') }];
+  s.workspace.lessons[0].problems[0].libraryIds = ['lib']; s.workspace = normalizeWorkspace(s.workspace);
+  const attempt = beginAttempt(s, 'p1'); finishAttempt(s, 'p1', attempt.id, result(true));
+  const w = structuredClone(s.workspace); w.libraries[0].data = Buffer.from([80, 75, 3, 4, 1]).toString('base64');
+  assert.equal(updateSession(s, w, s.distribution).progress.p1.currentPassed, false);
+});
+
+test('삭제된 문제의 추가 확인 사용 기록은 과거 제출 복원과 재추가 후에도 유지한다', () => {
+  const s = fixture();
+  const without = structuredClone(s.workspace); without.lessons[0].problems.shift();
+  const imported = updateSession(s, without, { ...s.distribution, id: 'd2' });
+  s.progress.p1.bonusUsed = true;
+  const existing = updateSession(s, without, imported.distribution);
+  const restored = restoreSubmission(existing, imported);
+  assert.equal(updateSession(restored, s.workspace, s.distribution).progress.p1.bonusUsed, true);
+});
+
+test('다른 버전 결과 복원은 현재 정책·새 문제를 적용하고 코드·충돌·삭제 기록·추가 기회를 보존한다', async () => {
+  const old = fixture(), attempt = beginAttempt(old, 'p1'); finishAttempt(old, 'p1', attempt.id, result(true));
+  updateCodes(old, { f1: 'class Main { int student; }' });
+  const submitted = (await readSubmission((await createSubmission(old)).buffer)).session;
+  const w = structuredClone(old.workspace);
+  w.settings.passPercent = 80;
+  w.lessons[0].problems[0].files[0].content = 'class Main { int teacher; }';
+  w.lessons[0].problems[0].files[0].readOnly = true;
+  w.lessons[0].problems.splice(1, 1, { ...structuredClone(w.lessons[0].problems[0]), id: 'p3',
+    files: [{ id: 'f3', path: 'Main.java', content: 'class Main {}', readOnly: false }], tests: [] });
+  const current = updateSession(old, w, { ...old.distribution, id: 'd2', contentHash: 'b'.repeat(64), metadata: { contentVersion: 2 } });
+  current.progress.p1.bonusUsed = true;
+  const before = JSON.stringify(current), restored = restoreSubmission(current, submitted);
+  assert.equal(restored.distribution.id, 'd2');
+  assert.deepEqual(restored.workspace, current.workspace);
+  assert.equal(restored.codes.f1, submitted.codes.f1);
+  assert.equal(restored.codes.f3, 'class Main {}');
+  assert.equal(restored.progress.p1.bonusUsed, true);
+  assert.equal(restored.progress.p1.needsCheck, true);
+  assert.equal(restored.progress.p2, undefined);
+  assert.ok(restored.archived.some(item => item.problem?.id === 'p2'));
+  assert.ok(restored.conflicts.some(item => item.fileId === 'f1'));
+  assert.deepEqual(restored.missingLibraries, []);
+  assert.equal(JSON.stringify(current), before);
+  assert.throws(() => updateCodes(restored, { f1: 'overwrite' }), /읽기 전용/);
+  const other = structuredClone(current); other.workspace.id = 'other';
+  assert.throws(() => restoreSubmission(other, submitted), /워크스페이스/);
+});

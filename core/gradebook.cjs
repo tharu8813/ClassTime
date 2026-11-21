@@ -47,7 +47,7 @@ class Gradebook {
     return { id: manifest.id, duplicate: false };
   }
   submission(id) {
-    const row = this.db.prepare('SELECT * FROM submissions WHERE id = ?').get(id);
+    const row = this.db.prepare('SELECT rowid AS sequence, * FROM submissions WHERE id = ?').get(id);
     if (!row) throw new Error('제출 기록이 없습니다.');
     return { ...row, session: JSON.parse(row.document), manifest: JSON.parse(row.manifest) };
   }
@@ -77,6 +77,77 @@ class Gradebook {
     return checked;
   }
   approvalHistory() { return this.db.prepare('SELECT * FROM approvals ORDER BY rowid DESC').all(); }
+  studentDeletionInfo(id) {
+    const row = this.db.prepare('SELECT document FROM students WHERE id = ?').get(id);
+    if (!row) throw new Error('학생 기록이 없습니다.');
+    return { student: JSON.parse(row.document), submissions: this.db.prepare('SELECT count(*) AS n FROM submissions WHERE profile_id = ? OR student_id = ?').get(id, id).n };
+  }
+  deleteStudent(id) {
+    this.studentDeletionInfo(id);
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db.prepare('DELETE FROM verifications WHERE submission_id IN (SELECT id FROM submissions WHERE profile_id = ? OR student_id = ?)').run(id, id);
+      this.db.prepare('DELETE FROM submissions WHERE profile_id = ? OR student_id = ?').run(id, id);
+      this.db.prepare('DELETE FROM approvals WHERE profile_id = ? OR target_id = ?').run(id, id);
+      this.db.prepare('DELETE FROM students WHERE id = ?').run(id);
+      this.db.exec('COMMIT');
+    } catch (error) { rollback(this.db); throw error; }
+  }
+  deleteSubmission(id) {
+    this.submission(id);
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db.prepare('DELETE FROM verifications WHERE submission_id = ?').run(id);
+      this.db.prepare('DELETE FROM submissions WHERE id = ?').run(id);
+      this.db.exec('COMMIT');
+    } catch (error) { rollback(this.db); throw error; }
+  }
+  exportRows(scope = 'latest') {
+    if (!['latest', 'all'].includes(scope)) throw new Error('성적표 내보내기 범위 오류');
+    const students = this.students(), profiles = new Map(students.map(student => [student.id, student]));
+    const records = this.records();
+    const status = { verified: '검증 완료', unavailable: '검증 불가', 'pending-approval': '승인 대기', 'pending-verification': '검증 대기', rejected: '등록 거절' };
+    const row = (student, record) => {
+      const approved = student.status === 'approved' && record?.studentId === student.id;
+      return [student.className, student.number, student.name, { approved: '승인', pending: '승인 대기', rejected: '거절' }[student.status] || '미등록',
+        record?.sequence ?? '', record?.receivedAt ?? '', approved && Number.isFinite(record.score) ? record.score : '',
+        record ? (record.status !== 'verified' && approved && Number.isFinite(record.score) ? '이전 공식 점수 유지 · ' : '') + (status[record.status] || '상태 확인 필요') : '제출 없음', record?.id ?? ''];
+    };
+    const rows = [['반', '번호', '이름', '학생 상태', '제출 순번', '접수일', '공식 점수', '검증 상태', '제출 ID']];
+    if (scope === 'latest') {
+      for (const student of students.filter(s => s.status === 'approved').sort((a, b) => a.className.localeCompare(b.className, 'ko', { numeric: true }) || a.number.localeCompare(b.number, 'ko', { numeric: true }))) {
+        rows.push(row(student, records.find(record => record.studentId === student.id)));
+      }
+    } else for (const record of records) rows.push(row(profiles.get(record.studentId) || { ...record.profile,
+      status: record.status === 'rejected' || profiles.get(record.profileId)?.status === 'rejected' ? 'rejected' : 'pending' }, record));
+    return rows;
+  }
+  compare(firstId, secondId) {
+    if (firstId === secondId) throw new Error('서로 다른 제출 두 개를 선택하세요.');
+    const [first, second] = [this.submission(firstId), this.submission(secondId)].sort((a, b) => a.sequence - b.sequence);
+    if (!first.student_id || first.student_id !== second.student_id) throw new Error('같은 승인 학생의 제출 두 개를 선택하세요.');
+    const summary = submission => {
+      const official = this.history(submission.id).find(v => v.status === 'verified' && Number.isFinite(v.score) && v.score === submission.score);
+      return { id: submission.id, sequence: submission.sequence, receivedAt: submission.received_at,
+        score: Number.isFinite(submission.score) ? submission.score : null, status: submission.status,
+        criteriaHash: official?.criteriaHash || null, runtime: official?.runtime || null };
+    };
+    const before = summary(first), after = summary(second);
+    const environment = runtime => runtime ? JSON.stringify([runtime.javaVersion ?? null, runtime.isolated ?? null, runtime.platform ?? null]) : null;
+    let notice = '';
+    if (before.score === null || after.score === null) notice = '공식 점수가 미확정인 제출이 있어 점수 차이를 계산하지 않습니다.';
+    else if (!before.criteriaHash || !after.criteriaHash) notice = '채점 기준 기록이 없어 점수를 직접 비교할 수 없습니다.';
+    else if (before.criteriaHash !== after.criteriaHash) notice = '채점 기준이 다릅니다. 같은 기준으로 재채점한 뒤 점수를 비교하세요.';
+    else if ([before.runtime, after.runtime].some(runtime => !runtime?.javaVersion || runtime.javaVersion === 'unknown'
+      || typeof runtime.isolated !== 'boolean' || !runtime.platform)) notice = '실행 환경 기록이 부족해 점수를 직접 비교할 수 없습니다.';
+    else if (environment(before.runtime) !== environment(after.runtime)) notice = '실행 환경이 다릅니다. 같은 환경으로 재채점한 뒤 점수를 비교하세요.';
+    const fileMap = submission => new Map(submission.session.workspace.lessons.flatMap(l => l.problems.flatMap(p => p.files.map(file => [file.id, file.path]))));
+    const oldPaths = fileMap(first), newPaths = fileMap(second);
+    const ids = new Set([...Object.keys(first.session.codes), ...Object.keys(second.session.codes)]);
+    return { before, after, scoreChange: { delta: notice ? null : Math.round((after.score - before.score) * 100) / 100, notice },
+      files: [...ids].map(id => ({ id, before: first.session.codes[id] ?? null, after: second.session.codes[id] ?? null,
+        beforePath: oldPaths.get(id) || null, afterPath: newPaths.get(id) || null, path: newPaths.get(id) || oldPaths.get(id) || id })) };
+  }
   recordVerification(submissionId, verification) {
     const submission = this.submission(submissionId);
     this.db.exec('BEGIN IMMEDIATE');

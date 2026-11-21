@@ -9,7 +9,11 @@ test('배포 파일은 비공개 테스트와 교사 메모를 제거하고 다�
   w.lessons.push({ id: 'l', title: '기초', settings: {}, problems: [{ id: 'p', title: '문제', description: '설명', teacherNotes: '비밀 메모',
     type: 'console', points: 10, settings: {}, files: [{ id: 'f', path: 'Main.java', content: 'class Main {}', readOnly: false }],
     tests: ['public', 'private'].map((visibility, i) => ({ id: `t${i}`, type: 'console', visibility, weight: 1, required: true, input: '', expectedOutput: visibility === 'private' ? '비밀 정답' : '' })) }] });
+  Object.assign(w.lessons[0].problems[0], { learningObjectives: '출력 연습', difficulty: 'beginner', examples: [{ input: '1', output: '2' }] });
   const encoded = await createDistribution(w, 2), decoded = await readDistribution(encoded.buffer);
+  assert.deepEqual(decoded.workspace.lessons[0].problems[0].examples, [{ input: '1', output: '2' }]);
+  assert.equal(decoded.workspace.lessons[0].problems[0].learningObjectives, '출력 연습');
+  assert.equal(decoded.workspace.lessons[0].problems[0].difficulty, 'beginner');
   assert.equal(decoded.workspace.lessons[0].problems[0].tests.length, 1);
   assert.equal(decoded.workspace.lessons[0].problems[0].files[0].content, 'class Main {}');
   assert.equal(decoded.distribution.metadata.contentVersion, 2);

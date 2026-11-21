@@ -156,8 +156,12 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
   ipcMain.handle('student:restore', async () => {
     requireIdle(); requireStudent(); const owner = student, buffer = await choose('classresult'); if (!buffer) return null;
     const imported = await readSubmission(buffer);
+    const installed = store.get(owner.id, imported.session.workspace.id);
+    const versionChanged = installed && (installed.distribution.id !== imported.session.distribution.id || installed.distribution.contentHash !== imported.session.distribution.contentHash);
+    const versionNotice = versionChanged
+      ? `\n제출 버전 ${imported.session.distribution.metadata.contentVersion} → 현재 수업 버전 ${installed.distribution.metadata.contentVersion}\n현재 수업의 설정을 유지하며 코드를 이관합니다. 삭제된 문제는 보관하고 시작 코드 충돌은 표시합니다. 변경된 채점 기준은 재확인이 필요합니다.` : '';
     const confirmation = await dialog.showMessageBox({ type: 'warning', buttons: ['백업 후 복원', '취소'], defaultId: 1, cancelId: 1,
-      message: '결과 파일로 학습 데이터를 교체할까요?', detail: `파일의 학생: ${imported.session.profile.className}반 ${imported.session.profile.number}번 ${imported.session.profile.name}\n현재 학생: ${owner.className}반 ${owner.number}번 ${owner.name}\n기존 작업은 복원 전에 백업합니다.` });
+      message: '결과 파일로 학습 데이터를 교체할까요?', detail: `파일의 학생: ${imported.session.profile.className}반 ${imported.session.profile.number}번 ${imported.session.profile.name}\n현재 학생: ${owner.className}반 ${owner.number}번 ${owner.name}\n수업: ${imported.session.workspace.title}${versionNotice}\n기존 작업은 복원 전에 백업합니다.` });
     if (confirmation.response !== 0) return null;
     requireIdle(); if (student.id !== owner.id) throw new Error('프로필이 변경되었습니다.');
     const existing = store.get(owner.id, imported.session.workspace.id);

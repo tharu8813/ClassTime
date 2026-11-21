@@ -1,7 +1,7 @@
 'use strict';
 const { encodePackage, decodePackage } = require('./package-engine.cjs');
 const { normalizeWorkspace } = require('./workspace.cjs');
-const { profile, newSession, updateCodes, sources } = require('./learning.cjs');
+const { profile, newSession, updateCodes, sources, updateSession } = require('./learning.cjs');
 const { sourceHash } = require('./java-engine.cjs');
 const assert = (value, message) => { if (!value) throw new Error(message); };
 async function createSubmission(session) {
@@ -54,22 +54,35 @@ async function readSubmission(buffer) {
 }
 function restoreSubmission(existing, imported) {
   assert(!existing || existing.workspace.id === imported.workspace.id, '워크스페이스가 다릅니다.');
-  const restored = structuredClone(imported);
+  let restored = structuredClone(imported);
   if (existing) {
-    assert(existing.distribution.id === imported.distribution.id && existing.distribution.contentHash === imported.distribution.contentHash, '먼저 제출 파일과 같은 버전의 수업을 열어 주세요.');
-    const actual = newSession(existing.profile, existing.workspace, existing.distribution);
-    for (const id of Object.keys(actual.progress)) {
-      assert(imported.progress[id], '복원할 문제 진도가 없습니다.');
-      actual.progress[id] = structuredClone(imported.progress[id]);
+    if (existing.distribution.id !== imported.distribution.id || existing.distribution.contentHash !== imported.distribution.contentHash) {
+      // Keep the installed course authoritative while migrating the submitted work by stable IDs.
+      restored = updateSession(restored, existing.workspace, existing.distribution);
+      restored.profile = structuredClone(existing.profile);
+      restored.missingLibraries = [];
+    } else {
+      const actual = newSession(existing.profile, existing.workspace, existing.distribution);
+      for (const id of Object.keys(actual.progress)) {
+        assert(imported.progress[id], '복원할 문제 진도가 없습니다.');
+        actual.progress[id] = structuredClone(imported.progress[id]);
+      }
+      // Use the already imported course as the authority for policies and file permissions.
+      const changes = {};
+      for (const lesson of actual.workspace.lessons) for (const problem of lesson.problems) for (const file of problem.files) {
+        assert(typeof imported.codes[file.id] === 'string', '복원 코드가 없습니다.'); changes[file.id] = imported.codes[file.id];
+      }
+      updateCodes(actual, changes);
+      restored.workspace = actual.workspace; restored.codes = actual.codes; restored.missingLibraries = [];
     }
-    // Use the already imported course as the authority for policies and file permissions.
-    const changes = {};
-    for (const lesson of actual.workspace.lessons) for (const problem of lesson.problems) for (const file of problem.files) {
-      assert(typeof imported.codes[file.id] === 'string', '복원 코드가 없습니다.'); changes[file.id] = imported.codes[file.id];
+    const usedBonus = new Set(Object.entries(existing.progress).filter(([, progress]) => progress.bonusUsed).map(([id]) => id));
+    for (const archived of existing.archived || []) if (archived.problem && archived.progress?.bonusUsed) usedBonus.add(archived.problem.id);
+    for (const archived of existing.archived || []) {
+      if (archived.problem && usedBonus.has(archived.problem.id) && !restored.progress[archived.problem.id]
+        && !restored.archived.some(item => item.problem?.id === archived.problem.id)) restored.archived.push(structuredClone(archived));
     }
-    updateCodes(actual, changes);
-    restored.workspace = actual.workspace; restored.codes = actual.codes; restored.missingLibraries = [];
-    for (const [id, progress] of Object.entries(restored.progress)) progress.bonusUsed ||= existing.progress[id]?.bonusUsed === true;
+    for (const [id, progress] of Object.entries(restored.progress)) progress.bonusUsed ||= usedBonus.has(id);
+    for (const archived of restored.archived || []) if (archived.problem && usedBonus.has(archived.problem.id)) archived.progress.bonusUsed = true;
   }
   return restored;
 }

@@ -26,3 +26,18 @@ test('단축키 충돌은 충돌한 두 동작 모두에 안내 문구를 만든
   assert.equal(matchesShortcut({ key: 'F5' }, 'F5'), true);
   assert.equal(matchesShortcut({ ctrlKey: true, key: 'F5' }, 'F5'), false);
 });
+
+test('확장 개인 설정은 허용값만 저장하고 변경 통지를 프로필별로 분리한다', async t => {
+  const original = { window: global.window, document: global.document, localStorage: global.localStorage, classtimeSettingsScope: global.classtimeSettingsScope };
+  t.after(() => Object.assign(global, original));
+  const store = new Map(); global.localStorage = { getItem: key => store.get(key), setItem: (key, value) => store.set(key, value) };
+  global.window = new EventTarget(); global.document = { documentElement: { dataset: {} } }; global.classtimeSettingsScope = 'test-a';
+  const { normalizeIdeSettings, readIdeSettings, writeIdeSettings, watchIdeSettings } = await import('../src/shared/ide-settings.mjs');
+  const invalid = normalizeIdeSettings({ fontFamily: 'unknown', accent: 'red', teacherStart: 'unknown', fontSize: 20.5, attemptLimit: 999 });
+  assert.equal(invalid.fontFamily, 'cascadia'); assert.equal(invalid.accent, 'blue'); assert.equal(invalid.teacherStart, 'workspace'); assert.equal(invalid.fontSize, 14); assert.equal(invalid.attemptLimit, undefined);
+  let notifications = 0; const unsubscribe = watchIdeSettings(() => notifications++);
+  writeIdeSettings({ ...readIdeSettings(), teacherStart: 'gradebook', fontFamily: 'd2coding', autoIndent: false, completion: false });
+  assert.equal(readIdeSettings().teacherStart, 'gradebook'); assert.equal(readIdeSettings().autoIndent, false); assert.equal(notifications, 1);
+  global.classtimeSettingsScope = 'test-b'; writeIdeSettings({ ...readIdeSettings(), accent: 'orange' }); assert.equal(notifications, 1);
+  unsubscribe(); global.classtimeSettingsScope = 'test-a'; writeIdeSettings(readIdeSettings()); assert.equal(notifications, 1);
+});

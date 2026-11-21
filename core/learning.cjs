@@ -110,13 +110,21 @@ function updateSession(session, incoming, distribution) {
       oldFiles.delete(file.id);
     }
     for (const file of oldFiles.values()) fresh.archived.push({ problemId: old.id, file, code: session.codes[file.id] ?? file.content });
-    const criteriaChanged = JSON.stringify(old.tests) !== JSON.stringify(problem.tests) || old.gradingVersion !== problem.gradingVersion;
+    const oldLesson = session.workspace.lessons.find(l => l.problems.some(p => p.id === problem.id));
+    const oldSettings = archived?.settings && !oldLesson ? archived.settings : resolveSettings(session.workspace, oldLesson, old);
+    const settings = resolveSettings(incoming, lesson, problem);
+    const gradingKeys = ['language', 'javaVersion', 'partialCredit', 'comparison', 'passPercent', 'timeLimitMs', 'memoryMb', 'mainClass', 'officialScore', 'localWeight'];
+    const libraries = (workspace, item) => (item.libraryIds || []).map(id => workspace.libraries.find(lib => lib.id === id)?.sha256);
+    const criteriaChanged = JSON.stringify(old.tests) !== JSON.stringify(problem.tests) || old.gradingVersion !== problem.gradingVersion
+      || old.type !== problem.type || old.points !== problem.points || gradingKeys.some(key => oldSettings[key] !== settings[key])
+      || JSON.stringify(libraries(session.workspace, old)) !== JSON.stringify(libraries(incoming, problem));
     if (criteriaChanged || fresh.progress[problem.id].lastPassedHash !== sourceHash(sources(fresh, problem))) {
       fresh.progress[problem.id].currentPassed = false; fresh.progress[problem.id].needsCheck = fresh.progress[problem.id].everPassed;
     }
     oldProblems.delete(problem.id);
   }
-  for (const problem of oldProblems.values()) fresh.archived.push({ problem, progress: session.progress[problem.id], files: sources(session, problem) });
+  for (const problem of oldProblems.values()) fresh.archived.push({ problem, progress: session.progress[problem.id], files: sources(session, problem),
+    settings: resolveSettings(session.workspace, session.workspace.lessons.find(l => l.problems.some(p => p.id === problem.id)), problem) });
   fresh.selectedProblem = incoming.lessons.some(l => l.problems.some(p => p.id === session.selectedProblem)) ? session.selectedProblem : null;
   return fresh;
 }

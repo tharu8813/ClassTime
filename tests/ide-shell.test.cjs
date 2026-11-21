@@ -52,7 +52,7 @@ function installDom(t) {
   };
   const body = new Element('body');
   global.document = { createElement: tag => new Element(tag), getElementById: () => null, body, documentElement: new Element('html') };
-  return { store, body, fire: (name, event) => (listeners.get(name) || []).forEach(handler => handler(event)) };
+  return { store, body, listeners, fire: (name, event) => (listeners.get(name) || []).forEach(handler => handler(event)) };
 }
 
 test('IDE 프레임은 메뉴·사이드 뷰·하단 패널·상태 표시줄을 구성한다', async t => {
@@ -309,4 +309,58 @@ test('역할 메뉴가 이미 제공하는 레이아웃 명령은 팔레트에 �
   // Commands the role does not offer still come from the frame.
   assert.ok(labels.includes('진단 패널 열기'));
   assert.ok(labels.includes('탐색기 뷰 열기'));
+});
+
+test('IDE 재생성 후 전역 리스너가 남지 않는다', async t => {
+  const dom = installDom(t);
+  const { createIdeShell } = await import('../src/shared/ide-shell.mjs');
+  for (let i = 0; i < 5; i++) {
+    const ide = createIdeShell({ role: 'student' });
+    ide.dispose();
+    for (const [name, handlers] of dom.listeners) assert.equal(handlers.length, 0, `${name} 리스너 정리`);
+  }
+});
+
+test('팔레트는 비활성 명령을 건너뛰고 한글 조합 중 Enter를 무시한다', async t => {
+  installDom(t);
+  const { createCommandPalette } = await import('../src/shared/command-palette.mjs');
+  const palette = createCommandPalette();
+  const ran = [];
+  palette.setCommands([
+    { label: '사용 불가', disabled: true, run: () => ran.push('disabled') },
+    { label: '저장', run: () => ran.push('save') },
+    { label: '실행', run: () => ran.push('run') }
+  ]);
+  const key = (value, extra = {}) => palette.input.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: value, ...extra }));
+  palette.open();
+  assert.equal(palette.list.children[1].getAttribute('aria-selected'), 'true');
+  assert.equal(palette.input.getAttribute('aria-activedescendant'), palette.list.children[1].id);
+  key('ArrowUp');
+  assert.equal(palette.list.children[2].getAttribute('aria-selected'), 'true');
+  key('ArrowDown');
+  assert.equal(palette.list.children[1].getAttribute('aria-selected'), 'true');
+  key('Enter', { isComposing: true });
+  await Promise.resolve();
+  assert.deepEqual(ran, []);
+  assert.equal(palette.isOpen, true);
+  key('Enter');
+  await Promise.resolve();
+  assert.deepEqual(ran, ['save']);
+});
+
+test('팔레트는 닫을 때 초점을 복원하고 Tab 초점을 내부에 유지한다', async t => {
+  installDom(t);
+  const previous = new Element('textarea');
+  document.activeElement = previous;
+  const { createCommandPalette } = await import('../src/shared/command-palette.mjs');
+  const palette = createCommandPalette();
+  palette.open();
+  const tab = Object.assign(new Event('keydown', { cancelable: true }), { key: 'Tab', shiftKey: true });
+  palette.element.dispatchEvent(tab);
+  assert.equal(tab.defaultPrevented, true);
+  assert.equal(palette.input.focused, true);
+  palette.element.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Escape' }));
+  assert.equal(palette.isOpen, false);
+  assert.equal(previous.focused, true);
+  assert.equal(palette.input.getAttribute('aria-expanded'), 'false');
 });

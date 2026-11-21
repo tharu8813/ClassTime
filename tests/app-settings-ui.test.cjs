@@ -1,0 +1,56 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+class Element extends EventTarget {
+  constructor(tag) { super(); this.tag = tag; this.children = []; this.attributes = {}; this.dataset = {}; this.isConnected = true; this.value = ''; this.textContent = ''; }
+  append(...nodes) { for (const node of nodes) { node.parentElement = this; this.children.push(node); } }
+  setAttribute(key, value) { this.attributes[key] = value; }
+  focus() { this.focused = true; }
+  remove() { this.isConnected = false; if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(node => node !== this); }
+  showModal() { this.open = true; }
+  close() { this.open = false; if (!this.deferClose) this.dispatchEvent(new Event('close')); }
+  all(predicate) { return [...(predicate(this) ? [this] : []), ...this.children.flatMap(node => node.all(predicate))]; }
+  find(predicate) { return this.all(predicate)[0]; }
+}
+test('앱 설정은 입력 검증·실시간 변경 통지·프로필별 초기화와 진단·폴더 동작을 제공한다', async t => {
+  const original = { window: global.window, document: global.document, localStorage: global.localStorage, confirm: global.confirm, classtimeSettingsScope: global.classtimeSettingsScope, setTimeout: global.setTimeout };
+  const storage = new Map(), requests = []; let confirm = false, folderError = false;
+  global.setTimeout = (fn, ms) => { const timer = original.setTimeout(fn, ms); timer.unref(); return timer; };
+  t.after(() => Object.assign(global, original));
+  global.window = new EventTarget(); global.window.classTime = { invoke: async (channel, payload) => {
+    requests.push({ channel, payload });
+    if (channel === 'settings:storage') return { userData: 'local-data', saveDirectory: null };
+    if (channel === 'settings:save-folder') { if (folderError) throw new Error('폴더 접근 실패'); return { userData: 'local-data', saveDirectory: payload?.reset ? null : 'exports' }; }
+    if (channel === 'settings:diagnostics') return { version: 'test', log: '최근 오류' };
+    if (channel === 'settings:check-data') return { ok: true, message: '검사 통과' };
+    throw new Error(channel);
+  } };
+  const body = new Element('body'); body.dataset.role = 'student'; const previous = new Element('button');
+  global.document = { createElement: tag => new Element(tag), body, documentElement: new Element('html'), activeElement: previous, getElementById: () => body };
+  global.localStorage = { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) };
+  global.classtimeSettingsScope = 'profile-a'; global.confirm = () => confirm;
+  const { openAppSettings } = await import('../src/shared/app-settings.mjs');
+  const { readIdeSettings, watchIdeSettings } = await import('../src/shared/ide-settings.mjs');
+  let changed; const unsubscribe = watchIdeSettings(settings => { changed = settings; }); t.after(unsubscribe);
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  const click = async (dialog, label) => { dialog.find(node => node.tag === 'button' && node.textContent === label).dispatchEvent(new Event('click')); await tick(); };
+  const input = (dialog, label) => dialog.find(node => node.tag === 'label' && node.children.some(child => child.textContent === label)).children.find(node => ['select', 'input'].includes(node.tag));
+  let dialog = openAppSettings(); await tick(); assert.equal(openAppSettings(), dialog); assert.equal(dialog.open, true);
+  input(dialog, '글꼴 크기').value = '99'; await click(dialog, '설정 저장'); assert.equal(dialog.open, true);
+  assert.ok(dialog.find(node => node.textContent.includes('10~32'))); assert.equal(storage.size, 0);
+  input(dialog, '글꼴 크기').value = '20'; input(dialog, '코드 글꼴').value = 'consolas'; input(dialog, '강조색').value = 'green';
+  input(dialog, '테마').value = 'vs'; input(dialog, '자동완성 제안').checked = false; input(dialog, '프로필 확인 후 시작 화면').value = 'recent';
+  await click(dialog, '설정 저장'); assert.equal(dialog.open, false); assert.equal(previous.focused, true);
+  assert.equal(readIdeSettings().fontSize, 20); assert.equal(changed.fontFamily, 'consolas'); assert.equal(changed.completion, false);
+  assert.equal(document.documentElement.dataset.accent, 'green'); assert.equal(document.documentElement.dataset.theme, 'light');
+  assert.equal(storage.has('classtime.ide.profile-b'), false);
+  dialog = openAppSettings(); await tick();
+  await click(dialog, '실행 환경·오류 로그 확인'); assert.ok(dialog.find(node => node.tag === 'pre').textContent.includes('최근 오류'));
+  await click(dialog, '데이터 무결성 검사'); assert.equal(dialog.find(node => node.tag === 'pre').textContent, '검사 통과');
+  folderError = true; await click(dialog, '기본 내보내기 폴더 선택'); assert.ok(dialog.find(node => node.textContent === '폴더 접근 실패'));
+  folderError = false; await click(dialog, '내보내기 폴더 기본값 복원'); assert.deepEqual(requests.at(-1), { channel: 'settings:save-folder', payload: { reset: true } });
+  await click(dialog, '개인 화면·편집기 설정 초기화'); assert.equal(readIdeSettings().fontSize, 20);
+  confirm = true; dialog.deferClose = true; await click(dialog, '개인 화면·편집기 설정 초기화'); assert.equal(readIdeSettings().fontSize, 14); assert.equal(readIdeSettings().studentStart, 'home');
+  assert.equal(dialog.isConnected, false, 'close 이벤트가 늦어져도 즉시 정리한다');
+  dialog = openAppSettings(); dialog.dispatchEvent(new Event('cancel', { cancelable: true })); assert.equal(dialog.isConnected, false);
+});

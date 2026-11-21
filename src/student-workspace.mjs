@@ -1,8 +1,12 @@
 import { api, el, action, clear, shell, labeled, showError, toast, formatError } from './shared/dom.mjs';
 import { createCodeWorkbench } from './shared/code-workbench.mjs';
 import { createIdeShell } from './shared/ide-shell.mjs';
+import { readIdeSettings, applyIdeChrome } from './shared/ide-settings.mjs';
+import { openAppSettings } from './shared/app-settings.mjs';
 
+const studentRoots = new WeakMap();
 export async function bootStudentWorkspace(monaco, root, legacyHome) {
+  if (studentRoots.has(root)) return studentRoots.get(root)();
   const appInfo = await api.invoke('app:info');
   const preview = appInfo?.preview === true;
   let student = null, session = null, selected = null, workbench = null, timer = null, ide = null;
@@ -14,15 +18,20 @@ export async function bootStudentWorkspace(monaco, root, legacyHome) {
   function renderShell() {
     workbench?.dispose(); workbench = null; ide?.dispose(); ide = null; statusNode = null; clear(root);
     const layout = shell('student', 'STUDENT', student ? `${student.className}반 ${student.number}번 ${student.name}` : '학생 정보 확인');
+    applyIdeChrome(readIdeSettings());
+    layout.children[0].append(action('앱 설정', () => openAppSettings({ role: 'student' }), 'button subtle'));
     root.append(layout); return layout;
   }
   function save() {
     if (!session) return queue;
     const codes = { ...pending }, problemId = selected;
     queue = queue.catch(() => {}).then(async () => {
-      const result = await api.invoke('student:save', { codes, selectedProblem: problemId });
-      for (const [id, code] of Object.entries(codes)) if (pending[id] === code) delete pending[id];
-      session.progress = result.session.progress; status(result.warning || '자동 저장됨');
+      try {
+        const result = await api.invoke('student:save', { codes, selectedProblem: problemId });
+        for (const [id, code] of Object.entries(codes)) if (pending[id] === code) delete pending[id];
+        session.progress = result.session.progress;
+        status(result.warning || (Object.keys(pending).length ? '변경됨 · 자동 저장 대기' : '자동 저장됨'));
+      } catch (error) { status('저장 실패 · 변경 내용이 아직 저장되지 않았습니다.'); throw error; }
     });
     return queue;
   }
@@ -40,11 +49,15 @@ export async function bootStudentWorkspace(monaco, root, legacyHome) {
   });
   // Layout shortcuts are registered once so re-rendering a problem never stacks listeners.
   window.addEventListener('keydown', event => {
+    if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key === ',' && !event.defaultPrevented) {
+      event.preventDefault(); openAppSettings({ role: 'student' }); return;
+    }
     if (!ide || !event.ctrlKey || event.shiftKey || event.altKey) return;
     if (event.key === 'b') { event.preventDefault(); ide.toggleSidebar(); }
     if (event.key === 'j') { event.preventDefault(); ide.togglePanel(); }
   });
   async function chooseProfile() {
+    if (busy) return;
     await flush(); session = null; pending = {}; selected = null;
     const layout = renderShell(), page = el('main', 'results-page start-page'); layout.append(page);
     const card = el('section', 'start-card narrow'); page.append(card);
@@ -53,7 +66,7 @@ export async function bootStudentWorkspace(monaco, root, legacyHome) {
     if (profiles.length) card.append(el('h3', 'start-section', '저장된 프로필'));
     async function select(profile) {
       if (!confirm(`${profile.className}반 ${profile.number}번 ${profile.name}\n이 정보로 학습할까요?`)) return;
-      student = await api.invoke('student:profile:select', { id: profile.id }); globalThis.classtimeSettingsScope = student.id; await home();
+      student = await api.invoke('student:profile:select', { id: profile.id }); globalThis.classtimeSettingsScope = student.id; await beginLearning();
     }
     for (const profile of profiles) {
       const row = el('div', 'space-between start-row');
@@ -65,15 +78,28 @@ export async function bootStudentWorkspace(monaco, root, legacyHome) {
     for (const field of Object.values(fields)) { field.input.required = true; field.input.maxLength = 100; form.append(field.wrap); }
     const create = el('button', 'button primary', '새 프로필로 로그인'); create.type = 'submit'; form.append(create);
     form.addEventListener('submit', event => {
-      event.preventDefault(); const info = Object.fromEntries(Object.entries(fields).map(([key, f]) => [key, f.input.value.trim()]));
+      event.preventDefault();
+      if (create.disabled) return;
+      const info = Object.fromEntries(Object.entries(fields).map(([key, f]) => [key, f.input.value.trim()]));
+      const missing = Object.entries(fields).find(([key]) => !info[key]);
+      if (missing) { missing[1].input.focus(); return toast('이름·반·번호를 모두 입력해 주세요.', 'error'); }
       if (!confirm(`${info.className}반 ${info.number}번 ${info.name}\n입력한 정보가 맞나요?`)) return;
+      create.disabled = true;
       api.invoke('student:profile:create', info).then(async profile => {
-        student = await api.invoke('student:profile:select', { id: profile.id }); globalThis.classtimeSettingsScope = student.id; await home();
-      }).catch(showError);
+        student = await api.invoke('student:profile:select', { id: profile.id }); globalThis.classtimeSettingsScope = student.id; await beginLearning();
+      }).catch(showError).finally(() => { create.disabled = false; });
     });
-    if (!profiles.length) {
-      const dialog = el('dialog', 'profile-dialog'); dialog.append(el('h2', '', '첫 학생 로그인'), form); page.append(dialog); dialog.showModal();
-    } else { card.append(el('h3', 'start-section', '새 프로필')); card.append(form); }
+    card.append(el('h3', 'start-section', profiles.length ? '새 프로필' : '첫 학생 로그인'), form);
+    fields.name.input.focus();
+  }
+  async function beginLearning() {
+    if (readIdeSettings().studentStart === 'recent') {
+      try {
+        const recent = await api.invoke('student:workspaces');
+        if (recent[0]) { session = await api.invoke('student:open', { id: recent[0].id }); selected = null; workspace(); return; }
+      } catch (error) { await home(); showError(error); return; }
+    }
+    await home();
   }
   async function home() {
     await flush(); session = null; pending = {}; selected = null;
@@ -93,8 +119,10 @@ export async function bootStudentWorkspace(monaco, root, legacyHome) {
     const backups = el('div', 'stack-gap'); startColumn.append(el('h3', 'start-section', '백업'), backups);
     backups.append(action('전체 로컬 학습 DB 백업', async () => { const result = await api.invoke('student:backup'); if (result) toast(`이 PC의 모든 프로필 백업 완료: ${result}`, 'success'); }, 'button subtle full'),
       action('자동 백업 관리', async () => {
-        const records = await api.invoke('student:backups'), list = el('section', 'result-cards'); backups.append(list);
+        const records = await api.invoke('student:backups'), list = el('section', 'result-cards');
+        backups.querySelector('.result-cards')?.remove(); backups.append(list);
         list.append(el('p', 'small-muted', '이 PC의 모든 프로필이 포함된 DB 백업입니다. 외부 폴더에 만든 백업과 제출 파일은 파일 탐색기에서 관리하세요.'));
+        if (!records.length) list.append(el('p', 'small-muted', '저장된 자동 백업이 없습니다.'));
         for (const record of records) { const row = el('div', 'space-between'); row.append(el('span', 'small-muted', `${new Date(record.createdAt).toLocaleString()} · ${Math.ceil(record.size / 1024)}KB`),
           action('백업 삭제', async () => { if (await api.invoke('student:backup:delete', { name: record.name })) row.remove(); }, 'button danger compact')); list.append(row); }
       }, 'button subtle full'));
@@ -204,11 +232,15 @@ export async function bootStudentWorkspace(monaco, root, legacyHome) {
         }
         workbench?.setDiagnostics(response.result);
         ide.setStatus('run', null);
+      } catch (error) {
+        target.textContent = `처리하지 못했습니다: ${error?.message || String(error)}\n다시 시도해 주세요.`;
+        ide.setStatus('run', '실행 실패 · 다시 시도해 주세요', { tone: 'warn' });
+        throw error;
       } finally { busy = false; }
     }
 
     // --- editor ---------------------------------------------------------
-    workbench = createCodeWorkbench(monaco, ide.editorArea, { problem, language: settings.language, editable: false, shell: ide,
+    workbench = createCodeWorkbench(monaco, ide.editorArea, { problem, workspaceId: session.workspace.id, language: settings.language, editable: false, shell: ide,
       onChange: changed, onSave: flush, onRun: () => execute(false), onCheck: () => execute(true), onStop: () => api.invoke('student:stop') });
     ide.view('properties').append(workbench.preferences);
 
@@ -248,8 +280,8 @@ export async function bootStudentWorkspace(monaco, root, legacyHome) {
         { label: '저장', shortcut: 'Ctrl+S', run: flush },
         { label: '전체 결과 제출 파일 저장', run: () => submit.click(), disabled: preview },
         { separator: true },
-        { label: '수업 가져오기', run: async () => { const loaded = await api.invoke('student:import'); if (loaded) { session = loaded; selected = null; workspace(); } }, disabled: preview },
-        { label: '결과 파일에서 복원', run: async () => { const loaded = await api.invoke('student:restore'); if (loaded) { session = loaded; selected = null; workspace(); } }, disabled: preview },
+        { label: '수업 가져오기', run: async () => { if (busy) return; await flush(); const loaded = await api.invoke('student:import'); if (loaded) { session = loaded; selected = null; workspace(); } }, disabled: preview },
+        { label: '결과 파일에서 복원', run: async () => { if (busy) return; await flush(); const loaded = await api.invoke('student:restore'); if (loaded) { session = loaded; selected = null; workspace(); } }, disabled: preview },
         { separator: true },
         { label: preview ? '미리보기 닫기' : '학습 공간으로', run: async () => { if (busy) return; if (preview) window.close(); else await home(); } }
       ] },
@@ -264,7 +296,7 @@ export async function bootStudentWorkspace(monaco, root, legacyHome) {
         { label: '탐색기 표시/숨기기', shortcut: 'Ctrl+B', run: ide.toggleSidebar },
         { label: '패널 표시/숨기기', shortcut: 'Ctrl+J', run: ide.togglePanel },
         { label: '명령 팔레트', shortcut: 'Ctrl+Shift+P', run: () => ide.openPalette() },
-        { label: '패널 좌우 이동', run: () => { ide.dockSidebar(ide.settings.panelSide === 'left' ? 'right' : 'left'); workspace(); } },
+        { label: '패널 좌우 이동', run: () => { ide.dockSidebar(ide.settings.panelSide === 'left' ? 'right' : 'left'); } },
         { separator: true },
         { label: '문제 설명 분할/탭 전환', run: () => workbench?.toggleDescriptionView() },
         { label: '콘솔', run: () => ide.showPanelTab('console') },
@@ -272,7 +304,8 @@ export async function bootStudentWorkspace(monaco, root, legacyHome) {
         { label: '진단', run: () => ide.showPanelTab('diagnostics') }
       ] },
       { label: '설정', items: [
-        { label: '편집기 설정', shortcut: 'Ctrl+,', run: () => { ide.showView('properties'); workbench.preferences.open = true; } },
+        { label: '앱 설정', shortcut: 'Ctrl+,', run: () => openAppSettings({ role: 'student' }) },
+        { label: '편집기 설정', run: () => { ide.showView('properties'); workbench.preferences.open = true; } },
         { label: '프로필 전환', run: chooseProfile, disabled: preview }
       ] }
     ]);
@@ -283,6 +316,7 @@ export async function bootStudentWorkspace(monaco, root, legacyHome) {
     ide.setStatus('save', '자동 저장 켜짐', { side: 'right' });
     if (session.selectedProblem !== selected) { session.selectedProblem = selected; save().catch(showError); }
   }
+  studentRoots.set(root, chooseProfile);
   if (preview) { student = appInfo.profile; globalThis.classtimeSettingsScope = 'preview'; session = await api.invoke('student:open', { id: appInfo.workspaceId }); workspace(); }
   else await chooseProfile();
 }

@@ -1,5 +1,6 @@
 import { el, clear, showError } from './dom.mjs';
-import { readIdeSettings, writeIdeSettings, applyIdeChrome, matchesShortcut, PANEL_TABS, SIDE_VIEWS } from './ide-settings.mjs';
+import { readIdeSettings, writeIdeSettings, applyIdeChrome, matchesShortcut, PANEL_TABS, SIDE_VIEWS, watchIdeSettings } from './ide-settings.mjs';
+import { openAppSettings } from './app-settings.mjs';
 import { createCommandPalette } from './command-palette.mjs';
 
 // A single IDE frame for both roles: menu bar, activity bar, dockable side panel,
@@ -32,6 +33,7 @@ function dragHandle(className, onMove, onDone, orientation) {
   handle.addEventListener('keydown', event => {
     const step = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -16 : event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 16 : 0;
     if (!step) return;
+    event.preventDefault?.();
     onMove({ keyStep: step });
     onDone();
   });
@@ -56,6 +58,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
   menubar.setAttribute('aria-label', '주 메뉴');
   const titleCenter = el('div', 'ide-window-title', subtitle);
   const titleActions = el('div', 'ide-title-actions');
+  titleActions.append(icon('⚙', '앱 설정', () => openAppSettings({ role })));
   titlebar.append(brand, menubar, titleCenter, titleActions);
 
   const toasts = el('div', 'toast-host');
@@ -241,6 +244,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
   // that already offers it in its menus does not appear twice in the palette.
   function frameCommands() {
     const list = [
+      { group: '설정', label: '앱 설정', shortcut: 'Ctrl+,', run: () => openAppSettings({ role }) },
       { group: '보기', label: '사이드 패널 접기/펼치기', shortcut: 'Ctrl+B', run: toggleSidebar, like: ['사이드패널', '탐색기'] },
       { group: '보기', label: '하단 패널 접기/펼치기', shortcut: 'Ctrl+J', run: togglePanel, like: ['하단패널', '패널표시'] },
       { group: '보기', label: `사이드 패널을 ${settings.panelSide === 'left' ? '오른쪽' : '왼쪽'}으로 이동`, run: () => dockSidebar(settings.panelSide === 'left' ? 'right' : 'left'), like: ['좌우이동'] }
@@ -259,9 +263,14 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     }).map(({ like, ...command }) => command);
     palette.setCommands([...menuCommands, ...extra]);
   }
-  window.addEventListener('click', event => { if (openMenu && !menubar.contains?.(event.target)) closeMenus(); });
-  window.addEventListener('keydown', event => { if (event.key === 'Escape') closeMenus(); });
+  const outsideClick = event => { if (openMenu && !menubar.contains?.(event.target)) closeMenus(); };
+  const escapeMenu = event => { if (event.key === 'Escape') closeMenus(); };
+  window.addEventListener('click', outsideClick);
+  window.addEventListener('keydown', escapeMenu);
   const paletteKey = event => {
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key === ',' && !event.defaultPrevented) {
+      event.preventDefault?.(); openAppSettings({ role }); return;
+    }
     if (event.key === 'F1' || matchesShortcut(event, settings.shortcuts.palette)) {
       event.preventDefault?.();
       closeMenus();
@@ -403,6 +412,13 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
   showPanelTab(settings.activePanelTab, { restore: true });
   applyLayout();
 
+  const stopSettings = watchIdeSettings(next => {
+    Object.assign(settings, next); applyLayout();
+    for (const [key, node] of viewBodies) node.hidden = key !== settings.activeView;
+    for (const [key, button] of viewButtons) { button.classList?.toggle('active', key === settings.activeView); button.setAttribute('aria-selected', String(key === settings.activeView)); }
+    for (const [key, node] of panelBodies) node.hidden = key !== settings.activePanelTab;
+    for (const [key, button] of panelButtons) { button.classList?.toggle('active', key === settings.activePanelTab); button.setAttribute('aria-selected', String(key === settings.activePanelTab)); }
+  });
   return {
     element: outer, settings, titlebar, titleActions, activityBar, sidebar, sidebarTools, editorArea,
     tabStrip, breadcrumb, panel, panelTools, statusBar,
@@ -410,13 +426,17 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     panelView: id => panelBodies.get(id),
     showView, showPanelTab, setMenus, setStatus, toggleSidebar, togglePanel, dockSidebar,
     palette, openPalette: () => { refreshCommands(); palette.open(); },
+    openSettings: () => openAppSettings({ role }),
     setSubtitle: text => { titleCenter.textContent = text || ''; },
     sidebarHeading: text => { sidebarHeading.textContent = text; },
     clearView(id) { const node = viewBodies.get(id); if (node) clear(node); return node; },
     clearPanel(id) { const node = panelBodies.get(id); if (node) clear(node); return node; },
     dispose() {
+      stopSettings();
       sideSplit.release(); panelSplit.release(); closeMenus(); palette.close();
       globalThis.window?.removeEventListener?.('keydown', paletteKey);
+      globalThis.window?.removeEventListener?.('click', outsideClick);
+      globalThis.window?.removeEventListener?.('keydown', escapeMenu);
     }
   };
 }

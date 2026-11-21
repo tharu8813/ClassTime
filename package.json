@@ -18,6 +18,7 @@
     "dist:teacher": "node scripts/package-windows.cjs teacher"
   },
   "dependencies": {
+    "marked": "14.0.0",
     "monaco-editor": "^0.57.0",
     "tar": "7.5.23"
   },

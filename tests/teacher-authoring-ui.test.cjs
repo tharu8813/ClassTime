@@ -1,0 +1,66 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { createWorkspace } = require('../core/workspace.cjs');
+class Element extends EventTarget {
+  constructor(tag) { super(); this.tag = tag; this.children = []; this.dataset = {}; this.style = { setProperty() {} }; this.classList = { add() {}, toggle() {} }; this.isConnected = true; this.value = ''; }
+  append(...nodes) { for (const node of nodes) { node.parentElement = this; this.children.push(node); } }
+  prepend(...nodes) { this.children.unshift(...nodes); }
+  replaceChildren() { this.children = []; }
+  setAttribute() {}
+  remove() { if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(node => node !== this); }
+  all(predicate) { return [...(predicate(this) ? [this] : []), ...this.children.flatMap(node => node.all(predicate))]; }
+  find(predicate) { return this.all(predicate)[0]; }
+}
+const disposable = () => ({ dispose() {} });
+const monaco = {
+  KeyMod: { CtrlCmd: 1, Shift: 2, Alt: 4 }, KeyCode: new Proxy({}, { get: () => 1 }),
+  editor: {
+    create: () => ({ updateOptions() {}, setModel() {}, saveViewState() {}, restoreViewState() {}, onDidChangeCursorPosition: disposable, addAction: disposable, addCommand() {}, dispose() {} }),
+    createModel: () => ({ onDidChangeContent: disposable, dispose() {} }), setModelMarkers() {}, setTheme() {}
+  }
+};
+test('교사는 문제 메타데이터·예제를 저장하고 세 종류 테스트를 독립된 ID로 복제한다', async t => {
+  const original = { window: global.window, document: global.document, localStorage: global.localStorage, confirm: global.confirm };
+  t.after(() => Object.assign(global, original));
+  const w = createWorkspace(); w.lessons.push({ id: 'l', title: '수업', settings: {}, problems: [{ id: 'p', title: '문제', description: '', points: 10, type: 'console', settings: {},
+    files: [{ id: 'f', path: 'Main.java', content: '', readOnly: false }], tests: [
+      { id: 'tc', type: 'console', visibility: 'public', input: '', expectedOutput: '', weight: 1, required: true },
+      { id: 'tm', type: 'method', visibility: 'public', className: 'Main', methodName: 'solve', arguments: [1], expected: 2, isStatic: true, weight: 1, required: true },
+      { id: 'tj', type: 'junit', visibility: 'private', className: 'Test', source: 'class Test {}', weight: 1, required: true }
+    ] }] });
+  let saved;
+  global.window = { addEventListener() {}, classTime: { invoke: async (channel, payload) => {
+    if (channel === 'workspace:recent') return [];
+    if (channel === 'workspace:create') return { workspace: structuredClone(w), revision: 1 };
+    if (channel === 'workspace:save') { saved = structuredClone(payload.workspace); return { revision: payload.revision + 1 }; }
+    throw new Error(channel);
+  } } };
+  const host = new Element('main'); global.document = { createElement: tag => new Element(tag), getElementById: () => host, body: host };
+  global.localStorage = { getItem: () => null, setItem() {} }; global.confirm = () => true;
+  const { renderTeacherWorkspace, flushWorkspace, disposeWorkspaceEditor } = await import('../src/teacher-workspace.mjs');
+  t.after(disposeWorkspaceEditor);
+  renderTeacherWorkspace(host, monaco);
+  const click = async node => { node.dispatchEvent(new Event('click')); await new Promise(resolve => setImmediate(resolve)); };
+  await click(host.find(node => node.textContent === '새 워크스페이스'));
+  const edit = (label, value, event = 'input') => {
+    const wrap = host.find(node => node.tag === 'label' && node.children.some(child => child.textContent === label));
+    const input = wrap.children.find(child => ['input', 'textarea', 'select'].includes(child.tag));
+    input.value = value; input.dispatchEvent(new Event(event));
+  };
+  edit('학습 목표', '입출력을 이해한다.'); edit('난이도', 'beginner', 'change');
+  assert.ok(host.find(node => node.textContent === '입출력을 이해한다.'));
+  await click(host.find(node => node.textContent === '+ 예제 추가'));
+  edit('예제 입력', '한글'); edit('예제 출력', '<script>표시만</script>');
+  for (const type of ['console', 'method', 'junit']) {
+    const card = host.find(node => node.tag === 'div' && node.children.some(child => child.textContent === '테스트 복제')
+      && node.children.some(child => child.tag === 'label' && child.children.some(part => part.textContent === (type === 'console' ? '입력' : type === 'method' ? '대상 클래스' : '테스트 클래스'))));
+    await click(card.children.find(child => child.textContent === '테스트 복제'));
+  }
+  await flushWorkspace();
+  const p = saved.lessons[0].problems[0];
+  assert.equal(p.learningObjectives, '입출력을 이해한다.'); assert.equal(p.difficulty, 'beginner');
+  assert.deepEqual(p.examples, [{ input: '한글', output: '<script>표시만</script>' }]);
+  assert.equal(p.tests.length, 6); assert.equal(new Set(p.tests.map(item => item.id)).size, 6);
+  for (let i = 0; i < 6; i += 2) { const { id: a, ...before } = p.tests[i], { id: b, ...after } = p.tests[i + 1]; assert.deepEqual(after, before); }
+});

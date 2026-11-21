@@ -10,6 +10,7 @@ import { setupJavaLsp } from './java-lsp.mjs';
 import { api, el, action, clear, shell, badge, formatError, showError, toast, validateName } from './shared/dom.mjs';
 import './workspace.css';
 import { bootStudentWorkspace } from './student-workspace.mjs';
+import { FONT_FAMILIES, readIdeSettings } from './shared/ide-settings.mjs';
 
 self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
 const javaLsp = setupJavaLsp(monaco, api);
@@ -22,6 +23,12 @@ const LANG = {
 const appRoot = document.getElementById('app');
 let lesson = null, studentName = '', selected = 0, codes = {}, grades = {}, editor = null;
 let saveQueue = Promise.resolve(), saveTimer = null, busy = false, editingTaskId = null;
+window.addEventListener('classtime:settings', event => {
+  const settings = event.detail.settings; monaco.editor.setTheme(settings.theme);
+  editor?.updateOptions({ fontSize: settings.fontSize, fontFamily: FONT_FAMILIES[settings.fontFamily],
+    minimap: { enabled: settings.minimap }, lineNumbers: settings.lineNumbers ? 'on' : 'off',
+    autoIndent: settings.autoIndent ? 'full' : 'none', quickSuggestions: settings.completion, suggestOnTriggerCharacters: settings.completion });
+});
 function snapshot() { if (lesson && editor && editingTaskId) codes[editingTaskId] = editor.getValue(); }
 async function persist() {
   if (!lesson || !studentName) return;
@@ -146,13 +153,15 @@ function renderWorkspace() {
   work.append(sidebar, pane); layout.append(work); appRoot.append(layout);
 
   editingTaskId = task.id;
+  const preferences = readIdeSettings();
   editor = monaco.editor.create(editorHost, {
-    value: codes[task.id] ?? task.starterCode, language: editorLanguage, theme: 'vs-dark',
-    automaticLayout: true, minimap: { enabled: false }, fontSize: 14, lineHeight: 23,
-    fontFamily: "Cascadia Code, Consolas, monospace", fontLigatures: true,
+    value: codes[task.id] ?? task.starterCode, language: editorLanguage, theme: preferences.theme,
+    automaticLayout: true, minimap: { enabled: preferences.minimap }, fontSize: preferences.fontSize,
+    lineNumbers: preferences.lineNumbers ? 'on' : 'off', autoIndent: preferences.autoIndent ? 'full' : 'none',
+    fontFamily: FONT_FAMILIES[preferences.fontFamily], fontLigatures: true,
     tabSize: 4, insertSpaces: true, scrollBeyondLastLine: false,
-    quickSuggestions: { other: true, comments: false, strings: false },
-    suggestOnTriggerCharacters: true, tabCompletion: 'on', wordBasedSuggestions: 'currentDocument'
+    quickSuggestions: preferences.completion ? { other: true, comments: false, strings: false } : false,
+    suggestOnTriggerCharacters: preferences.completion, tabCompletion: 'on', wordBasedSuggestions: 'currentDocument'
   });
   editor.onDidChangeModelContent(() => {
     codes[task.id] = editor.getValue();

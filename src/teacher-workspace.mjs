@@ -90,7 +90,7 @@ export function renderTeacherWorkspace(outer, monaco) {
         { label: '탐색기 표시/숨기기', shortcut: 'Ctrl+B', run: ide.toggleSidebar },
         { label: '패널 표시/숨기기', shortcut: 'Ctrl+J', run: ide.togglePanel },
         { label: '명령 팔레트', shortcut: 'Ctrl+Shift+P', run: () => ide.openPalette() },
-        { label: '패널 좌우 이동', run: () => { ide.dockSidebar(ide.settings.panelSide === 'left' ? 'right' : 'left'); render(); } }
+        { label: '패널 좌우 이동', run: () => { ide.dockSidebar(ide.settings.panelSide === 'left' ? 'right' : 'left'); } }
       ] }
     ]);
     const navigation = ide ? ide.clearView('explorer') : el('aside', 'workspace-navigation');
@@ -124,7 +124,8 @@ export function renderTeacherWorkspace(outer, monaco) {
         const empty = el('div', 'teacher-empty');
         empty.append(el('div', 'illustration-symbol', '{ }'), el('h2', '', '워크스페이스를 생성하거나 열어 주세요.'),
           el('p', 'muted', '교사의 작업 파일(.classworkspace)에 수업·문제·테스트와 저장 이력이 들어갑니다.'),
-          action('새 워크스페이스', () => controls.children[0].dispatchEvent(new Event('click')), 'button primary'));
+          action('새 워크스페이스', () => controls.children[0].dispatchEvent(new Event('click')), 'button primary'),
+          action('워크스페이스 열기', () => controls.children[1].dispatchEvent(new Event('click')), 'button subtle'));
         welcome.append(empty); ide.editorArea.append(welcome);
         ide.setMenus(baseMenus());
         ide.setStatus('workspace', '열린 워크스페이스 없음');
@@ -273,7 +274,8 @@ export function renderTeacherWorkspace(outer, monaco) {
           { label: '테스트 결과', run: () => ide.showPanelTab('tests') }
         ] },
         { label: '설정', items: [
-          { label: '편집기 설정', shortcut: 'Ctrl+,', run: () => { if (workbench) { ide.showView('properties'); workbench.preferences.open = true; } } }
+          { label: '앱 설정', shortcut: 'Ctrl+,', run: () => ide.openSettings() },
+          { label: '편집기 설정', run: () => { if (workbench) { ide.showView('properties'); workbench.preferences.open = true; } } }
         ] }
       ]);
       ide.setStatus('workspace', `${w.title} · 저장본 ${state.revision}`);
@@ -295,7 +297,29 @@ export function renderTeacherWorkspace(outer, monaco) {
       if (!ide) host.append(el('h2', '', problem.title));
       const descriptionDetails = el('details', 'answer-card'); descriptionDetails.append(el('summary', '', '문제 설명 편집'));
       const description = labeled('문제 설명 (Markdown)', problem.description, true);
-      description.input.addEventListener('input', () => { problem.description = description.input.value; changed(); }); descriptionDetails.append(description.wrap); host.append(descriptionDetails);
+      description.input.addEventListener('input', () => { problem.description = description.input.value; workbench?.refreshDescription(); changed(); }); descriptionDetails.append(description.wrap); host.append(descriptionDetails);
+      const objectives = labeled('학습 목표', problem.learningObjectives || '', true); objectives.input.maxLength = 10000;
+      objectives.input.addEventListener('input', () => { problem.learningObjectives = objectives.input.value; workbench?.refreshDescription(); changed(); }); descriptionDetails.append(objectives.wrap);
+      const difficultyField = el('label', 'field'); difficultyField.append(el('span', 'field-label', '난이도'));
+      const difficulty = el('select', 'field-input');
+      for (const [value, label] of [['', '지정 안 함'], ['beginner', '기초'], ['intermediate', '중급'], ['advanced', '고급']]) {
+        const option = el('option', '', label); option.value = value; difficulty.append(option);
+      }
+      difficulty.value = problem.difficulty || '';
+      difficulty.addEventListener('change', () => { problem.difficulty = difficulty.value; workbench?.refreshDescription(); changed(); });
+      difficultyField.append(difficulty); descriptionDetails.append(difficultyField);
+      const examples = el('section', 'test-grid'); descriptionDetails.append(examples);
+      for (const [index, example] of (problem.examples || []).entries()) {
+        const card = el('div', 'test-card'); card.append(el('h4', '', `예제 ${index + 1}`));
+        for (const [key, title] of [['input', '예제 입력'], ['output', '예제 출력']]) {
+          const field = labeled(title, example[key], true); field.input.maxLength = 10000;
+          field.input.addEventListener('input', () => { example[key] = field.input.value; workbench?.refreshDescription(); changed(); }); card.append(field.wrap);
+        }
+        card.append(action('예제 삭제', () => { problem.examples.splice(index, 1); changed(); render(); }, 'button danger compact'));
+        examples.append(card);
+      }
+      const addExample = action('+ 예제 추가', () => { (problem.examples ||= []).push({ input: '', output: '' }); changed(); render(); }, 'button subtle');
+      addExample.disabled = (problem.examples || []).length >= 30; examples.append(addExample);
       for (const [key, title] of [['hint', '학생 힌트'], ['teacherNotes', '교사 전용 메모']]) {
         const f = labeled(title, problem[key] || '', true); f.input.addEventListener('input', () => { problem[key] = f.input.value; changed(); }); descriptionDetails.append(f.wrap);
       }
@@ -330,7 +354,7 @@ export function renderTeacherWorkspace(outer, monaco) {
         } finally { running = false; }
       };
       runners.run = () => execute('run'); runners.check = () => execute('check');
-      workbench = createCodeWorkbench(monaco, ide ? ide.editorArea : host, { problem, editable: true, shell: ide,
+      workbench = createCodeWorkbench(monaco, ide ? ide.editorArea : host, { problem, workspaceId: w.id, editable: true, shell: ide,
         language: problem.settings.language || lesson.settings.language || w.settings.language || 'java', onChange: changed, onSave: flushWorkspace,
         onRun: () => execute('run'), onCheck: () => execute('check'), onStop: () => api.invoke('workspace:stop') });
       if (ide) {
@@ -375,7 +399,12 @@ export function renderTeacherWorkspace(outer, monaco) {
         weight.input.addEventListener('change', () => { test.weight = Number(weight.input.value); problem.gradingVersion++; changed(); }); box.append(weight.wrap);
         const required = labeled('필수 테스트'); required.input.type = 'checkbox'; required.input.checked = test.required;
         required.input.addEventListener('change', () => { test.required = required.input.checked; problem.gradingVersion++; changed(); }); box.append(required.wrap);
-        box.append(action('테스트 삭제', () => { problem.tests = problem.tests.filter(t => t.id !== test.id); problem.gradingVersion++; changed(); render(); }, 'button danger'));
+        const duplicate = action('테스트 복제', () => {
+          const copy = structuredClone(test); copy.id = crypto.randomUUID();
+          problem.tests.splice(problem.tests.indexOf(test) + 1, 0, copy); problem.gradingVersion++; changed(); render();
+        }, 'button subtle');
+        duplicate.disabled = problem.tests.length >= 100;
+        box.append(duplicate, action('테스트 삭제', () => { problem.tests = problem.tests.filter(t => t.id !== test.id); problem.gradingVersion++; changed(); render(); }, 'button danger'));
         tests.append(box);
       }
     }

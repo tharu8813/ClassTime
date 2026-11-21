@@ -60,3 +60,83 @@ test('별도 성적 DB를 원본 변경 없이 통합하고 중복 이관하지 
   const before = fs.readFileSync(`${filename}.grades.sqlite`); updateWorkspace(filename, () => {}); updateWorkspace(filename, () => {});
   const merged = new Gradebook(filename, { shared: true }); assert.equal(merged.records().length, 1); merged.close(); assert.deepEqual(fs.readFileSync(`${filename}.grades.sqlite`), before);
 });
+
+test('제출 비교는 접수 순서·공식 0점·파일 추가/삭제/이름 변경과 점수 기준을 구분한다', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-compare-')), book = new Gradebook(path.join(dir, 'grades.db'));
+  t.after(() => { book.close(); assert.ok(path.resolve(dir).startsWith(path.resolve(os.tmpdir()) + path.sep)); fs.rmSync(dir, { recursive: true, force: true }); });
+  const { authority, imported } = fixture();
+  imported.session.workspace.lessons[0].problems[0].files.push({ id: 'removed', path: 'Old.java', content: 'old', readOnly: false });
+  imported.session.codes.removed = 'old';
+  book.add(imported, authority.id); book.approve('s');
+  const second = structuredClone(imported); second.manifest.id = 'submission-2';
+  const files = second.session.workspace.lessons[0].problems[0].files;
+  files[0].path = 'Renamed.java'; files.splice(1, 1, { id: 'added', path: 'Added.java', content: 'new', readOnly: false });
+  delete second.session.codes.removed; second.session.codes.added = 'new'; second.session.codes.f = 'modified';
+  book.add(second, authority.id);
+  assert.equal(book.compare('submission-2', 'submission-1').scoreChange.delta, null, '미확정을 0점으로 처리하지 않음');
+  const runtime = { javaVersion: '21.0.1', isolated: true, platform: 'win32' };
+  book.recordVerification('submission-1', { id: 'v1', status: 'verified', score: 0, criteriaHash: 'same', runtime });
+  book.recordVerification('submission-2', { id: 'v2', status: 'verified', score: 12.5, criteriaHash: 'same', runtime });
+  const compared = book.compare('submission-2', 'submission-1');
+  assert.equal(compared.before.id, 'submission-1'); assert.equal(compared.after.id, 'submission-2');
+  assert.equal(compared.before.score, 0); assert.equal(compared.scoreChange.delta, 12.5);
+  assert.equal(compared.files.find(file => file.id === 'removed').path, 'Old.java');
+  assert.equal(compared.files.find(file => file.id === 'removed').after, null);
+  assert.equal(compared.files.find(file => file.id === 'added').before, null);
+  assert.equal(compared.files.find(file => file.id === 'f').beforePath, 'Main.java');
+  assert.equal(compared.files.find(file => file.id === 'f').afterPath, 'Renamed.java');
+  book.recordVerification('submission-2', { id: 'failed', status: 'unavailable', score: null });
+  assert.equal(book.compare('submission-1', 'submission-2').scoreChange.delta, 12.5, '유지 중인 공식 점수의 성공 검증 기록 사용');
+  book.recordVerification('submission-2', { id: 'criteria', status: 'verified', score: 10, criteriaHash: 'changed', runtime });
+  assert.match(book.compare('submission-1', 'submission-2').scoreChange.notice, /채점 기준이 다릅니다/);
+  book.recordVerification('submission-2', { id: 'environment', status: 'verified', score: 10, criteriaHash: 'same', runtime: { ...runtime, javaVersion: '25' } });
+  assert.match(book.compare('submission-1', 'submission-2').scoreChange.notice, /실행 환경이 다릅니다/);
+  book.recordVerification('submission-2', { id: 'unknown', status: 'verified', score: 10, criteriaHash: 'same', runtime: { ...runtime, javaVersion: 'unknown' } });
+  assert.equal(book.compare('submission-1', 'submission-2').scoreChange.delta, null);
+  assert.throws(() => book.compare('submission-1', 'submission-1'), /서로 다른/);
+  const third = structuredClone(imported); third.manifest.id = 'other'; third.session.profile.id = 'other';
+  book.add(third, authority.id); assert.throws(() => book.compare('submission-1', 'other'), /같은 승인/);
+});
+
+test('학생·제출 삭제는 연결된 검증과 이력만 원자적으로 제거한다', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-delete-')), book = new Gradebook(path.join(dir, 'grades.db'));
+  t.after(() => { book.close(); assert.ok(path.resolve(dir).startsWith(path.resolve(os.tmpdir()) + path.sep)); fs.rmSync(dir, { recursive: true, force: true }); });
+  const { authority, imported } = fixture(); book.add(imported, authority.id); book.approve('s');
+  const alias = structuredClone(imported); alias.manifest.id = 'alias-submission'; alias.session.profile.id = 'alias'; book.add(alias, authority.id); book.approve('alias', 's');
+  const other = structuredClone(imported); other.manifest.id = 'other-submission'; other.session.profile.id = 'other'; book.add(other, authority.id); book.approve('other');
+  for (const id of ['submission-1', 'alias-submission', 'other-submission']) book.recordVerification(id, { id: id + '-v', status: 'verified', score: 10 });
+  book.db.exec("CREATE TRIGGER prevent_delete BEFORE DELETE ON submissions BEGIN SELECT RAISE(ABORT, 'write failed'); END");
+  assert.throws(() => book.deleteSubmission('submission-1'), /write failed/);
+  assert.equal(book.history('submission-1').length, 1, '검증 삭제도 함께 롤백'); book.db.exec('DROP TRIGGER prevent_delete');
+  book.deleteSubmission('submission-1'); assert.equal(book.history('submission-1').length, 0); assert.equal(book.students().length, 3);
+  assert.equal(book.studentDeletionInfo('s').submissions, 1);
+  book.deleteStudent('s'); assert.equal(book.history('alias-submission').length, 0);
+  assert.equal(book.students().some(student => student.id === 's'), false); assert.equal(book.students().some(student => student.id === 'alias'), true);
+  assert.deepEqual(book.records().map(record => record.id), ['other-submission']); assert.equal(book.history('other-submission').length, 1);
+  assert.equal(book.approvalHistory().length, 1); assert.throws(() => book.deleteStudent('missing'), /학생 기록/);
+});
+
+test('공식 성적표는 승인 학생 최신 접수를 사용하고 미확정 점수를 이전 점수로 채우지 않는다', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-export-')), book = new Gradebook(path.join(dir, 'grades.db'));
+  t.after(() => { book.close(); assert.ok(path.resolve(dir).startsWith(path.resolve(os.tmpdir()) + path.sep)); fs.rmSync(dir, { recursive: true, force: true }); });
+  const { authority, imported } = fixture(); book.add(imported, authority.id); book.approve('s');
+  book.recordVerification('submission-1', { id: 'old', status: 'verified', score: 20 });
+  const later = structuredClone(imported); later.manifest.id = 'later'; book.add(later, authority.id);
+  const pending = structuredClone(imported); pending.manifest.id = 'pending'; pending.session.profile.id = 'pending'; book.add(pending, authority.id);
+  book.recordVerification('pending', { id: 'unapproved', status: 'verified', score: 999 });
+  book.editStudent({ id: 'no-submission', name: '등록만', className: '1', number: '2' });
+  let rows = book.exportRows(); assert.equal(rows.length, 3); assert.equal(rows[1][6], ''); assert.equal(rows[1][8], 'later'); assert.equal(rows[2][7], '제출 없음');
+  book.recordVerification('later', { id: 'zero', status: 'verified', score: 0 });
+  book.recordVerification('later', { id: 'failed', status: 'unavailable', score: null });
+  rows = book.exportRows(); assert.equal(rows[1][6], 0); assert.match(rows[1][7], /이전 공식 점수 유지/);
+  const all = book.exportRows('all'); assert.equal(all.length, 4); assert.equal(all.find(row => row[8] === 'pending')[6], '');
+  assert.throws(() => book.exportRows('invalid'), /범위/);
+});
+
+test('CSV는 한글 BOM·인용·개행을 보존하고 수식 삽입을 중화한다', () => {
+  const { encodeCsv } = require('../core/csv.cjs');
+  const csv = encodeCsv([['한글', 'a,"b"\nc'], [' =SUM(1,2)', '\t+1', '-1', '@cmd', 'safe\0value', 0, null]]);
+  assert.ok(csv.startsWith('\ufeff"한글"')); assert.ok(csv.includes('"a,""b""\nc"'));
+  for (const value of ["' =SUM(1,2)", "'\t+1", "'-1", "'@cmd"]) assert.ok(csv.includes(value));
+  assert.ok(csv.endsWith('"safevalue","0",""')); assert.ok(csv.includes('\r\n'));
+});

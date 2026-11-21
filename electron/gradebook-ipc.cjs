@@ -4,12 +4,17 @@ const { Gradebook, verifySubmission } = require('../core/gradebook.cjs');
 const { WorkspaceStore, openWorkspace, updateWorkspace } = require('../core/workspace-store.cjs');
 const { readSubmission } = require('../core/submission.cjs');
 const { LIMITS } = require('../core/package-engine.cjs');
+const { encodeCsv } = require('../core/csv.cjs');
+const { writeAtomic } = require('../core/atomic-file.cjs');
 function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains) {
   let queue = Promise.resolve();
+  let processing = 0;
+  let deleting = false;
+  const requireIdle = () => { if (processing) throw new Error('제출 가져오기·재채점이 끝난 뒤 삭제하세요.'); };
   const backups = new Map();
   function protect(filename, force = false) {
     if (!force && Date.now() - (backups.get(filename) || 0) < 5 * 60_000) return;
-    const store = new WorkspaceStore(filename); try { store.backup(); backups.set(filename, Date.now()); } finally { store.close(); }
+    const store = new WorkspaceStore(filename); try { const backup = store.backup(); backups.set(filename, Date.now()); return backup; } finally { store.close(); }
   }
   function withBook(filename, callback) {
     updateWorkspace(filename, () => {});
@@ -36,25 +41,28 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains)
     const filename = workspaceApi.getFilename(), workspaceId = openWorkspace(filename).workspace.id;
     const choice = await dialog.showOpenDialog({ properties: ['openFile', 'multiSelections'], filters: [{ name: 'ClassTime 전체 제출', extensions: ['classresult'] }] });
     if (choice.canceled) return null;
-    protect(filename, true);
-    const results = [];
-    // Anything past the per-batch cap is reported, never dropped without telling the teacher.
-    const skipped = choice.filePaths.slice(300);
-    for (const selected of choice.filePaths.slice(0, 300)) {
-      try {
-        if ((await fs.stat(selected)).size > LIMITS.compressed) throw new Error('제출 크기 제한 초과');
-        const imported = await readSubmission(await fs.readFile(selected));
-        const added = withBook(filename, book => book.add(imported, workspaceId)); results.push(added);
-        if (!added.duplicate) {
-          queue = queue.catch(() => {}).then(() => verify(filename, added.id));
-          await queue;
-        }
-      } catch (error) { results.push({ filename: selected, error: error.message }); }
-      if (event.sender && !event.sender.isDestroyed()) event.sender.send('teacher:verification', { completed: results.length, total: Math.min(choice.filePaths.length, 300) });
-    }
-    for (const selected of skipped) results.push({ filename: selected, error: `한 번에 ${300}개까지만 가져옵니다. 나머지는 다시 선택해 주세요.` });
-    protect(filename, true);
-    return results;
+    processing++;
+    try {
+      protect(filename, true);
+      const results = [];
+      // Anything past the per-batch cap is reported, never dropped without telling the teacher.
+      const skipped = choice.filePaths.slice(300);
+      for (const selected of choice.filePaths.slice(0, 300)) {
+        try {
+          if ((await fs.stat(selected)).size > LIMITS.compressed) throw new Error('제출 크기 제한 초과');
+          const imported = await readSubmission(await fs.readFile(selected));
+          const added = withBook(filename, book => book.add(imported, workspaceId)); results.push(added);
+          if (!added.duplicate) {
+            queue = queue.catch(() => {}).then(() => verify(filename, added.id));
+            await queue;
+          }
+        } catch (error) { results.push({ filename: selected, error: error.message }); }
+        if (event.sender && !event.sender.isDestroyed()) event.sender.send('teacher:verification', { completed: results.length, total: Math.min(choice.filePaths.length, 300) });
+      }
+      for (const selected of skipped) results.push({ filename: selected, error: `한 번에 ${300}개까지만 가져옵니다. 나머지는 다시 선택해 주세요.` });
+      protect(filename, true);
+      return results;
+    } finally { processing--; }
   });
   ipcMain.handle('teacher:approve', (_e, p) => {
     const filename = workspaceApi.getFilename(); protect(filename, true);
@@ -62,17 +70,42 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains)
   });
   ipcMain.handle('teacher:verification-history', (_e, p) => withBook(workspaceApi.getFilename(), book => book.history(p?.id)));
   ipcMain.handle('teacher:regrade', async (_e, p) => {
-    const filename = workspaceApi.getFilename(); queue = queue.catch(() => {}).then(async () => {
+    const filename = workspaceApi.getFilename(); processing++; queue = queue.catch(() => {}).then(async () => {
       protect(filename, true);
       return verify(filename, p?.id, p?.currentCriteria === true);
-    }); return queue;
+    }).finally(() => { processing--; }); return queue;
   });
-  ipcMain.handle('teacher:compare', (_e, p) => withBook(workspaceApi.getFilename(), book => {
-    const first = book.submission(p?.first), second = book.submission(p?.second);
-    if (!first.student_id || first.student_id !== second.student_id) throw new Error('같은 승인 학생의 제출 두 개를 선택하세요.');
-    const ids = new Set([...Object.keys(first.session.codes), ...Object.keys(second.session.codes)]);
-    return [...ids].map(id => ({ id, before: first.session.codes[id] ?? null, after: second.session.codes[id] ?? null,
-      path: second.session.workspace.lessons.flatMap(l => l.problems.flatMap(pr => pr.files)).find(f => f.id === id)?.path || id }));
-  }));
+  async function remove(kind, payload) {
+    if (deleting) throw new Error('삭제 확인이 진행 중입니다.');
+    deleting = true;
+    try {
+      requireIdle(); const filename = workspaceApi.getFilename(), id = payload?.id;
+      const info = withBook(filename, book => kind === 'student' ? book.studentDeletionInfo(id) : book.submission(id));
+      const detail = kind === 'student'
+        ? `${info.student.className}반 ${info.student.number}번 ${info.student.name}\n이 프로필로 작성했거나 이 학생에게 연결된 제출 ${info.submissions}개와 검증·관련 승인 이력을 삭제합니다. 다른 프로필 자체는 삭제하지 않습니다.`
+        : `${info.session.profile.name} · 제출 ${info.sequence}\n이 제출의 코드와 검증 이력을 삭제합니다. 다른 제출과 학생 프로필은 유지합니다.`;
+      const choice = await dialog.showMessageBox({ type: 'warning', buttons: ['백업 후 삭제', '취소'], defaultId: 1, cancelId: 1,
+        message: kind === 'student' ? '이 워크스페이스에서 학생 기록을 삭제할까요?' : '이 워크스페이스에서 제출 기록을 삭제할까요?',
+        detail: detail + '\n삭제 전 복구용 DB 백업을 만듭니다. 백업과 이미 내보낸 파일에는 이전 기록이 남으며 별도로 관리해야 합니다.' });
+      if (choice.response !== 0) return null;
+      requireIdle();
+      const backup = protect(filename, true);
+      withBook(filename, book => kind === 'student' ? book.deleteStudent(id) : book.deleteSubmission(id));
+      return { backup };
+    } finally { deleting = false; }
+  }
+  ipcMain.handle('teacher:student-delete', (_e, p) => remove('student', p));
+  ipcMain.handle('teacher:submission-delete', (_e, p) => remove('submission', p));
+  ipcMain.handle('teacher:export-csv', async (_e, p) => {
+    const filename = workspaceApi.getFilename(), scope = p?.scope || 'latest';
+    if (!['latest', 'all'].includes(scope)) throw new Error('성적표 내보내기 범위 오류');
+    const choice = await dialog.showSaveDialog({ defaultPath: scope === 'latest' ? 'ClassTime_공식성적.csv' : 'ClassTime_제출이력.csv', filters: [{ name: 'CSV 성적표', extensions: ['csv'] }] });
+    if (choice.canceled || !choice.filePath) return null;
+    const target = choice.filePath.toLowerCase().endsWith('.csv') ? choice.filePath : choice.filePath + '.csv';
+    const rows = withBook(filename, book => book.exportRows(scope));
+    await writeAtomic(target, encodeCsv(rows));
+    return { path: target, count: rows.length - 1 };
+  });
+  ipcMain.handle('teacher:compare', (_e, p) => withBook(workspaceApi.getFilename(), book => book.compare(p?.first, p?.second)));
 }
 module.exports = { registerGradebookHandlers };

@@ -42,14 +42,20 @@ export function createCommandPalette() {
   input.type = 'text';
   input.placeholder = '명령 이름을 입력하세요';
   input.setAttribute('aria-label', '명령 검색');
+  input.setAttribute('role', 'combobox');
+  input.setAttribute('aria-autocomplete', 'list');
+  input.setAttribute('aria-controls', 'ide-command-options');
+  input.setAttribute('aria-expanded', 'false');
   const list = el('div', 'ide-palette-list');
+  list.id = 'ide-command-options';
   list.setAttribute('role', 'listbox');
+  list.setAttribute('aria-label', '사용 가능한 명령');
   const empty = el('div', 'ide-palette-empty', '일치하는 명령이 없습니다.');
   empty.hidden = true;
   box.append(input, list, empty);
   overlay.append(box);
 
-  let commands = [], matches = [], active = 0, recent = readRecent();
+  let commands = [], matches = [], active = 0, recent = readRecent(), previousFocus = null;
 
   function render() {
     const query = String(input.value || '').trim().toLowerCase();
@@ -63,12 +69,14 @@ export function createCommandPalette() {
       })
       .slice(0, 50)
       .map(entry => entry.command);
-    active = 0;
+    active = matches.findIndex(command => !command.disabled);
     list.replaceChildren();
     empty.hidden = matches.length > 0;
     matches.forEach((command, index) => {
       const row = el('button', 'ide-palette-item');
       row.type = 'button';
+      row.id = `ide-command-option-${index}`;
+      row.tabIndex = -1;
       row.setAttribute('role', 'option');
       if (command.group) row.append(el('span', 'ide-palette-group', command.group));
       if (!query && recent.includes(commandId(command))) row.classList?.add('recent');
@@ -81,14 +89,18 @@ export function createCommandPalette() {
     highlight();
   }
   function highlight() {
+    input.setAttribute('aria-activedescendant', active < 0 ? '' : `ide-command-option-${active}`);
     for (const [index, row] of [...(list.children || [])].entries()) {
       row.classList?.toggle('active', index === active);
       row.setAttribute?.('aria-selected', String(index === active));
+      if (index === active) row.scrollIntoView?.({ block: 'nearest' });
     }
   }
   function move(delta) {
     if (!matches.length) return;
-    active = (active + delta + matches.length) % matches.length;
+    const enabled = matches.map((command, index) => command.disabled ? -1 : index).filter(index => index >= 0);
+    if (!enabled.length) return;
+    active = enabled[(enabled.indexOf(active) + delta + enabled.length) % enabled.length];
     highlight();
   }
   function run(index = active) {
@@ -100,20 +112,34 @@ export function createCommandPalette() {
     Promise.resolve().then(command.run).catch(showError);
   }
   function open() {
+    if (!overlay.hidden) return;
+    previousFocus = document.activeElement;
     recent = readRecent();
     overlay.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
     input.value = '';
     render();
     input.focus?.();
     input.select?.();
   }
-  function close() { overlay.hidden = true; }
+  function close() {
+    if (overlay.hidden) return;
+    overlay.hidden = true;
+    input.setAttribute('aria-expanded', 'false');
+    if (previousFocus?.isConnected) previousFocus.focus?.();
+    previousFocus = null;
+  }
 
   input.addEventListener('input', render);
   input.addEventListener('keydown', event => {
+    if (event.isComposing || event.keyCode === 229) return;
     if (event.key === 'ArrowDown') { event.preventDefault?.(); move(1); }
     else if (event.key === 'ArrowUp') { event.preventDefault?.(); move(-1); }
     else if (event.key === 'Enter') { event.preventDefault?.(); run(); }
+    else if (event.key === 'Escape') { event.preventDefault?.(); close(); }
+  });
+  overlay.addEventListener('keydown', event => {
+    if (event.key === 'Tab') { event.preventDefault?.(); input.focus?.(); }
     else if (event.key === 'Escape') { event.preventDefault?.(); close(); }
   });
   overlay.addEventListener('mousedown', event => { if (event.target === overlay) close(); });

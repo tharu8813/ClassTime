@@ -16,6 +16,28 @@ test('워크스페이스 JSON 왕복 및 제목/순서 변경 시 ID 보존', ()
   assert.deepEqual([reopened.id, reopened.lessons[0].id, reopened.lessons[0].problems[0].id], ids);
   assert.deepEqual(reopened.lessons[0].problems[0].files, w.lessons[0].problems[0].files);
 });
+
+test('학습 목표·난이도·예제는 저장 왕복에서 보존하고 잘못된 값은 거부한다', () => {
+  const w = fixture(), p = w.lessons[0].problems[0];
+  Object.assign(p, { learningObjectives: '문자열을 출력한다.', difficulty: 'beginner', examples: [{ input: '한글\n', output: '<script>예제</script>\n' }] });
+  const reopened = normalizeWorkspace(JSON.stringify(w)).lessons[0].problems[0];
+  assert.equal(reopened.learningObjectives, p.learningObjectives);
+  assert.equal(reopened.difficulty, p.difficulty);
+  assert.deepEqual(reopened.examples, p.examples);
+  p.difficulty = 'unknown'; assert.throws(() => normalizeWorkspace(w), /난이도/); p.difficulty = '';
+  p.learningObjectives = 'x'.repeat(10001); assert.throws(() => normalizeWorkspace(w), /학습 목표/); p.learningObjectives = '';
+  p.examples = [{ input: 1, output: '' }]; assert.throws(() => normalizeWorkspace(w), /예제/);
+  p.examples = Array.from({ length: 31 }, () => ({ input: '', output: '' })); assert.throws(() => normalizeWorkspace(w), /예제/);
+});
+
+test('문서 스키마 v1·v2는 메타데이터 기본값을 가진 v3로 이관한다', () => {
+  for (const version of [1, 2]) {
+    const w = fixture(); w.schemaVersion = version;
+    const converted = normalizeWorkspace(w), p = converted.lessons[0].problems[0];
+    assert.equal(converted.schemaVersion, 3); assert.equal(w.schemaVersion, version);
+    assert.equal(p.learningObjectives, ''); assert.equal(p.difficulty, ''); assert.deepEqual(p.examples, []);
+  }
+});
 test('문제 → 수업 → 워크스페이스 → 프로그램 설정 상속, null은 상속', () => {
   const w = fixture(), l = w.lessons[0], p = l.problems[0];
   w.settings = { javaVersion: 21, progression: 'sequential' };

@@ -3,7 +3,7 @@ const { randomUUID, createHash } = require('node:crypto');
 const { LANGUAGES, normalizeLesson } = require('./course-v2.cjs');
 
 const KIND = 'classtime.workspace';
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 // Editable authoring presets; grading weights and the JDK distribution are not product decisions.
 const DEFAULT_SETTINGS = Object.freeze({ language: 'java', progression: 'free', attemptLimit: 3,
   exhaustionAction: 'practice', unlockOnExhaustion: false, partialCredit: false, feedback: 'basic',
@@ -48,7 +48,7 @@ function validSourcePath(value) {
 }
 function normalizeWorkspace(raw) {
   const w = typeof raw === 'string' ? JSON.parse(raw) : raw;
-  check(record(w) && w.kind === KIND && [1, SCHEMA_VERSION].includes(w.schemaVersion), '지원하지 않는 워크스페이스 형식/버전');
+  check(record(w) && w.kind === KIND && [1, 2, SCHEMA_VERSION].includes(w.schemaVersion), '지원하지 않는 워크스페이스 형식/버전');
   const seen = new Set();
   const id = value => {
     check(text(value, 100) && /^[A-Za-z0-9_-]+$/.test(value) && !['__proto__', 'constructor', 'prototype'].includes(value.toLowerCase()) && !seen.has(value.toLowerCase()), '중복되거나 잘못된 고유 ID');
@@ -73,9 +73,16 @@ function normalizeWorkspace(raw) {
         check(text(p.description, 20000), '문제 설명 오류');
         check(['console', 'method', 'class'].includes(p.type), '문제 유형 오류');
         check(Number.isFinite(p.points) && p.points > 0 && p.points <= 10000, '문제 배점 오류');
+        check(p.learningObjectives === undefined || text(p.learningObjectives, 10000), '학습 목표 오류');
+        check(p.difficulty === undefined || ['', 'beginner', 'intermediate', 'advanced'].includes(p.difficulty), '난이도 오류');
         const paths = new Set();
         return { id: id(p.id), title: title(p.title), description: p.description, type: p.type,
           points: p.points, settings: normalizeSettings(p.settings),
+          learningObjectives: p.learningObjectives ?? '', difficulty: p.difficulty ?? '',
+          examples: list(p.examples ?? [], 30, '예제').map(example => {
+            check(record(example) && text(example.input, 10000) && text(example.output, 10000), '예제 입출력 오류');
+            return { input: example.input, output: example.output };
+          }),
           hint: text(p.hint, 10000) ? p.hint : '', teacherNotes: text(p.teacherNotes, 20000) ? p.teacherNotes : '',
           gradingVersion: Number.isSafeInteger(p.gradingVersion) && p.gradingVersion > 0 ? p.gradingVersion : 1,
           libraryIds: list(p.libraryIds ?? [], 30, '연결 라이브러리').map(value => {
