@@ -165,7 +165,7 @@ async function registerHandlers() {
     catch (error) { settingsService.log(`DB 점검 오류 (${engine}): ${error.message}`); throw error; }
     finally { dbCheckRunning = null; }
   });
-  if (toolchains) require('./toolchain-ipc.cjs').registerToolchainHandlers(ipcMain, dialog, toolchains, { log: settingsService.log });
+  if (toolchains) require('./toolchain-ipc.cjs').registerToolchainHandlers(ipcMain, dialog, toolchains, { log: settingsService.log, appVersion: `ClassTime ${app.getVersion()}` });
   else for (const channel of ['toolchain:overview', 'toolchain:install', 'toolchain:import', 'toolchain:import-folder', 'toolchain:cancel', 'toolchain:activate', 'toolchain:verify', 'toolchain:remove']) {
     ipcMain.handle(channel, () => { throw new Error('실행 환경 저장소를 열지 못했습니다. 앱 설정 > 고급의 오류 로그를 확인하세요.'); });
   }
@@ -284,7 +284,35 @@ function configureOffline() {
   sess.setPermissionRequestHandler((_w, _p, callback) => callback(false));
   sess.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] }, (_details, callback) => callback({ cancel: true }));
 }
+// R6: "ClassTime Student.exe --install-runtime <pack.ctpack> [--allow-unverified]" for school IT admins.
+// No window; result in the exit code (0 ok · 1 failed · 2 bad arguments/pack · 3 unverified items left out)
+// and in install-runtime.log next to the toolchain store.
+async function installRuntimeFromCommandLine(file) {
+  const { ToolchainManager, defaultStoreRoot } = require('../core/toolchain/manager.cjs');
+  const root = defaultStoreRoot({ fallback: app.getPath('userData') });
+  const lines = [`[${new Date().toISOString()}] ClassTime ${app.getVersion()} --install-runtime ${file || ''}`];
+  const say = line => { lines.push(line); try { process.stdout.write(`${line}\n`); } catch {} };
+  let code = 0;
+  try {
+    if (!file || !fsSync.existsSync(file)) { say('팩 파일이 없습니다. 사용법: --install-runtime <파일.ctpack> [--allow-unverified]'); code = 2; }
+    else {
+      const manager = await new ToolchainManager({ root }).init();
+      let outcome;
+      try { outcome = await manager.installPack(path.resolve(file), { allowUnverified: process.argv.includes('--allow-unverified') }); }
+      catch (error) { say(`팩을 읽지 못했습니다: ${error.message}`); code = 2; }
+      for (const r of outcome?.results || []) {
+        say(`${r.status.padEnd(9)} ${r.language} ${r.version}${r.verified ? ' (공식 배포본 확인)' : ''}${r.error ? ` — ${r.error}` : ''}`);
+        if (r.status === 'failed') code = 1;
+        else if (r.status === 'skipped' && code === 0) code = 3;
+      }
+    }
+  } catch (error) { say(`오류: ${error.message}`); code = 1; }
+  try { await fs.mkdir(root, { recursive: true }); await fs.appendFile(path.join(root, 'install-runtime.log'), lines.join('\n') + '\n'); } catch {}
+  app.exit(code);
+}
 app.whenReady().then(async () => {
+  const installArgument = process.argv.indexOf('--install-runtime');
+  if (installArgument >= 0) { await installRuntimeFromCommandLine(process.argv[installArgument + 1]); return; }
   try {
     const preferences = JSON.parse(await fs.readFile(path.join(app.getPath('userData'), 'java-runtime.json'), 'utf8'));
     if (typeof preferences.jdk === 'string' && preferences.jdk.length <= 1000) externalJdk = preferences.jdk;

@@ -115,7 +115,16 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     for (const l of saved.workspace.lessons) for (const p of l.problems) {
       if (!p.files.length || !p.tests.some(t => t.visibility === 'public')) throw new Error('각 문제에 소스와 학생 로컬 테스트를 추가하세요.');
     }
-    const encoded = await createDistribution(saved.workspace, saved.revision);
+    // R6: languages the lesson runs in ClassTime (C and C++ share GCC; external-IDE problems use Eclipse/VS).
+    const needed = new Set();
+    for (const l of saved.workspace.lessons) for (const p of l.problems) {
+      if (p.externalIde?.enabled) continue;
+      const language = resolveSettings(saved.workspace, l, p).language;
+      needed.add(language === 'cpp' ? 'c' : language);
+    }
+    const selected = getToolchains().selected || {};
+    const encoded = await createDistribution(saved.workspace, saved.revision, { requiredToolchains: [...needed].filter(language => ['java', 'python', 'csharp', 'c'].includes(language)).sort()
+      .map(language => ({ language, version: selected[language]?.version || null })) });
     const title = saved.workspace.title.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 80).trim();
     const selection = await dialog.showSaveDialog({ defaultPath: `${title || 'ClassTime'}_학생용_v${saved.revision}.classworkspace`,
       filters: [{ name: 'ClassTime 학생용 워크스페이스', extensions: ['classworkspace'] }] });

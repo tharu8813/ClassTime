@@ -85,7 +85,7 @@ async function decodePackage(buffer, expectedKind) {
   entries.delete('manifest.json');
   return { manifest, entries: new Map([...entries.values()].map(e => [e.path, e.data])) };
 }
-async function createDistribution(raw, contentVersion = 1) {
+async function createDistribution(raw, contentVersion = 1, { requiredToolchains = [] } = {}) {
   const workspace = normalizeWorkspace(raw);
   assert(Number.isSafeInteger(contentVersion) && contentVersion > 0, '배포 콘텐츠 버전 오류');
   const publicWorkspace = structuredClone(workspace);
@@ -97,7 +97,10 @@ async function createDistribution(raw, contentVersion = 1) {
     entries.push({ path: `source/${file.id}.${file.path.split('.').pop()}`, data: file.content });
   }
   for (const lib of publicWorkspace.libraries) entries.push({ path: `libraries/${lib.id}.jar`, data: Buffer.from(lib.data, 'base64') });
-  return encodePackage('classtime.distribution', entries, { workspaceId: workspace.id, contentVersion });
+  // R6: which runtimes the lesson needs, with the teacher PC's versions as a hint for offline packs.
+  const required = requiredToolchains.filter(r => ['java', 'python', 'csharp', 'c'].includes(r?.language)).slice(0, 10)
+    .map(r => ({ language: r.language, version: typeof r.version === 'string' ? r.version.slice(0, 40) : null }));
+  return encodePackage('classtime.distribution', entries, { workspaceId: workspace.id, contentVersion, ...(required.length ? { requiredToolchains: required } : {}) });
 }
 async function readDistribution(buffer) {
   const decoded = await decodePackage(buffer, 'classtime.distribution');

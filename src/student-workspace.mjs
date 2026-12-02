@@ -10,6 +10,22 @@ import { describeCheck } from './shared/check-result.mjs';
 import { askSubmissionIdentity } from './shared/submission-identity.mjs';
 
 const studentRoots = new WeakMap();
+const RUNTIME_LABEL = { java: 'Java', python: 'Python', csharp: '.NET SDK(C#)', c: 'GCC(C/C++)' };
+async function missingRuntimes(session) {
+  let needed = session.distribution?.metadata?.requiredToolchains;
+  if (!Array.isArray(needed) || !needed.length) {
+    const set = new Set();
+    for (const lesson of session.workspace.lessons) for (const problem of lesson.problems) {
+      if (problem.externalIde?.enabled) continue;
+      const language = problem.settings?.language || lesson.settings?.language || session.workspace.settings?.language || 'java';
+      set.add(language === 'cpp' ? 'c' : language);
+    }
+    needed = [...set].map(language => ({ language, version: null }));
+  }
+  const overview = await api.invoke('toolchain:overview');
+  return needed.filter(r => RUNTIME_LABEL[r.language] && !overview.languages.find(l => l.language === r.language)?.active)
+    .map(r => ({ ...r, label: RUNTIME_LABEL[r.language] }));
+}
 const usesDatabase = problem => !!problem?.externalIde?.enabled && ['mysql', 'mssql'].includes(problem.externalIde.database?.engine) && !!problem.externalIde.database?.name;
 export async function bootStudentWorkspace(monaco, root) {
   if (studentRoots.has(root)) return studentRoots.get(root)();
@@ -184,6 +200,17 @@ export async function bootStudentWorkspace(monaco, root) {
       renderDbTools(ide.clearPanel('database'), { database, invoke: (op, extra = {}) => api.invoke('student:db', { problemId, op, ...extra }),
         onStatus: state => { summary.textContent = state.connected === false ? 'DB 서버에 연결하지 못했습니다. 앱 설정 › 대회 DB 환경에서 점검하세요.' : state.exists ? `${database.engine === 'mssql' ? 'SQL Server' : 'MySQL'} · 테이블 ${state.structure.tables.length}개` : '아직 이 PC에 DB가 없습니다. DB 패널에서 [DB 만들기]를 누르세요.'; } });
     }
+
+    // R6: runtimes this lesson needs that this PC does not have yet (from the lesson file, else its problems).
+    if (!preview) missingRuntimes(session).then(missing => {
+      if (!missing.length || !properties.isConnected) return;
+      const card = el('section', 'test-card warning-card');
+      card.append(el('h4', '', '실행 환경이 필요합니다'),
+        el('p', 'small-muted', `이 수업을 실행하려면 ${missing.map(m => `${m.label}${m.version ? ` ${m.version}` : ''}`).join(', ')}이(가) 필요합니다${missing.some(m => m.version) ? '(버전은 선생님 PC 기준)' : ''}. 인터넷이 없으면 선생님께 실행 환경 팩(.ctpack)을 받아 [팩에서 설치]로 설치하세요.`),
+        action('실행 환경 관리', () => openAppSettings({ role: 'student', focus: 'runtime' }), 'button subtle full'));
+      properties.prepend(card);
+      ide.setStatus('runtime', `실행 환경 필요: ${missing.map(m => m.label).join(', ')}`, { side: 'right', tone: 'warn' });
+    }).catch(() => {});
 
     // --- console panel: stdin and program output ----------------------
     const consoleView = ide.clearPanel('console');

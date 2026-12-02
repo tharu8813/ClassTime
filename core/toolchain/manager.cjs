@@ -111,6 +111,31 @@ class ToolchainManager {
     return removed;
   }
   verify(id, options) { return this.installer.verify(id, options); }
+
+  // ---- R6: offline runtime packs (core/toolchain/pack.cjs) ------------------------------------
+  async packJob(task) {
+    if (this.jobs.has('pack') || this.jobs.size) throw new Error('다른 실행 환경 작업이 끝난 뒤 다시 시도하세요.');
+    const controller = new AbortController();
+    this.jobs.set('pack', controller);
+    try { return await task(controller.signal); } finally { this.jobs.delete('pack'); }
+  }
+  async createPack(ids, destination, { onProgress, appVersion = null, fetchImpl } = {}) {
+    const items = (await this.store.list()).filter(item => ids.includes(item.id) && item.healthy);
+    if (!items.length) throw new Error('팩에 넣을 정상 실행 환경을 고르세요.');
+    const { createPack } = require('./pack.cjs');
+    return this.packJob(signal => createPack({ store: this.store, catalog: this.catalog, items, destination, appVersion, fetchImpl, signal, onProgress }));
+  }
+  inspectPack(file) { return require('./pack.cjs').readPack(file, { catalog: this.catalog }); }
+  async installPack(file, { allowUnverified = false, onProgress } = {}) {
+    const { installPack } = require('./pack.cjs');
+    const outcome = await this.packJob(signal => installPack(file, { store: this.store, catalog: this.catalog, installer: this.installer, allowUnverified, signal, onProgress }));
+    // A language that had nothing yet uses what the pack brought.
+    const active = await this.store.activeMap();
+    for (const result of outcome.results) if (result.status === 'installed' && !active[result.language]) { await this.store.setActive(result.language, result.id); active[result.language] = result.id; }
+    await this.refresh();
+    return outcome;
+  }
+  cancelPack() { const job = this.jobs.get('pack'); if (job) job.abort(); return !!job; }
 }
 
 module.exports = { ToolchainManager, defaultStoreRoot };

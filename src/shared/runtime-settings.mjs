@@ -2,8 +2,10 @@ import { api, el, action, clear, badge, toast } from './dom.mjs';
 
 // "실행 환경" section of the app settings dialog (docs/RUNTIME_DESIGN.md §4.1).
 // Install / import / activate / verify / remove ClassTime's private Java, Python and .NET.
-const PHASES = { download: '내려받는 중', 'verify-download': '해시 확인 중', extract: '압축 푸는 중', copy: '복사 중', smoke: '실행 확인 중', register: '등록 중', verify: '검사 중' };
-const SOURCES = { download: '공식 배포본', import: '이 PC에서 복사', bundled: '설치 파일 포함' };
+const PHASES = { download: '내려받는 중', 'verify-download': '해시 확인 중', extract: '압축 푸는 중', copy: '복사 중', smoke: '실행 확인 중', register: '등록 중', verify: '검사 중',
+  'pack-archive': '공식 배포 파일 준비 중', 'pack-hash': '파일 목록 만드는 중', 'pack-compress': '압축하는 중', 'pack-write': '팩 파일 쓰는 중', 'pack-extract': '팩 푸는 중' };
+const SOURCES = { download: '공식 배포본', import: '이 PC에서 복사', bundled: '설치 파일 포함', pack: '실행 환경 팩 (공식 배포본)', 'pack-folder': '실행 환경 팩 (출처 확인 불가)' };
+const LANGUAGE_LABEL = { java: 'Java', python: 'Python', csharp: 'C#', c: 'C/C++' };
 const REASONS = {
   'same-series': base => `이 PC의 ${base}와 같은 계열입니다.`,
   'nearest-series': base => `이 PC의 ${base}와 가장 가까운 고정 버전입니다.`,
@@ -105,6 +107,55 @@ export function renderRuntimeSettings(section, { onError = error => toast(error.
     return card;
   }
 
+  // R6: offline runtime packs (.ctpack) for computer rooms without internet.
+  function packCard() {
+    const card = el('section', 'runtime-card runtime-pack');
+    card.append(el('h4', '', '실행 환경 팩 (인터넷 없는 PC용)'),
+      el('p', 'small-muted', '인터넷이 되는 PC에서 설치한 실행 환경을 .ctpack 파일 하나로 묶어 USB로 옮깁니다. 공식 배포본은 받는 PC에서 이 앱의 카탈로그 해시로 다시 확인합니다. 팩 하나는 4GB(USB FAT32 한계)까지입니다.'));
+    const box = el('div', 'runtime-progress'); box.hidden = true;
+    const line = el('span', 'small-muted'), track = el('div', 'progress-track'), bar = el('div', 'progress-value');
+    track.append(bar); box.append(line, track, action('취소', () => api.invoke('toolchain:cancel', { language: 'pack' }), 'button subtle compact'));
+    progress.set('pack', { box, line, bar });
+    const installed = state.languages.flatMap(info => info.installed.filter(item => item.healthy).map(item => ({ ...item, label: info.label })));
+    const picks = el('div', 'runtime-pack-picks');
+    for (const item of installed) {
+      const label = el('label', 'run-config-check'), input = el('input'); input.type = 'checkbox'; input.value = item.id; input.checked = true;
+      label.append(input, el('span', '', ` ${item.label} ${item.version} · ${SOURCES[item.source?.kind] || item.source?.kind || ''}${item.bytes ? ` · ${mb(item.bytes)}` : ''}`));
+      picks.append(label);
+    }
+    const create = action('실행 환경 팩 만들기…', run('pack', async () => {
+      const ids = [...picks.querySelectorAll('input:checked')].map(input => input.value);
+      const made = await api.invoke('toolchain:pack-create', { ids });
+      for (const note of made?.notes || []) toast(note, 'info');
+      return made;
+    }, made => made && `팩을 만들었습니다: ${made.path} (${mb(made.size)})`), 'button primary');
+    create.disabled = !installed.length;
+    const preview = el('div', 'runtime-pack-preview');
+    const open = action('팩에서 설치…', async () => {
+      try {
+        const pack = await api.invoke('toolchain:pack-open');
+        clear(preview); if (!pack) return;
+        preview.append(el('p', '', `${pack.name} · ${mb(pack.size)}${pack.createdAt ? ` · ${new Date(pack.createdAt).toLocaleString()}` : ''}`));
+        for (const m of pack.toolchains) {
+          const row = el('div', 'runtime-row');
+          row.append(el('span', '', `${LANGUAGE_LABEL[m.language] || m.language} ${m.version}`), badge(m.verified ? '공식 배포본 확인' : '출처 확인 불가', m.verified ? 'ok' : 'warn'));
+          preview.append(row);
+        }
+        preview.append(action('이 팩 설치', run('pack', async () => {
+          const outcome = await api.invoke('toolchain:pack-install', { token: pack.token });
+          if (!outcome) return null;
+          const word = { installed: '설치함', already: '이미 있음', skipped: '건너뜀', failed: '실패' };
+          clear(preview);
+          for (const r of outcome.results) preview.append(el('p', r.status === 'failed' ? 'warning-note' : 'small-muted', `${LANGUAGE_LABEL[r.language] || r.language} ${r.version}: ${word[r.status]}${r.error ? ` — ${r.error}` : ''}`));
+          return outcome;
+        }, outcome => outcome && `팩 설치를 마쳤습니다 (${outcome.results.filter(r => r.status === 'installed').length}개 설치)`), 'button primary'));
+      } catch (error) { onError(error); }
+    }, 'button subtle');
+    card.append(installed.length ? picks : el('p', 'small-muted', '팩에 넣을 실행 환경이 없습니다. 먼저 위에서 설치하세요.'), el('div', 'row-buttons'), box, preview);
+    card.querySelector('.row-buttons').append(create, open);
+    return card;
+  }
+
   async function load(refresh) {
     if (disposed) return;
     try {
@@ -112,7 +163,7 @@ export function renderRuntimeSettings(section, { onError = error => toast(error.
       clear(body); progress.clear();
       status.textContent = `전용 저장소: ${state.storeRoot}`;
       for (const info of state.languages) body.append(languageCard(info));
-      body.append(action('이 PC 다시 검색', () => load(true), 'button subtle'));
+      body.append(action('이 PC 다시 검색', () => load(true), 'button subtle'), packCard());
     } catch (error) {
       status.textContent = `실행 환경을 확인하지 못했습니다: ${error?.message || error}`;
     }

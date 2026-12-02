@@ -91,6 +91,12 @@ async function download(entry, { directory, hosts, fetchImpl = globalThis.fetch,
   return final;
 }
 
+async function hashFile(file, algorithm = 'sha256') {
+  const hash = createHash(algorithm);
+  for await (const chunk of fsSync.createReadStream(file)) hash.update(chunk);
+  return hash.digest('hex');
+}
+
 function tarBinary(platform = process.platform) {
   if (platform !== 'win32') throw new Error('실행 환경 자동 설치는 현재 Windows만 지원합니다.');
   return path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe');
@@ -269,18 +275,49 @@ function createInstaller({ store, catalog, platform = process.platform, fetchImp
       const entry = catalog.get(catalogId);
       if (!entry) throw new Error('카탈로그에 없는 실행 환경입니다.');
       tarBinary(platform);
+      await checkFreeSpace(store.root, entry.size * 4);
+      const archive = await download(entry, { directory: store.dir('downloads'), hosts: catalog.hosts, fetchImpl, signal, onProgress });
+      const record = await this.installArchive(catalogId, archive, { signal, onProgress, source: { kind: 'download', catalogId: entry.id, url: entry.url, hash: entry.hash } });
+      await fs.rm(archive, { force: true }); // keep disk usage down; a re-install downloads again
+      return record;
+    },
+    /**
+     * Install the official archive of a catalog entry from a local file (download or offline pack, R6).
+     * The file is accepted only if its size and hash match the catalog pinned in this app.
+     */
+    async installArchive(catalogId, archive, { signal, onProgress, source } = {}) {
+      const entry = catalog.get(catalogId);
+      if (!entry) throw new Error('카탈로그에 없는 실행 환경입니다.');
+      tarBinary(platform);
+      onProgress?.({ phase: 'verify-download', done: 0, total: 1 });
+      if ((await fs.stat(archive)).size !== entry.size || await hashFile(archive, entry.hash.algorithm) !== entry.hash.value) {
+        throw new Error(`${entry.id}: 공식 배포 파일의 크기·해시가 이 앱의 카탈로그와 다릅니다. 손상되었거나 바뀐 파일입니다.`);
+      }
       const release = await store.lock(entry.language);
       const stagingRoot = await store.stagingDir(entry.id);
       try {
-        await checkFreeSpace(store.root, entry.size * 4);
-        const archive = await download(entry, { directory: store.dir('downloads'), hosts: catalog.hosts, fetchImpl, signal, onProgress });
+        await checkFreeSpace(store.root, entry.size * 3);
         const content = await extract(archive, path.join(stagingRoot, 'extract'), entry.archive.root, { platform, signal, onProgress });
         const inspected = inspect(entry.language, content, platform).find(item => item.complete && (entry.language !== 'csharp' || item.version === entry.version));
         if (!inspected) throw new Error('압축을 풀었지만 필요한 파일이 모두 있지 않습니다.');
-        const record = await finish(entry.language, content, { ...inspected, version: entry.version }, { kind: 'download', catalogId: entry.id, url: entry.url, hash: entry.hash },
+        return await finish(entry.language, content, { ...inspected, version: entry.version }, source || { kind: 'download', catalogId: entry.id, url: entry.url, hash: entry.hash },
           `${BASE[entry.language]}-${entry.version}`, { signal, onProgress, stagingRoot });
-        await fs.rm(archive, { force: true }); // keep disk usage down; a re-install downloads again
-        return record;
+      } finally {
+        await fs.rm(stagingRoot, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+        await release();
+      }
+    },
+    /** Register a toolchain folder that was already extracted and verified elsewhere (offline pack folder entry). */
+    async installContent(language, content, { version, source, base, signal, onProgress } = {}) {
+      const inspected = inspect(language, content, platform).find(item => item.complete && (!version || item.version === version));
+      if (!inspected) throw new Error('팩의 실행 환경에 필요한 파일이 모두 있지 않습니다.');
+      const release = await store.lock(language);
+      const stagingRoot = await store.stagingDir(`${BASE[language]}-pack`);
+      try {
+        // finish() commits by renaming: move the folder into this staging area first (same volume).
+        const target = path.join(stagingRoot, 'content');
+        await fs.rename(content, target);
+        return await finish(language, target, { ...inspected, root: target }, source, base || `${BASE[language]}-${inspected.version}-pack`, { signal, onProgress, stagingRoot });
       } finally {
         await fs.rm(stagingRoot, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
         await release();
@@ -326,4 +363,4 @@ function createInstaller({ store, catalog, platform = process.platform, fetchImp
   };
 }
 
-module.exports = { createInstaller, download, extractZip, validateArchivePaths, importFilter, copyTree, measure, smokeTest };
+module.exports = { createInstaller, download, extractZip, validateArchivePaths, importFilter, copyTree, measure, smokeTest, hashFile, runTar, tarBinary, walk, BASE };
