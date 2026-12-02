@@ -130,8 +130,11 @@ test('이 PC의 SQL Server·MySQL을 틀린 암호로 점검하면 설치·서�
 
 test('대회 DB 점검 화면은 결과·고치는 방법을 표시하고 오류를 알린다', async t => {
   class Element extends EventTarget {
-    constructor(tag) { super(); this.tag = tag; this.children = []; this.className = ''; this.textContent = ''; this.disabled = false; }
+    constructor(tag) { super(); this.tag = tag; this.children = []; this.className = ''; this.textContent = ''; this.disabled = false; this.attributes = {}; }
     append(...nodes) { this.children.push(...nodes); }
+    // Buttons carry SVG icons (src/shared/icons.mjs).
+    setAttribute(name, value) { this.attributes[name] = String(value); }
+    getAttribute(name) { return this.attributes[name] ?? null; }
     replaceChildren() { this.children = []; }
     all(predicate) { return [...(predicate(this) ? [this] : []), ...this.children.flatMap(node => node.all ? node.all(predicate) : [])]; }
   }

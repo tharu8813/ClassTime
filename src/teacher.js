@@ -47,12 +47,12 @@ function layout() {
   dispose(); ide?.dispose(); clear(root);
   const authoring = mode === 'workspace';
   ide = createIdeShell({ role: 'teacher', roleLabel: '교사용',
-    views: authoring ? ['explorer', 'properties', 'run'] : [],
-    panels: authoring ? ['console', 'problems', 'tests', 'diagnostics'] : [] });
+    views: authoring ? ['explorer', 'run'] : [],
+    panels: authoring ? ['console', 'diagnostics'] : [] });
   const tabs = el('nav', 'mode-switch');
   tabs.setAttribute('aria-label', '교사 작업 전환');
   for (const [id, label] of Object.entries(MODE_LABELS)) {
-    const tab = action(label, () => switchMode(id), `switch-tab ${mode === id ? 'active' : ''}`, MODE_ICONS[id]);
+    const tab = action(label, () => switchMode(id), `switch-tab ${mode === id ? 'active' : ''}${id === 'results' ? ' teacher-legacy-link' : ''}`, MODE_ICONS[id]);
     if (mode === id) tab.setAttribute('aria-current', 'page');
     tabs.append(tab);
   }
@@ -79,8 +79,7 @@ function viewMenu() {
       { label: '하단 패널 접기/펼치기', shortcut: 'Ctrl+J', run: () => ide.togglePanel() },
       { label: '사이드 패널 좌우 이동', run: () => ide.dockSidebar(ide.settings.panelSide === 'left' ? 'right' : 'left') },
       { separator: true },
-      { label: '탐색기 보기', run: () => ide.showView('explorer') },
-      { label: '속성 보기', run: () => ide.showView('properties') }
+      { label: '수업과 문제', run: () => ide.showView('explorer') }
     ] : [])
   ] };
 }

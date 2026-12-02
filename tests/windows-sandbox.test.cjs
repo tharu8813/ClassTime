@@ -57,3 +57,15 @@ test('.NET Framework 콘솔 프로그램이 UTF-8 콘솔에서 한글 입력을 
     assert.equal(utf8.stdout.trim(), '이름: [홍길동] 3', `${isolation}: ${JSON.stringify(utf8)}`);
   }
 });
+// A JDK folder made by copying a cache entry carries the ready marker; copying it again must still work.
+test('JDK 캐시: 원본에 준비 표시 파일이 있어도 복사하고 새로 표시', async t => {
+  const { sandboxJdk } = require('../core/windows-sandbox.cjs');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-jdkmark-')), jdk = path.join(base, 'jdk'), cache = path.join(base, 'cache');
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(jdk, 'bin'), { recursive: true });
+  for (const file of ['bin/java.exe', 'bin/javac.exe', 'release']) fs.writeFileSync(path.join(jdk, file), file);
+  fs.writeFileSync(path.join(jdk, '.classtime-ready'), 'stale');
+  const copied = await sandboxJdk(jdk, cache);
+  assert.notEqual(fs.readFileSync(path.join(copied, '.classtime-ready'), 'utf8'), 'stale');
+  assert.equal(fs.readFileSync(path.join(copied, 'bin', 'java.exe'), 'utf8'), 'bin/java.exe');
+});

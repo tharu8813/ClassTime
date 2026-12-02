@@ -134,7 +134,7 @@ function createBuildCache({ root }) {
    * @param batch  (options) → result of one sandboxed batch run (compile steps); options as runInSandbox
    * @returns { ok, cached, output, diagnostics, work, toolchain, launch: (config) → { binary, args, roots, language } }
    */
-  async function prepare({ owner, problemId, language, files, libraries = [], settings = {}, toolchains = {}, rebuild = false, batch, signal, csharpMethodsOnly = false, consoleShim = false }) {
+  async function prepare({ owner, problemId, language, files, libraries = [], settings = {}, toolchains = {}, rebuild = false, batch, signal, csharpMethodsOnly = false, consoleShim = false, diagnosticsOnly = false }) {
     if (!LANGUAGES.has(language)) throw new Error('실행 세션은 Java·Python·C#·C·C++를 지원합니다.');
     if (!Array.isArray(files) || !files.length || files.length > 100) throw new Error('소스 파일은 1~100개여야 합니다.');
     for (const file of files) {
@@ -145,7 +145,7 @@ function createBuildCache({ root }) {
     const toolchain = await resolveToolchain(language, toolchains);
     const place = locate(owner, problemId);
     const internal = path.join(place.work, '.classtime'), out = path.join(internal, 'out');
-    const key = sha(JSON.stringify([CACHE_VERSION, LAUNCHER_VERSION, language, toolchain.id, settings.javaVersion ?? null, csharpMethodsOnly, NATIVE.has(language) && consoleShim,
+    const key = sha(JSON.stringify([CACHE_VERSION, LAUNCHER_VERSION, language, toolchain.id, settings.javaVersion ?? null, csharpMethodsOnly, NATIVE.has(language) && consoleShim, diagnosticsOnly,
       files.map(f => [f.path, f.content]).sort((a, b) => a[0] < b[0] ? -1 : 1), libraries.map(l => l.sha256)]));
     const previous = await readMeta(place.meta);
     await fs.mkdir(place.work, { recursive: true });
@@ -169,7 +169,7 @@ function createBuildCache({ root }) {
     if (cached) result = { ok: true, output: previous.output || '', diagnostics: previous.diagnostics || [] };
     else {
       await fs.rm(out, { recursive: true, force: true }); await fs.mkdir(out, { recursive: true });
-      result = await build({ language, files, toolchain, work: place.work, internal, out, libPaths, settings, batch, signal, csharpMethodsOnly, consoleShim });
+      result = await build({ language, files, toolchain, work: place.work, internal, out, libPaths, settings, batch, signal, csharpMethodsOnly, consoleShim, diagnosticsOnly });
       await fs.writeFile(place.meta, JSON.stringify({ key, ok: result.ok, output: result.output, diagnostics: result.diagnostics, sources: files.map(f => f.path), builtAt: new Date().toISOString() }));
     }
     const launch = (config = {}, work = place.work) => {
@@ -191,7 +191,7 @@ function createBuildCache({ root }) {
     return { ...result, cached, work: place.work, toolchain: { id: toolchain.id, version: toolchain.version || toolchain.sdkVersion || null }, launch };
   }
 
-  async function build({ language, files, toolchain, work, internal, out, libPaths, settings, batch, signal, csharpMethodsOnly, consoleShim }) {
+  async function build({ language, files, toolchain, work, internal, out, libPaths, settings, batch, signal, csharpMethodsOnly, consoleShim, diagnosticsOnly }) {
     const run = (binary, args, memoryMb) => batch({ binary, args, cwd: work, input: '', limit: BUILD_LIMIT, signal, roots: [toolchain.root], language: NATIVE.has(language) ? 'c' : language, memoryMb });
     let ran;
     if (NATIVE.has(language)) {
@@ -201,7 +201,7 @@ function createBuildCache({ root }) {
       const shim = [];
       if (consoleShim) { await fs.writeFile(path.join(internal, 'classtime_console.h'), CONSOLE_SHIM, 'utf8'); shim.push('-include', path.join(internal, 'classtime_console.h')); }
       ran = await run(toolchain.compiler, [language === 'c' ? '-std=c17' : '-std=c++17', '-O0', '-g', '-Wall', '-fdiagnostics-color=never', '-finput-charset=UTF-8', '-fexec-charset=UTF-8',
-        '-static', ...shim, '-o', path.join(out, 'program.exe'), ...sources, '-lm'], MEMORY.gcc);
+        ...shim, ...(diagnosticsOnly ? ['-fsyntax-only', ...sources] : ['-static', '-o', path.join(out, 'program.exe'), ...sources, '-lm'])], MEMORY.gcc);
     } else if (language === 'java') {
       const launcher = path.join(internal, 'Launcher.java'); await fs.writeFile(launcher, JAVA_LAUNCHER, 'utf8');
       const sources = files.filter(f => f.path.endsWith('.java')).map(f => path.join(work, ...f.path.split('/')));

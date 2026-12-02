@@ -1,5 +1,5 @@
 import { api, el, action, labeled, toast } from './dom.mjs';
-import { IDE_DEFAULTS, readIdeSettings, writeIdeSettings } from './ide-settings.mjs';
+import { IDE_DEFAULTS, readIdeSettings, writeIdeSettings, SHORTCUT_LABELS, shortcutIssues, validateShortcuts } from './ide-settings.mjs';
 import { renderRuntimeSettings } from './runtime-settings.mjs';
 import { renderDbCheck } from './db-check.mjs';
 
@@ -66,6 +66,27 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
   for (const [key, title] of [['autoIndent', '자동 들여쓰기'], ['completion', '자동완성 제안'], ['minimap', '미니맵'], ['lineNumbers', '줄 번호'], ['reducedMotion', '애니메이션 줄이기']]) {
     const field = labeled(title); field.input.type = 'checkbox'; field.input.checked = settings[key]; appearance.append(field.wrap); controls.set(key, field.input);
   }
+  const shortcuts = section('shortcuts', '편집기 단축키', 'key'), shortcutFields = new Map();
+  const bindings = () => Object.fromEntries([...shortcutFields].map(([key, field]) => [key, field.input.value.trim()]));
+  function showShortcutIssues() {
+    const issues = shortcutIssues(bindings());
+    for (const [key, field] of shortcutFields) {
+      field.warning.textContent = issues[key] || '';
+      field.warning.hidden = !issues[key];
+      field.input.setAttribute('aria-invalid', String(Boolean(issues[key])));
+    }
+  }
+  for (const [key, title] of Object.entries(SHORTCUT_LABELS)) {
+    const field = labeled(title, settings.shortcuts[key]);
+    const warning = el('span', 'field-warning');
+    warning.hidden = true;
+    warning.id = `settings-shortcut-${key}`;
+    field.input.setAttribute('aria-describedby', warning.id);
+    field.input.addEventListener('input', showShortcutIssues);
+    field.wrap.append(warning);
+    shortcutFields.set(key, { input: field.input, warning });
+    shortcuts.append(field.wrap);
+  }
   const runtime = section('runtime', '실행 환경', 'box');
   disposeRuntime = renderRuntimeSettings(runtime, { onError: error => { feedback.textContent = error.message || String(error); feedback.scrollIntoView?.({ block: 'nearest' }); } });
   const competitionDb = section('database', '대회 DB 환경', 'database');
@@ -97,6 +118,8 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
     if (!Number.isInteger(fontSize) || fontSize < 10 || fontSize > 32) { controls.get('fontSize').focus(); throw new Error('글꼴 크기는 10~32 사이 정수로 입력하세요.'); }
     const next = readIdeSettings();
     for (const [key, input] of controls) next[key] = input.type === 'checkbox' ? input.checked : key === 'fontSize' ? fontSize : input.value;
+    showShortcutIssues();
+    next.shortcuts = validateShortcuts(bindings());
     writeIdeSettings(next); close(); toast('설정을 저장했습니다.', 'success');
   }, 'button primary', 'save'), settingAction('개인 화면·편집기 설정 초기화', () => {
     if (!confirm('현재 프로필의 화면·편집기·단축키 설정을 초기화할까요? 코드·진도·성적과 저장 위치는 유지합니다.')) return;

@@ -24,17 +24,39 @@ function sanitizeConfig(config) {
  * @param resolve  async (payload) → { owner, problemId, language, files, libraries, settings } (throws with a message for the user)
  * @param canStart () → throws when a check/grading is running
  */
-function registerRunHandlers(ipcMain, { userData, getToolchains, resolve, canStart = () => {} }) {
+function registerRunHandlers(ipcMain, { userData, getToolchains, resolve, canStart = () => {}, liveDiagnostics = false }) {
   const cache = createBuildCache({ root: path.join(userData, 'builds') });
-  let sender = null, starting = false, clearingCache = false;
+  let sender = null, starting = false, clearingCache = false, diagnosis = null;
   const manager = createRunSessionManager({ cache, getToolchains,
     emit: event => { if (sender && !sender.isDestroyed?.()) sender.send('run:event', event); } });
+  async function stopDiagnostics() {
+    if (!diagnosis) return;
+    diagnosis.controller.abort();
+    await diagnosis.done.catch(() => {});
+  }
+  if (liveDiagnostics) ipcMain.handle('run:diagnose', async (_event, payload) => {
+    if (starting || clearingCache || manager.running || diagnosis) return { busy: true };
+    try { canStart(); } catch { return { busy: true }; }
+    const controller = new AbortController();
+    const done = Promise.resolve().then(async () => {
+      const { owner, ...request } = await resolve(payload || {});
+      const toolchains = getToolchains();
+      const result = await cache.prepare({ ...request, owner: `diagnostics-${owner}`, toolchains,
+        diagnosticsOnly: true, csharpMethodsOnly: request.language === 'csharp', signal: controller.signal,
+        batch: options => require('../core/windows-sandbox.cjs').runInSandbox({ ...options, helper: toolchains.sandboxHelper }) });
+      if (controller.signal.aborted) return { busy: true };
+      return { items: result.diagnostics.slice(0, 100), message: !result.ok && !result.diagnostics.length ? result.output.slice(0, 1000) : '' };
+    });
+    diagnosis = { controller, done };
+    try { return await done; } finally { diagnosis = null; }
+  });
   ipcMain.handle('run:start', async (event, payload) => {
     if (clearingCache) throw new Error('빌드 캐시를 비운 뒤 실행하세요.');
     if (starting) throw new Error('프로그램 실행을 준비하고 있습니다.');
     canStart();
     starting = true;
     try {
+      await stopDiagnostics();
       const request = await resolve(payload || {});
       canStart();
       if (!['java', 'python', 'csharp', 'c', 'cpp'].includes(request.language)) throw new Error('대화형 실행은 Java·Python·C#·C·C++ 문제에서 사용할 수 있습니다.');
@@ -54,13 +76,14 @@ function registerRunHandlers(ipcMain, { userData, getToolchains, resolve, canSta
     if (clearingCache) throw new Error('빌드 캐시를 비우고 있습니다.');
     clearingCache = true;
     try {
+      await stopDiagnostics();
       await cache.clear();
       return { bytes: 0 };
     } finally {
       clearingCache = false;
     }
   });
-  return { manager, cache, stopAll: () => manager.stopAll(), get running() { return manager.running; } };
+  return { manager, cache, stopDiagnostics, stopAll: () => Promise.all([manager.stopAll(), stopDiagnostics()]), get running() { return manager.running; } };
 }
 
 module.exports = { registerRunHandlers, sanitizeConfig };

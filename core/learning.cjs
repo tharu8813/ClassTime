@@ -55,6 +55,13 @@ function availability(session, problemId) {
   const bonus = !remaining && progress.everPassed && progress.lastPassedHash !== sourceHash(solutionFiles(session, problem)) && !progress.bonusUsed;
   return { remaining, bonus, pending: progress.attempts.some(a => a.status === 'pending'), canCheck: progress.unlocked && (remaining > 0 || bonus) };
 }
+function checkMode(session, problemId) {
+  const { progress } = locate(session, problemId);
+  const available = availability(session, problemId);
+  assert(progress.unlocked, '아직 열리지 않은 문제입니다.');
+  assert(!available.pending, '이미 정답 확인 중입니다.');
+  return available.canCheck ? 'official' : 'practice';
+}
 function beginAttempt(session, problemId) {
   const { problem, progress } = locate(session, problemId), available = availability(session, problemId);
   assert(!available.pending, '이미 정답 확인 중입니다.'); assert(available.canCheck, '정답 확인 기회가 없거나 잠긴 문제입니다.');
@@ -148,4 +155,4 @@ function applyProjectScan(session, problemId, { codes, snapshot }, syncedAt = ne
   updateCodes(session, codes);
   return before !== sourceHash(solutionFiles(session, problem)) || missingChanged || !previous;
 }
-module.exports = { profile, newSession, locate, sources, solutionFiles, applyProjectScan, updateCodes, availability, beginAttempt, finishAttempt, recoverPending, feedback, updateSession };
+module.exports = { profile, newSession, locate, sources, solutionFiles, applyProjectScan, updateCodes, availability, checkMode, beginAttempt, finishAttempt, recoverPending, feedback, updateSession };

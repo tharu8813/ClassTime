@@ -2,8 +2,8 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
-const { LearningStore } = require('../core/learning-store.cjs');
-const { profile, newSession, locate, sources, updateCodes, beginAttempt, finishAttempt, feedback, updateSession, availability, applyProjectScan } = require('../core/learning.cjs');
+const { LearningStore, TIMELINE_MERGE_MS } = require('../core/learning-store.cjs');
+const { profile, newSession, locate, sources, solutionFiles, updateCodes, beginAttempt, finishAttempt, feedback, updateSession, availability, checkMode, applyProjectScan } = require('../core/learning.cjs');
 const { collectProject, splitScan, gradingFiles, layout, projectPathOf } = require('../core/external-ide/project-sync.cjs');
 const { judgeExternal } = require('../core/external-ide/judge.cjs');
 const { createProjectWatcher } = require('./project-watch.cjs');
@@ -114,7 +114,7 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
   // ---- R3: interactive run sessions (run:start / run:input / run:eof / run:stop) ----------------
   // The code comes from the opened lesson (the renderer saves first); one session at a time, and
   // never while a check is running.
-  const runs = registerRunHandlers(ipcMain, { userData, getToolchains,
+  const runs = registerRunHandlers(ipcMain, { userData, getToolchains, liveDiagnostics: true,
     canStart: () => { if (execution) throw new Error('정답 확인이 끝난 뒤 실행하세요.'); },
     resolve: ({ problemId }) => {
       const current = requireSession(), item = locate(current, problemId);
@@ -216,12 +216,37 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
     const changedIds = new Set(Object.entries(p?.codes && typeof p.codes === 'object' ? p.codes : {}).filter(([id, code]) => current.codes[id] !== code).map(([id]) => id));
     const saved = store.mutate(current.profile.id, current.workspace.id, session => {
       updateCodes(session, p?.codes);
+      if (changedIds.size) for (const lesson of session.workspace.lessons) {
+        for (const problem of lesson.problems) for (const file of problem.files) {
+          if (changedIds.has(file.id)) store.addTimeline(session.profile.id, session.workspace.id, problem.id,
+            { kind: 'code', title: file.path, text: session.codes[file.id] }, { mergeWithinMs: TIMELINE_MERGE_MS });
+        }
+      }
+      // Ctrl+S (checkpoint): keep this version as its own step in the timeline.
+      if (p?.checkpoint === true) {
+        const problemId = p.selectedProblem || session.selectedProblem;
+        if (problemId && session.workspace.lessons.some(l => l.problems.some(x => x.id === problemId))) store.sealTimeline(session.profile.id, session.workspace.id, problemId);
+      }
       if (p?.selectedProblem) { const item = locate(session, p.selectedProblem); if (!item.progress.unlocked) throw new Error('잠긴 문제입니다.'); session.selectedProblem = p.selectedProblem; }
     });
     let warning;
     try { backup(); } catch (error) { warning = `저장은 완료했으나 별도 백업에 실패했습니다: ${error.message}`; }
     if (changedIds.size) { const failed = await writeBack(saved, changedIds); if (failed.length) warning = [warning, ...failed].filter(Boolean).join('\n'); }
     return { session: display(saved), warning };
+  });
+  ipcMain.handle('student:timeline', (_e, p) => {
+    const current = requireSession(), item = locate(current, p?.problemId);
+    if (!item.progress.unlocked) throw new Error('잠긴 문제입니다.');
+    return store.timeline(current.profile.id, current.workspace.id, item.problem.id);
+  });
+  ipcMain.handle('student:timeline-record', (_e, p) => {
+    const current = requireSession();
+    if (p?.workspaceId !== current.workspace.id || !['run', 'check', 'practice'].includes(p.kind)) return false;
+    const item = locate(current, p.problemId);
+    if (!item.progress.unlocked) return false;
+    store.addTimeline(current.profile.id, current.workspace.id, item.problem.id,
+      { kind: p.kind, title: String(p.title || '').slice(0, 160), text: String(p.text || '').slice(-16_000) });
+    return true;
   });
   ipcMain.handle('student:import-legacy-progress', async () => {
     requireIdle(); const current = requireSession(), buffer = await choose('classprogress'); if (!buffer) return null;
@@ -250,14 +275,17 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
     const controller = new AbortController(); execution = controller;
     let attempt;
     try {
-      if (runs.running) await runs.stopAll();
-      if (checking) attempt = store.mutate(current.profile.id, current.workspace.id, session => beginAttempt(session, item.problem.id));
+      await runs.stopAll();
+      if (checking && checkMode(current, item.problem.id) === 'official') {
+        attempt = store.mutate(current.profile.id, current.workspace.id, session => beginAttempt(session, item.problem.id));
+      }
       const options = { files: attempt?.files || sources(current, item.problem), settings: item.settings,
         libraries: current.workspace.libraries.filter(l => item.problem.libraryIds.includes(l.id)), toolchains: getToolchains(), signal: controller.signal };
       let result;
       try { result = checking ? await judge({ ...options, problem: item.problem, tests: item.problem.tests.filter(t => t.visibility === 'public') }) : await runProblem({ ...options, input: payload.input || '' }); }
       catch (error) { result = { passed: false, score: null, infrastructure: true, details: [], error: error.message }; }
       if (!checking) return { result };
+      if (!attempt) return { result: feedback(result, item.settings.feedback), practice: true, availability: availability(requireSession(), item.problem.id) };
       store.mutate(current.profile.id, current.workspace.id, session => finishAttempt(session, item.problem.id, attempt.id, result));
       const session = store.get(current.profile.id, current.workspace.id);
       let warning;
@@ -272,15 +300,17 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
     const controller = new AbortController(); execution = controller;
     let place = null, syncWarning;
     try {
-      if (runs.running) await runs.stopAll();
+      await runs.stopAll();
       try { const synced = await syncProject(item.problem.id); place = synced.exists ? synced : null; }
       catch (error) { syncWarning = `프로젝트 폴더를 읽지 못해 마지막으로 저장한 내용으로 채점했습니다: ${error.message}`; }
       const session = requireSession();
-      const attempt = store.mutate(session.profile.id, session.workspace.id, s => beginAttempt(s, item.problem.id));
+      const attempt = checkMode(session, item.problem.id) === 'official'
+        ? store.mutate(session.profile.id, session.workspace.id, s => beginAttempt(s, item.problem.id)) : null;
       const latest = requireSession(), fresh = locate(latest, item.problem.id), snapshot = latest.projects?.[item.problem.id];
-      const teacherFiles = attempt.files.filter(f => !f.id.startsWith('project:'));
+      const checkedFiles = attempt?.files || solutionFiles(latest, fresh.problem);
+      const teacherFiles = checkedFiles.filter(f => !f.id.startsWith('project:'));
       const files = gradingFiles({ workspace: latest.workspace, lesson: fresh.lesson, problem: fresh.problem, sources: teacherFiles,
-        snapshot: snapshot ? { files: attempt.files.filter(f => f.id.startsWith('project:')).map(f => ({ path: f.path, content: f.content })), missing: snapshot.missing } : null });
+        snapshot: snapshot ? { files: checkedFiles.filter(f => f.id.startsWith('project:')).map(f => ({ path: f.path, content: f.content })), missing: snapshot.missing } : null });
       let result;
       try {
         const definition = fresh.problem.externalIde.database;
@@ -289,6 +319,7 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
           tests: fresh.problem.tests.filter(t => t.visibility === 'public'), toolchains: getToolchains(), signal: controller.signal,
           tools: { packageRoots: place?.root ? [path.join(place.root, 'packages')] : [] } });
       } catch (error) { result = { passed: false, score: null, infrastructure: true, details: [], error: error.message }; }
+      if (!attempt) return { result: feedback(result, fresh.settings.feedback), practice: true, availability: availability(latest, item.problem.id), warning: syncWarning };
       store.mutate(session.profile.id, session.workspace.id, s => finishAttempt(s, item.problem.id, attempt.id, result));
       const saved = store.get(session.profile.id, session.workspace.id);
       let warning = syncWarning;

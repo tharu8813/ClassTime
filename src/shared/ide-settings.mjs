@@ -76,7 +76,7 @@ export function normalizeIdeSettings(s = {}) {
     outputHeight: Number.isFinite(s.outputHeight) ? Math.max(90, Math.min(640, s.outputHeight)) : 210,
     sidebarCollapsed: s.sidebarCollapsed === true, panelCollapsed: s.panelCollapsed === true,
     activePanelTab: [...PANEL_TABS, 'database'].includes(s.activePanelTab) ? s.activePanelTab : 'console',
-    activeView: SIDE_VIEWS.includes(s.activeView) ? s.activeView : 'explorer' };
+    activeView: [...SIDE_VIEWS, 'project'].includes(s.activeView) ? s.activeView : 'explorer' };
 }
 export function writeIdeSettings(settings) {
   const normalized = normalizeIdeSettings(settings), scope = globalThis.classtimeSettingsScope || 'teacher';

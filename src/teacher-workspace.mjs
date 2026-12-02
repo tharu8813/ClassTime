@@ -14,6 +14,7 @@ let state = null, timer = null, queue = Promise.resolve(), generation = 0;
 let saveStatus = '워크스페이스를 생성하거나 열어 주세요.', statusNode = null, shellStatus = null;
 let closing = false, switching = false;
 let activeProblem = null, workbench = null, teacherRun = null;
+let authoringSection = 'details';
 const starters = {
   java: { label: 'Java', path: 'Main.java', helper: 'Helper.java', content: 'public class Main {\n    public static void main(String[] args) {\n    }\n}\n' },
   python: { label: 'Python', path: 'main.py', helper: 'helper.py', content: 'def main():\n    pass\n\n\nif __name__ == "__main__":\n    main()\n' },
@@ -93,8 +94,14 @@ export function renderTeacherWorkspace(outer, monaco) {
     clear(page);
     // The editor area also holds the welcome screen and the Monaco workbench, so clear
     // everything except this view's toolbar before drawing the next state.
-    if (ide) { clear(ide.editorArea); ide.editorArea.append(page); }
+    if (ide) {
+      clear(ide.editorArea);
+      ide.editorArea.append(page);
+      ide.element.dataset.authoringSection = 'details';
+      ide.tabStrip.hidden = ide.breadcrumb.hidden = true;
+    }
     const runners = {};
+    let showSection = () => {};
     const baseMenus = () => ([
       { label: '파일', items: [
         { label: '새 워크스페이스', run: () => controls.children[0].dispatchEvent(new Event('click')) },
@@ -108,7 +115,6 @@ export function renderTeacherWorkspace(outer, monaco) {
       ] }
     ]);
     const navigation = ide ? ide.clearView('explorer') : el('aside', 'workspace-navigation');
-    // In the IDE frame the editor owns the centre, so authoring forms live in the properties view.
     const canvas = el('section', 'workspace-authoring');
     const controls = el('div', ide ? 'ide-toolbar' : 'row-buttons');
     const historyHost = el('section', 'result-cards');
@@ -163,7 +169,7 @@ export function renderTeacherWorkspace(outer, monaco) {
     }
     const w = state.workspace;
     if (monaco && !w.lessons.some(l => l.problems.some(p => p.id === activeProblem))) activeProblem = w.lessons.flatMap(l => l.problems)[0]?.id || null;
-    const saveNow = async () => { await flushWorkspace(); render(); };
+    const saveNow = async () => { await flushWorkspace(); toast('워크스페이스를 저장했습니다.', 'success'); };
     const backup = async () => {
       await flushWorkspace();
       const destination = await api.invoke('workspace:backup');
@@ -183,18 +189,23 @@ export function renderTeacherWorkspace(outer, monaco) {
       await flushWorkspace();
       await api.invoke('workspace:preview', { problemId: activeProblem });
     };
+    let workspaceTitle = null;
     if (ide) {
-      const quickActions = el('div', 'ide-toolbar workspace-quick-actions');
+      const quickActions = el('header', 'workspace-quick-actions');
+      const context = el('div', 'workspace-heading');
+      workspaceTitle = el('h1', '', w.title);
+      context.append(workspaceTitle, el('p', 'small-muted', `수업 ${w.lessons.length}개 · 문제 ${w.lessons.reduce((count, lesson) => count + lesson.problems.length, 0)}개`));
+      const actions = el('div', 'row-buttons');
       const preview = action('학생 화면 미리보기', previewCurrent, 'button subtle', 'book');
-      const properties = action('문제 설정', () => ide.showView('properties'), 'button subtle', 'settings');
       preview.disabled = !activeProblem;
-      properties.disabled = !activeProblem;
-      quickActions.append(action('학생용 수업 배포', publish, 'button primary', 'export'), preview, properties);
+      actions.append(preview, action('학생용 수업 배포', publish, 'button primary', 'export'));
+      quickActions.append(context, actions);
       page.append(quickActions);
       ide.setSubtitle(w.title);
     }
     const showHistory = async () => {
       await flushWorkspace();
+      ide?.showView('run');
       const history = await api.invoke('workspace:history');
       clear(historyHost);
       historyHost.append(el('h3', '', '저장 이력'));
@@ -219,7 +230,7 @@ export function renderTeacherWorkspace(outer, monaco) {
     if (!ide) split.style.setProperty('--sidebar-width', `${settings.sidebarWidth}px`);
     const workspaceSettings = ide ? el('details', 'test-card') : navigation;
     if (ide) workspaceSettings.append(el('summary', '', '워크스페이스 설정'));
-    edit(workspaceSettings, '워크스페이스 이름', w.title, value => { w.title = value; ide?.setSubtitle(value); });
+    edit(workspaceSettings, '워크스페이스 이름', w.title, value => { w.title = value; if (workspaceTitle) workspaceTitle.textContent = value; ide?.setSubtitle(value); });
     progression(workspaceSettings, w, 'free', render);
     const defaults = el('details', 'test-card'); defaults.append(el('summary', '', '워크스페이스 기본 채점 정책'));
     authoringPolicy(defaults, w, {}, changed);
@@ -307,7 +318,7 @@ export function renderTeacherWorkspace(outer, monaco) {
     }
     if (ide) {
       ide.setMenus([
-        { label: '파일', items: [
+        { label: '파일', icon: 'file', items: [
           { label: '새 워크스페이스', run: () => controls.children[0].dispatchEvent(new Event('click')) },
           { label: '워크스페이스 열기', run: () => controls.children[1].dispatchEvent(new Event('click')) },
           { separator: true },
@@ -317,62 +328,76 @@ export function renderTeacherWorkspace(outer, monaco) {
           { separator: true },
           { label: '저장 이력 · 복원', run: showHistory }
         ] },
-        { label: '배포', items: [
-          { label: '학생용 수업 배포', run: publish },
-          { label: '학생 화면으로 미리보기', run: previewCurrent, disabled: !activeProblem }
-        ] },
-        { label: '실행', items: [
+        { label: '실행', icon: 'play', items: [
           { label: '코드 실행', shortcut: 'F5', run: () => runners.run?.() },
           { label: '교사 테스트로 채점', shortcut: 'Ctrl+Enter', run: () => runners.check?.() },
           { label: '실행 중지', shortcut: 'Shift+F5', run: () => api.invoke('workspace:stop') },
           { separator: true },
           { label: '실행 환경 관리…', run: () => openAppSettings({ role: 'teacher', focus: 'runtime' }) }
         ] },
-        { label: '보기', items: [
+        { label: '보기', icon: 'panel', items: [
           { label: '탐색기 표시/숨기기', shortcut: 'Ctrl+B', run: ide.toggleSidebar },
           { label: '패널 표시/숨기기', shortcut: 'Ctrl+J', run: ide.togglePanel },
           { label: '명령 팔레트', shortcut: 'Ctrl+Shift+P', run: () => ide.openPalette() },
           { label: '패널 좌우 이동', run: () => { ide.dockSidebar(ide.settings.panelSide === 'left' ? 'right' : 'left'); render(); } },
           { separator: true },
-          { label: '문제 설명 분할/탭 전환', run: () => workbench?.toggleDescriptionView() },
-          { label: '콘솔', run: () => ide.showPanelTab('console') },
-          { label: '테스트 편집', run: () => ide.showPanelTab('tests') }
-        ] },
-        { label: '설정', items: [
-          { label: '앱 설정', shortcut: 'Ctrl+,', run: () => ide.openSettings() },
-          { label: '편집기 설정', run: () => { if (workbench) { ide.showView('properties'); workbench.preferences.open = true; } } }
+          { label: '문제 작성', icon: 'book', run: () => showSection('details') },
+          { label: '시작 코드', icon: 'code', run: () => showSection('code') },
+          { label: '채점 테스트', icon: 'checkCircle', run: () => showSection('tests') },
+          { label: '콘솔', icon: 'terminal', run: () => { showSection('code'); ide.showPanelTab('console'); } }
         ] }
       ]);
       ide.setStatus('workspace', `${w.title} · 저장본 ${state.revision}`);
       ide.setStatus('counts', `수업 ${w.lessons.length} · 문제 ${w.lessons.reduce((sum, l) => sum + l.problems.length, 0)}`);
       ide.view('run') && clear(ide.view('run'));
-      ide.view('run')?.append(action('학생용 수업 배포', publish, 'button primary full', 'export'),
-        action('저장 이력 · 복원', showHistory, 'button subtle full', 'history'), historyHost);
+      ide.view('run')?.append(action('저장 이력 불러오기', showHistory, 'button subtle full', 'history'), historyHost);
     }
     if (!activeProblem) {
       canvas.append(el('p', 'muted', '문제를 추가하거나 선택하면 코드와 테스트를 편집할 수 있습니다.'));
       if (ide) {
-        ide.clearView('properties').append(canvas);
         ide.editorArea.append(el('div', 'workspace-welcome empty-message muted', '탐색기에서 수업과 문제를 추가하세요.'));
       }
     }
     if (!ide) { split.append(navigation, canvas); page.append(split, historyHost); }
     function renderProblem(host, lesson, problem, rowLabel, problemActions) {
-      const propertiesHost = ide ? ide.clearView('properties') : host;
-      const testHost = ide ? ide.clearPanel('tests') : host;
+      const propertiesHost = ide ? el('section', 'teacher-section teacher-form') : host;
+      const testHost = ide ? el('section', 'teacher-section teacher-form teacher-tests') : host;
+      const codeHost = ide ? el('section', 'teacher-section teacher-code') : host;
       if (ide) {
+        const views = { details: propertiesHost, code: codeHost, tests: testHost };
+        const tabs = el('nav', 'authoring-nav'), buttons = new Map();
+        tabs.setAttribute('aria-label', '문제 편집 영역');
+        for (const [id, title, icon] of [['details', '문제 작성', 'book'], ['code', '시작 코드', 'code'], ['tests', '채점 테스트', 'checkCircle']]) {
+          const button = action(title, () => showSection(id), 'button subtle authoring-tab', icon);
+          buttons.set(id, button); tabs.append(button);
+        }
+        showSection = id => {
+          authoringSection = ide.element.dataset.authoringSection = id;
+          for (const [name, node] of Object.entries(views)) {
+            node.hidden = name !== id;
+            buttons.get(name).setAttribute('aria-pressed', String(name === id));
+          }
+          ide.tabStrip.hidden = id !== 'code';
+          ide.breadcrumb.hidden = id !== 'code';
+        };
+        ide.editorArea.append(tabs, propertiesHost, codeHost, testHost);
+        testHost.append(el('h2', '', '채점 테스트'), el('p', 'muted', '학생이 확인할 공개 테스트와 제출물을 채점할 비공개 테스트를 설정하세요.'));
+        showSection(authoringSection);
         const name = labeled('문제 이름', problem.title); name.input.maxLength = 150;
         name.input.addEventListener('input', () => {
           problem.title = name.input.value;
           rowLabel.textContent = problem.title;
           rowLabel.parentElement.title = problem.title;
+          workbench?.refreshDescription();
           changed();
         });
-        propertiesHost.append(name.wrap, problemActions, canvas);
+        propertiesHost.append(el('h2', '', '문제 작성'), name.wrap, canvas);
+        propertiesHost.append(problemActions);
       }
       if (!ide) host.append(el('h2', '', problem.title));
       const descriptionDetails = el('details', 'answer-card'); descriptionDetails.append(el('summary', '', '문제 설명 편집'));
       const description = labeled('문제 설명 (Markdown)', problem.description, true);
+      if (ide) { descriptionDetails.open = true; description.input.rows = 7; }
       description.input.addEventListener('input', () => { problem.description = description.input.value; workbench?.refreshDescription(); changed(); }); descriptionDetails.append(description.wrap); host.append(descriptionDetails);
       const objectives = labeled('학습 목표', problem.learningObjectives || '', true); objectives.input.maxLength = 10000;
       objectives.input.addEventListener('input', () => { problem.learningObjectives = objectives.input.value; workbench?.refreshDescription(); changed(); }); descriptionDetails.append(objectives.wrap);
@@ -423,6 +448,7 @@ export function renderTeacherWorkspace(outer, monaco) {
       stdin.input.className = 'stdin';
       let running = false;
       const execute = async mode => {
+        showSection('code');
         if (mode === 'run' && teacherRun) { ide?.showPanelTab('console'); return teacherRun.run(); }
         if (running) return; running = true;
         ide?.showPanelTab('console');
@@ -436,7 +462,7 @@ export function renderTeacherWorkspace(outer, monaco) {
         } finally { running = false; }
       };
       runners.run = () => execute('run'); runners.check = () => execute('check');
-      workbench = createCodeWorkbench(monaco, ide ? ide.editorArea : host, { problem, workspaceId: w.id, editable: true, shell: ide,
+      workbench = createCodeWorkbench(monaco, codeHost, { problem, workspaceId: w.id, editable: true, shell: ide, fixedDescription: !!ide,
         language: problem.settings.language || lesson.settings.language || w.settings.language || 'java', onChange: changed, onSave: flushWorkspace,
         onRun: () => execute('run'), onCheck: () => execute('check'), onStop: () => teacherRun?.running ? teacherRun.stop() : api.invoke('workspace:stop') });
       if (ide) {
@@ -469,13 +495,11 @@ export function renderTeacherWorkspace(outer, monaco) {
           const io = el('div', 'io-layout'), left = el('div', 'io-column'), right = el('div', 'io-column');
           left.append(stdin.wrap); right.append(output); io.append(left, right); consoleView.append(io);
         }
-        propertiesHost.append(workbench.preferences);
       } else host.append(stdin.wrap, output);
       if (problemLanguage === 'java') sourceActions.append(action('JAR 연결', async () => { await flushWorkspace(); const saved = await api.invoke('workspace:library', { problemId: problem.id }); if (saved) { state = saved; generation++; render(); } }, 'button subtle'),
         action('JUnit JAR 연결', async () => { await flushWorkspace(); const saved = await api.invoke('workspace:library', { problemId: problem.id, purpose: 'junit' }); if (saved) { state = saved; generation++; render(); } }, 'button subtle'));
       if (!ide) host.prepend(action('학생 화면으로 미리보기', async () => { await flushWorkspace(); await api.invoke('workspace:preview', { problemId: problem.id }); }, 'button primary'));
       const properties = el('details', 'test-card'); properties.append(el('summary', '', '문제 속성 · 설정 상속'));
-      if (ide) properties.open = true;
       const points = labeled('문제 배점', problem.points); points.input.type = 'number'; points.input.min = 1; points.input.max = 10000;
       points.input.addEventListener('change', () => { problem.points = Number(points.input.value); changed(); }); properties.append(points.wrap);
       authoringPolicy(properties, problem, { ...w.settings, ...lesson.settings }, changed, problemLanguage);

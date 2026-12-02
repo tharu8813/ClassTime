@@ -15,7 +15,12 @@ test('오프라인에서 로그인 없이 풀이하고 제출할 때 학생 확�
   const teacherHandlers = new Map(), studentHandlers = new Map();
   const teacherIpc = { handle: (name, handler) => teacherHandlers.set(name, handler) }, studentIpc = { handle: (name, handler) => studentHandlers.set(name, handler) };
   const invokeTeacher = (name, p) => teacherHandlers.get(name)({}, p), invokeStudent = (name, p) => studentHandlers.get(name)({}, p);
-  const toolchains = process.platform === 'win32' ? { sandboxRoot: path.resolve('.runtime-test'), sandboxHelper: require('../scripts/build-sandbox.cjs').buildSandbox() } : {};
+  // A full JDK (javac): the bundled one if present, else the one that owns `javac` on PATH. The `java` on
+  // PATH can be a JRE without javac, so it is not asked.
+  const javaHome = require('node:fs').existsSync(path.resolve('vendor/jdk/bin/javac.exe')) ? path.resolve('vendor/jdk')
+    : (() => { const where = spawnSync(process.platform === 'win32' ? 'where' : 'which', ['javac'], { encoding: 'utf8', windowsHide: true }).stdout.split(/\r?\n/)[0].trim();
+      return where ? path.dirname(path.dirname(require('node:fs').realpathSync(where))) : undefined; })();
+  const toolchains = process.platform === 'win32' ? { jdk: javaHome, sandboxRoot: path.resolve('.runtime-test'), sandboxHelper: require('../scripts/build-sandbox.cjs').buildSandbox() } : {};
   const workspaceApi = registerWorkspaceHandlers(teacherIpc, dialog, () => toolchains); registerGradebookHandlers(teacherIpc, dialog, workspaceApi, () => toolchains);
   const created = await invokeTeacher('workspace:create'), workspace = created.workspace;
   workspace.lessons.push({ id: 'l', title: '기초', settings: {}, problems: [{ id: 'p', title: '두 배', type: 'console', description: '두 배를 출력하세요.', points: 10,
@@ -31,14 +36,30 @@ test('오프라인에서 로그인 없이 풀이하고 제출할 때 학생 확�
   const imported = await invokeStudent('student:import');
   assert.equal(imported.workspace.lessons[0].problems[0].tests.length, 1);
   assert.deepEqual(invokeStudent('student:profiles'), []);
+  const live = await invokeStudent('run:diagnose', { problemId: 'p' });
+  assert.ok(live.items.some(item => item.file === 'Main.java' && item.severity === 'error'), live.message);
+  assert.equal((await invokeStudent('student:current')).progress.p.used, 0);
   const compile = await invokeStudent('student:check', { problemId: 'p' }); assert.equal(compile.session.progress.p.used, 1); assert.equal(compile.result.infrastructure, false);
   await assert.rejects(async () => invokeStudent('student:save', { codes: { helper: 'tampered' } }), /읽기 전용/);
   const correct = 'public class Main { public static void main(String[] a){java.util.Scanner s=new java.util.Scanner(System.in);System.out.println(Helper.twice(s.nextInt()));} }';
   await invokeStudent('student:save', { codes: { main: correct }, selectedProblem: 'p' });
+  assert.deepEqual((await invokeStudent('run:diagnose', { problemId: 'p' })).items, []);
+  const timeline = await invokeStudent('student:timeline', { problemId: 'p' });
+  assert.ok(timeline.some(entry => entry.kind === 'code' && entry.title === 'Main.java' && entry.text === correct));
   assert.equal((await invokeStudent('student:check', { problemId: 'p' })).result.passed, true);
   const run = await invokeStudent('student:run', { problemId: 'p', input: '8' }); assert.equal(run.result.stdout.trim(), '16');
   assert.equal((await invokeStudent('student:current')).progress.p.used, 2, '코드 실행은 확인 횟수를 사용하지 않음');
-  await invokeStudent('student:save', { codes: { main: 'public class Main { public static void main(String[] a){System.out.println(999);} }' } });
+  const wrong = 'public class Main { public static void main(String[] a){System.out.println(999);} }';
+  await invokeStudent('student:save', { codes: { main: wrong } });
+  await invokeStudent('student:check', { problemId: 'p' });
+  assert.equal((await invokeStudent('student:check', { problemId: 'p' })).availability.canCheck, false, '추가 확인까지 1회 사용');
+  await invokeStudent('student:save', { codes: { main: correct } });
+  const before = (await invokeStudent('student:current')).progress.p;
+  const practice = await invokeStudent('student:check', { problemId: 'p' });
+  assert.equal(practice.practice, true);
+  assert.equal(practice.result.passed, true);
+  assert.deepEqual((await invokeStudent('student:current')).progress.p, before, '연습 확인은 시도 기록, 정답 상태, 점수를 갱신하지 않는다');
+  await invokeStudent('student:save', { codes: { main: wrong } });
   savePath = path.join(root, 'answer.classresult');
   const identity = { name: '통합 학생', className: '1', number: '1' };
   await invokeStudent('student:submit', { identity, workspaceId: workspace.id });

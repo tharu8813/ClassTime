@@ -25,7 +25,10 @@ async function sandboxJdk(original, cacheRoot) {
     if ((await fs.lstat(cacheRoot)).isSymbolicLink()) throw new Error('JDK 캐시 경로에 링크를 사용할 수 없습니다.');
     const temporary = await fs.mkdtemp(path.join(path.resolve(cacheRoot), 'jdk-copy-'));
     try {
-      await fs.cp(root, temporary, { recursive: true, dereference: false, filter: async file => !(await fs.lstat(file)).isSymbolicLink() });
+      // A JDK folder that was itself copied out of this cache carries the marker: never copy it, write it fresh.
+      const marker = path.join(root, '.classtime-ready');
+      await fs.cp(root, temporary, { recursive: true, dereference: false,
+        filter: async file => path.resolve(file) !== marker && !(await fs.lstat(file)).isSymbolicLink() });
       await fs.writeFile(path.join(temporary, '.classtime-ready'), digest, { flag: 'wx' });
       await fs.rename(temporary, destination); return destination;
     } finally {

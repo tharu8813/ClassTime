@@ -254,7 +254,7 @@ Windows 인증 점검은 현재 Windows 사용자가 sysadmin이어야 한다(�
   - 테스트 DB는 남기지 않았다. 앱 확인은 `--classtime-documents=`(개발용)로 임시 폴더를 써서 사용자 문서 폴더와 Eclipse를 건드리지 않았다.
 - **한계·남은 것:**
   - 창(폼)을 띄우는 프로그램은 콘솔 테스트로는 시간 제한으로 끝난다. 화면 테스트(§7.2)로 채점한다.
-  - C# 콘솔 입력의 한글: .NET Framework는 콘솔 입력을 시스템 코드 페이지(CP949)로 읽는데 ClassTime은 UTF-8로 보낸다. 학생 코드에서 UTF-8로 읽지 않으면 한글 입력이 깨질 수 있다. 확인하지 않았다.
+  - C# 콘솔 입력의 한글(2026-12-02 고침): .NET Framework는 리디렉션된 입력을 콘솔 코드 페이지(이 PC에서 CP949)로 읽어서 "홍길동"이 깨졌다(재현함). 이제 채점이 실행 격리 도우미에 `consoleCodePage: 65001`을 넘기면, 학생 프로그램이 UTF-8로 맞춘 도우미의 창 없는 콘솔을 이어받는다. Low Integrity·Job·AppContainer에서 모두 그대로 받는 것을 확인했다(`tests/windows-sandbox.test.cjs`).
   - 프로젝트 폴더 되돌리기: ClassTime 기록을 폴더에 다시 쓰는 기능은 아직 없다.
   - 실제 Eclipse·Visual Studio 화면에서 저장해 본 흐름은 확인하지 않았다(파일 쓰기로 대신함).
 

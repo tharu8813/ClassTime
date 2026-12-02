@@ -7,7 +7,7 @@ import { createCommandPalette } from './command-palette.mjs';
 // A single IDE frame for both roles: menu bar, activity bar, dockable side panel,
 // editor area with file tabs, bottom output panel and a status bar (REWORK 5.1, Q38).
 const PANEL_LABELS = { console: '콘솔', problems: '문제 설명', tests: '테스트 결과', diagnostics: '진단', database: 'DB' };
-const VIEW_ICONS = { explorer: 'folder', properties: 'settings', tests: 'checkCircle' };
+const VIEW_ICONS = { explorer: 'folder', project: 'folderOpen', properties: 'settings', tests: 'checkCircle' };
 const PANEL_ICONS = { console: 'terminal', problems: 'book', tests: 'checkCircle', diagnostics: 'warning', database: 'database' };
 const VIEW_LABELS = { explorer: '탐색기', properties: '속성', tests: '테스트', run: '실행' };
 
@@ -101,8 +101,10 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
   sidebarTitle.append(sidebarHeading, sidebarTools);
   const sidebarBody = el('div', 'ide-sidebar-body');
   sidebar.append(sidebarTitle, sidebarBody);
-  const labels = role === 'student' ? { ...VIEW_LABELS, run: '학습 기록' } : { ...VIEW_LABELS, run: '배포' };
-  const icons = { ...VIEW_ICONS, run: role === 'student' ? 'history' : 'export' };
+  const labels = role === 'student' ? { ...VIEW_LABELS, run: '학습 기록',
+    ...(views.includes('project') ? { explorer: '문제 목록', project: '프로젝트 탐색기', properties: '문제 도구' } : {}) }
+    : { ...VIEW_LABELS, ...(views.includes('properties') ? {} : { explorer: '수업과 문제' }), run: '저장 이력' };
+  const icons = { ...VIEW_ICONS, ...(role === 'student' && views.includes('project') ? { explorer: 'book' } : {}), run: 'history' };
 
   const main = el('div', 'ide-main');
   const tabStrip = el('div', 'ide-tabstrip');
@@ -351,7 +353,9 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     menuPanes.length = 0;
     for (const menu of definitions) {
       const wrap = el('div', 'ide-menu');
-      const button = el('button', 'ide-menu-button', menu.label);
+      const button = el('button', 'ide-menu-button');
+      if (menu.icon) button.append(svgIcon(menu.icon, 'ide-menu-icon'));
+      button.append(el('span', '', menu.label));
       button.type = 'button';
       button.setAttribute('aria-haspopup', 'true');
       button.setAttribute('aria-expanded', 'false');
@@ -363,6 +367,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
         if (item.separator) { list.append(el('div', 'ide-menu-separator')); continue; }
         const entry = el('button', 'ide-menu-item');
         entry.type = 'button';
+        if (item.icon) entry.append(svgIcon(item.icon, 'ide-menu-icon'));
         entry.append(el('span', 'ide-menu-label', item.label));
         if (item.shortcut) entry.append(el('span', 'ide-menu-shortcut', item.shortcut));
         entry.setAttribute('role', item.checked === undefined ? 'menuitem' : 'menuitemcheckbox');

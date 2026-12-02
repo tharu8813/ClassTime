@@ -20,7 +20,7 @@ module.exports = {
     { from: 'node_modules', to: 'licenses/npm', filter: npmNotices },
     { from: 'vendor/junit', to: 'junit', filter: ['**/*'] },
     { from: 'native-bin', to: 'native', filter: ['*.exe'] },
-    { from: 'vendor/jdk', to: 'jdk', filter: ['**/*'] },
+    { from: 'vendor/jdk', to: 'jdk', filter: ['**/*', '!.classtime-ready'] },
     ...(teacher ? [] : [
       { from: 'vendor/jdtls', to: 'jdtls', filter: ['**/*'] },
       { from: 'vendor/python', to: 'python', filter: ['**/*'] },

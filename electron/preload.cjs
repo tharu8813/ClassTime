@@ -11,7 +11,7 @@ const allow = new Set([
   'toolchains:select-jdk',
   'student:profiles', 'student:profile:create', 'student:profile:select', 'student:workspaces', 'student:current', 'student:open',
   'student:import', 'student:save', 'student:run', 'student:check', 'student:stop', 'student:submit', 'student:restore', 'student:history', 'student:undo-restore',
-  'student:resolve-conflict',
+  'student:resolve-conflict', 'student:timeline', 'student:timeline-record',
   'student:import-legacy-progress',
   'student:profile:delete', 'student:backup', 'student:backups', 'student:backup:delete',
   'teacher:gradebook', 'teacher:import-results', 'teacher:approve', 'teacher:student-save', 'teacher:verification-history', 'teacher:regrade', 'teacher:compare',
@@ -21,7 +21,7 @@ const allow = new Set([
   'toolchain:overview', 'toolchain:install', 'toolchain:import', 'toolchain:import-folder', 'toolchain:cancel',
   'toolchain:activate', 'toolchain:verify', 'toolchain:remove', 'toolchain:pack-create', 'toolchain:pack-open', 'toolchain:pack-install',
   'dbcheck:run', 'externalide:status', 'externalide:choose-eclipse', 'student:external-ide', 'workspace:external-ide',
-  'db:inspect', 'db:provision', 'db:import-xlsx', 'student:db', 'student:project', 'run:start', 'run:input', 'run:eof', 'run:stop', 'run:cache-size', 'run:cache-clear', 'window:chrome'
+  'db:inspect', 'db:provision', 'db:import-xlsx', 'student:db', 'student:project', 'run:start', 'run:input', 'run:eof', 'run:stop', 'run:cache-size', 'run:cache-clear', 'run:diagnose', 'window:chrome'
 ]);
 contextBridge.exposeInMainWorld('classTime', Object.freeze({
   invoke(channel, payload) {

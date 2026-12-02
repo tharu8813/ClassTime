@@ -48,13 +48,14 @@ export function createRunConsole(host, api, hooks = {}) {
   root.append(toolbar, config, output, inputLine);
   host.append(root);
 
-  let runId = null, size = 0, trimmed = false, running = false, disposed = false;
+  let runId = null, size = 0, trimmed = false, running = false, disposed = false, logTail = '';
   const early = [];              // events that arrived before run:start returned the runId
   const history = []; let historyIndex = 0;
 
   const nearBottom = () => output.scrollHeight - output.scrollTop - output.clientHeight < 40;
   function write(text, kind) {
     if (!text) return;
+    if (hooks.onFinished && kind !== 'in') logTail = (logTail + text).slice(-16_000);
     const stick = nearBottom();
     const last = output.lastChild;
     if (last && last.dataset?.kind === kind && kind !== 'sys') last.textContent += text;
@@ -94,6 +95,7 @@ export function createRunConsole(host, api, hooks = {}) {
       else system(`— ${note || data.reason}${data.message ? ` ${data.message}` : ''}${data.exitCode !== null && data.exitCode !== undefined && !['build-failed', 'stopped', 'cpu-limit', 'idle-timeout', 'output-limit'].includes(data.reason) ? ` · 종료 코드 ${data.exitCode}` : ''}${cpu}`);
       if (data.diagnostics?.length && data.reason !== 'build-failed') hooks.onDiagnostics?.(data.diagnostics, { runtime: true });
       setStatus(data.reason === 'normal' ? `종료 코드 ${data.exitCode}${cpu}` : (data.reason === 'build-failed' ? '빌드 오류' : note || '종료'), data.reason === 'normal' && data.exitCode === 0 ? '' : 'warn');
+      hooks.onFinished?.(status.textContent, logTail);
       runId = null;
     }
   }
@@ -109,6 +111,7 @@ export function createRunConsole(host, api, hooks = {}) {
     if (running && runId) { await api.stop(runId).catch(() => {}); }
     await hooks.beforeRun?.();
     clear(output); size = 0; trimmed = false; early.length = 0; runId = null;
+    logTail = '';
     setRunning(false); stopButton.disabled = false;
     hooks.onDiagnostics?.([], { runtime: false });
     const settings = { args: parseArgs(argsField.value), rebuild, ...(mainField.value.trim() ? { mainClass: mainField.value.trim() } : {}), ...(useFile.checked ? { input: fileText.value.endsWith('\n') || !fileText.value ? fileText.value : `${fileText.value}\n` } : {}) };
@@ -121,6 +124,7 @@ export function createRunConsole(host, api, hooks = {}) {
       stopButton.disabled = true;
       system(`실행하지 못했습니다: ${String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}`);
       setStatus('실행하지 못함', 'warn');
+      hooks.onFinished?.(status.textContent, logTail);
     }
   }
   async function stop() { if (runId) await api.stop(runId).catch(() => {}); }
