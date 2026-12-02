@@ -132,7 +132,8 @@ async function initToolchains() {
 const TITLEBAR_HEIGHT = 35;
 function windowChrome() {
   if (process.platform !== 'win32') return {};
-  return { titleBarStyle: 'hidden', titleBarOverlay: { color: '#181818', symbolColor: '#cccccc', height: TITLEBAR_HEIGHT }, roundedCorners: true };
+  const icon = path.join(__dirname, 'icons', ROLE === 'teacher' ? 'teacher.ico' : 'student.ico');
+  return { icon, titleBarStyle: 'hidden', titleBarOverlay: { color: '#181818', symbolColor: '#cccccc', height: TITLEBAR_HEIGHT }, roundedCorners: true };
 }
 const COLOR = /^#[0-9a-f]{6}$/i;
 ipcMain.handle('window:chrome', (event, payload) => {

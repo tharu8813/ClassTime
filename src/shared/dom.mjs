@@ -1,3 +1,5 @@
+import { svgIcon } from './icons.mjs';
+
 export const api = window.classTime;
 export function el(tag, className = '', content) {
   const element = document.createElement(tag);
@@ -5,10 +7,17 @@ export function el(tag, className = '', content) {
   if (content !== undefined && content !== null) element.textContent = String(content);
   return element;
 }
-export function action(label, handler, className = 'button') {
+export function action(label, handler, className = 'button', icon) {
   const element = el('button', className, label);
+  if (icon) element.append(svgIcon(icon));
   element.type = 'button';
   element.addEventListener('click', () => Promise.resolve().then(handler).catch(showError));
+  return element;
+}
+export function iconButton(icon, label, handler, className = 'button subtle compact') {
+  const element = action('', handler, className, icon);
+  element.title = label;
+  element.setAttribute('aria-label', label);
   return element;
 }
 export function labeled(label, value = '', multi = false) {
@@ -24,7 +33,8 @@ export function clear(element) { element.replaceChildren(); }
 export function showError(error) { toast(error?.message || String(error), 'error'); }
 export function toast(message, type = 'info') {
   const box = document.getElementById('toast-host') || document.body;
-  const item = el('div', `toast ${type}`, message);
+  const item = el('div', `toast ${type}`);
+  item.append(svgIcon(type === 'error' ? 'error' : type === 'success' ? 'checkCircle' : 'info'), el('span', '', message));
   item.setAttribute('role', type === 'error' ? 'alert' : 'status');
   item.setAttribute('aria-atomic', 'true');
   box.append(item);
@@ -34,9 +44,12 @@ export function shell(role, title, tagline) {
   const outer = el('div', 'app-shell');
   const header = el('header', 'app-header');
   const brand = el('div', 'app-brand');
-  brand.append(el('span', 'brand-glyph', 'C'), el('span', 'brand-name', 'ClassTime'), el('span', 'role-tag', title));
+  const logo = el('span', 'brand-glyph'); logo.append(svgIcon('code'));
+  brand.append(logo, el('span', 'brand-name', 'ClassTime'), el('span', 'role-tag', title));
   const detail = el('div', 'header-detail');
-  detail.append(el('span', 'offline-marker', '● 오프라인'), el('span', 'header-tagline', tagline));
+  const offline = el('span', 'offline-marker');
+  offline.append(svgIcon('offline'), el('span', '', '오프라인'));
+  detail.append(offline, el('span', 'header-tagline', tagline));
   header.append(brand, detail);
   const host = el('div', 'toast-host'); host.id = 'toast-host';
   outer.append(header, host);

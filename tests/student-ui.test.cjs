@@ -17,7 +17,7 @@ test('학생 앱은 로그인 없이 시작하고 제출자 확인은 저장 단
   t.after(() => Object.assign(global, original));
   const listeners = [], calls = [];
   const host = new Element('main');
-  global.document = { createElement: tag => new Element(tag), body: new Element('body'), getElementById: () => host };
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_namespace, tag) => new Element(tag), body: new Element('body'), getElementById: () => host };
   global.window = { addEventListener(name) { listeners.push(name); }, classTime: { invoke: async channel => {
     calls.push(channel);
     if (channel === 'app:info') return {};

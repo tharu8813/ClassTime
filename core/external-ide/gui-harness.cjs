@@ -98,6 +98,9 @@ import java.nio.file.*;
 import java.util.*;
 import java.util.List;
 import java.util.concurrent.Callable;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import javax.swing.*;
 import javax.swing.table.TableModel;
 import javax.swing.text.JTextComponent;
@@ -105,11 +108,8 @@ import javax.swing.text.JTextComponent;
 /** ClassTime GUI scenario harness (generated; docs/COMPETITION_DESIGN.md §7). */
 public final class GuiCheck {
   static java.io.PrintStream out;
-  static volatile String answer = "";
-  static volatile int step = 0;
   static Object root;
   static Window window;
-  static final Set<JOptionPane> seen = Collections.newSetFromMap(new IdentityHashMap<JOptionPane, Boolean>());
 
   static String esc(String s) {
     if (s == null) return "";
@@ -139,7 +139,7 @@ public final class GuiCheck {
     List<String> lines = Files.readAllLines(Paths.get(args[0]), StandardCharsets.UTF_8);
     final String form = unesc(lines.get(0).split("\t", -1)[1]);
     try {
-      onEdt(new Callable<Object>() { public Object call() throws Exception {
+      onEdt(0, "", new Callable<Object>() { public Object call() throws Exception {
         Class<?> type = Class.forName(form);
         Constructor<?> make = type.getDeclaredConstructor();
         make.setAccessible(true);
@@ -151,16 +151,14 @@ public final class GuiCheck {
       } });
       emit("step", "0", "ok", "");
     } catch (Throwable t) { emit("step", "0", "error", esc(describe(t))); finish(); }
+    String answer = "";
     for (int i = 1; i < lines.size(); i++) {
       String[] p = lines.get(i).split("\t", -1);
       if (p.length < 4 || !p[0].equals("step")) continue;
       final String action = p[1], target = unesc(p[2]), value = unesc(p[3]);
-      step = i;
       try {
         if (action.equals("answer")) { answer = value; emit("step", String.valueOf(i), "ok", ""); continue; }
-        if (action.equals("message")) { pump(i); emit("step", String.valueOf(i), "ok", ""); continue; }
-        final Object control = onEdt(new Callable<Object>() { public Object call() { return find(target); } });
-        Object result = onEdt(new Callable<Object>() { public Object call() throws Exception { return run(action, control, value); } });
+        Object result = onEdt(i, answer, () -> action.equals("message") ? null : run(action, find(target), value));
         if (action.equals("read")) emit("value", String.valueOf(i), esc(String.valueOf(result)));
         emit("step", String.valueOf(i), "ok", "");
       } catch (Throwable t) { emit("step", String.valueOf(i), "error", esc(describe(t))); }
@@ -169,45 +167,42 @@ public final class GuiCheck {
   }
   static void finish() { emit("done"); out.flush(); Runtime.getRuntime().halt(0); }
 
-  /** Run on the event thread while answering message boxes a handler may open (they block it). */
-  static Object onEdt(final Callable<?> task) throws Throwable {
-    final Object[] result = new Object[1];
-    final Throwable[] failure = new Throwable[1];
-    final boolean[] done = { false };
-    EventQueue.invokeLater(new Runnable() { public void run() {
-      try { result[0] = task.call(); } catch (Throwable t) { failure[0] = t; }
-      finally { synchronized (done) { done[0] = true; done.notifyAll(); } }
-    } });
-    long deadline = System.currentTimeMillis() + 15000;
-    while (true) {
-      synchronized (done) { if (done[0]) break; done.wait(50); }
-      pump(step);
-      if (System.currentTimeMillis() > deadline) throw new IllegalStateException("15초 안에 끝나지 않았습니다(창이나 대화 상자가 응답을 기다리는 중일 수 있습니다).");
+  /** Modal dialogs keep dispatching events on the EDT while the action itself waits. */
+  static Object onEdt(int index, String reply, Callable<Object> task) throws Exception {
+    FutureTask<Object> action = new FutureTask<>(task);
+    javax.swing.Timer dialogs = new javax.swing.Timer(50, event -> pump(index, reply));
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+    dialogs.start();
+    try {
+      EventQueue.invokeLater(action);
+      Object result = action.get(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
+      // Give handlers that post follow-up callbacks a chance to finish under the same step.
+      Thread.sleep(120);
+      FutureTask<Void> drain = new FutureTask<>(() -> { pump(index, reply); return null; });
+      EventQueue.invokeLater(drain);
+      drain.get(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
+      return result;
+    } catch (TimeoutException timeout) {
+      throw new IllegalStateException("15초 안에 끝나지 않았습니다(창이나 대화 상자가 응답을 기다리는 중일 수 있습니다).", timeout);
+    } finally {
+      dialogs.stop();
     }
-    Thread.sleep(120);
-    pump(step);
-    if (failure[0] != null) throw failure[0];
-    return result[0];
   }
 
-  /** Answer every JOptionPane that is showing. */
-  static void pump(int index) {
+  /** Read and answer currently open JOptionPanes on the EDT. */
+  static void pump(int index, String reply) {
     for (Window w : Window.getWindows()) {
       if (!w.isShowing() || w == window) continue;
       final JOptionPane pane = optionPane(w);
-      if (pane == null || seen.contains(pane)) continue;
-      seen.add(pane);
+      if (pane == null || pane.getValue() != JOptionPane.UNINITIALIZED_VALUE) continue;
       emit("dialog", String.valueOf(index), esc(messageText(pane.getMessage())));
-      final String reply = answer;
-      EventQueue.invokeLater(new Runnable() { public void run() {
-        if (pane.getWantsInput()) pane.setInputValue(reply);
-        Object[] options = pane.getOptions();
-        if (options != null && options.length > 0) {
-          Object chosen = options[0];
-          for (Object o : options) if (String.valueOf(o).equals(reply)) chosen = o;
-          pane.setValue(chosen);
-        } else pane.setValue(Integer.valueOf(code(reply)));
-      } });
+      if (pane.getWantsInput()) pane.setInputValue(reply);
+      Object[] options = pane.getOptions();
+      if (options != null && options.length > 0) {
+        Object chosen = options[0];
+        for (Object option : options) if (String.valueOf(option).equals(reply)) chosen = option;
+        pane.setValue(chosen);
+      } else pane.setValue(Integer.valueOf(code(reply)));
     }
   }
   static int code(String reply) {

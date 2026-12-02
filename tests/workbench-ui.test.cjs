@@ -15,7 +15,7 @@ function dom(t) {
   const store = new Map(), events = new Map();
   global.window = { classTime: {}, addEventListener: (name, fn) => events.set(fn, name), removeEventListener: (name, fn) => events.delete(fn),
     dispatchEvent(event) { for (const [fn, name] of [...events]) if (name === event.type) fn(event); return true; } };
-  global.document = { createElement: tag => new Element(tag), body: new Element('body') };
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_namespace, tag) => new Element(tag), body: new Element('body') };
   global.localStorage = { getItem: key => store.get(key), setItem: (key, value) => store.set(key, value) };
   global.classtimeSettingsScope = 'student-A';
   return { store, events };

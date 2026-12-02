@@ -19,15 +19,23 @@ test('학생·선생님 웹 페이지의 원격 디버깅 대상 구별', () => 
 
 test('VS Code F5 컴파운드 구성이 실제로 준비된 task를 기다림', () => {
   const launch = js('launch.json');
-  const tasks = js('tasks.json');
-  for (const role of ['학생', '선생님']) {
-    const c = launch.compounds.find(x => x.name === `ClassTime: ${role} 앱 F5 자동 디버깅`);
-    assert.ok(c);
-    const t = tasks.tasks.find(x => x.label === c.preLaunchTask);
-    assert.ok(t);
-    assert.equal(t.isBackground, true);
-    assert.match(t.problemMatcher.background.endsPattern, /CLASSTIME_DEBUG_READY/);
+  const { tasks } = js('tasks.json');
+  assert.deepEqual(launch.compounds.map(item => item.name), ['ClassTime: 학생 앱', 'ClassTime: 교사 앱']);
+  assert.deepEqual(launch.configurations.filter(item => !item.presentation?.hidden).map(item => item.name),
+    ['ClassTime: 현재 테스트 파일']);
+  for (const [index, role] of ['student', 'teacher'].entries()) {
+    const compound = launch.compounds[index];
+    const adapters = compound.configurations.map(name => launch.configurations.find(item => item.name === name));
+    assert.deepEqual(adapters.map(item => item.type), ['pwa-node', 'pwa-chrome']);
+    assert.ok(adapters.every(item => item.presentation.hidden));
+    const task = tasks.find(item => item.label === compound.preLaunchTask);
+    assert.deepEqual(task.args, ['scripts/vscode-debug-host.cjs', role]);
+    assert.equal(task.hide, true);
+    assert.equal(task.isBackground, true);
+    assert.match(task.problemMatcher.background.endsPattern, /CLASSTIME_DEBUG_READY/);
   }
+  assert.deepEqual(tasks.filter(task => !task.hide).map(task => task.label),
+    ['ClassTime: 전체 테스트', 'ClassTime: UI 빌드']);
   assert.equal(launch.configurations.find(x => x.type === 'pwa-chrome').urlFilter, undefined);
 });
 

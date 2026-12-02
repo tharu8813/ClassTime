@@ -35,8 +35,8 @@ export function describeCheck(result, tests = [], { teacher = false, title = '',
   const compileShown = new Set();
   (result.details || []).forEach((d, index) => {
     const test = tests.find(t => t.id === d.id), label = d.stage === 'compile' ? `빌드 · ${testLabel(test, index, language)}` : testLabel(test, index, language);
-    if (d.passed) { blocks.push(`✓ ${label}`); return; }
-    const lines = [`✗ ${label}`];
+    if (d.passed) { blocks.push(`통과 · ${label}`); return; }
+    const lines = [`미통과 · ${label}`];
     // The same build error repeats for every test: show it once.
     const problem = d.stage === 'compile' ? (compileShown.has(d.stderr) ? '(위와 같은 빌드 오류)' : trim(d.stderr || d.error)) : trim(d.error || d.stderr);
     if (d.stage === 'compile') compileShown.add(d.stderr);

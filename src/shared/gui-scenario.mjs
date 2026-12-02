@@ -1,4 +1,4 @@
-import { el, action, labeled, clear, toast } from './dom.mjs';
+import { el, action, iconButton, labeled, clear, toast } from './dom.mjs';
 
 // C6: the teacher's GUI scenario table (core/external-ide/gui-harness.cjs) — no test code to write.
 export const GUI_ACTIONS = [
@@ -43,16 +43,22 @@ export function renderGuiScenarioEditor(host, test, { changed, language, usesDb 
       target.addEventListener('input', () => { step.target = target.value; changed(); });
       value.addEventListener('input', () => { step.value = value.value; value.rows = Math.min(6, Math.max(1, value.value.split('\n').length)); changed(); });
       const tools = el('span', 'gui-step-tools');
-      const move = (delta, label) => { const b = action(label, () => { const to = index + delta; [test.steps[index], test.steps[to]] = [test.steps[to], test.steps[index]]; changed(); draw(); }, 'button subtle compact'); b.disabled = index + delta < 0 || index + delta >= test.steps.length; return b; };
-      tools.append(move(-1, '↑'), move(1, '↓'), action('✕', () => { test.steps.splice(index, 1); changed(); draw(); }, 'button subtle compact'));
+      const move = (delta, icon, label) => {
+        const to = index + delta;
+        const button = iconButton(icon, `${index + 1}단계 ${label}`, () => { [test.steps[index], test.steps[to]] = [test.steps[to], test.steps[index]]; changed(); draw(); });
+        button.disabled = to < 0 || to >= test.steps.length;
+        return button;
+      };
+      tools.append(move(-1, 'up', '위로 이동'), move(1, 'down', '아래로 이동'),
+        iconButton('trash', `${index + 1}단계 삭제`, () => { test.steps.splice(index, 1); changed(); draw(); }));
       row.append(el('span', 'gui-step-index', String(index + 1)), kind, target, value, tools);
       table.append(row);
     });
-    const add = action('+ 단계', () => {
+    const add = action('단계 추가', () => {
       if (test.steps.length >= 100) { toast('단계는 100개까지입니다.', 'error'); return; }
       const last = test.steps[test.steps.length - 1];
       test.steps.push({ action: last?.action === 'set' ? 'click' : last?.action === 'click' ? 'message' : 'set', target: '', value: '' }); changed(); draw();
-    }, 'button subtle compact');
+    }, 'button subtle compact', 'plus');
     table.append(add);
   }
   draw();
@@ -72,8 +78,8 @@ export function describeGuiResult(gui) {
   const lines = [];
   if (gui.error) lines.push(gui.error);
   gui.steps.forEach((step, i) => {
-    const what = [step.target, step.action === 'click' ? '' : step.value].filter(Boolean).join(' ← ');
-    lines.push(`  ${step.passed ? '✓' : '✗'} ${i + 1}. ${label[step.action] || step.action}${what ? ` ${what.replaceAll('\n', ' ⏎ ').replaceAll('\t', ' | ')}` : ''}${step.message ? ` — ${step.message}` : ''}`);
+    const what = [step.target, step.action === 'click' ? '' : step.value].filter(Boolean).join(': ');
+    lines.push(`  ${i + 1}. ${step.passed ? '통과' : '미통과'} · ${label[step.action] || step.action}${what ? ` ${what.replaceAll('\n', ' / ').replaceAll('\t', ' | ')}` : ''}${step.message ? ` — ${step.message}` : ''}`);
     if (!step.passed && step.actual && step.action === 'read' && step.actual.includes('\n')) lines.push(`     실제 표:\n${step.actual.split('\n').map(l => `       ${l}`).join('\n')}`);
   });
   return lines.join('\n');

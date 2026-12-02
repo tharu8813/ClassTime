@@ -51,7 +51,7 @@ function installDom(t) {
     classTime: { invoke: async () => null }
   };
   const body = new Element('body');
-  global.document = { createElement: tag => new Element(tag), getElementById: () => null, body, documentElement: new Element('html') };
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_namespace, tag) => new Element(tag), getElementById: () => null, body, documentElement: new Element('html') };
   return { store, body, listeners, fire: (name, event) => (listeners.get(name) || []).forEach(handler => handler(event)) };
 }
 
@@ -199,6 +199,16 @@ test('프레임은 보조 기술을 위한 역할과 상태 속성을 노출한�
   assert.equal(activeTab.getAttribute('role'), 'tab');
   assert.equal(activeTab.getAttribute('aria-controls'), 'ide-view-explorer');
   assert.equal(activeTab.getAttribute('aria-selected'), 'true');
+  assert.equal(activeTab.tabIndex, 0);
+  assert.equal(activeTab.children[0].tag, 'svg');
+  assert.equal(activeTab.children[0].getAttribute('aria-hidden'), 'true');
+  const nextTab = ide.element.all(node => node.classList.contains('ide-activity-item'))[1];
+  const arrowDown = new Event('keydown', { cancelable: true });
+  Object.defineProperties(arrowDown, { key: { value: 'ArrowDown' }, target: { value: activeTab } });
+  ide.activityBar.dispatchEvent(arrowDown);
+  assert.equal(arrowDown.defaultPrevented, true);
+  assert.equal(nextTab.getAttribute('aria-selected'), 'true');
+  assert.equal(nextTab.tabIndex, 0);
   assert.equal(ide.view('explorer').getAttribute('role'), 'tabpanel');
   const panelTab = ide.element.find(node => node.classList.contains('ide-panel-tab'));
   assert.equal(panelTab.getAttribute('aria-controls'), 'ide-panel-console');

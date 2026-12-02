@@ -1,3 +1,4 @@
+import { svgIcon } from './icons.mjs';
 import { el, action, clear, labeled, showError } from './dom.mjs';
 import { formatJava } from './java-format.mjs';
 import { readIdeSettings, writeIdeSettings, validateShortcuts, shortcutIssues, SHORTCUT_LABELS, FONT_FAMILIES, watchIdeSettings } from './ide-settings.mjs';
@@ -104,12 +105,19 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     shell?.setStatus?.('language', language === 'java' ? 'Java' : language, { side: 'right' });
     if (shell?.breadcrumb) {
       clear(shell.breadcrumb);
-      shell.breadcrumb.append(el('span', '', problem.title || '문제'), el('span', 'crumb-arrow', '›'), el('span', '', file.path));
+      shell.breadcrumb.append(el('span', '', problem.title || '문제'), svgIcon('right', 'crumb-arrow'), el('span', '', file.path));
     }
-    for (const child of tabs.children) child.classList.toggle('selected', child.dataset.fileId === file.id);
+    for (const child of tabs.children) {
+      const active = child.dataset.fileId === file.id;
+      child.classList.toggle('selected', active);
+      child.setAttribute('aria-pressed', String(active));
+    }
   }
   for (const file of problem.files) {
-    const button = action(file.path + (file.readOnly ? ' 🔒' : ''), () => select(file), 'file-tab');
+    const button = action('', () => select(file), 'file-tab');
+    button.append(svgIcon(file.readOnly ? 'lock' : 'file'), el('span', 'file-tab-label', file.path));
+    button.title = file.readOnly ? `${file.path} · 읽기 전용 파일` : file.path;
+    button.setAttribute('aria-label', button.title);
     button.dataset.fileId = file.id; tabs.append(button);
   }
   function format() {
@@ -120,18 +128,38 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     settings.descriptionView = settings.descriptionView === 'tabs' ? 'split' : 'tabs';
     writeIdeSettings(settings); placeDescription();
     if (settings.descriptionView === 'tabs') shell?.showPanelTab?.('problems');
-    descriptionToggle.textContent = settings.descriptionView === 'tabs' ? '설명 분할 보기' : '설명 탭 보기';
+    descriptionMode.textContent = settings.descriptionView === 'tabs' ? '설명 분할 보기' : '설명 탭 보기';
   }
-  if (onRun) toolbar.append(action('▶ 실행 F5', onRun, 'button primary'));
-  if (onCheck) toolbar.append(action('✓ 정답 확인 Ctrl+Enter', onCheck, 'button green'));
-  if (onStop) toolbar.append(action('■ 중지 Shift+F5', onStop, 'button subtle'));
-  toolbar.append(action('저장 Ctrl+S', onSave, 'button subtle'), action('코드 정리 Ctrl+Shift+F', format, 'button subtle'));
-  const descriptionToggle = action(settings.descriptionView === 'tabs' ? '설명 분할 보기' : '설명 탭 보기', toggleDescriptionView, 'button subtle');
+  const toolbarKeys = [];
+  function shortcutAction(label, handler, icon, command, className, showKey = false) {
+    const button = action(label, handler, className, icon);
+    const hint = showKey ? el('kbd', 'toolbar-shortcut') : null;
+    if (hint) { hint.setAttribute('aria-hidden', 'true'); button.append(hint); }
+    toolbarKeys.push({ button, label, command, hint });
+    return button;
+  }
+  function updateToolbarKeys() {
+    for (const { button, label, command, hint } of toolbarKeys) {
+      const key = settings.shortcuts[command];
+      button.title = `${label} (${key})`;
+      button.setAttribute('aria-keyshortcuts', key.replace('Ctrl', 'Control'));
+      if (hint) hint.textContent = key;
+    }
+  }
+  if (onRun) toolbar.append(shortcutAction('실행', onRun, 'play', 'run', 'button primary', true));
+  if (onCheck) toolbar.append(shortcutAction('정답 확인', onCheck, 'check', 'check', 'button green', true));
+  if (onStop) toolbar.append(shortcutAction('중지', onStop, 'stop', 'stop', 'button subtle'));
+  toolbar.append(shortcutAction('저장', onSave, 'save', 'save', 'button subtle'));
+  if (language === 'java') toolbar.append(shortcutAction('코드 정리', format, 'format', 'format', 'button subtle'));
+  const descriptionMode = el('span', '', settings.descriptionView === 'tabs' ? '설명 분할 보기' : '설명 탭 보기');
+  const descriptionToggle = action('', toggleDescriptionView, 'button subtle', 'panel');
+  descriptionToggle.append(descriptionMode);
   toolbar.append(descriptionToggle);
   toolbar.append(action('문제 설명', () => {
     if (settings.descriptionView === 'tabs') shell?.showPanelTab?.('problems');
     else { describe.hidden = !describe.hidden; }
-  }, 'button subtle'));
+  }, 'button subtle', 'book'));
+  updateToolbarKeys();
   const preferences = el('details', 'ide-preferences'); preferences.append(el('summary', '', '편집기 설정'));
   const font = labeled('글꼴 크기', settings.fontSize); font.input.type = 'number'; font.input.min = 10; font.input.max = 32;
   font.input.addEventListener('change', () => { settings.fontSize = Math.max(10, Math.min(32, Number(font.input.value) || 14)); options(); });
@@ -145,7 +173,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   for (const [value, label] of [['vs-dark', '어두운 테마'], ['vs', '밝은 테마'], ['hc-black', '고대비 테마']]) { const o = el('option', '', label); o.value = value; theme.append(o); }
   theme.value = settings.theme; theme.addEventListener('change', () => { settings.theme = theme.value; options(); }); preferences.append(theme);
   let commandIds = [];
-  const callbacks = { save: onSave, run: onRun, stop: onStop, check: onCheck, format,
+  const callbacks = { save: onSave, run: onRun, stop: onStop, check: onCheck, format: language === 'java' ? format : null,
     nextFile: () => { const index = problem.files.indexOf(selected); if (problem.files.length) select(problem.files[(index + 1) % problem.files.length]); },
     palette: () => (shell?.openPalette ? shell.openPalette() : editor.trigger('classtime', 'editor.action.quickCommand')) };
   function bindCommands() {
@@ -213,6 +241,8 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   const stopSettings = watchIdeSettings(next => {
     const shortcutsChanged = JSON.stringify(settings.shortcuts) !== JSON.stringify(next.shortcuts);
     Object.assign(settings, next); applyOptions(); placeDescription();
+    descriptionMode.textContent = settings.descriptionView === 'tabs' ? '설명 분할 보기' : '설명 탭 보기';
+    updateToolbarKeys();
     font.input.value = settings.fontSize; theme.value = settings.theme;
     for (const [key, input] of toggles) input.checked = settings[key];
     for (const [key, field] of shortcutFields) field.input.value = settings.shortcuts[key];
@@ -236,7 +266,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     }
     for (const [id, model] of models) monaco.editor.setModelMarkers(model, 'classtime-compiler', markers.get(id) || []);
     const total = [...markers.values()].reduce((sum, list) => sum + list.length, 0);
-    shell?.setStatus?.('diagnostics', total ? `⊗ ${total} 오류` : '⊘ 오류 없음', { side: 'left', tone: total ? 'err' : '' });
+    shell?.setStatus?.('diagnostics', total ? `오류 ${total}개` : '오류 없음', { side: 'left', tone: total ? 'err' : '', icon: total ? 'error' : undefined });
     return total;
   }, /** R3 run sessions: { file, line, column, severity, message } from core/runtime/diagnostics.cjs, any language. */
   showDiagnostics(items = []) {
@@ -251,7 +281,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     }
     for (const [id, model] of models) monaco.editor.setModelMarkers(model, 'classtime-compiler', markers.get(id) || []);
     const errors = items.filter(d => d.severity !== 'warning' && problem.files.some(f => f.path === d.file)).length;
-    shell?.setStatus?.('diagnostics', errors ? `⊗ ${errors} 오류` : '⊘ 오류 없음', { side: 'left', tone: errors ? 'err' : '' });
+    shell?.setStatus?.('diagnostics', errors ? `오류 ${errors}개` : '오류 없음', { side: 'left', tone: errors ? 'err' : '', icon: errors ? 'error' : undefined });
     return errors;
   }, /** Jump to a diagnostic (diagnostics tab / console links). */
   reveal(filePath, line, column = 1) {

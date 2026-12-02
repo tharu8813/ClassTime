@@ -287,6 +287,23 @@ test('실제: Eclipse·Java 12 + MySQL 8.0 프로젝트를 Low Integrity로 채�
   await real.drop();
 });
 
+test('Visual Studio C# 콘솔 채점에서 한글 표준 입력을 보존한다', { skip: process.platform !== 'win32', timeout: 45_000 }, async t => {
+  const { detectVisualStudio } = require('../core/external-ide/ide-detect.cjs');
+  const vs = await detectVisualStudio({ framework: 'v4.7.2' });
+  if (!vs.msbuild) { t.skip('MSBuild 없음'); return; }
+  const sandboxHelper = require('../scripts/build-sandbox.cjs').buildSandbox();
+  const workspace = workspaceWith({ id: 'p-utf8', title: '한글 입력', files: [], externalIde: { enabled: true },
+    tests: [test1('input', { input: '홍길동\n', expectedOutput: '이름: 홍길동\n' })] }, { language: 'csharp' });
+  const lesson = workspace.lessons[0], problem = lesson.problems[0];
+  const files = [
+    { path: 'ConsoleApp.csproj', content: '<Project><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup><ItemGroup><Compile Include="Program.cs" /></ItemGroup></Project>' },
+    { path: 'Program.cs', content: 'using System; class Program { static void Main() { Console.WriteLine("이름: " + Console.ReadLine()); } }' }
+  ];
+  const result = await judgeExternal({ workspace, lesson, problem, files, tests: problem.tests, settings: { language: 'csharp' },
+    toolchains: { sandboxHelper, requireIsolation: true }, tools: { msbuild: vs.msbuild } });
+  assert.equal(result.passed, true, JSON.stringify(result.details));
+});
+
 test('실제: Visual Studio C# 프로젝트를 MSBuild로 빌드해 SQL Server 2022에서 채점 (학생 .csproj의 Exec는 실행 안 됨)', { skip: process.platform !== 'win32', timeout: 300_000 }, async t => {
   const vs = await require('../core/external-ide/ide-detect.cjs').detectVisualStudio({ framework: 'v4.7.2' });
   if (!vs.msbuild) { t.skip('MSBuild 없음'); return; }

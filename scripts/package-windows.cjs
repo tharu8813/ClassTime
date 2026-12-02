@@ -2,24 +2,59 @@
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
-const role = process.argv[2];
-if (!['teacher','student'].includes(role)) { console.error('Usage: node scripts/package-windows.cjs student|teacher'); process.exit(2); }
-if (process.platform !== 'win32') { console.error('Windows 패키징은 Windows에서 진행해야 합니다.'); process.exit(1); }
-{
-  const files = ['jdk/bin/java.exe', 'jdk/bin/javac.exe'];
-  const missing = files.filter(file => !fs.existsSync(path.join('vendor', file)));
-  if (missing.length) {
-    console.error('오프라인 실행 도구가 누락되어 패키징을 중단합니다:\n'+missing.map(f=>'  vendor/'+f).join('\n'));
-    process.exit(1);
+const { buildSandbox } = require('./build-sandbox.cjs');
+const { version } = require('../package.json');
+
+const root = path.resolve(__dirname, '..');
+
+function findCompiler() {
+  if (process.env.INNO_SETUP_COMPILER) {
+    const compiler = path.resolve(process.env.INNO_SETUP_COMPILER);
+    if (!fs.existsSync(compiler)) throw new Error(`ISCC.exe를 찾을 수 없습니다. ${compiler}`);
+    return compiler;
   }
-  // Checking file existence alone does not prove that a toolchain works offline.
+  const roots = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles,
+    process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs')].filter(Boolean);
+  const candidates = ['7', '6'].flatMap(major => roots.map(dir => path.join(dir, `Inno Setup ${major}`, 'ISCC.exe')));
+  const compiler = candidates.find(file => fs.existsSync(file));
+  if (!compiler) throw new Error('Inno Setup 7 또는 6의 ISCC.exe 경로를 INNO_SETUP_COMPILER 환경 변수에 지정하세요.');
+  return compiler;
 }
-require('./build-sandbox.cjs').buildSandbox();
-const runner = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-const build = spawnSync(runner, ['run', 'build:ui'], { stdio: 'inherit', shell: true });
-if (build.status !== 0) process.exit(build.status || 1);
-const electronBuilder = path.join('node_modules', '.bin', 'electron-builder.cmd');
-const pack = spawnSync(electronBuilder, ['--win', 'nsis', '--config', 'config/electron-builder.cjs'],
-  { stdio: 'inherit', shell: true, env: { ...process.env, CLASSTIME_APP: role } });
-if (pack.error) console.error(pack.error.message);
-process.exit(pack.status ?? 1);
+
+function run(command, args) {
+  const result = spawnSync(command, args, { cwd: root, stdio: 'inherit', windowsHide: true });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(`${path.basename(command)} 실행 실패 (${result.status ?? result.signal})`);
+}
+
+async function main(role) {
+  if (!['teacher', 'student', 'all'].includes(role)) throw new Error('Usage: node scripts/package-windows.cjs student|teacher|all');
+  if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('Windows x64 환경에서 빌드하세요.');
+  const compiler = findCompiler();
+  for (const file of ['bin/java.exe', 'bin/javac.exe', 'legal/java.base/LICENSE']) {
+    if (!fs.existsSync(path.join(root, 'vendor', 'jdk', file))) {
+      throw new Error(`내장 JDK 파일이 누락되었습니다. vendor/jdk/${file}\nnpm.cmd run fetch:java를 먼저 실행하세요.`);
+    }
+  }
+  buildSandbox();
+  const vite = path.join(root, 'node_modules', 'vite', 'bin', 'vite.js');
+  run(process.execPath, [vite, 'build']);
+  run(process.execPath, [path.join(root, 'scripts', 'check-ui-build.cjs')]);
+
+  const { build, Platform, Arch } = require('electron-builder');
+  const electronDist = path.dirname(require('electron'));
+  for (const appRole of role === 'all' ? ['student', 'teacher'] : [role]) {
+    process.env.CLASSTIME_APP = appRole;
+    const configPath = require.resolve('../config/electron-builder.cjs');
+    delete require.cache[configPath];
+    const config = require(configPath);
+    await build({ projectDir: root, targets: Platform.WINDOWS.createTarget('dir', Arch.x64), config: { ...config, electronDist } });
+    const files = [`${config.executableName}.exe`, 'resources/app.asar', 'resources/jdk/bin/javac.exe', 'resources/native/ClassTimeSandbox.exe'];
+    for (const file of files) {
+      if (!fs.existsSync(path.join(root, 'release', appRole, 'win-unpacked', file))) throw new Error(`앱 빌드 파일 누락: ${file}`);
+    }
+    run(compiler, ['/Qp', `/DAppRole=${appRole}`, `/DAppVersion=${version}`, path.join(root, 'config', 'installer.iss')]);
+  }
+}
+
+main(process.argv[2]).catch(error => { console.error(error.message); process.exitCode = 1; });

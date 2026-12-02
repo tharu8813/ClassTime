@@ -7,7 +7,7 @@ const SCHEMA_VERSION = 3;
 // Editable authoring presets; grading weights and the JDK distribution are not product decisions.
 const DEFAULT_SETTINGS = Object.freeze({ language: 'java', progression: 'free', attemptLimit: 3,
   exhaustionAction: 'practice', unlockOnExhaustion: false, partialCredit: false, feedback: 'basic',
-  officialScore: 'private', comparison: 'strict', passPercent: 100, timeLimitMs: 5000, memoryMb: 128, mainClass: 'Main' });
+  officialScore: 'private', comparison: 'strict', passPercent: 100, timeLimitMs: 5000, runCpuSeconds: 10, memoryMb: 128, mainClass: 'Main' });
 const check = (ok, message) => { if (!ok) throw new Error(message); };
 const record = value => value && typeof value === 'object' && !Array.isArray(value);
 const text = (value, max) => typeof value === 'string' && value.length <= max;
@@ -31,6 +31,7 @@ function normalizeSettings(value = {}) {
     if (key === 'passPercent') check(Number.isFinite(v) && v > 0 && v <= 100, '통과 기준 오류');
     if (key === 'localWeight') check(Number.isFinite(v) && v >= 0 && v <= 1, '로컬 가중치 오류');
     if (key === 'timeLimitMs') check(Number.isInteger(v) && v >= 100 && v <= 60000, '실행 시간 제한 오류');
+    if (key === 'runCpuSeconds') check(Number.isInteger(v) && v >= 1 && v <= 600, '실행 CPU 시간 제한 오류');
     if (key === 'memoryMb') check(Number.isInteger(v) && v >= 32 && v <= 1024, '메모리 제한 오류');
     if (key === 'mainClass') check(text(v, 200) && /^(?:[A-Za-z_$][\w$]*\.)*[A-Za-z_$][\w$]*$/.test(v) && !v.startsWith('classtime.internal.'), '실행 클래스 오류');
     result[key] = v;

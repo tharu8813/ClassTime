@@ -27,6 +27,7 @@
     },
     {
       "label": "ClassTime: 학생 디버그 호스트 준비",
+      "hide": true,
       "type": "process",
       "command": "node",
       "args": [
@@ -51,7 +52,8 @@
       }
     },
     {
-      "label": "ClassTime: 선생님 디버그 호스트 준비",
+      "label": "ClassTime: 교사 디버그 호스트 준비",
+      "hide": true,
       "type": "process",
       "command": "node",
       "args": [
@@ -77,6 +79,7 @@
     },
     {
       "label": "ClassTime: 디버그 호스트 종료",
+      "hide": true,
       "type": "process",
       "command": "node",
       "args": [

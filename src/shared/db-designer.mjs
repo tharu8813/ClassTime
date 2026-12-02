@@ -1,4 +1,5 @@
-import { api, el, action, clear, toast } from './dom.mjs';
+import { api, el, action, iconButton, clear, toast } from './dom.mjs';
+import { svgIcon } from './icons.mjs';
 import { parseClipboardTable, mapPastedRows, validateDatabase } from './db-data.mjs';
 
 // Teacher's DB editor for a competition problem (docs/COMPETITION_DESIGN.md §4, C3):
@@ -84,7 +85,9 @@ export function openDbDesigner({ database, changed, onClose = () => {} }) {
       const list = el('ul', 'db-columns');
       for (const column of table.columns) {
         const fk = table.foreignKeys.find(f => f.columns.includes(column.name));
-        list.append(el('li', '', `${table.primaryKey.includes(column.name) ? '🔑 ' : ''}${column.name} · ${column.sqlType}${column.nullable ? '' : ' · NOT NULL'}${column.auto ? ' · 자동 증가' : ''}${fk ? ` → ${fk.refTable}.${fk.refColumns[fk.columns.indexOf(column.name)]}` : ''}`));
+        const row = el('li', 'db-column', `${column.name} · ${column.sqlType}${column.nullable ? '' : ' · NOT NULL'}${column.auto ? ' · 자동 증가' : ''}${fk ? ` · 참조 ${fk.refTable}.${fk.refColumns[fk.columns.indexOf(column.name)]}` : ''}`);
+        if (table.primaryKey.includes(column.name)) { row.append(svgIcon('key')); row.title = '기본 키'; }
+        list.append(row);
       }
       card.append(list); structureView.append(card);
     }
@@ -153,7 +156,7 @@ export function openDbDesigner({ database, changed, onClose = () => {} }) {
         save(); page = 0; renderData();
         toast(used.length ? `${book.file}: ${used.join(', ')}을(를) 가져왔습니다.${skipped.length && book.sheets.length > 1 ? ` 이름이 맞는 테이블이 없는 시트: ${skipped.join(', ')}` : ''}` : '시트 이름과 같은 테이블이 없습니다. 시트 이름을 테이블 이름으로 바꾸세요.', used.length ? 'success' : 'error');
       }, 'button subtle compact'),
-      action('+ 행', () => { rows().push(t.columns.map(() => null)); page = Math.floor((rows().length - 1) / PAGE); save(); renderData(); }, 'button subtle compact'),
+      action('행 추가', () => { rows().push(t.columns.map(() => null)); page = Math.floor((rows().length - 1) / PAGE); save(); renderData(); }, 'button subtle compact', 'plus'),
       action('모두 지우기', () => { if (rows().length && confirm(`${t.name}의 데이터 ${rows().length}행을 모두 지울까요?`)) setRows([], '지웠습니다.'); }, 'button danger compact'));
     dataHost.append(bar);
 
@@ -161,8 +164,11 @@ export function openDbDesigner({ database, changed, onClose = () => {} }) {
     const head = el('tr', '');
     head.append(el('th', '', '#'));
     for (const column of t.columns) {
-      const th = el('th', '', `${t.primaryKey.includes(column.name) ? '🔑' : ''}${column.name}`);
-      th.title = `${column.sqlType}${column.nullable ? '' : ' NOT NULL'}${column.auto ? ' 자동 증가(비우면 자동)' : ''}`;
+      const th = el('th');
+      const primary = t.primaryKey.includes(column.name);
+      if (primary) th.append(svgIcon('key'));
+      th.append(el('span', '', column.name));
+      th.title = `${primary ? '기본 키 · ' : ''}${column.sqlType}${column.nullable ? '' : ' NOT NULL'}${column.auto ? ' 자동 증가(비우면 자동)' : ''}`;
       head.append(th);
     }
     head.append(el('th', '', ''));
@@ -183,15 +189,23 @@ export function openDbDesigner({ database, changed, onClose = () => {} }) {
         });
         td.append(input); tr.append(td);
       });
-      tr.append(action('✕', () => { all.splice(r, 1); save(); renderData(); }, 'button subtle compact'));
+      const actions = el('td');
+      actions.append(iconButton('trash', `${r + 1}행 삭제`, () => {
+        all.splice(r, 1);
+        page = Math.min(page, Math.max(0, Math.ceil(all.length / PAGE) - 1));
+        save(); renderData();
+      }));
+      tr.append(actions);
       grid.append(tr);
     });
     dataHost.append(grid);
     if (all.length > PAGE) {
       const pager = el('div', 'row-buttons');
-      pager.append(action('◀', () => { if (page > 0) { page--; renderData(); } }, 'button subtle compact'),
-        el('span', 'small-muted', `${start + 1}–${Math.min(all.length, start + PAGE)} / ${all.length}행`),
-        action('▶', () => { if ((page + 1) * PAGE < all.length) { page++; renderData(); } }, 'button subtle compact'));
+      const previous = iconButton('left', '이전 페이지', () => { page--; renderData(); });
+      const next = iconButton('right', '다음 페이지', () => { page++; renderData(); });
+      previous.disabled = page === 0;
+      next.disabled = (page + 1) * PAGE >= all.length;
+      pager.append(previous, el('span', 'small-muted', `${start + 1}–${Math.min(all.length, start + PAGE)} / ${all.length}행`), next);
       dataHost.append(pager);
     }
     validateSoon();

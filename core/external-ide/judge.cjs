@@ -239,7 +239,8 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
         if (built.exitCode !== 0 || built.error || built.timedOut || built.canceled || !fsSync.existsSync(exe)) {
           compilation = { ...built, exitCode: built.exitCode || 1, stdout: '', stderr: [built.stdout, built.stderr].filter(Boolean).join('\n').trim() || '빌드한 실행 파일이 없습니다.' };
         } else {
-          launch = { binary: exe, roots: [], language: 'native', args: [], exe };
+          // .NET Framework reads redirected stdin in the console code page (CP949 here): give it a UTF-8 console.
+          launch = { binary: exe, roots: [], language: 'native', args: [], exe, consoleCodePage: 65001 };
           if (needsGui) {
             // C6: ClassTimeGui.exe loads the student's assembly; it reads the student's App.config (EF, connection strings).
             const harness = path.join(dir, 'classtime-gui', 'ClassTimeGui.cs'), harnessExe = path.join(out, 'ClassTimeGui.exe');
@@ -279,7 +280,7 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
           : { binary: launch.harness, roots: [], language: 'native', args: [scenario, launch.exe] };
         result = await run({ ...target, cwd: dir, input: '', limit: Math.max(settings.timeLimitMs, GUI_RUN_LIMIT), isolation, desktop: !tools.visible, memoryMb: Math.max(768, settings.memoryMb + 512) });
         const parsed = parseHarnessOutput(result.stdout), verdict = evaluateScenario(test, parsed);
-        passed = verdict.passed && !result.error && !result.canceled;
+        passed = verdict.passed && result.exitCode === 0 && !result.error && !result.canceled && !result.timedOut && !result.overflow;
         item = { ...detail, stage: 'run', ...result, stdout: parsed.output.slice(0, 4000), gui: verdict };
         if (result.timedOut) item.gui.error = '시간 제한 안에 시나리오가 끝나지 않았습니다.';
       } else {
@@ -311,9 +312,9 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
 }
 
 /** One run through the native helper (Windows); without the helper only when isolation is not required. */
-async function runProgram({ binary, args, cwd, input, limit, roots, language, isolation, desktop, memoryMb, toolchains, signal }) {
+async function runProgram({ binary, args, cwd, input, limit, roots, language, isolation, desktop, memoryMb, consoleCodePage, toolchains, signal }) {
   if (toolchains.sandboxHelper && process.platform === 'win32') {
-    return require('../windows-sandbox.cjs').runInSandbox({ binary, args, cwd, input, limit, signal, roots, language, isolation, desktop, memoryMb, helper: toolchains.sandboxHelper });
+    return require('../windows-sandbox.cjs').runInSandbox({ binary, args, cwd, input, limit, signal, roots, language, isolation, desktop, memoryMb, consoleCodePage, helper: toolchains.sandboxHelper });
   }
   if (toolchains.requireIsolation) return { exitCode: -1, stdout: '', stderr: '', error: '보호된 실행은 Windows 10/11에서 지원합니다.' };
   return runBinary(binary, args, cwd, input, limit, signal);

@@ -44,6 +44,11 @@ test('문제 → 수업 → 워크스페이스 → 프로그램 설정 상속, n
   l.settings = { javaVersion: 25 }; p.settings = { javaVersion: null, progression: 'free' };
   assert.deepEqual(resolveSettings(w, l, p), { ...DEFAULT_SETTINGS, javaVersion: 25, progression: 'free' });
   assert.throws(() => normalizeWorkspace({ ...w, settings: { privateWeight: 1 } }), /지원하지 않는 설정/);
+  // [실행] CPU limit (seconds) is inherited like the others; it is not a grading setting.
+  w.settings.runCpuSeconds = 30; p.settings.runCpuSeconds = 3;
+  assert.equal(resolveSettings(w, l, p).runCpuSeconds, 3);
+  assert.equal(resolveSettings(w, l, { ...p, settings: {} }).runCpuSeconds, 30);
+  for (const bad of [0, 601, 1.5, '10']) assert.throws(() => normalizeWorkspace({ ...w, settings: { runCpuSeconds: bad } }), /CPU 시간 제한 오류/);
 });
 test('기존 수업 명시적 이관은 원본을 보존하고 같은 고유 ID를 생성', () => {
   const raw = { kind: 'classtime.lesson', schemaVersion: 1, id: 'legacy', title: '이전', language: 'java',

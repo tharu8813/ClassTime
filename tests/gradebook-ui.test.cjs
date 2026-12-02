@@ -28,13 +28,25 @@ test('공식 성적 화면은 승인 처리 이력과 점수 변화를 표시하
     if (['teacher:student-delete', 'teacher:submission-delete', 'teacher:export-csv'].includes(channel)) return null;
     throw new Error(channel);
   } } };
-  const host = new Element('main'); global.document = { createElement: tag => new Element(tag), getElementById: () => host, body: host }; global.localStorage = { getItem: () => null };
+  const host = new Element('main'); global.document = { createElement: tag => new Element(tag), createElementNS: (_namespace, tag) => new Element(tag), getElementById: () => host, body: host }; global.localStorage = { getItem: () => null };
   const allocated = []; let currentModels;
   const monaco = { editor: { createDiffEditor: () => ({ setModel(models) { currentModels = models; }, dispose() {} }), createModel(value) { const model = { value, disposed: false, dispose() { this.disposed = true; } }; allocated.push(model); return model; } } };
   const { renderGradebook, disposeGradebook } = await import('../src/teacher-gradebook.mjs'); t.after(disposeGradebook);
   await renderGradebook(host, monaco);
   for (const text of ['학생 승인 처리 이력 (3)', '신규 학생 승인', '기존 학생 연결', '등록 거절', '학생 정보 없음', '연결 대상: 1반 1번 학생']) assert.ok(host.text().includes(text), text);
   assert.equal(host.all(node => node.tag === 'time').length, 3);
+  const search = host.find(node => node.type === 'search');
+  const recordCards = host.all(node => node.tag === 'details' && node.children.some(child => child.className === 'result-summary'));
+  search.value = '다른 프로필';
+  search.dispatchEvent(new Event('input'));
+  assert.ok(recordCards.every(card => card.hidden));
+  assert.equal(host.find(node => node.textContent === '일치하는 학생과 제출이 없습니다.').hidden, true);
+  search.value = '없는 이름';
+  search.dispatchEvent(new Event('input'));
+  assert.equal(host.find(node => node.textContent === '일치하는 학생과 제출이 없습니다.').hidden, false);
+  search.value = '';
+  search.dispatchEvent(new Event('input'));
+  assert.ok(recordCards.every(card => !card.hidden));
   const checks = host.all(node => node.tag === 'input' && node.type === 'checkbox');
   for (const checkbox of checks) { checkbox.checked = true; checkbox.dispatchEvent(new Event('change')); }
   const compareButton = host.find(node => node.textContent === '선택한 두 제출 코드 비교');

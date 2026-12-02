@@ -236,12 +236,26 @@ function createBuildCache({ root }) {
     if (!path.resolve(target).startsWith(root + path.sep)) throw new Error('빌드 폴더 경로 오류');
     await fs.rm(target, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 });
   }
-  async function size() {
-    let total = 0;
-    async function walk(dir) { let entries = []; try { entries = await fs.readdir(dir, { withFileTypes: true }); } catch { return; } for (const e of entries) { const p = path.join(dir, e.name); if (e.isDirectory()) await walk(p); else if (e.isFile()) total += (await fs.stat(p)).size; } }
-    await walk(root); return total;
+  async function clear() {
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 });
   }
-  return { prepare, locate, remove, size, root };
+  async function size() {
+    async function walk(target) {
+      try {
+        const info = await fs.lstat(target);
+        if (info.isFile()) return info.size;
+        if (!info.isDirectory()) return 0;
+        let total = 0;
+        for (const name of await fs.readdir(target)) total += await walk(path.join(target, name));
+        return total;
+      } catch (error) {
+        if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return 0;
+        throw error;
+      }
+    }
+    return walk(root);
+  }
+  return { prepare, locate, remove, clear, size, root };
 }
 
 // Messages from the sandbox mention the temporary drive letter of the work folder; show relative paths.

@@ -1,4 +1,5 @@
 import { el, action, clear } from './dom.mjs';
+import { svgIcon } from './icons.mjs';
 import { crashNote } from './check-result.mjs';
 
 // R3 (docs/RUNTIME_DESIGN.md §3.7): the console panel as a terminal. Output streams in as the
@@ -24,7 +25,7 @@ export function createRunConsole(host, api, hooks = {}) {
   const language = hooks.language || 'java';
   const root = el('div', 'run-console');
   const toolbar = el('div', 'run-toolbar');
-  const status = el('span', 'run-status small-muted', '실행하면 프로그램 출력이 여기에 나타나고, 아래 줄에서 바로 입력할 수 있습니다.');
+  const status = el('span', 'run-status small-muted', '실행 대기 중');
   const config = el('details', 'run-config');
   config.append(el('summary', '', '실행 구성'));
   const argsField = el('input', 'field-input code-input'); argsField.placeholder = '프로그램 인자 (공백으로 구분, 따옴표로 묶기)'; argsField.setAttribute('aria-label', '프로그램 인자');
@@ -36,13 +37,13 @@ export function createRunConsole(host, api, hooks = {}) {
   config.append(argsField, ...(language === 'java' ? [mainField] : []), fileLabel, fileText);
   const output = el('div', 'run-output'); output.setAttribute('role', 'log'); output.setAttribute('aria-live', 'polite'); output.tabIndex = 0;
   const inputLine = el('div', 'run-input-line');
-  const prompt = el('span', 'run-prompt', '›');
+  const prompt = svgIcon('right', 'run-prompt');
   const input = el('input', 'run-input code-input'); input.disabled = true; input.placeholder = '실행 중일 때 입력 · Enter 전송 · Ctrl+Z 입력 끝'; input.setAttribute('aria-label', '프로그램 입력');
   inputLine.append(prompt, input);
-  const runButton = action('▶ 실행', () => run(), 'button primary compact');
-  const rebuildButton = action('다시 빌드 후 실행', () => run({ rebuild: true }), 'button subtle compact');
-  const stopButton = action('■ 중지', () => stop(), 'button subtle compact'); stopButton.disabled = true;
-  const clearButton = action('지우기', () => { clear(output); size = 0; trimmed = false; }, 'button subtle compact');
+  const runButton = action('실행', () => run(), 'button primary compact', 'play');
+  const rebuildButton = action('다시 빌드 후 실행', () => run({ rebuild: true }), 'button subtle compact', 'refresh');
+  const stopButton = action('중지', () => stop(), 'button subtle compact', 'stop'); stopButton.disabled = true;
+  const clearButton = action('출력 지우기', () => { clear(output); size = 0; trimmed = false; }, 'button subtle compact', 'trash');
   toolbar.append(runButton, rebuildButton, stopButton, clearButton, status);
   root.append(toolbar, config, output, inputLine);
   host.append(root);
@@ -86,7 +87,8 @@ export function createRunConsole(host, api, hooks = {}) {
     else if (type === 'exit') {
       setRunning(false);
       const cpu = Number.isFinite(data.cpuMs) ? ` · CPU ${(data.cpuMs / 1000).toFixed(2)}초` : '';
-      const note = REASONS[data.reason];
+      const note = data.reason === 'cpu-limit' && Number.isFinite(data.cpuLimitMs)
+        ? `CPU 시간 제한(${Math.round(data.cpuLimitMs / 1000)}초)을 넘어 중지했습니다. 끝나지 않는 반복이 있는지 확인하세요.` : REASONS[data.reason];
       if (data.reason === 'normal' && crashNote(data.exitCode)) system(`— 비정상 종료: ${crashNote(data.exitCode)}${cpu}`);
       else if (data.reason === 'normal') system(`— 프로그램이 끝났습니다 · 종료 코드 ${data.exitCode}${cpu}`);
       else system(`— ${note || data.reason}${data.message ? ` ${data.message}` : ''}${data.exitCode !== null && data.exitCode !== undefined && !['build-failed', 'stopped', 'cpu-limit', 'idle-timeout', 'output-limit'].includes(data.reason) ? ` · 종료 코드 ${data.exitCode}` : ''}${cpu}`);
@@ -159,7 +161,9 @@ export function renderDiagnosticsList(host, items, reveal) {
   const list = el('div', 'run-diagnostics');
   for (const d of items) {
     const row = action('', () => reveal?.(d.file, d.line, d.column), `run-diagnostic ${d.severity === 'warning' ? 'warn' : 'err'}`);
-    row.append(el('span', 'run-diagnostic-icon', d.severity === 'warning' ? '⚠' : '⊗'), el('span', 'run-diagnostic-where', `${d.file}:${d.line}${d.column > 1 ? `:${d.column}` : ''}`), el('span', 'run-diagnostic-message', d.message));
+    const severity = d.severity === 'warning' ? '경고' : '오류';
+    row.setAttribute('aria-label', `${severity} · ${d.file} ${d.line}줄 · ${d.message}`);
+    row.append(svgIcon(d.severity === 'warning' ? 'warning' : 'error', 'run-diagnostic-icon'), el('span', 'run-diagnostic-where', `${d.file}:${d.line}${d.column > 1 ? `:${d.column}` : ''}`), el('span', 'run-diagnostic-message', d.message));
     list.append(row);
   }
   host.append(list);

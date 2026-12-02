@@ -77,6 +77,7 @@ test('세션 상태: 이벤트 순서·묶음 전송·입력·EOF·다시 시작
   const { runId } = await manager.start({ owner: 'o', problemId: 'p', language: 'java', files: [] });
   await rec.until(() => runner.spawned.length === 1 && rec.of(runId).some(e => e.type === 'started'));
   const proc = runner.spawned[0];
+  assert.equal(proc.options.cpuTimeMs, 10_000);
   proc.stdout.write('이름: '); proc.stdout.write(Buffer.from('을', 'utf8').subarray(0, 2)); proc.stdout.write(Buffer.from('을', 'utf8').subarray(2));
   await rec.until(() => rec.text(runId, 'stdout') === '이름: 을');
   assert.equal(rec.of(runId).filter(e => e.type === 'stdout').length, 1, '16ms 안의 출력은 한 번에');
@@ -85,15 +86,17 @@ test('세션 상태: 이벤트 순서·묶음 전송·입력·EOF·다시 시작
   await sleep(10);
   assert.equal(proc.input, '홍길동\n');
   assert.equal(manager.input('other-run', 'x'), false, '다른 runId는 무시');
-  const second = await manager.start({ owner: 'o', problemId: 'p', language: 'java', files: [] });
+  const second = await manager.start({ owner: 'o', problemId: 'p', language: 'java', files: [], settings: { runCpuSeconds: 3 } });
   assert.equal(proc.stopped, true, '다시 실행하면 이전 세션 중지');
   assert.equal(rec.exit(runId).data.reason, 'stopped');
   await rec.until(() => runner.spawned.length === 2);
-  runner.spawned[1].exit({ exitCode: 0, cpuMs: 12 });
+  assert.equal(runner.spawned[1].options.cpuTimeMs, 3000);
+  runner.spawned[1].exit({ exitCode: 124, cpuLimited: true, cpuMs: 3000 });
   await rec.until(() => rec.exit(second.runId));
   assert.deepEqual(rec.of(second.runId).map(e => e.type), ['build-start', 'diagnostics', 'started', 'exit']);
   assert.deepEqual(rec.of(second.runId).map(e => e.seq), [1, 2, 3, 4]);
-  assert.equal(rec.exit(second.runId).data.reason, 'normal');
+  assert.equal(rec.exit(second.runId).data.reason, 'cpu-limit');
+  assert.equal(rec.exit(second.runId).data.cpuLimitMs, 3000);
 });
 
 test('세션 제한: 빌드 실패, 출력 폭주, 유휴 시간, 입력 파일', async () => {
@@ -122,6 +125,32 @@ test('세션 제한: 빌드 실패, 출력 폭주, 유휴 시간, 입력 파일'
   assert.equal(runner.spawned[2].stdin.writableEnded, true, '입력 파일은 보낸 뒤 닫음');
   runner.spawned[2].exit({ exitCode: 0 });
   await rec.until(() => rec.exit(d.runId));
+});
+
+test('빌드 캐시 크기 확인과 비우기는 실행과 겹치지 않고 다른 데이터에는 영향을 주지 않음', async t => {
+  const { registerRunHandlers } = require('../electron/run-ipc.cjs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-cache-settings-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const handlers = new Map();
+  const { promise, resolve } = Promise.withResolvers();
+  const { cache } = registerRunHandlers({ handle: (id, handler) => handlers.set(id, handler) }, { userData: root, resolve: () => promise });
+  const work = cache.locate('student', 'problem').work;
+  fs.mkdirSync(work, { recursive: true });
+  fs.writeFileSync(path.join(work, 'program'), Buffer.alloc(2048));
+  const data = path.join(root, 'learning.sqlite');
+  fs.writeFileSync(data, 'saved work');
+
+  assert.deepEqual(await handlers.get('run:cache-size')(), { bytes: 2048 });
+  const start = handlers.get('run:start')({}, {});
+  await assert.rejects(handlers.get('run:cache-clear')(), /실행을 멈춘 뒤/);
+  resolve({ language: 'invalid' });
+  await assert.rejects(start, /대화형 실행/);
+
+  const clear = handlers.get('run:cache-clear')();
+  await assert.rejects(handlers.get('run:start')({}, {}), /캐시를 비운 뒤/);
+  assert.deepEqual(await clear, { bytes: 0 });
+  assert.deepEqual(await handlers.get('run:cache-size')(), { bytes: 0 });
+  assert.equal(fs.readFileSync(data, 'utf8'), 'saved work');
 });
 
 // --------------------------------------------------------------------------------- real toolchains
@@ -196,9 +225,11 @@ for (const language of ['java', 'python', 'csharp']) {
   test(`실제 ${language}: 무한 루프는 CPU 제한으로 종료, 입력 대기는 CPU를 쓰지 않음, 컴파일 오류는 진단으로`, { timeout: 180_000 }, async t => {
     if (skip()) { t.skip(skip()); return; }
     const { rec, manager } = session();
-    const loop = await manager.start({ owner: 'student-1', problemId: `loop-${language}`, language, files: LOOPS[language], config: { cpuTimeMs: 2000 } });
+    // The limit comes from the problem's settings (teacher), not from the renderer.
+    const loop = await manager.start({ owner: 'student-1', problemId: `loop-${language}`, language, files: LOOPS[language], settings: { runCpuSeconds: 2 }, config: {} });
     await rec.until(() => rec.exit(loop.runId), 90_000);
     assert.equal(rec.exit(loop.runId).data.reason, 'cpu-limit', JSON.stringify(rec.exit(loop.runId).data));
+    assert.equal(rec.exit(loop.runId).data.cpuLimitMs, 2000);
 
     const waiting = await manager.start({ owner: 'student-1', problemId: `prompt-${language}`, language, files: PROGRAMS[language], config: { cpuTimeMs: 2000 } });
     await rec.until(() => rec.text(waiting.runId, 'stdout').includes('이름을 입력하세요: '), 90_000);

@@ -1,4 +1,5 @@
 import { api, el, action, clear, badge } from './dom.mjs';
+import { svgIcon } from './icons.mjs';
 import { DB_SETUP_GUIDES } from './db-setup-guide.mjs';
 
 // The procedure is shown, never performed: students must be able to repeat it at the competition.
@@ -22,7 +23,7 @@ const ENGINES = [
   { engine: 'mssql', title: 'MSSQL · C# 대회', summary: '.\\SQLEXPRESS · SQL Server 및 Windows 인증 모드 · sa 로그인' },
   { engine: 'mysql', title: 'MySQL · Java 대회', summary: 'localhost:3306 · root 로그인' }
 ];
-const ICONS = { pass: '✔', fail: '✖', warn: '!', skip: '–' };
+const ICONS = { pass: 'checkCircle', fail: 'error', warn: 'warning', skip: 'minus' };
 const STATUS_TEXT = { pass: '통과', fail: '실패', warn: '확인 권장', skip: '확인 못 함' };
 
 export function renderDbCheck(section, { onError } = {}) {
@@ -39,7 +40,7 @@ export function renderDbCheck(section, { onError } = {}) {
         state.textContent = `${new Date(result.checkedAt).toLocaleTimeString()} 점검${result.version ? ` · 버전 ${result.version}` : ''}`;
         for (const item of result.items) {
           const row = el('li', `db-check-item ${item.status}`);
-          row.append(el('span', 'db-check-icon', ICONS[item.status] || '?'), el('span', 'db-check-label', item.label), el('span', 'small-muted', `${STATUS_TEXT[item.status] || item.status}${item.detail ? ` · ${item.detail}` : ''}`));
+          row.append(svgIcon(ICONS[item.status] || 'info', 'db-check-icon'), el('span', 'db-check-label', item.label), el('span', 'small-muted', `${STATUS_TEXT[item.status] || item.status}${item.detail ? ` · ${item.detail}` : ''}`));
           if (item.fix) row.append(el('p', 'db-check-fix', item.fix));
           list.append(row);
         }

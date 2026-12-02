@@ -36,7 +36,7 @@ test('교사는 문제 메타데이터·예제를 저장하고 세 종류 테스
     if (channel === 'workspace:save') { saved = structuredClone(payload.workspace); return { revision: payload.revision + 1 }; }
     throw new Error(channel);
   } } };
-  const host = new Element('main'); global.document = { createElement: tag => new Element(tag), getElementById: () => host, body: host };
+  const host = new Element('main'); global.document = { createElement: tag => new Element(tag), createElementNS: (_namespace, tag) => new Element(tag), getElementById: () => host, body: host };
   global.localStorage = { getItem: () => null, setItem() {} }; global.confirm = () => true;
   const { renderTeacherWorkspace, flushWorkspace, disposeWorkspaceEditor } = await import('../src/teacher-workspace.mjs');
   t.after(disposeWorkspaceEditor);
@@ -50,7 +50,7 @@ test('교사는 문제 메타데이터·예제를 저장하고 세 종류 테스
   };
   edit('학습 목표', '입출력을 이해한다.'); edit('난이도', 'beginner', 'change');
   assert.ok(host.find(node => node.textContent === '입출력을 이해한다.'));
-  await click(host.find(node => node.textContent === '+ 예제 추가'));
+  await click(host.find(node => node.textContent === '예제 추가'));
   edit('예제 입력', '한글'); edit('예제 출력', '<script>표시만</script>');
   for (const type of ['console', 'method', 'junit']) {
     const card = host.find(node => node.tag === 'div' && node.children.some(child => child.textContent === '테스트 복제')
@@ -64,13 +64,13 @@ test('교사는 문제 메타데이터·예제를 저장하고 세 종류 테스
   assert.equal(p.tests.length, 6); assert.equal(new Set(p.tests.map(item => item.id)).size, 6);
   for (let i = 0; i < 6; i += 2) { const { id: a, ...before } = p.tests[i], { id: b, ...after } = p.tests[i + 1]; assert.deepEqual(after, before); }
 
-  await click(host.find(node => node.textContent === '+ Python 문제 추가'));
-  await click(host.find(node => node.textContent === '+ 함수 테스트'));
-  await click(host.find(node => node.textContent === '+ unittest 테스트'));
-  assert.ok(!host.find(node => node.textContent === '+ 클래스/JUnit 테스트'));
-  await click(host.find(node => node.textContent === '+ C# 문제 추가'));
-  await click(host.find(node => node.textContent === '+ 메서드 테스트'));
-  assert.ok(!host.find(node => node.textContent === '+ unittest 테스트'));
+  await click(host.find(node => node.textContent === 'Python 문제 추가'));
+  await click(host.find(node => node.textContent === '함수 테스트 추가'));
+  await click(host.find(node => node.textContent === 'unittest 테스트 추가'));
+  assert.ok(!host.find(node => node.textContent === '클래스/JUnit 테스트 추가'));
+  await click(host.find(node => node.textContent === 'C# 문제 추가'));
+  await click(host.find(node => node.textContent === '메서드 테스트 추가'));
+  assert.ok(!host.find(node => node.textContent === 'unittest 테스트 추가'));
   await flushWorkspace();
   const [, python, csharp] = saved.lessons[0].problems;
   assert.equal(python.settings.language, 'python');

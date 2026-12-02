@@ -209,7 +209,7 @@ test('교사 옵션 화면: 켜면 하위 옵션이 나타나고 언어·DB·미
   const original = { window: global.window, document: global.document };
   t.after(() => Object.assign(global, original));
   global.window = { classTime: { invoke: async () => ({}) } };
-  global.document = { createElement: tag => new Element(tag), getElementById: () => null, body: new Element('body') };
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_namespace, tag) => new Element(tag), getElementById: () => null, body: new Element('body') };
   const { renderExternalIdeOptions, renderExternalIdePanel } = await import('../src/shared/external-ide.mjs');
   const problem = { settings: {}, files: [] };
   let changes = 0, previews = 0, host;
