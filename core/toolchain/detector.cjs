@@ -111,7 +111,19 @@ function createDetector({ platform = process.platform, env = process.env, exec =
     return collect('csharp', candidates);
   }
 
-  const detectors = { java, python, csharp };
+  function c() {
+    const candidates = [];
+    for (const dir of pathDirs) if (isFile(path.join(dir, win ? 'gcc.exe' : 'gcc')) && /[\\/]bin$/i.test(dir)) candidates.push({ root: path.dirname(dir), origin: 'PATH' });
+    const drives = ['C:\\'];
+    for (const base of drives) for (const rel of ['mingw64', 'winlibs\\mingw64', 'msys64\\ucrt64', 'msys64\\mingw64', 'TDM-GCC-64', 'MinGW']) candidates.push({ root: path.join(base, rel), origin: 'folder' });
+    for (const base of programFiles) {
+      for (const rel of ['CodeBlocks\\MinGW', 'Dev-Cpp\\MinGW64', 'mingw64']) candidates.push({ root: path.join(base, rel), origin: 'folder' });
+      for (const name of subdirs(path.join(base, 'mingw-w64'))) candidates.push({ root: path.join(base, 'mingw-w64', name, 'mingw64'), origin: 'folder' });
+    }
+    return collect('c', candidates);
+  }
+
+  const detectors = { java, python, csharp, c };
   return {
     detect(language) {
       if (!detectors[language]) throw new Error(`지원하지 않는 언어: ${language}`);

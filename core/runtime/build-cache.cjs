@@ -8,6 +8,8 @@
 //       .classtime/out/                   compiled classes / app.dll
 //       .classtime/lib/                   the problem's JARs
 //       .classtime/Launcher.java          Java prompt-flushing launcher (§3.4)
+//       .classtime/out/program.exe        C/C++ (R5): GCC, statically linked
+//       .classtime/classtime_console.h    C/C++ interactive runs: unbuffered stdout/stderr (§3.4)
 // Same sources + toolchain + settings → no compile ("다시 실행하면 컴파일을 건너뜀").
 const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
@@ -19,9 +21,27 @@ const { parseDiagnostics } = require('./diagnostics.cjs');
 const { JAVA_LAUNCHER, LAUNCHER_VERSION } = require('./java-launcher.cjs');
 
 const CACHE_VERSION = 2, BUILD_LIMIT = 60_000;
-const MEMORY = { javac: 768, python: 512, csharpCompile: 1024 };
-const LANGUAGES = new Set(['java', 'python', 'csharp']);
-const safe = value => String(value).replace(/[^\w.-]+/g, '_').slice(0, 80) || '_';
+const MEMORY = { javac: 768, python: 512, csharpCompile: 1024, gcc: 1024 };
+const LANGUAGES = new Set(['java', 'python', 'csharp', 'c', 'cpp']);
+const NATIVE = new Set(['c', 'cpp']);
+const SOURCE = { c: /\.c$/i, cpp: /\.(cpp|cc|cxx|c\+\+)$/i };
+// Injected with -include into interactive runs only: Windows' CRT has no line buffering, so without it
+// printf("이름: ") stays in the buffer while scanf waits. Grading builds never include it.
+const CONSOLE_SHIM = `/* ClassTime: interactive console (docs/RUNTIME_DESIGN.md §3.4) */
+#include <stdio.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+static void __attribute__((constructor)) classtime_console_unbuffered(void) {
+  setvbuf(stdout, NULL, _IONBF, 0);
+  setvbuf(stderr, NULL, _IONBF, 0);
+}
+#ifdef __cplusplus
+}
+#endif
+`;
+// Folder names stay short (Windows MAX_PATH): long ids such as "teacher-<uuid>" become a 16-character hash.
+const safe = value => { const text = String(value).replace(/[^\w.-]+/g, '_'); return text.length <= 24 ? (text || '_') : createHash('sha256').update(String(value)).digest('hex').slice(0, 16); };
 const sha = value => createHash('sha256').update(value).digest('hex');
 
 /** Which toolchain builds and runs this language, and how it identifies itself (part of the cache key). */
@@ -39,6 +59,14 @@ async function resolveToolchain(language, toolchains) {
       bin = { java: path.join(home, 'bin', 'java.exe'), javac: path.join(home, 'bin', 'javac.exe') };
     }
     return { id: `java:${version}:${home}`, root: home, ...bin, version };
+  }
+  if (NATIVE.has(language)) {
+    const gccRoot = toolchains.c;
+    if (!gccRoot || !fsSync.existsSync(gccRoot)) throw new Error('C/C++ 컴파일러(GCC) 실행 환경이 없습니다. 앱 설정 › 실행 환경에서 설치하거나 이 PC의 MinGW GCC를 가져오세요.');
+    const inspected = require('../toolchain/layout.cjs').inspect('c', gccRoot)[0];
+    if (!inspected.complete) throw new Error(`GCC 구성이 완전하지 않습니다: ${inspected.missing.join(', ')}`);
+    const bin = name => path.join(path.resolve(gccRoot), 'bin', process.platform === 'win32' ? `${name}.exe` : name);
+    return { id: `gcc:${inspected.version}:${path.resolve(gccRoot)}`, root: path.resolve(gccRoot), version: inspected.version, compiler: { c: bin('gcc'), cpp: bin('g++') }[language] };
   }
   const root = toolchains[language];
   if (!root || !fsSync.existsSync(root)) {
@@ -106,8 +134,8 @@ function createBuildCache({ root }) {
    * @param batch  (options) → result of one sandboxed batch run (compile steps); options as runInSandbox
    * @returns { ok, cached, output, diagnostics, work, toolchain, launch: (config) → { binary, args, roots, language } }
    */
-  async function prepare({ owner, problemId, language, files, libraries = [], settings = {}, toolchains = {}, rebuild = false, batch, signal, csharpMethodsOnly = false }) {
-    if (!LANGUAGES.has(language)) throw new Error('실행 세션은 Java·Python·C#을 지원합니다.');
+  async function prepare({ owner, problemId, language, files, libraries = [], settings = {}, toolchains = {}, rebuild = false, batch, signal, csharpMethodsOnly = false, consoleShim = false }) {
+    if (!LANGUAGES.has(language)) throw new Error('실행 세션은 Java·Python·C#·C·C++를 지원합니다.');
     if (!Array.isArray(files) || !files.length || files.length > 100) throw new Error('소스 파일은 1~100개여야 합니다.');
     for (const file of files) {
       if (!validSourcePath(file.path) || file.path.split('/')[0].toLowerCase() === '.classtime') throw new Error(`잘못된 파일 경로: ${file.path}`);
@@ -117,7 +145,7 @@ function createBuildCache({ root }) {
     const toolchain = await resolveToolchain(language, toolchains);
     const place = locate(owner, problemId);
     const internal = path.join(place.work, '.classtime'), out = path.join(internal, 'out');
-    const key = sha(JSON.stringify([CACHE_VERSION, LAUNCHER_VERSION, language, toolchain.id, settings.javaVersion ?? null, csharpMethodsOnly,
+    const key = sha(JSON.stringify([CACHE_VERSION, LAUNCHER_VERSION, language, toolchain.id, settings.javaVersion ?? null, csharpMethodsOnly, NATIVE.has(language) && consoleShim,
       files.map(f => [f.path, f.content]).sort((a, b) => a[0] < b[0] ? -1 : 1), libraries.map(l => l.sha256)]));
     const previous = await readMeta(place.meta);
     await fs.mkdir(place.work, { recursive: true });
@@ -141,7 +169,7 @@ function createBuildCache({ root }) {
     if (cached) result = { ok: true, output: previous.output || '', diagnostics: previous.diagnostics || [] };
     else {
       await fs.rm(out, { recursive: true, force: true }); await fs.mkdir(out, { recursive: true });
-      result = await build({ language, files, toolchain, work: place.work, internal, out, libPaths, settings, batch, signal, csharpMethodsOnly });
+      result = await build({ language, files, toolchain, work: place.work, internal, out, libPaths, settings, batch, signal, csharpMethodsOnly, consoleShim });
       await fs.writeFile(place.meta, JSON.stringify({ key, ok: result.ok, output: result.output, diagnostics: result.diagnostics, sources: files.map(f => f.path), builtAt: new Date().toISOString() }));
     }
     const launch = (config = {}, work = place.work) => {
@@ -157,15 +185,24 @@ function createBuildCache({ root }) {
         // -u: unbuffered, so prompts appear before input(); -E -s instead of -I keeps the script folder on sys.path (R2).
         return { binary: toolchain.python, roots: [toolchain.root], language, args: ['-E', '-s', '-B', ...(config.batch ? [] : ['-u']), '-X', 'utf8', path.join(work, ...entry.path.split('/')), ...args] };
       }
+      if (NATIVE.has(language)) return { binary: path.join(work, '.classtime', 'out', 'program.exe'), roots: [], language: 'native', args };
       return { binary: toolchain.dotnet, roots: [toolchain.root], language, args: [path.join(work, '.classtime', 'out', 'app.dll'), ...args] };
     };
     return { ...result, cached, work: place.work, toolchain: { id: toolchain.id, version: toolchain.version || toolchain.sdkVersion || null }, launch };
   }
 
-  async function build({ language, files, toolchain, work, internal, out, libPaths, settings, batch, signal, csharpMethodsOnly }) {
-    const run = (binary, args, memoryMb) => batch({ binary, args, cwd: work, input: '', limit: BUILD_LIMIT, signal, roots: [toolchain.root], language, memoryMb });
+  async function build({ language, files, toolchain, work, internal, out, libPaths, settings, batch, signal, csharpMethodsOnly, consoleShim }) {
+    const run = (binary, args, memoryMb) => batch({ binary, args, cwd: work, input: '', limit: BUILD_LIMIT, signal, roots: [toolchain.root], language: NATIVE.has(language) ? 'c' : language, memoryMb });
     let ran;
-    if (language === 'java') {
+    if (NATIVE.has(language)) {
+      // Relative paths, so messages read "main.c:3:5: error: …". Headers are found next to the sources.
+      const sources = files.filter(f => SOURCE[language].test(f.path)).map(f => f.path);
+      if (!sources.length) return { ok: false, output: `컴파일할 ${language === 'c' ? '.c' : '.cpp'} 파일이 없습니다.`, diagnostics: [] };
+      const shim = [];
+      if (consoleShim) { await fs.writeFile(path.join(internal, 'classtime_console.h'), CONSOLE_SHIM, 'utf8'); shim.push('-include', path.join(internal, 'classtime_console.h')); }
+      ran = await run(toolchain.compiler, [language === 'c' ? '-std=c17' : '-std=c++17', '-O0', '-g', '-Wall', '-fdiagnostics-color=never', '-finput-charset=UTF-8', '-fexec-charset=UTF-8',
+        '-static', ...shim, '-o', path.join(out, 'program.exe'), ...sources, '-lm'], MEMORY.gcc);
+    } else if (language === 'java') {
       const launcher = path.join(internal, 'Launcher.java'); await fs.writeFile(launcher, JAVA_LAUNCHER, 'utf8');
       const sources = files.filter(f => f.path.endsWith('.java')).map(f => path.join(work, ...f.path.split('/')));
       const release = settings.javaVersion ? ['--release', String(Math.max(8, settings.javaVersion))] : [];
@@ -211,7 +248,7 @@ function createBuildCache({ root }) {
 function cleanWork(text, work, files = []) {
   const known = new Set(files.map(f => f.path.toLowerCase()));
   return String(text).split(work + path.sep).join('')
-    .replace(/\b[A-Z]:\\((?:[^\\\r\n:"*?<>|]+\\)*[^\\\r\n:"*?<>|]+\.(?:java|cs|py))\b/g, (all, rest) => known.has(rest.replace(/\\/g, '/').toLowerCase()) ? rest.replace(/\\/g, '/') : all);
+    .replace(/\b[A-Z]:\\((?:[^\\\r\n:"*?<>|]+\\)*[^\\\r\n:"*?<>|]+\.(?:java|cs|py|c|cpp|cc|cxx|h|hpp))\b/g, (all, rest) => known.has(rest.replace(/\\/g, '/').toLowerCase()) ? rest.replace(/\\/g, '/') : all);
 }
 
 module.exports = { createBuildCache, resolveToolchain, compileCsharp, pickJavaMain, javaMainClasses, pythonEntry, cleanWork };

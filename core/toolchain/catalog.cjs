@@ -6,7 +6,9 @@ const RAW = require('./catalog.json');
 const LANGUAGE_INFO = Object.freeze({
   java: { label: 'Java', tier: 1, product: 'JDK' },
   python: { label: 'Python', tier: 1, product: 'Python' },
-  csharp: { label: 'C#', tier: 1, product: '.NET SDK' }
+  csharp: { label: 'C#', tier: 1, product: '.NET SDK' },
+  // R5: one GCC (WinLibs MinGW-w64) builds both C and C++ problems.
+  c: { label: 'C/C++', tier: 2, product: 'GCC (MinGW-w64)' }
 });
 const HASH_LENGTH = { sha256: 64, sha512: 128 };
 

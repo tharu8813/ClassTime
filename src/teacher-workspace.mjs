@@ -16,7 +16,10 @@ let activeProblem = null, workbench = null, teacherRun = null;
 const starters = {
   java: { label: 'Java', path: 'Main.java', helper: 'Helper.java', content: 'public class Main {\n    public static void main(String[] args) {\n    }\n}\n' },
   python: { label: 'Python', path: 'main.py', helper: 'helper.py', content: 'def main():\n    pass\n\n\nif __name__ == "__main__":\n    main()\n' },
-  csharp: { label: 'C#', path: 'Program.cs', helper: 'Helper.cs', content: 'public class Program\n{\n    public static void Main()\n    {\n    }\n}\n' }
+  csharp: { label: 'C#', path: 'Program.cs', helper: 'Helper.cs', content: 'public class Program\n{\n    public static void Main()\n    {\n    }\n}\n' },
+  // R5: C/C++ (GCC) — console tests only.
+  c: { label: 'C', path: 'main.c', helper: 'helper.c', content: '#include <stdio.h>\n\nint main(void) {\n    return 0;\n}\n' },
+  cpp: { label: 'C++', path: 'main.cpp', helper: 'helper.cpp', content: '#include <iostream>\n\nint main() {\n    return 0;\n}\n' }
 };
 export function disposeWorkspaceEditor() { teacherRun?.dispose(); teacherRun = null; workbench?.dispose(); workbench = null; }
 window.addEventListener('beforeunload', event => {
@@ -379,7 +382,7 @@ export function renderTeacherWorkspace(outer, monaco) {
       if (ide) {
         const consoleView = ide.clearPanel('console');
         // R3: the teacher runs the problem files interactively, exactly like a student would.
-        if (!problem.externalIde?.enabled && ['java', 'python', 'csharp'].includes(problemLanguage) && typeof api.onRunEvent === 'function') {
+        if (!problem.externalIde?.enabled && ['java', 'python', 'csharp', 'c', 'cpp'].includes(problemLanguage) && typeof api.onRunEvent === 'function') {
           teacherRun?.dispose();
           const ids = { lessonId: lesson.id, problemId: problem.id };
           teacherRun = createRunConsole(consoleView, {
@@ -435,7 +438,7 @@ export function renderTeacherWorkspace(outer, monaco) {
         (problem.tests ||= []).push({ id: crypto.randomUUID(), type, weight: 1, required: true, ...fields });
         problem.type = problemType; problem.gradingVersion = (problem.gradingVersion || 1) + 1; changed(); render();
       }
-      if (!external && starter) {
+      if (!external && starter && !['c', 'cpp'].includes(problemLanguage)) {
         const python = problemLanguage === 'python';
         tests.append(action(python ? '+ 함수 테스트' : '+ 메서드 테스트', () => addTest('method', {
           visibility: 'public', className: python ? 'main' : problemLanguage === 'csharp' ? 'Program' : 'Main',

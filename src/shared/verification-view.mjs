@@ -4,7 +4,7 @@
 export function runtimeSummary(verification) {
   const runtime = verification?.runtime;
   if (!runtime) return '실행 환경 기록 없음';
-  const labels = { java: 'Java', python: 'Python', csharp: '.NET SDK' };
+  const labels = { java: 'Java', python: 'Python', csharp: '.NET SDK', c: 'GCC', cpp: 'GCC' };
   const parts = runtime.environments ? [...new Set(runtime.environments.map(item => `${labels[item.language] || 'Java'} ${item.javaVersion || item.version || '버전 미상'}`))]
     : [runtime.javaVersion && runtime.javaVersion !== 'unknown' ? `Java ${runtime.javaVersion}` : 'Java 버전 미상'];
   if (!runtime.environments && runtime.jdk && runtime.jdk !== 'system') parts.push('지정 JDK');

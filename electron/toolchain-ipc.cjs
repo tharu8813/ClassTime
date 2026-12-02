@@ -4,7 +4,7 @@
 
 function registerToolchainHandlers(ipcMain, dialog, manager, { log = () => {} } = {}) {
   const language = value => {
-    if (!['java', 'python', 'csharp'].includes(value)) throw new Error('지원하지 않는 언어입니다.');
+    if (!['java', 'python', 'csharp', 'c'].includes(value)) throw new Error('지원하지 않는 언어입니다.');
     return value;
   };
   const progress = (event, lang) => data => {
@@ -37,7 +37,7 @@ function registerToolchainHandlers(ipcMain, dialog, manager, { log = () => {} } 
     if (choice.canceled || !choice.filePaths[0]) return null;
     const candidates = manager.detector.inspectFolder(lang, choice.filePaths[0]).filter(item => item.complete);
     if (!candidates.length) {
-      const hint = { java: 'bin\\javac.exe가 있는 JDK 폴더', python: 'python.exe가 있는 폴더', csharp: 'dotnet.exe와 sdk 폴더가 있는 .NET 폴더' }[lang];
+      const hint = { java: 'bin\\javac.exe가 있는 JDK 폴더', python: 'python.exe가 있는 폴더', csharp: 'dotnet.exe와 sdk 폴더가 있는 .NET 폴더', c: 'bin\\gcc.exe가 있는 MinGW-w64 폴더 (예: C:\\mingw64)' }[lang];
       throw new Error(`사용할 수 있는 실행 환경이 아닙니다. ${hint}를 선택하세요.`);
     }
     return wrap('실행 환경 가져오기 실패', () => manager.importDetected(lang, candidates[0].root, candidates[0].version, { manual: true, onProgress: progress(event, lang) }));

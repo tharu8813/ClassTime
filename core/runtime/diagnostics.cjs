@@ -48,9 +48,19 @@ function pythonDiagnostics(text, files) {
   return list;
 }
 
+/** GCC / G++: "main.c:3:5: error: …", "fatal error:", "warning:"; notes are folded into nothing. */
+function gccDiagnostics(text, files) {
+  const list = [];
+  for (const m of String(text).matchAll(/^(.+?\.(?:c|cpp|cc|cxx|h|hpp)):(\d+):(?:(\d+):)?\s*(fatal error|error|warning):\s*(.*)$/gim)) {
+    const file = matchFile(m[1], files); if (!file) continue;
+    list.push({ file, line: Number(m[2]), column: Number(m[3] || 1), severity: m[4].toLowerCase() === 'warning' ? 'warning' : 'error', message: m[5].trim() });
+  }
+  return list;
+}
+
 function parseDiagnostics(language, text, files) {
-  const parse = { java: javaDiagnostics, csharp: csharpDiagnostics, python: pythonDiagnostics }[language];
+  const parse = { java: javaDiagnostics, csharp: csharpDiagnostics, python: pythonDiagnostics, c: gccDiagnostics, cpp: gccDiagnostics }[language];
   return parse ? parse(text || '', files || []).slice(0, MAX) : [];
 }
 
-module.exports = { parseDiagnostics, javaDiagnostics, csharpDiagnostics, pythonDiagnostics };
+module.exports = { parseDiagnostics, javaDiagnostics, csharpDiagnostics, pythonDiagnostics, gccDiagnostics };

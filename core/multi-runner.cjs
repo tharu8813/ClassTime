@@ -132,9 +132,13 @@ async function withPrepared(language, code, toolchains, callback) {
 // Python and C# run inside the Windows sandbox with ClassTime's own toolchains whenever the
 // app requires isolation; the unisolated paths below remain for C/C++ and for tests.
 const sandboxed = (language, toolchains) => (language === 'python' || language === 'csharp') && toolchains.requireIsolation;
+// R5: C/C++ use the same isolated build/run as run sessions and grading (core/runtime/judge.cjs).
+const nativeIsolated = (language, toolchains) => (language === 'c' || language === 'cpp') && toolchains.requireIsolation;
+const nativeFiles = (language, code) => [{ id: 'main', path: language === 'c' ? 'main.c' : 'main.cpp', content: code }];
 async function executeCode({ language, code, input = '', toolchains = {} }) {
   if (language === 'java' && (toolchains.sandboxRoot || toolchains.requireIsolation)) return require('./java-engine.cjs').runJava({ files: [{ id: 'main', path: 'Main.java', content: code }], settings: { comparison: 'trim-lines' }, toolchains, input });
   if (sandboxed(language, toolchains)) return require('./sandboxed-runner.cjs').executeSandboxed({ language, code, input, toolchains });
+  if (nativeIsolated(language, toolchains)) return require('./runtime/judge.cjs').runProblem({ files: nativeFiles(language, code), settings: { language, timeLimitMs: TIME_LIMIT, memoryMb: 256 }, toolchains, input });
   if (typeof input !== 'string' || input.length > 10000) throw new Error('입력은 10,000자 이하여야 합니다.');
   return withPrepared(language, code, toolchains, async prep => prep.compile
     ? { stage: 'compile', ...prep.compile }
@@ -147,6 +151,12 @@ async function gradeCode({ language, code, tests, toolchains = {} }) {
     return { ...result, details: result.details.map((d, i) => ({ ...d, number: i + 1 })) };
   }
   if (sandboxed(language, toolchains)) return require('./sandboxed-runner.cjs').gradeSandboxed({ language, code, tests, toolchains });
+  if (nativeIsolated(language, toolchains)) {
+    const result = await require('./runtime/judge.cjs').judge({ files: nativeFiles(language, code), problem: { points: 1 }, toolchains,
+      tests: tests.map((t, i) => ({ ...t, id: String(i), type: 'console', weight: 1, required: true, visibility: t.visibility || 'public' })),
+      settings: { language, comparison: 'trim-lines', timeLimitMs: TIME_LIMIT, memoryMb: 256 } });
+    return { ...result, details: result.details.map((d, i) => ({ ...d, number: i + 1, expectedOutput: tests[i]?.expectedOutput })) };
+  }
   if (!Array.isArray(tests) || !tests.length || tests.length > 30) throw new Error('테스트 케이스는 1~30개여야 합니다.');
   for (const t of tests) if (typeof t.input !== 'string' || t.input.length > 10000 || typeof t.expectedOutput !== 'string' || t.expectedOutput.length > 10000) throw new Error('테스트 형식 오류');
   return withPrepared(language, code, toolchains, async prep => {

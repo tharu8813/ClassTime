@@ -1,4 +1,5 @@
 import { el, action, clear } from './dom.mjs';
+import { crashNote } from './check-result.mjs';
 
 // R3 (docs/RUNTIME_DESIGN.md §3.7): the console panel as a terminal. Output streams in as the
 // program prints; the input line at the bottom sends a line on Enter (Ctrl+Z / Ctrl+D = end of
@@ -86,7 +87,8 @@ export function createRunConsole(host, api, hooks = {}) {
       setRunning(false);
       const cpu = Number.isFinite(data.cpuMs) ? ` · CPU ${(data.cpuMs / 1000).toFixed(2)}초` : '';
       const note = REASONS[data.reason];
-      if (data.reason === 'normal') system(`— 프로그램이 끝났습니다 · 종료 코드 ${data.exitCode}${cpu}`);
+      if (data.reason === 'normal' && crashNote(data.exitCode)) system(`— 비정상 종료: ${crashNote(data.exitCode)}${cpu}`);
+      else if (data.reason === 'normal') system(`— 프로그램이 끝났습니다 · 종료 코드 ${data.exitCode}${cpu}`);
       else system(`— ${note || data.reason}${data.message ? ` ${data.message}` : ''}${data.exitCode !== null && data.exitCode !== undefined && !['build-failed', 'stopped', 'cpu-limit', 'idle-timeout', 'output-limit'].includes(data.reason) ? ` · 종료 코드 ${data.exitCode}` : ''}${cpu}`);
       if (data.diagnostics?.length && data.reason !== 'build-failed') hooks.onDiagnostics?.(data.diagnostics, { runtime: true });
       setStatus(data.reason === 'normal' ? `종료 코드 ${data.exitCode}${cpu}` : (data.reason === 'build-failed' ? '빌드 오류' : note || '종료'), data.reason === 'normal' && data.exitCode === 0 ? '' : 'warn');

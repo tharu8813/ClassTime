@@ -141,7 +141,7 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
       if (payload.mode !== 'check') throw new Error('외부 IDE 풀이 문제입니다. [열어 보기]로 연 프로젝트를 IDE에서 실행(F5)하세요. [학생 로컬 테스트]는 그 프로젝트로 모든 테스트를 채점합니다.');
       return checkTeacherProject(workspace, lesson, problem, settings);
     }
-    if (!supportsGrading(settings.language)) throw new Error('워크스페이스 실행과 채점은 Java·Python·C#을 지원합니다.');
+    if (!supportsGrading(settings.language)) throw new Error('워크스페이스 실행과 채점은 Java·Python·C#·C·C++를 지원합니다.');
     execution = new AbortController();
     try {
       if (runs?.running) await runs.stopAll();

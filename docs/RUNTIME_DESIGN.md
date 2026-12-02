@@ -478,6 +478,53 @@ R1·R2를 먼저 하는 이유: 실행 세션(R3)은 "어떤 런타임을 어디
 
 ---
 
+## R5 구현 메모 (2026-12-02)
+
+**구현 위치:**
+- 툴체인: `core/toolchain/catalog.json`·`catalog.cjs`, 검사 `layout.cjs`, 감지 `detector.cjs`, 가져오기·실행 확인 `installer.cjs`
+- 빌드·실행: `core/runtime/build-cache.cjs`, 진단 `diagnostics.cjs`, 채점 `judge.cjs`
+- 이전(v0.2) 경로: `core/multi-runner.cjs`
+- 실행 도우미: `native/ClassTimeSandbox.cs`
+- 화면: 교사 `src/teacher-workspace.mjs`, 학생 `src/student-workspace.mjs`, 비정상 종료 문구 `src/shared/check-result.mjs`
+- 테스트: `tests/native-runtime.test.cjs`
+
+**툴체인**
+- GCC 하나(키 `c`)로 C와 C++를 모두 빌드한다. 앱 설정 › 실행 환경에 "C/C++ · GCC (MinGW-w64)" 카드가 생긴다.
+- 카탈로그: WinLibs GCC 16.2.0 (MinGW-w64 UCRT, POSIX 스레드, LLVM 없음, 276MB). 주소·크기·SHA-256은 GitHub 릴리스 API에서 확인했다.
+- 감지 위치: PATH의 `…\bin\gcc.exe`, `C:\mingw64`, `C:\winlibs\mingw64`, MSYS2(`ucrt64`, `mingw64`), TDM-GCC, Code::Blocks·Dev-C++의 MinGW. 실행하지 않고 `bin`의 gcc·g++·as·ld와 `lib/gcc/<대상>/<버전>`으로 확인한다.
+- 실행 확인: C·C++ 인사 프로그램을 정적 링크로 빌드해 실행한다.
+- 가져오기: GCC 자체의 문서(`share/doc`·`man`·`info`·`locale`)는 복사하지 않는다.
+
+**빌드·실행**
+- 빌드 명령: `-std=c17`/`-std=c++17 -O0 -g -Wall -finput-charset=UTF-8 -fexec-charset=UTF-8 -static`. 문제 폴더의 헤더(`#include "util.h"`)를 쓸 수 있다.
+- 정적 링크라 실행에 GCC 런타임 DLL이 필요 없다. 프로그램은 `native` 환경(PATH에 System32만)으로 격리 실행한다.
+- 대화형 실행: `-include classtime_console.h`가 stdout·stderr를 버퍼 없이 쓴다(§3.4). Windows CRT에는 줄 버퍼가 없어, 이것이 없으면 `printf("이름: ")`가 `scanf`가 끝날 때까지 보이지 않는다. 채점 빌드에는 넣지 않는다(빌드 캐시 키에 포함).
+- 진단: `main.c:3:5: error:`·`fatal error`·`warning` → 편집기 빨간 줄과 진단 탭
+- 비정상 종료: Windows 예외 코드를 학생이 알아볼 수 있게 표시한다(`0xC0000005` 잘못된 메모리 접근, `0xC00000FD` 스택 오버플로, `0xC0000094` 0으로 나눔 등).
+- 채점: C·C++는 콘솔 테스트만 지원한다(2등급). 메서드 테스트는 교사 화면에서 숨기고, 스키마에서도 막는다.
+- 이전(v0.2) 다섯 언어 실습 화면의 C·C++ 실행·채점도 앱이 격리를 요구하면 같은 격리 경로로 실행한다. 이제 Windows에서는 다섯 언어 모두 격리 실행된다.
+
+**발견해 고친 것**
+- **AppContainer 임시 폴더:** GCC(cc1·as·ld)는 `TEMP` 대신 Windows `GetTempPath()`를 쓴다. AppContainer에서는 이것이 `%LOCALAPPDATA%\Packages\<컨테이너>\AC\Temp`를 돌려주는데, 격리 환경의 LOCALAPPDATA는 작업 폴더이므로 그 폴더가 없어 빌드가 실패했다. 도우미가 실행 동안 그 폴더를 작업 폴더 안에 만들고 끝나면 지운다.
+- **경로 길이:** 위 폴더를 실제 경로로 만들면, 빌드 폴더가 깊을 때(교사 워크스페이스 + UUID 2개) Windows 경로 길이 제한(260자)을 넘었다. 도우미는 작업 폴더의 임시 드라이브 문자로 만들고, 빌드 캐시는 긴 ID를 16자 해시로 줄인다.
+
+**검증(이 PC)**
+- GCC 설치: 앱의 설치 기능으로 내려받기 → 해시 확인 → 압축 해제 → C·C++ 실행 확인 → 등록까지 했다(시험용 저장소 `CLASSTIME_TOOLCHAINS`. 사용자의 실제 저장소는 건드리지 않음. 설치 후 968MB).
+- 자동 테스트(`CLASSTIME_TEST_GCC`로 GCC 지정. 없으면 건너뜀):
+  - C·C++ 대화형 실행: "이름을 입력하세요:"가 입력 전에 도착, 입력에 바로 응답(여러 파일 + 헤더), 다시 실행 시 빌드 생략, CPU 제한, 컴파일 오류·경고 진단
+  - C 채점: 통과·오답(부분 점수), 잘못된 메모리 접근(`0xC0000005`), 시간 초과, 컴파일 오류(학생 책임)
+  - 격리: 작업 폴더 밖 파일 읽기·쓰기 차단, 작업 폴더 쓰기 허용
+  - 이전(v0.2) C++ 실행·채점의 격리
+  - 다른 언어의 실행 세션 테스트도 모두 통과(도우미 변경의 회귀 없음)
+- 실제 학생 앱: 실행 환경에 "GCC 16.2.0 사용 중", C 대화형 실행(첫 빌드 포함 0.48초에 프롬프트), C 10점·C++ 10점, 포인터 오류 문제에서 "비정상 종료: 잘못된 메모리 접근 · 0xC0000005"
+- 실제 교사 앱: [+ C 문제 추가]·[+ C++ 문제 추가], C/C++ 문제는 [+ 콘솔 테스트]만 표시, 시작 코드 실행
+- 전체 테스트 269개 중 263개 통과, 실패 0개, 6개 건너뜀(격리 이전의 C/C++ 테스트로, PATH에 GCC가 있을 때만 실행)
+
+**남은 것**
+- 실제 GCC 내려받기 설치는 시험용 저장소에서만 했다. 앱 설정 화면의 [내려받기] 버튼으로는 해 보지 않았다(같은 설치 기능을 씀).
+- 32비트 MinGW(오래된 Dev-C++ 등)는 감지는 하지만 확인하지 않았다.
+- C/C++ 언어 서버(clangd)와 디버거는 R7 범위이다.
+
 ## 7. 열린 결정 사항
 
 1. **기본 번들 범위:** 설치 파일에 Java만 넣을지(약 +200MB), 아무것도 넣지 않고 첫 실행 때 설치할지. → 권장: 학생용은 Java만 번들, 나머지는 첫 사용 시 설치 또는 팩.

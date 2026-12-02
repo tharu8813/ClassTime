@@ -217,6 +217,8 @@ function normalizeWorkspace(raw) {
   for (const lesson of result.lessons) for (const problem of lesson.problems) {
     const language = resolveSettings(result, lesson, problem).language;
     check(language === 'python' || !problem.tests.some(t => t.type === 'unittest'), 'unittest 테스트는 Python 문제에서만 쓸 수 있습니다.');
+    // R5: C/C++ are graded with console tests only (tier 2).
+    check(!['c', 'cpp'].includes(language) || problem.tests.every(t => t.type === 'console'), 'C·C++ 문제는 콘솔 테스트(입력·출력)만 쓸 수 있습니다.');
     const usesDb = problem.externalIde?.enabled && problem.externalIde.database.engine !== 'none';
     check(usesDb || !problem.tests.some(t => t.database), 'DB 검사는 DB를 쓰는 외부 IDE 문제에서만 쓸 수 있습니다.');
     check(problem.externalIde?.enabled || !problem.tests.some(t => t.type === 'gui'), '화면 테스트는 외부 IDE(Eclipse·Visual Studio) 문제에서만 쓸 수 있습니다.');

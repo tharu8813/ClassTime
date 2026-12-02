@@ -17,7 +17,7 @@ using System.Web.Script.Serialization;
 //
 // Request (JSON file, argv[0]):
 //   binary, args[], cwd            program to start; binary must be inside a root or cwd
-//   language                       java | python | csharp | native  → fixed environment block
+//   language                       java | python | csharp | c (GCC: bin on PATH) | native  → fixed environment block
 //   roots[]                        toolchain folders (legacy: "jdk")
 //   mode                           batch (wall-clock limit) | interactive (CPU limit, long wall cap)
 //   isolation                      appcontainer (default) | lowintegrity | job
@@ -161,7 +161,7 @@ internal static class ClassTimeSandbox {
         SortedDictionary<string,string> env=new SortedDictionary<string,string>(StringComparer.OrdinalIgnoreCase);
         string system=Environment.GetFolderPath(Environment.SpecialFolder.Windows);
         env["SystemRoot"]=system; env["WINDIR"]=system;
-        string bin=root==null?null:(language=="java"?Path.Combine(root,"bin"):root);
+        string bin=root==null?null:(language=="java"||language=="c"?Path.Combine(root,"bin"):root);
         env["PATH"]=(bin!=null?bin+";":"")+Path.Combine(system,"System32");
         foreach(string key in new string[]{"TEMP","TMP","USERPROFILE","LOCALAPPDATA","APPDATA","HOME"})env[key]=work;
         if(language=="java"&&root!=null)env["JAVA_HOME"]=root;
@@ -184,7 +184,7 @@ internal static class ClassTimeSandbox {
     static int Execute(Dictionary<string,object> request,string statusFile) {
         string cwd=Path.GetFullPath((string)request["cwd"]), binary=Path.GetFullPath((string)request["binary"]);
         string language=Text(request,"language","java"), mode=Text(request,"mode","batch"), isolation=Text(request,"isolation","appcontainer");
-        if(Array.IndexOf(new string[]{"java","python","csharp","native"},language)<0)throw new Exception("Invalid sandbox language");
+        if(Array.IndexOf(new string[]{"java","python","csharp","c","native"},language)<0)throw new Exception("Invalid sandbox language");
         if(Array.IndexOf(new string[]{"appcontainer","lowintegrity","job"},isolation)<0)throw new Exception("Invalid sandbox isolation");
         bool container=isolation=="appcontainer";
         List<string> roots=new List<string>();
@@ -201,7 +201,7 @@ internal static class ClassTimeSandbox {
         // GUI grading (C6): the program's windows go to a private desktop nobody looks at, so a re-grade of
         // many submissions does not flash forms and message boxes over the user's screen.
         object desktopValue; bool hiddenDesktop=!container&&request.TryGetValue("desktop",out desktopValue)&&desktopValue is bool&&(bool)desktopValue;
-        IntPtr desktop=IntPtr.Zero; string desktopName=null;
+        IntPtr desktop=IntPtr.Zero; string desktopName=null, containerTemp=null;
 
         string profileName="ClassTime.Run."+Guid.NewGuid().ToString("N");
         IntPtr sid=IntPtr.Zero,lowToken=IntPtr.Zero,lowSid=IntPtr.Zero,attrs=IntPtr.Zero,capsMemory=IntPtr.Zero,handlesMemory=IntPtr.Zero,envMemory=IntPtr.Zero,job=IntPtr.Zero;
@@ -222,6 +222,12 @@ internal static class ClassTimeSandbox {
                     if(!AppContainersCanRead(root)){Grant(root,identity,FileSystemRights.ReadAndExecute,false);granted.Add(root);}
                 }
                 Grant(cwd,identity,FileSystemRights.FullControl,false);workGranted=true;LowIntegrity(cwd);
+                // GetTempPath() of an AppContainer process is %LOCALAPPDATA%\Packages\<container>\AC\Temp, and
+                // LOCALAPPDATA is the work folder here, so that folder must exist inside it. GCC (cc1/as/ld) and
+                // other native tools ask Windows for their temp folder instead of reading TEMP. Created through the
+                // work folder's drive letter, so a deep work folder never exceeds MAX_PATH.
+                containerTemp=Path.Combine(workDrive+"\\","Packages",profileName);
+                Directory.CreateDirectory(Path.Combine(containerTemp,"AC","Temp"));
             } else if(isolation=="lowintegrity") {
                 // A Low integrity process may write only to Low-labelled objects: the work folder.
                 LowIntegrity(cwd);
@@ -295,6 +301,10 @@ internal static class ClassTimeSandbox {
             if(identity!=null){
                 try{if(workGranted)Grant(cwd,identity,FileSystemRights.FullControl,true);}catch{}
                 foreach(string root in granted){try{Grant(root,identity,FileSystemRights.ReadAndExecute,true);}catch{}}
+            }
+            if(containerTemp!=null){ // before the drive letter goes away
+                try{Directory.Delete(containerTemp,true);}catch{}
+                try{string packages=Path.GetDirectoryName(containerTemp);if(Directory.GetFileSystemEntries(packages).Length==0)Directory.Delete(packages);}catch{}
             }
             for(int i=0;i<drives.Count;i++)DefineDosDevice(15,drives[i],@"\??\"+driveTargets[i]);
             if(sid!=IntPtr.Zero)FreeSid(sid);DeleteAppContainerProfile(profileName);

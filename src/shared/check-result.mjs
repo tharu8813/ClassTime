@@ -1,6 +1,14 @@
 // R4: one readable block per test for [정답 확인] (student) and the teacher's test run.
 // Passed tests are a single line; failed tests show why (build output, error, timeout, output diff).
 const MAX = 2000;
+// Windows exception codes a crashed program exits with (C/C++ mostly; any language may hit them).
+const CRASHES = { 0xC0000005: '잘못된 메모리 접근 (NULL·해제된 포인터, 배열 범위 밖)', 0xC00000FD: '스택 오버플로 (끝나지 않는 재귀 등)',
+  0xC0000094: '정수를 0으로 나눔', 0xC0000409: '버퍼 오버런 감지 또는 abort()로 비정상 종료', 0xC000001D: '잘못된 명령 실행', 0xC0000374: '힙 메모리 손상' };
+export function crashNote(exitCode) {
+  if (!Number.isFinite(exitCode)) return null;
+  const code = exitCode >>> 0;
+  return CRASHES[code] ? `${CRASHES[code]} · 0x${code.toString(16).toUpperCase()}` : null;
+}
 const trim = text => { const s = String(text ?? '').trim(); return s.length > MAX ? `${s.slice(0, MAX)}\n… (생략)` : s; };
 
 export function testLabel(test, index, language = 'java') {
@@ -34,6 +42,7 @@ export function describeCheck(result, tests = [], { teacher = false, title = '',
     if (d.stage === 'compile') compileShown.add(d.stderr);
     if (problem) lines.push(problem);
     if (d.timedOut) lines.push('시간 제한 안에 끝나지 않았습니다.');
+    if (crashNote(d.exitCode)) lines.push(`비정상 종료: ${crashNote(d.exitCode)}`);
     if (d.memoryLimited) lines.push('메모리 제한을 넘었습니다.');
     if (d.canceled) lines.push('중지되었습니다.');
     if (d.stage !== 'compile' && test?.type === 'console' && d.compareOutput !== false) {

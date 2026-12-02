@@ -181,6 +181,10 @@ function importFilter(language, inspected) {
       return allowed.some(a => r === a || r.startsWith(a + '/') || a.startsWith(r + '/'));
     };
   }
+  if (language === 'c') {
+    // The compiler, headers and libraries; documentation and debug info for the toolchain itself stay out.
+    return rel => { const r = norm(rel); return !/^share\/(doc|info|man|locale)(\/|$)/i.test(r) && !/\.debug$/i.test(r); };
+  }
   throw new Error(`지원하지 않는 언어: ${language}`);
 }
 
@@ -220,6 +224,21 @@ async function smokeTest(language, root, inspected, { home, exec = execTool } = 
     if (compiler.code !== 0) fail('csc', compiler);
     return { output: `SDK ${inspected.version} · Roslyn ${compiler.stdout.trim().split(' ')[0]}` };
   }
+  if (language === 'c') {
+    // C and C++ hello programs, linked statically like ClassTime builds student programs.
+    const results = [];
+    for (const [compiler, file, source] of [['gcc', 'hello.c', '#include <stdio.h>\nint main(void){printf("ClassTime OK C %d\\n", __GNUC__);return 0;}\n'],
+      ['g++', 'hello.cpp', '#include <iostream>\nint main(){std::cout<<"ClassTime OK C++ "<<__GNUC__<<"\\n";}\n']]) {
+      await fs.writeFile(path.join(home, file), source);
+      const target = path.join(home, file.replace(/\.\w+$/, '.exe'));
+      const compiled = await exec(path.join(root, 'bin', exe(compiler)), ['-static', '-O0', path.join(home, file), '-o', target], opts);
+      if (compiled.code !== 0) fail(compiler, compiled);
+      const ran = await exec(target, [], opts);
+      if (ran.code !== 0 || !ran.stdout.includes('ClassTime OK')) fail(`${compiler} 실행`, ran);
+      results.push(ran.stdout.trim());
+    }
+    return { output: results.join(' · ') };
+  }
   throw new Error(`지원하지 않는 언어: ${language}`);
 }
 
@@ -232,7 +251,7 @@ async function checkFreeSpace(directory, needed) {
   } catch (error) { if (error.code === 'ENOSPC') throw error; }
 }
 
-const BASE = { java: 'jdk', python: 'cpython', csharp: 'dotnet-sdk' };
+const BASE = { java: 'jdk', python: 'cpython', csharp: 'dotnet-sdk', c: 'gcc' };
 
 function createInstaller({ store, catalog, platform = process.platform, fetchImpl, exec, extract = extractZip } = {}) {
   async function finish(language, content, inspected, source, base, { signal, onProgress, stagingRoot }) {

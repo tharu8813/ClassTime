@@ -78,7 +78,7 @@ async function chooseSave(ext, suggested, data, json = true) {
   return filename;
 }
 function getToolchains() {
-  const selected = Object.fromEntries(['java', 'python', 'csharp'].map(language => [language, toolchains?.resolve(language)]));
+  const selected = Object.fromEntries(['java', 'python', 'csharp', 'c'].map(language => [language, toolchains?.resolve(language)]));
   const isolation = { requireIsolation: true, junitJar: app.isPackaged ? path.join(process.resourcesPath, 'junit', 'junit-platform-console-standalone-1.14.4.jar') : path.resolve(__dirname, '..', 'vendor', 'junit', 'junit-platform-console-standalone-1.14.4.jar'), ...(process.platform === 'win32' ? {
     sandboxRoot: path.join(app.getPath('userData'), 'isolated-runtime'),
     storeRoot: toolchains?.store.root,
@@ -90,13 +90,13 @@ function getToolchains() {
   const localJdk = path.resolve(__dirname, '..', 'vendor', 'jdk');
   if (!app.isPackaged) {
     const jdk = managed('java') || externalJdk || (fsSync.existsSync(path.join(localJdk, 'bin', 'java.exe')) ? localJdk : undefined);
-    return { ...isolation, ...(jdk ? { jdk } : {}), ...(managed('python') ? { python: managed('python') } : {}), ...(managed('csharp') ? { csharp: managed('csharp') } : {}) };
+    return { ...isolation, ...(jdk ? { jdk } : {}), ...(managed('python') ? { python: managed('python') } : {}), ...(managed('csharp') ? { csharp: managed('csharp') } : {}), ...(managed('c') ? { c: managed('c') } : {}) };
   }
   const vendor = process.resourcesPath;
   // The distributable is checked by scripts/check-toolchains.cjs before packaging.
   const optional = (folder, binary) => fsSync.existsSync(path.join(vendor, folder, binary)) ? path.join(vendor, folder) : undefined;
   return { ...isolation, jdk: managed('java') || externalJdk || path.join(vendor, 'jdk'), python: managed('python') || optional('python', 'python.exe'),
-    c: optional(path.join('mingw', 'bin'), 'gcc.exe'), cpp: optional(path.join('mingw', 'bin'), 'g++.exe'), csharp: managed('csharp') || optional('dotnet', 'dotnet.exe') };
+    c: managed('c') || optional('mingw', path.join('bin', 'gcc.exe')), csharp: managed('csharp') || optional('dotnet', 'dotnet.exe') };
 }
 function toolchainStatus() {
   const toolchains = getToolchains();
@@ -107,7 +107,7 @@ function toolchainStatus() {
   return Object.fromEntries(Object.entries(checks).map(([language, names]) => {
     const bundled = app.isPackaged;
     const subdir = language === 'java' ? path.join(toolchains.jdk || '', 'bin') :
-      language === 'python' ? toolchains.python : language === 'csharp' ? toolchains.csharp : toolchains.c;
+      language === 'python' ? toolchains.python : language === 'csharp' ? toolchains.csharp : toolchains.c && path.join(toolchains.c, 'bin');
     const paths = [...(subdir ? [subdir] : []), ...(!bundled ? (process.env.PATH || '').split(path.delimiter) : [])];
     const available = names.every(name => paths.some(dir => dir && fsSync.existsSync(path.join(dir, name + exe))));
     const resolved = toolchains?.resolve(language);

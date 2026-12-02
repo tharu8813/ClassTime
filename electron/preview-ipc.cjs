@@ -31,7 +31,7 @@ function registerPreviewHandlers(ipcMain, workspaceApi, getToolchains, createWin
     const { problem, settings } = locate(session, p?.problemId);
     if (!session.progress[problem.id].unlocked) throw new Error('잠긴 문제입니다.');
     if (problem.externalIde?.enabled) throw new Error('외부 IDE 문제는 교사 편집기에서 [열어 보기]와 [학생 로컬 테스트]를 사용하세요.');
-    if (!supportsGrading(settings.language)) throw new Error('학생 미리보기 실행과 채점은 Java·Python·C#을 지원합니다.');
+    if (!supportsGrading(settings.language)) throw new Error('학생 미리보기 실행과 채점은 Java·Python·C#·C·C++를 지원합니다.');
     if (!problem.tests.length && mode === 'check') throw new Error('학생 로컬 테스트가 없습니다.');
     const attempt = mode === 'check' ? beginAttempt(session, problem.id) : null;
     const controller = new AbortController(); preview.execution = controller;

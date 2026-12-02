@@ -9,8 +9,9 @@ const { DEFAULT_SETTINGS } = require('../workspace.cjs');
 const { runInSandbox } = require('../windows-sandbox.cjs');
 const { createBuildCache, compileCsharp, resolveToolchain } = require('./build-cache.cjs');
 
-const LANGUAGES = ['java', 'python', 'csharp'];
-const TESTS = { java: ['console', 'method', 'junit'], python: ['console', 'method', 'unittest'], csharp: ['console', 'method'] };
+const LANGUAGES = ['java', 'python', 'csharp', 'c', 'cpp'];
+// C/C++ (R5, tier 2): console tests only (docs/RUNTIME_DESIGN.md §5).
+const TESTS = { java: ['console', 'method', 'junit'], python: ['console', 'method', 'unittest'], csharp: ['console', 'method'], c: ['console'], cpp: ['console'] };
 const helpers = {
   python: path.join(__dirname, 'python-check.py'),
   csharp: path.join(__dirname, 'CSharpMethodCheck.cs')
@@ -97,7 +98,7 @@ async function runTest(test, { run, runCase, settings }) {
 
 async function judge(options, { batch = runInSandbox } = {}) {
   const { problem, tests, signal } = options, language = options.settings?.language ?? 'java';
-  if (!supportsGrading(language)) throw new Error('ClassTime 채점은 Java·Python·C#을 지원합니다.');
+  if (!supportsGrading(language)) throw new Error('ClassTime 채점은 Java·Python·C#·C·C++를 지원합니다.');
   if (!tests.every(test => TESTS[language].includes(test.type))) throw new Error('문제 언어에서 지원하는 테스트 유형을 사용하세요.');
   if (!tests.length) return scoreTests(problem, [], [], { ...DEFAULT_SETTINGS, ...options.settings });
   if (language === 'java') return judgeJava(options);
@@ -119,7 +120,7 @@ async function judge(options, { batch = runInSandbox } = {}) {
 
 async function runProblem(options, { batch = runInSandbox } = {}) {
   const language = options.settings?.language ?? 'java', input = options.input ?? '';
-  if (!supportsGrading(language)) throw new Error('ClassTime 실행은 Java·Python·C#을 지원합니다.');
+  if (!supportsGrading(language)) throw new Error('ClassTime 실행은 Java·Python·C#·C·C++를 지원합니다.');
   if (language === 'java') return runJava(options);
   if (typeof input !== 'string' || input.length > 10_000) throw new Error('표준 입력 크기 오류');
   return withBatch(options, [], batch, async ({ build, run, runtime, settings }) => {

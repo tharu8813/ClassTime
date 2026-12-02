@@ -9,7 +9,7 @@ const os = require('node:os');
 const { spawn } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const building = new Map();
-const LANGUAGES = new Set(['java', 'python', 'csharp', 'native']);
+const LANGUAGES = new Set(['java', 'python', 'csharp', 'c', 'native']);
 
 // Copies a JDK the sandbox cannot be granted access to (e.g. under Program Files) into a cache.
 // Toolchains from ClassTime's own store never need this: they are AppContainer-readable.

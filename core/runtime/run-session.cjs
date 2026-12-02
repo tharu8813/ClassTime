@@ -69,7 +69,7 @@ function createRunSessionManager({ cache, emit, getToolchains = () => ({}), runn
     // Let the renderer receive { runId } before the first event.
     await new Promise(resolve => setImmediate(resolve));
     session.send('build-start', {});
-    const built = await cache.prepare({ owner, problemId, language, files, libraries, settings, toolchains, rebuild: config.rebuild === true, batch: sandbox.batch, signal: session.aborted.signal });
+    const built = await cache.prepare({ owner, problemId, language, files, libraries, settings, toolchains, rebuild: config.rebuild === true, batch: sandbox.batch, signal: session.aborted.signal, consoleShim: true });
     if (built.output && !built.cached) session.send('build-output', { text: built.output });
     session.send('diagnostics', { items: built.diagnostics });
     if (session.stopRequested) { session.send('exit', { exitCode: null, reason: 'stopped', elapsedMs: Date.now() - session.startedAt }); return; }

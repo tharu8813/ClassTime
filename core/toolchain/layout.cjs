@@ -67,10 +67,26 @@ function inspectDotnetSdks(root, platform) {
   return results;
 }
 
+// GCC (MinGW-w64): version from lib/gcc/<target>/<version>; nothing is executed.
+function inspectGcc(root, platform) {
+  const bin = name => path.join(root, 'bin', exe(name, platform));
+  const missing = [];
+  for (const tool of ['gcc', 'g++', 'as', 'ld']) if (!isFile(bin(tool))) missing.push(`bin/${tool}`);
+  let version = null, target = null;
+  for (const triplet of subdirs(path.join(root, 'lib', 'gcc'))) {
+    const found = subdirs(path.join(root, 'lib', 'gcc', triplet)).filter(v => /^\d+\.\d+(\.\d+)?$/.test(v)).sort(byVersionDesc)[0];
+    if (found && (!version || byVersionDesc(found, version) < 0)) { version = found; target = triplet; }
+  }
+  if (!version) missing.push('lib/gcc (버전 정보)');
+  return { language: 'c', root, version, vendor: target && /x86_64/.test(target) ? 'MinGW-w64 GCC (64비트)' : 'MinGW GCC', complete: missing.length === 0, missing,
+    features: { target, cxx: isFile(bin('g++')), is64: !!target && /x86_64/.test(target) } };
+}
+
 function inspect(language, root, platform = process.platform) {
   if (language === 'java') return [inspectJava(root, platform)];
   if (language === 'python') return [inspectPython(root, platform)];
   if (language === 'csharp') return inspectDotnetSdks(root, platform);
+  if (language === 'c') return [inspectGcc(root, platform)];
   throw new Error(`지원하지 않는 툴체인 언어: ${language}`);
 }
 
@@ -79,6 +95,7 @@ function requiredFiles(language, meta, platform = process.platform) {
   if (language === 'java') return [path.join('bin', exe('java', platform)), path.join('bin', exe('javac', platform)), path.join('lib', 'modules'), 'release'];
   if (language === 'python') return [exe('python', platform), path.join('Lib', 'encodings', '__init__.py')];
   if (language === 'csharp') return [exe('dotnet', platform), path.join('sdk', meta.version, 'dotnet.dll')];
+  if (language === 'c') return [path.join('bin', exe('gcc', platform)), path.join('bin', exe('g++', platform))];
   return [];
 }
 
@@ -88,7 +105,7 @@ function requiredFiles(language, meta, platform = process.platform) {
  */
 function toolchainEnv(language, root, home, platform = process.platform) {
   const systemRoot = process.env.SystemRoot || process.env.windir || 'C:\\Windows';
-  const bin = language === 'java' ? path.join(root, 'bin') : root;
+  const bin = language === 'java' || language === 'c' ? path.join(root, 'bin') : root;
   const env = platform === 'win32'
     ? { SystemRoot: systemRoot, WINDIR: systemRoot, PATH: [bin, path.join(systemRoot, 'System32')].join(';') }
     : { PATH: [bin, '/usr/bin', '/bin'].join(':') };
@@ -107,6 +124,7 @@ function launcher(language, root, platform = process.platform) {
   if (language === 'java') return path.join(root, 'bin', exe('java', platform));
   if (language === 'python') return path.join(root, exe('python', platform));
   if (language === 'csharp') return path.join(root, exe('dotnet', platform));
+  if (language === 'c') return path.join(root, 'bin', exe('gcc', platform));
   throw new Error(`지원하지 않는 툴체인 언어: ${language}`);
 }
 

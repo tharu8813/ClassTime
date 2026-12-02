@@ -197,7 +197,7 @@ export async function bootStudentWorkspace(monaco, root) {
     diagnosticsView.append(diagnostics);
     // R3: Java · Python · C# run as interactive sessions in a terminal-style console (preview windows
     // and external-IDE problems keep the one-shot run).
-    const interactive = !preview && !problem.externalIde?.enabled && ['java', 'python', 'csharp'].includes(settings.language) && typeof api.onRunEvent === 'function';
+    const interactive = !preview && !problem.externalIde?.enabled && ['java', 'python', 'csharp', 'c', 'cpp'].includes(settings.language) && typeof api.onRunEvent === 'function';
     if (interactive) {
       const problemId = selected;
       runConsole = createRunConsole(consoleView, {
