@@ -36,7 +36,7 @@ test('대량 제출 가져오기는 중복·손상 파일을 건너뛰고 나머
   workspace.lessons.push({ id: 'l', title: '수업', settings: { language: 'python' }, problems: [{
     id: 'p', title: '문제', type: 'console', description: '', points: 10, settings: {},
     files: [{ id: 'f', path: 'main.py', content: 'print(1)', readOnly: false }],
-    tests: [{ id: 't', type: 'console', visibility: 'private', input: '', expectedOutput: '1\n', weight: 1, required: true }] }] });
+    tests: [{ id: 't', type: 'console', input: '', expectedOutput: '1\n', weight: 1, required: true }] }] });
   await invoke('workspace:save', { workspace, revision: created.revision });
   openPaths = [savePath];
   const reopened = await invoke('workspace:open');
@@ -112,7 +112,7 @@ test('한 번에 가져오는 제출은 300개로 제한하고 진행률을 알�
   workspace.lessons.push({ id: 'l', title: '수업', settings: { language: 'python' }, problems: [{
     id: 'p', title: '문제', type: 'console', description: '', points: 10, settings: {},
     files: [{ id: 'f', path: 'main.py', content: 'print(1)', readOnly: false }],
-    tests: [{ id: 't', type: 'console', visibility: 'private', input: '', expectedOutput: '1\n', weight: 1, required: true }] }] });
+    tests: [{ id: 't', type: 'console', input: '', expectedOutput: '1\n', weight: 1, required: true }] }] });
   await invoke('workspace:save', { workspace, revision: created.revision });
   openPaths = [savePath];
   const authority = (await invoke('workspace:open')).workspace;

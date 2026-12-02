@@ -164,11 +164,11 @@ async function judgeJava({ problem, tests, ...options }) {
         }
       }
       const passed = result.exitCode === 0 && !result.error && !result.timedOut && !result.overflow && !result.canceled && (test.type !== 'console' || compare(result.stdout, test.expectedOutput, prep.settings.comparison));
-      details.push({ id: test.id, visibility: test.visibility, stage, ...result, passed, expectedOutput: test.expectedOutput });
+      details.push({ id: test.id, stage, ...result, passed, expectedOutput: test.expectedOutput });
       if (prep.signal?.aborted) break;
     }
     // A canceled run is a valid failed attempt; keep one result per test for scoring.
-    while (details.length < tests.length) details.push({ id: tests[details.length].id, visibility: tests[details.length].visibility, stage: 'run', passed: false, canceled: true });
+    while (details.length < tests.length) details.push({ id: tests[details.length].id, stage: 'run', passed: false, canceled: true });
     return { ...scoreTests(problem, tests, details, prep.settings), runtime: prep.environment };
   });
 }

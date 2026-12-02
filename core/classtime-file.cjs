@@ -69,7 +69,9 @@ function checkStudentHeader(student) {
 // ------------------------------------------------------------------------------------------- fresh
 function publicOnly(workspace) {
   for (const lesson of workspace.lessons) for (const problem of lesson.problems) {
-    assert(!problem.teacherNotes && problem.tests.every(t => t.visibility === 'public'), '교사 전용 정보가 들어 있는 수업 파일입니다.');
+    assert(!problem.teacherNotes, '교사 전용 정보가 들어 있는 수업 파일입니다.');
+    // 객관식·빈칸·단답형 answers are sealed (core/quiz.cjs sealQuiz) before a lesson is distributed.
+    assert(!problem.quiz || problem.quiz.sealed, '정답이 그대로 들어 있는 수업 파일입니다.');
   }
   return workspace;
 }

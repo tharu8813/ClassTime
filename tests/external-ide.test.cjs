@@ -7,6 +7,8 @@ const { normalizeWorkspace, createWorkspace, normalizeExternalIde } = require('.
 const { buildProject, materializeProject } = require('../core/external-ide/project.cjs');
 const { detectEclipse, detectVisualStudio } = require('../core/external-ide/ide-detect.cjs');
 const { createExternalIdeService, safeName } = require('../electron/external-ide-ipc.cjs');
+const { parseImportResult, zipStore, pluginJars, compileImportPlugin, findJavac } = require('../core/external-ide/eclipse-import.cjs');
+const { coachBounds } = require('../core/external-ide/coach-layout.cjs');
 
 function tempDir(t, prefix = 'ct-extide-') {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -118,7 +120,8 @@ test('외부 IDE 열기: 학생별 폴더에 만들고 IDE를 실행하며 Eclip
   assert.equal(opened.root, path.join(expectedBase, 'eclipse-workspace', '회원관리'));
   assert.deepEqual(launches[0], ['C:\\eclipse\\eclipse.exe', '-data', path.join(expectedBase, 'eclipse-workspace')]);
   assert.equal(opened.launched, true); assert.equal(opened.guide.length, 5); assert.match(opened.guide[2], new RegExp(opened.root.replace(/\\/g, '\\\\')));
-  assert.deepEqual(opened.warnings, ['WindowBuilder가 설치되어 있지 않습니다.']);
+  assert.equal(opened.warnings[0], 'WindowBuilder가 설치되어 있지 않습니다.');
+  assert.match(opened.warnings[1], /자동으로 열지 못했습니다/);
   assert.ok(fs.existsSync(path.join(opened.root, '.classtime')));
   const again = await service.open({ owner, workspace: ws, lesson, problem: java, sources: [{ path: 'jdbc/DBManager.java', content: 'changed' }] });
   assert.equal(again.written, 0); assert.equal(fs.readFileSync(path.join(opened.root, 'src', 'jdbc', 'DBManager.java'), 'utf8'), 'package jdbc;\npublic class DBManager {}\n');
@@ -140,6 +143,48 @@ test('외부 IDE 열기: 학생별 폴더에 만들고 IDE를 실행하며 Eclip
   fs.mkdirSync(foreign, { recursive: true }); fs.writeFileSync(path.join(foreign, 'mine.txt'), 'x');
   await assert.rejects(noVs.open({ owner, workspace: ws, lesson, problem: java, sources: [] }), /ClassTime이 만들지 않은 폴더/);
   assert.equal(safeName('a/b:c*?"<>|.'), 'a b c'); assert.equal(safeName('CON'), 'ClassTime');
+});
+
+test('Eclipse 자동 가져오기: 플러그인이 준비되면 표시 파일을 남기고, 실패 결과면 안내로 돌아간다', async t => {
+  const root = tempDir(t), launches = [], notices = [], coaches = [];
+  const service = createExternalIdeService({ userData: path.join(root, 'data'), documents: path.join(root, 'docs'),
+    launch: (exe, args) => launches.push([exe, ...args]), coach: info => coaches.push(info),
+    detect: { visualStudio: async () => ({ found: false, problems: [] }), eclipse: () => ({ found: true, exe: 'C:\\eclipse\\eclipse.exe', problems: [] }) },
+    prepareEclipse: async () => ({ ok: true, clean: true }) });
+  const { ws, lesson, java } = sample();
+  const opened = await service.open({ owner: '학생', workspace: ws, lesson, problem: java, sources: java.files, notify: update => notices.push(update) });
+  assert.equal(opened.importing, true); assert.deepEqual(opened.guide, []);
+  assert.deepEqual(launches[0], ['C:\\eclipse\\eclipse.exe', '-data', opened.eclipseWorkspace, '-clean']);
+  assert.equal(fs.readFileSync(path.join(opened.eclipseWorkspace, '.classtime-import'), 'utf8'), opened.root);
+  fs.mkdirSync(path.join(opened.eclipseWorkspace, '.metadata', '.plugins', 'org.eclipse.core.resources', '.projects', '회원관리'), { recursive: true });
+  await new Promise(resolve => setTimeout(resolve, 700));
+  assert.equal(notices.at(-1)?.imported, true); assert.equal(coaches.length, 0);
+  const failed = await service.open({ owner: '다른학생', workspace: ws, lesson, problem: java, sources: java.files, notify: update => notices.push(update) });
+  fs.writeFileSync(path.join(failed.eclipseWorkspace, '.classtime-import-result'), 'error\n프로젝트를 열 수 없습니다.\n');
+  await new Promise(resolve => setTimeout(resolve, 700));
+  assert.equal(notices.at(-1)?.imported, false); assert.equal(notices.at(-1)?.watchId, failed.root);
+  assert.equal(coaches.at(-1)?.ide, 'eclipse'); assert.match(coaches.at(-1).steps[2], /다른학생/);
+});
+
+test('이미 등록된 Eclipse 프로젝트는 다시 가져오지 않고, EF 모델 안내는 문제마다 한 번이다', async t => {
+  const root = tempDir(t), coaches = [];
+  const detect = { visualStudio: async () => ({ found: true, devenv: 'C:\\VS\\devenv.exe', problems: [] }), eclipse: () => ({ found: true, exe: 'C:\\eclipse\\eclipse.exe', problems: [] }) };
+  let prepares = 0;
+  const service = createExternalIdeService({ userData: path.join(root, 'data'), documents: path.join(root, 'docs'), launch: () => {}, coach: info => coaches.push(info),
+    detect, prepareEclipse: async () => { prepares += 1; return { ok: true, clean: false }; } });
+  const { ws, lesson, java, cs } = sample();
+  const first = await service.open({ owner: '학생', workspace: ws, lesson, problem: java, sources: java.files });
+  fs.mkdirSync(path.join(first.eclipseWorkspace, '.metadata', '.plugins', 'org.eclipse.core.resources', '.projects', '회원관리'), { recursive: true });
+  const again = await service.open({ owner: '학생', workspace: ws, lesson, problem: java, sources: java.files });
+  assert.equal(prepares, 1); assert.equal(again.imported, true); assert.equal(again.importing, false); assert.deepEqual(again.guide, []);
+  await service.open({ owner: '학생', workspace: ws, lesson, problem: cs, sources: [] });
+  await service.open({ owner: '학생', workspace: ws, lesson, problem: cs, sources: [] });
+  assert.equal(coaches.filter(item => item.ide === 'visualstudio').length, 1);
+  assert.match(coaches[0].steps[3], /문제의 데이터베이스/);
+  const provided = sample({ csharpIde: { csharp: { efModel: 'provided' }, database: { engine: 'mssql', name: 'Member' } } });
+  const quiet = createExternalIdeService({ userData: path.join(root, 'data2'), documents: path.join(root, 'docs'), launch: () => {}, coach: info => coaches.push(info), detect, prepareEclipse: async () => ({ ok: false }) });
+  await quiet.open({ owner: '학생', workspace: provided.ws, lesson: provided.lesson, problem: provided.cs, sources: [] });
+  assert.equal(coaches.filter(item => item.ide === 'visualstudio').length, 1);
 });
 
 test('IDE 감지: 저장한 Eclipse 경로·WindowBuilder·VS 워크로드·대상 팩', async t => {
@@ -210,7 +255,7 @@ test('교사 옵션 화면: 켜면 하위 옵션이 나타나고 언어·DB·미
   t.after(() => Object.assign(global, original));
   global.window = { classTime: { invoke: async () => ({}) } };
   global.document = { createElement: tag => new Element(tag), createElementNS: (_namespace, tag) => new Element(tag), getElementById: () => null, body: new Element('body') };
-  const { renderExternalIdeOptions, renderExternalIdePanel } = await import('../src/shared/external-ide.mjs');
+  const { renderExternalIdeOptions, renderExternalIdePanel, renderOpenResult } = await import('../src/shared/external-ide.mjs');
   const problem = { settings: {}, files: [] };
   let changes = 0, previews = 0, host;
   const draw = () => { host = new Element('div'); renderExternalIdeOptions(host, problem, { language: problem.settings.language || 'java', changed: () => changes++, rerender: draw,
@@ -239,4 +284,30 @@ test('교사 옵션 화면: 켜면 하위 옵션이 나타나고 언어·DB·미
   const openButton = panelHost.all(n => n.tag === 'button')[0];
   assert.equal(openButton.textContent, 'Eclipse에서 열기'); assert.equal(openButton.disabled, true, '미리보기에서는 열 수 없다');
   assert.ok(panelHost.all(n => /읽기 전용/.test(n.textContent)).length);
+  const pending = new Element('div');
+  renderOpenResult(pending, { launched: true, language: 'java', root: 'C:\\ws', warnings: [], guide: [], importing: true });
+  assert.ok(pending.all(node => /등록하는 중/.test(node.textContent || '')).length);
+});
+
+test('가져오기 결과 판정·안내 위치·플러그인 묶음', () => {
+  assert.deepEqual(parseImportResult('ok\n회원관리\n'), { ok: true, message: '회원관리' });
+  assert.equal(parseImportResult('error\n실패').ok, false);
+  assert.equal(parseImportResult(''), null);
+  const placed = coachBounds({ x: 100, y: 40, width: 1400, height: 900 }, { width: 420, height: 280 });
+  assert.equal(placed.x, 100 + 1400 - 420 - 16); assert.equal(placed.y, 56); assert.equal(placed.width, 420);
+  const narrow = coachBounds({ x: 0, y: 0, width: 200, height: 200 }, { width: 420, height: 100 });
+  assert.equal(narrow.x, 16);
+  const jar = zipStore([{ name: 'META-INF/MANIFEST.MF', data: 'Bundle-SymbolicName: classtime.import\r\n' }, { name: 'plugin.xml', data: '<plugin/>' }]);
+  assert.equal(jar.readUInt32LE(0), 0x04034b50); assert.ok(jar.includes(Buffer.from('Bundle-SymbolicName')));
+  assert.ok(pluginJars(path.join(os.tmpdir(), 'ct-no-eclipse-plugins')).missing.includes('org.eclipse.core.resources'));
+});
+
+test('이 PC의 Eclipse와 javac로 가져오기 플러그인이 컴파일된다', { skip: process.platform !== 'win32' }, async t => {
+  const eclipse = detectEclipse();
+  const javac = findJavac();
+  if (!eclipse.found || !javac) return t.diagnostic('Eclipse 또는 javac가 없어 컴파일은 건너뜀');
+  const dir = tempDir(t);
+  await compileImportPlugin({ javac, eclipseExe: eclipse.exe, jarPath: path.join(dir, 'classtime.import_1.0.0.jar') });
+  const jar = fs.readFileSync(path.join(dir, 'classtime.import_1.0.0.jar'));
+  assert.ok(jar.length > 400); assert.ok(jar.includes(Buffer.from('ImportStartup.class'))); assert.ok(jar.includes(Buffer.from('plugin.xml')));
 });

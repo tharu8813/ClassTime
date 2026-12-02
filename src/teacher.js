@@ -11,25 +11,37 @@ import './workspace.css';
 import { renderTeacherWorkspace, flushWorkspace, disposeWorkspaceEditor } from './teacher-workspace.mjs';
 import { renderGradebook, disposeGradebook } from './teacher-gradebook.mjs';
 import { registerJavaCompletion } from './java-completion.mjs';
+import { registerLanguageAssist } from './language-assist.mjs';
 import { readIdeSettings } from './shared/ide-settings.mjs';
+import { applySyntaxTheme } from './shared/editor-style.mjs';
+import { openAppSettings } from './shared/app-settings.mjs';
+import { renderRuntimePack } from './shared/runtime-settings.mjs';
 self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
 registerJavaCompletion(monaco);
+registerLanguageAssist(monaco);
+applySyntaxTheme(monaco, readIdeSettings());
 
 // Two places: the workspace (lessons, problems, tests, grading rules, publishing .classtime files) and the
 // official gradebook (importing .classresult files, re-grading, approvals). docs/FILE_FORMAT.md
 const MODE_LABELS = { workspace: '워크스페이스', gradebook: '공식 성적' };
 const MODE_ICONS = { workspace: 'folder', gradebook: 'chart' };
 const root = document.getElementById('app');
-let mode = readIdeSettings().teacherStart, ide = null;
+let mode = readIdeSettings().teacherStart, ide = null, disposePack = () => {};
 if (!MODE_LABELS[mode]) mode = 'workspace';
 function layout() {
   disposeWorkspaceEditor();
   disposeGradebook();
+  disposePack(); disposePack = () => {};
   ide?.dispose(); clear(root);
   const authoring = mode === 'workspace';
   ide = createIdeShell({ role: 'teacher', roleLabel: '교사용',
-    views: authoring ? ['explorer', 'run'] : [],
+    views: authoring ? ['explorer', 'workspace', 'run', 'packs'] : ['packs'],
     panels: authoring ? ['console', 'diagnostics'] : [] });
+  const packHost = ide.view('packs');
+  if (packHost) disposePack = renderRuntimePack(packHost, {
+    compact: true,
+    onOpenSettings: () => openAppSettings({ role: 'teacher', focus: 'runtime' })
+  });
   const tabs = el('nav', 'mode-switch');
   tabs.setAttribute('aria-label', '교사 작업 전환');
   for (const [id, label] of Object.entries(MODE_LABELS)) {
@@ -41,7 +53,6 @@ function layout() {
   ide.setStatus('offline', '오프라인', { side: 'right', tone: 'ok', icon: 'offline', title: '모든 기능이 인터넷 없이 동작합니다.' });
   if (mode === 'workspace') renderTeacherWorkspace(ide, monaco);
   else {
-    ide.sidebarHeading(MODE_LABELS[mode]);
     const host = el('div', 'ide-page-host view-enter');
     ide.editorArea.append(host);
     ide.setMenus([viewMenu(), gotoMenu()]);
@@ -60,8 +71,11 @@ function viewMenu() {
       { label: '하단 패널 접기/펼치기', shortcut: 'Ctrl+J', run: () => ide.togglePanel() },
       { label: '사이드 패널 좌우 이동', run: () => ide.dockSidebar(ide.settings.panelSide === 'left' ? 'right' : 'left') },
       { separator: true },
-      { label: '수업과 문제', run: () => ide.showView('explorer') }
-    ] : [])
+      { label: '수업과 문제', run: () => ide.showView('explorer') },
+      { label: '실행 환경 팩', run: () => ide.showView('packs') }
+    ] : [
+      { label: '실행 환경 팩', run: () => ide.showView('packs') }
+    ])
   ] };
 }
 function gotoMenu() {
@@ -74,5 +88,5 @@ window.addEventListener('keydown', event => {
   if (event.key === 'b') { event.preventDefault(); ide.toggleSidebar(); }
   if (event.key === 'j') { event.preventDefault(); ide.togglePanel(); }
 });
-window.addEventListener('classtime:settings', event => { monaco.editor.setTheme(event.detail.settings.theme); });
+window.addEventListener('classtime:settings', event => { applySyntaxTheme(monaco, event.detail.settings); });
 layout();

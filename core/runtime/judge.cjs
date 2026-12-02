@@ -111,7 +111,7 @@ async function judge(options, { batch = runInSandbox } = {}) {
         stage = 'compile';
         result = { passed: false, stderr: build.output, ...(build.infrastructure ? { error: build.output } : {}) };
       } else result = await runTest(test, context);
-      details.push({ id: test.id, visibility: test.visibility, stage, ...result });
+      details.push({ id: test.id, stage, ...result });
     }
     const scored = scoreTests(problem, tests, details, settings);
     return { ...scored, runtime, ...(scored.infrastructure ? { error: details.find(test => test.error && !test.canceled).error } : {}) };

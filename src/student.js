@@ -6,29 +6,39 @@ import 'monaco-editor/languages/definitions/cpp/register';
 import 'monaco-editor/languages/definitions/csharp/register';
 import EditorWorker from 'monaco-editor/editor/editor.worker?worker';
 import { registerJavaCompletion } from './java-completion.mjs';
+import { registerLanguageAssist, syntaxDiagnostics } from './language-assist.mjs';
 import { setupJavaLsp } from './java-lsp.mjs';
 import { api, el, action, clear, shell, badge, formatError, showError, toast, validateName } from './shared/dom.mjs';
 import { svgIcon } from './shared/icons.mjs';
 import './workspace.css';
 import { bootStudentWorkspace } from './student-workspace.mjs';
-import { FONT_FAMILIES, readIdeSettings } from './shared/ide-settings.mjs';
+import { readIdeSettings } from './shared/ide-settings.mjs';
+import { applySyntaxTheme, editorOptionsFor } from './shared/editor-style.mjs';
 
 self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
 const javaLsp = setupJavaLsp(monaco, api);
 registerJavaCompletion(monaco, () => !javaLsp.isActive());
+registerLanguageAssist(monaco);
+applySyntaxTheme(monaco, readIdeSettings());
 const LANG = {
   java: ['Java', 'Main.java', 'java'], python: ['Python', 'main.py', 'python'],
-  c: ['C', 'main.c', 'cpp'], cpp: ['C++', 'main.cpp', 'cpp'], csharp: ['C#', 'Program.cs', 'csharp']
+  c: ['C', 'main.c', 'c'], cpp: ['C++', 'main.cpp', 'cpp'], csharp: ['C#', 'Program.cs', 'csharp']
 };
 
 const appRoot = document.getElementById('app');
-let lesson = null, studentName = '', selected = 0, codes = {}, grades = {}, editor = null;
+let lesson = null, studentName = '', selected = 0, codes = {}, grades = {}, editor = null, editorLanguage = 'java';
 let saveQueue = Promise.resolve(), saveTimer = null, busy = false, editingTaskId = null;
+function paintSyntax() {
+  if (!editor) return;
+  const markers = syntaxDiagnostics(editor.getValue(), editorLanguage).map(item => ({
+    severity: monaco.MarkerSeverity.Error, message: item.message, startLineNumber: item.lineNumber,
+    startColumn: item.column, endLineNumber: item.endLineNumber, endColumn: item.endColumn }));
+  monaco.editor.setModelMarkers(editor.getModel(), 'classtime-syntax', markers);
+}
 window.addEventListener('classtime:settings', event => {
-  const settings = event.detail.settings; monaco.editor.setTheme(settings.theme);
-  editor?.updateOptions({ fontSize: settings.fontSize, fontFamily: FONT_FAMILIES[settings.fontFamily],
-    minimap: { enabled: settings.minimap }, lineNumbers: settings.lineNumbers ? 'on' : 'off',
-    autoIndent: settings.autoIndent ? 'full' : 'none', quickSuggestions: settings.completion, suggestOnTriggerCharacters: settings.completion });
+  const settings = event.detail.settings;
+  applySyntaxTheme(monaco, settings);
+  editor?.updateOptions(editorOptionsFor(settings, editorLanguage));
 });
 function snapshot() { if (lesson && editor && editingTaskId) codes[editingTaskId] = editor.getValue(); }
 async function persist() {
@@ -105,7 +115,7 @@ function renderWorkspace() {
 
   const pane = el('main', 'editor-workspace');
   const top = el('div', 'workspace-top'); const crumb = el('div', 'crumb');
-  const task = lesson.tasks[selected]; const [langName, fileName, editorLanguage] = LANG[task.language];
+  const task = lesson.tasks[selected]; const [langName, fileName] = LANG[task.language];
   crumb.append(el('span', 'muted', lesson.title), svgIcon('right', 'crumb-arrow'),
     el('strong', '', `${selected + 1}. ${task.title}`));
   const status = el('span', 'pill subtle', `${langName} · 로컬 실행`);
@@ -150,22 +160,20 @@ function renderWorkspace() {
   work.append(sidebar, pane); layout.append(work); appRoot.append(layout);
 
   editingTaskId = task.id;
+  editorLanguage = task.language;
   const preferences = readIdeSettings();
   editor = monaco.editor.create(editorHost, {
-    value: codes[task.id] ?? task.starterCode, language: editorLanguage, theme: preferences.theme,
-    automaticLayout: true, minimap: { enabled: preferences.minimap }, fontSize: preferences.fontSize,
-    lineNumbers: preferences.lineNumbers ? 'on' : 'off', autoIndent: preferences.autoIndent ? 'full' : 'none',
-    fontFamily: FONT_FAMILIES[preferences.fontFamily], fontLigatures: true,
-    tabSize: 4, insertSpaces: true, scrollBeyondLastLine: false,
-    quickSuggestions: preferences.completion ? { other: true, comments: false, strings: false } : false,
-    suggestOnTriggerCharacters: preferences.completion, tabCompletion: 'on', wordBasedSuggestions: 'currentDocument'
+    value: codes[task.id] ?? task.starterCode, language: LANG[task.language][2], theme: applySyntaxTheme(monaco, preferences),
+    automaticLayout: true, insertSpaces: true, scrollBeyondLastLine: false, ...editorOptionsFor(preferences, task.language)
   });
   editor.onDidChangeModelContent(() => {
     codes[task.id] = editor.getValue();
     if (grades[task.id]) { delete grades[task.id]; refreshNavigation(); }
     saveState.textContent = '저장 중…'; scheduleSave();
+    paintSyntax();
     javaLsp.update(editor.getModel());
   });
+  paintSyntax();
   if (task.language === 'java') javaLsp.open(editor.getModel(), state => {
     lspStatus.textContent = state?.ready ? 'JDT LS 연결됨' : '기본 Java 자동완성';
     lspStatus.title = state?.reason || '';
@@ -201,10 +209,9 @@ function renderWorkspace() {
       const graded = await api.invoke('code:grade', { language: task.language, code: editor.getValue(), tests: task.tests });
       grades[task.id] = graded;
       const lines = graded.details.map(detail => {
-        const name = detail.visibility === 'hidden' ? '비공개 테스트' : `테스트 ${detail.number}`;
+        const name = `테스트 ${detail.number}`;
         if (detail.passed) return `통과 · ${name}`;
         if (detail.stage === 'compile') return `${name}: 컴파일 오류\n${detail.stderr || detail.error || ''}`;
-        if (detail.visibility === 'hidden') return `${name} 미통과: 결과를 확인하고 다시 시도하세요.`;
         return `${name} 미통과\n예상: ${detail.expectedOutput}\n실제: ${detail.stdout}\n${detail.stderr || detail.error || ''}`;
       });
       lines.push(graded.passed ? '\n모든 테스트 통과!' : '\n일부 테스트가 통과하지 못했어요.');

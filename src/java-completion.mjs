@@ -2,6 +2,7 @@
  * Lightweight, entirely offline Java completion for ClassTime's starter IDE.
  * This is a curated completion catalog, NOT a semantic Java language server.
  */
+import { completionEnabled, readIdeSettings } from './shared/ide-settings.mjs';
 
 const I = (label, insertText = label, detail = '', kind = 'Method', snippet = false) =>
   ({ label, insertText, detail, kind, snippet });
@@ -484,14 +485,21 @@ export function registerJavaCompletion(monaco, enabled = () => true) {
   return monaco.languages.registerCompletionItemProvider('java', {
     triggerCharacters: ['.'],
     provideCompletionItems(model, position) {
-      if (!enabled()) return { suggestions: [] };
+      const settings = readIdeSettings();
+      const prefs = settings.completionOptions;
+      if (!enabled() || !completionEnabled(settings, 'java')) return { suggestions: [] };
       const source = model.getValue();
       const beforeCaret = source.slice(0, model.getOffsetAt(position));
       const word = model.getWordUntilPosition(position);
       const range = { startLineNumber: position.lineNumber, endLineNumber: position.lineNumber,
         startColumn: word.startColumn, endColumn: word.endColumn };
       const inImport = /^\s*import\s+/.test(model.getLineContent(position.lineNumber));
-      const suggestions = getJavaSuggestions(source, beforeCaret).map((item, idx) => {
+      const suggestions = getJavaSuggestions(source, beforeCaret).filter(item => {
+        if (item.kind === 'Snippet' && prefs?.snippets === false) return false;
+        if (item.kind === 'Keyword' && prefs?.keywords === false) return false;
+        if (['Variable', 'Field', 'Parameter'].includes(item.kind) && prefs?.wordBased === false) return false;
+        return true;
+      }).map((item, idx) => {
         const extra = !inImport && item.kind === 'Class' ? autoImportTextEdit(source, item.label) : null;
         const edits = extra ? [{ range: { startLineNumber: extra.afterLine + 1, endLineNumber: extra.afterLine + 1,
           startColumn: 1, endColumn: 1 }, text: extra.text }] : undefined;

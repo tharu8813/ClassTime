@@ -22,7 +22,13 @@ test('워크스페이스 IPC 생성·재열기·복원·취소·기존 파일 �
   assert.equal(next.revision, 2);
   assert.equal((await invoke('workspace:open')).workspace.title, '수정');
   assert.equal(invoke('workspace:restore', { targetRevision: 1, revision: 2 }).workspace.title, '새 워크스페이스');
-  assert.equal(invoke('workspace:history').length, 3);
+  const history = invoke('workspace:history');
+  assert.equal(history.length, 3);
+  assert.equal(history.find(item => item.revision === 2).outline.title, '수정');
+  assert.equal(invoke('workspace:save', { workspace: { ...first.workspace, title: '직접' }, revision: history[0].revision, reason: 'manual' }).revision, 4);
+  assert.equal(invoke('workspace:history')[0].reason, 'manual');
+  assert.equal(invoke('workspace:save', { workspace: { ...first.workspace, title: '거절된 이유' }, revision: 4, reason: 'restore:1' }).revision, 5);
+  assert.equal(invoke('workspace:history')[0].reason, 'save');
   const before = await fs.readFile(filename);
   await assert.rejects(invoke('workspace:create'), { code: 'EEXIST' });
   assert.deepEqual(await fs.readFile(filename), before);
@@ -32,7 +38,7 @@ test('워크스페이스 IPC 생성·재열기·복원·취소·기존 파일 �
   canceled = false; selected = path.join(dir, '손상.classworkspace');
   await fs.writeFile(selected, 'broken');
   await assert.rejects(invoke('workspace:open'));
-  assert.equal(invoke('workspace:history').length, 3, '잘못된 파일 열기 후 기존 작업 유지');
+  assert.equal(invoke('workspace:history').length, 5, '잘못된 파일 열기 후 기존 작업 유지');
 });
 
 test('교사용 실행 작업이 완료될 때까지 중복 실행과 중지가 유지된다', async t => {

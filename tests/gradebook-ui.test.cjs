@@ -36,7 +36,7 @@ test('공식 성적 화면은 승인 처리 이력과 점수 변화를 표시하
   for (const text of ['학생 승인 처리 이력 (3)', '신규 학생 승인', '기존 학생 연결', '등록 거절', '학생 정보 없음', '연결 대상: 1반 1번 학생']) assert.ok(host.text().includes(text), text);
   assert.equal(host.all(node => node.tag === 'time').length, 3);
   const search = host.find(node => node.type === 'search');
-  const recordCards = host.all(node => node.tag === 'details' && node.children.some(child => child.className === 'result-summary'));
+  const recordCards = host.all(node => node.tag === 'article' && node.children.some(child => child.className === 'result-summary'));
   search.value = '다른 프로필';
   search.dispatchEvent(new Event('input'));
   assert.ok(recordCards.every(card => card.hidden));

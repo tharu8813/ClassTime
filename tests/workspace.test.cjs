@@ -55,7 +55,21 @@ test('기존 수업 명시적 이관은 원본을 보존하고 같은 고유 ID�
     tasks: [{ id: 't1', title: '첫 문제', description: '', starterCode: 'class Main {}', tests: [{ input: '', expectedOutput: '1', visibility: 'hidden' }] }] };
   const before = JSON.stringify(raw), first = migrateLesson(raw), second = migrateLesson(raw);
   assert.deepEqual(first, second); assert.equal(JSON.stringify(raw), before);
-  assert.equal(first.lessons[0].problems[0].tests[0].visibility, 'private');
+  assert.equal('visibility' in first.lessons[0].problems[0].tests[0], false, '예전 hidden 테스트도 일반 채점 테스트가 됨');
+});
+test('예전 파일의 테스트 공개 여부와 공식 점수 정책은 읽을 때 사라지고 모든 테스트가 남는다', () => {
+  const w = createWorkspace('예전 수업');
+  w.settings = { officialScore: 'weighted', localWeight: .3, attemptLimit: 2 };
+  w.lessons.push({ id: 'l', title: '수업', settings: { officialScore: 'public' }, problems: [{ id: 'p', title: '문제', description: '', type: 'console', points: 10,
+    settings: { officialScore: 'private' }, files: [{ id: 'f', path: 'Main.java', content: 'class Main {}', readOnly: false }],
+    tests: [{ id: 'a', type: 'console', visibility: 'public', input: '', expectedOutput: '1', weight: 1, required: true },
+      { id: 'b', type: 'console', visibility: 'private', input: '', expectedOutput: '2', weight: 1, required: true }] }] });
+  const normalized = normalizeWorkspace(w), problem = normalized.lessons[0].problems[0];
+  assert.deepEqual(normalized.settings, { attemptLimit: 2 });
+  assert.deepEqual(normalized.lessons[0].settings, {}); assert.deepEqual(problem.settings, {});
+  assert.deepEqual(problem.tests.map(t => [t.id, 'visibility' in t]), [['a', false], ['b', false]]);
+  const resolved = resolveSettings(normalized, normalized.lessons[0], problem);
+  assert.equal('officialScore' in resolved, false); assert.equal('localWeight' in resolved, false);
 });
 test('위험한 Windows 경로와 경로 이탈 거부', () => {
   for (const path of ['../Main.java', '/Main.java', 'C:/Main.java', 'a\\Main.java', 'a//Main.java', 'a/./Main.java',

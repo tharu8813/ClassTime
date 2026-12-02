@@ -147,13 +147,13 @@ async function executeCode({ language, code, input = '', toolchains = {} }) {
 async function gradeCode({ language, code, tests, toolchains = {} }) {
   if (language === 'java' && (toolchains.sandboxRoot || toolchains.requireIsolation)) {
     const result = await require('./java-engine.cjs').judgeJava({ files: [{ id: 'main', path: 'Main.java', content: code }], problem: { points: 1 },
-      tests: tests.map((t, i) => ({ ...t, id: String(i), type: 'console', weight: 1, required: true, visibility: t.visibility || 'public' })), settings: { comparison: 'trim-lines' }, toolchains });
+      tests: tests.map((t, i) => ({ ...t, id: String(i), type: 'console', weight: 1, required: true })), settings: { comparison: 'trim-lines' }, toolchains });
     return { ...result, details: result.details.map((d, i) => ({ ...d, number: i + 1 })) };
   }
   if (sandboxed(language, toolchains)) return require('./sandboxed-runner.cjs').gradeSandboxed({ language, code, tests, toolchains });
   if (nativeIsolated(language, toolchains)) {
     const result = await require('./runtime/judge.cjs').judge({ files: nativeFiles(language, code), problem: { points: 1 }, toolchains,
-      tests: tests.map((t, i) => ({ ...t, id: String(i), type: 'console', weight: 1, required: true, visibility: t.visibility || 'public' })),
+      tests: tests.map((t, i) => ({ ...t, id: String(i), type: 'console', weight: 1, required: true })),
       settings: { language, comparison: 'trim-lines', timeLimitMs: TIME_LIMIT, memoryMb: 256 } });
     return { ...result, details: result.details.map((d, i) => ({ ...d, number: i + 1, expectedOutput: tests[i]?.expectedOutput })) };
   }
@@ -166,8 +166,7 @@ async function gradeCode({ language, code, tests, toolchains = {} }) {
     for (let i = 0; i < tests.length; i++) {
       const r = await runBinary(prep.launch, prep.args, prep.dir, tests[i].input);
       const passed = r.exitCode === 0 && !r.error && !r.timedOut && !r.overflow && compareOutput(r.stdout, tests[i].expectedOutput);
-      details.push({ number: i + 1, passed, stage: 'run', ...r, expectedOutput: tests[i].expectedOutput,
-        visibility: tests[i].visibility || 'public' });
+      details.push({ number: i + 1, passed, stage: 'run', ...r, expectedOutput: tests[i].expectedOutput });
     }
     return { passed: details.every(d => d.passed), details };
   });

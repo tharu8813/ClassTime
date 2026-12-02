@@ -1,6 +1,13 @@
 import { svgIcon } from './icons.mjs';
 
-export const api = window.classTime;
+// Read classTime at call time. A preview window and the tests replace it after this module loads.
+export const api = new Proxy({}, {
+  get(_target, property) {
+    const bridge = globalThis.window?.classTime;
+    const value = bridge?.[property];
+    return typeof value === 'function' ? value.bind(bridge) : value;
+  }
+});
 export function el(tag, className = '', content) {
   const element = document.createElement(tag);
   if (className) element.className = className;

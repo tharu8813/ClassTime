@@ -2,7 +2,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 class Element extends EventTarget {
-  constructor(tag) { super(); this.tag = tag; this.children = []; this.value = ''; this.dataset = {}; this.isConnected = true; this.classList = { add() {}, remove() {} }; }
+  constructor(tag) { super(); this.tag = tag; this.children = []; this.value = ''; this.dataset = {}; this.style = { setProperty() {} }; this.isConnected = true; this.classList = { add() {}, remove() {}, toggle() {} }; }
   append(...children) { for (const child of children) { child.parent = this; this.children.push(child); } }
   prepend(...children) { this.append(...children); }
   replaceChildren() { this.children = []; }
@@ -15,6 +15,20 @@ class Element extends EventTarget {
   findAll(predicate, out = []) { if (predicate(this)) out.push(this); for (const child of this.children) child.findAll?.(predicate, out); return out; }
 }
 const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+
+test('문제 목록 색은 완료, 진행 중, 확인 기회 소진만 구분한다', async () => {
+  const { problemListStatus } = await import('../src/shared/problem-list-status.mjs');
+  const open = { unlocked: true, currentPassed: false, used: 0, everPassed: false, bonusUsed: false, needsCheck: false };
+  assert.equal(problemListStatus(open, 3, false), '');
+  assert.equal(problemListStatus({ ...open, unlocked: false }, 3, true), '');
+  assert.equal(problemListStatus(open, 3, true), 'progress');
+  assert.equal(problemListStatus({ ...open, used: 1 }, 3, false), 'progress');
+  assert.equal(problemListStatus({ ...open, currentPassed: true, everPassed: true, used: 1 }, 3, false), 'done');
+  assert.equal(problemListStatus({ ...open, used: 3 }, 3, true), 'spent');
+  assert.equal(problemListStatus({ ...open, used: 3, everPassed: true, needsCheck: true }, 3, false), 'progress');
+  assert.equal(problemListStatus({ ...open, used: 3, everPassed: true, bonusUsed: true, needsCheck: true }, 3, false), 'spent');
+  assert.equal(problemListStatus(open, 0, false), 'spent');
+});
 
 test('학생 앱은 수업 파일 열기 화면으로 시작하고, 처음 연 파일은 학생 정보·비밀번호 설정 창을 띄운다', async t => {
   const original = { window: global.window, document: global.document, classtimeSettingsScope: global.classtimeSettingsScope };
@@ -79,4 +93,99 @@ test('학생 앱은 수업 파일 열기 화면으로 시작하고, 처음 연 �
 
   await bootStudentWorkspace(null, host);
   assert.deepEqual(listeners, ['beforeunload', 'keydown'], '학습 공간을 다시 그려도 전역 리스너는 한 번만 등록');
+});
+
+test('학생: 일반 문제의 문제 도구에 제한과 실행·정답 확인이 있다', async t => {
+  const original = { window: global.window, document: global.document, localStorage: global.localStorage, classtimeSettingsScope: global.classtimeSettingsScope };
+  t.after(() => Object.assign(global, original));
+  const calls = [];
+  const problem = {
+    id: 'p1', title: '합 구하기', description: '두 수를 더하세요.', hint: 'Scanner를 쓰세요.', points: 10, type: 'console',
+    files: [{ id: 'f1', path: 'Main.java', content: 'class Main {}' }], tests: [{ id: 't1' }, { id: 't2' }],
+    settings: { language: 'java', timeLimitMs: 5000, memoryMb: 128, comparison: 'strict', mainClass: 'Main' }
+  };
+  const session = {
+    workspace: { id: 'w', title: '수업', settings: { attemptLimit: 3 }, lessons: [{ id: 'l', title: '1단원', settings: {}, problems: [problem] }] },
+    progress: { p1: { used: 1, bonusUsed: false, everPassed: false, currentPassed: false, unlocked: true, needsCheck: false } },
+    codes: { f1: 'class Main {}' }, projects: {}, conflicts: [], selectedProblem: 'p1', profile: { id: 's', name: '홍', className: '1', number: '1' }
+  };
+  global.localStorage = { getItem: () => null, setItem() {} };
+  global.window = { addEventListener() {}, removeEventListener() {}, classTime: { invoke: async channel => {
+    calls.push(channel);
+    if (channel === 'app:info') return { preview: true };
+    if (channel === 'student:current') return session;
+    if (channel === 'student:run') return { result: { stdout: '3', exitCode: 0 } };
+    throw new Error(channel);
+  } } };
+  const host = new Element('main');
+  global.document = {
+    createElement: tag => new Element(tag), createElementNS: (_namespace, tag) => new Element(tag),
+    body: new Element('body'), documentElement: new Element('html'), getElementById: () => host, querySelector: () => null
+  };
+  const disposable = () => ({ dispose() {} });
+  const monaco = {
+    KeyMod: { CtrlCmd: 1, Shift: 2, Alt: 4 }, KeyCode: new Proxy({}, { get: () => 1 }), MarkerSeverity: { Warning: 4 },
+    editor: {
+      create: () => ({ updateOptions() {}, setModel() {}, saveViewState() {}, restoreViewState() {}, onDidChangeCursorPosition: disposable, addAction: disposable, addCommand() {}, dispose() {} }),
+      createModel: () => ({ getValue: () => '', onDidChangeContent: disposable, dispose() {} }), setModelMarkers() {}, setTheme() {}
+    }
+  };
+  const { bootStudentWorkspace } = await import('../src/student-workspace.mjs');
+  await bootStudentWorkspace(monaco, host);
+  const tools = host.find(node => node.dataset.view === 'properties');
+  for (const text of ['이 문제', 'Java', '10점', '5초', '128MB', '출력 그대로', 'Main', '테스트 2개', 'Scanner를 쓰세요.']) {
+    assert.ok(tools.find(node => node.textContent === text), text);
+  }
+  tools.find(node => node.tag === 'button' && node.textContent === '실행').dispatchEvent(new Event('click'));
+  for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.ok(calls.includes('student:run'));
+});
+
+test('다른 문제를 고르면 창틀은 그대로 두고 내용만 바꾼다', async t => {
+  const original = { window: global.window, document: global.document, localStorage: global.localStorage, classtimeSettingsScope: global.classtimeSettingsScope };
+  t.after(() => Object.assign(global, original));
+  const second = {
+    id: 'p2', title: '차 구하기', description: '빼기', points: 5, type: 'console',
+    files: [{ id: 'f2', path: 'Sub.java', content: 'class Sub {}' }], tests: [], settings: { language: 'java' }
+  };
+  const first = {
+    id: 'p1', title: '합 구하기', description: '더하기', points: 10, type: 'console',
+    files: [{ id: 'f1', path: 'Main.java', content: 'class Main {}' }], tests: [], settings: { language: 'java' }
+  };
+  const session = {
+    workspace: { id: 'w', title: '수업', settings: { attemptLimit: 3 }, lessons: [{ id: 'l', title: '1단원', settings: {}, problems: [first, second] }] },
+    progress: {
+      p1: { used: 0, bonusUsed: false, everPassed: false, currentPassed: false, unlocked: true, needsCheck: false },
+      p2: { used: 0, bonusUsed: false, everPassed: false, currentPassed: false, unlocked: true, needsCheck: false }
+    },
+    codes: {}, projects: {}, conflicts: [], selectedProblem: 'p1', profile: { id: 's', name: '홍', className: '1', number: '1' }
+  };
+  global.localStorage = { getItem: () => null, setItem() {} };
+  global.window = { addEventListener() {}, removeEventListener() {}, classTime: { invoke: async channel => {
+    if (channel === 'app:info') return { preview: true };
+    if (channel === 'student:current') return session;
+    if (channel === 'student:save') return { session: { ...session, selectedProblem: 'p2' } };
+    throw new Error(channel);
+  } } };
+  const host = new Element('main');
+  global.document = {
+    createElement: tag => new Element(tag), createElementNS: (_namespace, tag) => new Element(tag),
+    body: new Element('body'), documentElement: new Element('html'), getElementById: () => host, querySelector: () => null
+  };
+  const disposable = () => ({ dispose() {} });
+  const monaco = {
+    KeyMod: { CtrlCmd: 1, Shift: 2, Alt: 4 }, KeyCode: new Proxy({}, { get: () => 1 }), MarkerSeverity: { Warning: 4 },
+    editor: {
+      create: () => ({ updateOptions() {}, setModel() {}, saveViewState() {}, restoreViewState() {}, getPosition: () => ({ lineNumber: 1, column: 1 }), onDidChangeCursorPosition: disposable, addAction: disposable, addCommand() {}, dispose() {} }),
+      createModel: () => ({ getValue: () => '', onDidChangeContent: disposable, dispose() {} }), setModelMarkers() {}, setTheme() {}
+    }
+  };
+  const { bootStudentWorkspace } = await import('../src/student-workspace.mjs');
+  await bootStudentWorkspace(monaco, host);
+  const frame = host.children.find(node => String(node.className).includes('ide'));
+  const next = host.find(node => node.title === '차 구하기 · 풀이 가능');
+  next.dispatchEvent(new Event('click'));
+  for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(host.children.find(node => String(node.className).includes('ide')), frame);
+  assert.equal(host.find(node => node.dataset.view === 'properties').find(node => node.tag === 'h3').textContent, '차 구하기');
 });

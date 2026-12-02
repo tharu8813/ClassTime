@@ -1,7 +1,9 @@
 import { api, el, action, clear, badge, toast } from './dom.mjs';
+import { svgIcon } from './icons.mjs';
 
-// "실행 환경" section of the app settings dialog (docs/RUNTIME_DESIGN.md §4.1).
-// Install / import / activate / verify / remove ClassTime's private Java, Python and .NET.
+// "실행 환경" and "실행 환경 팩" of the app settings dialog (docs/RUNTIME_DESIGN.md §4.1, R6), and the
+// teacher's quick pack view in the activity bar. Install / import / activate / verify / remove ClassTime's
+// private Java, Python, .NET and GCC; bundle installed ones into an offline .ctpack and install from one.
 const PHASES = { download: '내려받는 중', 'verify-download': '해시 확인 중', extract: '압축 푸는 중', copy: '복사 중', smoke: '실행 확인 중', register: '등록 중', verify: '검사 중',
   'pack-archive': '공식 배포 파일 준비 중', 'pack-hash': '파일 목록 만드는 중', 'pack-compress': '압축하는 중', 'pack-write': '팩 파일 쓰는 중', 'pack-extract': '팩 푸는 중' };
 const SOURCES = { download: '공식 배포본', import: '이 PC에서 복사', bundled: '설치 파일 포함', pack: '실행 환경 팩 (공식 배포본)', 'pack-folder': '실행 환경 팩 (출처 확인 불가)' };
@@ -11,163 +13,290 @@ const REASONS = {
   'nearest-series': base => `이 PC의 ${base}와 가장 가까운 고정 버전입니다.`,
   default: () => '이 PC에서 찾지 못해 기본 LTS 버전을 추천합니다.'
 };
-const mb = bytes => `${(bytes / 1_000_000).toFixed(bytes < 100_000_000 ? 1 : 0)}MB`;
+const PACK_LIMIT = 4 * 1024 ** 3; // one .ctpack must fit a FAT32 USB stick
+const CHANGED = 'classtime:toolchains-changed';
+const mb = bytes => bytes >= 1_000_000_000 ? `${(bytes / 1_000_000_000).toFixed(2)}GB` : `${(bytes / 1_000_000).toFixed(bytes < 100_000_000 ? 1 : 0)}MB`;
+const announce = () => { if (typeof CustomEvent === 'function') globalThis.window?.dispatchEvent?.(new CustomEvent(CHANGED)); };
+const listenChanges = callback => {
+  const target = globalThis.window;
+  target?.addEventListener?.(CHANGED, callback);
+  return () => target?.removeEventListener?.(CHANGED, callback);
+};
 
-export function renderRuntimeSettings(section, { onError = error => toast(error.message, 'error') } = {}) {
-  const status = el('p', 'small-muted', '실행 환경을 확인하고 있습니다…');
-  const body = el('div', 'runtime-list');
-  section.append(el('p', 'small-muted', 'ClassTime은 PC의 PATH·레지스트리를 바꾸지 않고 전용 폴더에 Java·Python·.NET을 설치해 수업에서만 사용합니다. 인터넷은 "내려받기"를 누를 때만 사용합니다.'), status, body);
-  const progress = new Map(); // language → { line, bar }
-  let state = null, disposed = false;
-
+// Progress lines keyed by language ('pack' for pack jobs), fed by main-process progress events.
+function progressRegistry() {
+  const views = new Map();
   const unsubscribe = api?.onToolchainProgress?.(data => {
-    const view = progress.get(data.language);
+    const view = views.get(data.language);
     if (!view) return;
     const percent = data.total ? Math.min(100, Math.round(100 * data.done / data.total)) : null;
     view.line.textContent = `${PHASES[data.phase] || data.phase}${percent !== null && data.total > 1 ? ` ${percent}% (${mb(data.done)} / ${mb(data.total)})` : ''}`;
-    if (view.bar) view.bar.style.width = `${percent ?? 0}%`;
+    if (view.bar?.style) view.bar.style.width = `${percent ?? 0}%`;
   }) || (() => {});
+  function box(key, busy = false, cancelLabel = '취소') {
+    const wrap = el('div', 'runtime-progress'), line = el('span', 'small-muted', busy ? '작업 진행 중…' : ''), track = el('div', 'progress-track'), bar = el('div', 'progress-value');
+    track.append(bar); wrap.append(line, track, action(cancelLabel, () => api.invoke('toolchain:cancel', { language: key }), 'button subtle compact'));
+    wrap.hidden = !busy;
+    views.set(key, { box: wrap, line, bar });
+    return wrap;
+  }
+  return { box, get: key => views.get(key), clear: () => views.clear(), dispose: unsubscribe };
+}
 
-  const run = (language, task, success) => async () => {
+// Runs one toolchain job: shows its progress line, toasts the result, reports errors, then refreshes.
+function jobRunner(progress, onError, after) {
+  return (key, task, success) => async () => {
     try {
-      const card = progress.get(language);
-      if (card) { card.box.hidden = false; card.line.textContent = '준비 중…'; }
+      const view = progress.get(key);
+      if (view) { view.box.hidden = false; view.line.textContent = '준비 중…'; }
       const result = await task();
-      if (result && success) toast(success(result), 'success');
+      if (result && success) { const message = success(result); if (message) toast(message, 'success'); }
+      if (result) announce();
+      return result;
     } catch (error) {
       if (!/취소/.test(error.message || '')) onError(error); else toast('작업을 취소했습니다.', 'info');
-    } finally { await load(false); }
+    } finally { await after(); }
   };
+}
+
+export function renderRuntimeSettings(section, { onError = error => toast(error.message, 'error') } = {}) {
+  const overview = el('div', 'settings-card runtime-overview');
+  const chips = el('div', 'runtime-chips');
+  const storeLine = el('div', 'runtime-store'), storePath = el('span', 'settings-path', '확인하고 있습니다…');
+  storeLine.append(el('span', 'small-muted', '전용 저장소'), storePath, action('이 PC 다시 검색', () => load(true), 'button subtle compact', 'refresh'));
+  overview.append(el('p', 'small-muted', 'ClassTime은 PC의 PATH·레지스트리를 바꾸지 않고 전용 폴더에 실행 환경을 설치해 수업에서만 씁니다. 인터넷은 [내려받기]를 누를 때만 씁니다.'), chips, storeLine);
+  const body = el('div', 'runtime-list');
+  section.append(overview, body);
+  const progress = progressRegistry();
+  let disposed = false;
+  const run = jobRunner(progress, onError, () => load(false));
 
   function languageCard(info) {
-    const card = el('section', 'runtime-card');
-    const head = el('div', 'space-between');
-    const title = el('strong', '', `${info.label} · ${info.product}`);
+    const group = el('div', `runtime-language runtime-${info.language}`);
+    const card = el('section', 'settings-card runtime-card');
+    card.id = `runtime-card-${info.language}`;
+    group.append(card);
+    const head = el('div', 'runtime-head'), title = el('div', 'runtime-title');
+    title.append(el('strong', '', info.label), el('span', 'small-muted', info.product));
     head.append(title, info.active ? badge(`사용 중 ${info.active.version}`, 'success') : badge('설치 필요', 'danger'));
     card.append(head);
-    if (info.active) card.append(el('p', 'small-muted', `${SOURCES[info.active.source] || '저장소'} · ${info.active.root}`));
+    if (info.active) {
+      const active = el('div', 'runtime-active');
+      active.append(el('span', '', SOURCES[info.active.source] || '저장소'), el('span', 'settings-path', info.active.root));
+      card.append(active);
+    }
+    card.append(progress.box(info.language, info.busy));
 
-    // Progress line (also shown while another window runs the job).
-    const box = el('div', 'runtime-progress'), line = el('span', 'small-muted', info.busy ? '작업 진행 중…' : ''), track = el('div', 'progress-track'), bar = el('div', 'progress-value');
-    track.append(bar); box.append(line, track, action('취소', () => api.invoke('toolchain:cancel', { language: info.language }), 'button subtle compact'));
-    box.hidden = !info.busy;
-    progress.set(info.language, { box, line, bar });
-    card.append(box);
-
-    // Recommended next step.
+    // The recommended next step, as one callout with one primary button.
     const recommended = info.recommended && info.catalog.find(entry => entry.id === info.recommended.id);
     const primary = info.detected.find(item => item.primary && item.complete);
     if (recommended && !info.installed.some(item => item.source?.catalogId === recommended.id)) {
-      card.append(el('p', 'small-muted', `추천: ${info.product} ${recommended.version} — ${REASONS[info.recommended.reason](info.recommended.basedOn)}`));
+      const callout = el('div', 'runtime-reco'), text = el('div', 'runtime-reco-text');
+      text.append(el('span', 'runtime-reco-title', `추천: ${info.product} ${recommended.version}`), el('span', 'small-muted', REASONS[info.recommended.reason]?.(info.recommended.basedOn) || ''));
       const buttons = el('div', 'row-buttons');
       if (primary && !info.installed.some(item => item.source?.from === primary.root && item.version === primary.version)) {
         buttons.append(action(`이 PC의 ${info.label} ${primary.version} 복사해서 쓰기`, run(info.language,
           () => api.invoke('toolchain:import', { language: info.language, root: primary.root, version: primary.version }),
-          record => `${info.label} ${record.version}을(를) ClassTime 전용으로 준비했습니다.`), 'button subtle'));
+          record => `${info.label} ${record.version}을(를) ClassTime 전용으로 준비했습니다.`), 'button subtle compact'));
       }
       buttons.append(action(`${recommended.version} 내려받기 (${mb(recommended.size)})`, run(info.language,
         () => api.invoke('toolchain:install', { catalogId: recommended.id }),
-        record => `${info.label} ${record.version} 설치를 마쳤습니다.`), 'button primary'));
-      card.append(buttons);
+        record => `${info.label} ${record.version} 설치를 마쳤습니다.`), 'button primary compact', 'import'));
+      callout.append(text, buttons);
+      card.append(callout);
     }
 
-    // Installed toolchains.
-    for (const item of info.installed) {
-      const row = el('div', 'space-between runtime-row');
-      const label = el('span', '', `${item.version} · ${SOURCES[item.source?.kind] || '알 수 없음'}${item.features?.tkinter ? ' · tkinter' : ''}${item.bytes ? ` · ${mb(item.bytes)}` : ''}`);
-      const tools = el('div', 'row-buttons');
-      if (!item.healthy) tools.append(badge('손상됨', 'danger'));
-      if (item.healthy && info.active?.id !== item.id) tools.append(action('사용', run(info.language, () => api.invoke('toolchain:activate', { language: info.language, id: item.id }), () => `${info.label} ${item.version}을(를) 사용합니다.`), 'button subtle compact'));
-      tools.append(action('검사', run(info.language, () => api.invoke('toolchain:verify', { id: item.id }).then(result => {
-        if (!result.ok) throw new Error(`검사 실패: ${result.problems.join(' / ')}`);
-        return result;
-      }), () => `${info.label} ${item.version} 검사를 통과했습니다.`), 'button subtle compact'),
-      action('제거', run(info.language, () => api.invoke('toolchain:remove', { id: item.id }), removed => removed ? `${info.label} ${item.version}을(를) 제거했습니다.` : null), 'button danger compact'));
-      row.append(label, tools);
-      card.append(row);
+    // Installed toolchains hang under the language card on a stem, one row each.
+    // The active one is marked instead of offering [사용].
+    if (info.installed.length) {
+      const list = el('div', 'runtime-installed');
+      list.setAttribute('aria-label', `${info.label} 설치된 버전`);
+      list.append(el('span', 'runtime-installed-label', '설치된 버전'));
+      for (const item of info.installed) {
+        const row = el('div', 'runtime-row');
+        const label = el('div', 'runtime-row-text');
+        label.append(el('span', 'runtime-version', item.version),
+          el('span', 'small-muted', [SOURCES[item.source?.kind] || '알 수 없음', item.features?.tkinter ? 'tkinter' : '', item.bytes ? mb(item.bytes) : ''].filter(Boolean).join(' · ')));
+        const tools = el('div', 'row-buttons');
+        if (!item.healthy) tools.append(badge('손상됨', 'danger'));
+        if (info.active?.id === item.id) tools.append(badge('사용 중', 'success'));
+        else if (item.healthy) tools.append(action('사용', run(info.language, () => api.invoke('toolchain:activate', { language: info.language, id: item.id }), () => `${info.label} ${item.version}을(를) 사용합니다.`), 'button subtle compact'));
+        tools.append(action('검사', run(info.language, () => api.invoke('toolchain:verify', { id: item.id }).then(result => {
+          if (!result.ok) throw new Error(`검사 실패: ${result.problems.join(' / ')}`);
+          return result;
+        }), () => `${info.label} ${item.version} 검사를 통과했습니다.`), 'button subtle compact'),
+        action('제거', run(info.language, () => api.invoke('toolchain:remove', { id: item.id }), removed => removed ? `${info.label} ${item.version}을(를) 제거했습니다.` : null), 'button danger compact'));
+        row.append(label, tools);
+        list.append(row);
+      }
+      group.append(list);
     }
 
     // Everything else: other pinned versions, other runtimes found on this PC, a hand-picked folder.
     const more = el('details', 'runtime-more');
-    more.append(el('summary', '', '다른 버전·가져오기'));
+    more.append(el('summary', '', '다른 버전 · 이 PC에서 가져오기'));
     const pick = el('select', 'field-input');
+    pick.setAttribute('aria-label', `${info.label} 버전`);
     for (const entry of info.catalog) { const option = el('option', '', `${entry.version} (${mb(entry.size)}) · ${entry.license}`); option.value = entry.id; pick.append(option); }
-    const downloadRow = el('div', 'row-buttons');
-    downloadRow.append(pick, action('선택한 버전 내려받기', run(info.language, () => api.invoke('toolchain:install', { catalogId: pick.value }), record => `${info.label} ${record.version} 설치를 마쳤습니다.`), 'button subtle'));
-    more.append(downloadRow);
+    const downloadRow = el('div', 'runtime-more-row');
+    downloadRow.append(pick, action('선택한 버전 내려받기', run(info.language, () => api.invoke('toolchain:install', { catalogId: pick.value }), record => `${info.label} ${record.version} 설치를 마쳤습니다.`), 'button subtle compact', 'import'));
+    more.append(el('span', 'settings-card-title', '공식 배포본'), downloadRow, el('span', 'settings-card-title', '이 PC에서 찾은 실행 환경'));
     if (!info.detected.length) more.append(el('p', 'small-muted', `이 PC에서 ${info.label} 실행 환경을 찾지 못했습니다.`));
     for (const item of info.detected) {
-      const row = el('div', 'space-between runtime-row');
-      row.append(el('span', item.complete ? '' : 'small-muted', `${item.version || '버전 알 수 없음'}${item.primary ? ' (기본)' : ''} · ${item.root}${item.complete ? '' : ` — 사용할 수 없음: ${item.missing.join(', ')}`}`));
+      const row = el('div', 'runtime-row'), text = el('div', 'runtime-row-text');
+      text.append(el('span', 'runtime-version', `${item.version || '버전 알 수 없음'}${item.primary ? ' (기본)' : ''}`),
+        el('span', 'settings-path', item.complete ? item.root : `${item.root} — 사용할 수 없음: ${item.missing.join(', ')}`));
+      row.append(text);
       if (item.complete) row.append(action('가져오기', run(info.language, () => api.invoke('toolchain:import', { language: info.language, root: item.root, version: item.version }), record => `${info.label} ${record.version}을(를) 가져왔습니다.`), 'button subtle compact'));
       more.append(row);
     }
-    more.append(action('폴더 직접 선택…', run(info.language, () => api.invoke('toolchain:import-folder', { language: info.language }), record => record && `${info.label} ${record.version}을(를) 가져왔습니다.`), 'button subtle'));
+    more.append(action('폴더 직접 선택…', run(info.language, () => api.invoke('toolchain:import-folder', { language: info.language }), record => record && `${info.label} ${record.version}을(를) 가져왔습니다.`), 'button subtle compact', 'folderOpen'));
     card.append(more);
-    return card;
+    return group;
   }
 
-  // R6: offline runtime packs (.ctpack) for computer rooms without internet.
-  function packCard() {
-    const card = el('section', 'runtime-card runtime-pack');
-    card.append(el('h4', '', '실행 환경 팩 (인터넷 없는 PC용)'),
-      el('p', 'small-muted', '인터넷이 되는 PC에서 설치한 실행 환경을 .ctpack 파일 하나로 묶어 USB로 옮깁니다. 공식 배포본은 받는 PC에서 이 앱의 카탈로그 해시로 다시 확인합니다. 팩 하나는 4GB(USB FAT32 한계)까지입니다.'));
-    const box = el('div', 'runtime-progress'); box.hidden = true;
-    const line = el('span', 'small-muted'), track = el('div', 'progress-track'), bar = el('div', 'progress-value');
-    track.append(bar); box.append(line, track, action('취소', () => api.invoke('toolchain:cancel', { language: 'pack' }), 'button subtle compact'));
-    progress.set('pack', { box, line, bar });
-    const installed = state.languages.flatMap(info => info.installed.filter(item => item.healthy).map(item => ({ ...item, label: info.label })));
-    const picks = el('div', 'runtime-pack-picks');
-    for (const item of installed) {
-      const label = el('label', 'run-config-check'), input = el('input'); input.type = 'checkbox'; input.value = item.id; input.checked = true;
-      label.append(input, el('span', '', ` ${item.label} ${item.version} · ${SOURCES[item.source?.kind] || item.source?.kind || ''}${item.bytes ? ` · ${mb(item.bytes)}` : ''}`));
-      picks.append(label);
+  function summary(state) {
+    clear(chips);
+    for (const info of state.languages) {
+      const chip = el('button', `runtime-chip ${info.active ? 'ok' : 'missing'}`);
+      chip.type = 'button';
+      chip.append(svgIcon(info.active ? 'checkCircle' : 'warning'), el('span', '', `${info.label} ${info.active ? info.active.version : '설치 필요'}`));
+      chip.title = info.active ? `${info.product} ${info.active.version} 사용 중` : `${info.product}이(가) 없습니다. 아래에서 설치하세요.`;
+      chip.addEventListener('click', () => body.querySelector?.(`#runtime-card-${info.language}`)?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }));
+      chips.append(chip);
     }
-    const create = action('실행 환경 팩 만들기…', run('pack', async () => {
-      const ids = [...picks.querySelectorAll('input:checked')].map(input => input.value);
-      const made = await api.invoke('toolchain:pack-create', { ids });
-      for (const note of made?.notes || []) toast(note, 'info');
-      return made;
-    }, made => made && `팩을 만들었습니다: ${made.path} (${mb(made.size)})`), 'button primary');
-    create.disabled = !installed.length;
-    const preview = el('div', 'runtime-pack-preview');
-    const open = action('팩에서 설치…', async () => {
-      try {
-        const pack = await api.invoke('toolchain:pack-open');
-        clear(preview); if (!pack) return;
-        preview.append(el('p', '', `${pack.name} · ${mb(pack.size)}${pack.createdAt ? ` · ${new Date(pack.createdAt).toLocaleString()}` : ''}`));
-        for (const m of pack.toolchains) {
-          const row = el('div', 'runtime-row');
-          row.append(el('span', '', `${LANGUAGE_LABEL[m.language] || m.language} ${m.version}`), badge(m.verified ? '공식 배포본 확인' : '출처 확인 불가', m.verified ? 'ok' : 'warn'));
-          preview.append(row);
-        }
-        preview.append(action('이 팩 설치', run('pack', async () => {
-          const outcome = await api.invoke('toolchain:pack-install', { token: pack.token });
-          if (!outcome) return null;
-          const word = { installed: '설치함', already: '이미 있음', skipped: '건너뜀', failed: '실패' };
-          clear(preview);
-          for (const r of outcome.results) preview.append(el('p', r.status === 'failed' ? 'warning-note' : 'small-muted', `${LANGUAGE_LABEL[r.language] || r.language} ${r.version}: ${word[r.status]}${r.error ? ` — ${r.error}` : ''}`));
-          return outcome;
-        }, outcome => outcome && `팩 설치를 마쳤습니다 (${outcome.results.filter(r => r.status === 'installed').length}개 설치)`), 'button primary'));
-      } catch (error) { onError(error); }
-    }, 'button subtle');
-    card.append(installed.length ? picks : el('p', 'small-muted', '팩에 넣을 실행 환경이 없습니다. 먼저 위에서 설치하세요.'), el('div', 'row-buttons'), box, preview);
-    card.querySelector('.row-buttons').append(create, open);
-    return card;
   }
 
   async function load(refresh) {
     if (disposed) return;
     try {
-      state = await api.invoke('toolchain:overview', { refresh });
+      const state = await api.invoke('toolchain:overview', { refresh });
+      if (disposed) return;
       clear(body); progress.clear();
-      status.textContent = `전용 저장소: ${state.storeRoot}`;
+      storePath.textContent = state.storeRoot;
+      summary(state);
       for (const info of state.languages) body.append(languageCard(info));
-      body.append(action('이 PC 다시 검색', () => load(true), 'button subtle'), packCard());
     } catch (error) {
-      status.textContent = `실행 환경을 확인하지 못했습니다: ${error?.message || error}`;
+      storePath.textContent = `실행 환경을 확인하지 못했습니다: ${error?.message || error}`;
     }
   }
+  const stopListening = listenChanges(() => load(false));
+  const disposePack = renderRuntimePack(section, { onError });
   load(true);
-  return () => { disposed = true; unsubscribe(); };
+  return () => { disposed = true; progress.dispose(); stopListening(); disposePack(); };
+}
+
+// The offline pack (.ctpack): make one from installed runtimes, or install from one.
+// `compact` stacks the two halves for the narrow side panel; `onOpenSettings` adds a link to full settings.
+export function renderRuntimePack(host, { onError = error => toast(error.message, 'error'), compact = false, onOpenSettings = null } = {}) {
+  const root = el('div', `runtime-pack${compact ? ' compact' : ''}`);
+  const intro = el('p', 'small-muted', '인터넷이 되는 PC에서 설치한 실행 환경을 .ctpack 파일 하나로 묶어 USB로 옮깁니다. 받는 PC에서는 공식 배포본인지 이 앱의 카탈로그 해시로 다시 확인합니다.');
+  const halves = el('div', 'runtime-pack-halves');
+  const make = el('section', 'settings-card runtime-pack-make'), install = el('section', 'settings-card runtime-pack-install');
+  halves.append(make, install);
+  root.append(intro, halves);
+  if (onOpenSettings) root.append(action('실행 환경 설치·관리 열기', onOpenSettings, 'button subtle compact runtime-pack-settings', 'settings'));
+  host.append(root);
+  const progress = progressRegistry();
+  let disposed = false;
+
+  // -- 팩 만들기
+  const picks = el('div', 'runtime-pack-picks'), total = el('div', 'runtime-pack-total'), makeProgress = progress.box('pack');
+  const create = action('팩 만들기…', async () => {
+    const ids = [...picks.querySelectorAll?.('input:checked') || []].map(input => input.value);
+    await run('pack', async () => {
+      const made = await api.invoke('toolchain:pack-create', { ids });
+      for (const note of made?.notes || []) toast(note, 'info');
+      return made;
+    }, made => made && `팩을 만들었습니다: ${made.path} (${mb(made.size)})`)();
+  }, 'button primary', 'export');
+  make.append(el('h4', 'runtime-pack-heading', '팩 만들기'), el('p', 'small-muted', '넣을 실행 환경을 고르세요. 팩 하나는 4GB(USB FAT32 한계)까지입니다.'), picks, total, makeProgress, create);
+  function updateTotal(items) {
+    const checked = new Set([...picks.querySelectorAll?.('input:checked') || []].map(input => input.value));
+    const bytes = items.filter(item => checked.has(item.id)).reduce((sum, item) => sum + (item.bytes || 0), 0);
+    total.textContent = checked.size ? `${checked.size}개 선택 · 약 ${mb(bytes)} (압축 전)` : '선택한 실행 환경이 없습니다.';
+    total.classList?.toggle?.('over', bytes > PACK_LIMIT);
+    if (bytes > PACK_LIMIT) total.textContent += ' — 4GB를 넘으면 팩을 나눠 만드세요.';
+    create.disabled = !checked.size;
+  }
+  function renderPicks(state) {
+    clear(picks);
+    const items = state.languages.flatMap(info => info.installed.filter(item => item.healthy).map(item => ({ ...item, label: info.label })));
+    if (!items.length) {
+      picks.append(el('p', 'empty-message small-muted', '팩에 넣을 실행 환경이 없습니다. 먼저 [실행 환경]에서 설치하세요. (설치 파일에 포함된 JDK는 팩에 넣지 않아도 됩니다.)'));
+      total.textContent = ''; create.disabled = true; return;
+    }
+    for (const item of items) {
+      const label = el('label', 'runtime-pack-pick'), input = el('input');
+      input.type = 'checkbox'; input.value = item.id; input.checked = true;
+      input.addEventListener('change', () => updateTotal(items));
+      const text = el('span', 'runtime-row-text');
+      text.append(el('span', 'runtime-version', `${item.label} ${item.version}`), el('span', 'small-muted', SOURCES[item.source?.kind] || item.source?.kind || ''));
+      label.append(input, text, el('span', 'runtime-pack-size', item.bytes ? mb(item.bytes) : ''));
+      picks.append(label);
+    }
+    updateTotal(items);
+  }
+
+  // -- 팩에서 설치
+  const preview = el('div', 'runtime-pack-preview');
+  const open = action('팩 파일 열기…', async () => {
+    try {
+      const pack = await api.invoke('toolchain:pack-open');
+      if (!pack) return;
+      showPack(pack);
+    } catch (error) { onError(error); }
+  }, 'button subtle', 'folderOpen');
+  install.append(el('h4', 'runtime-pack-heading', '팩에서 설치'), el('p', 'small-muted', 'USB로 받은 .ctpack 파일을 열어 내용을 확인한 뒤 설치합니다. 인터넷이 필요 없습니다.'), open, preview);
+  const WORD = { installed: '설치함', already: '이미 있음', skipped: '건너뜀', failed: '실패' };
+  function showPack(pack) {
+    clear(preview);
+    const head = el('div', 'runtime-pack-file');
+    head.append(svgIcon('box'), el('span', 'runtime-version', pack.name), el('span', 'small-muted', `${mb(pack.size)}${pack.createdAt ? ` · ${new Date(pack.createdAt).toLocaleString()}` : ''}`));
+    preview.append(head);
+    for (const m of pack.toolchains) {
+      const row = el('div', 'runtime-row');
+      row.append(el('span', 'runtime-version', `${LANGUAGE_LABEL[m.language] || m.language} ${m.version}`), badge(m.verified ? '공식 배포본 확인' : '출처 확인 불가', m.verified ? 'success' : 'warn'));
+      preview.append(row);
+    }
+    preview.append(progress.box('pack-install', false, '취소'));
+    const button = action('이 팩 설치', async () => {
+      button.disabled = true;
+      const outcome = await run('pack-install', () => api.invoke('toolchain:pack-install', { token: pack.token }),
+        result => result && `팩 설치를 마쳤습니다 (${result.results.filter(r => r.status === 'installed').length}개 설치)`)();
+      if (!outcome) { button.disabled = false; return; }
+      clear(preview);
+      preview.append(el('span', 'settings-card-title', '설치 결과'));
+      for (const r of outcome.results) {
+        const row = el('div', 'runtime-row');
+        row.append(el('span', 'runtime-version', `${LANGUAGE_LABEL[r.language] || r.language} ${r.version}`),
+          badge(WORD[r.status] || r.status, r.status === 'failed' ? 'danger' : r.status === 'installed' ? 'success' : ''));
+        preview.append(row);
+        if (r.error) preview.append(el('p', 'warning-note', r.error));
+      }
+    }, 'button primary', 'import');
+    preview.append(button);
+  }
+
+  async function load() {
+    if (disposed) return;
+    try {
+      const state = await api.invoke('toolchain:overview', { refresh: false });
+      if (!disposed) renderPicks(state);
+    } catch (error) {
+      clear(picks); picks.append(el('p', 'warning-note', `실행 환경을 확인하지 못했습니다: ${error?.message || error}`));
+    }
+  }
+  // Pack install progress arrives as language 'pack' too; mirror it on the install half.
+  const mirror = api?.onToolchainProgress?.(data => {
+    if (data.language !== 'pack') return;
+    const target = progress.get('pack-install');
+    if (target && !target.box.hidden) { target.line.textContent = progress.get('pack')?.line.textContent || ''; if (target.bar?.style) target.bar.style.width = progress.get('pack')?.bar?.style?.width || '0%'; }
+  }) || (() => {});
+  const run = jobRunner(progress, onError, async () => {
+    for (const key of ['pack', 'pack-install']) { const view = progress.get(key); if (view) view.box.hidden = true; }
+  });
+  const stopListening = listenChanges(() => load());
+  load();
+  return () => { disposed = true; progress.dispose(); mirror(); stopListening(); };
 }

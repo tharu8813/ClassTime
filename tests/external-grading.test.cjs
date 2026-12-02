@@ -27,7 +27,7 @@ function workspaceWith(problem, { language = 'java', libraries = [] } = {}) {
   return normalizeWorkspace({ kind: KIND, schemaVersion: SCHEMA_VERSION, id: 'w-c5', title: 'C5 수업', settings: { language }, libraries,
     lessons: [{ id: 'l1', title: '대회', settings: {}, problems: [{ type: 'console', points: 10, description: '', ...problem }] }] });
 }
-function test1(id, extra = {}) { return { id, type: 'console', visibility: 'public', input: '', expectedOutput: '', weight: 1, required: true, ...extra }; }
+function test1(id, extra = {}) { return { id, type: 'console', input: '', expectedOutput: '', weight: 1, required: true, ...extra }; }
 
 // ------------------------------------------------------------------------------------------- sync
 test('프로젝트 폴더 읽기: 빌드 결과·IDE 파일 제외, BOM·CRLF 정리, 교사 파일과 학생 추가 파일 분리', async t => {
@@ -237,8 +237,7 @@ async function realDb(t, engine, schema) {
 /** Student session → sync the project folder → local check → .classresult → teacher re-grade. */
 async function solveAndRegrade(t, { workspace, edit }) {
   const lesson = workspace.lessons[0], problem = lesson.problems[0];
-  const studentWorkspace = structuredClone(workspace); // the student gets public tests only
-  studentWorkspace.lessons[0].problems[0].tests = problem.tests.filter(x => x.visibility === 'public');
+  const studentWorkspace = structuredClone(workspace); // the student gets every test
   const session = newSession(profile, studentWorkspace, distribution), sp = studentWorkspace.lessons[0].problems[0];
   const root = temp(t, 'ct-proj-');
   await materializeProject(buildProject({ workspace: studentWorkspace, lesson: studentWorkspace.lessons[0], problem: sp, sources: sources(session, sp) }), root);
@@ -258,7 +257,7 @@ test('실제: Eclipse·Java 12 + MySQL 8.0 프로젝트를 Low Integrity로 채�
     files: [{ id: 'f-main', path: 'Main.java', content: 'public class Main {\n  public static void main(String[] args) {\n    // TODO\n  }\n}\n', readOnly: false }],
     externalIde: { enabled: true, projectName: 'MemberJava', java: { compliance: 12 }, database: { engine: 'mysql', name: real.name, schema, structure: real.structure, data: { 회원: [[null, '기존회원', '2024-01-02']] } } },
     tests: [test1('pub', { input: '홍길동\n', expectedOutput: '등록: 홍길동\n회원 수: 2', database: { ...check, expected: '이름\t가입일\n기존회원\t2024-01-02\n홍길동\tNULL' } }),
-      test1('priv', { visibility: 'private', input: '김철수\n', compareOutput: false, database: { ...check, expected: '기존회원\t2024-01-02\n김철수\tNULL' } })] }, { libraries });
+      test1('priv', { input: '김철수\n', compareOutput: false, database: { ...check, expected: '기존회원\t2024-01-02\n김철수\tNULL' } })] }, { libraries });
   const { session, sp, root, lesson, problem } = await solveAndRegrade(t, { workspace, edit: root => {
     write(root, 'src/Main.java', 'import java.util.Scanner;\nimport dao.MemberDao;\npublic class Main {\n  public static void main(String[] args) throws Exception {\n    String name = new Scanner(System.in, "UTF-8").nextLine().trim();\n    System.out.println("등록: " + name);\n    System.out.println("회원 수: " + MemberDao.add(name));\n  }\n}\n');
     write(root, 'src/dao/MemberDao.java', `package dao;\nimport java.sql.*;\npublic class MemberDao {\n  public static int add(String name) throws SQLException {\n    try (Connection c = DriverManager.getConnection("jdbc:mysql://localhost:3306/${real.name}?serverTimezone=Asia/Seoul&useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=UTF-8", "root", "1234")) {\n      try (PreparedStatement p = c.prepareStatement("INSERT INTO 회원 (이름) VALUES (?)")) { p.setString(1, name); p.executeUpdate(); }\n      try (ResultSet r = c.createStatement().executeQuery("SELECT COUNT(*) FROM 회원")) { r.next(); return r.getInt(1); }\n    }\n  }\n}\n`);
@@ -315,7 +314,7 @@ test('실제: Visual Studio C# 프로젝트를 MSBuild로 빌드해 SQL Server 2
     files: [{ id: 'f-util', path: 'Util.cs', content: 'namespace ShopApp { static class Util { public static string Label(string n) { return "등록: " + n; } } }\n', readOnly: true }],
     externalIde: { enabled: true, projectName: 'ShopApp', database: { engine: 'mssql', name: real.name, schema, structure: real.structure, data: { 상품: [[null, '연필', '500']] } } },
     tests: [test1('pub', { input: 'Notebook\n', expectedOutput: '등록: Notebook', database: { query: 'SELECT 상품명, 가격 FROM 상품 ORDER BY 코드', expected: '연필\t500.00\nNotebook\t1500' } }),
-      test1('priv', { visibility: 'private', input: 'Eraser\n', expectedOutput: '등록: Eraser', database: { query: 'SELECT COUNT(*) FROM 상품', expected: '2' } })] }, { language: 'csharp' });
+      test1('priv', { input: 'Eraser\n', expectedOutput: '등록: Eraser', database: { query: 'SELECT COUNT(*) FROM 상품', expected: '2' } })] }, { language: 'csharp' });
   const { session, sp } = await solveAndRegrade(t, { workspace, edit: root => {
     write(root, 'ShopApp/Program.cs', `\uFEFFusing System;\r\nusing System.Data.SqlClient;\r\nnamespace ShopApp {\r\n  static class Program {\r\n    [STAThread]\r\n    static void Main() {\r\n      string name = Console.In.ReadLine().Trim();\r\n      using (var c = new SqlConnection(@"Data Source=.\\SQLEXPRESS;Initial Catalog=${real.name};Integrated Security=True")) {\r\n        c.Open();\r\n        var cmd = new SqlCommand("INSERT INTO 상품 (상품명, 가격) VALUES (@n, 1500)", c);\r\n        cmd.Parameters.AddWithValue("@n", name); cmd.ExecuteNonQuery();\r\n      }\r\n      Console.WriteLine(Util.Label(name));\r\n    }\r\n  }\r\n}\r\n`);
     const csproj = path.join(root, 'ShopApp', 'ShopApp.csproj');

@@ -1,13 +1,17 @@
 'use strict';
 const { randomUUID, createHash } = require('node:crypto');
 const { LANGUAGES, normalizeLesson } = require('./course-v2.cjs');
+const { QUIZ_TYPES, CODE_TYPES, normalizeQuiz } = require('./quiz.cjs');
 
 const KIND = 'classtime.workspace';
 const SCHEMA_VERSION = 3;
 // Editable authoring presets; grading weights and the JDK distribution are not product decisions.
+// Every test is visible to students (there is no public/private split); older files may still carry
+// the removed officialScore / localWeight settings and a test "visibility", which are dropped on read.
+const REMOVED_SETTINGS = new Set(['officialScore', 'localWeight']);
 const DEFAULT_SETTINGS = Object.freeze({ language: 'java', progression: 'free', attemptLimit: 3,
   exhaustionAction: 'practice', unlockOnExhaustion: false, partialCredit: false, feedback: 'basic',
-  officialScore: 'private', comparison: 'strict', passPercent: 100, timeLimitMs: 5000, runCpuSeconds: 10, memoryMb: 128, mainClass: 'Main' });
+  comparison: 'strict', passPercent: 100, timeLimitMs: 5000, runCpuSeconds: 10, memoryMb: 128, mainClass: 'Main' });
 const check = (ok, message) => { if (!ok) throw new Error(message); };
 const record = value => value && typeof value === 'object' && !Array.isArray(value);
 const text = (value, max) => typeof value === 'string' && value.length <= max;
@@ -16,7 +20,8 @@ function normalizeSettings(value = {}) {
   check(record(value), '설정 형식 오류');
   const result = {};
   for (const [key, v] of Object.entries(value)) {
-    check([...Object.keys(DEFAULT_SETTINGS), 'javaVersion', 'localWeight'].includes(key), `지원하지 않는 설정: ${key}`);
+    if (REMOVED_SETTINGS.has(key)) continue;
+    check([...Object.keys(DEFAULT_SETTINGS), 'javaVersion'].includes(key), `지원하지 않는 설정: ${key}`);
     // null means inherit; explicit false/zero values must never be handled by truthiness.
     if (v === null) continue;
     if (key === 'language') check(Object.hasOwn(LANGUAGES, v), '지원하지 않는 언어');
@@ -26,10 +31,8 @@ function normalizeSettings(value = {}) {
     if (key === 'exhaustionAction') check(['auto', 'manual', 'practice'].includes(v), '소진 후 동작 오류');
     if (['unlockOnExhaustion', 'partialCredit'].includes(key)) check(typeof v === 'boolean', '정책 값 오류');
     if (key === 'feedback') check(['minimal', 'basic', 'detailed', 'full'].includes(v), '피드백 설정 오류');
-    if (key === 'officialScore') check(['public', 'private', 'weighted'].includes(v), '공식 점수 정책 오류');
     if (key === 'comparison') check(['strict', 'trim-lines', 'whitespace'].includes(v), '출력 비교 설정 오류');
     if (key === 'passPercent') check(Number.isFinite(v) && v > 0 && v <= 100, '통과 기준 오류');
-    if (key === 'localWeight') check(Number.isFinite(v) && v >= 0 && v <= 1, '로컬 가중치 오류');
     if (key === 'timeLimitMs') check(Number.isInteger(v) && v >= 100 && v <= 60000, '실행 시간 제한 오류');
     if (key === 'runCpuSeconds') check(Number.isInteger(v) && v >= 1 && v <= 600, '실행 CPU 시간 제한 오류');
     if (key === 'memoryMb') check(Number.isInteger(v) && v >= 32 && v <= 1024, '메모리 제한 오류');
@@ -145,7 +148,11 @@ function normalizeWorkspace(raw) {
       problems: list(l.problems, 100, '문제').map(p => {
         check(record(p), '문제 형식 오류');
         check(text(p.description, 20000), '문제 설명 오류');
-        check(['console', 'method', 'class'].includes(p.type), '문제 유형 오류');
+        check([...CODE_TYPES, ...QUIZ_TYPES].includes(p.type), '문제 유형 오류');
+        const quiz = QUIZ_TYPES.includes(p.type) ? normalizeQuiz(p.type, p.quiz) : undefined;
+        // Quiz problems (core/quiz.cjs) have no sources, tests or external IDE.
+        check(!quiz || ((p.files ?? []).length === 0 && (p.tests ?? []).length === 0 && !p.externalIde?.enabled && !(p.libraryIds ?? []).length),
+          '객관식·빈칸·단답형 문제에는 소스 파일·채점 테스트·외부 IDE를 넣을 수 없습니다.');
         check(Number.isFinite(p.points) && p.points > 0 && p.points <= 10000, '문제 배점 오류');
         check(p.learningObjectives === undefined || text(p.learningObjectives, 10000), '학습 목표 오류');
         check(p.difficulty === undefined || ['', 'beginner', 'intermediate', 'advanced'].includes(p.difficulty), '난이도 오류');
@@ -163,9 +170,9 @@ function normalizeWorkspace(raw) {
             check(result.libraries.some(lib => lib.id === value), '연결된 JAR이 없습니다.'); return value;
           }),
           tests: list(p.tests ?? [], 100, '테스트').map(t => {
-            check(record(t) && ['console', 'method', 'junit', 'unittest', 'gui'].includes(t.type) && ['public', 'private'].includes(t.visibility), '테스트 형식 오류');
+            check(record(t) && ['console', 'method', 'junit', 'unittest', 'gui'].includes(t.type), '테스트 형식 오류');
             check(Number.isFinite(t.weight) && t.weight > 0 && t.weight <= 10000 && typeof t.required === 'boolean', '테스트 배점 오류');
-            const test = { id: id(t.id), type: t.type, visibility: t.visibility, weight: t.weight, required: t.required };
+            const test = { id: id(t.id), type: t.type, weight: t.weight, required: t.required };
             if (t.type === 'console') {
               check(text(t.input, 10000) && text(t.expectedOutput, 10000), '테스트 입출력 오류');
               // C5: an external-IDE DB problem may check the database after the program ran, and may
@@ -205,7 +212,8 @@ function normalizeWorkspace(raw) {
             return { ...test, className: t.className, methodName: t.methodName, arguments: structuredClone(t.arguments),
               expected: structuredClone(t.expected), isStatic: t.isStatic === true, expectedException: text(t.expectedException, 200) ? t.expectedException : '' };
           }),
-          files: list(p.files, 100, '파일').map(f => {
+          ...(quiz ? { quiz } : {}),
+          files: list(quiz ? (p.files ?? []) : p.files, 100, '파일').map(f => {
             check(record(f) && validSourcePath(f.path), '잘못된 소스 상대 경로');
             const key = f.path.toLowerCase();
             check(![...paths].some(other => other === key || other.startsWith(key + '/') || key.startsWith(other + '/')), '중복 파일 경로'); paths.add(key);
@@ -240,7 +248,7 @@ function migrateLesson(raw) {
     type: 'console', points: t.points, settings: { language: t.language, comparison: 'trim-lines' },
     files: [{ id: stable('file', t.id), path: LANGUAGES[t.language].filename, content: t.starterCode, readOnly: false }],
     tests: t.tests.map((test, index) => ({ id: stable('test', `${t.id}:${index}`), type: 'console',
-      visibility: test.visibility === 'hidden' ? 'private' : 'public', input: test.input, expectedOutput: test.expectedOutput, weight: 1, required: true }))
+      input: test.input, expectedOutput: test.expectedOutput, weight: 1, required: true }))
   })) });
   return normalizeWorkspace(workspace);
 }

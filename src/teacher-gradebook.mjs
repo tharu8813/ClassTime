@@ -2,6 +2,7 @@ import { api, el, action, labeled, clear, showError, toast, badge } from './shar
 import { svgIcon } from './shared/icons.mjs';
 import { describeVerifications, runtimeSummary } from './shared/verification-view.mjs';
 import { readIdeSettings } from './shared/ide-settings.mjs';
+import { applySyntaxTheme, editorOptionsFor } from './shared/editor-style.mjs';
 import { formDialog } from './shared/student-auth.mjs';
 const SIGNATURE = { signed: ['학생 서명 확인', 'success'], 'key-changed': ['다른 학습 파일에서 만든 제출', 'danger'], unsigned: ['서명 없음(이전 버전)', 'warn'] };
 /** A student forgot the password of their .classtime file: open it with this workspace's recovery key. */
@@ -64,8 +65,8 @@ export async function renderGradebook(outer, monaco, query = '') {
   const exportScope = el('select', 'field-input gradebook-export-scope'); exportScope.setAttribute('aria-label', '성적표 내보내기 범위');
   for (const [value, label] of [['latest', '승인 학생별 최신 제출'], ['all', '전체 제출 이력']]) { const option = el('option', '', label); option.value = value; exportScope.append(option); }
   exportScope.value = 'latest';
-  const exportOptions = el('details', 'answer-card'), exportActions = el('div', 'row-buttons');
-  exportOptions.append(el('summary', '', '성적표 내보내기'), exportActions);
+  const exportOptions = el('section', 'answer-card'), exportActions = el('div', 'row-buttons');
+  exportOptions.append(el('h3', '', '성적표 내보내기'), exportActions);
   exportActions.append(exportScope, action('공식 성적표 CSV 저장', async () => {
     const result = await api.invoke('teacher:export-csv', { scope: exportScope.value });
     if (result) toast(`${result.count}개 기록을 CSV로 저장했습니다.`, 'success');
@@ -73,7 +74,7 @@ export async function renderGradebook(outer, monaco, query = '') {
   exportOptions.append(el('p', 'small-muted', '학생별 최신 제출은 접수 순서 기준입니다. 미승인·미확정 점수는 비워 둡니다.'));
   page.append(exportOptions);
   const comparisonHost = el('section', 'result-cards'); page.append(comparisonHost);
-  const registration = el('details', 'test-card'); registration.append(el('summary', '', '학생 등록'));
+  const registration = el('section', 'test-card gradebook-register'); registration.append(el('h3', '', '학생 등록'));
   const fields = Object.fromEntries([['name', '이름'], ['grade', '학년'], ['className', '반'], ['number', '번호']].map(([key, label]) => [key, labeled(label)]));
   Object.values(fields).forEach(f => registration.append(f.wrap));
   registration.append(action('학생 등록', async () => {
@@ -84,28 +85,46 @@ export async function renderGradebook(outer, monaco, query = '') {
   const rows = [];
   page.append(students);
   if (!data.students.length) students.append(el('p', 'empty-message muted', '등록된 학생이 없습니다.'));
-  for (const student of data.students) {
-    const section = el('details', 'result-card'); section.append(el('summary', '', `${student.grade ? `${student.grade}학년 ` : ''}${student.className}반 ${student.number}번 ${student.name} · ${student.status === 'approved' ? '승인' : student.status === 'rejected' ? '거절' : '승인 대기'}${student.publicKey ? '' : ' · 서명 키 없음'}`));
-    const edits = Object.fromEntries([['name', '이름'], ['grade', '학년'], ['className', '반'], ['number', '번호']].map(([key, title]) => [key, labeled(title, student[key] || '')]));
-    Object.values(edits).forEach(f => section.append(f.wrap));
-    section.append(action('학생 정보 저장', async () => { await api.invoke('teacher:student-save', { id: student.id, ...Object.fromEntries(Object.entries(edits).map(([key, f]) => [key, f.input.value])) }); await refresh(); }, 'button subtle'));
-    section.append(action('학생 기록 삭제', async () => {
-      const result = await api.invoke('teacher:student-delete', { id: student.id });
-      if (result) { await refresh(); toast(`학생 기록을 삭제했습니다. 복구용 백업: ${result.backup}`, 'success'); }
-    }, 'button danger'));
-    if (student.status !== 'approved') {
-      const targets = el('select', 'field-input'); targets.setAttribute('aria-label', '기존 학생 연결');
-      for (const target of [student, ...data.students.filter(s => s.id !== student.id && s.status === 'approved')]) {
-        const option = el('option', '', target.id === student.id ? '신규 학생으로 승인' : `${target.className}반 ${target.number}번 ${target.name}에게 연결`); option.value = target.id; targets.append(option);
+  else {
+    const wrap = el('div', 'gradebook-table-wrap'), table = el('table', 'gradebook-table'), body = el('tbody');
+    const head = el('thead'), headRow = el('tr');
+    for (const label of ['이름', '학년', '반', '번호', '상태', '']) headRow.append(el('th', '', label));
+    head.append(headRow); table.append(head, body); wrap.append(table); students.append(wrap);
+    for (const student of data.students) {
+      const row = el('tr');
+      const status = student.status === 'approved' ? '승인' : student.status === 'rejected' ? '거절' : '승인 대기';
+      const statusCell = el('td', '', status);
+      if (!student.publicKey) statusCell.append(el('span', 'small-muted', ' · 서명 키 없음'));
+      const tools = el('div', 'gradebook-row-actions');
+      tools.append(action('정보 수정', async () => {
+        const saved = await formDialog({ title: '학생 정보', icon: 'user', submitLabel: '저장',
+          groups: [
+            [{ key: 'name', label: '이름', value: student.name || '' }],
+            [{ key: 'grade', label: '학년', value: student.grade || '', required: false }, { key: 'className', label: '반', value: student.className || '', required: false }, { key: 'number', label: '번호', value: student.number || '', required: false }]
+          ],
+          submit: values => api.invoke('teacher:student-save', { id: student.id, ...values }) });
+        if (saved !== null) await refresh();
+      }, 'button subtle compact'));
+      tools.append(action('학생 기록 삭제', async () => {
+        const result = await api.invoke('teacher:student-delete', { id: student.id });
+        if (result) { await refresh(); toast(`학생 기록을 삭제했습니다. 복구용 백업: ${result.backup}`, 'success'); }
+      }, 'button danger compact'));
+      if (student.status !== 'approved') {
+        const targets = el('select', 'field-input'); targets.setAttribute('aria-label', '기존 학생 연결');
+        for (const target of [student, ...data.students.filter(s => s.id !== student.id && s.status === 'approved')]) {
+          const option = el('option', '', target.id === student.id ? '신규 학생으로 승인' : `${target.className}반 ${target.number}번 ${target.name}에게 연결`); option.value = target.id; targets.append(option);
+        }
+        tools.append(targets, action('승인 / 연결', async () => { await api.invoke('teacher:approve', { profileId: student.id, targetId: targets.value }); await refresh(); }, 'button primary compact'),
+          action('등록 거절', async () => { await api.invoke('teacher:approve', { profileId: student.id, reject: true }); await refresh(); }, 'button danger compact'));
       }
-      section.append(targets, action('승인 / 연결', async () => { await api.invoke('teacher:approve', { profileId: student.id, targetId: targets.value }); await refresh(); }, 'button primary'),
-        action('등록 거절', async () => { await api.invoke('teacher:approve', { profileId: student.id, reject: true }); await refresh(); }, 'button danger'));
+      const actionsCell = el('td'); actionsCell.append(tools);
+      row.append(el('td', '', student.name || ''), el('td', '', student.grade || ''), el('td', '', student.className || ''), el('td', '', student.number || ''), statusCell, actionsCell);
+      rows.push({ node: row, profile: student });
+      body.append(row);
     }
-    rows.push({ node: section, profile: student });
-    students.append(section);
   }
-  const approvalHistory = el('details', 'test-card');
-  approvalHistory.append(el('summary', '', `학생 승인 처리 이력 (${(data.approvals || []).length})`),
+  const approvalHistory = el('section', 'test-card');
+  approvalHistory.append(el('h3', '', `학생 승인 처리 이력 (${(data.approvals || []).length})`),
     el('p', 'small-muted', '최근 처리부터 표시합니다. 학생 이름·반·번호는 현재 등록 정보를 기준으로 표시합니다.'));
   const studentLabel = id => {
     const student = data.students.find(item => item.id === id);
@@ -127,7 +146,7 @@ export async function renderGradebook(outer, monaco, query = '') {
   page.append(list);
   if (!data.records.length) list.append(el('p', 'muted', '가져온 제출이 없습니다. 제출 파일을 가져오면 공식 점수와 코드 비교를 확인할 수 있습니다.'));
   for (const record of data.records) {
-    const card = el('details', 'result-card'), summary = el('summary', 'result-summary');
+    const card = el('article', 'result-card'), summary = el('header', 'result-summary');
     summary.append(el('strong', '', `${record.profile.name} · 제출 ${record.sequence}`),
       el('span', '', record.studentId && record.score !== null ? `공식 ${record.score}점` : '점수 미확정'),
       badge(statusLabel(record.status), record.status === 'verified' ? 'success' : record.status === 'rejected' ? 'danger' : 'warn'),
@@ -200,7 +219,9 @@ export async function renderGradebook(outer, monaco, query = '') {
         option.value = String(i); selector.append(option);
       }
       const host = el('div', 'diff-host'); section.append(selector, host);
-      diff = monaco.editor.createDiffEditor(host, { theme: readIdeSettings().theme, readOnly: true, automaticLayout: true, renderSideBySide: true });
+      const settings = readIdeSettings(), look = editorOptionsFor(settings, 'java');
+      diff = monaco.editor.createDiffEditor(host, { theme: applySyntaxTheme(monaco, settings), readOnly: true, automaticLayout: true, renderSideBySide: true,
+        fontSize: look.fontSize, fontFamily: look.fontFamily, fontLigatures: look.fontLigatures, lineHeight: look.lineHeight });
       const display = () => {
         const file = files[Number(selector.value) || 0], previous = models;
         models = [monaco.editor.createModel(file.before || '', 'java'), monaco.editor.createModel(file.after || '', 'java')];

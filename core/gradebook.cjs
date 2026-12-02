@@ -5,6 +5,7 @@ const { sha } = require('./package-engine.cjs');
 const { sourceHash } = require('./java-engine.cjs');
 const { judge: judgeProblem, supportsGrading } = require('./runtime/judge.cjs');
 const { resolveSettings } = require('./workspace.cjs');
+const { isQuiz, problemFiles, gradeQuiz } = require('./quiz.cjs');
 // SQLite aborts the transaction itself on errors such as a full disk, and a ROLLBACK
 // after that throws over the real cause. Roll back only when one is still open.
 function rollback(db) { try { db.exec('ROLLBACK'); } catch { /* already rolled back */ } }
@@ -16,7 +17,7 @@ class Gradebook {
     this.db.exec('PRAGMA synchronous = FULL; PRAGMA busy_timeout = 3000; PRAGMA trusted_schema = OFF;');
     const version = this.db.prepare('PRAGMA user_version').get().user_version;
     if (shared) {
-      if (version !== 3 || this.db.prepare('PRAGMA application_id').get().application_id !== 0x43545753) { this.db.close(); throw new Error('성적 관리용 워크스페이스 스키마를 먼저 갱신하세요.'); }
+      if (![3, 4].includes(version) || this.db.prepare('PRAGMA application_id').get().application_id !== 0x43545753) { this.db.close(); throw new Error('성적 관리용 워크스페이스 스키마를 먼저 갱신하세요.'); }
       return;
     }
     if (version === 0) this.db.exec(`BEGIN IMMEDIATE;
@@ -152,7 +153,7 @@ class Gradebook {
     else if ([before.runtime, after.runtime].some(runtime => environments(runtime).some(r => !(r.javaVersion || r.version) || (r.javaVersion || r.version) === 'unknown'
       || typeof r.isolated !== 'boolean' || !r.platform))) notice = '실행 환경 기록이 부족해 점수를 직접 비교할 수 없습니다.';
     else if (environment(before.runtime) !== environment(after.runtime)) notice = '실행 환경이 다릅니다. 같은 환경으로 재채점한 뒤 점수를 비교하세요.';
-    const fileMap = submission => new Map(submission.session.workspace.lessons.flatMap(l => l.problems.flatMap(p => p.files.map(file => [file.id, file.path]))));
+    const fileMap = submission => new Map(submission.session.workspace.lessons.flatMap(l => l.problems.flatMap(p => problemFiles(p).map(file => [file.id, file.path]))));
     const oldPaths = fileMap(first), newPaths = fileMap(second);
     const ids = new Set([...Object.keys(first.session.codes), ...Object.keys(second.session.codes)]);
     return { before, after, scoreChange: { delta: notice ? null : Math.round((after.score - before.score) * 100) / 100, notice },
@@ -172,12 +173,6 @@ class Gradebook {
   }
   history(submissionId) { return this.db.prepare('SELECT document, created_at AS createdAt FROM verifications WHERE submission_id = ? ORDER BY rowid DESC').all(submissionId).map(r => ({ ...JSON.parse(r.document), createdAt: r.createdAt })); }
 }
-function officialScore(policy, local, privateResult) {
-  if (policy.officialScore === 'public') return local?.available ? local.score : null;
-  if (policy.officialScore === 'private') return privateResult?.available ? privateResult.score : null;
-  if (!Number.isFinite(policy.localWeight) || !local?.available || !privateResult?.available) return null;
-  return Math.round((local.score * policy.localWeight + privateResult.score * (1 - policy.localWeight)) * 100) / 100;
-}
 // External-IDE problems (C5) need a grader for real projects and, for DB problems, the problem
 // database on this PC: judgeExternal(options) and databaseFor(problem) → { engine, reset, check } | null.
 async function verifySubmission(submission, authority, { toolchains = {}, signal, judge = judgeProblem, judgeExternal = null, databaseFor = () => null } = {}) {
@@ -188,7 +183,7 @@ async function verifySubmission(submission, authority, { toolchains = {}, signal
   for (const lesson of authority.lessons) for (const problem of lesson.problems) {
     const policy = resolveSettings(authority, lesson, problem), files = [];
     let error;
-    for (const file of problem.files) {
+    for (const file of problemFiles(problem)) {
       const content = submission.session.codes[file.id];
       if (typeof content !== 'string' || (file.readOnly && content !== file.content)) { error = '제출 소스 누락 또는 읽기 전용 파일 변경'; break; }
       files.push({ ...file, content });
@@ -196,7 +191,12 @@ async function verifySubmission(submission, authority, { toolchains = {}, signal
     const external = !!problem.externalIde?.enabled, snapshot = submission.session.projects?.[problem.id];
     const hashed = external && snapshot ? [...files, ...snapshot.files.map(f => ({ id: `project:${f.path}`, path: f.path, content: f.content, readOnly: false }))] : files;
     const record = { problemId: problem.id, gradingVersion: problem.gradingVersion, sourceHash: sourceHash(hashed), score: null };
-    if (error || (!external && !supportsGrading(policy.language)) || (external && !judgeExternal)) record.error = error || '해당 언어의 공식 검증은 지원하지 않습니다.';
+    if (isQuiz(problem) && !error) {
+      // Objective / fill-in / short answer: graded against the teacher's plaintext answers, no runtime.
+      record.result = gradeQuiz(problem, files[0].content, policy);
+      record.score = record.result.available ? record.result.score : null;
+      if (record.score === null) record.error = record.result.error;
+    } else if (error || (!external && !supportsGrading(policy.language)) || (external && !judgeExternal)) record.error = error || '해당 언어의 공식 검증은 지원하지 않습니다.';
     else {
       let base = { problem, files, libraries: authority.libraries.filter(l => problem.libraryIds.includes(l.id)), settings: policy, toolchains, signal };
       let grade = judge;
@@ -206,7 +206,6 @@ async function verifySubmission(submission, authority, { toolchains = {}, signal
           files: gradingFiles({ workspace: authority, lesson, problem, sources: files, snapshot }) };
         grade = judgeExternal;
       }
-      const localTests = problem.tests.filter(t => t.visibility === 'public'), privateTests = problem.tests.filter(t => t.visibility === 'private');
       try {
         const previous = external ? null : submission.session.progress?.[problem.id]?.attempts?.findLast(attempt =>
           attempt.status === 'finished' && attempt.result?.runtime?.language === policy.language)?.result.runtime;
@@ -216,10 +215,10 @@ async function verifySubmission(submission, authority, { toolchains = {}, signal
           const rootKey = policy.language === 'java' ? 'jdk' : policy.language;
           base.toolchains = { ...toolchains, [rootKey]: selected.root, selected: { ...toolchains.selected, [policy.language]: selected } };
         }
-        if (policy.officialScore !== 'private' && localTests.length) record.local = await grade({ ...base, tests: localTests });
-        if (policy.officialScore !== 'public' && privateTests.length) record.private = await grade({ ...base, tests: privateTests });
-        record.score = officialScore(policy, record.local, record.private);
-        const environment = record.private?.runtime || record.local?.runtime;
+        // The official score re-runs every test of the problem (the same tests students check with).
+        if (problem.tests.length) record.result = await grade({ ...base, tests: problem.tests });
+        record.score = record.result?.available ? record.result.score : null;
+        const environment = record.result?.runtime;
         if (environment) {
           record.runtime = environment;
           if (environment.javaVersion) verification.runtime.javaVersion = environment.javaVersion;
@@ -228,7 +227,7 @@ async function verifySubmission(submission, authority, { toolchains = {}, signal
             record.environmentChanged = verification.runtime.environmentChanged = true;
           }
         }
-        if (record.score === null) record.error = record.private?.error || record.local?.error || '테스트 세트·가중치·실행 환경을 확인하세요.';
+        if (record.score === null) record.error = record.result?.error || (problem.tests.length ? '테스트·배점·실행 환경을 확인하세요.' : '채점 테스트가 없습니다.');
       } catch (failure) { record.error = failure.message; }
     }
     if (record.score === null) { verification.status = 'unavailable'; verification.score = null; }
@@ -239,4 +238,4 @@ async function verifySubmission(submission, authority, { toolchains = {}, signal
   if (environments.some(runtime => runtime.language && runtime.language !== 'java')) verification.runtime.environments = environments;
   return verification;
 }
-module.exports = { Gradebook, officialScore, verifySubmission };
+module.exports = { Gradebook, verifySubmission };

@@ -11,7 +11,7 @@ const { createSubmission, readSubmission, restoreSubmission } = require('../core
 function fixture() {
   const w = createWorkspace('학습'); w.settings = { progression: 'sequential', attemptLimit: 1, unlockOnExhaustion: true };
   w.lessons.push({ id: 'l', title: '기초', settings: {}, problems: [1, 2].map(i => ({ id: `p${i}`, title: `문제 ${i}`, description: '', type: 'console', points: 10, settings: {},
-    files: [{ id: `f${i}`, path: 'Main.java', content: 'class Main {}', readOnly: false }], tests: [{ id: `t${i}`, type: 'console', visibility: 'public', weight: 1, required: true, input: '', expectedOutput: '' }] })) });
+    files: [{ id: `f${i}`, path: 'Main.java', content: 'class Main {}', readOnly: false }], tests: [{ id: `t${i}`, type: 'console', weight: 1, required: true, input: '', expectedOutput: '' }] })) });
   return newSession({ id: 's', name: '학생', className: '1', number: '3' }, normalizeWorkspace(w), { id: 'd', contentHash: 'a'.repeat(64), metadata: { workspaceId: w.id, contentVersion: 1 } });
 }
 const result = (passed, infrastructure = false) => ({ passed, score: passed ? 10 : 0, infrastructure, details: [] });
@@ -72,10 +72,10 @@ test('프로필별 저장 분리와 데이터 교체 전 복원 지점 보존', 
   store.deleteProfile(a.id); assert.equal(store.get(a.id, s.workspace.id), null); assert.equal(store.history(a.id, s.workspace.id).length, 0);
   assert.equal(store.get(b.id, s.workspace.id).codes.f1, '다른 코드');
 });
-test('피드백 수준은 비공개 테스트와 기대값을 노출하지 않음', () => {
-  const grade = { score: 10, passed: true, details: [{ visibility: 'private', stdout: 'secret' }, { visibility: 'public', stage: 'run', stdout: 'actual', expectedOutput: 'expected' }] };
-  assert.equal(feedback(grade, 'full').details.length, 1); assert.equal(feedback(grade, 'minimal').score, undefined);
-  assert.equal(feedback(grade, 'detailed').details[0].expectedOutput, undefined);
+test('피드백 수준에 따라 점수·기대값 노출을 줄이고, 전체 공개는 모든 테스트 결과를 보여 줌', () => {
+  const grade = { score: 10, passed: true, details: [{ stage: 'run', stdout: 'first' }, { stage: 'run', stdout: 'actual', expectedOutput: 'expected' }] };
+  assert.equal(feedback(grade, 'full').details.length, 2); assert.equal(feedback(grade, 'full').details[1].expectedOutput, 'expected'); assert.equal(feedback(grade, 'minimal').score, undefined);
+  assert.equal(feedback(grade, 'detailed').details[1].expectedOutput, undefined);
 });
 
 test('상속된 채점 정책·배점·유형 변경은 재확인하되 접근권과 과거 정답은 유지한다', () => {

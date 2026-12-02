@@ -1,13 +1,15 @@
 import { svgIcon } from './icons.mjs';
 import { el, action, clear, showError } from './dom.mjs';
 import { formatJava } from './java-format.mjs';
-import { readIdeSettings, writeIdeSettings, FONT_FAMILIES, watchIdeSettings } from './ide-settings.mjs';
+import { readIdeSettings, writeIdeSettings, watchIdeSettings } from './ide-settings.mjs';
+import { applySyntaxTheme, editorOptionsFor, monacoLanguageId } from './editor-style.mjs';
+import { syntaxDiagnostics } from '../language-assist.mjs';
 import { openAppSettings } from './app-settings.mjs';
 import { renderMarkdown } from './markdown.mjs';
 import { javaFileWarnings } from './java-source.mjs';
 import { editorStateKey, readEditorState, writeEditorState } from './editor-state.mjs';
 
-const languages = { java: 'java', python: 'python', c: 'cpp', cpp: 'cpp', csharp: 'csharp' };
+const languages = { java: 'java', python: 'python', c: 'c', cpp: 'cpp', csharp: 'csharp' };
 export { renderMarkdown } from './markdown.mjs';
 // `shell` is an optional IDE frame (src/shared/ide-shell.mjs). With it, file tabs, the
 // toolbar and the cursor position live in the real IDE chrome instead of inside the editor box.
@@ -70,11 +72,8 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     status.textContent = text;
     shell?.setStatus?.(slot, text, options);
   }
-  const editor = monaco.editor.create(editorHost, { theme: settings.theme, automaticLayout: true, fontSize: settings.fontSize,
-    minimap: { enabled: settings.minimap }, lineNumbers: settings.lineNumbers ? 'on' : 'off', tabSize: 4, insertSpaces: true,
-    scrollBeyondLastLine: false, renderLineHighlight: 'all', smoothScrolling: !settings.reducedMotion,
-    fontFamily: FONT_FAMILIES[settings.fontFamily], autoIndent: settings.autoIndent ? 'full' : 'none',
-    quickSuggestions: settings.completion, suggestOnTriggerCharacters: settings.completion });
+  const editor = monaco.editor.create(editorHost, { theme: applySyntaxTheme(monaco, settings), automaticLayout: true, insertSpaces: true,
+    scrollBeyondLastLine: false, renderLineHighlight: 'all', ...editorOptionsFor(settings, language) });
   function rememberView() {
     if (!selected) return;
     const position = editor.getPosition?.();
@@ -85,18 +84,21 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   function saveView() { clearTimeout(viewTimer); viewTimer = null; rememberView(); writeEditorState(stateKey, savedView); }
   function scheduleView() { clearTimeout(viewTimer); viewTimer = setTimeout(saveView, 300); }
   function sourceDiagnostics(file) {
+    const model = models.get(file.id);
     const warnings = language === 'java' ? javaFileWarnings(file) : [];
-    monaco.editor.setModelMarkers(models.get(file.id), 'classtime-source-name', warnings.map(warning => ({
+    monaco.editor.setModelMarkers(model, 'classtime-source-name', warnings.map(warning => ({
       severity: monaco.MarkerSeverity?.Warning || 4, message: warning.message, startLineNumber: warning.lineNumber,
       endLineNumber: warning.lineNumber, startColumn: 1, endColumn: 1000
+    })));
+    monaco.editor.setModelMarkers(model, 'classtime-syntax', syntaxDiagnostics(model.getValue(), language).map(item => ({
+      severity: monaco.MarkerSeverity?.Error || 8, message: item.message, startLineNumber: item.lineNumber,
+      startColumn: item.column, endLineNumber: item.endLineNumber, endColumn: item.endColumn
     })));
     if (selected?.id === file.id) { sourceWarning.textContent = warnings.map(warning => warning.message).join('\n'); sourceWarning.hidden = !warnings.length; }
   }
   function applyOptions() {
-    editor.updateOptions({ fontSize: settings.fontSize, fontFamily: FONT_FAMILIES[settings.fontFamily], minimap: { enabled: settings.minimap },
-      lineNumbers: settings.lineNumbers ? 'on' : 'off', smoothScrolling: !settings.reducedMotion,
-      autoIndent: settings.autoIndent ? 'full' : 'none', quickSuggestions: settings.completion, suggestOnTriggerCharacters: settings.completion });
-    monaco.editor.setTheme(settings.theme);
+    editor.updateOptions(editorOptionsFor(settings, language));
+    applySyntaxTheme(monaco, settings);
   }
   const descriptionView = () => fixedDescription ? 'split' : settings.descriptionView;
   function placeDescription() {
@@ -115,7 +117,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     if (selected) { rememberView(); views.set(selected.id, editor.saveViewState()); }
     selected = file;
     if (!models.has(file.id)) {
-      const model = monaco.editor.createModel(file.content, languages[language] || 'java');
+      const model = monaco.editor.createModel(file.content, languages[language] || monacoLanguageId(language));
       models.set(file.id, model);
       disposables.push(model.onDidChangeContent(() => { file.content = model.getValue(); sourceDiagnostics(file); onChange(file); }));
     }

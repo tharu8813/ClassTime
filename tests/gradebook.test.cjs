@@ -1,14 +1,14 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
-const { Gradebook, verifySubmission, officialScore } = require('../core/gradebook.cjs');
+const { Gradebook, verifySubmission } = require('../core/gradebook.cjs');
 const { createWorkspace, normalizeWorkspace } = require('../core/workspace.cjs');
 const { newSession } = require('../core/learning.cjs');
 function fixture() {
-  const w = createWorkspace('교사 수업'); w.settings = { officialScore: 'private' };
+  const w = createWorkspace('교사 수업'); w.settings = { officialScore: 'private', localWeight: .5 }; // removed settings from older files are ignored
   w.lessons.push({ id: 'l', title: '수업', settings: {}, problems: [{ id: 'p', title: '문제', description: '', type: 'console', points: 20,
     settings: {}, files: [{ id: 'f', path: 'Main.java', content: 'starter', readOnly: false }],
-    tests: [{ id: 't', type: 'console', visibility: 'private', weight: 1, required: true, input: '', expectedOutput: 'private expectation' }] }] });
+    tests: [{ id: 't', type: 'console', weight: 1, required: true, input: '', expectedOutput: 'teacher expectation' }] }] });
   const authority = normalizeWorkspace(w), session = newSession({ id: 's', name: '학생', className: '1', number: '1' }, authority,
     { id: 'd', contentHash: 'a'.repeat(64), metadata: { workspaceId: w.id, contentVersion: 1 } });
   session.codes.f = 'latest code';
@@ -27,19 +27,22 @@ test('신규 학생 승인·중복 감지·검증 이력·실패 후 공식 점�
   book.recordVerification('submission-1', { id: 'v3', status: 'unavailable', score: null });
   assert.equal(book.records()[0].score, 10); assert.equal(book.history('submission-1').length, 3); assert.equal(book.approvalHistory().length, 1);
 });
-test('공식 채점은 제출 시점 최신 코드와 교사 저장소의 비공개 테스트를 사용', async () => {
+test('공식 채점은 제출 시점 최신 코드와 교사 저장소의 채점 테스트 전체를 사용', async () => {
   const { authority, imported } = fixture(); let inspected = false;
   const verification = await verifySubmission({ ...imported, id: imported.manifest.id }, authority, { judge: async options => {
-    assert.equal(options.files[0].content, 'latest code'); assert.equal(options.tests[0].expectedOutput, 'private expectation'); inspected = true;
+    assert.equal(options.files[0].content, 'latest code'); assert.equal(options.tests[0].expectedOutput, 'teacher expectation'); inspected = true;
     return { passed: true, available: true, score: 20, details: [] };
   } });
   assert.equal(inspected, true); assert.equal(verification.score, 20); assert.equal(verification.status, 'verified');
   assert.equal((await verifySubmission({ ...imported, id: 'x' }, null)).score, null);
 });
-test('공식 점수 가중치 미지정·환경 장애는 0점 처리하지 않음', () => {
-  assert.equal(officialScore({ officialScore: 'weighted' }, { available: true, score: 10 }, { available: true, score: 0 }), null);
-  assert.equal(officialScore({ officialScore: 'weighted', localWeight: .25 }, { available: true, score: 20 }, { available: true, score: 0 }), 5);
-  assert.equal(officialScore({ officialScore: 'private' }, null, { available: false, score: 0 }), null);
+test('채점 환경 장애는 0점 처리하지 않고, 테스트가 없으면 점수를 내지 않음', async () => {
+  const { authority, imported } = fixture();
+  const broken = await verifySubmission({ ...imported, id: imported.manifest.id }, authority, { judge: async () => ({ available: false, score: 0, error: '실행 환경 없음', details: [] }) });
+  assert.equal(broken.score, null); assert.equal(broken.status, 'unavailable'); assert.equal(broken.problems[0].error, '실행 환경 없음');
+  const empty = structuredClone(authority); empty.lessons[0].problems[0].tests = [];
+  const none = await verifySubmission({ ...imported, id: imported.manifest.id }, empty, { judge: async () => { throw new Error('호출되면 안 됨'); } });
+  assert.equal(none.score, null); assert.match(none.problems[0].error, /채점 테스트가 없습니다/);
 });
 test('워크스페이스 DB 백업은 학생 승인·제출·검증 이력을 함께 보존', t => {
   const { WorkspaceStore } = require('../core/workspace-store.cjs');

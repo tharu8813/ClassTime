@@ -1,4 +1,4 @@
-import { el, action, labeled, clear, toast } from './dom.mjs';
+import { api, el, action, labeled, clear, toast } from './dom.mjs';
 import { openDbDesigner, databaseSummary } from './db-designer.mjs';
 import { describeGuiResult } from './gui-scenario.mjs';
 
@@ -9,14 +9,26 @@ const PROJECT_NAME = /^[\p{L}_][\p{L}\p{N}_]{0,63}$/u;
 
 /** Result of opening a project: where it is, what to watch out for, and (Eclipse) the one-time import steps. */
 export function renderOpenResult(host, result) {
+  host._stopImport?.();
+  host._stopImport = null;
   clear(host);
   const where = el('div', 'space-between external-ide-path');
   where.append(el('span', 'small-muted', `${result.launched ? `${IDE_LABEL[result.language]}를 열었습니다.` : '프로젝트 폴더를 만들었습니다.'} ${result.root}`),
     action('경로 복사', async () => { await navigator.clipboard?.writeText(result.root); toast('경로를 복사했습니다.', 'success'); }, 'button subtle compact'));
   host.append(where);
   for (const warning of result.warnings || []) host.append(el('p', 'warning-note', warning));
+  if (result.imported) host.append(el('p', 'small-muted', '이 프로젝트는 이미 Eclipse 작업 공간에 있습니다.'));
+  if (result.importing) {
+    const note = el('p', 'small-muted', 'Eclipse가 프로젝트를 작업 공간에 등록하는 중입니다. Package Explorer에 나타나면 바로 편집하면 됩니다.');
+    host.append(note);
+    if (typeof api.onExternalIde === 'function') host._stopImport = api.onExternalIde(update => {
+      if (update?.watchId !== result.root || !host.isConnected) return;
+      if (update.imported) { note.textContent = '프로젝트를 Eclipse 작업 공간에 등록했습니다.'; host._stopImport?.(); host._stopImport = null; return; }
+      if (update.guide) renderOpenResult(host, { ...result, importing: false, guide: update.guide });
+    });
+  }
   if (result.guide?.length) {
-    host.append(el('h4', 'db-guide-heading', 'Eclipse에서 처음 한 번 프로젝트 가져오기'));
+    host.append(el('h4', 'db-guide-heading', 'Eclipse에서 한 번 프로젝트 가져오기'));
     const steps = el('ol', 'db-guide-steps');
     for (const step of result.guide) steps.append(el('li', '', step));
     host.append(steps);
@@ -25,7 +37,7 @@ export function renderOpenResult(host, result) {
 
 /** One block per test result of an external-IDE check (C5): build/run output and the DB check difference. */
 export function describeDetail(d) {
-  const lines = [`${d.passed ? '통과' : '미통과'} · ${d.stage === 'compile' ? '빌드' : d.kind === 'gui' ? '화면 테스트' : '실행'}${d.visibility === 'private' ? ' · 공식 테스트' : ''}`];
+  const lines = [`${d.passed ? '통과' : '미통과'} · ${d.stage === 'compile' ? '빌드' : d.kind === 'gui' ? '화면 테스트' : '실행'}`];
   const problem = d.stderr || d.error;
   if (problem) lines.push(String(problem).trim());
   if (d.timedOut && d.kind !== 'gui') lines.push('시간 제한 안에 끝나지 않았습니다. 창(폼)을 띄우는 프로그램은 화면 테스트로 채점하세요.');
@@ -93,9 +105,8 @@ export function renderExternalIdePanel(host, { problem, language, open, disabled
 
 /** Teacher: the option and its sub-options in the problem properties. */
 export function renderExternalIdeOptions(host, problem, { language, changed, rerender, preview }) {
-  const section = el('details', 'test-card external-ide-options');
-  section.open = !!problem.externalIde?.enabled;
-  section.append(el('summary', '', '외부 IDE 풀이 (Eclipse · Visual Studio)'));
+  const section = el('section', 'test-card external-ide-options');
+  section.append(el('h3', '', '외부 IDE 풀이 (Eclipse · Visual Studio)'));
   const options = problem.externalIde ? { ...DEFAULTS, ...problem.externalIde, java: { ...DEFAULTS.java, ...problem.externalIde.java }, csharp: { ...DEFAULTS.csharp, ...problem.externalIde.csharp }, database: { ...DEFAULTS.database, ...problem.externalIde.database } } : structuredClone(DEFAULTS);
   const save = () => { problem.externalIde = structuredClone(options); changed(); };
   const checkbox = (title, value, onChange) => { const f = labeled(title); f.input.type = 'checkbox'; f.input.checked = value; f.input.addEventListener('change', () => onChange(f.input.checked)); return f.wrap; };

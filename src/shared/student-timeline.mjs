@@ -46,7 +46,13 @@ export function renderStudentTimeline(host, load) {
     summary.textContent = entry ? `${index + 1} / ${records.length} · ${labels[entry.kind]} · ${entry.title}` : '아직 저장하거나 실행한 기록이 없습니다.';
     track.setAttribute('aria-valuetext', summary.textContent);
     preview.textContent = entry?.text || '';
-    for (const row of list.children) row.setAttribute('aria-current', String(row.dataset.entry === String(entry?.id)));
+    for (const row of list.children) {
+      const current = row.dataset.entry === String(entry?.id);
+      row.setAttribute('aria-current', String(current));
+      row.classList?.toggle?.('selected', current);
+      if (current && !playing) row.scrollIntoView?.({ block: 'nearest' });
+    }
+    preview.classList?.toggle?.('has-entry', Boolean(entry));
   }
   seek(-1);
   summary.textContent = '학습 기록을 불러오는 중입니다.';
@@ -64,8 +70,13 @@ export function renderStudentTimeline(host, load) {
         clear(list);
         for (let i = records.length - 1; i >= 0; i--) {
           const item = records[i];
-          const row = action(`${labels[item.kind]} · ${item.title} · ${new Date(item.createdAt).toLocaleTimeString()}`,
-            () => seek(i), 'button subtle timeline-entry', icons[item.kind]);
+          // Kind and time on one line, the problem/file title under it; the selected row is highlighted.
+          const row = action('', () => seek(i), `button subtle timeline-entry kind-${item.kind}`, icons[item.kind]);
+          const text = el('span', 'timeline-entry-text'), top = el('span', 'timeline-entry-top');
+          top.append(el('strong', 'timeline-entry-kind', labels[item.kind] || item.kind), el('span', 'timeline-entry-time', new Date(item.createdAt).toLocaleTimeString()));
+          text.append(top, el('span', 'timeline-entry-title', item.title));
+          row.append(text);
+          row.setAttribute('aria-label', `${labels[item.kind]} · ${item.title} · ${new Date(item.createdAt).toLocaleTimeString()}`);
           row.dataset.entry = String(item.id);
           list.append(row);
         }

@@ -6,23 +6,23 @@ const { createWorkspace } = require('../core/workspace.cjs');
 const { newSession } = require('../core/learning.cjs');
 
 const FAST = { N: 1 << 14, r: 8, p: 1 };
-function lesson({ privateTest = false } = {}) {
+function lesson({ teacherNotes = '' } = {}) {
   const workspace = createWorkspace('파일 형식 수업');
-  workspace.lessons = [{ id: 'l1', title: '1교시', settings: {}, problems: [{ id: 'p1', title: '더하기', description: '', type: 'console', points: 10, settings: { language: 'python' },
+  workspace.lessons = [{ id: 'l1', title: '1교시', settings: {}, problems: [{ id: 'p1', title: '더하기', description: '', teacherNotes, type: 'console', points: 10, settings: { language: 'python' },
     files: [{ id: 'f1', path: 'main.py', readOnly: false, content: 'print(1)\n' }],
-    tests: [{ id: 't1', type: 'console', visibility: privateTest ? 'private' : 'public', weight: 1, required: true, input: '', expectedOutput: '1' }] }] }];
+    tests: [{ id: 't1', type: 'console', weight: 1, required: true, input: '', expectedOutput: '1' }] }] }];
   return { workspace, distribution: { id: crypto.randomUUID(), contentHash: 'a'.repeat(64), metadata: { workspaceId: workspace.id, contentVersion: 1 } } };
 }
 const identity = { name: '홍길동', grade: '2', className: '3', number: '7' };
 const session = (profile, l) => newSession(profile, l.workspace, l.distribution);
 
-test('.classtime: 배포 파일은 헤더로 확인하고, 비공개 테스트가 있으면 만들지 않음', () => {
+test('.classtime: 배포 파일은 헤더로 확인하고, 교사 메모가 있으면 만들지 않음', () => {
   const l = lesson(), buffer = file.encodeFresh(l);
   assert.ok(file.isClassTimeFile(buffer));
   const parsed = file.parse(buffer);
   assert.equal(parsed.header.state, 'fresh'); assert.equal(parsed.header.title, '파일 형식 수업'); assert.equal(parsed.header.workspaceId, l.workspace.id);
   assert.deepEqual(file.readFresh(parsed).workspace.lessons[0].problems[0].files[0].content, 'print(1)\n');
-  assert.throws(() => file.encodeFresh(lesson({ privateTest: true })), /교사 전용/);
+  assert.throws(() => file.encodeFresh(lesson({ teacherNotes: '교사만 보는 메모' })), /교사 전용/);
   const damaged = Buffer.from(buffer); damaged[damaged.length - 5] ^= 0xff;
   assert.throws(() => file.parse(damaged), /손상/);
   const newer = Buffer.from(buffer); newer[9] = 3;

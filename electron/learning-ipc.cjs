@@ -13,6 +13,7 @@ const { createProjectWatcher } = require('./project-watch.cjs');
 const { registerRunHandlers } = require('./run-ipc.cjs');
 const { readDistribution, LIMITS, sha } = require('../core/package-engine.cjs');
 const { migrateLesson } = require('../core/workspace.cjs');
+const { isQuiz, problemFiles, gradeQuiz } = require('../core/quiz.cjs');
 const { runProblem, judge, supportsGrading } = require('../core/runtime/judge.cjs');
 const { createSubmission, readSubmission, restoreSubmission } = require('../core/submission.cjs');
 const { writeAtomic } = require('../core/atomic-file.cjs');
@@ -35,7 +36,7 @@ async function readLesson(buffer) {
   }
   if (buffer[0] === 31 && buffer[1] === 139) return { ...(await readDistribution(buffer)), recoveryKey: null, legacy: true };
   const workspace = migrateLesson(buffer.toString('utf8').replace(/^﻿/, ''));
-  for (const l of workspace.lessons) for (const p of l.problems) { p.tests = p.tests.filter(t => t.visibility === 'public'); p.teacherNotes = ''; }
+  for (const l of workspace.lessons) for (const p of l.problems) p.teacherNotes = '';
   const digest = sha(JSON.stringify(workspace));
   return { workspace, distribution: { id: `legacy-${digest}`, contentHash: digest, metadata: { workspaceId: workspace.id, contentVersion: 1 } }, recoveryKey: null, legacy: true };
 }
@@ -310,9 +311,9 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
       if (p?.selectedProblem) { const item = locate(session, p.selectedProblem); if (!item.progress.unlocked) throw new Error('잠긴 문제입니다.'); }
       updateCodes(session, p?.codes);
       if (changedIds.size) for (const lesson of session.workspace.lessons) {
-        for (const problem of lesson.problems) for (const file of problem.files) {
+        for (const problem of lesson.problems) for (const file of problemFiles(problem)) {
           if (changedIds.has(file.id)) target.addTimeline(session.profile.id, session.workspace.id, problem.id,
-            { kind: 'code', title: file.path, text: session.codes[file.id] }, { mergeWithinMs: TIMELINE_MERGE_MS });
+            { kind: 'code', title: isQuiz(problem) ? '답안' : file.path, text: session.codes[file.id] }, { mergeWithinMs: TIMELINE_MERGE_MS });
         }
       }
       // Ctrl+S (checkpoint): keep this version as its own step in the timeline.
@@ -368,8 +369,11 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
       if (!checking) throw new Error('이 문제는 Eclipse·Visual Studio에서 실행(F5)합니다. 채점은 [정답 확인]을 누르세요.');
       return checkExternal(item);
     }
-    if (!supportsGrading(item.settings.language)) throw new Error('이 언어는 아직 실행할 수 없습니다.');
-    if (checking && !item.problem.tests.some(t => t.visibility === 'public')) throw new Error('학생 로컬 테스트가 없습니다. 교사에게 수업을 확인해 달라고 요청하세요.');
+    // 객관식·빈칸·단답형 (core/quiz.cjs): no runtime, graded right away with the .classtime's sealed answer key.
+    const quiz = isQuiz(item.problem);
+    if (quiz && !checking) throw new Error('객관식·빈칸·단답형 문제는 실행하지 않습니다. [정답 확인]을 누르세요.');
+    if (!quiz && !supportsGrading(item.settings.language)) throw new Error('이 언어는 아직 실행할 수 없습니다.');
+    if (checking && !quiz && !item.problem.tests.length) throw new Error('채점 테스트가 없습니다. 교사에게 수업을 확인해 달라고 요청하세요.');
     const controller = new AbortController(); execution = controller;
     let attempt;
     try {
@@ -380,7 +384,7 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
       const options = { files: attempt?.files || sources(current, item.problem), settings: item.settings,
         libraries: current.workspace.libraries.filter(l => item.problem.libraryIds.includes(l.id)), toolchains: getToolchains(), signal: controller.signal };
       let result;
-      try { result = checking ? await judge({ ...options, problem: item.problem, tests: item.problem.tests.filter(t => t.visibility === 'public') }) : await runProblem({ ...options, input: payload.input || '' }); }
+      try { result = quiz ? gradeQuiz(item.problem, options.files[0].content, item.settings) : checking ? await judge({ ...options, problem: item.problem, tests: item.problem.tests }) : await runProblem({ ...options, input: payload.input || '' }); }
       catch (error) { result = { passed: false, score: null, infrastructure: true, details: [], error: error.message }; }
       if (!checking) return { result };
       if (!attempt) return { result: feedback(result, item.settings.feedback), practice: true, availability: availability(requireSession(), item.problem.id) };
@@ -395,7 +399,7 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
   // [정답 확인] for an external-IDE problem: read the project folder, then build and run it exactly
   // as the teacher's re-grade will (core/external-ide/judge.cjs).
   async function checkExternal(item) {
-    if (!item.problem.tests.some(t => t.visibility === 'public')) throw new Error('학생 로컬 테스트가 없습니다. 교사에게 수업을 확인해 달라고 요청하세요.');
+    if (!item.problem.tests.length) throw new Error('채점 테스트가 없습니다. 교사에게 수업을 확인해 달라고 요청하세요.');
     const target = requireDoc(), controller = new AbortController(); execution = controller;
     let place = null, syncWarning;
     try {
@@ -415,7 +419,7 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
         const definition = fresh.problem.externalIde.database;
         const database = db && ['mysql', 'mssql'].includes(definition?.engine) ? db.forProblem(definition) : null;
         result = await judgeExternal({ workspace: latest.workspace, lesson: fresh.lesson, problem: fresh.problem, files: graded, settings: fresh.settings, db: database,
-          tests: fresh.problem.tests.filter(t => t.visibility === 'public'), toolchains: getToolchains(), signal: controller.signal,
+          tests: fresh.problem.tests, toolchains: getToolchains(), signal: controller.signal,
           tools: { packageRoots: place?.root ? [path.join(place.root, 'packages')] : [] } });
       } catch (error) { result = { passed: false, score: null, infrastructure: true, details: [], error: error.message }; }
       if (!attempt) return { result: feedback(result, fresh.settings.feedback), practice: true, availability: availability(latest, item.problem.id), warning: syncWarning };
@@ -432,7 +436,8 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
     if (!externalIde) throw new Error('외부 IDE 연동을 사용할 수 없습니다.');
     const current = requireSession(), item = locate(current, p?.problemId);
     if (!item.progress.unlocked) throw new Error('아직 열리지 않은 문제입니다.');
-    const result = await externalIde.open({ owner: owner(current.profile), workspace: current.workspace, lesson: item.lesson, problem: item.problem, sources: sources(current, item.problem) });
+    const result = await externalIde.open({ owner: owner(current.profile), workspace: current.workspace, lesson: item.lesson, problem: item.problem, sources: sources(current, item.problem),
+      notify: payload => { if (!event.sender.isDestroyed()) event.sender.send('externalide:import', payload); } });
     if (externalIde.locate && watcher.watch(item.problem.id, result.root)) syncProject(item.problem.id, { notify: true }).catch(() => {});
     return result;
   });

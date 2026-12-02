@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 class Element extends EventTarget {
   constructor(tag) { super(); this.tag = tag; this.children = []; this.attributes = {}; this.dataset = {}; this.isConnected = true; this.value = ''; this.textContent = ''; }
   append(...nodes) { for (const node of nodes) { node.parentElement = this; this.children.push(node); } }
+  replaceChildren() { this.children = []; }
   setAttribute(key, value) { this.attributes[key] = value; }
   focus() { this.focused = true; }
   remove() { this.isConnected = false; if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(node => node !== this); }
@@ -36,12 +37,12 @@ test('앱 설정은 입력 검증·실시간 변경 통지·프로필별 초기�
   let changed; const unsubscribe = watchIdeSettings(settings => { changed = settings; }); t.after(unsubscribe);
   const tick = () => new Promise(resolve => setImmediate(resolve));
   const click = async (dialog, label) => { dialog.find(node => node.tag === 'button' && node.textContent === label).dispatchEvent(new Event('click')); await tick(); };
-  const input = (dialog, label) => dialog.find(node => node.tag === 'label' && node.children.some(child => child.textContent === label)).children.find(node => ['select', 'input'].includes(node.tag));
+  const input = (dialog, label) => dialog.find(node => node.tag === 'label' && node.all(child => child !== node && child.textContent === label).length).all(node => ['select', 'input'].includes(node.tag))[0];
   let dialog = openAppSettings(); await tick(); assert.equal(openAppSettings(), dialog); assert.equal(dialog.open, true);
   input(dialog, '글꼴 크기').value = '99'; await click(dialog, '설정 저장'); assert.equal(dialog.open, true);
   assert.ok(dialog.find(node => node.textContent.includes('10~32'))); assert.equal(storage.size, 0);
-  input(dialog, '글꼴 크기').value = '20'; input(dialog, '코드 글꼴').value = 'consolas'; input(dialog, '강조색').value = 'green';
-  input(dialog, '테마').value = 'vs'; input(dialog, '자동완성 제안').checked = false; input(dialog, '앱 시작 화면').value = 'recent';
+  input(dialog, '글꼴 크기').value = '20'; input(dialog, '코드 글꼴').value = 'consolas'; await click(dialog, '초록');
+  await click(dialog, '밝게'); assert.equal(dialog.find(node => node.textContent === '밝게').attributes['aria-checked'], 'true'); input(dialog, '자동완성 제안').checked = false; input(dialog, '앱 시작 화면').value = 'recent';
   await click(dialog, '설정 저장'); assert.equal(dialog.open, false); assert.equal(previous.focused, true);
   assert.equal(readIdeSettings().fontSize, 20); assert.equal(changed.fontFamily, 'consolas'); assert.equal(changed.completion, false);
   assert.equal(document.documentElement.dataset.accent, 'green'); assert.equal(document.documentElement.dataset.theme, 'light');
@@ -51,12 +52,17 @@ test('앱 설정은 입력 검증·실시간 변경 통지·프로필별 초기�
   assert.equal(dialog.find(node => node.attributes['aria-labelledby'] === 'settings-storage').focused, true);
   assert.ok(dialog.find(node => node.textContent === '빌드 캐시 2.0 KB'));
   await click(dialog, '빌드 캐시 비우기'); assert.ok(dialog.find(node => node.textContent === '빌드 캐시 0 B'));
-  await click(dialog, '실행 환경·오류 로그 확인'); assert.ok(dialog.find(node => node.tag === 'pre').textContent.includes('최근 오류'));
-  await click(dialog, '데이터 무결성 검사'); assert.equal(dialog.find(node => node.tag === 'pre').textContent, '검사 통과');
+  await click(dialog, '실행 환경·오류 로그 확인'); assert.ok(dialog.find(node => node.tag === 'pre' && node.className.includes('settings-diagnostic')).textContent.includes('최근 오류'));
+  await click(dialog, '데이터 무결성 검사'); assert.equal(dialog.find(node => node.tag === 'pre' && node.className.includes('settings-diagnostic')).textContent, '검사 통과');
   folderError = true; await click(dialog, '기본 내보내기 폴더 선택'); assert.ok(dialog.find(node => node.textContent === '폴더 접근 실패'));
   folderError = false; await click(dialog, '내보내기 폴더 기본값 복원'); assert.deepEqual(requests.at(-1), { channel: 'settings:save-folder', payload: { reset: true } });
   await click(dialog, '개인 화면·편집기 설정 초기화'); assert.equal(readIdeSettings().fontSize, 20);
   confirm = true; dialog.deferClose = true; await click(dialog, '개인 화면·편집기 설정 초기화'); assert.equal(readIdeSettings().fontSize, 14); assert.equal(readIdeSettings().studentStart, 'home');
   assert.equal(dialog.isConnected, false, 'close 이벤트가 늦어져도 즉시 정리한다');
   dialog = openAppSettings(); dialog.dispatchEvent(new Event('cancel', { cancelable: true })); assert.equal(dialog.isConnected, false);
+  // Unsaved edits ask before closing; declining keeps the dialog open.
+  confirm = false; dialog = openAppSettings(); const size = input(dialog, '글꼴 크기'); size.value = '18'; size.dispatchEvent(new Event('input'));
+  dialog.dispatchEvent(new Event('cancel', { cancelable: true })); assert.equal(dialog.isConnected, true);
+  assert.ok(dialog.find(node => node.textContent === '저장하지 않은 변경 사항이 있습니다.'));
+  confirm = true; dialog.dispatchEvent(new Event('cancel', { cancelable: true })); assert.equal(dialog.isConnected, false); assert.equal(readIdeSettings().fontSize, 14);
 });

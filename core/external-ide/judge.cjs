@@ -260,7 +260,7 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
     const details = [];
     for (const test of tests) {
       const gui = test.type === 'gui';
-      const detail = { id: test.id, visibility: test.visibility, ...(gui ? { kind: 'gui' } : { expectedOutput: test.expectedOutput }), ...(test.compareOutput === false ? { compareOutput: false } : {}) };
+      const detail = { id: test.id, ...(gui ? { kind: 'gui' } : { expectedOutput: test.expectedOutput }), ...(test.compareOutput === false ? { compareOutput: false } : {}) };
       if (compilation) { details.push({ ...detail, stage: 'compile', ...compilation, passed: false }); continue; }
       if (!['console', 'gui'].includes(test.type)) { details.push({ ...detail, stage: 'run', passed: false, error: '외부 IDE 문제는 콘솔·화면 테스트만 채점할 수 있습니다.' }); continue; }
       if (gui && guiError) { details.push({ ...detail, stage: 'run', passed: false, error: guiError }); continue; }
@@ -301,7 +301,7 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
       details.push({ ...item, passed: passed && !item.error });
       if (signal?.aborted) break;
     }
-    while (details.length < tests.length) details.push({ id: tests[details.length].id, visibility: tests[details.length].visibility, stage: 'run', passed: false, canceled: true });
+    while (details.length < tests.length) details.push({ id: tests[details.length].id, stage: 'run', passed: false, canceled: true });
     const scored = scoreTests(problem, tests, details, settings);
     // A DB server or helper failure is not the student's: say why at the top level, which every feedback level shows.
     if (scored.infrastructure && !scored.error) scored.error = details.find(d => d.error && !d.canceled)?.error;

@@ -1,5 +1,5 @@
-import { api, el, action, labeled, toast } from './dom.mjs';
-import { IDE_DEFAULTS, readIdeSettings, writeIdeSettings, SHORTCUT_LABELS, shortcutIssues, validateShortcuts } from './ide-settings.mjs';
+import { api, el, action, clear, toast } from './dom.mjs';
+import { IDE_DEFAULTS, FONT_FAMILIES, EDITOR_LANGUAGES, EDITOR_LANGUAGE_LABELS, COLOR_KEYS, normalizeColor, readIdeSettings, writeIdeSettings, SHORTCUT_LABELS, shortcutIssues, validateShortcuts } from './ide-settings.mjs';
 import { renderRuntimeSettings } from './runtime-settings.mjs';
 import { renderDbCheck } from './db-check.mjs';
 
@@ -11,62 +11,284 @@ function formatBytes(bytes) {
   while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
   return `${v >= 100 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
 }
+const toggleClass = (node, name, on) => node.classList?.toggle?.(name, on);
+const SECTION_INFO = {
+  general: '앱을 열었을 때 처음 보이는 화면을 고릅니다.',
+  appearance: '화면 색, 언어별 편집기 모양, 자동완성을 조정합니다.',
+  shortcuts: '편집기에서 쓰는 단축키입니다. Ctrl+S, Shift+F5처럼 입력하세요.',
+  runtime: '코드를 실행할 Java·Python·.NET을 설치하고, 인터넷이 없는 PC로 옮길 실행 환경 팩을 만듭니다.',
+  database: '전국 대회와 같은 DB 설정인지 점검합니다.',
+  storage: '파일 저장 대화상자의 시작 위치와 빌드 캐시를 관리합니다.',
+  advanced: '문제가 생겼을 때 상태를 확인합니다.'
+};
+
+// One settings window for both apps. Changes stay in the form until [설정 저장]; runtime, DB,
+// storage and diagnostics act immediately because they are actions, not preferences.
 export function openAppSettings({ role = document.body.dataset.role || 'teacher', focus = null } = {}) {
   if (active?.isConnected) { active.focus(); return active; }
   const previous = document.activeElement, dialog = el('dialog', 'app-settings-dialog settings-dialog'); active = dialog;
-  let cleaned = false;
+  let cleaned = false, dirty = false;
   let disposeRuntime = () => {};
   const cleanup = () => { if (cleaned) return; cleaned = true; disposeRuntime(); dialog.remove(); if (active === dialog) active = null; if (previous?.isConnected) previous.focus(); };
   const close = () => { dialog.close(); cleanup(); };
+  const requestClose = () => { if (dirty && !confirm('저장하지 않은 변경 사항이 있습니다. 저장하지 않고 닫을까요?')) return; close(); };
   dialog.setAttribute('aria-label', '앱 설정');
   const feedback = el('p', 'field-warning settings-feedback'); feedback.setAttribute('role', 'alert');
-  const settingAction = (label, handler, className, icon) => action(label, () => Promise.resolve().then(handler).catch(error => {
-    feedback.textContent = error.message || String(error); feedback.scrollIntoView?.({ block: 'nearest' });
-  }), className, icon);
-  const header = el('header', 'space-between settings-header');
-  header.append(el('h2', '', '앱 설정'), settingAction('닫기', close, 'button subtle', 'close'));
+  const showError = error => { feedback.textContent = error.message || String(error); feedback.scrollIntoView?.({ block: 'nearest' }); };
+  const settingAction = (label, handler, className, icon) => action(label, () => Promise.resolve().then(handler).catch(showError), className, icon);
+
+  const header = el('header', 'settings-header'), titles = el('div', 'settings-titles');
+  titles.append(el('h2', '', '앱 설정'), el('p', 'small-muted', role === 'student' ? '학생용 · 이 PC의 이 프로필에만 적용됩니다.' : '교사용 · 이 PC의 이 프로필에만 적용됩니다.'));
+  header.append(titles, settingAction('닫기', requestClose, 'button subtle compact', 'close'));
   const layout = el('div', 'settings-layout'), nav = el('nav', 'settings-nav'), content = el('div', 'settings-content');
   nav.setAttribute('aria-label', '설정 항목');
   layout.append(nav, content);
   dialog.append(header, layout, feedback);
-  const settings = readIdeSettings(), controls = new Map(), sections = new Map();
+
+  const settings = readIdeSettings(), controls = new Map(), sections = new Map(), navButtons = new Map();
+  const status = el('span', 'settings-status small-muted', '');
+  const markDirty = () => { dirty = true; status.textContent = '저장하지 않은 변경 사항이 있습니다.'; toggleClass(status, 'pending', true); };
+  function setActive(key) {
+    for (const [name, button] of navButtons) {
+      toggleClass(button, 'active', name === key);
+      if (name === key) { button.setAttribute('aria-current', 'true'); button.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }); } else button.removeAttribute?.('aria-current');
+    }
+  }
+  // A section picked in the nav stays highlighted while the smooth scroll passes the ones before it.
+  let pinned = null;
+  const unpin = () => { pinned = null; };
+  for (const name of ['scrollend', 'wheel', 'pointerdown', 'keydown']) content.addEventListener(name, unpin);
   function revealSection(group) {
     group.scrollIntoView?.({ block: 'start' });
     group.focus?.({ preventScroll: true });
+    for (const [key, section] of sections) if (section === group) { pinned = key; setActive(key); }
   }
+  // The nav follows scrolling: the last section whose top has passed the top of the pane is current.
+  content.addEventListener('scroll', () => {
+    if (pinned) return;
+    const top = content.scrollTop + 48;
+    let current = null;
+    for (const [key, group] of sections) if (typeof group.offsetTop === 'number' && group.offsetTop <= top) current = key;
+    if (content.scrollTop + content.clientHeight >= content.scrollHeight - 4) current = [...sections.keys()].at(-1);
+    if (current) setActive(current);
+  });
   function section(key, title, icon) {
-    const group = el('section', 'settings-section');
+    const group = el('section', `settings-section settings-${key}-section`);
     const heading = el('h3', '', title);
     heading.id = `settings-${key}`;
     group.tabIndex = -1;
     group.setAttribute('aria-labelledby', heading.id);
-    group.append(heading);
+    const head = el('div', 'settings-section-head');
+    head.append(heading);
+    if (SECTION_INFO[key]) head.append(el('p', 'small-muted', SECTION_INFO[key]));
+    group.append(head);
     content.append(group);
-    nav.append(action(title, () => revealSection(group), 'button subtle settings-nav-button', icon));
+    const button = action(title, () => revealSection(group), 'button subtle settings-nav-button', icon);
+    nav.append(button); navButtons.set(key, button);
     sections.set(key, group);
     return group;
   }
-  const general = section('general', '일반', 'settings');
-  function select(group, key, label, choices) {
-    const field = el('label', 'field'); field.append(el('span', 'field-label', label)); const input = el('select', 'field-input');
-    for (const [value, title] of choices) { const option = el('option', '', title); option.value = value; input.append(option); }
-    input.value = settings[key]; field.append(input); group.append(field); controls.set(key, input);
+  const card = (parent, title) => { const box = el('div', 'settings-card'); if (title) box.append(el('h4', 'settings-card-title', title)); parent.append(box); return box; };
+  // A row is a <label> so clicking the description focuses (or toggles) the control.
+  function row(parent, label, hint, control) {
+    const line = el('label', 'settings-row'), text = el('span', 'settings-row-text');
+    text.append(el('span', 'settings-row-label', label));
+    if (hint) text.append(el('span', 'settings-row-hint', hint));
+    line.append(text, control);
+    parent.append(line);
+    return line;
   }
-  select(general, role === 'student' ? 'studentStart' : 'teacherStart', '앱 시작 화면', role === 'student'
+  function select(parent, key, label, hint, choices) {
+    const input = el('select', 'field-input');
+    for (const [value, title] of choices) { const option = el('option', '', title); option.value = value; input.append(option); }
+    input.value = settings[key];
+    input.addEventListener('change', markDirty);
+    row(parent, label, hint, input); controls.set(key, input);
+    return input;
+  }
+  // Segmented choice: a radio group of buttons. The control object mimics an input's value.
+  function choice(parent, key, label, options, { swatch = false } = {}) {
+    const group = el('div', `segmented settings-choice${swatch ? ' swatches' : ''}`);
+    group.setAttribute('role', 'radiogroup'); group.setAttribute('aria-label', label);
+    let value = settings[key];
+    const buttons = new Map();
+    const paint = () => { for (const [v, button] of buttons) { toggleClass(button, 'selected', v === value); button.setAttribute('aria-checked', String(v === value)); } };
+    for (const [v, title] of options) {
+      const button = action(title, () => { if (value === v) return; value = v; paint(); markDirty(); onChange?.(); }, `button compact segment${swatch ? ` swatch swatch-${v}` : ''}`);
+      button.setAttribute('role', 'radio');
+      buttons.set(v, button); group.append(button);
+    }
+    let onChange = null;
+    const control = { get value() { return value; }, set value(v) { value = v; paint(); }, focus: () => buttons.get(value)?.focus(), onChange: fn => { onChange = fn; } };
+    paint();
+    const line = el('div', 'settings-row'), text = el('span', 'settings-row-text');
+    text.append(el('span', 'settings-row-label', label));
+    line.append(text, group); parent.append(line);
+    controls.set(key, control);
+    return control;
+  }
+  function toggle(parent, key, label, hint) {
+    const input = el('input', 'settings-switch');
+    input.type = 'checkbox'; input.checked = settings[key];
+    input.setAttribute('role', 'switch');
+    input.addEventListener('change', markDirty);
+    row(parent, label, hint, input); controls.set(key, input);
+  }
+
+  // 일반
+  const general = card(section('general', '일반', 'settings'));
+  select(general, role === 'student' ? 'studentStart' : 'teacherStart', '앱 시작 화면', role === 'student' ? '앱을 열면 먼저 보이는 화면' : '워크스페이스 편집 또는 공식 성적 관리', role === 'student'
     ? [['home', '학습 공간'], ['recent', '최근 수업 이어하기']]
     : [['workspace', '워크스페이스'], ['gradebook', '공식 성적']]);
   if (role === 'teacher' && !['workspace', 'gradebook'].includes(settings.teacherStart)) controls.get('teacherStart').value = 'workspace';
+
+  // 모양과 편집기
   const appearance = section('appearance', '모양과 편집기', 'code');
-  appearance.classList?.add('settings-appearance');
-  select(appearance, 'theme', '테마', [['vs-dark', '어두운 테마'], ['vs', '밝은 테마'], ['hc-black', '고대비 테마']]);
-  select(appearance, 'accent', '강조색', [['blue', '파랑'], ['green', '초록'], ['orange', '주황']]);
-  select(appearance, 'fontFamily', '코드 글꼴', [['cascadia', 'Cascadia Code'], ['consolas', 'Consolas'], ['d2coding', 'D2Coding']]);
-  appearance.append(el('p', 'small-muted', '설치되지 않은 글꼴은 Consolas 또는 시스템 고정폭 글꼴로 표시합니다. 고대비 테마에서는 전용 강조색을 유지합니다.'));
-  const font = labeled('글꼴 크기', settings.fontSize); font.input.type = 'number'; font.input.min = 10; font.input.max = 32; appearance.append(font.wrap); controls.set('fontSize', font.input);
-  for (const [key, title] of [['autoIndent', '자동 들여쓰기'], ['completion', '자동완성 제안'], ['minimap', '미니맵'], ['lineNumbers', '줄 번호'], ['reducedMotion', '애니메이션 줄이기']]) {
-    const field = labeled(title); field.input.type = 'checkbox'; field.input.checked = settings[key]; appearance.append(field.wrap); controls.set(key, field.input);
+  const look = card(appearance, '화면');
+  choice(look, 'theme', '테마', [['vs-dark', '어둡게'], ['vs', '밝게'], ['hc-black', '고대비']]);
+  choice(look, 'accent', '강조색', [['blue', '파랑'], ['green', '초록'], ['orange', '주황']], { swatch: true });
+  toggle(look, 'reducedMotion', '애니메이션 줄이기', '화면 전환과 알림 움직임을 끕니다.');
+  const editor = card(appearance, '코드 편집기');
+  const family = select(editor, 'fontFamily', '코드 글꼴', '설치되지 않은 글꼴은 Consolas로 표시합니다.', [['cascadia', 'Cascadia Code'], ['consolas', 'Consolas'], ['d2coding', 'D2Coding']]);
+  const size = el('input', 'field-input settings-number');
+  size.type = 'number'; size.min = 10; size.max = 32; size.value = settings.fontSize;
+  size.addEventListener('input', markDirty);
+  row(editor, '글꼴 크기', '10~32', size); controls.set('fontSize', size);
+  const preview = el('pre', 'settings-font-preview', 'int total = score + 10;  // 0O 1lI {}[]');
+  preview.setAttribute('aria-hidden', 'true');
+  const paintPreview = () => {
+    if (!preview.style) return;
+    preview.style.fontFamily = FONT_FAMILIES[family.value] || FONT_FAMILIES.cascadia;
+    const px = Number(size.value); preview.style.fontSize = `${px >= 10 && px <= 32 ? px : settings.fontSize}px`;
+  };
+  family.addEventListener('change', paintPreview); size.addEventListener('input', paintPreview); paintPreview();
+  editor.append(preview);
+  toggle(editor, 'autoIndent', '자동 들여쓰기', '줄을 바꾸면 들여쓰기를 이어 갑니다.');
+  toggle(editor, 'lineNumbers', '줄 번호', '편집기 왼쪽에 줄 번호를 표시합니다.');
+  toggle(editor, 'minimap', '미니맵', '편집기 오른쪽에 코드 전체 축소 화면을 표시합니다.');
+
+  const langCard = card(appearance, '언어별 스타일');
+  langCard.append(el('p', 'small-muted settings-lang-note', '글꼴·탭·문법 색은 언어마다 저장됩니다. 비운 값은 공통 설정을 따릅니다. C와 C++는 문법 색을 함께 씁니다.'));
+  const styles = structuredClone(settings.languageStyles);
+  let langId = 'java';
+  const langSelect = el('select', 'field-input');
+  for (const id of EDITOR_LANGUAGES) { const option = el('option', '', EDITOR_LANGUAGE_LABELS[id]); option.value = id; langSelect.append(option); }
+  row(langCard, '편집 언어', '이 언어의 편집기만 바꿉니다.', langSelect);
+  const langFont = el('select', 'field-input');
+  for (const [value, title] of [['inherit', '공통 글꼴'], ['cascadia', 'Cascadia Code'], ['consolas', 'Consolas'], ['d2coding', 'D2Coding']]) {
+    const option = el('option', '', title); option.value = value; langFont.append(option);
   }
-  const shortcuts = section('shortcuts', '편집기 단축키', 'key'), shortcutFields = new Map();
+  row(langCard, '이 언어 글꼴', '공통 글꼴을 그대로 쓰거나 이 언어만 바꿉니다.', langFont);
+  const langSize = el('input', 'field-input settings-number');
+  langSize.type = 'number'; langSize.min = 10; langSize.max = 32; langSize.placeholder = '공통';
+  row(langCard, '이 언어 글꼴 크기', '비우면 공통 크기를 씁니다. 10~32', langSize);
+  const tabSize = el('select', 'field-input');
+  for (const [value, title] of [['2', '2칸'], ['4', '4칸'], ['8', '8칸']]) { const option = el('option', '', title); option.value = value; tabSize.append(option); }
+  row(langCard, '탭 너비', '이 언어에서 Tab이 차지하는 칸', tabSize);
+  const lineHeight = el('input', 'field-input settings-number');
+  lineHeight.type = 'number'; lineHeight.min = 12; lineHeight.max = 48; lineHeight.placeholder = '자동';
+  row(langCard, '줄 간격', '비우면 글꼴에 맞춥니다. 12~48', lineHeight);
+  const ligatures = el('input', 'settings-switch');
+  ligatures.type = 'checkbox'; ligatures.setAttribute('role', 'switch');
+  row(langCard, '글자 묶음', '!= 와 => 같은 기호를 하나로 묶어 표시합니다.', ligatures);
+  const colorLabels = { keyword: '키워드 색', string: '문자열 색', comment: '주석 색', number: '숫자 색' };
+  const colorGrid = el('div', 'settings-color-grid'), colorInputs = {};
+  for (const key of COLOR_KEYS) {
+    const field = el('label', 'settings-color-field'), input = el('input', 'field-input');
+    input.placeholder = '테마 기본'; input.spellcheck = false; input.maxLength = 7; input.setAttribute('aria-label', colorLabels[key]);
+    field.append(el('span', 'settings-row-label', colorLabels[key]), input);
+    colorInputs[key] = input; colorGrid.append(field);
+    input.addEventListener('input', () => { writeColors(); markDirty(); paintLanguagePreview(); });
+  }
+  const langPreview = el('pre', 'settings-font-preview');
+  langPreview.setAttribute('aria-hidden', 'true');
+  langCard.append(colorGrid, langPreview);
+  const usesSharedColors = () => langId === 'c' || langId === 'cpp';
+  const readOptionalNumber = input => input.value.trim() === '' ? null : Number(input.value);
+  function writeStyle() {
+    const style = styles[langId];
+    style.fontFamily = langFont.value;
+    style.fontSize = readOptionalNumber(langSize);
+    style.tabSize = Number(tabSize.value);
+    style.lineHeight = readOptionalNumber(lineHeight) || 0;
+    style.fontLigatures = ligatures.checked;
+  }
+  function writeColors() {
+    for (const id of (usesSharedColors() ? ['c', 'cpp'] : [langId])) for (const key of COLOR_KEYS) styles[id][key] = colorInputs[key].value.trim();
+  }
+  const previewColors = { 'vs-dark': { keyword: '#569cd6', string: '#ce9178', comment: '#6a9955', number: '#b5cea8' },
+    vs: { keyword: '#0000ff', string: '#a31515', comment: '#008000', number: '#098658' },
+    'hc-black': { keyword: '#569cd6', string: '#ce9178', comment: '#7ee787', number: '#b5cea8' } };
+  function paintLanguagePreview() {
+    if (!langPreview.replaceChildren && !langPreview.append) return;
+    const style = styles[langId];
+    const familyKey = style.fontFamily === 'inherit' ? family.value : style.fontFamily;
+    if (langPreview.style) {
+      langPreview.style.fontFamily = FONT_FAMILIES[familyKey] || FONT_FAMILIES.cascadia;
+      const px = style.fontSize || Number(size.value);
+      langPreview.style.fontSize = `${px >= 10 && px <= 32 ? px : settings.fontSize}px`;
+      langPreview.style.fontLigatures = style.fontLigatures ? 'normal' : 'none';
+      langPreview.style.lineHeight = style.lineHeight ? `${style.lineHeight}px` : '1.5';
+    }
+    clear(langPreview);
+    const fallback = previewColors[controls.get('theme').value] || previewColors['vs-dark'];
+    const chosen = key => normalizeColor(usesSharedColors() ? (styles.cpp[key] || styles.c[key]) : style[key]) || fallback[key];
+    const token = (text, key) => { const span = el('span', '', text); if (span.style) span.style.color = chosen(key); return span; };
+    langPreview.append(token('int', 'keyword'), el('span', '', ' total = '), token('10', 'number'), el('span', '', '; '), token('// 점수', 'comment'));
+  }
+  function paintLanguageFields() {
+    const style = styles[langId];
+    langFont.value = style.fontFamily;
+    langSize.value = style.fontSize ?? '';
+    tabSize.value = String(style.tabSize);
+    lineHeight.value = style.lineHeight ? String(style.lineHeight) : '';
+    ligatures.checked = style.fontLigatures !== false;
+    for (const key of COLOR_KEYS) colorInputs[key].value = usesSharedColors() ? (styles.cpp[key] || styles.c[key] || '') : (style[key] || '');
+    paintLanguagePreview();
+  }
+  langSelect.addEventListener('change', () => { writeStyle(); writeColors(); langId = langSelect.value; paintLanguageFields(); });
+  for (const input of [langFont, tabSize]) input.addEventListener('change', () => { writeStyle(); markDirty(); paintLanguagePreview(); });
+  ligatures.addEventListener('change', () => { writeStyle(); markDirty(); paintLanguagePreview(); });
+  for (const input of [langSize, lineHeight]) input.addEventListener('input', () => { writeStyle(); markDirty(); paintLanguagePreview(); });
+  family.addEventListener('change', paintLanguagePreview); size.addEventListener('input', paintLanguagePreview);
+  controls.get('theme').onChange(paintLanguagePreview);
+  paintLanguageFields();
+
+  const completion = card(appearance, '자동완성');
+  toggle(completion, 'completion', '자동완성 제안', '끄면 모든 언어의 제안이 멈춥니다.');
+  const prefs = structuredClone(settings.completionOptions);
+  const optionSwitch = (label, hint, key) => {
+    const input = el('input', 'settings-switch');
+    input.type = 'checkbox'; input.checked = key.includes('.') ? prefs.languages[key.split('.')[1]] : prefs[key];
+    input.setAttribute('role', 'switch');
+    input.addEventListener('change', () => {
+      if (key.startsWith('languages.')) prefs.languages[key.slice(10)] = input.checked; else prefs[key] = input.checked;
+      markDirty();
+    });
+    row(completion, label, hint, input);
+  };
+  optionSwitch('코드 조각', 'for, main처럼 자주 쓰는 틀을 제안합니다.', 'snippets');
+  optionSwitch('키워드', '언어의 예약어를 제안합니다.', 'keywords');
+  optionSwitch('문서 안 이름', '이 파일에 적힌 이름도 제안합니다.', 'wordBased');
+  optionSwitch('점(.) 입력 시 제안', '점 뒤에서 함수와 필드를 제안합니다.', 'triggerCharacters');
+  optionSwitch('매개변수 힌트', '괄호 안에서 인수 설명을 보여 줍니다.', 'parameterHints');
+  const accept = el('select', 'field-input');
+  for (const [value, title] of [['on', '엔터로 선택'], ['smart', '필요할 때만'], ['off', '사용 안 함']]) { const option = el('option', '', title); option.value = value; accept.append(option); }
+  accept.value = prefs.acceptOnEnter; accept.addEventListener('change', () => { prefs.acceptOnEnter = accept.value; markDirty(); });
+  row(completion, '엔터 키', '제안이 열려 있을 때 Enter의 동작', accept);
+  const selection = el('select', 'field-input');
+  for (const [value, title] of [['recentlyUsed', '최근 항목'], ['recentlyUsedByPrefix', '앞글자별 최근 항목'], ['first', '목록의 첫 항목']]) { const option = el('option', '', title); option.value = value; selection.append(option); }
+  selection.value = prefs.selection; selection.addEventListener('change', () => { prefs.selection = selection.value; markDirty(); });
+  row(completion, '제안 순서', '목록에서 먼저 가리킬 항목', selection);
+  const delay = el('input', 'field-input settings-number');
+  delay.type = 'number'; delay.min = 0; delay.max = 2000; delay.value = prefs.delay;
+  delay.addEventListener('input', () => { prefs.delay = Number(delay.value); markDirty(); });
+  row(completion, '제안 지연', '입력을 멈춘 뒤 제안이 뜨기까지. 0~2000ms', delay);
+  for (const id of EDITOR_LANGUAGES) optionSwitch(`${EDITOR_LANGUAGE_LABELS[id]} 자동완성`, '이 언어의 제안만 켜거나 끕니다.', `languages.${id}`);
+
+  // 편집기 단축키
+  const shortcuts = section('shortcuts', '편집기 단축키', 'key'), shortcutCard = card(shortcuts), shortcutGrid = el('div', 'settings-shortcuts'), shortcutFields = new Map();
+  shortcutCard.append(shortcutGrid);
   const bindings = () => Object.fromEntries([...shortcutFields].map(([key, field]) => [key, field.input.value.trim()]));
   function showShortcutIssues() {
     const issues = shortcutIssues(bindings());
@@ -77,59 +299,107 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
     }
   }
   for (const [key, title] of Object.entries(SHORTCUT_LABELS)) {
-    const field = labeled(title, settings.shortcuts[key]);
+    const wrap = el('label', 'field settings-shortcut'), input = el('input', 'field-input settings-kbd');
+    input.value = settings.shortcuts[key]; input.spellcheck = false;
     const warning = el('span', 'field-warning');
     warning.hidden = true;
     warning.id = `settings-shortcut-${key}`;
-    field.input.setAttribute('aria-describedby', warning.id);
-    field.input.addEventListener('input', showShortcutIssues);
-    field.wrap.append(warning);
-    shortcutFields.set(key, { input: field.input, warning });
-    shortcuts.append(field.wrap);
+    input.setAttribute('aria-describedby', warning.id);
+    input.addEventListener('input', () => { markDirty(); showShortcutIssues(); });
+    wrap.append(el('span', 'field-label', title), input, warning);
+    shortcutFields.set(key, { input, warning });
+    shortcutGrid.append(wrap);
   }
+  const shortcutTools = el('div', 'row-buttons');
+  shortcutTools.append(settingAction('단축키 기본값으로', () => {
+    for (const [key, field] of shortcutFields) field.input.value = IDE_DEFAULTS.shortcuts[key];
+    showShortcutIssues(); markDirty();
+  }, 'button subtle compact', 'refresh'));
+  shortcutCard.append(shortcutTools);
+
+  // 실행 환경 · 대회 DB (their own cards)
   const runtime = section('runtime', '실행 환경', 'box');
-  disposeRuntime = renderRuntimeSettings(runtime, { onError: error => { feedback.textContent = error.message || String(error); feedback.scrollIntoView?.({ block: 'nearest' }); } });
+  disposeRuntime = renderRuntimeSettings(runtime, { onError: showError });
   const competitionDb = section('database', '대회 DB 환경', 'database');
   renderDbCheck(competitionDb);
-  const storage = section('storage', '저장 위치', 'folder'), storageText = el('p', 'small-muted', '저장 위치를 확인하고 있습니다…'); storage.append(storageText);
-  const showStorage = info => { storageText.textContent = `학습·설정 데이터: ${info.userData}\n기본 내보내기 폴더: ${info.saveDirectory || '시스템 기본값'}${info.configWarning ? '\n' + info.configWarning : ''}`; };
-  api.invoke('settings:storage').then(showStorage).catch(error => { storageText.textContent = error.message; });
-  storage.append(settingAction('기본 내보내기 폴더 선택', async () => { const result = await api.invoke('settings:save-folder'); if (result) showStorage(result); }, 'button subtle'),
-    settingAction('내보내기 폴더 기본값 복원', async () => showStorage(await api.invoke('settings:save-folder', { reset: true })), 'button subtle'),
-    el('p', 'small-muted', '새 파일 저장 대화상자의 시작 위치이며 이 앱의 모든 프로필에 공통으로 적용됩니다. 기존 학습 DB와 백업은 이동하지 않습니다. 백업 위치는 백업 기능에서 선택하세요.'));
-  const cacheText = el('p', 'small-muted', '빌드 캐시 크기를 확인하고 있습니다…');
-  const cacheLabel = info => `빌드 캐시 ${formatBytes(info.bytes)}`;
+
+  // 저장 위치
+  const storage = section('storage', '저장 위치', 'folder'), places = card(storage, '폴더');
+  const info = el('dl', 'settings-info');
+  const infoRow = label => { const value = el('dd', 'settings-path', '확인하고 있습니다…'); info.append(el('dt', '', label), value); return value; };
+  const exportPath = infoRow('기본 내보내기 폴더'), dataPath = infoRow('앱 데이터 (설정·기록)');
+  const storageWarning = el('p', 'warning-note'); storageWarning.hidden = true;
+  const showStorage = result => {
+    exportPath.textContent = result.saveDirectory || '시스템 기본값 (문서 폴더)';
+    dataPath.textContent = result.userData;
+    storageWarning.textContent = result.configWarning || ''; storageWarning.hidden = !result.configWarning;
+  };
+  api.invoke('settings:storage').then(showStorage).catch(error => { dataPath.textContent = error.message; });
+  const folderButtons = el('div', 'row-buttons');
+  folderButtons.append(settingAction('기본 내보내기 폴더 선택', async () => { const result = await api.invoke('settings:save-folder'); if (result) showStorage(result); }, 'button subtle compact', 'folderOpen'),
+    settingAction('내보내기 폴더 기본값 복원', async () => showStorage(await api.invoke('settings:save-folder', { reset: true })), 'button subtle compact', 'refresh'));
+  places.append(info, storageWarning, folderButtons,
+    el('p', 'small-muted', '새 파일을 저장할 때 처음 열리는 폴더이며 이 PC의 모든 프로필에 공통입니다. 이미 만든 수업·워크스페이스 파일은 옮기지 않습니다.'));
+  const cache = card(storage, '빌드 캐시'), cacheLine = el('div', 'space-between settings-cache');
+  const cacheText = el('span', 'settings-cache-size', '빌드 캐시 크기를 확인하고 있습니다…');
+  const cacheLabel = result => `빌드 캐시 ${formatBytes(result.bytes)}`;
   let cacheCleared = false;
   api.invoke('run:cache-size')
     .then(cacheLabel, () => '빌드 캐시 크기를 확인할 수 없습니다.')
     .then(label => { if (!cacheCleared) cacheText.textContent = label; });
-  storage.append(cacheText, settingAction('빌드 캐시 비우기', async () => {
+  cacheLine.append(cacheText, settingAction('빌드 캐시 비우기', async () => {
     const result = await api.invoke('run:cache-clear');
     cacheCleared = true;
     cacheText.textContent = cacheLabel(result);
     toast('빌드 캐시를 비웠습니다.', 'success');
-  }, 'button subtle'), el('p', 'small-muted', '빌드 캐시를 비운 뒤 처음 실행할 때 프로그램을 다시 컴파일합니다. 작성한 코드와 진도는 보관됩니다.'));
-  const advanced = section('advanced', '고급', 'terminal'), diagnostic = el('pre', 'terminal settings-diagnostic', '검사 결과와 최근 오류 로그가 여기에 표시됩니다.');
-  advanced.append(settingAction('실행 환경·오류 로그 확인', async () => { diagnostic.textContent = JSON.stringify(await api.invoke('settings:diagnostics'), null, 2); }, 'button subtle'),
-    settingAction('데이터 무결성 검사', async () => { const result = await api.invoke('settings:check-data'); diagnostic.textContent = result.message; }, 'button subtle'), diagnostic);
-  const actions = el('footer', 'row-buttons settings-footer');
-  actions.append(settingAction('설정 저장', () => {
+  }, 'button subtle compact', 'trash'));
+  cache.append(cacheLine, el('p', 'small-muted', '비운 뒤 처음 실행할 때 다시 컴파일하므로 조금 느릴 수 있습니다. 작성한 코드와 진도는 그대로입니다.'));
+
+  // 고급
+  const advanced = section('advanced', '고급', 'terminal'), tools = card(advanced, '진단');
+  const diagnostic = el('pre', 'terminal settings-diagnostic', '검사 결과와 최근 오류 로그가 여기에 표시됩니다.');
+  const diagnosticButtons = el('div', 'row-buttons');
+  diagnosticButtons.append(settingAction('실행 환경·오류 로그 확인', async () => { diagnostic.textContent = JSON.stringify(await api.invoke('settings:diagnostics'), null, 2); }, 'button subtle compact', 'info'),
+    settingAction('데이터 무결성 검사', async () => { const result = await api.invoke('settings:check-data'); diagnostic.textContent = result.message; }, 'button subtle compact', 'checkCircle'));
+  tools.append(diagnosticButtons, diagnostic);
+  const danger = card(advanced, '초기화');
+  const resetLine = el('div', 'space-between settings-cache');
+  resetLine.append(el('span', 'small-muted', '화면·편집기·단축키 설정을 기본값으로 되돌립니다. 코드·진도·성적과 저장 위치는 그대로입니다.'),
+    settingAction('개인 화면·편집기 설정 초기화', () => {
+      if (!confirm('현재 프로필의 화면·편집기·단축키 설정을 초기화할까요? 코드·진도·성적과 저장 위치는 유지합니다.')) return;
+      writeIdeSettings(IDE_DEFAULTS); close(); toast('개인 설정을 초기화했습니다.', 'success');
+    }, 'button subtle compact danger-text', 'refresh'));
+  danger.append(resetLine);
+
+  const footer = el('footer', 'settings-footer'), footerButtons = el('div', 'row-buttons');
+  footerButtons.append(settingAction('취소', requestClose, 'button subtle'), settingAction('설정 저장', () => {
     const fontSize = Number(controls.get('fontSize').value);
-    if (!Number.isInteger(fontSize) || fontSize < 10 || fontSize > 32) { controls.get('fontSize').focus(); throw new Error('글꼴 크기는 10~32 사이 정수로 입력하세요.'); }
+    if (!Number.isInteger(fontSize) || fontSize < 10 || fontSize > 32) { revealSection(sections.get('appearance')); controls.get('fontSize').focus(); throw new Error('글꼴 크기는 10~32 사이 정수로 입력하세요.'); }
+    writeStyle(); writeColors();
+    for (const id of EDITOR_LANGUAGES) {
+      const style = styles[id];
+      const showLanguage = focusId => { langId = focusId; langSelect.value = focusId; paintLanguageFields(); revealSection(sections.get('appearance')); };
+      if (style.fontSize != null && (!Number.isInteger(style.fontSize) || style.fontSize < 10 || style.fontSize > 32)) { showLanguage(id); langSize.focus(); throw new Error(`${EDITOR_LANGUAGE_LABELS[id]} 글꼴 크기는 비우거나 10~32 사이 정수로 입력하세요.`); }
+      if (style.lineHeight && (!Number.isInteger(style.lineHeight) || style.lineHeight < 12 || style.lineHeight > 48)) { showLanguage(id); lineHeight.focus(); throw new Error(`${EDITOR_LANGUAGE_LABELS[id]} 줄 간격은 비우거나 12~48 사이 정수로 입력하세요.`); }
+      for (const key of COLOR_KEYS) if (style[key] && !normalizeColor(style[key])) { showLanguage(id); colorInputs[key].focus(); throw new Error(`${EDITOR_LANGUAGE_LABELS[id]} ${colorLabels[key]}은 #RGB 또는 #RRGGBB 형식이어야 합니다.`); }
+      for (const key of COLOR_KEYS) style[key] = normalizeColor(style[key]);
+    }
+    const delayValue = Number(delay.value);
+    if (!Number.isInteger(delayValue) || delayValue < 0 || delayValue > 2000) { revealSection(sections.get('appearance')); delay.focus(); throw new Error('제안 지연은 0~2000 사이 정수로 입력하세요.'); }
     const next = readIdeSettings();
     for (const [key, input] of controls) next[key] = input.type === 'checkbox' ? input.checked : key === 'fontSize' ? fontSize : input.value;
+    next.languageStyles = styles;
+    next.completionOptions = { ...prefs, enabled: next.completion, delay: delayValue };
     showShortcutIssues();
-    next.shortcuts = validateShortcuts(bindings());
-    writeIdeSettings(next); close(); toast('설정을 저장했습니다.', 'success');
-  }, 'button primary', 'save'), settingAction('개인 화면·편집기 설정 초기화', () => {
-    if (!confirm('현재 프로필의 화면·편집기·단축키 설정을 초기화할까요? 코드·진도·성적과 저장 위치는 유지합니다.')) return;
-    writeIdeSettings(IDE_DEFAULTS); close(); toast('개인 설정을 초기화했습니다.', 'success');
-  }, 'button subtle'));
-  dialog.append(actions);
+    try { next.shortcuts = validateShortcuts(bindings()); } catch (error) { revealSection(sections.get('shortcuts')); throw error; }
+    writeIdeSettings(next); dirty = false; close(); toast('설정을 저장했습니다.', 'success');
+  }, 'button primary', 'save'));
+  footer.append(status, footerButtons);
+  dialog.append(footer);
   dialog.addEventListener('close', cleanup);
-  dialog.addEventListener('cancel', event => { event.preventDefault(); close(); });
+  dialog.addEventListener('cancel', event => { event.preventDefault(); requestClose(); });
   document.body.append(dialog);
   dialog.showModal();
-  if (sections.has(focus)) revealSection(sections.get(focus));
+  if (sections.has(focus)) revealSection(sections.get(focus)); else setActive('general');
   return dialog;
 }

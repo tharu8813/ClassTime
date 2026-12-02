@@ -2,10 +2,55 @@ export const IDE_DEFAULTS = Object.freeze({ theme: 'vs-dark', fontSize: 14, mini
   fontFamily: 'cascadia', accent: 'blue', autoIndent: true, completion: true, teacherStart: 'workspace', studentStart: 'home',
   panelSide: 'left', descriptionView: 'split', reducedMotion: false, sidebarWidth: 285, outputHeight: 210,
   sidebarCollapsed: false, panelCollapsed: false, activePanelTab: 'console', activeView: 'explorer',
+  languageStyles: null, completionOptions: null,
   shortcuts: { save: 'Ctrl+S', run: 'F5', stop: 'Shift+F5', check: 'Ctrl+Enter', format: 'Ctrl+Shift+F', nextFile: 'Ctrl+Tab', palette: 'Ctrl+Shift+P' } });
 export const PANEL_TABS = Object.freeze(['console', 'problems', 'tests', 'diagnostics']);
 export const SIDE_VIEWS = Object.freeze(['explorer', 'properties', 'tests', 'run']);
 export const FONT_FAMILIES = Object.freeze({ cascadia: 'Cascadia Code, Consolas, monospace', consolas: 'Consolas, monospace', d2coding: 'D2Coding, Consolas, monospace' });
+export const EDITOR_LANGUAGES = Object.freeze(['java', 'python', 'c', 'cpp', 'csharp']);
+export const EDITOR_LANGUAGE_LABELS = Object.freeze({ java: 'Java', python: 'Python', c: 'C', cpp: 'C++', csharp: 'C#' });
+export const COLOR_KEYS = Object.freeze(['keyword', 'string', 'comment', 'number']);
+const COLOR_PATTERN = /^#(?:[0-9a-f]{6})$/i;
+const SHORT_COLOR = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/i;
+export function normalizeColor(value) {
+  const text = String(value ?? '').trim();
+  const short = text.match(SHORT_COLOR);
+  const expanded = short ? `#${short[1]}${short[1]}${short[2]}${short[2]}${short[3]}${short[3]}` : text;
+  return COLOR_PATTERN.test(expanded) ? expanded.toLowerCase() : '';
+}
+export function defaultLanguageStyle() {
+  return { fontFamily: 'inherit', fontSize: null, tabSize: 4, fontLigatures: true, lineHeight: 0, keyword: '', string: '', comment: '', number: '' };
+}
+export function defaultCompletionOptions() {
+  return { enabled: true, snippets: true, keywords: true, wordBased: true, triggerCharacters: true, parameterHints: true,
+    acceptOnEnter: 'on', delay: 80, selection: 'recentlyUsed', languages: Object.fromEntries(EDITOR_LANGUAGES.map(id => [id, true])) };
+}
+export function normalizeLanguageStyles(raw) {
+  const source = raw && typeof raw === 'object' ? raw : {};
+  return Object.fromEntries(EDITOR_LANGUAGES.map(id => {
+    const style = source[id] && typeof source[id] === 'object' ? source[id] : {};
+    const fontSize = Number.isInteger(style.fontSize) && style.fontSize >= 10 && style.fontSize <= 32 ? style.fontSize : null;
+    const lineHeight = Number.isInteger(style.lineHeight) && style.lineHeight >= 12 && style.lineHeight <= 48 ? style.lineHeight : 0;
+    return [id, { fontFamily: style.fontFamily === 'inherit' || !Object.hasOwn(FONT_FAMILIES, style.fontFamily) ? 'inherit' : style.fontFamily,
+      fontSize, tabSize: [2, 4, 8].includes(style.tabSize) ? style.tabSize : 4, fontLigatures: style.fontLigatures !== false, lineHeight,
+      keyword: normalizeColor(style.keyword), string: normalizeColor(style.string), comment: normalizeColor(style.comment), number: normalizeColor(style.number) }];
+  }));
+}
+export function normalizeCompletionOptions(settings) {
+  const raw = settings?.completionOptions && typeof settings.completionOptions === 'object' ? settings.completionOptions : {};
+  const enabled = settings?.completion === false || raw.enabled === false ? false : true;
+  const languages = Object.fromEntries(EDITOR_LANGUAGES.map(id => [id, raw.languages?.[id] !== false]));
+  return { enabled, snippets: raw.snippets !== false, keywords: raw.keywords !== false, wordBased: raw.wordBased !== false,
+    triggerCharacters: raw.triggerCharacters !== false, parameterHints: raw.parameterHints !== false,
+    acceptOnEnter: ['on', 'smart', 'off'].includes(raw.acceptOnEnter) ? raw.acceptOnEnter : 'on',
+    delay: Number.isInteger(raw.delay) && raw.delay >= 0 && raw.delay <= 2000 ? raw.delay : 80,
+    selection: ['first', 'recentlyUsed', 'recentlyUsedByPrefix'].includes(raw.selection) ? raw.selection : 'recentlyUsed', languages };
+}
+export function completionEnabled(settings, language) {
+  if (!settings || settings.completion === false || settings.completionOptions?.enabled === false) return false;
+  if (language && settings.completionOptions?.languages?.[language] === false) return false;
+  return true;
+}
 export const SHORTCUT_LABELS = Object.freeze({ save: '저장', run: '실행', stop: '중지', check: '정답 확인',
   format: '코드 정리', nextFile: '파일 탭 전환', palette: '명령 팔레트' });
 const SHORTCUT_PATTERN = /^(?:(?:Ctrl|Shift|Alt)\+)*(?:[A-Z]|F(?:[1-9]|1[0-2])|Enter|Tab)$/;
@@ -63,10 +108,12 @@ export function readIdeSettings(storage = globalThis.localStorage) {
 export function normalizeIdeSettings(s = {}) {
   if (!s || typeof s !== 'object') s = {};
   let shortcuts; try { shortcuts = validateShortcuts({ ...IDE_DEFAULTS.shortcuts, ...s.shortcuts }); } catch { shortcuts = { ...IDE_DEFAULTS.shortcuts }; }
+  const completionOptions = normalizeCompletionOptions(s);
   return { ...IDE_DEFAULTS, shortcuts, theme: ['vs-dark', 'vs', 'hc-black'].includes(s.theme) ? s.theme : IDE_DEFAULTS.theme,
     fontSize: Number.isInteger(s.fontSize) && s.fontSize >= 10 && s.fontSize <= 32 ? s.fontSize : 14,
     fontFamily: Object.hasOwn(FONT_FAMILIES, s.fontFamily) ? s.fontFamily : 'cascadia',
-    accent: ['blue', 'green', 'orange'].includes(s.accent) ? s.accent : 'blue', autoIndent: s.autoIndent !== false, completion: s.completion !== false,
+    accent: ['blue', 'green', 'orange'].includes(s.accent) ? s.accent : 'blue', autoIndent: s.autoIndent !== false,
+    completion: completionOptions.enabled, completionOptions, languageStyles: normalizeLanguageStyles(s.languageStyles),
     teacherStart: ['workspace', 'gradebook'].includes(s.teacherStart) ? s.teacherStart : 'workspace',
     studentStart: s.studentStart === 'recent' ? 'recent' : 'home',
     minimap: s.minimap === true, lineNumbers: s.lineNumbers !== false,
@@ -76,7 +123,7 @@ export function normalizeIdeSettings(s = {}) {
     outputHeight: Number.isFinite(s.outputHeight) ? Math.max(90, Math.min(640, s.outputHeight)) : 210,
     sidebarCollapsed: s.sidebarCollapsed === true, panelCollapsed: s.panelCollapsed === true,
     activePanelTab: [...PANEL_TABS, 'database'].includes(s.activePanelTab) ? s.activePanelTab : 'console',
-    activeView: [...SIDE_VIEWS, 'project'].includes(s.activeView) ? s.activeView : 'explorer' };
+    activeView: [...SIDE_VIEWS, 'project', 'workspace', 'packs'].includes(s.activeView) ? s.activeView : 'explorer' };
 }
 export function writeIdeSettings(settings) {
   const normalized = normalizeIdeSettings(settings), scope = globalThis.classtimeSettingsScope || 'teacher';

@@ -4,6 +4,7 @@ const { normalizeWorkspace } = require('./workspace.cjs');
 const { profile, newSession, updateCodes, sources, solutionFiles, updateSession } = require('./learning.cjs');
 const { checkSnapshot } = require('./external-ide/project-sync.cjs');
 const { sourceHash } = require('./java-engine.cjs');
+const { problemFiles } = require('./quiz.cjs');
 const assert = (value, message) => { if (!value) throw new Error(message); };
 /**
  * @param signer  the open .classtime file: { id, publicKey, sign(fields) } — the student's Ed25519 key signs the
@@ -13,7 +14,7 @@ async function createSubmission(session, signer = null) {
   assert(!signer || signer.id === session.profile.id, '제출 학생과 서명 키가 맞지 않습니다.');
   const workspace = structuredClone(session.workspace), missingLibraries = workspace.libraries.map(({ id, name, sha256, purpose }) => ({ id, name, sha256, purpose }));
   workspace.libraries = [];
-  for (const lesson of workspace.lessons) for (const problem of lesson.problems) { problem.libraryIds = []; problem.teacherNotes = ''; problem.tests = problem.tests.filter(t => t.visibility === 'public'); }
+  for (const lesson of workspace.lessons) for (const problem of lesson.problems) { problem.libraryIds = []; problem.teacherNotes = ''; }
   const entries = [{ path: 'profile.json', data: JSON.stringify(session.profile) },
     { path: 'progress.json', data: JSON.stringify({ schemaVersion: 1, workspace, progress: session.progress, conflicts: session.conflicts, archived: session.archived, missingLibraries }) }];
   for (const lesson of session.workspace.lessons) for (const problem of lesson.problems) for (const file of sources(session, problem)) entries.push({ path: `submission/${problem.id}/${file.id}.java`, data: file.content });
@@ -38,8 +39,8 @@ async function readSubmission(buffer) {
   const distribution = { id: decoded.manifest.metadata.distributionId, contentHash: decoded.manifest.metadata.distributionHash, metadata: { workspaceId: workspace.id, contentVersion: decoded.manifest.metadata.contentVersion } };
   const session = newSession(student, workspace, distribution), expected = new Set(['profile.json', 'progress.json']);
   for (const lesson of workspace.lessons) for (const problem of lesson.problems) {
-    assert(!problem.teacherNotes && problem.tests.every(t => t.visibility === 'public'), '제출의 교사 전용 데이터 오류');
-    for (const file of problem.files) {
+    assert(!problem.teacherNotes, '제출의 교사 전용 데이터 오류');
+    for (const file of problemFiles(problem)) {
       const key = `submission/${problem.id}/${file.id}.java`; expected.add(key);
       const data = decoded.entries.get(key); assert(data && data.length <= 600000, '제출 소스 누락/크기 오류');
       const code = data.toString('utf8'); assert(code.length <= 150000, '제출 코드 크기 오류');
@@ -98,7 +99,7 @@ function restoreSubmission(existing, imported) {
       }
       // Use the already imported course as the authority for policies and file permissions.
       const changes = {};
-      for (const lesson of actual.workspace.lessons) for (const problem of lesson.problems) for (const file of problem.files) {
+      for (const lesson of actual.workspace.lessons) for (const problem of lesson.problems) for (const file of problemFiles(problem)) {
         assert(typeof imported.codes[file.id] === 'string', '복원 코드가 없습니다.'); changes[file.id] = imported.codes[file.id];
       }
       updateCodes(actual, changes);

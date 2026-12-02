@@ -10,13 +10,13 @@ const { createDistribution, readDistribution } = require('../core/package-engine
 const { verifySubmission } = require('../core/gradebook.cjs');
 
 const file = { id: 'main', path: 'main.py', content: 'def solve(): return "한글"', readOnly: false };
-const consoleCase = { id: 'console', type: 'console', visibility: 'public', weight: 1, required: false, input: '123', expectedOutput: 'ok' };
-const methodCase = { id: 'method', type: 'method', visibility: 'public', weight: 2, required: true,
+const consoleCase = { id: 'console', type: 'console', weight: 1, required: false, input: '123', expectedOutput: 'ok' };
+const methodCase = { id: 'method', type: 'method', weight: 2, required: true,
   className: 'main', methodName: 'solve', arguments: [], expected: '한글', isStatic: true };
-const unittestCase = { id: 'unittest', type: 'unittest', visibility: 'private', weight: 2, required: true, source: 'import unittest' };
+const unittestCase = { id: 'unittest', type: 'unittest', weight: 2, required: true, source: 'import unittest' };
 const ok = stdout => ({ exitCode: 0, stdout, stderr: '' });
 
-test('Python 일괄 채점: 소스 복원, 출력 비교·배점, 메서드 인수와 비공개 unittest', async t => {
+test('Python 일괄 채점: 소스 복원, 출력 비교·배점, 메서드 인수와 unittest', async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-judge-test-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const settings = { language: 'python', comparison: 'trim-lines', partialCredit: true, passPercent: 75, timeLimitMs: 800, memoryMb: 64 };
@@ -49,19 +49,19 @@ test('Python 일괄 채점: 소스 복원, 출력 비교·배점, 메서드 인�
   assert.equal(checked.passed, true);
   assert.equal(checked.score, 8);
   assert.equal(checked.runtime.toolchainId, 'test-toolchain');
-  assert.deepEqual(checked.details.map(item => [item.passed, item.visibility]), [[false, 'public'], [true, 'public'], [true, 'private']]);
+  assert.deepEqual(checked.details.map(item => [item.id, item.passed, 'visibility' in item]), [['console', false, false], ['method', true, false], ['unittest', true, false]]);
   assert.equal(checked.details[1].stdout, 'extra output\n');
   await assert.rejects(fs.access(seen[0]), { code: 'ENOENT' });
 });
 
-test('Python 공식 채점은 배포에서 제외한 unittest와 제출에 기록된 실행 환경을 사용', async () => {
+test('Python 공식 채점은 배포에 들어간 것과 같은 테스트 전체와 제출에 기록된 실행 환경을 사용', async () => {
   const workspace = createWorkspace();
   workspace.lessons = [{ id: 'lesson', title: 'Python', settings: { language: 'python' },
     problems: [{ id: 'problem', title: '테스트', description: '', type: 'class', points: 10, files: [file], tests: [methodCase, unittestCase] }] }];
   const authority = normalizeWorkspace(workspace);
   const deployment = await createDistribution(authority);
   const delivered = await readDistribution(deployment.buffer);
-  assert.deepEqual(delivered.workspace.lessons[0].problems[0].tests.map(t => t.id), ['method']);
+  assert.deepEqual(delivered.workspace.lessons[0].problems[0].tests.map(t => t.id), ['method', 'unittest']);
   const previous = { language: 'python', version: '3.14.1', toolchainId: 'student-runtime' };
   const submission = { id: 'submission', manifest: deployment.manifest, session: { codes: { main: file.content },
     progress: { problem: { attempts: [{ status: 'finished', result: { runtime: previous } }] } } } };
@@ -71,7 +71,7 @@ test('Python 공식 채점은 배포에서 제외한 unittest와 제출에 기�
     return { id: 'teacher-runtime', version: '3.14.2', root: 'python-root' };
   };
   const grade = async ({ tests, files, toolchains }) => {
-    assert.deepEqual(tests.map(t => t.id), ['unittest']);
+    assert.deepEqual(tests.map(t => t.id), ['method', 'unittest']);
     assert.equal(files[0].content, file.content);
     assert.equal(toolchains.python, 'python-root');
     return { available: true, score: 10, runtime: { language: 'python', isolated: true, platform: process.platform,

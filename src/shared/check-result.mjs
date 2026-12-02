@@ -13,16 +13,15 @@ const trim = text => { const s = String(text ?? '').trim(); return s.length > MA
 
 export function testLabel(test, index, language = 'java') {
   if (!test) return `테스트 ${index + 1}`;
-  const official = test.visibility === 'private' ? ' · 비공개' : '';
-  if (test.type === 'console') return `콘솔 테스트 ${index + 1}${official}`;
+  if (test.type === 'console') return `콘솔 테스트 ${index + 1}`;
   if (test.type === 'method') {
     let args = '';
     try { args = JSON.stringify(test.arguments ?? []).slice(1, -1); } catch {}
-    return `${language === 'python' ? '함수' : '메서드'} ${test.className}.${test.methodName}(${args.length > 60 ? `${args.slice(0, 60)}…` : args})${test.expectedException ? ` → ${test.expectedException} 예외` : ''}${official}`;
+    return `${language === 'python' ? '함수' : '메서드'} ${test.className}.${test.methodName}(${args.length > 60 ? `${args.slice(0, 60)}…` : args})${test.expectedException ? ` → ${test.expectedException} 예외` : ''}`;
   }
-  if (test.type === 'junit') return `JUnit ${test.className}${official}`;
-  if (test.type === 'unittest') return `unittest ${index + 1}${official}`;
-  return `${test.type} ${index + 1}${official}`;
+  if (test.type === 'junit') return `JUnit ${test.className}`;
+  if (test.type === 'unittest') return `unittest ${index + 1}`;
+  return `${test.type} ${index + 1}`;
 }
 
 /**

@@ -55,6 +55,12 @@ contextBridge.exposeInMainWorld('classTime', Object.freeze({
     ipcRenderer.on('student:project-sync', listener);
     return () => ipcRenderer.removeListener('student:project-sync', listener);
   },
+  onExternalIde(callback) {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('externalide:import', listener);
+    return () => ipcRenderer.removeListener('externalide:import', listener);
+  },
   // The open .classtime file: saved / could not be saved (core/student-files.cjs), and files opened from Windows.
   onFileStatus(callback) {
     if (typeof callback !== 'function') return () => {};

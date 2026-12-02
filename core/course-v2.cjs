@@ -39,8 +39,7 @@ function normalizeLesson(raw) {
     const tests = task.tests.map((test, j) => {
       assert(test && text(test.input, 10000) && text(test.expectedOutput, 10000), `문제 ${i + 1} 테스트 ${j + 1}: 입력/출력 오류`);
       assert(test.visibility === undefined || ['public', 'hidden'].includes(test.visibility), '테스트 공개 설정 오류');
-      return { input: test.input, expectedOutput: test.expectedOutput,
-        visibility: test.visibility || 'public' };
+      return { input: test.input, expectedOutput: test.expectedOutput };
     });
     return { id: task.id, title: task.title, description: task.description,
       language, starterCode: task.starterCode, tests,

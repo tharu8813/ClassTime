@@ -13,6 +13,7 @@ const { buildProject, materializeProject, projectName } = require('../core/exter
 const { detectVisualStudio, detectEclipse } = require('../core/external-ide/ide-detect.cjs');
 const { resolveSettings } = require('../core/workspace.cjs');
 const { writeAtomic } = require('../core/atomic-file.cjs');
+const { ensureEclipseImportPlugin, parseImportResult, projectRegistered, workspaceLocked, IMPORT_MARKER, IMPORT_RESULT } = require('../core/external-ide/eclipse-import.cjs');
 
 const MARKER = '.classtime';
 // Folder names on Windows: no reserved characters, no trailing dot/space, bounded length.
@@ -21,21 +22,35 @@ function safeName(value, fallback = 'ClassTime') {
   return /^(con|prn|aux|nul|com\d|lpt\d)$/i.test(cleaned) || !cleaned ? fallback : cleaned;
 }
 
-/** Eclipse cannot import a project from its command line, so the one-time import is shown step by step. */
+/** Shown when automatic import cannot register the project. Eclipse menus follow the IDE language, so both are named. */
 function eclipseImportGuide(projectDir, name) {
   return [
-    'Eclipse가 열리면 메뉴에서 File › Import... 를 선택합니다.',
-    'General › Existing Projects into Workspace를 선택하고 [Next]를 누릅니다.',
-    `Select root directory 옆의 [Browse...]를 눌러 다음 폴더를 선택합니다: ${projectDir}`,
-    `Projects 목록에 ${name}이(가) 체크되어 있는지 확인하고 [Finish]를 누릅니다.`,
-    '가져오기는 처음 한 번만 하면 됩니다. 다음부터는 Eclipse를 열면 프로젝트가 그대로 있습니다.'
+    'Eclipse 메뉴에서 File › Import… (파일 › 가져오기…)를 선택합니다.',
+    'General › Existing Projects into Workspace(일반 › 작업 공간으로 기존 프로젝트 가져오기)를 선택하고 [Next]를 누릅니다.',
+    `Select root directory(루트 디렉터리 선택) 옆 [Browse…]로 다음 폴더를 선택합니다: ${projectDir}`,
+    `목록에 ${name}이(가) 체크되어 있는지 확인하고 [Finish]를 누릅니다.`,
+    '가져오기는 이 프로젝트에서 처음 한 번만 하면 됩니다.'
+  ];
+}
+
+function efCoachSteps(problem) {
+  const database = problem.externalIde?.database;
+  const name = database?.engine === 'mssql' && database.name ? database.name : '문제의 데이터베이스';
+  return [
+    '솔루션 탐색기에서 프로젝트를 마우스 오른쪽 단추로 클릭합니다.',
+    '추가 › 새 항목…에서 ADO.NET 엔티티 데이터 모델을 고르고 [추가]를 누릅니다.',
+    '데이터베이스의 EF 디자이너를 선택합니다.',
+    `새 연결에서 서버 이름은 .\\SQLEXPRESS, 인증은 SQL Server 인증, 사용자는 sa 입니다. 데이터베이스는 ${name} 입니다.`,
+    '포함할 테이블을 고르고 [마침]을 누릅니다. 이 안내는 문제마다 한 번만 표시됩니다.'
   ];
 }
 
 function createExternalIdeService({ userData, documents, launch = (exe, args) => { const child = spawn(exe, args, { detached: true, stdio: 'ignore', windowsHide: false }); child.on('error', () => {}); child.unref(); },
-  detect = { visualStudio: detectVisualStudio, eclipse: detectEclipse } } = {}) {
+  detect = { visualStudio: detectVisualStudio, eclipse: detectEclipse }, coach = () => {}, prepareEclipse, javac } = {}) {
   const settingsFile = path.join(userData, 'external-ide.json');
+  const watches = new Map();
   async function readSettings() { try { return JSON.parse(await fs.readFile(settingsFile, 'utf8')); } catch { return {}; } }
+  const prepare = prepareEclipse || (exe => ensureEclipseImportPlugin({ eclipseExe: exe, userData, javac }));
 
   async function status({ framework } = {}) {
     const saved = await readSettings();
@@ -64,7 +79,7 @@ function createExternalIdeService({ userData, documents, launch = (exe, args) =>
     return { language, name, root, eclipseWorkspace, ready };
   }
 
-  async function open({ owner, workspace, lesson, problem, sources }) {
+  async function open({ owner, workspace, lesson, problem, sources, notify = () => {} }) {
     const { language, root, eclipseWorkspace } = locate({ owner, workspace, lesson, problem });
     const project = buildProject({ workspace, lesson, problem, sources });
     // A folder made for a different problem with the same project name is never reused.
@@ -80,23 +95,78 @@ function createExternalIdeService({ userData, documents, launch = (exe, args) =>
 
     const ide = await status({ framework: problem.externalIde.csharp?.framework });
     const result = { language, kind: project.kind, name: project.name, root, open: written.open, created: written.written.length > 0 && written.kept.length === 0,
-      written: written.written.length, kept: written.kept.length, launched: false, warnings: [], guide: [] };
+      written: written.written.length, kept: written.kept.length, launched: false, warnings: [], guide: [], importing: false };
     if (language === 'csharp') {
       result.ide = ide.visualStudio;
       result.warnings.push(...(ide.visualStudio.problems || []));
       if (ide.visualStudio.found && ide.visualStudio.devenv) { launch(ide.visualStudio.devenv, [written.open]); result.launched = true; }
+      if (result.launched && problem.externalIde.csharp?.efModel !== 'provided') await showEfCoach(workspace, problem);
     } else {
       result.ide = ide.eclipse;
-      if (problem.externalIde.java?.windowBuilder !== false) result.warnings.push(...(ide.eclipse.problems || []));
-      else result.warnings.push(...(ide.eclipse.problems || []).filter(p => !p.includes('WindowBuilder')));
-      if (ide.eclipse.found) { launch(ide.eclipse.exe, ['-data', eclipseWorkspace]); result.launched = true; }
       result.eclipseWorkspace = eclipseWorkspace;
-      // Eclipse keeps imported projects in .metadata; before the first import it has no record of this one.
-      const imported = fsSync.existsSync(path.join(eclipseWorkspace, '.metadata', '.plugins', 'org.eclipse.core.resources', '.projects', project.name));
-      if (!imported) result.guide = eclipseImportGuide(root, project.name);
+      if (problem.externalIde.java?.windowBuilder !== false) result.warnings.push(...(ide.eclipse.problems || []));
+      else result.warnings.push(...(ide.eclipse.problems || []).filter(item => !item.includes('WindowBuilder')));
+      const registered = projectRegistered(eclipseWorkspace, project.name);
+      let prepared = { ok: false, reason: '' };
+      if (!registered && ide.eclipse.found) prepared = (await prepare(ide.eclipse.exe)) || { ok: false, reason: '준비 실패' };
+      const locked = workspaceLocked(eclipseWorkspace);
+      if (ide.eclipse.found && !locked) {
+        const args = ['-data', eclipseWorkspace];
+        if (prepared.clean) args.push('-clean');
+        launch(ide.eclipse.exe, args);
+        result.launched = true;
+      } else if (locked) result.warnings.push('Eclipse가 이미 이 작업 공간으로 실행 중입니다.');
+      if (registered) result.imported = true;
+      else if (!ide.eclipse.found) result.guide = eclipseImportGuide(root, project.name);
+      else if (!prepared.ok) {
+        result.guide = eclipseImportGuide(root, project.name);
+        result.warnings.push(`프로젝트를 자동으로 열지 못했습니다${prepared.reason ? ` (${prepared.reason})` : ''}. 아래 순서로 한 번 가져오세요.`);
+        if (result.launched || locked) coach({ ide: 'eclipse', title: 'Eclipse에서 프로젝트 가져오기', steps: result.guide });
+      } else {
+        await fs.mkdir(eclipseWorkspace, { recursive: true });
+        const marker = path.join(eclipseWorkspace, IMPORT_MARKER), resultFile = path.join(eclipseWorkspace, IMPORT_RESULT);
+        try { await fs.unlink(resultFile); } catch { /* no previous result */ }
+        await fs.writeFile(marker, root);
+        result.importing = true;
+        watchImport({ eclipseWorkspace, name: project.name, root, notify });
+      }
     }
-    if (!result.launched) result.warnings.unshift(language === 'csharp' ? 'Visual Studio를 찾지 못해 프로젝트 폴더만 만들었습니다.' : 'Eclipse를 찾지 못해 프로젝트 폴더만 만들었습니다. 앱 설정에서 Eclipse 위치를 지정하세요.');
+    const eclipseBusy = language === 'java' && workspaceLocked(eclipseWorkspace);
+    if (!result.launched && !eclipseBusy) result.warnings.unshift(language === 'csharp' ? 'Visual Studio를 찾지 못해 프로젝트 폴더만 만들었습니다.' : 'Eclipse를 찾지 못해 프로젝트 폴더만 만들었습니다. 앱 설정에서 Eclipse 위치를 지정하세요.');
     return result;
+  }
+
+  async function showEfCoach(workspace, problem) {
+    const key = `${workspace.id}:${problem.id}`;
+    const saved = await readSettings();
+    if (saved.efCoach?.[key]) return;
+    await writeAtomic(settingsFile, JSON.stringify({ ...saved, efCoach: { ...saved.efCoach, [key]: new Date().toISOString() } }));
+    coach({ ide: 'visualstudio', title: '엔티티 데이터 모델 만들기', steps: efCoachSteps(problem) });
+  }
+
+  function watchImport({ eclipseWorkspace, name, root, notify }) {
+    const previous = watches.get(eclipseWorkspace);
+    if (previous) clearInterval(previous);
+    const started = Date.now();
+    const limit = workspaceLocked(eclipseWorkspace) ? 8_000 : 90_000;
+    const timer = setInterval(() => {
+      let parsed = null;
+      try { parsed = parseImportResult(fsSync.readFileSync(path.join(eclipseWorkspace, IMPORT_RESULT), 'utf8')); } catch { /* not written yet */ }
+      const registered = projectRegistered(eclipseWorkspace, name);
+      if (parsed?.ok || registered) {
+        clearInterval(timer); watches.delete(eclipseWorkspace);
+        notify({ watchId: root, imported: true });
+        return;
+      }
+      if (parsed?.ok === false || Date.now() - started > limit) {
+        clearInterval(timer); watches.delete(eclipseWorkspace);
+        const guide = eclipseImportGuide(root, name);
+        notify({ watchId: root, imported: false, guide });
+        coach({ ide: 'eclipse', title: 'Eclipse에서 프로젝트 가져오기', steps: guide });
+      }
+    }, 400);
+    timer.unref?.();
+    watches.set(eclipseWorkspace, timer);
   }
 
   return { status, setEclipse, open, locate, projectName };

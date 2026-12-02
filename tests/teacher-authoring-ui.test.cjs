@@ -8,6 +8,9 @@ class Element extends EventTarget {
   prepend(...nodes) { this.children.unshift(...nodes); }
   replaceChildren() { this.children = []; }
   setAttribute() {}
+  focus() {}
+  showModal() { this.open = true; }
+  close() { this.open = false; this.dispatchEvent(new Event('close')); }
   remove() { if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(node => node !== this); }
   all(predicate) { return [...(predicate(this) ? [this] : []), ...this.children.flatMap(node => node.all(predicate))]; }
   find(predicate) { return this.all(predicate)[0]; }
@@ -17,17 +20,54 @@ const monaco = {
   KeyMod: { CtrlCmd: 1, Shift: 2, Alt: 4 }, KeyCode: new Proxy({}, { get: () => 1 }),
   editor: {
     create: () => ({ updateOptions() {}, setModel() {}, saveViewState() {}, restoreViewState() {}, onDidChangeCursorPosition: disposable, addAction: disposable, addCommand() {}, dispose() {} }),
-    createModel: () => ({ onDidChangeContent: disposable, dispose() {} }), setModelMarkers() {}, setTheme() {}
+    createModel: value => ({ getValue: () => value, onDidChangeContent: disposable, dispose() {} }), setModelMarkers() {}, setTheme() {}
   }
 };
+test('교사 작업 화면 상단에 현재 수업과 문제 이름을 표시한다', async t => {
+  const original = { window: global.window, document: global.document, localStorage: global.localStorage };
+  t.after(() => Object.assign(global, original));
+  const workspace = createWorkspace();
+  workspace.title = '프로그래밍';
+  workspace.lessons = ['입문', '실습'].map((title, index) => ({
+    id: `lesson-${index}`, title, settings: {},
+    problems: [{ id: `problem-${index}`, title: `퀴즈 ${index + 1}`, type: 'short', quiz: { answers: ['답'] }, files: [], tests: [], settings: {} }]
+  }));
+  const root = new Element('main');
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag), getElementById: () => root, body: root };
+  global.localStorage = { getItem: () => null, setItem() {} };
+  global.window = { addEventListener() {}, classTime: { invoke: async (channel, payload) => {
+    if (channel === 'workspace:create') return { workspace, revision: 1 };
+    if (channel === 'workspace:save') return { revision: payload.revision + 1 };
+    return [];
+  } } };
+  const explorer = new Element('aside'), editorArea = new Element('section');
+  root.append(explorer, editorArea);
+  const ide = { element: root, editorArea, tabStrip: {}, breadcrumb: {},
+    view() {}, clearView(name) { if (name === 'explorer') { explorer.replaceChildren(); return explorer; } },
+    setMenus() {}, setStatus() {}, setSubtitle() {}, sidebarHeading() {}, clearPanel: () => new Element('section') };
+  const { renderTeacherWorkspace, flushWorkspace, disposeWorkspaceEditor } = await import('../src/teacher-workspace.mjs?heading-test');
+  t.after(disposeWorkspaceEditor);
+  renderTeacherWorkspace(ide, monaco);
+  const click = async node => { node.dispatchEvent(new Event('click')); await new Promise(resolve => setImmediate(resolve)); };
+  await click(editorArea.find(node => node.textContent === '새 워크스페이스'));
+  const heading = () => editorArea.find(node => node.className === 'workspace-heading');
+  assert.deepEqual(heading().children.map(node => node.textContent), ['프로그래밍', '입문 · 퀴즈 1']);
+  await click(explorer.find(node => node.tag === 'button' && node.title === '퀴즈 2'));
+  assert.deepEqual(heading().children.map(node => node.textContent), ['프로그래밍', '실습 · 퀴즈 2']);
+  const name = editorArea.find(node => node.tag === 'label' && node.children[0]?.textContent === '문제 이름').children[1];
+  name.value = '새 퀴즈'; name.dispatchEvent(new Event('input'));
+  await flushWorkspace();
+  assert.deepEqual(heading().children.map(node => node.textContent), ['프로그래밍', '실습 · 새 퀴즈']);
+});
+
 test('교사는 문제 메타데이터·예제를 저장하고 세 종류 테스트를 독립된 ID로 복제한다', async t => {
   const original = { window: global.window, document: global.document, localStorage: global.localStorage, confirm: global.confirm };
   t.after(() => Object.assign(global, original));
   const w = createWorkspace(); w.lessons.push({ id: 'l', title: '수업', settings: {}, problems: [{ id: 'p', title: '문제', description: '', points: 10, type: 'console', settings: {},
     files: [{ id: 'f', path: 'Main.java', content: '', readOnly: false }], tests: [
-      { id: 'tc', type: 'console', visibility: 'public', input: '', expectedOutput: '', weight: 1, required: true },
-      { id: 'tm', type: 'method', visibility: 'public', className: 'Main', methodName: 'solve', arguments: [1], expected: 2, isStatic: true, weight: 1, required: true },
-      { id: 'tj', type: 'junit', visibility: 'private', className: 'Test', source: 'class Test {}', weight: 1, required: true }
+      { id: 'tc', type: 'console', input: '', expectedOutput: '', weight: 1, required: true },
+      { id: 'tm', type: 'method', className: 'Main', methodName: 'solve', arguments: [1], expected: 2, isStatic: true, weight: 1, required: true },
+      { id: 'tj', type: 'junit', className: 'Test', source: 'class Test {}', weight: 1, required: true }
     ] }] });
   let saved;
   global.window = { addEventListener() {}, classTime: { invoke: async (channel, payload) => {
@@ -43,6 +83,8 @@ test('교사는 문제 메타데이터·예제를 저장하고 세 종류 테스
   renderTeacherWorkspace(host, monaco);
   const click = async node => { node.dispatchEvent(new Event('click')); await new Promise(resolve => setImmediate(resolve)); };
   await click(host.find(node => node.textContent === '새 워크스페이스'));
+  const createError = host.find(node => node.className === 'toast error');
+  assert.equal(createError?.children.at(-1).textContent, undefined);
   const edit = (label, value, event = 'input') => {
     const wrap = host.find(node => node.tag === 'label' && node.children.some(child => child.textContent === label));
     const input = wrap.children.find(child => ['input', 'textarea', 'select'].includes(child.tag));
@@ -53,9 +95,11 @@ test('교사는 문제 메타데이터·예제를 저장하고 세 종류 테스
   await click(host.find(node => node.textContent === '예제 추가'));
   edit('예제 입력', '한글'); edit('예제 출력', '<script>표시만</script>');
   for (const type of ['console', 'method', 'junit']) {
-    const card = host.find(node => node.tag === 'details' && node.children.some(child => child.textContent === '테스트 복제')
-      && node.children.some(child => child.tag === 'label' && child.children.some(part => part.textContent === (type === 'console' ? '입력' : type === 'method' ? '대상 클래스' : '테스트 클래스'))));
-    await click(card.children.find(child => child.textContent === '테스트 복제'));
+    // Test cards hold their fields in a body and the duplicate/delete buttons in a footer.
+    const label = type === 'console' ? '입력' : type === 'method' ? '대상 클래스' : '테스트 클래스';
+    const card = host.find(node => node.tag === 'details' && node.find(child => child.textContent === '테스트 복제')
+      && node.find(child => child.tag === 'label' && child.children.some(part => part.textContent === label)));
+    await click(card.find(child => child.textContent === '테스트 복제'));
   }
   await flushWorkspace();
   const p = saved.lessons[0].problems[0];
@@ -64,18 +108,31 @@ test('교사는 문제 메타데이터·예제를 저장하고 세 종류 테스
   assert.equal(p.tests.length, 6); assert.equal(new Set(p.tests.map(item => item.id)).size, 6);
   for (let i = 0; i < 6; i += 2) { const { id: a, ...before } = p.tests[i], { id: b, ...after } = p.tests[i + 1]; assert.deepEqual(after, before); }
 
-  await click(host.find(node => node.textContent === 'Python 문제 추가'));
+  // [문제 추가] opens a popup: pick the language, then [추가].
+  const addProblem = async label => {
+    await click(host.find(node => node.tag === 'button' && node.textContent === '문제 추가'));
+    const dialog = host.find(node => node.tag === 'dialog' && node.open);
+    assert.ok(dialog, '문제 추가 팝업이 열림');
+    const submit = dialog.find(node => node.textContent === '추가');
+    assert.equal(submit.disabled, true, '언어를 고르기 전에는 추가할 수 없음');
+    await click(dialog.find(node => node.tag === 'button' && node.children.some(child => child.textContent === label)));
+    assert.equal(submit.disabled, false);
+    dialog.find(node => node.tag === 'form').dispatchEvent(new Event('submit', { cancelable: true }));
+    for (let i = 0; i < 3; i++) await new Promise(resolve => setImmediate(resolve));
+    assert.equal(host.find(node => node.tag === 'dialog'), undefined, '추가 후 팝업이 닫힘');
+  };
+  await addProblem('Python');
   await click(host.find(node => node.textContent === '함수 테스트 추가'));
   await click(host.find(node => node.textContent === 'unittest 테스트 추가'));
   assert.ok(!host.find(node => node.textContent === '클래스/JUnit 테스트 추가'));
-  await click(host.find(node => node.textContent === 'C# 문제 추가'));
+  await addProblem('C#');
   await click(host.find(node => node.textContent === '메서드 테스트 추가'));
   assert.ok(!host.find(node => node.textContent === 'unittest 테스트 추가'));
   await flushWorkspace();
   const [, python, csharp] = saved.lessons[0].problems;
   assert.equal(python.settings.language, 'python');
   assert.equal(python.files[0].path, 'main.py');
-  assert.deepEqual(python.tests.map(test => [test.type, test.visibility]), [['method', 'public'], ['unittest', 'private']]);
+  assert.deepEqual(python.tests.map(test => [test.type, 'visibility' in test]), [['method', false], ['unittest', false]]);
   assert.equal(csharp.settings.language, 'csharp');
   assert.equal(csharp.files[0].path, 'Program.cs');
   assert.deepEqual(csharp.tests.map(test => test.type), ['method']);

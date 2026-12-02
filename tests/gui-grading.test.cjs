@@ -22,7 +22,7 @@ const profile = { id: 'student-1', name: '홍길동', className: '2', number: '7
 const distribution = { id: 'dist-1', contentHash: 'b'.repeat(64), metadata: { workspaceId: 'w-c6', contentVersion: 1 } };
 const temp = (t, prefix) => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return dir; };
 const write = (root, rel, text) => { const file = path.join(root, ...rel.split('/')); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
-const gui = (id, form, steps, extra = {}) => ({ id, type: 'gui', visibility: 'public', form, steps: steps.map(([action, target = '', value = '']) => ({ action, target, value })), weight: 1, required: true, ...extra });
+const gui = (id, form, steps, extra = {}) => ({ id, type: 'gui', form, steps: steps.map(([action, target = '', value = '']) => ({ action, target, value })), weight: 1, required: true, ...extra });
 function workspaceWith(problem, { language = 'java', libraries = [] } = {}) {
   return normalizeWorkspace({ kind: KIND, schemaVersion: SCHEMA_VERSION, id: 'w-c6', title: 'C6 수업', settings: { language }, libraries,
     lessons: [{ id: 'l1', title: '대회', settings: {}, problems: [{ type: 'console', points: 10, description: '', ...problem }] }] });
@@ -84,13 +84,12 @@ const SCENARIOS = (form, grid) => [
   gui('add', form, [['read', 'lblCount', '회원 수: 1'], ['click', 'btnAdd'], ['message', '', '이름을 입력'], ['set', 'txtName', '홍길동'], ['click', 'btnAdd'], ['message', '', '등록되었습니다'],
     ['read', 'lblCount', '회원 수: 2'], ['read', 'txtName', ''], ['read', grid, '번호\t이름\n1\t기존회원\n2\t홍길동']], { database: { query: 'SELECT 이름 FROM 회원 ORDER BY 번호', expected: '기존회원\n홍길동' } }),
   gui('delete', form, [['set', grid, '1'], ['answer', '', '아니오'], ['click', 'btnDelete'], ['message', '', '삭제하시겠습니까'], ['read', 'lblCount', '회원 수: 1'],
-    ['answer', '', '예'], ['click', 'btnDelete'], ['message', '', '삭제'], ['read', 'lblCount', '회원 수: 0']], { visibility: 'private', database: { query: 'SELECT COUNT(*) FROM 회원', expected: '0' } })
+    ['answer', '', '예'], ['click', 'btnDelete'], ['message', '', '삭제'], ['read', 'lblCount', '회원 수: 0']], { database: { query: 'SELECT COUNT(*) FROM 회원', expected: '0' } })
 ];
 
 /** Solve in the "IDE" (files in the project folder), check locally, submit, re-grade as the teacher: same result. */
 async function solveCheckRegrade(t, { workspace, edit, db }) {
   const studentWorkspace = structuredClone(workspace);
-  studentWorkspace.lessons[0].problems[0].tests = workspace.lessons[0].problems[0].tests.filter(x => x.visibility === 'public');
   const session = newSession(profile, studentWorkspace, distribution), lesson = studentWorkspace.lessons[0], sp = lesson.problems[0];
   const root = temp(t, 'ct-c6proj-');
   await materializeProject(buildProject({ workspace: studentWorkspace, lesson, problem: sp, sources: sources(session, sp) }), root);
@@ -164,7 +163,7 @@ test('실제: 대회 예제(회원 등록·삭제) Swing 폼을 숨은 데스크
   assert.equal(local.runtime.isolation, 'lowintegrity');
   assert.deepEqual(local.details[0].gui.dialogs.map(d => d.text), ['이름을 입력하세요.', '등록되었습니다.']);
   assert.equal(verdict.status, 'verified', JSON.stringify(verdict.problems, null, 1));
-  assert.equal(verdict.score, 10, '교사 재채점: 비공개 삭제 시나리오(아니오 → 예)까지 통과');
+  assert.equal(verdict.score, 10, '교사 재채점: 삭제 시나리오(아니오 → 예)까지 통과');
   await db.drop();
 });
 

@@ -9,6 +9,20 @@ function rollback(db) { try { db.exec('ROLLBACK'); } catch { /* already rolled b
 
 const APPLICATION_ID = 0x43545753; // CTWS, a teacher's local database, never a student package.
 const hash = text => createHash('sha256').update(text).digest('hex');
+// Drop JAR payloads before parsing so a history view does not materialize multi-megabyte libraries.
+function outlineFromDocument(document) {
+  try {
+    const workspace = JSON.parse(String(document).replace(/"data"\s*:\s*"[A-Za-z0-9+/=]*"/g, '"data":""'));
+    const lessons = Array.isArray(workspace?.lessons) ? workspace.lessons : [];
+    return {
+      title: typeof workspace?.title === 'string' ? workspace.title : '',
+      lessons: lessons.map(lesson => ({
+        title: typeof lesson?.title === 'string' ? lesson.title : '',
+        problems: (Array.isArray(lesson?.problems) ? lesson.problems : []).map(problem => typeof problem?.title === 'string' ? problem.title : '')
+      }))
+    };
+  } catch { return null; }
+}
 
 class WorkspaceStore {
   constructor(filename, { create = false, readOnly = !create } = {}) {
@@ -33,7 +47,7 @@ class WorkspaceStore {
       }
       const version = this.db.prepare('PRAGMA user_version').get().user_version;
       if (this.db.prepare('PRAGMA application_id').get().application_id !== APPLICATION_ID ||
-          ![1, 2, 3].includes(version)) throw new Error('지원하지 않는 워크스페이스 DB 버전');
+          ![1, 2, 3, 4].includes(version)) throw new Error('지원하지 않는 워크스페이스 DB 버전');
       if (!readOnly && version === 1) {
         this.db.exec(`BEGIN IMMEDIATE; CREATE TABLE deployments (
           id TEXT PRIMARY KEY, content_hash TEXT NOT NULL, document TEXT NOT NULL, digest TEXT NOT NULL,
@@ -48,6 +62,16 @@ class WorkspaceStore {
           CREATE TABLE approvals(id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, target_id TEXT NOT NULL, action TEXT NOT NULL, created_at TEXT NOT NULL) STRICT;
           CREATE TABLE imports(source TEXT PRIMARY KEY) STRICT;
           PRAGMA user_version = 3; COMMIT;`);
+      }
+      if (!readOnly && !this.db.prepare("SELECT 1 FROM pragma_table_info('revisions') WHERE name = 'outline'").get()) {
+        this.db.exec('BEGIN IMMEDIATE');
+        try {
+          this.db.exec("ALTER TABLE revisions ADD COLUMN outline TEXT NOT NULL DEFAULT ''");
+          const rows = this.db.prepare('SELECT revision, document FROM revisions').all();
+          const fill = this.db.prepare('UPDATE revisions SET outline = ? WHERE revision = ?');
+          for (const row of rows) fill.run(JSON.stringify(outlineFromDocument(row.document)), row.revision);
+          this.db.exec('PRAGMA user_version = 4; COMMIT');
+        } catch (error) { rollback(this.db); throw error; }
       }
       if (!readOnly && require('node:fs').existsSync(`${filename}.grades.sqlite`) && !this.db.prepare('SELECT source FROM imports WHERE source = ?').get('legacy-gradebook')) {
         this.db.prepare('ATTACH DATABASE ? AS legacy_grades').run(`${filename}.grades.sqlite`);
@@ -73,7 +97,21 @@ class WorkspaceStore {
     return this.decode(this.db.prepare('SELECT r.* FROM revisions r JOIN current c ON c.revision = r.revision WHERE c.singleton = 1').get());
   }
   history() {
-    return this.db.prepare('SELECT revision, created_at AS createdAt, reason FROM revisions ORDER BY revision DESC').all();
+    const hasOutline = this.db.prepare("SELECT 1 FROM pragma_table_info('revisions') WHERE name = 'outline'").get();
+    if (!hasOutline) {
+      return this.db.prepare('SELECT revision, created_at AS createdAt, reason, document FROM revisions ORDER BY revision DESC').all()
+        .map(row => ({ revision: row.revision, createdAt: row.createdAt, reason: row.reason, outline: outlineFromDocument(row.document) }));
+    }
+    return this.db.prepare('SELECT revision, created_at AS createdAt, reason, outline FROM revisions ORDER BY revision DESC').all()
+      .map(row => {
+        let outline = null;
+        if (row.outline) { try { outline = JSON.parse(row.outline); } catch { outline = null; } }
+        else {
+          const document = this.db.prepare('SELECT document FROM revisions WHERE revision = ?').get(row.revision)?.document;
+          outline = outlineFromDocument(document);
+        }
+        return { revision: row.revision, createdAt: row.createdAt, reason: row.reason, outline };
+      });
   }
   save(workspace, expectedRevision, reason = 'save') {
     // Validate and serialize everything before beginning a write transaction.
@@ -91,8 +129,8 @@ class WorkspaceStore {
         materialize(this.filename, workspace, current.revision, current.digest);
         this.db.exec('COMMIT'); return this.decode(current);
       }
-      const inserted = this.db.prepare('INSERT INTO revisions(workspace_id, document, digest, created_at, reason) VALUES (?, ?, ?, ?, ?)')
-        .run(workspace.id, document, hash(document), new Date().toISOString(), reason);
+      const inserted = this.db.prepare('INSERT INTO revisions(workspace_id, document, digest, created_at, reason, outline) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(workspace.id, document, hash(document), new Date().toISOString(), reason, JSON.stringify(outlineFromDocument(document)));
       const revision = Number(inserted.lastInsertRowid);
       // Publish source files before committing the pointer. An interrupted save can only
       // leave an unreferenced directory, never a committed document with missing sources.

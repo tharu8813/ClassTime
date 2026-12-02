@@ -35,6 +35,7 @@ test('확장 개인 설정은 허용값만 저장하고 변경 통지를 프로�
   const { normalizeIdeSettings, readIdeSettings, writeIdeSettings, watchIdeSettings } = await import('../src/shared/ide-settings.mjs');
   const invalid = normalizeIdeSettings({ fontFamily: 'unknown', accent: 'red', teacherStart: 'unknown', fontSize: 20.5, attemptLimit: 999 });
   assert.equal(invalid.fontFamily, 'cascadia'); assert.equal(invalid.accent, 'blue'); assert.equal(invalid.teacherStart, 'workspace'); assert.equal(invalid.fontSize, 14); assert.equal(invalid.attemptLimit, undefined);
+  assert.equal(normalizeIdeSettings({ activeView: 'packs' }).activeView, 'packs');
   let notifications = 0; const unsubscribe = watchIdeSettings(() => notifications++);
   writeIdeSettings({ ...readIdeSettings(), teacherStart: 'gradebook', fontFamily: 'd2coding', autoIndent: false, completion: false });
   assert.equal(readIdeSettings().teacherStart, 'gradebook'); assert.equal(readIdeSettings().autoIndent, false); assert.equal(notifications, 1);

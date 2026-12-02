@@ -2,6 +2,7 @@
 const { randomUUID } = require('node:crypto');
 const { normalizeWorkspace, resolveSettings } = require('./workspace.cjs');
 const { sourceHash } = require('./java-engine.cjs');
+const { problemFiles } = require('./quiz.cjs');
 const assert = (value, message) => { if (!value) throw new Error(message); };
 function profile(raw) {
   assert(raw && typeof raw === 'object', '학생 정보 오류');
@@ -17,7 +18,7 @@ function newSession(student, workspace, distribution) {
   for (const lesson of session.workspace.lessons) lesson.problems.forEach((problem, index) => {
     session.progress[problem.id] = { used: 0, bonusUsed: false, everPassed: false, lastPassedHash: null, currentPassed: false,
       bestScore: 0, unlocked: index === 0 || resolveSettings(session.workspace, lesson, problem).progression === 'free', attempts: [], needsCheck: false };
-    for (const file of problem.files) session.codes[file.id] = file.content;
+    for (const file of problemFiles(problem)) session.codes[file.id] = file.content;
   });
   for (const lesson of session.workspace.lessons) lesson.problems.forEach((problem, index) => {
     const settings = resolveSettings(session.workspace, lesson, problem);
@@ -30,7 +31,8 @@ function locate(session, problemId) {
   assert(problem, '문제가 없습니다.');
   return { lesson, problem, progress: session.progress[problem.id], settings: resolveSettings(session.workspace, lesson, problem) };
 }
-function sources(session, problem) { return problem.files.map(f => ({ ...f, content: session.codes[f.id] ?? f.content })); }
+// A quiz problem's "source" is its answer file (core/quiz.cjs answerFile).
+function sources(session, problem) { return problemFiles(problem).map(f => ({ ...f, content: session.codes[f.id] ?? f.content })); }
 // External-IDE problems (C5): the teacher's files plus everything else the student's project holds
 // (forms, designer files, .csproj …), synced from the project folder. Same as sources() otherwise.
 function solutionFiles(session, problem) {
@@ -39,7 +41,7 @@ function solutionFiles(session, problem) {
 }
 function updateCodes(session, codes) {
   assert(codes && typeof codes === 'object' && !Array.isArray(codes) && Object.keys(codes).length <= 10000, '코드 저장 형식 오류');
-  const files = new Map(session.workspace.lessons.flatMap(l => l.problems.flatMap(p => p.files.map(f => [f.id, { file: f, problemId: p.id }]))));
+  const files = new Map(session.workspace.lessons.flatMap(l => l.problems.flatMap(p => problemFiles(p).map(f => [f.id, { file: f, problemId: p.id }]))));
   for (const [id, code] of Object.entries(codes)) {
     const item = files.get(id), file = item?.file; assert(file && typeof code === 'string' && code.length <= 150000, '알 수 없는 파일 또는 코드 크기 오류');
     assert(session.progress[item.problemId].unlocked || code === session.codes[id], '잠긴 문제는 수정할 수 없습니다.');
@@ -100,10 +102,12 @@ function recoverPending(session) {
 }
 function feedback(result, level) {
   const visible = structuredClone(result);
-  visible.details = visible.details.filter(d => d.visibility === 'public');
-  if (level === 'minimal') { delete visible.score; visible.details = visible.details.filter(d => d.stage === 'compile'); }
+  // Answer rows name the slot (which blank), not the correct text, so basic feedback keeps them.
+  const answers = (visible.details || []).filter(d => d.stage === 'answer').map(({ stage, label, passed, stderr }) => ({ stage, label, passed, ...(stderr ? { stderr } : {}) }));
+  if (level === 'minimal') { delete visible.score; delete visible.quiz; visible.details = visible.details.filter(d => d.stage === 'compile'); }
   if (['minimal', 'basic'].includes(level)) visible.details = visible.details.filter(d => d.stage === 'compile').map(d => ({ stage: d.stage, stderr: d.stderr, error: d.error, passed: d.passed }));
   else if (level === 'detailed') visible.details = visible.details.map(({ expectedOutput, stdout, database, ...rest }) => ({ ...rest, ...(database ? { database: { passed: database.passed } } : {}) }));
+  if (level === 'basic') visible.details.push(...answers);
   return visible;
 }
 function updateSession(session, incoming, distribution) {
@@ -114,8 +118,8 @@ function updateSession(session, incoming, distribution) {
     const archived = [...(session.archived || [])].reverse().find(a => a.problem?.id === problem.id);
     const old = oldProblems.get(problem.id) || archived?.problem; if (!old) continue;
     fresh.progress[problem.id] = structuredClone(session.progress[problem.id] || archived.progress);
-    const oldFiles = new Map(old.files.map(f => [f.id, f]));
-    for (const file of problem.files) {
+    const oldFiles = new Map(problemFiles(old).map(f => [f.id, f]));
+    for (const file of problemFiles(problem)) {
       const previous = oldFiles.get(file.id); if (!previous) continue;
       const code = session.codes[file.id] ?? archived?.files?.find(f => f.id === file.id)?.content ?? previous.content;
       if (code !== previous.content) {
@@ -128,10 +132,10 @@ function updateSession(session, incoming, distribution) {
     const oldLesson = session.workspace.lessons.find(l => l.problems.some(p => p.id === problem.id));
     const oldSettings = archived?.settings && !oldLesson ? archived.settings : resolveSettings(session.workspace, oldLesson, old);
     const settings = resolveSettings(incoming, lesson, problem);
-    const gradingKeys = ['language', 'javaVersion', 'partialCredit', 'comparison', 'passPercent', 'timeLimitMs', 'memoryMb', 'mainClass', 'officialScore', 'localWeight'];
+    const gradingKeys = ['language', 'javaVersion', 'partialCredit', 'comparison', 'passPercent', 'timeLimitMs', 'memoryMb', 'mainClass'];
     const libraries = (workspace, item) => (item.libraryIds || []).map(id => workspace.libraries.find(lib => lib.id === id)?.sha256);
     const criteriaChanged = JSON.stringify(old.tests) !== JSON.stringify(problem.tests) || old.gradingVersion !== problem.gradingVersion
-      || old.type !== problem.type || old.points !== problem.points || gradingKeys.some(key => oldSettings[key] !== settings[key])
+      || old.type !== problem.type || JSON.stringify(old.quiz ?? null) !== JSON.stringify(problem.quiz ?? null) || old.points !== problem.points || gradingKeys.some(key => oldSettings[key] !== settings[key])
       || JSON.stringify(libraries(session.workspace, old)) !== JSON.stringify(libraries(incoming, problem));
     if (session.projects?.[problem.id]) fresh.projects[problem.id] = structuredClone(session.projects[problem.id]);
     if (criteriaChanged || fresh.progress[problem.id].lastPassedHash !== sourceHash(solutionFiles(fresh, problem))) {

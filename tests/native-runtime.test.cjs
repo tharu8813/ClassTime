@@ -120,7 +120,7 @@ for (const language of ['c', 'cpp']) {
 test('실제 C 채점: 통과·오답·잘못된 메모리 접근·시간 초과·컴파일 오류, 격리(사용자 폴더 쓰기·외부 파일 읽기 차단)', { timeout: 240_000 }, async t => {
   if (skipped(t)) return;
   const { judge } = require('../core/runtime/judge.cjs');
-  const base = { visibility: 'public', weight: 1, required: true, type: 'console' };
+  const base = { weight: 1, required: true, type: 'console' };
   const grade = (content, tests, extra = {}) => judge({ problem: { points: 10 }, tests, files: [{ id: 'f', path: 'main.c', readOnly: false, content }],
     settings: { language: 'c', comparison: 'trim-lines', partialCredit: true, timeLimitMs: 3000, memoryMb: 128, ...extra }, toolchains: ctx.toolchains });
   const sum = '#include <stdio.h>\nint main(void){ int a,b; scanf("%d %d",&a,&b); printf("%d\\n", a+b); return 0; }\n';

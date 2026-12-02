@@ -31,18 +31,18 @@ test('교사 배포(.classtime) → 학생 설정·풀이·서명된 제출 → 
   const workspaceApi = registerWorkspaceHandlers(teacherIpc, dialog, () => toolchains); registerGradebookHandlers(teacherIpc, dialog, workspaceApi, () => toolchains);
   const created = await invokeTeacher('workspace:create'), workspace = created.workspace;
   workspace.lessons.push({ id: 'l', title: '기초', settings: {}, problems: [{ id: 'p', title: '두 배', type: 'console', description: '두 배를 출력하세요.', points: 10,
-    settings: { officialScore: 'private', attemptLimit: 3 }, files: [
+    settings: { attemptLimit: 3 }, files: [
       { id: 'main', path: 'Main.java', readOnly: false, content: 'public class Main { TODO }' },
       { id: 'helper', path: 'Helper.java', readOnly: true, content: 'public class Helper { public static int twice(int x){return x*2;} }' }],
-    tests: [{ id: 'local', type: 'console', visibility: 'public', input: '3', expectedOutput: '6\n', weight: 1, required: true },
-      { id: 'private', type: 'console', visibility: 'private', input: '5', expectedOutput: '10\n', weight: 1, required: true }] }] });
+    tests: [{ id: 't1', type: 'console', input: '3', expectedOutput: '6\n', weight: 1, required: true },
+      { id: 't2', type: 'console', input: '5', expectedOutput: '10\n', weight: 1, required: true }] }] });
   let saved = await invokeTeacher('workspace:save', { workspace, revision: created.revision });
   const lessonFile = path.join(root, 'lesson.classtime');
   savePath = lessonFile; await invokeTeacher('workspace:publish');
   const published = classtimeFile.parse(await fs.readFile(lessonFile));
   assert.equal(published.header.state, 'fresh');
   assert.ok(published.header.recoveryKey, '워크스페이스 복구 공개 키가 들어 있음');
-  assert.ok(!(await fs.readFile(lessonFile)).includes(Buffer.from('10\\n')), '비공개 테스트는 배포 파일에 없음');
+  assert.deepEqual(classtimeFile.readFresh(published).workspace.lessons[0].problems[0].tests.map(item => item.id), ['t1', 't2'], '모든 채점 테스트가 학생 파일에 들어감');
 
   let learning = registerLearningHandlers(studentIpc, dialog, root, () => toolchains, null, null, { kdf: FAST });
   t.after(async () => { await learning.close(); assert.ok(path.resolve(root).startsWith(path.resolve(os.tmpdir()) + path.sep)); await fs.rm(root, { recursive: true, force: true }); });
@@ -50,7 +50,7 @@ test('교사 배포(.classtime) → 학생 설정·풀이·서명된 제출 → 
   const info = await invokeStudent('student:file', { op: 'choose' });
   assert.equal(info.state, 'fresh');
   const opened = await invokeStudent('student:file', { op: 'setup', path: info.path, identity, password: 'pw-1234' });
-  assert.equal(opened.session.workspace.lessons[0].problems[0].tests.length, 1);
+  assert.equal(opened.session.workspace.lessons[0].problems[0].tests.length, 2);
   assert.equal(opened.file.profile.name, identity.name);
   const live = await invokeStudent('run:diagnose', { problemId: 'p' });
   assert.ok(live.items.some(item => item.file === 'Main.java' && item.severity === 'error'), live.message);
@@ -100,7 +100,8 @@ test('교사 배포(.classtime) → 학생 설정·풀이·서명된 제출 → 
   assert.ok(book.students[0].publicKey, '처음 받은 학생 공개 키를 기록');
   await invokeTeacher('teacher:approve', { profileId: submission.session.profile.id }); book = await invokeTeacher('teacher:gradebook'); assert.equal(book.records[0].status, 'verified');
   await invokeTeacher('teacher:import-results'); assert.equal((await invokeTeacher('teacher:gradebook')).records.length, 1);
-  saved.workspace.lessons[0].problems[0].tests[1].expectedOutput = '999\n';
+  // Current criteria: every test now expects 999, so the latest (999) code scores full marks.
+  for (const item of saved.workspace.lessons[0].problems[0].tests) item.expectedOutput = '999\n';
   saved = await invokeTeacher('workspace:save', { workspace: saved.workspace, revision: saved.revision });
   await invokeTeacher('teacher:regrade', { id: book.records[0].id, currentCriteria: true });
   assert.equal((await invokeTeacher('teacher:gradebook')).records[0].score, 10);
@@ -135,9 +136,9 @@ test('배포 파일 보호, 학생 파일 다시 열기, 교사 비밀번호 재
   const created = await invoke('workspace:create');
   const { workspace } = created;
   assert.match(workspace.id, /^[0-9a-f-]{36}$/);
-  const testCase = { id: 'public', type: 'console', visibility: 'public', weight: 1, required: true, input: '', expectedOutput: 'a' };
+  const testCase = { id: 'first', type: 'console', weight: 1, required: true, input: '', expectedOutput: 'a' };
   workspace.lessons.push({ id: 'lesson', title: '수업', problems: [{ id: 'problem', title: '문제', description: '', type: 'console', points: 10,
-    tests: [testCase, { ...testCase, id: 'private', visibility: 'private', expectedOutput: 'secret' }],
+    tests: [testCase, { ...testCase, id: 'second', expectedOutput: 'b' }],
     files: [{ id: 'source', path: 'Main.java', content: 'start', readOnly: false }] }] });
   await invoke('workspace:save', { workspace, revision: created.revision });
   savePath = course;
@@ -153,7 +154,7 @@ test('배포 파일 보호, 학생 파일 다시 열기, 교사 비밀번호 재
   const fresh = await file('choose');
   await assert.rejects(file('setup', { path: fresh.path, identity: { name: '새 학생', grade: '1', className: '2', number: '14' }, password: '12' }), /4~128자/);
   const opened = await file('setup', { path: fresh.path, identity: { name: '새 학생', grade: '1', className: '2', number: '14' }, password: 'first-pw' });
-  assert.deepEqual(opened.session.workspace.lessons[0].problems[0].tests.map(item => item.id), ['public']);
+  assert.deepEqual(opened.session.workspace.lessons[0].problems[0].tests.map(item => item.id), ['first', 'second']);
   await study('student:save', { codes: { source: '학생 작업' } });
 
   // The teacher cannot publish over a student's file.

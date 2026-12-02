@@ -28,12 +28,12 @@ Student와 Teacher를 서로 다른 Windows 실행 파일로 배포하고, 교�
     "hint": "print 함수를 활용하세요.",
     "points": 10,
     "starterCode": "print('Hello')",
-    "tests": [{"input": "", "expectedOutput": "Hello\\n", "visibility": "public"}]
+    "tests": [{"input": "", "expectedOutput": "Hello\\n"}]
   }]
 }
 ```
 
-수업 파일은 JSON 형식 `.classtime`이며 학생 측 코드 및 테스트 내역을 포함한다. 출력 비교는 CRLF 및 끝 공백 차이를 허용한다. 비공개 테스트는 교육 UI에서만 숨기며 파일 내에서 추출할 수 있다.
+수업 파일은 JSON 형식 `.classtime`이며 학생 측 코드 및 테스트 내역을 포함한다. 출력 비교는 CRLF 및 끝 공백 차이를 허용한다. 채점 테스트는 모두 학생에게 공개되며, 학생의 [정답 확인]과 교사의 공식 채점이 같은 테스트를 쓴다.
 
 ## 제출 파일 v2
 

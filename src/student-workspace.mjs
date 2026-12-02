@@ -4,12 +4,14 @@ import { createCodeWorkbench } from './shared/code-workbench.mjs';
 import { createIdeShell } from './shared/ide-shell.mjs';
 import { readIdeSettings, applyIdeChrome, matchesShortcut } from './shared/ide-settings.mjs';
 import { openAppSettings } from './shared/app-settings.mjs';
-import { renderExternalIdePanel, describeResult } from './shared/external-ide.mjs';
+import { IDE_LABEL, renderExternalIdePanel, describeResult } from './shared/external-ide.mjs';
 import { renderDbTools } from './shared/db-console.mjs';
 import { createRunConsole, renderDiagnosticsList } from './shared/run-console.mjs';
 import { describeCheck } from './shared/check-result.mjs';
 import { askSetup, askLogin, askChangePassword, askLegacyConvert } from './shared/student-auth.mjs';
 import { renderStudentTimeline } from './shared/student-timeline.mjs';
+import { isQuiz, QUIZ_LABEL, answerFileId, parseAnswer, answerContent, renderQuizSolver, renderQuizStatement, describeQuiz } from './shared/quiz.mjs';
+import { problemListStatus, PROBLEM_STATUS_LABEL } from './shared/problem-list-status.mjs';
 
 const studentRoots = new WeakMap();
 const RUNTIME_LABEL = { java: 'Java', python: 'Python', csharp: '.NET SDK(C#)', c: 'GCC(C/C++)' };
@@ -18,7 +20,7 @@ async function missingRuntimes(session) {
   if (!Array.isArray(needed) || !needed.length) {
     const set = new Set();
     for (const lesson of session.workspace.lessons) for (const problem of lesson.problems) {
-      if (problem.externalIde?.enabled) continue;
+      if (problem.externalIde?.enabled || isQuiz(problem)) continue;
       const language = problem.settings?.language || lesson.settings?.language || session.workspace.settings?.language || 'java';
       set.add(language === 'cpp' ? 'c' : language);
     }
@@ -35,17 +37,20 @@ export async function bootStudentWorkspace(monaco, root) {
   const preview = appInfo?.preview === true;
   let session = null, file = null, selected = null, workbench = null, timer = null, ide = null;
   let queue = Promise.resolve(), pending = {}, busy = false, closing = false, statusNode = null, stopProjectSync = null, runConsole = null;
-  let timeline = null, stopLive = null, scheduleLive = null, lastSaved = null;
+  let timeline = null, stopLive = null, scheduleLive = null, lastSaved = null, quizCheck = null;
   function status(message) {
     if (ide) ide.setStatus('save', message, { side: 'right' });
     if (statusNode?.isConnected) statusNode.textContent = message;
   }
-  function disposeWorkspace() {
-    stopLive?.(); stopLive = scheduleLive = null;
+  function releaseProblem() {
+    stopLive?.(); stopLive = scheduleLive = null; quizCheck = null;
     timeline?.dispose(); timeline = null;
     stopProjectSync?.(); stopProjectSync = null;
     runConsole?.dispose(); runConsole = null;
     workbench?.dispose(); workbench = null;
+  }
+  function disposeWorkspace() {
+    releaseProblem();
     ide?.dispose(); ide = null; statusNode = null; clear(root);
   }
   function renderShell() {
@@ -102,6 +107,8 @@ export async function bootStudentWorkspace(monaco, root) {
     if (matchesShortcut(event, ide.settings.shortcuts.save)) {
       event.preventDefault(); saveNow().catch(showError); return;
     }
+    // 객관식·빈칸·단답형 have no code editor to carry the [정답 확인] shortcut.
+    if (quizCheck && matchesShortcut(event, ide.settings.shortcuts.check)) { event.preventDefault(); quizCheck(); return; }
     if (!event.ctrlKey || event.shiftKey || event.altKey) return;
     if (event.key === 'b') { event.preventDefault(); ide.toggleSidebar(); }
     if (event.key === 'j') { event.preventDefault(); ide.togglePanel(); }
@@ -173,8 +180,8 @@ export async function bootStudentWorkspace(monaco, root) {
     // Work saved by an older ClassTime on this PC (learning.sqlite): carried into .classtime files on request.
     fileOp('legacy-list').then(list => {
       if (!list?.length || !startColumn.isConnected) return;
-      const details = el('details', 'answer-card legacy-card'), rows = el('div', 'stack-gap');
-      details.append(el('summary', '', `이전 버전 학습 기록 ${list.length}개`), el('p', 'small-muted', '이전 ClassTime이 이 PC에 저장한 수업입니다. 새 .classtime 파일로 옮기면 이어서 할 수 있습니다.'), rows);
+      const details = el('section', 'answer-card legacy-card'), rows = el('div', 'stack-gap');
+      details.append(el('h3', '', `이전 버전 학습 기록 ${list.length}개`), el('p', 'small-muted', '이전 ClassTime이 이 PC에 저장한 수업입니다. 새 .classtime 파일로 옮기면 이어서 할 수 있습니다.'), rows);
       for (const item of list) rows.append(action(`${item.title}${item.profile ? ` · ${item.profile.name}` : ''}`, async () => {
         const info = await fileOp('info').catch(() => null);
         enter(await askLegacyConvert({ ...item, canRemember: info?.canRemember ?? true }, api.invoke));
@@ -196,16 +203,33 @@ export async function bootStudentWorkspace(monaco, root) {
     }
   }
   function workspace() {
-    disposeWorkspace();
     const problems = session.workspace.lessons.flatMap(l => l.problems.map(p => ({ lesson: l, problem: p })));
     const active = problems.find(x => x.problem.id === selected && session.progress[x.problem.id].unlocked)
       || problems.find(x => x.problem.id === session.selectedProblem && session.progress[x.problem.id].unlocked)
       || problems.find(x => session.progress[x.problem.id].unlocked);
     const who = file?.profile ? ` · ${file.profile.grade ? `${file.profile.grade}학년 ` : ''}${file.profile.className}반 ${file.profile.number}번 ${file.profile.name}` : '';
-    ide = createIdeShell({ role: 'student', roleLabel: preview ? '미리보기' : '학생용',
-      subtitle: `${session.workspace.title}${who}`,
-      views: ['explorer', 'project', 'run', 'properties'], panels: ['console', 'tests', 'diagnostics', ...(usesDatabase(active?.problem) ? ['database'] : [])] });
-    root.append(ide.element);
+    const panels = ['console', 'tests', 'diagnostics', ...(usesDatabase(active?.problem) ? ['database'] : [])];
+    const panelKey = panels.join(',');
+    // Selecting another problem keeps the window frame. Rebuilding it fades the whole IDE in again.
+    const reuse = !!(ide?.element?.isConnected && ide.element.dataset.panelKey === panelKey);
+    const sidebarBody = reuse ? ide.view('explorer')?.parentElement : null;
+    const keptScroll = sidebarBody?.scrollTop || 0;
+    if (reuse) {
+      releaseProblem();
+      ide.element.classList.add('ide-instant');
+      clear(ide.editorArea);
+      ide.tabStrip.hidden = false;
+      ide.breadcrumb.hidden = false;
+      for (const id of ['run', 'diagnostics', 'runtime', 'cursor']) ide.setStatus(id, null);
+      ide.setSubtitle(`${session.workspace.title}${who}`);
+    } else {
+      disposeWorkspace();
+      ide = createIdeShell({ role: 'student', roleLabel: preview ? '미리보기' : '학생용',
+        subtitle: `${session.workspace.title}${who}`,
+        views: ['explorer', 'project', 'run', 'properties'], panels });
+      ide.element.dataset.panelKey = panelKey;
+      root.append(ide.element);
+    }
     if (!active) {
       ide.view('explorer').append(el('p', 'muted', '열 수 있는 문제가 없습니다.'));
       const empty = el('main', 'results-page');
@@ -222,7 +246,7 @@ export async function bootStudentWorkspace(monaco, root) {
       ...session.workspace.settings, ...active.lesson.settings, ...problem.settings };
     const progress = session.progress[selected], remaining = Math.max(0, settings.attemptLimit - progress.used);
     const workspaceId = session.workspace.id, problemId = problem.id;
-    const external = !!problem.externalIde?.enabled;
+    const external = !!problem.externalIde?.enabled, quiz = isQuiz(problem);
     const projectFiles = (session.projects?.[problemId]?.files || []).map(file => ({ ...file, id: `project:${file.path}`, readOnly: true }));
     for (const file of projectFiles) if (!problem.files.some(item => item.path === file.path)) problem.files.push(file);
     function record(kind, title, text) {
@@ -251,13 +275,15 @@ export async function bootStudentWorkspace(monaco, root) {
       tree.append(el('div', 'ide-tree-group', lesson.title));
       for (const item of lesson.problems) {
         const state = session.progress[item.id];
+        const attemptLimit = item.settings?.attemptLimit ?? lesson.settings?.attemptLimit ?? session.workspace.settings?.attemptLimit ?? 3;
+        const tone = problemListStatus(state, attemptLimit, item.id === selected);
         const button = action('', async () => {
           if (busy || !state.unlocked) return; await flush(); selected = item.id; workspace();
-        }, `nav-task ide-tree-indent ${item.id === selected ? 'selected' : ''}`);
-        const marker = el('span', state.currentPassed ? 'nav-index passed' : 'nav-index');
+        }, `nav-task ide-tree-indent${item.id === selected ? ' selected' : ''}${tone ? ` status-${tone}` : ''}`);
+        const marker = el('span', `nav-index${tone === 'done' ? ' passed' : tone ? ` ${tone}` : ''}`);
         marker.append(svgIcon(state.currentPassed ? 'check' : state.unlocked ? 'file' : 'lock'));
         button.append(marker, el('span', 'nav-task-title', item.title));
-        const problemState = state.currentPassed ? '통과' : state.unlocked ? '풀이 가능' : '잠김';
+        const problemState = PROBLEM_STATUS_LABEL[tone] || (state.unlocked ? '풀이 가능' : '잠김');
         button.setAttribute('aria-label', `${item.title}, ${problemState}`);
         button.setAttribute('aria-current', String(item.id === selected));
         button.title = `${item.title} · ${problemState}`;
@@ -266,14 +292,55 @@ export async function bootStudentWorkspace(monaco, root) {
       }
     }
     explorer.append(tree);
+    if (reuse) {
+      if (sidebarBody) sidebarBody.scrollTop = keptScroll;
+      const currentProblem = [...tree.children].find(node => String(node.className || '').split(/\s+/).includes('selected'));
+      currentProblem?.focus?.({ preventScroll: true });
+    }
     if (preview) explorer.append(el('p', 'notification', '학생 미리보기 · 실제 성적에 반영되지 않습니다.'));
 
-    // --- properties: attempts, hint, conflicts ------------------------
+    // --- properties: limits, run/check, hint, conflicts ---------------
     const properties = ide.clearView('properties');
     properties.append(el('h3', '', problem.title));
     properties.append(el('p', 'attempt-count', `남은 확인 ${remaining}회${progress.bonusUsed ? ' · 추가 기회 사용함'
       : progress.everPassed && !progress.currentPassed && remaining === 0 ? ' · 추가 확인 1회 가능' : ''}${progress.needsCheck ? ' · 수정 후 재확인 필요' : ''}`));
     if (!remaining) properties.append(el('p', 'small-muted', '기록에 반영되는 기회를 다 쓰면 정답 확인에서 연습 결과를 볼 수 있습니다.'));
+    const tools = el('section', 'test-card problem-tools');
+    const facts = el('dl', 'problem-facts');
+    const fact = (label, value) => {
+      if (value === undefined || value === null || value === '') return;
+      const row = el('div', 'problem-fact');
+      row.append(el('dt', '', label), el('dd', '', value));
+      facts.append(row);
+    };
+    const languageName = { java: 'Java', python: 'Python', csharp: 'C#', c: 'C', cpp: 'C++' }[settings.language] || settings.language;
+    fact(quiz ? '형식' : '언어', quiz ? QUIZ_LABEL[problem.type] : external ? `${languageName} · ${IDE_LABEL[settings.language] || '외부 IDE'}` : languageName);
+    fact('배점', Number.isFinite(problem.points) ? `${problem.points}점` : '');
+    if (!quiz) {
+      fact('제한 시간', Number.isInteger(settings.timeLimitMs) ? (settings.timeLimitMs % 1000 === 0 ? `${settings.timeLimitMs / 1000}초` : `${settings.timeLimitMs}ms`) : '');
+      fact('메모리', Number.isInteger(settings.memoryMb) ? `${settings.memoryMb}MB` : '');
+      fact('출력 비교', { strict: '출력 그대로', 'trim-lines': '줄 끝 공백 무시', whitespace: '공백 차이 무시' }[settings.comparison]);
+      if (settings.language === 'java' && settings.mainClass) fact('실행 클래스', settings.mainClass);
+      if (problem.tests?.length) fact('채점', `테스트 ${problem.tests.length}개`);
+      if (Number.isFinite(settings.passPercent) && settings.passPercent < 100) fact('통과', `${settings.passPercent}% 이상`);
+    }
+    const shortcuts = readIdeSettings().shortcuts;
+    const toolActions = el('div', 'problem-tool-actions');
+    if (!quiz && !external) {
+      const runButton = action('실행', () => execute(false), 'button primary full', 'play');
+      runButton.title = `실행 (${shortcuts.run})`;
+      toolActions.append(runButton);
+    }
+    const checkButton = action('정답 확인', () => execute(true), 'button green full', 'check');
+    checkButton.title = `정답 확인 (${shortcuts.check})`;
+    toolActions.append(checkButton);
+    tools.append(el('h4', '', '이 문제'), facts, toolActions);
+    if (problem.hint) {
+      const hint = el('details', 'hint');
+      hint.append(el('summary', '', '힌트'), el('p', '', problem.hint));
+      tools.append(hint);
+    }
+    properties.append(tools);
     if (session.conflicts?.some(c => c.problemId === selected)) properties.append(el('p', 'warning-note', '수업 업데이트 충돌이 있습니다. 작성한 코드를 보존했습니다.'));
     // Problems solved in Eclipse / Visual Studio: open the generated project; ClassTime's editor
     // stays read-only unless the teacher allowed editing here too.
@@ -348,16 +415,16 @@ export async function bootStudentWorkspace(monaco, root) {
         }
       }, delay);
     }
-    if (!preview && !external) {
+    if (!preview && !external && !quiz) {
       scheduleLive = () => {
         renderCurrentDiagnostics([], '코드 변경을 확인하는 중입니다…');
         ide.setStatus('diagnostics', '진단 대기', { icon: 'warning' });
         diagnose(++liveVersion);
       };
-    } else diagnosticState.textContent = external ? '이 문제의 실시간 진단은 Eclipse 또는 Visual Studio에서 확인하세요.' : '이 창에서는 실행과 정답 확인 시 컴파일 진단을 표시합니다.';
+    } else diagnosticState.textContent = quiz ? '이 문제는 코드를 실행하지 않습니다.' : external ? '이 문제의 실시간 진단은 Eclipse 또는 Visual Studio에서 확인하세요.' : '이 창에서는 실행과 정답 확인 시 컴파일 진단을 표시합니다.';
     // R3: Java · Python · C# run as interactive sessions in a terminal-style console (preview windows
     // and external-IDE problems keep the one-shot run).
-    const interactive = !preview && !problem.externalIde?.enabled && ['java', 'python', 'csharp', 'c', 'cpp'].includes(settings.language) && typeof api.onRunEvent === 'function';
+    const interactive = !preview && !quiz && !problem.externalIde?.enabled && ['java', 'python', 'csharp', 'c', 'cpp'].includes(settings.language) && typeof api.onRunEvent === 'function';
     if (interactive) {
       const problemId = selected;
       runConsole = createRunConsole(consoleView, {
@@ -385,6 +452,11 @@ export async function bootStudentWorkspace(monaco, root) {
     }
 
     async function execute(checking) {
+      if (!checking && quiz) {
+        ide.showPanelTab('console');
+        output.textContent = '객관식·빈칸·단답형 문제는 실행하지 않습니다. 답을 입력한 뒤 [정답 확인]을 누르세요.';
+        return;
+      }
       if (!checking && external) {
         ide.showPanelTab('console');
         const ideName = settings.language === 'csharp' ? 'Visual Studio' : 'Eclipse';
@@ -401,7 +473,7 @@ export async function bootStudentWorkspace(monaco, root) {
       try {
         await flush();
         const response = await api.invoke(checking ? 'student:check' : 'student:run', { problemId: selected, input: input.input.value });
-        let text = checking && external ? describeResult(response.result) : checking
+        let text = checking && quiz ? describeQuiz(response.result) : checking && external ? describeResult(response.result) : checking
           ? describeCheck(response.result, problem.tests || [], { language: settings.language })
           : formatError(response.result);
         if (response.practice) text = `연습 확인 · 제출용 점수와 진도는 그대로입니다.\n\n${text}`;
@@ -453,9 +525,26 @@ export async function bootStudentWorkspace(monaco, root) {
       files.set(file.id, button);
       folder(parts).append(button);
     }
-    workbench = createCodeWorkbench(monaco, ide.editorArea, { problem, workspaceId, language: settings.language, editable: false, shell: ide,
+    if (quiz) {
+      // 객관식·빈칸·단답형 (src/shared/quiz.mjs): the statement and an answer form instead of the code editor;
+      // the answer is saved like a source file (answer.<problemId>) and graded right away by [정답 확인].
+      ide.tabStrip.hidden = true; ide.breadcrumb.hidden = true;
+      project.append(el('p', 'small-muted', '이 문제는 코드 파일이 없습니다. 오른쪽에서 답을 입력하세요.'));
+      const answerId = answerFileId(problem), pane = el('section', 'quiz-workbench');
+      renderQuizStatement(pane, problem);
+      const answer = el('section', 'quiz-answer-pane');
+      answer.append(el('h3', 'quiz-answer-title', '답안'));
+      renderQuizSolver(answer, problem, { values: parseAnswer(session.codes[answerId] ?? ''), seed: session.profile?.id || '', disabled: !progress.unlocked,
+        onChange: values => changed({ id: answerId, content: answerContent(values) }), onCheck: () => execute(true) });
+      const state = el('p', `small-muted quiz-state${progress.currentPassed ? ' passed' : ''}`,
+        progress.currentPassed ? '정답을 맞혔습니다. 답을 바꾸면 다시 확인해야 합니다.' : progress.needsCheck ? '답을 바꿨습니다. [정답 확인]으로 다시 확인하세요.' : `남은 확인 ${remaining}회 · 확인할 때마다 기록에 남습니다.`);
+      answer.append(state);
+      pane.append(answer);
+      ide.editorArea.append(pane);
+      quizCheck = () => execute(true).catch(showError);
+    } else workbench = createCodeWorkbench(monaco, ide.editorArea, { problem, workspaceId, language: settings.language, editable: false, shell: ide,
       fixedDescription: true,
-      onFileSelected: activeFile => { for (const [id, button] of files) button.setAttribute('aria-current', String(id === activeFile.id)); },
+      onFileSelected: activeFile => { for (const [id, button] of files) { button.setAttribute('aria-current', String(id === activeFile.id)); button.classList?.toggle?.('selected', id === activeFile.id); } },
       onChange: changed, onSave: saveNow, onRun: () => execute(false), onCheck: () => execute(true), onStop: () => runConsole?.running ? runConsole.stop() : api.invoke('student:stop') });
     scheduleLive?.();
 
@@ -490,15 +579,15 @@ export async function bootStudentWorkspace(monaco, root) {
     if (!preview) {
       timeline = renderStudentTimeline(runView, () => api.invoke('student:timeline', { problemId }));
       timeline.refresh();
-      const recovery = el('details', 'answer-card');
-      recovery.append(el('summary', '', '복원'), restoreAction, historyAction, legacyAction, historyHost);
+      const recovery = el('section', 'answer-card');
+      recovery.append(el('h3', '', '복원'), restoreAction, historyAction, legacyAction, historyHost);
       runView.append(recovery);
       workbench.toolbar.append(submit);
     }
     else runView.append(el('p', 'notification', '미리보기에서는 제출과 복원을 사용하지 않습니다.'));
     for (const conflict of (session.conflicts || []).filter(c => c.problemId === selected)) {
-      const compare = el('details', 'answer-card');
-      compare.append(el('summary', '', `업데이트 충돌 · ${conflict.path}`), el('p', 'small-muted', '새 시작 코드'),
+      const compare = el('section', 'answer-card conflict-card');
+      compare.append(el('h3', '', `업데이트 충돌 · ${conflict.path}`), el('p', 'small-muted', '새 시작 코드'),
         el('pre', 'code-preview', conflict.incomingStarter), el('p', 'small-muted', '보존한 학생 코드'), el('pre', 'code-preview', conflict.studentCode));
       for (const [useIncoming, label] of [[false, '내 코드 유지'], [true, '새 시작 코드 적용']]) compare.append(action(label, async () => {
         if (busy) return; await flush(); session = await api.invoke('student:resolve-conflict', { fileId: conflict.fileId, useIncoming }); workspace();

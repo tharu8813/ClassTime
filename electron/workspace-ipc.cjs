@@ -7,6 +7,7 @@ const { createDistribution, readDistribution, LIMITS } = require('../core/packag
 const { writeAtomic } = require('../core/atomic-file.cjs');
 const classtimeFile = require('../core/classtime-file.cjs');
 const { resolveSettings } = require('../core/workspace.cjs');
+const { isQuiz, quizIssue, gradeQuiz } = require('../core/quiz.cjs');
 const { runProblem, judge, supportsGrading } = require('../core/runtime/judge.cjs');
 
 async function openTeacherWorkspace(filename) {
@@ -88,7 +89,8 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     lastBackup = 0; return remember(saved);
   });
   const requireFile = () => { if (!filename) throw new Error('워크스페이스를 먼저 열어 주세요.'); return filename; };
-  ipcMain.handle('workspace:save', (_event, p) => maintain(updateWorkspace(requireFile(), store => store.save(p?.workspace, p?.revision))));
+  const clientSaveReason = value => value === 'manual' || value === 'autosave' ? value : 'save';
+  ipcMain.handle('workspace:save', (_event, p) => maintain(updateWorkspace(requireFile(), store => store.save(p?.workspace, p?.revision, clientSaveReason(p?.reason)))));
   ipcMain.handle('workspace:history', () => {
     const store = new WorkspaceStore(requireFile());
     try { return store.history(); } finally { store.close(); }
@@ -122,12 +124,13 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     const targetWorkspace = requireFile(), saved = openWorkspace(targetWorkspace);
     if (!saved.workspace.lessons.length || saved.workspace.lessons.some(l => !l.problems.length)) throw new Error('배포할 수업마다 문제를 추가하세요.');
     for (const l of saved.workspace.lessons) for (const p of l.problems) {
-      if (!p.files.length || !p.tests.some(t => t.visibility === 'public')) throw new Error('각 문제에 소스와 학생 로컬 테스트를 추가하세요.');
+      if (isQuiz(p)) { const issue = quizIssue(p); if (issue) throw new Error(`'${p.title}': ${issue}`); continue; }
+      if (!p.files.length || !p.tests.length) throw new Error('각 문제에 소스와 채점 테스트를 추가하세요.');
     }
     // R6: languages the lesson runs in ClassTime (C and C++ share GCC; external-IDE problems use Eclipse/VS).
     const needed = new Set();
     for (const l of saved.workspace.lessons) for (const p of l.problems) {
-      if (p.externalIde?.enabled) continue;
+      if (p.externalIde?.enabled || isQuiz(p)) continue;
       const language = resolveSettings(saved.workspace, l, p).language;
       needed.add(language === 'cpp' ? 'c' : language);
     }
@@ -162,8 +165,14 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     if (!problem) throw new Error('문제가 없습니다.');
     const settings = resolveSettings(workspace, lesson, problem);
     if (problem.externalIde?.enabled) {
-      if (payload.mode !== 'check') throw new Error('외부 IDE 풀이 문제입니다. [열어 보기]로 연 프로젝트를 IDE에서 실행(F5)하세요. [학생 로컬 테스트]는 그 프로젝트로 모든 테스트를 채점합니다.');
+      if (payload.mode !== 'check') throw new Error('외부 IDE 풀이 문제입니다. [열어 보기]로 연 프로젝트를 IDE에서 실행(F5)하세요. [정답 확인]은 그 프로젝트로 모든 테스트를 채점합니다.');
       return checkTeacherProject(workspace, lesson, problem, settings);
+    }
+    // 객관식·빈칸·단답형: the teacher tries an answer in the preview; graded like the student's check.
+    if (isQuiz(problem)) {
+      if (payload.mode !== 'check') throw new Error('객관식·빈칸·단답형 문제는 실행하지 않습니다. 미리 보기에서 답을 골라 [정답 확인]을 누르세요.');
+      const values = Array.isArray(payload.values) ? payload.values.slice(0, 50).map(v => String(v ?? '').slice(0, 2000)) : [];
+      return gradeQuiz(problem, JSON.stringify({ values }), settings);
     }
     if (!supportsGrading(settings.language)) throw new Error('워크스페이스 실행과 채점은 Java·Python·C#·C·C++를 지원합니다.');
     execution = new AbortController();
@@ -171,7 +180,7 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
       if (runs?.running) await runs.stopAll();
       const options = { files: problem.files, libraries: workspace.libraries.filter(l => problem.libraryIds.includes(l.id)), settings, toolchains: getToolchains(), signal: execution.signal };
       return await (payload.mode === 'check'
-        ? runners.judge({ ...options, problem, tests: problem.tests.filter(t => t.visibility === 'public') })
+        ? runners.judge({ ...options, problem, tests: problem.tests })
         : runners.runProblem({ ...options, input: payload.input || '' }));
     } finally { execution = null; }
   });
@@ -212,12 +221,13 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     } finally { execution = null; }
   }
   // Teacher preview of the generated Eclipse / Visual Studio project with the starter files.
-  ipcMain.handle('workspace:external-ide', async (_event, payload) => {
+  ipcMain.handle('workspace:external-ide', async (event, payload) => {
     if (!externalIde) throw new Error('외부 IDE 연동을 사용할 수 없습니다.');
     const { workspace } = openWorkspace(requireFile());
     const lesson = workspace.lessons.find(l => l.id === payload?.lessonId), problem = lesson?.problems.find(p => p.id === payload?.problemId);
     if (!problem) throw new Error('문제가 없습니다.');
-    return externalIde.open({ owner: '교사 미리보기', workspace, lesson, problem, sources: problem.files });
+    return externalIde.open({ owner: '교사 미리보기', workspace, lesson, problem, sources: problem.files,
+      notify: update => { if (!event.sender.isDestroyed()) event.sender.send('externalide:import', update); } });
   });
   ipcMain.handle('workspace:library', async (_event, payload) => {
     requireFile();

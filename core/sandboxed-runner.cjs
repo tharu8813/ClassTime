@@ -108,7 +108,7 @@ async function gradeSandboxed({ language, code, tests, toolchains, signal }) {
     for (let i = 0; i < tests.length; i++) {
       const r = await prep.run(tests[i].input);
       const passed = r.exitCode === 0 && !r.error && !r.timedOut && !r.overflow && compareOutput(r.stdout, tests[i].expectedOutput);
-      details.push({ number: i + 1, passed, stage: 'run', ...r, expectedOutput: tests[i].expectedOutput, visibility: tests[i].visibility || 'public' });
+      details.push({ number: i + 1, passed, stage: 'run', ...r, expectedOutput: tests[i].expectedOutput });
     }
     return { passed: details.every(d => d.passed), details };
   });

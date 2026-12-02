@@ -159,7 +159,15 @@ async function registerHandlers() {
   fileDialogs = settingsService.dialogs;
   await initToolchains();
   // Eclipse / Visual Studio projects for problems solved in an external IDE (docs/COMPETITION_DESIGN.md §3).
-  externalIde = require('./external-ide-ipc.cjs').createExternalIdeService({ userData: app.getPath('userData'), documents: app.getPath('documents') });
+  externalIde = require('./external-ide-ipc.cjs').createExternalIdeService({
+    userData: app.getPath('userData'), documents: app.getPath('documents'),
+    coach: info => require('./ide-coach.cjs').showIdeCoach(info),
+    javac: () => {
+      const root = toolchains?.resolve('java')?.root;
+      const exe = root && path.join(root, 'bin', process.platform === 'win32' ? 'javac.exe' : 'javac');
+      return exe && fsSync.existsSync(exe) ? exe : null;
+    }
+  });
   require('./external-ide-ipc.cjs').registerExternalIdeHandlers(ipcMain, dialog, externalIde);
   // Competition DB authoring: DDL inspection, database creation, Excel import (docs/COMPETITION_DESIGN.md §4).
   dbService = require('./db-ipc.cjs').registerDbHandlers(ipcMain, dialog, { userData: app.getPath('userData'), log: settingsService.log });

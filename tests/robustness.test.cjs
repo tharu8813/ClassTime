@@ -26,7 +26,7 @@ function withLibrary(library) {
   workspace.lessons.push({ id: 'l', title: '수업', settings: {}, problems: [{
     id: 'p', title: '문제', type: 'console', description: '', points: 10, settings: {}, libraryIds: [library.id],
     files: [{ id: 'f', path: 'Main.java', content: 'public class Main {}', readOnly: false }],
-    tests: [{ id: 't', type: 'console', visibility: 'public', input: '', expectedOutput: '', weight: 1, required: true }] }] });
+    tests: [{ id: 't', type: 'console', input: '', expectedOutput: '', weight: 1, required: true }] }] });
   return workspace;
 }
 const bytes = fakeJar();

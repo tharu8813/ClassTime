@@ -7,9 +7,9 @@ import { createCommandPalette } from './command-palette.mjs';
 // A single IDE frame for both roles: menu bar, activity bar, dockable side panel,
 // editor area with file tabs, bottom output panel and a status bar (REWORK 5.1, Q38).
 const PANEL_LABELS = { console: '콘솔', problems: '문제 설명', tests: '테스트 결과', diagnostics: '진단', database: 'DB' };
-const VIEW_ICONS = { explorer: 'folder', project: 'folderOpen', properties: 'settings', tests: 'checkCircle' };
+const VIEW_ICONS = { explorer: 'folder', project: 'folderOpen', properties: 'settings', tests: 'checkCircle', workspace: 'settings', packs: 'box' };
 const PANEL_ICONS = { console: 'terminal', problems: 'book', tests: 'checkCircle', diagnostics: 'warning', database: 'database' };
-const VIEW_LABELS = { explorer: '탐색기', properties: '속성', tests: '테스트', run: '실행' };
+const VIEW_LABELS = { explorer: '탐색기', properties: '속성', tests: '테스트', run: '실행', workspace: '워크스페이스 설정', packs: '실행 환경 팩' };
 
 const frameButton = (icon, label, handler, className = '') => iconButton(icon, label, handler, `ide-icon-button ${className}`);
 
@@ -154,6 +154,8 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
       if (settings.activeView === id && !settings.sidebarCollapsed) toggleSidebar();
       else showView(id);
     }, 'ide-activity-item');
+    // Icon on the left, the view's name on the right (both apps), so every side view is readable.
+    button.append(el('span', 'ide-activity-label', labels[id] || id));
     button.setAttribute('role', 'tab');
     button.setAttribute('aria-controls', `ide-view-${id}`);
     viewButtons.set(id, button);

@@ -50,6 +50,39 @@ test('동시 수정, 잘못된 데이터, ID 변경은 기존 저장본 유지',
     assert.equal(s.history().length, 1);
   });
 });
+test('저장 이력은 수업·문제 이름만 남기고 소스 원문은 돌려주지 않는다', t => {
+  const { filename, state } = setup(t);
+  const next = structuredClone(state.workspace);
+  next.title = '수업 파일';
+  next.lessons.push({ id: 'lesson1', title: '1교시', settings: {}, problems: [{
+    id: 'problem1', title: '출력', description: '', type: 'console', points: 10, tests: [], settings: { language: 'java' },
+    files: [{ id: 'file1', path: 'Main.java', content: 'SECRET_SOURCE', readOnly: false }]
+  }] });
+  updateWorkspace(filename, store => {
+    store.save(next, state.revision, 'manual');
+    const history = store.history();
+    assert.equal(history[0].reason, 'manual');
+    assert.equal(history[0].outline.title, '수업 파일');
+    assert.deepEqual(history[0].outline.lessons, [{ title: '1교시', problems: ['출력'] }]);
+    assert.equal(JSON.stringify(history).includes('SECRET_SOURCE'), false);
+  });
+});
+test('요약 열이 없는 이전 저장본도 수업 이름을 보여 주고, 다음 저장 때 채운다', t => {
+  const { filename, state } = setup(t);
+  const db = new DatabaseSync(filename);
+  db.exec('ALTER TABLE revisions DROP COLUMN outline');
+  db.close();
+  const read = new WorkspaceStore(filename);
+  try { assert.equal(read.history()[0].outline.title, '처음'); }
+  finally { read.close(); }
+  updateWorkspace(filename, store => {
+    assert.equal(store.history()[0].outline.title, '처음');
+    const saved = store.save({ ...state.workspace, title: '이후' }, state.revision, 'manual');
+    assert.equal(saved.revision, 2);
+    assert.equal(store.history()[0].reason, 'manual');
+    assert.equal(store.history()[0].outline.title, '이후');
+  });
+});
 test('다른 DB와 미래 스키마는 변경하지 않고 거부', t => {
   const { filename } = setup(t);
   const db = new DatabaseSync(filename); db.exec('PRAGMA user_version = 99'); db.close();

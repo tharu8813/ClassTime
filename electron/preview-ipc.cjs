@@ -2,12 +2,13 @@
 const { openWorkspace } = require('../core/workspace-store.cjs');
 const { newSession, updateCodes, locate, sources, beginAttempt, finishAttempt, availability, checkMode, feedback } = require('../core/learning.cjs');
 const { judge, runProblem, supportsGrading } = require('../core/runtime/judge.cjs');
+const { isQuiz, gradeQuiz } = require('../core/quiz.cjs');
 function registerPreviewHandlers(ipcMain, workspaceApi, getToolchains, createWindow) {
   const previews = new Map();
   const requirePreview = event => { const preview = previews.get(event.sender.id); if (!preview) throw new Error('학생 미리보기 창에서만 사용할 수 있습니다.'); return preview; };
   ipcMain.handle('workspace:preview', async (event, p) => {
     const workspace = openWorkspace(workspaceApi.getFilename()).workspace;
-    for (const lesson of workspace.lessons) for (const problem of lesson.problems) { problem.tests = problem.tests.filter(t => t.visibility === 'public'); problem.teacherNotes = ''; }
+    for (const lesson of workspace.lessons) for (const problem of lesson.problems) problem.teacherNotes = '';
     const session = newSession({ id: 'preview', name: '학생 미리보기', className: '미리보기', number: '0' }, workspace,
       { id: 'preview', contentHash: '0'.repeat(64), metadata: { workspaceId: workspace.id, contentVersion: 1 } });
     if (p?.problemId && session.progress[p.problemId]) { session.progress[p.problemId].unlocked = true; session.selectedProblem = p.problemId; }
@@ -30,15 +31,17 @@ function registerPreviewHandlers(ipcMain, workspaceApi, getToolchains, createWin
     if (preview.execution) throw new Error('이미 실행 중입니다.');
     const { problem, settings } = locate(session, p?.problemId);
     if (!session.progress[problem.id].unlocked) throw new Error('잠긴 문제입니다.');
-    if (problem.externalIde?.enabled) throw new Error('외부 IDE 문제는 교사 편집기에서 [열어 보기]와 [학생 로컬 테스트]를 사용하세요.');
-    if (!supportsGrading(settings.language)) throw new Error('학생 미리보기 실행과 채점은 Java·Python·C#·C·C++를 지원합니다.');
-    if (!problem.tests.length && mode === 'check') throw new Error('학생 로컬 테스트가 없습니다.');
+    if (problem.externalIde?.enabled) throw new Error('외부 IDE 문제는 교사 편집기에서 [열어 보기]와 [정답 확인]을 사용하세요.');
+    const quiz = isQuiz(problem);
+    if (quiz && mode !== 'check') throw new Error('객관식·빈칸·단답형 문제는 실행하지 않습니다. [정답 확인]을 누르세요.');
+    if (!quiz && !supportsGrading(settings.language)) throw new Error('학생 미리보기 실행과 채점은 Java·Python·C#·C·C++를 지원합니다.');
+    if (!quiz && !problem.tests.length && mode === 'check') throw new Error('채점 테스트가 없습니다.');
     const attempt = mode === 'check' && checkMode(session, problem.id) === 'official' ? beginAttempt(session, problem.id) : null;
     const controller = new AbortController(); preview.execution = controller;
     let result;
     try {
       const options = { files: attempt?.files || sources(session, problem), settings, libraries: session.workspace.libraries.filter(l => problem.libraryIds.includes(l.id)), toolchains: getToolchains(), signal: controller.signal };
-      try { result = mode === 'check' ? await judge({ ...options, problem, tests: problem.tests }) : await runProblem({ ...options, input: p.input || '' }); }
+      try { result = quiz ? gradeQuiz(problem, options.files[0].content, settings) : mode === 'check' ? await judge({ ...options, problem, tests: problem.tests }) : await runProblem({ ...options, input: p.input || '' }); }
       catch (error) { result = { passed: false, score: null, infrastructure: true, error: error.message, details: [] }; }
       if (attempt) finishAttempt(session, problem.id, attempt.id, result);
       return { result: mode === 'check' ? feedback(result, settings.feedback) : result, practice: mode === 'check' && !attempt,

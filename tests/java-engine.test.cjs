@@ -8,14 +8,14 @@ const files = [
   { id: 'main', path: 'Main.java', content: 'public class Main { public static void main(String[] args) { System.out.println(Helper.sum(3, 5)); } }' },
   { id: 'helper', path: 'Helper.java', content: 'public class Helper { public static int sum(int a, int b) { return a+b; } }' }
 ];
-const consoleTest = { id: 't', type: 'console', visibility: 'public', input: '', expectedOutput: '8\n', weight: 1, required: true };
+const consoleTest = { id: 't', type: 'console', input: '', expectedOutput: '8\n', weight: 1, required: true };
 test('다중 Java 파일 컴파일 및 콘솔 채점', { skip: !available }, async () => {
   assert.equal((await runJava({ files })).stdout, '8\r\n'.replace(/\r/g, process.platform === 'win32' ? '\r' : ''));
   const result = await judgeJava({ files, problem: { points: 10 }, tests: [consoleTest] });
   assert.equal(result.passed, true, JSON.stringify(result)); assert.equal(result.score, 10);
 });
 test('메서드 반환값/배열/예외와 인스턴스 메서드 검사', { skip: !available }, async () => {
-  const tests = [{ id: 'm', type: 'method', visibility: 'public', weight: 1, required: true, className: 'Helper', methodName: 'sum', arguments: [3, 5], expected: 8, isStatic: true }];
+  const tests = [{ id: 'm', type: 'method', weight: 1, required: true, className: 'Helper', methodName: 'sum', arguments: [3, 5], expected: 8, isStatic: true }];
   const result = await judgeJava({ files, problem: { points: 10 }, tests });
   assert.equal(result.passed, true, JSON.stringify(result));
   const objectFiles = [{ id: 'c', path: 'Counter.java', content: 'public class Counter { public int plus(int x){return x+1;} public static int[] same(int[] a){return a;} public static void fail(){throw new IllegalArgumentException();} }' }];
@@ -30,7 +30,7 @@ test('내장 JUnit으로 생성자·객체 상태 검사 및 빈 테스트 실�
   const path = require('node:path');
   const jar = path.resolve('vendor/junit/junit-platform-console-standalone-1.14.4.jar');
   const toolchains = { junitJar: jar, ...(process.platform === 'win32' ? { sandboxRoot: path.resolve('.runtime-test'), sandboxHelper: require('../scripts/build-sandbox.cjs').buildSandbox() } : {}) };
-  const tests = [{ id: 'j', type: 'junit', visibility: 'private', weight: 1, required: true, className: 'CounterTest',
+  const tests = [{ id: 'j', type: 'junit', weight: 1, required: true, className: 'CounterTest',
     source: 'import org.junit.jupiter.api.Test; import static org.junit.jupiter.api.Assertions.*; public class CounterTest { @Test void state(){Counter c=new Counter(3);c.add();assertEquals(4,c.get());} }' }];
   const counter = [{ id: 'c', path: 'Counter.java', content: 'public class Counter { private int value; public Counter(int n){value=n;} public void add(){value++;} public int get(){return value;} }' }];
   const result = await judgeJava({ files: counter, problem: { points: 10 }, tests, toolchains }); assert.equal(result.passed, true, JSON.stringify(result));
