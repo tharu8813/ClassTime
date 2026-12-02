@@ -1,3 +1,4 @@
+import { svgIcon } from './icons.mjs';
 import { el, action, clear, toast, showError } from './dom.mjs';
 
 // Student DB tools for a competition problem (docs/COMPETITION_DESIGN.md §3, C4): the problem
@@ -49,7 +50,7 @@ export function renderConsoleResult(host, result, { lineOffset = 0 } = {}) {
   if (!host.childElementCount) host.append(el('p', 'small-muted', '결과가 없습니다.'));
 }
 
-/** Explorer tree from the server's structure (🔑 primary key, → foreign key). */
+/** Explorer tree from the server's structure, including primary and foreign keys. */
 function renderExplorer(host, status, { onTable, onInsert }) {
   clear(host);
   const tables = status.structure?.tables || [];
@@ -67,7 +68,9 @@ function renderExplorer(host, status, { onTable, onInsert }) {
     for (const column of table.columns) {
       const pk = table.primaryKey?.includes(column.name);
       const fk = table.foreignKeys?.find(key => key.columns.includes(column.name));
-      columns.append(el('li', '', `${pk ? '🔑 ' : ''}${column.name} ${column.sqlType}${column.nullable ? '' : ' NOT NULL'}${column.auto ? ' 자동 증가' : ''}${fk ? ` → ${fk.refTable}(${fk.refColumns.join(', ')})` : ''}`));
+      const row = el('li', 'db-column', `${column.name} ${column.sqlType}${column.nullable ? '' : ' NOT NULL'}${column.auto ? ' 자동 증가' : ''}${fk ? ` · 참조 ${fk.refTable}(${fk.refColumns.join(', ')})` : ''}`);
+      if (pk) { row.append(svgIcon('key')); row.title = '기본 키'; }
+      columns.append(row);
     }
     item.append(columns);
     host.append(item);
@@ -90,7 +93,7 @@ export function renderDbTools(host, { database, invoke, disabled = false, onStat
   const root = el('div', 'db-tools');
   const toolbar = el('div', 'db-tools-bar');
   const state = el('span', 'db-tools-state', '확인 중…');
-  const refreshButton = action('새로고침', () => refresh(), 'button subtle compact');
+  const refreshButton = action('새로고침', () => refresh(), 'button subtle compact', 'refresh');
   const resetButton = action('DB 초기화', () => reset(), 'button compact');
   toolbar.append(el('strong', '', `${LABEL[engine]} · ${database.name}`), state, el('span', 'db-tools-spacer'), refreshButton, resetButton);
   const explorer = el('div', 'db-explorer');
@@ -99,7 +102,7 @@ export function renderDbTools(host, { database, invoke, disabled = false, onStat
   editor.value = drafts.get(key) ?? HINT;
   editor.setAttribute('aria-label', '쿼리');
   editor.addEventListener('input', () => drafts.set(key, editor.value));
-  const runButton = action('▶ 실행', () => run(), 'button primary compact');
+  const runButton = action('쿼리 실행', () => run(), 'button primary compact', 'play');
   runButton.title = 'Ctrl+Enter';
   const output = el('div', 'db-console-output');
   output.append(el('p', 'small-muted', '쿼리를 실행하면 결과가 여기에 표시됩니다. 왼쪽 테이블 이름을 누르면 데이터를 볼 수 있습니다.'));

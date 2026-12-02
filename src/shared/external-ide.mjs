@@ -25,7 +25,7 @@ export function renderOpenResult(host, result) {
 
 /** One block per test result of an external-IDE check (C5): build/run output and the DB check difference. */
 export function describeDetail(d) {
-  const lines = [`${d.passed ? '✓' : '✗'} ${d.stage === 'compile' ? '빌드' : d.kind === 'gui' ? '화면 테스트' : '실행'}${d.visibility === 'private' ? ' · 공식 테스트' : ''}`];
+  const lines = [`${d.passed ? '통과' : '미통과'} · ${d.stage === 'compile' ? '빌드' : d.kind === 'gui' ? '화면 테스트' : '실행'}${d.visibility === 'private' ? ' · 공식 테스트' : ''}`];
   const problem = d.stderr || d.error;
   if (problem) lines.push(String(problem).trim());
   if (d.timedOut && d.kind !== 'gui') lines.push('시간 제한 안에 끝나지 않았습니다. 창(폼)을 띄우는 프로그램은 화면 테스트로 채점하세요.');
@@ -42,7 +42,7 @@ export function describeDetail(d) {
 }
 export function describeResult(result, { title = '', teacher = false } = {}) {
   const head = `${title}${result.passed ? '통과' : result.infrastructure ? (teacher ? '채점 환경 오류' : '채점 환경 오류 · 확인 횟수 복구') : '미통과'}${result.score === undefined ? '' : ` · ${result.score ?? '-'}점`}`;
-  const summary = [head, result.error, ...(result.notes || []), ...(result.warnings || []).map(w => `⚠ ${w}`)].filter(Boolean).join('\n');
+  const summary = [head, result.error, ...(result.notes || []), ...(result.warnings || []).map(w => `경고: ${w}`)].filter(Boolean).join('\n');
   return [summary, ...(result.details || []).map(describeDetail)].join('\n\n');
 }
 

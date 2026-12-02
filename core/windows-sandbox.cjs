@@ -42,7 +42,7 @@ function inStore(root, storeRoot) {
   return !!storeRoot && path.resolve(root).toLowerCase().startsWith(path.resolve(storeRoot).toLowerCase() + path.sep);
 }
 
-async function prepareRequest({ binary, args, cwd, jdk, roots, language = 'java', mode = 'batch', isolation = 'appcontainer', desktop = false, limit, cpuTimeMs = 0, memoryMb = 768, helper }) {
+async function prepareRequest({ binary, args, cwd, jdk, roots, language = 'java', mode = 'batch', isolation = 'appcontainer', desktop = false, limit, cpuTimeMs = 0, memoryMb = 768, consoleCodePage = 0, helper }) {
   if (!['appcontainer', 'lowintegrity', 'job'].includes(isolation)) throw new Error('알 수 없는 실행 격리 방식입니다.');
   if (process.platform !== 'win32') throw new Error('Windows 실행 격리만 지원합니다.');
   if (!helper || !fsSync.existsSync(helper)) throw new Error('Windows 실행 격리 도우미가 없습니다. npm run build:sandbox를 실행하세요.');
@@ -50,7 +50,7 @@ async function prepareRequest({ binary, args, cwd, jdk, roots, language = 'java'
   const metadata = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-host-'));
   const files = { metadata, request: path.join(metadata, 'request.json'), status: path.join(metadata, 'status.json'), cancel: path.join(metadata, 'cancel') };
   await fs.writeFile(files.request, JSON.stringify({ binary, args, cwd, language, mode, isolation, desktop: desktop === true, roots: roots || (jdk ? [jdk] : []),
-    timeLimitMs: limit, cpuTimeMs, memoryMb, cancelFile: files.cancel }));
+    timeLimitMs: limit, cpuTimeMs, memoryMb, cancelFile: files.cancel, ...(Number.isInteger(consoleCodePage) && consoleCodePage > 0 ? { consoleCodePage } : {}) }));
   return files;
 }
 async function readStatus(files) {
@@ -68,8 +68,8 @@ function translate(status, base = {}) {
     cpuMs: status.cpuMs ?? null, peakMemoryMb: status.peakMemoryMb ?? null, isolated: true };
 }
 
-async function runInSandbox({ binary, args, cwd, input, limit, signal, jdk, roots, language, mode, isolation, desktop, cpuTimeMs, helper, memoryMb = 768 }) {
-  const files = await prepareRequest({ binary, args, cwd, jdk, roots, language, mode, isolation, desktop, limit, cpuTimeMs, memoryMb, helper });
+async function runInSandbox({ binary, args, cwd, input, limit, signal, jdk, roots, language, mode, isolation, desktop, cpuTimeMs, helper, memoryMb = 768, consoleCodePage }) {
+  const files = await prepareRequest({ binary, args, cwd, jdk, roots, language, mode, isolation, desktop, limit, cpuTimeMs, memoryMb, consoleCodePage, helper });
   const abort = () => { try { fsSync.writeFileSync(files.cancel, 'cancel'); } catch {} };
   try {
     signal?.addEventListener('abort', abort, { once: true }); if (signal?.aborted) abort();

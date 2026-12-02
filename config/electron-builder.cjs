@@ -1,5 +1,13 @@
 const role = process.env.CLASSTIME_APP === 'teacher' ? 'teacher' : 'student';
 const teacher = role === 'teacher';
+const npmNotices = Object.entries(require('../package-lock.json').packages)
+  .filter(([dir, pkg]) => dir && !pkg.dev)
+  .flatMap(([dir]) => {
+    // electron-builder appends a slash when filtering nested node_modules directories.
+    const folder = dir.slice('node_modules/'.length).replaceAll('/node_modules/', '/node_modules/**/');
+    return ['LICENSE*', 'COPYING*', 'NOTICE*', 'ThirdPartyNotices*'].map(file => `${folder}/${file}`);
+  });
+
 module.exports = {
   appId: teacher ? 'edu.classtime.teacher' : 'edu.classtime.student',
   productName: teacher ? 'ClassTime Editor' : 'ClassTime Student',
@@ -7,15 +15,24 @@ module.exports = {
   directories: { output: `release/${role}` },
   asar: true,
   files: ['electron/**/*', 'core/**/*', 'dist/**/*', 'package.json'],
-  extraResources: teacher ? [{ from: 'vendor/jdk', to: 'jdk', filter: ['**/*'] }, { from: 'native-bin', to: 'native', filter: ['*.exe'] }, { from: 'vendor/junit', to: 'junit', filter: ['**/*'] }] : [
+  extraResources: [
+    { from: 'THIRD_PARTY_NOTICES.md', to: 'THIRD_PARTY_NOTICES.md' },
+    { from: 'node_modules', to: 'licenses/npm', filter: npmNotices },
     { from: 'vendor/junit', to: 'junit', filter: ['**/*'] },
     { from: 'native-bin', to: 'native', filter: ['*.exe'] },
     { from: 'vendor/jdk', to: 'jdk', filter: ['**/*'] },
-    { from: 'vendor/jdtls', to: 'jdtls', filter: ['**/*'] },
-    { from: 'vendor/python', to: 'python', filter: ['**/*'] },
-    { from: 'vendor/mingw', to: 'mingw', filter: ['**/*'] },
-    { from: 'vendor/dotnet', to: 'dotnet', filter: ['**/*'] }
+    ...(teacher ? [] : [
+      { from: 'vendor/jdtls', to: 'jdtls', filter: ['**/*'] },
+      { from: 'vendor/python', to: 'python', filter: ['**/*'] },
+      { from: 'vendor/mingw', to: 'mingw', filter: ['**/*'] },
+      { from: 'vendor/dotnet', to: 'dotnet', filter: ['**/*'] }
+    ])
   ],
-  win: { target: ['nsis'], signAndEditExecutable: false },
-  nsis: { oneClick: false, allowToChangeInstallationDirectory: true }
+  win: { target: ['nsis'], signAndEditExecutable: true, icon: `electron/icons/${role}.ico` },
+  nsis: {
+    oneClick: false, allowToChangeInstallationDirectory: true,
+    // The desktop shortcut is a checkbox page in config/installer.nsh (silent: --no-desktop-shortcut to skip it).
+    createDesktopShortcut: false, include: 'config/installer.nsh',
+    installerLanguages: ['ko_KR'], language: '1042'
+  }
 };

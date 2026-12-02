@@ -1,4 +1,5 @@
 import { api, el, action, clear, shell, labeled, showError, toast, formatError } from './shared/dom.mjs';
+import { svgIcon } from './shared/icons.mjs';
 import { createCodeWorkbench } from './shared/code-workbench.mjs';
 import { createIdeShell } from './shared/ide-shell.mjs';
 import { readIdeSettings, applyIdeChrome } from './shared/ide-settings.mjs';
@@ -39,9 +40,9 @@ export async function bootStudentWorkspace(monaco, root) {
   }
   function renderShell() {
     workbench?.dispose(); workbench = null; ide?.dispose(); ide = null; statusNode = null; clear(root);
-    const layout = shell('student', 'STUDENT', '내 학습 공간');
+    const layout = shell('student', '학생용', '');
     applyIdeChrome(readIdeSettings());
-    layout.children[0].append(action('앱 설정', () => openAppSettings({ role: 'student' }), 'button subtle'));
+    layout.children[0].append(action('앱 설정', () => openAppSettings({ role: 'student' }), 'button subtle', 'settings'));
     root.append(layout); return layout;
   }
   function save() {
@@ -94,14 +95,17 @@ export async function bootStudentWorkspace(monaco, root) {
   async function home() {
     await flush(); session = null; pending = {}; selected = null;
     const layout = renderShell(), page = el('main', 'results-page start-page'); layout.append(page);
-    const card = el('section', 'start-card'); page.append(card);
-    card.append(el('h1', '', '내 학습 공간'));
+    const card = el('section', 'start-card learning-home'); page.append(card);
+    const heading = el('header', 'start-heading');
+    heading.append(svgIcon('book', 'start-heading-icon'), el('h1', '', '내 학습 공간'));
+    card.append(heading);
     const columns = el('div', 'start-columns'); card.append(columns);
-    const startColumn = el('div', 'stack-gap'), recentColumn = el('div', 'stack-gap');
+    const startColumn = el('section', 'start-actions'), recentColumn = el('section', 'start-recent');
     columns.append(startColumn, recentColumn);
-    startColumn.append(el('h3', 'start-section', '시작'));
-    startColumn.append(action('수업 가져오기', async () => { const loaded = await api.invoke('student:import'); if (loaded) { session = loaded; workspace(); } }, 'button primary full'),
-      action('실행 환경 관리', () => openAppSettings({ role: 'student', focus: 'runtime' }), 'button subtle full'));
+    startColumn.append(el('h2', '', '수업 시작'),
+      el('p', 'muted', '선생님이 준 .classworkspace 파일을 선택하세요.'),
+      action('수업 가져오기', async () => { const loaded = await api.invoke('student:import'); if (loaded) { session = loaded; workspace(); } }, 'button primary', 'import'),
+      action('실행 환경 관리', () => openAppSettings({ role: 'student', focus: 'runtime' }), 'button', 'settings'));
     const recovery = el('details', 'answer-card'), backups = el('div', 'stack-gap');
     recovery.append(el('summary', '', '백업 및 복원'), backups); startColumn.append(recovery);
     backups.append(action('제출 파일에서 복원', async () => { const loaded = await api.invoke('student:restore'); if (loaded) { session = loaded; workspace(); } }, 'button subtle full'),
@@ -114,16 +118,18 @@ export async function bootStudentWorkspace(monaco, root) {
         for (const record of records) { const row = el('div', 'space-between'); row.append(el('span', 'small-muted', `${new Date(record.createdAt).toLocaleString()} · ${Math.ceil(record.size / 1024)}KB`),
           action('백업 삭제', async () => { if (await api.invoke('student:backup:delete', { name: record.name })) row.remove(); }, 'button danger compact')); list.append(row); }
       }, 'button subtle full'));
-    recentColumn.append(el('h3', 'start-section', '최근 수업'));
+    recentColumn.append(el('h2', '', '최근 수업'));
     const recent = await api.invoke('student:workspaces');
-    if (!recent.length) recentColumn.append(el('p', 'small-muted', '선생님이 준 .classworkspace 파일을 가져오세요.'));
+    if (!recent.length) recentColumn.append(el('p', 'empty-message muted', '최근에 연 수업이 없습니다.'));
     const copies = new Map();
     for (const item of recent) copies.set(item.id, (copies.get(item.id) || 0) + 1);
     for (const item of recent) {
       const title = copies.get(item.id) > 1 && item.name ? `${item.title} · ${item.name}` : item.title;
-      const open = action(title, () => openRecent(item), 'button subtle full');
-      open.title = new Date(item.updatedAt).toLocaleString();
-      recentColumn.append(open, el('p', 'small-muted', new Date(item.updatedAt).toLocaleString()));
+      const row = el('div', 'start-recent-row');
+      const open = action(title, () => openRecent(item), 'button subtle full', 'book');
+      open.title = title;
+      row.append(open, el('time', 'small-muted', new Date(item.updatedAt).toLocaleString()));
+      recentColumn.append(row);
     }
   }
   function workspace() {
@@ -134,14 +140,15 @@ export async function bootStudentWorkspace(monaco, root) {
     const active = problems.find(x => x.problem.id === selected && session.progress[x.problem.id].unlocked)
       || problems.find(x => x.problem.id === session.selectedProblem && session.progress[x.problem.id].unlocked)
       || problems.find(x => session.progress[x.problem.id].unlocked);
-    ide = createIdeShell({ role: 'student', roleLabel: preview ? 'PREVIEW' : 'STUDENT',
+    ide = createIdeShell({ role: 'student', roleLabel: preview ? '미리보기' : '학생용',
       subtitle: session.workspace.title,
       views: ['explorer', 'properties', 'run'], panels: ['console', 'problems', 'tests', 'diagnostics', ...(usesDatabase(active?.problem) ? ['database'] : [])] });
     root.append(ide.element);
     if (!active) {
       ide.view('explorer').append(el('p', 'muted', '열 수 있는 문제가 없습니다.'));
       const empty = el('main', 'results-page');
-      empty.append(el('p', '', '교사에게 수업을 확인해 달라고 요청하세요.'));
+      empty.append(el('h1', '', '열 수 있는 문제가 없습니다.'), el('p', '', '교사에게 수업을 확인해 달라고 요청하세요.'),
+        action(preview ? '미리보기 닫기' : '학습 공간으로', () => preview ? window.close() : home(), 'button subtle', 'back'));
       ide.editorArea.append(empty);
       ide.setStatus('save', '열 수 있는 문제 없음', { side: 'right', tone: 'warn' });
       return;
@@ -155,6 +162,18 @@ export async function bootStudentWorkspace(monaco, root) {
 
     // --- explorer: lessons and problems as a file tree -----------------
     const explorer = ide.clearView('explorer');
+    const completed = problems.filter(({ problem }) => session.progress[problem.id].currentPassed).length;
+    const progressCard = el('div', 'lesson-progress');
+    const progressTrack = el('div', 'progress-track'), progressBar = el('div', 'progress-value');
+    progressTrack.setAttribute('role', 'progressbar');
+    progressTrack.setAttribute('aria-label', '수업 진도');
+    progressTrack.setAttribute('aria-valuemin', '0');
+    progressTrack.setAttribute('aria-valuemax', String(problems.length));
+    progressTrack.setAttribute('aria-valuenow', String(completed));
+    progressBar.style.width = `${completed / problems.length * 100}%`;
+    progressTrack.append(progressBar);
+    progressCard.append(el('strong', '', session.workspace.title), el('span', 'small-muted', `${problems.length}문제 중 ${completed}문제 통과`), progressTrack);
+    explorer.append(progressCard);
     const tree = el('div', 'ide-tree');
     for (const lesson of session.workspace.lessons) {
       tree.append(el('div', 'ide-tree-group', lesson.title));
@@ -163,8 +182,13 @@ export async function bootStudentWorkspace(monaco, root) {
         const button = action('', async () => {
           if (busy || !state.unlocked) return; await flush(); selected = item.id; workspace();
         }, `nav-task ide-tree-indent ${item.id === selected ? 'selected' : ''}`);
-        button.append(el('span', 'nav-index' + (state.currentPassed ? ' passed' : ''), state.currentPassed ? '✓' : state.unlocked ? '·' : '🔒'),
-          el('span', 'nav-task-title', item.title));
+        const marker = el('span', state.currentPassed ? 'nav-index passed' : 'nav-index');
+        marker.append(svgIcon(state.currentPassed ? 'check' : state.unlocked ? 'file' : 'lock'));
+        button.append(marker, el('span', 'nav-task-title', item.title));
+        const problemState = state.currentPassed ? '통과' : state.unlocked ? '풀이 가능' : '잠김';
+        button.setAttribute('aria-label', `${item.title}, ${problemState}`);
+        button.setAttribute('aria-current', String(item.id === selected));
+        button.title = `${item.title} · ${problemState}`;
         button.disabled = !state.unlocked;
         tree.append(button);
       }
@@ -311,7 +335,7 @@ export async function bootStudentWorkspace(monaco, root) {
         const result = await api.invoke('student:submit', { identity, workspaceId: session.workspace.id });
         if (result) { lastIdentity = identity; toast('제출 파일을 저장했어요. 선생님에게 전달하세요.', 'success'); }
       } finally { busy = false; submit.disabled = false; }
-    }, 'button primary full');
+    }, 'button subtle submit-work', 'export');
     const historyAction = action('복원 이전 작업 보기', async () => {
       if (busy) return; await flush(); const history = await api.invoke('student:history'), list = el('section', 'result-cards');
       clear(historyHost); historyHost.append(list);
@@ -327,7 +351,8 @@ export async function bootStudentWorkspace(monaco, root) {
     if (!preview) {
       const recovery = el('details', 'answer-card');
       recovery.append(el('summary', '', '백업 및 복원'), historyAction, legacyAction, historyHost);
-      runView.append(submit, recovery);
+      runView.append(recovery);
+      workbench.toolbar.append(submit);
     }
     else runView.append(el('p', 'notification', '미리보기에서는 제출과 복원을 사용하지 않습니다.'));
     for (const conflict of (session.conflicts || []).filter(c => c.problemId === selected)) {
@@ -374,10 +399,10 @@ export async function bootStudentWorkspace(monaco, root) {
         { label: '편집기 설정', run: () => { ide.showView('properties'); workbench.preferences.open = true; } }
       ] }
     ]);
-    ide.setStatus('problem', `${active.lesson.title} › ${problem.title}`);
+    ide.setStatus('problem', `${active.lesson.title} · ${problem.title}`);
     ide.setStatus('attempts', `남은 확인 ${remaining}회`, { tone: remaining ? '' : 'warn' });
     ide.setStatus('progress', progress.currentPassed ? '정답' : progress.needsCheck ? '재확인 필요' : '진행 중',
-      { tone: progress.currentPassed ? 'ok' : progress.needsCheck ? 'warn' : '' });
+      { tone: progress.currentPassed ? 'ok' : progress.needsCheck ? 'warn' : '', icon: progress.currentPassed ? 'check' : undefined });
     ide.setStatus('save', '자동 저장 켜짐', { side: 'right' });
     if (session.selectedProblem !== selected) { session.selectedProblem = selected; save().catch(showError); }
   }

@@ -1,13 +1,14 @@
 import { el, labeled } from './dom.mjs';
 export function authoringPolicy(host, target, inherited, changed, language) {
   const numeric = [['attemptLimit', '정답 확인 횟수', 0, 1000], ['javaVersion', 'Java 소스 버전', 8, 99],
-    ['passPercent', '통과 기준 (%)', 1, 100], ['timeLimitMs', '실행 제한 (ms)', 100, 60000],
-    ['memoryMb', '메모리 제한 (MB)', 32, 1024], ['localWeight', '로컬 가중치 (0~1)', 0, 1]];
+    ['passPercent', '통과 기준 (%)', 1, 100], ['timeLimitMs', '채점 시간 제한 (ms)', 100, 60000],
+    ['memoryMb', '메모리 제한 (MB)', 32, 1024], ['runCpuSeconds', '[실행] CPU 시간 제한 (초)', 1, 600], ['localWeight', '로컬 가중치 (0~1)', 0, 1]];
   for (const [key, title, min, max] of numeric) {
     if (key === 'javaVersion' && language && language !== 'java') continue;
     const field = labeled(`${title} · 빈 값은 상속`, target.settings[key] ?? '');
     field.input.type = 'number'; field.input.min = min; field.input.max = max; field.input.step = key === 'localWeight' ? '0.01' : '1';
-    field.input.placeholder = String(inherited[key] ?? '프로그램 기본값');
+    field.input.placeholder = String(inherited[key] ?? (key === 'runCpuSeconds' ? 10 : '프로그램 기본값'));
+    if (key === 'runCpuSeconds') field.input.title = '학생이 [실행] 버튼으로 시작한 프로그램의 CPU 사용 시간을 제한합니다. 입력 대기 시간은 제외됩니다.';
     field.input.addEventListener('change', () => { if (field.input.value === '') delete target.settings[key]; else target.settings[key] = Number(field.input.value); changed(); }); host.append(field.wrap);
   }
   if (!language || language === 'java') {

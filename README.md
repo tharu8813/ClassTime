@@ -55,15 +55,7 @@ JDT LS는 `vendor/jdtls`와 Java 25+가 있어야 사용할 수 있습니다. �
 
 ## VS Code 디버깅
 
-**[docs/VSCODE_DEBUGGING.md](docs/VSCODE_DEBUGGING.md)**에 시작 방법과 브레이크포인트 안내가 있습니다.
-
-```powershell
-npm.cmd run debug:student
-# 또는
-npm.cmd run debug:teacher
-```
-
-그다음 VS Code `실행 및 디버그`에서 `ClassTime: Main + Renderer 동시 연결`을 선택하세요. 메인 프로세스는 `localhost:9229`, Renderer는 `localhost:9222`에 연결합니다. `.vscode/tasks.json`에는 UI 빌드, 전체 테스트, 앱 디버깅 시작 작업을 넣었습니다. Electron 창에 개발자 도구도 함께 열립니다.
+VS Code의 **실행 및 디버그**에서 **ClassTime: 학생 앱** 또는 **ClassTime: 교사 앱**을 선택한 뒤 F5를 누릅니다. UI를 빌드하고 앱을 시작한 뒤 메인 프로세스와 화면에 디버거를 연결합니다. [VS Code 디버깅 안내](docs/VSCODE_DEBUGGING.md)
 
 ## Windows 설치 패키지
 
@@ -72,7 +64,9 @@ npm.cmd run dist:teacher
 npm.cmd run dist:student
 ```
 
-학생용 패키징은 `vendor/jdk`, `vendor/python`, `vendor/mingw`, `vendor/dotnet`의 주요 실행 바이너리가 없으면 중단합니다. **바이너리 존재 확인은 완전한 오프라인 동작을 보증하지 않습니다.** SDK 전체·표준 라이브러리·런타임·라이선스 포함 여부, C# SDK의 오프라인 복원, JDT LS 버전 및 실행을 새 Windows VM에서 검증해야 합니다. 교사용은 컴파일러 번들 없이 패키징합니다.
+두 설치 파일을 만들기 전에 `npm.cmd run fetch:java`로 내장 Temurin JDK를 준비합니다. Python·C#·C/C++ 실행 환경은 앱 설정의 **실행 환경** 메뉴에서 설치하거나 오프라인 팩으로 가져올 수 있습니다.
+
+설치 마법사에서 바탕 화면 바로 가기 생성 여부를 고를 수 있습니다. 무인 설치에서 건너뛰려면 `/S --no-desktop-shortcut`을 사용합니다. 설치 후 제3자 구성 요소 고지는 `resources/THIRD_PARTY_NOTICES.md`에서 확인할 수 있습니다. [제3자 고지](THIRD_PARTY_NOTICES.md)
 
 출력 폴더: `release/student`, `release/teacher`.
 

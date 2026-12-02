@@ -30,7 +30,7 @@ test('교사 화면은 대기 중 편집을 저장하고 정상 종료하며 저
       return { workspace: stored, revision: payload.revision + 1 };
     } } };
   const host = new Element('div');
-  global.document = { createElement: tag => new Element(tag), getElementById: () => host, body: host };
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_namespace, tag) => new Element(tag), getElementById: () => host, body: host };
   global.confirm = () => false;
   // Avoid the toast timer: only error text matters in this isolated save-boundary test.
   const savedTimeout = global.setTimeout;

@@ -7,12 +7,13 @@
 //   build-start {cached:false} · build-output {text} · diagnostics {items} · started {cached}
 //   stdout {text} · stderr {text} · exit {exitCode, reason, cpuMs, peakMemoryMb, elapsedMs, diagnostics}
 //   reason: normal | stopped | cpu-limit | memory-limit | idle-timeout | output-limit | build-failed | error
-// Limits (interactive, not grading): CPU 10 s by default (input waits do not count), 30 min without
+// Limits (interactive, not grading): CPU 10 s by default (settings.runCpuSeconds per problem) (input waits do not count), 30 min without
 // input or output, 4 MiB/s of output. Output is batched every 16 ms.
 const { randomUUID } = require('node:crypto');
 const { parseDiagnostics } = require('./diagnostics.cjs');
+const { DEFAULT_SETTINGS } = require('../workspace.cjs');
 
-const DEFAULTS = Object.freeze({ cpuTimeMs: 10_000, idleMs: 30 * 60_000, outputRate: 4 * 1024 * 1024, batchMs: 16, wallLimitMs: 2 * 60 * 60_000, inputLimit: 100_000 });
+const DEFAULTS = Object.freeze({ cpuTimeMs: DEFAULT_SETTINGS.runCpuSeconds * 1000, idleMs: 30 * 60_000, outputRate: 4 * 1024 * 1024, batchMs: 16, wallLimitMs: 2 * 60 * 60_000, inputLimit: 100_000 });
 const DIAGNOSTIC_TAIL = 64 * 1024;
 
 function createRunSessionManager({ cache, emit, getToolchains = () => ({}), runner = null, limits = {} }) {
@@ -76,7 +77,10 @@ function createRunSessionManager({ cache, emit, getToolchains = () => ({}), runn
     if (!built.ok) { session.send('exit', { exitCode: null, reason: 'build-failed', infrastructure: !!built.infrastructure, elapsedMs: Date.now() - session.startedAt, diagnostics: built.diagnostics }); return; }
     const target = built.launch({ args: config.args, mainClass: config.mainClass, entry: config.entry });
     session.state = 'running';
-    const proc = await sandbox.spawn({ ...target, cwd: built.work, cpuTimeMs: Math.max(1000, Math.min(Number(config.cpuTimeMs) || limits.cpuTimeMs, 10 * 60_000)),
+    // The teacher sets the limit per problem (settings.runCpuSeconds, inherited); the student cannot change it.
+    const configuredCpuMs = settings.runCpuSeconds == null ? limits.cpuTimeMs : settings.runCpuSeconds * 1000;
+    const cpuTimeMs = Math.max(1000, Math.min(configuredCpuMs, 600_000));
+    const proc = await sandbox.spawn({ ...target, cwd: built.work, cpuTimeMs,
       wallLimitMs: limits.wallLimitMs, memoryMb: Math.max(512, (settings.memoryMb || 128) + 512) });
     session.process = proc;
     session.startedAt = Date.now();
@@ -106,7 +110,7 @@ function createRunSessionManager({ cache, emit, getToolchains = () => ({}), runn
     for (const type of ['stdout', 'stderr']) session.output(type, decoders[type].decode());
     const reason = session.reason || (result.cpuLimited ? 'cpu-limit' : result.memoryLimited ? 'memory-limit' : result.canceled ? 'stopped' : result.error ? 'error' : 'normal');
     const diagnostics = language === 'python' || language === 'java' || language === 'csharp' ? runtimeDiagnostics(language, session.stderrTail, files) : [];
-    session.send('exit', { exitCode: result.exitCode ?? null, reason, cpuMs: result.cpuMs ?? null, peakMemoryMb: result.peakMemoryMb ?? null,
+    session.send('exit', { exitCode: result.exitCode ?? null, reason, cpuMs: result.cpuMs ?? null, cpuLimitMs: cpuTimeMs, peakMemoryMb: result.peakMemoryMb ?? null,
       elapsedMs: Date.now() - session.startedAt, ...(result.error ? { message: result.error } : {}), diagnostics });
   }
 

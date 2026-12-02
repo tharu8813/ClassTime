@@ -2,9 +2,10 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "ClassTime: Main 연결 (이미 실행 중인 앱)",
+      "name": "ClassTime: Main 연결",
       "type": "pwa-node",
       "request": "attach",
+      "presentation": { "hidden": true },
       "address": "127.0.0.1",
       "port": 9229,
       "timeout": 30000,
@@ -15,9 +16,10 @@
       "sourceMaps": true
     },
     {
-      "name": "ClassTime: Renderer 연결 (이미 실행 중인 앱)",
+      "name": "ClassTime: Renderer 연결",
       "type": "pwa-chrome",
       "request": "attach",
+      "presentation": { "hidden": true },
       "address": "127.0.0.1",
       "port": 9222,
       "timeout": 30000,
@@ -34,20 +36,10 @@
       ]
     },
     {
-      "name": "ClassTime: JavaScript 단위 테스트",
-      "type": "pwa-node",
-      "request": "launch",
-      "program": "${workspaceFolder}/tests/course-v2.test.cjs",
-      "cwd": "${workspaceFolder}",
-      "console": "integratedTerminal",
-      "skipFiles": [
-        "<node_internals>/**"
-      ]
-    },
-    {
       "name": "ClassTime: 현재 테스트 파일",
       "type": "pwa-node",
       "request": "launch",
+      "presentation": { "group": "ClassTime", "order": 3 },
       "program": "${file}",
       "cwd": "${workspaceFolder}",
       "console": "integratedTerminal",
@@ -58,32 +50,24 @@
   ],
   "compounds": [
     {
-      "name": "ClassTime: 학생 앱 F5 자동 디버깅",
+      "name": "ClassTime: 학생 앱",
+      "presentation": { "group": "ClassTime", "order": 1 },
       "configurations": [
-        "ClassTime: Main 연결 (이미 실행 중인 앱)",
-        "ClassTime: Renderer 연결 (이미 실행 중인 앱)"
+        "ClassTime: Main 연결",
+        "ClassTime: Renderer 연결"
       ],
       "preLaunchTask": "ClassTime: 학생 디버그 호스트 준비",
       "stopAll": true,
       "postDebugTask": "ClassTime: 디버그 호스트 종료"
     },
     {
-      "name": "ClassTime: 선생님 앱 F5 자동 디버깅",
+      "name": "ClassTime: 교사 앱",
+      "presentation": { "group": "ClassTime", "order": 2 },
       "configurations": [
-        "ClassTime: Main 연결 (이미 실행 중인 앱)",
-        "ClassTime: Renderer 연결 (이미 실행 중인 앱)"
+        "ClassTime: Main 연결",
+        "ClassTime: Renderer 연결"
       ],
-      "preLaunchTask": "ClassTime: 선생님 디버그 호스트 준비",
-      "stopAll": true,
-      "postDebugTask": "ClassTime: 디버그 호스트 종료"
-    },
-    {
-      "name": "ClassTime: Main + Renderer 동시 연결",
-      "configurations": [
-        "ClassTime: Main 연결 (이미 실행 중인 앱)",
-        "ClassTime: Renderer 연결 (이미 실행 중인 앱)"
-      ],
-      "preLaunchTask": "ClassTime: 학생 디버그 호스트 준비",
+      "preLaunchTask": "ClassTime: 교사 디버그 호스트 준비",
       "stopAll": true,
       "postDebugTask": "ClassTime: 디버그 호스트 종료"
     }

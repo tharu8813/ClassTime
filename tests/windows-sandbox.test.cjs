@@ -39,3 +39,21 @@ test('내장 Temurin 25 환경에서 Java 8 소스 호환 실행', { skip: !help
     toolchains: { ...toolchains, jdk: path.resolve('vendor/jdk') }, settings: { javaVersion: 8 } });
   assert.equal(result.exitCode, 0, JSON.stringify(result)); assert.equal(result.stdout.trim(), '8'); assert.match(result.runtime.javaVersion, /^25\./); assert.equal(result.runtime.sourceRelease, 8); assert.equal(result.runtime.isolated, true);
 });
+// .NET Framework (Visual Studio projects of the competition track) reads redirected stdin in the console
+// code page — CP949 on Korean Windows — so the judge asks the helper for a UTF-8 console (consoleCodePage).
+const frameworkCsc = path.join(process.env.WINDIR || 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
+test('.NET Framework 콘솔 프로그램이 UTF-8 콘솔에서 한글 입력을 그대로 받음', { skip: !helper || !fs.existsSync(frameworkCsc) }, async t => {
+  const { runInSandbox } = require('../core/windows-sandbox.cjs');
+  const { spawnSync } = require('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-netfx-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'Program.cs'), 'using System;\nclass Program { static void Main() { string s = Console.ReadLine(); Console.WriteLine("이름: [" + s + "] " + s.Length); } }\n', 'utf8');
+  const built = spawnSync(frameworkCsc, ['-nologo', '-out:' + path.join(dir, 'kr.exe'), path.join(dir, 'Program.cs')], { cwd: dir, windowsHide: true, encoding: 'utf8' });
+  assert.equal(built.status, 0, built.stdout);
+  for (const isolation of ['lowintegrity', 'job']) {
+    const utf8 = await runInSandbox({ binary: path.join(dir, 'kr.exe'), args: [], cwd: dir, input: '홍길동\n',
+      limit: 15000, roots: [], language: 'native', isolation, helper, memoryMb: 512, consoleCodePage: 65001 });
+    assert.equal(utf8.exitCode, 0, JSON.stringify(utf8));
+    assert.equal(utf8.stdout.trim(), '이름: [홍길동] 3', `${isolation}: ${JSON.stringify(utf8)}`);
+  }
+});

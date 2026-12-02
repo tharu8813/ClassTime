@@ -143,7 +143,7 @@ test('대회 DB 점검 화면은 결과·고치는 방법을 표시하고 오류
     if (fail) throw new Error('점검 불가');
     return payload.engine === 'mssql' ? interpretMssql({ ...healthyMssql(), windows: { ...healthyMssql().windows, disabled: 1 } }) : interpretMysql({ services: [] });
   } } };
-  global.document = { createElement: tag => new Element(tag), getElementById: () => null, body: new Element('body') };
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_namespace, tag) => new Element(tag), getElementById: () => null, body: new Element('body') };
   const { renderDbCheck } = await import('../src/shared/db-check.mjs');
   const section = new Element('section'), errors = [];
   renderDbCheck(section, { onError: error => errors.push(error.message) });

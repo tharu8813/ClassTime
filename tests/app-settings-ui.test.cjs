@@ -23,10 +23,12 @@ test('앱 설정은 입력 검증·실시간 변경 통지·프로필별 초기�
     if (channel === 'settings:save-folder') { if (folderError) throw new Error('폴더 접근 실패'); return { userData: 'local-data', saveDirectory: payload?.reset ? null : 'exports' }; }
     if (channel === 'settings:diagnostics') return { version: 'test', log: '최근 오류' };
     if (channel === 'settings:check-data') return { ok: true, message: '검사 통과' };
+    if (channel === 'run:cache-size') return { bytes: 2048 };
+    if (channel === 'run:cache-clear') return { bytes: 0 };
     throw new Error(channel);
   } };
   const body = new Element('body'); body.dataset.role = 'student'; const previous = new Element('button');
-  global.document = { createElement: tag => new Element(tag), body, documentElement: new Element('html'), activeElement: previous, getElementById: () => body };
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_namespace, tag) => new Element(tag), body, documentElement: new Element('html'), activeElement: previous, getElementById: () => body };
   global.localStorage = { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) };
   global.classtimeSettingsScope = 'profile-a'; global.confirm = () => confirm;
   const { openAppSettings } = await import('../src/shared/app-settings.mjs');
@@ -45,6 +47,10 @@ test('앱 설정은 입력 검증·실시간 변경 통지·프로필별 초기�
   assert.equal(document.documentElement.dataset.accent, 'green'); assert.equal(document.documentElement.dataset.theme, 'light');
   assert.equal(storage.has('classtime.ide.profile-b'), false);
   dialog = openAppSettings(); await tick();
+  await click(dialog, '저장 위치');
+  assert.equal(dialog.find(node => node.attributes['aria-labelledby'] === 'settings-storage').focused, true);
+  assert.ok(dialog.find(node => node.textContent === '빌드 캐시 2.0 KB'));
+  await click(dialog, '빌드 캐시 비우기'); assert.ok(dialog.find(node => node.textContent === '빌드 캐시 0 B'));
   await click(dialog, '실행 환경·오류 로그 확인'); assert.ok(dialog.find(node => node.tag === 'pre').textContent.includes('최근 오류'));
   await click(dialog, '데이터 무결성 검사'); assert.equal(dialog.find(node => node.tag === 'pre').textContent, '검사 통과');
   folderError = true; await click(dialog, '기본 내보내기 폴더 선택'); assert.ok(dialog.find(node => node.textContent === '폴더 접근 실패'));

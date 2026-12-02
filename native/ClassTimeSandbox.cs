@@ -26,6 +26,10 @@ using System.Web.Script.Serialization;
 //                                  with a Low integrity copy of this token (no writes to user files, but
 //                                  reads and network are allowed); job adds only the Job Object limits.
 //   timeLimitMs, cpuTimeMs, memoryMb, cancelFile
+//   consoleCodePage                (optional, e.g. 65001) the child shares this helper's windowless console
+//                                  set to that code page. .NET Framework programs read redirected stdin in
+//                                  the console's code page (CP949 on Korean Windows), so UTF-8 input with
+//                                  Korean text arrives broken unless the console says UTF-8.
 // Status (JSON file, argv[1]): created, exitCode, timedOut, canceled, cpuLimited,
 //   memoryLimited, cpuMs, peakMemoryMb, error
 // The child inherits this helper's stdin/stdout/stderr, so the host can stream both ways.
@@ -57,6 +61,8 @@ internal static class ClassTimeSandbox {
     [DllImport("kernel32.dll",SetLastError=true)] static extern bool QueryInformationJobObject(IntPtr job,int kind,out Limits info,uint size,IntPtr returned);
     [DllImport("kernel32.dll",SetLastError=true)] static extern bool AssignProcessToJobObject(IntPtr job,IntPtr process);
     [DllImport("kernel32.dll",SetLastError=true)] static extern uint ResumeThread(IntPtr thread);
+    [DllImport("kernel32.dll",SetLastError=true)] static extern bool SetConsoleCP(uint codePage);
+    [DllImport("kernel32.dll",SetLastError=true)] static extern bool SetConsoleOutputCP(uint codePage);
     [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr handle,uint timeout);
     [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(IntPtr process,out uint code);
     [DllImport("kernel32.dll")] static extern bool TerminateProcess(IntPtr process,uint code);
@@ -266,9 +272,16 @@ internal static class ClassTimeSandbox {
             Check(UpdateProcThreadAttribute(attrs,0,new IntPtr(0x20002),handlesMemory,new IntPtr(IntPtr.Size*handles.Length),IntPtr.Zero,IntPtr.Zero));
             StringBuilder command=new StringBuilder(Quote(aliases.Apply(binary)));
             foreach(object argument in (ArrayList)request["args"])command.Append(' ').Append(Quote(aliases.Apply((string)argument)));
+            // Without a console code page request the child gets its own windowless console (CREATE_NO_WINDOW).
+            uint creation=0x80000|0x400|0x4|0x08000000; long codePage=Number(request,"consoleCodePage",0);
+            if(codePage>0) {
+                Check(SetConsoleCP((uint)codePage));
+                Check(SetConsoleOutputCP((uint)codePage));
+                creation&=~0x08000000u;
+            }
             envMemory=Marshal.StringToHGlobalUni(EnvironmentBlock(language,workDrive+"\\",primaryRoot==null?null:primaryRoot.TrimEnd('\\')));
-            if(lowToken!=IntPtr.Zero)Check(CreateProcessAsUser(lowToken,aliases.Apply(binary),command,IntPtr.Zero,IntPtr.Zero,true,0x80000|0x400|0x4|0x08000000,envMemory,workDrive+"\\",ref startup,out process));
-            else Check(CreateProcess(aliases.Apply(binary),command,IntPtr.Zero,IntPtr.Zero,true,0x80000|0x400|0x4|0x08000000,envMemory,workDrive+"\\",ref startup,out process));
+            if(lowToken!=IntPtr.Zero)Check(CreateProcessAsUser(lowToken,aliases.Apply(binary),command,IntPtr.Zero,IntPtr.Zero,true,creation,envMemory,workDrive+"\\",ref startup,out process));
+            else Check(CreateProcess(aliases.Apply(binary),command,IntPtr.Zero,IntPtr.Zero,true,creation,envMemory,workDrive+"\\",ref startup,out process));
             Check(AssignProcessToJobObject(job,process.process));assigned=true;Check(ResumeThread(process.thread)!=0xffffffff);
 
             bool timedOut=false,canceled=false,cpuLimited=false;long cpuMs=0;

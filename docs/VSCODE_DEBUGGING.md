@@ -4,11 +4,11 @@
 
 1. VS Code에서 **ClassTime 저장소의 루트 폴더**를 엽니다 (`package.json`이 보이는 폴더).
 2. 최초 한 번 `npm.cmd install`로 의존성을 설치합니다.
-3. `Ctrl+Shift+D` → 실행 구성에서 **ClassTime: 학생 앱 F5 자동 디버깅** 또는 **ClassTime: 선생님 앱 F5 자동 디버깅**을 선택합니다.
-4. **F5**를 누르면 Vite UI 빌드 → Electron 실행 → `classtime://app/student.html` 혹은 `teacher.html` 로드 감지 → 메인(9229) 및 화면(9222) 디버거 연결 순서로 진행됩니다.
+3. `Ctrl+Shift+D`를 누르고 **ClassTime: 학생 앱** 또는 **ClassTime: 교사 앱**을 선택합니다.
+4. **F5**를 누르면 Vite UI 빌드 후 Electron이 실행됩니다. `classtime://app/src/student.html` 또는 `classtime://app/src/teacher.html`이 로드되면 메인(9229) 및 화면(9222) 디버거가 연결됩니다.
 5. Electron 창을 닫으면 디버그 호스트도 종료됩니다. 다시 F5를 누를 때에는 이전 ClassTime Electron 창과 디버그 세션을 종료해야 합니다.
 
-기존 **ClassTime: Main + Renderer 동시 연결** 항목도 학생용 자동 실행 구성으로 연결했습니다. 디버거 대상이 준비되기 전에 접속하지 않도록 `scripts/vscode-debug-host.cjs`가 Chromium `/json/list`에서 페이지를 감지할 때까지 기다립니다.
+개별 테스트를 디버깅하려면 `tests/`에서 테스트 파일을 열고 **ClassTime: 현재 테스트 파일**을 선택합니다. **작업 실행** 메뉴에서 **ClassTime: UI 빌드** 또는 **ClassTime: 전체 테스트**를 실행할 수 있습니다.
 
 ## 중단점 추천
 
@@ -20,15 +20,15 @@
 | `core/multi-runner.cjs` | Java/Python/C/C++/C# 실행·컴파일·채점 |
 | `core/course-v2.cjs` | `.classtime` 스키마 및 결과 형식 |
 
-`npm.cmd run debug:student` / `npm.cmd run debug:teacher`는 터미널 수동 디버깅용으로 계속 사용할 수 있습니다. 이 경우에는 VS Code의 **연결 (이미 실행 중인 앱)** 구성을 개별 선택할 수 있습니다.
+터미널에서 `npm.cmd run debug:student` 또는 `npm.cmd run debug:teacher`를 실행하면 앱과 개발자 도구가 열립니다.
 
 ## 오류가 발생할 때
 
 **`Could not find any debuggable target at http://127.0.0.1:9222`**
 
-- 대부분 앱이 실행되기 전에 Renderer `attach`를 눌렀거나, 이전 `urlFilter`가 실제 페이지를 제외해서 발생합니다. `F5 자동 디버깅` 구성을 사용하세요.
+- **ClassTime: 학생 앱** 또는 **ClassTime: 교사 앱**을 선택하고 F5로 다시 실행하세요. 앱이 시작되면 디버거가 연결됩니다.
 - 포트가 이미 사용 중이면 디버그 호스트가 시작을 중단하고 명확한 오류를 출력합니다. 이전 ClassTime 창을 종료하세요.
-- 터미널에서 `Invoke-RestMethod http://127.0.0.1:9222/json/list`를 입력했을 때 `type: page`, `url: classtime://app/student.html` 또는 `teacher.html`이 보여야 합니다.
+- 터미널에서 `Invoke-RestMethod http://127.0.0.1:9222/json/list`로 `type: page` 대상의 URL이 `classtime://app/src/student.html` 또는 `classtime://app/src/teacher.html`인지 확인하세요.
 - `npm.cmd run build:ui`가 실패한다면 빌드 오류를 먼저 수정하세요.
 - 화면만 보이고 브레이크포인트가 동작하지 않는다면 `src/student.js`, `src/teacher.js` 파일의 소스맵 매핑을 확인하세요.
 

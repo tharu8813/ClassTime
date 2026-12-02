@@ -8,6 +8,7 @@ import EditorWorker from 'monaco-editor/editor/editor.worker?worker';
 import { registerJavaCompletion } from './java-completion.mjs';
 import { setupJavaLsp } from './java-lsp.mjs';
 import { api, el, action, clear, shell, badge, formatError, showError, toast, validateName } from './shared/dom.mjs';
+import { svgIcon } from './shared/icons.mjs';
 import './workspace.css';
 import { bootStudentWorkspace } from './student-workspace.mjs';
 import { FONT_FAMILIES, readIdeSettings } from './shared/ide-settings.mjs';
@@ -55,8 +56,8 @@ function renderHome() {
   const layout = shell('student', 'STUDENT', '학생용 독립 프로그램');
   const page = el('main', 'welcome');
   const card = el('section', 'welcome-card');
-  card.append(badge('학습 공간', 'blue'), el('h1', '', '오늘 배울 내용을 시작해 볼까요?'),
-    el('p', 'lead', '선생님이 준 .classtime 파일을 열면 문제, 코드 편집기, 테스트가 모두 나타납니다.'));
+  card.append(el('h1', '', '기존 수업 열기'),
+    el('p', 'lead', '이전에 받은 .classtime 수업 파일을 선택하세요.'));
   const nameRow = el('label', 'field prominent');
   nameRow.append(el('span', 'field-label', '학생 이름'));
   const nameInput = el('input', 'field-input'); nameInput.placeholder = '예: 홍길동';
@@ -79,14 +80,10 @@ function renderHome() {
   }, 'button primary large');
   card.append(nameRow, open);
   card.append(action('새 학습 공간으로 돌아가기', () => bootStudentWorkspace(monaco, appRoot, renderHome), 'button subtle'));
-  const info = el('div', 'welcome-info');
-  info.append(el('div', 'info-line', '01  수업 파일 열기'), el('div', 'info-line', '02  코드 작성 및 실행'),
-    el('div', 'info-line', '03  자동 채점 및 제출 파일 저장'));
-  card.append(info); page.append(card);
+  page.append(card);
   const note = el('aside', 'welcome-aside');
-  note.append(el('div', 'illustration-symbol', '</>'), el('h2', '', '실습에만 집중하세요'),
-    el('p', '', 'Java, Python, C, C++, C# 코드를 로컬에서 실행합니다.'),
-    el('p', 'muted', '첫 사용 전 각 언어의 실행 도구가 준비되어 있어야 합니다.'));
+  note.append(svgIcon('box', 'illustration-symbol'), el('h2', '', '실행 환경'),
+    el('p', '', '실행할 언어에 맞는 도구를 먼저 설치하세요. Java, Python, C, C++, C#을 지원합니다.'));
   page.append(note); layout.append(page); appRoot.append(layout);
   nameInput.addEventListener('keydown', event => { if (event.key === 'Enter') open.click(); });
 }
@@ -95,7 +92,7 @@ function renderWorkspace() {
   const layout = shell('student', 'STUDENT', `학습자: ${studentName}`);
   const work = el('div', 'workspace');
   const sidebar = el('aside', 'side-nav');
-  const goBack = action('← 수업 닫기', async () => { await saveNow(); renderHome(); }, 'button subtle');
+  const goBack = action('수업 닫기', async () => { await saveNow(); renderHome(); }, 'button subtle', 'back');
   sidebar.append(goBack, el('span', 'section-label', '현재 수업'), el('h2', 'nav-course-title', lesson.title));
   if (lesson.description) sidebar.append(el('p', 'nav-description', lesson.description));
   const count = el('div', 'course-stat'); sidebar.append(count);
@@ -109,7 +106,7 @@ function renderWorkspace() {
   const pane = el('main', 'editor-workspace');
   const top = el('div', 'workspace-top'); const crumb = el('div', 'crumb');
   const task = lesson.tasks[selected]; const [langName, fileName, editorLanguage] = LANG[task.language];
-  crumb.append(el('span', 'muted', lesson.title), el('span', 'crumb-arrow', '/'),
+  crumb.append(el('span', 'muted', lesson.title), svgIcon('right', 'crumb-arrow'),
     el('strong', '', `${selected + 1}. ${task.title}`));
   const status = el('span', 'pill subtle', `${langName} · 로컬 실행`);
   top.append(crumb, status); pane.append(top);
@@ -124,7 +121,7 @@ function renderWorkspace() {
   pane.append(problem);
 
   const editorBar = el('div', 'code-bar');
-  const codeTitle = el('div', 'file-label'); codeTitle.append(el('span', 'file-icon', '{ }'), el('strong', '', fileName));
+  const codeTitle = el('div', 'file-label'); codeTitle.append(svgIcon('file', 'file-icon'), el('strong', '', fileName));
   const lspStatus = el('span', 'editor-help', task.language === 'java' ? 'Java 자동완성 준비 중' : 'Ctrl+Space 자동완성');
   editorBar.append(codeTitle, lspStatus);
   const editorHost = el('div', 'monaco-host');
@@ -132,9 +129,9 @@ function renderWorkspace() {
 
   const output = el('section', 'run-panel');
   const runBar = el('div', 'run-toolbar');
-  const runButton = action('▶ 실행 F5', () => runCode(), 'button primary');
-  const testButton = action('✓ 테스트·채점 Ctrl+Enter', () => gradeTask(), 'button green');
-  const saveButton = action('저장 Ctrl+S', async () => { await saveNow(); toast('작성한 코드가 저장됐어요.', 'success'); }, 'button subtle');
+  const runButton = action('실행', () => runCode(), 'button primary', 'play'); runButton.title = 'F5';
+  const testButton = action('정답 확인', () => gradeTask(), 'button green', 'check'); testButton.title = 'Ctrl+Enter';
+  const saveButton = action('저장', async () => { await saveNow(); toast('작성한 코드가 저장됐어요.', 'success'); }, 'button subtle', 'save'); saveButton.title = 'Ctrl+S';
   runBar.append(runButton, testButton, saveButton); output.append(runBar);
   const io = el('div', 'io-layout');
   const stdinArea = el('div', 'io-column'); stdinArea.append(el('label', 'section-label', '표준 입력'));
@@ -205,10 +202,10 @@ function renderWorkspace() {
       grades[task.id] = graded;
       const lines = graded.details.map(detail => {
         const name = detail.visibility === 'hidden' ? '비공개 테스트' : `테스트 ${detail.number}`;
-        if (detail.passed) return `✓ ${name} 통과`;
-        if (detail.stage === 'compile') return `✗ ${name}: 컴파일 오류\n${detail.stderr || detail.error || ''}`;
-        if (detail.visibility === 'hidden') return `✗ ${name} 실패: 결과를 확인하고 다시 시도하세요.`;
-        return `✗ ${name} 실패\n예상: ${detail.expectedOutput}\n실제: ${detail.stdout}\n${detail.stderr || detail.error || ''}`;
+        if (detail.passed) return `통과 · ${name}`;
+        if (detail.stage === 'compile') return `${name}: 컴파일 오류\n${detail.stderr || detail.error || ''}`;
+        if (detail.visibility === 'hidden') return `${name} 미통과: 결과를 확인하고 다시 시도하세요.`;
+        return `${name} 미통과\n예상: ${detail.expectedOutput}\n실제: ${detail.stdout}\n${detail.stderr || detail.error || ''}`;
       });
       lines.push(graded.passed ? '\n모든 테스트 통과!' : '\n일부 테스트가 통과하지 못했어요.');
       consoleBox.textContent = lines.join('\n\n');
@@ -238,7 +235,9 @@ function renderWorkspace() {
         if (busy || index === selected) return;
         await saveNow(); selected = index; renderWorkspace();
       }, `nav-task ${current ? 'selected' : ''}`);
-      item.append(el('span', `nav-index ${success ? 'passed' : ''}`, success ? '✓' : String(index + 1)),
+      const marker = el('span', `nav-index ${success ? 'passed' : ''}`, success ? '' : String(index + 1));
+      if (success) marker.append(svgIcon('check'));
+      item.append(marker,
         el('span', 'nav-task-title', t.title), el('span', 'nav-task-lang', LANG[t.language][0]));
       navList.append(item);
     }
