@@ -112,7 +112,9 @@ async function prepared({ files, libraries = [], settings, toolchains = {}, sign
       const release = await fs.readFile(path.join(home, 'release'), 'utf8'); javaVersion = /^JAVA_RUNTIME_VERSION="(.*)"/m.exec(release)?.[1] || /^JAVA_VERSION="(.*)"/m.exec(release)?.[1] || 'unknown';
     } catch {}
     const runtime = { java, javac, settings, dir, out, classpath, junit, compile, execute, signal, toolchains,
-      environment: { javaVersion, sourceRelease: settings.javaVersion || null, isolated: !!sandbox, platform: process.platform, heapMb: settings.memoryMb, processGroupMemoryMb: Math.max(768, settings.memoryMb + 512) } };
+      environment: { javaVersion, version: toolchains.selected?.java?.version ?? javaVersion, language: 'java',
+        toolchainId: toolchains.selected?.java?.id ?? null, sourceRelease: settings.javaVersion || null, isolated: !!sandbox,
+        platform: process.platform, heapMb: settings.memoryMb, processGroupMemoryMb: Math.max(768, settings.memoryMb + 512) } };
     if (/release version .*not supported|invalid target release/i.test(result.stderr || '')) result.error = '선택한 JDK가 문제의 Java 버전을 지원하지 않습니다.';
     if (result.exitCode !== 0 || result.error || result.timedOut || result.overflow || result.canceled) return await callback({ ...runtime, compilation: result });
     return await callback(runtime);

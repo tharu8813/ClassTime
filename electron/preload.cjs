@@ -21,7 +21,7 @@ const allow = new Set([
   'toolchain:overview', 'toolchain:install', 'toolchain:import', 'toolchain:import-folder', 'toolchain:cancel',
   'toolchain:activate', 'toolchain:verify', 'toolchain:remove',
   'dbcheck:run', 'externalide:status', 'externalide:choose-eclipse', 'student:external-ide', 'workspace:external-ide',
-  'db:inspect', 'db:provision', 'db:import-xlsx', 'student:db', 'student:project', 'run:start', 'run:input', 'run:eof', 'run:stop'
+  'db:inspect', 'db:provision', 'db:import-xlsx', 'student:db', 'student:project', 'run:start', 'run:input', 'run:eof', 'run:stop', 'window:chrome'
 ]);
 contextBridge.exposeInMainWorld('classTime', Object.freeze({
   invoke(channel, payload) {

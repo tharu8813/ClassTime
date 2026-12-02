@@ -1,13 +1,33 @@
 'use strict';
 const fs = require('node:fs/promises');
+const path = require('node:path');
 const { createWorkspace, migrateLesson } = require('../core/workspace.cjs');
 const { WorkspaceStore, openWorkspace, updateWorkspace } = require('../core/workspace-store.cjs');
-const { createDistribution } = require('../core/package-engine.cjs');
+const { createDistribution, readDistribution, LIMITS } = require('../core/package-engine.cjs');
 const { writeAtomic } = require('../core/atomic-file.cjs');
 const { resolveSettings } = require('../core/workspace.cjs');
-const { runJava, judgeJava } = require('../core/java-engine.cjs');
+const { runProblem, judge, supportsGrading } = require('../core/runtime/judge.cjs');
 
-function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), userData = null, runners = { runJava, judgeJava }, externalIde = null, dbService = null) {
+async function openTeacherWorkspace(filename) {
+  const file = await fs.open(filename, 'r');
+  try {
+    const { buffer } = await file.read(Buffer.alloc(2), 0, 2, 0);
+    if (buffer[0] === 31 && buffer[1] === 139) throw new Error('학생용 배포 파일입니다. 교사 편집기에서는 수업 작업 원본을 열어 주세요.');
+  } finally { await file.close(); }
+  return openWorkspace(filename);
+}
+
+async function checkPublishTarget(filename) {
+  const target = await fs.lstat(filename).catch(error => { if (error.code !== 'ENOENT') throw error; return null; });
+  if (!target) return;
+  if (target.isFile() && target.size <= LIMITS.compressed) {
+    const current = await fs.readFile(filename);
+    if (current[0] === 31 && current[1] === 139 && await readDistribution(current).catch(() => null)) return;
+  }
+  throw new Error('작업 원본이나 백업에 배포 파일을 덮어쓸 수 없습니다. 학생용 파일을 다른 이름으로 저장하세요.');
+}
+
+function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), userData = null, runners = { runProblem, judge }, externalIde = null, dbService = null) {
   let filename = null, lastBackup = 0;
   const recentFile = userData ? require('node:path').join(userData, 'recent-workspaces.json') : null;
   let recent = [];
@@ -23,7 +43,7 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
   ipcMain.handle('workspace:recent', () => recent);
   ipcMain.handle('workspace:open-recent', async (_e, p) => {
     const record = recent.find(r => r.id === p?.id); if (!record) throw new Error('최근 작업 기록이 없습니다.');
-    const saved = openWorkspace(record.path); filename = record.path; lastBackup = 0; return remember(saved);
+    const saved = await openTeacherWorkspace(record.path); filename = record.path; lastBackup = 0; return remember(saved);
   });
   function maintain(saved) {
     if (Date.now() - lastBackup < 5 * 60_000) return saved;
@@ -54,7 +74,7 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
       filters: [{ name: 'ClassTime 교사 워크스페이스', extensions: ['classworkspace'] }] });
     if (result.canceled || !result.filePaths[0]) return null;
     const target = result.filePaths[0];
-    const saved = openWorkspace(target);
+    const saved = await openTeacherWorkspace(target);
     filename = target;
     lastBackup = 0; return remember(saved);
   });
@@ -96,13 +116,17 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
       if (!p.files.length || !p.tests.some(t => t.visibility === 'public')) throw new Error('각 문제에 소스와 학생 로컬 테스트를 추가하세요.');
     }
     const encoded = await createDistribution(saved.workspace, saved.revision);
-    const selection = await dialog.showSaveDialog({ defaultPath: 'ClassTime.classtime', filters: [{ name: 'ClassTime 학생 수업', extensions: ['classtime'] }] });
+    const title = saved.workspace.title.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 80).trim();
+    const selection = await dialog.showSaveDialog({ defaultPath: `${title || 'ClassTime'}_학생용_v${saved.revision}.classworkspace`,
+      filters: [{ name: 'ClassTime 학생용 워크스페이스', extensions: ['classworkspace'] }] });
     if (selection.canceled || !selection.filePath) return null;
+    const ext = path.extname(selection.filePath).toLowerCase();
+    const target = ext === '.classworkspace' ? selection.filePath : `${ext === '.classtime' ? selection.filePath.slice(0, -ext.length) : selection.filePath}.classworkspace`;
+    await checkPublishTarget(target);
     updateWorkspace(targetWorkspace, store => {
       if (store.load().revision !== saved.revision) throw new Error('배포 중 수업이 변경되었습니다. 다시 배포하세요.');
       store.recordDeployment(encoded.manifest);
     });
-    const target = selection.filePath.toLowerCase().endsWith('.classtime') ? selection.filePath : `${selection.filePath}.classtime`;
     await writeAtomic(target, encoded.buffer);
     return { manifest: encoded.manifest, path: target };
   });
@@ -117,13 +141,14 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
       if (payload.mode !== 'check') throw new Error('외부 IDE 풀이 문제입니다. [열어 보기]로 연 프로젝트를 IDE에서 실행(F5)하세요. [학생 로컬 테스트]는 그 프로젝트로 모든 테스트를 채점합니다.');
       return checkTeacherProject(workspace, lesson, problem, settings);
     }
-    if (settings.language !== 'java') throw new Error('새 워크스페이스 실행은 Java를 지원합니다. 기존 수업의 다른 언어 실행은 학생 앱에서 사용할 수 있습니다.');
+    if (!supportsGrading(settings.language)) throw new Error('워크스페이스 실행과 채점은 Java·Python·C#을 지원합니다.');
     execution = new AbortController();
     try {
+      if (runs?.running) await runs.stopAll();
       const options = { files: problem.files, libraries: workspace.libraries.filter(l => problem.libraryIds.includes(l.id)), settings, toolchains: getToolchains(), signal: execution.signal };
       return await (payload.mode === 'check'
-        ? runners.judgeJava({ ...options, problem, tests: problem.tests.filter(t => t.visibility === 'public') })
-        : runners.runJava({ ...options, input: payload.input || '' }));
+        ? runners.judge({ ...options, problem, tests: problem.tests.filter(t => t.visibility === 'public') })
+        : runners.runProblem({ ...options, input: payload.input || '' }));
     } finally { execution = null; }
   });
   ipcMain.handle('workspace:stop', () => { execution?.abort(); return true; });

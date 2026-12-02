@@ -43,6 +43,17 @@ class ToolchainManager {
     return chosen ? { id: chosen.id, root: chosen.root, version: chosen.version, source: chosen.source?.kind || 'store' } : null;
   }
 
+  async forGrading(language, previous) {
+    const installed = (await this.store.list()).filter(item => item.language === language && item.healthy);
+    const chosen = this.resolve(language);
+    const candidates = [chosen, ...installed, this.bundled[language]].filter(Boolean);
+    const version = item => /^\d+/.exec(item?.version || '')?.[0];
+    const exact = candidates.find(item => item.id === previous.toolchainId && item.version === previous.version);
+    if (exact) return exact;
+    const major = version(previous);
+    return major ? candidates.find(item => item.version === previous.version) || candidates.find(item => version(item) === major) || null : chosen;
+  }
+
   async overview({ refresh = false } = {}) {
     if (refresh || !this.detection) this.detection = this.detector.detectAll();
     const installed = await this.store.list();

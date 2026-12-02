@@ -39,7 +39,7 @@ test('앱 설정은 입력 검증·실시간 변경 통지·프로필별 초기�
   input(dialog, '글꼴 크기').value = '99'; await click(dialog, '설정 저장'); assert.equal(dialog.open, true);
   assert.ok(dialog.find(node => node.textContent.includes('10~32'))); assert.equal(storage.size, 0);
   input(dialog, '글꼴 크기').value = '20'; input(dialog, '코드 글꼴').value = 'consolas'; input(dialog, '강조색').value = 'green';
-  input(dialog, '테마').value = 'vs'; input(dialog, '자동완성 제안').checked = false; input(dialog, '프로필 확인 후 시작 화면').value = 'recent';
+  input(dialog, '테마').value = 'vs'; input(dialog, '자동완성 제안').checked = false; input(dialog, '앱 시작 화면').value = 'recent';
   await click(dialog, '설정 저장'); assert.equal(dialog.open, false); assert.equal(previous.focused, true);
   assert.equal(readIdeSettings().fontSize, 20); assert.equal(changed.fontFamily, 'consolas'); assert.equal(changed.completion, false);
   assert.equal(document.documentElement.dataset.accent, 'green'); assert.equal(document.documentElement.dataset.theme, 'light');

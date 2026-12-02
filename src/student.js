@@ -261,4 +261,4 @@ function renderWorkspace() {
     } finally { busy = false; submit.disabled = false; }
   }
 }
-bootStudentWorkspace(monaco, appRoot, renderHome).catch(showError);
+bootStudentWorkspace(monaco, appRoot).catch(showError);

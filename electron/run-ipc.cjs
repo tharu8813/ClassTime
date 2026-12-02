@@ -32,6 +32,7 @@ function registerRunHandlers(ipcMain, { userData, getToolchains, resolve, canSta
   ipcMain.handle('run:start', async (event, payload) => {
     canStart();
     const request = await resolve(payload || {});
+    canStart();
     if (!['java', 'python', 'csharp'].includes(request.language)) throw new Error('대화형 실행은 Java·Python·C# 문제에서 사용할 수 있습니다.');
     sender = event.sender;
     return manager.start({ ...request, config: sanitizeConfig(payload?.config) });

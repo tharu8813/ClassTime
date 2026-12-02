@@ -46,7 +46,7 @@ test('교사용 실행 작업이 완료될 때까지 중복 실행과 중지가 
   const fakeRunner = ({ signal }) => new Promise(resolve => {
     starts++; activeSignal = signal; finishExecution = resolve;
   });
-  registerWorkspaceHandlers(ipc, dialog, () => ({}), null, { runJava: fakeRunner, judgeJava: fakeRunner });
+  registerWorkspaceHandlers(ipc, dialog, () => ({}), null, { runProblem: fakeRunner, judge: fakeRunner });
   const invoke = (channel, payload) => handlers.get(channel)(null, payload);
   const created = await invoke('workspace:create');
   const workspace = structuredClone(created.workspace);

@@ -78,14 +78,15 @@ async function chooseSave(ext, suggested, data, json = true) {
   return filename;
 }
 function getToolchains() {
+  const selected = Object.fromEntries(['java', 'python', 'csharp'].map(language => [language, toolchains?.resolve(language)]));
   const isolation = { requireIsolation: true, junitJar: app.isPackaged ? path.join(process.resourcesPath, 'junit', 'junit-platform-console-standalone-1.14.4.jar') : path.resolve(__dirname, '..', 'vendor', 'junit', 'junit-platform-console-standalone-1.14.4.jar'), ...(process.platform === 'win32' ? {
     sandboxRoot: path.join(app.getPath('userData'), 'isolated-runtime'),
     storeRoot: toolchains?.store.root,
     sandboxHelper: app.isPackaged ? path.join(process.resourcesPath, 'native', 'ClassTimeSandbox.exe') : path.resolve(__dirname, '..', 'native-bin', 'ClassTimeSandbox.exe')
-  } : {}) };
+  } : {}), selected, selectForGrading: toolchains && ((language, previous) => toolchains.forGrading(language, previous)) };
   // ClassTime-managed toolchains (docs/RUNTIME_DESIGN.md §4) win over the legacy JDK choice
   // and the vendor folders; the manager itself already falls back to the bundled JDK.
-  const managed = language => toolchains?.resolve(language)?.root;
+  const managed = language => selected[language]?.root;
   const localJdk = path.resolve(__dirname, '..', 'vendor', 'jdk');
   if (!app.isPackaged) {
     const jdk = managed('java') || externalJdk || (fsSync.existsSync(path.join(localJdk, 'bin', 'java.exe')) ? localJdk : undefined);
@@ -125,6 +126,23 @@ async function initToolchains() {
     toolchains = null;
   }
 }
+// Custom window frame: ClassTime draws its own title bar (menus, title, drag region); Windows keeps
+// the caption buttons as an overlay so Snap Layouts, double-click maximise and Windows 11 rounded
+// corners keep working. The renderer reports its theme colours so the buttons match (window:chrome).
+const TITLEBAR_HEIGHT = 35;
+function windowChrome() {
+  if (process.platform !== 'win32') return {};
+  return { titleBarStyle: 'hidden', titleBarOverlay: { color: '#181818', symbolColor: '#cccccc', height: TITLEBAR_HEIGHT }, roundedCorners: true };
+}
+const COLOR = /^#[0-9a-f]{6}$/i;
+ipcMain.handle('window:chrome', (event, payload) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || process.platform !== 'win32' || typeof win.setTitleBarOverlay !== 'function') return false;
+  const color = COLOR.test(payload?.color) ? payload.color : '#181818', symbolColor = COLOR.test(payload?.symbolColor) ? payload.symbolColor : '#cccccc';
+  win.setTitleBarOverlay({ color, symbolColor, height: TITLEBAR_HEIGHT });
+  return true;
+});
+
 async function registerHandlers() {
   settingsService = require('./settings-ipc.cjs').registerSettingsHandlers(ipcMain, dialog, { userData: app.getPath('userData'), role: ROLE,
     version: app.getVersion(), toolchainStatus, getWorkspaceFilename: () => { try { return workspaceApi?.getFilename(); } catch { return null; } } });
@@ -223,7 +241,7 @@ async function registerHandlers() {
     workspaceApi = require('./workspace-ipc.cjs').registerWorkspaceHandlers(ipcMain, fileDialogs, getToolchains, app.getPath('userData'), undefined, externalIde, dbService);
     require('./gradebook-ipc.cjs').registerGradebookHandlers(ipcMain, fileDialogs, workspaceApi, getToolchains, dbService);
     require('./preview-ipc.cjs').registerPreviewHandlers(ipcMain, workspaceApi, getToolchains, parent => {
-      const preview = new BrowserWindow({ parent, width: 1280, height: 900, minWidth: 960, minHeight: 640, backgroundColor: '#1e1e1e', autoHideMenuBar: true,
+      const preview = new BrowserWindow({ parent, width: 1280, height: 900, minWidth: 960, minHeight: 640, backgroundColor: '#1e1e1e', autoHideMenuBar: true, ...windowChrome(),
         webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, additionalArguments: ['--classtime-preview'] } });
       preview.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
       preview.loadURL(appPageUrl('student')).catch(error => { dialog.showErrorBox('미리보기 오류', error.message); preview.close(); });
@@ -288,7 +306,7 @@ app.whenReady().then(async () => {
   }
   await registerHandlers();
   const win = new BrowserWindow({
-    width: 1380, height: 900, minWidth: 960, minHeight: 640, backgroundColor: '#1e1e1e',
+    width: 1380, height: 900, minWidth: 960, minHeight: 640, backgroundColor: '#1e1e1e', ...windowChrome(),
     title: ROLE === 'teacher' ? 'ClassTime Editor' : 'ClassTime Student',
     autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true }

@@ -22,10 +22,11 @@ const LANG = {
   cpp: ['C++', 'main.cpp', 'cpp', '#include <iostream>\n\nint main() {\n    // 코드를 작성하세요.\n    return 0;\n}\n'],
   csharp: ['C#', 'Program.cs', 'csharp', 'using System;\n\nConsole.WriteLine("Hello, ClassTime!");\n']
 };
-const MODE_LABELS = { workspace: '워크스페이스', edit: '수업 제작', gradebook: '공식 성적', results: '이전 제출 결과' };
+const MODE_LABELS = { workspace: '워크스페이스', gradebook: '공식 성적', results: '이전 제출 결과' };
 const root = document.getElementById('app');
 let course = { id: '', title: '새 코딩 수업', description: '', tasks: [] };
 let selected = -1, editor = null, records = [], mode = readIdeSettings().teacherStart, ide = null;
+if (mode === 'edit') mode = 'workspace';
 const uuid = () => crypto.randomUUID();
 const createTask = (language = 'java') => ({ id: uuid(), title: '새 문제', language, description: '',
   hint: '', points: 10, starterCode: LANG[language][3], tests: [{ input: '', expectedOutput: '', visibility: 'public' }] });
@@ -56,7 +57,7 @@ function layout() {
     const host = el('div', 'ide-page-host');
     ide.editorArea.append(host);
     if (mode === 'gradebook') { ide.setMenus([viewMenu(), gotoMenu()]); renderGradebook(host, monaco).catch(showError); }
-    else if (mode === 'edit') renderEditor(host, ide); else renderResults(host);
+    else renderResults(host);
   }
   root.append(ide.element);
 }

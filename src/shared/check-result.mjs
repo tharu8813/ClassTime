@@ -1,0 +1,46 @@
+// R4: one readable block per test for [정답 확인] (student) and the teacher's test run.
+// Passed tests are a single line; failed tests show why (build output, error, timeout, output diff).
+const MAX = 2000;
+const trim = text => { const s = String(text ?? '').trim(); return s.length > MAX ? `${s.slice(0, MAX)}\n… (생략)` : s; };
+
+export function testLabel(test, index, language = 'java') {
+  if (!test) return `테스트 ${index + 1}`;
+  const official = test.visibility === 'private' ? ' · 비공개' : '';
+  if (test.type === 'console') return `콘솔 테스트 ${index + 1}${official}`;
+  if (test.type === 'method') {
+    let args = '';
+    try { args = JSON.stringify(test.arguments ?? []).slice(1, -1); } catch {}
+    return `${language === 'python' ? '함수' : '메서드'} ${test.className}.${test.methodName}(${args.length > 60 ? `${args.slice(0, 60)}…` : args})${test.expectedException ? ` → ${test.expectedException} 예외` : ''}${official}`;
+  }
+  if (test.type === 'junit') return `JUnit ${test.className}${official}`;
+  if (test.type === 'unittest') return `unittest ${index + 1}${official}`;
+  return `${test.type} ${index + 1}${official}`;
+}
+
+/**
+ * @param result  judge() result: { passed, score, infrastructure, error, details[] }
+ * @param tests   the tests that were run (to name each detail); may be partial or empty
+ */
+export function describeCheck(result, tests = [], { teacher = false, title = '', language = 'java' } = {}) {
+  const head = `${title}${result.passed ? '통과' : result.infrastructure ? (teacher ? '채점 환경 오류' : '채점 환경 오류 · 확인 횟수 복구') : '미통과'}${result.score === undefined ? '' : ` · ${result.score ?? '채점 불가'}점`}`;
+  const blocks = [[head, result.error].filter(Boolean).join('\n')];
+  const compileShown = new Set();
+  (result.details || []).forEach((d, index) => {
+    const test = tests.find(t => t.id === d.id), label = d.stage === 'compile' ? `빌드 · ${testLabel(test, index, language)}` : testLabel(test, index, language);
+    if (d.passed) { blocks.push(`✓ ${label}`); return; }
+    const lines = [`✗ ${label}`];
+    // The same build error repeats for every test: show it once.
+    const problem = d.stage === 'compile' ? (compileShown.has(d.stderr) ? '(위와 같은 빌드 오류)' : trim(d.stderr || d.error)) : trim(d.error || d.stderr);
+    if (d.stage === 'compile') compileShown.add(d.stderr);
+    if (problem) lines.push(problem);
+    if (d.timedOut) lines.push('시간 제한 안에 끝나지 않았습니다.');
+    if (d.memoryLimited) lines.push('메모리 제한을 넘었습니다.');
+    if (d.canceled) lines.push('중지되었습니다.');
+    if (d.stage !== 'compile' && test?.type === 'console' && d.compareOutput !== false) {
+      if (d.stdout !== undefined) lines.push(`실제 출력:\n${trim(d.stdout)}`);
+      if (d.expectedOutput !== undefined) lines.push(`예상 출력:\n${trim(d.expectedOutput)}`);
+    }
+    blocks.push(lines.join('\n'));
+  });
+  return blocks.join('\n\n');
+}

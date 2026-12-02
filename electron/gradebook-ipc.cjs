@@ -37,7 +37,11 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
     const result = await verifySubmission(submission, authority, { toolchains: getToolchains(), judgeExternal, databaseFor });
     withBook(filename, book => book.recordVerification(id, result)); return result;
   }
-  ipcMain.handle('teacher:gradebook', () => withBook(workspaceApi.getFilename(), book => ({ students: book.students(), records: book.records(), approvals: book.approvalHistory() })));
+  ipcMain.handle('teacher:gradebook', () => {
+    const filename = workspaceApi.getFilename();
+    const { id, title } = openWorkspace(filename).workspace;
+    return withBook(filename, book => ({ workspace: { id, title }, students: book.students(), records: book.records(), approvals: book.approvalHistory() }));
+  });
   ipcMain.handle('teacher:student-save', (_e, p) => {
     const filename = workspaceApi.getFilename();
     protect(filename, true);

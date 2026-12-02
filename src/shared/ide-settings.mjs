@@ -96,5 +96,26 @@ export function applyIdeChrome(settings) {
   if (!root?.dataset) return;
   root.dataset.reducedMotion = String(settings.reducedMotion);
   root.dataset.theme = settings.theme === 'vs' ? 'light' : settings.theme === 'hc-black' ? 'contrast' : 'dark';
+  syncWindowChrome();
   root.dataset.accent = settings.accent || 'blue';
+}
+
+// Windows caption buttons (title bar overlay) follow the theme's title bar colours.
+const hex = value => {
+  const m = /^rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(value) || [];
+  if (m.length) return '#' + m.slice(1, 4).map(n => Number(n).toString(16).padStart(2, '0')).join('');
+  return /^#[0-9a-f]{6}$/i.test(value.trim()) ? value.trim() : null;
+};
+let lastChrome = '';
+export function syncWindowChrome() {
+  const api = globalThis.classTime;
+  if (!api?.invoke || typeof getComputedStyle !== 'function' || !document.documentElement) return;
+  const probe = document.createElement('div');
+  probe.style.cssText = 'position:absolute;visibility:hidden;background:var(--titlebar);color:var(--text)';
+  document.documentElement.append(probe);
+  const style = getComputedStyle(probe), color = hex(style.backgroundColor), symbolColor = hex(style.color);
+  probe.remove();
+  if (!color || !symbolColor || lastChrome === color + symbolColor) return;
+  lastChrome = color + symbolColor;
+  api.invoke('window:chrome', { color, symbolColor }).catch(() => {});
 }

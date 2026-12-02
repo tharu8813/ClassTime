@@ -18,7 +18,7 @@ const { toolFor } = require('../multi-runner.cjs');
 const { parseDiagnostics } = require('./diagnostics.cjs');
 const { JAVA_LAUNCHER, LAUNCHER_VERSION } = require('./java-launcher.cjs');
 
-const CACHE_VERSION = 1, BUILD_LIMIT = 60_000;
+const CACHE_VERSION = 2, BUILD_LIMIT = 60_000;
 const MEMORY = { javac: 768, python: 512, csharpCompile: 1024 };
 const LANGUAGES = new Set(['java', 'python', 'csharp']);
 const safe = value => String(value).replace(/[^\w.-]+/g, '_').slice(0, 80) || '_';
@@ -45,7 +45,10 @@ async function resolveToolchain(language, toolchains) {
     const label = language === 'python' ? 'Python' : '.NET SDK';
     throw new Error(`${label} 실행 환경이 없습니다. 앱 설정 › 실행 환경에서 설치하거나 이 PC의 ${label}을(를) 가져오세요.`);
   }
-  if (language === 'python') return { id: `python:${path.resolve(root)}`, root: path.resolve(root), python: path.join(root, process.platform === 'win32' ? 'python.exe' : 'bin/python3') };
+  if (language === 'python') {
+    const version = require('../toolchain/layout.cjs').inspect(language, root)[0].version;
+    return { id: `python:${version}:${path.resolve(root)}`, root: path.resolve(root), version, python: path.join(root, process.platform === 'win32' ? 'python.exe' : 'bin/python3') };
+  }
   const tc = require('../sandboxed-runner.cjs').csharpToolchain(path.resolve(root));
   return { id: `csharp:${tc.sdkVersion}:${path.resolve(root)}`, root: path.resolve(root), ...tc };
 }
@@ -72,6 +75,24 @@ function pythonEntry(files, preferred) {
   return (preferred && py.find(f => f.path === preferred)) || py.find(f => f.path === 'main.py') || py.find(f => /^[^/]+\.py$/.test(f.path)) || py[0] || null;
 }
 
+async function compileCsharp({ toolchain, sources, work, assembly, target = 'exe', run }) {
+  const responseFile = assembly.replace(/\.dll$/, '.rsp');
+  await fs.writeFile(responseFile, [
+    ...toolchain.references.map(name => `-r:"${name}"`),
+    ...sources.map(file => `"${path.relative(work, file)}"`)
+  ].join('\n'), 'utf8');
+  let result;
+  try {
+    result = await run(toolchain.dotnet, [toolchain.csc, '-noconfig', '-nostdlib+', '-nologo', '-utf8output', `-target:${target}`,
+      '-langversion:latest', '-nullable:disable', '-debug:portable', `-out:${assembly}`, `-lib:${toolchain.refDir}`, `@${responseFile}`], MEMORY.csharpCompile);
+  } finally { await fs.rm(responseFile, { force: true }); }
+  if (result.exitCode === 0 && !result.error && !result.canceled && !result.timedOut && !result.overflow) {
+    const config = { runtimeOptions: { tfm: toolchain.tfm, framework: { name: 'Microsoft.NETCore.App', version: toolchain.runtimeVersion } } };
+    await fs.writeFile(assembly.replace(/\.dll$/, '.runtimeconfig.json'), JSON.stringify(config));
+  }
+  return result;
+}
+
 function createBuildCache({ root }) {
   root = path.resolve(root);
   function locate(owner, problemId) {
@@ -85,7 +106,7 @@ function createBuildCache({ root }) {
    * @param batch  (options) → result of one sandboxed batch run (compile steps); options as runInSandbox
    * @returns { ok, cached, output, diagnostics, work, toolchain, launch: (config) → { binary, args, roots, language } }
    */
-  async function prepare({ owner, problemId, language, files, libraries = [], settings = {}, toolchains = {}, rebuild = false, batch, signal }) {
+  async function prepare({ owner, problemId, language, files, libraries = [], settings = {}, toolchains = {}, rebuild = false, batch, signal, csharpMethodsOnly = false }) {
     if (!LANGUAGES.has(language)) throw new Error('실행 세션은 Java·Python·C#을 지원합니다.');
     if (!Array.isArray(files) || !files.length || files.length > 100) throw new Error('소스 파일은 1~100개여야 합니다.');
     for (const file of files) {
@@ -96,7 +117,7 @@ function createBuildCache({ root }) {
     const toolchain = await resolveToolchain(language, toolchains);
     const place = locate(owner, problemId);
     const internal = path.join(place.work, '.classtime'), out = path.join(internal, 'out');
-    const key = sha(JSON.stringify([CACHE_VERSION, LAUNCHER_VERSION, language, toolchain.id, settings.javaVersion ?? null,
+    const key = sha(JSON.stringify([CACHE_VERSION, LAUNCHER_VERSION, language, toolchain.id, settings.javaVersion ?? null, csharpMethodsOnly,
       files.map(f => [f.path, f.content]).sort((a, b) => a[0] < b[0] ? -1 : 1), libraries.map(l => l.sha256)]));
     const previous = await readMeta(place.meta);
     await fs.mkdir(place.work, { recursive: true });
@@ -120,10 +141,10 @@ function createBuildCache({ root }) {
     if (cached) result = { ok: true, output: previous.output || '', diagnostics: previous.diagnostics || [] };
     else {
       await fs.rm(out, { recursive: true, force: true }); await fs.mkdir(out, { recursive: true });
-      result = await build({ language, files, toolchain, work: place.work, internal, out, libPaths, settings, batch, signal });
+      result = await build({ language, files, toolchain, work: place.work, internal, out, libPaths, settings, batch, signal, csharpMethodsOnly });
       await fs.writeFile(place.meta, JSON.stringify({ key, ok: result.ok, output: result.output, diagnostics: result.diagnostics, sources: files.map(f => f.path), builtAt: new Date().toISOString() }));
     }
-    const launch = (config = {}) => {
+    const launch = (config = {}, work = place.work) => {
       const args = Array.isArray(config.args) ? config.args.map(String) : [];
       if (language === 'java') {
         const main = pickJavaMain(files, config.mainClass || settings.mainClass || 'Main');
@@ -134,14 +155,14 @@ function createBuildCache({ root }) {
         const entry = pythonEntry(files, config.entry);
         if (!entry) throw new Error('실행할 .py 파일이 없습니다.');
         // -u: unbuffered, so prompts appear before input(); -E -s instead of -I keeps the script folder on sys.path (R2).
-        return { binary: toolchain.python, roots: [toolchain.root], language, args: ['-E', '-s', '-B', '-u', '-X', 'utf8', path.join(place.work, ...entry.path.split('/')), ...args] };
+        return { binary: toolchain.python, roots: [toolchain.root], language, args: ['-E', '-s', '-B', ...(config.batch ? [] : ['-u']), '-X', 'utf8', path.join(work, ...entry.path.split('/')), ...args] };
       }
-      return { binary: toolchain.dotnet, roots: [toolchain.root], language, args: [path.join(out, 'app.dll'), ...args] };
+      return { binary: toolchain.dotnet, roots: [toolchain.root], language, args: [path.join(work, '.classtime', 'out', 'app.dll'), ...args] };
     };
     return { ...result, cached, work: place.work, toolchain: { id: toolchain.id, version: toolchain.version || toolchain.sdkVersion || null }, launch };
   }
 
-  async function build({ language, files, toolchain, work, internal, out, libPaths, settings, batch, signal }) {
+  async function build({ language, files, toolchain, work, internal, out, libPaths, settings, batch, signal, csharpMethodsOnly }) {
     const run = (binary, args, memoryMb) => batch({ binary, args, cwd: work, input: '', limit: BUILD_LIMIT, signal, roots: [toolchain.root], language, memoryMb });
     let ran;
     if (language === 'java') {
@@ -156,21 +177,21 @@ function createBuildCache({ root }) {
       // Report only the SyntaxError (file, line, caret), not this checker's own traceback frames.
       const check = ['import sys, traceback', 'bad = 0', 'for f in sys.argv[1:]:', '    try:', "        compile(open(f, encoding='utf-8').read(), f, 'exec')",
         '    except SyntaxError as e:', '        bad = 1', "        sys.stderr.write(''.join(traceback.format_exception_only(type(e), e)))", 'sys.exit(bad)'].join('\n');
-      ran = await run(toolchain.python, ['-E', '-s', '-B', '-X', 'utf8', '-c', check, ...sources], MEMORY.python);
+      ran = await run(toolchain.python, ['-I', '-B', '-X', 'utf8', '-c', check, ...sources], MEMORY.python);
     } else {
       const { csharpBootstrap, IMPLICIT_USINGS, cleanPaths } = require('../sandboxed-runner.cjs');
       const extra = { 'ClassTimeConsole.cs': csharpBootstrap(), 'GlobalUsings.cs': IMPLICIT_USINGS.map(ns => `global using global::${ns};`).join('\n') };
       for (const [name, text] of Object.entries(extra)) await fs.writeFile(path.join(internal, name), text, 'utf8');
       const sources = files.filter(f => f.path.endsWith('.cs')).map(f => path.join(work, ...f.path.split('/')));
-      ran = await run(toolchain.dotnet, [toolchain.csc, '-noconfig', '-nostdlib+', '-nologo', '-utf8output', '-target:exe', '-langversion:latest', '-nullable:disable', '-debug:portable',
-        `-out:${path.join(out, 'app.dll')}`, `-lib:${toolchain.refDir}`, ...toolchain.references.map(name => `-r:${name}`), ...sources, ...Object.keys(extra).map(name => path.join(internal, name))], MEMORY.csharpCompile);
+      const options = { toolchain, sources: [...sources, ...Object.keys(extra).map(name => path.join(internal, name))], work, assembly: path.join(out, 'app.dll'), run };
+      ran = await compileCsharp({ ...options, target: csharpMethodsOnly ? 'library' : 'exe' });
+      if (csharpMethodsOnly && !ran.error && !ran.canceled && /\berror CS8805:/.test(`${ran.stdout}\n${ran.stderr}`)) ran = await compileCsharp(options);
       ran = { ...ran, stdout: cleanPaths(ran.stdout), stderr: cleanPaths(ran.stderr) };
-      if (ran.exitCode === 0 && !ran.error) await fs.writeFile(path.join(out, 'app.runtimeconfig.json'), JSON.stringify({ runtimeOptions: { tfm: toolchain.tfm, framework: { name: 'Microsoft.NETCore.App', version: toolchain.runtimeVersion } } }));
     }
     const output = cleanWork([ran.stdout, ran.stderr].filter(Boolean).join('\n').trim(), work, files);
-    if (ran.error && !ran.exitCode) return { ok: false, output: ran.error, diagnostics: [], infrastructure: true };
+    if (ran.error && !ran.canceled) return { ok: false, output: ran.error, diagnostics: [], infrastructure: true };
     if (ran.timedOut) return { ok: false, output: `${output}\n빌드가 ${BUILD_LIMIT / 1000}초 안에 끝나지 않았습니다.`.trim(), diagnostics: [] };
-    return { ok: ran.exitCode === 0 && !ran.canceled, output, diagnostics: parseDiagnostics(language, output, files) };
+    return { ok: ran.exitCode === 0 && !ran.canceled && !ran.overflow && !ran.memoryLimited, output, diagnostics: parseDiagnostics(language, output, files) };
   }
 
   async function remove(owner, problemId) {
@@ -193,4 +214,4 @@ function cleanWork(text, work, files = []) {
     .replace(/\b[A-Z]:\\((?:[^\\\r\n:"*?<>|]+\\)*[^\\\r\n:"*?<>|]+\.(?:java|cs|py))\b/g, (all, rest) => known.has(rest.replace(/\\/g, '/').toLowerCase()) ? rest.replace(/\\/g, '/') : all);
 }
 
-module.exports = { createBuildCache, resolveToolchain, pickJavaMain, javaMainClasses, pythonEntry, cleanWork };
+module.exports = { createBuildCache, resolveToolchain, compileCsharp, pickJavaMain, javaMainClasses, pythonEntry, cleanWork };

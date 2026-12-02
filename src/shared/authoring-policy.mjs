@@ -1,16 +1,19 @@
 import { el, labeled } from './dom.mjs';
-export function authoringPolicy(host, target, inherited, changed) {
+export function authoringPolicy(host, target, inherited, changed, language) {
   const numeric = [['attemptLimit', '정답 확인 횟수', 0, 1000], ['javaVersion', 'Java 소스 버전', 8, 99],
     ['passPercent', '통과 기준 (%)', 1, 100], ['timeLimitMs', '실행 제한 (ms)', 100, 60000],
-    ['memoryMb', 'Java 힙 제한 (MB)', 32, 1024], ['localWeight', '로컬 가중치 (0~1)', 0, 1]];
+    ['memoryMb', '메모리 제한 (MB)', 32, 1024], ['localWeight', '로컬 가중치 (0~1)', 0, 1]];
   for (const [key, title, min, max] of numeric) {
+    if (key === 'javaVersion' && language && language !== 'java') continue;
     const field = labeled(`${title} · 빈 값은 상속`, target.settings[key] ?? '');
     field.input.type = 'number'; field.input.min = min; field.input.max = max; field.input.step = key === 'localWeight' ? '0.01' : '1';
     field.input.placeholder = String(inherited[key] ?? '프로그램 기본값');
     field.input.addEventListener('change', () => { if (field.input.value === '') delete target.settings[key]; else target.settings[key] = Number(field.input.value); changed(); }); host.append(field.wrap);
   }
-  const main = labeled('실행 클래스 · 빈 값은 상속', target.settings.mainClass ?? ''); main.input.placeholder = inherited.mainClass || 'Main';
-  main.input.addEventListener('change', () => { if (main.input.value) target.settings.mainClass = main.input.value; else delete target.settings.mainClass; changed(); }); host.append(main.wrap);
+  if (!language || language === 'java') {
+    const main = labeled('Java 실행 클래스 · 빈 값은 상속', target.settings.mainClass ?? ''); main.input.placeholder = inherited.mainClass || 'Main';
+    main.input.addEventListener('change', () => { if (main.input.value) target.settings.mainClass = main.input.value; else delete target.settings.mainClass; changed(); }); host.append(main.wrap);
+  }
   for (const [key, title, options] of [
     ['exhaustionAction', '확인 소진 후', [['auto', '자동 이동'], ['manual', '수동 이동'], ['practice', '계속 연습']]],
     ['feedback', '피드백 공개', [['minimal', '최소'], ['basic', '기본'], ['detailed', '상세'], ['full', '전체']]],

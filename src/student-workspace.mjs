@@ -6,14 +6,16 @@ import { openAppSettings } from './shared/app-settings.mjs';
 import { renderExternalIdePanel, describeResult } from './shared/external-ide.mjs';
 import { renderDbTools } from './shared/db-console.mjs';
 import { createRunConsole, renderDiagnosticsList } from './shared/run-console.mjs';
+import { describeCheck } from './shared/check-result.mjs';
+import { askSubmissionIdentity } from './shared/submission-identity.mjs';
 
 const studentRoots = new WeakMap();
 const usesDatabase = problem => !!problem?.externalIde?.enabled && ['mysql', 'mssql'].includes(problem.externalIde.database?.engine) && !!problem.externalIde.database?.name;
-export async function bootStudentWorkspace(monaco, root, legacyHome) {
+export async function bootStudentWorkspace(monaco, root) {
   if (studentRoots.has(root)) return studentRoots.get(root)();
   const appInfo = await api.invoke('app:info');
   const preview = appInfo?.preview === true;
-  let student = null, session = null, selected = null, workbench = null, timer = null, ide = null;
+  let session = null, selected = null, workbench = null, timer = null, ide = null, lastIdentity;
   let queue = Promise.resolve(), pending = {}, busy = false, closing = false, statusNode = null, stopProjectSync = null, runConsole = null;
   function status(message) {
     if (ide) ide.setStatus('save', message, { side: 'right' });
@@ -21,7 +23,7 @@ export async function bootStudentWorkspace(monaco, root, legacyHome) {
   }
   function renderShell() {
     workbench?.dispose(); workbench = null; ide?.dispose(); ide = null; statusNode = null; clear(root);
-    const layout = shell('student', 'STUDENT', student ? `${student.className}반 ${student.number}번 ${student.name}` : '학생 정보 확인');
+    const layout = shell('student', 'STUDENT', '내 학습 공간');
     applyIdeChrome(readIdeSettings());
     layout.children[0].append(action('앱 설정', () => openAppSettings({ role: 'student' }), 'button subtle'));
     root.append(layout); return layout;
@@ -60,47 +62,15 @@ export async function bootStudentWorkspace(monaco, root, legacyHome) {
     if (event.key === 'b') { event.preventDefault(); ide.toggleSidebar(); }
     if (event.key === 'j') { event.preventDefault(); ide.togglePanel(); }
   });
-  async function chooseProfile() {
-    if (busy) return;
-    await flush(); session = null; pending = {}; selected = null;
-    const layout = renderShell(), page = el('main', 'results-page start-page'); layout.append(page);
-    const card = el('section', 'start-card narrow'); page.append(card);
-    card.append(el('h1', '', '학생 로그인'), el('p', 'muted', '이름·반·번호를 확인한 후 내 학습 공간을 엽니다.'));
-    const profiles = await api.invoke('student:profiles');
-    if (profiles.length) card.append(el('h3', 'start-section', '저장된 프로필'));
-    async function select(profile) {
-      if (!confirm(`${profile.className}반 ${profile.number}번 ${profile.name}\n이 정보로 학습할까요?`)) return;
-      student = await api.invoke('student:profile:select', { id: profile.id }); globalThis.classtimeSettingsScope = student.id; await beginLearning();
-    }
-    for (const profile of profiles) {
-      const row = el('div', 'space-between start-row');
-      row.append(action(`${profile.className}반 ${profile.number}번 ${profile.name}`, () => select(profile), 'button subtle start-pick'),
-        action('프로필 삭제', async () => { if (await api.invoke('student:profile:delete', { id: profile.id })) await chooseProfile(); }, 'button danger compact'));
-      card.append(row);
-    }
-    const form = el('form', 'profile-form'), fields = Object.fromEntries([['name', '이름'], ['className', '반'], ['number', '번호']].map(([key, label]) => [key, labeled(label)]));
-    for (const field of Object.values(fields)) { field.input.required = true; field.input.maxLength = 100; form.append(field.wrap); }
-    const create = el('button', 'button primary', '새 프로필로 로그인'); create.type = 'submit'; form.append(create);
-    form.addEventListener('submit', event => {
-      event.preventDefault();
-      if (create.disabled) return;
-      const info = Object.fromEntries(Object.entries(fields).map(([key, f]) => [key, f.input.value.trim()]));
-      const missing = Object.entries(fields).find(([key]) => !info[key]);
-      if (missing) { missing[1].input.focus(); return toast('이름·반·번호를 모두 입력해 주세요.', 'error'); }
-      if (!confirm(`${info.className}반 ${info.number}번 ${info.name}\n입력한 정보가 맞나요?`)) return;
-      create.disabled = true;
-      api.invoke('student:profile:create', info).then(async profile => {
-        student = await api.invoke('student:profile:select', { id: profile.id }); globalThis.classtimeSettingsScope = student.id; await beginLearning();
-      }).catch(showError).finally(() => { create.disabled = false; });
-    });
-    card.append(el('h3', 'start-section', profiles.length ? '새 프로필' : '첫 학생 로그인'), form);
-    fields.name.input.focus();
+  async function openRecent({ id, ownerId }) {
+    session = await api.invoke('student:open', { id, ownerId });
+    selected = null; workspace();
   }
   async function beginLearning() {
     if (readIdeSettings().studentStart === 'recent') {
       try {
         const recent = await api.invoke('student:workspaces');
-        if (recent[0]) { session = await api.invoke('student:open', { id: recent[0].id }); selected = null; workspace(); return; }
+        if (recent[0]) { await openRecent(recent[0]); return; }
       } catch (error) { await home(); showError(error); return; }
     }
     await home();
@@ -109,19 +79,17 @@ export async function bootStudentWorkspace(monaco, root, legacyHome) {
     await flush(); session = null; pending = {}; selected = null;
     const layout = renderShell(), page = el('main', 'results-page start-page'); layout.append(page);
     const card = el('section', 'start-card'); page.append(card);
-    card.append(el('h1', '', '내 학습 공간'),
-      el('p', 'muted', student ? `${student.className}반 ${student.number}번 ${student.name} · 인터넷 없이 학습합니다.` : '인터넷 없이 학습합니다.'));
+    card.append(el('h1', '', '내 학습 공간'));
     const columns = el('div', 'start-columns'); card.append(columns);
     const startColumn = el('div', 'stack-gap'), recentColumn = el('div', 'stack-gap');
     columns.append(startColumn, recentColumn);
     startColumn.append(el('h3', 'start-section', '시작'));
-    startColumn.append(action('수업 가져오기 (.classtime)', async () => { const loaded = await api.invoke('student:import'); if (loaded) { session = loaded; workspace(); } }, 'button primary full'),
-      action('결과 파일에서 복원 (.classresult)', async () => { const loaded = await api.invoke('student:restore'); if (loaded) { session = loaded; workspace(); } }, 'button subtle full'),
-      action('프로필 전환', chooseProfile, 'button subtle full'),
-      action('실행 환경 관리 (Java·Python·.NET)', () => openAppSettings({ role: 'student', focus: 'runtime' }), 'button subtle full'),
-      action('기존 다섯 언어 실습 화면', () => { renderShell(); legacyHome(); }, 'button subtle full'));
-    const backups = el('div', 'stack-gap'); startColumn.append(el('h3', 'start-section', '백업'), backups);
-    backups.append(action('전체 로컬 학습 DB 백업', async () => { const result = await api.invoke('student:backup'); if (result) toast(`이 PC의 모든 프로필 백업 완료: ${result}`, 'success'); }, 'button subtle full'),
+    startColumn.append(action('수업 가져오기', async () => { const loaded = await api.invoke('student:import'); if (loaded) { session = loaded; workspace(); } }, 'button primary full'),
+      action('실행 환경 관리', () => openAppSettings({ role: 'student', focus: 'runtime' }), 'button subtle full'));
+    const recovery = el('details', 'answer-card'), backups = el('div', 'stack-gap');
+    recovery.append(el('summary', '', '백업 및 복원'), backups); startColumn.append(recovery);
+    backups.append(action('제출 파일에서 복원', async () => { const loaded = await api.invoke('student:restore'); if (loaded) { session = loaded; workspace(); } }, 'button subtle full'),
+      action('전체 로컬 학습 DB 백업', async () => { const result = await api.invoke('student:backup'); if (result) toast(`이 PC의 학습 기록 백업 완료: ${result}`, 'success'); }, 'button subtle full'),
       action('자동 백업 관리', async () => {
         const records = await api.invoke('student:backups'), list = el('section', 'result-cards');
         backups.querySelector('.result-cards')?.remove(); backups.append(list);
@@ -132,9 +100,12 @@ export async function bootStudentWorkspace(monaco, root, legacyHome) {
       }, 'button subtle full'));
     recentColumn.append(el('h3', 'start-section', '최근 수업'));
     const recent = await api.invoke('student:workspaces');
-    if (!recent.length) recentColumn.append(el('p', 'small-muted', '아직 가져온 수업이 없습니다. 선생님이 준 .classtime 파일을 가져오세요.'));
+    if (!recent.length) recentColumn.append(el('p', 'small-muted', '선생님이 준 .classworkspace 파일을 가져오세요.'));
+    const copies = new Map();
+    for (const item of recent) copies.set(item.id, (copies.get(item.id) || 0) + 1);
     for (const item of recent) {
-      const open = action(item.title, async () => { session = await api.invoke('student:open', { id: item.id }); workspace(); }, 'button subtle full');
+      const title = copies.get(item.id) > 1 && item.name ? `${item.title} · ${item.name}` : item.title;
+      const open = action(title, () => openRecent(item), 'button subtle full');
       open.title = new Date(item.updatedAt).toLocaleString();
       recentColumn.append(open, el('p', 'small-muted', new Date(item.updatedAt).toLocaleString()));
     }
@@ -148,7 +119,7 @@ export async function bootStudentWorkspace(monaco, root, legacyHome) {
       || problems.find(x => x.problem.id === session.selectedProblem && session.progress[x.problem.id].unlocked)
       || problems.find(x => session.progress[x.problem.id].unlocked);
     ide = createIdeShell({ role: 'student', roleLabel: preview ? 'PREVIEW' : 'STUDENT',
-      subtitle: `${session.workspace.title}${student ? ` — ${student.className}반 ${student.number}번 ${student.name}` : ''}`,
+      subtitle: session.workspace.title,
       views: ['explorer', 'properties', 'run'], panels: ['console', 'problems', 'tests', 'diagnostics', ...(usesDatabase(active?.problem) ? ['database'] : [])] });
     root.append(ide.element);
     if (!active) {
@@ -270,8 +241,7 @@ export async function bootStudentWorkspace(monaco, root, legacyHome) {
         await flush();
         const response = await api.invoke(checking ? 'student:check' : 'student:run', { problemId: selected, input: input.input.value });
         const text = checking && external ? describeResult(response.result) : checking
-          ? `${response.result.passed ? '통과' : response.result.infrastructure ? '채점 환경 오류 · 횟수 복구' : '미통과'}${response.result.score === undefined ? '' : ` · ${response.result.score ?? '-'}점`}\n${response.result.error || ''}\n`
-            + response.result.details.map(d => `${d.passed ? '✓' : '✗'} ${d.stage}\n${d.stderr || d.error || ''}${d.stdout === undefined ? '' : '\n실제: ' + d.stdout}${d.expectedOutput === undefined ? '' : '\n예상: ' + d.expectedOutput}`).join('\n')
+          ? describeCheck(response.result, problem.tests || [], { language: settings.language })
           : formatError(response.result);
         target.textContent = text;
         diagnostics.textContent = (response.result.details || [response.result]).filter(d => d.stage === 'compile' && d.stderr).map(d => d.stderr).join('\n') || '컴파일 오류가 없습니다.';
@@ -304,9 +274,16 @@ export async function bootStudentWorkspace(monaco, root, legacyHome) {
 
     // --- run view: submit and recovery ---------------------------------
     const runView = ide.clearView('run');
-    const submit = action('전체 결과 제출 파일 저장', async () => {
-      if (busy) return; await flush(); const result = await api.invoke('student:submit');
-      if (result) toast('제출 파일을 저장했어요. 선생님에게 전달하세요.', 'success');
+    const submit = action('제출 파일 저장', async () => {
+      if (busy) return;
+      busy = true; submit.disabled = true;
+      try {
+        await flush();
+        const identity = await askSubmissionIdentity(lastIdentity);
+        if (!identity) return;
+        const result = await api.invoke('student:submit', { identity, workspaceId: session.workspace.id });
+        if (result) { lastIdentity = identity; toast('제출 파일을 저장했어요. 선생님에게 전달하세요.', 'success'); }
+      } finally { busy = false; submit.disabled = false; }
     }, 'button primary full');
     const historyAction = action('복원 이전 작업 보기', async () => {
       if (busy) return; await flush(); const history = await api.invoke('student:history'), list = el('section', 'result-cards');
@@ -320,7 +297,11 @@ export async function bootStudentWorkspace(monaco, root, legacyHome) {
       if (imported) { session = imported; workspace(); }
     }, 'button subtle full');
     const historyHost = el('div', 'stack-gap');
-    if (!preview) runView.append(submit, historyAction, legacyAction, historyHost);
+    if (!preview) {
+      const recovery = el('details', 'answer-card');
+      recovery.append(el('summary', '', '백업 및 복원'), historyAction, legacyAction, historyHost);
+      runView.append(submit, recovery);
+    }
     else runView.append(el('p', 'notification', '미리보기에서는 제출과 복원을 사용하지 않습니다.'));
     for (const conflict of (session.conflicts || []).filter(c => c.problemId === selected)) {
       const compare = el('details', 'answer-card');
@@ -336,10 +317,9 @@ export async function bootStudentWorkspace(monaco, root, legacyHome) {
     ide.setMenus([
       { label: '파일', items: [
         { label: '저장', shortcut: 'Ctrl+S', run: flush },
-        { label: '전체 결과 제출 파일 저장', run: () => submit.click(), disabled: preview },
+        { label: '제출 파일 저장', run: () => submit.click(), disabled: preview },
         { separator: true },
         { label: '수업 가져오기', run: async () => { if (busy) return; await flush(); const loaded = await api.invoke('student:import'); if (loaded) { session = loaded; selected = null; workspace(); } }, disabled: preview },
-        { label: '결과 파일에서 복원', run: async () => { if (busy) return; await flush(); const loaded = await api.invoke('student:restore'); if (loaded) { session = loaded; selected = null; workspace(); } }, disabled: preview },
         { separator: true },
         { label: preview ? '미리보기 닫기' : '학습 공간으로', run: async () => { if (busy) return; if (preview) window.close(); else await home(); } }
       ] },
@@ -364,8 +344,7 @@ export async function bootStudentWorkspace(monaco, root, legacyHome) {
       ] },
       { label: '설정', items: [
         { label: '앱 설정', shortcut: 'Ctrl+,', run: () => openAppSettings({ role: 'student' }) },
-        { label: '편집기 설정', run: () => { ide.showView('properties'); workbench.preferences.open = true; } },
-        { label: '프로필 전환', run: chooseProfile, disabled: preview }
+        { label: '편집기 설정', run: () => { ide.showView('properties'); workbench.preferences.open = true; } }
       ] }
     ]);
     ide.setStatus('problem', `${active.lesson.title} › ${problem.title}`);
@@ -375,7 +354,8 @@ export async function bootStudentWorkspace(monaco, root, legacyHome) {
     ide.setStatus('save', '자동 저장 켜짐', { side: 'right' });
     if (session.selectedProblem !== selected) { session.selectedProblem = selected; save().catch(showError); }
   }
-  studentRoots.set(root, chooseProfile);
-  if (preview) { student = appInfo.profile; globalThis.classtimeSettingsScope = 'preview'; session = await api.invoke('student:open', { id: appInfo.workspaceId }); workspace(); }
-  else await chooseProfile();
+  studentRoots.set(root, beginLearning);
+  globalThis.classtimeSettingsScope = preview ? 'preview' : 'student-local';
+  if (preview) await openRecent({ id: appInfo.workspaceId });
+  else await beginLearning();
 }

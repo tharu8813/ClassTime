@@ -63,4 +63,20 @@ test('교사는 문제 메타데이터·예제를 저장하고 세 종류 테스
   assert.deepEqual(p.examples, [{ input: '한글', output: '<script>표시만</script>' }]);
   assert.equal(p.tests.length, 6); assert.equal(new Set(p.tests.map(item => item.id)).size, 6);
   for (let i = 0; i < 6; i += 2) { const { id: a, ...before } = p.tests[i], { id: b, ...after } = p.tests[i + 1]; assert.deepEqual(after, before); }
+
+  await click(host.find(node => node.textContent === '+ Python 문제 추가'));
+  await click(host.find(node => node.textContent === '+ 함수 테스트'));
+  await click(host.find(node => node.textContent === '+ unittest 테스트'));
+  assert.ok(!host.find(node => node.textContent === '+ 클래스/JUnit 테스트'));
+  await click(host.find(node => node.textContent === '+ C# 문제 추가'));
+  await click(host.find(node => node.textContent === '+ 메서드 테스트'));
+  assert.ok(!host.find(node => node.textContent === '+ unittest 테스트'));
+  await flushWorkspace();
+  const [, python, csharp] = saved.lessons[0].problems;
+  assert.equal(python.settings.language, 'python');
+  assert.equal(python.files[0].path, 'main.py');
+  assert.deepEqual(python.tests.map(test => [test.type, test.visibility]), [['method', 'public'], ['unittest', 'private']]);
+  assert.equal(csharp.settings.language, 'csharp');
+  assert.equal(csharp.files[0].path, 'Program.cs');
+  assert.deepEqual(csharp.tests.map(test => test.type), ['method']);
 });

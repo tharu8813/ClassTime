@@ -8,7 +8,9 @@ export async function renderGradebook(outer, monaco) {
   let data;
   try { data = await api.invoke('teacher:gradebook'); } catch { page.append(el('p', '', '워크스페이스 탭에서 교사의 작업 파일을 먼저 열어 주세요.')); return; }
   const selected = new Set(), top = el('div', 'row-buttons');
-  page.append(el('h2', '', '학생 승인 · 공식 성적'), el('p', 'muted', '파일을 받은 순서로 제출 이력을 표시합니다. 공식 점수는 교사 테스트로 검증한 결과이며 승인 전에는 성적을 확정하지 않습니다.'), top);
+  page.append(el('h2', '', '학생 승인 · 공식 성적'));
+  if (data.workspace) page.append(el('p', 'muted', `열린 워크스페이스 · ${data.workspace.title}`));
+  page.append(top);
   const refresh = async () => { if (!page.isConnected) return; disposeGradebook(); clear(page); page.remove(); await renderGradebook(outer, monaco); };
   top.append(action('제출 파일 가져오기 · 자동 재채점', async () => {
     const status = el('p', '', '제출 파일을 검사하고 재채점하고 있습니다…'); page.append(status);
@@ -22,11 +24,14 @@ export async function renderGradebook(outer, monaco) {
   const exportScope = el('select', 'field-input gradebook-export-scope'); exportScope.setAttribute('aria-label', '성적표 내보내기 범위');
   for (const [value, label] of [['latest', '승인 학생별 최신 제출'], ['all', '전체 제출 이력']]) { const option = el('option', '', label); option.value = value; exportScope.append(option); }
   exportScope.value = 'latest';
-  top.append(exportScope, action('공식 성적표 CSV 저장', async () => {
+  const exportOptions = el('details', 'answer-card'), exportActions = el('div', 'row-buttons');
+  exportOptions.append(el('summary', '', '성적표 내보내기'), exportActions);
+  exportActions.append(exportScope, action('공식 성적표 CSV 저장', async () => {
     const result = await api.invoke('teacher:export-csv', { scope: exportScope.value });
     if (result) toast(`${result.count}개 기록을 CSV로 저장했습니다.`, 'success');
   }, 'button subtle'));
-  page.append(el('p', 'small-muted', '학생별 최신 제출은 접수 순서 기준입니다. 미승인·미확정 점수는 비워 두며, 최신 제출의 점수가 없다고 이전 제출 점수로 채우지 않습니다.'));
+  exportOptions.append(el('p', 'small-muted', '학생별 최신 제출은 접수 순서 기준입니다. 미승인·미확정 점수는 비워 둡니다.'));
+  page.append(exportOptions);
   const comparisonHost = el('section', 'result-cards'); page.append(comparisonHost);
   const registration = el('details', 'test-card'); registration.append(el('summary', '', '학생 등록'));
   const fields = Object.fromEntries([['name', '이름'], ['className', '반'], ['number', '번호']].map(([key, label]) => [key, labeled(label)]));

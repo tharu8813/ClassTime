@@ -47,6 +47,13 @@ class LearningStore {
     } catch (error) { rollback(this.db); throw error; }
   }
   list(profileId) { return this.db.prepare('SELECT workspace_id AS id, document, updated_at AS updatedAt FROM sessions WHERE profile_id = ? ORDER BY updated_at DESC').all(profileId).map(r => ({ id: r.id, title: JSON.parse(r.document).workspace.title, updatedAt: r.updatedAt })); }
+  localWorkspaces(workspaceId = null) {
+    return this.db.prepare(`SELECT profile_id AS ownerId, workspace_id AS id, document, updated_at AS updatedAt
+      FROM sessions WHERE (? IS NULL OR workspace_id = ?) ORDER BY updated_at DESC, rowid DESC`).all(workspaceId, workspaceId).map(({ document, ...row }) => {
+      const { profile: student, workspace } = JSON.parse(document);
+      return { ...row, title: workspace.title, name: student.name };
+    });
+  }
   get(profileId, workspaceId) {
     const row = this.db.prepare('SELECT document FROM sessions WHERE profile_id = ? AND workspace_id = ?').get(profileId, workspaceId);
     return row ? JSON.parse(row.document) : null;

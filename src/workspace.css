@@ -728,3 +728,14 @@ html[data-reduced-motion='true'] *::after {
 .run-diagnostic.err .run-diagnostic-icon { color: #f48771; }
 .run-diagnostic.warn .run-diagnostic-icon { color: #d7ba7d; }
 .run-diagnostic-where { font-family: var(--font-mono, Consolas, monospace); opacity: .8; }
+
+/* Custom window frame (Windows): the caption buttons are an overlay on the right of the title bar
+   (env(titlebar-area-*) from Window Controls Overlay); content stays clear of them. */
+.ide-titlebar, .app-header {
+  padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 8px);
+  -webkit-app-region: drag;
+  user-select: none;
+}
+.ide-titlebar :is(button, a, input, select, textarea, [role="menuitem"], .ide-menu, .ide-title-actions > *),
+.app-header :is(button, a, input, select, textarea) { -webkit-app-region: no-drag; }
+.ide-window-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }

@@ -162,7 +162,7 @@ function normalizeWorkspace(raw) {
             check(result.libraries.some(lib => lib.id === value), '연결된 JAR이 없습니다.'); return value;
           }),
           tests: list(p.tests ?? [], 100, '테스트').map(t => {
-            check(record(t) && ['console', 'method', 'junit', 'gui'].includes(t.type) && ['public', 'private'].includes(t.visibility), '테스트 형식 오류');
+            check(record(t) && ['console', 'method', 'junit', 'unittest', 'gui'].includes(t.type) && ['public', 'private'].includes(t.visibility), '테스트 형식 오류');
             check(Number.isFinite(t.weight) && t.weight > 0 && t.weight <= 10000 && typeof t.required === 'boolean', '테스트 배점 오류');
             const test = { id: id(t.id), type: t.type, visibility: t.visibility, weight: t.weight, required: t.required };
             if (t.type === 'console') {
@@ -194,6 +194,10 @@ function normalizeWorkspace(raw) {
               check(text(t.className, 200) && /^(?:[A-Za-z_$][\w$]*\.)*[A-Za-z_$][\w$]*$/.test(t.className) && text(t.source, 150000), '고급 테스트 코드 오류');
               return { ...test, className: t.className, source: t.source };
             }
+            if (t.type === 'unittest') {
+              check(text(t.source, 150000), 'Python unittest 테스트 코드 오류');
+              return { ...test, source: t.source };
+            }
             check(text(t.className, 200) && /^(?:[A-Za-z_$][\w$]*\.)*[A-Za-z_$][\w$]*$/.test(t.className) && text(t.methodName, 100) && /^[A-Za-z_$][\w$]*$/.test(t.methodName), '메서드 테스트 오류');
             check(Array.isArray(t.arguments) && t.arguments.length <= 30 && text(JSON.stringify(t.arguments), 10000), '메서드 인수 오류');
             check(t.expected !== undefined && text(JSON.stringify(t.expected), 10000), '기대 반환값 오류');
@@ -211,12 +215,13 @@ function normalizeWorkspace(raw) {
       }) };
   });
   for (const lesson of result.lessons) for (const problem of lesson.problems) {
+    const language = resolveSettings(result, lesson, problem).language;
+    check(language === 'python' || !problem.tests.some(t => t.type === 'unittest'), 'unittest 테스트는 Python 문제에서만 쓸 수 있습니다.');
     const usesDb = problem.externalIde?.enabled && problem.externalIde.database.engine !== 'none';
     check(usesDb || !problem.tests.some(t => t.database), 'DB 검사는 DB를 쓰는 외부 IDE 문제에서만 쓸 수 있습니다.');
     check(problem.externalIde?.enabled || !problem.tests.some(t => t.type === 'gui'), '화면 테스트는 외부 IDE(Eclipse·Visual Studio) 문제에서만 쓸 수 있습니다.');
     if (!problem.externalIde?.enabled) continue;
     check(problem.tests.every(t => t.type === 'console' || t.type === 'gui'), '외부 IDE 문제는 콘솔 테스트와 화면 테스트만 쓸 수 있습니다. 메서드·JUnit 테스트를 지우세요.');
-    const language = resolveSettings(result, lesson, problem).language;
     check(language === 'java' || language === 'csharp', '외부 IDE 풀이는 Java(Eclipse)와 C#(Visual Studio) 문제만 지원합니다.');
   }
   check(Buffer.byteLength(JSON.stringify(result)) <= 10_000_000, '워크스페이스가 10MB를 초과합니다.');

@@ -1,7 +1,7 @@
 'use strict';
 const { openWorkspace } = require('../core/workspace-store.cjs');
 const { newSession, updateCodes, locate, sources, beginAttempt, finishAttempt, availability, feedback } = require('../core/learning.cjs');
-const { judgeJava, runJava } = require('../core/java-engine.cjs');
+const { judge, runProblem, supportsGrading } = require('../core/runtime/judge.cjs');
 function registerPreviewHandlers(ipcMain, workspaceApi, getToolchains, createWindow) {
   const previews = new Map();
   const requirePreview = event => { const preview = previews.get(event.sender.id); if (!preview) throw new Error('학생 미리보기 창에서만 사용할 수 있습니다.'); return preview; };
@@ -28,15 +28,17 @@ function registerPreviewHandlers(ipcMain, workspaceApi, getToolchains, createWin
   for (const mode of ['run', 'check']) ipcMain.handle(`preview:${mode}`, async (event, p) => {
     const preview = requirePreview(event), { session } = preview;
     if (preview.execution) throw new Error('이미 실행 중입니다.');
-    const { lesson, problem, settings } = locate(session, p?.problemId);
+    const { problem, settings } = locate(session, p?.problemId);
     if (!session.progress[problem.id].unlocked) throw new Error('잠긴 문제입니다.');
+    if (problem.externalIde?.enabled) throw new Error('외부 IDE 문제는 교사 편집기에서 [열어 보기]와 [학생 로컬 테스트]를 사용하세요.');
+    if (!supportsGrading(settings.language)) throw new Error('학생 미리보기 실행과 채점은 Java·Python·C#을 지원합니다.');
     if (!problem.tests.length && mode === 'check') throw new Error('학생 로컬 테스트가 없습니다.');
     const attempt = mode === 'check' ? beginAttempt(session, problem.id) : null;
     const controller = new AbortController(); preview.execution = controller;
     let result;
     try {
       const options = { files: attempt?.files || sources(session, problem), settings, libraries: session.workspace.libraries.filter(l => problem.libraryIds.includes(l.id)), toolchains: getToolchains(), signal: controller.signal };
-      try { result = mode === 'check' ? await judgeJava({ ...options, problem, tests: problem.tests }) : await runJava({ ...options, input: p.input || '' }); }
+      try { result = mode === 'check' ? await judge({ ...options, problem, tests: problem.tests }) : await runProblem({ ...options, input: p.input || '' }); }
       catch (error) { result = { passed: false, score: null, infrastructure: true, error: error.message, details: [] }; }
       if (attempt) finishAttempt(session, problem.id, attempt.id, result);
       return { result: attempt ? feedback(result, settings.feedback) : result, session: structuredClone(session), availability: availability(session, problem.id) };
