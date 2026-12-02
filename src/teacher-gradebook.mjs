@@ -1,6 +1,9 @@
 import { api, el, action, labeled, clear, showError, toast, badge } from './shared/dom.mjs';
 import { describeVerifications, runtimeSummary } from './shared/verification-view.mjs';
 import { readIdeSettings } from './shared/ide-settings.mjs';
+// Same wording as the CSV export (core/gradebook.cjs exportRows).
+const STATUS_LABEL = { verified: '검증 완료', unavailable: '검증 불가', 'pending-approval': '승인 대기', 'pending-verification': '검증 대기', rejected: '등록 거절' };
+const statusLabel = status => STATUS_LABEL[status] || status;
 let diff = null, models = [];
 export function disposeGradebook() { diff?.dispose(); diff = null; models.forEach(m => m.dispose()); models = []; }
 export async function renderGradebook(outer, monaco) {
@@ -80,7 +83,7 @@ export async function renderGradebook(outer, monaco) {
   if (!data.records.length) list.append(el('p', 'muted', '가져온 제출이 없습니다. 제출 파일을 가져오면 공식 점수와 코드 비교를 확인할 수 있습니다.'));
   for (const record of data.records) {
     const card = el('details', 'result-card'), summary = el('summary', 'result-summary');
-    summary.append(el('strong', '', `${record.profile.name} · 제출 ${record.sequence}`), el('span', '', record.studentId && record.score !== null ? `공식 ${record.score}점 · ${record.status}` : `미확정 · ${record.status}`), el('span', 'muted', new Date(record.receivedAt).toLocaleString()));
+    summary.append(el('strong', '', `${record.profile.name} · 제출 ${record.sequence}`), el('span', '', record.studentId && record.score !== null ? `공식 ${record.score}점 · ${statusLabel(record.status)}` : `미확정 · ${statusLabel(record.status)}`), el('span', 'muted', new Date(record.receivedAt).toLocaleString()));
     card.append(summary);
     const compare = labeled('코드 비교 대상으로 선택'); compare.input.type = 'checkbox'; compare.input.addEventListener('change', () => { if (compare.input.checked) selected.add(record.id); else selected.delete(record.id); }); card.append(compare.wrap);
     card.append(action('배포 당시 기준 재채점', async () => { await api.invoke('teacher:regrade', { id: record.id }); await refresh(); }, 'button subtle'),
@@ -89,7 +92,7 @@ export async function renderGradebook(outer, monaco) {
         const history = await api.invoke('teacher:verification-history', { id: record.id }), host = el('div', 'result-cards');
         for (const { verification, runtimeLabel, changed } of describeVerifications(history)) {
           const entry = el('details', 'answer-card');
-          const summaryRow = el('summary', '', `${new Date(verification.createdAt).toLocaleString()} · ${verification.status} · ${verification.score ?? '검증 불가'}점`);
+          const summaryRow = el('summary', '', `${new Date(verification.createdAt).toLocaleString()} · ${statusLabel(verification.status)} · ${verification.score ?? '검증 불가'}점`);
           summaryRow.append(el('span', 'small-muted', ` ${runtimeLabel}`));
           // A score produced on a different JDK is not comparable, so say so instead of hiding it.
           if (changed) summaryRow.append(badge('실행 환경 다름', 'warn'));
