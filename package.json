@@ -15,7 +15,8 @@
     "debug:student": "npm run build:ui && electron --inspect=9229 --remote-debugging-port=9222 . --student --devtools",
     "debug:teacher": "npm run build:ui && electron --inspect=9229 --remote-debugging-port=9222 . --teacher --devtools",
     "dist:student": "node scripts/package-windows.cjs student",
-    "dist:teacher": "node scripts/package-windows.cjs teacher"
+    "dist:teacher": "node scripts/package-windows.cjs teacher",
+    "dist:windows": "node scripts/package-windows.cjs all"
   },
   "dependencies": {
     "marked": "14.0.0",

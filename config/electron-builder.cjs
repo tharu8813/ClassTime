@@ -28,11 +28,5 @@ module.exports = {
       { from: 'vendor/dotnet', to: 'dotnet', filter: ['**/*'] }
     ])
   ],
-  win: { target: ['nsis'], signAndEditExecutable: true, icon: `electron/icons/${role}.ico` },
-  nsis: {
-    oneClick: false, allowToChangeInstallationDirectory: true,
-    // The desktop shortcut is a checkbox page in config/installer.nsh (silent: --no-desktop-shortcut to skip it).
-    createDesktopShortcut: false, include: 'config/installer.nsh',
-    installerLanguages: ['ko_KR'], language: '1042'
-  }
+  win: { target: ['dir'], icon: `electron/icons/${role}.ico` }
 };
