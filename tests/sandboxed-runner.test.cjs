@@ -112,19 +112,19 @@ async function interactive(t, code, options = {}) {
   fs.writeFileSync(path.join(dir, 'main.py'), code);
   const session = await spawnInSandbox({ binary: path.join(ctx.toolchains.python, 'python.exe'), args: ['-E', '-s', '-B', '-u', '-X', 'utf8', path.join(dir, 'main.py')],
     cwd: dir, roots: [ctx.toolchains.python], language: 'python', helper: ctx.helper, ...options });
-  let output = '';
+  let output = '', errors = '';
   session.stdout.setEncoding('utf8'); session.stdout.on('data', chunk => { output += chunk; });
-  session.stderr.setEncoding('utf8'); session.stderr.on('data', chunk => { output += chunk; });
+  session.stderr.setEncoding('utf8'); session.stderr.on('data', chunk => { errors += chunk; });
   const waitFor = async (text, ms = 10_000) => {
     const end = Date.now() + ms;
-    while (!output.includes(text)) { if (Date.now() > end) throw new Error(`출력 대기 시간 초과: ${JSON.stringify(output)}`); await new Promise(r => setTimeout(r, 20)); }
+    while (!output.includes(text)) { if (Date.now() > end) throw new Error(`출력 대기 시간 초과: ${JSON.stringify({ stdout: output, stderr: errors })}`); await new Promise(r => setTimeout(r, 20)); }
   };
-  return { session, waitFor, output: () => output };
+  return { session, waitFor, output: () => output, errors: () => errors };
 }
 
 test('대화형 격리 실행: 입력 전에 프롬프트가 보이고, 입력 대기는 CPU 시간을 쓰지 않는다', { skip: !win }, async t => {
   if (skip()) return t.skip(skip());
-  const { session, waitFor, output } = await interactive(t, 'name = input("이름: ")\nprint("안녕", name)\nage = input("나이: ")\nprint("내년", int(age) + 1)\n', { cpuTimeMs: 1000 });
+  const { session, waitFor, output, errors } = await interactive(t, 'import sys\nname = input("이름: ")\nprint("안녕", name)\nage = input("나이: ")\nprint("내년", int(age) + 1)\nprint("stderr marker", file=sys.stderr)\n', { cpuTimeMs: 1000 });
   await waitFor('이름: ');
   assert.equal(output().includes('안녕'), false, '입력하기 전에는 다음 줄이 나오지 않는다');
   await new Promise(r => setTimeout(r, 1500)); // waiting longer than the CPU budget must be fine
@@ -134,6 +134,9 @@ test('대화형 격리 실행: 입력 전에 프롬프트가 보이고, 입력 �
   const result = await session.result;
   assert.equal(result.exitCode, 0, JSON.stringify(result)); assert.equal(result.cpuLimited, false); assert.equal(result.isolated, true);
   assert.equal(output().replace(/\r/g, ''), '이름: 안녕 민수\n나이: 내년 17\n');
+  // Some CPython versions cannot resolve a sandbox DOS-device alias at startup.
+  // Keep that warning visible on stderr; do not mix it with stdout or hide other errors.
+  assert.match(errors().replace(/\r/g, ''), /^(?:Failed to find real location of [D-Z]:\\python\.exe\n)?stderr marker\n$/i);
 });
 
 test('대화형 격리 실행: CPU 한도와 중지를 구분해 보고한다', { skip: !win }, async t => {
@@ -162,4 +165,21 @@ test('격리가 필요한데 Python·.NET 실행 환경이 없으면 설치 위�
   const { executeCode } = require('../core/multi-runner.cjs');
   await assert.rejects(executeCode({ language: 'python', code: 'print(1)', toolchains: { requireIsolation: true, sandboxHelper: 'x' } }), /앱 설정 › 실행 환경/);
   await assert.rejects(executeCode({ language: 'csharp', code: '', toolchains: { requireIsolation: true, sandboxHelper: 'x', csharp: path.join(os.tmpdir(), 'missing-dotnet') } }), /앱 설정 › 실행 환경/);
+});
+
+
+test('컴파일 진단은 원래 C: 경로와 임시 드라이브 경로를 숨기고 오류 내용은 유지한다', () => {
+  const { cleanPaths } = require('../core/sandboxed-runner.cjs');
+  const paths = [
+    'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\ct-csharp-test\\Program.cs',
+    'Z:\\Program.cs',
+    'c:/Users/한글 경로/Program.cs'
+  ];
+  for (const source of paths) {
+    const message = ' error CS1002: ; expected';
+    assert.equal(cleanPaths(source + '(1,23):' + message), 'Program.cs(1,23):' + message);
+  }
+  const other = 'error: C:\\data\\Program.cs is missing';
+  assert.equal(cleanPaths(other), other);
+  assert.equal(cleanPaths('Program.cs(1,23): error CS1002: ; expected'), 'Program.cs(1,23): error CS1002: ; expected');
 });

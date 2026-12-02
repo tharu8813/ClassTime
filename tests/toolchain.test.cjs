@@ -189,8 +189,12 @@ test('관리자는 PC 런타임을 전용 저장소로 가져와 검증·활성�
   assert.deepEqual((await fs.readdir(store.dir('staging'))), []);
   assert.deepEqual(await fs.readdir(source).then(names => names.sort()), ['DLLs', 'Lib', 'include', 'python.exe'].filter(n => fsSync.existsSync(path.join(source, n))).sort(), '원본은 그대로');
 
-  // Same folder again → same build, no duplicate.
+  // Same folder again, including a different path to it → same build, no duplicate.
   assert.equal((await manager.importDetected('python', source, '3.13.5', { manual: true })).id, record.id);
+  const alias = path.join(root, 'python-alias');
+  await fs.symlink(source, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  assert.equal((await manager.importDetected('python', alias, '3.13.5', { manual: true })).id, record.id);
+  assert.throws(() => manager.importDetected('python', alias, '3.99.0', { manual: true }), /찾지 못했습니다/);
   assert.equal((await store.list()).length, 1);
 
   const verified = await manager.verify(record.id); assert.equal(verified.ok, true);

@@ -49,8 +49,9 @@ function csharpBootstrap() {
 }`;
 }
 
-// Compiler messages mention the sandbox's temporary drive letter; students should see "Program.cs(3,5)".
-const cleanPaths = text => String(text || '').replace(/\b[D-Z]:\\(?:[^\\\r\n:]+\\)*(?=[^\\\r\n]+\.(?:cs|py)\b)/g, '');
+// Roslyn may resolve a mapped drive back to its original (even 8.3) Windows path.
+// Strip only absolute source-path prefixes in diagnostics, not paths inside messages.
+const cleanPaths = text => String(text || '').replace(/^([ \t]*)[A-Z]:[\\/](?:[^\\/\r\n:]+[\\/])*(?=[^\\/\r\n:]+\.(?:cs|py)(?:\(|:))/gim, '$1');
 
 async function withSandbox({ language, code, toolchains, signal }, callback) {
   if (typeof code !== 'string' || code.length > 150000) throw new Error('코드는 150,000자 이하여야 합니다.');

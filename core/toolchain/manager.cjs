@@ -10,6 +10,13 @@ const { createDetector } = require('./detector.cjs');
 const { createInstaller } = require('./installer.cjs');
 const { inspect } = require('./layout.cjs');
 
+// A selected folder can use an 8.3 path or junction while detection returns its real path.
+function folderKey(folder, platform) {
+  let resolved;
+  try { resolved = fsSync.realpathSync.native(folder); } catch { resolved = path.resolve(folder); }
+  return platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
 function defaultStoreRoot({ env = process.env, platform = process.platform, fallback } = {}) {
   if (env.CLASSTIME_TOOLCHAINS) return path.resolve(env.CLASSTIME_TOOLCHAINS);
   if (platform === 'win32' && env.LOCALAPPDATA) return path.join(env.LOCALAPPDATA, 'ClassTime', 'toolchains');
@@ -85,7 +92,8 @@ class ToolchainManager {
   /** Import a detected runtime (root + version must come from the latest detection) or a hand-picked folder. */
   importDetected(language, root, version, { onProgress, manual = false } = {}) {
     const candidates = manual ? this.detector.inspectFolder(language, root) : (this.detection?.[language] || []);
-    const inspected = candidates.find(item => path.resolve(item.root).toLowerCase() === path.resolve(root).toLowerCase() && (!version || item.version === version));
+    const selected = folderKey(root, this.platform);
+    const inspected = candidates.find(item => folderKey(item.root, this.platform) === selected && (!version || item.version === version));
     if (!inspected) throw new Error(manual ? '선택한 폴더에서 사용할 수 있는 실행 환경을 찾지 못했습니다.' : '감지된 실행 환경 목록에 없는 경로입니다. 다시 검색하세요.');
     if (!inspected.complete) throw new Error(`필요한 파일이 없습니다: ${inspected.missing.join(', ')}`);
     return this.runJob(language, signal => this.installer.importFolder(language, inspected, { signal, onProgress }));
