@@ -53,7 +53,7 @@ test('교사는 문제 메타데이터·예제를 저장하고 세 종류 테스
   await click(host.find(node => node.textContent === '예제 추가'));
   edit('예제 입력', '한글'); edit('예제 출력', '<script>표시만</script>');
   for (const type of ['console', 'method', 'junit']) {
-    const card = host.find(node => node.tag === 'div' && node.children.some(child => child.textContent === '테스트 복제')
+    const card = host.find(node => node.tag === 'details' && node.children.some(child => child.textContent === '테스트 복제')
       && node.children.some(child => child.tag === 'label' && child.children.some(part => part.textContent === (type === 'console' ? '입력' : type === 'method' ? '대상 클래스' : '테스트 클래스'))));
     await click(card.children.find(child => child.textContent === '테스트 복제'));
   }

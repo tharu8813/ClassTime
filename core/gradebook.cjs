@@ -37,15 +37,21 @@ class Gradebook {
       return { id: manifest.id, duplicate: true };
     }
     const student = this.db.prepare('SELECT * FROM students WHERE id = ?').get(session.profile.id);
-    const approved = student?.status === 'approved' && identity(JSON.parse(student.document)) === identity(session.profile);
+    const stored = student ? JSON.parse(student.document) : null;
+    // The student's .classtime signing key (docs/FILE_FORMAT.md): the first key seen for a student ID is kept;
+    // a submission signed with another key came from another file and waits for the teacher's approval.
+    const signer = imported.signer || null;
+    const signature = !signer ? 'unsigned' : !stored?.publicKey || stored.publicKey === signer.publicKey ? 'signed' : 'key-changed';
+    const approved = student?.status === 'approved' && identity(stored) === identity(session.profile) && signature !== 'key-changed';
     this.db.exec('BEGIN IMMEDIATE');
     try {
-      if (!student) this.db.prepare('INSERT INTO students VALUES(?, ?, ?)').run(session.profile.id, JSON.stringify(session.profile), 'pending');
+      if (!student) this.db.prepare('INSERT INTO students VALUES(?, ?, ?)').run(session.profile.id, JSON.stringify({ ...session.profile, ...(signer ? { publicKey: signer.publicKey } : {}) }), 'pending');
+      else if (signer && !stored.publicKey) this.db.prepare('UPDATE students SET document = ? WHERE id = ?').run(JSON.stringify({ ...stored, publicKey: signer.publicKey }), student.id);
       this.db.prepare('INSERT INTO submissions VALUES(?, ?, ?, ?, ?, ?, ?, NULL, ?)').run(manifest.id, session.profile.id,
-        approved ? session.profile.id : null, workspaceId, JSON.stringify(session), JSON.stringify(manifest), new Date().toISOString(), approved ? 'pending-verification' : 'pending-approval');
+        approved ? session.profile.id : null, workspaceId, JSON.stringify(session), JSON.stringify({ ...manifest, signature }), new Date().toISOString(), approved ? 'pending-verification' : 'pending-approval');
       this.db.exec('COMMIT');
     } catch (error) { rollback(this.db); throw error; }
-    return { id: manifest.id, duplicate: false };
+    return { id: manifest.id, duplicate: false, signature };
   }
   submission(id) {
     const row = this.db.prepare('SELECT rowid AS sequence, * FROM submissions WHERE id = ?').get(id);
@@ -54,7 +60,8 @@ class Gradebook {
   }
   students() { return this.db.prepare('SELECT * FROM students ORDER BY rowid').all().map(row => ({ ...JSON.parse(row.document), status: row.status })); }
   records() {
-    return this.db.prepare('SELECT rowid AS sequence, id, profile_id AS profileId, student_id AS studentId, received_at AS receivedAt, score, status, document FROM submissions ORDER BY rowid DESC').all().map(({ document, ...row }) => ({ ...row, profile: JSON.parse(document).profile }));
+    return this.db.prepare('SELECT rowid AS sequence, id, profile_id AS profileId, student_id AS studentId, received_at AS receivedAt, score, status, document, manifest FROM submissions ORDER BY rowid DESC').all()
+      .map(({ document, manifest, ...row }) => ({ ...row, profile: JSON.parse(document).profile, signature: JSON.parse(manifest).signature || 'unsigned' }));
   }
   approve(profileId, targetId = profileId, reject = false) {
     const student = this.db.prepare('SELECT * FROM students WHERE id = ?').get(targetId);
@@ -74,7 +81,9 @@ class Gradebook {
   }
   editStudent(raw) {
     const checked = require('./learning.cjs').profile(raw);
-    this.db.prepare('INSERT INTO students VALUES(?, ?, ?) ON CONFLICT(id) DO UPDATE SET document = excluded.document').run(checked.id, JSON.stringify(checked), 'approved');
+    const previous = this.db.prepare('SELECT document FROM students WHERE id = ?').get(checked.id);
+    const publicKey = previous ? JSON.parse(previous.document).publicKey : undefined;
+    this.db.prepare('INSERT INTO students VALUES(?, ?, ?) ON CONFLICT(id) DO UPDATE SET document = excluded.document').run(checked.id, JSON.stringify({ ...checked, ...(publicKey ? { publicKey } : {}) }), 'approved');
     return checked;
   }
   approvalHistory() { return this.db.prepare('SELECT * FROM approvals ORDER BY rowid DESC').all(); }

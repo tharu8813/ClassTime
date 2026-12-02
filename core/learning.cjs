@@ -7,7 +7,9 @@ function profile(raw) {
   assert(raw && typeof raw === 'object', '학생 정보 오류');
   for (const key of ['name', 'className', 'number']) assert(typeof raw[key] === 'string' && raw[key].trim() && raw[key].length <= 100 && !/[\x00-\x1f]/.test(raw[key]), '이름·반·번호를 모두 입력하세요.');
   assert(typeof raw.id === 'string' && /^[\w-]{1,100}$/.test(raw.id), '학생 프로필 ID 오류');
-  return { id: raw.id, name: raw.name.trim(), className: raw.className.trim(), number: raw.number.trim() };
+  // 학년 (grade) came with the .classtime identity (docs/FILE_FORMAT.md); older profiles have none.
+  if (raw.grade !== undefined && raw.grade !== null && raw.grade !== '') assert(typeof raw.grade === 'string' && raw.grade.trim() && raw.grade.length <= 20 && !/[\x00-\x1f]/.test(raw.grade), '학년을 확인하세요.');
+  return { id: raw.id, name: raw.name.trim(), ...(raw.grade ? { grade: raw.grade.trim() } : {}), className: raw.className.trim(), number: raw.number.trim() };
 }
 function newSession(student, workspace, distribution) {
   const session = { schemaVersion: 1, profile: profile(student), workspace: normalizeWorkspace(workspace), distribution,

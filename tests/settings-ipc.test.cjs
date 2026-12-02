@@ -42,8 +42,9 @@ test('데이터 검사는 교사 DB를 변경하지 않고 손상과 미선택�
   await fs.writeFile(app.state.workspace, 'broken'); assert.equal(app.invoke('settings:check-data').ok, false);
 });
 
-test('학생 데이터 검사는 기존 프로필 DB를 변경하지 않는다', async t => {
-  const app = await setup(t, 'student'); app.bind(); assert.equal(app.invoke('settings:check-data').ok, false);
+test('학생 데이터 검사: 학습 파일 안내, 이전 버전 DB는 변경하지 않고 검사', async t => {
+  const app = await setup(t, 'student'); app.bind();
+  const message = app.invoke('settings:check-data'); assert.equal(message.ok, true); assert.match(message.message, /\.classtime/);
   const { LearningStore } = require('../core/learning-store.cjs'), filename = path.join(app.root, 'learning.sqlite');
   const store = new LearningStore(filename); store.addProfile({ name: '학생', className: '1', number: '1' }); store.close();
   const before = await fs.readFile(filename); assert.equal(app.invoke('settings:check-data').ok, true); assert.deepEqual(await fs.readFile(filename), before);

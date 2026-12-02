@@ -31,6 +31,9 @@ SetupIconFile=..\electron\icons\{#AppRole}.ico
 OutputDir=..\release\windows
 OutputBaseFilename={#DownloadName}-{#AppVersion}-x64-Setup
 Compression=lzma2
+#if AppRole == "student"
+ChangesAssociations=yes
+#endif
 SolidCompression=yes
 
 [Languages]
@@ -42,6 +45,15 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "..\release\{#AppRole}\win-unpacked\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+#if AppRole == "student"
+[Registry]
+; .classtime opens in ClassTime Student (per user; no administrator rights needed).
+Root: HKCU; Subkey: "Software\Classes\.classtime"; ValueType: string; ValueName: ""; ValueData: "ClassTime.Lesson"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\ClassTime.Lesson"; ValueType: string; ValueName: ""; ValueData: "ClassTime Lesson"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\ClassTime.Lesson\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#AppExe},0"
+Root: HKCU; Subkey: "Software\Classes\ClassTime.Lesson\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" ""%1"""
+#endif
 
 [Icons]
 Name: "{userprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; AppUserModelID: "{#AppId}"

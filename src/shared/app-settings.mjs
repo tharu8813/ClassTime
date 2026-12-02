@@ -54,8 +54,8 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
   }
   select(general, role === 'student' ? 'studentStart' : 'teacherStart', '앱 시작 화면', role === 'student'
     ? [['home', '학습 공간'], ['recent', '최근 수업 이어하기']]
-    : [['workspace', '워크스페이스'], ['gradebook', '공식 성적'], ['results', '이전 제출 결과']]);
-  if (role === 'teacher' && settings.teacherStart === 'edit') controls.get('teacherStart').value = 'workspace';
+    : [['workspace', '워크스페이스'], ['gradebook', '공식 성적']]);
+  if (role === 'teacher' && !['workspace', 'gradebook'].includes(settings.teacherStart)) controls.get('teacherStart').value = 'workspace';
   const appearance = section('appearance', '모양과 편집기', 'code');
   appearance.classList?.add('settings-appearance');
   select(appearance, 'theme', '테마', [['vs-dark', '어두운 테마'], ['vs', '밝은 테마'], ['hc-black', '고대비 테마']]);

@@ -5,7 +5,12 @@ const { profile, newSession, updateCodes, sources, solutionFiles, updateSession 
 const { checkSnapshot } = require('./external-ide/project-sync.cjs');
 const { sourceHash } = require('./java-engine.cjs');
 const assert = (value, message) => { if (!value) throw new Error(message); };
-async function createSubmission(session) {
+/**
+ * @param signer  the open .classtime file: { id, publicKey, sign(fields) } — the student's Ed25519 key signs the
+ *                content hash, workspace, distribution and student ID (docs/FILE_FORMAT.md). Older callers omit it.
+ */
+async function createSubmission(session, signer = null) {
+  assert(!signer || signer.id === session.profile.id, '제출 학생과 서명 키가 맞지 않습니다.');
   const workspace = structuredClone(session.workspace), missingLibraries = workspace.libraries.map(({ id, name, sha256, purpose }) => ({ id, name, sha256, purpose }));
   workspace.libraries = [];
   for (const lesson of workspace.lessons) for (const problem of lesson.problems) { problem.libraryIds = []; problem.teacherNotes = ''; problem.tests = problem.tests.filter(t => t.visibility === 'public'); }
@@ -18,7 +23,9 @@ async function createSubmission(session) {
     if (snapshot) entries.push({ path: `project/${problem.id}.json`, data: JSON.stringify(snapshot) });
   }
   return encodePackage('classtime.submission', entries, { workspaceId: workspace.id, distributionId: session.distribution.id,
-    distributionHash: session.distribution.contentHash, contentVersion: session.distribution.metadata.contentVersion, runtime: { platform: process.platform, node: process.versions.node } });
+    distributionHash: session.distribution.contentHash, contentVersion: session.distribution.metadata.contentVersion, runtime: { platform: process.platform, node: process.versions.node } },
+    { seal: signer ? contentHash => ({ student: { id: signer.id, publicKey: signer.publicKey },
+      signature: signer.sign({ contentHash, workspaceId: workspace.id, distributionId: session.distribution.id, studentId: signer.id }) }) : null });
 }
 async function readSubmission(buffer) {
   const decoded = await decodePackage(buffer, 'classtime.submission');
@@ -62,7 +69,16 @@ async function readSubmission(buffer) {
   session.missingLibraries = saved.missingLibraries;
   session.archived = Array.isArray(saved.archived) ? saved.archived : [];
   session.conflicts = Array.isArray(saved.conflicts) ? saved.conflicts : [];
-  return { session, manifest: decoded.manifest };
+  return { session, manifest: decoded.manifest, signer: checkSignature(decoded.manifest, student) };
+}
+/** The student's signature: null for an unsigned (older) submission; a wrong signature is rejected. */
+function checkSignature(manifest, student) {
+  const { student: signer, signature, workspaceId, distributionId } = manifest.metadata || {};
+  if (!signer && !signature) return null;
+  assert(signer && typeof signer.id === 'string' && signer.id === student.id && typeof signer.publicKey === 'string' && typeof signature === 'string', '제출 파일의 학생 서명 정보가 올바르지 않습니다.');
+  assert(require('./classtime-file.cjs').verify(signer.publicKey, signature, { contentHash: manifest.contentHash, workspaceId, distributionId, studentId: signer.id }),
+    '제출 파일의 학생 서명이 맞지 않습니다. 파일이 바뀌었을 수 있습니다.');
+  return { id: signer.id, publicKey: signer.publicKey };
 }
 function restoreSubmission(existing, imported) {
   assert(!existing || existing.workspace.id === imported.workspace.id, '워크스페이스가 다릅니다.');

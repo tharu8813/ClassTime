@@ -1,0 +1,56 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { createWorkspace } = require('../core/workspace.cjs');
+class Element extends EventTarget {
+  constructor(tag) { super(); this.tag = tag; this.children = []; this.dataset = {}; this.style = { setProperty() {} }; this.classList = { add() {}, toggle() {} }; this.isConnected = true; this.value = ''; }
+  append(...nodes) { for (const node of nodes) { node.parentElement = this; this.children.push(node); } }
+  prepend(...nodes) { this.children.unshift(...nodes); }
+  replaceChildren() { this.children = []; }
+  setAttribute() {}
+  remove() { if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(node => node !== this); }
+  all(predicate) { return [...(predicate(this) ? [this] : []), ...this.children.flatMap(node => node.all(predicate))]; }
+  find(predicate) { return this.all(predicate)[0]; }
+}
+const disposable = () => ({ dispose() {} });
+const monaco = {
+  KeyMod: { CtrlCmd: 1, Shift: 2, Alt: 4 }, KeyCode: new Proxy({}, { get: () => 1 }),
+  editor: {
+    create: () => ({ updateOptions() {}, setModel() {}, saveViewState() {}, restoreViewState() {}, onDidChangeCursorPosition: disposable, addAction: disposable, addCommand() {}, dispose() {} }),
+    createModel: () => ({ onDidChangeContent: disposable, dispose() {} }), setModelMarkers() {}, setTheme() {}
+  }
+};
+test('교사는 지금 코드의 실행 결과로 콘솔 테스트의 예상 출력을 채우고, 공개·비공개 테스트 수를 한눈에 본다', async t => {
+  const original = { window: global.window, document: global.document, localStorage: global.localStorage, confirm: global.confirm };
+  t.after(() => Object.assign(global, original));
+  const w = createWorkspace(); w.lessons.push({ id: 'l', title: '수업', settings: {}, problems: [{ id: 'p', title: '두 배', description: '', points: 10, type: 'console', settings: {},
+    files: [{ id: 'f', path: 'Main.java', content: 'class Main {}', readOnly: false }], tests: [
+      { id: 't1', type: 'console', visibility: 'public', input: '3', expectedOutput: '', weight: 2, required: true },
+      { id: 't2', type: 'console', visibility: 'private', input: '5', expectedOutput: '10\n', weight: 3, required: false }] }] });
+  let saved; const runs = [];
+  global.window = { addEventListener() {}, classTime: { invoke: async (channel, payload) => {
+    if (channel === 'workspace:recent') return [];
+    if (channel === 'workspace:create') return { workspace: structuredClone(w), revision: 1 };
+    if (channel === 'workspace:save') { saved = structuredClone(payload.workspace); return { revision: payload.revision + 1 }; }
+    if (channel === 'workspace:execute') { runs.push(payload); return { stage: 'run', stdout: String(Number(payload.input) * 2) + '\n', stderr: '', exitCode: 0 }; }
+    throw new Error(channel);
+  } } };
+  const host = new Element('main'); global.document = { createElement: tag => new Element(tag), createElementNS: (_namespace, tag) => new Element(tag), getElementById: () => host, body: host };
+  global.localStorage = { getItem: () => null, setItem() {} }; global.confirm = () => true;
+  const { renderTeacherWorkspace, flushWorkspace, disposeWorkspaceEditor } = await import('../src/teacher-workspace.mjs');
+  t.after(disposeWorkspaceEditor);
+  renderTeacherWorkspace(host, monaco);
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  const click = async node => { node.dispatchEvent(new Event('click')); for (let i = 0; i < 5; i++) await settle(); };
+  await click(host.find(node => node.textContent === '새 워크스페이스'));
+  const summary = host.find(node => node.className === 'test-summary');
+  const value = label => summary.children.find(item => item.children?.some(child => child.textContent === label))?.children[0].textContent;
+  assert.equal(value('학생 공개'), '1'); assert.equal(value('비공개'), '1'); assert.equal(value('테스트 배점 합계'), '5'); assert.equal(value('필수'), '1');
+  const card = host.find(node => node.tag === 'details' && node.children[0]?.textContent?.startsWith('1. 콘솔'));
+  assert.match(card.children[0].textContent, /학생 공개 · 2점 · 필수 · 입력 「3」 → 출력 미입력/);
+  await click(card.find(node => node.textContent === '지금 코드로 실행해 예상 출력 채우기'));
+  assert.deepEqual(runs.map(r => [r.problemId, r.mode, r.input]), [['p', 'run', '3']]);
+  await flushWorkspace();
+  assert.equal(saved.lessons[0].problems[0].tests[0].expectedOutput, '6\n');
+  assert.equal(saved.lessons[0].problems[0].tests[1].expectedOutput, '10\n', '다른 테스트는 그대로');
+});

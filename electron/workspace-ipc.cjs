@@ -5,6 +5,7 @@ const { createWorkspace, migrateLesson } = require('../core/workspace.cjs');
 const { WorkspaceStore, openWorkspace, updateWorkspace } = require('../core/workspace-store.cjs');
 const { createDistribution, readDistribution, LIMITS } = require('../core/package-engine.cjs');
 const { writeAtomic } = require('../core/atomic-file.cjs');
+const classtimeFile = require('../core/classtime-file.cjs');
 const { resolveSettings } = require('../core/workspace.cjs');
 const { runProblem, judge, supportsGrading } = require('../core/runtime/judge.cjs');
 
@@ -13,6 +14,8 @@ async function openTeacherWorkspace(filename) {
   try {
     const { buffer } = await file.read(Buffer.alloc(2), 0, 2, 0);
     if (buffer[0] === 31 && buffer[1] === 139) throw new Error('학생용 배포 파일입니다. 교사 편집기에서는 수업 작업 원본을 열어 주세요.');
+    const head = (await file.read(Buffer.alloc(classtimeFile.MAGIC.length), 0, classtimeFile.MAGIC.length, 0)).buffer;
+    if (head.equals(classtimeFile.MAGIC)) throw new Error('학생용 수업 파일(.classtime)입니다. 교사 편집기에서는 작업 원본(.classworkspace)을 열어 주세요.');
   } finally { await file.close(); }
   return openWorkspace(filename);
 }
@@ -20,8 +23,14 @@ async function openTeacherWorkspace(filename) {
 async function checkPublishTarget(filename) {
   const target = await fs.lstat(filename).catch(error => { if (error.code !== 'ENOENT') throw error; return null; });
   if (!target) return;
-  if (target.isFile() && target.size <= LIMITS.compressed) {
+  if (target.isFile() && target.size <= Math.max(LIMITS.compressed, classtimeFile.LIMITS.body + classtimeFile.LIMITS.header)) {
     const current = await fs.readFile(filename);
+    // Only an earlier distributed file may be replaced, never a student's file (locked) or a workspace.
+    if (classtimeFile.isClassTimeFile(current)) {
+      const state = (() => { try { return classtimeFile.parse(current).header.state; } catch { return null; } })();
+      if (state === 'fresh') return;
+      if (state === 'locked') throw new Error('학생 정보가 설정된 학생의 학습 파일에는 덮어쓸 수 없습니다. 다른 이름으로 저장하세요.');
+    }
     if (current[0] === 31 && current[1] === 139 && await readDistribution(current).catch(() => null)) return;
   }
   throw new Error('작업 원본이나 백업에 배포 파일을 덮어쓸 수 없습니다. 학생용 파일을 다른 이름으로 저장하세요.');
@@ -126,17 +135,23 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     const encoded = await createDistribution(saved.workspace, saved.revision, { requiredToolchains: [...needed].filter(language => ['java', 'python', 'csharp', 'c'].includes(language)).sort()
       .map(language => ({ language, version: selected[language]?.version || null })) });
     const title = saved.workspace.title.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 80).trim();
-    const selection = await dialog.showSaveDialog({ defaultPath: `${title || 'ClassTime'}_학생용_v${saved.revision}.classworkspace`,
-      filters: [{ name: 'ClassTime 학생용 워크스페이스', extensions: ['classworkspace'] }] });
+    const selection = await dialog.showSaveDialog({ defaultPath: `${title || 'ClassTime'}_v${saved.revision}.classtime`,
+      filters: [{ name: 'ClassTime 수업 파일 (학생 배포용)', extensions: ['classtime'] }] });
     if (selection.canceled || !selection.filePath) return null;
     const ext = path.extname(selection.filePath).toLowerCase();
-    const target = ext === '.classworkspace' ? selection.filePath : `${ext === '.classtime' ? selection.filePath.slice(0, -ext.length) : selection.filePath}.classworkspace`;
+    const target = ext === '.classtime' ? selection.filePath : `${ext === '.classworkspace' ? selection.filePath.slice(0, -ext.length) : selection.filePath}.classtime`;
+    if (path.resolve(target).toLowerCase() === path.resolve(targetWorkspace).toLowerCase()) throw new Error('작업 원본과 다른 위치에 저장하세요.');
     await checkPublishTarget(target);
-    updateWorkspace(targetWorkspace, store => {
+    // The .classtime file (docs/FILE_FORMAT.md): the public lesson read back from the checked package, and
+    // the workspace's recovery public key for resetting a forgotten student password.
+    const lesson = await readDistribution(encoded.buffer);
+    const recovery = updateWorkspace(targetWorkspace, store => {
       if (store.load().revision !== saved.revision) throw new Error('배포 중 수업이 변경되었습니다. 다시 배포하세요.');
+      const key = store.recoveryKey();
       store.recordDeployment(encoded.manifest);
+      return key;
     });
-    await writeAtomic(target, encoded.buffer);
+    await writeAtomic(target, classtimeFile.encodeFresh({ workspace: lesson.workspace, distribution: lesson.distribution, recoveryKey: recovery.publicKey }));
     return { manifest: encoded.manifest, path: target };
   });
   let execution = null;

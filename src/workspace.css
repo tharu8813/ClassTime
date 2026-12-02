@@ -715,7 +715,6 @@ details > summary:hover { color: var(--text-strong); }
 .teacher-tests .test-grid { gap: 12px; }
 .teacher-code { display: flex; flex-direction: column; }
 .ide[data-authoring-section="details"] .ide-panel, .ide[data-authoring-section="tests"] .ide-panel { display: none; }
-.teacher-legacy-link:not(.active) { color: var(--text-dim); }
 .ide-page-host, .ide-page-body {
   flex: 1; min-height: 0; min-width: 0; overflow: auto;
   display: flex; flex-direction: column; gap: 12px;
@@ -894,3 +893,66 @@ html[data-reduced-motion='true'] *::after {
   .db-tools-body { grid-template-columns: minmax(115px, 34%) minmax(0, 1fr); }
   .gradebook-metrics > div { padding: 8px; }
 }
+
+/* ---- motion: one set of durations and curves for dialogs, menus, views and notices ---------------- */
+:root { --motion-fast: 120ms; --motion: 180ms; --motion-slow: 260ms; --ease-out: cubic-bezier(.2, .8, .2, 1); }
+@keyframes ct-fade-up { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes ct-pop { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
+@keyframes ct-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes ct-slide-in { from { opacity: 0; transform: translateX(14px); } to { opacity: 1; transform: none; } }
+@keyframes ct-shake { 0%, 100% { transform: none; } 20%, 60% { transform: translateX(-6px); } 40%, 80% { transform: translateX(6px); } }
+dialog[open] { animation: ct-pop var(--motion) var(--ease-out); }
+dialog[open]::backdrop { animation: ct-fade var(--motion) ease-out; }
+.ide-menu-list:not([hidden]) { animation: ct-fade-up var(--motion-fast) var(--ease-out); transform-origin: top left; }
+.ide-palette-overlay:not([hidden]) .ide-palette { animation: ct-pop var(--motion-fast) var(--ease-out); }
+.toast { animation: ct-slide-in var(--motion) var(--ease-out); }
+.view-enter, .ide-view:not([hidden]), .ide-panel-view:not([hidden]) { animation: ct-fade-up var(--motion) var(--ease-out); }
+.ide-editor-area > * { animation: ct-fade var(--motion) ease-out; }
+dialog.shake { animation: ct-shake 360ms ease-in-out; }
+.button, .ide-menu-item, .nav-task { transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease, color var(--motion-fast) ease, opacity var(--motion-fast) ease; }
+/* Windows "animation effects" off, or the app setting [애니메이션 줄이기] (data-reduced-motion, ide-settings.mjs). */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
+}
+
+/* ---- student file: setup / login dialogs ------------------------------------------------------------ */
+.auth-dialog { width: min(520px, calc(100vw - 40px)); }
+.auth-heading { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
+.auth-heading h2 { margin: 0; font-size: 18px; }
+.auth-icon { width: 22px; height: 22px; color: var(--accent); }
+.auth-lead { margin: 6px 0 14px; line-height: 1.6; white-space: pre-line; }
+.auth-form { display: flex; flex-direction: column; gap: 12px; }
+.auth-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; }
+.auth-single { display: grid; }
+.auth-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.auth-field .field-hint { font-size: 11px; }
+.auth-check { display: grid; grid-template-columns: 16px 1fr; align-items: center; column-gap: 8px; row-gap: 2px; cursor: pointer; }
+.auth-check input { width: 16px; height: 16px; margin: 0; }
+.auth-check input:disabled + span { opacity: .55; }
+.auth-check-hint { grid-column: 2; font-size: 11px; }
+.auth-note { margin: 0; line-height: 1.5; }
+.auth-error:empty { display: none; }
+.auth-dialog.is-working .auth-form { opacity: .75; pointer-events: none; transition: opacity var(--motion-fast); }
+.start-recent-row { grid-template-columns: 1fr auto; align-items: center; column-gap: 6px; }
+.start-recent-row > .button.full { grid-column: 1 / -1; }
+.start-recent-meta { grid-column: 1; }
+.legacy-card summary { cursor: pointer; }
+
+/* ---- teacher: grading tests as compact cards ------------------------------------------------------- */
+.test-summary { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 4px; }
+.test-summary-item { display: grid; min-width: 92px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-raised); }
+.test-summary-item strong { font-size: 18px; line-height: 1.2; }
+.test-summary-item.warn { border-color: var(--warn, #c99a2e); }
+.test-summary .warning-note { flex-basis: 100%; margin: 0; }
+.test-item { padding: 0; border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: var(--radius); background: var(--bg-raised); }
+.test-item.private { border-left-color: var(--border-strong); }
+.test-item[open] { padding-bottom: 12px; }
+.test-item > :not(summary) { margin-inline: 12px; }
+.test-item-summary { cursor: pointer; padding: 9px 12px; font-size: 13px; list-style-position: inside; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: var(--radius); }
+.test-item-summary:hover { background: var(--bg-hover, #ffffff0d); }
+.test-item[open] > .test-item-summary { border-bottom: 1px solid var(--border); margin-bottom: 8px; }
+.test-item[open] > :not(summary) { animation: ct-fade-up var(--motion) var(--ease-out); }
+.segmented { display: inline-flex; align-self: flex-start; border: 1px solid var(--border-strong); border-radius: var(--radius); overflow: hidden; }
+.segmented .segment { border: 0; border-radius: 0; background: transparent; }
+.segmented .segment + .segment { border-left: 1px solid var(--border-strong); }
+.segmented .segment.selected { background: var(--accent); color: var(--accent-text); }

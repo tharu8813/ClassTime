@@ -1,11 +1,11 @@
 'use strict';
-const { app, BrowserWindow, dialog, ipcMain, protocol, net, session } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, protocol, net, session, safeStorage } = require('electron');
 const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { pathToFileURL } = require('node:url');
-const { normalizeLesson, normalizeResult, createLesson, createResult, gradeSummary, LANGUAGES } = require('../core/course-v2.cjs');
+const { normalizeLesson, createResult, LANGUAGES } = require('../core/course-v2.cjs');
 const { executeCode, gradeCode, runBinary } = require('../core/multi-runner.cjs');
 const { JavaLanguageServer } = require('../core/java-language-server.cjs');
 const { determineRole } = require('./role.cjs');
@@ -34,6 +34,15 @@ protocol.registerSchemesAsPrivileged([{
   scheme: 'classtime', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true }
 }]);
 const MAX_FILE_BYTES = 5_000_000;
+/** A .classtime file passed by Windows (double-click on the file) or on the command line. */
+const lessonArgument = argv => argv.slice(1).find(value => typeof value === 'string' && !value.startsWith('--') && /\.classtime$/i.test(value)) || null;
+// One student window: a second start (another double-clicked file) opens the file in the running app.
+if (ROLE === 'student' && !process.argv.includes('--install-runtime') && !app.requestSingleInstanceLock()) app.exit(0);
+app.on('second-instance', (_event, argv) => {
+  const win = BrowserWindow.getAllWindows()[0];
+  if (win) { if (win.isMinimized()) win.restore(); win.focus(); }
+  const filename = lessonArgument(argv); if (filename && learning) learning.openPath(filename);
+});
 let javaLanguageServer = null;
 let learning = null;
 let externalJdk = null;
@@ -191,18 +200,14 @@ async function registerHandlers() {
     return { path: candidate, javaVersion: java.stderr || java.stdout, compilerVersion: javac.stderr || javac.stdout };
   });
   if (ROLE === 'student') {
-    try { learning = require('./learning-ipc.cjs').registerLearningHandlers(ipcMain, fileDialogs, app.getPath('userData'), getToolchains, externalIde, dbService); }
-    catch (error) {
-      const decision = await dialog.showMessageBox({ type: 'error', buttons: ['백업 파일로 복구', '종료'], defaultId: 1, cancelId: 1, message: '학생 학습 저장소를 읽지 못했습니다.', detail: error.message });
-      if (decision.response !== 0) throw error;
-      const choice = await dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: 'ClassTime 학습 DB 백업', extensions: ['classworkspace', 'sqlite'] }] });
-      if (choice.canceled || !choice.filePaths[0]) throw error;
-      require('../core/learning-store.cjs').validateLearningDatabase(choice.filePaths[0]);
-      const current = path.join(app.getPath('userData'), 'learning.sqlite');
-      await fs.copyFile(current, `${current}.damaged-${crypto.randomUUID()}`);
-      await require('../core/atomic-file.cjs').writeAtomic(current, await fs.readFile(choice.filePaths[0]));
-      learning = require('./learning-ipc.cjs').registerLearningHandlers(ipcMain, fileDialogs, app.getPath('userData'), getToolchains, externalIde, dbService);
-    }
+    // Student work lives in each .classtime file (docs/FILE_FORMAT.md). A login remembered on this PC is kept
+    // with the Windows protected store (DPAPI through safeStorage): only this Windows account can read it.
+    const keyring = { available: () => safeStorage.isEncryptionAvailable(),
+      encrypt: buffer => safeStorage.encryptString(buffer.toString('base64')),
+      decrypt: buffer => Buffer.from(safeStorage.decryptString(buffer), 'base64') };
+    learning = require('./learning-ipc.cjs').registerLearningHandlers(ipcMain, fileDialogs, app.getPath('userData'), getToolchains, externalIde, dbService,
+      { keyring, documents: app.getPath('documents') });
+    const launched = lessonArgument(process.argv); if (launched) learning.openPath(launched);
     ipcMain.handle('toolchains:status', toolchainStatus);
     ipcMain.handle('progress:load', async (_event, { lessonId, studentName }) => {
       try {
@@ -248,33 +253,8 @@ async function registerHandlers() {
       preview.loadURL(appPageUrl('student')).catch(error => { dialog.showErrorBox('미리보기 오류', error.message); preview.close(); });
       return preview;
     });
-    ipcMain.handle('lesson:save', async (_event, draft) => {
-      const lesson = createLesson(draft);
-      const filename = await chooseSave('classtime', 'ClassTime_수업.classtime', lesson);
-      return filename ? { path: filename, lesson } : null;
-    });
-    ipcMain.handle('result:open-many', async () => {
-      const selection = await dialog.showOpenDialog({ properties: ['openFile', 'multiSelections'],
-        filters: [{ name: 'ClassTime 제출 파일', extensions: ['classresult'] }] });
-      if (selection.canceled) return null;
-      const entries = [];
-      for (const filename of selection.filePaths.slice(0, 300)) {
-        try { const result = await readDocument(filename, normalizeResult); entries.push({ filename, result, summary: gradeSummary(result) }); }
-        catch (err) { entries.push({ filename, error: err.message }); }
-      }
-      return entries;
-    });
-    ipcMain.handle('report:csv', async (_event, records) => {
-      if (!Array.isArray(records) || records.length > 300) throw new Error('결과 목록이 너무 큽니다.');
-      const rows = [['학생', '수업', '통과', '전체', '점수', '만점', '제출일']];
-      for (const entry of records) {
-        if (!entry?.result) continue;
-        const result = normalizeResult(entry.result);
-        const stats = gradeSummary(result);
-        rows.push([result.studentName, result.lessonTitle, stats.passed, stats.total, stats.score, stats.max, result.submittedAt || '']);
-      }
-      return chooseSave('csv', 'ClassTime_채점결과.csv', require('../core/csv.cjs').encodeCsv(rows), false);
-    });
+    // The old JSON lesson editor and result viewer are gone: lessons are published as .classtime from the
+    // workspace, and .classresult files are imported into the gradebook (docs/FILE_FORMAT.md).
   }
 }
 // Pages can never reach the network. The only network access in the app is the main-process
@@ -370,5 +350,13 @@ app.whenReady().then(async () => {
     }, Number(process.env.CLASSTIME_CAPTURE_DELAY_MS || 2500));
   }
 }).catch(error => { dialog.showErrorBox('ClassTime 실행 오류', error.stack || String(error)); app.quit(); });
-app.on('before-quit', () => { javaLanguageServer?.stop(); learning?.close(); });
+// The open .classtime file is written before quitting.
+let quitting = false;
+app.on('before-quit', event => {
+  javaLanguageServer?.stop();
+  if (!learning || quitting) return;
+  event.preventDefault(); quitting = true;
+  const timeout = new Promise(resolve => setTimeout(resolve, 10_000));
+  Promise.race([learning.close(), timeout]).catch(error => console.error('[ClassTime] 종료 전 저장 실패', error)).finally(() => app.quit());
+});
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

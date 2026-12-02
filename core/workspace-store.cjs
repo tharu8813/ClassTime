@@ -118,6 +118,24 @@ class WorkspaceStore {
     if (manifest.kind !== 'classtime.distribution' || manifest.metadata.workspaceId !== current.workspace.id) throw new Error('배포 식별 정보 오류');
     this.db.prepare('INSERT INTO deployments VALUES (?, ?, ?, ?, ?, ?)').run(manifest.id, manifest.contentHash, document, hash(document), JSON.stringify(manifest), manifest.createdAt);
   }
+  /**
+   * The workspace's recovery key pair (docs/FILE_FORMAT.md): its public key goes into every distributed .classtime,
+   * so the teacher can reset a student's forgotten password. Made on first use; the private key never leaves this file.
+   */
+  recoveryKey() {
+    this.db.exec('CREATE TABLE IF NOT EXISTS secrets(name TEXT PRIMARY KEY, document TEXT NOT NULL) STRICT');
+    const row = this.db.prepare("SELECT document FROM secrets WHERE name = 'recovery'").get();
+    if (row) return JSON.parse(row.document);
+    const pair = { ...require('./classtime-file.cjs').createRecoveryKeyPair(), createdAt: new Date().toISOString() };
+    this.db.prepare("INSERT INTO secrets VALUES('recovery', ?)").run(JSON.stringify(pair));
+    return pair;
+  }
+  /** The recovery key if one was made (read-only stores do not create one). */
+  existingRecoveryKey() {
+    if (!this.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'secrets'").get()) return null;
+    const row = this.db.prepare("SELECT document FROM secrets WHERE name = 'recovery'").get();
+    return row ? JSON.parse(row.document) : null;
+  }
   deployment(id, contentHash) {
     if (this.db.prepare('PRAGMA user_version').get().user_version === 1) return null;
     const row = this.db.prepare('SELECT * FROM deployments WHERE id = ? AND content_hash = ?').get(id, contentHash);

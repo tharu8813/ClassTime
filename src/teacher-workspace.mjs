@@ -23,6 +23,19 @@ const starters = {
   c: { label: 'C', path: 'main.c', helper: 'helper.c', content: '#include <stdio.h>\n\nint main(void) {\n    return 0;\n}\n' },
   cpp: { label: 'C++', path: 'main.cpp', helper: 'helper.cpp', content: '#include <iostream>\n\nint main() {\n    return 0;\n}\n' }
 };
+// Test cards the teacher opened (or just added) stay open across re-renders.
+const openTests = new Set();
+const TEST_TYPE = { console: '콘솔', method: '함수·메서드', junit: 'JUnit', unittest: 'unittest', gui: '화면' };
+const oneLine = text => String(text ?? '').replace(/\s+/g, ' ').trim();
+const clip = (text, size = 28) => { const line = oneLine(text); return line.length > size ? `${line.slice(0, size)}…` : line; };
+function describeTest(test, index) {
+  const parts = [`${index + 1}. ${TEST_TYPE[test.type] || test.type}`, test.visibility === 'public' ? '학생 공개' : '비공개', `${test.weight}점`];
+  if (test.required) parts.push('필수');
+  if (test.type === 'console') parts.push(`입력 ${test.input ? `「${clip(test.input, 18)}」` : '없음'} → ${test.expectedOutput ? `「${clip(test.expectedOutput, 18)}」` : '출력 미입력'}`);
+  else if (test.type === 'method') parts.push(`${test.className || '?'}.${test.methodName || '?'}`);
+  else if (test.type === 'gui') parts.push(`${test.steps?.length || 0}단계`);
+  return parts.join(' · ');
+}
 export function disposeWorkspaceEditor() { teacherRun?.dispose(); teacherRun = null; workbench?.dispose(); workbench = null; }
 window.addEventListener('beforeunload', event => {
   if (!state || closing) return;
@@ -182,7 +195,8 @@ export function renderTeacherWorkspace(outer, monaco) {
     };
     const publish = async () => {
       await flushWorkspace(); const result = await api.invoke('workspace:publish');
-      if (result) toast('비공개 테스트를 제외한 수업 파일을 저장했어요.', 'success');
+      if (result) toast(`학생용 수업 파일(.classtime)을 저장했어요. 비공개 테스트와 교사 메모는 빠져 있습니다. 학생이 처음 열 때 이름·학년·반·번호·비밀번호를 정합니다.
+${result.path}`, 'success');
     };
     const previewCurrent = async () => {
       if (!activeProblem) return;
@@ -507,22 +521,43 @@ export function renderTeacherWorkspace(outer, monaco) {
       renderExternalIdeOptions(propertiesHost, problem, { language: problemLanguage, changed, rerender: render,
         preview: async () => { await flushWorkspace(); return api.invoke('workspace:external-ide', { lessonId: lesson.id, problemId: problem.id }); } });
       const tests = el('section', 'test-grid'), addTests = el('div', 'row-buttons');
+      // What the grading looks like at a glance: how many tests students see, how many only the teacher has.
+      const allTests = problem.tests || [], publicTests = allTests.filter(t => t.visibility === 'public');
+      const summary = el('div', 'test-summary');
+      for (const [label, value, tone] of [['학생 공개', publicTests.length, publicTests.length ? '' : 'warn'], ['비공개', allTests.length - publicTests.length, ''],
+        ['테스트 배점 합계', allTests.reduce((sum, t) => sum + (Number(t.weight) || 0), 0), ''], ['필수', allTests.filter(t => t.required).length, '']]) {
+        const item = el('div', `test-summary-item ${tone}`); item.append(el('strong', '', String(value)), el('span', 'small-muted', label)); summary.append(item);
+      }
+      if (!publicTests.length) summary.append(el('p', 'warning-note', '학생 공개 테스트가 하나 이상 있어야 배포할 수 있습니다.'));
+      const expandAll = action(allTests.every(t => openTests.has(t.id)) ? '모두 접기' : '모두 펼치기', () => {
+        const close = allTests.every(t => openTests.has(t.id));
+        for (const t of allTests) close ? openTests.delete(t.id) : openTests.add(t.id);
+        render();
+      }, 'button subtle compact');
+      expandAll.disabled = !allTests.length;
       tests.append(addTests);
-      testHost.append(tests);
-      addTests.append(action('콘솔 테스트 추가', () => { (problem.tests ||= []).push({ id: crypto.randomUUID(), type: 'console', visibility: 'public', input: '', expectedOutput: '', weight: 1, required: true }); problem.gradingVersion = (problem.gradingVersion || 1) + 1; changed(); render(); }, 'button', 'plus'));
+      testHost.append(summary, tests);
+      addTests.append(action('콘솔 테스트 추가', () => {
+        // The first test is what students check locally; later ones default to private grading tests.
+        const id = crypto.randomUUID(); openTests.add(id);
+        (problem.tests ||= []).push({ id, type: 'console', visibility: problem.tests.some(t => t.visibility === 'public') ? 'private' : 'public', input: '', expectedOutput: '', weight: 1, required: true });
+        problem.gradingVersion = (problem.gradingVersion || 1) + 1; changed(); render();
+      }, 'button primary', 'plus'));
       const external = !!problem.externalIde?.enabled;
       const usesDb = external && ['mysql', 'mssql'].includes(problem.externalIde.database?.engine);
       if (external) {
         // C6: GUI scenarios open the student's form and drive it by control name.
         addTests.append(action('화면 테스트 추가', () => {
-          (problem.tests ||= []).push({ id: crypto.randomUUID(), type: 'gui', visibility: 'public', form: problemLanguage === 'csharp' ? 'Form1' : '',
+          const id = crypto.randomUUID(); openTests.add(id);
+          (problem.tests ||= []).push({ id, type: 'gui', visibility: 'public', form: problemLanguage === 'csharp' ? 'Form1' : '',
             steps: [{ action: 'set', target: '', value: '' }, { action: 'click', target: '', value: '' }, { action: 'message', target: '', value: '' }], weight: 1, required: true });
           problem.gradingVersion = (problem.gradingVersion || 1) + 1; changed(); render();
         }, 'button', 'plus'));
         tests.append(el('p', 'small-muted', `외부 IDE 문제는 콘솔 테스트(표준 입력 → 출력)와 화면 테스트(폼을 열어 입력·클릭·확인)로 채점합니다.${usesDb ? ' 테스트마다 DB를 정의대로 다시 만든 뒤 실행하고, "DB 검사 쿼리" 결과도 비교합니다.' : ''} 교사 미리보기 프로젝트에서 정답을 작성한 뒤 [정답 확인]으로 모든 테스트를 확인하세요.`));
       }
       function addTest(type, fields, problemType) {
-        (problem.tests ||= []).push({ id: crypto.randomUUID(), type, weight: 1, required: true, ...fields });
+        const id = crypto.randomUUID(); openTests.add(id);
+        (problem.tests ||= []).push({ id, type, weight: 1, required: true, ...fields });
         problem.type = problemType; problem.gradingVersion = (problem.gradingVersion || 1) + 1; changed(); render();
       }
       if (!external && starter && !['c', 'cpp'].includes(problemLanguage)) {
@@ -538,11 +573,25 @@ export function renderTeacherWorkspace(outer, monaco) {
           className: 'MainTest', source: 'import org.junit.jupiter.api.Test;\nimport static org.junit.jupiter.api.Assertions.*;\npublic class MainTest {\n    @Test void test() {\n        // 생성자·메서드·객체 상태를 검사하세요.\n        fail("테스트를 작성하세요.");\n    }\n}\n'
         }, 'class'), 'button', 'plus'));
       }
-      for (const test of problem.tests || []) {
-        const box = el('div', 'test-card');
-        const visibility = el('select', 'field-input'); visibility.setAttribute('aria-label', '테스트 공개 여부');
-        for (const [v, title] of [['public', '학생 로컬 테스트'], ['private', '교사 비공개 테스트']]) { const o = el('option', '', title); o.value = v; visibility.append(o); }
-        visibility.value = test.visibility; visibility.addEventListener('change', () => { test.visibility = visibility.value; problem.gradingVersion++; changed(); }); box.append(visibility);
+      if (allTests.length) addTests.append(expandAll);
+      for (const [index, test] of (problem.tests || []).entries()) {
+        const box = el('details', `test-card test-item ${test.visibility}`), head = el('summary', 'test-item-summary', describeTest(test, index));
+        box.open = openTests.has(test.id) || allTests.length <= 2;
+        box.addEventListener('toggle', () => { box.open ? openTests.add(test.id) : openTests.delete(test.id); });
+        // Any edit inside the card refreshes its one-line summary.
+        box.addEventListener('input', () => { head.textContent = describeTest(test, index); });
+        box.addEventListener('change', () => { head.textContent = describeTest(test, index); });
+        box.append(head);
+        const visibilityField = el('div', 'segmented'); visibilityField.setAttribute('role', 'radiogroup'); visibilityField.setAttribute('aria-label', '테스트 공개 여부');
+        for (const [v, title, hint] of [['public', '학생 공개', '학생이 [정답 확인]에서 돌려 볼 수 있습니다.'], ['private', '비공개', '교사 PC의 공식 채점에만 씁니다. 배포 파일에 들어가지 않습니다.']]) {
+          const option = action(title, () => {
+            if (test.visibility === v) return;
+            test.visibility = v; problem.gradingVersion++; changed(); render();
+          }, `button compact segment ${test.visibility === v ? 'selected' : ''}`);
+          option.title = hint; option.setAttribute('aria-pressed', String(test.visibility === v));
+          visibilityField.append(option);
+        }
+        box.append(visibilityField);
         if (test.type === 'gui') { box.append(el('h4', '', '화면 테스트')); renderGuiScenarioEditor(box, test, { changed: () => { problem.gradingVersion++; changed(); }, language: problemLanguage, usesDb }); }
         const fields = {
           console: [['input', '입력'], ['expectedOutput', '예상 출력']],
@@ -573,6 +622,17 @@ export function renderTeacherWorkspace(outer, monaco) {
           query.input.addEventListener('input', sync); expected.input.addEventListener('input', sync);
           box.append(compareOutput.wrap, query.wrap, expected.wrap);
         }
+        // The teacher's solution in the editor gives the expected output: run it with this test's input.
+        if (test.type === 'console' && !external) box.append(action('지금 코드로 실행해 예상 출력 채우기', async () => {
+          await flushWorkspace();
+          const result = await api.invoke('workspace:execute', { lessonId: lesson.id, problemId: problem.id, mode: 'run', input: test.input || '' });
+          if (result.error || result.stage === 'compile' || result.timedOut || result.exitCode !== 0) {
+            toast(`정답 코드를 실행하지 못했습니다. 시작 코드 탭에서 확인하세요.\n${clip(result.error || result.stderr || (result.timedOut ? '시간 제한 초과' : `종료 코드 ${result.exitCode}`), 200)}`, 'error'); return;
+          }
+          if (test.expectedOutput && test.expectedOutput !== result.stdout && !confirm(`예상 출력을 실행 결과로 바꿀까요?\n\n지금: ${clip(test.expectedOutput, 120)}\n실행 결과: ${clip(result.stdout, 120)}`)) return;
+          test.expectedOutput = result.stdout || ''; problem.gradingVersion++; openTests.add(test.id); changed(); render();
+          toast('실행 결과로 예상 출력을 채웠습니다.', 'success');
+        }, 'button subtle compact', 'play'));
         if (test.type === 'method') {
           for (const [key, title] of [['arguments', '인수 (JSON 배열)'], ['expected', '기대 반환값 (JSON)']]) {
             const f = labeled(title, JSON.stringify(test[key]), true); f.input.addEventListener('change', () => {
@@ -590,7 +650,7 @@ export function renderTeacherWorkspace(outer, monaco) {
         const required = labeled('필수 테스트'); required.input.type = 'checkbox'; required.input.checked = test.required;
         required.input.addEventListener('change', () => { test.required = required.input.checked; problem.gradingVersion++; changed(); }); box.append(required.wrap);
         const duplicate = action('테스트 복제', () => {
-          const copy = structuredClone(test); copy.id = crypto.randomUUID();
+          const copy = structuredClone(test); copy.id = crypto.randomUUID(); openTests.add(copy.id);
           problem.tests.splice(problem.tests.indexOf(test) + 1, 0, copy); problem.gradingVersion++; changed(); render();
         }, 'button subtle');
         duplicate.disabled = problem.tests.length >= 100;

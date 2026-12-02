@@ -1,7 +1,7 @@
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
 const allow = new Set([
-  'app:info', 'lesson:open', 'lesson:save', 'result:open-many', 'report:csv',
+  'app:info', 'lesson:open',
   'settings:storage', 'settings:save-folder', 'settings:diagnostics', 'settings:check-data',
   'workspace:create', 'workspace:open', 'workspace:save', 'workspace:history', 'workspace:restore', 'workspace:backup',
   'workspace:import-legacy', 'workspace:publish',
@@ -9,13 +9,12 @@ const allow = new Set([
   'workspace:preview',
   'workspace:execute', 'workspace:stop', 'workspace:library',
   'toolchains:select-jdk',
-  'student:profiles', 'student:profile:create', 'student:profile:select', 'student:workspaces', 'student:current', 'student:open',
+  'student:file', 'student:current',
   'student:import', 'student:save', 'student:run', 'student:check', 'student:stop', 'student:submit', 'student:restore', 'student:history', 'student:undo-restore',
   'student:resolve-conflict', 'student:timeline', 'student:timeline-record',
   'student:import-legacy-progress',
-  'student:profile:delete', 'student:backup', 'student:backups', 'student:backup:delete',
   'teacher:gradebook', 'teacher:import-results', 'teacher:approve', 'teacher:student-save', 'teacher:verification-history', 'teacher:regrade', 'teacher:compare',
-  'teacher:student-delete', 'teacher:submission-delete', 'teacher:export-csv',
+  'teacher:student-delete', 'teacher:submission-delete', 'teacher:export-csv', 'teacher:student-file',
   'progress:load', 'progress:save', 'toolchains:status', 'code:run', 'code:grade', 'result:save',
   'java:lsp:open', 'java:lsp:change', 'java:lsp:complete', 'java:lsp:close', 'java:lsp:status',
   'toolchain:overview', 'toolchain:install', 'toolchain:import', 'toolchain:import-folder', 'toolchain:cancel',
@@ -55,6 +54,19 @@ contextBridge.exposeInMainWorld('classTime', Object.freeze({
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on('student:project-sync', listener);
     return () => ipcRenderer.removeListener('student:project-sync', listener);
+  },
+  // The open .classtime file: saved / could not be saved (core/student-files.cjs), and files opened from Windows.
+  onFileStatus(callback) {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('student:file-status', listener);
+    return () => ipcRenderer.removeListener('student:file-status', listener);
+  },
+  onOpenFile(callback) {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('student:open-file', listener);
+    return () => ipcRenderer.removeListener('student:open-file', listener);
   },
   onVerificationProgress(callback) {
     if (typeof callback !== 'function') return () => {};

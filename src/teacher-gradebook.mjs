@@ -2,6 +2,20 @@ import { api, el, action, labeled, clear, showError, toast, badge } from './shar
 import { svgIcon } from './shared/icons.mjs';
 import { describeVerifications, runtimeSummary } from './shared/verification-view.mjs';
 import { readIdeSettings } from './shared/ide-settings.mjs';
+import { formDialog } from './shared/student-auth.mjs';
+const SIGNATURE = { signed: ['학생 서명 확인', 'success'], 'key-changed': ['다른 학습 파일에서 만든 제출', 'danger'], unsigned: ['서명 없음(이전 버전)', 'warn'] };
+/** A student forgot the password of their .classtime file: open it with this workspace's recovery key. */
+async function resetStudentPassword() {
+  const opened = await api.invoke('teacher:student-file', { op: 'open' });
+  if (!opened) return;
+  const { profile } = opened;
+  const done = await formDialog({ title: '학생 비밀번호 재설정', icon: 'key', submitLabel: '새 비밀번호로 저장',
+    lead: `${profile.grade ? `${profile.grade}학년 ` : ''}${profile.className}반 ${profile.number}번 ${profile.name} · 「${opened.title}」\n새 비밀번호를 정하면 파일의 암호화 키도 바뀌어, 이전 비밀번호와 다른 PC에 저장된 로그인으로는 열 수 없습니다.`,
+    groups: [[{ key: 'password', label: '새 비밀번호', type: 'password', autocomplete: 'new-password', maxLength: 128 }, { key: 'confirm', label: '새 비밀번호 확인', type: 'password', autocomplete: 'new-password', maxLength: 128 }]],
+    validate: values => values.password.length < 4 ? { field: 'password', message: '비밀번호는 4자 이상이어야 합니다.' } : values.password !== values.confirm ? { field: 'confirm', message: '비밀번호 확인이 다릅니다.' } : null,
+    submit: ({ password }) => api.invoke('teacher:student-file', { op: 'reset', password }) });
+  if (done) toast(`${done.name} 학생 파일의 비밀번호를 바꿨습니다. 파일을 학생에게 돌려주세요.`, 'success');
+}
 // Same wording as the CSV export (core/gradebook.cjs exportRows).
 const STATUS_LABEL = { verified: '검증 완료', unavailable: '검증 불가', 'pending-approval': '승인 대기', 'pending-verification': '검증 대기', rejected: '등록 거절' };
 const statusLabel = status => STATUS_LABEL[status] || status;
@@ -46,7 +60,7 @@ export async function renderGradebook(outer, monaco, query = '') {
       if (result) for (const entry of result) if (entry.error) toast(entry.error, 'error');
       await refresh();
     } finally { unsubscribe?.(); status.remove(); }
-  }, 'button primary', 'import'), action('새로 고침', refresh, 'button subtle', 'refresh'));
+  }, 'button primary', 'import'), action('학생 비밀번호 재설정', resetStudentPassword, 'button subtle', 'key'), action('새로 고침', refresh, 'button subtle', 'refresh'));
   const exportScope = el('select', 'field-input gradebook-export-scope'); exportScope.setAttribute('aria-label', '성적표 내보내기 범위');
   for (const [value, label] of [['latest', '승인 학생별 최신 제출'], ['all', '전체 제출 이력']]) { const option = el('option', '', label); option.value = value; exportScope.append(option); }
   exportScope.value = 'latest';
@@ -60,7 +74,7 @@ export async function renderGradebook(outer, monaco, query = '') {
   page.append(exportOptions);
   const comparisonHost = el('section', 'result-cards'); page.append(comparisonHost);
   const registration = el('details', 'test-card'); registration.append(el('summary', '', '학생 등록'));
-  const fields = Object.fromEntries([['name', '이름'], ['className', '반'], ['number', '번호']].map(([key, label]) => [key, labeled(label)]));
+  const fields = Object.fromEntries([['name', '이름'], ['grade', '학년'], ['className', '반'], ['number', '번호']].map(([key, label]) => [key, labeled(label)]));
   Object.values(fields).forEach(f => registration.append(f.wrap));
   registration.append(action('학생 등록', async () => {
     await api.invoke('teacher:student-save', Object.fromEntries(Object.entries(fields).map(([key, f]) => [key, f.input.value]))); await refresh();
@@ -71,8 +85,8 @@ export async function renderGradebook(outer, monaco, query = '') {
   page.append(students);
   if (!data.students.length) students.append(el('p', 'empty-message muted', '등록된 학생이 없습니다.'));
   for (const student of data.students) {
-    const section = el('details', 'result-card'); section.append(el('summary', '', `${student.className}반 ${student.number}번 ${student.name} · ${student.status === 'approved' ? '승인' : student.status === 'rejected' ? '거절' : '승인 대기'}`));
-    const edits = Object.fromEntries([['name', '이름'], ['className', '반'], ['number', '번호']].map(([key, title]) => [key, labeled(title, student[key])]));
+    const section = el('details', 'result-card'); section.append(el('summary', '', `${student.grade ? `${student.grade}학년 ` : ''}${student.className}반 ${student.number}번 ${student.name} · ${student.status === 'approved' ? '승인' : student.status === 'rejected' ? '거절' : '승인 대기'}${student.publicKey ? '' : ' · 서명 키 없음'}`));
+    const edits = Object.fromEntries([['name', '이름'], ['grade', '학년'], ['className', '반'], ['number', '번호']].map(([key, title]) => [key, labeled(title, student[key] || '')]));
     Object.values(edits).forEach(f => section.append(f.wrap));
     section.append(action('학생 정보 저장', async () => { await api.invoke('teacher:student-save', { id: student.id, ...Object.fromEntries(Object.entries(edits).map(([key, f]) => [key, f.input.value])) }); await refresh(); }, 'button subtle'));
     section.append(action('학생 기록 삭제', async () => {
@@ -117,6 +131,7 @@ export async function renderGradebook(outer, monaco, query = '') {
     summary.append(el('strong', '', `${record.profile.name} · 제출 ${record.sequence}`),
       el('span', '', record.studentId && record.score !== null ? `공식 ${record.score}점` : '점수 미확정'),
       badge(statusLabel(record.status), record.status === 'verified' ? 'success' : record.status === 'rejected' ? 'danger' : 'warn'),
+      badge(...(SIGNATURE[record.signature] || SIGNATURE.unsigned)),
       el('span', 'muted', new Date(record.receivedAt).toLocaleString()));
     card.append(summary);
     const compare = labeled('코드 비교 대상으로 선택'); compare.input.type = 'checkbox'; compare.input.addEventListener('change', () => { if (compare.input.checked) selected.add(record.id); else selected.delete(record.id); }); card.append(compare.wrap);

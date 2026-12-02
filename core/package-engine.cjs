@@ -14,7 +14,8 @@ function validEntry(name) {
   // resx/config/settings/xml/txt/edmx/tt: files of Visual Studio projects solved in an external IDE.
   return validSourcePath(name) && !name.startsWith('@') && /\.(json|md|java|py|c|cpp|h|cs|jar|resx|config|settings|xml|txt|edmx|tt)$/.test(name);
 }
-async function encodePackage(kind, entries, metadata = {}) {
+// `seal(contentHash)` may add metadata that depends on the content hash (the student signature of a .classresult).
+async function encodePackage(kind, entries, metadata = {}, { seal = null } = {}) {
   assert(['classtime.distribution', 'classtime.submission'].includes(kind), '패키지 종류 오류');
   assert(Array.isArray(entries) && entries.length < LIMITS.entries, '패키지 파일 개수 초과');
   const names = new Set(); let total = 0;
@@ -28,8 +29,9 @@ async function encodePackage(kind, entries, metadata = {}) {
     return { path: entry.path, data, size: data.length, sha256: sha(data) };
   });
   const files = checked.map(({ path, size, sha256 }) => ({ path, size, sha256 }));
+  const contentHash = sha(JSON.stringify(files));
   const manifest = { kind, schemaVersion: 3, id: randomUUID(), createdAt: new Date().toISOString(),
-    metadata, files, contentHash: sha(JSON.stringify(files)) };
+    metadata: seal ? { ...metadata, ...seal(contentHash) } : metadata, files, contentHash };
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-package-'));
   try {
     for (const entry of [...checked, { path: 'manifest.json', data: JSON.stringify(manifest) }]) {

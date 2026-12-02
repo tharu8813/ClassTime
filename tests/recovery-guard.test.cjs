@@ -6,28 +6,41 @@ const os = require('node:os');
 const path = require('node:path');
 const { registerLearningHandlers } = require('../electron/learning-ipc.cjs');
 const { registerGradebookHandlers } = require('../electron/gradebook-ipc.cjs');
-const { LearningStore } = require('../core/learning-store.cjs');
+const classtimeFile = require('../core/classtime-file.cjs');
 const { WorkspaceStore } = require('../core/workspace-store.cjs');
 const { Gradebook } = require('../core/gradebook.cjs');
 const { createWorkspace } = require('../core/workspace.cjs');
 
-test('프로필 삭제 전에 학생 데이터베이스의 복구용 사본을 만든다', async t => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-profile-guard-'));
+test('앱을 닫으면 열린 학습 파일을 저장하고, 원래 파일이 사라져도 이 PC의 복구 사본에 남긴다', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-file-guard-'));
   const handlers = new Map();
   const ipc = { handle: (channel, handler) => handlers.set(channel, handler) };
-  const dialog = { showMessageBox: async () => ({ response: 0 }) };
-  const learning = registerLearningHandlers(ipc, dialog, root);
-  t.after(async () => { learning.close(); await fs.rm(root, { recursive: true, force: true }); });
+  const lessonFile = path.join(root, 'usb', 'lesson.classtime');
+  const dialog = { showMessageBox: async () => ({ response: 0 }), showOpenDialog: async () => ({ canceled: false, filePaths: [lessonFile] }) };
+  const workspace = createWorkspace('보호 수업');
+  workspace.lessons = [{ id: 'l', title: '1', settings: {}, problems: [{ id: 'p', title: '문제', description: '', type: 'console', points: 10, settings: {},
+    files: [{ id: 'f', path: 'Main.java', content: 'class Main {}', readOnly: false }], tests: [] }] }];
+  await fs.mkdir(path.dirname(lessonFile), { recursive: true });
+  await fs.writeFile(lessonFile, classtimeFile.encodeFresh({ workspace, distribution: { id: 'd1', contentHash: 'a'.repeat(64), metadata: { workspaceId: workspace.id, contentVersion: 1 } } }));
+  const FAST = { N: 1 << 14, r: 8, p: 1 };
+  let learning = registerLearningHandlers(ipc, dialog, path.join(root, 'app'), undefined, null, null, { kdf: FAST });
+  t.after(async () => { await learning.close(); await fs.rm(root, { recursive: true, force: true }); });
   const invoke = (channel, data) => handlers.get(channel)({}, data);
-  const student = invoke('student:profile:create', { name: '학생', className: '1', number: '2' });
-  invoke('student:profile:select', { id: student.id });
-  assert.equal(await invoke('student:profile:delete', { id: student.id }), true);
-  assert.deepEqual(invoke('student:profiles'), []);
-  const backupRoot = path.join(root, 'learning.sqlite.backups');
-  const backups = (await fs.readdir(backupRoot)).filter(name => name.endsWith('.classworkspace'));
-  assert.equal(backups.length, 1);
-  const previous = new LearningStore(path.join(backupRoot, backups[0]));
-  try { assert.equal(previous.profiles()[0].id, student.id); } finally { previous.close(); }
+  const info = await invoke('student:file', { op: 'choose' });
+  await invoke('student:file', { op: 'setup', path: info.path, identity: { name: '학생', grade: '1', className: '1', number: '2' }, password: 'pw-1234' });
+  await invoke('student:save', { codes: { f: 'class Main { int saved; }' } });
+  await learning.close();
+  learning = registerLearningHandlers(ipc, dialog, path.join(root, 'app'), undefined, null, null, { kdf: FAST });
+  const reopened = await invoke('student:file', { op: 'login', path: lessonFile, name: '학생', password: 'pw-1234' });
+  assert.match(reopened.session.codes.f, /saved/, '자동 저장 대기 중이던 변경도 닫을 때 저장');
+
+  // The USB stick is pulled out: the work goes to this PC's recovery folder and the student is told.
+  await fs.rm(path.dirname(lessonFile), { recursive: true });
+  await fs.writeFile(path.dirname(lessonFile), 'not a folder any more');
+  const saved = await invoke('student:save', { codes: { f: 'class Main { int rescued; }' }, checkpoint: true });
+  assert.match(saved.warning, /복구 사본/);
+  const copies = await fs.readdir(path.join(root, 'app', 'recovery', reopened.file.profile.id));
+  assert.ok(copies.some(name => name.endsWith('.classtime')));
 });
 
 test('교사 학생 정보 변경 전에 워크스페이스 DB의 이전 상태를 백업한다', async t => {

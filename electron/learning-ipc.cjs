@@ -1,9 +1,12 @@
 'use strict';
+// The student app. One .classtime file is open at a time (docs/FILE_FORMAT.md): the decrypted data lives in a
+// StudentDocument (core/student-files.cjs) that writes itself back to the same file, encrypted, after changes.
 const fs = require('node:fs/promises');
+const fsSync = require('node:fs');
 const path = require('node:path');
-const { randomUUID } = require('node:crypto');
-const { LearningStore, TIMELINE_MERGE_MS } = require('../core/learning-store.cjs');
-const { profile, newSession, locate, sources, solutionFiles, updateCodes, beginAttempt, finishAttempt, feedback, updateSession, availability, checkMode, applyProjectScan } = require('../core/learning.cjs');
+const classtimeFile = require('../core/classtime-file.cjs');
+const { createStudentFiles, TIMELINE_MERGE_MS } = require('../core/student-files.cjs');
+const { locate, sources, solutionFiles, updateCodes, beginAttempt, finishAttempt, feedback, updateSession, availability, checkMode, applyProjectScan } = require('../core/learning.cjs');
 const { collectProject, splitScan, gradingFiles, layout, projectPathOf } = require('../core/external-ide/project-sync.cjs');
 const { judgeExternal } = require('../core/external-ide/judge.cjs');
 const { createProjectWatcher } = require('./project-watch.cjs');
@@ -14,28 +17,46 @@ const { runProblem, judge, supportsGrading } = require('../core/runtime/judge.cj
 const { createSubmission, readSubmission, restoreSubmission } = require('../core/submission.cjs');
 const { writeAtomic } = require('../core/atomic-file.cjs');
 
-// A local storage slot for opening and solving lessons before a student identifies a submission.
-// The slot is never included in a submission or saved as a selectable student profile.
-const LOCAL_LEARNER = Object.freeze({ id: 'local-learner', name: '이 PC의 학습 기록', className: '로컬', number: '0' });
+const safeName = text => String(text).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 80) || 'ClassTime';
+const sameFile = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
 
-function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () => ({}), externalIde = null, db = null) {
-  if (require('node:fs').existsSync(path.join(userData, 'learning.sqlite'))) require('../core/learning-store.cjs').validateLearningDatabase(path.join(userData, 'learning.sqlite'));
-  const store = new LearningStore(path.join(userData, 'learning.sqlite')); store.recover();
-  let student = LOCAL_LEARNER, selectedProfile = null, workspaceId = null, execution = null, submitting = false, lastBackup = 0;
-  const requireSession = () => { const session = store.get(student.id, workspaceId); if (!session) throw new Error('수업을 먼저 열어 주세요.'); return session; };
-  const requireIdle = () => { if (execution) throw new Error('실행을 중지한 후 전환하세요.'); };
-  const sameView = (previousOwner, previousWorkspace) => {
-    requireIdle();
-    if (student.id !== previousOwner || workspaceId !== previousWorkspace) throw new Error('열린 학습 공간이 변경되었습니다. 다시 시도하세요.');
-  };
-  function ownerFor(id) {
-    if (selectedProfile) return selectedProfile;
-    if (workspaceId === id) return student;
-    if (store.get(LOCAL_LEARNER.id, id)) return LOCAL_LEARNER;
-    const previous = store.localWorkspaces(id);
-    return previous.length === 1 ? store.get(previous[0].ownerId, id).profile : LOCAL_LEARNER;
+/**
+ * A lesson file from the teacher: a fresh .classtime, or (read only, converted on open) an older student
+ * .classworkspace distribution or JSON lesson. Returns { workspace, distribution, recoveryKey }.
+ */
+async function readLesson(buffer) {
+  if (classtimeFile.isClassTimeFile(buffer)) {
+    const parsed = classtimeFile.parse(buffer);
+    if (parsed.header.state !== 'fresh') throw new Error('이미 학생 정보가 설정된 학습 파일입니다. 처음 화면에서 [수업 파일 열기]로 여세요.');
+    return { ...classtimeFile.readFresh(parsed), legacy: false };
   }
-  function backup(force = false) { if (force || Date.now() - lastBackup >= 5 * 60_000) { store.backup(); lastBackup = Date.now(); } }
+  if (buffer.subarray(0, 16).toString('ascii') === 'SQLite format 3\0') {
+    throw new Error('이 파일은 선생님의 작업 원본(.classworkspace)입니다. 선생님이 [학생용 수업 배포]로 만든 .classtime 파일을 열어 주세요.');
+  }
+  if (buffer[0] === 31 && buffer[1] === 139) return { ...(await readDistribution(buffer)), recoveryKey: null, legacy: true };
+  const workspace = migrateLesson(buffer.toString('utf8').replace(/^﻿/, ''));
+  for (const l of workspace.lessons) for (const p of l.problems) { p.tests = p.tests.filter(t => t.visibility === 'public'); p.teacherNotes = ''; }
+  const digest = sha(JSON.stringify(workspace));
+  return { workspace, distribution: { id: `legacy-${digest}`, contentHash: digest, metadata: { workspaceId: workspace.id, contentVersion: 1 } }, recoveryKey: null, legacy: true };
+}
+
+function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () => ({}), externalIde = null, db = null, { keyring = null, kdf, documents = userData } = {}) {
+  const files = createStudentFiles({ userData, keyring, ...(kdf ? { kdf } : {}) });
+  let doc = null, execution = null, submitting = false, sender = null, syncing = Promise.resolve(), launchPath = null;
+  // Paths the renderer may open: chosen in a dialog, passed on the command line, or in the recent list.
+  const allowed = new Set();
+  const allow = filename => { allowed.add(path.resolve(filename).toLowerCase()); return path.resolve(filename); };
+  const checkPath = filename => {
+    if (typeof filename !== 'string' || !filename) throw new Error('파일을 선택하세요.');
+    if (!allowed.has(path.resolve(filename).toLowerCase()) && !files.recent().some(e => sameFile(e.path, filename))) throw new Error('먼저 [수업 파일 열기]로 파일을 선택하세요.');
+    return path.resolve(filename);
+  };
+  const requireDoc = () => { if (!doc) throw new Error('수업 파일을 먼저 열어 주세요.'); return doc; };
+  const requireSession = () => { const d = requireDoc(); return d.get(d.profile.id, d.workspaceId); };
+  const requireIdle = () => { if (execution) throw new Error('실행을 중지한 후 전환하세요.'); };
+  const sameView = previous => { requireIdle(); if (doc !== previous) throw new Error('열린 수업 파일이 바뀌었습니다. 다시 시도하세요.'); };
+  const notify = (channel, payload) => { if (sender && !sender.isDestroyed?.()) sender.send(channel, payload); };
+  const remember = event => { if (event?.sender) sender = event.sender; };
   const display = session => {
     const copy = structuredClone(session);
     for (const lesson of copy.workspace.lessons) for (const problem of lesson.problems) {
@@ -44,24 +65,27 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
     }
     return copy;
   };
+  const info = () => doc && { path: doc.filename, title: doc.data.session.workspace.title, profile: doc.profile,
+    remembered: files.isRemembered(doc), canRemember: files.canRemember(), canRecover: !!doc.header.student.recovery };
+  const opened = () => ({ session: display(requireSession()), file: info() });
+
   // ---- C5: Eclipse / Visual Studio project folders ------------------------------------------
   // The folder is the source of truth: a watcher (and every check / submit) reads it back into the
   // session — teacher files into codes, everything else into session.projects[problemId].
-  let sender = null, syncing = Promise.resolve();
-  const remember = event => { if (event?.sender) sender = event.sender; };
-  const owner = profile => profile.id === LOCAL_LEARNER.id ? '내 학습 공간' : `${profile.className}반 ${profile.number}번 ${profile.name}`;
+  const owner = profile => `${profile.className}반 ${profile.number}번 ${profile.name}`;
   const placeOf = (session, item) => externalIde?.locate ? externalIde.locate({ owner: owner(session.profile), workspace: session.workspace, lesson: item.lesson, problem: item.problem }) : null;
   const projectSummary = snapshot => snapshot ? { files: snapshot.files.length, missing: snapshot.missing || [], skipped: snapshot.skipped || [], syncedAt: snapshot.syncedAt || null } : null;
   const watcher = createProjectWatcher({ onChange: problemId => syncProject(problemId, { notify: true }) });
   async function syncProjectNow(problemId) {
-    const current = requireSession(), item = locate(current, problemId);
+    const target = requireDoc(), current = requireSession(), item = locate(current, problemId);
     if (!item.problem.externalIde?.enabled) throw new Error('외부 IDE로 푸는 문제가 아닙니다.');
     const place = placeOf(current, item);
     const base = { problemId, root: place?.root || null, exists: !!place?.ready, changed: false, warnings: [] };
     if (!place?.ready || !item.progress.unlocked) return { ...base, project: projectSummary(current.projects?.[problemId]) };
     const scan = await collectProject(place.root);
+    if (doc !== target) throw new Error('열린 수업 파일이 바뀌었습니다.');
     let outcome = {};
-    const saved = store.mutate(current.profile.id, current.workspace.id, session => {
+    const saved = target.mutate(current.profile.id, current.workspace.id, session => {
       const fresh = locate(session, problemId);
       const split = splitScan({ workspace: session.workspace, lesson: fresh.lesson, problem: fresh.problem, current: sources(session, fresh.problem), scan });
       outcome = { changed: applyProjectScan(session, problemId, split), warnings: split.warnings };
@@ -69,8 +93,8 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
     return { ...base, ...outcome, project: projectSummary(saved.projects[problemId]),
       progress: { currentPassed: saved.progress[problemId].currentPassed, needsCheck: saved.progress[problemId].needsCheck } };
   }
-  function syncProject(problemId, { notify = false } = {}) {
-    const notice = payload => { if (notify && sender && !sender.isDestroyed?.()) sender.send('student:project-sync', payload); };
+  function syncProject(problemId, { notify: send = false } = {}) {
+    const notice = payload => { if (send) notify('student:project-sync', payload); };
     const run = syncing.catch(() => {}).then(() => syncProjectNow(problemId));
     syncing = run.then(result => { notice(result); return result; }, error => { notice({ problemId, error: error.message }); throw error; });
     return syncing;
@@ -78,8 +102,8 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
   /** Watch every project folder of the open lesson and catch up on changes made while ClassTime was closed. */
   function watchProjects() {
     watcher.clear();
-    if (!externalIde?.locate || !student || !workspaceId) return;
-    const session = store.get(student.id, workspaceId); if (!session) return;
+    if (!externalIde?.locate || !doc) return;
+    const session = requireSession();
     for (const lesson of session.workspace.lessons) for (const problem of lesson.problems) {
       if (!problem.externalIde?.enabled || !session.progress[problem.id]?.unlocked) continue;
       const place = placeOf(session, { lesson, problem });
@@ -91,15 +115,15 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
     const warnings = [];
     for (const lesson of session.workspace.lessons) for (const problem of lesson.problems) {
       if (!problem.externalIde?.enabled || !problem.externalIde.editInClassTime) continue;
-      const files = problem.files.filter(file => changedIds.has(file.id)); if (!files.length) continue;
+      const changed = problem.files.filter(file => changedIds.has(file.id)); if (!changed.length) continue;
       const place = placeOf(session, { lesson, problem }); if (!place?.ready) continue;
       const { kind, name } = layout(session.workspace, lesson, problem);
-      for (const file of files) {
+      for (const file of changed) {
         const target = path.resolve(place.root, ...projectPathOf(kind, name, file.path).split('/'));
         if (!target.startsWith(path.resolve(place.root) + path.sep)) continue;
         const text = session.codes[file.id] ?? file.content;
         // Visual Studio keeps C# sources as UTF-8 with BOM and CRLF.
-        const data = kind === 'visualstudio' && /\.(cs|resx|config|settings)$/i.test(file.path) ? '\uFEFF' + text.replace(/^\uFEFF/, '').replace(/\r?\n/g, '\r\n') : text;
+        const data = kind === 'visualstudio' && /\.(cs|resx|config|settings)$/i.test(file.path) ? '﻿' + text.replace(/^﻿/, '').replace(/\r?\n/g, '\r\n') : text;
         try { await fs.mkdir(path.dirname(target), { recursive: true }); await writeAtomic(target, data); }
         catch (error) { warnings.push(`${file.path}을(를) 프로젝트 폴더에 쓰지 못했습니다: ${error.message}`); }
       }
@@ -112,172 +136,246 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
     return syncProject(String(p.problemId ?? ''));
   });
   // ---- R3: interactive run sessions (run:start / run:input / run:eof / run:stop) ----------------
-  // The code comes from the opened lesson (the renderer saves first); one session at a time, and
-  // never while a check is running.
   const runs = registerRunHandlers(ipcMain, { userData, getToolchains, liveDiagnostics: true,
     canStart: () => { if (execution) throw new Error('정답 확인이 끝난 뒤 실행하세요.'); },
     resolve: ({ problemId }) => {
       const current = requireSession(), item = locate(current, problemId);
       if (!item.progress.unlocked) throw new Error('아직 열리지 않은 문제입니다.');
       if (item.problem.externalIde?.enabled) throw new Error('이 문제는 외부 IDE(Eclipse·Visual Studio)에서 실행(F5)합니다.');
-      if (current.missingLibraries?.length) throw new Error('필요한 JAR을 복구하려면 원래 수업 파일을 먼저 가져오세요.');
+      if (current.missingLibraries?.length) throw new Error('필요한 JAR을 복구하려면 선생님이 준 수업 파일로 업데이트하세요.');
       return { owner: current.profile.id, problemId: item.problem.id, language: item.settings.language, settings: item.settings,
         files: sources(current, item.problem).map(({ path: p, content }) => ({ path: p, content })),
         libraries: current.workspace.libraries.filter(l => item.problem.libraryIds.includes(l.id)) };
     } });
   const stopRuns = () => { runs.stopAll().catch(() => {}); };
-  ipcMain.handle('student:profiles', () => store.profiles());
-  ipcMain.handle('student:profile:create', (_e, p) => { requireIdle(); return store.addProfile(p); });
-  ipcMain.handle('student:profile:select', (_e, p) => {
-    requireIdle(); const selected = store.profiles().find(s => s.id === p?.id); if (!selected) throw new Error('프로필이 없습니다.');
-    watcher.clear(); stopRuns(); selectedProfile = student = selected; workspaceId = null; return student;
-  });
-  ipcMain.handle('student:profile:delete', async (_e, p) => {
-    requireIdle(); const target = store.profiles().find(profile => profile.id === p?.id); if (!target) throw new Error('프로필이 없습니다.');
-    const decision = await dialog.showMessageBox({ type: 'warning', buttons: ['프로필과 학습 기록 삭제', '취소'], defaultId: 1, cancelId: 1,
-      message: `${target.className}반 ${target.number}번 ${target.name}의 이 PC 학습 기록을 삭제할까요?`, detail: '프로필·학습 코드·로컬 복원 지점을 삭제합니다. 별도 DB 백업과 내보낸 결과 파일은 남으며 백업 관리 또는 파일 탐색기에서 별도로 삭제할 수 있습니다.' });
-    if (decision.response !== 0) return false;
-    requireIdle(); backup(true); store.deleteProfile(target.id);
-    if (selectedProfile?.id === target.id) selectedProfile = null;
-    if (student.id === target.id) { watcher.clear(); stopRuns(); student = LOCAL_LEARNER; workspaceId = null; }
-    await runs.cache.remove(target.id).catch(() => {}); return true;
-  });
-  ipcMain.handle('student:backup', async () => {
-    requireIdle(); const choice = await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] });
-    if (choice.canceled || !choice.filePaths[0]) return null; return store.backup(choice.filePaths[0]);
-  });
-  const backupRoot = path.join(userData, 'learning.sqlite.backups');
-  const backupName = name => typeof name === 'string' && /^b-[0-9a-z]+-[a-f0-9]{8}\.classworkspace$/.test(name);
-  ipcMain.handle('student:backups', async () => {
-    try {
-      if ((await fs.lstat(backupRoot)).isSymbolicLink()) throw new Error('백업 폴더에 링크를 사용할 수 없습니다.');
-      const files = [];
-      for (const name of (await fs.readdir(backupRoot)).filter(backupName)) {
-        const stat = await fs.lstat(path.join(backupRoot, name));
-        if (stat.isFile() && !stat.isSymbolicLink()) files.push({ name, size: stat.size, createdAt: stat.mtime.toISOString() });
-      }
-      return files.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    } catch (error) { if (error.code === 'ENOENT') return []; throw error; }
-  });
-  ipcMain.handle('student:backup:delete', async (_e, p) => {
-    requireIdle(); if (!backupName(p?.name)) throw new Error('백업 파일명 오류');
-    if ((await fs.lstat(backupRoot)).isSymbolicLink()) throw new Error('잘못된 백업 폴더');
-    const target = path.resolve(backupRoot, p.name);
-    if (!target.startsWith(path.resolve(backupRoot) + path.sep)) throw new Error('잘못된 백업 경로');
-    const stat = await fs.lstat(target); if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('일반 백업 파일만 삭제할 수 있습니다.');
-    const decision = await dialog.showMessageBox({ type: 'warning', buttons: ['이 백업 삭제', '취소'], defaultId: 1, cancelId: 1, message: '선택한 학습 DB 백업을 영구 삭제할까요?', detail: p.name });
-    if (decision.response !== 0) return false; await fs.unlink(target); return true;
-  });
-  ipcMain.handle('student:workspaces', () => selectedProfile ? store.list(selectedProfile.id) : store.localWorkspaces());
-  ipcMain.handle('student:current', event => { remember(event); return display(requireSession()); });
-  ipcMain.handle('student:open', (event, p) => {
+
+  // ---- the open file ------------------------------------------------------------------------------
+  async function closeDoc() {
     requireIdle();
-    if (typeof p?.id !== 'string') throw new Error('수업이 없습니다.');
-    const ownerId = selectedProfile?.id || p.ownerId || ownerFor(p.id).id;
-    const saved = store.get(ownerId, p.id); if (!saved) throw new Error('수업이 없습니다.');
-    remember(event); stopRuns(); student = saved.profile; workspaceId = p.id; watchProjects(); return display(saved);
-  });
-  async function choose(ext, filters = [{ name: `ClassTime ${ext}`, extensions: [ext] }]) {
+    if (!doc) return;
+    const closing = doc; doc = null; watcher.clear(); stopRuns();
+    await closing.close();
+  }
+  function attach(next, event) {
+    doc = next; remember(event);
+    next.onSaved = ({ at }) => notify('student:file-status', { saved: true, at });
+    next.onError = error => notify('student:file-status', { saved: false, error: error.message, recovery: error.recovery || null });
+    watchProjects();
+    return opened();
+  }
+  async function chooseFile(filters) {
     const result = await dialog.showOpenDialog({ properties: ['openFile'], filters });
     if (result.canceled || !result.filePaths[0]) return null;
-    const filename = result.filePaths[0]; if ((await fs.stat(filename)).size > LIMITS.compressed) throw new Error('파일 크기 제한을 초과합니다.');
-    return fs.readFile(filename);
+    const filename = result.filePaths[0], stat = await fs.stat(filename);
+    if (!stat.isFile()) throw new Error('파일을 선택하세요.');
+    if (stat.size > Math.max(LIMITS.compressed, classtimeFile.LIMITS.body + classtimeFile.LIMITS.header)) throw new Error('파일 크기 제한을 초과합니다.');
+    return { filename, buffer: await fs.readFile(filename) };
   }
+  const LESSON_FILTERS = [{ name: 'ClassTime 수업 파일', extensions: ['classtime'] }, { name: '이전 버전 수업 파일', extensions: ['classworkspace', 'json'] }];
+  /** An older lesson file becomes a .classtime next to it (the original is kept). */
+  async function convertLegacy(filename, lesson) {
+    const choice = await dialog.showSaveDialog({ title: '새 형식(.classtime)으로 저장',
+      defaultPath: path.join(path.dirname(filename), `${safeName(lesson.workspace.title)}.classtime`),
+      filters: [{ name: 'ClassTime 수업 파일', extensions: ['classtime'] }] });
+    if (choice.canceled || !choice.filePath) return null;
+    const target = choice.filePath.toLowerCase().endsWith('.classtime') ? choice.filePath : `${choice.filePath}.classtime`;
+    if (fsSync.existsSync(target)) {
+      const existing = await files.inspect(target).catch(() => null);
+      if (existing?.state === 'locked') throw new Error('그 위치에는 이미 학생 정보가 설정된 학습 파일이 있습니다. 다른 이름으로 저장하세요.');
+    }
+    await writeAtomic(target, classtimeFile.encodeFresh(lesson));
+    return target;
+  }
+  ipcMain.handle('student:file', async (event, p) => {
+    remember(event);
+    switch (p?.op) {
+      case 'recent': return files.recent();
+      // The file ClassTime was started with (double-click on a .classtime file), asked once by the start screen.
+      case 'launch': { const filename = launchPath; launchPath = null; return filename ? files.inspect(filename) : null; }
+      case 'info': return info();
+      case 'choose': {
+        requireIdle();
+        const chosen = await chooseFile(LESSON_FILTERS); if (!chosen) return null;
+        let filename = chosen.filename;
+        if (!classtimeFile.isClassTimeFile(chosen.buffer)) {
+          filename = await convertLegacy(chosen.filename, await readLesson(chosen.buffer)); if (!filename) return null;
+        }
+        allow(filename); return files.inspect(filename);
+      }
+      case 'inspect': return files.inspect(checkPath(p.path));
+      case 'setup': {
+        const filename = checkPath(p.path); await closeDoc();
+        return attach(await files.setup(filename, { identity: p.identity, password: p.password, remember: p.remember === true }), event);
+      }
+      case 'login': {
+        const filename = checkPath(p.path); await closeDoc();
+        return attach(await files.login(filename, { name: p.name, password: p.password, remember: p.remember === true, useRecovery: p.useRecovery === true }), event);
+      }
+      case 'remembered': {
+        const filename = checkPath(p.path); await closeDoc();
+        const next = await files.openRemembered(filename, { useRecovery: p.useRecovery === true });
+        return next ? attach(next, event) : null;
+      }
+      case 'close': await closeDoc(); return true;
+      case 'forget': await files.forgetRecent(checkPath(p.path)); return files.recent();
+      case 'remember-login': await files.rememberLogin(requireDoc(), p.remember === true); return info();
+      case 'change-password': {
+        requireIdle(); const target = requireDoc();
+        await classtimeFile.unlockWithPassword(classtimeFile.parse(target.encode()), target.profile.name, p.current);
+        const keep = files.isRemembered(target);
+        await target.changePassword(p.next);
+        if (keep) await files.rememberLogin(target, true);
+        return info();
+      }
+      case 'save-copy': {
+        const target = requireDoc();
+        const choice = await dialog.showSaveDialog({ title: '학습 파일 사본 저장', defaultPath: target.filename.replace(/\.classtime$/i, ' (사본).classtime'),
+          filters: [{ name: 'ClassTime 수업 파일', extensions: ['classtime'] }] });
+        if (choice.canceled || !choice.filePath) return null;
+        if (sameFile(choice.filePath, target.filename)) throw new Error('지금 열린 파일과 다른 위치를 고르세요.');
+        return target.saveCopy(choice.filePath.toLowerCase().endsWith('.classtime') ? choice.filePath : `${choice.filePath}.classtime`);
+      }
+      case 'legacy-list': return legacySessions();
+      case 'legacy-convert': { const next = await convertLegacySession(p); return next ? attach(next, event) : null; }
+      default: throw new Error('알 수 없는 파일 작업입니다.');
+    }
+  });
+
+  // ---- work saved by an older ClassTime (userData/learning.sqlite) -----------------------------
+  // Read only: each lesson there can be carried into a new .classtime file once.
+  const legacyDatabase = path.join(userData, 'learning.sqlite');
+  function withLegacyStore(callback) {
+    if (!fsSync.existsSync(legacyDatabase)) return null;
+    const { LearningStore, validateLearningDatabase } = require('../core/learning-store.cjs');
+    validateLearningDatabase(legacyDatabase);
+    const store = new LearningStore(legacyDatabase);
+    try { return callback(store); } finally { store.close(); }
+  }
+  function legacySessions() {
+    return withLegacyStore(store => store.localWorkspaces().map(row => {
+      const session = store.get(row.ownerId, row.id);
+      return { ownerId: row.ownerId, id: row.id, title: row.title, updatedAt: row.updatedAt,
+        profile: row.ownerId === 'local-learner' ? null : { name: session.profile.name, className: session.profile.className, number: session.profile.number } };
+    })) || [];
+  }
+  async function convertLegacySession(p) {
+    requireIdle();
+    const found = withLegacyStore(store => {
+      const session = store.get(String(p?.ownerId ?? ''), String(p?.id ?? ''));
+      if (!session) return null;
+      const timeline = [];
+      for (const lesson of session.workspace.lessons) for (const problem of lesson.problems) {
+        for (const entry of store.timeline(session.profile.id, session.workspace.id, problem.id)) { const { id, ...rest } = entry; timeline.push({ ...rest, problemId: problem.id }); }
+      }
+      timeline.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      return { session, timeline };
+    });
+    if (!found) throw new Error('이전 학습 기록을 찾지 못했습니다.');
+    // Check the identity and password before asking where to save.
+    classtimeFile.checkPassword(p.password);
+    const choice = await dialog.showSaveDialog({ title: '이전 학습 기록을 .classtime 파일로 저장',
+      defaultPath: path.join(documents, `${safeName(found.session.workspace.title)}.classtime`),
+      filters: [{ name: 'ClassTime 수업 파일', extensions: ['classtime'] }] });
+    if (choice.canceled || !choice.filePath) return null;
+    const target = choice.filePath.toLowerCase().endsWith('.classtime') ? choice.filePath : `${choice.filePath}.classtime`;
+    await closeDoc();
+    await writeAtomic(target, classtimeFile.encodeFresh({ workspace: found.session.workspace, distribution: found.session.distribution }));
+    allow(target);
+    return files.setup(target, { identity: p.identity, password: p.password, remember: p.remember === true, adopt: found });
+  }
+
+  // ---- the lesson -------------------------------------------------------------------------------
+  ipcMain.handle('student:current', event => { remember(event); return display(requireSession()); });
+  // A newer version of the same lesson from the teacher (a fresh .classtime): keep the student's work.
   ipcMain.handle('student:import', async event => {
-    requireIdle(); const previousOwner = student.id, previousWorkspace = workspaceId;
-    const buffer = await choose('classworkspace', [
-      { name: 'ClassTime 수업 파일', extensions: ['classworkspace', 'classtime'] }
-    ]); if (!buffer) return null;
-    if (buffer.subarray(0, 16).toString('ascii') === 'SQLite format 3\0') {
-      throw new Error('이 파일은 작업 원본이나 백업입니다. 선생님이 [학생용 수업 배포]로 저장한 파일을 열어 주세요.');
-    }
-    let incoming;
-    if (buffer[0] !== 31 || buffer[1] !== 139) {
-      const workspace = migrateLesson(buffer.toString('utf8').replace(/^\uFEFF/, ''));
-      for (const l of workspace.lessons) for (const p of l.problems) { p.tests = p.tests.filter(t => t.visibility === 'public'); p.teacherNotes = ''; }
-      const digest = sha(JSON.stringify(workspace)); incoming = { workspace, distribution: { id: `legacy-${digest}`, contentHash: digest, metadata: { workspaceId: workspace.id, contentVersion: 1 } } };
-    } else incoming = await readDistribution(buffer);
-    sameView(previousOwner, previousWorkspace);
-    const learner = ownerFor(incoming.workspace.id);
-    let existing = store.get(learner.id, incoming.workspace.id);
-    if (existing && incoming.distribution.contentHash !== existing.distribution.contentHash) {
-      const decision = await dialog.showMessageBox({ type: 'question', buttons: ['업데이트', '취소'], defaultId: 1, cancelId: 1,
-        message: '기존 학습 공간을 업데이트할까요?', detail: '기존 코드와 진도를 백업하고 수정한 코드를 보존합니다. 충돌이 있으면 표시합니다.' });
-      if (decision.response !== 0) return null;
-      sameView(previousOwner, previousWorkspace);
-      existing = store.get(learner.id, incoming.workspace.id);
-    }
-    backup(true);
-    const session = existing ? updateSession(existing, incoming.workspace, incoming.distribution) : newSession(learner, incoming.workspace, incoming.distribution);
-    store.replace(session, 'course-update'); remember(event); stopRuns(); student = learner; workspaceId = incoming.workspace.id; watchProjects(); return display(session);
+    requireIdle(); const previous = requireDoc();
+    const chosen = await chooseFile(LESSON_FILTERS); if (!chosen) return null;
+    const incoming = await readLesson(chosen.buffer);
+    sameView(previous);
+    const existing = requireSession();
+    if (incoming.workspace.id !== existing.workspace.id) throw new Error(`다른 수업의 파일입니다(${incoming.workspace.title}). 처음 화면에서 [수업 파일 열기]로 여세요.`);
+    if (incoming.distribution.contentHash === existing.distribution.contentHash) return { ...opened(), unchanged: true };
+    const decision = await dialog.showMessageBox({ type: 'question', buttons: ['업데이트', '취소'], defaultId: 1, cancelId: 1,
+      message: '수업을 새 버전으로 업데이트할까요?', detail: '지금까지의 코드와 진도는 유지하고, 바뀐 시작 코드와 충돌하면 표시합니다. 업데이트 전 상태는 [작업 기록]에서 되돌릴 수 있습니다.' });
+    if (decision.response !== 0) return null;
+    sameView(previous);
+    const session = updateSession(requireSession(), incoming.workspace, incoming.distribution);
+    previous.replace(session, 'course-update'); remember(event); stopRuns(); watchProjects();
+    return opened();
   });
   ipcMain.handle('student:save', async (_e, p) => {
-    const current = requireSession();
+    const target = requireDoc(), current = requireSession();
     const changedIds = new Set(Object.entries(p?.codes && typeof p.codes === 'object' ? p.codes : {}).filter(([id, code]) => current.codes[id] !== code).map(([id]) => id));
-    const saved = store.mutate(current.profile.id, current.workspace.id, session => {
+    const saved = target.mutate(current.profile.id, current.workspace.id, session => {
+      if (p?.selectedProblem) { const item = locate(session, p.selectedProblem); if (!item.progress.unlocked) throw new Error('잠긴 문제입니다.'); }
       updateCodes(session, p?.codes);
       if (changedIds.size) for (const lesson of session.workspace.lessons) {
         for (const problem of lesson.problems) for (const file of problem.files) {
-          if (changedIds.has(file.id)) store.addTimeline(session.profile.id, session.workspace.id, problem.id,
+          if (changedIds.has(file.id)) target.addTimeline(session.profile.id, session.workspace.id, problem.id,
             { kind: 'code', title: file.path, text: session.codes[file.id] }, { mergeWithinMs: TIMELINE_MERGE_MS });
         }
       }
       // Ctrl+S (checkpoint): keep this version as its own step in the timeline.
       if (p?.checkpoint === true) {
         const problemId = p.selectedProblem || session.selectedProblem;
-        if (problemId && session.workspace.lessons.some(l => l.problems.some(x => x.id === problemId))) store.sealTimeline(session.profile.id, session.workspace.id, problemId);
+        if (problemId && session.workspace.lessons.some(l => l.problems.some(x => x.id === problemId))) target.sealTimeline(session.profile.id, session.workspace.id, problemId);
       }
-      if (p?.selectedProblem) { const item = locate(session, p.selectedProblem); if (!item.progress.unlocked) throw new Error('잠긴 문제입니다.'); session.selectedProblem = p.selectedProblem; }
+      if (p?.selectedProblem) session.selectedProblem = p.selectedProblem;
     });
     let warning;
-    try { backup(); } catch (error) { warning = `저장은 완료했으나 별도 백업에 실패했습니다: ${error.message}`; }
+    // Ctrl+S writes the file now; autosaves are gathered by the document (core/student-files.cjs).
+    if (p?.checkpoint === true) {
+      try { const written = await target.flush(); if (written.recovery) warning = `학습 파일에 저장하지 못해 복구 사본에 저장했습니다. 파일 위치(USB 등)를 확인하세요.`; }
+      catch (error) { warning = error.message; }
+    } else if (target.failed) warning = `학습 파일에 저장하지 못하고 있습니다: ${target.failed}`;
     if (changedIds.size) { const failed = await writeBack(saved, changedIds); if (failed.length) warning = [warning, ...failed].filter(Boolean).join('\n'); }
     return { session: display(saved), warning };
   });
   ipcMain.handle('student:timeline', (_e, p) => {
-    const current = requireSession(), item = locate(current, p?.problemId);
+    const target = requireDoc(), current = requireSession(), item = locate(current, p?.problemId);
     if (!item.progress.unlocked) throw new Error('잠긴 문제입니다.');
-    return store.timeline(current.profile.id, current.workspace.id, item.problem.id);
+    return target.timeline(current.profile.id, current.workspace.id, item.problem.id);
   });
   ipcMain.handle('student:timeline-record', (_e, p) => {
+    if (!doc) return false;
     const current = requireSession();
     if (p?.workspaceId !== current.workspace.id || !['run', 'check', 'practice'].includes(p.kind)) return false;
     const item = locate(current, p.problemId);
     if (!item.progress.unlocked) return false;
-    store.addTimeline(current.profile.id, current.workspace.id, item.problem.id,
+    doc.addTimeline(current.profile.id, current.workspace.id, item.problem.id,
       { kind: p.kind, title: String(p.title || '').slice(0, 160), text: String(p.text || '').slice(-16_000) });
     return true;
   });
   ipcMain.handle('student:import-legacy-progress', async () => {
-    requireIdle(); const current = requireSession(), buffer = await choose('classprogress'); if (!buffer) return null;
-    const imported = require('../core/legacy-progress.cjs').readLegacyProgress(buffer.toString('utf8'), current);
-    const decision = await dialog.showMessageBox({ type: 'warning', buttons: ['백업 후 코드 이관', '취소'], defaultId: 1, cancelId: 1,
-      message: '기존 진도의 코드를 현재 학생에게 이관할까요?',
-      detail: `기존 이름: ${imported.studentName}\n수업: ${current.workspace.title}\n코드만 복사하며 정답 상태·확인 횟수는 생성하지 않습니다. 원본 파일은 보존합니다.` });
+    requireIdle(); const target = requireDoc(), current = requireSession();
+    const chosen = await chooseFile([{ name: 'ClassTime 이전 진도', extensions: ['classprogress'] }]); if (!chosen) return null;
+    const imported = require('../core/legacy-progress.cjs').readLegacyProgress(chosen.buffer.toString('utf8'), current);
+    const decision = await dialog.showMessageBox({ type: 'warning', buttons: ['코드 가져오기', '취소'], defaultId: 1, cancelId: 1,
+      message: '이전 진도 파일의 코드를 가져올까요?',
+      detail: `기존 이름: ${imported.studentName}\n수업: ${current.workspace.title}\n코드만 복사하며 정답 상태·확인 횟수는 만들지 않습니다. 원본 파일은 그대로 둡니다.` });
     if (decision.response !== 0) return null;
-    requireIdle(); const latest = requireSession();
-    if (latest.profile.id !== current.profile.id || latest.workspace.id !== current.workspace.id) throw new Error('학습 공간이 변경되었습니다. 다시 이관하세요.');
-    const checked = require('../core/legacy-progress.cjs').readLegacyProgress(buffer.toString('utf8'), latest);
-    backup(true); store.snapshot(latest, 'legacy-progress-import');
-    return display(store.mutate(latest.profile.id, latest.workspace.id, session => { updateCodes(session, checked.codes); }));
+    sameView(target); const latest = requireSession();
+    const checked = require('../core/legacy-progress.cjs').readLegacyProgress(chosen.buffer.toString('utf8'), latest);
+    target.snapshot(latest, 'legacy-progress-import');
+    return display(target.mutate(latest.profile.id, latest.workspace.id, session => { updateCodes(session, checked.codes); }));
   });
   async function execute(payload, checking) {
     requireIdle();
-    const current = requireSession(), item = locate(current, payload?.problemId);
+    const target = requireDoc(), current = requireSession(), item = locate(current, payload?.problemId);
     if (!item.progress.unlocked) throw new Error('아직 열리지 않은 문제입니다.');
-    if (current.missingLibraries?.length) throw new Error('필요한 JAR을 복구하려면 원래 수업 파일을 먼저 가져오세요.');
+    if (current.missingLibraries?.length) throw new Error('필요한 JAR을 복구하려면 선생님이 준 수업 파일로 업데이트하세요.');
     if (item.problem.externalIde?.enabled) {
       if (!checking) throw new Error('이 문제는 Eclipse·Visual Studio에서 실행(F5)합니다. 채점은 [정답 확인]을 누르세요.');
       return checkExternal(item);
     }
-    if (!supportsGrading(item.settings.language)) throw new Error('이 언어는 기존 수업 화면에서 실행하세요.');
+    if (!supportsGrading(item.settings.language)) throw new Error('이 언어는 아직 실행할 수 없습니다.');
     if (checking && !item.problem.tests.some(t => t.visibility === 'public')) throw new Error('학생 로컬 테스트가 없습니다. 교사에게 수업을 확인해 달라고 요청하세요.');
     const controller = new AbortController(); execution = controller;
     let attempt;
     try {
       await runs.stopAll();
       if (checking && checkMode(current, item.problem.id) === 'official') {
-        attempt = store.mutate(current.profile.id, current.workspace.id, session => beginAttempt(session, item.problem.id));
+        attempt = target.mutate(current.profile.id, current.workspace.id, session => beginAttempt(session, item.problem.id));
       }
       const options = { files: attempt?.files || sources(current, item.problem), settings: item.settings,
         libraries: current.workspace.libraries.filter(l => item.problem.libraryIds.includes(l.id)), toolchains: getToolchains(), signal: controller.signal };
@@ -286,10 +384,11 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
       catch (error) { result = { passed: false, score: null, infrastructure: true, details: [], error: error.message }; }
       if (!checking) return { result };
       if (!attempt) return { result: feedback(result, item.settings.feedback), practice: true, availability: availability(requireSession(), item.problem.id) };
-      store.mutate(current.profile.id, current.workspace.id, session => finishAttempt(session, item.problem.id, attempt.id, result));
-      const session = store.get(current.profile.id, current.workspace.id);
-      let warning;
-      try { backup(); } catch (error) { warning = `정답 확인 상태는 저장됐지만 별도 백업이 실패했습니다: ${error.message}`; }
+      target.mutate(current.profile.id, current.workspace.id, session => finishAttempt(session, item.problem.id, attempt.id, result));
+      // A check result is written to the file right away.
+      const written = await target.flush().catch(error => ({ error }));
+      const session = target.get(current.profile.id, current.workspace.id);
+      const warning = written.error ? `정답 확인 결과를 학습 파일에 저장하지 못했습니다: ${written.error.message}` : written.recovery ? '정답 확인 결과를 복구 사본에 저장했습니다. 학습 파일 위치를 확인하세요.' : undefined;
       return { result: feedback(result, item.settings.feedback), session: display(session), availability: availability(session, item.problem.id), warning };
     } finally { execution = null; }
   }
@@ -297,7 +396,7 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
   // as the teacher's re-grade will (core/external-ide/judge.cjs).
   async function checkExternal(item) {
     if (!item.problem.tests.some(t => t.visibility === 'public')) throw new Error('학생 로컬 테스트가 없습니다. 교사에게 수업을 확인해 달라고 요청하세요.');
-    const controller = new AbortController(); execution = controller;
+    const target = requireDoc(), controller = new AbortController(); execution = controller;
     let place = null, syncWarning;
     try {
       await runs.stopAll();
@@ -305,25 +404,25 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
       catch (error) { syncWarning = `프로젝트 폴더를 읽지 못해 마지막으로 저장한 내용으로 채점했습니다: ${error.message}`; }
       const session = requireSession();
       const attempt = checkMode(session, item.problem.id) === 'official'
-        ? store.mutate(session.profile.id, session.workspace.id, s => beginAttempt(s, item.problem.id)) : null;
+        ? target.mutate(session.profile.id, session.workspace.id, s => beginAttempt(s, item.problem.id)) : null;
       const latest = requireSession(), fresh = locate(latest, item.problem.id), snapshot = latest.projects?.[item.problem.id];
       const checkedFiles = attempt?.files || solutionFiles(latest, fresh.problem);
       const teacherFiles = checkedFiles.filter(f => !f.id.startsWith('project:'));
-      const files = gradingFiles({ workspace: latest.workspace, lesson: fresh.lesson, problem: fresh.problem, sources: teacherFiles,
+      const graded = gradingFiles({ workspace: latest.workspace, lesson: fresh.lesson, problem: fresh.problem, sources: teacherFiles,
         snapshot: snapshot ? { files: checkedFiles.filter(f => f.id.startsWith('project:')).map(f => ({ path: f.path, content: f.content })), missing: snapshot.missing } : null });
       let result;
       try {
         const definition = fresh.problem.externalIde.database;
         const database = db && ['mysql', 'mssql'].includes(definition?.engine) ? db.forProblem(definition) : null;
-        result = await judgeExternal({ workspace: latest.workspace, lesson: fresh.lesson, problem: fresh.problem, files, settings: fresh.settings, db: database,
+        result = await judgeExternal({ workspace: latest.workspace, lesson: fresh.lesson, problem: fresh.problem, files: graded, settings: fresh.settings, db: database,
           tests: fresh.problem.tests.filter(t => t.visibility === 'public'), toolchains: getToolchains(), signal: controller.signal,
           tools: { packageRoots: place?.root ? [path.join(place.root, 'packages')] : [] } });
       } catch (error) { result = { passed: false, score: null, infrastructure: true, details: [], error: error.message }; }
       if (!attempt) return { result: feedback(result, fresh.settings.feedback), practice: true, availability: availability(latest, item.problem.id), warning: syncWarning };
-      store.mutate(session.profile.id, session.workspace.id, s => finishAttempt(s, item.problem.id, attempt.id, result));
-      const saved = store.get(session.profile.id, session.workspace.id);
-      let warning = syncWarning;
-      try { backup(); } catch (error) { warning = [warning, `정답 확인 상태는 저장됐지만 별도 백업이 실패했습니다: ${error.message}`].filter(Boolean).join('\n'); }
+      target.mutate(session.profile.id, session.workspace.id, s => finishAttempt(s, item.problem.id, attempt.id, result));
+      const written = await target.flush().catch(error => ({ error }));
+      const saved = target.get(session.profile.id, session.workspace.id);
+      const warning = [syncWarning, written.error && `정답 확인 결과를 학습 파일에 저장하지 못했습니다: ${written.error.message}`].filter(Boolean).join('\n') || undefined;
       return { result: feedback(result, fresh.settings.feedback), session: display(saved), availability: availability(saved, item.problem.id), warning };
     } finally { execution = null; }
   }
@@ -333,10 +432,9 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
     if (!externalIde) throw new Error('외부 IDE 연동을 사용할 수 없습니다.');
     const current = requireSession(), item = locate(current, p?.problemId);
     if (!item.progress.unlocked) throw new Error('아직 열리지 않은 문제입니다.');
-    const profile = current.profile;
-    const opened = await externalIde.open({ owner: owner(profile), workspace: current.workspace, lesson: item.lesson, problem: item.problem, sources: sources(current, item.problem) });
-    if (externalIde.locate && watcher.watch(item.problem.id, opened.root)) syncProject(item.problem.id, { notify: true }).catch(() => {});
-    return opened;
+    const result = await externalIde.open({ owner: owner(current.profile), workspace: current.workspace, lesson: item.lesson, problem: item.problem, sources: sources(current, item.problem) });
+    if (externalIde.locate && watcher.watch(item.problem.id, result.root)) syncProject(item.problem.id, { notify: true }).catch(() => {});
+    return result;
   });
   // The problem database (C4): status/explorer, reset to the teacher's definition, table rows, query
   // console. The definition is taken from the opened lesson, never from the renderer.
@@ -358,60 +456,63 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
   ipcMain.handle('student:run', (_e, p) => execute(p, false));
   ipcMain.handle('student:check', (_e, p) => execute(p, true));
   ipcMain.handle('student:stop', () => { execution?.abort(); return true; });
+  // The submission is made from the open file: the student is the file's owner and the file's key signs it.
   ipcMain.handle('student:submit', async (_event, payload) => {
     requireIdle();
     if (submitting) throw new Error('제출 파일을 저장하는 중입니다.');
-    const opened = requireSession(), previousOwner = student.id, previousWorkspace = workspaceId;
-    if (payload?.workspaceId && payload.workspaceId !== workspaceId) throw new Error('열린 학습 공간이 변경되었습니다. 다시 시도하세요.');
-    const identity = payload?.identity ? profile({ ...payload.identity, id: randomUUID() }) : selectedProfile;
-    if (!identity) throw new Error('제출할 학생의 이름·반·번호를 확인해 주세요.');
+    const target = requireDoc(), opening = requireSession();
+    if (payload?.workspaceId && payload.workspaceId !== opening.workspace.id) throw new Error('열린 수업 파일이 바뀌었습니다. 다시 시도하세요.');
     submitting = true;
     try {
-      const title = `${identity.name}_${opened.workspace.title}`.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 88).trim();
-      const choice = await dialog.showSaveDialog({ defaultPath: `${title}_제출.classresult`, filters: [{ name: 'ClassTime 제출 파일', extensions: ['classresult'] }] });
+      const { profile } = target;
+      const title = safeName(`${profile.grade ? `${profile.grade}학년 ` : ''}${profile.className}반 ${profile.number}번 ${profile.name}_${opening.workspace.title}`);
+      const choice = await dialog.showSaveDialog({ defaultPath: path.join(path.dirname(target.filename), `${title}_제출.classresult`), filters: [{ name: 'ClassTime 제출 파일', extensions: ['classresult'] }] });
       if (choice.canceled || !choice.filePath) return null;
-      sameView(previousOwner, previousWorkspace);
+      sameView(target);
       // Capture external editor changes after the file picker returns.
-      for (const id of Object.keys(opened.progress)) {
-        sameView(previousOwner, previousWorkspace);
+      for (const id of Object.keys(opening.progress)) {
+        sameView(target);
         const item = locate(requireSession(), id);
         if (item.problem.externalIde?.enabled && item.progress.unlocked) await syncProject(id).catch(() => {});
       }
-      sameView(previousOwner, previousWorkspace);
-      const sameIdentity = candidate => candidate.name === identity.name && candidate.className === identity.className && candidate.number === identity.number;
-      const profiles = store.profiles();
-      const author = profiles.find(candidate => candidate.id === previousOwner && sameIdentity(candidate))
-        || profiles.find(sameIdentity) || store.addProfile(identity);
-      const encoded = await createSubmission({ ...requireSession(), profile: author });
-      const target = choice.filePath.toLowerCase().endsWith('.classresult') ? choice.filePath : choice.filePath + '.classresult';
-      await writeAtomic(target, encoded.buffer); return { id: encoded.manifest.id, path: target };
+      sameView(target);
+      await target.flush().catch(() => {});
+      const signer = { id: profile.id, publicKey: target.header.student.publicKey, sign: fields => classtimeFile.sign(target.data, fields) };
+      const encoded = await createSubmission(requireSession(), signer);
+      const file = choice.filePath.toLowerCase().endsWith('.classresult') ? choice.filePath : choice.filePath + '.classresult';
+      await writeAtomic(file, encoded.buffer); return { id: encoded.manifest.id, path: file };
     } finally { submitting = false; }
   });
+  // Restore the open file's work from one of its own submissions (e.g. after a broken PC).
   ipcMain.handle('student:restore', async event => {
-    requireIdle(); const previousOwner = student.id, previousWorkspace = workspaceId;
-    const buffer = await choose('classresult'); if (!buffer) return null;
-    const imported = await readSubmission(buffer);
-    sameView(previousOwner, previousWorkspace);
-    const learner = ownerFor(imported.session.workspace.id), installed = store.get(learner.id, imported.session.workspace.id);
-    const versionChanged = installed && (installed.distribution.id !== imported.session.distribution.id || installed.distribution.contentHash !== imported.session.distribution.contentHash);
+    requireIdle(); const target = requireDoc();
+    const chosen = await chooseFile([{ name: 'ClassTime 제출 파일', extensions: ['classresult'] }]); if (!chosen) return null;
+    const imported = await readSubmission(chosen.buffer);
+    sameView(target);
+    const installed = requireSession();
+    if (imported.session.workspace.id !== installed.workspace.id) throw new Error('지금 열린 수업의 제출 파일이 아닙니다.');
+    if (imported.signer && imported.signer.id !== target.profile.id) throw new Error('다른 학생의 제출 파일은 복원할 수 없습니다.');
+    const versionChanged = installed.distribution.id !== imported.session.distribution.id || installed.distribution.contentHash !== imported.session.distribution.contentHash;
     const versionNotice = versionChanged
-      ? `\n제출 버전 ${imported.session.distribution.metadata.contentVersion} → 현재 수업 버전 ${installed.distribution.metadata.contentVersion}\n현재 수업의 설정을 유지하며 코드를 이관합니다. 삭제된 문제는 보관하고 시작 코드 충돌은 표시합니다. 변경된 채점 기준은 재확인이 필요합니다.` : '';
-    const confirmation = await dialog.showMessageBox({ type: 'warning', buttons: ['백업 후 복원', '취소'], defaultId: 1, cancelId: 1,
-      message: '제출 파일에서 학습 기록을 복원할까요?', detail: `파일의 학생: ${imported.session.profile.className}반 ${imported.session.profile.number}번 ${imported.session.profile.name}\n수업: ${imported.session.workspace.title}${versionNotice}\n기존 작업은 복원 전에 백업합니다.` });
+      ? `\n제출 버전 ${imported.session.distribution.metadata.contentVersion} → 현재 수업 버전 ${installed.distribution.metadata.contentVersion}\n현재 수업의 설정을 유지하며 코드를 옮깁니다. 삭제된 문제는 보관하고 시작 코드 충돌은 표시합니다.` : '';
+    const signerNotice = imported.signer ? '' : '\n이전 버전에서 만든 제출 파일이라 누가 만들었는지 확인할 수 없습니다.';
+    const confirmation = await dialog.showMessageBox({ type: 'warning', buttons: ['복원', '취소'], defaultId: 1, cancelId: 1,
+      message: '제출 파일의 코드와 진도로 되돌릴까요?', detail: `수업: ${imported.session.workspace.title}${versionNotice}${signerNotice}\n지금 상태는 [작업 기록]에서 되돌릴 수 있습니다.` });
     if (confirmation.response !== 0) return null;
-    sameView(previousOwner, previousWorkspace);
-    const existing = store.get(learner.id, imported.session.workspace.id);
-    imported.session.profile = learner;
-    backup(true);
+    sameView(target);
+    const existing = requireSession();
+    imported.session.profile = target.profile;
     const restored = restoreSubmission(existing, imported.session);
-    store.replace(restored, 'result-restore'); remember(event); stopRuns(); student = learner; workspaceId = restored.workspace.id; watchProjects(); return display(restored);
+    restored.profile = target.profile;
+    target.replace(restored, 'result-restore'); remember(event); stopRuns(); watchProjects();
+    return opened();
   });
-  ipcMain.handle('student:history', () => { const current = requireSession(); return store.history(current.profile.id, current.workspace.id); });
+  ipcMain.handle('student:history', () => { const target = requireDoc(), current = requireSession(); return target.history(current.profile.id, current.workspace.id); });
   ipcMain.handle('student:resolve-conflict', (_e, p) => {
-    requireIdle(); const current = requireSession();
+    requireIdle(); const target = requireDoc(), current = requireSession();
     const conflict = current.conflicts.find(c => c.fileId === p?.fileId); if (!conflict) throw new Error('충돌 항목이 없습니다.');
-    store.snapshot(current, 'resolve-conflict');
-    store.mutate(current.profile.id, current.workspace.id, session => {
+    target.snapshot(current, 'resolve-conflict');
+    target.mutate(current.profile.id, current.workspace.id, session => {
       const file = session.workspace.lessons.flatMap(l => l.problems.flatMap(pr => pr.files)).find(f => f.id === p.fileId);
       if (p.useIncoming === true) {
         session.codes[file.id] = file.content;
@@ -422,12 +523,23 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
     return display(requireSession());
   });
   ipcMain.handle('student:undo-restore', async (_e, p) => {
-    requireIdle(); const current = requireSession(), previous = store.snapshotSession(p?.id, current.profile.id, current.workspace.id);
-    const decision = await dialog.showMessageBox({ type: 'question', buttons: ['복원', '취소'], defaultId: 1, cancelId: 1, message: '선택한 이전 작업으로 복원할까요? 현재 작업도 백업됩니다.' });
+    requireIdle(); const target = requireDoc(), current = requireSession(), previous = target.snapshotSession(p?.id, current.profile.id, current.workspace.id);
+    const decision = await dialog.showMessageBox({ type: 'question', buttons: ['복원', '취소'], defaultId: 1, cancelId: 1, message: '선택한 이전 작업으로 되돌릴까요? 지금 상태도 작업 기록에 남습니다.' });
     if (decision.response !== 0) return null;
+    sameView(target);
     for (const [id, progress] of Object.entries(previous.progress)) progress.bonusUsed ||= current.progress[id]?.bonusUsed === true;
-    backup(true); store.replace(previous, 'undo-restore'); return display(previous);
+    previous.profile = target.profile;
+    target.replace(previous, 'undo-restore'); return display(previous);
   });
-  return { close() { watcher.clear(); stopRuns(); execution?.abort(); store.close(); }, syncProject, runs };
+  return {
+    /** A .classtime file given on the command line or by double-click (file association). */
+    openPath(filename) {
+      if (typeof filename !== 'string' || !/\.classtime$/i.test(filename) || !fsSync.existsSync(filename)) return false;
+      launchPath = allow(filename); notify('student:open-file', { path: launchPath }); return launchPath;
+    },
+    allow,
+    async close() { watcher.clear(); stopRuns(); execution?.abort(); const closing = doc; doc = null; await closing?.close(); },
+    syncProject, runs, files
+  };
 }
-module.exports = { registerLearningHandlers };
+module.exports = { registerLearningHandlers, readLesson };

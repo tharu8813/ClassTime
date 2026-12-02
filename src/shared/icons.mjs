@@ -26,6 +26,7 @@ const paths = {
   minus: 'M5 12h14',
   lock: 'M5 10h14v11H5zm3 0V7a4 4 0 0 1 8 0v3m-4 5v2',
   key: 'M15 3a5 5 0 0 0-4 8L3 19v2h4v-3h3v-3l3-2a5 5 0 1 0 2-10zm2 4h.1',
+  user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm-7 9a7 7 0 0 1 14 0',
   save: 'M4 3h13l3 3v15H4zm4 0v6h8V3m0 18v-7H8v7',
   format: 'M4 5h16M4 10h4m3 0h9M4 15h4m3 0h9M4 20h16',
   import: 'M12 3v12m-5-5 5 5 5-5M4 15v6h16v-6',

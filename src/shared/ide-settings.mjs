@@ -67,7 +67,7 @@ export function normalizeIdeSettings(s = {}) {
     fontSize: Number.isInteger(s.fontSize) && s.fontSize >= 10 && s.fontSize <= 32 ? s.fontSize : 14,
     fontFamily: Object.hasOwn(FONT_FAMILIES, s.fontFamily) ? s.fontFamily : 'cascadia',
     accent: ['blue', 'green', 'orange'].includes(s.accent) ? s.accent : 'blue', autoIndent: s.autoIndent !== false, completion: s.completion !== false,
-    teacherStart: ['workspace', 'edit', 'gradebook', 'results'].includes(s.teacherStart) ? s.teacherStart : 'workspace',
+    teacherStart: ['workspace', 'gradebook'].includes(s.teacherStart) ? s.teacherStart : 'workspace',
     studentStart: s.studentStart === 'recent' ? 'recent' : 'home',
     minimap: s.minimap === true, lineNumbers: s.lineNumbers !== false,
     panelSide: s.panelSide === 'right' ? 'right' : 'left', descriptionView: s.descriptionView === 'tabs' ? 'tabs' : 'split',

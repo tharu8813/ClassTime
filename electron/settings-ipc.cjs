@@ -49,7 +49,10 @@ function registerSettingsHandlers(ipcMain, dialog, { userData, role, version, ge
   });
   ipcMain.handle('settings:check-data', () => {
     const target = role === 'student' ? path.join(userData, 'learning.sqlite') : getWorkspaceFilename();
-    if (!target || !fsSync.existsSync(target)) return { ok: false, message: role === 'student' ? '검사할 학습 저장소가 없습니다.' : '워크스페이스를 먼저 열어 주세요.' };
+    // Student work is in each .classtime file, checked (authenticated encryption) whenever it is opened; only an
+    // older ClassTime's learning.sqlite is left to check here.
+    if (role === 'student' && !fsSync.existsSync(target)) return { ok: true, message: '학습 데이터는 각 .classtime 파일에 암호화되어 저장되며, 열 때마다 손상·변조 여부를 확인합니다.' };
+    if (!target || !fsSync.existsSync(target)) return { ok: false, message: '워크스페이스를 먼저 열어 주세요.' };
     try {
       if (role === 'student') require('../core/learning-store.cjs').validateLearningDatabase(target);
       else {

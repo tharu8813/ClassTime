@@ -37,6 +37,40 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
     const result = await verifySubmission(submission, authority, { toolchains: getToolchains(), judgeExternal, databaseFor });
     withBook(filename, book => book.recordVerification(id, result)); return result;
   }
+  // A student forgot the password of their .classtime file: the workspace's recovery key opens the file's data
+  // key, and the file gets a new password (and a new data key). The file is chosen here, never named by the page.
+  let resetFile = null;
+  ipcMain.handle('teacher:student-file', async (_e, p) => {
+    const classtimeFile = require('../core/classtime-file.cjs');
+    const filename = workspaceApi.getFilename(), { workspace } = openWorkspace(filename);
+    const unlock = async target => {
+      const parsed = classtimeFile.parse(await fs.readFile(target));
+      if (parsed.header.state !== 'locked') throw new Error('아직 학생 정보가 설정되지 않은 수업 파일입니다. 학생이 처음 열 때 비밀번호를 정합니다.');
+      if (parsed.header.workspaceId !== workspace.id) throw new Error(`지금 연 워크스페이스의 수업 파일이 아닙니다(${parsed.header.title}).`);
+      const store = new WorkspaceStore(filename);
+      let key; try { key = store.existingRecoveryKey(); } finally { store.close(); }
+      if (!key || parsed.header.recoveryKey !== key.publicKey) throw new Error('이 워크스페이스의 복구 키로 만든 파일이 아닙니다. 이전 버전에서 배포했거나 다른 워크스페이스 사본에서 배포한 파일입니다.');
+      const dek = classtimeFile.recoverKey(parsed, key.privateKey);
+      return { parsed, dek, data: classtimeFile.decrypt(parsed, dek) };
+    };
+    if (p?.op === 'open') {
+      const choice = await dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: 'ClassTime 학생 학습 파일', extensions: ['classtime'] }] });
+      if (choice.canceled || !choice.filePaths[0]) return null;
+      const { data } = await unlock(choice.filePaths[0]);
+      resetFile = choice.filePaths[0];
+      const { name, grade, className, number } = data.profile;
+      return { path: resetFile, title: data.session.workspace.title, profile: { name, grade, className, number } };
+    }
+    if (p?.op === 'reset') {
+      if (!resetFile) throw new Error('먼저 학생 파일을 고르세요.');
+      const target = resetFile, { parsed, data } = await unlock(target);
+      const next = await classtimeFile.rekey(parsed.header, data.profile.name, p.password);
+      await writeAtomic(target, classtimeFile.encodeLocked(next.header, next.dek, data));
+      resetFile = null;
+      return { path: target, name: data.profile.name };
+    }
+    throw new Error('알 수 없는 작업입니다.');
+  });
   ipcMain.handle('teacher:gradebook', () => {
     const filename = workspaceApi.getFilename();
     const { id, title } = openWorkspace(filename).workspace;
