@@ -129,8 +129,12 @@ async function withPrepared(language, code, toolchains, callback) {
   try { return await callback(await prepare(language, code, dir, toolchains)); }
   finally { await fs.rm(dir, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 }).catch(() => {}); }
 }
+// Python and C# run inside the Windows sandbox with ClassTime's own toolchains whenever the
+// app requires isolation; the unisolated paths below remain for C/C++ and for tests.
+const sandboxed = (language, toolchains) => (language === 'python' || language === 'csharp') && toolchains.requireIsolation;
 async function executeCode({ language, code, input = '', toolchains = {} }) {
   if (language === 'java' && (toolchains.sandboxRoot || toolchains.requireIsolation)) return require('./java-engine.cjs').runJava({ files: [{ id: 'main', path: 'Main.java', content: code }], settings: { comparison: 'trim-lines' }, toolchains, input });
+  if (sandboxed(language, toolchains)) return require('./sandboxed-runner.cjs').executeSandboxed({ language, code, input, toolchains });
   if (typeof input !== 'string' || input.length > 10000) throw new Error('입력은 10,000자 이하여야 합니다.');
   return withPrepared(language, code, toolchains, async prep => prep.compile
     ? { stage: 'compile', ...prep.compile }
@@ -142,6 +146,7 @@ async function gradeCode({ language, code, tests, toolchains = {} }) {
       tests: tests.map((t, i) => ({ ...t, id: String(i), type: 'console', weight: 1, required: true, visibility: t.visibility || 'public' })), settings: { comparison: 'trim-lines' }, toolchains });
     return { ...result, details: result.details.map((d, i) => ({ ...d, number: i + 1 })) };
   }
+  if (sandboxed(language, toolchains)) return require('./sandboxed-runner.cjs').gradeSandboxed({ language, code, tests, toolchains });
   if (!Array.isArray(tests) || !tests.length || tests.length > 30) throw new Error('테스트 케이스는 1~30개여야 합니다.');
   for (const t of tests) if (typeof t.input !== 'string' || t.input.length > 10000 || typeof t.expectedOutput !== 'string' || t.expectedOutput.length > 10000) throw new Error('테스트 형식 오류');
   return withPrepared(language, code, toolchains, async prep => {

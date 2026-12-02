@@ -1,0 +1,196 @@
+'use strict';
+// docs/RUNTIME_DESIGN.md §3.5: one persistent build folder per (owner, problem). The learning DB stays
+// the source of truth; this folder is a cache that may be deleted at any time.
+//
+//   <root>/<owner>/<problem>/build.json   { key, ok, output, diagnostics, sources[] }  (outside the sandbox)
+//   <root>/<owner>/<problem>/work/        the program's working folder (sandbox-writable)
+//       <problem files>                   written before every run (like an IDE project folder)
+//       .classtime/out/                   compiled classes / app.dll
+//       .classtime/lib/                   the problem's JARs
+//       .classtime/Launcher.java          Java prompt-flushing launcher (§3.4)
+// Same sources + toolchain + settings → no compile ("다시 실행하면 컴파일을 건너뜀").
+const fs = require('node:fs/promises');
+const fsSync = require('node:fs');
+const path = require('node:path');
+const { createHash } = require('node:crypto');
+const { validSourcePath } = require('../workspace.cjs');
+const { toolFor } = require('../multi-runner.cjs');
+const { parseDiagnostics } = require('./diagnostics.cjs');
+const { JAVA_LAUNCHER, LAUNCHER_VERSION } = require('./java-launcher.cjs');
+
+const CACHE_VERSION = 1, BUILD_LIMIT = 60_000;
+const MEMORY = { javac: 768, python: 512, csharpCompile: 1024 };
+const LANGUAGES = new Set(['java', 'python', 'csharp']);
+const safe = value => String(value).replace(/[^\w.-]+/g, '_').slice(0, 80) || '_';
+const sha = value => createHash('sha256').update(value).digest('hex');
+
+/** Which toolchain builds and runs this language, and how it identifies itself (part of the cache key). */
+async function resolveToolchain(language, toolchains) {
+  if (language === 'java') {
+    const javac = toolFor('java', 'javac', toolchains), java = toolFor('java', 'java', toolchains);
+    let home = toolchains.jdk ? path.resolve(toolchains.jdk) : path.dirname(path.dirname(await fs.realpath(java).catch(() => java)));
+    let version = 'unknown';
+    try { version = /^JAVA_VERSION="(.*)"/m.exec(await fs.readFile(path.join(home, 'release'), 'utf8'))?.[1] || 'unknown'; } catch {}
+    let bin = { java, javac };
+    if (toolchains.sandboxRoot && toolchains.sandboxHelper) {
+      const { sandboxJdk, inStore } = require('../windows-sandbox.cjs');
+      // A JDK from ClassTime's store is AppContainer-readable; any other is copied once into a cache.
+      home = inStore(home, toolchains.storeRoot) ? home : await sandboxJdk(home, toolchains.sandboxRoot);
+      bin = { java: path.join(home, 'bin', 'java.exe'), javac: path.join(home, 'bin', 'javac.exe') };
+    }
+    return { id: `java:${version}:${home}`, root: home, ...bin, version };
+  }
+  const root = toolchains[language];
+  if (!root || !fsSync.existsSync(root)) {
+    const label = language === 'python' ? 'Python' : '.NET SDK';
+    throw new Error(`${label} 실행 환경이 없습니다. 앱 설정 › 실행 환경에서 설치하거나 이 PC의 ${label}을(를) 가져오세요.`);
+  }
+  if (language === 'python') return { id: `python:${path.resolve(root)}`, root: path.resolve(root), python: path.join(root, process.platform === 'win32' ? 'python.exe' : 'bin/python3') };
+  const tc = require('../sandboxed-runner.cjs').csharpToolchain(path.resolve(root));
+  return { id: `csharp:${tc.sdkVersion}:${path.resolve(root)}`, root: path.resolve(root), ...tc };
+}
+
+function javaMainClasses(files) {
+  const found = [];
+  for (const file of files) {
+    if (!file.path.endsWith('.java') || !/\bstatic\s+void\s+main\s*\(/.test(file.content)) continue;
+    const pkg = /^\s*package\s+([\w.]+)\s*;/m.exec(file.content.replace(/\/\*[\s\S]*?\*\//g, ''))?.[1];
+    const simple = path.posix.basename(file.path, '.java');
+    found.push(pkg ? `${pkg}.${simple}` : simple);
+  }
+  return found;
+}
+function pickJavaMain(files, preferred) {
+  const found = javaMainClasses(files);
+  const hit = found.find(c => c === preferred) || found.find(c => c.split('.').pop() === preferred);
+  if (hit) return hit;
+  if (found.length === 1) return found[0];
+  throw new Error(found.length ? `main 메서드가 있는 클래스가 여러 개입니다(${found.join(', ')}). 실행 구성에서 메인 클래스를 고르세요.` : 'public static void main(String[] args)가 있는 클래스가 없습니다.');
+}
+function pythonEntry(files, preferred) {
+  const py = files.filter(f => f.path.endsWith('.py'));
+  return (preferred && py.find(f => f.path === preferred)) || py.find(f => f.path === 'main.py') || py.find(f => /^[^/]+\.py$/.test(f.path)) || py[0] || null;
+}
+
+function createBuildCache({ root }) {
+  root = path.resolve(root);
+  function locate(owner, problemId) {
+    const base = path.join(root, safe(owner), safe(problemId));
+    return { base, work: path.join(base, 'work'), meta: path.join(base, 'build.json') };
+  }
+  async function readMeta(file) { try { return JSON.parse(await fs.readFile(file, 'utf8')); } catch { return null; } }
+
+  /**
+   * Write the sources and build if anything changed.
+   * @param batch  (options) → result of one sandboxed batch run (compile steps); options as runInSandbox
+   * @returns { ok, cached, output, diagnostics, work, toolchain, launch: (config) → { binary, args, roots, language } }
+   */
+  async function prepare({ owner, problemId, language, files, libraries = [], settings = {}, toolchains = {}, rebuild = false, batch, signal }) {
+    if (!LANGUAGES.has(language)) throw new Error('실행 세션은 Java·Python·C#을 지원합니다.');
+    if (!Array.isArray(files) || !files.length || files.length > 100) throw new Error('소스 파일은 1~100개여야 합니다.');
+    for (const file of files) {
+      if (!validSourcePath(file.path) || file.path.split('/')[0].toLowerCase() === '.classtime') throw new Error(`잘못된 파일 경로: ${file.path}`);
+      if (typeof file.content !== 'string' || file.content.length > 150000) throw new Error('소스 파일 크기 오류');
+      if (language === 'java' && /^\s*package\s+classtime\.internal\b/m.test(file.content)) throw new Error('ClassTime 내부 패키지는 사용할 수 없습니다.');
+    }
+    const toolchain = await resolveToolchain(language, toolchains);
+    const place = locate(owner, problemId);
+    const internal = path.join(place.work, '.classtime'), out = path.join(internal, 'out');
+    const key = sha(JSON.stringify([CACHE_VERSION, LAUNCHER_VERSION, language, toolchain.id, settings.javaVersion ?? null,
+      files.map(f => [f.path, f.content]).sort((a, b) => a[0] < b[0] ? -1 : 1), libraries.map(l => l.sha256)]));
+    const previous = await readMeta(place.meta);
+    await fs.mkdir(place.work, { recursive: true });
+    if ((await fs.lstat(place.work)).isSymbolicLink()) throw new Error('빌드 폴더에 링크를 사용할 수 없습니다.');
+    // Sources are rewritten every run (the student may have changed files in the work folder); files
+    // of the previous build that are no longer part of the problem are removed, other files stay.
+    for (const old of previous?.sources || []) if (!files.some(f => f.path === old) && validSourcePath(old)) await fs.rm(path.join(place.work, ...old.split('/')), { force: true });
+    for (const file of files) {
+      const target = path.join(place.work, ...file.path.split('/'));
+      await fs.mkdir(path.dirname(target), { recursive: true });
+      await fs.writeFile(target, file.content, 'utf8');
+    }
+    const libDir = path.join(internal, 'lib'), libPaths = [];
+    for (const lib of libraries) {
+      const bytes = Buffer.from(lib.data, 'base64');
+      if (sha(bytes) !== lib.sha256 || !/^[\w-]+$/.test(lib.id)) throw new Error('JAR 무결성 오류');
+      const target = path.join(libDir, `${lib.id}.jar`); await fs.mkdir(libDir, { recursive: true }); await fs.writeFile(target, bytes); libPaths.push(target);
+    }
+    const cached = !rebuild && previous?.key === key && previous.ok && fsSync.existsSync(out);
+    let result;
+    if (cached) result = { ok: true, output: previous.output || '', diagnostics: previous.diagnostics || [] };
+    else {
+      await fs.rm(out, { recursive: true, force: true }); await fs.mkdir(out, { recursive: true });
+      result = await build({ language, files, toolchain, work: place.work, internal, out, libPaths, settings, batch, signal });
+      await fs.writeFile(place.meta, JSON.stringify({ key, ok: result.ok, output: result.output, diagnostics: result.diagnostics, sources: files.map(f => f.path), builtAt: new Date().toISOString() }));
+    }
+    const launch = (config = {}) => {
+      const args = Array.isArray(config.args) ? config.args.map(String) : [];
+      if (language === 'java') {
+        const main = pickJavaMain(files, config.mainClass || settings.mainClass || 'Main');
+        return { binary: toolchain.java, roots: [toolchain.root], language, args: [`-Xmx${settings.memoryMb || 128}m`, '-Dfile.encoding=UTF-8', '-Dsun.stdout.encoding=UTF-8', '-Dsun.stderr.encoding=UTF-8',
+          '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8', '-cp', [out, ...libPaths].join(path.delimiter), 'classtime.internal.Launcher', main, ...args] };
+      }
+      if (language === 'python') {
+        const entry = pythonEntry(files, config.entry);
+        if (!entry) throw new Error('실행할 .py 파일이 없습니다.');
+        // -u: unbuffered, so prompts appear before input(); -E -s instead of -I keeps the script folder on sys.path (R2).
+        return { binary: toolchain.python, roots: [toolchain.root], language, args: ['-E', '-s', '-B', '-u', '-X', 'utf8', path.join(place.work, ...entry.path.split('/')), ...args] };
+      }
+      return { binary: toolchain.dotnet, roots: [toolchain.root], language, args: [path.join(out, 'app.dll'), ...args] };
+    };
+    return { ...result, cached, work: place.work, toolchain: { id: toolchain.id, version: toolchain.version || toolchain.sdkVersion || null }, launch };
+  }
+
+  async function build({ language, files, toolchain, work, internal, out, libPaths, settings, batch, signal }) {
+    const run = (binary, args, memoryMb) => batch({ binary, args, cwd: work, input: '', limit: BUILD_LIMIT, signal, roots: [toolchain.root], language, memoryMb });
+    let ran;
+    if (language === 'java') {
+      const launcher = path.join(internal, 'Launcher.java'); await fs.writeFile(launcher, JAVA_LAUNCHER, 'utf8');
+      const sources = files.filter(f => f.path.endsWith('.java')).map(f => path.join(work, ...f.path.split('/')));
+      const release = settings.javaVersion ? ['--release', String(Math.max(8, settings.javaVersion))] : [];
+      ran = await run(toolchain.javac, ['-J-Xmx256m', '-encoding', 'UTF-8', '-proc:none', '-g', ...release, '-cp', [out, ...libPaths].join(path.delimiter), '-d', out, ...sources, launcher], MEMORY.javac);
+    } else if (language === 'python') {
+      // Syntax check only (nothing is written): markers before the program runs.
+      const sources = files.filter(f => f.path.endsWith('.py')).map(f => f.path);
+      if (!sources.length) return { ok: false, output: '실행할 .py 파일이 없습니다.', diagnostics: [] };
+      // Report only the SyntaxError (file, line, caret), not this checker's own traceback frames.
+      const check = ['import sys, traceback', 'bad = 0', 'for f in sys.argv[1:]:', '    try:', "        compile(open(f, encoding='utf-8').read(), f, 'exec')",
+        '    except SyntaxError as e:', '        bad = 1', "        sys.stderr.write(''.join(traceback.format_exception_only(type(e), e)))", 'sys.exit(bad)'].join('\n');
+      ran = await run(toolchain.python, ['-E', '-s', '-B', '-X', 'utf8', '-c', check, ...sources], MEMORY.python);
+    } else {
+      const { csharpBootstrap, IMPLICIT_USINGS, cleanPaths } = require('../sandboxed-runner.cjs');
+      const extra = { 'ClassTimeConsole.cs': csharpBootstrap(), 'GlobalUsings.cs': IMPLICIT_USINGS.map(ns => `global using global::${ns};`).join('\n') };
+      for (const [name, text] of Object.entries(extra)) await fs.writeFile(path.join(internal, name), text, 'utf8');
+      const sources = files.filter(f => f.path.endsWith('.cs')).map(f => path.join(work, ...f.path.split('/')));
+      ran = await run(toolchain.dotnet, [toolchain.csc, '-noconfig', '-nostdlib+', '-nologo', '-utf8output', '-target:exe', '-langversion:latest', '-nullable:disable', '-debug:portable',
+        `-out:${path.join(out, 'app.dll')}`, `-lib:${toolchain.refDir}`, ...toolchain.references.map(name => `-r:${name}`), ...sources, ...Object.keys(extra).map(name => path.join(internal, name))], MEMORY.csharpCompile);
+      ran = { ...ran, stdout: cleanPaths(ran.stdout), stderr: cleanPaths(ran.stderr) };
+      if (ran.exitCode === 0 && !ran.error) await fs.writeFile(path.join(out, 'app.runtimeconfig.json'), JSON.stringify({ runtimeOptions: { tfm: toolchain.tfm, framework: { name: 'Microsoft.NETCore.App', version: toolchain.runtimeVersion } } }));
+    }
+    const output = cleanWork([ran.stdout, ran.stderr].filter(Boolean).join('\n').trim(), work, files);
+    if (ran.error && !ran.exitCode) return { ok: false, output: ran.error, diagnostics: [], infrastructure: true };
+    if (ran.timedOut) return { ok: false, output: `${output}\n빌드가 ${BUILD_LIMIT / 1000}초 안에 끝나지 않았습니다.`.trim(), diagnostics: [] };
+    return { ok: ran.exitCode === 0 && !ran.canceled, output, diagnostics: parseDiagnostics(language, output, files) };
+  }
+
+  async function remove(owner, problemId) {
+    const target = problemId ? locate(owner, problemId).base : path.join(root, safe(owner));
+    if (!path.resolve(target).startsWith(root + path.sep)) throw new Error('빌드 폴더 경로 오류');
+    await fs.rm(target, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 });
+  }
+  async function size() {
+    let total = 0;
+    async function walk(dir) { let entries = []; try { entries = await fs.readdir(dir, { withFileTypes: true }); } catch { return; } for (const e of entries) { const p = path.join(dir, e.name); if (e.isDirectory()) await walk(p); else if (e.isFile()) total += (await fs.stat(p)).size; } }
+    await walk(root); return total;
+  }
+  return { prepare, locate, remove, size, root };
+}
+
+// Messages from the sandbox mention the temporary drive letter of the work folder; show relative paths.
+function cleanWork(text, work, files = []) {
+  const known = new Set(files.map(f => f.path.toLowerCase()));
+  return String(text).split(work + path.sep).join('')
+    .replace(/\b[A-Z]:\\((?:[^\\\r\n:"*?<>|]+\\)*[^\\\r\n:"*?<>|]+\.(?:java|cs|py))\b/g, (all, rest) => known.has(rest.replace(/\\/g, '/').toLowerCase()) ? rest.replace(/\\/g, '/') : all);
+}
+
+module.exports = { createBuildCache, resolveToolchain, pickJavaMain, javaMainClasses, pythonEntry, cleanWork };

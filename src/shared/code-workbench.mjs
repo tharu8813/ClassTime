@@ -238,6 +238,29 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     const total = [...markers.values()].reduce((sum, list) => sum + list.length, 0);
     shell?.setStatus?.('diagnostics', total ? `⊗ ${total} 오류` : '⊘ 오류 없음', { side: 'left', tone: total ? 'err' : '' });
     return total;
+  }, /** R3 run sessions: { file, line, column, severity, message } from core/runtime/diagnostics.cjs, any language. */
+  showDiagnostics(items = []) {
+    markers.clear();
+    for (const d of items) {
+      const file = problem.files.find(f => f.path === d.file); if (!file) continue;
+      const list = markers.get(file.id) || [];
+      const column = Math.max(1, d.column || 1);
+      list.push({ severity: d.severity === 'warning' ? monaco.MarkerSeverity.Warning : monaco.MarkerSeverity.Error, message: d.message,
+        startLineNumber: d.line, endLineNumber: d.line, startColumn: column, endColumn: column > 1 ? column + 1 : 1000 });
+      markers.set(file.id, list);
+    }
+    for (const [id, model] of models) monaco.editor.setModelMarkers(model, 'classtime-compiler', markers.get(id) || []);
+    const errors = items.filter(d => d.severity !== 'warning' && problem.files.some(f => f.path === d.file)).length;
+    shell?.setStatus?.('diagnostics', errors ? `⊗ ${errors} 오류` : '⊘ 오류 없음', { side: 'left', tone: errors ? 'err' : '' });
+    return errors;
+  }, /** Jump to a diagnostic (diagnostics tab / console links). */
+  reveal(filePath, line, column = 1) {
+    const file = problem.files.find(f => f.path === filePath); if (!file) return false;
+    select(file);
+    editor.setPosition?.({ lineNumber: line, column: Math.max(1, column) });
+    editor.revealLineInCenter?.(line);
+    editor.focus?.();
+    return true;
   }, dispose() {
     if (disposed) return; saveView(); disposed = true;
     stopSettings();

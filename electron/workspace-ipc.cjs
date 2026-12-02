@@ -7,7 +7,7 @@ const { writeAtomic } = require('../core/atomic-file.cjs');
 const { resolveSettings } = require('../core/workspace.cjs');
 const { runJava, judgeJava } = require('../core/java-engine.cjs');
 
-function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), userData = null, runners = { runJava, judgeJava }) {
+function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), userData = null, runners = { runJava, judgeJava }, externalIde = null, dbService = null) {
   let filename = null, lastBackup = 0;
   const recentFile = userData ? require('node:path').join(userData, 'recent-workspaces.json') : null;
   let recent = [];
@@ -113,6 +113,10 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     const lesson = workspace.lessons.find(l => l.id === payload?.lessonId), problem = lesson?.problems.find(p => p.id === payload?.problemId);
     if (!problem) throw new Error('문제가 없습니다.');
     const settings = resolveSettings(workspace, lesson, problem);
+    if (problem.externalIde?.enabled) {
+      if (payload.mode !== 'check') throw new Error('외부 IDE 풀이 문제입니다. [열어 보기]로 연 프로젝트를 IDE에서 실행(F5)하세요. [학생 로컬 테스트]는 그 프로젝트로 모든 테스트를 채점합니다.');
+      return checkTeacherProject(workspace, lesson, problem, settings);
+    }
     if (settings.language !== 'java') throw new Error('새 워크스페이스 실행은 Java를 지원합니다. 기존 수업의 다른 언어 실행은 학생 앱에서 사용할 수 있습니다.');
     execution = new AbortController();
     try {
@@ -123,6 +127,49 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     } finally { execution = null; }
   });
   ipcMain.handle('workspace:stop', () => { execution?.abort(); return true; });
+  // R3: the teacher runs the problem's starter/solution files interactively, like a student.
+  const runs = userData ? require('./run-ipc.cjs').registerRunHandlers(ipcMain, { userData, getToolchains,
+    canStart: () => { if (execution) throw new Error('채점이 끝난 뒤 실행하세요.'); },
+    resolve: ({ lessonId, problemId }) => {
+      const { workspace } = openWorkspace(requireFile());
+      const lesson = workspace.lessons.find(l => l.id === lessonId), problem = lesson?.problems.find(p => p.id === problemId);
+      if (!problem) throw new Error('문제가 없습니다.');
+      if (problem.externalIde?.enabled) throw new Error('외부 IDE 풀이 문제입니다. [열어 보기]로 연 프로젝트를 IDE에서 실행(F5)하세요.');
+      const settings = resolveSettings(workspace, lesson, problem);
+      return { owner: `teacher-${workspace.id}`, problemId: problem.id, language: settings.language, settings,
+        files: problem.files.map(({ path: p, content }) => ({ path: p, content })), libraries: workspace.libraries.filter(l => problem.libraryIds.includes(l.id)) };
+    } }) : null;
+  // C5: the teacher solves the problem in the preview project ([열어 보기]) and grades that folder
+  // with every test (local and official), to check the tests and expected DB results before publishing.
+  async function checkTeacherProject(workspace, lesson, problem, settings) {
+    const { collectProject, splitScan, gradingFiles } = require('../core/external-ide/project-sync.cjs');
+    const { judgeExternal } = require('../core/external-ide/judge.cjs');
+    if (!problem.tests.length) throw new Error('테스트가 없습니다. 테스트를 먼저 추가하세요.');
+    const place = externalIde?.locate ? externalIde.locate({ owner: '교사 미리보기', workspace, lesson, problem }) : null;
+    let sources = problem.files, snapshot = null;
+    const notes = [];
+    if (place?.ready) {
+      const split = splitScan({ workspace, lesson, problem, current: problem.files, scan: await collectProject(place.root) });
+      sources = problem.files.map(file => ({ ...file, content: split.codes[file.id] ?? file.content }));
+      snapshot = split.snapshot; notes.push(`교사 미리보기 프로젝트를 채점했습니다: ${place.root}`, ...split.warnings);
+    } else notes.push('교사 미리보기 프로젝트가 없어 시작 파일로 채점했습니다. [열어 보기]로 프로젝트를 만든 뒤 IDE에서 정답을 작성하세요.');
+    const definition = problem.externalIde.database;
+    const db = dbService && ['mysql', 'mssql'].includes(definition?.engine) && definition.name ? dbService.forProblem(definition) : null;
+    execution = new AbortController();
+    try {
+      const result = await judgeExternal({ workspace, lesson, problem, settings, db, tests: problem.tests, toolchains: getToolchains(), signal: execution.signal,
+        files: gradingFiles({ workspace, lesson, problem, sources, snapshot }), tools: { packageRoots: place?.ready ? [require('node:path').join(place.root, 'packages')] : [] } });
+      return { ...result, notes };
+    } finally { execution = null; }
+  }
+  // Teacher preview of the generated Eclipse / Visual Studio project with the starter files.
+  ipcMain.handle('workspace:external-ide', async (_event, payload) => {
+    if (!externalIde) throw new Error('외부 IDE 연동을 사용할 수 없습니다.');
+    const { workspace } = openWorkspace(requireFile());
+    const lesson = workspace.lessons.find(l => l.id === payload?.lessonId), problem = lesson?.problems.find(p => p.id === payload?.problemId);
+    if (!problem) throw new Error('문제가 없습니다.');
+    return externalIde.open({ owner: '교사 미리보기', workspace, lesson, problem, sources: problem.files });
+  });
   ipcMain.handle('workspace:library', async (_event, payload) => {
     requireFile();
     const selection = await dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: 'Java JAR', extensions: ['jar'] }] });

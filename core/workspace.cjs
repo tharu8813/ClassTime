@@ -41,6 +41,79 @@ function resolveSettings(workspace, lesson, problem) {
   return Object.assign({}, DEFAULT_SETTINGS, normalizeSettings(workspace?.settings),
     normalizeSettings(lesson?.settings), normalizeSettings(problem?.settings));
 }
+// "외부 IDE로 풀이 허용" (docs/COMPETITION_DESIGN.md §2). Java → Eclipse, C# → Visual Studio.
+// Absent or disabled means the problem is solved in ClassTime's own editor as before.
+const EXTERNAL_IDE_DEFAULTS = Object.freeze({
+  enabled: false, editInClassTime: false, projectName: '',
+  java: Object.freeze({ compliance: 12, windowBuilder: true }),
+  csharp: Object.freeze({ framework: 'v4.7.2', efModel: 'student' }),
+  database: Object.freeze({ engine: 'none', name: '' })
+});
+const PROJECT_NAME = /^[\p{L}_][\p{L}\p{N}_]{0,63}$/u;
+function normalizeExternalIde(value) {
+  if (value === undefined || value === null) return undefined;
+  check(record(value), '외부 IDE 설정 형식 오류');
+  const java = { ...EXTERNAL_IDE_DEFAULTS.java, ...(value.java ?? {}) }, csharp = { ...EXTERNAL_IDE_DEFAULTS.csharp, ...(value.csharp ?? {}) };
+  const database = { ...EXTERNAL_IDE_DEFAULTS.database, ...(value.database ?? {}) };
+  check(typeof (value.enabled ?? false) === 'boolean' && typeof (value.editInClassTime ?? false) === 'boolean', '외부 IDE 설정 값 오류');
+  check(value.projectName === undefined || value.projectName === '' || (text(value.projectName, 64) && PROJECT_NAME.test(value.projectName)), '프로젝트 이름은 문자·숫자·밑줄 64자 이내이며 문자나 밑줄로 시작해야 합니다.');
+  check(Number.isInteger(java.compliance) && java.compliance >= 8 && java.compliance <= 99 && typeof java.windowBuilder === 'boolean', 'Eclipse 프로젝트 설정 오류');
+  check(['v4.7.2', 'v4.8', 'v4.8.1'].includes(csharp.framework) && ['student', 'provided'].includes(csharp.efModel), 'Visual Studio 프로젝트 설정 오류');
+  check(['none', 'mysql', 'mssql'].includes(database.engine) && (database.name === '' || (text(database.name, 64) && /^[\p{L}\p{N}_]+$/u.test(database.name))), 'DB 설정 오류');
+  return { enabled: value.enabled ?? false, editInClassTime: value.editInClassTime ?? false, projectName: value.projectName ?? '',
+    java: { compliance: java.compliance, windowBuilder: java.windowBuilder }, csharp: { framework: csharp.framework, efModel: csharp.efModel },
+    database: normalizeDatabaseDefinition(database) };
+}
+// Competition DB definition (docs/COMPETITION_DESIGN.md §4): the teacher's DDL, the structure the
+// server built from it (read back with core/db/provision.cjs) and the table data as text/null cells.
+// Only shape and limits are checked here; types, keys and references are checked before a DB is made.
+const DB_LIMITS = Object.freeze({ schema: 200_000, tables: 50, columns: 200, rows: 5000, cells: 200_000, cell: 4000 });
+const DB_FAMILIES = ['int', 'decimal', 'float', 'bit', 'date', 'datetime', 'time', 'string', 'other'];
+function normalizeDatabaseDefinition(database) {
+  const result = { engine: database.engine, name: database.name };
+  if (database.schema !== undefined) { check(text(database.schema, DB_LIMITS.schema), 'DB 정의 쿼리는 200,000자 이하여야 합니다.'); result.schema = database.schema; }
+  const identifier = value => text(value, 128) && value.length > 0;
+  if (database.structure !== undefined && database.structure !== null) {
+    const s = database.structure;
+    check(record(s) && Array.isArray(s.tables) && s.tables.length <= DB_LIMITS.tables, 'DB 구조 형식 오류');
+    const names = new Set();
+    result.structure = { engine: s.engine === 'mssql' ? 'mssql' : 'mysql', views: Array.isArray(s.views) ? s.views.filter(v => identifier(v)).slice(0, 100) : [], tables: s.tables.map(t => {
+      check(record(t) && identifier(t.name) && !names.has(t.name.toLowerCase()) && Array.isArray(t.columns) && t.columns.length > 0 && t.columns.length <= DB_LIMITS.columns, 'DB 테이블 구조 오류');
+      names.add(t.name.toLowerCase());
+      const columnNames = new Set();
+      const columns = t.columns.map(c => {
+        check(record(c) && identifier(c.name) && !columnNames.has(c.name.toLowerCase()) && DB_FAMILIES.includes(c.family) && text(c.dataType, 64) && text(c.sqlType ?? '', 200), 'DB 열 구조 오류');
+        columnNames.add(c.name.toLowerCase());
+        const n = v => v === null || v === undefined ? null : (check(Number.isInteger(v) && v >= 0 && v <= 2 ** 31, 'DB 열 크기 오류'), v);
+        return { name: c.name, dataType: c.dataType, family: c.family, sqlType: c.sqlType ?? c.dataType, nullable: c.nullable === true, auto: c.auto === true,
+          hasDefault: c.hasDefault === true, computed: c.computed === true, length: n(c.length), precision: n(c.precision), scale: n(c.scale),
+          ...(c.byteLength ? { byteLength: true } : {}), ...(c.unsigned ? { unsigned: true } : {}), ...(c.boolean ? { boolean: true } : {}),
+          ...(Array.isArray(c.enumValues) ? { enumValues: c.enumValues.filter(v => text(v, 500)).slice(0, 200) } : {}) };
+      });
+      const keyList = list => { check(Array.isArray(list) && list.length <= DB_LIMITS.columns && list.every(name => columnNames.has(String(name).toLowerCase())), 'DB 키 구조 오류'); return [...list]; };
+      return { name: t.name, columns, primaryKey: keyList(t.primaryKey ?? []), uniques: (t.uniques ?? []).slice(0, 50).map(keyList),
+        foreignKeys: (t.foreignKeys ?? []).slice(0, 50).map(fk => {
+          check(record(fk) && identifier(fk.refTable) && Array.isArray(fk.refColumns) && fk.refColumns.every(identifier), 'DB 외래키 구조 오류');
+          return { name: text(fk.name, 128) ? fk.name : '', columns: keyList(fk.columns), refTable: fk.refTable, refColumns: [...fk.refColumns] };
+        }) };
+    }) };
+  }
+  if (database.data !== undefined && database.data !== null) {
+    check(record(database.data), 'DB 데이터 형식 오류');
+    const tables = new Map((result.structure?.tables || []).map(t => [t.name, t]));
+    let cells = 0; result.data = {};
+    for (const [name, rows] of Object.entries(database.data)) {
+      const table = tables.get(name);
+      check(table && Array.isArray(rows) && rows.length <= DB_LIMITS.rows, `DB 데이터 오류: ${name}`);
+      result.data[name] = rows.map(row => {
+        check(Array.isArray(row) && row.length === table.columns.length && row.every(v => v === null || text(v, DB_LIMITS.cell)), `DB 데이터 행 오류: ${name}`);
+        cells += row.length; return [...row];
+      });
+    }
+    check(cells <= DB_LIMITS.cells, 'DB 데이터 칸 수가 200,000개를 넘습니다.');
+  }
+  return result;
+}
 function validSourcePath(value) {
   return text(value, 240) && value.length > 0 && !/[\\:\x00-\x1f<>"|?*]/.test(value) &&
     value.split('/').every(part => part && part !== '.' && part !== '..' &&
@@ -89,12 +162,33 @@ function normalizeWorkspace(raw) {
             check(result.libraries.some(lib => lib.id === value), '연결된 JAR이 없습니다.'); return value;
           }),
           tests: list(p.tests ?? [], 100, '테스트').map(t => {
-            check(record(t) && ['console', 'method', 'junit'].includes(t.type) && ['public', 'private'].includes(t.visibility), '테스트 형식 오류');
+            check(record(t) && ['console', 'method', 'junit', 'gui'].includes(t.type) && ['public', 'private'].includes(t.visibility), '테스트 형식 오류');
             check(Number.isFinite(t.weight) && t.weight > 0 && t.weight <= 10000 && typeof t.required === 'boolean', '테스트 배점 오류');
             const test = { id: id(t.id), type: t.type, visibility: t.visibility, weight: t.weight, required: t.required };
             if (t.type === 'console') {
               check(text(t.input, 10000) && text(t.expectedOutput, 10000), '테스트 입출력 오류');
-              return { ...test, input: t.input, expectedOutput: t.expectedOutput };
+              // C5: an external-IDE DB problem may check the database after the program ran, and may
+              // skip the output comparison (programs that only change data).
+              check(t.compareOutput === undefined || typeof t.compareOutput === 'boolean', '출력 비교 설정 오류');
+              const database = t.database === undefined || t.database === null ? undefined : t.database;
+              check(database === undefined || (record(database) && text(database.query, 20000) && database.query.trim() && text(database.expected, 100000)), 'DB 검사 쿼리·기대 결과 오류');
+              check(t.compareOutput !== false || database, '출력 비교를 끄려면 DB 검사를 넣으세요.');
+              return { ...test, input: t.input, expectedOutput: t.expectedOutput, ...(t.compareOutput === false ? { compareOutput: false } : {}),
+                ...(database ? { database: { query: database.query, expected: database.expected } } : {}) };
+            }
+            // C6: a GUI scenario (core/external-ide/gui-harness.cjs) for Swing / WinForms programs.
+            if (t.type === 'gui') {
+              // Blank form / control names may be saved while the teacher edits; grading reports them.
+              check(text(t.form, 200) && (t.form === '' || /^[\p{L}_$][\p{L}\p{N}_$]*(?:\.[\p{L}_$][\p{L}\p{N}_$]*)*$/u.test(t.form)), '화면 테스트의 폼 클래스 이름 오류');
+              check(Array.isArray(t.steps) && t.steps.length > 0 && t.steps.length <= 100, '화면 테스트 단계는 1~100개여야 합니다.');
+              const steps = t.steps.map(step => {
+                check(record(step) && ['set', 'click', 'read', 'message', 'answer'].includes(step.action) && text(step.target ?? '', 200) && text(step.value ?? '', 10000), '화면 테스트 단계 형식 오류');
+                check(!/[\x00-\x1f]/.test(step.target ?? ''), '컨트롤 이름에 줄바꿈·탭을 쓸 수 없습니다.');
+                return { action: step.action, target: (step.target ?? '').trim(), value: step.value ?? '' };
+              });
+              const database = t.database === undefined || t.database === null ? undefined : t.database;
+              check(database === undefined || (record(database) && text(database.query, 20000) && database.query.trim() && text(database.expected, 100000)), 'DB 검사 쿼리·기대 결과 오류');
+              return { ...test, form: t.form, steps, ...(database ? { database: { query: database.query, expected: database.expected } } : {}) };
             }
             if (t.type === 'junit') {
               check(text(t.className, 200) && /^(?:[A-Za-z_$][\w$]*\.)*[A-Za-z_$][\w$]*$/.test(t.className) && text(t.source, 150000), '고급 테스트 코드 오류');
@@ -112,9 +206,19 @@ function normalizeWorkspace(raw) {
             check(![...paths].some(other => other === key || other.startsWith(key + '/') || key.startsWith(other + '/')), '중복 파일 경로'); paths.add(key);
             check(text(f.content, 150000) && typeof f.readOnly === 'boolean', '소스 파일 내용/권한 오류');
             return { id: id(f.id), path: f.path, content: f.content, readOnly: f.readOnly };
-          }) };
+          }),
+          ...(p.externalIde !== undefined && p.externalIde !== null ? { externalIde: normalizeExternalIde(p.externalIde) } : {}) };
       }) };
   });
+  for (const lesson of result.lessons) for (const problem of lesson.problems) {
+    const usesDb = problem.externalIde?.enabled && problem.externalIde.database.engine !== 'none';
+    check(usesDb || !problem.tests.some(t => t.database), 'DB 검사는 DB를 쓰는 외부 IDE 문제에서만 쓸 수 있습니다.');
+    check(problem.externalIde?.enabled || !problem.tests.some(t => t.type === 'gui'), '화면 테스트는 외부 IDE(Eclipse·Visual Studio) 문제에서만 쓸 수 있습니다.');
+    if (!problem.externalIde?.enabled) continue;
+    check(problem.tests.every(t => t.type === 'console' || t.type === 'gui'), '외부 IDE 문제는 콘솔 테스트와 화면 테스트만 쓸 수 있습니다. 메서드·JUnit 테스트를 지우세요.');
+    const language = resolveSettings(result, lesson, problem).language;
+    check(language === 'java' || language === 'csharp', '외부 IDE 풀이는 Java(Eclipse)와 C#(Visual Studio) 문제만 지원합니다.');
+  }
   check(Buffer.byteLength(JSON.stringify(result)) <= 10_000_000, '워크스페이스가 10MB를 초과합니다.');
   return result;
 }
@@ -140,4 +244,4 @@ function createWorkspace(title = '새 워크스페이스') {
 }
 
 module.exports = { KIND, SCHEMA_VERSION, DEFAULT_SETTINGS, normalizeSettings, resolveSettings,
-  validSourcePath, normalizeWorkspace, createWorkspace, migrateLesson, legacyFileId };
+  validSourcePath, normalizeWorkspace, createWorkspace, migrateLesson, legacyFileId, normalizeExternalIde, EXTERNAL_IDE_DEFAULTS };

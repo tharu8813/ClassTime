@@ -167,7 +167,9 @@ function officialScore(policy, local, privateResult) {
   if (!Number.isFinite(policy.localWeight) || !local?.available || !privateResult?.available) return null;
   return Math.round((local.score * policy.localWeight + privateResult.score * (1 - policy.localWeight)) * 100) / 100;
 }
-async function verifySubmission(submission, authority, { toolchains = {}, signal, judge = judgeJava } = {}) {
+// External-IDE problems (C5) need a grader for real projects and, for DB problems, the problem
+// database on this PC: judgeExternal(options) and databaseFor(problem) → { engine, reset, check } | null.
+async function verifySubmission(submission, authority, { toolchains = {}, signal, judge = judgeJava, judgeExternal = null, databaseFor = () => null } = {}) {
   const verification = { id: randomUUID(), submissionId: submission.id, status: 'verified', score: 0,
     distributionId: submission.manifest.metadata.distributionId, criteriaHash: authority ? sha(JSON.stringify(authority)) : null,
     runtime: { platform: process.platform, node: process.versions.node, jdk: toolchains.jdk || 'system' }, problems: [] };
@@ -180,14 +182,23 @@ async function verifySubmission(submission, authority, { toolchains = {}, signal
       if (typeof content !== 'string' || (file.readOnly && content !== file.content)) { error = '제출 소스 누락 또는 읽기 전용 파일 변경'; break; }
       files.push({ ...file, content });
     }
-    const record = { problemId: problem.id, gradingVersion: problem.gradingVersion, sourceHash: sourceHash(files), score: null };
-    if (error || policy.language !== 'java') record.error = error || '해당 언어의 공식 검증은 지원하지 않습니다.';
+    const external = !!problem.externalIde?.enabled, snapshot = submission.session.projects?.[problem.id];
+    const hashed = external && snapshot ? [...files, ...snapshot.files.map(f => ({ id: `project:${f.path}`, path: f.path, content: f.content, readOnly: false }))] : files;
+    const record = { problemId: problem.id, gradingVersion: problem.gradingVersion, sourceHash: sourceHash(hashed), score: null };
+    if (error || (!external && policy.language !== 'java') || (external && !judgeExternal)) record.error = error || '해당 언어의 공식 검증은 지원하지 않습니다.';
     else {
-      const base = { problem, files, libraries: authority.libraries.filter(l => problem.libraryIds.includes(l.id)), settings: policy, toolchains, signal };
+      let base = { problem, files, libraries: authority.libraries.filter(l => problem.libraryIds.includes(l.id)), settings: policy, toolchains, signal };
+      let grade = judge;
+      if (external) {
+        const { gradingFiles } = require('./external-ide/project-sync.cjs');
+        base = { workspace: authority, lesson, problem, settings: policy, toolchains, signal, db: databaseFor(problem),
+          files: gradingFiles({ workspace: authority, lesson, problem, sources: files, snapshot }) };
+        grade = judgeExternal;
+      }
       const localTests = problem.tests.filter(t => t.visibility === 'public'), privateTests = problem.tests.filter(t => t.visibility === 'private');
       try {
-        if (policy.officialScore !== 'private' && localTests.length) record.local = await judge({ ...base, tests: localTests });
-        if (policy.officialScore !== 'public' && privateTests.length) record.private = await judge({ ...base, tests: privateTests });
+        if (policy.officialScore !== 'private' && localTests.length) record.local = await grade({ ...base, tests: localTests });
+        if (policy.officialScore !== 'public' && privateTests.length) record.private = await grade({ ...base, tests: privateTests });
         record.score = officialScore(policy, record.local, record.private);
         const environment = record.private?.runtime || record.local?.runtime;
         if (environment) { record.runtime = environment; verification.runtime.javaVersion = environment.javaVersion; verification.runtime.isolated = environment.isolated; }

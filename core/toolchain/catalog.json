@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "note": "고정 목록. 값은 공식 배포처 메타데이터(Adoptium API, NuGet catalog, .NET release-metadata)에서 2026-12-02에 확인했다. 앱 업데이트로만 갱신한다.",
+  "hosts": ["github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com", "api.nuget.org", "builds.dotnet.microsoft.com"],
+  "defaults": { "java": "temurin-jdk-25.0.5.1", "python": "cpython-3.14.10", "csharp": "dotnet-sdk-10.0.404" },
+  "entries": [
+    {
+      "id": "temurin-jdk-17.0.21.1", "language": "java", "series": "17", "version": "17.0.21.1", "vendor": "Eclipse Temurin", "platform": "win32-x64",
+      "url": "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk_x64_windows_hotspot_17.0.21.1_2.zip",
+      "size": 191150540, "hash": { "algorithm": "sha256", "value": "eafba0944f777abdc74d5aad16049c9b5a1275b6ce99e2939ba9f7f3e6f08c87" },
+      "archive": { "format": "zip", "root": "*" }, "license": "GPL-2.0-with-classpath-exception"
+    },
+    {
+      "id": "temurin-jdk-21.0.13.1", "language": "java", "series": "21", "version": "21.0.13.1", "vendor": "Eclipse Temurin", "platform": "win32-x64",
+      "url": "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_windows_hotspot_21.0.13.1_2.zip",
+      "size": 205447663, "hash": { "algorithm": "sha256", "value": "bbebea1469996b276683c9299c227b294f85c847039c82633218186a4ad4fbf2" },
+      "archive": { "format": "zip", "root": "*" }, "license": "GPL-2.0-with-classpath-exception"
+    },
+    {
+      "id": "temurin-jdk-25.0.5.1", "language": "java", "series": "25", "version": "25.0.5.1", "vendor": "Eclipse Temurin", "platform": "win32-x64",
+      "url": "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jdk_x64_windows_hotspot_25.0.5.1_2.zip",
+      "size": 141295462, "hash": { "algorithm": "sha256", "value": "849d380ab0a64d9098e7d3a2de28beb73841c3b255c8284f019ccd8748c5eb5b" },
+      "archive": { "format": "zip", "root": "*" }, "license": "GPL-2.0-with-classpath-exception"
+    },
+    {
+      "id": "cpython-3.12.10", "language": "python", "series": "3.12", "version": "3.12.10", "vendor": "Python Software Foundation (NuGet)", "platform": "win32-x64",
+      "url": "https://api.nuget.org/v3-flatcontainer/python/3.12.10/python.3.12.10.nupkg",
+      "size": 14515433, "hash": { "algorithm": "sha512", "value": "bbda4dcf688a94211b62d50968a91b38f305d0b8d1ecd90269f74a86f8a0a4fcebb7ca162a0753a47691eb3df0c964009bd3d8194c6fd19afae8d5fd01e1cc0f" },
+      "archive": { "format": "zip", "root": "tools" }, "license": "PSF-2.0"
+    },
+    {
+      "id": "cpython-3.13.17", "language": "python", "series": "3.13", "version": "3.13.17", "vendor": "Python Software Foundation (NuGet)", "platform": "win32-x64",
+      "url": "https://api.nuget.org/v3-flatcontainer/python/3.13.17/python.3.13.17.nupkg",
+      "size": 14826465, "hash": { "algorithm": "sha512", "value": "0e667928bb4f19573c6cd88f65133b2e07b243a5c716f335b56aa66bb9ec6f82328256d22c3a29e23a0276ac5c6a6d786211feab524890ad1e56629196c6b29c" },
+      "archive": { "format": "zip", "root": "tools" }, "license": "PSF-2.0"
+    },
+    {
+      "id": "cpython-3.14.10", "language": "python", "series": "3.14", "version": "3.14.10", "vendor": "Python Software Foundation (NuGet)", "platform": "win32-x64",
+      "url": "https://api.nuget.org/v3-flatcontainer/python/3.14.10/python.3.14.10.nupkg",
+      "size": 15589216, "hash": { "algorithm": "sha512", "value": "7d9967d913d899f64ba1511854d69ccd009ab64b99c8b1d2ba184c863ce682d1d214ffa694286ac95a559a3af95a2da8e994375b02be074bde7eacfd902a5371" },
+      "archive": { "format": "zip", "root": "tools" }, "license": "PSF-2.0"
+    },
+    {
+      "id": "cpython-3.15.2", "language": "python", "series": "3.15", "version": "3.15.2", "vendor": "Python Software Foundation (NuGet)", "platform": "win32-x64",
+      "url": "https://api.nuget.org/v3-flatcontainer/python/3.15.2/python.3.15.2.nupkg",
+      "size": 16672834, "hash": { "algorithm": "sha512", "value": "394967dc4f2801d75b04342686606e86b72fac3afcf0808e02268171de1cb26d8b1968e83b5f5d91b66ec03d826a5c643ff352dc97ca96532d4126433396ce5e" },
+      "archive": { "format": "zip", "root": "tools" }, "license": "PSF-2.0"
+    },
+    {
+      "id": "dotnet-sdk-10.0.404", "language": "csharp", "series": "10.0", "version": "10.0.404", "vendor": "Microsoft .NET SDK", "platform": "win32-x64",
+      "url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.404/dotnet-sdk-10.0.404-win-x64.zip",
+      "size": 303618098, "hash": { "algorithm": "sha512", "value": "330ddd2665b43cd2e428216a0d8ea1ac7bb19b5434fdc530e62010dc3b52823a620bf95489d628e1ed6f5122401793ee4887cca4a019122361a1231497f632ee" },
+      "archive": { "format": "zip", "root": "" }, "license": "MIT"
+    }
+  ]
+}

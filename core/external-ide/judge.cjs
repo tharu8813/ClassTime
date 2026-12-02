@@ -1,0 +1,322 @@
+'use strict';
+// C5 grading of external-IDE problems (docs/COMPETITION_DESIGN.md §6–7): build the student's
+// Eclipse / Visual Studio project in a temporary folder exactly as it was synced, run it once per
+// test with the test's standard input, then compare the output and, for DB problems, the result
+// of the teacher's check query. The problem database is re-created before every test.
+//
+// Build: Java → javac (--release <compliance>, the teacher's JARs, -proc:none so no annotation
+// processor runs); C# → MSBuild of a *rebuilt* .csproj that keeps only the student's items
+// (sources, forms, resources, references) — targets, imports and tasks from the student's file are
+// dropped, so building a submission cannot run commands on the grading PC.
+// Run (native helper): Low Integrity + Job Object; SQL Server problems run with the Job Object only,
+// because Low Integrity cannot reach .\SQLEXPRESS over Shared Memory (§6, option 2).
+const fs = require('node:fs/promises');
+const fsSync = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { createHash } = require('node:crypto');
+const { runBinary, toolFor } = require('../multi-runner.cjs');
+const { compare, scoreTests } = require('../java-engine.cjs');
+const { DEFAULT_SETTINGS, EXTERNAL_IDE_DEFAULTS } = require('../workspace.cjs');
+const { layout } = require('./project-sync.cjs');
+
+const BUILD_LIMIT = 180_000, MIN_RUN_LIMIT = 10_000, GUI_RUN_LIMIT = 40_000, CHECK_ROWS = 5000;
+const CSC = path.join(process.env.SystemRoot || 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
+const xml = value => String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const unxml = value => String(value).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+const BOM = '\uFEFF';
+
+// ---------------------------------------------------------------- C# project rebuilt for grading
+const ITEM_TYPES = ['Compile', 'EmbeddedResource', 'None', 'Content', 'EntityDeploy', 'Reference'];
+const ITEM_METADATA = new Set(['DependentUpon', 'SubType', 'AutoGen', 'DesignTime', 'DesignTimeSharedInput', 'Generator', 'LastGenOutput', 'CopyToOutputDirectory', 'CustomToolNamespace', 'HintPath', 'Private', 'SpecificVersion', 'EmbedInteropTypes']);
+const SAFE_ITEM = /^(?![\\/])(?!.*(?:^|[\\/])\.\.(?:[\\/]|$))(?!.*[*?$%@;:<>|"])[^\x00-\x1f]{1,240}$/;
+const REFERENCE = /^[\w.]+(?:\s*,\s*(?:Version|Culture|PublicKeyToken|processorArchitecture)=[\w.]+)*$/;
+const PACKAGE_HINT = /^\.\.[\\/]packages[\\/]([\w.-]+?)\.(\d+(?:\.\d+){1,3}(?:-[\w.]+)?)[\\/]([\w.\\/+-]+\.dll)$/i;
+
+function property(text, name) { return unxml(new RegExp(`<${name}>([^<]*)</${name}>`).exec(text)?.[1] || '').trim(); }
+
+/**
+ * @param text the student's .csproj (old-style .NET Framework project)
+ * @returns {{ csproj, assemblyName, outputType, packages: {hint, id, version, file}[], warnings }}
+ */
+function sanitizeCsproj(text, { name, framework }) {
+  const warnings = [], items = [], packages = [];
+  const assemblyName = /^[\p{L}\p{N}_.-]{1,100}$/u.test(property(text, 'AssemblyName')) ? property(text, 'AssemblyName') : name;
+  const rootNamespace = /^[\p{L}_][\p{L}\p{N}_.]{0,200}$/u.test(property(text, 'RootNamespace')) ? property(text, 'RootNamespace') : name;
+  const outputType = ['Exe', 'WinExe'].includes(property(text, 'OutputType')) ? property(text, 'OutputType') : 'WinExe';
+  const targetFramework = /^v4\.[5-8](?:\.\d)?$/.test(property(text, 'TargetFrameworkVersion')) ? property(text, 'TargetFrameworkVersion') : framework;
+  const startup = /^[\p{L}_][\p{L}\p{N}_.]{0,200}$/u.test(property(text, 'StartupObject')) ? property(text, 'StartupObject') : '';
+  const pattern = new RegExp(`<(${ITEM_TYPES.join('|')})\\s+Include="([^"]*)"\\s*(?:/>|>([\\s\\S]*?)</\\1\\s*>)`, 'g');
+  for (const match of text.matchAll(pattern)) {
+    const [, type, rawInclude, body = ''] = match, include = unxml(rawInclude).trim();
+    const metadata = [];
+    for (const [, key, value] of body.matchAll(/<(\w+)>([^<]*)<\/\1>/g)) if (ITEM_METADATA.has(key) && key !== 'HintPath') metadata.push([key, unxml(value).trim()]);
+    if (type === 'Reference') {
+      if (!REFERENCE.test(include)) { warnings.push(`참조 "${include}"는 채점 빌드에서 뺐습니다.`); continue; }
+      const hint = unxml(/<HintPath>([^<]*)<\/HintPath>/.exec(body)?.[1] || '').trim();
+      if (hint) {
+        const pkg = PACKAGE_HINT.exec(hint);
+        if (!pkg) { warnings.push(`참조 "${include}"의 DLL 위치(${hint})는 채점 빌드에서 쓰지 않습니다. NuGet 패키지만 지원합니다.`); continue; }
+        packages.push({ hint, id: pkg[1], version: pkg[2], file: pkg[3] });
+        metadata.unshift(['HintPath', hint]);
+      }
+      items.push({ type, include, metadata }); continue;
+    }
+    if (!SAFE_ITEM.test(include)) { warnings.push(`항목 "${include}"는 채점 빌드에서 뺐습니다.`); continue; }
+    items.push({ type, include, metadata: metadata.filter(([key, value]) => key !== 'CopyToOutputDirectory' || ['Always', 'PreserveNewest'].includes(value)) });
+  }
+  if (!items.some(item => item.type === 'Compile')) warnings.push('프로젝트 파일에 컴파일할 소스(Compile 항목)가 없습니다.');
+  const render = item => item.metadata.length
+    ? `    <${item.type} Include="${xml(item.include)}">\n${item.metadata.map(([k, v]) => `      <${k}>${xml(v)}</${k}>`).join('\n')}\n    </${item.type}>`
+    : `    <${item.type} Include="${xml(item.include)}" />`;
+  const groups = ITEM_TYPES.map(type => items.filter(item => item.type === type)).filter(group => group.length)
+    .map(group => `  <ItemGroup>\n${group.map(render).join('\n')}\n  </ItemGroup>`).join('\n');
+  const csproj = `<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Import Project="$(MSBuildExtensionsPath)\\$(MSBuildToolsVersion)\\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\\$(MSBuildToolsVersion)\\Microsoft.Common.props')" />
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">AnyCPU</Platform>
+    <OutputType>${outputType}</OutputType>
+    <RootNamespace>${xml(rootNamespace)}</RootNamespace>
+    <AssemblyName>${xml(assemblyName)}</AssemblyName>
+    <TargetFrameworkVersion>${targetFramework}</TargetFrameworkVersion>${startup ? `\n    <StartupObject>${xml(startup)}</StartupObject>` : ''}
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <OutputPath>bin\Debug\</OutputPath>
+    <DebugSymbols>true</DebugSymbols>
+    <DebugType>full</DebugType>
+    <Optimize>false</Optimize>
+    <DefineConstants>DEBUG;TRACE</DefineConstants>
+    <WarningLevel>4</WarningLevel>
+    <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
+  </PropertyGroup>
+${groups}
+  <Import Project="$(MSBuildToolsPath)\\Microsoft.CSharp.targets" />
+</Project>
+`;
+  return { csproj, assemblyName, outputType, packages, warnings };
+}
+
+/** NuGet DLLs referenced as ..\packages\<id>.<version>\lib\…: the project's own packages folder first, then the user cache. */
+function findPackage(pkg, { packageRoots = [], env = process.env } = {}) {
+  const relative = pkg.file.split(/[\\/]+/);
+  const candidates = packageRoots.map(root => path.join(root, `${pkg.id}.${pkg.version}`, ...relative));
+  const home = env.USERPROFILE || env.HOME;
+  if (env.NUGET_PACKAGES) candidates.push(path.join(env.NUGET_PACKAGES, pkg.id.toLowerCase(), pkg.version.toLowerCase(), ...relative));
+  if (home) candidates.push(path.join(home, '.nuget', 'packages', pkg.id.toLowerCase(), pkg.version.toLowerCase(), ...relative));
+  return candidates.find(file => { try { return fsSync.statSync(file).isFile(); } catch { return false; } }) || null;
+}
+
+// ---------------------------------------------------------------- Java sources and main class
+function sourceFolders(files) {
+  const classpath = files.find(file => file.path === '.classpath')?.content || '';
+  const folders = [...classpath.matchAll(/<classpathentry\b[^>]*\bkind="src"[^>]*\bpath="([^"]+)"/g)].map(m => unxml(m[1]).replace(/\\/g, '/').replace(/\/+$/, ''))
+    .filter(folder => folder && !folder.startsWith('/') && !folder.split('/').includes('..'));
+  return folders.length ? folders : ['src'];
+}
+function javaMainClasses(files, folders) {
+  const found = [];
+  for (const file of files) {
+    const folder = folders.find(f => file.path.startsWith(`${f}/`));
+    if (!folder || !file.path.endsWith('.java') || !/\bstatic\s+void\s+main\s*\(/.test(file.content)) continue;
+    const pkg = /^\s*package\s+([\w.]+)\s*;/m.exec(file.content.replace(/\/\*[\s\S]*?\*\//g, ''))?.[1];
+    const simple = path.posix.basename(file.path, '.java');
+    found.push(pkg ? `${pkg}.${simple}` : simple);
+  }
+  return found;
+}
+function pickMainClass(candidates, preferred) {
+  const exact = candidates.find(c => c === preferred) || candidates.find(c => c.split('.').pop() === preferred);
+  if (exact) return exact;
+  if (candidates.length === 1) return candidates[0];
+  throw new Error(candidates.length ? `main 메서드가 있는 클래스가 여러 개입니다(${candidates.join(', ')}). 교사가 문제 설정의 main 클래스를 정해야 합니다.` : 'main 메서드가 있는 클래스를 찾지 못했습니다.');
+}
+
+const { compareRows, canonicalCell, parseExpected } = require('./judge-compare.cjs');
+const { encodeScenario, parseHarnessOutput, evaluateScenario, JAVA_HARNESS, CSHARP_HARNESS } = require('./gui-harness.cjs');
+
+// ---------------------------------------------------------------- build + run
+async function writeProject(dir, files, kind) {
+  for (const file of files) {
+    const target = path.resolve(dir, ...file.path.split('/'));
+    if (!target.startsWith(path.resolve(dir) + path.sep)) throw new Error('프로젝트 경로 오류');
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    const vs = kind === 'visualstudio' && /\.(cs|resx|config|settings|csproj|sln)$/i.test(file.path);
+    await fs.writeFile(target, vs ? BOM + file.content.replace(/\r?\n/g, '\r\n') : file.content, 'utf8');
+  }
+}
+
+/**
+ * @param files    project files from project-sync gradingFiles()
+ * @param db       null, or { engine, reset(), check(sql) } for the problem database
+ * @param tools    test seam: { javac, java, jdkHome, msbuild, csc, run, packageRoots, visible (GUI on the user's desktop) }
+ */
+async function judgeExternal({ workspace, lesson, problem, files, tests, settings, toolchains = {}, db = null, signal, tools = {} }) {
+  settings = { ...DEFAULT_SETTINGS, ...settings };
+  const { kind, name } = layout(workspace, lesson, problem);
+  const runLimit = Math.max(settings.timeLimitMs, MIN_RUN_LIMIT);
+  const isolation = db?.engine === 'mssql' ? 'job' : 'lowintegrity';
+  const environment = { platform: process.platform, isolation, kind, isolated: isolation === 'lowintegrity' };
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-ext-'));
+  try {
+    await writeProject(dir, files, kind);
+    const out = path.join(dir, 'classtime-out'); await fs.mkdir(out);
+    const warnings = [];
+    let compilation = null, launch = null, guiError = null;
+    const needsMain = tests.some(t => t.type === 'console'), needsGui = tests.some(t => t.type === 'gui');
+
+    if (kind === 'eclipse') {
+      const javac = tools.javac || toolFor('java', 'javac', toolchains), java = tools.java || toolFor('java', 'java', toolchains);
+      const jdkHome = tools.jdkHome || path.dirname(path.dirname(await fs.realpath(java).catch(() => java)));
+      try { const release = await fs.readFile(path.join(jdkHome, 'release'), 'utf8'); environment.javaVersion = /^JAVA_VERSION="(.*)"/m.exec(release)?.[1] || 'unknown'; } catch { environment.javaVersion = 'unknown'; }
+      const folders = sourceFolders(files);
+      const sources = files.filter(file => file.path.endsWith('.java') && folders.some(f => file.path.startsWith(`${f}/`)));
+      const libraries = [];
+      for (const id of problem.libraryIds || []) {
+        const lib = workspace.libraries.find(item => item.id === id); if (!lib) continue;
+        const bytes = Buffer.from(lib.data, 'base64');
+        if (createHash('sha256').update(bytes).digest('hex') !== lib.sha256) throw new Error('JAR 무결성 오류');
+        const target = path.join(dir, 'classtime-lib', `${lib.id}.jar`); await fs.mkdir(path.dirname(target), { recursive: true }); await fs.writeFile(target, bytes);
+        libraries.push(target);
+      }
+      if (!sources.length) compilation = { exitCode: 1, stdout: '', stderr: `${folders.join(', ')} 폴더에 Java 소스가 없습니다.` };
+      else {
+        const list = path.join(dir, 'classtime-sources.txt');
+        await fs.writeFile(list, sources.map(file => `"${path.join(dir, ...file.path.split('/')).replace(/\\/g, '/')}"`).join('\n'), 'utf8');
+        const compliance = problem.externalIde?.java?.compliance ?? EXTERNAL_IDE_DEFAULTS.java.compliance;
+        const built = await runBinary(javac, ['-J-Xmx384m', '-encoding', 'UTF-8', '-proc:none', '--release', String(compliance), '-d', out,
+          ...(libraries.length ? ['-cp', libraries.join(path.delimiter)] : []), `@${list}`], dir, '', BUILD_LIMIT, signal);
+        if (built.exitCode !== 0 || built.error || built.timedOut || built.canceled) compilation = built;
+        else {
+          // Resources next to the sources (images aren't synced; .properties etc. are) go on the classpath too.
+          for (const file of files) {
+            const folder = folders.find(f => file.path.startsWith(`${f}/`));
+            if (!folder || file.path.endsWith('.java')) continue;
+            const target = path.join(out, ...file.path.slice(folder.length + 1).split('/'));
+            await fs.mkdir(path.dirname(target), { recursive: true }); await fs.writeFile(target, file.content, 'utf8');
+          }
+          let mainClass = null;
+          if (needsMain) {
+            try { mainClass = pickMainClass(javaMainClasses(files, folders), settings.mainClass); }
+            catch (error) { compilation = { exitCode: 1, stdout: '', stderr: error.message }; }
+          }
+          const classpath = [out, ...libraries].join(path.delimiter);
+          const base = [`-Xmx${Math.max(settings.memoryMb, needsGui ? 256 : 0)}m`, '-Dfile.encoding=UTF-8', '-Dsun.stdout.encoding=UTF-8', '-Dsun.stderr.encoding=UTF-8', '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8', '-cp', classpath];
+          if (!compilation) launch = { binary: java, roots: [jdkHome], language: 'java', args: mainClass ? [...base, mainClass] : [], base };
+          if (!compilation && needsGui) {
+            // C6: the Swing scenario harness is compiled against the student's classes.
+            const harness = path.join(dir, 'classtime-gui', 'classtime', 'gui', 'GuiCheck.java');
+            await fs.mkdir(path.dirname(harness), { recursive: true }); await fs.writeFile(harness, JAVA_HARNESS, 'utf8');
+            const made = await runBinary(javac, ['-J-Xmx256m', '-encoding', 'UTF-8', '-proc:none', '--release', String(Math.max(8, compliance)), '-d', out, '-cp', classpath, harness], dir, '', BUILD_LIMIT, signal);
+            if (made.exitCode !== 0 || made.error) guiError = `화면 채점 도구를 준비하지 못했습니다: ${(made.error || made.stderr || made.stdout || '').trim().slice(0, 2000)}`;
+          }
+        }
+      }
+    } else {
+      let msbuild = tools.msbuild;
+      if (!msbuild) { const vs = await require('./ide-detect.cjs').detectVisualStudio({ framework: problem.externalIde?.csharp?.framework }); msbuild = vs.msbuild; environment.visualStudio = vs.version || null; }
+      if (!msbuild) throw new Error('Visual Studio의 MSBuild를 찾지 못했습니다. ".NET 데스크톱 개발" 워크로드가 설치된 Visual Studio가 필요합니다.');
+      const projects = files.filter(file => file.path.toLowerCase().endsWith('.csproj'));
+      const project = projects.find(file => file.path.toLowerCase() === `${name}/${name}.csproj`.toLowerCase()) || projects[0];
+      if (!project) compilation = { exitCode: 1, stdout: '', stderr: '프로젝트 파일(.csproj)이 없습니다.' };
+      else {
+        const framework = problem.externalIde?.csharp?.framework ?? EXTERNAL_IDE_DEFAULTS.csharp.framework;
+        const clean = sanitizeCsproj(project.content, { name, framework });
+        warnings.push(...clean.warnings);
+        const projectDir = path.join(dir, ...path.posix.dirname(project.path).split('/').filter(part => part !== '.'));
+        const csproj = path.join(dir, ...project.path.split('/'));
+        await fs.writeFile(csproj, BOM + clean.csproj.replace(/\n/g, '\r\n'), 'utf8');
+        for (const pkg of clean.packages) {
+          const found = findPackage(pkg, { packageRoots: tools.packageRoots || [] });
+          if (!found) { warnings.push(`NuGet 패키지 ${pkg.id} ${pkg.version}을(를) 이 PC에서 찾지 못했습니다. Visual Studio에서 한 번 빌드(패키지 복원)한 뒤 다시 채점하세요.`); continue; }
+          const target = path.resolve(projectDir, ...pkg.hint.split(/[\\/]+/));
+          if (!target.startsWith(path.resolve(dir) + path.sep)) continue;
+          await fs.mkdir(path.dirname(target), { recursive: true }); await fs.copyFile(found, target);
+        }
+        const built = await runBinary(msbuild, [csproj, '-nologo', '-v:minimal', '-nr:false', '-p:Configuration=Debug', '-p:Platform=AnyCPU',
+          `-p:OutDir=${out}${path.sep}`, '-p:UseSharedCompilation=false', '-p:GenerateDocumentationFile=false'], dir, '', BUILD_LIMIT, signal);
+        const exe = path.join(out, `${clean.assemblyName}.exe`);
+        if (built.exitCode !== 0 || built.error || built.timedOut || built.canceled || !fsSync.existsSync(exe)) {
+          compilation = { ...built, exitCode: built.exitCode || 1, stdout: '', stderr: [built.stdout, built.stderr].filter(Boolean).join('\n').trim() || '빌드한 실행 파일이 없습니다.' };
+        } else {
+          launch = { binary: exe, roots: [], language: 'native', args: [], exe };
+          if (needsGui) {
+            // C6: ClassTimeGui.exe loads the student's assembly; it reads the student's App.config (EF, connection strings).
+            const harness = path.join(dir, 'classtime-gui', 'ClassTimeGui.cs'), harnessExe = path.join(out, 'ClassTimeGui.exe');
+            await fs.mkdir(path.dirname(harness), { recursive: true }); await fs.writeFile(harness, CSHARP_HARNESS, 'utf8');
+            const made = await runBinary(tools.csc || CSC, ['/nologo', '/target:exe', '/platform:anycpu', '/codepage:65001', `/out:${harnessExe}`, '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', harness], dir, '', BUILD_LIMIT, signal);
+            if (made.exitCode !== 0 || made.error || !fsSync.existsSync(harnessExe)) guiError = `화면 채점 도구를 준비하지 못했습니다: ${(made.error || made.stdout || made.stderr || '').trim().slice(0, 2000)}`;
+            else {
+              if (fsSync.existsSync(`${exe}.config`)) await fs.copyFile(`${exe}.config`, `${harnessExe}.config`);
+              launch.harness = harnessExe;
+            }
+          }
+        }
+      }
+    }
+
+    const run = tools.run || (options => runProgram({ ...options, toolchains, signal }));
+    const details = [];
+    for (const test of tests) {
+      const gui = test.type === 'gui';
+      const detail = { id: test.id, visibility: test.visibility, ...(gui ? { kind: 'gui' } : { expectedOutput: test.expectedOutput }), ...(test.compareOutput === false ? { compareOutput: false } : {}) };
+      if (compilation) { details.push({ ...detail, stage: 'compile', ...compilation, passed: false }); continue; }
+      if (!['console', 'gui'].includes(test.type)) { details.push({ ...detail, stage: 'run', passed: false, error: '외부 IDE 문제는 콘솔·화면 테스트만 채점할 수 있습니다.' }); continue; }
+      if (gui && guiError) { details.push({ ...detail, stage: 'run', passed: false, error: guiError }); continue; }
+      // An unfinished scenario is the teacher's to fix: an infrastructure error, the attempt is given back.
+      const unfinished = gui && (!test.form || test.steps.some(step => !['message', 'answer'].includes(step.action) && !step.target));
+      if (unfinished) { details.push({ ...detail, stage: 'run', passed: false, error: '교사가 화면 테스트를 아직 완성하지 않았습니다(폼 클래스 또는 컨트롤 이름이 비어 있음).' }); continue; }
+      if (db) {
+        const reset = await Promise.resolve().then(() => db.reset()).catch(error => ({ ok: false, message: error.message }));
+        if (!reset?.ok) { details.push({ ...detail, stage: 'run', passed: false, error: `DB를 초기 상태로 만들지 못했습니다: ${reset?.message || '알 수 없는 오류'}` }); continue; }
+      }
+      let result, passed, item;
+      if (gui) {
+        // C6: one fresh process per scenario, on a hidden desktop unless the caller wants to watch.
+        const scenario = path.join(dir, `classtime-gui-${details.length + 1}.txt`);
+        await fs.writeFile(scenario, encodeScenario(test), 'utf8');
+        const target = kind === 'eclipse' ? { binary: launch.binary, roots: launch.roots, language: 'java', args: [...launch.base, 'classtime.gui.GuiCheck', scenario] }
+          : { binary: launch.harness, roots: [], language: 'native', args: [scenario, launch.exe] };
+        result = await run({ ...target, cwd: dir, input: '', limit: Math.max(settings.timeLimitMs, GUI_RUN_LIMIT), isolation, desktop: !tools.visible, memoryMb: Math.max(768, settings.memoryMb + 512) });
+        const parsed = parseHarnessOutput(result.stdout), verdict = evaluateScenario(test, parsed);
+        passed = verdict.passed && !result.error && !result.canceled;
+        item = { ...detail, stage: 'run', ...result, stdout: parsed.output.slice(0, 4000), gui: verdict };
+        if (result.timedOut) item.gui.error = '시간 제한 안에 시나리오가 끝나지 않았습니다.';
+      } else {
+        result = await run({ ...launch, cwd: dir, input: test.input, limit: runLimit, isolation, memoryMb: Math.max(512, settings.memoryMb + 512) });
+        passed = result.exitCode === 0 && !result.error && !result.timedOut && !result.overflow && !result.canceled;
+        if (passed && test.compareOutput !== false) passed = compare(result.stdout, test.expectedOutput, settings.comparison);
+        item = { ...detail, stage: 'run', ...result };
+      }
+      if (test.database && db && !result.error && !result.canceled) {
+        const checked = await Promise.resolve().then(() => db.check(test.database.query)).catch(error => ({ ok: false, message: error.message }));
+        if (!checked.ok) item.error = `DB 검사 쿼리를 실행하지 못했습니다: ${checked.message}`;
+        else {
+          const verdict = compareRows(checked, test.database.expected);
+          item.database = { passed: verdict.passed, message: verdict.message, actual: verdict.actual, expected: test.database.expected };
+          passed = passed && verdict.passed;
+        }
+      } else if (test.database && !db) item.error = '이 문제의 DB 정의가 없어 DB 검사를 할 수 없습니다.';
+      details.push({ ...item, passed: passed && !item.error });
+      if (signal?.aborted) break;
+    }
+    while (details.length < tests.length) details.push({ id: tests[details.length].id, visibility: tests[details.length].visibility, stage: 'run', passed: false, canceled: true });
+    const scored = scoreTests(problem, tests, details, settings);
+    // A DB server or helper failure is not the student's: say why at the top level, which every feedback level shows.
+    if (scored.infrastructure && !scored.error) scored.error = details.find(d => d.error && !d.canceled)?.error;
+    return { ...scored, runtime: environment, ...(warnings.length ? { warnings } : {}) };
+  } finally {
+    if (path.resolve(dir).startsWith(path.resolve(os.tmpdir()) + path.sep)) await fs.rm(dir, { recursive: true, force: true, maxRetries: 4, retryDelay: 200 }).catch(() => {});
+  }
+}
+
+/** One run through the native helper (Windows); without the helper only when isolation is not required. */
+async function runProgram({ binary, args, cwd, input, limit, roots, language, isolation, desktop, memoryMb, toolchains, signal }) {
+  if (toolchains.sandboxHelper && process.platform === 'win32') {
+    return require('../windows-sandbox.cjs').runInSandbox({ binary, args, cwd, input, limit, signal, roots, language, isolation, desktop, memoryMb, helper: toolchains.sandboxHelper });
+  }
+  if (toolchains.requireIsolation) return { exitCode: -1, stdout: '', stderr: '', error: '보호된 실행은 Windows 10/11에서 지원합니다.' };
+  return runBinary(binary, args, cwd, input, limit, signal);
+}
+
+module.exports = { judgeExternal, sanitizeCsproj, findPackage, compareRows, canonicalCell, parseExpected, javaMainClasses, pickMainClass, sourceFolders };

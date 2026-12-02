@@ -1,0 +1,164 @@
+import { el, action, clear } from './dom.mjs';
+
+// R3 (docs/RUNTIME_DESIGN.md §3.7): the console panel as a terminal. Output streams in as the
+// program prints; the input line at the bottom sends a line on Enter (Ctrl+Z / Ctrl+D = end of
+// input). "실행 구성" holds program arguments, the Java main class and "입력 파일에서 읽기".
+const BUFFER = 1024 * 1024, KEEP = 900 * 1024;
+const REASONS = {
+  normal: null,
+  stopped: '실행을 중지했습니다.',
+  'cpu-limit': 'CPU 시간 제한을 넘어 중지했습니다. 끝나지 않는 반복이 있는지 확인하세요.',
+  'memory-limit': '메모리 제한을 넘어 중지했습니다.',
+  'idle-timeout': '30분 동안 입력·출력이 없어 중지했습니다.',
+  'output-limit': '출력이 너무 많아(초당 4MB 이상) 중지했습니다.',
+  'build-failed': '빌드하지 못했습니다. 진단 탭이나 편집기의 빨간 줄을 확인하세요.',
+  error: '실행하지 못했습니다.'
+};
+
+/**
+ * @param api        { start(config) → {runId}, input(runId, text), eof(runId), stop(runId), subscribe(cb) → unsubscribe }
+ * @param hooks      { beforeRun() (save first), onDiagnostics(items, { runtime }), onStatus(text, tone), language }
+ */
+export function createRunConsole(host, api, hooks = {}) {
+  const language = hooks.language || 'java';
+  const root = el('div', 'run-console');
+  const toolbar = el('div', 'run-toolbar');
+  const status = el('span', 'run-status small-muted', '실행하면 프로그램 출력이 여기에 나타나고, 아래 줄에서 바로 입력할 수 있습니다.');
+  const config = el('details', 'run-config');
+  config.append(el('summary', '', '실행 구성'));
+  const argsField = el('input', 'field-input code-input'); argsField.placeholder = '프로그램 인자 (공백으로 구분, 따옴표로 묶기)'; argsField.setAttribute('aria-label', '프로그램 인자');
+  const mainField = el('input', 'field-input code-input'); mainField.placeholder = '메인 클래스 (비우면 자동)'; mainField.setAttribute('aria-label', '메인 클래스');
+  const useFile = el('input'); useFile.type = 'checkbox';
+  const fileLabel = el('label', 'run-config-check'); fileLabel.append(useFile, el('span', '', ' 입력 파일에서 읽기 (아래 내용을 처음에 보내고 입력을 닫음)'));
+  const fileText = el('textarea', 'field-input code-input run-input-file'); fileText.rows = 4; fileText.placeholder = '반복해서 넣을 테스트 입력'; fileText.hidden = true;
+  useFile.addEventListener('change', () => { fileText.hidden = !useFile.checked; });
+  config.append(argsField, ...(language === 'java' ? [mainField] : []), fileLabel, fileText);
+  const output = el('div', 'run-output'); output.setAttribute('role', 'log'); output.setAttribute('aria-live', 'polite'); output.tabIndex = 0;
+  const inputLine = el('div', 'run-input-line');
+  const prompt = el('span', 'run-prompt', '›');
+  const input = el('input', 'run-input code-input'); input.disabled = true; input.placeholder = '실행 중일 때 입력 · Enter 전송 · Ctrl+Z 입력 끝'; input.setAttribute('aria-label', '프로그램 입력');
+  inputLine.append(prompt, input);
+  const runButton = action('▶ 실행', () => run(), 'button primary compact');
+  const rebuildButton = action('다시 빌드 후 실행', () => run({ rebuild: true }), 'button subtle compact');
+  const stopButton = action('■ 중지', () => stop(), 'button subtle compact'); stopButton.disabled = true;
+  const clearButton = action('지우기', () => { clear(output); size = 0; trimmed = false; }, 'button subtle compact');
+  toolbar.append(runButton, rebuildButton, stopButton, clearButton, status);
+  root.append(toolbar, config, output, inputLine);
+  host.append(root);
+
+  let runId = null, size = 0, trimmed = false, running = false, disposed = false;
+  const early = [];              // events that arrived before run:start returned the runId
+  const history = []; let historyIndex = 0;
+
+  const nearBottom = () => output.scrollHeight - output.scrollTop - output.clientHeight < 40;
+  function write(text, kind) {
+    if (!text) return;
+    const stick = nearBottom();
+    const last = output.lastChild;
+    if (last && last.dataset?.kind === kind && kind !== 'sys') last.textContent += text;
+    else { const span = el('span', `run-${kind}`); span.dataset.kind = kind; span.textContent = text; output.append(span); }
+    size += text.length;
+    if (size > BUFFER) {
+      while (size > KEEP && output.firstChild) { size -= output.firstChild.textContent.length; output.firstChild.remove(); }
+      if (!trimmed) { trimmed = true; output.prepend(Object.assign(el('span', 'run-sys'), { textContent: '… 앞부분 출력 일부 생략\n' })); }
+    }
+    if (stick) output.scrollTop = output.scrollHeight;
+  }
+  const system = text => { const needsBreak = output.lastChild && !output.lastChild.textContent.endsWith('\n'); write(`${needsBreak ? '\n' : ''}${text}\n`, 'sys'); };
+  function setRunning(value) {
+    running = value; stopButton.disabled = !value; input.disabled = !value;
+    if (value) input.focus();
+  }
+  function setStatus(text, tone = '') { status.textContent = text; status.dataset.tone = tone; hooks.onStatus?.(text, tone); }
+
+  function handle(event) {
+    if (disposed) return;
+    if (!runId) { early.push(event); if (early.length > 500) early.shift(); return; }
+    if (event.runId !== runId) return;   // late output of an earlier run
+    const { type, data } = event;
+    if (type === 'build-start') setStatus('빌드 중…', 'warn');
+    else if (type === 'build-output') write(`${data.text}\n`, 'build');
+    else if (type === 'diagnostics') hooks.onDiagnostics?.(data.items || [], { runtime: false });
+    else if (type === 'started') { if (data.cached) system('(변경 없음 · 빌드 생략)'); setStatus('실행 중 · 입력 줄에 입력하세요', 'ok'); setRunning(true); }
+    else if (type === 'stdout') write(data.text, 'out');
+    else if (type === 'stderr') write(data.text, 'err');
+    else if (type === 'exit') {
+      setRunning(false);
+      const cpu = Number.isFinite(data.cpuMs) ? ` · CPU ${(data.cpuMs / 1000).toFixed(2)}초` : '';
+      const note = REASONS[data.reason];
+      if (data.reason === 'normal') system(`— 프로그램이 끝났습니다 · 종료 코드 ${data.exitCode}${cpu}`);
+      else system(`— ${note || data.reason}${data.message ? ` ${data.message}` : ''}${data.exitCode !== null && data.exitCode !== undefined && !['build-failed', 'stopped', 'cpu-limit', 'idle-timeout', 'output-limit'].includes(data.reason) ? ` · 종료 코드 ${data.exitCode}` : ''}${cpu}`);
+      if (data.diagnostics?.length && data.reason !== 'build-failed') hooks.onDiagnostics?.(data.diagnostics, { runtime: true });
+      setStatus(data.reason === 'normal' ? `종료 코드 ${data.exitCode}${cpu}` : (data.reason === 'build-failed' ? '빌드 오류' : note || '종료'), data.reason === 'normal' && data.exitCode === 0 ? '' : 'warn');
+      runId = null;
+    }
+  }
+  const unsubscribe = api.subscribe(handle);
+
+  function parseArgs(text) {
+    const args = []; const pattern = /"((?:[^"\\]|\\.)*)"|'([^']*)'|(\S+)/g; let m;
+    while ((m = pattern.exec(text))) args.push(m[1] !== undefined ? m[1].replace(/\\(.)/g, '$1') : m[2] !== undefined ? m[2] : m[3]);
+    return args;
+  }
+  async function run({ rebuild = false } = {}) {
+    if (disposed) return;
+    if (running && runId) { await api.stop(runId).catch(() => {}); }
+    await hooks.beforeRun?.();
+    clear(output); size = 0; trimmed = false; early.length = 0; runId = null;
+    setRunning(false); stopButton.disabled = false;
+    hooks.onDiagnostics?.([], { runtime: false });
+    const settings = { args: parseArgs(argsField.value), rebuild, ...(mainField.value.trim() ? { mainClass: mainField.value.trim() } : {}), ...(useFile.checked ? { input: fileText.value.endsWith('\n') || !fileText.value ? fileText.value : `${fileText.value}\n` } : {}) };
+    setStatus('시작하는 중…', 'warn');
+    try {
+      const started = await api.start(settings);
+      runId = started.runId;
+      for (const event of early.splice(0)) handle(event);
+    } catch (error) {
+      stopButton.disabled = true;
+      system(`실행하지 못했습니다: ${String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}`);
+      setStatus('실행하지 못함', 'warn');
+    }
+  }
+  async function stop() { if (runId) await api.stop(runId).catch(() => {}); }
+
+  input.addEventListener('keydown', async event => {
+    if (!runId || !running) return;
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      const text = input.value; input.value = '';
+      if (text) { history.push(text); if (history.length > 100) history.shift(); }
+      historyIndex = history.length;
+      write(`${text}\n`, 'in');
+      await api.input(runId, `${text}\n`);
+    } else if ((event.key === 'z' || event.key === 'd') && event.ctrlKey) {
+      event.preventDefault();
+      if (input.value) { write(input.value, 'in'); await api.input(runId, input.value); input.value = ''; }
+      system('^Z (입력 끝)'); await api.eof(runId); input.disabled = true;
+    } else if (event.key === 'ArrowUp' && history.length) {
+      event.preventDefault(); historyIndex = Math.max(0, historyIndex - 1); input.value = history[historyIndex];
+    } else if (event.key === 'ArrowDown' && history.length) {
+      event.preventDefault(); historyIndex = Math.min(history.length, historyIndex + 1); input.value = history[historyIndex] ?? '';
+    }
+  });
+  output.addEventListener('click', () => { if (running && !getSelection()?.toString()) input.focus(); });
+
+  return {
+    run, stop, element: root,
+    get running() { return running || !!runId; },
+    dispose() { disposed = true; unsubscribe?.(); if (runId) api.stop(runId).catch(() => {}); root.remove(); }
+  };
+}
+
+/** Diagnostics list for the "진단" tab; clicking an item jumps to the line. */
+export function renderDiagnosticsList(host, items, reveal) {
+  if (!host) return;
+  clear(host);
+  if (!items.length) { host.append(el('p', 'small-muted', '컴파일 오류와 진단이 여기에 표시됩니다.')); return; }
+  const list = el('div', 'run-diagnostics');
+  for (const d of items) {
+    const row = action('', () => reveal?.(d.file, d.line, d.column), `run-diagnostic ${d.severity === 'warning' ? 'warn' : 'err'}`);
+    row.append(el('span', 'run-diagnostic-icon', d.severity === 'warning' ? '⚠' : '⊗'), el('span', 'run-diagnostic-where', `${d.file}:${d.line}${d.column > 1 ? `:${d.column}` : ''}`), el('span', 'run-diagnostic-message', d.message));
+    list.append(row);
+  }
+  host.append(list);
+}

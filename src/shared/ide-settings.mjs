@@ -75,7 +75,7 @@ export function normalizeIdeSettings(s = {}) {
     sidebarWidth: Number.isFinite(s.sidebarWidth) ? Math.max(180, Math.min(620, s.sidebarWidth)) : 285,
     outputHeight: Number.isFinite(s.outputHeight) ? Math.max(90, Math.min(640, s.outputHeight)) : 210,
     sidebarCollapsed: s.sidebarCollapsed === true, panelCollapsed: s.panelCollapsed === true,
-    activePanelTab: PANEL_TABS.includes(s.activePanelTab) ? s.activePanelTab : 'console',
+    activePanelTab: [...PANEL_TABS, 'database'].includes(s.activePanelTab) ? s.activePanelTab : 'console',
     activeView: SIDE_VIEWS.includes(s.activeView) ? s.activeView : 'explorer' };
 }
 export function writeIdeSettings(settings) {

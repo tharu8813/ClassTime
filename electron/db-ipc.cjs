@@ -1,0 +1,128 @@
+'use strict';
+// Competition DB IPC (docs/COMPETITION_DESIGN.md §3–4, C3·C4).
+// Teacher:
+//   db:inspect      teacher DDL → structure (in a throw-away database)
+//   db:provision    create the named database with structure + data on this PC
+//   db:import-xlsx  read an Excel workbook chosen in a native dialog
+// Student (registered by learning-ipc as student:db, the definition comes from the opened lesson):
+//   createDbService().forProblem(definition) → status / reset / table / query
+// Re-creating a database drops it, so ClassTime remembers which databases it created; any other
+// database with the same name needs an explicit confirmation first.
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const { createDbClient } = require('../core/db/connection.cjs');
+const { inspectSchema, provisionDatabase, databaseExists } = require('../core/db/provision.cjs');
+const { exploreDatabase, readTable, runConsole } = require('../core/db/console.cjs');
+const { readWorkbook } = require('../core/db/xlsx.cjs');
+const { writeAtomic } = require('../core/atomic-file.cjs');
+
+const ENGINES = new Set(['mysql', 'mssql']);
+const LABEL = { mysql: 'MySQL', mssql: 'SQL Server' };
+const connectionHelp = (engine, error) => `${LABEL[engine]}에 연결하지 못했습니다: ${error.message} (앱 설정 › 대회 DB 환경에서 점검하세요)`;
+
+function createDbRegistry(file) {
+  const key = (engine, name) => `${engine}:${String(name).toLowerCase()}`;
+  const read = async () => { try { return JSON.parse(await fs.readFile(file, 'utf8')); } catch { return {}; } };
+  return {
+    async has(engine, name) { return Object.hasOwn(await read(), key(engine, name)); },
+    async add(engine, name) { const all = await read(); all[key(engine, name)] = { engine, name, createdAt: new Date().toISOString() }; await writeAtomic(file, JSON.stringify(all, null, 2)); }
+  };
+}
+
+function createDbService({ userData, dialog, client = createDbClient(), log = () => {} }) {
+  const registry = createDbRegistry(path.join(userData, 'db-registry.json'));
+  let busy = false;
+  const exclusive = async task => {
+    if (busy) throw new Error('다른 DB 작업이 진행 중입니다. 잠시 후 다시 시도하세요.');
+    busy = true;
+    try { return await task(); } finally { busy = false; }
+  };
+  const engineOf = value => { if (!ENGINES.has(value)) throw new Error('MySQL 또는 MSSQL을 선택하세요.'); return value; };
+
+  /** Drop & re-create; a same-name database that ClassTime did not create needs a confirmation. */
+  async function provision({ engine, name, schema, structure, data }) {
+    if (!name) throw new Error('DB 이름을 먼저 정하세요.');
+    try {
+      if (await databaseExists(client, engine, name) && !(await registry.has(engine, name))) {
+        const decision = await dialog.showMessageBox({ type: 'warning', buttons: ['지우고 다시 만들기', '취소'], defaultId: 1, cancelId: 1,
+          message: `${LABEL[engine]}에 이미 "${name}" DB가 있습니다.`, detail: 'ClassTime이 만든 DB가 아닙니다. 계속하면 이 DB와 안의 데이터를 모두 지우고 수업 정의대로 다시 만듭니다.' });
+        if (decision.response !== 0) return { ok: false, canceled: true, message: '취소했습니다.' };
+      }
+      const result = await provisionDatabase(client, { engine, name, schema: String(schema ?? ''), structure, data: data || {} });
+      if (result.ok) await registry.add(engine, name);
+      return result;
+    } catch (error) {
+      log(`DB 만들기 실패: ${error.message}`);
+      return { ok: false, message: connectionHelp(engine, error) };
+    }
+  }
+
+  /** The student's tools for one problem database. `definition` is { engine, name, schema, structure, data }. */
+  function forProblem(definition) {
+    const engine = engineOf(definition?.engine), database = String(definition?.name || '');
+    if (!database) throw new Error('이 문제에는 DB 이름이 없습니다. 교사에게 문의하세요.');
+    const ready = !!definition.structure?.tables?.length;
+    const notReady = () => { throw new Error('교사가 이 문제의 DB 정의(구조 확인)를 아직 마치지 않았습니다.'); };
+    return {
+      engine,
+      ready,
+      async status() {
+        try { return { engine, name: database, ready, ...(await exploreDatabase(client, { engine, database, schema: definition.schema || '' })) }; }
+        catch (error) { log(`DB 상태 확인 실패: ${error.message}`); return { engine, name: database, ready, connected: false, message: connectionHelp(engine, error) }; }
+      },
+      reset: () => exclusive(async () => { if (!ready) notReady(); return provision({ engine, name: database, schema: definition.schema, structure: definition.structure, data: definition.data }); }),
+      async table(name) {
+        try { return await readTable(client, { engine, database, table: name }); }
+        catch (error) { return { ok: false, message: connectionHelp(engine, error) }; }
+      },
+      /** C5 grading: the teacher's check query; the last result set as { ok, columns, rows }. */
+      async check(sql) {
+        try {
+          const ran = await runConsole(client, { engine, database, script: String(sql ?? ''), maxRows: 5000 });
+          if (ran.rejected) return { ok: false, message: ran.errors.map(e => e.message).join(' ') };
+          if (!ran.ok) return { ok: false, message: ran.error?.message || '검사 쿼리 오류' };
+          const rows = ran.items.filter(item => item.type === 'rows').pop();
+          if (!rows) return { ok: false, message: '검사 쿼리가 결과 집합을 돌려주지 않았습니다. SELECT로 끝나야 합니다.' };
+          return { ok: true, columns: rows.columns, rows: rows.rows, truncated: rows.truncated };
+        } catch (error) { return { ok: false, message: connectionHelp(engine, error) }; }
+      },
+      query: script => exclusive(async () => {
+        if (!(await databaseExists(client, engine, database))) return { ok: false, items: [], error: { line: null, message: `"${database}" DB가 아직 없습니다. 먼저 [DB 만들기]를 누르세요.` } };
+        return runConsole(client, { engine, database, script: String(script ?? '') });
+      }).catch(error => {
+        if (/진행 중/.test(error.message)) throw error;
+        return { ok: false, items: [], error: { line: null, message: connectionHelp(engine, error) } };
+      })
+    };
+  }
+
+  return { registry, exclusive, provision, forProblem, engineOf, client };
+}
+
+function registerDbHandlers(ipcMain, dialog, { userData, client = createDbClient(), log = () => {} }) {
+  const service = createDbService({ userData, dialog, client, log });
+  const { exclusive, engineOf } = service;
+
+  ipcMain.handle('db:inspect', (_event, payload) => exclusive(async () => {
+    const engine = engineOf(payload?.engine);
+    try { return await inspectSchema(client, { engine, schema: String(payload?.schema ?? '') }); }
+    catch (error) { log(`DB 구조 확인 실패: ${error.message}`); return { ok: false, errors: [{ line: null, message: connectionHelp(engine, error) }] }; }
+  }));
+
+  ipcMain.handle('db:provision', (_event, payload) => exclusive(async () => {
+    const engine = engineOf(payload?.engine), name = String(payload?.name ?? '');
+    return service.provision({ engine, name, schema: payload?.schema, structure: payload?.structure, data: payload?.data });
+  }));
+
+  ipcMain.handle('db:import-xlsx', async () => {
+    const choice = await dialog.showOpenDialog({ title: '엑셀 파일 선택', properties: ['openFile'], filters: [{ name: 'Excel 통합 문서', extensions: ['xlsx'] }] });
+    if (choice.canceled || !choice.filePaths[0]) return null;
+    const file = choice.filePaths[0];
+    if ((await fs.stat(file)).size > 25_000_000) throw new Error('엑셀 파일은 25MB 이하여야 합니다.');
+    return { file: path.basename(file), sheets: readWorkbook(await fs.readFile(file)) };
+  });
+
+  return service;
+}
+
+module.exports = { registerDbHandlers, createDbService, createDbRegistry };

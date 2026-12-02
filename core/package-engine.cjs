@@ -11,7 +11,8 @@ const LIMITS = Object.freeze({ compressed: 25_000_000, expanded: 100_000_000, en
 const sha = value => createHash('sha256').update(value).digest('hex');
 const assert = (value, message) => { if (!value) throw new Error(message); };
 function validEntry(name) {
-  return validSourcePath(name) && !name.startsWith('@') && /\.(json|md|java|py|c|cpp|h|cs|jar)$/.test(name);
+  // resx/config/settings/xml/txt/edmx/tt: files of Visual Studio projects solved in an external IDE.
+  return validSourcePath(name) && !name.startsWith('@') && /\.(json|md|java|py|c|cpp|h|cs|jar|resx|config|settings|xml|txt|edmx|tt)$/.test(name);
 }
 async function encodePackage(kind, entries, metadata = {}) {
   assert(['classtime.distribution', 'classtime.submission'].includes(kind), '패키지 종류 오류');

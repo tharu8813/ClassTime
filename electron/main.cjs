@@ -24,6 +24,11 @@ if (!app.isPackaged) {
   if (dataArgument) {
     const directory = path.resolve(dataArgument.slice('--classtime-data='.length)); fsSync.mkdirSync(directory, { recursive: true }); app.setPath('userData', directory);
   }
+  // Development only: where external-IDE projects go (default: the user's Documents), for test runs.
+  const documentsArgument = process.argv.find(value => value.startsWith('--classtime-documents='));
+  if (documentsArgument) {
+    const directory = path.resolve(documentsArgument.slice('--classtime-documents='.length)); fsSync.mkdirSync(directory, { recursive: true }); app.setPath('documents', directory);
+  }
 }
 protocol.registerSchemesAsPrivileged([{
   scheme: 'classtime', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true }
@@ -32,6 +37,9 @@ const MAX_FILE_BYTES = 5_000_000;
 let javaLanguageServer = null;
 let learning = null;
 let externalJdk = null;
+let toolchains = null; // ToolchainManager (core/toolchain/manager.cjs)
+let externalIde = null; // electron/external-ide-ipc.cjs service
+let dbService = null; // electron/db-ipc.cjs service (teacher authoring, student DB tools)
 let fileDialogs = dialog, settingsService = null, workspaceApi = null;
 
 function validateName(name) {
@@ -72,15 +80,22 @@ async function chooseSave(ext, suggested, data, json = true) {
 function getToolchains() {
   const isolation = { requireIsolation: true, junitJar: app.isPackaged ? path.join(process.resourcesPath, 'junit', 'junit-platform-console-standalone-1.14.4.jar') : path.resolve(__dirname, '..', 'vendor', 'junit', 'junit-platform-console-standalone-1.14.4.jar'), ...(process.platform === 'win32' ? {
     sandboxRoot: path.join(app.getPath('userData'), 'isolated-runtime'),
+    storeRoot: toolchains?.store.root,
     sandboxHelper: app.isPackaged ? path.join(process.resourcesPath, 'native', 'ClassTimeSandbox.exe') : path.resolve(__dirname, '..', 'native-bin', 'ClassTimeSandbox.exe')
   } : {}) };
+  // ClassTime-managed toolchains (docs/RUNTIME_DESIGN.md §4) win over the legacy JDK choice
+  // and the vendor folders; the manager itself already falls back to the bundled JDK.
+  const managed = language => toolchains?.resolve(language)?.root;
   const localJdk = path.resolve(__dirname, '..', 'vendor', 'jdk');
-  if (!app.isPackaged) return { ...isolation, ...(externalJdk || fsSync.existsSync(path.join(localJdk, 'bin', 'java.exe')) ? { jdk: externalJdk || localJdk } : {}) };
+  if (!app.isPackaged) {
+    const jdk = managed('java') || externalJdk || (fsSync.existsSync(path.join(localJdk, 'bin', 'java.exe')) ? localJdk : undefined);
+    return { ...isolation, ...(jdk ? { jdk } : {}), ...(managed('python') ? { python: managed('python') } : {}), ...(managed('csharp') ? { csharp: managed('csharp') } : {}) };
+  }
   const vendor = process.resourcesPath;
   // The distributable is checked by scripts/check-toolchains.cjs before packaging.
   const optional = (folder, binary) => fsSync.existsSync(path.join(vendor, folder, binary)) ? path.join(vendor, folder) : undefined;
-  return { ...isolation, jdk: externalJdk || path.join(vendor, 'jdk'), python: optional('python', 'python.exe'),
-    c: optional(path.join('mingw', 'bin'), 'gcc.exe'), cpp: optional(path.join('mingw', 'bin'), 'g++.exe'), csharp: optional('dotnet', 'dotnet.exe') };
+  return { ...isolation, jdk: managed('java') || externalJdk || path.join(vendor, 'jdk'), python: managed('python') || optional('python', 'python.exe'),
+    c: optional(path.join('mingw', 'bin'), 'gcc.exe'), cpp: optional(path.join('mingw', 'bin'), 'g++.exe'), csharp: managed('csharp') || optional('dotnet', 'dotnet.exe') };
 }
 function toolchainStatus() {
   const toolchains = getToolchains();
@@ -94,18 +109,62 @@ function toolchainStatus() {
       language === 'python' ? toolchains.python : language === 'csharp' ? toolchains.csharp : toolchains.c;
     const paths = [...(subdir ? [subdir] : []), ...(!bundled ? (process.env.PATH || '').split(path.delimiter) : [])];
     const available = names.every(name => paths.some(dir => dir && fsSync.existsSync(path.join(dir, name + exe))));
-    return [language, { available, label: LANGUAGES[language].label }];
+    const resolved = toolchains?.resolve(language);
+    return [language, { available, label: LANGUAGES[language].label, ...(resolved ? { managed: resolved } : {}) }];
   }));
+}
+async function initToolchains() {
+  const { ToolchainManager, defaultStoreRoot } = require('../core/toolchain/manager.cjs');
+  const bundled = app.isPackaged ? { java: path.join(process.resourcesPath, 'jdk') } : { java: path.resolve(__dirname, '..', 'vendor', 'jdk') };
+  try {
+    toolchains = await new ToolchainManager({ root: defaultStoreRoot({ fallback: app.getPath('userData') }), bundled }).init();
+  } catch (error) {
+    // A broken store must not block learning with the bundled/legacy runtime.
+    console.error('[ClassTime] 실행 환경 저장소를 열지 못했습니다.', error);
+    settingsService?.log(`실행 환경 저장소 오류: ${error.message}`);
+    toolchains = null;
+  }
 }
 async function registerHandlers() {
   settingsService = require('./settings-ipc.cjs').registerSettingsHandlers(ipcMain, dialog, { userData: app.getPath('userData'), role: ROLE,
     version: app.getVersion(), toolchainStatus, getWorkspaceFilename: () => { try { return workspaceApi?.getFilename(); } catch { return null; } } });
   fileDialogs = settingsService.dialogs;
+  await initToolchains();
+  // Eclipse / Visual Studio projects for problems solved in an external IDE (docs/COMPETITION_DESIGN.md §3).
+  externalIde = require('./external-ide-ipc.cjs').createExternalIdeService({ userData: app.getPath('userData'), documents: app.getPath('documents') });
+  require('./external-ide-ipc.cjs').registerExternalIdeHandlers(ipcMain, dialog, externalIde);
+  // Competition DB authoring: DDL inspection, database creation, Excel import (docs/COMPETITION_DESIGN.md §4).
+  dbService = require('./db-ipc.cjs').registerDbHandlers(ipcMain, dialog, { userData: app.getPath('userData'), log: settingsService.log });
+  // Competition DB environment check (docs/COMPETITION_DESIGN.md §5): read-only, one engine at a time.
+  const dbChecker = require('../core/db/env-check.cjs').createDbEnvironmentChecker();
+  let dbCheckRunning = null;
+  ipcMain.handle('dbcheck:run', async (_event, payload) => {
+    const engine = payload?.engine;
+    if (engine !== 'mssql' && engine !== 'mysql') throw new Error('지원하지 않는 DB입니다.');
+    if (dbCheckRunning) throw new Error('DB 점검이 이미 진행 중입니다.');
+    dbCheckRunning = engine;
+    try { return engine === 'mssql' ? await dbChecker.checkMssql() : await dbChecker.checkMysql(); }
+    catch (error) { settingsService.log(`DB 점검 오류 (${engine}): ${error.message}`); throw error; }
+    finally { dbCheckRunning = null; }
+  });
+  if (toolchains) require('./toolchain-ipc.cjs').registerToolchainHandlers(ipcMain, dialog, toolchains, { log: settingsService.log });
+  else for (const channel of ['toolchain:overview', 'toolchain:install', 'toolchain:import', 'toolchain:import-folder', 'toolchain:cancel', 'toolchain:activate', 'toolchain:verify', 'toolchain:remove']) {
+    ipcMain.handle(channel, () => { throw new Error('실행 환경 저장소를 열지 못했습니다. 앱 설정 > 고급의 오류 로그를 확인하세요.'); });
+  }
   ipcMain.handle('app:info', () => ({ role: ROLE, version: app.getVersion(), packaged: app.isPackaged }));
   ipcMain.handle('lesson:open', () => chooseOpen('classtime', normalizeLesson));
   ipcMain.handle('toolchains:select-jdk', async () => {
     const choice = await dialog.showOpenDialog({ properties: ['openDirectory'] });
     if (choice.canceled || !choice.filePaths[0]) return null;
+    if (toolchains) {
+      // The chosen JDK is copied into ClassTime's private store, so later changes or removal
+      // of the original installation cannot break lessons.
+      const found = toolchains.detector.inspectFolder('java', choice.filePaths[0]).find(item => item.complete);
+      if (!found) throw new Error('bin/java와 bin/javac가 있는 JDK 폴더를 선택하세요.');
+      const record = await toolchains.importDetected('java', found.root, found.version, { manual: true });
+      await toolchains.activate('java', record.id);
+      return { path: record.root, javaVersion: `Java ${record.version} (ClassTime 전용 사본)`, compilerVersion: record.smoke?.output || '' };
+    }
     const candidate = choice.filePaths[0], suffix = process.platform === 'win32' ? '.exe' : '';
     const [java, javac] = await Promise.all(['java', 'javac'].map(name => runBinary(path.join(candidate, 'bin', name + suffix), ['-version'], app.getPath('userData'), '', 5000)));
     if (java.error || javac.error || java.exitCode !== 0 || javac.exitCode !== 0 || java.timedOut || javac.timedOut) throw new Error('bin/java와 bin/javac를 실행할 수 있는 JDK 폴더를 선택하세요.');
@@ -113,7 +172,7 @@ async function registerHandlers() {
     return { path: candidate, javaVersion: java.stderr || java.stdout, compilerVersion: javac.stderr || javac.stdout };
   });
   if (ROLE === 'student') {
-    try { learning = require('./learning-ipc.cjs').registerLearningHandlers(ipcMain, fileDialogs, app.getPath('userData'), getToolchains); }
+    try { learning = require('./learning-ipc.cjs').registerLearningHandlers(ipcMain, fileDialogs, app.getPath('userData'), getToolchains, externalIde, dbService); }
     catch (error) {
       const decision = await dialog.showMessageBox({ type: 'error', buttons: ['백업 파일로 복구', '종료'], defaultId: 1, cancelId: 1, message: '학생 학습 저장소를 읽지 못했습니다.', detail: error.message });
       if (decision.response !== 0) throw error;
@@ -123,7 +182,7 @@ async function registerHandlers() {
       const current = path.join(app.getPath('userData'), 'learning.sqlite');
       await fs.copyFile(current, `${current}.damaged-${crypto.randomUUID()}`);
       await require('../core/atomic-file.cjs').writeAtomic(current, await fs.readFile(choice.filePaths[0]));
-      learning = require('./learning-ipc.cjs').registerLearningHandlers(ipcMain, fileDialogs, app.getPath('userData'), getToolchains);
+      learning = require('./learning-ipc.cjs').registerLearningHandlers(ipcMain, fileDialogs, app.getPath('userData'), getToolchains, externalIde, dbService);
     }
     ipcMain.handle('toolchains:status', toolchainStatus);
     ipcMain.handle('progress:load', async (_event, { lessonId, studentName }) => {
@@ -161,8 +220,8 @@ async function registerHandlers() {
     ipcMain.handle('java:lsp:complete', (_event, data) => javaLanguageServer.complete(data));
     ipcMain.handle('java:lsp:close', () => javaLanguageServer.closeDocument());
   } else {
-    workspaceApi = require('./workspace-ipc.cjs').registerWorkspaceHandlers(ipcMain, fileDialogs, getToolchains, app.getPath('userData'));
-    require('./gradebook-ipc.cjs').registerGradebookHandlers(ipcMain, fileDialogs, workspaceApi, getToolchains);
+    workspaceApi = require('./workspace-ipc.cjs').registerWorkspaceHandlers(ipcMain, fileDialogs, getToolchains, app.getPath('userData'), undefined, externalIde, dbService);
+    require('./gradebook-ipc.cjs').registerGradebookHandlers(ipcMain, fileDialogs, workspaceApi, getToolchains, dbService);
     require('./preview-ipc.cjs').registerPreviewHandlers(ipcMain, workspaceApi, getToolchains, parent => {
       const preview = new BrowserWindow({ parent, width: 1280, height: 900, minWidth: 960, minHeight: 640, backgroundColor: '#1e1e1e', autoHideMenuBar: true,
         webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, additionalArguments: ['--classtime-preview'] } });
@@ -199,6 +258,9 @@ async function registerHandlers() {
     });
   }
 }
+// Pages can never reach the network. The only network access in the app is the main-process
+// toolchain installer (core/toolchain/installer.cjs): user-initiated, pinned URLs, allowlisted
+// hosts, hash-verified — and never during learning, running or grading.
 function configureOffline() {
   const sess = session.defaultSession;
   sess.setPermissionRequestHandler((_w, _p, callback) => callback(false));

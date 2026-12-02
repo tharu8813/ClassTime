@@ -95,9 +95,10 @@ async function prepared({ files, libraries = [], settings, toolchains = {}, sign
     const out = path.join(dir, 'out'); await fs.mkdir(out);
     let javac = toolFor('java', 'javac', toolchains), java = toolFor('java', 'java', toolchains), sandbox = null;
     if (toolchains.sandboxRoot) {
-      const { sandboxJdk, runInSandbox } = require('./windows-sandbox.cjs');
+      const { sandboxJdk, runInSandbox, inStore } = require('./windows-sandbox.cjs');
       const original = toolchains.jdk || path.dirname(path.dirname(await fs.realpath(javac)));
-      const cached = await sandboxJdk(original, toolchains.sandboxRoot);
+      // A JDK from ClassTime's store is protected and AppContainer-readable: use it in place.
+      const cached = inStore(original, toolchains.storeRoot) ? path.resolve(original) : await sandboxJdk(original, toolchains.sandboxRoot);
       javac = path.join(cached, 'bin', 'javac.exe'); java = path.join(cached, 'bin', 'java.exe');
       sandbox = (binary, args, input, limit) => runInSandbox({ binary, args, cwd: dir, input, limit, signal, jdk: cached, helper: toolchains.sandboxHelper, memoryMb: Math.max(768, settings.memoryMb + 512) });
     }

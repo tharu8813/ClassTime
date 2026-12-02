@@ -6,7 +6,13 @@ const { readSubmission } = require('../core/submission.cjs');
 const { LIMITS } = require('../core/package-engine.cjs');
 const { encodeCsv } = require('../core/csv.cjs');
 const { writeAtomic } = require('../core/atomic-file.cjs');
-function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains) {
+function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains, dbService = null) {
+  // External-IDE problems (C5) are rebuilt and run on this PC; DB problems use this PC's DB server.
+  const { judgeExternal } = require('../core/external-ide/judge.cjs');
+  const databaseFor = problem => {
+    const definition = problem.externalIde?.database;
+    return dbService && ['mysql', 'mssql'].includes(definition?.engine) && definition.name ? dbService.forProblem(definition) : null;
+  };
   let queue = Promise.resolve();
   let processing = 0;
   let deleting = false;
@@ -28,7 +34,7 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains)
       const store = new WorkspaceStore(filename);
       try { authority = store.deployment(submission.manifest.metadata.distributionId, submission.manifest.metadata.distributionHash)?.workspace; } finally { store.close(); }
     }
-    const result = await verifySubmission(submission, authority, { toolchains: getToolchains() });
+    const result = await verifySubmission(submission, authority, { toolchains: getToolchains(), judgeExternal, databaseFor });
     withBook(filename, book => book.recordVerification(id, result)); return result;
   }
   ipcMain.handle('teacher:gradebook', () => withBook(workspaceApi.getFilename(), book => ({ students: book.students(), records: book.records(), approvals: book.approvalHistory() })));

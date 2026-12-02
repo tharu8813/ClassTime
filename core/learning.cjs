@@ -11,7 +11,7 @@ function profile(raw) {
 }
 function newSession(student, workspace, distribution) {
   const session = { schemaVersion: 1, profile: profile(student), workspace: normalizeWorkspace(workspace), distribution,
-    codes: {}, progress: {}, conflicts: [], archived: [], selectedProblem: null };
+    codes: {}, projects: {}, progress: {}, conflicts: [], archived: [], selectedProblem: null };
   for (const lesson of session.workspace.lessons) lesson.problems.forEach((problem, index) => {
     session.progress[problem.id] = { used: 0, bonusUsed: false, everPassed: false, lastPassedHash: null, currentPassed: false,
       bestScore: 0, unlocked: index === 0 || resolveSettings(session.workspace, lesson, problem).progression === 'free', attempts: [], needsCheck: false };
@@ -29,6 +29,12 @@ function locate(session, problemId) {
   return { lesson, problem, progress: session.progress[problem.id], settings: resolveSettings(session.workspace, lesson, problem) };
 }
 function sources(session, problem) { return problem.files.map(f => ({ ...f, content: session.codes[f.id] ?? f.content })); }
+// External-IDE problems (C5): the teacher's files plus everything else the student's project holds
+// (forms, designer files, .csproj …), synced from the project folder. Same as sources() otherwise.
+function solutionFiles(session, problem) {
+  const extra = session.projects?.[problem.id]?.files || [];
+  return [...sources(session, problem), ...extra.map(f => ({ id: `project:${f.path}`, path: f.path, content: f.content, readOnly: false }))];
+}
 function updateCodes(session, codes) {
   assert(codes && typeof codes === 'object' && !Array.isArray(codes) && Object.keys(codes).length <= 10000, '코드 저장 형식 오류');
   const files = new Map(session.workspace.lessons.flatMap(l => l.problems.flatMap(p => p.files.map(f => [f.id, { file: f, problemId: p.id }]))));
@@ -39,20 +45,20 @@ function updateCodes(session, codes) {
   }
   Object.assign(session.codes, codes);
   for (const lesson of session.workspace.lessons) for (const problem of lesson.problems) {
-    const p = session.progress[problem.id], hash = sourceHash(sources(session, problem));
+    const p = session.progress[problem.id], hash = sourceHash(solutionFiles(session, problem));
     if (p.currentPassed && p.lastPassedHash !== hash) { p.currentPassed = false; p.needsCheck = true; }
   }
 }
 function availability(session, problemId) {
   const { problem, progress, settings } = locate(session, problemId);
   const remaining = Math.max(0, settings.attemptLimit - progress.used);
-  const bonus = !remaining && progress.everPassed && progress.lastPassedHash !== sourceHash(sources(session, problem)) && !progress.bonusUsed;
+  const bonus = !remaining && progress.everPassed && progress.lastPassedHash !== sourceHash(solutionFiles(session, problem)) && !progress.bonusUsed;
   return { remaining, bonus, pending: progress.attempts.some(a => a.status === 'pending'), canCheck: progress.unlocked && (remaining > 0 || bonus) };
 }
 function beginAttempt(session, problemId) {
   const { problem, progress } = locate(session, problemId), available = availability(session, problemId);
   assert(!available.pending, '이미 정답 확인 중입니다.'); assert(available.canCheck, '정답 확인 기회가 없거나 잠긴 문제입니다.');
-  const files = sources(session, problem);
+  const files = solutionFiles(session, problem);
   const attempt = { id: randomUUID(), status: 'pending', charged: true, bonus: available.remaining === 0,
     sourceHash: sourceHash(files), files: structuredClone(files), startedAt: new Date().toISOString(), result: null };
   if (attempt.bonus) progress.bonusUsed = true; else progress.used++;
@@ -69,7 +75,7 @@ function finishAttempt(session, problemId, attemptId, result) {
   }
   progress.bestScore = Math.max(progress.bestScore, result.score || 0);
   if (result.passed) { progress.everPassed = true; progress.lastPassedHash = attempt.sourceHash; }
-  progress.currentPassed = result.passed && attempt.sourceHash === sourceHash(sources(session, problem));
+  progress.currentPassed = result.passed && attempt.sourceHash === sourceHash(solutionFiles(session, problem));
   progress.needsCheck = progress.everPassed && !progress.currentPassed;
   const exhausted = settings.attemptLimit <= progress.used;
   const index = lesson.problems.indexOf(problem), next = lesson.problems[index + 1];
@@ -88,7 +94,7 @@ function feedback(result, level) {
   visible.details = visible.details.filter(d => d.visibility === 'public');
   if (level === 'minimal') { delete visible.score; visible.details = visible.details.filter(d => d.stage === 'compile'); }
   if (['minimal', 'basic'].includes(level)) visible.details = visible.details.filter(d => d.stage === 'compile').map(d => ({ stage: d.stage, stderr: d.stderr, error: d.error, passed: d.passed }));
-  else if (level === 'detailed') visible.details = visible.details.map(({ expectedOutput, stdout, ...rest }) => rest);
+  else if (level === 'detailed') visible.details = visible.details.map(({ expectedOutput, stdout, database, ...rest }) => ({ ...rest, ...(database ? { database: { passed: database.passed } } : {}) }));
   return visible;
 }
 function updateSession(session, incoming, distribution) {
@@ -118,7 +124,8 @@ function updateSession(session, incoming, distribution) {
     const criteriaChanged = JSON.stringify(old.tests) !== JSON.stringify(problem.tests) || old.gradingVersion !== problem.gradingVersion
       || old.type !== problem.type || old.points !== problem.points || gradingKeys.some(key => oldSettings[key] !== settings[key])
       || JSON.stringify(libraries(session.workspace, old)) !== JSON.stringify(libraries(incoming, problem));
-    if (criteriaChanged || fresh.progress[problem.id].lastPassedHash !== sourceHash(sources(fresh, problem))) {
+    if (session.projects?.[problem.id]) fresh.projects[problem.id] = structuredClone(session.projects[problem.id]);
+    if (criteriaChanged || fresh.progress[problem.id].lastPassedHash !== sourceHash(solutionFiles(fresh, problem))) {
       fresh.progress[problem.id].currentPassed = false; fresh.progress[problem.id].needsCheck = fresh.progress[problem.id].everPassed;
     }
     oldProblems.delete(problem.id);
@@ -128,4 +135,17 @@ function updateSession(session, incoming, distribution) {
   fresh.selectedProblem = incoming.lessons.some(l => l.problems.some(p => p.id === session.selectedProblem)) ? session.selectedProblem : null;
   return fresh;
 }
-module.exports = { profile, newSession, locate, sources, updateCodes, availability, beginAttempt, finishAttempt, recoverPending, feedback, updateSession };
+/**
+ * Store a project folder scan (core/external-ide/project-sync.cjs splitScan) for a problem.
+ * Teacher-file changes go through updateCodes (lock and read-only rules); returns whether anything changed.
+ */
+function applyProjectScan(session, problemId, { codes, snapshot }, syncedAt = new Date().toISOString()) {
+  const { problem } = locate(session, problemId);
+  session.projects ||= {};
+  const before = sourceHash(solutionFiles(session, problem)), previous = session.projects[problem.id];
+  const missingChanged = JSON.stringify(previous?.missing || []) !== JSON.stringify(snapshot.missing || []);
+  session.projects[problem.id] = { files: snapshot.files, missing: snapshot.missing || [], skipped: snapshot.skipped || [], syncedAt };
+  updateCodes(session, codes);
+  return before !== sourceHash(solutionFiles(session, problem)) || missingChanged || !previous;
+}
+module.exports = { profile, newSession, locate, sources, solutionFiles, applyProjectScan, updateCodes, availability, beginAttempt, finishAttempt, recoverPending, feedback, updateSession };

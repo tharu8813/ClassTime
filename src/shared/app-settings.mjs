@@ -1,12 +1,15 @@
 import { api, el, action, labeled, toast } from './dom.mjs';
 import { IDE_DEFAULTS, readIdeSettings, writeIdeSettings } from './ide-settings.mjs';
+import { renderRuntimeSettings } from './runtime-settings.mjs';
+import { renderDbCheck } from './db-check.mjs';
 
 let active = null;
-export function openAppSettings({ role = document.body.dataset.role || 'teacher' } = {}) {
+export function openAppSettings({ role = document.body.dataset.role || 'teacher', focus = null } = {}) {
   if (active?.isConnected) { active.focus(); return active; }
   const previous = document.activeElement, dialog = el('dialog', 'app-settings-dialog'); active = dialog;
   let cleaned = false;
-  const cleanup = () => { if (cleaned) return; cleaned = true; dialog.remove(); if (active === dialog) active = null; if (previous?.isConnected) previous.focus(); };
+  let disposeRuntime = () => {};
+  const cleanup = () => { if (cleaned) return; cleaned = true; disposeRuntime(); dialog.remove(); if (active === dialog) active = null; if (previous?.isConnected) previous.focus(); };
   const close = () => { dialog.close(); cleanup(); };
   dialog.setAttribute('aria-label', '앱 설정');
   const feedback = el('p', 'field-warning'); feedback.setAttribute('role', 'alert');
@@ -34,6 +37,12 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
   for (const [key, title] of [['autoIndent', '자동 들여쓰기'], ['completion', '자동완성 제안'], ['minimap', '미니맵'], ['lineNumbers', '줄 번호'], ['reducedMotion', '애니메이션 줄이기']]) {
     const field = labeled(title); field.input.type = 'checkbox'; field.input.checked = settings[key]; appearance.append(field.wrap); controls.set(key, field.input);
   }
+  const runtime = section('실행 환경');
+  disposeRuntime = renderRuntimeSettings(runtime, { onError: error => { feedback.textContent = error.message || String(error); feedback.scrollIntoView?.({ block: 'nearest' }); } });
+  if (focus === 'runtime') runtime.scrollIntoView?.({ block: 'start' });
+  const competitionDb = section('대회 DB 환경');
+  renderDbCheck(competitionDb);
+  if (focus === 'database') competitionDb.scrollIntoView?.({ block: 'start' });
   const storage = section('저장 위치'), storageText = el('p', 'small-muted', '저장 위치를 확인하고 있습니다…'); storage.append(storageText);
   const showStorage = info => { storageText.textContent = `학습·설정 데이터: ${info.userData}\n기본 내보내기 폴더: ${info.saveDirectory || '시스템 기본값'}${info.configWarning ? '\n' + info.configWarning : ''}`; };
   api.invoke('settings:storage').then(showStorage).catch(error => { storageText.textContent = error.message; });

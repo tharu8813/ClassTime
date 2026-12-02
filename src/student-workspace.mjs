@@ -3,14 +3,18 @@ import { createCodeWorkbench } from './shared/code-workbench.mjs';
 import { createIdeShell } from './shared/ide-shell.mjs';
 import { readIdeSettings, applyIdeChrome } from './shared/ide-settings.mjs';
 import { openAppSettings } from './shared/app-settings.mjs';
+import { renderExternalIdePanel, describeResult } from './shared/external-ide.mjs';
+import { renderDbTools } from './shared/db-console.mjs';
+import { createRunConsole, renderDiagnosticsList } from './shared/run-console.mjs';
 
 const studentRoots = new WeakMap();
+const usesDatabase = problem => !!problem?.externalIde?.enabled && ['mysql', 'mssql'].includes(problem.externalIde.database?.engine) && !!problem.externalIde.database?.name;
 export async function bootStudentWorkspace(monaco, root, legacyHome) {
   if (studentRoots.has(root)) return studentRoots.get(root)();
   const appInfo = await api.invoke('app:info');
   const preview = appInfo?.preview === true;
   let student = null, session = null, selected = null, workbench = null, timer = null, ide = null;
-  let queue = Promise.resolve(), pending = {}, busy = false, closing = false, statusNode = null;
+  let queue = Promise.resolve(), pending = {}, busy = false, closing = false, statusNode = null, stopProjectSync = null, runConsole = null;
   function status(message) {
     if (ide) ide.setStatus('save', message, { side: 'right' });
     if (statusNode?.isConnected) statusNode.textContent = message;
@@ -114,7 +118,7 @@ export async function bootStudentWorkspace(monaco, root, legacyHome) {
     startColumn.append(action('수업 가져오기 (.classtime)', async () => { const loaded = await api.invoke('student:import'); if (loaded) { session = loaded; workspace(); } }, 'button primary full'),
       action('결과 파일에서 복원 (.classresult)', async () => { const loaded = await api.invoke('student:restore'); if (loaded) { session = loaded; workspace(); } }, 'button subtle full'),
       action('프로필 전환', chooseProfile, 'button subtle full'),
-      action('외부 JDK 선택', async () => { const runtime = await api.invoke('toolchains:select-jdk'); if (runtime) toast(runtime.javaVersion, 'success'); }, 'button subtle full'),
+      action('실행 환경 관리 (Java·Python·.NET)', () => openAppSettings({ role: 'student', focus: 'runtime' }), 'button subtle full'),
       action('기존 다섯 언어 실습 화면', () => { renderShell(); legacyHome(); }, 'button subtle full'));
     const backups = el('div', 'stack-gap'); startColumn.append(el('h3', 'start-section', '백업'), backups);
     backups.append(action('전체 로컬 학습 DB 백업', async () => { const result = await api.invoke('student:backup'); if (result) toast(`이 PC의 모든 프로필 백업 완료: ${result}`, 'success'); }, 'button subtle full'),
@@ -136,6 +140,8 @@ export async function bootStudentWorkspace(monaco, root, legacyHome) {
     }
   }
   function workspace() {
+    stopProjectSync?.(); stopProjectSync = null;
+    runConsole?.dispose(); runConsole = null;
     workbench?.dispose(); workbench = null; ide?.dispose(); clear(root); statusNode = null;
     const problems = session.workspace.lessons.flatMap(l => l.problems.map(p => ({ lesson: l, problem: p })));
     const active = problems.find(x => x.problem.id === selected && session.progress[x.problem.id].unlocked)
@@ -143,7 +149,7 @@ export async function bootStudentWorkspace(monaco, root, legacyHome) {
       || problems.find(x => session.progress[x.problem.id].unlocked);
     ide = createIdeShell({ role: 'student', roleLabel: preview ? 'PREVIEW' : 'STUDENT',
       subtitle: `${session.workspace.title}${student ? ` — ${student.className}반 ${student.number}번 ${student.name}` : ''}`,
-      views: ['explorer', 'properties', 'run'], panels: ['console', 'problems', 'tests', 'diagnostics'] });
+      views: ['explorer', 'properties', 'run'], panels: ['console', 'problems', 'tests', 'diagnostics', ...(usesDatabase(active?.problem) ? ['database'] : [])] });
     root.append(ide.element);
     if (!active) {
       ide.view('explorer').append(el('p', 'muted', '열 수 있는 문제가 없습니다.'));
@@ -186,32 +192,84 @@ export async function bootStudentWorkspace(monaco, root, legacyHome) {
       : progress.everPassed && !progress.currentPassed && remaining === 0 ? ' · 추가 확인 1회 가능' : ''}${progress.needsCheck ? ' · 수정 후 재확인 필요' : ''}`));
     if (problem.hint) { const hint = el('details', 'hint'); hint.append(el('summary', '', '힌트 보기'), el('p', '', problem.hint)); properties.append(hint); }
     if (session.conflicts?.some(c => c.problemId === selected)) properties.append(el('p', 'warning-note', '수업 업데이트 충돌이 있습니다. 작성한 코드를 보존했습니다.'));
+    // Problems solved in Eclipse / Visual Studio: open the generated project; ClassTime's editor
+    // stays read-only unless the teacher allowed editing here too.
+    if (problem.externalIde?.enabled) {
+      // C5: the project folder is auto-saved into ClassTime (watcher in the main process).
+      const panel = renderExternalIdePanel(properties, { problem, language: settings.language, disabled: preview,
+        open: async () => { await flush(); return api.invoke('student:external-ide', { problemId: selected }); },
+        ...(preview ? {} : { sync: () => api.invoke('student:project', { op: 'sync', problemId: problem.id }), subscribe: callback => api.onProjectSync?.(callback) }) });
+      stopProjectSync = panel.stopSync;
+      if (!problem.externalIde.editInClassTime) for (const file of problem.files) file.readOnly = true;
+      ide.showView('properties');
+    }
+    // The problem database (C4): explorer, query console and [DB 초기화] in the bottom "DB" panel.
+    if (usesDatabase(problem)) {
+      const database = problem.externalIde.database, problemId = selected;
+      const card = el('section', 'test-card db-tools-card');
+      const summary = el('p', 'small-muted', '확인 중…');
+      card.append(el('h4', '', `DB · ${database.name}`), summary, action('DB 탐색기 · 쿼리 콘솔 열기', () => ide.showPanelTab('database'), 'button subtle full'));
+      properties.append(card);
+      renderDbTools(ide.clearPanel('database'), { database, invoke: (op, extra = {}) => api.invoke('student:db', { problemId, op, ...extra }),
+        onStatus: state => { summary.textContent = state.connected === false ? 'DB 서버에 연결하지 못했습니다. 앱 설정 › 대회 DB 환경에서 점검하세요.' : state.exists ? `${database.engine === 'mssql' ? 'SQL Server' : 'MySQL'} · 테이블 ${state.structure.tables.length}개` : '아직 이 PC에 DB가 없습니다. DB 패널에서 [DB 만들기]를 누르세요.'; } });
+    }
 
     // --- console panel: stdin and program output ----------------------
     const consoleView = ide.clearPanel('console');
     const input = labeled('표준 입력', '', true);
     const output = el('pre', 'terminal learning-output', '실행하거나 정답을 확인하면 결과가 표시됩니다.');
-    const io = el('div', 'io-layout'), stdinColumn = el('div', 'io-column'), outColumn = el('div', 'io-column');
-    input.input.className = 'stdin';
-    stdinColumn.append(input.wrap); outColumn.append(output); io.append(stdinColumn, outColumn);
-    consoleView.append(io);
     const testView = ide.clearPanel('tests');
     const testOutput = el('pre', 'terminal', '정답 확인 결과가 여기에 표시됩니다.');
     testView.append(testOutput);
     const diagnosticsView = ide.clearPanel('diagnostics');
     const diagnostics = el('pre', 'terminal', '컴파일 오류와 진단이 여기에 표시됩니다.');
     diagnosticsView.append(diagnostics);
+    // R3: Java · Python · C# run as interactive sessions in a terminal-style console (preview windows
+    // and external-IDE problems keep the one-shot run).
+    const interactive = !preview && !problem.externalIde?.enabled && ['java', 'python', 'csharp'].includes(settings.language) && typeof api.onRunEvent === 'function';
+    if (interactive) {
+      const problemId = selected;
+      runConsole = createRunConsole(consoleView, {
+        start: config => api.invoke('run:start', { problemId, config }),
+        input: (runId, text) => api.invoke('run:input', { runId, text }),
+        eof: runId => api.invoke('run:eof', { runId }),
+        stop: runId => api.invoke('run:stop', { runId }),
+        subscribe: callback => api.onRunEvent(callback)
+      }, {
+        language: settings.language,
+        beforeRun: () => flush(),
+        onDiagnostics: (items, { runtime }) => {
+          workbench?.showDiagnostics(items);
+          renderDiagnosticsList(diagnosticsView, items, (file, line, column) => workbench?.reveal(file, line, column));
+          if (items.length && !runtime) ide.showPanelTab('diagnostics');
+        },
+        onStatus: (text, tone) => ide.setStatus('run', text, { tone })
+      });
+    } else {
+      const io = el('div', 'io-layout'), stdinColumn = el('div', 'io-column'), outColumn = el('div', 'io-column');
+      input.input.className = 'stdin';
+      stdinColumn.append(input.wrap); outColumn.append(output); io.append(stdinColumn, outColumn);
+      consoleView.append(io);
+    }
 
+    const external = !!problem.externalIde?.enabled;
     async function execute(checking) {
+      if (!checking && external) {
+        ide.showPanelTab('console');
+        const ideName = settings.language === 'csharp' ? 'Visual Studio' : 'Eclipse';
+        output.textContent = `이 문제는 ${ideName}에서 실행(F5)합니다.\n속성 뷰의 [${ideName}에서 열기]로 프로젝트를 열고, 채점은 [정답 확인](Ctrl+Enter)을 누르세요.`;
+        return;
+      }
+      if (!checking && runConsole) { ide.showPanelTab('console'); return runConsole.run(); }
       if (busy) return; busy = true;
       ide.showPanelTab(checking ? 'tests' : 'console');
       const target = checking ? testOutput : output;
-      target.textContent = checking ? '정답 확인 중…' : '실행 중…';
+      target.textContent = checking ? (external ? '프로젝트를 빌드하고 테스트마다 DB를 초기화해 실행하는 중… (1분 이상 걸릴 수 있습니다)' : '정답 확인 중…') : '실행 중…';
       ide.setStatus('run', checking ? '정답 확인 중…' : '실행 중…', { tone: 'warn' });
       try {
         await flush();
         const response = await api.invoke(checking ? 'student:check' : 'student:run', { problemId: selected, input: input.input.value });
-        const text = checking
+        const text = checking && external ? describeResult(response.result) : checking
           ? `${response.result.passed ? '통과' : response.result.infrastructure ? '채점 환경 오류 · 횟수 복구' : '미통과'}${response.result.score === undefined ? '' : ` · ${response.result.score ?? '-'}점`}\n${response.result.error || ''}\n`
             + response.result.details.map(d => `${d.passed ? '✓' : '✗'} ${d.stage}\n${d.stderr || d.error || ''}${d.stdout === undefined ? '' : '\n실제: ' + d.stdout}${d.expectedOutput === undefined ? '' : '\n예상: ' + d.expectedOutput}`).join('\n')
           : formatError(response.result);
@@ -241,7 +299,7 @@ export async function bootStudentWorkspace(monaco, root, legacyHome) {
 
     // --- editor ---------------------------------------------------------
     workbench = createCodeWorkbench(monaco, ide.editorArea, { problem, workspaceId: session.workspace.id, language: settings.language, editable: false, shell: ide,
-      onChange: changed, onSave: flush, onRun: () => execute(false), onCheck: () => execute(true), onStop: () => api.invoke('student:stop') });
+      onChange: changed, onSave: flush, onRun: () => execute(false), onCheck: () => execute(true), onStop: () => runConsole?.running ? runConsole.stop() : api.invoke('student:stop') });
     ide.view('properties').append(workbench.preferences);
 
     // --- run view: submit and recovery ---------------------------------
@@ -288,9 +346,10 @@ export async function bootStudentWorkspace(monaco, root, legacyHome) {
       { label: '실행', items: [
         { label: '코드 실행', shortcut: 'F5', run: () => execute(false) },
         { label: '정답 확인', shortcut: 'Ctrl+Enter', run: () => execute(true) },
-        { label: '실행 중지', shortcut: 'Shift+F5', run: () => api.invoke('student:stop') },
+        ...(runConsole ? [{ label: '다시 빌드 후 실행', shortcut: 'Ctrl+F5', run: () => { ide.showPanelTab('console'); runConsole.run({ rebuild: true }); } }] : []),
+        { label: '실행 중지', shortcut: 'Shift+F5', run: () => runConsole?.running ? runConsole.stop() : api.invoke('student:stop') },
         { separator: true },
-        { label: '외부 JDK 선택', run: async () => { const runtime = await api.invoke('toolchains:select-jdk'); if (runtime) toast(runtime.javaVersion, 'success'); } }
+        { label: '실행 환경 관리…', run: () => openAppSettings({ role: 'student', focus: 'runtime' }) }
       ] },
       { label: '보기', items: [
         { label: '탐색기 표시/숨기기', shortcut: 'Ctrl+B', run: ide.toggleSidebar },

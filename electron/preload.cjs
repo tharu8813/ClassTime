@@ -17,7 +17,11 @@ const allow = new Set([
   'teacher:gradebook', 'teacher:import-results', 'teacher:approve', 'teacher:student-save', 'teacher:verification-history', 'teacher:regrade', 'teacher:compare',
   'teacher:student-delete', 'teacher:submission-delete', 'teacher:export-csv',
   'progress:load', 'progress:save', 'toolchains:status', 'code:run', 'code:grade', 'result:save',
-  'java:lsp:open', 'java:lsp:change', 'java:lsp:complete', 'java:lsp:close', 'java:lsp:status'
+  'java:lsp:open', 'java:lsp:change', 'java:lsp:complete', 'java:lsp:close', 'java:lsp:status',
+  'toolchain:overview', 'toolchain:install', 'toolchain:import', 'toolchain:import-folder', 'toolchain:cancel',
+  'toolchain:activate', 'toolchain:verify', 'toolchain:remove',
+  'dbcheck:run', 'externalide:status', 'externalide:choose-eclipse', 'student:external-ide', 'workspace:external-ide',
+  'db:inspect', 'db:provision', 'db:import-xlsx', 'student:db', 'student:project', 'run:start', 'run:input', 'run:eof', 'run:stop'
 ]);
 contextBridge.exposeInMainWorld('classTime', Object.freeze({
   invoke(channel, payload) {
@@ -33,6 +37,24 @@ contextBridge.exposeInMainWorld('classTime', Object.freeze({
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on('java:lsp:diagnostics', listener);
     return () => ipcRenderer.removeListener('java:lsp:diagnostics', listener);
+  },
+  onToolchainProgress(callback) {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('toolchain:progress', listener);
+    return () => ipcRenderer.removeListener('toolchain:progress', listener);
+  },
+  onRunEvent(callback) {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('run:event', listener);
+    return () => ipcRenderer.removeListener('run:event', listener);
+  },
+  onProjectSync(callback) {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('student:project-sync', listener);
+    return () => ipcRenderer.removeListener('student:project-sync', listener);
   },
   onVerificationProgress(callback) {
     if (typeof callback !== 'function') return () => {};

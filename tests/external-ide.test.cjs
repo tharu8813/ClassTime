@@ -1,0 +1,242 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
+const { execFileSync } = require('node:child_process');
+const { normalizeWorkspace, createWorkspace, normalizeExternalIde } = require('../core/workspace.cjs');
+const { buildProject, materializeProject } = require('../core/external-ide/project.cjs');
+const { detectEclipse, detectVisualStudio } = require('../core/external-ide/ide-detect.cjs');
+const { createExternalIdeService, safeName } = require('../electron/external-ide-ipc.cjs');
+
+function tempDir(t, prefix = 'ct-extide-') {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  t.after(() => { assert.ok(path.resolve(dir).startsWith(path.resolve(os.tmpdir()) + path.sep)); fs.rmSync(dir, { recursive: true, force: true }); });
+  return dir;
+}
+// A minimal valid JAR (zip local-file header is all normalizeWorkspace checks).
+const JAR = Buffer.from('504b0304' + '00'.repeat(26), 'hex').toString('base64');
+function sample({ javaFiles, csharpFiles, javaIde = {}, csharpIde = {} } = {}) {
+  const w = createWorkspace('대회 연습');
+  w.libraries = [{ id: 'lib1', name: 'mysql-connector-java-8.0.16.jar', data: JAR }];
+  w.lessons = [{ id: 'l1', title: '1교시', settings: {}, problems: [
+    { id: 'pjava', title: '회원 관리', description: '', type: 'console', points: 10, settings: { language: 'java' }, libraryIds: ['lib1'], tests: [],
+      externalIde: { enabled: true, projectName: '회원관리', ...javaIde },
+      files: javaFiles ?? [{ id: 'f1', path: 'jdbc/DBManager.java', readOnly: false, content: 'package jdbc;\npublic class DBManager {}\n' }] },
+    { id: 'pcs', title: 'Member App', description: '', type: 'console', points: 10, settings: { language: 'csharp' }, tests: [],
+      externalIde: { enabled: true, projectName: 'MemberApp', ...csharpIde }, files: csharpFiles ?? [] }
+  ] }];
+  const ws = normalizeWorkspace(w);
+  return { ws, lesson: ws.lessons[0], java: ws.lessons[0].problems[0], cs: ws.lessons[0].problems[1] };
+}
+const file = (project, p) => project.files.find(f => f.path === p)?.data;
+
+test('외부 IDE 옵션은 기본값을 채우고 잘못된 값과 지원하지 않는 언어를 거부한다', () => {
+  assert.deepEqual(normalizeExternalIde({ enabled: true }), { enabled: true, editInClassTime: false, projectName: '',
+    java: { compliance: 12, windowBuilder: true }, csharp: { framework: 'v4.7.2', efModel: 'student' }, database: { engine: 'none', name: '' } });
+  assert.equal(normalizeExternalIde(undefined), undefined);
+  assert.throws(() => normalizeExternalIde({ enabled: true, projectName: '1st project' }), /프로젝트 이름/);
+  assert.throws(() => normalizeExternalIde({ enabled: true, csharp: { framework: 'v3.5' } }), /Visual Studio/);
+  assert.throws(() => normalizeExternalIde({ enabled: true, database: { engine: 'oracle' } }), /DB/);
+  assert.equal(normalizeExternalIde({ enabled: true, projectName: '회원_관리2' }).projectName, '회원_관리2');
+  const w = createWorkspace('x');
+  w.lessons = [{ id: 'l', title: 'l', settings: {}, problems: [{ id: 'p', title: 'p', description: '', type: 'console', points: 1, settings: { language: 'python' }, tests: [], files: [], externalIde: { enabled: true } }] }];
+  assert.throws(() => normalizeWorkspace(w), /Java\(Eclipse\)와 C#\(Visual Studio\)/);
+  w.lessons[0].problems[0].externalIde.enabled = false;
+  assert.equal(normalizeWorkspace(w).lessons[0].problems[0].externalIde.enabled, false, '꺼진 옵션은 다른 언어에도 저장 가능');
+  const { java } = sample();
+  assert.equal(java.externalIde.projectName, '회원관리', '저장·불러오기 후에도 유지');
+});
+
+test('Java 문제는 라이브러리·준수 수준·UTF-8 인코딩이 들어간 Eclipse 프로젝트가 된다', () => {
+  const { ws, lesson, java } = sample();
+  const project = buildProject({ workspace: ws, lesson, problem: java, sources: java.files });
+  assert.equal(project.kind, 'eclipse'); assert.equal(project.name, '회원관리'); assert.equal(project.open, '.');
+  assert.match(file(project, '.project'), /<name>회원관리<\/name>[\s\S]*org\.eclipse\.jdt\.core\.javanature/);
+  const classpath = file(project, '.classpath');
+  assert.match(classpath, /StandardVMType\/JavaSE-12"/); assert.match(classpath, /kind="src" path="src"/);
+  assert.match(classpath, /kind="lib" path="lib\/mysql-connector-java-8\.0\.16\.jar"/); assert.match(classpath, /kind="output" path="bin"/);
+  assert.match(file(project, '.settings/org.eclipse.jdt.core.prefs'), /compiler\.compliance=12\n[\s\S]*compiler\.release=enabled/);
+  assert.equal(file(project, '.settings/org.eclipse.core.resources.prefs'), 'eclipse.preferences.version=1\nencoding/<project>=UTF-8\n');
+  assert.equal(file(project, 'src/jdbc/DBManager.java'), 'package jdbc;\npublic class DBManager {}\n');
+  assert.deepEqual(file(project, 'lib/mysql-connector-java-8.0.16.jar'), Buffer.from(JAR, 'base64'));
+  const old = sample({ javaIde: { java: { compliance: 8 } } });
+  const java8 = buildProject({ workspace: old.ws, lesson: old.lesson, problem: old.java, sources: old.java.files });
+  assert.match(file(java8, '.classpath'), /JavaSE-1\.8"/); assert.match(file(java8, '.settings/org.eclipse.jdt.core.prefs'), /compliance=1\.8/);
+  assert.doesNotMatch(file(java8, '.settings/org.eclipse.jdt.core.prefs'), /release=enabled/);
+});
+
+test('C# 문제는 Visual Studio WinForms(.NET Framework) 솔루션이 되고 교사 파일이 기본 템플릿보다 우선한다', () => {
+  const empty = sample();
+  const project = buildProject({ workspace: empty.ws, lesson: empty.lesson, problem: empty.cs, sources: [] });
+  assert.equal(project.kind, 'visualstudio'); assert.equal(project.open, 'MemberApp.sln');
+  const csproj = file(project, 'MemberApp/MemberApp.csproj');
+  assert.match(csproj, /<TargetFrameworkVersion>v4\.7\.2<\/TargetFrameworkVersion>/); assert.match(csproj, /<OutputType>WinExe<\/OutputType>/);
+  assert.match(csproj, /<Compile Include="Form1\.cs">\r\n      <SubType>Form<\/SubType>/);
+  assert.match(csproj, /<Compile Include="Form1\.Designer\.cs">\r\n      <DependentUpon>Form1\.cs<\/DependentUpon>/);
+  assert.match(csproj, /<Compile Include="Properties\\AssemblyInfo\.cs" \/>/); assert.match(csproj, /<None Include="App\.config" \/>/);
+  assert.match(csproj, /<Reference Include="System\.Windows\.Forms" \/>/);
+  assert.ok(file(project, 'MemberApp/Program.cs').startsWith('\uFEFF'), 'C# 소스는 VS처럼 BOM'); assert.match(file(project, 'MemberApp/Program.cs'), /\r\n/);
+  assert.match(file(project, 'MemberApp/Program.cs'), /namespace MemberApp/);
+  const sln = file(project, 'MemberApp.sln');
+  assert.match(sln, /"MemberApp", "MemberApp\\MemberApp\.csproj", "\{[0-9A-F-]{36}\}"/);
+  assert.equal(buildProject({ workspace: empty.ws, lesson: empty.lesson, problem: empty.cs, sources: [] }).files.find(f => f.path.endsWith('.sln')).data, sln, 'GUID는 다시 만들어도 같다');
+
+  const custom = sample({ csharpIde: { csharp: { framework: 'v4.8' } }, csharpFiles: [
+    { id: 'c1', path: 'Form1.cs', readOnly: false, content: 'namespace MemberApp { public partial class Form1 : System.Windows.Forms.Form { /* teacher */ public Form1() { InitializeComponent(); } } }' },
+    { id: 'c2', path: 'Forms/Login.cs', readOnly: false, content: 'class Login {}' }, { id: 'c3', path: 'Forms/Login.Designer.cs', readOnly: false, content: 'partial class Login {}' },
+    { id: 'c4', path: 'Forms/Login.resx', readOnly: false, content: '<root/>' }] });
+  const p2 = buildProject({ workspace: custom.ws, lesson: custom.lesson, problem: custom.cs, sources: custom.cs.files });
+  assert.match(file(p2, 'MemberApp/Form1.cs'), /teacher/);
+  const csproj2 = file(p2, 'MemberApp/MemberApp.csproj');
+  assert.match(csproj2, /v4\.8</); assert.match(file(p2, 'MemberApp/App.config'), /sku="\.NETFramework,Version=v4\.8"/);
+  assert.match(csproj2, /<Compile Include="Forms\\Login\.Designer\.cs">\r\n      <DependentUpon>Login\.cs<\/DependentUpon>/);
+  assert.match(csproj2, /<EmbeddedResource Include="Forms\\Login\.resx">\r\n      <DependentUpon>Login\.cs<\/DependentUpon>/);
+});
+
+test('프로젝트 폴더의 기존 파일은 덮어쓰지 않고 폴더 밖 경로는 거부한다', async t => {
+  const dir = tempDir(t);
+  const { ws, lesson, java } = sample();
+  const project = buildProject({ workspace: ws, lesson, problem: java, sources: java.files });
+  const first = await materializeProject(project, dir);
+  assert.equal(first.written.length, project.files.length);
+  fs.writeFileSync(path.join(dir, 'src', 'jdbc', 'DBManager.java'), 'student work');
+  const second = await materializeProject(project, dir);
+  assert.deepEqual(second.written, []); assert.equal(fs.readFileSync(path.join(dir, 'src', 'jdbc', 'DBManager.java'), 'utf8'), 'student work');
+  await assert.rejects(materializeProject({ files: [{ path: '../escape.txt', data: 'x' }], open: '.' }, dir), /경로 오류/);
+  assert.throws(() => buildProject({ workspace: ws, lesson, problem: java, sources: [{ path: '../x.java', content: '' }] }), /잘못된 파일 경로/);
+});
+
+test('외부 IDE 열기: 학생별 폴더에 만들고 IDE를 실행하며 Eclipse는 가져오기 안내를 준다', async t => {
+  const root = tempDir(t), launches = [];
+  let vs = { found: true, devenv: 'C:\\VS\\devenv.exe', problems: [] }, eclipse = { found: true, exe: 'C:\\eclipse\\eclipse.exe', problems: ['WindowBuilder가 설치되어 있지 않습니다.'] };
+  const service = createExternalIdeService({ userData: path.join(root, 'data'), documents: path.join(root, 'docs'), launch: (exe, args) => launches.push([exe, ...args]),
+    detect: { visualStudio: async () => vs, eclipse: () => eclipse } });
+  const { ws, lesson, java, cs } = sample();
+  const owner = '1반 3번 홍길동';
+  const opened = await service.open({ owner, workspace: ws, lesson, problem: java, sources: java.files });
+  const expectedBase = path.join(root, 'docs', 'ClassTime', 'Projects', owner, `대회 연습-${ws.id.slice(0, 8)}`);
+  assert.equal(opened.root, path.join(expectedBase, 'eclipse-workspace', '회원관리'));
+  assert.deepEqual(launches[0], ['C:\\eclipse\\eclipse.exe', '-data', path.join(expectedBase, 'eclipse-workspace')]);
+  assert.equal(opened.launched, true); assert.equal(opened.guide.length, 5); assert.match(opened.guide[2], new RegExp(opened.root.replace(/\\/g, '\\\\')));
+  assert.deepEqual(opened.warnings, ['WindowBuilder가 설치되어 있지 않습니다.']);
+  assert.ok(fs.existsSync(path.join(opened.root, '.classtime')));
+  const again = await service.open({ owner, workspace: ws, lesson, problem: java, sources: [{ path: 'jdbc/DBManager.java', content: 'changed' }] });
+  assert.equal(again.written, 0); assert.equal(fs.readFileSync(path.join(opened.root, 'src', 'jdbc', 'DBManager.java'), 'utf8'), 'package jdbc;\npublic class DBManager {}\n');
+  // Another problem that reuses the project name must not take over the folder.
+  const clash = structuredClone(java); clash.id = 'other';
+  await assert.rejects(service.open({ owner, workspace: ws, lesson, problem: clash, sources: [] }), /다른 문제의 폴더/);
+
+  const vsOpen = await service.open({ owner, workspace: ws, lesson, problem: cs, sources: [] });
+  assert.equal(vsOpen.open, path.join(expectedBase, 'MemberApp', 'MemberApp.sln'));
+  assert.deepEqual(launches.at(-1), ['C:\\VS\\devenv.exe', vsOpen.open]); assert.deepEqual(vsOpen.guide, []);
+
+  vs = { found: false, problems: ['Visual Studio가 설치되어 있지 않습니다.'] };
+  const strange = path.join(root, 'docs2');
+  const noVs = createExternalIdeService({ userData: path.join(root, 'data'), documents: strange, launch: () => assert.fail('실행하면 안 됨'), detect: { visualStudio: async () => vs, eclipse: () => eclipse } });
+  const folderOnly = await noVs.open({ owner, workspace: ws, lesson, problem: cs, sources: [] });
+  assert.equal(folderOnly.launched, false); assert.match(folderOnly.warnings[0], /Visual Studio를 찾지 못해/);
+  // A folder ClassTime did not create is never written into.
+  const foreign = path.join(strange, 'ClassTime', 'Projects', owner, `대회 연습-${ws.id.slice(0, 8)}`, 'eclipse-workspace', '회원관리');
+  fs.mkdirSync(foreign, { recursive: true }); fs.writeFileSync(path.join(foreign, 'mine.txt'), 'x');
+  await assert.rejects(noVs.open({ owner, workspace: ws, lesson, problem: java, sources: [] }), /ClassTime이 만들지 않은 폴더/);
+  assert.equal(safeName('a/b:c*?"<>|.'), 'a b c'); assert.equal(safeName('CON'), 'ClassTime');
+});
+
+test('IDE 감지: 저장한 Eclipse 경로·WindowBuilder·VS 워크로드·대상 팩', async t => {
+  const root = tempDir(t);
+  const make = (dir, wb) => { fs.mkdirSync(path.join(dir, 'plugins'), { recursive: true }); fs.writeFileSync(path.join(dir, 'eclipse.exe'), ''); fs.writeFileSync(path.join(dir, '.eclipseproduct'), 'name=Eclipse Platform\nversion=4.18.0\n'); if (wb) fs.writeFileSync(path.join(dir, 'plugins', 'org.eclipse.wb.core_1.11.0.jar'), ''); };
+  make(path.join(root, 'eclipse', 'java-2020-12', 'eclipse'), true);
+  make(path.join(root, 'custom'), false);
+  const found = detectEclipse({ env: { USERPROFILE: root } });
+  assert.equal(found.version, '4.18.0'); assert.equal(found.windowBuilder, true); assert.deepEqual(found.problems, []);
+  const saved = detectEclipse({ env: { USERPROFILE: root }, saved: path.join(root, 'custom', 'eclipse.exe') });
+  assert.equal(saved.exe, path.join(root, 'custom', 'eclipse.exe')); assert.match(saved.problems[0], /WindowBuilder/);
+  assert.equal(detectEclipse({ env: { USERPROFILE: path.join(root, 'nobody') } }).found, false);
+
+  const x86 = path.join(root, 'x86');
+  fs.mkdirSync(path.join(x86, 'Microsoft Visual Studio', 'Installer'), { recursive: true }); fs.writeFileSync(path.join(x86, 'Microsoft Visual Studio', 'Installer', 'vswhere.exe'), '');
+  const vsJson = JSON.stringify([{ displayName: 'Visual Studio Community 2022', installationVersion: '17.14.1', installationPath: 'C:\\VS', productPath: 'C:\\VS\\devenv.exe' }]);
+  let workload = true;
+  const exec = async (_file, args) => args.includes('-requires') ? (workload ? vsJson : '[]') : vsJson;
+  let vs = await detectVisualStudio({ exec, env: { 'ProgramFiles(x86)': x86 } });
+  assert.equal(vs.found, true); assert.equal(vs.devenv, 'C:\\VS\\devenv.exe'); assert.match(vs.problems.join(), /4\.7\.2 대상 팩/);
+  fs.mkdirSync(path.join(x86, 'Reference Assemblies', 'Microsoft', 'Framework', '.NETFramework', 'v4.7.2'), { recursive: true });
+  vs = await detectVisualStudio({ exec, env: { 'ProgramFiles(x86)': x86 } }); assert.deepEqual(vs.problems, []);
+  workload = false;
+  vs = await detectVisualStudio({ exec, env: { 'ProgramFiles(x86)': x86 } }); assert.match(vs.problems[0], /\.NET 데스크톱 개발/);
+  assert.equal((await detectVisualStudio({ exec, env: { 'ProgramFiles(x86)': path.join(root, 'none') } })).found, false);
+});
+
+test('외부 IDE 문제의 C# 파일·설정 파일도 수업 배포 파일에 들어간다', async () => {
+  const { createDistribution, readDistribution } = require('../core/package-engine.cjs');
+  const { ws } = sample({ csharpFiles: [{ id: 'c1', path: 'Form1.resx', readOnly: false, content: '<root/>' }, { id: 'c2', path: 'App.config', readOnly: false, content: '<configuration/>' }] });
+  const encoded = await createDistribution(ws);
+  const decoded = await readDistribution(encoded.buffer);
+  assert.equal(decoded.workspace.lessons[0].problems[1].externalIde.enabled, true);
+  assert.deepEqual(decoded.workspace.lessons[0].problems[1].files.map(f => f.path), ['Form1.resx', 'App.config']);
+});
+
+// Builds the generated projects with the real tools of this PC (Visual Studio MSBuild, JDK javac).
+test('생성한 프로젝트가 이 PC의 Visual Studio MSBuild와 javac로 빌드된다', { skip: process.platform !== 'win32' }, async t => {
+  const vs = await detectVisualStudio();
+  const javac = ['C:\\Program Files\\Java'].flatMap(base => { try { return fs.readdirSync(base).map(d => path.join(base, d, 'bin', 'javac.exe')); } catch { return []; } }).find(f => fs.existsSync(f));
+  if (!vs.found || !vs.msbuild || vs.problems.length) t.diagnostic('Visual Studio(.NET 데스크톱·4.7.2 대상 팩)가 없어 C# 빌드는 건너뜀');
+  const dir = tempDir(t);
+  const { ws, lesson, java, cs } = sample({ csharpFiles: [{ id: 'c1', path: 'Helpers/Text.cs', readOnly: false, content: 'namespace MemberApp.Helpers { static class Text { public static string Hello => "안녕"; } }' }] });
+  if (vs.found && vs.msbuild && !vs.problems.length) {
+    const project = buildProject({ workspace: ws, lesson, problem: cs, sources: cs.files });
+    const written = await materializeProject(project, path.join(dir, 'cs'));
+    execFileSync(vs.msbuild, [written.open, '/nologo', '/v:quiet', '/p:Configuration=Debug', '-restore:false'], { encoding: 'utf8' });
+    assert.ok(fs.existsSync(path.join(dir, 'cs', 'MemberApp', 'bin', 'Debug', 'MemberApp.exe')));
+  }
+  if (!javac) return t.diagnostic('JDK가 없어 Java 빌드는 건너뜀');
+  const withMain = sample({ javaFiles: [{ id: 'f1', path: 'jdbc/DBManager.java', readOnly: false, content: 'package jdbc;\npublic class DBManager { public static String name() { return "한글"; } }\n' },
+    { id: 'f2', path: 'ui/MainFrame.java', readOnly: false, content: 'package ui;\nimport javax.swing.JFrame;\npublic class MainFrame extends JFrame { public static void main(String[] a) { System.out.println(jdbc.DBManager.name()); } }\n' }] });
+  const jproject = buildProject({ workspace: withMain.ws, lesson: withMain.lesson, problem: withMain.java, sources: withMain.java.files });
+  await materializeProject(jproject, path.join(dir, 'java'));
+  execFileSync(javac, ['-encoding', 'UTF-8', '-d', path.join(dir, 'java', 'bin'), path.join(dir, 'java', 'src', 'jdbc', 'DBManager.java'), path.join(dir, 'java', 'src', 'ui', 'MainFrame.java')]);
+  assert.ok(fs.existsSync(path.join(dir, 'java', 'bin', 'ui', 'MainFrame.class')));
+});
+
+test('교사 옵션 화면: 켜면 하위 옵션이 나타나고 언어·DB·미리보기가 동작한다', async t => {
+  class Element extends EventTarget {
+    constructor(tag) { super(); this.tag = tag; this.children = []; this.className = ''; this.textContent = ''; this.value = ''; this.checked = false; this.disabled = false; this.open = false; }
+    append(...nodes) { this.children.push(...nodes); }
+    replaceChildren() { this.children = []; }
+    setAttribute() {}
+    all(predicate) { return [...(predicate(this) ? [this] : []), ...this.children.flatMap(node => node.all ? node.all(predicate) : [])]; }
+  }
+  const original = { window: global.window, document: global.document };
+  t.after(() => Object.assign(global, original));
+  global.window = { classTime: { invoke: async () => ({}) } };
+  global.document = { createElement: tag => new Element(tag), getElementById: () => null, body: new Element('body') };
+  const { renderExternalIdeOptions, renderExternalIdePanel } = await import('../src/shared/external-ide.mjs');
+  const problem = { settings: {}, files: [] };
+  let changes = 0, previews = 0, host;
+  const draw = () => { host = new Element('div'); renderExternalIdeOptions(host, problem, { language: problem.settings.language || 'java', changed: () => changes++, rerender: draw,
+    preview: async () => { previews++; return { language: 'csharp', launched: true, root: 'C:\p', warnings: ['경고'], guide: [] }; } }); };
+  draw();
+  const labels = () => host.all(n => n.tag === 'span' && n.className === 'field-label').map(n => n.textContent);
+  assert.deepEqual(labels(), ['외부 IDE로 풀이 허용']);
+  const enable = host.all(n => n.tag === 'input' && n.type === 'checkbox')[0];
+  enable.checked = true; enable.dispatchEvent(new Event('change'));
+  assert.equal(problem.externalIde.enabled, true); assert.equal(problem.settings.language, undefined, 'Java는 상속값 그대로');
+  assert.ok(labels().includes('Java 버전 (준수 수준)')); assert.ok(labels().includes('사용할 DB'));
+  const ideSelect = host.all(n => n.tag === 'select')[0];
+  ideSelect.value = 'csharp'; ideSelect.dispatchEvent(new Event('change'));
+  assert.equal(problem.settings.language, 'csharp'); assert.ok(labels().includes('.NET Framework')); assert.ok(labels().includes('EF 모델'));
+  const dbSelect = host.all(n => n.tag === 'select').find(s => s.children.some(o => o.value === 'mssql'));
+  dbSelect.value = 'mssql'; dbSelect.dispatchEvent(new Event('change'));
+  assert.equal(problem.externalIde.database.engine, 'mssql'); assert.ok(labels().includes('DB 이름'));
+  const previewButton = host.all(n => n.tag === 'button' && n.textContent.includes('교사 미리보기'))[0];
+  assert.match(previewButton.textContent, /Visual Studio/);
+  previewButton.dispatchEvent(new Event('click')); await new Promise(r => setImmediate(r)); await new Promise(r => setImmediate(r));
+  assert.equal(previews, 1); assert.ok(host.all(n => n.textContent === '경고').length);
+  assert.ok(changes >= 3);
+
+  const panelHost = new Element('div');
+  renderExternalIdePanel(panelHost, { problem: { externalIde: { editInClassTime: false } }, language: 'java', disabled: true, open: async () => ({}) });
+  const openButton = panelHost.all(n => n.tag === 'button')[0];
+  assert.equal(openButton.textContent, 'Eclipse에서 열기'); assert.equal(openButton.disabled, true, '미리보기에서는 열 수 없다');
+  assert.ok(panelHost.all(n => /읽기 전용/.test(n.textContent)).length);
+});

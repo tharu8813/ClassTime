@@ -1,14 +1,18 @@
 import { api, el, action, clear, labeled, showError, toast, formatError } from './shared/dom.mjs';
 import { createCodeWorkbench } from './shared/code-workbench.mjs';
 import { readIdeSettings, writeIdeSettings } from './shared/ide-settings.mjs';
+import { openAppSettings } from './shared/app-settings.mjs';
 import { authoringPolicy } from './shared/authoring-policy.mjs';
+import { renderExternalIdeOptions, describeResult } from './shared/external-ide.mjs';
+import { renderGuiScenarioEditor } from './shared/gui-scenario.mjs';
+import { createRunConsole, renderDiagnosticsList } from './shared/run-console.mjs';
 
 // This view owns the new local workspace format; legacy course editing stays independent.
 let state = null, timer = null, queue = Promise.resolve(), generation = 0;
 let saveStatus = '워크스페이스를 생성하거나 열어 주세요.', statusNode = null, shellStatus = null;
 let closing = false, switching = false;
-let activeProblem = null, workbench = null;
-export function disposeWorkspaceEditor() { workbench?.dispose(); workbench = null; }
+let activeProblem = null, workbench = null, teacherRun = null;
+export function disposeWorkspaceEditor() { teacherRun?.dispose(); teacherRun = null; workbench?.dispose(); workbench = null; }
 window.addEventListener('beforeunload', event => {
   if (!state || closing) return;
   event.preventDefault(); event.returnValue = false;
@@ -113,7 +117,7 @@ export function renderTeacherWorkspace(outer, monaco) {
         } finally { switching = false; }
       }, 'button primary'));
     }
-    controls.append(action('외부 JDK 선택', async () => { const runtime = await api.invoke('toolchains:select-jdk'); if (runtime) toast(runtime.javaVersion, 'success'); }, 'button subtle'));
+    controls.append(action('실행 환경 관리 (Java·Python·.NET)', () => openAppSettings({ role: 'teacher', focus: 'runtime' }), 'button subtle'));
     statusNode = el('p', 'small-muted', saveStatus); statusNode.setAttribute('role', 'status');
     if (!ide) page.append(statusNode); else shellStatus(saveStatus);
     if (!state) {
@@ -261,7 +265,7 @@ export function renderTeacherWorkspace(outer, monaco) {
           { label: '교사 테스트로 채점', shortcut: 'Ctrl+Enter', run: () => runners.check?.() },
           { label: '실행 중지', shortcut: 'Shift+F5', run: () => api.invoke('workspace:stop') },
           { separator: true },
-          { label: '외부 JDK 선택', run: async () => { const runtime = await api.invoke('toolchains:select-jdk'); if (runtime) toast(runtime.javaVersion, 'success'); } }
+          { label: '실행 환경 관리…', run: () => openAppSettings({ role: 'teacher', focus: 'runtime' }) }
         ] },
         { label: '보기', items: [
           { label: '탐색기 표시/숨기기', shortcut: 'Ctrl+B', run: ide.toggleSidebar },
@@ -325,8 +329,10 @@ export function renderTeacherWorkspace(outer, monaco) {
       }
       const fileDetails = el('details', 'answer-card'); fileDetails.append(el('summary', '', '소스 파일 관리')); host.append(fileDetails);
       const sourceActions = el('div', 'row-buttons');
-      sourceActions.append(action('+ Java 파일', () => {
-        const name = prompt('상대 경로와 Java 파일명을 입력하세요.', 'Helper.java'); if (!name) return;
+      const problemLanguage = problem.settings.language || lesson.settings.language || w.settings.language || 'java';
+      const csharpProject = problem.externalIde?.enabled && problemLanguage === 'csharp';
+      sourceActions.append(action(csharpProject ? '+ 파일' : '+ Java 파일', () => {
+        const name = csharpProject ? prompt('프로젝트 안의 상대 경로와 파일명을 입력하세요. (예: Form2.cs, Form2.Designer.cs)', 'Form2.cs') : prompt('상대 경로와 Java 파일명을 입력하세요.', 'Helper.java'); if (!name) return;
         problem.files.push({ id: crypto.randomUUID(), path: name, content: '', readOnly: false }); changed(); render();
       }, 'button subtle'));
       for (const file of problem.files) {
@@ -343,24 +349,49 @@ export function renderTeacherWorkspace(outer, monaco) {
       stdin.input.className = 'stdin';
       let running = false;
       const execute = async mode => {
+        if (mode === 'run' && teacherRun) { ide?.showPanelTab('console'); return teacherRun.run(); }
         if (running) return; running = true;
-        if (ide) ide.showPanelTab(mode === 'check' ? 'tests' : 'console');
+        if (ide) ide.showPanelTab(mode === 'check' && !teacherRun ? 'tests' : 'console');
         output.textContent = '실행 중…';
         try {
           await flushWorkspace();
           const result = await api.invoke('workspace:execute', { lessonId: lesson.id, problemId: problem.id, mode, input: stdin.input.value });
           if (activeProblem === problem.id) workbench?.setDiagnostics(result);
-          output.textContent = mode === 'check' ? `${result.passed ? '통과' : '미통과'} · ${result.score ?? '채점 불가'}점\n${result.error || ''}\n` + result.details.map(d => `${d.passed ? '✓' : '✗'} ${d.stage}\n${d.stderr || d.error || d.stdout || ''}`).join('\n') : formatError(result);
+          output.textContent = mode === 'check' && problem.externalIde?.enabled ? describeResult(result, { title: '모든 테스트 · ', teacher: true }) : mode === 'check' ? `${result.passed ? '통과' : '미통과'} · ${result.score ?? '채점 불가'}점\n${result.error || ''}\n` + result.details.map(d => `${d.passed ? '✓' : '✗'} ${d.stage}\n${d.stderr || d.error || d.stdout || ''}`).join('\n') : formatError(result);
         } finally { running = false; }
       };
       runners.run = () => execute('run'); runners.check = () => execute('check');
       workbench = createCodeWorkbench(monaco, ide ? ide.editorArea : host, { problem, workspaceId: w.id, editable: true, shell: ide,
         language: problem.settings.language || lesson.settings.language || w.settings.language || 'java', onChange: changed, onSave: flushWorkspace,
-        onRun: () => execute('run'), onCheck: () => execute('check'), onStop: () => api.invoke('workspace:stop') });
+        onRun: () => execute('run'), onCheck: () => execute('check'), onStop: () => teacherRun?.running ? teacherRun.stop() : api.invoke('workspace:stop') });
       if (ide) {
         const consoleView = ide.clearPanel('console');
-        const io = el('div', 'io-layout'), left = el('div', 'io-column'), right = el('div', 'io-column');
-        left.append(stdin.wrap); right.append(output); io.append(left, right); consoleView.append(io);
+        // R3: the teacher runs the problem files interactively, exactly like a student would.
+        if (!problem.externalIde?.enabled && ['java', 'python', 'csharp'].includes(problemLanguage) && typeof api.onRunEvent === 'function') {
+          teacherRun?.dispose();
+          const ids = { lessonId: lesson.id, problemId: problem.id };
+          teacherRun = createRunConsole(consoleView, {
+            start: config => api.invoke('run:start', { ...ids, config }),
+            input: (runId, text) => api.invoke('run:input', { runId, text }),
+            eof: runId => api.invoke('run:eof', { runId }),
+            stop: runId => api.invoke('run:stop', { runId }),
+            subscribe: callback => api.onRunEvent(callback)
+          }, {
+            language: problemLanguage,
+            beforeRun: () => flushWorkspace(),
+            onDiagnostics: (items, { runtime }) => {
+              workbench?.showDiagnostics(items);
+              const view = ide.clearPanel('diagnostics');
+              renderDiagnosticsList(view, items, (file, line, column) => workbench?.reveal(file, line, column));
+              if (items.length && !runtime) ide.showPanelTab('diagnostics');
+            },
+            onStatus: (text, tone) => ide.setStatus('run', text, { tone })
+          });
+          output.classList.add('run-check-output'); consoleView.append(output);
+        } else {
+          const io = el('div', 'io-layout'), left = el('div', 'io-column'), right = el('div', 'io-column');
+          left.append(stdin.wrap); right.append(output); io.append(left, right); consoleView.append(io);
+        }
         propertiesHost.append(workbench.preferences);
       } else host.append(stdin.wrap, output);
       sourceActions.append(action('JAR 연결', async () => { await flushWorkspace(); const saved = await api.invoke('workspace:library', { problemId: problem.id }); if (saved) { state = saved; generation++; render(); } }, 'button subtle'),
@@ -373,17 +404,50 @@ export function renderTeacherWorkspace(outer, monaco) {
       authoringPolicy(properties, problem, { ...w.settings, ...lesson.settings }, changed);
       propertyPanel = properties;
       propertiesHost.append(properties);
+      renderExternalIdeOptions(propertiesHost, problem, { language: problemLanguage, changed, rerender: render,
+        preview: async () => { await flushWorkspace(); return api.invoke('workspace:external-ide', { lessonId: lesson.id, problemId: problem.id }); } });
       const tests = el('section', 'test-grid'); testHost.append(tests);
       tests.append(action('+ 콘솔 테스트', () => { (problem.tests ||= []).push({ id: crypto.randomUUID(), type: 'console', visibility: 'public', input: '', expectedOutput: '', weight: 1, required: true }); problem.gradingVersion = (problem.gradingVersion || 1) + 1; changed(); render(); }, 'button subtle'));
-      tests.append(action('+ 메서드 테스트', () => { (problem.tests ||= []).push({ id: crypto.randomUUID(), type: 'method', visibility: 'public', className: 'Main', methodName: 'solve', arguments: [], expected: null, isStatic: true, expectedException: '', weight: 1, required: true }); problem.type = 'method'; problem.gradingVersion = (problem.gradingVersion || 1) + 1; changed(); render(); }, 'button subtle'),
+      const external = !!problem.externalIde?.enabled;
+      const usesDb = external && ['mysql', 'mssql'].includes(problem.externalIde.database?.engine);
+      if (external) {
+        // C6: GUI scenarios open the student's form and drive it by control name.
+        tests.append(action('+ 화면 테스트', () => {
+          (problem.tests ||= []).push({ id: crypto.randomUUID(), type: 'gui', visibility: 'public', form: problemLanguage === 'csharp' ? 'Form1' : '',
+            steps: [{ action: 'set', target: '', value: '' }, { action: 'click', target: '', value: '' }, { action: 'message', target: '', value: '' }], weight: 1, required: true });
+          problem.gradingVersion = (problem.gradingVersion || 1) + 1; changed(); render();
+        }, 'button subtle'));
+        tests.append(el('p', 'small-muted', `외부 IDE 문제는 콘솔 테스트(표준 입력 → 출력)와 화면 테스트(폼을 열어 입력·클릭·확인)로 채점합니다.${usesDb ? ' 테스트마다 DB를 정의대로 다시 만든 뒤 실행하고, "DB 검사 쿼리" 결과도 비교합니다.' : ''} 교사 미리보기 프로젝트에서 정답을 작성한 뒤 [정답 확인]으로 모든 테스트를 확인하세요.`));
+      }
+      if (!external) tests.append(action('+ 메서드 테스트', () => { (problem.tests ||= []).push({ id: crypto.randomUUID(), type: 'method', visibility: 'public', className: 'Main', methodName: 'solve', arguments: [], expected: null, isStatic: true, expectedException: '', weight: 1, required: true }); problem.type = 'method'; problem.gradingVersion = (problem.gradingVersion || 1) + 1; changed(); render(); }, 'button subtle'),
         action('+ 클래스/JUnit 테스트', () => { (problem.tests ||= []).push({ id: crypto.randomUUID(), type: 'junit', visibility: 'private', className: 'MainTest', source: 'import org.junit.jupiter.api.Test;\nimport static org.junit.jupiter.api.Assertions.*;\npublic class MainTest {\n    @Test void test() {\n        // 생성자·메서드·객체 상태를 검사하세요.\n        fail("테스트를 작성하세요.");\n    }\n}\n', weight: 1, required: true }); problem.type = 'class'; problem.gradingVersion = (problem.gradingVersion || 1) + 1; changed(); render(); }, 'button subtle'));
       for (const test of problem.tests || []) {
         const box = el('div', 'test-card');
         const visibility = el('select', 'field-input'); visibility.setAttribute('aria-label', '테스트 공개 여부');
         for (const [v, title] of [['public', '학생 로컬 테스트'], ['private', '교사 비공개 테스트']]) { const o = el('option', '', title); o.value = v; visibility.append(o); }
         visibility.value = test.visibility; visibility.addEventListener('change', () => { test.visibility = visibility.value; problem.gradingVersion++; changed(); }); box.append(visibility);
-        for (const [key, title] of (test.type === 'console' ? [['input', '입력'], ['expectedOutput', '예상 출력']] : test.type === 'junit' ? [['className', '테스트 클래스'], ['source', 'JUnit 테스트 코드']] : [['className', '대상 클래스'], ['methodName', '메서드']])) {
+        if (test.type === 'gui') { box.append(el('h4', '', '화면 테스트')); renderGuiScenarioEditor(box, test, { changed: () => { problem.gradingVersion++; changed(); }, language: problemLanguage, usesDb }); }
+        for (const [key, title] of (test.type === 'gui' ? [] : test.type === 'console' ? [['input', '입력'], ['expectedOutput', '예상 출력']] : test.type === 'junit' ? [['className', '테스트 클래스'], ['source', 'JUnit 테스트 코드']] : [['className', '대상 클래스'], ['methodName', '메서드']])) {
           const f = labeled(title, test[key], true); f.input.addEventListener('input', () => { test[key] = f.input.value; problem.gradingVersion++; changed(); }); box.append(f.wrap);
+        }
+        // C5: DB state check after the student's program ran (external-IDE DB problems).
+        if (test.type === 'console' && usesDb) {
+          const compareOutput = labeled('출력도 비교'); compareOutput.input.type = 'checkbox'; compareOutput.input.checked = test.compareOutput !== false;
+          compareOutput.input.addEventListener('change', () => {
+            if (!compareOutput.input.checked && !test.database?.query?.trim()) { toast('출력 비교를 끄려면 DB 검사 쿼리를 먼저 넣으세요.', 'error'); compareOutput.input.checked = true; return; }
+            if (compareOutput.input.checked) delete test.compareOutput; else test.compareOutput = false;
+            problem.gradingVersion++; changed();
+          });
+          const query = labeled('DB 검사 쿼리 (실행 후 확인할 SELECT · ORDER BY로 순서 고정)', test.database?.query || '', true);
+          const expected = labeled('기대 결과 (SSMS·Workbench 결과 표를 복사해 붙여넣기 · 탭 구분 · 첫 줄 열 이름 가능)', test.database?.expected || '', true);
+          query.input.spellcheck = false; expected.input.spellcheck = false; query.input.classList.add('code-input'); expected.input.classList.add('code-input');
+          const sync = () => {
+            if (query.input.value.trim()) test.database = { query: query.input.value, expected: expected.input.value };
+            else { delete test.database; delete test.compareOutput; compareOutput.input.checked = true; }
+            problem.gradingVersion++; changed();
+          };
+          query.input.addEventListener('input', sync); expected.input.addEventListener('input', sync);
+          box.append(compareOutput.wrap, query.wrap, expected.wrap);
         }
         if (test.type === 'method') {
           for (const [key, title] of [['arguments', '인수 (JSON 배열)'], ['expected', '기대 반환값 (JSON)']]) {
