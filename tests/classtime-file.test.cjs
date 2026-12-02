@@ -32,23 +32,23 @@ test('.classtime: 배포 파일은 헤더로 확인하고, 교사 메모가 있�
 
 test('.classtime: 처음 열 때 잠그고, 이름과 비밀번호가 모두 맞아야 열림', async () => {
   const fresh = file.parse(file.encodeFresh(lesson()));
-  const locked = await file.lockFresh(fresh, { identity, password: 'pw-1234', session, kdf: FAST });
+  const locked = await file.lockFresh(fresh, { identity, password: '123456', session, kdf: FAST });
   const parsed = file.parse(locked.buffer);
   assert.equal(parsed.header.state, 'locked');
   assert.ok(!locked.buffer.includes(Buffer.from('홍길동')), '이름은 평문으로 남지 않음');
   assert.ok(!locked.buffer.includes(Buffer.from('print(1)')), '코드는 평문으로 남지 않음');
-  const dek = await file.unlockWithPassword(parsed, ' 홍길동 ', 'pw-1234');
+  const dek = await file.unlockWithPassword(parsed, ' 홍길동 ', '123456');
   const data = file.decrypt(parsed, dek);
   assert.equal(data.profile.name, '홍길동'); assert.equal(data.profile.grade, '2'); assert.equal(data.profile.id, parsed.header.student.id);
   assert.equal(data.session.codes.f1, 'print(1)\n');
   await assert.rejects(file.unlockWithPassword(parsed, '홍길동', 'wrong'), err => err.code === 'CLASSTIME_AUTH');
-  await assert.rejects(file.unlockWithPassword(parsed, '김철수', 'pw-1234'), err => err.code === 'CLASSTIME_AUTH' && !/비밀번호만|이름만/.test(err.message));
-  await assert.rejects(file.lockFresh(fresh, { identity, password: '12', session, kdf: FAST }), /4~128자/);
+  await assert.rejects(file.unlockWithPassword(parsed, '김철수', '123456'), err => err.code === 'CLASSTIME_AUTH' && !/비밀번호만|이름만/.test(err.message));
+  await assert.rejects(file.lockFresh(fresh, { identity, password: '12', session, kdf: FAST }), /숫자 6자리/);
 });
 
 test('.classtime: 저장한 데이터는 다시 열리고, 본문을 바꾸거나 다른 파일 본문으로 바꿔치기하면 거부', async () => {
   const fresh = file.parse(file.encodeFresh(lesson()));
-  const a = await file.lockFresh(fresh, { identity, password: 'pw-1234', session, kdf: FAST });
+  const a = await file.lockFresh(fresh, { identity, password: '123456', session, kdf: FAST });
   a.data.session.codes.f1 = 'print(2)\n';
   const saved = file.encodeLocked(a.header, a.dek, a.data);
   assert.equal(file.decrypt(file.parse(saved), a.dek).session.codes.f1, 'print(2)\n');
@@ -57,7 +57,7 @@ test('.classtime: 저장한 데이터는 다시 열리고, 본문을 바꾸거�
   assert.throws(() => file.decrypt(file.parse(tampered), a.dek), /손상되었거나 변조/);
 
   // Another student's body under this header: authenticated data (student ID) does not match.
-  const b = await file.lockFresh(fresh, { identity: { ...identity, name: '김철수' }, password: 'pw-1234', session, kdf: FAST });
+  const b = await file.lockFresh(fresh, { identity: { ...identity, name: '김철수' }, password: '123456', session, kdf: FAST });
   const other = file.parse(b.buffer), mine = file.parse(saved);
   const swapped = Buffer.concat([saved.subarray(0, saved.length - mine.body.length), other.body]);
   assert.throws(() => file.decrypt(file.parse(swapped), a.dek), /손상되었거나 변조/);
@@ -66,19 +66,19 @@ test('.classtime: 저장한 데이터는 다시 열리고, 본문을 바꾸거�
 test('.classtime: 교사 복구 키로 비밀번호를 다시 정할 수 있고, 다른 워크스페이스 키로는 안 됨', async () => {
   const recovery = file.createRecoveryKeyPair(), stranger = file.createRecoveryKeyPair();
   const fresh = file.parse(file.encodeFresh({ ...lesson(), recoveryKey: recovery.publicKey }));
-  const locked = await file.lockFresh(fresh, { identity, password: 'forgotten', session, kdf: FAST });
+  const locked = await file.lockFresh(fresh, { identity, password: '135790', session, kdf: FAST });
   const parsed = file.parse(locked.buffer);
   assert.throws(() => file.recoverKey(parsed, stranger.privateKey), /복구 키로 열 수 없는/);
   const dek = file.recoverKey(parsed, recovery.privateKey);
-  const header = await file.rewrap(parsed.header, dek, '홍길동', 'new-pass', FAST);
+  const header = await file.rewrap(parsed.header, dek, '홍길동', '246802', FAST);
   const reset = file.parse(file.encodeLocked(header, dek, file.decrypt(parsed, dek)));
-  await assert.rejects(file.unlockWithPassword(reset, '홍길동', 'forgotten'), err => err.code === 'CLASSTIME_AUTH');
-  assert.equal(file.decrypt(reset, await file.unlockWithPassword(reset, '홍길동', 'new-pass')).profile.name, '홍길동');
+  await assert.rejects(file.unlockWithPassword(reset, '홍길동', '135790'), err => err.code === 'CLASSTIME_AUTH');
+  assert.equal(file.decrypt(reset, await file.unlockWithPassword(reset, '홍길동', '246802')).profile.name, '홍길동');
 });
 
 test('.classtime: 학생 서명은 같은 내용·같은 학생일 때만 확인됨', async () => {
   const fresh = file.parse(file.encodeFresh(lesson()));
-  const locked = await file.lockFresh(fresh, { identity, password: 'pw-1234', session, kdf: FAST });
+  const locked = await file.lockFresh(fresh, { identity, password: '123456', session, kdf: FAST });
   const fields = { contentHash: 'b'.repeat(64), workspaceId: locked.header.workspaceId, distributionId: locked.header.distributionId, studentId: locked.header.student.id };
   const signature = file.sign(locked.data, fields);
   assert.equal(file.verify(locked.header.student.publicKey, signature, fields), true);

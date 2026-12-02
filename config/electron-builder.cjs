@@ -14,6 +14,17 @@ module.exports = {
   executableName: teacher ? 'ClassTime Editor' : 'ClassTime Student',
   directories: { output: `release/${role}` },
   asar: true,
+  // Tamper resistance of the installed app: the executable cannot be run as plain Node
+  // (ELECTRON_RUN_AS_NODE), take NODE_OPTIONS or --inspect, or load a changed / unpacked app.asar
+  // (e.g. with the attempt limit or answer check patched out).
+  electronFuses: {
+    runAsNode: false,
+    enableNodeOptionsEnvironmentVariable: false,
+    enableNodeCliInspectArguments: false,
+    enableEmbeddedAsarIntegrityValidation: true,
+    onlyLoadAppFromAsar: true,
+    enableCookieEncryption: true
+  },
   files: ['electron/**/*', 'core/**/*', 'dist/**/*', 'package.json'],
   extraResources: [
     { from: 'THIRD_PARTY_NOTICES.md', to: 'THIRD_PARTY_NOTICES.md' },

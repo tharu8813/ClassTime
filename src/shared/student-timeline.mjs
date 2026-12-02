@@ -1,7 +1,7 @@
 import { el, action, clear, iconButton } from './dom.mjs';
 
-const labels = { code: '코드 저장', run: '실행', check: '정답 확인', practice: '연습 확인' };
-const icons = { code: 'save', run: 'play', check: 'check', practice: 'checkCircle' };
+const labels = { code: '코드 저장', run: '실행', check: '정답 확인', practice: '연습 확인', ai: 'AI 질문' };
+const icons = { code: 'save', run: 'play', check: 'check', practice: 'checkCircle', ai: 'sparkle' };
 
 export function renderStudentTimeline(host, load) {
   let records = [], index = -1, timer = null, revision = 0;

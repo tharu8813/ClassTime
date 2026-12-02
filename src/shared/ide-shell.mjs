@@ -1,22 +1,22 @@
 import { el, clear, showError, iconButton } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
-import { readIdeSettings, writeIdeSettings, applyIdeChrome, defaultPanelLayout, matchesShortcut, PANEL_TABS, SIDE_VIEWS, watchIdeSettings } from './ide-settings.mjs';
+import { readIdeSettings, writeIdeSettings, applyIdeChrome, matchesShortcut, PANEL_TABS, SIDE_VIEWS, watchIdeSettings } from './ide-settings.mjs';
 import { openAppSettings } from './app-settings.mjs';
 import { createCommandPalette } from './command-palette.mjs';
-import { createResizeHandle } from './resize-handle.mjs';
-import { createPanelDocking } from './panel-docking.mjs';
 
 // A single IDE frame for both roles: menu bar, activity bar, dockable side panel,
 // editor area with file tabs, bottom output panel and a status bar (REWORK 5.1, Q38).
 const PANEL_LABELS = { console: '콘솔', problems: '문제 설명', tests: '테스트 결과', diagnostics: '진단', database: 'DB' };
-const VIEW_ICONS = { explorer: 'folder', project: 'folderOpen', properties: 'settings', tests: 'checkCircle', workspace: 'settings', packs: 'box' };
+const VIEW_ICONS = { explorer: 'folder', project: 'folderOpen', properties: 'settings', tests: 'checkCircle', workspace: 'settings', packs: 'box',
+  dashboard: 'chart', students: 'user', submissions: 'file', stats: 'checkCircle' };
 const PANEL_ICONS = { console: 'terminal', problems: 'book', tests: 'checkCircle', diagnostics: 'warning', database: 'database' };
-const VIEW_LABELS = { explorer: '탐색기', properties: '속성', tests: '테스트', run: '실행', workspace: '워크스페이스 설정', packs: '실행 환경 팩' };
+const VIEW_LABELS = { explorer: '탐색기', properties: '속성', tests: '테스트', run: '실행', workspace: '워크스페이스 설정', packs: '실행 환경 팩',
+  dashboard: '대시보드', students: '학생 관리', submissions: '제출 기록', stats: '통계' };
 
 const frameButton = (icon, label, handler, className = '') => iconButton(icon, label, handler, `ide-icon-button ${className}`);
 
-function updateTabs(bodies, buttons, active, floating) {
-  for (const [id, body] of bodies) body.hidden = !floating(id) && id !== active;
+function updateTabs(bodies, buttons, active) {
+  for (const [id, body] of bodies) body.hidden = id !== active;
   for (const [id, button] of buttons) {
     button.classList.toggle('active', id === active);
     button.setAttribute('aria-selected', String(id === active));
@@ -42,10 +42,34 @@ function bindTabKeys(container, buttons, { vertical = false, select }) {
   });
 }
 
-export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle = '', menus = [], views = SIDE_VIEWS, panels = PANEL_TABS } = {}) {
+function dragHandle(className, onMove, onDone, orientation) {
+  const handle = el('div', `ide-splitter ${className}`);
+  handle.setAttribute('role', 'separator');
+  handle.setAttribute('aria-orientation', orientation);
+  handle.setAttribute('aria-label', orientation === 'vertical' ? '사이드 패널 너비 조절' : '하단 패널 높이 조절');
+  handle.tabIndex = 0;
+  let active = false;
+  const move = event => { if (active) { onMove(event); event.preventDefault?.(); } };
+  const stop = () => { if (!active) return; active = false; document.body.classList?.remove('ide-dragging'); onDone(); };
+  handle.addEventListener('mousedown', event => { active = true; document.body.classList?.add('ide-dragging'); event.preventDefault?.(); });
+  window.addEventListener('mousemove', move);
+  window.addEventListener('mouseup', stop);
+  handle.addEventListener('keydown', event => {
+    const step = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -16 : event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 16 : 0;
+    if (!step) return;
+    event.preventDefault?.();
+    onMove({ keyStep: step });
+    onDone();
+  });
+  return { handle, release: () => {
+    globalThis.window?.removeEventListener?.('mousemove', move);
+    globalThis.window?.removeEventListener?.('mouseup', stop);
+  } };
+}
+
+// pages: the activity bar switches whole pages (onPage(id)) instead of opening a side panel.
+export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle = '', menus = [], views = SIDE_VIEWS, panels = PANEL_TABS, pages = false, onPage = null, viewLabels = {}, panelNames = {} } = {}) {
   const settings = readIdeSettings();
-  const docking = createPanelDocking();
-  const tabGroups = new Map();
   applyIdeChrome(settings);
   if (document.body?.dataset) document.body.dataset.role = role;
 
@@ -84,6 +108,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
   const labels = role === 'student' ? { ...VIEW_LABELS, run: '학습 기록',
     ...(views.includes('project') ? { explorer: '문제 목록', project: '프로젝트 탐색기', properties: '문제 도구' } : {}) }
     : { ...VIEW_LABELS, ...(views.includes('properties') ? {} : { explorer: '수업과 문제' }), run: '저장 이력' };
+  Object.assign(labels, viewLabels);
   const icons = { ...VIEW_ICONS, ...(role === 'student' && views.includes('project') ? { explorer: 'book' } : {}), run: 'history' };
 
   const main = el('div', 'ide-main');
@@ -114,11 +139,12 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
   function showView(id, { restore = false } = {}) {
     if (!viewBodies.has(id)) return;
     settings.activeView = id;
+    if (pages) { writeIdeSettings(settings); updateTabs(viewBodies, viewButtons, id); applyLayout(); if (!restore) onPage?.(id); return; }
     // Restoring a saved layout must not expand a panel the user left collapsed.
     if (!restore) settings.sidebarCollapsed = false;
     writeIdeSettings(settings);
     sidebarHeading.textContent = labels[id] || id;
-    refreshDockedTabs();
+    updateTabs(viewBodies, viewButtons, id);
     applyLayout();
   }
   for (const id of views) {
@@ -131,7 +157,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     viewBodies.set(id, view);
     sidebarBody.append(view);
     const button = frameButton(icons[id] || 'panel', labels[id] || id, () => {
-      if (docking.get(`sidebar-${id}`)?.popup) docking.open(docking.get(`sidebar-${id}`));
+      if (pages) showView(id);
       else if (settings.activeView === id && !settings.sidebarCollapsed) toggleSidebar();
       else showView(id);
     }, 'ide-activity-item');
@@ -150,13 +176,13 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
   // -- bottom panel -----------------------------------------------------
   const panelBodies = new Map();
   const panelButtons = new Map();
-  const panelLabels = role === 'teacher' ? { ...PANEL_LABELS, tests: '테스트 편집' } : PANEL_LABELS;
+  const panelLabels = { ...(role === 'teacher' ? { ...PANEL_LABELS, tests: '테스트 편집' } : PANEL_LABELS), ...panelNames };
   function showPanelTab(id, { restore = false } = {}) {
-    if (!panelButtons.has(id) || panelButtons.get(id).hidden) return;
+    if (!panelBodies.has(id) || panelButtons.get(id)?.hidden) return;
     settings.activePanelTab = id;
     if (!restore) settings.panelCollapsed = false;
     writeIdeSettings(settings);
-    refreshDockedTabs();
+    updateTabs(panelBodies, panelButtons, id);
     applyLayout();
   }
   for (const id of panels) {
@@ -173,11 +199,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     button.type = 'button';
     button.setAttribute('role', 'tab');
     button.setAttribute('aria-controls', `ide-panel-${id}`);
-    button.addEventListener('click', () => {
-      const entry = docking.get(`bottom-${id}`);
-      if (entry?.popup) docking.open(entry);
-      else showPanelTab(id);
-    });
+    button.addEventListener('click', () => showPanelTab(id));
     panelButtons.set(id, button);
     panelTabList.append(button);
   }
@@ -217,187 +239,41 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     outer.className = `ide side-${settings.panelSide}${settings.sidebarCollapsed ? ' sidebar-collapsed' : ''}${settings.panelCollapsed ? ' panel-collapsed' : ''}`;
     outer.style?.setProperty('--ide-sidebar-width', `${settings.sidebarWidth}px`);
     outer.style?.setProperty('--ide-panel-height', `${settings.outputHeight}px`);
-    sidebar.hidden = sideSplit.handle.hidden = settings.sidebarCollapsed || !viewBodies.size;
+    sidebar.hidden = sideSplit.handle.hidden = pages || settings.sidebarCollapsed || !viewBodies.size;
     panelBody.hidden = settings.panelCollapsed;
     panelSplit.handle.hidden = settings.panelCollapsed || !panelBodies.size;
     panelFold.setAttribute?.('aria-expanded', String(!settings.panelCollapsed));
     panelFold.title = settings.panelCollapsed ? '하단 패널 펼치기' : '하단 패널 접기';
     panelFold.setAttribute('aria-label', panelFold.title);
-    sideSplit.refresh();
-    panelSplit.refresh();
+    sideSplit.handle.setAttribute?.('aria-valuenow', String(settings.sidebarWidth));
+    sideSplit.handle.setAttribute?.('aria-valuemin', '180');
+    sideSplit.handle.setAttribute?.('aria-valuemax', '620');
+    panelSplit.handle.setAttribute?.('aria-valuenow', String(settings.outputHeight));
+    panelSplit.handle.setAttribute?.('aria-valuemin', '90');
+    panelSplit.handle.setAttribute?.('aria-valuemax', '640');
   }
 
-  const sideSplit = createResizeHandle({
-    label: '사이드 패널 너비 조절', container: body, direction: () => settings.panelSide === 'right' ? -1 : 1,
-    limits: () => {
-      const max = body.clientWidth ? Math.min(620, Math.floor(body.clientWidth * 0.42)) : 620;
-      return [Math.min(180, max), max];
-    },
-    size: () => sidebar.getBoundingClientRect?.().width || settings.sidebarWidth,
-    resize: width => { settings.sidebarWidth = width; outer.style?.setProperty('--ide-sidebar-width', `${width}px`); },
-    save: () => writeIdeSettings(settings)
-  });
-  const panelSplit = createResizeHandle({
-    label: '하단 패널 높이 조절', orientation: 'horizontal', container: main, direction: () => -1,
-    limits: () => [90, 640], size: () => settings.outputHeight,
-    resize: height => { settings.outputHeight = height; outer.style?.setProperty('--ide-panel-height', `${height}px`); },
-    save: () => writeIdeSettings(settings)
-  });
+  const sideSplit = dragHandle('ide-splitter-vertical', event => {
+    const rect = outer.getBoundingClientRect?.();
+    const next = event.keyStep !== undefined ? settings.sidebarWidth + event.keyStep
+      : settings.panelSide === 'left' ? event.clientX - (rect?.left || 0) - 48 : (rect?.right || 0) - event.clientX - 48;
+    settings.sidebarWidth = Math.max(180, Math.min(620, Math.round(next)));
+    outer.style?.setProperty('--ide-sidebar-width', `${settings.sidebarWidth}px`);
+  }, () => writeIdeSettings(settings), 'vertical');
+
+  const panelSplit = dragHandle('ide-splitter-horizontal', event => {
+    const rect = main.getBoundingClientRect?.();
+    const next = event.keyStep !== undefined ? settings.outputHeight - event.keyStep : (rect?.bottom || 0) - event.clientY;
+    settings.outputHeight = Math.max(90, Math.min(640, Math.round(next)));
+    outer.style?.setProperty('--ide-panel-height', `${settings.outputHeight}px`);
+  }, () => writeIdeSettings(settings), 'horizontal');
 
   const panelFold = frameButton('expand', '하단 패널 접기', togglePanel, 'ide-panel-fold');
-  const sidebarPop = dockButton(() => docking.get(`sidebar-${settings.activeView}`));
-  const panelPop = dockButton(() => docking.get(`bottom-${settings.activePanelTab}`));
-  const sidebarNotice = frameButton('popOut', '별도 창으로 이동', () => docking.open(docking.get(`sidebar-${settings.activeView}`)), 'ide-floating-notice');
-  const panelNotice = frameButton('popOut', '별도 창으로 이동', () => docking.open(docking.get(`bottom-${settings.activePanelTab}`)), 'ide-floating-notice');
-  sidebarNotice.append(el('span', '', '별도 창에서 열려 있습니다'));
-  panelNotice.append(el('span', '', '별도 창에서 열려 있습니다'));
-  sidebarBody.append(sidebarNotice);
-  panelBody.append(panelNotice);
-  sidebarTools.append(sidebarPop);
-  panelTools.append(panelPop, frameButton('dock', '사이드 패널 좌우 이동', () => dockSidebar(settings.panelSide === 'left' ? 'right' : 'left'), 'ide-panel-dock'), panelFold);
-
-  function dockButton(getEntry) {
-    return frameButton('popOut', '별도 창으로 열기', () => {
-      const entry = getEntry();
-      if (entry?.popup) docking.dock(entry);
-      else docking.open(entry);
-    }, 'ide-pop-out');
-  }
-  function labelDockButton(button, entry) {
-    button.hidden = !entry;
-    if (!entry) return;
-    button.title = `${entry.popup ? '기본 창으로 되돌리기' : '별도 창으로 열기'} · ${entry.label}`;
-    button.setAttribute('aria-label', button.title);
-    button.setAttribute('aria-pressed', String(!!entry.popup));
-  }
-  function refreshDockedTabs() {
-    const floating = (group, id) => !!docking.get(`${group}-${id}`)?.popup;
-    updateTabs(viewBodies, viewButtons, settings.activeView, id => floating('sidebar', id));
-    updateTabs(panelBodies, panelButtons, settings.activePanelTab, id => floating('bottom', id));
-    labelDockButton(sidebarPop, docking.get(`sidebar-${settings.activeView}`));
-    labelDockButton(panelPop, docking.get(`bottom-${settings.activePanelTab}`));
-    sidebarNotice.hidden = !floating('sidebar', settings.activeView);
-    panelNotice.hidden = !floating('bottom', settings.activePanelTab);
-  }
-  function tabOrder(group) {
-    const ids = [...tabGroups.get(group).buttons.keys()];
-    const saved = (settings.dockOrder?.[group] || []).filter(id => ids.includes(id));
-    return [...saved, ...ids.filter(id => !saved.includes(id))];
-  }
-  function applyTabOrder(group) {
-    const { buttons, container, tail } = tabGroups.get(group);
-    let next = tail;
-    for (const id of tabOrder(group).reverse()) {
-      const button = buttons.get(id);
-      const children = [...container.children];
-      if ((children[children.indexOf(button) + 1] || null) !== next) container.insertBefore(button, next);
-      next = button;
-    }
-  }
-  function bindGroup(group, buttons, container, tail = null, draggable = id => true) {
-    tabGroups.set(group, { buttons, container, tail });
-    for (const [id, button] of buttons) {
-      if (draggable(id)) docking.source(button, `${group}-${id}`);
-      docking.dropZone(button, entry => entry.group === group, (entry, event) => {
-        if (entry.popup) docking.dock(entry);
-        if (entry.id === id) return;
-        const ids = tabOrder(group).filter(item => item !== entry.id);
-        const bounds = button.getBoundingClientRect();
-        const after = group === 'sidebar' ? event.clientY > (bounds.top + bounds.bottom) / 2
-          : event.clientX > (bounds.left + bounds.right) / 2;
-        ids.splice(ids.indexOf(id) + Number(after), 0, entry.id);
-        settings.dockOrder = { ...settings.dockOrder, [group]: ids };
-        writeIdeSettings(settings);
-        applyTabOrder(group);
-      });
-    }
-    applyTabOrder(group);
-  }
-  function bindDockGroup(group, nodes, buttons, container, home, notice, names, select, tail) {
-    for (const [id, node] of nodes) {
-      const key = `${group}-${id}`;
-      docking.bind({ key, id, group, node, label: names[id] || id, select,
-        attach() {
-          if (node.parentElement !== home) home.insertBefore(node, notice);
-          refreshDockedTabs();
-        }, onMove: refreshDockedTabs });
-    }
-    bindGroup(group, buttons, container, tail);
-  }
-  bindDockGroup('sidebar', viewBodies, viewButtons, activityBar, sidebarBody, sidebarNotice, labels, showView, activitySpacer);
-  bindDockGroup('bottom', panelBodies, panelButtons, panelTabList, panelBody, panelNotice, panelLabels, showPanelTab);
-
-  function bindStatement(node, home, defaultSide, splitter) {
-    const key = 'statement';
-    const control = dockButton(() => docking.get(key));
-    docking.source(control, key);
-    function update(floating) {
-      home.classList.toggle('statement-left', (settings.statementSide || defaultSide) === 'left');
-      if (splitter) splitter.hidden = floating;
-      labelDockButton(control, docking.get(key));
-    }
-    docking.bind({ key, node, label: '문제 설명', group: 'statement', update,
-      attach() { if (node.parentElement !== home) home.append(node); update(false); },
-      onMove: update });
-    return control;
-  }
-  function bindAuthoringPanels(container, buttons, tabs, select, sync) {
-    const notices = new Map();
-    for (const id of ['details', 'tests']) {
-      const { node, title } = tabs[id];
-      const key = `authoring-${id}`;
-      const placeholder = frameButton('popOut', '별도 창으로 이동', () => docking.open(docking.get(key)), 'ide-floating-notice');
-      placeholder.append(el('span', '', '별도 창에서 열려 있습니다'));
-      placeholder.hidden = true;
-      notices.set(id, placeholder);
-      node.parentElement.insertBefore(placeholder, node);
-      const home = node.parentElement;
-      docking.bind({ key, id, group: 'authoring', node, label: title,
-        attach() {
-          if (node.parentElement !== home && placeholder.parentElement === home) home.insertBefore(node, placeholder);
-          sync();
-        },
-        onMove: sync });
-    }
-    const control = dockButton(() => docking.get(`authoring-${select()}`));
-    bindGroup('authoring', buttons, container, null, id => id !== 'code');
-    container.append(control);
-    tabGroups.get('authoring').tail = control;
-    return () => {
-      labelDockButton(control, docking.get(`authoring-${select()}`));
-      for (const [id, notice] of notices) notice.hidden = select() !== id || !docking.get(`authoring-${id}`)?.popup;
-    };
-  }
-  function resetPanelLayout() {
-    docking.dockAll();
-    writeIdeSettings({ ...settings, ...defaultPanelLayout() });
-  }
-  function setPanelAvailable(id, available) {
-    const button = panelButtons.get(id);
-    if (!button || button.hidden === !available) return;
-    button.hidden = !available;
-    if (!available) {
-      docking.dock(docking.get(`bottom-${id}`));
-      if (settings.activePanelTab === id) {
-        const fallback = [...panelButtons].find(([, item]) => !item.hidden)?.[0];
-        showPanelTab(fallback, { restore: true });
-      }
-    }
-  }
-  for (const [side, label] of [['left', '왼쪽'], ['right', '오른쪽']]) {
-    docking.target(`${label} 사이드 패널에 놓기`, entry => entry.group === 'sidebar', entry => {
-      docking.dock(entry);
-      dockSidebar(side);
-      entry.select(entry.id);
-    }, side);
-    docking.target(`문제 설명을 ${label}에 놓기`, entry => entry.group === 'statement', entry => {
-      docking.dock(entry);
-      writeIdeSettings({ ...settings, statementSide: side });
-    }, side);
-  }
+  panelTools.append(frameButton('dock', '사이드 패널 좌우 이동', () => dockSidebar(settings.panelSide === 'left' ? 'right' : 'left'), 'ide-panel-dock'), panelFold);
 
   main.append(tabStrip, breadcrumb, editorArea, panelSplit.handle, panel);
-  body.append(activityBar, sidebar, sideSplit.handle, main);
+  if (settings.panelSide === 'right') body.append(activityBar, main, sideSplit.handle, sidebar);
+  else body.append(activityBar, sidebar, sideSplit.handle, main);
 
   // -- menu bar ---------------------------------------------------------
   const palette = createCommandPalette();
@@ -416,8 +292,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
   // that already offers it in its menus does not appear twice in the palette.
   function frameCommands() {
     const list = [
-      { group: '설정', label: '앱 설정', shortcut: 'Ctrl+,', run: () => openAppSettings({ role }) },
-      { group: '보기', label: '패널 배치 초기화', run: resetPanelLayout }
+      { group: '설정', label: '앱 설정', shortcut: 'Ctrl+,', run: () => openAppSettings({ role }) }
     ];
     if (viewBodies.size) list.push(
       { group: '보기', label: '사이드 패널 접기/펼치기', shortcut: 'Ctrl+B', run: toggleSidebar, like: ['사이드패널', '탐색기'] },
@@ -493,9 +368,6 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     else { closeMenus(); focusMenuButton(menuPanes.indexOf(next)); }
   }
   function setMenus(definitions) {
-    definitions = definitions.map(menu => menu.label === '보기' ? { ...menu, items: [
-      ...(menu.items || []), { separator: true }, { label: '패널 배치 초기화', icon: 'refresh', run: resetPanelLayout }
-    ] } : menu);
     closeMenus();
     clear(menubar);
     menuPanes.length = 0;
@@ -589,10 +461,20 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     return item;
   }
 
-  outer.append(titlebar, navigation, toasts, body, statusBar, palette.element, docking.targets);
+  outer.append(titlebar, navigation, toasts, body, statusBar, palette.element);
   showView(viewBodies.has(settings.activeView) ? settings.activeView : views[0], { restore: true });
   showPanelTab(panelBodies.has(settings.activePanelTab) ? settings.activePanelTab : panels[0], { restore: true });
   applyLayout();
+
+  function setPanelAvailable(id, available) {
+    const button = panelButtons.get(id);
+    if (!button || button.hidden === !available) return;
+    button.hidden = !available;
+    if (!available && settings.activePanelTab === id) {
+      const fallback = [...panelButtons].find(([, item]) => !item.hidden)?.[0];
+      showPanelTab(fallback, { restore: true });
+    }
+  }
 
   const stopSettings = watchIdeSettings(next => {
     Object.assign(settings, next);
@@ -601,11 +483,8 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
       settings.activePanelTab = [...panelButtons].find(([, item]) => !item.hidden)?.[0];
     }
     if (settings.activeView) sidebarHeading.textContent = labels[settings.activeView] || settings.activeView;
-    refreshDockedTabs();
-    for (const group of tabGroups.keys()) applyTabOrder(group);
-    const statement = docking.get('statement');
-    statement?.update(!!statement.popup);
-    docking.syncChrome();
+    updateTabs(viewBodies, viewButtons, settings.activeView);
+    updateTabs(panelBodies, panelButtons, settings.activePanelTab);
     applyLayout();
   });
   return {
@@ -613,25 +492,15 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     tabStrip, breadcrumb, panel, panelTools, statusBar,
     view: id => viewBodies.get(id),
     panelView: id => panelBodies.get(id),
-    showView, showPanelTab, setMenus, setStatus, toggleSidebar, togglePanel, dockSidebar,
+    showView, showPanelTab, setMenus, setStatus, toggleSidebar, togglePanel, dockSidebar, setPanelAvailable,
     palette, openPalette: () => { refreshCommands(); palette.open(); },
     openSettings: () => openAppSettings({ role }),
-    bindStatement, bindAuthoringPanels, setPanelAvailable,
-    floating: key => !!docking.get(key)?.popup,
-    focusFloating: key => { const entry = docking.get(key); if (entry?.popup) docking.open(entry); },
-    clearStatement: () => docking.remove('statement'),
-    clearAuthoringPanels() {
-      docking.remove('authoring-details');
-      docking.remove('authoring-tests');
-      tabGroups.delete('authoring');
-    },
     setSubtitle: text => { titleCenter.textContent = text || ''; },
     sidebarHeading: text => { sidebarHeading.textContent = text; },
     clearView(id) { const node = viewBodies.get(id); if (node) clear(node); return node; },
     clearPanel(id) { const node = panelBodies.get(id); if (node) clear(node); return node; },
     dispose() {
       stopSettings();
-      docking.dockAll();
       sideSplit.release(); panelSplit.release(); closeMenus(); palette.close();
       globalThis.window?.removeEventListener?.('keydown', paletteKey);
       globalThis.window?.removeEventListener?.('click', outsideClick);

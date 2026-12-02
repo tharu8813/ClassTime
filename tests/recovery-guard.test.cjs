@@ -27,11 +27,11 @@ test('앱을 닫으면 열린 학습 파일을 저장하고, 원래 파일이 �
   t.after(async () => { await learning.close(); await fs.rm(root, { recursive: true, force: true }); });
   const invoke = (channel, data) => handlers.get(channel)({}, data);
   const info = await invoke('student:file', { op: 'choose' });
-  await invoke('student:file', { op: 'setup', path: info.path, identity: { name: '학생', grade: '1', className: '1', number: '2' }, password: 'pw-1234' });
+  await invoke('student:file', { op: 'setup', path: info.path, identity: { name: '학생', grade: '1', className: '1', number: '2' }, password: '123456' });
   await invoke('student:save', { codes: { f: 'class Main { int saved; }' } });
   await learning.close();
   learning = registerLearningHandlers(ipc, dialog, path.join(root, 'app'), undefined, null, null, { kdf: FAST });
-  const reopened = await invoke('student:file', { op: 'login', path: lessonFile, name: '학생', password: 'pw-1234' });
+  const reopened = await invoke('student:file', { op: 'login', path: lessonFile, name: '학생', password: '123456' });
   assert.match(reopened.session.codes.f, /saved/, '자동 저장 대기 중이던 변경도 닫을 때 저장');
 
   // The USB stick is pulled out: the work goes to this PC's recovery folder and the student is told.

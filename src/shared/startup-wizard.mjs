@@ -23,11 +23,11 @@ const roles = {
     screenshot: new URL('../../docs/screenshots/teacher.png', import.meta.url).href,
     caption: '교사 화면 예시 · 왼쪽 수업 목록, 가운데 채점 테스트, 오른쪽 위 학생용 수업 배포',
     startKey: 'teacherStart',
-    starts: [['workspace', '워크스페이스'], ['gradebook', '공식 성적']],
+    starts: [['workspace', '워크스페이스'], ['gradebook', '성적 관리']],
     guide: [
       ['새 워크스페이스', '교사용 원본(.classworkspace)을 만들고 문제 설명, 시작 코드, 채점 테스트를 작성합니다.'],
       ['학생용 수업 배포', '학생 화면 미리보기에서 문제를 확인한 뒤, 학생용 수업 배포로 .classtime 파일을 만들어 전달합니다.'],
-      ['공식 성적', '교사용 원본을 연 뒤 공식 성적에서 학생의 .classresult 파일을 가져와 다시 채점하고, 성적표를 CSV로 저장합니다.']
+      ['성적 관리', '교사용 원본을 연 뒤 성적 관리에서 학생의 .classresult 파일을 가져와 다시 채점하고, 성적표를 CSV로 저장합니다.']
     ]
   }
 };

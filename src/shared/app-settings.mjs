@@ -3,6 +3,7 @@ import { IDE_DEFAULTS, FONT_FAMILIES, EDITOR_LANGUAGES, EDITOR_LANGUAGE_LABELS, 
 import { renderRuntimeSettings } from './runtime-settings.mjs';
 import { renderDbCheck } from './db-check.mjs';
 import { openStartupWizard } from './startup-wizard.mjs';
+import { renderAiSettings } from './ai-settings.mjs';
 
 let active = null;
 function formatBytes(bytes) {
@@ -19,6 +20,7 @@ const SECTION_INFO = {
   shortcuts: '편집기에서 쓰는 단축키입니다. Ctrl+S, Shift+F5처럼 입력하세요.',
   runtime: '코드를 실행할 Java·Python·.NET을 설치하고, 인터넷이 없는 PC로 옮길 실행 환경 팩을 만듭니다.',
   database: '전국 대회와 같은 DB 설정인지 점검합니다.',
+  ai: 'Claude·ChatGPT에 로그인하고, AI 도우미가 쓸 모델과 노력 레벨을 고릅니다.',
   storage: '파일 저장 대화상자의 시작 위치와 빌드 캐시를 관리합니다.',
   advanced: '앱 상태를 검사하고 저장된 설정과 로컬 데이터를 초기화합니다.'
 };
@@ -144,9 +146,9 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
 
   // 일반
   const general = card(section('general', '일반', 'settings'));
-  select(general, role === 'student' ? 'studentStart' : 'teacherStart', '앱 시작 화면', role === 'student' ? '앱을 열면 먼저 보이는 화면' : '워크스페이스 편집 또는 공식 성적 관리', role === 'student'
+  select(general, role === 'student' ? 'studentStart' : 'teacherStart', '앱 시작 화면', role === 'student' ? '앱을 열면 먼저 보이는 화면' : '워크스페이스 편집 또는 성적 관리 (성적 관리는 워크스페이스를 연 뒤 사용할 수 있습니다)', role === 'student'
     ? [['home', '학습 공간'], ['recent', '최근 수업 이어하기']]
-    : [['workspace', '워크스페이스'], ['gradebook', '공식 성적']]);
+    : [['workspace', '워크스페이스'], ['gradebook', '성적 관리']]);
   if (role === 'teacher' && !['workspace', 'gradebook'].includes(settings.teacherStart)) controls.get('teacherStart').value = 'workspace';
   if (globalThis.classtimeSettingsScope !== 'preview') {
     const guide = card(sections.get('general'), '도움말');
@@ -368,6 +370,8 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
   disposeRuntime = renderRuntimeSettings(runtime, { onError: showError });
   const competitionDb = section('database', '대회 DB 환경', 'database');
   renderDbCheck(competitionDb);
+  // AI 도우미 (docs/AI_ASSIST.md): sign-in, model and effort level, applied right away.
+  renderAiSettings(section('ai', 'AI 도우미', 'sparkle'), { onError: showError, role });
 
   // 저장 위치
   const storage = section('storage', '저장 위치', 'folder'), places = card(storage, '폴더');

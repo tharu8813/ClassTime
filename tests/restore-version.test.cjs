@@ -29,7 +29,7 @@ test('수업 업데이트와 버전 불일치 복원: 변경 안내·취소·현
   const mine = path.join(root, 'mine.classtime');
   selected = await lessonFile(w, 1, mine);
   const info = await invoke('student:file', { op: 'choose' });
-  await invoke('student:file', { op: 'setup', path: info.path, identity: { name: '테스트', grade: '1', className: '1', number: '1' }, password: 'pw-1234' });
+  await invoke('student:file', { op: 'setup', path: info.path, identity: { name: '테스트', grade: '1', className: '1', number: '1' }, password: '123456' });
   await invoke('student:save', { codes: { f: 'class Main { int submitted; }' } }); await invoke('student:submit');
 
   // The teacher's new version: the student updates the open file from it and keeps the work.

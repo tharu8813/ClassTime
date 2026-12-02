@@ -161,4 +161,27 @@ function applyProjectScan(session, problemId, { codes, snapshot }, syncedAt = ne
   updateCodes(session, codes);
   return before !== sourceHash(solutionFiles(session, problem)) || missingChanged || !previous;
 }
-module.exports = { profile, newSession, locate, sources, solutionFiles, applyProjectScan, updateCodes, availability, checkMode, beginAttempt, finishAttempt, recoverPending, feedback, updateSession };
+/**
+ * Check chances already spent stay spent: a restored state (an earlier snapshot from [작업 기록], or a submission
+ * file through [제출 파일로 복원]) keeps code and progress from that time, but never fewer used checks or an unused
+ * bonus check than the current state. Otherwise restoring an older point would hand back used attempts.
+ */
+function keepCharges(current, restored) {
+  const charges = new Map();
+  const note = (id, progress) => {
+    if (!progress) return;
+    const seen = charges.get(id) || { used: 0, bonusUsed: false };
+    charges.set(id, { used: Math.max(seen.used, Number.isInteger(progress.used) ? progress.used : 0), bonusUsed: seen.bonusUsed || progress.bonusUsed === true });
+  };
+  const apply = (id, progress) => {
+    const seen = charges.get(id); if (!seen || !progress) return;
+    progress.used = Math.max(Number.isInteger(progress.used) ? progress.used : 0, seen.used);
+    progress.bonusUsed = progress.bonusUsed === true || seen.bonusUsed;
+  };
+  for (const [id, progress] of Object.entries(current?.progress || {})) note(id, progress);
+  for (const item of current?.archived || []) if (item?.problem && item.progress) note(item.problem.id, item.progress);
+  for (const [id, progress] of Object.entries(restored.progress || {})) apply(id, progress);
+  for (const item of restored.archived || []) if (item?.problem && item.progress) apply(item.problem.id, item.progress);
+  return restored;
+}
+module.exports = { keepCharges, profile, newSession, locate, sources, solutionFiles, applyProjectScan, updateCodes, availability, checkMode, beginAttempt, finishAttempt, recoverPending, feedback, updateSession };

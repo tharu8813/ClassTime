@@ -5,11 +5,13 @@ import 'monaco-editor/languages/definitions/python/register';
 import 'monaco-editor/languages/definitions/cpp/register';
 import 'monaco-editor/languages/definitions/csharp/register';
 import EditorWorker from 'monaco-editor/editor/editor.worker?worker';
-import { el, action, clear, showError } from './shared/dom.mjs';
+import { el, action, clear, showError, toast } from './shared/dom.mjs';
 import { createIdeShell } from './shared/ide-shell.mjs';
 import './workspace.css';
-import { renderTeacherWorkspace, flushWorkspace, disposeWorkspaceEditor } from './teacher-workspace.mjs';
-import { renderGradebook, disposeGradebook } from './teacher-gradebook.mjs';
+import { renderTeacherWorkspace, flushWorkspace, disposeWorkspaceEditor, hasOpenWorkspace, onWorkspaceStateChange, aiWorkspaceContext, applyAiWorkspace } from './teacher-workspace.mjs';
+import { createAiAssistant } from './shared/ai-assistant.mjs';
+import { renderGradebook, disposeGradebook, GRADEBOOK_PAGES } from './teacher-gradebook.mjs';
+import { renderReviewWindow } from './teacher-review.mjs';
 import { registerJavaCompletion } from './java-completion.mjs';
 import { registerLanguageAssist } from './language-assist.mjs';
 import { readIdeSettings } from './shared/ide-settings.mjs';
@@ -23,20 +25,33 @@ registerLanguageAssist(monaco);
 applySyntaxTheme(monaco, readIdeSettings());
 
 // Two places: the workspace (lessons, problems, tests, grading rules, publishing .classtime files) and the
-// official gradebook (importing .classresult files, re-grading, approvals). docs/FILE_FORMAT.md
-const MODE_LABELS = { workspace: '워크스페이스', gradebook: '공식 성적' };
+// official gradebook (importing .classresult files, re-grading, submission history). docs/FILE_FORMAT.md
+const MODE_LABELS = { workspace: '워크스페이스', gradebook: '성적 관리' };
 const MODE_ICONS = { workspace: 'folder', gradebook: 'chart' };
 const root = document.getElementById('app');
-let mode, ide = null, disposePack = () => {};
+let mode, ide = null, disposePack = () => {}, gradebookTab = null, gradebook = { show() {} }, assistant = null;
+// The gradebook reads the open workspace's grade database, so it stays disabled until a
+// workspace is open. teacher-workspace reports that change from its render pass.
+function updateGradebookTab(open = hasOpenWorkspace()) {
+  if (!gradebookTab) return;
+  gradebookTab.disabled = !open;
+  gradebookTab.classList?.toggle('is-disabled', !open);
+  gradebookTab.setAttribute('aria-disabled', String(!open));
+  gradebookTab.title = open ? '성적 관리' : '워크스페이스를 먼저 열어 주세요.';
+}
+onWorkspaceStateChange(open => updateGradebookTab(open));
 function layout() {
   disposeWorkspaceEditor();
   disposeGradebook();
   disposePack(); disposePack = () => {};
   ide?.dispose(); clear(root);
+  gradebookTab = null;
   const authoring = mode === 'workspace';
   ide = createIdeShell({ role: 'teacher', roleLabel: '교사용',
-    views: authoring ? ['explorer', 'workspace', 'run', 'packs'] : ['packs'],
-    panels: authoring ? ['console', 'diagnostics'] : [] });
+    views: authoring ? ['explorer', 'workspace', 'run', 'packs'] : [...GRADEBOOK_PAGES],
+    panels: authoring ? ['console', 'diagnostics'] : [],
+    // In the gradebook the left menu switches whole pages that fill the window.
+    pages: !authoring, onPage: id => gradebook.show(id) });
   const packHost = ide.view('packs');
   if (packHost) disposePack = renderRuntimePack(packHost, {
     compact: true,
@@ -47,20 +62,31 @@ function layout() {
   for (const [id, label] of Object.entries(MODE_LABELS)) {
     const tab = action(label, () => switchMode(id), `switch-tab ${mode === id ? 'active' : ''}`, MODE_ICONS[id]);
     if (mode === id) tab.setAttribute('aria-current', 'page');
+    if (id === 'gradebook') { gradebookTab = tab; updateGradebookTab(); }
     tabs.append(tab);
   }
   ide.navigation.append(tabs);
+  // AI 도우미: one floating window for the whole app; the title-bar button opens and closes it.
+  if (assistant) ide.titleActions.prepend(assistant.launcher());
   ide.setStatus('offline', '오프라인', { side: 'right', tone: 'ok', icon: 'offline', title: '모든 기능이 인터넷 없이 동작합니다.' });
   if (mode === 'workspace') renderTeacherWorkspace(ide, monaco);
   else {
     const host = el('div', 'ide-page-host view-enter');
     ide.editorArea.append(host);
     ide.setMenus([viewMenu(), gotoMenu()]);
-    renderGradebook(host, monaco).catch(showError);
+    gradebook = { show() {} };
+    renderGradebook(host, monaco, { ide, controller: gradebook }).catch(showError);
   }
   root.append(ide.element);
 }
-const switchMode = async next => { if (next === mode) return; await flushWorkspace(); mode = next; layout(); };
+const switchMode = async next => {
+  if (next === mode) return;
+  if (next === 'gradebook' && !hasOpenWorkspace()) {
+    toast('성적 관리는 워크스페이스를 연 뒤에 사용할 수 있습니다.', 'info');
+    return;
+  }
+  await flushWorkspace(); mode = next; layout();
+};
 // Every mode gets the same view and navigation menus, so the menu bar is never empty
 // and the command palette (Ctrl+Shift+P) can reach each command by name.
 function viewMenu() {
@@ -74,13 +100,16 @@ function viewMenu() {
       { label: '수업과 문제', run: () => ide.showView('explorer') },
       { label: '실행 환경 팩', run: () => ide.showView('packs') }
     ] : [
-      { label: '실행 환경 팩', run: () => ide.showView('packs') }
+      { label: '대시보드', run: () => ide.showView('dashboard') },
+      { label: '학생 관리', run: () => ide.showView('students') },
+      { label: '제출 기록', run: () => ide.showView('submissions') },
+      { label: '통계', run: () => ide.showView('stats') }
     ])
   ] };
 }
 function gotoMenu() {
   return { label: '이동', items: Object.entries(MODE_LABELS)
-    .map(([id, label]) => ({ label, checked: mode === id, run: () => switchMode(id) })) };
+    .map(([id, label]) => ({ label, checked: mode === id, disabled: id === 'gradebook' && !hasOpenWorkspace(), run: () => switchMode(id) })) };
 }
 // Layout shortcuts are registered once at boot so re-rendering never stacks listeners.
 window.addEventListener('keydown', event => {
@@ -89,7 +118,18 @@ window.addEventListener('keydown', event => {
   if (event.key === 'j') { event.preventDefault(); ide.togglePanel(); }
 });
 window.addEventListener('classtime:settings', event => { applySyntaxTheme(monaco, event.detail.settings); });
-showFirstRunWizard('teacher').then(() => {
-  mode = readIdeSettings().teacherStart;
+// 과제 확인 window (opened by the gradebook): one submission in the same IDE frame students use.
+const reviewId = /^#review=(.+)$/.exec(location.hash)?.[1];
+if (reviewId) {
+  renderReviewWindow(root, monaco, decodeURIComponent(reviewId)).catch(error => {
+    clear(root); root.append(el('p', 'warning-note', `제출을 열 수 없습니다: ${error.message}`));
+  });
+} else showFirstRunWizard('teacher').then(() => {
+  assistant = createAiAssistant({ getContext: aiWorkspaceContext, applyWorkspace: applyAiWorkspace,
+    openSettings: () => openAppSettings({ role: 'teacher', focus: 'ai' }) });
+  const saved = readIdeSettings().teacherStart;
+  // A saved gradebook start cannot be honoured before a workspace is open; the tab is
+  // disabled in that state, so land on the workspace instead.
+  mode = saved === 'gradebook' && !hasOpenWorkspace() ? 'workspace' : saved;
   layout();
 }).catch(showError);

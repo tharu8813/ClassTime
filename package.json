@@ -19,8 +19,10 @@
     "dist:windows": "node scripts/package-windows.cjs all"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.16.0",
     "marked": "14.0.0",
     "monaco-editor": "^0.57.0",
+    "openai": "^7.68.0",
     "tar": "7.5.23"
   },
   "devDependencies": {

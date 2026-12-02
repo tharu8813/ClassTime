@@ -76,7 +76,7 @@ test('대량 제출 가져오기는 중복·손상 파일을 건너뛰고 나머
   assert.equal(book.records.length, 12, '중복 제출이 저장소에 두 번 들어가면 안 된다');
   assert.equal(new Set(book.records.map(record => record.id)).size, 12);
   assert.equal(book.students.length, 12);
-  assert.ok(book.students.every(student => student.status === 'pending'), '새 학생은 승인 대기여야 한다');
+  assert.ok(book.students.every(student => student.status === 'approved'), '새 학생은 바로 등록돼야 한다');
   // Verification runs for every accepted submission; python has no official check, so each
   // one is recorded as unavailable rather than silently scored zero.
   assert.ok(book.records.every(record => record.score === null));

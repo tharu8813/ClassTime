@@ -74,7 +74,8 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
   ipcMain.handle('teacher:gradebook', () => {
     const filename = workspaceApi.getFilename();
     const { id, title } = openWorkspace(filename).workspace;
-    return withBook(filename, book => ({ workspace: { id, title }, students: book.students(), records: book.records(), approvals: book.approvalHistory() }));
+    const lessons = openWorkspace(filename).workspace.lessons.map(l => ({ id: l.id, title: l.title, problems: l.problems.map(p => ({ id: p.id, title: p.title, points: p.points })) }));
+    return withBook(filename, book => ({ workspace: { id, title, lessons }, students: book.students(), records: book.records() }));
   });
   ipcMain.handle('teacher:student-save', (_e, p) => {
     const filename = workspaceApi.getFilename();
@@ -108,9 +109,20 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
       return results;
     } finally { processing--; }
   });
-  ipcMain.handle('teacher:approve', (_e, p) => {
-    const filename = workspaceApi.getFilename(); protect(filename, true);
-    withBook(filename, book => book.approve(p?.profileId, p?.targetId || p?.profileId, p?.reject === true)); return true;
+  ipcMain.handle('teacher:submission-detail', (_e, p) => withBook(workspaceApi.getFilename(), book => book.detail(p?.id)));
+  // Save a stored submission back to a .classresult file. The student opens it with [제출 파일로 복원]
+  // to get their work back exactly as it was when they submitted (it carries no student signature).
+  ipcMain.handle('teacher:submission-export', async (_e, p) => {
+    const { createSubmission } = require('../core/submission.cjs');
+    const submission = withBook(workspaceApi.getFilename(), book => book.submission(p?.id));
+    const { profile } = submission.session;
+    const choice = await dialog.showSaveDialog({ defaultPath: `${profile.className || ''}반_${profile.number || ''}번_${profile.name}_제출${submission.sequence}.classresult`,
+      filters: [{ name: 'ClassTime 제출 파일', extensions: ['classresult'] }] });
+    if (choice.canceled || !choice.filePath) return null;
+    const target = choice.filePath.toLowerCase().endsWith('.classresult') ? choice.filePath : choice.filePath + '.classresult';
+    const encoded = await createSubmission(submission.session);
+    await writeAtomic(target, encoded.buffer);
+    return { path: target };
   });
   ipcMain.handle('teacher:verification-history', (_e, p) => withBook(workspaceApi.getFilename(), book => book.history(p?.id)));
   ipcMain.handle('teacher:regrade', async (_e, p) => {
@@ -126,7 +138,7 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
       requireIdle(); const filename = workspaceApi.getFilename(), id = payload?.id;
       const info = withBook(filename, book => kind === 'student' ? book.studentDeletionInfo(id) : book.submission(id));
       const detail = kind === 'student'
-        ? `${info.student.className}반 ${info.student.number}번 ${info.student.name}\n이 프로필로 작성했거나 이 학생에게 연결된 제출 ${info.submissions}개와 검증·관련 승인 이력을 삭제합니다. 다른 프로필 자체는 삭제하지 않습니다.`
+        ? `${info.student.className}반 ${info.student.number}번 ${info.student.name}\n이 프로필로 작성했거나 이 학생에게 연결된 제출 ${info.submissions}개와 검증 이력을 삭제합니다. 다른 프로필 자체는 삭제하지 않습니다.`
         : `${info.session.profile.name} · 제출 ${info.sequence}\n이 제출의 코드와 검증 이력을 삭제합니다. 다른 제출과 학생 프로필은 유지합니다.`;
       const choice = await dialog.showMessageBox({ type: 'warning', buttons: ['백업 후 삭제', '취소'], defaultId: 1, cancelId: 1,
         message: kind === 'student' ? '이 워크스페이스에서 학생 기록을 삭제할까요?' : '이 워크스페이스에서 제출 기록을 삭제할까요?',

@@ -12,7 +12,6 @@ import { askSetup, askLogin, askChangePassword, askLegacyConvert } from './share
 import { renderStudentTimeline } from './shared/student-timeline.mjs';
 import { isQuiz, QUIZ_LABEL, answerFileId, parseAnswer, answerContent, renderQuizSolver, renderQuizStatement, describeQuiz } from './shared/quiz.mjs';
 import { problemListStatus, PROBLEM_STATUS_LABEL } from './shared/problem-list-status.mjs';
-import { createStatementResize } from './shared/resize-handle.mjs';
 
 const studentRoots = new WeakMap();
 const RUNTIME_LABEL = { java: 'Java', python: 'Python', csharp: '.NET SDK(C#)', c: 'GCC(C/C++)' };
@@ -38,14 +37,13 @@ export async function bootStudentWorkspace(monaco, root, beforeStart) {
   const preview = appInfo?.preview === true;
   let session = null, file = null, selected = null, workbench = null, timer = null, ide = null;
   let queue = Promise.resolve(), pending = {}, busy = false, closing = false, statusNode = null, stopProjectSync = null, runConsole = null;
-  let timeline = null, stopLive = null, scheduleLive = null, lastSaved = null, quizCheck = null, quizStatementSplit = null;
+  let timeline = null, stopLive = null, scheduleLive = null, lastSaved = null, quizCheck = null;
   function status(message) {
     if (ide) ide.setStatus('save', message, { side: 'right' });
     if (statusNode?.isConnected) statusNode.textContent = message;
   }
   function releaseProblem() {
     stopLive?.(); stopLive = scheduleLive = null; quizCheck = null;
-    quizStatementSplit?.release(); quizStatementSplit = null;
     timeline?.dispose(); timeline = null;
     stopProjectSync?.(); stopProjectSync = null;
     runConsole?.dispose(); runConsole = null;
@@ -241,7 +239,6 @@ export async function bootStudentWorkspace(monaco, root, beforeStart) {
     }
     ide.setPanelAvailable('database', usesDatabase(active?.problem));
     if (!active) {
-      ide.clearStatement();
       ide.view('explorer').append(el('p', 'muted', '열 수 있는 문제가 없습니다.'));
       const empty = el('main', 'results-page');
       empty.append(el('h1', '', '열 수 있는 문제가 없습니다.'), el('p', '', '교사에게 수업을 확인해 달라고 요청하세요.'),
@@ -350,6 +347,16 @@ export async function bootStudentWorkspace(monaco, root, beforeStart) {
       const hint = el('details', 'hint');
       hint.append(el('summary', '', '힌트'), el('p', '', problem.hint));
       tools.append(hint);
+    }
+    // AI 학습 도우미 (docs/AI_ASSIST.md): only on problems the teacher approved; it opens in its own window.
+    if (problem.aiHelp === true) {
+      const ask = action('AI에게 질문', async () => {
+        if (preview) { toast('학생 앱에서는 이 버튼으로 AI 학습 도우미 창이 열립니다. (교사 미리보기에서는 열리지 않습니다)'); return; }
+        await flush();
+        await api.invoke('ai:tutor-open', { problemId: selected });
+      }, 'button subtle full ai-ask', 'sparkle');
+      ask.title = '선생님이 이 문제에서 AI 도우미를 허용했습니다. AI는 정답 대신 스스로 풀 수 있게 도와줍니다.';
+      tools.append(ask);
     }
     properties.append(tools);
     if (session.conflicts?.some(c => c.problemId === selected)) properties.append(el('p', 'warning-note', '수업 업데이트 충돌이 있습니다. 작성한 코드를 보존했습니다.'));
@@ -542,8 +549,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart) {
       ide.tabStrip.hidden = true; ide.breadcrumb.hidden = true;
       project.append(el('p', 'small-muted', '이 문제는 코드 파일이 없습니다. 오른쪽에서 답을 입력하세요.'));
       const answerId = answerFileId(problem), pane = el('section', 'quiz-workbench');
-      const statement = renderQuizStatement(pane, problem);
-      quizStatementSplit = createStatementResize(pane, statement, () => pane.classList.contains('statement-left') ? 1 : -1);
+      renderQuizStatement(pane, problem);
       const answer = el('section', 'quiz-answer-pane');
       answer.append(el('h3', 'quiz-answer-title', '답안'));
       renderQuizSolver(answer, problem, { values: parseAnswer(session.codes[answerId] ?? ''), seed: session.profile?.id || '', disabled: !progress.unlocked,
@@ -551,12 +557,8 @@ export async function bootStudentWorkspace(monaco, root, beforeStart) {
       const state = el('p', `small-muted quiz-state${progress.currentPassed ? ' passed' : ''}`,
         progress.currentPassed ? '정답을 맞혔습니다. 답을 바꾸면 다시 확인해야 합니다.' : progress.needsCheck ? '답을 바꿨습니다. [정답 확인]으로 다시 확인하세요.' : `남은 확인 ${remaining}회 · 확인할 때마다 기록에 남습니다.`);
       answer.append(state);
-      pane.append(quizStatementSplit.handle, answer);
-      const quizTools = el('div', 'ide-toolbar');
-      quizTools.append(ide.bindStatement(statement, pane, 'left', quizStatementSplit.handle));
-      ide.editorArea.append(quizTools);
+      pane.append(answer);
       ide.editorArea.append(pane);
-      quizStatementSplit.refresh();
       quizCheck = () => execute(true).catch(showError);
     } else workbench = createCodeWorkbench(monaco, ide.editorArea, { problem, workspaceId, language: settings.language, editable: false, shell: ide,
       fixedDescription: true,

@@ -15,14 +15,17 @@ const allow = new Set([
   'student:import', 'student:save', 'student:run', 'student:check', 'student:stop', 'student:submit', 'student:restore', 'student:history', 'student:undo-restore',
   'student:resolve-conflict', 'student:timeline', 'student:timeline-record',
   'student:import-legacy-progress',
-  'teacher:gradebook', 'teacher:import-results', 'teacher:approve', 'teacher:student-save', 'teacher:verification-history', 'teacher:regrade', 'teacher:compare',
+  'teacher:gradebook', 'teacher:import-results', 'teacher:submission-detail', 'teacher:submission-export', 'teacher:open-review', 'teacher:student-save', 'teacher:verification-history', 'teacher:regrade', 'teacher:compare',
   'teacher:student-delete', 'teacher:submission-delete', 'teacher:export-csv', 'teacher:student-file',
   'progress:load', 'progress:save', 'toolchains:status', 'code:run', 'code:grade', 'result:save',
   'java:lsp:open', 'java:lsp:change', 'java:lsp:complete', 'java:lsp:close', 'java:lsp:status',
   'toolchain:overview', 'toolchain:install', 'toolchain:import', 'toolchain:import-folder', 'toolchain:cancel',
   'toolchain:activate', 'toolchain:verify', 'toolchain:remove', 'toolchain:pack-create', 'toolchain:pack-open', 'toolchain:pack-install',
   'dbcheck:run', 'externalide:status', 'externalide:choose-eclipse', 'student:external-ide', 'workspace:external-ide',
-  'db:inspect', 'db:provision', 'db:import-xlsx', 'student:db', 'student:project', 'run:start', 'run:input', 'run:eof', 'run:stop', 'run:cache-size', 'run:cache-clear', 'run:diagnose', 'window:chrome'
+  'db:inspect', 'db:provision', 'db:import-xlsx', 'student:db', 'student:project', 'run:start', 'run:input', 'run:eof', 'run:stop', 'run:cache-size', 'run:cache-clear', 'run:diagnose', 'window:chrome',
+  'ai:status', 'ai:login', 'ai:logout', 'ai:models', 'ai:preferences', 'ai:author', 'ai:cancel', 'ai:tutor-open',
+  'ai:chatgpt-login', 'ai:chatgpt-cancel', 'ai:welcomed', 'ai:open-usage',
+  'ai:agent-send', 'ai:agent-approve', 'ai:agent-mode', 'ai:agent-cancel', 'ai:agent-reset'
 ]);
 contextBridge.exposeInMainWorld('classTime', Object.freeze({
   invoke(channel, payload) {
@@ -56,6 +59,13 @@ contextBridge.exposeInMainWorld('classTime', Object.freeze({
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on('student:project-sync', listener);
     return () => ipcRenderer.removeListener('student:project-sync', listener);
+  },
+  // AI 도우미 progress: thinking, messages, step cards (pending approval / done) and applied workspace changes.
+  onAiAgentEvent(callback) {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('ai:agent-event', listener);
+    return () => ipcRenderer.removeListener('ai:agent-event', listener);
   },
   onExternalIde(callback) {
     if (typeof callback !== 'function') return () => {};

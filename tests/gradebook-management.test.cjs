@@ -13,7 +13,7 @@ async function setup(t) {
   const w = createWorkspace(), store = new WorkspaceStore(filename, { create: true }); store.save(w, 0); store.close();
   const book = new Gradebook(filename, { shared: true });
   book.add({ session: newSession({ id: 's', name: '=테스트', className: '1', number: '1' }, w, { id: 'd', metadata: {} }), manifest: { id: 'submission', contentHash: 'hash', metadata: { distributionId: 'd', distributionHash: 'a'.repeat(64) } } }, w.id);
-  book.approve('s'); book.recordVerification('submission', { id: 'v', status: 'verified', score: 10 }); book.close();
+  book.recordVerification('submission', { id: 'v', status: 'verified', score: 10 }); book.close();
   const state = { response: 0, saveCanceled: false, target: path.join(root, 'export'), notices: [] }, handlers = new Map();
   registerGradebookHandlers({ handle: (channel, handler) => handlers.set(channel, handler) }, {
     showMessageBox: async options => { state.notices.push(options); return { response: state.response }; },

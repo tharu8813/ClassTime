@@ -44,8 +44,6 @@ test('교사 작업 화면 상단에 현재 수업과 문제 이름을 표시한
   root.append(explorer, editorArea);
   const ide = { element: root, editorArea, tabStrip: {}, breadcrumb: {},
     view() {}, clearView(name) { if (name === 'explorer') { explorer.replaceChildren(); return explorer; } },
-    clearAuthoringPanels() {}, clearStatement() {}, bindAuthoringPanels: () => () => {},
-    floating: () => false, focusFloating() {},
     setMenus() {}, setStatus() {}, setSubtitle() {}, sidebarHeading() {}, clearPanel: () => new Element('section') };
   const { renderTeacherWorkspace, flushWorkspace, disposeWorkspaceEditor } = await import('../src/teacher-workspace.mjs?heading-test');
   t.after(disposeWorkspaceEditor);

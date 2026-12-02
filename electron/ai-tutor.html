@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>AI 학습 도우미</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #1e1e1e; color: #d4d4d4; font: 13px/1.55 "Segoe UI", "Malgun Gothic", sans-serif; }
+  body { display: flex; flex-direction: column; }
+  header { padding: 10px 14px 8px; background: #252526; border-bottom: 1px solid #333; }
+  h1 { margin: 0; font-size: 14px; font-weight: 600; }
+  .sub { margin: 2px 0 0; color: #9d9d9d; font-size: 12px; }
+  .rules { margin: 8px 0 0; padding: 6px 10px; background: #2b2d31; border-left: 3px solid #4fc1ff; color: #c8c8c8; font-size: 12px; border-radius: 3px; }
+  .options { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; align-items: center; color: #9d9d9d; font-size: 12px; }
+  select { background: #3c3c3c; color: #d4d4d4; border: 1px solid #555; border-radius: 3px; padding: 2px 4px; font: inherit; max-width: 190px; }
+  main { flex: 1; overflow: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+  .msg { max-width: 92%; padding: 8px 11px; border-radius: 8px; white-space: pre-wrap; word-break: break-word; }
+  .msg.user { align-self: flex-end; background: #0e639c; color: #fff; }
+  .msg.assistant { align-self: flex-start; background: #2d2d30; border: 1px solid #3c3c3c; }
+  .msg.notice { align-self: center; background: transparent; color: #cca700; font-size: 12px; text-align: center; }
+  .msg pre { margin: 6px 0; padding: 6px 8px; background: #161616; border-radius: 4px; overflow: auto; white-space: pre; font: 12px Consolas, monospace; }
+  .msg code { font: 12px Consolas, monospace; background: #161616; padding: 0 3px; border-radius: 3px; }
+  .empty { color: #9d9d9d; text-align: center; margin: auto 10px; }
+  footer { padding: 10px 14px 12px; border-top: 1px solid #333; background: #252526; }
+  textarea { width: 100%; resize: vertical; min-height: 64px; max-height: 220px; background: #1e1e1e; color: #d4d4d4; border: 1px solid #555; border-radius: 4px; padding: 7px 8px; font: inherit; }
+  textarea:focus, select:focus, button:focus-visible { outline: 1px solid #007fd4; }
+  .row { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+  .row .spacer { flex: 1; color: #9d9d9d; font-size: 12px; }
+  button { border: 0; border-radius: 3px; padding: 6px 12px; font: inherit; cursor: pointer; background: #3a3d41; color: #e0e0e0; }
+  button.primary { background: #0e639c; color: #fff; }
+  button:disabled { opacity: .5; cursor: default; }
+  .plan { color: #89d185; }
+  .plan button { padding: 1px 6px; font-size: 12px; background: transparent; color: #4fc1ff; text-decoration: underline; }
+  .error { color: #f48771; font-size: 12px; margin-top: 6px; min-height: 1em; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">AI 학습 도우미</h1>
+  <p class="sub" id="lesson"></p>
+  <p class="rules">AI는 정답이나 풀이 코드를 알려 주지 않아요. 막힌 부분을 물어보면 개념과 다음 단계를 함께 생각해 줍니다. 질문과 답변은 학습 기록에 남습니다.</p>
+  <div class="options">
+    <label>AI <select id="service" aria-label="사용할 AI"></select></label>
+    <label>모델 <select id="model" aria-label="AI 모델"></select></label>
+    <label>노력 <select id="effort" aria-label="노력 레벨"></select></label>
+    <span class="plan" id="plan" hidden>Using ChatGPT plan · ChatGPT 요금제 사용 중 <button type="button" id="usage">Manage usage</button></span>
+  </div>
+</header>
+<p class="msg notice" id="connect" hidden>이 AI는 아직 연결하지 않았습니다. 다른 AI를 고르거나, 학생 앱의 [앱 설정 &gt; AI 도우미]에서 내 계정을 연결하세요.</p>
+<main id="log" aria-live="polite"><p class="empty" id="empty">예) "예제 2에서 왜 출력이 다르게 나오는지 모르겠어요", "이 오류 메시지가 무슨 뜻이에요?"</p></main>
+<footer>
+  <textarea id="question" maxlength="2000" placeholder="막힌 부분을 구체적으로 물어보세요. (Ctrl+Enter로 보내기)" aria-label="AI에게 질문"></textarea>
+  <div class="error" id="error" role="alert"></div>
+  <div class="row">
+    <button type="button" id="reset">새 대화</button>
+    <span class="spacer" id="remaining"></span>
+    <button type="button" id="cancel" hidden>취소</button>
+    <button type="button" class="primary" id="send">질문하기</button>
+  </div>
+</footer>
+<script>
+const api = window.classTimeTutor;
+const $ = id => document.getElementById(id);
+const log = $('log'), question = $('question'), send = $('send'), errorBox = $('error');
+let provider = 'claude', busy = false, status = null;
+// The student's own choice (service · model · effort), remembered in their AI preferences for next time.
+function fillModels() {
+  provider = $('service').value;
+  const current = status.providers.find(p => p.id === provider), model = $('model');
+  const chosen = status.preferences.models[provider];
+  const models = [...(current?.models || [])];
+  if (chosen && !models.some(([id]) => id === chosen)) models.unshift([chosen, chosen]);
+  if (!models.length) models.push(['', current?.kind === 'oauth' ? 'ChatGPT 연결 후 선택' : '기본 모델']);
+  model.replaceChildren(...models.map(([id, label]) => { const option = document.createElement('option'); option.value = id; option.textContent = label; return option; }));
+  model.value = chosen || models[0][0];
+  $('plan').hidden = !(current?.kind === 'oauth' && current.loggedIn);
+  $('connect').hidden = !!current?.loggedIn;
+  send.disabled = busy || !current?.loggedIn;
+}
+async function remember(change) {
+  try { status = await api.invoke('ai:tutor-remember', change); } catch { /* keep this window's choice */ }
+}
+
+// Plain text with ``` code blocks and `inline code`; everything is set as text (no HTML from the AI).
+function render(text) {
+  const box = document.createDocumentFragment();
+  const parts = String(text).split(/```[^\n]*\n?/);
+  parts.forEach((part, index) => {
+    if (index % 2) { const pre = document.createElement('pre'); pre.textContent = part.replace(/\n$/, ''); box.append(pre); return; }
+    part.split(/(`[^`\n]+`)/).forEach(piece => {
+      if (/^`[^`\n]+`$/.test(piece)) { const code = document.createElement('code'); code.textContent = piece.slice(1, -1); box.append(code); }
+      else box.append(document.createTextNode(piece.replace(/\*\*([^*]+)\*\*/g, '$1')));
+    });
+  });
+  return box;
+}
+function add(role, text) {
+  $('empty')?.remove();
+  const item = document.createElement('div');
+  item.className = `msg ${role}`;
+  item.append(role === 'assistant' ? render(text) : document.createTextNode(text));
+  log.append(item); log.scrollTop = log.scrollHeight;
+  return item;
+}
+function setBusy(value) {
+  busy = value; send.disabled = value || !status?.providers.find(p => p.id === provider)?.loggedIn; question.disabled = value; $('reset').disabled = value; $('cancel').hidden = !value;
+  send.textContent = value ? '답변을 생각하는 중…' : '질문하기';
+}
+function showRemaining(count) { $('remaining').textContent = Number.isFinite(count) ? `남은 질문 ${Math.max(0, count)}회` : ''; }
+
+async function load() {
+  try {
+    const info = await api.invoke('ai:tutor-info');
+    document.title = `AI 학습 도우미 · ${info.title}`;
+    $('title').textContent = info.title; $('lesson').textContent = info.lesson || '';
+    status = info.status;
+    const service = $('service'), effort = $('effort');
+    for (const p of status.providers) { const option = document.createElement('option'); option.value = p.id; option.textContent = `${p.label}${p.loggedIn ? '' : ' (연결 필요)'}`; service.append(option); }
+    // Start with a connected service: the saved choice if it is connected, otherwise the first connected one.
+    const saved = status.providers.find(p => p.id === status.preferences.provider);
+    service.value = saved?.loggedIn ? saved.id : (status.providers.find(p => p.loggedIn) || saved || status.providers[0]).id;
+    for (const [id, label] of status.efforts) { const option = document.createElement('option'); option.value = id; option.textContent = label; effort.append(option); }
+    effort.value = status.preferences.effort;
+    fillModels();
+    for (const item of info.history) add(item.role, item.content);
+    showRemaining(info.remaining);
+  } catch (error) { errorBox.textContent = error.message; send.disabled = true; }
+}
+async function ask() {
+  const text = question.value.trim();
+  if (!text || busy) return;
+  errorBox.textContent = '';
+  add('user', text); question.value = '';
+  setBusy(true);
+  try {
+    const answer = await api.invoke('ai:tutor-ask', { question: text, provider, model: $('model').value, effort: $('effort').value });
+    add(answer.blocked ? 'notice' : 'assistant', answer.reply);
+    showRemaining(answer.remaining);
+  } catch (error) {
+    errorBox.textContent = String(error.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+  } finally { setBusy(false); question.focus(); }
+}
+send.addEventListener('click', ask);
+question.addEventListener('keydown', event => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); ask(); } });
+$('service').addEventListener('change', async () => { await remember({ provider: $('service').value }); fillModels(); });
+$('model').addEventListener('change', () => { if ($('model').value) remember({ models: { [provider]: $('model').value } }); });
+$('effort').addEventListener('change', () => remember({ effort: $('effort').value }));
+$('usage').addEventListener('click', () => api.invoke('ai:open-usage').catch(() => {}));
+$('cancel').addEventListener('click', () => api.invoke('ai:tutor-cancel').catch(() => {}));
+$('reset').addEventListener('click', async () => {
+  try { await api.invoke('ai:tutor-reset'); log.replaceChildren(); add('notice', '새 대화를 시작했습니다. 학습 기록에는 이전 질문도 남아 있습니다.'); }
+  catch (error) { errorBox.textContent = error.message; }
+});
+load();
+</script>
+</body>
+</html>

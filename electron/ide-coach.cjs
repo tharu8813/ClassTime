@@ -51,7 +51,7 @@ function showIdeCoach({ title, steps, ide }) {
   const win = new BrowserWindow({
     ...size, frame: false, alwaysOnTop: true, skipTaskbar: true, resizable: false, minimizable: false, maximizable: false,
     show: false, backgroundColor: '#252526', autoHideMenuBar: true,
-    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: false }
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: false, devTools: !require('electron').app.isPackaged }
   });
   current = win;
   const { workArea } = screen.getPrimaryDisplay();

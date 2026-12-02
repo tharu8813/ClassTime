@@ -6,7 +6,7 @@ const fsSync = require('node:fs');
 const path = require('node:path');
 const classtimeFile = require('../core/classtime-file.cjs');
 const { createStudentFiles, TIMELINE_MERGE_MS } = require('../core/student-files.cjs');
-const { locate, sources, solutionFiles, updateCodes, beginAttempt, finishAttempt, feedback, updateSession, availability, checkMode, applyProjectScan } = require('../core/learning.cjs');
+const { keepCharges, locate, sources, solutionFiles, updateCodes, beginAttempt, finishAttempt, feedback, updateSession, availability, checkMode, applyProjectScan } = require('../core/learning.cjs');
 const { collectProject, splitScan, gradingFiles, layout, projectPathOf } = require('../core/external-ide/project-sync.cjs');
 const { judgeExternal } = require('../core/external-ide/judge.cjs');
 const { createProjectWatcher } = require('./project-watch.cjs');
@@ -507,7 +507,7 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
     sameView(target);
     const existing = requireSession();
     imported.session.profile = target.profile;
-    const restored = restoreSubmission(existing, imported.session);
+    const restored = keepCharges(existing, restoreSubmission(existing, imported.session));
     restored.profile = target.profile;
     target.replace(restored, 'result-restore'); remember(event); stopRuns(); watchProjects();
     return opened();
@@ -532,7 +532,7 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
     const decision = await dialog.showMessageBox({ type: 'question', buttons: ['복원', '취소'], defaultId: 1, cancelId: 1, message: '선택한 이전 작업으로 되돌릴까요? 지금 상태도 작업 기록에 남습니다.' });
     if (decision.response !== 0) return null;
     sameView(target);
-    for (const [id, progress] of Object.entries(previous.progress)) progress.bonusUsed ||= current.progress[id]?.bonusUsed === true;
+    keepCharges(current, previous);
     previous.profile = target.profile;
     target.replace(previous, 'undo-restore'); return display(previous);
   });
@@ -543,6 +543,26 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
       launchPath = allow(filename); notify('student:open-file', { path: launchPath }); return launchPath;
     },
     allow,
+    /**
+     * AI tutor (electron/ai-ipc.cjs): the problem as stored in the open .classtime, only when the teacher approved
+     * AI questions for it (problem.aiHelp) and it is unlocked. Files carry the student's current code.
+     */
+    aiProblem(problemId) {
+      if (!doc) return null;
+      const current = requireSession(), item = locate(current, problemId);
+      if (item.problem.aiHelp !== true) throw new Error('선생님이 이 문제에서는 AI 도우미를 허용하지 않았습니다.');
+      if (!item.progress.unlocked) throw new Error('아직 열리지 않은 문제입니다.');
+      return { workspaceId: current.workspace.id, lessonTitle: item.lesson.title, problem: structuredClone(item.problem), settings: item.settings,
+        files: isQuiz(item.problem) ? [] : sources(current, item.problem).map(({ path: filePath, content, readOnly }) => ({ path: filePath, content, readOnly })) };
+    },
+    /** Whose AI accounts are in use: the open file's student profile (electron/ai-ipc.cjs), or null. */
+    aiOwner() { return doc ? doc.profile.id : null; },
+    recordAi(problemId, { title, text }) {
+      if (!doc) return false;
+      const current = requireSession(), item = locate(current, problemId);
+      doc.addTimeline(current.profile.id, current.workspace.id, item.problem.id, { kind: 'ai', title: String(title).slice(0, 160), text: String(text).slice(-16_000) });
+      return true;
+    },
     async close() { watcher.clear(); stopRuns(); execution?.abort(); const closing = doc; doc = null; await closing?.close(); },
     syncProject, runs, files
   };

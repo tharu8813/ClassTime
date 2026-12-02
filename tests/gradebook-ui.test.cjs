@@ -11,13 +11,19 @@ class Element extends EventTarget {
   find(predicate) { return this.all(predicate)[0]; }
   text() { return [this.textContent, ...this.children.map(node => node.text())].join(' '); }
 }
-test('공식 성적 화면은 승인 처리 이력과 점수 변화를 표시하고 반복 비교·빈 결과를 정리한다', async t => {
+test('성적 관리는 대시보드·학생 관리·제출 기록·통계 화면과 점수 변화·과제 확인을 제공한다', async t => {
   const original = { window: global.window, document: global.document, localStorage: global.localStorage };
   t.after(() => Object.assign(global, original));
   const runtime = { javaVersion: '21', isolated: true, platform: 'win32' };
-  const data = { students: [{ id: 's', name: '학생', className: '1', number: '1', status: 'approved' }, { id: 'alias', name: '다른 프로필', className: '1', number: '2', status: 'pending' }],
-    records: [2, 1].map(sequence => ({ id: 'r' + sequence, sequence, studentId: 's', profile: { name: '학생' }, score: sequence === 1 ? 0 : 10, status: 'verified', receivedAt: '2026-11-22T00:00:00Z' })),
-    approvals: [{ profile_id: 'missing', target_id: 'missing', action: 'reject', created_at: '2026-11-22T00:00:00Z' }, { profile_id: 'alias', target_id: 's', action: 'approve', created_at: '2026-11-21T01:00:00Z' }, { profile_id: 's', target_id: 's', action: 'approve', created_at: '2026-11-21T00:00:00Z' }] };
+  const summary = { total: 2, attempted: 1, correct: 1, wrong: 0, unattempted: 1, unavailable: 0, maxScore: 20 };
+  const data = { workspace: { title: '수업', lessons: [{ id: 'l', title: '1차시', problems: [{ id: 'p', title: '덧셈', points: 10 }, { id: 'q', title: '곱셈', points: 10 }] }] },
+    students: [{ id: 's', name: '학생', className: '1', number: '1', status: 'approved' }, { id: 'alias', name: '다른 프로필', className: '1', number: '2', status: 'approved' }],
+    records: [2, 1].map(sequence => ({ id: 'r' + sequence, sequence, studentId: 's', profile: { name: '학생' }, score: sequence === 1 ? 0 : 10, status: 'verified', receivedAt: '2026-11-22T00:00:00Z',
+      summary, problems: [{ problemId: 'p', state: 'correct', score: 10, maxScore: 10 }, { problemId: 'q', state: 'unattempted', score: 0, maxScore: 10 }] })) };
+  const detail = { id: 'r2', sequence: 2, receivedAt: '2026-11-22T00:00:00Z', score: 10, status: 'verified', profile: { name: '학생', className: '1', number: '1' }, summary,
+    lessons: [{ id: 'l', title: '1차시', problems: [{ id: 'p', title: '덧셈', points: 10, files: [{ id: 'f', path: 'Main.java', starter: 'start', content: 'final', readOnly: false }], project: null,
+      result: { state: 'correct', score: 10, maxScore: 10, error: null, details: [{ name: '예제 1', passed: true, message: '' }] },
+      attempts: [{ id: 'a', startedAt: '2026-11-21T00:00:00Z', status: 'finished', score: 5, passed: false, files: [{ id: 'f', path: 'Main.java', content: 'first try' }] }] }] }] };
   const comparison = { before: { sequence: 1, score: 0, status: 'verified', runtime }, after: { sequence: 2, score: 10, status: 'verified', runtime }, scoreChange: { delta: 10, notice: '' },
     files: [{ path: 'Main.java', beforePath: 'Old.java', afterPath: 'Main.java', before: 'before', after: 'after' }, { path: 'Deleted.java', beforePath: 'Deleted.java', afterPath: null, before: 'deleted', after: null }] };
   const requests = [];
@@ -25,16 +31,19 @@ test('공식 성적 화면은 승인 처리 이력과 점수 변화를 표시하
     requests.push({ channel, payload });
     if (channel === 'teacher:gradebook') return data;
     if (channel === 'teacher:compare') return comparison;
+    if (channel === 'teacher:submission-detail') return detail;
+    if (channel === 'teacher:submission-export') return { path: 'x.classresult' };
     if (['teacher:student-delete', 'teacher:submission-delete', 'teacher:export-csv'].includes(channel)) return null;
     throw new Error(channel);
   } } };
   const host = new Element('main'); global.document = { createElement: tag => new Element(tag), createElementNS: (_namespace, tag) => new Element(tag), getElementById: () => host, body: host }; global.localStorage = { getItem: () => null };
   const allocated = []; let currentModels;
-  const monaco = { editor: { createDiffEditor: () => ({ setModel(models) { currentModels = models; }, dispose() {} }), createModel(value) { const model = { value, disposed: false, dispose() { this.disposed = true; } }; allocated.push(model); return model; } } };
+  let viewerModel;
+  const monaco = { editor: { create: (_host, options) => { viewerModel = options.model; return { dispose() {} }; }, createDiffEditor: () => ({ setModel(models) { currentModels = models; }, dispose() {} }), createModel(value) { const model = { value, disposed: false, dispose() { this.disposed = true; } }; allocated.push(model); return model; } } };
   const { renderGradebook, disposeGradebook } = await import('../src/teacher-gradebook.mjs'); t.after(disposeGradebook);
   await renderGradebook(host, monaco);
-  for (const text of ['학생 승인 처리 이력 (3)', '신규 학생 승인', '기존 학생 연결', '등록 거절', '학생 정보 없음', '연결 대상: 1반 1번 학생']) assert.ok(host.text().includes(text), text);
-  assert.equal(host.all(node => node.tag === 'time').length, 3);
+  for (const text of ['대시보드', '학생 관리', '제출 기록', '통계', '푼 문제 1/2 · 정답 1 · 오답 0', '문제별 현황', '덧셈', '50%']) assert.ok(host.text().includes(text), text);
+  assert.equal(host.text().includes('승인'), false, '승인 절차가 화면에 없다');
   const search = host.find(node => node.type === 'search');
   const recordCards = host.all(node => node.tag === 'article' && node.children.some(child => child.className === 'result-summary'));
   search.value = '다른 프로필';
@@ -70,7 +79,17 @@ test('공식 성적 화면은 승인 처리 이력과 점수 변화를 표시하
   await click(exportButton); assert.deepEqual(requests.at(-1), { channel: 'teacher:export-csv', payload: { scope: 'all' } });
   await click(host.find(node => node.textContent === '학생 기록 삭제')); assert.deepEqual(requests.at(-1), { channel: 'teacher:student-delete', payload: { id: 's' } });
   await click(host.find(node => node.textContent === '제출 기록 삭제')); assert.deepEqual(requests.at(-1), { channel: 'teacher:submission-delete', payload: { id: 'r2' } });
-  assert.ok(host.text().includes('학생 승인 처리 이력 (3)'), '삭제를 취소하면 화면을 유지한다');
-  data.approvals = []; data.records = []; const empty = new Element('main'); await renderGradebook(empty, monaco);
-  assert.ok(empty.text().includes('아직 승인 처리 이력이 없습니다.')); assert.ok(empty.text().includes('가져온 제출이 없습니다.'));
+  assert.ok(host.text().includes('문제별 현황'), '삭제를 취소하면 화면을 유지한다');
+  // 과제 확인: the submitted code, the student's earlier check, and the starter-code diff.
+  await click(host.find(node => node.textContent === '과제 확인'));
+  assert.deepEqual(requests.at(-1), { channel: 'teacher:submission-detail', payload: { id: 'r2' } });
+  for (const text of ['맞은 문제', '1차시 · 덧셈', '✔ 예제 1', '확인 1회']) assert.ok(host.text().includes(text), text);
+  assert.equal(viewerModel.value, 'final');
+  const moment = host.find(node => node.attributes['aria-label'] === '풀이 시점'); moment.value = 'attempt-0'; moment.dispatchEvent(new Event('change'));
+  assert.equal(viewerModel.value, 'first try');
+  await click(host.find(node => node.textContent === '이 시점 복원용 파일 저장'));
+  assert.deepEqual(requests.at(-1), { channel: 'teacher:submission-export', payload: { id: 'r2' } });
+  await click(host.find(node => node.textContent === '제출 기록으로 돌아가기'));
+  data.records = []; const empty = new Element('main'); await renderGradebook(empty, monaco);
+  assert.ok(empty.text().includes('가져온 제출이 없습니다.'));
 });

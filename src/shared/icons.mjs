@@ -15,7 +15,6 @@ const paths = {
   info: 'M22 12a10 10 0 1 0-20 0 10 10 0 1 0 20 0M12 7v.1m0 3v7',
   panel: 'M3 4h18v16H3zm0 10h18',
   dock: 'M3 5h18v14H3zm6 0v14m5-10 3 3-3 3',
-  popOut: 'M13 4h7v7m0-7-9 9m-2-7H4v14h14v-5',
   up: 'M12 20V4m-6 6 6-6 6 6',
   down: 'M12 4v16m-6-6 6 6 6-6',
   back: 'M20 12H4m6-6-6 6 6 6',
@@ -39,7 +38,8 @@ const paths = {
   database: 'M4 6c0-2 3.6-4 8-4s8 2 8 4-3.6 4-8 4-8-2-8-4zm0 0v12c0 2 3.6 4 8 4s8-2 8-4V6M4 12c0 2 3.6 4 8 4s8-2 8-4',
   trash: 'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',
   search: 'M17 10a7 7 0 1 0-14 0 7 7 0 1 0 14 0m-2 5 5 5',
-  chart: 'M4 3v17h17m-13-5v-4m5 4V6m5 9v-7'
+  chart: 'M4 3v17h17m-13-5v-4m5 4V6m5 9v-7',
+  sparkle: 'M12 3l2 5 5 2-5 2-2 5-2-5-5-2 5-2zm7 11 1 2 2 1-2 1-1 2-1-2-2-1 2-1z'
 };
 
 const namespace = 'http://www.w3.org/2000/svg';

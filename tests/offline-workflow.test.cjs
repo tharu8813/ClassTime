@@ -49,7 +49,7 @@ test('교사 배포(.classtime) → 학생 설정·풀이·서명된 제출 → 
   openPath = lessonFile;
   const info = await invokeStudent('student:file', { op: 'choose' });
   assert.equal(info.state, 'fresh');
-  const opened = await invokeStudent('student:file', { op: 'setup', path: info.path, identity, password: 'pw-1234' });
+  const opened = await invokeStudent('student:file', { op: 'setup', path: info.path, identity, password: '123456' });
   assert.equal(opened.session.workspace.lessons[0].problems[0].tests.length, 2);
   assert.equal(opened.file.profile.name, identity.name);
   const live = await invokeStudent('run:diagnose', { problemId: 'p' });
@@ -83,7 +83,7 @@ test('교사 배포(.classtime) → 학생 설정·풀이·서명된 제출 → 
   const [recent] = await invokeStudent('student:file', { op: 'recent' });
   assert.equal(recent.state, 'locked');
   await assert.rejects(invokeStudent('student:file', { op: 'login', path: recent.path, name: identity.name, password: 'wrong' }), /이름 또는 비밀번호/);
-  const again = await invokeStudent('student:file', { op: 'login', path: recent.path, name: identity.name, password: 'pw-1234' });
+  const again = await invokeStudent('student:file', { op: 'login', path: recent.path, name: identity.name, password: '123456' });
   assert.match(again.session.codes.main, /999/);
   assert.equal(again.session.progress.p.used, 3);
 
@@ -95,10 +95,10 @@ test('교사 배포(.classtime) → 학생 설정·풀이·서명된 제출 → 
   assert.equal(submission.signer.id, again.file.profile.id, '제출은 학습 파일의 학생 키로 서명됨');
   openPath = savePath;
   await invokeTeacher('teacher:import-results'); let book = await invokeTeacher('teacher:gradebook');
-  assert.equal(book.records[0].score, 0, '과거 정답 코드가 아닌 최신 999 출력 코드를 검증'); assert.equal(book.records[0].studentId, null);
+  assert.equal(book.records[0].score, 0, '과거 정답 코드가 아닌 최신 999 출력 코드를 검증'); assert.equal(book.records[0].studentId, submission.session.profile.id, '새 학생은 바로 등록');
   assert.equal(book.records[0].signature, 'signed');
   assert.ok(book.students[0].publicKey, '처음 받은 학생 공개 키를 기록');
-  await invokeTeacher('teacher:approve', { profileId: submission.session.profile.id }); book = await invokeTeacher('teacher:gradebook'); assert.equal(book.records[0].status, 'verified');
+  assert.equal(book.records[0].status, 'verified');
   await invokeTeacher('teacher:import-results'); assert.equal((await invokeTeacher('teacher:gradebook')).records.length, 1);
   // Current criteria: every test now expects 999, so the latest (999) code scores full marks.
   for (const item of saved.workspace.lessons[0].problems[0].tests) item.expectedOutput = '999\n';
@@ -152,8 +152,8 @@ test('배포 파일 보호, 학생 파일 다시 열기, 교사 비밀번호 재
   await assert.rejects(file('inspect', { path: course }), /수업 파일 열기/, '고르지 않은 경로는 열지 않음');
   openPath = course;
   const fresh = await file('choose');
-  await assert.rejects(file('setup', { path: fresh.path, identity: { name: '새 학생', grade: '1', className: '2', number: '14' }, password: '12' }), /4~128자/);
-  const opened = await file('setup', { path: fresh.path, identity: { name: '새 학생', grade: '1', className: '2', number: '14' }, password: 'first-pw' });
+  await assert.rejects(file('setup', { path: fresh.path, identity: { name: '새 학생', grade: '1', className: '2', number: '14' }, password: '12' }), /숫자 6자리/);
+  const opened = await file('setup', { path: fresh.path, identity: { name: '새 학생', grade: '1', className: '2', number: '14' }, password: '111111' });
   assert.deepEqual(opened.session.workspace.lessons[0].problems[0].tests.map(item => item.id), ['first', 'second']);
   await study('student:save', { codes: { source: '학생 작업' } });
 
@@ -169,7 +169,7 @@ test('배포 파일 보호, 학생 파일 다시 열기, 교사 비밀번호 재
   learning = registerLearningHandlers(api(handlers), dialog, dir, undefined, null, null, { kdf: FAST });
   const [recent] = await file('recent');
   assert.equal(recent.path, course);
-  const reopened = await file('login', { path: recent.path, name: '새 학생', password: 'first-pw' });
+  const reopened = await file('login', { path: recent.path, name: '새 학생', password: '111111' });
   assert.equal(reopened.session.codes.source, '학생 작업');
   cancelSave = false;
   const submitted = await study('student:submit', { workspaceId: workspace.id });
@@ -181,15 +181,15 @@ test('배포 파일 보호, 학생 파일 다시 열기, 교사 비밀번호 재
   await learning.close();
 
   // A forgotten password: the teacher's workspace resets it with its recovery key.
-  await assert.rejects(invoke('teacher:student-file', { op: 'reset', password: 'reset-pw' }), /먼저 학생 파일/);
+  await assert.rejects(invoke('teacher:student-file', { op: 'reset', password: '222222' }), /먼저 학생 파일/);
   openPath = original; await invoke('workspace:open');
   openPath = course;
   const student = await invoke('teacher:student-file', { op: 'open' });
   assert.equal(student.profile.name, '새 학생');
-  await invoke('teacher:student-file', { op: 'reset', password: 'reset-pw' });
+  await invoke('teacher:student-file', { op: 'reset', password: '222222' });
   learning = registerLearningHandlers(api(handlers), dialog, dir, undefined, null, null, { kdf: FAST });
-  await assert.rejects(file('login', { path: course, name: '새 학생', password: 'first-pw' }), /이름 또는 비밀번호/);
-  assert.equal((await file('login', { path: course, name: '새 학생', password: 'reset-pw' })).session.codes.source, '학생 작업');
+  await assert.rejects(file('login', { path: course, name: '새 학생', password: '111111' }), /이름 또는 비밀번호/);
+  assert.equal((await file('login', { path: course, name: '새 학생', password: '222222' })).session.codes.source, '학생 작업');
 
   // Another workspace with the same title does not take this workspace's submissions.
   savePath = other;
@@ -212,9 +212,8 @@ test('배포 파일 보호, 학생 파일 다시 열기, 교사 비밀번호 재
   assert.equal(book.records.length, 1);
   assert.equal(book.records[0].profile.name, '새 학생');
   assert.equal(book.records[0].signature, 'signed');
-  await invoke('teacher:approve', { profileId: archived.session.profile.id });
 
-  // A submission for the same student ID signed with another key (made from another file) waits for approval.
+  // A submission for the same student ID signed with another key (made from another file) is recorded and flagged.
   const { createSubmission } = require('../core/submission.cjs');
   const crypto = require('node:crypto'), keys = crypto.generateKeyPairSync('ed25519');
   const forged = { id: archived.session.profile.id, publicKey: keys.publicKey.export({ format: 'der', type: 'spki' }).toString('base64'),
@@ -228,5 +227,5 @@ test('배포 파일 보호, 학생 파일 다시 열기, 교사 비밀번호 재
   book = await invoke('teacher:gradebook');
   const flagged = book.records.find(record => record.id === added.id);
   assert.equal(flagged.signature, 'key-changed');
-  assert.equal(flagged.studentId, null, '승인된 학생이라도 다른 키의 제출은 다시 승인 필요');
+  assert.equal(flagged.studentId, archived.session.profile.id, '다른 키의 제출도 기록하되 표시한다');
 });

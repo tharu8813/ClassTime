@@ -8,7 +8,7 @@
 const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
 const path = require('node:path');
-const { randomUUID } = require('node:crypto');
+const { randomUUID, createHash } = require('node:crypto');
 const file = require('./classtime-file.cjs');
 const { newSession, recoverPending, profile: checkProfile } = require('./learning.cjs');
 const { writeAtomic } = require('./atomic-file.cjs');
@@ -19,8 +19,8 @@ const LOGIN_FAILURES = 5, LOGIN_LOCK_MS = 30_000;
 const assert = (value, message) => { if (!value) throw new Error(message); };
 
 class StudentDocument {
-  constructor({ filename, header, dek, data, recoveryDir, write = writeAtomic, kdf = file.SCRYPT, onSaved = () => {}, onError = () => {} }) {
-    Object.assign(this, { filename, header, dek, data, recoveryDir, write, kdf, onSaved, onError });
+  constructor({ filename, header, dek, data, recoveryDir, write = writeAtomic, kdf = file.SCRYPT, onSaved = () => {}, onError = () => {}, onWritten = () => {} }) {
+    Object.assign(this, { filename, header, dek, data, recoveryDir, write, kdf, onSaved, onError, onWritten });
     this.timer = null; this.saving = Promise.resolve(); this.dirty = false; this.closed = false; this.lastRecovery = 0; this.failed = null;
     this.nextTimelineId = Math.max(0, ...data.timeline.map(e => e.id || 0)) + 1;
   }
@@ -93,6 +93,7 @@ class StudentDocument {
       try {
         await this.write(this.filename, buffer);
         this.failed = null;
+        try { this.onWritten(this); } catch { /* the check ledger is best effort */ }
         if (Date.now() - this.lastRecovery > RECOVERY_EVERY_MS) await this.keepRecovery(buffer).catch(() => {});
         this.onSaved({ at: new Date().toISOString() }); return { saved: true };
       } catch (error) {
@@ -134,8 +135,33 @@ class StudentDocument {
  * @param keyring  { available(): boolean, encrypt(Buffer) → Buffer, decrypt(Buffer) → Buffer } — Electron safeStorage
  *                 (DPAPI on Windows: only this Windows account on this PC can decrypt). Tests pass a fake.
  */
+/**
+ * Check chances spent per problem, as far as they are settled (a pending check is not counted yet: a system error
+ * gives it back). Problems moved to `archived` by a lesson update keep their count under the same ID.
+ */
+function spentChecks(session) {
+  const spent = {};
+  const note = (id, progress) => {
+    if (!progress || typeof id !== 'string') return;
+    const pending = (progress.attempts || []).filter(a => a.status === 'pending');
+    const used = Math.max(0, (Number.isInteger(progress.used) ? progress.used : 0) - pending.filter(a => !a.bonus).length);
+    const bonusUsed = progress.bonusUsed === true && !pending.some(a => a.bonus);
+    const seen = spent[id] || { used: 0, bonusUsed: false };
+    spent[id] = { used: Math.max(seen.used, used), bonusUsed: seen.bonusUsed || bonusUsed };
+  };
+  for (const [id, progress] of Object.entries(session.progress || {})) note(id, progress);
+  for (const item of session.archived || []) if (item?.problem && item.progress) note(item.problem.id, item.progress);
+  return spent;
+}
+
 function createStudentFiles({ userData, keyring = null, write = writeAtomic, kdf = file.SCRYPT, now = () => Date.now() }) {
   const recentFile = path.join(userData, 'recent-lessons.json'), keyringFile = path.join(userData, 'login-keys.json');
+  // Check ledger (anti rollback): the most check chances each student file has spent on this PC. Opening an older
+  // copy of the same file (copied back over the current one, or an old USB copy) cannot give used checks back.
+  // Keyed by a hash of the file's student ID and lesson ID: no names, no code.
+  const ledgerFile = path.join(userData, 'check-ledger.json');
+  const ledgerKey = header => createHash('sha256').update(JSON.stringify(['classtime-ledger/1', header.student.id, header.workspaceId])).digest('hex');
+  let ledgerWrite = Promise.resolve();
   const recoveryDir = path.join(userData, 'recovery');
   const failures = new Map();
   const readJson = (name, fallback) => { try { return JSON.parse(fsSync.readFileSync(name, 'utf8')); } catch { return fallback; } };
@@ -198,9 +224,40 @@ function createStudentFiles({ userData, keyring = null, write = writeAtomic, kdf
     return info;
   }
 
+  function readLedger() { const all = readJson(ledgerFile, {}); return all && typeof all === 'object' && !Array.isArray(all) ? all : {}; }
+  function recordChecks(doc) {
+    const key = ledgerKey(doc.header), spent = spentChecks(doc.data.session);
+    ledgerWrite = ledgerWrite.catch(() => {}).then(async () => {
+      const all = readLedger(), entry = all[key] && typeof all[key] === 'object' ? all[key] : {};
+      let changed = !all[key];
+      for (const [id, { used, bonusUsed }] of Object.entries(spent)) {
+        const seen = entry[id] || {};
+        const next = { used: Math.max(Number.isInteger(seen.used) ? seen.used : 0, used), bonusUsed: seen.bonusUsed === true || bonusUsed };
+        if (next.used !== seen.used || next.bonusUsed !== seen.bonusUsed) { entry[id] = next; changed = true; }
+      }
+      if (changed) { all[key] = entry; await writeAtomic(ledgerFile, JSON.stringify(all)); }
+    }).catch(() => {});
+    return ledgerWrite;
+  }
+  /** Raise the opened file's used checks to what this PC has seen for the same student file. */
+  function applyLedger(doc) {
+    const entry = readLedger()[ledgerKey(doc.header)];
+    if (!entry || typeof entry !== 'object') return;
+    let raised = false;
+    const raise = (id, progress) => {
+      const seen = entry[id]; if (!seen || !progress) return;
+      if (Number.isInteger(seen.used) && seen.used > progress.used) { progress.used = Math.min(seen.used, 1000); raised = true; }
+      if (seen.bonusUsed === true && !progress.bonusUsed) { progress.bonusUsed = true; raised = true; }
+    };
+    const session = doc.data.session;
+    for (const [id, progress] of Object.entries(session.progress || {})) raise(id, progress);
+    for (const item of session.archived || []) if (item?.problem && item.progress) raise(item.problem.id, item.progress);
+    if (raised) doc.changed();
+  }
+
   function document(filename, parsed, dek, data) {
-    const doc = new StudentDocument({ filename: path.resolve(filename), header: parsed.header, dek, data, recoveryDir, write, kdf });
-    doc.recover(); return doc;
+    const doc = new StudentDocument({ filename: path.resolve(filename), header: parsed.header, dek, data, recoveryDir, write, kdf, onWritten: recordChecks });
+    doc.recover(); applyLedger(doc); return doc;
   }
 
   /**
@@ -266,4 +323,4 @@ function createStudentFiles({ userData, keyring = null, write = writeAtomic, kdf
   return { recent, remember, forgetRecent, inspect, setup, login, openRemembered, logout, rememberLogin, isRemembered, canRemember, recoveryDir };
 }
 
-module.exports = { createStudentFiles, StudentDocument, TIMELINE_LIMIT, TIMELINE_MERGE_MS, SNAPSHOT_LIMIT };
+module.exports = { createStudentFiles, spentChecks, StudentDocument, TIMELINE_LIMIT, TIMELINE_MERGE_MS, SNAPSHOT_LIMIT };

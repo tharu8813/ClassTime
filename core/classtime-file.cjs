@@ -10,12 +10,15 @@
 const crypto = require('node:crypto');
 const { gzipSync, gunzipSync } = require('node:zlib');
 const { normalizeWorkspace } = require('./workspace.cjs');
+const { AI_NOTICE } = require('./ai-guard.cjs');
 
 const MAGIC = Buffer.from('CLASSTIME', 'ascii');
 const FORMAT = 2;
 const KIND = 'classtime.lesson';
 const LIMITS = Object.freeze({ header: 256 * 1024, body: 80_000_000, expanded: 200_000_000 });
-const SCRYPT = Object.freeze({ N: 1 << 15, r: 8, p: 1 });
+// New passwords are wrapped with N = 2^16 (about twice the work of 2^15 per guess): the 4-character minimum stays,
+// but trying every short password against a copied file takes longer. Files keep the cost they were saved with.
+const SCRYPT = Object.freeze({ N: 1 << 16, r: 8, p: 1 });
 const assert = (value, message) => { if (!value) throw new Error(message); };
 const sha = data => crypto.createHash('sha256').update(data).digest('hex');
 const b64 = buffer => Buffer.from(buffer).toString('base64');
@@ -28,7 +31,9 @@ class AuthError extends Error { constructor() { super('이름 또는 비밀번�
 function isClassTimeFile(buffer) { return Buffer.isBuffer(buffer) && buffer.length > MAGIC.length + 5 && buffer.subarray(0, MAGIC.length).equals(MAGIC); }
 
 function encode(header, body) {
-  const json = Buffer.from(JSON.stringify(header), 'utf8');
+  // The AI-assistant notice (core/ai-guard.cjs) comes first in the plaintext header of every .classtime file.
+  const { notice, ...rest } = header;
+  const json = Buffer.from(JSON.stringify({ notice: AI_NOTICE, ...rest }), 'utf8');
   assert(json.length <= LIMITS.header && body.length <= LIMITS.body, '수업 파일이 너무 큽니다.');
   const prefix = Buffer.alloc(MAGIC.length + 5);
   MAGIC.copy(prefix); prefix.writeUInt8(FORMAT, MAGIC.length); prefix.writeUInt32BE(json.length, MAGIC.length + 1);
@@ -79,7 +84,7 @@ function publicOnly(workspace) {
 function encodeFresh({ workspace, distribution, recoveryKey = null }) {
   const lesson = publicOnly(normalizeWorkspace(workspace));
   assert(distribution && typeof distribution.id === 'string' && /^[a-f0-9]{64}$/.test(distribution.contentHash || ''), '배포 정보 오류');
-  const body = gzipSync(Buffer.from(JSON.stringify({ workspace: lesson, distribution }), 'utf8'));
+  const body = gzipSync(Buffer.from(JSON.stringify({ notice: AI_NOTICE, workspace: lesson, distribution }), 'utf8'));
   return encode({ kind: KIND, state: 'fresh', workspaceId: lesson.id, title: lesson.title, distributionId: distribution.id,
     contentVersion: distribution.metadata?.contentVersion ?? 1, bodyHash: sha(body), createdAt: new Date().toISOString(),
     ...(recoveryKey ? { recoveryKey } : {}) }, body);
@@ -94,8 +99,11 @@ function readFresh(parsed) {
 
 // ----------------------------------------------------------------------------------------- locking
 const normalizeName = name => String(name ?? '').normalize('NFC').trim();
+// New passwords (first setup, change, teacher reset, carrying over old work) are exactly 6 digits. Logging in does
+// not check the format, so files locked earlier with a 4~128-character password still open with that password.
+const PASSWORD_PATTERN = /^[0-9]{6}$/;
 function checkPassword(password) {
-  assert(typeof password === 'string' && password.length >= 4 && password.length <= 128, '비밀번호는 4~128자로 정하세요.');
+  assert(typeof password === 'string' && PASSWORD_PATTERN.test(password), '비밀번호는 숫자 6자리로 정하세요.');
   return password;
 }
 function passwordKey(name, password, kdf) {
@@ -232,4 +240,4 @@ function verify(publicKey, signature, fields) {
 }
 
 module.exports = { MAGIC, FORMAT, KIND, LIMITS, SCRYPT, AuthError, isClassTimeFile, parse, encodeFresh, readFresh, lockFresh,
-  unlockWithPassword, decrypt, encodeLocked, rewrap, rekey, recoverKey, createRecoveryKeyPair, keyId, sign, verify, normalizeName, checkPassword };
+  unlockWithPassword, decrypt, encodeLocked, rewrap, rekey, recoverKey, createRecoveryKeyPair, keyId, sign, verify, normalizeName, checkPassword, PASSWORD_PATTERN };

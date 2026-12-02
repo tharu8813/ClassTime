@@ -49,7 +49,7 @@ test('학생 앱은 수업 파일 열기 화면으로 시작하고, 처음 연 �
     if (channel === 'student:file' && payload.op === 'launch') return null;
     if (channel === 'student:file' && ['recent', 'legacy-list'].includes(payload.op)) return [];
     if (channel === 'student:file' && payload.op === 'setup') {
-      if (payload.password === 'wrong-for-test') throw new Error('일부러 낸 오류');
+      if (payload.password === '999999') throw new Error('일부러 낸 오류');
       return { ok: payload };
     }
     throw new Error(channel);
@@ -77,19 +77,19 @@ test('학생 앱은 수업 파일 열기 화면으로 시작하고, 처음 연 �
   assert.equal(input('name').focused, true);
   form.dispatchEvent(new Event('submit', { cancelable: true }));
   assert.match(error.textContent, /빈 칸/);
-  Object.entries({ name: ' 홍길동 ', grade: '2', className: '3', number: '7', password: 'pw-1234', confirm: 'pw-12345' }).forEach(([key, value]) => { input(key).value = value; });
+  Object.entries({ name: ' 홍길동 ', grade: '2', className: '3', number: '7', password: '123456', confirm: '123457' }).forEach(([key, value]) => { input(key).value = value; });
   form.dispatchEvent(new Event('submit', { cancelable: true }));
   assert.match(error.textContent, /비밀번호 확인/);
-  input('confirm').value = 'pw-1234'; input('password').value = 'pw-1234';
+  input('confirm').value = '123456'; input('password').value = '123456';
   form.dispatchEvent(new Event('submit', { cancelable: true }));
   const result = await pending;
-  assert.deepEqual(result.ok, { op: 'setup', path: info.path, identity: { name: '홍길동', grade: '2', className: '3', number: '7' }, password: 'pw-1234', remember: false });
+  assert.deepEqual(result.ok, { op: 'setup', path: info.path, identity: { name: '홍길동', grade: '2', className: '3', number: '7' }, password: '123456', remember: false });
 
   // A failed request keeps the dialog open with the error and clears the password.
   const retry = askSetup(info, window.classTime.invoke);
   const again = document.body.find(node => node.tag === 'form');
   const field = name => again.find(node => node.tag === 'input' && node.name === name);
-  Object.entries({ name: '홍길동', grade: '2', className: '3', number: '7', password: 'wrong-for-test', confirm: 'wrong-for-test' }).forEach(([key, value]) => { field(key).value = value; });
+  Object.entries({ name: '홍길동', grade: '2', className: '3', number: '7', password: '999999', confirm: '999999' }).forEach(([key, value]) => { field(key).value = value; });
   again.dispatchEvent(new Event('submit', { cancelable: true }));
   await flush();
   assert.equal(document.body.find(node => node.tag === 'dialog')?.open, true);
@@ -152,8 +152,8 @@ test('다른 문제를 고르면 창틀은 그대로 두고 내용만 바꾼다'
   const original = { window: global.window, document: global.document, localStorage: global.localStorage, classtimeSettingsScope: global.classtimeSettingsScope };
   t.after(() => Object.assign(global, original));
   const second = {
-    id: 'p2', title: '차 구하기', description: '빼기', points: 5, type: 'short',
-    files: [], tests: [], settings: {}, quiz: { answers: ['2'] }
+    id: 'p2', title: '차 구하기', description: '빼기', points: 5, type: 'console',
+    files: [{ id: 'f2', path: 'Sub.java', content: 'class Sub {}' }], tests: [], settings: { language: 'java' }
   };
   const first = {
     id: 'p1', title: '합 구하기', description: '더하기', points: 10, type: 'console',
@@ -195,6 +195,4 @@ test('다른 문제를 고르면 창틀은 그대로 두고 내용만 바꾼다'
   for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
   assert.equal(host.children.find(node => String(node.className).includes('ide')), frame);
   assert.equal(host.find(node => node.dataset.view === 'properties').find(node => node.tag === 'h3').textContent, '차 구하기');
-  const quiz = host.find(node => node.className === 'quiz-workbench');
-  assert.ok(quiz?.find(node => node.className === 'ide-splitter ide-splitter-vertical'));
 });

@@ -18,6 +18,13 @@ if (!app.isPackaged && process.argv.includes('--classtime-vscode-debug')) {
   app.commandLine.appendSwitch('remote-debugging-port', '9222');
   app.commandLine.appendSwitch('remote-debugging-address', '127.0.0.1');
 }
+// Installed (packaged) apps refuse debugger switches: attaching Chrome DevTools or the Node inspector to the
+// student app would let anyone edit attempt counts, unlock problems or read the open file's data key.
+// Node-level switches (--inspect, NODE_OPTIONS, ELECTRON_RUN_AS_NODE) are also turned off by the
+// Electron fuses set at packaging time (config/electron-builder.cjs).
+const DEBUG_SWITCHES = ['remote-debugging-port', 'remote-debugging-pipe', 'remote-debugging-address', 'inspect', 'inspect-brk', 'inspect-port', 'js-flags'];
+if (app.isPackaged && (DEBUG_SWITCHES.some(name => app.commandLine.hasSwitch(name))
+  || process.argv.some(value => /^--(remote-debugging|inspect|js-flags)/i.test(value)))) app.exit(1);
 const ROLE = determineRole({ packaged: app.isPackaged });
 const APP_TITLE = ROLE === 'teacher' ? 'ClassTime Editor' : 'ClassTime Student';
 const APP_ICON = path.join(__dirname, 'icons', `${ROLE}.png`);
@@ -65,6 +72,7 @@ let toolchains = null; // ToolchainManager (core/toolchain/manager.cjs)
 let externalIde = null; // electron/external-ide-ipc.cjs service
 let dbService = null; // electron/db-ipc.cjs service (teacher authoring, student DB tools)
 let fileDialogs = dialog, settingsService = null, workspaceApi = null;
+let aiService = null; // electron/ai-ipc.cjs (optional AI help; docs/AI_ASSIST.md)
 let mainWindow = null, resetPending = null, resetClosing = false;
 const resetMarker = () => path.join(app.getPath('userData'), 'app-reset.json');
 
@@ -204,6 +212,19 @@ function allowPanelWindows(win) {
     child.webContents.on('will-frame-navigate', event => event.preventDefault());
   });
 }
+// Every page (main window, review, preview, panel pop-outs, IDE coach): no developer tools in installed apps
+// (Ctrl+Shift+I, F12 or a menu would otherwise open them), and no navigation away from the page it was
+// loaded with — a link or script cannot turn a ClassTime window into some other page with the same bridge.
+app.on('web-contents-created', (_event, contents) => {
+  if (app.isPackaged) contents.on('devtools-opened', () => contents.closeDevTools());
+  contents.on('will-navigate', (event, url) => {
+    try {
+      const target = new URL(url), current = new URL(contents.getURL());
+      if (target.protocol === current.protocol && target.host === current.host && target.pathname === current.pathname) return;
+    } catch { /* malformed: block */ }
+    event.preventDefault();
+  });
+});
 const COLOR = /^#[0-9a-f]{6}$/i;
 ipcMain.handle('window:chrome', (event, payload) => {
   const win = BrowserWindow.fromWebContents(event.sender);
@@ -314,9 +335,25 @@ async function registerHandlers() {
   } else {
     workspaceApi = require('./workspace-ipc.cjs').registerWorkspaceHandlers(ipcMain, fileDialogs, getToolchains, app.getPath('userData'), undefined, externalIde, dbService);
     require('./gradebook-ipc.cjs').registerGradebookHandlers(ipcMain, fileDialogs, workspaceApi, getToolchains, dbService);
+    // 과제 확인: one submission opens in its own window (one window per submission; reopening focuses it).
+    const reviewWindows = new Map();
+    ipcMain.handle('teacher:open-review', (event, p) => {
+      const id = String(p?.id || '');
+      if (!/^[\w-]{1,128}$/.test(id)) throw new Error('제출 ID 오류');
+      const existing = reviewWindows.get(id);
+      if (existing && !existing.isDestroyed()) { if (existing.isMinimized()) existing.restore(); existing.focus(); return true; }
+      const review = new BrowserWindow({ width: 1360, height: 900, minWidth: 900, minHeight: 600, backgroundColor: '#171b24', autoHideMenuBar: true,
+        title: 'ClassTime 과제 확인', icon: APP_ICON, ...windowChrome(),
+        webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, devTools: !app.isPackaged } });
+      reviewWindows.set(id, review);
+      review.on('closed', () => reviewWindows.delete(id));
+      review.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      review.loadURL(`${appPageUrl('teacher')}#review=${encodeURIComponent(id)}`).catch(() => { if (!review.isDestroyed()) review.close(); });
+      return true;
+    });
     require('./preview-ipc.cjs').registerPreviewHandlers(ipcMain, workspaceApi, getToolchains, parent => {
       const preview = new BrowserWindow({ parent, width: 1280, height: 900, minWidth: 960, minHeight: 640, backgroundColor: '#1e1e1e', autoHideMenuBar: true, ...windowChrome(),
-        webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, additionalArguments: ['--classtime-preview'] } });
+        webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, devTools: !app.isPackaged, additionalArguments: ['--classtime-preview'] } });
       allowPanelWindows(preview);
       preview.loadURL(appPageUrl('student')).catch(async error => {
         if (preview.isDestroyed()) return;
@@ -328,10 +365,14 @@ async function registerHandlers() {
     // The old JSON lesson editor and result viewer are gone: lessons are published as .classtime from the
     // workspace, and .classresult files are imported into the gradebook (docs/FILE_FORMAT.md).
   }
+  // Optional AI help (docs/AI_ASSIST.md): sign-in in 앱 설정, teacher authoring help, the student tutor pop-up.
+  aiService = require('./ai-ipc.cjs').registerAiHandlers(ipcMain, { userData: app.getPath('userData'), role: ROLE, safeStorage, shell: require('electron').shell, BrowserWindow,
+    getMainWindow: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null), learning, log: message => settingsService?.log(message), appIcon: APP_ICON });
 }
-// Pages can never reach the network. The only network access in the app is the main-process
-// toolchain installer (core/toolchain/installer.cjs): user-initiated, pinned URLs, allowlisted
-// hosts, hash-verified — and never during learning, running or grading.
+// Pages can never reach the network. The main process goes online only for the toolchain installer
+// (core/toolchain/installer.cjs: user-initiated, pinned URLs, allowlisted hosts, hash-verified) and, when
+// someone signed in to an AI service in 앱 설정, for the AI requests they start (core/ai/providers.cjs:
+// the official Anthropic / OpenAI SDKs). Running and grading never use the network.
 function configureOffline() {
   const sess = session.defaultSession;
   sess.setPermissionRequestHandler((_w, _p, callback) => callback(false));
@@ -407,9 +448,9 @@ app.whenReady().then(async () => {
     width: 1380, height: 900, minWidth: 960, minHeight: 640, backgroundColor: '#1e1e1e', ...windowChrome(),
     title: APP_TITLE,
     autoHideMenuBar: true,
-    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true }
+    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, devTools: !app.isPackaged }
   });
-  win.on('closed', () => { if (resetPending) setImmediate(() => app.quit()); });
+  win.on('closed', () => { aiService?.closeTutors?.(); if (resetPending) setImmediate(() => app.quit()); });
   allowPanelWindows(win);
   win.webContents.on('console-message', event => { if (event.level === 'error') settingsService?.log(event.message); });
   win.webContents.on('render-process-gone', (_event, details) => settingsService?.log(`화면 프로세스 종료: ${details.reason}`));

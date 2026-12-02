@@ -11,10 +11,17 @@ import { createRunConsole, renderDiagnosticsList } from './shared/run-console.mj
 import { describeCheck } from './shared/check-result.mjs';
 import { isQuiz, newQuiz, renderQuizEditor, QUIZ_LABEL } from './shared/quiz.mjs';
 import { mountSaveHistory } from './shared/save-history.mjs';
+import { renderAiAuthoring } from './shared/ai-authoring.mjs';
 
 // This view owns the new local workspace format; legacy course editing stays independent.
 let state = null, timer = null, queue = Promise.resolve(), generation = 0, historyToken = 0;
 let refreshHistory = () => {};
+let rerenderWorkspace = () => {};
+let workspaceStateListener = null;
+// The mode switch outside this module needs to know whether a workspace is open: the
+// gradebook tab stays disabled until there is one.
+export function hasOpenWorkspace() { return !!state; }
+export function onWorkspaceStateChange(listener) { workspaceStateListener = listener; }
 let saveStatus = '워크스페이스를 생성하거나 열어 주세요.', statusNode = null, shellStatus = null;
 let closing = false, switching = false;
 let activeProblem = null, workbench = null, teacherRun = null;
@@ -193,6 +200,16 @@ function lessonDialog({ mode, lesson, inherited = {}, manage = null }) {
     name.input.focus?.(); name.input.select?.();
   });
 }
+/** AI 도우미 (src/shared/ai-assistant.mjs): the open workspace and the problem on screen, or null. */
+export function aiWorkspaceContext() { return state ? { workspace: structuredClone(state.workspace), activeProblemId: activeProblem } : null; }
+/** Takes over a workspace the AI changed (the same workspace only) and saves it like the teacher's own edits. */
+export function applyAiWorkspace(document) {
+  if (!state || !document || document.id !== state.workspace.id) return false;
+  state.workspace = structuredClone(document);
+  if (activeProblem && !document.lessons.some(lesson => lesson.problems.some(problem => problem.id === activeProblem))) activeProblem = null;
+  changed(); rerenderWorkspace();
+  return true;
+}
 export function disposeWorkspaceEditor() { disposeTestEditors(); teacherRun?.dispose(); teacherRun = null; workbench?.dispose(); workbench = null; }
 window.addEventListener('beforeunload', event => {
   if (!state || closing) return;
@@ -321,7 +338,9 @@ export function renderTeacherWorkspace(outer, monaco) {
   if (!ide) page.classList.add('workspace-page');
   (ide ? ide.editorArea : outer).append(page);
   let painted = false;
+  rerenderWorkspace = () => { if (page.isConnected) render(); };
   function render() {
+    workspaceStateListener?.(!!state);
     refreshHistory = () => {};
     if (painted) ide?.element.classList.add('ide-instant');
     painted = true;
@@ -374,8 +393,6 @@ export function renderTeacherWorkspace(outer, monaco) {
     statusNode = el('p', 'small-muted', saveStatus); statusNode.setAttribute('role', 'status');
     if (!ide) page.append(statusNode); else shellStatus(saveStatus);
     if (!state) {
-      ide?.clearAuthoringPanels();
-      ide?.clearStatement();
       const recent = el('section', 'result-cards workspace-recent');
       recent.append(el('h3', '', '최근 워크스페이스'));
       (ide ? navigation : page).append(recent);
@@ -625,8 +642,6 @@ ${result.path}`, 'success');
       paintHistory();
     } else historyHost.append(el('p', 'small-muted', '저장 이력을 열면 언제, 무엇이 바뀌었는지 보고 그 시점으로 되돌릴 수 있습니다.'));
     if (!activeProblem) {
-      ide?.clearAuthoringPanels();
-      ide?.clearStatement();
       canvas.append(el('p', 'muted', '문제를 추가하거나 선택하면 코드와 테스트를 편집할 수 있습니다.'));
       if (ide) {
         ide.editorArea.append(el('div', 'workspace-welcome empty-message muted', '탐색기에서 수업과 문제를 추가하세요.'));
@@ -647,34 +662,22 @@ ${result.path}`, 'success');
         const views = quiz ? { details: propertiesHost, tests: testHost } : { details: propertiesHost, code: codeHost, tests: testHost };
         const tabs = el('nav', 'authoring-nav'), buttons = new Map();
         tabs.setAttribute('aria-label', '문제 편집 영역');
-        const testTitle = quiz ? '정답 설정' : '채점 테스트';
-        for (const [id, title, icon] of quiz ? [['details', '문제 작성', 'book'], ['tests', testTitle, 'checkCircle']]
+        for (const [id, title, icon] of quiz ? [['details', '문제 작성', 'book'], ['tests', '정답 설정', 'checkCircle']]
           : [['details', '문제 작성', 'book'], ['code', '시작 코드', 'code'], ['tests', '채점 테스트', 'checkCircle']]) {
-          const button = action(title, () => {
-            showSection(id);
-            ide.focusFloating(`authoring-${id}`);
-          }, 'button subtle authoring-tab', icon);
+          const button = action(title, () => showSection(id), 'button subtle authoring-tab', icon);
           buttons.set(id, button); tabs.append(button);
         }
-        let updatePopupControl = () => {};
-        const syncSections = () => {
-          const id = authoringSection;
+        showSection = id => {
+          if (!views[id]) id = 'details';
+          authoringSection = ide.element.dataset.authoringSection = id;
           for (const [name, node] of Object.entries(views)) {
-            node.hidden = name !== id && !ide.floating(`authoring-${name}`);
+            node.hidden = name !== id;
             buttons.get(name).setAttribute('aria-pressed', String(name === id));
           }
           ide.tabStrip.hidden = id !== 'code';
           ide.breadcrumb.hidden = id !== 'code';
-          updatePopupControl();
-        };
-        showSection = id => {
-          authoringSection = ide.element.dataset.authoringSection = views[id] ? id : 'details';
-          syncSections();
         };
         ide.editorArea.append(tabs, propertiesHost, ...(quiz ? [] : [codeHost]), testHost);
-        updatePopupControl = ide.bindAuthoringPanels(tabs, buttons, {
-          details: { node: propertiesHost, title: '문제 작성' }, tests: { node: testHost, title: testTitle }
-        }, () => authoringSection, syncSections);
         if (quiz) testHost.append(el('h2', '', `정답 설정 · ${QUIZ_LABEL[problem.type]}`), el('p', 'muted', '학생은 실행 환경 없이 [정답 확인]으로 바로 채점받습니다. 학생용 수업 파일에는 정답이 암호화된 해시로만 들어갑니다.'));
         else testHost.append(el('h2', '', '채점 테스트'), el('p', 'muted', '학생이 [정답 확인]으로 돌려 보고, 제출물의 공식 채점에도 쓰는 테스트입니다.'));
         showSection(authoringSection);
@@ -744,8 +747,9 @@ ${result.path}`, 'success');
         const f = labeled(title, problem[key] || '', true); f.input.placeholder = placeholder; f.input.rows = 3;
         f.input.addEventListener('input', () => { problem[key] = f.input.value; changed(); }); notes.append(f.wrap);
       }
+      // The teacher's approval for the student AI tutor and quick requests for the AI 도우미 (docs/AI_ASSIST.md).
+      renderAiAuthoring(host, { problem, changed, card });
       if (quiz) {
-        ide?.clearStatement();
         exampleCard.hidden = true;
         renderQuizEditor(testHost, problem, { changed, card: (title, hint, className) => cardIn(testHost, title, hint, className),
           check: async values => { await flushWorkspace(); return api.invoke('workspace:execute', { lessonId: lesson.id, problemId: problem.id, mode: 'check', values }); } });

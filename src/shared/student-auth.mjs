@@ -4,10 +4,14 @@
 import { el } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 
-const field = ({ key, label, type = 'text', value = '', autocomplete = 'off', maxLength = 100, required = true, hint }) => {
+const field = ({ key, label, type = 'text', value = '', autocomplete = 'off', maxLength = 100, required = true, hint, inputMode, placeholder }) => {
   const wrap = el('label', `field auth-field auth-${key}`);
   const input = el('input', 'field-input');
   Object.assign(input, { type, value, maxLength, required, autocomplete, name: key, spellcheck: false });
+  if (inputMode) input.inputMode = inputMode;
+  if (placeholder) input.placeholder = placeholder;
+  // New passwords are 6 digits: other characters are dropped as they are typed or pasted.
+  if (inputMode === 'numeric' && maxLength === 6) input.addEventListener('input', () => { const digits = input.value.replace(/[^0-9]/g, '').slice(0, 6); if (digits !== input.value) input.value = digits; });
   wrap.append(el('span', 'field-label', label), input);
   if (hint) wrap.append(el('span', 'field-hint small-muted', hint));
   return { key, wrap, input };
@@ -83,9 +87,14 @@ export function formDialog({ title, lead, icon = 'lock', groups, checks = [], no
   });
 }
 
-const PASSWORD_HINT = '4자 이상. 이 파일을 열 때마다 이름과 함께 입력합니다.';
+// Passwords are 6 digits (core/classtime-file.cjs checkPassword). Login and "current password" fields stay free-form
+// so a file locked earlier with a longer password still opens.
+const PASSWORD_HINT = '숫자 6자리. 이 파일을 열 때마다 이름과 함께 입력합니다.';
+export const SIX_DIGITS = /^[0-9]{6}$/;
+const newPassword = (key, label, hint) => ({ key, label, type: 'password', autocomplete: 'new-password', maxLength: 6, inputMode: 'numeric', placeholder: '숫자 6자리', ...(hint ? { hint } : {}) });
+const currentPassword = (key, label) => ({ key, label, type: 'password', autocomplete: 'current-password', maxLength: 128, inputMode: 'numeric', placeholder: '숫자 6자리' });
 const passwordsMatch = (a, b) => (values) => {
-  if (values[a].length < 4) return { field: a, message: '비밀번호는 4자 이상이어야 합니다.' };
+  if (!SIX_DIGITS.test(values[a])) return { field: a, message: '비밀번호는 숫자 6자리로 정하세요.' };
   if (values[a] !== values[b]) return { field: b, message: '비밀번호 확인이 다릅니다.' };
   return null;
 };
@@ -100,8 +109,7 @@ export function askSetup(info, invoke, previous = {}) {
     groups: [
       [{ key: 'name', label: '이름', value: previous.name || '', autocomplete: 'name' }],
       [{ key: 'grade', label: '학년', value: previous.grade || '', maxLength: 20 }, { key: 'className', label: '반', value: previous.className || '' }, { key: 'number', label: '번호', value: previous.number || '' }],
-      [{ key: 'password', label: '비밀번호', type: 'password', autocomplete: 'new-password', maxLength: 128, hint: PASSWORD_HINT },
-        { key: 'confirm', label: '비밀번호 확인', type: 'password', autocomplete: 'new-password', maxLength: 128 }]
+      [newPassword('password', '비밀번호', PASSWORD_HINT), newPassword('confirm', '비밀번호 확인')]
     ],
     checks: [rememberCheck(info)],
     notes: ['이름·학년·반·번호는 제출 파일에 함께 기록됩니다. 비밀번호를 잊으면 선생님이 다시 설정해 줄 수 있습니다.'],
@@ -118,7 +126,7 @@ export function askLogin(info, invoke) {
   return formDialog({
     title: '로그인', icon: 'lock', submitLabel: '열기',
     lead: `「${info.title}」 학습 파일을 열려면 이 파일을 만든 학생의 이름과 비밀번호를 입력하세요.`,
-    groups: [[{ key: 'name', label: '이름', autocomplete: 'name' }], [{ key: 'password', label: '비밀번호', type: 'password', autocomplete: 'current-password', maxLength: 128 }]],
+    groups: [[{ key: 'name', label: '이름', autocomplete: 'name' }], [currentPassword('password', '비밀번호')]],
     checks: [rememberCheck(info), ...recovery],
     notes: ['비밀번호를 잊었으면 이 파일을 선생님께 보내 비밀번호를 다시 설정받으세요.'],
     submit: ({ name, password }, { remember, useRecovery }) => invoke('student:file', { op: 'login', path: info.path, name, password, remember, useRecovery: !!useRecovery })
@@ -129,9 +137,8 @@ export function askChangePassword(invoke) {
   return formDialog({
     title: '비밀번호 변경', icon: 'lock', submitLabel: '변경',
     lead: '새 비밀번호로 바꾸면 파일의 암호화 키도 새로 만듭니다. 이 PC 밖에 저장된 로그인은 더 이상 쓸 수 없습니다.',
-    groups: [[{ key: 'current', label: '지금 비밀번호', type: 'password', autocomplete: 'current-password', maxLength: 128 }],
-      [{ key: 'next', label: '새 비밀번호', type: 'password', autocomplete: 'new-password', maxLength: 128, hint: PASSWORD_HINT },
-        { key: 'confirm', label: '새 비밀번호 확인', type: 'password', autocomplete: 'new-password', maxLength: 128 }]],
+    groups: [[currentPassword('current', '지금 비밀번호')],
+      [newPassword('next', '새 비밀번호', PASSWORD_HINT), newPassword('confirm', '새 비밀번호 확인')]],
     validate: passwordsMatch('next', 'confirm'),
     submit: ({ current, next }) => invoke('student:file', { op: 'change-password', current, next })
   });
@@ -145,8 +152,7 @@ export function askLegacyConvert(item, invoke) {
     groups: [
       [{ key: 'name', label: '이름', value: item.profile?.name || '' }],
       [{ key: 'grade', label: '학년', maxLength: 20 }, { key: 'className', label: '반', value: item.profile?.className || '' }, { key: 'number', label: '번호', value: item.profile?.number || '' }],
-      [{ key: 'password', label: '비밀번호', type: 'password', autocomplete: 'new-password', maxLength: 128, hint: PASSWORD_HINT },
-        { key: 'confirm', label: '비밀번호 확인', type: 'password', autocomplete: 'new-password', maxLength: 128 }]
+      [newPassword('password', '비밀번호', PASSWORD_HINT), newPassword('confirm', '비밀번호 확인')]
     ],
     checks: [rememberCheck({ canRemember: item.canRemember })],
     validate: passwordsMatch('password', 'confirm'),
