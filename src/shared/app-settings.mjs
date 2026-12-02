@@ -1,7 +1,8 @@
-import { api, el, action, clear, toast } from './dom.mjs';
+import { api, el, action, clear, toast, confirmAction } from './dom.mjs';
 import { IDE_DEFAULTS, FONT_FAMILIES, EDITOR_LANGUAGES, EDITOR_LANGUAGE_LABELS, COLOR_KEYS, normalizeColor, readIdeSettings, writeIdeSettings, SHORTCUT_LABELS, shortcutIssues, validateShortcuts } from './ide-settings.mjs';
 import { renderRuntimeSettings } from './runtime-settings.mjs';
 import { renderDbCheck } from './db-check.mjs';
+import { openStartupWizard } from './startup-wizard.mjs';
 
 let active = null;
 function formatBytes(bytes) {
@@ -19,7 +20,7 @@ const SECTION_INFO = {
   runtime: '코드를 실행할 Java·Python·.NET을 설치하고, 인터넷이 없는 PC로 옮길 실행 환경 팩을 만듭니다.',
   database: '전국 대회와 같은 DB 설정인지 점검합니다.',
   storage: '파일 저장 대화상자의 시작 위치와 빌드 캐시를 관리합니다.',
-  advanced: '문제가 생겼을 때 상태를 확인합니다.'
+  advanced: '앱 상태를 검사하고 저장된 설정과 로컬 데이터를 초기화합니다.'
 };
 
 // One settings window for both apps. Changes stay in the form until [설정 저장]; runtime, DB,
@@ -31,7 +32,13 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
   let disposeRuntime = () => {};
   const cleanup = () => { if (cleaned) return; cleaned = true; disposeRuntime(); dialog.remove(); if (active === dialog) active = null; if (previous?.isConnected) previous.focus(); };
   const close = () => { dialog.close(); cleanup(); };
-  const requestClose = () => { if (dirty && !confirm('저장하지 않은 변경 사항이 있습니다. 저장하지 않고 닫을까요?')) return; close(); };
+  const requestClose = () => {
+    if (!dirty) { close(); return true; }
+    return confirmAction('저장하지 않은 설정을 버릴까요?', '저장하지 않고 닫기').then(confirmed => {
+      if (confirmed) close();
+      return confirmed;
+    });
+  };
   dialog.setAttribute('aria-label', '앱 설정');
   const feedback = el('p', 'field-warning settings-feedback'); feedback.setAttribute('role', 'alert');
   const showError = error => { feedback.textContent = error.message || String(error); feedback.scrollIntoView?.({ block: 'nearest' }); };
@@ -141,6 +148,12 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
     ? [['home', '학습 공간'], ['recent', '최근 수업 이어하기']]
     : [['workspace', '워크스페이스'], ['gradebook', '공식 성적']]);
   if (role === 'teacher' && !['workspace', 'gradebook'].includes(settings.teacherStart)) controls.get('teacherStart').value = 'workspace';
+  if (globalThis.classtimeSettingsScope !== 'preview') {
+    const guide = card(sections.get('general'), '도움말');
+    guide.append(settingAction('시작 마법사 다시 열기', async () => {
+      if (await requestClose()) return openStartupWizard(role);
+    }, 'button subtle compact', 'info'));
+  }
 
   // 모양과 편집기
   const appearance = section('appearance', '모양과 편집기', 'code');
@@ -170,27 +183,48 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
   const langCard = card(appearance, '언어별 스타일');
   langCard.append(el('p', 'small-muted settings-lang-note', '글꼴·탭·문법 색은 언어마다 저장됩니다. 비운 값은 공통 설정을 따릅니다. C와 C++는 문법 색을 함께 씁니다.'));
   const styles = structuredClone(settings.languageStyles);
-  let langId = 'java';
-  const langSelect = el('select', 'field-input');
-  for (const id of EDITOR_LANGUAGES) { const option = el('option', '', EDITOR_LANGUAGE_LABELS[id]); option.value = id; langSelect.append(option); }
-  row(langCard, '편집 언어', '이 언어의 편집기만 바꿉니다.', langSelect);
+  let langId = EDITOR_LANGUAGES[0];
+  const langTabs = el('div', 'settings-language-tabs'), langPanel = el('div');
+  langTabs.setAttribute('role', 'tablist');
+  langTabs.setAttribute('aria-label', '편집 언어');
+  langPanel.id = 'settings-language-panel';
+  langPanel.setAttribute('role', 'tabpanel');
+  const languageTabs = EDITOR_LANGUAGES.map((id, index) => {
+    const tab = el('button', 'button subtle', EDITOR_LANGUAGE_LABELS[id]);
+    tab.type = 'button';
+    tab.id = `settings-language-${id}`;
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-controls', langPanel.id);
+    tab.addEventListener('click', () => changeLanguage(id));
+    tab.addEventListener('keydown', event => {
+      const count = EDITOR_LANGUAGES.length;
+      const next = { ArrowLeft: (index + count - 1) % count, ArrowRight: (index + 1) % count, Home: 0, End: count - 1 }[event.key];
+      if (!Number.isInteger(next)) return;
+      event.preventDefault();
+      changeLanguage(EDITOR_LANGUAGES[next]);
+      languageTabs[next].focus();
+    });
+    return tab;
+  });
+  langTabs.append(...languageTabs);
+  langCard.append(langTabs, langPanel);
   const langFont = el('select', 'field-input');
   for (const [value, title] of [['inherit', '공통 글꼴'], ['cascadia', 'Cascadia Code'], ['consolas', 'Consolas'], ['d2coding', 'D2Coding']]) {
     const option = el('option', '', title); option.value = value; langFont.append(option);
   }
-  row(langCard, '이 언어 글꼴', '공통 글꼴을 그대로 쓰거나 이 언어만 바꿉니다.', langFont);
+  row(langPanel, '이 언어 글꼴', '공통 글꼴을 그대로 쓰거나 이 언어만 바꿉니다.', langFont);
   const langSize = el('input', 'field-input settings-number');
   langSize.type = 'number'; langSize.min = 10; langSize.max = 32; langSize.placeholder = '공통';
-  row(langCard, '이 언어 글꼴 크기', '비우면 공통 크기를 씁니다. 10~32', langSize);
+  row(langPanel, '이 언어 글꼴 크기', '비우면 공통 크기를 씁니다. 10~32', langSize);
   const tabSize = el('select', 'field-input');
   for (const [value, title] of [['2', '2칸'], ['4', '4칸'], ['8', '8칸']]) { const option = el('option', '', title); option.value = value; tabSize.append(option); }
-  row(langCard, '탭 너비', '이 언어에서 Tab이 차지하는 칸', tabSize);
+  row(langPanel, '탭 너비', '이 언어에서 Tab이 차지하는 칸', tabSize);
   const lineHeight = el('input', 'field-input settings-number');
   lineHeight.type = 'number'; lineHeight.min = 12; lineHeight.max = 48; lineHeight.placeholder = '자동';
-  row(langCard, '줄 간격', '비우면 글꼴에 맞춥니다. 12~48', lineHeight);
+  row(langPanel, '줄 간격', '비우면 글꼴에 맞춥니다. 12~48', lineHeight);
   const ligatures = el('input', 'settings-switch');
   ligatures.type = 'checkbox'; ligatures.setAttribute('role', 'switch');
-  row(langCard, '글자 묶음', '!= 와 => 같은 기호를 하나로 묶어 표시합니다.', ligatures);
+  row(langPanel, '글자 묶음', '!= 와 => 같은 기호를 하나로 묶어 표시합니다.', ligatures);
   const colorLabels = { keyword: '키워드 색', string: '문자열 색', comment: '주석 색', number: '숫자 색' };
   const colorGrid = el('div', 'settings-color-grid'), colorInputs = {};
   for (const key of COLOR_KEYS) {
@@ -202,7 +236,7 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
   }
   const langPreview = el('pre', 'settings-font-preview');
   langPreview.setAttribute('aria-hidden', 'true');
-  langCard.append(colorGrid, langPreview);
+  langPanel.append(colorGrid, langPreview);
   const usesSharedColors = () => langId === 'c' || langId === 'cpp';
   const readOptionalNumber = input => input.value.trim() === '' ? null : Number(input.value);
   function writeStyle() {
@@ -237,16 +271,28 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
     langPreview.append(token('int', 'keyword'), el('span', '', ' total = '), token('10', 'number'), el('span', '', '; '), token('// 점수', 'comment'));
   }
   function paintLanguageFields() {
+    languageTabs.forEach((tab, index) => {
+      const selected = EDITOR_LANGUAGES[index] === langId;
+      tab.tabIndex = selected ? 0 : -1;
+      tab.setAttribute('aria-selected', String(selected));
+      if (selected) langPanel.setAttribute('aria-labelledby', tab.id);
+    });
     const style = styles[langId];
     langFont.value = style.fontFamily;
-    langSize.value = style.fontSize ?? '';
+    langSize.value = style.fontSize == null ? '' : String(style.fontSize);
     tabSize.value = String(style.tabSize);
     lineHeight.value = style.lineHeight ? String(style.lineHeight) : '';
     ligatures.checked = style.fontLigatures !== false;
     for (const key of COLOR_KEYS) colorInputs[key].value = usesSharedColors() ? (styles.cpp[key] || styles.c[key] || '') : (style[key] || '');
     paintLanguagePreview();
   }
-  langSelect.addEventListener('change', () => { writeStyle(); writeColors(); langId = langSelect.value; paintLanguageFields(); });
+  function changeLanguage(id) {
+    if (langId === id) return;
+    writeStyle();
+    writeColors();
+    langId = id;
+    paintLanguageFields();
+  }
   for (const input of [langFont, tabSize]) input.addEventListener('change', () => { writeStyle(); markDirty(); paintLanguagePreview(); });
   ligatures.addEventListener('change', () => { writeStyle(); markDirty(); paintLanguagePreview(); });
   for (const input of [langSize, lineHeight]) input.addEventListener('input', () => { writeStyle(); markDirty(); paintLanguagePreview(); });
@@ -363,13 +409,40 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
     settingAction('데이터 무결성 검사', async () => { const result = await api.invoke('settings:check-data'); diagnostic.textContent = result.message; }, 'button subtle compact', 'checkCircle'));
   tools.append(diagnosticButtons, diagnostic);
   const danger = card(advanced, '초기화');
-  const resetLine = el('div', 'space-between settings-cache');
-  resetLine.append(el('span', 'small-muted', '화면·편집기·단축키 설정을 기본값으로 되돌립니다. 코드·진도·성적과 저장 위치는 그대로입니다.'),
-    settingAction('개인 화면·편집기 설정 초기화', () => {
-      if (!confirm('현재 프로필의 화면·편집기·단축키 설정을 초기화할까요? 코드·진도·성적과 저장 위치는 유지합니다.')) return;
+  const addReset = (host, label, detail, button) => {
+    const line = el('div', 'settings-row settings-reset-row'), copy = el('div', 'settings-row-text');
+    copy.append(el('span', 'settings-row-label', label), el('span', 'settings-row-hint', detail));
+    line.append(copy, button);
+    host.append(line);
+  };
+  addReset(danger, '현재 프로필의 개인 설정', '현재 프로필의 테마, 편집기, 단축키와 패널 배치를 기본값으로 복원합니다.',
+    settingAction('개인 화면·편집기 설정 초기화', async () => {
+      if (!await confirmAction('현재 프로필의 개인 설정을 초기화할까요?', '개인 설정 초기화', {
+        detail: '화면·편집기·단축키와 패널 배치를 기본값으로 되돌립니다.' })) return;
       writeIdeSettings(IDE_DEFAULTS); close(); toast('개인 설정을 초기화했습니다.', 'success');
-    }, 'button subtle compact danger-text', 'refresh'));
-  danger.append(resetLine);
+    }, 'button subtle compact', 'refresh'));
+  let resetting = false;
+  const reset = async id => {
+    if (resetting) return;
+    resetting = true;
+    try {
+      if (dirty && !await confirmAction('저장하지 않은 설정을 버리고 초기화할까요?', '초기화 계속')) return;
+      await api.invoke('settings:reset', id);
+    } finally { resetting = false; }
+  };
+  api.invoke('settings:reset-options').then(options => {
+    if (cleaned || !options.length) return;
+    for (const { id, label, detail } of options) {
+      const button = settingAction('초기화', () => reset(id), 'button subtle compact');
+      button.setAttribute('aria-label', `${label} 초기화`);
+      addReset(danger, label, detail, button);
+    }
+    const full = card(advanced, '완전 초기화');
+    toggleClass(full, 'settings-reset-danger', true);
+    addReset(full, '모든 초기화 항목을 한 번에 적용',
+      '위 항목을 모두 초기화하고 앱을 다시 시작합니다. 직접 저장한 수업·워크스페이스·제출 파일과 외부 DB는 보존됩니다.',
+      settingAction('완전 초기화', () => reset('all'), 'button danger compact', 'trash'));
+  }).catch(showError);
 
   const footer = el('footer', 'settings-footer'), footerButtons = el('div', 'row-buttons');
   footerButtons.append(settingAction('취소', requestClose, 'button subtle'), settingAction('설정 저장', () => {
@@ -378,10 +451,10 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
     writeStyle(); writeColors();
     for (const id of EDITOR_LANGUAGES) {
       const style = styles[id];
-      const showLanguage = focusId => { langId = focusId; langSelect.value = focusId; paintLanguageFields(); revealSection(sections.get('appearance')); };
-      if (style.fontSize != null && (!Number.isInteger(style.fontSize) || style.fontSize < 10 || style.fontSize > 32)) { showLanguage(id); langSize.focus(); throw new Error(`${EDITOR_LANGUAGE_LABELS[id]} 글꼴 크기는 비우거나 10~32 사이 정수로 입력하세요.`); }
-      if (style.lineHeight && (!Number.isInteger(style.lineHeight) || style.lineHeight < 12 || style.lineHeight > 48)) { showLanguage(id); lineHeight.focus(); throw new Error(`${EDITOR_LANGUAGE_LABELS[id]} 줄 간격은 비우거나 12~48 사이 정수로 입력하세요.`); }
-      for (const key of COLOR_KEYS) if (style[key] && !normalizeColor(style[key])) { showLanguage(id); colorInputs[key].focus(); throw new Error(`${EDITOR_LANGUAGE_LABELS[id]} ${colorLabels[key]}은 #RGB 또는 #RRGGBB 형식이어야 합니다.`); }
+      const showLanguage = () => { langId = id; paintLanguageFields(); revealSection(sections.get('appearance')); };
+      if (style.fontSize != null && (!Number.isInteger(style.fontSize) || style.fontSize < 10 || style.fontSize > 32)) { showLanguage(); langSize.focus(); throw new Error(`${EDITOR_LANGUAGE_LABELS[id]} 글꼴 크기는 비우거나 10~32 사이 정수로 입력하세요.`); }
+      if (style.lineHeight && (!Number.isInteger(style.lineHeight) || style.lineHeight < 12 || style.lineHeight > 48)) { showLanguage(); lineHeight.focus(); throw new Error(`${EDITOR_LANGUAGE_LABELS[id]} 줄 간격은 비우거나 12~48 사이 정수로 입력하세요.`); }
+      for (const key of COLOR_KEYS) if (style[key] && !normalizeColor(style[key])) { showLanguage(); colorInputs[key].focus(); throw new Error(`${EDITOR_LANGUAGE_LABELS[id]} ${colorLabels[key]}은 #RGB 또는 #RRGGBB 형식이어야 합니다.`); }
       for (const key of COLOR_KEYS) style[key] = normalizeColor(style[key]);
     }
     const delayValue = Number(delay.value);
@@ -397,7 +470,7 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
   footer.append(status, footerButtons);
   dialog.append(footer);
   dialog.addEventListener('close', cleanup);
-  dialog.addEventListener('cancel', event => { event.preventDefault(); requestClose(); });
+  dialog.addEventListener('cancel', event => { event.preventDefault(); Promise.resolve(requestClose()).catch(showError); });
   document.body.append(dialog);
   dialog.showModal();
   if (sections.has(focus)) revealSection(sections.get(focus)); else setActive('general');

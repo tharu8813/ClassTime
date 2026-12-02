@@ -16,6 +16,7 @@ import { readIdeSettings } from './shared/ide-settings.mjs';
 import { applySyntaxTheme } from './shared/editor-style.mjs';
 import { openAppSettings } from './shared/app-settings.mjs';
 import { renderRuntimePack } from './shared/runtime-settings.mjs';
+import { showFirstRunWizard } from './shared/startup-wizard.mjs';
 self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
 registerJavaCompletion(monaco);
 registerLanguageAssist(monaco);
@@ -26,8 +27,7 @@ applySyntaxTheme(monaco, readIdeSettings());
 const MODE_LABELS = { workspace: '워크스페이스', gradebook: '공식 성적' };
 const MODE_ICONS = { workspace: 'folder', gradebook: 'chart' };
 const root = document.getElementById('app');
-let mode = readIdeSettings().teacherStart, ide = null, disposePack = () => {};
-if (!MODE_LABELS[mode]) mode = 'workspace';
+let mode, ide = null, disposePack = () => {};
 function layout() {
   disposeWorkspaceEditor();
   disposeGradebook();
@@ -89,4 +89,7 @@ window.addEventListener('keydown', event => {
   if (event.key === 'j') { event.preventDefault(); ide.togglePanel(); }
 });
 window.addEventListener('classtime:settings', event => { applySyntaxTheme(monaco, event.detail.settings); });
-layout();
+showFirstRunWizard('teacher').then(() => {
+  mode = readIdeSettings().teacherStart;
+  layout();
+}).catch(showError);

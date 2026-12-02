@@ -37,6 +37,9 @@ export function labeled(label, value = '', multi = false) {
   return { wrap, input };
 }
 export function clear(element) { element.replaceChildren(); }
+export function confirmAction(message, action, { detail, warning = false } = {}) {
+  return api.invoke('window:confirm', { message, action, detail, warning });
+}
 export function showError(error) { toast(error?.message || String(error), 'error'); }
 export function toast(message, type = 'info') {
   const box = document.getElementById('toast-host') || document.body;

@@ -1,11 +1,18 @@
 export const IDE_DEFAULTS = Object.freeze({ theme: 'vs-dark', fontSize: 14, minimap: false, lineNumbers: true,
   fontFamily: 'cascadia', accent: 'blue', autoIndent: true, completion: true, teacherStart: 'workspace', studentStart: 'home',
-  panelSide: 'left', descriptionView: 'split', reducedMotion: false, sidebarWidth: 285, outputHeight: 210,
+  panelSide: 'left', descriptionView: 'split', reducedMotion: false, sidebarWidth: 285, statementWidth: null, outputHeight: 210,
   sidebarCollapsed: false, panelCollapsed: false, activePanelTab: 'console', activeView: 'explorer',
+  dockOrder: null, statementSide: null,
   languageStyles: null, completionOptions: null,
   shortcuts: { save: 'Ctrl+S', run: 'F5', stop: 'Shift+F5', check: 'Ctrl+Enter', format: 'Ctrl+Shift+F', nextFile: 'Ctrl+Tab', palette: 'Ctrl+Shift+P' } });
 export const PANEL_TABS = Object.freeze(['console', 'problems', 'tests', 'diagnostics']);
 export const SIDE_VIEWS = Object.freeze(['explorer', 'properties', 'tests', 'run']);
+const DOCK_TABS = { sidebar: [...SIDE_VIEWS, 'project', 'workspace', 'packs'], bottom: [...PANEL_TABS, 'database'], authoring: ['details', 'code', 'tests'] };
+export function defaultPanelLayout() {
+  const keys = ['panelSide', 'descriptionView', 'sidebarWidth', 'statementWidth', 'outputHeight',
+    'sidebarCollapsed', 'panelCollapsed', 'activePanelTab', 'activeView', 'dockOrder', 'statementSide'];
+  return Object.fromEntries(keys.map(key => [key, IDE_DEFAULTS[key]]));
+}
 export const FONT_FAMILIES = Object.freeze({ cascadia: 'Cascadia Code, Consolas, monospace', consolas: 'Consolas, monospace', d2coding: 'D2Coding, Consolas, monospace' });
 export const EDITOR_LANGUAGES = Object.freeze(['java', 'python', 'c', 'cpp', 'csharp']);
 export const EDITOR_LANGUAGE_LABELS = Object.freeze({ java: 'Java', python: 'Python', c: 'C', cpp: 'C++', csharp: 'C#' });
@@ -120,7 +127,12 @@ export function normalizeIdeSettings(s = {}) {
     panelSide: s.panelSide === 'right' ? 'right' : 'left', descriptionView: s.descriptionView === 'tabs' ? 'tabs' : 'split',
     reducedMotion: s.reducedMotion === true,
     sidebarWidth: Number.isFinite(s.sidebarWidth) ? Math.max(180, Math.min(620, s.sidebarWidth)) : 285,
+    statementWidth: Number.isFinite(s.statementWidth) ? Math.max(0, Math.min(600, s.statementWidth)) : null,
     outputHeight: Number.isFinite(s.outputHeight) ? Math.max(90, Math.min(640, s.outputHeight)) : 210,
+    dockOrder: Object.fromEntries(Object.entries(DOCK_TABS).map(([group, ids]) => [
+      group, Array.isArray(s.dockOrder?.[group]) ? [...new Set(s.dockOrder[group].filter(id => ids.includes(id)))] : []
+    ])),
+    statementSide: ['left', 'right'].includes(s.statementSide) ? s.statementSide : null,
     sidebarCollapsed: s.sidebarCollapsed === true, panelCollapsed: s.panelCollapsed === true,
     activePanelTab: [...PANEL_TABS, 'database'].includes(s.activePanelTab) ? s.activePanelTab : 'console',
     activeView: [...SIDE_VIEWS, 'project', 'workspace', 'packs'].includes(s.activeView) ? s.activeView : 'explorer' };

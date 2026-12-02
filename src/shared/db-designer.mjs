@@ -1,4 +1,4 @@
-import { api, el, action, iconButton, clear, toast } from './dom.mjs';
+import { api, el, action, iconButton, clear, toast, confirmAction } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 import { parseClipboardTable, mapPastedRows, validateDatabase } from './db-data.mjs';
 
@@ -138,7 +138,8 @@ export function openDbDesigner({ database, changed, onClose = () => {} }) {
         const text = await navigator.clipboard?.readText?.();
         if (!text) { toast('클립보드에 표가 없습니다. 엑셀에서 범위를 복사하세요.', 'error'); return; }
         const mapped = mapPastedRows(t, parseClipboardTable(text));
-        if (rows().length && !confirm(`${t.name}의 ${rows().length}행을 붙여넣은 ${mapped.rows.length}행으로 바꿀까요?`)) return;
+        if (rows().length && !await confirmAction('테이블 데이터를 바꿀까요?', '붙여넣고 바꾸기', {
+          detail: `${t.name}의 ${rows().length}행을 붙여넣은 ${mapped.rows.length}행으로 바꿉니다.`, warning: true })) return;
         setRows(mapped.rows.map(r => r.map(v => v === '' ? null : v)), `${mapped.rows.length}행을 넣었습니다.${mapped.header ? ' (첫 줄을 열 이름으로 인식)' : ''}`);
       }, 'button subtle compact'),
       action('엑셀 파일(.xlsx) 가져오기', async () => {
@@ -157,7 +158,8 @@ export function openDbDesigner({ database, changed, onClose = () => {} }) {
         toast(used.length ? `${book.file}: ${used.join(', ')}을(를) 가져왔습니다.${skipped.length && book.sheets.length > 1 ? ` 이름이 맞는 테이블이 없는 시트: ${skipped.join(', ')}` : ''}` : '시트 이름과 같은 테이블이 없습니다. 시트 이름을 테이블 이름으로 바꾸세요.', used.length ? 'success' : 'error');
       }, 'button subtle compact'),
       action('행 추가', () => { rows().push(t.columns.map(() => null)); page = Math.floor((rows().length - 1) / PAGE); save(); renderData(); }, 'button subtle compact', 'plus'),
-      action('모두 지우기', () => { if (rows().length && confirm(`${t.name}의 데이터 ${rows().length}행을 모두 지울까요?`)) setRows([], '지웠습니다.'); }, 'button danger compact'));
+      action('모두 지우기', async () => { if (rows().length && await confirmAction('테이블 데이터를 모두 지울까요?', '모두 지우기', {
+        detail: `${t.name}의 데이터 ${rows().length}행을 삭제합니다.`, warning: true })) setRows([], '지웠습니다.'); }, 'button danger compact'));
     dataHost.append(bar);
 
     const grid = el('table', 'db-grid');

@@ -1,5 +1,5 @@
 import { svgIcon } from './icons.mjs';
-import { el, action, clear, toast, showError } from './dom.mjs';
+import { el, action, clear, toast, showError, confirmAction } from './dom.mjs';
 
 // Student DB tools for a competition problem (docs/COMPETITION_DESIGN.md §3, C4): the problem
 // database's explorer, a query console like SSMS / MySQL Workbench, and [DB 초기화].
@@ -144,7 +144,8 @@ export function renderDbTools(host, { database, invoke, disabled = false, onStat
   }
 
   async function reset() {
-    if (status?.exists && !confirm(`"${database.name}" DB를 수업 처음 상태로 되돌립니다.\n쿼리나 프로그램으로 바꾼 데이터와 테이블이 모두 사라집니다. 계속할까요?`)) return;
+    if (status?.exists && !await confirmAction(`"${database.name}" DB를 초기화할까요?`, 'DB 초기화', {
+      detail: '수업의 처음 상태로 되돌립니다. 쿼리나 프로그램으로 바꾼 데이터와 테이블은 사라집니다.', warning: true })) return;
     setBusy(true);
     let result;
     try { result = await invoke('reset'); } finally { setBusy(false); }

@@ -2,7 +2,9 @@
 const { contextBridge, ipcRenderer } = require('electron');
 const allow = new Set([
   'app:info', 'lesson:open',
-  'settings:storage', 'settings:save-folder', 'settings:diagnostics', 'settings:check-data',
+  'window:confirm', 'settings:storage', 'settings:save-folder', 'settings:diagnostics', 'settings:check-data',
+  'settings:reset-options', 'settings:reset', 'settings:reset-cancel',
+  'settings:wizard-needed', 'settings:wizard-complete',
   'workspace:create', 'workspace:open', 'workspace:save', 'workspace:history', 'workspace:restore', 'workspace:backup',
   'workspace:import-legacy', 'workspace:publish',
   'workspace:recent', 'workspace:open-recent',

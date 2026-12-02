@@ -18,7 +18,7 @@ class Element extends EventTarget {
   get className() { return [...this._classes].join(' '); }
   set className(value) { this._classes = new Set(String(value).split(/\s+/).filter(Boolean)); }
   append(...children) { for (const child of children) { child.parentElement = this; this.children.push(child); } }
-  insertBefore(node, before) { const index = this.children.indexOf(before); this.children.splice(index < 0 ? this.children.length : index, 0, node); node.parentElement = this; }
+  insertBefore(node, before) { node.remove(); const index = this.children.indexOf(before); this.children.splice(index < 0 ? this.children.length : index, 0, node); node.parentElement = this; }
   replaceChildren() { this.children = []; }
   remove() { const siblings = this.parentElement?.children; if (siblings) siblings.splice(siblings.indexOf(this), 1); }
   setAttribute(name, value) { this.attributes[name] = String(value); }
@@ -48,6 +48,7 @@ function installDom(t) {
       const index = list.indexOf(handler);
       if (index >= 0) list.splice(index, 1);
     },
+    dispatchEvent: event => (listeners.get(event.type) || []).forEach(handler => handler(event)),
     classTime: { invoke: async () => null }
   };
   const body = new Element('body');
@@ -87,6 +88,47 @@ test('IDE 프레임은 메뉴·사이드 뷰·하단 패널·상태 표시줄을
   assert.equal(ide.element.find(node => node.classList.contains('ide-status-item')).hidden, true);
 });
 
+test('문제 목록을 별도 창으로 옮기고 끌어서 복귀한 뒤 배치만 초기화한다', async t => {
+  installDom(t);
+  const { createIdeShell } = await import('../src/shared/ide-shell.mjs');
+  const { writeIdeSettings, readIdeSettings } = await import('../src/shared/ide-settings.mjs');
+  writeIdeSettings({ theme: 'vs', sidebarWidth: 410 });
+  const popup = Object.assign(new EventTarget(), {
+    document: { body: new Element('body'), head: new Element('head'), documentElement: new Element('html'), createElement: tag => new Element(tag) },
+    focus() {}, close() { this.closed = true; this.dispatchEvent(new Event('pagehide')); }
+  });
+  window.open = () => popup;
+  const ide = createIdeShell({ role: 'student', views: ['explorer', 'project'], panels: ['console', 'tests'] });
+  t.after(() => ide.dispose());
+  const explorer = ide.view('explorer');
+  const button = name => ide.element.find(node => node.getAttribute('aria-label') === name);
+  button('별도 창으로 열기 · 문제 목록').dispatchEvent(new Event('click'));
+  await Promise.resolve();
+  assert.ok(popup.document.body.contains(explorer));
+  const types = [], values = new Map();
+  const dataTransfer = { types, setData(type, value) { types.push(type); values.set(type, value); }, getData: type => values.get(type) };
+  const drag = (node, type) => node.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { dataTransfer }));
+  drag(popup.document.body.find(node => node.draggable), 'dragstart');
+  drag(button('오른쪽 사이드 패널에 놓기'), 'drop');
+  assert.ok(ide.sidebar.contains(explorer));
+  assert.equal(popup.closed, true);
+  assert.equal(ide.settings.panelSide, 'right');
+
+  const tabs = ide.activityBar.children;
+  drag(tabs[1], 'dragstart');
+  drag(tabs[0], 'drop');
+  assert.equal(ide.activityBar.children[0].getAttribute('aria-controls'), 'ide-view-project');
+  assert.deepEqual(readIdeSettings().dockOrder.sidebar, ['project', 'explorer']);
+
+  ide.setMenus([{ label: '보기', items: [] }]);
+  ide.element.find(node => node.textContent === '패널 배치 초기화').parentElement.dispatchEvent(new Event('click'));
+  await Promise.resolve();
+  assert.equal(ide.settings.panelSide, 'left');
+  assert.equal(ide.settings.sidebarWidth, 285);
+  assert.equal(ide.settings.theme, 'vs');
+  assert.equal(ide.activityBar.children[0].getAttribute('aria-controls'), 'ide-view-explorer');
+});
+
 test('패널 배치·접힘·활성 뷰는 다시 열어도 유지된다', async t => {
   const dom = installDom(t);
   const { createIdeShell } = await import('../src/shared/ide-shell.mjs');
@@ -121,10 +163,13 @@ test('분할선 드래그는 저장된 너비와 높이를 허용 범위로 제�
   t.after(() => ide.dispose());
   const vertical = ide.element.find(node => node.classList.contains('ide-splitter-vertical'));
   const horizontal = ide.element.find(node => node.classList.contains('ide-splitter-horizontal'));
-  vertical.dispatchEvent(new Event('mousedown'));
+  vertical.parentElement.clientWidth = 1600;
+  ide.sidebar.getBoundingClientRect = () => ({ width: 285 });
+  ide.panel.getBoundingClientRect = () => ({ height: 210 });
+  vertical.dispatchEvent(Object.assign(new Event('mousedown'), { clientX: 457 }));
   dom.fire('mousemove', { clientX: 9000, clientY: 0, preventDefault() {} });
   dom.fire('mouseup', {});
-  horizontal.dispatchEvent(new Event('mousedown'));
+  horizontal.dispatchEvent(Object.assign(new Event('mousedown'), { clientY: 690 }));
   dom.fire('mousemove', { clientX: 0, clientY: -9000, preventDefault() {} });
   dom.fire('mouseup', {});
   const { readIdeSettings } = await import('../src/shared/ide-settings.mjs');
@@ -134,6 +179,39 @@ test('분할선 드래그는 저장된 너비와 높이를 허용 범위로 제�
   // Pointer moves after release must not keep resizing the layout.
   dom.fire('mousemove', { clientX: 100, clientY: 100, preventDefault() {} });
   assert.equal(readIdeSettings().sidebarWidth, 620);
+});
+
+test('문제 목록 분할선은 양쪽 배치에서 현재 경계와 커서 이동량을 따른다', async t => {
+  const dom = installDom(t);
+  const { createIdeShell } = await import('../src/shared/ide-shell.mjs');
+  const ide = createIdeShell({ role: 'student' });
+  t.after(() => ide.dispose());
+  const handle = ide.element.find(node => node.classList.contains('ide-splitter-vertical'));
+  const body = handle.parentElement;
+  body.clientWidth = 1000;
+  ide.sidebar.getBoundingClientRect = () => ({ width: Math.min(420, ide.settings.sidebarWidth) });
+  const start = clientX => handle.dispatchEvent(Object.assign(new Event('mousedown'), { clientX }));
+  const move = clientX => dom.fire('mousemove', { clientX });
+
+  start(455); // 172px 활동 막대 + 285px 목록에서 분할선 가장자리를 잡는다.
+  move(455);
+  assert.equal(ide.settings.sidebarWidth, 285);
+  move(495);
+  assert.equal(ide.settings.sidebarWidth, 325);
+  move(900);
+  assert.equal(ide.settings.sidebarWidth, 420, '화면에 실제로 보이는 최대 너비까지만 조절한다');
+  dom.fire('mouseup', {});
+
+  ide.dockSidebar('right');
+  const main = body.find(node => node.classList.contains('ide-main'));
+  assert.ok(body.children.indexOf(main) < body.children.indexOf(handle));
+  assert.ok(body.children.indexOf(handle) < body.children.indexOf(ide.sidebar));
+  start(581);
+  move(621);
+  assert.equal(ide.settings.sidebarWidth, 380);
+  dom.fire('mouseup', {});
+  handle.dispatchEvent(Object.assign(new Event('keydown'), { key: 'ArrowRight' }));
+  assert.equal(ide.settings.sidebarWidth, 364);
 });
 
 test('저장된 레이아웃 값이 범위를 벗어나면 기본값으로 복구한다', async t => {

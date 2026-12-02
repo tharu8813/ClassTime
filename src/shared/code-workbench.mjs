@@ -8,6 +8,7 @@ import { openAppSettings } from './app-settings.mjs';
 import { renderMarkdown } from './markdown.mjs';
 import { javaFileWarnings } from './java-source.mjs';
 import { editorStateKey, readEditorState, writeEditorState } from './editor-state.mjs';
+import { createStatementResize } from './resize-handle.mjs';
 
 const languages = { java: 'java', python: 'python', c: 'c', cpp: 'cpp', csharp: 'csharp' };
 export { renderMarkdown } from './markdown.mjs';
@@ -65,6 +66,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   refreshDescription();
   const tabs = el('div', 'file-tabs'), editorHost = el('div', 'workbench-editor');
   const splitRow = el('div', 'workbench-split');
+  const statementSplit = fixedDescription ? createStatementResize(splitRow, describe, () => splitRow.classList.contains('statement-left') ? 1 : -1) : null;
   const status = el('div', 'workbench-status'); status.setAttribute('role', 'status');
   const sourceWarning = el('p', 'warning-note'); sourceWarning.hidden = true; sourceWarning.setAttribute('role', 'status');
   const descriptionSlot = shell?.panelView?.('problems') || null;
@@ -108,7 +110,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
       // Tab view moves the statement into the bottom panel so the editor keeps the full width.
       descriptionSlot.append(describe); describe.hidden = false; editorHost.hidden = false;
     } else {
-      if (describe.parentElement !== splitRow) splitRow.append(describe);
+      if (!shell?.floating?.('statement') && describe.parentElement !== splitRow) splitRow.append(describe);
       describe.hidden = view === 'tabs';
       editorHost.hidden = view === 'tabs' && !descriptionSlot;
     }
@@ -209,11 +211,17 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
       commandIds.push(editor.addAction({ id: `classtime-${key}`, label: `ClassTime ${key}`, keybindings: [value], run: () => Promise.resolve(callbacks[key]()).catch(showError) }));
     }
   }
-  splitRow.append(editorHost, describe);
+  splitRow.append(editorHost);
+  if (statementSplit) splitRow.append(statementSplit.handle);
+  splitRow.append(describe);
+  if (fixedDescription && shell?.bindStatement) {
+    toolbar.append(shell.bindStatement(describe, splitRow, 'right', statementSplit.handle));
+  }
   if (shell?.tabStrip) { clear(shell.tabStrip); shell.tabStrip.append(tabs); outer.append(toolbar, sourceWarning, splitRow, status); }
   else outer.append(toolbar, tabs, sourceWarning, splitRow, status);
   host.append(outer);
   placeDescription();
+  statementSplit?.refresh();
   const initialFile = problem.files.find(file => file.id === savedView.selectedFileId) || problem.files[0];
   if (initialFile) select(initialFile);
   disposables.push(editor.onDidChangeCursorPosition(event => {
@@ -278,6 +286,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   }, dispose() {
     if (disposed) return; saveView(); disposed = true;
     stopSettings();
+    statementSplit?.release();
     lifecycleWindow.removeEventListener?.('beforeunload', saveView);
     commandIds.forEach(d => d.dispose()); disposables.forEach(d => d.dispose());
     editor.dispose(); models.forEach(m => m.dispose());

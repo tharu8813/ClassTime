@@ -4,6 +4,7 @@ const { writeAtomic } = require('../core/atomic-file.cjs');
 
 function registerSettingsHandlers(ipcMain, dialog, { userData, role, version, getWorkspaceFilename = () => null, toolchainStatus = () => ({}) }) {
   const filename = path.join(userData, 'app-settings.json'), logFile = path.join(userData, 'logs', 'diagnostics.log');
+  const wizardMarker = path.join(userData, `startup-wizard-${role}.done`);
   let saveDirectory = null, configWarning = '', queue = Promise.resolve();
   try {
     const saved = JSON.parse(fsSync.readFileSync(filename, 'utf8'));
@@ -30,6 +31,8 @@ function registerSettingsHandlers(ipcMain, dialog, { userData, role, version, ge
     }
   };
   ipcMain.handle('settings:storage', () => ({ userData, saveDirectory, configWarning }));
+  ipcMain.handle('settings:wizard-needed', () => !fsSync.existsSync(wizardMarker));
+  ipcMain.handle('settings:wizard-complete', () => writeAtomic(wizardMarker, 'complete\n'));
   ipcMain.handle('settings:save-folder', async (_event, payload) => {
     let directory = null;
     if (payload?.reset !== true) {

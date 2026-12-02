@@ -15,6 +15,7 @@ const paths = {
   info: 'M22 12a10 10 0 1 0-20 0 10 10 0 1 0 20 0M12 7v.1m0 3v7',
   panel: 'M3 4h18v16H3zm0 10h18',
   dock: 'M3 5h18v14H3zm6 0v14m5-10 3 3-3 3',
+  popOut: 'M13 4h7v7m0-7-9 9m-2-7H4v14h14v-5',
   up: 'M12 20V4m-6 6 6-6 6 6',
   down: 'M12 4v16m-6-6 6 6 6-6',
   back: 'M20 12H4m6-6-6 6 6 6',

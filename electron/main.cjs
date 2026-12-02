@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, dialog, ipcMain, protocol, net, session, safeStorage } = require('electron');
+const { app, BrowserWindow, dialog: electronDialog, ipcMain, protocol, net, session, safeStorage, nativeImage } = require('electron');
 const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
 const path = require('node:path');
@@ -10,6 +10,8 @@ const { executeCode, gradeCode, runBinary } = require('../core/multi-runner.cjs'
 const { JavaLanguageServer } = require('../core/java-language-server.cjs');
 const { determineRole } = require('./role.cjs');
 const { appPageUrl } = require('./app-page.cjs');
+const { createNativeDialogs } = require('./native-dialogs.cjs');
+const { resetOptions, resetSelection, applyReset, clearManagedRuntimes } = require('./app-reset.cjs');
 
 // Bind the Chromium debugger to localhost only for explicit VS Code sessions.
 if (!app.isPackaged && process.argv.includes('--classtime-vscode-debug')) {
@@ -17,7 +19,18 @@ if (!app.isPackaged && process.argv.includes('--classtime-vscode-debug')) {
   app.commandLine.appendSwitch('remote-debugging-address', '127.0.0.1');
 }
 const ROLE = determineRole({ packaged: app.isPackaged });
+const APP_TITLE = ROLE === 'teacher' ? 'ClassTime Editor' : 'ClassTime Student';
+const APP_ICON = path.join(__dirname, 'icons', `${ROLE}.png`);
 app.setName(ROLE === 'teacher' ? 'ClassTime Teacher' : 'ClassTime Student');
+const nativeDialogs = createNativeDialogs(electronDialog, {
+  title: APP_TITLE, icon: nativeImage.createFromPath(APP_ICON),
+  getFocusedWindow: () => BrowserWindow.getFocusedWindow() || (mainWindow?.isDestroyed() ? null : mainWindow)
+});
+const dialog = {
+  showOpenDialog: (...args) => electronDialog.showOpenDialog(...args),
+  showSaveDialog: (...args) => electronDialog.showSaveDialog(...args),
+  showMessageBox: nativeDialogs.showMessageBox
+};
 // Keep the teacher data directory stable across the Editor rename.
 if (!app.isPackaged) {
   const dataArgument = process.argv.find(value => value.startsWith('--classtime-data='));
@@ -39,8 +52,10 @@ const lessonArgument = argv => argv.slice(1).find(value => typeof value === 'str
 // One student window: a second start (another double-clicked file) opens the file in the running app.
 if (ROLE === 'student' && !process.argv.includes('--install-runtime') && !app.requestSingleInstanceLock()) app.exit(0);
 app.on('second-instance', (_event, argv) => {
-  const win = BrowserWindow.getAllWindows()[0];
-  if (win) { if (win.isMinimized()) win.restore(); win.focus(); }
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+  }
   const filename = lessonArgument(argv); if (filename && learning) learning.openPath(filename);
 });
 let javaLanguageServer = null;
@@ -50,6 +65,38 @@ let toolchains = null; // ToolchainManager (core/toolchain/manager.cjs)
 let externalIde = null; // electron/external-ide-ipc.cjs service
 let dbService = null; // electron/db-ipc.cjs service (teacher authoring, student DB tools)
 let fileDialogs = dialog, settingsService = null, workspaceApi = null;
+let mainWindow = null, resetPending = null, resetClosing = false;
+const resetMarker = () => path.join(app.getPath('userData'), 'app-reset.json');
+
+ipcMain.handle('window:confirm', (event, payload) => nativeDialogs.confirm(BrowserWindow.fromWebContents(event.sender), payload || {}));
+ipcMain.handle('settings:reset-options', event => event.sender === mainWindow?.webContents ? resetOptions : []);
+ipcMain.handle('settings:reset', async (event, id) => {
+  if (event.sender !== mainWindow?.webContents) throw new Error('기본 ClassTime 창에서 초기화해 주세요.');
+  resetSelection(id);
+  if (resetPending) return false;
+  if (toolchains?.jobs.size) throw new Error('진행 중인 실행 환경 작업을 마친 뒤 초기화해 주세요.');
+  const all = id === 'all';
+  const option = resetOptions.find(item => item.id === id);
+  const { response, checkboxChecked } = await dialog.showMessageBox({
+    type: 'warning', buttons: [all ? '완전 초기화 후 재시작' : '초기화 후 재시작', '취소'], defaultId: 1, cancelId: 1,
+    message: all ? 'ClassTime을 완전히 초기화할까요?' : `${option.label}을(를) 초기화할까요?`,
+    detail: all
+      ? '이 앱의 모든 프로필 설정, 시작 마법사 기록, 내보내기 위치, 최근 목록, 로그인, 복구 사본·이전 진도, 외부 도구 설정, 캐시·로그와 공유 실행 환경 사본을 지웁니다. 복구 사본에만 있는 작업은 사라집니다. 다른 ClassTime 창을 먼저 닫아 주세요.\n\n직접 저장한 수업·워크스페이스·제출 파일과 외부 DB는 보존됩니다.'
+      : option.detail,
+    ...(all ? { checkboxLabel: '삭제 범위를 확인했습니다.' } : {})
+  }, mainWindow);
+  if (response !== 0 || resetPending || mainWindow?.isDestroyed()) return false;
+  if (all && !checkboxChecked) throw new Error('완전 초기화 확인 창에서 삭제 범위를 확인해 주세요.');
+  if (toolchains?.jobs.size) throw new Error('진행 중인 실행 환경 작업을 마친 뒤 초기화해 주세요.');
+  resetPending = id;
+  setImmediate(() => { if (!mainWindow.isDestroyed()) mainWindow.close(); });
+  return true;
+});
+ipcMain.handle('settings:reset-cancel', event => {
+  if (event.sender !== mainWindow?.webContents || !resetPending) return false;
+  resetPending = null;
+  return true;
+});
 
 function validateName(name) {
   if (typeof name !== 'string' || !name.trim() || name.length > 100) throw new Error('학생 이름을 100자 이내로 입력하세요.');
@@ -143,6 +190,19 @@ function windowChrome() {
   if (process.platform !== 'win32') return {};
   const icon = path.join(__dirname, 'icons', ROLE === 'teacher' ? 'teacher.ico' : 'student.ico');
   return { icon, titleBarStyle: 'hidden', titleBarOverlay: { color: '#181818', symbolColor: '#cccccc', height: TITLEBAR_HEIGHT }, roundedCorners: true };
+}
+function allowPanelWindows(win) {
+  win.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    if (url !== 'about:blank' || !/^classtime-panel-[a-z-]{1,40}$/.test(frameName)) return { action: 'deny' };
+    return { action: 'allow', overrideBrowserWindowOptions: {
+      minWidth: 300, minHeight: 220, autoHideMenuBar: true, backgroundColor: '#171b24', icon: APP_ICON
+    } };
+  });
+  win.webContents.on('did-create-window', child => {
+    child.removeMenu();
+    child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    child.webContents.on('will-frame-navigate', event => event.preventDefault());
+  });
 }
 const COLOR = /^#[0-9a-f]{6}$/i;
 ipcMain.handle('window:chrome', (event, payload) => {
@@ -257,8 +317,12 @@ async function registerHandlers() {
     require('./preview-ipc.cjs').registerPreviewHandlers(ipcMain, workspaceApi, getToolchains, parent => {
       const preview = new BrowserWindow({ parent, width: 1280, height: 900, minWidth: 960, minHeight: 640, backgroundColor: '#1e1e1e', autoHideMenuBar: true, ...windowChrome(),
         webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, additionalArguments: ['--classtime-preview'] } });
-      preview.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-      preview.loadURL(appPageUrl('student')).catch(error => { dialog.showErrorBox('미리보기 오류', error.message); preview.close(); });
+      allowPanelWindows(preview);
+      preview.loadURL(appPageUrl('student')).catch(async error => {
+        if (preview.isDestroyed()) return;
+        await dialog.showMessageBox({ type: 'error', message: '학생 미리보기를 열 수 없습니다.', detail: error.message }, preview);
+        preview.close();
+      });
       return preview;
     });
     // The old JSON lesson editor and result viewer are gone: lessons are published as .classtime from the
@@ -302,6 +366,23 @@ async function installRuntimeFromCommandLine(file) {
 app.whenReady().then(async () => {
   const installArgument = process.argv.indexOf('--install-runtime');
   if (installArgument >= 0) { await installRuntimeFromCommandLine(process.argv[installArgument + 1]); return; }
+  let resetNotice = null;
+  try {
+    const id = JSON.parse(await fs.readFile(resetMarker(), 'utf8'));
+    await fs.unlink(resetMarker());
+    const userData = app.getPath('userData');
+    const failures = await applyReset(resetSelection(id), {
+      userData,
+      clearProfiles: () => session.defaultSession.clearStorageData({ storages: ['localstorage'] }),
+      clearCache: () => session.defaultSession.clearCache(),
+      clearRuntimes: () => clearManagedRuntimes(userData)
+    });
+    resetNotice = failures.length
+      ? { type: 'warning', message: '일부 항목을 초기화하지 못했습니다.', detail: failures.map(({ label, message }) => `${label} — ${message}`).join('\n') }
+      : { type: 'info', message: id === 'all' ? 'ClassTime을 완전히 초기화했습니다.' : '선택한 항목을 초기화했습니다.' };
+  } catch (error) {
+    if (error.code !== 'ENOENT') resetNotice = { type: 'error', message: '초기화를 적용할 수 없습니다.', detail: error.message };
+  }
   try {
     const preferences = JSON.parse(await fs.readFile(path.join(app.getPath('userData'), 'java-runtime.json'), 'utf8'));
     if (typeof preferences.jdk === 'string' && preferences.jdk.length <= 1000) externalJdk = preferences.jdk;
@@ -322,13 +403,14 @@ app.whenReady().then(async () => {
       resourcePath: process.resourcesPath, projectPath: path.resolve(__dirname, '..') });
   }
   await registerHandlers();
-  const win = new BrowserWindow({
+  const win = mainWindow = new BrowserWindow({
     width: 1380, height: 900, minWidth: 960, minHeight: 640, backgroundColor: '#1e1e1e', ...windowChrome(),
-    title: ROLE === 'teacher' ? 'ClassTime Editor' : 'ClassTime Student',
+    title: APP_TITLE,
     autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true }
   });
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.on('closed', () => { if (resetPending) setImmediate(() => app.quit()); });
+  allowPanelWindows(win);
   win.webContents.on('console-message', event => { if (event.level === 'error') settingsService?.log(event.message); });
   win.webContents.on('render-process-gone', (_event, details) => settingsService?.log(`화면 프로세스 종료: ${details.reason}`));
   if (!app.isPackaged) {
@@ -341,6 +423,7 @@ app.whenReady().then(async () => {
     if (!win.isDestroyed()) win.webContents.send('java:lsp:diagnostics', result);
   });
   await win.loadURL(appPageUrl(ROLE));
+  if (resetNotice) void dialog.showMessageBox({ ...resetNotice, buttons: ['닫기'] }, win);
   // Developer tools only in explicit debug sessions. No network-dependent UI.
   if (!app.isPackaged && process.argv.includes('--devtools')) win.webContents.openDevTools({ mode: 'detach' });
   // Development-only UI smoke capture: `electron . --teacher --capture=<png>` writes the
@@ -357,7 +440,10 @@ app.whenReady().then(async () => {
       app.quit();
     }, Number(process.env.CLASSTIME_CAPTURE_DELAY_MS || 2500));
   }
-}).catch(error => { dialog.showErrorBox('ClassTime 실행 오류', error.stack || String(error)); app.quit(); });
+}).catch(async error => {
+  try { await dialog.showMessageBox({ type: 'error', message: 'ClassTime을 시작할 수 없습니다.', detail: error.message || String(error), buttons: ['닫기'] }); }
+  finally { app.quit(); }
+});
 // The open .classtime file is written before quitting.
 let quitting = false;
 app.on('before-quit', event => {
@@ -366,5 +452,16 @@ app.on('before-quit', event => {
   event.preventDefault(); quitting = true;
   const timeout = new Promise(resolve => setTimeout(resolve, 10_000));
   Promise.race([learning.close(), timeout]).catch(error => console.error('[ClassTime] 종료 전 저장 실패', error)).finally(() => app.quit());
+});
+app.on('will-quit', event => {
+  if (resetClosing) { event.preventDefault(); return; }
+  if (!resetPending) return;
+  event.preventDefault();
+  resetClosing = true;
+  writeAtomic(resetMarker(), resetPending).then(() => {
+    app.relaunch({ args: process.argv.slice(1).filter(arg => !lessonArgument(['', arg])) });
+  }).catch(async error => {
+    await dialog.showMessageBox({ type: 'error', message: '초기화를 예약할 수 없습니다.', detail: error.message, buttons: ['닫기'] });
+  }).finally(() => { resetPending = null; resetClosing = false; app.quit(); });
 });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

@@ -1,4 +1,4 @@
-import { api, el, action, labeled, clear, toast } from './dom.mjs';
+import { api, el, action, labeled, clear, toast, showError, confirmAction } from './dom.mjs';
 import { openDbDesigner, databaseSummary } from './db-designer.mjs';
 import { describeGuiResult } from './gui-scenario.mjs';
 
@@ -113,7 +113,12 @@ export function renderExternalIdeOptions(host, problem, { language, changed, rer
   const select = (title, value, choices, onChange) => {
     const field = el('label', 'field'); field.append(el('span', 'field-label', title)); const input = el('select', 'field-input');
     for (const [v, label] of choices) { const o = el('option', '', label); o.value = v; input.append(o); }
-    input.value = value; input.addEventListener('change', () => onChange(input.value)); field.append(input); return field;
+    input.value = value;
+    input.addEventListener('change', async () => {
+      try { await onChange(input.value); }
+      catch (error) { input.value = value; showError(error); }
+    });
+    field.append(input); return field;
   };
   section.append(checkbox('외부 IDE로 풀이 허용', options.enabled, value => {
     options.enabled = value;
@@ -143,9 +148,10 @@ export function renderExternalIdeOptions(host, problem, { language, changed, rer
       select('EF 모델', options.csharp.efModel, [['student', '학생이 직접 생성 (ADO.NET 엔티티 데이터 모델 마법사)'], ['provided', '미리 만들어 제공 (소스 파일에 포함)']], value => { options.csharp.efModel = value; save(); }),
       el('p', 'small-muted', '소스 파일이 없으면 Visual Studio의 Windows Forms 앱(.NET Framework) 기본 템플릿(Program.cs, Form1)을 만듭니다. 같은 경로의 파일을 추가하면 교사 파일이 우선합니다.'));
   }
-  section.append(select('사용할 DB', options.database.engine, [['none', '사용 안 함'], ['mysql', 'MySQL (localhost:3306)'], ['mssql', 'MSSQL (.\\SQLEXPRESS)']], value => {
+  section.append(select('사용할 DB', options.database.engine, [['none', '사용 안 함'], ['mysql', 'MySQL (localhost:3306)'], ['mssql', 'MSSQL (.\\SQLEXPRESS)']], async value => {
     // The structure was read from one server type; another engine needs its own definition.
-    if (options.database.structure && value !== options.database.engine && !confirm('DB 종류를 바꾸면 확인한 구조와 데이터가 지워집니다. 정의 쿼리는 남습니다. 계속할까요?')) { rerender(); return; }
+    if (options.database.structure && value !== options.database.engine && !await confirmAction('DB 종류를 바꿀까요?', 'DB 종류 바꾸기', {
+      detail: '확인한 구조와 데이터를 지웁니다. 정의 쿼리는 보존됩니다.', warning: true })) { rerender(); return; }
     if (value !== options.database.engine) { delete options.database.structure; delete options.database.data; }
     options.database.engine = value; save(); rerender();
   }));

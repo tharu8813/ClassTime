@@ -14,6 +14,7 @@ import './workspace.css';
 import { bootStudentWorkspace } from './student-workspace.mjs';
 import { readIdeSettings } from './shared/ide-settings.mjs';
 import { applySyntaxTheme, editorOptionsFor } from './shared/editor-style.mjs';
+import { showFirstRunWizard } from './shared/startup-wizard.mjs';
 
 self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
 const javaLsp = setupJavaLsp(monaco, api);
@@ -89,7 +90,7 @@ function renderHome() {
     renderWorkspace();
   }, 'button primary large');
   card.append(nameRow, open);
-  card.append(action('새 학습 공간으로 돌아가기', () => bootStudentWorkspace(monaco, appRoot, renderHome), 'button subtle'));
+  card.append(action('새 학습 공간으로 돌아가기', () => bootStudentWorkspace(monaco, appRoot), 'button subtle'));
   page.append(card);
   const note = el('aside', 'welcome-aside');
   note.append(svgIcon('box', 'illustration-symbol'), el('h2', '', '실행 환경'),
@@ -267,4 +268,4 @@ function renderWorkspace() {
     } finally { busy = false; submit.disabled = false; }
   }
 }
-bootStudentWorkspace(monaco, appRoot).catch(showError);
+bootStudentWorkspace(monaco, appRoot, () => showFirstRunWizard('student')).catch(showError);

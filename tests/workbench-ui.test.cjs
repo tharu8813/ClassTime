@@ -2,7 +2,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 class Element extends EventTarget {
-  constructor(tag) { super(); this.tag = tag; this.children = []; this.attributes = {}; this.dataset = {}; this.style = {}; this.classList = { toggle() {} }; this.textContent = ''; }
+  constructor(tag) { super(); this.tag = tag; this.children = []; this.attributes = {}; this.dataset = {}; this.style = { setProperty(key, value) { this[key] = value; } }; this.classList = { toggle() {}, contains() { return false; } }; this.textContent = ''; }
   append(...nodes) { for (const node of nodes) { node.parentElement = this; this.children.push(node); } }
   replaceChildren() { this.children = []; }
   setAttribute(key, value) { this.attributes[key] = String(value); }
@@ -103,4 +103,36 @@ test('편집기는 재생성 후 선택 파일·커서·스크롤을 복원하�
   workbench.dispose(); workbench = make();
   assert.deepEqual(workbench.editor.getPosition(), { lineNumber: 1, column: 5 }, '짧아진 코드에 맞게 위치를 제한한다');
   workbench.dispose();
+});
+
+test('학생 문제 설명은 드래그와 키보드로 크기를 조절하고 다음 문제에도 너비를 유지한다', async t => {
+  const { events } = dom(t);
+  const { createCodeWorkbench } = await import('../src/shared/code-workbench.mjs');
+  const { readIdeSettings } = await import('../src/shared/ide-settings.mjs');
+  const host = new Element('main');
+  const problem = { id: 'p', title: '문제', description: '', files: [] };
+  const make = problem => createCodeWorkbench(monacoStub(), host, { problem, fixedDescription: true });
+  let workbench = make(problem);
+  t.after(() => workbench.dispose());
+  const handle = host.all(node => node.attributes['aria-label'] === '문제 설명 너비 조절')[0];
+  assert.ok(handle);
+  const split = handle.parentElement;
+  const description = split.children.at(-1);
+  split.clientWidth = 800;
+  description.getBoundingClientRect = () => ({ width: Number.parseInt(split.style['--statement-width']) || 320 });
+  const fire = (type, props = {}) => window.dispatchEvent(Object.assign(new Event(type), props));
+  handle.dispatchEvent(Object.assign(new Event('mousedown'), { clientX: 480 }));
+  fire('mousemove', { clientX: 420 });
+  assert.equal(split.style['--statement-width'], '380px');
+  assert.equal(handle.attributes['aria-valuenow'], '380');
+  assert.equal(readIdeSettings().statementWidth, null);
+  fire('mouseup');
+  handle.dispatchEvent(Object.assign(new Event('keydown'), { key: 'ArrowLeft' }));
+  assert.equal(readIdeSettings().statementWidth, 396);
+  workbench.dispose();
+  assert.equal(events.size, 0);
+  host.replaceChildren();
+  workbench = make({ ...problem, id: 'p2' });
+  const nextPanel = host.all(node => node.className === 'workbench-split')[0];
+  assert.equal(nextPanel.style['--statement-width'], '396px');
 });

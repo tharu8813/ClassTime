@@ -2,8 +2,15 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 class Element extends EventTarget {
-  constructor(tag) { super(); this.tag = tag; this.children = []; this.value = ''; this.dataset = {}; this.style = { setProperty() {} }; this.isConnected = true; this.classList = { add() {}, remove() {}, toggle() {} }; }
+  constructor(tag) { super(); this.tag = tag; this.children = []; this.value = ''; this.dataset = {}; this.style = { setProperty() {} }; this.isConnected = true; this.classList = { add() {}, remove() {}, toggle() {}, contains() { return false; } }; }
+  get parentElement() { return this.parent; }
   append(...children) { for (const child of children) { child.parent = this; this.children.push(child); } }
+  insertBefore(child, before) {
+    if (child.parent) child.parent.children = child.parent.children.filter(node => node !== child);
+    const index = this.children.indexOf(before);
+    this.children.splice(index === -1 ? this.children.length : index, 0, child);
+    child.parent = this;
+  }
   prepend(...children) { this.append(...children); }
   replaceChildren() { this.children = []; }
   focus() { this.focused = true; }
@@ -145,8 +152,8 @@ test('다른 문제를 고르면 창틀은 그대로 두고 내용만 바꾼다'
   const original = { window: global.window, document: global.document, localStorage: global.localStorage, classtimeSettingsScope: global.classtimeSettingsScope };
   t.after(() => Object.assign(global, original));
   const second = {
-    id: 'p2', title: '차 구하기', description: '빼기', points: 5, type: 'console',
-    files: [{ id: 'f2', path: 'Sub.java', content: 'class Sub {}' }], tests: [], settings: { language: 'java' }
+    id: 'p2', title: '차 구하기', description: '빼기', points: 5, type: 'short',
+    files: [], tests: [], settings: {}, quiz: { answers: ['2'] }
   };
   const first = {
     id: 'p1', title: '합 구하기', description: '더하기', points: 10, type: 'console',
@@ -188,4 +195,6 @@ test('다른 문제를 고르면 창틀은 그대로 두고 내용만 바꾼다'
   for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
   assert.equal(host.children.find(node => String(node.className).includes('ide')), frame);
   assert.equal(host.find(node => node.dataset.view === 'properties').find(node => node.tag === 'h3').textContent, '차 구하기');
+  const quiz = host.find(node => node.className === 'quiz-workbench');
+  assert.ok(quiz?.find(node => node.className === 'ide-splitter ide-splitter-vertical'));
 });
