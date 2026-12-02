@@ -1,4 +1,5 @@
 <div align="center">
+  <img src="docs/classtime-icon.svg" width="88" height="88" alt="">
   <h1>ClassTime</h1>
   <p><strong>파일로 주고받는 오프라인 코딩 수업</strong></p>
   <p>
