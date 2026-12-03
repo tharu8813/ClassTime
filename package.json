@@ -1,6 +1,6 @@
 {
   "name": "classtime",
-  "version": "1.0.0-alpha.1",
+  "version": "1.0.1",
   "private": true,
   "description": "Offline ClassTime student and teacher desktop applications with five-language practice and grading",
   "main": "electron/main.cjs",
