@@ -7,6 +7,7 @@
     <img src="https://img.shields.io/badge/ClassTime-Preview-475569?style=flat-square" alt="미리보기 버전">
   </p>
   <p><a href="https://github.com/tharu8813/ClassTime/releases"><strong>Windows 설치 파일 다운로드 ↓</strong></a></p>
+  <p><a href="https://tharu8813.github.io/ClassTime/">ClassTime 홈페이지</a> · <a href="https://tharu8813.github.io/ClassTime/student/">학생용 프로그램과 설명서</a> · <a href="https://tharu8813.github.io/ClassTime/teacher/">교사용 프로그램과 설명서</a></p>
 </div>
 
 ---
