@@ -1,10 +1,8 @@
 'use strict';
-const fs = require('node:fs');
-const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { createHash } = require('node:crypto');
 const { normalizeWorkspace } = require('./workspace.cjs');
-const { materialize, backupPath } = require('./workspace-files.cjs');
+const { backupPath } = require('./workspace-files.cjs');
 // SQLite aborts the transaction itself on errors such as a full disk, and a ROLLBACK
 // after that throws over the real cause. Roll back only when one is still open.
 function rollback(db) { try { db.exec('ROLLBACK'); } catch { /* already rolled back */ } }
@@ -131,7 +129,6 @@ class WorkspaceStore {
         if (current.workspace_id !== workspace.id) throw new Error('워크스페이스 ID는 변경할 수 없습니다.');
       }
       if (current?.document === document) {
-        materialize(this.filename, workspace, current.revision, current.digest);
         this.db.exec('COMMIT'); return this.decode(current);
       }
       const digest = hash(document);
@@ -139,33 +136,22 @@ class WorkspaceStore {
       // Typing bursts reuse the open autosave instead of copying the whole workspace every pause.
       // created_at stays put, so the next autosave after the window starts a new revision.
       const reuse = reason === 'autosave' && current?.reason === 'autosave' && Date.now() - Date.parse(current.created_at) < AUTOSAVE_WINDOW_MS;
-      let revision, previousDigest = null;
+      let revision;
       if (reuse) {
-        revision = current.revision; previousDigest = current.digest;
-        materialize(this.filename, workspace, revision, digest);
+        revision = current.revision;
         this.db.prepare('UPDATE revisions SET document = ?, digest = ?, outline = ? WHERE revision = ?').run(document, digest, outline, revision);
       } else {
         const inserted = this.db.prepare('INSERT INTO revisions(workspace_id, document, digest, created_at, reason, outline) VALUES (?, ?, ?, ?, ?, ?)')
           .run(workspace.id, document, digest, new Date().toISOString(), reason, outline);
         revision = Number(inserted.lastInsertRowid);
-        // Publish source files before committing the pointer. An interrupted save can only
-        // leave an unreferenced directory, never a committed document with missing sources.
-        materialize(this.filename, workspace, revision, digest);
         this.db.prepare('INSERT INTO current VALUES(1, ?) ON CONFLICT(singleton) DO UPDATE SET revision = excluded.revision').run(revision);
       }
       this.db.exec('COMMIT');
       try {
-        if (previousDigest && previousDigest !== digest) this.removeSnapshot(revision, previousDigest);
         if (!reuse) this.pruneRevisions();
-      } catch { /* a committed save stays committed if an old snapshot cannot be deleted */ }
+      } catch { /* a committed save stays committed if old revisions cannot be pruned */ }
       return { workspace: JSON.parse(document), revision };
     } catch (error) { rollback(this.db); throw error; }
-  }
-  removeSnapshot(revision, digest) {
-    const dir = path.join(`${this.filename}.files`, `${revision}-${digest}`);
-    const root = path.resolve(`${this.filename}.files`);
-    if (!path.resolve(dir).startsWith(root + path.sep)) return;
-    fs.rmSync(dir, { recursive: true, force: true });
   }
   pruneRevisions() {
     const stale = this.db.prepare(`SELECT revision, digest FROM revisions WHERE revision NOT IN (
@@ -175,7 +161,6 @@ class WorkspaceStore {
     const drop = stale.filter(row => row.revision !== current);
     if (!drop.length) return;
     this.db.prepare(`DELETE FROM revisions WHERE revision IN (${drop.map(() => '?').join(',')})`).run(...drop.map(row => row.revision));
-    for (const row of drop) this.removeSnapshot(row.revision, row.digest);
   }
   restore(revision, expectedRevision) {
     if (!Number.isSafeInteger(revision) || revision < 1) throw new Error('복원 버전 오류');

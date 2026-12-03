@@ -60,7 +60,7 @@ test('JDT LS 가짜 세션으로 didOpen/didChange/complete 메시지 흐름 검
   const items = await language.complete({ text: 'class Main { int value; }', line: 0, character: 15 });
   assert.deepEqual(items, [{ label: 'println' }]);
   assert.deepEqual(notices.map(n => n.method), [
-    'textDocument/didOpen', 'textDocument/didChange'
+    'workspace/didChangeConfiguration', 'textDocument/didOpen', 'textDocument/didChange'
   ]);
   language.closeDocument();
   assert.equal(notices.at(-1).method, 'textDocument/didClose');

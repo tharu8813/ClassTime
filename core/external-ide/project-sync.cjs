@@ -52,14 +52,14 @@ async function collectProject(root) {
   const files = [], skipped = [];
   let total = 0;
   async function walk(dir, relative, depth) {
-    let entries;
-    try { entries = await fs.readdir(dir, { withFileTypes: true }); } catch (error) { if (error.code === 'ENOENT') return; throw error; }
+    const entries = await fs.readdir(dir, { withFileTypes: true });
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
       const rel = relative ? `${relative}/${entry.name}` : entry.name, full = path.join(dir, entry.name);
       if (entry.isSymbolicLink()) { skipped.push({ path: rel, reason: '링크' }); continue; }
       if (entry.isDirectory()) {
-        if (SKIP_DIRS.has(entry.name.toLowerCase()) || depth >= LIMITS.depth) continue;
+        if (SKIP_DIRS.has(entry.name.toLowerCase())) continue;
+        if (depth >= LIMITS.depth) { skipped.push({ path: rel, reason: '폴더 깊이 제한' }); continue; }
         await walk(full, rel, depth + 1); continue;
       }
       if (!entry.isFile() || skippedName(entry.name)) continue;
@@ -93,41 +93,62 @@ function decode(bytes) {
  * @returns {{ codes: {[fileId]: string}, snapshot: {files, missing, skipped}, warnings: string[] }}
  */
 function splitScan({ workspace, lesson, problem, current, scan }) {
-  const { kind, teacherPath } = layout(workspace, lesson, problem);
-  // The teacher's linked JARs (Eclipse lib/) are added by the grader itself: not worth a notice.
-  const linked = new Set(kind === 'eclipse' ? (problem.libraryIds || []).map(id => workspace.libraries?.find(lib => lib.id === id)).filter(Boolean).map(lib => `lib/${lib.name}`.toLowerCase()) : []);
+  const { kind, name, teacherPath } = layout(workspace, lesson, problem);
+  // Teacher-linked libraries are supplied by the grader, so they are not student-added files.
+  const linked = new Set((problem.libraryIds || []).map(id => workspace.libraries?.find(lib => lib.id === id))
+    .filter(lib => lib && (kind === 'eclipse' ? /\.jar$/i.test(lib.name) : /\.dll$/i.test(lib.name)))
+    .map(lib => `${kind === 'eclipse' ? 'lib' : `${name}/lib`}/${lib.name}`.toLowerCase()));
   const byPath = new Map(scan.files.map(file => [file.path.toLowerCase(), file]));
   const codes = {}, missing = [], warnings = [], teacherPaths = new Set();
+  let ignoredEdits = false;
   for (const file of current) {
     const where = teacherPath(file), found = byPath.get(where.toLowerCase());
     teacherPaths.add(where.toLowerCase());
     if (!found) { missing.push(where); continue; }
     if (found.content === normalizeText(file.content)) continue;
-    if (file.readOnly) { warnings.push(`${where}은(는) 읽기 전용 파일이라 바꾼 내용을 저장하지 않았습니다. 채점에는 원래 내용을 씁니다.`); continue; }
+    if (file.readOnly) {
+      ignoredEdits = true;
+      warnings.push(`${where}은(는) 읽기 전용 파일이라 바꾼 내용을 저장하지 않았습니다. 채점에는 원래 내용을 씁니다.`);
+      continue;
+    }
     codes[file.id] = found.content;
   }
   const files = scan.files.filter(file => !teacherPaths.has(file.path.toLowerCase()));
   if (missing.length) warnings.push(`프로젝트에서 찾지 못한 교사 파일: ${missing.join(', ')} (채점에서 제외합니다)`);
-  return { codes, snapshot: { files, missing, skipped: scan.skipped.filter(item => !linked.has(item.path.toLowerCase())).slice(0, 50) }, warnings };
+  const skipped = scan.skipped.filter(item => !linked.has(item.path.toLowerCase()));
+  return { codes, snapshot: { files, missing, skipped: skipped.slice(0, 50) }, warnings,
+    canRemove: !skipped.length && !ignoredEdits };
 }
 
 /**
  * The project files to build for grading: the synced snapshot when there is one, otherwise the
  * project ClassTime would generate from the current files (the student never opened the IDE).
- * Binary JARs are not included; the grader adds the teacher's libraries itself.
- * @returns {{ path, content }[]} project-relative, LF text
+ * Java JARs are not included; the grader adds them itself. C# DLLs accompany the generated project.
+ * @returns {{ path, content? , data? }[]} project-relative files
  */
 function gradingFiles({ workspace, lesson, problem, sources, snapshot }) {
-  const { kind, teacherPath } = layout(workspace, lesson, problem);
+  const { kind, name, teacherPath } = layout(workspace, lesson, problem);
+  const libraries = kind === 'visualstudio'
+    ? (problem.libraryIds || []).map(id => workspace.libraries.find(lib => lib.id === id))
+      .filter(lib => lib && /\.dll$/i.test(lib.name))
+      .map(lib => ({ path: `${name}/lib/${lib.name}`, data: Buffer.from(lib.data, 'base64') }))
+    : [];
   if (snapshot) {
     const missing = new Set((snapshot.missing || []).map(p => p.toLowerCase()));
     const files = sources.filter(file => !missing.has(teacherPath(file).toLowerCase())).map(file => ({ path: teacherPath(file), content: normalizeText(file.content) }));
     const taken = new Set(files.map(file => file.path.toLowerCase()));
-    for (const file of snapshot.files) if (!taken.has(file.path.toLowerCase())) files.push({ path: file.path, content: file.content });
-    return files;
+    const linked = new Set(libraries.map(file => file.path.toLowerCase()));
+    for (const file of snapshot.files) {
+      if (!taken.has(file.path.toLowerCase()) && !linked.has(file.path.toLowerCase())) {
+        files.push({ path: file.path, content: file.content });
+        taken.add(file.path.toLowerCase());
+      }
+    }
+    return [...files, ...libraries];
   }
   const project = buildProject({ workspace, lesson, problem, sources });
-  return project.files.filter(file => typeof file.data === 'string').map(file => ({ path: file.path, content: normalizeText(file.data) }))
+  return project.files.filter(file => typeof file.data === 'string' || Buffer.isBuffer(file.data)).map(file =>
+    Buffer.isBuffer(file.data) ? { path: file.path, data: file.data } : { path: file.path, content: normalizeText(file.data) })
     .filter(file => kind !== 'eclipse' || !file.path.startsWith('lib/'));
 }
 
@@ -156,7 +177,7 @@ function watchedPath(relative) {
   if (parts.slice(0, -1).some(part => SKIP_DIRS.has(part.toLowerCase()))) return false;
   const name = parts[parts.length - 1];
   if (SKIP_DIRS.has(name.toLowerCase())) return false;
-  return !path.extname(name) || (!skippedName(name) && isText(name));
+  return !skippedName(name) && (!path.extname(name) || isText(name));
 }
 
 module.exports = { collectProject, splitScan, gradingFiles, checkSnapshot, watchedPath, layout, projectPathOf, projectKind, normalizeText, LIMITS };

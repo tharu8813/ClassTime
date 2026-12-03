@@ -3,27 +3,20 @@
   "tasks": [
     {
       "label": "ClassTime: 전체 테스트",
-      "type": "shell",
-      "command": "npm.cmd",
-      "args": [
-        "test"
-      ],
+      "type": "npm",
       "group": {
         "kind": "test",
         "isDefault": true
       },
-      "problemMatcher": []
+      "problemMatcher": [],
+      "script": "test"
     },
     {
       "label": "ClassTime: UI 빌드",
-      "type": "shell",
-      "command": "npm.cmd",
-      "args": [
-        "run",
-        "build:ui"
-      ],
+      "type": "npm",
       "group": "build",
-      "problemMatcher": []
+      "problemMatcher": [],
+      "script": "build:ui"
     },
     {
       "label": "ClassTime: 학생 디버그 호스트 준비",
@@ -39,17 +32,45 @@
       },
       "isBackground": true,
       "problemMatcher": {
-        "owner": "classtime-debug",
+        "owner": "classtime-debug-student",
         "pattern": {
-          "regexp": "^(CLASSTIME_DEBUG_.*)$",
-          "message": 1
+          "kind": "file",
+          "regexp": "^CLASSTIME_DEBUG_ERROR\\s+(.+?):\\s+(.+)$",
+          "file": 1,
+          "message": 2
         },
         "background": {
           "activeOnStart": true,
           "beginsPattern": "^CLASSTIME_DEBUG_START$",
           "endsPattern": "^CLASSTIME_DEBUG_READY$"
-        }
+        },
+        "fileLocation": "absolute"
+      },
+      "presentation": {
+        "panel": "dedicated",
+        "reveal": "silent"
+      },
+      "runOptions": {
+        "instanceLimit": 1
       }
+    },
+    {
+      "label": "ClassTime: 학생 디버그 호스트 종료",
+      "hide": true,
+      "type": "process",
+      "command": "node",
+      "args": [
+        "scripts/vscode-debug-stop.cjs",
+        "student"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "silent",
+        "panel": "dedicated"
+      },
+      "problemMatcher": []
     },
     {
       "label": "ClassTime: 교사 디버그 호스트 준비",
@@ -65,25 +86,36 @@
       },
       "isBackground": true,
       "problemMatcher": {
-        "owner": "classtime-debug",
+        "owner": "classtime-debug-teacher",
         "pattern": {
-          "regexp": "^(CLASSTIME_DEBUG_.*)$",
-          "message": 1
+          "kind": "file",
+          "regexp": "^CLASSTIME_DEBUG_ERROR\\s+(.+?):\\s+(.+)$",
+          "file": 1,
+          "message": 2
         },
         "background": {
           "activeOnStart": true,
           "beginsPattern": "^CLASSTIME_DEBUG_START$",
           "endsPattern": "^CLASSTIME_DEBUG_READY$"
-        }
+        },
+        "fileLocation": "absolute"
+      },
+      "presentation": {
+        "panel": "dedicated",
+        "reveal": "silent"
+      },
+      "runOptions": {
+        "instanceLimit": 1
       }
     },
     {
-      "label": "ClassTime: 디버그 호스트 종료",
+      "label": "ClassTime: 교사 디버그 호스트 종료",
       "hide": true,
       "type": "process",
       "command": "node",
       "args": [
-        "scripts/vscode-debug-stop.cjs"
+        "scripts/vscode-debug-stop.cjs",
+        "teacher"
       ],
       "options": {
         "cwd": "${workspaceFolder}"

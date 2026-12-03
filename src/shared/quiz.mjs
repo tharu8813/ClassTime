@@ -6,6 +6,11 @@ import { renderMarkdown } from './markdown.mjs';
 export const QUIZ_TYPES = ['choice', 'blank', 'short'];
 export const QUIZ_LABEL = { choice: '객관식', blank: '빈칸 채우기', short: '단답형' };
 export const isQuiz = problem => QUIZ_TYPES.includes(problem?.type);
+export function problemFormat(problem) {
+  const kind = isQuiz(problem) ? problem.type : 'code';
+  const icon = { code: 'code', choice: 'quizChoice', blank: 'quizBlank', short: 'quizShort' }[kind];
+  return { kind, icon, label: QUIZ_LABEL[kind] || '코드 문제' };
+}
 export const answerFileId = problem => `answer.${problem.id}`;
 const BLANK = /\{\{([^{}]*)\}\}/g;
 
@@ -73,7 +78,7 @@ function shuffled(options, seed) {
   return [...options].sort((a, b) => hash(`${seed}:${a.id}`) - hash(`${seed}:${b.id}`));
 }
 
-/** The problem statement beside the answer form (the code workbench's description, without examples). */
+/** The problem statement shown above the student's answer form. */
 export function renderQuizStatement(host, problem) {
   const describe = el('aside', 'workbench-description quiz-statement');
   describe.setAttribute('aria-label', '문제 설명');

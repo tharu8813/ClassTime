@@ -2,8 +2,13 @@
 // AI 도우미 workspace agent (core/ai/agent.cjs): actions, permission levels and the step loop. No network.
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { EventEmitter, once } = require('node:events');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
 const agent = require('../core/ai/agent.cjs');
 const { createWorkspace } = require('../core/workspace.cjs');
+const { registerAiHandlers } = require('../electron/ai-ipc.cjs');
 
 const act = (op, fields = {}) => ({ op, lessonId: '', problemId: '', data: '', index: -1, ...fields, ...(fields.data && typeof fields.data !== 'string' ? { data: JSON.stringify(fields.data) } : {}) });
 function sample() {
@@ -58,19 +63,23 @@ test('AI 도우미 실행: 읽고 → 결과를 보고 → 바꾸며, 묻기 단
       act('update_problem', { problemId, data: { hint: '누적 변수' } }),
       act('create_problem', { lessonId, data: { title: '곱 구하기' } }),
       act('delete_lesson', { lessonId: 'missing' })] },
+    { message: '빈 수업을 찾을 수 없어요.', done: false, actions: [act('delete_lesson', { lessonId: 'missing' })] },
     { message: '힌트를 추가했습니다.', done: true, actions: [] }
   ]);
   const events = [], asked = [];
   const result = await agent.runAgent({ workspace: w, activeProblemId: problemId, message: '힌트 추가해 줘', getMode: () => 'ask', run: model.run,
-    emit: event => events.push(event), approve: async step => { asked.push(step.label); return !step.label.startsWith('새 문제'); } });
-  assert.equal(result.reply, '힌트를 추가했습니다.');
+    emit: event => events.push(event), approve: async step => { asked.push(step.label); return step.op !== 'create_problem'; } });
+  assert.match(result.reply, /변경 1건을 반영했습니다/);
+  assert.equal(result.outcome.rejected, 1);
+  assert.equal(result.outcome.failed, 1);
   assert.deepEqual(result.changes, ['문제 수정: "합 구하기" — 힌트']);
   assert.equal(result.workspace.lessons[0].problems[0].hint, '누적 변수');
   assert.equal(result.workspace.lessons[0].problems.length, 1, '거부한 문제 추가는 적용하지 않는다');
-  assert.equal(asked.length, 3, '읽기는 묻지 않고, 변경·삭제는 모두 묻는다');
+  assert.equal(asked.length, 2, '유효한 변경만 승인 요청한다');
   assert.match(model.calls[1].messages.at(-1).content, /\[실행 결과\][\s\S]*"title": "합 구하기"/, '읽은 내용을 다음 단계에 준다');
   assert.match(model.calls[2].messages.at(-1).content, /교사가 거부함/);
-  assert.match(model.calls[2].messages.at(-1).content, /실패 — 수업 ID "missing"/);
+  assert.match(model.calls[2].messages.at(-1).content, /다음 단계/);
+  assert.match(model.calls[3].messages.at(-1).content, /실패 — 수업 ID "missing"/);
   assert.equal(events.filter(e => e.type === 'workspace').length, 1, '적용된 변경마다 화면에 새 워크스페이스를 보낸다');
   assert.ok(events.some(e => e.type === 'step' && e.status === 'pending'));
   assert.match(model.calls[0].system, /현재 허용 단계: 묻기/);
@@ -200,4 +209,327 @@ test('AI 도우미 실행: 빈 요청·취소·읽을 수 없는 응답, 대화 
   const model = scripted([{ message: '네', done: true, actions: [] }]);
   await agent.runAgent({ workspace: w, history, message: '고마워', getMode: () => 'ask', run: model.run });
   assert.deepEqual(model.calls[0].messages.map(m => m.role), ['user', 'assistant', 'user'], '이전 대화를 이어서 보낸다');
+});
+
+test('스트리밍 중에는 실제 작업 종류와 질문 준비를 알리고, 완성된 응답만 실행한다', async () => {
+  const { w } = sample();
+  const events = [];
+  const expected = ['create_lesson', 'update_lesson', 'delete_lesson', 'read_lesson', 'create_problem',
+    'update_problem', 'delete_problem', 'read_problem', 'read_workspace', 'update_workspace', 'move_problem', 'question'];
+  let round = 0;
+  await agent.runAgent({ workspace: w, message: '작업 상태 확인', getMode: () => 'ask', emit: event => events.push(event),
+    run: async ({ onText }) => {
+      const activity = expected[round++];
+      const prefix = activity === 'question'
+        ? '{"actions":[],"questions":[{"id":"q"'
+        : `{"actions":[{"op":"${activity}","data":"`;
+      onText('{"actions":[');
+      assert.notEqual(events.at(-1).type, 'preparing');
+      onText(prefix);
+      onText(prefix + '다음 조각');
+      assert.deepEqual(events.at(-1), { type: 'preparing', activity });
+      assert.equal(events.filter(event => event.type === 'preparing').length, round);
+      assert.equal(events.some(event => event.type === 'workspace'), false);
+      const questions = round < expected.length ? [{ id: 'q', kind: 'text', prompt: '계속할까요?' }] : [];
+      return { json: { message: '확인', actions: [], questions, done: !questions.length } };
+    },
+    answer: async () => ({ answers: [{ id: 'q', text: '계속' }] })
+  });
+  assert.equal(round, expected.length);
+});
+
+test('승인 직후 중지하면 워크스페이스를 바꾸지 않는다', async () => {
+  const { w, lessonId } = sample();
+  const controller = new AbortController();
+  const model = scripted([{ done: true, actions: [act('create_problem', { lessonId, data: { title: '새 문제' } })] }]);
+  const events = [];
+  await assert.rejects(agent.runAgent({ workspace: w, message: '문제를 추가해 줘', getMode: () => 'ask',
+    signal: controller.signal, run: model.run, emit: event => events.push(event),
+    approve: async () => { controller.abort(); return true; } }), /취소/);
+  assert.equal(events.some(event => event.type === 'workspace'), false);
+});
+
+test('승인 대기와 실제 적용 중 상태를 구분한다', async () => {
+  const { w } = sample();
+  const events = [];
+  const model = scripted([{ done: true, actions: [act('create_lesson', { data: { title: '새 수업' } })] }]);
+  await agent.runAgent({ workspace: w, message: '수업을 만들어 줘', getMode: () => 'ask',
+    run: model.run, emit: event => events.push(event),
+    approve: async () => { assert.equal(events.at(-1).status, 'pending'); return true; },
+    commitWorkspace: async () => { assert.equal(events.at(-1).status, 'working'); return true; }
+  });
+  assert.deepEqual(events.filter(event => event.type === 'step').map(event => event.status), ['pending', 'working', 'done']);
+});
+
+test('생성 카드에는 짧은 제목과 이동 대상, 읽기 카드에는 수업 개수를 보낸다', async () => {
+  const { w, lessonId } = sample();
+  const events = [];
+  const model = scripted([
+    { done: true, actions: [
+      act('read_workspace'),
+      act('create_problem', { lessonId, data: { title: '클릭 횟수 세기', points: 8, description: '클릭 횟수를 표시하세요.' } }),
+      act('create_lesson', { data: { title: '새 GUI 수업' } })
+    ] },
+    { done: true, actions: [act('create_lesson', { data: { title: '새 GUI 수업' } })] }
+  ]);
+  const result = await agent.runAgent({ workspace: w, message: '추가해 줘', getMode: () => 'always', run: model.run, emit: event => events.push(event) });
+  const [read, problem, lesson] = events.filter(event => event.type === 'step' && event.status === 'done');
+  assert.equal(read.caption, '수업 1개');
+  assert.equal(problem.label, '클릭 횟수 세기');
+  assert.equal(problem.caption, '반복문');
+  assert.deepEqual(problem.target, { workspaceId: w.id, kind: 'problem', id: result.workspace.lessons[0].problems.at(-1).id });
+  assert.equal(lesson.label, '새 GUI 수업');
+  assert.deepEqual(lesson.target, { workspaceId: w.id, kind: 'lesson', id: result.workspace.lessons.at(-1).id });
+});
+
+test('문제 생성은 한 번에 하나씩 순서대로 적용한다', async () => {
+  const { w, lessonId } = sample();
+  const events = [];
+  const model = scripted([
+    { done: true, actions: [
+      act('create_problem', { lessonId, data: { title: '첫 번째 문제' } }),
+      act('create_problem', { lessonId, data: { title: '두 번째 문제' } })
+    ] },
+    { done: true, actions: [act('create_problem', { lessonId, data: { title: '두 번째 문제' } })] }
+  ]);
+  const result = await agent.runAgent({ workspace: w, message: '문제 두 개를 만들어 줘', getMode: () => 'always', run: model.run, emit: event => events.push(event) });
+  assert.deepEqual(result.workspace.lessons[0].problems.slice(-2).map(problem => problem.title), ['첫 번째 문제', '두 번째 문제']);
+  assert.deepEqual(events.filter(event => event.type === 'step' && event.status === 'done').map(event => event.label),
+    ['첫 번째 문제', '두 번째 문제']);
+  assert.match(model.calls[1].messages.at(-1).content, /방금 생성된 항목과 ID/);
+});
+
+test('생성 검증 오류는 완료 응답이어도 한 번 수정 재시도한다', async () => {
+  const { w } = sample();
+  const events = [];
+  const model = scripted([
+    { done: true, actions: [act('create_lesson', { data: { title: '자바 자료형', settings: { language: 'java', aiHelp: true } } })] },
+    { done: true, actions: [act('create_lesson', { data: { title: '자바 자료형', settings: { language: 'java' } } })] }
+  ]);
+  const result = await agent.runAgent({ workspace: w, message: '자바 자료형 수업을 만들어 줘', getMode: () => 'always', run: model.run, emit: event => events.push(event) });
+  assert.equal(result.workspace.lessons.at(-1).title, '자바 자료형');
+  assert.equal(model.calls.length, 2);
+  assert.match(model.calls[1].messages.at(-1).content, /지원하지 않는 설정: aiHelp/);
+  assert.equal(events.filter(event => event.type === 'step' && event.status === 'failed').length, 1);
+  assert.equal(events.filter(event => event.type === 'step' && event.status === 'done').length, 1);
+});
+
+test('교사 화면이 적용을 거절하면 다음 변경을 실행하지 않는다', async () => {
+  const { w, lessonId } = sample();
+  const action = act('create_problem', { lessonId, data: { title: '새 문제' } });
+  const model = scripted([{ done: true, actions: [action, action] }]);
+  const events = [];
+  const attempts = [];
+  await assert.rejects(agent.runAgent({ workspace: w, message: '문제를 추가해 줘', getMode: () => 'always',
+    run: model.run, emit: event => events.push(event),
+    commitWorkspace: async event => { attempts.push(event); return false; } }), /워크스페이스/);
+  assert.equal(attempts.length, 1);
+  assert.equal(events.some(event => event.type === 'step' && event.status === 'done'), false);
+});
+
+test('수업 읽기에 숨긴 설명을 보내지 않고 태그 밖 수정은 승인 전에 차단한다', async () => {
+  const { w, lessonId, problemId } = sample();
+  const model = scripted([
+    { done: false, actions: [act('read_lesson', { lessonId })] },
+    { done: true, actions: [act('delete_lesson', { lessonId })] }
+  ]);
+  const result = await agent.runAgent({ workspace: w, message: '@문제:합 구하기 를 점검해 줘', focus: { sections: [] },
+    getMode: () => 'ask', run: model.run, approve: async () => assert.fail('태그 밖 작업을 승인 요청함') });
+  assert.doesNotMatch(model.calls[1].messages.at(-1).content, /1부터 N까지 합/);
+  assert.equal(result.outcome.failed, 1);
+  assert.equal(result.changes.length, 0);
+  assert.equal(result.workspace.lessons[0].problems[0].id, problemId);
+  assert.doesNotMatch(result.reply, /^작업을 마쳤습니다/);
+
+  const referenceOnly = scripted([{ done: true, actions: [act('create_lesson', { data: { title: '새 수업' } })] }]);
+  const expanded = await agent.runAgent({ workspace: w, message: '@문제:합 구하기 를 참고해 새 수업 만들기',
+    focus: { restrictEdits: false }, getMode: () => 'always', run: referenceOnly.run });
+  assert.equal(expanded.workspace.lessons.at(-1).title, '새 수업');
+});
+
+test('계획 검토 전에는 적용하지 않고 선택한 작업을 한 번에 반영한다', async () => {
+  const { w } = sample();
+  const model = scripted([
+    { done: false, actions: [
+      act('create_lesson', { data: { title: '첫 수업' } }),
+      act('create_lesson', { data: { title: '둘째 수업' } })
+    ] },
+    { done: true, actions: [act('create_lesson', { data: { title: '둘째 수업' } })] }
+  ]);
+  let reviewed = false, commits = 0;
+  const result = await agent.runAgent({ workspace: w, message: '수업 2개 만들기', plan: true, getMode: () => 'always', run: model.run,
+    review: async ({ entries }) => {
+      assert.equal(commits, 0);
+      assert.deepEqual(entries.map(entry => entry.label), ['첫 수업', '둘째 수업']);
+      assert.equal(entries[0].diff[0].after, '첫 수업');
+      reviewed = true;
+      return [entries[1].id];
+    },
+    commitWorkspace: async ({ workspace }) => { assert.equal(reviewed, true); commits++; assert.equal(workspace.lessons.at(-1).title, '둘째 수업'); return true; }
+  });
+  assert.equal(commits, 1);
+  assert.equal(result.changes.length, 1);
+  assert.equal(result.workspace.lessons.some(lesson => lesson.title === '첫 수업'), false);
+});
+
+test('계획에서 코드와 테스트가 있는 문제를 적용하고, 선행 수업을 빼면 전체 적용을 멈춘다', async () => {
+  const { w } = sample();
+  const runPlan = async includeLesson => {
+    let round = 0;
+    return agent.runAgent({ workspace: w, message: '새 수업과 문제를 만들기', plan: true, getMode: () => 'ask',
+      run: async ({ messages }) => {
+        if (!round++) return { json: { done: false, actions: [act('create_lesson', { data: { title: '새 수업' } })] } };
+        const lessonId = /새 ID ([\w-]+)/.exec(messages.at(-1).content)[1];
+        return { json: { done: true, actions: [act('create_problem', { lessonId, data: { title: '출력 연습',
+          files: [{ path: 'Main.java', content: 'class Main {}' }],
+          referenceCode: { 'Main.java': 'class Main { public static void main(String[] a) { System.out.println(1); } }' },
+          tests: [{ type: 'console', input: '', expectedOutput: '1' }] } })] } };
+      },
+      review: async ({ entries }) => (includeLesson ? entries : entries.slice(1)).map(entry => entry.id),
+      commitWorkspace: async () => { assert.equal(includeLesson, true); return true; }
+    });
+  };
+  const result = await runPlan(true);
+  const created = result.workspace.lessons.at(-1).problems[0];
+  assert.match(created.referenceCode[created.files[0].id], /println/);
+  assert.equal(result.outcome.applied, 2);
+  await assert.rejects(runPlan(false), /선택한 변경을 함께 적용할 수 없습니다/);
+});
+
+test('이름이 겹치는 태그는 직접 고른 ID로만 변경할 수 있다', async () => {
+  const { w, lessonId, problemId } = sample();
+  const duplicate = agent.applyAction(w, act('create_problem', { lessonId, data: { title: '합 구하기' } })).workspace;
+  const model = scripted([{ done: true, actions: [act('update_problem', { problemId, data: { hint: '힌트' } })] }]);
+  await assert.rejects(agent.runAgent({ workspace: duplicate, message: '@문제:합 구하기 수정', getMode: () => 'always', run: model.run }), /같은 이름/);
+  assert.equal(model.calls.length, 0);
+  const result = await agent.runAgent({ workspace: duplicate, message: `@문제:#${problemId} 수정`, getMode: () => 'always', run: model.run });
+  assert.equal(result.outcome.applied, 1);
+  assert.equal(result.workspace.lessons[0].problems[0].hint, '힌트');
+});
+
+test('모델 응답 대기 중 받은 추가 지시는 이전 동작을 건너뛰고 같은 요청에 반영된다', async () => {
+  const { w } = sample();
+  const commands = [], events = [];
+  let round = 0;
+  const result = await agent.runAgent({ workspace: w, message: '수업 만들기', getMode: () => 'always',
+    takeGuidance: () => commands.splice(0), emit: event => events.push(event),
+    run: async ({ messages }) => {
+      if (!round++) {
+        commands.push({ id: 'guide', text: '새 수업 제목은 GUI로 해 줘' });
+        return { json: { done: true, actions: [act('create_lesson', { data: { title: '옛 제목' } })] } };
+      }
+      assert.match(messages.at(-1).content, /새 수업 제목은 GUI/);
+      return { json: { done: true, actions: [act('create_lesson', { data: { title: 'GUI' } })] } };
+    }
+  });
+  assert.equal(result.workspace.lessons.at(-1).title, 'GUI');
+  assert.equal(result.changes.length, 1);
+  assert.equal(events.filter(event => event.type === 'workspace').length, 1);
+  assert.ok(events.some(event => event.type === 'guidance' && event.id === 'guide' && event.status === 'applied'));
+  assert.match(agent.remember([], '수업 만들기', result)[1].content, /새 수업 제목은 GUI/);
+});
+
+test('계획 작성 중 새 지시가 오면 기존 초안의 적용을 제외한다', async () => {
+  const { w } = sample();
+  const commands = [], events = [];
+  let round = 0;
+  const result = await agent.runAgent({ workspace: w, message: '수업 만들기', getMode: () => 'ask', plan: true,
+    takeGuidance: () => commands.splice(0), emit: event => events.push(event),
+    run: async () => {
+      round++;
+      if (round === 2) commands.push({ id: 'guide', text: 'Swing으로 다시 계획해 줘' });
+      const title = round < 3 ? '이전 초안' : 'Swing';
+      return { json: { done: round > 1, actions: [act('create_lesson', { data: { title } })] } };
+    },
+    review: async ({ entries }) => { assert.deepEqual(entries.map(entry => entry.label), ['Swing']); return entries.map(entry => entry.id); }
+  });
+  assert.ok(events.some(event => event.type === 'step' && event.label === '이전 초안' && event.status === 'skipped'));
+  assert.equal(result.workspace.lessons.at(-1).title, 'Swing');
+  assert.equal(result.outcome.skipped, 1);
+});
+
+test('변경 저장 중 접수한 지시는 이미 적용한 변경을 보존하고 나머지 동작을 바꾼다', async () => {
+  const { w } = sample();
+  const commands = [];
+  let commits = 0, round = 0;
+  const result = await agent.runAgent({ workspace: w, message: '수업 추가', getMode: () => 'always',
+    takeGuidance: () => commands.splice(0),
+    commitWorkspace: async () => {
+      if (++commits === 1) commands.push({ id: 'guide', text: '둘째 수업을 Swing으로 바꿔 줘' });
+      return true;
+    },
+    run: async ({ messages }) => {
+      if (!round++) return { json: { done: true, actions: [
+        act('create_lesson', { data: { title: '첫 수업' } }),
+        act('create_lesson', { data: { title: '이전 둘째 수업' } })
+      ] } };
+      assert.match(messages.at(-1).content, /첫 수업.*적용됨/);
+      assert.match(messages.at(-1).content, /둘째 수업을 Swing/);
+      return { json: { done: true, actions: [act('create_lesson', { data: { title: 'Swing' } })] } };
+    }
+  });
+  assert.deepEqual(result.workspace.lessons.slice(-2).map(lesson => lesson.title), ['첫 수업', 'Swing']);
+  assert.equal(commits, 2);
+});
+
+test('교사 IPC는 변경 적용 확인을 기다리고, 응답 없는 모델을 중지한 뒤 다시 요청할 수 있다', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'classtime-ai-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const { w, lessonId } = sample();
+  const sender = new EventEmitter();
+  sender.isDestroyed = () => false;
+  sender.send = (_channel, event) => sender.emit(event.type, event);
+  const handlers = new Map();
+  registerAiHandlers({ handle: (channel, handler) => handlers.set(channel, handler) }, {
+    userData: dir, role: 'teacher', getMainWindow: () => ({ webContents: sender }),
+    workersAi: { endpoint: 'https://example.invalid/ai', key: 'test' }
+  });
+  const invoke = (channel, payload) => handlers.get(`ai:agent-${channel}`)({ sender }, payload);
+  const request = { workspace: w, message: '새 문제', mode: 'always', provider: 'cloudflare' };
+  const action = act('create_problem', { lessonId, data: { title: '새 문제' } });
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({
+    text: JSON.stringify({ message: '문제를 추가했습니다.', done: true, actions: [action] })
+  })));
+  const checkpoint = once(sender, 'workspace');
+  const completed = invoke('send', request);
+  const [change] = await checkpoint;
+  assert.throws(() => invoke('steer', { workspaceId: 'another', text: '범위 변경' }), /현재 작업/);
+  assert.equal(invoke('applied', { id: 'stale', applied: true }), false);
+  assert.throws(() => invoke('reset'), /작업 중/);
+  assert.equal(invoke('applied', { id: change.id, applied: true, checkpoint: 4, saved: true }), true);
+  const outcome = await completed;
+  assert.equal(outcome.changes.length, 1);
+  assert.equal(outcome.outcome.saved, true);
+
+  fetch.mock.mockImplementation(() => new Promise(() => {}));
+  const stalled = invoke('send', request);
+  invoke('cancel');
+  await assert.rejects(stalled, /취소/);
+  fetch.mock.mockImplementation(async () => new Response(JSON.stringify({
+    text: JSON.stringify({ message: '확인했습니다.', done: true, actions: [] })
+  })));
+  assert.equal((await invoke('send', request)).reply, '확인했습니다.');
+  let resolveModel, issued = 0;
+  fetch.mock.mockImplementation((_url, options) => {
+    if (issued++ === 0) return new Promise(resolve => { resolveModel = resolve; });
+    assert.match(JSON.parse(options.body).messages.at(-1).content, /수업 이름만 알려 줘/);
+    return Promise.resolve(new Response(JSON.stringify({
+      text: JSON.stringify({ message: '수업 이름을 확인했습니다.', done: true, actions: [] })
+    })));
+  });
+  const steered = invoke('send', request);
+  assert.equal(invoke('steer', { workspaceId: w.id, text: '수업 이름만 알려 줘' }), true);
+  resolveModel(new Response(JSON.stringify({ text: JSON.stringify({ done: true, actions: [action] }) })));
+  assert.equal((await steered).changes.length, 0);
+  assert.equal(issued, 2);
+  const [saved] = invoke('sessions');
+  assert.equal(invoke('sessions', { workspaceId: 'another' }).length, 0);
+  assert.throws(() => invoke('open', { id: saved.id, workspaceId: 'another' }), /워크스페이스/);
+  invoke('reset');
+  const restored = invoke('open', { id: saved.id });
+  assert.equal(restored.messages[1].entries[0].status, 'done');
+  assert.equal(restored.messages[1].entries[0].target.id, change.workspace.lessons[0].problems.at(-1).id);
+  assert.equal(restored.messages[1].checkpoint, 4);
+  assert.deepEqual(restored.messages.at(-1).entries, [{ type: 'guidance', text: '수업 이름만 알려 줘', status: 'applied' }]);
+  assert.equal(sender.listenerCount('destroyed'), 0);
 });

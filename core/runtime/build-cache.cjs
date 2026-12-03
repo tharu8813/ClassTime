@@ -20,7 +20,7 @@ const { toolFor } = require('../multi-runner.cjs');
 const { parseDiagnostics } = require('./diagnostics.cjs');
 const { JAVA_LAUNCHER, LAUNCHER_VERSION } = require('./java-launcher.cjs');
 
-const CACHE_VERSION = 2, BUILD_LIMIT = 60_000;
+const CACHE_VERSION = 3, BUILD_LIMIT = 60_000;
 const MEMORY = { javac: 768, python: 512, csharpCompile: 1024, gcc: 1024 };
 const LANGUAGES = new Set(['java', 'python', 'csharp', 'c', 'cpp']);
 const NATIVE = new Set(['c', 'cpp']);
@@ -103,10 +103,11 @@ function pythonEntry(files, preferred) {
   return (preferred && py.find(f => f.path === preferred)) || py.find(f => f.path === 'main.py') || py.find(f => /^[^/]+\.py$/.test(f.path)) || py[0] || null;
 }
 
-async function compileCsharp({ toolchain, sources, work, assembly, target = 'exe', run }) {
+async function compileCsharp({ toolchain, sources, libraries = [], work, assembly, target = 'exe', run }) {
   const responseFile = assembly.replace(/\.dll$/, '.rsp');
   await fs.writeFile(responseFile, [
     ...toolchain.references.map(name => `-r:"${name}"`),
+    ...libraries.map(name => `-r:"${path.relative(work, name)}"`),
     ...sources.map(file => `"${path.relative(work, file)}"`)
   ].join('\n'), 'utf8');
   let result;
@@ -161,8 +162,10 @@ function createBuildCache({ root }) {
     const libDir = path.join(internal, 'lib'), libPaths = [];
     for (const lib of libraries) {
       const bytes = Buffer.from(lib.data, 'base64');
-      if (sha(bytes) !== lib.sha256 || !/^[\w-]+$/.test(lib.id)) throw new Error('JAR 무결성 오류');
-      const target = path.join(libDir, `${lib.id}.jar`); await fs.mkdir(libDir, { recursive: true }); await fs.writeFile(target, bytes); libPaths.push(target);
+      const extension = language === 'java' ? '.jar' : language === 'csharp' ? '.dll' : null;
+      if (!extension || path.extname(lib.name).toLowerCase() !== extension
+        || sha(bytes) !== lib.sha256 || !/^[\w-]+$/.test(lib.id)) throw new Error('라이브러리 무결성 오류');
+      const target = path.join(libDir, `${lib.id}${extension}`); await fs.mkdir(libDir, { recursive: true }); await fs.writeFile(target, bytes); libPaths.push(target);
     }
     const cached = !rebuild && previous?.key === key && previous.ok && fsSync.existsSync(out);
     let result;
@@ -220,9 +223,13 @@ function createBuildCache({ root }) {
       const extra = { 'ClassTimeConsole.cs': csharpBootstrap(), 'GlobalUsings.cs': IMPLICIT_USINGS.map(ns => `global using global::${ns};`).join('\n') };
       for (const [name, text] of Object.entries(extra)) await fs.writeFile(path.join(internal, name), text, 'utf8');
       const sources = files.filter(f => f.path.endsWith('.cs')).map(f => path.join(work, ...f.path.split('/')));
-      const options = { toolchain, sources: [...sources, ...Object.keys(extra).map(name => path.join(internal, name))], work, assembly: path.join(out, 'app.dll'), run };
+      const options = { toolchain, sources: [...sources, ...Object.keys(extra).map(name => path.join(internal, name))],
+        libraries: libPaths, work, assembly: path.join(out, 'app.dll'), run };
       ran = await compileCsharp({ ...options, target: csharpMethodsOnly ? 'library' : 'exe' });
       if (csharpMethodsOnly && !ran.error && !ran.canceled && /\berror CS8805:/.test(`${ran.stdout}\n${ran.stderr}`)) ran = await compileCsharp(options);
+      if (ran.exitCode === 0 && !ran.error && !ran.canceled && !ran.timedOut && !ran.overflow) {
+        for (const library of libPaths) await fs.copyFile(library, path.join(out, path.basename(library)));
+      }
       ran = { ...ran, stdout: cleanPaths(ran.stdout), stderr: cleanPaths(ran.stderr) };
     }
     const output = cleanWork([ran.stdout, ran.stderr].filter(Boolean).join('\n').trim(), work, files);

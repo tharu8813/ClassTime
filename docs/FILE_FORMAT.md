@@ -10,6 +10,8 @@ ClassTime의 전용 파일은 세 가지이다.
 
 그 밖의 파일: `.ctpack`(오프라인 실행 환경 팩)은 수업 데이터가 아닌 설치 도구라 그대로 둔다. 이전 버전의 학생용 `.classworkspace`(gzip 배포 패키지)와 JSON 수업 파일, `.classprogress`는 **읽기만** 한다(열면 `.classtime`으로 바꿔 저장).
 
+워크스페이스의 수업·코드·성적·변경 이력은 모두 `.classworkspace` 한 파일에 저장한다. 자동 복구용 전체 DB 사본은 같은 파일 옆에 만들지 않고 앱 데이터의 `workspace-backups` 폴더에 보관한다. 사용자가 직접 백업을 만들 때는 저장 위치를 선택할 수 있다.
+
 ## `.classtime` 구조
 
 ```

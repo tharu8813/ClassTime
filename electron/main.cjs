@@ -2,7 +2,7 @@
 const workersAi = require('../core/ai/cloudflare.cjs').readConfig(process.env.CLASSTIME_WORKERS_AI_URL, process.env.CLASSTIME_WORKERS_AI_KEY);
 // The classroom credential belongs to the main process, including when it starts a code runner.
 delete process.env.CLASSTIME_WORKERS_AI_KEY;
-const { app, BrowserWindow, dialog: electronDialog, ipcMain, protocol, net, session, safeStorage, nativeImage } = require('electron');
+const { app, BrowserWindow, dialog: electronDialog, ipcMain, protocol, net, session, safeStorage, nativeImage, clipboard } = require('electron');
 const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
 const path = require('node:path');
@@ -12,6 +12,7 @@ const { pathToFileURL } = require('node:url');
 const { normalizeLesson, createResult, LANGUAGES } = require('../core/course-v2.cjs');
 const { executeCode, gradeCode, runBinary } = require('../core/multi-runner.cjs');
 const { JavaLanguageServer } = require('../core/java-language-server.cjs');
+const { CSharpCompletionServer } = require('../core/csharp-completion.cjs');
 const { determineRole } = require('./role.cjs');
 const { appPageUrl } = require('./app-page.cjs');
 const { createNativeDialogs } = require('./native-dialogs.cjs');
@@ -20,7 +21,7 @@ const { createAppUpdater } = require('./app-update.cjs');
 
 // Bind the Chromium debugger to localhost only for explicit VS Code sessions.
 if (!app.isPackaged && process.argv.includes('--classtime-vscode-debug')) {
-  app.commandLine.appendSwitch('remote-debugging-port', '9222');
+  app.commandLine.appendSwitch('remote-debugging-port', process.argv.includes('--teacher') ? '9223' : '9222');
   app.commandLine.appendSwitch('remote-debugging-address', '127.0.0.1');
 }
 // Installed (packaged) apps refuse debugger switches: attaching Chrome DevTools or the Node inspector to the
@@ -73,6 +74,7 @@ app.on('second-instance', (_event, argv) => {
   const filename = lessonArgument(argv); if (filename && learning) learning.openPath(filename);
 });
 let javaLanguageServer = null;
+let csharpCompletion = null;
 let learning = null;
 let externalJdk = null;
 let toolchains = null; // ToolchainManager (core/toolchain/manager.cjs)
@@ -267,10 +269,15 @@ ipcMain.handle('window:chrome', (event, payload) => {
 });
 
 async function registerHandlers() {
+  require('./clipboard-ipc.cjs').registerClipboardHandlers(ipcMain, clipboard, () => mainWindow);
   settingsService = require('./settings-ipc.cjs').registerSettingsHandlers(ipcMain, dialog, { userData: app.getPath('userData'), role: ROLE,
     version: app.getVersion(), toolchainStatus, getWorkspaceFilename: () => { try { return workspaceApi?.getFilename(); } catch { return null; } } });
   fileDialogs = settingsService.dialogs;
   await initToolchains();
+  csharpCompletion = new CSharpCompletionServer({ userData: app.getPath('userData'), getToolchains });
+  ipcMain.handle('csharp:completion:open', (_event, data) => csharpCompletion.open(data));
+  ipcMain.handle('csharp:completion:complete', (_event, data) => csharpCompletion.complete(data));
+  ipcMain.handle('csharp:completion:close', () => { csharpCompletion.close(); return true; });
   // Eclipse / Visual Studio projects for problems solved in an external IDE (docs/COMPETITION_DESIGN.md §3).
   externalIde = require('./external-ide-ipc.cjs').createExternalIdeService({
     userData: app.getPath('userData'), documents: app.getPath('documents'),
@@ -370,13 +377,13 @@ async function registerHandlers() {
       return chooseSave('classresult', `${safe}_제출.classresult`, result);
     });
     ipcMain.handle('java:lsp:status', () => javaLanguageServer.status());
-    ipcMain.handle('java:lsp:open', (_event, data) => javaLanguageServer.open(data?.text));
+    ipcMain.handle('java:lsp:open', (_event, data) => javaLanguageServer.open(data?.text, data?.libraries));
     ipcMain.handle('java:lsp:change', (_event, data) => javaLanguageServer.change(data?.text));
     ipcMain.handle('java:lsp:complete', (_event, data) => javaLanguageServer.complete(data));
     ipcMain.handle('java:lsp:close', () => javaLanguageServer.closeDocument());
   } else {
     workspaceApi = require('./workspace-ipc.cjs').registerWorkspaceHandlers(ipcMain, fileDialogs, getToolchains, app.getPath('userData'), undefined, externalIde, dbService, require('electron').shell, keyring);
-    const gradebook = require('./gradebook-ipc.cjs').registerGradebookHandlers(ipcMain, fileDialogs, workspaceApi, getToolchains, dbService, keyring);
+    const gradebook = require('./gradebook-ipc.cjs').registerGradebookHandlers(ipcMain, fileDialogs, workspaceApi, getToolchains, dbService, keyring, app.getPath('userData'));
     async function importDroppedResults(event, targets, workspace = null) {
       try {
         return { workspace, submissions: await gradebook.importResults(event, workspaceApi.getFilename(), targets) };
@@ -567,6 +574,7 @@ app.whenReady().then(async () => {
 let quitting = false;
 app.on('before-quit', event => {
   javaLanguageServer?.stop();
+  csharpCompletion?.close();
   if (quitting) return;
   const pageOpen = mainWindow && !mainWindow.isDestroyed();
   if (!learning && !pageOpen) return;

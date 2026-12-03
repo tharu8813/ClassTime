@@ -7,6 +7,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const { createHash } = require('node:crypto');
 const { PassThrough } = require('node:stream');
 const { createRunSessionManager, runtimeDiagnostics } = require('../core/runtime/run-session.cjs');
 const { createBuildCache, cleanWork, pickJavaMain } = require('../core/runtime/build-cache.cjs');
@@ -246,6 +248,31 @@ for (const language of ['java', 'python', 'csharp']) {
     assert.ok(items.some(d => d.file === BROKEN[language][0].path && d.line === (language === 'csharp' ? 2 : 3) - (language === 'python' ? 1 : 0) && d.severity === 'error'), JSON.stringify(items) + rec.text(broken.runId, 'build-output'));
   });
 }
+
+test('실제 C#: 첨부 DLL이 컴파일 참조와 실행 시 어셈블리 로딩에 사용됨', { timeout: 120_000 }, async t => {
+  if (skip()) { t.skip(skip()); return; }
+  const toolchain = require('../core/sandboxed-runner.cjs').csharpToolchain(ctx.toolchains.csharp);
+  const sourceDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-csharp-library-'));
+  t.after(() => fs.rmSync(sourceDir, { recursive: true, force: true }));
+  const source = path.join(sourceDir, 'Helper.cs'), assembly = path.join(sourceDir, 'Helper.dll');
+  const response = path.join(sourceDir, 'Helper.rsp');
+  fs.writeFileSync(source, 'namespace ExternalThing { public static class Greeter { public static string Value => "library-ok"; } }');
+  fs.writeFileSync(response, [
+    ...toolchain.references.map(name => `-r:"${path.join(toolchain.refDir, name)}"`),
+    `-target:library`, `-out:"${assembly}"`, `"${source}"`
+  ].join('\n'));
+  execFileSync(toolchain.dotnet, [toolchain.csc, '-noconfig', '-nostdlib+', '-nologo', `@${response}`],
+    { cwd: sourceDir, windowsHide: true });
+  const bytes = fs.readFileSync(assembly);
+  const { rec, manager } = session();
+  const run = await manager.start({ owner: 'student-1', problemId: 'external-csharp-dll', language: 'csharp',
+    files: [{ path: 'Program.cs', content: 'using ExternalThing; Console.WriteLine(Greeter.Value);' }],
+    libraries: [{ id: 'helper', name: 'Helper.dll', data: bytes.toString('base64'),
+      sha256: createHash('sha256').update(bytes).digest('hex') }] });
+  await rec.until(() => rec.exit(run.runId), 90_000);
+  assert.equal(rec.exit(run.runId).data.reason, 'normal', rec.text(run.runId, 'stderr'));
+  assert.match(rec.text(run.runId, 'stdout'), /library-ok/);
+});
 
 test('실제 java: 처리되지 않은 예외는 학생 파일의 줄로 표시되고 런처 프레임은 숨김', { timeout: 120_000 }, async t => {
     if (skip()) { t.skip(skip()); return; }

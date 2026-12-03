@@ -1,0 +1,393 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+class Element extends EventTarget {
+  constructor(tag) {
+    super();
+    this.tag = tag;
+    this.children = [];
+    this.dataset = {};
+    this.attributes = {};
+    this.parentElement = null;
+    this.isConnected = true;
+    this.style = { setProperty() {} };
+    const classes = () => new Set(String(this.className || '').split(/\s+/).filter(Boolean));
+    const updateClasses = values => { this.className = [...values].join(' '); };
+    this.classList = {
+      add: (...names) => { const values = classes(); names.forEach(name => values.add(name)); updateClasses(values); },
+      remove: (...names) => { const values = classes(); names.forEach(name => values.delete(name)); updateClasses(values); },
+      toggle: (name, force) => {
+        const values = classes();
+        const enabled = force === undefined ? !values.has(name) : !!force;
+        if (enabled) values.add(name); else values.delete(name);
+        updateClasses(values);
+        return enabled;
+      },
+      contains: name => classes().has(name)
+    };
+  }
+  append(...children) {
+    for (const child of children) {
+      if (child?.parentElement) child.parentElement.children = child.parentElement.children.filter(item => item !== child);
+      this.children.push(child);
+      if (child) child.parentElement = this;
+    }
+  }
+  prepend(...children) {
+    for (const child of children) {
+      if (child?.parentElement) child.parentElement.children = child.parentElement.children.filter(item => item !== child);
+      if (child) child.parentElement = this;
+    }
+    this.children.unshift(...children);
+  }
+  replaceChildren(...children) {
+    for (const child of this.children) if (child) child.parentElement = null;
+    this.children = children;
+    for (const child of children) if (child) child.parentElement = this;
+  }
+  contains(node) { return node === this || this.children.some(child => child?.contains?.(node)); }
+  querySelector(selector) {
+    const className = selector.startsWith('.') ? selector.slice(1) : '';
+    return className ? find(this, node => typeof node.className === 'string' && node.className.split(/\s+/).includes(className)) : null;
+  }
+  querySelectorAll(selector) {
+    const className = selector.startsWith('.') ? selector.slice(1) : '';
+    const found = [];
+    const visit = node => {
+      if (className && typeof node.className === 'string' && node.className.split(/\s+/).includes(className)) found.push(node);
+      for (const child of node.children || []) visit(child);
+    };
+    visit(this);
+    return found;
+  }
+  setAttribute(name, value) { this.attributes[name] = String(value); }
+  remove() {
+    this.removed = true;
+    this.isConnected = false;
+    if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(child => child !== this);
+    this.parentElement = null;
+  }
+  focus() {}
+}
+
+function find(node, predicate) {
+  if (predicate(node)) return node;
+  for (const child of node.children || []) {
+    const result = find(child, predicate);
+    if (result) return result;
+  }
+  return null;
+}
+
+function textOf(node) {
+  return `${node.textContent || ''}${(node.children || []).map(textOf).join('')}`;
+}
+
+test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·팝업 배치를 제공하면서 승인 범위를 지킨다', async t => {
+  const original = {
+    window: global.window,
+    document: global.document,
+    localStorage: Object.getOwnPropertyDescriptor(global, 'localStorage'),
+    innerWidth: Object.getOwnPropertyDescriptor(globalThis, 'innerWidth'),
+    innerHeight: Object.getOwnPropertyDescriptor(globalThis, 'innerHeight'),
+  };
+  t.after(() => {
+    global.window = original.window;
+    global.document = original.document;
+    if (original.localStorage) Object.defineProperty(global, 'localStorage', original.localStorage);
+    else delete global.localStorage;
+    if (original.innerWidth) Object.defineProperty(globalThis, 'innerWidth', original.innerWidth);
+    else delete globalThis.innerWidth;
+    if (original.innerHeight) Object.defineProperty(globalThis, 'innerHeight', original.innerHeight);
+    else delete globalThis.innerHeight;
+  });
+  const calls = [];
+  const focusCalls = [];
+  const focus = { file: 'Main.java', startLine: 1, startColumn: 1, endLine: 1, endColumn: 6, source: 'class' };
+  let comment;
+  const commentCalls = [];
+  const storage = new Map();
+  let flushed = false;
+  let flushGate = null;
+  let answerGate = null;
+  let tutorEventListener = null;
+  let activeProblem = '두 수의 합';
+  let activeHistory = [];
+  const body = new Element('body');
+  global.innerWidth = 1024;
+  global.innerHeight = 768;
+  global.localStorage = {
+    getItem: key => storage.get(key) || null,
+    setItem: (key, value) => storage.set(key, value)
+  };
+  global.document = {
+    body,
+    activeElement: body,
+    getElementById: () => body,
+    createElement: tag => new Element(tag),
+    createElementNS: (_namespace, tag) => new Element(tag),
+    createTextNode: text => ({ textContent: text }),
+    createDocumentFragment: () => new Element('fragment')
+  };
+  global.window = { classTime: { invoke: async (channel, payload) => {
+    calls.push([channel, payload]);
+    if (channel === 'ai:tutor-open') {
+      activeProblem = payload.problemId === 'p1' ? '두 수의 합' : '다른 문제';
+      activeHistory = [];
+      return true;
+    }
+    if (channel === 'ai:tutor-info') return {
+      title: activeProblem, lesson: '기초', history: activeHistory,
+      sessions: [{ id: 'saved-chat', title: '저장한 질문', updatedAt: Date.now(), active: false }],
+      problem: { title: activeProblem, type: 'code', description: `${activeProblem} 설명.`,
+        examples: [{ input: '2 3', output: '5' }], hint: '두 수를 읽으세요.' },
+      codeFiles: ['Main.java'],
+      status: {
+        providers: [{ id: 'claude-code-cli', label: 'Claude Code CLI', loggedIn: true,
+          models: [['sonnet', 'Sonnet'], ['haiku', 'Haiku']], kind: 'cli' }],
+        preferences: { provider: 'claude-code-cli', models: { 'claude-code-cli': 'sonnet' }, effort: 'high' },
+        efforts: [['low', '낮음'], ['medium', '보통'], ['high', '높음']]
+      }
+    };
+    if (channel === 'ai:tutor-remember') return {
+      providers: [{ id: 'claude-code-cli', label: 'Claude Code CLI', loggedIn: true,
+        models: [['sonnet', 'Sonnet'], ['haiku', 'Haiku']], kind: 'cli' }],
+      preferences: { provider: payload.provider || 'claude-code-cli', models: { 'claude-code-cli': payload.models?.['claude-code-cli'] || 'sonnet' }, effort: payload.effort || 'high' },
+      efforts: [['low', '낮음'], ['medium', '보통'], ['high', '높음']]
+    };
+    if (channel === 'ai:tutor-ask') {
+      assert.equal(flushed, true);
+      if (answerGate) await answerGate;
+      return { reply: '입력을 먼저 확인해 보세요.', focus, comment, context: { used: 100, budget: 12000 } };
+    }
+    if (channel === 'ai:tutor-sessions') return [
+      { id: 'saved-chat', title: '저장한 질문', updatedAt: Date.now(), active: false }
+    ];
+    if (channel === 'ai:tutor-chat-open') {
+      activeHistory = [
+        { role: 'user', content: '이전 질문' },
+        { role: 'assistant', content: '이전 답변' }
+      ];
+      return { id: payload.id, messages: activeHistory, context: { used: 40, budget: 12000 } };
+    }
+    if (channel === 'ai:tutor-reset') {
+      activeHistory = [];
+      return { context: { used: 1200, budget: 12000 } };
+    }
+    if (channel === 'ai:tutor-close') return true;
+    throw new Error(channel);
+  }, onAiTutorEvent: callback => {
+    tutorEventListener = callback;
+    return () => { if (tutorEventListener === callback) tutorEventListener = null; };
+  } } };
+  const { createAiTutor } = await import('../src/shared/ai-tutor.mjs');
+  let openedBeforeConsent = false;
+  const tutor = createAiTutor({
+    beforeOpen: async () => { openedBeforeConsent = true; },
+    beforeAsk: async () => { if (flushGate) await flushGate; flushed = true; },
+    getActiveFile: () => 'Main.java',
+    onFocusCode: (location, replay) => { focusCalls.push([location, replay]); return true; },
+    onApplyComment: async (proposal, selection) => {
+      commentCalls.push([proposal, selection]);
+      return { focus: { ...selection, startLine: 2, endLine: 2 } };
+    }
+  });
+  const titleActions = new Element('div');
+  const ideBody = new Element('div');
+  tutor.attach({ titleActions, body: ideBody });
+  assert.equal(titleActions.children[0], tutor.launcher);
+  assert.equal(tutor.launcher.disabled, true);
+
+  tutor.setContext({ id: 'p1', title: '두 수의 합', aiHelp: true }, { workspaceId: 'w1', lessonTitle: '기초' });
+  assert.equal(tutor.launcher.disabled, false);
+  await tutor.open();
+  const panel = ideBody.children[0];
+  const consent = find(panel, node => node.className === 'aia-tutor-consent');
+  assert.equal(panel.hidden, false);
+  assert.equal(consent.hidden, false);
+  assert.match(textOf(consent), /입력·선택한 답안도 AI에 전달됩니다.*질문과 답변은 학습 기록에 남습니다/);
+  assert.equal(openedBeforeConsent, false);
+  assert.equal(calls.length, 0);
+  find(consent, node => node.className?.includes('is-secondary')).dispatchEvent(new Event('click'));
+  assert.equal(panel.hidden, true);
+  assert.equal(calls.length, 0);
+
+  await tutor.open();
+  assert.equal(consent.hidden, false);
+  find(consent, node => node.className?.includes('is-primary')).dispatchEvent(new Event('click'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(consent.hidden, true);
+  assert.equal(openedBeforeConsent, true);
+  assert.equal(ideBody.children[0].hidden, false);
+  assert.ok(ideBody.children[0].className.includes('is-docked'));
+  assert.deepEqual(calls.slice(0, 2).map(([channel]) => channel), ['ai:tutor-open', 'ai:tutor-info']);
+  await tutor.toggle();
+  await tutor.open();
+  assert.equal(consent.hidden, true);
+  assert.equal(panel.hidden, false);
+  assert.equal(find(panel, node => node.className === 'aia-footnote'), null);
+  assert.ok(find(panel, node => node.attributes['aria-label'] === '대화 목록'));
+  assert.ok(find(panel, node => node.attributes['aria-label'] === '새 대화'));
+  const composer = find(panel, node => typeof node.className === 'string' && node.className.includes('aia-composer'));
+  assert.equal(composer.children.at(-1), find(composer, node => node.className === 'aia-context'));
+  const problemContext = find(panel, node => node.className === 'aia-tutor-context');
+  assert.equal(problemContext.tag, 'div');
+  assert.equal(problemContext.children.length, 1);
+  assert.match(textOf(problemContext), /^AI가 보고 있는 문제두 수의 합$/);
+  const modelButton = find(panel, node => node.className === 'aia-chip');
+  assert.ok(modelButton);
+  assert.equal(modelButton.disabled, false);
+  modelButton.dispatchEvent(new Event('click'));
+  const pickerMenu = find(panel, node => typeof node.className === 'string' && node.className.split(/\s+/).includes('aia-menu'));
+  assert.equal(pickerMenu.hidden, false);
+  assert.match(textOf(pickerMenu), /AI 서비스|모델|노력 레벨|높을수록 정확/);
+  const alternateModel = find(pickerMenu, node => node.className === 'aia-menu-label' && node.textContent === 'Haiku');
+  alternateModel.parentElement.parentElement.dispatchEvent(new Event('click'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.some(([channel, payload]) => channel === 'ai:tutor-remember' && payload.models?.['claude-code-cli'] === 'haiku'), true);
+  modelButton.dispatchEvent(new Event('click'));
+  const effort = find(pickerMenu, node => node.className === 'aia-effort-option' && node.attributes['aria-label'] === '보통');
+  effort.dispatchEvent(new Event('click'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.some(([channel, payload]) => channel === 'ai:tutor-remember' && payload.effort === 'medium'), true);
+
+  find(panel, node => node.attributes['aria-label'] === '대화 목록').dispatchEvent(new Event('click'));
+  await new Promise(resolve => setImmediate(resolve));
+  const savedChat = find(panel, node => node.className === 'aia-session');
+  assert.ok(savedChat);
+  savedChat.dispatchEvent(new Event('click'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(textOf(panel), /이전 질문|이전 답변/);
+  find(panel, node => node.attributes['aria-label'] === '새 대화').dispatchEvent(new Event('click'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.some(([channel]) => channel === 'ai:tutor-reset'), true);
+  assert.doesNotMatch(textOf(panel), /이전 질문|이전 답변/);
+  assert.equal(find(panel, node => node.className === 'aia-context-label').textContent, '10%');
+
+  const placement = find(panel, node => node.attributes['aria-label'] === 'Clio 팝업으로 띄우기');
+  placement.dispatchEvent(new Event('click'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(panel.className.includes('is-floating'));
+  assert.equal(panel.parentElement, body);
+  panel.getBoundingClientRect = () => ({ left: 16, top: 40, width: 420, height: 600 });
+  const header = find(panel, node => node.className === 'aia-header aia-tutor-header');
+  const pointer = (type, values) => {
+    const event = new Event(type);
+    Object.assign(event, values);
+    header.dispatchEvent(event);
+  };
+  pointer('pointerdown', { button: 0, pointerId: 1, clientX: 100, clientY: 80 });
+  pointer('pointermove', { pointerId: 1, clientX: 140, clientY: 110 });
+  pointer('pointerup', { pointerId: 1 });
+  assert.equal(panel.style.left, '56px');
+  assert.equal(panel.style.top, '70px');
+  assert.deepEqual(JSON.parse(storage.get('classtime.aiTutor.position')), { x: 56, y: 70 });
+  placement.dispatchEvent(new Event('click'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(panel.className.includes('is-docked'));
+  assert.equal(panel.parentElement, ideBody);
+  assert.ok(find(panel, node => node.className === 'aia-context'));
+
+  const question = find(panel, node => node.className === 'aia-textarea');
+  question.value = '도와주세요';
+  const send = find(panel, node => typeof node.className === 'string' && node.className.includes('aia-tutor-send'));
+  let releaseAnswer;
+  answerGate = new Promise(resolve => { releaseAnswer = resolve; });
+  send.dispatchEvent(new Event('click'));
+  await new Promise(resolve => setImmediate(resolve));
+  const firstAsk = calls.find(([channel]) => channel === 'ai:tutor-ask');
+  assert.ok(firstAsk);
+  assert.match(firstAsk[1].requestId, /^tutor-/);
+  assert.equal(firstAsk[1].activeFile, 'Main.java');
+  tutorEventListener({ requestId: 'stale-request', type: 'draft', text: '오래된 초안' });
+  tutorEventListener({ requestId: firstAsk[1].requestId, type: 'status', text: '답변 내용을 확인하고 있습니다…' });
+  tutorEventListener({ requestId: firstAsk[1].requestId, type: 'draft', text: '실시간 초안입니다.' });
+  await new Promise(resolve => setTimeout(resolve, 40));
+  assert.match(textOf(panel), /실시간 초안입니다/);
+  assert.doesNotMatch(textOf(panel), /오래된 초안/);
+  assert.match(textOf(panel), /답변 내용을 확인하고 있습니다/);
+  tutorEventListener({ requestId: firstAsk[1].requestId, type: 'clear' });
+  assert.doesNotMatch(textOf(panel), /실시간 초안입니다/);
+  releaseAnswer();
+  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  answerGate = null;
+  assert.match(textOf(panel), /입력을 먼저 확인해 보세요/);
+  assert.doesNotMatch(textOf(panel), /답변 내용을 확인하고 있습니다/);
+  assert.deepEqual(focusCalls, [[focus, false]]);
+  const showCode = find(panel, node => node.textContent === '코드에서 보기');
+  assert.equal(showCode.parentElement.className, 'aia-turn-body');
+  showCode.dispatchEvent(new Event('click'));
+  assert.deepEqual(focusCalls, [[focus, false], [focus, true]]);
+
+  let releaseFlush;
+  flushGate = new Promise(resolve => { releaseFlush = resolve; });
+  question.value = '이 질문은 보내지 않아요';
+  send.dispatchEvent(new Event('click'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(send.attributes['aria-label'], '저장 중, 전송 취소');
+  assert.match(textOf(panel), /현재 작업을 저장하고 있습니다/);
+  send.dispatchEvent(new Event('click'));
+  assert.equal(question.value, '이 질문은 보내지 않아요');
+  assert.doesNotMatch(textOf(panel), /이 질문은 보내지 않아요|현재 작업을 저장하고 있습니다/);
+  releaseFlush();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.filter(([channel]) => channel === 'ai:tutor-ask').length, 1);
+  flushGate = null;
+
+  comment = { location: focus, text: '입력을 먼저 확인해 보세요.' };
+  question.value = '이 부분에 설명 주석을 남겨 줘';
+  send.dispatchEvent(new Event('click'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(focusCalls.length, 2);
+  assert.deepEqual(commentCalls, [[comment, focus]]);
+  assert.match(textOf(panel), /Main\.java에 설명 주석을 추가했어요/);
+  assert.equal(find(panel, node => node.textContent === '주석 추가'), null);
+
+  tutor.setContext({ id: 'p2', title: '다른 문제', aiHelp: true }, { workspaceId: 'w1', lessonTitle: '기초' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(textOf(problemContext), /^AI가 보고 있는 문제다른 문제$/);
+
+  tutor.setContext({ id: 'p3', title: '미승인 문제', aiHelp: false }, { workspaceId: 'w1', lessonTitle: '기초' });
+  assert.equal(tutor.launcher.disabled, true);
+  assert.equal(ideBody.children[0].hidden, true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.at(-1)[0], 'ai:tutor-close');
+
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 11, 4, 23, 59) });
+  async function reopenAs(studentId) {
+    const next = createAiTutor();
+    const body = new Element('div');
+    next.attach({ titleActions: new Element('div'), body });
+    next.setContext({ id: 'p1', aiHelp: true }, { workspaceId: 'w1', studentId });
+    await next.open();
+    const app = body.children[0];
+    return { next, notice: find(app, node => node.className === 'aia-tutor-consent'), app };
+  }
+  const first = await reopenAs('student-a');
+  const skipToday = find(first.notice, node => node.tag === 'input' && node.type === 'checkbox');
+  assert.ok(skipToday);
+  assert.match(textOf(first.notice), /오늘은 다시 표시하지 않기/);
+  skipToday.checked = true;
+  find(first.notice, node => node.className?.includes('is-secondary')).dispatchEvent(new Event('click'));
+  first.next.detach();
+
+  const consenting = await reopenAs('student-a');
+  assert.equal(consenting.notice.hidden, false, '닫기만 하면 선택을 저장하지 않는다');
+  find(consenting.notice, node => node.tag === 'input' && node.type === 'checkbox').checked = true;
+  find(consenting.notice, node => node.className?.includes('is-primary')).dispatchEvent(new Event('click'));
+  await new Promise(resolve => setImmediate(resolve));
+  consenting.next.detach();
+
+  const sameDay = await reopenAs('student-a');
+  assert.equal(sameDay.notice.hidden, true);
+  sameDay.next.detach();
+  const otherStudent = await reopenAs('student-b');
+  assert.equal(otherStudent.notice.hidden, false);
+  otherStudent.next.detach();
+  t.mock.timers.setTime(new Date(2026, 11, 5, 0, 1).getTime());
+  const nextDay = await reopenAs('student-a');
+  assert.equal(nextDay.notice.hidden, false);
+  nextDay.next.detach();
+});

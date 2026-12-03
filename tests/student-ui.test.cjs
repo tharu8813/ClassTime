@@ -4,7 +4,12 @@ const assert = require('node:assert/strict');
 class Element extends EventTarget {
   constructor(tag) { super(); this.tag = tag; this.children = []; this.value = ''; this.dataset = {}; this.style = { setProperty() {} }; this.isConnected = true; this.classList = { add() {}, remove() {}, toggle() {}, contains() { return false; } }; }
   get parentElement() { return this.parent; }
-  append(...children) { for (const child of children) { child.parent = this; this.children.push(child); } }
+  append(...children) {
+    for (const child of children) {
+      if (child.parent) child.parent.children = child.parent.children.filter(node => node !== child);
+      child.parent = this; this.children.push(child);
+    }
+  }
   insertBefore(child, before) {
     if (child.parent) child.parent.children = child.parent.children.filter(node => node !== child);
     const index = this.children.indexOf(before);
@@ -22,6 +27,75 @@ class Element extends EventTarget {
   findAll(predicate, out = []) { if (predicate(this)) out.push(this); for (const child of this.children) child.findAll?.(predicate, out); return out; }
 }
 const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+
+test('학습 기록은 최근 10개를 표시하고 목록 밖의 같은 파일을 비교 기준으로 쓴다', async t => {
+  const original = global.document;
+  t.after(() => { global.document = original; });
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag) };
+  const { renderStudentTimeline } = await import('../src/shared/student-timeline.mjs');
+  const host = new Element('div'), models = [];
+  let comparison, updateDiff, disposed = false;
+  const monaco = { editor: {
+    createDiffEditor: (_host, options) => {
+      assert.equal(options.readOnly, true);
+      assert.equal(options.renderSideBySide, false);
+      return {
+        setModel: value => { comparison = value; }, onDidUpdateDiff: callback => { updateDiff = callback; },
+        getLineChanges: () => [{ originalStartLineNumber: 1, originalEndLineNumber: 1, modifiedStartLineNumber: 1, modifiedEndLineNumber: 2 }],
+        getModifiedEditor: () => ({ revealLineInCenter() {} }), dispose() { disposed = true; }
+      };
+    },
+    createModel: (text, language) => {
+      const model = { text, language, dispose() { this.disposed = true; } };
+      models.push(model);
+      return model;
+    }
+  } };
+  const records = Array.from({ length: 12 }, (_, id) => ({ id, kind: 'run', title: '실행', text: '출력', createdAt: '2026-12-01T00:00:00Z' }));
+  Object.assign(records[0], { kind: 'code', title: 'Main.py', text: 'print(0)' });
+  Object.assign(records[1], { kind: 'code', title: 'Other.py', text: 'print(1)' });
+  Object.assign(records[2], { kind: 'code', title: 'Main.py', text: 'print(2)' });
+  Object.assign(records[11], { kind: 'code', title: 'Main.py', beforeText: 'print(10)', text: 'print(11)' });
+  const timeline = renderStudentTimeline(host, async () => records, { monaco, language: 'python' });
+  await timeline.refresh();
+  const list = host.find(node => node.className === 'timeline-list');
+  assert.deepEqual(list.children.map(row => row.dataset.entry), ['11', '10', '9', '8', '7', '6', '5', '4', '3', '2']);
+  assert.equal(comparison.original.text, 'print(10)');
+  assert.equal(comparison.modified.language, 'python');
+  updateDiff();
+  assert.equal(host.find(node => node.className === 'timeline-added').textContent, '+2');
+  assert.equal(host.find(node => node.className === 'timeline-removed').textContent, '−1');
+  const compare = comparison;
+  const inspector = host.find(node => node.className === 'timeline-inspector');
+  const expand = host.find(node => node.title === '기록 크게 보기');
+  expand.dispatchEvent(new Event('click'));
+  await flush();
+  assert.equal(inspector.parentElement.tag, 'dialog');
+  assert.equal(inspector.parentElement.open, true);
+  host.find(node => node.title === '큰 화면 닫기').dispatchEvent(new Event('click'));
+  await flush();
+  assert.equal(inspector.parentElement.className, 'timeline-inspector-slot');
+  assert.equal(expand.focused, true);
+  assert.equal(comparison, compare);
+  const filter = label => host.find(node => node.tag === 'button' && node.textContent === label);
+  filter('코드').dispatchEvent(new Event('click'));
+  await flush();
+  assert.deepEqual(list.children.map(row => row.dataset.entry), ['11', '2']);
+  list.children.at(-1).dispatchEvent(new Event('click'));
+  await flush();
+  assert.equal(comparison.original.text, 'print(0)');
+  assert.equal(comparison.modified.text, 'print(2)');
+  filter('AI').dispatchEvent(new Event('click'));
+  await flush();
+  assert.equal(list.children.length, 0);
+  assert.ok(host.find(node => node.textContent === '이 유형의 기록이 없습니다.'));
+  filter('실행·채점').dispatchEvent(new Event('click'));
+  await flush();
+  assert.equal(host.find(node => node.tag === 'pre').textContent, '출력');
+  timeline.dispose();
+  assert.ok(disposed);
+  assert.ok(models.every(model => model.disposed));
+});
 
 test('업데이트 종료는 학습 파일을 즉시 저장하고 저장 경고가 있으면 설치를 취소한다', async t => {
   const original = { window: global.window, document: global.document, localStorage: global.localStorage, classtimeSettingsScope: global.classtimeSettingsScope };
@@ -179,7 +253,7 @@ test('학생: 일반 문제의 문제 도구에 제한과 실행·정답 확인�
   t.after(() => Object.assign(global, original));
   const calls = [];
   const problem = {
-    id: 'p1', title: '합 구하기', description: '두 수를 더하세요.', hint: 'Scanner를 쓰세요.', points: 10, type: 'console',
+    id: 'p1', title: '합 구하기', description: '두 수를 더하세요.', hint: 'Scanner를 쓰세요.', points: 10, type: 'console', difficulty: 'advanced',
     files: [{ id: 'f1', path: 'Main.java', content: 'class Main {}' }], tests: [{ id: 't1' }, { id: 't2' }],
     settings: { language: 'java', timeLimitMs: 5000, memoryMb: 128, comparison: 'strict', mainClass: 'Main' }
   };
@@ -211,6 +285,8 @@ test('학생: 일반 문제의 문제 도구에 제한과 실행·정답 확인�
   };
   const { bootStudentWorkspace } = await import('../src/student-workspace.mjs');
   await bootStudentWorkspace(monaco, host);
+  const problemItem = host.find(node => node.title?.startsWith('합 구하기 ·'));
+  assert.equal(problemItem.find(node => node.className === 'nav-task-difficulty nav-task-difficulty-advanced').textContent, '고급');
   const tools = host.find(node => node.dataset.view === 'properties');
   for (const text of ['이 문제', 'Java', '10점', '5초', '128MB', '출력 그대로', 'Main', '테스트 2개', 'Scanner를 쓰세요.']) {
     assert.ok(tools.find(node => node.textContent === text), text);
@@ -221,7 +297,36 @@ test('학생: 일반 문제의 문제 도구에 제한과 실행·정답 확인�
   assert.ok(calls.includes('student:run'));
 });
 
-test('여러 파일 문제를 고르면 기존 창틀에서 파일 탭과 프로젝트 탐색기를 강조한다', async t => {
+test('학생: 퀴즈 답안이 중앙 작업 영역에서 문제 설명 바로 아래에 표시된다', async t => {
+  const original = { window: global.window, document: global.document, localStorage: global.localStorage, classtimeSettingsScope: global.classtimeSettingsScope };
+  t.after(() => Object.assign(global, original));
+  const problem = { id: 'q', title: '빈칸 예제', description: '값을 입력하세요.', points: 10, type: 'blank', files: [], tests: [],
+    quiz: { template: 'print({{}})', code: true, blanks: [{ answers: ['1'] }] } };
+  const session = {
+    workspace: { id: 'w', title: '수업', lessons: [{ id: 'l', title: '1단원', settings: {}, problems: [problem] }] },
+    progress: { q: { used: 0, unlocked: true } }, codes: { 'answer.q': '{"values":["1"]}' }, projects: {}, conflicts: [],
+    selectedProblem: 'q', profile: { id: 's' }
+  };
+  const host = new Element('main');
+  global.localStorage = { getItem: () => null, setItem() {} };
+  global.window = { addEventListener() {}, removeEventListener() {}, classTime: { invoke: async channel => {
+    if (channel === 'app:info') return { preview: true };
+    if (channel === 'student:current') return session;
+    throw new Error(channel);
+  } } };
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag),
+    body: new Element('body'), documentElement: new Element('html'), getElementById: () => host, querySelector: () => null };
+  const { bootStudentWorkspace } = await import('../src/student-workspace.mjs');
+  await bootStudentWorkspace(null, host);
+  const pane = host.find(node => node.className === 'quiz-workbench');
+  assert.equal(pane.parentElement.className, 'ide-editor-area');
+  assert.deepEqual(pane.children.map(node => node.className), ['workbench-description quiz-statement', 'quiz-answer-pane']);
+  assert.equal(pane.children[1].find(node => node.className === 'quiz-blank').value, '1');
+  assert.ok(pane.children[1].find(node => node.tag === 'button' && node.textContent?.startsWith('정답 확인')));
+  assert.equal(host.find(node => node.className === 'editor-right-pane'), undefined);
+});
+
+test('여러 파일 강조는 애니메이션 후에도 유지되고 관련 클릭이나 문제 선택으로 해제된다', async t => {
   const original = { window: global.window, document: global.document, localStorage: global.localStorage, classtimeSettingsScope: global.classtimeSettingsScope };
   t.after(() => Object.assign(global, original));
   const second = {
@@ -230,7 +335,7 @@ test('여러 파일 문제를 고르면 기존 창틀에서 파일 탭과 프로
     tests: [], settings: { language: 'java' }
   };
   const first = {
-    id: 'p1', title: '합 구하기', description: '더하기', points: 10, type: 'console',
+    id: 'p1', title: '합 구하기', description: '더하기', points: 10, type: 'console', difficulty: 'beginner',
     files: [{ id: 'f1', path: 'Main.java', content: 'class Main {}' }], tests: [], settings: { language: 'java' }
   };
   const session = {
@@ -273,6 +378,10 @@ test('여러 파일 문제를 고르면 기존 창틀에서 파일 탭과 프로
   assert.equal(highlighted.size, 0);
   const frame = host.children.find(node => String(node.className).includes('ide'));
   const next = host.find(node => node.title?.startsWith('차 구하기 · '));
+  assert.equal(next.find(node => node.className === 'nav-task-difficulty nav-task-difficulty-unset').textContent, '미지정');
+  const firstItem = host.find(node => node.title?.startsWith('합 구하기 · '));
+  assert.equal(firstItem.find(node => node.className === 'nav-task-difficulty nav-task-difficulty-beginner').textContent, '기초');
+  assert.ok(next.find(node => node.className?.split(' ').includes('nav-task-format-code')));
   next.dispatchEvent(new Event('click'));
   for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
   assert.equal(host.children.find(node => String(node.className).includes('ide')), frame);
@@ -282,6 +391,15 @@ test('여러 파일 문제를 고르면 기존 창틀에서 파일 탭과 프로
   assert.equal(highlighted.size, 2);
   assert.ok(highlighted.has(host.find(node => node.className === 'ide-tabstrip')));
   assert.ok(highlighted.has(host.find(node => node.title === '프로젝트 탐색기')));
+  await new Promise(resolve => setTimeout(resolve, 3300));
+  assert.equal(highlighted.size, 2, '애니메이션이 끝나도 하이라이트를 유지');
+  host.find(node => node.title === '프로젝트 탐색기').dispatchEvent(new Event('click'));
+  assert.equal(highlighted.size, 0, '프로젝트 탐색기를 클릭하면 하이라이트 해제');
+  host.find(node => node.title?.startsWith('차 구하기 · ')).dispatchEvent(new Event('click'));
+  for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(highlighted.size, 2);
+  host.find(node => node.className === 'ide-tabstrip').dispatchEvent(new Event('click'));
+  assert.equal(highlighted.size, 0, '파일 탭을 클릭하면 하이라이트 해제');
   host.find(node => node.title?.startsWith('합 구하기 · ')).dispatchEvent(new Event('click'));
   for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
   assert.equal(highlighted.size, 0);

@@ -7,8 +7,10 @@ const { Gradebook } = require('../core/gradebook.cjs');
 const { WorkspaceStore } = require('../core/workspace-store.cjs');
 const { createWorkspace } = require('../core/workspace.cjs');
 const { newSession } = require('../core/learning.cjs');
+const { workspaceBackupDirectory } = require('../core/workspace-files.cjs');
 async function setup(t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-grade-management-')), filename = path.join(root, 'teacher.classworkspace');
+  const userData = path.join(root, 'app-data');
   t.after(async () => { assert.ok(path.resolve(root).startsWith(path.resolve(os.tmpdir()) + path.sep)); await fs.rm(root, { recursive: true, force: true }); });
   const w = createWorkspace(), store = new WorkspaceStore(filename, { create: true }); store.save(w, 0); store.close();
   const book = new Gradebook(filename, { shared: true });
@@ -18,8 +20,8 @@ async function setup(t) {
   registerGradebookHandlers({ handle: (channel, handler) => handlers.set(channel, handler) }, {
     showMessageBox: async options => { state.notices.push(options); return { response: state.response }; },
     showSaveDialog: async () => ({ canceled: state.saveCanceled, filePath: state.target })
-  }, { getFilename: () => filename }, () => ({}));
-  return { root, filename, state, invoke: (channel, payload) => handlers.get(channel)({}, payload),
+  }, { getFilename: () => filename }, () => ({}), null, null, userData);
+  return { root, filename, userData, state, invoke: (channel, payload) => handlers.get(channel)({}, payload),
     read(callback) { const current = new Gradebook(filename, { shared: true }); try { return callback(current); } finally { current.close(); } } };
 }
 test('교사 삭제 IPC는 취소 시 보존하고 삭제 전 전체 DB 백업을 반환한다', async t => {
@@ -34,7 +36,9 @@ test('교사 삭제 IPC는 취소 시 보존하고 삭제 전 전체 DB 백업�
   try { assert.equal(backup.records().length, 1); assert.equal(backup.history('submission').length, 1); assert.equal(backup.students().length, 1); } finally { backup.close(); }
 });
 test('교사 삭제 IPC는 백업 실패 시 현재 학생·제출·검증을 삭제하지 않는다', async t => {
-  const app = await setup(t); await fs.writeFile(app.filename + '.backups', 'not a directory');
+  const app = await setup(t), backupDirectory = workspaceBackupDirectory(app.filename, app.userData);
+  await fs.mkdir(path.dirname(backupDirectory), { recursive: true });
+  await fs.writeFile(backupDirectory, 'not a directory');
   await assert.rejects(app.invoke('teacher:submission-delete', { id: 'submission' }));
   assert.equal(app.read(book => book.records().length), 1); assert.equal(app.read(book => book.history('submission').length), 1);
   assert.equal(app.read(book => book.students().length), 1);

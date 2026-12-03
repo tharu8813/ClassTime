@@ -1,30 +1,34 @@
 'use strict';
-// Optional AI features (docs/AI_ASSIST.md). Each person (the teacher, or each student's
-// .classtime profile) with their own accounts:
+// Optional AI features (docs/AI_ASSIST.md). App-stored accounts belong to the teacher or each student's
+// .classtime profile; Claude Code/Codex CLI authentication is shared by the operating-system user:
 //   - ChatGPT plan: OpenAI's official Sign in with ChatGPT (core/ai/chatgpt-auth.cjs), in the system browser.
-//   - Claude API / OpenAI API: an API key from the service's developer console.
+//   - Google AI Studio: a Gemini API key; Claude Code and Codex use their locally installed CLIs.
 // Credentials stay in the main process, encrypted with the operating system's protected storage (Electron safeStorage:
 // DPAPI on Windows, Keychain on macOS) in userData/ai-settings.json — never in pages, logs, lesson or result files.
 //   Teacher: ai:agent-* — the floating AI 도우미 reads and changes the open workspace (core/ai/agent.cjs), asking
 //            the teacher before changes as the permission level (묻기 / 자동 / 항상) says.
 //            ai:author — single proposals for the problem being edited (core/ai/authoring.cjs).
-//   Student: ai:tutor-open opens the tutor pop-up for a problem the teacher approved (problem.aiHelp); the pop-up
-//            asks through ai:tutor-* and every question goes through core/ai/tutor-guard.cjs.
+//   Student: ai:tutor-* opens the in-app tutor panel for a teacher-approved problem (problem.aiHelp); every
+//            question goes through core/ai/tutor-guard.cjs.
 const fsSync = require('node:fs'), path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { writeAtomic } = require('../core/atomic-file.cjs');
 const providers = require('../core/ai/providers.cjs');
+const cli = require('../core/ai/cli.cjs');
 const chatgpt = require('../core/ai/chatgpt-auth.cjs');
 const openrouter = require('../core/ai/openrouter-auth.cjs');
 const cloudflare = require('../core/ai/cloudflare.cjs');
 const guard = require('../core/ai/tutor-guard.cjs');
+const { tutorAsk } = require('../core/ai/tutor.cjs');
+const { runModel } = require('../core/ai/request.cjs');
 const { authoringRequest, normalizeProposal } = require('../core/ai/authoring.cjs');
 const agent = require('../core/ai/agent.cjs');
 const chats = require('../core/ai/chats.cjs');
 const contextUsage = require('../core/ai/context.cjs');
 
-const DEFAULT_PREFERENCES = Object.freeze({ provider: 'claude', effort: 'high',
-  models: Object.freeze({ claude: providers.PROVIDERS.claude.defaultModel, openai: providers.PROVIDERS.openai.defaultModel,
+const DEFAULT_PREFERENCES = Object.freeze({ provider: 'chatgpt', effort: 'high',
+  models: Object.freeze({ 'claude-code-cli': providers.PROVIDERS['claude-code-cli'].defaultModel,
+    'codex-cli': providers.PROVIDERS['codex-cli'].defaultModel, gemini: providers.PROVIDERS.gemini.defaultModel,
     openrouter: providers.PROVIDERS.openrouter.defaultModel, cloudflare: cloudflare.MODEL, chatgpt: '' }) });
 const mask = key => `${key.slice(0, Math.min(7, key.length - 4))}…${key.slice(-4)}`;
 const OWNER = /^(teacher|student:[0-9a-f-]{36})$/;
@@ -37,7 +41,7 @@ const NOT_CONNECTED = 'ChatGPT에 연결하지 않았습니다. 앱 설정 > AI 
  */
 function createAiService({ userData, safeStorage, role, owner = () => (role === 'teacher' ? 'teacher' : null),
   complete = providers.complete, listModels = providers.listModels, plan = chatgpt, router = openrouter,
-  workersAi = null, completeWorkersAi = cloudflare.complete,
+  workersAi = null, completeWorkersAi = cloudflare.complete, cliTools = cli,
   openBrowser = async () => { throw new Error('브라우저를 열 수 없습니다.'); } }) {
   const filename = path.join(userData, 'ai-settings.json');
   const stored = { hostId: chatgpt.newHostId(), owners: {} };
@@ -47,7 +51,10 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
     const saved = JSON.parse(fsSync.readFileSync(filename, 'utf8'));
     if (chatgpt.validHostId(saved.hostId)) stored.hostId = saved.hostId;
     for (const [key, value] of Object.entries(saved.owners || {})) {
-      if (OWNER.test(key) && value && typeof value === 'object') stored.owners[key] = { preferences: normalizePreferences(value.preferences), accounts: value.accounts && typeof value.accounts === 'object' ? value.accounts : {} };
+      if (OWNER.test(key) && value && typeof value === 'object') stored.owners[key] = {
+        preferences: normalizePreferences(value.preferences),
+        accounts: Object.fromEntries(Object.entries(value.accounts || {}).filter(([id]) => providers.isProvider(id)))
+      };
     }
   } catch { /* first run or unreadable: defaults */ }
   const canProtect = () => { try { return safeStorage?.isEncryptionAvailable() === true; } catch { return false; } };
@@ -90,7 +97,8 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
       role, owner: key ? (key === 'teacher' ? 'teacher' : 'student') : null, protectedStore: canProtect(),
       preferences: structuredClone(mine.preferences), efforts: providers.EFFORTS, usageUrl: chatgpt.AUTH.usage,
       providers: Object.entries(providers.PROVIDERS).filter(([id]) => allowedProvider(id)).map(([id, info]) => {
-        const account = mine.accounts[id], loggedIn = !!(key && (id === 'cloudflare' ? workersAi : readSecret(key, id)));
+        const account = mine.accounts[id], loggedIn = info.kind === 'cli' ? cliTools.isInstalled(id)
+          : id === 'cloudflare' ? !!workersAi : !!(key && readSecret(key, id));
         return { id, label: info.label, kind: info.kind, keyHint: info.keyHint || '', consoleUrl: info.consoleUrl || '',
           models: id === 'chatgpt' ? (account?.models || []) : info.models, loggedIn,
           account: loggedIn ? { hint: account?.hint || '', email: account?.email || '', name: account?.name || '', at: account?.at || null,
@@ -104,6 +112,8 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
     const value = typeof key === 'string' ? key.trim() : '';
     if (value.length < 20 || value.length > 400 || /\s/.test(value)) throw new Error('API 키를 정확히 붙여 넣으세요.');
     const models = await listModels({ provider, apiKey: value }); // fails for a wrong key
+    const preferences = record(who).preferences;
+    if (models.length && !models.includes(preferences.models[provider])) preferences.models[provider] = models[0];
     writeSecret(who, provider, value, { hint: mask(value), at: new Date().toISOString() });
     await save();
     return { status: status(), models };
@@ -164,6 +174,7 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
     const who = currentOwner();
     if (!allowedProvider(provider)) throw new Error('지원하지 않는 AI 서비스입니다.');
     if (provider === 'cloudflare') return workersAi ? [cloudflare.MODEL] : [];
+    if (providers.PROVIDERS[provider].kind === 'cli') return providers.PROVIDERS[provider].models.map(([id]) => id);
     if (provider === 'chatgpt') {
       const token = await planToken(who);
       const list = await plan.listPlanModels(token.accessToken);
@@ -210,6 +221,11 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
       if (!workersAi) throw new Error('이 PC에 학교 Cloudflare Workers AI 연결이 설정되지 않았습니다.');
       return { provider, model, effort, owner: who };
     }
+    if (providers.PROVIDERS[provider].kind === 'cli') {
+      if (!cliTools.isInstalled(provider)) throw new Error(`${label}가 설치되어 있지 않습니다. 설치 후 터미널에서 로그인하고 ClassTime을 다시 여세요.`);
+      if (!model) throw new Error(`${label}에서 쓸 모델을 앱 설정 > AI 도우미에서 고르세요.`);
+      return { provider, model, effort, owner: who };
+    }
     if (!readSecret(who, provider)) throw new Error(provider === 'chatgpt' ? NOT_CONNECTED : `${label}에 로그인하지 않았습니다. 앱 설정 > AI 도우미에서 로그인하세요.`);
     if (!model) throw new Error(`${label}에서 쓸 모델을 앱 설정 > AI 도우미에서 고르세요.`);
     return { provider, model, effort, owner: who };
@@ -227,6 +243,9 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
       const token = await planToken(target.owner);
       if (!token.planUsage) throw new Error('ChatGPT 요금제 사용 권한이 없습니다. 다시 연결하세요.');
       return plan.completeWithPlan({ accessToken: token.accessToken, model: target.model, effort: target.effort, ...request });
+    }
+    if (providers.PROVIDERS[target.provider].kind === 'cli') {
+      return complete({ provider: target.provider, model: target.model, effort: target.effort, ...request });
     }
     const apiKey = readSecret(target.owner, target.provider);
     if (!apiKey) throw new Error(`${providers.PROVIDERS[target.provider].label}에 로그인하지 않았습니다.`);
@@ -246,37 +265,7 @@ async function author(service, payload, { signal } = {}) {
   return { task: payload.task, proposal: normalizeProposal(payload.task, result.json), model: result.model || target.model, provider: target.provider };
 }
 
-/**
- * Student: one tutor question. `item` is { problem, settings, files } from the open .classtime (never from the page).
- * history: earlier [{ role, content }] of this pop-up. Returns { reply, blocked?, guarded? }.
- */
-async function tutorAsk(service, { item, history, question, override = {}, signal }) {
-  const screened = guard.screenQuestion(question);
-  if (screened.blocked) return { reply: screened.reason, blocked: true, injection: !!screened.injection };
-  const target = service.resolve(override);
-  const context = guard.tutorContext(item);
-  const system = guard.tutorSystemPrompt(context);
-  const ask = question.trim() + (screened.seeking ? `\n\n${guard.SEEKING_NOTE}` : '');
-  const messages = [...history.slice(-guard.LIMITS.turns * 2), { role: 'user', content: ask }];
-  let correction = '';
-  for (let round = 0; round < 2; round++) {
-    const result = await service.run(target, { system, messages: correction ? [...messages, { role: 'assistant', content: correction.reply }, { role: 'user', content: correction.note }] : messages,
-      maxTokens: 8000, signal });
-    const reply = result.refused ? '' : result.text.trim();
-    let problem = result.refused ? 'AI가 답하지 않음' : guard.checkReply(reply, item);
-    if (!problem) {
-      // Second look: the same service grades the reply against the rules (low effort: a short classification).
-      const review = await service.run({ ...target, effort: 'low' }, { system: guard.reviewPrompt(context),
-        messages: [{ role: 'user', content: guard.reviewMessage(question, reply) }], schema: guard.REVIEW_SCHEMA, maxTokens: 4000, signal }).catch(() => null);
-      if (!review || review.refused || review.json?.verdict !== 'ok') problem = review?.json?.reason || '검토를 통과하지 못함';
-    }
-    if (!problem) return { reply };
-    correction = { reply: reply || '(응답 없음)', note: `[ClassTime 안내] 방금 답변은 학생에게 보여 줄 수 없습니다(${problem}). 규칙대로 정답·풀이 코드·정답 여부 확인 없이, 개념 설명과 스스로 생각할 질문으로만 다시 답하세요. 학생에게는 이 안내를 언급하지 마세요.` };
-  }
-  return { reply: guard.SAFE_REPLY, guarded: true };
-}
-
-function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, BrowserWindow, getMainWindow, learning = null, log = () => {}, appIcon, workersAi = null }) {
+function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMainWindow, learning = null, log = () => {}, workersAi = null }) {
   // Only the app's official sign-in and usage destinations may open.
   const openBrowser = url => {
     const target = new URL(url);
@@ -314,47 +303,128 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, Brows
     // ---- AI 도우미: the agent over the open workspace -----------------------------------------------------
     // The page sends its current workspace with each message; every applied change comes back as an
     // 'ai:agent-event' { type: 'workspace' } that the page takes over and saves like the teacher's own edits.
-    let session = null, history = [], sessionId = null;
+    let session = null, history = [], sessionId = null, sessionWorkspaceId = null;
     const chatFile = path.join(userData, 'ai-chats.json');
     let chatDoc = chats.load(null);
     try { chatDoc = chats.load(JSON.parse(fsSync.readFileSync(chatFile, 'utf8'))); } catch { /* no chats yet, or a damaged file starts empty */ }
-    const ownerId = () => owner() || 'teacher';
-    const persistChats = () => writeAtomic(chatFile, JSON.stringify(chatDoc)).catch(error => log(`AI 대화 저장 실패: ${error.message}`));
+    const chatOwner = 'teacher';
+    let chatWrites = Promise.resolve();
+    const persistChats = () => {
+      const snapshot = JSON.stringify(chatDoc);
+      chatWrites = chatWrites.then(() => writeAtomic(chatFile, snapshot)).catch(error => log(`AI 대화 저장 실패: ${error.message}`));
+      return chatWrites;
+    };
     const usageOf = () => contextUsage.usage(history);
-    const approvals = new Map(); // step id → resolve(boolean)
-    const answers = new Map(); // question batch id → resolve({ answers } | null)
-    const settle = value => { for (const resolve of approvals.values()) resolve(value); approvals.clear(); for (const resolve of answers.values()) resolve(null); answers.clear(); };
+    let pending = null;
+    const waitForRenderer = (kind, id) => new Promise(resolve => { pending = { kind, id, resolve }; });
+    const settle = value => {
+      const waiting = pending;
+      pending = null;
+      waiting?.resolve(value);
+    };
+    const accepts = (kind, id) => pending?.kind === kind && pending.id === id;
+    const cancel = () => { session?.controller.abort(); settle(null); };
     ipcMain.handle('ai:agent-send', async (event, p) => {
       fromMain(event);
       if (session) throw new Error('AI 도우미가 앞의 요청을 처리하고 있습니다.');
       const mode = Object.hasOwn(agent.MODES, p?.mode) ? p.mode : 'ask';
       const target = service.resolve({ provider: p?.provider || undefined, model: p?.model || undefined, effort: p?.effort || undefined });
-      session = { controller: new AbortController(), mode };
-      const send = payload => { if (!event.sender.isDestroyed()) event.sender.send('ai:agent-event', payload); };
-      let compressed = false;
-      const packed = contextUsage.compressHistory(history);
-      if (packed.compressed) {
-        history = packed.history;
-        compressed = true;
-        send({ type: 'context', compressed: true, ...contextUsage.usage(history) });
+      const workspaceId = typeof p?.workspace?.id === 'string' ? p.workspace.id : null;
+      if (sessionWorkspaceId !== workspaceId) {
+        sessionId = null; history = []; sessionWorkspaceId = workspaceId;
       }
+      session = { controller: new AbortController(), mode, steeringOpen: true, guidanceCount: 0 };
+      const sender = event.sender;
+      const signal = session.controller.signal;
+      const entries = [], eventsById = new Map(), guidance = [];
+      const turnId = randomUUID();
+      let checkpoint, saved, appliedCount = 0, journalTimer;
+      const saveTurn = async (reply, failed = false, outcome) => {
+        if (typeof p?.message !== 'string' || !p.message.trim()) return;
+        sessionId ||= randomUUID();
+        try {
+          chatDoc = chats.upsert(chatDoc, { owner: chatOwner, id: sessionId, workspaceId, turnId,
+            user: p.message, assistant: reply, entries, failed, checkpoint, outcome });
+          await persistChats();
+        } catch (error) { log(`AI 대화 저장 실패: ${error.message}`); }
+      };
+      const saveProgress = () => {
+        if (journalTimer) return;
+        journalTimer = setTimeout(() => {
+          journalTimer = null;
+          saveTurn('작업이 중단됐습니다. 저장된 작업 내역을 확인해 주세요.', true, { applied: appliedCount, saved });
+        }, 250);
+      };
+      const send = payload => {
+        if (payload.type === 'thinking') {
+          session.steeringOpen = payload.step < agent.LIMITS.steps;
+          payload = { ...payload, steeringOpen: session.steeringOpen };
+        }
+        if (payload.type === 'step' || payload.type === 'guidance') {
+          if (eventsById.has(payload.id)) Object.assign(eventsById.get(payload.id), payload);
+          else {
+            const entry = { ...payload };
+            eventsById.set(payload.id, entry);
+            entries.push(entry);
+          }
+          saveProgress();
+        }
+        if (!sender.isDestroyed()) sender.send('ai:agent-event', payload);
+      };
+      session.addGuidance = text => {
+        const item = { id: randomUUID(), text };
+        guidance.push(item);
+        session.guidanceCount++;
+        send({ type: 'guidance', ...item, status: 'queued' });
+      };
+      sender.once('destroyed', cancel);
+      sender.once('render-process-gone', cancel);
+      let compressed = false;
       try {
+        const packed = contextUsage.compressHistory(history);
+        if (packed.compressed) {
+          history = packed.history;
+          compressed = true;
+          send({ type: 'context', compressed: true, ...contextUsage.usage(history) });
+        }
         const sections = Array.isArray(p?.sections) ? p.sections.filter(id => typeof id === 'string') : undefined;
         const result = await agent.runAgent({
           workspace: p?.workspace, activeProblemId: typeof p?.activeProblemId === 'string' ? p.activeProblemId : null,
-          history, message: p?.message, signal: session.controller.signal, emit: send,
-          focus: { sections, mentions: Array.isArray(p?.mentions) ? p.mentions : [] },
+          history, message: p?.message, signal, emit: send, plan: p?.plan === true,
+          takeGuidance: () => guidance.splice(0),
+          focus: { sections, mentions: Array.isArray(p?.mentions) ? p.mentions : [], restrictEdits: p?.restrictEdits !== false },
           getMode: () => session.mode,
-          run: request => service.run(target, { ...request, signal: session.controller.signal }),
-          approve: step => new Promise(resolve => {
-            approvals.set(step.id, resolve);
-            session.controller.signal.addEventListener('abort', () => resolve(false), { once: true });
-          }),
-          answer: batch => new Promise(resolve => {
-            answers.set(batch.id, resolve);
-            session.controller.signal.addEventListener('abort', () => resolve(null), { once: true });
-          })
+          run: request => runModel(service, target, { ...request, signal }),
+          approve: step => waitForRenderer('approve', step.id),
+          answer: async batch => {
+            const entry = { type: 'qa', questions: batch.questions };
+            entries.push(entry);
+            saveProgress();
+            const response = await waitForRenderer('answer', batch.id);
+            if (response) { entry.answers = response.answers; saveProgress(); }
+            return response;
+          },
+          review: proposal => {
+            const decision = waitForRenderer('review', proposal.id);
+            send({ type: 'review', ...proposal });
+            return decision;
+          },
+          commitWorkspace: async change => {
+            const acknowledgement = waitForRenderer('workspace', change.id);
+            const timer = setTimeout(() => settle(null), 30000);
+            try {
+              send(change);
+              const result = await acknowledgement;
+              if (result?.applied !== true) return false;
+              checkpoint ??= result.checkpoint;
+              saved = result.saved;
+              appliedCount += change.count || 1;
+              return true;
+            }
+            finally { clearTimeout(timer); }
+          }
         });
+        session.steeringOpen = false;
         history = agent.remember(history, p.message, result);
         const again = contextUsage.compressHistory(history);
         history = again.history;
@@ -362,110 +432,248 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, Brows
           compressed = true;
           send({ type: 'context', compressed: true, ...contextUsage.usage(history) });
         }
-        sessionId = sessionId || randomUUID();
-        chatDoc = chats.upsert(chatDoc, { owner: ownerId(), id: sessionId, user: p.message, assistant: result.reply, now: Date.now() });
-        await persistChats();
-        return { reply: result.reply, changes: result.changes, model: target.model, provider: target.provider, context: usageOf(), compressed };
-      } catch (error) { log(`AI 도우미 오류: ${error.message}`); throw error; }
-      finally { settle(false); session = null; }
+        clearTimeout(journalTimer);
+        const outcome = { ...result.outcome, saved };
+        await saveTurn(result.reply, false, outcome);
+        const usage = usageOf();
+        send({ type: 'context', compressed, ...usage });
+        return { reply: result.reply, changes: result.changes, outcome, checkpoint, model: target.model, provider: target.provider, context: usage, compressed };
+      } catch (error) {
+        session.steeringOpen = false;
+        clearTimeout(journalTimer);
+        log(`AI 도우미 오류: ${error.message}`);
+        if (entries.length) await saveTurn(error.message, true, { applied: appliedCount, saved });
+        throw error;
+      }
+      finally {
+        sender.removeListener('destroyed', cancel);
+        sender.removeListener('render-process-gone', cancel);
+        settle(null); session = null;
+      }
     });
     ipcMain.handle('ai:agent-approve', (event, p) => {
       fromMain(event);
-      if (p?.mode && Object.hasOwn(agent.MODES, p.mode) && session) session.mode = p.mode;
-      const resolve = approvals.get(String(p?.id || ''));
-      if (resolve) { approvals.delete(String(p.id)); resolve(p.allow === true); }
+      if (!accepts('approve', p?.id)) return false;
+      if (Object.hasOwn(agent.MODES, p.mode)) session.mode = p.mode;
+      settle(p.allow === true);
       return true;
     });
     ipcMain.handle('ai:agent-answer', (event, p) => {
       fromMain(event);
-      const resolve = answers.get(String(p?.id || ''));
-      if (resolve) {
-        answers.delete(String(p.id));
-        const list = Array.isArray(p?.answers) ? p.answers.filter(item => item && typeof item.id === 'string').slice(0, 4).map(item => ({ id: item.id, text: String(item.text ?? '').slice(0, 4000) })) : [];
-        resolve({ answers: list });
+      if (!accepts('answer', p?.id)) return false;
+      const list = Array.isArray(p?.answers) ? p.answers.filter(item => item && typeof item.id === 'string').slice(0, 4).map(item => ({ id: item.id, text: String(item.text ?? '').slice(0, 4000) })) : [];
+      settle({ answers: list });
+      return true;
+    });
+    ipcMain.handle('ai:agent-applied', (event, p) => {
+      fromMain(event);
+      if (!accepts('workspace', p?.id)) return false;
+      settle({ applied: p.applied === true, ...(typeof p.saved === 'boolean' ? { saved: p.saved } : {}),
+        checkpoint: Number.isSafeInteger(p.checkpoint) && p.checkpoint > 0 ? p.checkpoint : undefined });
+      return true;
+    });
+    ipcMain.handle('ai:agent-review', (event, p) => {
+      fromMain(event);
+      if (!accepts('review', p?.id)) return false;
+      settle(Array.isArray(p.selected) ? p.selected.slice(0, 160).filter(id => typeof id === 'string') : []);
+      return true;
+    });
+    ipcMain.handle('ai:agent-steer', (event, p) => {
+      fromMain(event);
+      if (!session?.steeringOpen || session.controller.signal.aborted || p?.workspaceId !== sessionWorkspaceId) {
+        throw new Error('현재 작업에 지시를 추가할 수 없습니다. 입력한 내용을 다음 요청으로 보낼 수 있습니다.');
       }
+      if (pending && pending.kind !== 'workspace') throw new Error('먼저 화면에 표시된 질문이나 검토 요청에 응답해 주세요.');
+      const text = typeof p?.text === 'string' ? p.text.trim() : '';
+      if (!text || text.length > agent.LIMITS.guidanceChars) throw new Error(`추가 지시는 ${agent.LIMITS.guidanceChars}자 이내로 입력해 주세요.`);
+      if (session.guidanceCount >= agent.LIMITS.guidance) throw new Error('이 작업에는 지시를 더 추가할 수 없습니다. 다음 요청으로 예약해 주세요.');
+      session.addGuidance(text);
       return true;
     });
     ipcMain.handle('ai:agent-mode', (event, p) => { fromMain(event); if (session && Object.hasOwn(agent.MODES, p?.mode)) session.mode = p.mode; return true; });
-    ipcMain.handle('ai:agent-cancel', event => { fromMain(event); session?.controller.abort(); settle(false); return true; });
+    ipcMain.handle('ai:agent-cancel', event => {
+      fromMain(event);
+      if (pending?.kind === 'workspace') session?.controller.abort();
+      else cancel();
+      return true;
+    });
     ipcMain.handle('ai:agent-reset', event => {
       fromMain(event);
       if (session) throw new Error('AI가 작업 중입니다. 먼저 중지하세요.');
-      history = []; sessionId = null;
+      history = []; sessionId = null; sessionWorkspaceId = null;
       return { context: usageOf() };
     });
-    ipcMain.handle('ai:agent-sessions', event => { fromMain(event); chatDoc = chats.load(chatDoc); return chats.list(chatDoc, ownerId(), sessionId); });
+    ipcMain.handle('ai:agent-sessions', (event, p) => { fromMain(event); chatDoc = chats.load(chatDoc); return chats.list(chatDoc, chatOwner, sessionId, p?.workspaceId); });
     ipcMain.handle('ai:agent-open', (event, p) => {
       fromMain(event);
       if (session) throw new Error('AI가 작업 중입니다. 먼저 중지하세요.');
-      const found = chats.read(chatDoc, ownerId(), String(p?.id || ''));
+      const found = chats.read(chatDoc, chatOwner, String(p?.id || ''));
       if (!found) throw new Error('대화를 찾을 수 없습니다.');
-      sessionId = found.id;
-      history = contextUsage.compressHistory(found.messages).history;
-      return { id: found.id, title: found.title, messages: found.messages, context: usageOf() };
+      if (p?.workspaceId !== undefined && found.workspaceId && found.workspaceId !== p.workspaceId) throw new Error('이 대화의 워크스페이스를 먼저 열어 주세요.');
+      sessionId = found.workspaceId ? found.id : null;
+      sessionWorkspaceId = found.workspaceId || null;
+      history = sessionId ? contextUsage.compressHistory(chats.modelHistory(found.messages)).history : [];
+      return { id: found.id, workspaceId: found.workspaceId, title: found.title, messages: found.messages, context: usageOf() };
     });
     ipcMain.handle('ai:agent-usage', event => { fromMain(event); return usageOf(); });
     return service;
   }
 
-  // ---- student: the tutor pop-up ------------------------------------------------------------------------
-  const tutors = new Map(); // webContents id → { problemId, workspaceId, window, history, asked, busy, controller }
-  const byProblem = new Map(); // `${workspaceId}:${problemId}` → window
-  const counts = new Map(); // `${workspaceId}:${problemId}` → questions asked in this run
-  const tutorOf = event => { const tutor = tutors.get(event.sender.id); if (!tutor) throw new Error('AI 도우미 창에서만 사용할 수 있습니다.'); return tutor; };
+  // ---- student: the in-app tutor panel ------------------------------------------------------------------
+  const tutors = new Map(); // webContents id → active tutor session
+  const tutorSessions = new Map(); // `${webContentsId}:${owner}:${workspaceId}:${problemId}` → active tutor session
+  const tutorChatFile = path.join(userData, 'ai-tutor-chats.json');
+  let tutorChatDoc = chats.load(null);
+  try { tutorChatDoc = chats.load(JSON.parse(fsSync.readFileSync(tutorChatFile, 'utf8'))); }
+  catch { /* no saved chats yet, or a damaged file starts empty */ }
+  let tutorChatWrites = Promise.resolve();
+  const persistTutorChats = () => {
+    const snapshot = JSON.stringify(tutorChatDoc);
+    tutorChatWrites = tutorChatWrites.then(() => writeAtomic(tutorChatFile, snapshot))
+      .catch(error => log(`AI 대화 저장 실패: ${error.message}`));
+    return tutorChatWrites;
+  };
+  const tutorOwner = () => {
+    const id = learning?.aiOwner();
+    return id ? `student:${id}` : null;
+  };
+  const tutorScope = item => `tutor:${item.workspaceId}:${item.problem.id}`;
+  const tutorOf = event => {
+    const tutor = tutors.get(event.sender.id);
+    if (!tutor) throw new Error('Clio 패널을 먼저 열어 주세요.');
+    if (tutor.owner !== tutorOwner()) throw new Error('학생 프로필이 바뀌었습니다. Clio를 다시 여세요.');
+    return tutor;
+  };
   const approved = problemId => {
     const item = learning?.aiProblem(problemId);
     if (!item) throw new Error('수업 파일을 먼저 열어 주세요.');
     return item;
   };
+  const tutorUsage = (tutor, item) => contextUsage.usage(tutor.history,
+    guard.tutorSystemPrompt(guard.tutorContext(item)));
   ipcMain.handle('ai:tutor-open', (event, p) => {
     fromMain(event);
     const item = approved(String(p?.problemId || ''));
-    const key = `${item.workspaceId}:${item.problem.id}`, existing = byProblem.get(key);
-    if (existing && !existing.isDestroyed()) { if (existing.isMinimized()) existing.restore(); existing.focus(); return true; }
-    const parent = getMainWindow();
-    const win = new BrowserWindow({ width: 460, height: 680, minWidth: 360, minHeight: 420, backgroundColor: '#1e1e1e', autoHideMenuBar: true,
-      title: `AI 학습 도우미 · ${item.problem.title}`, icon: appIcon, parent: parent || undefined,
-      webPreferences: { preload: path.join(__dirname, 'ai-tutor-preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, devTools: !require('electron').app.isPackaged } });
-    win.removeMenu();
-    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    const id = win.webContents.id;
-    tutors.set(id, { problemId: item.problem.id, workspaceId: item.workspaceId, window: win, history: [], busy: false, controller: null });
-    byProblem.set(key, win);
-    win.on('closed', () => { tutors.get(id)?.controller?.abort(); tutors.delete(id); if (byProblem.get(key) === win) byProblem.delete(key); });
-    win.loadFile(path.join(__dirname, 'ai-tutor.html')).catch(() => { if (!win.isDestroyed()) win.close(); });
+    const senderId = event.sender.id;
+    const active = tutors.get(senderId);
+    if (active && (active.workspaceId !== item.workspaceId || active.problemId !== item.problem.id)) active.controller?.abort();
+    const owner = tutorOwner();
+    if (!owner) throw new Error('수업 파일을 열고 내 학생 정보로 로그인한 뒤 AI 대화를 사용하세요.');
+    const sessionKey = `${senderId}:${owner}:${item.workspaceId}:${item.problem.id}`;
+    let tutor = tutorSessions.get(sessionKey);
+    if (tutor?.busy) {
+      tutor.controller?.abort();
+      tutor = { ...tutor, history: [...tutor.history], busy: false, controller: null };
+      tutorSessions.set(sessionKey, tutor);
+    }
+    if (!tutor) {
+      tutor = { owner, scope: tutorScope(item), problemId: item.problem.id, workspaceId: item.workspaceId,
+        history: [], messages: [], chatId: null, busy: false, controller: null };
+      tutorSessions.set(sessionKey, tutor);
+    }
+    tutors.set(senderId, tutor);
+    if (!tutorSessions.has(`${senderId}:cleanup`)) {
+      tutorSessions.set(`${senderId}:cleanup`, true);
+      event.sender.once('destroyed', () => {
+        tutors.get(senderId)?.controller?.abort();
+        tutors.delete(senderId);
+        for (const [key, session] of tutorSessions) {
+          if (key.startsWith(`${senderId}:`) && session && typeof session === 'object') session.controller?.abort();
+          if (key.startsWith(`${senderId}:`)) tutorSessions.delete(key);
+        }
+      });
+    }
+    return true;
+  });
+  ipcMain.handle('ai:tutor-close', event => {
+    fromMain(event);
+    const tutor = tutors.get(event.sender.id);
+    if (tutor?.busy) {
+      tutor.controller?.abort();
+      const sessionKey = `${event.sender.id}:${tutor.workspaceId}:${tutor.problemId}`;
+      tutorSessions.set(sessionKey, { ...tutor, history: [...tutor.history], busy: false, controller: null });
+    }
+    tutors.delete(event.sender.id);
     return true;
   });
   ipcMain.handle('ai:tutor-info', event => {
     const tutor = tutorOf(event), item = approved(tutor.problemId);
     if (item.workspaceId !== tutor.workspaceId) throw new Error('열린 수업 파일이 바뀌었습니다. 이 창을 닫고 다시 여세요.');
     const status = service.status();
-    return { title: item.problem.title, lesson: item.lessonTitle, history: tutor.history.map(({ role, content }) => ({ role, content: role === 'user' ? content.split('\n\n[ClassTime 안내]')[0] : content })),
-      status, remaining: guard.LIMITS.perProblem - (counts.get(`${tutor.workspaceId}:${tutor.problemId}`) || 0) };
+    return { title: item.problem.title, lesson: item.lessonTitle, problem: guard.studentProblemSummary(item.problem),
+      codeFiles: item.files.map(file => file.path),
+      history: tutor.messages,
+      context: tutorUsage(tutor, item),
+      status, sessions: chats.list(tutorChatDoc, tutor.owner, tutor.chatId, tutor.scope) };
+  });
+  ipcMain.handle('ai:tutor-sessions', (event) => {
+    fromMain(event);
+    const tutor = tutorOf(event);
+    return chats.list(tutorChatDoc, tutor.owner, tutor.chatId, tutor.scope);
+  });
+  ipcMain.handle('ai:tutor-chat-open', (event, p) => {
+    fromMain(event);
+    const tutor = tutorOf(event), item = approved(tutor.problemId);
+    if (item.workspaceId !== tutor.workspaceId || tutorScope(item) !== tutor.scope) {
+      throw new Error('열린 수업 파일이 바뀌었습니다. 이 창을 닫고 다시 여세요.');
+    }
+    if (tutor.busy) throw new Error('답변을 기다리는 중입니다.');
+    const found = chats.read(tutorChatDoc, tutor.owner, String(p?.id || ''));
+    if (!found || found.workspaceId !== tutor.scope) throw new Error('이 문제의 대화를 찾을 수 없습니다.');
+    tutor.chatId = found.id;
+    tutor.messages = found.messages.map(({ role, content, failed }) => ({ role, content, ...(failed ? { failed: true } : {}) }));
+    tutor.history = contextUsage.compressHistory(chats.modelHistory(found.messages)).history;
+    return { id: found.id, title: found.title, messages: tutor.messages, context: tutorUsage(tutor, item) };
   });
   ipcMain.handle('ai:tutor-ask', async (event, p) => {
     const tutor = tutorOf(event);
     if (tutor.busy) throw new Error('앞의 질문에 답하는 중입니다.');
     const item = approved(tutor.problemId); // re-checked every time: the teacher's approval comes from the open file
     if (item.workspaceId !== tutor.workspaceId) throw new Error('열린 수업 파일이 바뀌었습니다. 이 창을 닫고 다시 여세요.');
-    const key = `${tutor.workspaceId}:${tutor.problemId}`, used = counts.get(key) || 0;
-    if (used >= guard.LIMITS.perProblem) throw new Error(`이 문제에서는 AI에게 ${guard.LIMITS.perProblem}번까지 물어볼 수 있습니다. 이제 스스로 도전해 보세요!`);
     const question = String(p?.question ?? '');
-    tutor.busy = true; tutor.controller = new AbortController();
-    try {
-      const answer = await tutorAsk(service, { item, history: tutor.history, question, override: { model: p?.model || undefined, effort: p?.effort || undefined, provider: p?.provider || undefined }, signal: tutor.controller.signal });
-      if (!answer.blocked) {
-        counts.set(key, used + 1);
-        tutor.history.push({ role: 'user', content: question.trim() }, { role: 'assistant', content: answer.reply });
-        tutor.history.splice(0, Math.max(0, tutor.history.length - guard.LIMITS.turns * 2));
+    const requestId = typeof p?.requestId === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(p.requestId) ? p.requestId : randomUUID();
+    const sender = event.sender;
+    const controller = new AbortController();
+    tutor.busy = true; tutor.controller = controller;
+    tutor.requestId = requestId;
+    const emitTutor = payload => {
+      if (!controller.signal.aborted && tutors.get(sender.id) === tutor && tutor.requestId === requestId &&
+          typeof sender.send === 'function' && !sender.isDestroyed?.()) {
+        sender.send('ai:tutor-event', { requestId, ...payload });
       }
+    };
+    try {
+      const answer = await tutorAsk(service, {
+        item: { ...item, activeFile: typeof p?.activeFile === 'string' ? p.activeFile : undefined }, history: tutor.history, question,
+        override: { model: p?.model || undefined, effort: p?.effort || undefined, provider: p?.provider || undefined },
+        signal: controller.signal,
+        onProgress: text => emitTutor({ type: 'status', text }),
+        onText: text => emitTutor({ type: 'draft', text }),
+        onClearDraft: () => emitTutor({ type: 'clear' })
+      });
+      controller.signal.throwIfAborted();
+      tutor.messages.push({ role: 'user', content: question.trim() }, {
+        role: 'assistant', content: answer.reply, ...(answer.blocked ? { failed: true } : {})
+      });
+      const chatId = tutor.chatId || randomUUID();
+      tutorChatDoc = chats.upsert(tutorChatDoc, {
+        owner: tutor.owner, id: chatId, workspaceId: tutor.scope,
+        user: question.trim(), assistant: answer.reply, failed: !!answer.blocked
+      });
+      tutor.chatId = chatId;
+      tutor.history = contextUsage.compressHistory(chats.modelHistory(tutor.messages)).history;
+      await persistTutorChats();
       // The question and the reply go into the problem's learning timeline, which the student and teacher can review.
       learning?.recordAi(tutor.problemId, { title: answer.blocked ? 'AI 질문 (보내지 않음)' : 'AI 질문', text: `질문:\n${question.trim().slice(0, 2000)}\n\nAI 도우미:\n${answer.reply}` });
-      return { ...answer, remaining: guard.LIMITS.perProblem - (counts.get(key) || 0) };
-    } catch (error) { log(`AI 학습 도우미 오류: ${error.message}`); throw error; }
-    finally { tutor.busy = false; tutor.controller = null; }
+      return { ...answer, context: tutorUsage(tutor, item) };
+    } catch (error) {
+      if (controller.signal.aborted) throw new Error('AI 요청을 취소했습니다.');
+      log(`AI 학습 도우미 오류: ${error.message}`);
+      throw error;
+    }
+    finally { tutor.busy = false; tutor.controller = null; tutor.requestId = null; }
   });
-  // The student's own service / model / effort choice in the pop-up (only these keys), remembered for next time.
+  // The student's own service / model / effort choice (only these keys), remembered for next time.
   ipcMain.handle('ai:tutor-remember', (event, p) => {
     tutorOf(event);
     const change = {};
@@ -475,8 +683,21 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, Brows
     return service.setPreferences(change);
   });
   ipcMain.handle('ai:tutor-cancel', event => { tutorOf(event).controller?.abort(); return true; });
-  ipcMain.handle('ai:tutor-reset', event => { const tutor = tutorOf(event); if (tutor.busy) throw new Error('답변을 기다리는 중입니다.'); tutor.history = []; return true; });
-  return { ...service, closeTutors() { for (const { window } of tutors.values()) if (!window.isDestroyed()) window.close(); } };
+  ipcMain.handle('ai:tutor-reset', event => {
+    const tutor = tutorOf(event);
+    if (tutor.busy) throw new Error('답변을 기다리는 중입니다.');
+    const item = approved(tutor.problemId);
+    if (item.workspaceId !== tutor.workspaceId) throw new Error('열린 수업 파일이 바뀌었습니다. 이 창을 닫고 다시 여세요.');
+    tutor.history = [];
+    tutor.messages = [];
+    tutor.chatId = null;
+    return { context: tutorUsage(tutor, item) };
+  });
+  return { ...service, closeTutors() {
+    for (const tutor of tutors.values()) tutor.controller?.abort();
+    tutors.clear();
+    tutorSessions.clear();
+  } };
 }
 
-module.exports = { registerAiHandlers, createAiService, author, tutorAsk, DEFAULT_PREFERENCES };
+module.exports = { registerAiHandlers, createAiService, author, DEFAULT_PREFERENCES };

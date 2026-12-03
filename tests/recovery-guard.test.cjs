@@ -10,6 +10,7 @@ const classtimeFile = require('../core/classtime-file.cjs');
 const { WorkspaceStore } = require('../core/workspace-store.cjs');
 const { Gradebook } = require('../core/gradebook.cjs');
 const { createWorkspace } = require('../core/workspace.cjs');
+const { workspaceBackupDirectory } = require('../core/workspace-files.cjs');
 
 test('앱을 닫으면 열린 학습 파일을 저장하고, 원래 파일이 사라져도 이 PC의 복구 사본에 남긴다', async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-file-guard-'));
@@ -29,10 +30,18 @@ test('앱을 닫으면 열린 학습 파일을 저장하고, 원래 파일이 �
   const info = await invoke('student:file', { op: 'choose' });
   await invoke('student:file', { op: 'setup', path: info.path, identity: { name: '학생', grade: '1', className: '1', number: '2' }, password: '123456' });
   await invoke('student:save', { codes: { f: 'class Main { int saved; }' } });
+  await invoke('student:save', { codes: { f: 'class Main { int saved; int added; }' } });
+  await invoke('student:save', { codes: { f: 'class Main { int saved; }' } });
   await learning.close();
   learning = registerLearningHandlers(ipc, dialog, path.join(root, 'app'), undefined, null, null, { kdf: FAST });
   const reopened = await invoke('student:file', { op: 'login', path: lessonFile, name: '학생', password: '123456' });
   assert.match(reopened.session.codes.f, /saved/, '자동 저장 대기 중이던 변경도 닫을 때 저장');
+  const timeline = await invoke('student:timeline', { problemId: 'p' });
+  assert.deepEqual(timeline.map(entry => [entry.beforeText, entry.text]), [
+    ['class Main {}', 'class Main { int saved; }'],
+    ['class Main { int saved; }', 'class Main { int saved; int added; }'],
+    ['class Main { int saved; int added; }', 'class Main { int saved; }']
+  ]);
 
   // The USB stick is pulled out: the work goes to this PC's recovery folder and the student is told.
   await fs.rm(path.dirname(lessonFile), { recursive: true });
@@ -47,16 +56,17 @@ test('교사 학생 정보 변경 전에 워크스페이스 DB의 이전 상태�
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-grade-guard-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const filename = path.join(root, 'editor.classworkspace');
+  const userData = path.join(root, 'app-data');
   const workspace = new WorkspaceStore(filename, { create: true });
   workspace.save(createWorkspace(), 0); workspace.close();
   const handlers = new Map();
   registerGradebookHandlers({ handle: (channel, handler) => handlers.set(channel, handler) },
-    {}, { getFilename: () => filename }, () => ({}));
+    {}, { getFilename: () => filename }, () => ({}), null, null, userData);
   const registered = handlers.get('teacher:student-save')({}, { name: '학생', className: '1', number: '2' });
   const live = new Gradebook(filename, { shared: true });
   try { assert.equal(live.students()[0].id, registered.id); } finally { live.close(); }
-  const names = (await fs.readdir(filename + '.backups')).filter(name => name.endsWith('.classworkspace'));
+  const names = (await fs.readdir(workspaceBackupDirectory(filename, userData))).filter(name => name.endsWith('.classworkspace'));
   assert.equal(names.length, 1);
-  const backup = new Gradebook(path.join(filename + '.backups', names[0]), { shared: true });
+  const backup = new Gradebook(path.join(workspaceBackupDirectory(filename, userData), names[0]), { shared: true });
   try { assert.equal(backup.students().length, 0, '변경 직전 데이터를 백업해야 함'); } finally { backup.close(); }
 });

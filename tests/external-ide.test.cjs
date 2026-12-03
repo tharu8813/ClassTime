@@ -79,6 +79,9 @@ test('C# 문제는 Visual Studio WinForms(.NET Framework) 솔루션이 되고 �
   assert.match(csproj, /<Reference Include="System\.Windows\.Forms" \/>/);
   assert.ok(file(project, 'MemberApp/Program.cs').startsWith('\uFEFF'), 'C# 소스는 VS처럼 BOM'); assert.match(file(project, 'MemberApp/Program.cs'), /\r\n/);
   assert.match(file(project, 'MemberApp/Program.cs'), /namespace MemberApp/);
+  const withPackage = buildProject({ workspace: empty.ws, lesson: empty.lesson,
+    problem: { ...empty.cs, nugetPackages: [{ id: 'Newtonsoft.Json', version: '13.0.3' }] }, sources: [] });
+  assert.match(file(withPackage, 'MemberApp/MemberApp.csproj'), /<PackageReference Include="Newtonsoft\.Json" Version="13\.0\.3" \/>/);
   const sln = file(project, 'MemberApp.sln');
   assert.match(sln, /"MemberApp", "MemberApp\\MemberApp\.csproj", "\{[0-9A-F-]{36}\}"/);
   assert.equal(buildProject({ workspace: empty.ws, lesson: empty.lesson, problem: empty.cs, sources: [] }).files.find(f => f.path.endsWith('.sln')).data, sln, 'GUID는 다시 만들어도 같다');
@@ -187,6 +190,93 @@ test('이미 등록된 Eclipse 프로젝트는 다시 가져오지 않고, EF �
   assert.equal(coaches.filter(item => item.ide === 'visualstudio').length, 1);
 });
 
+test('학생 IDE 편집: 실시간 반영, 종료 직전 수정의 최종 저장, 정리 후 제출·재열기, 제외 파일 보관', async t => {
+  const root = tempDir(t);
+  const { ws, java } = sample();
+  const lessonFile = path.join(root, 'lesson.classtime'), submission = path.join(root, 'submission.classresult');
+  const lessonFormat = require('../core/classtime-file.cjs');
+  fs.writeFileSync(lessonFile, lessonFormat.encodeFresh({ workspace: ws,
+    distribution: { id: 'test-dist', contentHash: 'a'.repeat(64), metadata: { workspaceId: ws.id, contentVersion: 1 } } }));
+  let child, editorRunning = false;
+  const service = createExternalIdeService({ userData: root, documents: root,
+    launch: async () => (child = { pid: 42, exitCode: null, signalCode: null }), isEditorRunning: async () => editorRunning,
+    detect: { visualStudio: async () => ({ found: false }), eclipse: () => ({ found: true, exe: 'eclipse.exe' }) },
+    prepareEclipse: async () => ({ ok: false }) });
+  const handlers = new Map(), updates = [];
+  const event = { sender: { isDestroyed: () => false, send(channel, update) { if (channel === 'student:project-sync') updates.push(update); } } };
+  const dialog = { showSaveDialog: async () => ({ filePath: submission }), showMessageBox: async () => ({ response: 0 }) };
+  const learning = require('../electron/learning-ipc.cjs').registerLearningHandlers({ handle: (name, handler) => handlers.set(name, handler) },
+    dialog, root, undefined, service, null, { kdf: { N: 1 << 14, r: 8, p: 1 } });
+  t.after(() => learning.close());
+  const invoke = (name, payload) => handlers.get(name)(event, payload);
+  async function waitFor(match) {
+    const end = Date.now() + 7000;
+    do {
+      const found = updates.find(match);
+      if (found) return found;
+      await new Promise(resolve => setTimeout(resolve, 20));
+    } while (Date.now() < end);
+    assert.fail('IDE 동기화 이벤트를 받지 못했습니다.');
+  }
+  learning.allow(lessonFile);
+  await invoke('student:file', { op: 'setup', path: lessonFile, identity: { name: '테스트', grade: '1', className: '1', number: '1' }, password: '123456' });
+  const open = () => invoke('student:external-ide', { problemId: java.id });
+  const started = await open();
+  assert.equal(started.editing, true);
+  await assert.rejects(open(), /IDE에서 작업을 저장/);
+  await assert.rejects(invoke('student:check', { problemId: java.id }), /IDE에서 작업을 저장/);
+  const source = path.join(started.root, 'src', 'jdbc', 'DBManager.java');
+  fs.writeFileSync(source, 'package jdbc; public class DBManager { int realtime; }');
+  await waitFor(update => update.live?.some(file => file.content.includes('realtime')));
+  editorRunning = true;
+  child.exitCode = 0;
+  await new Promise(resolve => setTimeout(resolve, 1600));
+  assert.equal(updates.some(update => update.finished), false);
+  const latest = 'package jdbc; public class DBManager { int lastEdit; }';
+  fs.writeFileSync(source, latest);
+  fs.writeFileSync(path.join(started.root, 'src', 'Added.java'), 'class Added {}');
+  editorRunning = false;
+  const finished = await waitFor(update => update.finished);
+  assert.equal(finished.cleaned, true, finished.error);
+  assert.equal(fs.existsSync(started.root), false);
+  const locked = lessonFormat.parse(fs.readFileSync(lessonFile));
+  const data = lessonFormat.decrypt(locked, await lessonFormat.unlockWithPassword(locked, '테스트', '123456'));
+  assert.equal(data.session.codes.f1, latest);
+  assert.ok(data.session.projects[java.id].files.some(file => file.path === 'src/Added.java'));
+  const history = await invoke('student:timeline', { problemId: java.id });
+  assert.match(history.find(entry => entry.text === latest)?.beforeText || '', /realtime/);
+  assert.equal(history.find(entry => entry.title === 'src/Added.java')?.beforeText, '');
+  await invoke('student:submit');
+  assert.ok(fs.existsSync(submission));
+
+  updates.length = 0;
+  await open();
+  assert.equal(fs.readFileSync(source, 'utf8'), latest);
+  assert.equal(fs.readFileSync(path.join(started.root, 'src', 'Added.java'), 'utf8'), 'class Added {}');
+  fs.writeFileSync(path.join(started.root, 'asset.png'), Buffer.from([0, 1, 2]));
+  child.exitCode = 0;
+  const retained = await waitFor(update => update.finished);
+  assert.equal(retained.cleaned, false, retained.error);
+  assert.ok(fs.existsSync(path.join(started.root, 'asset.png')));
+
+  updates.length = 0;
+  fs.unlinkSync(path.join(started.root, 'asset.png'));
+  await open();
+  fs.writeFileSync(source, latest.replace('lastEdit', 'keepIfSaveFails'));
+  const backup = path.join(root, 'backup.classtime');
+  fs.renameSync(lessonFile, backup);
+  fs.mkdirSync(lessonFile);
+  try {
+    child.exitCode = 0;
+    const failed = await waitFor(update => update.finished);
+    assert.match(failed.error, /저장하지 못/);
+    assert.match(fs.readFileSync(source, 'utf8'), /keepIfSaveFails/);
+  } finally {
+    fs.rmdirSync(lessonFile);
+    fs.renameSync(backup, lessonFile);
+  }
+});
+
 test('IDE 감지: 저장한 Eclipse 경로·WindowBuilder·VS 워크로드·대상 팩', async t => {
   const root = tempDir(t);
   const make = (dir, wb) => { fs.mkdirSync(path.join(dir, 'plugins'), { recursive: true }); fs.writeFileSync(path.join(dir, 'eclipse.exe'), ''); fs.writeFileSync(path.join(dir, '.eclipseproduct'), 'name=Eclipse Platform\nversion=4.18.0\n'); if (wb) fs.writeFileSync(path.join(dir, 'plugins', 'org.eclipse.wb.core_1.11.0.jar'), ''); };
@@ -243,19 +333,21 @@ test('생성한 프로젝트가 이 PC의 Visual Studio MSBuild와 javac로 빌�
   assert.ok(fs.existsSync(path.join(dir, 'java', 'bin', 'ui', 'MainFrame.class')));
 });
 
-test('교사 옵션 화면: 켜면 하위 옵션이 나타나고 언어·DB·미리보기가 동작한다', async t => {
+test('외부 IDE 화면: 교사 설정과 미리보기, 학생 화면 잠금·파일 표시·해제', async t => {
   class Element extends EventTarget {
     constructor(tag) { super(); this.tag = tag; this.children = []; this.className = ''; this.textContent = ''; this.value = ''; this.checked = false; this.disabled = false; this.open = false; }
-    append(...nodes) { this.children.push(...nodes); }
+    append(...nodes) { for (const node of nodes) { node.parent = this; this.children.push(node); } }
     replaceChildren() { this.children = []; }
     setAttribute() {}
+    focus() {}
+    remove() { this.parent.children = this.parent.children.filter(child => child !== this); }
     all(predicate) { return [...(predicate(this) ? [this] : []), ...this.children.flatMap(node => node.all ? node.all(predicate) : [])]; }
   }
   const original = { window: global.window, document: global.document };
   t.after(() => Object.assign(global, original));
-  global.window = { classTime: { invoke: async () => ({}) } };
+  global.window = Object.assign(new EventTarget(), { classTime: { invoke: async () => ({}) } });
   global.document = { createElement: tag => new Element(tag), createElementNS: (_namespace, tag) => new Element(tag), getElementById: () => null, body: new Element('body') };
-  const { renderExternalIdeOptions, renderExternalIdePanel, renderOpenResult } = await import('../src/shared/external-ide.mjs');
+  const { renderExternalIdeOptions, renderExternalIdePanel, renderOpenResult, showIdeEditing } = await import('../src/shared/external-ide.mjs');
   const problem = { settings: {}, files: [] };
   let changes = 0, previews = 0, host;
   const draw = () => { host = new Element('div'); renderExternalIdeOptions(host, problem, { language: problem.settings.language || 'java', changed: () => changes++, rerender: draw,
@@ -287,6 +379,21 @@ test('교사 옵션 화면: 켜면 하위 옵션이 나타나고 언어·DB·미
   const pending = new Element('div');
   renderOpenResult(pending, { launched: true, language: 'java', root: 'C:\\ws', warnings: [], guide: [], importing: true });
   assert.ok(pending.all(node => /등록하는 중/.test(node.textContent || '')).length);
+
+  const student = new Element('div'), workspace = new Element('main');
+  student.append(workspace);
+  const editing = showIdeEditing(student, workspace, 'Eclipse');
+  assert.equal(workspace.inert, true);
+  editing.opened({ launched: true, language: 'java', root: 'C:\\ws' });
+  editing.update({ live: [{ path: 'src/Main.java', content: 'class Main {}' }] });
+  assert.equal(student.all(node => node.tag === 'pre')[0].textContent, 'class Main {}');
+  editing.update({ live: [{ path: 'src/Main.java', content: 'class Main { int saved; }' }] });
+  assert.match(student.all(node => node.tag === 'pre')[0].textContent, /int saved/);
+  editing.update({ finalizing: true });
+  assert.ok(student.all(node => /프로젝트를 다시 읽고/.test(node.textContent)).length);
+  editing.close();
+  assert.equal(workspace.inert, false);
+  assert.deepEqual(student.children, [workspace]);
 });
 
 test('가져오기 결과 판정·안내 위치·플러그인 묶음', () => {

@@ -6,7 +6,8 @@ const { readSubmission } = require('../core/submission.cjs');
 const { LIMITS } = require('../core/package-engine.cjs');
 const { encodeCsv } = require('../core/csv.cjs');
 const { writeAtomic } = require('../core/atomic-file.cjs');
-function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains, dbService = null, keyring = null) {
+const { workspaceBackupDirectory } = require('../core/workspace-files.cjs');
+function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains, dbService = null, keyring = null, userData = null) {
   // External-IDE problems (C5) are rebuilt and run on this PC; DB problems use this PC's DB server.
   const { judgeExternal } = require('../core/external-ide/judge.cjs');
   const databaseFor = problem => {
@@ -20,7 +21,9 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
   const backups = new Map();
   function protect(filename, force = false) {
     if (!force && Date.now() - (backups.get(filename) || 0) < 5 * 60_000) return;
-    const store = new WorkspaceStore(filename); try { const backup = store.backup(); backups.set(filename, Date.now()); return backup; } finally { store.close(); }
+    const store = new WorkspaceStore(filename);
+    try { const backup = store.backup(workspaceBackupDirectory(filename, userData)); backups.set(filename, Date.now()); return backup; }
+    finally { store.close(); }
   }
   function withBook(filename, callback) {
     updateWorkspace(filename, () => {});

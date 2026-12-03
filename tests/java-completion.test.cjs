@@ -221,6 +221,20 @@ test('new 뒤에서 생성자를 추천하고 참조 타입에 toString을 추�
   assert.ok(has(await suggest('Integer value = 1; value.int'), 'intValue'));
 });
 
+test('Swing setVisible은 setV에서 나오고 setSize만 남지 않는다', async () => {
+  const onFrame = await suggest('JFrame frame = new JFrame();\nframe.setV');
+  assert.ok(has(onFrame, 'setVisible'));
+  assert.equal(has(onFrame, 'setSize'), false);
+  const inside = await suggest('class App extends JFrame { void open() { setV');
+  assert.ok(has(inside, 'setVisible'));
+  assert.equal(has(inside, 'setSize'), false);
+  assert.ok(has(await suggest('class App extends JFrame { void open() { setS'), 'setSize'));
+  assert.ok(has(await suggest('JFrame.EX'), 'EXIT_ON_CLOSE'));
+  const created = await suggest('new JFra');
+  assert.ok(created.some(item => item.label === 'JFrame' && item.kind === 'Class'));
+  assert.ok(created.some(item => item.insertText.startsWith('JFrame(') && item.importClass === 'JFrame'));
+});
+
 test('Queue와 직접 작성한 생성자를 추천', async () => {
   assert.ok(has(await suggest('Queue<String> jobs = new LinkedList<>(); jobs.po'), 'poll'));
   const ctor = await suggest('class Student { Student(String name) { } void run() { new Stu');

@@ -193,7 +193,14 @@ const AUTO_IMPORTS = {
   IOException: 'java.io.IOException', File: 'java.io.File',
   Path: 'java.nio.file.Path', Files: 'java.nio.file.Files',
   LocalDate: 'java.time.LocalDate', LocalDateTime: 'java.time.LocalDateTime',
-  DateTimeFormatter: 'java.time.format.DateTimeFormatter'
+  DateTimeFormatter: 'java.time.format.DateTimeFormatter',
+  JFrame: 'javax.swing.JFrame', JDialog: 'javax.swing.JDialog', JPanel: 'javax.swing.JPanel',
+  JButton: 'javax.swing.JButton', JLabel: 'javax.swing.JLabel', JTextField: 'javax.swing.JTextField',
+  JTextArea: 'javax.swing.JTextArea', JPasswordField: 'javax.swing.JPasswordField',
+  JCheckBox: 'javax.swing.JCheckBox', JComboBox: 'javax.swing.JComboBox', JTable: 'javax.swing.JTable',
+  JScrollPane: 'javax.swing.JScrollPane', JOptionPane: 'javax.swing.JOptionPane',
+  BorderLayout: 'java.awt.BorderLayout', FlowLayout: 'java.awt.FlowLayout', GridLayout: 'java.awt.GridLayout',
+  Color: 'java.awt.Color'
 };
 
 Object.assign(MEMBER_CATALOG, {
@@ -227,6 +234,105 @@ MEMBER_CATALOG.Deque = [
   I('size()', 'size()', '요소 수'), I('isEmpty()', 'isEmpty()', '비었는지 확인')
 ];
 MEMBER_CATALOG.ArrayDeque = MEMBER_CATALOG.Deque;
+
+// Classroom Swing. Shared so JFrame, a subclass (`setVisible(true)`), and `frame.set…` all see the same methods.
+const SWING_COMPONENT = [
+  I('setVisible(boolean visible)', 'setVisible(${1:true})', '화면에 표시하거나 숨김', 'Method', true),
+  I('setSize(int width, int height)', 'setSize(${1:width}, ${2:height})', '너비와 높이', 'Method', true),
+  I('setLocation(int x, int y)', 'setLocation(${1:x}, ${2:y})', '위치', 'Method', true),
+  I('setBounds(int x, int y, int width, int height)', 'setBounds(${1:x}, ${2:y}, ${3:width}, ${4:height})', '위치와 크기', 'Method', true),
+  I('setEnabled(boolean enabled)', 'setEnabled(${1:true})', '사용 가능 여부', 'Method', true),
+  I('setBackground(Color c)', 'setBackground(${1:color})', '배경색', 'Method', true),
+  I('setForeground(Color c)', 'setForeground(${1:color})', '글자색', 'Method', true),
+  I('getWidth()', 'getWidth()', '너비'),
+  I('getHeight()', 'getHeight()', '높이'),
+  I('setName(String name)', 'setName(${1:name})', '컴포넌트 이름', 'Method', true),
+  I('getName()', 'getName()', '컴포넌트 이름')
+];
+const SWING_CONTAINER = [
+  I('add(Component comp)', 'add(${1:component})', '컴포넌트 추가', 'Method', true),
+  I('add(Component comp, Object constraints)', 'add(${1:component}, ${2:constraints})', '배치와 함께 추가', 'Method', true),
+  I('setLayout(LayoutManager mgr)', 'setLayout(${1:layout})', '배치 관리자', 'Method', true),
+  I('removeAll()', 'removeAll()', '자식 모두 제거')
+];
+const SWING_WINDOW = [
+  I('pack()', 'pack()', '내용에 맞게 크기 조절'),
+  I('dispose()', 'dispose()', '창을 닫고 자원을 해제'),
+  I('setLocationRelativeTo(Component c)', 'setLocationRelativeTo(${1:null})', '기준 컴포넌트 가운데로', 'Method', true)
+];
+const TEXT_COMPONENT = [
+  I('getText()', 'getText()', '텍스트'),
+  I('setText(String text)', 'setText(${1:text})', '텍스트 설정', 'Method', true),
+  I('setEditable(boolean editable)', 'setEditable(${1:true})', '편집 가능 여부', 'Method', true)
+];
+const JFRAME_CONSTANTS = [
+  I('EXIT_ON_CLOSE', 'EXIT_ON_CLOSE', '닫으면 프로그램 종료', 'Constant'),
+  I('DISPOSE_ON_CLOSE', 'DISPOSE_ON_CLOSE', '닫으면 창만 해제', 'Constant'),
+  I('HIDE_ON_CLOSE', 'HIDE_ON_CLOSE', '닫으면 숨김', 'Constant'),
+  I('DO_NOTHING_ON_CLOSE', 'DO_NOTHING_ON_CLOSE', '닫기 버튼을 무시', 'Constant')
+];
+const swing = (...groups) => groups.flat();
+MEMBER_CATALOG.Component = SWING_COMPONENT;
+MEMBER_CATALOG.JComponent = swing(SWING_COMPONENT);
+MEMBER_CATALOG.Container = swing(SWING_COMPONENT, SWING_CONTAINER);
+MEMBER_CATALOG.Window = swing(SWING_COMPONENT, SWING_CONTAINER, SWING_WINDOW);
+MEMBER_CATALOG.JFrame = swing(SWING_COMPONENT, SWING_CONTAINER, SWING_WINDOW, JFRAME_CONSTANTS, [
+  I('setTitle(String title)', 'setTitle(${1:title})', '제목', 'Method', true),
+  I('setDefaultCloseOperation(int operation)', 'setDefaultCloseOperation(${1:EXIT_ON_CLOSE})', '닫기 동작', 'Method', true),
+  I('setResizable(boolean resizable)', 'setResizable(${1:true})', '크기 변경 가능 여부', 'Method', true),
+  I('getContentPane()', 'getContentPane()', '콘텐츠 영역'),
+  I('setContentPane(Container pane)', 'setContentPane(${1:pane})', '콘텐츠 영역 교체', 'Method', true),
+  I('setJMenuBar(JMenuBar menuBar)', 'setJMenuBar(${1:menuBar})', '메뉴 막대', 'Method', true)
+]);
+MEMBER_CATALOG.JDialog = MEMBER_CATALOG.JFrame;
+MEMBER_CATALOG.JPanel = MEMBER_CATALOG.Container;
+MEMBER_CATALOG.JScrollPane = swing(SWING_COMPONENT, SWING_CONTAINER);
+MEMBER_CATALOG.JButton = swing(SWING_COMPONENT, [
+  I('setText(String text)', 'setText(${1:text})', '버튼 글자', 'Method', true),
+  I('getText()', 'getText()', '버튼 글자'),
+  I('addActionListener(ActionListener l)', 'addActionListener(${1:listener})', '클릭 동작', 'Method', true),
+  I('doClick()', 'doClick()', '클릭 실행')
+]);
+MEMBER_CATALOG.JLabel = swing(SWING_COMPONENT, [
+  I('setText(String text)', 'setText(${1:text})', '글자', 'Method', true),
+  I('getText()', 'getText()', '글자')
+]);
+MEMBER_CATALOG.JTextField = swing(SWING_COMPONENT, TEXT_COMPONENT, [
+  I('addActionListener(ActionListener l)', 'addActionListener(${1:listener})', '엔터 동작', 'Method', true),
+  I('setColumns(int columns)', 'setColumns(${1:columns})', '칸 수', 'Method', true)
+]);
+MEMBER_CATALOG.JTextArea = swing(SWING_COMPONENT, TEXT_COMPONENT, [
+  I('append(String text)', 'append(${1:text})', '뒤에 이어 붙이기', 'Method', true),
+  I('setLineWrap(boolean wrap)', 'setLineWrap(${1:true})', '줄 바꿈', 'Method', true)
+]);
+MEMBER_CATALOG.JPasswordField = MEMBER_CATALOG.JTextField;
+MEMBER_CATALOG.JCheckBox = swing(SWING_COMPONENT, [
+  I('isSelected()', 'isSelected()', '선택 여부'),
+  I('setSelected(boolean selected)', 'setSelected(${1:true})', '선택 상태', 'Method', true),
+  I('setText(String text)', 'setText(${1:text})', '글자', 'Method', true),
+  I('getText()', 'getText()', '글자')
+]);
+MEMBER_CATALOG.JComboBox = swing(SWING_COMPONENT, [
+  I('addItem(Object item)', 'addItem(${1:item})', '항목 추가', 'Method', true),
+  I('getSelectedItem()', 'getSelectedItem()', '선택된 항목'),
+  I('setSelectedItem(Object item)', 'setSelectedItem(${1:item})', '항목 선택', 'Method', true),
+  I('getSelectedIndex()', 'getSelectedIndex()', '선택 번호')
+]);
+MEMBER_CATALOG.JTable = swing(SWING_COMPONENT, [
+  I('getModel()', 'getModel()', '표 모델'),
+  I('setModel(TableModel model)', 'setModel(${1:model})', '표 모델 설정', 'Method', true),
+  I('getSelectedRow()', 'getSelectedRow()', '선택한 행')
+]);
+const SWING_STATIC = {
+  JFrame: JFRAME_CONSTANTS,
+  JDialog: JFRAME_CONSTANTS,
+  JOptionPane: [
+    I('showMessageDialog(Component parent, Object message)', 'showMessageDialog(${1:null}, ${2:message})', '알림 창', 'Method', true),
+    I('showConfirmDialog(Component parent, Object message)', 'showConfirmDialog(${1:null}, ${2:message})', '예/아니오 창', 'Method', true),
+    I('showInputDialog(Object message)', 'showInputDialog(${1:message})', '입력 창', 'Method', true)
+  ],
+  BorderLayout: ['NORTH', 'SOUTH', 'EAST', 'WEST', 'CENTER'].map(name => I(name, name, 'BorderLayout 위치', 'Constant'))
+};
 
 const JAVA_PRIMITIVES = new Set(['byte', 'short', 'int', 'long', 'float', 'double', 'char', 'boolean', 'void']);
 const FORBIDDEN_TYPES = new Set(['class','interface','enum','record','new','return','throw','throws','import','package','extends','implements','public','private','protected','static','final','abstract','native','synchronized','default','if','while','for','switch','catch','try','else','do','case','assert','break','continue','super','this','instanceof']);
@@ -474,7 +580,7 @@ function catalogMembers(simple, isStatic) {
   if (simple === 'String' && isStatic) return MEMBER_CATALOG.StringStatic;
   if (STATIC_CATALOG_TYPES.has(simple)) return isStatic ? (MEMBER_CATALOG[simple] || []) : (INSTANCE_CATALOG[simple] || []);
   if (STATIC_FACTORY[simple]) return (MEMBER_CATALOG[simple] || []).filter(item => isStatic === STATIC_FACTORY[simple].test(item.label));
-  if (isStatic) return [];
+  if (isStatic) return SWING_STATIC[simple] || [];
   return withObject(MEMBER_CATALOG[simple] || []);
 }
 function classMembers(simple, symbols, isStatic, seen = new Set()) {
@@ -555,7 +661,7 @@ function typeOfChain(chain, symbols) {
   return { type, isStatic };
 }
 
-const EXTRA_CLASSES = ['Set','HashSet','LinkedList','Queue','Deque','ArrayDeque','Iterator','Optional','BufferedReader','InputStreamReader','IOException','File','Path','Files','LocalDate','LocalDateTime','DateTimeFormatter'];
+const EXTRA_CLASSES = ['Set','HashSet','LinkedList','Queue','Deque','ArrayDeque','Iterator','Optional','BufferedReader','InputStreamReader','IOException','File','Path','Files','LocalDate','LocalDateTime','DateTimeFormatter','JFrame','JDialog','JPanel','JButton','JLabel','JTextField','JTextArea','JPasswordField','JCheckBox','JComboBox','JTable','JScrollPane','JOptionPane','BorderLayout','FlowLayout','GridLayout','Color'];
 const IMPORT_PATHS = [...new Set(Object.values(AUTO_IMPORTS))];
 const IMPORT_RE = /^\s*import\s+(?:static\s+)?([\w.$]*)$/;
 const MEMBER_RE = /\b((?:[A-Za-z_$][\w$]*(?:\([^()]*\))?(?:\[[^\]]+\])*)(?:\.[A-Za-z_$][\w$]*(?:\([^()]*\))?(?:\[[^\]]+\])*)*)\.([A-Za-z_$][\w$]*)?$/;
@@ -577,7 +683,24 @@ const CONSTRUCTORS = [
   ctorItem('BufferedReader', 'Reader reader', '${1:reader}', '한 줄씩 읽기'),
   ctorItem('InputStreamReader', 'InputStream in', '${1:System.in}', '바이트를 문자로'),
   ctorItem('Exception', 'String message', '${1:message}', '예외'),
-  ctorItem('IOException', 'String message', '${1:message}', '입출력 예외')
+  ctorItem('IOException', 'String message', '${1:message}', '입출력 예외'),
+  ctorItem('JFrame', '', '', '창'),
+  ctorItem('JFrame', 'String title', '${1:title}', '제목이 있는 창'),
+  ctorItem('JDialog', '', '', '대화 상자'),
+  ctorItem('JPanel', '', '', '패널'),
+  ctorItem('JButton', 'String text', '${1:text}', '버튼'),
+  ctorItem('JLabel', 'String text', '${1:text}', '글자'),
+  ctorItem('JTextField', '', '', '한 줄 입력'),
+  ctorItem('JTextField', 'int columns', '${1:10}', '칸 수가 있는 입력'),
+  ctorItem('JTextArea', '', '', '여러 줄 입력'),
+  ctorItem('JPasswordField', '', '', '비밀번호 입력'),
+  ctorItem('JCheckBox', 'String text', '${1:text}', '체크 상자'),
+  ctorItem('JComboBox', '', '', '선택 목록'),
+  ctorItem('JTable', '', '', '표'),
+  ctorItem('JScrollPane', 'Component view', '${1:view}', '스크롤'),
+  ctorItem('BorderLayout', '', '', '동서남북 배치'),
+  ctorItem('FlowLayout', '', '', '흐름 배치'),
+  ctorItem('GridLayout', 'int rows, int cols', '${1:rows}, ${2:cols}', '격자 배치')
 ];
 function classItems(symbols) {
   return [...new Set([...CLASS_NAMES, ...EXTRA_CLASSES, ...symbols.classes.keys()])].map(name =>
@@ -639,8 +762,10 @@ export function getJavaSuggestions(source, beforeCaret = source) {
   const typed = line.match(/([A-Za-z_$][\w$]*)$/)?.[1] || '';
   const globalVariables = [...symbols.visible.values()].map(v => I(v.name, v.name, `${v.type} (${v.kind === 'Parameter' ? '매개변수' : v.kind === 'Field' ? '필드' : '변수'})`, v.kind === 'Parameter' ? 'Variable' : v.kind));
   const globalMethods = [...symbols.methods.values()].flat().filter(m => !m.owner || m.owner === symbols.currentClass).map(methodItem);
+  // `class App extends JFrame { setVisible(true); }` has no receiver. Dot completion already walks the parent.
+  const inherited = symbols.currentClass ? classMembers(symbols.currentClass, symbols, false) : [];
   const keywords = KEYWORDS.map(name => I(name, name, 'Java 키워드', 'Keyword'));
-  return filterPrefix([...globalVariables, ...globalMethods, ...classItems(symbols), ...SNIPPETS, ...keywords], typed);
+  return filterPrefix([...globalVariables, ...globalMethods, ...inherited, ...classItems(symbols), ...SNIPPETS, ...keywords], typed);
 }
 
 /** Automatically add well-known java.util/java.io/etc imports, without touching existing imports. */

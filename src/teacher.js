@@ -8,12 +8,12 @@ import EditorWorker from 'monaco-editor/editor/editor.worker?worker';
 import { api, el, action, clear, showError, toast } from './shared/dom.mjs';
 import { createIdeShell } from './shared/ide-shell.mjs';
 import './workspace.css';
-import { renderTeacherWorkspace, flushWorkspace, withWorkspaceSwitch, disposeWorkspaceEditor, hasOpenWorkspace, onWorkspaceStateChange, aiWorkspaceContext, applyAiWorkspace, setOpenedWorkspace } from './teacher-workspace.mjs';
+import { renderTeacherWorkspace, flushWorkspace, withWorkspaceSwitch, disposeWorkspaceEditor, hasOpenWorkspace, onWorkspaceStateChange, aiWorkspaceContext, applyAiWorkspace,
+  saveAiWorkspace, restoreAiWorkspace, checkAiWorkspaceTarget, revealAiWorkspaceTarget, setOpenedWorkspace } from './teacher-workspace.mjs';
 import { createAiAssistant } from './shared/ai-assistant.mjs';
 import { renderGradebook, disposeGradebook, GRADEBOOK_PAGES } from './teacher-gradebook.mjs';
 import { renderReviewWindow } from './teacher-review.mjs';
-import { registerJavaCompletion } from './java-completion.mjs';
-import { registerLanguageAssist } from './language-assist.mjs';
+import { setupEditorServices } from './shared/editor-services.mjs';
 import { readIdeSettings } from './shared/ide-settings.mjs';
 import { applySyntaxTheme } from './shared/editor-style.mjs';
 import { openAppSettings } from './shared/app-settings.mjs';
@@ -21,8 +21,7 @@ import { renderRuntimePack } from './shared/runtime-settings.mjs';
 import { showFirstRunWizard } from './shared/startup-wizard.mjs';
 import { enableFileDrop } from './shared/file-drop.mjs';
 self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
-registerJavaCompletion(monaco);
-registerLanguageAssist(monaco);
+const { javaLsp, csharpLsp } = setupEditorServices(monaco, api);
 applySyntaxTheme(monaco, readIdeSettings());
 
 // Two places: the workspace (lessons, problems, tests, grading rules, publishing .classtime files) and the
@@ -69,8 +68,7 @@ function layout() {
   ide.navigation.append(tabs);
   // AI 도우미: one floating window for the whole app; the title-bar button opens and closes it.
   if (assistant) ide.titleActions.prepend(assistant.launcher());
-  ide.setStatus('offline', '오프라인', { side: 'right', tone: 'ok', icon: 'offline', title: '수업 작성과 채점은 인터넷 없이 사용할 수 있습니다.' });
-  if (mode === 'workspace') renderTeacherWorkspace(ide, monaco);
+  if (mode === 'workspace') renderTeacherWorkspace(ide, monaco, javaLsp, csharpLsp);
   else {
     const host = el('div', 'ide-page-host view-enter');
     ide.editorArea.append(host);
@@ -79,6 +77,7 @@ function layout() {
     renderGradebook(host, monaco, { ide, controller: gradebook }).catch(showError);
   }
   root.append(ide.element);
+  assistant?.mount(ide);
 }
 const switchMode = async next => {
   if (next === mode) return;
@@ -127,6 +126,17 @@ if (reviewId) {
   });
 } else showFirstRunWizard('teacher').then(async () => {
   assistant = createAiAssistant({ getContext: aiWorkspaceContext, applyWorkspace: applyAiWorkspace,
+    saveWorkspace: saveAiWorkspace, checkTarget: checkAiWorkspaceTarget,
+    restoreWorkspace: async (workspaceId, checkpoint) => {
+      if (aiWorkspaceContext()?.workspace.id !== workspaceId) return false;
+      await switchMode('workspace');
+      return restoreAiWorkspace(workspaceId, checkpoint);
+    },
+    revealTarget: async target => {
+      if (aiWorkspaceContext()?.workspace.id !== target.workspaceId) return false;
+      await switchMode('workspace');
+      return revealAiWorkspaceTarget(target);
+    },
     openSettings: () => openAppSettings({ role: 'teacher', focus: 'ai' }) });
   const saved = readIdeSettings().teacherStart;
   const launch = await api.invoke?.('teacher:launch-file').catch(error => { showError(error); return null; });

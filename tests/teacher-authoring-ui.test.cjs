@@ -36,7 +36,7 @@ test('교사 작업 화면 상단에 현재 수업과 문제 이름을 표시한
   global.document = { createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag), getElementById: () => root, body: root };
   global.localStorage = { getItem: () => null, setItem() {} };
   global.window = { addEventListener() {}, classTime: { invoke: async (channel, payload) => {
-    if (channel === 'workspace:create') return { workspace, revision: 1 };
+    if (channel === 'workspace:open') return { workspace, revision: 1 };
     if (channel === 'workspace:save') return { revision: payload.revision + 1 };
     return [];
   } } };
@@ -45,19 +45,36 @@ test('교사 작업 화면 상단에 현재 수업과 문제 이름을 표시한
   const ide = { element: root, editorArea, tabStrip: {}, breadcrumb: {},
     view() {}, clearView(name) { if (name === 'explorer') { explorer.replaceChildren(); return explorer; } },
     setMenus() {}, setStatus() {}, setSubtitle() {}, sidebarHeading() {}, clearPanel: () => new Element('section') };
-  const { renderTeacherWorkspace, flushWorkspace, disposeWorkspaceEditor } = await import('../src/teacher-workspace.mjs?heading-test');
+  const { renderTeacherWorkspace, flushWorkspace, disposeWorkspaceEditor, revealAiWorkspaceTarget } = await import('../src/teacher-workspace.mjs?heading-test');
   t.after(disposeWorkspaceEditor);
   renderTeacherWorkspace(ide, monaco);
   const click = async node => { node.dispatchEvent(new Event('click')); await new Promise(resolve => setImmediate(resolve)); };
-  await click(editorArea.find(node => node.textContent === '새 워크스페이스'));
+  await click(editorArea.find(node => node.textContent === '워크스페이스 열기'));
   const heading = () => editorArea.find(node => node.className === 'workspace-heading');
   assert.deepEqual(heading().children.map(node => node.textContent), ['프로그래밍', '입문 · 퀴즈 1']);
+  const row = explorer.find(node => node.tag === 'button' && node.title === '퀴즈 1');
+  assert.equal(row.find(node => node.className === 'nav-task-kind').textContent, '단답형');
+  assert.ok(row.find(node => node.className?.split(' ').includes('nav-task-format-short')));
+  const category = id => editorArea.find(node => node.dataset.category === id);
+  const tab = text => editorArea.find(node => node.tag === 'button' && node.textContent === text);
+  assert.equal(category('basic').hidden, false);
+  assert.ok(category('basic').find(node => node.textContent === '문제 설명 (Markdown)'));
+  assert.ok(category('basic').find(node => node.tag === 'button' && node.textContent === '미리보기'));
+  await click(tab('교사 메모·AI'));
+  assert.equal(category('basic').hidden, true);
+  assert.ok(category('notes').find(node => node.textContent === '교사 전용 메모'));
+  assert.equal(category('notes').hidden, false);
   await click(explorer.find(node => node.tag === 'button' && node.title === '퀴즈 2'));
   assert.deepEqual(heading().children.map(node => node.textContent), ['프로그래밍', '실습 · 퀴즈 2']);
+  assert.equal(category('basic').hidden, false, '다른 문제는 기본 설정부터 표시');
   const name = editorArea.find(node => node.tag === 'label' && node.children[0]?.textContent === '문제 이름').children[1];
   name.value = '새 퀴즈'; name.dispatchEvent(new Event('input'));
   await flushWorkspace();
   assert.deepEqual(heading().children.map(node => node.textContent), ['프로그래밍', '실습 · 새 퀴즈']);
+  assert.equal(revealAiWorkspaceTarget({ workspaceId: 'another-workspace', kind: 'problem', id: 'problem-0' }), false);
+  assert.equal(revealAiWorkspaceTarget({ workspaceId: workspace.id, kind: 'lesson', id: 'lesson-1' }), true);
+  assert.equal(revealAiWorkspaceTarget({ workspaceId: workspace.id, kind: 'problem', id: 'problem-0' }), true);
+  assert.deepEqual(heading().children.map(node => node.textContent), ['프로그래밍', '입문 · 퀴즈 1']);
 });
 
 test('교사는 문제 메타데이터·예제를 저장하고 세 종류 테스트를 독립된 ID로 복제한다', async t => {
@@ -72,7 +89,7 @@ test('교사는 문제 메타데이터·예제를 저장하고 세 종류 테스
   let saved;
   global.window = { addEventListener() {}, classTime: { invoke: async (channel, payload) => {
     if (channel === 'workspace:recent') return [];
-    if (channel === 'workspace:create') return { workspace: structuredClone(w), revision: 1 };
+    if (channel === 'workspace:open') return { workspace: structuredClone(w), revision: 1 };
     if (channel === 'workspace:save') { saved = structuredClone(payload.workspace); return { revision: payload.revision + 1 }; }
     throw new Error(channel);
   } } };
@@ -82,7 +99,7 @@ test('교사는 문제 메타데이터·예제를 저장하고 세 종류 테스
   t.after(disposeWorkspaceEditor);
   renderTeacherWorkspace(host, monaco);
   const click = async node => { node.dispatchEvent(new Event('click')); await new Promise(resolve => setImmediate(resolve)); };
-  await click(host.find(node => node.textContent === '새 워크스페이스'));
+  await click(host.find(node => node.textContent === '워크스페이스 열기'));
   const createError = host.find(node => node.className === 'toast error');
   assert.equal(createError?.children.at(-1).textContent, undefined);
   const edit = (label, value, event = 'input') => {

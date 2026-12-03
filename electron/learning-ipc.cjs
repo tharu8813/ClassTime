@@ -4,6 +4,7 @@
 const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
 const path = require('node:path');
+const { isDeepStrictEqual } = require('node:util');
 const classtimeFile = require('../core/classtime-file.cjs');
 const { createStudentFiles, TIMELINE_MERGE_MS } = require('../core/student-files.cjs');
 const { keepCharges, locate, sources, solutionFiles, updateCodes, beginAttempt, finishAttempt, feedback, updateSession, availability, checkMode, applyProjectScan } = require('../core/learning.cjs');
@@ -13,13 +14,24 @@ const { createProjectWatcher } = require('./project-watch.cjs');
 const { registerRunHandlers } = require('./run-ipc.cjs');
 const { readDistribution, LIMITS, sha } = require('../core/package-engine.cjs');
 const { migrateLesson } = require('../core/workspace.cjs');
-const { isQuiz, problemFiles, gradeQuiz } = require('../core/quiz.cjs');
+const { isQuiz, problemFiles, parseAnswer, gradeQuiz } = require('../core/quiz.cjs');
 const { runProblem, judge, supportsGrading } = require('../core/runtime/judge.cjs');
 const { createSubmission, readSubmission, restoreSubmission } = require('../core/submission.cjs');
 const { writeAtomic } = require('../core/atomic-file.cjs');
 
 const safeName = text => String(text).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 80) || 'ClassTime';
 const sameFile = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+const sourceExtension = /\.(?:java|cs)$/i;
+
+function projectTimelineSources(session, { lesson, problem }) {
+  const project = session.projects?.[problem.id];
+  const { teacherPath } = layout(session.workspace, lesson, problem);
+  const missing = new Set(project?.missing?.map(file => file.toLowerCase()));
+  return new Map([
+    ...sources(session, problem).filter(file => !missing.has(teacherPath(file).toLowerCase())),
+    ...(project?.files || []).filter(file => sourceExtension.test(file.path))
+  ].map(file => [file.path, file.content.replace(/\r\n?/g, '\n')]));
+}
 
 /**
  * A lesson file from the teacher: a fresh .classtime, or (read only, converted on open) an older student
@@ -44,6 +56,7 @@ async function readLesson(buffer) {
 function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () => ({}), externalIde = null, db = null, { keyring = null, kdf, documents = userData, shell = null } = {}) {
   const files = createStudentFiles({ userData, keyring, ...(kdf ? { kdf } : {}) });
   let doc = null, execution = null, submitting = false, resetting = false, sender = null, syncing = Promise.resolve(), launchPath = null;
+  let ideEdit = null;
   // Paths the renderer may open: chosen in a dialog, passed on the command line, or in the recent list.
   const allowed = new Set();
   const allow = filename => { allowed.add(path.resolve(filename).toLowerCase()); return path.resolve(filename); };
@@ -54,7 +67,10 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
   };
   const requireDoc = () => { if (!doc) throw new Error('수업 파일을 먼저 열어 주세요.'); return doc; };
   const requireSession = () => { const d = requireDoc(); return d.get(d.profile.id, d.workspaceId); };
-  const requireIdle = () => { if (execution) throw new Error('실행을 중지한 후 전환하세요.'); };
+  const requireIdle = () => {
+    if (ideEdit) throw new Error('IDE에서 작업을 저장하고 IDE를 종료한 뒤 계속하세요.');
+    if (execution) throw new Error('실행을 중지한 후 전환하세요.');
+  };
   const sameView = previous => { requireIdle(); if (doc !== previous) throw new Error('열린 수업 파일이 바뀌었습니다. 다시 시도하세요.'); };
   const notify = (channel, payload) => { if (sender && !sender.isDestroyed?.()) sender.send(channel, payload); };
   const remember = event => { if (event?.sender) sender = event.sender; };
@@ -74,32 +90,100 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
   // The folder is the source of truth: a watcher (and every check / submit) reads it back into the
   // session — teacher files into codes, everything else into session.projects[problemId].
   const owner = profile => `${profile.className}반 ${profile.number}번 ${profile.name}`;
-  const placeOf = (session, item) => externalIde?.locate ? externalIde.locate({ owner: owner(session.profile), workspace: session.workspace, lesson: item.lesson, problem: item.problem }) : null;
+  const projectContext = (session, item) => ({ owner: owner(session.profile), workspace: session.workspace, lesson: item.lesson, problem: item.problem });
+  const placeOf = (session, item) => externalIde?.locate?.(projectContext(session, item));
   const projectSummary = snapshot => snapshot ? { files: snapshot.files.length, missing: snapshot.missing || [], skipped: snapshot.skipped || [], syncedAt: snapshot.syncedAt || null } : null;
   const watcher = createProjectWatcher({ onChange: problemId => syncProject(problemId, { notify: true }) });
-  async function syncProjectNow(problemId) {
-    const target = requireDoc(), current = requireSession(), item = locate(current, problemId);
+  async function syncProjectNow(target, problemId, finishing) {
+    if (doc !== target) throw new Error('열린 수업 파일이 바뀌었습니다.');
+    const current = requireSession(), item = locate(current, problemId);
     if (!item.problem.externalIde?.enabled) throw new Error('외부 IDE로 푸는 문제가 아닙니다.');
     const place = placeOf(current, item);
     const base = { problemId, root: place?.root || null, exists: !!place?.ready, changed: false, warnings: [] };
-    if (!place?.ready || !item.progress.unlocked) return { ...base, project: projectSummary(current.projects?.[problemId]) };
+    const previous = current.projects?.[problemId];
+    if (!place?.ready || !item.progress.unlocked) {
+      if (finishing) throw new Error('마지막으로 읽을 프로젝트 폴더를 찾지 못했습니다.');
+      return { ...base, cleaned: !!previous?.folderRemoved && !place?.exists, project: projectSummary(previous) };
+    }
     const scan = await collectProject(place.root);
-    if (doc !== target) throw new Error('열린 수업 파일이 바뀌었습니다.');
-    let outcome = {};
-    const saved = target.mutate(current.profile.id, current.workspace.id, session => {
-      const fresh = locate(session, problemId);
-      const split = splitScan({ workspace: session.workspace, lesson: fresh.lesson, problem: fresh.problem, current: sources(session, fresh.problem), scan });
-      outcome = { changed: applyProjectScan(session, problemId, split), warnings: split.warnings };
+    if (doc !== target || !placeOf(current, item)?.ready) throw new Error('프로젝트 폴더가 읽는 동안 바뀌었습니다.');
+    if (finishing && !scan.files.length) throw new Error('저장할 프로젝트 파일을 읽지 못했습니다.');
+    const latest = requireSession(), fresh = locate(latest, problemId);
+    const split = splitScan({ workspace: latest.workspace, lesson: fresh.lesson, problem: fresh.problem, current: sources(latest, fresh.problem), scan });
+    const latestProject = latest.projects?.[problemId];
+    const relevantChange = Object.keys(split.codes).length || !latestProject || latestProject.folderRemoved ||
+      !isDeepStrictEqual(split.snapshot, { files: latestProject.files, missing: latestProject.missing, skipped: latestProject.skipped });
+    const canRemove = finishing && split.canRemove && !(place.language === 'csharp' && fsSync.existsSync(path.join(place.root, 'packages')));
+    let changed = false, saved = latest;
+    if (finishing || relevantChange) saved = target.mutate(current.profile.id, current.workspace.id, session => {
+      changed = applyProjectScan(session, problemId, split);
+      if (canRemove) session.projects[problemId].folderRemoved = true;
     });
-    return { ...base, ...outcome, project: projectSummary(saved.projects[problemId]),
+    if (relevantChange) {
+      const before = projectTimelineSources(latest, fresh), after = projectTimelineSources(saved, fresh);
+      for (const title of new Set([...before.keys(), ...after.keys()])) {
+        if (before.get(title) === after.get(title)) continue;
+        target.addTimeline(current.profile.id, current.workspace.id, problemId,
+          { kind: 'code', title, beforeText: before.get(title) ?? '', text: after.get(title) ?? '' });
+      }
+    }
+    let cleaned = false;
+    if (finishing) {
+      const written = await target.flush();
+      if (written.recovery || target.failed || target.dirty) throw new Error('학습 파일에 최종 저장하지 못했습니다. 임시 프로젝트 폴더를 보관했습니다.');
+      if (canRemove) {
+        if (ideEdit !== finishing || doc !== target) return base;
+        if (!isDeepStrictEqual(scan, await collectProject(place.root)) || !await finishing.isClosed()) {
+          throw new Error('프로젝트 상태가 다시 바뀌어 임시 폴더를 보관했습니다.');
+        }
+        if (ideEdit !== finishing || doc !== target) return base;
+        watcher.unwatch(problemId);
+        await externalIde.removeProject(projectContext(latest, fresh), place.root);
+        cleaned = true;
+      } else split.warnings.push(`학습 파일에 담을 수 없는 변경이나 로컬 패키지가 있어 프로젝트 폴더를 보관했습니다. ${place.root}`);
+    }
+    const edit = ideEdit?.problemId === problemId ? ideEdit : null;
+    if (edit) edit.lastScan = Date.now();
+    const live = edit && !finishing && !isDeepStrictEqual(edit.files, scan.files) ? scan.files : undefined;
+    if (live) edit.files = live;
+    return { ...base, exists: !cleaned, cleaned, changed, warnings: split.warnings, project: projectSummary(saved.projects[problemId]),
+      ...(live ? { live } : {}),
       progress: { currentPassed: saved.progress[problemId].currentPassed, needsCheck: saved.progress[problemId].needsCheck },
       availability: availability(saved, problemId) };
   }
-  function syncProject(problemId, { notify: send = false } = {}) {
-    const notice = payload => { if (send) notify('student:project-sync', payload); };
-    const run = syncing.catch(() => {}).then(() => syncProjectNow(problemId));
+  function syncProject(problemId, { notify: send = false, finishing = null } = {}) {
+    const target = requireDoc();
+    const notice = payload => { if (send && target === doc) notify('student:project-sync', payload); };
+    const run = syncing.catch(() => {}).then(() => syncProjectNow(target, problemId, finishing));
     syncing = run.then(result => { notice(result); return result; }, error => { notice({ problemId, error: error.message }); throw error; });
     return syncing;
+  }
+  function followEditor(edit) {
+    const tick = async () => {
+      if (ideEdit !== edit) return;
+      let closed;
+      try { closed = await edit.isClosed(); }
+      catch { notify('student:project-sync', { problemId: edit.problemId, waitingForExit: true }); }
+      if (ideEdit !== edit) return;
+      if (closed) {
+        notify('student:project-sync', { problemId: edit.problemId, finalizing: true });
+        let result;
+        try { result = await syncProject(edit.problemId, { finishing: edit }); }
+        catch (error) { result = { problemId: edit.problemId, error: error.message }; }
+        if (ideEdit !== edit) return;
+        ideEdit = null;
+        if (!result.cleaned) watcher.watch(edit.problemId, edit.root);
+        notify('student:project-sync', { ...result, finished: true, root: edit.root });
+        return;
+      }
+      // A periodic scan covers missed events and folders for which fs.watch could not start.
+      if (Date.now() - edit.lastScan >= 5000) {
+        edit.lastScan = Date.now();
+        await syncProject(edit.problemId, { notify: true }).catch(() => {});
+      }
+      if (ideEdit === edit) edit.timer = setTimeout(tick, 1500).unref();
+    };
+    edit.timer = setTimeout(tick, 1500).unref();
   }
   /** Watch every project folder of the open lesson and catch up on changes made while ClassTime was closed. */
   function watchProjects() {
@@ -109,7 +193,10 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
     for (const lesson of session.workspace.lessons) for (const problem of lesson.problems) {
       if (!problem.externalIde?.enabled || !session.progress[problem.id]?.unlocked) continue;
       const place = placeOf(session, { lesson, problem });
-      if (place?.ready && watcher.watch(problem.id, place.root)) syncProject(problem.id, { notify: true }).catch(() => {});
+      if (place?.ready) {
+        watcher.watch(problem.id, place.root);
+        syncProject(problem.id, { notify: true }).catch(() => {});
+      }
     }
   }
   /** ClassTime-editor changes of teacher files go back to the project folder (when the teacher allows editing here). */
@@ -163,7 +250,7 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
   });
   // ---- R3: interactive run sessions (run:start / run:input / run:eof / run:stop) ----------------
   const runs = registerRunHandlers(ipcMain, { userData, getToolchains, liveDiagnostics: true,
-    canStart: () => { if (execution) throw new Error('정답 확인이 끝난 뒤 실행하세요.'); },
+    canStart: requireIdle,
     resolve: ({ problemId }) => {
       const current = requireSession(), item = locate(current, problemId);
       if (!item.progress.unlocked) throw new Error('아직 열리지 않은 문제입니다.');
@@ -377,6 +464,7 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
     return opened();
   }
   ipcMain.handle('student:save', async (_e, p) => {
+    if (ideEdit && Object.keys(p?.codes || {}).length) throw new Error('IDE에서 편집하는 동안 ClassTime 편집기는 잠겨 있습니다.');
     const target = requireDoc(), current = requireSession();
     const changedIds = new Set(Object.entries(p?.codes && typeof p.codes === 'object' ? p.codes : {}).filter(([id, code]) => current.codes[id] !== code).map(([id]) => id));
     const saved = target.mutate(current.profile.id, current.workspace.id, session => {
@@ -384,8 +472,12 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
       updateCodes(session, p?.codes);
       if (changedIds.size) for (const lesson of session.workspace.lessons) {
         for (const problem of lesson.problems) for (const file of problemFiles(problem)) {
-          if (changedIds.has(file.id)) target.addTimeline(session.profile.id, session.workspace.id, problem.id,
-            { kind: 'code', title: isQuiz(problem) ? '답안' : file.path, text: session.codes[file.id] }, { mergeWithinMs: TIMELINE_MERGE_MS });
+          const beforeText = current.codes[file.id] ?? file.content;
+          if (!changedIds.has(file.id) || beforeText === session.codes[file.id]) continue;
+          const quiz = isQuiz(problem);
+          target.addTimeline(session.profile.id, session.workspace.id, problem.id,
+            { kind: 'code', title: quiz ? '답안' : file.path, text: session.codes[file.id], ...(quiz ? {} : { beforeText }) },
+            { mergeWithinMs: quiz ? TIMELINE_MERGE_MS : 0 });
         }
       }
       // Ctrl+S (checkpoint): keep this version as its own step in the timeline.
@@ -506,12 +598,30 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
   ipcMain.handle('student:external-ide', async (event, p) => {
     remember(event);
     if (!externalIde) throw new Error('외부 IDE 연동을 사용할 수 없습니다.');
+    requireIdle();
+    if (submitting) throw new Error('제출 파일을 저장한 뒤 IDE를 여세요.');
     const current = requireSession(), item = locate(current, p?.problemId);
     if (!item.progress.unlocked) throw new Error('아직 열리지 않은 문제입니다.');
-    const result = await externalIde.open({ owner: owner(current.profile), workspace: current.workspace, lesson: item.lesson, problem: item.problem, sources: sources(current, item.problem),
-      notify: payload => { if (!event.sender.isDestroyed()) event.sender.send('externalide:import', payload); } });
-    if (externalIde.locate && watcher.watch(item.problem.id, result.root)) syncProject(item.problem.id, { notify: true }).catch(() => {});
-    return result;
+    const edit = { problemId: item.problem.id, lastScan: Date.now() };
+    ideEdit = edit;
+    try {
+      await runs.stopAll();
+      const { isClosed, ...result } = await externalIde.open({ ...projectContext(current, item), sources: sources(current, item.problem),
+        snapshot: current.projects?.[edit.problemId], trackExit: true, notify: payload => notify('externalide:import', payload) });
+      if (ideEdit !== edit) return result;
+      if (externalIde.locate) {
+        watcher.watch(edit.problemId, result.root);
+        syncProject(edit.problemId, { notify: true }).catch(() => {});
+      }
+      if (isClosed) {
+        Object.assign(edit, { isClosed, root: result.root });
+        followEditor(edit);
+      } else ideEdit = null;
+      return { ...result, editing: !!isClosed };
+    } catch (error) {
+      if (ideEdit === edit) ideEdit = null;
+      throw error;
+    }
   });
   // The problem database (C4): status/explorer, reset to the teacher's definition, table rows, query
   // console. The definition is taken from the opened lesson, never from the renderer.
@@ -553,7 +663,7 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
         const item = locate(requireSession(), id);
         if (!item.problem.externalIde?.enabled || !item.progress.unlocked) continue;
         const synced = await syncProject(id);
-        if (!synced.exists && synced.project) throw new Error(`「${item.problem.title}」의 프로젝트 폴더를 열 수 없습니다. 위치를 확인한 뒤 다시 제출하세요.`);
+        if (!synced.exists && synced.project && !synced.cleaned) throw new Error(`「${item.problem.title}」의 프로젝트 폴더를 열 수 없습니다. 위치를 확인한 뒤 다시 제출하세요.`);
         warnings.push(...synced.warnings);
         if (synced.project?.skipped.length) {
           const names = synced.project.skipped.slice(0, 5).map(entry => entry.path).join(', ');
@@ -651,15 +761,17 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
     allow,
     /**
      * AI tutor (electron/ai-ipc.cjs): the problem as stored in the open .classtime, only when the teacher approved
-     * AI questions for it (problem.aiHelp) and it is unlocked. Files carry the student's current code.
+     * AI questions for it (problem.aiHelp) and it is unlocked. Include the student's current work.
      */
     aiProblem(problemId) {
       if (!doc) return null;
       const current = requireSession(), item = locate(current, problemId);
       if (item.problem.aiHelp !== true) throw new Error('선생님이 이 문제에서는 AI 도우미를 허용하지 않았습니다.');
       if (!item.progress.unlocked) throw new Error('아직 열리지 않은 문제입니다.');
+      const quiz = isQuiz(item.problem), currentFiles = sources(current, item.problem);
       return { workspaceId: current.workspace.id, lessonTitle: item.lesson.title, problem: structuredClone(item.problem), settings: item.settings,
-        files: isQuiz(item.problem) ? [] : sources(current, item.problem).map(({ path: filePath, content, readOnly }) => ({ path: filePath, content, readOnly })) };
+        files: quiz ? [] : currentFiles.map(({ path: filePath, content, readOnly }) => ({ path: filePath, content, readOnly })),
+        ...(quiz ? { answerValues: parseAnswer(currentFiles[0]?.content) } : {}) };
     },
     /** Whose AI accounts are in use: the open file's student profile (electron/ai-ipc.cjs), or null. */
     aiOwner() { return doc ? doc.profile.id : null; },
@@ -669,7 +781,16 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
       doc.addTimeline(current.profile.id, current.workspace.id, item.problem.id, { kind: 'ai', title: String(title).slice(0, 160), text: String(text).slice(-16_000) });
       return true;
     },
-    async close() { watcher.clear(); stopRuns(); execution?.abort(); const closing = doc; doc = null; await closing?.close(); },
+    async close() {
+      const edit = ideEdit;
+      ideEdit = null;
+      clearTimeout(edit?.timer);
+      watcher.clear(); stopRuns(); execution?.abort();
+      const closing = doc;
+      if (closing && edit?.root) await syncProject(edit.problemId).catch(() => {});
+      doc = null;
+      await closing?.close();
+    },
     syncProject, runs, files
   };
 }

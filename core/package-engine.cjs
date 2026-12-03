@@ -102,7 +102,7 @@ async function createDistribution(raw, contentVersion = 1, { requiredToolchains 
   for (const lesson of publicWorkspace.lessons) for (const problem of lesson.problems) for (const file of problem.files) {
     entries.push({ path: `source/${file.id}.${file.path.split('.').pop()}`, data: file.content });
   }
-  for (const lib of publicWorkspace.libraries) entries.push({ path: `libraries/${lib.id}.jar`, data: Buffer.from(lib.data, 'base64') });
+  for (const lib of publicWorkspace.libraries) entries.push({ path: `libraries/${lib.id}${path.extname(lib.name).toLowerCase()}`, data: Buffer.from(lib.data, 'base64') });
   // R6: which runtimes the lesson needs, with the teacher PC's versions as a hint for offline packs.
   const required = requiredToolchains.filter(r => ['java', 'python', 'csharp', 'c'].includes(r?.language)).slice(0, 10)
     .map(r => ({ language: r.language, version: typeof r.version === 'string' ? r.version.slice(0, 40) : null }));
@@ -122,8 +122,8 @@ async function readDistribution(buffer) {
     }
   }
   for (const lib of workspace.libraries) {
-    const key = `libraries/${lib.id}.jar`; expected.add(key);
-    assert(sha(decoded.entries.get(key) || '') === lib.sha256, 'JAR 해시 불일치');
+    const key = `libraries/${lib.id}${path.extname(lib.name).toLowerCase()}`; expected.add(key);
+    assert(sha(decoded.entries.get(key) || '') === lib.sha256, '라이브러리 해시 불일치');
   }
   assert(decoded.entries.size === expected.size && [...decoded.entries.keys()].every(key => expected.has(key)), '예상하지 못한 배포 파일');
   return { workspace, distribution: decoded.manifest };

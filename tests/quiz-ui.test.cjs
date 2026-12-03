@@ -37,7 +37,7 @@ test('교사: [문제 추가]에서 객관식·빈칸·단답형을 고르고 �
   let saved; const executed = [];
   global.window = { addEventListener() {}, classTime: { invoke: async (channel, payload) => {
     if (channel === 'workspace:recent') return [];
-    if (channel === 'workspace:create') return { workspace: structuredClone(w), revision: 1 };
+    if (channel === 'workspace:open') return { workspace: structuredClone(w), revision: 1 };
     if (channel === 'workspace:save') { saved = normalizeWorkspace(structuredClone(payload.workspace)); return { revision: payload.revision + 1 }; }
     if (channel === 'workspace:execute') { executed.push(payload); return { passed: true, score: 10, available: true, details: [{ stage: 'answer', label: '선택한 답', passed: true }] }; }
     throw new Error(channel);
@@ -48,7 +48,7 @@ test('교사: [문제 추가]에서 객관식·빈칸·단답형을 고르고 �
   t.after(disposeWorkspaceEditor);
   renderTeacherWorkspace(host, monaco);
   const click = async node => { node.dispatchEvent(new Event('click')); await tick(1); };
-  await click(host.find(node => node.textContent === '새 워크스페이스'));
+  await click(host.find(node => node.textContent === '워크스페이스 열기'));
   const addProblem = async format => {
     await click(host.find(node => node.tag === 'button' && node.textContent === '문제 추가'));
     const dialog = host.find(node => node.tag === 'dialog' && node.open);

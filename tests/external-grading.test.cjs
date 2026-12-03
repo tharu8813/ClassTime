@@ -30,6 +30,11 @@ function workspaceWith(problem, { language = 'java', libraries = [] } = {}) {
 function test1(id, extra = {}) { return { id, type: 'console', input: '', expectedOutput: '', weight: 1, required: true, ...extra }; }
 
 // ------------------------------------------------------------------------------------------- sync
+test('프로젝트 폴더가 사라지면 빈 프로젝트로 처리하지 않는다', async t => {
+  const root = temp(t, 'ct-missing-project-');
+  await assert.rejects(collectProject(path.join(root, 'missing')), { code: 'ENOENT' });
+});
+
 test('프로젝트 폴더 읽기: 빌드 결과·IDE 파일 제외, BOM·CRLF 정리, 교사 파일과 학생 추가 파일 분리', async t => {
   const workspace = workspaceWith({ id: 'p-cs', title: '회원 관리', settings: { language: 'csharp' },
     files: [{ id: 'f-util', path: 'Util.cs', content: 'class Util {}\n', readOnly: true }, { id: 'f-form', path: 'Form1.cs', content: 'class Form1 {}\n', readOnly: false }],
@@ -78,6 +83,32 @@ test('프로젝트 폴더 읽기: 빌드 결과·IDE 파일 제외, BOM·CRLF �
   assert.ok(generated.includes('MemberApp/Program.cs') && generated.includes('MemberApp/MemberApp.csproj'));
 });
 
+test('C# DLL 참조는 IDE 동기화에서 제외하고 프로젝트 채점에 다시 연결한다', async t => {
+  const dll = Buffer.alloc(64);
+  dll.writeUInt16LE(0x5a4d, 0);
+  const workspace = workspaceWith({ id: 'p-cs-lib', title: '외부 DLL', settings: { language: 'csharp' },
+    libraryIds: ['helper'], files: [], externalIde: { enabled: true, projectName: 'MemberApp' } }, {
+    language: 'csharp', libraries: [{ id: 'helper', name: 'Helper.DLL', data: dll.toString('base64') }]
+  });
+  const lesson = workspace.lessons[0], problem = lesson.problems[0];
+  const generated = buildProject({ workspace, lesson, problem, sources: [] });
+  const project = generated.files.find(file => file.path === 'MemberApp/MemberApp.csproj').data;
+  assert.match(project, /<Reference Include="Helper">[\s\S]*<HintPath>lib\\Helper\.DLL<\/HintPath>/);
+  assert.deepEqual(generated.files.find(file => file.path === 'MemberApp/lib/Helper.DLL').data, dll);
+
+  const root = temp(t, 'ct-dll-sync-');
+  await materializeProject(generated, root);
+  const scan = await collectProject(root);
+  const synced = splitScan({ workspace, lesson, problem, current: [], scan });
+  assert.deepEqual(synced.snapshot.skipped, []);
+  const grading = gradingFiles({ workspace, lesson, problem, sources: [], snapshot: synced.snapshot });
+  const linked = grading.find(file => file.path === 'MemberApp/lib/Helper.DLL');
+  assert.ok(Buffer.isBuffer(linked.data));
+  assert.deepEqual(linked.data, dll);
+  assert.deepEqual(gradingFiles({ workspace, lesson, problem, sources: [], snapshot: null })
+    .find(file => file.path === linked.path).data, dll);
+});
+
 test('스냅샷이 바뀌면 정답 상태가 "재확인 필요"로 바뀌고 해시에 학생 추가 파일이 포함됨', () => {
   const workspace = workspaceWith({ id: 'p-j', title: 'Java', files: [{ id: 'f-main', path: 'Main.java', content: 'class Main {}', readOnly: false }],
     externalIde: { enabled: true, projectName: 'App' }, tests: [test1('t1')] });
@@ -121,6 +152,7 @@ test('채점용 .csproj: 학생 항목만 남기고 Target·Exec·Import는 버�
     <Reference Include="EntityFramework, Version=6.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089">
       <HintPath>..\\packages\\EntityFramework.6.4.4\\lib\\net45\\EntityFramework.dll</HintPath>
     </Reference>
+    <Reference Include="Helper"><HintPath>lib\\Helper.DLL</HintPath><Private>True</Private></Reference>
     <Reference Include="Evil"><HintPath>C:\\Windows\\evil.dll</HintPath></Reference>
     <Compile Include="Form1.cs"><SubType>Form</SubType></Compile>
     <Compile Include="Form1.Designer.cs"><DependentUpon>Form1.cs</DependentUpon></Compile>
@@ -139,6 +171,7 @@ test('채점용 .csproj: 학생 항목만 남기고 Target·Exec·Import는 버�
   assert.ok(!/Exec|calc|evil|UsingTask|outside/i.test(clean.csproj), clean.csproj);
   assert.ok(clean.csproj.includes('<Compile Include="Form1.Designer.cs">') && clean.csproj.includes('<DependentUpon>Form1.cs</DependentUpon>'));
   assert.ok(clean.csproj.includes('<EntityDeploy Include="Model1.edmx">') && clean.csproj.includes('<None Include="App.config" />'));
+  assert.match(clean.csproj, /<Reference Include="Helper">[\s\S]*<HintPath>lib\\Helper\.DLL<\/HintPath>/);
   assert.deepEqual(clean.packages.map(p => [p.id, p.version]), [['EntityFramework', '6.4.4']]);
   assert.equal(clean.warnings.length, 2, clean.warnings.join('\n'));
   assert.equal((clean.csproj.match(/<Import /g) || []).length, 2, '표준 props·CSharp.targets만');

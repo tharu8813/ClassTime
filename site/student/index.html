@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="ClassTime Student 학생용 설명서. 수업 파일 열기, 코드 작성과 실행, 정답 확인, 퀴즈·DB·외부 IDE 문제, AI 도우미, 제출과 복원, 실행 환경까지 설명합니다.">
+  <meta name="description" content="ClassTime Student 학생용 설명서. 수업 파일 열기, 코드 작성과 실행, 정답 확인, 퀴즈·DB·외부 IDE 문제, Clio AI, 제출과 복원, 실행 환경까지 설명합니다.">
   <title>ClassTime Student — 학생용 프로그램과 사용 설명서</title>
   <link rel="icon" href="../assets/classtime.svg" type="image/svg+xml">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
@@ -16,8 +16,10 @@
     <div class="wrap header-inner">
       <a class="brand" href="../"><img src="../assets/classtime.svg" width="33" height="33" alt="">ClassTime</a>
       <nav aria-label="주 메뉴">
+        <a href="../">홈</a>
         <a href="./" aria-current="page">학생용</a>
         <a href="../teacher/">교사용</a>
+        <a href="../clio/">Clio AI</a>
         <a class="button header-download" href="https://github.com/tharu8813/ClassTime/releases">다운로드</a>
       </nav>
     </div>
@@ -54,7 +56,7 @@
         <a class="quick-card" href="#run"><b><span>▶</span>코드 실행하기</b><small><kbd>F5</kbd>로 실행하고 콘솔에 입력합니다.</small></a>
         <a class="quick-card" href="#check"><b><span>✓</span>정답 확인</b><small>테스트 결과 읽는 법과 남은 확인 횟수.</small></a>
         <a class="quick-card" href="#submit"><b><span>⇪</span>제출하기</b><small><code>.classresult</code> 파일을 만들어 선생님께 보냅니다.</small></a>
-        <a class="quick-card" href="#ai"><b><span>✦</span>AI에게 질문</b><small>선생님이 허용한 문제에서 힌트를 받습니다.</small></a>
+        <a class="quick-card" href="#ai"><b><span>✦</span>Clio AI에게 질문</b><small>선생님이 허용한 문제에서 힌트를 받습니다.</small></a>
         <a class="quick-card" href="#restore"><b><span>↺</span>코드 되돌리기</b><small>업데이트·실수 전 상태로 돌아갑니다.</small></a>
       </div>
     </section>
@@ -76,7 +78,7 @@
           <li><a href="#check">7. 정답 확인</a></li>
           <li><a href="#quiz">8. 객관식·빈칸·단답형</a></li>
           <li><a href="#special">9. DB·외부 IDE 문제</a></li>
-          <li><a href="#ai">10. AI 도우미</a></li>
+          <li><a href="#ai">10. Clio AI</a></li>
         </ol>
         <p class="toc-group">제출과 관리</p>
         <ol class="toc-list">
@@ -154,7 +156,7 @@
             </tbody>
           </table></div>
           <h3>문제 설명</h3>
-          <p>문제를 고르면 설명 영역에 <strong>난이도</strong>(기초·중급·고급), <strong>학습 목표</strong>, 문제 내용, 입력·출력 형식, <strong>입출력 예제</strong>가 나옵니다. 막히면 <strong>힌트 보기</strong>를 눌러 선생님이 남긴 힌트를 확인하세요. 설명은 <strong>설명 분할 보기</strong>로 코드 옆에 펼치거나 <strong>설명 탭 보기</strong>로 탭에 넣을 수 있습니다.</p>
+          <p>왼쪽 문제 목록 오른쪽에서 각 문제의 <strong>난이도</strong>(기초·중급·고급)를 색으로 구분해 볼 수 있습니다. 문제를 고르면 설명 영역에도 난이도와 <strong>학습 목표</strong>, 문제 내용, 입력·출력 형식, <strong>입출력 예제</strong>가 나옵니다. 막히면 <strong>힌트 보기</strong>를 눌러 선생님이 남긴 힌트를 확인하세요. 설명은 <strong>설명 분할 보기</strong>로 코드 옆에 펼치거나 <strong>설명 탭 보기</strong>로 탭에 넣을 수 있습니다.</p>
         </section>
 
         <section class="manual-section" id="solve">
@@ -244,14 +246,15 @@
         </section>
 
         <section class="manual-section" id="ai">
-          <h2>10. AI 도우미 <span class="sec-tag">인터넷 필요</span></h2>
-          <p class="lead">선생님이 허용한 문제에서만 <strong>AI에게 질문</strong> 버튼이 나타납니다. AI는 정답이나 풀이 코드를 알려 주지 않고, 스스로 풀 수 있게 방향을 알려 줍니다.</p>
+          <h2>10. Clio AI <span class="sec-tag">인터넷 필요</span></h2>
+          <p class="lead">선생님이 허용한 문제에서만 <strong>AI에게 질문</strong> 버튼이 나타납니다. Clio AI는 정답이나 풀이 코드를 알려 주지 않고, 스스로 풀 수 있게 방향을 알려 줍니다. <a href="../clio/">Clio AI 사용 방식 보기</a></p>
           <ol>
             <li>수업 파일을 열고 로그인한 상태에서 <span class="ui-path">앱 설정 → AI 도우미</span>를 엽니다.</li>
-            <li>ChatGPT 요금제(Continue with ChatGPT), Claude API 키, OpenAI API 키 중 하나로 내 계정을 연결하고 모델을 고릅니다.</li>
+            <li>ChatGPT 요금제, Claude Code/Codex CLI, Google AI Studio 중 연결할 방식을 고르고 모델을 선택합니다. 학교가 OpenRouter나 Cloudflare Workers AI를 설정했다면 그 환경도 사용할 수 있습니다. 자세한 내용은 <a href="../clio/">Clio AI 안내</a>를 참고하세요.</li>
             <li>문제 화면에서 <strong>AI에게 질문</strong>을 눌러 막힌 부분을 물어봅니다. <kbd>Enter</kbd>로 보내고 <kbd>Shift</kbd>+<kbd>Enter</kbd>로 줄을 바꿉니다.</li>
           </ol>
-          <div class="callout"><strong class="callout-title">계정은 학생마다 따로입니다</strong><span>AI 계정은 열린 학습 파일의 학생에게만 연결되며, 같은 PC의 다른 학생은 쓸 수 없습니다. 계정 정보는 이 PC에 암호화되어 저장되고 제출 파일에는 들어가지 않습니다. 질문 기록은 내 학습 기록에 남습니다.</span></div>
+          <p>코딩 문제에서는 편집기 오른쪽의 <strong>문제 설명 / Clio</strong> 탭을 사용합니다. 객관식·빈칸·단답형에서는 <strong>답안 / Clio</strong> 탭이 표시됩니다. 패널 경계선을 끌어 너비를 조절하세요.</p>
+          <div class="callout"><strong class="callout-title">계정 연결 범위</strong><span>ChatGPT와 Google AI Studio 연결은 열린 학습 파일의 학생별로 저장됩니다. Claude Code/Codex CLI는 현재 Windows 사용자에게 공통 적용되어 같은 계정을 쓰는 학생이 CLI 사용량을 공유할 수 있습니다. 보호 저장소 사용이 가능하면 API 키를 이 PC에 암호화해 저장하고, 제출 파일에는 넣지 않습니다. 질문 기록은 내 학습 기록에 남습니다.</span></div>
           <p>좋은 질문 예: “입력을 두 번 받는 방법을 모르겠어요”, “이 오류 메시지가 무슨 뜻이에요?”, “제 반복문이 왜 한 번 덜 돌까요?”</p>
         </section>
 

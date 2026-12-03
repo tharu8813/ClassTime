@@ -23,14 +23,15 @@ const monaco = {
     createModel: () => ({ onDidChangeContent: disposable, dispose() {} }), setModelMarkers() {}, setTheme() {}
   }
 };
-test('수업 설정은 팝업에서 편집하고 [저장]해야 반영되며 [취소]는 버린다', async t => {
+test('새 워크스페이스와 수업 설정 팝업은 선택한 설정만 확인 후 반영한다', async t => {
   const original = { window: global.window, document: global.document, localStorage: global.localStorage, confirm: global.confirm };
   t.after(() => Object.assign(global, original));
   const w = createWorkspace(); w.lessons.push({ id: 'l', title: '1교시', settings: {}, problems: [] });
-  let saved;
+  let saved, created;
   global.window = { addEventListener() {}, classTime: { invoke: async (channel, payload) => {
     if (channel === 'workspace:recent') return [];
-    if (channel === 'workspace:create') return { workspace: structuredClone(w), revision: 1 };
+    if (channel === 'workspace:create-path') return 'C:/수업/기초.classworkspace';
+    if (channel === 'workspace:create') { created = structuredClone(payload); return { workspace: { ...structuredClone(w), title: payload.title, settings: payload.settings }, revision: 1 }; }
     if (channel === 'workspace:save') { saved = structuredClone(payload.workspace); return { revision: payload.revision + 1 }; }
     throw new Error(channel);
   } } };
@@ -41,14 +42,41 @@ test('수업 설정은 팝업에서 편집하고 [저장]해야 반영되며 [�
   renderTeacherWorkspace(host, monaco);
   const settle = async () => { for (let i = 0; i < 3; i++) await new Promise(resolve => setImmediate(resolve)); };
   const click = async node => { node.dispatchEvent(new Event('click')); await settle(); };
-  await click(host.find(node => node.textContent === '새 워크스페이스'));
+  const field = (dialog, label) => dialog.find(node => node.tag === 'label' && node.children.some(child => child.textContent === label)).children.find(child => ['input', 'select'].includes(child.tag));
+  const create = () => host.find(node => node.tag === 'button' && node.textContent === '새 워크스페이스');
+  await click(create());
+  let setup = host.find(node => node.tag === 'dialog' && node.open);
+  assert.ok(setup, '워크스페이스 생성 팝업');
+  setup.find(node => node.tag === 'form').dispatchEvent(new Event('submit', { cancelable: true })); await settle();
+  assert.equal(created, undefined);
+  await click(setup.find(node => node.tag === 'button' && node.textContent === '찾아보기'));
+  await click(setup.find(node => node.tag === 'button' && node.textContent === '취소'));
+  assert.equal(created, undefined, '저장 경로를 골라도 취소하면 만들지 않음');
+  await click(create());
+  setup = host.find(node => node.tag === 'dialog' && node.open);
+  field(setup, '워크스페이스 이름').value = '프로그래밍 기초';
+  const language = field(setup, '기본 언어'); language.value = 'python'; language.dispatchEvent(new Event('change'));
+  const attempts = field(setup, '정답 확인 횟수'); attempts.value = '0'; attempts.dispatchEvent(new Event('input'));
+  await click(setup.find(node => node.tag === 'button' && node.textContent === '찾아보기'));
+  assert.equal(field(setup, '저장 경로').value, 'C:/수업/기초.classworkspace');
+  setup.find(node => node.tag === 'form').dispatchEvent(new Event('submit', { cancelable: true })); await settle();
+  assert.deepEqual(created, { title: '프로그래밍 기초', settings: { language: 'python', attemptLimit: 0 }, path: 'C:/수업/기초.classworkspace' });
+  assert.equal(host.find(node => node.tag === 'dialog'), undefined);
+  const initial = created;
+  await click(create());
+  setup = host.find(node => node.tag === 'dialog' && node.open);
+  await click(setup.find(node => node.tag === 'button' && node.textContent === '열린 작업 설정 가져오기'));
+  assert.equal(field(setup, '기본 언어').value, 'python');
+  assert.equal(String(field(setup, '정답 확인 횟수').value), '0');
+  assert.equal(field(setup, '워크스페이스 이름').value, '새 워크스페이스');
+  await click(setup.find(node => node.tag === 'button' && node.textContent === '취소'));
+  assert.equal(created, initial);
   assert.equal(host.find(node => node.tag === 'details' && node.children.some(child => child.textContent === '수업 설정')), undefined, '탐색기에 펼침 항목이 없음');
   const openSettings = async () => {
     await click(host.find(node => node.tag === 'button' && node.attributes?.['aria-label'] === '수업 설정'));
     const dialog = host.find(node => node.tag === 'dialog' && node.open); assert.ok(dialog, '수업 설정 팝업');
     return dialog;
   };
-  const field = (dialog, label) => dialog.find(node => node.tag === 'label' && node.children.some(child => child.textContent === label)).children.find(child => ['input', 'select'].includes(child.tag));
 
   let dialog = await openSettings();
   const name = field(dialog, '수업 이름'); name.value = '바뀌면 안 됨'; name.dispatchEvent(new Event('input'));

@@ -32,6 +32,7 @@ const ITEM_METADATA = new Set(['DependentUpon', 'SubType', 'AutoGen', 'DesignTim
 const SAFE_ITEM = /^(?![\\/])(?!.*(?:^|[\\/])\.\.(?:[\\/]|$))(?!.*[*?$%@;:<>|"])[^\x00-\x1f]{1,240}$/;
 const REFERENCE = /^[\w.]+(?:\s*,\s*(?:Version|Culture|PublicKeyToken|processorArchitecture)=[\w.]+)*$/;
 const PACKAGE_HINT = /^\.\.[\\/]packages[\\/]([\w.-]+?)\.(\d+(?:\.\d+){1,3}(?:-[\w.]+)?)[\\/]([\w.\\/+-]+\.dll)$/i;
+const LOCAL_LIBRARY_HINT = /^lib[\\/][^\\/:*?"<>|;\x00-\x1f]+\.dll$/i;
 
 function property(text, name) { return unxml(new RegExp(`<${name}>([^<]*)</${name}>`).exec(text)?.[1] || '').trim(); }
 
@@ -56,8 +57,11 @@ function sanitizeCsproj(text, { name, framework }) {
       const hint = unxml(/<HintPath>([^<]*)<\/HintPath>/.exec(body)?.[1] || '').trim();
       if (hint) {
         const pkg = PACKAGE_HINT.exec(hint);
-        if (!pkg) { warnings.push(`참조 "${include}"의 DLL 위치(${hint})는 채점 빌드에서 쓰지 않습니다. NuGet 패키지만 지원합니다.`); continue; }
-        packages.push({ hint, id: pkg[1], version: pkg[2], file: pkg[3] });
+        if (pkg) packages.push({ hint, id: pkg[1], version: pkg[2], file: pkg[3] });
+        else if (!LOCAL_LIBRARY_HINT.test(hint)) {
+          warnings.push(`참조 "${include}"의 DLL 위치(${hint})는 채점 빌드에서 쓰지 않습니다.`);
+          continue;
+        }
         metadata.unshift(['HintPath', hint]);
       }
       items.push({ type, include, metadata }); continue;
@@ -141,6 +145,10 @@ async function writeProject(dir, files, kind) {
     const target = path.resolve(dir, ...file.path.split('/'));
     if (!target.startsWith(path.resolve(dir) + path.sep)) throw new Error('프로젝트 경로 오류');
     await fs.mkdir(path.dirname(target), { recursive: true });
+    if (Buffer.isBuffer(file.data)) {
+      await fs.writeFile(target, file.data);
+      continue;
+    }
     const vs = kind === 'visualstudio' && /\.(cs|resx|config|settings|csproj|sln)$/i.test(file.path);
     await fs.writeFile(target, vs ? BOM + file.content.replace(/\r?\n/g, '\r\n') : file.content, 'utf8');
   }

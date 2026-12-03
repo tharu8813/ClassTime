@@ -136,11 +136,13 @@ function normalizeWorkspace(raw) {
   const result = { kind: KIND, schemaVersion: SCHEMA_VERSION, id: id(w.id), title: title(w.title),
     settings: normalizeSettings(w.settings), lessons: [] };
   result.libraries = list(w.libraries ?? [], 30, '라이브러리').map(lib => {
-    check(record(lib) && text(lib.name, 100) && validSourcePath(lib.name) && !lib.name.includes('/') && /\.jar$/i.test(lib.name), 'JAR 파일명 오류');
+    check(record(lib) && text(lib.name, 100) && validSourcePath(lib.name) && !lib.name.includes('/') && /\.(?:jar|dll)$/i.test(lib.name), '라이브러리 파일명 오류');
     check(text(lib.data, 7_000_000) && Buffer.from(lib.data, 'base64').toString('base64') === lib.data, 'JAR 데이터 오류');
     const bytes = Buffer.from(lib.data, 'base64');
-    check(bytes.length >= 4 && bytes.readUInt32LE(0) === 0x04034b50, 'JAR 압축 파일 형식 오류');
-    return { id: id(lib.id), name: lib.name, data: lib.data, sha256: createHash('sha256').update(bytes).digest('hex'), purpose: lib.purpose === 'junit' ? 'junit' : 'classpath' };
+    if (/\.jar$/i.test(lib.name)) check(bytes.length >= 4 && bytes.readUInt32LE(0) === 0x04034b50, 'JAR 압축 파일 형식 오류');
+    else check(bytes.length >= 64 && bytes.readUInt16LE(0) === 0x5a4d, 'DLL 실행 파일 형식 오류');
+    return { id: id(lib.id), name: lib.name, data: lib.data, sha256: createHash('sha256').update(bytes).digest('hex'),
+      ...( /\.jar$/i.test(lib.name) ? { purpose: lib.purpose === 'junit' ? 'junit' : 'classpath' } : { purpose: 'assembly' }) };
   });
   result.lessons = list(w.lessons, 100, '수업').map(l => {
     check(record(l), '수업 형식 오류');
@@ -171,8 +173,13 @@ function normalizeWorkspace(raw) {
           ...(p.aiHelp === true ? { aiHelp: true } : {}),
           gradingVersion: Number.isSafeInteger(p.gradingVersion) && p.gradingVersion > 0 ? p.gradingVersion : 1,
           libraryIds: list(p.libraryIds ?? [], 30, '연결 라이브러리').map(value => {
-            check(result.libraries.some(lib => lib.id === value), '연결된 JAR이 없습니다.'); return value;
+            check(result.libraries.some(lib => lib.id === value), '연결된 라이브러리가 없습니다.'); return value;
           }),
+          ...(p.nugetPackages === undefined ? {} : { nugetPackages: list(p.nugetPackages, 30, 'NuGet 패키지').map(pkg => {
+            check(record(pkg) && text(pkg.id, 100) && /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(pkg.id)
+              && text(pkg.version, 100) && /^\d+(?:\.\d+){1,3}(?:[-+][0-9A-Za-z.-]+)?$/.test(pkg.version), 'NuGet 패키지 ID 또는 버전 오류');
+            return { id: pkg.id, version: pkg.version };
+          }) }),
           tests: list(p.tests ?? [], 100, '테스트').map(t => {
             check(record(t) && ['console', 'method', 'junit', 'unittest', 'gui'].includes(t.type), '테스트 형식 오류');
             check(Number.isFinite(t.weight) && t.weight > 0 && t.weight <= 10000 && typeof t.required === 'boolean', '테스트 배점 오류');
@@ -235,6 +242,14 @@ function normalizeWorkspace(raw) {
   });
   for (const lesson of result.lessons) for (const problem of lesson.problems) {
     const language = resolveSettings(result, lesson, problem).language;
+    for (const libraryId of problem.libraryIds) {
+      const library = result.libraries.find(item => item.id === libraryId);
+      check(library && (language === 'java' ? /\.jar$/i.test(library.name)
+        : language === 'csharp' ? /\.dll$/i.test(library.name) : false),
+      language === 'java' ? 'Java 문제에는 JAR만 연결할 수 있습니다.'
+        : language === 'csharp' ? 'C# 문제에는 DLL만 연결할 수 있습니다.' : '이 언어에는 외부 라이브러리를 연결할 수 없습니다.');
+    }
+    check(language === 'csharp' || !problem.nugetPackages?.length, 'NuGet 패키지는 C# 문제에서만 사용할 수 있습니다.');
     check(language === 'python' || !problem.tests.some(t => t.type === 'unittest'), 'unittest 테스트는 Python 문제에서만 쓸 수 있습니다.');
     // R5: C/C++ are graded with console tests only (tier 2).
     check(!['c', 'cpp'].includes(language) || problem.tests.every(t => t.type === 'console'), 'C·C++ 문제는 콘솔 테스트(입력·출력)만 쓸 수 있습니다.');

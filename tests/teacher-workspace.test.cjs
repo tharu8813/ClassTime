@@ -23,7 +23,7 @@ test('교사 화면은 대기 중 편집을 저장하고 정상 종료하며 저
   global.window = { addEventListener: (name, handler) => events.set(name, handler), close: () => { closed = true; },
     classTime: { invoke: async (channel, payload) => {
       if (channel === 'workspace:recent') return [];
-      if (channel === 'workspace:create') return { workspace: structuredClone(stored), revision: 1 };
+      if (channel === 'workspace:open') return { workspace: structuredClone(stored), revision: 1 };
       assert.equal(channel, 'workspace:save');
       if (fail) throw new Error('저장 공간 부족');
       saves.push(payload); stored = structuredClone(payload.workspace);
@@ -38,7 +38,7 @@ test('교사 화면은 대기 중 편집을 저장하고 정상 종료하며 저
   global.setTimeout = (fn, ms) => { const timer = savedTimeout(fn, ms); timer.unref(); return timer; };
   const { renderTeacherWorkspace, flushWorkspace } = await import('../src/teacher-workspace.mjs');
   renderTeacherWorkspace(host);
-  host.find(e => e.textContent === '새 워크스페이스').dispatchEvent(new Event('click'));
+  host.find(e => e.textContent === '워크스페이스 열기').dispatchEvent(new Event('click'));
   await tick();
   const title = host.find(e => e.tag === 'label' && e.children.some(child => child.textContent === '워크스페이스 이름')).find(e => e.tag === 'input');
   title.value = '저장할 이름'; title.dispatchEvent(new Event('input'));

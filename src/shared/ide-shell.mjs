@@ -16,7 +16,7 @@ const VIEW_LABELS = { explorer: '탐색기', properties: '속성', tests: '테�
 
 const frameButton = (icon, label, handler, className = '') => iconButton(icon, label, handler, `ide-icon-button ${className}`);
 
-function updateTabs(bodies, buttons, active) {
+export function updateTabs(bodies, buttons, active) {
   for (const [id, body] of bodies) body.hidden = id !== active;
   for (const [id, button] of buttons) {
     button.classList.toggle('active', id === active);
@@ -25,7 +25,7 @@ function updateTabs(bodies, buttons, active) {
   }
 }
 
-function bindTabKeys(container, buttons, { vertical = false, select }) {
+export function bindTabKeys(container, buttons, { vertical = false, select }) {
   container.addEventListener('keydown', event => {
     const ordered = [...container.children];
     const entries = [...buttons].filter(([, button]) => !button.hidden).sort(([, a], [, b]) => ordered.indexOf(a) - ordered.indexOf(b));
@@ -63,9 +63,36 @@ function dragHandle(className, onMove, onDone, orientation) {
     onDone();
   });
   return { handle, release: () => {
+    if (active) document.body.classList?.remove('ide-dragging');
     globalThis.window?.removeEventListener?.('mousemove', move);
     globalThis.window?.removeEventListener?.('mouseup', stop);
   } };
+}
+
+export function addStatementSplitter(row, statement, { side = 'left', defaultWidth = 50 } = {}) {
+  const initialWidth = readIdeSettings().statementWidth;
+  let width = initialWidth ?? defaultWidth;
+  const fromLeft = side === 'left';
+  const split = dragHandle('ide-splitter-vertical', event => {
+    const rect = row.getBoundingClientRect();
+    const rowWidth = rect.right - rect.left;
+    if (rowWidth <= 0) return;
+    const statementRect = statement.getBoundingClientRect();
+    const next = event.keyStep === undefined
+      ? fromLeft ? event.clientX - rect.left : rect.right - event.clientX
+      : statementRect.right - statementRect.left + (fromLeft ? event.keyStep : -event.keyStep);
+    width = Math.max(25, Math.min(70, Math.round(100 * next / rowWidth)));
+    row.style.setProperty('--statement-width', `${width}%`);
+    split.handle.setAttribute('aria-valuenow', String(width));
+  }, () => writeIdeSettings({ ...readIdeSettings(), statementWidth: width }), 'vertical');
+  split.handle.setAttribute('aria-label', '문제 설명 너비 조절');
+  split.handle.setAttribute('aria-valuemin', '25');
+  split.handle.setAttribute('aria-valuemax', '70');
+  split.handle.setAttribute('aria-valuenow', String(width));
+  if (initialWidth !== null) row.style.setProperty('--statement-width', `${initialWidth}%`);
+  if (fromLeft) row.append(split.handle);
+  else row.insertBefore(split.handle, statement);
+  return split.release;
 }
 
 // pages: the activity bar switches whole pages (onPage(id)) instead of opening a side panel.
@@ -106,6 +133,26 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
   const sidebarTools = el('div', 'ide-sidebar-tools');
   sidebarTitle.append(sidebarHeading, sidebarTools);
   const sidebarBody = el('div', 'ide-sidebar-body');
+  const rightPaneTabs = el('div', 'ide-right-pane-tabs');
+  rightPaneTabs.setAttribute('role', 'tablist');
+  rightPaneTabs.setAttribute('aria-label', '오른쪽 패널');
+  const editorPaneTab = el('button', 'ide-right-pane-tab');
+  const aiPaneTab = el('button', 'ide-right-pane-tab', 'Clio');
+  const rightPaneButtons = new Map([['editor', editorPaneTab], ['ai', aiPaneTab]]);
+  const activateRightPane = id => {
+    if (id === 'ai' && aiPanel?.hidden && aiPanelActivate) {
+      Promise.resolve(aiPanelActivate()).catch(showError);
+    } else {
+      rightPane = id;
+      applyLayout();
+    }
+  };
+  for (const [id, tab] of rightPaneButtons) {
+    tab.type = 'button'; tab.setAttribute('role', 'tab'); tab.setAttribute('aria-selected', String(id === 'editor'));
+    tab.addEventListener('click', () => activateRightPane(id));
+  }
+  rightPaneTabs.append(editorPaneTab, aiPaneTab);
+  bindTabKeys(rightPaneTabs, rightPaneButtons, { select: activateRightPane });
   sidebar.append(sidebarTitle, sidebarBody);
   const labels = role === 'student' ? { ...VIEW_LABELS, run: '학습 기록',
     ...(views.includes('project') ? { explorer: '문제 목록', project: '프로젝트 탐색기', properties: '문제 도구' } : {}) }
@@ -226,22 +273,96 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     applyLayout();
   }
 
-  let sidebarSide = 'left';
+  let sidebarSide = 'left', aiPanel = null, aiPanelActivate = null, aiPanelDocked = true, aiPanelVisible = false;
+  const editorRightPanes = new Set(), rightPaneBodies = new Map();
+  let rightPane = 'editor', activeEditorPane = null;
+
+  function registerEditorRightPane(container, content, label) {
+    const entry = { container, content, label };
+    editorRightPanes.add(entry);
+    applyLayout();
+    return () => { editorRightPanes.delete(entry); applyLayout(); };
+  }
+  function visibleEditorPane({ container }) {
+    for (let node = container; node && !node.hidden; node = node.parentElement) {
+      if (node === editorArea) return true;
+    }
+    return false;
+  }
+  function registerAiPanel(node, { onActivate } = {}) {
+    aiPanel = node;
+    aiPanelActivate = onActivate;
+    aiPanel.hidden = true;
+    applyLayout();
+    return {
+      setDocked(value) { aiPanelDocked = !!value; applyLayout(); },
+      setVisible(value, { activate = true } = {}) {
+        const wasVisible = aiPanelVisible;
+        aiPanelVisible = !!value;
+        if (!aiPanelVisible) rightPane = 'editor';
+        else if (activate || !wasVisible) rightPane = 'ai';
+        applyLayout();
+      },
+      detach() {
+        if (aiPanel !== node) return;
+        aiPanel.remove();
+        aiSplit.handle.remove();
+        aiPanel = null; aiPanelActivate = null; aiPanelDocked = true; aiPanelVisible = false; rightPane = 'editor';
+        applyLayout();
+      }
+    };
+  }
+  function layoutAiPanel() {
+    const editorPane = aiPanel && aiPanelDocked && aiPanelVisible
+      ? [...editorRightPanes].find(visibleEditorPane) ?? null : null;
+    if (activeEditorPane !== editorPane) {
+      if (activeEditorPane) activeEditorPane.content.hidden = false;
+      if (editorPane) {
+        editorPane.container.insertBefore(rightPaneTabs, editorPane.content);
+        editorPaneTab.textContent = editorPane.label;
+        rightPaneBodies.set('editor', editorPane.content);
+      } else {
+        rightPaneTabs.remove();
+        rightPaneBodies.clear();
+      }
+      activeEditorPane = editorPane;
+    }
+    aiSplit.handle.hidden = !aiPanel || !aiPanelDocked || !aiPanelVisible || !!editorPane;
+    if (!aiPanel) return;
+    aiPanel.hidden = !aiPanelVisible || (!!editorPane && rightPane === 'editor');
+    aiPanel.classList.toggle('is-docked', aiPanelDocked);
+    aiPanel.classList.toggle('ide-ai-dock-content', !!editorPane);
+    if (editorPane) {
+      updateTabs(rightPaneBodies, rightPaneButtons, rightPane);
+      if (aiPanel.parentElement !== editorPane.container) {
+        aiSplit.handle.remove();
+        editorPane.container.insertBefore(aiPanel, null);
+      }
+    } else if (aiPanel.parentElement !== body) {
+      body.insertBefore(aiSplit.handle, null);
+      body.insertBefore(aiPanel, null);
+    }
+  }
+
   function applyLayout() {
-    if (sidebarSide !== settings.panelSide) {
-      sidebarSide = settings.panelSide;
+    const side = settings.panelSide;
+    if (sidebarSide !== side) {
+      sidebarSide = side;
       if (sidebarSide === 'right') {
-        body.insertBefore(sideSplit.handle, null);
-        body.insertBefore(sidebar, null);
+        const standaloneClio = aiSplit.handle.parentElement === body ? aiSplit.handle : null;
+        body.insertBefore(sideSplit.handle, standaloneClio);
+        body.insertBefore(sidebar, standaloneClio);
       } else {
         body.insertBefore(sidebar, main);
         body.insertBefore(sideSplit.handle, main);
       }
     }
-    outer.className = `ide side-${settings.panelSide}${settings.sidebarCollapsed ? ' sidebar-collapsed' : ''}${settings.panelCollapsed ? ' panel-collapsed' : ''}`;
+    outer.className = `ide side-${side}${settings.sidebarCollapsed ? ' sidebar-collapsed' : ''}${settings.panelCollapsed ? ' panel-collapsed' : ''}`;
     outer.style?.setProperty('--ide-sidebar-width', `${settings.sidebarWidth}px`);
+    outer.style?.setProperty('--ide-ai-panel-width', `${settings.aiPanelWidth}px`);
     outer.style?.setProperty('--ide-panel-height', `${settings.outputHeight}px`);
     sidebar.hidden = sideSplit.handle.hidden = pages || settings.sidebarCollapsed || !viewBodies.size;
+    layoutAiPanel();
     panelBody.hidden = settings.panelCollapsed;
     panelSplit.handle.hidden = settings.panelCollapsed || !panelBodies.size;
     panelFold.setAttribute?.('aria-expanded', String(!settings.panelCollapsed));
@@ -250,6 +371,9 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     sideSplit.handle.setAttribute?.('aria-valuenow', String(settings.sidebarWidth));
     sideSplit.handle.setAttribute?.('aria-valuemin', '180');
     sideSplit.handle.setAttribute?.('aria-valuemax', '620');
+    aiSplit.handle.setAttribute?.('aria-valuenow', String(settings.aiPanelWidth));
+    aiSplit.handle.setAttribute?.('aria-valuemin', '280');
+    aiSplit.handle.setAttribute?.('aria-valuemax', '640');
     panelSplit.handle.setAttribute?.('aria-valuenow', String(settings.outputHeight));
     panelSplit.handle.setAttribute?.('aria-valuemin', '90');
     panelSplit.handle.setAttribute?.('aria-valuemax', '640');
@@ -264,7 +388,17 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
         : (body.getBoundingClientRect?.()?.right ?? 0) - event.clientX;
     settings.sidebarWidth = Math.max(180, Math.min(620, Math.round(next)));
     outer.style?.setProperty('--ide-sidebar-width', `${settings.sidebarWidth}px`);
+    sideSplit.handle.setAttribute?.('aria-valuenow', String(settings.sidebarWidth));
   }, () => writeIdeSettings(settings), 'vertical');
+
+  const aiSplit = dragHandle('ide-splitter-vertical ide-ai-splitter', event => {
+    const next = event.keyStep !== undefined ? settings.aiPanelWidth - event.keyStep
+      : (body.getBoundingClientRect?.()?.right ?? 0) - event.clientX;
+    settings.aiPanelWidth = Math.max(280, Math.min(640, Math.round(next)));
+    outer.style?.setProperty('--ide-ai-panel-width', `${settings.aiPanelWidth}px`);
+    aiSplit.handle.setAttribute?.('aria-valuenow', String(settings.aiPanelWidth));
+  }, () => writeIdeSettings(settings), 'vertical');
+  aiSplit.handle.setAttribute('aria-label', 'Clio 패널 너비 조절');
 
   const panelSplit = dragHandle('ide-splitter-horizontal', event => {
     const rect = main.getBoundingClientRect?.();
@@ -503,12 +637,13 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     applyLayout();
   });
   return {
-    element: outer, settings, titlebar, titleActions, navigation, activityBar, sidebar, sidebarTools, editorArea,
+    element: outer, settings, titlebar, titleActions, navigation, activityBar, sidebar, sidebarTools, body, editorArea,
     tabStrip, breadcrumb, panel, panelTools, statusBar,
     view: id => viewBodies.get(id),
     viewButton: id => viewButtons.get(id),
     panelView: id => panelBodies.get(id),
-    showView, showPanelTab, setMenus, setStatus, toggleSidebar, togglePanel, dockSidebar, setPanelAvailable,
+    showView, showPanelTab, setMenus, setStatus, toggleSidebar, togglePanel, dockSidebar, setPanelAvailable, registerAiPanel,
+    registerEditorRightPane, refreshAiDock: layoutAiPanel,
     palette, registerPaletteFiles, openPalette: () => { refreshCommands(); closeMenus(); palette.open(); },
     openSettings: () => openAppSettings({ role }),
     setSubtitle: text => { titleCenter.textContent = text || ''; },
@@ -518,7 +653,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     dispose() {
       stopSettings();
       stopAppUpdates?.();
-      sideSplit.release(); panelSplit.release(); closeMenus(); palette.close();
+      sideSplit.release(); aiSplit.release(); panelSplit.release(); closeMenus(); palette.close();
       globalThis.window?.removeEventListener?.('keydown', paletteKey);
       globalThis.window?.removeEventListener?.('click', outsideClick);
       globalThis.window?.removeEventListener?.('keydown', escapeMenu);

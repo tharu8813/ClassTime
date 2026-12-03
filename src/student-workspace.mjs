@@ -4,19 +4,21 @@ import { createCodeWorkbench } from './shared/code-workbench.mjs';
 import { createIdeShell } from './shared/ide-shell.mjs';
 import { readIdeSettings, applyIdeChrome, matchesShortcut } from './shared/ide-settings.mjs';
 import { openAppSettings } from './shared/app-settings.mjs';
-import { IDE_LABEL, renderExternalIdePanel, describeResult } from './shared/external-ide.mjs';
+import { IDE_LABEL, renderExternalIdePanel, describeResult, showIdeEditing } from './shared/external-ide.mjs';
 import { renderDbTools } from './shared/db-console.mjs';
 import { createRunConsole, renderDiagnosticsList } from './shared/run-console.mjs';
 import { describeCheck } from './shared/check-result.mjs';
 import { askSetup, askLogin, askChangePassword, askLegacyConvert } from './shared/student-auth.mjs';
 import { renderStudentTimeline } from './shared/student-timeline.mjs';
 import { enableFileDrop } from './shared/file-drop.mjs';
-import { isQuiz, QUIZ_LABEL, answerFileId, parseAnswer, answerContent, renderQuizSolver, renderQuizStatement, describeQuiz } from './shared/quiz.mjs';
+import { isQuiz, QUIZ_LABEL, problemFormat, answerFileId, parseAnswer, answerContent, renderQuizSolver, renderQuizStatement, describeQuiz } from './shared/quiz.mjs';
 import { problemListStatus, PROBLEM_STATUS_LABEL } from './shared/problem-list-status.mjs';
 import { mountAppUpdateButton } from './shared/app-update.mjs';
+import { createAiTutor } from './shared/ai-tutor.mjs';
 
 const studentRoots = new WeakMap();
 const RUNTIME_LABEL = { java: 'Java', python: 'Python', csharp: '.NET SDK(C#)', c: 'GCC(C/C++)' };
+const DIFFICULTY_LABEL = { beginner: '기초', intermediate: '중급', advanced: '고급' };
 async function missingRuntimes(session) {
   let needed = session.distribution?.metadata?.requiredToolchains;
   if (!Array.isArray(needed) || !needed.length) {
@@ -33,16 +35,18 @@ async function missingRuntimes(session) {
     .map(r => ({ ...r, label: RUNTIME_LABEL[r.language] }));
 }
 const usesDatabase = problem => !!problem?.externalIde?.enabled && ['mysql', 'mssql'].includes(problem.externalIde.database?.engine) && !!problem.externalIde.database?.name;
-export async function bootStudentWorkspace(monaco, root, beforeStart) {
+export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = null, csharpLsp = null) {
   if (studentRoots.has(root)) return studentRoots.get(root)();
   const appInfo = await api.invoke('app:info');
   const preview = appInfo?.preview === true;
   let session = null, file = null, selected = null, workbench = null, timer = null, ide = null;
+  let tutor = null;
   let queue = Promise.resolve(), pending = {}, busy = false, closing = false, statusNode = null, stopProjectSync = null, runConsole = null;
   let savingOnClose = false;
   let timeline = null, stopLive = null, scheduleLive = null, lastSaved = null, quizCheck = null, refreshCheck = null;
   let stopHomeUpdates = null;
   let clearFileHighlight = null;
+  let ideEditing = null, lastIdeResult = null;
   function status(message) {
     if (ide) ide.setStatus('save', message, { side: 'right' });
     if (statusNode?.isConnected) statusNode.textContent = message;
@@ -56,8 +60,10 @@ export async function bootStudentWorkspace(monaco, root, beforeStart) {
     workbench?.dispose(); workbench = null;
   }
   function disposeWorkspace() {
+    ideEditing?.close(); ideEditing = null;
     releaseProblem();
     stopHomeUpdates?.(); stopHomeUpdates = null;
+    tutor?.detach();
     ide?.dispose(); ide = null; statusNode = null; clear(root);
   }
   function renderShell() {
@@ -88,6 +94,10 @@ export async function bootStudentWorkspace(monaco, root, beforeStart) {
     return queue;
   }
   async function flush(options) { clearTimeout(timer); timer = null; return save(options); }
+  tutor = createAiTutor({ preview, beforeOpen: () => flush(), beforeAsk: () => flush(),
+    getActiveFile: () => workbench?.activeFile(),
+    onFocusCode: (focus, replay, origin) => workbench?.focusTutorCode(focus, replay, origin) ?? false,
+    onApplyComment: async (comment, focus, origin) => workbench?.applyTutorComment(comment, focus, origin) ?? null });
   window.__classtimeFlush = async () => { try { await flush({ checkpoint: true }); } finally { closing = true; } };
   async function saveNow() {
     const result = await flush({ checkpoint: true });
@@ -141,6 +151,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart) {
   // ---- the .classtime file: open, first-time setup, login (docs/FILE_FORMAT.md) -----------------
   const fileOp = (op, extra = {}) => api.invoke('student:file', { op, ...extra });
   function enter(result) {
+    lastIdeResult = null;
     if (!result) return false;
     session = result.session; file = result.file; pending = {}; selected = lastSaved = null;
     workspace(); return true;
@@ -196,6 +207,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart) {
     }
   }
   api.onOpenFile?.(async ({ path }) => {
+    if (ideEditing) return;
     try {
       if (busy) { toast('실행 또는 정답 확인이 끝난 뒤 파일을 다시 열어 주세요.', 'error'); return; }
       await openInfo(await fileOp('inspect', { path }));
@@ -276,8 +288,10 @@ export async function bootStudentWorkspace(monaco, root, beforeStart) {
         views: ['explorer', 'project', 'run', 'properties'], panels: ['console', 'tests', 'diagnostics', 'database'] });
       root.append(ide.element);
     }
+    tutor.attach(ide);
     ide.setPanelAvailable('database', usesDatabase(active?.problem));
     if (!active) {
+      tutor.setContext(null);
       ide.view('explorer').append(el('p', 'muted', '열 수 있는 문제가 없습니다.'));
       const empty = el('main', 'results-page');
       empty.append(el('h1', '', '열 수 있는 문제가 없습니다.'), el('p', '', '교사에게 수업을 확인해 달라고 요청하세요.'),
@@ -293,6 +307,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart) {
       ...session.workspace.settings, ...active.lesson.settings, ...problem.settings };
     const progress = session.progress[selected], remaining = Math.max(0, settings.attemptLimit - progress.used);
     const workspaceId = session.workspace.id, problemId = problem.id;
+    tutor.setContext(problem, { workspaceId, studentId: session.profile?.id || file?.profile?.id });
     const external = !!problem.externalIde?.enabled, quiz = isQuiz(problem);
     const projectFiles = (session.projects?.[problemId]?.files || []).map(file => ({ ...file, id: `project:${file.path}`, readOnly: true }));
     for (const file of projectFiles) if (!problem.files.some(item => item.path === file.path)) problem.files.push(file);
@@ -327,14 +342,21 @@ export async function bootStudentWorkspace(monaco, root, beforeStart) {
         const button = action('', async () => {
           if (busy || !state.unlocked) return; await flush(); selected = item.id; workspace({ highlightFiles: true });
         }, `nav-task ide-tree-indent${item.id === selected ? ' selected' : ''}${tone ? ` status-${tone}` : ''}`);
-        const marker = el('span', `nav-index${tone === 'done' ? ' passed' : tone ? ` ${tone}` : ''}`);
-        marker.append(svgIcon(state.currentPassed ? 'check' : state.unlocked ? 'file' : 'lock'));
+        const format = problemFormat(item);
+        const marker = el('span', `nav-index nav-task-format-${format.kind}${tone === 'done' ? ' passed' : tone ? ` ${tone}` : ''}`);
+        marker.append(svgIcon(format.icon));
         button.append(marker, el('span', 'nav-task-title', item.title));
-        if (isQuiz(item)) button.append(el('span', 'nav-task-kind', QUIZ_LABEL[item.type]));
+        if (state.currentPassed || !state.unlocked) {
+          const statusIcon = el('span', `nav-task-status${state.currentPassed ? ' passed' : ''}`);
+          statusIcon.append(svgIcon(state.currentPassed ? 'check' : 'lock')); button.append(statusIcon);
+        }
+        const difficultyKey = Object.hasOwn(DIFFICULTY_LABEL, item.difficulty) ? item.difficulty : 'unset';
+        const difficulty = DIFFICULTY_LABEL[difficultyKey] || '미지정';
+        button.append(el('span', `nav-task-difficulty nav-task-difficulty-${difficultyKey}`, difficulty));
         const problemState = PROBLEM_STATUS_LABEL[tone] || (state.unlocked ? '풀이 가능' : '잠김');
-        button.setAttribute('aria-label', `${item.title}, ${problemState}`);
+        button.setAttribute('aria-label', `${item.title}, 난이도 ${difficulty}, ${format.label}, ${problemState}`);
         button.setAttribute('aria-current', String(item.id === selected));
-        button.title = `${item.title} · ${problemState}`;
+        button.title = `${item.title} · 난이도 ${difficulty} · ${format.label} · ${problemState}`;
         button.disabled = !state.unlocked;
         tree.append(button);
       }
@@ -388,14 +410,13 @@ export async function bootStudentWorkspace(monaco, root, beforeStart) {
       hint.append(el('summary', '', '힌트'), el('p', '', problem.hint));
       tools.append(hint);
     }
-    // AI 학습 도우미 (docs/AI_ASSIST.md): only on problems the teacher approved; it opens in its own window.
+    // AI 학습 도우미: only on problems the teacher approved; it opens in the workspace panel.
     if (problem.aiHelp === true) {
-      const ask = action('AI에게 질문', async () => {
-        if (preview) { toast('학생 앱에서는 이 버튼으로 AI 학습 도우미 창이 열립니다. (교사 미리보기에서는 열리지 않습니다)'); return; }
-        await flush();
-        await api.invoke('ai:tutor-open', { problemId: selected });
+      const ask = action('Clio에게 질문', async () => {
+        if (preview) { toast('학생 미리보기에서는 Clio를 사용할 수 없습니다.'); return; }
+        await tutor.open();
       }, 'button subtle full ai-ask', 'sparkle');
-      ask.title = '선생님이 이 문제에서 AI 도우미를 허용했습니다. AI는 정답 대신 스스로 풀 수 있게 도와줍니다.';
+      ask.title = 'Clio가 IDE 안에서 이 문제를 함께 살펴봅니다. 정답 대신 스스로 풀 수 있게 도와줍니다.';
       tools.append(ask);
     }
     properties.append(tools);
@@ -408,14 +429,46 @@ export async function bootStudentWorkspace(monaco, root, beforeStart) {
         if (result.problemId === problem.id && result.availability) {
           externalAvailability = result.availability;
           if (selected === problem.id && properties.isConnected) refreshCheck?.();
+          if (result.changed) timeline?.refresh();
         }
         return result;
       };
       // C5: the project folder is auto-saved into ClassTime (watcher in the main process).
       const panel = renderExternalIdePanel(properties, { problem, language: settings.language, disabled: preview,
-        open: async () => { await flush(); return api.invoke('student:external-ide', { problemId: selected }); },
+        lastResult: lastIdeResult?.problemId === problemId ? lastIdeResult : null,
+        open: async () => {
+          if (busy || ideEditing) return;
+          lastIdeResult = null;
+          const overlay = showIdeEditing(root, ide.element, IDE_LABEL[settings.language]);
+          ideEditing = overlay;
+          busy = true;
+          let opened;
+          try {
+            await flush();
+            opened = await api.invoke('student:external-ide', { problemId });
+            if (opened.editing) { overlay.opened(opened); return; }
+            return opened;
+          } finally {
+            if (!opened?.editing) { overlay.close(); ideEditing = null; busy = false; }
+          }
+        },
         ...(preview ? {} : { sync: () => api.invoke('student:project', { op: 'sync', problemId: problem.id }).then(acceptAvailability),
-          subscribe: callback => api.onProjectSync?.(result => callback(acceptAvailability(result))) }) });
+          subscribe: callback => api.onProjectSync?.(result => {
+            if (result.problemId !== problemId) return;
+            if (!result.finished) {
+              ideEditing?.update(result);
+              callback(acceptAvailability(result));
+              return;
+            }
+            lastIdeResult = result;
+            api.invoke('student:current').then(fresh => {
+              session = fresh;
+              workspace();
+              if (result.cleaned) toast('IDE 작업을 저장하고 임시 프로젝트 폴더를 정리했습니다.', 'success');
+            }).catch(showError).finally(() => {
+              ideEditing?.close(); ideEditing = null; busy = false;
+            });
+          }) }) });
       stopProjectSync = panel.stopSync;
       if (!problem.externalIde.editInClassTime) for (const file of problem.files) file.readOnly = true;
     }
@@ -601,7 +654,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart) {
       ide.tabStrip.hidden = true; ide.breadcrumb.hidden = true;
       // Nothing runs or compiles here: show the grading results instead of an empty console or diagnostics tab.
       if (ide.settings.activePanelTab !== 'tests') ide.showPanelTab('tests', { restore: true });
-      project.append(el('p', 'small-muted', '이 문제는 코드 파일이 없습니다. 오른쪽에서 답을 입력하세요.'));
+      project.append(el('p', 'small-muted', '문제 설명 아래에 답을 입력하세요.'));
       const answerId = answerFileId(problem), pane = el('section', 'quiz-workbench');
       renderQuizStatement(pane, problem);
       const answer = el('section', 'quiz-answer-pane');
@@ -616,6 +669,8 @@ export async function bootStudentWorkspace(monaco, root, beforeStart) {
       ide.editorArea.append(pane);
       quizCheck = () => execute(true).catch(showError);
     } else workbench = createCodeWorkbench(monaco, ide.editorArea, { problem, workspaceId, language: settings.language, editable: false, shell: ide,
+      javaLsp, csharpLsp, libraries: (session.workspace.libraries || []).filter(lib => problem.libraryIds?.includes(lib.id)),
+      nugetPackages: problem.nugetPackages || [], csharpTargetFramework: problem.externalIde?.csharp?.framework,
       fixedDescription: true, runLabel: external ? 'IDE 실행 안내' : '실행 · 출력 보기',
       onFileSelected: activeFile => { for (const [id, button] of files) { button.setAttribute('aria-current', String(id === activeFile.id)); button.classList?.toggle?.('selected', id === activeFile.id); } },
       onChange: changed, onSave: saveNow, onRun: () => execute(false), onCheck: () => execute(true), onStop: () => runConsole?.running ? runConsole.stop() : api.invoke('student:stop') });
@@ -624,9 +679,15 @@ export async function bootStudentWorkspace(monaco, root, beforeStart) {
       // Start a fresh pulse even if another problem was selected during the previous one.
       void ide.activityBar.offsetWidth;
       for (const target of targets) target.classList.add('multi-file-highlight');
-      const clearHighlight = () => { for (const target of targets) target.classList.remove('multi-file-highlight'); };
-      const timeout = setTimeout(clearHighlight, 1600);
-      clearFileHighlight = () => { clearTimeout(timeout); clearHighlight(); };
+      const clearHighlight = () => {
+        for (const target of targets) {
+          target.classList.remove('multi-file-highlight');
+          target.removeEventListener('click', clearHighlight);
+        }
+        clearFileHighlight = null;
+      };
+      for (const target of targets) target.addEventListener('click', clearHighlight);
+      clearFileHighlight = clearHighlight;
     }
     scheduleLive?.();
     let checkLabel = '정답 확인';
@@ -693,10 +754,13 @@ export async function bootStudentWorkspace(monaco, root, beforeStart) {
     }, 'button subtle full', 'refresh');
     const historyHost = el('div', 'stack-gap');
     if (!preview) {
-      timeline = renderStudentTimeline(runView, () => api.invoke('student:timeline', { problemId }));
+      timeline = renderStudentTimeline(runView, () => api.invoke('student:timeline', { problemId }),
+        { monaco, language: quiz ? null : settings.language });
       timeline.refresh();
-      const recovery = el('section', 'answer-card');
-      recovery.append(el('h3', '', '복원'), restoreAction, historyAction, legacyAction, historyHost);
+      const recovery = el('details', 'timeline-recovery');
+      const recoveryActions = el('div', 'timeline-recovery-actions');
+      recoveryActions.append(restoreAction, historyAction, legacyAction, historyHost);
+      recovery.append(el('summary', '', '복원 및 이관'), recoveryActions);
       runView.append(recovery);
     }
     else runView.append(el('p', 'notification', '미리보기에서는 제출과 복원을 사용하지 않습니다.'));

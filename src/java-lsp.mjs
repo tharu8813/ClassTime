@@ -44,6 +44,7 @@ export function setupJavaLsp(monaco, api) {
   let model = null;
   let unsub = null;
   let timer = null;
+  let librariesKey = null;
   const markerOwner = 'jdtls';
   monaco.languages.registerCompletionItemProvider('java', {
     triggerCharacters: ['.'],
@@ -70,11 +71,14 @@ export function setupJavaLsp(monaco, api) {
   }
   return {
     isActive: () => active,
-    async open(editorModel, onStatus = () => {}) {
+    async open(editorModel, onStatus = () => {}, libraries = []) {
       model = editorModel;
       active = false;
       try {
-        const status = await api.invoke('java:lsp:open', { text: editorModel.getValue() });
+        const key = JSON.stringify(libraries.map(({ id, sha256 }) => [id, sha256]));
+        const payload = { text: editorModel.getValue(), ...(key !== librariesKey ? { libraries } : {}) };
+        const status = await api.invoke('java:lsp:open', payload);
+        librariesKey = key;
         if (model !== editorModel || editorModel.isDisposed()) return;
         active = !!status?.ready;
         onStatus(status);

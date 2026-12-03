@@ -3,10 +3,10 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 let dropId = 0, droppedPaths = [];
 const allow = new Set([
   'app:info', 'lesson:open', 'app-update:status', 'app-update:install', 'app-update:cancel',
-  'window:confirm', 'settings:storage', 'settings:save-folder', 'settings:diagnostics', 'settings:check-data',
+  'window:confirm', 'clipboard:write-text', 'settings:storage', 'settings:save-folder', 'settings:diagnostics', 'settings:check-data',
   'settings:reset-options', 'settings:reset', 'settings:reset-cancel',
   'settings:wizard-needed', 'settings:wizard-complete',
-  'workspace:create', 'workspace:open', 'workspace:save', 'workspace:history', 'workspace:restore', 'workspace:backup',
+  'workspace:create', 'workspace:create-path', 'workspace:open', 'workspace:save', 'workspace:history', 'workspace:restore', 'workspace:backup',
   'workspace:import-legacy', 'workspace:publish', 'workspace:publish-check',
   'workspace:recent', 'workspace:open-recent',
   'teacher:launch-file',
@@ -21,15 +21,18 @@ const allow = new Set([
   'teacher:student-delete', 'teacher:submission-delete', 'teacher:export-csv', 'teacher:student-file',
   'progress:load', 'progress:save', 'toolchains:status', 'code:run', 'code:grade', 'result:save',
   'java:lsp:open', 'java:lsp:change', 'java:lsp:complete', 'java:lsp:close', 'java:lsp:status',
+  'csharp:completion:open', 'csharp:completion:complete', 'csharp:completion:close',
   'toolchain:overview', 'toolchain:install', 'toolchain:import', 'toolchain:import-folder', 'toolchain:cancel',
   'toolchain:activate', 'toolchain:verify', 'toolchain:remove', 'toolchain:pack-create', 'toolchain:pack-open', 'toolchain:pack-install',
   'dbcheck:run', 'externalide:status', 'externalide:choose-eclipse', 'student:external-ide', 'workspace:external-ide',
   'db:inspect', 'db:provision', 'db:import-xlsx', 'student:db', 'student:project', 'run:start', 'run:input', 'run:eof', 'run:stop', 'run:cache-size', 'run:cache-clear', 'run:diagnose', 'window:chrome',
-  'ai:status', 'ai:login', 'ai:logout', 'ai:models', 'ai:preferences', 'ai:author', 'ai:cancel', 'ai:tutor-open',
+  'ai:status', 'ai:login', 'ai:logout', 'ai:models', 'ai:preferences', 'ai:author', 'ai:cancel',
+  'ai:tutor-open', 'ai:tutor-close', 'ai:tutor-info', 'ai:tutor-ask', 'ai:tutor-remember', 'ai:tutor-cancel', 'ai:tutor-reset',
+  'ai:tutor-sessions', 'ai:tutor-chat-open',
   'ai:chatgpt-login', 'ai:chatgpt-cancel', 'ai:welcomed', 'ai:open-usage',
   'ai:openrouter-login', 'ai:openrouter-cancel',
   'ai:agent-send', 'ai:agent-approve', 'ai:agent-answer', 'ai:agent-mode', 'ai:agent-cancel', 'ai:agent-reset',
-  'ai:agent-sessions', 'ai:agent-open', 'ai:agent-usage'
+  'ai:agent-sessions', 'ai:agent-open', 'ai:agent-usage', 'ai:agent-applied', 'ai:agent-review', 'ai:agent-steer'
 ]);
 contextBridge.exposeInMainWorld('classTime', Object.freeze({
   onFileDrop(callback) {
@@ -95,6 +98,12 @@ contextBridge.exposeInMainWorld('classTime', Object.freeze({
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on('ai:agent-event', listener);
     return () => ipcRenderer.removeListener('ai:agent-event', listener);
+  },
+  onAiTutorEvent(callback) {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('ai:tutor-event', listener);
+    return () => ipcRenderer.removeListener('ai:tutor-event', listener);
   },
   onExternalIde(callback) {
     if (typeof callback !== 'function') return () => {};

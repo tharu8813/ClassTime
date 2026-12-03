@@ -2,69 +2,94 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'">
-<title>AI 학습 도우미</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'">
+<title>Clio | 클리오</title>
+<link rel="stylesheet" href="../src/workspace.css">
 <style>
-  :root { color-scheme: dark; }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: #1e1e1e; color: #d4d4d4; font: 13px/1.55 "Segoe UI", "Malgun Gothic", sans-serif; }
-  body { display: flex; flex-direction: column; }
-  header { padding: 10px 14px 8px; background: #252526; border-bottom: 1px solid #333; }
-  h1 { margin: 0; font-size: 14px; font-weight: 600; }
-  .sub { margin: 2px 0 0; color: #9d9d9d; font-size: 12px; }
-  .rules { margin: 8px 0 0; padding: 6px 10px; background: #2b2d31; border-left: 3px solid #4fc1ff; color: #c8c8c8; font-size: 12px; border-radius: 3px; }
-  .options { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; align-items: center; color: #9d9d9d; font-size: 12px; }
-  select { background: #3c3c3c; color: #d4d4d4; border: 1px solid #555; border-radius: 3px; padding: 2px 4px; font: inherit; max-width: 190px; }
-  main { flex: 1; overflow: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
-  .msg { max-width: 92%; padding: 8px 11px; border-radius: 8px; white-space: pre-wrap; word-break: break-word; }
-  .msg.user { align-self: flex-end; background: #0e639c; color: #fff; }
-  .msg.assistant { align-self: flex-start; background: #2d2d30; border: 1px solid #3c3c3c; }
-  .msg.notice { align-self: center; background: transparent; color: #cca700; font-size: 12px; text-align: center; }
-  .msg pre { margin: 6px 0; padding: 6px 8px; background: #161616; border-radius: 4px; overflow: auto; white-space: pre; font: 12px Consolas, monospace; }
-  .msg code { font: 12px Consolas, monospace; background: #161616; padding: 0 3px; border-radius: 3px; }
-  .empty { color: #9d9d9d; text-align: center; margin: auto 10px; }
-  footer { padding: 10px 14px 12px; border-top: 1px solid #333; background: #252526; }
-  textarea { width: 100%; resize: vertical; min-height: 64px; max-height: 220px; background: #1e1e1e; color: #d4d4d4; border: 1px solid #555; border-radius: 4px; padding: 7px 8px; font: inherit; }
-  textarea:focus, select:focus, button:focus-visible { outline: 1px solid #007fd4; }
-  .row { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
-  .row .spacer { flex: 1; color: #9d9d9d; font-size: 12px; }
-  button { border: 0; border-radius: 3px; padding: 6px 12px; font: inherit; cursor: pointer; background: #3a3d41; color: #e0e0e0; }
-  button.primary { background: #0e639c; color: #fff; }
-  button:disabled { opacity: .5; cursor: default; }
-  .plan { color: #89d185; }
-  .plan button { padding: 1px 6px; font-size: 12px; background: transparent; color: #4fc1ff; text-decoration: underline; }
-  .error { color: #f48771; font-size: 12px; margin-top: 6px; min-height: 1em; }
+  html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+  body { display: flex; background: var(--bg); color: var(--text); }
+  .aia-tutor { position: relative; inset: auto; width: 100%; height: 100%; min-width: 0; min-height: 0; flex: 1; border: 0; border-radius: 0; box-shadow: none; backdrop-filter: none; transform: none; }
+  .aia-tutor .aia-header { flex: none; cursor: default; touch-action: auto; }
+  .aia-tutor-options { display: flex; align-items: center; gap: 7px 10px; flex: none; flex-wrap: wrap; padding: 8px 14px; border-bottom: 1px solid var(--border); }
+  .aia-tutor-option { display: inline-flex; align-items: center; gap: 6px; color: var(--text-dim); font-size: 11.5px; white-space: nowrap; }
+  .aia-tutor-option select { max-width: 172px; min-width: 0; height: 28px; padding: 2px 25px 2px 9px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-input); color: var(--text-strong); font: inherit; font-size: 11.5px; }
+  .aia-tutor-option select:focus-visible, .aia-tutor button:focus-visible, .aia-tutor textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .aia-tutor #plan { margin-left: auto; color: var(--ok); font-size: 11px; }
+  .aia-tutor #usage { margin-left: 5px; }
+  .aia-tutor-rules { flex: none; margin: 9px 12px 0; padding: 8px 10px; border: 1px solid color-mix(in srgb, #7c5cff 28%, var(--border)); border-left: 2px solid #8b7bff; border-radius: 8px; background: color-mix(in srgb, #7c5cff 7%, var(--bg-raised)); color: var(--text-dim); font-size: 11.5px; line-height: 1.5; }
+  .aia-tutor-connect { flex: none; margin: 8px 12px 0; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--warn) 35%, var(--border)); border-radius: 8px; background: color-mix(in srgb, var(--warn) 9%, var(--bg-raised)); color: var(--warn); font-size: 12px; }
+  .aia-tutor-connect[hidden] { display: none; }
+  .aia-tutor-log { display: flex; flex: 1; min-height: 0; flex-direction: column; gap: 14px; overflow: auto; padding: 16px 16px 8px; }
+  .aia-tutor-empty h3 { margin-top: 10px; }
+  .aia-tutor-examples { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 12px; }
+  .aia-tutor-example { padding: 5px 9px; border: 1px solid var(--border); border-radius: 999px; color: var(--text-dim); font-size: 11px; }
+  .aia-tutor .aia-turn { grid-template-columns: 22px minmax(0, 1fr); gap: 9px; }
+  .aia-tutor .aia-turn > .aia-orb { width: 20px; height: 20px; }
+  .aia-tutor .aia-turn-body { min-width: 0; }
+  .aia-tutor .aia-answer { overflow-wrap: anywhere; }
+  .aia-tutor .aia-answer pre { max-width: 100%; overflow: auto; white-space: pre; }
+  .aia-tutor .aia-note { align-self: center; text-align: center; }
+  .aia-tutor .aia-composer { flex: none; padding: 9px 12px max(10px, env(safe-area-inset-bottom)); border-top: 1px solid var(--border); }
+  .aia-tutor .aia-input { align-items: flex-end; }
+  .aia-tutor .aia-textarea { min-height: 40px; max-height: 160px; }
+  .aia-tutor .aia-send { width: auto; height: 32px; padding: 0 14px; border-radius: 999px; background: var(--aia-grad); color: #fff; font: inherit; font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .aia-tutor .aia-send:disabled { opacity: .55; cursor: default; }
+  .aia-tutor .aia-error { margin: 7px 2px 0; }
+  .aia-tutor .aia-error:empty { display: none; }
+  .aia-tutor-meta { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-height: 24px; margin-top: 5px; }
+  .aia-tutor-meta .aia-footnote { flex: 1; margin: 0; text-align: left; }
+  .aia-tutor-meta .aia-card-button { padding: 3px 9px; border-radius: 999px; }
+  .aia-tutor [hidden] { display: none !important; }
+  @media (max-width: 440px) {
+    .aia-tutor-options { gap: 6px; padding: 7px 10px; }
+    .aia-tutor-option { gap: 4px; }
+    .aia-tutor-option select { max-width: 132px; }
+    .aia-tutor-log { padding-inline: 12px; }
+  }
 </style>
 </head>
 <body>
-<header>
-  <h1 id="title">AI 학습 도우미</h1>
-  <p class="sub" id="lesson"></p>
-  <p class="rules">AI는 정답이나 풀이 코드를 알려 주지 않아요. 막힌 부분을 물어보면 개념과 다음 단계를 함께 생각해 줍니다. 질문과 답변은 학습 기록에 남습니다.</p>
-  <div class="options">
-    <label>AI <select id="service" aria-label="사용할 AI"></select></label>
-    <label>모델 <select id="model" aria-label="AI 모델"></select></label>
-    <label>노력 <select id="effort" aria-label="노력 레벨"></select></label>
-    <span class="plan" id="plan" hidden>Using ChatGPT plan · ChatGPT 요금제 사용 중 <button type="button" id="usage">Manage usage</button></span>
+<section class="aia aia-tutor" aria-label="Clio | 클리오 학습 도우미">
+  <header class="aia-header">
+    <span class="aia-orb" aria-hidden="true"><span class="aia-orb-core"></span></span>
+    <div class="aia-heading"><strong id="title">Clio | 클리오</strong><span class="aia-subtitle" id="lesson"></span></div>
+    <button type="button" class="aia-icon" id="reset" aria-label="새 대화" title="새 대화">↻</button>
+  </header>
+  <div class="aia-tutor-options">
+    <label class="aia-tutor-option">AI <select id="service" aria-label="사용할 AI"></select></label>
+    <label class="aia-tutor-option">모델 <select id="model" aria-label="AI 모델"></select></label>
+    <label class="aia-tutor-option">노력 <select id="effort" aria-label="노력 레벨"></select></label>
+    <span class="aia-plan-badge" id="plan" hidden>ChatGPT 요금제 사용 중 <button type="button" class="aia-card-button" id="usage">사용량 관리</button></span>
   </div>
-</header>
-<p class="msg notice" id="connect" hidden>이 AI는 아직 연결하지 않았습니다. 다른 AI를 고르거나, 학생 앱의 [앱 설정 &gt; AI 도우미]에서 내 계정을 연결하세요.</p>
-<main id="log" aria-live="polite"><p class="empty" id="empty">예) "예제 2에서 왜 출력이 다르게 나오는지 모르겠어요", "이 오류 메시지가 무슨 뜻이에요?"</p></main>
-<footer>
-  <textarea id="question" maxlength="2000" placeholder="막힌 부분을 구체적으로 물어보세요. (Ctrl+Enter로 보내기)" aria-label="AI에게 질문"></textarea>
-  <div class="error" id="error" role="alert"></div>
-  <div class="row">
-    <button type="button" id="reset">새 대화</button>
-    <span class="spacer" id="remaining"></span>
-    <button type="button" id="cancel" hidden>취소</button>
-    <button type="button" class="primary" id="send">질문하기</button>
-  </div>
-</footer>
+  <p class="aia-tutor-rules">정답 코드 대신, 스스로 풀 수 있는 개념과 다음 단계를 안내합니다. 질문과 답변은 학습 기록에 남습니다.</p>
+  <p class="aia-tutor-connect" id="connect" hidden>이 AI는 아직 연결하지 않았습니다. 다른 AI를 고르거나, 학생 앱의 [앱 설정 &gt; AI 도우미]에서 내 계정을 연결하세요.</p>
+  <main class="aia-log aia-tutor-log" id="log" aria-live="polite">
+    <div class="aia-empty aia-tutor-empty" id="empty">
+      <span class="aia-orb aia-orb-hero" aria-hidden="true"><span class="aia-orb-core"></span></span>
+      <h3>이 문제를 함께 살펴봐요</h3>
+      <p>막힌 지점을 물어보면 정답 대신 다음에 시도할 일을 안내합니다.</p>
+      <div class="aia-tutor-examples">
+        <span class="aia-tutor-example">예제 출력이 다른 이유</span>
+        <span class="aia-tutor-example">오류 메시지의 뜻</span>
+      </div>
+    </div>
+  </main>
+  <footer class="aia-composer">
+    <div class="aia-input">
+      <textarea class="aia-textarea" id="question" rows="2" maxlength="2000" placeholder="막힌 부분을 구체적으로 물어보세요. (Ctrl+Enter로 보내기)" aria-label="AI에게 질문"></textarea>
+      <button type="button" class="aia-send" id="send">질문하기</button>
+    </div>
+    <div class="aia-error" id="error" role="alert"></div>
+    <div class="aia-tutor-meta">
+      <button type="button" class="aia-card-button" id="cancel" hidden>취소</button>
+    </div>
+  </footer>
+</section>
 <script>
 const api = window.classTimeTutor;
 const $ = id => document.getElementById(id);
 const log = $('log'), question = $('question'), send = $('send'), errorBox = $('error');
-let provider = 'claude', busy = false, status = null;
+let provider = 'chatgpt', busy = false, status = null;
 // The student's own choice (service · model · effort), remembered in their AI preferences for next time.
 function fillModels() {
   provider = $('service').value;
@@ -100,8 +125,31 @@ function render(text) {
 function add(role, text) {
   $('empty')?.remove();
   const item = document.createElement('div');
-  item.className = `msg ${role}`;
-  item.append(role === 'assistant' ? render(text) : document.createTextNode(text));
+  if (role === 'assistant') {
+    item.className = 'aia-turn';
+    const orb = document.createElement('span');
+    orb.className = 'aia-orb';
+    orb.setAttribute('aria-hidden', 'true');
+    const core = document.createElement('span');
+    core.className = 'aia-orb-core';
+    orb.append(core);
+    const body = document.createElement('div');
+    body.className = 'aia-turn-body';
+    const answer = document.createElement('div');
+    answer.className = 'aia-answer';
+    answer.append(render(text));
+    body.append(answer);
+    item.append(orb, body);
+  } else if (role === 'user') {
+    item.className = 'aia-user';
+    const bubble = document.createElement('div');
+    bubble.className = 'aia-bubble';
+    bubble.textContent = text;
+    item.append(bubble);
+  } else {
+    item.className = 'aia-note';
+    item.textContent = text;
+  }
   log.append(item); log.scrollTop = log.scrollHeight;
   return item;
 }
@@ -109,13 +157,11 @@ function setBusy(value) {
   busy = value; send.disabled = value || !status?.providers.find(p => p.id === provider)?.loggedIn; question.disabled = value; $('reset').disabled = value; $('cancel').hidden = !value;
   send.textContent = value ? '답변을 생각하는 중…' : '질문하기';
 }
-function showRemaining(count) { $('remaining').textContent = Number.isFinite(count) ? `남은 질문 ${Math.max(0, count)}회` : ''; }
-
 async function load() {
   try {
     const info = await api.invoke('ai:tutor-info');
-    document.title = `AI 학습 도우미 · ${info.title}`;
-    $('title').textContent = info.title; $('lesson').textContent = info.lesson || '';
+    document.title = `Clio | 클리오 · ${info.title}`;
+    $('title').textContent = `Clio | 클리오 · ${info.title}`; $('lesson').textContent = info.lesson || '';
     status = info.status;
     const service = $('service'), effort = $('effort');
     for (const p of status.providers) { const option = document.createElement('option'); option.value = p.id; option.textContent = `${p.label}${p.loggedIn ? '' : ' (연결 필요)'}`; service.append(option); }
@@ -126,7 +172,6 @@ async function load() {
     effort.value = status.preferences.effort;
     fillModels();
     for (const item of info.history) add(item.role, item.content);
-    showRemaining(info.remaining);
   } catch (error) { errorBox.textContent = error.message; send.disabled = true; }
 }
 async function ask() {
@@ -138,7 +183,6 @@ async function ask() {
   try {
     const answer = await api.invoke('ai:tutor-ask', { question: text, provider, model: $('model').value, effort: $('effort').value });
     add(answer.blocked ? 'notice' : 'assistant', answer.reply);
-    showRemaining(answer.remaining);
   } catch (error) {
     errorBox.textContent = String(error.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
   } finally { setBusy(false); question.focus(); }

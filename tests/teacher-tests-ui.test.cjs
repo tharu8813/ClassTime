@@ -36,7 +36,7 @@ test('교사는 완성 코드의 실행 결과로 콘솔 테스트의 예상 출
   let saved; const runs = [];
   global.window = { addEventListener() {}, classTime: { invoke: async (channel, payload) => {
     if (channel === 'workspace:recent') return [];
-    if (channel === 'workspace:create') return { workspace: structuredClone(w), revision: 1 };
+    if (channel === 'workspace:open') return { workspace: structuredClone(w), revision: 1 };
     if (channel === 'workspace:save') { saved = structuredClone(payload.workspace); return { revision: payload.revision + 1 }; }
     if (channel === 'workspace:execute') { runs.push(payload); return { stage: 'run', stdout: String(Number(payload.input) * 2) + '\n', stderr: '', exitCode: 0 }; }
     throw new Error(channel);
@@ -48,7 +48,7 @@ test('교사는 완성 코드의 실행 결과로 콘솔 테스트의 예상 출
   renderTeacherWorkspace(host, monaco);
   const settle = () => new Promise(resolve => setImmediate(resolve));
   const click = async node => { node.dispatchEvent(new Event('click')); for (let i = 0; i < 5; i++) await settle(); };
-  await click(host.find(node => node.textContent === '새 워크스페이스'));
+  await click(host.find(node => node.textContent === '워크스페이스 열기'));
   const summary = host.find(node => node.className === 'test-summary');
   const value = label => summary.children.find(item => item.children?.some(child => child.textContent === label))?.children[0].textContent;
   assert.equal(value('테스트'), '2'); assert.equal(value('테스트 배점 합계'), '5');

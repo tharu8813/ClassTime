@@ -48,7 +48,7 @@ test('워크스페이스는 JAR 형식·이름·해시·연결 대상을 검증�
   // A problem may only reference a library the workspace actually carries.
   const orphan = withLibrary(good);
   orphan.lessons[0].problems[0].libraryIds = ['missing'];
-  assert.throws(() => normalizeWorkspace(orphan), /JAR/);
+  assert.throws(() => normalizeWorkspace(orphan), /연결된 라이브러리가 없습니다/);
 });
 
 test('배포 패키지는 변조된 JAR을 해시로 걸러 낸다', async () => {
@@ -65,7 +65,7 @@ test('배포 패키지는 변조된 JAR을 해시로 걸러 낸다', async () =>
     { path: `source/${problem.files[0].id}.java`, data: problem.files[0].content },
     { path: 'libraries/lib.jar', data: swapped }
   ], { workspaceId: workspace.id, contentVersion: 1 });
-  await assert.rejects(readDistribution(tampered.buffer), /JAR 해시 불일치/);
+  await assert.rejects(readDistribution(tampered.buffer), /라이브러리 해시 불일치/);
   // An extra JAR nobody declared is refused as well.
   const extra = await encodePackage('classtime.distribution', [
     { path: 'workspace/workspace.json', data: JSON.stringify(workspace) },

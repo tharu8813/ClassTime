@@ -1,9 +1,3 @@
-// Header shadow on scroll
-const header = document.querySelector('.site-header');
-const onScroll = () => header.classList.toggle('scrolled', scrollY > 8);
-addEventListener('scroll', onScroll, { passive: true });
-onScroll();
-
 // Scroll reveal (staggered within each parent)
 const reveals = document.querySelectorAll('.reveal');
 if ('IntersectionObserver' in window) {
@@ -40,8 +34,13 @@ function selectTab(tab, focus) {
 tabs.forEach((tab, index) => {
   tab.addEventListener('click', () => selectTab(tab));
   tab.addEventListener('keydown', event => {
+    if (event.key === 'Home' || event.key === 'End') {
+      event.preventDefault();
+      selectTab(tabs[event.key === 'Home' ? 0 : tabs.length - 1], true);
+      return;
+    }
     const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
-    if (!step) return;
+    if (step === undefined) return;
     event.preventDefault();
     selectTab(tabs[(index + step + tabs.length) % tabs.length], true);
   });

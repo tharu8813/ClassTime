@@ -1,15 +1,12 @@
 {
   "files.associations": {
+    "*.classworkspace": "json",
     "*.classtime": "json",
-    "*.classresult": "json",
-    "*.classprogress": "json"
+    "*.classresult": "json"
   },
   "editor.tabSize": 2,
   "editor.insertSpaces": true,
   "files.exclude": {
-    "**/node_modules": true,
-    "**/dist": true,
-    "**/release": true,
-    "**/native-bin": true
+    "**/node_modules": true
   }
 }

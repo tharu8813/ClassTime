@@ -2,10 +2,12 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "ClassTime: Main 연결",
+      "name": "ClassTime: 학생 Main 연결",
       "type": "pwa-node",
       "request": "attach",
-      "presentation": { "hidden": true },
+      "presentation": {
+        "hidden": true
+      },
       "address": "127.0.0.1",
       "port": 9229,
       "timeout": 30000,
@@ -13,13 +15,16 @@
         "<node_internals>/**",
         "${workspaceFolder}/node_modules/**"
       ],
-      "sourceMaps": true
+      "sourceMaps": true,
+      "postDebugTask": "ClassTime: 학생 디버그 호스트 종료"
     },
     {
-      "name": "ClassTime: Renderer 연결",
+      "name": "ClassTime: 학생 Renderer 연결",
       "type": "pwa-chrome",
       "request": "attach",
-      "presentation": { "hidden": true },
+      "presentation": {
+        "hidden": true
+      },
       "address": "127.0.0.1",
       "port": 9222,
       "timeout": 30000,
@@ -36,40 +41,90 @@
       ]
     },
     {
-      "name": "ClassTime: 현재 테스트 파일",
+      "name": "ClassTime: 교사 Main 연결",
+      "type": "pwa-node",
+      "request": "attach",
+      "presentation": {
+        "hidden": true
+      },
+      "address": "127.0.0.1",
+      "port": 9230,
+      "timeout": 30000,
+      "skipFiles": [
+        "<node_internals>/**",
+        "${workspaceFolder}/node_modules/**"
+      ],
+      "sourceMaps": true,
+      "postDebugTask": "ClassTime: 교사 디버그 호스트 종료"
+    },
+    {
+      "name": "ClassTime: 교사 Renderer 연결",
+      "type": "pwa-chrome",
+      "request": "attach",
+      "presentation": {
+        "hidden": true
+      },
+      "address": "127.0.0.1",
+      "port": 9223,
+      "timeout": 30000,
+      "webRoot": "${workspaceFolder}",
+      "sourceMaps": true,
+      "sourceMapPathOverrides": {
+        "classtime://app/src/*": "${workspaceFolder}/src/*",
+        "classtime://app/*": "${workspaceFolder}/dist/*"
+      },
+      "resolveSourceMapLocations": [
+        "${workspaceFolder}/**",
+        "classtime://**",
+        "!**/node_modules/**"
+      ]
+    },
+    {
+      "name": "ClassTime: 전체 테스트 디버깅",
       "type": "pwa-node",
       "request": "launch",
-      "presentation": { "group": "ClassTime", "order": 3 },
-      "program": "${file}",
+      "presentation": {
+        "group": "ClassTime",
+        "order": 3
+      },
       "cwd": "${workspaceFolder}",
       "console": "integratedTerminal",
       "skipFiles": [
         "<node_internals>/**"
-      ]
+      ],
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "${workspaceFolder}/scripts/vscode-debug-tests.cjs"
+      ],
+      "autoAttachChildProcesses": true
     }
   ],
   "compounds": [
     {
       "name": "ClassTime: 학생 앱",
-      "presentation": { "group": "ClassTime", "order": 1 },
+      "presentation": {
+        "group": "ClassTime",
+        "order": 1
+      },
       "configurations": [
-        "ClassTime: Main 연결",
-        "ClassTime: Renderer 연결"
+        "ClassTime: 학생 Main 연결",
+        "ClassTime: 학생 Renderer 연결"
       ],
       "preLaunchTask": "ClassTime: 학생 디버그 호스트 준비",
-      "stopAll": true,
-      "postDebugTask": "ClassTime: 디버그 호스트 종료"
+      "stopAll": true
     },
     {
       "name": "ClassTime: 교사 앱",
-      "presentation": { "group": "ClassTime", "order": 2 },
+      "presentation": {
+        "group": "ClassTime",
+        "order": 2
+      },
       "configurations": [
-        "ClassTime: Main 연결",
-        "ClassTime: Renderer 연결"
+        "ClassTime: 교사 Main 연결",
+        "ClassTime: 교사 Renderer 연결"
       ],
       "preLaunchTask": "ClassTime: 교사 디버그 호스트 준비",
-      "stopAll": true,
-      "postDebugTask": "ClassTime: 디버그 호스트 종료"
+      "stopAll": true
     }
   ]
 }

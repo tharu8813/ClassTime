@@ -1,7 +1,6 @@
 import { api, el, action, toast } from './dom.mjs';
 
-// 앱 설정 > AI 도우미 (docs/AI_ASSIST.md): connect the person's own AI account — the ChatGPT plan through OpenAI's
-// official Sign in with ChatGPT, or a Claude / OpenAI API key — and choose the service, model and effort level.
+// 앱 설정 > AI 도우미 (docs/AI_ASSIST.md): connect ChatGPT, Google AI Studio, or use installed local AI CLIs.
 // Applied right away, like the runtime and storage sections. Credentials go straight to the main process.
 const strip = message => String(message || '').replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
@@ -21,11 +20,13 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
     status = next;
     accounts.replaceChildren(el('h4', 'settings-card-title', role === 'student' ? '내 AI 계정 연결' : 'AI 계정 연결'));
     if (!status.owner) {
-      accounts.append(el('p', 'warning-note', '수업 파일을 열고 내 이름·비밀번호로 로그인한 뒤 AI 계정을 연결할 수 있습니다. 연결한 계정은 그 학습 파일의 내 프로필에만 저장되어, 같은 PC를 쓰는 다른 학생은 사용할 수 없습니다.'));
+      accounts.append(el('p', 'warning-note', '수업 파일을 열고 내 이름·비밀번호로 로그인한 뒤 ChatGPT와 Google AI Studio를 연결할 수 있습니다. 연결 정보는 해당 학생 프로필에 저장됩니다. Claude Code/Codex CLI는 현재 Windows 사용자에게 공통 적용됩니다.'));
       prefs.replaceChildren(); return;
     }
-    if (role === 'student') accounts.append(el('p', 'small-muted', '연결한 계정은 지금 연 학습 파일의 내 프로필에만 저장됩니다. 공용 PC라면 수업이 끝난 뒤 [연결 해제]를 눌러 주세요.'));
-    if (!status.protectedStore) accounts.append(el('p', 'warning-note', '이 PC에서 운영체제 보호 저장소를 쓸 수 없어 연결은 앱을 닫을 때까지만 유지됩니다.'));
+    if (role === 'student') accounts.append(el('p', 'small-muted', 'Google API 키와 ChatGPT 연결은 지금 연 학습 파일의 내 프로필에만 저장됩니다. Claude Code/Codex CLI 로그인은 현재 Windows 사용자에게 공통 적용되므로 공용 PC에서는 학생이 함께 사용할 수 있습니다.'));
+    if (!status.protectedStore && status.providers.some(provider => ['key', 'oauth', 'oauth-key'].includes(provider.kind))) {
+      accounts.append(el('p', 'warning-note', '이 PC에서 운영체제 보호 저장소를 쓸 수 없어 Google API 키와 ChatGPT/OpenRouter 연결은 앱을 닫을 때까지만 유지됩니다.'));
+    }
     for (const provider of status.providers) {
       if (provider.id === 'openrouter') accounts.append(openrouterRow(provider));
       else if (provider.kind === 'managed') {
@@ -34,9 +35,10 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
           el('span', 'settings-row-hint', provider.loggedIn ? '학교 AI 서버에 연결됨' : '학교 관리자가 이 PC에 연결을 설정해야 합니다.'));
         accounts.append(row);
       }
+      else if (provider.kind === 'cli') accounts.append(cliRow(provider));
       else accounts.append(provider.kind === 'oauth' ? chatgptRow(provider) : keyRow(provider));
     }
-    accounts.append(el('p', 'small-muted', '로그인 정보는 운영체제 보호 저장소(Windows DPAPI)로 암호화해 이 PC의 이 Windows 사용자만 읽을 수 있게 저장하며, 수업·제출 파일에는 절대 들어가지 않습니다. ChatGPT는 OpenAI 공식 로그인 창(기본 브라우저)에서 로그인하므로 ClassTime은 비밀번호를 보지 않습니다.'),
+    accounts.append(el('p', 'small-muted', 'Google AI Studio API 키와 ChatGPT 토큰은 운영체제 보호 저장소(Windows DPAPI)로 암호화해 저장하며 수업·제출 파일에는 들어가지 않습니다. CLI 인증 정보는 Claude Code/Codex가 관리하며 현재 Windows 사용자에게 적용됩니다. ChatGPT는 OpenAI 공식 로그인 창에서 로그인하므로 ClassTime은 비밀번호를 보지 않습니다.'),
       el('p', 'small-muted', '각 서비스의 이용약관과 연령 기준(예: ChatGPT는 만 13세 이상, 만 18세 미만은 보호자 동의 필요)을 지켜야 합니다. 학교·보호자의 안내에 따라 사용하세요.'));
     paintPreferences();
   };
@@ -114,12 +116,23 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
     return row;
   }
 
+  function cliRow(provider) {
+    const row = el('div', 'settings-row ai-account'), copy = el('div', 'settings-row-text');
+    const setup = provider.id === 'claude-code-cli'
+      ? 'Claude Code CLI를 설치하고 터미널에서 claude 명령어로 로그인한 뒤 ClassTime을 다시 여세요.'
+      : 'Codex CLI를 설치하고 터미널에서 codex login으로 로그인한 뒤 ClassTime을 다시 여세요.';
+    copy.append(el('span', 'settings-row-label', provider.label),
+      el('span', 'settings-row-hint', provider.loggedIn ? 'CLI가 설치되어 있습니다. 터미널에서 로그인해야 사용할 수 있으며, 해당 CLI 계정의 사용량을 씁니다.' : setup));
+    row.append(copy);
+    return row;
+  }
+
   function keyRow(provider) {
     const row = el('div', 'settings-row ai-account'), copy = el('div', 'settings-row-text');
     copy.append(el('span', 'settings-row-label', provider.label),
       el('span', 'settings-row-hint', provider.loggedIn
         ? `로그인됨 · ${provider.account?.hint || ''}${provider.account?.thisRunOnly ? ' · 이번 실행에서만' : ''}`
-        : `API 키는 ${provider.consoleUrl} 에서 만듭니다. 사용량만큼 API 요금이 청구됩니다.`));
+        : `Google AI Studio에서 API 키를 만드세요: ${provider.consoleUrl}. 무료 할당량과 초과 사용 요금은 Google 계정·정책에 따라 적용됩니다.`));
     row.append(copy);
     if (provider.loggedIn) {
       row.append(action('로그아웃', async () => paint(await api.invoke('ai:logout', { provider: provider.id })), 'button subtle compact', 'close'));
@@ -191,6 +204,7 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
     line('모델', current.kind === 'managed' ? '학교에서 설정한 모델을 사용합니다.'
       : current.id === 'openrouter' ? '무료 모델을 자동 선택하거나 모델 ID가 :free로 끝나는 모델을 고르세요.'
       : current.kind === 'oauth' ? '연결한 ChatGPT 계정에서 쓸 수 있는 모델입니다.'
+        : current.kind === 'cli' ? '설치된 CLI에서 지원하는 모델 또는 CLI 기본 모델을 선택하세요.'
         : '기본값은 가장 균형 잡힌 모델입니다. 빠른 모델은 답이 빠르지만 덜 정확할 수 있습니다.', model, custom, refresh);
     line('노력 레벨', effort.disabled ? '이 서비스는 모델의 기본 설정을 사용합니다.'
       : '높을수록 더 깊이 생각해 정확하지만 느리고 사용량이 늘어납니다. 학생 질문은 [중간]~[높음], 테스트·풀이 작성은 [높음]을 권장합니다.', effort);

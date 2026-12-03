@@ -5,6 +5,7 @@ const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_SESSIONS = 30;
 const MAX_MESSAGES = 40;
 const MAX_CHARS = 8000;
+const MAX_ENTRIES = 181; // 16 rounds of up to 11 entries, plus 5 extra instructions
 const OWNER = /^(teacher|student:[0-9a-f-]{36})$/;
 
 function cleanText(value, max = MAX_CHARS) {
@@ -12,10 +13,59 @@ function cleanText(value, max = MAX_CHARS) {
   return text.trim() ? text : '';
 }
 
+function normalizeEntry(entry) {
+  if (entry?.type === 'guidance') {
+    const text = cleanText(entry.text, 2000);
+    return text ? { type: 'guidance', text, status: entry.status === 'applied' ? 'applied' : 'interrupted' } : null;
+  }
+  if (entry?.type === 'qa' && Array.isArray(entry.questions)) {
+    const questions = entry.questions.slice(0, 4).filter(item => item?.id && item.prompt)
+      .map(item => {
+        const question = { id: cleanText(item.id, 150), prompt: cleanText(item.prompt, 800) };
+        if (Array.isArray(item.options) && item.options.length) question.options = item.options.slice(0, 8).map(option => cleanText(option, 200));
+        return question;
+      });
+    const answers = Array.isArray(entry.answers) ? entry.answers.slice(0, 4).filter(item => item?.id)
+      .map(item => ({ id: cleanText(item.id, 150), text: cleanText(item.text, 4000) })) : [];
+    return questions.length ? { type: 'qa', questions, answers } : null;
+  }
+  if (entry?.type !== 'step' || !['read', 'change', 'delete'].includes(entry.kind) || typeof entry.label !== 'string') return null;
+  const status = ['done', 'rejected', 'failed', 'skipped'].includes(entry.status) ? entry.status : 'interrupted';
+  const step = { type: 'step', op: cleanText(entry.op, 40), kind: entry.kind, label: cleanText(entry.label, 200), status };
+  if (entry.caption) step.caption = cleanText(entry.caption, 200);
+  if (entry.error) step.error = cleanText(entry.error, 500);
+  if (Array.isArray(entry.items)) step.items = entry.items.slice(0, 12).map(item => cleanText(item, 500)).filter(Boolean);
+  if (Array.isArray(entry.diff)) step.diff = entry.diff.slice(0, 24).map(item => ({
+    label: cleanText(item?.label, 80), before: item?.before == null ? null : cleanText(item.before, 4000),
+    after: item?.after == null ? null : cleanText(item.after, 4000)
+  }));
+  const target = entry.target;
+  if (status === 'done' && target?.workspaceId && target.id && ['problem', 'lesson'].includes(target.kind)) {
+    step.target = { workspaceId: cleanText(target.workspaceId, 150), kind: target.kind, id: cleanText(target.id, 150) };
+  }
+  return step;
+}
+
 function normalizeMessage(message) {
   if (!message || (message.role !== 'user' && message.role !== 'assistant')) return null;
   const content = cleanText(message.content);
-  return content ? { role: message.role, content } : null;
+  if (!content) return null;
+  const result = { role: message.role, content };
+  if (message.role === 'assistant') {
+    if (typeof message.turnId === 'string' && message.turnId) result.turnId = cleanText(message.turnId, 150);
+    if (message.failed === true) result.failed = true;
+    if (Number.isSafeInteger(message.checkpoint) && message.checkpoint > 0) result.checkpoint = message.checkpoint;
+    if (message.outcome && typeof message.outcome === 'object') {
+      result.outcome = {};
+      for (const key of ['applied', 'failed', 'rejected', 'read', 'skipped']) {
+        if (Number.isSafeInteger(message.outcome[key])) result.outcome[key] = message.outcome[key];
+      }
+      if (typeof message.outcome.saved === 'boolean') result.outcome.saved = message.outcome.saved;
+    }
+    const entries = Array.isArray(message.entries) ? message.entries.slice(-MAX_ENTRIES).map(normalizeEntry).filter(Boolean) : [];
+    if (entries.length) result.entries = entries;
+  }
+  return result;
 }
 
 function normalizeSession(session, now) {
@@ -26,7 +76,8 @@ function normalizeSession(session, now) {
   if (!Number.isFinite(updatedAt) || updatedAt > now + 60_000 || updatedAt < now - KEEP_MS) return null;
   const first = messages.find(message => message.role === 'user');
   const title = cleanText(session.title, 80) || cleanText(String(first?.content || '').replace(/\s+/g, ' '), 40) || '새 대화';
-  return { id: session.id, title, updatedAt, messages };
+  const workspaceId = typeof session.workspaceId === 'string' && cleanText(session.workspaceId, 150);
+  return { id: session.id, title, updatedAt, messages, ...(workspaceId ? { workspaceId } : {}) };
 }
 
 function prune(sessions, now = Date.now()) {
@@ -50,26 +101,29 @@ function load(raw, now = Date.now()) {
   return { version: 1, owners };
 }
 
-function upsert(doc, { owner, id, user, assistant, now = Date.now() }) {
+function upsert(doc, { owner, id, workspaceId, turnId, user, assistant, entries, failed, checkpoint, outcome, now = Date.now() }) {
   const next = load(doc, now);
   if (!OWNER.test(owner) || typeof id !== 'string' || !id) return next;
   const bucket = next.owners[owner] || { sessions: [] };
   const previous = bucket.sessions.find(session => session.id === id);
-  const messages = [...(previous?.messages || []),
-    normalizeMessage({ role: 'user', content: user }),
-    normalizeMessage({ role: 'assistant', content: assistant })].filter(Boolean).slice(-MAX_MESSAGES);
+  const messages = [...(previous?.messages || [])];
+  const assistantMessage = normalizeMessage({ role: 'assistant', content: assistant, entries, failed, turnId, checkpoint, outcome });
+  const existing = turnId ? messages.findIndex(message => message.turnId === turnId) : -1;
+  if (existing >= 0) messages[existing] = assistantMessage;
+  else messages.push(normalizeMessage({ role: 'user', content: user }), assistantMessage);
   if (!messages.length) return next;
   const title = previous?.title || cleanText(String(user || '').replace(/\s+/g, ' '), 40) || '새 대화';
-  const session = { id, title, updatedAt: now, messages };
+  const session = { id, title, updatedAt: now, messages, workspaceId: workspaceId || previous?.workspaceId };
   const sessions = prune([session, ...bucket.sessions.filter(item => item.id !== id)], now);
   if (sessions.length) next.owners[owner] = { sessions };
   else delete next.owners[owner];
   return next;
 }
 
-function list(doc, owner, activeId) {
-  return (doc?.owners?.[owner]?.sessions || []).map(session => ({
-    id: session.id, title: session.title, updatedAt: session.updatedAt, active: session.id === activeId
+function list(doc, owner, activeId, workspaceId) {
+  return (doc?.owners?.[owner]?.sessions || []).filter(session => workspaceId === undefined || !session.workspaceId || workspaceId === session.workspaceId).map(session => ({
+    id: session.id, title: session.title, updatedAt: session.updatedAt, active: session.id === activeId,
+    ...(session.workspaceId ? { workspaceId: session.workspaceId } : {})
   }));
 }
 
@@ -77,4 +131,23 @@ function read(doc, owner, id) {
   return doc?.owners?.[owner]?.sessions?.find(session => session.id === id) || null;
 }
 
-module.exports = { KEEP_MS, load, upsert, list, read, prune };
+function modelHistory(messages) {
+  return messages.filter((message, index) => message.role === 'assistant' ? !message.failed : !messages[index + 1]?.failed)
+    .map(({ role, content, entries = [] }) => {
+      const notes = [];
+      for (const entry of entries) {
+        if (entry.type === 'step' && entry.kind !== 'read' && entry.status === 'done') {
+          notes.push(`적용한 변경: ${entry.op} ${entry.label}${entry.caption ? ` · ${entry.caption}` : ''}`);
+        } else if (entry.type === 'guidance' && entry.status === 'applied') {
+          notes.push(`작업 중 교사 지시: ${entry.text}`);
+        } else if (entry.type === 'qa' && entry.answers.length) {
+          for (const question of entry.questions) {
+            notes.push(`교사 답변: ${question.prompt} → ${entry.answers.find(answer => answer.id === question.id)?.text || '(무응답)'}`);
+          }
+        }
+      }
+      return { role, content: notes.length ? `${content}\n\n${notes.join('\n')}` : content };
+    });
+}
+
+module.exports = { KEEP_MS, load, upsert, list, read, prune, modelHistory };

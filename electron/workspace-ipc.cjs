@@ -1,10 +1,11 @@
 'use strict';
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { createWorkspace, migrateLesson } = require('../core/workspace.cjs');
+const { createWorkspace, migrateLesson, normalizeSettings } = require('../core/workspace.cjs');
 const { WorkspaceStore, openWorkspace, updateWorkspace } = require('../core/workspace-store.cjs');
 const { createDistribution, readDistribution, LIMITS } = require('../core/package-engine.cjs');
 const { writeAtomic } = require('../core/atomic-file.cjs');
+const { workspaceBackupDirectory } = require('../core/workspace-files.cjs');
 const classtimeFile = require('../core/classtime-file.cjs');
 const { resolveSettings } = require('../core/workspace.cjs');
 const { isQuiz, quizIssue, gradeQuiz } = require('../core/quiz.cjs');
@@ -79,22 +80,43 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     if (Date.now() - lastBackup < 5 * 60_000) return saved;
     try {
       const store = new WorkspaceStore(filename);
-      try { store.backup(); lastBackup = Date.now(); } finally { store.close(); }
+      try { store.backup(workspaceBackupDirectory(filename, userData)); lastBackup = Date.now(); } finally { store.close(); }
       return saved;
     } catch (error) { return { ...saved, warning: `작업은 저장되었으나 별도 백업 생성에 실패했습니다: ${error.message}` }; }
   }
-  ipcMain.handle('workspace:create', async () => {
-    const result = await dialog.showSaveDialog({ defaultPath: 'ClassTime.classworkspace',
+  let creationPath = null;
+  async function chooseCreationPath(title) {
+    const name = typeof title === 'string' ? title.trim().slice(0, 150).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '') : '';
+    const base = name && !/^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(name) ? name : 'ClassTime';
+    const result = await dialog.showSaveDialog({ title: '워크스페이스 저장 위치 선택', defaultPath: base + '.classworkspace',
       filters: [{ name: 'ClassTime 교사 워크스페이스', extensions: ['classworkspace'] }] });
     if (result.canceled || !result.filePath) return null;
-    const target = result.filePath.toLowerCase().endsWith('.classworkspace') ? result.filePath : `${result.filePath}.classworkspace`;
+    return result.filePath.toLowerCase().endsWith('.classworkspace') ? result.filePath : result.filePath + '.classworkspace';
+  }
+  ipcMain.handle('workspace:create-path', async (event, draft) => {
+    const target = await chooseCreationPath(draft?.title);
+    if (target) creationPath = { sender: event.sender, target };
+    return target;
+  });
+  ipcMain.handle('workspace:create', async (event, draft) => {
+    const selection = creationPath;
+    if (draft != null && (!selection || selection.sender !== event?.sender || selection.target !== draft.path)) {
+      throw new Error('파일 선택 창에서 저장 위치를 다시 선택하세요.');
+    }
+    const title = typeof draft?.title === 'string' ? draft.title.trim() : '';
+    if (draft != null && (!title || title.length > 150)) throw new Error('워크스페이스 이름을 1~150자로 입력하세요.');
+    const workspace = createWorkspace(title || undefined);
+    workspace.settings = normalizeSettings(draft?.settings);
+    const target = draft == null ? await chooseCreationPath() : selection.target;
+    if (!target) return null;
     // Never overwrite a workspace (even after the system save dialog's overwrite prompt).
     const handle = await fs.open(target, 'wx');
     await handle.close();
     try {
       const store = new WorkspaceStore(target, { create: true });
       let saved;
-      try { saved = store.save(createWorkspace(), 0, 'create'); } finally { store.close(); }
+      try { saved = store.save(workspace, 0, 'create'); } finally { store.close(); }
+      if (draft != null && creationPath === selection) creationPath = null;
       filename = target;
       lastBackup = 0; return remember(maintain(saved));
     } catch (error) { await fs.unlink(target).catch(() => {}); throw error; }
@@ -123,7 +145,7 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     try { return store.history(); } finally { store.close(); }
   });
   ipcMain.handle('workspace:restore', (_event, p) => updateWorkspace(requireFile(), store => {
-    store.backup(); return store.restore(p?.targetRevision, p?.revision);
+    store.backup(workspaceBackupDirectory(filename, userData)); return store.restore(p?.targetRevision, p?.revision);
   }));
   ipcMain.handle('workspace:backup', async () => {
     requireFile();
@@ -140,7 +162,7 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     if ((await fs.stat(selected)).size > 5_000_000) throw new Error('이전 수업은 5MB 이하여야 합니다.');
     const migrated = migrateLesson(await fs.readFile(selected, 'utf8'));
     return updateWorkspace(filename, store => {
-      store.backup();
+      store.backup(workspaceBackupDirectory(filename, userData));
       const current = store.load();
       if (current.workspace.lessons.some(l => migrated.lessons.some(m => m.id === l.id))) throw new Error('이미 가져온 수업입니다.');
       current.workspace.lessons.push(...migrated.lessons);
@@ -198,7 +220,10 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
   let execution = null;
   ipcMain.handle('workspace:execute', async (_event, payload) => {
     if (execution) throw new Error('이미 실행 중입니다.');
-    const { workspace } = openWorkspace(requireFile());
+    const { workspace, revision } = openWorkspace(requireFile());
+    if (payload?.workspaceId !== undefined && (workspace.id !== payload.workspaceId || revision !== payload.revision)) {
+      throw new Error('채점 전에 워크스페이스가 바뀌었습니다. 현재 변경을 확인한 뒤 다시 실행하세요.');
+    }
     const lesson = workspace.lessons.find(l => l.id === payload?.lessonId), problem = lesson?.problems.find(p => p.id === payload?.problemId);
     if (!problem) throw new Error('문제가 없습니다.');
     const settings = resolveSettings(workspace, lesson, problem);
@@ -275,15 +300,32 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
   });
   ipcMain.handle('workspace:library', async (_event, payload) => {
     requireFile();
-    const selection = await dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: 'Java JAR', extensions: ['jar'] }] });
+    const extension = payload?.kind === 'dll' ? 'dll' : 'jar';
+    const label = extension === 'dll' ? 'C# DLL' : 'Java JAR';
+    const selection = await dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: label, extensions: [extension] }] });
     if (selection.canceled || !selection.filePaths[0]) return null;
     const target = selection.filePaths[0];
-    if ((await fs.stat(target)).size > 5_000_000) throw new Error('JAR은 5MB 이하여야 합니다.');
-    const lib = { id: require('node:crypto').randomUUID(), name: require('node:path').basename(target), data: (await fs.readFile(target)).toString('base64'), purpose: payload?.purpose === 'junit' ? 'junit' : 'classpath' };
+    if ((await fs.stat(target)).size > 5_000_000) throw new Error('라이브러리 파일은 5MB 이하여야 합니다.');
+    const bytes = await fs.readFile(target);
+    if (extension === 'jar' ? bytes.length < 4 || bytes.readUInt32LE(0) !== 0x04034b50
+      : bytes.length < 64 || bytes.readUInt16LE(0) !== 0x5a4d) throw new Error(`${label} 파일 형식이 아닙니다.`);
+    const sha256 = require('node:crypto').createHash('sha256').update(bytes).digest('hex');
+    const library = { id: require('node:crypto').randomUUID(), name: require('node:path').basename(target),
+      data: bytes.toString('base64'), sha256, ...(extension === 'jar' ? { purpose: payload?.purpose === 'junit' ? 'junit' : 'classpath' } : {}) };
     return updateWorkspace(filename, store => {
       const current = store.load(), problem = current.workspace.lessons.flatMap(l => l.problems).find(p => p.id === payload?.problemId);
       if (!problem) throw new Error('문제가 없습니다.');
-      current.workspace.libraries.push(lib); problem.libraryIds ||= []; problem.libraryIds.push(lib.id);
+      const language = resolveSettings(current.workspace,
+        current.workspace.lessons.find(lesson => lesson.problems.includes(problem)), problem).language;
+      if (extension === 'jar' && language !== 'java') throw new Error('JAR은 Java 문제에만 연결할 수 있습니다.');
+      if (extension === 'dll' && language !== 'csharp') throw new Error('DLL은 C# 문제에만 연결할 수 있습니다.');
+      problem.libraryIds ||= [];
+      const lib = current.workspace.libraries.find(item => item.sha256 === sha256) || library;
+      if (!current.workspace.libraries.some(item => item.id === lib.id)) {
+        if (current.workspace.libraries.length >= 30) throw new Error('워크스페이스에는 라이브러리를 30개까지만 넣을 수 있습니다.');
+        current.workspace.libraries.push(lib);
+      }
+      if (!problem.libraryIds.includes(lib.id)) problem.libraryIds.push(lib.id);
       return store.save(current.workspace, current.revision, 'attach-library');
     });
   });

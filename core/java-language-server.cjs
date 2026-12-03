@@ -5,6 +5,7 @@ const fsSync = require('node:fs');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
+const { createHash } = require('node:crypto');
 const { LspJsonRpc } = require('./lsp-jsonrpc.cjs');
 
 function locateJdtls(home) {
@@ -63,6 +64,9 @@ class JavaLanguageServer extends EventEmitter {
     this.documentVersion = 0;
     this.sessionEpoch = 0;
     this.lastError = '';
+    this.settings = structuredClone(JAVA_SETTINGS);
+    this.libraryFiles = new Set();
+    this.libraryQueue = Promise.resolve();
     this.workspace = path.join(userData, 'jdtls', 'student-project');
     this.uri = pathToFileURL(path.join(this.workspace, 'Main.java')).href;
     this.configuration = jdtlsConfigPath(this);
@@ -119,7 +123,10 @@ class JavaLanguageServer extends EventEmitter {
     rpc.on('request', message => {
       try {
         if (message.method === 'workspace/configuration') {
-          const result = (message.params?.items || []).map(item => item.section === 'java' ? JAVA_SETTINGS.java : JAVA_SETTINGS);
+          const result = (message.params?.items || []).map(item => {
+            const value = String(item.section || '').split('.').filter(Boolean).reduce((current, key) => current?.[key], this.settings);
+            return value === undefined ? null : value;
+          });
           rpc.respond(message.id, result);
         } else if (message.method === 'window/workDoneProgress/create'
           || message.method === 'client/registerCapability'
@@ -147,17 +154,17 @@ class JavaLanguageServer extends EventEmitter {
         textDocument: { synchronization: { didSave: true },
           completion: { completionItem: { snippetSupport: true, documentationFormat: ['markdown', 'plaintext'] } },
           publishDiagnostics: { relatedInformation: true } } },
-      initializationOptions: { bundles: [], settings: JAVA_SETTINGS },
+      initializationOptions: { bundles: [], settings: this.settings },
       trace: 'off'
     }, 30000);
     if (!initialized) throw new Error('초기화 응답이 비어 있습니다.');
     rpc.notify('initialized', {});
-    rpc.notify('workspace/didChangeConfiguration', { settings: JAVA_SETTINGS });
+    rpc.notify('workspace/didChangeConfiguration', { settings: this.settings });
     this.ready = true;
     this.lastError = '';
     this.emit('status', this.status());
   }
-  async open(text) {
+  async open(text, libraries) {
     const epoch = ++this.sessionEpoch;
     const status = await this.ensureStarted();
     if (!status.ready || epoch !== this.sessionEpoch) return status;
@@ -165,6 +172,15 @@ class JavaLanguageServer extends EventEmitter {
     if (this.documentOpen) this.rpc.notify('textDocument/didClose', { textDocument: { uri: this.uri } });
     // JDT LS expects a real file URI, not Monaco's in-memory:// scheme.
     await fs.mkdir(this.workspace, { recursive: true });
+    let referencedLibraries = [...this.libraryFiles].map(filename => `lib/${filename}`);
+    if (libraries !== undefined) {
+      this.libraryQueue = this.libraryQueue.then(() => this.writeLibraries(libraries));
+      referencedLibraries = await this.libraryQueue;
+    }
+    if (epoch !== this.sessionEpoch) return this.status();
+    this.settings = { ...JAVA_SETTINGS, java: { ...JAVA_SETTINGS.java,
+      project: { referencedLibraries } } };
+    this.rpc.notify('workspace/didChangeConfiguration', { settings: this.settings });
     await fs.writeFile(path.join(this.workspace, 'Main.java'), text, 'utf8');
     this.documentText = text;
     this.documentVersion += 1;
@@ -172,6 +188,33 @@ class JavaLanguageServer extends EventEmitter {
       uri: this.uri, languageId: 'java', version: this.documentVersion, text } });
     this.documentOpen = true;
     return this.status();
+  }
+  async writeLibraries(libraries) {
+    if (!Array.isArray(libraries) || libraries.length > 30) throw new Error('Java 라이브러리 목록 오류');
+    const directory = path.join(this.workspace, 'lib');
+    await fs.mkdir(directory, { recursive: true });
+    const next = new Set(), referenced = [];
+    for (const library of libraries) {
+      if (!library || typeof library.id !== 'string' || !/^[\w-]{1,100}$/.test(library.id)
+        || typeof library.name !== 'string' || !/\.jar$/i.test(library.name)
+        || typeof library.data !== 'string' || library.data.length > 7_000_000) throw new Error('Java JAR 참조 형식 오류');
+      const bytes = Buffer.from(library.data, 'base64');
+      if (bytes.toString('base64') !== library.data || bytes.length < 4 || bytes.readUInt32LE(0) !== 0x04034b50
+        || (library.sha256 && createHash('sha256').update(bytes).digest('hex') !== library.sha256)) {
+        throw new Error(`JAR 파일이 올바르지 않습니다: ${library.name}`);
+      }
+      const filename = `${createHash('sha256').update(bytes).digest('hex')}.jar`;
+      const target = path.join(directory, filename);
+      if (!next.has(filename)) {
+        try { await fs.access(target); }
+        catch { await fs.writeFile(target, bytes, { flag: 'wx' }).catch(error => { if (error.code !== 'EEXIST') throw error; }); }
+        next.add(filename);
+        referenced.push(`lib/${filename}`);
+      }
+    }
+    for (const old of this.libraryFiles) if (!next.has(old)) await fs.rm(path.join(directory, old), { force: true });
+    this.libraryFiles = next;
+    return referenced;
   }
   async change(text) {
     if (!this.ready || !this.documentOpen) return this.status();

@@ -12,14 +12,13 @@
     "start": "npm run start:student",
     "start:student": "node scripts/ensure-sandbox.cjs && npm run build:ui && electron . --student",
     "start:teacher": "node scripts/ensure-sandbox.cjs && npm run build:ui && electron . --teacher",
-    "debug:student": "npm run build:ui && electron --inspect=9229 --remote-debugging-port=9222 . --student --devtools",
-    "debug:teacher": "npm run build:ui && electron --inspect=9229 --remote-debugging-port=9222 . --teacher --devtools",
+    "debug:student": "node scripts/vscode-debug-host.cjs student --devtools",
+    "debug:teacher": "node scripts/vscode-debug-host.cjs teacher --devtools",
     "dist:student": "node scripts/package-windows.cjs student",
     "dist:teacher": "node scripts/package-windows.cjs teacher",
     "dist:windows": "node scripts/package-windows.cjs all"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.16.0",
     "marked": "14.0.0",
     "monaco-editor": "^0.57.0",
     "openai": "^7.68.0",

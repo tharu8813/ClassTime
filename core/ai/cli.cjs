@@ -1,0 +1,159 @@
+'use strict';
+const { spawn, spawnSync } = require('node:child_process');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+
+const CLI = Object.freeze({
+  'claude-code-cli': Object.freeze({ binary: 'claude', label: 'Claude Code CLI' }),
+  'codex-cli': Object.freeze({ binary: 'codex', label: 'Codex CLI' })
+});
+const MAX_OUTPUT = 8_000_000;
+
+function isInstalled(provider) {
+  const command = CLI[provider]?.binary;
+  if (!command) return false;
+  const finder = process.platform === 'win32' ? 'where.exe' : 'which';
+  const result = spawnSync(finder, [command], { encoding: 'utf8', timeout: 2000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  return !result.error && result.status === 0;
+}
+
+function promptText({ system, messages, schema }) {
+  const transcript = messages.map(message => `${message.role === 'assistant' ? 'Assistant' : 'User'}:\n${message.content}`).join('\n\n');
+  return [
+    system,
+    schema ? `Return exactly one JSON object matching this schema. Do not use Markdown fences:\n${JSON.stringify(schema)}` : '',
+    transcript
+  ].filter(Boolean).join('\n\n');
+}
+
+function textFromEvent(provider, event) {
+  if (provider === 'claude-code-cli') {
+    const item = event.type === 'stream_event' ? event.event : event;
+    if (item?.type === 'content_block_delta' && item.delta?.type === 'text_delta') return item.delta.text;
+    if (event.type === 'result' && typeof event.result === 'string') return event.result;
+    if (event.type === 'assistant') {
+      return (event.message?.content || []).filter(block => block.type === 'text').map(block => block.text).join('');
+    }
+    return '';
+  }
+  if (event.type === 'item.completed' && event.item?.type === 'agent_message') return event.item.text || '';
+  if (event.type === 'item.delta' && event.delta?.type === 'text_delta') return event.delta.text || '';
+  return '';
+}
+
+function stopChild(child, platform) {
+  if (platform === 'win32' && child.pid) {
+    const killer = spawn('taskkill.exe', ['/T', '/F', '/PID', String(child.pid)], { windowsHide: true, stdio: 'ignore' });
+    killer.on('error', () => child.kill());
+    return;
+  }
+  child.kill('SIGTERM');
+}
+
+async function complete({ provider, model, effort, system, messages, schema = null, signal, onText = null, spawnProcess = spawn, platform = process.platform }) {
+  const command = CLI[provider];
+  if (!command) throw new Error('지원하지 않는 CLI입니다.');
+  signal?.throwIfAborted();
+  const workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'classtime-ai-cli-'));
+  try {
+    signal?.throwIfAborted();
+    const toolArgs = platform === 'win32' ? '""' : '';
+    const args = provider === 'claude-code-cli'
+      ? ['-p', '--output-format', 'stream-json', '--verbose',
+          ...(typeof onText === 'function' ? ['--include-partial-messages'] : []),
+          '--model', model, '--effort', effort, '--tools', toolArgs]
+      : ['--ask-for-approval', 'never', 'exec', '--json', '--ephemeral', '--sandbox', 'read-only',
+        ...(model === 'default' ? [] : ['--model', model]), '-c', `model_reasoning_effort=${effort}`, '-'];
+    return await new Promise((resolve, reject) => {
+      let child, timer, stdoutSize = 0, pending = '', stderr = '', latestText = '', settled = false;
+      const finish = (error, result) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', abort);
+        if (error) reject(error); else resolve(result);
+      };
+      const emit = text => {
+        if (!text || text === latestText) return;
+        latestText = text;
+        if (typeof onText === 'function') onText(text);
+      };
+      const consume = line => {
+        if (!line.trim()) return;
+        let event;
+        try { event = JSON.parse(line); } catch { return; }
+        const text = textFromEvent(provider, event);
+        const claudeDelta = provider === 'claude-code-cli' &&
+          (event.type === 'content_block_delta' || (event.type === 'stream_event' && event.event?.type === 'content_block_delta'));
+        const codexDelta = provider === 'codex-cli' && event.type === 'item.delta';
+        if (claudeDelta || codexDelta) emit(latestText + text);
+        else emit(text);
+      };
+      const abort = () => {
+        if (child) stopChild(child, platform);
+        const error = new Error('AI 요청을 취소했습니다.');
+        error.name = 'AbortError';
+        finish(error);
+      };
+      try {
+        child = spawnProcess(command.binary, args, {
+            cwd: workDir, env: cliEnvironment(), shell: platform === 'win32', windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']
+        });
+      } catch (error) {
+        finish(error);
+        return;
+      }
+      signal?.addEventListener('abort', abort, { once: true });
+      timer = setTimeout(() => {
+        stopChild(child, platform);
+        finish(new Error(`${command.label} 응답 시간이 초과되었습니다.`));
+      }, 10 * 60 * 1000);
+      child.stdout.on('data', chunk => {
+        stdoutSize += chunk.length;
+        if (stdoutSize > MAX_OUTPUT) {
+          stopChild(child, platform);
+          finish(new Error(`${command.label} 응답이 너무 큽니다.`));
+          return;
+        }
+        pending += chunk.toString('utf8');
+        const lines = pending.split(/\r?\n/);
+        pending = lines.pop() || '';
+        lines.forEach(consume);
+      });
+      child.stderr.on('data', chunk => { stderr = (stderr + chunk.toString('utf8')).slice(-4000); });
+      child.on('error', error => finish(error));
+      child.on('close', (code, exitSignal) => {
+        if (pending) consume(pending);
+        if (code !== 0) {
+          finish(new Error(`${command.label} 실행 실패 (${code ?? exitSignal}): ${stderr.trim().slice(-1000)}`));
+          return;
+        }
+        const text = latestText.trim();
+        if (!text) {
+          finish(new Error(`${command.label}에서 응답을 받지 못했습니다.`));
+          return;
+        }
+        try {
+          finish(null, { text, json: schema ? JSON.parse(text) : null, model, refused: false });
+        } catch {
+          finish(new Error('CLI 응답이 올바른 JSON 형식이 아닙니다. 다시 시도하세요.'));
+        }
+      });
+      child.stdin.on('error', error => {
+        if (error.code !== 'EPIPE') finish(error);
+      });
+      child.stdin.end(promptText({ system, messages, schema }));
+    });
+  } finally {
+    await fs.rm(workDir, { recursive: true, force: true });
+  }
+}
+
+function cliEnvironment() {
+  const env = { ...process.env };
+  for (const key of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'OPENAI_API_KEY', 'GEMINI_API_KEY']) delete env[key];
+  return env;
+}
+
+module.exports = { CLI, isInstalled, complete };

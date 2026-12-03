@@ -7,15 +7,52 @@ const path = require('node:path');
 const { registerWorkspaceHandlers } = require('../electron/workspace-ipc.cjs');
 const { createDistribution, readDistribution } = require('../core/package-engine.cjs');
 
+test('선택한 경로에 첫 저장본부터 지정한 제목과 기본 정책을 저장한다', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'classtime-workspace-draft-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const destination = path.join(dir, '수업');
+  const userData = path.join(dir, 'app-data');
+  const handlers = new Map(), sender = {};
+  let suggested, picks = 0;
+  registerWorkspaceHandlers({ handle: (key, fn) => handlers.set(key, fn) }, {
+    showSaveDialog: async options => { suggested = options.defaultPath; picks++; return { canceled: false, filePath: destination }; }
+  }, undefined, userData);
+  const invoke = (channel, payload, source = sender) => handlers.get(channel)({ sender: source }, payload);
+  const selected = await invoke('workspace:create-path', { title: '파이썬: 기초' });
+  assert.equal(selected, destination + '.classworkspace');
+  assert.equal(suggested, '파이썬_ 기초.classworkspace');
+  await assert.rejects(fs.access(selected), { code: 'ENOENT' });
+  const draft = { path: selected, title: '  파이썬 기초  ', settings: { progression: 'sequential', language: 'python', attemptLimit: 0, partialCredit: false } };
+  await assert.rejects(invoke('workspace:create', draft, {}), /저장 위치/);
+  await assert.rejects(invoke('workspace:create', { ...draft, settings: { attemptLimit: -1 } }), /확인 횟수/);
+  await assert.rejects(fs.access(selected), { code: 'ENOENT' });
+  const created = await invoke('workspace:create', draft);
+  assert.equal(created.revision, 1);
+  assert.equal(created.workspace.title, '파이썬 기초');
+  assert.deepEqual(created.workspace.settings, draft.settings);
+  assert.equal(invoke('workspace:history')[0].reason, 'create');
+  assert.equal(picks, 1, '생성할 때 두 번째 파일 선택 창을 띄우지 않음');
+  assert.equal(await fs.stat(destination + '.classworkspace').then(stat => stat.isFile()), true);
+  await assert.rejects(fs.access(destination + '.classworkspace.files'), { code: 'ENOENT' });
+  await assert.rejects(fs.access(destination + '.classworkspace.backups'), { code: 'ENOENT' });
+  assert.ok((await fs.readdir(path.join(userData, 'workspace-backups', require('node:crypto')
+    .createHash('sha256').update(path.resolve(destination + '.classworkspace')).digest('hex')))).length > 0);
+  const bytes = await fs.readFile(selected);
+  await invoke('workspace:create-path', { title: '다른 수업' });
+  await assert.rejects(invoke('workspace:create', { ...draft, title: '다른 수업' }), { code: 'EEXIST' });
+  assert.deepEqual(await fs.readFile(selected), bytes);
+});
+
 test('워크스페이스 IPC 생성·재열기·복원·취소·기존 파일 보호', async t => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'classtime-workspace-ipc-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const filename = path.join(dir, '선생님.classworkspace');
+  const userData = path.join(dir, 'app-data');
   const handlers = new Map(); let canceled = false, selected = filename;
   const ipc = { handle: (channel, handler) => handlers.set(channel, handler) };
   const dialog = { showSaveDialog: async () => ({ canceled, filePath: selected }),
     showOpenDialog: async () => ({ canceled, filePaths: [selected] }) };
-  registerWorkspaceHandlers(ipc, dialog);
+  registerWorkspaceHandlers(ipc, dialog, undefined, userData);
   const invoke = (channel, payload) => handlers.get(channel)(null, payload);
   assert.throws(() => invoke('workspace:history'), /먼저/);
   const first = await invoke('workspace:create');
@@ -89,7 +126,14 @@ test('교사용 실행 작업이 완료될 때까지 중복 실행과 중지가 
   const problem = workspace.lessons[0].problems[0];
   problem.files.push({ id: 'helper', path: 'Helper.java', content: 'class Helper {}', readOnly: true });
   problem.referenceCode = { source: 'public class Main { /* solution */ }' };
-  invoke('workspace:save', { workspace, revision: saved.revision });
+  const updated = invoke('workspace:save', { workspace, revision: saved.revision });
+  const scopedCheck = { ...request, mode: 'check-reference', workspaceId: workspace.id, revision: updated.revision };
+  await assert.rejects(invoke('workspace:execute', { ...scopedCheck, workspaceId: 'another' }), /워크스페이스가 바뀌었습니다/);
+  await assert.rejects(invoke('workspace:execute', { ...scopedCheck, revision: saved.revision }), /워크스페이스가 바뀌었습니다/);
+  const check = invoke('workspace:execute', scopedCheck);
+  assert.deepEqual(activeFiles.map(file => file.content), [problem.referenceCode.source, problem.files[1].content]);
+  finishExecution({ passed: true, details: [] });
+  assert.equal((await check).passed, true);
   const referenceRun = invoke('workspace:execute', referenceRequest);
   assert.deepEqual(activeFiles.map(file => file.content), [problem.referenceCode.source, problem.files[1].content]);
   finishExecution({ exitCode: 0, stdout: '6\n' });

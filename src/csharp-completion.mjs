@@ -1,0 +1,58 @@
+const registered = new WeakSet();
+const REFERENCE_KINDS = new Set(['Method', 'Class', 'Interface', 'Struct', 'Enum', 'Property', 'Field', 'Event', 'Variable', 'Module', 'Constant']);
+
+export function setupCSharpCompletion(monaco, api) {
+  let model = null, contextKey = null, active = false, reportStatus = () => {};
+  if (!registered.has(monaco)) {
+    registered.add(monaco);
+    monaco.languages.registerCompletionItemProvider('csharp', {
+      triggerCharacters: ['.'],
+      async provideCompletionItems(currentModel, position) {
+        if (!active || model !== currentModel) return { suggestions: [] };
+        const word = currentModel.getWordUntilPosition(position);
+        const range = { startLineNumber: position.lineNumber, endLineNumber: position.lineNumber,
+          startColumn: word.startColumn, endColumn: word.endColumn };
+        try {
+          const items = await api.invoke('csharp:completion:complete', {
+            source: currentModel.getValue(), offset: currentModel.getOffsetAt(position), prefix: word.word
+          });
+          if (!active || model !== currentModel) return { suggestions: [] };
+          return { suggestions: (items || []).filter(item => item && typeof item.label === 'string'
+            && REFERENCE_KINDS.has(item.kind)).map(item => ({
+            label: item.label, detail: item.detail || '', documentation: item.detail || undefined,
+            kind: monaco.languages.CompletionItemKind[item.kind] || monaco.languages.CompletionItemKind.Text,
+            insertText: item.insertText || item.label, range,
+            insertTextRules: item.isSnippet ? monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet : undefined
+          })) };
+        } catch (error) {
+          active = false;
+          reportStatus({ ready: false, reason: error.message });
+          return { suggestions: [] };
+        }
+      }
+    });
+  }
+  return {
+    async open(editorModel, libraries = [], nugetPackages = [], onStatus = () => {}, targetFramework = null) {
+      model = editorModel; active = false;
+      reportStatus = onStatus;
+      onStatus({ ready: false, reason: 'C# 자동완성 준비 중' });
+      const key = JSON.stringify([
+        libraries.map(({ id, sha256 }) => [id, sha256]),
+        nugetPackages.map(({ id, version }) => [id.toLowerCase(), version]).sort(),
+        targetFramework
+      ]);
+      try {
+        const contextChanged = key !== contextKey;
+        const status = await api.invoke('csharp:completion:open', contextChanged
+          ? { libraries, nugetPackages, targetFramework } : {});
+        if (model !== editorModel || editorModel.isDisposed()) return;
+        contextKey = key; active = !!status?.ready; onStatus(status);
+      } catch (error) {
+        if (model === editorModel && !editorModel.isDisposed()) onStatus({ ready: false, reason: error.message });
+      }
+    },
+    disposeModel() { model = null; active = false; },
+    dispose() { model = null; active = false; api.invoke('csharp:completion:close').catch(() => {}); }
+  };
+}

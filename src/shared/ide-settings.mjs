@@ -1,6 +1,6 @@
 export const IDE_DEFAULTS = Object.freeze({ theme: 'vs-dark', fontSize: 14, minimap: false, lineNumbers: true,
   fontFamily: 'cascadia', accent: 'blue', autoIndent: true, completion: true, teacherStart: 'workspace', studentStart: 'home',
-  panelSide: 'left', descriptionView: 'split', reducedMotion: false, sidebarWidth: 285, outputHeight: 210, testsPaneWidth: 420,
+  panelSide: 'left', descriptionView: 'split', reducedMotion: false, sidebarWidth: 285, aiPanelWidth: 380, statementWidth: null, outputHeight: 210, testsPaneWidth: 420,
   sidebarCollapsed: false, panelCollapsed: false, activePanelTab: 'console', activeView: 'explorer',
   languageStyles: null, completionOptions: null,
   shortcuts: { save: 'Ctrl+S', run: 'F5', stop: 'Shift+F5', check: 'Ctrl+Enter', format: 'Ctrl+Shift+F', nextFile: 'Ctrl+Tab', palette: 'Ctrl+Shift+P' } });
@@ -122,6 +122,8 @@ export function normalizeIdeSettings(s = {}) {
     panelSide: s.panelSide === 'right' ? 'right' : 'left', descriptionView: s.descriptionView === 'tabs' ? 'tabs' : 'split',
     reducedMotion: s.reducedMotion === true,
     sidebarWidth: Number.isFinite(s.sidebarWidth) ? Math.max(180, Math.min(620, s.sidebarWidth)) : 285,
+    aiPanelWidth: Number.isFinite(s.aiPanelWidth) ? Math.max(280, Math.min(640, s.aiPanelWidth)) : 380,
+    statementWidth: Number.isFinite(s.statementWidth) ? Math.max(25, Math.min(70, s.statementWidth)) : null,
     outputHeight: Number.isFinite(s.outputHeight) ? Math.max(90, Math.min(640, s.outputHeight)) : 210,
     testsPaneWidth: Number.isFinite(s.testsPaneWidth) ? Math.max(280, Math.min(720, s.testsPaneWidth)) : 420,
     sidebarCollapsed: s.sidebarCollapsed === true, panelCollapsed: s.panelCollapsed === true,

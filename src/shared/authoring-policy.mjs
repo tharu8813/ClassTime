@@ -4,7 +4,7 @@ import { el, labeled } from './dom.mjs';
 const PROGRAM_DEFAULTS = Object.freeze({ attemptLimit: 10, exhaustionAction: 'practice', unlockOnExhaustion: false, partialCredit: true,
   feedback: 'basic', comparison: 'trim-lines', passPercent: 100, timeLimitMs: 10000, runCpuSeconds: 10, memoryMb: 128, mainClass: 'Main' });
 // language 'quiz': 객관식·빈칸·단답형 problems have no runtime, so only the check and score policy is shown.
-export function authoringPolicy(host, target, inherited, changed, language) {
+export function authoringPolicy(host, target, inherited, changed, language, { live = false } = {}) {
   const fallback = { ...PROGRAM_DEFAULTS, ...inherited };
   // One note for the whole group instead of "· 빈 값은 상속" after every label; each empty field shows the value it inherits.
   host.append(el('p', 'small-muted policy-inherit-note', '비워 두면 회색으로 보이는 값(상위 설정 또는 프로그램 기본값)을 그대로 씁니다.'));
@@ -18,11 +18,11 @@ export function authoringPolicy(host, target, inherited, changed, language) {
     field.input.type = 'number'; field.input.min = min; field.input.max = max; field.input.step = '1';
     field.input.placeholder = fallback[key] === undefined ? '설치된 Java 기준' : `${fallback[key]} (상속)`;
     if (key === 'runCpuSeconds') field.input.title = '학생이 [실행] 버튼으로 시작한 프로그램의 CPU 사용 시간을 제한합니다. 입력 대기 시간은 제외됩니다.';
-    field.input.addEventListener('change', () => { if (field.input.value === '') delete target.settings[key]; else target.settings[key] = Number(field.input.value); changed(); }); host.append(field.wrap);
+    field.input.addEventListener(live ? 'input' : 'change', () => { if (field.input.value === '') delete target.settings[key]; else target.settings[key] = Number(field.input.value); changed(); }); host.append(field.wrap);
   }
   if (!language || language === 'java') {
     const main = labeled('Java 실행 클래스', target.settings.mainClass ?? ''); main.input.placeholder = `${fallback.mainClass || 'Main'} (상속)`;
-    main.input.addEventListener('change', () => { if (main.input.value) target.settings.mainClass = main.input.value; else delete target.settings.mainClass; changed(); }); host.append(main.wrap);
+    main.input.addEventListener(live ? 'input' : 'change', () => { if (main.input.value) target.settings.mainClass = main.input.value; else delete target.settings.mainClass; changed(); }); host.append(main.wrap);
   }
   for (const [key, title, options] of [
     ['exhaustionAction', '확인 소진 후', [['auto', '자동 이동'], ['manual', '수동 이동'], ['practice', '계속 연습']]],

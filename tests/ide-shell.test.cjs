@@ -138,8 +138,9 @@ test('분할선 드래그는 저장된 너비와 높이를 허용 범위로 제�
 
 test('저장된 레이아웃 값이 범위를 벗어나면 기본값으로 복구한다', async t => {
   const { readIdeSettings } = await import('../src/shared/ide-settings.mjs');
-  const settings = readIdeSettings({ getItem: () => JSON.stringify({ sidebarWidth: 5000, outputHeight: 1, activePanelTab: '../etc', activeView: 'unknown' }) });
+  const settings = readIdeSettings({ getItem: () => JSON.stringify({ sidebarWidth: 5000, aiPanelWidth: 900, outputHeight: 1, activePanelTab: '../etc', activeView: 'unknown' }) });
   assert.equal(settings.sidebarWidth, 620);
+  assert.equal(settings.aiPanelWidth, 640);
   assert.equal(settings.outputHeight, 90);
   assert.equal(settings.activePanelTab, 'console');
   assert.equal(settings.activeView, 'explorer');
@@ -220,6 +221,113 @@ test('프레임은 보조 기술을 위한 역할과 상태 속성을 노출한�
   assert.equal(splitter.getAttribute('aria-valuemax'), '620');
   assert.equal(splitter.getAttribute('aria-valuenow'), String(ide.settings.sidebarWidth));
   assert.ok(splitter.getAttribute('aria-label'));
+});
+
+test('Clio는 왼쪽 문제 목록과 별개로 편집기 안의 문제 설명 패널과 탭을 공유한다', async t => {
+  installDom(t);
+  const { createIdeShell } = await import('../src/shared/ide-shell.mjs?right-ai-panel');
+  const ide = createIdeShell({ role: 'student', views: ['explorer', 'run'] });
+  t.after(() => ide.dispose());
+  const aiPanel = new Element('section');
+  aiPanel.className = 'aia aia-tutor is-docked';
+  let activated = 0;
+  const registration = ide.registerAiPanel(aiPanel, { onActivate: () => { activated++; registration.setVisible(true); } });
+  const find = predicate => ide.element.find(predicate);
+  const pane = new Element('div'), statement = new Element('aside');
+  pane.append(statement);
+  ide.editorArea.append(pane);
+  const release = ide.registerEditorRightPane(pane, statement, '문제 설명');
+
+  registration.setVisible(true);
+  assert.equal(aiPanel.parentElement === pane, true);
+  assert.ok(ide.element.classList.contains('side-left'));
+  assert.equal(ide.sidebar.hidden, false);
+  assert.equal(find(node => node.classList.contains('ide-ai-splitter')), undefined);
+  const tabs = find(node => node.classList.contains('ide-right-pane-tabs'));
+  assert.equal(tabs.hidden, false);
+  assert.equal(aiPanel.hidden, false);
+  assert.equal(statement.hidden, true);
+
+  const statementTab = tabs.find(node => node.textContent === '문제 설명');
+  statementTab.dispatchEvent(new Event('click'));
+  registration.setVisible(true, { activate: false });
+  assert.equal(aiPanel.hidden, true);
+  assert.equal(statement.hidden, false);
+  const aiTab = tabs.find(node => node.textContent === 'Clio');
+  aiTab.dispatchEvent(new Event('click'));
+  assert.equal(activated, 1);
+  assert.equal(aiPanel.hidden, false);
+  ide.viewButton('explorer').dispatchEvent(new Event('click'));
+  await Promise.resolve();
+  assert.equal(aiPanel.hidden, false);
+
+  const nextPane = new Element('div'), answer = new Element('section');
+  nextPane.append(answer);
+  ide.editorArea.append(nextPane);
+  nextPane.hidden = true;
+  const releaseNext = ide.registerEditorRightPane(nextPane, answer, '답안');
+  pane.hidden = true;
+  nextPane.hidden = false;
+  ide.refreshAiDock();
+  assert.equal(aiPanel.parentElement === nextPane, true);
+  assert.equal(statement.hidden, false);
+  assert.equal(answer.hidden, true);
+  assert.equal(statementTab.textContent, '답안');
+
+  registration.setDocked(false);
+  assert.equal(aiPanel.parentElement === ide.body, true);
+  assert.equal(answer.hidden, false);
+  registration.setDocked(true);
+  assert.equal(aiPanel.parentElement === nextPane, true);
+
+  registration.setVisible(false);
+  assert.equal(aiPanel.hidden, true);
+  assert.equal(answer.hidden, false);
+  releaseNext();
+  release();
+  assert.ok(ide.element.classList.contains('side-left'));
+});
+
+test('편집기 오른쪽 패널이 없는 페이지에서는 Clio의 독립 패널 너비를 조절한다', async t => {
+  installDom(t);
+  const { createIdeShell } = await import('../src/shared/ide-shell.mjs');
+  const pageIde = createIdeShell({ role: 'teacher', views: ['explorer'], pages: true, onPage() {} });
+  t.after(() => pageIde.dispose());
+  const pageAi = new Element('section');
+  const pageRegistration = pageIde.registerAiPanel(pageAi);
+  pageRegistration.setVisible(true);
+  const splitter = pageIde.element.find(node => node.classList.contains('ide-ai-splitter'));
+  assert.equal(splitter.hidden, false);
+  pageIde.settings.aiPanelWidth = 380;
+  const key = new Event('keydown', { cancelable: true });
+  Object.defineProperty(key, 'key', { value: 'ArrowLeft' });
+  splitter.dispatchEvent(key);
+  assert.equal(pageIde.settings.aiPanelWidth, 396);
+  assert.equal(splitter.getAttribute('aria-valuenow'), '396');
+});
+
+test('문제 설명 경계를 끌거나 방향키로 옮기면 너비가 저장된다', async t => {
+  const dom = installDom(t);
+  const { addStatementSplitter } = await import('../src/shared/ide-shell.mjs');
+  const row = new Element('div');
+  const statement = new Element('aside');
+  statement.getBoundingClientRect = () => ({ left: 0, right: 560 });
+  row.append(statement);
+  const release = addStatementSplitter(row, statement);
+  t.after(release);
+  const splitter = row.children[1];
+  splitter.dispatchEvent(new Event('mousedown', { cancelable: true }));
+  dom.fire('mousemove', { clientX: 700 });
+  dom.fire('mouseup', {});
+  assert.equal(row.style.properties['--statement-width'], '50%');
+  assert.equal(splitter.getAttribute('aria-valuenow'), '50');
+  statement.getBoundingClientRect = () => ({ left: 0, right: 700 });
+  splitter.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'ArrowRight' }));
+  assert.equal(splitter.getAttribute('aria-valuenow'), '51');
+  const next = new Element('div');
+  next.append(statement);
+  t.after(addStatementSplitter(next, statement));
+  assert.equal(next.style.properties['--statement-width'], '51%');
 });
 
 test('메뉴 막대는 키보드만으로 열고 이동할 수 있다', async t => {

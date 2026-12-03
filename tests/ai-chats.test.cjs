@@ -20,3 +20,44 @@ test('AI 대화는 7일 동안만 남고 제목은 첫 요청에서 만든다', 
   assert.deepEqual(chats.list(saved, 'teacher', 'week'), [{ id: 'week', title: session.title, updatedAt: session.updatedAt, active: true }]);
   assert.equal(chats.read(saved, 'teacher', 'missing'), null);
 });
+
+test('작업 카드와 질문·답변은 저장 후에도 같은 순서로 복원된다', () => {
+  const entries = [
+    { type: 'step', op: 'read_workspace', kind: 'read', label: '워크스페이스 구조', status: 'done', caption: '수업 1개' },
+    { type: 'qa', questions: [{ id: 'lang', prompt: '언어를 골라 주세요.' }], answers: [{ id: 'lang', text: 'Java' }] },
+    { type: 'step', op: 'create_problem', kind: 'change', label: '반복문 문제', status: 'done',
+      target: { workspaceId: 'ws', kind: 'problem', id: 'p' } },
+    { type: 'step', op: 'delete_problem', kind: 'delete', label: '이전 문제', status: 'pending' }
+  ];
+  const now = Date.now();
+  const doc = chats.upsert(chats.load(null), {
+    owner: 'teacher', id: 'work', user: '문제를 만들어 줘', assistant: 'AI 요청을 취소했습니다.', failed: true, entries, now
+  });
+  const session = chats.read(chats.load(JSON.parse(JSON.stringify(doc)), now), 'teacher', 'work');
+  const reply = session.messages[1];
+  assert.equal(reply.failed, true);
+  assert.deepEqual(reply.entries.map(entry => entry.type), ['step', 'qa', 'step', 'step']);
+  assert.equal(reply.entries[0].caption, '수업 1개');
+  assert.deepEqual(reply.entries[1].answers, [{ id: 'lang', text: 'Java' }]);
+  assert.deepEqual(reply.entries[2].target, entries[2].target);
+  assert.equal(reply.entries[3].status, 'interrupted');
+  assert.deepEqual(chats.modelHistory(session.messages), []);
+
+  const continued = chats.upsert(doc, { owner: 'teacher', id: 'work', user: '다시 진행', assistant: '완료했습니다.', entries, now });
+  const restored = chats.modelHistory(chats.read(continued, 'teacher', 'work').messages);
+  assert.equal(restored.length, 2);
+  assert.match(restored[1].content, /언어를 골라 주세요\. → Java/);
+  assert.match(restored[1].content, /create_problem 반복문 문제/);
+  assert.doesNotMatch(restored[1].content, /이전 문제|워크스페이스 구조/);
+});
+
+test('진행 내역을 다시 저장해도 현재 요청을 중복 추가하지 않는다', () => {
+  const first = { owner: 'teacher', id: 'chat', workspaceId: 'ws', turnId: 'turn', user: '작업을 시작해 줘' };
+  let doc = chats.upsert(chats.load(null), { ...first, assistant: '진행 중', failed: true });
+  doc = chats.upsert(doc, { ...first, assistant: '완료', checkpoint: 3, outcome: { applied: 1, saved: true } });
+  const saved = chats.read(doc, 'teacher', 'chat');
+  assert.deepEqual(saved.messages.map(message => message.content), [first.user, '완료']);
+  assert.equal(saved.messages[1].checkpoint, 3);
+  assert.equal(saved.messages[1].failed, undefined);
+  assert.equal(chats.list(doc, 'teacher', null, 'other').length, 0);
+});

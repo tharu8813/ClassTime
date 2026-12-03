@@ -13,7 +13,7 @@ export function renderOpenResult(host, result) {
   host._stopImport = null;
   clear(host);
   const where = el('div', 'space-between external-ide-path');
-  where.append(el('span', 'small-muted', `${result.launched ? `${IDE_LABEL[result.language]}를 열었습니다.` : '프로젝트 폴더를 만들었습니다.'} ${result.root}`),
+  where.append(el('span', 'small-muted', `${result.launched ? `${IDE_LABEL[result.language]}를 열었습니다.` : result.reused ? '실행 중인 Eclipse 작업 공간을 사용합니다.' : '프로젝트 폴더를 준비했습니다.'} ${result.root}`),
     action('경로 복사', async () => { await navigator.clipboard?.writeText(result.root); toast('경로를 복사했습니다.', 'success'); }, 'button subtle compact'));
   host.append(where);
   for (const warning of result.warnings || []) host.append(el('p', 'warning-note', warning));
@@ -33,6 +33,71 @@ export function renderOpenResult(host, result) {
     for (const step of result.guide) steps.append(el('li', '', step));
     host.append(steps);
   }
+}
+
+export function showIdeEditing(host, workspace, ide) {
+  const overlay = el('section', 'ide-editing-overlay');
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-modal', 'true');
+  overlay.setAttribute('aria-label', `${ide}에서 편집 중`);
+  const panel = el('div', 'ide-editing-dialog');
+  const heading = el('h2', '', `${ide}에서 여는 중…`);
+  heading.tabIndex = -1;
+  const status = el('p', 'small-muted', '프로젝트와 IDE를 준비하고 있습니다.');
+  status.setAttribute('role', 'status');
+  const instructions = el('p', 'small-muted', `편집한 파일을 ${ide}에서 저장하면 아래에 표시됩니다. 작업을 마치면 저장하고 열려 있는 ${ide} 창을 모두 닫으세요. ClassTime이 최종 저장하면 [정답 확인]과 제출을 사용할 수 있습니다.`);
+  const result = el('div', 'ide-editing-result');
+  const paths = el('select', 'field-input');
+  const preview = el('pre', 'ide-editing-code');
+  preview.tabIndex = 0;
+  preview.setAttribute('aria-label', 'IDE에서 저장한 파일 내용');
+  const fileLabel = el('label', 'field');
+  fileLabel.append(el('span', 'field-label', 'IDE에서 저장한 파일'), paths);
+  fileLabel.hidden = preview.hidden = true;
+  let files = new Map();
+  let pinned = false;
+  paths.addEventListener('change', () => { pinned = true; preview.textContent = files.get(paths.value) ?? ''; });
+  panel.append(heading, status, instructions, result, fileLabel, preview);
+  overlay.append(panel);
+  const focused = document.activeElement;
+  workspace.inert = true;
+  host.append(overlay);
+  heading.focus();
+  const stopShortcuts = event => {
+    if (!overlay.contains(event.target)) { event.preventDefault(); event.stopImmediatePropagation(); }
+  };
+  window.addEventListener('keydown', stopShortcuts, true);
+  overlay.addEventListener('keydown', event => event.stopPropagation());
+  return {
+    opened(info) {
+      heading.textContent = `${ide}에서 편집 중`;
+      if (!files.size) status.textContent = 'IDE에서 저장한 파일을 확인하는 중…';
+      renderOpenResult(result, info);
+    },
+    update(state) {
+      if (state.finalizing) { status.textContent = 'IDE 종료를 확인했습니다. 프로젝트를 다시 읽고 학습 파일에 저장하는 중…'; return; }
+      if (state.waitingForExit) { status.textContent = 'IDE 실행 상태를 확인하는 중입니다. 잠시 기다려 주세요.'; return; }
+      if (state.error) { status.textContent = `저장 내용을 읽는 중 문제가 발생했습니다. 자동으로 다시 확인합니다. ${state.error}`; return; }
+      if (!state.live) return;
+      const selected = paths.value;
+      const changed = state.live.find(file => files.get(file.path) !== file.content && /\.(java|cs)$/i.test(file.path)) ||
+        state.live.find(file => files.get(file.path) !== file.content);
+      files = new Map(state.live.map(file => [file.path, file.content]));
+      clear(paths);
+      for (const path of files.keys()) { const option = el('option', '', path); option.value = path; paths.append(option); }
+      paths.value = pinned && files.has(selected) ? selected : changed?.path || (files.has(selected) ? selected : files.keys().next().value) || '';
+      preview.textContent = files.get(paths.value) ?? '';
+      fileLabel.hidden = preview.hidden = !files.size;
+      status.textContent = changed ? `최근 반영된 파일 · ${changed.path}` : files.size ? 'IDE에서 삭제된 파일을 목록에 반영했습니다.' : '프로젝트에 표시할 파일이 없습니다.';
+    },
+    close() {
+      window.removeEventListener('keydown', stopShortcuts, true);
+      result._stopImport?.();
+      overlay.remove();
+      workspace.inert = false;
+      if (focused?.isConnected) focused.focus();
+    }
+  };
 }
 
 /** One block per test result of an external-IDE check (C5): build/run output and the DB check difference. */
@@ -58,17 +123,19 @@ export function describeResult(result, { title = '', teacher = false } = {}) {
   return [summary, ...(result.details || []).map(describeDetail)].join('\n\n');
 }
 
-/** Student: the project folder → ClassTime auto-save status, and [지금 저장]. */
+/** Student: the project folder → ClassTime auto-save status and a manual rescan. */
 function renderProjectSync(host, { sync, subscribe, problemId }) {
   const box = el('div', 'external-ide-sync');
   const line = el('p', 'small-muted', '프로젝트 저장 상태를 확인하는 중…'), notes = el('div', 'external-ide-sync-notes');
-  const now = action('지금 저장', async () => { now.disabled = true; try { show(await sync()); } catch (error) { show({ error: error.message }); } finally { now.disabled = false; } }, 'button subtle compact');
+  const now = action('프로젝트 다시 읽기', async () => { now.disabled = true; try { show(await sync()); } catch (error) { show({ error: error.message }); } finally { now.disabled = false; } }, 'button subtle compact');
   const head = el('div', 'space-between'); head.append(line, now);
   box.append(head, notes);
   function show(state) {
     clear(notes);
+    now.hidden = !state.exists && !state.error;
     if (state.error) { line.textContent = `프로젝트 폴더를 읽지 못했습니다: ${state.error}`; return; }
-    if (!state.exists) { line.textContent = '프로젝트를 열면 IDE에서 저장할 때마다 ClassTime에도 자동으로 저장됩니다.'; return; }
+    if (state.cleaned) { line.textContent = '최종 저장과 임시 폴더 정리를 마쳤습니다. 정답을 확인하거나 다시 열어 편집할 수 있습니다.'; return; }
+    if (!state.exists) { line.textContent = 'IDE를 열고 파일을 저장하면 ClassTime에도 자동으로 반영됩니다.'; return; }
     const at = state.project?.syncedAt ? new Date(state.project.syncedAt).toLocaleTimeString() : '';
     line.textContent = `IDE 저장 내용 자동 저장됨${at ? ` · ${at}` : ''}${state.project ? ` · 추가 파일 ${state.project.files}개` : ''}`;
     for (const warning of state.warnings || []) notes.append(el('p', 'warning-note', warning));
@@ -82,7 +149,7 @@ function renderProjectSync(host, { sync, subscribe, problemId }) {
 }
 
 /** Student: banner + [Eclipse/Visual Studio에서 열기]. */
-export function renderExternalIdePanel(host, { problem, language, open, disabled = false, sync = null, subscribe = null }) {
+export function renderExternalIdePanel(host, { problem, language, open, disabled = false, sync = null, subscribe = null, lastResult = null }) {
   const box = el('section', 'test-card external-ide-panel');
   const ide = IDE_LABEL[language] || '외부 IDE';
   box.append(el('h4', '', `${ide}에서 풀기`),
@@ -90,16 +157,18 @@ export function renderExternalIdePanel(host, { problem, language, open, disabled
   const result = el('div', 'external-ide-result');
   const button = action(`${ide}에서 열기`, async () => {
     button.disabled = true;
-    try { renderOpenResult(result, await open()); }
+    try { const opened = await open(); if (opened) renderOpenResult(result, opened); }
     finally { button.disabled = disabled; }
   }, 'button primary full');
   button.disabled = disabled;
   box.append(button, result);
-  box.append(el('p', 'small-muted', 'IDE에서 실행(F5)해 확인하고, 채점은 ClassTime의 [정답 확인]으로 합니다. 프로젝트 폴더의 소스·폼·리소스·프로젝트 파일이 채점과 제출에 쓰입니다.'));
+  if (lastResult?.error) box.append(el('p', 'warning-note', `최종 동기화에 문제가 있었습니다. ${lastResult.error}`));
+  for (const warning of lastResult?.warnings || []) box.append(el('p', 'warning-note', warning));
+  box.append(el('p', 'small-muted', 'IDE에서 파일을 저장하고 실행해 확인하세요. 저장한 내용은 ClassTime에서 볼 수 있습니다. IDE를 종료하면 최종 저장을 마친 뒤 [정답 확인]과 제출을 할 수 있습니다.'));
   let stop = null;
   if (sync) stop = renderProjectSync(box, { sync, subscribe, problemId: problem.id });
   host.append(box);
-  box.stopSync = () => stop?.();
+  box.stopSync = () => { stop?.(); result._stopImport?.(); };
   return box;
 }
 

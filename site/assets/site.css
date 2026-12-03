@@ -14,6 +14,9 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 html { scroll-padding-top: 6rem; }
+@media (prefers-reduced-motion: no-preference) {
+  html { scroll-behavior: smooth; }
+}
 body { margin: 0; background: var(--paper); color: var(--ink); font: 1rem/1.65 var(--display); word-break: keep-all; }
 img { display: block; max-width: 100%; height: auto; }
 a { color: inherit; text-underline-offset: .22em; }
@@ -168,8 +171,8 @@ kbd { border: 1px solid #aab0c2; border-bottom-width: 2px; border-radius: .26rem
   .header-inner { gap: .65rem; min-height: 3.8rem; }
   .brand { gap: .36rem; font-size: 1.12rem; }
   .brand img { width: 27px; }
-  .site-header nav { gap: .75rem; }
-  .site-header nav a { font-size: .83rem; }
+  .site-header nav { gap: .36rem; }
+  .site-header nav a { font-size: .72rem; }
   .header-download { display: none; }
   .wide-only { display: none; }
   .hero-strip a { display: none; }

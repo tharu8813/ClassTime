@@ -180,7 +180,7 @@ using System.Runtime.InteropServices;
   };
 }
 
-function visualStudioProject({ name, framework, sources, seed }) {
+function visualStudioProject({ name, framework, sources, libraries, nugetPackages = [], seed }) {
   // Teacher files win; the standard WinForms template fills in whatever is missing.
   const byPath = new Map(Object.entries(csharpDefaults(name, framework)).map(([p, content]) => [p.toLowerCase(), { path: p, content }]));
   for (const source of sources) byPath.set(source.path.toLowerCase(), { path: source.path, content: source.content });
@@ -232,8 +232,9 @@ ${configuration('Debug', true)}
 ${configuration('Release', false)}
   <ItemGroup>
 ${['System', 'System.Core', 'System.Xml.Linq', 'System.Data.DataSetExtensions', 'Microsoft.CSharp', 'System.Data', 'System.Deployment', 'System.Drawing', 'System.Net.Http', 'System.Windows.Forms', 'System.Xml'].map(r => `    <Reference Include="${r}" />`).join('\n')}
+${libraries.map(lib => `    <Reference Include="${xml(path.posix.basename(lib.name, path.posix.extname(lib.name)))}">\n      <HintPath>lib\\${xml(lib.name)}</HintPath>\n      <Private>True</Private>\n    </Reference>`).join('\n')}
   </ItemGroup>
-  <ItemGroup>
+${nugetPackages.length ? `  <ItemGroup>\n${nugetPackages.map(pkg => `    <PackageReference Include="${xml(pkg.id)}" Version="${xml(pkg.version)}" />`).join('\n')}\n  </ItemGroup>\n` : ''}  <ItemGroup>
 ${compile.join('\n')}
   </ItemGroup>${embedded.length ? `\n  <ItemGroup>\n${embedded.join('\n')}\n  </ItemGroup>` : ''}${none.length ? `\n  <ItemGroup>\n${none.join('\n')}\n  </ItemGroup>` : ''}
   <Import Project="$(MSBuildToolsPath)\\Microsoft.CSharp.targets" />
@@ -269,6 +270,7 @@ EndGlobal
   const crlf = text => text.replace(/\r?\n/g, '\r\n');
   const files = [{ path: `${name}.sln`, data: sln }, { path: `${name}/${name}.csproj`, data: crlf(csproj) }];
   for (const item of items) files.push({ path: `${name}/${item.path}`, data: /\.(cs|resx|config|settings)$/i.test(item.path) ? BOM + crlf(item.content.replace(/^﻿/, '')) : item.content });
+  for (const lib of libraries) files.push({ path: `${name}/lib/${lib.name}`, data: Buffer.from(lib.data, 'base64') });
   return { kind: 'visualstudio', name, files, open: `${name}.sln` };
 }
 
@@ -286,7 +288,11 @@ function buildProject({ workspace, lesson, problem, sources }) {
     const libraries = (problem.libraryIds || []).map(id => workspace.libraries.find(lib => lib.id === id)).filter(Boolean);
     return eclipseProject({ name, compliance: options.java?.compliance ?? EXTERNAL_IDE_DEFAULTS.java.compliance, sources, libraries });
   }
-  if (language === 'csharp') return visualStudioProject({ name, framework: options.csharp?.framework ?? EXTERNAL_IDE_DEFAULTS.csharp.framework, sources, seed: `${workspace.id}:${problem.id}` });
+  if (language === 'csharp') {
+    const libraries = (problem.libraryIds || []).map(id => workspace.libraries.find(lib => lib.id === id)).filter(lib => lib && /\.dll$/i.test(lib.name));
+    return visualStudioProject({ name, framework: options.csharp?.framework ?? EXTERNAL_IDE_DEFAULTS.csharp.framework,
+      sources, libraries, nugetPackages: problem.nugetPackages || [], seed: `${workspace.id}:${problem.id}` });
+  }
   throw new Error('외부 IDE 풀이는 Java와 C# 문제만 지원합니다.');
 }
 

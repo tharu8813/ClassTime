@@ -8,6 +8,7 @@ const { spawnSync } = require('node:child_process');
 const { DatabaseSync } = require('node:sqlite');
 const { WorkspaceStore, openWorkspace, updateWorkspace } = require('../core/workspace-store.cjs');
 const { createWorkspace } = require('../core/workspace.cjs');
+const { workspaceBackupDirectory } = require('../core/workspace-files.cjs');
 
 function setup(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'classtime-workspace-'));
@@ -51,7 +52,7 @@ test('저장 이력과 소스 사본은 최근 80개만 남긴다', t => {
     assert.equal(s.history().length, 80);
     assert.equal(s.load().workspace.title, '수동 84');
     assert.equal(s.load().revision, rev);
-    assert.ok(fs.readdirSync(`${filename}.files`).filter(name => !name.startsWith('pending-')).length <= 80);
+    assert.equal(fs.existsSync(`${filename}.files`), false, '소스는 워크스페이스 DB 안에만 저장');
   });
 });
 test('복원 전 현재 작업 보존 및 복원 되돌리기', t => {
@@ -135,23 +136,17 @@ test('저장 트랜잭션 도중 프로세스 종료 후 마지막 완료 저장
   assert.equal(child.status, 23, child.stderr?.toString());
   assert.deepEqual(openWorkspace(filename), state);
 });
-test('일반 소스 파일과 별도 DB 백업은 원본 DB를 잃어도 복원 가능', t => {
+test('소스 파일은 워크스페이스 DB에 저장되고 별도 DB 백업은 원본 DB를 잃어도 복원 가능', t => {
   const { filename, state } = setup(t);
   const workspace = structuredClone(state.workspace);
   workspace.lessons.push({ id: 'l', title: '수업', settings: {}, problems: [{ id: 'p', title: '문제', description: '', type: 'console', points: 10,
     settings: {}, files: [{ id: 'f', path: '학교/Main.java', content: 'class Main {}', readOnly: false }] }] });
   const saved = updateWorkspace(filename, s => s.save(workspace, 1));
-  const sourceDir = fs.readdirSync(`${filename}.files`).find(name => name.startsWith('2-'));
-  assert.equal(fs.readFileSync(path.join(`${filename}.files`, sourceDir, 'l/p/학교/Main.java'), 'utf8'), 'class Main {}');
-  const store = new WorkspaceStore(filename); const backup = store.backup(); store.close();
+  assert.equal(openWorkspace(filename).workspace.lessons[0].problems[0].files[0].content, 'class Main {}');
+  assert.equal(fs.existsSync(`${filename}.files`), false);
+  const store = new WorkspaceStore(filename);
+  const backup = store.backup(workspaceBackupDirectory(filename, path.join(path.dirname(filename), 'app-data')));
+  store.close();
   fs.unlinkSync(filename);
   assert.deepEqual(openWorkspace(backup), saved);
-});
-test('일반 소스 저장 실패 시 DB 트랜잭션도 롤백', t => {
-  const { filename, state } = setup(t);
-  const root = `${filename}.files`;
-  const manifestDir = fs.readdirSync(root)[0];
-  fs.writeFileSync(path.join(root, manifestDir, 'manifest.json'), '{}');
-  assert.throws(() => updateWorkspace(filename, s => s.save(state.workspace, 1)), /손상/);
-  assert.deepEqual(openWorkspace(filename), state);
 });

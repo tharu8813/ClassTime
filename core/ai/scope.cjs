@@ -65,7 +65,7 @@ function bestMatches(list, after) {
  * Tags in a teacher message. @수업:제목 and @문제:제목 win. A bare @제목 matches too, when it follows
  * the start or whitespace, and the same title can match more than one lesson or problem.
  */
-function parseMentions(workspace, text) {
+function parseMentions(workspace, text, { strict = false } = {}) {
   const { lessons, problems } = indexWorkspace(workspace);
   const found = [], used = new Set();
   const take = item => {
@@ -84,8 +84,13 @@ function parseMentions(workspace, text) {
     if (after.startsWith('수업:')) { pool = lessons; rest = after.slice('수업:'.length); prefix = '수업:'.length; }
     else if (after.startsWith('문제:')) { pool = problems; rest = after.slice('문제:'.length); prefix = '문제:'.length; }
     else { pool = [...lessons, ...problems]; rest = after; prefix = 0; }
-    const { hits, length } = bestMatches(pool, rest);
     const before = at > 0 ? source[at - 1] : '';
+    const byId = prefix && /^#([\w-]+)(?=\s|$)/.exec(rest);
+    const found = byId ? { hits: pool.filter(item => item.id === byId[1]), length: byId[0].length } : bestMatches(pool, rest);
+    const { hits, length } = found;
+    if (strict && prefix && hits.length !== 1) throw new Error(hits.length
+      ? '같은 이름의 항목이 있습니다. @ 목록에서 수업이나 문제를 직접 골라 주세요.'
+      : '@로 지정한 수업이나 문제를 찾을 수 없습니다. @ 목록에서 다시 골라 주세요.');
     if (!length || (!prefix && before && !/\s/.test(before))) { i = at + 1; continue; }
     for (const item of hits) take(item);
     i = at + 1 + prefix + length;

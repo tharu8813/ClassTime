@@ -54,12 +54,11 @@ export function shell(role, title, tagline) {
   const outer = el('div', 'app-shell');
   const header = el('header', 'app-header');
   const brand = el('div', 'app-brand');
-  const logo = el('span', 'brand-glyph'); logo.append(svgIcon('code'));
+  const logo = el('span', 'brand-glyph');
+  logo.append(svgIcon(role === 'student' ? 'book' : 'code'));
   brand.append(logo, el('span', 'brand-name', 'ClassTime'), el('span', 'role-tag', title));
   const detail = el('div', 'header-detail');
-  const offline = el('span', 'offline-marker');
-  offline.append(svgIcon('offline'), el('span', '', '오프라인'));
-  detail.append(offline, el('span', 'header-tagline', tagline));
+  detail.append(el('span', 'header-tagline', tagline));
   header.append(brand, detail);
   const host = el('div', 'toast-host'); host.id = 'toast-host';
   outer.append(header, host);

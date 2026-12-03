@@ -1,0 +1,223 @@
+import { api, el, toast } from './dom.mjs';
+import { svgIcon } from './icons.mjs';
+
+const SHORT = {
+  'claude-code-cli': 'Claude Code CLI',
+  'codex-cli': 'Codex CLI',
+  chatgpt: 'ChatGPT 요금제',
+  openrouter: 'OpenRouter',
+  cloudflare: 'Workers AI',
+  gemini: 'Google AI Studio'
+};
+const EFFORT_HINTS = { low: '가장 빠름', medium: '빠르고 무난함', high: '가장 꼼꼼함 (권장)' };
+const shortEffort = label => String(label).split(/\s*[·(]/)[0].trim();
+
+export function createAiModelPicker({
+  initialStatus = null, onRemember, onSettings = () => {}, onPaint = () => {}, preferConnected = false
+}) {
+  let status = initialStatus, disabled = false;
+  const choice = { provider: '', model: '', effort: 'high', modelLabel: '', effortLabel: '', effortShort: '' };
+  const root = el('div', 'aia-picker');
+  const button = el('button', 'aia-chip');
+  button.type = 'button';
+  button.setAttribute('aria-haspopup', 'menu');
+  button.setAttribute('aria-expanded', 'false');
+  button.title = 'AI·모델·노력 레벨 선택';
+  const modelLabel = el('span', 'aia-chip-model', '모델');
+  const effortLabel = el('span', 'aia-chip-effort');
+  button.append(modelLabel, effortLabel, svgIcon('expand'));
+  const menu = el('div', 'aia-menu');
+  menu.setAttribute('role', 'menu');
+  menu.setAttribute('aria-label', 'AI·모델·노력 레벨');
+  menu.hidden = true;
+  root.append(button, menu);
+
+  function modelsOf(provider) {
+    if (!provider) return [];
+    const models = [...provider.models];
+    const selected = status.preferences.models[provider.id];
+    if (selected && !models.some(([id]) => id === selected)) models.unshift([selected, selected]);
+    return models;
+  }
+
+  function paint() {
+    if (!status?.providers?.length) return;
+    const preferences = status.preferences;
+    const preferred = status.providers.find(item => item.id === preferences.provider);
+    const provider = preferConnected && !preferred?.loggedIn
+      ? status.providers.find(item => item.loggedIn) || preferred || status.providers[0]
+      : preferred || status.providers[0];
+    const models = modelsOf(provider);
+    choice.provider = provider.id;
+    choice.model = preferences.models[provider.id] || models[0]?.[0] || '';
+    choice.modelLabel = models.find(([id]) => id === choice.model)?.[1]
+      || (provider.kind === 'oauth' ? 'ChatGPT' : SHORT[provider.id] || provider.label);
+    choice.effort = preferences.effort;
+    choice.effortLabel = status.efforts.find(([id]) => id === choice.effort)?.[1] || choice.effort;
+    choice.effortShort = shortEffort(choice.effortLabel);
+    choice.providerName = SHORT[provider.id] || provider.label;
+    choice.providerKind = provider.kind;
+    choice.loggedIn = provider.loggedIn;
+    modelLabel.textContent = provider.loggedIn
+      ? choice.modelLabel : `${SHORT[provider.id] || provider.label} · 연결 필요`;
+    effortLabel.textContent = provider.loggedIn ? choice.effortShort : '';
+    button.classList.toggle('needs-connect', !provider.loggedIn);
+    button.disabled = disabled;
+    onPaint(choice, provider);
+    if (!menu.hidden) paintMenu();
+  }
+
+  function item(label, { checked = false, hint = '', badge = '', onPick }) {
+    const entry = el('button', 'aia-menu-item');
+    entry.type = 'button';
+    entry.setAttribute('role', 'menuitemradio');
+    entry.setAttribute('aria-checked', String(checked));
+    const text = el('span', 'aia-menu-text');
+    text.append(el('span', 'aia-menu-label', label));
+    if (hint) text.append(el('span', 'aia-menu-hint', hint));
+    const mark = el('span', 'aia-menu-check');
+    if (checked) mark.append(svgIcon('check'));
+    entry.append(text);
+    if (badge) entry.append(el('span', 'aia-menu-badge', badge));
+    entry.append(mark);
+    entry.addEventListener('click', onPick);
+    return entry;
+  }
+
+  async function remember(change) {
+    try {
+      status = await onRemember(change);
+      paint();
+    } catch (error) {
+      toast(String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 'error');
+    }
+  }
+
+  function close({ focus = false } = {}) {
+    if (menu.hidden) return;
+    menu.hidden = true;
+    button.setAttribute('aria-expanded', 'false');
+    button.classList.remove('is-open');
+    if (focus) button.focus();
+  }
+
+  function paintMenu() {
+    const provider = status.providers.find(item => item.id === choice.provider);
+    const services = el('div', 'aia-menu-section');
+    services.append(el('p', 'aia-menu-title', 'AI 서비스'));
+    for (const service of status.providers) {
+      services.append(item(SHORT[service.id] || service.label, {
+        checked: service.id === choice.provider,
+        hint: service.kind === 'managed' ? '학교 AI 서버로 사용'
+          : service.id === 'openrouter' ? '무료 모델로 사용'
+            : service.kind === 'oauth' ? '내 ChatGPT 구독으로 사용'
+              : service.kind === 'cli' ? '설치된 CLI로 사용'
+                : 'Google AI Studio API 키로 사용',
+        badge: service.loggedIn ? '' : '연결 필요',
+        onPick: () => {
+          if (!service.loggedIn) { close(); onSettings(); return; }
+          if (service.id !== choice.provider) remember({ provider: service.id });
+        }
+      }));
+    }
+
+    const models = el('div', 'aia-menu-section');
+    models.append(el('p', 'aia-menu-title', '모델'));
+    const modelOptions = modelsOf(provider);
+    if (!modelOptions.length) models.append(el('p', 'aia-menu-empty',
+      provider?.kind === 'oauth' ? 'ChatGPT에 연결하면 모델이 표시됩니다.' : '모델 없음'));
+    for (const [id, label] of modelOptions) {
+      models.append(item(label, {
+        checked: id === choice.model,
+        onPick: () => {
+          if (id !== choice.model) remember({ models: { [choice.provider]: id } });
+          close();
+        }
+      }));
+    }
+
+    const efforts = el('div', 'aia-menu-section');
+    efforts.append(el('p', 'aia-menu-title', '노력 레벨'));
+    const scale = el('div', 'aia-effort');
+    scale.setAttribute('role', 'radiogroup');
+    scale.setAttribute('aria-label', '노력 레벨');
+    const index = status.efforts.findIndex(([id]) => id === choice.effort);
+    scale.style.setProperty('--count', status.efforts.length);
+    scale.style.setProperty('--index', Math.max(0, index));
+    scale.append(el('span', 'aia-effort-thumb'));
+    for (const [id, label] of status.efforts) {
+      const option = el('button', 'aia-effort-option', shortEffort(label));
+      option.type = 'button';
+      option.setAttribute('role', 'radio');
+      option.setAttribute('aria-checked', String(id === choice.effort));
+      option.title = label;
+      option.setAttribute('aria-label', label);
+      option.addEventListener('click', () => {
+        if (id !== choice.effort) {
+          scale.style.setProperty('--index', status.efforts.findIndex(([effort]) => effort === id));
+          remember({ effort: id });
+        }
+      });
+      scale.append(option);
+    }
+    efforts.append(scale, el('p', 'aia-menu-hint aia-effort-hint',
+      `${choice.effortShort}: ${EFFORT_HINTS[choice.effort] || ''}. 높을수록 정확하지만 느리고 사용량이 늘어납니다.`));
+
+    const settings = el('button', 'aia-menu-link');
+    settings.type = 'button';
+    settings.append(svgIcon('settings'), el('span', '', 'AI 계정 연결 · 기본값 설정'));
+    settings.addEventListener('click', () => { close(); onSettings(); });
+    const children = [services, models];
+    if (provider?.kind !== 'managed') children.push(efforts);
+    if (provider?.kind === 'oauth' && provider.loggedIn) {
+      const usage = el('button', 'aia-menu-link');
+      usage.type = 'button';
+      usage.append(svgIcon('chart'), el('span', '', 'ChatGPT 사용량 관리'));
+      usage.addEventListener('click', () => {
+        close();
+        api.invoke('ai:open-usage').catch(error => toast(error.message, 'error'));
+      });
+      children.push(usage);
+    }
+    children.push(settings);
+    menu.replaceChildren(...children);
+  }
+
+  function open() {
+    if (!status || disabled) return;
+    paintMenu();
+    menu.hidden = false;
+    button.setAttribute('aria-expanded', 'true');
+    button.classList.add('is-open');
+    if (!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      menu.classList.remove('is-entering');
+      void menu.offsetWidth;
+      menu.classList.add('is-entering');
+    }
+    menu.querySelector('[aria-checked="true"]')?.focus();
+  }
+
+  button.addEventListener('click', () => menu.hidden ? open() : close());
+  menu.addEventListener('keydown', event => {
+    if (event.key === 'Escape') { event.stopPropagation(); close({ focus: true }); return; }
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    event.preventDefault();
+    const items = [...menu.querySelectorAll('button')];
+    const index = items.indexOf(document.activeElement);
+    items[(index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
+  });
+  const outside = event => {
+    if (!menu.hidden && !root.contains(event.target)) close();
+  };
+  globalThis.addEventListener?.('pointerdown', outside, true);
+
+  return {
+    element: root,
+    button,
+    choice,
+    setStatus(value) { status = value; paint(); },
+    setDisabled(value) { disabled = !!value; button.disabled = disabled; if (disabled) close(); },
+    close,
+    dispose() { globalThis.removeEventListener?.('pointerdown', outside, true); }
+  };
+}
