@@ -19,4 +19,11 @@ function createNativeDialogs(dialog, { title, icon, getFocusedWindow }) {
   return { showMessageBox, confirm };
 }
 
-module.exports = { createNativeDialogs };
+async function showSavedFile(dialog, shell, filename, message, nextStep) {
+  if (!shell) return;
+  const { response } = await dialog.showMessageBox({ type: 'info', message,
+    detail: `${filename}\n\n${nextStep}`, buttons: ['폴더 열기', '닫기'], defaultId: 1, cancelId: 1 });
+  if (response === 0) shell.showItemInFolder(filename);
+}
+
+module.exports = { createNativeDialogs, showSavedFile };

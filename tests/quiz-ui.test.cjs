@@ -54,7 +54,9 @@ test('교사: [문제 추가]에서 객관식·빈칸·단답형을 고르고 �
     const dialog = host.find(node => node.tag === 'dialog' && node.open);
     const submit = dialog.find(node => node.textContent === '추가');
     const languages = dialog.find(node => node.className === 'add-problem-languages');
-    assert.equal(submit.disabled, true, '코드 작성은 언어를 골라야 추가할 수 있음');
+    // Code problems start from the lesson's language (Java here), so [추가] is ready right away.
+    assert.equal(dialog.find(node => node.tag === 'button' && node.children.some(child => child.textContent === 'Java')).getAttribute('aria-checked'), 'true', '수업 언어를 미리 고름');
+    assert.equal(submit.disabled, false, '언어가 미리 골라져 있어 바로 추가할 수 있음');
     assert.equal(languages.hidden, false);
     await click(dialog.find(node => node.tag === 'button' && hasText(node, format)));
     assert.equal(submit.disabled, false, `${format}은 언어 없이 추가`);

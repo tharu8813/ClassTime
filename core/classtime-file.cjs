@@ -7,6 +7,7 @@
 // fresh  : body = gzip(JSON { workspace, distribution })          header.bodyHash = sha256(body)
 // locked : body = AES-256-GCM(gzip(JSON data)) under a random data key (DEK). The DEK is wrapped by a
 //          scrypt key from name + password, and (optionally) for the teacher's recovery key (X25519).
+//          Format 3 appends a fresh lesson file, containing only the teacher's public material.
 const crypto = require('node:crypto');
 const { gzipSync, gunzipSync } = require('node:zlib');
 const { normalizeWorkspace } = require('./workspace.cjs');
@@ -14,8 +15,10 @@ const { AI_NOTICE } = require('./ai-guard.cjs');
 
 const MAGIC = Buffer.from('CLASSTIME', 'ascii');
 const FORMAT = 2;
+const RESET_FORMAT = 3;
 const KIND = 'classtime.lesson';
 const LIMITS = Object.freeze({ header: 256 * 1024, body: 80_000_000, expanded: 200_000_000 });
+const MAX_FILE_SIZE = 2 * (MAGIC.length + 5 + LIMITS.header + LIMITS.body);
 // New passwords are wrapped with N = 2^16 (about twice the work of 2^15 per guess): the 4-character minimum stays,
 // but trying every short password against a copied file takes longer. Files keep the cost they were saved with.
 const SCRYPT = Object.freeze({ N: 1 << 16, r: 8, p: 1 });
@@ -30,34 +33,40 @@ class AuthError extends Error { constructor() { super('이름 또는 비밀번�
 
 function isClassTimeFile(buffer) { return Buffer.isBuffer(buffer) && buffer.length > MAGIC.length + 5 && buffer.subarray(0, MAGIC.length).equals(MAGIC); }
 
-function encode(header, body) {
+function encode(header, body, resetSource = null) {
   // The AI-assistant notice (core/ai-guard.cjs) comes first in the plaintext header of every .classtime file.
   const { notice, ...rest } = header;
   const json = Buffer.from(JSON.stringify({ notice: AI_NOTICE, ...rest }), 'utf8');
   assert(json.length <= LIMITS.header && body.length <= LIMITS.body, '수업 파일이 너무 큽니다.');
   const prefix = Buffer.alloc(MAGIC.length + 5);
-  MAGIC.copy(prefix); prefix.writeUInt8(FORMAT, MAGIC.length); prefix.writeUInt32BE(json.length, MAGIC.length + 1);
-  return Buffer.concat([prefix, json, body]);
+  MAGIC.copy(prefix); prefix.writeUInt8(resetSource ? RESET_FORMAT : FORMAT, MAGIC.length); prefix.writeUInt32BE(json.length, MAGIC.length + 1);
+  return Buffer.concat(resetSource ? [prefix, json, body, resetSource] : [prefix, json, body]);
 }
 
 /** Header and body of a .classtime file, checked for shape and size (not decrypted). */
 function parse(buffer) {
-  buffer = Buffer.from(buffer);
+  if (!Buffer.isBuffer(buffer)) buffer = Buffer.from(buffer);
   assert(isClassTimeFile(buffer), 'ClassTime 수업 파일(.classtime)이 아닙니다.');
   const version = buffer.readUInt8(MAGIC.length);
-  assert(version === FORMAT, version > FORMAT ? '더 새로운 ClassTime에서 만든 파일입니다. 프로그램을 업데이트하세요.' : '지원하지 않는 수업 파일 버전입니다.');
+  assert(version === FORMAT || version === RESET_FORMAT, version > RESET_FORMAT ? '더 새로운 ClassTime에서 만든 파일입니다. 프로그램을 업데이트하세요.' : '지원하지 않는 수업 파일 버전입니다.');
   const length = buffer.readUInt32BE(MAGIC.length + 1), start = MAGIC.length + 5;
   assert(length > 0 && length <= LIMITS.header && start + length <= buffer.length, '수업 파일 헤더가 손상되었습니다.');
   let header;
   try { header = JSON.parse(buffer.subarray(start, start + length).toString('utf8')); } catch { throw new Error('수업 파일 헤더가 손상되었습니다.'); }
-  const body = buffer.subarray(start + length);
   assert(header && header.kind === KIND && ['fresh', 'locked'].includes(header.state), '수업 파일 형식이 올바르지 않습니다.');
   assert(isUuid(header.workspaceId) || /^[\w-]{1,100}$/.test(header.workspaceId || ''), '수업 ID 오류');
   assert(typeof header.title === 'string' && header.title.length <= 200, '수업 제목 오류');
+  let body = buffer.subarray(start + length), resetSource = null;
+  if (version === RESET_FORMAT) {
+    const size = header.resetSourceSize;
+    assert(header.state === 'locked' && Number.isInteger(size) && size > 0 && size < body.length && size <= MAX_FILE_SIZE / 2, '초기 수업 데이터 크기 오류');
+    resetSource = body.subarray(body.length - size);
+    body = body.subarray(0, body.length - size);
+  }
   assert(body.length > 0 && body.length <= LIMITS.body, '수업 파일 본문 크기 오류');
   if (header.state === 'fresh') assert(header.bodyHash === sha(body), '수업 파일이 손상되었습니다(내용 해시 불일치).');
   else checkStudentHeader(header.student);
-  return { header, body };
+  return { header, body, resetSource };
 }
 
 function checkStudentHeader(student) {
@@ -74,7 +83,7 @@ function checkStudentHeader(student) {
 // ------------------------------------------------------------------------------------------- fresh
 function publicOnly(workspace) {
   for (const lesson of workspace.lessons) for (const problem of lesson.problems) {
-    assert(!problem.teacherNotes, '교사 전용 정보가 들어 있는 수업 파일입니다.');
+    assert(!problem.teacherNotes && !problem.referenceCode, '교사 전용 정보가 들어 있는 수업 파일입니다.');
     // 객관식·빈칸·단답형 answers are sealed (core/quiz.cjs sealQuiz) before a lesson is distributed.
     assert(!problem.quiz || problem.quiz.sealed, '정답이 그대로 들어 있는 수업 파일입니다.');
   }
@@ -158,9 +167,12 @@ async function wrapForPassword(dek, name, password, kdfOptions = SCRYPT) {
 function encodeLocked(header, dek, data) {
   assert(keyId(dek) === header.student.keyId, '데이터 키 불일치');
   const sealed = seal(dek, gzipSync(Buffer.from(JSON.stringify(data), 'utf8')), bodyAad(header));
-  const next = { ...header, state: 'locked', savedAt: new Date().toISOString(), student: { ...header.student, cipher: { alg: 'aes-256-gcm', iv: sealed.iv, tag: sealed.tag } } };
+  const { workspace, distribution } = data.session;
+  const resetSource = encodeFresh({ workspace, distribution, recoveryKey: header.recoveryKey });
+  const next = { ...header, state: 'locked', title: workspace.title, distributionId: distribution.id, contentVersion: distribution.metadata?.contentVersion ?? 1,
+    savedAt: new Date().toISOString(), resetSourceSize: resetSource.length, student: { ...header.student, cipher: { alg: 'aes-256-gcm', iv: sealed.iv, tag: sealed.tag } } };
   delete next.bodyHash;
-  return encode(next, sealed.data);
+  return encode(next, sealed.data, resetSource);
 }
 
 /**
@@ -239,5 +251,5 @@ function verify(publicKey, signature, fields) {
   } catch { return false; }
 }
 
-module.exports = { MAGIC, FORMAT, KIND, LIMITS, SCRYPT, AuthError, isClassTimeFile, parse, encodeFresh, readFresh, lockFresh,
+module.exports = { MAGIC, FORMAT, KIND, LIMITS, MAX_FILE_SIZE, SCRYPT, AuthError, isClassTimeFile, parse, encodeFresh, readFresh, lockFresh,
   unlockWithPassword, decrypt, encodeLocked, rewrap, rekey, recoverKey, createRecoveryKeyPair, keyId, sign, verify, normalizeName, checkPassword, PASSWORD_PATTERN };

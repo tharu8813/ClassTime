@@ -14,7 +14,7 @@ async function createSubmission(session, signer = null) {
   assert(!signer || signer.id === session.profile.id, '제출 학생과 서명 키가 맞지 않습니다.');
   const workspace = structuredClone(session.workspace), missingLibraries = workspace.libraries.map(({ id, name, sha256, purpose }) => ({ id, name, sha256, purpose }));
   workspace.libraries = [];
-  for (const lesson of workspace.lessons) for (const problem of lesson.problems) { problem.libraryIds = []; problem.teacherNotes = ''; }
+  for (const lesson of workspace.lessons) for (const problem of lesson.problems) { problem.libraryIds = []; problem.teacherNotes = ''; delete problem.referenceCode; }
   const entries = [{ path: 'profile.json', data: JSON.stringify(session.profile) },
     { path: 'progress.json', data: JSON.stringify({ schemaVersion: 1, workspace, progress: session.progress, conflicts: session.conflicts, archived: session.archived, missingLibraries }) }];
   for (const lesson of session.workspace.lessons) for (const problem of lesson.problems) for (const file of sources(session, problem)) entries.push({ path: `submission/${problem.id}/${file.id}.java`, data: file.content });
@@ -39,7 +39,7 @@ async function readSubmission(buffer) {
   const distribution = { id: decoded.manifest.metadata.distributionId, contentHash: decoded.manifest.metadata.distributionHash, metadata: { workspaceId: workspace.id, contentVersion: decoded.manifest.metadata.contentVersion } };
   const session = newSession(student, workspace, distribution), expected = new Set(['profile.json', 'progress.json']);
   for (const lesson of workspace.lessons) for (const problem of lesson.problems) {
-    assert(!problem.teacherNotes, '제출의 교사 전용 데이터 오류');
+    assert(!problem.teacherNotes && !problem.referenceCode, '제출의 교사 전용 데이터 오류');
     for (const file of problemFiles(problem)) {
       const key = `submission/${problem.id}/${file.id}.java`; expected.add(key);
       const data = decoded.entries.get(key); assert(data && data.length <= 600000, '제출 소스 누락/크기 오류');

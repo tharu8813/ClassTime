@@ -102,12 +102,22 @@ function recoverPending(session) {
 }
 function feedback(result, level) {
   const visible = structuredClone(result);
-  // Answer rows name the slot (which blank), not the correct text, so basic feedback keeps them.
+  // minimal is the only level that hides why a run failed. basic (the default) keeps each test's
+  // actual and expected output, because every test is already in the student file.
+  if (level === 'minimal') {
+    delete visible.score; delete visible.quiz;
+    visible.details = (visible.details || []).filter(d => d.stage === 'compile').map(d => ({ stage: d.stage, stderr: d.stderr, error: d.error, passed: d.passed }));
+    return visible;
+  }
+  if (level !== 'basic') return visible;
   const answers = (visible.details || []).filter(d => d.stage === 'answer').map(({ stage, label, passed, stderr }) => ({ stage, label, passed, ...(stderr ? { stderr } : {}) }));
-  if (level === 'minimal') { delete visible.score; delete visible.quiz; visible.details = visible.details.filter(d => d.stage === 'compile'); }
-  if (['minimal', 'basic'].includes(level)) visible.details = visible.details.filter(d => d.stage === 'compile').map(d => ({ stage: d.stage, stderr: d.stderr, error: d.error, passed: d.passed }));
-  else if (level === 'detailed') visible.details = visible.details.map(({ expectedOutput, stdout, database, ...rest }) => ({ ...rest, ...(database ? { database: { passed: database.passed } } : {}) }));
-  if (level === 'basic') visible.details.push(...answers);
+  visible.details = (visible.details || []).filter(d => d.stage !== 'answer').map(d => ({
+    id: d.id, stage: d.stage, passed: d.passed, stderr: d.stderr, error: d.error,
+    stdout: d.stdout, expectedOutput: d.expectedOutput, compareOutput: d.compareOutput,
+    timedOut: d.timedOut, memoryLimited: d.memoryLimited, canceled: d.canceled, exitCode: d.exitCode,
+    ...(d.database ? { database: { passed: d.database.passed } } : {})
+  }));
+  visible.details.push(...answers);
   return visible;
 }
 function updateSession(session, incoming, distribution) {
@@ -117,7 +127,9 @@ function updateSession(session, incoming, distribution) {
   for (const lesson of incoming.lessons) for (const problem of lesson.problems) {
     const archived = [...(session.archived || [])].reverse().find(a => a.problem?.id === problem.id);
     const old = oldProblems.get(problem.id) || archived?.problem; if (!old) continue;
+    const unlocked = fresh.progress[problem.id].unlocked;
     fresh.progress[problem.id] = structuredClone(session.progress[problem.id] || archived.progress);
+    fresh.progress[problem.id].unlocked ||= unlocked;
     const oldFiles = new Map(problemFiles(old).map(f => [f.id, f]));
     for (const file of problemFiles(problem)) {
       const previous = oldFiles.get(file.id); if (!previous) continue;
@@ -159,6 +171,10 @@ function applyProjectScan(session, problemId, { codes, snapshot }, syncedAt = ne
   const missingChanged = JSON.stringify(previous?.missing || []) !== JSON.stringify(snapshot.missing || []);
   session.projects[problem.id] = { files: snapshot.files, missing: snapshot.missing || [], skipped: snapshot.skipped || [], syncedAt };
   updateCodes(session, codes);
+  if (missingChanged && session.progress[problemId].currentPassed) {
+    session.progress[problemId].currentPassed = false;
+    session.progress[problemId].needsCheck = true;
+  }
   return before !== sourceHash(solutionFiles(session, problem)) || missingChanged || !previous;
 }
 /**

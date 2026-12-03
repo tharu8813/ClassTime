@@ -199,3 +199,31 @@ test('실제 Monaco provider에 변수/멤버/자동 import 전달', async () =>
   assert.ok(cls);
   assert.ok(cls.additionalTextEdits?.[0]?.text.includes('import java.util.Scanner'));
 });
+
+test('배열 원소와 메서드 반환값의 연쇄 추천', async () => {
+  assert.ok(has(await suggest('class Main { void run() { String[] words = new String[1]; words[0].toU'), 'toUpperCase'));
+  assert.ok(has(await suggest('class Main { String getName() { return "A"; } void run() { getName().sub'), 'substring'));
+  assert.ok(has(await suggest('Files.readString(path).tri'), 'trim'));
+});
+
+test('같은 파일의 부모 멤버와 super를 추천', async () => {
+  const child = 'class Parent { String title; void greet() {} } class Child extends Parent {} class Main { void run() { Child c = new Child(); c.';
+  assert.ok(has(await suggest(child), 'title'));
+  assert.ok(has(await suggest(child), 'greet'));
+  assert.ok(has(await suggest('class Parent { String title; } class Child extends Parent { void run() { super.'), 'title'));
+});
+
+test('new 뒤에서 생성자를 추천하고 참조 타입에 toString을 추천', async () => {
+  const created = await suggest('class Main { void run() { new Sca');
+  assert.ok(created.some(item => item.insertText.includes('Scanner(${1:System.in})') && item.snippet && item.importClass === 'Scanner'));
+  assert.ok(has(await suggest('class Box {} class Main { void run() { Box box = new Box(); box.toS'), 'toString'));
+  assert.equal(has(await suggest('Integer value = 1; value.pa'), 'parseInt'), false);
+  assert.ok(has(await suggest('Integer value = 1; value.int'), 'intValue'));
+});
+
+test('Queue와 직접 작성한 생성자를 추천', async () => {
+  assert.ok(has(await suggest('Queue<String> jobs = new LinkedList<>(); jobs.po'), 'poll'));
+  const ctor = await suggest('class Student { Student(String name) { } void run() { new Stu');
+  assert.ok(ctor.some(item => item.label.startsWith('Student(String name)') && item.insertText.includes('${1:name}')));
+  assert.equal(ctor.some(item => item.label === 'Student()'), false);
+});

@@ -90,6 +90,7 @@ class Gradebook {
         const latest = this.latestVerification(row.id);
         const session = JSON.parse(document), stored = JSON.parse(manifest);
         return { ...row, profile: session.profile, signature: stored.signature || 'unsigned', promptGuard: promptGuard(stored, session).length, summary: latest?.summary || null,
+          criteria: latest?.criteria || null, previousScore: latest?.previousScore ?? null,
           problems: (latest?.problems || []).map(({ problemId, state, score, maxScore, error }) => ({ problemId, state: state || null, score, maxScore: maxScore ?? null, error: error || null })) };
       });
     const official = new Map();
@@ -128,6 +129,19 @@ class Gradebook {
     const publicKey = previous ? JSON.parse(previous.document).publicKey : undefined;
     this.db.prepare('INSERT INTO students VALUES(?, ?, ?) ON CONFLICT(id) DO UPDATE SET document = excluded.document').run(checked.id, JSON.stringify({ ...checked, ...(publicKey ? { publicKey } : {}) }), 'approved');
     return checked;
+  }
+  /**
+   * Forget the pinned submission key after the teacher has confirmed the student's new .classtime file
+   * (a lost or replaced file makes a new key). The next signed submission sets the key again; older
+   * submissions signed with the previous key are then shown as "key-changed".
+   */
+  resetStudentKey(id) {
+    const row = this.db.prepare('SELECT document FROM students WHERE id = ?').get(id);
+    if (!row) throw new Error('학생 기록이 없습니다.');
+    const document = JSON.parse(row.document);
+    delete document.publicKey;
+    this.db.prepare('UPDATE students SET document = ? WHERE id = ?').run(JSON.stringify(document), id);
+    return { id };
   }
   studentDeletionInfo(id) {
     const row = this.db.prepare('SELECT document FROM students WHERE id = ?').get(id);

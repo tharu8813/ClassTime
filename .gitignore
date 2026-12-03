@@ -5,6 +5,8 @@ native-bin/
 .ui-smoke/
 dist/
 release/
+# Written by scripts/package-windows.cjs for the role of the next build.
+electron/build-role.json
 *.log
 .DS_Store
 vendor/jdk/*

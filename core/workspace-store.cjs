@@ -1,4 +1,6 @@
 'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { createHash } = require('node:crypto');
 const { normalizeWorkspace } = require('./workspace.cjs');
@@ -8,6 +10,8 @@ const { materialize, backupPath } = require('./workspace-files.cjs');
 function rollback(db) { try { db.exec('ROLLBACK'); } catch { /* already rolled back */ } }
 
 const APPLICATION_ID = 0x43545753; // CTWS, a teacher's local database, never a student package.
+const AUTOSAVE_WINDOW_MS = 120_000;
+const KEEP_REVISIONS = 80;
 const hash = text => createHash('sha256').update(text).digest('hex');
 // Drop JAR payloads before parsing so a history view does not materialize multi-megabyte libraries.
 function outlineFromDocument(document) {
@@ -25,8 +29,9 @@ function outlineFromDocument(document) {
 }
 
 class WorkspaceStore {
-  constructor(filename, { create = false, readOnly = !create } = {}) {
+  constructor(filename, { create = false, readOnly = !create, keyring = null } = {}) {
     this.filename = filename;
+    this.keyring = keyring;
     this.db = new DatabaseSync(filename, { readOnly, enableForeignKeyConstraints: true });
     try {
       this.db.exec('PRAGMA busy_timeout = 3000; PRAGMA trusted_schema = OFF; PRAGMA synchronous = FULL;');
@@ -129,16 +134,48 @@ class WorkspaceStore {
         materialize(this.filename, workspace, current.revision, current.digest);
         this.db.exec('COMMIT'); return this.decode(current);
       }
-      const inserted = this.db.prepare('INSERT INTO revisions(workspace_id, document, digest, created_at, reason, outline) VALUES (?, ?, ?, ?, ?, ?)')
-        .run(workspace.id, document, hash(document), new Date().toISOString(), reason, JSON.stringify(outlineFromDocument(document)));
-      const revision = Number(inserted.lastInsertRowid);
-      // Publish source files before committing the pointer. An interrupted save can only
-      // leave an unreferenced directory, never a committed document with missing sources.
-      materialize(this.filename, workspace, revision, hash(document));
-      this.db.prepare('INSERT INTO current VALUES(1, ?) ON CONFLICT(singleton) DO UPDATE SET revision = excluded.revision').run(revision);
+      const digest = hash(document);
+      const outline = JSON.stringify(outlineFromDocument(document));
+      // Typing bursts reuse the open autosave instead of copying the whole workspace every pause.
+      // created_at stays put, so the next autosave after the window starts a new revision.
+      const reuse = reason === 'autosave' && current?.reason === 'autosave' && Date.now() - Date.parse(current.created_at) < AUTOSAVE_WINDOW_MS;
+      let revision, previousDigest = null;
+      if (reuse) {
+        revision = current.revision; previousDigest = current.digest;
+        materialize(this.filename, workspace, revision, digest);
+        this.db.prepare('UPDATE revisions SET document = ?, digest = ?, outline = ? WHERE revision = ?').run(document, digest, outline, revision);
+      } else {
+        const inserted = this.db.prepare('INSERT INTO revisions(workspace_id, document, digest, created_at, reason, outline) VALUES (?, ?, ?, ?, ?, ?)')
+          .run(workspace.id, document, digest, new Date().toISOString(), reason, outline);
+        revision = Number(inserted.lastInsertRowid);
+        // Publish source files before committing the pointer. An interrupted save can only
+        // leave an unreferenced directory, never a committed document with missing sources.
+        materialize(this.filename, workspace, revision, digest);
+        this.db.prepare('INSERT INTO current VALUES(1, ?) ON CONFLICT(singleton) DO UPDATE SET revision = excluded.revision').run(revision);
+      }
       this.db.exec('COMMIT');
+      try {
+        if (previousDigest && previousDigest !== digest) this.removeSnapshot(revision, previousDigest);
+        if (!reuse) this.pruneRevisions();
+      } catch { /* a committed save stays committed if an old snapshot cannot be deleted */ }
       return { workspace: JSON.parse(document), revision };
     } catch (error) { rollback(this.db); throw error; }
+  }
+  removeSnapshot(revision, digest) {
+    const dir = path.join(`${this.filename}.files`, `${revision}-${digest}`);
+    const root = path.resolve(`${this.filename}.files`);
+    if (!path.resolve(dir).startsWith(root + path.sep)) return;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  pruneRevisions() {
+    const stale = this.db.prepare(`SELECT revision, digest FROM revisions WHERE revision NOT IN (
+      SELECT revision FROM revisions ORDER BY revision DESC LIMIT ${KEEP_REVISIONS})`).all();
+    if (!stale.length) return;
+    const current = this.db.prepare('SELECT revision FROM current WHERE singleton = 1').get()?.revision;
+    const drop = stale.filter(row => row.revision !== current);
+    if (!drop.length) return;
+    this.db.prepare(`DELETE FROM revisions WHERE revision IN (${drop.map(() => '?').join(',')})`).run(...drop.map(row => row.revision));
+    for (const row of drop) this.removeSnapshot(row.revision, row.digest);
   }
   restore(revision, expectedRevision) {
     if (!Number.isSafeInteger(revision) || revision < 1) throw new Error('복원 버전 오류');
@@ -156,23 +193,76 @@ class WorkspaceStore {
     if (manifest.kind !== 'classtime.distribution' || manifest.metadata.workspaceId !== current.workspace.id) throw new Error('배포 식별 정보 오류');
     this.db.prepare('INSERT INTO deployments VALUES (?, ?, ?, ?, ?, ?)').run(manifest.id, manifest.contentHash, document, hash(document), JSON.stringify(manifest), manifest.createdAt);
   }
+  removeDeployment(manifest) {
+    this.db.prepare('DELETE FROM deployments WHERE id = ? AND content_hash = ?').run(manifest.id, manifest.contentHash);
+  }
   /**
-   * The workspace's recovery key pair (docs/FILE_FORMAT.md): its public key goes into every distributed .classtime,
-   * so the teacher can reset a student's forgotten password. Made on first use; the private key never leaves this file.
+   * The recovery key pair (docs/FILE_FORMAT.md): its public key goes into every distributed .classtime, so the
+   * teacher can reset a student's forgotten password. The private key is the one secret that opens every student
+   * file, so it is encrypted with the OS protected store (DPAPI on Windows) when one is available. The public key
+   * stays readable: publishing, and moving the database to another PC, still work; only password reset needs the
+   * original PC and Windows account.
    */
-  recoveryKey() {
-    this.db.exec('CREATE TABLE IF NOT EXISTS secrets(name TEXT PRIMARY KEY, document TEXT NOT NULL) STRICT');
+  encodeRecoveryKey(pair) {
+    if (!this.keyring?.available?.()) return JSON.stringify({ ...pair, protected: false });
+    const cipher = this.keyring.encrypt(Buffer.from(pair.privateKey, 'utf8'));
+    return JSON.stringify({ ...pair, privateKey: Buffer.from(cipher).toString('base64'), protected: true });
+  }
+  decodeRecoveryKey(document) {
+    const pair = JSON.parse(document);
+    if (!pair?.protected) return pair;
+    if (!this.keyring?.available?.()) {
+      throw new Error('복구 키가 이 PC의 보호 저장소에 묶여 있어 지금 열 수 없습니다. 복구 키를 만든 Windows 계정으로 로그인했는지 확인하세요.');
+    }
+    try { return { ...pair, privateKey: this.keyring.decrypt(Buffer.from(pair.privateKey, 'base64')).toString('utf8') }; }
+    catch { throw new Error('복구 키를 이 PC의 보호 저장소로 풀 수 없습니다. 복구 키를 만든 Windows 계정으로 로그인했는지 확인하세요.'); }
+  }
+  /** The stored record, creating the pair on first use. Never decrypts the private key. */
+  readRecoveryRecord() {
+    if (!this.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'secrets'").get()) {
+      this.db.exec('CREATE TABLE IF NOT EXISTS secrets(name TEXT PRIMARY KEY, document TEXT NOT NULL) STRICT');
+    }
     const row = this.db.prepare("SELECT document FROM secrets WHERE name = 'recovery'").get();
-    if (row) return JSON.parse(row.document);
+    if (row) {
+      let stored = JSON.parse(row.document);
+      // Upgrade a plaintext key made by an older build the first time this PC can protect it.
+      if (!stored.protected && this.keyring?.available?.()) {
+        const document = this.encodeRecoveryKey(stored);
+        this.db.prepare("UPDATE secrets SET document = ? WHERE name = 'recovery'").run(document);
+        stored = JSON.parse(document);
+      }
+      return stored;
+    }
     const pair = { ...require('./classtime-file.cjs').createRecoveryKeyPair(), createdAt: new Date().toISOString() };
-    this.db.prepare("INSERT INTO secrets VALUES('recovery', ?)").run(JSON.stringify(pair));
-    return pair;
+    const stored = JSON.parse(this.encodeRecoveryKey(pair));
+    this.db.prepare("INSERT INTO secrets VALUES('recovery', ?)").run(JSON.stringify(stored));
+    return stored;
+  }
+  /** Publishing needs only the public key, so a database moved to another PC can still be published from. */
+  recoveryPublicKey() {
+    const stored = this.readRecoveryRecord();
+    return { publicKey: stored.publicKey, createdAt: stored.createdAt, protected: !!stored.protected };
+  }
+  /** The full pair, decrypting the private key. Password reset uses this. */
+  recoveryKey() {
+    return this.decodeRecoveryKey(JSON.stringify(this.readRecoveryRecord()));
   }
   /** The recovery key if one was made (read-only stores do not create one). */
   existingRecoveryKey() {
     if (!this.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'secrets'").get()) return null;
     const row = this.db.prepare("SELECT document FROM secrets WHERE name = 'recovery'").get();
-    return row ? JSON.parse(row.document) : null;
+    return row ? this.decodeRecoveryKey(row.document) : null;
+  }
+  /** Encrypt a plaintext recovery key made by an older build, when this PC has a protected store. */
+  protectRecoveryKey() {
+    if (!this.keyring?.available?.()) return false;
+    if (!this.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'secrets'").get()) return false;
+    const row = this.db.prepare("SELECT document FROM secrets WHERE name = 'recovery'").get();
+    if (!row) return false;
+    const stored = JSON.parse(row.document);
+    if (stored?.protected) return false;
+    this.db.prepare("UPDATE secrets SET document = ? WHERE name = 'recovery'").run(this.encodeRecoveryKey(stored));
+    return true;
   }
   deployment(id, contentHash) {
     if (this.db.prepare('PRAGMA user_version').get().user_version === 1) return null;
@@ -183,13 +273,13 @@ class WorkspaceStore {
 }
 
 // Read-only validation comes before reopening for writes, so a failed open changes nothing.
-function openWorkspace(filename) {
-  const store = new WorkspaceStore(filename);
+function openWorkspace(filename, options = {}) {
+  const store = new WorkspaceStore(filename, options);
   try { return store.load(); } finally { store.close(); }
 }
-function updateWorkspace(filename, operation) {
-  openWorkspace(filename);
-  const store = new WorkspaceStore(filename, { readOnly: false });
+function updateWorkspace(filename, operation, options = {}) {
+  openWorkspace(filename, options);
+  const store = new WorkspaceStore(filename, { ...options, readOnly: false });
   try { return operation(store); } finally { store.close(); }
 }
 module.exports = { WorkspaceStore, openWorkspace, updateWorkspace };

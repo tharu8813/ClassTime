@@ -1,17 +1,32 @@
-# AI 도우미 (Claude · ChatGPT · ChatGPT 요금제)
+# AI 도우미 (Claude · OpenAI · ChatGPT 요금제 · OpenRouter · Workers AI)
 
 ClassTime은 기본적으로 오프라인이지만, 교사·학생이 **앱 설정 > AI 도우미**에서 로그인하면 AI 기능을 쓸 수 있습니다.
 AI 요청은 사람이 버튼을 눌렀을 때만, 메인 프로세스에서 공식 SDK(`@anthropic-ai/sdk`, `openai`)로 보냅니다. 화면(페이지)은 계속 네트워크에 접근할 수 없고 자격 증명도 받지 않습니다. 코드 실행·채점은 오프라인 그대로입니다.
 
 ## 로그인과 설정 (`electron/ai-ipc.cjs`, `src/shared/ai-settings.mjs`)
 
-연결 방식은 세 가지이며, 모두 각 서비스의 공식 인증과 공식 API만 씁니다(비공식 API, 세션 쿠키 추출, 웹 브라우저 자동화 없음).
+각 서비스의 공식 인증과 공식 API를 씁니다.
 
 | 방식 | 인증 | 요청 |
 | --- | --- | --- |
 | ChatGPT 요금제 (`chatgpt`) | OpenAI 공식 **Sign in with ChatGPT** (OAuth 코드 + PKCE S256, 시스템 브라우저) | Responses API `POST /v1/responses` (공식 `openai` SDK, `store:false`, 스트리밍) |
 | Claude API (`claude`) | Anthropic 콘솔의 API 키 | Messages API (공식 `@anthropic-ai/sdk`) |
 | OpenAI API (`openai`) | OpenAI 플랫폼의 API 키 | Chat Completions (공식 `openai` SDK) |
+| OpenRouter (`openrouter`) | OpenRouter 공식 OAuth 코드 + PKCE S256 | OpenRouter의 OpenAI 호환 Chat Completions |
+| Cloudflare Workers AI (`cloudflare`) | 학교에서 배포한 교실 접속 키 | 학교 Worker의 Workers AI 바인딩 |
+
+OpenRouter는 만 18세 이상 교사용입니다. **앱 설정 > AI 도우미 > OpenRouter로 연결**을 눌러 브라우저에서 로그인하고 동의하면 키가 자동으로 발급되며, 앱의 보호 저장소에 보관됩니다. 기본값 `openrouter/free`로 무료 모델을 자동 선택하거나 모델 목록에서 `:free` 모델을 고를 수 있습니다. 무료 사용량 한도는 OpenRouter 계정에 적용됩니다. [연결 해제]는 이 PC의 키를 지웁니다. 발급된 키 자체는 [OpenRouter 키 관리](https://openrouter.ai/keys)에서 제거할 수 있습니다.
+
+### 학교에서 Cloudflare Workers AI 연결
+
+Cloudflare 계정이 있는 학교 관리자가 [Workers 무료 플랜](https://developers.cloudflare.com/workers-ai/platform/pricing/)에 Worker를 한 번 배포합니다. 학생과 교사는 별도의 Cloudflare 계정 없이 같은 연결을 사용할 수 있습니다. 학생은 기존대로 교사가 AI 질문을 허용한 문제에서 질문할 수 있으며, 문제 내용·질문·허용된 학생 코드가 학교 Worker와 Cloudflare로 전송됩니다. 학교의 데이터 처리 정책에 따라 사용하세요.
+
+1. [Wrangler](https://developers.cloudflare.com/workers-ai/get-started/workers-wrangler/)에서 학교 계정으로 로그인합니다. 저장소 루트에서 `npx wrangler deploy --config cloudflare/wrangler.toml`을 실행합니다.
+2. `node -p "require('node:crypto').randomBytes(32).toString('hex')"`로 교실 접속 키를 생성한 뒤, `npx wrangler secret put CLASSROOM_KEY --config cloudflare/wrangler.toml`의 입력창에 붙여 넣습니다.
+3. 학교 PC에서 ClassTime을 시작하는 관리 환경에 `CLASSTIME_WORKERS_AI_URL`(배포된 HTTPS 주소에 `/ai`를 붙인 값)과 `CLASSTIME_WORKERS_AI_KEY`(교실 접속 키)를 제공한 뒤 앱을 완전히 종료하고 다시 실행합니다. 키는 학생에게 배포하는 수업 파일이나 설치 프로그램, 저장소에 넣지 마세요. 이 키는 해당 Worker에 접속할 권한을 주므로 노출되면 Worker와 학교 PC 양쪽에서 교체합니다.
+4. **앱 설정 > AI 도우미**에서 **Cloudflare Workers AI**를 선택합니다. 연결된 상태라면 작성 도우미와 학생 AI 질문의 서비스 메뉴에서도 선택할 수 있습니다.
+
+Worker는 Workers AI 바인딩을 쓰므로 Cloudflare 계정 API 토큰을 앱이나 학교 PC에 배포할 필요가 없습니다. 기본 모델은 Llama 3.3 70B이며 출력은 요청당 최대 4,096토큰으로 제한됩니다. Workers 무료 플랜의 하루 10,000 Neurons는 운영 계정에서 공유하며, 한도가 소진되면 요청이 실패합니다.
 
 ### Sign in with ChatGPT (`core/ai/chatgpt-auth.cjs`)
 
@@ -52,9 +67,14 @@ AI 요청은 사람이 버튼을 눌렀을 때만, 메인 프로세스에서 공
 - [−]로 최소화하면 오른쪽 아래 알약 모양 버튼이 되고, 승인을 기다리는 변경이 있으면 "승인이 필요합니다"로 표시됩니다. [×]로 닫아도 대화는 남습니다. [+]는 새 대화입니다.
 - 입력창 아래 모델 버튼에서 AI 서비스·모델·노력 레벨을 고릅니다(교사 자신의 설정으로 기억됨).
 
-AI는 열린 워크스페이스 전체를 읽고 수업·문제를 추가·수정·이동·삭제합니다.
+AI는 열린 워크스페이스를 읽고 수업·문제를 추가·수정·이동·삭제합니다. 기초 문제 세트를 채우거나, 비슷한 문제를 더 넣거나, 채점 테스트와 테스트 기준 코드(교사가 테스트를 실행해 보는 완성 코드)를 작성하는 요청도 같은 창에서 처리합니다.
 - 동작: `read_workspace`, `read_lesson`, `read_problem`, `update_workspace`, `create_lesson`, `update_lesson`, `delete_lesson`, `create_problem`, `update_problem`, `delete_problem`, `move_problem`.
-- 서비스(Claude·OpenAI·ChatGPT 요금제)와 상관없이 같은 방식으로 동작합니다. 매 단계 구조화 JSON `{ message, actions[], done }`을 받아 동작을 실행하고, 결과를 다음 단계에 돌려줍니다. 요청 하나에 최대 12단계, 단계마다 동작 10개까지입니다.
+- 입력창에 `@`를 치면 수업과 문제가 뜹니다. `@수업:이름`, `@문제:이름`으로 대상을 지정하면 그 수업·문제만 이번 요청의 대상으로 넘깁니다.
+- 입력창 위 **AI가 보는 범위**에 워크스페이스 구조, 지금 연 문제, 태그가 표시됩니다. [보는 항목]을 누르면 팝업에서 문제 설명·시작 코드·채점 테스트·테스트 기준 코드·정답·힌트·예제·설정·교사 메모를 체크박스로 켜고 끌 수 있습니다. 끈 항목은 그 요청에서 AI에게 보이지 않습니다.
+- AI가 언어·분량처럼 요청이 갈리는 부분을 만나면 채팅 안에 객관식(하나 또는 여러 개)이나 서술형 질문을 띄웁니다. 답을 보내야 그 요청이 이어집니다.
+- 답변 문장은 모델이 생성하는 동안 일반 텍스트로 조금씩 이어집니다. 그 문장이 끝나면 마크다운으로 한 번만 바꿉니다. 답변이 나오는 중에도 채팅을 스크롤할 수 있고, 위로 올리면 아래의 [처음으로]로 최신 답변에 돌아갑니다.
+- 각 단계 카드에는 이번에 읽거나 쓴 항목이 나열됩니다. 워크스페이스 제목·속성, 수업 속성, 수업 안의 문제, 문제의 설명·시작 코드·채점 테스트·테스트 기준 코드·정답처럼 실제로 보거나 바꾼 항목입니다. 삭제·이동도 대상 수업과 문제를 같이 보여 줍니다. 답변 아래 목록에는 적용된 변경이 다시 모입니다.
+- 서비스(Claude·OpenAI·ChatGPT 요금제)와 상관없이 같은 방식으로 동작합니다. 매 단계 구조화 JSON `{ message, actions[], questions[], done }`을 받아 동작을 실행하고, 결과를 다음 단계에 돌려줍니다. 요청 하나에 최대 16단계, 단계마다 동작 10개까지입니다. 문제가 많으면 AI가 여러 단계로 나눠 이어서 만듭니다.
 - 변경은 복사본에 적용한 뒤 `normalizeWorkspace()`로 검사합니다. 형식에 맞지 않는 변경은 적용하지 않고 오류를 AI에게 돌려줍니다.
   적용된 변경은 화면의 워크스페이스에 바로 반영되고, 교사가 직접 고친 것처럼 자동 저장되어 저장 이력에 남습니다. 답변 아래 [이번 변경 되돌리기]로 그 요청 전 상태로 돌릴 수 있습니다.
 - **허용 단계**(입력창 아래):
@@ -67,7 +87,8 @@ AI는 열린 워크스페이스 전체를 읽고 수업·문제를 추가·수�
 
   승인 카드의 [이후 자동으로 허용]·[항상 허용]은 단계를 바꾸며, AI가 작업하는 중에도 바로 적용됩니다.
 - 문제 편집 화면의 **AI** 카드에는 학생 AI 질문 허용(교사 승인)과, 지금 문제에 대한 요청(설명 다듬기·힌트·예제·시작 코드·채점 테스트·검토)을 AI 도우미 창에 채워 여는 버튼이 있습니다.
-- 대화는 메인 프로세스에 최근 20개 메시지만 기억하며(앱을 끄면 사라짐) 파일로 저장하지 않습니다.
+- 입력창 아래 **컨텍스트**는 모델에 넘기는 대화량입니다. 약 70%를 넘으면 이전 대화를 짧은 요약으로 압축하고 최근 대화는 그대로 둡니다. 채팅에 보이는 내용은 지우지 않습니다.
+- 대화는 이 PC의 사용자 데이터에 7일 동안 저장됩니다(`ai-chats.json`, 계정 파일·수업 파일과 분리). 제목 표시줄의 대화 목록에서 그 세션을 다시 엽니다. 새 대화는 저장된 세션을 지우지 않습니다.
 
 ## 학생: AI 학습 도우미 (`core/ai/tutor-guard.cjs`, `electron/ai-tutor.html`)
 

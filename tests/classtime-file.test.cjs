@@ -25,7 +25,7 @@ test('.classtime: 배포 파일은 헤더로 확인하고, 교사 메모가 있�
   assert.throws(() => file.encodeFresh(lesson({ teacherNotes: '교사만 보는 메모' })), /교사 전용/);
   const damaged = Buffer.from(buffer); damaged[damaged.length - 5] ^= 0xff;
   assert.throws(() => file.parse(damaged), /손상/);
-  const newer = Buffer.from(buffer); newer[9] = 3;
+  const newer = Buffer.from(buffer); newer[9] = 4;
   assert.throws(() => file.parse(newer), /새로운 ClassTime/);
   assert.throws(() => file.parse(Buffer.from('not a file')), /\.classtime/);
 });
@@ -53,13 +53,14 @@ test('.classtime: 저장한 데이터는 다시 열리고, 본문을 바꾸거�
   const saved = file.encodeLocked(a.header, a.dek, a.data);
   assert.equal(file.decrypt(file.parse(saved), a.dek).session.codes.f1, 'print(2)\n');
 
-  const tampered = Buffer.from(saved); tampered[tampered.length - 1] ^= 1;
+  const mine = file.parse(saved);
+  const tampered = Buffer.from(saved); tampered[tampered.length - mine.resetSource.length - 1] ^= 1;
   assert.throws(() => file.decrypt(file.parse(tampered), a.dek), /손상되었거나 변조/);
 
   // Another student's body under this header: authenticated data (student ID) does not match.
   const b = await file.lockFresh(fresh, { identity: { ...identity, name: '김철수' }, password: '123456', session, kdf: FAST });
-  const other = file.parse(b.buffer), mine = file.parse(saved);
-  const swapped = Buffer.concat([saved.subarray(0, saved.length - mine.body.length), other.body]);
+  const other = file.parse(b.buffer);
+  const swapped = Buffer.concat([saved.subarray(0, saved.length - mine.body.length - mine.resetSource.length), other.body, mine.resetSource]);
   assert.throws(() => file.decrypt(file.parse(swapped), a.dek), /손상되었거나 변조/);
 });
 

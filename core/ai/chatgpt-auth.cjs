@@ -57,7 +57,7 @@ function authorizeUrl({ clientId, hostId, redirectUri, state, nonce, challenge, 
 }
 
 /** Loopback listener on 127.0.0.1 (the documented port first, then any free port). Resolves with { port, result }. */
-function listenForCallback({ signal, timeoutMs = SIGN_IN_TIMEOUT_MS } = {}) {
+function listenForCallback({ signal, timeoutMs = SIGN_IN_TIMEOUT_MS, service = 'ChatGPT', port = AUTH.port } = {}) {
   return new Promise((resolveListen, rejectListen) => {
     let settle;
     const result = new Promise((resolve, reject) => { settle = { resolve, reject }; });
@@ -68,11 +68,11 @@ function listenForCallback({ signal, timeoutMs = SIGN_IN_TIMEOUT_MS } = {}) {
       const error = url.searchParams.get('error');
       response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
       response.end(`<!doctype html><meta charset="utf-8"><title>ClassTime</title><body style="font-family:'Segoe UI','Malgun Gothic',sans-serif;padding:40px">
-<h2>${error ? 'ChatGPT 연결을 완료하지 못했습니다.' : 'ChatGPT 연결 요청을 받았습니다.'}</h2><p>이 창을 닫고 ClassTime으로 돌아가세요.</p></body>`);
+<h2>${service} ${error ? '연결을 완료하지 못했습니다.' : '연결 요청을 받았습니다.'}</h2><p>이 창을 닫고 ClassTime으로 돌아가세요.</p></body>`);
       done(null, Object.fromEntries(url.searchParams));
     });
-    const timer = setTimeout(() => done(fail('ChatGPT 로그인 시간이 지났습니다. 다시 시도하세요.')), timeoutMs);
-    const abort = () => done(fail('ChatGPT 로그인을 취소했습니다.'));
+    const timer = setTimeout(() => done(fail(`${service} 로그인 시간이 지났습니다. 다시 시도하세요.`)), timeoutMs);
+    const abort = () => done(fail(`${service} 로그인을 취소했습니다.`));
     signal?.addEventListener('abort', abort, { once: true });
     function done(error, value) {
       clearTimeout(timer); signal?.removeEventListener('abort', abort);
@@ -85,7 +85,7 @@ function listenForCallback({ signal, timeoutMs = SIGN_IN_TIMEOUT_MS } = {}) {
       if (error.code === 'EADDRINUSE' && server.address() === null && !server.triedAny) { server.triedAny = true; listen(0); return; }
       clearTimeout(timer); rejectListen(error);
     });
-    listen(AUTH.port);
+    listen(port);
   });
 }
 
@@ -205,7 +205,7 @@ function planError(status, body = {}) {
  * Effort and JSON schema are sent as reasoning.effort / text.format; if the plan route rejects them as an
  * unsupported capability, the request is sent once more without them (JSON then asked for in the instructions).
  */
-async function completeWithPlan({ accessToken, model, effort, system, messages, schema, signal, client = null }) {
+async function completeWithPlan({ accessToken, model, effort, system, messages, schema, signal, client = null, onText = null }) {
   const sdk = client || new (require('openai').default)({ apiKey: accessToken, maxRetries: 1, timeout: 10 * 60 * 1000 });
   const input = messages.map(message => ({ role: message.role === 'assistant' ? 'assistant' : 'user', content: message.content }));
   // The raw event stream is read here instead of the SDK's responses.stream() helper: the ChatGPT plan route may send
@@ -215,7 +215,7 @@ async function completeWithPlan({ accessToken, model, effort, system, messages, 
       input, store: false, stream: true, ...(extras ? { reasoning: { effort }, ...(schema ? { text: { format: { type: 'json_schema', name: 'classtime_result', schema, strict: true } } } : {}) } : {}) }, { signal });
     let final = null, streamed = '';
     for await (const event of stream) {
-      if (event?.type === 'response.output_text.delta') streamed += event.delta || '';
+      if (event?.type === 'response.output_text.delta') { streamed += event.delta || ''; if (typeof onText === 'function') onText(streamed); }
       else if (event?.type === 'response.completed' || event?.type === 'response.incomplete') final = event.response || final;
       else if (event?.type === 'response.failed') throw planError(400, { error: event.response?.error });
       else if (event?.type === 'error') throw planError(400, { error: { code: event.code || event.error?.code, message: event.message } });

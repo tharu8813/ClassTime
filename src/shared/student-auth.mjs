@@ -28,7 +28,7 @@ const checkbox = (label, { checked = false, disabled = false, hint } = {}) => {
  * @param submit  async (values, checks) → result; a thrown error is shown in the dialog. The dialog resolves
  *                with the result, or null when cancelled.
  */
-export function formDialog({ title, lead, icon = 'lock', groups, checks = [], notes = [], submitLabel, submit, validate = () => null }) {
+export function formDialog({ title, lead, icon = 'lock', groups, checks = [], notes = [], submitLabel, submit, validate = () => null, resetProgress }) {
   return new Promise(resolve => {
     const focused = document.activeElement;
     const dialog = el('dialog', 'app-settings-dialog auth-dialog');
@@ -48,6 +48,8 @@ export function formDialog({ title, lead, icon = 'lock', groups, checks = [], no
     const buttons = el('div', 'row-buttons');
     const ok = el('button', 'button primary', submitLabel); ok.type = 'submit';
     const cancel = el('button', 'button subtle', '취소'); cancel.type = 'button';
+    const reset = resetProgress && el('button', 'button danger', '진행 상황 초기화');
+    if (reset) { reset.type = 'button'; buttons.append(reset); }
     buttons.append(ok, cancel); form.append(error, buttons);
     dialog.append(heading);
     if (lead) dialog.append(el('p', 'muted auth-lead', lead));
@@ -61,6 +63,28 @@ export function formDialog({ title, lead, icon = 'lock', groups, checks = [], no
     }
     cancel.addEventListener('click', () => { if (!working) finish(null); });
     dialog.addEventListener('cancel', event => { event.preventDefault(); if (!working) finish(null); });
+    async function run(request, button, label) {
+      if (working) return;
+      working = true; ok.disabled = cancel.disabled = true; if (reset) reset.disabled = true;
+      button.textContent = '확인하는 중…'; error.textContent = '';
+      dialog.classList.add('is-working');
+      try {
+        const result = await request();
+        if (result || button === ok) finish(result);
+      } catch (failure) {
+        error.textContent = failure?.message || String(failure);
+        dialog.classList.add('shake');
+        setTimeout(() => dialog.classList.remove('shake'), 400);
+        const password = Object.values(fields).find(input => input.type === 'password');
+        if (button === ok && password) { password.value = ''; password.focus(); }
+      } finally {
+        dialog.classList.remove('is-working');
+        working = false; ok.disabled = cancel.disabled = false; if (reset) reset.disabled = false;
+        button.textContent = label;
+        if (button === reset && !closed) reset.focus();
+      }
+    }
+    reset?.addEventListener('click', () => run(resetProgress, reset, '진행 상황 초기화'));
     form.addEventListener('submit', async event => {
       event.preventDefault();
       if (working) return;
@@ -70,16 +94,7 @@ export function formDialog({ title, lead, icon = 'lock', groups, checks = [], no
       if (missing) { error.textContent = '빈 칸을 모두 채워 주세요.'; missing[1].focus(); return; }
       const problem = validate(values, checked);
       if (problem) { error.textContent = problem.message; fields[problem.field]?.focus(); return; }
-      working = true; ok.disabled = cancel.disabled = true; ok.textContent = '확인하는 중…'; error.textContent = '';
-      dialog.classList.add('is-working');
-      try { finish(await submit(values, checked)); }
-      catch (failure) {
-        error.textContent = failure?.message || String(failure);
-        dialog.classList.remove('is-working'); dialog.classList.add('shake');
-        setTimeout(() => dialog.classList.remove('shake'), 400);
-        const password = Object.values(fields).find(input => input.type === 'password');
-        if (password) { password.value = ''; password.focus(); }
-      } finally { working = false; ok.disabled = cancel.disabled = false; ok.textContent = submitLabel; }
+      await run(() => submit(values, checked), ok, submitLabel);
     });
     document.body.append(dialog);
     dialog.showModal();
@@ -109,7 +124,8 @@ export function askSetup(info, invoke, previous = {}) {
     groups: [
       [{ key: 'name', label: '이름', value: previous.name || '', autocomplete: 'name' }],
       [{ key: 'grade', label: '학년', value: previous.grade || '', maxLength: 20 }, { key: 'className', label: '반', value: previous.className || '' }, { key: 'number', label: '번호', value: previous.number || '' }],
-      [newPassword('password', '비밀번호', PASSWORD_HINT), newPassword('confirm', '비밀번호 확인')]
+      [newPassword('password', '비밀번호', PASSWORD_HINT)],
+      [newPassword('confirm', '비밀번호 확인')]
     ],
     checks: [rememberCheck(info)],
     notes: ['이름·학년·반·번호는 제출 파일에 함께 기록됩니다. 비밀번호를 잊으면 선생님이 다시 설정해 줄 수 있습니다.'],
@@ -120,17 +136,19 @@ export function askSetup(info, invoke, previous = {}) {
 }
 
 /** A file that already has a student: name and password. */
-export function askLogin(info, invoke) {
+export async function askLogin(info, invoke) {
   const recovery = info.recovery ? [['useRecovery', `이 PC에 남은 더 최근 사본으로 열기 (${new Date(info.recovery.savedAt).toLocaleString()})`,
     { checked: true, hint: '지난번에 원래 파일에 저장하지 못했을 때 만든 사본입니다. 열면 원래 파일에 다시 저장합니다.' }]] : [];
-  return formDialog({
+  const result = await formDialog({
     title: '로그인', icon: 'lock', submitLabel: '열기',
     lead: `「${info.title}」 학습 파일을 열려면 이 파일을 만든 학생의 이름과 비밀번호를 입력하세요.`,
     groups: [[{ key: 'name', label: '이름', autocomplete: 'name' }], [currentPassword('password', '비밀번호')]],
     checks: [rememberCheck(info), ...recovery],
     notes: ['비밀번호를 잊었으면 이 파일을 선생님께 보내 비밀번호를 다시 설정받으세요.'],
+    resetProgress: () => invoke('student:file', { op: 'reset-progress', path: info.path, studentId: info.studentId }),
     submit: ({ name, password }, { remember, useRecovery }) => invoke('student:file', { op: 'login', path: info.path, name, password, remember, useRecovery: !!useRecovery })
   });
+  return result?.state === 'fresh' ? askSetup(result, invoke) : result;
 }
 
 export function askChangePassword(invoke) {

@@ -404,3 +404,40 @@ test('과제 확인 창은 학생 IDE와 같은 프레임에서 문제·확인 �
   source.value = 'final'; compare.checked = true; compare.dispatchEvent(new Event('change'));
   assert.equal(diffModels.original.value, 'start'); assert.equal(diffModels.modified.value, 'final');
 });
+
+test('팔레트는 파일 범위에서 경로로 검색하고 현재 작업의 파일을 연다', async t => {
+  installDom(t);
+  const { createIdeShell } = await import('../src/shared/ide-shell.mjs');
+  const ide = createIdeShell({ role: 'student', menus: [
+    { label: '파일', items: [{ label: '저장', shortcut: 'Ctrl+S', run: () => {} }] }
+  ] });
+  t.after(() => ide.dispose());
+  const opened = [];
+  const unregister = ide.registerPaletteFiles(() => [
+    { label: 'src/Main.java', run: () => opened.push('main') },
+    { label: 'test/Main.java', run: () => opened.push('test') }
+  ]);
+  ide.openPalette();
+  const search = query => {
+    ide.palette.input.value = query;
+    ide.palette.input.dispatchEvent(new Event('input'));
+  };
+  search('@ java test');
+  assert.equal(ide.palette.list.children.length, 1);
+  ide.palette.input.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Enter' }));
+  await Promise.resolve();
+  assert.deepEqual(opened, ['test']);
+  ide.openPalette();
+  search('> ctrl+s');
+  assert.equal(ide.palette.list.children.length, 1);
+  assert.match(ide.palette.recent()[0], /test\/Main\.java/);
+  search('');
+  const recent = ide.element.find(node => node.classList.contains('ide-palette-filter') && node.textContent === '최근 실행');
+  recent.dispatchEvent(new Event('click'));
+  assert.equal(recent.getAttribute('aria-pressed'), 'true');
+  assert.equal(ide.palette.list.children.length, 1);
+  assert.equal(ide.palette.list.children[0].title, 'test/Main.java');
+  unregister();
+  search('@');
+  assert.equal(ide.palette.list.children.length, 0);
+});

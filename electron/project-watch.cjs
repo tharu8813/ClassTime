@@ -5,7 +5,7 @@
 const fs = require('node:fs');
 const { watchedPath } = require('../core/external-ide/project-sync.cjs');
 
-function createProjectWatcher({ onChange, debounceMs = 1500, watch = (root, listener) => fs.watch(root, { recursive: true }, listener) } = {}) {
+function createProjectWatcher({ onChange, debounceMs = 400, watch = (root, listener) => fs.watch(root, { recursive: true }, listener) } = {}) {
   const watchers = new Map(); // problemId → { root, handle, timer }
   function unwatch(problemId) {
     const item = watchers.get(problemId); if (!item) return;

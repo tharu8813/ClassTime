@@ -11,6 +11,40 @@ const { createAiService, tutorAsk, author } = require('../electron/ai-ipc.cjs');
 const { sealQuiz } = require('../core/quiz.cjs');
 const { normalizeWorkspace, createWorkspace } = require('../core/workspace.cjs');
 
+test('OpenRouter: 교사 계정의 키를 보호하고 무료 모델만 호출한다', async () => {
+  const userData = tempDir();
+  const safeStorage = fakeSafeStorage();
+  const key = 'sk-or-v1-example-account-secret';
+  const teacher = createAiService({ userData, safeStorage, role: 'teacher', router: { signIn: async () => key } });
+  const status = await teacher.openrouterLogin();
+  assert.equal(status.providers.find(p => p.id === 'openrouter').loggedIn, true);
+  assert.equal(JSON.stringify(status).includes(key), false);
+  const calls = [];
+  const reloaded = createAiService({
+    userData, safeStorage, role: 'teacher',
+    complete: request => providers.complete({ ...request, clients: {
+      openrouter: received => {
+        assert.equal(received, key);
+        return { chat: { completions: { create: async params => {
+          calls.push(params);
+          return { choices: [{ message: { content: '{"ok":true}' } }] };
+        } } } };
+      }
+    } })
+  });
+  const request = { system: '교사 도우미', messages: [], schema: { type: 'object' } };
+  const target = reloaded.resolve({ provider: 'openrouter' });
+  assert.equal(target.model, 'openrouter/free');
+  assert.deepEqual((await reloaded.run(target, request)).json, { ok: true });
+  assert.equal(calls[0].provider.require_parameters, true);
+  await assert.rejects(reloaded.run({ ...target, model: 'openai/gpt-5' }, request), /무료 모델/);
+  assert.equal(calls.length, 1);
+
+  const student = createAiService({ userData, safeStorage, role: 'student' });
+  assert.equal(student.status().providers.some(p => p.id === 'openrouter'), false);
+  await assert.rejects(student.openrouterLogin(), /교사용/);
+});
+
 const codeProblem = {
   id: 'p1', title: '합 구하기', type: 'console', description: '정수 N을 입력받아 1부터 N까지의 합을 출력하세요.', points: 10,
   hint: '반복문을 떠올려 보세요.', teacherNotes: '정답: n*(n+1)/2', examples: [{ input: '3', output: '6' }],

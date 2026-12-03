@@ -163,3 +163,14 @@ test('대회 DB 점검 화면은 결과·고치는 방법을 표시하고 오류
   fail = true; button('SQL Server 점검').dispatchEvent(new Event('click')); await new Promise(resolve => setImmediate(resolve)); await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(errors, ['점검 불가']); assert.equal(button('SQL Server 점검').disabled, false);
 });
+
+test('인사 패킷 전에 연결이 닫혀도 점검을 끝낸다', { timeout: 1000 }, async t => {
+  const { EventEmitter } = require('node:events');
+  const socket = new EventEmitter();
+  socket.setTimeout = () => {};
+  socket.destroy = () => {};
+  t.mock.method(net, 'connect', () => socket);
+  const result = mysqlGreeting('127.0.0.1', 3306);
+  socket.emit('close');
+  assert.match((await result).error, /연결이 종료/);
+});

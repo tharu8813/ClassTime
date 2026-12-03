@@ -31,9 +31,7 @@ SetupIconFile=..\electron\icons\{#AppRole}.ico
 OutputDir=..\release\windows
 OutputBaseFilename={#DownloadName}-{#AppVersion}-x64-Setup
 Compression=lzma2
-#if AppRole == "student"
 ChangesAssociations=yes
-#endif
 SolidCompression=yes
 
 [Languages]
@@ -47,12 +45,27 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "..\release\{#AppRole}\win-unpacked\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 #if AppRole == "student"
+Source: "..\electron\icons\lesson.ico"; DestDir: "{app}"; Flags: ignoreversion
+
 [Registry]
 ; .classtime opens in ClassTime Student (per user; no administrator rights needed).
 Root: HKCU; Subkey: "Software\Classes\.classtime"; ValueType: string; ValueName: ""; ValueData: "ClassTime.Lesson"; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Classes\ClassTime.Lesson"; ValueType: string; ValueName: ""; ValueData: "ClassTime Lesson"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\ClassTime.Lesson\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#AppExe},0"
+Root: HKCU; Subkey: "Software\Classes\ClassTime.Lesson\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\lesson.ico"",0"
 Root: HKCU; Subkey: "Software\Classes\ClassTime.Lesson\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" ""%1"""
+#else
+Source: "..\electron\icons\workspace.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\electron\icons\result.ico"; DestDir: "{app}"; Flags: ignoreversion
+
+[Registry]
+Root: HKCU; Subkey: "Software\Classes\.classworkspace"; ValueType: string; ValueName: ""; ValueData: "ClassTime.Workspace"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\ClassTime.Workspace"; ValueType: string; ValueName: ""; ValueData: "ClassTime Workspace"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\ClassTime.Workspace\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\workspace.ico"",0"
+Root: HKCU; Subkey: "Software\Classes\ClassTime.Workspace\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.classresult"; ValueType: string; ValueName: ""; ValueData: "ClassTime.Result"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\ClassTime.Result"; ValueType: string; ValueName: ""; ValueData: "ClassTime Submission"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\ClassTime.Result\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\result.ico"",0"
+Root: HKCU; Subkey: "Software\Classes\ClassTime.Result\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" ""%1"""
 #endif
 
 [Icons]

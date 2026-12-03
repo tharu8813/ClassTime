@@ -75,6 +75,7 @@ function fillModels() {
   if (!models.length) models.push(['', current?.kind === 'oauth' ? 'ChatGPT 연결 후 선택' : '기본 모델']);
   model.replaceChildren(...models.map(([id, label]) => { const option = document.createElement('option'); option.value = id; option.textContent = label; return option; }));
   model.value = chosen || models[0][0];
+  $('effort').disabled = current?.kind === 'managed';
   $('plan').hidden = !(current?.kind === 'oauth' && current.loggedIn);
   $('connect').hidden = !!current?.loggedIn;
   send.disabled = busy || !current?.loggedIn;

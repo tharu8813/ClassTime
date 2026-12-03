@@ -32,12 +32,13 @@ module.exports = {
     { from: 'vendor/junit', to: 'junit', filter: ['**/*'] },
     { from: 'native-bin', to: 'native', filter: ['*.exe'] },
     { from: 'vendor/jdk', to: 'jdk', filter: ['**/*', '!.classtime-ready'] },
-    ...(teacher ? [] : [
-      { from: 'vendor/jdtls', to: 'jdtls', filter: ['**/*'] },
-      { from: 'vendor/python', to: 'python', filter: ['**/*'] },
-      { from: 'vendor/mingw', to: 'mingw', filter: ['**/*'] },
-      { from: 'vendor/dotnet', to: 'dotnet', filter: ['**/*'] }
-    ])
+    // Both builds edit code and the teacher build regrades student submissions, so both need the language
+    // server and every bundled runtime. Leaving them out of the teacher build made Python/C/C# regrading and
+    // teacher-side test runs fail on a clean, offline PC.
+    { from: 'vendor/jdtls', to: 'jdtls', filter: ['**/*'] },
+    { from: 'vendor/python', to: 'python', filter: ['**/*'] },
+    { from: 'vendor/mingw', to: 'mingw', filter: ['**/*'] },
+    { from: 'vendor/dotnet', to: 'dotnet', filter: ['**/*'] }
   ],
   win: { target: ['dir'], icon: `electron/icons/${role}.ico` }
 };

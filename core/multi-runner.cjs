@@ -135,9 +135,15 @@ const sandboxed = (language, toolchains) => (language === 'python' || language =
 // R5: C/C++ use the same isolated build/run as run sessions and grading (core/runtime/judge.cjs).
 const nativeIsolated = (language, toolchains) => (language === 'c' || language === 'cpp') && toolchains.requireIsolation;
 const nativeFiles = (language, code) => [{ id: 'main', path: language === 'c' ? 'main.c' : 'main.cpp', content: code }];
+const legacyFile = language => ({ id: 'main', path: language === 'python' ? 'main.py' : 'Program.cs', content: null });
 async function executeCode({ language, code, input = '', toolchains = {} }) {
   if (language === 'java' && (toolchains.sandboxRoot || toolchains.requireIsolation)) return require('./java-engine.cjs').runJava({ files: [{ id: 'main', path: 'Main.java', content: code }], settings: { comparison: 'trim-lines' }, toolchains, input });
-  if (sandboxed(language, toolchains)) return require('./sandboxed-runner.cjs').executeSandboxed({ language, code, input, toolchains });
+  if (sandboxed(language, toolchains)) {
+    const result = await require('./runtime/judge.cjs').runProblem({ files: [{ ...legacyFile(language), content: code }], settings: { language, timeLimitMs: TIME_LIMIT, memoryMb: 256 }, toolchains, input });
+    if (result.stage !== 'compile') return result;
+    const text = require('./sandboxed-runner.cjs').cleanPaths(result.stderr || result.stdout || '');
+    return { ...result, stdout: text, stderr: text };
+  }
   if (nativeIsolated(language, toolchains)) return require('./runtime/judge.cjs').runProblem({ files: nativeFiles(language, code), settings: { language, timeLimitMs: TIME_LIMIT, memoryMb: 256 }, toolchains, input });
   if (typeof input !== 'string' || input.length > 10000) throw new Error('입력은 10,000자 이하여야 합니다.');
   return withPrepared(language, code, toolchains, async prep => prep.compile
@@ -150,7 +156,12 @@ async function gradeCode({ language, code, tests, toolchains = {} }) {
       tests: tests.map((t, i) => ({ ...t, id: String(i), type: 'console', weight: 1, required: true })), settings: { comparison: 'trim-lines' }, toolchains });
     return { ...result, details: result.details.map((d, i) => ({ ...d, number: i + 1 })) };
   }
-  if (sandboxed(language, toolchains)) return require('./sandboxed-runner.cjs').gradeSandboxed({ language, code, tests, toolchains });
+  if (sandboxed(language, toolchains)) {
+    const result = await require('./runtime/judge.cjs').judge({ files: [{ ...legacyFile(language), content: code }], problem: { points: 1 }, toolchains,
+      tests: tests.map((t, i) => ({ ...t, id: String(i), type: 'console', weight: 1, required: true })),
+      settings: { language, comparison: 'trim-lines', partialCredit: false, timeLimitMs: TIME_LIMIT, memoryMb: 256 } });
+    return { ...result, details: result.details.map((d, i) => ({ ...d, number: i + 1, expectedOutput: tests[i]?.expectedOutput })) };
+  }
   if (nativeIsolated(language, toolchains)) {
     const result = await require('./runtime/judge.cjs').judge({ files: nativeFiles(language, code), problem: { points: 1 }, toolchains,
       tests: tests.map((t, i) => ({ ...t, id: String(i), type: 'console', weight: 1, required: true })),

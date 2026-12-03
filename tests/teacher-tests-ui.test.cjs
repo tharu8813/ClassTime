@@ -13,14 +13,20 @@ class Element extends EventTarget {
   find(predicate) { return this.all(predicate)[0]; }
 }
 const disposable = () => ({ dispose() {} });
+const models = [];
 const monaco = {
   KeyMod: { CtrlCmd: 1, Shift: 2, Alt: 4 }, KeyCode: new Proxy({}, { get: () => 1 }),
   editor: {
-    create: () => ({ updateOptions() {}, setModel() {}, saveViewState() {}, restoreViewState() {}, onDidChangeCursorPosition: disposable, addAction: disposable, addCommand() {}, dispose() {} }),
-    createModel: value => ({ getValue: () => value, onDidChangeContent: disposable, dispose() {} }), setModelMarkers() {}, setTheme() {}
+    create: () => ({ updateOptions() {}, setModel() {}, saveViewState() {}, restoreViewState() {}, getPosition: () => ({ lineNumber: 1, column: 1 }), onDidChangeCursorPosition: disposable, addAction: disposable, addCommand() {}, dispose() {} }),
+    createModel(value) {
+      let current = value, handler;
+      const model = { getValue: () => current, setValue(next) { current = next; handler?.(); }, onDidChangeContent(fn) { handler = fn; return disposable(); }, validatePosition: position => position, dispose() {} };
+      models.push(model);
+      return model;
+    }, setModelMarkers() {}, setTheme() {}
   }
 };
-test('교사는 지금 코드의 실행 결과로 콘솔 테스트의 예상 출력을 채우고, 테스트 수·배점을 한눈에 보며 공개/비공개 선택은 없다', async t => {
+test('교사는 완성 코드의 실행 결과로 콘솔 테스트의 예상 출력을 채우고, 테스트 수·배점을 한눈에 보며 공개/비공개 선택은 없다', async t => {
   const original = { window: global.window, document: global.document, localStorage: global.localStorage, confirm: global.confirm };
   t.after(() => Object.assign(global, original));
   const w = createWorkspace(); w.lessons.push({ id: 'l', title: '수업', settings: {}, problems: [{ id: 'p', title: '두 배', description: '', points: 10, type: 'console', settings: {},
@@ -49,9 +55,17 @@ test('교사는 지금 코드의 실행 결과로 콘솔 테스트의 예상 출
   assert.equal(host.find(node => node.textContent === '학생 공개' || node.textContent === '비공개'), undefined, '공개 여부 선택이 없음'); assert.equal(value('필수'), '1');
   const card = host.find(node => node.tag === 'details' && node.children[0]?.textContent?.startsWith('1. 콘솔'));
   assert.match(card.children[0].textContent, /^1\. 콘솔 · 2점 · 필수 · 입력 「3」 → 출력 미입력/);
-  await click(card.find(node => node.textContent === '지금 코드로 실행해 예상 출력 채우기'));
-  assert.deepEqual(runs.map(r => [r.problemId, r.mode, r.input]), [['p', 'run', '3']]);
+  const fill = card.find(node => node.textContent === '완성 코드로 실행해 예상 출력 채우기');
+  assert.ok(fill);
+  const solution = models.at(-1);
+  assert.equal(solution?.getValue(), 'class Main {}', '완성 코드 편집기는 시작 코드로 시작');
+  assert.match(host.find(node => String(node.className).includes('reference-note')).textContent, /시작 코드가 채워져/);
+  solution.setValue('class Main { /* solution */ }');
+  await click(fill);
+  assert.deepEqual(runs.map(r => [r.problemId, r.mode, r.input]), [['p', 'run-reference', '3']]);
   await flushWorkspace();
+  assert.equal(saved.lessons[0].problems[0].referenceCode.f, solution.getValue());
+  assert.equal(saved.lessons[0].problems[0].files[0].content, 'class Main {}');
   assert.equal(saved.lessons[0].problems[0].tests[0].expectedOutput, '6\n');
   assert.equal(saved.lessons[0].problems[0].tests[1].expectedOutput, '10\n', '다른 테스트는 그대로');
 });

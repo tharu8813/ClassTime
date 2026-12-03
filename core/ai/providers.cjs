@@ -1,4 +1,5 @@
 'use strict';
+const cloudflare = require('./cloudflare.cjs');
 // AI providers for ClassTime's optional AI features (docs/AI_ASSIST.md): Claude through the official Anthropic SDK and
 // ChatGPT through the official OpenAI SDK. Only the main process calls these: pages never see an API key and never
 // reach the network (electron/main.cjs configureOffline). Each call is started by a person in the app.
@@ -19,6 +20,14 @@ const PROVIDERS = Object.freeze({
   chatgpt: Object.freeze({
     label: 'ChatGPT 요금제 (ChatGPT로 계속하기)', kind: 'oauth', defaultModel: null, models: Object.freeze([])
   }),
+  openrouter: Object.freeze({
+    label: 'OpenRouter (무료 모델)', kind: 'oauth-key', defaultModel: 'openrouter/free',
+    models: Object.freeze([['openrouter/free', '무료 모델 자동 선택']])
+  }),
+  cloudflare: Object.freeze({
+    label: 'Cloudflare Workers AI', kind: 'managed', defaultModel: cloudflare.MODEL,
+    models: Object.freeze([[cloudflare.MODEL, '학교에서 설정한 모델']])
+  }),
   openai: Object.freeze({
     label: 'OpenAI API (API 키)', kind: 'key', keyHint: 'sk-', consoleUrl: 'https://platform.openai.com/api-keys',
     defaultModel: 'gpt-5',
@@ -35,8 +44,11 @@ const EFFORT_IDS = EFFORTS.map(([id]) => id);
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:\/-]{0,99}$/;
 
 const isProvider = value => Object.hasOwn(PROVIDERS, value);
-function checkModel(model) {
+const isFreeRouterModel = model => model === 'openrouter/free' || model.endsWith(':free');
+function checkModel(model, provider) {
   if (typeof model !== 'string' || !MODEL_ID.test(model)) throw new Error('모델 이름은 영문·숫자·.-_:/ 100자 이내로 입력하세요.');
+  if (provider === 'openrouter' && !isFreeRouterModel(model)) throw new Error('OpenRouter에서는 무료 모델만 사용할 수 있습니다.');
+  if (provider === 'cloudflare' && model !== cloudflare.MODEL) throw new Error('Cloudflare Workers AI는 학교에서 설정한 모델을 사용합니다.');
   return model;
 }
 function checkEffort(effort) {
@@ -67,8 +79,9 @@ function anthropicClient(apiKey) {
   const { default: Anthropic } = require('@anthropic-ai/sdk');
   return new Anthropic({ apiKey, maxRetries: 2, timeout: 10 * 60 * 1000 });
 }
-function openaiClient(apiKey) {
+function openaiClient(apiKey, provider) {
   const { default: OpenAI } = require('openai');
+  if (provider === 'openrouter') return new OpenAI({ apiKey, baseURL: 'https://openrouter.ai/api/v1', maxRetries: 0, timeout: 120000 });
   return new OpenAI({ apiKey, maxRetries: 2, timeout: 10 * 60 * 1000 });
 }
 
@@ -76,10 +89,10 @@ function openaiClient(apiKey) {
  * One request. messages: [{ role: 'user' | 'assistant', content: string }]. With `schema` (a JSON schema object) the
  * reply is JSON and returned parsed as `json`. Returns { text, json, model, refused }.
  */
-async function complete({ provider, apiKey, model, effort = 'high', system, messages, schema = null, maxTokens = 16000, signal, clients = {} }) {
-  if (!isProvider(provider) || PROVIDERS[provider].kind !== 'key') throw new Error('지원하지 않는 AI 서비스입니다.');
+async function complete({ provider, apiKey, model, effort = 'high', system, messages, schema = null, maxTokens = 16000, signal, clients = {}, onText = null }) {
+  if (!isProvider(provider) || !['key', 'oauth-key'].includes(PROVIDERS[provider].kind)) throw new Error('지원하지 않는 AI 서비스입니다.');
   if (!apiKey) throw new Error(`${PROVIDERS[provider].label}에 로그인하지 않았습니다. 설정 > AI 도우미에서 로그인하세요.`);
-  checkModel(model); checkEffort(effort);
+  checkModel(model, provider); checkEffort(effort);
   try {
     if (provider === 'claude') {
       const client = clients.claude?.(apiKey) || anthropicClient(apiKey);
@@ -92,18 +105,37 @@ async function complete({ provider, apiKey, model, effort = 'high', system, mess
       };
       // Streaming keeps long answers (high effort, large max_tokens) clear of HTTP timeouts.
       const stream = fallback ? client.beta.messages.stream(params, { signal }) : client.messages.stream(params, { signal });
+      if (typeof onText === 'function' && typeof stream.on === 'function') stream.on('text', (_delta, snapshot) => { if (snapshot) onText(snapshot); });
       const response = await stream.finalMessage();
       if (response.stop_reason === 'refusal') return { text: '', json: null, model: response.model, refused: true };
       const text = response.content.filter(block => block.type === 'text').map(block => block.text).join('');
       if (response.stop_reason === 'max_tokens' && schema) throw new Error('AI 응답이 너무 길어 중간에 끊겼습니다. 요청을 더 작게 나누어 보세요.');
       return { text, json: schema ? parseJson(text) : null, model: response.model, refused: false };
     }
-    const client = clients.openai?.(apiKey) || openaiClient(apiKey);
-    const response = await client.chat.completions.create({
-      model, reasoning_effort: effort, max_completion_tokens: maxTokens,
+    const router = provider === 'openrouter';
+    const client = clients[provider]?.(apiKey) || openaiClient(apiKey, provider);
+    const body = {
+      model,
+      ...(router ? { max_tokens: maxTokens, ...(schema ? { provider: { require_parameters: true } } : {}) }
+        : { reasoning_effort: effort, max_completion_tokens: maxTokens }),
       messages: [{ role: 'system', content: system }, ...messages],
       ...(schema ? { response_format: { type: 'json_schema', json_schema: { name: 'classtime_result', strict: true, schema } } } : {})
-    }, { signal });
+    };
+    if (typeof onText === 'function') {
+      const stream = await client.chat.completions.create({ ...body, stream: true }, { signal });
+      let buffer = '', finish = '', modelName = model, refused = false;
+      for await (const chunk of stream) {
+        modelName = chunk.model || modelName;
+        const choice = chunk.choices?.[0];
+        if (choice?.delta?.refusal) refused = true;
+        if (choice?.delta?.content) { buffer += choice.delta.content; onText(buffer); }
+        if (choice?.finish_reason) finish = choice.finish_reason;
+      }
+      if (refused) return { text: '', json: null, model: modelName, refused: true };
+      if (finish === 'length' && schema) throw new Error('AI 응답이 너무 길어 중간에 끊겼습니다. 요청을 더 작게 나누어 보세요.');
+      return { text: buffer, json: schema ? parseJson(buffer) : null, model: modelName, refused: false };
+    }
+    const response = await client.chat.completions.create(body, { signal });
     const choice = response.choices?.[0];
     if (choice?.message?.refusal) return { text: '', json: null, model: response.model, refused: true };
     const text = choice?.message?.content || '';
@@ -122,15 +154,19 @@ function parseJson(text) {
 
 /** Checks a key by listing the account's models. Returns model IDs (newest first as the service lists them). */
 async function listModels({ provider, apiKey, clients = {} }) {
-  if (!isProvider(provider) || PROVIDERS[provider].kind !== 'key') throw new Error('지원하지 않는 AI 서비스입니다.');
+  if (!isProvider(provider) || !['key', 'oauth-key'].includes(PROVIDERS[provider].kind)) throw new Error('지원하지 않는 AI 서비스입니다.');
   try {
     const ids = [];
     if (provider === 'claude') {
       const client = clients.claude?.(apiKey) || anthropicClient(apiKey);
       for await (const model of client.models.list({ limit: 100 })) { ids.push(model.id); if (ids.length >= 200) break; }
     } else {
-      const client = clients.openai?.(apiKey) || openaiClient(apiKey);
+      const client = clients[provider]?.(apiKey) || openaiClient(apiKey, provider);
       for await (const model of client.models.list()) {
+        if (provider === 'openrouter') {
+          if (MODEL_ID.test(model.id) && isFreeRouterModel(model.id)) ids.push(model.id);
+          continue;
+        }
         // Chat models only: no embeddings, audio, image or moderation models in the list.
         if (/^(gpt|o\d|chatgpt)/i.test(model.id) && !/(audio|realtime|transcribe|tts|image|search|embedding|moderation)/i.test(model.id)) ids.push(model.id);
         if (ids.length >= 200) break;

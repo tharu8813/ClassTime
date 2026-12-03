@@ -72,10 +72,12 @@ test('프로필별 저장 분리와 데이터 교체 전 복원 지점 보존', 
   store.deleteProfile(a.id); assert.equal(store.get(a.id, s.workspace.id), null); assert.equal(store.history(a.id, s.workspace.id).length, 0);
   assert.equal(store.get(b.id, s.workspace.id).codes.f1, '다른 코드');
 });
-test('피드백 수준에 따라 점수·기대값 노출을 줄이고, 전체 공개는 모든 테스트 결과를 보여 줌', () => {
+test('기본 피드백은 테스트별 출력을 보여주고, 최소만 점수와 실행 결과를 숨긴다', () => {
   const grade = { score: 10, passed: true, details: [{ stage: 'run', stdout: 'first' }, { stage: 'run', stdout: 'actual', expectedOutput: 'expected' }] };
-  assert.equal(feedback(grade, 'full').details.length, 2); assert.equal(feedback(grade, 'full').details[1].expectedOutput, 'expected'); assert.equal(feedback(grade, 'minimal').score, undefined);
-  assert.equal(feedback(grade, 'detailed').details[1].expectedOutput, undefined);
+  assert.equal(feedback(grade, 'full').details.length, 2); assert.equal(feedback(grade, 'full').details[1].expectedOutput, 'expected');
+  assert.equal(feedback(grade, 'detailed').details[1].expectedOutput, 'expected');
+  assert.equal(feedback(grade, 'basic').details[1].stdout, 'actual'); assert.equal(feedback(grade, 'basic').details[1].expectedOutput, 'expected');
+  assert.equal(feedback(grade, 'minimal').score, undefined); assert.equal(feedback(grade, 'minimal').details.length, 0);
 });
 
 test('상속된 채점 정책·배점·유형 변경은 재확인하되 접근권과 과거 정답은 유지한다', () => {
@@ -152,4 +154,21 @@ test('다른 버전 결과 복원은 현재 정책·새 문제를 적용하고 �
   assert.throws(() => updateCodes(restored, { f1: 'overwrite' }), /읽기 전용/);
   const other = structuredClone(current); other.workspace.id = 'other';
   assert.throws(() => restoreSubmission(other, submitted), /워크스페이스/);
+});
+
+test('자유 진행으로 업데이트하면 이전에 잠긴 문제도 열린다', () => {
+  const session = fixture();
+  const incoming = structuredClone(session.workspace);
+  incoming.settings.progression = 'free';
+  assert.equal(session.progress.p2.unlocked, false);
+  assert.equal(updateSession(session, incoming, session.distribution).progress.p2.unlocked, true);
+});
+
+test('외부 프로젝트의 필수 소스가 사라지면 최근 통과가 무효화된다', () => {
+  const { applyProjectScan } = require('../core/learning.cjs');
+  const session = fixture();
+  finishAttempt(session, 'p1', beginAttempt(session, 'p1').id, result(true));
+  applyProjectScan(session, 'p1', { codes: {}, snapshot: { files: [], missing: ['src/Main.java'] } });
+  assert.equal(session.progress.p1.currentPassed, false);
+  assert.equal(session.progress.p1.needsCheck, true);
 });

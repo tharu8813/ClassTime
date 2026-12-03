@@ -156,14 +156,16 @@ export function renderQuizSolver(host, problem, { values = [], onChange = () => 
     field.input.addEventListener('input', () => { state[0] = field.input.value; state.length = 1; emit(); });
     box.append(field.wrap);
   }
+  let checkButton = null;
   if (onCheck) {
     const foot = el('div', 'row-buttons quiz-foot');
     const check = action(checkLabel, onCheck, 'button primary quiz-check', 'checkCircle');
     check.disabled = disabled;
+    checkButton = check;
     foot.append(check); box.append(foot);
   }
   host.append(box);
-  return { values: () => [...state], element: box };
+  return { values: () => [...state], element: box, checkButton };
 }
 
 /**

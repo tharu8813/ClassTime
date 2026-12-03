@@ -9,9 +9,9 @@ const SCHEMA_VERSION = 3;
 // Every test is visible to students (there is no public/private split); older files may still carry
 // the removed officialScore / localWeight settings and a test "visibility", which are dropped on read.
 const REMOVED_SETTINGS = new Set(['officialScore', 'localWeight']);
-const DEFAULT_SETTINGS = Object.freeze({ language: 'java', progression: 'free', attemptLimit: 3,
-  exhaustionAction: 'practice', unlockOnExhaustion: false, partialCredit: false, feedback: 'basic',
-  comparison: 'strict', passPercent: 100, timeLimitMs: 5000, runCpuSeconds: 10, memoryMb: 128, mainClass: 'Main' });
+const DEFAULT_SETTINGS = Object.freeze({ language: 'java', progression: 'free', attemptLimit: 10,
+  exhaustionAction: 'practice', unlockOnExhaustion: false, partialCredit: true, feedback: 'basic',
+  comparison: 'trim-lines', passPercent: 100, timeLimitMs: 10000, runCpuSeconds: 10, memoryMb: 128, mainClass: 'Main' });
 const check = (ok, message) => { if (!ok) throw new Error(message); };
 const record = value => value && typeof value === 'object' && !Array.isArray(value);
 const text = (value, max) => typeof value === 'string' && value.length <= max;
@@ -157,6 +157,8 @@ function normalizeWorkspace(raw) {
         check(p.learningObjectives === undefined || text(p.learningObjectives, 10000), '학습 목표 오류');
         check(p.difficulty === undefined || ['', 'beginner', 'intermediate', 'advanced'].includes(p.difficulty), '난이도 오류');
         const paths = new Set();
+        const referenceCode = {};
+        check(p.referenceCode === undefined || (!quiz && record(p.referenceCode)), '완성 코드 형식 오류');
         return { id: id(p.id), title: title(p.title), description: p.description, type: p.type,
           points: p.points, settings: normalizeSettings(p.settings),
           learningObjectives: p.learningObjectives ?? '', difficulty: p.difficulty ?? '',
@@ -220,8 +222,14 @@ function normalizeWorkspace(raw) {
             const key = f.path.toLowerCase();
             check(![...paths].some(other => other === key || other.startsWith(key + '/') || key.startsWith(other + '/')), '중복 파일 경로'); paths.add(key);
             check(text(f.content, 150000) && typeof f.readOnly === 'boolean', '소스 파일 내용/권한 오류');
-            return { id: id(f.id), path: f.path, content: f.content, readOnly: f.readOnly };
+            const fileId = id(f.id);
+            if (p.referenceCode && Object.hasOwn(p.referenceCode, fileId)) {
+              check(text(p.referenceCode[fileId], 150000), '완성 코드는 파일당 150,000자 이하여야 합니다.');
+              if (p.referenceCode[fileId].trim()) referenceCode[fileId] = p.referenceCode[fileId];
+            }
+            return { id: fileId, path: f.path, content: f.content, readOnly: f.readOnly };
           }),
+          ...(Object.keys(referenceCode).length ? { referenceCode } : {}),
           ...(p.externalIde !== undefined && p.externalIde !== null ? { externalIde: normalizeExternalIde(p.externalIde) } : {}) };
       }) };
   });

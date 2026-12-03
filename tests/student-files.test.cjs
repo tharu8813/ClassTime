@@ -99,6 +99,20 @@ test('학생 파일: 로그인 실패가 반복되면 잠시 막음', async t =>
   await (await files.login(lessonFile, { name: '홍길동', password: '123456' })).close();
 });
 
+test('학생 파일: 로그인 잠금은 앱을 다시 시작해도 유지됨', async t => {
+  const { root, lessonFile } = setupDirs(); t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  let clock = 2_000_000;
+  const userData = path.join(root, 'pc');
+  const first = createStudentFiles({ userData, kdf: FAST, now: () => clock });
+  await (await first.setup(lessonFile, { identity, password: '123456' })).close();
+  for (let i = 0; i < 5; i++) await assert.rejects(first.login(lessonFile, { name: '홍길동', password: 'x' + i }), err => err.code === 'CLASSTIME_AUTH');
+
+  const restarted = createStudentFiles({ userData, kdf: FAST, now: () => clock });
+  await assert.rejects(restarted.login(lessonFile, { name: '홍길동', password: '123456' }), /초 뒤에 다시/);
+  clock += 31_000;
+  await (await restarted.login(lessonFile, { name: '홍길동', password: '123456' })).close();
+});
+
 test('학생 파일: 원래 파일에 쓸 수 없으면 복구 사본에 저장하고, 다음에 열 때 고를 수 있음', async t => {
   const { root, lessonFile } = setupDirs(); t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   let broken = false;
@@ -126,16 +140,49 @@ test('학생 파일: 원래 파일에 쓸 수 없으면 복구 사본에 저장�
   await final.close();
 });
 
-test('학생 파일: 수업 업데이트 전 상태를 본문 안 복원 지점으로 남기고 최대 10개', async t => {
+test('학생 파일: 수업 업데이트 전 상태를 본문 안 복원 지점으로 남기고 최대 20개', async t => {
   const { root, lessonFile } = setupDirs(); t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const files = createStudentFiles({ userData: path.join(root, 'pc'), kdf: FAST });
   const doc = await files.setup(lessonFile, { identity, password: '123456' });
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < 22; i++) {
     const s = doc.get(doc.profile.id, doc.workspaceId); s.codes.f1 = `print(${i})\n`; doc.replace(s, `변경 ${i}`);
   }
   const history = doc.history(doc.profile.id, doc.workspaceId);
-  assert.equal(history.length, 10); assert.equal(history[0].reason, '변경 11');
-  assert.equal(doc.snapshotSession(history[0].id, doc.profile.id, doc.workspaceId).codes.f1, 'print(10)\n');
+  assert.equal(history.length, 20); assert.equal(history[0].reason, '변경 21');
+  assert.equal(doc.snapshotSession(history[0].id, doc.profile.id, doc.workspaceId).codes.f1, 'print(20)\n');
   assert.throws(() => doc.get('someone', doc.workspaceId) ?? doc.mutate('someone', doc.workspaceId, () => {}), /열린 학습 파일이 아닙니다/);
+  await doc.close();
+});
+
+test('인코딩 실패는 닫기를 중단하고 작업을 다시 저장할 수 있게 한다', async t => {
+  const { root, lessonFile } = setupDirs();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const files = createStudentFiles({ userData: path.join(root, 'pc'), kdf: FAST });
+  const doc = await files.setup(lessonFile, { identity, password: '123456' });
+  const encode = doc.encode;
+  doc.encode = () => { throw new Error('인코딩 실패'); };
+  doc.changed();
+  await assert.rejects(doc.close(), /인코딩 실패/);
+  assert.equal(doc.closed, false);
+  doc.encode = encode;
+  assert.equal((await doc.flush()).saved, true);
+  await doc.close();
+});
+
+test('원본에 저장할 수 없으면 비밀번호 변경을 취소한다', async t => {
+  const { root, lessonFile } = setupDirs();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  let unavailable = false;
+  const write = async (target, data) => {
+    if (unavailable && target === lessonFile) throw new Error('USB 제거');
+    fs.writeFileSync(target, data);
+  };
+  const files = createStudentFiles({ userData: path.join(root, 'pc'), keyring: keyring(), kdf: FAST, write });
+  const doc = await files.setup(lessonFile, { identity, password: '123456', remember: true });
+  const keyId = doc.header.student.keyId;
+  unavailable = true;
+  await assert.rejects(doc.changePassword('654321'), /USB 제거/);
+  assert.equal(doc.header.student.keyId, keyId);
+  assert.equal((await files.openRemembered(lessonFile)).header.student.keyId, keyId);
   await doc.close();
 });

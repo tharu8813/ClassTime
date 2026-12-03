@@ -1,6 +1,8 @@
 import { api, el, iconButton, toast } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 import { renderMarkdown } from './markdown.mjs';
+import { SECTIONS, parseMentions, sectionState } from '../../core/ai/scope.cjs';
+import { BUDGET, COMPRESS_AT, estimateTokens } from '../../core/ai/context.cjs';
 
 // AI 도우미 (teacher, docs/AI_ASSIST.md): a floating chat window inside the app. It can be moved (drag the header),
 // resized (any edge or corner), minimized to a pill and closed; the [AI 도우미] button in the title bar brings it
@@ -9,13 +11,13 @@ import { renderMarkdown } from './markdown.mjs';
 const STORE = 'classtime.aiAssistant';
 const MODES = [['ask', '묻기', '모든 변경 전에 물어봅니다'], ['auto', '자동', '추가·수정은 바로, 삭제만 물어봅니다'], ['always', '항상', '묻지 않고 모두 바로 적용합니다']];
 const SUGGESTIONS = [
-  ['지금 보고 있는 문제에 힌트와 예제 입출력을 추가해 줘', 'info'],
-  ['"반복문 기초" 수업을 만들고 난이도별 문제 3개를 넣어 줘', 'plus'],
-  ['모든 문제 설명의 맞춤법과 표현을 다듬어 줘', 'format'],
-  ['채점 테스트가 부족한 문제를 찾아 콘솔 테스트를 보강해 줘', 'checkCircle']
+  ['이 워크스페이스에 Java와 C# 기초 문제를 채워 줘', 'plus'],
+  ['문제 수가 적어. 지금 수업과 비슷한 문제를 더 추가해 줘', 'sparkle'],
+  ['지금 문제에 채점 테스트와 테스트 기준 코드를 작성해 줘', 'checkCircle'],
+  ['애매하면 객관식이나 서술형으로 먼저 물어보고 진행해 줘', 'info']
 ];
 const MIN = { w: 340, h: 420 };
-const SHORT = { claude: 'Claude', chatgpt: 'ChatGPT 요금제', openai: 'OpenAI API' };
+const SHORT = { claude: 'Claude', chatgpt: 'ChatGPT 요금제', openai: 'OpenAI API', openrouter: 'OpenRouter', cloudflare: 'Workers AI' };
 const strip = message => String(message || '').replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 const reduced = () => document.documentElement.dataset.reducedMotion === 'true' || !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
@@ -30,6 +32,8 @@ export function createAiAssistant({ getContext, applyWorkspace, openSettings = (
   const saved = readStore();
   let mode = MODES.some(([id]) => id === saved.mode) ? saved.mode : 'ask';
   let rect = saved.rect || null, view = 'closed', busy = false, status = null, turn = null;
+  const hidden = new Set((Array.isArray(saved.hidden) ? saved.hidden : []).filter(id => SECTIONS.some(([key]) => key === id)));
+  const enabledSections = () => SECTIONS.map(([id]) => id).filter(id => !hidden.has(id));
   const remove = [];
 
   // ---- frame ---------------------------------------------------------------------------------------------
@@ -39,16 +43,25 @@ export function createAiAssistant({ getContext, applyWorkspace, openSettings = (
   const orb = () => { const o = el('span', 'aia-orb'); o.setAttribute('aria-hidden', 'true'); o.append(el('span', 'aia-orb-core')); return o; };
   const heading = el('div', 'aia-heading'), subtitle = el('span', 'aia-subtitle', '');
   heading.append(el('strong', '', 'AI 도우미'), subtitle);
+  const sessionsPop = el('div', 'aia-sessions');
+  sessionsPop.hidden = true; sessionsPop.setAttribute('role', 'dialog'); sessionsPop.setAttribute('aria-label', '저장된 대화');
+  const sessionsButton = iconButton('history', '대화 목록', () => { toggleSessions().catch(error => toast(strip(error.message), 'error')); }, 'aia-icon');
+  sessionsButton.setAttribute('aria-expanded', 'false');
   const headerButtons = el('div', 'aia-header-buttons');
-  headerButtons.append(iconButton('plus', '새 대화', () => newChat(), 'aia-icon'),
+  headerButtons.append(sessionsButton, iconButton('plus', '새 대화', () => newChat(), 'aia-icon'),
     iconButton('minus', '최소화', () => minimize(), 'aia-icon'), iconButton('close', '닫기', () => close(), 'aia-icon'));
   header.append(orb(), heading, headerButtons);
   const glow = el('div', 'aia-progress'); glow.setAttribute('aria-hidden', 'true');
+  const logWrap = el('div', 'aia-log-wrap');
   const log = el('div', 'aia-log'); log.setAttribute('aria-live', 'polite');
+  const jump = el('button', 'aia-jump'); jump.type = 'button'; jump.hidden = true;
+  jump.append(svgIcon('down'), el('span', '', '처음으로'));
+  jump.title = '답변이 나오는 곳으로 돌아갑니다';
+  logWrap.append(log, jump);
   const composer = el('footer', 'aia-composer');
   const box = el('div', 'aia-input');
   const input = el('textarea', 'aia-textarea');
-  input.rows = 1; input.maxLength = 8000; input.placeholder = 'AI 도우미에게 요청하기…'; input.title = 'Enter 보내기 · Shift+Enter 줄바꿈';
+  input.rows = 1; input.maxLength = 8000; input.placeholder = '요청을 입력하세요. @로 수업·문제를 지정할 수 있습니다.'; input.title = 'Enter 보내기 · Shift+Enter 줄바꿈 · @ 수업·문제 지정';
   input.setAttribute('aria-label', 'AI 도우미에게 요청');
   const sendButton = el('button', 'aia-send'); sendButton.type = 'button'; sendButton.setAttribute('aria-label', '보내기'); sendButton.append(svgIcon('up'));
   const tools = el('div', 'aia-tools');
@@ -70,9 +83,18 @@ export function createAiAssistant({ getContext, applyWorkspace, openSettings = (
   picker.append(chip, menu);
   const choice = { provider: '', model: '', effort: 'high', modelLabel: '', effortLabel: '' };
   tools.append(modeGroup, picker);
-  box.append(input, sendButton);
-  composer.append(box, tools, el('p', 'aia-footnote', 'AI는 실수할 수 있습니다. 변경 내용은 저장 이력에서 되돌릴 수 있습니다.'));
-  panel.append(glow, header, log, composer);
+  const mentionMenu = el('div', 'aia-mentions'); mentionMenu.hidden = true; mentionMenu.setAttribute('role', 'listbox'); mentionMenu.setAttribute('aria-label', '수업·문제 지정');
+  box.append(mentionMenu, input, sendButton);
+  const scopeBar = el('div', 'aia-scope'); scopeBar.hidden = true;
+  const scopePop = el('div', 'aia-scope-pop'); scopePop.hidden = true; scopePop.setAttribute('role', 'dialog'); scopePop.setAttribute('aria-label', 'AI가 보는 항목');
+  const contextMeter = el('div', 'aia-context');
+  const contextFill = el('span', 'aia-context-fill');
+  const contextTrack = el('span', 'aia-context-track'); contextTrack.append(contextFill);
+  const contextLabel = el('span', 'aia-context-label', '0%');
+  contextMeter.title = '이 대화가 모델에 전달되는 양입니다. 약 70%를 넘으면 이전 대화를 요약으로 압축합니다.';
+  contextMeter.append(el('span', 'aia-context-name', '컨텍스트'), contextTrack, contextLabel);
+  composer.append(scopeBar, box, tools, contextMeter, el('p', 'aia-footnote', 'AI는 실수할 수 있습니다. 변경 내용은 저장 이력에서 되돌릴 수 있습니다. 대화는 7일 동안 이 PC에 남습니다.'));
+  panel.append(glow, header, logWrap, composer, sessionsPop);
   for (const edge of ['n', 'e', 's', 'w', 'ne', 'nw', 'se', 'sw']) { const handle = el('span', `aia-resize aia-resize-${edge}`); handle.dataset.edge = edge; panel.append(handle); }
 
   const pill = el('button', 'aia-pill'); pill.type = 'button'; pill.hidden = true;
@@ -134,7 +156,7 @@ export function createAiAssistant({ getContext, applyWorkspace, openSettings = (
     if (from === 'minimized') await animateOut(pill, 'is-leaving');
     place(); show(panel, from === 'minimized' ? 'is-restoring' : 'is-entering');
     launch?.classList.add('is-active');
-    refreshStatus(); paintEmpty(); setTimeout(() => input.focus(), 60);
+    refreshStatus(); paintEmpty(); paintScope(); setTimeout(() => input.focus(), 60);
   }
   async function minimize() {
     if (view !== 'open') return;
@@ -190,7 +212,9 @@ export function createAiAssistant({ getContext, applyWorkspace, openSettings = (
     const current = status.providers.find(item => item.id === choice.provider);
     const services = el('div', 'aia-menu-section'); services.append(el('p', 'aia-menu-title', 'AI 서비스'));
     for (const item of status.providers) {
-      services.append(menuItem(SHORT[item.id] || item.label, { checked: item.id === choice.provider, hint: item.kind === 'oauth' ? '내 ChatGPT 구독으로 사용' : 'API 키로 사용',
+      services.append(menuItem(SHORT[item.id] || item.label, { checked: item.id === choice.provider,
+        hint: item.kind === 'managed' ? '학교 AI 서버로 사용'
+          : item.id === 'openrouter' ? '무료 모델로 사용' : item.kind === 'oauth' ? '내 ChatGPT 구독으로 사용' : 'API 키로 사용',
         badge: item.loggedIn ? '' : '연결 필요',
         onPick: () => { if (!item.loggedIn) { closeMenu(); openSettings(); return; } if (item.id !== choice.provider) remember({ provider: item.id }); } }));
     }
@@ -214,7 +238,7 @@ export function createAiAssistant({ getContext, applyWorkspace, openSettings = (
     const settings = el('button', 'aia-menu-link'); settings.type = 'button';
     settings.append(svgIcon('settings'), el('span', '', 'AI 계정 연결 · 기본값 설정'));
     settings.addEventListener('click', () => { closeMenu(); openSettings(); });
-    menu.replaceChildren(services, models, efforts, settings);
+    menu.replaceChildren(services, models, ...(current?.kind === 'managed' ? [] : [efforts]), settings);
   }
   function openMenu() {
     if (!status || busy) return;
@@ -235,7 +259,11 @@ export function createAiAssistant({ getContext, applyWorkspace, openSettings = (
     const items = [...menu.querySelectorAll('button')], at = items.indexOf(document.activeElement);
     items[(at + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
   });
-  const outside = event => { if (!menu.hidden && !picker.contains(event.target)) closeMenu(); };
+  const outside = event => {
+    if (!menu.hidden && !picker.contains(event.target)) closeMenu();
+    if (!scopePop.hidden && !scopePop.contains(event.target) && !event.target.closest?.('.aia-scope-open')) closeScopePop();
+    if (!sessionsPop.hidden && !sessionsPop.contains(event.target) && event.target !== sessionsButton && !sessionsButton.contains(event.target)) closeSessions();
+  };
   addEventListener('pointerdown', outside, true); remove.push(() => removeEventListener('pointerdown', outside, true));
   async function refreshStatus() {
     try { status = await api.invoke('ai:status'); paintPicker(); paintEmpty(); } catch (error) { subtitle.textContent = strip(error.message); }
@@ -259,7 +287,7 @@ export function createAiAssistant({ getContext, applyWorkspace, openSettings = (
     const empty = el('div', 'aia-empty');
     const hero = orb(); hero.classList.add('aia-orb-hero');
     empty.append(hero, el('h3', '', '무엇을 도와드릴까요?'),
-      el('p', '', '열린 워크스페이스의 수업과 문제를 읽고, 추가·수정·삭제까지 대신해 드립니다.'));
+      el('p', '', '수업과 문제를 만들고, 테스트와 기준 코드를 채웁니다. @로 대상을 지정하고, 애매하면 AI가 먼저 묻습니다.'));
     if (status && !connected()) {
       const connect = el('button', 'aia-connect', 'AI 계정 연결하기'); connect.type = 'button';
       connect.addEventListener('click', () => openSettings());
@@ -269,25 +297,173 @@ export function createAiAssistant({ getContext, applyWorkspace, openSettings = (
       SUGGESTIONS.forEach(([text, icon], index) => {
         const chip = el('button', 'aia-suggestion'); chip.type = 'button'; chip.style.setProperty('--i', index);
         chip.append(svgIcon(icon), el('span', '', text));
-        chip.addEventListener('click', () => { input.value = text; autosize(); input.focus(); });
+        chip.addEventListener('click', () => { input.value = text; autosize(); paintScope(); closeMentions(); input.focus(); });
         chips.append(chip);
       });
       empty.append(chips);
     }
     log.replaceChildren(empty);
   }
-  const scroll = () => { log.scrollTo({ top: log.scrollHeight, behavior: reduced() ? 'auto' : 'smooth' }); };
-  function userMessage(text) { log.querySelector('.aia-empty')?.remove(); const node = el('div', 'aia-user'); node.append(el('div', 'aia-bubble', text)); log.append(node); scroll(); }
+  let follow = true, programmatic = false;
+  let contextBase = { used: 0, budget: BUDGET };
+  const nearBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < 72;
+  function scroll(force = false) {
+    if (!force && !follow) { jump.hidden = false; return; }
+    follow = true;
+    programmatic = true;
+    log.scrollTop = log.scrollHeight;
+    programmatic = false;
+    jump.hidden = true;
+  }
+  log.addEventListener('scroll', () => {
+    if (programmatic) return;
+    follow = nearBottom();
+    jump.hidden = follow;
+  });
+  log.addEventListener('wheel', event => { if (event.deltaY < 0) { follow = false; if (!nearBottom()) jump.hidden = false; } }, { passive: true });
+  jump.addEventListener('click', () => scroll(true));
+  function paintContext(info) {
+    if (info && Number.isFinite(info.used) && Number.isFinite(info.budget) && info.budget > 0) contextBase = { used: Math.max(0, info.used), budget: info.budget };
+    const ratio = Math.max(0, Math.min(1, (contextBase.used + estimateTokens(input.value)) / contextBase.budget));
+    contextFill.style.width = `${Math.round(ratio * 1000) / 10}%`;
+    contextLabel.textContent = `${Math.round(ratio * 100)}%`;
+    contextMeter.classList.toggle('is-high', ratio >= COMPRESS_AT);
+  }
+  function userMessage(text, { followEnd = true } = {}) {
+    log.querySelector('.aia-empty')?.remove();
+    const node = el('div', 'aia-user');
+    node.append(el('div', 'aia-bubble', text));
+    log.append(node);
+    if (followEnd) scroll();
+  }
+  function assistantMessage(text) {
+    const node = el('div', 'aia-turn'), body = el('div', 'aia-turn-body'), answer = el('div', 'aia-answer');
+    renderMarkdown(answer, text);
+    body.append(answer); node.append(orb(), body); log.append(node);
+  }
+  function closeSessions() { sessionsPop.hidden = true; sessionsButton.setAttribute('aria-expanded', 'false'); }
+  function sessionWhen(updatedAt) {
+    const days = Math.floor((Date.now() - updatedAt) / 86400000);
+    if (days <= 0) return '오늘';
+    if (days === 1) return '어제';
+    return `${days}일 전`;
+  }
+  async function toggleSessions() {
+    if (!sessionsPop.hidden) { closeSessions(); return; }
+    closeMenu(); closeScopePop();
+    const list = await api.invoke('ai:agent-sessions');
+    sessionsPop.replaceChildren();
+    if (!list.length) sessionsPop.append(el('p', 'aia-sessions-note', '저장된 대화가 없습니다.'));
+    for (const session of list) {
+      const button = el('button', `aia-session${session.active ? ' is-active' : ''}`);
+      button.type = 'button';
+      button.append(el('span', 'aia-session-title', session.title), el('span', 'aia-session-when', sessionWhen(session.updatedAt)));
+      button.addEventListener('click', () => { openSession(session.id).catch(error => toast(strip(error.message), 'error')); });
+      sessionsPop.append(button);
+    }
+    sessionsPop.append(el('p', 'aia-sessions-note', '대화는 7일 동안 이 PC에 저장됩니다.'));
+    sessionsPop.hidden = false;
+    sessionsButton.setAttribute('aria-expanded', 'true');
+  }
+  async function openSession(id) {
+    if (busy) { toast('AI가 작업 중입니다. 먼저 중지하세요.', 'info'); return; }
+    const data = await api.invoke('ai:agent-open', { id });
+    closeSessions();
+    log.replaceChildren();
+    if (!data.messages?.length) paintEmpty();
+    else for (const message of data.messages) {
+      if (message.role === 'user') userMessage(message.content, { followEnd: false });
+      else assistantMessage(message.content);
+    }
+    paintContext(data.context);
+    follow = true;
+    scroll(true);
+    input.focus();
+  }
+  api.invoke('ai:agent-usage').then(info => paintContext(info)).catch(() => {});
 
   /** One AI answer: a thinking line, interim notes, step cards, the final reply and an undo button. */
   function createTurn(before) {
     const node = el('div', 'aia-turn'), avatar = orb(), body = el('div', 'aia-turn-body');
     const thinking = el('div', 'aia-thinking'); thinking.append(el('span', 'aia-shimmer', '생각하는 중'), el('span', 'aia-dots'));
     body.append(thinking); node.append(avatar, body); log.append(node); scroll();
-    const cards = new Map(); let applied = 0;
+    const cards = new Map(); let applied = 0, expected = before, blocked = false, live = null, revealTimer = null, compressedNoted = false;
+    const shownText = node => (node?.firstChild?.nodeType === 3 ? node.firstChild.textContent : '');
+    const stopReveal = () => { if (revealTimer) { clearTimeout(revealTimer); revealTimer = null; } };
+    function revealToward(node) {
+      const write = value => { if (!node.firstChild || node.firstChild.nodeType !== 3) node.textContent = value; else node.firstChild.textContent = value; };
+      if (reduced()) { write(node.dataset.full || ''); return; }
+      if (revealTimer) return;
+      const tick = () => {
+        revealTimer = null;
+        if (!node.isConnected || live !== node) return;
+        const target = node.dataset.full || '';
+        let current = shownText(node);
+        if (!target.startsWith(current)) current = '';
+        if (current.length >= target.length) return;
+        write(target.slice(0, current.length + Math.min(4, target.length - current.length)));
+        scroll();
+        revealTimer = setTimeout(tick, 20);
+      };
+      tick();
+    }
+    function waitReveal(node) {
+      revealToward(node);
+      return new Promise(resolve => {
+        const check = () => {
+          if (!node.isConnected || reduced() || shownText(node).length >= (node.dataset.full || '').length) { stopReveal(); resolve(); return; }
+          setTimeout(check, 40);
+        };
+        check();
+      });
+    }
+    function settleLive() {
+      if (!live) return;
+      stopReveal();
+      const text = live.dataset.full || shownText(live);
+      live.classList.remove('is-streaming');
+      delete live.dataset.full;
+      renderMarkdown(live, text);
+      live.classList.add('aia-note');
+      live = null;
+    }
+    const matchesWorkspace = () => JSON.stringify(getContext()?.workspace) === JSON.stringify(expected);
     const icon = kind => (kind === 'read' ? 'search' : kind === 'delete' ? 'trash' : 'sparkle');
     return {
-      thinking(step) { thinking.firstChild.textContent = step > 1 ? '이어서 작업하는 중' : '생각하는 중'; if (body.lastChild !== thinking) body.append(thinking); scroll(); },
+      apply(document) {
+        if (blocked) return;
+        if (!matchesWorkspace() || !applyWorkspace(document)) {
+          blocked = true;
+          toast('작업 중 워크스페이스가 변경되어 나머지 AI 변경을 적용하지 않았습니다.', 'error');
+          api.invoke('ai:agent-cancel').catch(() => {});
+          return;
+        }
+        expected = getContext()?.workspace;
+        applied++;
+        flashApp();
+      },
+      thinking(step) {
+        settleLive();
+        thinking.firstChild.textContent = step > 1 ? '이어서 작업하는 중' : '생각하는 중';
+        if (body.lastChild !== thinking) body.append(thinking);
+        scroll();
+      },
+      draft(text) {
+        if (!live) {
+          live = el('div', 'aia-answer is-streaming');
+          live.append(document.createTextNode(''));
+          body.insertBefore(live, thinking);
+        }
+        live.dataset.full = text;
+        revealToward(live);
+      },
+      compressedNote() {
+        if (compressedNoted) return;
+        compressedNoted = true;
+        const note = el('div', 'aia-note', '이전 대화가 길어 모델에는 요약만 넘기도록 압축했습니다. 이 채팅의 내용은 그대로입니다.');
+        body.insertBefore(note, thinking);
+        scroll();
+      },
       note(text) { const note = el('div', 'aia-note'); renderMarkdown(note, text); body.insertBefore(note, thinking); scroll(); },
       step(event) {
         let card = cards.get(event.id);
@@ -299,7 +475,12 @@ export function createAiAssistant({ getContext, applyWorkspace, openSettings = (
         }
         card.dataset.status = event.status;
         card.children[1].textContent = event.label;
-        card.children[2].textContent = { pending: '승인 대기', done: event.kind === 'read' ? '읽음' : '적용됨', rejected: '거부함', failed: '실패' }[event.status] || '';
+        card.children[2].textContent = { pending: '승인 대기', done: event.kind === 'read' ? '읽음' : event.kind === 'delete' ? '삭제됨' : '적용됨', rejected: '거부함', failed: '실패' }[event.status] || '';
+        if (Array.isArray(event.items) && event.items.length) {
+          let items = card.querySelector('.aia-step-items');
+          if (!items) { items = el('ul', 'aia-step-items'); card.append(items); }
+          items.replaceChildren(...event.items.map(line => el('li', '', line)));
+        }
         card.title = event.error || '';
         card.querySelector('.aia-approve')?.remove();
         if (event.status === 'pending') {
@@ -316,18 +497,74 @@ export function createAiAssistant({ getContext, applyWorkspace, openSettings = (
           setTimeout(() => yes.focus(), 30);
         }
         if (event.status !== 'pending' && thinking.firstChild.textContent === '승인을 기다리는 중') thinking.firstChild.textContent = '작업하는 중';
-        if (event.status === 'done' && event.kind !== 'read') applied++;
         scroll();
       },
-      finish({ reply, changes = [], model: used }) {
+      ask(event) {
+        thinking.firstChild.textContent = '답을 기다리는 중';
+        const form = el('form', 'aia-ask');
+        form.append(el('p', 'aia-ask-title', 'AI가 묻습니다'));
+        const fields = [];
+        for (const question of event.questions || []) {
+          const block = el('fieldset', 'aia-ask-q');
+          block.append(el('legend', '', question.prompt));
+          if (question.kind === 'choice') {
+            for (const option of question.options) {
+              const label = el('label', 'aia-ask-option');
+              const choice = el('input');
+              choice.type = question.multiple ? 'checkbox' : 'radio';
+              choice.name = `ask-${event.id}-${question.id}`;
+              choice.value = option;
+              label.append(choice, el('span', '', option));
+              block.append(label);
+            }
+          } else {
+            const area = el('textarea', 'aia-ask-text');
+            area.rows = 2; area.maxLength = 4000; area.placeholder = '서술형 답변';
+            block.append(area);
+          }
+          fields.push({ question, block });
+          form.append(block);
+        }
+        const submit = el('button', 'aia-allow', '답변 보내기'); submit.type = 'submit';
+        form.append(submit);
+        form.addEventListener('submit', event2 => {
+          event2.preventDefault();
+          const answers = [];
+          for (const field of fields) {
+            if (field.question.kind === 'choice') {
+              const picked = [...field.block.querySelectorAll('input:checked')].map(node => node.value);
+              field.block.classList.toggle('is-missing', !picked.length);
+              if (!picked.length) return;
+              answers.push({ id: field.question.id, text: picked.join(', ') });
+            } else answers.push({ id: field.question.id, text: field.block.querySelector('textarea').value.trim() });
+          }
+          submit.disabled = true; submit.textContent = '보냈습니다';
+          api.invoke('ai:agent-answer', { id: event.id, answers }).catch(() => { submit.disabled = false; submit.textContent = '답변 보내기'; });
+        });
+        body.insertBefore(form, thinking);
+        if (view !== 'open') { pill.classList.add('needs-attention'); pillText.textContent = '질문이 있습니다'; }
+        scroll();
+      },
+      async finish({ reply, model: used, changes = [], context }) {
         thinking.remove();
-        const answer = el('div', 'aia-answer'); renderMarkdown(answer, reply); body.append(answer);
-        if (applied || changes.length) {
+        if (context) paintContext(context);
+        if (!live) { live = el('div', 'aia-answer'); live.append(document.createTextNode('')); body.append(live); }
+        live.dataset.full = reply || '';
+        await waitReveal(live);
+        live.classList.remove('is-streaming');
+        delete live.dataset.full;
+        renderMarkdown(live, reply);
+        if (changes.length) {
+          const recap = el('ul', 'aia-recap');
+          for (const line of changes) recap.append(el('li', '', line));
+          body.append(recap);
+        }
+        if (applied) {
           const footer = el('div', 'aia-turn-footer');
-          footer.append(el('span', '', `변경 ${changes.length || applied}개 적용`));
+          footer.append(el('span', '', `변경 ${applied}개 적용`));
           const undo = el('button', 'aia-undo'); undo.type = 'button'; undo.append(svgIcon('history'), el('span', '', '이번 변경 되돌리기'));
           undo.addEventListener('click', () => {
-            if (!applyWorkspace(before)) { toast('워크스페이스가 바뀌어 되돌릴 수 없습니다. 저장 이력을 이용하세요.', 'error'); return; }
+            if (!matchesWorkspace() || !applyWorkspace(before)) { toast('워크스페이스가 바뀌어 되돌릴 수 없습니다. 저장 이력을 이용하세요.', 'error'); return; }
             undo.disabled = true; undo.lastChild.textContent = '되돌렸습니다';
             toast('AI가 바꾼 내용을 되돌렸습니다.', 'success');
           });
@@ -343,9 +580,12 @@ export function createAiAssistant({ getContext, applyWorkspace, openSettings = (
   const unsubscribe = api.onAiAgentEvent?.(event => {
     if (!turn) return;
     if (event.type === 'thinking') turn.thinking(event.step);
+    else if (event.type === 'context') { paintContext(event); if (event.compressed) turn.compressedNote(); }
+    else if (event.type === 'draft') turn.draft(event.text);
     else if (event.type === 'message') turn.note(event.text);
     else if (event.type === 'step') turn.step(event);
-    else if (event.type === 'workspace') { applyWorkspace(event.workspace); flashApp(); }
+    else if (event.type === 'ask') turn.ask(event);
+    else if (event.type === 'workspace') turn.apply(event.workspace);
   });
   if (unsubscribe) remove.push(unsubscribe);
   function flashApp() { if (reduced()) return; document.body.classList.remove('aia-applied'); void document.body.offsetWidth; document.body.classList.add('aia-applied'); }
@@ -367,27 +607,162 @@ export function createAiAssistant({ getContext, applyWorkspace, openSettings = (
     const context = getContext();
     if (!context) { toast('워크스페이스를 먼저 열어 주세요.', 'info'); return; }
     if (!connected()) { toast('AI 계정을 먼저 연결해 주세요.', 'info'); openSettings(); return; }
-    input.value = ''; autosize();
+    input.value = ''; autosize(); closeMentions(); closeScopePop();
     userMessage(text);
     const current = turn = createTurn(structuredClone(context.workspace));
     setBusy(true);
     try {
       const result = await api.invoke('ai:agent-send', { message: text, workspace: context.workspace, activeProblemId: context.activeProblemId,
+        sections: enabledSections(), mentions: parseMentions(context.workspace, text).map(({ kind, id }) => ({ kind, id })),
         mode, provider: choice.provider, model: choice.model, effort: choice.effort });
-      current.finish(result);
+      await current.finish(result);
+      if (result?.context) paintContext(result.context);
     } catch (error) { current.fail(strip(error.message)); }
     finally { if (turn === current) turn = null; setBusy(false); input.focus(); }
   }
   async function newChat() {
     if (busy) { toast('AI가 작업 중입니다. 먼저 중지하세요.', 'info'); return; }
-    await api.invoke('ai:agent-reset').catch(() => {});
-    log.replaceChildren(); paintEmpty(); input.focus();
+    const result = await api.invoke('ai:agent-reset').catch(() => null);
+    closeSessions();
+    log.replaceChildren(); paintEmpty();
+    paintContext(result?.context || { used: 0, budget: BUDGET });
+    input.focus();
   }
   const autosize = () => { input.style.height = 'auto'; input.style.height = `${Math.min(input.scrollHeight, 180)}px`; box.classList.toggle('has-text', !!input.value.trim()); };
-  input.addEventListener('input', autosize);
+  let mentionItems = [], mentionIndex = 0, mentionAt = -1;
+  function closeMentions() { mentionMenu.hidden = true; mentionMenu.replaceChildren(); mentionItems = []; }
+  function activeProblem(context) {
+    if (!context?.activeProblemId) return null;
+    for (const lesson of context.workspace.lessons) {
+      const problem = lesson.problems.find(item => item.id === context.activeProblemId);
+      if (problem) return { problem, lesson };
+    }
+    return null;
+  }
+  function closeScopePop() { scopePop.hidden = true; scopeBar.querySelector('.aia-scope-open')?.setAttribute('aria-expanded', 'false'); }
+  scopePop.addEventListener('keydown', event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeScopePop(); input.focus(); } });
+  function scopeSample(context) {
+    const open = activeProblem(context);
+    if (open) return open.problem;
+    const mentions = parseMentions(context.workspace, input.value);
+    return context.workspace.lessons.flatMap(lesson => lesson.problems).find(problem => mentions.some(mention => mention.kind === 'problem' && mention.id === problem.id)) || null;
+  }
+  function paintScopePop(sample) {
+    const list = el('div', 'aia-scope-checks');
+    const all = el('input'); all.type = 'checkbox';
+    const enabled = enabledSections();
+    all.checked = enabled.length === SECTIONS.length;
+    all.indeterminate = enabled.length > 0 && enabled.length < SECTIONS.length;
+    const allLabel = el('label', 'aia-scope-check is-all');
+    allLabel.append(all, el('span', '', '모두'));
+    all.addEventListener('change', () => {
+      if (all.checked) hidden.clear(); else SECTIONS.forEach(([id]) => hidden.add(id));
+      writeStore({ hidden: [...hidden] });
+      paintScopePop(sample);
+      scopeBar.querySelector('.aia-scope-open span')?.replaceChildren(document.createTextNode(`보는 항목 ${enabledSections().length}/${SECTIONS.length}`));
+    });
+    list.append(allLabel);
+    for (const [id, label] of SECTIONS) {
+      const box = el('input'); box.type = 'checkbox'; box.checked = !hidden.has(id);
+      const row = el('label', 'aia-scope-check');
+      row.append(box, el('span', 'aia-scope-check-name', label), el('span', 'aia-scope-state', sectionState(sample, id)));
+      box.addEventListener('change', () => {
+        if (box.checked) hidden.delete(id); else hidden.add(id);
+        writeStore({ hidden: [...hidden] });
+        const count = enabledSections().length;
+        all.checked = count === SECTIONS.length;
+        all.indeterminate = count > 0 && count < SECTIONS.length;
+        scopeBar.querySelector('.aia-scope-open span')?.replaceChildren(document.createTextNode(`보는 항목 ${count}/${SECTIONS.length}`));
+      });
+      list.append(row);
+    }
+    const title = el('p', 'aia-scope-pop-title', '이번 요청에 포함할 항목');
+    const note = el('p', 'aia-scope-hint', sample ? '체크를 끄면 그 내용은 이번 요청에서 AI에게 보이지 않습니다.' : '문제를 열거나 @로 지정하면 각 항목에 있는 내용이 표시됩니다.');
+    scopePop.replaceChildren(title, list, note);
+  }
+  function paintScope() {
+    const context = getContext();
+    const openPop = !scopePop.hidden;
+    scopeBar.replaceChildren();
+    if (!context?.workspace) { scopeBar.hidden = true; closeScopePop(); return; }
+    scopeBar.hidden = false;
+    const open = activeProblem(context);
+    const mentions = parseMentions(context.workspace, input.value);
+    const head = el('div', 'aia-scope-line');
+    head.append(el('span', 'aia-scope-label', 'AI가 보는 범위'));
+    head.append(el('span', 'aia-scope-fixed', '워크스페이스 구조'));
+    head.append(el('span', 'aia-scope-fixed', open ? `지금 문제 · ${open.problem.title}` : '열린 문제 없음'));
+    for (const mention of mentions) head.append(el('span', 'aia-scope-tag', mention.kind === 'lesson' ? `@수업 ${mention.title}` : `@문제 ${mention.title}`));
+    const scopeButton = el('button', 'aia-scope-open'); scopeButton.type = 'button';
+    scopeButton.setAttribute('aria-haspopup', 'dialog'); scopeButton.setAttribute('aria-expanded', String(openPop));
+    scopeButton.title = 'AI에게 보여줄 항목을 체크박스로 고칩니다';
+    scopeButton.append(el('span', '', `보는 항목 ${enabledSections().length}/${SECTIONS.length}`));
+    scopeButton.addEventListener('click', () => {
+      if (scopePop.hidden) { paintScopePop(scopeSample(getContext())); scopePop.hidden = false; scopeButton.setAttribute('aria-expanded', 'true'); scopePop.querySelector('input')?.focus(); }
+      else closeScopePop();
+    });
+    head.append(scopeButton);
+    scopeBar.append(head, scopePop);
+    if (!open && !mentions.length) scopeBar.append(el('p', 'aia-scope-hint', '@를 입력하면 수업이나 그 안의 문제를 지정할 수 있습니다.'));
+    if (openPop) paintScopePop(scopeSample(context));
+  }
+  function paintMentions() {
+    const context = getContext();
+    const caret = input.selectionStart ?? 0;
+    const upto = input.value.slice(0, caret);
+    const at = upto.lastIndexOf('@');
+    if (!context?.workspace || at < 0) { closeMentions(); return; }
+    const before = at > 0 ? upto[at - 1] : '';
+    const query = upto.slice(at + 1);
+    if ((before && !/\s/.test(before)) || query.includes('\n') || query.length > 60) { closeMentions(); return; }
+    const rows = [];
+    context.workspace.lessons.forEach((lesson, lessonIndex) => {
+      rows.push({ kind: 'lesson', title: lesson.title, hint: `수업 ${lessonIndex + 1}`, token: `@수업:${lesson.title}` });
+      lesson.problems.forEach((problem, problemIndex) => rows.push({ kind: 'problem', title: problem.title, hint: `${lesson.title} · ${lessonIndex + 1}-${problemIndex + 1}`, token: `@문제:${problem.title}` }));
+    });
+    const kind = query.startsWith('수업:') ? 'lesson' : query.startsWith('문제:') ? 'problem' : '';
+    const needle = query.replace(/^(수업:|문제:)/, '').trim().toLowerCase();
+    mentionItems = rows.filter(row => (!kind || row.kind === kind) && (!needle || `${row.title} ${row.hint}`.toLowerCase().includes(needle))).slice(0, 8);
+    if (!mentionItems.length) { closeMentions(); return; }
+    mentionAt = at;
+    if (mentionIndex >= mentionItems.length) mentionIndex = 0;
+    mentionMenu.hidden = false;
+    mentionMenu.replaceChildren();
+    mentionItems.forEach((item, index) => {
+      const button = el('button', 'aia-mention');
+      button.type = 'button';
+      button.setAttribute('role', 'option');
+      button.setAttribute('aria-selected', String(index === mentionIndex));
+      button.append(el('span', 'aia-mention-kind', item.kind === 'lesson' ? '수업' : '문제'), el('span', 'aia-mention-title', item.title), el('span', 'aia-mention-hint', item.hint));
+      button.addEventListener('mousedown', event => { event.preventDefault(); chooseMention(index); });
+      mentionMenu.append(button);
+    });
+  }
+  function chooseMention(index) {
+    const item = mentionItems[index];
+    if (!item) return;
+    const end = input.selectionStart ?? input.value.length;
+    input.value = `${input.value.slice(0, mentionAt)}${item.token} ${input.value.slice(end)}`;
+    const caret = mentionAt + item.token.length + 1;
+    input.setSelectionRange(caret, caret);
+    closeMentions(); autosize(); paintScope(); input.focus();
+  }
+  input.addEventListener('input', () => { autosize(); paintMentions(); paintScope(); paintContext(); });
+  input.addEventListener('click', paintMentions);
+  input.addEventListener('keyup', event => { if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') paintMentions(); });
   input.addEventListener('keydown', event => {
-    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); send(); }
-    if (event.key === 'Escape') minimize();
+    if (!mentionMenu.hidden && !event.isComposing) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        mentionIndex = (mentionIndex + (event.key === 'ArrowDown' ? 1 : -1) + mentionItems.length) % mentionItems.length;
+        paintMentions();
+        return;
+      }
+      if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); chooseMention(mentionIndex); return; }
+      if (event.key === 'Escape') { event.preventDefault(); closeMentions(); return; }
+    }
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); if (!busy) send(); }
+    if (event.key === 'Escape') { if (!sessionsPop.hidden) { closeSessions(); return; } if (!scopePop.hidden) { closeScopePop(); return; } minimize(); }
   });
   sendButton.addEventListener('click', send);
 
@@ -401,9 +776,9 @@ export function createAiAssistant({ getContext, applyWorkspace, openSettings = (
     return launch;
   }
   // Other screens (the problem editor) can open the assistant with a request ready to send.
-  const onRequest = event => { open(); if (event.detail?.prompt) { input.value = event.detail.prompt; autosize(); input.focus(); } };
+  const onRequest = event => { open(); if (event.detail?.prompt) { input.value = event.detail.prompt; autosize(); paintScope(); input.focus(); } };
   addEventListener('classtime:ai-assistant', onRequest); remove.push(() => removeEventListener('classtime:ai-assistant', onRequest));
   if (saved.view === 'open') open(); else if (saved.view === 'minimized') { view = 'minimized'; show(pill, 'is-entering'); }
-  return { open, minimize, close, toggle, launcher, element: panel,
+  return { open, minimize, close, toggle, launcher, element: panel, refreshScope: paintScope,
     dispose() { for (const stop of remove) stop(); panel.remove(); pill.remove(); } };
 }

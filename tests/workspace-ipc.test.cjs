@@ -5,6 +5,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { registerWorkspaceHandlers } = require('../electron/workspace-ipc.cjs');
+const { createDistribution, readDistribution } = require('../core/package-engine.cjs');
 
 test('워크스페이스 IPC 생성·재열기·복원·취소·기존 파일 보호', async t => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'classtime-workspace-ipc-'));
@@ -48,9 +49,9 @@ test('교사용 실행 작업이 완료될 때까지 중복 실행과 중지가 
   const handlers = new Map();
   const ipc = { handle: (channel, handler) => handlers.set(channel, handler) };
   const dialog = { showSaveDialog: async () => ({ canceled: false, filePath: filename }) };
-  let activeSignal, finishExecution, starts = 0;
-  const fakeRunner = ({ signal }) => new Promise(resolve => {
-    starts++; activeSignal = signal; finishExecution = resolve;
+  let activeSignal, finishExecution, activeFiles, starts = 0;
+  const fakeRunner = ({ signal, files }) => new Promise(resolve => {
+    starts++; activeSignal = signal; activeFiles = files; finishExecution = resolve;
   });
   registerWorkspaceHandlers(ipc, dialog, () => ({}), null, { runProblem: fakeRunner, judge: fakeRunner });
   const invoke = (channel, payload) => handlers.get(channel)(null, payload);
@@ -61,17 +62,74 @@ test('교사용 실행 작업이 완료될 때까지 중복 실행과 중지가 
     files: [{ id: 'source', path: 'Main.java', content: 'public class Main {}', readOnly: false }],
     tests: []
   }] }];
-  invoke('workspace:save', { workspace, revision: created.revision });
+  const saved = invoke('workspace:save', { workspace, revision: created.revision });
+  assert.deepEqual(invoke('workspace:publish-check'), { revision: saved.revision, lessonCount: 1, problemCount: 1, issues: [{
+    lessonId: 'lesson', problemId: 'problem', section: 'tests', message: '수업 → 실행 중단 → 채점 테스트 없음'
+  }] });
+  await assert.rejects(invoke('workspace:publish', { revision: created.revision }), /배포 범위를 다시 확인/);
   const request = { lessonId: 'lesson', problemId: 'problem', mode: 'run' };
-  const running = invoke('workspace:execute', request);
+  const referenceRequest = { ...request, mode: 'run-reference', input: '3' };
+  const fallback = invoke('workspace:execute', referenceRequest);
   assert.equal(starts, 1);
+  assert.deepEqual(activeFiles.map(file => file.content), ['public class Main {}'], '완성 코드가 없으면 시작 코드로 실행');
+  finishExecution({ exitCode: 0, stdout: '' });
+  await fallback;
+  const running = invoke('workspace:execute', request);
+  assert.equal(starts, 2);
   await assert.rejects(invoke('workspace:execute', request), /이미 실행 중/);
   assert.equal(invoke('workspace:stop'), true);
   assert.equal(activeSignal.aborted, true, '실행 중 중지 요청은 실제 실행의 AbortSignal에 전달');
   finishExecution({ exitCode: -1, canceled: true });
   assert.deepEqual(await running, { exitCode: -1, canceled: true });
   const restarted = invoke('workspace:execute', request);
-  assert.equal(starts, 2, '실행이 끝나면 다음 실행 가능');
+  assert.equal(starts, 3, '실행이 끝나면 다음 실행 가능');
   finishExecution({ exitCode: 0, stdout: 'ok' });
   assert.deepEqual(await restarted, { exitCode: 0, stdout: 'ok' });
+
+  const problem = workspace.lessons[0].problems[0];
+  problem.files.push({ id: 'helper', path: 'Helper.java', content: 'class Helper {}', readOnly: true });
+  problem.referenceCode = { source: 'public class Main { /* solution */ }' };
+  invoke('workspace:save', { workspace, revision: saved.revision });
+  const referenceRun = invoke('workspace:execute', referenceRequest);
+  assert.deepEqual(activeFiles.map(file => file.content), [problem.referenceCode.source, problem.files[1].content]);
+  finishExecution({ exitCode: 0, stdout: '6\n' });
+  await referenceRun;
+  const normalRun = invoke('workspace:execute', request);
+  assert.deepEqual(activeFiles, problem.files);
+  finishExecution({ exitCode: 0, stdout: '' });
+  await normalRun;
+  const distribution = await createDistribution(workspace);
+  const published = (await readDistribution(distribution.buffer)).workspace.lessons[0].problems[0];
+  assert.equal(published.referenceCode, undefined);
+  assert.deepEqual(published.files, problem.files);
+});
+
+test('배포 파일 쓰기가 실패하면 교사 저장소에 배포 기록을 남기지 않는다', async t => {
+  const { DatabaseSync } = require('node:sqlite');
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'classtime-failed-publish-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const filename = path.join(dir, '교사.classworkspace');
+  const target = path.join(dir, '학생.classtime');
+  let selected = filename;
+  const handlers = new Map();
+  registerWorkspaceHandlers({ handle: (name, handler) => handlers.set(name, handler) }, {
+    showSaveDialog: async () => ({ canceled: false, filePath: selected })
+  });
+  const created = await handlers.get('workspace:create')();
+  created.workspace.lessons = [{ id: 'lesson', title: '수업', settings: {}, problems: [{
+    id: 'problem', title: '출력', description: '', type: 'console', points: 10, settings: {},
+    files: [{ id: 'source', path: 'Main.java', content: 'class Main {}', readOnly: false }],
+    tests: [{ id: 'test', type: 'console', input: '', expectedOutput: '', weight: 1, required: true }]
+  }] }];
+  handlers.get('workspace:save')(null, created);
+  selected = target;
+  const rename = fs.rename;
+  t.mock.method(fs, 'rename', async (from, to) => {
+    if (to === target) throw new Error('배포 파일 쓰기 실패');
+    return rename(from, to);
+  });
+  await assert.rejects(handlers.get('workspace:publish')(), /배포 파일 쓰기 실패/);
+  const db = new DatabaseSync(filename, { readOnly: true });
+  try { assert.equal(db.prepare('SELECT count(*) AS count FROM deployments').get().count, 0); }
+  finally { db.close(); }
 });

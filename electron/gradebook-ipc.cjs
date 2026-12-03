@@ -6,7 +6,7 @@ const { readSubmission } = require('../core/submission.cjs');
 const { LIMITS } = require('../core/package-engine.cjs');
 const { encodeCsv } = require('../core/csv.cjs');
 const { writeAtomic } = require('../core/atomic-file.cjs');
-function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains, dbService = null) {
+function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains, dbService = null, keyring = null) {
   // External-IDE problems (C5) are rebuilt and run on this PC; DB problems use this PC's DB server.
   const { judgeExternal } = require('../core/external-ide/judge.cjs');
   const databaseFor = problem => {
@@ -26,15 +26,22 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
     updateWorkspace(filename, () => {});
     const book = new Gradebook(filename, { shared: true }); try { return callback(book); } finally { book.close(); }
   }
-  async function verify(filename, id, currentCriteria = false) {
+  async function verify(filename, id, currentCriteria = false, expectedRevision) {
     const submission = withBook(filename, book => book.submission(id));
-    let authority;
-    if (currentCriteria) authority = openWorkspace(filename).workspace;
-    else {
+    let authority, version;
+    if (currentCriteria) {
+      const saved = openWorkspace(filename);
+      if (expectedRevision !== undefined && expectedRevision !== saved.revision) throw new Error('워크스페이스가 바뀌었습니다. 재채점 기준을 다시 확인하세요.');
+      authority = saved.workspace;
+      version = saved.revision;
+    } else {
       const store = new WorkspaceStore(filename);
       try { authority = store.deployment(submission.manifest.metadata.distributionId, submission.manifest.metadata.distributionHash)?.workspace; } finally { store.close(); }
+      version = submission.manifest.metadata.contentVersion ?? null;
     }
     const result = await verifySubmission(submission, authority, { toolchains: getToolchains(), judgeExternal, databaseFor });
+    result.criteria = { mode: currentCriteria ? 'current' : 'distributed', version };
+    result.previousScore = submission.score;
     withBook(filename, book => book.recordVerification(id, result)); return result;
   }
   // A student forgot the password of their .classtime file: the workspace's recovery key opens the file's data
@@ -47,7 +54,7 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
       const parsed = classtimeFile.parse(await fs.readFile(target));
       if (parsed.header.state !== 'locked') throw new Error('아직 학생 정보가 설정되지 않은 수업 파일입니다. 학생이 처음 열 때 비밀번호를 정합니다.');
       if (parsed.header.workspaceId !== workspace.id) throw new Error(`지금 연 워크스페이스의 수업 파일이 아닙니다(${parsed.header.title}).`);
-      const store = new WorkspaceStore(filename);
+      const store = new WorkspaceStore(filename, { keyring });
       let key; try { key = store.existingRecoveryKey(); } finally { store.close(); }
       if (!key || parsed.header.recoveryKey !== key.publicKey) throw new Error('이 워크스페이스의 복구 키로 만든 파일이 아닙니다. 이전 버전에서 배포했거나 다른 워크스페이스 사본에서 배포한 파일입니다.');
       const dek = classtimeFile.recoverKey(parsed, key.privateKey);
@@ -73,26 +80,49 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
   });
   ipcMain.handle('teacher:gradebook', () => {
     const filename = workspaceApi.getFilename();
-    const { id, title } = openWorkspace(filename).workspace;
-    const lessons = openWorkspace(filename).workspace.lessons.map(l => ({ id: l.id, title: l.title, problems: l.problems.map(p => ({ id: p.id, title: p.title, points: p.points })) }));
-    return withBook(filename, book => ({ workspace: { id, title, lessons }, students: book.students(), records: book.records() }));
+    const { workspace, revision } = openWorkspace(filename);
+    const { id, title } = workspace;
+    const lessons = workspace.lessons.map(l => ({ id: l.id, title: l.title, problems: l.problems.map(p => ({ id: p.id, title: p.title, points: p.points })) }));
+    return withBook(filename, book => ({ workspace: { id, title, lessons, revision }, students: book.students(), records: book.records() }));
   });
   ipcMain.handle('teacher:student-save', (_e, p) => {
     const filename = workspaceApi.getFilename();
     protect(filename, true);
     return withBook(filename, book => book.editStudent({ ...p, id: p?.id || require('node:crypto').randomUUID() }));
   });
+  // A student lost their .classtime file and now submits with a new key. Without this, every later submission
+  // stays "key-changed" and can never become official again. The teacher confirms the student in person; the
+  // next signed submission registers the new key and the old key's submissions are shown as key-changed.
+  ipcMain.handle('teacher:student-key-reset', async (_e, p) => {
+    const filename = workspaceApi.getFilename(), id = p?.id;
+    requireIdle();
+    const student = withBook(filename, book => book.students().find(item => item.id === id));
+    if (!student) throw new Error('학생 기록이 없습니다.');
+    if (!student.publicKey) return { reset: false };
+    const choice = await dialog.showMessageBox({ type: 'warning', buttons: ['새 서명 키 받기', '취소'], defaultId: 1, cancelId: 1,
+      message: '이 학생의 제출 서명 키를 다시 받을까요?',
+      detail: `${student.name || ''} 학생이 학습 파일을 잃어 새로 만들었다면 다음 제출부터 새 키를 이 학생의 키로 등록합니다. 이전 키로 서명된 제출은 "다른 학습 파일에서 만든 제출"로 표시됩니다.\n\n학생 본인 확인은 교사가 직접 해야 합니다.` });
+    if (choice.response !== 0) return null;
+    requireIdle();
+    const backup = protect(filename, true);
+    withBook(filename, book => book.resetStudentKey(id));
+    return { reset: true, backup };
+  });
   ipcMain.handle('teacher:import-results', async (event) => {
-    const filename = workspaceApi.getFilename(), workspaceId = openWorkspace(filename).workspace.id;
+    const filename = workspaceApi.getFilename();
     const choice = await dialog.showOpenDialog({ properties: ['openFile', 'multiSelections'], filters: [{ name: 'ClassTime 전체 제출', extensions: ['classresult'] }] });
     if (choice.canceled) return null;
+    return importResults(event, filename, choice.filePaths);
+  });
+  async function importResults(event, filename, paths) {
+    const workspaceId = openWorkspace(filename).workspace.id;
     processing++;
     try {
       protect(filename, true);
       const results = [];
       // Anything past the per-batch cap is reported, never dropped without telling the teacher.
-      const skipped = choice.filePaths.slice(300);
-      for (const selected of choice.filePaths.slice(0, 300)) {
+      const skipped = paths.slice(300);
+      for (const selected of paths.slice(0, 300)) {
         try {
           if ((await fs.stat(selected)).size > LIMITS.compressed) throw new Error('제출 크기 제한 초과');
           const imported = await readSubmission(await fs.readFile(selected));
@@ -102,13 +132,13 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
             await queue;
           }
         } catch (error) { results.push({ filename: selected, error: error.message }); }
-        if (event.sender && !event.sender.isDestroyed()) event.sender.send('teacher:verification', { completed: results.length, total: Math.min(choice.filePaths.length, 300) });
+        if (event.sender && !event.sender.isDestroyed()) event.sender.send('teacher:verification', { completed: results.length, total: Math.min(paths.length, 300) });
       }
       for (const selected of skipped) results.push({ filename: selected, error: `한 번에 ${300}개까지만 가져옵니다. 나머지는 다시 선택해 주세요.` });
       protect(filename, true);
       return results;
     } finally { processing--; }
-  });
+  }
   ipcMain.handle('teacher:submission-detail', (_e, p) => withBook(workspaceApi.getFilename(), book => book.detail(p?.id)));
   // Save a stored submission back to a .classresult file. The student opens it with [제출 파일로 복원]
   // to get their work back exactly as it was when they submitted (it carries no student signature).
@@ -128,7 +158,7 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
   ipcMain.handle('teacher:regrade', async (_e, p) => {
     const filename = workspaceApi.getFilename(); processing++; queue = queue.catch(() => {}).then(async () => {
       protect(filename, true);
-      return verify(filename, p?.id, p?.currentCriteria === true);
+      return verify(filename, p?.id, p?.currentCriteria === true, p?.revision);
     }).finally(() => { processing--; }); return queue;
   });
   async function remove(kind, payload) {
@@ -163,5 +193,6 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
     return { path: target, count: rows.length - 1 };
   });
   ipcMain.handle('teacher:compare', (_e, p) => withBook(workspaceApi.getFilename(), book => book.compare(p?.first, p?.second)));
+  return { importResults };
 }
 module.exports = { registerGradebookHandlers };

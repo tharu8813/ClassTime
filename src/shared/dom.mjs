@@ -66,6 +66,15 @@ export function shell(role, title, tagline) {
   document.body.dataset.role = role;
   return outer;
 }
+/** "12월 2일 오후 8:05" (the year only when it is not this year). Lists and tables use this instead of
+ *  toLocaleString(), whose "2026. 12. 2. 오후 8:05:00" is long and shows seconds nobody needs. */
+export function formatWhen(value, { seconds = false } = {}) {
+  const time = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(time.getTime())) return '';
+  const options = { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', ...(seconds ? { second: '2-digit' } : {}) };
+  if (time.getFullYear() !== new Date().getFullYear()) options.year = 'numeric';
+  return time.toLocaleString('ko-KR', options);
+}
 export function badge(text, cls = '') { return el('span', `pill ${cls}`, text); }
 export function validateName(name) { if (!name?.trim()) throw new Error('학생 이름을 먼저 입력해 주세요.'); return name.trim(); }
 export function formatError(result) {

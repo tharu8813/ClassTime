@@ -82,7 +82,11 @@ export function createRunConsole(host, api, hooks = {}) {
     if (type === 'build-start') setStatus('빌드 중…', 'warn');
     else if (type === 'build-output') write(`${data.text}\n`, 'build');
     else if (type === 'diagnostics') hooks.onDiagnostics?.(data.items || [], { runtime: false });
-    else if (type === 'started') { if (data.cached) system('(변경 없음 · 빌드 생략)'); setStatus('실행 중 · 입력 줄에 입력하세요', 'ok'); setRunning(true); }
+    else if (type === 'started') {
+      if (data.cached) system('(변경 없음 · 빌드 생략)');
+      system('입력은 아래 칸에 적고 Enter로 보냅니다. 입력을 기다리는 동안에도 실행 중으로 표시됩니다.');
+      setStatus('실행 중 · 아래 입력 칸에 입력하세요', 'ok'); setRunning(true);
+    }
     else if (type === 'stdout') write(data.text, 'out');
     else if (type === 'stderr') write(data.text, 'err');
     else if (type === 'exit') {

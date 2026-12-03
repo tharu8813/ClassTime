@@ -1,13 +1,15 @@
 'use strict';
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
+let dropId = 0, droppedPaths = [];
 const allow = new Set([
-  'app:info', 'lesson:open',
+  'app:info', 'lesson:open', 'app-update:status', 'app-update:install', 'app-update:cancel',
   'window:confirm', 'settings:storage', 'settings:save-folder', 'settings:diagnostics', 'settings:check-data',
   'settings:reset-options', 'settings:reset', 'settings:reset-cancel',
   'settings:wizard-needed', 'settings:wizard-complete',
   'workspace:create', 'workspace:open', 'workspace:save', 'workspace:history', 'workspace:restore', 'workspace:backup',
-  'workspace:import-legacy', 'workspace:publish',
+  'workspace:import-legacy', 'workspace:publish', 'workspace:publish-check',
   'workspace:recent', 'workspace:open-recent',
+  'teacher:launch-file',
   'workspace:preview',
   'workspace:execute', 'workspace:stop', 'workspace:library',
   'toolchains:select-jdk',
@@ -15,7 +17,7 @@ const allow = new Set([
   'student:import', 'student:save', 'student:run', 'student:check', 'student:stop', 'student:submit', 'student:restore', 'student:history', 'student:undo-restore',
   'student:resolve-conflict', 'student:timeline', 'student:timeline-record',
   'student:import-legacy-progress',
-  'teacher:gradebook', 'teacher:import-results', 'teacher:submission-detail', 'teacher:submission-export', 'teacher:open-review', 'teacher:student-save', 'teacher:verification-history', 'teacher:regrade', 'teacher:compare',
+  'teacher:gradebook', 'teacher:import-results', 'teacher:submission-detail', 'teacher:submission-export', 'teacher:open-review', 'teacher:student-save', 'teacher:student-key-reset', 'teacher:verification-history', 'teacher:regrade', 'teacher:compare',
   'teacher:student-delete', 'teacher:submission-delete', 'teacher:export-csv', 'teacher:student-file',
   'progress:load', 'progress:save', 'toolchains:status', 'code:run', 'code:grade', 'result:save',
   'java:lsp:open', 'java:lsp:change', 'java:lsp:complete', 'java:lsp:close', 'java:lsp:status',
@@ -25,9 +27,30 @@ const allow = new Set([
   'db:inspect', 'db:provision', 'db:import-xlsx', 'student:db', 'student:project', 'run:start', 'run:input', 'run:eof', 'run:stop', 'run:cache-size', 'run:cache-clear', 'run:diagnose', 'window:chrome',
   'ai:status', 'ai:login', 'ai:logout', 'ai:models', 'ai:preferences', 'ai:author', 'ai:cancel', 'ai:tutor-open',
   'ai:chatgpt-login', 'ai:chatgpt-cancel', 'ai:welcomed', 'ai:open-usage',
-  'ai:agent-send', 'ai:agent-approve', 'ai:agent-mode', 'ai:agent-cancel', 'ai:agent-reset'
+  'ai:openrouter-login', 'ai:openrouter-cancel',
+  'ai:agent-send', 'ai:agent-approve', 'ai:agent-answer', 'ai:agent-mode', 'ai:agent-cancel', 'ai:agent-reset',
+  'ai:agent-sessions', 'ai:agent-open', 'ai:agent-usage'
 ]);
 contextBridge.exposeInMainWorld('classTime', Object.freeze({
+  onFileDrop(callback) {
+    window.addEventListener('drop', event => {
+      // Resolve paths in the isolated preload only for a native file drop.
+      if (!event.isTrusted || !event.dataTransfer?.files.length) return;
+      event.preventDefault();
+      const files = Array.from(event.dataTransfer.files);
+      const paths = files.map(file => webUtils.getPathForFile(file));
+      droppedPaths = [];
+      if (paths.some(path => !path)) return;
+      droppedPaths = paths;
+      callback(files.map(file => file.name), ++dropId);
+    }, true);
+  },
+  async invokeDrop(id) {
+    if (id !== dropId || !droppedPaths.length) throw new Error('파일을 다시 놓아 주세요.');
+    const paths = droppedPaths;
+    droppedPaths = [];
+    return ipcRenderer.invoke('file:drop', paths);
+  },
   invoke(channel, payload) {
     if (!allow.has(channel)) return Promise.reject(new Error('지원하지 않는 동작입니다.'));
     if (process.argv.includes('--classtime-preview')) {
@@ -35,6 +58,12 @@ contextBridge.exposeInMainWorld('classTime', Object.freeze({
       if (channel.startsWith('student:')) return ipcRenderer.invoke(channel.replace('student:', 'preview:'), payload);
     }
     return ipcRenderer.invoke(channel, payload);
+  },
+  onAppUpdate(callback) {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('app-update:status', listener);
+    return () => ipcRenderer.removeListener('app-update:status', listener);
   },
   onJavaDiagnostics(callback) {
     if (typeof callback !== 'function') return () => {};

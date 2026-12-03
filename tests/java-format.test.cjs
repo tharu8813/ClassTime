@@ -24,5 +24,80 @@ test('한 줄의 클래스와 메서드를 펼치고 반복문의 헤더를 보�
     '}'
   ].join('\n'));
   assert.equal(formatJava(result), result);
-  assert.match(formatJava('class Main { void loop(){ for(int i=0;i<3;i++) { call("x;{}"); } } }'), /for\(int i = 0;i<3;i\+\+\).*\n\s+call\("x;\{\}"\);/);
+  assert.equal(formatJava('class Main { void loop(){ for(int i=0;i<3;i++) { call("x;{}"); } } }'), [
+    'class Main {',
+    '    void loop() {',
+    '        for (int i = 0; i < 3; i++) {',
+    '            call("x;{}");',
+    '        }',
+    '    }',
+    '}'
+  ].join('\n'));
+});
+test('연산자, 제네릭, switch, 탭 너비, 전처리기를 정리하고 같은 결과를 유지한다', async () => {
+  const { formatJava } = await import('../src/shared/java-format.mjs');
+  const source = [
+    'class Main {',
+    'List<Map<String,Integer>> a=new ArrayList<>();',
+    'void f(int n){ if(n<=0)return -1; switch(n){ case 1: a=1; break; default: a=0; } }',
+    '/**',
+    '* note',
+    '*/',
+    'void g(){ list.forEach(x->x++); String s="a=b;{<}"; }',
+    '}'
+  ].join('\n');
+  const once = formatJava(source);
+  assert.equal(formatJava(once), once);
+  assert.match(once, /List<Map<String, Integer>> a = new ArrayList<>\(\);/);
+  assert.match(once, /if \(n <= 0\) return -1;/);
+  assert.match(once, /forEach\(x -> x\+\+\);/);
+  assert.match(once, /String s = "a=b;\{<}";/);
+  assert.match(once, / \* note/);
+  const body = once.slice(once.indexOf('switch (n) {'));
+  assert.match(body, /switch \(n\) \{\n {12}case 1:\n {16}a = 1;/);
+  assert.match(body, /\n {12}default:\n {16}a = 0;/);
+  assert.equal(formatJava('class A {\nvoid f() {\nreturn;\n}\n}', 2), 'class A {\n  void f() {\n    return;\n  }\n}');
+  assert.equal(formatJava('#include <stdio.h>\n\nint main(){return 0;}'), '#include <stdio.h>\n\nint main() {\n    return 0;\n}');
+  assert.equal(formatJava('int x=1; // \\u0041'), 'int x=1; // \\u0041');
+  assert.equal(formatJava('List<? extends Comparable<? super T>> a;'), 'List<? extends Comparable<? super T>> a;');
+  assert.equal(formatJava('int f(int x)=>x+1;'), 'int f(int x) => x + 1;');
+  assert.equal(formatJava('a>>=1;'), 'a >>= 1;');
+  assert.equal(formatJava('for(;;){return;}'), 'for (;;) {\n    return;\n}');
+  assert.equal(formatJava('class M {\n/**\n * a\n */\nvoid f(){}\n}'), 'class M {\n    /**\n     * a\n     */\n    void f() {\n    }\n}');
+});
+test('중괄호 목록은 값마다 줄을 나누고, 이미 한 줄로 정돈된 목록은 유지한다', async () => {
+  const { formatJava } = await import('../src/shared/java-format.mjs');
+  const messy = 'void test(String a,int b){\n    int c=b +10 ;\n    String d={"테스트","입니다" ,"안녕하세요" } ;\n}';
+  const broken = [
+    'void test(String a, int b) {',
+    '    int c = b + 10;',
+    '    String d = {',
+    '        "테스트",',
+    '        "입니다",',
+    '        "안녕하세요"',
+    '    };',
+    '}'
+  ].join('\n');
+  assert.equal(formatJava(messy), broken);
+  assert.equal(formatJava(broken), broken);
+  const oneLine = [
+    'void test(String a, int b) {',
+    '    int c = b + 10;',
+    '    String d = { "테스트", "입니다", "안녕하세요" };',
+    '}'
+  ].join('\n');
+  assert.equal(formatJava(oneLine), oneLine);
+  assert.equal(formatJava('int[] a = { 1, 2, 3 };'), 'int[] a = { 1, 2, 3 };');
+  assert.equal(formatJava('int[][] a={{1,2},{3,4}};'), [
+    'int[][] a = {',
+    '    {',
+    '        1,',
+    '        2',
+    '    },',
+    '    {',
+    '        3,',
+    '        4',
+    '    }',
+    '};'
+  ].join('\n'));
 });

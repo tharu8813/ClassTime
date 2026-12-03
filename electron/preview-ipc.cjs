@@ -8,7 +8,10 @@ function registerPreviewHandlers(ipcMain, workspaceApi, getToolchains, createWin
   const requirePreview = event => { const preview = previews.get(event.sender.id); if (!preview) throw new Error('학생 미리보기 창에서만 사용할 수 있습니다.'); return preview; };
   ipcMain.handle('workspace:preview', async (event, p) => {
     const workspace = openWorkspace(workspaceApi.getFilename()).workspace;
-    for (const lesson of workspace.lessons) for (const problem of lesson.problems) problem.teacherNotes = '';
+    for (const lesson of workspace.lessons) for (const problem of lesson.problems) {
+      problem.teacherNotes = '';
+      delete problem.referenceCode;
+    }
     const session = newSession({ id: 'preview', name: '학생 미리보기', className: '미리보기', number: '0' }, workspace,
       { id: 'preview', contentHash: '0'.repeat(64), metadata: { workspaceId: workspace.id, contentVersion: 1 } });
     if (p?.problemId && session.progress[p.problemId]) { session.progress[p.problemId].unlocked = true; session.selectedProblem = p.problemId; }

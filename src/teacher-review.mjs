@@ -1,4 +1,4 @@
-import { api, el, action, clear, toast, badge, showError } from './shared/dom.mjs';
+import { api, el, action, clear, toast, badge, showError, formatWhen } from './shared/dom.mjs';
 import { svgIcon } from './shared/icons.mjs';
 import { createIdeShell } from './shared/ide-shell.mjs';
 import { readIdeSettings } from './shared/ide-settings.mjs';
@@ -9,7 +9,7 @@ import { applySyntaxTheme, editorOptionsFor } from './shared/editor-style.mjs';
 const STATE = { correct: ['정답', 'success'], wrong: ['오답', 'danger'], unattempted: ['미풀이', ''], error: ['검증 불가', 'warn'] };
 const LANG = { java: 'java', py: 'python', c: 'cpp', cpp: 'cpp', h: 'cpp', hpp: 'cpp', cs: 'csharp', sql: 'sql', js: 'javascript', json: 'json', xml: 'xml' };
 const languageOf = path => LANG[String(path).split('.').pop().toLowerCase()] || 'plaintext';
-const when = iso => new Date(iso).toLocaleString();
+const when = iso => formatWhen(iso);
 const who = p => `${p.grade ? `${p.grade}학년 ` : ''}${p.className || '-'}반 ${p.number || '-'}번 ${p.name || ''}`.trim();
 
 export async function renderReviewWindow(root, monaco, id) {

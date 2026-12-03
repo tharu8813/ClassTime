@@ -94,6 +94,7 @@ async function createDistribution(raw, contentVersion = 1, { requiredToolchains 
   const publicWorkspace = structuredClone(workspace);
   for (const lesson of publicWorkspace.lessons) for (const problem of lesson.problems) {
     problem.teacherNotes = '';
+    delete problem.referenceCode;
     // Quiz answers travel only as salted hashes (docs/FILE_FORMAT.md "문제 형식"); the teacher's re-grade uses the plaintext.
     if (isQuiz(problem)) problem.quiz = sealQuiz(problem);
   }
@@ -113,7 +114,7 @@ async function readDistribution(buffer) {
   assert(decoded.manifest.metadata.workspaceId === workspace.id, '배포 워크스페이스 ID 불일치');
   const expected = new Set(['workspace/workspace.json']);
   for (const lesson of workspace.lessons) for (const problem of lesson.problems) {
-    assert(!problem.teacherNotes, '교사 전용 정보가 포함된 배포 파일');
+    assert(!problem.teacherNotes && !problem.referenceCode, '교사 전용 정보가 포함된 배포 파일');
     assert(!isQuiz(problem) || problem.quiz.sealed, '정답이 그대로 들어 있는 배포 파일');
     for (const file of problem.files) {
       const key = `source/${file.id}.${file.path.split('.').pop()}`; expected.add(key);

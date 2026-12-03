@@ -15,7 +15,7 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
   const accounts = el('div', 'settings-card'), prefs = el('div', 'settings-card');
   host.append(intro, accounts, prefs);
   const loaded = new Map();
-  let status = null, signingIn = false;
+  let status = null, signingIn = false, connectingRouter = false;
 
   const paint = next => {
     status = next;
@@ -26,7 +26,16 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
     }
     if (role === 'student') accounts.append(el('p', 'small-muted', '연결한 계정은 지금 연 학습 파일의 내 프로필에만 저장됩니다. 공용 PC라면 수업이 끝난 뒤 [연결 해제]를 눌러 주세요.'));
     if (!status.protectedStore) accounts.append(el('p', 'warning-note', '이 PC에서 운영체제 보호 저장소를 쓸 수 없어 연결은 앱을 닫을 때까지만 유지됩니다.'));
-    for (const provider of status.providers) accounts.append(provider.kind === 'oauth' ? chatgptRow(provider) : keyRow(provider));
+    for (const provider of status.providers) {
+      if (provider.id === 'openrouter') accounts.append(openrouterRow(provider));
+      else if (provider.kind === 'managed') {
+        const row = el('div', 'settings-row-text');
+        row.append(el('span', 'settings-row-label', provider.label),
+          el('span', 'settings-row-hint', provider.loggedIn ? '학교 AI 서버에 연결됨' : '학교 관리자가 이 PC에 연결을 설정해야 합니다.'));
+        accounts.append(row);
+      }
+      else accounts.append(provider.kind === 'oauth' ? chatgptRow(provider) : keyRow(provider));
+    }
     accounts.append(el('p', 'small-muted', '로그인 정보는 운영체제 보호 저장소(Windows DPAPI)로 암호화해 이 PC의 이 Windows 사용자만 읽을 수 있게 저장하며, 수업·제출 파일에는 절대 들어가지 않습니다. ChatGPT는 OpenAI 공식 로그인 창(기본 브라우저)에서 로그인하므로 ClassTime은 비밀번호를 보지 않습니다.'),
       el('p', 'small-muted', '각 서비스의 이용약관과 연령 기준(예: ChatGPT는 만 13세 이상, 만 18세 미만은 보호자 동의 필요)을 지켜야 합니다. 학교·보호자의 안내에 따라 사용하세요.'));
     paintPreferences();
@@ -79,6 +88,32 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
     document.body.append(dialog); dialog.showModal();
   }
 
+  function openrouterRow(provider) {
+    const row = el('div', 'settings-row ai-account'), copy = el('div', 'settings-row-text');
+    const controls = el('div', 'row-buttons');
+    copy.append(el('span', 'settings-row-label', provider.label),
+      el('span', 'settings-row-hint', provider.loggedIn
+        ? `연결됨 · ${provider.account.hint}${provider.account.thisRunOnly ? ' · 이번 실행에서만' : ''}`
+        : '만 18세 이상 교사용입니다. 브라우저에서 로그인하고 동의하면 무료 모델을 사용할 수 있습니다.'));
+    if (provider.loggedIn) {
+      controls.append(action('연결 해제', async () => paint(await api.invoke('ai:logout', { provider: provider.id })), 'button subtle compact', 'close'));
+    } else {
+      const connect = action(connectingRouter ? '브라우저에서 로그인을 계속하세요…' : 'OpenRouter로 연결', async () => {
+        connectingRouter = true; paint(status);
+        try {
+          const next = await api.invoke('ai:openrouter-login');
+          connectingRouter = false; paint(next);
+          toast('OpenRouter에 연결했습니다. 기본 AI 또는 도우미 모델 메뉴에서 선택하세요.', 'success');
+        } catch (error) { connectingRouter = false; paint(status); onError(error); }
+      }, 'button primary compact', 'user');
+      connect.disabled = connectingRouter;
+      controls.append(connect);
+      if (connectingRouter) controls.append(action('취소', () => api.invoke('ai:openrouter-cancel'), 'button subtle compact', 'close'));
+    }
+    row.append(copy, controls);
+    return row;
+  }
+
   function keyRow(provider) {
     const row = el('div', 'settings-row ai-account'), copy = el('div', 'settings-row-text');
     copy.append(el('span', 'settings-row-label', provider.label),
@@ -120,12 +155,15 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
     if (p.models[current.id] && !choices.has(p.models[current.id])) choices.set(p.models[current.id], p.models[current.id]);
     if (!choices.size) { const option = el('option', '', current.kind === 'oauth' ? 'ChatGPT에 연결하면 모델 목록이 표시됩니다' : '모델 없음'); option.value = ''; model.append(option); }
     for (const [id, label] of choices) { const option = el('option', '', label); option.value = id; model.append(option); }
-    const other = el('option', '', '직접 입력…'); other.value = '__custom'; model.append(other);
+    if (current.kind !== 'managed') {
+      const other = el('option', '', '직접 입력…'); other.value = '__custom'; model.append(other);
+    }
     model.value = p.models[current.id] || '';
     custom.placeholder = '모델 ID'; custom.hidden = true; custom.spellcheck = false;
     const effort = el('select', 'field-input');
     for (const [id, label] of status.efforts) { const option = el('option', '', label); option.value = id; effort.append(option); }
     effort.value = p.effort;
+    effort.disabled = current.id === 'openrouter' || current.kind === 'managed';
 
     const apply = async change => {
       try { paint(await api.invoke('ai:preferences', change)); toast('AI 설정을 저장했습니다.', 'success'); }
@@ -150,8 +188,12 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
       paint(await api.invoke('ai:status')); toast('이 계정에서 쓸 수 있는 모델을 불러왔습니다.', 'success');
     }, 'button subtle compact', 'refresh');
     refresh.disabled = !current.loggedIn;
-    line('모델', current.kind === 'oauth' ? '연결한 ChatGPT 계정에서 쓸 수 있는 모델입니다.' : '기본값은 가장 균형 잡힌 모델입니다. 빠른 모델은 답이 빠르지만 덜 정확할 수 있습니다.', model, custom, refresh);
-    line('노력 레벨', '높을수록 더 깊이 생각해 정확하지만 느리고 사용량이 늘어납니다. 학생 질문은 [중간]~[높음], 테스트·풀이 작성은 [높음]을 권장합니다.', effort);
+    line('모델', current.kind === 'managed' ? '학교에서 설정한 모델을 사용합니다.'
+      : current.id === 'openrouter' ? '무료 모델을 자동 선택하거나 모델 ID가 :free로 끝나는 모델을 고르세요.'
+      : current.kind === 'oauth' ? '연결한 ChatGPT 계정에서 쓸 수 있는 모델입니다.'
+        : '기본값은 가장 균형 잡힌 모델입니다. 빠른 모델은 답이 빠르지만 덜 정확할 수 있습니다.', model, custom, refresh);
+    line('노력 레벨', effort.disabled ? '이 서비스는 모델의 기본 설정을 사용합니다.'
+      : '높을수록 더 깊이 생각해 정확하지만 느리고 사용량이 늘어납니다. 학생 질문은 [중간]~[높음], 테스트·풀이 작성은 [높음]을 권장합니다.', effort);
     prefs.append(el('p', 'small-muted', role === 'student'
       ? '선생님은 AI 질문을 허용할지만 정하고, 어떤 AI·모델을 쓸지는 내가 고릅니다. [AI에게 질문] 창에서도 바꿀 수 있고, 마지막으로 고른 것을 기억합니다.'
       : 'AI·모델·노력 레벨은 문제에 저장되지 않는 나만의 설정입니다. 작성 도우미에서도 쓸 때마다 바꿀 수 있고, 마지막으로 고른 것을 기억합니다. 학생은 자기 계정으로 각자 고릅니다.'));

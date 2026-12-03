@@ -3,6 +3,7 @@ import { svgIcon } from './icons.mjs';
 import { readIdeSettings, writeIdeSettings, applyIdeChrome, matchesShortcut, PANEL_TABS, SIDE_VIEWS, watchIdeSettings } from './ide-settings.mjs';
 import { openAppSettings } from './app-settings.mjs';
 import { createCommandPalette } from './command-palette.mjs';
+import { mountAppUpdateButton } from './app-update.mjs';
 
 // A single IDE frame for both roles: menu bar, activity bar, dockable side panel,
 // editor area with file tabs, bottom output panel and a status bar (REWORK 5.1, Q38).
@@ -68,7 +69,7 @@ function dragHandle(className, onMove, onDone, orientation) {
 }
 
 // pages: the activity bar switches whole pages (onPage(id)) instead of opening a side panel.
-export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle = '', menus = [], views = SIDE_VIEWS, panels = PANEL_TABS, pages = false, onPage = null, viewLabels = {}, panelNames = {} } = {}) {
+export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle = '', menus = [], views = SIDE_VIEWS, panels = PANEL_TABS, pages = false, onPage = null, viewLabels = {}, panelNames = {}, appUpdates = false } = {}) {
   const settings = readIdeSettings();
   applyIdeChrome(settings);
   if (document.body?.dataset) document.body.dataset.role = role;
@@ -86,6 +87,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
   const titleActions = el('div', 'ide-title-actions');
   titleActions.append(frameButton('search', '명령 팔레트', () => { refreshCommands(); palette.open(); }),
     frameButton('settings', '앱 설정', () => openAppSettings({ role })));
+  const stopAppUpdates = appUpdates ? mountAppUpdateButton(titleActions) : null;
   titlebar.append(brand, menubar, titleCenter, titleActions);
   const navigation = el('div', 'ide-navigation');
 
@@ -254,9 +256,12 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
   }
 
   const sideSplit = dragHandle('ide-splitter-vertical', event => {
-    const rect = outer.getBoundingClientRect?.();
-    const next = event.keyStep !== undefined ? settings.sidebarWidth + event.keyStep
-      : settings.panelSide === 'left' ? event.clientX - (rect?.left || 0) - 48 : (rect?.right || 0) - event.clientX - 48;
+    // The sidebar starts after the activity bar (172px, or 48px icons-only in narrow windows) when docked left,
+    // and ends at the window edge when docked right, so measure from those edges instead of a fixed offset.
+    const left = settings.panelSide === 'left';
+    const next = event.keyStep !== undefined ? settings.sidebarWidth + (left ? event.keyStep : -event.keyStep)
+      : left ? event.clientX - (activityBar.getBoundingClientRect?.()?.right ?? 0)
+        : (body.getBoundingClientRect?.()?.right ?? 0) - event.clientX;
     settings.sidebarWidth = Math.max(180, Math.min(620, Math.round(next)));
     outer.style?.setProperty('--ide-sidebar-width', `${settings.sidebarWidth}px`);
   }, () => writeIdeSettings(settings), 'vertical');
@@ -277,7 +282,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
 
   // -- menu bar ---------------------------------------------------------
   const palette = createCommandPalette();
-  let openMenu = null, openMenuButton = null, menuCommands = [];
+  let openMenu = null, openMenuButton = null, menuCommands = [], readPaletteFiles = null;
   function closeMenus() {
     if (openMenu) {
       openMenu.hidden = true;
@@ -310,7 +315,17 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
       const hints = [label, ...(command.like || [])];
       return !taken.some(existing => hints.some(hint => existing === label || existing.includes(hint)));
     }).map(({ like, ...command }) => command);
-    palette.setCommands([...menuCommands, ...extra]);
+    const files = (readPaletteFiles?.() || []).map(file => ({ group: '소스 파일', ...file, kind: 'file' }));
+    palette.setCommands([...menuCommands, ...extra, ...files]);
+  }
+  function registerPaletteFiles(readFiles) {
+    readPaletteFiles = readFiles;
+    refreshCommands();
+    return () => {
+      if (readPaletteFiles !== readFiles) return;
+      readPaletteFiles = null;
+      refreshCommands();
+    };
   }
   const outsideClick = event => { if (openMenu && !menubar.contains?.(event.target)) closeMenus(); };
   const escapeMenu = event => { if (event.key === 'Escape') closeMenus(); };
@@ -438,7 +453,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     // The palette mirrors the menus, so each role declares its commands only once.
     menuCommands = (definitions || []).flatMap(menu => (menu.items || [])
       .filter(item => !item.separator && typeof item.run === 'function')
-      .map(item => ({ group: menu.label, label: item.label, shortcut: item.shortcut, disabled: item.disabled === true, run: item.run })));
+      .map(item => ({ group: menu.label, label: item.label, icon: item.icon, shortcut: item.shortcut, disabled: item.disabled === true, run: item.run })));
     refreshCommands();
   }
   setMenus(menus);
@@ -491,9 +506,10 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     element: outer, settings, titlebar, titleActions, navigation, activityBar, sidebar, sidebarTools, editorArea,
     tabStrip, breadcrumb, panel, panelTools, statusBar,
     view: id => viewBodies.get(id),
+    viewButton: id => viewButtons.get(id),
     panelView: id => panelBodies.get(id),
     showView, showPanelTab, setMenus, setStatus, toggleSidebar, togglePanel, dockSidebar, setPanelAvailable,
-    palette, openPalette: () => { refreshCommands(); palette.open(); },
+    palette, registerPaletteFiles, openPalette: () => { refreshCommands(); closeMenus(); palette.open(); },
     openSettings: () => openAppSettings({ role }),
     setSubtitle: text => { titleCenter.textContent = text || ''; },
     sidebarHeading: text => { sidebarHeading.textContent = text; },
@@ -501,6 +517,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     clearPanel(id) { const node = panelBodies.get(id); if (node) clear(node); return node; },
     dispose() {
       stopSettings();
+      stopAppUpdates?.();
       sideSplit.release(); panelSplit.release(); closeMenus(); palette.close();
       globalThis.window?.removeEventListener?.('keydown', paletteKey);
       globalThis.window?.removeEventListener?.('click', outsideClick);

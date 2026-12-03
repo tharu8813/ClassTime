@@ -23,6 +23,71 @@ class Element extends EventTarget {
 }
 const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 
+test('업데이트 종료는 학습 파일을 즉시 저장하고 저장 경고가 있으면 설치를 취소한다', async t => {
+  const original = { window: global.window, document: global.document, localStorage: global.localStorage, classtimeSettingsScope: global.classtimeSettingsScope };
+  t.after(() => Object.assign(global, original));
+  t.mock.method(global, 'setTimeout', (callback, delay) => {
+    const timer = require('node:timers').setTimeout(callback, delay);
+    if (delay === 6000) timer.unref();
+    return timer;
+  });
+  const events = new Map(), checkpoints = [];
+  const host = new Element('main');
+  const session = { workspace: { title: '수업', lessons: [] }, progress: {} };
+  let canceled = false, closed = false, warning = '디스크 오류';
+  global.localStorage = { getItem: () => null, setItem() {} };
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag),
+    body: new Element('body'), documentElement: new Element('html'), getElementById: () => host, querySelector: () => null };
+  global.window = { addEventListener: (name, callback) => events.set(name, callback), removeEventListener() {},
+    close: () => { closed = true; }, classTime: { onAppUpdate: () => () => {}, invoke: async (channel, payload) => {
+      if (channel === 'app:info') return { packaged: true };
+      if (channel === 'student:file' && payload.op === 'launch') return { remembered: true };
+      if (channel === 'student:file' && payload.op === 'remembered') return { session, file: { profile: { name: '학생' } } };
+      if (channel === 'student:file' && ['recent', 'legacy-list'].includes(payload.op)) return [];
+      if (channel === 'app-update:status') return { version: '1.0.1', installing: true };
+      if (channel === 'app-update:cancel') { canceled = true; return true; }
+      if (channel === 'student:stop') return true;
+      if (channel === 'student:save') { checkpoints.push(payload.checkpoint); return { session, warning }; }
+      throw new Error(channel);
+    } } };
+  const { bootStudentWorkspace } = await import('../src/student-workspace.mjs');
+  await bootStudentWorkspace(null, host);
+  events.get('beforeunload')({ preventDefault() {} });
+  await flush();
+  assert.deepEqual(checkpoints, [true]);
+  assert.equal(canceled, true);
+  assert.equal(closed, false);
+  warning = undefined;
+  events.get('beforeunload')({ preventDefault() {} });
+  await flush();
+  assert.deepEqual(checkpoints, [true, true]);
+  assert.equal(closed, true);
+});
+
+test('로그인 창에서 초기화를 취소하면 로그인 화면을 유지하고, 확인하면 학생 정보 설정을 띄운다', async t => {
+  const original = global.document;
+  t.after(() => { global.document = original; });
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_namespace, tag) => new Element(tag), body: new Element('body') };
+  const { askLogin } = await import('../src/shared/student-auth.mjs');
+  const info = { path: 'C:/수업/lesson.classtime', title: '자료구조', state: 'locked', studentId: 'previous', canRemember: false };
+  let confirmed = false;
+  const opening = askLogin(info, async (channel, payload) => {
+    assert.equal(channel, 'student:file');
+    assert.deepEqual(payload, { op: 'reset-progress', path: info.path, studentId: info.studentId });
+    return confirmed ? { ...info, state: 'fresh' } : null;
+  });
+  const button = label => document.body.find(node => node.tag === 'button' && node.textContent === label);
+  button('진행 상황 초기화').dispatchEvent(new Event('click'));
+  await flush();
+  assert.ok(button('열기'));
+  confirmed = true;
+  button('진행 상황 초기화').dispatchEvent(new Event('click'));
+  await flush();
+  assert.ok(button('설정하고 시작'));
+  button('취소').dispatchEvent(new Event('click'));
+  assert.equal(await opening, null);
+});
+
 test('문제 목록 색은 완료, 진행 중, 확인 기회 소진만 구분한다', async () => {
   const { problemListStatus } = await import('../src/shared/problem-list-status.mjs');
   const open = { unlocked: true, currentPassed: false, used: 0, everPassed: false, bonusUsed: false, needsCheck: false };
@@ -75,12 +140,19 @@ test('학생 앱은 수업 파일 열기 화면으로 시작하고, 처음 연 �
   const input = name => form.find(node => node.tag === 'input' && node.name === name);
   const error = form.find(node => node.className?.includes('auth-error'));
   assert.equal(input('name').focused, true);
+  const passwordRow = input('password').parentElement.parentElement;
+  const confirmRow = input('confirm').parentElement.parentElement;
+  assert.equal(form.children[form.children.indexOf(passwordRow) + 1], confirmRow, '비밀번호 바로 아래에 확인란을 표시');
   form.dispatchEvent(new Event('submit', { cancelable: true }));
   assert.match(error.textContent, /빈 칸/);
-  Object.entries({ name: ' 홍길동 ', grade: '2', className: '3', number: '7', password: '123456', confirm: '123457' }).forEach(([key, value]) => { input(key).value = value; });
+  Object.entries({ name: ' 홍길동 ', grade: '2', className: '3', number: '7', password: '123456' }).forEach(([key, value]) => { input(key).value = value; });
+  form.dispatchEvent(new Event('submit', { cancelable: true }));
+  assert.match(error.textContent, /빈 칸/);
+  input('confirm').value = '123457';
   form.dispatchEvent(new Event('submit', { cancelable: true }));
   assert.match(error.textContent, /비밀번호 확인/);
-  input('confirm').value = '123456'; input('password').value = '123456';
+  assert.equal(calls.includes('student:file:setup'), false);
+  input('confirm').value = '123456';
   form.dispatchEvent(new Event('submit', { cancelable: true }));
   const result = await pending;
   assert.deepEqual(result.ok, { op: 'setup', path: info.path, identity: { name: '홍길동', grade: '2', className: '3', number: '7' }, password: '123456', remember: false });
@@ -143,17 +215,19 @@ test('학생: 일반 문제의 문제 도구에 제한과 실행·정답 확인�
   for (const text of ['이 문제', 'Java', '10점', '5초', '128MB', '출력 그대로', 'Main', '테스트 2개', 'Scanner를 쓰세요.']) {
     assert.ok(tools.find(node => node.textContent === text), text);
   }
-  tools.find(node => node.tag === 'button' && node.textContent === '실행').dispatchEvent(new Event('click'));
+  assert.ok(tools.find(node => node.textContent === '정답 확인 · 남은 2회'));
+  tools.find(node => node.tag === 'button' && node.textContent === '실행 · 출력 보기').dispatchEvent(new Event('click'));
   for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
   assert.ok(calls.includes('student:run'));
 });
 
-test('다른 문제를 고르면 창틀은 그대로 두고 내용만 바꾼다', async t => {
+test('여러 파일 문제를 고르면 기존 창틀에서 파일 탭과 프로젝트 탐색기를 강조한다', async t => {
   const original = { window: global.window, document: global.document, localStorage: global.localStorage, classtimeSettingsScope: global.classtimeSettingsScope };
   t.after(() => Object.assign(global, original));
   const second = {
     id: 'p2', title: '차 구하기', description: '빼기', points: 5, type: 'console',
-    files: [{ id: 'f2', path: 'Sub.java', content: 'class Sub {}' }], tests: [], settings: { language: 'java' }
+    files: [{ id: 'f2', path: 'Sub.java', content: 'class Sub {}' }, { id: 'f3', path: 'Helper.java', content: 'class Helper {}' }],
+    tests: [], settings: { language: 'java' }
   };
   const first = {
     id: 'p1', title: '합 구하기', description: '더하기', points: 10, type: 'console',
@@ -163,7 +237,7 @@ test('다른 문제를 고르면 창틀은 그대로 두고 내용만 바꾼다'
     workspace: { id: 'w', title: '수업', settings: { attemptLimit: 3 }, lessons: [{ id: 'l', title: '1단원', settings: {}, problems: [first, second] }] },
     progress: {
       p1: { used: 0, bonusUsed: false, everPassed: false, currentPassed: false, unlocked: true, needsCheck: false },
-      p2: { used: 0, bonusUsed: false, everPassed: false, currentPassed: false, unlocked: true, needsCheck: false }
+      p2: { used: 3, bonusUsed: false, everPassed: false, currentPassed: false, unlocked: true, needsCheck: false }
     },
     codes: {}, projects: {}, conflicts: [], selectedProblem: 'p1', profile: { id: 's', name: '홍', className: '1', number: '1' }
   };
@@ -175,8 +249,15 @@ test('다른 문제를 고르면 창틀은 그대로 두고 내용만 바꾼다'
     throw new Error(channel);
   } } };
   const host = new Element('main');
+  const highlighted = new Set();
   global.document = {
-    createElement: tag => new Element(tag), createElementNS: (_namespace, tag) => new Element(tag),
+    createElement: tag => {
+      const node = new Element(tag);
+      node.classList.add = token => { if (token === 'multi-file-highlight') highlighted.add(node); };
+      node.classList.remove = token => { if (token === 'multi-file-highlight') highlighted.delete(node); };
+      return node;
+    },
+    createElementNS: (_namespace, tag) => new Element(tag),
     body: new Element('body'), documentElement: new Element('html'), getElementById: () => host, querySelector: () => null
   };
   const disposable = () => ({ dispose() {} });
@@ -189,10 +270,19 @@ test('다른 문제를 고르면 창틀은 그대로 두고 내용만 바꾼다'
   };
   const { bootStudentWorkspace } = await import('../src/student-workspace.mjs');
   await bootStudentWorkspace(monaco, host);
+  assert.equal(highlighted.size, 0);
   const frame = host.children.find(node => String(node.className).includes('ide'));
-  const next = host.find(node => node.title === '차 구하기 · 풀이 가능');
+  const next = host.find(node => node.title?.startsWith('차 구하기 · '));
   next.dispatchEvent(new Event('click'));
   for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
   assert.equal(host.children.find(node => String(node.className).includes('ide')), frame);
   assert.equal(host.find(node => node.dataset.view === 'properties').find(node => node.tag === 'h3').textContent, '차 구하기');
+  assert.ok(host.find(node => node.textContent === '연습 확인'));
+  assert.ok(host.find(node => node.textContent === '점수·진도에 반영되지 않습니다.'));
+  assert.equal(highlighted.size, 2);
+  assert.ok(highlighted.has(host.find(node => node.className === 'ide-tabstrip')));
+  assert.ok(highlighted.has(host.find(node => node.title === '프로젝트 탐색기')));
+  host.find(node => node.title?.startsWith('합 구하기 · ')).dispatchEvent(new Event('click'));
+  for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(highlighted.size, 0);
 });

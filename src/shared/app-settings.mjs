@@ -31,8 +31,8 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
   if (active?.isConnected) { active.focus(); return active; }
   const previous = document.activeElement, dialog = el('dialog', 'app-settings-dialog settings-dialog'); active = dialog;
   let cleaned = false, dirty = false;
-  let disposeRuntime = () => {};
-  const cleanup = () => { if (cleaned) return; cleaned = true; disposeRuntime(); dialog.remove(); if (active === dialog) active = null; if (previous?.isConnected) previous.focus(); };
+  let disposeRuntime = () => {}, aligner = null;
+  const cleanup = () => { if (cleaned) return; cleaned = true; disposeRuntime(); aligner?.disconnect(); dialog.remove(); if (active === dialog) active = null; if (previous?.isConnected) previous.focus(); };
   const close = () => { dialog.close(); cleanup(); };
   const requestClose = () => {
     if (!dirty) { close(); return true; }
@@ -60,17 +60,37 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
   function setActive(key) {
     for (const [name, button] of navButtons) {
       toggleClass(button, 'active', name === key);
-      if (name === key) { button.setAttribute('aria-current', 'true'); button.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }); } else button.removeAttribute?.('aria-current');
+      if (name === key) button.setAttribute('aria-current', 'true');
+      else button.removeAttribute?.('aria-current');
     }
+    const button = navButtons.get(key);
+    if (!button || typeof button.getBoundingClientRect !== 'function' || typeof nav.getBoundingClientRect !== 'function') return;
+    const navBox = nav.getBoundingClientRect(), box = button.getBoundingClientRect();
+    if (box.top < navBox.top || box.bottom > navBox.bottom) nav.scrollTop += box.top - navBox.top - 8;
   }
   // A section picked in the nav stays highlighted while the smooth scroll passes the ones before it.
   let pinned = null;
   const unpin = () => { pinned = null; };
   for (const name of ['scrollend', 'wheel', 'pointerdown', 'keydown']) content.addEventListener(name, unpin);
+  // scrollIntoView walks every ancestor and, with smooth scrolling, lands on whatever height the
+  // section had before the runtime and DB blocks finish loading. Pin the section and scroll the
+  // content pane itself; a resize of an earlier section (those blocks fill in after open) realigns it.
+  function alignPinned() {
+    if (!pinned) return;
+    const group = sections.get(pinned);
+    if (!group || typeof group.getBoundingClientRect !== 'function' || typeof content.getBoundingClientRect !== 'function') return;
+    const top = group.getBoundingClientRect().top - content.getBoundingClientRect().top + (content.scrollTop || 0);
+    if (Math.abs((content.scrollTop || 0) - top) <= 1) return;
+    const behavior = content.style?.scrollBehavior;
+    if (content.style) content.style.scrollBehavior = 'auto';
+    content.scrollTop = top;
+    if (content.style) content.style.scrollBehavior = behavior || '';
+  }
+  aligner = typeof ResizeObserver === 'function' ? new ResizeObserver(() => alignPinned()) : null;
   function revealSection(group) {
-    group.scrollIntoView?.({ block: 'start' });
-    group.focus?.({ preventScroll: true });
     for (const [key, section] of sections) if (section === group) { pinned = key; setActive(key); }
+    alignPinned();
+    group.focus?.({ preventScroll: true });
   }
   // The nav follows scrolling: the last section whose top has passed the top of the pane is current.
   content.addEventListener('scroll', () => {
@@ -92,6 +112,7 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
     if (SECTION_INFO[key]) head.append(el('p', 'small-muted', SECTION_INFO[key]));
     group.append(head);
     content.append(group);
+    aligner?.observe(group);
     const button = action(title, () => revealSection(group), 'button subtle settings-nav-button', icon);
     nav.append(button); navButtons.set(key, button);
     sections.set(key, group);
@@ -477,6 +498,9 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
   dialog.addEventListener('cancel', event => { event.preventDefault(); Promise.resolve(requestClose()).catch(showError); });
   document.body.append(dialog);
   dialog.showModal();
-  if (sections.has(focus)) revealSection(sections.get(focus)); else setActive('general');
+  if (sections.has(focus)) {
+    revealSection(sections.get(focus));
+    requestAnimationFrame?.(() => { alignPinned(); requestAnimationFrame?.(alignPinned); });
+  } else setActive('general');
   return dialog;
 }

@@ -2,7 +2,7 @@ import { svgIcon } from './icons.mjs';
 import { el, action, clear, showError } from './dom.mjs';
 import { formatJava } from './java-format.mjs';
 import { readIdeSettings, writeIdeSettings, watchIdeSettings } from './ide-settings.mjs';
-import { applySyntaxTheme, editorOptionsFor, monacoLanguageId } from './editor-style.mjs';
+import { applySyntaxTheme, editorOptionsFor, monacoLanguageId, resolveEditorStyle } from './editor-style.mjs';
 import { syntaxDiagnostics } from '../language-assist.mjs';
 import { openAppSettings } from './app-settings.mjs';
 import { renderMarkdown } from './markdown.mjs';
@@ -10,14 +10,15 @@ import { javaFileWarnings } from './java-source.mjs';
 import { editorStateKey, readEditorState, writeEditorState } from './editor-state.mjs';
 
 const languages = { java: 'java', python: 'python', c: 'c', cpp: 'cpp', csharp: 'csharp' };
+const formattable = new Set(['java', 'c', 'cpp', 'csharp']);
 export { renderMarkdown } from './markdown.mjs';
 // `shell` is an optional IDE frame (src/shared/ide-shell.mjs). With it, file tabs, the
 // toolbar and the cursor position live in the real IDE chrome instead of inside the editor box.
 export function createCodeWorkbench(monaco, host, { problem, workspaceId = null, language = 'java', editable = true, shell = null,
-  fixedDescription = false, onFileSelected = () => {},
-  onChange = () => {}, onSave = () => {}, onRun, onCheck, onStop }) {
+  fixedDescription = false, hideDescription = false, showEditor = () => {}, onFileSelected = () => {},
+  onChange = () => {}, onSave = () => {}, onRun, onCheck, onStop, runLabel = '실행', checkLabel = '정답 확인' }) {
   const settings = readIdeSettings(), models = new Map(), views = new Map(), markers = new Map(), disposables = [];
-  let selected = null, disposed = false;
+  let selected = null, disposed = false, applying = false;
   const lifecycleWindow = window;
   const stateKey = editorStateKey(workspaceId, problem.id), savedView = readEditorState(stateKey, problem.files);
   let viewTimer = null;
@@ -102,6 +103,12 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   }
   const descriptionView = () => fixedDescription ? 'split' : settings.descriptionView;
   function placeDescription() {
+    if (hideDescription) {
+      describe.hidden = true; editorHost.hidden = false;
+      outer.className = 'code-workbench';
+      if (describe.parentElement !== splitRow) splitRow.append(describe);
+      return;
+    }
     const view = descriptionView();
     outer.className = `code-workbench description-${view}${fixedDescription ? ' fixed-statement' : ''}`;
     if (view === 'tabs' && descriptionSlot) {
@@ -119,7 +126,10 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     if (!models.has(file.id)) {
       const model = monaco.editor.createModel(file.content, languages[language] || monacoLanguageId(language));
       models.set(file.id, model);
-      disposables.push(model.onDidChangeContent(() => { file.content = model.getValue(); sourceDiagnostics(file); onChange(file); }));
+      disposables.push(model.onDidChangeContent(() => {
+        file.content = model.getValue(); sourceDiagnostics(file);
+        if (!applying) onChange(file);
+      }));
     }
     editor.setModel(models.get(file.id));
     if (views.has(file.id)) editor.restoreViewState(views.get(file.id));
@@ -154,8 +164,9 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     button.dataset.fileId = file.id; tabs.append(button);
   }
   function format() {
-    if (!selected || (!editable && selected.readOnly) || language !== 'java') return;
-    const model = editor.getModel(), original = model.getValue(), formatted = formatJava(original);
+    if (!selected || (!editable && selected.readOnly) || !formattable.has(language)) return;
+    const model = editor.getModel(), original = model.getValue();
+    const formatted = formatJava(original, resolveEditorStyle(settings, language).tabSize);
     if (original === formatted) return;
     editor.pushUndoStop?.();
     editor.executeEdits('classtime-format', [{ range: model.getFullModelRange(), text: formatted }]);
@@ -170,34 +181,36 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   }
   const toolbarKeys = [];
   function shortcutAction(label, handler, icon, command, className, showKey = false) {
-    const button = action(label, handler, className, icon);
+    const button = action('', handler, className, icon);
+    const caption = el('span', '', label);
+    button.append(caption);
     const hint = showKey ? el('kbd', 'toolbar-shortcut') : null;
     if (hint) { hint.setAttribute('aria-hidden', 'true'); button.append(hint); }
-    toolbarKeys.push({ button, label, command, hint });
+    toolbarKeys.push({ button, caption, command, hint });
     return button;
   }
   function updateToolbarKeys() {
-    for (const { button, label, command, hint } of toolbarKeys) {
+    for (const { button, caption, command, hint } of toolbarKeys) {
       const key = settings.shortcuts[command];
-      button.title = `${label} (${key})`;
+      button.title = `${caption.textContent} (${key})`;
       button.setAttribute('aria-keyshortcuts', key.replace('Ctrl', 'Control'));
       if (hint) hint.textContent = key;
     }
   }
-  if (onRun) toolbar.append(shortcutAction('실행', onRun, 'play', 'run', 'button primary', true));
-  if (onCheck) toolbar.append(shortcutAction('정답 확인', onCheck, 'check', 'check', 'button green', true));
+  if (onRun) toolbar.append(shortcutAction(runLabel, onRun, 'play', 'run', 'button primary', true));
+  if (onCheck) toolbar.append(shortcutAction(checkLabel, onCheck, 'check', 'check', 'button green', true));
   if (onStop) toolbar.append(shortcutAction('중지', onStop, 'stop', 'stop', 'button subtle'));
   toolbar.append(shortcutAction('저장', onSave, 'save', 'save', 'button subtle'));
-  if (language === 'java') toolbar.append(shortcutAction('코드 정리', format, 'format', 'format', 'button subtle'));
+  if (formattable.has(language)) toolbar.append(shortcutAction('코드 정리', format, 'format', 'format', 'button subtle'));
   const descriptionMode = el('span', '', settings.descriptionView === 'tabs' ? '설명 분할 보기' : '설명 탭 보기');
-  if (!fixedDescription) {
+  if (!fixedDescription && !hideDescription) {
     const descriptionToggle = action('', toggleDescriptionView, 'button subtle', 'panel');
     descriptionToggle.append(descriptionMode);
     toolbar.append(descriptionToggle);
   }
   updateToolbarKeys();
   let commandIds = [];
-  const callbacks = { save: onSave, run: onRun, stop: onStop, check: onCheck, format: language === 'java' ? format : null,
+  const callbacks = { save: onSave, run: onRun, stop: onStop, check: onCheck, format: formattable.has(language) ? format : null,
     nextFile: () => { const index = problem.files.indexOf(selected); if (problem.files.length) select(problem.files[(index + 1) % problem.files.length]); },
     palette: () => (shell?.openPalette ? shell.openPalette() : editor.trigger('classtime', 'editor.action.quickCommand')) };
   function bindCommands() {
@@ -216,6 +229,16 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   placeDescription();
   const initialFile = problem.files.find(file => file.id === savedView.selectedFileId) || problem.files[0];
   if (initialFile) select(initialFile);
+  const unregisterPaletteFiles = shell?.registerPaletteFiles?.(() => problem.files.map(file => ({
+    label: file.path,
+    icon: file.readOnly ? 'lock' : 'file',
+    run: () => {
+      if (disposed) return;
+      showEditor();
+      select(file);
+      editor.focus?.();
+    }
+  })));
   disposables.push(editor.onDidChangeCursorPosition(event => {
     scheduleView();
     shell?.setStatus?.('cursor', `줄 ${event.position.lineNumber}, 열 ${event.position.column}`, { side: 'right' });
@@ -232,7 +255,23 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     updateToolbarKeys();
     if (shortcutsChanged) bindCommands();
   });
-  return { editor, toolbar, settings, selectFile: select, toggleDescriptionView, refreshDescription,
+  function setFileContent(fileId, content) {
+    const file = problem.files.find(item => item.id === fileId);
+    if (!file) return;
+    const model = models.get(fileId);
+    if (!model) { file.content = content; return; }
+    if (model.getValue() === content) { file.content = content; return; }
+    applying = true;
+    try { model.setValue(content); }
+    finally { applying = false; }
+    file.content = model.getValue();
+    sourceDiagnostics(file);
+  }
+  return { editor, toolbar, settings, selectFile: select, setFileContent, toggleDescriptionView, refreshDescription,
+    setCheckLabel(label) {
+      const check = toolbarKeys.find(entry => entry.command === 'check');
+      if (check) { check.caption.textContent = label; updateToolbarKeys(); }
+    },
     setMarkers: (fileId, markers) => {
       if (models.has(fileId)) monaco.editor.setModelMarkers(models.get(fileId), 'classtime-compiler', markers);
     }, setDiagnostics(result) {
@@ -277,11 +316,14 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     return true;
   }, dispose() {
     if (disposed) return; saveView(); disposed = true;
+    unregisterPaletteFiles?.();
     stopSettings();
     lifecycleWindow.removeEventListener?.('beforeunload', saveView);
     commandIds.forEach(d => d.dispose()); disposables.forEach(d => d.dispose());
     editor.dispose(); models.forEach(m => m.dispose());
     if (shell?.tabStrip) clear(shell.tabStrip);
+    // The next problem may have no code editor (객관식·빈칸·단답형): drop this editor's status items.
+    for (const id of ['file', 'language', 'cursor', 'diagnostics']) shell?.setStatus?.(id, null);
     describe.remove?.();
   } };
 }

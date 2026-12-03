@@ -1,9 +1,13 @@
 'use strict';
+const workersAi = require('../core/ai/cloudflare.cjs').readConfig(process.env.CLASSTIME_WORKERS_AI_URL, process.env.CLASSTIME_WORKERS_AI_KEY);
+// The classroom credential belongs to the main process, including when it starts a code runner.
+delete process.env.CLASSTIME_WORKERS_AI_KEY;
 const { app, BrowserWindow, dialog: electronDialog, ipcMain, protocol, net, session, safeStorage, nativeImage } = require('electron');
 const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { spawn } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
 const { normalizeLesson, createResult, LANGUAGES } = require('../core/course-v2.cjs');
 const { executeCode, gradeCode, runBinary } = require('../core/multi-runner.cjs');
@@ -12,6 +16,7 @@ const { determineRole } = require('./role.cjs');
 const { appPageUrl } = require('./app-page.cjs');
 const { createNativeDialogs } = require('./native-dialogs.cjs');
 const { resetOptions, resetSelection, applyReset, clearManagedRuntimes } = require('./app-reset.cjs');
+const { createAppUpdater } = require('./app-update.cjs');
 
 // Bind the Chromium debugger to localhost only for explicit VS Code sessions.
 if (!app.isPackaged && process.argv.includes('--classtime-vscode-debug')) {
@@ -21,10 +26,11 @@ if (!app.isPackaged && process.argv.includes('--classtime-vscode-debug')) {
 // Installed (packaged) apps refuse debugger switches: attaching Chrome DevTools or the Node inspector to the
 // student app would let anyone edit attempt counts, unlock problems or read the open file's data key.
 // Node-level switches (--inspect, NODE_OPTIONS, ELECTRON_RUN_AS_NODE) are also turned off by the
-// Electron fuses set at packaging time (config/electron-builder.cjs).
-const DEBUG_SWITCHES = ['remote-debugging-port', 'remote-debugging-pipe', 'remote-debugging-address', 'inspect', 'inspect-brk', 'inspect-port', 'js-flags'];
-if (app.isPackaged && (DEBUG_SWITCHES.some(name => app.commandLine.hasSwitch(name))
-  || process.argv.some(value => /^--(remote-debugging|inspect|js-flags)/i.test(value)))) app.exit(1);
+// Electron fuses set at packaging time (config/electron-builder.cjs). --user-data-dir is refused too, because
+// an empty app-data folder would bypass the login lockout and the check ledger. (Development keeps
+// --classtime-data=, see below.)
+const { blockedSwitch } = require('./packaged-guards.cjs');
+if (app.isPackaged && blockedSwitch({ hasSwitch: name => app.commandLine.hasSwitch(name), argv: process.argv })) app.exit(1);
 const ROLE = determineRole({ packaged: app.isPackaged });
 const APP_TITLE = ROLE === 'teacher' ? 'ClassTime Editor' : 'ClassTime Student';
 const APP_ICON = path.join(__dirname, 'icons', `${ROLE}.png`);
@@ -56,6 +62,7 @@ protocol.registerSchemesAsPrivileged([{
 const MAX_FILE_BYTES = 5_000_000;
 /** A .classtime file passed by Windows (double-click on the file) or on the command line. */
 const lessonArgument = argv => argv.slice(1).find(value => typeof value === 'string' && !value.startsWith('--') && /\.classtime$/i.test(value)) || null;
+const teacherFileArgument = argv => argv.slice(1).find(value => !value.startsWith('--') && /\.(classworkspace|classresult)$/i.test(value));
 // One student window: a second start (another double-clicked file) opens the file in the running app.
 if (ROLE === 'student' && !process.argv.includes('--install-runtime') && !app.requestSingleInstanceLock()) app.exit(0);
 app.on('second-instance', (_event, argv) => {
@@ -74,14 +81,39 @@ let dbService = null; // electron/db-ipc.cjs service (teacher authoring, student
 let fileDialogs = dialog, settingsService = null, workspaceApi = null;
 let aiService = null; // electron/ai-ipc.cjs (optional AI help; docs/AI_ASSIST.md)
 let mainWindow = null, resetPending = null, resetClosing = false;
+let updater = null, updatePending = null, updatePreparing = false, updateLaunching = false;
 const resetMarker = () => path.join(app.getPath('userData'), 'app-reset.json');
 
+ipcMain.handle('app-update:status', event => {
+  if (event.sender !== mainWindow?.webContents || !updater) return null;
+  const state = updater.state();
+  return updatePending ? { ...state, installing: true } : state;
+});
+ipcMain.handle('app-update:install', async event => {
+  if (event.sender !== mainWindow?.webContents || !updater || updatePending || updatePreparing || resetPending) return;
+  if (toolchains?.jobs.size) throw new Error('진행 중인 실행 환경 작업을 마친 뒤 업데이트해 주세요.');
+  updatePreparing = true;
+  try {
+    const installer = await updater.prepareInstaller();
+    if (mainWindow.isDestroyed()) return;
+    if (toolchains?.jobs.size) throw new Error('진행 중인 실행 환경 작업을 마친 뒤 업데이트해 주세요.');
+    mainWindow.setEnabled(false);
+    updatePending = installer;
+    setImmediate(() => { if (!mainWindow.isDestroyed()) mainWindow.close(); });
+  } finally { updatePreparing = false; }
+});
+ipcMain.handle('app-update:cancel', event => {
+  if (event.sender !== mainWindow?.webContents || !updatePending) return false;
+  updatePending = null;
+  mainWindow.setEnabled(true);
+  return true;
+});
 ipcMain.handle('window:confirm', (event, payload) => nativeDialogs.confirm(BrowserWindow.fromWebContents(event.sender), payload || {}));
 ipcMain.handle('settings:reset-options', event => event.sender === mainWindow?.webContents ? resetOptions : []);
 ipcMain.handle('settings:reset', async (event, id) => {
   if (event.sender !== mainWindow?.webContents) throw new Error('기본 ClassTime 창에서 초기화해 주세요.');
   resetSelection(id);
-  if (resetPending) return false;
+  if (resetPending || updatePending || updatePreparing) return false;
   if (toolchains?.jobs.size) throw new Error('진행 중인 실행 환경 작업을 마친 뒤 초기화해 주세요.');
   const all = id === 'all';
   const option = resetOptions.find(item => item.id === id);
@@ -93,7 +125,7 @@ ipcMain.handle('settings:reset', async (event, id) => {
       : option.detail,
     ...(all ? { checkboxLabel: '삭제 범위를 확인했습니다.' } : {})
   }, mainWindow);
-  if (response !== 0 || resetPending || mainWindow?.isDestroyed()) return false;
+  if (response !== 0 || resetPending || updatePending || updatePreparing || mainWindow?.isDestroyed()) return false;
   if (all && !checkboxChecked) throw new Error('완전 초기화 확인 창에서 삭제 범위를 확인해 주세요.');
   if (toolchains?.jobs.size) throw new Error('진행 중인 실행 환경 작업을 마친 뒤 초기화해 주세요.');
   resetPending = id;
@@ -288,14 +320,24 @@ async function registerHandlers() {
     externalJdk = candidate; await writeAtomic(path.join(app.getPath('userData'), 'java-runtime.json'), { jdk: candidate });
     return { path: candidate, javaVersion: java.stderr || java.stdout, compilerVersion: javac.stderr || javac.stdout };
   });
+  // The OS protected store (DPAPI through safeStorage on Windows) keeps this PC's secrets: a remembered student
+  // login and the teacher workspace's recovery private key. safeStorage is checked lazily, so this can be built
+  // before the role branch and shared by both apps.
+  const keyring = { available: () => safeStorage.isEncryptionAvailable(),
+    encrypt: buffer => safeStorage.encryptString(buffer.toString('base64')),
+    decrypt: buffer => Buffer.from(safeStorage.decryptString(buffer), 'base64') };
   if (ROLE === 'student') {
     // Student work lives in each .classtime file (docs/FILE_FORMAT.md). A login remembered on this PC is kept
     // with the Windows protected store (DPAPI through safeStorage): only this Windows account can read it.
-    const keyring = { available: () => safeStorage.isEncryptionAvailable(),
-      encrypt: buffer => safeStorage.encryptString(buffer.toString('base64')),
-      decrypt: buffer => Buffer.from(safeStorage.decryptString(buffer), 'base64') };
     learning = require('./learning-ipc.cjs').registerLearningHandlers(ipcMain, fileDialogs, app.getPath('userData'), getToolchains, externalIde, dbService,
-      { keyring, documents: app.getPath('documents') });
+      { keyring, documents: app.getPath('documents'), shell: require('electron').shell });
+    ipcMain.handle('file:drop', (event, paths) => {
+      if (event.sender !== mainWindow?.webContents) return null;
+      if (!Array.isArray(paths) || paths.length !== 1 || typeof paths[0] !== 'string' || !path.isAbsolute(paths[0]) || !/\.classtime$/i.test(paths[0])) {
+        throw new Error('.classtime 수업 파일을 한 개씩 놓아 주세요.');
+      }
+      return learning.dropLesson(event, paths[0]);
+    });
     const launched = lessonArgument(process.argv); if (launched) learning.openPath(launched);
     ipcMain.handle('toolchains:status', toolchainStatus);
     ipcMain.handle('progress:load', async (_event, { lessonId, studentName }) => {
@@ -333,8 +375,38 @@ async function registerHandlers() {
     ipcMain.handle('java:lsp:complete', (_event, data) => javaLanguageServer.complete(data));
     ipcMain.handle('java:lsp:close', () => javaLanguageServer.closeDocument());
   } else {
-    workspaceApi = require('./workspace-ipc.cjs').registerWorkspaceHandlers(ipcMain, fileDialogs, getToolchains, app.getPath('userData'), undefined, externalIde, dbService);
-    require('./gradebook-ipc.cjs').registerGradebookHandlers(ipcMain, fileDialogs, workspaceApi, getToolchains, dbService);
+    workspaceApi = require('./workspace-ipc.cjs').registerWorkspaceHandlers(ipcMain, fileDialogs, getToolchains, app.getPath('userData'), undefined, externalIde, dbService, require('electron').shell, keyring);
+    const gradebook = require('./gradebook-ipc.cjs').registerGradebookHandlers(ipcMain, fileDialogs, workspaceApi, getToolchains, dbService, keyring);
+    async function importDroppedResults(event, targets, workspace = null) {
+      try {
+        return { workspace, submissions: await gradebook.importResults(event, workspaceApi.getFilename(), targets) };
+      } catch (error) {
+        return { workspace, submissions: [{ error: error.message }] };
+      }
+    }
+    ipcMain.handle('file:drop', async (event, targets) => {
+      if (event.sender !== mainWindow?.webContents) return null;
+      if (!Array.isArray(targets) || !targets.length || !targets.every(target => typeof target === 'string' && path.isAbsolute(target))) {
+        throw new Error('워크스페이스 또는 제출 파일을 놓아 주세요.');
+      }
+      if (targets.length === 1 && /\.classworkspace$/i.test(targets[0])) return { workspace: await workspaceApi.openPath(targets[0]) };
+      if (!targets.every(target => /\.classresult$/i.test(target))) {
+        throw new Error('.classworkspace 파일 한 개 또는 .classresult 제출 파일만 함께 놓아 주세요.');
+      }
+      if (workspaceApi.hasOpenWorkspace()) return importDroppedResults(event, targets);
+      const workspace = await workspaceApi.chooseWorkspace('제출을 가져올 워크스페이스 선택');
+      return workspace ? importDroppedResults(event, targets, workspace) : null;
+    });
+    let launchFile = teacherFileArgument(process.argv);
+    ipcMain.handle('teacher:launch-file', async event => {
+      if (event.sender !== mainWindow?.webContents || !launchFile) return null;
+      const target = path.resolve(launchFile);
+      launchFile = null;
+      if (/\.classworkspace$/i.test(target)) return { workspace: await workspaceApi.openPath(target) };
+      const workspace = await workspaceApi.chooseWorkspace(`${path.basename(target)} 제출을 가져올 워크스페이스 선택`);
+      if (!workspace) return null;
+      return importDroppedResults(event, [target], workspace);
+    });
     // 과제 확인: one submission opens in its own window (one window per submission; reopening focuses it).
     const reviewWindows = new Map();
     ipcMain.handle('teacher:open-review', (event, p) => {
@@ -366,13 +438,11 @@ async function registerHandlers() {
     // workspace, and .classresult files are imported into the gradebook (docs/FILE_FORMAT.md).
   }
   // Optional AI help (docs/AI_ASSIST.md): sign-in in 앱 설정, teacher authoring help, the student tutor pop-up.
-  aiService = require('./ai-ipc.cjs').registerAiHandlers(ipcMain, { userData: app.getPath('userData'), role: ROLE, safeStorage, shell: require('electron').shell, BrowserWindow,
+  aiService = require('./ai-ipc.cjs').registerAiHandlers(ipcMain, { userData: app.getPath('userData'), role: ROLE, safeStorage, shell: require('electron').shell, BrowserWindow, workersAi,
     getMainWindow: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null), learning, log: message => settingsService?.log(message), appIcon: APP_ICON });
 }
-// Pages can never reach the network. The main process goes online only for the toolchain installer
-// (core/toolchain/installer.cjs: user-initiated, pinned URLs, allowlisted hosts, hash-verified) and, when
-// someone signed in to an AI service in 앱 설정, for the AI requests they start (core/ai/providers.cjs:
-// the official Anthropic / OpenAI SDKs). Running and grading never use the network.
+// Renderer pages stay offline. The main process handles app updates, requested toolchain downloads
+// and optional AI requests. Running and grading never use the network.
 function configureOffline() {
   const sess = session.defaultSession;
   sess.setPermissionRequestHandler((_w, _p, callback) => callback(false));
@@ -450,7 +520,7 @@ app.whenReady().then(async () => {
     autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, devTools: !app.isPackaged }
   });
-  win.on('closed', () => { aiService?.closeTutors?.(); if (resetPending) setImmediate(() => app.quit()); });
+  win.on('closed', () => { aiService?.closeTutors?.(); if (resetPending || updatePending) setImmediate(() => app.quit()); });
   allowPanelWindows(win);
   win.webContents.on('console-message', event => { if (event.level === 'error') settingsService?.log(event.message); });
   win.webContents.on('render-process-gone', (_event, details) => settingsService?.log(`화면 프로세스 종료: ${details.reason}`));
@@ -464,8 +534,16 @@ app.whenReady().then(async () => {
     if (!win.isDestroyed()) win.webContents.send('java:lsp:diagnostics', result);
   });
   await win.loadURL(appPageUrl(ROLE));
+  if (app.isPackaged && process.platform === 'win32' && process.arch === 'x64') {
+    updater = createAppUpdater({ role: ROLE, version: app.getVersion(), directory: path.join(app.getPath('userData'), 'app-updates'),
+      onChange: state => { if (!win.isDestroyed()) win.webContents.send('app-update:status', state); } });
+    const checkForUpdate = () => updater.check().catch(error => settingsService?.log(`프로그램 업데이트 확인 실패: ${error.message}`));
+    const initialCheck = setTimeout(checkForUpdate, 5_000);
+    const periodicCheck = setInterval(checkForUpdate, 60 * 60_000);
+    win.once('closed', () => { clearTimeout(initialCheck); clearInterval(periodicCheck); });
+  }
   if (resetNotice) void dialog.showMessageBox({ ...resetNotice, buttons: ['닫기'] }, win);
-  // Developer tools only in explicit debug sessions. No network-dependent UI.
+  // Developer tools only in explicit debug sessions.
   if (!app.isPackaged && process.argv.includes('--devtools')) win.webContents.openDevTools({ mode: 'detach' });
   // Development-only UI smoke capture: `electron . --teacher --capture=<png>` writes the
   // first painted frame and exits, so Windows layout checks need no manual screenshots.
@@ -489,18 +567,39 @@ app.whenReady().then(async () => {
 let quitting = false;
 app.on('before-quit', event => {
   javaLanguageServer?.stop();
-  if (!learning || quitting) return;
+  if (quitting) return;
+  const pageOpen = mainWindow && !mainWindow.isDestroyed();
+  if (!learning && !pageOpen) return;
+  // The renderer's last keystrokes are not in the file until it flushes. Quit used to skip that
+  // whenever the window was still open, so a forced quit dropped the last edit.
   event.preventDefault(); quitting = true;
+  const page = pageOpen
+    ? mainWindow.webContents.executeJavaScript('window.__classtimeFlush ? window.__classtimeFlush() : null', true).catch(() => {})
+    : Promise.resolve();
   const timeout = new Promise(resolve => setTimeout(resolve, 10_000));
-  Promise.race([learning.close(), timeout]).catch(error => console.error('[ClassTime] 종료 전 저장 실패', error)).finally(() => app.quit());
+  Promise.race([page.then(() => learning?.close()), timeout]).catch(error => console.error('[ClassTime] 종료 전 저장 실패', error)).finally(() => app.quit());
 });
 app.on('will-quit', event => {
   if (resetClosing) { event.preventDefault(); return; }
+  if (updatePending) {
+    event.preventDefault();
+    if (updateLaunching) return;
+    updateLaunching = true;
+    const installer = updatePending;
+    installer.verify().then(() => new Promise((resolve, reject) => {
+      const child = spawn(installer.file, [], { detached: true, stdio: 'ignore' });
+      child.once('error', reject);
+      child.once('spawn', () => { child.unref(); resolve(); });
+    })).catch(error => dialog.showMessageBox({ type: 'error', message: '업데이트 설치를 시작할 수 없습니다.', detail: error.message, buttons: ['닫기'] }))
+      .catch(error => settingsService?.log(error.message)).finally(() => { updatePending = null; app.quit(); });
+    return;
+  }
   if (!resetPending) return;
   event.preventDefault();
   resetClosing = true;
   writeAtomic(resetMarker(), resetPending).then(() => {
-    app.relaunch({ args: process.argv.slice(1).filter(arg => !lessonArgument(['', arg])) });
+    const fileArgument = ROLE === 'teacher' ? teacherFileArgument : lessonArgument;
+    app.relaunch({ args: process.argv.slice(1).filter(arg => !fileArgument(['', arg])) });
   }).catch(async error => {
     await dialog.showMessageBox({ type: 'error', message: '초기화를 예약할 수 없습니다.', detail: error.message, buttons: ['닫기'] });
   }).finally(() => { resetPending = null; resetClosing = false; app.quit(); });

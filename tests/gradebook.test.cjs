@@ -26,6 +26,21 @@ test('신규 학생 자동 등록·중복 감지·검증 이력·실패 후 공�
   book.recordVerification('submission-1', { id: 'v3', status: 'unavailable', score: null });
   assert.equal(book.records()[0].score, 10); assert.equal(book.history('submission-1').length, 3);
 });
+test('학습 파일을 잃은 학생의 새 서명 키를 교사가 다시 등록할 수 있음', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-gradebook-key-')), book = new Gradebook(path.join(dir, 'grades.db'));
+  t.after(() => { book.close(); assert.ok(path.resolve(dir).startsWith(path.resolve(os.tmpdir()) + path.sep)); fs.rmSync(dir, { recursive: true, force: true }); });
+  const { authority, imported } = fixture(), keyA = 'a'.repeat(64), keyB = 'b'.repeat(64);
+  book.add({ ...imported, signer: { id: 's', publicKey: keyA } }, authority.id);
+  assert.equal(book.students()[0].publicKey, keyA);
+  const second = structuredClone(imported); second.manifest.id = 'submission-2'; second.signer = { id: 's', publicKey: keyB };
+  assert.equal(book.add(second, authority.id).signature, 'key-changed');
+  assert.equal(book.records().find(record => record.id === 'submission-2').official, false);
+  book.resetStudentKey('s');
+  assert.equal(book.students()[0].publicKey, undefined);
+  const third = structuredClone(imported); third.manifest.id = 'submission-3'; third.signer = { id: 's', publicKey: keyB };
+  assert.equal(book.add(third, authority.id).signature, 'signed');
+  assert.equal(book.records().find(record => record.id === 'submission-3').official, true);
+});
 test('공식 채점은 제출 시점 최신 코드와 교사 저장소의 채점 테스트 전체를 사용', async () => {
   const { authority, imported } = fixture(); let inspected = false;
   const verification = await verifySubmission({ ...imported, id: imported.manifest.id }, authority, { judge: async options => {

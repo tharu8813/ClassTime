@@ -34,8 +34,8 @@ test('교사 배포(.classtime) → 학생 설정·풀이·서명된 제출 → 
     settings: { attemptLimit: 3 }, files: [
       { id: 'main', path: 'Main.java', readOnly: false, content: 'public class Main { TODO }' },
       { id: 'helper', path: 'Helper.java', readOnly: true, content: 'public class Helper { public static int twice(int x){return x*2;} }' }],
-    tests: [{ id: 't1', type: 'console', input: '3', expectedOutput: '6\n', weight: 1, required: true },
-      { id: 't2', type: 'console', input: '5', expectedOutput: '10\n', weight: 1, required: true }] }] });
+    tests: [{ id: 't1', type: 'console', input: '3', expectedOutput: '6', weight: 1, required: true },
+      { id: 't2', type: 'console', input: '5', expectedOutput: '10', weight: 1, required: true }] }] });
   let saved = await invokeTeacher('workspace:save', { workspace, revision: created.revision });
   const lessonFile = path.join(root, 'lesson.classtime');
   savePath = lessonFile; await invokeTeacher('workspace:publish');
@@ -66,7 +66,9 @@ test('교사 배포(.classtime) → 학생 설정·풀이·서명된 제출 → 
   assert.equal((await invokeStudent('student:current')).progress.p.used, 2, '코드 실행은 확인 횟수를 사용하지 않음');
   const wrong = 'public class Main { public static void main(String[] a){System.out.println(999);} }';
   await invokeStudent('student:save', { codes: { main: wrong } });
-  await invokeStudent('student:check', { problemId: 'p' });
+  const missed = await invokeStudent('student:check', { problemId: 'p' });
+  assert.equal(missed.result.passed, false);
+  assert.ok(missed.result.details.some(detail => detail.expectedOutput === '6' && String(detail.stdout).includes('999')), '기본 피드백은 기대 출력과 실제 출력을 보여 준다');
   assert.equal((await invokeStudent('student:check', { problemId: 'p' })).availability.canCheck, false, '추가 확인까지 1회 사용');
   await invokeStudent('student:save', { codes: { main: correct } });
   const before = (await invokeStudent('student:current')).progress.p;
@@ -119,16 +121,18 @@ test('배포 파일 보호, 학생 파일 다시 열기, 교사 비밀번호 재
   const result = path.join(dir, 'answer.classresult');
   const teacher = new Map(), handlers = new Map();
   let openPath, savePath = original, cancelSave = false, saveCalls = 0;
+  const notices = [], revealed = [];
+  const shell = { showItemInFolder: filename => revealed.push(filename) };
   const dialog = {
     showOpenDialog: async () => ({ canceled: false, filePaths: [openPath] }),
     showSaveDialog: async () => { saveCalls++; return { canceled: cancelSave, filePath: savePath }; },
-    showMessageBox: async () => ({ response: 0 })
+    showMessageBox: async opts => { notices.push(opts); return { response: 0 }; }
   };
   const api = map => ({ handle: (name, handler) => map.set(name, handler) });
   const invoke = (name, payload) => teacher.get(name)({}, payload);
   const study = (name, payload) => handlers.get(name)({}, payload);
   const file = (op, payload = {}) => study('student:file', { op, ...payload });
-  const workspaceApi = registerWorkspaceHandlers(api(teacher), dialog);
+  const workspaceApi = registerWorkspaceHandlers(api(teacher), dialog, undefined, null, undefined, null, null, shell);
   registerGradebookHandlers(api(teacher), dialog, workspaceApi, () => ({ requireIsolation: true }));
   let learning = registerLearningHandlers(api(handlers), dialog, dir, undefined, null, null, { kdf: FAST });
   t.after(async () => { await learning.close(); await fs.rm(dir, { recursive: true, force: true }); });
@@ -166,13 +170,16 @@ test('배포 파일 보호, 학생 파일 다시 열기, 교사 비밀번호 재
   await assert.rejects(fs.access(result), { code: 'ENOENT' });
 
   await learning.close();
-  learning = registerLearningHandlers(api(handlers), dialog, dir, undefined, null, null, { kdf: FAST });
+  learning = registerLearningHandlers(api(handlers), dialog, dir, undefined, null, null, { kdf: FAST, shell });
   const [recent] = await file('recent');
   assert.equal(recent.path, course);
   const reopened = await file('login', { path: recent.path, name: '새 학생', password: '111111' });
   assert.equal(reopened.session.codes.source, '학생 작업');
   cancelSave = false;
   const submitted = await study('student:submit', { workspaceId: workspace.id });
+  assert.deepEqual(revealed, [course, result]);
+  assert.match(notices.find(notice => notice.message === '학생용 수업 파일을 만들었습니다').detail, /학생에게 공유/);
+  assert.match(notices.at(-1).detail, /선생님께 보내면 제출이 완료/);
   const archived = await readSubmission(await fs.readFile(result));
   assert.equal(submitted.path, result);
   assert.equal(archived.session.workspace.id, workspace.id);
@@ -212,6 +219,11 @@ test('배포 파일 보호, 학생 파일 다시 열기, 교사 비밀번호 재
   assert.equal(book.records.length, 1);
   assert.equal(book.records[0].profile.name, '새 학생');
   assert.equal(book.records[0].signature, 'signed');
+  assert.deepEqual(book.records[0].criteria, { mode: 'distributed', version: 2 });
+  await assert.rejects(invoke('teacher:regrade', { id: submitted.id, currentCriteria: true, revision: 1 }), /다시 확인/);
+  await invoke('teacher:regrade', { id: submitted.id, currentCriteria: true, revision: book.workspace.revision });
+  book = await invoke('teacher:gradebook');
+  assert.deepEqual(book.records[0].criteria, { mode: 'current', version: book.workspace.revision });
 
   // A submission for the same student ID signed with another key (made from another file) is recorded and flagged.
   const { createSubmission } = require('../core/submission.cjs');

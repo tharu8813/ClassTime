@@ -32,7 +32,7 @@ async function readLesson(buffer) {
     return { ...classtimeFile.readFresh(parsed), legacy: false };
   }
   if (buffer.subarray(0, 16).toString('ascii') === 'SQLite format 3\0') {
-    throw new Error('이 파일은 선생님의 작업 원본(.classworkspace)입니다. 선생님이 [학생용 수업 배포]로 만든 .classtime 파일을 열어 주세요.');
+    throw new Error('이 파일은 선생님의 작업 원본(.classworkspace)입니다. 선생님이 [학생용 수업 파일 만들기]로 만든 .classtime 파일을 열어 주세요.');
   }
   if (buffer[0] === 31 && buffer[1] === 139) return { ...(await readDistribution(buffer)), recoveryKey: null, legacy: true };
   const workspace = migrateLesson(buffer.toString('utf8').replace(/^﻿/, ''));
@@ -41,9 +41,9 @@ async function readLesson(buffer) {
   return { workspace, distribution: { id: `legacy-${digest}`, contentHash: digest, metadata: { workspaceId: workspace.id, contentVersion: 1 } }, recoveryKey: null, legacy: true };
 }
 
-function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () => ({}), externalIde = null, db = null, { keyring = null, kdf, documents = userData } = {}) {
+function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () => ({}), externalIde = null, db = null, { keyring = null, kdf, documents = userData, shell = null } = {}) {
   const files = createStudentFiles({ userData, keyring, ...(kdf ? { kdf } : {}) });
-  let doc = null, execution = null, submitting = false, sender = null, syncing = Promise.resolve(), launchPath = null;
+  let doc = null, execution = null, submitting = false, resetting = false, sender = null, syncing = Promise.resolve(), launchPath = null;
   // Paths the renderer may open: chosen in a dialog, passed on the command line, or in the recent list.
   const allowed = new Set();
   const allow = filename => { allowed.add(path.resolve(filename).toLowerCase()); return path.resolve(filename); };
@@ -92,7 +92,8 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
       outcome = { changed: applyProjectScan(session, problemId, split), warnings: split.warnings };
     });
     return { ...base, ...outcome, project: projectSummary(saved.projects[problemId]),
-      progress: { currentPassed: saved.progress[problemId].currentPassed, needsCheck: saved.progress[problemId].needsCheck } };
+      progress: { currentPassed: saved.progress[problemId].currentPassed, needsCheck: saved.progress[problemId].needsCheck },
+      availability: availability(saved, problemId) };
   }
   function syncProject(problemId, { notify: send = false } = {}) {
     const notice = payload => { if (send) notify('student:project-sync', payload); };
@@ -131,6 +132,30 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
     }
     return warnings;
   }
+  /** Put the session's sources back into an open Eclipse / Visual Studio folder (restore has no other copy). */
+  async function writeProject(session) {
+    const warnings = [];
+    watcher.clear();
+    try {
+      for (const lesson of session.workspace.lessons) for (const problem of lesson.problems) {
+        if (!problem.externalIde?.enabled) continue;
+        const place = placeOf(session, { lesson, problem }); if (!place?.ready) continue;
+        const root = path.resolve(place.root);
+        const { kind, name } = layout(session.workspace, lesson, problem);
+        const files = problem.files.map(file => [projectPathOf(kind, name, file.path), session.codes[file.id] ?? file.content]);
+        for (const file of session.projects?.[problem.id]?.files || []) files.push([file.path, file.content]);
+        for (const [rel, text] of files) {
+          if (typeof rel !== 'string' || typeof text !== 'string') continue;
+          const target = path.resolve(root, ...rel.split('/'));
+          if (target !== root && !target.startsWith(root + path.sep)) continue;
+          const data = kind === 'visualstudio' && /\.(cs|resx|config|settings)$/i.test(rel) ? `\uFEFF${text.replace(/^\uFEFF/, '').replace(/\r?\n/g, '\r\n')}` : text;
+          try { await fs.mkdir(path.dirname(target), { recursive: true }); await writeAtomic(target, data); }
+          catch (error) { warnings.push(`${rel}을(를) 프로젝트 폴더에 쓰지 못했습니다: ${error.message}`); }
+        }
+      }
+    } finally { watchProjects(); }
+    return warnings;
+  }
   ipcMain.handle('student:project', async (event, p) => {
     remember(event);
     if (p?.op !== 'sync') throw new Error('알 수 없는 프로젝트 작업입니다.');
@@ -154,8 +179,9 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
   async function closeDoc() {
     requireIdle();
     if (!doc) return;
-    const closing = doc; doc = null; watcher.clear(); stopRuns();
+    const closing = doc;
     await closing.close();
+    if (doc === closing) { doc = null; watcher.clear(); stopRuns(); }
   }
   function attach(next, event) {
     doc = next; remember(event);
@@ -164,12 +190,12 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
     watchProjects();
     return opened();
   }
-  async function chooseFile(filters) {
-    const result = await dialog.showOpenDialog({ properties: ['openFile'], filters });
+  async function chooseFile(filters, title) {
+    const result = await dialog.showOpenDialog({ title, properties: ['openFile'], filters });
     if (result.canceled || !result.filePaths[0]) return null;
     const filename = result.filePaths[0], stat = await fs.stat(filename);
     if (!stat.isFile()) throw new Error('파일을 선택하세요.');
-    if (stat.size > Math.max(LIMITS.compressed, classtimeFile.LIMITS.body + classtimeFile.LIMITS.header)) throw new Error('파일 크기 제한을 초과합니다.');
+    if (stat.size > Math.max(LIMITS.compressed, classtimeFile.MAX_FILE_SIZE)) throw new Error('파일 크기 제한을 초과합니다.');
     return { filename, buffer: await fs.readFile(filename) };
   }
   const LESSON_FILTERS = [{ name: 'ClassTime 수업 파일', extensions: ['classtime'] }, { name: '이전 버전 수업 파일', extensions: ['classworkspace', 'json'] }];
@@ -189,6 +215,7 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
   }
   ipcMain.handle('student:file', async (event, p) => {
     remember(event);
+    if (resetting) throw new Error('진행 상황 초기화가 끝난 뒤 다시 시도하세요.');
     switch (p?.op) {
       case 'recent': return files.recent();
       // The file ClassTime was started with (double-click on a .classtime file), asked once by the start screen.
@@ -204,6 +231,19 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
         allow(filename); return files.inspect(filename);
       }
       case 'inspect': return files.inspect(checkPath(p.path));
+      case 'update-target': {
+        const incoming = await files.inspect(checkPath(p.path));
+        if (incoming.state !== 'fresh') return null;
+        const current = doc?.workspaceId === incoming.workspaceId ? info() : null;
+        const target = current || files.recent().find(entry => entry.exists && entry.state === 'locked' && entry.workspaceId === incoming.workspaceId);
+        if (!target) return null;
+        const existing = await files.inspect(target.path).catch(() => null);
+        if (existing?.state !== 'locked' || existing.workspaceId !== incoming.workspaceId) return null;
+        const { response } = await dialog.showMessageBox({ type: 'question', message: '기존 학습을 이어서 할까요?',
+          detail: `학습 파일: ${existing.path}\n기존 v${existing.contentVersion ?? '미상'} · 받은 수업 v${incoming.contentVersion ?? '미상'}\n코드와 진도를 유지하면서 받은 수업을 적용할 수 있습니다.`,
+          buttons: ['기존 학습 이어가기', '새 학습 시작', '취소'], defaultId: 0, cancelId: 2 });
+        return response === 0 ? { existing, current: !!current } : { canceled: response !== 1 };
+      }
       case 'setup': {
         const filename = checkPath(p.path); await closeDoc();
         return attach(await files.setup(filename, { identity: p.identity, password: p.password, remember: p.remember === true }), event);
@@ -211,6 +251,25 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
       case 'login': {
         const filename = checkPath(p.path); await closeDoc();
         return attach(await files.login(filename, { name: p.name, password: p.password, remember: p.remember === true, useRecovery: p.useRecovery === true }), event);
+      }
+      case 'reset-progress': {
+        const filename = checkPath(p.path);
+        sameView(null);
+        resetting = true;
+        try {
+          return await files.resetProgress(filename, p.studentId, async () => {
+            const source = await chooseFile(LESSON_FILTERS.slice(0, 1), '선생님이 배포한 같은 버전의 .classtime 파일 선택');
+            sameView(null);
+            return source?.buffer;
+          }, async (title, needsSource) => {
+            const decision = await dialog.showMessageBox({ type: 'warning', buttons: ['초기화', '취소'], defaultId: 1, cancelId: 1,
+              message: `「${title}」의 진행 상황을 초기화할까요?`,
+              detail: '이 파일에 저장된 학생 정보, 코드, 진도, 학습 기록이 삭제됩니다. 초기화한 뒤에는 되돌릴 수 없으며, 학생 정보를 다시 설정해야 합니다.'
+                + (needsSource ? '\n이전 형식의 파일은 선생님이 배포한 같은 버전의 .classtime 파일이 필요합니다.' : '') });
+            sameView(null);
+            return decision.response === 0;
+          });
+        } finally { resetting = false; }
       }
       case 'remembered': {
         const filename = checkPath(p.path); await closeDoc();
@@ -288,22 +347,35 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
   // ---- the lesson -------------------------------------------------------------------------------
   ipcMain.handle('student:current', event => { remember(event); return display(requireSession()); });
   // A newer version of the same lesson from the teacher (a fresh .classtime): keep the student's work.
-  ipcMain.handle('student:import', async event => {
+  ipcMain.handle('student:import', async (event, payload) => {
+    if (!payload?.path) return updateLesson(event);
+    const filename = checkPath(payload.path);
+    if ((await fs.stat(filename)).size > classtimeFile.MAX_FILE_SIZE) throw new Error('파일 크기 제한을 초과합니다.');
+    const previous = requireDoc();
+    if (payload.targetPath && !sameFile(previous.filename, checkPath(payload.targetPath))) throw new Error('열린 학습 파일이 바뀌었습니다. 다시 시도하세요.');
+    const buffer = await fs.readFile(filename);
+    sameView(previous);
+    return updateLesson(event, { buffer });
+  });
+  async function updateLesson(event, dropped) {
     requireIdle(); const previous = requireDoc();
-    const chosen = await chooseFile(LESSON_FILTERS); if (!chosen) return null;
+    const chosen = dropped || await chooseFile(LESSON_FILTERS); if (!chosen) return null;
     const incoming = await readLesson(chosen.buffer);
     sameView(previous);
     const existing = requireSession();
     if (incoming.workspace.id !== existing.workspace.id) throw new Error(`다른 수업의 파일입니다(${incoming.workspace.title}). 처음 화면에서 [수업 파일 열기]로 여세요.`);
     if (incoming.distribution.contentHash === existing.distribution.contentHash) return { ...opened(), unchanged: true };
+    if (!incoming.legacy && incoming.distribution.metadata.contentVersion < existing.distribution.metadata.contentVersion) {
+      throw new Error('현재 수업보다 이전 버전입니다. 선생님이 배포한 최신 파일을 선택하세요.');
+    }
     const decision = await dialog.showMessageBox({ type: 'question', buttons: ['업데이트', '취소'], defaultId: 1, cancelId: 1,
-      message: '수업을 새 버전으로 업데이트할까요?', detail: '지금까지의 코드와 진도는 유지하고, 바뀐 시작 코드와 충돌하면 표시합니다. 업데이트 전 상태는 [작업 기록]에서 되돌릴 수 있습니다.' });
+      message: '받은 수업을 적용할까요?', detail: `학습 파일: ${previous.filename}\n기존 v${existing.distribution.metadata.contentVersion} → 받은 수업 v${incoming.distribution.metadata.contentVersion}\n코드와 진도는 유지됩니다. 업데이트 전 상태는 [작업 기록]에서 되돌릴 수 있습니다.` });
     if (decision.response !== 0) return null;
     sameView(previous);
     const session = updateSession(requireSession(), incoming.workspace, incoming.distribution);
     previous.replace(session, 'course-update'); remember(event); stopRuns(); watchProjects();
     return opened();
-  });
+  }
   ipcMain.handle('student:save', async (_e, p) => {
     const target = requireDoc(), current = requireSession();
     const changedIds = new Set(Object.entries(p?.codes && typeof p.codes === 'object' ? p.codes : {}).filter(([id, code]) => current.codes[id] !== code).map(([id]) => id));
@@ -326,8 +398,8 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
     let warning;
     // Ctrl+S writes the file now; autosaves are gathered by the document (core/student-files.cjs).
     if (p?.checkpoint === true) {
-      try { const written = await target.flush(); if (written.recovery) warning = `학습 파일에 저장하지 못해 복구 사본에 저장했습니다. 파일 위치(USB 등)를 확인하세요.`; }
-      catch (error) { warning = error.message; }
+      const written = await target.flush();
+      if (written.recovery) warning = '학습 파일에 저장하지 못해 복구 사본에 저장했습니다. 파일 위치(USB 등)를 확인하세요.';
     } else if (target.failed) warning = `학습 파일에 저장하지 못하고 있습니다: ${target.failed}`;
     if (changedIds.size) { const failed = await writeBack(saved, changedIds); if (failed.length) warning = [warning, ...failed].filter(Boolean).join('\n'); }
     return { session: display(saved), warning };
@@ -475,17 +547,29 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
       if (choice.canceled || !choice.filePath) return null;
       sameView(target);
       // Capture external editor changes after the file picker returns.
+      const warnings = [];
       for (const id of Object.keys(opening.progress)) {
         sameView(target);
         const item = locate(requireSession(), id);
-        if (item.problem.externalIde?.enabled && item.progress.unlocked) await syncProject(id).catch(() => {});
+        if (!item.problem.externalIde?.enabled || !item.progress.unlocked) continue;
+        const synced = await syncProject(id);
+        if (!synced.exists && synced.project) throw new Error(`「${item.problem.title}」의 프로젝트 폴더를 열 수 없습니다. 위치를 확인한 뒤 다시 제출하세요.`);
+        warnings.push(...synced.warnings);
+        if (synced.project?.skipped.length) {
+          const names = synced.project.skipped.slice(0, 5).map(entry => entry.path).join(', ');
+          warnings.push(`「${item.problem.title}」의 제출에서 제외된 파일: ${names}${synced.project.skipped.length > 5 ? ' 등' : ''}`);
+        }
       }
       sameView(target);
-      await target.flush().catch(() => {});
+      const written = await target.flush();
+      if (written.recovery) warnings.push('학습 파일의 최신 작업은 이 PC의 복구 사본에 저장했습니다.');
       const signer = { id: profile.id, publicKey: target.header.student.publicKey, sign: fields => classtimeFile.sign(target.data, fields) };
       const encoded = await createSubmission(requireSession(), signer);
       const file = choice.filePath.toLowerCase().endsWith('.classresult') ? choice.filePath : choice.filePath + '.classresult';
-      await writeAtomic(file, encoded.buffer); return { id: encoded.manifest.id, path: file };
+      await writeAtomic(file, encoded.buffer);
+      await require('./native-dialogs.cjs').showSavedFile(dialog, shell, file, '제출 파일을 만들었습니다',
+        ['이 파일(.classresult)을 선생님께 보내면 제출이 완료됩니다.', ...warnings].join('\n'));
+      return { id: encoded.manifest.id, path: file };
     } finally { submitting = false; }
   });
   // Restore the open file's work from one of its own submissions (e.g. after a broken PC).
@@ -509,7 +593,9 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
     imported.session.profile = target.profile;
     const restored = keepCharges(existing, restoreSubmission(existing, imported.session));
     restored.profile = target.profile;
-    target.replace(restored, 'result-restore'); remember(event); stopRuns(); watchProjects();
+    target.replace(restored, 'result-restore'); remember(event); stopRuns();
+    const warnings = await writeProject(restored);
+    if (warnings.length) await dialog.showMessageBox({ type: 'warning', message: '프로젝트 폴더 일부는 되돌리지 못했습니다.', detail: warnings.join('\n'), buttons: ['확인'] });
     return opened();
   });
   ipcMain.handle('student:history', () => { const target = requireDoc(), current = requireSession(); return target.history(current.profile.id, current.workspace.id); });
@@ -534,9 +620,29 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
     sameView(target);
     keepCharges(current, previous);
     previous.profile = target.profile;
-    target.replace(previous, 'undo-restore'); return display(previous);
+    target.replace(previous, 'undo-restore');
+    const warnings = await writeProject(previous);
+    if (warnings.length) await dialog.showMessageBox({ type: 'warning', message: '프로젝트 폴더 일부는 되돌리지 못했습니다.', detail: warnings.join('\n'), buttons: ['확인'] });
+    return display(previous);
   });
   return {
+    async dropLesson(event, filename) {
+      requireIdle();
+      if (doc && sameFile(doc.filename, filename)) return null;
+      const previous = doc;
+      const stat = await fs.stat(filename);
+      if (!stat.isFile() || stat.size > classtimeFile.MAX_FILE_SIZE) throw new Error('크기 제한 이내의 수업 파일을 놓아 주세요.');
+      const buffer = await fs.readFile(filename);
+      sameView(previous);
+      if (!classtimeFile.isClassTimeFile(buffer)) {
+        filename = await convertLegacy(filename, await readLesson(buffer));
+        if (!filename) return null;
+      }
+      const lesson = await files.inspect(filename);
+      sameView(previous);
+      allow(filename);
+      return { lesson };
+    },
     /** A .classtime file given on the command line or by double-click (file association). */
     openPath(filename) {
       if (typeof filename !== 'string' || !/\.classtime$/i.test(filename) || !fsSync.existsSync(filename)) return false;

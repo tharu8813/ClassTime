@@ -37,7 +37,27 @@ async function checkPublishTarget(filename) {
   throw new Error('작업 원본이나 백업에 배포 파일을 덮어쓸 수 없습니다. 학생용 파일을 다른 이름으로 저장하세요.');
 }
 
-function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), userData = null, runners = { runProblem, judge }, externalIde = null, dbService = null) {
+function publicationIssues(workspace) {
+  if (!workspace.lessons.length) return [{ message: '배포할 수업을 추가하세요.' }];
+  const issues = [];
+  for (const lesson of workspace.lessons) {
+    if (!lesson.problems.length) issues.push({ lessonId: lesson.id, message: `${lesson.title} → 문제 추가 필요` });
+    for (const problem of lesson.problems) {
+      const issue = (section, message) => issues.push({ lessonId: lesson.id, problemId: problem.id, section,
+        message: `${lesson.title} → ${problem.title} → ${message}` });
+      if (isQuiz(problem)) {
+        const invalid = quizIssue(problem);
+        if (invalid) issue('tests', invalid);
+      } else {
+        if (!problem.files.length) issue('details', '시작 코드 파일 없음');
+        if (!problem.tests.length) issue('tests', '채점 테스트 없음');
+      }
+    }
+  }
+  return issues;
+}
+
+function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), userData = null, runners = { runProblem, judge }, externalIde = null, dbService = null, shell = null, keyring = null) {
   let filename = null, lastBackup = 0;
   const recentFile = userData ? require('node:path').join(userData, 'recent-workspaces.json') : null;
   let recent = [];
@@ -79,15 +99,22 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
       lastBackup = 0; return remember(maintain(saved));
     } catch (error) { await fs.unlink(target).catch(() => {}); throw error; }
   });
-  ipcMain.handle('workspace:open', async () => {
+  async function chooseWorkspace(title) {
     const result = await dialog.showOpenDialog({ properties: ['openFile'],
+      title,
       filters: [{ name: 'ClassTime 교사 워크스페이스', extensions: ['classworkspace'] }] });
     if (result.canceled || !result.filePaths[0]) return null;
-    const target = result.filePaths[0];
+    return openPath(result.filePaths[0]);
+  }
+  async function openPath(target) {
     const saved = await openTeacherWorkspace(target);
     filename = target;
+    // A workspace made by an older build keeps its recovery private key in plaintext. Encrypt it now that
+    // this PC has a protected store; a failure here must not stop the teacher from opening the workspace.
+    if (keyring) { try { updateWorkspace(target, store => store.protectRecoveryKey(), { keyring }); } catch {} }
     lastBackup = 0; return remember(saved);
-  });
+  }
+  ipcMain.handle('workspace:open', () => chooseWorkspace());
   const requireFile = () => { if (!filename) throw new Error('워크스페이스를 먼저 열어 주세요.'); return filename; };
   const clientSaveReason = value => value === 'manual' || value === 'autosave' ? value : 'save';
   ipcMain.handle('workspace:save', (_event, p) => maintain(updateWorkspace(requireFile(), store => store.save(p?.workspace, p?.revision, clientSaveReason(p?.reason)))));
@@ -120,13 +147,16 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
       return store.save(current.workspace, current.revision, 'import-legacy');
     });
   });
-  ipcMain.handle('workspace:publish', async () => {
+  ipcMain.handle('workspace:publish-check', () => {
+    const { workspace, revision } = openWorkspace(requireFile());
+    return { revision, issues: publicationIssues(workspace), lessonCount: workspace.lessons.length,
+      problemCount: workspace.lessons.reduce((count, lesson) => count + lesson.problems.length, 0) };
+  });
+  ipcMain.handle('workspace:publish', async (_event, payload) => {
     const targetWorkspace = requireFile(), saved = openWorkspace(targetWorkspace);
-    if (!saved.workspace.lessons.length || saved.workspace.lessons.some(l => !l.problems.length)) throw new Error('배포할 수업마다 문제를 추가하세요.');
-    for (const l of saved.workspace.lessons) for (const p of l.problems) {
-      if (isQuiz(p)) { const issue = quizIssue(p); if (issue) throw new Error(`'${p.title}': ${issue}`); continue; }
-      if (!p.files.length || !p.tests.length) throw new Error('각 문제에 소스와 채점 테스트를 추가하세요.');
-    }
+    if (payload?.revision !== undefined && payload.revision !== saved.revision) throw new Error('수업이 바뀌었습니다. 배포 범위를 다시 확인하세요.');
+    const issues = publicationIssues(saved.workspace);
+    if (issues.length) throw new Error(issues.map(issue => issue.message).join('\n'));
     // R6: languages the lesson runs in ClassTime (C and C++ share GCC; external-IDE problems use Eclipse/VS).
     const needed = new Set();
     for (const l of saved.workspace.lessons) for (const p of l.problems) {
@@ -150,11 +180,19 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     const lesson = await readDistribution(encoded.buffer);
     const recovery = updateWorkspace(targetWorkspace, store => {
       if (store.load().revision !== saved.revision) throw new Error('배포 중 수업이 변경되었습니다. 다시 배포하세요.');
-      const key = store.recoveryKey();
+      const key = store.recoveryPublicKey();
       store.recordDeployment(encoded.manifest);
       return key;
-    });
-    await writeAtomic(target, classtimeFile.encodeFresh({ workspace: lesson.workspace, distribution: lesson.distribution, recoveryKey: recovery.publicKey }));
+    }, { keyring });
+    try {
+      await writeAtomic(target, classtimeFile.encodeFresh({ workspace: lesson.workspace, distribution: lesson.distribution, recoveryKey: recovery.publicKey }));
+    } catch (error) {
+      try { updateWorkspace(targetWorkspace, store => store.removeDeployment(encoded.manifest)); }
+      catch (cleanupError) { throw new Error(`${error.message}\n실패한 배포 기록을 정리하지 못했습니다: ${cleanupError.message}`); }
+      throw error;
+    }
+    await require('./native-dialogs.cjs').showSavedFile(dialog, shell, target, '학생용 수업 파일을 만들었습니다',
+      '이 파일(.classtime)을 학생에게 공유하세요. 학생은 ClassTime Student에서 파일을 열 수 있습니다.');
     return { manifest: encoded.manifest, path: target };
   });
   let execution = null;
@@ -175,11 +213,15 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
       return gradeQuiz(problem, JSON.stringify({ values }), settings);
     }
     if (!supportsGrading(settings.language)) throw new Error('워크스페이스 실행과 채점은 Java·Python·C#·C·C++를 지원합니다.');
+    const reference = payload.mode === 'run-reference' || payload.mode === 'check-reference';
+    const files = reference ? problem.files.map(file => ({
+      ...file, content: problem.referenceCode && Object.hasOwn(problem.referenceCode, file.id) ? problem.referenceCode[file.id] : file.content
+    })) : problem.files;
     execution = new AbortController();
     try {
       if (runs?.running) await runs.stopAll();
-      const options = { files: problem.files, libraries: workspace.libraries.filter(l => problem.libraryIds.includes(l.id)), settings, toolchains: getToolchains(), signal: execution.signal };
-      return await (payload.mode === 'check'
+      const options = { files, libraries: workspace.libraries.filter(l => problem.libraryIds.includes(l.id)), settings, toolchains: getToolchains(), signal: execution.signal };
+      return await (payload.mode === 'check' || payload.mode === 'check-reference'
         ? runners.judge({ ...options, problem, tests: problem.tests })
         : runners.runProblem({ ...options, input: payload.input || '' }));
     } finally { execution = null; }
@@ -188,14 +230,16 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
   // R3: the teacher runs the problem's starter/solution files interactively, like a student.
   const runs = userData ? require('./run-ipc.cjs').registerRunHandlers(ipcMain, { userData, getToolchains,
     canStart: () => { if (execution) throw new Error('채점이 끝난 뒤 실행하세요.'); },
-    resolve: ({ lessonId, problemId }) => {
+    resolve: ({ lessonId, problemId, source }) => {
       const { workspace } = openWorkspace(requireFile());
       const lesson = workspace.lessons.find(l => l.id === lessonId), problem = lesson?.problems.find(p => p.id === problemId);
       if (!problem) throw new Error('문제가 없습니다.');
       if (problem.externalIde?.enabled) throw new Error('외부 IDE 풀이 문제입니다. [열어 보기]로 연 프로젝트를 IDE에서 실행(F5)하세요.');
       const settings = resolveSettings(workspace, lesson, problem);
+      const useReference = source === 'reference';
       return { owner: `teacher-${workspace.id}`, problemId: problem.id, language: settings.language, settings,
-        files: problem.files.map(({ path: p, content }) => ({ path: p, content })), libraries: workspace.libraries.filter(l => problem.libraryIds.includes(l.id)) };
+        files: problem.files.map(file => ({ path: file.path, content: useReference && problem.referenceCode && Object.hasOwn(problem.referenceCode, file.id) ? problem.referenceCode[file.id] : file.content })),
+        libraries: workspace.libraries.filter(l => problem.libraryIds.includes(l.id)) };
     } }) : null;
   // C5: the teacher solves the problem in the preview project ([열어 보기]) and grades that folder
   // with every test (local and official), to check the tests and expected DB results before publishing.
@@ -243,6 +287,6 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
       return store.save(current.workspace, current.revision, 'attach-library');
     });
   });
-  return { getFilename: requireFile };
+  return { getFilename: requireFile, hasOpenWorkspace: () => !!filename, chooseWorkspace, openPath };
 }
 module.exports = { registerWorkspaceHandlers };

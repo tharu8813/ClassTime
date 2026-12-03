@@ -108,13 +108,14 @@ test('교사는 문제 메타데이터·예제를 저장하고 세 종류 테스
   assert.equal(p.tests.length, 6); assert.equal(new Set(p.tests.map(item => item.id)).size, 6);
   for (let i = 0; i < 6; i += 2) { const { id: a, ...before } = p.tests[i], { id: b, ...after } = p.tests[i + 1]; assert.deepEqual(after, before); }
 
-  // [문제 추가] opens a popup: pick the language, then [추가].
+  // [문제 추가] opens a popup with the lesson's language picked; pick another language, then [추가].
   const addProblem = async label => {
     await click(host.find(node => node.tag === 'button' && node.textContent === '문제 추가'));
     const dialog = host.find(node => node.tag === 'dialog' && node.open);
     assert.ok(dialog, '문제 추가 팝업이 열림');
     const submit = dialog.find(node => node.textContent === '추가');
-    assert.equal(submit.disabled, true, '언어를 고르기 전에는 추가할 수 없음');
+    // The lesson's language (Java for a new workspace) is picked already; choosing another one keeps [추가] ready.
+    assert.equal(submit.disabled, false, '수업 언어가 미리 골라져 있음');
     await click(dialog.find(node => node.tag === 'button' && node.children.some(child => child.textContent === label)));
     assert.equal(submit.disabled, false);
     dialog.find(node => node.tag === 'form').dispatchEvent(new Event('submit', { cancelable: true }));
@@ -136,4 +137,16 @@ test('교사는 문제 메타데이터·예제를 저장하고 세 종류 테스
   assert.equal(csharp.settings.language, 'csharp');
   assert.equal(csharp.files[0].path, 'Program.cs');
   assert.deepEqual(csharp.tests.map(test => test.type), ['method']);
+  await click(host.find(node => node.textContent === '파일 추가'));
+  const fileDialog = host.find(node => node.tag === 'dialog' && node.open);
+  assert.ok(fileDialog, '파일 경로는 앱 대화상자로 묻는다');
+  const pathInput = fileDialog.find(node => node.tag === 'input');
+  pathInput.value = '../비밀';
+  fileDialog.find(node => node.tag === 'form').dispatchEvent(new Event('submit', { cancelable: true }));
+  assert.equal(fileDialog.open, true);
+  pathInput.value = 'Util.cs';
+  fileDialog.find(node => node.tag === 'form').dispatchEvent(new Event('submit', { cancelable: true }));
+  for (let i = 0; i < 3; i++) await new Promise(resolve => setImmediate(resolve));
+  await flushWorkspace();
+  assert.ok(saved.lessons[0].problems[2].files.some(file => file.path === 'Util.cs'));
 });

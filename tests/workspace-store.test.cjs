@@ -29,6 +29,31 @@ test('생성·저장·재열기, 무변경 저장은 새 백업을 만들지 않
     assert.equal(s.history().length, 2);
   });
 });
+test('자동 저장은 2분 동안 같은 리비전을 덮어 쓰고, 그 이후에는 새 리비전을 만든다', t => {
+  const { filename, state } = setup(t);
+  updateWorkspace(filename, s => {
+    let rev = state.revision;
+    for (let i = 0; i < 3; i++) rev = s.save({ ...state.workspace, title: `자동 ${i}` }, rev, 'autosave').revision;
+    assert.equal(rev, 2);
+    assert.equal(s.history().length, 2);
+    assert.equal(s.load().workspace.title, '자동 2');
+    s.db.prepare(`UPDATE revisions SET created_at = ? WHERE reason = 'autosave'`).run(new Date(Date.now() - 180_000).toISOString());
+    const next = s.save({ ...state.workspace, title: '이후' }, rev, 'autosave');
+    assert.equal(next.revision, 3);
+    assert.equal(s.history().length, 3);
+  });
+});
+test('저장 이력과 소스 사본은 최근 80개만 남긴다', t => {
+  const { filename, state } = setup(t);
+  updateWorkspace(filename, s => {
+    let rev = state.revision;
+    for (let i = 0; i < 85; i++) rev = s.save({ ...state.workspace, title: `수동 ${i}` }, rev, 'manual').revision;
+    assert.equal(s.history().length, 80);
+    assert.equal(s.load().workspace.title, '수동 84');
+    assert.equal(s.load().revision, rev);
+    assert.ok(fs.readdirSync(`${filename}.files`).filter(name => !name.startsWith('pending-')).length <= 80);
+  });
+});
 test('복원 전 현재 작업 보존 및 복원 되돌리기', t => {
   const { filename, state } = setup(t);
   updateWorkspace(filename, s => {

@@ -1,4 +1,4 @@
-import { api, el, action, labeled, clear, toast, badge } from './shared/dom.mjs';
+import { api, el, action, labeled, clear, toast, badge, formatWhen, confirmAction } from './shared/dom.mjs';
 import { svgIcon } from './shared/icons.mjs';
 import { describeVerifications, runtimeSummary } from './shared/verification-view.mjs';
 import { readIdeSettings } from './shared/ide-settings.mjs';
@@ -16,6 +16,8 @@ const SIGNATURE = { signed: ['학생 서명 확인', 'success'], 'key-changed': 
 const STATUS_LABEL = { verified: '검증 완료', unavailable: '검증 불가', 'pending-verification': '검증 대기' };
 const statusLabel = status => STATUS_LABEL[status] || status;
 const statusTone = status => status === 'verified' ? 'success' : 'warn';
+const criteriaLabel = criteria => `${criteria.mode === 'current' ? '현재 문제' : '배포 당시'} 기준 · v${criteria.version ?? '미상'}`;
+const scoreLabel = score => Number.isFinite(score) ? `${score}점` : '미확정';
 const STATE = { correct: ['정답', 'success'], wrong: ['오답', 'danger'], unattempted: ['미풀이', ''], error: ['검증 불가', 'warn'] };
 const studentName = s => `${s.grade ? `${s.grade}학년 ` : ''}${s.className || '-'}반 ${s.number || '-'}번 ${s.name || ''}`.trim();
 const LANG = { java: 'java', py: 'python', c: 'cpp', cpp: 'cpp', h: 'cpp', hpp: 'cpp', cs: 'csharp', sql: 'sql', js: 'javascript', json: 'json', xml: 'xml' };
@@ -96,7 +98,7 @@ function reviewHeader(detail, tools) {
   const eyebrow = el('span', 'gradebook-eyebrow'); eyebrow.append(svgIcon('code'), el('span', '', '과제 확인'));
   const avatar = el('span', 'gradebook-avatar', (detail.profile.name || '?').slice(0, 1));
   const who = el('div', 'gradebook-review-who'); who.append(avatar, el('h1', '', detail.profile.name || '이름 없음'));
-  heading.append(eyebrow, who, el('p', 'gradebook-subtitle', `${studentName({ ...detail.profile, name: '' })} · 제출 ${detail.sequence} · ${new Date(detail.receivedAt).toLocaleString()}`));
+  heading.append(eyebrow, who, el('p', 'gradebook-subtitle', `${studentName({ ...detail.profile, name: '' })} · 제출 ${detail.sequence} · ${formatWhen(detail.receivedAt)}`));
   const actions = el('div', 'gradebook-actions row-buttons'); actions.append(...tools);
   header.append(heading, actions);
   return header;
@@ -113,7 +115,7 @@ export async function renderSubmissionReview(host, monaco, { id, history = null,
       history = book.records.filter(r => r.studentId === mine?.studentId);
     }
     const switcher = el('select', 'field-input'); switcher.setAttribute('aria-label', '같은 학생의 다른 제출');
-    for (const other of history) { const option = el('option', '', `제출 ${other.sequence} · ${new Date(other.receivedAt).toLocaleString()}${Number.isFinite(other.score) ? ` · ${other.score}점` : ''}`); option.value = other.id; switcher.append(option); }
+    for (const other of history) { const option = el('option', '', `제출 ${other.sequence} · ${formatWhen(other.receivedAt)}${Number.isFinite(other.score) ? ` · ${other.score}점` : ''}`); option.value = other.id; switcher.append(option); }
     switcher.value = record.id;
     switcher.addEventListener('change', () => { const other = history.find(r => r.id === switcher.value); if (other) renderSubmissionReview(host, monaco, { id: other.id, history, onBack }).catch(error => toast(error.message, 'error')); });
     const tools = [];
@@ -163,7 +165,7 @@ export async function renderSubmissionReview(host, monaco, { id, history = null,
       // What to show: the submitted code, the change from the starter code, or one of the student's checks.
       const sources = [{ value: 'final', label: '제출한 코드', files: problem.files.map(f => ({ path: f.path, content: f.content ?? '', original: f.starter })) }];
       if (problem.project) sources.push({ value: 'project', label: '외부 IDE 프로젝트', files: problem.project.map(f => ({ path: f.path, content: f.content })) });
-      problem.attempts.forEach((attempt, index) => sources.push({ value: `attempt-${index}`, label: `확인 ${index + 1}회 · ${new Date(attempt.startedAt).toLocaleString()} · ${attempt.score === null ? attempt.status === 'system-error' ? '실행 오류' : '점수 없음' : `${attempt.score}점`}${attempt.passed ? ' · 통과' : ''}`,
+      problem.attempts.forEach((attempt, index) => sources.push({ value: `attempt-${index}`, label: `확인 ${index + 1}회 · ${formatWhen(attempt.startedAt)} · ${attempt.score === null ? attempt.status === 'system-error' ? '실행 오류' : '점수 없음' : `${attempt.score}점`}${attempt.passed ? ' · 통과' : ''}`,
         files: attempt.files.map(f => ({ path: f.path, content: f.content })) }));
       const controls = el('div', 'gradebook-row-actions');
       const sourceSelect = el('select', 'field-input'); sourceSelect.setAttribute('aria-label', '풀이 시점');
@@ -284,6 +286,16 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
     ['평균 점수 (최신 제출)', average === null ? '—' : `${average}점`, '', 'chart'],
     ['평균 정답률', accuracy === null ? '—' : `${accuracy}%`, '', 'checkCircle']
   ]));
+  // Who has not handed anything in yet: the question a teacher usually opens the dashboard with.
+  const missing = data.records.length ? data.students.filter(student => !byStudent.get(student.id)?.length) : [];
+  if (missing.length) {
+    const callout = el('section', 'gradebook-callout'); callout.setAttribute('role', 'status');
+    const names = missing.slice(0, 8).map(student => student.name || studentName(student)).join(', ');
+    callout.append(svgIcon('warning'), el('span', '', `아직 제출하지 않은 학생 ${missing.length}명:`),
+      el('strong', 'gradebook-callout-names', `${names}${missing.length > 8 ? ` 외 ${missing.length - 8}명` : ''}`),
+      action('학생 관리에서 보기', () => go('students'), 'button subtle compact'));
+    dashboard.append(callout);
+  }
   const recent = card('최근 제출', 'history', { count: `${Math.min(8, data.records.length)}건`, tools: action('제출 기록 전체 보기', () => go('submissions'), 'button subtle compact') });
   if (!data.records.length) recent.append(el('p', 'empty-message muted', '가져온 제출이 없습니다. [제출 파일 가져오기]로 학생의 .classresult 파일을 불러오면 학생이 자동으로 등록되고 채점됩니다.'));
   else {
@@ -293,7 +305,7 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
       open.append(action('과제 확인', () => { go('submissions'); openDetail(record); }, 'button subtle compact', 'code'));
       row.append(el('td', '', record.profile.name), el('td', '', `${record.sequence}`), el('td', '', Number.isFinite(record.score) ? `${record.score}점` : '미확정'),
         countsCell(record.summary), (() => { const c = el('td'); c.append(badge(statusLabel(record.status), statusTone(record.status))); return c; })(),
-        el('td', 'small-muted', new Date(record.receivedAt).toLocaleString()), open);
+        el('td', 'small-muted', formatWhen(record.receivedAt)), open);
       body.append(row);
     }
     recent.append(wrap);
@@ -331,12 +343,20 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
           submit: values => api.invoke('teacher:student-save', { id: student.id, ...values }) });
         if (saved !== null) await refresh();
       }, 'button subtle compact'));
+      if (student.publicKey) tools.append(action('서명 키 재등록', async () => {
+        const result = await api.invoke('teacher:student-key-reset', { id: student.id });
+        if (result?.reset) { await refresh(); toast(`서명 키를 초기화했습니다. 다음 제출에서 새 키를 받습니다. 복구용 백업: ${result.backup}`, 'success'); }
+      }, 'button subtle compact'));
       tools.append(action('학생 기록 삭제', async () => {
         const result = await api.invoke('teacher:student-delete', { id: student.id });
         if (result) { await refresh(); toast(`학생 기록을 삭제했습니다. 복구용 백업: ${result.backup}`, 'success'); }
       }, 'button danger compact'));
       const nameCell = el('td', '', student.name || '');
-      if (!student.publicKey) nameCell.append(el('span', 'small-muted', ' · 서명 키 없음'));
+      if (!student.publicKey) {
+        const tag = el('span', 'student-key-tag', '서명 키 없음');
+        tag.title = '아직 서명된 제출을 받지 않았습니다. 학생이 지금 버전의 ClassTime으로 만든 제출 파일을 가져오면 자동으로 등록됩니다.';
+        nameCell.append(tag);
+      }
       const actionsCell = el('td'); actionsCell.append(tools);
       row.append(nameCell, el('td', '', student.grade || ''), el('td', '', student.className || ''), el('td', '', student.number || ''),
         el('td', '', `${byStudent.get(student.id)?.length || 0}건`), el('td', '', latest && Number.isFinite(latest.score) ? `${latest.score}점` : '—'), countsCell(latest?.summary), actionsCell);
@@ -391,21 +411,35 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
       // A newer unsigned / other-key submission does not replace the student's signed one in the grades.
       ...(!record.official && record.signature !== 'signed' ? [badge('성적 미반영(서명 확인 제출 우선)', 'warn')] : []),
       ...(record.promptGuard ? [badge(`AI 지시문·숨은 문자 의심 ${record.promptGuard}건`, 'danger')] : []),
-      el('span', 'muted', new Date(record.receivedAt).toLocaleString()));
+      el('span', 'muted', formatWhen(record.receivedAt)));
     item.append(summary, el('p', 'gradebook-record-counts small-muted', counts(record.summary)));
+    if (record.criteria) {
+      item.append(el('p', 'small-muted', `최근 채점 기준 · ${criteriaLabel(record.criteria)}`));
+      if (Number.isFinite(record.previousScore)) item.append(el('p', 'small-muted',
+        record.status === 'verified' ? `공식 점수 ${scoreLabel(record.previousScore)} → ${scoreLabel(record.score)}`
+          : `최근 채점 실패 · 이전 공식 점수 ${scoreLabel(record.previousScore)} 유지`));
+    } else if (record.status !== 'pending-verification') item.append(el('p', 'small-muted', '최근 채점 기준 정보 없음'));
     const compare = labeled('코드 비교 대상으로 선택'); compare.input.type = 'checkbox';
     compare.input.addEventListener('change', () => { if (compare.input.checked) selected.add(record.id); else selected.delete(record.id); });
     const buttons = el('div', 'gradebook-row-actions');
     buttons.append(action('과제 확인', () => openDetail(record), 'button primary compact', 'code'),
       action('복원용 파일 저장', () => exportSubmission(record), 'button subtle compact', 'export'),
       action('배포 당시 기준 재채점', async () => { await api.invoke('teacher:regrade', { id: record.id }); await refresh(); }, 'button subtle compact'),
-      action('현재 문제 기준으로 재채점', async () => { await api.invoke('teacher:regrade', { id: record.id, currentCriteria: true }); await refresh(); }, 'button subtle compact'),
+      action('현재 문제 기준으로 재채점', async () => {
+        const revision = data.workspace.revision;
+        if (!await confirmAction('현재 문제 기준으로 재채점할까요?', '이 기준으로 재채점', {
+          detail: `워크스페이스 v${revision}의 문제와 테스트를 적용합니다.\n${record.profile.name} · 제출 ${record.sequence} · 기존 공식 점수 ${scoreLabel(record.score)}`
+        })) return;
+        await api.invoke('teacher:regrade', { id: record.id, currentCriteria: true, revision });
+        await refresh();
+      }, 'button subtle compact'),
       action('검증 이력', async () => {
         const history = await api.invoke('teacher:verification-history', { id: record.id }), host = el('div', 'result-cards');
         for (const { verification, runtimeLabel, changed } of describeVerifications(history)) {
           const entry = el('details', 'answer-card');
-          const summaryRow = el('summary', '', `${new Date(verification.createdAt).toLocaleString()} · ${statusLabel(verification.status)} · ${verification.score ?? '검증 불가'}점`);
+          const summaryRow = el('summary', '', `${formatWhen(verification.createdAt)} · ${statusLabel(verification.status)} · ${verification.score ?? '검증 불가'}점`);
           summaryRow.append(el('span', 'small-muted', ` ${runtimeLabel}`));
+          if (verification.criteria) summaryRow.append(el('span', 'small-muted', ` · ${criteriaLabel(verification.criteria)}`));
           // A score produced on a different JDK is not comparable, so say so instead of hiding it.
           if (changed) summaryRow.append(badge('실행 환경 다름', 'warn'));
           entry.append(summaryRow, el('pre', 'code-preview', JSON.stringify(verification, null, 2)));

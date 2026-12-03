@@ -13,7 +13,7 @@ const file = require('./classtime-file.cjs');
 const { newSession, recoverPending, profile: checkProfile } = require('./learning.cjs');
 const { writeAtomic } = require('./atomic-file.cjs');
 
-const TIMELINE_LIMIT = 60, TIMELINE_MERGE_MS = 60_000, SNAPSHOT_LIMIT = 10, RECOVERY_COPIES = 5;
+const TIMELINE_LIMIT = 200, TIMELINE_MERGE_MS = 60_000, SNAPSHOT_LIMIT = 20, RECOVERY_COPIES = 5;
 const SAVE_DELAY_MS = 800, RECOVERY_EVERY_MS = 2 * 60_000;
 const LOGIN_FAILURES = 5, LOGIN_LOCK_MS = 30_000;
 const assert = (value, message) => { if (!value) throw new Error(message); };
@@ -88,8 +88,14 @@ class StudentDocument {
     clearTimeout(this.timer); this.timer = null;
     const run = this.saving.catch(() => {}).then(async () => {
       if (!this.dirty) return { saved: false };
+      let buffer;
+      try { buffer = this.encode(); }
+      catch (error) {
+        this.failed = error.message;
+        this.onError(error);
+        throw error;
+      }
       this.dirty = false;
-      const buffer = this.encode();
       try {
         await this.write(this.filename, buffer);
         this.failed = null;
@@ -123,12 +129,25 @@ class StudentDocument {
   async saveCopy(target) { await this.flush().catch(() => {}); await writeAtomic(target, this.encode()); return target; }
   /** A new password also gets a new data key (core/classtime-file.cjs rekey). */
   async changePassword(password) {
-    await this.saving.catch(() => {});
-    const next = await file.rekey(this.header, this.profile.name, password, this.kdf);
-    this.header = next.header; this.dek = next.dek; this.dirty = true;
-    return this.flush();
+    const run = this.saving.catch(() => {}).then(async () => {
+      const next = await file.rekey(this.header, this.profile.name, password, this.kdf);
+      const buffer = file.encodeLocked(next.header, next.dek, this.data);
+      await this.write(this.filename, buffer);
+      this.header = next.header;
+      this.dek = next.dek;
+      this.failed = null;
+      try { this.onWritten(this); } catch { /* the check ledger is best effort */ }
+      return { saved: true };
+    });
+    this.saving = run;
+    return run;
   }
-  async close() { if (this.closed) return; await this.flush().catch(() => {}); this.closed = true; clearTimeout(this.timer); }
+  async close() {
+    if (this.closed) return;
+    await this.flush();
+    this.closed = true;
+    clearTimeout(this.timer);
+  }
 }
 
 /**
@@ -163,8 +182,26 @@ function createStudentFiles({ userData, keyring = null, write = writeAtomic, kdf
   const ledgerKey = header => createHash('sha256').update(JSON.stringify(['classtime-ledger/1', header.student.id, header.workspaceId])).digest('hex');
   let ledgerWrite = Promise.resolve();
   const recoveryDir = path.join(userData, 'recovery');
-  const failures = new Map();
   const readJson = (name, fallback) => { try { return JSON.parse(fsSync.readFileSync(name, 'utf8')); } catch { return fallback; } };
+  // Login lockout: kept on disk so restarting the app does not reset the count. It is still local to this
+  // Windows account and app-data folder (an installed app refuses --user-data-dir), and deleting the folder
+  // starts over: this is a speed bump, not an identity check.
+  const failuresFile = path.join(userData, 'login-failures.json');
+  const FAILURE_RETENTION_MS = 24 * 60 * 60 * 1000;
+  let failuresWrite = Promise.resolve();
+  function loadFailures() {
+    const all = readJson(failuresFile, {}), cutoff = now() - FAILURE_RETENTION_MS;
+    if (!all || typeof all !== 'object' || Array.isArray(all)) return {};
+    return Object.fromEntries(Object.entries(all).filter(([, value]) =>
+      value && Number.isInteger(value.count) && Number.isFinite(value.at) && value.at >= cutoff));
+  }
+  let failures = loadFailures();
+  function saveFailures() {
+    failuresWrite = failuresWrite.catch(() => {}).then(() => writeAtomic(failuresFile, JSON.stringify(failures))).catch(() => {});
+    return failuresWrite;
+  }
+  function failLogin(key, state) { failures[key] = state; return saveFailures(); }
+  function clearLogin(key) { if (!(key in failures)) return Promise.resolve(); delete failures[key]; return saveFailures(); }
 
   // ---- recent files (paths and titles only; never names) ----------------------------------------
   function recent() { const list = readJson(recentFile, []); return Array.isArray(list) ? list.filter(e => typeof e?.path === 'string').map(e => ({ ...e, exists: fsSync.existsSync(e.path) })) : []; }
@@ -212,16 +249,34 @@ function createStudentFiles({ userData, keyring = null, write = writeAtomic, kdf
   async function read(filename) {
     const stat = await fs.stat(filename);
     assert(stat.isFile(), '파일이 아닙니다.');
-    assert(stat.size <= file.LIMITS.body + file.LIMITS.header + 64, '수업 파일이 너무 큽니다.');
+    assert(stat.size <= file.MAX_FILE_SIZE, '수업 파일이 너무 큽니다.');
     return fs.readFile(filename);
   }
 
   /** What the start screen needs before setup or login. */
   async function inspect(filename) {
     const parsed = file.parse(await read(filename)), { header } = parsed;
-    const info = { path: path.resolve(filename), state: header.state, title: header.title, workspaceId: header.workspaceId, canRemember: canRemember() };
+    const info = { path: path.resolve(filename), state: header.state, title: header.title, workspaceId: header.workspaceId,
+      contentVersion: header.contentVersion, canRemember: canRemember() };
     if (header.state === 'locked') Object.assign(info, { studentId: header.student.id, remembered: !!rememberedKey(header), savedAt: header.savedAt || null, recovery: await newestRecovery(header) });
     return info;
+  }
+
+  async function resetProgress(filename, studentId, chooseSource, confirm) {
+    const original = await read(filename), { header, resetSource } = file.parse(original);
+    assert(header.state === 'locked' && header.student.id === studentId, '학습 파일이 바뀌었습니다. 다시 열어 주세요.');
+    if (!await confirm(header.title, !resetSource)) return null;
+    const source = resetSource ?? await chooseSource();
+    if (!source) return null;
+    const fresh = file.parse(source);
+    assert(fresh.header.state === 'fresh' && fresh.header.workspaceId === header.workspaceId && fresh.header.distributionId === header.distributionId,
+      '같은 버전의 수업 배포 파일을 선택해 주세요.');
+    const lesson = file.readFresh(fresh);
+    assert(lesson.recoveryKey === (header.recoveryKey || null), '이 학습 파일에 해당하는 수업 배포 파일을 선택해 주세요.');
+    assert((await read(filename)).equals(original), '학습 파일이 바뀌었습니다. 다시 열어 주세요.');
+    await write(filename, source);
+    await clearLogin(path.resolve(filename).toLowerCase());
+    return { path: path.resolve(filename), state: 'fresh', title: fresh.header.title, workspaceId: fresh.header.workspaceId, canRemember: canRemember() };
   }
 
   function readLedger() { const all = readJson(ledgerFile, {}); return all && typeof all === 'object' && !Array.isArray(all) ? all : {}; }
@@ -282,7 +337,7 @@ function createStudentFiles({ userData, keyring = null, write = writeAtomic, kdf
   }
 
   async function login(filename, { name, password, remember: keep = false, useRecovery = false }) {
-    const key = path.resolve(filename).toLowerCase(), state = failures.get(key);
+    const key = path.resolve(filename).toLowerCase(), state = failures[key];
     if (state && state.count >= LOGIN_FAILURES && now() - state.at < LOGIN_LOCK_MS) {
       throw new Error(`로그인에 여러 번 실패했습니다. ${Math.ceil((LOGIN_LOCK_MS - (now() - state.at)) / 1000)}초 뒤에 다시 시도하세요.`);
     }
@@ -290,10 +345,10 @@ function createStudentFiles({ userData, keyring = null, write = writeAtomic, kdf
     let dek;
     try { dek = await file.unlockWithPassword(parsed, name, password); }
     catch (error) {
-      if (error.code === 'CLASSTIME_AUTH') failures.set(key, { count: (state && now() - state.at < LOGIN_LOCK_MS ? state.count : 0) + 1, at: now() });
+      if (error.code === 'CLASSTIME_AUTH') await failLogin(key, { count: (state && now() - state.at < LOGIN_LOCK_MS ? state.count : 0) + 1, at: now() });
       throw error;
     }
-    failures.delete(key);
+    await clearLogin(key);
     if (useRecovery) parsed = await recoveryInstead(parsed, dek);
     await storeKey(parsed.header, dek, keep); await remember(filename, parsed.header);
     return document(filename, parsed, dek, file.decrypt(parsed, dek));
@@ -320,7 +375,7 @@ function createStudentFiles({ userData, keyring = null, write = writeAtomic, kdf
   const rememberLogin = (doc, keep) => storeKey(doc.header, doc.dek, keep);
   const isRemembered = doc => !!rememberedKey(doc.header);
 
-  return { recent, remember, forgetRecent, inspect, setup, login, openRemembered, logout, rememberLogin, isRemembered, canRemember, recoveryDir };
+  return { recent, remember, forgetRecent, inspect, setup, resetProgress, login, openRemembered, logout, rememberLogin, isRemembered, canRemember, recoveryDir };
 }
 
 module.exports = { createStudentFiles, spentChecks, StudentDocument, TIMELINE_LIMIT, TIMELINE_MERGE_MS, SNAPSHOT_LIMIT };

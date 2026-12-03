@@ -5,10 +5,10 @@ import 'monaco-editor/languages/definitions/python/register';
 import 'monaco-editor/languages/definitions/cpp/register';
 import 'monaco-editor/languages/definitions/csharp/register';
 import EditorWorker from 'monaco-editor/editor/editor.worker?worker';
-import { el, action, clear, showError, toast } from './shared/dom.mjs';
+import { api, el, action, clear, showError, toast } from './shared/dom.mjs';
 import { createIdeShell } from './shared/ide-shell.mjs';
 import './workspace.css';
-import { renderTeacherWorkspace, flushWorkspace, disposeWorkspaceEditor, hasOpenWorkspace, onWorkspaceStateChange, aiWorkspaceContext, applyAiWorkspace } from './teacher-workspace.mjs';
+import { renderTeacherWorkspace, flushWorkspace, withWorkspaceSwitch, disposeWorkspaceEditor, hasOpenWorkspace, onWorkspaceStateChange, aiWorkspaceContext, applyAiWorkspace, setOpenedWorkspace } from './teacher-workspace.mjs';
 import { createAiAssistant } from './shared/ai-assistant.mjs';
 import { renderGradebook, disposeGradebook, GRADEBOOK_PAGES } from './teacher-gradebook.mjs';
 import { renderReviewWindow } from './teacher-review.mjs';
@@ -19,6 +19,7 @@ import { applySyntaxTheme } from './shared/editor-style.mjs';
 import { openAppSettings } from './shared/app-settings.mjs';
 import { renderRuntimePack } from './shared/runtime-settings.mjs';
 import { showFirstRunWizard } from './shared/startup-wizard.mjs';
+import { enableFileDrop } from './shared/file-drop.mjs';
 self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
 registerJavaCompletion(monaco);
 registerLanguageAssist(monaco);
@@ -39,7 +40,7 @@ function updateGradebookTab(open = hasOpenWorkspace()) {
   gradebookTab.setAttribute('aria-disabled', String(!open));
   gradebookTab.title = open ? '성적 관리' : '워크스페이스를 먼저 열어 주세요.';
 }
-onWorkspaceStateChange(open => updateGradebookTab(open));
+onWorkspaceStateChange(open => { updateGradebookTab(open); assistant?.refreshScope(); });
 function layout() {
   disposeWorkspaceEditor();
   disposeGradebook();
@@ -47,7 +48,7 @@ function layout() {
   ide?.dispose(); clear(root);
   gradebookTab = null;
   const authoring = mode === 'workspace';
-  ide = createIdeShell({ role: 'teacher', roleLabel: '교사용',
+  ide = createIdeShell({ role: 'teacher', roleLabel: '교사용', appUpdates: true,
     views: authoring ? ['explorer', 'workspace', 'run', 'packs'] : [...GRADEBOOK_PAGES],
     panels: authoring ? ['console', 'diagnostics'] : [],
     // In the gradebook the left menu switches whole pages that fill the window.
@@ -68,7 +69,7 @@ function layout() {
   ide.navigation.append(tabs);
   // AI 도우미: one floating window for the whole app; the title-bar button opens and closes it.
   if (assistant) ide.titleActions.prepend(assistant.launcher());
-  ide.setStatus('offline', '오프라인', { side: 'right', tone: 'ok', icon: 'offline', title: '모든 기능이 인터넷 없이 동작합니다.' });
+  ide.setStatus('offline', '오프라인', { side: 'right', tone: 'ok', icon: 'offline', title: '수업 작성과 채점은 인터넷 없이 사용할 수 있습니다.' });
   if (mode === 'workspace') renderTeacherWorkspace(ide, monaco);
   else {
     const host = el('div', 'ide-page-host view-enter');
@@ -124,12 +125,46 @@ if (reviewId) {
   renderReviewWindow(root, monaco, decodeURIComponent(reviewId)).catch(error => {
     clear(root); root.append(el('p', 'warning-note', `제출을 열 수 없습니다: ${error.message}`));
   });
-} else showFirstRunWizard('teacher').then(() => {
+} else showFirstRunWizard('teacher').then(async () => {
   assistant = createAiAssistant({ getContext: aiWorkspaceContext, applyWorkspace: applyAiWorkspace,
     openSettings: () => openAppSettings({ role: 'teacher', focus: 'ai' }) });
   const saved = readIdeSettings().teacherStart;
+  const launch = await api.invoke?.('teacher:launch-file').catch(error => { showError(error); return null; });
   // A saved gradebook start cannot be honoured before a workspace is open; the tab is
   // disabled in that state, so land on the workspace instead.
   mode = saved === 'gradebook' && !hasOpenWorkspace() ? 'workspace' : saved;
+  if (launch) {
+    setOpenedWorkspace(launch.workspace);
+    mode = launch.submissions ? 'gradebook' : 'workspace';
+  }
   layout();
+  enableFileDrop('워크스페이스(.classworkspace) 또는 제출 파일(.classresult)을 놓으세요.', (names, open) => withWorkspaceSwitch(async () => {
+    const importing = names.every(name => /\.classresult$/i.test(name));
+    if (!importing && !(names.length === 1 && /\.classworkspace$/i.test(names[0]))) {
+      throw new Error('.classworkspace 파일 한 개 또는 .classresult 제출 파일만 함께 놓아 주세요.');
+    }
+    const progress = message => ide.setStatus('file-drop', message);
+    if (importing) progress('제출 가져오는 중…');
+    const unsubscribe = importing && api.onVerificationProgress?.(p => progress(`제출 검증 ${p.completed} / ${p.total}`));
+    try {
+      const result = await open();
+      if (!result) return;
+      if (result.workspace) setOpenedWorkspace(result.workspace);
+      mode = importing ? 'gradebook' : 'workspace';
+      layout();
+      if (importing) {
+        for (const entry of result.submissions) if (entry.error) toast(entry.error, 'error');
+        const added = result.submissions.filter(entry => entry.id && !entry.duplicate).length;
+        if (added) toast(`제출 ${added}건을 가져왔습니다. 새 학생은 자동 등록됩니다.`, 'success');
+        else if (result.submissions.some(entry => entry.duplicate)) toast('이미 가져온 제출입니다.');
+      }
+    } finally {
+      if (unsubscribe) unsubscribe();
+      if (importing) progress('');
+    }
+  }));
+  for (const submission of launch?.submissions ?? []) {
+    if (submission.error) toast(submission.error, 'error');
+    else toast(submission.duplicate ? '이미 가져온 제출입니다.' : '제출 1건을 가져왔습니다.', submission.duplicate ? 'info' : 'success');
+  }
 }).catch(showError);

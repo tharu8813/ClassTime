@@ -99,13 +99,25 @@ const MEMBER_CATALOG = {
     I('trim()', 'trim()', '양쪽 공백 제거'),
     I('split(regex)', 'split("${1:regex}")', '문자열 분리', 'Method', true),
     I('replace(old, next)', 'replace(${1:oldText}, ${2:newText})', '문자열 치환', 'Method', true),
-    I('isEmpty()', 'isEmpty()', '빈 문자열 여부')
+    I('isEmpty()', 'isEmpty()', '빈 문자열 여부'),
+    I('startsWith(prefix)', 'startsWith(${1:prefix})', '접두사 확인', 'Method', true),
+    I('endsWith(suffix)', 'endsWith(${1:suffix})', '접미사 확인', 'Method', true),
+    I('isBlank()', 'isBlank()', '공백만 있는지'),
+    I('strip()', 'strip()', '앞뒤 공백 제거'),
+    I('repeat(count)', 'repeat(${1:count})', '문자열 반복', 'Method', true),
+    I('lastIndexOf(text)', 'lastIndexOf(${1:text})', '마지막 등장 위치', 'Method', true),
+    I('compareTo(other)', 'compareTo(${1:other})', '사전식 비교', 'Method', true),
+    I('toString()', 'toString()', '문자열 그대로')
   ],
   StringBuilder: [
     I('append(value)', 'append(${1:value})', '문자열 추가', 'Method', true),
     I('toString()', 'toString()', '문자열 반환'),
     I('length()', 'length()', '길이 반환'),
-    I('reverse()', 'reverse()', '문자열 뒤집기')
+    I('reverse()', 'reverse()', '문자열 뒤집기'),
+    I('insert(offset, value)', 'insert(${1:offset}, ${2:value})', '중간에 삽입', 'Method', true),
+    I('delete(start, end)', 'delete(${1:start}, ${2:end})', '구간 삭제', 'Method', true),
+    I('charAt(index)', 'charAt(${1:index})', '문자 가져오기', 'Method', true),
+    I('setLength(length)', 'setLength(${1:length})', '길이 설정', 'Method', true)
   ],
   List: [
     I('add(item)', 'add(${1:item})', '요소 추가', 'Method', true),
@@ -115,6 +127,8 @@ const MEMBER_CATALOG = {
     I('size()', 'size()', '요소 수'),
     I('isEmpty()', 'isEmpty()', '비어있는지 확인'),
     I('contains(item)', 'contains(${1:item})', '포함 여부', 'Method', true),
+    I('indexOf(item)', 'indexOf(${1:item})', '처음 위치', 'Method', true),
+    I('addAll(items)', 'addAll(${1:items})', '여러 요소 추가', 'Method', true),
     I('clear()', 'clear()', '모든 요소 삭제')
   ],
   Map: [
@@ -123,7 +137,12 @@ const MEMBER_CATALOG = {
     I('containsKey(key)', 'containsKey(${1:key})', '키 존재 여부', 'Method', true),
     I('remove(key)', 'remove(${1:key})', '키 삭제', 'Method', true),
     I('size()', 'size()', '요소 수'),
-    I('keySet()', 'keySet()', '모든 키 반환')
+    I('keySet()', 'keySet()', '모든 키 반환'),
+    I('values()', 'values()', '모든 값'),
+    I('entrySet()', 'entrySet()', '키와 값 쌍'),
+    I('containsValue(value)', 'containsValue(${1:value})', '값 존재 여부', 'Method', true),
+    I('isEmpty()', 'isEmpty()', '비었는지 확인'),
+    I('clear()', 'clear()', '모두 삭제')
   ],
   Random: [
     I('nextInt(bound)', 'nextInt(${1:bound})', '0 이상 bound 미만 난수', 'Method', true),
@@ -149,6 +168,7 @@ const KEYWORDS = [
 ];
 const SNIPPETS = [
   I('sout · System.out.println', 'System.out.println(${1:value});', '표준 출력문', 'Snippet', true),
+  I('sysout · System.out.println', 'System.out.println(${1:value});', '표준 출력문', 'Snippet', true),
   I('soutv · 변수 출력', 'System.out.println("${1:name} = " + ${1:name});', '변수 이름과 값 출력', 'Snippet', true),
   I('main · main 메서드', 'public static void main(String[] args) {\n    $0\n}', 'Java 진입점', 'Snippet', true),
   I('psvm · main 메서드', 'public static void main(String[] args) {\n    $0\n}', 'Java 진입점', 'Snippet', true),
@@ -185,13 +205,28 @@ Object.assign(MEMBER_CATALOG, {
   BufferedReader: [I('readLine()', 'readLine()', '한 줄 읽기'), I('read()', 'read()', '문자 읽기'), I('close()', 'close()', '닫기')],
   Optional: [I('isPresent()', 'isPresent()', '값 존재'), I('isEmpty()', 'isEmpty()', '값 없음'), I('get()', 'get()', '값 가져오기'), I('orElse(other)', 'orElse(${1:other})', '대체 값', 'Method', true)],
   File: [I('exists()', 'exists()', '파일 존재'), I('getName()', 'getName()', '파일 이름'), I('getPath()', 'getPath()', '파일 경로'), I('length()', 'length()', '파일 길이'), I('isDirectory()', 'isDirectory()', '디렉터리 여부')],
-  LocalDate: [I('now()', 'now()', '오늘 날짜'), I('of(year, month, day)', 'of(${1:year}, ${2:month}, ${3:day})', '날짜 생성', 'Method', true), I('getYear()', 'getYear()', '연도'), I('getMonthValue()', 'getMonthValue()', '월'), I('getDayOfMonth()', 'getDayOfMonth()', '일'), I('plusDays(days)', 'plusDays(${1:days})', '날짜 더하기', 'Method', true)]
+  LocalDate: [I('now()', 'now()', '오늘 날짜'), I('of(year, month, day)', 'of(${1:year}, ${2:month}, ${3:day})', '날짜 생성', 'Method', true), I('getYear()', 'getYear()', '연도'), I('getMonthValue()', 'getMonthValue()', '월'), I('getDayOfMonth()', 'getDayOfMonth()', '일'), I('plusDays(days)', 'plusDays(${1:days})', '날짜 더하기', 'Method', true)],
+  Boolean: [I('parseBoolean(String s)', 'parseBoolean(${1:text})', '문자열을 boolean으로', 'Method', true), I('TRUE', 'TRUE', '참', 'Constant'), I('FALSE', 'FALSE', '거짓', 'Constant')],
+  Files: [I('readString(Path path)', 'readString(${1:path})', '파일 전체를 문자열로', 'Method', true), I('readAllLines(Path path)', 'readAllLines(${1:path})', '한 줄씩 읽기', 'Method', true), I('writeString(Path path, String text)', 'writeString(${1:path}, ${2:text})', '문자열 쓰기', 'Method', true), I('exists(Path path)', 'exists(${1:path})', '파일 존재', 'Method', true)],
+  Path: [I('getFileName()', 'getFileName()', '파일 이름'), I('getParent()', 'getParent()', '상위 경로'), I('resolve(other)', 'resolve(${1:other})', '경로 연결', 'Method', true), I('toAbsolutePath()', 'toAbsolutePath()', '절대 경로'), I('toString()', 'toString()', '경로 문자열')],
+  InputStreamReader: [I('read()', 'read()', '문자 읽기'), I('close()', 'close()', '닫기')],
+  Exception: [I('getMessage()', 'getMessage()', '예외 메시지'), I('printStackTrace()', 'printStackTrace()', '스택 출력')],
+  LocalDateTime: [I('now()', 'now()', '현재 시각'), I('of(year, month, day, hour, minute)', 'of(${1:year}, ${2:month}, ${3:day}, ${4:hour}, ${5:minute})', '시각 생성', 'Method', true), I('toLocalDate()', 'toLocalDate()', '날짜만'), I('getHour()', 'getHour()', '시'), I('plusDays(days)', 'plusDays(${1:days})', '날짜 더하기', 'Method', true)],
+  DateTimeFormatter: [I('ofPattern(pattern)', 'ofPattern("${1:yyyy-MM-dd}")', '형식 만들기', 'Method', true)]
 });
 MEMBER_CATALOG.HashSet = MEMBER_CATALOG.Set;
 MEMBER_CATALOG.LinkedList = MEMBER_CATALOG.List;
-MEMBER_CATALOG.Queue = MEMBER_CATALOG.List;
-MEMBER_CATALOG.Deque = MEMBER_CATALOG.List;
-MEMBER_CATALOG.ArrayDeque = MEMBER_CATALOG.List;
+MEMBER_CATALOG.Queue = [
+  I('offer(item)', 'offer(${1:item})', '큐에 넣기', 'Method', true), I('poll()', 'poll()', '앞에서 꺼내기'), I('peek()', 'peek()', '앞에서 보기'),
+  I('add(item)', 'add(${1:item})', '큐에 넣기', 'Method', true), I('remove()', 'remove()', '앞에서 제거'), I('size()', 'size()', '요소 수'), I('isEmpty()', 'isEmpty()', '비었는지 확인'), I('clear()', 'clear()', '모두 삭제')
+];
+MEMBER_CATALOG.Deque = [
+  I('addFirst(item)', 'addFirst(${1:item})', '앞에 추가', 'Method', true), I('addLast(item)', 'addLast(${1:item})', '뒤에 추가', 'Method', true),
+  I('removeFirst()', 'removeFirst()', '앞에서 제거'), I('removeLast()', 'removeLast()', '뒤에서 제거'),
+  I('getFirst()', 'getFirst()', '첫 요소'), I('getLast()', 'getLast()', '마지막 요소'), I('poll()', 'poll()', '앞에서 꺼내기'), I('peek()', 'peek()', '앞에서 보기'),
+  I('size()', 'size()', '요소 수'), I('isEmpty()', 'isEmpty()', '비었는지 확인')
+];
+MEMBER_CATALOG.ArrayDeque = MEMBER_CATALOG.Deque;
 
 const JAVA_PRIMITIVES = new Set(['byte', 'short', 'int', 'long', 'float', 'double', 'char', 'boolean', 'void']);
 const FORBIDDEN_TYPES = new Set(['class','interface','enum','record','new','return','throw','throws','import','package','extends','implements','public','private','protected','static','final','abstract','native','synchronized','default','if','while','for','switch','catch','try','else','do','case','assert','break','continue','super','this','instanceof']);
@@ -269,28 +304,53 @@ function extractSymbols(source, caret) {
   const { masked } = maskJava(source);
   const { ids, parents } = scopeData(masked);
   const activeScope = ids[Math.min(caret, masked.length)];
-  const classes = new Map(), variables = new Map(), methods = new Map(), fields = new Map();
-  const classRe = /\b(?:class|interface|enum|record)\s+([A-Za-z_$][\w$]*)\b[^\{;]*\{/g;
+  const classes = new Map(), variables = new Map(), methods = new Map(), fields = new Map(), constructors = new Map();
+  const classRe = /\b(class|interface|enum|record)\s+([A-Za-z_$][\w$]*)\b([^\{;]*)\{/g;
   let m;
   while ((m = classRe.exec(masked))) {
-    const open = masked.indexOf('{', m.index + m[0].length - 1);
-    classes.set(m[1], { name: m[1], scope: ids[open + 1], position: m.index });
+    const open = m.index + m[0].length - 1;
+    const parent = m[3].match(/\bextends\s+([A-Za-z_$][\w$]*)/)?.[1] || '';
+    classes.set(m[2], { name: m[2], kind: m[1], scope: ids[open + 1], position: m.index, open, parent });
   }
   const scopeClass = scope => [...classes.values()].find(c => c.scope === scope)?.name;
   // Parse method signatures, but ignore constructor calls and control-flow keywords.
-  const methodRe = new RegExp(`\\b((?:(?:public|protected|private|static|final|synchronized|abstract|native|default)\\s+)*)((?:${TYPE_TEXT})|void)\\s+(${IDENT})\\s*\\(([^(){};]*)\\)\\s*(?:throws\\s+[\\w$.,\\s]+)?\\s*\\{`, 'g');
+  const methodRe = new RegExp(`\\b((?:(?:public|protected|private|static|final|synchronized|abstract|native|default)\\s+)*)((?:${TYPE_TEXT})|void)\\s+(${IDENT})\\s*\\(([^(){};]*)\\)\\s*(?:throws\\s+[\\w$.,\\s]+)?\\s*([{;])`, 'g');
   const paramRanges = [];
   while ((m = methodRe.exec(masked))) {
-    const [all, modifiers, returnType, name, params] = m;
+    const [all, modifiers, returnType, name, params, terminator] = m;
     if (FORBIDDEN_TYPES.has(baseType(returnType)) && returnType !== 'void') continue;
-    const open = masked.indexOf('{', m.index + all.length - 1);
     const declScope = ids[m.index];
     const method = { name, type: normalizeType(returnType), static: /\bstatic\b/.test(modifiers), owner: scopeClass(declScope), params: splitParams(params) };
     if (!methods.has(name)) methods.set(name, []);
     methods.get(name).push(method);
+    if (terminator !== '{') continue;
+    const open = m.index + all.length - 1;
     const begin = m.index + all.indexOf('(') + 1;
     paramRanges.push([begin, begin + params.length]);
     for (const p of method.params) variables.set(`${p.name}@${open}`, { ...p, kind: 'Parameter', scope: ids[open + 1], position: open });
+  }
+  const ctorRe = /\b(?:(?:public|protected|private)\s+)?([A-Z][\w$]*)\s*\(([^(){};]*)\)\s*(?:throws\s+[\w$.,\s]+)?\s*\{/g;
+  while ((m = ctorRe.exec(masked))) {
+    const name = m[1], type = classes.get(name);
+    if (!type) continue;
+    const brace = m.index + m[0].length - 1;
+    const params = splitParams(m[2]);
+    const begin = m.index + m[0].indexOf('(') + 1;
+    paramRanges.push([begin, begin + m[2].length]);
+    if (type.open === brace) {
+      if (type.kind !== 'record') continue;
+      if (!fields.has(name)) fields.set(name, new Map());
+      for (const p of params) {
+        const entry = { type: p.type, name: p.name, scope: type.scope, position: brace, kind: 'Field' };
+        fields.get(name).set(p.name, entry);
+        if (brace <= caret) variables.set(`${p.name}@record@${begin}`, entry);
+      }
+      continue;
+    }
+    if (/\bnew\s*$/.test(masked.slice(Math.max(0, m.index - 16), m.index))) continue;
+    if (!constructors.has(name)) constructors.set(name, []);
+    constructors.get(name).push({ params });
+    for (const p of params) variables.set(`${p.name}@${brace}`, { ...p, kind: 'Parameter', scope: ids[brace + 1], position: brace });
   }
   // Explicitly typed variables; includes method locals, fields, loop counters and arrays.
   const variableRe = new RegExp(`\\b(${TYPE_TEXT})\\s+(${IDENT})\\s*(?=[=;,:\\[\\)]|$)`, 'g');
@@ -346,16 +406,16 @@ function extractSymbols(source, caret) {
     if (inScope(variable.scope, activeScope, parents)) visible.set(variable.name, variable);
   }
   const currentClass = [...classes.values()].filter(c => inScope(c.scope, activeScope, parents)).at(-1)?.name;
-  return { visible, fields, methods, classes, currentClass, masked, activeScope, parents };
+  return { visible, fields, methods, classes, constructors, currentClass, masked, activeScope, parents };
 }
 
 const RETURN_TYPES = {
   System: { out: 'PrintStream', err: 'PrintStream', in: 'InputStream', currentTimeMillis: 'long', nanoTime: 'long' },
   PrintStream: { printf: 'PrintStream', append: 'PrintStream' },
   Scanner: { next: 'String', nextLine: 'String', nextInt: 'int', nextLong: 'long', nextDouble: 'double', hasNextInt: 'boolean' },
-  String: { substring: 'String', trim: 'String', toUpperCase: 'String', toLowerCase: 'String', replace: 'String', split: 'String[]', charAt: 'char', length: 'int', isEmpty: 'boolean', contains: 'boolean', indexOf: 'int', equals: 'boolean' },
-  StringBuilder: { append: 'StringBuilder', reverse: 'StringBuilder', toString: 'String', length: 'int' },
-  List: { get: '$element', size: 'int', isEmpty: 'boolean', contains: 'boolean', iterator: 'Iterator' },
+  String: { substring: 'String', trim: 'String', toUpperCase: 'String', toLowerCase: 'String', replace: 'String', split: 'String[]', charAt: 'char', length: 'int', isEmpty: 'boolean', isBlank: 'boolean', contains: 'boolean', indexOf: 'int', lastIndexOf: 'int', equals: 'boolean', startsWith: 'boolean', endsWith: 'boolean', strip: 'String', repeat: 'String', compareTo: 'int', toString: 'String' },
+  StringBuilder: { append: 'StringBuilder', reverse: 'StringBuilder', insert: 'StringBuilder', delete: 'StringBuilder', toString: 'String', length: 'int', charAt: 'char' },
+  List: { get: '$element', size: 'int', isEmpty: 'boolean', contains: 'boolean', iterator: 'Iterator', indexOf: 'int' },
   Map: { get: '$value', size: 'int', keySet: 'Set', containsKey: 'boolean' },
   Random: { nextInt: 'int', nextDouble: 'double', nextBoolean: 'boolean' },
   Math: { sqrt: 'double', pow: 'double', max: 'double', min: 'double', random: 'double', abs: 'double' },
@@ -363,32 +423,87 @@ const RETURN_TYPES = {
   Double: { parseDouble: 'double', valueOf: 'Double' },
   Array: { length: 'int' }
 };
-for (const alias of ['ArrayList', 'LinkedList', 'Queue', 'Deque', 'ArrayDeque']) RETURN_TYPES[alias] = RETURN_TYPES.List;
+for (const alias of ['ArrayList', 'LinkedList']) RETURN_TYPES[alias] = RETURN_TYPES.List;
 RETURN_TYPES.HashMap = RETURN_TYPES.Map;
+RETURN_TYPES.Queue = { poll: '$element', peek: '$element', remove: '$element', size: 'int', isEmpty: 'boolean', offer: 'boolean' };
+RETURN_TYPES.Deque = { poll: '$element', peek: '$element', getFirst: '$element', getLast: '$element', removeFirst: '$element', removeLast: '$element', size: 'int', isEmpty: 'boolean' };
+RETURN_TYPES.ArrayDeque = RETURN_TYPES.Deque;
+RETURN_TYPES.Optional = { get: '$element', orElse: '$element', isPresent: 'boolean', isEmpty: 'boolean' };
+RETURN_TYPES.Files = { readString: 'String', readAllLines: 'List', writeString: 'Path', exists: 'boolean' };
+RETURN_TYPES.Path = { getFileName: 'Path', getParent: 'Path', resolve: 'Path', toAbsolutePath: 'Path', toString: 'String' };
+RETURN_TYPES.Exception = { getMessage: 'String', toString: 'String' };
+RETURN_TYPES.LocalDateTime = { now: 'LocalDateTime', toLocalDate: 'LocalDate', plusDays: 'LocalDateTime', getHour: 'int' };
 
-const STATIC_CATALOG_TYPES = new Set(['System', 'Math', 'Arrays', 'Collections', 'Integer', 'Double', 'Character']);
+const STATIC_CATALOG_TYPES = new Set(['System', 'Math', 'Arrays', 'Collections', 'Integer', 'Double', 'Character', 'Boolean', 'Files', 'DateTimeFormatter']);
+const STATIC_FACTORY = { LocalDate: /^(now|of)\(/, LocalDateTime: /^(now|of)\(/ };
+const INSTANCE_CATALOG = {
+  Integer: [I('intValue()', 'intValue()', 'int 값'), I('toString()', 'toString()', '문자열로 변환')],
+  Double: [I('doubleValue()', 'doubleValue()', 'double 값'), I('toString()', 'toString()', '문자열로 변환')],
+  Character: [I('charValue()', 'charValue()', 'char 값'), I('toString()', 'toString()', '문자열로 변환')],
+  Boolean: [I('booleanValue()', 'booleanValue()', 'boolean 값'), I('toString()', 'toString()', '문자열로 변환')]
+};
+const OBJECT_METHODS = [
+  I('equals(Object obj)', 'equals(${1:other})', '같은지 비교', 'Method', true),
+  I('hashCode()', 'hashCode()', '해시 코드'),
+  I('toString()', 'toString()', '문자열로 표현')
+];
+const methodItem = method => {
+  const params = method.params.map(p => `${p.type} ${p.name}`).join(', ');
+  const insert = method.params.map((p, index) => `\${${index + 1}:${p.name}}`).join(', ');
+  return I(`${method.name}(${params})`, `${method.name}(${insert})`, `${method.type} 반환`, 'Method', method.params.length > 0);
+};
+const dedupe = items => {
+  const seen = new Set();
+  return items.filter(item => seen.has(item.label) ? false : (seen.add(item.label), true));
+};
+const withObject = items => {
+  const names = new Set(items.map(item => item.label.split('(')[0]));
+  return [...items, ...OBJECT_METHODS.filter(item => !names.has(item.label.split('(')[0]))];
+};
+function walkTypes(simple, symbols) {
+  const names = [];
+  const seen = new Set();
+  for (let name = simple; name && !seen.has(name); name = symbols.classes.get(name)?.parent) {
+    seen.add(name);
+    names.push(name);
+  }
+  return names;
+}
+function catalogMembers(simple, isStatic) {
+  if (!simple || JAVA_PRIMITIVES.has(simple)) return [];
+  if (simple === 'String' && isStatic) return MEMBER_CATALOG.StringStatic;
+  if (STATIC_CATALOG_TYPES.has(simple)) return isStatic ? (MEMBER_CATALOG[simple] || []) : (INSTANCE_CATALOG[simple] || []);
+  if (STATIC_FACTORY[simple]) return (MEMBER_CATALOG[simple] || []).filter(item => isStatic === STATIC_FACTORY[simple].test(item.label));
+  if (isStatic) return [];
+  return withObject(MEMBER_CATALOG[simple] || []);
+}
+function classMembers(simple, symbols, isStatic, seen = new Set()) {
+  if (!simple || seen.has(simple)) return [];
+  seen.add(simple);
+  if (!symbols.classes.has(simple)) return catalogMembers(simple, isStatic);
+  const items = [];
+  if (!isStatic) for (const field of symbols.fields.get(simple)?.values() || []) items.push(I(field.name, field.name, `${field.type} 필드`, 'Field'));
+  for (const group of symbols.methods.values()) for (const method of group) {
+    if (method.owner === simple && (!isStatic || method.static)) items.push(methodItem(method));
+  }
+  const parent = symbols.classes.get(simple)?.parent;
+  if (parent) items.push(...classMembers(parent, symbols, isStatic, seen));
+  return dedupe(items);
+}
 function membersFor(type, symbols, isStatic = false) {
   if (isArray(type)) return isStatic ? [] : MEMBER_CATALOG.Array;
   const simple = baseType(type);
-  if (JAVA_PRIMITIVES.has(simple)) return [];
-  if (simple === 'String' && isStatic) return MEMBER_CATALOG.StringStatic;
-  const own = symbols.classes.has(simple);
-  if (own) {
-    const props = [...(symbols.fields.get(simple)?.values() || [])].map(f => I(f.name, f.name, `${f.type} 필드`, 'Field'));
-    const funcs = [...symbols.methods.values()].flat().filter(m => m.owner === simple && (!isStatic || m.static)).map(m => I(`${m.name}(${m.params.map(p => p.type + ' ' + p.name).join(', ')})`, `${m.name}(${m.params.map((p, index) => `\${${index + 1}:${p.name}}`).join(', ')})`, `${m.type} 반환`, 'Method', m.params.length > 0));
-    return [...(isStatic ? [] : props), ...funcs];
+  if (symbols.classes.has(simple)) {
+    const items = classMembers(simple, symbols, isStatic);
+    return isStatic ? items : withObject(items);
   }
-  if (isStatic && !STATIC_CATALOG_TYPES.has(simple) && simple !== 'LocalDate') return [];
-  const catalog = MEMBER_CATALOG[simple] || [];
-  if (isStatic && simple === 'LocalDate') return catalog.filter(item => /^(now|of)\(/.test(item.label));
-  if (!isStatic && simple === 'LocalDate') return catalog.filter(item => !/^(now|of)\(/.test(item.label));
-  return catalog;
+  return catalogMembers(simple, isStatic);
 }
 function resultType(type, member, symbols) {
   const simple = baseType(type);
-  const own = symbols.methods.get(member)?.find(m => m.owner === simple);
+  const own = walkTypes(simple, symbols).map(owner => symbols.methods.get(member)?.find(method => method.owner === owner)).find(Boolean);
   if (own) return own.type;
-  const field = symbols.fields.get(simple)?.get(member);
+  const field = walkTypes(simple, symbols).map(owner => symbols.fields.get(owner)?.get(member)).find(Boolean);
   if (field) return field.type;
   let result = RETURN_TYPES[simple]?.[member];
   if (result === '$element') result = genericType(type) || 'Object';
@@ -396,24 +511,46 @@ function resultType(type, member, symbols) {
   if (result) return normalizeType(result);
   if (member === 'toString') return 'String';
   if (member === 'hashCode') return 'int';
+  if (member === 'getMessage') return 'String';
   return '';
 }
+function tokenParts(token) {
+  const matched = String(token).match(/^([A-Za-z_$][\w$]*)(\([^()]*\))?((?:\[[^\]]+\])*)$/);
+  if (!matched) return null;
+  return { name: matched[1], call: Boolean(matched[2]), indexes: (matched[3].match(/\[/g) || []).length };
+}
+function stripIndexes(type, indexes) {
+  let next = normalizeType(type);
+  for (let i = 0; i < indexes; i++) {
+    if (!isArray(next)) return '';
+    next = next.replace(/\[\]$/, '');
+  }
+  return next;
+}
 function typeOfChain(chain, symbols) {
-  const tokens = chain.split(/\.(?![^()]*\))/).map(s => s.trim());
-  const first = tokens.shift();
-  let type, isStatic = false;
-  if (first === 'this' || first === 'super') type = symbols.currentClass;
-  else if (symbols.visible.has(first)) type = symbols.visible.get(first).type;
-  else if (symbols.classes.has(first) || CLASS_NAMES.includes(first) || Object.hasOwn(AUTO_IMPORTS, first)) { type = first; isStatic = true; }
-  else if (first === 'System') { type = 'System'; isStatic = true; }
+  const tokens = chain.split(/\.(?![^()]*\))/).map(part => part.trim()).filter(Boolean);
+  const first = tokenParts(tokens.shift() || '');
+  if (!first) return null;
+  let type = '', isStatic = false;
+  if ((first.name === 'this' || first.name === 'super') && !first.call) {
+    const current = symbols.classes.get(symbols.currentClass);
+    type = first.name === 'super' ? (current?.parent || '') : (symbols.currentClass || '');
+  } else if (!first.call && symbols.visible.has(first.name)) type = symbols.visible.get(first.name).type;
+  else if (first.call) {
+    const method = walkTypes(symbols.currentClass, symbols).map(owner => (symbols.methods.get(first.name) || []).find(item => item.owner === owner)).find(Boolean)
+      || (symbols.methods.get(first.name) || []).find(item => !item.owner);
+    type = method?.type || '';
+  } else if (symbols.classes.has(first.name) || CLASS_NAMES.includes(first.name) || Object.hasOwn(AUTO_IMPORTS, first.name)) {
+    type = first.name; isStatic = true;
+  }
+  type = stripIndexes(type, first.indexes);
   if (!type) return null;
-  for (const token of tokens) {
-    const matched = token.match(/^([A-Za-z_$][\w$]*)(?:\([^()]*\))?(?:\[[^\]]+\])?$/);
-    if (!matched) return null;
-    const next = resultType(type, matched[1], symbols);
+  for (const raw of tokens) {
+    const part = tokenParts(raw);
+    if (!part) return null;
+    const next = stripIndexes(resultType(type, part.name, symbols), part.indexes);
     if (!next) return null;
     type = next; isStatic = false;
-    if (/\[[^\]]+\]$/.test(token) && isArray(type)) type = type.replace(/\[\]$/, '');
   }
   return { type, isStatic };
 }
@@ -421,6 +558,58 @@ function typeOfChain(chain, symbols) {
 const EXTRA_CLASSES = ['Set','HashSet','LinkedList','Queue','Deque','ArrayDeque','Iterator','Optional','BufferedReader','InputStreamReader','IOException','File','Path','Files','LocalDate','LocalDateTime','DateTimeFormatter'];
 const IMPORT_PATHS = [...new Set(Object.values(AUTO_IMPORTS))];
 const IMPORT_RE = /^\s*import\s+(?:static\s+)?([\w.$]*)$/;
+const MEMBER_RE = /\b((?:[A-Za-z_$][\w$]*(?:\([^()]*\))?(?:\[[^\]]+\])*)(?:\.[A-Za-z_$][\w$]*(?:\([^()]*\))?(?:\[[^\]]+\])*)*)\.([A-Za-z_$][\w$]*)?$/;
+const ctorItem = (className, paramsLabel, insertParams, detail) => ({
+  ...I(`${className}(${paramsLabel})`, `${className}(${insertParams})`, detail, 'Constructor', insertParams.includes('${')),
+  importClass: className
+});
+const CONSTRUCTORS = [
+  ctorItem('Scanner', 'InputStream source', '${1:System.in}', '입력 스캐너'),
+  ctorItem('Random', '', '', '난수 생성기'),
+  ctorItem('ArrayList', '', '', '가변 리스트'),
+  ctorItem('HashMap', '', '', '해시 맵'),
+  ctorItem('HashSet', '', '', '해시 집합'),
+  ctorItem('LinkedList', '', '', '연결 리스트'),
+  ctorItem('ArrayDeque', '', '', '덱'),
+  ctorItem('StringBuilder', '', '', '가변 문자열'),
+  ctorItem('StringBuilder', 'String text', '${1:text}', '초기 문자열이 있는 빌더'),
+  ctorItem('File', 'String path', '${1:path}', '파일 경로'),
+  ctorItem('BufferedReader', 'Reader reader', '${1:reader}', '한 줄씩 읽기'),
+  ctorItem('InputStreamReader', 'InputStream in', '${1:System.in}', '바이트를 문자로'),
+  ctorItem('Exception', 'String message', '${1:message}', '예외'),
+  ctorItem('IOException', 'String message', '${1:message}', '입출력 예외')
+];
+function classItems(symbols) {
+  return [...new Set([...CLASS_NAMES, ...EXTRA_CLASSES, ...symbols.classes.keys()])].map(name =>
+    I(name, name, AUTO_IMPORTS[name] || (symbols.classes.has(name) ? '현재 파일에 선언된 클래스' : 'Java 클래스'), 'Class'));
+}
+function constructorItems(symbols) {
+  const custom = new Set(symbols.classes.keys());
+  const items = CONSTRUCTORS.filter(item => !custom.has(item.importClass));
+  for (const [name, ctors] of symbols.constructors || []) {
+    for (const ctor of ctors) {
+      const params = ctor.params || [];
+      const label = `${name}(${params.map(p => `${p.type} ${p.name}`).join(', ')})`;
+      const insert = params.map((p, index) => `\${${index + 1}:${p.name}}`).join(', ');
+      items.push({ ...I(label, `${name}(${insert})`, '생성자', 'Constructor', params.length > 0), importClass: AUTO_IMPORTS[name] ? name : '' });
+    }
+  }
+  for (const name of symbols.classes.keys()) {
+    if (symbols.constructors.has(name)) continue;
+    items.push({ ...I(`${name}()`, `${name}()`, '기본 생성자', 'Constructor'), importClass: '' });
+  }
+  return items;
+}
+function filterPrefix(items, typed) {
+  const seen = new Set();
+  return items.filter(item => {
+    if (typed && !item.label.toLowerCase().startsWith(typed.toLowerCase())) return false;
+    const key = item.kind + ':' + item.label;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
 
 /** Java suggestions for the caret position. Optional `beforeCaret` supports completion in the middle of a document. */
 export function getJavaSuggestions(source, beforeCaret = source) {
@@ -436,8 +625,8 @@ export function getJavaSuggestions(source, beforeCaret = source) {
       .map(path => I(path, path + ';', 'Java import', 'Module'));
   }
   const symbols = extractSymbols(source, caret);
-  // Identifiers, dotted fields and simple zero/one-argument method chains.
-  const memberMatch = line.match(/\b((?:[A-Za-z_$][\w$]*(?:\([^()]*\))?(?:\[[^\]]+\])?)(?:\.[A-Za-z_$][\w$]*(?:\([^()]*\))?(?:\[[^\]]+\])?)*)\.([A-Za-z_$][\w$]*)?$/);
+  // Identifiers, dotted fields, array elements and simple method chains.
+  const memberMatch = line.match(MEMBER_RE);
   if (memberMatch) {
     const chain = memberMatch[1], typed = memberMatch[2] || '';
     const resolved = typeOfChain(chain, symbols);
@@ -445,24 +634,13 @@ export function getJavaSuggestions(source, beforeCaret = source) {
     return membersFor(resolved.type, symbols, resolved.isStatic)
       .filter(item => item.label.toLowerCase().startsWith(typed.toLowerCase()));
   }
+  const fresh = line.match(/\bnew\s+([A-Za-z_$][\w$]*)$/);
+  if (fresh) return filterPrefix([...constructorItems(symbols), ...classItems(symbols)], fresh[1]);
   const typed = line.match(/([A-Za-z_$][\w$]*)$/)?.[1] || '';
-  const globalClasses = [...new Set([...CLASS_NAMES, ...EXTRA_CLASSES, ...symbols.classes.keys()])].map(name =>
-    I(name, name, AUTO_IMPORTS[name] || (symbols.classes.has(name) ? '현재 파일에 선언된 클래스' : 'Java 클래스'), 'Class'));
   const globalVariables = [...symbols.visible.values()].map(v => I(v.name, v.name, `${v.type} (${v.kind === 'Parameter' ? '매개변수' : v.kind === 'Field' ? '필드' : '변수'})`, v.kind === 'Parameter' ? 'Variable' : v.kind));
-  const globalMethods = [...symbols.methods.values()].flat().filter(m => !m.owner || m.owner === symbols.currentClass)
-    .map(m => I(`${m.name}(${m.params.map(p => p.type + ' ' + p.name).join(', ')})`,
-      `${m.name}(${m.params.map((p, idx) => `\${${idx + 1}:${p.name}}`).join(', ')})`, `${m.type} 반환`, 'Method', m.params.length > 0));
+  const globalMethods = [...symbols.methods.values()].flat().filter(m => !m.owner || m.owner === symbols.currentClass).map(methodItem);
   const keywords = KEYWORDS.map(name => I(name, name, 'Java 키워드', 'Keyword'));
-  const globals = [...globalVariables, ...globalMethods, ...globalClasses, ...SNIPPETS, ...keywords];
-  // Stable deduplication by insertion text and label, prefer local symbols over catalog entries.
-  const seen = new Set();
-  return globals.filter(item => {
-    const candidate = item.label.toLowerCase();
-    if (typed && !candidate.startsWith(typed.toLowerCase())) return false;
-    const key = item.kind + ':' + item.insertText;
-    if (seen.has(key)) return false;
-    seen.add(key); return true;
-  });
+  return filterPrefix([...globalVariables, ...globalMethods, ...classItems(symbols), ...SNIPPETS, ...keywords], typed);
 }
 
 /** Automatically add well-known java.util/java.io/etc imports, without touching existing imports. */
@@ -500,12 +678,13 @@ export function registerJavaCompletion(monaco, enabled = () => true) {
         if (['Variable', 'Field', 'Parameter'].includes(item.kind) && prefs?.wordBased === false) return false;
         return true;
       }).map((item, idx) => {
-        const extra = !inImport && item.kind === 'Class' ? autoImportTextEdit(source, item.label) : null;
+        const importName = item.importClass || (item.kind === 'Class' ? item.label : '');
+        const extra = !inImport && importName ? autoImportTextEdit(source, importName) : null;
         const edits = extra ? [{ range: { startLineNumber: extra.afterLine + 1, endLineNumber: extra.afterLine + 1,
           startColumn: 1, endColumn: 1 }, text: extra.text }] : undefined;
         // The import line may be at the top; insert on the same new line, avoiding an overlap with the edit range.
         const rangeForItem = inImport ? { ...range, startColumn: Math.max(1, position.column - (beforeCaret.split(/\r?\n/).at(-1).match(/[\w.]*$/)?.[0]?.length || 0)) } : range;
-        return { label: item.label, detail: item.detail,
+        return { label: item.label, detail: item.detail, documentation: item.detail || undefined,
           kind: monaco.languages.CompletionItemKind[item.kind] || monaco.languages.CompletionItemKind.Text,
           insertText: item.insertText,
           insertTextRules: item.snippet ? monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet : undefined,

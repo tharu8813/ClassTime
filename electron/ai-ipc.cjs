@@ -1,5 +1,5 @@
 'use strict';
-// Optional AI features (docs/AI_ASSIST.md). Three ways to connect, each person (the teacher, or each student's
+// Optional AI features (docs/AI_ASSIST.md). Each person (the teacher, or each student's
 // .classtime profile) with their own accounts:
 //   - ChatGPT plan: OpenAI's official Sign in with ChatGPT (core/ai/chatgpt-auth.cjs), in the system browser.
 //   - Claude API / OpenAI API: an API key from the service's developer console.
@@ -11,15 +11,21 @@
 //   Student: ai:tutor-open opens the tutor pop-up for a problem the teacher approved (problem.aiHelp); the pop-up
 //            asks through ai:tutor-* and every question goes through core/ai/tutor-guard.cjs.
 const fsSync = require('node:fs'), path = require('node:path');
+const { randomUUID } = require('node:crypto');
 const { writeAtomic } = require('../core/atomic-file.cjs');
 const providers = require('../core/ai/providers.cjs');
 const chatgpt = require('../core/ai/chatgpt-auth.cjs');
+const openrouter = require('../core/ai/openrouter-auth.cjs');
+const cloudflare = require('../core/ai/cloudflare.cjs');
 const guard = require('../core/ai/tutor-guard.cjs');
 const { authoringRequest, normalizeProposal } = require('../core/ai/authoring.cjs');
 const agent = require('../core/ai/agent.cjs');
+const chats = require('../core/ai/chats.cjs');
+const contextUsage = require('../core/ai/context.cjs');
 
 const DEFAULT_PREFERENCES = Object.freeze({ provider: 'claude', effort: 'high',
-  models: Object.freeze({ claude: providers.PROVIDERS.claude.defaultModel, openai: providers.PROVIDERS.openai.defaultModel, chatgpt: '' }) });
+  models: Object.freeze({ claude: providers.PROVIDERS.claude.defaultModel, openai: providers.PROVIDERS.openai.defaultModel,
+    openrouter: providers.PROVIDERS.openrouter.defaultModel, cloudflare: cloudflare.MODEL, chatgpt: '' }) });
 const mask = key => `${key.slice(0, Math.min(7, key.length - 4))}…${key.slice(-4)}`;
 const OWNER = /^(teacher|student:[0-9a-f-]{36})$/;
 const NOT_CONNECTED = 'ChatGPT에 연결하지 않았습니다. 앱 설정 > AI 도우미에서 [Continue with ChatGPT]로 연결하세요.';
@@ -30,10 +36,13 @@ const NOT_CONNECTED = 'ChatGPT에 연결하지 않았습니다. 앱 설정 > AI 
  * use them.
  */
 function createAiService({ userData, safeStorage, role, owner = () => (role === 'teacher' ? 'teacher' : null),
-  complete = providers.complete, listModels = providers.listModels, plan = chatgpt, openBrowser = async () => { throw new Error('브라우저를 열 수 없습니다.'); } }) {
+  complete = providers.complete, listModels = providers.listModels, plan = chatgpt, router = openrouter,
+  workersAi = null, completeWorkersAi = cloudflare.complete,
+  openBrowser = async () => { throw new Error('브라우저를 열 수 없습니다.'); } }) {
   const filename = path.join(userData, 'ai-settings.json');
   const stored = { hostId: chatgpt.newHostId(), owners: {} };
   const sessionSecrets = new Map(); // `${owner}:${provider}` → secret, only when the protected store is unavailable
+  const allowedProvider = id => providers.isProvider(id) && (id !== 'openrouter' || role === 'teacher');
   try {
     const saved = JSON.parse(fsSync.readFileSync(filename, 'utf8'));
     if (chatgpt.validHostId(saved.hostId)) stored.hostId = saved.hostId;
@@ -54,10 +63,10 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
   const record = key => (stored.owners[key] ||= { preferences: structuredClone(DEFAULT_PREFERENCES), accounts: {} });
   function normalizePreferences(value = {}) {
     const result = structuredClone(DEFAULT_PREFERENCES);
-    if (providers.isProvider(value?.provider)) result.provider = value.provider;
+    if (allowedProvider(value?.provider)) result.provider = value.provider;
     if (providers.EFFORT_IDS.includes(value?.effort)) result.effort = value.effort;
     for (const id of Object.keys(providers.PROVIDERS)) {
-      try { if (value?.models?.[id]) result.models[id] = providers.checkModel(value.models[id]); } catch { /* keep default */ }
+      try { if (value?.models?.[id]) result.models[id] = providers.checkModel(value.models[id], id); } catch { /* keep default */ }
     }
     return result;
   }
@@ -80,8 +89,8 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
     return {
       role, owner: key ? (key === 'teacher' ? 'teacher' : 'student') : null, protectedStore: canProtect(),
       preferences: structuredClone(mine.preferences), efforts: providers.EFFORTS, usageUrl: chatgpt.AUTH.usage,
-      providers: Object.entries(providers.PROVIDERS).map(([id, info]) => {
-        const account = mine.accounts[id], loggedIn = !!(key && readSecret(key, id));
+      providers: Object.entries(providers.PROVIDERS).filter(([id]) => allowedProvider(id)).map(([id, info]) => {
+        const account = mine.accounts[id], loggedIn = !!(key && (id === 'cloudflare' ? workersAi : readSecret(key, id)));
         return { id, label: info.label, kind: info.kind, keyHint: info.keyHint || '', consoleUrl: info.consoleUrl || '',
           models: id === 'chatgpt' ? (account?.models || []) : info.models, loggedIn,
           account: loggedIn ? { hint: account?.hint || '', email: account?.email || '', name: account?.name || '', at: account?.at || null,
@@ -123,6 +132,22 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
     } finally { pendingSignIn = null; }
   }
   function chatgptCancel() { pendingSignIn?.abort(); return true; }
+  let pendingRouter = null;
+  async function openrouterLogin() {
+    if (role !== 'teacher') throw new Error('OpenRouter는 만 18세 이상 교사용입니다.');
+    const who = currentOwner();
+    if (pendingRouter) throw new Error('OpenRouter 로그인 창이 이미 열려 있습니다.');
+    const controller = new AbortController();
+    pendingRouter = controller;
+    try {
+      const key = await router.signIn({ openBrowser, signal: controller.signal });
+      controller.signal.throwIfAborted();
+      writeSecret(who, 'openrouter', key, { hint: mask(key), at: new Date().toISOString() });
+      await save();
+      return status();
+    } finally { controller.abort(); pendingRouter = null; }
+  }
+  function openrouterCancel() { pendingRouter?.abort(); return true; }
   async function markWelcomed() {
     const who = currentOwner(), account = record(who).accounts.chatgpt;
     if (account) { account.welcomed = true; await save(); }
@@ -130,14 +155,15 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
   }
   async function logout({ provider } = {}) {
     const who = currentOwner();
-    if (!providers.isProvider(provider)) throw new Error('지원하지 않는 AI 서비스입니다.');
+    if (!allowedProvider(provider)) throw new Error('지원하지 않는 AI 서비스입니다.');
     if (provider === 'chatgpt') await plan.revoke(planRecord(who));
     sessionSecrets.delete(`${who}:${provider}`); delete record(who).accounts[provider]; await save();
     return status();
   }
   async function models({ provider } = {}) {
     const who = currentOwner();
-    if (!providers.isProvider(provider)) throw new Error('지원하지 않는 AI 서비스입니다.');
+    if (!allowedProvider(provider)) throw new Error('지원하지 않는 AI 서비스입니다.');
+    if (provider === 'cloudflare') return workersAi ? [cloudflare.MODEL] : [];
     if (provider === 'chatgpt') {
       const token = await planToken(who);
       const list = await plan.listPlanModels(token.accessToken);
@@ -149,9 +175,9 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
   }
   async function setPreferences(value) {
     const who = currentOwner();
-    if (value?.provider !== undefined && !providers.isProvider(value.provider)) throw new Error('지원하지 않는 AI 서비스입니다.');
+    if (value?.provider !== undefined && !allowedProvider(value.provider)) throw new Error('지원하지 않는 AI 서비스입니다.');
     if (value?.effort !== undefined) providers.checkEffort(value.effort);
-    for (const model of Object.values(value?.models || {})) providers.checkModel(model);
+    for (const [id, model] of Object.entries(value?.models || {})) providers.checkModel(model, id);
     const mine = record(who);
     mine.preferences = normalizePreferences({ ...mine.preferences, ...value, models: { ...mine.preferences.models, ...(value?.models || {}) } });
     await save(); return status();
@@ -176,14 +202,27 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
   function resolve(override = {}) {
     const who = currentOwner(), prefs = record(who).preferences;
     const provider = providers.isProvider(override.provider) ? override.provider : prefs.provider;
-    const model = override.model ? providers.checkModel(override.model) : prefs.models[provider];
+    if (!allowedProvider(provider)) throw new Error('지원하지 않는 AI 서비스입니다.');
+    const model = override.model ? providers.checkModel(override.model, provider) : prefs.models[provider];
     const effort = override.effort ? providers.checkEffort(override.effort) : prefs.effort;
     const label = providers.PROVIDERS[provider].label;
+    if (provider === 'cloudflare') {
+      if (!workersAi) throw new Error('이 PC에 학교 Cloudflare Workers AI 연결이 설정되지 않았습니다.');
+      return { provider, model, effort, owner: who };
+    }
     if (!readSecret(who, provider)) throw new Error(provider === 'chatgpt' ? NOT_CONNECTED : `${label}에 로그인하지 않았습니다. 앱 설정 > AI 도우미에서 로그인하세요.`);
     if (!model) throw new Error(`${label}에서 쓸 모델을 앱 설정 > AI 도우미에서 고르세요.`);
     return { provider, model, effort, owner: who };
   }
   async function run(target, request) {
+    if (target.provider === 'cloudflare') {
+      if (!workersAi) throw new Error('이 PC에 학교 Cloudflare Workers AI 연결이 설정되지 않았습니다.');
+      try { return await completeWorkersAi(workersAi, request); }
+      catch (error) {
+        if (error.status === 401) throw new Error('학교 Cloudflare Workers AI 연결을 확인하세요. 관리자에게 문의하세요.');
+        throw providers.friendlyError('cloudflare', error);
+      }
+    }
     if (target.provider === 'chatgpt') {
       const token = await planToken(target.owner);
       if (!token.planUsage) throw new Error('ChatGPT 요금제 사용 권한이 없습니다. 다시 연결하세요.');
@@ -193,7 +232,7 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
     if (!apiKey) throw new Error(`${providers.PROVIDERS[target.provider].label}에 로그인하지 않았습니다.`);
     return complete({ provider: target.provider, model: target.model, effort: target.effort, apiKey, ...request });
   }
-  return { status, login, chatgptLogin, chatgptCancel, markWelcomed, logout, models, setPreferences, resolve, run };
+  return { status, login, chatgptLogin, chatgptCancel, openrouterLogin, openrouterCancel, markWelcomed, logout, models, setPreferences, resolve, run };
 }
 
 /** Teacher: proposals while writing a problem. */
@@ -237,19 +276,22 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
   return { reply: guard.SAFE_REPLY, guarded: true };
 }
 
-function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, BrowserWindow, getMainWindow, learning = null, log = () => {}, appIcon }) {
-  // The system browser opens only OpenAI's sign-in page and ChatGPT's usage settings.
+function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, BrowserWindow, getMainWindow, learning = null, log = () => {}, appIcon, workersAi = null }) {
+  // Only the app's official sign-in and usage destinations may open.
   const openBrowser = url => {
     const target = new URL(url);
-    if (target.protocol !== 'https:' || !['auth.openai.com', 'chatgpt.com'].includes(target.hostname)) throw new Error('열 수 없는 주소입니다.');
+    if (target.protocol !== 'https:' || !(['auth.openai.com', 'chatgpt.com'].includes(target.hostname) ||
+      (target.origin === 'https://openrouter.ai' && target.pathname === '/auth'))) throw new Error('열 수 없는 주소입니다.');
     return shell.openExternal(target.href);
   };
-  const service = createAiService({ userData, safeStorage, role, openBrowser,
+  const service = createAiService({ userData, safeStorage, role, openBrowser, workersAi,
     owner: () => role === 'teacher' ? 'teacher' : (learning?.aiOwner() ? `student:${learning.aiOwner()}` : null) });
   const fromMain = event => { const main = getMainWindow(); if (!main || event.sender !== main.webContents) throw new Error('기본 ClassTime 창에서 사용하세요.'); };
   ipcMain.handle('ai:status', () => service.status());
   ipcMain.handle('ai:chatgpt-login', event => { fromMain(event); return service.chatgptLogin(); });
   ipcMain.handle('ai:chatgpt-cancel', event => { fromMain(event); return service.chatgptCancel(); });
+  ipcMain.handle('ai:openrouter-login', event => { fromMain(event); return service.openrouterLogin(); });
+  ipcMain.handle('ai:openrouter-cancel', event => { fromMain(event); return service.openrouterCancel(); });
   ipcMain.handle('ai:welcomed', event => { fromMain(event); return service.markWelcomed(); });
   ipcMain.handle('ai:open-usage', () => openBrowser(chatgpt.AUTH.usage));
   ipcMain.handle('ai:login', (event, p) => { fromMain(event); return service.login(p); });
@@ -272,9 +314,16 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, Brows
     // ---- AI 도우미: the agent over the open workspace -----------------------------------------------------
     // The page sends its current workspace with each message; every applied change comes back as an
     // 'ai:agent-event' { type: 'workspace' } that the page takes over and saves like the teacher's own edits.
-    let session = null, history = [];
+    let session = null, history = [], sessionId = null;
+    const chatFile = path.join(userData, 'ai-chats.json');
+    let chatDoc = chats.load(null);
+    try { chatDoc = chats.load(JSON.parse(fsSync.readFileSync(chatFile, 'utf8'))); } catch { /* no chats yet, or a damaged file starts empty */ }
+    const ownerId = () => owner() || 'teacher';
+    const persistChats = () => writeAtomic(chatFile, JSON.stringify(chatDoc)).catch(error => log(`AI 대화 저장 실패: ${error.message}`));
+    const usageOf = () => contextUsage.usage(history);
     const approvals = new Map(); // step id → resolve(boolean)
-    const settle = value => { for (const resolve of approvals.values()) resolve(value); approvals.clear(); };
+    const answers = new Map(); // question batch id → resolve({ answers } | null)
+    const settle = value => { for (const resolve of approvals.values()) resolve(value); approvals.clear(); for (const resolve of answers.values()) resolve(null); answers.clear(); };
     ipcMain.handle('ai:agent-send', async (event, p) => {
       fromMain(event);
       if (session) throw new Error('AI 도우미가 앞의 요청을 처리하고 있습니다.');
@@ -282,19 +331,41 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, Brows
       const target = service.resolve({ provider: p?.provider || undefined, model: p?.model || undefined, effort: p?.effort || undefined });
       session = { controller: new AbortController(), mode };
       const send = payload => { if (!event.sender.isDestroyed()) event.sender.send('ai:agent-event', payload); };
+      let compressed = false;
+      const packed = contextUsage.compressHistory(history);
+      if (packed.compressed) {
+        history = packed.history;
+        compressed = true;
+        send({ type: 'context', compressed: true, ...contextUsage.usage(history) });
+      }
       try {
+        const sections = Array.isArray(p?.sections) ? p.sections.filter(id => typeof id === 'string') : undefined;
         const result = await agent.runAgent({
           workspace: p?.workspace, activeProblemId: typeof p?.activeProblemId === 'string' ? p.activeProblemId : null,
           history, message: p?.message, signal: session.controller.signal, emit: send,
+          focus: { sections, mentions: Array.isArray(p?.mentions) ? p.mentions : [] },
           getMode: () => session.mode,
           run: request => service.run(target, { ...request, signal: session.controller.signal }),
           approve: step => new Promise(resolve => {
             approvals.set(step.id, resolve);
             session.controller.signal.addEventListener('abort', () => resolve(false), { once: true });
+          }),
+          answer: batch => new Promise(resolve => {
+            answers.set(batch.id, resolve);
+            session.controller.signal.addEventListener('abort', () => resolve(null), { once: true });
           })
         });
         history = agent.remember(history, p.message, result);
-        return { reply: result.reply, changes: result.changes, model: target.model, provider: target.provider };
+        const again = contextUsage.compressHistory(history);
+        history = again.history;
+        if (again.compressed) {
+          compressed = true;
+          send({ type: 'context', compressed: true, ...contextUsage.usage(history) });
+        }
+        sessionId = sessionId || randomUUID();
+        chatDoc = chats.upsert(chatDoc, { owner: ownerId(), id: sessionId, user: p.message, assistant: result.reply, now: Date.now() });
+        await persistChats();
+        return { reply: result.reply, changes: result.changes, model: target.model, provider: target.provider, context: usageOf(), compressed };
       } catch (error) { log(`AI 도우미 오류: ${error.message}`); throw error; }
       finally { settle(false); session = null; }
     });
@@ -305,9 +376,35 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, Brows
       if (resolve) { approvals.delete(String(p.id)); resolve(p.allow === true); }
       return true;
     });
+    ipcMain.handle('ai:agent-answer', (event, p) => {
+      fromMain(event);
+      const resolve = answers.get(String(p?.id || ''));
+      if (resolve) {
+        answers.delete(String(p.id));
+        const list = Array.isArray(p?.answers) ? p.answers.filter(item => item && typeof item.id === 'string').slice(0, 4).map(item => ({ id: item.id, text: String(item.text ?? '').slice(0, 4000) })) : [];
+        resolve({ answers: list });
+      }
+      return true;
+    });
     ipcMain.handle('ai:agent-mode', (event, p) => { fromMain(event); if (session && Object.hasOwn(agent.MODES, p?.mode)) session.mode = p.mode; return true; });
     ipcMain.handle('ai:agent-cancel', event => { fromMain(event); session?.controller.abort(); settle(false); return true; });
-    ipcMain.handle('ai:agent-reset', event => { fromMain(event); if (session) throw new Error('AI가 작업 중입니다. 먼저 중지하세요.'); history = []; return true; });
+    ipcMain.handle('ai:agent-reset', event => {
+      fromMain(event);
+      if (session) throw new Error('AI가 작업 중입니다. 먼저 중지하세요.');
+      history = []; sessionId = null;
+      return { context: usageOf() };
+    });
+    ipcMain.handle('ai:agent-sessions', event => { fromMain(event); chatDoc = chats.load(chatDoc); return chats.list(chatDoc, ownerId(), sessionId); });
+    ipcMain.handle('ai:agent-open', (event, p) => {
+      fromMain(event);
+      if (session) throw new Error('AI가 작업 중입니다. 먼저 중지하세요.');
+      const found = chats.read(chatDoc, ownerId(), String(p?.id || ''));
+      if (!found) throw new Error('대화를 찾을 수 없습니다.');
+      sessionId = found.id;
+      history = contextUsage.compressHistory(found.messages).history;
+      return { id: found.id, title: found.title, messages: found.messages, context: usageOf() };
+    });
+    ipcMain.handle('ai:agent-usage', event => { fromMain(event); return usageOf(); });
     return service;
   }
 

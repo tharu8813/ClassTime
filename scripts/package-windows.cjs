@@ -43,8 +43,12 @@ async function main(role) {
 
   const { build, Platform, Arch } = require('electron-builder');
   const electronDist = path.dirname(require('electron'));
+  const roleMarker = path.join(root, 'electron', 'build-role.json');
   for (const appRole of role === 'all' ? ['student', 'teacher'] : [role]) {
     process.env.CLASSTIME_APP = appRole;
+    // electron/role.cjs reads this marker inside app.asar. Writing it per build means renaming the student
+    // executable can no longer open the teacher IPC handlers.
+    fs.writeFileSync(roleMarker, JSON.stringify({ role: appRole }) + '\n');
     const configPath = require.resolve('../config/electron-builder.cjs');
     delete require.cache[configPath];
     const config = require(configPath);

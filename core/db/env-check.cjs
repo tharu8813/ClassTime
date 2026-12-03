@@ -155,6 +155,7 @@ function mysqlGreeting(host, port, timeout = 3000) {
     const finishWith = result => { if (done) return; done = true; socket.destroy(); resolve(result); };
     socket.setTimeout(timeout, () => finishWith({ ok: false, error: '응답 시간 초과' }));
     socket.on('error', error => finishWith({ ok: false, error: error.code || error.message }));
+    socket.on('close', () => finishWith({ ok: false, error: 'MySQL 응답을 받기 전에 연결이 종료되었습니다.' }));
     socket.on('data', chunk => {
       buffer = Buffer.concat([buffer, chunk]);
       if (buffer.length < 5) return;
