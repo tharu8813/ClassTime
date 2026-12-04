@@ -6,6 +6,16 @@
   <p>
     <a href="https://github.com/tharu8813/ClassTime/releases/latest"><img src="https://img.shields.io/github/v/release/tharu8813/ClassTime?style=flat-square&amp;label=Release&amp;color=2563eb" alt="최신 릴리즈"></a>
     <img src="https://img.shields.io/badge/Windows%2011-x64-475569?style=flat-square" alt="Windows 11 x64">
+    <img src="https://img.shields.io/badge/Electron-Desktop-334155?style=flat-square&amp;logo=electron&amp;logoColor=white" alt="Electron 데스크톱 앱">
+    <img src="https://img.shields.io/badge/Offline-Classroom-166534?style=flat-square" alt="오프라인 수업">
+    <a href="https://tharu8813.github.io/ClassTime/clio/"><img src="https://img.shields.io/badge/Clio-AI-6d28d9?style=flat-square" alt="Clio AI 도우미"></a>
+  </p>
+  <p aria-label="지원 프로그래밍 언어">
+    <img src="https://img.shields.io/badge/Java-375A7F?style=flat-square&amp;logo=openjdk&amp;logoColor=white" alt="Java">
+    <img src="https://img.shields.io/badge/Python-3776AB?style=flat-square&amp;logo=python&amp;logoColor=white" alt="Python">
+    <img src="https://img.shields.io/badge/C%23-512BD4?style=flat-square&amp;logo=dotnet&amp;logoColor=white" alt="C#">
+    <img src="https://img.shields.io/badge/C-364F6B?style=flat-square&amp;logo=c&amp;logoColor=white" alt="C">
+    <img src="https://img.shields.io/badge/C%2B%2B-00599C?style=flat-square&amp;logo=cplusplus&amp;logoColor=white" alt="C++">
   </p>
   <p><a href="https://github.com/tharu8813/ClassTime/releases/latest"><strong>최신 설치 파일 다운로드 ↓</strong></a></p>
   <p><a href="https://tharu8813.github.io/ClassTime/">홈페이지</a> · <a href="https://tharu8813.github.io/ClassTime/student/">학생 안내</a> · <a href="https://tharu8813.github.io/ClassTime/teacher/">교사 안내</a> · <a href="https://tharu8813.github.io/ClassTime/clio/">Clio AI</a></p>
