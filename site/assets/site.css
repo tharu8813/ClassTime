@@ -31,7 +31,7 @@ code { overflow-wrap: anywhere; font-family: var(--mono); font-size: .92em; }
 .site-header { position: sticky; z-index: 5; top: 0; background: var(--paper); border-bottom: 1px solid var(--line); }
 .header-inner, .site-footer .wrap { min-height: 4.35rem; display: flex; align-items: center; justify-content: space-between; gap: 1.1rem; }
 .brand { display: inline-flex; align-items: center; gap: .65rem; font-size: 1.3rem; font-weight: 850; letter-spacing: -.06em; text-decoration: none; white-space: nowrap; }
-.site-header nav { display: flex; align-items: center; justify-content: end; gap: clamp(.8rem, 3vw, 2.3rem); }
+.site-header nav { display: flex; flex-wrap: wrap; align-items: center; justify-content: end; gap: clamp(.8rem, 3vw, 2.3rem); }
 .site-header nav a { font-size: .9rem; font-weight: 700; text-decoration: none; white-space: nowrap; }
 .site-header nav a:hover, .site-header nav [aria-current] { text-decoration: underline; }
 .button { display: inline-flex; align-items: center; justify-content: center; min-height: 3rem; padding: .55rem 1.2rem; border: 1px solid transparent; border-radius: .42rem; font-weight: 750; text-align: center; text-decoration: none; transition: background-color .2s, color .2s; }

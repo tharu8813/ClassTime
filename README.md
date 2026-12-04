@@ -5,6 +5,7 @@
   <p>선생님은 수업을 만들고, 학생은 코드를 실행하고 채점합니다.<br>수업 배포부터 제출까지 파일로 주고받는 오프라인 코딩 수업 앱입니다.</p>
   <p>
     <a href="https://github.com/tharu8813/ClassTime/releases/latest"><img src="https://img.shields.io/github/v/release/tharu8813/ClassTime?style=flat-square&amp;label=Release&amp;color=2563eb" alt="최신 릴리즈"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-475569?style=flat-square" alt="MIT 라이선스"></a>
     <img src="https://img.shields.io/badge/Windows%2011-x64-475569?style=flat-square" alt="Windows 11 x64">
     <img src="https://img.shields.io/badge/Electron-Desktop-334155?style=flat-square&amp;logo=electron&amp;logoColor=white" alt="Electron 데스크톱 앱">
     <img src="https://img.shields.io/badge/Offline-Classroom-166534?style=flat-square" alt="오프라인 수업">
@@ -61,4 +62,4 @@
 
 ---
 
-[Windows 빌드 안내](docs/WINDOWS_BUILD.md) · [파일 형식](docs/FILE_FORMAT.md) · [제3자 라이선스](THIRD_PARTY_NOTICES.md)
+[Windows 빌드 안내](docs/WINDOWS_BUILD.md) · [파일 형식](docs/FILE_FORMAT.md) · [MIT 라이선스](LICENSE) · [제3자 라이선스](THIRD_PARTY_NOTICES.md) · [보안 정책 및 취약점 신고](SECURITY.md)

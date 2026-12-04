@@ -27,6 +27,7 @@ module.exports = {
   },
   files: ['electron/**/*', 'core/**/*', 'dist/**/*', 'package.json'],
   extraResources: [
+    { from: 'LICENSE', to: 'LICENSE.ClassTime.txt' },
     { from: 'THIRD_PARTY_NOTICES.md', to: 'THIRD_PARTY_NOTICES.md' },
     { from: 'node_modules', to: 'licenses/npm', filter: npmNotices },
     { from: 'vendor/junit', to: 'junit', filter: ['**/*'] },

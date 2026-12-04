@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="ClassTime의 제출 파일 서명, 교사 원본 재채점, 정답 확인 이력이 어떻게 작동하는지 알아보세요.">
+  <meta property="og:title" content="부정행위 방지 기술 | ClassTime">
+  <meta property="og:description" content="제출 파일에서 무엇을 확인할 수 있고, 교사가 무엇을 직접 검토해야 하는지 설명합니다.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://tharu8813.github.io/ClassTime/integrity/">
+  <meta name="theme-color" content="#273de6">
+  <title>부정행위 방지 기술 | ClassTime</title>
+  <link rel="icon" href="../assets/classtime.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+  <link rel="stylesheet" href="../assets/site.css">
+</head>
+<body class="guide-page">
+  <a class="skip-link" href="#main">본문 바로가기</a>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="../index.html"><img src="../assets/classtime.svg" width="33" height="33" alt="">ClassTime</a>
+      <nav aria-label="주 메뉴">
+        <a href="../index.html">홈</a>
+        <a href="../student/index.html">학생용</a>
+        <a href="../teacher/index.html">교사용</a>
+        <a href="../clio/index.html">Clio AI</a>
+        <a href="./index.html" aria-current="page">부정행위 방지</a>
+        <a class="button header-download" href="https://github.com/tharu8813/ClassTime/releases/latest">다운로드</a>
+      </nav>
+    </div>
+  </header>
+  <main id="main">
+    <section class="guide-hero" aria-labelledby="page-title">
+      <div class="wrap guide-hero-inner">
+        <div>
+          <h1 id="page-title">부정행위 방지 기술</h1>
+          <p class="hero-description">ClassTime은 제출 파일의 서명을 검증하고, 교사 원본의 테스트로 공식 점수를 계산합니다. 제출 코드와 확인 이력을 함께 살펴보면 점수가 나온 근거와 추가로 확인할 부분을 찾을 수 있습니다.</p>
+          <div class="hero-links">
+            <a class="button button-blue" href="#signature">제출 검증 방식 보기</a>
+            <a class="text-link" href="#review">교사용 검토 순서</a>
+          </div>
+        </div>
+        <figure>
+          <img src="../assets/screenshots/teacher-gradebook.png" width="1440" height="900" alt="ClassTime Editor 성적 관리 화면의 공식 점수와 최근 제출 목록">
+          <figcaption>ClassTime Editor의 공식 성적 화면</figcaption>
+        </figure>
+      </div>
+    </section>
+    <div class="wrap guide-layout">
+      <nav class="guide-toc" aria-label="페이지 목차">
+        <p>목차</p>
+        <ol>
+          <li><a href="#signature">제출 파일 서명</a></li>
+          <li><a href="#grading">공식 재채점</a></li>
+          <li><a href="#attempts">정답 확인과 풀이 이력</a></li>
+          <li><a href="#clio">Clio AI와 제출 검토</a></li>
+          <li><a href="#scope">기록과 개인정보</a></li>
+          <li><a href="#review">교사용 검토 순서</a></li>
+        </ol>
+      </nav>
+      <div>
+        <section class="manual-section" id="signature">
+          <h2>제출 파일 서명</h2>
+          <p>학생이 학습 파일을 처음 설정하면 ClassTime은 해당 파일에 사용할 Ed25519 서명 키를 만듭니다. <strong>제출 파일 만들기</strong>를 누르면 제출 내용과 수업·배포 식별 정보에 서명합니다. 교사용 앱은 가져오기 과정에서 서명의 유효성과 기록된 학생 키와의 일치 여부를 확인합니다.</p>
+          <ul>
+            <li><strong>서명이 확인된 제출.</strong> 학생별 성적표는 같은 학생 키로 서명된 최신 제출을 우선 반영합니다.</li>
+            <li><strong>다른 학생 키 또는 서명 없음.</strong> 상태를 별도로 표시합니다. 학생이 학습 파일을 새로 만들었다면, 교사가 학생과 제출을 확인한 다음 <strong>서명 키 재등록</strong>을 사용할 수 있습니다.</li>
+            <li><strong>유효하지 않은 서명.</strong> ClassTime이 해당 파일의 가져오기를 거부합니다.</li>
+          </ul>
+          <p>서명은 제출에 쓰인 키와 제출 내용의 무결성을 확인합니다. 학생의 신원과 실제 작성자는 교사가 확인합니다.</p>
+        </section>
+        <section class="manual-section" id="grading">
+          <h2>교사 원본 기준 공식 재채점</h2>
+          <p>학생이 <strong>정답 확인</strong>으로 보는 결과는 풀이 중 피드백입니다. 교사용 앱은 제출 시점의 코드를 가져와 교사 원본의 테스트로 다시 실행하고 공식 점수를 계산합니다.</p>
+          <p><strong>검증 완료</strong>는 원본 기준의 재채점이 끝났다는 뜻입니다. 실행 환경이 없거나 채점 환경에 문제가 생기면 <strong>검증 불가</strong> 사유를 확인하고, 환경을 준비한 뒤 다시 채점할 수 있습니다.</p>
+          <a class="text-link" href="../teacher/index.html#grade">공식 성적 화면 사용법</a>
+        </section>
+        <section class="manual-section" id="attempts">
+          <h2>정답 확인 횟수와 풀이 이력</h2>
+          <p>교사는 문제별로 정답 확인 기회를 설정할 수 있습니다. 앱의 복원 기능으로 코드와 진도를 이전 시점으로 돌려도 이미 사용한 확인 횟수는 유지됩니다. 학생 기기에서 집계한 확인 횟수와 기록은 수업 중 풀이를 살펴보는 자료로 활용합니다.</p>
+          <ul>
+            <li><strong>학생용 학습 기록.</strong> 최근 기록 10개에서 코드 저장, 실행, 정답 확인 등을 살펴봅니다. 코드 저장 기록을 선택하면 바로 이전 저장과의 차이를 볼 수 있습니다.</li>
+            <li><strong>교사용 과제 확인.</strong> 제출 시점의 코드, 테스트 결과, 정답 확인 시각과 횟수를 봅니다. 시작 코드와 제출 코드를 비교하거나 같은 학생의 두 제출을 비교할 수 있습니다.</li>
+          </ul>
+          <a class="text-link" href="../teacher/index.html#review">과제 확인과 코드 비교 사용법</a>
+        </section>
+        <section class="manual-section" id="clio">
+          <h2>Clio AI와 제출 검토</h2>
+          <p>학생용 Clio는 교사가 허용한 문제에서 개념 설명과 다음 단계에 대한 힌트를 제공합니다. 문제마다 교사가 질문 가능 여부를 정하고, 질문과 답변은 학생의 학습 기록에 남습니다.</p>
+          <p>교사용 앱은 제출물에서 AI 검토자를 향한 지시로 보이는 문구를 발견하면 검토 신호를 표시할 수 있습니다. 이 신호는 교사가 해당 위치를 살펴보는 데 쓰입니다. 공식 점수는 교사 원본의 테스트로 계산합니다.</p>
+          <a class="text-link" href="../clio/index.html">Clio AI 알아보기</a>
+        </section>
+        <section class="manual-section" id="scope">
+          <h2>기록 범위와 개인정보</h2>
+          <p>ClassTime이 보여 주는 기록은 앱에서 생성한 학습 활동과 제출 파일을 바탕으로 합니다. 제출 서명이나 코드 변경 이력만으로는 누가 코드를 작성했는지 확정할 수 없습니다. 판단이 필요한 경우 학생에게 풀이를 설명해 달라고 하고 제출 코드와 확인 이력을 함께 검토하세요.</p>
+          <p>학생이 설정을 마친 <code>.classtime</code>에는 코드와 진도, 학습 기록이 암호화되어 저장됩니다. 교사 원본과 제출 파일에는 학생 정보가 포함될 수 있으므로 정해진 공유 경로와 접근이 제한된 저장 위치를 사용하세요.</p>
+          <a class="text-link" href="https://github.com/tharu8813/ClassTime/security/policy">보안 정책과 취약점 신고 안내</a>
+        </section>
+        <section class="manual-section" id="review">
+          <h2>교사가 제출을 확인하는 순서</h2>
+          <ol>
+            <li><strong>공식 성적</strong>에서 학생의 <code>.classresult</code>를 가져옵니다.</li>
+            <li>학생 정보와 서명 상태를 확인합니다. 서명 키가 달라졌다면 학생을 확인한 뒤 재등록 여부를 결정합니다.</li>
+            <li>재채점 상태와 공식 점수를 확인합니다. 환경 오류가 있으면 사유를 확인하고 다시 채점합니다.</li>
+            <li>추가로 확인할 내용이 있으면 <strong>과제 확인</strong>에서 제출 코드, 테스트 결과, 시작 코드와의 차이, 정답 확인 이력을 함께 검토합니다.</li>
+          </ol>
+          <a class="button button-blue" href="../teacher/index.html#grade">교사용 제출·채점 안내</a>
+        </section>
+      </div>
+    </div>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap">
+      <a class="brand" href="../index.html"><img src="../assets/classtime.svg" width="30" height="30" alt="">ClassTime</a>
+      <a href="https://github.com/tharu8813/ClassTime/security/policy">보안 정책</a>
+    </div>
+  </footer>
+</body>
+</html>

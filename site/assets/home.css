@@ -191,6 +191,15 @@
 .faq-list summary:focus-visible { outline: 3px solid #ef7956; outline-offset: 2px; }
 .faq-list details p { padding: 0 3rem 1.4rem 0; color: var(--muted); }
 
+/* Submission integrity ---------------------------------------------- */
+.integrity { padding-block: clamp(3.5rem, 7vw, 6rem); border-block: 1px solid var(--line); background: var(--white); }
+.integrity-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: clamp(1.6rem, 6vw, 5rem); align-items: center; }
+.integrity-intro .section-head { margin-bottom: 1.4rem; }
+.integrity-intro h2 { margin-top: 0; }
+.integrity-grid > img { width: 100%; border: 1px solid var(--line); border-radius: .8rem; box-shadow: var(--shadow-sm); }
+@media (1060px < width < 1560px) { .integrity-grid { padding-inline-end: 6.5rem; } }
+@media (max-width: 760px) { .integrity-grid { grid-template-columns: 1fr; } }
+
 /* CTA ---------------------------------------------------------------- */
 .cta { padding-block: clamp(3rem, 6vw, 5rem); }
 .cta-inner { position: relative; overflow: hidden; isolation: isolate; display: grid; grid-template-columns: 1fr minmax(0, 26rem); gap: 2rem 3rem; align-items: center; padding: clamp(2rem, 5vw, 4.2rem); border-radius: 1.5rem; background: var(--blue); color: var(--white);
