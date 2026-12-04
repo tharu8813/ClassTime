@@ -7,6 +7,7 @@ const MAX_MESSAGES = 40;
 const MAX_CHARS = 8000;
 const MAX_ENTRIES = 181; // 16 rounds of up to 11 entries, plus 5 extra instructions
 const OWNER = /^(teacher|student:[0-9a-f-]{36})$/;
+const NOTICES = Object.freeze(['answer-seeking']);
 
 function cleanText(value, max = MAX_CHARS) {
   const text = String(value ?? '').slice(0, max);
@@ -54,6 +55,8 @@ function normalizeMessage(message) {
   if (message.role === 'assistant') {
     if (typeof message.turnId === 'string' && message.turnId) result.turnId = cleanText(message.turnId, 150);
     if (message.failed === true) result.failed = true;
+    // A callout the student chat shows above the reply (core/ai/tutor-guard.cjs ANSWER_NOTICE).
+    if (NOTICES.includes(message.notice)) result.notice = message.notice;
     if (Number.isSafeInteger(message.checkpoint) && message.checkpoint > 0) result.checkpoint = message.checkpoint;
     if (message.outcome && typeof message.outcome === 'object') {
       result.outcome = {};
@@ -101,13 +104,13 @@ function load(raw, now = Date.now()) {
   return { version: 1, owners };
 }
 
-function upsert(doc, { owner, id, workspaceId, turnId, user, assistant, entries, failed, checkpoint, outcome, now = Date.now() }) {
+function upsert(doc, { owner, id, workspaceId, turnId, user, assistant, entries, failed, checkpoint, outcome, notice, now = Date.now() }) {
   const next = load(doc, now);
   if (!OWNER.test(owner) || typeof id !== 'string' || !id) return next;
   const bucket = next.owners[owner] || { sessions: [] };
   const previous = bucket.sessions.find(session => session.id === id);
   const messages = [...(previous?.messages || [])];
-  const assistantMessage = normalizeMessage({ role: 'assistant', content: assistant, entries, failed, turnId, checkpoint, outcome });
+  const assistantMessage = normalizeMessage({ role: 'assistant', content: assistant, entries, failed, turnId, checkpoint, outcome, notice });
   const existing = turnId ? messages.findIndex(message => message.turnId === turnId) : -1;
   if (existing >= 0) messages[existing] = assistantMessage;
   else messages.push(normalizeMessage({ role: 'user', content: user }), assistantMessage);

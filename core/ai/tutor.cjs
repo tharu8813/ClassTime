@@ -17,10 +17,13 @@ function spaceLongReply(reply) {
  * Student: one tutor question. `item` comes from the open .classtime (never from the page).
  * history: earlier [{ role, content }] of this pop-up. Returns { reply, blocked?, guarded? }.
  */
-async function tutorAsk(service, { item, history, question, override = {}, signal, onProgress = () => {}, onText = () => {}, onClearDraft = () => {} }) {
+async function tutorAsk(service, { item, history, question, override = {}, signal, onProgress = () => {}, onText = () => {}, onClearDraft = () => {}, onNotice = () => {} }) {
   signal?.throwIfAborted();
   const screened = guard.screenQuestion(question);
   if (screened.blocked) return { reply: screened.reason, blocked: true, injection: !!screened.injection };
+  // A request for the answer, or to confirm one, is still answered with a hint, and the chat shows why the answer itself stays hidden.
+  const notice = screened.seeking ? { notice: guard.ANSWER_NOTICE } : {};
+  if (notice.notice) onNotice(notice.notice);
   onProgress('질문을 살펴보고 있습니다…');
   const target = service.resolve(override);
   item = guard.withTutorSelection(item);
@@ -78,7 +81,7 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
     if (!problem) {
       if (draftBlocked) onClearDraft();
       onProgress('답변을 마무리하고 있습니다…');
-      return { reply: spaceLongReply(reply), ...(highlights.length ? { highlights } : {}), ...(comments.length ? { comments } : {}) };
+      return { reply: spaceLongReply(reply), ...notice, ...(highlights.length ? { highlights } : {}), ...(comments.length ? { comments } : {}) };
     }
     onClearDraft();
     const guidance = missingNote ? `${noteGuidance} 정답과 풀이 공개는 계속 제한하세요.` : problem === guard.HIGHLIGHT_WORDING
@@ -89,7 +92,7 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
   onProgress('안전한 학습 안내를 준비하고 있습니다…');
   const reply = correction?.problem === '요청한 팝업 메모가 빠졌습니다' ? '이번에는 코드에 붙일 메모를 만들지 못했어요.'
     : correction?.problem === guard.HIGHLIGHT_WORDING ? '지금은 요청한 코드 동작을 완료하지 못했어요.' : guard.SAFE_REPLY;
-  return { reply, guarded: true };
+  return { reply, guarded: true, ...notice };
 }
 
 module.exports = { tutorAsk };

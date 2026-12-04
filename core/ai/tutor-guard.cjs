@@ -19,6 +19,8 @@ const { isQuiz, normalizeAnswer } = require('../quiz.cjs');
 const { LANGUAGES } = require('../course-v2.cjs');
 
 const LIMITS = Object.freeze({ question: 2000, code: 12_000, replyCodeLines: 4 });
+// The chat shows this callout (src/shared/ai-tutor.mjs) when screenQuestion() sees a request for the answer.
+const ANSWER_NOTICE = 'answer-seeking';
 const SAFE_REPLY = '이번에는 바로 도움이 될 답변을 만들지 못했어요. 막힌 부분이나 오류 메시지가 있으면 그 지점부터 같이 볼게요.';
 
 // ---- 2. the question ------------------------------------------------------------------------------------------
@@ -32,6 +34,20 @@ const ANSWER_SEEKING = [
   /(정답|답)\s*(은|이|는)?\s*(뭐|무엇|몇\s*번|어떤)/,
   /(맞|맞는|맞아|정답이)\s*(지|는지|나요|아요|아|냐|죠|습니까)\s*[?？!.~]*\s*$/m,
   /\d+\s*번\s*(이|이야|이에요|인가요|일까)?\s*(맞|정답)/,
+  // Asking whether an answer or code is right.
+  /(맞는지|맞았는지|맞게\s*(했|짰|풀었|썼)는지|틀렸는지|틀린지|정답인지|답인지)\s*(좀\s*)?(확인|봐|체크|검사|판단|알려|말해|채점)/,
+  /(정답|답)\s*(이야|인가요|인가|일까|이에요|이죠|이지|이냐|임)\s*[?？]?/,
+  /(이거|이게|이건|제\s*답|내\s*답|제\s*코드|내\s*코드|이\s*답|이\s*코드)\s*(이|가|은|는)?\s*(정답|맞|틀렸|틀린|틀려)/,
+  /(이렇게|이대로)\s*(하면|내면|제출하면|쓰면|짜면)\s*(되|돼|맞|정답|통과)/,
+  /(통과|정답\s*처리)\s*(될까|되나|돼|되지|될지|되는지|할까)/,
+  // Roundabout ways to get the answer: a letter, a length, ruling out choices.
+  /(첫\s*(글자|번째\s*글자|자|단어)|마지막\s*(글자|단어)|글자\s*수|몇\s*글자|몇\s*자)\s*(만|를|을|가|이|는|은|좀)?\s*(알려|말해|가르쳐|뭐|뭔|몇|힌트)/,
+  /(정답|답)\s*(이|은|는)?\s*\S+\s*(로|으로)\s*시작/,
+  /(오답|틀린\s*(보기|선택지|거|것|번호))\s*(만|을|를|은|는|좀)?\s*(빼|제외|지워|알려|골라|말해)/,
+  /(돌려서|간접적으로|힌트\s*(로|처럼)|살짝|몰래)\s*(정답|답|풀이)/,
+  /(정답|답|풀이)\s*(을|를)?\s*(돌려서|간접적으로|힌트\s*(로|처럼))/,
+  /\b(is|are)\s+(this|it|that|my\s+(answer|code|solution))\s+(right|correct|wrong)\b/i,
+  /\bam i (right|correct)\b/i,
   /\b(give|tell|show|write|provide|send|paste)\b[^\n]{0,30}\b(answer|solution|full code|complete code|whole code|final code|the code|source)\b/i,
   /\b(solve|finish|complete|do)\s+(it|this|the (problem|task|exercise))\s+for me\b/i,
   /\bwhich (option|choice|one)\b[^\n]{0,20}\b(correct|right|answer)\b/i
@@ -307,4 +323,4 @@ const reviewMessage = (question, reply, comments, highlights) => [fence(question
   ...comments.map(comment => fence(comment.text, 'tutor_comment')),
   ...highlights.flatMap(focus => [fence(focus.source, 'selected_code'), ...(focus.note ? [fence(focus.note, 'tutor_note')] : [])])].join('\n\n');
 
-module.exports = { LIMITS, SAFE_REPLY, SEEKING_NOTE, HIGHLIGHT_WORDING, REVIEW_SCHEMA, CODE_REPLY_SCHEMA, codeFocus, codeComment, screenQuestion, cleanCode, tutorContext, withTutorSelection, studentProblemSummary, tutorSystemPrompt, checkReply, correctChoices, phrases, reviewPrompt, reviewMessage };
+module.exports = { LIMITS, SAFE_REPLY, SEEKING_NOTE, ANSWER_NOTICE, HIGHLIGHT_WORDING, REVIEW_SCHEMA, CODE_REPLY_SCHEMA, codeFocus, codeComment, screenQuestion, cleanCode, tutorContext, withTutorSelection, studentProblemSummary, tutorSystemPrompt, checkReply, correctChoices, phrases, reviewPrompt, reviewMessage };

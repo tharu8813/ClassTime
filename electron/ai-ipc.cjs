@@ -621,7 +621,7 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
     const found = chats.read(tutorChatDoc, tutor.owner, String(p?.id || ''));
     if (!found || found.workspaceId !== tutor.scope) throw new Error('이 문제의 대화를 찾을 수 없습니다.');
     tutor.chatId = found.id;
-    tutor.messages = found.messages.map(({ role, content, failed }) => ({ role, content, ...(failed ? { failed: true } : {}) }));
+    tutor.messages = found.messages.map(({ role, content, failed, notice }) => ({ role, content, ...(failed ? { failed: true } : {}), ...(notice ? { notice } : {}) }));
     tutor.history = contextUsage.compressHistory(chats.modelHistory(found.messages)).history;
     return { id: found.id, title: found.title, messages: tutor.messages, context: tutorUsage(tutor, item) };
   });
@@ -650,16 +650,17 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
         signal: controller.signal,
         onProgress: text => emitTutor({ type: 'status', text }),
         onText: text => emitTutor({ type: 'draft', text }),
-        onClearDraft: () => emitTutor({ type: 'clear' })
+        onClearDraft: () => emitTutor({ type: 'clear' }),
+        onNotice: notice => emitTutor({ type: 'notice', notice })
       });
       controller.signal.throwIfAborted();
       tutor.messages.push({ role: 'user', content: question.trim() }, {
-        role: 'assistant', content: answer.reply, ...(answer.blocked ? { failed: true } : {})
+        role: 'assistant', content: answer.reply, ...(answer.blocked ? { failed: true } : {}), ...(answer.notice ? { notice: answer.notice } : {})
       });
       const chatId = tutor.chatId || randomUUID();
       tutorChatDoc = chats.upsert(tutorChatDoc, {
         owner: tutor.owner, id: chatId, workspaceId: tutor.scope,
-        user: question.trim(), assistant: answer.reply, failed: !!answer.blocked
+        user: question.trim(), assistant: answer.reply, failed: !!answer.blocked, notice: answer.notice
       });
       tutor.chatId = chatId;
       tutor.history = contextUsage.compressHistory(chats.modelHistory(tutor.messages)).history;

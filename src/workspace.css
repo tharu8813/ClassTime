@@ -2149,6 +2149,22 @@ dialog.shake { animation: ct-shake 360ms ease-in-out; }
 }
 @keyframes clio-ripple { from { opacity: .9; transform: scale(.2); } to { opacity: 0; transform: scale(1.6); } }
 .clio-code-note.is-typing { box-shadow: 0 0 0 3px #986bff2e; }
+/* A callout above Clio's reply, e.g. when the student asked for the answer (src/shared/ai-tutor.mjs). */
+.clio-callout {
+  display: flex; gap: 9px; align-self: stretch; margin: 0 0 8px; padding: 9px 11px;
+  border: 1px solid color-mix(in srgb, var(--warn, #e0a040) 55%, transparent);
+  border-left-width: 3px; border-radius: 8px;
+  background: color-mix(in srgb, var(--warn, #e0a040) 11%, var(--bg-raised));
+  color: var(--text-strong); font-size: 12.5px; line-height: 1.5; animation: aia-rise 240ms ease-out;
+}
+.clio-callout-icon { flex: none; display: grid; place-items: start; padding-top: 1px; color: var(--warn, #e0a040); }
+.clio-callout-icon .ui-icon, .clio-callout-icon svg { width: 16px; height: 16px; }
+.clio-callout-body { min-width: 0; }
+.clio-callout-title { display: block; margin-bottom: 2px; }
+.clio-callout-body p { margin: 0; overflow-wrap: anywhere; }
+.clio-callout-body p + p { margin-top: 4px; }
+.clio-callout-tip { color: var(--text-dim); }
+@media (prefers-reduced-motion: reduce) { .clio-callout { animation: none; } }
 .clio-worklog {
   align-self: stretch; margin: 6px 0 2px; padding: 8px 10px; border: 1px solid var(--border);
   border-radius: 8px; background: var(--bg-raised); font-size: 12px; animation: aia-rise 260ms ease-out;

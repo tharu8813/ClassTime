@@ -61,3 +61,13 @@ test('진행 내역을 다시 저장해도 현재 요청을 중복 추가하지 
   assert.equal(saved.messages[1].failed, undefined);
   assert.equal(chats.list(doc, 'teacher', null, 'other').length, 0);
 });
+
+test('학생 대화의 정답 요청 안내는 저장되고 알 수 없는 안내 값은 버린다', () => {
+  const owner = 'student:00000000-0000-4000-8000-000000000001';
+  let doc = chats.upsert(chats.load(null), { owner, id: 'chat', user: '정답 알려줘', assistant: '개념부터 볼게요.', notice: 'answer-seeking' });
+  doc = chats.upsert(doc, { owner, id: 'chat', user: '힌트 줘', assistant: '반복문을 떠올려 보세요.', notice: '<script>' });
+  const reloaded = chats.read(chats.load(JSON.parse(JSON.stringify(doc))), owner, 'chat');
+  assert.deepEqual(reloaded.messages.map(message => message.notice), [undefined, 'answer-seeking', undefined, undefined]);
+  assert.deepEqual(chats.modelHistory(reloaded.messages).map(message => message.content),
+    ['정답 알려줘', '개념부터 볼게요.', '힌트 줘', '반복문을 떠올려 보세요.'], '안내 표시는 모델 대화 기록에 섞이지 않는다');
+});

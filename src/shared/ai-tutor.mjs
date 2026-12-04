@@ -211,13 +211,35 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     problemTitle.textContent = problem.title || '현재 문제';
   }
 
-  function appendMessage(role, text) {
+  /** A callout above Clio's reply. 'answer-seeking': the student asked for the answer or whether theirs is right. */
+  function noticeCallout(notice) {
+    if (notice !== 'answer-seeking') return null;
+    const box = el('aside', 'clio-callout is-warning');
+    box.setAttribute('role', 'note');
+    const icon = el('span', 'clio-callout-icon');
+    icon.append(svgIcon('warning'));
+    const content = el('div', 'clio-callout-body');
+    content.append(el('strong', 'clio-callout-title', '정답은 알려 드릴 수 없어요'),
+      el('p', '', 'Clio는 정답이나 풀이 코드를 알려 주거나, 답이 맞는지 판단해 줄 수 없어요. 첫 글자, 글자 수, 틀린 보기 빼기처럼 돌려서 묻는 것도 마찬가지예요.'),
+      el('p', 'clio-callout-tip', '막힌 개념이나 오류 메시지를 물어보면 스스로 풀 수 있게 다음 단계를 안내할게요. 답이 맞는지는 [정답 확인]으로 직접 확인해 보세요.'));
+    box.append(icon, content);
+    return box;
+  }
+
+  function showNotice(body, notice) {
+    if (body.querySelector('.clio-callout')) return;
+    const callout = noticeCallout(notice);
+    if (callout) body.prepend(callout);
+  }
+
+  function appendMessage(role, text, notice) {
     log.querySelector('.aia-tutor-empty')?.remove();
     if (role === 'assistant') {
       const body = el('div', 'aia-turn-body');
       const answer = el('div', 'aia-answer');
       renderMarkdown(answer, text);
       body.append(answer);
+      showNotice(body, notice);
       const turn = el('div', 'aia-turn');
       turn.append(orb(), body);
       log.append(turn);
@@ -257,6 +279,8 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     } else if (event.type === 'draft') {
       if (typeof event.text !== 'string') return;
       activeTurn.draft.update(event.text);
+    } else if (event.type === 'notice') {
+      showNotice(activeTurn.body, event.notice);
     } else if (event.type === 'clear') {
       activeTurn.draft.reset();
       activeTurn.answer.replaceChildren();
@@ -413,7 +437,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
       lesson.textContent = info.lesson || '';
       showProblem(info.problem || { title: info.title });
       log.replaceChildren();
-      for (const item of info.history) appendMessage(item.failed ? 'notice' : item.role, item.content);
+      for (const item of info.history) appendMessage(item.failed ? 'notice' : item.role, item.content, item.notice);
       if (!info.history.length) log.append(empty());
       paintContext(info.context);
       question.focus({ preventScroll: true });
@@ -477,6 +501,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
         appendMessage('notice', answer.reply);
       } else {
         finishPendingAssistant(activeTurn, answer.reply);
+        showNotice(activeTurn.body, answer.notice);
         if (answer.comments || answer.highlights) codeAction = addCodeActions(activeTurn.body, answer).catch(showError);
       }
       if (version !== generation) return;
@@ -564,7 +589,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
       if (version !== generation || !visible) return;
       closeSessions();
       log.replaceChildren();
-      for (const message of data.messages || []) appendMessage(message.failed ? 'notice' : message.role, message.content);
+      for (const message of data.messages || []) appendMessage(message.failed ? 'notice' : message.role, message.content, message.notice);
       if (!data.messages?.length) log.append(empty());
       paintContext(data.context);
       question.focus({ preventScroll: true });

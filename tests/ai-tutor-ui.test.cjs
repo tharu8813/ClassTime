@@ -167,7 +167,7 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
     if (channel === 'ai:tutor-chat-open') {
       activeHistory = [
         { role: 'user', content: '이전 질문' },
-        { role: 'assistant', content: '이전 답변' }
+        { role: 'assistant', content: '이전 답변', notice: 'answer-seeking' }
       ];
       return { id: payload.id, messages: activeHistory, context: { used: 40, budget: 12000 } };
     }
@@ -259,6 +259,11 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
   savedChat.dispatchEvent(new Event('click'));
   await new Promise(resolve => setImmediate(resolve));
   assert.match(textOf(panel), /이전 질문|이전 답변/);
+  const savedCallout = find(panel, node => typeof node.className === 'string' && node.className.includes('clio-callout'));
+  assert.ok(savedCallout, '저장된 대화도 정답 요청 안내를 다시 표시한다');
+  assert.equal(savedCallout.attributes.role, 'note');
+  assert.match(textOf(savedCallout), /정답은 알려 드릴 수 없어요.*돌려서 묻는 것도 마찬가지예요/s);
+  assert.equal(savedCallout.parentElement.children[0], savedCallout, '안내는 답변 위에 놓인다');
   find(panel, node => node.attributes['aria-label'] === '새 대화').dispatchEvent(new Event('click'));
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(calls.some(([channel]) => channel === 'ai:tutor-reset'), true);
@@ -308,6 +313,10 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
   tutorEventListener({ requestId: 'stale-request', type: 'draft', text: '오래된 초안' });
   tutorEventListener({ requestId: firstAsk[1].requestId, type: 'status', text: '답변 내용을 확인하고 있습니다…' });
   tutorEventListener({ requestId: firstAsk[1].requestId, type: 'draft', text: '실시간 초안입니다.' });
+  tutorEventListener({ requestId: firstAsk[1].requestId, type: 'notice', notice: 'answer-seeking' });
+  tutorEventListener({ requestId: firstAsk[1].requestId, type: 'notice', notice: 'answer-seeking' });
+  tutorEventListener({ requestId: firstAsk[1].requestId, type: 'notice', notice: 'unknown' });
+  assert.equal(panel.querySelectorAll('.clio-callout').length, 1, '답변을 기다리는 동안 바로 한 번만 표시한다');
   await new Promise(resolve => setTimeout(resolve, 40));
   assert.match(textOf(panel), /실시간 초안입니다/);
   assert.doesNotMatch(textOf(panel), /오래된 초안/);
