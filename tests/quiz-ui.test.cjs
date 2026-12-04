@@ -9,6 +9,11 @@ class Element extends EventTarget {
     const classes = new Set(); this.classList = { add: c => classes.add(c), remove: c => classes.delete(c), toggle: (c, on) => (on ?? !classes.has(c)) ? classes.add(c) : classes.delete(c), contains: c => classes.has(c) }; }
   append(...nodes) { for (const node of nodes) { if (typeof node === 'string') continue; node.parentElement = this; this.children.push(node); } }
   prepend(...nodes) { this.children.unshift(...nodes); }
+  insertBefore(node, next) {
+    node.remove(); node.parentElement = this;
+    const index = this.children.indexOf(next);
+    this.children.splice(index < 0 ? this.children.length : index, 0, node);
+  }
   replaceChildren() { this.children = []; }
   setAttribute(name, value) { this[`attr:${name}`] = value; }
   getAttribute(name) { return this[`attr:${name}`]; }
@@ -99,16 +104,72 @@ test('교사: [문제 추가]에서 객관식·빈칸·단답형을 고르고 �
   answers.value = '서울\n 서울특별시 \n'; answers.dispatchEvent(new Event('input'));
   await flushWorkspace();
 
-  const [choice, blank, short] = saved.lessons[0].problems;
+  await addProblem('이론');
+  assert.ok(!host.find(node => node.textContent === '정답 설정' || node.textContent === '시작 코드'));
+  await flushWorkspace();
+  const [choice, blank, short, theory] = saved.lessons[0].problems;
   assert.deepEqual([choice.type, blank.type, short.type], ['choice', 'blank', 'short']);
   assert.deepEqual([choice.files, choice.tests, choice.settings], [[], [], {}]);
   assert.deepEqual(choice.quiz.options.map(o => [o.text, o.correct]), [['보기 1', false], ['int', true], ['보기 3', false]]);
   assert.equal(blank.quiz.template, 'print({{}})\nx = {{}}');
   assert.deepEqual(blank.quiz.blanks, [{ answers: ['"안녕"'] }, { answers: ['10'] }]);
   assert.deepEqual(short.quiz.answers, ['서울', '서울특별시']);
+  assert.equal(theory.type, 'theory');
+  assert.deepEqual([theory.files, theory.tests], [[], []]);
   assert.ok(choice.gradingVersion > 1, '정답을 바꾸면 채점 버전이 올라감');
   // The preview redraws 300ms after the last edit.
   await new Promise(resolve => setTimeout(resolve, 400));
+});
+
+test('학생: 이론 본문 끝이 다 보일 때만 한 번 자동으로 정답 처리한다', async t => {
+  const original = { window: global.window, document: global.document, localStorage: global.localStorage,
+    IntersectionObserver: global.IntersectionObserver, __classtimeFlush: global.__classtimeFlush, classtimeSettingsScope: global.classtimeSettingsScope };
+  t.after(() => Object.assign(global, original));
+  const { newSession, updateCodes, sources, beginAttempt, finishAttempt } = require('../core/learning.cjs');
+  const { gradeQuiz } = require('../core/quiz.cjs');
+  const w = createWorkspace();
+  w.lessons.push({ id: 'l', title: '수업', settings: {}, problems: [{ id: 'theory', type: 'theory', title: '변수',
+    description: '변수는 값을 담습니다.', points: 10, settings: {}, files: [], tests: [] }] });
+  const workspace = normalizeWorkspace(w), problem = workspace.lessons[0].problems[0];
+  const session = newSession({ id: 'preview', name: '학생', className: '1', number: '1' }, workspace, { metadata: { workspaceId: workspace.id } });
+  session.selectedProblem = problem.id;
+  const host = new Element('main'); host.querySelector = () => null;
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag), getElementById: () => host, body: host };
+  global.localStorage = { getItem: () => null, setItem() {} };
+  let intersect, disconnected = false, checks = 0;
+  global.IntersectionObserver = class {
+    constructor(callback, { root, threshold }) {
+      assert.equal(root.className, 'quiz-workbench theory-workbench');
+      assert.equal(threshold, 1);
+      intersect = intersectionRatio => callback([{ intersectionRatio }]);
+    }
+    observe(node) { assert.equal(node.className, 'theory-end'); }
+    disconnect() { disconnected = true; }
+  };
+  global.window = { addEventListener() {}, classTime: { invoke: async (channel, payload) => {
+    if (channel === 'app:info') return { preview: true };
+    if (channel === 'student:current') return structuredClone(session);
+    if (channel === 'student:save') { updateCodes(session, payload.codes); return { session: structuredClone(session) }; }
+    if (channel === 'student:check') {
+      checks++;
+      const attempt = beginAttempt(session, problem.id), result = gradeQuiz(problem, sources(session, problem)[0].content, { passPercent: 100 });
+      finishAttempt(session, problem.id, attempt.id, result);
+      return { result, availability: { remaining: 0 } };
+    }
+    throw new Error(channel);
+  } } };
+  const { bootStudentWorkspace } = await import('../src/student-workspace.mjs');
+  await bootStudentWorkspace(monaco, host);
+  assert.ok(!host.find(node => node.tag === 'button' && node.textContent === '정답 확인'));
+  intersect(0); intersect(0.5);
+  await tick();
+  assert.equal(checks, 0);
+  intersect(1); intersect(1);
+  await tick();
+  assert.equal(checks, 1);
+  assert.equal(session.progress[problem.id].currentPassed, true);
+  assert.equal(disconnected, true);
+  assert.ok(host.find(node => node.textContent === '읽기 완료 · 정답 처리되었습니다.'));
 });
 
 test('학생: 보기 선택·빈칸 입력·단답 입력이 답안 값으로 바뀌고 [정답 확인]을 부른다', async t => {

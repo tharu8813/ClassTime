@@ -3,6 +3,7 @@ const REFERENCE_KINDS = new Set(['Method', 'Class', 'Interface', 'Struct', 'Enum
 
 export function setupCSharpCompletion(monaco, api) {
   let model = null, contextKey = null, active = false, reportStatus = () => {};
+  let opening = null;
   if (!registered.has(monaco)) {
     registered.add(monaco);
     monaco.languages.registerCompletionItemProvider('csharp', {
@@ -34,6 +35,7 @@ export function setupCSharpCompletion(monaco, api) {
   }
   return {
     async open(editorModel, libraries = [], nugetPackages = [], onStatus = () => {}, targetFramework = null) {
+      if (model === editorModel && (active || opening)) return;
       model = editorModel; active = false;
       reportStatus = onStatus;
       onStatus({ ready: false, reason: 'C# 자동완성 준비 중' });
@@ -42,17 +44,30 @@ export function setupCSharpCompletion(monaco, api) {
         nugetPackages.map(({ id, version }) => [id.toLowerCase(), version]).sort(),
         targetFramework
       ]);
+      let request;
       try {
-        const contextChanged = key !== contextKey;
-        const status = await api.invoke('csharp:completion:open', contextChanged
+        const contextChanged = key !== contextKey || opening;
+        opening = request = api.invoke('csharp:completion:open', contextChanged
           ? { libraries, nugetPackages, targetFramework } : {});
-        if (model !== editorModel || editorModel.isDisposed()) return;
+        const status = await request;
+        if (opening !== request || model !== editorModel || editorModel.isDisposed()) return;
         contextKey = key; active = !!status?.ready; onStatus(status);
       } catch (error) {
         if (model === editorModel && !editorModel.isDisposed()) onStatus({ ready: false, reason: error.message });
+      } finally {
+        if (opening === request) opening = null;
       }
     },
-    disposeModel() { model = null; active = false; },
-    dispose() { model = null; active = false; api.invoke('csharp:completion:close').catch(() => {}); }
+    async definition(currentModel, position, sources) {
+      if (model !== currentModel) return null;
+      await opening;
+      if (!active || model !== currentModel) return null;
+      const result = await api.invoke('csharp:completion:definition', {
+        source: currentModel.getValue(), offset: currentModel.getOffsetAt(position), sources
+      });
+      return model === currentModel ? result : null;
+    },
+    disposeModel() { model = null; active = false; opening = null; },
+    dispose() { this.disposeModel(); api.invoke('csharp:completion:close').catch(() => {}); }
   };
 }

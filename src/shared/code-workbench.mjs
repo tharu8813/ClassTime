@@ -7,24 +7,38 @@ import { syntaxDiagnostics } from '../language-assist.mjs';
 import { openAppSettings } from './app-settings.mjs';
 import { renderMarkdown } from './markdown.mjs';
 import { javaFileWarnings } from './java-source.mjs';
-import { editorStateKey, readEditorState, writeEditorState } from './editor-state.mjs';
+import { editorStateKey, readEditorState, readTutorHints, writeEditorState } from './editor-state.mjs';
 import { addStatementSplitter } from './ide-shell.mjs';
-import { showTutorComment, showTutorSelection } from './tutor-selection.mjs';
+import { createTutorWorkBatch, showTutorComment, showTutorSelection } from './tutor-selection.mjs';
+import { createSourceDefinitionLookup } from './source-definitions.mjs';
 
 const languages = { java: 'java', python: 'python', c: 'c', cpp: 'cpp', csharp: 'csharp' };
 const formattable = new Set(['java', 'c', 'cpp', 'csharp']);
+let nextJavaProjectId = 0;
 export { renderMarkdown } from './markdown.mjs';
 // `shell` is an optional IDE frame (src/shared/ide-shell.mjs). With it, file tabs, the
 // toolbar and the cursor position live in the real IDE chrome instead of inside the editor box.
-export function createCodeWorkbench(monaco, host, { problem, workspaceId = null, language = 'java', editable = true, shell = null,
+export function createCodeWorkbench(monaco, host, { problem, workspaceId = null, studentId = null, language = 'java', editable = true, shell = null,
   javaLsp = null, csharpLsp = null, libraries = [], nugetPackages = [], csharpTargetFramework = null,
-  fixedDescription = false, hideDescription = false, showEditor = () => {}, onFileSelected = () => {},
+  fixedDescription = false, hideDescription = false, showEditor = () => {}, isJavaAnalysisVisible = () => true, onFileSelected = () => {}, onCodeSelection,
   onChange = () => {}, onSave = () => {}, onRun, onCheck, onStop, runLabel = '실행', checkLabel = '정답 확인' }) {
   const settings = readIdeSettings(), models = new Map(), views = new Map(), markers = new Map(), disposables = [];
-  let selected = null, disposed = false, applying = false, clearTutorSelection, cancelTutorComment;
+  const javaProject = language === 'java' && javaLsp ? {
+    id: Date.now() + '-' + ++nextJavaProjectId, libraries, files: () => problem.files,
+    modelForPath: path => models.get(problem.files.find(file => file.path === path)?.id)
+  } : null;
+  let selected = null, disposed = false, applying = false, cancelTutorComment, activeTutorBatch;
+  let reference = null, referencePreview = null, definitionRequest = 0;
+  const tutorSelections = new Set();
+  const tutorHintQueue = [];
+  let playingTutorHint = false;
   const pendingTutorHints = new Map();
   const lifecycleWindow = window;
   const stateKey = editorStateKey(workspaceId, problem.id), savedView = readEditorState(stateKey, problem.files);
+  const tutorKey = stateKey && studentId ? `${stateKey}.clio.${JSON.stringify(studentId)}` : null;
+  const tutorHints = new Set(readTutorHints(tutorKey, problem.files));
+  const unmountedHints = new Set(tutorHints);
+  const saveTutorHints = () => writeEditorState(tutorKey, [...tutorHints]);
   let viewTimer = null;
   const outer = el('section', `code-workbench description-${settings.descriptionView}`);
   const toolbar = el('div', shell ? 'ide-toolbar' : 'run-toolbar');
@@ -81,14 +95,25 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     shell?.setStatus?.(slot, text, options);
   }
   const editor = monaco.editor.create(editorHost, { theme: applySyntaxTheme(monaco, settings), automaticLayout: true, insertSpaces: true,
-    scrollBeyondLastLine: false, renderLineHighlight: 'all', ...editorOptionsFor(settings, language) });
+    scrollBeyondLastLine: false, mouseWheelZoom: true, renderLineHighlight: 'all', ...editorOptionsFor(settings, language) });
+  const { CtrlCmd, Shift } = monaco.KeyMod;
+  const { Equal, Minus, NumpadAdd, NumpadSubtract } = monaco.KeyCode;
+  disposables.push(editor.addAction({
+    id: 'classtime-font-zoom-in', label: '편집기 글자 확대',
+    keybindings: [CtrlCmd | Equal, CtrlCmd | Shift | Equal, CtrlCmd | NumpadAdd],
+    run: () => editor.getAction('editor.action.fontZoomIn').run()
+  }), editor.addAction({
+    id: 'classtime-font-zoom-out', label: '편집기 글자 축소',
+    keybindings: [CtrlCmd | Minus, CtrlCmd | NumpadSubtract],
+    run: () => editor.getAction('editor.action.fontZoomOut').run()
+  }));
   function activateLanguageService() {
     const model = selected && models.get(selected.id);
     if (!model) return;
-    if (language === 'java' && javaLsp) javaLsp.open(model, state => {
+    if (javaProject && isJavaAnalysisVisible()) javaLsp.open(model, state => {
       shell?.setStatus?.('language', state?.ready ? 'Java 자동완성 연결됨' : '기본 Java 자동완성',
         { side: 'right', tone: state?.ready ? 'ok' : '' });
-    }, libraries);
+    }, javaProject, selected.path);
     if (language === 'csharp' && csharpLsp) csharpLsp.open(model, libraries, nugetPackages, state => {
       shell?.setStatus?.('language', state?.ready ? 'C# Roslyn 자동완성 연결됨' : `기본 C# 자동완성 · ${(state?.reason || 'Roslyn을 사용할 수 없음').slice(0, 100)}`,
         { side: 'right', tone: state?.ready ? 'ok' : 'warn' });
@@ -140,20 +165,30 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
       editorHost.hidden = view === 'tabs' && !descriptionSlot;
     }
   }
-  function select(file) {
-    if (selected !== file) { cancelTutorComment?.(); clearTutorSelection?.(); clearTutorSelection = undefined; }
-    if (selected) { rememberView(); views.set(selected.id, editor.saveViewState()); }
-    selected = file;
+  function modelFor(file) {
     if (!models.has(file.id)) {
       const model = monaco.editor.createModel(file.content, languages[language] || monacoLanguageId(language));
       models.set(file.id, model);
       disposables.push(model.onDidChangeContent(() => {
         file.content = model.getValue(); sourceDiagnostics(file);
+        onCodeSelection?.(null, file.path);
         if (!applying) onChange(file);
-        if (language === 'java' && selected?.id === file.id) javaLsp?.update(model);
+        if (file.path.endsWith('.java')) javaLsp?.update?.(javaProject);
       }));
     }
-    editor.setModel(models.get(file.id));
+    return models.get(file.id);
+  }
+  function select(file) {
+    definitionRequest++;
+    if (selected !== file) onCodeSelection?.(null);
+    if (selected !== file) cancelTutorComment?.();
+    if (selected) { rememberView(); views.set(selected.id, editor.saveViewState()); }
+    selected = file;
+    editor.setModel(modelFor(file));
+    reference?.tab.remove();
+    reference?.model.dispose();
+    referencePreview?.model.dispose();
+    reference = referencePreview = null;
     activateLanguageService();
     if (views.has(file.id)) editor.restoreViewState(views.get(file.id));
     else if (savedView.files[file.id]) {
@@ -178,11 +213,106 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
       child.setAttribute('aria-pressed', String(active));
     }
     onFileSelected(file);
-    const hint = pendingTutorHints.get(file.id);
-    if (hint) {
-      markTutorTab(file, null);
-      playTutorHint(hint.focus, hint.origin);
+    for (const hint of unmountedHints) if (hint.file === file.path) {
+      unmountedHints.delete(hint);
+      mountTutorHint(hint, undefined, undefined, true);
     }
+    const hints = pendingTutorHints.get(file.id);
+    if (hints) {
+      markTutorTab(file, null);
+      for (const hint of hints) playTutorHint(hint.focus, hint.origin);
+    }
+  }
+  if (monaco.languages?.registerDefinitionProvider && monaco.editor.registerEditorOpener) {
+    const definitions = createSourceDefinitionLookup(language);
+    const service = language === 'java' ? javaLsp : language === 'csharp' ? csharpLsp : null;
+    function localLinks(matches) {
+      return matches.map(({ file, offset, length }) => {
+        const destination = modelFor(file);
+        const start = destination.getPositionAt(offset), end = destination.getPositionAt(offset + length);
+        return { uri: destination.uri, range: { startLineNumber: start.lineNumber, startColumn: start.column,
+          endLineNumber: end.lineNumber, endColumn: end.column } };
+      });
+    }
+    async function serviceDefinition(file, model, position, token, local) {
+      const request = ++definitionRequest, version = model.getVersionId?.();
+      let result;
+      const sources = language === 'csharp' ? problem.files.filter(item => item !== file).map(item => item.content) : undefined;
+      try { result = await service.definition(model, position, sources); }
+      catch (_) { result = null; }
+      if (disposed || token?.isCancellationRequested || request !== definitionRequest
+        || model !== editor.getModel() || version !== model.getVersionId?.()) return [];
+      if (!result) return localLinks(local);
+      if (result.path) {
+        const file = problem.files.find(item => item.path === result.path);
+        if (!file) return [];
+        const target = modelFor(file);
+        return [{ uri: target.uri, range: target.validateRange?.(result.range) || result.range }];
+      }
+      if (referencePreview?.id !== result.id || referencePreview?.content !== result.content) {
+        referencePreview?.model.dispose();
+        const preview = monaco.editor.createModel(result.content, languages[language]);
+        referencePreview = { ...result, model: preview };
+      }
+      const target = referencePreview.model;
+      return [{ uri: target.uri, range: target.validateRange?.(result.range) || result.range }];
+    }
+    disposables.push(monaco.languages.registerDefinitionProvider(languages[language] || monacoLanguageId(language), {
+      provideDefinition(model, position, token) {
+        const file = problem.files.find(item => models.get(item.id) === model);
+        if (!file) return [];
+        const local = definitions(problem.files, file, model.getOffsetAt(position));
+        if (service?.definition && (!local.length || (language === 'java' && service.isActive?.()))) {
+          return serviceDefinition(file, model, position, token, local);
+        }
+        return localLinks(local);
+      }
+    }));
+    disposables.push(monaco.editor.registerEditorOpener({
+      openCodeEditor(source, uri, selection) {
+        if (source !== editor || disposed) return false;
+        if (referencePreview?.model.uri.toString() === uri.toString()) {
+          saveView();
+          if (selected) views.set(selected.id, editor.saveViewState());
+          cancelTutorComment?.();
+          selected = null;
+          reference = referencePreview;
+          referencePreview = null;
+          const tab = action('', () => editor.focus?.(), 'file-tab');
+          tab.append(svgIcon('lock'), el('span', 'file-tab-label', reference.name));
+          tab.title = reference.name + ' · 외부 참조 · 읽기 전용';
+          tab.setAttribute('aria-label', tab.title);
+          for (const child of tabs.children) {
+            child.classList.toggle('selected', false);
+            child.setAttribute('aria-pressed', 'false');
+          }
+          tab.classList.add('selected');
+          tab.setAttribute('aria-pressed', 'true');
+          tabs.append(tab);
+          reference.tab = tab;
+          editor.updateOptions({ readOnly: true });
+          editor.setModel(reference.model);
+          sourceWarning.hidden = true;
+          report(tab.title, 'file', { tone: 'warn' });
+          if (shell?.breadcrumb) {
+            clear(shell.breadcrumb);
+            shell.breadcrumb.append(el('span', '', '외부 참조'), svgIcon('right', 'crumb-arrow'), el('span', '', reference.name));
+          }
+        } else {
+          const file = problem.files.find(item => models.get(item.id)?.uri.toString() === uri.toString());
+          if (!file || file === selected) return false;
+          select(file);
+        }
+        if (selection && 'endLineNumber' in selection) {
+          editor.setSelection(selection);
+          editor.revealRangeInCenter?.(selection);
+        } else if (selection) {
+          editor.setPosition(selection);
+          editor.revealPositionInCenter?.(selection);
+        }
+        return true;
+      }
+    }));
   }
   for (const file of problem.files) {
     const button = action('', () => select(file), 'file-tab');
@@ -270,6 +400,20 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
       editor.focus?.();
     }
   })));
+  if (onCodeSelection && editor.onDidChangeCursorSelection) disposables.push(editor.onDidChangeCursorSelection(({ selection, source }) => {
+    const model = editor.getModel();
+    if (!selected || model !== models.get(selected.id) || selection.isEmpty()) { onCodeSelection(null); return; }
+    if (source !== 'mouse' && source !== 'keyboard') return;
+    const crlf = model.getEOL() === '\r\n';
+    const start = model.getOffsetAt(selection.getStartPosition()) - (crlf ? selection.startLineNumber - 1 : 0);
+    const end = model.getOffsetAt(selection.getEndPosition()) - (crlf ? selection.endLineNumber - 1 : 0);
+    const compact = model.getValueInRange(selection).trim().replace(/\s+/g, ' ');
+    onCodeSelection({
+      file: selected.path, start, end, firstLine: selection.startLineNumber,
+      lastLine: selection.endLineNumber - Number(selection.endColumn === 1 && selection.endLineNumber > selection.startLineNumber),
+      preview: compact.length > 96 ? `${compact.slice(0, 96)}…` : compact
+    });
+  }));
   disposables.push(editor.onDidChangeCursorPosition(event => {
     scheduleView();
     shell?.setStatus?.('cursor', `줄 ${event.position.lineNumber}, 열 ${event.position.column}`, { side: 'right' });
@@ -291,7 +435,11 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     const file = problem.files.find(item => item.id === fileId);
     if (!file) return;
     const model = models.get(fileId);
-    if (!model) { file.content = content; return; }
+    if (!model) {
+      file.content = content;
+      if (file.path.endsWith('.java')) javaLsp?.update?.(javaProject);
+      return;
+    }
     if (model.getValue() === content) { file.content = content; return; }
     applying = true;
     try { model.setValue(content); }
@@ -301,7 +449,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   }
   function markTutorTab(file, hint) {
     const tab = [...tabs.children].find(child => child.dataset.fileId === file.id);
-    if (hint) pendingTutorHints.set(file.id, hint);
+    if (hint) pendingTutorHints.set(file.id, [...(pendingTutorHints.get(file.id) || []), hint]);
     else pendingTutorHints.delete(file.id);
     tab?.classList.toggle('has-clio-hint', !!hint);
     if (hint) {
@@ -317,20 +465,88 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     showEditor();
     if (editorHost.hidden) { editorHost.hidden = false; editor.layout(); }
   }
-  function playTutorHint(focus, origin, initialPoint) {
+  function playTutorHint(focus, origin, initialPoint, batch) {
     const model = editor.getModel(), range = tutorRange(model, focus);
-    if (!range) return false;
+    if (!range) {
+      if (tutorHints.delete(focus)) saveTutorHints();
+      return false;
+    }
     cancelTutorComment?.();
     showTutorEditor();
-    clearTutorSelection?.();
-    clearTutorSelection = showTutorSelection(editor, monaco, model, range, origin, initialPoint);
+    for (const entry of tutorSelections) {
+      if (sameTutorHint(entry.hint, focus)) { editor.revealRangeInCenterIfOutsideViewport(range, monaco.editor.ScrollType.Immediate); return true; }
+    }
+    if (batch) return new Promise(resolve => {
+      if (!mountTutorHint(focus, origin, initialPoint, false, batch, resolve)) resolve(false);
+    });
+    if (playingTutorHint || activeTutorBatch) {
+      tutorHints.add(focus);
+      saveTutorHints();
+      if (!tutorHintQueue.some(hint => sameTutorHint(hint.focus, focus))) tutorHintQueue.push({ focus, origin });
+      return true;
+    }
+    return mountTutorHint(focus, origin, initialPoint);
+  }
+  function sameTutorHint(a, b) {
+    return ['file', 'startLine', 'startColumn', 'endLine', 'endColumn', 'source'].every(key => a[key] === b[key]) &&
+      (!b.note || a.note === b.note);
+  }
+  function mountTutorHint(hint, origin, initialPoint, restore = false, batch, complete) {
+    const model = editor.getModel(), range = tutorRange(model, hint);
+    if (!range) { tutorHints.delete(hint); saveTutorHints(); return false; }
+    tutorHints.add(hint);
+    saveTutorHints();
+    if (!restore && !batch) playingTutorHint = true;
+    const entry = { hint, clear: showTutorSelection(editor, monaco, model, range, origin, initialPoint, hint.note,
+      () => {
+        tutorSelections.delete(entry);
+        if (!disposed) { tutorHints.delete(hint); saveTutorHints(); }
+      }, () => { if (batch) complete(true); else if (!restore) queueMicrotask(() => {
+        playingTutorHint = false;
+        drainTutorHints();
+      }); }, {
+        restore, batch, noteOffset: hint.noteOffset, noteSize: hint.noteSize,
+        onRangeChange: (start, end) => {
+          Object.assign(hint, { startLine: start.lineNumber, startColumn: start.column, endLine: end.lineNumber, endColumn: end.column });
+          saveTutorHints();
+        },
+        onNoteMove: offset => { hint.noteOffset = offset; saveTutorHints(); },
+        onNoteResize: size => { hint.noteSize = size; saveTutorHints(); },
+        onNoteClose: () => { delete hint.note; delete hint.noteOffset; delete hint.noteSize; saveTutorHints(); }
+      }) };
+    tutorSelections.add(entry);
     return true;
   }
-  function applyTutorComment(comment, focus, origin) {
+  function drainTutorHints() {
+    while (!disposed && !activeTutorBatch && !playingTutorHint && tutorHintQueue.length) {
+      const next = tutorHintQueue.shift();
+      focusTutorCode(next.focus, false, next.origin);
+    }
+  }
+  function beginTutorWork(origin) {
+    const batch = createTutorWorkBatch(origin);
+    activeTutorBatch = batch;
+    const finish = batch.finish;
+    batch.finish = async () => {
+      await finish();
+      if (activeTutorBatch === batch) activeTutorBatch = undefined;
+      drainTutorHints();
+    };
+    return batch;
+  }
+  /** The comment Clio just committed glows for a moment so the student sees what changed. */
+  function flashTutorLine(lineNumber) {
+    const flash = editor.createDecorationsCollection?.([{
+      range: new monaco.Range(lineNumber, 1, lineNumber, 1),
+      options: { isWholeLine: true, className: 'clio-line-flash', linesDecorationsClassName: 'clio-line-flash-gutter' }
+    }]);
+    if (flash) setTimeout(() => flash.clear(), 1800);
+  }
+  function applyTutorComment(comment, focus, origin, batch) {
     const location = comment.location;
     const file = problem.files.find(item => item.path === location.file);
     if (!file || file.readOnly || disposed || cancelTutorComment) return Promise.resolve(null);
-    if (file !== selected) { markTutorTab(file, null); select(file); }
+    if (file !== selected) select(file);
     const model = editor.getModel(), range = tutorRange(model, location);
     if (!range) return Promise.resolve(null);
     const localFocus = focus?.file === file.path ? tutorRange(model, focus) : null;
@@ -345,7 +561,6 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     const tokens = monaco.editor.tokenize([...lines.slice(0, lineNumber - 1), line].join('\n'), model.getLanguageId()).at(-1) || [];
     if (!tokens.findLast(token => token.offset <= indent.length)?.type.startsWith('comment')) return Promise.resolve(null);
     showTutorEditor();
-    clearTutorSelection?.(); clearTutorSelection = undefined;
     return new Promise(resolve => {
       const version = model.getVersionId();
       const edit = model.onDidChangeContent(() => cancelTutorComment?.());
@@ -356,6 +571,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
         const applied = editor.executeEdits('classtime-clio-comment', [{ range: new monaco.Range(lineNumber, 1, lineNumber, 1), text: line + model.getEOL() }]);
         if (!applied) { resolve(null); return; }
         editor.pushUndoStop();
+        flashTutorLine(lineNumber);
         let next = focus;
         if (localFocus) {
           const startLine = focus.startLine + Number(focus.startLine >= lineNumber);
@@ -365,26 +581,30 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
           playTutorHint(next, origin, point);
         } else if (focus?.file === file.path) next = undefined;
         else if (focus) focusTutorCode(focus, false, origin);
-        resolve({ focus: next });
-      });
+        resolve({ focus: next, insertedLine: line });
+      }, batch);
       cancelTutorComment = () => {
         cancelTutorComment = undefined;
         edit.dispose(); stop(); resolve(null);
       };
     });
   }
-  function focusTutorCode(focus, replay = false, origin) {
+  function focusTutorCode(focus, replay = false, origin, batch) {
     const file = problem.files.find(item => item.path === focus.file);
     if (!file || disposed) return false;
+    focus = [...tutorHints].find(hint => sameTutorHint(hint, focus)) || { ...focus };
     if (file !== selected) {
-      if (!replay) { markTutorTab(file, { focus, origin }); return true; }
-      markTutorTab(file, null);
+      if (!replay && !batch) {
+        tutorHints.add(focus); saveTutorHints();
+        if (!pendingTutorHints.get(file.id)?.some(hint => hint.focus === focus)) markTutorTab(file, { focus, origin });
+        return true;
+      }
       select(file);
     }
-    return playTutorHint(focus, origin);
+    return playTutorHint(focus, origin, undefined, batch);
   }
-  return { editor, toolbar, settings, selectFile: select, setFileContent, toggleDescriptionView, refreshDescription,
-    applyTutorComment, focusTutorCode, activeFile: () => selected?.path,
+  return { editor, toolbar, settings, selectFile: select, setFileContent, toggleDescriptionView, refreshDescription, activateLanguageService,
+    applyTutorComment, focusTutorCode, beginTutorWork, activeFile: () => selected?.path,
     setCheckLabel(label) {
       const check = toolbarKeys.find(entry => entry.command === 'check');
       if (check) { check.caption.textContent = label; updateToolbarKeys(); }
@@ -434,16 +654,19 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   }, dispose() {
     if (disposed) return; saveView(); disposed = true;
     cancelTutorComment?.();
-    clearTutorSelection?.();
+    for (const selection of tutorSelections) selection.clear();
+    activeTutorBatch?.cancel();
+    tutorHintQueue.length = 0;
     unregisterPaletteFiles?.();
     releaseDescriptionPane?.();
     releaseStatementSplit?.();
     stopSettings();
-    if (language === 'java') javaLsp?.disposeModel();
+    if (javaProject) javaLsp.disposeModel(javaProject);
     if (language === 'csharp') csharpLsp?.disposeModel();
     lifecycleWindow.removeEventListener?.('beforeunload', saveView);
     commandIds.forEach(d => d.dispose()); disposables.forEach(d => d.dispose());
     editor.dispose(); models.forEach(m => m.dispose());
+    reference?.model.dispose(); referencePreview?.model.dispose();
     if (shell?.tabStrip) clear(shell.tabStrip);
     // The next problem may have no code editor (객관식·빈칸·단답형): drop this editor's status items.
     for (const id of ['file', 'language', 'cursor', 'diagnostics']) shell?.setStatus?.(id, null);

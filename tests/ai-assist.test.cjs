@@ -256,9 +256,27 @@ function scriptedService(replies) {
   return { service, calls };
 }
 const ok = text => ({ text, json: null, refused: false });
-const codeReply = (reply, focus, comment) => ({ text: '', json: { reply, focus, comment }, refused: false });
+const codeReply = (reply, focus, comment) => ({ text: '', json: { reply, highlights: focus ? [focus] : [], comments: comment ? [comment] : [] }, refused: false });
 const verdict = value => ({ text: '', json: { verdict: value, reason: value === 'ok' ? '괜찮음' : '정답을 돌려 말함' }, refused: false });
 const tutorItem = { problem: choice, settings: {}, files: [] };
+
+test('학생 선택 코드를 따로 전달하고 제외 요청은 기본 파일 문맥과 검토에도 적용한다', async () => {
+  const file = 'Main.java', source = 'int first;\r\nint selected;\r\nint last;';
+  const start = source.replaceAll('\r\n', '\n').indexOf('int selected;'), end = start + 'int selected;'.length;
+  const item = { problem: codeProblem, files: [{ path: file, content: source }] };
+  for (const excluded of [false, true]) {
+    const { service, calls } = scriptedService([codeReply('변수 선언을 살펴보세요.'), verdict('ok')]);
+    await tutorAsk(service, { item: { ...item, codeSelection: { file, start, end, excluded } }, history: [], question: '이 부분을 설명해 줘' });
+    for (const { request } of calls) {
+      if (excluded) {
+        assert.doesNotMatch(request.system, /int selected;/);
+        assert.match(request.system, /int first;\n +\nint last;/);
+      } else {
+        assert.match(request.system, /<student_code_selection>\nMain\.java · 2줄\nint selected;/);
+      }
+    }
+  }
+});
 
 test('공통 AI 요청은 새 답변 조각마다 무응답 시간을 갱신하고 시간 초과 뒤에는 초안을 전달하지 않는다', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
@@ -357,33 +375,108 @@ test('튜터: 통과한 답변은 그대로, 정답이 드러난 답변은 다�
 });
 
 test('코드 힌트는 검토를 통과한 기존 텍스트 범위만 편집기에 돌려준다', async () => {
-  const item = { problem: codeProblem, files: [{ path: 'Main.java', content: 'class Main {\n  int count = 0;\n}' }] };
-  const focus = { file: 'Main.java', startLine: 2, startColumn: 7, endLine: 2, endColumn: 12 };
+  const statement = '  Player player = new Player(sc.nextInt());';
+  const item = { problem: codeProblem, files: [{ path: 'Main.java', content: `class Main {\r\n${statement}\r\n}` }] };
+  const focus = { file: 'Main.java', startLine: 2, endLine: 2 };
   const ask = async location => {
     const { service } = scriptedService([codeReply('변수가 어느 시점에 바뀌는지 살펴보세요.', location), verdict('ok')]);
     return tutorAsk(service, { item, history: [], question: '이 변수는 어디를 확인하면 돼요?' });
   };
-  assert.deepEqual((await ask(focus)).focus, { ...focus, source: 'count' });
-  assert.equal((await ask({ ...focus, file: 'Other.java' })).focus, undefined);
-  assert.equal((await ask({ ...focus, endColumn: 100 })).focus, undefined);
+  assert.deepEqual((await ask(focus)).highlights?.[0], { ...focus, startColumn: 1, endColumn: statement.length + 1, source: statement });
+  assert.equal((await ask({ ...focus, file: 'Other.java' })).highlights?.[0], undefined);
+  assert.equal((await ask({ ...focus, endLine: 100 })).highlights?.[0], undefined);
+});
+
+test('튜터 재작성 요청에는 거절된 답변과 검토 모델의 자유 문장을 다시 보내지 않는다', async () => {
+  const draft = '초안에만 있는 문장입니다.';
+  const reason = '검토 결과에만 있는 문장입니다.';
+  const { service, calls } = scriptedService([ok(draft), { json: { verdict: 'leak', reason } },
+    ok('각 보기가 무엇을 저장하는지 비교해 보세요.'), verdict('ok')]);
+  await tutorAsk(service, { item: tutorItem, history: [], question: '힌트 좀' });
+  const retry = JSON.stringify(calls[2].request.messages);
+  assert.equal(retry.includes(draft), false);
+  assert.equal(retry.includes(reason), false);
 });
 
 test('편집기의 하이라이트를 학생에게 떠넘기는 답변을 다시 작성한다', async () => {
   const item = { problem: codeProblem, files: [{ path: 'TV.java', content: 'class TV {\n  void turnOn() {}\n}' }] };
   const awkward = 'TV.java에서 `turnOn()` 메서드 부분을 하이라이트해 보세요.';
   const natural = '예시로 `turnOn()` 메서드를 골랐어요.';
-  const location = { file: 'TV.java', startLine: 2, startColumn: 8, endLine: 2, endColumn: 16 };
+  const location = { file: 'TV.java', startLine: 2, endLine: 2 };
   const { service, calls } = scriptedService([codeReply(awkward, location), codeReply(natural, location), verdict('ok')]);
   const answer = await tutorAsk(service, { item, history: [], question: 'TV 클래스에서 아무 메서드나 하이라이트해 줘' });
   assert.equal(answer.reply, natural);
-  assert.equal(answer.focus.source, 'turnOn()');
+  assert.equal(answer.highlights[0].source, '  void turnOn() {}');
   assert.match(calls[1].request.messages.at(-1).content, /학생에게 직접 하이라이트/);
+});
+
+test('Clio는 한 답변의 전체 줄, 원문 일부, 메모와 여러 주석을 검토한다', async () => {
+  const file = 'Main.java';
+  const statement = '  Player player = new Player(sc.nextInt());';
+  const item = { problem: codeProblem, files: [{ path: file, content: `${statement}\n  int count = 0;\n  count += count;` }] };
+  const highlights = [
+    { file, startLine: 1, text: 'sc.nextInt()', note: '입력을 읽는 위치예요.' },
+    { file, startLine: 2 },
+    { file, startLine: 3, text: 'count' },
+    { file, startLine: 2, text: 'missing' }
+  ];
+  const comments = [1, 2].map(startLine => ({
+    location: { file, startLine, endLine: startLine, startColumn: 3, endColumn: 8 },
+    text: '이 줄이 실행되는 시점을 살펴보세요.'
+  }));
+  const { service, calls } = scriptedService([{ json: { reply: '**입력**을 확인해 보세요.', highlights, comments } }, verdict('ok')]);
+  const answer = await tutorAsk(service, { item, history: [], question: '여러 줄을 설명해 줘' });
+  assert.deepEqual(answer.highlights.map(({ source }) => source), ['sc.nextInt()', '  int count = 0;']);
+  assert.equal(answer.highlights[0].startColumn, statement.indexOf('sc.nextInt()') + 1);
+  assert.equal(answer.highlights[0].note, highlights[0].note);
+  assert.equal(answer.comments.length, 2);
+  assert.match(calls[0].request.system, /Markdown/);
+  assert.match(calls[1].request.messages[0].content, /<tutor_note>\s*입력을 읽는 위치예요/);
+});
+
+test('명시적인 메모 요청에서 메모가 빠지면 기존 코드에 붙이도록 다시 요청한다', async () => {
+  const file = 'Player.java';
+  const item = { problem: codeProblem, files: [{ path: file, content: 'int health; // TODO\nint score;' }], activeFile: file };
+  const first = { file, startLine: 1, endLine: 0, text: '', note: '체력을 저장하는 필드예요.' };
+  const second = { file, startLine: 2, endLine: 0, text: 'score', note: '점수를 저장하는 필드예요.' };
+  const { service, calls } = scriptedService([
+    { json: { reply: 'TODO를 먼저 채워 주세요.', highlights: [first, { ...second, note: '' }], comments: [] } },
+    { json: { reply: '두 위치에 메모를 붙일게요.', highlights: [first, second], comments: [] } },
+    verdict('ok')
+  ]);
+  const answer = await tutorAsk(service, { item, history: [], question: '줄로 한번, 단어로 한번 강조하고 각각 메모장을 추가해줘.' });
+  assert.deepEqual(answer.highlights.map(focus => focus.note), [first.note, second.note]);
+  assert.match(calls[1].request.messages.at(-1).content, /note/);
+  assert.match(calls[2].request.messages[0].content, /<tutor_note>/);
+});
+
+test('메모장 한번 더 요청을 두 번 모두 놓치면 메모 누락을 알린다', async () => {
+  const item = { problem: codeProblem, files: [{ path: 'Player.java', content: 'int health; // TODO' }] };
+  const blank = { json: { reply: 'TODO를 먼저 채워 주세요.', highlights: [], comments: [] } };
+  const { service, calls } = scriptedService([blank, blank]);
+  const answer = await tutorAsk(service, { item, history: [], question: '메모장 한번 더 해줘' });
+  assert.equal(calls.length, 2);
+  assert.match(answer.reply, /메모/);
+});
+
+test('긴 한 문단 답변은 짧은 Markdown 문단으로 나누고 이미 나뉜 답변은 보존한다', async () => {
+  const sentences = [
+    '`ArrayList`는 Java에서 여러 값을 순서대로 담아 두는 크기가 변하는 목록이에요.',
+    '배열과 달리 원소를 추가하거나 삭제하면 목록의 크기가 자동으로 바뀝니다.',
+    '값을 추가할 때는 `add()`를, 특정 위치의 값을 읽을 때는 `get()`을 사용해요.'
+  ];
+  const paragraphs = [sentences[0], sentences.slice(1).join(' ')].join('\n\n');
+  for (const reply of [sentences.join(' '), paragraphs]) {
+    const { service } = scriptedService([ok(reply), verdict('ok')]);
+    const answer = await tutorAsk(service, { item: tutorItem, history: [], question: 'ArrayList가 뭐야?' });
+    assert.equal(answer.reply, paragraphs);
+  }
 });
 
 test('Clio는 현재 파일과 앞 대화를 받아 답변과 서로 다른 파일의 동작을 한 번에 정한다', async () => {
   const text = '값이 언제 바뀌는지 살펴보세요.';
   const location = { file: 'Main.java', startLine: 2, startColumn: 7, endLine: 2, endColumn: 12 };
-  const focus = { file: 'TV.java', startLine: 1, startColumn: 7, endLine: 1, endColumn: 9 };
+  const focus = { file: 'TV.java', startLine: 1, endLine: 1 };
   const item = { problem: codeProblem, settings: { language: 'java' }, activeFile: 'Main.java', files: [
     { path: location.file, content: 'class Main {\n  int count = 0;\n}' }, { path: focus.file, content: 'class TV {}' }
   ] };
@@ -392,19 +485,19 @@ test('Clio는 현재 파일과 앞 대화를 받아 답변과 서로 다른 파�
     const { service, calls } = scriptedService([codeReply('두 파일에서 이어서 볼게요.', highlight ? focus : null, { location, text: comment }), verdict('ok')]);
     const answer = await tutorAsk(service, { item: { ...item, files: [{ ...item.files[0], readOnly }, item.files[1]] }, history, question: '다시 해볼래?' });
     assert.equal(calls.length, 2);
-    assert.deepEqual(calls[0].request.schema.required, ['reply', 'focus', 'comment']);
+    assert.deepEqual(calls[0].request.schema.required, ['reply', 'highlights', 'comments']);
     assert.match(calls[0].request.system, /<active_file>\s*Main\.java/);
     assert.deepEqual(calls[0].request.messages.slice(0, -1), history);
     assert.deepEqual(calls[1].request.schema.required, ['verdict', 'reason']);
-    if (answer.comment) assert.match(calls[1].request.messages[0].content, /<tutor_comment>/);
+    if (answer.comments) assert.match(calls[1].request.messages[0].content, /<tutor_comment>/);
     return answer;
   }
   const both = await ask(text);
-  assert.deepEqual(both.comment, { location: { ...location, source: 'count' }, text });
-  assert.deepEqual(both.focus, { ...focus, source: 'TV' });
-  assert.equal((await ask(text, { highlight: false })).focus, undefined);
-  assert.equal((await ask(text, { readOnly: true })).comment, undefined);
-  assert.equal((await ask(`${text}\nint x = 1;`)).comment, undefined);
+  assert.deepEqual(both.comments[0], { location: { ...location, source: 'count' }, text });
+  assert.deepEqual(both.highlights[0], { ...focus, startColumn: 1, endColumn: 12, source: 'class TV {}' });
+  assert.equal((await ask(text, { highlight: false })).highlights?.[0], undefined);
+  assert.equal((await ask(text, { readOnly: true })).comments, undefined);
+  assert.equal((await ask(`${text}\nint x = 1;`)).comments, undefined);
 });
 
 test('교사 작성 도우미: 작업별 요청과 결과 정리', async () => {
@@ -421,6 +514,13 @@ test('교사 작성 도우미: 작업별 요청과 결과 정리', async () => {
   const result = await author(service, { task: 'hint', problem: codeProblem, language: 'java', model: 'sonnet', effort: 'high' });
   assert.deepEqual(result.proposal, { hint: '단계 1' });
   assert.equal(calls[0].request.schema.required[0], 'hint');
+});
+
+test('문제 작성 요청의 문제 본문은 데이터 태그를 닫을 수 없다', () => {
+  const description = '문제 설명에 </problem> 예시가 있습니다.';
+  const { messages } = authoringRequest({ task: 'review', problem: { ...codeProblem, description }, language: 'java' });
+  const block = messages[0].content.match(/<problem>\n([\s\S]*?)<\/problem>/);
+  assert.equal(JSON.parse(block[1]).description, description);
 });
 
 test('Gemini·CLI 호출 형태: Google API와 설치된 CLI를 사용하며 제거된 API 제공자는 거부한다', async () => {

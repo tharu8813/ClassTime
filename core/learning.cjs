@@ -55,7 +55,7 @@ function updateCodes(session, codes) {
 }
 function availability(session, problemId) {
   const { problem, progress, settings } = locate(session, problemId);
-  const remaining = Math.max(0, settings.attemptLimit - progress.used);
+  const remaining = problem.type === 'theory' ? Number(!progress.currentPassed) : Math.max(0, settings.attemptLimit - progress.used);
   const bonus = !remaining && progress.everPassed && progress.lastPassedHash !== sourceHash(solutionFiles(session, problem)) && !progress.bonusUsed;
   return { remaining, bonus, pending: progress.attempts.some(a => a.status === 'pending'), canCheck: progress.unlocked && (remaining > 0 || bonus) };
 }

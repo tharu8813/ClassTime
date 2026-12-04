@@ -274,9 +274,17 @@ async function registerHandlers() {
     version: app.getVersion(), toolchainStatus, getWorkspaceFilename: () => { try { return workspaceApi?.getFilename(); } catch { return null; } } });
   fileDialogs = settingsService.dialogs;
   await initToolchains();
+  javaLanguageServer = new JavaLanguageServer({ userData: app.getPath('userData'), packaged: app.isPackaged,
+    resourcePath: process.resourcesPath, projectPath: path.resolve(__dirname, '..') });
+  ipcMain.handle('java:lsp:status', () => javaLanguageServer.status());
+  ipcMain.handle('java:lsp:open', (_event, data) => javaLanguageServer.open(data));
+  ipcMain.handle('java:lsp:complete', (_event, data) => javaLanguageServer.complete(data));
+  ipcMain.handle('java:lsp:definition', (_event, data) => javaLanguageServer.definition(data));
+  ipcMain.handle('java:lsp:close', (_event, data) => javaLanguageServer.closeDocument(data));
   csharpCompletion = new CSharpCompletionServer({ userData: app.getPath('userData'), getToolchains });
   ipcMain.handle('csharp:completion:open', (_event, data) => csharpCompletion.open(data));
   ipcMain.handle('csharp:completion:complete', (_event, data) => csharpCompletion.complete(data));
+  ipcMain.handle('csharp:completion:definition', (_event, data) => csharpCompletion.definition(data));
   ipcMain.handle('csharp:completion:close', () => { csharpCompletion.close(); return true; });
   // Eclipse / Visual Studio projects for problems solved in an external IDE (docs/COMPETITION_DESIGN.md §3).
   externalIde = require('./external-ide-ipc.cjs').createExternalIdeService({
@@ -376,11 +384,6 @@ async function registerHandlers() {
       const safe = result.studentName.replace(/[^\p{L}\p{N}_-]/gu, '_').slice(0, 60);
       return chooseSave('classresult', `${safe}_제출.classresult`, result);
     });
-    ipcMain.handle('java:lsp:status', () => javaLanguageServer.status());
-    ipcMain.handle('java:lsp:open', (_event, data) => javaLanguageServer.open(data?.text, data?.libraries));
-    ipcMain.handle('java:lsp:change', (_event, data) => javaLanguageServer.change(data?.text));
-    ipcMain.handle('java:lsp:complete', (_event, data) => javaLanguageServer.complete(data));
-    ipcMain.handle('java:lsp:close', () => javaLanguageServer.closeDocument());
   } else {
     workspaceApi = require('./workspace-ipc.cjs').registerWorkspaceHandlers(ipcMain, fileDialogs, getToolchains, app.getPath('userData'), undefined, externalIde, dbService, require('electron').shell, keyring);
     const gradebook = require('./gradebook-ipc.cjs').registerGradebookHandlers(ipcMain, fileDialogs, workspaceApi, getToolchains, dbService, keyring, app.getPath('userData'));
@@ -516,10 +519,6 @@ app.whenReady().then(async () => {
     } catch { return new Response('Bad request', { status: 400 }); }
   });
   configureOffline();
-  if (ROLE === 'student') {
-    javaLanguageServer = new JavaLanguageServer({ userData: app.getPath('userData'), packaged: app.isPackaged,
-      resourcePath: process.resourcesPath, projectPath: path.resolve(__dirname, '..') });
-  }
   await registerHandlers();
   const win = mainWindow = new BrowserWindow({
     width: 1380, height: 900, minWidth: 960, minHeight: 640, backgroundColor: '#1e1e1e', ...windowChrome(),

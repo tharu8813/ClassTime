@@ -191,60 +191,73 @@ function inferValue(expr) {
 }
 function indentOf(line) { return line.match(/^[ \t]*/)[0].replace(/\t/g, '    ').length; }
 function analyzePython(masked) {
-  const lines = masked.split('\n'), parents = new Map([[0, -1]]), classes = new Map(), symbols = [], functions = [];
+  const lines = masked.split('\n'), parents = new Map([[0, -1]]), classes = new Map(), symbols = [], functions = [], lineScopes = new Map();
   const stack = [{ indent: -1, id: 0, kind: 'module', name: '' }];
-  let nextId = 1, scope = 0;
+  let nextId = 1, scope = 0, nextLine = 0;
   for (const line of lines) {
+    const lineStart = nextLine;
+    nextLine += line.length + 1;
     const blank = !line.trim();
     if (!blank) while (stack.length > 1 && indentOf(line) <= stack.at(-1).indent) stack.pop();
     scope = stack.at(-1).id;
+    lineScopes.set(lineStart, scope);
     if (blank) continue;
     const code = line.trim();
-    const classMatch = code.match(/^class\s+([A-Za-z_]\w*)(?:\(([^)]*)\))?/);
-    const defMatch = code.match(/^def\s+([A-Za-z_]\w*)\s*\(([^)]*)\)/);
+    const codeStart = lineStart + line.length - line.trimStart().length;
+    const nameAt = (match, group = 1) => codeStart + match.indices[group][0];
+    const classMatch = code.match(/^class\s+([A-Za-z_]\w*)(?:\(([^)]*)\))?/d);
+    const defMatch = code.match(/^(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(([^)]*)\)/d);
     if (classMatch) {
       const id = nextId++, parent = (classMatch[2] || '').split(',')[0].trim();
       parents.set(id, scope);
       classes.set(classMatch[1], { name: classMatch[1], scope: id, parent, fields: [], methods: [] });
-      symbols.push({ name: classMatch[1], type: 'class', kind: 'Class', scope });
+      symbols.push({ name: classMatch[1], type: 'class', kind: 'Class', scope, nameOffset: nameAt(classMatch) });
       stack.push({ indent: indentOf(line), id, kind: 'class', name: classMatch[1] });
     } else if (defMatch) {
       const params = defMatch[2].split(',').map(part => part.trim().split('=')[0].trim().replace(/^\*+/, '')).filter(name => /^[A-Za-z_]\w*$/.test(name));
       const owner = stack.at(-1).kind === 'class' ? stack.at(-1).name : '';
       const id = nextId++;
       parents.set(id, scope);
-      symbols.push({ name: defMatch[1], type: '', kind: owner ? 'Method' : 'Function', scope, params, owner });
+      symbols.push({ name: defMatch[1], type: '', kind: owner ? 'Method' : 'Function', scope, params, owner, nameOffset: nameAt(defMatch) });
       functions.push({ name: defMatch[1], params: params.map(name => ({ name, type: name === 'self' ? owner : '' })) });
       if (owner && classes.has(owner)) classes.get(owner).methods.push({ name: defMatch[1], params: params.filter(name => name !== 'self') });
-      for (const name of params) symbols.push({ name, type: name === 'self' ? owner : '', kind: 'Parameter', scope: id });
+      for (const param of defMatch[2].matchAll(/(?:^|,)\s*\**([A-Za-z_]\w*)(?:\s*:\s*([A-Za-z_]\w*))?/dg)) {
+        const [, name, type] = param;
+        symbols.push({ name, type: name === 'self' ? owner : type || '', kind: 'Parameter', scope: id, nameOffset: nameAt(defMatch, 2) + param.indices[1][0] });
+      }
       stack.push({ indent: indentOf(line), id, kind: 'def', name: defMatch[1] });
     } else {
-      const selfAssign = code.match(/^self\.([A-Za-z_]\w*)\s*=\s*(.*)$/);
-      const assign = code.match(/^([A-Za-z_]\w*)\s*(?::\s*([A-Za-z_]\w*))?\s*=\s*(.*)$/);
-      const annotation = code.match(/^([A-Za-z_]\w*)\s*:\s*([A-Za-z_]\w+)\s*$/);
-      const loop = code.match(/^for\s+([A-Za-z_]\w*)\s+in\b/);
-      const imported = code.match(/^import\s+([A-Za-z_]\w*)(?:\s+as\s+([A-Za-z_]\w*))?/);
-      const from = code.match(/^from\s+([A-Za-z_]\w*)\s+import\s+(.+)$/);
+      const selfAssign = code.match(/^self\.([A-Za-z_]\w*)\s*=\s*(.*)$/d);
+      const assign = code.match(/^([A-Za-z_]\w*)\s*(?::\s*([A-Za-z_]\w*))?\s*=(?!=)\s*(.*)$/d);
+      const annotation = code.match(/^([A-Za-z_]\w*)\s*:\s*([A-Za-z_]\w*)\s*$/d);
+      const loop = code.match(/^for\s+([A-Za-z_]\w*)\s+in\b/d);
+      const imported = code.match(/^import\s+([A-Za-z_][\w.]*)(?:\s+as\s+([A-Za-z_]\w*))?/d);
+      const from = code.match(/^from\s+([.\w]+)\s+import\s+\(?(.+)$/d);
       const cls = [...stack].reverse().find(block => block.kind === 'class');
       if (selfAssign && cls && classes.has(cls.name)) {
         const type = inferPythonExpr(selfAssign[2]);
         classes.get(cls.name).fields.push({ name: selfAssign[1], type });
-        symbols.push({ name: selfAssign[1], type, kind: 'Field', scope: cls.id });
+        symbols.push({ name: selfAssign[1], type, kind: 'Field', scope: cls.id, owner: cls.name, nameOffset: nameAt(selfAssign) });
       } else if (assign && !FLOW.has(assign[1])) {
         const type = assign[2] || inferPythonExpr(assign[3]);
         if (stack.at(-1).kind === 'class' && classes.has(stack.at(-1).name)) {
           classes.get(stack.at(-1).name).fields.push({ name: assign[1], type });
-          symbols.push({ name: assign[1], type, kind: 'Field', scope });
-        } else symbols.push({ name: assign[1], type, kind: 'Variable', scope });
+          symbols.push({ name: assign[1], type, kind: 'Field', scope, owner: cls.name, nameOffset: nameAt(assign) });
+        } else symbols.push({ name: assign[1], type, kind: 'Variable', scope, nameOffset: nameAt(assign) });
       } else if (annotation && stack.at(-1).kind === 'class' && classes.has(stack.at(-1).name)) {
         classes.get(stack.at(-1).name).fields.push({ name: annotation[1], type: annotation[2] });
-        symbols.push({ name: annotation[1], type: annotation[2], kind: 'Field', scope });
-      } else if (loop) symbols.push({ name: loop[1], type: '', kind: 'Variable', scope });
-      else if (imported) symbols.push({ name: imported[2] || imported[1], type: `module:${imported[1]}`, kind: 'Module', scope });
-      else if (from && from[2].trim() !== '*') for (const name of from[2].split(',').map(part => part.trim().split(/\s+as\s+/).at(-1)).filter(name => /^[A-Za-z_]\w*$/.test(name))) symbols.push({ name, type: '', kind: 'Function', scope });
+        symbols.push({ name: annotation[1], type: annotation[2], kind: 'Field', scope, owner: cls.name, nameOffset: nameAt(annotation) });
+      } else if (loop) symbols.push({ name: loop[1], type: '', kind: 'Variable', scope, nameOffset: nameAt(loop) });
+      else if (imported) symbols.push({ name: imported[2] || imported[1].split('.')[0], type: `module:${imported[1]}`, kind: 'Module', scope,
+        module: imported[1], nameOffset: nameAt(imported, imported[2] ? 2 : 1) });
+      else if (from) for (const part of from[2].matchAll(/(?:^|,)\s*([A-Za-z_]\w*)(?:\s+as\s+([A-Za-z_]\w*))?/dg)) {
+        const [, importedName, alias] = part;
+        symbols.push({ name: alias || importedName, type: '', kind: 'Function', scope, module: from[1], importedName,
+          nameOffset: nameAt(from, 2) + part.indices[alias ? 2 : 1][0] });
+      }
     }
   }
-  return { symbols, classes, parents, scope, functions };
+  return { symbols, classes, parents, scope, functions, scopeAt: offset => lineScopes.get(masked.lastIndexOf('\n', offset - 1) + 1) };
 }
 const TYPE_KEYWORDS = new Set(['int', 'long', 'short', 'double', 'float', 'char', 'bool', 'boolean', 'string', 'String', 'void', 'var', 'auto', 'object', 'decimal', 'byte', 'sbyte', 'uint', 'ulong']);
 function rejectedType(language, type) {
@@ -262,66 +275,74 @@ function insideParens(masked, index) {
   return depth > 0;
 }
 function paramList(text) {
+  let offset = 0;
   return text.split(',').map(part => {
+    const start = offset;
+    offset += part.length + 1;
     const cleaned = part.trim().replace(/^(?:const|static|out|ref|struct)\s+/, '');
     if (!cleaned || cleaned === 'void') return null;
     const match = cleaned.match(/((?:std::)?[A-Za-z_]\w*(?:\s*<[^>]+>)?)\s*[*&]*\s*([A-Za-z_]\w*)$/);
-    return match ? { type: canonicalType(match[1]), name: match[2] } : null;
+    return match ? { type: canonicalType(match[1]), name: match[2], nameOffset: start + part.lastIndexOf(match[2]) } : null;
   }).filter(Boolean);
 }
 function analyzeBrace(language, masked) {
   const { ids, parents, scope } = scopeData(masked);
   const classes = new Map(), symbols = [], functions = [];
   const keywords = new Set(SUGGEST_KEYWORDS[language] || []);
-  const classRe = /\b(struct|class|enum|interface)\s+([A-Za-z_]\w*)\b([^{;]*)\{/g;
+  const classRe = /\b(struct|class|enum|interface|record)\s+([A-Za-z_]\w*)\b([^{;]*)\{/dg;
   let match;
   while ((match = classRe.exec(masked))) {
     const open = match.index + match[0].length - 1;
     const parent = match[3].match(/:\s*(?:public|private|protected|virtual)?\s*([A-Za-z_]\w*)/)?.[1] || '';
     classes.set(match[2], { name: match[2], scope: ids[open + 1] || ids[open], parent, fields: [], methods: [] });
-    symbols.push({ name: match[2], type: 'class', kind: 'Class', scope: ids[match.index] });
+    symbols.push({ name: match[2], type: 'class', kind: 'Class', scope: ids[match.index], nameOffset: match.indices[2][0] });
   }
   const ownerAt = index => [...classes.values()].find(info => info.scope === ids[index])?.name || '';
-  const addVar = (name, type, index, kind = 'Variable') => {
+  const addVar = (name, type, index, nameOffset) => {
     if (!/^[A-Za-z_]\w*$/.test(name) || keywords.has(name) || FLOW.has(name)) return;
     const owner = ownerAt(index);
     const resolved = canonicalType(type);
-    const finalKind = owner && kind === 'Variable' ? 'Field' : kind;
-    symbols.push({ name, type: resolved, kind: finalKind, scope: finalKind === 'Parameter' ? index : ids[index] });
+    const finalKind = owner ? 'Field' : 'Variable';
+    symbols.push({ name, type: resolved, kind: finalKind, scope: ids[index], nameOffset, owner });
     if (finalKind === 'Field' && classes.has(owner)) classes.get(owner).fields.push({ name, type: resolved });
   };
-  const funcRe = /\b((?:public|private|protected|static|virtual|override|inline|const)\s+)*([A-Za-z_][\w:]*(?:\s*<[^>()]*>)?)\s+([A-Za-z_]\w*)\s*\(([^)]*)\)\s*([{;])/g;
+  const funcRe = /\b((?:public|private|protected|static|virtual|override|inline|const)\s+)*([A-Za-z_][\w:]*(?:\s*<[^>()]*>)?)\s+(?:([A-Za-z_]\w*)::)?([A-Za-z_]\w*)\s*\(([^)]*)\)\s*(?:const\s*)?([{;])/dg;
   while ((match = funcRe.exec(masked))) {
-    const [, modifiers, type, name, params, terminator] = match;
+    const [, modifiers, type, qualifier, name, params, terminator] = match;
     if (keywords.has(name) || FLOW.has(name) || rejectedType(language, type)) continue;
     const parsed = paramList(params);
-    const owner = ownerAt(match.index);
-    symbols.push({ name, type: canonicalType(type), kind: owner ? 'Method' : 'Function', scope: ids[match.index], params: parsed.map(param => param.name), owner });
+    const owner = qualifier || ownerAt(match.index);
+    symbols.push({ name, type: canonicalType(type), kind: owner ? 'Method' : 'Function', scope: ids[match.index], params: parsed.map(param => param.name), owner,
+      nameOffset: match.indices[4][0], prototype: terminator === ';' });
     functions.push({ name, params: parsed });
     if (owner && classes.has(owner)) classes.get(owner).methods.push({ name, params: parsed.map(param => param.name), static: /\bstatic\b/.test(modifiers || '') });
     if (terminator === '{') {
       const body = ids[match.index + match[0].length] ?? ids[match.index];
-      for (const param of parsed) symbols.push({ name: param.name, type: param.type, kind: 'Parameter', scope: body });
+      for (const param of parsed) symbols.push({ ...param, kind: 'Parameter', scope: body, nameOffset: match.indices[5][0] + param.nameOffset });
     }
   }
-  const varRe = /\b((?:std::)?[A-Za-z_]\w*(?:\s*<[^>{};]*>)?)\s*[*&]*\s*([A-Za-z_]\w*)\s*(?=[=;,)])/g;
+  const varRe = /\b((?:std::)?[A-Za-z_]\w*(?:\s*<[^>{};]*>)?)(?:\s+|\s*[*&]+)\s*([A-Za-z_]\w*)\s*(?=[=;,)])/dg;
   while ((match = varRe.exec(masked))) {
     if (insideParens(masked, match.index) || keywords.has(match[2]) || rejectedType(language, match[1]) || /^\s*\(/.test(masked.slice(match.index + match[0].length))) continue;
     const declared = /^(?:var|auto)$/.test(canonicalType(match[1])) ? (inferValue(masked.slice(match.index + match[0].length).match(/^\s*=\s*([^;,\n]+)/)?.[1] || '') || canonicalType(match[1])) : canonicalType(match[1]);
-    addVar(match[2], declared, match.index);
+    addVar(match[2], declared, match.index, match.indices[2][0]);
   }
-  const forRe = /for\s*\(\s*(?:const\s+)?((?:std::)?[A-Za-z_]\w*(?:\s*<[^>()]+>)?)\s+([A-Za-z_]\w*)\s*=/g;
-  while ((match = forRe.exec(masked))) addVar(match[2], canonicalType(match[1]), match.index);
+  const forRe = /for\s*\(\s*(?:const\s+)?((?:std::)?[A-Za-z_]\w*(?:\s*<[^>()]+>)?)\s+([A-Za-z_]\w*)\s*=/dg;
+  while ((match = forRe.exec(masked))) addVar(match[2], canonicalType(match[1]), match.index, match.indices[2][0]);
   if (language === 'csharp') {
-    const eachRe = /foreach\s*\(\s*(?:var|([A-Za-z_][\w:<>]*))\s+([A-Za-z_]\w*)\s+in\b/g;
-    while ((match = eachRe.exec(masked))) addVar(match[2], match[1] ? canonicalType(match[1]) : '', match.index);
+    const eachRe = /foreach\s*\(\s*(?:var|([A-Za-z_][\w:<>]*))\s+([A-Za-z_]\w*)\s+in\b/dg;
+    while ((match = eachRe.exec(masked))) addVar(match[2], match[1] ? canonicalType(match[1]) : '', match.index, match.indices[2][0]);
   }
-  return { symbols, classes, parents, scope, functions };
+  return { symbols, classes, parents, scope, functions, scopeAt: offset => ids[offset] };
 }
 function analyze(language, masked) {
   if (language === 'python') return analyzePython(masked);
   if (language === 'c' || language === 'cpp' || language === 'csharp') return analyzeBrace(language, masked);
   return { symbols: [], classes: new Map(), parents: new Map([[0, -1]]), scope: 0, functions: [] };
+}
+export function analyzeSourceSymbols(language, source) {
+  const { masked } = maskSource(source, language);
+  return { masked, ...analyze(language, masked) };
 }
 function classMembers(language, name, classes, seen = new Set()) {
   if (!name || seen.has(name) || !classes.has(name)) return [];

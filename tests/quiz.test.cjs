@@ -32,6 +32,25 @@ const answer = values => JSON.stringify({ values });
 const problemOf = (w, id) => w.lessons.flatMap(l => l.problems).find(p => p.id === id);
 const settingsOf = (w, id) => resolveSettings(w, w.lessons[0], problemOf(w, id));
 
+test('이론 문제는 배포 후 읽기 완료를 기록하면 통과하고 같은 점수로 재채점된다', async () => {
+  const raw = quizWorkspace();
+  raw.lessons[0].problems.unshift({ id: 'theory1', type: 'theory', title: '변수란?', description: '변수는 값을 담습니다.',
+    points: 15, settings: {}, files: [], tests: [] });
+  const teacher = normalizeWorkspace(raw);
+  const { workspace, distribution } = await readDistribution((await createDistribution(teacher, 1)).buffer);
+  const problem = problemOf(workspace, 'theory1'), settings = settingsOf(workspace, problem.id);
+  const session = newSession({ id: 'reader', name: '학생', className: '1', number: '1' }, workspace, distribution);
+  assert.equal(gradeQuiz(problem, sources(session, problem)[0].content, settings).passed, false);
+  updateCodes(session, { [answerFileId(problem)]: answer(['read']) });
+  const attempt = beginAttempt(session, problem.id);
+  const result = gradeQuiz(problem, attempt.files[0].content, settings);
+  finishAttempt(session, problem.id, attempt.id, result);
+  assert.equal(result.passed, true);
+  assert.equal(result.score, 15);
+  assert.equal(session.progress[problem.id].currentPassed, true);
+  assert.deepEqual(gradeQuiz(problemOf(teacher, problem.id), attempt.files[0].content, settings), result);
+});
+
 test('문제 형식 모델: 객관식·빈칸·단답형을 검증하고 기존 코드 문제와 함께 읽는다', () => {
   const w = quizWorkspace();
   assert.deepEqual(w.lessons[0].problems.map(p => p.type), ['choice', 'choice', 'blank', 'short', 'console']);

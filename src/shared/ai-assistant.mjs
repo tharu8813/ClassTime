@@ -2,9 +2,10 @@ import { api, el, action, iconButton, toast } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 import { createAiModelPicker } from './ai-model-picker.mjs';
 import { createAiComposer, createAiComposerControls, createAiContextMeter } from './ai-composer.mjs';
+import { mentionDeletion } from './ai-mention-input.mjs';
 import { createAiActivity, createAiDraft } from './ai-response.mjs';
 import { renderMarkdown } from './markdown.mjs';
-import { SECTIONS, parseMentions, sectionState } from '../../core/ai/scope.cjs';
+import { SECTIONS, mentionRanges, parseMentions, sectionState } from '../../core/ai/scope.cjs';
 import { BUDGET, COMPRESS_AT, estimateTokens } from '../../core/ai/context.cjs';
 
 // AI 도우미 (teacher, docs/AI_ASSIST.md): a floating chat window inside the app. It can be moved (drag the header),
@@ -94,9 +95,13 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
   jump.append(svgIcon('down'), el('span', '', '최신 메시지로'));
   logWrap.append(log, jump);
   const box = el('div', 'aia-input');
+  const field = el('div', 'aia-mention-field');
+  const backdrop = el('div', 'aia-textarea aia-mention-backdrop');
+  backdrop.setAttribute('aria-hidden', 'true');
   const input = el('textarea', 'aia-textarea');
   input.rows = 1; input.maxLength = 8000; input.placeholder = '요청 입력 · @로 수업이나 문제 지정'; input.title = 'Enter 보내기 · Shift+Enter 줄바꿈 · @ 수업·문제 지정';
   input.setAttribute('aria-label', `${ASSISTANT_NAME}에게 요청`);
+  field.append(backdrop, input);
   const sendButton = el('button', 'aia-send'); sendButton.type = 'button'; sendButton.setAttribute('aria-label', '보내기'); sendButton.append(svgIcon('up'));
   const queueButton = action('예약', () => queueRequest(), 'aia-card-button aia-queue-action');
   queueButton.hidden = true; queueButton.title = '현재 작업이 끝난 뒤 다음 요청 보내기';
@@ -132,7 +137,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
   const choice = modelPicker.choice;
   const tools = createAiComposerControls({ leading: [planButton, modeGroup], modelPicker });
   const mentionMenu = el('div', 'aia-mentions'); mentionMenu.hidden = true; mentionMenu.setAttribute('role', 'listbox'); mentionMenu.setAttribute('aria-label', '수업·문제 지정');
-  box.append(mentionMenu, input, steerButton, queueButton, sendButton);
+  box.append(mentionMenu, field, steerButton, queueButton, sendButton);
   const scopeBar = el('div', 'aia-scope'); scopeBar.hidden = true;
   const scopePop = el('div', 'aia-scope-pop'); scopePop.hidden = true; scopePop.setAttribute('role', 'dialog'); scopePop.setAttribute('aria-label', 'AI가 보는 항목');
   const context = createAiContextMeter({
@@ -1032,6 +1037,28 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
   }
   const paintInput = () => { box.classList.toggle('has-text', !!input.value.trim()); };
   let mentionItems = [], mentionIndex = 0, mentionAt = -1;
+  let tags = [];
+  const syncBackdrop = () => {
+    backdrop.style.paddingRight = `${input.offsetWidth - input.clientWidth}px`;
+    backdrop.scrollTop = input.scrollTop;
+  };
+  const inputSize = new ResizeObserver(syncBackdrop);
+  inputSize.observe(input);
+  remove.push(() => inputSize.disconnect());
+  input.addEventListener('scroll', syncBackdrop);
+  function paintTags(workspace) {
+    tags = mentionRanges(workspace, input.value);
+    const parts = [];
+    let offset = 0;
+    for (const { start, end } of tags) {
+      parts.push(input.value.slice(offset, start), el('mark', 'aia-input-tag', input.value.slice(start, end)));
+      offset = end;
+    }
+    const tail = input.value.slice(offset);
+    if (tags.length) parts.push(tail.endsWith('\n') ? `${tail}\u200b` : tail);
+    backdrop.replaceChildren(...parts);
+    syncBackdrop();
+  }
   function closeMentions() { mentionMenu.hidden = true; mentionMenu.replaceChildren(); mentionItems = []; }
   function activeProblem(context) {
     if (!context?.activeProblemId) return null;
@@ -1085,6 +1112,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
   function paintScope() {
     const context = getContext();
     syncWorkspace(context);
+    paintTags(context?.workspace);
     const openPop = !scopePop.hidden;
     scopeBar.replaceChildren();
     if (!context?.workspace) { scopeBar.hidden = true; closeScopePop(); return; }
@@ -1121,7 +1149,9 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
     const caret = input.selectionStart ?? 0;
     const upto = input.value.slice(0, caret);
     const at = upto.lastIndexOf('@');
-    if (!context?.workspace || at < 0) { closeMentions(); return; }
+    const completed = tags.some(tag => tag.start <= at && at < tag.end &&
+      (caret < tag.end || /^\s/.test(input.value.slice(tag.end, caret))));
+    if (!context?.workspace || at < 0 || completed) { closeMentions(); return; }
     const before = at > 0 ? upto[at - 1] : '';
     const query = upto.slice(at + 1);
     if ((before && !/\s/.test(before)) || query.includes('\n') || query.length > 60) { closeMentions(); return; }
@@ -1161,10 +1191,19 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
     input.setSelectionRange(caret, caret);
     closeMentions(); paintInput(); paintScope(); paintContext(); paintQueue(); input.focus();
   }
-  input.addEventListener('input', () => { paintInput(); paintMentions(); paintScope(); paintContext(); paintQueue(); });
+  input.addEventListener('input', () => { paintInput(); paintScope(); paintMentions(); paintContext(); paintQueue(); });
+  input.addEventListener('cut', () => {
+    if (input.selectionStart === input.selectionEnd) return;
+    const selection = mentionDeletion(input.value, tags, input.selectionStart, input.selectionEnd, 'Delete');
+    if (selection) input.setSelectionRange(...selection);
+  });
   input.addEventListener('click', paintMentions);
   input.addEventListener('keyup', event => { if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') paintMentions(); });
   input.addEventListener('keydown', event => {
+    if (!event.isComposing && (event.key === 'Backspace' || event.key === 'Delete')) {
+      const selection = mentionDeletion(input.value, tags, input.selectionStart, input.selectionEnd, event.key);
+      if (selection) input.setSelectionRange(...selection);
+    }
     if (!mentionMenu.hidden && !event.isComposing) {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault();

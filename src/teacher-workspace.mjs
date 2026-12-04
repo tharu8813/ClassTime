@@ -96,7 +96,8 @@ function testCodeEditor(monaco, value, language, onChange) {
 // [문제 추가] popup: pick the format (code or 객관식·빈칸·단답형) and, for code, the language; name the
 // problem, then add. Resolves { format, language, title } or null.
 const FORMATS = [['code', '코드 작성', '시작 코드를 고쳐 채점 테스트로 확인'], ['choice', '객관식', '보기 중 정답 고르기 · 복수 정답 가능'],
-  ['blank', '빈칸 채우기', '코드·문장 속 빈칸에 답 입력'], ['short', '단답형', '짧은 답 입력']];
+  ['blank', '빈칸 채우기', '코드·문장 속 빈칸에 답 입력'], ['short', '단답형', '짧은 답 입력'],
+  ['theory', '이론', '본문 끝까지 읽으면 자동으로 정답 처리']];
 const LANGUAGE_HINTS = { java: '콘솔·메서드·JUnit 테스트', python: '콘솔·함수·unittest 테스트', csharp: '콘솔·메서드 테스트', c: '콘솔 테스트 (GCC)', cpp: '콘솔 테스트 (G++)' };
 function chooseNewProblem(lessonTitle, defaultLanguage = null) {
   return new Promise(resolve => {
@@ -992,14 +993,17 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       const propertiesHost = ide ? el('section', 'teacher-section teacher-form') : host;
       // 객관식·빈칸·단답형: no start code; the [채점 테스트] tab becomes [정답 설정].
       const quiz = isQuiz(problem);
+      const theory = problem.type === 'theory';
       const testHost = ide ? el('section', `teacher-section ${quiz ? 'teacher-form teacher-tests' : 'teacher-tests-studio'}`) : host;
       const codeHost = ide ? el('section', 'teacher-section teacher-code') : host;
       if (ide) {
-        const views = quiz ? { details: propertiesHost, tests: testHost } : { details: propertiesHost, code: codeHost, tests: testHost };
+        const views = theory ? { details: propertiesHost } : quiz ? { details: propertiesHost, tests: testHost } : { details: propertiesHost, code: codeHost, tests: testHost };
         const tabs = el('nav', 'authoring-nav'), buttons = new Map();
         tabs.setAttribute('aria-label', '문제 편집 영역');
-        for (const [id, title, icon] of quiz ? [['details', '문제 작성', 'book'], ['tests', '정답 설정', 'checkCircle']]
-          : [['details', '문제 작성', 'book'], ['code', '시작 코드', 'code'], ['tests', '채점 테스트', 'checkCircle']]) {
+        const sections = [['details', '문제 작성', 'book']];
+        if (!quiz) sections.push(['code', '시작 코드', 'code']);
+        if (!theory) sections.push(['tests', quiz ? '정답 설정' : '채점 테스트', 'checkCircle']);
+        for (const [id, title, icon] of sections) {
           const button = action(title, () => showSection(id), 'button subtle authoring-tab', icon);
           buttons.set(id, button); tabs.append(button);
         }
@@ -1012,14 +1016,18 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           }
           ide.tabStrip.hidden = id !== 'code';
           ide.breadcrumb.hidden = id !== 'code';
-          if (id === 'tests') referenceBench?.editor?.layout?.();
+          if (id === 'tests') {
+            referenceBench?.editor?.layout?.();
+            referenceBench?.activateLanguageService();
+          }
+          if (id === 'code') workbench?.activateLanguageService();
           // The file tabs and breadcrumb belong to the start-code editor: keep them right above it, under the
           // problem header and these section tabs, instead of at the very top of the editor area.
           if (id === 'code' && codeHost.firstChild !== ide.tabStrip) codeHost.prepend(ide.tabStrip, ide.breadcrumb);
           ide.refreshAiDock?.();
         };
-        ide.editorArea.append(tabs, propertiesHost, ...(quiz ? [] : [codeHost]), testHost);
-        if (quiz) testHost.append(el('h2', '', `정답 설정 · ${QUIZ_LABEL[problem.type]}`), el('p', 'muted', '학생은 실행 환경 없이 [정답 확인]으로 바로 채점받습니다. 학생용 수업 파일에는 정답이 암호화된 해시로만 들어갑니다.'));
+        ide.editorArea.append(tabs, ...Object.values(views));
+        if (quiz && !theory) testHost.append(el('h2', '', `정답 설정 · ${QUIZ_LABEL[problem.type]}`), el('p', 'muted', '학생은 실행 환경 없이 [정답 확인]으로 바로 채점받습니다. 학생용 수업 파일에는 정답이 암호화된 해시로만 들어갑니다.'));
         if (ide) ide.element.dataset.authoringQuiz = quiz ? 'true' : '';
         showSection(authoringSection);
         // Title row: the problem's own actions (move, duplicate, delete) sit next to the heading.
@@ -1118,14 +1126,16 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       renderAiAuthoring(groups.notes, { problem, changed, card: (title, hint, className) => cardIn(groups.notes, title, hint, className) });
       if (quiz) {
         exampleCard.hidden = true;
-        renderQuizEditor(testHost, problem, { changed, card: (title, hint, className) => cardIn(testHost, title, hint, className),
+        const automaticCheck = '학생이 본문 끝까지 읽으면 자동으로 정답 처리됩니다.';
+        if (!theory) renderQuizEditor(testHost, problem, { changed, card: (title, hint, className) => cardIn(testHost, title, hint, className),
           check: async values => { await flushWorkspace(); return api.invoke('workspace:execute', { lessonId: lesson.id, problemId: problem.id, mode: 'check', values }); } });
-        runners.run = () => toast('객관식·빈칸·단답형 문제는 실행하지 않습니다. [정답 설정] 탭의 미리 보기에서 채점을 시험하세요.');
-        runners.check = () => showSection('tests');
+        runners.run = () => toast(theory ? automaticCheck : '객관식·빈칸·단답형 문제는 실행하지 않습니다. [정답 설정] 탭의 미리 보기에서 채점을 시험하세요.');
+        runners.check = () => theory ? toast(automaticCheck) : showSection('tests');
         if (ide) {
           teacherRun?.dispose(); teacherRun = null;
           ide.clearPanel('console').append(el('p', 'muted', '이 문제는 코드를 실행하지 않습니다.'));
         } else host.prepend(action('학생 화면으로 미리보기', async () => { await flushWorkspace(); await api.invoke('workspace:preview', { problemId: problem.id }); }, 'button primary'));
+        if (theory) { groups.grading.append(el('p', 'small-muted', automaticCheck)); return; }
         const properties = cardIn(groups.grading, '채점 설정', '비워 둔 항목은 수업·워크스페이스 설정을 그대로 따릅니다. 빈칸이 여러 개면 [부분 점수]로 맞힌 빈칸만큼 점수를 줍니다.');
         const policy = el('div', 'authoring-policy'); properties.append(policy);
         authoringPolicy(policy, problem, { ...w.settings, ...lesson.settings }, changed, 'quiz');
@@ -1188,6 +1198,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         javaLsp, csharpLsp, libraries: (w.libraries || []).filter(lib => problem.libraryIds?.includes(lib.id)),
         nugetPackages: problem.nugetPackages || [], csharpTargetFramework: problem.externalIde?.csharp?.framework,
         showEditor: () => showSection('code'),
+        isJavaAnalysisVisible: () => !ide || authoringSection === 'code',
         language: problem.settings.language || lesson.settings.language || w.settings.language || 'java',
         onChange: () => { changed(); syncReferenceFromStarter(); }, onSave: flushWorkspace,
         onRun: () => execute('run'), onCheck: () => execute('check'), onStop: () => teacherRun?.running ? teacherRun.stop() : api.invoke('workspace:stop') });
@@ -1343,6 +1354,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           nugetPackages: problem.nugetPackages || [], csharpTargetFramework: problem.externalIde?.csharp?.framework,
           shell: { tabStrip, breadcrumb, setStatus() {}, showPanelTab: id => ide?.showPanelTab(id), openPalette: () => ide?.openPalette?.() },
           showEditor: () => showSection('tests'),
+          isJavaAnalysisVisible: () => !ide || authoringSection === 'tests',
           onFileSelected: file => { referenceActiveId = file.id; paintReferenceState(); },
           onChange: file => { rememberReference(file); paintReferenceState(); },
           onSave: flushWorkspace,

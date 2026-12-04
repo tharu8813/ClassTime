@@ -159,7 +159,7 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
     if (channel === 'ai:tutor-ask') {
       assert.equal(flushed, true);
       if (answerGate) await answerGate;
-      return { reply: '입력을 먼저 확인해 보세요.', focus, comment, context: { used: 100, budget: 12000 } };
+      return { reply: '입력을 먼저 확인해 보세요.\n다음 줄은 그대로 보여요.\n\n- **변수**를 확인해요.\n- `add()`를 살펴봐요.', highlights: [focus], comments: comment ? [comment] : [], context: { used: 100, budget: 12000 } };
     }
     if (channel === 'ai:tutor-sessions') return [
       { id: 'saved-chat', title: '저장한 질문', updatedAt: Date.now(), active: false }
@@ -290,6 +290,10 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
   assert.ok(find(panel, node => node.className === 'aia-context'));
 
   const question = find(panel, node => node.className === 'aia-textarea');
+  const codeSelection = { file: 'Main.java', start: 10, end: 23, firstLine: 2, lastLine: 2, preview: 'int count = 0;' };
+  tutor.setCodeSelection(codeSelection);
+  const selectionSummary = find(problemContext, node => node.className === 'aia-tutor-selection');
+  assert.match(textOf(selectionSummary), /AI가 보고 있는 선택 코드Main\.java · 2줄int count = 0;/);
   question.value = '도와주세요';
   const send = find(panel, node => typeof node.className === 'string' && node.className.includes('aia-tutor-send'));
   let releaseAnswer;
@@ -300,6 +304,7 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
   assert.ok(firstAsk);
   assert.match(firstAsk[1].requestId, /^tutor-/);
   assert.equal(firstAsk[1].activeFile, 'Main.java');
+  assert.deepEqual(firstAsk[1].codeSelection, { file: 'Main.java', start: 10, end: 23, excluded: false });
   tutorEventListener({ requestId: 'stale-request', type: 'draft', text: '오래된 초안' });
   tutorEventListener({ requestId: firstAsk[1].requestId, type: 'status', text: '답변 내용을 확인하고 있습니다…' });
   tutorEventListener({ requestId: firstAsk[1].requestId, type: 'draft', text: '실시간 초안입니다.' });
@@ -314,9 +319,14 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
   await new Promise(resolve => setImmediate(resolve));
   answerGate = null;
   assert.match(textOf(panel), /입력을 먼저 확인해 보세요/);
+  const rendered = find(panel, node => node.className === 'aia-answer' && textOf(node).includes('다음 줄은 그대로 보여요.'));
+  assert.equal(rendered.children[0].tag, 'p');
+  assert.match(textOf(rendered.children[0]), /확인해 보세요\.\n다음 줄은/);
+  assert.equal(rendered.children[1].tag, 'ul');
+  assert.equal(find(rendered, node => node.tag === 'strong').children[0].textContent, '변수');
   assert.doesNotMatch(textOf(panel), /답변 내용을 확인하고 있습니다/);
   assert.deepEqual(focusCalls, [[focus, false]]);
-  const showCode = find(panel, node => node.textContent === '코드에서 보기');
+  const showCode = find(panel, node => node.textContent === `${focus.file} · ${focus.startLine}줄 보기`);
   assert.equal(showCode.parentElement.className, 'aia-turn-body');
   showCode.dispatchEvent(new Event('click'));
   assert.deepEqual(focusCalls, [[focus, false], [focus, true]]);
@@ -336,13 +346,26 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
   assert.equal(calls.filter(([channel]) => channel === 'ai:tutor-ask').length, 1);
   flushGate = null;
 
+  const dismissSelection = find(selectionSummary, node => node.attributes['aria-label'] === '선택한 코드 제외');
+  dismissSelection.dispatchEvent(new Event('click'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(find(problemContext, node => node.className === 'aia-tutor-selection'), null);
   comment = { location: focus, text: '입력을 먼저 확인해 보세요.' };
   question.value = '이 부분에 설명 주석을 남겨 줘';
   send.dispatchEvent(new Event('click'));
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(focusCalls.length, 2);
-  assert.deepEqual(commentCalls, [[comment, focus]]);
-  assert.match(textOf(panel), /Main\.java에 설명 주석을 추가했어요/);
+  assert.equal(focusCalls.length, 3);
+  assert.deepEqual(commentCalls, [[comment, null]]);
+  assert.match(textOf(panel), /설명 주석 1개를 추가했어요/);
+  const workLog = [...panel.querySelectorAll('.clio-worklog')].at(-1);
+  assert.ok(workLog.className.includes('is-done'));
+  assert.match(textOf(workLog), /Main\.java 1줄에 설명 주석 쓰기/);
+  assert.equal(workLog.querySelectorAll('.clio-step').every(step => step.className.includes('is-done')), true);
+  assert.deepEqual(calls.filter(([channel]) => channel === 'ai:tutor-ask')[1][1].codeSelection,
+    { file: 'Main.java', start: 10, end: 23, excluded: true });
+  tutor.setCodeSelection(null);
+  tutor.setCodeSelection(codeSelection);
+  assert.ok(find(problemContext, node => node.className === 'aia-tutor-selection'));
   assert.equal(find(panel, node => node.textContent === '주석 추가'), null);
 
   tutor.setContext({ id: 'p2', title: '다른 문제', aiHelp: true }, { workspaceId: 'w1', lessonTitle: '기초' });

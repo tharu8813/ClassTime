@@ -3,6 +3,7 @@ import { svgIcon } from './icons.mjs';
 import { createAiModelPicker } from './ai-model-picker.mjs';
 import { createAiComposer, createAiComposerControls, createAiContextMeter } from './ai-composer.mjs';
 import { createAiActivity, createAiDraft } from './ai-response.mjs';
+import { renderMarkdown } from './markdown.mjs';
 import { openAppSettings } from './app-settings.mjs';
 import { BUDGET, COMPRESS_AT, estimateTokens } from '../../core/ai/context.cjs';
 
@@ -19,27 +20,12 @@ const readPosition = () => {
   }
 };
 
-function renderAnswer(text) {
-  const fragment = document.createDocumentFragment();
-  String(text).split(/```[^\n]*\n?/).forEach((part, index) => {
-    if (index % 2) {
-      const pre = el('pre', '', part.replace(/\n$/, ''));
-      fragment.append(pre);
-      return;
-    }
-    part.split(/(`[^`\n]+`)/).forEach(piece => {
-      if (/^`[^`\n]+`$/.test(piece)) fragment.append(el('code', '', piece.slice(1, -1)));
-      else fragment.append(document.createTextNode(piece.replace(/\*\*([^*]+)\*\*/g, '$1')));
-    });
-  });
-  return fragment;
-}
-
 export function createAiTutor({ preview = false, beforeOpen = async () => {}, beforeAsk = async () => {},
-  getActiveFile = () => undefined, onFocusCode = () => false, onApplyComment = async () => null } = {}) {
+  getActiveFile = () => undefined, onFocusCode = () => false, onApplyComment = async () => null, beginCodeActions = () => null } = {}) {
   let context = null, visible = false, busy = false, preparing = false, switchingChat = false, pendingText = '', status = null, generation = 0;
   let activeRequestId = null, activeTurn = null, requestSequence = 0;
   let codeAction;
+  let codeSelection = null;
   let unsubscribeTutorEvents = null;
   let docked = true, dockHost = null, dockRegistration = null, floatingPosition = readPosition(), contextUsage = { used: 0, budget: BUDGET };
   try { docked = localStorage.getItem('classtime.aiTutor.docked') !== 'false'; } catch { /* use the default placement */ }
@@ -119,6 +105,33 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
   const problemTitle = el('strong', 'aia-tutor-context-title', '문제를 불러오는 중…');
   problemSummary.append(el('span', 'aia-tutor-context-label', 'AI가 보고 있는 문제'), problemTitle);
   problemContext.append(problemSummary);
+  const selectionSummary = el('div', 'aia-tutor-selection');
+  selectionSummary.hidden = true;
+  const selectionLocation = el('span', 'aia-tutor-context-title');
+  const selectionPreview = el('code', 'aia-tutor-selection-preview');
+  const selectionText = el('div', 'aia-tutor-selection-text');
+  selectionText.append(el('span', 'aia-tutor-context-label', 'AI가 보고 있는 선택 코드'), selectionLocation, selectionPreview);
+  const removeSelection = iconButton('close', '선택한 코드 제외', () => {
+    if (!codeSelection) return;
+    codeSelection = { ...codeSelection, excluded: true };
+    selectionSummary.remove();
+  }, 'aia-icon');
+  selectionSummary.append(selectionText, removeSelection);
+
+  function setCodeSelection(selection, editedFile) {
+    if (!selection && codeSelection?.excluded) {
+      if (editedFile === codeSelection.file) codeSelection.changed = true;
+      return;
+    }
+    if (editedFile && editedFile !== codeSelection?.file) return;
+    codeSelection = context?.allowed ? selection : null;
+    if (!codeSelection) { selectionSummary.remove(); return; }
+    selectionSummary.hidden = false;
+    const { file, firstLine, lastLine, preview } = codeSelection;
+    selectionLocation.textContent = `${file} · ${firstLine === lastLine ? firstLine : `${firstLine}~${lastLine}`}줄`;
+    selectionPreview.textContent = preview;
+    if (selectionSummary.parentElement !== problemContext) problemContext.append(selectionSummary);
+  }
   const log = el('main', 'aia-log aia-tutor-log');
   log.setAttribute('aria-live', 'polite');
   const inputRow = el('div', 'aia-input');
@@ -203,7 +216,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     if (role === 'assistant') {
       const body = el('div', 'aia-turn-body');
       const answer = el('div', 'aia-answer');
-      answer.append(renderAnswer(text));
+      renderMarkdown(answer, text);
       body.append(answer);
       const turn = el('div', 'aia-turn');
       turn.append(orb(), body);
@@ -230,7 +243,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     log.append(turn);
     log.scrollTop = log.scrollHeight;
     const draft = createAiDraft(text => {
-      answer.replaceChildren(renderAnswer(text));
+      renderMarkdown(answer, text);
       answer.hidden = false;
       log.scrollTop = log.scrollHeight;
     });
@@ -260,33 +273,95 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
   }
 
   async function addCodeActions(body, answer) {
-    let focus = answer.focus, show;
-    const status = answer.comment && el('span', 'small-muted', '주석을 작성하고 있어요…');
-    if (status) { status.setAttribute('role', 'status'); body.append(status); }
-    if (focus) {
-      show = el('button', 'aia-tutor-example clio-show-selection', '코드에서 보기');
-      show.type = 'button';
-      show.disabled = !!answer.comment;
-      show.addEventListener('click', () => {
-        if (show.disabled) return;
-        if (!onFocusCode(focus, true, cursorOrigin)) {
-          show.textContent = '코드가 변경되어 위치를 표시할 수 없어요';
-          show.disabled = true;
-        }
-      });
-      body.append(show);
-    }
-    log.scrollTop = log.scrollHeight;
-    if (answer.comment) {
-      const version = generation;
-      const result = await onApplyComment(answer.comment, focus, cursorOrigin).catch(() => null);
+    const batch = beginCodeActions(cursorOrigin);
+    try { await playCodeActions(body, answer, batch); }
+    finally { await batch?.finish(); }
+  }
+
+  /** A live checklist in the chat that mirrors what Clio is doing in the editor, step by step. */
+  function createWorkLog(body, total) {
+    const box = el('div', 'clio-worklog is-working');
+    box.setAttribute('role', 'status');
+    const head = el('div', 'clio-worklog-head');
+    const headText = el('span', 'clio-worklog-title', '코드에서 작업하고 있어요…');
+    const count = el('span', 'clio-worklog-count', `0/${total}`);
+    head.append(el('span', 'clio-worklog-spinner'), headText, count);
+    const steps = el('ol', 'clio-worklog-steps');
+    box.append(head, steps);
+    body.append(box);
+    let finished = 0;
+    const settle = (item, state) => {
+      item.classList.remove('is-running');
+      item.classList.add(state);
+      count.textContent = `${++finished}/${total}`;
+    };
+    return {
+      step(label) {
+        const item = el('li', 'clio-step is-running');
+        item.append(el('span', 'clio-step-icon'), el('span', 'clio-step-label', label));
+        steps.append(item);
+        log.scrollTop = log.scrollHeight;
+        return { done: () => settle(item, 'is-done'), skip: () => settle(item, 'is-skipped') };
+      },
+      finish(text) {
+        box.classList.remove('is-working');
+        box.classList.add('is-done');
+        headText.textContent = text;
+        count.remove();
+      }
+    };
+  }
+  const lineLabel = ({ file, startLine, endLine }) => `${file} ${endLine && endLine !== startLine ? `${startLine}~${endLine}` : startLine}줄`;
+
+  async function playCodeActions(body, answer, batch) {
+    const version = generation;
+    const highlights = (answer.highlights || []).map(focus => ({ ...focus }));
+    const comments = (answer.comments || []).map(comment => ({ ...comment, location: { ...comment.location } }))
+      .sort((a, b) => b.location.startLine - a.location.startLine);
+    if (!comments.length && !highlights.length) return;
+    const work = createWorkLog(body, comments.length + highlights.length);
+    let added = 0;
+    for (const [index, comment] of comments.entries()) {
+      const step = work.step(`${lineLabel({ file: comment.location.file, startLine: comment.location.startLine })}에 설명 주석 쓰기`);
+      const result = await onApplyComment(comment, null, cursorOrigin, batch).catch(() => null);
       if (version !== generation) return;
-      status.textContent = result ? `${answer.comment.location.file}에 설명 주석을 추가했어요.` : '이 위치에 주석을 추가할 수 없어요.';
-      if (result) focus = result.focus;
-      if (show) { show.disabled = false; show.hidden = !focus; }
-      if (result) return;
+      if (!result) { step.skip(); continue; }
+      step.done();
+      added++;
+      const { file, startLine } = comment.location;
+      for (const focus of highlights) {
+        if (focus.file !== file || startLine <= focus.startLine || startLine > focus.endLine || typeof result.insertedLine !== 'string') continue;
+        const lines = focus.source.split('\n');
+        lines.splice(startLine - focus.startLine, 0, result.insertedLine);
+        focus.source = lines.join('\n');
+      }
+      for (const location of [...highlights, ...comments.slice(index + 1).map(item => item.location)]) {
+        if (location.file !== file) continue;
+        if (location.startLine >= startLine) location.startLine++;
+        if (location.endLine >= startLine) location.endLine++;
+      }
     }
-    if (focus) onFocusCode(focus, false, cursorOrigin);
+    const shown = [];
+    for (const focus of highlights) {
+      const step = work.step(`${lineLabel(focus)} ${focus.note ? '강조하고 메모 남기기' : '강조하기'}`);
+      const show = el('button', 'aia-tutor-example clio-show-selection', `${focus.file} · ${focus.startLine}줄 보기`);
+      show.type = 'button';
+      show.addEventListener('click', () => {
+        if (onFocusCode(focus, true, cursorOrigin)) return;
+        show.textContent = '코드가 변경되어 위치를 표시할 수 없어요';
+        show.disabled = true;
+      });
+      shown.push(show);
+      const result = await onFocusCode(focus, false, cursorOrigin, batch);
+      if (version !== generation) return;
+      if (result === false) step.skip(); else step.done();
+    }
+    const summary = [];
+    if (comments.length) summary.push(added === comments.length ? `설명 주석 ${added}개를 추가했어요.` : `설명 주석 ${comments.length}개 중 ${added}개를 추가했어요.`);
+    if (highlights.length) summary.push(`코드 ${highlights.length}곳을 표시했어요.`);
+    work.finish(summary.join(' '));
+    body.append(...shown);
+    log.scrollTop = log.scrollHeight;
   }
 
   function updateSend() {
@@ -389,9 +464,12 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
       preparing = false;
       pendingText = '';
       updateSend();
+      const attachment = codeSelection;
       const answer = await api.invoke('ai:tutor-ask', {
         question: text, provider: modelPicker.choice.provider, model: modelPicker.choice.model,
-        effort: modelPicker.choice.effort, requestId, activeFile: getActiveFile()
+        effort: modelPicker.choice.effort, requestId, activeFile: getActiveFile(),
+        ...(attachment ? { codeSelection: { file: attachment.file, start: attachment.start, end: attachment.end,
+          excluded: attachment.excluded === true, ...(attachment.changed ? { changed: true } : {}) } } : {})
       });
       if (version !== generation) return;
       if (answer.blocked) {
@@ -399,7 +477,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
         appendMessage('notice', answer.reply);
       } else {
         finishPendingAssistant(activeTurn, answer.reply);
-        if (answer.comment || answer.focus) codeAction = addCodeActions(activeTurn.body, answer).catch(showError);
+        if (answer.comments || answer.highlights) codeAction = addCodeActions(activeTurn.body, answer).catch(showError);
       }
       if (version !== generation) return;
       paintContext(answer.context);
@@ -670,6 +748,8 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     if (same) return;
     const hadContext = !!context;
     context = next;
+    codeSelection = null;
+    selectionSummary.remove();
     generation++;
     activeTurn?.draft.reset();
     activeRequestId = null;
@@ -715,6 +795,8 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     activeTurn = null;
     const hadContext = !!context;
     context = null;
+    codeSelection = null;
+    selectionSummary.remove();
     generation++;
     busy = false;
     launcher.disabled = true;
@@ -730,5 +812,5 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
 
   question.addEventListener('input', () => paintContext());
 
-  return { launcher, attach, detach, open, toggle, setContext };
+  return { launcher, attach, detach, open, toggle, setContext, setCodeSelection };
 }

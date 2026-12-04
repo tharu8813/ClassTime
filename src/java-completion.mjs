@@ -398,42 +398,44 @@ function splitParams(parameterText) {
   for (let i = 0; i < parameterText.length; i++) {
     if (parameterText[i] === '<') angle++;
     if (parameterText[i] === '>') angle = Math.max(0, angle - 1);
-    if (parameterText[i] === ',' && !angle) { parts.push(parameterText.slice(start, i)); start = i + 1; }
+    if (parameterText[i] === ',' && !angle) { parts.push([start, parameterText.slice(start, i)]); start = i + 1; }
   }
-  parts.push(parameterText.slice(start));
-  return parts.map(p => p.trim().replace(/\bfinal\s+/g, '').replace(/\.\.\./g, '[]')).map(p => {
-    const m = p.match(new RegExp(`^(${TYPE_TEXT})\\s+(${IDENT})$`));
-    return m ? { type: normalizeType(m[1]), name: m[2] } : null;
+  parts.push([start, parameterText.slice(start)]);
+  return parts.map(([offset, part]) => {
+    const cleaned = part.trim().replace(/\bfinal\s+/g, '').replace(/\.\.\./g, '[]');
+    const m = cleaned.match(new RegExp(`^(${TYPE_TEXT})\\s+(${IDENT})$`));
+    return m ? { type: normalizeType(m[1]), name: m[2], nameOffset: offset + part.lastIndexOf(m[2]) } : null;
   }).filter(Boolean);
 }
-function extractSymbols(source, caret) {
+export function extractSymbols(source, caret) {
   const { masked } = maskJava(source);
   const { ids, parents } = scopeData(masked);
   const activeScope = ids[Math.min(caret, masked.length)];
   const classes = new Map(), variables = new Map(), methods = new Map(), fields = new Map(), constructors = new Map();
-  const classRe = /\b(class|interface|enum|record)\s+([A-Za-z_$][\w$]*)\b([^\{;]*)\{/g;
+  const classRe = /\b(class|interface|enum|record)\s+([A-Za-z_$][\w$]*)\b([^\{;]*)\{/dg;
   let m;
   while ((m = classRe.exec(masked))) {
     const open = m.index + m[0].length - 1;
     const parent = m[3].match(/\bextends\s+([A-Za-z_$][\w$]*)/)?.[1] || '';
-    classes.set(m[2], { name: m[2], kind: m[1], scope: ids[open + 1], position: m.index, open, parent });
+    classes.set(m[2], { name: m[2], kind: m[1], scope: ids[open + 1], position: m.index, open, parent, nameOffset: m.indices[2][0] });
   }
   const scopeClass = scope => [...classes.values()].find(c => c.scope === scope)?.name;
   // Parse method signatures, but ignore constructor calls and control-flow keywords.
-  const methodRe = new RegExp(`\\b((?:(?:public|protected|private|static|final|synchronized|abstract|native|default)\\s+)*)((?:${TYPE_TEXT})|void)\\s+(${IDENT})\\s*\\(([^(){};]*)\\)\\s*(?:throws\\s+[\\w$.,\\s]+)?\\s*([{;])`, 'g');
+  const methodRe = new RegExp(`\\b((?:(?:public|protected|private|static|final|synchronized|abstract|native|default)\\s+)*)((?:${TYPE_TEXT})|void)\\s+(${IDENT})\\s*\\(([^(){};]*)\\)\\s*(?:throws\\s+[\\w$.,\\s]+)?\\s*([{;])`, 'dg');
   const paramRanges = [];
   while ((m = methodRe.exec(masked))) {
     const [all, modifiers, returnType, name, params, terminator] = m;
     if (FORBIDDEN_TYPES.has(baseType(returnType)) && returnType !== 'void') continue;
     const declScope = ids[m.index];
-    const method = { name, type: normalizeType(returnType), static: /\bstatic\b/.test(modifiers), owner: scopeClass(declScope), params: splitParams(params) };
+    const method = { name, type: normalizeType(returnType), static: /\bstatic\b/.test(modifiers), owner: scopeClass(declScope), params: splitParams(params),
+      scope: declScope, nameOffset: m.indices[3][0] };
     if (!methods.has(name)) methods.set(name, []);
     methods.get(name).push(method);
     if (terminator !== '{') continue;
     const open = m.index + all.length - 1;
     const begin = m.index + all.indexOf('(') + 1;
     paramRanges.push([begin, begin + params.length]);
-    for (const p of method.params) variables.set(`${p.name}@${open}`, { ...p, kind: 'Parameter', scope: ids[open + 1], position: open });
+    for (const p of method.params) variables.set(`${p.name}@${open}`, { ...p, nameOffset: begin + p.nameOffset, kind: 'Parameter', scope: ids[open + 1], position: open });
   }
   const ctorRe = /\b(?:(?:public|protected|private)\s+)?([A-Z][\w$]*)\s*\(([^(){};]*)\)\s*(?:throws\s+[\w$.,\s]+)?\s*\{/g;
   while ((m = ctorRe.exec(masked))) {
@@ -447,7 +449,7 @@ function extractSymbols(source, caret) {
       if (type.kind !== 'record') continue;
       if (!fields.has(name)) fields.set(name, new Map());
       for (const p of params) {
-        const entry = { type: p.type, name: p.name, scope: type.scope, position: brace, kind: 'Field' };
+        const entry = { type: p.type, name: p.name, scope: type.scope, position: brace, kind: 'Field', owner: name, nameOffset: begin + p.nameOffset };
         fields.get(name).set(p.name, entry);
         if (brace <= caret) variables.set(`${p.name}@record@${begin}`, entry);
       }
@@ -456,10 +458,10 @@ function extractSymbols(source, caret) {
     if (/\bnew\s*$/.test(masked.slice(Math.max(0, m.index - 16), m.index))) continue;
     if (!constructors.has(name)) constructors.set(name, []);
     constructors.get(name).push({ params });
-    for (const p of params) variables.set(`${p.name}@${brace}`, { ...p, kind: 'Parameter', scope: ids[brace + 1], position: brace });
+    for (const p of params) variables.set(`${p.name}@${brace}`, { ...p, nameOffset: begin + p.nameOffset, kind: 'Parameter', scope: ids[brace + 1], position: brace });
   }
   // Explicitly typed variables; includes method locals, fields, loop counters and arrays.
-  const variableRe = new RegExp(`\\b(${TYPE_TEXT})\\s+(${IDENT})\\s*(?=[=;,:\\[\\)]|$)`, 'g');
+  const variableRe = new RegExp(`\\b(${TYPE_TEXT})\\s+(${IDENT})\\s*(?=[=;,:\\[\\)]|$)`, 'dg');
   while ((m = variableRe.exec(masked))) {
     const type = normalizeType(m[1]), name = m[2];
     if (FORBIDDEN_TYPES.has(baseType(type))) continue;
@@ -468,8 +470,8 @@ function extractSymbols(source, caret) {
     const after = masked.slice(m.index + m[0].length);
     if (/^\s*\(/.test(after)) continue;
     const scope = ids[m.index];
-    const entry = { type, name, scope, position: m.index, kind: 'Variable' };
     const owner = scopeClass(scope);
+    const entry = { type, name, scope, position: m.index, kind: 'Variable', owner, nameOffset: m.indices[2][0] };
     if (owner) { if (!fields.has(owner)) fields.set(owner, new Map()); fields.get(owner).set(name, entry); entry.kind = 'Field'; }
     if (m.index <= caret) variables.set(`${name}@${m.index}`, entry);
     // Java permits `int first = 1, second = 2;`. Collect additional declarators.
@@ -491,28 +493,29 @@ function extractSymbols(source, caret) {
           if (trailing) {
             const position = tailStart + j + 1;
             if (position <= caret) variables.set(`${trailing[1]}@${position}`,
-              { type, name: trailing[1], scope, position, kind: entry.kind });
+              { type, name: trailing[1], scope, position, kind: entry.kind, owner, nameOffset: position + trailing[0].indexOf(trailing[1]) });
           }
         }
       }
     }
   }
   // `var` inference for common classroom expressions, without claiming compiler-grade typing.
-  const inferred = /\bvar\s+([A-Za-z_$][\w$]*)\s*=\s*([^;\n]+)/g;
+  const inferred = /\bvar\s+([A-Za-z_$][\w$]*)\s*=\s*([^;\n]+)/dg;
   while ((m = inferred.exec(source))) {
     if (m.index > caret || maskJava(source.slice(0, m.index)).mode !== 'code') continue;
     const initializer = m[2].trim();
     const type = initializer.match(/^new\s+([\w$.]+(?:<[^>]+>)?(?:\[[^\]]*\])?)/)?.[1]?.replace(/\[[^\]]*\]/g, '[]')
       || (/^"/.test(initializer) ? 'String' : null)
       || (/^\d+L\b/i.test(initializer) ? 'long' : /^\d+(?:\.\d+)?[dDfF]?\b/.test(initializer) ? (initializer.includes('.') ? 'double' : 'int') : null);
-    if (type) variables.set(`${m[1]}@${m.index}`, { type: normalizeType(type), name: m[1], kind: 'Variable', scope: ids[m.index], position: m.index });
+    if (type) variables.set(`${m[1]}@${m.index}`, { type: normalizeType(type), name: m[1], kind: 'Variable', scope: ids[m.index], position: m.index,
+      nameOffset: m.indices[1][0] });
   }
   const visible = new Map();
   for (const variable of [...variables.values()].sort((a, b) => a.position - b.position)) {
     if (inScope(variable.scope, activeScope, parents)) visible.set(variable.name, variable);
   }
   const currentClass = [...classes.values()].filter(c => inScope(c.scope, activeScope, parents)).at(-1)?.name;
-  return { visible, fields, methods, classes, constructors, currentClass, masked, activeScope, parents };
+  return { visible, variables, fields, methods, classes, constructors, currentClass, masked, activeScope, parents, ids };
 }
 
 const RETURN_TYPES = {

@@ -154,7 +154,7 @@ function normalizeWorkspace(raw) {
         const quiz = QUIZ_TYPES.includes(p.type) ? normalizeQuiz(p.type, p.quiz) : undefined;
         // Quiz problems (core/quiz.cjs) have no sources, tests or external IDE.
         check(!quiz || ((p.files ?? []).length === 0 && (p.tests ?? []).length === 0 && !p.externalIde?.enabled && !(p.libraryIds ?? []).length),
-          '객관식·빈칸·단답형 문제에는 소스 파일·채점 테스트·외부 IDE를 넣을 수 없습니다.');
+          '코드를 실행하지 않는 문제에는 소스 파일·채점 테스트·외부 IDE를 넣을 수 없습니다.');
         check(Number.isFinite(p.points) && p.points > 0 && p.points <= 10000, '문제 배점 오류');
         check(p.learningObjectives === undefined || text(p.learningObjectives, 10000), '학습 목표 오류');
         check(p.difficulty === undefined || ['', 'beginner', 'intermediate', 'advanced'].includes(p.difficulty), '난이도 오류');

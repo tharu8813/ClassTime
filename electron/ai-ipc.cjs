@@ -644,7 +644,8 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
     };
     try {
       const answer = await tutorAsk(service, {
-        item: { ...item, activeFile: typeof p?.activeFile === 'string' ? p.activeFile : undefined }, history: tutor.history, question,
+        item: { ...item, activeFile: typeof p?.activeFile === 'string' ? p.activeFile : undefined, codeSelection: p?.codeSelection },
+        history: tutor.history, question,
         override: { model: p?.model || undefined, effort: p?.effort || undefined, provider: p?.provider || undefined },
         signal: controller.signal,
         onProgress: text => emitTutor({ type: 'status', text }),

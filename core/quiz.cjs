@@ -8,7 +8,7 @@
 // whose content is JSON { "values": [...] } — selected option IDs, one string per blank, or one string.
 const { createHash } = require('node:crypto');
 
-const QUIZ_TYPES = Object.freeze(['choice', 'blank', 'short']);
+const QUIZ_TYPES = Object.freeze(['choice', 'blank', 'short', 'theory']);
 const CODE_TYPES = Object.freeze(['console', 'method', 'class']);
 const BLANK = /\{\{([^{}]*)\}\}/g;
 const isQuiz = problem => QUIZ_TYPES.includes(problem?.type);
@@ -44,6 +44,7 @@ const keyList = (value, label) => { check(Array.isArray(value) && value.length <
  * edits; quizIssue() reports them before a lesson is distributed.
  */
 function normalizeQuiz(type, quiz) {
+  if (type === 'theory') return quiz?.sealed === true ? { sealed: true } : {};
   check(record(quiz), '문제 형식 설정이 없습니다.');
   const sealed = quiz.sealed === true;
   if (type === 'choice') {
@@ -78,6 +79,7 @@ function normalizeQuiz(type, quiz) {
 
 /** The quiz as students receive it: answers replaced with salted hashes (docs/FILE_FORMAT.md). */
 function sealQuiz(problem) {
+  if (problem.type === 'theory') return { sealed: true };
   const quiz = problem.quiz;
   if (quiz.sealed) return structuredClone(quiz);
   if (problem.type === 'choice') return { multiple: quiz.multiple, shuffle: quiz.shuffle, sealed: true,
@@ -129,7 +131,9 @@ function gradeQuiz(problem, content, settings) {
     if (!normalized) return false;
     return quiz.sealed ? keys.includes(digest(problem.id, slot, normalized)) : plain.some(answer => normalizeAnswer(answer, quiz.caseSensitive) === normalized);
   };
-  if (problem.type === 'choice') {
+  if (problem.type === 'theory') {
+    details.push({ stage: 'answer', label: '읽기 완료', passed: values.length === 1 && values[0] === 'read' });
+  } else if (problem.type === 'choice') {
     const known = new Set(quiz.options.map(o => o.id)), selected = [...new Set(values.filter(v => known.has(v)))];
     const passed = selected.length > 0 && (quiz.multiple || selected.length === 1) && (quiz.sealed
       ? choiceKey(problem.id, selected) === quiz.key
@@ -142,7 +146,7 @@ function gradeQuiz(problem, content, settings) {
   const total = details.length, earned = details.filter(d => d.passed).length;
   const percent = settings.partialCredit ? 100 * earned / total : earned === total ? 100 : 0;
   return { passed: earned === total && percent >= settings.passPercent, score: Math.round(problem.points * percent) / 100,
-    available: true, infrastructure: false, details, quiz: { correct: earned, total } };
+    available: true, infrastructure: false, details, ...(problem.type === 'theory' ? {} : { quiz: { correct: earned, total } }) };
 }
 
 /** Teacher editor helpers: "{{정답|별해}}" inline ⇄ template "{{}}" + blanks. */

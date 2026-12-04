@@ -74,13 +74,14 @@ ClassTime의 전용 파일은 세 가지이다.
 
 ## 문제 형식 (`problem.type`)
 
-문제는 코드 작성형(`console`·`method`·`class`, 시작 코드와 채점 테스트)과 코드 없는 형식 세 가지로 나뉜다(`core/quiz.cjs`). 코드 없는 형식은 `files`·`tests`·외부 IDE·JAR가 비어 있어야 하고, 정답은 `problem.quiz`에 둔다. 이전 파일은 코드 작성형이라 그대로 읽힌다.
+문제는 코드 작성형(`console`·`method`·`class`, 시작 코드와 채점 테스트)과 코드 없는 형식 네 가지로 나뉜다(`core/quiz.cjs`). 코드 없는 형식은 `files`·`tests`·외부 IDE·JAR가 비어 있어야 하고, 객관식·빈칸·단답형의 정답은 `problem.quiz`에 둔다.
 
 | `type` | 교사 원본의 `quiz` | 학생 답안 `values` |
 |---|---|---|
 | `choice` 객관식 | `{ multiple, shuffle, options: [{ id, text, correct }] }` | 고른 보기 ID들. 정답 보기를 모두, 그것만 골라야 정답 |
 | `blank` 빈칸 채우기 | `{ template, code, caseSensitive, blanks: [{ answers: [...] }] }` — `template`의 `{{}}` 순서대로 `blanks` | 빈칸마다 문자열 하나 |
 | `short` 단답형 | `{ answers: [...], caseSensitive, multiline }` | 문자열 하나 |
+| `theory` 이론 | `{}` | `['read']`. `description` 본문의 끝이 보이면 학생 앱이 읽기 완료를 기록하고 문제 배점 전체를 준다. 배포본의 `quiz`는 `{ sealed: true }`다. |
 
 - 교사 편집기에서는 빈칸을 `{{정답|별해}}`로 쓰고, 저장할 때 `template`(빈칸은 `{{}}`)과 `blanks`로 나눈다.
 - 답은 앞뒤 공백을 없애고 연속 공백을 하나로 본 뒤 비교한다. `caseSensitive`가 꺼져 있으면 영문 대소문자를 가리지 않는다. 빈칸 하나가 테스트 하나처럼 같은 배점·필수로 계산되므로 `partialCredit`·`passPercent` 설정이 그대로 적용된다.

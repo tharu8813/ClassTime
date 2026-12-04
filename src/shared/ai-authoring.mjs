@@ -19,6 +19,7 @@ const QUIZ_ASKS = [
   ['힌트 쓰기', 'info', '지금 보고 있는 문제에 정답을 직접 알려 주지 않는 힌트를 써 줘.'],
   ['문제 검토', 'search', '지금 보고 있는 문제를 검토해서 모호한 점이나 정답 오류를 알려 줘. 고치기 전에 먼저 물어봐 줘.']
 ];
+const THEORY_ASKS = [QUIZ_ASKS[0], ['문제 검토', 'search', '지금 보고 있는 이론 본문을 검토해서 설명이 모호하거나 틀린 부분을 알려 줘. 고치기 전에 먼저 물어봐 줘.']];
 export const askAiAssistant = prompt => globalThis.dispatchEvent?.(new CustomEvent('classtime:ai-assistant', { detail: { prompt } }));
 
 export function renderAiAuthoring(host, { problem, changed, card }) {
@@ -36,7 +37,7 @@ export function renderAiAuthoring(host, { problem, changed, card }) {
     el('span', 'small-muted', '켜면 학생이 이 문제에서만 별도 창으로 AI에게 질문할 수 있습니다. 어떤 AI·모델을 쓸지는 학생이 자기 계정으로 직접 고릅니다. AI는 정답·풀이 코드를 알려 주지 않고, 질문 기록은 학생의 학습 기록에 남습니다.'));
   allowLine.append(allow, allowText);
   const asks = el('div', 'ai-quick-asks');
-  for (const [label, icon, prompt] of isQuiz(problem) ? QUIZ_ASKS : CODE_ASKS) {
+  for (const [label, icon, prompt] of problem.type === 'theory' ? THEORY_ASKS : isQuiz(problem) ? QUIZ_ASKS : CODE_ASKS) {
     const button = el('button', 'ai-quick-ask'); button.type = 'button';
     button.append(svgIcon(icon), el('span', '', label));
     button.addEventListener('click', () => askAiAssistant(prompt));

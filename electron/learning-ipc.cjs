@@ -528,7 +528,7 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
     requireIdle();
     const target = requireDoc(), current = requireSession(), item = locate(current, payload?.problemId);
     if (!item.progress.unlocked) throw new Error('아직 열리지 않은 문제입니다.');
-    if (current.missingLibraries?.length) throw new Error('필요한 JAR을 복구하려면 선생님이 준 수업 파일로 업데이트하세요.');
+    if (item.problem.type !== 'theory' && current.missingLibraries?.length) throw new Error('필요한 JAR을 복구하려면 선생님이 준 수업 파일로 업데이트하세요.');
     if (item.problem.externalIde?.enabled) {
       if (!checking) throw new Error('이 문제는 Eclipse·Visual Studio에서 실행(F5)합니다. 채점은 [정답 확인]을 누르세요.');
       return checkExternal(item);

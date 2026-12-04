@@ -1,3 +1,4 @@
+import 'monaco-editor/nls/lang/ko';
 import * as monaco from 'monaco-editor/editor';
 import 'monaco-editor/features/register.all';
 import 'monaco-editor/languages/definitions/java/register';

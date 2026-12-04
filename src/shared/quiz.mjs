@@ -3,12 +3,12 @@
 import { el, action, labeled, iconButton } from './dom.mjs';
 import { renderMarkdown } from './markdown.mjs';
 
-export const QUIZ_TYPES = ['choice', 'blank', 'short'];
-export const QUIZ_LABEL = { choice: '객관식', blank: '빈칸 채우기', short: '단답형' };
+export const QUIZ_TYPES = ['choice', 'blank', 'short', 'theory'];
+export const QUIZ_LABEL = { choice: '객관식', blank: '빈칸 채우기', short: '단답형', theory: '이론' };
 export const isQuiz = problem => QUIZ_TYPES.includes(problem?.type);
 export function problemFormat(problem) {
   const kind = isQuiz(problem) ? problem.type : 'code';
-  const icon = { code: 'code', choice: 'quizChoice', blank: 'quizBlank', short: 'quizShort' }[kind];
+  const icon = { code: 'code', choice: 'quizChoice', blank: 'quizBlank', short: 'quizShort', theory: 'book' }[kind];
   return { kind, icon, label: QUIZ_LABEL[kind] || '코드 문제' };
 }
 export const answerFileId = problem => `answer.${problem.id}`;
@@ -16,6 +16,7 @@ const BLANK = /\{\{([^{}]*)\}\}/g;
 
 /** A new quiz of the given type with a small example the teacher edits. */
 export function newQuiz(type) {
+  if (type === 'theory') return {};
   const id = () => `o${Math.random().toString(36).slice(2, 10)}`;
   if (type === 'choice') return { multiple: false, shuffle: false, options: [
     { id: id(), text: '보기 1', correct: true }, { id: id(), text: '보기 2', correct: false },

@@ -32,10 +32,20 @@ while ((requestLine = Console.ReadLine()) is not null)
             "global using global::System; global using global::System.Collections.Generic; " +
             "global using global::System.IO; global using global::System.Linq; global using global::System.Net.Http; " +
             "global using global::System.Threading; global using global::System.Threading.Tasks;", options);
-        var compilation = CSharpCompilation.Create("ClassTimeCompletion", [tree, implicitUsings], references,
+        var trees = new List<SyntaxTree> { tree, implicitUsings };
+        if (root.TryGetProperty("sources", out var sources))
+            foreach (var other in sources.EnumerateArray())
+                trees.Add(CSharpSyntaxTree.ParseText(other.GetString() ?? "", options));
+        var compilation = CSharpCompilation.Create("ClassTimeCompletion", trees, references,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
         var model = compilation.GetSemanticModel(tree, ignoreAccessibility: false);
         var syntaxRoot = tree.GetRoot();
+        if (root.TryGetProperty("operation", out var operation) && operation.GetString() == "definition")
+        {
+            var definition = ExternalDefinition(model, syntaxRoot, offset);
+            Console.WriteLine(JsonSerializer.Serialize(new { id = requestId, definition }, jsonOptions));
+            continue;
+        }
         var token = syntaxRoot.FindToken(offset > 0 ? offset - 1 : offset);
         var access = token.Parent?.AncestorsAndSelf().OfType<MemberAccessExpressionSyntax>()
             .FirstOrDefault(node => node.OperatorToken.SpanStart < offset && node.Expression.SpanStart < offset);
@@ -77,6 +87,65 @@ while ((requestLine = Console.ReadLine()) is not null)
     {
         Console.WriteLine(JsonSerializer.Serialize(new { id = requestId, error = error.Message, items = Array.Empty<Completion>() }, jsonOptions));
     }
+}
+
+static object? ExternalDefinition(SemanticModel model, SyntaxNode root, int offset)
+{
+    var token = root.FindToken(offset);
+    if (!token.IsKind(SyntaxKind.IdentifierToken) && offset > 0)
+    {
+        token = root.FindToken(offset - 1);
+        if (token.Span.End != offset) return null;
+    }
+    if (!token.IsKind(SyntaxKind.IdentifierToken) || offset < token.SpanStart || offset > token.Span.End
+        || token.Parent is not SimpleNameSyntax name) return null;
+    var symbol = model.GetSymbolInfo(name).Symbol;
+    if (symbol is IMethodSymbol { ReducedFrom: { } original }) symbol = original;
+    if (symbol is null || symbol is INamespaceSymbol || symbol is ITypeSymbol { TypeKind: TypeKind.Error }
+        || symbol.ContainingAssembly is null
+        || SymbolEqualityComparer.Default.Equals(symbol.ContainingAssembly, model.Compilation.Assembly)) return null;
+    symbol = symbol.OriginalDefinition;
+    var type = symbol as INamedTypeSymbol ?? symbol.ContainingType;
+    if (type is null) return null;
+    type = type.OriginalDefinition;
+    var format = new SymbolDisplayFormat(
+        typeQualificationStyle: SymbolDisplayTypeQualificationStyle.NameAndContainingTypesAndNamespaces,
+        genericsOptions: SymbolDisplayGenericsOptions.IncludeTypeParameters,
+        memberOptions: SymbolDisplayMemberOptions.IncludeAccessibility | SymbolDisplayMemberOptions.IncludeModifiers
+            | SymbolDisplayMemberOptions.IncludeType | SymbolDisplayMemberOptions.IncludeParameters | SymbolDisplayMemberOptions.IncludeExplicitInterface,
+        parameterOptions: SymbolDisplayParameterOptions.IncludeType | SymbolDisplayParameterOptions.IncludeName
+            | SymbolDisplayParameterOptions.IncludeParamsRefOut | SymbolDisplayParameterOptions.IncludeDefaultValue,
+        kindOptions: SymbolDisplayKindOptions.IncludeTypeKeyword,
+        miscellaneousOptions: SymbolDisplayMiscellaneousOptions.UseSpecialTypes | SymbolDisplayMiscellaneousOptions.EscapeKeywordIdentifiers);
+    var lines = new List<string> {
+        $"// 어셈블리: {type.ContainingAssembly.Identity.Name}",
+        "// 컴파일된 참조의 선언",
+        "",
+        type.ToDisplayString(format),
+        "{"
+    };
+    var targetLine = 4;
+    var members = type.GetMembers()
+        .Where(member => !member.IsImplicitlyDeclared
+            && member.DeclaredAccessibility is Accessibility.Public or Accessibility.Protected or Accessibility.ProtectedOrInternal
+            && member is not IMethodSymbol { AssociatedSymbol: not null })
+        .Take(250)
+        .ToList();
+    if (!SymbolEqualityComparer.Default.Equals(type, symbol)
+        && !members.Any(member => SymbolEqualityComparer.Default.Equals(member, symbol))) members.Add(symbol);
+    foreach (var member in members)
+    {
+        if (SymbolEqualityComparer.Default.Equals(member, symbol)) targetLine = lines.Count + 1;
+        lines.Add("    " + member.ToDisplayString(format) + ";");
+    }
+    lines.Add("}");
+    return new {
+        id = type.ContainingAssembly.Identity + ":" + type.ToDisplayString(),
+        name = type.Name + ".cs",
+        content = string.Join('\n', lines),
+        range = new { startLineNumber = targetLine, endLineNumber = targetLine,
+            startColumn = targetLine == 4 ? 1 : 5, endColumn = lines[targetLine - 1].Length + 1 }
+    };
 }
 
 static Completion? ToItem(ISymbol symbol)

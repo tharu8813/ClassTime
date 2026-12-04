@@ -20,3 +20,20 @@ export function writeEditorState(key, state, storage = globalThis.localStorage) 
   if (!key) return;
   try { storage?.setItem(key, JSON.stringify(state)); } catch { /* Code saving is independent of optional view preferences. */ }
 }
+
+export function readTutorHints(key, files, storage = globalThis.localStorage) {
+  if (!key) return [];
+  try {
+    const hints = JSON.parse(storage?.getItem(key) || '[]');
+    if (!Array.isArray(hints)) return [];
+    return hints.filter(hint => hint && files.some(file => file.path === hint.file) &&
+      typeof hint.source === 'string' && hint.source.length > 0 &&
+      ['startLine', 'startColumn', 'endLine', 'endColumn'].every(key => Number.isSafeInteger(hint[key]) && hint[key] > 0))
+      .map(({ file, source, startLine, startColumn, endLine, endColumn, note, noteOffset, noteSize }) => ({
+        file, source, startLine, startColumn, endLine, endColumn,
+        ...(typeof note === 'string' && note ? { note } : {}),
+        ...(Number.isFinite(noteOffset?.x) && Number.isFinite(noteOffset?.y) ? { noteOffset } : {}),
+        ...(Number.isFinite(noteSize?.width) && noteSize.width > 0 && Number.isFinite(noteSize?.height) && noteSize.height > 0 ? { noteSize } : {})
+      }));
+  } catch { return []; }
+}

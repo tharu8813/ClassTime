@@ -78,12 +78,22 @@ test('Clio 창을 위로 끌어도 앱 상단 막대 영역을 가리지 않는�
   assert.equal(placed.y, 44);
 });
 
-test('Clio SVG 커서는 아이콘에서 출발하고 선택 후 돌아가며 범위 안 편집만 하이라이트를 지운다', async t => {
+test('Clio는 선택 직후 메모를 그리고 입력까지 끝나면 1초 뒤 돌아간다', async t => {
   dom(t);
+  Object.assign(window, { innerWidth: 800, innerHeight: 500 });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const { showTutorSelection } = await import('../src/shared/tutor-selection.mjs');
   const originalFrame = globalThis.requestAnimationFrame, originalCancel = globalThis.cancelAnimationFrame;
   t.after(() => Object.assign(globalThis, { requestAnimationFrame: originalFrame, cancelAnimationFrame: originalCancel }));
-  let frame, edited, chosen;
+  const originalObserver = globalThis.ResizeObserver;
+  t.after(() => { globalThis.ResizeObserver = originalObserver; });
+  let resize, savedSize;
+  globalThis.ResizeObserver = class {
+    constructor(callback) { resize = callback; }
+    observe() {}
+    disconnect() {}
+  };
+  let frame, edited, hover;
   const decorations = [];
   globalThis.requestAnimationFrame = callback => { frame = callback; return 1; };
   globalThis.cancelAnimationFrame = () => { frame = null; };
@@ -97,12 +107,13 @@ test('Clio SVG 커서는 아이콘에서 출발하고 선택 후 돌아가며 �
     revealRangeInCenterIfOutsideViewport() {},
     getDomNode: () => ({ getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 500 }) }),
     getScrolledVisiblePosition: p => ({ top: 10, left: p.column * 8, height: 20 }),
-    onDidChangeCursorSelection(fn) { chosen = fn; return disposable; },
+    onMouseMove(fn) { hover = fn; return disposable; },
     onDidScrollChange: () => disposable, onDidLayoutChange: () => disposable
   };
   const monaco = { Range: { fromPositions: (start, end) => ({ start, end }) },
     editor: { ScrollType: { Immediate: 1 } } };
-  const clear = showTutorSelection(editor, monaco, model, range, () => ({ x: 100, y: 50 }));
+  const clear = showTutorSelection(editor, monaco, model, range, () => ({ x: 100, y: 50 }), null, '메모예요.',
+    undefined, undefined, { onNoteResize: size => { savedSize = size; } });
   const cursor = document.body.children[0];
   assert.equal(cursor.children[0].tag, 'svg');
   assert.equal(cursor.children[1].textContent, '클리오 AI');
@@ -118,20 +129,139 @@ test('Clio SVG 커서는 아이콘에서 출발하고 선택 후 돌아가며 �
   assert.deepEqual(decorations.at(-1), { start: at(2), end: at(7) });
   frame(1200);
   assert.deepEqual(decorations.at(-1), { start: at(2), end: at(12) });
-  assert.equal(document.body.classList.contains('clio-cursor-moving'), false);
   edited({ changes: [{ rangeOffset: 14, rangeLength: 0, text: 'x' }] });
   assert.ok(decorations.at(-1));
-  chosen({ selection: { isEmpty: () => false, getStartPosition: () => at(3), getEndPosition: () => at(9) } });
-  assert.equal(document.body.classList.contains('clio-cursor-moving'), false);
+  const note = document.body.children.find(node => node.className === 'clio-code-note');
+  assert.ok(note.classList.contains('is-drawing'));
+  Object.assign(note, { offsetWidth: 236, offsetHeight: 96, getBoundingClientRect: () => ({ left: 40, top: 37 }) });
   frame(1216);
-  frame(1700);
+  frame(1516);
+  assert.equal(cursor.style.transform, 'translate3d(40px, 37px, 0)');
+  frame(1520);
+  frame(1780);
+  assert.equal(cursor.style.transform, 'translate3d(158px, 85px, 0)');
+  frame(2040);
+  assert.equal(note.classList.contains('is-drawing'), false);
+  frame(2041);
+  frame(2281);
+  frame(2282);
+  frame(2532);
+  assert.equal(note.children[1].children[0].textContent, '메모');
+  frame(2782);
+  assert.equal(note.children[1].children[0].textContent, '메모예요.');
+  const lastFrame = frame;
+  t.mock.timers.tick(999);
+  assert.equal(frame, lastFrame);
+  assert.equal(document.body.children.includes(cursor), true);
+  t.mock.timers.tick(1);
+  assert.notEqual(frame, lastFrame);
+  frame(2783);
+  frame(3243);
   assert.equal(cursor.style.transform, 'translate3d(100px, 50px, 0)');
-  assert.equal(document.body.children.length, 0);
+  assert.equal(document.body.children.includes(cursor), false);
   assert.equal(document.body.classList.contains('clio-cursor-moving'), false);
   assert.ok(decorations.at(-1));
-  edited({ changes: [{ rangeOffset: 5, rangeLength: 0, text: 'x' }] });
+  const header = note.children[0], connector = document.body.children.find(node => node.className === 'clio-code-note-line');
+  assert.equal(header.textContent, '');
+  assert.equal(header.children[0].children[0].tag, 'svg');
+  const pointer = (name, clientX, clientY) => Object.assign(new Event(name), { clientX, clientY, pointerId: 1, button: 0 });
+  header.setPointerCapture = () => {};
+  assert.equal(connector.hidden, true);
+  header.dispatchEvent(pointer('pointerdown', 45, 42));
+  header.dispatchEvent(pointer('pointermove', 105, 102));
+  header.dispatchEvent(pointer('pointerup', 105, 102));
+  assert.equal(note.style.left, '100px');
+  assert.equal(connector.hidden, false);
+  assert.equal(connector.style.left, '96px');
+  assert.equal(connector.style.top, '30px');
+  assert.equal(parseFloat(connector.style.width), Math.hypot(4, 67));
+  Object.assign(note.style, { width: '300px', height: '112px' });
+  Object.assign(note, { offsetWidth: 300, offsetHeight: 112 });
+  resize();
+  assert.deepEqual(savedSize, { width: 300, height: 112 });
+  header.children[0].dispatchEvent(new Event('click'));
+  assert.equal(document.body.children.includes(note), false);
+  const dismiss = document.body.children.find(node => node.className === 'clio-clear-selection');
+  assert.equal(dismiss.children[0].tag, 'svg');
+  assert.equal(dismiss.hidden, true);
+  hover({ target: { position: at(4) } });
+  assert.equal(dismiss.hidden, false);
+  dismiss.dispatchEvent(new Event('click'));
   assert.equal(decorations.at(-1), null);
   clear();
+});
+
+test('Clio 작업 묶음은 한 커서로 이어지고 마지막에만 1초 뒤 복귀한다', async t => {
+  dom(t);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { createTutorWorkBatch, showTutorSelection } = await import('../src/shared/tutor-selection.mjs');
+  const oldFrame = globalThis.requestAnimationFrame, oldCancel = globalThis.cancelAnimationFrame;
+  t.after(() => Object.assign(globalThis, { requestAnimationFrame: oldFrame, cancelAnimationFrame: oldCancel }));
+  let frame;
+  globalThis.requestAnimationFrame = fn => { frame = fn; return 1; };
+  globalThis.cancelAnimationFrame = () => { frame = null; };
+  const advance = now => { const fn = frame; frame = null; fn(now); };
+  const disposable = { dispose() {} };
+  const at = column => ({ lineNumber: 1, column });
+  const model = { getOffsetAt: p => p.column - 1, getPositionAt: offset => at(offset + 1),
+    onDidChangeContent: () => disposable };
+  const editor = {
+    createDecorationsCollection: () => ({ set() {}, clear() {} }),
+    revealRangeInCenterIfOutsideViewport() {},
+    getDomNode: () => ({ getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 500 }) }),
+    getScrolledVisiblePosition: p => ({ top: 10, left: p.column * 8, height: 20 }),
+    onDidScrollChange: () => disposable, onDidLayoutChange: () => disposable
+  };
+  const monaco = { Range: { fromPositions: () => ({}) }, editor: { ScrollType: { Immediate: 1 } } };
+  const origin = () => ({ x: 400, y: 60 });
+  const batch = createTutorWorkBatch(origin);
+  let completed = 0;
+  const select = (start, end) => showTutorSelection(editor, monaco, model, {
+    startLineNumber: 1, endLineNumber: 1, getStartPosition: () => at(start), getEndPosition: () => at(end)
+  }, origin, null, '', undefined, () => { completed++; }, { batch });
+  const clearFirst = select(2, 12);
+  advance(0); advance(700); advance(701); advance(1350);
+  assert.equal(completed, 1);
+  t.mock.timers.tick(1000);
+  assert.equal(frame, null);
+  const cursor = batch.motion.cursor, previous = cursor.style.transform;
+  const clearSecond = select(14, 24);
+  assert.equal(cursor.style.transform, previous);
+  advance(1400); advance(2100); advance(2101); advance(2800);
+  assert.equal(completed, 2);
+  const done = batch.finish();
+  t.mock.timers.tick(999);
+  assert.equal(frame, null);
+  t.mock.timers.tick(1);
+  advance(2801); advance(3261);
+  await done;
+  assert.equal(document.body.children.includes(cursor), false);
+  clearFirst(); clearSecond();
+});
+
+test('Clio는 중복 및 겹친 하이라이트만 합치고 떨어진 범위는 따로 표시한다', async t => {
+  dom(t);
+  const { showTutorSelection } = await import('../src/shared/tutor-selection.mjs');
+  const at = column => ({ lineNumber: 1, column });
+  const disposable = { dispose() {} };
+  const model = { getOffsetAt: p => p.column - 1, getPositionAt: offset => at(offset + 1), onDidChangeContent: () => disposable };
+  let drawn = [];
+  const editor = {
+    getModel: () => model,
+    createDecorationsCollection: () => ({ set: ranges => { drawn = ranges.map(({ range }) => range); }, clear: () => { drawn = []; } }),
+    onDidScrollChange: () => disposable, onDidLayoutChange: () => disposable
+  };
+  const monaco = { Range: { fromPositions: (start, end) => [start.column, end.column] }, editor: {} };
+  const select = (start, end) => showTutorSelection(editor, monaco, model, {
+    getStartPosition: () => at(start), getEndPosition: () => at(end)
+  }, null, null, '', undefined, undefined, { restore: true });
+  const clear = [select(2, 9), select(2, 9), select(6, 14), select(20, 25)];
+  assert.deepEqual(drawn, [[2, 14], [20, 25]]);
+  const close = document.body.children.find(node => node.className === 'clio-clear-selection');
+  close.dispatchEvent(new Event('click'));
+  assert.deepEqual(drawn, [[6, 14], [20, 25]]);
+  for (const remove of clear) remove();
+  assert.deepEqual(drawn, []);
 });
 
 test('Clio 주석은 이동 뒤에 한 글자씩 보이고 마지막 글자 뒤에만 확정된다', async t => {
@@ -171,6 +301,62 @@ test('Clio 주석은 이동 뒤에 한 글자씩 보이고 마지막 글자 뒤�
   assert.equal(completed, 1);
   assert.equal(frame, null);
   assert.equal(document.body.classList.contains('clio-cursor-moving'), false);
+});
+
+test('Clio 타이핑은 사람처럼 리듬이 있지만 정해진 시간 안에 모두 입력되고 문장부호 뒤에서 쉰다', async () => {
+  const { typingSchedule, typedCount } = await import('../src/shared/tutor-selection.mjs');
+  const characters = Array.from('// 값을 확인. 다음 줄');
+  const schedule = typingSchedule(characters);
+  assert.equal(schedule.length, characters.length);
+  assert.equal(schedule.at(-1), 1);
+  for (let index = 1; index < schedule.length; index++) assert.ok(schedule[index] > schedule[index - 1]);
+  const gaps = schedule.map((value, index) => value - (schedule[index - 1] || 0));
+  const afterPeriod = characters.indexOf('.') + 1;
+  assert.ok(gaps[afterPeriod] > Math.max(...gaps.filter((_, index) => index !== afterPeriod)) * 0.9);
+  assert.equal(typedCount(schedule, 0), 0);
+  assert.equal(typedCount(schedule, 1), characters.length);
+  assert.equal(typedCount([], 0.5), 0);
+});
+
+test('Clio 커서는 지금 하는 일을 말풍선으로 보여 주고 클릭할 때 물결이 퍼진다', async t => {
+  dom(t);
+  const { showTutorComment } = await import('../src/shared/tutor-selection.mjs');
+  const originalFrame = globalThis.requestAnimationFrame, originalCancel = globalThis.cancelAnimationFrame;
+  t.after(() => Object.assign(globalThis, { requestAnimationFrame: originalFrame, cancelAnimationFrame: originalCancel }));
+  let frame, scan = [];
+  globalThis.requestAnimationFrame = callback => { frame = callback; return 1; };
+  globalThis.cancelAnimationFrame = () => { frame = null; };
+  const editor = {
+    applyFontInfo() {}, revealRangeInCenterIfOutsideViewport() {},
+    getModel: () => ({ getLineContent: () => '    total += value;' }),
+    getDomNode: () => ({ getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 500 }) }),
+    getScrolledVisiblePosition: p => ({ top: 40, left: p.column * 8, height: 20 }),
+    createDecorationsCollection: () => ({ set: items => { scan = items; }, clear: () => { scan = []; } }),
+    changeViewZones(fn) {
+      fn({ addZone(zone) {
+        const text = zone.domNode.children[0];
+        text.getBoundingClientRect = () => ({ right: 40 + text.textContent.length * 8, top: 20, height: 20 });
+        return 'zone';
+      }, removeZone() {} });
+    }
+  };
+  const monaco = { Range: class { constructor(...args) { this.args = args; } }, editor: { ScrollType: { Immediate: 1 } } };
+  let completed = 0;
+  showTutorComment(editor, monaco, { startLineNumber: 3 }, '// 합계를 더해요', () => ({ x: 10, y: 20 }), () => completed++);
+  const cursor = document.body.children[0], status = cursor.children[2];
+  assert.equal(cursor.children[1].textContent, '클리오 AI');
+  assert.equal(status.textContent, '살펴볼 코드 찾는 중');
+  frame(0); frame(470);
+  assert.equal(status.textContent, '코드 읽는 중');
+  assert.equal(scan[0].options.className, 'clio-scan-line');
+  frame(471); frame(1400);
+  frame(1401); frame(1800);
+  assert.equal(status.textContent, '설명 주석 쓰는 중');
+  assert.deepEqual(scan, []);
+  assert.ok(document.body.children.some(node => node.className === 'clio-click-ripple'));
+  frame(1801); frame(2500);
+  assert.equal(completed, 1);
+  assert.equal(status.hidden, true);
 });
 
 test('Java 파일명 경고는 공개 최상위 선언만 검사하고 주석·문자열·중첩 선언은 무시한다', async () => {
@@ -220,8 +406,149 @@ function monacoStub() {
   return monaco;
 }
 
-test('다른 파일의 Clio 힌트는 탭을 강조하고 해당 탭을 열 때 적용된다', async t => {
+test('편집기 글자 확대와 축소는 마우스 휠과 일반 키 및 숫자 키패드를 지원한다', async t => {
   dom(t);
+  const { createCodeWorkbench } = await import('../src/shared/code-workbench.mjs');
+  const monaco = monacoStub(), actions = [], commands = [];
+  monaco.KeyMod = { CtrlCmd: 1024, Shift: 2048 };
+  monaco.KeyCode = { Equal: 86, Minus: 88, NumpadAdd: 109, NumpadSubtract: 111 };
+  const create = monaco.editor.create;
+  let options;
+  monaco.editor.create = (host, initialOptions) => {
+    options = initialOptions;
+    const editor = create(host, initialOptions);
+    editor.addAction = action => { actions.push(action); return { dispose() {} }; };
+    editor.getAction = id => ({ run: () => commands.push(id) });
+    return editor;
+  };
+  const workbench = createCodeWorkbench(monaco, new Element('div'), { problem: { id: 'p', files: [] } });
+  t.after(() => workbench.dispose());
+  assert.equal(options.mouseWheelZoom, true);
+  const zoomIn = actions.find(action => action.id === 'classtime-font-zoom-in');
+  const zoomOut = actions.find(action => action.id === 'classtime-font-zoom-out');
+  assert.deepEqual(zoomIn.keybindings, [1024 | 86, 1024 | 2048 | 86, 1024 | 109]);
+  assert.deepEqual(zoomOut.keybindings, [1024 | 88, 1024 | 111]);
+  zoomIn.run();
+  zoomOut.run();
+  assert.deepEqual(commands, ['editor.action.fontZoomIn', 'editor.action.fontZoomOut']);
+});
+
+test('정의로 이동은 열어 본 적 없는 문제 파일을 열고 선언 위치를 선택한다', async t => {
+  dom(t);
+  const { createCodeWorkbench } = await import('../src/shared/code-workbench.mjs');
+  const monaco = monacoStub(), providers = new Map();
+  const createModel = monaco.editor.createModel;
+  let opener, modelCount = 0;
+  monaco.languages = { registerDefinitionProvider(language, provider) {
+    providers.set(language, provider); return { dispose: () => providers.delete(language) };
+  } };
+  monaco.editor.registerEditorOpener = value => { opener = value; return { dispose: () => { opener = null; } }; };
+  monaco.editor.createModel = value => {
+    const model = createModel(value);
+    model.uri = `model:${++modelCount}`;
+    model.getOffsetAt = ({ lineNumber, column }) => value.split('\n').slice(0, lineNumber - 1).join('\n').length + (lineNumber > 1 ? 1 : 0) + column - 1;
+    model.getPositionAt = offset => { const lines = value.slice(0, offset).split('\n'); return { lineNumber: lines.length, column: lines.at(-1).length + 1 }; };
+    return model;
+  };
+  const files = [
+    { id: 'main', path: 'Main.java', content: 'class Main { int run() { return Helper.answer(); } }' },
+    { id: 'helper', path: 'pkg/Helper.java', content: 'class Helper {\n  static int answer() { return 42; }\n}', readOnly: true }
+  ];
+  const workbench = createCodeWorkbench(monaco, new Element('div'), { problem: { id: 'p', files }, editable: false });
+  t.after(() => workbench.dispose());
+  const { editor } = workbench;
+  let selection;
+  editor.setSelection = value => { selection = value; };
+  const links = providers.get('java').provideDefinition(editor.getModel(), { lineNumber: 1, column: files[0].content.indexOf('answer') + 2 });
+  assert.equal(links.length, 1);
+  assert.equal(workbench.activeFile(), 'Main.java');
+  assert.equal(opener.openCodeEditor({}, links[0].uri, links[0].range), false);
+  assert.equal(opener.openCodeEditor(editor, links[0].uri, links[0].range), true);
+  assert.equal(workbench.activeFile(), 'pkg/Helper.java');
+  assert.equal(editor.options.readOnly, true);
+  assert.deepEqual(selection, { startLineNumber: 2, startColumn: 14, endLineNumber: 2, endColumn: 20 });
+  workbench.dispose();
+  assert.equal(providers.size, 0);
+  assert.equal(opener, null);
+});
+
+test('다섯 언어에서 문제 파일 안의 정의를 찾고 편집 직후 새 위치를 반영한다', async () => {
+  const { createSourceDefinitionLookup } = await import('../src/shared/source-definitions.mjs');
+  const examples = [
+    ['java', 'Main.java', 'class Main { int run(int value) { return value + Helper.answer(); } }',
+      'Helper.java', 'class Helper { static int answer() { return 42; } }'],
+    ['python', 'pkg/main.py', 'from .helper import answer as result\nprint(result())',
+      'pkg/helper.py', 'def answer():\n    return 42'],
+    ['c', 'main.c', 'int answer(void);\nint main(void) { return answer(); }',
+      'helper.c', 'int answer(void) { return 42; }'],
+    ['cpp', 'main.cpp', 'int main() { return Helper::answer(); }',
+      'helper.cpp', 'int Helper::answer() { return 42; }'],
+    ['csharp', 'Main.cs', 'class Main { int Run() { var helper = new Helper(); return helper.Answer(); } }',
+      'Helper.cs', 'class Helper { public int Answer() { return 42; } }']
+  ];
+  for (const [language, mainPath, content, helperPath, helperContent] of examples) {
+    const file = { path: mainPath, content }, helper = { path: helperPath, content: helperContent };
+    const name = { python: 'result', csharp: 'Answer' }[language] || 'answer';
+    const target = language === 'csharp' ? 'Answer' : 'answer';
+    const lookup = createSourceDefinitionLookup(language);
+    const resolve = offset => lookup([file, helper], file, offset);
+    const offset = file.content.lastIndexOf(name) + 1;
+    assert.deepEqual(resolve(offset), [{ file: helper, offset: helper.content.indexOf(target), length: target.length }], language);
+    helper.content = '\n' + helper.content;
+    assert.equal(resolve(offset)[0]?.offset, helper.content.indexOf(target), language);
+    file.content += `\n${language === 'python' ? '#' : '//'} ${name}()`;
+    assert.deepEqual(resolve(file.content.lastIndexOf(name) + 1), [], language);
+  }
+  const lookup = createSourceDefinitionLookup('java');
+  const file = { path: 'Main.java', content: 'class Main { int value; int run(int value) { return value; } }' };
+  assert.equal(lookup([file], file, file.content.lastIndexOf('value') + 1)[0]?.offset, file.content.indexOf('int value)') + 4);
+});
+
+test('외부 정의는 선택할 때만 임시 탭으로 열리고 다른 탭으로 이동하면 폐기된다', async t => {
+  dom(t);
+  const { createCodeWorkbench } = await import('../src/shared/code-workbench.mjs');
+  const monaco = monacoStub(), models = [], selected = [];
+  let provider, opener;
+  const createModel = monaco.editor.createModel;
+  monaco.editor.createModel = (value, language) => {
+    const model = createModel(value, language);
+    model.uri = 'model:' + models.length;
+    model.getOffsetAt = ({ column }) => column - 1;
+    model.dispose = () => { model.disposed = true; };
+    models.push(model);
+    return model;
+  };
+  monaco.languages = { registerDefinitionProvider(_language, value) { provider = value; return { dispose() {} }; } };
+  monaco.editor.registerEditorOpener = value => { opener = value; return { dispose() {} }; };
+  const files = [{ id: 'main', path: 'Main.java', content: 'class Main { String value; }' }];
+  const host = new Element('div');
+  const workbench = createCodeWorkbench(monaco, host, { problem: { id: 'p', files }, editable: true,
+    javaLsp: { open() {}, disposeModel() {}, definition: async () => ({
+      id: 'jdt://contents/java.base/String.class', name: 'String.java', content: 'public class String {}',
+      range: { startLineNumber: 1, startColumn: 14, endLineNumber: 1, endColumn: 20 }
+    }) }, onFileSelected: file => selected.push(file.id) });
+  t.after(() => workbench.dispose());
+  const { editor } = workbench;
+  editor.setSelection = () => {};
+  const visibleTabs = () => host.all(node => node.className === 'file-tab').map(tab => tab.title);
+  const links = await provider.provideDefinition(editor.getModel(), { lineNumber: 1, column: 15 });
+  assert.deepEqual(visibleTabs(), ['Main.java']);
+  assert.equal(links.length, 1);
+  assert.equal(opener.openCodeEditor(editor, links[0].uri, links[0].range), true);
+  assert.equal(editor.options.readOnly, true);
+  assert.equal(editor.getModel().getValue(), 'public class String {}');
+  assert.match(visibleTabs()[1], /String\.java.*읽기 전용/);
+  assert.deepEqual(selected, ['main']);
+  assert.equal(files.length, 1);
+  workbench.selectFile(files[0]);
+  assert.deepEqual(visibleTabs(), ['Main.java']);
+  assert.equal(editor.options.readOnly, false);
+  assert.equal(models[1].disposed, true);
+});
+
+test('다른 파일의 Clio 힌트가 적용되고 같은 학생과 문제에서만 복원된다', async t => {
+  dom(t);
+  Object.assign(window, { innerWidth: 800, innerHeight: 500 });
   const oldMatch = globalThis.matchMedia;
   globalThis.matchMedia = () => ({ matches: true });
   t.after(() => { globalThis.matchMedia = oldMatch; });
@@ -234,6 +561,8 @@ test('다른 파일의 Clio 힌트는 탭을 강조하고 해당 탭을 열 때 
   const disposable = { dispose() {} };
   monaco.editor.create = () => Object.assign(create(), {
     createDecorationsCollection: () => ({ set: ranges => highlights.push(...ranges), clear() {} }),
+    getDomNode: () => ({ getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 500 }) }),
+    getScrolledVisiblePosition: p => ({ top: 10, left: p.column * 8, height: 20 }),
     revealRangeInCenterIfOutsideViewport() {}, onDidChangeCursorSelection: () => disposable, onDidLayoutChange: () => disposable
   });
   monaco.editor.createModel = value => Object.assign(createModel(value), {
@@ -243,10 +572,13 @@ test('다른 파일의 Clio 힌트는 탭을 강조하고 해당 탭을 열 때 
   const files = [{ id: 'main', path: 'Main.java', content: 'class Main {}' },
     { id: 'helper', path: 'Helper.java', content: 'class Helper {}' }];
   const host = new Element('main');
-  const workbench = createCodeWorkbench(monaco, host, { problem: { id: 'p', title: '문제', files } });
+  const make = (studentId, target = new Element('main')) =>
+    createCodeWorkbench(monaco, target, { problem: { id: 'p', title: '문제', files }, workspaceId: 'w', studentId });
+  let workbench = make('student-A', host);
   t.after(() => workbench.dispose());
   const helperTab = host.all(node => node.dataset.fileId === 'helper')[0];
-  const hint = { file: 'Helper.java', startLine: 1, endLine: 1, startColumn: 7, endColumn: 13, source: 'Helper' };
+  const hint = { file: 'Helper.java', startLine: 1, endLine: 1, startColumn: 7, endColumn: 13, source: 'Helper',
+    note: '기존 클래스 이름이에요.', noteOffset: { x: 80, y: 40 }, noteSize: { width: 280, height: 120 } };
   assert.equal(workbench.focusTutorCode(hint), true);
   assert.equal(workbench.editor.getModel().getValue(), files[0].content);
   assert.equal(helperTab.classList.contains('has-clio-hint'), true);
@@ -256,6 +588,44 @@ test('다른 파일의 Clio 힌트는 탭을 강조하고 해당 탭을 열 때 
   assert.equal(workbench.editor.getModel().getValue(), files[1].content);
   assert.equal(helperTab.classList.contains('has-clio-hint'), false);
   assert.deepEqual(highlights[0].range, new Range(1, 7, 1, 13));
+  workbench.dispose();
+  workbench = make('student-B');
+  assert.equal(highlights.length, 1);
+  workbench.dispose();
+  workbench = make('student-A');
+  assert.equal(highlights.length, 2);
+  const note = document.body.children.find(node => node.className === 'clio-code-note');
+  assert.equal(note.children[1].children[0].textContent, hint.note);
+  assert.equal(note.style.left, '136px');
+  assert.equal(note.style.width, '280px');
+  assert.equal(note.style.height, '120px');
+  note.children[0].children[0].dispatchEvent(new Event('click'));
+  workbench.dispose();
+  workbench = make('student-A');
+  assert.equal(highlights.length, 3);
+  assert.equal(document.body.children.some(node => node.className === 'clio-code-note'), false);
+  document.body.children.find(node => node.className === 'clio-clear-selection').dispatchEvent(new Event('click'));
+  workbench.dispose();
+  workbench = make('student-A');
+  assert.equal(highlights.length, 3);
+  const editorHost = new Element('main');
+  workbench.dispose();
+  workbench = make('student-A', editorHost);
+  let editorHeight = 240, layoutChanged;
+  Object.assign(workbench.editor, {
+    getDomNode: () => ({ getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: editorHeight }) }),
+    getVisibleRanges: () => [{ startLineNumber: 1, endLineNumber: 12 }],
+    getScrolledVisiblePosition: p => ({ top: (p.lineNumber - 1) * 20, left: p.column * 8, height: 20 }),
+    onDidLayoutChange(fn) { layoutChanged = fn; return disposable; }
+  });
+  workbench.editor.getModel().getLineLastNonWhitespaceColumn = () => 70;
+  workbench.focusTutorCode({ ...hint, noteOffset: undefined }, true);
+  const automaticNote = document.body.children.find(node => node.className === 'clio-code-note');
+  assert.equal(automaticNote.hidden, true);
+  editorHeight = 500;
+  layoutChanged();
+  assert.equal(automaticNote.hidden, false);
+  assert.ok(parseFloat(automaticNote.style.top) >= 246);
 });
 
 test('승인된 Clio 주석은 한 번만 삽입되고 그 뒤에 밀린 줄의 코드가 강조된다', async t => {

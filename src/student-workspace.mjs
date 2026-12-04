@@ -45,7 +45,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
   let savingOnClose = false;
   let timeline = null, stopLive = null, scheduleLive = null, lastSaved = null, quizCheck = null, refreshCheck = null;
   let stopHomeUpdates = null;
-  let clearFileHighlight = null;
+  let clearFileHighlight = null, stopTheoryReading = null;
   let ideEditing = null, lastIdeResult = null;
   function status(message) {
     if (ide) ide.setStatus('save', message, { side: 'right' });
@@ -53,6 +53,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
   }
   function releaseProblem() {
     clearFileHighlight?.(); clearFileHighlight = null;
+    stopTheoryReading?.(); stopTheoryReading = null;
     stopLive?.(); stopLive = scheduleLive = null; quizCheck = refreshCheck = null;
     timeline?.dispose(); timeline = null;
     stopProjectSync?.(); stopProjectSync = null;
@@ -96,8 +97,9 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
   async function flush(options) { clearTimeout(timer); timer = null; return save(options); }
   tutor = createAiTutor({ preview, beforeOpen: () => flush(), beforeAsk: () => flush(),
     getActiveFile: () => workbench?.activeFile(),
-    onFocusCode: (focus, replay, origin) => workbench?.focusTutorCode(focus, replay, origin) ?? false,
-    onApplyComment: async (comment, focus, origin) => workbench?.applyTutorComment(comment, focus, origin) ?? null });
+    beginCodeActions: origin => workbench?.beginTutorWork(origin) ?? null,
+    onFocusCode: (focus, replay, origin, batch) => workbench?.focusTutorCode(focus, replay, origin, batch) ?? false,
+    onApplyComment: async (comment, focus, origin, batch) => workbench?.applyTutorComment(comment, focus, origin, batch) ?? null });
   window.__classtimeFlush = async () => { try { await flush({ checkpoint: true }); } finally { closing = true; } };
   async function saveNow() {
     const result = await flush({ checkpoint: true });
@@ -263,7 +265,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       recentColumn.append(row);
     }
   }
-  function workspace({ highlightFiles = false } = {}) {
+  function workspace({ highlightFiles = false, theoryAtEnd = false } = {}) {
     const problems = session.workspace.lessons.flatMap(l => l.problems.map(p => ({ lesson: l, problem: p })));
     const active = problems.find(x => x.problem.id === selected && session.progress[x.problem.id].unlocked)
       || problems.find(x => x.problem.id === session.selectedProblem && session.progress[x.problem.id].unlocked)
@@ -309,6 +311,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     const workspaceId = session.workspace.id, problemId = problem.id;
     tutor.setContext(problem, { workspaceId, studentId: session.profile?.id || file?.profile?.id });
     const external = !!problem.externalIde?.enabled, quiz = isQuiz(problem);
+    const theory = problem.type === 'theory';
     const projectFiles = (session.projects?.[problemId]?.files || []).map(file => ({ ...file, id: `project:${file.path}`, readOnly: true }));
     for (const file of projectFiles) if (!problem.files.some(item => item.path === file.path)) problem.files.push(file);
     function record(kind, title, text) {
@@ -403,7 +406,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     const checkButton = action('', () => execute(true), 'button green full', 'check');
     const checkCaption = el('span');
     checkButton.append(checkCaption);
-    toolActions.append(checkButton);
+    if (!theory) toolActions.append(checkButton);
     tools.append(el('h4', '', '이 문제'), facts, toolActions);
     if (problem.hint) {
       const hint = el('details', 'hint');
@@ -611,7 +614,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
             const next = problems[problems.findIndex(x => x.problem.id === selected) + 1];
             if (next && session.progress[next.problem.id].unlocked) selected = next.problem.id;
           }
-          workspace({ highlightFiles: selected !== checkedProblem });
+          workspace({ highlightFiles: selected !== checkedProblem, theoryAtEnd: theory && selected === checkedProblem });
           const restored = root.querySelector('.ide-panel-view[data-panel="tests"] .terminal');
           if (restored) restored.textContent = text;
           ide.showPanelTab('tests');
@@ -648,7 +651,41 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     }
     let quizButton = null;
     const checkNotice = el('p', 'small-muted');
-    if (quiz) {
+    if (theory) {
+      ide.tabStrip.hidden = true; ide.breadcrumb.hidden = true;
+      const pane = el('section', 'quiz-workbench theory-workbench');
+      pane.tabIndex = 0;
+      pane.setAttribute('aria-label', '이론 본문');
+      project.append(el('p', 'small-muted', '이론 본문 끝까지 읽으면 자동으로 완료됩니다.'));
+      renderQuizStatement(pane, problem);
+      const state = el('p', `quiz-answer-pane small-muted quiz-state${progress.currentPassed ? ' passed' : ''}`,
+        progress.currentPassed ? '읽기 완료 · 정답 처리되었습니다.' : '본문 끝까지 읽으면 자동으로 정답 처리됩니다.');
+      state.setAttribute('role', 'status');
+      pane.append(state);
+      ide.editorArea.append(pane);
+      if (theoryAtEnd) pane.scrollTop = pane.scrollHeight;
+      if (!progress.currentPassed) {
+        const end = el('div', 'theory-end');
+        end.setAttribute('aria-hidden', 'true');
+        pane.append(end);
+        const completeReading = async () => {
+          if (disposed || busy) return;
+          state.textContent = '읽기 완료를 저장하는 중입니다.';
+          changed({ id: answerFileId(problem), content: answerContent(['read']) });
+          try { await execute(true); }
+          catch (error) {
+            state.textContent = '읽기 완료를 저장하지 못했습니다. ';
+            state.append(action('다시 시도', completeReading, 'button subtle compact'));
+            showError(error);
+          }
+        };
+        const observer = new IntersectionObserver(entries => {
+          if (entries.at(-1)?.intersectionRatio === 1) completeReading();
+        }, { root: pane, threshold: 1 });
+        observer.observe(end);
+        stopTheoryReading = () => observer.disconnect();
+      }
+    } else if (quiz) {
       // 객관식·빈칸·단답형 (src/shared/quiz.mjs): the statement and an answer form instead of the code editor;
       // the answer is saved like a source file (answer.<problemId>) and graded right away by [정답 확인].
       ide.tabStrip.hidden = true; ide.breadcrumb.hidden = true;
@@ -668,10 +705,12 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       pane.append(answer);
       ide.editorArea.append(pane);
       quizCheck = () => execute(true).catch(showError);
-    } else workbench = createCodeWorkbench(monaco, ide.editorArea, { problem, workspaceId, language: settings.language, editable: false, shell: ide,
+    } else workbench = createCodeWorkbench(monaco, ide.editorArea, { problem, workspaceId, studentId: session.profile?.id || file?.profile?.id,
+      language: settings.language, editable: false, shell: ide,
       javaLsp, csharpLsp, libraries: (session.workspace.libraries || []).filter(lib => problem.libraryIds?.includes(lib.id)),
       nugetPackages: problem.nugetPackages || [], csharpTargetFramework: problem.externalIde?.csharp?.framework,
       fixedDescription: true, runLabel: external ? 'IDE 실행 안내' : '실행 · 출력 보기',
+      onCodeSelection: tutor.setCodeSelection,
       onFileSelected: activeFile => { for (const [id, button] of files) { button.setAttribute('aria-current', String(id === activeFile.id)); button.classList?.toggle?.('selected', id === activeFile.id); } },
       onChange: changed, onSave: saveNow, onRun: () => execute(false), onCheck: () => execute(true), onStop: () => runConsole?.running ? runConsole.stop() : api.invoke('student:stop') });
     if (!quiz && problem.files.length > 1 && (highlightFiles || !reuse)) {
@@ -706,7 +745,10 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       checkNotice.textContent = message;
       ide.setStatus('attempts', checkLabel, { tone: practice ? 'warn' : '' });
     }
-    refreshCheck = () => {
+    if (theory) {
+      attemptInfo.textContent = progress.currentPassed ? '읽기 완료' : '본문 끝에 도달하면 점수·진도에 반영됩니다.';
+      ide.setStatus('attempts', null);
+    } else refreshCheck = () => {
       const request = ++checkRequest;
       if (remaining || !progress.everPassed || progress.bonusUsed) { showCheckMode(false); return; }
       if (externalAvailability && !active.problem.files.some(file => Object.hasOwn(pending, file.id))) {
@@ -723,7 +765,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       }).catch(showError);
     };
     const refreshMode = refreshCheck;
-    refreshMode();
+    refreshMode?.();
 
     // --- run view: submit and recovery ---------------------------------
     const runView = ide.clearView('run');
@@ -798,14 +840,14 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         { separator: true },
         { label: preview ? '미리보기 닫기' : '다른 수업 파일 열기 / 닫기', run: async () => { if (busy) return; if (preview) window.close(); else await home(); } }
       ] },
-      { label: '실행', icon: 'play', items: [
+      ...(!theory ? [{ label: '실행', icon: 'play', items: [
         { label: '코드 실행', icon: 'play', shortcut: readIdeSettings().shortcuts.run, run: () => execute(false) },
         { label: '답안 확인', icon: 'check', shortcut: readIdeSettings().shortcuts.check, run: () => execute(true) },
         ...(runConsole ? [{ label: '다시 빌드 후 실행', shortcut: 'Ctrl+F5', run: () => { ide.showPanelTab('console'); runConsole.run({ rebuild: true }); } }] : []),
         { label: '실행 중지', icon: 'stop', shortcut: readIdeSettings().shortcuts.stop, run: () => runConsole?.running ? runConsole.stop() : api.invoke('student:stop') },
         { separator: true },
         { label: '실행 환경 관리…', run: () => openAppSettings({ role: 'student', focus: 'runtime' }) }
-      ] },
+      ] }] : []),
       { label: '보기', icon: 'panel', items: [
         { label: '문제 목록', icon: 'book', run: () => ide.showView('explorer') },
         { label: '프로젝트 탐색기', icon: 'folderOpen', run: () => ide.showView('project') },

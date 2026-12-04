@@ -65,15 +65,9 @@ function bestMatches(list, after) {
  * Tags in a teacher message. @수업:제목 and @문제:제목 win. A bare @제목 matches too, when it follows
  * the start or whitespace, and the same title can match more than one lesson or problem.
  */
-function parseMentions(workspace, text, { strict = false } = {}) {
+function mentionRanges(workspace, text, { strict = false } = {}) {
   const { lessons, problems } = indexWorkspace(workspace);
-  const found = [], used = new Set();
-  const take = item => {
-    const key = `${item.kind}:${item.id}`;
-    if (used.has(key)) return;
-    used.add(key);
-    found.push({ kind: item.kind, id: item.id, title: item.title, lessonTitle: item.lessonTitle, lessonId: item.lessonId });
-  };
+  const ranges = [];
   const source = String(text ?? '');
   let i = 0;
   while (i < source.length) {
@@ -92,10 +86,21 @@ function parseMentions(workspace, text, { strict = false } = {}) {
       ? '같은 이름의 항목이 있습니다. @ 목록에서 수업이나 문제를 직접 골라 주세요.'
       : '@로 지정한 수업이나 문제를 찾을 수 없습니다. @ 목록에서 다시 골라 주세요.');
     if (!length || (!prefix && before && !/\s/.test(before))) { i = at + 1; continue; }
-    for (const item of hits) take(item);
     i = at + 1 + prefix + length;
+    if (hits.length) ranges.push({ start: at, end: i, items: hits });
   }
-  return found;
+  return ranges;
+}
+
+function parseMentions(workspace, text, options) {
+  const found = new Map();
+  for (const { items } of mentionRanges(workspace, text, options)) {
+    for (const { kind, id, title, lessonTitle, lessonId } of items) {
+      const key = `${kind}:${id}`;
+      if (!found.has(key)) found.set(key, { kind, id, title, lessonTitle, lessonId });
+    }
+  }
+  return [...found.values()];
 }
 
 /** The problem payload the model is allowed to see. referenceCode is keyed by file path, not file id. */
@@ -132,4 +137,4 @@ function sectionCaption(problem, sections) {
   return SECTIONS.filter(([id]) => on.has(id)).map(([id, label]) => `${label} ${sectionState(problem, id)}`);
 }
 
-module.exports = { SECTIONS, normalizeSections, parseMentions, focusProblem, sectionState, sectionCaption, indexWorkspace };
+module.exports = { SECTIONS, normalizeSections, parseMentions, mentionRanges, focusProblem, sectionState, sectionCaption, indexWorkspace };

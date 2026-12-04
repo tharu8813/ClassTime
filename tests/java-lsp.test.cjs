@@ -31,3 +31,80 @@ test('JDT 오류 위치를 Monaco 마커로 변환', async () => {
   assert.equal(markers[0].startColumn, 5);
   assert.equal(markers[0].startLineNumber, 3);
 });
+test('Java 편집기는 같은 문제의 모든 파일을 보내고 해당 파일에만 진단을 표시한다', async () => {
+  const { setupJavaLsp } = await import('../src/java-lsp.mjs');
+  const calls = [], painted = [];
+  let diagnostics;
+  const api = {
+    async invoke(channel, payload) { calls.push({ channel, payload }); return { ready: true }; },
+    onJavaDiagnostics(fn) { diagnostics = fn; }
+  };
+  const main = { getValue: () => 'public class Microwave implements Switchable {}', isDisposed: () => false };
+  const other = { getValue: () => 'public interface Switchable {}', isDisposed: () => false };
+  const files = [{ path: 'Microwave.java', content: main.getValue() }, { path: 'Switchable.java', content: other.getValue() }];
+  const models = new Map([['Microwave.java', main]]);
+  const service = setupJavaLsp({ ...monaco, languages: { registerCompletionItemProvider() {} },
+    editor: { setModelMarkers(model, _owner, markers) { painted.push({ model, markers }); } } }, api);
+  const context = { id: 'project', files: () => files, libraries: [], modelForPath: name => models.get(name) };
+  service.open(main, () => {}, context, 'Microwave.java');
+  assert.deepEqual(calls[0].payload.files, files);
+  await new Promise(resolve => setImmediate(resolve));
+  const marker = { message: 'test', severity: 1, range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } } };
+  diagnostics({ project: 'earlier-project', path: 'Microwave.java', diagnostics: [marker] });
+  diagnostics({ project: 'project', path: 'Switchable.java', diagnostics: [marker] });
+  assert.ok(painted.every(item => item.markers.length === 0));
+  models.set('Switchable.java', other);
+  service.open(other, () => {}, context, 'Switchable.java');
+  assert.equal(calls.length, 1);
+  assert.equal(painted.at(-1).model, other);
+  assert.equal(painted.at(-1).markers[0].message, 'test');
+  service.disposeModel({ id: 'earlier-project' });
+  assert.equal(calls.length, 1);
+  service.dispose();
+  assert.deepEqual(calls.at(-1), { channel: 'java:lsp:close', payload: { project: 'project' } });
+});
+
+test('실제 JDT LS가 여러 Java 소스를 함께 진단하고 인터페이스 수정과 문제 전환을 반영한다', { timeout: 45000 }, async t => {
+  const fs = require('node:fs/promises');
+  const { JavaLanguageServer } = require('../core/java-language-server.cjs');
+  const userData = await fs.mkdtemp(path.join(require('node:os').tmpdir(), 'classtime-jdt-project-'));
+  const server = new JavaLanguageServer({ userData, projectPath: path.join(__dirname, '..') });
+  t.after(async () => {
+    server.stop();
+    await fs.rm(userData, { recursive: true, force: true, maxRetries: 5 });
+  });
+  if (!server.status().available) { t.skip('JDT LS와 JDK 25+가 필요합니다.'); return; }
+  const mainPath = 'lesson/Microwave.java', interfacePath = 'shared/Switchable.java';
+  const main = 'package appliance.kitchen;\nimport java.util.ArrayList;\npublic class Microwave implements Switchable {\n  public void turnOn() { }\n  int size() { return new ArrayList<String>().size(); }\n}';
+  const iface = 'package appliance.kitchen;\npublic interface Switchable { void turnOn(); }';
+  const files = [{ path: mainPath, content: main }, { path: interfacePath, content: iface }];
+  const diagnostics = [];
+  server.on('diagnostics', event => diagnostics.push(event));
+  async function checkDiagnostics(project, file, predicate) {
+    for (let index = 0; index < 60; index++) {
+      const latest = diagnostics.findLast(item => item.project === project && item.path === file);
+      if (latest && predicate(latest.diagnostics.filter(item => item.severity === 1))) return;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    assert.fail(JSON.stringify(diagnostics));
+  }
+  assert.equal((await server.open({ project: 'lesson', files, libraries: [] })).ready, true);
+  await checkDiagnostics('lesson', mainPath, errors => errors.length === 0);
+  await checkDiagnostics('lesson', interfacePath, errors => errors.length === 0);
+  const request = { project: 'lesson', path: mainPath, text: main };
+  const local = await server.definition({ ...request, line: 2, character: main.split('\n')[2].indexOf('Switchable') + 1 });
+  assert.equal(local?.path, interfacePath);
+  const external = await server.definition({ ...request, line: 4, character: main.split('\n')[4].lastIndexOf('size') + 1 });
+  assert.equal(external?.name, 'ArrayList.java');
+  diagnostics.length = 0;
+  await server.open({ project: 'lesson', files: [files[0], { path: interfacePath, content: iface.replace('turnOn', 'turnOff') }] });
+  await checkDiagnostics('lesson', mainPath, errors => errors.some(item => item.message.includes('turnOff')));
+  diagnostics.length = 0;
+  await server.open({ project: 'lesson', files });
+  await checkDiagnostics('lesson', mainPath, errors => errors.length === 0);
+  await server.open({ project: 'next', files: [files[0]], libraries: [] });
+  await checkDiagnostics('next', mainPath, errors => errors.some(item => item.message.includes('Switchable')));
+  const wrongPath = 'lesson/Main.java';
+  await server.open({ project: 'next', files: [{ path: wrongPath, content: main }, files[1]] });
+  await checkDiagnostics('next', wrongPath, errors => errors.some(item => String(item.code) === '16777541'));
+});

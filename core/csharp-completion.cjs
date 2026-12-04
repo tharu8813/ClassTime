@@ -177,7 +177,8 @@ ${refs}
       const pending = this.pending.get(result.id);
       if (!pending) return;
       clearTimeout(pending.timer); this.pending.delete(result.id);
-      if (result.error) pending.reject(new Error(result.error)); else pending.resolve(result.items || []);
+      if (result.error) pending.reject(new Error(result.error));
+      else pending.resolve(pending.operation === 'definition' ? result.definition ?? null : result.items || []);
     });
     child.stderr.on('data', data => { this.stderr = (this.stderr + data.toString('utf8')).slice(-4000); });
     child.on('error', error => this.failPending(error));
@@ -190,16 +191,20 @@ ${refs}
     for (const request of this.pending.values()) { clearTimeout(request.timer); request.reject(error); }
     this.pending.clear();
   }
-  async complete({ source, offset, prefix = '' } = {}) {
+  complete(data) { return this.request(data, 'completion'); }
+  definition(data) { return this.request(data, 'definition'); }
+  async request({ source, offset, prefix = '', sources = [] } = {}, operation) {
     if (!this.process || this.process.exitCode !== null) throw new Error('C# 자동완성 서비스가 준비되지 않았습니다.');
     if (typeof source !== 'string' || source.length > 150000 || !Number.isInteger(offset) || offset < 0 || offset > source.length
-      || typeof prefix !== 'string' || prefix.length > 200) throw new Error('C# 자동완성 요청 형식 오류');
+      || typeof prefix !== 'string' || prefix.length > 200 || !Array.isArray(sources) || sources.length > 100
+      || sources.some(item => typeof item !== 'string' || item.length > 150000)
+      || sources.reduce((length, item) => length + item.length, 0) > 1_000_000) throw new Error('C# 분석 요청 형식 오류');
     const id = ++this.nextRequestId;
     const result = new Promise((resolve, reject) => {
       const timer = setTimeout(() => { this.pending.delete(id); reject(new Error('C# 자동완성 응답 시간 제한 초과')); }, 5000);
-      this.pending.set(id, { resolve, reject, timer });
+      this.pending.set(id, { resolve, reject, timer, operation });
     });
-    this.process.stdin.write(`${JSON.stringify({ id, source, offset, prefix, references: this.references })}\n`);
+    this.process.stdin.write(`${JSON.stringify({ id, source, offset, prefix, references: this.references, operation, sources })}\n`);
     return result;
   }
   close() {

@@ -4,14 +4,109 @@ import { svgIcon } from './icons.mjs';
 const mix = (a, b, t) => a + (b - a) * t;
 const ease = t => t * t * (3 - 2 * t);
 let movingCursors = 0;
+const editorSelections = new WeakMap();
 
-function createTutorCursor() {
-  const reducedMotion = !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+function trackTutorSelection(editor, monaco, entry) {
+  let state = editorSelections.get(editor);
+  if (!state) {
+    state = { decoration: editor.createDecorationsCollection(), entries: new Set() };
+    editorSelections.set(editor, state);
+  }
+  state.entries.add(entry);
+  function paint() {
+    const model = editor.getModel?.() ?? entry.model;
+    const spans = [...state.entries].filter(item => item.model === model).map(item => item.span()).filter(Boolean)
+      .sort((a, b) => a.start - b.start || a.end - b.end);
+    const merged = [];
+    for (const span of spans) {
+      const previous = merged.at(-1);
+      if (previous && span.start < previous.end) {
+        previous.end = Math.max(previous.end, span.end);
+        if (span.style.includes('is-landed')) previous.style = span.style;
+      } else merged.push(span);
+    }
+    if (!merged.length) { state.decoration.clear(); return; }
+    state.decoration.set(merged.map(({ start, end, style }) => ({
+      range: monaco.Range.fromPositions(model.getPositionAt(start), model.getPositionAt(end)),
+      options: { className: style, stickiness: monaco.editor.TrackedRangeStickiness?.NeverGrowsWhenTypingAtEdges }
+    })));
+  }
+  function duplicates() {
+    const range = entry.range();
+    return [...state.entries].filter(item => {
+      const other = item.range();
+      return item.model === entry.model && other.start === range.start && other.end === range.end;
+    });
+  }
+  return { paint, isPrimary: () => duplicates()[0] === entry,
+    dismiss() { for (const item of duplicates()) item.dismiss(); }, remove() {
+    state.entries.delete(entry);
+    paint();
+    if (!state.entries.size) editorSelections.delete(editor);
+  } };
+}
+
+/**
+ * Cumulative progress at which each character appears, so typing has a human rhythm:
+ * spaces are a little slower, punctuation is followed by a short pause and each key varies slightly.
+ * The schedule always ends at 1, so the whole text is typed in the given duration.
+ */
+export function typingSchedule(characters) {
+  const weights = characters.map((character, index) => {
+    const code = character.codePointAt(0) || 0;
+    let weight = 0.7 + ((code * 37 + index * 11) % 60) / 100;
+    if (/\s/.test(character)) weight += 0.5;
+    if (/[.,!?;:)\]}]/.test(characters[index - 1] || '')) weight += 2.2;
+    return weight;
+  });
+  const total = weights.reduce((sum, weight) => sum + weight, 0) || 1;
+  let sum = 0;
+  return weights.map(weight => (sum += weight) / total);
+}
+
+/** Number of characters visible at the given progress of a typing schedule. */
+export function typedCount(schedule, progress) {
+  if (progress >= 1) return schedule.length;
+  let count = 0;
+  while (count < schedule.length && schedule[count] <= progress) count++;
+  return count;
+}
+
+function createTutorCursor(skip = false) {
+  const reducedMotion = skip || !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   const cursor = el('div', 'clio-selection-cursor');
   cursor.setAttribute('aria-hidden', 'true');
-  cursor.append(svgIcon('tutorPointer'), el('span', '', '클리오 AI'));
-  let frame, point, moving = false;
+  const status = el('span', 'clio-cursor-status');
+  status.hidden = true;
+  cursor.append(svgIcon('tutorPointer'), el('span', 'clio-cursor-name', '클리오 AI'), status);
+  let frame, point, moving = false, pressTimer;
   if (!reducedMotion) document.body.append(cursor);
+
+  /** Show what Clio is doing right now next to the cursor. An empty text hides the chip. */
+  function say(text = '') {
+    if (status.textContent === text && status.hidden === !text) return;
+    status.textContent = text;
+    status.hidden = !text;
+    cursor.classList.toggle('has-status', !!text);
+    if (!text) return;
+    status.classList.remove('is-new');
+    void status.offsetWidth;
+    status.classList.add('is-new');
+  }
+
+  /** A short mouse click: the pointer dips and a ripple spreads from the tip. */
+  function press() {
+    if (reducedMotion || !point) return;
+    const ripple = el('span', 'clio-click-ripple');
+    ripple.setAttribute('aria-hidden', 'true');
+    ripple.style.left = `${point.x}px`;
+    ripple.style.top = `${point.y}px`;
+    document.body.append(ripple);
+    setTimeout(() => ripple.remove(), 620);
+    cursor.classList.add('is-pressing');
+    clearTimeout(pressTimer);
+    pressTimer = setTimeout(() => cursor.classList.remove('is-pressing'), 170);
+  }
 
   function place(next, opacity = 1) {
     if (!next) return;
@@ -53,52 +148,141 @@ function createTutorCursor() {
     frame = requestAnimationFrame(tick);
   }
 
-  return { cursor, reducedMotion, get point() { return point; }, place, fly, animate, stop,
-    remove() { stop(); cursor.remove(); } };
+  return { cursor, reducedMotion, get point() { return point; }, place, fly, animate, stop, say, press,
+    remove() { stop(); clearTimeout(pressTimer); cursor.remove(); } };
 }
 
-export function showTutorSelection(editor, monaco, model, range, getOrigin, initialPoint = null) {
+export function createTutorWorkBatch(getOrigin) {
+  const motion = createTutorCursor();
+  let timer, resolve, cancelled = false;
+  const done = new Promise(complete => { resolve = complete; });
+  function cancel() {
+    if (cancelled) return;
+    cancelled = true;
+    clearTimeout(timer);
+    motion.remove();
+    resolve();
+  }
+  return { motion, cancel, finish() {
+    if (cancelled) return done;
+    const from = motion.point;
+    if (!from || motion.reducedMotion) { cancel(); return done; }
+    motion.say('작업 완료');
+    timer = setTimeout(() => {
+      if (!getOrigin?.()) { cancel(); return; }
+      motion.say('');
+      motion.animate(460, progress => motion.fly(from, getOrigin?.() || from, progress, Math.min(1, (1 - progress) * 4)),
+        cancel, { vignette: false });
+    }, 1000);
+    return done;
+  } };
+}
+
+export function showTutorSelection(editor, monaco, model, range, getOrigin, initialPoint = null, note = '', onClose = () => {}, onFinish = () => {}, {
+  restore = false, batch, noteOffset, noteSize, onRangeChange = () => {}, onNoteMove = () => {}, onNoteResize = () => {}, onNoteClose = () => {}
+} = {}) {
   let start = model.getOffsetAt(range.getStartPosition());
   let end = model.getOffsetAt(range.getEndPosition());
-  const selection = editor.createDecorationsCollection();
-  const motion = createTutorCursor();
+  const motion = batch?.motion || createTutorCursor(restore);
   const { cursor, reducedMotion, place, fly, animate } = motion;
-  let phase = 'approach', selectedTo = -1, cleared = false;
-  editor.revealRangeInCenterIfOutsideViewport(range, monaco.editor.ScrollType.Immediate);
+  let phase = 'approach', selectedTo = -1, cleared = false, selectionStyle = 'clio-code-selection';
+  const selection = trackTutorSelection(editor, monaco, {
+    model, range: () => ({ start, end }), dismiss: dispose,
+    span: () => selectedTo > start ? { start, end: selectedTo, style: selectionStyle } : null
+  });
+  let returnTimer, landTimer, popup;
+  const close = el('button', 'clio-clear-selection');
+  close.append(svgIcon('close'));
+  close.type = 'button';
+  close.setAttribute('aria-label', '코드 강조 지우기');
+  close.hidden = true;
+  close.addEventListener('click', selection.dismiss);
+  document.body.append(close);
+  const active = () => !editor.getModel || editor.getModel() === model;
+  if (!restore) editor.revealRangeInCenterIfOutsideViewport(range, monaco.editor.ScrollType.Immediate);
 
-  function paintSelection(to = end) {
-    if (cleared || to <= start || to === selectedTo) return;
+  function paintSelection(to = end, style) {
+    if (style && style !== selectionStyle) { selectionStyle = style; selectedTo = -1; }
+    if (cleared || !active() || to <= start || to === selectedTo) return;
     selectedTo = to;
-    selection.set([{
-      range: monaco.Range.fromPositions(model.getPositionAt(start), model.getPositionAt(to)),
-      options: { className: 'clio-code-selection' }
-    }]);
+    selection.paint();
+  }
+
+  /** The highlight flashes once when the drag lets go, then settles into the normal colour. */
+  function landSelection() {
+    if (reducedMotion || restore) { paintSelection(end, 'clio-code-selection'); return; }
+    paintSelection(end, 'clio-code-selection is-landed');
+    clearTimeout(landTimer);
+    landTimer = setTimeout(() => paintSelection(end, 'clio-code-selection'), 900);
   }
 
   function editorPoint(offset) {
+    if (!active()) return null;
     const box = editor.getDomNode()?.getBoundingClientRect();
     const visible = editor.getScrolledVisiblePosition(model.getPositionAt(offset));
     if (!box || !visible) return null;
-    return { x: box.left + visible.left, y: box.top + visible.top + visible.height * 0.55,
+    return { x: box.left + visible.left, y: box.top + visible.top + visible.height * 0.55, top: box.top + visible.top, height: visible.height,
       visible: visible.top >= 0 && visible.top < box.height && visible.left >= 0 && visible.left < box.width };
+  }
+
+  function noteAnchor() {
+    const anchor = editorPoint(start);
+    if (!anchor?.visible) return anchor;
+    const first = model.getPositionAt(start), last = model.getPositionAt(end);
+    const corners = [];
+    for (let lineNumber = first.lineNumber; lineNumber <= last.lineNumber; lineNumber++) {
+      const left = lineNumber === first.lineNumber ? anchor : editorPoint(model.getOffsetAt({ lineNumber, column: 1 }));
+      const right = lineNumber === last.lineNumber ? editorPoint(end)
+        : editorPoint(model.getOffsetAt({ lineNumber, column: model.getLineMaxColumn(lineNumber) }));
+      if (left && right) corners.push(...rectangleCorners(left.x, left.top, right.x - left.x, left.height));
+    }
+    return { ...anchor, corners };
+  }
+  function openNote(onFinish) {
+    return showTutorNote(note, noteAnchor, motion, onFinish, {
+      placeNote: (anchor, width, height, panel, previous) => findNoteSpace(editor, model, anchor, width, height, panel, previous),
+      noteOffset, noteSize, onNoteMove, onNoteResize, onNoteClose
+    });
   }
 
   function followEnd() {
     if (phase !== 'waiting' || reducedMotion) return;
     const endPoint = editorPoint(end);
-    place(endPoint, endPoint?.visible ? 1 : 0);
+    if (endPoint) place(endPoint, endPoint.visible ? 1 : 0);
+    else cursor.style.opacity = '0';
   }
 
   function finishDrag() {
-    paintSelection();
-    phase = 'waiting';
+    const dragged = phase === 'dragging';
+    landSelection();
     motion.stop();
     cursor.classList.remove('is-dragging');
-    followEnd();
+    if (dragged) motion.press();
+    if (!note) {
+      phase = 'waiting';
+      motion.say('');
+      followEnd();
+      waitToReturn();
+      return;
+    }
+    phase = 'noting';
+    motion.say('메모 남기는 중');
+    popup = openNote(() => { motion.say(''); waitToReturn(); });
+  }
+
+  function waitToReturn() {
+    if (cleared) return;
+    motion.stop();
+    if (batch) { phase = 'done'; onFinish(); }
+    else if (reducedMotion) returnToClio();
+    else returnTimer = setTimeout(returnToClio, 1000);
   }
 
   function drag() {
     phase = 'dragging';
+    motion.press();
+    motion.say('코드 강조하는 중');
+    selectionStyle = 'clio-code-selection is-live';
     cursor.classList.add('is-dragging');
     animate(Math.min(1250, 500 + (end - start) * 3 + (range.endLineNumber - range.startLineNumber) * 75), (progress, elapsed) => {
       const offset = mix(start, end, ease(progress));
@@ -117,13 +301,18 @@ export function showTutorSelection(editor, monaco, model, range, getOrigin, init
   }
 
   function returnToClio() {
-    if (phase === 'returning' || phase === 'done') return;
+    if (cleared || phase === 'returning' || phase === 'done') return;
     if (!cleared) paintSelection();
     phase = 'returning';
+    motion.say('');
     cursor.classList.remove('is-dragging');
     const from = motion.point;
-    function finish() { motion.remove(); phase = 'done'; }
-    if (reducedMotion || !from || !getOrigin?.()) { finish(); return; }
+    function finish() {
+      motion.remove();
+      phase = 'done';
+      onFinish();
+    }
+    if (reducedMotion || !active() || !from || !getOrigin?.()) { finish(); return; }
     animate(460, progress => fly(from, getOrigin?.() || from, progress, Math.min(1, (1 - progress) * 4)), finish, { vignette: false });
   }
 
@@ -131,49 +320,277 @@ export function showTutorSelection(editor, monaco, model, range, getOrigin, init
     if (cleared) return;
     const touches = ({ rangeOffset, rangeLength }) => rangeLength
       ? rangeOffset < end && rangeOffset + rangeLength > start
-      : rangeOffset >= start && rangeOffset <= end;
+      : rangeOffset > start && rangeOffset < end;
     if (event.isFlush || event.changes.some(touches)) {
-      cleared = true;
-      selection.clear();
-      returnToClio();
+      dispose();
       return;
     }
-    const shift = event.changes.reduce((amount, edit) => edit.rangeOffset < start ? amount + edit.text.length - edit.rangeLength : amount, 0);
+    const shift = event.changes.reduce((amount, edit) => edit.rangeOffset <= start ? amount + edit.text.length - edit.rangeLength : amount, 0);
     start += shift;
     end += shift;
+    if (shift) onRangeChange(model.getPositionAt(start), model.getPositionAt(end));
     if (selectedTo >= 0) selectedTo += shift;
+    if (shift && selectedTo >= 0 && active()) selection.paint();
+    updateOverlay();
+  });
+  const hover = editor.onMouseMove?.(({ target }) => {
+    const position = target.position;
+    const offset = position && active() ? model.getOffsetAt(position) : -1;
+    close.hidden = phase === 'approach' || phase === 'dragging' || offset < start || offset >= end || !selection.isPrimary();
+    placeClose();
+  });
+  const leave = editor.onMouseLeave?.(({ event }) => {
+    if (event.browserEvent?.relatedTarget !== close) close.hidden = true;
+  });
+  close.addEventListener('pointerleave', () => { close.hidden = true; });
+  function placeClose() {
+    const anchor = editorPoint(start);
+    if (!anchor?.visible) close.hidden = true;
+    else {
+      close.style.left = `${anchor.x}px`;
+      close.style.top = `${anchor.y}px`;
+    }
+  }
+  function updateOverlay() {
     followEnd();
+    placeClose();
+    popup?.update();
+  }
+  const scrolled = editor.onDidScrollChange(updateOverlay);
+  const layout = editor.onDidLayoutChange(updateOverlay);
+  const caretChanged = editor.onDidChangeCursorPosition?.(updateOverlay);
+  const switched = editor.onDidChangeModel?.(() => {
+    close.hidden = true;
+    if (active()) selection.paint();
+    else if (phase === 'approach' || phase === 'dragging') finishDrag();
+    updateOverlay();
   });
-  const chosen = editor.onDidChangeCursorSelection(event => {
-    if (event.selection.isEmpty() || cleared) return;
-    const from = model.getOffsetAt(event.selection.getStartPosition());
-    const to = model.getOffsetAt(event.selection.getEndPosition());
-    if (from < end && to > start) returnToClio();
-  });
-  const scrolled = editor.onDidScrollChange(followEnd);
-  const layout = editor.onDidLayoutChange(followEnd);
 
-  if (reducedMotion) finishDrag();
+  if (restore) {
+    phase = 'done';
+    paintSelection();
+    if (note) popup = openNote(() => {});
+  } else if (reducedMotion) finishDrag();
   else {
+    motion.say('살펴볼 코드 찾는 중');
     const target = editorPoint(start);
-    const origin = initialPoint || getOrigin?.();
-    place(origin || target, origin && !initialPoint ? 0 : 1);
+    const previous = motion.point || initialPoint;
+    const origin = previous || getOrigin?.();
+    place(origin || target, origin && !previous ? 0 : 1);
     if (origin && target) {
       const duration = Math.min(680, 380 + Math.hypot(target.x - origin.x, target.y - origin.y) * 0.35);
-      animate(duration, progress => fly(initialPoint || getOrigin?.() || origin, editorPoint(start) || target,
-        progress, initialPoint ? 1 : Math.min(1, progress * 4)), drag);
+      animate(duration, progress => fly(previous || getOrigin?.() || origin, editorPoint(start) || target,
+        progress, previous ? 1 : Math.min(1, progress * 4)), drag);
     } else drag();
   }
 
-  return () => {
-    change.dispose(); chosen.dispose(); scrolled.dispose(); layout.dispose();
-    motion.remove();
-    selection.clear();
-  };
+  function dispose() {
+    if (cleared) return;
+    cleared = true;
+    clearTimeout(returnTimer);
+    clearTimeout(landTimer);
+    change.dispose(); hover?.dispose(); leave?.dispose(); switched?.dispose(); scrolled.dispose(); layout.dispose(); caretChanged?.dispose();
+    if (!batch) motion.remove();
+    else if (phase !== 'done') motion.stop();
+    selection.remove();
+    close.remove();
+    popup?.remove();
+    if (phase !== 'done') onFinish();
+    onClose();
+  }
+  return dispose;
 }
 
-export function showTutorComment(editor, monaco, range, line, getOrigin, complete) {
-  const motion = createTutorCursor();
+function rectangleCorners(x, y, width, height) {
+  return [{ x, y }, { x: x + width, y }, { x, y: y + height }, { x: x + width, y: y + height }];
+}
+
+function findNoteSpace(editor, model, anchor, width, height, panel, previous) {
+  const box = editor.getDomNode()?.getBoundingClientRect();
+  if (!box || !anchor) return null;
+  const layout = editor.getLayoutInfo?.();
+  const left = box.left + (layout?.contentLeft || 0);
+  const right = Math.min(box.left + box.width, left + (layout?.contentWidth ?? box.width) - (layout?.verticalScrollbarWidth || 0));
+  const bottom = box.top + box.height - (layout?.horizontalScrollbarHeight || 0);
+  const gap = 6;
+  const minX = left + gap, maxX = right - width - gap;
+  const minY = box.top + gap, maxY = bottom - height - gap;
+  if (maxX < minX || maxY < minY) return null;
+  const occupied = [];
+  const caret = editor.hasTextFocus?.() ? editor.getPosition?.() : null;
+  for (const range of editor.getVisibleRanges?.() || []) {
+    for (let row = range.startLineNumber; row <= range.endLineNumber; row++) {
+      const lastColumn = model.getLineLastNonWhitespaceColumn(row);
+      if (!lastColumn && caret?.lineNumber !== row) continue;
+      const first = editor.getScrolledVisiblePosition({ lineNumber: row, column: 1 });
+      const last = editor.getScrolledVisiblePosition({ lineNumber: row, column: lastColumn || caret.column });
+      if (!first || !last) continue;
+      // A wrapped logical line occupies the intervening visual rows as well.
+      const end = caret?.lineNumber === row || first.top !== last.top ? right : box.left + last.left;
+      occupied.push({ left, right: end, top: box.top + first.top, bottom: box.top + last.top + last.height });
+    }
+  }
+  if (anchor.corners?.length) {
+    const xs = anchor.corners.map(point => point.x), ys = anchor.corners.map(point => point.y);
+    occupied.push({ left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) });
+  }
+  for (const note of document.querySelectorAll?.('.clio-code-note:not([hidden])') || []) {
+    if (note !== panel) occupied.push(note.getBoundingClientRect());
+  }
+  const preferred = previous || { x: anchor.x + 24, y: anchor.y + 16 };
+  const clampX = x => Math.max(minX, Math.min(x, maxX));
+  const clampY = y => Math.max(minY, Math.min(y, maxY));
+  const rows = new Set([clampY(preferred.y), minY, maxY]);
+  for (const rect of occupied) { rows.add(clampY(rect.top - height - gap)); rows.add(clampY(rect.bottom + gap)); }
+  let best = null, score = Infinity;
+  for (const y of rows) {
+    const crossing = occupied.filter(rect => rect.top - gap < y + height && rect.bottom + gap > y);
+    const columns = [clampX(preferred.x), minX, maxX];
+    for (const rect of crossing) columns.push(clampX(rect.left - width - gap), clampX(rect.right + gap));
+    for (const x of columns) {
+      if (crossing.some(rect => rect.left - gap < x + width && rect.right + gap > x)) continue;
+      const distance = Math.hypot(x - preferred.x, y - preferred.y);
+      if (distance < score) { best = { x, y }; score = distance; }
+    }
+  }
+  return best;
+}
+
+function showTutorNote(value, getAnchor, motion, onFinish, { placeNote, noteOffset, noteSize, onNoteMove, onNoteResize, onNoteClose }) {
+  const panel = el('div', 'clio-code-note');
+  const header = el('div', 'clio-code-note-header');
+  const close = el('button');
+  close.type = 'button';
+  close.setAttribute('aria-label', '메모 닫기');
+  close.append(svgIcon('close'));
+  const text = el('div', 'clio-code-note-text');
+  const content = el('span');
+  const caret = el('span', 'clio-code-note-caret');
+  text.append(content, caret);
+  const line = el('div', 'clio-code-note-line');
+  header.append(close);
+  panel.append(header, text);
+  if (noteSize) {
+    panel.style.width = `${noteSize.width}px`;
+    panel.style.height = `${noteSize.height}px`;
+  }
+  document.body.append(line, panel);
+  let offset = noteOffset, position, drag, closed = false, creating = true;
+
+  function update() {
+    if (closed) return;
+    const anchor = getAnchor();
+    panel.hidden = !anchor?.visible;
+    line.hidden = true;
+    if (panel.hidden) return;
+    const width = panel.offsetWidth || noteSize?.width || 236, height = panel.offsetHeight || noteSize?.height || 136;
+    position = offset ? {
+      x: Math.max(4, Math.min(anchor.x + offset.x, window.innerWidth - width - 4)),
+      y: Math.max(4, Math.min(anchor.y + offset.y, window.innerHeight - height - 4))
+    } : placeNote(anchor, width, height, panel, position);
+    if (!position) { panel.hidden = true; return; }
+    const { x, y } = position;
+    panel.style.left = `${x}px`;
+    panel.style.top = `${y}px`;
+    if (!offset) return;
+    let from, to, length = Infinity;
+    for (const start of anchor.corners) for (const end of rectangleCorners(x, y, width, height)) {
+      const distance = Math.hypot(end.x - start.x, end.y - start.y);
+      if (distance < length) { from = start; to = end; length = distance; }
+    }
+    if (!from) { line.hidden = true; return; }
+    line.hidden = false;
+    line.style.left = `${from.x}px`;
+    line.style.top = `${from.y}px`;
+    line.style.width = `${length}px`;
+    line.style.transform = `rotate(${Math.atan2(to.y - from.y, to.x - from.x)}rad)`;
+  }
+  function remove() {
+    if (closed) return;
+    closed = true;
+    sizeObserver?.disconnect();
+    panel.remove(); line.remove();
+    if (creating) { creating = false; onFinish(); }
+  }
+  close.addEventListener('click', () => { onNoteClose(); remove(); });
+  header.addEventListener('pointerdown', event => {
+    if (event.target.closest?.('button') === close || event.button !== 0) return;
+    const anchor = getAnchor(), box = panel.getBoundingClientRect();
+    if (!anchor) return;
+    drag = { x: event.clientX - box.left + anchor.x, y: event.clientY - box.top + anchor.y };
+    header.setPointerCapture(event.pointerId);
+  });
+  header.addEventListener('pointermove', event => {
+    if (!drag) return;
+    offset = { x: event.clientX - drag.x, y: event.clientY - drag.y };
+    update();
+  });
+  for (const name of ['pointerup', 'lostpointercapture']) header.addEventListener(name, () => {
+    if (drag && offset) onNoteMove(offset);
+    drag = null;
+  });
+  update();
+  let lastWidth = panel.offsetWidth, lastHeight = panel.offsetHeight;
+  const sizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
+    if (panel.hidden || !panel.offsetWidth || !panel.offsetHeight) return;
+    const width = panel.offsetWidth, height = panel.offsetHeight;
+    if (!creating && (panel.style.width || panel.style.height) && (width !== lastWidth || height !== lastHeight)) {
+      onNoteResize({ width: parseFloat(panel.style.width) || width, height: parseFloat(panel.style.height) || height });
+    }
+    lastWidth = width; lastHeight = height;
+    update();
+  }) : null;
+  sizeObserver?.observe(panel);
+  function finish() {
+    creating = false;
+    caret.hidden = true;
+    panel.classList.remove('is-typing');
+    onFinish();
+  }
+  if (motion.reducedMotion || panel.hidden) {
+    content.textContent = value;
+    finish();
+  } else {
+    const characters = Array.from(value);
+    const corner = () => ({ x: parseFloat(panel.style.left), y: parseFloat(panel.style.top) });
+    panel.classList.add('is-drawing');
+    panel.style.setProperty?.('--clio-note-size', '0%');
+    function type() {
+      panel.classList.remove('is-drawing');
+      const from = motion.point;
+      const getCaret = () => {
+        const rect = caret.getBoundingClientRect?.();
+        return rect ? { x: rect.left, y: rect.top + rect.height * .75 } : corner();
+      };
+      const schedule = typingSchedule(characters);
+      motion.animate(240, progress => motion.fly(from, getCaret(), progress), () => {
+        motion.press();
+        panel.classList.add('is-typing');
+        motion.animate(Math.min(3500, Math.max(500, characters.length * 20)), progress => {
+          content.textContent = characters.slice(0, typedCount(schedule, progress)).join('');
+          text.scrollTop = text.scrollHeight;
+          motion.place(getCaret(), panel.hidden ? 0 : 1);
+        }, finish);
+      });
+    }
+    function draw() {
+      motion.press();
+      motion.animate(520, progress => {
+        const size = ease(progress);
+        const { x, y } = corner();
+        panel.style.setProperty?.('--clio-note-size', `${size * 100}%`);
+        motion.place({ x: x + panel.offsetWidth * size, y: y + panel.offsetHeight * size }, panel.hidden ? 0 : 1);
+      }, type);
+    }
+    const from = motion.point || corner();
+    motion.animate(300, progress => motion.fly(from, corner(), progress), draw);
+  }
+  return { update, remove };
+}
+
+export function showTutorComment(editor, monaco, range, line, getOrigin, complete, batch) {
+  const motion = batch?.motion || createTutorCursor();
+  const stop = () => { if (batch) motion.stop(); else motion.remove(); };
   if (motion.reducedMotion) {
     let cancelled = false;
     queueMicrotask(() => { if (!cancelled) complete(null); });
@@ -182,16 +599,19 @@ export function showTutorComment(editor, monaco, range, line, getOrigin, complet
 
   const row = el('div', 'clio-typing-row');
   const text = el('span', 'clio-typing-text');
-  row.append(text);
+  const caret = el('span', 'clio-typing-caret');
+  row.append(text, caret);
   row.setAttribute('aria-hidden', 'true');
   editor.applyFontInfo(row);
-  let zone;
+  let zone, cancelled = false;
   editor.changeViewZones(accessor => {
     zone = accessor.addZone({ afterLineNumber: range.startLineNumber - 1, heightInLines: 1, domNode: row });
   });
   editor.revealRangeInCenterIfOutsideViewport(range, monaco.editor.ScrollType.Immediate);
+  const scanned = editor.createDecorationsCollection?.();
 
   function removeZone() {
+    scanned?.clear();
     if (zone === undefined) return;
     editor.changeViewZones(accessor => accessor.removeZone(zone));
     zone = undefined;
@@ -202,26 +622,66 @@ export function showTutorComment(editor, monaco, range, line, getOrigin, complet
     return { x: box.right, y: box.top + box.height * 0.55 };
   }
 
+  /** Screen point of a column on the line the comment explains, or null when it is not on screen. */
+  function linePoint(column) {
+    const box = editor.getDomNode?.()?.getBoundingClientRect();
+    const visible = box && editor.getScrolledVisiblePosition?.({ lineNumber: range.startLineNumber, column });
+    if (!visible || visible.top < 0 || visible.top > box.height) return null;
+    return { x: box.left + visible.left, y: box.top + visible.top + visible.height * 0.55 };
+  }
+
   function finish() {
     const point = motion.point;
+    motion.say('');
     removeZone();
-    motion.remove();
+    stop();
     complete(point);
   }
 
   const characters = Array.from(line);
+  const schedule = typingSchedule(characters);
   function type() {
+    if (cancelled) return;
+    scanned?.clear();
+    motion.press();
+    motion.say('설명 주석 쓰는 중');
+    row.classList.add('is-typing');
     motion.animate(Math.min(2400, Math.max(600, characters.length * 30)), progress => {
-      text.textContent = characters.slice(0, Math.floor(progress * characters.length)).join('');
+      text.textContent = characters.slice(0, typedCount(schedule, progress)).join('');
       motion.place(pointAtText());
     }, finish);
   }
 
-  const origin = getOrigin?.();
-  if (origin) {
-    motion.place(origin, 0);
-    motion.animate(470, progress => motion.fly(getOrigin?.() || origin, pointAtText(), progress, Math.min(1, progress * 4)), type);
-  } else type();
+  // Before writing, Clio reads the line it is about to explain: the pointer sweeps along it under a soft glow.
+  const source = editor.getModel?.()?.getLineContent?.(range.startLineNumber);
+  const firstColumn = typeof source === 'string' && /\S/.test(source) ? source.search(/\S/) + 1 : 0;
+  const scan = firstColumn && scanned && monaco.Range && linePoint(firstColumn)
+    ? { from: () => linePoint(firstColumn), to: () => linePoint(source.trimEnd().length + 1) } : null;
 
-  return () => { removeZone(); motion.remove(); };
+  function read() {
+    if (cancelled) return;
+    const from = scan?.from(), to = scan?.to();
+    if (!from || !to) { type(); return; }
+    scanned.set([{ range: new monaco.Range(range.startLineNumber, 1, range.startLineNumber, 1),
+      options: { isWholeLine: true, className: 'clio-scan-line' } }]);
+    motion.say('코드 읽는 중');
+    motion.animate(Math.min(900, 320 + Math.abs(to.x - from.x) * 1.4), progress => {
+      motion.place({ x: mix(from.x, to.x, ease(progress)), y: from.y + Math.sin(progress * Math.PI * 3) * 1.5 });
+    }, () => {
+      const end = motion.point;
+      motion.animate(380, progress => motion.fly(end, pointAtText(), progress), type);
+    });
+  }
+
+  const previous = motion.point;
+  const origin = previous || getOrigin?.();
+  const target = () => (scan && scan.from()) || pointAtText();
+  if (origin) {
+    motion.place(origin, previous ? 1 : 0);
+    motion.say(scan ? '살펴볼 코드 찾는 중' : '주석 쓸 곳으로 이동 중');
+    motion.animate(470, progress => motion.fly(previous || getOrigin?.() || origin, target(), progress,
+      previous ? 1 : Math.min(1, progress * 4)), read);
+  } else read();
+
+  return () => { cancelled = true; motion.say(''); removeZone(); stop(); };
 }

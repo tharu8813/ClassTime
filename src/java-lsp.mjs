@@ -40,65 +40,100 @@ export function diagnosticsToMarkers(monaco, diagnostics = []) {
   }));
 }
 export function setupJavaLsp(monaco, api) {
-  let active = false;
-  let model = null;
-  let unsub = null;
-  let timer = null;
-  let librariesKey = null;
+  let active = false, current = null, unsub = null, timer = null, opening = null;
+  const markers = new Map();
   const markerOwner = 'jdtls';
+  function clearMarkers() {
+    const context = current?.context;
+    for (const path of markers.keys()) {
+      const model = context.modelForPath(path);
+      if (model && !model.isDisposed()) monaco.editor.setModelMarkers(model, markerOwner, []);
+    }
+    markers.clear();
+  }
+  function synchronize(includeLibraries = false) {
+    clearTimeout(timer); timer = null;
+    const { context } = current;
+    const files = context.files().filter(file => file.path.endsWith('.java'))
+      .map(({ path, content }) => ({ path, content }));
+    const request = api.invoke('java:lsp:open', { project: context.id, files,
+      ...(includeLibraries ? { libraries: context.libraries } : {}) });
+    opening = request;
+    request.then(status => {
+      if (current?.context !== context || opening !== request) return;
+      active = !!status?.ready;
+      current.onStatus(status);
+    }).catch(error => {
+      if (current?.context !== context || opening !== request) return;
+      active = false;
+      clearMarkers();
+      current.onStatus({ ready: false, reason: error.message });
+    }).finally(() => { if (opening === request) opening = null; });
+    return request;
+  }
+  async function query(channel, model, position) {
+    const target = current;
+    if (target?.model !== model) return null;
+    if (timer !== null) synchronize();
+    await opening;
+    if (!active || current !== target || model.isDisposed()) return null;
+    const version = model.getVersionId?.();
+    const result = await api.invoke(channel, { project: target.context.id, path: target.path,
+      text: model.getValue(), line: position.lineNumber - 1, character: position.column - 1 });
+    return active && current === target && model.getVersionId?.() === version ? result : null;
+  }
   monaco.languages.registerCompletionItemProvider('java', {
     triggerCharacters: ['.'],
     async provideCompletionItems(currentModel, position) {
-      if (!active || model !== currentModel) return { suggestions: [] };
+      if (current?.model !== currentModel) return { suggestions: [] };
       const word = currentModel.getWordUntilPosition(position);
       const range = { startLineNumber: position.lineNumber, endLineNumber: position.lineNumber,
         startColumn: word.startColumn, endColumn: word.endColumn };
       try {
-        const raw = await api.invoke('java:lsp:complete', {
-          text: currentModel.getValue(), line: position.lineNumber - 1, character: position.column - 1
-        });
-        if (!active || model !== currentModel) return { suggestions: [] };
+        const raw = await query('java:lsp:complete', currentModel, position);
         return { suggestions: (raw || []).map(item => convertCompletion(monaco, item, range)).filter(Boolean) };
       } catch (_) { return { suggestions: [] }; }
     }
   });
   if (typeof api.onJavaDiagnostics === 'function') {
     unsub = api.onJavaDiagnostics(payload => {
-      if (!active || !model || !Array.isArray(payload?.diagnostics)) return;
-      monaco.editor.setModelMarkers(model, markerOwner,
-        diagnosticsToMarkers(monaco, payload.diagnostics));
+      if (!current || current.context.id !== payload?.project || !Array.isArray(payload.diagnostics)) return;
+      const values = diagnosticsToMarkers(monaco, payload.diagnostics);
+      markers.set(payload.path, values);
+      const model = current.context.modelForPath(payload.path);
+      if (model && !model.isDisposed()) monaco.editor.setModelMarkers(model, markerOwner, values);
     });
   }
   return {
     isActive: () => active,
-    async open(editorModel, onStatus = () => {}, libraries = []) {
-      model = editorModel;
-      active = false;
-      try {
-        const key = JSON.stringify(libraries.map(({ id, sha256 }) => [id, sha256]));
-        const payload = { text: editorModel.getValue(), ...(key !== librariesKey ? { libraries } : {}) };
-        const status = await api.invoke('java:lsp:open', payload);
-        librariesKey = key;
-        if (model !== editorModel || editorModel.isDisposed()) return;
-        active = !!status?.ready;
-        onStatus(status);
-        if (active) await api.invoke('java:lsp:change', { text: editorModel.getValue() });
-      } catch (error) { onStatus({ ready: false, reason: error.message }); }
+    open(model, onStatus, context, path) {
+      if (current?.model === model && (active || opening)) return;
+      const changed = current?.context !== context;
+      if (changed) { clearMarkers(); active = false; }
+      current = { model, context, path, onStatus };
+      if (path.endsWith('.java')) monaco.editor.setModelMarkers(model, markerOwner, markers.get(path) || []);
+      if (changed || (!active && !opening)) synchronize(true).catch(() => {});
     },
-    update(editorModel) {
-      if (!active || model !== editorModel) return;
+    async definition(currentModel, position) {
+      const result = await query('java:lsp:definition', currentModel, position);
+      return result ? { ...result, range: convertRange(result.range) } : null;
+    },
+    update(context) {
+      if (current?.context !== context || (!active && !opening)) return;
       clearTimeout(timer);
       timer = setTimeout(() => {
-        if (active && model === editorModel && !editorModel.isDisposed())
-          api.invoke('java:lsp:change', { text: editorModel.getValue() }).catch(() => {});
+        if (current?.context === context) synchronize().catch(() => {});
       }, 180);
     },
-    disposeModel() {
+    disposeModel(context = current?.context) {
+      if (!current || current.context !== context) return;
       clearTimeout(timer);
-      if (model) monaco.editor.setModelMarkers(model, markerOwner, []);
-      model = null;
+      timer = null;
+      clearMarkers();
+      current = null;
       active = false;
-      api.invoke('java:lsp:close').catch(() => {});
+      opening = null;
+      api.invoke('java:lsp:close', { project: context.id }).catch(() => {});
     },
     dispose() { this.disposeModel(); unsub?.(); }
   };

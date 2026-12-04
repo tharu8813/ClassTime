@@ -122,6 +122,23 @@ test('@ 태그와 보는 범위: 지정한 수업·문제만 넣고, 끈 항목�
   assert.doesNotMatch(model.calls[1].messages.at(-1).content, /public class Main|expectedOutput/);
 });
 
+test('채팅 태그는 공백이 있는 제목과 반복된 태그도 각각 한 번에 지울 수 있다', async () => {
+  const { w, problemId } = sample();
+  const { mentionRanges } = require('../core/ai/scope.cjs');
+  const { mentionDeletion } = await import('../src/shared/ai-mention-input.mjs');
+  const first = '@문제:합 구하기';
+  const second = `@문제:#${problemId}`;
+  const text = `${first} ${second} 검토해 줘`;
+  const ranges = mentionRanges(w, text);
+  const secondStart = first.length + 1;
+  const secondEnd = secondStart + second.length;
+  assert.deepEqual(ranges.map(({ start, end }) => text.slice(start, end)), [first, second]);
+  assert.deepEqual(mentionDeletion(text, ranges, secondStart, secondStart, 'Backspace'), [0, secondStart]);
+  assert.deepEqual(mentionDeletion(text, ranges, secondStart, secondStart, 'Delete'), [secondStart, secondEnd]);
+  assert.deepEqual(mentionDeletion(text, ranges, 2, secondStart + 2, 'Delete'), [0, secondEnd]);
+  assert.equal(mentionDeletion(text, ranges, text.length, text.length, 'Backspace'), null);
+});
+
 test('테스트 기준 코드는 파일 경로로 저장되고, 빈 값은 지운다', () => {
   const { w, lessonId, problemId } = sample();
   const source = 'public class Main {\n    public static void main(String[] args) {\n        System.out.println(1);\n    }\n}\n';
