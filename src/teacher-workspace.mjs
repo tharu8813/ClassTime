@@ -274,9 +274,82 @@ function askSourcePath(title, initial) {
 }
 /** AI 도우미 (src/shared/ai-assistant.mjs): the open workspace and the problem on screen, or null. */
 export function aiWorkspaceContext() { return state ? { workspace: structuredClone(state.workspace), activeProblemId: activeProblem, generation } : null; }
+// Lessons and problems the AI created stay highlighted in the explorer until the teacher opens them.
+// The marks are kept per workspace on this PC, so they survive a restart.
+const AI_MARKS_KEY = 'classtime.workspace.aiCreated.';
+let aiMarks = null;
+// Rows the last AI change created or edited: they play a one-off arrival animation on the next render.
+const aiArrivals = new Map();
+function aiMarksFor(workspaceId) {
+  if (aiMarks?.workspaceId === workspaceId) return aiMarks;
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(AI_MARKS_KEY + workspaceId)); } catch { /* start empty */ }
+  aiMarks = { workspaceId,
+    lessons: new Set(Array.isArray(saved?.lessons) ? saved.lessons : []),
+    problems: new Set(Array.isArray(saved?.problems) ? saved.problems : []) };
+  return aiMarks;
+}
+function saveAiMarks(marks) {
+  try {
+    const key = AI_MARKS_KEY + marks.workspaceId;
+    if (!marks.lessons.size && !marks.problems.size) localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify({ lessons: [...marks.lessons], problems: [...marks.problems] }));
+  } catch { /* the highlight is a convenience; keep it for this session only */ }
+}
+/** Turns off the AI highlight of one lesson or problem. Returns true when it was highlighted. */
+function clearAiMark(kind, id) {
+  if (!state) return false;
+  const marks = aiMarksFor(state.workspace.id);
+  if (!(kind === 'lesson' ? marks.lessons : marks.problems).delete(id)) return false;
+  saveAiMarks(marks);
+  return true;
+}
+/** Paints an explorer row: a lasting AI mark for items the AI created, a one-off arrival animation for fresh changes. */
+function markAiRow(row, kind, id, after) {
+  const marks = aiMarksFor(state.workspace.id);
+  if ((kind === 'lesson' ? marks.lessons : marks.problems).has(id)) {
+    row.classList.add('is-ai-created');
+    const badge = el('span', 'ai-created-badge');
+    badge.append(svgIcon('sparkle'), el('span', '', 'AI'));
+    badge.title = `AI가 만든 ${kind === 'lesson' ? '수업' : '문제'}입니다. 선택하면 표시가 사라져요.`;
+    after.after ? after.after(badge) : row.append(badge);
+  }
+  const arrival = aiArrivals.get(id);
+  if (arrival) row.classList.add(arrival === 'new' ? 'ai-arrive-new' : 'ai-arrive-edited');
+}
+function unmarkAiRow(row) {
+  if (!row) return;
+  row.classList.remove('is-ai-created');
+  row.querySelector?.('.ai-created-badge')?.remove();
+}
+/** Compares the workspace before and after an AI change: new items get a lasting mark, edited ones a short flash. */
+function noteAiChanges(before, after) {
+  const marks = aiMarksFor(after.id);
+  const oldLessons = new Map(before.lessons.map(lesson => [lesson.id, lesson]));
+  const oldProblems = new Map(before.lessons.flatMap(lesson => lesson.problems.map(problem => [problem.id, problem])));
+  const lessonShape = ({ problems, ...rest }) => JSON.stringify({ ...rest, order: problems.map(problem => problem.id) });
+  aiArrivals.clear();
+  for (const lesson of after.lessons) {
+    const old = oldLessons.get(lesson.id);
+    if (!old) { marks.lessons.add(lesson.id); aiArrivals.set(lesson.id, 'new'); }
+    else if (lessonShape(old) !== lessonShape(lesson)) aiArrivals.set(lesson.id, 'edited');
+    for (const problem of lesson.problems) {
+      const previous = oldProblems.get(problem.id);
+      if (!previous) { marks.problems.add(problem.id); aiArrivals.set(problem.id, 'new'); }
+      else if (JSON.stringify(previous) !== JSON.stringify(problem)) aiArrivals.set(problem.id, 'edited');
+    }
+  }
+  // An undo or a deletion removes items: drop their marks too.
+  const lessonIds = new Set(after.lessons.map(lesson => lesson.id));
+  const problemIds = new Set(after.lessons.flatMap(lesson => lesson.problems.map(problem => problem.id)));
+  for (const id of marks.lessons) if (!lessonIds.has(id)) marks.lessons.delete(id);
+  for (const id of marks.problems) if (!problemIds.has(id)) marks.problems.delete(id);
+  saveAiMarks(marks);
+}
 /** Takes over a workspace the AI changed (the same workspace only) and saves it like the teacher's own edits. */
 export function applyAiWorkspace(document) {
   if (!state || !document || document.id !== state.workspace.id) return false;
+  noteAiChanges(state.workspace, document);
   state.workspace = structuredClone(document);
   if (activeProblem && !document.lessons.some(lesson => lesson.problems.some(problem => problem.id === activeProblem))) activeProblem = null;
   changed(); rerenderWorkspace();
@@ -610,6 +683,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
   rerenderWorkspace = () => { if (page.isConnected) render(); };
   revealWorkspaceItem = (kind, id, testId) => {
     if (!page.isConnected) return false;
+    const unmarked = clearAiMark(kind, id);
     if (kind === 'problem') {
       activeProblem = id;
       authoringSection = testId ? 'tests' : 'details';
@@ -619,6 +693,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
     if (test) test.open = true;
     const row = test?.firstChild || (kind === 'problem' ? problemRows : lessonRows).get(id);
     if (!row) return false;
+    if (unmarked) unmarkAiRow((kind === 'problem' ? problemRows : lessonRows).get(id));
     ide?.showView?.('explorer');
     row.scrollIntoView?.({ block: 'nearest' });
     row.focus?.({ preventScroll: true });
@@ -871,6 +946,9 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       moveLessonUp.disabled = w.lessons.indexOf(lesson) === 0;
       moveLessonDown.disabled = w.lessons.at(-1) === lesson;
       lessonHead.append(lessonTitle, moveLessonUp, moveLessonDown, iconButton('settings', '수업 설정', openLessonSettings));
+      markAiRow(lessonHead, 'lesson', lesson.id, lessonTitle);
+      // Clicking the lesson heading (or any of its buttons) counts as opening the lesson.
+      lessonHead.addEventListener('click', () => { if (clearAiMark('lesson', lesson.id)) unmarkAiRow(lessonHead); });
       section.append(lessonHead);
       section.draggable = true; section.addEventListener('dragstart', event => event.dataTransfer.setData('text/plain', `lesson:${lesson.id}`));
       section.addEventListener('dragover', event => event.preventDefault()); section.addEventListener('drop', event => {
@@ -896,19 +974,27 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       lessonActions.set(lesson.id, addProblemMenu);
       for (const problem of lesson.problems) {
         if (!ide) edit(section, '문제 이름', problem.title, value => { problem.title = value; });
-        const editButton = action('', () => { activeProblem = problem.id; render(); },
+        const editButton = action('', () => {
+          activeProblem = problem.id;
+          // Opening a problem also means the teacher has looked inside its lesson.
+          clearAiMark('problem', problem.id);
+          clearAiMark('lesson', lesson.id);
+          render();
+        },
           `nav-task workspace-problem${problem.id === activeProblem ? ' selected' : ''}`);
         problemRows.set(problem.id, editButton);
         const format = problemFormat(problem);
         const marker = el('span', `nav-index nav-task-format-${format.kind}`); marker.append(svgIcon(format.icon));
         const rowLabel = el('span', 'nav-task-title', problem.title);
         editButton.append(marker, rowLabel);
+        markAiRow(editButton, 'problem', problem.id, rowLabel);
         if (problem.id === activeProblem) editButton.setAttribute('aria-current', 'true');
         const missingTests = !isQuiz(problem) && !problem.tests?.length;
         const updateRowTitle = () => {
           rowLabel.textContent = problem.title;
           editButton.title = missingTests ? `${problem.title} · 채점 테스트 없음 (배포하려면 테스트를 추가하세요)` : problem.title;
-          editButton.setAttribute('aria-label', `${problem.title}, ${format.label}${missingTests ? ', 채점 테스트 없음' : ''}`);
+          const aiCreated = aiMarksFor(w.id).problems.has(problem.id);
+          editButton.setAttribute('aria-label', `${problem.title}, ${format.label}${missingTests ? ', 채점 테스트 없음' : ''}${aiCreated ? ', AI가 만든 문제' : ''}`);
         };
         updateRowTitle();
         // Publishing needs a grading test on every code problem; mark the ones still missing it here.
@@ -937,6 +1023,13 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       }
       section.append(addProblemMenu);
       navigation.append(section);
+    }
+    if (aiArrivals.size) {
+      // Bring the first item the AI just created into view; the arrival animation plays only once.
+      const firstNew = [...aiArrivals].find(([, kind]) => kind === 'new')?.[0];
+      const row = firstNew && (problemRows.get(firstNew) || lessonRows.get(firstNew));
+      if (row && !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches) row.scrollIntoView?.({ block: 'nearest' });
+      aiArrivals.clear();
     }
     if (ide) {
       ide.setMenus([

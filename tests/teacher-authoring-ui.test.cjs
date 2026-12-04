@@ -3,7 +3,12 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { createWorkspace } = require('../core/workspace.cjs');
 class Element extends EventTarget {
-  constructor(tag) { super(); this.tag = tag; this.children = []; this.dataset = {}; this.style = { setProperty() {} }; this.classList = { add() {}, toggle() {} }; this.isConnected = true; this.value = ''; }
+  constructor(tag) {
+    super(); this.tag = tag; this.children = []; this.dataset = {}; this.style = { setProperty() {} }; this.isConnected = true; this.value = '';
+    const classes = this.classes = new Set();
+    this.classList = { add: (...names) => names.forEach(name => classes.add(name)), remove: (...names) => names.forEach(name => classes.delete(name)),
+      toggle: (name, force) => (force ?? !classes.has(name)) ? classes.add(name) : classes.delete(name), contains: name => classes.has(name) };
+  }
   append(...nodes) { for (const node of nodes) { node.parentElement = this; this.children.push(node); } }
   prepend(...nodes) { this.children.unshift(...nodes); }
   replaceChildren() { this.children = []; }
@@ -75,6 +80,65 @@ test('교사 작업 화면 상단에 현재 수업과 문제 이름을 표시한
   assert.equal(revealAiWorkspaceTarget({ workspaceId: workspace.id, kind: 'lesson', id: 'lesson-1' }), true);
   assert.equal(revealAiWorkspaceTarget({ workspaceId: workspace.id, kind: 'problem', id: 'problem-0' }), true);
   assert.deepEqual(heading().children.map(node => node.textContent), ['프로그래밍', '입문 · 퀴즈 1']);
+});
+
+test('AI가 만든 수업·문제는 탐색기에 표시되고 선택하면 표시가 꺼지며 다시 열어도 유지된다', async t => {
+  const original = { window: global.window, document: global.document, localStorage: global.localStorage };
+  t.after(() => Object.assign(global, original));
+  const workspace = createWorkspace();
+  workspace.lessons = [{ id: 'lesson-0', title: '입문', settings: {},
+    problems: [{ id: 'problem-0', title: '기존 퀴즈', type: 'short', quiz: { answers: ['답'] }, files: [], tests: [], settings: {} }] }];
+  const root = new Element('main'), store = new Map();
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag), getElementById: () => root, body: root };
+  global.localStorage = { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value), removeItem: key => store.delete(key) };
+  global.window = { addEventListener() {}, classTime: { invoke: async (channel, payload) => {
+    if (channel === 'workspace:open') return { workspace, revision: 1 };
+    if (channel === 'workspace:save') return { revision: payload.revision + 1 };
+    return [];
+  } } };
+  const explorer = new Element('aside'), editorArea = new Element('section');
+  root.append(explorer, editorArea);
+  const ide = { element: root, editorArea, tabStrip: {}, breadcrumb: {},
+    view() {}, clearView(name) { if (name === 'explorer') { explorer.replaceChildren(); return explorer; } },
+    setMenus() {}, setStatus() {}, setSubtitle() {}, sidebarHeading() {}, clearPanel: () => new Element('section') };
+  const module = await import('../src/teacher-workspace.mjs?ai-marks-test');
+  t.after(module.disposeWorkspaceEditor);
+  module.renderTeacherWorkspace(ide, monaco);
+  const click = async node => { node.dispatchEvent(new Event('click')); await new Promise(resolve => setImmediate(resolve)); };
+  await click(editorArea.find(node => node.textContent === '워크스페이스 열기'));
+  const problemRow = title => explorer.find(node => node.tag === 'button' && node.title === title);
+  const lessonHead = title => explorer.find(node => node.className === 'workspace-lesson-head' && node.children[0].textContent === title);
+  const marked = node => node.classes.has('is-ai-created') && !!node.find(child => child.className === 'ai-created-badge');
+
+  const changed = structuredClone(module.aiWorkspaceContext().workspace);
+  changed.lessons[0].problems[0].title = '고친 퀴즈';
+  changed.lessons.push({ id: 'lesson-ai', title: 'AI 수업', settings: {},
+    problems: [{ id: 'problem-ai', title: 'AI 퀴즈', type: 'short', quiz: { answers: ['답'] }, files: [], tests: [], settings: {} }] });
+  assert.equal(module.applyAiWorkspace(changed), true);
+  assert.equal(marked(lessonHead('AI 수업')), true);
+  assert.equal(marked(problemRow('AI 퀴즈')), true);
+  assert.equal(problemRow('AI 퀴즈').classes.has('ai-arrive-new'), true);
+  assert.equal(marked(problemRow('고친 퀴즈')), false, '고친 문제는 잠깐만 반짝인다');
+  assert.equal(problemRow('고친 퀴즈').classes.has('ai-arrive-edited'), true);
+  assert.deepEqual(JSON.parse(store.get(`classtime.workspace.aiCreated.${workspace.id}`)), { lessons: ['lesson-ai'], problems: ['problem-ai'] });
+
+  await click(problemRow('고친 퀴즈'));
+  assert.equal(problemRow('고친 퀴즈').classes.has('ai-arrive-edited'), false, '도착 효과는 한 번만 재생한다');
+  assert.equal(marked(problemRow('AI 퀴즈')), true, '다른 문제를 선택해도 표시는 남는다');
+
+  await click(problemRow('AI 퀴즈'));
+  assert.equal(marked(problemRow('AI 퀴즈')), false);
+  assert.equal(marked(lessonHead('AI 수업')), false, '안의 문제를 열면 수업 표시도 꺼진다');
+  assert.equal(store.has(`classtime.workspace.aiCreated.${workspace.id}`), false);
+
+  const again = structuredClone(module.aiWorkspaceContext().workspace);
+  again.lessons.push({ id: 'lesson-ai-2', title: 'AI 수업 2', settings: {}, problems: [] });
+  module.applyAiWorkspace(again);
+  const head = lessonHead('AI 수업 2');
+  assert.equal(marked(head), true);
+  await click(head);
+  assert.equal(marked(head), false, '수업 머리글을 누르면 표시가 꺼진다');
+  await module.flushWorkspace();
 });
 
 test('교사는 문제 메타데이터·예제를 저장하고 세 종류 테스트를 독립된 ID로 복제한다', async t => {

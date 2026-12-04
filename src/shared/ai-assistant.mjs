@@ -909,7 +909,33 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
     }
   });
   if (unsubscribe) remove.push(unsubscribe);
-  function flashApp() { if (reduced()) return; document.body.classList.remove('aia-applied'); void document.body.offsetWidth; document.body.classList.add('aia-applied'); }
+  /**
+   * Each applied change: a light sweep crosses the window, a gradient frame glows around its edge
+   * and a few sparkles twinkle and drift upward, so the teacher sees that the AI just touched the workspace.
+   */
+  let appliedFx = null, appliedFxTimer;
+  function flashApp() {
+    if (reduced()) return;
+    document.body.classList.remove('aia-applied'); void document.body.offsetWidth; document.body.classList.add('aia-applied');
+    appliedFx?.remove(); clearTimeout(appliedFxTimer);
+    const fx = el('div', 'aia-applied-fx'); fx.setAttribute('aria-hidden', 'true');
+    fx.append(el('div', 'aia-applied-frame'));
+    for (let index = 0; index < 14; index++) {
+      const spark = el('span', 'aia-spark');
+      spark.append(svgIcon('sparkle'));
+      // Most sparkles gather on the left, where the explorer shows the lessons and problems that changed.
+      const x = index < 8 ? 4 + Math.random() * 26 : 30 + Math.random() * 66;
+      spark.style.setProperty('--x', `${x.toFixed(1)}%`);
+      spark.style.setProperty('--y', `${(12 + Math.random() * 76).toFixed(1)}%`);
+      spark.style.setProperty('--size', `${Math.round(9 + Math.random() * 11)}px`);
+      spark.style.setProperty('--delay', `${Math.round(Math.random() * 380)}ms`);
+      spark.style.setProperty('--hue', `${Math.round(Math.random() * 120 - 40)}deg`);
+      fx.append(spark);
+    }
+    document.body.append(fx);
+    appliedFx = fx;
+    appliedFxTimer = setTimeout(() => { fx.remove(); if (appliedFx === fx) appliedFx = null; }, 1600);
+  }
 
   function paintControls() {
     panel.classList.toggle('is-busy', busy); pill.classList.toggle('is-busy', busy);

@@ -2511,8 +2511,73 @@ body.clio-cursor-moving::after { opacity: .34; }
 
 /* While the AI works, a flowing line runs along the top of the window; each applied change sends a soft sweep. */
 body.aia-working::before { content: ''; position: fixed; inset: 0 0 auto; height: 2px; z-index: 1000; background: var(--aia-grad); background-size: 200% 100%; animation: aia-flow 1.4s linear infinite; pointer-events: none; }
-body.aia-applied::after { content: ''; position: fixed; inset: 0; z-index: 899; pointer-events: none; background: linear-gradient(115deg, transparent 35%, #7c5cff14 50%, transparent 65%); background-size: 250% 100%; animation: aia-sweep 900ms var(--ease-out) both; }
+body.aia-applied::after {
+  content: ''; position: fixed; inset: 0; z-index: 899; pointer-events: none;
+  background: linear-gradient(115deg, transparent 30%, #7c5cff10 44%, #ffffff1c 50%, #22c7c014 56%, transparent 70%);
+  background-size: 250% 100%; animation: aia-sweep 1100ms var(--ease-out) both;
+}
 @keyframes aia-sweep { from { background-position: 100% 0; } to { background-position: -50% 0; opacity: 0; } }
+.aia-applied-fx { position: fixed; inset: 0; z-index: 900; pointer-events: none; overflow: hidden; }
+/* A gradient frame that hugs the window edge, glows in and fades out. */
+.aia-applied-frame {
+  position: absolute; inset: 0; padding: 2px; background: var(--aia-conic);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor; mask-composite: exclude;
+  filter: drop-shadow(0 0 6px #7c5cffaa); animation: aia-frame 1400ms var(--ease-out) both;
+}
+@keyframes aia-frame {
+  0% { opacity: 0; filter: drop-shadow(0 0 0 #7c5cff00) hue-rotate(0deg); }
+  25% { opacity: 1; filter: drop-shadow(0 0 10px #7c5cffcc) hue-rotate(40deg); }
+  100% { opacity: 0; filter: drop-shadow(0 0 2px #7c5cff00) hue-rotate(110deg); }
+}
+.aia-spark {
+  position: absolute; left: var(--x); top: var(--y); width: var(--size); height: var(--size);
+  color: #a48bff; opacity: 0; filter: hue-rotate(var(--hue)) drop-shadow(0 0 4px #9b7bffcc);
+  animation: aia-spark 1100ms var(--ease-out) var(--delay) both;
+}
+.aia-spark .ui-icon, .aia-spark svg { width: 100%; height: 100%; fill: currentColor; stroke: none; }
+@keyframes aia-spark {
+  0% { opacity: 0; transform: translateY(6px) scale(.2) rotate(-30deg); }
+  35% { opacity: 1; transform: translateY(0) scale(1.1) rotate(0deg); }
+  100% { opacity: 0; transform: translateY(-22px) scale(.5) rotate(25deg); }
+}
+
+/* Lessons and problems the AI created stay marked in the explorer until the teacher opens them. */
+.nav-task.is-ai-created, .workspace-lesson-head.is-ai-created {
+  position: relative;
+  background: linear-gradient(90deg, #7c5cff24, #4f8cff10 60%, transparent);
+  box-shadow: inset 3px 0 0 #8b6dff;
+}
+.workspace-lesson-head.is-ai-created { border-radius: 6px; padding-left: 6px; cursor: pointer; }
+.nav-task.is-ai-created:hover:not(:disabled) { background: linear-gradient(90deg, #7c5cff36, #4f8cff1a 60%, var(--bg-hover)); }
+.nav-task.is-ai-created.selected { box-shadow: inset 3px 0 0 #8b6dff; }
+.nav-task.is-ai-created::after, .workspace-lesson-head.is-ai-created::after {
+  content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: linear-gradient(105deg, transparent 35%, #ffffff22 50%, transparent 65%) no-repeat;
+  background-size: 250% 100%; animation: ai-row-shine 3.2s ease-in-out infinite;
+}
+@keyframes ai-row-shine { 0%, 55% { background-position: 130% 0; } 100% { background-position: -130% 0; } }
+.ai-created-badge {
+  flex: none; display: inline-flex; align-items: center; gap: 2px; padding: 0 5px 0 3px; margin-left: 4px;
+  border-radius: 999px; font-size: 10px; font-weight: 700; letter-spacing: .02em; line-height: 16px;
+  color: #fff; background: var(--aia-grad); box-shadow: 0 0 8px #7c5cff66;
+}
+.ai-created-badge .ui-icon, .ai-created-badge svg { width: 10px; height: 10px; fill: currentColor; stroke: none; animation: aia-breathe 1.8s ease-in-out infinite; }
+/* The row the AI just added slides in with a glow; a row it edited flashes once. */
+.ai-arrive-new { animation: ai-arrive 900ms var(--aia-spring, ease-out) backwards; }
+@keyframes ai-arrive {
+  0% { opacity: 0; transform: translateX(-14px) scale(.96); box-shadow: inset 3px 0 0 #8b6dff, 0 0 0 0 #7c5cff00; }
+  45% { opacity: 1; transform: none; box-shadow: inset 3px 0 0 #8b6dff, 0 0 0 3px #7c5cff55, 0 0 18px #7c5cff66; }
+  100% { box-shadow: inset 3px 0 0 #8b6dff, 0 0 0 0 #7c5cff00; }
+}
+.ai-arrive-edited { animation: ai-edited 1200ms ease-out; }
+@keyframes ai-edited { 0%, 30% { background-color: #7c5cff33; box-shadow: inset 3px 0 0 #8b6dff; } 100% { background-color: transparent; } }
+@media (prefers-reduced-motion: reduce) {
+  .aia-applied-fx { display: none; }
+  .nav-task.is-ai-created::after, .workspace-lesson-head.is-ai-created::after, .ai-created-badge svg,
+  .ai-arrive-new, .ai-arrive-edited { animation: none; }
+}
+:root[data-reduced-motion="true"] .aia-applied-fx { display: none; }
 .ai-quick-title { margin: 12px 0 6px; }
 .ai-quick-asks { display: flex; flex-wrap: wrap; gap: 6px; }
 .ai-quick-ask { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; transition: border-color var(--motion) ease, transform var(--motion) var(--ease-out), background var(--motion) ease; }
