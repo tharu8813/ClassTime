@@ -16,8 +16,12 @@ async function createSubmission(session, signer = null) {
   const workspace = structuredClone(session.workspace), missingLibraries = workspace.libraries.map(({ id, name, sha256, purpose }) => ({ id, name, sha256, purpose }));
   workspace.libraries = [];
   for (const lesson of workspace.lessons) for (const problem of lesson.problems) { problem.libraryIds = []; problem.teacherNotes = ''; delete problem.referenceCode; projectAssessment(problem); }
+  const archived = structuredClone(session.archived || []);
+  for (const item of archived) if (item.problem) {
+    item.problem.teacherNotes = ''; delete item.problem.referenceCode; projectAssessment(item.problem);
+  }
   const entries = [{ path: 'profile.json', data: JSON.stringify(session.profile) },
-    { path: 'progress.json', data: JSON.stringify({ schemaVersion: 1, workspace, progress: session.progress, conflicts: session.conflicts, archived: session.archived, sourceEdits: session.sourceEdits || {}, missingLibraries }) }];
+    { path: 'progress.json', data: JSON.stringify({ schemaVersion: 1, workspace, progress: session.progress, conflicts: session.conflicts, archived, sourceEdits: session.sourceEdits || {}, missingLibraries }) }];
   for (const lesson of session.workspace.lessons) for (const problem of lesson.problems) for (const file of problemFiles(problem)) entries.push({ path: `submission/${problem.id}/${file.id}.java`, data: session.codes[file.id] ?? file.content });
   // External-IDE problems (C5): the synced Eclipse / Visual Studio project files.
   for (const lesson of session.workspace.lessons) for (const problem of lesson.problems) {

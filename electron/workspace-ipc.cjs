@@ -51,7 +51,7 @@ function publicationIssues(workspace) {
       const issue = (section, message) => issues.push({ lessonId: lesson.id, problemId: problem.id, section,
         message: `${lesson.title} → ${problem.title} → ${message}` });
       if (isQuiz(problem)) {
-        const invalid = quizIssue(problem);
+        const invalid = quizIssue(problem) || assessmentIssue(problem);
         if (invalid) issue('tests', invalid);
       } else {
         const modeIssue = assessmentIssue(problem);

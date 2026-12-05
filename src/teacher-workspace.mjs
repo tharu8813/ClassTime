@@ -1379,6 +1379,19 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       renderAiAuthoring(groups.ai, { problem, changed, card: (title, hint, className) => cardIn(groups.ai, title, hint, className) });
       if (quiz) {
         const automaticCheck = '학생이 본문 끝까지 읽으면 자동으로 정답 처리됩니다.';
+        if (!theory) {
+          const modeCard = cardIn(testHost, '평가 운영 모드', '평가에서는 학생에게 정답 원문과 검증용 해시를 모두 배포하지 않습니다.');
+          const mode = el('select');
+          for (const [value,label] of [['learning','학습 · 즉시 정답 확인'],['assessment','평가 · 교사 공식 채점 전용']]) {
+            const option = el('option','',label); option.value=value; mode.append(option);
+          }
+          mode.value=problem.assessmentMode || 'learning';
+          mode.addEventListener('change', () => {
+            if (mode.value === 'assessment') problem.assessmentMode='assessment'; else delete problem.assessmentMode;
+            problem.gradingVersion=(problem.gradingVersion || 1)+1; changed(); render();
+          });
+          const label=el('label',''); label.append(el('span','','정답 공개 방식 '),mode); modeCard.append(label);
+        }
         if (!theory) renderQuizEditor(testHost, problem, { changed, card: (title, hint, className) => cardIn(testHost, title, hint, className),
           check: async values => { await flushWorkspace(); return api.invoke('workspace:execute', { lessonId: lesson.id, problemId: problem.id, mode: 'check', values }); } });
         runners.check = theory ? undefined : () => showSection('tests');

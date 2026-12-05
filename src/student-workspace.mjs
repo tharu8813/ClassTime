@@ -761,7 +761,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       // 객관식·빈칸·단답형: keep the statement and answer together in the central scroll pane.
       // The answer is still saved and graded through the existing answer-file flow.
       // Nothing runs or compiles here: show the grading results instead of an empty console or diagnostics tab.
-      if (ide.settings.activePanelTab !== 'tests') ide.showPanelTab('tests', { restore: true });
+      if (!noLocalCheck && ide.settings.activePanelTab !== 'tests') ide.showPanelTab('tests', { restore: true });
       project.append(el('p', 'small-muted', '중앙의 문제 설명 아래에 답을 입력하세요.'));
       const answerId = answerFileId(problem), pane = el('section', 'quiz-workbench');
       renderQuizStatement(pane, problem);
@@ -773,9 +773,9 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       quizAnswerHost = answer;
       answer.append(el('h3', 'quiz-answer-title', '답안'));
       quizButton = renderQuizSolver(answer, problem, { values: parseAnswer(session.codes[answerId] ?? ''), seed: session.profile?.id || '', disabled: !progress.unlocked || progress.currentPassed,
-        onChange: values => changed({ id: answerId, content: answerContent(values) }), onCheck: () => execute(true) }).checkButton;
+        onChange: values => changed({ id: answerId, content: answerContent(values) }), onCheck: noLocalCheck ? null : () => execute(true) }).checkButton;
       const state = el('p', `small-muted quiz-state${progress.currentPassed ? ' passed' : ''}`,
-        progress.currentPassed ? '정답을 맞혔습니다. 수정하려면 정답 처리를 해제하세요.' : progress.needsCheck ? '답을 수정했습니다. 다시 확인할 수 있습니다.' : '');
+        assessmentOnly ? '답안이 저장됩니다. 제출 파일을 만들어 교사에게 제출하세요. 정답은 교사가 채점합니다.' : progress.currentPassed ? '정답을 맞혔습니다. 수정하려면 정답 처리를 해제하세요.' : progress.needsCheck ? '답을 수정했습니다. 다시 확인할 수 있습니다.' : '');
       state.hidden = !state.textContent;
       answer.append(state);
       pane.append(answer);
@@ -901,7 +901,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     }
     if (assessmentOnly) {
       attemptInfo.textContent = '평가 · 교사 공식 채점';
-      checkNotice.textContent = '코드를 작성하고 제출 파일을 만들어 주세요. 교사가 비공개 테스트로 채점합니다.';
+      checkNotice.textContent = quiz ? '답안을 작성한 뒤 제출 파일을 만들어 주세요. 교사가 정답을 채점합니다.' : '코드를 작성하고 제출 파일을 만들어 주세요. 교사가 비공개 테스트로 채점합니다.';
       workbench?.setCheckLabel('공식 채점');
       ide.setStatus('attempts', '공식 채점');
     } else if (problem.deferredGrading) {
