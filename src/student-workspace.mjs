@@ -314,6 +314,9 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     }
     selected = active.problem.id;
     const problem = structuredClone(active.problem);
+    const sourceEdits = session.sourceEdits?.[problem.id] || {};
+    problem.files = problem.files.filter(f => !Object.hasOwn(sourceEdits, f.id) || sourceEdits[f.id] !== null).map(f => ({ ...f, path: Object.hasOwn(sourceEdits, f.id) ? sourceEdits[f.id] : f.path }));
+    const currentSourceFiles = [...problem.files];
     for (const file of problem.files) file.content = session.codes[file.id] ?? file.content;
     const settings = { attemptLimit: 3, exhaustionAction: 'practice', feedback: 'basic', language: 'java',
       ...session.workspace.settings, ...active.lesson.settings, ...problem.settings };
@@ -662,7 +665,37 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     // --- editor ---------------------------------------------------------
     const project = ide.clearView('project');
     const projectTreeView = createProjectTree(project, { title: problem.externalIde?.projectName || problem.title,
-      language: settings.language, files: problem.files, folders: problem.projectFolders, onFile: file => workbench?.selectFile(file) });
+      language: settings.language, files: problem.files, folders: problem.projectFolders, onFile: file => workbench?.selectFile(file),
+      onFileContext: external || quiz ? undefined : (source, event) => {
+        const dialog = el('dialog', 'app-settings-dialog add-problem-dialog');
+        const title = el('h3', '', source.path), actions = el('div', 'row-buttons');
+        const rename = el('input'); rename.type = 'text'; rename.value = source.path.split('/').pop(); rename.setAttribute('aria-label', '새 파일 이름');
+        const locked = busy || progress.currentPassed || !progress.unlocked;
+        rename.disabled = locked || source.allowStudentRename !== true;
+        async function apply(operation) {
+          if (busy || progress.currentPassed) return;
+          dialog.close();
+          if (operation === 'delete' && !await confirmAction('파일을 삭제할까요?', '파일 삭제', { detail: source.path, warning: true })) return;
+          if (operation === 'rename' && source.path.split('/').pop().split('.').pop() !== rename.value.split('.').pop() &&
+              !await confirmAction('파일 확장자를 변경할까요?', '확장자 변경', { detail: '파일을 실행하거나 채점하지 못할 수 있습니다.', warning: true })) return;
+          if (busy || selected !== problemId) return;
+          busy = true;
+          try {
+            await flush();
+            const result = await api.invoke('student:source-file', { problemId, fileId: source.id, operation, name: rename.value.trim() });
+            session = result.session; workspace(); ide.showView('project');
+            toast(result.warning || '파일 변경을 저장했습니다.', result.warning ? 'info' : 'success');
+          } catch (error) { showError(error); } finally { busy = false; }
+        }
+        const renameButton = action('이름 변경', () => apply('rename'), 'button');
+        const deleteButton = action('삭제', () => apply('delete'), 'button danger-text');
+        renameButton.disabled = rename.disabled;
+        deleteButton.disabled = locked || source.allowStudentDelete !== true;
+        actions.append(renameButton, deleteButton, action('닫기', () => dialog.close(), 'button subtle'));
+        dialog.append(title, el('p', 'small-muted', '교사가 허용한 파일 작업만 할 수 있습니다.'), rename, actions);
+        dialog.addEventListener('close', () => dialog.remove(), { once: true });
+        document.body.append(dialog); dialog.showModal();
+      } });
     let quizButton = null, quizAnswerHost = null;
     const checkNotice = el('p', 'small-muted');
     if (quiz) {
@@ -849,7 +882,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       if (externalAvailability && !active.problem.files.some(file => Object.hasOwn(pending, file.id))) {
         showCheckMode(externalAvailability.bonus); return;
       }
-      const sourceFiles = quiz ? [{ id: answerFileId(problem), path: 'answer.json', content: answerContent([]) }] : active.problem.files;
+      const sourceFiles = quiz ? [{ id: answerFileId(problem), path: 'answer.json', content: answerContent([]) }] : currentSourceFiles;
       const values = [...sourceFiles, ...projectFiles].map(f => [f.id, f.path, session.codes[f.id] ?? f.content])
         .sort(([first], [second]) => first < second ? -1 : first > second ? 1 : 0);
       showCheckMode(false, true);
