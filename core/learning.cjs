@@ -1,6 +1,6 @@
 'use strict';
 const { randomUUID } = require('node:crypto');
-const { normalizeWorkspace, resolveSettings } = require('./workspace.cjs');
+const { normalizeWorkspace, resolveSettings, validSourcePath } = require('./workspace.cjs');
 const { sourceHash } = require('./java-engine.cjs');
 const { problemFiles } = require('./quiz.cjs');
 const assert = (value, message) => { if (!value) throw new Error(message); };
@@ -32,7 +32,53 @@ function locate(session, problemId) {
   return { lesson, problem, progress: session.progress[problem.id], settings: resolveSettings(session.workspace, lesson, problem) };
 }
 // A quiz problem's "source" is its answer file (core/quiz.cjs answerFile).
-function sources(session, problem) { return problemFiles(problem).map(f => ({ ...f, content: session.codes[f.id] ?? f.content })); }
+// Keep the distributed workspace immutable. Student structural edits are keyed by stable source ID.
+function validateSourceEdits(problem, edits = {}) {
+  assert(edits && typeof edits === 'object' && !Array.isArray(edits), '파일 변경 형식 오류');
+  const files = problemFiles(problem);
+  assert(!Object.keys(edits).length || (!problem.externalIde?.enabled && problem.type !== 'theory' && files === problem.files), '이 문제에서는 파일 구조를 변경할 수 없습니다.');
+  for (const [id, value] of Object.entries(edits)) {
+    const file = files.find(f => f.id === id);
+    assert(file, '알 수 없는 소스 파일입니다.');
+    if (value === null) assert(file.allowStudentDelete === true, '교사가 삭제를 허용하지 않은 파일입니다.');
+    else {
+      assert(file.allowStudentRename === true, '교사가 이름 변경을 허용하지 않은 파일입니다.');
+      assert(validSourcePath(value) && value.split('/').slice(0, -1).join('/') === file.path.split('/').slice(0, -1).join('/'), '같은 폴더 안에서 올바른 파일 이름을 입력하세요.');
+    }
+  }
+  const paths = [];
+  for (const f of files) {
+    const value = Object.hasOwn(edits, f.id) ? edits[f.id] : f.path;
+    if (value === null) continue;
+    const key = value.toLowerCase();
+    assert(!paths.some(p => p === key || p.startsWith(key + '/') || key.startsWith(p + '/')), '중복 파일 경로입니다.');
+    assert(!(problem.projectFolders || []).some(p => p.toLowerCase() === key || p.toLowerCase().startsWith(key + '/')), '프로젝트 폴더와 파일 이름이 충돌합니다.');
+    paths.push(key);
+  }
+  return edits;
+}
+function sources(session, problem) {
+  const edits = validateSourceEdits(problem, session.sourceEdits?.[problem.id] ?? {});
+  return problemFiles(problem).filter(f => !Object.hasOwn(edits, f.id) || edits[f.id] !== null)
+    .map(f => ({ ...f, path: Object.hasOwn(edits, f.id) ? edits[f.id] : f.path, content: session.codes[f.id] ?? f.content }));
+}
+function changeSourceFile(session, problemId, fileId, operation, name) {
+  const { problem, progress } = locate(session, problemId);
+  assert(progress.unlocked && !progress.currentPassed && !availability(session, problemId).pending, '현재 파일을 변경할 수 없습니다.');
+  const file = sources(session, problem).find(f => f.id === fileId);
+  assert(file && ['delete', 'rename'].includes(operation), '잘못된 파일 변경 요청입니다.');
+  const edits = { ...(session.sourceEdits?.[problemId] || {}) };
+  if (operation === 'delete') edits[fileId] = null;
+  else {
+    assert(typeof name === 'string' && name.length > 0 && !name.includes('/'), '파일 이름을 입력하세요.');
+    const prefix = file.path.split('/').slice(0, -1).join('/');
+    edits[fileId] = prefix ? prefix + '/' + name : name;
+  }
+  validateSourceEdits(problem, edits);
+  (session.sourceEdits ||= {})[problemId] = edits;
+  if (progress.everPassed) progress.needsCheck = true;
+  return session;
+}
 // External-IDE problems (C5): the teacher's files plus everything else the student's project holds
 // (forms, designer files, .csproj …), synced from the project folder. Same as sources() otherwise.
 function solutionFiles(session, problem) {
@@ -61,6 +107,7 @@ function reopenProblem(session, problemId, reset = false) {
   if (reset) {
     for (const file of problemFiles(problem)) session.codes[file.id] = file.content;
     if (session.projects) delete session.projects[problemId];
+    if (session.sourceEdits) delete session.sourceEdits[problemId];
     session.conflicts = (session.conflicts || []).filter(c => c.problemId !== problemId);
   }
   progress.currentPassed = false;
@@ -164,6 +211,12 @@ function updateSession(session, incoming, distribution) {
       || old.type !== problem.type || JSON.stringify(old.quiz ?? null) !== JSON.stringify(problem.quiz ?? null) || old.points !== problem.points || gradingKeys.some(key => oldSettings[key] !== settings[key])
       || JSON.stringify(libraries(session.workspace, old)) !== JSON.stringify(libraries(incoming, problem));
     if (session.projects?.[problem.id]) fresh.projects[problem.id] = structuredClone(session.projects[problem.id]);
+    // Reapply only edits still allowed by the incoming teacher's policy and paths.
+    const edits = {};
+    for (const [id, value] of Object.entries(session.sourceEdits?.[problem.id] || {})) {
+      try { validateSourceEdits(problem, { ...edits, [id]: value }); edits[id] = value; } catch { /* new teacher policy takes precedence */ }
+    }
+    if (Object.keys(edits).length) (fresh.sourceEdits ||= {})[problem.id] = edits;
     if (criteriaChanged || fresh.progress[problem.id].lastPassedHash !== sourceHash(solutionFiles(fresh, problem))) {
       fresh.progress[problem.id].currentPassed = false; fresh.progress[problem.id].needsCheck = fresh.progress[problem.id].everPassed;
     }
@@ -214,4 +267,4 @@ function keepCharges(current, restored) {
   for (const item of restored.archived || []) if (item?.problem && item.progress) apply(item.problem.id, item.progress);
   return restored;
 }
-module.exports = { reopenProblem, keepCharges, profile, newSession, locate, sources, solutionFiles, applyProjectScan, updateCodes, availability, checkMode, beginAttempt, finishAttempt, recoverPending, feedback, updateSession };
+module.exports = { validateSourceEdits, changeSourceFile, reopenProblem, keepCharges, profile, newSession, locate, sources, solutionFiles, applyProjectScan, updateCodes, availability, checkMode, beginAttempt, finishAttempt, recoverPending, feedback, updateSession };
