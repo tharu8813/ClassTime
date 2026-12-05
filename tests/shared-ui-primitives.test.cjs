@@ -1,0 +1,29 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+
+test('common dialog helper names the dialog and closes before removal with focus restoration', async t => {
+  const original = global.document; t.after(() => { global.document = original; });
+  const events = [];
+  global.document = { createElement(tag) { return { tag, attrs: {}, open: true,
+    setAttribute(k,v) { this.attrs[k] = v; },
+    close() { events.push('close'); this.open = false; },
+    remove() { events.push('remove'); }
+  }; } };
+  const { createDialog, closeDialog, removeDialog } = await import('../src/shared/dom.mjs');
+  const dialog = createDialog('app-settings-dialog', { label: '새 파일' });
+  assert.equal(dialog.tag, 'dialog');
+  assert.equal(dialog.attrs['aria-label'], '새 파일');
+  const prior = { isConnected: true, focus(options) { assert.equal(options.preventScroll, true); events.push('focus'); } };
+  closeDialog(dialog, prior);
+  assert.deepEqual(events, ['close','remove','focus']);
+  const named = createDialog('test', { labelledBy: 'title', label: 'ignored' });
+  assert.equal(named.attrs['aria-labelledby'], 'title');
+  assert.equal(named.attrs['aria-label'], undefined);
+  removeDialog(named, { isConnected: false, focus() { assert.fail('detached focus'); } });
+  assert.equal(events.at(-1), 'remove');
+});
+test('status tone aliases distinguish running from success', async () => {
+  const { normalizeStatusTone } = await import('../src/shared/dom.mjs');
+  for (const [input, expected] of [['running','info'],['success','ok'],['warning','warn'],['error','err'],['ok','ok'],['warn','warn'],['err','err'],['neutral',''],['unknown',''],['constructor','']]) assert.equal(normalizeStatusTone(input), expected);
+});

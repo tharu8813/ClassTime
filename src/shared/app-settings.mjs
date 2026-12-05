@@ -1,4 +1,4 @@
-import { api, el, action, clear, toast, confirmAction } from './dom.mjs';
+import { api, el, action, clear, toast, confirmAction, createDialog, removeDialog } from './dom.mjs';
 import { IDE_DEFAULTS, FONT_FAMILIES, EDITOR_LANGUAGES, EDITOR_LANGUAGE_LABELS, COLOR_KEYS, JAVA_ECLIPSE_COLORS, normalizeColor, readIdeSettings, writeIdeSettings, SHORTCUT_LABELS, shortcutIssues, validateShortcuts } from './ide-settings.mjs';
 import { renderRuntimeSettings } from './runtime-settings.mjs';
 import { renderDbCheck } from './db-check.mjs';
@@ -30,10 +30,10 @@ const SECTION_INFO = {
 // storage and diagnostics act immediately because they are actions, not preferences.
 export function openAppSettings({ role = document.body.dataset.role || 'teacher', focus = null } = {}) {
   if (active?.isConnected) { active.focus(); return active; }
-  const previous = document.activeElement, dialog = el('dialog', 'app-settings-dialog settings-dialog'); active = dialog;
+  const previous = document.activeElement, dialog = createDialog('app-settings-dialog settings-dialog', { label: '앱 설정' }); active = dialog;
   let cleaned = false, dirty = false;
   let disposeRuntime = () => {}, disposeUpdate = () => {}, disposeAi = () => {};
-  const cleanup = () => { if (cleaned) return; cleaned = true; disposeRuntime(); disposeUpdate(); disposeAi(); dialog.remove(); if (active === dialog) active = null; if (previous?.isConnected) previous.focus(); };
+  const cleanup = () => { if (cleaned) return; cleaned = true; disposeRuntime(); disposeUpdate(); disposeAi(); if (active === dialog) active = null; removeDialog(dialog, previous); };
   const close = () => { dialog.close(); cleanup(); };
   const requestClose = () => {
     if (!dirty) { close(); return true; }
@@ -42,7 +42,6 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
       return confirmed;
     });
   };
-  dialog.setAttribute('aria-label', '앱 설정');
   const feedback = el('p', 'field-warning settings-feedback'); feedback.setAttribute('role', 'alert');
   const showError = error => { feedback.textContent = error.message || String(error); feedback.scrollIntoView?.({ block: 'nearest' }); };
   const settingAction = (label, handler, className, icon) => action(label, () => Promise.resolve().then(handler).catch(showError), className, icon);

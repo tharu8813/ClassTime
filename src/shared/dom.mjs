@@ -37,6 +37,30 @@ export function labeled(label, value = '', multi = false) {
   return { wrap, input };
 }
 export function clear(element) { element.replaceChildren(); }
+// Modal callers own their promise/close guard. These helpers preserve native dialog semantics.
+export function createDialog(className, { label, labelledBy } = {}) {
+  const dialog = el('dialog', className);
+  if (labelledBy) dialog.setAttribute('aria-labelledby', labelledBy);
+  else if (label) dialog.setAttribute('aria-label', label);
+  return dialog;
+}
+export function removeDialog(dialog, previous) {
+  dialog.remove();
+  if (previous?.isConnected) previous.focus?.({ preventScroll: true });
+}
+export function closeDialog(dialog, previous) {
+  if (dialog.open) dialog.close();
+  removeDialog(dialog, previous);
+}
+export function normalizeStatusTone(tone) {
+  switch (tone) {
+    case 'info': case 'running': return 'info';
+    case 'success': case 'ok': return 'ok';
+    case 'warning': case 'warn': return 'warn';
+    case 'error': case 'err': return 'err';
+    default: return '';
+  }
+}
 export function confirmAction(message, action, { detail, warning = false } = {}) {
   return api.invoke('window:confirm', { message, action, detail, warning });
 }

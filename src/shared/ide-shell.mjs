@@ -1,5 +1,5 @@
 import { bindContextMenu, menuAction, buttonMenuAction, buttonMenuActions, copyMenuAction, textMenuActions, visibleText } from './context-menu.mjs';
-import { el, clear, showError, iconButton, appendAppBrand, createToastHost } from './dom.mjs';
+import { el, clear, showError, iconButton, appendAppBrand, createToastHost, normalizeStatusTone } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 import { readIdeSettings, writeIdeSettings, applyIdeChrome, matchesShortcut, PANEL_TABS, SIDE_VIEWS, watchIdeSettings, syncWindowChrome } from './ide-settings.mjs';
 import { openAppSettings } from './app-settings.mjs';
@@ -764,11 +764,12 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
       statusItems.set(id, item);
       (side === 'right' ? statusRight : statusLeft).append(item);
     }
-    item.className = `ide-status-item${tone ? ` ${tone}` : ''}`;
+    const statusTone = normalizeStatusTone(tone);
+    item.className = `ide-status-item${statusTone ? ` ${statusTone}` : ''}`;
     item.textContent = text ?? '';
     if (icon) { item.classList.add('has-icon'); item.append(svgIcon(icon)); }
     item.hidden = text === null || text === undefined || text === '';
-    if (hint) item.title = hint;
+    item.title = hint;
     return item;
   }
 
