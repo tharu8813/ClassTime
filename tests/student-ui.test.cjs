@@ -201,7 +201,7 @@ test('학생 앱은 수업 파일 열기 화면으로 시작하고, 처음 연 �
   assert.ok(host.find(node => node.textContent === '내 학습 공간'));
   assert.equal(document.body.find(node => node.tag === 'dialog'), undefined, '시작할 때 로그인 창을 띄우지 않음');
   assert.deepEqual(calls.slice(0, 2), ['app:info', 'student:file:launch']);
-  assert.deepEqual(calls.slice(2).sort(), ['student:file:legacy-list', 'student:file:recent']);
+  assert.deepEqual(calls.slice(2).sort(), ['app:info', 'student:file:legacy-list', 'student:file:recent']);
 
   const info = { path: 'C:/수업/lesson.classtime', title: '자료구조', state: 'fresh', canRemember: true };
   const cancelled = askSetup(info, window.classTime.invoke);
@@ -323,7 +323,8 @@ test('학생: 퀴즈 답안은 중앙, 문제 설명은 공통 오른쪽 패널�
   assert.deepEqual(pane.children.map(node => node.className), ['quiz-answer-pane']);
   assert.equal(pane.children[0].find(node => node.className === 'quiz-blank').value, '1');
   assert.ok(pane.children[0].find(node => node.tag === 'button' && node.textContent?.startsWith('정답 확인')));
-  const right = host.find(node => node.classList.contains('student-right-pane'));
+  const right = host.find(node => node.className?.split(/\s+/).includes('student-right-pane'));
+  assert.ok(right, '공통 오른쪽 패널이 표시된다');
   assert.ok(right.find(node => node.className === 'workbench-description quiz-statement'));
   assert.equal(right.parentElement, pane.parentElement.parentElement);
   assert.equal(right.parentElement.parentElement.find(node => node.className === 'ide-panel').parentElement, right.parentElement.parentElement);
