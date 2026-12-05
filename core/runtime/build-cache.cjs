@@ -18,6 +18,7 @@ const { createHash } = require('node:crypto');
 const { validSourcePath } = require('../workspace.cjs');
 const { toolFor } = require('../multi-runner.cjs');
 const { parseDiagnostics } = require('./diagnostics.cjs');
+const { succeeded } = require('./process-outcome.cjs');
 const { JAVA_LAUNCHER, LAUNCHER_VERSION } = require('./java-launcher.cjs');
 
 const CACHE_VERSION = 3, BUILD_LIMIT = 60_000;
@@ -115,7 +116,7 @@ async function compileCsharp({ toolchain, sources, libraries = [], work, assembl
     result = await run(toolchain.dotnet, [toolchain.csc, '-noconfig', '-nostdlib+', '-nologo', '-utf8output', `-target:${target}`,
       '-langversion:latest', '-nullable:disable', '-debug:portable', `-out:${assembly}`, `-lib:${toolchain.refDir}`, `@${responseFile}`], MEMORY.csharpCompile);
   } finally { await fs.rm(responseFile, { force: true }); }
-  if (result.exitCode === 0 && !result.error && !result.canceled && !result.timedOut && !result.overflow) {
+  if (succeeded(result)) {
     const config = { runtimeOptions: { tfm: toolchain.tfm, framework: { name: 'Microsoft.NETCore.App', version: toolchain.runtimeVersion } } };
     await fs.writeFile(assembly.replace(/\.dll$/, '.runtimeconfig.json'), JSON.stringify(config));
   }
@@ -227,7 +228,7 @@ function createBuildCache({ root }) {
         libraries: libPaths, work, assembly: path.join(out, 'app.dll'), run };
       ran = await compileCsharp({ ...options, target: csharpMethodsOnly ? 'library' : 'exe' });
       if (csharpMethodsOnly && !ran.error && !ran.canceled && /\berror CS8805:/.test(`${ran.stdout}\n${ran.stderr}`)) ran = await compileCsharp(options);
-      if (ran.exitCode === 0 && !ran.error && !ran.canceled && !ran.timedOut && !ran.overflow) {
+      if (succeeded(ran)) {
         for (const library of libPaths) await fs.copyFile(library, path.join(out, path.basename(library)));
       }
       ran = { ...ran, stdout: cleanPaths(ran.stdout), stderr: cleanPaths(ran.stderr) };
@@ -235,7 +236,7 @@ function createBuildCache({ root }) {
     const output = cleanWork([ran.stdout, ran.stderr].filter(Boolean).join('\n').trim(), work, files);
     if (ran.error && !ran.canceled) return { ok: false, output: ran.error, diagnostics: [], infrastructure: true };
     if (ran.timedOut) return { ok: false, output: `${output}\n빌드가 ${BUILD_LIMIT / 1000}초 안에 끝나지 않았습니다.`.trim(), diagnostics: [] };
-    return { ok: ran.exitCode === 0 && !ran.canceled && !ran.overflow && !ran.memoryLimited, output, diagnostics: parseDiagnostics(language, output, files) };
+    return { ok: succeeded(ran), output, diagnostics: parseDiagnostics(language, output, files) };
   }
 
   async function remove(owner, problemId) {
