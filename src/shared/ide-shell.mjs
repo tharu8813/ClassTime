@@ -1,4 +1,4 @@
-import { el, clear, showError, iconButton } from './dom.mjs';
+import { el, clear, showError, iconButton, appendAppBrand } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 import { readIdeSettings, writeIdeSettings, applyIdeChrome, matchesShortcut, PANEL_TABS, SIDE_VIEWS, watchIdeSettings } from './ide-settings.mjs';
 import { openAppSettings } from './app-settings.mjs';
@@ -96,7 +96,7 @@ export function addStatementSplitter(row, statement, { side = 'left', defaultWid
 }
 
 // pages: the activity bar switches whole pages (onPage(id)) instead of opening a side panel.
-export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle = '', menus = [], views = SIDE_VIEWS, panels = PANEL_TABS, pages = false, onPage = null, viewLabels = {}, panelNames = {}, appUpdates = false } = {}) {
+export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle = '', menus = [], views = SIDE_VIEWS, panels = PANEL_TABS, pages = false, onPage = null, viewLabels = {}, panelNames = {}, appUpdates = false, studentProblemLayout = false, studentPreview = false } = {}) {
   const settings = readIdeSettings();
   applyIdeChrome(settings);
   if (document.body?.dataset) document.body.dataset.role = role;
@@ -104,9 +104,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
   const outer = el('div', 'ide');
   const titlebar = el('header', 'ide-titlebar');
   const brand = el('div', 'ide-brand');
-  const logo = el('span', 'ide-logo'); logo.append(svgIcon('code'));
-  brand.append(logo, el('span', 'ide-product', title));
-  if (roleLabel) brand.append(el('span', 'ide-role', roleLabel));
+  appendAppBrand(brand, role, { title, preview: roleLabel === '미리보기', logoClass: 'ide-logo', nameClass: 'ide-product' });
   const menubar = el('nav', 'ide-menubar');
   menubar.setAttribute('role', 'menubar');
   menubar.setAttribute('aria-label', '주 메뉴');
@@ -164,6 +162,18 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
   const tabStrip = el('div', 'ide-tabstrip');
   const breadcrumb = el('div', 'ide-breadcrumb');
   const editorArea = el('div', 'ide-editor-area');
+  // The student problem frame is independent of the current solver/editor.
+  const problemHeader = studentProblemLayout ? el('div', 'student-problem-header') : null;
+  const problemRow = studentProblemLayout ? el('div', 'student-problem-row') : null;
+  const studentPane = studentProblemLayout ? el('aside', 'editor-right-pane student-right-pane') : null;
+  const studentStatement = studentProblemLayout ? el('div', 'student-statement-content') : null;
+  if (studentPane) {
+    studentPane.setAttribute('aria-label', '문제 설명 및 Clio');
+    studentPane.hidden = true;
+    editorPaneTab.textContent = '문제 설명';
+    aiPaneTab.hidden = true;
+    studentPane.append(rightPaneTabs, studentStatement);
+  }
   const panel = el('div', 'ide-panel');
   const panelTabs = el('div', 'ide-panel-tabs');
   const panelTabList = el('div', 'ide-panel-tablist');
@@ -298,7 +308,11 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     aiPanel.hidden = true;
     applyLayout();
     return {
-      setDocked(value) { aiPanelDocked = !!value; applyLayout(); },
+      setDocked(value) {
+        if (studentPane && value && !aiPanelDocked && aiPanelVisible) rightPane = 'ai';
+        aiPanelDocked = !!value;
+        applyLayout();
+      },
       setVisible(value, { activate = true } = {}) {
         const wasVisible = aiPanelVisible;
         aiPanelVisible = !!value;
@@ -309,13 +323,43 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
       detach() {
         if (aiPanel !== node) return;
         aiPanel.remove();
-        aiSplit.handle.remove();
+        if (!studentPane) aiSplit.handle.remove();
         aiPanel = null; aiPanelActivate = null; aiPanelDocked = true; aiPanelVisible = false; rightPane = 'editor';
         applyLayout();
       }
     };
   }
+  function setProblemStatement(content, { allowAi = false } = {}) {
+    if (!studentPane) return;
+    clear(studentStatement);
+    if (content) studentStatement.append(content);
+    studentPane.hidden = !content;
+    aiPaneTab.hidden = studentPreview || !allowAi;
+    if (aiPaneTab.hidden) rightPane = 'editor';
+    layoutAiPanel();
+  }
   function layoutAiPanel() {
+    if (studentPane) {
+      const docked = !!aiPanel && aiPanelDocked;
+      const aiAvailable = docked && aiPanelVisible && !aiPaneTab.hidden;
+      if (!aiAvailable) rightPane = 'editor';
+      aiSplit.handle.hidden = studentPane.hidden;
+      const bodies = new Map([['editor', studentStatement]]);
+      if (aiPanel) {
+        aiPanel.classList.toggle('is-docked', aiPanelDocked);
+        aiPanel.classList.toggle('ide-ai-dock-content', docked);
+        if (docked) {
+          if (aiPanel.parentElement !== studentPane) studentPane.append(aiPanel);
+          if (aiAvailable) bodies.set('ai', aiPanel);
+          else aiPanel.hidden = true;
+        } else {
+          if (aiPanel.parentElement !== body) body.append(aiPanel);
+          aiPanel.hidden = !aiPanelVisible;
+        }
+      }
+      updateTabs(bodies, rightPaneButtons, rightPane);
+      return;
+    }
     const editorPane = aiPanel && aiPanelDocked && aiPanelVisible
       ? [...editorRightPanes].find(visibleEditorPane) ?? null : null;
     if (activeEditorPane !== editorPane) {
@@ -398,12 +442,12 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
 
   const aiSplit = dragHandle('ide-splitter-vertical ide-ai-splitter', event => {
     const next = event.keyStep !== undefined ? settings.aiPanelWidth - event.keyStep
-      : (body.getBoundingClientRect?.()?.right ?? 0) - event.clientX;
+      : ((problemRow || body).getBoundingClientRect?.()?.right ?? 0) - event.clientX;
     settings.aiPanelWidth = Math.max(280, Math.min(640, Math.round(next)));
     outer.style?.setProperty('--ide-ai-panel-width', `${settings.aiPanelWidth}px`);
     aiSplit.handle.setAttribute?.('aria-valuenow', String(settings.aiPanelWidth));
   }, () => writeIdeSettings(settings), 'vertical');
-  aiSplit.handle.setAttribute('aria-label', 'Clio 패널 너비 조절');
+  aiSplit.handle.setAttribute('aria-label', studentProblemLayout ? '문제 설명 및 Clio 패널 너비 조절' : 'Clio 패널 너비 조절');
 
   const panelSplit = dragHandle('ide-splitter-horizontal', event => {
     const rect = main.getBoundingClientRect?.();
@@ -415,7 +459,10 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
   const panelFold = frameButton('expand', '하단 패널 접기', togglePanel, 'ide-panel-fold');
   panelTools.append(frameButton('dock', '사이드 패널 좌우 이동', () => dockSidebar(settings.panelSide === 'left' ? 'right' : 'left'), 'ide-panel-dock'), panelFold);
 
-  main.append(tabStrip, breadcrumb, editorArea, panelSplit.handle, panel);
+  if (problemRow) {
+    problemRow.append(editorArea, aiSplit.handle, studentPane);
+    main.append(tabStrip, breadcrumb, problemHeader, problemRow, panelSplit.handle, panel);
+  } else main.append(tabStrip, breadcrumb, editorArea, panelSplit.handle, panel);
   if (settings.panelSide === 'right') body.append(activityBar, main, sideSplit.handle, sidebar);
   else body.append(activityBar, sidebar, sideSplit.handle, main);
 
@@ -644,7 +691,8 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
   });
   return {
     element: outer, settings, titlebar, titleActions, navigation, activityBar, sidebar, sidebarTools, body, editorArea,
-    tabStrip, breadcrumb, panel, panelTools, statusBar,
+    tabStrip, breadcrumb, panel, panelTools, statusBar, problemHeader,
+    setProblemStatement: studentProblemLayout ? setProblemStatement : null,
     view: id => viewBodies.get(id),
     viewButton: id => viewButtons.get(id),
     panelView: id => panelBodies.get(id),

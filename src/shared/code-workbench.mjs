@@ -85,7 +85,8 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   refreshDescription();
   const tabs = el('div', 'file-tabs'), editorHost = el('div', 'workbench-editor');
   const splitRow = el('div', 'workbench-split');
-  const descriptionPane = fixedDescription && !hideDescription && shell?.registerEditorRightPane
+  const sharedStatement = fixedDescription && !hideDescription && shell?.setProblemStatement;
+  const descriptionPane = !sharedStatement && fixedDescription && !hideDescription && shell?.registerEditorRightPane
     ? el('div', 'editor-right-pane') : null;
   if (descriptionPane) descriptionPane.append(describe);
   const status = el('div', 'workbench-status'); status.setAttribute('role', 'status');
@@ -156,7 +157,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     }
     const view = descriptionView();
     outer.className = `code-workbench description-${view}${fixedDescription ? ' fixed-statement' : ''}`;
-    if (descriptionPane) return;
+    if (descriptionPane || sharedStatement) return;
     if (view === 'tabs' && descriptionSlot) {
       // Tab view moves the statement into the bottom panel so the editor keeps the full width.
       descriptionSlot.append(describe); describe.hidden = false; editorHost.hidden = false;
@@ -381,13 +382,15 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
       commandIds.push(editor.addAction({ id: `classtime-${key}`, label: `ClassTime ${key}`, keybindings: [value], run: () => Promise.resolve(callbacks[key]()).catch(showError) }));
     }
   }
-  splitRow.append(editorHost, descriptionPane || describe);
-  const releaseStatementSplit = fixedDescription && !hideDescription
+  splitRow.append(editorHost);
+  if (!sharedStatement) splitRow.append(descriptionPane || describe);
+  const releaseStatementSplit = !sharedStatement && fixedDescription && !hideDescription
     ? addStatementSplitter(splitRow, descriptionPane || describe, { side: 'right', defaultWidth: 40 }) : null;
   if (shell?.tabStrip) { clear(shell.tabStrip); shell.tabStrip.append(tabs); outer.append(toolbar, sourceWarning, splitRow, status); }
   else outer.append(toolbar, tabs, sourceWarning, splitRow, status);
   host.append(outer);
   placeDescription();
+  if (sharedStatement) shell.setProblemStatement(describe, { allowAi: problem.aiHelp === true });
   const releaseDescriptionPane = descriptionPane && shell.registerEditorRightPane(descriptionPane, describe, '문제 설명');
   const initialFile = problem.files.find(file => file.id === savedView.selectedFileId) || problem.files[0];
   if (initialFile) select(initialFile);

@@ -280,6 +280,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       releaseProblem();
       ide.element.classList.add('ide-instant');
       clear(ide.editorArea);
+      clear(ide.problemHeader);
       ide.tabStrip.hidden = false;
       ide.breadcrumb.hidden = false;
       for (const id of ['run', 'diagnostics', 'runtime', 'cursor']) ide.setStatus(id, null);
@@ -287,14 +288,17 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     } else {
       disposeWorkspace();
       ide = createIdeShell({ role: 'student', roleLabel: preview ? '미리보기' : '학생용', appUpdates: !preview,
+        studentProblemLayout: true, studentPreview: preview,
         subtitle: `${session.workspace.title}${who}`,
         views: ['explorer', 'project', 'run', 'properties'], panels: ['console', 'tests', 'diagnostics', 'database'] });
       root.append(ide.element);
+      tutor.attach(ide);
     }
-    tutor.attach(ide);
     ide.setPanelAvailable('database', usesDatabase(active?.problem));
     if (!active) {
       tutor.setContext(null);
+      ide.setProblemStatement(null);
+      clear(ide.tabStrip); clear(ide.breadcrumb);
       ide.view('explorer').append(el('p', 'muted', '열 수 있는 문제가 없습니다.'));
       const empty = el('main', 'results-page');
       empty.append(el('h1', '', '열 수 있는 문제가 없습니다.'), el('p', '', '교사에게 수업을 확인해 달라고 요청하세요.'),
@@ -664,13 +668,21 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     }
     let quizButton = null, feedbackHost = null;
     const checkNotice = el('p', 'small-muted');
+    if (quiz) {
+      clear(ide.tabStrip); clear(ide.breadcrumb);
+      ide.tabStrip.append(el('span', 'student-problem-tab', problem.title));
+      ide.breadcrumb.append(el('span', '', problem.title), svgIcon('right', 'crumb-arrow'), el('span', '', QUIZ_LABEL[problem.type] || '문제'));
+    }
     if (theory) {
-      ide.tabStrip.hidden = true; ide.breadcrumb.hidden = true;
       const pane = el('section', 'quiz-workbench theory-workbench');
       pane.tabIndex = 0;
       pane.setAttribute('aria-label', '이론 본문');
       project.append(el('p', 'small-muted', '이론 본문 끝까지 읽으면 자동으로 완료됩니다.'));
       renderQuizStatement(pane, problem);
+      // Keep the reading-completion observer on the central theory article.
+      const guide = el('aside', 'workbench-description');
+      guide.append(el('h2', '', problem.title), el('p', '', '중앙의 이론 본문을 끝까지 읽으면 완료됩니다.'));
+      ide.setProblemStatement(guide, { allowAi: problem.aiHelp === true });
       const state = el('p', `quiz-answer-pane small-muted quiz-state${progress.currentPassed ? ' passed' : ''}`,
         progress.currentPassed ? '읽기 완료 · 정답 처리되었습니다.' : '본문 끝까지 읽으면 자동으로 정답 처리됩니다.');
       state.setAttribute('role', 'status');
@@ -699,14 +711,14 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         stopTheoryReading = () => observer.disconnect();
       }
     } else if (quiz) {
-      // 객관식·빈칸·단답형 (src/shared/quiz.mjs): the statement and an answer form instead of the code editor;
-      // the answer is saved like a source file (answer.<problemId>) and graded right away by [정답 확인].
-      ide.tabStrip.hidden = true; ide.breadcrumb.hidden = true;
+      // 객관식·빈칸·단답형: the solver replaces the code editor, not the shared right pane.
+      // The answer is still saved and graded through the existing answer-file flow.
       // Nothing runs or compiles here: show the grading results instead of an empty console or diagnostics tab.
       if (ide.settings.activePanelTab !== 'tests') ide.showPanelTab('tests', { restore: true });
-      project.append(el('p', 'small-muted', '문제 설명 아래에 답을 입력하세요.'));
+      project.append(el('p', 'small-muted', '오른쪽 문제 설명을 읽고 중앙에 답을 입력하세요.'));
       const answerId = answerFileId(problem), pane = el('section', 'quiz-workbench');
-      renderQuizStatement(pane, problem);
+      const statementHost = el('div');
+      ide.setProblemStatement(renderQuizStatement(statementHost, problem), { allowAi: problem.aiHelp === true });
       const answer = el('section', 'quiz-answer-pane');
       feedbackHost = answer;
       answer.append(el('h3', 'quiz-answer-title', '답안'));
@@ -891,7 +903,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     const learningActions = el('div', 'ide-toolbar student-learning-actions');
     if (!preview) learningActions.append(submit);
     learningActions.append(checkNotice);
-    ide.editorArea.prepend(learningActions);
+    ide.problemHeader.append(learningActions);
     for (const conflict of (session.conflicts || []).filter(c => c.problemId === selected)) {
       const compare = el('section', 'answer-card conflict-card');
       compare.append(el('h3', '', `업데이트 충돌 · ${conflict.path}`), el('p', 'small-muted', '새 시작 코드'),

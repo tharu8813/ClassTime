@@ -60,7 +60,9 @@ contextBridge.exposeInMainWorld('classTime', Object.freeze({
   invoke(channel, payload) {
     if (!allow.has(channel)) return Promise.reject(new Error('지원하지 않는 동작입니다.'));
     if (process.argv.includes('--classtime-preview')) {
-      if (channel === 'app:info') return ipcRenderer.invoke('preview:info');
+      if (channel === 'app:info') return Promise.all([
+        ipcRenderer.invoke('app:info'), ipcRenderer.invoke('preview:info')
+      ]).then(([appInfo, previewInfo]) => ({ ...appInfo, ...previewInfo, role: 'student' }));
       if (channel.startsWith('student:')) return ipcRenderer.invoke(channel.replace('student:', 'preview:'), payload);
     }
     return ipcRenderer.invoke(channel, payload);

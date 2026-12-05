@@ -201,7 +201,7 @@ test('학생 앱은 수업 파일 열기 화면으로 시작하고, 처음 연 �
   assert.ok(host.find(node => node.textContent === '내 학습 공간'));
   assert.equal(document.body.find(node => node.tag === 'dialog'), undefined, '시작할 때 로그인 창을 띄우지 않음');
   assert.deepEqual(calls.slice(0, 2), ['app:info', 'student:file:launch']);
-  assert.deepEqual(calls.slice(2).sort(), ['student:file:legacy-list', 'student:file:recent']);
+  assert.deepEqual(calls.slice(2).sort(), ['app:info', 'student:file:legacy-list', 'student:file:recent']);
 
   const info = { path: 'C:/수업/lesson.classtime', title: '자료구조', state: 'fresh', canRemember: true };
   const cancelled = askSetup(info, window.classTime.invoke);
@@ -297,7 +297,7 @@ test('학생: 일반 문제의 문제 도구에 제한과 실행·정답 확인�
   assert.ok(calls.includes('student:run'));
 });
 
-test('학생: 퀴즈 답안이 중앙 작업 영역에서 문제 설명 바로 아래에 표시된다', async t => {
+test('학생: 퀴즈 답안은 중앙, 문제 설명은 공통 오른쪽 패널에 표시된다', async t => {
   const original = { window: global.window, document: global.document, localStorage: global.localStorage, classtimeSettingsScope: global.classtimeSettingsScope };
   t.after(() => Object.assign(global, original));
   const problem = { id: 'q', title: '빈칸 예제', description: '값을 입력하세요.', points: 10, type: 'blank', files: [], tests: [],
@@ -320,10 +320,14 @@ test('학생: 퀴즈 답안이 중앙 작업 영역에서 문제 설명 바로 �
   await bootStudentWorkspace(null, host);
   const pane = host.find(node => node.className === 'quiz-workbench');
   assert.equal(pane.parentElement.className, 'ide-editor-area');
-  assert.deepEqual(pane.children.map(node => node.className), ['workbench-description quiz-statement', 'quiz-answer-pane']);
-  assert.equal(pane.children[1].find(node => node.className === 'quiz-blank').value, '1');
-  assert.ok(pane.children[1].find(node => node.tag === 'button' && node.textContent?.startsWith('정답 확인')));
-  assert.equal(host.find(node => node.className === 'editor-right-pane'), undefined);
+  assert.deepEqual(pane.children.map(node => node.className), ['quiz-answer-pane']);
+  assert.equal(pane.children[0].find(node => node.className === 'quiz-blank').value, '1');
+  assert.ok(pane.children[0].find(node => node.tag === 'button' && node.textContent?.startsWith('정답 확인')));
+  const right = host.find(node => node.className?.split(/\s+/).includes('student-right-pane'));
+  assert.ok(right, '공통 오른쪽 패널이 표시된다');
+  assert.ok(right.find(node => node.className === 'workbench-description quiz-statement'));
+  assert.equal(right.parentElement, pane.parentElement.parentElement);
+  assert.equal(right.parentElement.parentElement.find(node => node.className === 'ide-panel').parentElement, right.parentElement.parentElement);
 });
 
 test('여러 파일 강조는 애니메이션 후에도 유지되고 관련 클릭이나 문제 선택으로 해제된다', async t => {
