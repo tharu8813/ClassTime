@@ -29,7 +29,7 @@ test('preview and external projects retain batch execution and cancellation rath
 });
 
 class Element extends EventTarget {
-  constructor(tag) { super(); this.tag = tag; this.children = []; this.dataset = {}; this.value = ''; this.textContent = ''; this.scrollTop = 0; this.scrollHeight = 0; this.clientHeight = 0; }
+  constructor(tag) { super(); this.tag = tag; this.children = []; this.dataset = {}; this.value = ''; this.checked = false; this.disabled = false; this.textContent = ''; this.scrollTop = 0; this.scrollHeight = 0; this.clientHeight = 0; }
   append(...children) { this.children.push(...children); children.forEach(child => { child.parent = this; }); }
   replaceChildren(...children) { this.children = []; this.append(...children); }
   setAttribute() {}
@@ -73,7 +73,8 @@ test('execution chrome stays active through startup and interactive execution, t
   global.document = { createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag) };
   const { createRunConsole } = await import('../src/shared/run-console.mjs');
   const active = []; let event, fail = false;
-  const panel = createRunConsole(new Element('div'), {
+  const host = new Element('div');
+  const panel = createRunConsole(host, {
     subscribe: callback => { event = callback; return () => {}; },
     start: async () => { if (fail) throw new Error('failed'); return { runId: 'r' }; },
     stop: async () => {}
@@ -84,6 +85,8 @@ test('execution chrome stays active through startup and interactive execution, t
   event({ runId: 'r', type: 'build-start', data: {} });
   event({ runId: 'r', type: 'started', data: {} });
   assert.deepEqual(active, [true]);
+  assert.equal(host.find(node => node.className === 'run-sys'), undefined, '실시간 실행 시작 시 안내문을 출력하지 않음');
+  assert.equal(host.find(node => node.className === 'run-input code-input').disabled, false);
   event({ runId: 'r', type: 'exit', data: { reason: 'normal', exitCode: 0 } });
   assert.deepEqual(active, [true, false]);
   fail = true; await panel.run();
@@ -124,6 +127,18 @@ test('interactive console links a fragmented runtime stack frame and opens its s
   link.dispatchEvent(new Event('click'));
   assert.deepEqual(revealed, [['Program.cs', 10, 1]]);
   panel.dispose();
+});
+
+
+test('Framework console uses streaming IPC, while GUI and preview still use batch', async () => {
+  const { createProblemRunApi } = await import('../src/shared/run-console.mjs');
+  const calls = [], bridge = { invoke: async (...args) => { calls.push(args); }, onRunEvent() {} };
+  const opts = { language: 'csharp', external: true, externalConsole: true, payload: () => ({ problemId: 'p' }), batch: async () => {} };
+  const api = createProblemRunApi(bridge, opts);
+  assert.equal(api.batch, undefined);
+  await api.start({}); await api.input('r', '2\n');
+  assert.deepEqual(calls, [['run:start', { problemId: 'p', config: {} }], ['run:input', { runId: 'r', text: '2\n' }]]);
+  for (const extra of [{ preview: true }, { externalConsole: false }, { language: 'java' }]) assert.equal(createProblemRunApi(bridge, { ...opts, ...extra }).batch, opts.batch);
 });
 
 

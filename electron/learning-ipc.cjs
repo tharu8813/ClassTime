@@ -9,7 +9,7 @@ const classtimeFile = require('../core/classtime-file.cjs');
 const { createStudentFiles, TIMELINE_MERGE_MS } = require('../core/student-files.cjs');
 const { changeSourceFile, reopenProblem, keepCharges, locate, sources, solutionFiles, updateCodes, beginAttempt, finishAttempt, feedback, updateSession, availability, checkMode, applyProjectScan } = require('../core/learning.cjs');
 const { collectProject, splitScan, gradingFiles, layout, projectPathOf } = require('../core/external-ide/project-sync.cjs');
-const { judgeExternal } = require('../core/external-ide/judge.cjs');
+const { judgeExternal, isInteractiveFrameworkConsole, runFrameworkConsole } = require('../core/external-ide/judge.cjs');
 const { createProjectWatcher } = require('./project-watch.cjs');
 const { registerRunHandlers } = require('./run-ipc.cjs');
 const { readDistribution, LIMITS, sha } = require('../core/package-engine.cjs');
@@ -252,11 +252,25 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
   // ---- R3: interactive run sessions (run:start / run:input / run:eof / run:stop) ----------------
   const runs = registerRunHandlers(ipcMain, { userData, getToolchains, liveDiagnostics: true,
     canStart: requireIdle,
-    resolve: ({ problemId }) => {
+    resolve: async ({ problemId }) => {
       const current = requireSession(), item = locate(current, problemId);
       if (!item.progress.unlocked) throw new Error('아직 열리지 않은 문제입니다.');
-      if (item.problem.externalIde?.enabled) throw new Error('이 문제는 외부 IDE(Eclipse·Visual Studio)에서 실행(F5)합니다.');
+      if (item.problem.externalIde?.enabled && !isInteractiveFrameworkConsole(item.problem, item.settings.language)) throw new Error('이 문제는 외부 IDE(Eclipse·Visual Studio)에서 실행(F5)합니다.');
       if (current.missingLibraries?.length) throw new Error('필요한 JAR을 복구하려면 선생님이 준 수업 파일로 업데이트하세요.');
+      if (isInteractiveFrameworkConsole(item.problem, item.settings.language)) {
+        const synced = await syncProject(item.problem.id);
+        const latest = requireSession(), fresh = locate(latest, item.problem.id), snapshot = latest.projects?.[item.problem.id];
+        const checkedFiles = solutionFiles(latest, fresh.problem);
+        const graded = gradingFiles({ workspace: latest.workspace, lesson: fresh.lesson, problem: fresh.problem,
+          sources: checkedFiles.filter(f => !f.id.startsWith('project:')),
+          snapshot: snapshot ? { files: checkedFiles.filter(f => f.id.startsWith('project:')).map(f => ({ path: f.path, content: f.content })), missing: snapshot.missing } : null });
+        const definition = fresh.problem.externalIde.database;
+        const database = db && ['mysql', 'mssql'].includes(definition?.engine) ? db.forProblem(definition) : null;
+        return { owner: latest.profile.id, problemId: fresh.problem.id, language: fresh.settings.language, settings: fresh.settings,
+          files: checkedFiles, externalRun: hooks => runFrameworkConsole({ workspace: latest.workspace, lesson: fresh.lesson, problem: fresh.problem,
+            files: graded, settings: fresh.settings, db: database, toolchains: getToolchains(),
+            tools: { packageRoots: synced.root ? [path.join(synced.root, 'packages')] : [] } }, hooks) };
+      }
       return { owner: current.profile.id, problemId: item.problem.id, language: item.settings.language, settings: item.settings, gui: isInternalSwing(item.problem, item.settings.language),
         files: sources(current, item.problem).map(({ path: p, content }) => ({ path: p, content })),
         libraries: current.workspace.libraries.filter(l => item.problem.libraryIds.includes(l.id)) };

@@ -287,6 +287,29 @@ test('실제 java: 처리되지 않은 예외는 학생 파일의 줄로 표시�
 });
 
 
+test('external Framework build keeps stdin open until input and shares session limits', async () => {
+  const rec = recorder(), runner = fakeRunner();
+  let cleaned = false;
+  const manager = createRunSessionManager({ cache: { prepare() { throw new Error('wrong compiler'); } }, emit: rec.emit, runner });
+  const { runId } = await manager.start({ owner: 'o', problemId: 'p', language: 'csharp', files: [], settings: { runCpuSeconds: 3 },
+    externalRun: async ({ launch }) => { try { await launch({ ok: true, work: os.tmpdir(), launch: () => ({ binary: 'program.exe', args: [], language: 'native', isolation: 'lowintegrity', consoleCodePage: 65001 }) }); } finally { cleaned = true; } } });
+  await rec.until(() => rec.of(runId).some(e => e.type === 'started'));
+  const proc = runner.spawned[0];
+  await sleep(50);
+  assert.equal(proc.stdin.writableEnded, false);
+  assert.equal(cleaned, false);
+  assert.equal(proc.options.consoleCodePage, 65001);
+  assert.equal(proc.options.isolation, 'lowintegrity');
+  assert.equal(proc.options.cpuTimeMs, 3000);
+  assert.equal(manager.input(runId, '2\n'), true);
+  assert.equal(proc.input, '2\n');
+  proc.stdout.write('Even\n'); proc.exit({ exitCode: 0 });
+  await rec.until(() => rec.exit(runId)); await manager.stopAll();
+  assert.equal(rec.text(runId, 'stdout'), 'Even\n');
+  assert.equal(cleaned, true);
+});
+
+
 test('runtime diagnostics do not jump to unrelated Java classes or ambiguous C# basenames', () => {
   const files = [{ path: 'other/Main.java' }, { path: 'app/Main.java' }, { path: 'Thread.java' }];
   const trace = 'Exception in thread "main" java.lang.IllegalStateException\n\tat java.base/java.lang.Thread.run(Thread.java:1)\n\tat app.Main.run(Main.java:7)';
