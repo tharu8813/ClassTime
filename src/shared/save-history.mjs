@@ -1,3 +1,4 @@
+import { bindContextMenu, buttonMenuAction, textMenuActions } from './context-menu.mjs';
 import { el, action, iconButton, clear } from './dom.mjs';
 
 // Remember filters across re-renders of the teacher workspace. One teacher window.
@@ -159,6 +160,7 @@ function renderCard(entry, older, currentRevision, onRestore, now, redraw) {
     redraw();
   });
   card.append(toggle);
+  bindContextMenu(card, () => [buttonMenuAction(toggle, open ? '저장 이력 접기' : '저장 이력 펼치기'), ...textMenuActions(card, '표시된 저장 정보 복사')]);
   if (!open) return card;
   const body = el('div', 'save-history-body');
   body.append(renderOutline(entry.outline));

@@ -1824,7 +1824,8 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         }, 'button subtle compact');
         duplicate.disabled = problem.tests.length >= 100;
         foot.append(weight.wrap, required.wrap, el('span', 'spacer'), up, down, duplicate,
-          action('테스트 삭제', () => { problem.tests = problem.tests.filter(t => t.id !== test.id); problem.gradingVersion++; changed(); render(); }, 'button subtle compact danger-text', 'trash'));
+          action('테스트 삭제', async () => { if (!await confirmAction('테스트를 삭제할까요?', '테스트 삭제', { warning: true }) || !active() || !problem.tests.includes(test)) return; problem.tests = problem.tests.filter(t => t.id !== test.id); problem.gradingVersion++; changed(); render(); }, 'button subtle compact danger-text', 'trash'));
+        bindContextMenu(box, () => [...buttonMenuActions(foot)]);
         body.append(foot);
         tests.append(box);
       }

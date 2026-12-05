@@ -54,7 +54,7 @@ export function createProjectTree(host, { title, language, files, folders, onFil
   const root = el('div', 'project-tree-root');
   const rootLabel = action('', () => chooseFolder(''), 'button subtle project-root-label');
   rootLabel.append(svgIcon('folderOpen'), el('span', '', language === 'java' ? 'src' : '프로젝트 루트'), el('span', 'project-count', String(files.length)));
-  bindContextMenu(rootLabel, () => [...folderMenu('', () => chooseFolder('')), null, buttonMenuAction(expand), buttonMenuAction(collapse)].filter((item, index) => item || index > 0));
+  bindContextMenu(rootLabel, () => { const actions = folderMenu('', () => chooseFolder('')); return [...actions, ...(actions.length ? [null] : []), buttonMenuAction(expand), buttonMenuAction(collapse)]; });
   rootLabel.title = '소스 루트 · 파일 ' + files.length + '개';
   const empty = el('p', 'project-tree-empty small-muted'); empty.hidden = true;
   host.append(header, searchRow, rootLabel, root, empty);

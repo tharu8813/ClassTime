@@ -5,7 +5,7 @@ let current = null;
 export const menuAction = (label, run, disabled = false) => ({ label, run, disabled });
 export function buttonMenuAction(button, label) {
   return menuAction(label || button.getAttribute('aria-label') || button.textContent.trim() || button.title,
-    () => { if (!button.disabled) button.click(); }, button.disabled || button.getAttribute('aria-disabled') === 'true');
+    () => { if (!button.disabled && button.getAttribute('aria-disabled') !== 'true') button.click(); }, button.disabled || button.getAttribute('aria-disabled') === 'true');
 }
 export function buttonMenuActions(container) {
   return Array.from(container.querySelectorAll('button')).filter(button => !button.hidden).map(button => buttonMenuAction(button));
@@ -17,8 +17,9 @@ export function copyMenuAction(label, value) {
   return menuAction(label, async () => {
     const text = typeof value === 'function' ? value() : value;
     if (!text) return;
-    if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(String(text));
-    else await api.invoke('clipboard:write-text', String(text));
+    // Electron denies renderer clipboard permission; use the existing main-window IPC allowlist.
+    if (api.invoke) await api.invoke('clipboard:write-text', String(text));
+    else await navigator.clipboard.writeText(String(text));
     toast('클립보드에 복사했습니다.', 'success');
   });
 }
@@ -76,6 +77,7 @@ function showMenu(anchor, entries, x, y) {
     button.disabled = !!entry.disabled;
     button.addEventListener('click', () => {
       if (button.disabled) return;
+      if (!anchor.isConnected) { close(false); return; }
       close(true);
       Promise.resolve().then(entry.run).catch(showError);
     });
