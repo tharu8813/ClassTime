@@ -25,8 +25,8 @@
 // only trusts lines that parse.
 const { compareRows, canonicalCell } = require('./judge-compare.cjs');
 
-const ACTIONS = Object.freeze(['set', 'click', 'read', 'message', 'answer', 'enabled', 'visible', 'count', 'doubleClick', 'wait', 'focus', 'close']);
-const ACTION_LABEL = Object.freeze({ set: '입력·선택', click: '클릭', read: '값 확인', message: '메시지 확인', answer: '대화 상자 응답', enabled: '활성화 확인', visible: '표시 확인', count: '항목 수 확인', doubleClick: '더블 클릭', wait: '대기', focus: '포커스 이동', close: '폼 닫기' });
+const ACTIONS = Object.freeze(['set', 'click', 'read', 'message', 'answer', 'enabled', 'visible', 'count', 'doubleClick', 'wait', 'focus', 'close', 'key', 'formOpen', 'messageTitle']);
+const ACTION_LABEL = Object.freeze({ set: '입력·선택', click: '클릭', read: '값 확인', message: '메시지 확인', answer: '대화 상자 응답', enabled: '활성화 확인', visible: '표시 확인', count: '항목 수 확인', doubleClick: '더블 클릭', wait: '대기', focus: '포커스 이동', close: '폼 닫기', key: '키 이벤트', formOpen: '폼 열림 확인', messageTitle: '대화 상자 제목 확인' });
 const TABLE_MARK = '\u0001TABLE';
 
 const escape = text => String(text ?? '').replace(/\\/g, '\\\\').replace(/\t/g, '\\t').replace(/\n/g, '\\n').replace(/\r/g, '\\r');
@@ -47,6 +47,7 @@ function parseHarnessOutput(stdout) {
     else if (parts[1] === 'step' && parts.length >= 5) { const index = Number(parts[2]); if (steps.get(index)?.ok !== false || parts[3] !== 'ok') steps.set(index, { ok: parts[3] === 'ok', message: unescape(parts.slice(4).join('\t')) }); }
     else if (parts[1] === 'value' && parts.length >= 4) values.set(Number(parts[2]), unescape(parts.slice(3).join('\t')));
     else if (parts[1] === 'dialog' && parts.length >= 4) dialogs.push({ step: Number(parts[2]), text: unescape(parts.slice(3).join('\t')) });
+    else if (parts[1] === 'dialogTitle' && parts.length >= 4) { const latest = dialogs[dialogs.length - 1]; if (latest?.step === Number(parts[2])) latest.title = unescape(parts.slice(3).join('\t')); }
   }
   return { steps, values, dialogs, done, output: other.join('\n') };
 }
@@ -68,18 +69,19 @@ function evaluateScenario(test, parsed) {
     const item = { action: step.action, target: step.target || '', value: step.value || '', passed: false, message: '' };
     if (!ran) item.message = '실행되지 않았습니다(앞 단계에서 멈췄거나 시간이 초과됨).';
     else if (!ran.ok) item.message = ran.message;
-    else if (['read', 'enabled', 'visible', 'count'].includes(step.action)) {
+    else if (['read', 'enabled', 'visible', 'count', 'formOpen'].includes(step.action)) {
       const actual = parsed.values.get(index) ?? '';
       if (actual.startsWith(TABLE_MARK)) {
         const verdict = compareRows(readTable(actual), step.value || '');
         item.passed = verdict.passed; item.message = verdict.message; item.actual = verdict.actual;
       } else { item.passed = sameValue(actual, step.value || ''); item.actual = actual; if (!item.passed) item.message = `기대 "${step.value}", 실제 "${actual}"`; }
-    } else if (step.action === 'message') {
+    } else if (step.action === 'message' || step.action === 'messageTitle') {
       const seen = parsed.dialogs.filter(d => d.step > lastMessage && d.step <= index);
       lastMessage = index;
       const want = String(step.value || '').trim();
-      item.passed = seen.some(d => !want || d.text.includes(want));
-      item.actual = seen.map(d => d.text).join(' / ');
+      const getText = d => step.action === 'messageTitle' ? d.title || '' : d.text;
+      item.passed = seen.some(d => !want || getText(d).includes(want));
+      item.actual = seen.map(getText).join(' / ');
       if (!item.passed) item.message = seen.length ? `"${want}"이(가) 들어 있는 메시지가 없습니다. 표시된 메시지: ${item.actual}` : '메시지 상자가 나타나지 않았습니다.';
     } else item.passed = true;
     passed = passed && item.passed;
@@ -159,13 +161,17 @@ public final class GuiCheck {
       try {
         if (action.equals("answer")) { answer = value; emit("step", String.valueOf(i), "ok", ""); continue; }
         Object result = onEdt(i, answer, () -> {
-          if (action.equals("message")) return null;
+          if (action.equals("message") || action.equals("messageTitle")) return null;
+          if (action.equals("formOpen")) {
+            for (Window w : Window.getWindows()) if (w.isShowing() && (w.getClass().getName().equals(target) || w.getClass().getSimpleName().equals(target))) return "true";
+            return "false";
+          }
           if (action.equals("wait")) return null;
           if (action.equals("close")) { window.dispose(); return null; }
           return run(action, find(target), value);
         });
         if (action.equals("wait")) Thread.sleep(Math.max(0, Math.min(5000, Integer.parseInt(value))));
-        if (Arrays.asList("read", "enabled", "visible", "count").contains(action)) emit("value", String.valueOf(i), esc(String.valueOf(result)));
+        if (Arrays.asList("read", "enabled", "visible", "count", "formOpen").contains(action)) emit("value", String.valueOf(i), esc(String.valueOf(result)));
         emit("step", String.valueOf(i), "ok", "");
       } catch (Throwable t) { emit("step", String.valueOf(i), "error", esc(describe(t))); }
     }
@@ -202,6 +208,7 @@ public final class GuiCheck {
       final JOptionPane pane = optionPane(w);
       if (pane == null || pane.getValue() != JOptionPane.UNINITIALIZED_VALUE) continue;
       emit("dialog", String.valueOf(index), esc(messageText(pane.getMessage())));
+      if (w instanceof Dialog) emit("dialogTitle", String.valueOf(index), esc(((Dialog) w).getTitle()));
       if (pane.getWantsInput()) pane.setInputValue(reply);
       Object[] options = pane.getOptions();
       if (options != null && options.length > 0) {
@@ -275,6 +282,15 @@ public final class GuiCheck {
     if (action.equals("enabled")) return String.valueOf(c.isEnabled());
     if (action.equals("visible")) return String.valueOf(c.isShowing());
     if (action.equals("focus")) { c.requestFocusInWindow(); return null; }
+    if (action.equals("key")) {
+      int code = java.awt.event.KeyEvent.class.getField("VK_" + value.toUpperCase(java.util.Locale.ROOT)).getInt(null);
+      long now = System.currentTimeMillis();
+      for (java.awt.event.KeyListener listener : c.getKeyListeners()) {
+        listener.keyPressed(new java.awt.event.KeyEvent(c, java.awt.event.KeyEvent.KEY_PRESSED, now, 0, code, java.awt.event.KeyEvent.CHAR_UNDEFINED));
+        listener.keyReleased(new java.awt.event.KeyEvent(c, java.awt.event.KeyEvent.KEY_RELEASED, now, 0, code, java.awt.event.KeyEvent.CHAR_UNDEFINED));
+      }
+      return null;
+    }
     if (action.equals("doubleClick")) { c.dispatchEvent(new java.awt.event.MouseEvent(c, java.awt.event.MouseEvent.MOUSE_CLICKED, System.currentTimeMillis(), 0, 1, 1, 2, false)); return null; }
     if (action.equals("count")) {
       if (c instanceof JComboBox) return ((JComboBox<?>) c).getItemCount();
@@ -352,6 +368,7 @@ static class ClassTimeGui {
     [DllImport("user32.dll")] static extern bool EnumThreadWindows(uint thread, EnumProc callback, IntPtr lParam);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, StringBuilder name, int size);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int size);
     [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr dialog, int id);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern uint GetDlgItemText(IntPtr dialog, int id, StringBuilder text, int size);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr w, IntPtr l);
@@ -395,7 +412,7 @@ static class ClassTimeGui {
         try {
             Assembly assembly = Assembly.LoadFrom(args[1]);
             Type type = assembly.GetType(formName);
-            if (type == null) foreach (Type t in assembly.GetTypes()) if (t.Name == formName) type = t;
+            if (type == null) foreach (Type t in assembly.GetTypes()) if (t.Name == formName && typeof(Form).IsAssignableFrom(t)) { if (type != null) throw new InvalidOperationException("폼 클래스 이름이 중복됩니다: " + formName); type = t; }
             if (type == null || !typeof(Form).IsAssignableFrom(type)) throw new InvalidOperationException(formName + " 폼 클래스를 찾지 못했습니다.");
             Root = (Form)Activator.CreateInstance(type, true);
         } catch (Exception e) { Emit("step", "0", "error", Esc(Describe(e))); Finish(); }
@@ -418,12 +435,16 @@ static class ClassTimeGui {
             Step = i;
             try {
                 if (action == "answer") { Answer = value; Emit("step", i.ToString(), "ok", ""); continue; }
-                if (action == "message") { Settle(); Emit("step", i.ToString(), "ok", ""); continue; }
+                if (action == "message" || action == "messageTitle") { Settle(); Emit("step", i.ToString(), "ok", ""); continue; }
+                if (action == "formOpen") {
+                    bool open = false; foreach (Form f in Application.OpenForms) if (f.Visible && (f.GetType().FullName == target || f.GetType().Name == target)) open = true;
+                    Emit("value", i.ToString(), open ? "true" : "false"); Emit("step", i.ToString(), "ok", ""); continue;
+                }
                 if (action == "wait") { int ms = Math.Max(0, Math.Min(5000, int.Parse(value))); DateTime until = DateTime.UtcNow.AddMilliseconds(ms); while (DateTime.UtcNow < until) { Application.DoEvents(); Thread.Sleep(15); } Emit("step", i.ToString(), "ok", ""); continue; }
                 if (action == "close") { Root.Close(); Emit("step", i.ToString(), "ok", ""); continue; }
                 if (action == "require") {
                     Control[] matches = Root.Controls.Find(target, true);
-                    object required = matches.Length == 1 ? matches[0] : null;
+                    object required = matches.Length == 1 && matches[0].Name == target ? matches[0] : null;
                     if (required == null && matches.Length == 0) {
                         for (Type t = Root.GetType(); t != null && t != typeof(Form); t = t.BaseType) {
                             FieldInfo field = t.GetField(target, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
@@ -459,11 +480,18 @@ static class ClassTimeGui {
                 lock (Lock) { if (Seen.Contains(h)) continue; Seen.Add(h); }
                 StringBuilder text = new StringBuilder(4096); GetDlgItemText(h, 0xFFFF, text, 4096);
                 Emit("dialog", Step.ToString(), Esc(text.ToString()));
+                StringBuilder caption = new StringBuilder(4096); GetWindowText(h, caption, caption.Capacity); Emit("dialogTitle", Step.ToString(), Esc(caption.ToString()));
                 string r = Answer.Trim().ToLowerInvariant();
                 int[] order = r == "아니오" || r == "아니요" || r == "no" ? new int[] { 7 } : r == "취소" || r == "cancel" ? new int[] { 2 } : r == "yes" || r == "예" ? new int[] { 6 } : r == "ok" || r == "확인" ? new int[] { 1 } : r == "retry" ? new int[] { 4 } : r == "abort" ? new int[] { 3 } : r == "ignore" ? new int[] { 5 } : new int[] { 1, 6, 2, 7 };
                 bool foundButton = false;
                 foreach (int id in order) { IntPtr button = GetDlgItem(h, id); if (button != IntPtr.Zero) { PostMessage(button, 0x00F5, IntPtr.Zero, IntPtr.Zero); foundButton = true; break; } }
-                if (!foundButton) { Emit("step", Step.ToString(), "error", Esc("요청한 대화 상자 버튼이 없습니다: " + Answer)); IntPtr fallback = GetDlgItem(h, 2); if (fallback != IntPtr.Zero) PostMessage(fallback, 0x00F5, IntPtr.Zero, IntPtr.Zero); }
+                if (!foundButton) {
+                    List<IntPtr> available = new List<IntPtr>();
+                    for (int id = 1; id <= 7; id++) { IntPtr b = GetDlgItem(h, id); if (b != IntPtr.Zero && IsWindowVisible(b)) available.Add(b); }
+                    // A single acknowledgement button is not a decision dialog.
+                    if (available.Count != 1) Emit("step", Step.ToString(), "error", Esc("요청한 대화 상자 버튼이 없습니다: " + Answer));
+                    if (available.Count > 0) PostMessage(available[0], 0x00F5, IntPtr.Zero, IntPtr.Zero);
+                }
             }
             lock (Lock) { if (Seen.Count > 500) Seen.Clear(); }
         }
@@ -512,6 +540,11 @@ static class ClassTimeGui {
         if (action == "enabled") return c.Enabled ? "true" : "false";
         if (action == "visible") return c.Visible ? "true" : "false";
         if (action == "focus") { c.Focus(); return null; }
+        if (action == "key") {
+            Keys key; string name = value == "ESCAPE" ? "Escape" : value == "BACK_SPACE" ? "Back" : value;
+            if (!Enum.TryParse<Keys>(name, true, out key)) throw new ArgumentException("지원하지 않는 키: " + value);
+            c.Focus(); Invoke(c, "OnKeyDown", new KeyEventArgs(key)); Invoke(c, "OnKeyUp", new KeyEventArgs(key)); return null;
+        }
         if (action == "doubleClick") { Invoke(c, "OnDoubleClick", EventArgs.Empty); return null; }
         if (action == "count") {
             if (c is ComboBox) return ((ComboBox)c).Items.Count.ToString();
