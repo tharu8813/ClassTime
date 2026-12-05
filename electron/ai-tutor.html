@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'">
-<title>Clio | 클리오</title>
+<title>클리오 AI</title>
 <link rel="stylesheet" href="../src/workspace.css">
 <style>
   html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
@@ -49,10 +49,10 @@
 </style>
 </head>
 <body>
-<section class="aia aia-tutor" aria-label="Clio | 클리오 학습 도우미">
+<section class="aia aia-tutor" aria-label="클리오 AI 학습">
   <header class="aia-header">
     <span class="aia-orb" aria-hidden="true"><span class="aia-orb-core"></span></span>
-    <div class="aia-heading"><strong id="title">Clio | 클리오</strong><span class="aia-subtitle" id="lesson"></span></div>
+    <div class="aia-heading"><strong id="title">클리오 AI</strong><span class="aia-subtitle" id="lesson"></span></div>
     <button type="button" class="aia-icon" id="reset" aria-label="새 대화" title="새 대화">↻</button>
   </header>
   <div class="aia-tutor-options">
@@ -62,7 +62,7 @@
     <span class="aia-plan-badge" id="plan" hidden>ChatGPT 요금제 사용 중 <button type="button" class="aia-card-button" id="usage">사용량 관리</button></span>
   </div>
   <p class="aia-tutor-rules">정답 코드 대신, 스스로 풀 수 있는 개념과 다음 단계를 안내합니다. 질문과 답변은 학습 기록에 남습니다.</p>
-  <p class="aia-tutor-connect" id="connect" hidden>이 AI는 아직 연결하지 않았습니다. 다른 AI를 고르거나, 학생 앱의 [앱 설정 &gt; AI 도우미]에서 내 계정을 연결하세요.</p>
+  <p class="aia-tutor-connect" id="connect" hidden>이 AI는 아직 연결하지 않았습니다. 다른 AI를 고르거나, 학생 앱의 [앱 설정 &gt; 클리오 AI]에서 내 계정을 연결하세요.</p>
   <main class="aia-log aia-tutor-log" id="log" aria-live="polite">
     <div class="aia-empty aia-tutor-empty" id="empty">
       <span class="aia-orb aia-orb-hero" aria-hidden="true"><span class="aia-orb-core"></span></span>
@@ -160,8 +160,8 @@ function setBusy(value) {
 async function load() {
   try {
     const info = await api.invoke('ai:tutor-info');
-    document.title = `Clio | 클리오 · ${info.title}`;
-    $('title').textContent = `Clio | 클리오 · ${info.title}`; $('lesson').textContent = info.lesson || '';
+    document.title = `클리오 AI · ${info.title}`;
+    $('title').textContent = `클리오 AI · ${info.title}`; $('lesson').textContent = info.lesson || '';
     status = info.status;
     const service = $('service'), effort = $('effort');
     for (const p of status.providers) { const option = document.createElement('option'); option.value = p.id; option.textContent = `${p.label}${p.loggedIn ? '' : ' (연결 필요)'}`; service.append(option); }
