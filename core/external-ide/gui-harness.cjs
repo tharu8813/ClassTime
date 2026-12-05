@@ -70,8 +70,10 @@ function evaluateScenario(test, parsed) {
     if (!ran) item.message = '실행되지 않았습니다(앞 단계에서 멈췄거나 시간이 초과됨).';
     else if (!ran.ok) item.message = ran.message;
     else if (['read', 'enabled', 'visible', 'count', 'formOpen'].includes(step.action)) {
-      const actual = parsed.values.get(index) ?? '';
-      if (actual.startsWith(TABLE_MARK)) {
+      const actual = parsed.values.get(index);
+      if (!parsed.values.has(index)) {
+        item.message = '컨트롤 상태 결과를 받지 못했습니다.';
+      } else if (actual.startsWith(TABLE_MARK)) {
         const verdict = compareRows(readTable(actual), step.value || '');
         item.passed = verdict.passed; item.message = verdict.message; item.actual = verdict.actual;
       } else { item.passed = sameValue(actual, step.value || ''); item.actual = actual; if (!item.passed) item.message = `기대 "${step.value}", 실제 "${actual}"`; }
