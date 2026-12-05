@@ -1,0 +1,53 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { createWorkspace, normalizeWorkspace } = require('../core/workspace.cjs');
+const { createDistribution, readDistribution, decodePackage, encodePackage } = require('../core/package-engine.cjs');
+const { newSession, availability, checkMode } = require('../core/learning.cjs');
+const { verifySubmission } = require('../core/gradebook.cjs');
+const { projectAssessment, assessmentIssue, assertPublicAssessment } = require('../core/assessment-policy.cjs');
+function fixture(mode) {
+  const w = createWorkspace('평가 수업');
+  w.lessons.push({ id:'lesson', title:'수업', settings:{}, problems:[
+    { id:'p', title:'문제', description:'', type:'console', points:10, assessmentMode:mode, aiHelp:true, aiTutorGuidance:'지도', teacherNotes:'TEACHER_SECRET',
+      files:[{id:'f',path:'Main.java',content:'starter',readOnly:false}], referenceCode:{f:'REFERENCE_SECRET'}, tests:[
+        {id:'public',type:'console',weight:1,required:true,input:'public',expectedOutput:'public'},
+        {id:'private',type:'console',weight:1,required:true,input:'HIDDEN_INPUT',expectedOutput:'HIDDEN_OUTPUT',officialOnly:true}]}
+  ] });
+  return normalizeWorkspace(w);
+}
+test('과제 배포에는 공개 테스트만 들어가고 원본으로는 모든 테스트를 공식 채점한다', async () => {
+  const authority=fixture('assignment'), encoded=await createDistribution(authority);
+  const decoded=await decodePackage(encoded.buffer,'classtime.distribution');
+  const json=decoded.entries.get('workspace/workspace.json').toString();
+  for(const secret of ['HIDDEN_INPUT','HIDDEN_OUTPUT','TEACHER_SECRET','REFERENCE_SECRET']) assert.ok(!json.includes(secret));
+  const {workspace,distribution}=await readDistribution(encoded.buffer);
+  assert.deepEqual(workspace.lessons[0].problems[0].tests.map(t=>t.id),['public']);
+  assert.equal(authority.lessons[0].problems[0].tests.length,2);
+  const session=newSession({id:'s',name:'학생',className:'1',number:'1'},workspace,distribution); session.codes.f='answer';
+  const result=await verifySubmission({id:'s1',manifest:{metadata:{distributionId:distribution.id}},session},authority,{judge:async({tests})=>{
+    assert.deepEqual(tests.map(t=>t.id),['public','private']); return {available:true,score:10,passed:true};
+  }});
+  assert.equal(result.score,10);
+});
+test('평가에서는 학생 확인과 AI를 비활성화하고 교사 테스트를 보존한다',async()=>{
+  const authority=fixture('assessment'),{workspace,distribution}=await readDistribution((await createDistribution(authority)).buffer);
+  const p=workspace.lessons[0].problems[0];
+  assert.equal(p.tests.length,0);assert.equal(p.aiHelp,undefined);assert.equal(p.aiTutorGuidance,undefined);
+  assert.equal(authority.lessons[0].problems[0].tests.length,2);
+  const session=newSession({id:'s',name:'학생',className:'1',number:'1'},workspace,distribution);
+  assert.equal(availability(session,'p').canCheck,false);assert.throws(()=>checkMode(session,'p'),/평가/);
+});
+test('비공개 테스트가 남은 학습 모드는 배포 거부, 미리보기에서도 제거',async()=>{
+  const authority=fixture('learning'),p=authority.lessons[0].problems[0];
+  assert.match(assessmentIssue(p),/비공개/);await assert.rejects(createDistribution(authority),/비공개/);
+  assert.throws(()=>assertPublicAssessment(p),/비공개/);
+  assert.deepEqual(projectAssessment(structuredClone(p)).tests.map(t=>t.id),['public']);
+  assert.equal(p.tests.length,2);delete p.tests[1].officialOnly;
+  assert.equal((await readDistribution((await createDistribution(authority)).buffer)).workspace.lessons[0].problems[0].tests.length,2);
+});
+test('비공개 플래그가 포함된 배포 파일을 읽을 때 거부한다',async()=>{
+  const authority=fixture('assignment'),p=authority.lessons[0].problems[0];p.teacherNotes='';delete p.referenceCode;
+  const encoded=await encodePackage('classtime.distribution',[{path:'workspace/workspace.json',data:JSON.stringify(authority)},{path:'source/f.java',data:'starter'}],{workspaceId:authority.id,contentVersion:1});
+  await assert.rejects(readDistribution(encoded.buffer),/비공개/);
+});

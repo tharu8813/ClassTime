@@ -40,6 +40,7 @@ async function checkPublishTarget(filename) {
   throw new Error('작업 원본이나 백업에 배포 파일을 덮어쓸 수 없습니다. 학생용 파일을 다른 이름으로 저장하세요.');
 }
 
+const { assessmentIssue } = require('../core/assessment-policy.cjs');
 function publicationIssues(workspace) {
   if (!workspace.lessons.length) return [{ message: '배포할 수업을 추가하세요.' }];
   const issues = [];
@@ -52,6 +53,8 @@ function publicationIssues(workspace) {
         const invalid = quizIssue(problem);
         if (invalid) issue('tests', invalid);
       } else {
+        const modeIssue = assessmentIssue(problem);
+        if (modeIssue) issue('tests', modeIssue);
         if (!problem.files.length) issue('details', '시작 코드 파일 없음');
         if (!problem.tests.length && !problem.deferredGrading) issue('tests', '채점 테스트 없음');
         if (isCsharpGui(problem, resolveSettings(workspace,lesson,problem).language)) for (const message of guiRegistrationIssues(problem)) issue('tests',message);

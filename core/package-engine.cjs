@@ -7,6 +7,7 @@ const { gunzipSync } = require('node:zlib');
 const tar = require('tar');
 const { normalizeWorkspace, validSourcePath } = require('./workspace.cjs');
 const { isQuiz, sealQuiz } = require('./quiz.cjs');
+const { assessmentIssue, projectAssessment, assertPublicAssessment } = require('./assessment-policy.cjs');
 
 const LIMITS = Object.freeze({ compressed: 25_000_000, expanded: 100_000_000, entries: 5000, file: 10_000_000 });
 const sha = value => createHash('sha256').update(value).digest('hex');
@@ -95,7 +96,9 @@ async function createDistribution(raw, contentVersion = 1, { requiredToolchains 
   for (const lesson of publicWorkspace.lessons) for (const problem of lesson.problems) {
     problem.teacherNotes = '';
     delete problem.referenceCode;
-    if (problem.deferredGrading) problem.tests = [];
+    const issue = assessmentIssue(problem);
+    assert(!issue, issue);
+    projectAssessment(problem);
     // Quiz answers travel only as salted hashes (docs/FILE_FORMAT.md "문제 형식"); the teacher's re-grade uses the plaintext.
     if (isQuiz(problem)) problem.quiz = sealQuiz(problem);
   }
@@ -115,7 +118,7 @@ async function readDistribution(buffer) {
   assert(decoded.manifest.metadata.workspaceId === workspace.id, '배포 워크스페이스 ID 불일치');
   const expected = new Set(['workspace/workspace.json']);
   for (const lesson of workspace.lessons) for (const problem of lesson.problems) {
-    assert(!problem.deferredGrading || !problem.tests.length, '추후 채점 문제에는 교사 테스트를 배포할 수 없습니다.');
+    assertPublicAssessment(problem);
     assert(!problem.teacherNotes && !problem.referenceCode, '교사 전용 정보가 포함된 배포 파일');
     assert(!isQuiz(problem) || problem.quiz.sealed, '정답이 그대로 들어 있는 배포 파일');
     for (const file of problem.files) {
