@@ -19,3 +19,127 @@ test('context menu keyboard wraps and handles empty menus', async () => {
   assert.equal(entry.disabled, true); entry.run(); assert.equal(clicked, 0);
   button.disabled = false; buttonMenuAction(button).run(); assert.equal(clicked, 1);
 });
+
+// Mimic Chromium's synchronous focusout inside remove(): re-entering removal of
+// the same focused popup detaches it under the outer removal and throws NotFoundError.
+function installFocusDom(t) {
+  const original = { document: global.document, window: global.window };
+  t.after(() => Object.assign(global, original));
+  class Events {
+    constructor() { this.listeners = new Map(); }
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+      this.listeners.get(type).add(fn);
+    }
+    removeEventListener(type, fn) { this.listeners.get(type)?.delete(fn); }
+    fire(type, init = {}) {
+      const event = { target: this, type, defaultPrevented: false,
+        preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, ...init };
+      for (const fn of [...(this.listeners.get(type) || [])]) fn(event);
+      return event;
+    }
+  }
+  const doc = new Events(), win = new Events();
+  win.innerWidth = 1000; win.innerHeight = 800; doc.defaultView = win;
+  class Element extends Events {
+    constructor(tag) { super(); this.tagName = tag.toUpperCase(); this.ownerDocument = doc;
+      this.children = []; this.parentNode = null; this.style = {}; this.disabled = false; this.attrs = {}; }
+    get isConnected() { return this === doc.body || !!this.parentNode?.isConnected; }
+    setAttribute(key, value) { this.attrs[key] = String(value); }
+    getAttribute(key) { return this.attrs[key] ?? null; }
+    append(...nodes) { for (const node of nodes) { node.parentNode = this; this.children.push(node); } }
+    contains(node) { return this === node || this.children.some(child => child.contains(node)); }
+    closest() { return null; }
+    querySelectorAll(selector) {
+      const found = [];
+      for (const child of this.children) {
+        if (selector === 'button:not(:disabled)' && child.tagName === 'BUTTON' && !child.disabled) found.push(child);
+        found.push(...child.querySelectorAll(selector));
+      }
+      return found;
+    }
+    querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
+    getBoundingClientRect() { return { left: 20, right: 120, top: 20, bottom: 50, width: 100, height: 100 }; }
+    focus() { doc.setFocus(this); }
+    blur() { if (doc.activeElement === this) doc.setFocus(doc.body); }
+    remove() {
+      const parent = this.parentNode;
+      if (!parent) return;
+      this.removals = (this.removals || 0) + 1;
+      if (this.contains(doc.activeElement)) doc.activeElement.blur();
+      this.onRemoving?.();
+      if (this.parentNode !== parent) throw new Error("The node to be removed is no longer a child of this node. Perhaps it was moved in a 'blur' event handler?");
+      parent.children.splice(parent.children.indexOf(this), 1); this.parentNode = null;
+    }
+  }
+  doc.createElement = tag => new Element(tag);
+  doc.body = doc.createElement('body'); doc.activeElement = doc.body;
+  doc.setFocus = next => {
+    const old = doc.activeElement; if (old === next) return;
+    doc.activeElement = next;
+    for (let node = old; node; node = node.parentNode) node.fire('focusout', { target: old, relatedTarget: next });
+  };
+  global.document = doc; global.window = win;
+  return { doc, win, element: tag => doc.createElement(tag) };
+}
+
+test('shared menu closes once even when blur/resize callbacks re-enter it during removal', async t => {
+  const { doc, win, element } = installFocusDom(t);
+  const { bindContextMenu, menuAction } = await import('../src/shared/context-menu.mjs');
+  const anchor = element('button'); doc.body.append(anchor); anchor.focus();
+  let ran = 0;
+  bindContextMenu(anchor, () => [menuAction('실행', () => ran++)]);
+  anchor.fire('contextmenu', { clientX: 30, clientY: 40 });
+  const popup = doc.body.children.at(-1), button = popup.children[0];
+  const queuedBlur = [...win.listeners.get('blur')][0];
+  popup.onRemoving = () => { queuedBlur(); win.fire('resize'); };
+  button.fire('click'); button.fire('click');
+  await Promise.resolve();
+  assert.equal(ran, 1); assert.equal(popup.removals, 1);
+  assert.equal(popup.parentNode, null); assert.equal(doc.activeElement, anchor);
+  assert.equal(win.listeners.get('blur').size, 0);
+  assert.equal(doc.listeners.get('pointerdown').size, 0);
+  anchor.fire('contextmenu', { clientX: 30, clientY: 40 });
+  const next = doc.body.children.at(-1);
+  queuedBlur(); // stale callbacks cannot close a new menu
+  assert.equal(next.parentNode, doc.body);
+  doc.fire('pointerdown', { target: anchor });
+  assert.equal(next.removals, 1); assert.equal(next.parentNode, null);
+});
+
+test('project tree menu click and Escape do not remove the focused popup twice', async t => {
+  const { doc, element } = installFocusDom(t);
+  const { attachTreeActions } = await import('../src/shared/project-tree-actions.mjs');
+  const host = element('div'), row = element('button'), label = element('span');
+  doc.body.append(host); host.append(row); row.append(label); row.focus();
+  let copied = 0;
+  const bind = attachTreeActions(host, { language: 'java', containers: new Map(),
+    revealFolder() {}, operations: { canPaste: () => false, copy: () => { copied++; } } });
+  bind(row, label, { kind: 'file', path: 'Main.java' });
+  row.fire('contextmenu', { clientX: 30, clientY: 40 });
+  const popup = host.children.at(-1);
+  const copy = popup.children.find(child => child.textContent === '복사');
+  copy.focus(); // focus moving within the menu must not dismiss it
+  assert.equal(popup.parentNode, host);
+  copy.fire('click'); await Promise.resolve(); await Promise.resolve();
+  assert.equal(copied, 1); assert.equal(popup.removals, 1); assert.equal(popup.parentNode, null);
+  row.focus(); row.fire('contextmenu', { clientX: 30, clientY: 40 });
+  const second = host.children.at(-1);
+  second.fire('keydown', { key: 'Escape' });
+  assert.equal(second.removals, 1); assert.equal(second.parentNode, null);
+  assert.equal(doc.activeElement, row);
+  row.fire('contextmenu', { clientX: 30, clientY: 40 });
+  const third = host.children.at(-1);
+  row.focus(); // ordinary focusout also closes once
+  assert.equal(third.removals, 1); assert.equal(third.parentNode, null);
+});
+
+test('popup removal tolerates another blur handler removing it first', async t => {
+  const { doc, element } = installFocusDom(t);
+  const { removeFocusedPopup } = await import('../src/shared/context-menu.mjs');
+  const popup = element('div'), button = element('button');
+  doc.body.append(popup); popup.append(button); button.focus();
+  button.addEventListener('focusout', () => popup.remove());
+  removeFocusedPopup(popup);
+  assert.equal(popup.removals, 1); assert.equal(popup.parentNode, null);
+});

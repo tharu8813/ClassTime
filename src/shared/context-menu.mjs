@@ -44,6 +44,14 @@ export function menuIndex(index, length, key) {
   if (key === 'ArrowUp') return (index < 0 ? length - 1 : (index - 1 + length) % length);
   return index;
 }
+// Chromium can synchronously dispatch blur/focusout during Element.remove().
+// Release the focused descendant while the popup is still attached, then recheck its parent.
+export function removeFocusedPopup(popup) {
+  if (!popup?.parentNode) return;
+  const focused = popup.ownerDocument.activeElement;
+  if (focused && popup.contains(focused)) focused.blur?.();
+  if (popup.parentNode) popup.remove();
+}
 function showMenu(anchor, entries, x, y) {
   current?.(false);
   const doc = anchor.ownerDocument, win = doc.defaultView;
@@ -52,16 +60,21 @@ function showMenu(anchor, entries, x, y) {
   menu.setAttribute('aria-label', '바로 가기 메뉴');
   menu.tabIndex = -1;
   const previous = doc.activeElement;
-  let enabled = [];
+  const enabled = [];
+  let closed = false;
   const close = (restore = false) => {
-    menu.remove();
+    if (closed) return false;
+    // Invalidate before touching focus or DOM; either can synchronously re-enter close().
+    closed = true;
+    if (current === close) current = null;
     doc.removeEventListener('pointerdown', outside, true);
     doc.removeEventListener('contextmenu', outside, true);
     doc.removeEventListener('scroll', scrolled, true);
     win.removeEventListener('resize', dismiss);
     win.removeEventListener('blur', dismiss);
-    if (current === close) current = null;
-    if (restore && previous?.isConnected) previous.focus?.({ preventScroll: true });
+    removeFocusedPopup(menu);
+    if (restore && !current && previous?.isConnected) previous.focus?.({ preventScroll: true });
+    return true;
   };
   const outside = event => { if (!menu.contains(event.target)) close(false); };
   const scrolled = event => { if (!menu.contains(event.target)) close(false); };
@@ -76,10 +89,9 @@ function showMenu(anchor, entries, x, y) {
     button.type = 'button'; button.setAttribute('role', 'menuitem');
     button.disabled = !!entry.disabled;
     button.addEventListener('click', () => {
-      if (button.disabled) return;
+      if (closed || button.disabled) return;
       if (!anchor.isConnected) { close(false); return; }
-      close(true);
-      Promise.resolve().then(entry.run).catch(showError);
+      if (close(true)) Promise.resolve().then(entry.run).catch(showError);
     });
     menu.append(button);
     if (!button.disabled) enabled.push(button);
