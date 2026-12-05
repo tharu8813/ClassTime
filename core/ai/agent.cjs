@@ -185,7 +185,7 @@ function savedNotes(problem, data) {
 }
 
 /** Applies one change to a copy of the workspace. Returns { workspace, summary } or throws (nothing applied). */
-function applyAction(workspace, action, { createdId } = {}) {
+function applyAction(workspace, action, { createdId, replaceLessonId } = {}) {
   const w = structuredClone(workspace), data = parseData(action);
   let summary;
   switch (action.op) {
@@ -197,9 +197,16 @@ function applyAction(workspace, action, { createdId } = {}) {
     }
     case 'create_lesson': {
       check(typeof data.title === 'string' && data.title.trim(), '새 수업의 title이 필요합니다.');
-      const lesson = { id: createdId || randomUUID(), title: data.title, settings: mergeSettings({}, data.settings), problems: [] };
-      place(w.lessons, lesson, action.index);
-      summary = `수업 추가: "${lesson.title}"`;
+      const lesson = { id: replaceLessonId || createdId || randomUUID(), title: data.title, settings: mergeSettings({}, data.settings), problems: [] };
+      if (replaceLessonId) {
+        const previous = lessonOf(w, replaceLessonId);
+        check(previous.title.trim() === lesson.title.trim(), '다시 만들 수업의 이름이 기존 수업과 다릅니다.');
+        w.lessons[w.lessons.indexOf(previous)] = lesson;
+        summary = `수업 재구성: "${lesson.title}" (기존 문제 ${previous.problems.length}개 교체)`;
+      } else {
+        place(w.lessons, lesson, action.index);
+        summary = `수업 추가: "${lesson.title}"`;
+      }
       action.created = lesson.id;
       break;
     }
@@ -327,6 +334,14 @@ function actionScope(mentions) {
   const lessons = new Set(mentions.filter(item => item.kind === 'lesson').map(item => item.id));
   const problems = new Set(mentions.filter(item => item.kind === 'problem').map(item => item.id));
   const limited = !!(lessons.size || problems.size);
+  const staged = new Map();
+  const replacement = action => {
+    if (action.op !== 'create_lesson') return null;
+    let title;
+    try { title = parseData(action).title?.trim(); } catch { return null; }
+    const matches = [...staged.values()].filter(lesson => lesson.title.trim() === title);
+    return matches.length === 1 ? matches[0] : null;
+  };
   const problem = (lessonId, problemId) => !limited || lessons.has(lessonId) || problems.has(problemId);
   return {
     problem,
@@ -337,11 +352,24 @@ function actionScope(mentions) {
         return lessons.has(action.lessonId) || !!lesson?.problems.some(item => problems.has(item.id));
       }
       if (['create_problem', 'update_lesson', 'delete_lesson'].includes(action.op)) return lessons.has(action.lessonId);
-      if (['create_lesson', 'update_workspace'].includes(action.op)) return false;
+      if (action.op === 'create_lesson') return !!replacement(action);
+      if (action.op === 'update_workspace') return false;
       const { lesson } = find(workspace, { problemId: action.problemId });
       return !!lesson && problem(lesson.id, action.problemId) &&
         (action.op !== 'move_problem' || !action.lessonId || action.lessonId === lesson.id || lessons.has(action.lessonId));
     },
+    replacement,
+    stage(workspace, action) {
+      if (!lessons.has(action.lessonId)) return false;
+      const lesson = find(workspace, action).lesson;
+      if (!lesson) return false;
+      staged.set(lesson.id, { id: lesson.id, title: lesson.title });
+      return true;
+    },
+    isStaged: id => staged.has(id),
+    consume: id => staged.delete(id),
+    pending: () => staged.size,
+    reset: () => staged.clear(),
     includeCreated(lessonId, problemId) { if (lessons.has(lessonId)) problems.add(problemId); }
   };
 }
@@ -359,7 +387,10 @@ function actionDiff(before, after, action) {
     problemId: problemId || (op === 'create_problem' ? newId : null),
     lessonId: op === 'create_lesson' ? newId : lessonId
   });
+  const previous = op === 'create_lesson' && created ? find(before, { lessonId: created }).lesson : null;
   const initial = locate(before), updated = locate(after, created);
+  if (previous) return [{ label: '기존 문제 교체', before: previous.problems.map(problem => problem.title).join('\n') || '(없음)', after: '(새 수업 내용)' },
+    { label: '수업 설정', before: JSON.stringify(previous.settings, null, 2), after: JSON.stringify(updated.lesson.settings, null, 2) }];
   if (op === 'move_problem') return [{ label: '위치', before: `${initial.lesson?.title} · ${initial.index + 1}번`,
     after: `${updated.lesson?.title} · ${updated.index + 1}번` }];
   if (op.startsWith('delete_')) return [{ label: '삭제 대상', before: initial.problem?.title || `${initial.lesson?.title} · 문제 ${initial.lesson?.problems.length}개`, after: null }];
@@ -540,7 +571,7 @@ function systemPrompt(workspace, activeProblemId, mode, focus = {}) {
 - 성공·실패·승인 여부는 [실행 결과]에 따르세요. 거부된 동작은 다시 시도하지 말고, 실패한 동작은 오류를 반영해 한 번만 다시 시도하세요. 질문에 답하면 [교사 답변]으로 이어집니다.
 - 끝났으면 actions: [], questions: [], done: true. 변경 결과와 개수를 한국어 한두 문장으로 요약하세요. 세부 목록은 교사가 요청할 때 작성하세요.
 - 현재 허용 단계: ${MODES[mode]} (${mode === 'ask' ? '모든 변경을 교사가 승인' : mode === 'auto' ? '삭제만 교사가 승인' : '승인 없이 바로 적용'}).
-- @ 태그는 읽기 범위를 지정합니다. ${focus.restrictEdits === false ? '교사가 워크스페이스 전체의 변경을 허용했습니다.' : '태그가 있으면 지정된 범위만 변경하세요.'} 선택에서 뺀 항목은 read_problem에도 나오지 않습니다. 기존 문제 변경에 필요하면 교사에게 포함을 요청하세요.
+- @수업으로 지정한 기존 수업을 처음부터 다시 만들라는 요청은 delete_lesson으로 재구성 대상을 지정하고, 같은 제목의 create_lesson을 이어서 호출하세요. 기존 수업은 새 수업의 검증이 성공할 때까지 보존하며 ID와 위치를 유지합니다. 다른 수업을 생성하거나 변경하지 마세요. 권한 밖 동작은 반복하지 마세요.\n- @ 태그는 읽기 범위를 지정합니다. ${focus.restrictEdits === false ? '교사가 워크스페이스 전체의 변경을 허용했습니다.' : '태그가 있으면 지정된 범위만 변경하세요.'} 선택에서 뺀 항목은 read_problem에도 나오지 않습니다. 기존 문제 변경에 필요하면 교사에게 포함을 요청하세요.
 
 # 동작
 - read_workspace: 전체 구조(수업·문제 ID) 다시 읽기
@@ -561,7 +592,7 @@ update_problem에는 요청받고 볼 수 있는 변경 필드만 쓰세요. fil
 - tests(코드 문제 채점): 콘솔 {type:"console", input, expectedOutput, weight, required} · 메서드 {type:"method", className, methodName, arguments:[...], expected, isStatic, weight, required} · JUnit(Java) {type:"junit", className, source, weight, required} · unittest(Python) {type:"unittest", source, weight, required}. C·C++는 콘솔 테스트만.
 - referenceCode: 교사용 테스트 기준 코드. 키는 기존 파일 경로(예: "Main.java"), 값은 소스입니다. 빠진 경로는 유지하고 빈 문자열은 그 파일의 기준 코드를 지웁니다. 테스트를 추가할 때는 권한 범위에서 그 테스트를 통과하는 기준 코드도 작성하세요.
 - quiz: 객관식 {multiple, shuffle, options:[{text, correct}]} · 빈칸 {template: 빈칸을 {{}}로 표시, code, caseSensitive, blanks:[{answers:["정답", "다른 정답"]}]} · 단답형 {caseSensitive, multiline, answers:[...]}
-- aiHelp: true면 학생이 이 문제에서 AI 학습 도우미에게 질문할 수 있음(교사 승인). 문제의 최상위 필드이며 settings 안에는 넣지 않습니다.
+- aiHelp: true면 학생이 이 문제에서 AI 학습 도우미에게 질문할 수 있음(교사 승인). 문제의 최상위 필드이며 settings 안에는 넣지 않습니다.\n- externalIde: {enabled:true, editInClassTime:false, projectName?, csharp:{framework:"v4.7.2"|"v4.8"|"v4.8.1",efModel:"student"|"provided"}, java:{compliance:12,windowBuilder:true}}. C#은 Visual Studio, Java는 Eclipse로 자동 연결됩니다. 외부 IDE를 요청하면 각 코드 문제에 externalIde.enabled:true와 해당 언어를 설정하세요. projectName은 문자 또는 밑줄로 시작하는 문자·숫자·밑줄 64자 이내입니다.
 
 학생 시작 코드에는 정답 로직을 넣지 마세요. 예제·테스트의 기대 출력은 문제 형식과 기준 코드에 맞추고 줄바꿈과 공백까지 확인하세요.
 
@@ -592,9 +623,10 @@ async function runAgent({ workspace, activeProblemId = null, history = [], messa
   const mentions = () => [...mentionIds.values()];
   const scope = actionScope(mentions());
   const writeScope = focus?.restrictEdits === false ? actionScope([]) : scope;
+  const rebuild = /처음\s*부터|다시\s*(?:만들|작성|구성|생성)|재생성|재구성|새로\s*(?:만들|작성|구성)|rebuild|recreate|start over/i.test(text);
   const original = current, proposed = [];
   const changes = [], asked = [], guidance = [], messages = [...history, { role: 'user', content: text }];
-  const failedActions = new Map();
+  const failedActions = new Map(), forbidden = new Set(), rejected = new Set();
   const outcome = { failed: 0, rejected: 0, read: 0, applied: 0 };
   let streamed = '', emitted = '', activity = null, draftTimer = null;
   const publishDraft = () => { if (streamed && streamed !== emitted) { emitted = streamed; emit({ type: 'draft', text: streamed }); } };
@@ -616,12 +648,12 @@ async function runAgent({ workspace, activeProblemId = null, history = [], messa
     const incoming = takeGuidance();
     if (!incoming.length) return false;
     const notes = [];
-    if (plan && proposed.length) {
+    if (plan && (proposed.length || writeScope.pending())) {
       for (const item of proposed.splice(0)) {
         item.stepEvent('skipped', { diff: item.diff });
         outcome.skipped = (outcome.skipped || 0) + 1;
       }
-      current = original;
+      current = original; writeScope.reset();
       notes.push('이전 초안은 폐기했습니다. 워크스페이스 원본을 기준으로 다시 계획하세요.');
     } else if (results.length) notes.push(`[이미 처리한 결과]\n${results.join('\n\n')}`);
     notes.push(`[작업 중 교사가 추가한 지시]\n${incoming.map(item => item.text).join('\n')}\n최신 지시대로 남은 작업을 조정하세요. 원래 허용된 읽기·변경 범위를 지키세요.`);
@@ -660,7 +692,7 @@ async function runAgent({ workspace, activeProblemId = null, history = [], messa
     reply = String(json.message || '').trim();
     if (reply && reply !== streamed) { streamed = reply; publishDraft(); }
     const results = [];
-    let retryableFailure = false;
+    let retryableFailure = false, repeatedBlocked = false, changedThisRound = false;
     const failureKey = action => {
       let title = '';
       try { title = parseData(action).title || ''; } catch {}
@@ -674,6 +706,8 @@ async function runAgent({ workspace, activeProblemId = null, history = [], messa
     for (const action of actions) {
       ensureRunning();
       const kind = Object.hasOwn(OPS, action.op) ? OPS[action.op] : null;
+      const key = failureKey(action);
+      const boundaryKey = `${action.op}:${action.lessonId || ''}:${action.problemId || ''}`;
       const id = randomUUID();
       const allowed = kind && (kind === 'read' ? scope : writeScope).allows(current, action);
       const card = allowed ? describe(current, action) : { label: '요청 범위 밖 작업' };
@@ -682,7 +716,13 @@ async function runAgent({ workspace, activeProblemId = null, history = [], messa
         if (status === 'failed' || status === 'rejected') outcome[status]++;
         emit({ type: 'step', id, op: action.op, kind: kind || 'change', ...card, status, items, ...extra });
       };
+      if ((!allowed && forbidden.has(boundaryKey)) || rejected.has(key) || (failedActions.get(key) || 0) >= 2) {
+        repeatedBlocked = true;
+        results.push(`${action.op}: 이미 거부되었거나 재시도 한도를 초과한 작업입니다. 반복하지 마세요.`);
+        continue;
+      }
       if (!allowed) {
+        forbidden.add(boundaryKey);
         const error = kind ? '@로 지정한 대상 범위 밖의 작업입니다.' : '지원하지 않는 동작입니다.';
         noteFailure(action, false);
         stepEvent('failed', { error });
@@ -705,7 +745,25 @@ async function runAgent({ workspace, activeProblemId = null, history = [], messa
       }
       let applied;
       delete action.created;
-      try { applied = applyAction(current, action); }
+      // A tagged rebuild must never commit a destructive deletion before its replacement is valid.
+      if (rebuild && action.op === 'delete_lesson' && mentions().some(item => item.kind === 'lesson' && item.id === action.lessonId) && focus?.restrictEdits !== false) {
+        if (!writeScope.isStaged(action.lessonId)) {
+          if (!plan && needsApproval(getMode(), 'delete')) {
+            stepEvent('pending');
+            const approved = await approve({ id, op: action.op, kind, label: card.label });
+            ensureRunning();
+            if (!approved) { rejected.add(key); stepEvent('rejected'); results.push(`${action.op}: 교사가 거부함 (다시 시도하지 말 것)`); continue; }
+          }
+          check(writeScope.stage(current, action), '재구성할 수업을 찾을 수 없습니다.');
+          changedThisRound = true;
+          stepEvent('skipped', { caption: '기존 수업 보존 · 새 수업 생성 대기' });
+        } else repeatedBlocked = true;
+        results.push(`${action.op}: 삭제 보류. 기존 수업은 보존 중입니다. 같은 제목으로 create_lesson을 호출하면 원자적으로 교체됩니다.`);
+        continue;
+      }
+      const replacing = writeScope.replacement(action);
+      const replaceLessonId = replacing?.id;
+      try { applied = applyAction(current, action, { replaceLessonId }); }
       catch (error) {
         noteFailure(action);
         stepEvent('failed', { error: error.message });
@@ -719,7 +777,9 @@ async function runAgent({ workspace, activeProblemId = null, history = [], messa
       if (plan) {
         current = applied.workspace;
         if (action.op === 'create_problem') scope.includeCreated(action.lessonId, action.created);
-        proposed.push({ id, action, label: updated.label, caption: updated.caption, op: action.op, diff, key: diffKey(details), target, stepEvent });
+        if (replaceLessonId) writeScope.consume(replaceLessonId);
+        changedThisRound = true;
+        proposed.push({ id, action, replaceLessonId, label: updated.label, caption: updated.caption, op: action.op, diff, key: diffKey(details), target, stepEvent });
         stepEvent('proposed', { ...updated, diff });
         results.push(`${applied.summary}: 초안에 포함${action.created ? ` (새 ID ${action.created})` : ''}`);
         continue;
@@ -729,6 +789,7 @@ async function runAgent({ workspace, activeProblemId = null, history = [], messa
         const approved = await approve({ id, op: action.op, kind, label: card.label });
         ensureRunning();
         if (!approved) {
+          rejected.add(key);
           stepEvent('rejected', { diff });
           results.push(`${action.op} ${card.label}: 교사가 거부함 (다시 시도하지 말 것)`); continue;
         }
@@ -745,6 +806,8 @@ async function runAgent({ workspace, activeProblemId = null, history = [], messa
         throw error;
       }
       current = applied.workspace; changes.push(applied.summary);
+      if (replaceLessonId) writeScope.consume(replaceLessonId);
+      changedThisRound = true;
       failedActions.delete(failureKey(action));
       if (action.op === 'create_problem') scope.includeCreated(action.lessonId, action.created);
       stepEvent('done', { ...updated, target, diff });
@@ -754,6 +817,7 @@ async function runAgent({ workspace, activeProblemId = null, history = [], messa
     }
     if (incorporateGuidance(results)) continue;
     messages.push({ role: 'assistant', content: JSON.stringify({ ...json, actions, questions }) });
+    if (repeatedBlocked && !changedThisRound) break;
     if (questions.length) {
       const id = randomUUID();
       emit({ type: 'ask', id, questions });
@@ -768,7 +832,7 @@ async function runAgent({ workspace, activeProblemId = null, history = [], messa
       messages.push({ role: 'user', content: parts.join('\n\n') });
       continue;
     }
-    if (!actions.length || (json.done && !deferredCreation && !retryableFailure)) break;
+    if (!actions.length || (json.done && !deferredCreation && !retryableFailure && !writeScope.pending())) break;
     const followUp = [
       `[실행 결과]\n${results.join('\n\n')}`,
       ...(deferredCreation ? ['[다음 단계]\n수업·문제 생성은 한 번에 하나씩 처리합니다. 방금 생성된 항목과 ID를 확인한 뒤 남은 요청을 순서대로 이어서 진행하세요.'] : []),
@@ -788,7 +852,7 @@ async function runAgent({ workspace, activeProblemId = null, history = [], messa
       if (!selected.has(item.id)) continue;
       const action = { ...item.action };
       let applied;
-      try { applied = applyAction(current, action, { createdId: action.created }); }
+      try { applied = applyAction(current, action, { createdId: action.created, replaceLessonId: item.replaceLessonId }); }
       catch (error) { throw new Error(`선택한 변경을 함께 적용할 수 없습니다. ${item.label}: ${error.message}`); }
       check(diffKey(actionDiff(current, applied.workspace, action)) === item.key,
         `"${item.label}"에 필요한 선행 변경이 빠져 있습니다. 계획을 다시 검토해 주세요.`);
@@ -815,6 +879,7 @@ async function runAgent({ workspace, activeProblemId = null, history = [], messa
     reply = changes.length ? `변경 ${changes.length}건을 반영했습니다. 나머지 작업의 결과는 작업 카드에서 확인할 수 있습니다.`
       : '워크스페이스에 적용된 변경이 없습니다. 작업 카드에서 결과를 확인할 수 있습니다.';
   }
+  if (writeScope.pending()) reply = '수업 재구성이 완료되지 않았습니다. 새 수업 생성에 성공하지 않아 기존 수업을 보존했습니다.';
   if (!reply) reply = changes.length ? '요청한 작업을 마쳤습니다.' : outcome.read ? '지정한 내용을 확인했습니다.' : '적용한 변경이 없습니다.';
   return { reply, changes, asked, guidance, outcome, workspace: current };
 }

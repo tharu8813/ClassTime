@@ -3,7 +3,7 @@ import { svgIcon } from './icons.mjs';
 import { createAiModelPicker } from './ai-model-picker.mjs';
 import { createAiComposer, createAiComposerControls, createAiContextMeter } from './ai-composer.mjs';
 import { mentionDeletion } from './ai-mention-input.mjs';
-import { createAiActivity, createAiDraft } from './ai-response.mjs';
+import { createAiActivity, createAiDraft, paintStableStep, createAiScrollFollower, paintStableMarkdown } from './ai-response.mjs';
 import { renderMarkdown } from './markdown.mjs';
 import { SECTIONS, mentionRanges, parseMentions, sectionState } from '../../core/ai/scope.cjs';
 import { BUDGET, COMPRESS_AT, estimateTokens } from '../../core/ai/context.cjs';
@@ -310,7 +310,9 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
   // ---- conversation --------------------------------------------------------------------------------------
   function paintEmpty() {
     if (log.querySelector('.aia-turn, .aia-user')) return;
-    const empty = el('div', 'aia-empty');
+    const state = status && !connected() ? 'disconnected' : 'ready';
+    if (log.querySelector('.aia-empty')?.dataset.state === state) return;
+    const empty = el('div', 'aia-empty'); empty.dataset.state = state;
     const hero = orb(); hero.classList.add('aia-orb-hero');
     empty.append(hero, el('h3', '', '무엇을 도와드릴까요?'),
       el('p', '', '수업과 문제를 만들고, 테스트와 기준 코드를 채웁니다. @로 대상을 지정하고, 애매하면 AI가 먼저 묻습니다.'));
@@ -330,22 +332,8 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
     }
     log.replaceChildren(empty);
   }
-  let follow = true, lastScrollTop = 0;
+  const scroll = createAiScrollFollower(log, follow => { jump.hidden = follow; });
   let contextBase = { used: 0, budget: BUDGET };
-  const nearBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < 72;
-  function scroll(force = false) {
-    if (!force && !follow) { jump.hidden = false; return; }
-    follow = true;
-    log.scrollTop = log.scrollHeight;
-    lastScrollTop = log.scrollTop;
-    jump.hidden = true;
-  }
-  log.addEventListener('scroll', () => {
-    if (nearBottom()) follow = true;
-    else if (log.scrollTop < lastScrollTop) follow = false;
-    lastScrollTop = log.scrollTop;
-    jump.hidden = follow;
-  });
   jump.addEventListener('click', () => scroll(true));
   function paintContext(info) {
     if (info && Number.isFinite(info.used) && Number.isFinite(info.budget) && info.budget > 0) contextBase = { used: Math.max(0, info.used), budget: info.budget };
@@ -494,35 +482,56 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
     if (panel.dataset.pane === 'checks') paintChecks();
   }
 
+  const checkViews = new Map();
+  let checkEmpty;
   function paintChecks() {
-    checks.replaceChildren();
+    for (const [id, view] of checkViews) {
+      if (!inspectionItems.has(id)) { view.row.remove(); checkViews.delete(id); }
+    }
     if (!inspectionItems.size) {
-      checks.append(el('p', 'aia-empty-checks', '이 대화에서 생성하거나 수정한 문제의 채점 결과를 확인할 수 있습니다.'));
+      if (!checkEmpty) {
+        checkEmpty = el('p', 'aia-empty-checks', '이 대화에서 생성하거나 수정한 문제의 채점 결과를 확인할 수 있습니다.');
+        checks.append(checkEmpty);
+      }
       return;
     }
-    for (const item of inspectionItems.values()) {
-      const row = el('section', 'aia-check-card');
-      const head = el('div', 'aia-check-head');
-      const run = action(item.running ? '채점 중…' : '채점 실행', async () => {
-        if (busy || checking || restoring) return;
-        checking = true; item.running = true; paintControls(); paintChecks();
-        try { item.result = await checkTarget(item.target); }
-        catch (error) { item.result = { summary: strip(error.message) }; }
-        finally { checking = false; item.running = false; paintControls(); paintChecks(); }
-      }, 'aia-card-button');
-      run.disabled = busy || checking || restoring;
-      head.append(el('strong', '', item.label), run); row.append(head);
+    checkEmpty?.remove(); checkEmpty = null;
+    for (const [id, item] of inspectionItems) {
+      let view = checkViews.get(id);
+      if (!view) {
+        const row = el('section', 'aia-check-card');
+        const head = el('div', 'aia-check-head'), title = el('strong');
+        const run = action('채점 실행', async () => {
+          if (busy || checking || restoring) return;
+          const current = inspectionItems.get(id);
+          if (!current) return;
+          checking = true; current.running = true; paintControls();
+          try { current.result = await checkTarget(current.target); }
+          catch (error) { current.result = { summary: strip(error.message) }; }
+          finally { checking = false; current.running = false; paintControls(); }
+        }, 'aia-card-button');
+        head.append(title, run); row.append(head); checks.append(row);
+        view = { row, title, run, result: undefined, extras: [] }; checkViews.set(id, view);
+      }
+      if (view.title.textContent !== item.label) view.title.textContent = item.label;
+      const label = item.running ? '채점 중…' : '채점 실행';
+      if (view.run.textContent !== label) view.run.textContent = label;
+      view.run.disabled = busy || checking || restoring;
+      if (view.result === item.result) continue;
+      const wasOpen = view.row.querySelector('.aia-step-details')?.open;
+      for (const node of view.extras) node.remove();
+      view.extras = []; view.result = item.result;
       if (item.result) {
-        row.append(el('div', 'aia-check-result', item.result.summary));
+        view.extras.push(el('div', 'aia-check-result', item.result.summary));
         if (item.result.detail) {
-          const detail = el('details', 'aia-step-details');
-          detail.append(el('summary', '', '채점 결과 보기'), el('pre', '', item.result.detail)); row.append(detail);
+          const detail = el('details', 'aia-step-details'); detail.open = !!wasOpen;
+          detail.append(el('summary', '', '채점 결과 보기'), el('pre', '', item.result.detail)); view.extras.push(detail);
         }
-        if (item.result.testId && revealTarget) row.append(action('실패한 테스트 열기', async () => {
+        if (item.result.testId && revealTarget) view.extras.push(action('실패한 테스트 열기', async () => {
           if (await revealTarget({ ...item.target, testId: item.result.testId }) && !panel.classList.contains('is-docked')) await minimize({ focus: false });
         }, 'aia-card-button'));
+        view.row.append(...view.extras);
       }
-      checks.append(row);
     }
   }
 
@@ -543,13 +552,15 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
 
   function paintStepCard(card, event) {
     const { kind, op, label, status, caption, items, target, error, diff } = event;
-    const wasOpen = card.querySelector('.aia-step-details')?.open;
-    const icon = el('span', 'aia-step-icon');
-    icon.append(svgIcon(kind === 'read' ? 'search' : kind === 'delete' ? 'trash' : 'sparkle'));
-    const title = el('span', 'aia-step-label', label); title.title = label;
-    card.dataset.status = status;
-    card.replaceChildren(icon, title, el('span', 'aia-step-state', progressText(op, status)));
-    const tools = el('div', 'aia-step-tools');
+    paintStableStep(card, event, {
+      icon: () => {
+        const icon = el('span', 'aia-step-icon');
+        icon.append(svgIcon(kind === 'read' ? 'search' : kind === 'delete' ? 'trash' : 'sparkle'));
+        return icon;
+      },
+      statusText: progressText(op, status),
+      tools: wasOpen => {
+        const tools = el('div', 'aia-step-tools');
     if (caption) { const description = el('span', 'aia-step-caption', caption); description.title = caption; tools.append(description); }
     if (revealTarget && status === 'done' && target?.id) {
       tools.append(action(target.kind === 'lesson' ? '수업 열기' : '문제 열기', async () => {
@@ -569,8 +580,10 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
       }
       tools.append(details);
     }
-    if (tools.childElementCount) card.append(tools);
-    if (diff?.length) card.append(diffView(diff));
+        return tools.childElementCount ? tools : null;
+      },
+      diff: diffView
+    });
   }
 
   function questionSummary(questions, answers = []) {
@@ -607,7 +620,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
     body.append(thinking); node.append(avatar, body); log.append(node); scroll();
     const cards = new Map(), guidanceCards = new Map(); let applied = 0, expected = before, live = null, compressedNoted = false;
     let lastResult = '', openQuestion = null, checkpoint;
-    const draft = createAiDraft(text => { renderMarkdown(live, text); scroll(); });
+    const draft = createAiDraft(text => { paintStableMarkdown(live, text, renderMarkdown); scroll(); });
     function discardDraft() {
       draft.reset();
       live?.remove();
@@ -652,7 +665,6 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
         if (stopping || !matchesWorkspace() || !applyWorkspace(document)) return { applied: false };
         expected = getContext()?.workspace;
         applied += change.count || 1;
-        flashApp();
         if (!saveWorkspace) return { applied: true };
         thinking.firstChild.textContent = '워크스페이스 저장 중…';
         try { await saveWorkspace(document.id); return { applied: true, checkpoint, saved: true }; }
@@ -917,41 +929,17 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
     }
   });
   if (unsubscribe) remove.push(unsubscribe);
-  /**
-   * Each applied change: a light sweep crosses the window, a gradient frame glows around its edge
-   * and a few sparkles twinkle and drift upward, so the teacher sees that the AI just touched the workspace.
-   */
-  let appliedFx = null, appliedFxTimer;
-  function flashApp() {
-    if (reduced()) return;
-    document.body.classList.remove('aia-applied'); void document.body.offsetWidth; document.body.classList.add('aia-applied');
-    appliedFx?.remove(); clearTimeout(appliedFxTimer);
-    const fx = el('div', 'aia-applied-fx'); fx.setAttribute('aria-hidden', 'true');
-    fx.append(el('div', 'aia-applied-frame'));
-    for (let index = 0; index < 14; index++) {
-      const spark = el('span', 'aia-spark');
-      spark.append(svgIcon('sparkle'));
-      // Most sparkles gather on the left, where the explorer shows the lessons and problems that changed.
-      const x = index < 8 ? 4 + Math.random() * 26 : 30 + Math.random() * 66;
-      spark.style.setProperty('--x', `${x.toFixed(1)}%`);
-      spark.style.setProperty('--y', `${(12 + Math.random() * 76).toFixed(1)}%`);
-      spark.style.setProperty('--size', `${Math.round(9 + Math.random() * 11)}px`);
-      spark.style.setProperty('--delay', `${Math.round(Math.random() * 380)}ms`);
-      spark.style.setProperty('--hue', `${Math.round(Math.random() * 120 - 40)}deg`);
-      fx.append(spark);
-    }
-    document.body.append(fx);
-    appliedFx = fx;
-    appliedFxTimer = setTimeout(() => { fx.remove(); if (appliedFx === fx) appliedFx = null; }, 1600);
-  }
-
+  let sendAppearance;
   function paintControls() {
     panel.classList.toggle('is-busy', busy); pill.classList.toggle('is-busy', busy);
     document.body.classList.toggle('aia-working', busy);
     sendButton.classList.toggle('is-stop', busy);
     const label = stopping ? '중지 중…' : busy ? '중지' : '보내기';
-    sendButton.replaceChildren(svgIcon(busy ? 'stop' : 'up'));
-    if (busy) sendButton.append(el('span', '', label));
+    if (sendAppearance !== label) {
+      sendAppearance = label;
+      sendButton.replaceChildren(svgIcon(busy ? 'stop' : 'up'));
+      if (busy) sendButton.append(el('span', '', label));
+    }
     sendButton.setAttribute('aria-label', label);
     sendButton.disabled = stopping || switchingChat || checking || restoring;
     sessionsButton.disabled = newChatButton.disabled = busy || switchingChat || checking || restoring;

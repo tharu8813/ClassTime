@@ -1,0 +1,47 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+class Node extends EventTarget {
+  constructor(tag) { super(); this.tag = tag; this.dataset = {}; this.children = []; this.textContent = ''; }
+  get childNodes() { return this.children; }
+  append(...nodes) { for (const n of nodes) { n.remove(); this.children.push(n); n.parent = this; } }
+  insertBefore(node, before) { node.remove(); const index = before ? this.children.indexOf(before) : this.children.length; this.children.splice(index, 0, node); node.parent = this; }
+  remove() { if (this.parent) { this.parent.children = this.parent.children.filter(n => n !== this); this.parent = null; } }
+  querySelector(sel) { return this.children.find(n => n.className === sel.slice(1)) || null; }
+  isEqualNode(other) { return this.tag === other.tag && this.textContent === other.textContent && this.children.length === other.children.length && this.children.every((n, i) => n.isEqualNode(other.children[i])); }
+}
+test('AI 작업 카드는 상태만 달라져도 동일한 제목, 아이콘, 상세와 diff DOM을 유지한다', async t => {
+  const old = global.document; t.after(() => { global.document = old; });
+  global.document = { createElement: tag => new Node(tag) };
+  const { paintStableStep } = await import('../src/shared/ai-response.mjs');
+  const card = new Node('div');
+  const make = () => ({ icon: () => new Node('icon'), statusText: '상태', tools: open => {
+    const tools = new Node('div'), detail = new Node('details'); detail.className = 'aia-step-details'; detail.open = !!open; tools.append(detail); return tools;
+  }, diff: () => new Node('details') });
+  const event = { label: '문제', status: 'working', items: ['설명'], diff: [{ before: 'A', after: 'B' }] };
+  paintStableStep(card, event, make());
+  const [icon, title, state, tools, diff] = card.children; tools.children[0].open = true; diff.open = true;
+  paintStableStep(card, { ...event, status: 'done' }, { ...make(), statusText: '완료' });
+  assert.deepEqual(card.children, [icon, title, state, tools, diff]);
+  assert.equal(state.textContent, '완료'); assert.equal(diff.open, true);
+  paintStableStep(card, { ...event, status: 'failed', error: '오류' }, make());
+  assert.equal(card.children[0], icon); assert.equal(card.children[4], diff);
+  assert.equal(card.children[3].children[0].open, true);
+});
+test('AI 채팅은 이전 내용을 읽는 중 스크롤을 강제로 이동시키지 않는다', async () => {
+  const { createAiScrollFollower } = await import('../src/shared/ai-response.mjs');
+  const log = new Node('div'); Object.assign(log, { scrollHeight: 1000, clientHeight: 200, scrollTop: 0 });
+  const scroll = createAiScrollFollower(log); scroll(); assert.equal(log.scrollTop, 800);
+  log.scrollTop = 300; log.dispatchEvent(new Event('scroll')); log.scrollHeight = 1300; scroll();
+  assert.equal(log.scrollTop, 300); scroll(true); assert.equal(log.scrollTop, 1100);
+});
+test('스트리밍 Markdown은 변경되지 않은 블록을 다시 마운트하지 않는다', async t => {
+  const old = global.document; t.after(() => { global.document = old; }); global.document = { createElement: tag => new Node(tag) };
+  const { paintStableMarkdown } = await import('../src/shared/ai-response.mjs');
+  const host = new Node('div');
+  const render = (parent, text) => { for (const line of text.split('\n')) { const n = new Node('p'); n.textContent = line; parent.append(n); } };
+  paintStableMarkdown(host, '첫 문단\n두 번째', render); const first = host.children[0], second = host.children[1];
+  paintStableMarkdown(host, '첫 문단\n두 번째 문단', render);
+  assert.equal(host.children[0], first); assert.notEqual(host.children[1], second);
+  const updated = host.children[1]; paintStableMarkdown(host, '첫 문단\n두 번째 문단', render); assert.equal(host.children[1], updated);
+});
