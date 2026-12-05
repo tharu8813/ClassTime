@@ -1,3 +1,4 @@
+import { bindContextMenu, textMenuActions } from './context-menu.mjs';
 // 객관식 · 빈칸 채우기 · 단답형 problems (core/quiz.cjs): the teacher's answer editor and the student's
 // answer form. The student's answer is the JSON { values: [...] } kept in the problem's answer file.
 import { el, action, labeled, iconButton } from './dom.mjs';
@@ -82,6 +83,7 @@ function shuffled(options, seed) {
 /** The problem statement shown above the student's answer form. */
 export function renderQuizStatement(host, problem) {
   const describe = el('aside', 'workbench-description quiz-statement');
+  bindContextMenu(describe, () => textMenuActions(describe, '문제 설명 복사'));
   describe.setAttribute('aria-label', '문제 설명');
   const heading = el('header', 'statement-header');
   heading.append(el('div', 'statement-label', `문제 설명 · ${QUIZ_LABEL[problem.type] || ''}`), el('h2', '', problem.title || '문제'));

@@ -12,6 +12,7 @@
 //      checkReply() additionally blocks unambiguous direct quiz answers locally without transmitting answer keys.
 
 const { createHash } = require('node:crypto');
+const { createSession } = require('./skill-engine.cjs');
 const { scanText } = require('../ai-guard.cjs');
 const { isQuiz, normalizeAnswer } = require('../quiz.cjs');
 const { LANGUAGES } = require('../course-v2.cjs');
@@ -129,7 +130,7 @@ function studentProblemSummary(problem) {
   return summary;
 }
 
-function tutorSystemPrompt(context, canFocus = false, teacherGuidance = '') {
+function tutorSystemPrompt(context, canFocus = false, teacherGuidance = '', skills = createSession('student', { canFocus }), allowDiscovery = true) {
   return [
     '당신은 Clio | 클리오, ClassTime의 학습 도우미입니다. 앞 대화와 현재 작업을 참고해 질문의 핵심부터 짧은 한국어로 답하세요. 필요하면 Markdown 문단과 인라인 코드를 쓰세요.',
     '현재 평가 문제의 정답, 제출 가능한 완성 풀이, 정답 여부를 직접 확정하거나 정답을 사실상 그대로 알려 주지 마세요. 그 외에는 적극적으로 도와주세요. 개념, 관련 문법과 함수, 코드 구조, 오류 원인, 부분 코드, 다른 예제, 접근법과 단계별 힌트는 허용합니다. 단어 또는 코드 줄 수만으로 거절하지 마세요.',
@@ -139,10 +140,10 @@ function tutorSystemPrompt(context, canFocus = false, teacherGuidance = '') {
     ...(canFocus ? [
       'JSON의 첫 필드는 reply입니다. reply에는 Markdown 답변을 쓰세요. 강조·메모·주석은 학생에게 조작을 맡기지 말고 highlights와 comments에 지정하세요. 동작이 필요 없으면 두 배열을 비우세요.',
       '학생이 따로 요청하지 않아도 질문을 설명하는 데 도움이 되면 관련 코드에 하이라이트, 팝업 메모, 설명 주석을 먼저 사용하세요. 위치를 짚을 때는 하이라이트, 그 자리에서 읽을 짧은 설명은 팝업 메모, 편집 가능한 코드에 남겨 두면 도움이 되는 설명은 주석을 선택하세요.',
-      '실제 파일 경로와 기존 코드의 1부터 시작하는 줄 번호를 쓰고, 범위는 최대 5줄로 잡으세요. highlights는 한 줄이면 endLine: 0, 줄 전체면 text: "", 일부면 한 줄에 딱 한 번 나오는 원문을 text에 쓰세요.',
-      '팝업 메모는 각 연결 위치의 highlights.note에 짧게 쓰세요. 위치가 없으면 앞 대화와 <active_file>에서 기존 줄을 고르세요. TODO가 있어도 메모를 붙일 수 있습니다. 메모가 필요 없는 위치는 note를 비우세요.',
-      'comments는 편집 가능한 파일에만 지정하세요. 열은 1부터 세고 끝 열은 제외합니다. text는 주석 기호 없이 한국어 한 줄(100자 이내)로 쓰세요.'
+      '실제 파일의 기존 줄과 유효한 위치만 지정하세요. 주석은 편집 가능한 코드에만 작성하세요. 세부 작성법은 관련 Skill을 읽으세요.'
     ] : ['채팅에 보여 줄 Markdown 텍스트로 답하세요.']),
+    ...(allowDiscovery ? ['## 사용 가능한 Skill', skills.catalog(), '상세 지침이 필요하면 일반 답변 대신 reply(일반 텍스트 모드에서는 본문)에 [[CLIO_SKILLS:skill-id,skill-id]]만 작성하세요. 코드 JSON이면 highlights와 comments는 비우세요. 이미 읽은 Skill은 다시 요청하지 마세요. 단순한 질문은 바로 답해도 됩니다.'] : ['Skill 탐색을 마쳤습니다. 이제 학생에게 직접 답하세요.']),
+    skills.prompt(),
     ...(typeof teacherGuidance === 'string' && teacherGuidance.trim() ? [
       '',
       '## 교사가 작성한 공개 지도 지침',

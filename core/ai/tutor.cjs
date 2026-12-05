@@ -4,6 +4,7 @@ const guard = require('./tutor-guard.cjs');
 const { runModel } = require('./request.cjs');
 const { isQuiz } = require('../quiz.cjs');
 const { parseToolMentions } = require('./tutor-tools.cjs');
+const { createSession, parseDiscovery } = require('./skill-engine.cjs');
 
 function spaceLongReply(reply) {
   if (reply.length < 120 || reply.includes('\n')) return reply;
@@ -44,7 +45,12 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
   ].filter(Boolean).join(' ');
   const ask = explicit ? question.trim() + '\n\n[ClassTime 도구 요청] ' + instructions
     : wantsNote ? question.trim() + '\n\n' + noteGuidance : question.trim();
+  const skills = createSession('student', { canFocus });
+  const explicitSkills = { comment: 'code-comment', highlight: 'code-highlight', note: 'code-note' };
+  if (explicit) skills.load([...requested].map(id => explicitSkills[id]));
+  else if (wantsNote) skills.load(['code-note', 'code-highlight']);
   const messages = [...history, { role: 'user', content: ask }];
+  let discoveryRounds = 0;
   const maxAttempts = 3;
   let feedback = '', finalNotice = guard.NO_REPLY_NOTICE;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -58,7 +64,7 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
     };
     onProgress(loading ? '로컬 AI 모델을 불러오는 중…' : writing);
     const result = await runModel(service, target, {
-      system: guard.tutorSystemPrompt(context, canFocus, item.problem.aiTutorGuidance),
+      system: guard.tutorSystemPrompt(context, canFocus, item.problem.aiTutorGuidance, skills, discoveryRounds < 2),
       messages: feedback ? [...messages, { role: 'user', content: '[ClassTime 재작성 요청] ' + feedback + ' 정답은 제외하고 질문에 직접 도움이 되는 새로운 힌트를 작성하세요.' }] : messages,
       schema: canFocus ? guard.CODE_REPLY_SCHEMA : null, maxTokens: 8000, signal,
       onStreamStart: modelReady,
@@ -68,6 +74,19 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
     });
     signal?.throwIfAborted();
     const reply = result?.refused ? '' : String((canFocus ? result?.json?.reply : result?.text) ?? '').trim();
+    const discovery = parseDiscovery(reply);
+    if (discovery !== null) {
+      if (discoveryRounds++ < 2) {
+        const selection = skills.load(discovery);
+        if (selection.added.length) onProgress('학습에 필요한 Skill을 불러왔습니다…');
+        else onProgress('Skill 탐색을 마치고 답변을 작성합니다…');
+        messages.push({ role: 'user', content: '[ClassTime 안내] 요청한 Skill 중 로드된 이름: ' + (selection.added.join(', ') || '없음') + '. 현재 지침을 참고해 원래 학생 질문에 답하세요. 동일 Skill을 다시 요청하지 마세요.' });
+        attempt--;
+        continue;
+      }
+      feedback = 'Skill 탐색 요청 대신 원래 학생 질문에 답하세요.';
+      continue;
+    }
     if (!reply || reply.includes(guard.ANSWER_ONLY) || reply.includes(guard.NO_REPLY)) {
       feedback = '거절 표시나 빈 응답 대신 답을 직접 공개하지 않는 학습 도움을 제공하세요.';
       continue;

@@ -1,3 +1,4 @@
+import { bindContextMenu, menuAction, buttonMenuAction, buttonMenuActions, copyMenuAction, textMenuActions, visibleText } from './context-menu.mjs';
 import { el, action, clear } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 import { crashNote } from './check-result.mjs';
@@ -45,6 +46,7 @@ export function createRunConsole(host, api, hooks = {}) {
   const stopButton = action('중지', () => stop(), 'button subtle compact', 'stop'); stopButton.disabled = true;
   const clearButton = action('출력 지우기', () => { clear(output); size = 0; trimmed = false; }, 'button subtle compact', 'trash');
   toolbar.append(runButton, rebuildButton, stopButton, clearButton, status);
+  bindContextMenu(output, () => [...textMenuActions(output, '콘솔 출력 전체 복사'), null, ...[runButton, rebuildButton, stopButton, clearButton].map(button => buttonMenuAction(button))]);
   root.append(toolbar, config, output, inputLine);
   host.append(root);
 
@@ -172,6 +174,7 @@ export function renderDiagnosticsList(host, items, reveal) {
     const severity = d.severity === 'warning' ? '경고' : '오류';
     row.setAttribute('aria-label', `${severity} · ${d.file} ${d.line}줄 · ${d.message}`);
     row.append(svgIcon(d.severity === 'warning' ? 'warning' : 'error', 'run-diagnostic-icon'), el('span', 'run-diagnostic-where', `${d.file}:${d.line}${d.column > 1 ? `:${d.column}` : ''}`), el('span', 'run-diagnostic-message', d.message));
+    bindContextMenu(row, () => [buttonMenuAction(row, '오류 위치로 이동'), ...textMenuActions(row, '진단 내용 복사')]);
     list.append(row);
   }
   host.append(list);

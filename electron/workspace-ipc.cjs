@@ -52,7 +52,7 @@ function publicationIssues(workspace) {
         if (invalid) issue('tests', invalid);
       } else {
         if (!problem.files.length) issue('details', '시작 코드 파일 없음');
-        if (!problem.tests.length) issue('tests', '채점 테스트 없음');
+        if (!problem.tests.length && !problem.deferredGrading) issue('tests', '채점 테스트 없음');
         for (const test of problem.tests.filter(t => t.type === 'gui')) {
           if (!test.form || test.steps.some(s => !['message','messageTitle','answer','wait','close'].includes(s.action) && !s.target)) issue('tests', '화면 테스트의 폼 클래스 또는 컨트롤을 선택하세요.');
           const forms = problem.files.filter(f => f.guiForm).map(f => f.guiForm);

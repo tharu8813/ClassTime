@@ -1,3 +1,4 @@
+import { bindContextMenu, menuAction, buttonMenuAction, buttonMenuActions, copyMenuAction, textMenuActions, visibleText } from './context-menu.mjs';
 import { api, el, iconButton, showError } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 import { createAiModelPicker } from './ai-model-picker.mjs';
@@ -144,6 +145,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     if (selectionSummary.parentElement !== problemContext) problemContext.append(selectionSummary);
   }
   const log = el('main', 'aia-log aia-tutor-log');
+  bindContextMenu(log, event => textMenuActions(event.target.closest?.('.aia-user, .aia-turn') || log, '표시된 대화 복사'));
   const scroll = createAiScrollFollower(log);
   log.setAttribute('aria-live', 'polite');
   const inputRow = el('div', 'aia-input');

@@ -1,8 +1,8 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-class Element {
-  constructor(tag) { this.tag = tag; this.children = []; this.style = {}; this.attributes = {}; }
+class Element extends EventTarget {
+  constructor(tag) { super(); this.tag = tag; this.children = []; this.style = {}; this.attributes = {}; }
   append(...children) { this.children.push(...children); }
   replaceChildren() { this.children = []; }
   setAttribute(key, value) { this.attributes[key] = value; }

@@ -1,3 +1,4 @@
+import { bindContextMenu, menuAction, buttonMenuAction, buttonMenuActions, copyMenuAction, textMenuActions, visibleText } from './context-menu.mjs';
 import { el, clear } from './dom.mjs';
 import { crashNote, testLabel } from './check-result.mjs';
 import { describeGuiResult } from './gui-scenario.mjs';
@@ -52,6 +53,7 @@ export function renderStudentCheck(host, { result, tests = [], language = 'java'
   for (const note of result.notes || []) summary.append(el('p', 'student-check-note', note));
   for (const warning of result.warnings || []) summary.append(field('경고', warning, 'error'));
   host.append(summary);
+  bindContextMenu(summary, () => textMenuActions(summary, '채점 결과 요약 복사'));
   if (!details.length) {
     host.append(el('p', 'student-check-message idle', '표시할 상세 테스트 결과가 없습니다.'));
     return;
@@ -67,6 +69,7 @@ export function renderStudentCheck(host, { result, tests = [], language = 'java'
     header.append(el('span', 'student-check-number', String(index + 1).padStart(2, '0')),
       el('span', 'student-check-case-label', label), el('strong', 'student-check-case-status', d.passed ? '통과' : '미통과'));
     card.append(header);
+    bindContextMenu(card, () => [menuAction(card.open ? '상세 결과 접기' : '상세 결과 펼치기', () => { card.open = !card.open; }), ...textMenuActions(card, '표시된 테스트 결과 복사')]);
     const body = el('div', 'student-check-case-body');
     const error = d.error || d.stderr;
     if (error) {

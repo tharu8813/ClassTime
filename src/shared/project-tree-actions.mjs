@@ -1,5 +1,6 @@
 import { el, action, confirmAction, showError } from './dom.mjs';
 import { fileIcon } from './file-types.mjs';
+import { removeFocusedPopup } from './context-menu.mjs';
 
 export function nameSelection(name, folder = false) {
   const dot = name.lastIndexOf('.');
@@ -47,7 +48,13 @@ export function chooseProjectFile(language, forms) {
 export function attachTreeActions(host, { language, operations, containers, revealFolder }) {
   const folderLabel = language === 'java' ? '패키지' : '폴더';
   let menu, editing;
-  const closeMenu = () => { menu?.remove(); menu = null; };
+  const closeMenu = (popup = menu) => {
+    if (!popup || popup !== menu) return false;
+    // focusout is synchronous on Chromium. Clear the active reference before blurring/removing.
+    menu = null;
+    removeFocusedPopup(popup);
+    return true;
+  };
   function editName(row, label, initial, folder, commit, temporary = false) {
     editing?.(); closeMenu();
     const input = el('input', 'project-inline-name'); input.value = initial; input.maxLength = 240; input.spellcheck = false;
@@ -92,7 +99,7 @@ export function attachTreeActions(host, { language, operations, containers, reve
     const popup = el('div', 'project-row-menu'); menu = popup; popup.setAttribute('role', 'menu'); popup.tabIndex = -1;
     const directory = target.kind === 'folder' ? target.path : target.path.split('/').slice(0, -1).join('/');
     const item = (title, run, disabled = false) => {
-      const button = action(title, async () => { closeMenu(); try { await run(); } catch (error) { showError(error); } }, 'button subtle compact');
+      const button = action(title, async () => { if (closeMenu(popup) && host.isConnected && row.isConnected) { try { await run(); } catch (error) { showError(error); } } }, 'button subtle compact');
       button.disabled = disabled; button.setAttribute('role', 'menuitem'); popup.append(button);
     };
     if (!operations.restricted) {
@@ -118,13 +125,13 @@ export function attachTreeActions(host, { language, operations, containers, reve
     popup.style.left = Math.max(4, Math.min(x, window.innerWidth - popup.offsetWidth - 4)) + 'px';
     popup.style.top = Math.max(4, Math.min(y, window.innerHeight - popup.offsetHeight - 4)) + 'px';
     popup.addEventListener('keydown', e => {
-      if (e.key === 'Escape') { closeMenu(); previous?.focus?.(); return; }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (closeMenu(popup) && previous?.isConnected) previous.focus?.({ preventScroll: true }); return; }
       if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
       e.preventDefault();
       const enabled = [...popup.querySelectorAll('button:not(:disabled)')], i = enabled.indexOf(document.activeElement);
       if (enabled.length) enabled[(i + (e.key === 'ArrowDown' ? 1 : -1) + enabled.length) % enabled.length].focus();
     });
-    popup.addEventListener('focusout', e => { if (!popup.contains(e.relatedTarget)) closeMenu(); });
+    popup.addEventListener('focusout', e => { if (!popup.contains(e.relatedTarget)) closeMenu(popup); });
     (popup.querySelector('button:not(:disabled)') || popup).focus();
   }
   return function bind(row, label, target) {

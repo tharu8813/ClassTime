@@ -12,6 +12,14 @@ export const FONT_FAMILIES = Object.freeze({ cascadia: 'Cascadia Code, Consolas,
 export const EDITOR_LANGUAGES = Object.freeze(['java', 'python', 'c', 'cpp', 'csharp']);
 export const EDITOR_LANGUAGE_LABELS = Object.freeze({ java: 'Java', python: 'Python', c: 'C', cpp: 'C++', csharp: 'C#' });
 export const COLOR_KEYS = Object.freeze(['keyword', 'string', 'comment', 'number']);
+// Eclipse JDT default syntax colors (JavaUIPreferenceInitializer and e4-dark_jdt_syntaxhighlighting.css).
+// An empty user color follows the current theme instead of persisting a fixed light/dark color.
+export const JAVA_ECLIPSE_COLORS = Object.freeze({
+  vs: Object.freeze({ keyword: '#7f0055', string: '#2a00ff', comment: '#3f7f5f', number: '#000000',
+    doc: '#3f5fbf', identifier: '#000000', delimiter: '#000000', bracket: '#000000', annotation: '#646464', keywordStyle: 'bold' }),
+  'vs-dark': Object.freeze({ keyword: '#cc6c1d', string: '#17c6a3', comment: '#808080', number: '#6897bb',
+    doc: '#808080', identifier: '#d9e8f7', delimiter: '#e6e6fa', bracket: '#f9faf4', annotation: '#a0a0a0', keywordStyle: '' })
+});
 const COLOR_PATTERN = /^#(?:[0-9a-f]{6})$/i;
 const SHORT_COLOR = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/i;
 export function normalizeColor(value) {

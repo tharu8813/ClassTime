@@ -232,7 +232,7 @@ class Gradebook {
 }
 // External-IDE problems (C5) need a grader for real projects and, for DB problems, the problem
 // database on this PC: judgeExternal(options) and databaseFor(problem) → { engine, reset, check } | null.
-async function verifySubmission(submission, authority, { toolchains = {}, signal, judge = judgeProblem, judgeExternal = null, databaseFor = () => null } = {}) {
+async function verifySubmission(submission, authority, { toolchains = {}, signal, judge = judgeProblem, judgeExternal = null, databaseFor = () => null, currentCriteria = false } = {}) {
   const verification = { id: randomUUID(), submissionId: submission.id, status: 'verified', score: 0,
     distributionId: submission.manifest.metadata.distributionId, criteriaHash: authority ? sha(JSON.stringify(authority)) : null,
     runtime: { platform: process.platform, node: process.versions.node, jdk: toolchains.jdk || 'system' }, problems: [] };
@@ -251,6 +251,9 @@ async function verifySubmission(submission, authority, { toolchains = {}, signal
     const external = !!problem.externalIde?.enabled, snapshot = submission.session.projects?.[problem.id];
     const hashed = external && snapshot ? [...files, ...snapshot.files.map(f => ({ id: `project:${f.path}`, path: f.path, content: f.content, readOnly: false }))] : files;
     const record = { problemId: problem.id, gradingVersion: problem.gradingVersion, sourceHash: sourceHash(hashed), score: null, maxScore: Number(problem.points) || 0 };
+    if (!isQuiz(problem) && problem.deferredGrading && (!currentCriteria || !problem.tests.length)) {
+      record.state = 'deferred'; record.error = '소스 수집 완료 · 추후 채점 대기'; verification.problems.push(record); continue;
+    }
     // A problem the student never touched (starter code unchanged, no checks, no project) scores 0
     // without running anything, so a partly finished submission still gets an official score.
     const untouched = problemFiles(problem).every(file => { const content = submission.session.codes[file.id]; return content === undefined || content === file.content; })
@@ -302,6 +305,7 @@ async function verifySubmission(submission, authority, { toolchains = {}, signal
   }
   // Infrastructure failures (no runtime, no tests) leave the official score open; everything else counts.
   if (verification.problems.some(r => r.state === 'error')) { verification.status = 'unavailable'; verification.score = null; }
+  else if (verification.problems.some(r => r.state === 'deferred')) { verification.status = 'pending-verification'; verification.score = null; }
   else verification.score = Math.round(verification.problems.reduce((sum, r) => sum + (Number(r.score) || 0), 0) * 100) / 100;
   verification.summary = summarize(verification.problems);
   const environments = verification.problems.flatMap(record => record.runtime ? [record.runtime] : []);

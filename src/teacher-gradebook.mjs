@@ -1,3 +1,4 @@
+import { bindContextMenu, menuAction, buttonMenuAction, buttonMenuActions, copyMenuAction, textMenuActions, visibleText } from './shared/context-menu.mjs';
 import { api, el, action, labeled, clear, toast, badge, formatWhen, confirmAction } from './shared/dom.mjs';
 import { svgIcon } from './shared/icons.mjs';
 import { describeVerifications, runtimeSummary } from './shared/verification-view.mjs';
@@ -18,7 +19,7 @@ const statusLabel = status => STATUS_LABEL[status] || status;
 const statusTone = status => status === 'verified' ? 'success' : 'warn';
 const criteriaLabel = criteria => `${criteria.mode === 'current' ? '현재 문제' : '배포 당시'} 기준 · v${criteria.version ?? '미상'}`;
 const scoreLabel = score => Number.isFinite(score) ? `${score}점` : '미확정';
-const STATE = { correct: ['정답', 'success'], wrong: ['오답', 'danger'], unattempted: ['미풀이', ''], error: ['검증 불가', 'warn'] };
+const STATE = { correct: ['정답', 'success'], wrong: ['오답', 'danger'], unattempted: ['미풀이', ''], deferred: ['추후 채점', 'warn'], error: ['검증 불가', 'warn'] };
 const studentName = s => `${s.grade ? `${s.grade}학년 ` : ''}${s.className || '-'}반 ${s.number || '-'}번 ${s.name || ''}`.trim();
 const LANG = { java: 'java', py: 'python', c: 'cpp', cpp: 'cpp', h: 'cpp', hpp: 'cpp', cs: 'csharp', sql: 'sql', js: 'javascript', json: 'json', xml: 'xml' };
 const languageOf = path => LANG[String(path).split('.').pop().toLowerCase()] || 'plaintext';
@@ -306,6 +307,7 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
       row.append(el('td', '', record.profile.name), el('td', '', `${record.sequence}`), el('td', '', Number.isFinite(record.score) ? `${record.score}점` : '미확정'),
         countsCell(record.summary), (() => { const c = el('td'); c.append(badge(statusLabel(record.status), statusTone(record.status))); return c; })(),
         el('td', 'small-muted', formatWhen(record.receivedAt)), open);
+      bindContextMenu(row, () => [...buttonMenuActions(open), copyMenuAction('제출 정보 복사', () => visibleText(row))]);
       body.append(row);
     }
     recent.append(wrap);
@@ -361,6 +363,7 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
       row.append(nameCell, el('td', '', student.grade || ''), el('td', '', student.className || ''), el('td', '', student.number || ''),
         el('td', '', `${byStudent.get(student.id)?.length || 0}건`), el('td', '', latest && Number.isFinite(latest.score) ? `${latest.score}점` : '—'), countsCell(latest?.summary), actionsCell);
       rows.push({ node: row, profile: student });
+      bindContextMenu(row, () => [...buttonMenuActions(tools), null, copyMenuAction('학생 이름 복사', student.name || '')]);
       body.append(row);
     }
     roster.append(wrap);
@@ -452,6 +455,7 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
         if (result) { await refresh(); toast(`제출 기록을 삭제했습니다. 복구용 백업: ${result.backup}`, 'success'); }
       }, 'button danger compact'));
     item.append(compare.wrap, buttons);
+    bindContextMenu(item, () => [...buttonMenuActions(buttons), null, copyMenuAction('제출 요약 복사', () => visibleText(summary))]);
     rows.push({ node: item, profile: data.students.find(student => student.id === record.studentId) || record.profile, label: record.profile.name });
     recordList.append(item);
   }

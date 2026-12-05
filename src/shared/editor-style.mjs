@@ -1,7 +1,7 @@
 import { language as javaLanguage } from 'monaco-editor/languages/definitions/java/java.js';
 import { language as cppLanguage } from 'monaco-editor/languages/definitions/cpp/cpp.js';
 import { language as csharpLanguage } from 'monaco-editor/languages/definitions/csharp/csharp.js';
-import { FONT_FAMILIES, completionEnabled } from './ide-settings.mjs';
+import { FONT_FAMILIES, completionEnabled, JAVA_ECLIPSE_COLORS } from './ide-settings.mjs';
 
 const POSTFIX = { java: 'java', python: 'python', cpp: 'cpp', csharp: 'cs' };
 const NUMBER_FORMS = ['number', 'number.float', 'number.hex', 'number.octal', 'number.binary'];
@@ -26,6 +26,7 @@ export function editorOptionsFor(settings, language) {
   const options = settings.completionOptions || {};
   const on = completionEnabled(settings, language);
   return { fontSize: look.fontSize, fontFamily: look.fontFamilyCss, fontLigatures: look.fontLigatures, tabSize: look.tabSize,
+    bracketPairColorization: { enabled: language !== 'java' || settings.theme === 'hc-black' },
     lineHeight: look.lineHeight, minimap: { enabled: !!settings.minimap }, lineNumbers: settings.lineNumbers === false ? 'off' : 'on',
     autoIndent: settings.autoIndent === false ? 'none' : 'full', smoothScrolling: !settings.reducedMotion,
     quickSuggestions: on ? { other: true, comments: false, strings: false } : false,
@@ -44,23 +45,35 @@ function colorFor(styles, language, key) {
   if (language === 'cpp') return styles.cpp?.[key] || styles.c?.[key] || '';
   return styles[language]?.[key] || '';
 }
-function add(rules, tokens, color) {
+function add(rules, tokens, color, fontStyle) {
+  if (!color) return;
   const foreground = color.slice(1);
-  for (const token of tokens) rules.push({ token, foreground });
+  for (const token of tokens) rules.push({ token, foreground, ...(fontStyle === undefined ? {} : { fontStyle }) });
 }
 // Monaco matches token text exactly, so keyword.if.java is a different rule from keyword.java.
 export function syntaxThemeRules(settings) {
   const styles = settings.languageStyles || {};
   const rules = [];
   for (const [language, postfix] of Object.entries(POSTFIX)) {
-    const keyword = colorFor(styles, language, 'keyword');
-    if (keyword) add(rules, language === 'python' ? [`keyword.${postfix}`] : TOKEN_KEYWORDS[language].map(word => `keyword.${word}.${postfix}`), keyword);
-    const string = colorFor(styles, language, 'string');
+    const eclipse = language === 'java' ? JAVA_ECLIPSE_COLORS[settings.theme || 'vs-dark'] : undefined;
+    const keyword = colorFor(styles, language, 'keyword') || eclipse?.keyword;
+    if (keyword) add(rules, language === 'python' ? [`keyword.${postfix}`] : TOKEN_KEYWORDS[language].map(word => `keyword.${word}.${postfix}`), keyword, eclipse?.keywordStyle);
+    const string = colorFor(styles, language, 'string') || eclipse?.string;
     if (string) add(rules, STRING_FORMS.map(token => `${token}.${postfix}`), string);
-    const comment = colorFor(styles, language, 'comment');
-    if (comment) add(rules, COMMENT_FORMS.map(token => `${token}.${postfix}`), comment);
-    const number = colorFor(styles, language, 'number');
+    const customComment = colorFor(styles, language, 'comment');
+    const comment = customComment || eclipse?.comment;
+    if (comment) {
+      add(rules, [`comment.${postfix}`], comment);
+      add(rules, COMMENT_FORMS.slice(1).map(token => `${token}.${postfix}`), customComment || eclipse?.doc || comment);
+    }
+    const number = colorFor(styles, language, 'number') || eclipse?.number;
     if (number) add(rules, NUMBER_FORMS.map(token => `${token}.${postfix}`), number);
+    if (eclipse) {
+      add(rules, ['identifier.java'], eclipse.identifier);
+      add(rules, ['delimiter.java'], eclipse.delimiter);
+      add(rules, ['delimiter.curly.java', 'delimiter.square.java', 'delimiter.parenthesis.java', 'delimiter.angle.java'], eclipse.bracket);
+      add(rules, ['annotation.java'], eclipse.annotation, 'italic');
+    }
   }
   return rules;
 }
