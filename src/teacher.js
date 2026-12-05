@@ -2,6 +2,7 @@ import { initializeEditor } from './shared/editor-bootstrap.mjs';
 import { api, el, action, clear, showError, toast } from './shared/dom.mjs';
 import { createIdeShell } from './shared/ide-shell.mjs';
 import './workspace.css';
+import './shared/context-menu.css';
 import { renderTeacherWorkspace, flushWorkspace, withWorkspaceSwitch, disposeWorkspaceEditor, hasOpenWorkspace, onWorkspaceStateChange, aiWorkspaceContext, applyAiWorkspace,
   saveAiWorkspace, restoreAiWorkspace, checkAiWorkspaceTarget, revealAiWorkspaceTarget, setOpenedWorkspace } from './teacher-workspace.mjs';
 import { createAiAssistant } from './shared/ai-assistant.mjs';

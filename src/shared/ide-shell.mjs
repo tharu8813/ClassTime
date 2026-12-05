@@ -1,3 +1,4 @@
+import { bindContextMenu, menuAction, buttonMenuAction, buttonMenuActions, copyMenuAction, textMenuActions, visibleText } from './context-menu.mjs';
 import { el, clear, showError, iconButton, appendAppBrand } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 import { readIdeSettings, writeIdeSettings, applyIdeChrome, matchesShortcut, PANEL_TABS, SIDE_VIEWS, watchIdeSettings } from './ide-settings.mjs';
@@ -228,6 +229,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     button.setAttribute('aria-controls', `ide-view-${id}`);
     viewButtons.set(id, button);
     activityBar.append(button);
+    bindContextMenu(button, () => [menuAction((labels[id] || id) + ' 열기', () => showView(id)), ...(!pages ? [null, menuAction(settings.sidebarCollapsed ? '사이드 패널 표시' : '사이드 패널 숨기기', toggleSidebar), menuAction('왼쪽에 배치', () => dockSidebar('left'), settings.panelSide === 'left'), menuAction('오른쪽에 배치', () => dockSidebar('right'), settings.panelSide === 'right')] : [])]);
   }
   const activitySpacer = el('div', 'ide-activity-spacer');
   activityBar.append(activitySpacer);
@@ -263,10 +265,13 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     button.addEventListener('click', () => showPanelTab(id));
     panelButtons.set(id, button);
     panelTabList.append(button);
+    bindContextMenu(button, () => [menuAction((panelLabels[id] || id) + ' 열기', () => showPanelTab(id), button.hidden), menuAction(settings.panelCollapsed ? '하단 패널 표시' : '하단 패널 숨기기', togglePanel)]);
   }
   panel.hidden = panels.length === 0;
   bindTabKeys(panelTabList, panelButtons, { select: showPanelTab });
 
+  bindContextMenu(sidebarTitle, () => [menuAction('사이드 패널 숨기기', toggleSidebar), menuAction('왼쪽에 배치', () => dockSidebar('left'), settings.panelSide === 'left'), menuAction('오른쪽에 배치', () => dockSidebar('right'), settings.panelSide === 'right')]);
+  bindContextMenu(statusBar, () => textMenuActions(statusBar, '상태 정보 복사'));
   function toggleSidebar() {
     if (!workAreaVisible || !viewBodies.size) return;
     settings.sidebarCollapsed = !settings.sidebarCollapsed;

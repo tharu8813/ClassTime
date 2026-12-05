@@ -1,3 +1,4 @@
+import { bindContextMenu, menuAction, buttonMenuAction, buttonMenuActions, copyMenuAction, textMenuActions, visibleText } from './context-menu.mjs';
 import { api, el, action, iconButton, toast } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 import { createAiModelPicker } from './ai-model-picker.mjs';
@@ -73,6 +74,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
   const glow = el('div', 'aia-progress'); glow.setAttribute('aria-hidden', 'true');
   const logWrap = el('div', 'aia-log-wrap');
   const log = el('div', 'aia-log'); log.setAttribute('aria-live', 'polite');
+  bindContextMenu(log, event => textMenuActions(event.target.closest?.('.aia-user, .aia-turn') || log, '표시된 대화 복사'));
   const checks = el('div', 'aia-checks'); checks.hidden = true;
   const inspectionItems = new Map();
   const viewTabs = el('div', 'aia-view-tabs');

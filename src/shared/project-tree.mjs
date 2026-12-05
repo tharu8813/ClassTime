@@ -1,3 +1,4 @@
+import { bindContextMenu, menuAction, buttonMenuAction, buttonMenuActions, copyMenuAction, textMenuActions, visibleText } from './context-menu.mjs';
 import { el, action, clear } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 import { fileIcon } from './file-types.mjs';
@@ -34,7 +35,7 @@ export function projectTree(files, folders = [], language = 'java') {
   }
   return root;
 }
-export function createProjectTree(host, { title, language, files, folders, onFile, onFolder = () => {}, selectedFolder = '', folderOpen = new Map() }) {
+export function createProjectTree(host, { title, language, files, folders, onFile, onFolder = () => {}, selectedFolder = '', folderOpen = new Map(), folderMenu = () => [], fileMenu = () => [] }) {
   clear(host);
   const buttons = new Map(), folderRows = new Map(), branches = new Map(), ancestors = new Map();
   let selectedId, activeFolder = selectedFolder;
@@ -53,6 +54,7 @@ export function createProjectTree(host, { title, language, files, folders, onFil
   const root = el('div', 'project-tree-root');
   const rootLabel = action('', () => chooseFolder(''), 'button subtle project-root-label');
   rootLabel.append(svgIcon('folderOpen'), el('span', '', language === 'java' ? 'src' : '프로젝트 루트'), el('span', 'project-count', String(files.length)));
+  bindContextMenu(rootLabel, () => [...folderMenu('', () => chooseFolder('')), null, buttonMenuAction(expand), buttonMenuAction(collapse)].filter((item, index) => item || index > 0));
   rootLabel.title = '소스 루트 · 파일 ' + files.length + '개';
   const empty = el('p', 'project-tree-empty small-muted'); empty.hidden = true;
   host.append(header, searchRow, rootLabel, root, empty);
@@ -81,6 +83,7 @@ export function createProjectTree(host, { title, language, files, folders, onFil
     if (file.readOnly) button.append(svgIcon('lock', 'file-readonly-icon'));
     button.title = file.path + (file.readOnly ? ' · 읽기 전용' : '');
     button.setAttribute('aria-label', button.title);
+    bindContextMenu(button, () => [buttonMenuAction(button, '파일 열기'), copyMenuAction('파일 이름 복사', item.name), copyMenuAction('상대 경로 복사', file.path), ...fileMenu(file, () => chooseFolder(file.path.split('/').slice(0, -1).join('/')))]);
     buttons.set(file.id, button); ancestors.set(file.id, lineage);
     parent.append(button); return button;
   }
@@ -90,6 +93,7 @@ export function createProjectTree(host, { title, language, files, folders, onFil
       summary.append(svgIcon('right', 'project-chevron'), svgIcon(language === 'java' ? 'box' : 'folder', 'project-folder-icon'), el('span', 'project-file-name', dir.name));
       summary.title = dir.path; folderRows.set(dir.path, summary);
       summary.addEventListener('click', () => chooseFolder(dir.path));
+      bindContextMenu(summary, () => [...folderMenu(dir.path, () => chooseFolder(dir.path)), menuAction(details.open ? '접기' : '펼치기', () => { details.open = !details.open; }), copyMenuAction('상대 경로 복사', dir.path)]);
       details.append(summary); const body = el('div', 'project-folder-children'); details.append(body);
       visit(dir, body, [...lineage, details]);
     }

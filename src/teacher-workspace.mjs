@@ -1,3 +1,4 @@
+import { bindContextMenu, menuAction, buttonMenuAction, buttonMenuActions, copyMenuAction, textMenuActions, visibleText } from './shared/context-menu.mjs';
 import { api, el, action, iconButton, clear, labeled, showError, toast, formatError, confirmAction } from './shared/dom.mjs';
 import { svgIcon } from './shared/icons.mjs';
 import { createCodeWorkbench } from './shared/code-workbench.mjs';
@@ -832,6 +833,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
             const meta = el('span', 'small-muted start-recent-meta', record.path);
             meta.title = record.path;
             row.append(open, meta); recent.append(row);
+            bindContextMenu(row, () => [buttonMenuAction(open, '워크스페이스 열기'), copyMenuAction('파일 경로 복사', record.path)]);
           } else recent.append(open);
         }
       }).catch(showError);
@@ -1032,6 +1034,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         activeProblem = id; changed(); render();
       }, 'button subtle compact workspace-add-problem', 'plus');
       lessonActions.set(lesson.id, addProblemMenu);
+      bindContextMenu(lessonHead, () => [buttonMenuAction(addProblemMenu), menuAction('수업 설정', openLessonSettings), copyMenuAction('수업 이름 복사', lesson.title), null, buttonMenuAction(moveLessonUp), buttonMenuAction(moveLessonDown), menuAction('수업 복제', duplicateLesson), menuAction('수업 삭제', deleteLesson)]);
       for (const problem of lesson.problems) {
         if (!ide) edit(section, '문제 이름', problem.title, value => { problem.title = value; });
         const editButton = action('', () => {
@@ -1078,6 +1081,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         problemActions.append(moveProblemUp, moveProblemDown,
           action('복제', () => { const clone = structuredClone(problem); renewProblemIds(clone); clone.title += ' (복사)'; lesson.problems.push(clone); activeProblem = clone.id; changed(); render(); }, 'button compact'),
           action('문제 삭제', async () => { if (!await confirmAction('문제를 삭제할까요?', '문제 삭제', { detail: '삭제하기 전에 현재 코드를 저장합니다.', warning: true })) return; await flushWorkspace(); lesson.problems = lesson.problems.filter(p => p.id !== problem.id); if (activeProblem === problem.id) activeProblem = null; changed(); render(); }, 'button compact danger', 'trash'));
+        bindContextMenu(editButton, () => [buttonMenuAction(editButton, '문제 편집'), copyMenuAction('문제 이름 복사', problem.title), null, ...buttonMenuActions(problemActions)]);
         if (!ide) section.append(problemActions);
         if (problem.id === activeProblem && monaco) renderProblem(canvas, lesson, problem, updateRowTitle, problemActions);
       }
@@ -1391,7 +1395,13 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         }, 'button subtle compact', 'plus'));
         projectView.append(toolbar, context, tree);
         projectTreeView = createProjectTree(tree, { title: problem.externalIde?.projectName || problem.title, language: problemLanguage, files: problem.files, folders: problem.projectFolders,
-          selectedFolder: treeState.folder, folderOpen: treeState.expanded, onFolder: path => { treeState.folder = path; context.textContent = '추가 위치: ' + (path || '프로젝트 루트'); }, onFile: openProjectFile });
+          selectedFolder: treeState.folder, folderOpen: treeState.expanded, onFolder: path => { treeState.folder = path; context.textContent = '추가 위치: ' + (path || '프로젝트 루트'); }, onFile: openProjectFile,
+          folderMenu: (path, selectFolder) => [
+            ...Array.from(addActions.children).map(button => menuAction(button.textContent.trim(), () => { selectFolder(); button.click(); }, button.disabled)),
+            ...(path ? [menuAction(removeFolder.textContent.trim(), () => { selectFolder(); removeFolder.click(); }, !problem.projectFolders?.includes(path) || problem.files.some(file => file.path.toLowerCase().startsWith(path.toLowerCase() + '/')) || problem.projectFolders.some(folder => folder.toLowerCase().startsWith(path.toLowerCase() + '/')))] : [])],
+          fileMenu: (file, selectFolder) => [null,
+            menuAction('파일 이름 변경', () => { selectFolder(); openProjectFile(file); rename.click(); }),
+            menuAction('파일 삭제', () => { selectFolder(); openProjectFile(file); remove.click(); })] });
       }
       sourceActions.append(action('파일 추가', async () => {
         const example = csharpProject ? 'Form2.cs' : starter?.helper || '';

@@ -1,3 +1,4 @@
+import { bindContextMenu, menuAction, buttonMenuAction, buttonMenuActions, copyMenuAction, textMenuActions, visibleText } from './shared/context-menu.mjs';
 import { api, el, action, clear, shell, labeled, showError, toast, formatError, confirmAction, formatWhen } from './shared/dom.mjs';
 import { svgIcon } from './shared/icons.mjs';
 import { createCodeWorkbench } from './shared/code-workbench.mjs';
@@ -265,6 +266,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       const forget = action('', async () => { await fileOp('forget', { path: item.path }); row.remove(); }, 'button subtle icon-only compact', 'close');
       forget.title = '목록에서 지우기 (파일은 그대로)'; forget.setAttribute('aria-label', `${item.title} 목록에서 지우기`);
       row.append(open, meta, forget);
+      bindContextMenu(row, () => [buttonMenuAction(open, '수업 파일 열기'), copyMenuAction('파일 경로 복사', item.path), null, buttonMenuAction(forget, '최근 목록에서 지우기')]);
       recentColumn.append(row);
     }
   }
@@ -371,6 +373,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         button.setAttribute('aria-current', String(item.id === selected));
         button.title = `${item.title} · 난이도 ${difficulty} · ${format.label} · ${problemState}`;
         button.disabled = !state.unlocked;
+        bindContextMenu(button, () => [buttonMenuAction(button, '문제 열기'), copyMenuAction('문제 이름 복사', item.title), copyMenuAction('문제 상태 복사', button.title)]);
         tree.append(button);
       }
     }
@@ -418,6 +421,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     checkButton.append(checkCaption);
     if (!theory) toolActions.append(checkButton);
     tools.append(el('h4', '', '이 문제'), facts, toolActions);
+    bindContextMenu(tools, () => [...buttonMenuActions(toolActions), null, ...textMenuActions(facts, '문제 정보 복사')]);
     if (problem.hint) {
       const hint = el('details', 'hint');
       hint.append(el('summary', '', '힌트'), el('p', '', problem.hint));
@@ -511,6 +515,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     const consoleView = ide.clearPanel('console');
     const input = labeled('표준 입력', '', true);
     const output = el('pre', 'terminal learning-output', '실행하거나 정답을 확인하면 결과가 표시됩니다.');
+    bindContextMenu(output, () => textMenuActions(output, '실행 결과 복사'));
     const testView = ide.clearPanel('tests');
     const testOutput = el('div', 'student-check-view');
     testOutput.setAttribute('aria-label', '정답 확인 결과');
