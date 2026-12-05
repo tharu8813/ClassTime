@@ -3020,3 +3020,6 @@ body.aia-applied::after {
 .student-passed-banner { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--bg-raised); }
 .student-passed-banner strong { display: inline-flex; align-items: center; gap: 6px; }
 .student-passed-banner strong svg { width: 16px; height: 16px; }
+
+.ide:has(.student-problem-row) :is(.ide-activitybar button, .ide-panel-tab)[hidden] { display: none; }
+.ide-editor-area > .student-passed-banner { flex: none; }

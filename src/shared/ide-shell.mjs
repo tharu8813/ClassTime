@@ -198,18 +198,26 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
   let workAreaVisible = true;
   const viewBodies = new Map();
   const viewButtons = new Map();
-  let studentFocus = false;
+  let studentFocus = false, studentFocusButton = null, studentDockButton = null;
+  const isStudentDockOpen = () => !studentFocus && (outer.dataset.studentDockOpen === 'true' || (outer.dataset.studentDockOpen !== 'false' && (globalThis.window?.innerWidth || 1400) > 1100));
+  function syncStudentLayoutButtons() {
+    studentFocusButton?.setAttribute('aria-pressed', String(studentFocus));
+    studentDockButton?.setAttribute('aria-pressed', String(isStudentDockOpen()));
+  }
+  if (studentProblemLayout) globalThis.window?.addEventListener?.('resize', syncStudentLayoutButtons);
   function setStudentFocus(value) {
     if (!studentProblemLayout) return;
     studentFocus = !!value;
     outer.dataset.studentFocus = String(studentFocus);
+    syncStudentLayoutButtons();
 
   }
   function toggleStudentDock() {
     if (!studentPane) return;
+    const open = isStudentDockOpen();
     setStudentFocus(false);
-    const open = outer.dataset.studentDockOpen === 'true' || (outer.dataset.studentDockOpen !== 'false' && (globalThis.window?.innerWidth || 1400) > 1100);
     outer.dataset.studentDockOpen = open ? 'false' : 'true';
+    syncStudentLayoutButtons();
   }
   function showView(id, { restore = false } = {}) {
     if (!viewBodies.has(id) || viewButtons.get(id)?.hidden || (!workAreaVisible && !restore)) return;
@@ -339,7 +347,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
         const wasVisible = aiPanelVisible;
         aiPanelVisible = !!value;
         if (!aiPanelVisible) rightPane = 'editor';
-        else if (activate || !wasVisible) { rightPane = 'ai'; if (studentPane) { setStudentFocus(false); outer.dataset.studentDockOpen = 'true'; } }
+        else if (activate || !wasVisible) { rightPane = 'ai'; if (studentPane) { setStudentFocus(false); outer.dataset.studentDockOpen = 'true'; syncStudentLayoutButtons(); } }
         applyLayout();
       },
       detach() {
@@ -810,7 +818,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
       const fallback = [...panelButtons].find(([, item]) => !item.hidden)?.[0];
       if (fallback) showPanelTab(fallback, { restore: true });
       else { settings.activePanelTab = undefined; updateTabs(panelBodies, panelButtons, undefined); }
-    } else if (available && !panelButtons.get(settings.activePanelTab)?.hidden && !panelBodies.has(settings.activePanelTab)) showPanelTab(id, { restore: true });
+    } else if (available && (!panelButtons.has(settings.activePanelTab) || panelButtons.get(settings.activePanelTab)?.hidden)) showPanelTab(id, { restore: true });
     applyLayout(); refreshCommands();
   }
 
@@ -840,6 +848,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     panelView: id => panelBodies.get(id),
     showView, showPanelTab, setMenus, setStatus, setRunActive, toggleSidebar, togglePanel, dockSidebar, setPanelAvailable, setViewAvailable, registerAiPanel,
     toggleStudentFocus: () => setStudentFocus(!studentFocus), toggleStudentDock,
+    bindStudentLayoutButtons(focusButton, dockButton) { studentFocusButton = focusButton; studentDockButton = dockButton; syncStudentLayoutButtons(); },
     setWorkAreaVisible(visible) { workAreaVisible = !!visible; applyLayout(); refreshCommands(); },
     registerEditorRightPane, refreshAiDock: layoutAiPanel,
     palette, registerPaletteFiles, openPalette: () => { refreshCommands(); closeMenus(); palette.open(); },
@@ -854,6 +863,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
       statementResizeObserver?.disconnect();
       statementPopup?.remove();
       globalThis.window?.removeEventListener?.('resize', keepStatementInView);
+      globalThis.window?.removeEventListener?.('resize', syncStudentLayoutButtons);
       stopSettings();
       stopAppUpdates?.();
       sideSplit.release(); aiSplit.release(); panelSplit.release(); closeMenus(); palette.close();

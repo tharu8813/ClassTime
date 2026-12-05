@@ -203,7 +203,7 @@ test('학생: 이론 본문 끝이 다 보일 때만 한 번 자동으로 정답
   assert.ok(host.find(node => node.textContent === '읽기 완료 · 정답 처리되었습니다.'));
 });
 
-test('학생: 비코딩 문제 설명과 답안은 중앙에 있고 정답 오버레이는 중앙 패널 전체에 붙는다', async t => {
+test('학생: 정답 이후 비코딩 문제와 답안을 가리지 않고 읽기 전용으로 복습한다', async t => {
   const original = { window: global.window, document: global.document, localStorage: global.localStorage,
     classtimeSettingsScope: global.classtimeSettingsScope };
   t.after(() => Object.assign(global, original));
@@ -230,8 +230,10 @@ test('학생: 비코딩 문제 설명과 답안은 중앙에 있고 정답 오�
   const pane = center.children.find(node => node.className === 'quiz-workbench');
   assert.ok(pane.children[0].className.includes('quiz-statement'));
   assert.ok(pane.children[1].className.includes('quiz-answer-pane'));
-  assert.ok(center.children.some(node => node.className === 'student-feedback-overlay passed'));
-  assert.equal(pane.inert, true);
+  assert.ok(center.children.some(node => node.className === 'student-passed-banner'));
+  assert.ok(!center.children.some(node => node.className === 'student-feedback-overlay passed'));
+  assert.notEqual(pane.inert, true);
+  assert.equal(pane.find(node => node.tag === 'input').disabled, true);
   assert.ok(!host.find(node => node.className === 'student-statement-content').find(node => node.className?.includes('quiz-statement')));
 });
 

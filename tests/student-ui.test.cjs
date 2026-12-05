@@ -325,6 +325,10 @@ test('학생: 퀴즈 설명과 답안은 중앙, 공통 오른쪽 패널에는 �
   assert.ok(pane.children[1].find(node => node.tag === 'button' && node.textContent?.startsWith('정답 확인')));
   const right = host.find(node => node.className?.split(/\s+/).includes('student-right-pane'));
   assert.ok(right, '공통 오른쪽 패널이 표시된다');
+  assert.equal(host.find(node => node.dataset.panel === 'console').hidden, true);
+  assert.equal(host.find(node => node.dataset.panel === 'diagnostics').hidden, true);
+  assert.equal(host.find(node => node.dataset.view === 'project').hidden, true);
+  assert.ok(!host.find(node => node.className === 'ide-menu-label' && node.textContent === '코드 실행'));
   const dock = right.find(node => node.className === 'student-statement-content');
   assert.ok(dock);
   assert.ok(dock.find(node => node.textContent === '중앙의 문제 설명을 읽고 아래 답안에 입력하세요.'));

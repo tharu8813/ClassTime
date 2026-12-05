@@ -367,7 +367,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         const attemptLimit = item.settings?.attemptLimit ?? lesson.settings?.attemptLimit ?? session.workspace.settings?.attemptLimit ?? 3;
         const tone = problemListStatus(state, attemptLimit, item.id === selected);
         const button = action('', async () => {
-          if (busy || !state.unlocked) return; await flush(); selected = item.id; workspace({ highlightFiles: true });
+          if (busy || runConsole?.running || !state.unlocked) return; await flush(); selected = item.id; workspace({ highlightFiles: true });
         }, `nav-task ide-tree-indent${item.id === selected ? ' selected' : ''}${tone ? ` status-${tone}` : ''}`);
         const format = problemFormat(item);
         const marker = el('span', `nav-index nav-task-format-${format.kind}${tone === 'done' ? ' passed' : tone ? ` ${tone}` : ''}`);
@@ -425,8 +425,9 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     }
     const shortcuts = readIdeSettings().shortcuts;
     const toolActions = el('div', 'problem-tool-actions');
+    let runButton = null;
     if (codeProblem) {
-      const runButton = action('실행 · 출력 보기', () => execute(false), 'button primary full', 'play');
+      runButton = action('실행 · 출력 보기', () => execute(false), 'button primary full', 'play');
       runButton.title = `실행 · 출력 보기 (${shortcuts.run})`;
       toolActions.append(runButton);
     }
@@ -621,7 +622,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       const target = checking ? testOutput : output;
       if (checking) renderCheckMessage(target, external ? '프로젝트를 빌드하고 테스트마다 DB를 초기화해 실행하는 중… (1분 이상 걸릴 수 있습니다)' : '정답 확인 중…', 'waiting');
       else target.textContent = '실행 중…';
-      ide.setStatus('run', checking ? '정답 확인 중…' : '실행 중…', { tone: 'warn' });
+      ide.setStatus('run', checking ? `${checkLabel} 중…` : '실행 중…', { tone: 'warn' });
       if (!checking) ide.setRunActive(true);
       try {
         await flush();
@@ -659,7 +660,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
           workspace({ highlightFiles: selected !== checkedProblem, theoryAtEnd: theory && selected === checkedProblem,
             feedbackPulse: selected === checkedProblem && !response.result.infrastructure ? (response.result.passed ? 'pass' : 'fail') : null,
             checkDisplay: selected === checkedProblem ? checkDisplay : null });
-          ide.showPanelTab('tests');
+          if (selected === checkedProblem) { ide.showPanelTab('tests'); ide.setStatus('run', response.result.infrastructure ? '채점 실패 · 다시 시도해 주세요' : response.result.passed ? '정답 확인 완료 · 통과' : '정답 확인 완료 · 미통과', { tone: response.result.passed ? 'ok' : 'warn' }); }
           return;
         }
         workbench?.setDiagnostics(response.result);
@@ -788,6 +789,8 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     function setFeedback(mode) {
       workbench?.setStudentLocked(mode === 'checking' || mode === 'passed');
       checkButton.disabled = !!mode || !!problem.deferredGrading;
+      if (runButton) runButton.disabled = !!mode;
+      if (quizButton) quizButton.disabled = !!mode || !progress.unlocked;
       resetButton.disabled = mode === 'checking';
       if (!feedbackHost) return;
       overlay?.remove(); overlay = null;
@@ -812,7 +815,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         if (next && session.progress[next.problem.id].unlocked) passedBanner.append(action('다음 문제', () => move(next), 'button green compact'));
         else if (!next && !preview) passedBanner.append(action('제출 파일 만들기', () => submit.click(), 'button primary compact'));
         passedBanner.append(action('정답 처리 해제 · 수정', () => reopen(false), 'button subtle compact'));
-        feedbackHost.prepend(passedBanner);
+        feedbackHost.insertBefore(passedBanner, feedbackHost.children[0] || null);
         return;
       }
       lockedChildren = Array.from(feedbackHost.children).filter(child => !child.inert);
@@ -831,7 +834,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       feedbackHost.classList.add('student-pulse-' + kind);
     }
     async function reopen(reset) {
-      if (busy || ideEditing) return;
+      if (busy || runConsole?.running || ideEditing) return;
       busy = true;
       try {
         const accepted = await confirmAction(reset ? '현재 문제를 처음부터 다시 풀까요?' : '정답 처리를 해제할까요?',
@@ -953,7 +956,10 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     else runView.append(el('p', 'notification', '미리보기에서는 제출과 복원을 사용하지 않습니다.'));
     const learningActions = el('div', 'ide-toolbar student-learning-actions');
     if (!preview) learningActions.append(submit);
-    learningActions.append(action('집중 모드 전환', () => ide.toggleStudentFocus(), 'button subtle compact'), action('설명 / AI 패널 전환', () => ide.toggleStudentDock(), 'button subtle compact'), action('문제 설명 팝업', () => ide.openProblemStatement(), 'button subtle compact'), checkNotice);
+    const focusButton = action('집중 모드 전환', () => ide.toggleStudentFocus(), 'button subtle compact');
+    const dockButton = action('설명 / AI 패널 전환', () => ide.toggleStudentDock(), 'button subtle compact');
+    ide.bindStudentLayoutButtons(focusButton, dockButton);
+    learningActions.append(focusButton, dockButton, action('문제 설명 팝업', () => ide.openProblemStatement(), 'button subtle compact'), checkNotice);
     ide.problemHeader.append(learningActions);
     for (const conflict of (session.conflicts || []).filter(c => c.problemId === selected)) {
       const compare = el('section', 'answer-card conflict-card');
