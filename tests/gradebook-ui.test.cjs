@@ -16,7 +16,7 @@ test('성적 관리는 대시보드·학생 관리·제출 기록·통계 화면
   t.after(() => Object.assign(global, original));
   const runtime = { javaVersion: '21', isolated: true, platform: 'win32' };
   const summary = { total: 2, attempted: 1, correct: 1, wrong: 0, unattempted: 1, unavailable: 0, maxScore: 20 };
-  const data = { workspace: { title: '수업', lessons: [{ id: 'l', title: '1차시', problems: [{ id: 'p', title: '덧셈', points: 10 }, { id: 'q', title: '곱셈', points: 10 }] }] },
+  const data = { workspace: { id: 'workspace-test', revision: 7, title: '수업', lessons: [{ id: 'l', title: '1차시', problems: [{ id: 'p', title: '덧셈', points: 10 }, { id: 'q', title: '곱셈', points: 10 }] }] },
     students: [{ id: 's', name: '학생', className: '1', number: '1', status: 'approved' }, { id: 'alias', name: '다른 프로필', className: '1', number: '2', status: 'approved' }],
     records: [2, 1].map(sequence => ({ id: 'r' + sequence, sequence, studentId: 's', profile: { name: '학생' }, score: sequence === 1 ? 0 : 10, status: 'verified', receivedAt: '2026-11-22T00:00:00Z',
       summary, problems: [{ problemId: 'p', state: 'correct', score: 10, maxScore: 10 }, { problemId: 'q', state: 'unattempted', score: 0, maxScore: 10 }] })) };
@@ -27,9 +27,12 @@ test('성적 관리는 대시보드·학생 관리·제출 기록·통계 화면
   const comparison = { before: { sequence: 1, score: 0, status: 'verified', runtime }, after: { sequence: 2, score: 10, status: 'verified', runtime }, scoreChange: { delta: 10, notice: '' },
     files: [{ path: 'Main.java', beforePath: 'Old.java', afterPath: 'Main.java', before: 'before', after: 'after' }, { path: 'Deleted.java', beforePath: 'Deleted.java', afterPath: null, before: 'deleted', after: null }] };
   const requests = [];
+  let approveBatch = false;
   global.window = { classTime: { invoke: async (channel, payload) => {
     requests.push({ channel, payload });
     if (channel === 'teacher:gradebook') return data;
+    if (channel === 'window:confirm') return approveBatch;
+    if (channel === 'teacher:regrade') return { status: payload.id === 'r1' ? 'unavailable' : 'verified' };
     if (channel === 'teacher:compare') return comparison;
     if (channel === 'teacher:submission-detail') return detail;
     if (channel === 'teacher:submission-export') return { path: 'x.classresult' };
@@ -99,6 +102,19 @@ test('성적 관리는 대시보드·학생 관리·제출 기록·통계 화면
   await click(host.find(node => node.textContent === '이 시점 복원용 파일 저장'));
   assert.deepEqual(requests.at(-1), { channel: 'teacher:submission-export', payload: { id: 'r2' } });
   await click(host.find(node => node.textContent === '제출 기록으로 돌아가기'));
+  const batchHost = new Element('main'); await renderGradebook(batchHost, monaco);
+  await click(batchHost.find(node => node.textContent === '검색 결과 전체 선택'));
+  batchHost.find(node => node.attributes['aria-label'] === '일괄 재채점 기준').value = 'current';
+  const batchButton = batchHost.find(node => node.textContent === '선택 제출 일괄 재채점');
+  const requestStart = requests.length;
+  await click(batchButton);
+  assert.equal(requests.slice(requestStart).filter(request => request.channel === 'teacher:regrade').length, 0, '취소 시 재채점하지 않음');
+  approveBatch = true;
+  await click(batchButton);
+  assert.deepEqual(requests.slice(requestStart).filter(request => request.channel === 'teacher:regrade').map(request => request.payload), [
+    { id: 'r2', workspaceId: 'workspace-test', currentCriteria: true, revision: 7 },
+    { id: 'r1', workspaceId: 'workspace-test', currentCriteria: true, revision: 7 }
+  ]);
   data.records = Array.from({ length: 123 }, (_, index) => ({ ...data.records[0], id: `bulk-${index}`, sequence: 123 - index, score: index }));
   const bulk = new Element('main'); await renderGradebook(bulk, monaco);
   const cards = () => bulk.all(node => node.tag === 'article' && node.children.some(child => child.className === 'result-summary'));
