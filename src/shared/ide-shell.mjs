@@ -305,7 +305,11 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     aiPanel.hidden = true;
     applyLayout();
     return {
-      setDocked(value) { aiPanelDocked = !!value; applyLayout(); },
+      setDocked(value) {
+        if (studentPane && value && !aiPanelDocked && aiPanelVisible) rightPane = 'ai';
+        aiPanelDocked = !!value;
+        applyLayout();
+      },
       setVisible(value, { activate = true } = {}) {
         const wasVisible = aiPanelVisible;
         aiPanelVisible = !!value;
