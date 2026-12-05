@@ -178,7 +178,7 @@ test('학생: 비코딩 문제 설명과 답안은 중앙에 있고 정답 오�
   t.after(() => Object.assign(global, original));
   const { newSession } = require('../core/learning.cjs');
   const w = createWorkspace();
-  w.lessons.push({ id: 'l', title: '수업', settings: {}, problems: [{ id: 'short', type: 'short-answer', title: '변수',
+  w.lessons.push({ id: 'l', title: '수업', settings: {}, problems: [{ id: 'short', type: 'short', title: '변수',
     description: '변수의 자료형을 입력하세요.', points: 10, settings: {}, files: [], tests: [],
     quiz: { answers: ['int'] } }] });
   const workspace = normalizeWorkspace(w), problem = workspace.lessons[0].problems[0];
