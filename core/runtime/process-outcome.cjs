@@ -20,4 +20,12 @@ function succeeded(result) {
   return result.exitCode === 0 && !result.error && !result.timedOut && !result.overflow
     && !result.canceled && !result.cpuLimited && !result.memoryLimited;
 }
-module.exports = { succeeded };
+/** @typedef {'normal'|'stopped'|'cpu-limit'|'memory-limit'|'idle-timeout'|'output-limit'|'build-failed'|'error'} ExitReason */
+/** @param {ProcessOutcome} result @param {ExitReason|null} [requestedReason] @returns {{reason: ExitReason, message?: string}} */
+function describeExit(result, requestedReason = null) {
+  const reason = requestedReason || (result.cpuLimited ? 'cpu-limit' : result.memoryLimited ? 'memory-limit'
+    : result.canceled ? 'stopped' : result.overflow ? 'output-limit' : result.error || result.timedOut ? 'error' : 'normal');
+  const message = result.error || (reason === 'error' && result.timedOut ? '실행 시간 제한을 초과했습니다.' : '');
+  return { reason, ...(message ? { message } : {}) };
+}
+module.exports = { succeeded, describeExit };
