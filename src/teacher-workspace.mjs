@@ -880,7 +880,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       publishing = true;
       try {
         await flushWorkspace();
-        const { revision, issues, lessonCount, problemCount } = await api.invoke('workspace:publish-check');
+        const { revision, issues, lessonCount, problemCount, referenceCheck } = await api.invoke('workspace:publish-check');
         clear(publication);
         publication.hidden = !issues.length;
         if (issues.length) {
@@ -903,9 +903,10 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           return;
         }
         if (!await confirmAction('학생용 수업 파일을 만들까요?', '저장 위치 선택', {
-          detail: `「${w.title}」 전체 · 수업 ${lessonCount}개 · 문제 ${problemCount}개 · v${revision}\n파일을 저장한 뒤 학생에게 공유하세요.`
+          detail: `「${w.title}」 전체 · 수업 ${lessonCount}개 · 문제 ${problemCount}개 · v${revision}\n파일을 저장한 뒤 학생에게 공유하세요.${referenceCheck ? `\n\n완성 코드 자동 검증: ${referenceCheck.automatic}개 (2회 반복)\n자동 검증 제외: ${referenceCheck.skipped.length}개${referenceCheck.skipped.length ? '\n' + referenceCheck.skipped.slice(0, 8).map(item=>item.label + ' · ' + item.reason).join('\n') + (referenceCheck.skipped.length > 8 ? '\n외 ' + (referenceCheck.skipped.length - 8) + '개' : '') + '\n제외된 문제는 교사가 별도로 확인해야 합니다.' : ''}` : ''}`
         })) return;
         await flushWorkspace();
+        if (referenceCheck?.automatic) toast('완성 코드를 반복 채점하여 배포 기준을 확인합니다.', 'info');
         await api.invoke('workspace:publish', { revision });
       } finally { publishing = false; }
     };

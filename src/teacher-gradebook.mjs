@@ -220,8 +220,8 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
   const byStudent = new Map(data.students.map(student => [student.id, []]));
   for (const record of data.records) byStudent.get(record.studentId)?.push(record); // records arrive newest first
   // The submission that counts (core/gradebook.cjs records: the newest one signed with the student's key).
-  const latestOf = id => byStudent.get(id)?.find(record => record.official) || byStudent.get(id)?.[0] || null;
-  const scored = data.records.filter(record => Number.isFinite(record.score));
+  const latestOf = id => byStudent.get(id)?.find(record => record.official) || null;
+  const scored = data.records.filter(record => !record.identityPending && record.signature !== 'key-changed' && Number.isFinite(record.score));
   const latestScored = data.students.map(s => latestOf(s.id)).filter(record => record && Number.isFinite(record.score));
   const average = latestScored.length ? Math.round(10 * latestScored.reduce((sum, r) => sum + r.score, 0) / latestScored.length) / 10 : null;
   const maxScore = problems.reduce((sum, p) => sum + (Number(p.points) || 0), 0);
@@ -421,7 +421,7 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
   for (const record of data.records) {
     const item = el('article', `result-card gradebook-record status-${record.status}`), summary = el('header', 'result-summary');
     summary.append(el('strong', '', `${record.profile.name} · 제출 ${record.sequence}`),
-      el('span', '', Number.isFinite(record.score) ? `공식 ${record.score}점${record.summary ? ` / ${record.summary.maxScore}점` : ''}` : '점수 미확정'),
+      el('span', '', Number.isFinite(record.score) ? `${record.identityPending || record.signature === 'key-changed' ? '채점 결과(미반영)' : '공식'} ${record.score}점${record.summary ? ` / ${record.summary.maxScore}점` : ''}` : '점수 미확정'),
       badge(statusLabel(record.status), statusTone(record.status)),
       badge(...(SIGNATURE[record.signature] || SIGNATURE.unsigned)),
       // Text aimed at an AI grader, or hidden control characters, in the student's work (core/ai-guard.cjs).

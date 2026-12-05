@@ -216,10 +216,12 @@ test('평가 제출은 교사 본인 확인 후에만 공식 성적에 반영되
   const book = new Gradebook(':memory:'); t.after(() => book.close());
   const { authority, imported } = fixture(), a = 'key-a', b = 'key-b';
   const add = (id, key) => book.add({...imported, manifest:{...imported.manifest,id}, signer:key ? {id:'s',publicKey:key}:null},authority.id,{requiresIdentityConfirmation:true});
-  add('a',a); assert.equal(book.records()[0].identityPending,true); assert.equal(book.records()[0].official,false);
+  add('a',a); book.recordVerification('a',{status:'verified',score:20});
+  assert.equal(book.records()[0].identityPending,true); assert.equal(book.records()[0].official,false);
+  assert.equal(book.exportRows('all')[1][6],''); assert.match(book.exportRows('latest')[1][7],/본인 확인 대기/);
   const { identity } = require('../core/gradebook.cjs');
   book.confirmStudentIdentity('s',a,identity(book.students()[0]));
-  assert.equal(book.records()[0].official,true);
+  assert.equal(book.records()[0].official,true); assert.equal(book.exportRows('latest')[1][6],20);
   book.resetStudentKey('s'); assert.equal(book.records()[0].signature,'key-changed'); assert.equal(book.records()[0].official,false);
   assert.equal(add('revoked',a).signature,'key-changed'); assert.equal(book.students()[0].publicKey,undefined);
   add('b',b); assert.equal(book.records()[0].official,false);

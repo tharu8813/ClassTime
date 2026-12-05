@@ -1,0 +1,67 @@
+'use strict';
+const { resolveSettings, isInternalSwing } = require('./workspace.cjs');
+const { isQuiz } = require('./quiz.cjs');
+const { compare } = require('./java-engine.cjs');
+
+function referencePlan(workspace) {
+  const checks = [], skipped = [];
+  for (const lesson of workspace.lessons) for (const problem of lesson.problems) {
+    if (isQuiz(problem) || problem.deferredGrading) continue;
+    const settings = resolveSettings(workspace, lesson, problem);
+    const item = { lessonId: lesson.id, problemId: problem.id, label: lesson.title + ' → ' + problem.title };
+    if (!Object.keys(problem.referenceCode || {}).length) { skipped.push({...item, reason: '교사 완성 코드 없음'}); continue; }
+    if (problem.externalIde?.enabled || isInternalSwing(problem, settings.language) || problem.tests.some(test => test.database || test.type === 'gui')) {
+      skipped.push({...item, reason: '외부 IDE·GUI·DB는 별도 교사 확인 필요'}); continue;
+    }
+    if (!problem.tests.length) { skipped.push({...item, reason: '테스트 없음'}); continue; }
+    const files = problem.files.map(file => ({...file, content: Object.hasOwn(problem.referenceCode, file.id) ? problem.referenceCode[file.id] : file.content}));
+    checks.push({ ...item, lesson, problem, settings, files });
+  }
+  return { checks, skipped };
+}
+function detailMap(result, tests) {
+  if (!Array.isArray(result?.details) || result.details.length !== tests.length) throw new Error('테스트별 채점 결과를 확인할 수 없습니다.');
+  const byId = new Map(result.details.map(detail => [detail.id, detail]));
+  if (byId.size !== tests.length || tests.some(t => !byId.has(t.id))) throw new Error('테스트 결과 ID가 일치하지 않습니다.');
+  return byId;
+}
+function changedOutcome(first, second, tests, settings) {
+  if (first.passed !== second.passed || first.score !== second.score || first.available !== second.available) return true;
+  if (first.runtime?.version !== second.runtime?.version || first.runtime?.toolchainId !== second.runtime?.toolchainId) return true;
+  const a = detailMap(first, tests), b = detailMap(second, tests);
+  return tests.some(test => {
+    const x=a.get(test.id), y=b.get(test.id);
+    return ['passed','stage','exitCode','timedOut','overflow','canceled'].some(key => x[key] !== y[key]) ||
+      (test.type === 'console' && !compare(x.stdout || '', y.stdout || '', settings.comparison));
+  });
+}
+async function validateReferences(workspace, { run, signal } = {}) {
+  const { checks, skipped } = referencePlan(workspace), results = [], issues = [];
+  for (const item of checks) {
+    const {lessonId,problemId,label,lesson,problem,settings,files} = item;
+    const base = {lessonId,problemId,label};
+    try {
+      if (signal?.aborted) throw new Error('배포 전 검증을 취소했습니다.');
+      const first = await run({workspace,lesson,problem,settings,files,signal});
+      if (signal?.aborted) throw new Error('배포 전 검증을 취소했습니다.');
+      const second = await run({workspace,lesson,problem,settings,files,signal});
+      if (signal?.aborted) throw new Error('배포 전 검증을 취소했습니다.');
+      for (const r of [first,second]) {
+        if (!r?.available || r.infrastructure || r.details?.some(t=>t.error || t.canceled)) throw new Error('실행 환경 또는 채점 오류: 교사 완성 코드 검증 불가');
+        detailMap(r,problem.tests);
+      }
+      if (changedOutcome(first,second,problem.tests,settings)) throw new Error('반복 채점 결과 불일치: 비결정적 테스트 또는 실행 환경을 확인하세요.');
+      const byId = detailMap(first,problem.tests);
+      const required = problem.tests.some(test=>test.required) ? problem.tests.filter(test=>test.required) : problem.tests;
+      if (!first.passed || !required.every(test=>byId.get(test.id).passed === true)) throw new Error('교사 완성 코드가 필수 테스트 또는 통과 기준을 충족하지 못했습니다.');
+      results.push({...base, status:'passed', runs:2, score:first.score, runtime:first.runtime ? {language:first.runtime.language, version:first.runtime.version, toolchainId:first.runtime.toolchainId} : null,
+        optionalFailed:problem.tests.filter(test=>!test.required && !byId.get(test.id).passed).length});
+    } catch(error) {
+      issues.push({...base, section:'tests', message:label + ' → ' + error.message});
+      results.push({...base,status:'failed'});
+      if (signal?.aborted) break;
+    }
+  }
+  return { results, skipped, issues };
+}
+module.exports = { referencePlan, validateReferences };

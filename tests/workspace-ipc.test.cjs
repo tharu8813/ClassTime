@@ -240,3 +240,22 @@ test('외부 IDE Java/C#의 완성 코드는 실제 채점 프로젝트를 따�
   assert.ok(files.some(file => file.path === 'Form1.Designer.cs'));
   assert.ok(files.every(file => !file.path.endsWith('.csproj')));
 });
+
+test('배포 전 교사 완성 코드 실패 시 학생 파일과 배포 기록을 만들지 않는다', async t => {
+  const { DatabaseSync } = require('node:sqlite');
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-publish-preflight-'));
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const filename=path.join(dir,'teacher.classworkspace'),target=path.join(dir,'student.classtime');
+  let selected=filename, calls=0; const handlers=new Map();
+  registerWorkspaceHandlers({handle:(name,handler)=>handlers.set(name,handler)},{
+    showSaveDialog:async()=>({canceled:false,filePath:selected})
+  },()=>({}),null,{judge:async({tests,files})=>{calls++;assert.equal(files[0].content,'teacher');return {available:true,passed:false,score:0,details:tests.map(t=>({id:t.id,passed:false,stdout:'wrong',exitCode:0}))};}});
+  const created=await handlers.get('workspace:create')();
+  created.workspace.lessons=[{id:'l',title:'수업',settings:{},problems:[{id:'p',title:'문제',description:'',type:'console',points:10,settings:{},files:[{id:'f',path:'Main.java',content:'starter',readOnly:false}],referenceCode:{f:'teacher'},tests:[{id:'t',type:'console',input:'',expectedOutput:'answer',weight:1,required:true}]}]}];
+  handlers.get('workspace:save')(null,created);
+  selected=target;
+  await assert.rejects(handlers.get('workspace:publish')(),/통과 기준/);
+  assert.equal(calls,2);await assert.rejects(fs.access(target),{code:'ENOENT'});
+  const db=new DatabaseSync(filename,{readOnly:true});
+  try{assert.equal(db.prepare('SELECT count(*) AS count FROM deployments').get().count,0);}finally{db.close();}
+});

@@ -202,17 +202,17 @@ class Gradebook {
     const records = this.records();
     const status = { verified: '검증 완료', unavailable: '검증 불가', 'pending-verification': '검증 대기' };
     const row = (student, record) => {
-      const approved = student.status === 'approved' && record?.studentId === student.id;
+      const approved = student.status === 'approved' && record?.studentId === student.id && !record.identityPending && record.signature !== 'key-changed';
       const sum = record?.summary;
       return [student.className, student.number, student.name, student.status === 'approved' ? '등록' : '미등록',
         record?.sequence ?? '', record?.receivedAt ?? '', approved && Number.isFinite(record.score) ? record.score : '',
-        record ? (record.status !== 'verified' && approved && Number.isFinite(record.score) ? '이전 공식 점수 유지 · ' : '') + (status[record.status] || '상태 확인 필요') : '제출 없음', record?.id ?? '',
+        record ? (record.identityPending ? '본인 확인 대기 · 성적 미반영' : record.signature === 'key-changed' ? '서명 키 불일치 · 성적 미반영' : (record.status !== 'verified' && approved && Number.isFinite(record.score) ? '이전 공식 점수 유지 · ' : '') + (status[record.status] || '상태 확인 필요')) : '제출 없음', record?.id ?? '',
         sum?.total ?? '', sum?.attempted ?? '', sum?.correct ?? '', sum?.wrong ?? ''];
     };
     const rows = [['반', '번호', '이름', '학생 상태', '제출 순번', '접수일', '공식 점수', '검증 상태', '제출 ID', '전체 문제', '푼 문제', '맞은 문제', '틀린 문제']];
     if (scope === 'latest') {
       for (const student of students.filter(s => s.status === 'approved').sort((a, b) => a.className.localeCompare(b.className, 'ko', { numeric: true }) || a.number.localeCompare(b.number, 'ko', { numeric: true }))) {
-        rows.push(row(student, records.find(record => record.studentId === student.id && record.official)));
+        rows.push(row(student, records.find(record => record.studentId === student.id && record.official) || records.find(record => record.studentId === student.id)));
       }
     } else for (const record of records) rows.push(row(profiles.get(record.studentId) || { ...record.profile,
       status: record.status === 'rejected' || profiles.get(record.profileId)?.status === 'rejected' ? 'rejected' : 'pending' }, record));
