@@ -62,10 +62,10 @@ function normalizeExternalIde(value) {
   check(typeof (value.enabled ?? false) === 'boolean' && typeof (value.editInClassTime ?? false) === 'boolean', '외부 IDE 설정 값 오류');
   check(value.projectName === undefined || value.projectName === '' || (text(value.projectName, 64) && PROJECT_NAME.test(value.projectName)), '프로젝트 이름은 문자·숫자·밑줄 64자 이내이며 문자나 밑줄로 시작해야 합니다.');
   check(Number.isInteger(java.compliance) && java.compliance >= 8 && java.compliance <= 99 && typeof java.windowBuilder === 'boolean', 'Eclipse 프로젝트 설정 오류');
-  check(['v4.7.2', 'v4.8', 'v4.8.1'].includes(csharp.framework) && ['student', 'provided'].includes(csharp.efModel), 'Visual Studio 프로젝트 설정 오류');
+  check(['v4.7.2', 'v4.8', 'v4.8.1'].includes(csharp.framework) && ['student', 'provided'].includes(csharp.efModel) && (csharp.projectType === undefined || ['console', 'windows-forms'].includes(csharp.projectType)), 'Visual Studio 프로젝트 설정 오류');
   check(['none', 'mysql', 'mssql'].includes(database.engine) && (database.name === '' || (text(database.name, 64) && /^[\p{L}\p{N}_]+$/u.test(database.name))), 'DB 설정 오류');
   return { enabled: value.enabled ?? false, editInClassTime: value.editInClassTime ?? false, projectName: value.projectName ?? '',
-    java: { compliance: java.compliance, windowBuilder: java.windowBuilder }, csharp: { framework: csharp.framework, efModel: csharp.efModel },
+    java: { compliance: java.compliance, windowBuilder: java.windowBuilder }, csharp: { framework: csharp.framework, efModel: csharp.efModel, ...(csharp.projectType === undefined ? {} : { projectType: csharp.projectType }) },
     database: normalizeDatabaseDefinition(database) };
 }
 // Competition DB definition (docs/COMPETITION_DESIGN.md §4): the teacher's DDL, the structure the
@@ -159,6 +159,13 @@ function normalizeWorkspace(raw) {
         check(p.learningObjectives === undefined || text(p.learningObjectives, 10000), '학습 목표 오류');
         check(p.difficulty === undefined || ['', 'beginner', 'intermediate', 'advanced'].includes(p.difficulty), '난이도 오류');
         const paths = new Set();
+        const folderKeys = new Set();
+        const projectFolders = list(p.projectFolders ?? [], 100, '프로젝트 폴더').map(folder => {
+          check(!quiz && validSourcePath(folder), '잘못된 프로젝트 폴더 경로');
+          const key = folder.toLowerCase();
+          check(!folderKeys.has(key), '중복 프로젝트 폴더'); folderKeys.add(key);
+          return folder;
+        });
         const referenceCode = {};
         check(p.referenceCode === undefined || (!quiz && record(p.referenceCode)), '완성 코드 형식 오류');
         return { id: id(p.id), title: title(p.title), description: p.description, type: p.type,
@@ -224,9 +231,11 @@ function normalizeWorkspace(raw) {
               expected: structuredClone(t.expected), isStatic: t.isStatic === true, expectedException: text(t.expectedException, 200) ? t.expectedException : '' };
           }),
           ...(quiz ? { quiz } : {}),
+          ...(projectFolders.length ? { projectFolders } : {}),
           files: list(quiz ? (p.files ?? []) : p.files, 100, '파일').map(f => {
             check(record(f) && validSourcePath(f.path), '잘못된 소스 상대 경로');
             const key = f.path.toLowerCase();
+            check(![...folderKeys].some(folder => folder === key || folder.startsWith(key + '/')), '파일과 프로젝트 폴더 경로 충돌');
             check(![...paths].some(other => other === key || other.startsWith(key + '/') || key.startsWith(other + '/')), '중복 파일 경로'); paths.add(key);
             check(text(f.content, 150000) && typeof f.readOnly === 'boolean', '소스 파일 내용/권한 오류');
             const fileId = id(f.id);
@@ -257,6 +266,7 @@ function normalizeWorkspace(raw) {
     check(usesDb || !problem.tests.some(t => t.database), 'DB 검사는 DB를 쓰는 외부 IDE 문제에서만 쓸 수 있습니다.');
     check(problem.externalIde?.enabled || !problem.tests.some(t => t.type === 'gui'), '화면 테스트는 외부 IDE(Eclipse·Visual Studio) 문제에서만 쓸 수 있습니다.');
     if (!problem.externalIde?.enabled) continue;
+    check(language !== 'csharp' || problem.externalIde.csharp.projectType !== 'console' || !problem.tests.some(t => t.type === 'gui'), 'C# 콘솔 프로젝트는 화면 테스트를 사용할 수 없습니다.');
     check(problem.tests.every(t => t.type === 'console' || t.type === 'gui'), '외부 IDE 문제는 콘솔 테스트와 화면 테스트만 쓸 수 있습니다. 메서드·JUnit 테스트를 지우세요.');
     check(language === 'java' || language === 'csharp', '외부 IDE 풀이는 Java(Eclipse)와 C#(Visual Studio) 문제만 지원합니다.');
   }

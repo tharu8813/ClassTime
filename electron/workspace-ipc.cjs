@@ -289,6 +289,14 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     } finally { execution = null; }
   }
   // Teacher preview of the generated Eclipse / Visual Studio project with the starter files.
+  ipcMain.handle('workspace:project-template', (_event, payload) => {
+    requireFile();
+    const projectType = payload?.projectType;
+    if (!['console', 'windows-forms'].includes(projectType) || typeof payload.title !== 'string' || payload.title.length > 150) throw new Error('프로젝트 템플릿 설정 오류');
+    const { projectName, csharpDefaults } = require('../core/external-ide/project.cjs');
+    const name = projectName({ title: payload.title }, 'csharp');
+    return { name, files: Object.entries(csharpDefaults(name, 'v4.7.2', projectType)).map(([path, content]) => ({ path, content })) };
+  });
   ipcMain.handle('workspace:external-ide', async (event, payload) => {
     if (!externalIde) throw new Error('외부 IDE 연동을 사용할 수 없습니다.');
     const { workspace } = openWorkspace(requireFile());

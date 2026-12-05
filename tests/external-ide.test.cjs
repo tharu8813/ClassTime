@@ -427,3 +427,25 @@ test('이 PC의 Eclipse와 javac로 가져오기 플러그인이 컴파일된다
   const jar = fs.readFileSync(path.join(dir, 'classtime.import_1.0.0.jar'));
   assert.ok(jar.length > 400); assert.ok(jar.includes(Buffer.from('ImportStartup.class'))); assert.ok(jar.includes(Buffer.from('plugin.xml')));
 });
+
+
+test('C# 콘솔 템플릿에는 화면 기본 파일이나 WinExe가 없으며 화면 템플릿에는 리소스가 있다', async t => {
+  const { ws, lesson, cs } = sample({ csharpIde: { csharp: { projectType: 'console' } } });
+  cs.projectFolders = ['Models', 'Services/Empty'];
+  const project = buildProject({ workspace: ws, lesson, problem: cs, sources: [] });
+  const csproj = file(project, 'MemberApp/MemberApp.csproj');
+  assert.match(csproj, /<OutputType>Exe<\/OutputType>/);
+  assert.doesNotMatch(csproj, /System\.Windows\.Forms|Form1/);
+  assert.match(file(project, 'MemberApp/Program.cs'), /Main\(string\[\] args\)/);
+  assert.ok(!project.files.some(f => /Form1/.test(f.path)));
+  const dir = tempDir(t); await materializeProject(project, dir);
+  assert.ok(fs.statSync(path.join(dir, 'MemberApp', 'Services', 'Empty')).isDirectory());
+  assert.deepEqual(normalizeWorkspace(ws).lessons[0].problems[1].projectFolders, cs.projectFolders);
+  const legacy = sample();
+  const gui = buildProject({ workspace: legacy.ws, lesson: legacy.lesson, problem: legacy.cs, sources: [] });
+  assert.match(file(gui, 'MemberApp/MemberApp.csproj'), /<OutputType>WinExe<\/OutputType>/);
+  assert.match(file(gui, 'MemberApp/MemberApp.csproj'), /EmbeddedResource Include="Form1\.resx"/);
+  assert.match(file(gui, 'MemberApp/Form1.resx'), /resmimetype/);
+  assert.throws(() => normalizeExternalIde({ csharp: { projectType: 'unknown' } }), /Visual Studio/);
+  cs.projectFolders = ['../outside']; assert.throws(() => normalizeWorkspace(ws), /프로젝트 폴더/);
+});
