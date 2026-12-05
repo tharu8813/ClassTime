@@ -208,7 +208,7 @@ function normalizeWorkspace(raw) {
               check(text(t.form, 200) && (t.form === '' || /^[\p{L}_$][\p{L}\p{N}_$]*(?:\.[\p{L}_$][\p{L}\p{N}_$]*)*$/u.test(t.form)), '화면 테스트의 폼 클래스 이름 오류');
               check(Array.isArray(t.steps) && t.steps.length > 0 && t.steps.length <= 100, '화면 테스트 단계는 1~100개여야 합니다.');
               const steps = t.steps.map(step => {
-                check(record(step) && ['set', 'click', 'read', 'message', 'answer', 'enabled', 'visible', 'count', 'doubleClick', 'wait', 'focus', 'close'].includes(step.action) && text(step.target ?? '', 200) && text(step.value ?? '', 10000), '화면 테스트 단계 형식 오류');
+                check(record(step) && ['set', 'click', 'read', 'message', 'answer', 'enabled', 'visible', 'count', 'doubleClick', 'wait', 'focus', 'close', 'key', 'formOpen', 'messageTitle'].includes(step.action) && text(step.target ?? '', 200) && text(step.value ?? '', 10000), '화면 테스트 단계 형식 오류');
                 check(!/[\x00-\x1f]/.test(step.target ?? ''), '컨트롤 이름에 줄바꿈·탭을 쓸 수 없습니다.');
                 return { action: step.action, target: (step.target ?? '').trim(), value: step.value ?? '' };
               });
