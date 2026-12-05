@@ -54,6 +54,28 @@ function clip(text, max) {
   return value.length <= max ? value : `${value.slice(0, Math.max(0, max - 1))}…`;
 }
 
+// Keep newest messages in order, but bound even a single huge message.
+function fitHistory(list) {
+  const kept = []; let remaining = BUDGET;
+  for (let i = list.length - 1; i >= 0 && remaining > 4; i--) {
+    const message = list[i];
+    if (4 + estimateTokens(message.content) <= remaining) {
+      kept.unshift(message); remaining -= 4 + estimateTokens(message.content); continue;
+    }
+    if (kept.length) break;
+    // Binary search on characters because Korean and ASCII use different estimates.
+    let lo = 0, hi = message.content.length;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (4 + estimateTokens('…' + message.content.slice(-mid)) <= remaining) lo = mid;
+      else hi = mid - 1;
+    }
+    if (lo) kept.unshift({ ...message, content: '…' + message.content.slice(-lo) });
+    break;
+  }
+  return kept;
+}
+
 function compressHistory(history) {
   const list = normalize(history);
   const before = messageTokens(list);
@@ -61,7 +83,8 @@ function compressHistory(history) {
   if (list.length <= 2) {
     const clipped = list.map(message => ({ role: message.role, content: clip(message.content, 2000) }));
     const changed = clipped.some((message, index) => message.content !== list[index].content);
-    return { history: clipped, compressed: changed, ...usage(clipped) };
+    const fitted = fitHistory(clipped);
+    return { history: fitted, compressed: changed || fitted.length !== list.length, ...usage(fitted) };
   }
   const recent = list.slice(-2);
   const summary = clip(list.slice(0, -2).map(message => `${message.role === 'user' ? '교사' : 'AI'}: ${clip(message.content, 180)}`).join('\n'), 1600);
@@ -71,6 +94,7 @@ function compressHistory(history) {
     ...recent
   ];
   if (messageTokens(next) > BUDGET) next[0] = { role: 'user', content: `[이전 대화 요약]\n${clip(summary, 500)}` };
+  next = fitHistory(next);
   return { history: next, compressed: true, ...usage(next) };
 }
 
