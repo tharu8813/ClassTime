@@ -2,7 +2,7 @@ import { bindContextMenu, menuAction, buttonMenuAction, copyMenuAction } from '.
 import { el, action, clear } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 import { fileIcon } from './file-types.mjs';
-import { attachTreeActions } from './project-tree-actions.mjs';
+import { attachTreeActions, projectChevronSlot } from './project-tree-actions.mjs';
 import { attachProjectMove } from './project-move.mjs';
 
 // Paths are relative to the source root; never invent an extra src/ in the saved Java path.
@@ -65,7 +65,7 @@ export function createProjectTree(host, { title, language, files, folders, onFil
   const rootLabel = operations ? el('div', 'button subtle project-root-label project-editable-row') : action('', () => chooseFolder(''), 'button subtle project-root-label');
   if (operations) { rootLabel.tabIndex = 0; rootLabel.addEventListener('click', () => chooseFolder('')); }
   const rootName = el('span', '', language === 'java' ? 'src' : '프로젝트 루트');
-  rootLabel.append(svgIcon('folderOpen'), rootName, el('span', 'project-count', String(files.length)));
+  rootLabel.append(projectChevronSlot(), svgIcon('folderOpen', 'project-folder-icon'), rootName, el('span', 'project-count', String(files.length)));
   containers.set('', root); bindActions?.(rootLabel, rootName, { kind: 'folder', path: '' });
   mover?.destination(rootLabel, '');
   if (!operations) bindContextMenu(rootLabel, () => [buttonMenuAction(expand), buttonMenuAction(collapse)]);
@@ -93,6 +93,8 @@ export function createProjectTree(host, { title, language, files, folders, onFil
     const button = operations ? el('div', 'button subtle project-file project-editable-row') : action('', openFile, 'button subtle project-file');
     if (operations) { button.tabIndex = 0; button.setAttribute('role', 'button'); button.addEventListener('click', openFile); button.addEventListener('keydown', e => { if (e.target === button && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openFile(); } }); }
     const name = el('span', 'project-file-name', item.name);
+    // A form summary already owns the chevron slot; other files reserve the same width.
+    if (!form) button.append(projectChevronSlot());
     button.append(fileIcon(file.path, { form }), name);
     bindActions?.(button, name, { kind: 'file', path: file.path, id: file.id });
     if (file.readOnly) button.append(svgIcon('lock', 'file-readonly-icon'));
@@ -108,7 +110,7 @@ export function createProjectTree(host, { title, language, files, folders, onFil
       if (dir) {
       const details = branchFor(dir.path, parent), summary = el('summary', 'project-folder-row');
       const name = el('span', 'project-file-name', dir.name);
-      summary.append(svgIcon('right', 'project-chevron'), svgIcon(language === 'java' ? 'box' : 'folder', 'project-folder-icon'), name);
+      summary.append(projectChevronSlot(true), svgIcon(language === 'java' ? 'box' : 'folder', 'project-folder-icon'), name);
       bindActions?.(summary, name, { kind: 'folder', path: dir.path });
       summary.title = dir.path; folderRows.set(dir.path, summary);
       summary.addEventListener('click', () => chooseFolder(dir.path));
@@ -125,10 +127,10 @@ export function createProjectTree(host, { title, language, files, folders, onFil
         const key = 'form:' + item.file.path;
         const details = branchFor(key, parent); details.classList.add('project-form-group');
         const summary = el('summary', 'project-form-row');
-        summary.append(svgIcon('right', 'project-chevron'));
+        summary.append(projectChevronSlot(true));
         const main = fileButton(item, summary, [...lineage, details], true);
         main.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); });
-        mover?.source(main, { kind: 'file', path: item.file.path, id: item.file.id });
+        mover?.source(summary, { kind: 'file', path: item.file.path, id: item.file.id });
         details.append(summary);
         const body = el('div', 'project-folder-children'); details.append(body);
         for (const child of item.children) fileButton(child, body, [...lineage, details]);

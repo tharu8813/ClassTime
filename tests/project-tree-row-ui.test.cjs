@@ -1,0 +1,81 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+class Element extends EventTarget {
+  constructor(tag) {
+    super(); this.tag = tag; this.children = []; this.value = ''; this.attributes = {}; this.scrollHeight = 0; this.clientHeight = 0;
+    const classes = () => new Set((this.className || '').split(/\s+/).filter(Boolean));
+    this.classList = {
+      contains: name => classes().has(name),
+      add: (...names) => { this.className = [...new Set([...classes(), ...names])].join(' '); },
+      remove: (...names) => { this.className = [...classes()].filter(name => !names.includes(name)).join(' '); },
+      toggle: (name, force) => { if (force ?? !classes().has(name)) this.classList.add(name); else this.classList.remove(name); }
+    };
+  }
+  append(...children) { for (const node of children) { this.children.push(node); node.parentElement = this; } }
+  replaceChildren() { this.children = []; }
+  setAttribute(key, value) { this.attributes[key] = String(value); if (key === 'class') this.className = String(value); }
+  querySelector(selector) { return this.all(node => selector.startsWith('.') && node.classList.contains(selector.slice(1)))[0] || null; }
+  all(predicate) { return [...(predicate(this) ? [this] : []), ...this.children.flatMap(node => node.all(predicate))]; }
+  contains(other) { return this.all(node => node === other).length > 0; }
+  closest(selector) {
+    const tags = selector.split(',').map(s => s.trim());
+    for (let node = this; node; node = node.parentElement) if (tags.includes(node.tag)) return node;
+    return null;
+  }
+}
+const makeEvent = (type, properties = {}) => Object.assign(new Event(type, { cancelable: true }), properties);
+
+test('교사용·학생용 탐색기에서 형제 행은 화살표 슬롯 하나만 갖고 폼 자식은 중첩 구조를 유지한다', async t => {
+  const original = global.document;
+  t.after(() => { global.document = original; });
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag) };
+  const { createProjectTree } = await import('../src/shared/project-tree.mjs');
+  const files = ['App.config','Form1.cs','Form1.Designer.cs','Form1.resx','Program.cs'].map((path,id)=>({path,id}));
+  for (const editable of [true,false]) {
+    const host = new Element('div');
+    const tree = createProjectTree(host, {title:'Project',language:'csharp',files,folders:['Properties'],onFile(){},...(editable ? {operations:{move(){}}} : {})});
+    const folder = host.querySelector('.project-folder-row');
+    const form = host.querySelector('.project-form-row');
+    const root = host.querySelector('.project-root-label');
+    assert.ok(folder.children[0].classList.contains('project-chevron'));
+    assert.ok(form.children[0].classList.contains('project-chevron'));
+    assert.ok(root.children[0].classList.contains('project-chevron-spacer'));
+    for (const id of [0,2,3,4]) assert.ok(tree.buttons.get(id).children[0].classList.contains('project-chevron-spacer'));
+    assert.ok(tree.buttons.get(1).children[0].classList.contains('project-type-icon'));
+    assert.equal(host.all(n=>n.classList.contains('reorder-grip')).length,0);
+    for (const row of [folder,form,tree.buttons.get(0),tree.buttons.get(4)]) assert.equal(!!row.draggable,editable);
+    for (const row of [root,tree.buttons.get(2),tree.buttons.get(3)]) assert.equal(!!row.draggable,false);
+  }
+});
+
+test('행 전체에서 드래그를 시작하고 대상 폴더에 드롭하면 실제 이동을 한 번 요청한다', async () => {
+  const { attachProjectMove } = await import('../src/shared/project-move.mjs');
+  const host = new Element('div'), row = new Element('div'), folder = new Element('summary');
+  host.append(row,folder);
+  const target = {kind:'file',id:'f',path:'Main.java'}, moves = [];
+  let enabled = true;
+  const mover = attachProjectMove(host,{move(...args){moves.push(args);}},()=>enabled);
+  mover.source(row,target); mover.destination(folder,'model');
+  const dataTransfer = {setData(){},effectAllowed:'',dropEffect:''};
+  row.dispatchEvent(makeEvent('dragstart',{dataTransfer}));
+  assert.equal(row.draggable,true);
+  assert.equal(row.classList.contains('reorder-source'),true);
+  folder.dispatchEvent(makeEvent('dragover',{dataTransfer,clientY:100}));
+  assert.equal(folder.classList.contains('project-drop-target'),true);
+  folder.dispatchEvent(makeEvent('drop',{dataTransfer}));
+  assert.deepEqual(moves,[[target,'model']]);
+  assert.equal(row.classList.contains('reorder-source'),false);
+  assert.equal(folder.classList.contains('project-drop-target'),false);
+  folder.dispatchEvent(makeEvent('drop',{dataTransfer}));
+  assert.equal(moves.length,1);
+  enabled=false;
+  const blocked=makeEvent('dragstart',{dataTransfer}); row.dispatchEvent(blocked);
+  assert.equal(blocked.defaultPrevented,true);
+  assert.equal(row.classList.contains('reorder-source'),false);
+  enabled=true;
+  row.dispatchEvent(makeEvent('dragstart',{dataTransfer}));
+  row.dispatchEvent(makeEvent('dragend'));
+  assert.equal(row.classList.contains('reorder-source'),false);
+});

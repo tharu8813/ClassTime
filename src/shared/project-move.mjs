@@ -1,4 +1,4 @@
-import { el, showError } from './dom.mjs';
+import { showError } from './dom.mjs';
 import { parentPath } from './project-path-actions.mjs';
 
 export function canDropProjectItem(source, destination) {
@@ -21,21 +21,23 @@ export function attachProjectMove(host, operations, enabled) {
   };
   return {
     source(row, target) {
-      const grip = el('span', 'reorder-grip', '⠿');
-      grip.title = '다른 폴더 또는 프로젝트 루트로 이동';
-      grip.draggable = true; grip.setAttribute('aria-hidden', 'true');
-      row.prepend(grip);
-      grip.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); });
-      grip.addEventListener('dragstart', e => {
+      row.draggable = true;
+      row.classList.add('project-draggable-row');
+      // The entire row is draggable, but embedded controls remain independently clickable/editable.
+      const isControl = node => !!node?.closest?.('button, input, select, textarea, [contenteditable="true"]');
+      let startedOnControl = false;
+      row.addEventListener('pointerdown', e => { startedOnControl = isControl(e.target); }, true);
+      row.addEventListener('pointerup', () => { startedOnControl = false; }, true);
+      row.addEventListener('dragstart', e => {
         e.stopPropagation();
-        if (!enabled() || !e.dataTransfer) { e.preventDefault(); return; }
+        if (startedOnControl || isControl(e.target) || !enabled() || !e.dataTransfer) { e.preventDefault(); startedOnControl = false; return; }
         reset(); dragging = { row, target };
         e.dataTransfer.effectAllowed = 'move';
         e.dataTransfer.setData('application/x-classtime-project-move', target.path);
         e.dataTransfer.setData('text/plain', target.path);
         row.classList.add('reorder-source');
       });
-      grip.addEventListener('dragend', reset);
+      row.addEventListener('dragend', () => { startedOnControl = false; reset(); });
     },
     destination(row, path, expand) {
       const accepts = () => dragging && enabled() && canDropProjectItem(dragging.target, path);
