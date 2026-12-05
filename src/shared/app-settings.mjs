@@ -1,5 +1,5 @@
 import { api, el, action, clear, toast, confirmAction } from './dom.mjs';
-import { IDE_DEFAULTS, FONT_FAMILIES, EDITOR_LANGUAGES, EDITOR_LANGUAGE_LABELS, COLOR_KEYS, normalizeColor, readIdeSettings, writeIdeSettings, SHORTCUT_LABELS, shortcutIssues, validateShortcuts } from './ide-settings.mjs';
+import { IDE_DEFAULTS, FONT_FAMILIES, EDITOR_LANGUAGES, EDITOR_LANGUAGE_LABELS, COLOR_KEYS, JAVA_ECLIPSE_COLORS, normalizeColor, readIdeSettings, writeIdeSettings, SHORTCUT_LABELS, shortcutIssues, validateShortcuts } from './ide-settings.mjs';
 import { renderRuntimeSettings } from './runtime-settings.mjs';
 import { renderDbCheck } from './db-check.mjs';
 import { openStartupWizard } from './startup-wizard.mjs';
@@ -183,7 +183,7 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
   toggle(editor, 'minimap', '미니맵', '편집기 오른쪽에 코드 전체 축소 화면을 표시합니다.');
 
   const langCard = card(appearance, '언어별 스타일');
-  langCard.append(el('p', 'small-muted settings-lang-note', '글꼴·탭·문법 색은 언어마다 저장됩니다. 비운 값은 공통 설정을 따릅니다. C와 C++는 문법 색을 함께 씁니다.'));
+  langCard.append(el('p', 'small-muted settings-lang-note', '글꼴·탭·문법 색은 언어마다 저장됩니다. 비운 문법 색은 Java에서는 Eclipse 기본 색(밝은/어두운 테마), 그 외 언어에서는 공통 테마 색을 따릅니다. C와 C++는 문법 색을 함께 씁니다.'));
   const styles = structuredClone(settings.languageStyles);
   let langId = EDITOR_LANGUAGES[0];
   const langTabs = el('div', 'settings-language-tabs'), langPanel = el('div');
@@ -267,9 +267,18 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
       langPreview.style.lineHeight = style.lineHeight ? `${style.lineHeight}px` : '1.5';
     }
     clear(langPreview);
-    const fallback = previewColors[controls.get('theme').value] || previewColors['vs-dark'];
+    const theme = controls.get('theme').value;
+    const eclipse = langId === 'java' ? JAVA_ECLIPSE_COLORS[theme] : undefined;
+    const fallback = eclipse || previewColors[theme] || previewColors['vs-dark'];
     const chosen = key => normalizeColor(usesSharedColors() ? (styles.cpp[key] || styles.c[key]) : style[key]) || fallback[key];
-    const token = (text, key) => { const span = el('span', '', text); if (span.style) span.style.color = chosen(key); return span; };
+    const token = (text, key) => {
+      const span = el('span', '', text);
+      if (span.style) {
+        span.style.color = chosen(key);
+        if (key === 'keyword' && eclipse) span.style.fontWeight = eclipse.keywordStyle || 'normal';
+      }
+      return span;
+    };
     langPreview.append(token('int', 'keyword'), el('span', '', ' total = '), token('10', 'number'), el('span', '', '; '), token('// 점수', 'comment'));
   }
   function paintLanguageFields() {
