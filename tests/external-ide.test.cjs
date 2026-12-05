@@ -425,6 +425,8 @@ test('가져오기 결과 판정·안내 위치·플러그인 묶음', () => {
   assert.equal(parseImportResult(''), null);
   const placed = coachBounds({ x: 100, y: 40, width: 1400, height: 900 }, { width: 420, height: 280 });
   assert.equal(placed.x, 100 + 1400 - 420 - 16); assert.equal(placed.y, 56); assert.equal(placed.width, 420);
+  assert.deepEqual(coachBounds({ x: 100, y: 40, width: 1400, height: 900 }, { width: 420, height: 280 }, 'left'), { x: 116, y: 56, width: 420, height: 280 });
+  assert.equal(coachBounds({ x: -1920, y: 0, width: 1920, height: 1080 }, { width: 420, height: 280 }, 'left').x, -1904);
   const narrow = coachBounds({ x: 0, y: 0, width: 200, height: 200 }, { width: 420, height: 100 });
   assert.equal(narrow.x, 16);
   const jar = zipStore([{ name: 'META-INF/MANIFEST.MF', data: 'Bundle-SymbolicName: classtime.import\r\n' }, { name: 'plugin.xml', data: '<plugin/>' }]);
