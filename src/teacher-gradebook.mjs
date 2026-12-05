@@ -422,6 +422,10 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
         record.status === 'verified' ? `공식 점수 ${scoreLabel(record.previousScore)} → ${scoreLabel(record.score)}`
           : `최근 채점 실패 · 이전 공식 점수 ${scoreLabel(record.previousScore)} 유지`));
     } else if (record.status !== 'pending-verification') item.append(el('p', 'small-muted', '최근 채점 기준 정보 없음'));
+    if (record.status !== 'verified' && record.scoreBreakdown) {
+      const b = record.scoreBreakdown;
+      item.append(el('p', 'small-muted', `이번 채점 확정 부분 ${b.confirmedScore} / ${b.confirmedMaxScore}점 · 미확정 배점 ${b.pendingMaxScore}점 · 추후 채점 ${b.deferred}개 · 환경 오류 ${b.unavailable}개 (최종 점수 아님)`));
+    }
     const compare = labeled('코드 비교 대상으로 선택'); compare.input.type = 'checkbox';
     compare.input.addEventListener('change', () => { if (compare.input.checked) selected.add(record.id); else selected.delete(record.id); });
     const buttons = el('div', 'gradebook-row-actions');

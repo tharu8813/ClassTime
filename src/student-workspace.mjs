@@ -142,6 +142,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
   });
   // Layout shortcuts are registered once so re-rendering a problem never stacks listeners.
   window.addEventListener('keydown', event => {
+    if (event.isComposing || event.keyCode === 229 || event.repeat || event.defaultPrevented || document.querySelector?.('dialog[open]')) return;
     if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key === ',' && !event.defaultPrevented) {
       event.preventDefault(); openAppSettings({ role: 'student' }); return;
     }
@@ -337,9 +338,9 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     ide.setPanelAvailable('diagnostics', codeProblem);
     ide.setPanelAvailable('tests', !noLocalCheck);
     let refreshMenus = null;
-    const canExecute = checking => !busy && !ideEditing && !runConsole?.running && !!session.progress[problemId]?.unlocked && !session.progress[problemId]?.currentPassed && (checking ? !noLocalCheck : codeProblem);
+    const canExecute = (checking, { readingComplete = false } = {}) => !disposed && !busy && !ideEditing && !runConsole?.running && !!session.progress[problemId]?.unlocked && !session.progress[problemId]?.currentPassed && (checking ? (!theory || readingComplete) && !noLocalCheck : codeProblem);
     const canStop = () => codeProblem && !!runConsole?.running;
-    const canChangeProblem = () => !busy && !ideEditing && !runConsole?.running;
+    const canChangeProblem = () => !disposed && !busy && !ideEditing && !runConsole?.running;
     const projectFiles = (session.projects?.[problemId]?.files || []).map(file => ({ ...file, id: `project:${file.path}`, readOnly: true }));
     for (const file of projectFiles) if (!problem.files.some(item => item.path === file.path)) problem.files.push(file);
     function record(kind, title, text) {
@@ -620,8 +621,8 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       });
     } else consoleView.append(output);
 
-    async function execute(checking) {
-      if (!canExecute(checking)) return;
+    async function execute(checking, options) {
+      if (!canExecute(checking, options)) return;
       if (!checking && runConsole) { ide.showPanelTab('console'); return runConsole.run(); }
       busy = true;
       if (checking) setFeedback('checking');
@@ -740,10 +741,10 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         end.setAttribute('aria-hidden', 'true');
         pane.append(end);
         const completeReading = async () => {
-          if (disposed || busy) return;
+          if (!canExecute(true, { readingComplete: true })) return;
           state.textContent = '읽기 완료를 저장하는 중입니다.';
           changed({ id: answerFileId(problem), content: answerContent(['read']) });
-          try { await execute(true); }
+          try { await execute(true, { readingComplete: true }); }
           catch (error) {
             state.textContent = '읽기 완료를 저장하지 못했습니다. ';
             state.append(action('다시 시도', completeReading, 'button subtle compact'));
@@ -993,8 +994,8 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     // --- menus and status ----------------------------------------------
     refreshMenus = () => ide.setMenus([
       { label: '파일', icon: 'file', items: [
-        { label: '코드 저장', icon: 'save', shortcut: readIdeSettings().shortcuts.save, run: saveNow },
-        { label: '제출 파일 만들기', icon: 'export', run: () => submit.click(), disabled: preview || !canChangeProblem() },
+        { label: '코드 저장', icon: 'save', shortcutKey: 'save', shortcut: readIdeSettings().shortcuts.save, run: saveNow },
+        { label: '제출 파일 만들기', icon: 'export', run: () => submit.click(), disabled: () => preview || !canChangeProblem() },
         { separator: true },
         { label: '수업 업데이트 (선생님의 새 파일)…', icon: 'import', disabled: preview, run: async () => {
           if (!canChangeProblem()) return;
@@ -1011,11 +1012,11 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         { label: preview ? '미리보기 닫기' : '다른 수업 파일 열기 / 닫기', run: async () => { if (!canChangeProblem()) return; if (preview) window.close(); else await home(); } }
       ] },
       ...(!theory ? [{ label: '실행', icon: 'play', items: [
-        ...(codeProblem ? [{ label: '코드 실행', icon: 'play', disabled: !canExecute(false), shortcut: shortcuts.run, run: () => execute(false) }] : []),
-        ...(manualCheck ? [{ label: checkLabel, icon: 'check', disabled: !canExecute(true), shortcut: shortcuts.check, run: () => execute(true) }] : []),
-        { label: '처음부터 다시 풀기…', disabled: !canChangeProblem(), run: () => reopen(true) },
-        ...(runConsole?.supportsRebuild ? [{ label: '다시 빌드 후 실행', disabled: !canExecute(false), shortcut: 'Ctrl+F5', run: () => { if (!canExecute(false)) return; ide.showPanelTab('console'); runConsole.run({ rebuild: true }); } }] : []),
-        ...(codeProblem ? [{ label: '실행 중지', icon: 'stop', disabled: !canStop(), shortcut: shortcuts.stop, run: () => { if (canStop()) return runConsole.stop(); } },
+        ...(codeProblem ? [{ label: '코드 실행', icon: 'play', disabled: () => !canExecute(false), shortcutKey: 'run', shortcut: shortcuts.run, run: () => execute(false) }] : []),
+        ...(manualCheck ? [{ label: checkLabel, icon: 'check', disabled: () => !canExecute(true), shortcutKey: 'check', shortcut: shortcuts.check, run: () => execute(true) }] : []),
+        { label: '처음부터 다시 풀기…', disabled: () => !canChangeProblem(), run: () => reopen(true) },
+        ...(runConsole?.supportsRebuild ? [{ label: '다시 빌드 후 실행', disabled: () => !canExecute(false), shortcut: 'Ctrl+F5', run: () => { if (!canExecute(false)) return; ide.showPanelTab('console'); runConsole.run({ rebuild: true }); } }] : []),
+        ...(codeProblem ? [{ label: '실행 중지', icon: 'stop', disabled: () => !canStop(), shortcutKey: 'stop', shortcut: shortcuts.stop, run: () => { if (canStop()) return runConsole.stop(); } },
         { separator: true }, { label: '실행 환경 관리…', run: () => openAppSettings({ role: 'student', focus: 'runtime' }) }] : [])
       ] }] : []),
       { label: '보기', icon: 'panel', items: [
@@ -1026,7 +1027,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         { separator: true },
         { label: '사이드바 표시/숨기기', shortcut: 'Ctrl+B', run: ide.toggleSidebar },
         { label: '패널 표시/숨기기', shortcut: 'Ctrl+J', run: ide.togglePanel },
-        { label: '명령 팔레트', shortcut: 'Ctrl+Shift+P', run: () => ide.openPalette() },
+        { label: '명령 팔레트', shortcutKey: 'palette', shortcut: 'Ctrl+Shift+P', run: () => ide.openPalette() },
         { label: '사이드바 좌우 이동', run: () => { ide.dockSidebar(ide.settings.panelSide === 'left' ? 'right' : 'left'); } },
         { separator: true },
         { label: '집중 모드 전환', run: () => ide.toggleStudentFocus() },

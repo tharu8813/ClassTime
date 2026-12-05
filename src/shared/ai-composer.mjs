@@ -14,7 +14,11 @@ export function createAiComposer({
   composer.append(...beforeInput, input);
   if (status) composer.append(status);
   if (controls) composer.append(controls);
-  if (contextMeter) composer.append(contextMeter);
+  if (contextMeter) {
+    const details = el('details', 'aia-context-details');
+    details.append(el('summary', 'small-muted', 'AI 참고 분량'), contextMeter);
+    composer.append(details);
+  }
   return composer;
 }
 

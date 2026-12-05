@@ -101,7 +101,7 @@ export function validateShortcuts(shortcuts) {
 }
 // Window-level shortcut matching for commands that live outside Monaco (palette, panels).
 export function matchesShortcut(event, binding) {
-  if (!event || typeof binding !== 'string' || !SHORTCUT_PATTERN.test(binding)) return false;
+  if (!event || event.isComposing || event.keyCode === 229 || event.defaultPrevented || typeof binding !== 'string' || !SHORTCUT_PATTERN.test(binding)) return false;
   const parts = binding.split('+'), key = parts.at(-1), modifiers = new Set(parts.slice(0, -1));
   if (Boolean(event.ctrlKey || event.metaKey) !== modifiers.has('Ctrl')) return false;
   if (Boolean(event.shiftKey) !== modifiers.has('Shift')) return false;

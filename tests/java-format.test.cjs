@@ -207,3 +207,15 @@ test('grouped expressions preserve operator spacing without changing invocation 
   assert.equal(formatJava('if(a&&(b||c))\nF(a,(b+c));\nDone();'), 'if (a && (b || c))\n    F(a, (b + c));\nDone();');
   assert.equal(formatJava('x=!(a==b);'), 'x = !(a == b);');
 });
+
+test('C# 축자·보간·raw 문자열은 안전하지 않은 포매팅을 건너뛰고 Java CRLF는 유지한다', async () => {
+  const { formatJava, formatSafetyReason } = await import('../src/shared/java-format.mjs');
+  for (const source of ['class C { string s = @"C:\\temp"; }', 'class C { string s = $"x {1+2}"; }', 'class C { string s = """raw"""; }']) {
+    assert.ok(formatSafetyReason(source, 'csharp'));
+    assert.equal(formatJava(source, 4, 'csharp'), source);
+  }
+  const java = 'class Main {\r\nint x=1;\r\n}';
+  const formatted = formatJava(java, 4, 'java');
+  assert.match(formatted, /\r\n    int x = 1;/);
+  assert.equal(/(?<!\r)\n/.test(formatted), false);
+});
