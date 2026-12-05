@@ -66,3 +66,56 @@ test('phase 6: unsupported native tool calls are rejected instead of being silen
       { code: 'UNSUPPORTED_TOOL_CALLING' });
   }
 });
+
+test('phase 6: adapter capability is not model verification; actual usage is not an estimate', async () => {
+  const { modelCapabilities, reportedUsage } = require('../core/ai/model-contract.cjs');
+  assert.equal(modelCapabilities('ollama', 'model').nativeToolCalling, 'model-dependent');
+  assert.equal(modelCapabilities('ollama', 'model').modelVerified, false);
+  assert.equal(modelCapabilities('anthropic', 'model').nativeToolCalling, 'unsupported-by-adapter');
+  assert.equal(reportedUsage({ prompt_tokens: -1 }), null);
+  assert.deepEqual(reportedUsage({ input_tokens: 12, output_tokens: 8 }), {
+    inputTokens: 12, outputTokens: 8, totalTokens: 20, source: 'provider-reported'
+  });
+  const result = await complete({ provider: 'openai', apiKey: 'test', model: 'test-model', system: 'test', messages: [],
+    clients: { openai: () => ({ chat: { completions: { create: async () => ({
+      choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }], usage: { prompt_tokens: 7, completion_tokens: 3, total_tokens: 10 }
+    }) } } }) } });
+  assert.deepEqual(result.usage, { inputTokens: 7, outputTokens: 3, totalTokens: 10, source: 'provider-reported' });
+});
+
+test('phase 6: synthetic model probes verify output and tool arguments without executing tools', async () => {
+  const { probeModel } = require('../core/ai/model-probe.cjs');
+  const seen = [];
+  const service = { run: async (target, request) => {
+    seen.push(target.model);
+    assert.equal(request.maxTokens, 512);
+    return request.tools
+      ? { toolCalls: [{ name: 'clio_probe', arguments: '{"value":"test"}' }] }
+      : { json: { ok: true } };
+  } };
+  const report = await probeModel(service, { provider: 'ollama', model: 'model' }, { nativeTools: true });
+  assert.equal(report.checksPassed, true);
+  assert.deepEqual(report.results.map(r => r.status), ['passed', 'passed']);
+  assert.deepEqual(seen, ['model', 'model']);
+  const unsupported = await probeModel(service, { provider: 'anthropic', model: 'model' }, { nativeTools: true });
+  assert.equal(unsupported.checksPassed, false);
+  assert.equal(unsupported.results[1].status, 'unsupported-by-adapter');
+  assert.equal(seen.length, 3);
+});
+
+test('phase 6: ChatGPT account refuses incomplete output and never retries after streaming text', async () => {
+  const { completeWithPlan } = require('../core/ai/chatgpt-auth.cjs');
+  let calls = 0;
+  const options = { accessToken: 'test', model: 'test-model', effort: 'low', system: 'test', messages: [] };
+  await assert.rejects(completeWithPlan({ ...options, client: { responses: { create: async () => {
+    calls++;
+    return (async function* () {
+      yield { type: 'response.output_text.delta', delta: 'partial' };
+      throw Object.assign(new Error('unsupported reasoning'), { status: 400 });
+    })();
+  } } } }));
+  assert.equal(calls, 1);
+  await assert.rejects(completeWithPlan({ ...options, client: { responses: { create: async () => (async function* () {
+    yield { type: 'response.incomplete', response: { status: 'incomplete', output_text: 'partial' } };
+  })() } } }), /완료되지 않았습니다/);
+});
