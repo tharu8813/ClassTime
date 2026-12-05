@@ -540,7 +540,8 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
               }
               saved = result.saved;
               appliedCount += change.count || 1;
-              return true;
+              // Preserve the checkpoint and record the in-memory change, but stop further writes on a failed save.
+              return result.saved === false ? { applied: true, saved: false } : true;
             }
             finally { clearTimeout(timer); }
           }
