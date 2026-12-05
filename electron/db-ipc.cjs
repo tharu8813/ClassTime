@@ -6,8 +6,8 @@
 //   db:import-xlsx  read an Excel workbook chosen in a native dialog
 // Student (registered by learning-ipc as student:db, the definition comes from the opened lesson):
 //   createDbService().forProblem(definition) → status / reset / table / query
-// Re-creating a database drops it, so ClassTime remembers which databases it created; any other
-// database with the same name needs an explicit confirmation first.
+// The registry is historical, not proof of ownership. Require confirmation before replacing
+// a pre-existing named database, except resets within one already-approved grading lease.
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { createDbClient } = require('../core/db/connection.cjs');
@@ -32,6 +32,7 @@ function createDbRegistry(file) {
 // Hold a named DB for the whole reset → program → check lifecycle, not just the
 // reset IPC. This is a same-process guard; it does not claim cross-PC isolation.
 const dbLeases = new Map();
+const approvedDbLeases = new Set();
 async function withDbLease(engine, name, token, task) {
   const key = engine + ':' + String(name).toLowerCase();
   const active = dbLeases.get(key);
@@ -44,7 +45,10 @@ async function withDbLease(engine, name, token, task) {
   if (active) return task(active);
   const owner = Symbol(key);
   dbLeases.set(key, owner);
-  try { return await task(owner); } finally { if (dbLeases.get(key) === owner) dbLeases.delete(key); }
+  try { return await task(owner); } finally {
+    approvedDbLeases.delete(owner);
+    if (dbLeases.get(key) === owner) dbLeases.delete(key);
+  }
 }
 
 function createDbService({ userData, dialog, client = createDbClient(), log = () => {} }) {
@@ -57,22 +61,25 @@ function createDbService({ userData, dialog, client = createDbClient(), log = ()
   };
   const engineOf = value => { if (!ENGINES.has(value)) throw new Error('MySQL 또는 MSSQL을 선택하세요.'); return value; };
 
-  /** Drop & re-create; a same-name database that ClassTime did not create needs a confirmation. */
+  /** The local registry cannot prove the current server DB is the one previously created. */
   async function provision({ engine, name, schema, structure, data }, token = null) {
-    return withDbLease(engine, name, token, () => provisionUnlocked({ engine, name, schema, structure, data }));
+    return withDbLease(engine, name, token, () => provisionUnlocked({ engine, name, schema, structure, data }, token));
   }
 
-  async function provisionUnlocked({ engine, name, schema, structure, data }) {
+  async function provisionUnlocked({ engine, name, schema, structure, data }, token) {
     if (!name) throw new Error('DB 이름을 먼저 정하세요.');
     try {
       const exists = await databaseExists(client, engine, name);
-      if (exists && !(await registry.has(engine, name))) {
+      if (exists && !approvedDbLeases.has(token)) {
         const decision = await dialog.showMessageBox({ type: 'warning', buttons: ['지우고 다시 만들기', '취소'], defaultId: 1, cancelId: 1,
-          message: `${LABEL[engine]}에 이미 "${name}" DB가 있습니다.`, detail: 'ClassTime이 만든 DB가 아닙니다. 계속하면 이 DB와 안의 데이터를 모두 지우고 수업 정의대로 다시 만듭니다.' });
+          message: `${LABEL[engine]}에 이미 "${name}" DB가 있습니다.`, detail: '이 PC의 기록만으로 현재 DB의 소유권을 확인할 수 없습니다. 계속하면 이 DB와 안의 데이터를 모두 지우고 수업 정의대로 다시 만듭니다.' });
         if (decision.response !== 0) return { ok: false, canceled: true, message: '취소했습니다.' };
       }
       const result = await provisionDatabase(client, { engine, name, schema: String(schema ?? ''), structure, data: data || {}, replaceExisting: exists });
-      if (result.ok) await registry.add(engine, name);
+      if (result.ok) {
+        if (token) approvedDbLeases.add(token);
+        await registry.add(engine, name);
+      }
       return result;
     } catch (error) {
       log(`DB 만들기 실패: ${error.message}`);
