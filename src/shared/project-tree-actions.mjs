@@ -1,5 +1,14 @@
 import { el, action, confirmAction, showError } from './dom.mjs';
 import { fileIcon } from './file-types.mjs';
+import { svgIcon } from './icons.mjs';
+
+// Every sibling reserves one chevron column, whether or not it can expand.
+export function projectChevronSlot(expandable = false) {
+  if (expandable) return svgIcon('right', 'project-chevron');
+  const slot = el('span', 'project-chevron project-chevron-spacer');
+  slot.setAttribute('aria-hidden', 'true');
+  return slot;
+}
 import { removeFocusedPopup } from './context-menu.mjs';
 
 export function nameSelection(name, folder = false) {
@@ -91,7 +100,7 @@ export function attachTreeActions(host, { language, operations, containers, reve
     revealFolder(path);
     const parent = containers.get(path); if (!parent) return;
     const row = el('div', 'project-pending-row'), label = el('span', 'project-file-name', kind.initial);
-    if (!folder) row.append(fileIcon(kind.initial));
+    row.append(projectChevronSlot(), folder ? svgIcon(language === 'java' ? 'box' : 'folder', 'project-folder-icon') : fileIcon(kind.initial));
     row.append(label); parent.prepend(row);
     editName(row, label, kind.initial, folder, value => operations.create(path, kind, value), true);
   }
