@@ -68,7 +68,9 @@ const PROVIDERS = Object.freeze({
     models: Object.freeze([
       ['gemini-4-hydrogen', 'Gemini 4 Hydrogen'],
       ['gemini-3.8-flash', 'Gemini 3.8 Flash'],
-      ['gemini-3.5-flash-lite', 'Gemini 3.5 Flash-Lite']
+      ['gemini-3.5-flash-lite', 'Gemini 3.5 Flash-Lite'],
+      ['gemini-3.1-flash-lite', 'Gemini 3.1 Flash-Lite'],
+      ['gemini-2.5-flash-lite', 'Gemini 2.5 Flash-Lite']
     ])
   }),
   groq: Object.freeze({
@@ -356,7 +358,7 @@ function mergeToolCalls(current, deltas) {
 
 // Known free input/output tiers in Google's pricing documentation (2026-12-06).
 // Listing a model does NOT reveal the project's billing tier or remaining quota.
-const GEMINI_FREE = new Set(['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite']);
+const GEMINI_FREE = new Set(['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-2.5-flash-lite']);
 const GEMINI_PAID = new Set(['gemini-4-carbon', 'gemini-4-argon', 'gemini-4-neon', 'gemini-3.1-pro-preview']);
 const geminiFree = id => GEMINI_FREE.has(id);
 function geminiLabel(id) {
