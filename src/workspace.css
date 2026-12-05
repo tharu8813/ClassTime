@@ -3005,3 +3005,21 @@ body.aia-applied::after {
 /* Source locations in runtime stack traces are internal editor actions. */
 .run-source-link { display: inline; font: inherit; color: inherit; background: transparent; border: 0; padding: 0; margin: 0; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; text-align: left; white-space: inherit; overflow-wrap: anywhere; }
 .run-source-link:hover, .run-source-link:focus-visible { color: var(--text); }
+
+/* Student Phase 2: preserve user widths, constrain effective widths on compact windows. */
+.ide:has(.student-problem-row) .ide-sidebar { max-width: 25vw; }
+.ide:has(.student-problem-row) .student-right-pane { max-width: 32vw; }
+.ide:has(.student-problem-row) .ide-panel-body { max-height: 30vh; }
+.ide[data-student-focus="true"] :is(.ide-sidebar, .ide-body > .ide-splitter, .student-right-pane, .student-problem-row > .ide-splitter, .ide-panel, .ide-splitter-horizontal) { display: none; }
+.ide:has(.student-problem-row)[data-student-dock-open="false"] :is(.student-right-pane, .student-problem-row > .ide-splitter) { display: none; }
+@media (max-width: 1100px) {
+  .ide:has(.student-problem-row):not([data-student-dock-open="true"]) :is(.student-right-pane, .student-problem-row > .ide-splitter) { display: none; }
+  .ide:has(.student-problem-row) .ide-sidebar { max-width: 23vw; }
+  .ide:has(.student-problem-row) .student-right-pane { max-width: 42vw; }
+}
+.student-passed-banner { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--bg-raised); }
+.student-passed-banner strong { display: inline-flex; align-items: center; gap: 6px; }
+.student-passed-banner strong svg { width: 16px; height: 16px; }
+
+.ide:has(.student-problem-row) :is(.ide-activitybar button, .ide-panel-tab)[hidden] { display: none; }
+.ide-editor-area > .student-passed-banner { flex: none; }
