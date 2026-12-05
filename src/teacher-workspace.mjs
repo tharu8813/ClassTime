@@ -25,7 +25,7 @@ import { createListReorder, moveRelative } from './shared/list-reorder.mjs';
 // This view owns the new local workspace format; legacy course editing stays independent.
 let state = null, timer = null, queue = Promise.resolve(), generation = 0, historyToken = 0;
 let refreshHistory = () => {};
-let refreshReadiness = () => {}, pendingReadiness = () => {}, readinessEpoch = 0;
+let refreshReadiness = () => {}, pendingReadiness = () => {}, readinessEpoch = 0, savedReadinessEpoch = 0;
 let overviewOpen = true;
 let rerenderWorkspace = () => {};
 let revealWorkspaceItem = () => false;
@@ -34,7 +34,7 @@ let workspaceStateListener = null;
 // gradebook tab stays disabled until there is one.
 export function hasOpenWorkspace() { return !!state; }
 export function setOpenedWorkspace(saved) {
-  state = saved; activeProblem = null; authoringProblem = null; overviewOpen = true; authoringSection = 'details'; generation++; readinessEpoch++;
+  state = saved; activeProblem = null; authoringProblem = null; overviewOpen = true; authoringSection = 'details'; generation++; savedReadinessEpoch = ++readinessEpoch;
   status(`저장본 ${state.revision} 열림`);
 }
 export function onWorkspaceStateChange(listener) { workspaceStateListener = listener; }
@@ -442,7 +442,7 @@ export async function restoreAiWorkspace(workspaceId, checkpoint, label = '') {
     if (state?.workspace.id !== workspaceId) throw new Error('복원 전에 워크스페이스가 바뀌었습니다.');
     const revision = state.revision;
     state = await api.invoke('workspace:restore', { targetRevision: checkpoint, revision, workspaceId });
-    generation++; status(`저장본 ${state.revision}로 복원됨`); rerenderWorkspace();
+    generation++; savedReadinessEpoch = ++readinessEpoch; status(`저장본 ${state.revision}로 복원됨`); rerenderWorkspace();
     return true;
   })) === true;
 }
@@ -548,7 +548,7 @@ function persist(reason = 'autosave') {
       state.revision = saved.revision;
       status(saved.warning || `${reason === 'manual' ? '저장됨' : '자동 저장됨'} · 저장본 ${saved.revision}`);
       refreshHistory();
-      if (session === generation && epoch === readinessEpoch) refreshReadiness();
+      if (session === generation) { savedReadinessEpoch = epoch; if (epoch === readinessEpoch) refreshReadiness(); }
     } catch (error) { status('저장 실패 · 변경 내용이 아직 저장되지 않았습니다.'); throw error; }
   });
   return queue;
@@ -872,7 +872,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
     const importLegacy = async () => {
       await flushWorkspace();
       const imported = await api.invoke('workspace:import-legacy');
-      if (imported) { state = imported; activeProblem = null; overviewOpen = true; generation++; render(); }
+      if (imported) { state = imported; activeProblem = null; overviewOpen = true; generation++; savedReadinessEpoch = ++readinessEpoch; render(); }
     };
     const publication = el('section', 'test-card publication-issues');
     const readyBadges = new Map(), lessonBadges = new Map();
@@ -977,7 +977,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           onRestore: async revision => {
             await flushWorkspace();
             state = await api.invoke('workspace:restore', { targetRevision: revision, revision: state.revision });
-            generation++; status(`저장본 ${state.revision}로 복원됨`); render();
+            generation++; savedReadinessEpoch = ++readinessEpoch; status(`저장본 ${state.revision}로 복원됨`); render();
             toast('이전 작업을 보존하고 복원했어요.', 'success');
           }
         };
@@ -1057,7 +1057,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       lessonHead.append(lessonTitle, moveLessonUp, moveLessonDown, iconButton('settings', '수업 설정', openLessonSettings));
       const deferredCount = lesson.problems.filter(p => p.deferredGrading).length;
       if (deferredCount) { const label = el('span', 'nav-task-kind', `추후 채점 ${deferredCount}`); label.title = '테스트 없이 소스 코드를 수집하는 문제 수'; lessonTitle.append(' ', label); }
-      const lessonReady = el('span', 'phase3-lesson-state', '확인 대기'); lessonBadges.set(lesson.id, lessonReady); lessonTitle.append(lessonReady);
+      const lessonReady = el('span', 'phase3-lesson-state', '확인 대기'); lessonBadges.set(lesson.id, lessonReady); lessonHead.append(lessonReady);
       markAiRow(lessonHead, 'lesson', lesson.id, lessonTitle);
       // Clicking the lesson heading (or any of its buttons) counts as opening the lesson.
       lessonHead.addEventListener('click', () => { if (clearAiMark('lesson', lesson.id)) unmarkAiRow(lessonHead); });
@@ -1213,7 +1213,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       }
     }
     if (!ide) { split.append(navigation, canvas); page.append(split, historyHost); }
-    if (timer) pendingReadiness(); else updateReadiness();
+    if (readinessEpoch !== savedReadinessEpoch) pendingReadiness(); else updateReadiness();
     function renderProblem(host, lesson, problem, updateRowTitle, problemActions) {
       let syncProjectSelection = () => {}, selectCategory = () => {};
       const updateWorkspaceContext = () => {
@@ -1648,10 +1648,10 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         const libraryActions = el('div', 'row-buttons source-actions');
         dependencies.append(el('h4', '', '외부 라이브러리'), libraryActions);
         fileDetails.append(dependencies);
-        if (problemLanguage === 'java') libraryActions.append(action('JAR 연결', async () => { await flushWorkspace(); const saved = await api.invoke('workspace:library', { problemId: problem.id }); if (saved) { state = saved; generation++; render(); } }, 'button subtle'),
-          action('JUnit JAR 연결', async () => { await flushWorkspace(); const saved = await api.invoke('workspace:library', { problemId: problem.id, purpose: 'junit' }); if (saved) { state = saved; generation++; render(); } }, 'button subtle'));
+        if (problemLanguage === 'java') libraryActions.append(action('JAR 연결', async () => { await flushWorkspace(); const saved = await api.invoke('workspace:library', { problemId: problem.id }); if (saved) { state = saved; generation++; savedReadinessEpoch = ++readinessEpoch; render(); } }, 'button subtle'),
+          action('JUnit JAR 연결', async () => { await flushWorkspace(); const saved = await api.invoke('workspace:library', { problemId: problem.id, purpose: 'junit' }); if (saved) { state = saved; generation++; savedReadinessEpoch = ++readinessEpoch; render(); } }, 'button subtle'));
         if (problemLanguage === 'csharp') {
-          libraryActions.append(action('DLL 연결', async () => { await flushWorkspace(); const saved = await api.invoke('workspace:library', { problemId: problem.id, kind: 'dll' }); if (saved) { state = saved; generation++; render(); } }, 'button subtle'));
+          libraryActions.append(action('DLL 연결', async () => { await flushWorkspace(); const saved = await api.invoke('workspace:library', { problemId: problem.id, kind: 'dll' }); if (saved) { state = saved; generation++; savedReadinessEpoch = ++readinessEpoch; render(); } }, 'button subtle'));
           const packages = el('section', 'source-dependencies');
           const toolbar = el('div', 'row-buttons source-actions');
           const addPackage = action('NuGet 패키지 추가', async () => {

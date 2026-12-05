@@ -40,9 +40,11 @@ test('교사 작업 화면 상단에 현재 수업과 문제 이름을 표시한
   const root = new Element('main');
   global.document = { createElement: tag => new Element(tag), createTextNode: text => Object.assign(new Element('#text'), { textContent: String(text) }), createElementNS: (_, tag) => new Element(tag), getElementById: () => root, body: root };
   global.localStorage = { getItem: () => null, setItem() {} };
+  let revision = 1;
   global.window = { addEventListener() {}, classTime: { invoke: async (channel, payload) => {
-    if (channel === 'workspace:open') return { workspace, revision: 1 };
-    if (channel === 'workspace:save') return { revision: payload.revision + 1 };
+    if (channel === 'workspace:open') return { workspace, revision };
+    if (channel === 'workspace:save') return { revision: ++revision };
+    if (channel === 'workspace:publish-check') return { revision, issues: [{ lessonId: 'lesson-1', problemId: 'problem-1', section: 'tests', message: '정답 설정 필요' }] };
     return [];
   } } };
   const explorer = new Element('aside'), editorArea = new Element('section');
@@ -56,6 +58,8 @@ test('교사 작업 화면 상단에 현재 수업과 문제 이름을 표시한
   const click = async node => { node.dispatchEvent(new Event('click')); await new Promise(resolve => setImmediate(resolve)); };
   await click(editorArea.find(node => node.textContent === '워크스페이스 열기'));
   assert.ok(editorArea.find(node => node.textContent === '워크스페이스 개요'));
+  assert.ok(editorArea.find(node => node.textContent === '배포 준비 1/2개 · 수정 항목 1개'));
+  assert.ok(editorArea.find(node => node.textContent === '정답 설정 필요'));
   await click(editorArea.find(node => node.textContent === '이어서 작업하기'));
   const heading = () => editorArea.find(node => node.className === 'workspace-heading');
   assert.deepEqual(heading().children.map(node => node.textContent), ['프로그래밍', '입문 · 퀴즈 1']);

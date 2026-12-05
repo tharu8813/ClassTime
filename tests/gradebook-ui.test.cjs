@@ -56,9 +56,18 @@ test('성적 관리는 대시보드·학생 관리·제출 기록·통계 화면
   search.value = '';
   search.dispatchEvent(new Event('input'));
   assert.ok(recordCards.every(card => !card.hidden));
+  const recordStatus = host.find(node => node.attributes['aria-label'] === '제출 검증 상태');
+  recordStatus.value = 'pending-verification'; recordStatus.dispatchEvent(new Event('change'));
+  assert.ok(recordCards.every(card => card.hidden));
+  recordStatus.value = 'verified'; recordStatus.dispatchEvent(new Event('change'));
+  assert.ok(recordCards.every(card => !card.hidden));
+  const recordSort = host.find(node => node.attributes['aria-label'] === '제출 정렬');
+  recordSort.value = 'score'; recordSort.dispatchEvent(new Event('change'));
   const checks = host.all(node => node.tag === 'input' && node.type === 'checkbox');
   for (const checkbox of checks) { checkbox.checked = true; checkbox.dispatchEvent(new Event('change')); }
   const compareButton = host.find(node => node.textContent === '선택한 두 제출 코드 비교');
+  assert.equal(compareButton.disabled, false);
+  assert.equal(host.find(node => node.textContent === '선택 제출 일괄 재채점').disabled, false);
   const click = async node => { node.dispatchEvent(new Event('click')); await new Promise(resolve => setImmediate(resolve)); };
   await click(compareButton);
   for (const text of ['이전 제출 1 · 공식 0점', '이후 제출 2 · 공식 10점', '점수 변화: +10점', 'Old.java → Main.java (이름 변경)']) assert.ok(host.text().includes(text), text);

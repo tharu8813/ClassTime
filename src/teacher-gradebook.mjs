@@ -414,13 +414,13 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
     const ids = [...selected];
     try {
       if (!await confirmAction(`선택한 제출 ${ids.length}건을 재채점할까요?`, '일괄 재채점', { detail: '각 제출의 배포 당시 채점 기준을 사용합니다. 현재 문제 기준은 개별 재채점에서 선택할 수 있습니다.' })) return;
-      let completed = 0; const failures = [];
+      let completed = 0, unavailable = 0; const failures = [];
       for (const id of ids) {
         if (!root.isConnected) return;
-        try { await api.invoke('teacher:regrade', { id }); } catch (error) { const record = data.records.find(item => item.id === id); failures.push(`${record?.profile.name || id} · 제출 ${record?.sequence ?? ''}: ${error.message || error}`); }
+        try { const result = await api.invoke('teacher:regrade', { id, workspaceId: data.workspace.id }); if (result?.status !== 'verified') unavailable++; } catch (error) { const record = data.records.find(item => item.id === id); failures.push(`${record?.profile.name || id} · 제출 ${record?.sequence ?? ''}: ${error.message || error}`); }
         selectionLabel.textContent = `재채점 ${++completed}/${ids.length}건 처리`;
       }
-      if (root.isConnected) { toast(failures.length ? `${ids.length - failures.length}건 처리 · ${failures.length}건 실패\n${failures.join('\n')}` : `${ids.length}건의 재채점 처리를 완료했습니다.`, failures.length ? 'error' : 'success'); await refresh(); }
+      if (root.isConnected) { toast(`재채점 완료 ${ids.length - failures.length - unavailable}건 · 검증 불가 ${unavailable}건 · 요청 실패 ${failures.length}건${failures.length ? '\n' + failures.join('\n') : ''}`, failures.length ? 'error' : unavailable ? 'info' : 'success'); await refresh(); }
     } finally { batchRunning = false; updateSelection(); }
   }, 'button primary compact');
   function updateSelection() { selectionLabel.textContent = `선택 ${selected.size}건`; compareButton.disabled = batchRunning || selected.size !== 2; batch.disabled = batchRunning || !selected.size; selectVisible.disabled = clearSelection.disabled = batchRunning; for (const row of rows) if (row.check) row.check.disabled = batchRunning; }
