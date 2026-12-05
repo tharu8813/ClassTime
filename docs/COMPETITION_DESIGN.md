@@ -61,10 +61,16 @@
 | 프로젝트 형식 | Windows Forms 앱(.NET Framework), 대상 **4.7.2** |
 | 프로젝트·네임스페이스 이름 | 문제 제목 기반 |
 | 라이브러리·자동 완성 | 교사가 연결한 DLL과 NuGet 패키지 ID·버전을 Visual Studio 프로젝트와 ClassTime 편집기의 C# 자동 완성 참조에 반영 |
-| EF 모델 | **학생이 직접 생성**(ADO.NET 엔티티 데이터 모델 마법사 연습, 기본) / 미리 생성해서 제공 |
+| EF 모델 | **학생이 직접 생성**(ADO.NET 엔티티 데이터 모델 마법사 연습, 기본) / 교사가 준비한 모델 파일 제공(자동 생성 아님) |
 | Entity Framework | 6.x. 인터넷이 없는 PC를 위한 오프라인 패키지 제공 여부 |
 
 ---
+
+### EF 모델 제공 방식 검토 (2026-12-06)
+
+- 현재 `efModel`은 EF 모델 생성 안내 여부를 바꿀 뿐, 모델 자동 생성이나 프로젝트 메타데이터 생성 기능은 아니다.
+- 교사 소스에 넣은 EDMX는 생성 프로젝트에서 일반 `None` 항목으로 들어간다. 학생이 IDE 마법사에서 만든 `EntityDeploy` 항목과 다르므로 메타데이터 리소스와 실행 결과가 같다고 보장할 수 없다.
+- 교사 지정 NuGet은 생성 프로젝트에 PackageReference로 들어가지만 외부 재채점의 프로젝트 정제기는 기존 Reference/HintPath 방식만 처리한다. 동일한 라이브러리 복원·EDMX 메타데이터 처리 및 실제 SQL Server/Visual Studio 검증이 추가로 필요하다.
 
 ## 3. 학생: 외부 IDE 풀이 흐름
 
@@ -88,7 +94,7 @@
 ### 3.1 C2 구현 메모 (2026-12-02)
 
 - **구현 위치:** 스키마 `core/workspace.cjs`(`externalIde`), 프로젝트 생성 `core/external-ide/project.cjs`, IDE 감지 `core/external-ide/ide-detect.cjs`, 열기 서비스·IPC `electron/external-ide-ipc.cjs`(`student:external-ide`, `workspace:external-ide`, `externalide:status`, `externalide:choose-eclipse`), 화면 `src/shared/external-ide.mjs`(교사 옵션·학생 패널), 테스트 `tests/external-ide.test.cjs`.
-- **교사:** 문제 속성 › "외부 IDE 풀이"에서 켜면 IDE·언어(Eclipse·Java / Visual Studio·C#), 프로젝트 이름, ClassTime 편집기 병행 여부가 나타난다. Java는 준수 수준과 WindowBuilder, C#은 .NET Framework 버전과 EF 모델 방식, 공통으로 DB 엔진·DB 이름을 정한다. [열어 보기]로 교사 시작 파일 그대로 프로젝트를 만들어 IDE에서 확인한다(`Documents\ClassTime\Projects\교사 미리보기`).
+- **교사:** 문제 속성 › "외부 IDE 풀이"에서 켜면 문제 언어에 따라 자동 지정된 IDE(Eclipse·Java / Visual Studio·C#, 별도 선택 없음), 프로젝트 이름, ClassTime 편집기 병행 여부가 나타난다. Java는 준수 수준과 WindowBuilder, C#은 .NET Framework 버전과 EF 모델 방식, 공통으로 DB 엔진·DB 이름을 정한다. [열어 보기]로 교사 시작 파일 그대로 프로젝트를 만들어 IDE에서 확인한다(`Documents\ClassTime\Projects\교사 미리보기`).
 - **학생:** 문제 속성 뷰의 [Eclipse/Visual Studio에서 열기]로 IDE를 연다. ClassTime의 작업 화면은 잠기며, IDE에서 파일을 저장하면 읽기 전용 미리보기에서 내용과 최근 변경 파일을 확인할 수 있다. IDE에서 프로젝트를 실행해 확인하고, 작업이 끝나면 저장 후 IDE를 종료한다. ClassTime의 최종 저장이 끝나면 [정답 확인]과 제출을 할 수 있다. ClassTime 내 편집은 IDE 작업이 끝난 뒤 교사가 허용한 문제에서 사용할 수 있다.
 - **Eclipse 프로젝트:** `.project`, `.classpath`(JRE 실행 환경 `JavaSE-<버전>`, `src`, `lib/*.jar`, `bin`), 준수 수준 설정, **프로젝트 인코딩 UTF-8**(한국어 Windows의 Eclipse 기본값은 MS949). `module-info.java`는 만들지 않는다.
 - **Visual Studio 프로젝트:** VS 템플릿과 같은 .NET Framework WinForms 솔루션(`<이름>.sln` + `<이름>\<이름>.csproj`). 교사 파일이 없으면 Program.cs·Form1·App.config·AssemblyInfo를 만들고, `X.Designer.cs`·`X.resx`는 `DependentUpon`, 폼은 `SubType Form`으로 연결한다. BOM·CRLF는 VS와 같고, GUID는 문제마다 고정이다.
