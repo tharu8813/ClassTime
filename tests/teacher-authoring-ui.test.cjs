@@ -143,7 +143,7 @@ test('AI가 만든 수업·문제는 탐색기에 표시되고 선택하면 표�
   const click = async node => { node.dispatchEvent(new Event('click')); await new Promise(resolve => setImmediate(resolve)); };
   await click(editorArea.find(node => node.textContent === '워크스페이스 열기'));
   const problemRow = title => explorer.find(node => node.tag === 'button' && node.title === title);
-  const lessonHead = title => explorer.find(node => node.className === 'workspace-lesson-head' && node.children[0].textContent === title);
+  const lessonHead = title => explorer.find(node => node.className === 'workspace-lesson-head' && node.children.some(child => child.tag === 'h3' && child.textContent === title));
   const marked = node => node.classes.has('is-ai-created') && !!node.find(child => child.className === 'ai-created-badge');
 
   const changed = structuredClone(module.aiWorkspaceContext().workspace);
@@ -153,6 +153,12 @@ test('AI가 만든 수업·문제는 탐색기에 표시되고 선택하면 표�
   assert.equal(module.applyAiWorkspace(changed), true);
   assert.equal(marked(lessonHead('AI 수업')), true);
   assert.equal(marked(problemRow('AI 퀴즈')), true);
+  for (const row of [lessonHead('AI 수업'), problemRow('AI 퀴즈')]) {
+    const grip = row.find(child => child.className === 'reorder-grip');
+    assert.ok(grip, 'AI 생성 표시와 순서 이동 핸들이 함께 존재해야 한다');
+    assert.equal(grip.draggable, true);
+    assert.equal(marked(row), true);
+  }
   assert.equal(problemRow('AI 퀴즈').classes.has('ai-arrive-new'), true);
   assert.equal(marked(problemRow('고친 퀴즈')), false, '고친 문제는 잠깐만 반짝인다');
   assert.equal(problemRow('고친 퀴즈').classes.has('ai-arrive-edited'), true);
