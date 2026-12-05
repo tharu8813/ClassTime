@@ -65,7 +65,11 @@ const PROVIDERS = Object.freeze({
   gemini: Object.freeze({
     label: 'Google AI Studio (Gemini API 키)', kind: 'key', category: 'key', free: 'free-tier', keyHint: 'AIza',
     consoleUrl: 'https://aistudio.google.com/apikey', defaultModel: 'gemini-4-hydrogen', toolCalling: true,
-    models: Object.freeze([['gemini-4-hydrogen', 'Gemini 4 Hydrogen (기본 · 권장)']])
+    models: Object.freeze([
+      ['gemini-4-hydrogen', 'Gemini 4 Hydrogen'],
+      ['gemini-3.8-flash', 'Gemini 3.8 Flash'],
+      ['gemini-3.5-flash-lite', 'Gemini 3.5 Flash-Lite']
+    ])
   }),
   groq: Object.freeze({
     label: 'Groq', kind: 'key', category: 'key', free: 'free-tier', keyHint: 'gsk_',
@@ -350,13 +354,59 @@ function mergeToolCalls(current, deltas) {
   return next;
 }
 
-/** Checks a key by listing the account's models. Returns model IDs (newest first as the service lists them). */
+// Known free input/output tiers in Google's pricing documentation (2026-12-06).
+// Listing a model does NOT reveal the project's billing tier or remaining quota.
+const GEMINI_FREE = new Set(['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite']);
+const GEMINI_PAID = new Set(['gemini-4-carbon', 'gemini-4-argon', 'gemini-4-neon', 'gemini-3.1-pro-preview']);
+const geminiFree = id => GEMINI_FREE.has(id);
+function geminiLabel(id) {
+  const label = PROVIDERS.gemini.models.find(([model]) => model === id)?.[1] || id;
+  return label + (geminiFree(id) ? ' · 무료 할당량' : GEMINI_PAID.has(id) ? ' · 유료 모델' : ' · 요금 확인 필요');
+}
+function sortGeminiModels(ids) {
+  return [...new Set(ids)].sort((a, b) => Number(geminiFree(b)) - Number(geminiFree(a)));
+}
+function geminiChatModel(id) {
+  return typeof id === 'string' && MODEL_ID.test(id) && /^gemini-/i.test(id) &&
+    !/(embedding|aqa|tts|image|live|transcri|audio|robotics|computer.use|deep.research|imagen|veo|lyria)/i.test(id);
+}
+
+async function listGeminiModels(apiKey, fetchImpl = fetch) {
+  const ids = [], seen = new Set();
+  let token = '';
+  for (let page = 0; page < 30; page++) {
+    const url = new URL('https://generativelanguage.googleapis.com/v1beta/models');
+    url.searchParams.set('pageSize', '100');
+    if (token) url.searchParams.set('pageToken', token);
+    const response = await fetchImpl(url.toString(), {
+      headers: { 'x-goog-api-key': apiKey }, redirect: 'error', signal: AbortSignal.timeout(15_000)
+    });
+    if (!response.ok) {
+      const error = new Error('HTTP ' + response.status);
+      error.status = response.status;
+      throw error;
+    }
+    const data = await response.json();
+    for (const model of data.models || []) {
+      const id = String(model.name || '').replace(/^models\//, '');
+      if (geminiChatModel(id) && model.supportedGenerationMethods?.includes('generateContent')) ids.push(id);
+    }
+    token = data.nextPageToken;
+    if (!token) return sortGeminiModels(ids);
+    if (seen.has(token)) throw new Error('Google AI Studio 모델 목록의 페이지 토큰이 반복되었습니다.');
+    seen.add(token);
+  }
+  throw new Error('Google AI Studio 모델 목록이 너무 많습니다.');
+}
+
+/** Checks a key by listing the account's models. Returns model IDs. */
 async function listModels({ provider, apiKey, accountId, clients = {}, baseURL = null }) {
   if (!isProvider(provider) || !['key', 'oauth-key', 'local'].includes(PROVIDERS[provider].kind)) throw new Error('지원하지 않는 AI 서비스입니다.');
   if (provider === 'ollama' && !apiKey) apiKey = 'ollama';
   try {
     if (provider === 'cloudflare') return await cloudflare.listModels({ accountId, apiKey }, clients.fetch);
     if (provider === 'anthropic') return await listAnthropicModels(apiKey);
+    if (provider === 'gemini' && !clients.gemini) return await listGeminiModels(apiKey, clients.fetch);
     const ids = [];
     const localBase = provider === 'ollama' ? (baseURL || OLLAMA_DEFAULT_BASE) : baseURL;
     const client = clients[provider]?.(apiKey) || openaiClient(apiKey, provider, localBase);
@@ -365,12 +415,12 @@ async function listModels({ provider, apiKey, accountId, clients = {}, baseURL =
         if (MODEL_ID.test(model.id) && isFreeRouterModel(model.id)) ids.push(model.id);
         continue;
       }
-      if (provider === 'gemini') { if (/^gemini-/i.test(model.id) && !/(embedding|aqa|tts|image|live)/i.test(model.id)) ids.push(model.id); continue; }
+      if (provider === 'gemini') { if (geminiChatModel(model.id)) ids.push(model.id); continue; }
       if (model.active === false || model.capabilities?.completion_chat === false) continue;
       if (MODEL_ID.test(model.id) && !/(embedding|whisper|tts|dall-e|similarity|rerank|prompt.guard|safeguard|orpheus|moderation|ocr|transcri|classifier)/i.test(model.id)) ids.push(model.id);
       if (ids.length >= 200) break;
     }
-    return ids.filter(id => MODEL_ID.test(id));
+    return provider === 'gemini' ? sortGeminiModels(ids) : ids.filter(id => MODEL_ID.test(id));
   } catch (error) { throw friendlyError(provider, error); }
 }
 
@@ -385,4 +435,4 @@ async function listAnthropicModels(apiKey, fetchImpl = fetch) {
 }
 
 module.exports = { PROVIDERS, CATEGORIES, FREE_LABELS, EFFORTS, EFFORT_IDS, OLLAMA_DEFAULT_BASE, defaultModels,
-  isProvider, categoryOf, isFreeRouterModel, checkModel, checkEffort, complete, listModels, parseJson, friendlyError, mergeToolCalls };
+  isProvider, categoryOf, isFreeRouterModel, geminiFree, geminiLabel, sortGeminiModels, checkModel, checkEffort, complete, listModels, parseJson, friendlyError, mergeToolCalls };

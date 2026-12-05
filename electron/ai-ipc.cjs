@@ -110,6 +110,7 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
           freeLabel: providers.FREE_LABELS[info.free] || '', toolCalling: info.toolCalling === true,
           keyHint: info.keyHint || '', consoleUrl: info.consoleUrl || '', adultOnly: adultOnly(id),
           models: id === 'chatgpt' ? (account?.models || []) : id === 'ollama' ? localModelChoices(local) :
+             id === 'gemini' ? providers.sortGeminiModels(loggedIn && Array.isArray(account?.modelIds) ? account.modelIds : info.models.map(([model]) => model)).map(model => [model, providers.geminiLabel(model)]) :
              loggedIn && Array.isArray(account?.modelIds) && account.modelIds.length ? account.modelIds.map(model => [model, info.models.find(([id]) => id === model)?.[1] || model]) : info.models,
           loggedIn, account: loggedIn && info.kind !== 'local' ? { hint: account?.hint || '', email: account?.email || '', name: account?.name || '', at: account?.at || null,
             thisRunOnly: !!account?.thisRunOnly, planUsage: account?.planUsage === true, welcomed: account?.welcomed === true } : null };
@@ -134,7 +135,8 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
     const preferences = record(who).preferences;
     if (models.length && !models.includes(preferences.models[provider])) {
       const recommended = providers.PROVIDERS[provider].defaultModel;
-      preferences.models[provider] = models.includes(recommended) ? recommended : models[0];
+      const fallback = models.includes(recommended) ? recommended : provider === 'gemini' ? models.find(providers.geminiFree) : models[0];
+      if (fallback) preferences.models[provider] = fallback;
     }
     writeSecret(who, provider, value, { hint: mask(value), at: new Date().toISOString(), modelIds: models, ...(adultOnly(provider) ? { adultConfirmed: adultConfirmed === true } : {}), ...(cfAccount ? { accountId: cfAccount } : {}) });
     await save();
@@ -215,7 +217,11 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
     if (account) {
       account.modelIds = list;
       const prefs = record(who).preferences;
-      if (list.length && !list.includes(prefs.models[provider])) prefs.models[provider] = list.includes(providers.PROVIDERS[provider].defaultModel) ? providers.PROVIDERS[provider].defaultModel : list[0];
+      if (list.length && !list.includes(prefs.models[provider])) {
+        const recommended = providers.PROVIDERS[provider].defaultModel;
+        const fallback = list.includes(recommended) ? recommended : provider === 'gemini' ? list.find(providers.geminiFree) : list[0];
+        if (fallback) prefs.models[provider] = fallback;
+      }
       await save();
     }
     return list;

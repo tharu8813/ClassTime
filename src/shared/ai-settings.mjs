@@ -1,4 +1,5 @@
 import { api, el, action, toast, confirmAction } from './dom.mjs';
+import { providerIcon } from './ai-provider-icon.mjs';
 
 // 앱 설정 > 클리오 AI (docs/AI_ASSIST.md, docs/AI_UPDATE_ROADMAP.md): official CLI tools, account links and API keys,
 // plus the local AI runtime ClassTime manages itself. Applied right away, like the runtime and storage sections.
@@ -154,6 +155,11 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
     node.dataset.category = provider.category;
     return node;
   }
+  function serviceLabel(id, label, className = 'settings-row-label') {
+    const node = el('span', `${className} ai-service-label`);
+    node.append(providerIcon(id), el('span', '', label));
+    return node;
+  }
   function badge(provider) {
     return el('span', `ai-free-badge ${provider.free || 'paid'}`, provider.freeLabel || '');
   }
@@ -161,7 +167,7 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
   // ---- Sign in with ChatGPT (OpenAI's UI guidelines: "Continue with ChatGPT", plan-usage disclosure, Manage usage) ----
   function chatgptRow(provider) {
     const row = el('div', 'settings-row ai-account ai-chatgpt'), copy = el('div', 'settings-row-text');
-    copy.append(el('span', 'settings-row-label', 'ChatGPT 요금제 사용 (Use your ChatGPT plan)'), badge(provider));
+    copy.append(serviceLabel(provider.id, 'ChatGPT 요금제 사용 (Use your ChatGPT plan)'), badge(provider));
     if (provider.loggedIn) {
       copy.append(el('span', 'settings-row-hint', `연결됨 · ${provider.account.email || provider.account.name || 'ChatGPT 계정'}${provider.account.thisRunOnly ? ' · 이번 실행에서만' : ''}`),
         el('span', 'ai-plan-badge', 'Using ChatGPT plan · ChatGPT 요금제 사용 중'));
@@ -208,7 +214,7 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
   function openrouterRow(provider) {
     const row = el('div', 'settings-row ai-account'), copy = el('div', 'settings-row-text');
     const controls = el('div', 'row-buttons');
-    copy.append(el('span', 'settings-row-label', provider.label), badge(provider),
+    copy.append(serviceLabel(provider.id, provider.label), badge(provider),
       el('span', 'settings-row-hint', provider.loggedIn
         ? `연결됨 · ${provider.account.hint}${provider.account.thisRunOnly ? ' · 이번 실행에서만' : ''}`
         : '만 18세 이상 교사와 학생이 브라우저에서 로그인하고 동의하면 무료 모델을 사용할 수 있습니다.'));
@@ -236,7 +242,7 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
   function cliRow(provider) {
     const row = el('div', 'settings-row ai-account'), copy = el('div', 'settings-row-text');
     const [install, login] = CLI_SETUP[provider.id] || [`${provider.label}를 설치하세요.`, '터미널에서 로그인한 뒤 ClassTime을 다시 엽니다.'];
-    copy.append(el('span', 'settings-row-label', provider.label), badge(provider),
+    copy.append(serviceLabel(provider.id, provider.label), badge(provider),
       el('span', 'settings-row-hint', provider.loggedIn ? 'CLI가 설치되어 있습니다. 터미널에서 로그인해야 사용할 수 있으며, 해당 CLI 계정의 사용량을 씁니다.' : `${install} ${login}`));
     row.append(copy);
     return row;
@@ -245,7 +251,7 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
   function keyRow(provider) {
     if (provider.loggedIn) {
       const row = el('div', 'settings-row ai-account'), copy = el('div', 'settings-row-text');
-      copy.append(el('span', 'settings-row-label', provider.label), badge(provider),
+      copy.append(serviceLabel(provider.id, provider.label), badge(provider),
         el('span', 'settings-row-hint', `연결됨 · ${provider.account?.hint || ''}${provider.account?.thisRunOnly ? ' · 이번 실행에서만' : ''}`));
       row.append(copy, action('연결 해제', async () => paint(await api.invoke('ai:logout', { provider: provider.id })), 'button subtle compact', 'close'));
       return row;
@@ -286,8 +292,8 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
     const controls = el('div', 'row-buttons'); if (account) controls.append(account); controls.append(key, login);
     if (provider.consoleUrl) controls.append(action('키 발급 페이지', () => api.invoke('ai:open-console', { provider: provider.id }), 'button subtle compact'));
     const details = el('details', 'ai-key-disclosure');
-    const summary = el('summary', '', provider.label);
-    summary.append(badge(provider));
+    const summary = el('summary');
+    summary.append(serviceLabel(provider.id, provider.label), badge(provider));
     details.append(summary);
     if (cf) details.append(el('p', 'small-muted', '개인 계정의 Workers AI 권한이 있는 API Token을 사용하세요. 무료 할당량과 일부 모델 제한은 계정 요금제에 따릅니다.'));
     if (provider.id === 'mistral') details.append(el('p', 'small-muted', 'Mistral Free 요금제는 일반 Chat API 사용량이 없습니다. API 사용 가능한 요금제가 필요합니다.'));
@@ -306,7 +312,7 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
       return;
     }
     const head = el('div', 'settings-row-text');
-    head.append(el('span', 'settings-row-label', 'Ollama (로컬 AI)'), badge(local.source === 'external'
+    head.append(serviceLabel('ollama', 'Ollama (로컬 AI)'), badge(local.source === 'external'
       ? { free: 'school', freeLabel: '학교 서버' } : provider || { free: 'local', freeLabel: '로컬 · 무료' }),
       el('span', 'settings-row-hint', local.error
         ? `문제가 있습니다: ${local.error}`
@@ -512,6 +518,17 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
     }
   }
 
+  let refreshingGemini = false;
+  async function refreshGeminiSettings() {
+    if (refreshingGemini || disposed || !providersOf('gemini')?.loggedIn) return;
+    refreshingGemini = true;
+    try {
+      loaded.set('gemini', await api.invoke('ai:models', { provider: 'gemini' }));
+      const next = await api.invoke('ai:status');
+      if (!disposed) paint(next);
+    } catch (error) { if (!disposed) onError(error); }
+    finally { refreshingGemini = false; }
+  }
   function paintPreferences() {
     const p = status.preferences;
     prefs.replaceChildren(el('h4', 'settings-card-title', '기본 AI 설정'),
@@ -543,7 +560,11 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
       try { paint(await api.invoke('ai:preferences', change)); toast('AI 설정을 저장했습니다.', 'success'); }
       catch (error) { onError(error); paintPreferences(); }
     };
-    service.addEventListener('change', () => apply({ provider: service.value }));
+    service.addEventListener('change', async () => {
+      const id = service.value;
+      await apply({ provider: id });
+      if (id === 'gemini' && status.preferences.provider === id && providersOf(id)?.loggedIn) await refreshGeminiSettings();
+    });
     model.addEventListener('change', () => {
       if (model.value === '__custom') { custom.hidden = false; custom.focus(); return; }
       if (model.value) apply({ models: { [current.id]: model.value } });
@@ -556,7 +577,9 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
       const box = el('span', 'ai-pref-controls'); box.append(...controls);
       row.append(text, box); prefs.append(row);
     };
-    line('AI 서비스', '교사와 학생이 클리오 AI에서 사용할 연결', service);
+    const serviceControl = el('span', 'ai-service-select');
+    serviceControl.append(providerIcon(current.id), service);
+    line('AI 서비스', '교사와 학생이 클리오 AI에서 사용할 연결', serviceControl);
     const refresh = action('모델 목록 새로 고침', async () => {
       refresh.disabled = true;
       try {
@@ -570,7 +593,8 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
       : current.kind === 'oauth' ? '연결한 ChatGPT 계정에서 쓸 수 있는 모델입니다.'
         : current.kind === 'cli' ? '설치된 CLI에서 지원하는 모델 또는 CLI 기본 모델을 선택하세요.'
           : current.kind === 'local' ? '내 PC 성능에 맞는 모델을 고르세요. [로컬] 탭에서 다운로드·삭제와 추천을 볼 수 있습니다.'
-            : '기본값은 가장 균형 잡힌 모델입니다. 빠른 모델은 답이 빠르지만 덜 정확할 수 있습니다.', model, custom, refresh);
+            : current.id === 'gemini' ? 'Google API에서 조회한 모델입니다. 무료 할당량 및 실제 요금은 프로젝트 결제 설정을 확인하세요.'
+              : '기본값은 가장 균형 잡힌 모델입니다. 빠른 모델은 답이 빠르지만 덜 정확할 수 있습니다.', model, custom, refresh);
     line('노력 레벨', effort.disabled ? '이 서비스는 모델의 기본 설정을 사용합니다.'
       : '높을수록 더 깊이 생각해 정확하지만 느리고 사용량이 늘어납니다. 학생 질문은 [중간]~[높음], 테스트·풀이 작성은 [높음]을 권장합니다.', effort);
     prefs.append(el('p', 'small-muted', role === 'student'
@@ -583,6 +607,6 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
   const stopProgress = api.onAiLocalProgress?.(payload => { if (!disposed) { localProgress = payload; if (filter === 'local') paintLocalProgress(); } }) || (() => {});
   const stopState = api.onAiLocalState?.(payload => { if (!disposed) { if (status) { status = { ...status, local: payload }; if (!busyLocal && filter === 'local') paintLocal(); } } }) || (() => {});
 
-  api.invoke('ai:status').then(next => { if (!disposed) paint(next); }).catch(error => { if (!disposed) accounts.replaceChildren(el('p', 'warning-note', strip(error.message))); });
+  api.invoke('ai:status').then(next => { if (!disposed) { paint(next); if (next.preferences.provider === 'gemini') void refreshGeminiSettings(); } }).catch(error => { if (!disposed) accounts.replaceChildren(el('p', 'warning-note', strip(error.message))); });
   return () => { disposed = true; stopProgress(); stopState(); };
 }

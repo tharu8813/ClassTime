@@ -2529,8 +2529,8 @@ body.clio-cursor-moving::after { opacity: .34; }
 .aia-chip-model { font-weight: 600; color: var(--text-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .aia-chip-effort { flex: none; color: var(--text-dim); font-size: 11px; padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, #7c5cff 16%, transparent); }
 .aia-chip-effort:empty { display: none; }
-.aia-chip > svg.ui-icon, .aia-chip svg { order: 3; flex: none; width: 12px; height: 12px; color: var(--text-dim); transition: transform 240ms var(--aia-spring); }
-.aia-chip.is-open svg { transform: rotate(180deg); }
+.aia-chip > svg { order: 3; flex: none; width: 12px; height: 12px; color: var(--text-dim); transition: transform 240ms var(--aia-spring); }
+.aia-chip.is-open > svg { transform: rotate(180deg); }
 .aia-chip.needs-connect .aia-chip-model { color: var(--warn); }
 .aia-menu { position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 5; width: 272px; max-width: calc(100vw - 40px); max-height: min(440px, calc(100vh - 160px)); overflow-y: auto; scrollbar-width: thin; padding: 6px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg-raised); box-shadow: 0 18px 44px #05081270; transform-origin: 90% 100%; }
 .aia-menu[hidden] { display: none; }
@@ -2854,3 +2854,13 @@ body.aia-applied::after {
 .student-check-message { color: var(--text-dim); padding: 12px; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .student-check-message.waiting { color: var(--warn); }
 .student-check-message.error { color: var(--err); }
+
+/* Clio service identity: locally bundled, shared by both application roles. */
+.ai-provider-icon { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 18px; width: 18px; height: 18px; vertical-align: middle; }
+.ai-provider-icon svg { width: 100%; height: 100%; display: block; }
+.ai-provider-initials { font-size: 10px; font-weight: 700; line-height: 1; }
+.ai-service-label, .ai-service-select { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
+.ai-service-select select { flex: 1; min-width: 0; }
+.aia-chip-provider { display: inline-flex; flex: none; }
+.aia-chip-provider .ai-provider-icon { width: 14px; height: 14px; flex-basis: 14px; }
+.aia-menu-item > .ai-provider-icon { width: 18px; height: 18px; }
