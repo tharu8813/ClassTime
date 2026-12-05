@@ -12,6 +12,7 @@
 const { randomUUID } = require('node:crypto');
 const { parseDiagnostics } = require('./diagnostics.cjs');
 const { sourcePath } = require('./source-location.mjs');
+const { createRunEventSource } = require('./run-event-contract.mjs');
 const { describeExit } = require('./process-outcome.cjs');
 const { DEFAULT_SETTINGS } = require('../workspace.cjs');
 
@@ -34,17 +35,18 @@ function createRunSessionManager({ cache, emit, getToolchains = () => ({}), runn
   }
 
   function makeSession(runId) {
-    let seq = 0, pending = [], timer = null;
+    let pending = [], timer = null;
+    const events = createRunEventSource(runId, emit);
     const session = { runId, state: 'building', process: null, stopRequested: false, reason: null, startedAt: Date.now(), lastActivity: Date.now(), stderrTail: '', aborted: new AbortController() };
     const flush = () => {
       if (timer !== null) clearTimeout(timer);
       timer = null;
-      for (const [type, text] of pending) emit({ runId, seq: ++seq, type, data: { text } });
+      for (const [type, text] of pending) events.send(type, { text });
       pending = [];
     };
-    session.send = (type, data = {}) => { flush(); emit({ runId, seq: ++seq, type, data }); };
+    session.send = (type, data = {}) => { flush(); events.send(type, data); };
     session.output = (type, text) => {
-      if (!text || session.state === 'finished') return;
+      if (!text || session.state === 'finished' || events.ended) return;
       const last = pending[pending.length - 1];
       if (last && last[0] === type) last[1] += text; else pending.push([type, text]);
       if (!timer) timer = setTimeout(flush, limits.batchMs);
