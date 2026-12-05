@@ -14,7 +14,7 @@ async function probeModel(service, target, { nativeTools = false, signal } = {})
     signal?.throwIfAborted();
     const start = Date.now();
     try {
-      const result = await runModel(service, target, { ...request, maxTokens: 512, signal });
+      const result = await runModel(service, target, { ...request, maxTokens: 512, signal: AbortSignal.any([AbortSignal.timeout(120_000), ...(signal ? [signal] : [])]) });
       const ok = !result.refused && validate(result);
       results.push({ kind, status: ok ? 'passed' : 'invalid-response', elapsedMs: Date.now() - start, usage: result.usage || null });
     } catch (error) {
@@ -33,6 +33,6 @@ async function probeModel(service, target, { nativeTools = false, signal } = {})
       catch { return false; }
     });
   }
-  return { ...capabilities, modelVerified: results.every(result => result.status === 'passed'), results };
+  return { ...capabilities, checksPassed: results.every(result => result.status === 'passed'), results };
 }
 module.exports = { probeModel };
