@@ -125,3 +125,54 @@ test('interactive console links a fragmented runtime stack frame and opens its s
   assert.deepEqual(revealed, [['Program.cs', 10, 1]]);
   panel.dispose();
 });
+
+
+test('source links choose exact paths and ignore unrelated qualified Java library frames', async () => {
+  const { stackTraceLinks } = await import('../src/shared/run-console.mjs');
+  const files = ['Program.cs', 'sub/Program.cs', 'A/Helper.cs', 'B/Helper.cs'];
+  const cs = name => '   at Program.Main() in ' + name + ':line 10\r\n';
+  assert.equal(stackTraceLinks(cs('Z:\\Program.cs'), 'csharp', files)[0].file, 'Program.cs');
+  assert.equal(stackTraceLinks(cs('z:\\SUB\\PROGRAM.CS'), 'csharp', files)[0].file, 'sub/Program.cs');
+  assert.equal(stackTraceLinks(cs('Helper.cs'), 'csharp', files).length, 0);
+  assert.equal(stackTraceLinks('\tat java.base/java.lang.Thread.run(Thread.java:1)', 'java', ['Thread.java']).length, 0);
+  assert.equal(stackTraceLinks('\tat library.Main.run(Main.java:1)', 'java', ['app/Main.java']).length, 0);
+  assert.equal(stackTraceLinks('\tat app.Main$Nested.run(Main.java:5)', 'java', ['src/app/Main.java', 'other/Main.java'])[0].file, 'src/app/Main.java');
+  assert.equal(stackTraceLinks('  File "Z:\\main.py", line 3, in <module>', 'python', ['main.py'])[0].line, 3);
+});
+
+test('compiler output links source locations with exact columns', async () => {
+  const { stackTraceLinks } = await import('../src/shared/run-console.mjs');
+  for (const [language, output, path, line, column] of [
+    ['csharp', 'Z:\\src\\Program.cs(10,8): error CS1002: ; expected', 'src/Program.cs', 10, 8],
+    ['java', 'Z:\\src\\Main.java:4: error: expected', 'src/Main.java', 4, 1],
+    ['cpp', 'Z:\\src\\main.cpp:5:6: error: expected', 'src/main.cpp', 5, 6],
+    ['python', '  File "Z:\\main.py", line 3\nSyntaxError: invalid syntax', 'main.py', 3, 1]
+  ]) {
+    const links = stackTraceLinks(output, language, [path], { build: true });
+    assert.deepEqual(links.map(x => [x.file, x.line, x.column]), [[path, line, column]]);
+  }
+});
+
+test('stderr source locations survive interleaved stdout and retain original output order', async t => {
+  const original = global.document;
+  t.after(() => { global.document = original; });
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag) };
+  const { createRunConsole } = await import('../src/shared/run-console.mjs');
+  const host = new Element('div'), revealed = [];
+  let event;
+  const panel = createRunConsole(host, {
+    subscribe: cb => { event = cb; return () => {}; }, start: async () => ({ runId: 'r' }), stop: async () => {}
+  }, { language: 'csharp', sourceContext: () => ({ files: ['Program.cs'], reveal: (...args) => revealed.push(args) }) });
+  await panel.run();
+  event({ runId: 'r', type: 'stderr', data: { text: '   at Program.Main() in Z:\\Pro' } });
+  event({ runId: 'r', type: 'stdout', data: { text: 'hello\n' } });
+  event({ runId: 'r', type: 'stderr', data: { text: 'gram.cs:line 10\n' } });
+  event({ runId: 'r', type: 'exit', data: { reason: 'normal', exitCode: 1 } });
+  const output = host.find(node => node.className === 'run-output');
+  assert.equal(output.children[1].textContent, 'hello\n');
+  const links = output.children.flatMap(node => node.children.filter(child => child.className === 'run-source-link'));
+  assert.deepEqual(links.map(link => link.textContent), ['Z:\\Pro', 'gram.cs:line 10']);
+  for (const link of links) link.dispatchEvent(new Event('click'));
+  assert.deepEqual(revealed, [['Program.cs', 10, 1], ['Program.cs', 10, 1]]);
+  panel.dispose();
+});
