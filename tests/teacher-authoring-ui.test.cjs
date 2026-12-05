@@ -97,8 +97,11 @@ test('교사 작업 화면 상단에 현재 수업과 문제 이름을 표시한
   assert.deepEqual(heading().children.map(node => node.textContent), ['프로그래밍', '입문 · 퀴즈 1']);
 });
 
-test('문제 작성 하위 탭은 문제 유형에 맞는 설정만 표시한다', async () => {
-  const { problemAuthoringCategories } = await import('../src/teacher-workspace.mjs');
+test('문제 작성 하위 탭은 문제 유형에 맞는 설정만 표시한다', async t => {
+  const original = global.window;
+  t.after(() => { global.window = original; });
+  global.window = { addEventListener() {} };
+  const { problemAuthoringCategories } = await import('../src/teacher-workspace.mjs?categories-test');
   assert.deepEqual(problemAuthoringCategories({ type: 'console' }), [
     ['basic', '문제 정보'], ['support', '예제·힌트'], ['project', '프로젝트 설정'],
     ['grading', '채점·실행 설정'], ['ai', '클리오 AI'], ['notes', '교사 메모']
