@@ -192,14 +192,16 @@ export function renderExternalIdeOptions(host, problem, { language, changed, rer
   const supported = Object.hasOwn(IDE_LABEL, language);
   const toggle = checkbox('외부 IDE로 풀이 허용', options.enabled, value => {
     if (value && !supported) return;
-    if (!value && (language === 'java' && options.java.projectType === 'swing' || language === 'csharp' && options.csharp.projectType === 'windows-forms')) { toast('화면 프로젝트는 외부 IDE 실행 환경이 필요합니다. 먼저 프로젝트 유형을 변경하세요.', 'info'); rerender(); return; }
+    if (!value && language === 'csharp' && options.csharp.projectType === 'windows-forms') { toast('C# 화면 프로젝트는 Visual Studio 실행 환경이 필요합니다.', 'info'); rerender(); return; }
+    if (!value && problem.tests?.some(test => test.database)) { toast('DB 검사 테스트를 먼저 제거하세요. DB 연동에는 외부 IDE 설정이 필요합니다.', 'info'); rerender(); return; }
+    if (!value && language === 'java' && options.java.projectType !== 'swing' && problem.tests?.some(test => test.type === 'gui')) { toast('화면 테스트가 있는 문제는 Java 화면 앱 유형을 선택하세요.', 'info'); rerender(); return; }
     if (value && problem.tests?.some(test => !['console', 'gui'].includes(test.type))) { toast('외부 IDE에서는 콘솔 및 화면 테스트만 지원합니다. 기존 메서드·단위 테스트를 먼저 정리하세요.', 'info'); rerender(); return; }
     options.enabled = value;
     // Keep the selected language explicit when enabling an IDE so a later workspace default
     // change cannot silently switch the problem to a different IDE.
     if (value) problem.settings.language = language;
     save(); rerender();
-  }, !supported && !options.enabled);
+  }, (!supported && !options.enabled) || (language === 'csharp' && options.csharp.projectType === 'windows-forms'));
   section.append(toggle);
   if (!supported) {
     section.append(el('p', 'small-muted', '외부 IDE 풀이는 Java(Eclipse)와 C#(Visual Studio) 문제에서만 사용할 수 있습니다. 문제 언어를 먼저 변경하세요.'));
@@ -208,6 +210,7 @@ export function renderExternalIdeOptions(host, problem, { language, changed, rer
   const lang = language, ideName = IDE_LABEL[lang];
   section.append(el('p', 'small-muted external-ide-assignment', `사용 IDE: ${ideName} · ${lang === 'java' ? 'Java' : 'C#'} (문제 언어에 따라 자동 지정)`));
   if (!options.enabled) {
+    if (lang === 'java' && options.java.projectType === 'swing') section.append(el('p', 'small-muted', 'Java 화면 앱은 ClassTime에서 작성·실행·채점합니다. Eclipse는 선택 사항입니다. 화면 실행은 기존 GUI 채점과 같은 낮은 무결성 격리 방식을 사용하며 일반 콘솔의 AppContainer와 격리 수준이 다릅니다.'));
     section.append(el('p', 'small-muted', `켜면 학생은 ${ideName}에서 문제를 풉니다. ClassTime이 프로젝트를 자동으로 준비합니다.`));
     host.append(section); return section;
   }
