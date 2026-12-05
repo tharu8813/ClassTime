@@ -402,3 +402,24 @@ test('실제: Framework 콘솔은 입력을 기다렸다가 한글 및 숫자를
   assert.equal(end.data.exitCode, 0, JSON.stringify(events));
   assert.match(events.filter(e => e.type === 'stdout').map(e => e.data.text).join(''), /Even\s+홍길동/);
 });
+
+
+test('없는 배포 JAR와 NuGet DLL은 학생 오답이 아닌 환경 오류로 처리한다', async () => {
+  const javaWs = workspaceWith({ id: 'p-missing-jar', title: 'JAR', files: [], externalIde: { enabled: true }, tests: [test1('t')] });
+  const javaLesson = javaWs.lessons[0], javaProblem = javaLesson.problems[0];
+  javaProblem.libraryIds = ['missing-jar'];
+  const jarResult = await judgeExternal({ workspace: javaWs, lesson: javaLesson, problem: javaProblem, files: [], tests: javaProblem.tests, settings: { language: 'java' },
+    tools: { javac: 'not-used', java: 'not-used', jdkHome: os.tmpdir() } });
+  assert.equal(jarResult.infrastructure, true);
+  assert.equal(jarResult.score, null);
+  assert.match(jarResult.error, /JAR/);
+  const csWs = workspaceWith({ id: 'p-missing-nuget', title: 'NuGet', files: [], externalIde: { enabled: true }, tests: [test1('t')] }, { language: 'csharp' });
+  const csLesson = csWs.lessons[0], csProblem = csLesson.problems[0];
+  const id = 'ClassTime.Missing.' + randomUUID();
+  const project = '<Project><ItemGroup><Reference Include="Missing"><HintPath>../packages/' + id + '.1.2.3/lib/net45/Missing.dll</HintPath></Reference><Compile Include="Program.cs" /></ItemGroup></Project>';
+  const result = await judgeExternal({ workspace: csWs, lesson: csLesson, problem: csProblem, files: [{ path: 'App/App.csproj', content: project }], tests: csProblem.tests,
+    settings: { language: 'csharp' }, tools: { msbuild: 'not-used' } });
+  assert.equal(result.infrastructure, true);
+  assert.equal(result.score, null);
+  assert.match(result.error, /NuGet 패키지/);
+});
