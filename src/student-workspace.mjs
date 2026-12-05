@@ -411,7 +411,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     }
     const shortcuts = readIdeSettings().shortcuts;
     const toolActions = el('div', 'problem-tool-actions');
-    if (!quiz && !external) {
+    if (!quiz) {
       const runButton = action('실행 · 출력 보기', () => execute(false), 'button primary full', 'play');
       runButton.title = `실행 · 출력 보기 (${shortcuts.run})`;
       toolActions.append(runButton);
@@ -486,6 +486,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
             });
           }) }) });
       stopProjectSync = panel.stopSync;
+      toolActions.append(action('IDE 실행', () => panel.openIde(), 'button subtle full', 'play'));
       if (!problem.externalIde.editInClassTime) for (const file of problem.files) file.readOnly = true;
     }
     // The problem database (C4): explorer, query console and [DB 초기화] in the bottom "DB" panel.
@@ -595,13 +596,6 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       if (!checking && quiz) {
         ide.showPanelTab('console');
         output.textContent = '객관식·빈칸·단답형 문제는 실행하지 않습니다. 답을 입력한 뒤 [정답 확인]을 누르세요.';
-        return;
-      }
-      if (!checking && external) {
-        ide.showPanelTab('console');
-        const ideName = settings.language === 'csharp' ? 'Visual Studio' : 'Eclipse';
-        ide.showView('properties');
-        output.textContent = `이 문제는 ${ideName}에서 실행(F5)합니다.\n문제 도구에서 프로젝트를 열고, 채점은 [정답 확인](Ctrl+Enter)을 누르세요.`;
         return;
       }
       if (!checking && runConsole) { ide.showPanelTab('console'); return runConsole.run(); }
@@ -759,7 +753,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       language: settings.language, editable: false, shell: ide, dynamicTabs: true,
       javaLsp, csharpLsp, libraries: (session.workspace.libraries || []).filter(lib => problem.libraryIds?.includes(lib.id)),
       nugetPackages: problem.nugetPackages || [], csharpTargetFramework: problem.externalIde?.csharp?.framework,
-      fixedDescription: true, runLabel: external ? 'IDE 실행 안내' : '실행 · 출력 보기',
+      fixedDescription: true, runLabel: '실행 · 출력 보기',
       onCodeSelection: tutor.setCodeSelection,
       onFileSelected: activeFile => projectTreeView.select(activeFile?.id),
       onChange: changed, onSave: saveNow, onRun: () => execute(false), onCheck: () => execute(true), onStop: () => runConsole?.running ? runConsole.stop() : api.invoke('student:stop') });
