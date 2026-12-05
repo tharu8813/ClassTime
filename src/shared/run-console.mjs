@@ -218,7 +218,8 @@ export function createRunConsole(host, api, hooks = {}) {
     try {
       await hooks.beforeRun?.();
       if (disposed || stopRequested) return;
-      sourceContext = hooks.sourceContext?.() || null;
+      const context = hooks.sourceContext?.();
+      sourceContext = context ? { ...context, files: (context.files || []).map(file => file.path ?? file) } : null;
       hooks.onDiagnostics?.([], { runtime: false });
       if (batch) {
         starting = false; setRunning(true);
@@ -305,7 +306,7 @@ export function renderDiagnosticsList(host, items, reveal, { runtime = false } =
     const row = action('', () => reveal?.(d.file, d.line, d.column), `run-diagnostic ${d.severity === 'warning' ? 'warn' : 'err'}`);
     const severity = runtime ? '실행 오류' : d.severity === 'warning' ? '경고' : '오류';
     row.setAttribute('aria-label', `${severity} · ${d.file} ${d.line}줄 · ${d.message}`);
-    row.append(svgIcon(d.severity === 'warning' ? 'warning' : 'error', 'run-diagnostic-icon'), ...(runtime ? [el('span', 'run-diagnostic-where', '실행 오류')] : []), el('span', 'run-diagnostic-where', `${d.file}:${d.line}${d.column > 1 ? `:${d.column}` : ''}`), el('span', 'run-diagnostic-message', d.message));
+    row.append(svgIcon(d.severity === 'warning' ? 'warning' : 'error', 'run-diagnostic-icon'), el('span', 'run-diagnostic-where', `${runtime ? '실행 오류 · ' : ''}${d.file}:${d.line}${d.column > 1 ? `:${d.column}` : ''}`), el('span', 'run-diagnostic-message', d.message));
     bindContextMenu(row, () => [buttonMenuAction(row, '오류 위치로 이동'), ...textMenuActions(row, '진단 내용 복사')]);
     list.append(row);
   }
