@@ -43,12 +43,13 @@ function createDbService({ userData, dialog, client = createDbClient(), log = ()
   async function provision({ engine, name, schema, structure, data }) {
     if (!name) throw new Error('DB 이름을 먼저 정하세요.');
     try {
-      if (await databaseExists(client, engine, name) && !(await registry.has(engine, name))) {
+      const exists = await databaseExists(client, engine, name);
+      if (exists && !(await registry.has(engine, name))) {
         const decision = await dialog.showMessageBox({ type: 'warning', buttons: ['지우고 다시 만들기', '취소'], defaultId: 1, cancelId: 1,
           message: `${LABEL[engine]}에 이미 "${name}" DB가 있습니다.`, detail: 'ClassTime이 만든 DB가 아닙니다. 계속하면 이 DB와 안의 데이터를 모두 지우고 수업 정의대로 다시 만듭니다.' });
         if (decision.response !== 0) return { ok: false, canceled: true, message: '취소했습니다.' };
       }
-      const result = await provisionDatabase(client, { engine, name, schema: String(schema ?? ''), structure, data: data || {} });
+      const result = await provisionDatabase(client, { engine, name, schema: String(schema ?? ''), structure, data: data || {}, replaceExisting: exists });
       if (result.ok) await registry.add(engine, name);
       return result;
     } catch (error) {
