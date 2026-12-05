@@ -119,3 +119,50 @@ test('phase 6: ChatGPT account refuses incomplete output and never retries after
     yield { type: 'response.incomplete', response: { status: 'incomplete', output_text: 'partial' } };
   })() } } }), /완료되지 않았습니다/);
 });
+
+test('phase 6: request budget reserves output and stops before the next provider call', () => {
+  const { createUsageTracker } = require('../core/ai/context.cjs');
+  const tracker = createUsageTracker({ maxRequests: 2, maxInputTokens: 20, maxReservedTokens: 30 });
+  tracker.add({ system: 'abcd', maxTokens: 10 }, 'answer');
+  tracker.record({ usage: { source: 'provider-reported', totalTokens: 5 } });
+  tracker.add({ system: 'abcd', maxTokens: 10 }, 'review');
+  assert.throws(() => tracker.add({ system: 'abcd', maxTokens: 1 }, 'answer'), { code: 'AI_TURN_LIMIT' });
+  assert.equal(tracker.summary().requests, 2);
+  assert.equal(tracker.summary().reserved, 22);
+  assert.equal(tracker.summary().reportedRequests, 1);
+  assert.equal(tracker.summary().reportedTotal, 5);
+  assert.throws(() => createUsageTracker({ maxInputTokens: 1 }).add({ system: '가나', maxTokens: 1 }), { code: 'AI_TURN_LIMIT' });
+  assert.throws(() => createUsageTracker({ maxReservedTokens: 5 }).add({ system: 'abcd', maxTokens: 5 }), { code: 'AI_TURN_LIMIT' });
+});
+
+test('phase 6: an unsaved workspace acknowledgement stops subsequent changes and preserves the applied step', async () => {
+  const agent = require('../core/ai/agent.cjs');
+  const { createWorkspace } = require('../core/workspace.cjs');
+  const w = createWorkspace('original');
+  const events = [], commits = [];
+  const action = title => ({ op: 'update_workspace', data: JSON.stringify({ title }) });
+  await assert.rejects(agent.runAgent({
+    workspace: w, message: '워크스페이스 제목 수정', getMode: () => 'always', modelTarget: { provider: 'ollama' },
+    run: async () => ({ json: { actions: [action('first'), action('second')], done: true } }),
+    emit: event => events.push(event),
+    commitWorkspace: async event => { commits.push(event); return { applied: true, saved: false }; }
+  }), /저장에 실패/);
+  assert.equal(commits.length, 1);
+  assert.equal(commits[0].workspace.title, 'first');
+  assert.equal(w.title, 'original');
+  assert.equal(events.filter(event => event.type === 'step' && event.status === 'done').length, 1);
+});
+
+test('phase 6: malformed plan selection cannot commit an unreviewed change', async () => {
+  const agent = require('../core/ai/agent.cjs');
+  const { createWorkspace } = require('../core/workspace.cjs');
+  let commits = 0;
+  await assert.rejects(agent.runAgent({
+    workspace: createWorkspace('original'), message: '워크스페이스 제목 수정', plan: true,
+    getMode: () => 'always', modelTarget: { provider: 'ollama' },
+    run: async () => ({ json: { actions: [{ op: 'update_workspace', data: '{"title":"new"}' }], done: true } }),
+    review: async () => ['not-an-approved-step'],
+    commitWorkspace: async () => { commits++; return true; }
+  }), /계획 검토 응답/);
+  assert.equal(commits, 0);
+});
