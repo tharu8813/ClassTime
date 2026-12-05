@@ -2868,3 +2868,12 @@ body.aia-applied::after {
 /* Keep conversation content stationary when tool results arrive or a streaming answer settles. */
 .aia :is(.aia-turn, .aia-user, .aia-answer, .aia-note, .aia-step, .aia-turn-footer, .aia-error) { animation: none; }
 .aia .aia-step[data-status='pending'] { animation: none; }
+
+/* Project explorer: one path tree, explicit file and folder operations. */
+.project-tree-toolbar { flex-wrap: wrap; gap: 5px; padding: 6px; }
+.project-tree-context { padding: 0 8px; overflow-wrap: anywhere; }
+.project-root-label { width: 100%; justify-content: flex-start; }
+.project-tree-root { padding-left: 4px; }
+.project-folder > summary.selected { background: var(--bg-active); }
+.project-form-group > summary { display: flex; align-items: center; }
+.project-form-group > summary .project-file { flex: 1; min-width: 0; }

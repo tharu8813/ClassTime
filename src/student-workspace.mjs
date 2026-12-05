@@ -16,6 +16,7 @@ import { isQuiz, QUIZ_LABEL, problemFormat, answerFileId, parseAnswer, answerCon
 import { problemListStatus, PROBLEM_STATUS_LABEL } from './shared/problem-list-status.mjs';
 import { mountAppUpdateButton } from './shared/app-update.mjs';
 import { createAiTutor } from './shared/ai-tutor.mjs';
+import { createProjectTree } from './shared/project-tree.mjs';
 
 const studentRoots = new WeakMap();
 const RUNTIME_LABEL = { java: 'Java', python: 'Python', csharp: '.NET SDK(C#)', c: 'GCC(C/C++)' };
@@ -659,25 +660,10 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     }
 
     // --- editor ---------------------------------------------------------
-    const project = ide.clearView('project'), files = new Map(), folders = new Map([['', project]]);
-    project.append(el('h3', 'project-heading', problem.title));
-    function folder(parts) {
-      const name = parts.join('/');
-      if (folders.has(name)) return folders.get(name);
-      const details = el('details', 'project-folder'), summary = el('summary');
-      summary.append(svgIcon('folder'), el('span', '', parts.at(-1)));
-      details.append(summary); details.open = true;
-      folder(parts.slice(0, -1)).append(details);
-      folders.set(name, details);
-      return details;
-    }
-    for (const file of problem.files) {
-      const parts = file.path.split('/'), name = parts.pop();
-      const button = action(name, () => workbench?.selectFile(file), 'button subtle project-file', file.readOnly ? 'lock' : 'file');
-      button.title = file.path;
-      files.set(file.id, button);
-      folder(parts).append(button);
-    }
+    const project = ide.clearView('project');
+    const projectTreeView = createProjectTree(project, { title: problem.externalIde?.projectName || problem.title,
+      language: settings.language, files: problem.files, folders: problem.projectFolders, onFile: file => workbench?.selectFile(file) });
+    const files = projectTreeView.buttons;
     let quizButton = null, quizAnswerHost = null;
     const checkNotice = el('p', 'small-muted');
     if (quiz) {
@@ -747,12 +733,12 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       ide.editorArea.append(pane);
       quizCheck = () => execute(true).catch(showError);
     } else workbench = createCodeWorkbench(monaco, ide.editorArea, { problem, workspaceId, studentId: session.profile?.id || file?.profile?.id,
-      language: settings.language, editable: false, shell: ide,
+      language: settings.language, editable: false, shell: ide, dynamicTabs: true,
       javaLsp, csharpLsp, libraries: (session.workspace.libraries || []).filter(lib => problem.libraryIds?.includes(lib.id)),
       nugetPackages: problem.nugetPackages || [], csharpTargetFramework: problem.externalIde?.csharp?.framework,
       fixedDescription: true, runLabel: external ? 'IDE 실행 안내' : '실행 · 출력 보기',
       onCodeSelection: tutor.setCodeSelection,
-      onFileSelected: activeFile => { for (const [id, button] of files) { button.setAttribute('aria-current', String(id === activeFile.id)); button.classList?.toggle?.('selected', id === activeFile.id); } },
+      onFileSelected: activeFile => projectTreeView.select(activeFile?.id),
       onChange: changed, onSave: saveNow, onRun: () => execute(false), onCheck: () => execute(true), onStop: () => runConsole?.running ? runConsole.stop() : api.invoke('student:stop') });
     // The central flex viewport is the feedback boundary, not the content-sized answer card or Monaco host.
     const feedbackHost = theory ? null : ide.editorArea;

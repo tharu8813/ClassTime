@@ -225,7 +225,12 @@ export function renderExternalIdeOptions(host, problem, { language, changed, rer
     section.append(select('.NET Framework', options.csharp.framework, [['v4.7.2', '4.7.2 (대회)'], ['v4.8', '4.8'], ['v4.8.1', '4.8.1']], value => { options.csharp.framework = value; save(); }),
       select('EF 모델', options.csharp.efModel, [['student', '학생이 직접 생성 (ADO.NET 엔티티 데이터 모델 마법사)'], ['provided', '교사가 준비한 모델 파일 제공']], value => { options.csharp.efModel = value; save(); rerender(); }),
       el('p', 'small-muted', options.csharp.efModel === 'provided' ? '이 옵션은 모델을 자동 생성하지 않습니다. 모델과 생성된 C# 소스, 연결 설정, 필요한 라이브러리를 준비하고 Visual Studio에서 빌드·채점을 확인하세요.' : '학생은 Visual Studio에서 데이터 모델을 직접 생성합니다.'),
-      el('p', 'small-muted', '소스 파일이 없으면 Visual Studio용 .NET Framework 데스크톱 앱 기본 템플릿(Program.cs, Form1)을 만듭니다. 같은 경로의 파일을 추가하면 교사 파일이 우선합니다.'));
+      el('p', 'small-muted', '프로젝트 유형에 따라 콘솔 또는 화면 앱 기본 파일을 준비합니다. 같은 경로의 교사 파일이 우선합니다.'));
+    section.append(select('프로젝트 유형', options.csharp.projectType || 'windows-forms', [['console', '콘솔 애플리케이션'], ['windows-forms', '화면 애플리케이션']], async value => {
+      if (value === 'console' && problem.tests?.some(test => test.type === 'gui')) throw new Error('화면 테스트를 먼저 제거하세요.');
+      if (problem.files?.length && !await confirmAction('프로젝트 유형을 변경할까요?', '프로젝트 유형 변경', { detail: '기존 소스 파일은 그대로 유지합니다. 기존 폼·진입점·참조는 직접 정리해야 합니다.' })) { rerender(); return; }
+      options.csharp.projectType = value; save(); rerender();
+    }));
   }
   section.append(select('사용할 DB', options.database.engine, [['none', '사용 안 함'], ['mysql', 'MySQL (localhost:3306)'], ['mssql', 'MSSQL (.\\SQLEXPRESS)']], async value => {
     // The structure was read from one server type; another engine needs its own definition.

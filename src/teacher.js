@@ -40,7 +40,7 @@ function layout() {
   gradebookTab = null;
   const authoring = mode === 'workspace';
   ide = createIdeShell({ role: 'teacher', roleLabel: '교사용', appUpdates: true,
-    views: authoring ? ['explorer', 'workspace', 'run', 'packs'] : [...GRADEBOOK_PAGES],
+    views: authoring ? ['explorer', 'project', 'workspace', 'run', 'packs'] : [...GRADEBOOK_PAGES],
     panels: authoring ? ['console', 'diagnostics'] : [],
     // In the gradebook the left menu switches whole pages that fill the window.
     pages: !authoring, onPage: id => gradebook.show(id) });

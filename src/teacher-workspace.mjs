@@ -15,6 +15,7 @@ import { mountSaveHistory } from './shared/save-history.mjs';
 import { renderAiAuthoring } from './shared/ai-authoring.mjs';
 import { mountMarkdownEditor } from './shared/markdown-editor.mjs';
 import { chooseNugetPackage } from './shared/nuget-browser.mjs';
+import { createProjectTree, classSource, canAddProjectPath } from './shared/project-tree.mjs';
 
 // This view owns the new local workspace format; legacy course editing stays independent.
 let state = null, timer = null, queue = Promise.resolve(), generation = 0, historyToken = 0;
@@ -111,6 +112,10 @@ function chooseNewProblem(lessonTitle, defaultLanguage = null) {
     const choices = el('div', 'add-problem-choices'); choices.setAttribute('role', 'radiogroup'); choices.setAttribute('aria-label', '언어');
     const languageSection = el('div', 'add-problem-languages');
     languageSection.append(el('h3', 'add-problem-subhead', '언어'), choices);
+    const projectType = el('select', 'field-input');
+    for (const [value, label] of [['console', '콘솔 애플리케이션'], ['windows-forms', '화면 애플리케이션 (Visual Studio)']]) { const item = el('option', '', label); item.value = value; projectType.append(item); }
+    projectType.value = 'console';
+    const projectField = el('label', 'field'); projectField.append(el('span', 'field-label', 'C# 프로젝트 유형'), projectType); projectField.hidden = true; languageSection.append(projectField);
     let language = null, format = 'code';
     const buttons = new Map(), formatButtons = new Map();
     const pickFormat = value => {
@@ -125,14 +130,14 @@ function chooseNewProblem(lessonTitle, defaultLanguage = null) {
       formatButtons.set(key, button); formats.append(button);
     }
     const pick = value => {
-      language = value; submit.disabled = false;
+      language = value; submit.disabled = false; projectField.hidden = value !== 'csharp';
       for (const [key, button] of buttons) { button.classList?.toggle?.('selected', key === value); button.setAttribute('aria-checked', String(key === value)); }
     };
     for (const [key, { label }] of Object.entries(starters)) {
       const button = el('button', 'add-problem-choice'); button.type = 'button'; button.setAttribute('role', 'radio'); button.setAttribute('aria-checked', 'false');
       button.append(el('strong', '', label), el('span', 'small-muted', LANGUAGE_HINTS[key] || ''));
       button.addEventListener('click', () => pick(key));
-      button.addEventListener('dblclick', () => { pick(key); finish(); });
+      button.addEventListener('dblclick', () => { pick(key); if (key !== 'csharp') finish(); });
       buttons.set(key, button); choices.append(button);
     }
     const name = labeled('문제 이름', '새 문제'); name.input.maxLength = 150;
@@ -152,7 +157,7 @@ function chooseNewProblem(lessonTitle, defaultLanguage = null) {
       if (previous?.isConnected) previous.focus?.();
       resolve(result);
     };
-    const finish = () => { if (format === 'code' && !language) return; close({ format, language: format === 'code' ? language : null, title: name.input.value.trim() || '새 문제' }); };
+    const finish = () => { if (format === 'code' && !language) return; close({ format, language: format === 'code' ? language : null, projectType: language === 'csharp' ? projectType.value : null, title: name.input.value.trim() || '새 문제' }); };
     form.addEventListener('submit', event => { event.preventDefault(); finish(); });
     cancel.addEventListener('click', () => close(null));
     dialog.addEventListener('cancel', event => { event.preventDefault(); close(null); });
@@ -681,6 +686,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
   (ide ? ide.editorArea : outer).append(page);
   let painted = false;
   const lessonRows = new Map(), problemRows = new Map(), testRows = new Map();
+  const projectFolderState = new Map();
   rerenderWorkspace = () => { if (page.isConnected) render(); };
   revealWorkspaceItem = (kind, id, testId) => {
     if (!page.isConnected) return false;
@@ -731,6 +737,8 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       ] }
     ]);
     const navigation = ide ? ide.clearView('explorer') : el('aside', 'workspace-navigation');
+    const projectView = ide?.clearView('project');
+    if (projectView) projectView.append(el('p', 'small-muted', '수업에서 코드 문제를 선택하세요.'));
     const canvas = el('section', 'workspace-authoring');
     const controls = el('div', ide ? 'ide-toolbar' : 'row-buttons');
     const historyHost = el('section', 'save-history-host');
@@ -968,8 +976,11 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           activeProblem = id; authoringSection = 'details'; changed(); render(); return;
         }
         const { path, content } = starters[picked.language];
+        const project = picked.language === 'csharp' ? await api.invoke('workspace:project-template', { title: picked.title, projectType: picked.projectType || 'console' }) : null;
+        if (state?.workspace !== w || !w.lessons.includes(lesson)) return;
         lesson.problems.push({ id, title: picked.title, description: '', type: 'console', points: 10, tests: [],
-          settings: { language: picked.language }, files: [{ id: crypto.randomUUID(), path, content, readOnly: false }] });
+          settings: { language: picked.language }, files: (project?.files || [{ path, content }]).map(file => ({ ...file, id: crypto.randomUUID(), readOnly: false })),
+          ...(project ? { externalIde: { enabled: picked.projectType === 'windows-forms', projectName: project.name, csharp: { projectType: picked.projectType || 'console' } } } : {}) });
         activeProblem = id; changed(); render();
       }, 'button subtle compact workspace-add-problem', 'plus');
       lessonActions.set(lesson.id, addProblemMenu);
@@ -1080,6 +1091,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
     }
     if (!ide) { split.append(navigation, canvas); page.append(split, historyHost); }
     function renderProblem(host, lesson, problem, updateRowTitle, problemActions) {
+      let syncProjectSelection = () => {};
       const updateWorkspaceContext = () => {
         if (workspaceContext) workspaceContext.textContent = `${lesson.title} · ${problem.title}`;
       };
@@ -1118,6 +1130,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           // The file tabs and breadcrumb belong to the start-code editor: keep them right above it, under the
           // problem header and these section tabs, instead of at the very top of the editor area.
           if (id === 'code' && codeHost.firstChild !== ide.tabStrip) codeHost.prepend(ide.tabStrip, ide.breadcrumb);
+          syncProjectSelection();
           ide.refreshAiDock?.();
         };
         ide.editorArea.append(tabs, ...Object.values(views));
@@ -1240,6 +1253,67 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       const problemLanguage = problem.settings.language || lesson.settings.language || w.settings.language || 'java';
       const csharpProject = problem.externalIde?.enabled && problemLanguage === 'csharp';
       const starter = starters[problemLanguage];
+      let projectTreeView;
+      const treeState = projectFolderState.get(problem.id) || { folder: '', expanded: new Map() };
+      projectFolderState.set(problem.id, treeState);
+      const active = () => state?.workspace === w && activeProblem === problem.id && lesson.problems.includes(problem);
+      const openProjectFile = file => {
+        if (authoringSection === 'tests' && referenceBench) referenceBench.reveal(file.path, 1);
+        else { showSection('code'); workbench?.selectFile(file); }
+        projectTreeView?.select(file.id);
+      };
+      syncProjectSelection = () => {
+        const bench = authoringSection === 'tests' ? referenceBench : workbench;
+        projectTreeView?.select(problem.files.find(file => file.path === bench?.activeFile())?.id);
+      };
+      if (projectView) {
+        clear(projectView);
+        const toolbar = el('div', 'row-buttons project-tree-toolbar');
+        const context = el('p', 'small-muted project-tree-context');
+        const tree = el('div', 'project-tree');
+        const folderPrefix = () => treeState.folder ? treeState.folder + '/' : '';
+        const create = async kind => {
+          const folder = kind === 'folder';
+          let name = await askSourcePath(folder ? (problemLanguage === 'java' ? '패키지 추가' : '폴더 추가') : kind === 'class' ? '클래스 추가' : '파일 추가', folder ? (problemLanguage === 'java' ? 'example' : 'NewFolder') : starter?.helper || 'new.txt');
+          if (!name || !active()) return;
+          if (folder && problemLanguage === 'java') name = name.replace(/\\./g, '/');
+          const path = folderPrefix() + name;
+          if (!validRelativePath(path) || !canAddProjectPath(path, problem.files, problem.projectFolders, folder)) { toast('사용할 수 없거나 이미 존재하는 경로입니다.', 'error'); return; }
+          if (folder) {
+            if ((problem.projectFolders || []).length >= 100) { toast('프로젝트 폴더는 100개까지 추가할 수 있습니다.', 'error'); return; }
+            if (problemLanguage === 'java') classSource('java', path + '/PackageCheck.java');
+            (problem.projectFolders ||= []).push(path); treeState.folder = path;
+          } else {
+            if (problem.files.length >= 100) { toast('소스 파일은 100개까지 추가할 수 있습니다.', 'error'); return; }
+            const content = kind === 'class' ? classSource(problemLanguage, path, problemLanguage === 'csharp' ? problem.externalIde?.projectName || '' : '') : '';
+            problem.files.push({ id: crypto.randomUUID(), path, content, readOnly: false });
+          }
+          changed(); render();
+          if (!folder) { showSection('code'); workbench?.selectFile(problem.files.find(file => file.path === path)); }
+          ide.showView('project');
+        };
+        toolbar.append(action('파일 추가', () => create('file'), 'button subtle compact', 'plus'), action(problemLanguage === 'java' ? '패키지 추가' : '폴더 추가', () => create('folder'), 'button subtle compact', 'folder'));
+        if (['java', 'csharp'].includes(problemLanguage)) toolbar.append(action('클래스 추가', () => create('class'), 'button subtle compact', 'file'));
+        const rename = action('파일 이름 변경', async () => {
+          const file = problem.files.find(file => file.path === (authoringSection === 'tests' ? referenceBench : workbench)?.activeFile());
+          if (!file) return;
+          const name = await askSourcePath('파일 이름 변경', file.path);
+          if (!name || !active() || name === file.path) return;
+          if (!canAddProjectPath(name, problem.files.filter(item => item !== file), problem.projectFolders)) { toast('이미 사용 중인 경로입니다.', 'error'); return; }
+          if (!await confirmAction('파일 경로를 변경할까요?', '파일 이름 변경', { detail: '클래스명, 패키지, 네임스페이스 및 관련 파일 참조는 자동으로 수정되지 않습니다.' })) return;
+          if (!active()) return; file.path = name; changed(); render();
+        }, 'button subtle compact');
+        const remove = action('파일 삭제', async () => {
+          const file = problem.files.find(file => file.path === (authoringSection === 'tests' ? referenceBench : workbench)?.activeFile());
+          if (!file || !await confirmAction('파일을 삭제할까요?', '파일 삭제', { detail: file.path + '\\n시작 코드와 해당 완성 코드가 삭제됩니다.', warning: true })) return;
+          if (!active()) return; await flushWorkspace(); if (!active()) return;
+          problem.files = problem.files.filter(item => item !== file); if (problem.referenceCode) delete problem.referenceCode[file.id]; changed(); render();
+        }, 'button subtle compact');
+        toolbar.append(rename, remove);
+        projectView.append(toolbar, context, tree);
+        projectTreeView = createProjectTree(tree, { title: problem.externalIde?.projectName || problem.title, language: problemLanguage, files: problem.files, folders: problem.projectFolders,
+          selectedFolder: treeState.folder, folderOpen: treeState.expanded, onFolder: path => { treeState.folder = path; context.textContent = '추가 위치: ' + (path || '프로젝트 루트'); }, onFile: openProjectFile });
+      }
       sourceActions.append(action('파일 추가', async () => {
         const example = csharpProject ? 'Form2.cs' : starter?.helper || '';
         const name = await askSourcePath('파일 추가', example); if (!name) return;
@@ -1298,6 +1372,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         showEditor: () => showSection('code'),
         isJavaAnalysisVisible: () => !ide || authoringSection === 'code',
         language: problem.settings.language || lesson.settings.language || w.settings.language || 'java',
+        dynamicTabs: !!projectView, onFileSelected: file => projectTreeView?.select(file?.id),
         onChange: () => { changed(); syncReferenceFromStarter(); }, onSave: flushWorkspace,
         onRun: () => execute('run'), onCheck: () => execute('check'), onStop: () => teacherRun?.running ? teacherRun.stop() : api.invoke('workspace:stop') });
       if (ide) {
@@ -1462,7 +1537,8 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           shell: { tabStrip, breadcrumb, setStatus() {}, showPanelTab: id => ide?.showPanelTab(id), openPalette: () => ide?.openPalette?.() },
           showEditor: () => showSection('tests'),
           isJavaAnalysisVisible: () => !ide || authoringSection === 'tests',
-          onFileSelected: file => { referenceActiveId = file.id; paintReferenceState(); },
+          dynamicTabs: !!projectView,
+          onFileSelected: file => { referenceActiveId = file?.id; paintReferenceState(); if (authoringSection === 'tests') projectTreeView?.select(file?.id); },
           onChange: file => { rememberReference(file); paintReferenceState(); },
           onSave: flushWorkspace,
           onRun: () => runReference('run-reference'),
