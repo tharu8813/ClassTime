@@ -2,9 +2,9 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 class Element extends EventTarget {
-  constructor(tag) { super(); this.tag = tag; this.children = []; this.attributes = {}; this.dataset = {}; this.isConnected = true; this.value = ''; this.textContent = ''; }
+  constructor(tag) { super(); this.tag = tag; this.children = []; this.attributes = {}; this.dataset = {}; this.isConnected = true; this.value = ''; this.textContent = ''; this.classList = { toggle: () => {} }; }
   append(...nodes) { for (const node of nodes) { node.parentElement = this; this.children.push(node); } }
-  replaceChildren() { this.children = []; }
+  replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
   setAttribute(key, value) { this.attributes[key] = value; }
   focus() { this.focused = true; }
   remove() { this.isConnected = false; if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(node => node !== this); }
@@ -27,6 +27,16 @@ test('앱 설정은 입력 검증·실시간 변경 통지·프로필별 초기�
     if (channel === 'settings:save-folder') { if (folderError) throw new Error('폴더 접근 실패'); return { userData: 'local-data', saveDirectory: payload?.reset ? null : 'exports' }; }
     if (channel === 'settings:diagnostics') return { version: 'test', log: '최근 오류' };
     if (channel === 'settings:check-data') return { ok: true, message: '검사 통과' };
+    if (channel === 'ai:status') return {
+      owner: 'student', protectedStore: true, local: null,
+      categories: [['all', '전체'], ['cli', 'CLI'], ['account', '계정 연동'], ['key', 'API 키'], ['local', '로컬']],
+      preferences: { provider: 'codex-cli', models: { 'codex-cli': 'default' }, effort: 'medium' },
+      efforts: [['medium', '중간']],
+      providers: [
+        { id: 'codex-cli', label: 'Codex CLI', kind: 'cli', category: 'cli', loggedIn: true, models: [['default', '기본 모델']] },
+        { id: 'cloudflare', label: 'Cloudflare Workers AI', kind: 'managed', category: 'account', loggedIn: true, models: [['school', '학교 모델']] }
+      ]
+    };
     if (channel === 'run:cache-size') return { bytes: 2048 };
     if (channel === 'run:cache-clear') return { bytes: 0 };
     throw new Error(channel);
@@ -79,7 +89,29 @@ test('앱 설정은 입력 검증·실시간 변경 통지·프로필별 초기�
   assert.equal(document.documentElement.dataset.accent, 'green'); assert.equal(document.documentElement.dataset.theme, 'light');
   assert.equal(storage.has('classtime.ide.profile-b'), false);
   dialog = openAppSettings(); await tick();
-  await click(dialog, 'AI 도우미');
+  await click(dialog, '클리오 AI');
+  const aiSection = dialog.find(node => node.attributes['aria-labelledby'] === 'settings-ai');
+  const aiTabs = aiSection.find(node => node.attributes.role === 'tablist');
+  const aiPanel = aiSection.find(node => node.attributes.role === 'tabpanel');
+  const defaults = aiSection.find(node => node.className === 'settings-card ai-default-card');
+  assert.deepEqual(aiTabs.children.map(tab => tab.textContent), ['CLI', '계정 연동', 'API 키', '로컬']);
+  assert.ok(defaults.parentElement.children.indexOf(defaults) < defaults.parentElement.children.indexOf(aiTabs));
+  assert.equal(defaults.hidden, false);
+  assert.ok(aiPanel.find(node => node.textContent === 'CLI (명령줄 도구)'));
+  assert.ok(aiPanel.find(node => node.textContent === 'Codex CLI'));
+  const defaultService = input(aiSection, 'AI 서비스');
+  press(aiTabs.children[0], 'ArrowRight');
+  assert.equal(aiTabs.children[1].focused, true);
+  assert.equal(aiPanel.attributes['aria-labelledby'], aiTabs.children[1].id);
+  assert.ok(aiPanel.find(node => node.textContent === '계정 연동 AI'));
+  assert.ok(aiPanel.find(node => node.textContent === 'Cloudflare Workers AI'));
+  assert.equal(aiPanel.find(node => node.textContent === 'Codex CLI'), undefined);
+  await click(aiSection, 'API 키');
+  assert.ok(aiPanel.find(node => node.textContent === 'API 키 AI'));
+  await click(aiSection, '로컬');
+  assert.ok(aiPanel.find(node => node.textContent === '로컬 AI (Ollama)'));
+  assert.equal(defaults.hidden, false);
+  assert.equal(input(aiSection, 'AI 서비스'), defaultService, '탭을 바꾸어도 기본 설정 컨트롤을 유지한다');
   assert.equal(dialog.find(node => node.attributes['aria-labelledby'] === 'settings-ai').hidden, false);
   assert.equal(dialog.find(node => node.attributes['aria-labelledby'] === 'settings-update').hidden, true);
   assert.equal(dialog.find(node => node.className === 'settings-footer').hidden, true, '즉시 적용되는 섹션은 저장 버튼을 표시하지 않는다');

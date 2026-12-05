@@ -8,8 +8,8 @@ import { renderMarkdown } from './markdown.mjs';
 import { SECTIONS, mentionRanges, parseMentions, sectionState } from '../../core/ai/scope.cjs';
 import { BUDGET, COMPRESS_AT, estimateTokens } from '../../core/ai/context.cjs';
 
-// AI 도우미 (teacher, docs/AI_ASSIST.md): a floating chat window inside the app. It can be moved (drag the header),
-// resized (any edge or corner), minimized to a pill and closed; the [AI 도우미] button in the title bar brings it
+// 클리오 AI (teacher, docs/AI_ASSIST.md): a floating chat window inside the app. It can be moved (drag the header),
+// resized (any edge or corner), minimized to a pill and closed; the [클리오 AI] button in the title bar brings it
 // back. The AI reads and changes the whole open workspace through electron/ai-ipc.cjs (ai:agent-*); the
 // permission level decides which changes wait for the teacher: 묻기 (every change), 자동 (deletions), 항상 (none).
 const STORE = 'classtime.aiAssistant';
@@ -22,7 +22,7 @@ const SUGGESTIONS = [
 ];
 const MIN = { w: 340, h: 420 };
 const TOP_GUTTER = 44;
-const ASSISTANT_NAME = 'Clio | 클리오';
+const ASSISTANT_NAME = '클리오 AI';
 const strip = message => String(message || '').replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 const reduced = () => document.documentElement.dataset.reducedMotion === 'true' || !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
@@ -36,7 +36,7 @@ function writeStore(value) { try { localStorage.setItem(STORE, JSON.stringify({ 
 
 /**
  * getContext() → { workspace, activeProblemId } of the open workspace (or null); applyWorkspace(doc) takes over a
- * changed workspace; openSettings() opens 앱 설정 > AI 도우미. Returns { toggle, open, minimize, close, element }.
+ * changed workspace; openSettings() opens 앱 설정 > 클리오 AI. Returns { toggle, open, minimize, close, element }.
  */
 export function createAiAssistant({ getContext, applyWorkspace, revealTarget, saveWorkspace, restoreWorkspace, checkTarget, openSettings = () => {} }) {
   const saved = readStore();
@@ -53,7 +53,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
 
   // ---- frame ---------------------------------------------------------------------------------------------
   const panel = el('section', 'aia');
-  panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', `${ASSISTANT_NAME} AI 도우미`); panel.hidden = true;
+  panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', `${ASSISTANT_NAME}`); panel.hidden = true;
   const header = el('header', 'aia-header');
   const orb = () => { const o = el('span', 'aia-orb'); o.setAttribute('aria-hidden', 'true'); o.append(el('span', 'aia-orb-core')); return o; };
   const heading = el('div', 'aia-heading'), subtitle = el('span', 'aia-subtitle', '');
@@ -62,7 +62,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
   sessionsPop.hidden = true; sessionsPop.setAttribute('role', 'dialog'); sessionsPop.setAttribute('aria-label', '저장된 대화');
   const sessionsButton = iconButton('history', '대화 목록', () => { toggleSessions().catch(error => toast(strip(error.message), 'error')); }, 'aia-icon');
   const newChatButton = iconButton('plus', '새 대화', () => newChat(), 'aia-icon');
-  const dockButton = iconButton('dock', `${ASSISTANT_NAME} AI 도우미 고정 전환`, () => {
+  const dockButton = iconButton('dock', `${ASSISTANT_NAME} 고정 전환`, () => {
     docked = !docked; writeStore({ docked }); place();
   }, 'aia-icon');
   sessionsButton.setAttribute('aria-expanded', 'false');
@@ -1252,7 +1252,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
   // The title-bar button; teacher.js puts it in the shell on every layout.
   let launch = null;
   function launcher() {
-    launch = el('button', 'ide-ai-launch'); launch.type = 'button'; launch.title = `${ASSISTANT_NAME} AI 도우미 열기/닫기`;
+    launch = el('button', 'ide-ai-launch'); launch.type = 'button'; launch.title = `${ASSISTANT_NAME} 열기/닫기`;
     launch.append(orb(), el('span', '', ASSISTANT_NAME));
     launch.classList.toggle('is-active', view === 'open');
     launch.addEventListener('click', toggle);

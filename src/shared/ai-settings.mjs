@@ -1,9 +1,19 @@
 import { api, el, action, toast, confirmAction } from './dom.mjs';
 
-// 앱 설정 > AI 도우미 (docs/AI_ASSIST.md, docs/AI_UPDATE_ROADMAP.md): official CLI tools, account links and API keys,
+// 앱 설정 > 클리오 AI (docs/AI_ASSIST.md, docs/AI_UPDATE_ROADMAP.md): official CLI tools, account links and API keys,
 // plus the local AI runtime ClassTime manages itself. Applied right away, like the runtime and storage sections.
 // Credentials go straight to the main process; pages never hold a key or a token.
 const strip = message => String(message || '').replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+
+const CONNECTION_TABS = [
+  ['cli', 'CLI'], ['account', '계정 연동'], ['key', 'API 키'], ['local', '로컬']
+];
+const CONNECTION_INTRO = {
+  cli: ['CLI (명령줄 도구)', '컴퓨터에 설치한 AI 명령줄 도구를 클리오 AI에서 사용합니다. 터미널에서 도구를 설치하고 로그인한 뒤 연결하세요. 사용량과 요금은 해당 도구의 계정에 따릅니다.'],
+  account: ['계정 연동 AI', '지원하는 AI 서비스의 계정으로 로그인하거나 학교에서 제공하는 AI 서버에 연결합니다. 별도 API 키 입력 없이 이용할 수 있는 방식이며, 서비스별 요금제와 이용 조건이 적용됩니다.'],
+  key: ['API 키 AI', 'AI 제공자의 개발자 페이지에서 발급한 API 키로 연결합니다. 무료 할당량과 사용량에 따른 요금은 서비스마다 다르며, 키를 다른 사람과 공유하지 마세요.'],
+  local: ['로컬 AI (Ollama)', 'AI 모델을 컴퓨터에 내려받아 직접 실행합니다. 내 PC에서 실행하면 다운로드 후 인터넷 없이 사용할 수 있고 별도 API 사용료가 없습니다. 모델에 따라 메모리와 그래픽 성능이 필요하며, 교사 PC나 학교 서버에도 연결할 수 있습니다.']
+};
 
 const CLI_SETUP = {
   'claude-code-cli': ['Claude Code CLI를 설치하세요: npm install -g @anthropic-ai/claude-code', '터미널에서 claude를 실행해 로그인한 뒤 ClassTime을 다시 엽니다.'],
@@ -49,23 +59,24 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
   const tabs = el('div', 'ai-tabs');
   tabs.setAttribute('role', 'tablist');
   tabs.setAttribute('aria-label', 'AI 연결 방식');
-  const accounts = el('div', 'settings-card'), prefs = el('div', 'settings-card');
+  const accounts = el('div', 'settings-card ai-connection-card'), prefs = el('div', 'settings-card ai-default-card');
+  prefs.hidden = true;
   accounts.id = 'ai-connection-panel';
   accounts.setAttribute('role', 'tabpanel');
   accounts.append(el('p', 'small-muted', 'AI 연결을 확인하고 있습니다…'));
   const localHost = el('div', 'ai-local-host');
-  host.append(tabs, prefs, accounts);
+  host.append(prefs, tabs, accounts);
   const loaded = new Map();
-  let status = null, signingIn = false, connectingRouter = false, filter = 'all';
+  let status = null, signingIn = false, connectingRouter = false, filter = CONNECTION_TABS[0][0];
   let localProgress = null, recommendation = null, busyLocal = false;
   let localProgressHost, serverDraft, localTarget = '', recommending = false;
 
-  const categories = () => status?.categories || [['all', '전체'], ['cli', 'CLI'], ['account', '계정 연동'], ['key', 'API 키'], ['local', '로컬']];
+  const categories = () => CONNECTION_TABS;
   const providersOf = id => status?.providers?.find(provider => provider.id === id) || null;
   const filterTo = (id, focus = false) => {
     filter = id;
-    paint(status);
-    if (focus) tabs.querySelector('[aria-selected="true"]')?.focus();
+    paint(status, { updatePreferences: false });
+    if (focus) tabs.children[categories().findIndex(([id]) => id === filter)]?.focus();
   };
   const paintTabs = () => {
     const list = categories();
@@ -93,13 +104,18 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
     }
     accounts.setAttribute('aria-labelledby', `ai-connection-tab-${filter}`);
   };
-  const matches = provider => filter === 'all' || provider.category === filter;
+  const matches = provider => provider.category === filter;
 
-  const paint = next => {
+  const paint = (next, { updatePreferences = true } = {}) => {
+    if (!next || disposed) return;
     status = next;
     paintTabs();
-    accounts.replaceChildren(el('h4', 'settings-card-title', '서비스 연결'));
-    prefs.hidden = !status.owner || filter !== 'all';
+    const [title, description] = CONNECTION_INTRO[filter];
+    const intro = el('div', 'ai-tab-intro');
+    intro.append(el('h4', 'settings-card-title', title), el('p', 'small-muted', description));
+    accounts.replaceChildren(intro);
+    prefs.hidden = !status.owner;
+    if (status.owner && updatePreferences) paintPreferences();
     if (!status.owner) {
       accounts.append(el('p', 'warning-note', '수업 파일을 열고 내 이름·비밀번호로 로그인한 뒤 AI를 연결할 수 있습니다. 연결 정보는 해당 학생 프로필에 저장됩니다. CLI·로컬 AI는 이 PC에 설치된 것을 함께 사용합니다.'));
       localHost.remove();
@@ -108,11 +124,8 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
     if (!status.protectedStore && status.providers.some(provider => ['key', 'oauth', 'oauth-key'].includes(provider.kind))) {
       accounts.append(el('p', 'warning-note', '이 PC에서 운영체제 보호 저장소를 쓸 수 없어 API 키와 ChatGPT/OpenRouter 연결은 앱을 닫을 때까지만 유지됩니다.'));
     }
-    const order = ['account', 'key', 'cli', 'local'];
-    const rows = [...status.providers].sort((a, b) => Number(b.loggedIn) - Number(a.loggedIn) ||
-      order.indexOf(a.category) - order.indexOf(b.category));
+    const rows = status.providers.filter(matches).sort((a, b) => Number(b.loggedIn) - Number(a.loggedIn));
     for (const provider of rows) {
-      if (!matches(provider)) continue;
       if (provider.kind === 'local') continue;
       if (provider.id === 'openrouter') accounts.append(withCategory(openrouterRow(provider), provider));
       else if (provider.kind === 'managed') accounts.append(withCategory(managedRow(provider), provider));
@@ -120,25 +133,22 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
       else if (provider.kind === 'oauth') accounts.append(withCategory(chatgptRow(provider), provider));
       else accounts.append(withCategory(keyRow(provider), provider));
     }
-    if (status.local && filter === 'all') {
-      const row = el('div', 'settings-row');
-      const copy = el('div', 'settings-row-text');
-      copy.append(el('span', 'settings-row-label', 'Ollama'), badge({ free: 'local', freeLabel: '로컬 · 무료' }));
-      row.append(copy, action('로컬 AI 관리', () => filterTo('local', true), 'button subtle compact'));
-      accounts.append(row);
-    }
-    if (status.local && filter === 'local') {
+    if (filter === 'local' && status.local) {
       accounts.append(localHost);
       paintLocal();
-    } else localHost.remove();
-    if (filter === 'all' || filter === 'key') {
+    } else {
+      localHost.remove();
+      if (filter === 'local' || !rows.length) {
+        accounts.append(el('p', 'small-muted ai-tab-empty', '이 앱에서 사용할 수 있는 연결이 없습니다.'));
+      }
+    }
+    if (filter === 'key') {
       const help = el('details', 'ai-help');
       help.append(el('summary', '', '사용량과 인증 정보'),
         el('p', 'small-muted', '무료 전용 연결은 유료 모델로 자동 전환하지 않습니다. 무료 할당량이 있는 API는 계정에 결제가 설정되어 있으면 같은 모델에서도 요금이 발생할 수 있습니다.'),
         el('p', 'small-muted', 'ClassTime은 API 키와 계정 인증 정보를 운영체제 보호 저장소에 보관합니다. CLI 인증 정보는 해당 CLI가 관리합니다.'));
       accounts.append(help);
     }
-    if (!prefs.hidden) paintPreferences();
   };
 
   function withCategory(node, provider) {
@@ -162,7 +172,7 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
       row.append(copy, buttons);
       return row;
     }
-    copy.append(el('span', 'settings-row-hint', 'ChatGPT Go·Plus·Pro·Business 구독자는 별도 API 키 없이 자신의 ChatGPT 요금제로 AI 도우미를 쓸 수 있습니다. 기본 브라우저에서 OpenAI 로그인 창이 열립니다.'));
+    copy.append(el('span', 'settings-row-hint', 'ChatGPT Go·Plus·Pro·Business 구독자는 별도 API 키 없이 자신의 ChatGPT 요금제로 클리오 AI를 쓸 수 있습니다. 기본 브라우저에서 OpenAI 로그인 창이 열립니다.'));
     const buttons = el('div', 'row-buttons');
     const start = action(signingIn ? '브라우저에서 로그인을 계속하세요…' : 'Continue with ChatGPT', async () => {
       signingIn = true; paint(status);
@@ -188,7 +198,7 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
     const close = async () => { dialog.close(); dialog.remove(); try { paint(await api.invoke('ai:welcomed')); } catch (error) { onError(error); } };
     const buttons = el('div', 'row-buttons ai-proposal-actions');
     buttons.append(action('Manage usage', () => api.invoke('ai:open-usage'), 'button subtle', 'chart'), action('확인', close, 'button primary', 'check'));
-    dialog.append(el('h2', '', 'ChatGPT 요금제로 AI 도우미를 사용합니다'),
+    dialog.append(el('h2', '', 'ChatGPT 요금제로 클리오 AI를 사용합니다'),
       el('p', '', 'ClassTime의 AI 요청(교사의 작성 도우미, 학생의 AI 질문)은 이제 연결한 ChatGPT 요금제의 사용량을 씁니다. ClassTime은 별도 요금을 받지 않습니다.'),
       el('p', '', '사용량과 한도는 ChatGPT 설정의 [사용량](Manage usage)에서 확인하고 관리할 수 있습니다. ClassTime은 ChatGPT 대화 기록이나 메모리에 접근하지 않습니다.'),
       el('p', 'small-muted', '연결을 끊으려면 여기서 [연결 해제]를 누르거나 ChatGPT 설정에서 ClassTime 앱 연결을 해제하세요.'), buttons);
@@ -211,7 +221,7 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
         try {
           const next = await api.invoke('ai:openrouter-login');
           connectingRouter = false; paint(next);
-          toast('OpenRouter에 연결했습니다. 기본 AI 또는 도우미 모델 메뉴에서 선택하세요.', 'success');
+          toast('OpenRouter에 연결했습니다. 기본 AI 또는 클리오 AI 모델 메뉴에서 선택하세요.', 'success');
         } catch (error) { connectingRouter = false; paint(status); onError(error); }
       }, 'button primary compact', 'user');
       connect.disabled = connectingRouter;
@@ -492,14 +502,14 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
       else onError(error);
     } finally {
       busyLocal = false;
-      if (!disposed && filter === 'local') paintLocal();
+      if (!disposed) paint(status);
     }
   }
 
   function paintPreferences() {
     const p = status.preferences;
-    prefs.replaceChildren(el('h4', 'settings-card-title', '기본 AI'),
-      el('p', 'small-muted', '변경 즉시 적용됩니다. 도우미를 열 때 이 서비스와 모델을 먼저 사용합니다.'));
+    prefs.replaceChildren(el('h4', 'settings-card-title', '기본 AI 설정'),
+      el('p', 'small-muted', '모든 연결 방식에 공통으로 적용됩니다. 클리오 AI를 열 때 선택한 서비스와 모델을 먼저 사용하며 변경 즉시 저장됩니다.'));
     const service = el('select', 'field-input');
     for (const provider of status.providers) {
       const option = el('option', '', `${provider.label}${provider.loggedIn || provider.kind === 'local' ? '' : ' (연결 필요)'}`); option.value = provider.id; service.append(option);
@@ -540,7 +550,7 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
       const box = el('span', 'ai-pref-controls'); box.append(...controls);
       row.append(text, box); prefs.append(row);
     };
-    line('AI 서비스', '작성 도우미와 학생 AI 질문에 쓸 연결', service);
+    line('AI 서비스', '교사와 학생이 클리오 AI에서 사용할 연결', service);
     const refresh = action('모델 목록 새로 고침', async () => {
       refresh.disabled = true;
       try {
@@ -559,7 +569,7 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
       : '높을수록 더 깊이 생각해 정확하지만 느리고 사용량이 늘어납니다. 학생 질문은 [중간]~[높음], 테스트·풀이 작성은 [높음]을 권장합니다.', effort);
     prefs.append(el('p', 'small-muted', role === 'student'
       ? '선생님은 AI 질문을 허용할지만 정하고, 어떤 AI·모델을 쓸지는 내가 고릅니다. [AI에게 질문] 창에서도 바꿀 수 있고, 마지막으로 고른 것을 기억합니다.'
-      : 'AI·모델·노력 레벨은 문제에 저장되지 않는 나만의 설정입니다. 작성 도우미에서도 쓸 때마다 바꿀 수 있고, 마지막으로 고른 것을 기억합니다. 학생은 자기 계정으로 각자 고릅니다.'));
+      : 'AI·모델·노력 레벨은 문제에 저장되지 않는 나만의 설정입니다. 클리오 AI에서도 쓸 때마다 바꿀 수 있고, 마지막으로 고른 것을 기억합니다. 학생은 자기 계정으로 각자 고릅니다.'));
   }
 
   // Progress from the main process (runtime download, model pull) and runtime state changes.

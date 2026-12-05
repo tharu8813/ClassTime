@@ -9,7 +9,7 @@
     <img src="https://img.shields.io/badge/Windows%2011-x64-475569?style=flat-square" alt="Windows 11 x64">
     <img src="https://img.shields.io/badge/Electron-Desktop-334155?style=flat-square&amp;logo=electron&amp;logoColor=white" alt="Electron 데스크톱 앱">
     <img src="https://img.shields.io/badge/Offline-Classroom-166534?style=flat-square" alt="오프라인 수업">
-    <a href="https://tharu8813.github.io/ClassTime/clio/"><img src="https://img.shields.io/badge/Clio-AI-6d28d9?style=flat-square" alt="Clio AI 도우미"></a>
+    <a href="https://tharu8813.github.io/ClassTime/clio/"><img src="https://img.shields.io/badge/Clio-AI-6d28d9?style=flat-square" alt="클리오 AI"></a>
   </p>
   <p aria-label="지원 프로그래밍 언어">
     <img src="https://img.shields.io/badge/Java-375A7F?style=flat-square&amp;logo=openjdk&amp;logoColor=white" alt="Java">
@@ -59,7 +59,7 @@
 - **API 키**: OpenAI, Anthropic(Claude), Google AI Studio(Gemini), Groq, DeepSeek, Grok(xAI), Mistral.
 - **로컬**: ClassTime이 관리하는 내장 Ollama. 내 PC 성능을 분석해 알맞은 모델을 추천하고, 무료로 오프라인 실행합니다. 기존에 설치한 Ollama는 건드리지 않으며, 교사 PC·학교 서버 주소를 지정해 연결할 수도 있습니다.
 
-AI 설정은 상단의 `전체 / CLI / 계정 연동 / API 키 / 로컬` 탭으로 나뉘며, 서비스별로 무료 전용, 무료 할당량, 구독 및 유료 API를 표시합니다. ClassTime은 무료 모델을 유료 모델로 바꾸지 않습니다. 무료 할당량이 있는 API의 실제 과금은 공급자 계정의 결제 설정을 따릅니다. 자세한 연결 방법은 [AI 도우미 안내](docs/AI_ASSIST.md)를 보세요.
+클리오 AI 설정은 상단의 공통 기본 AI 설정과 하단의 `CLI / 계정 연동 / API 키 / 로컬` 연결 탭으로 나뉘며, 서비스별로 무료 전용, 무료 할당량, 구독 및 유료 API를 표시합니다. ClassTime은 무료 모델을 유료 모델로 바꾸지 않습니다. 무료 할당량이 있는 API의 실제 과금은 공급자 계정의 결제 설정을 따릅니다. 자세한 연결 방법은 [클리오 AI 안내](docs/AI_ASSIST.md)를 보세요.
 
 [![Clio가 교사 워크스페이스에서 코딩 문제를 만드는 실제 사용 장면](docs/screenshots/clio-preview.gif)](https://tharu8813.github.io/ClassTime/assets/videos/clio-demo.mp4)
 
