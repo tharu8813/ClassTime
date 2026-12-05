@@ -733,6 +733,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
         scroll();
       },
       note(text) { const note = el('div', 'aia-note'); renderMarkdown(note, text); body.insertBefore(note, thinking); scroll(); },
+      skill(event) { const note = el('div', 'aia-note', `Skill 읽기 · ${event.names.join(', ')}${event.reason === 'fallback' || event.reason === 'tool-fallback' ? ' (자동 복구)' : ''}`); body.insertBefore(note, thinking); scroll(); },
       step(event) {
         let card = cards.get(event.id);
         if (!card) {
@@ -932,6 +933,8 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
     else if (event.type === 'preparing') turn.preparing(event.activity);
     else if (event.type === 'guidance') turn.guidance(event);
     else if (event.type === 'context') { paintContext(event); if (event.compressed) turn.compressedNote(); }
+    else if (event.type === 'request-context') { contextMeter.title = `현재 요청 추정 ${event.used.toLocaleString()} 토큰 (시스템 ${event.systemTokens}, 대화 ${event.messageTokens}, 도구 ${event.schemaTokens})`; }
+    else if (event.type === 'skill') turn.skill(event);
     else if (event.type === 'draft') turn.draft(event.text);
     else if (event.type === 'message') turn.note(event.text);
     else if (event.type === 'step') turn.step(event);

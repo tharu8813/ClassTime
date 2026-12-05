@@ -384,6 +384,11 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     if (!activeTurn || event?.requestId !== activeRequestId) return;
     if (event.type === 'status') {
       activeTurn.activity.children[0].textContent = event.text;
+    } else if (event.type === 'skill') {
+      const note = el('div', 'aia-note', `Skill 읽기 · ${event.names.join(', ')}${event.reason === 'fallback' || event.reason === 'tool-fallback' ? ' (자동 복구)' : ''}`);
+      activeTurn.body.insertBefore(note, activeTurn.activity);
+    } else if (event.type === 'request-context') {
+      contextMeter.title = `현재 요청 추정 ${event.used.toLocaleString()} 토큰 (시스템 ${event.systemTokens}, 대화 ${event.messageTokens}, 도구 ${event.schemaTokens})`;
     } else if (event.type === 'draft') {
       if (typeof event.text !== 'string') return;
       activeTurn.draft.update(event.text);

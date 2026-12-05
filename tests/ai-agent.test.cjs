@@ -84,7 +84,7 @@ test('AI 도우미 실행: 읽고 → 결과를 보고 → 바꾸며, 묻기 단
   assert.ok(events.some(e => e.type === 'step' && e.status === 'pending'));
   assert.match(model.calls[0].system, /현재 허용 단계: 묻기/);
   assert.match(model.calls[0].system, /교사가 지금 보고 있는 문제/);
-  assert.deepEqual(model.calls[0].schema, agent.STEP_SCHEMA);
+  assert.deepEqual(model.calls[0].schema.properties.actions.items.properties.op.enum, ['read_workspace', 'read_lesson', 'read_problem', 'read_skill']);
 });
 
 test('AI 도우미 실행: 자동 단계는 추가·수정은 바로, 항상 단계는 삭제도 묻지 않으며, 작업 중 단계를 바꿀 수 있다', async () => {

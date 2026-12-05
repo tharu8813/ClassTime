@@ -500,7 +500,8 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
         let showLocalLoading = target.provider === 'ollama';
         const result = await agent.runAgent({
           workspace: p?.workspace, activeProblemId: typeof p?.activeProblemId === 'string' ? p.activeProblemId : null,
-          history, message: p?.message, signal, emit: send, plan: p?.plan === true,
+          history, message: p?.message, signal, emit: send, plan: p?.plan === true, modelTarget: target,
+          onRequest: usage => send({ type: 'request-context', ...usage }),
           takeGuidance: () => guidance.splice(0),
           focus: { sections, mentions: Array.isArray(p?.mentions) ? p.mentions : [], restrictEdits: p?.restrictEdits !== false },
           getMode: () => session.mode,
@@ -769,6 +770,8 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
         override: { model: p?.model || undefined, effort: p?.effort || undefined, provider: p?.provider || undefined },
         signal: controller.signal,
         onProgress: text => emitTutor({ type: 'status', text }),
+        onSkill: event => emitTutor({ type: 'skill', ...event }),
+        onRequest: usage => emitTutor({ type: 'request-context', ...usage }),
         onText: text => emitTutor({ type: 'draft', text }),
         onClearDraft: () => emitTutor({ type: 'clear' }),
         onNotice: notice => emitTutor({ type: 'notice', notice })

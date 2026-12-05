@@ -11,3 +11,9 @@ Clio uses progressive disclosure in the shared `core/ai` layer. Only metadata is
 - Add a new bundled Skill by registering metadata in skill-engine.cjs, creating the corresponding SKILL.md, and adding role/loader and integration tests.
 
 Run `node --test tests/ai-skills.test.cjs tests/ai-agent.test.cjs tests/ai-assist.test.cjs` and the full npm test suite. Compare request token counts and response latency on real models; fewer initial prompt tokens do not guarantee lower total API cost.
+
+## Tool runtime and routing
+
+The tool registry dynamically narrows the teacher operation enum and the student structured reply fields. Basic teacher reads are always available; mutations require their corresponding Skill and test/IDE fields add their own dependencies. The existing scope, approval and workspace validation are authoritative. Student explicit @ requests expose only the selected tools and the existing independent review remains mandatory. Compatibility providers that ignore schemas can return an undeclared proposal; the host loads its allowed Skill before existing validation/approval/review rather than exposing unchecked output. This fallback does not regenerate the proposal with the model.
+
+Routing: autonomous for most hosted models, assisted lexical matching for selected smaller model families, automatic keyword routing for Ollama. Invalid, duplicate-only or exhausted discovery switches to the bounded allowlisted fallback. If a model continues discovery after it is disabled, teacher processing stops safely; student processing uses the existing rewrite budget. Skill loading emits UI notes; request estimates include system, messages and schema, shown separately from the history budget (not provider billing tokens). This is not a live-model benchmark.

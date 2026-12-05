@@ -110,7 +110,9 @@ function createSession(role, { canFocus = true, quickAuthoring = false } = {}) {
   const allowed = new Map(entries.map(s => [s.id, s]));
   const loaded = new Map();
   return Object.freeze({
-    catalog: () => entries.map(s => s.id + ': ' + s.description).join('\n'),
+    catalog: () => entries.filter(s => !loaded.has(s.id)).map(s => s.id + ': ' + s.description).join('\n'),
+    allowed: () => entries.map(s => s.id),
+    has: id => loaded.has(id),
     load(ids) {
       const added = [], rejected = [];
       for (const id of Array.isArray(ids) ? ids.slice(0, MAX_SKILLS) : []) {

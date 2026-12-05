@@ -65,3 +65,50 @@ test('skills: student requests one skill before reviewed answer; no marker is pu
   assert.equal(answer.reply, '변수는 값을 저장하는 이름입니다.');
   assert.deepEqual(published, [answer.reply]);
 });
+
+test('tool runtime: dynamic schemas and field-specific teacher dependencies', () => {
+  const tools = require('../core/ai/tool-registry.cjs');
+  const teacher = createSession('teacher');
+  const ops = () => tools.teacherSchema(agent.STEP_SCHEMA, teacher).properties.actions.items.properties.op.enum;
+  assert.deepEqual(ops(), ['read_workspace', 'read_lesson', 'read_problem', 'read_skill']);
+  teacher.load(['problem-authoring']);
+  assert.ok(ops().includes('create_problem'));
+  assert.ok(!ops().includes('delete_lesson'));
+  assert.deepEqual(tools.teacherRequired({ op: 'update_problem', data: '{"tests":[],"externalIde":{}}' }), ['problem-authoring','test-authoring','external-ide']);
+  const student = createSession('student');
+  assert.deepEqual(tools.studentSchema(guard.CODE_REPLY_SCHEMA, student).required, ['reply']);
+  student.load(['code-comment','code-note']);
+  assert.deepEqual(tools.studentSchema(guard.CODE_REPLY_SCHEMA, student, ['comment']).required, ['reply','comments']);
+  assert.deepEqual(tools.studentSchema(guard.CODE_REPLY_SCHEMA, student, ['note']).required, ['reply','highlights']);
+});
+test('tool runtime: invalid repeated discovery recovers without enabling further discovery', async () => {
+  const events = [], calls = [], usages = [];
+  const result = await agent.runAgent({ workspace: createWorkspace('Skill test'), message: '수업을 알려 줘',
+    getMode: () => 'ask', emit: e => events.push(e), onRequest: info => usages.push(info),
+    run: async request => {
+      calls.push(request);
+      if (calls.length === 1) return { json: { actions: [{ op: 'read_skill', data: '{"name":"../bad"}' }], questions: [], message: '', done: false } };
+      return { json: { actions: [], questions: [], message: '확인했습니다.', done: true } };
+    } });
+  assert.equal(result.reply, '확인했습니다.');
+  assert.equal(calls.length, 2);
+  assert.ok(!calls[1].schema.properties.actions.items.properties.op.enum.includes('read_skill'));
+  assert.ok(events.some(e => e.type === 'skill' && e.reason === 'fallback'));
+  assert.equal(usages.length, 2);
+  assert.ok(usages[1].systemTokens > usages[0].systemTokens);
+});
+test('tool runtime: local routing skips discovery and explicit tools stay isolated', () => {
+  const router = require('../core/ai/skill-router.cjs');
+  assert.equal(router.routeMode({ provider: 'ollama' }), 'automatic');
+  assert.equal(router.routeMode({ model: 'qwen3.5' }), 'assisted');
+  assert.deepEqual(router.studentSkills('@주석', { canFocus: true, explicit: ['comment'], mode: 'automatic' }), ['code-comment']);
+  assert.ok(router.teacherSkills('C# Visual Studio 테스트 문제 생성').includes('external-ide'));
+});
+test('tool runtime: actual request estimate includes system and schema', () => {
+  const { requestUsage } = require('../core/ai/context.cjs');
+  const usage = requestUsage({ system: 'abcd', messages: [{ role: 'user', content: 'abcd' }], schema: { type: 'object' } });
+  assert.equal(usage.systemTokens, 1);
+  assert.equal(usage.messageTokens, 5);
+  assert.ok(usage.schemaTokens > 0);
+  assert.equal(usage.used, usage.systemTokens + usage.messageTokens + usage.schemaTokens);
+});
