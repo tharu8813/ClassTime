@@ -1,6 +1,7 @@
 'use strict';
 const cloudflare = require('./cloudflare.cjs');
 const cli = require('./cli.cjs');
+const { protectRequest } = require('./request-privacy.cjs');
 // AI providers for ClassTime's optional AI features (docs/AI_ASSIST.md). Only the main process calls these: pages
 // never see credentials and never reach the network (electron/main.cjs configureOffline). Each call is user-started.
 //
@@ -288,6 +289,10 @@ async function anthropicComplete({ apiKey, model, system, messages, schema = nul
 async function complete({ provider, apiKey, accountId, model, effort = 'high', system, messages, schema = null, tools = null, toolChoice = 'auto', maxTokens = 16000, signal, clients = {}, onText = null, onStreamStart = null, baseURL = null }) {
   if (!isProvider(provider)) throw new Error('지원하지 않는 AI 서비스입니다.');
   const info = PROVIDERS[provider];
+  ({ system, messages } = protectRequest({ system, messages }));
+  if (tools?.length && (info.kind === 'cli' || provider === 'anthropic' || provider === 'cloudflare')) {
+    throw Object.assign(new Error('이 연결 방식에서는 네이티브 도구 호출이 지원되지 않습니다. Clio 구조화 응답을 사용하세요.'), { code: 'UNSUPPORTED_TOOL_CALLING' });
+  }
   if (info.kind === 'cli') {
     checkModel(model, provider); checkEffort(effort);
     try { return await (clients.cli || cli.complete)({ provider, model, effort, system, messages, schema, signal, onText }); }
