@@ -17,11 +17,12 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { validSourcePath } = require('../workspace.cjs');
 const { toolFor } = require('../multi-runner.cjs');
+const { writeAtomic } = require('../atomic-file.cjs');
 const { parseDiagnostics } = require('./diagnostics.cjs');
 const { succeeded } = require('./process-outcome.cjs');
 const { JAVA_LAUNCHER, LAUNCHER_VERSION } = require('./java-launcher.cjs');
 
-const CACHE_VERSION = 3, BUILD_LIMIT = 60_000;
+const CACHE_VERSION = 4, BUILD_LIMIT = 60_000;
 const MEMORY = { javac: 768, python: 512, csharpCompile: 1024, gcc: 1024 };
 const LANGUAGES = new Set(['java', 'python', 'csharp', 'c', 'cpp']);
 const NATIVE = new Set(['c', 'cpp']);
@@ -125,6 +126,13 @@ async function compileCsharp({ toolchain, sources, libraries = [], work, assembl
 
 function createBuildCache({ root }) {
   root = path.resolve(root);
+  // Protect cache mutations in this manager. Callers still own the lifetime of launched work folders.
+  let mutation = Promise.resolve();
+  function serialize(operation) {
+    const next = mutation.then(operation);
+    mutation = next.catch(() => {});
+    return next;
+  }
   function locate(owner, problemId) {
     const base = path.join(root, safe(owner), safe(problemId));
     return { base, work: path.join(base, 'work'), meta: path.join(base, 'build.json') };
@@ -136,7 +144,8 @@ function createBuildCache({ root }) {
    * @param batch  (options) → result of one sandboxed batch run (compile steps); options as runInSandbox
    * @returns { ok, cached, output, diagnostics, work, toolchain, launch: (config) → { binary, args, roots, language } }
    */
-  async function prepare({ owner, problemId, language, files, libraries = [], settings = {}, toolchains = {}, rebuild = false, batch, signal, csharpMethodsOnly = false, consoleShim = false, diagnosticsOnly = false }) {
+  function prepare(options) { return serialize(() => prepareBuild(options)); }
+  async function prepareBuild({ owner, problemId, language, files, libraries = [], settings = {}, toolchains = {}, rebuild = false, batch, signal, csharpMethodsOnly = false, consoleShim = false, diagnosticsOnly = false }) {
     if (!LANGUAGES.has(language)) throw new Error('실행 세션은 Java·Python·C#·C·C++를 지원합니다.');
     if (!Array.isArray(files) || !files.length || files.length > 100) throw new Error('소스 파일은 1~100개여야 합니다.');
     for (const file of files) {
@@ -148,7 +157,7 @@ function createBuildCache({ root }) {
     const place = locate(owner, problemId);
     const internal = path.join(place.work, '.classtime'), out = path.join(internal, 'out');
     const key = sha(JSON.stringify([CACHE_VERSION, LAUNCHER_VERSION, language, toolchain.id, settings.javaVersion ?? null, csharpMethodsOnly, NATIVE.has(language) && consoleShim, diagnosticsOnly,
-      files.map(f => [f.path, f.content]).sort((a, b) => a[0] < b[0] ? -1 : 1), libraries.map(l => l.sha256)]));
+      files.map(f => [f.path, f.content]).sort((a, b) => a[0] < b[0] ? -1 : 1), libraries.map(l => [l.id, l.name, l.sha256])]));
     const previous = await readMeta(place.meta);
     await fs.mkdir(place.work, { recursive: true });
     if ((await fs.lstat(place.work)).isSymbolicLink()) throw new Error('빌드 폴더에 링크를 사용할 수 없습니다.');
@@ -168,13 +177,18 @@ function createBuildCache({ root }) {
         || sha(bytes) !== lib.sha256 || !/^[\w-]+$/.test(lib.id)) throw new Error('라이브러리 무결성 오류');
       const target = path.join(libDir, `${lib.id}${extension}`); await fs.mkdir(libDir, { recursive: true }); await fs.writeFile(target, bytes); libPaths.push(target);
     }
-    const cached = !rebuild && previous?.key === key && previous.ok && fsSync.existsSync(out);
+    const cached = !signal?.aborted && !rebuild && previous?.key === key && previous.ok && fsSync.existsSync(out);
     let result;
     if (cached) result = { ok: true, output: previous.output || '', diagnostics: previous.diagnostics || [] };
     else {
+      // Invalidate the old successful metadata before deleting its compiled artifacts.
+      // If the compiler throws or the process dies, the next request must rebuild.
+      const sources = files.map(f => f.path);
+      await writeAtomic(place.meta, JSON.stringify({ key, ok: false, sources }));
       await fs.rm(out, { recursive: true, force: true }); await fs.mkdir(out, { recursive: true });
       result = await build({ language, files, toolchain, work: place.work, internal, out, libPaths, settings, batch, signal, csharpMethodsOnly, consoleShim, diagnosticsOnly });
-      await fs.writeFile(place.meta, JSON.stringify({ key, ok: result.ok, output: result.output, diagnostics: result.diagnostics, sources: files.map(f => f.path), builtAt: new Date().toISOString() }));
+      if (signal?.aborted) result = { ...result, ok: false };
+      await writeAtomic(place.meta, JSON.stringify({ key, ok: result.ok, output: result.output, diagnostics: result.diagnostics, sources, builtAt: new Date().toISOString() }));
     }
     const launch = (config = {}, work = place.work) => {
       const args = Array.isArray(config.args) ? config.args.map(String) : [];
@@ -239,13 +253,14 @@ function createBuildCache({ root }) {
     return { ok: succeeded(ran), output, diagnostics: parseDiagnostics(language, output, files) };
   }
 
-  async function remove(owner, problemId) {
+  function remove(owner, problemId) { return serialize(() => removeBuild(owner, problemId)); }
+  async function removeBuild(owner, problemId) {
     const target = problemId ? locate(owner, problemId).base : path.join(root, safe(owner));
     if (!path.resolve(target).startsWith(root + path.sep)) throw new Error('빌드 폴더 경로 오류');
     await fs.rm(target, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 });
   }
-  async function clear() {
-    await fs.rm(root, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 });
+  function clear() {
+    return serialize(() => fs.rm(root, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 }));
   }
   async function size() {
     async function walk(target) {
