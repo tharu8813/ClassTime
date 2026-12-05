@@ -81,6 +81,10 @@ test('IDE 프레임은 메뉴·사이드 뷰·하단 패널·상태 표시줄을
   ide.showPanelTab('tests');
   assert.equal(ide.panelView('console').hidden, true);
   assert.equal(ide.panelView('tests').hidden, false);
+  ide.setRunActive(true);
+  assert.equal(ide.element.classList.contains('is-running'), true);
+  ide.setRunActive(false);
+  assert.equal(ide.element.classList.contains('is-running'), false);
   ide.setStatus('save', '자동 저장됨', { side: 'right' });
   assert.ok(ide.element.find(node => node.textContent === '자동 저장됨'));
   ide.setStatus('save', '');

@@ -597,6 +597,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
           if (items.length && !runtime) ide.showPanelTab('diagnostics');
         },
         onFinished: (title, text) => record('run', title, text),
+        onActiveChange: active => ide.setRunActive(active),
         onStatus: (text, tone) => ide.setStatus('run', text, { tone })
       });
     } else consoleView.append(output);
@@ -617,6 +618,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       if (checking) renderCheckMessage(target, external ? '프로젝트를 빌드하고 테스트마다 DB를 초기화해 실행하는 중… (1분 이상 걸릴 수 있습니다)' : '정답 확인 중…', 'waiting');
       else target.textContent = '실행 중…';
       ide.setStatus('run', checking ? '정답 확인 중…' : '실행 중…', { tone: 'warn' });
+      if (!checking) ide.setRunActive(true);
       try {
         await flush();
         const response = await api.invoke(checking ? 'student:check' : 'student:run', { problemId: selected, input: input.input.value });
@@ -664,7 +666,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         else target.textContent = message;
         ide.setStatus('run', '실행 실패 · 다시 시도해 주세요', { tone: 'warn' });
         throw error;
-      } finally { if (!disposed) setFeedback(session.progress[problemId].currentPassed ? 'passed' : null); busy = false; }
+      } finally { if (!checking) ide.setRunActive(false); if (!disposed) setFeedback(session.progress[problemId].currentPassed ? 'passed' : null); busy = false; }
     }
 
     // --- editor ---------------------------------------------------------

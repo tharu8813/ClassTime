@@ -93,6 +93,12 @@ export function createRunConsole(host, api, hooks = {}) {
     if (stick) output.scrollTop = output.scrollHeight;
   }
   const system = text => { const needsBreak = output.lastChild && !output.lastChild.textContent.endsWith('\n'); write(`${needsBreak ? '\n' : ''}${text}\n`, 'sys'); };
+  let lastActive = false;
+  function notifyActive(active) {
+    if (lastActive === active) return;
+    lastActive = active;
+    hooks.onActiveChange?.(active);
+  }
   function setRunning(value) {
     running = value;
     const active = value || starting || !!runId;
@@ -102,6 +108,7 @@ export function createRunConsole(host, api, hooks = {}) {
     for (const field of [argsField, mainField, useFile, fileText]) field.disabled = active;
     input.disabled = !value || batch || useFile.checked;
     if (!input.disabled) input.focus();
+    notifyActive(active);
   }
   function setStatus(text, tone = '') { status.textContent = text; status.dataset.tone = tone; hooks.onStatus?.(text, tone); }
 
@@ -222,7 +229,7 @@ export function createRunConsole(host, api, hooks = {}) {
     get running() { return starting || running || !!runId; },
     get supportsRebuild() { return !batch; },
     get configuredInput() { return batch || useFile.checked ? fileText.value : ''; },
-    dispose() { disposed = true; unsubscribe?.(); if (batch && running) api.stop?.().catch(() => {}); else if (runId) api.stop(runId).catch(() => {}); root.remove(); }
+    dispose() { disposed = true; notifyActive(false); unsubscribe?.(); if (batch && running) api.stop?.().catch(() => {}); else if (runId) api.stop(runId).catch(() => {}); root.remove(); }
   };
 }
 

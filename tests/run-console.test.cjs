@@ -46,10 +46,12 @@ test('shared console displays batch output and errors, disables concurrent run, 
   const { createRunConsole } = await import('../src/shared/run-console.mjs');
   const host = new Element('div');
   let finish, calls = 0, stops = 0;
-  const panel = createRunConsole(host, { batch: input => { calls++; assert.equal(input, '한글'); return new Promise(resolve => { finish = resolve; }); }, stop: async () => { stops++; } });
+  const active = [];
+  const panel = createRunConsole(host, { batch: input => { calls++; assert.equal(input, '한글'); return new Promise(resolve => { finish = resolve; }); }, stop: async () => { stops++; } }, { onActiveChange: value => active.push(value) });
   host.find(node => node.tag === 'textarea').value = '한글';
   const pending = panel.run(); await Promise.resolve();
   assert.equal(panel.running, true);
+  assert.deepEqual(active, [true]);
   await panel.run(); assert.equal(calls, 1);
   assert.equal(panel.supportsRebuild, false);
   assert.equal(host.find(node => node.className === 'run-input code-input').disabled, true);
@@ -59,5 +61,33 @@ test('shared console displays batch output and errors, disables concurrent run, 
   assert.equal(host.find(node => node.className === 'run-out').textContent, 'hello');
   assert.equal(host.find(node => node.className === 'run-err').textContent, 'error');
   assert.equal(panel.running, false);
+  assert.deepEqual(active, [true, false]);
   panel.dispose();
+  assert.deepEqual(active, [true, false]);
+});
+
+
+test('execution chrome stays active through startup and interactive execution, then clears on exit, failure and disposal', async t => {
+  const original = global.document;
+  t.after(() => { global.document = original; });
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag) };
+  const { createRunConsole } = await import('../src/shared/run-console.mjs');
+  const active = []; let event, fail = false;
+  const panel = createRunConsole(new Element('div'), {
+    subscribe: callback => { event = callback; return () => {}; },
+    start: async () => { if (fail) throw new Error('failed'); return { runId: 'r' }; },
+    stop: async () => {}
+  }, { onActiveChange: value => active.push(value) });
+  const pending = panel.run();
+  assert.deepEqual(active, [true]);
+  await pending;
+  event({ runId: 'r', type: 'build-start', data: {} });
+  event({ runId: 'r', type: 'started', data: {} });
+  assert.deepEqual(active, [true]);
+  event({ runId: 'r', type: 'exit', data: { reason: 'normal', exitCode: 0 } });
+  assert.deepEqual(active, [true, false]);
+  fail = true; await panel.run();
+  assert.deepEqual(active, [true, false, true, false]);
+  fail = false; await panel.run(); panel.dispose();
+  assert.deepEqual(active, [true, false, true, false, true, false]);
 });
