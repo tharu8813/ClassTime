@@ -95,7 +95,16 @@ test('tool runtime: invalid repeated discovery recovers without enabling further
   assert.ok(!calls[1].schema.properties.actions.items.properties.op.enum.includes('read_skill'));
   assert.ok(events.some(e => e.type === 'skill' && e.reason === 'fallback'));
   assert.equal(usages.length, 2);
-  assert.ok(usages[1].systemTokens > usages[0].systemTokens);
+  assert.match(calls[1].system, /Clio Skill: workspace-management/);
+  const { requestUsage } = require('../core/ai/context.cjs');
+  for (let i = 0; i < calls.length; i++) {
+    const expected = requestUsage(calls[i]);
+    assert.equal(usages[i].systemTokens, expected.systemTokens);
+    assert.equal(usages[i].used, expected.used);
+    assert.equal(usages[i].requests, i + 1);
+  }
+  assert.equal(usages[1].total, usages[0].used + usages[1].used);
+  assert.equal(usages[1].peak, Math.max(usages[0].used, usages[1].used));
 });
 test('tool runtime: local routing skips discovery and explicit tools stay isolated', () => {
   const router = require('../core/ai/skill-router.cjs');
