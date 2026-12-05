@@ -764,3 +764,42 @@ test('편집기는 설정·리소스·SQL 파일을 프로젝트 언어로 처�
   assert.deepEqual(modes, ['xml', 'xml', 'json', 'sql', 'plaintext']);
   assert.equal(monaco.markers.filter(m => m.owner === 'classtime-syntax').every(m => !m.values.length), true);
 });
+
+test('C# partial 클래스의 디자이너 메서드는 Roslyn이 없어도 찾을 수 있다', async () => {
+  const { createSourceDefinitionLookup } = await import('../src/shared/source-definitions.mjs');
+  const main = { path: 'Form1.cs', content: 'namespace 새_문제 { public partial class Form1 : Form { public Form1() { InitializeComponent(); } } }' };
+  const designer = { path: 'Form1.Designer.cs', content: 'namespace 새_문제 { partial class Form1 { private void InitializeComponent() {} } }' };
+  const result = createSourceDefinitionLookup('csharp')([main, designer], main, main.content.indexOf('InitializeComponent') + 2);
+  assert.deepEqual(result, [{ file: designer, offset: designer.content.indexOf('InitializeComponent'), length: 'InitializeComponent'.length }]);
+});
+
+test('C# 의미 분석 결과는 원본 파일을 열고 비 C# 파일은 분석에서 제외한다', async t => {
+  dom(t);
+  const { createCodeWorkbench } = await import('../src/shared/code-workbench.mjs');
+  const monaco = monacoStub(), createModel = monaco.editor.createModel;
+  let provider, opener, count = 0, received;
+  monaco.languages = { registerDefinitionProvider(_language, value) { provider = value; return { dispose() {} }; } };
+  monaco.editor.registerEditorOpener = value => { opener = value; return { dispose() {} }; };
+  monaco.editor.createModel = value => Object.assign(createModel(value), {
+    uri: 'model:' + ++count, getOffsetAt: pos => pos.column - 1,
+    getPositionAt: offset => ({ lineNumber: 1, column: offset + 1 })
+  });
+  const files = [
+    { id: 'main', path: 'Form1.cs', content: 'partial class Form1 { Form1() { InitializeComponent(); } }' },
+    { id: 'resource', path: 'Form1.resx', content: '<root />' },
+    { id: 'designer', path: 'Form1.Designer.cs', content: 'partial class Form1 { void InitializeComponent() {} }' }
+  ];
+  const range = { startLineNumber: 1, startColumn: 28, endLineNumber: 1, endColumn: 47 };
+  const service = { open() {}, disposeModel() {}, isActive: () => true, async definition(_model, _pos, sources) {
+    received = sources; return { sourceIndex: 1, range };
+  } };
+  const workbench = createCodeWorkbench(monaco, new Element('div'), { problem: { id: 'p', files }, language: 'csharp', csharpLsp: service });
+  t.after(() => workbench.dispose());
+  const { editor } = workbench;
+  editor.setSelection = () => {};
+  const links = await provider.provideDefinition(editor.getModel(), { lineNumber: 1, column: files[0].content.indexOf('InitializeComponent') + 2 });
+  assert.deepEqual(received, [files[2].content]);
+  assert.equal(links.length, 1);
+  assert.equal(opener.openCodeEditor(editor, links[0].uri, links[0].range), true);
+  assert.equal(workbench.activeFile(), 'Form1.Designer.cs');
+});

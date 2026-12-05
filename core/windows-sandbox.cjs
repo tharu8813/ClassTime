@@ -89,8 +89,8 @@ async function runInSandbox({ binary, args, cwd, input, limit, signal, jdk, root
  * ends (normally, stopped, CPU limit or the wall-clock cap). Output limiting and idle
  * detection are the caller's job, because only the caller sees the streams.
  */
-async function spawnInSandbox({ binary, args, cwd, roots, language, cpuTimeMs = 10_000, wallLimitMs = 2 * 60 * 60_000, memoryMb = 768, helper }) {
-  const files = await prepareRequest({ binary, args, cwd, roots, language, mode: 'interactive', limit: wallLimitMs, cpuTimeMs, memoryMb, helper });
+async function spawnInSandbox({ binary, args, cwd, roots, language, cpuTimeMs = 10_000, wallLimitMs = 2 * 60 * 60_000, memoryMb = 768, isolation = 'appcontainer', helper }) {
+  const files = await prepareRequest({ binary, args, cwd, roots, language, mode: 'interactive', isolation, limit: wallLimitMs, cpuTimeMs, memoryMb, helper });
   let child;
   try {
     child = spawn(helper, [files.request, files.status], { cwd: files.metadata, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: process.env });

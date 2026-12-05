@@ -154,7 +154,7 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
       title: activeProblem, lesson: '기초', history: activeHistory,
       sessions: [{ id: 'saved-chat', title: '저장한 질문', updatedAt: Date.now(), active: false }],
       problem: { title: activeProblem, type: 'code', description: `${activeProblem} 설명.`,
-        examples: [{ input: '2 3', output: '5' }], hint: '두 수를 읽으세요.' },
+        examples: [{ input: '2 3', output: '5' }], hint: '두 수를 읽으세요.', ...(activeProblem === '다른 문제' ? { aiTutorGuidance: '한 단계씩 힌트를 제공하세요.' } : {}) },
       codeFiles: ['Main.java'],
       status: {
         providers: [{ id: 'claude-code-cli', label: 'Claude Code CLI', loggedIn: true,
@@ -432,10 +432,15 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
 
   tutor.setContext({ id: 'p2', title: '다른 문제', aiHelp: true }, { workspaceId: 'w1', lessonTitle: '기초' });
   await new Promise(resolve => setImmediate(resolve));
-  assert.match(textOf(problemContext), /^AI가 보고 있는 문제다른 문제$/);
+  assert.match(textOf(problemContext), /AI가 보고 있는 문제다른 문제/);
+  const guidance = find(problemContext, node => node.className === 'aia-tutor-guidance');
+  assert.equal(guidance.tag, 'details');
+  assert.equal(guidance.open, false);
+  assert.match(textOf(guidance), /교사 AI 지도 지침한 단계씩 힌트를 제공하세요/);
 
   tutor.setContext({ id: 'p3', title: '미승인 문제', aiHelp: false }, { workspaceId: 'w1', lessonTitle: '기초' });
   assert.equal(tutor.launcher.disabled, true);
+  assert.equal(find(problemContext, node => node.className === 'aia-tutor-guidance'), null);
   assert.equal(ideBody.children[0].hidden, true);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(calls.at(-1)[0], 'ai:tutor-close');

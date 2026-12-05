@@ -54,6 +54,10 @@ const EXTERNAL_IDE_DEFAULTS = Object.freeze({
   database: Object.freeze({ engine: 'none', name: '' })
 });
 const PROJECT_NAME = /^[\p{L}_][\p{L}\p{N}_]{0,63}$/u;
+// The project type is independent of whether an external IDE is required.
+function isInternalSwing(problem, language) {
+  return language === 'java' && problem?.externalIde?.java?.projectType === 'swing' && !problem.externalIde.enabled;
+}
 function normalizeExternalIde(value) {
   if (value === undefined || value === null) return undefined;
   check(record(value), '외부 IDE 설정 형식 오류');
@@ -178,6 +182,7 @@ function normalizeWorkspace(raw) {
           hint: text(p.hint, 10000) ? p.hint : '', teacherNotes: text(p.teacherNotes, 20000) ? p.teacherNotes : '',
           // The teacher's approval for the student AI tutor (docs/AI_ASSIST.md). Absent means not approved.
           ...(p.aiHelp === true ? { aiHelp: true } : {}),
+          ...(text(p.aiTutorGuidance, 2000) && p.aiTutorGuidance.trim() ? { aiTutorGuidance: p.aiTutorGuidance.trim() } : {}),
           ...(!quiz && p.deferredGrading === true ? { deferredGrading: true } : {}),
           gradingVersion: Number.isSafeInteger(p.gradingVersion) && p.gradingVersion > 0 ? p.gradingVersion : 1,
           libraryIds: list(p.libraryIds ?? [], 30, '연결 라이브러리').map(value => {
@@ -265,7 +270,10 @@ function normalizeWorkspace(raw) {
     check(!['c', 'cpp'].includes(language) || problem.tests.every(t => t.type === 'console'), 'C·C++ 문제는 콘솔 테스트(입력·출력)만 쓸 수 있습니다.');
     const usesDb = problem.externalIde?.enabled && problem.externalIde.database.engine !== 'none';
     check(usesDb || !problem.tests.some(t => t.database), 'DB 검사는 DB를 쓰는 외부 IDE 문제에서만 쓸 수 있습니다.');
-    check(problem.externalIde?.enabled || !problem.tests.some(t => t.type === 'gui'), '화면 테스트는 외부 IDE(Eclipse·Visual Studio) 문제에서만 쓸 수 있습니다.');
+    const internalSwing = isInternalSwing(problem, language);
+    check(language !== 'csharp' || problem.externalIde?.csharp?.projectType !== 'windows-forms' || problem.externalIde.enabled, 'C# 화면 프로젝트는 Visual Studio 외부 IDE 풀이가 필요합니다.');
+    check(problem.externalIde?.enabled || internalSwing || !problem.tests.some(t => t.type === 'gui'), '화면 테스트는 Java 화면 앱 또는 외부 IDE(Eclipse·Visual Studio) 문제에서만 쓸 수 있습니다.');
+    if (internalSwing) check(problem.tests.every(t => t.type === 'console' || t.type === 'gui'), 'Java 화면 앱은 콘솔 테스트와 화면 테스트만 쓸 수 있습니다.');
     if (!problem.externalIde?.enabled) continue;
     check((language !== 'csharp' || problem.externalIde.csharp.projectType !== 'console') && (language !== 'java' || problem.externalIde.java.projectType !== 'console') || !problem.tests.some(t => t.type === 'gui'), '콘솔 프로젝트는 화면 테스트를 사용할 수 없습니다.');
     check(problem.tests.every(t => t.type === 'console' || t.type === 'gui'), '외부 IDE 문제는 콘솔 테스트와 화면 테스트만 쓸 수 있습니다. 메서드·JUnit 테스트를 지우세요.');
@@ -296,4 +304,4 @@ function createWorkspace(title = '새 워크스페이스') {
 }
 
 module.exports = { KIND, SCHEMA_VERSION, DEFAULT_SETTINGS, normalizeSettings, resolveSettings,
-  validSourcePath, normalizeWorkspace, createWorkspace, migrateLesson, legacyFileId, normalizeExternalIde, EXTERNAL_IDE_DEFAULTS };
+  validSourcePath, normalizeWorkspace, createWorkspace, migrateLesson, legacyFileId, normalizeExternalIde, EXTERNAL_IDE_DEFAULTS, isInternalSwing };

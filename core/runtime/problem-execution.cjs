@@ -9,7 +9,7 @@ async function executeProblem({ workspace, problem, files, settings, toolchains,
   const options = { files, settings, libraries: workspace.libraries.filter(l => problem.libraryIds.includes(l.id)), toolchains, signal };
   return checking
     ? runners.judge({ ...options, problem, tests: problem.tests })
-    : runners.runProblem({ ...options, input: input || '' });
+    : runners.runProblem({ ...options, problem, input: input || '' });
 }
 
 // Student and student-preview attempts must refund infrastructure failures instead of

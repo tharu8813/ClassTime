@@ -65,7 +65,22 @@ test('교사 작업 화면 상단에 현재 수업과 문제 이름을 표시한
   assert.equal(category('basic').hidden, false);
   assert.ok(category('basic').find(node => node.textContent === '문제 설명 (Markdown)'));
   assert.ok(category('basic').find(node => node.tag === 'button' && node.textContent === '미리보기'));
-  await click(tab('교사 메모·AI'));
+  assert.deepEqual(editorArea.all(node => node.dataset.category).map(node => node.dataset.category), ['basic', 'support', 'grading', 'ai', 'notes']);
+  assert.equal(category('project'), undefined, '퀴즈에는 프로젝트 설정이 필요하지 않음');
+  assert.equal(category('support').find(node => node.textContent === '예제 입출력'), undefined);
+  assert.ok(category('support').find(node => node.textContent === '학생 힌트'));
+  assert.ok(category('grading').find(node => node.textContent === '문제 배점'));
+  assert.ok(category('grading').find(node => node.textContent === '정답 확인 횟수'));
+  await click(tab('클리오 AI'));
+  assert.equal(category('ai').hidden, false);
+  assert.ok(category('ai').find(node => node.textContent === '학생 AI 질문 허용 (교사 승인)'));
+  assert.equal(category('ai').find(node => node.className === 'ai-quick-asks'), undefined);
+  const guidance = category('ai').find(node => node.tag === 'label' && node.children[0]?.textContent === '추가 요청').children[1];
+  guidance.value = '개념부터 설명하세요.'; guidance.dispatchEvent(new Event('input'));
+  assert.equal(workspace.lessons[0].problems[0].aiTutorGuidance, '개념부터 설명하세요.');
+  assert.equal(category('ai').find(node => node.textContent === '교사 전용 메모'), undefined);
+  await click(tab('교사 메모'));
+  assert.equal(category('ai').hidden, true);
   assert.equal(category('basic').hidden, true);
   assert.ok(category('notes').find(node => node.textContent === '교사 전용 메모'));
   assert.equal(category('notes').hidden, false);
@@ -80,6 +95,27 @@ test('교사 작업 화면 상단에 현재 수업과 문제 이름을 표시한
   assert.equal(revealAiWorkspaceTarget({ workspaceId: workspace.id, kind: 'lesson', id: 'lesson-1' }), true);
   assert.equal(revealAiWorkspaceTarget({ workspaceId: workspace.id, kind: 'problem', id: 'problem-0' }), true);
   assert.deepEqual(heading().children.map(node => node.textContent), ['프로그래밍', '입문 · 퀴즈 1']);
+});
+
+test('문제 작성 하위 탭은 문제 유형에 맞는 설정만 표시한다', async t => {
+  const original = global.window;
+  t.after(() => { global.window = original; });
+  global.window = { addEventListener() {} };
+  const { problemAuthoringCategories } = await import('../src/teacher-workspace.mjs?categories-test');
+  assert.deepEqual(problemAuthoringCategories({ type: 'console' }), [
+    ['basic', '문제 정보'], ['support', '예제·힌트'], ['project', '프로젝트 설정'],
+    ['grading', '채점·실행 설정'], ['ai', '클리오 AI'], ['notes', '교사 메모']
+  ]);
+  for (const type of ['choice', 'blank', 'short']) {
+    assert.deepEqual(problemAuthoringCategories({ type }), [
+      ['basic', '문제 정보'], ['support', '힌트'], ['grading', '채점 설정'],
+      ['ai', '클리오 AI'], ['notes', '교사 메모']
+    ]);
+  }
+  assert.deepEqual(problemAuthoringCategories({ type: 'theory' }), [
+    ['basic', '문제 정보'], ['support', '힌트'], ['grading', '완료·배점'],
+    ['ai', '클리오 AI'], ['notes', '교사 메모']
+  ]);
 });
 
 test('AI가 만든 수업·문제는 탐색기에 표시되고 선택하면 표시가 꺼지며 다시 열어도 유지된다', async t => {

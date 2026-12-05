@@ -17,7 +17,7 @@ test('common execution forwards only selected libraries, input, signal and tests
   assert.deepEqual(await executeProblem({ ...common, checking: false, input: 'hello' }), { output: 'ok' });
   assert.deepEqual(await executeLearningProblem({ ...common, checking: true }), { passed: true });
   const expected = { files, settings, libraries: [workspace.libraries[0]], toolchains, signal };
-  assert.deepEqual(calls, [['run', { ...expected, input: 'hello' }], ['check', { ...expected, problem, tests: problem.tests }]]);
+  assert.deepEqual(calls, [['run', { ...expected, problem, input: 'hello' }], ['check', { ...expected, problem, tests: problem.tests }]]);
 });
 
 test('teacher errors remain exceptions while learning errors become refundable infrastructure results', async () => {
