@@ -170,10 +170,6 @@ function normalizeWorkspace(raw) {
           check(!folderKeys.has(key), '중복 프로젝트 폴더'); folderKeys.add(key);
           return folder;
         });
-        // Display-only ordering. Paths are not changed and old workspaces remain valid.
-        const projectTreeOrder = [...new Set(list(p.projectTreeOrder ?? [], 24000, '프로젝트 탐색기 순서').map(path => {
-          check(!quiz && validSourcePath(path), '잘못된 프로젝트 탐색기 순서 경로'); return path;
-        }))];
         const referenceCode = {};
         check(p.referenceCode === undefined || (!quiz && record(p.referenceCode)), '완성 코드 형식 오류');
         return { id: id(p.id), title: title(p.title), description: p.description, type: p.type,
@@ -242,7 +238,6 @@ function normalizeWorkspace(raw) {
           }),
           ...(quiz ? { quiz } : {}),
           ...(projectFolders.length ? { projectFolders } : {}),
-          ...(projectTreeOrder.length ? { projectTreeOrder } : {}),
           files: list(quiz ? (p.files ?? []) : p.files, 100, '파일').map(f => {
             check(record(f) && validSourcePath(f.path), '잘못된 소스 상대 경로');
             const key = f.path.toLowerCase();

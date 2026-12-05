@@ -99,11 +99,10 @@ test('딕셔너리 예약 키와 대소문자만 다른 고유 ID 거부', () =>
 });
 
 
-test('프로젝트 탐색기 표시 순서는 저장 후 복원되고 잘못된 경로는 거부된다', () => {
+test('이전 프로젝트 탐색기 표시 순서는 무시하고 워크스페이스는 계속 열린다', () => {
   const w = fixture(), p = w.lessons[0].problems[0];
-  p.projectFolders = ['Empty'];
-  p.projectTreeOrder = ['Main.java','Empty','Main.java'];
-  assert.deepEqual(normalizeWorkspace(JSON.stringify(w)).lessons[0].problems[0].projectTreeOrder,['Main.java','Empty']);
-  p.projectTreeOrder = ['../bad'];
-  assert.throws(()=>normalizeWorkspace(w),/탐색기 순서/);
+  p.projectFolders = ['Empty']; p.projectTreeOrder = ['Main.java','Empty'];
+  const restored = normalizeWorkspace(JSON.stringify(w)).lessons[0].problems[0];
+  assert.equal(restored.projectTreeOrder, undefined);
+  assert.deepEqual(restored.projectFolders, ['Empty']);
 });
