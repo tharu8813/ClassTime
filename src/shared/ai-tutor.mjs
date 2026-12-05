@@ -3,6 +3,7 @@ import { svgIcon } from './icons.mjs';
 import { createAiModelPicker } from './ai-model-picker.mjs';
 import { createAiComposer, createAiComposerControls, createAiContextMeter } from './ai-composer.mjs';
 import { createAiActivity, createAiDraft } from './ai-response.mjs';
+import { toolMentionQuery } from '../../core/ai/tutor-tools.cjs';
 import { renderMarkdown } from './markdown.mjs';
 import { openAppSettings } from './app-settings.mjs';
 import { BUDGET, COMPRESS_AT, estimateTokens } from '../../core/ai/context.cjs';
@@ -139,21 +140,96 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
   const question = el('textarea', 'aia-textarea');
   question.rows = 1;
   question.maxLength = 2000;
-  question.placeholder = 'Clio에게 질문...';
-  question.title = '막힌 부분을 구체적으로 물어보세요. Enter로 보내기 · Shift+Enter 줄바꿈';
+  question.placeholder = 'Clio에게 질문... (@ 도구)';
+  question.title = '막힌 부분을 구체적으로 물어보세요. @ 도구 선택 · Enter로 보내기 · Shift+Enter 줄바꿈';
   question.setAttribute('aria-label', 'Clio에게 질문');
   const send = el('button', 'aia-send aia-tutor-send');
   send.type = 'button';
   send.setAttribute('aria-label', '보내기');
   send.append(svgIcon('up'));
+  const toolMenu = el('div', 'aia-mentions aia-tutor-tools');
+  toolMenu.hidden = true;
+  toolMenu.setAttribute('role', 'listbox');
+  toolMenu.setAttribute('aria-label', '클리오 AI 도구 선택');
+  toolMenu.id = 'aia-tutor-tool-menu';
+  question.setAttribute('aria-controls', toolMenu.id);
+  question.setAttribute('aria-autocomplete', 'list');
+  let toolMatch = null, toolIndex = 0;
+
+  function closeTools() {
+    toolMatch = null;
+    toolIndex = 0;
+    toolMenu.hidden = true;
+    toolMenu.replaceChildren();
+    question.setAttribute('aria-expanded', 'false');
+  }
+
+  function paintTools(reset = false) {
+    const caret = question.selectionStart ?? question.value.length;
+    const match = context?.allowed && context.codeTools && !busy && !preparing && !switchingChat
+      ? toolMentionQuery(question.value, caret) : null;
+    if (!match) { closeTools(); return; }
+    if (reset || toolIndex >= match.items.length) toolIndex = 0;
+    toolMatch = match;
+    toolMenu.replaceChildren();
+    toolMenu.hidden = false;
+    question.setAttribute('aria-expanded', 'true');
+    match.items.forEach((tool, index) => {
+      const row = el('button', 'aia-mention');
+      row.type = 'button';
+      row.setAttribute('role', 'option');
+      row.setAttribute('aria-selected', String(index === toolIndex));
+      row.append(el('span', 'aia-mention-kind', '도구'), el('span', 'aia-mention-title', tool.token),
+        el('span', 'aia-mention-hint', tool.hint));
+      row.addEventListener('mousedown', event => event.preventDefault());
+      row.addEventListener('click', () => chooseTool(index));
+      toolMenu.append(row);
+    });
+  }
+
+  function chooseTool(index) {
+    const item = toolMatch?.items[index];
+    if (!item || busy || preparing || !context?.codeTools) return;
+    const start = toolMatch.start;
+    const end = question.selectionEnd ?? question.value.length;
+    const next = question.value.slice(0, start) + item.token + ' ' + question.value.slice(end);
+    if (next.length > question.maxLength) { closeTools(); return; }
+    question.value = next;
+    question.focus();
+    const caret = start + item.token.length + 1;
+    question.setSelectionRange?.(caret, caret);
+    closeTools();
+    paintContext();
+  }
+
+  question.addEventListener('blur', closeTools);
+  question.addEventListener('click', () => paintTools(true));
+  question.addEventListener('keyup', event => {
+    if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) paintTools(true);
+  });
+  question.addEventListener('compositionend', () => paintTools(true));
   send.addEventListener('click', () => busy || preparing ? cancelAsk() : ask());
   question.addEventListener('keydown', event => {
+    if (!event.isComposing && !toolMenu.hidden && toolMatch) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        toolIndex = (toolIndex + (event.key === 'ArrowDown' ? 1 : -1) + toolMatch.items.length) % toolMatch.items.length;
+        paintTools();
+        return;
+      }
+      if ((event.key === 'Enter' && !event.shiftKey) || event.key === 'Tab') {
+        event.preventDefault();
+        chooseTool(toolIndex);
+        return;
+      }
+      if (event.key === 'Escape') { event.preventDefault(); closeTools(); return; }
+    }
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
       busy || preparing ? cancelAsk() : ask();
     }
   });
-  inputRow.append(question, send);
+  inputRow.append(toolMenu, question, send);
   const error = el('div', 'aia-error');
   error.setAttribute('role', 'alert');
   const controls = createAiComposerControls({ modelPicker });
@@ -218,6 +294,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
         'Clio는 정답이나 풀이 코드를 알려 주거나, 답이 맞는지 판단해 줄 수 없어요. 첫 글자, 글자 수, 틀린 보기 빼기처럼 돌려서 묻는 것도 마찬가지예요.',
         '막힌 개념이나 오류 메시지를 물어보면 스스로 풀 수 있게 다음 단계를 안내할게요. 답이 맞는지는 [정답 확인]으로 직접 확인해 보세요.'],
       'no-reply': ['Clio가 답변을 만들지 못했어요', detail || '막힌 개념이나 오류 메시지를 포함해 질문해 보세요.'],
+      'review-failed': ['답변 검토를 통과하지 못했어요', '클리오가 다시 작성했지만 정답 유출 여부를 확인하지 못해 답변을 표시하지 않았어요. 궁금한 개념이나 코드 위치를 알려 주세요.'],
       'code-action-failed': ['요청한 코드 동작을 완료하지 못했어요', '메모나 강조를 붙일 위치를 선택하고 다시 요청해 보세요.'],
       'question-blocked': ['질문을 보내지 않았어요', detail]
     };
@@ -413,6 +490,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     const connected = !!status?.providers.find(item => item.id === modelPicker.choice.provider)?.loggedIn;
     send.disabled = !busy && !preparing && !connected;
     question.disabled = busy;
+    if (busy || preparing || switchingChat || !context?.codeTools) closeTools();
     sessionsButton.disabled = newChatButton.disabled = busy || preparing || switchingChat;
     connect.hidden = !!connected;
     send.classList.toggle('is-stop', busy || preparing);
@@ -728,6 +806,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     panel.hidden = true;
     dockRegistration?.setVisible(false);
     consent.hidden = true;
+    closeTools();
     launcher.classList.remove('is-active');
     launcher.setAttribute('aria-pressed', 'false');
     closeSessions();
@@ -788,14 +867,16 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
 
   function setContext(problem, { workspaceId, studentId } = {}) {
     const next = problem ? {
-      workspaceId, studentId, problemId: problem.id, allowed: problem.aiHelp === true
+      workspaceId, studentId, problemId: problem.id, allowed: problem.aiHelp === true,
+      codeTools: !['choice', 'blank', 'short', 'theory'].includes(problem.type)
     } : null;
     const same = context?.workspaceId === next?.workspaceId
       && context?.studentId === next?.studentId
-      && context?.problemId === next?.problemId && context?.allowed === next?.allowed;
+      && context?.problemId === next?.problemId && context?.allowed === next?.allowed && context?.codeTools === next?.codeTools;
     if (same) return;
     const hadContext = !!context;
     context = next;
+    closeTools();
     codeSelection = null;
     selectionSummary.remove();
     generation++;
@@ -858,7 +939,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     if (hadContext && !preview) api.invoke('ai:tutor-close').catch(showError);
   }
 
-  question.addEventListener('input', () => paintContext());
+  question.addEventListener('input', event => { paintContext(); if (!event.isComposing) paintTools(true); });
 
   return { launcher, attach, detach, open, toggle, setContext, setCodeSelection };
 }

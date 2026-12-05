@@ -7,7 +7,7 @@ const MAX_MESSAGES = 40;
 const MAX_CHARS = 8000;
 const MAX_ENTRIES = 181; // 16 rounds of up to 11 entries, plus 5 extra instructions
 const OWNER = /^(teacher|student:[0-9a-f-]{36})$/;
-const NOTICES = Object.freeze(['answer-seeking', 'no-reply', 'code-action-failed']);
+const NOTICES = Object.freeze(['answer-seeking', 'no-reply', 'code-action-failed', 'review-failed']);
 const LEGACY_TUTOR_WARNINGS = new Map([
   ['이번에는 바로 도움이 될 답변을 만들지 못했어요. 막힌 부분이나 오류 메시지가 있으면 그 지점부터 같이 볼게요.', 'no-reply'],
   ['이번에는 코드에 붙일 메모를 만들지 못했어요.', 'code-action-failed'],

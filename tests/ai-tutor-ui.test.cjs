@@ -320,6 +320,21 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
   assert.ok(find(panel, node => node.className === 'aia-context'));
 
   const question = find(panel, node => node.className === 'aia-textarea');
+  const toolMenu = find(panel, node => node.className === 'aia-mentions aia-tutor-tools');
+  question.value = '@';
+  question.dispatchEvent(new Event('input'));
+  assert.equal(toolMenu.hidden, false);
+  assert.match(textOf(toolMenu), /@주석.*@하이라이트.*@하이라이트\+메모/);
+  const noteRow = find(toolMenu, node => node.className === 'aia-mention-title' && node.textContent === '@하이라이트+메모');
+  noteRow.parentElement.dispatchEvent(new Event('click'));
+  assert.equal(question.value, '@하이라이트+메모 ');
+  assert.equal(toolMenu.hidden, true);
+  question.value = '@주';
+  question.dispatchEvent(new Event('input'));
+  assert.equal(toolMenu.children.length, 1);
+  const escape = Object.assign(new Event('keydown'), { key: 'Escape' });
+  question.dispatchEvent(escape);
+  assert.equal(toolMenu.hidden, true);
   const codeSelection = { file: 'Main.java', start: 10, end: 23, firstLine: 2, lastLine: 2, preview: 'int count = 0;' };
   tutor.setCodeSelection(codeSelection);
   const selectionSummary = find(problemContext, node => node.className === 'aia-tutor-selection');

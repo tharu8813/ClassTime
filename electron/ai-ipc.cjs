@@ -774,7 +774,8 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
       await persistTutorChats();
       // The question and the reply go into the problem's learning timeline, which the student and teacher can review.
       const warning = answer.notice === guard.ANSWER_NOTICE ? '정답은 알려 드릴 수 없어요'
-        : answer.notice === guard.CODE_ACTION_NOTICE ? '요청한 코드 동작을 완료하지 못했어요' : 'Clio가 답변을 만들지 못했어요';
+        : answer.notice === guard.REVIEW_NOTICE ? '답변 검토를 통과하지 못했어요'
+          : answer.notice === guard.CODE_ACTION_NOTICE ? '요청한 코드 동작을 완료하지 못했어요' : 'Clio가 답변을 만들지 못했어요';
       learning?.recordAi(tutor.problemId, { title: answer.blocked ? 'AI 질문 (보내지 않음)' : 'AI 질문', text: `질문:\n${question.trim().slice(0, 2000)}\n\n클리오 AI:\n${answer.reply || warning}` });
       return { ...answer, context: tutorUsage(tutor, item) };
     } catch (error) {
