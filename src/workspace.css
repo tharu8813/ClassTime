@@ -3001,3 +3001,7 @@ body.aia-applied::after {
 .ide.is-running > .ide-titlebar .app-update-progress-fill { background: var(--accent-text); }
 .ide.is-running > .ide-titlebar :is(.ide-menu-button, .ide-title-actions button):focus-visible,
 .ide.is-running > .ide-statusbar button:focus-visible { outline-color: var(--accent-text); }
+
+/* Source locations in runtime stack traces are internal editor actions. */
+.run-source-link { display: inline; font: inherit; color: inherit; background: transparent; border: 0; padding: 0; margin: 0; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; text-align: left; white-space: inherit; overflow-wrap: anywhere; }
+.run-source-link:hover, .run-source-link:focus-visible { color: var(--text); }
