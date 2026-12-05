@@ -7,7 +7,7 @@ const path = require('node:path');
 const { isDeepStrictEqual } = require('node:util');
 const classtimeFile = require('../core/classtime-file.cjs');
 const { createStudentFiles, TIMELINE_MERGE_MS } = require('../core/student-files.cjs');
-const { keepCharges, locate, sources, solutionFiles, updateCodes, beginAttempt, finishAttempt, feedback, updateSession, availability, checkMode, applyProjectScan } = require('../core/learning.cjs');
+const { reopenProblem, keepCharges, locate, sources, solutionFiles, updateCodes, beginAttempt, finishAttempt, feedback, updateSession, availability, checkMode, applyProjectScan } = require('../core/learning.cjs');
 const { collectProject, splitScan, gradingFiles, layout, projectPathOf } = require('../core/external-ide/project-sync.cjs');
 const { judgeExternal } = require('../core/external-ide/judge.cjs');
 const { createProjectWatcher } = require('./project-watch.cjs');
@@ -495,6 +495,27 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
     } else if (target.failed) warning = `학습 파일에 저장하지 못하고 있습니다: ${target.failed}`;
     if (changedIds.size) { const failed = await writeBack(saved, changedIds); if (failed.length) warning = [warning, ...failed].filter(Boolean).join('\n'); }
     return { session: display(saved), warning };
+  });
+  ipcMain.handle('student:reopen-problem', async (_e, p) => {
+    requireIdle();
+    const target = requireDoc(), current = requireSession(), item = locate(current, p?.problemId);
+    if (p?.reset !== true && p?.reset !== false) throw new Error('잘못된 초기화 요청입니다.');
+    if (submitting || resetting) throw new Error('다른 저장 작업이 진행 중입니다.');
+    // Never silently delete an external project folder; its watcher could restore stale files.
+    if (p.reset && item.problem.externalIde?.enabled && placeOf(current, item)?.ready)
+      throw new Error('외부 IDE 프로젝트 폴더가 남아 있습니다. 작업을 백업하고 폴더를 정리한 뒤 다시 시도하세요.');
+    resetting = true;
+    try {
+      await runs.stopAll();
+      sameView(target);
+      target.snapshot(requireSession(), 'problem-reset');
+      const saved = target.mutate(current.profile.id, current.workspace.id, session => reopenProblem(session, p.problemId, p.reset));
+      target.sealTimeline(current.profile.id, current.workspace.id, p.problemId);
+      target.addTimeline(current.profile.id, current.workspace.id, p.problemId,
+        { kind: 'code', title: p.reset ? '문제 초기화' : '정답 처리 해제', text: p.reset ? '교사의 시작 코드로 복원했습니다.' : '현재 코드를 유지하고 다시 풀이합니다.' });
+      const written = await target.flush();
+      return { session: display(saved), warning: written.recovery ? '복구 사본에 저장했습니다. 학습 파일 위치를 확인하세요.' : undefined };
+    } finally { resetting = false; }
   });
   ipcMain.handle('student:timeline', (_e, p) => {
     const target = requireDoc(), current = requireSession(), item = locate(current, p?.problemId);
