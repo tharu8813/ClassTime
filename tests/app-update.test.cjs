@@ -188,10 +188,27 @@ test('the title bar shows download progress, cancel and the install button', asy
   parts = controls();
   const button = parts.get('button primary compact app-update-button');
   assert.equal(button.hidden, false);
+  assert.equal(parts.get('app-update-progress').hidden, true, 'the progress meter is removed once the installer is ready');
   assert.match(button.textContent, /지금 업데이트/);
   button.dispatchEvent(new Event('click'));
   await new Promise(setImmediate);
   assert.deepEqual(calls, ['app-update:status', 'app-update:cancel-download', 'app-update:install']);
   dispose();
   assert.equal(onStatus, null);
+});
+
+test('update status and preferences remain available before a check and after clearing downloads', async t => {
+  const { createAppUpdater } = require('../electron/app-update.cjs');
+  const directory = await tempDir();
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const options = { directory, version: '1.0.0', role: 'teacher' };
+  const updater = createAppUpdater(options);
+  assert.equal(updater.state().status, 'idle');
+  await updater.setSettings({ autoCheck: false, installOnQuit: true });
+  await fs.writeFile(path.join(directory, '1.0.1-' + 'a'.repeat(64) + '.exe'), installer);
+  await updater.clearCache();
+  assert.deepEqual(await fs.readdir(directory), ['settings.json']);
+  const restarted = createAppUpdater(options);
+  assert.equal(restarted.settings().autoCheck, false);
+  assert.equal(restarted.settings().installOnQuit, true);
 });

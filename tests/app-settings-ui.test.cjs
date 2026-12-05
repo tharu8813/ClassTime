@@ -79,6 +79,10 @@ test('앱 설정은 입력 검증·실시간 변경 통지·프로필별 초기�
   assert.equal(document.documentElement.dataset.accent, 'green'); assert.equal(document.documentElement.dataset.theme, 'light');
   assert.equal(storage.has('classtime.ide.profile-b'), false);
   dialog = openAppSettings(); await tick();
+  await click(dialog, 'AI 도우미');
+  assert.equal(dialog.find(node => node.attributes['aria-labelledby'] === 'settings-ai').hidden, false);
+  assert.equal(dialog.find(node => node.attributes['aria-labelledby'] === 'settings-update').hidden, true);
+  assert.equal(dialog.find(node => node.className === 'settings-footer').hidden, true, '즉시 적용되는 섹션은 저장 버튼을 표시하지 않는다');
   await click(dialog, '저장 위치');
   assert.equal(dialog.find(node => node.attributes['aria-labelledby'] === 'settings-storage').focused, true);
   assert.ok(dialog.find(node => node.textContent === '빌드 캐시 2.0 KB'));

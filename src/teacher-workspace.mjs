@@ -494,7 +494,7 @@ export async function flushWorkspace(reason = 'autosave') {
   clearTimeout(timer); timer = null;
   await persist(reason);
 }
-window.__classtimeFlush = async () => { try { await flushWorkspace(); } finally { closing = true; } };
+window.__classtimeFlush = async (close = true) => { await flushWorkspace(); if (close) closing = true; };
 function edit(host, title, value, change) {
   const field = labeled(title, value);
   field.input.maxLength = 150;

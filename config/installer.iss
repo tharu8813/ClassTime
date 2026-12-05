@@ -36,20 +36,6 @@ SolidCompression=yes
 CloseApplications=yes
 RestartApplications=no
 
-[InstallDelete]
-; Remove the previous app bundle so no renamed/left-behind Electron file survives the update. The uninstaller
-; itself, the app's own icons and every kind of user data (settings, .classtime, results, AI models) stay.
-Type: filesandordirs; Name: "{app}\resources"
-Type: filesandordirs; Name: "{app}\locales"
-Type: files; Name: "{app}\{#AppExe}"
-Type: files; Name: "{app}\*.dll"
-Type: files; Name: "{app}\*.pak"
-Type: files; Name: "{app}\*.bin"
-Type: files; Name: "{app}\*.dat"
-Type: files; Name: "{app}\*.asar"
-Type: files; Name: "{app}\version"
-Type: files; Name: "{app}\LICENSE*"
-
 [Languages]
 Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -59,6 +45,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "relaunch"; Description: "설치가 끝나면 {#AppName} 시작"; GroupDescription: "추가 작업:"
 
 [Files]
+; Let Setup replace these files transactionally. Pre-deleting the installed bundle bypasses its rollback.
 Source: "..\release\{#AppRole}\win-unpacked\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 #if AppRole == "student"

@@ -1,9 +1,10 @@
 'use strict';
 // Application updates (docs/AI_UPDATE_ROADMAP.md): GitHub Releases, verified download, progress, settings and
-// silent install. Only the packaged Windows x64 app uses this. Nothing here touches user data: the installer removes
-// the previous app bundle in its own folder and leaves %APPDATA% settings, .classtime lessons, results and AI data.
+// silent install. Only the packaged Windows x64 app uses this. The installer replaces packaged program files.
 const fs = require('node:fs/promises');
 const { createWriteStream } = require('node:fs');
+const { Readable, Transform } = require('node:stream');
+const { pipeline } = require('node:stream/promises');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
 const semver = require('semver');
@@ -89,31 +90,27 @@ async function downloadInstaller(update, directory, fetchImpl, { signal, onProgr
   const hash = createHash('sha256');
   const speedOf = rateTracker();
   let bytes = 0, lastEmit = 0;
-  const sink = createWriteStream(partial, { flags: 'wx' });
   try {
-    const reader = body.getReader();
-    while (true) {
-      combined.throwIfAborted();
-      const { done, value } = await reader.read();
-      if (done) break;
-      bytes += value.length;
-      if (bytes > update.size) throw new Error('업데이트 파일 크기가 릴리스 정보와 다릅니다.');
-      hash.update(value);
-      if (!sink.write(Buffer.from(value))) await new Promise(resolve => sink.once('drain', resolve));
-      if (now() - lastEmit >= 250) {
-        lastEmit = now();
-        const speed = speedOf(bytes);
-        onProgress({ received: bytes, total: update.size, percent: Math.round((bytes / update.size) * 1000) / 10,
-          bytesPerSecond: speed, remainingMs: speed > 0 ? Math.round(((update.size - bytes) / speed) * 1000) : null });
+    const progress = new Transform({
+      transform(chunk, _encoding, next) {
+        bytes += chunk.length;
+        if (bytes > update.size) { next(new Error('업데이트 파일 크기가 릴리스 정보와 다릅니다.')); return; }
+        hash.update(chunk);
+        if (now() - lastEmit >= 250) {
+          lastEmit = now();
+          const speed = speedOf(bytes);
+          onProgress({ received: bytes, total: update.size, percent: Math.round((bytes / update.size) * 1000) / 10,
+            bytesPerSecond: speed, remainingMs: speed > 0 ? Math.round(((update.size - bytes) / speed) * 1000) : null });
+        }
+        next(null, chunk);
       }
-    }
-    await new Promise((resolve, reject) => sink.end(error => error ? reject(error) : resolve()));
+    });
+    await pipeline(Readable.fromWeb(body), progress, createWriteStream(partial, { flags: 'wx' }), { signal: combined });
     if (bytes !== update.size || hash.digest('hex') !== update.sha256) throw new Error('업데이트 파일의 크기 또는 SHA-256이 일치하지 않습니다.');
     await fs.rename(partial, file);
     onProgress({ received: update.size, total: update.size, percent: 100, bytesPerSecond: 0, remainingMs: 0 });
     return file;
   } catch (error) {
-    sink.destroy();
     await fs.rm(partial, { force: true }).catch(() => {});
     throw error;
   }
@@ -152,11 +149,10 @@ function createAppUpdater({ directory, version, role, onChange = () => {}, fetch
   try { preferences = normalizeSettings({ ...preferences, ...JSON.parse(require('node:fs').readFileSync(settingsFile, 'utf8')) }); } catch { /* first run */ }
   let candidate = null, ready = null, checking = null, downloading = null, downloadController = null;
   let phase = 'idle', error = '', progress = null, checkedAt = null, lastCheckManual = false;
-  let saving = Promise.resolve();
+  let saving = Promise.resolve(), clearing = false;
 
   const persist = () => { saving = saving.catch(() => {}).then(() => writeAtomic(settingsFile, JSON.stringify(preferences))); return saving; };
   const state = () => {
-    if (!checkedAt && !candidate && !ready) return null;
     return {
       current: version, latest: candidate?.version || ready?.version || null,
       status: phase, channel: preferences.channel, error,
@@ -188,6 +184,7 @@ function createAppUpdater({ directory, version, role, onChange = () => {}, fetch
 
   async function download() {
     if (downloading) return downloading;
+    if (clearing || phase === 'installing') throw new Error('진행 중인 업데이트 작업을 마친 뒤 내려받으세요.');
     const update = candidate || ready;
     if (!update) throw new Error('내려받을 업데이트가 없습니다.');
     downloadController = new AbortController();
@@ -212,6 +209,7 @@ function createAppUpdater({ directory, version, role, onChange = () => {}, fetch
   }
 
   async function check({ manual = false } = {}) {
+    if (phase === 'installing' || downloading || clearing) return state();
     checking ??= (async () => {
       lastCheckManual = manual;
       error = ''; phase = 'checking'; emit();
@@ -247,6 +245,9 @@ function createAppUpdater({ directory, version, role, onChange = () => {}, fetch
     settings: () => ({ ...preferences }),
     async setSettings(patch = {}) {
       const before = preferences.channel;
+      if (patch.channel && patch.channel !== before && (checking || downloading || phase === 'installing')) {
+        throw new Error('진행 중인 업데이트 작업이 끝난 뒤 채널을 변경하세요.');
+      }
       preferences = normalizeSettings({ ...preferences, ...patch });
       await persist();
       if (preferences.channel !== before) {
@@ -258,19 +259,30 @@ function createAppUpdater({ directory, version, role, onChange = () => {}, fetch
     },
     check,
     download,
+    retry: () => candidate && phase === 'error' ? download() : check({ manual: true }),
     cancelDownload() {
       if (!downloadController) return false;
       downloadController.abort();
       return true;
     },
     clearCache: async () => {
-      downloadController?.abort();
-      candidate = null; ready = null; progress = null; phase = 'idle'; error = '';
-      await fs.rm(directory, { recursive: true, force: true }).catch(() => {});
-      emit();
-      return state();
+      if (checking || downloading || clearing || phase === 'installing') throw new Error('진행 중인 업데이트 작업이 끝난 뒤 캐시를 정리하세요.');
+      clearing = true;
+      try {
+        const entries = await fs.readdir(directory, { withFileTypes: true }).catch(error => {
+          if (error.code === 'ENOENT') return [];
+          throw error;
+        });
+        await Promise.all(entries.filter(entry => entry.isFile() &&
+          (/^.+-[a-f0-9]{64}\.exe$/.test(entry.name) || /^[a-f0-9-]{36}\.part$/.test(entry.name)))
+          .map(entry => fs.rm(path.join(directory, entry.name), { force: true })));
+        candidate = null; ready = null; progress = null; phase = 'idle'; error = '';
+        emit();
+        return state();
+      } finally { clearing = false; }
     },
     async prepareInstaller() {
+      if (checking || downloading || clearing) throw new Error('진행 중인 업데이트 작업을 마친 뒤 설치하세요.');
       const update = ready;
       if (!update) throw new Error('다운로드한 업데이트가 없습니다. 먼저 업데이트를 내려받으세요.');
       const verify = async () => {
@@ -281,6 +293,9 @@ function createAppUpdater({ directory, version, role, onChange = () => {}, fetch
       await verify();
       phase = 'installing'; emit();
       return { file: update.file, version: update.version, sha256: update.sha256, verify };
+    },
+    cancelInstall() {
+      if (phase === 'installing' && ready) setPhase('ready');
     }
   };
 }

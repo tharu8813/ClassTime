@@ -3,7 +3,7 @@
 ClassTime은 기본적으로 오프라인이지만, 교사·학생이 **앱 설정 > AI 도우미**에서 로그인하면 AI 기능을 쓸 수 있습니다.
 AI 요청은 사람이 버튼을 눌렀을 때만 메인 프로세스에서 시작합니다. 화면(페이지)은 계속 네트워크에 접근할 수 없고 자격 증명도 받지 않습니다. 코드 실행·채점은 오프라인 그대로입니다.
 
-설정 화면은 상단의 **전체 / CLI / 계정 연동 / API 키 / 로컬** 탭으로 나뉘며, 각 서비스에 `무료`, `무료 할당량`, `내 구독`, `유료 API`, `학교 서버`, `로컬 · 무료` 배지가 붙습니다. 무료 사용량이 끝나도 유료 모델로 자동 전환하지 않습니다.
+설정 화면은 상단의 **전체 / CLI / 계정 연동 / API 키 / 로컬** 탭으로 나뉘며, 각 서비스에 `무료`, `무료 할당량`, `내 구독`, `유료 API`, `학교 서버`, `로컬 · 무료` 배지가 붙습니다. ClassTime은 무료 모델을 유료 모델로 자동 변경하지 않습니다. 무료 할당량이 있는 API는 공급자 계정의 결제 설정에 따라 같은 모델에서도 과금될 수 있습니다.
 
 ## 연결 방법 (`electron/ai-ipc.cjs`, `src/shared/ai-settings.mjs`, `core/ai/providers.cjs`)
 
@@ -11,7 +11,7 @@ AI 요청은 사람이 버튼을 눌렀을 때만 메인 프로세스에서 시�
 | --- | --- | --- |
 | Claude Code CLI (`claude-code-cli`) | 로컬에 Claude Code CLI 설치 및 CLI 로그인 | `claude -p` 비대화형 실행 |
 | Codex CLI (`codex-cli`) | 로컬에 Codex CLI 설치 및 `codex login` | `codex exec` 비대화형 실행 |
-| Gemini CLI (`gemini-cli`) | 로컬에 Gemini CLI 설치 및 Google 계정 로그인 | `gemini` 비대화형 실행 |
+| Gemini CLI (`gemini-cli`) | 로컬에 Gemini CLI 설치 및 지원되는 조직용 인증 설정 | `gemini` 비대화형 실행 |
 | GitHub Copilot CLI (`github-copilot-cli`) | 로컬에 Copilot CLI 설치 및 GitHub 계정 로그인 | `copilot` 비대화형 실행 |
 | ChatGPT 요금제 (`chatgpt`) | OpenAI 공식 **Sign in with ChatGPT** (OAuth 코드 + PKCE S256, 시스템 브라우저) | Responses API (공식 `openai` SDK, `store:false`, 스트리밍) |
 | OpenRouter 무료 (`openrouter`) | OpenRouter 공식 OAuth 코드 + PKCE S256 (만 18세 이상 교사 전용) | OpenRouter의 OpenAI 호환 Chat Completions, `:free` 모델만 |
@@ -27,11 +27,11 @@ AI 요청은 사람이 버튼을 눌렀을 때만 메인 프로세스에서 시�
 
 ### 로컬 AI (Ollama, `core/ai/ollama.cjs`)
 
-- ClassTime이 관리하는 **별도 런타임 폴더·모델 폴더·전용 포트(기본 11535)**를 씁니다. 사용자가 따로 설치한 Ollama와 모델은 그대로 남습니다.
+- ClassTime이 관리하는 **별도 런타임 폴더·모델 폴더·전용 포트(학생 11535, 교사 11536)**를 씁니다. 사용자가 따로 설치한 Ollama와 모델은 그대로 남습니다.
 - **로컬 AI 설치**를 누르면 공식 `ollama/ollama` GitHub 릴리스의 Windows 배포본을 내려받아 압축을 풀고, **시작/종료**로 ClassTime이 직접 실행·종료합니다. 다운로드 진행률·취소를 표시하고, 앱을 닫으면 ClassTime이 시작한 프로세스만 종료합니다.
-- 모델은 내려받기(pull) 진행률·취소·삭제·저장 공간을 보여 줍니다. 기본 모델은 한국어·프로그래밍·JSON 구조화 응답·도구 호출을 기준으로 고른 5단계(Qwen3.5 2B/4B/9B/27B/35B)입니다.
+- 모델은 내려받기(pull) 진행률·취소·삭제·저장 공간을 보여 줍니다. 다운로드 목록에는 Qwen3.5 2B/4B/9B/27B/35B의 5단계 후보를 제공합니다. 모델별 비교 실측은 로드맵에 검증 대상으로 기록했습니다.
 - **내 PC에 맞는 모델 추천**은 CPU·RAM·GPU VRAM·디스크 여유 공간을 확인해 단계·이유·예상 속도를 알려 줍니다.
-- **교사 PC·학교 AI 서버**에 Ollama가 있으면 주소(`http://192.168.0.10:11434`)를 입력해 연결할 수 있습니다. 이 경우 ClassTime은 그 서버를 설치·종료하지 않습니다.
+- **교사 PC·학교 AI 서버**에 Ollama가 있으면 주소(`http://192.168.0.10:11434`)를 입력해 연결할 수 있습니다. 연결한 서버의 모델은 서버에서 관리합니다.
 
 
 ### Claude Code CLI와 Codex CLI
@@ -40,9 +40,11 @@ ClassTime 설정에서 CLI를 설치하거나 로그인하지는 않습니다. [
 
 요청은 비대화형 모드로 전달합니다. ClassTime은 임시 빈 작업 폴더에서 Claude Code 도구를 비활성화하고, Codex에는 읽기 전용 샌드박스를 사용합니다. CLI가 관리하는 로그인 정보는 ClassTime이 읽거나 복사하지 않습니다. **CLI 인증은 현재 운영체제 사용자에게 공통 적용**되므로, 같은 Windows 계정을 사용하는 학생은 해당 CLI 계정의 사용량을 공유할 수 있습니다. 공용 PC에서는 학생별 CLI 계정 분리가 필요합니다.
 
+Gemini CLI의 개인 Google 계정 로그인 지원은 종료됐습니다. 현재 이용 가능한 조직용 인증 방식은 Google 안내를 확인하세요. [Google 지원 종료 안내](https://developers.google.com/gemini-code-assist/docs/deprecations/code-assist-individuals)
+
 ### Google AI Studio API 키
 
-[Google AI Studio API 키 페이지](https://aistudio.google.com/apikey)에서 키를 발급한 뒤 **앱 설정 > AI 도우미 > Google AI Studio**에 붙여 넣으세요. 키를 확인해 해당 계정에서 사용할 수 있는 Gemini 모델 목록을 불러옵니다. 키와 기본 설정은 사람별 프로필에 저장되며, 이용량·무료 할당량·초과 요금은 Google 계정과 정책에 따릅니다.
+[Google AI Studio API 키 페이지](https://aistudio.google.com/apikey)에서 키를 발급한 뒤 **교사용 앱 설정 → AI 도우미 → API 키 → Google AI Studio**에 붙여 넣으세요. 키를 확인해 해당 계정에서 사용할 수 있는 Gemini 모델 목록을 불러옵니다. 키와 기본 설정은 사람별 프로필에 저장되며, 이용량·무료 할당량·초과 요금은 Google 계정과 정책에 따릅니다. 학생용 앱에서는 Google AI Studio의 Gemini API 연결을 제공하지 않습니다. [Gemini API 약관](https://ai.google.dev/gemini-api/terms)
 
 OpenRouter는 만 18세 이상 교사용입니다. **앱 설정 > AI 도우미 > OpenRouter로 연결**을 눌러 브라우저에서 로그인하고 동의하면 키가 자동으로 발급되며, 앱의 보호 저장소에 보관됩니다. 기본값 `openrouter/free`로 무료 모델을 자동 선택하거나 모델 목록에서 `:free` 모델을 고를 수 있습니다. 무료 사용량 한도는 OpenRouter 계정에 적용됩니다. [연결 해제]는 이 PC의 키를 지웁니다. 발급된 키 자체는 [OpenRouter 키 관리](https://openrouter.ai/keys)에서 제거할 수 있습니다.
 

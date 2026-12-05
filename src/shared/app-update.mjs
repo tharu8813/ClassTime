@@ -18,6 +18,17 @@ function formatTime(ms) {
   return minutes < 60 ? `${minutes}분 ${total % 60}초` : `${Math.floor(minutes / 60)}시간 ${minutes % 60}분`;
 }
 
+export const updatePercent = state => Math.max(0, Math.min(100, Number(state?.percent) || 0));
+export function downloadDetails(state) {
+  const left = formatTime(state.remainingMs);
+  return [
+    `${updatePercent(state)}%`,
+    state.size ? `${formatBytes(state.received || 0)} / ${formatBytes(state.size)}` : '',
+    state.bytesPerSecond ? `${formatBytes(state.bytesPerSecond)}/s` : '',
+    left ? `약 ${left} 남음` : ''
+  ].filter(Boolean).join(' · ');
+}
+
 export function mountAppUpdateButton(host) {
   if (!api.onAppUpdate) return () => {};
   const wrap = el('div', 'app-update');
@@ -34,8 +45,7 @@ export function mountAppUpdateButton(host) {
     if (cancel.disabled) return;
     cancel.disabled = true;
     try {
-      if (current?.installing) await api.invoke('app-update:install-cancel');
-      else await api.invoke('app-update:cancel-download');
+      await api.invoke('app-update:cancel-download');
     } finally { cancel.disabled = false; }
   }, 'button subtle compact app-update-cancel');
   const retry = action('다시 시도', async () => {
@@ -43,12 +53,16 @@ export function mountAppUpdateButton(host) {
     try { await api.invoke('app-update:retry'); } finally { retry.disabled = false; }
   }, 'button subtle compact app-update-retry');
   const bar = el('div', 'app-update-progress'), fill = el('span', 'app-update-progress-fill');
+  bar.setAttribute('role', 'progressbar');
+  bar.setAttribute('aria-label', '업데이트 다운로드');
   bar.append(fill);
   const text = el('span', 'app-update-progress-text');
   bar.hidden = text.hidden = cancel.hidden = retry.hidden = true;
   button.hidden = true;
   const shell = el('div', 'app-update-shell');
-  shell.append(text, bar, cancel, retry, button);
+  const meter = el('div', 'app-update-meter');
+  meter.append(text, bar);
+  shell.append(meter, cancel, retry, button);
   wrap.append(shell);
   host.prepend(wrap);
 
@@ -57,28 +71,32 @@ export function mountAppUpdateButton(host) {
     current = state || null;
     const version = state?.latest || state?.version || null;
     const status = state?.status || (version ? 'ready' : 'idle');
-    const percent = Number.isFinite(Number(state?.percent)) ? Math.max(0, Math.min(100, Number(state.percent))) : 0;
+    const percent = updatePercent(state);
     hideActions();
     button.disabled = false;
+    button.title = '';
+    button.removeAttribute('aria-label');
     if (!state?.supported && state) { wrap.hidden = true; return; }
     wrap.hidden = false;
     if (state?.installing) {
       button.hidden = false; button.textContent = '설치 준비 중…'; button.disabled = true;
       text.hidden = false; text.textContent = '작업을 저장하고 설치 프로그램을 시작합니다…';
-      bar.hidden = true; cancel.hidden = false;
+      bar.hidden = true;
       return;
     }
     if (status === 'downloading') {
       button.hidden = true; bar.hidden = false; text.hidden = false; cancel.hidden = false;
       fill.style?.setProperty?.('width', `${percent}%`);
-      const speed = formatBytes(state.bytesPerSecond || 0);
-      const left = formatTime(state.remainingMs);
-      text.textContent = `업데이트 ${version || ''} 내려받는 중 ${percent}% · ${formatBytes(state.received || 0)} / ${formatBytes(state.size || 0)}${speed !== '0 B' ? ` · ${speed}/s` : ''}${left ? ` · 약 ${left} 남음` : ''}`;
+      text.textContent = downloadDetails(state);
+      text.title = `ClassTime ${version || ''} 다운로드 · ${text.textContent}`;
+      bar.setAttribute('aria-valuenow', percent);
+      bar.setAttribute('aria-valuetext', text.textContent);
       return;
     }
+    bar.hidden = true;
     if (status === 'available' && version) {
       button.hidden = false; button.textContent = `업데이트 받기 (${version})`;
-      text.hidden = false; text.textContent = `새 버전 ${version}이 있습니다.${state.size ? ` (${formatBytes(state.size)})` : ''}`;
+      text.hidden = true;
       return;
     }
     if (status === 'checking') {
@@ -86,7 +104,8 @@ export function mountAppUpdateButton(host) {
       return;
     }
     if (status === 'error' || state?.error) {
-      button.hidden = true; text.hidden = false; text.textContent = state.error || '업데이트를 확인하지 못했습니다.';
+      button.hidden = true; text.hidden = false; text.textContent = '업데이트 실패';
+      text.title = state.error || '업데이트를 확인하지 못했습니다.';
       retry.hidden = false;
       return;
     }
@@ -94,7 +113,7 @@ export function mountAppUpdateButton(host) {
       button.hidden = false; button.textContent = '지금 업데이트';
       button.title = `ClassTime ${version} 설치`;
       button.setAttribute?.('aria-label', `ClassTime ${version} 업데이트 설치`);
-      text.hidden = false; text.textContent = `새 버전 ${version} 준비됨 · 누르면 저장 후 설치합니다.`;
+      text.hidden = true;
       return;
     }
     button.hidden = true;

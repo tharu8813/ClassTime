@@ -10,6 +10,13 @@ const { createDetector } = require('./detector.cjs');
 const { createInstaller } = require('./installer.cjs');
 const { inspect } = require('./layout.cjs');
 
+// Two paths can name the same folder: Windows 8.3 short names (RUNNER~1), junctions, and
+// case differences. Resolve both sides before comparing a picked folder with a detected one.
+function canonicalFolder(value) {
+  const resolved = path.resolve(value);
+  try { return fsSync.realpathSync.native(resolved).toLowerCase(); } catch { return resolved.toLowerCase(); }
+}
+
 function defaultStoreRoot({ env = process.env, platform = process.platform, fallback } = {}) {
   if (env.CLASSTIME_TOOLCHAINS) return path.resolve(env.CLASSTIME_TOOLCHAINS);
   if (platform === 'win32' && env.LOCALAPPDATA) return path.join(env.LOCALAPPDATA, 'ClassTime', 'toolchains');
@@ -96,7 +103,8 @@ class ToolchainManager {
   /** Import a detected runtime (root + version must come from the latest detection) or a hand-picked folder. */
   importDetected(language, root, version, { onProgress, manual = false } = {}) {
     const candidates = manual ? this.detector.inspectFolder(language, root) : (this.detection?.[language] || []);
-    const inspected = candidates.find(item => path.resolve(item.root).toLowerCase() === path.resolve(root).toLowerCase() && (!version || item.version === version));
+    const wanted = canonicalFolder(root);
+    const inspected = candidates.find(item => canonicalFolder(item.root) === wanted && (!version || item.version === version));
     if (!inspected) throw new Error(manual ? '선택한 폴더에서 사용할 수 있는 실행 환경을 찾지 못했습니다.' : '감지된 실행 환경 목록에 없는 경로입니다. 다시 검색하세요.');
     if (!inspected.complete) throw new Error(`필요한 파일이 없습니다: ${inspected.missing.join(', ')}`);
     return this.runJob(language, signal => this.installer.importFolder(language, inspected, { signal, onProgress }));

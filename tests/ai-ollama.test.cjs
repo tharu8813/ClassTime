@@ -14,11 +14,14 @@ test('recommends a model tier from VRAM and RAM and explains why', () => {
   assert.equal(recommendModel({ vramGB: 8, ramGB: 16 }).tier, 3);
   assert.equal(recommendModel({ vramGB: 5, ramGB: 16 }).tier, 2);
   assert.equal(recommendModel({ vramGB: 0, ramGB: 8 }).tier, 1);
-  assert.equal(recommendModel({ vramGB: 0, ramGB: 32 }).tier, 2);
+  assert.equal(recommendModel({ vramGB: 0, ramGB: 32, cores: 8 }).tier, 2);
+  assert.equal(recommendModel({ vramGB: 24, ramGB: 64 }, 5_000_000_000).tier, 2);
+  assert.equal(recommendModel({ vramGB: 24, ramGB: 64 }, 2_000_000_000).model, null);
+  assert.equal(recommendModel({ vramGB: 24, ramGB: 12 }).tier, 2);
   const low = recommendModel({ vramGB: 0, ramGB: 8 });
   assert.equal(low.cpuOnly, true);
   assert.match(low.reason, /CPU/);
-  assert.match(recommendModel({ vramGB: 16, ramGB: 32 }).reason, /16GB/);
+  assert.match(recommendModel({ vramGB: 16, ramGB: 32 }).reason, /VRAM 16 GiB/);
 });
 
 test('normalizes an Ollama server address and rejects unsafe ones', () => {

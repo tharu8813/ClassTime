@@ -70,3 +70,19 @@ test('Codex CLI: runs read-only and parses the completed assistant message', asy
   assert.equal(result.json.answer, 'ok');
   assert.deepEqual(updates, ['{"answer":', '{"answer":"ok"}']);
 });
+
+test('Gemini and Copilot send request content through stdin and parse assistant events', async () => {
+  const request = '파이썬 힌트 설명';
+  for (const [provider, events] of [
+    ['gemini-cli', [{ type: 'message', role: 'assistant', delta: true, content: '{"hint":' }, { type: 'message', role: 'assistant', delta: true, content: '"좋아요"}' }]],
+    ['github-copilot-cli', [{ type: 'assistant.message', data: { content: '{"hint":"좋아요"}' } }]]
+  ]) {
+    const calls = [];
+    const result = await cli.complete({ provider, model: 'default', effort: 'high', system: 'help',
+      messages: [{ role: 'user', content: request }], schema: { type: 'object' },
+      platform: 'win32', spawnProcess: fakeSpawn(events, calls) });
+    assert.equal(calls[0].args.some(arg => arg.includes(request)), false);
+    assert.equal(calls[0].args.includes('--allow-all-tools'), false);
+    assert.deepEqual(result.json, { hint: '좋아요' });
+  }
+});

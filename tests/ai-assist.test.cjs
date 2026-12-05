@@ -176,22 +176,24 @@ const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'classtime-ai-'));
 test('AI 계정: 학생은 열린 학습 파일의 자기 프로필에만 계정이 연결되어 다른 학생과 공유되지 않는다', async () => {
   const dir = tempDir();
   let who = null;
-  const make = () => createAiService({ userData: dir, safeStorage: fakeSafeStorage(), role: 'student', owner: () => who, listModels: async () => ['gemini-4-hydrogen'] });
+  const make = () => createAiService({ userData: dir, safeStorage: fakeSafeStorage(), role: 'student', owner: () => who, listModels: async () => ['gpt-4.1'] });
   const service = make();
   assert.equal(service.status().owner, null);
-  await assert.rejects(service.login({ provider: 'gemini', apiKey: 'AIzaSy-example-account-secret' }), /수업 파일을 열고/);
+  await assert.rejects(service.login({ provider: 'openai', apiKey: 'sk-example-student-api-secret' }), /수업 파일을 열고/);
   who = 'student:11111111-1111-4111-8111-111111111111';
-  await service.login({ provider: 'gemini', apiKey: 'AIzaSy-example-account-secret' });
-  await service.setPreferences({ provider: 'gemini' });
+  assert.equal(service.status().providers.some(provider => provider.id === 'gemini'), false);
+  await assert.rejects(service.login({ provider: 'gemini', apiKey: 'AIzaSy-example-account-secret' }), /지원하지 않는/);
+  await service.login({ provider: 'openai', apiKey: 'sk-example-student-api-secret' });
+  await service.setPreferences({ provider: 'openai' });
   assert.equal(service.resolve().owner, who);
-  assert.equal(service.status().preferences.models.gemini, 'gemini-4-hydrogen');
+  assert.equal(service.status().preferences.models.openai, 'gpt-4.1');
   who = 'student:22222222-2222-4222-8222-222222222222';
-  assert.equal(service.status().providers.find(p => p.id === 'gemini').loggedIn, false, '다른 학생 프로필에는 연결되어 있지 않다');
-  assert.throws(() => service.resolve({ provider: 'gemini' }), /로그인하지 않았습니다/);
+  assert.equal(service.status().providers.find(p => p.id === 'openai').loggedIn, false, '다른 학생 프로필에는 연결되어 있지 않다');
+  assert.throws(() => service.resolve({ provider: 'openai' }), /로그인하지 않았습니다/);
   who = 'teacher';
-  assert.throws(() => service.resolve({ provider: 'gemini' }), /로그인하지 않았습니다/, '교사 계정과도 분리된다');
+  assert.throws(() => service.resolve({ provider: 'openai' }), /로그인하지 않았습니다/, '교사 계정과도 분리된다');
   who = 'student:11111111-1111-4111-8111-111111111111';
-  assert.equal(make().status().providers.find(p => p.id === 'gemini').loggedIn, true, '앱을 다시 열어도 그 학생에게만 유지된다');
+  assert.equal(make().status().providers.find(p => p.id === 'openai').loggedIn, true, '앱을 다시 열어도 그 학생에게만 유지된다');
   assert.equal(fs.readFileSync(path.join(dir, 'ai-settings.json'), 'utf8').includes('example-account-secret'), false);
 });
 
@@ -567,6 +569,25 @@ test('Gemini·CLI 호출 형태: Google API와 설치된 CLI를 사용하며 제
   assert.match(providers.friendlyError('gemini', error).message, /API 키/);
 });
 
+test('structured response fallback retains the schema and the selected model', async () => {
+  const payloads = [];
+  const schema = { type: 'object', properties: { answer: { type: 'string' } } };
+  const response = await providers.complete({
+    provider: 'openai', apiKey: 'test', model: 'gpt-4.1', system: 'Answer in Korean',
+    messages: [{ role: 'user', content: '입력' }], schema,
+    clients: { openai: () => ({ chat: { completions: { async create(payload) {
+      payloads.push(payload);
+      if (payloads.length === 1) throw Object.assign(new Error('response_format json_schema is not supported'), { status: 400 });
+      return { model: payload.model, choices: [{ message: { content: '{"answer":"완료"}' } }] };
+    } } } }) }
+  });
+  assert.equal(payloads[0].response_format.type, 'json_schema');
+  assert.equal(payloads[1].response_format, undefined);
+  assert.equal(payloads[1].model, payloads[0].model);
+  assert.ok(payloads[1].messages[0].content.includes(JSON.stringify(schema)));
+  assert.deepEqual(response.json, { answer: '완료' });
+});
+
 test('Claude Messages API streams text deltas and parses the completed JSON', async () => {
   const drafts = [];
   const events = [
@@ -588,4 +609,18 @@ test('Claude Messages API streams text deltas and parses the completed JSON', as
   });
   assert.deepEqual(drafts, ['{"reply":"한 ', '{"reply":"한 단계"}']);
   assert.deepEqual(result.json, { reply: '한 단계' });
+});
+
+test('a tool-only response does not try to parse empty assistant text as structured JSON', async () => {
+  const result = await providers.complete({
+    provider: 'ollama', model: 'qwen3.5:4b', system: '교육용 조회', messages: [],
+    schema: { type: 'object' },
+    clients: { ollama: () => ({ chat: { completions: { async create() {
+      return { model: 'qwen3.5:4b', choices: [{ message: { tool_calls: [
+        null, { id: 'call-1', function: { name: 'lookup_example', arguments: { language: 'python' } } }
+      ] } }] };
+    } } } }) }
+  });
+  assert.equal(result.json, null);
+  assert.deepEqual(result.toolCalls, [{ id: 'call-1', name: 'lookup_example', arguments: '{"language":"python"}' }]);
 });

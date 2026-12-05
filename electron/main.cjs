@@ -91,8 +91,9 @@ const updateRecoveryFile = () => path.join(app.getPath('userData'), 'app-update-
 const fromMainWindow = event => event.sender === mainWindow?.webContents;
 
 ipcMain.handle('app-update:status', event => {
-  if (!fromMainWindow(event) || !updater) return { supported: false };
-  const state = updater.state() || { current: app.getVersion(), status: 'idle', settings: updater.settings() };
+  if (!fromMainWindow(event)) return { supported: false };
+  if (!updater) return { supported: false, current: app.getVersion() };
+  const state = updater.state();
   return { ...state, supported: true, ...(updatePending ? { installing: true } : {}) };
 });
 ipcMain.handle('app-update:check', async event => {
@@ -105,7 +106,7 @@ ipcMain.handle('app-update:download', async event => {
 });
 ipcMain.handle('app-update:retry', async event => {
   if (!fromMainWindow(event) || !updater) return null;
-  return updater.check({ manual: true });
+  return updater.retry();
 });
 ipcMain.handle('app-update:cancel-download', event => {
   if (!fromMainWindow(event) || !updater) return false;
@@ -121,27 +122,23 @@ ipcMain.handle('app-update:clear-cache', async event => {
   if (!fromMainWindow(event) || !updater) return null;
   return updater.clearCache();
 });
-ipcMain.handle('app-update:install', async event => {
-  if (!fromMainWindow(event) || !updater || updatePending || updatePreparing || resetPending) return;
+async function prepareAppUpdate() {
+  if (!updater || updatePending || updatePreparing || resetPending || !mainWindow || mainWindow.isDestroyed()) return;
   if (toolchains?.jobs.size) throw new Error('진행 중인 실행 환경 작업을 마친 뒤 업데이트해 주세요.');
   updatePreparing = true;
+  mainWindow.setEnabled(false);
   try {
-    // Save the open document first: the installer replaces the program, never the person's work.
-    await mainWindow.webContents.executeJavaScript('window.__classtimeFlush ? window.__classtimeFlush() : null', true).catch(() => {});
-    const installer = await updater.prepareInstaller();
-    if (mainWindow.isDestroyed()) return;
+    await mainWindow.webContents.executeJavaScript('window.__classtimeFlush?.(false)', true);
     if (toolchains?.jobs.size) throw new Error('진행 중인 실행 환경 작업을 마친 뒤 업데이트해 주세요.');
-    // The page flushes its last edits through __classtimeFlush (before-quit) before the installer runs.
-    mainWindow.setEnabled(false);
-    updatePending = installer;
-    setImmediate(() => { if (!mainWindow.isDestroyed()) mainWindow.close(); });
-  } finally { updatePreparing = false; }
-});
-ipcMain.handle('app-update:install-cancel', event => {
-  if (!fromMainWindow(event) || !updatePending) return false;
-  updatePending = null;
-  mainWindow.setEnabled(true);
-  return true;
+    updatePending = await updater.prepareInstaller();
+    setImmediate(() => app.quit());
+  } finally {
+    updatePreparing = false;
+    if (!updatePending && !mainWindow.isDestroyed()) mainWindow.setEnabled(true);
+  }
+}
+ipcMain.handle('app-update:install', event => {
+  if (fromMainWindow(event)) return prepareAppUpdate();
 });
 ipcMain.handle('window:confirm', (event, payload) => nativeDialogs.confirm(BrowserWindow.fromWebContents(event.sender), payload || {}));
 ipcMain.handle('settings:reset-options', event => event.sender === mainWindow?.webContents ? resetOptions : []);
@@ -483,6 +480,7 @@ async function registerHandlers() {
   // Optional AI help (docs/AI_ASSIST.md): sign-in in 앱 설정, teacher authoring help, the student tutor pop-up.
   localAi = createOllamaManager({
     directory: path.join(app.getPath('userData'), 'ollama'),
+    port: ROLE === 'teacher' ? 11536 : 11535,
     onProgress: payload => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('ai:local-progress', payload); },
     onState: payload => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('ai:local-state', payload); }
   });
@@ -577,14 +575,16 @@ app.whenReady().then(async () => {
   if (javaLanguageServer) javaLanguageServer.on('diagnostics', result => {
     if (!win.isDestroyed()) win.webContents.send('java:lsp:diagnostics', result);
   });
+  if (app.isPackaged && process.platform === 'win32' && process.arch === 'x64') {
+    updater = createAppUpdater({ role: ROLE, version: app.getVersion(), directory: path.join(app.getPath('userData'), 'app-updates'),
+      onChange: state => { if (!win.isDestroyed()) win.webContents.send('app-update:status', { ...state, supported: true }); } });
+  }
   await win.loadURL(appPageUrl(ROLE));
   // Local AI used last time starts in the background; a failure is reported in AI settings, never as a start-up error.
   localAi?.refresh().then(state => {
     if (state?.autoStart && !state.externalUrl && state.installed) return localAi.start();
   }).catch(error => settingsService?.log(`로컬 AI 자동 시작 실패: ${error.message}`));
-  if (app.isPackaged && process.platform === 'win32' && process.arch === 'x64') {
-    updater = createAppUpdater({ role: ROLE, version: app.getVersion(), directory: path.join(app.getPath('userData'), 'app-updates'),
-      onChange: state => { if (!win.isDestroyed()) win.webContents.send('app-update:status', { ...state, supported: true }); } });
+  if (updater) {
     const checkForUpdate = () => {
       if (updater.settings().autoCheck !== true) return;
       updater.check().catch(error => settingsService?.log(`프로그램 업데이트 확인 실패: ${error.message}`));
@@ -638,6 +638,7 @@ function relaunchArguments() {
 async function installUpdateOnQuit() {
   if (!updater || updatePending || updatePreparing || resetPending) return;
   if (updater.settings().installOnQuit !== true || updater.state()?.status !== 'ready') return;
+  if (toolchains?.jobs.size) return;
   updatePreparing = true;
   try { updatePending = await updater.prepareInstaller(); }
   catch (error) {
@@ -657,14 +658,23 @@ app.on('before-quit', event => {
   // whenever the window was still open, so a forced quit dropped the last edit.
   event.preventDefault(); quitting = true;
   const page = pageOpen
-    ? mainWindow.webContents.executeJavaScript('window.__classtimeFlush ? window.__classtimeFlush() : null', true).catch(() => {})
+    ? mainWindow.webContents.executeJavaScript('window.__classtimeFlush?.()', true)
     : Promise.resolve();
-  const timeout = new Promise(resolve => setTimeout(resolve, 10_000));
+  let timer;
+  const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('작업 저장 시간이 초과되었습니다.')), 10_000); });
   Promise.race([page.then(() => learning?.close()), timeout])
-    .catch(error => console.error('[ClassTime] 종료 전 저장 실패', error))
     .then(() => installUpdateOnQuit())
-    .catch(error => settingsService?.log(`종료 시 업데이트 준비 실패: ${error.message}`))
-    .finally(() => app.quit());
+    .then(() => app.quit(), async error => {
+      settingsService?.log(`종료 전 작업 저장 실패: ${error.message}`);
+      if (updatePending || installOnQuit) {
+        updatePending = null;
+        updater?.cancelInstall();
+      }
+      if (!mainWindow || mainWindow.isDestroyed()) { app.quit(); return; }
+      quitting = false;
+      mainWindow.setEnabled(true);
+      await dialog.showMessageBox({ type: 'error', message: '작업을 저장하지 못했습니다.', detail: error.message, buttons: ['닫기'] }, mainWindow);
+    }).finally(() => clearTimeout(timer));
 });
 // The installer must run after this process is gone: Windows cannot replace a running .exe. So the installer is
 // started detached and this process quits at once. Inno Setup relaunches the new version [Run] (Tasks: relaunch),
@@ -682,10 +692,10 @@ app.on('will-quit', event => {
       try {
         await writeAtomic(updateRecoveryFile(), JSON.stringify(marker));
         await installer.verify();
-        const args = ['/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS',
-          relaunch ? '/TASKS=relaunch' : '/TASKS=!relaunch'];
+        const args = ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS',
+          `/DIR=${path.dirname(process.execPath)}`, relaunch ? '/MERGETASKS=relaunch' : '/MERGETASKS=!relaunch'];
         const child = spawn(installer.file, args, { detached: true, stdio: 'ignore', windowsHide: true });
-        child.once('error', error => settingsService?.log(`설치 프로그램을 시작하지 못했습니다: ${error.message}`));
+        await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
         child.unref();
       } catch (error) {
         await writeAtomic(updateRecoveryFile(), JSON.stringify({ ...marker, failed: error.message })).catch(() => {});

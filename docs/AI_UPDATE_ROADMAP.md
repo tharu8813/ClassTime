@@ -3,7 +3,38 @@
 작성일: 2026-12-05
 대상: 교사용 ClassTime Editor(`--teacher`), 학생용 ClassTime Student(`--student`)
 
-## 1. 현재 구조 분석
+## UI·UX 리워크 및 요구사항 재점검
+
+점검일은 2026-12-05입니다. 아래 1~6단계의 최초 구현 기록은 커밋 `781ad7a`의 이력입니다. 현재 동작과 남은 검증 범위는 아래 표를 기준으로 봅니다.
+
+| 단계 | 이번 변경과 확인한 범위 | 남은 배포 검증 |
+| --- | --- | --- |
+| 1. AI 통합 | 교사·학생 공통 설정에서 탭, 연결 상태, 즉시 적용되는 기본 AI, 접는 API 키 입력과 키 발급 버튼을 정리했습니다. 학생 안내는 AI 설정 맨 위에 두었습니다. OpenRouter의 무료 모델 정책은 유지했고, Google AI Studio의 직접 API 연결은 약관에 따라 학생용 앱에서 제외했습니다. 공식 ChatGPT OAuth 등록 흐름과 GitHub·Google CLI 문서를 대조했습니다. | 브라우저 로그인 왕복, CLI 설치본과 서비스별 실제 계정의 연결·응답 확인. Gemini CLI 개인 계정 로그인은 종료됐습니다. [OpenAI 등록 문서](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) · [Google 지원 종료](https://developers.google.com/gemini-code-assist/docs/deprecations/code-assist-individuals) · [Gemini API 약관](https://ai.google.dev/gemini-api/terms) · [OpenRouter 약관](https://openrouter.ai/terms) |
+| 2. Ollama | 역할별 포트(학생 11535, 교사 11536), 포트 사용 확인, 공식 런타임의 SHA-256 확인, 임시 폴더에서 압축 해제 후 배치, 진행률·취소·오류 표시를 개선했습니다. 학교 서버 연결 시 모델 관리는 서버에서 합니다. 실제 Ollama 릴리스 메타데이터에서 Windows zip과 SHA-256을 확인했습니다. | 실제 런타임 설치와 첫 모델 다운로드, 재부팅과 실행 중 종료 복구, 설치된 런타임의 버전 전환 및 이전 버전 정리 UI, 공유 서버 종단 간 검증. |
+| 3. 모델·도구 호출 | PC 사양 탐지를 비동기화했습니다. 가용 디스크·RAM·VRAM으로 후보를 고르고 부적합한 경우 이유를 표시합니다. OpenAI 호환 응답에서 미지원 JSON 형식만 같은 모델로 재시도하고, 텍스트가 없는 도구 응답과 객체 형태 인수를 처리합니다. CLI에는 질문을 표준 입력으로 전달합니다. 학생 튜터의 문제별 승인 및 비공개 데이터 제외 테스트를 통과했습니다. | 한국어, Python·Java·C#, JSON과 실제 Tool Calling의 모델별 실측 결과가 없습니다. Qwen3.6 27B·35B를 비교 후보로 확인했고 기존 Qwen3.5 5종은 유지했습니다. Anthropic·ChatGPT 계정·CLI·학교 Worker 전체에 동일한 네이티브 도구 호출을 제공하거나 검증하는 단계는 남았습니다. CLI의 작업 폴더와 옵션은 OS 사용자별 격리를 대체하지 않습니다. [Qwen3.5 모델 목록](https://ollama.com/library/qwen3.5) · [Qwen3.6 모델 목록](https://ollama.com/library/qwen3.6) |
+| 4. 업데이트 설정 | 상단 진행률을 짧은 두 줄로 배치했습니다. 별도 설정 화면에는 현재·최신 버전, 설정 스위치, 변경 사항과 캐시를 제공합니다. 전송 이벤트가 입력의 초점과 변경 사항 패널을 다시 만들지 않으며, 캐시 정리는 설치 파일과 부분 다운로드만 지웁니다. | 릴리스 설치 파일 전체를 실제 다운로드해 채널 전환·취소·재시도까지 확인하는 테스트. |
+| 5. 설치·복구 | 저장에 실패한 상태에서 자동 설치가 진행되지 않도록 수정했습니다. 설치할 때 현재 설치 위치, Inno 무인 모드, 설치 후 열기 설정을 전달합니다. 실패 시 설치본을 더 손상시킬 수 있는 선삭제 규칙을 제거했습니다. 앱이 다시 시작되면 버전과 복구 기록을 대조합니다. | 별도의 이전 앱 번들 백업·자동 롤백과 성공 후 남은 파일 정리는 미구현입니다. 이전 버전이 실행 가능한 경우에만 그 앱의 복구 안내를 볼 수 있습니다. 별도 Windows 환경에서 업데이트 중단·설치 실패·보존 데이터·재실행을 검증해야 합니다. |
+| 6. 통합·배포 | Windows에서 로컬 전체 테스트, Electron 화면 조작 및 캡처, 교사·학생 Windows 패키징과 Inno Setup 컴파일을 수행했습니다. 이전 원격 Actions 실행은 두 OS에서 실패했습니다. | 동일한 변경의 원격 Actions, 실제 무인 설치 성공·실패, 운영 서명, 공급자 과금·한도 만료 실측. |
+
+### 이번 검증 기록
+
+- Windows 전체 테스트는 Node.js 26과 CI와 같은 메이저 버전인 Node.js 22.23.5에서 각각 475개 중 466개 통과, 9개 건너뜀, 실패 0개였습니다.
+- 이 PC에서 실제 사양 탐지로 CPU 스레드, RAM, NVIDIA VRAM과 디스크 여유 공간을 읽고 표준 모델(Qwen3.5 9B)이 제시되는 것을 확인했습니다. 모델 실행과 속도 측정은 별도 검증입니다.
+- 실제 Electron 교사·학생 진입점은 격리된 사용자 데이터로 기동했고 각각 첫 화면을 캡처했습니다.
+- 실제 ClassTime 릴리스 메타데이터를 설치 버전 1.0.1로 대입해 교사·학생 1.0.2 파일과 SHA-256이 각 역할에 맞게 선택되는 것을 확인했습니다. 다운로드 UI와 상태 전환은 고정 응답으로 검증했습니다.
+- `npm.cmd run dist:windows`와 Inno Setup 7 컴파일이 완료됐습니다. 두 패키지의 `app.asar`에서 역할 표식과 AI·업데이트의 메인 코드가 현재 소스와 일치하는 것을 확인했습니다.
+- 로컬 검증용 `ClassTime-Student-1.0.2-x64-Setup.exe` SHA-256은 `7d36b9c33b6b3793352c3f361026d865f98f6638b5ddc887c22a3e605960e366`입니다.
+- 로컬 검증용 `ClassTime-Teacher-1.0.2-x64-Setup.exe` SHA-256은 `8ca0b5b8e60d7d2b0657824a8208761cf146a8d186ec8bdfde4cb65e0a5d679b`입니다.
+- 코드 서명 인증서가 제공되지 않아 로컬 설치 파일의 코드 서명은 생략됐습니다.
+- Google의 학생 앱 직접 사용 제한을 반영했습니다. 그 밖의 학생용 연결은 배포 학교와 공급자별로 계정 자격, 보호자 동의, 콘텐츠 검토와 개인정보 처리 조건을 확인해야 합니다. Anthropic API는 미성년자 대상 제품에 별도의 보호 조치를 요구하고, Groq는 서비스에 직접 접속하는 고객의 연령 조건을 명시합니다. 기존 학생 프로필과 문제별 AI 설정으로 이 요구사항 전체가 검증된 것은 아닙니다. [Anthropic 미성년자 대상 API 지침](https://support.claude.com/en/articles/9307344-responsible-use-of-anthropic-s-models-guidelines-for-organizations-serving-minors) · [Groq 서비스 약관](https://console.groq.com/docs/legal/services-agreement) · [OpenAI 미성년자 대상 API 지침](https://developers.openai.com/api/docs/guides/safety-checks/under-18-api-guidance)
+
+### 화면 검증
+
+- Electron 고정 응답에서 교사 AI·업데이트, 학생 AI·로컬·업데이트를 640~1180px와 밝은·어두운 테마로 확인했습니다.
+- 키보드 탭 이동, 학생 안내의 적용 범위, 키가 비어 있을 때의 연결 버튼, 다운로드 중 서버 주소와 입력 초점 유지, 추천 모델 선택, 업데이트 설정 변경과 취소, 설치 준비 상태, 가로 넘침을 확인했습니다.
+- 기존 원격 CI는 Windows에서 Python 실행 경로 출력과 런타임 가져오기, Ubuntu에서 GCC 카탈로그와 Windows 전용 격리 테스트가 실패했습니다. [기존 CI 실행](https://github.com/tharu8813/ClassTime/actions/runs/47510945437)
+
+## 1. 최초 구현의 구조 분석
 
 | 영역 | 현재 구현 | 파일 |
 | --- | --- | --- |

@@ -8,7 +8,7 @@ const strip = message => String(message || '').replace(/^Error invoking remote m
 const CLI_SETUP = {
   'claude-code-cli': ['Claude Code CLI를 설치하세요: npm install -g @anthropic-ai/claude-code', '터미널에서 claude를 실행해 로그인한 뒤 ClassTime을 다시 엽니다.'],
   'codex-cli': ['Codex CLI를 설치하세요: npm install -g @openai/codex', '터미널에서 codex login으로 로그인한 뒤 ClassTime을 다시 엽니다.'],
-  'gemini-cli': ['Gemini CLI를 설치하세요: npm install -g @google/gemini-cli', '터미널에서 gemini를 실행해 Google 계정으로 로그인한 뒤 ClassTime을 다시 엽니다.'],
+  'gemini-cli': ['Gemini CLI를 설치하세요: npm install -g @google/gemini-cli', '터미널에서 조직용 인증을 설정한 뒤 ClassTime을 다시 엽니다. 개인 Google 계정 로그인은 종료되었습니다.'],
   'github-copilot-cli': ['GitHub Copilot CLI를 설치하세요: npm install -g @github/copilot', '터미널에서 copilot을 실행해 GitHub 계정으로 로그인한 뒤 ClassTime을 다시 엽니다.']
 };
 
@@ -36,48 +36,70 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
   // ---- student notice: the very first thing in the student's AI settings ----------------------------------
   if (role === 'student') {
     const terms = el('section', 'settings-card ai-terms');
-    terms.append(el('h4', 'settings-card-title', 'AI를 쓰기 전에 (만 18세 미만 학생과 보호자 안내)'));
-    terms.append(
-      el('p', 'small-muted', 'AI 도우미는 선생님이 허용한 문제에서만 열립니다. 질문과 답변, 선택한 코드 일부가 내가 고른 AI 서비스로 전송되며, 서비스 제공자의 이용약관과 개인정보 처리방침이 적용됩니다.'),
-      el('p', 'small-muted', '만 14세 미만은 보호자 동의가 필요하고, 만 18세 미만은 서비스별 연령 기준과 학교·보호자의 안내를 따라야 합니다. ChatGPT·Gemini·Claude 등 서비스마다 가입 연령과 무료 사용량이 다릅니다.'),
-      el('p', 'small-muted', 'ClassTime은 비밀번호를 보지 않고, 질문·답변은 이 학습 파일의 기록에 남아 선생님이 확인할 수 있습니다. 무료 사용량이 끝나도 유료 모델로 자동 전환되지 않습니다. 불편하거나 걱정되는 점은 선생님이나 보호자에게 알려 주세요.'));
+    const details = el('details', 'ai-help');
+    details.append(el('summary', '', 'AI 이용약관 및 개인정보 안내'),
+      el('p', 'small-muted', '서비스별 가입 연령과 보호자 동의 요건을 확인하세요. 학교와 보호자의 안내에 따라 서비스를 선택하세요.'),
+      el('p', 'small-muted', 'Google AI Studio의 Gemini API와 OpenRouter는 제공자 약관에 따라 교사용 앱에서 연결할 수 있습니다.'),
+      el('p', 'small-muted', '온라인 서비스나 교내 서버를 이용하면 질문과 문제 내용, 첨부한 코드가 해당 서비스로 전송됩니다. 이름, 연락처, 비밀번호는 질문에 넣지 마세요. 질문과 답변은 학습 기록에 남아 선생님이 확인할 수 있습니다.'));
+    terms.append(el('h4', 'settings-card-title', '학생과 보호자 안내'),
+      el('p', 'small-muted', '선생님이 허용한 문제에서 AI를 쓸 수 있습니다. 연결하기 전에 서비스의 연령 기준과 개인정보 처리방침을 확인하세요.'), details);
     host.append(terms);
   }
-
-  const intro = el('div', 'settings-card');
-  intro.append(el('h4', 'settings-card-title', 'AI 도우미란?'),
-    el('p', 'small-muted', role === 'student'
-      ? '선생님이 허용한 문제에서 [AI에게 질문] 창으로 막힌 부분을 물어볼 수 있습니다. AI는 정답이나 풀이 코드를 알려 주지 않고 스스로 풀 수 있게 도와줍니다. AI는 틀릴 수 있으니 답을 그대로 믿지 말고 직접 확인하세요.'
-      : '문제 작성 화면의 [AI 작성 도우미]에서 문제 설명·힌트·예제·시작 코드·테스트를 제안받습니다. 문제마다 [학생 AI 질문 허용]을 켜면 학생이 그 문제에서만 AI 튜터에게 질문할 수 있습니다.'),
-    el('p', 'small-muted', 'AI를 쓸 때만 인터넷에 연결하며, 문제 내용과 (학생은) 작성 중인 코드가 선택한 AI 서비스로 전송됩니다. 코드 실행과 채점은 계속 오프라인입니다.'));
 
   const tabs = el('div', 'ai-tabs');
   tabs.setAttribute('role', 'tablist');
   tabs.setAttribute('aria-label', 'AI 연결 방식');
   const accounts = el('div', 'settings-card'), prefs = el('div', 'settings-card');
+  accounts.id = 'ai-connection-panel';
+  accounts.setAttribute('role', 'tabpanel');
+  accounts.append(el('p', 'small-muted', 'AI 연결을 확인하고 있습니다…'));
   const localHost = el('div', 'ai-local-host');
-  host.append(intro, tabs, accounts, prefs);
+  host.append(tabs, prefs, accounts);
   const loaded = new Map();
   let status = null, signingIn = false, connectingRouter = false, filter = 'all';
   let localProgress = null, recommendation = null, busyLocal = false;
+  let localProgressHost, serverDraft, localTarget = '', recommending = false;
 
   const categories = () => status?.categories || [['all', '전체'], ['cli', 'CLI'], ['account', '계정 연동'], ['key', 'API 키'], ['local', '로컬']];
   const providersOf = id => status?.providers?.find(provider => provider.id === id) || null;
+  const filterTo = (id, focus = false) => {
+    filter = id;
+    paint(status);
+    if (focus) tabs.querySelector('[aria-selected="true"]')?.focus();
+  };
   const paintTabs = () => {
-    tabs.replaceChildren();
-    for (const [id, label] of categories()) {
-      const button = action(label, () => { filter = id; paintTabs(); paint(status); }, `ai-tab${filter === id ? ' active' : ''}`);
-      button.setAttribute('role', 'tab');
-      button.setAttribute('aria-selected', filter === id ? 'true' : 'false');
-      tabs.append(button);
+    const list = categories();
+    if (!tabs.children.length) {
+      for (const [index, [id, label]] of list.entries()) {
+        const button = action(label, () => filterTo(id), 'ai-tab');
+        button.id = `ai-connection-tab-${id}`;
+        button.setAttribute('role', 'tab');
+        button.setAttribute('aria-controls', accounts.id);
+        button.addEventListener('keydown', event => {
+          const target = { ArrowLeft: (index + list.length - 1) % list.length,
+            ArrowRight: (index + 1) % list.length, Home: 0, End: list.length - 1 }[event.key];
+          if (target === undefined) return;
+          event.preventDefault();
+          filterTo(list[target][0], true);
+        });
+        tabs.append(button);
+      }
     }
+    for (const [index, [id]] of list.entries()) {
+      const selected = id === filter, button = tabs.children[index];
+      button.classList.toggle('active', selected);
+      button.setAttribute('aria-selected', String(selected));
+      button.tabIndex = selected ? 0 : -1;
+    }
+    accounts.setAttribute('aria-labelledby', `ai-connection-tab-${filter}`);
   };
   const matches = provider => filter === 'all' || provider.category === filter;
 
   const paint = next => {
     status = next;
     paintTabs();
-    accounts.replaceChildren(el('h4', 'settings-card-title', role === 'student' ? '내 AI 계정 연결' : 'AI 계정 연결'));
+    accounts.replaceChildren(el('h4', 'settings-card-title', '서비스 연결'));
+    prefs.hidden = !status.owner || filter !== 'all';
     if (!status.owner) {
       accounts.append(el('p', 'warning-note', '수업 파일을 열고 내 이름·비밀번호로 로그인한 뒤 AI를 연결할 수 있습니다. 연결 정보는 해당 학생 프로필에 저장됩니다. CLI·로컬 AI는 이 PC에 설치된 것을 함께 사용합니다.'));
       localHost.remove();
@@ -86,7 +108,10 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
     if (!status.protectedStore && status.providers.some(provider => ['key', 'oauth', 'oauth-key'].includes(provider.kind))) {
       accounts.append(el('p', 'warning-note', '이 PC에서 운영체제 보호 저장소를 쓸 수 없어 API 키와 ChatGPT/OpenRouter 연결은 앱을 닫을 때까지만 유지됩니다.'));
     }
-    for (const provider of status.providers) {
+    const order = ['account', 'key', 'cli', 'local'];
+    const rows = [...status.providers].sort((a, b) => Number(b.loggedIn) - Number(a.loggedIn) ||
+      order.indexOf(a.category) - order.indexOf(b.category));
+    for (const provider of rows) {
       if (!matches(provider)) continue;
       if (provider.kind === 'local') continue;
       if (provider.id === 'openrouter') accounts.append(withCategory(openrouterRow(provider), provider));
@@ -95,13 +120,25 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
       else if (provider.kind === 'oauth') accounts.append(withCategory(chatgptRow(provider), provider));
       else accounts.append(withCategory(keyRow(provider), provider));
     }
-    if (status.local && (filter === 'all' || filter === 'local')) {
+    if (status.local && filter === 'all') {
+      const row = el('div', 'settings-row');
+      const copy = el('div', 'settings-row-text');
+      copy.append(el('span', 'settings-row-label', 'Ollama'), badge({ free: 'local', freeLabel: '로컬 · 무료' }));
+      row.append(copy, action('로컬 AI 관리', () => filterTo('local', true), 'button subtle compact'));
+      accounts.append(row);
+    }
+    if (status.local && filter === 'local') {
       accounts.append(localHost);
       paintLocal();
     } else localHost.remove();
-    accounts.append(el('p', 'small-muted', 'API 키와 ChatGPT 토큰은 운영체제 보호 저장소(Windows DPAPI)로 암호화해 저장하며 수업·제출 파일에는 들어가지 않습니다. CLI 인증 정보는 각 CLI가, 로컬 AI 모델은 이 PC의 ClassTime 폴더가 관리합니다. ChatGPT는 OpenAI 공식 로그인 창에서 로그인하므로 ClassTime은 비밀번호를 보지 않습니다.'),
-      el('p', 'small-muted', '각 서비스의 이용약관과 연령 기준을 지켜야 합니다. 무료 사용량이 끝나도 유료 모델로 자동 전환하지 않으며, 유료 API는 사용자가 직접 키를 연결할 때만 씁니다.'));
-    paintPreferences();
+    if (filter === 'all' || filter === 'key') {
+      const help = el('details', 'ai-help');
+      help.append(el('summary', '', '사용량과 인증 정보'),
+        el('p', 'small-muted', '무료 전용 연결은 유료 모델로 자동 전환하지 않습니다. 무료 할당량이 있는 API는 계정에 결제가 설정되어 있으면 같은 모델에서도 요금이 발생할 수 있습니다.'),
+        el('p', 'small-muted', 'ClassTime은 API 키와 계정 인증 정보를 운영체제 보호 저장소에 보관합니다. CLI 인증 정보는 해당 CLI가 관리합니다.'));
+      accounts.append(help);
+    }
+    if (!prefs.hidden) paintPreferences();
   };
 
   function withCategory(node, provider) {
@@ -202,32 +239,46 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
   }
 
   function keyRow(provider) {
-    const row = el('div', 'settings-row ai-account'), copy = el('div', 'settings-row-text');
-    copy.append(el('span', 'settings-row-label', provider.label), badge(provider),
-      el('span', 'settings-row-hint', provider.loggedIn
-        ? `로그인됨 · ${provider.account?.hint || ''}${provider.account?.thisRunOnly ? ' · 이번 실행에서만' : ''}`
-        : `${provider.consoleUrl ? `API 키 발급: ${provider.consoleUrl}. ` : ''}무료 할당량과 초과 사용 요금은 서비스 계정·정책에 따라 적용됩니다.`));
-    row.append(copy);
     if (provider.loggedIn) {
-      row.append(action('로그아웃', async () => paint(await api.invoke('ai:logout', { provider: provider.id })), 'button subtle compact', 'close'));
+      const row = el('div', 'settings-row ai-account'), copy = el('div', 'settings-row-text');
+      copy.append(el('span', 'settings-row-label', provider.label), badge(provider),
+        el('span', 'settings-row-hint', `연결됨 · ${provider.account?.hint || ''}${provider.account?.thisRunOnly ? ' · 이번 실행에서만' : ''}`));
+      row.append(copy, action('연결 해제', async () => paint(await api.invoke('ai:logout', { provider: provider.id })), 'button subtle compact', 'close'));
       return row;
     }
     const key = el('input', 'field-input ai-key');
     key.type = 'password'; key.autocomplete = 'off'; key.spellcheck = false;
-    key.placeholder = `${provider.keyHint || 'API 키'}… 키 붙여 넣기`;
+    key.placeholder = 'API 키 붙여 넣기';
     key.setAttribute('aria-label', `${provider.label} API 키`);
-    const login = action('로그인', async () => {
+    const errorText = el('p', 'small-muted update-error');
+    errorText.setAttribute('role', 'alert');
+    errorText.hidden = true;
+    const login = action('연결', async () => {
       login.disabled = true;
+      key.disabled = true;
+      errorText.hidden = true;
       try {
         const result = await api.invoke('ai:login', { provider: provider.id, apiKey: key.value });
         key.value = ''; loaded.set(provider.id, result.models);
-        paint(result.status); toast(`${provider.label}에 로그인했습니다.`, 'success');
-      } catch (error) { onError(error); } finally { login.disabled = false; }
+        if (!disposed) paint(result.status);
+        toast(`${provider.label}에 연결했습니다.`, 'success');
+      } catch (error) {
+        errorText.textContent = strip(error.message);
+        errorText.hidden = false;
+        key.disabled = false;
+        key.focus();
+      } finally { key.disabled = false; login.disabled = !key.value.trim(); }
     }, 'button primary compact', 'key');
-    key.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); login.click(); } });
+    login.disabled = true;
+    key.addEventListener('input', () => { login.disabled = !key.value.trim(); });
+    key.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); login.click(); } });
     const controls = el('div', 'row-buttons'); controls.append(key, login);
-    row.append(controls);
-    return row;
+    if (provider.consoleUrl) controls.append(action('키 발급 페이지', () => api.invoke('ai:open-console', { provider: provider.id }), 'button subtle compact'));
+    const details = el('details', 'ai-key-disclosure');
+    const summary = el('summary', '', provider.label);
+    summary.append(badge(provider));
+    details.append(summary, controls, errorText);
+    return details;
   }
 
   // ---- local AI: ClassTime's own Ollama runtime, separate from any Ollama the person already installed ----
@@ -239,19 +290,20 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
       return;
     }
     const head = el('div', 'settings-row-text');
-    head.append(el('span', 'settings-row-label', 'Ollama (로컬 AI)'), badge(provider || { free: 'local', freeLabel: '로컬 · 무료' }),
+    head.append(el('span', 'settings-row-label', 'Ollama (로컬 AI)'), badge(local.source === 'external'
+      ? { free: 'school', freeLabel: '학교 서버' } : provider || { free: 'local', freeLabel: '로컬 · 무료' }),
       el('span', 'settings-row-hint', local.error
         ? `문제가 있습니다: ${local.error}`
         : local.source === 'external'
           ? `학교·교사 PC의 AI 서버에 연결합니다: ${local.baseURL}`
-          : local.running ? `실행 중 · ${local.baseURL}` : local.installed ? '설치됨 · 아직 실행하지 않았습니다.' : '아직 설치하지 않았습니다. 내 PC에서 무료로 AI를 실행합니다.'));
+          : local.running ? `실행 중 · 버전 ${local.version}` : local.installed ? `설치됨 · 버전 ${local.version} · 실행 중지` : '아직 설치하지 않았습니다. 내 PC에서 무료로 AI를 실행합니다.'));
     const buttons = el('div', 'row-buttons');
     if (!local.supported && local.source !== 'external') {
       head.append(el('span', 'settings-row-hint', '내장 설치는 Windows x64에서 지원합니다. 다른 운영체제에서는 Ollama를 직접 설치하고 아래 서버 주소로 연결하세요.'));
     }
-    if (local.source !== 'external') {
-      if (!local.installed && local.supported) {
-        buttons.append(action(busyLocal ? '설치 중…' : '로컬 AI 설치', () => localAction(() => api.invoke('ai:local-install')), 'button primary compact', 'download'));
+    if (local.source !== 'external' && local.supported) {
+      if (!local.installed) {
+        buttons.append(action(busyLocal ? '설치 중…' : '로컬 AI 설치', () => { localProgress = { type: 'runtime-download' }; return localAction(() => api.invoke('ai:local-install')); }, 'button primary compact', 'download'));
       } else if (!local.running) {
         buttons.append(action('시작', () => localAction(() => api.invoke('ai:local-start')), 'button primary compact', 'play'));
       } else {
@@ -259,59 +311,54 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
       }
     }
     buttons.append(action('새로 고침', () => localAction(() => api.invoke('ai:local-status')), 'button subtle compact', 'refresh'));
-    localHost.append(head, buttons);
+    for (const button of buttons.children) button.disabled = busyLocal;
+    const runtime = el('div', 'settings-row ai-local-runtime');
+    runtime.append(head, buttons);
+    localHost.append(runtime);
 
-    // progress (runtime download or model pull)
-    if (localProgress) {
-      const bar = el('div', 'ai-progress'), fill = el('span', 'ai-progress-fill'), text = el('span', 'ai-progress-text');
-      const percent = Number(localProgress.percent);
-      fill.style?.setProperty('width', `${Number.isFinite(percent) ? Math.min(100, Math.max(0, percent)) : 0}%`);
-      const label = localProgress.error ? localProgress.error
-        : localProgress.done ? '완료'
-          : localProgress.type === 'model-pull'
-            ? `${localProgress.model || '모델'} · ${localProgress.status || '내려받는 중'} ${Number.isFinite(percent) ? `${percent}%` : ''}`
-            : `로컬 AI 설치 파일 내려받는 중 ${Number.isFinite(percent) ? `${percent}%` : ''}`;
-      const detail = [localProgress.total ? `${formatBytes(localProgress.completed || localProgress.received || 0)} / ${formatBytes(localProgress.total)}` : '',
-        formatSpeed(localProgress.bytesPerSecond),
-        localProgress.total && localProgress.bytesPerSecond ? `남은 시간 약 ${formatTime(((localProgress.total - (localProgress.completed || localProgress.received || 0)) / localProgress.bytesPerSecond) * 1000)}` : '']
-        .filter(Boolean).join(' · ');
-      text.textContent = `${label}${detail ? ` — ${detail}` : ''}`;
-      bar.append(fill);
-      const box = el('div', 'ai-progress-box'); box.append(text, bar);
-      if (!localProgress.done && !localProgress.error) {
-        const cancel = localProgress.type === 'model-pull' ? 'ai:local-cancel-pull' : 'ai:local-cancel-install';
-        box.append(action('취소', () => api.invoke(cancel), 'button subtle compact', 'close'));
-      }
-      localHost.append(box);
-    }
+    localProgressHost = el('div', 'ai-local-progress');
+    localHost.append(localProgressHost);
+    paintLocalProgress();
 
     // models: download / delete
     if (local.installed || local.source === 'external') {
       const installed = new Set((local.models || []).map(item => item.id));
       const choices = provider?.models || [];
       const select = el('select', 'field-input'), available = choices.filter(([id]) => !installed.has(id));
+      select.setAttribute('aria-label', '다운로드할 로컬 모델');
       if (!available.length) { const option = el('option', '', installed.size ? '모든 기본 모델을 내려받았습니다' : '내려받을 모델 없음'); option.value = ''; select.append(option); }
       for (const [id, label] of available) { const option = el('option', '', label); option.value = id; select.append(option); }
+      if (available.some(([id]) => id === localTarget)) select.value = localTarget;
+      select.addEventListener('change', () => { localTarget = select.value; });
       const download = action('모델 다운로드', async () => {
         if (!select.value) return;
-        localProgress = { type: 'model-pull', model: select.value, status: '시작하는 중', percent: 0 };
-        paintLocal();
-        await localAction(() => api.invoke('ai:local-pull', { model: select.value }));
+        const model = select.value;
+        localProgress = { type: 'model-pull', model, percent: 0 };
+        await localAction(() => api.invoke('ai:local-pull', { model }));
       }, 'button primary compact', 'download');
-      download.disabled = !select.value;
+      download.disabled = !select.value || busyLocal;
+      select.disabled = busyLocal;
       const line = el('div', 'settings-row ai-local-models');
       const text = el('span', 'settings-row-text');
-      text.append(el('span', 'settings-row-label', '모델'), el('span', 'settings-row-hint', `${installed.size}개 설치됨 · ${formatBytes((local.models || []).reduce((sum, item) => sum + item.size, 0))} 사용 중`));
-      line.append(text, select, download);
+      text.append(el('span', 'settings-row-label', '모델'), el('span', 'settings-row-hint', `${installed.size}개 설치됨 · 모델 크기 합계 ${formatBytes((local.models || []).reduce((sum, item) => sum + item.size, 0))}`));
+      line.append(text);
+      if (local.source !== 'external' && available.length) {
+        const controls = el('div', 'row-buttons');
+        controls.append(select, download);
+        line.append(controls);
+      }
       localHost.append(line);
       for (const model of local.models || []) {
         const row = el('div', 'settings-row ai-local-model');
         const copy = el('span', 'settings-row-text');
         copy.append(el('span', 'settings-row-label', model.id), el('span', 'settings-row-hint', `${formatBytes(model.size)}${model.family ? ` · ${model.family}` : ''}`));
-        row.append(copy, action('삭제', async () => {
+        row.append(copy);
+        const remove = action('삭제', async () => {
           const ok = await confirmAction(`${model.id} 모델을 삭제할까요?`, '삭제', { detail: '다시 쓰려면 모델을 새로 내려받아야 합니다.', warning: true }).catch(() => false);
           if (ok) await localAction(() => api.invoke('ai:local-remove', { model: model.id }));
-        }, 'button subtle compact', 'trash'));
+        }, 'button subtle compact', 'trash');
+        remove.disabled = busyLocal;
+        if (local.source !== 'external') row.append(remove);
         localHost.append(row);
       }
     }
@@ -321,22 +368,45 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
     const recommendText = el('span', 'settings-row-text');
     recommendText.append(el('span', 'settings-row-label', '내 PC에 맞는 모델 추천'));
     if (recommendation) {
-      recommendText.append(el('span', 'settings-row-hint', `${recommendation.name} · ${recommendation.model} — ${recommendation.reason} · 예상 속도: ${recommendation.speed}${recommendation.disk ? ` · 디스크 여유 ${formatBytes(recommendation.disk)}` : ''}`));
-      const take = action('이 모델 선택', async () => {
-        try {
-          const next = await api.invoke('ai:preferences', { models: { ollama: recommendation.model } });
-          paint(next); toast(`로컬 AI 기본 모델을 ${recommendation.model}로 정했습니다.`, 'success');
-        } catch (error) { onError(error); }
-      }, 'button subtle compact', 'check');
-      recommend.append(recommendText, take);
+      if (recommendation.model) recommendText.append(el('span', 'settings-row-label', `${recommendation.name} · ${recommendation.model}`));
+      recommendText.append(el('span', 'settings-row-hint', [
+        recommendation.hardware?.gpu, recommendation.reason, recommendation.speed,
+        recommendation.disk == null ? '디스크 여유 확인 불가' : `디스크 여유 ${formatBytes(recommendation.disk)}`,
+        recommendation.download ? `모델 약 ${formatBytes(recommendation.download)}` : ''
+      ].filter(Boolean).join(' · ')));
+      const installed = local.models?.some(model => model.id === recommendation.model);
+      if (recommendation.model && local.installed) {
+        const take = action(installed ? '기본 모델로 사용' : '다운로드 목록에서 선택', async () => {
+          if (!installed) {
+            localTarget = recommendation.model;
+            paintLocal();
+            localHost.querySelector('.ai-local-models select')?.focus();
+            return;
+          }
+          try {
+            paint(await api.invoke('ai:preferences', { provider: 'ollama', models: { ollama: recommendation.model } }));
+            toast('Ollama를 기본 AI로 설정했습니다.', 'success');
+          } catch (error) { onError(error); }
+        }, 'button subtle compact', 'check');
+        take.disabled = busyLocal;
+        recommend.append(recommendText, take);
+      } else recommend.append(recommendText);
     } else {
-      recommendText.append(el('span', 'settings-row-hint', 'CPU·메모리·그래픽 메모리·디스크를 확인해 알맞은 모델과 이유를 알려 줍니다.'));
-      recommend.append(recommendText, action('추천 받기', async () => {
-        try { recommendation = await api.invoke('ai:local-recommend'); paintLocal(); }
+      recommendText.append(el('span', 'settings-row-hint', 'CPU, 메모리, 그래픽 메모리와 남은 디스크 공간을 확인합니다.'));
+      const button = action(recommending ? 'PC 사양 확인 중…' : '추천 받기', async () => {
+        recommending = true;
+        paintLocal();
+        try { recommendation = await api.invoke('ai:local-recommend'); }
         catch (error) { onError(error); }
-      }, 'button subtle compact', 'sparkle'));
+        finally {
+          recommending = false;
+          if (!disposed && filter === 'local') paintLocal();
+        }
+      }, 'button subtle compact', 'sparkle');
+      button.disabled = recommending || busyLocal;
+      recommend.append(recommendText, button);
     }
-    localHost.append(recommend);
+    if (local.source !== 'external') localHost.append(recommend);
 
     // server address + auto start
     const server = el('div', 'settings-row ai-local-server');
@@ -344,47 +414,99 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
     copy.append(el('span', 'settings-row-label', '교사 PC·학교 AI 서버'),
       el('span', 'settings-row-hint', '내 PC에서 실행하지 않고 교사 PC나 학교 서버의 Ollama에 연결할 수 있습니다. 비우면 내장 로컬 AI를 씁니다.'));
     const input = el('input', 'field-input');
-    input.placeholder = 'http://192.168.0.10:11434'; input.value = local.externalUrl || ''; input.spellcheck = false;
-    const connect = action('연결', async () => {
-      try {
-        const next = await api.invoke('ai:local-server', { url: input.value.trim() });
-        localProgress = next.error ? { error: next.error } : null;
-        paint(status); toast(next.error ? '서버에 연결하지 못했습니다.' : 'AI 서버 주소를 저장했습니다.', next.error ? 'error' : 'success');
-      } catch (error) { onError(error); }
+    input.placeholder = 'http://192.168.0.10:11434'; input.value = serverDraft ?? local.externalUrl ?? ''; input.spellcheck = false;
+    input.setAttribute('aria-label', '교사 PC 또는 학교 AI 서버 주소');
+    input.addEventListener('input', () => { serverDraft = input.value; });
+    const connect = action('주소 적용', async () => {
+      const next = await localAction(async () => {
+        const result = await api.invoke('ai:local-server', { url: input.value.trim() });
+        serverDraft = undefined;
+        localProgress = null;
+        return result;
+      });
+      if (next) toast(next.error ? '서버에 연결하지 못했습니다.' : next.source === 'external' ? 'AI 서버에 연결했습니다.' : '내 PC에서 실행하도록 설정했습니다.', next.error ? 'error' : 'success');
     }, 'button subtle compact', 'link');
-    server.append(copy, input, connect);
+    connect.disabled = input.disabled = busyLocal;
+    const serverControls = el('div', 'row-buttons');
+    serverControls.append(input, connect);
+    server.append(copy, serverControls);
     localHost.append(server);
     const auto = el('label', 'settings-row ai-local-auto'), autoText = el('span', 'settings-row-text');
     autoText.append(el('span', 'settings-row-label', 'ClassTime을 열 때 로컬 AI 자동 시작'), el('span', 'settings-row-hint', '내장 로컬 AI를 ClassTime이 직접 시작하고, ClassTime을 닫으면 함께 종료합니다.'));
-    const check = el('input'); check.type = 'checkbox'; check.checked = local.autoStart !== false;
+    const check = el('input', 'settings-switch'); check.type = 'checkbox'; check.disabled = busyLocal; check.checked = local.autoStart !== false;
     check.addEventListener('change', () => localAction(() => api.invoke('ai:local-server', { autoStart: check.checked })));
     auto.append(autoText, check);
-    localHost.append(auto);
+    if (local.source !== 'external') localHost.append(auto);
     localHost.append(el('p', 'small-muted', '이미 설치한 Ollama는 건드리지 않습니다. ClassTime은 별도 포트·별도 모델 폴더를 쓰며, 사용자가 따로 설치한 Ollama와 모델은 그대로 남습니다.'));
   }
 
+  function paintLocalProgress() {
+    if (!localProgressHost?.isConnected) return;
+    if (!localProgress) { localProgressHost.hidden = true; return; }
+    localProgressHost.hidden = false;
+    if (!localProgressHost.firstChild) {
+      const text = el('span', 'ai-progress-text');
+      const bar = el('progress', 'update-meter');
+      bar.max = 100;
+      bar.setAttribute('aria-label', '로컬 AI 다운로드');
+      const cancel = action('다운로드 취소', async () => {
+        cancel.disabled = true;
+        try {
+          await api.invoke(localProgress.type === 'model-pull' ? 'ai:local-cancel-pull' : 'ai:local-cancel-install');
+        } catch (error) { onError(error); }
+        finally { cancel.disabled = false; }
+      }, 'button subtle compact', 'close');
+      localProgressHost.append(text, bar, cancel);
+    }
+    const [text, bar, cancel] = localProgressHost.children;
+    const { percent, total, completed, received, bytesPerSecond, model, done, error, type, status: stage } = localProgress;
+    const transferring = !done && !error;
+    const label = type === 'model-pull' ? `${model} 다운로드` : 'Ollama 설치';
+    const bytes = completed || received || 0;
+    text.textContent = error || (done ? `${label} 완료` : [
+      label, Number.isFinite(percent) ? `${percent}%` : stage === 'extracting' ? '압축 해제 중' : '준비 중',
+      total ? `${formatBytes(bytes)} / ${formatBytes(total)}` : '',
+      formatSpeed(bytesPerSecond),
+      total && bytesPerSecond && bytes < total ? `약 ${formatTime((total - bytes) / bytesPerSecond * 1000)} 남음` : ''
+    ].filter(Boolean).join(' · '));
+    bar.hidden = !transferring;
+    if (Number.isFinite(percent)) bar.value = percent;
+    else bar.removeAttribute('value');
+    cancel.hidden = !transferring || stage === 'extracting';
+  }
+
   async function localAction(run) {
+    if (busyLocal) return;
     busyLocal = true;
+    paintLocal();
     try {
       const next = await run();
-      if (next) { status = { ...status, local: next }; }
+      if (next) {
+        status = { ...status, local: next };
+        const updated = await api.invoke('ai:status');
+        if (updated?.providers) status = updated;
+      }
+      return next;
+    } catch (error) {
+      if (localProgress && !localProgress.done) localProgress = { error: strip(error.message) };
+      else onError(error);
+    } finally {
       busyLocal = false;
-      paint(status);
-    } catch (error) { busyLocal = false; localProgress = { error: strip(error.message) }; paint(status); onError(error); }
+      if (!disposed && filter === 'local') paintLocal();
+    }
   }
 
   function paintPreferences() {
     const p = status.preferences;
-    prefs.replaceChildren(el('h4', 'settings-card-title', '기본으로 쓸 AI와 모델 (나만의 설정)'));
+    prefs.replaceChildren(el('h4', 'settings-card-title', '기본 AI'),
+      el('p', 'small-muted', '변경 즉시 적용됩니다. 도우미를 열 때 이 서비스와 모델을 먼저 사용합니다.'));
     const service = el('select', 'field-input');
     for (const provider of status.providers) {
-      if (provider.kind === 'local' && !provider.loggedIn && !(status.local?.installed)) {
-        // still selectable: choosing it prompts the person to install the runtime
-      }
       const option = el('option', '', `${provider.label}${provider.loggedIn || provider.kind === 'local' ? '' : ' (연결 필요)'}`); option.value = provider.id; service.append(option);
     }
-    service.value = p.provider;
     const current = status.providers.find(provider => provider.id === p.provider) || status.providers[0];
+    if (!current) return;
+    service.value = current.id;
     const model = el('select', 'field-input'), custom = el('input', 'field-input');
     const choices = new Map(current.models);
     for (const id of loaded.get(current.id) || []) if (!choices.has(id)) choices.set(id, id);
@@ -419,9 +541,12 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
       row.append(text, box); prefs.append(row);
     };
     line('AI 서비스', '작성 도우미와 학생 AI 질문에 쓸 연결', service);
-    const refresh = action('모델 목록 불러오기', async () => {
-      loaded.set(current.id, await api.invoke('ai:models', { provider: current.id }));
-      paint(await api.invoke('ai:status')); toast('이 계정에서 쓸 수 있는 모델을 불러왔습니다.', 'success');
+    const refresh = action('모델 목록 새로 고침', async () => {
+      refresh.disabled = true;
+      try {
+        loaded.set(current.id, await api.invoke('ai:models', { provider: current.id }));
+        paint(await api.invoke('ai:status')); toast('모델 목록을 새로 고쳤습니다.', 'success');
+      } finally { refresh.disabled = false; }
     }, 'button subtle compact', 'refresh');
     refresh.disabled = !current.loggedIn && current.kind !== 'local';
     line('모델', current.kind === 'managed' ? '학교에서 설정한 모델을 사용합니다.'
@@ -439,9 +564,9 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
 
   // Progress from the main process (runtime download, model pull) and runtime state changes.
   let disposed = false;
-  const stopProgress = api.onAiLocalProgress?.(payload => { if (!disposed) { localProgress = payload; if (status) paintLocal(); } }) || (() => {});
-  const stopState = api.onAiLocalState?.(payload => { if (!disposed) { if (status) { status = { ...status, local: payload }; paintLocal(); } } }) || (() => {});
+  const stopProgress = api.onAiLocalProgress?.(payload => { if (!disposed) { localProgress = payload; if (filter === 'local') paintLocalProgress(); } }) || (() => {});
+  const stopState = api.onAiLocalState?.(payload => { if (!disposed) { if (status) { status = { ...status, local: payload }; if (!busyLocal && filter === 'local') paintLocal(); } } }) || (() => {});
 
-  api.invoke('ai:status').then(next => { if (!disposed) paint(next); }).catch(error => { accounts.append(el('p', 'warning-note', strip(error.message))); });
+  api.invoke('ai:status').then(next => { if (!disposed) paint(next); }).catch(error => { if (!disposed) accounts.replaceChildren(el('p', 'warning-note', strip(error.message))); });
   return () => { disposed = true; stopProgress(); stopState(); };
 }

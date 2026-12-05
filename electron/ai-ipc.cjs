@@ -44,7 +44,8 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
   const filename = path.join(userData, 'ai-settings.json');
   const stored = { hostId: chatgpt.newHostId(), owners: {} };
   const sessionSecrets = new Map(); // `${owner}:${provider}` → secret, only when the protected store is unavailable
-  const allowedProvider = id => providers.isProvider(id) && (id !== 'openrouter' || role === 'teacher');
+  // The consumer Gemini API terms exclude apps used by minors, independently of the user's own API key.
+  const allowedProvider = id => providers.isProvider(id) && (role === 'teacher' || (id !== 'openrouter' && id !== 'gemini'));
   try {
     const saved = JSON.parse(fsSync.readFileSync(filename, 'utf8'));
     if (chatgpt.validHostId(saved.hostId)) stored.hostId = saved.hostId;
@@ -98,7 +99,7 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
       categories: providers.CATEGORIES, freeLabels: providers.FREE_LABELS, local,
       providers: Object.entries(providers.PROVIDERS).filter(([id]) => allowedProvider(id)).map(([id, info]) => {
         const account = mine.accounts[id], loggedIn = info.kind === 'cli' ? cliTools.isInstalled(id)
-          : info.kind === 'local' ? !!(local && (local.source === 'external' || local.running))
+          : info.kind === 'local' ? !!(local?.models?.length && !local.error && (local.source === 'external' || local.running))
             : id === 'cloudflare' ? !!workersAi : !!(key && readSecret(key, id));
         return { id, label: info.label, kind: info.kind, category: info.category || 'key', free: info.free || 'paid',
           freeLabel: providers.FREE_LABELS[info.free] || '', toolCalling: info.toolCalling === true,
@@ -117,7 +118,7 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
   }
   async function login({ provider, apiKey: key } = {}) {
     const who = currentOwner();
-    if (!providers.isProvider(provider) || providers.PROVIDERS[provider].kind !== 'key') throw new Error('지원하지 않는 AI 서비스입니다.');
+    if (!allowedProvider(provider) || providers.PROVIDERS[provider].kind !== 'key') throw new Error('지원하지 않는 AI 서비스입니다.');
     const value = typeof key === 'string' ? key.trim() : '';
     if (value.length < 20 || value.length > 400 || /\s/.test(value)) throw new Error('API 키를 정확히 붙여 넣으세요.');
     const models = await listModels({ provider, apiKey: value }); // fails for a wrong key
@@ -312,6 +313,12 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
   ipcMain.handle('ai:openrouter-cancel', event => { fromMain(event); return service.openrouterCancel(); });
   ipcMain.handle('ai:welcomed', event => { fromMain(event); return service.markWelcomed(); });
   ipcMain.handle('ai:open-usage', () => openBrowser(chatgpt.AUTH.usage));
+  ipcMain.handle('ai:open-console', (event, payload) => {
+    fromMain(event);
+    const id = payload?.provider;
+    if (!providers.isProvider(id) || !providers.PROVIDERS[id].consoleUrl) throw new Error('키 발급 페이지가 없는 서비스입니다.');
+    return shell.openExternal(providers.PROVIDERS[id].consoleUrl);
+  });
   ipcMain.handle('ai:login', (event, p) => { fromMain(event); return service.login(p); });
   ipcMain.handle('ai:logout', (event, p) => { fromMain(event); return service.logout(p); });
   ipcMain.handle('ai:models', (_event, p) => service.models(p));
@@ -330,12 +337,14 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
   ipcMain.handle('ai:local-stop', event => { fromMain(event); return requireLocal().stop(); });
   ipcMain.handle('ai:local-pull', (event, p) => {
     fromMain(event);
+    if (requireLocal().state().source === 'external') throw new Error('공유 서버의 모델은 서버에서 관리하세요.');
     if (typeof p?.model !== 'string' || !p.model.trim()) throw new Error('내려받을 모델을 고르세요.');
     return requireLocal().pull(p.model.trim());
   });
   ipcMain.handle('ai:local-cancel-pull', event => { fromMain(event); return requireLocal().cancelPull(); });
   ipcMain.handle('ai:local-remove', (event, p) => {
     fromMain(event);
+    if (requireLocal().state().source === 'external') throw new Error('공유 서버의 모델은 서버에서 관리하세요.');
     if (typeof p?.model !== 'string' || !p.model.trim()) throw new Error('삭제할 모델을 고르세요.');
     return requireLocal().remove(p.model.trim());
   });

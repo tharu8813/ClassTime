@@ -10,8 +10,12 @@ const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { spawn, spawnSync } = require('node:child_process');
+const { spawn, execFile } = require('node:child_process');
+const { promisify } = require('node:util');
+const { createServer } = require('node:net');
 const { createHash, randomUUID } = require('node:crypto');
+const { Readable, Transform } = require('node:stream');
+const { pipeline } = require('node:stream/promises');
 const { writeAtomic } = require('../atomic-file.cjs');
 
 const REPOSITORY = 'ollama/ollama';
@@ -19,13 +23,14 @@ const RELEASES = `https://api.github.com/repos/${REPOSITORY}/releases/latest`;
 const DOWNLOAD_HOSTS = new Set(['github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com']);
 const DEFAULT_PORT = 11535;
 const DOWNLOAD_TIMEOUT = 60 * 60_000;
+const exec = promisify(execFile);
 
 // The five model tiers. The candidates follow the language / programming / JSON / tool-calling requirements; a model
 // that measures worse on the project's own checks can be replaced here without touching the UI.
 const TIERS = Object.freeze([
-  { tier: 1, model: 'qwen3.5:2b', name: '초경량', vram: 3, ram: 8, download: 1_600_000_000, note: '오래된 노트북·내장 그래픽' },
-  { tier: 2, model: 'qwen3.5:4b', name: '경량', vram: 5, ram: 12, download: 2_900_000_000, note: '보급형 노트북·4GB 그래픽' },
-  { tier: 3, model: 'qwen3.5:9b', name: '표준', vram: 8, ram: 16, download: 5_800_000_000, note: '8GB 이상 그래픽' },
+  { tier: 1, model: 'qwen3.5:2b', name: '초경량', vram: 4, ram: 8, download: 2_700_000_000 },
+  { tier: 2, model: 'qwen3.5:4b', name: '경량', vram: 5, ram: 12, download: 3_300_000_000 },
+  { tier: 3, model: 'qwen3.5:9b', name: '표준', vram: 8, ram: 16, download: 6_600_000_000 },
   { tier: 4, model: 'qwen3.5:27b', name: '고성능', vram: 16, ram: 32, download: 17_000_000_000, note: '16GB 이상 그래픽' },
   { tier: 5, model: 'qwen3.5:35b', name: '최고 성능', vram: 24, ram: 48, download: 23_000_000_000, note: '24GB 이상 그래픽' }
 ]);
@@ -34,27 +39,24 @@ const vramOf = hardware => Math.max(0, Number(hardware?.vramGB) || 0);
 const ramOf = hardware => Math.max(0, Number(hardware?.ramGB) || 0);
 
 /** Picks a tier from measured CPU / RAM / VRAM and says why, in the words the settings card shows. */
-function recommendModel(hardware = {}) {
-  const vram = vramOf(hardware), ram = ramOf(hardware), cpuOnly = vram < 2;
-  let chosen;
-  if (vram >= 24) chosen = TIERS[4];
-  else if (vram >= 16) chosen = TIERS[3];
-  else if (vram >= 8) chosen = TIERS[2];
-  else if (vram >= 4) chosen = TIERS[1];
-  else chosen = TIERS[0];
-  // Without a usable GPU the model runs on the CPU: keep it small enough to stay responsive.
-  if (cpuOnly) chosen = ram >= 32 ? TIERS[1] : TIERS[0];
-  const gpuText = cpuOnly ? '그래픽 메모리를 쓰지 못해 CPU로 실행합니다' : `그래픽 메모리 ${Math.round(vram)}GB를 사용할 수 있습니다`;
-  const missing = Math.max(0, chosen.ram - ram);
-  const reason = [`${gpuText}`, `시스템 메모리 ${Math.round(ram)}GB`]
-    .concat(missing ? [`${chosen.name} 모델에는 ${chosen.ram}GB 이상을 권장합니다`] : [])
-    .join(' · ');
+function recommendModel(hardware = {}, disk = null) {
+  const vram = vramOf(hardware), ram = ramOf(hardware);
+  const cpuOnly = vram < TIERS[0].vram;
+  const cpuTier = hardware.cores >= 6 && ram >= 32 ? 2 : 1;
+  const chosen = TIERS.findLast(tier => tier.ram <= ram &&
+    (cpuOnly ? tier.tier <= cpuTier : tier.vram <= vram) &&
+    (disk == null || disk >= tier.download + 1_000_000_000));
+  const gpu = vram ? `VRAM ${vram} GiB` : 'VRAM 확인 불가 · CPU 기준';
+  const reason = [hardware.cores ? `CPU ${hardware.cores}스레드` : 'CPU', gpu, `RAM ${ram} GiB`].join(' · ');
+  if (!chosen) return {
+    model: null, reason: `${reason} · 초경량 모델에 필요한 메모리 또는 디스크 여유가 부족합니다.`, cpuOnly, fit: false
+  };
   return {
     ...chosen,
     cpuOnly,
     reason,
-    speed: cpuOnly ? '느림 (CPU)' : vram >= chosen.vram ? '빠름 (GPU)' : '보통 (GPU 일부)',
-    fit: vram >= chosen.vram && ram >= chosen.ram - 2
+    speed: cpuOnly ? '느림 예상 (CPU 기준)' : 'GPU 사용 시 더 빠를 수 있음',
+    fit: true
   };
 }
 
@@ -118,21 +120,25 @@ function hardwareFrom({ cpus, totalmem, platform = process.platform } = {}) {
 }
 
 /** Best-effort GPU detection. The settings card can always be edited by hand; a failed probe just means CPU advice. */
-function detectGpu({ spawnSyncImpl = spawnSync, platform = process.platform } = {}) {
+async function detectGpu({ run = exec, platform = process.platform } = {}) {
   if (platform !== 'win32') return { vramGB: 0, gpu: '' };
+  const options = { encoding: 'utf8', timeout: 5000, windowsHide: true };
+  try {
+    const { stdout } = await run('nvidia-smi.exe', ['--query-gpu=memory.total,name', '--format=csv,noheader,nounits'], options);
+    const cards = stdout.trim().split(/\r?\n/).map(line => /^(\d+),\s*(.+)$/.exec(line)).filter(Boolean);
+    const best = cards.sort((a, b) => Number(b[1]) - Number(a[1]))[0];
+    if (best) return { vramGB: Math.round(Number(best[1]) / 102.4) / 10, gpu: best[2] };
+  } catch { /* The NVIDIA utility may be absent. */ }
   const script = 'Get-CimInstance Win32_VideoController | Select-Object Name,AdapterRAM | ConvertTo-Json -Compress';
   try {
-    const run = spawnSyncImpl('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script],
-      { encoding: 'utf8', timeout: 5000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
-    if (run.error || run.status !== 0 || !run.stdout) return { vramGB: 0, gpu: '' };
-    const parsed = JSON.parse(run.stdout.trim());
+    const { stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], options);
+    const parsed = JSON.parse(stdout.trim());
     const cards = Array.isArray(parsed) ? parsed : [parsed];
     let best = { vramGB: 0, gpu: '' };
     for (const card of cards) {
       const name = String(card?.Name || '');
       if (!name || /basic display|remote|virtual|parsec|citrix/i.test(name)) continue;
-      // AdapterRAM is a signed 32-bit value on many drivers, so it under-reports above 4GB. Parse the name instead:
-      // "NVIDIA GeForce RTX 4070" is looked up by the card's advertised memory only when the driver value is sane.
+      // CIM's 32-bit field can truncate newer adapters. Keep this conservative when the vendor utility is absent.
       const raw = Number(card?.AdapterRAM) || 0;
       const vramGB = raw > 0 && raw < 2 ** 31 ? Math.round((raw / 1024 ** 3) * 10) / 10 : 0;
       if (vramGB > best.vramGB) best = { vramGB, gpu: name };
@@ -141,14 +147,14 @@ function detectGpu({ spawnSyncImpl = spawnSync, platform = process.platform } = 
   } catch { return { vramGB: 0, gpu: '' }; }
 }
 
-async function detectHardware({ spawnSyncImpl, cpus, totalmem, platform = process.platform } = {}) {
+async function detectHardware({ run, cpus, totalmem, platform = process.platform } = {}) {
   const base = hardwareFrom({ cpus, totalmem, platform });
-  const gpu = detectGpu({ spawnSyncImpl, platform });
+  const gpu = await detectGpu({ run, platform });
   return { ...base, ...gpu };
 }
 
 async function freeDisk(directory) {
-  try { const stats = await fs.statfs(directory); return stats.bavail * stats.bsize; } catch { return 0; }
+  try { const stats = await fs.statfs(directory); return stats.bavail * stats.bsize; } catch { return null; }
 }
 
 // Windows ships bsdtar, which extracts a zip. It is used only for the official Ollama archive.
@@ -166,7 +172,7 @@ async function expandZip(zip, destination, { spawnProcess = spawn, platform = pr
 
 function createOllamaManager({
   directory, modelsDir = path.join(directory, 'models'), port = DEFAULT_PORT,
-  fetchImpl = globalThis.fetch, spawnProcess = spawn, spawnSyncImpl = spawnSync,
+  fetchImpl = globalThis.fetch, spawnProcess = spawn, runHardwareProbe = exec,
   platform = process.platform, arch = process.arch, onProgress = () => {}, onState = () => {},
   now = () => Date.now()
 } = {}) {
@@ -174,7 +180,7 @@ function createOllamaManager({
   const configFile = path.join(directory, 'config.json');
   let config = { externalUrl: '', autoStart: true };
   try { config = { ...config, ...JSON.parse(fsSync.readFileSync(configFile, 'utf8')) }; } catch { /* first run */ }
-  let child = null, pulling = null, installing = null, lastError = '', version = '', models = [], refreshing = null;
+  let child = null, starting = null, pulling = null, installing = null, lastError = '', version = '', models = [], refreshing = null;
   const state = () => {
     const baseURL = config.externalUrl || `http://127.0.0.1:${port}/v1`;
     return {
@@ -249,12 +255,22 @@ function createOllamaManager({
     throw new Error('로컬 AI를 시작했지만 응답하지 않습니다. 다른 프로그램이 포트를 쓰고 있는지 확인하세요.');
   }
 
-  async function start() {
+  function start() {
+    starting ??= startRuntime().finally(() => { starting = null; });
+    return starting;
+  }
+
+  async function startRuntime() {
     if (config.externalUrl) { await refresh(); return state(); }
     if (child) return state();
     const runtime = await findRuntime();
     if (!runtime) throw new Error('내장 로컬 AI가 아직 설치되지 않았습니다. [로컬 AI 설치]를 먼저 누르세요.');
     await fs.mkdir(modelsDir, { recursive: true });
+    await new Promise((resolve, reject) => {
+      const probe = createServer();
+      probe.once('error', () => reject(new Error('ClassTime 로컬 AI 포트를 다른 프로그램이 쓰고 있습니다.')));
+      probe.listen(port, '127.0.0.1', () => probe.close(resolve));
+    });
     child = spawnProcess(runtime.exe, ['serve'], {
       cwd: runtime.folder, windowsHide: true, stdio: 'ignore',
       env: {
@@ -266,8 +282,9 @@ function createOllamaManager({
       }
     });
     version = runtime.version;
-    child.once('exit', () => { child = null; lastError = ''; notify(); });
-    child.once('error', error => { lastError = error.message; child = null; notify(); });
+    const owned = child;
+    owned.once('exit', () => { if (child === owned) { child = null; notify(); } });
+    owned.once('error', error => { if (child === owned) { lastError = error.message; child = null; notify(); } });
     notify();
     try { await waitForServer(); } catch (error) { lastError = error.message; await stop(); throw error; }
     await refresh();
@@ -324,21 +341,19 @@ function createOllamaManager({
     const speedOf = rateTracker();
     let received = 0, lastEmit = 0;
     try {
-      const file = fsSync.createWriteStream(partial, { flags: 'wx' });
-      const reader = body.getReader();
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        received += value.length;
-        if (received > size) throw new Error('설치 파일 크기가 릴리스 정보와 다릅니다.');
-        hash.update(value);
-        if (!file.write(Buffer.from(value))) await new Promise(resolve => file.once('drain', resolve));
-        if (now() - lastEmit >= 250) {
-          lastEmit = now();
-          onProgress({ type: 'runtime-download', received, total: size, percent: Math.round((received / size) * 1000) / 10, bytesPerSecond: speedOf(received) });
+      const progress = new Transform({
+        transform(chunk, _encoding, next) {
+          received += chunk.length;
+          if (received > size) { next(new Error('설치 파일 크기가 릴리스 정보와 다릅니다.')); return; }
+          hash.update(chunk);
+          if (now() - lastEmit >= 250) {
+            lastEmit = now();
+            onProgress({ type: 'runtime-download', received, total: size, percent: Math.round(received / size * 1000) / 10, bytesPerSecond: speedOf(received) });
+          }
+          next(null, chunk);
         }
-      }
-      await new Promise((resolve, reject) => file.end(error => error ? reject(error) : resolve()));
+      });
+      await pipeline(Readable.fromWeb(body), progress, fsSync.createWriteStream(partial, { flags: 'wx' }), { signal });
       if (received !== size) throw new Error('설치 파일 크기가 릴리스 정보와 다릅니다.');
       await fs.rename(partial, destination);
       return { received, sha256: hash.digest('hex') };
@@ -350,29 +365,45 @@ function createOllamaManager({
 
   async function install() {
     if (installing) throw new Error('로컬 AI를 이미 설치하고 있습니다.');
+    if (platform !== 'win32' || arch !== 'x64') throw new Error('내장 로컬 AI 설치는 Windows x64에서 사용할 수 있습니다.');
     const controller = new AbortController();
     installing = controller;
+    let zip, staging;
     try {
       const release = await releaseInfo();
+      if (!release.sha256 || !/^\d+\.\d+\.\d+$/.test(release.tag)) throw new Error('공식 런타임의 버전과 SHA-256을 확인할 수 없습니다.');
+      controller.signal.throwIfAborted();
       await fs.mkdir(runtimeRoot, { recursive: true });
-      const zip = path.join(runtimeRoot, `ollama-${release.tag || randomUUID()}.zip`);
+      zip = path.join(runtimeRoot, `ollama-${randomUUID()}.zip`);
+      const folder = path.join(runtimeRoot, release.tag);
+      if (await fs.stat(path.join(folder, 'ollama.exe')).catch(() => null)) return refresh();
       onProgress({ type: 'runtime-download', received: 0, total: release.size, percent: 0 });
       const downloaded = await download(release.url, zip, release.size, controller.signal);
-      if (release.sha256 && downloaded.sha256 !== release.sha256) throw new Error('로컬 AI 설치 파일의 SHA-256이 일치하지 않습니다.');
-      const folder = path.join(runtimeRoot, release.tag || `local-${Date.now()}`);
-      await fs.rm(folder, { recursive: true, force: true });
-      await expandZip(zip, folder, { spawnProcess, platform });
-      await fs.rm(zip, { force: true });
-      version = release.tag || '';
+      if (downloaded.sha256 !== release.sha256) throw new Error('로컬 AI 설치 파일의 SHA-256이 일치하지 않습니다.');
+      controller.signal.throwIfAborted();
+      onProgress({ type: 'runtime-download', status: 'extracting' });
+      staging = await fs.mkdtemp(path.join(runtimeRoot, '.extract-'));
+      await expandZip(zip, staging, { spawnProcess, platform });
+      if (!(await fs.stat(path.join(staging, 'ollama.exe'))).isFile()) throw new Error('Ollama 실행 파일을 찾을 수 없습니다.');
+      await fs.rename(staging, folder);
+      version = release.tag;
       lastError = '';
       notify();
       onProgress({ type: 'runtime-download', received: release.size, total: release.size, percent: 100, done: true });
       return state();
     } catch (error) {
+      if (controller.signal.aborted) {
+        onProgress({ type: 'runtime-download', error: 'Ollama 설치를 취소했습니다.' });
+        return state();
+      }
       lastError = error.message;
       onProgress({ type: 'runtime-download', error: error.message });
       throw error;
-    } finally { installing = null; }
+    } finally {
+      if (zip) await fs.rm(zip, { force: true }).catch(() => {});
+      if (staging) await fs.rm(staging, { recursive: true, force: true }).catch(() => {});
+      installing = null;
+    }
   }
 
   function cancelInstall() { installing?.abort(); return true; }
@@ -412,12 +443,18 @@ function createOllamaManager({
       if (buffer.trim()) {
         const event = parsePullLine(buffer);
         if (event?.error) throw new Error(event.error);
+        status = event?.status || status;
       }
+      combined.throwIfAborted();
+      if (status !== 'success') throw new Error('모델 다운로드가 끝나기 전에 서버 연결이 끊겼습니다.');
       onProgress({ type: 'model-pull', model, status: 'done', total: overall.total, completed: overall.total, percent: 100, done: true });
       await refresh();
       return state();
     } catch (error) {
-      if (combined.aborted) throw new Error('모델 다운로드를 취소했습니다.');
+      if (combined.aborted) {
+        onProgress({ type: 'model-pull', model, error: '모델 다운로드를 취소했습니다.' });
+        return state();
+      }
       lastError = error.message;
       onProgress({ type: 'model-pull', model, error: error.message });
       throw error;
@@ -435,9 +472,11 @@ function createOllamaManager({
   }
 
   async function recommend() {
-    const hardware = await detectHardware({ spawnSyncImpl, platform });
-    const disk = await freeDisk(directory);
-    return { hardware, disk, ...recommendModel(hardware) };
+    const [hardware, disk] = await Promise.all([
+      detectHardware({ run: runHardwareProbe, platform }),
+      freeDisk(directory).then(value => value ?? freeDisk(path.dirname(directory)))
+    ]);
+    return { hardware, disk, ...recommendModel(hardware, disk) };
   }
 
   return {

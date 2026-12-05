@@ -21,8 +21,7 @@ const SECTION_INFO = {
   shortcuts: '편집기에서 쓰는 단축키입니다. Ctrl+S, Shift+F5처럼 입력하세요.',
   runtime: '코드를 실행할 Java·Python·.NET을 설치하고, 인터넷이 없는 PC로 옮길 실행 환경 팩을 만듭니다.',
   database: '전국 대회와 같은 DB 설정인지 점검합니다.',
-  ai: 'Claude·ChatGPT에 로그인하고, AI 도우미가 쓸 모델과 노력 레벨을 고릅니다.',
-  update: '현재 버전을 확인하고 자동 다운로드·설치 방식과 업데이트 채널을 고릅니다.',
+  ai: '서비스를 연결하고 도우미에서 쓸 기본 모델을 선택합니다.',
   storage: '파일 저장 대화상자의 시작 위치와 빌드 캐시를 관리합니다.',
   advanced: '앱 상태를 검사하고 저장된 설정과 로컬 데이터를 초기화합니다.'
 };
@@ -33,8 +32,8 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
   if (active?.isConnected) { active.focus(); return active; }
   const previous = document.activeElement, dialog = el('dialog', 'app-settings-dialog settings-dialog'); active = dialog;
   let cleaned = false, dirty = false;
-  let disposeRuntime = () => {}, disposeUpdate = () => {}, disposeAi = () => {}, aligner = null;
-  const cleanup = () => { if (cleaned) return; cleaned = true; disposeRuntime(); disposeUpdate(); disposeAi(); aligner?.disconnect(); dialog.remove(); if (active === dialog) active = null; if (previous?.isConnected) previous.focus(); };
+  let disposeRuntime = () => {}, disposeUpdate = () => {}, disposeAi = () => {};
+  const cleanup = () => { if (cleaned) return; cleaned = true; disposeRuntime(); disposeUpdate(); disposeAi(); dialog.remove(); if (active === dialog) active = null; if (previous?.isConnected) previous.focus(); };
   const close = () => { dialog.close(); cleanup(); };
   const requestClose = () => {
     if (!dirty) { close(); return true; }
@@ -49,7 +48,7 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
   const settingAction = (label, handler, className, icon) => action(label, () => Promise.resolve().then(handler).catch(showError), className, icon);
 
   const header = el('header', 'settings-header'), titles = el('div', 'settings-titles');
-  titles.append(el('h2', '', '앱 설정'), el('p', 'small-muted', role === 'student' ? '학생용 · 이 PC의 이 프로필에만 적용됩니다.' : '교사용 · 이 PC의 이 프로필에만 적용됩니다.'));
+  titles.append(el('h2', '', '앱 설정'), el('p', 'small-muted', role === 'student' ? 'ClassTime Student' : 'ClassTime Editor'));
   header.append(titles, settingAction('닫기', requestClose, 'button subtle compact', 'close'));
   const layout = el('div', 'settings-layout'), nav = el('nav', 'settings-nav'), content = el('div', 'settings-content');
   nav.setAttribute('aria-label', '설정 항목');
@@ -58,8 +57,15 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
 
   const settings = readIdeSettings(), controls = new Map(), sections = new Map(), navButtons = new Map();
   const status = el('span', 'settings-status small-muted', '');
-  const markDirty = () => { dirty = true; status.textContent = '저장하지 않은 변경 사항이 있습니다.'; toggleClass(status, 'pending', true); };
+  const footer = el('footer', 'settings-footer');
+  let activeSection = 'general';
+  const updateFooter = () => { footer.hidden = !dirty && ['ai', 'update'].includes(activeSection); };
+  const markDirty = () => { dirty = true; updateFooter(); status.textContent = '저장하지 않은 변경 사항이 있습니다.'; toggleClass(status, 'pending', true); };
   function setActive(key) {
+    activeSection = key;
+    for (const [name, section] of sections) section.hidden = name !== key;
+    content.scrollTop = 0;
+    updateFooter();
     for (const [name, button] of navButtons) {
       toggleClass(button, 'active', name === key);
       if (name === key) button.setAttribute('aria-current', 'true');
@@ -69,40 +75,12 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
     if (!button || typeof button.getBoundingClientRect !== 'function' || typeof nav.getBoundingClientRect !== 'function') return;
     const navBox = nav.getBoundingClientRect(), box = button.getBoundingClientRect();
     if (box.top < navBox.top || box.bottom > navBox.bottom) nav.scrollTop += box.top - navBox.top - 8;
+    if (box.left < navBox.left || box.right > navBox.right) nav.scrollLeft += box.left - navBox.left - 8;
   }
-  // A section picked in the nav stays highlighted while the smooth scroll passes the ones before it.
-  let pinned = null;
-  const unpin = () => { pinned = null; };
-  for (const name of ['scrollend', 'wheel', 'pointerdown', 'keydown']) content.addEventListener(name, unpin);
-  // scrollIntoView walks every ancestor and, with smooth scrolling, lands on whatever height the
-  // section had before the runtime and DB blocks finish loading. Pin the section and scroll the
-  // content pane itself; a resize of an earlier section (those blocks fill in after open) realigns it.
-  function alignPinned() {
-    if (!pinned) return;
-    const group = sections.get(pinned);
-    if (!group || typeof group.getBoundingClientRect !== 'function' || typeof content.getBoundingClientRect !== 'function') return;
-    const top = group.getBoundingClientRect().top - content.getBoundingClientRect().top + (content.scrollTop || 0);
-    if (Math.abs((content.scrollTop || 0) - top) <= 1) return;
-    const behavior = content.style?.scrollBehavior;
-    if (content.style) content.style.scrollBehavior = 'auto';
-    content.scrollTop = top;
-    if (content.style) content.style.scrollBehavior = behavior || '';
-  }
-  aligner = typeof ResizeObserver === 'function' ? new ResizeObserver(() => alignPinned()) : null;
   function revealSection(group) {
-    for (const [key, section] of sections) if (section === group) { pinned = key; setActive(key); }
-    alignPinned();
+    for (const [key, section] of sections) if (section === group) setActive(key);
     group.focus?.({ preventScroll: true });
   }
-  // The nav follows scrolling: the last section whose top has passed the top of the pane is current.
-  content.addEventListener('scroll', () => {
-    if (pinned) return;
-    const top = content.scrollTop + 48;
-    let current = null;
-    for (const [key, group] of sections) if (typeof group.offsetTop === 'number' && group.offsetTop <= top) current = key;
-    if (content.scrollTop + content.clientHeight >= content.scrollHeight - 4) current = [...sections.keys()].at(-1);
-    if (current) setActive(current);
-  });
   function section(key, title, icon) {
     const group = el('section', `settings-section settings-${key}-section`);
     const heading = el('h3', '', title);
@@ -114,7 +92,6 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
     if (SECTION_INFO[key]) head.append(el('p', 'small-muted', SECTION_INFO[key]));
     group.append(head);
     content.append(group);
-    aligner?.observe(group);
     const button = action(title, () => revealSection(group), 'button subtle settings-nav-button', icon);
     nav.append(button); navButtons.set(key, button);
     sections.set(key, group);
@@ -473,7 +450,7 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
       settingAction('완전 초기화', () => reset('all'), 'button danger compact', 'trash'));
   }).catch(showError);
 
-  const footer = el('footer', 'settings-footer'), footerButtons = el('div', 'row-buttons');
+  const footerButtons = el('div', 'row-buttons');
   footerButtons.append(settingAction('취소', requestClose, 'button subtle'), settingAction('설정 저장', () => {
     const fontSize = Number(controls.get('fontSize').value);
     if (!Number.isInteger(fontSize) || fontSize < 10 || fontSize > 32) { revealSection(sections.get('appearance')); controls.get('fontSize').focus(); throw new Error('글꼴 크기는 10~32 사이 정수로 입력하세요.'); }
@@ -504,7 +481,6 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
   dialog.showModal();
   if (sections.has(focus)) {
     revealSection(sections.get(focus));
-    requestAnimationFrame?.(() => { alignPinned(); requestAnimationFrame?.(alignPinned); });
   } else setActive('general');
   return dialog;
 }

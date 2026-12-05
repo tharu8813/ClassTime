@@ -3,6 +3,7 @@ const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+const { StringDecoder } = require('node:string_decoder');
 
 const CLI = Object.freeze({
   'claude-code-cli': Object.freeze({ binary: 'claude', label: 'Claude Code CLI' }),
@@ -43,6 +44,7 @@ function textFromEvent(provider, event) {
   if (event.type === 'item.delta' && event.delta?.type === 'text_delta') return event.delta.text || '';
   // Gemini CLI JSON output and Copilot CLI JSON events.
   if (event.type === 'message' && event.role === 'assistant') return event.content?.map?.(part => part.text || '').join('') || event.content || '';
+  if (event.type === 'assistant.message' && typeof event.data?.content === 'string') return event.data.content;
   if (event.type === 'response' && typeof event.response === 'string') return event.response;
   return '';
 }
@@ -59,31 +61,33 @@ function stopChild(child, platform) {
 async function complete({ provider, model, effort, system, messages, schema = null, signal, onText = null, spawnProcess = spawn, platform = process.platform }) {
   const command = CLI[provider];
   if (!command) throw new Error('지원하지 않는 CLI입니다.');
+  if (!/^[\w][\w.:/-]{0,99}$/.test(model) || !['low', 'medium', 'high'].includes(effort)) throw new Error('CLI 모델 또는 추론 설정을 확인하세요.');
   signal?.throwIfAborted();
   const workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'classtime-ai-cli-'));
   try {
     signal?.throwIfAborted();
     const prompt = promptText({ system, messages, schema });
     const toolArgs = platform === 'win32' ? '""' : '';
-    // Each CLI is used exactly as its vendor documents it. The prompt goes through stdin where the CLI supports it;
-    // Gemini CLI and Copilot CLI take it as an argument.
+    // Keep prompt text in stdin, including when Windows needs cmd.exe to launch an npm shim.
     let args;
     if (provider === 'claude-code-cli') {
       args = ['-p', '--output-format', 'stream-json', '--verbose',
         ...(typeof onText === 'function' ? ['--include-partial-messages'] : []),
-        '--model', model, '--effort', effort, '--tools', toolArgs];
+        '--model', model, '--effort', effort, '--tools', toolArgs, '--strict-mcp-config'];
     } else if (provider === 'gemini-cli') {
-      args = ['-p', prompt, '--output-format', 'json', '--approval-mode', 'plan'];
+      args = ['-p', 'Answer-the-request-from-stdin', '--output-format', 'stream-json', '--approval-mode', 'default'];
       if (model !== 'default') args.push('--model', model);
     } else if (provider === 'github-copilot-cli') {
-      args = ['-p', prompt, '--allow-all-tools', '--no-ask-user'];
+      args = ['--output-format=json', '--available-tools=ask_user', '--no-ask-user',
+        '--disable-builtin-mcps', '--no-custom-instructions', '--no-auto-update'];
       if (model !== 'default') args.push('--model', model);
     } else {
-      args = ['--ask-for-approval', 'never', 'exec', '--json', '--ephemeral', '--sandbox', 'read-only',
+      args = ['--ask-for-approval', 'never', 'exec', '--json', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check',
         ...(model === 'default' ? [] : ['--model', model]), '-c', `model_reasoning_effort=${effort}`, '-'];
     }
     return await new Promise((resolve, reject) => {
       let child, timer, stdoutSize = 0, pending = '', stderr = '', latestText = '', settled = false;
+      const utf8 = new StringDecoder('utf8');
       const finish = (error, result) => {
         if (settled) return;
         settled = true;
@@ -107,8 +111,9 @@ async function complete({ provider, model, effort, system, messages, schema = nu
         const text = textFromEvent(provider, event);
         const claudeDelta = provider === 'claude-code-cli' &&
           (event.type === 'content_block_delta' || (event.type === 'stream_event' && event.event?.type === 'content_block_delta'));
-        const codexDelta = provider === 'codex-cli' && event.type === 'item.delta';
-        if (claudeDelta || codexDelta) emit(latestText + text);
+        const delta = (provider === 'codex-cli' && event.type === 'item.delta') ||
+          (provider === 'gemini-cli' && event.type === 'message' && event.delta === true);
+        if (claudeDelta || delta) emit(latestText + text);
         else emit(text);
       };
       const abort = () => {
@@ -137,7 +142,7 @@ async function complete({ provider, model, effort, system, messages, schema = nu
           finish(new Error(`${command.label} 응답이 너무 큽니다.`));
           return;
         }
-        pending += chunk.toString('utf8');
+        pending += utf8.write(chunk);
         const lines = pending.split(/\r?\n/);
         pending = lines.pop() || '';
         lines.forEach(consume);
@@ -145,6 +150,7 @@ async function complete({ provider, model, effort, system, messages, schema = nu
       child.stderr.on('data', chunk => { stderr = (stderr + chunk.toString('utf8')).slice(-4000); });
       child.on('error', error => finish(error));
       child.on('close', (code, exitSignal) => {
+        pending += utf8.end();
         if (pending) consume(pending);
         if (code !== 0) {
           finish(new Error(`${command.label} 실행 실패 (${code ?? exitSignal}): ${stderr.trim().slice(-1000)}`));
@@ -156,7 +162,7 @@ async function complete({ provider, model, effort, system, messages, schema = nu
           return;
         }
         try {
-          finish(null, { text, json: schema ? JSON.parse(text) : null, model, refused: false });
+          finish(null, { text, json: schema ? JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/gi, '')) : null, model, refused: false });
         } catch {
           finish(new Error('CLI 응답이 올바른 JSON 형식이 아닙니다. 다시 시도하세요.'));
         }
@@ -173,7 +179,8 @@ async function complete({ provider, model, effort, system, messages, schema = nu
 
 function cliEnvironment() {
   const env = { ...process.env };
-  for (const key of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'OPENAI_API_KEY', 'GEMINI_API_KEY']) delete env[key];
+  for (const key of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'OPENAI_API_KEY', 'GEMINI_API_KEY',
+    'GOOGLE_API_KEY', 'COPILOT_ALLOW_ALL', 'COPILOT_ASSISTED_APPROVAL']) delete env[key];
   return env;
 }
 

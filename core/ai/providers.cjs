@@ -24,7 +24,7 @@ const PROVIDERS = Object.freeze({
     toolCalling: true, models: Object.freeze([['default', 'Codex CLI 기본 모델']])
   }),
   'gemini-cli': Object.freeze({
-    label: 'Gemini CLI', kind: 'cli', category: 'cli', free: 'free-tier', defaultModel: 'default',
+    label: 'Gemini CLI', kind: 'cli', category: 'cli', free: 'subscription', defaultModel: 'default',
     toolCalling: true, models: Object.freeze([['default', 'Gemini CLI 기본 모델']])
   }),
   'github-copilot-cli': Object.freeze({
@@ -281,12 +281,24 @@ async function complete({ provider, apiKey, model, effort = 'high', system, mess
       ...(router ? { max_tokens: maxTokens, ...(schema ? { provider: { require_parameters: true } } : {}) }
         : { [tokenKey]: maxTokens }),
       ...(reasoning ? { reasoning_effort: effort } : {}),
-      messages: [{ role: 'system', content: schema && !jsonFormat ? `${system}\n\n${schemaInstruction(schema)}` : system }, ...messages],
+      messages: [{ role: 'system', content: schema && jsonFormat?.type !== 'json_schema' ? `${system}\n\n${schemaInstruction(schema)}` : system }, ...messages],
       ...(jsonFormat ? { response_format: jsonFormat } : {}),
       ...(tools ? { tools, ...(toolChoice ? { tool_choice: toolChoice } : {}) } : {})
     };
+    async function request(stream) {
+      const send = payload => client.chat.completions.create(stream ? { ...payload, stream: true } : payload, { signal });
+      try { return await send(body); }
+      catch (error) {
+        if (!jsonFormat || error.status !== 400 || !/response[_ ]format|json[_ ]schema|json[_ ]object/i.test(String(error.message)) ||
+          !/unsupported|not supported|unknown parameter|not allowed/i.test(String(error.message))) throw error;
+        signal?.throwIfAborted();
+        const { response_format: _format, ...fallback } = body;
+        fallback.messages = [{ role: 'system', content: `${system}\n\n${schemaInstruction(schema)}` }, ...messages];
+        return send(fallback);
+      }
+    }
     if (typeof onText === 'function') {
-      const stream = await client.chat.completions.create({ ...body, stream: true }, { signal });
+      const stream = await request(true);
       let buffer = '', finish = '', modelName = model, refused = false, toolCalls = [];
       for await (const chunk of stream) {
         onStreamStart?.();
@@ -300,15 +312,16 @@ async function complete({ provider, apiKey, model, effort = 'high', system, mess
       }
       if (refused) return { text: '', json: null, model: modelName, refused: true, toolCalls: [] };
       if (finish === 'length' && schema) throw new Error('AI 응답이 너무 길어 중간에 끊겼습니다. 요청을 더 작게 나누어 보세요.');
-      return { text: buffer, json: schema ? parseJson(buffer) : null, model: modelName, refused: false, toolCalls };
+      toolCalls = toolCalls.filter(call => call?.name);
+      return { text: buffer, json: schema && (buffer.trim() || !toolCalls.length) ? parseJson(buffer) : null, model: modelName, refused: false, toolCalls };
     }
-    const response = await client.chat.completions.create(body, { signal });
+    const response = await request(false);
     const choice = response.choices?.[0];
     if (choice?.message?.refusal) return { text: '', json: null, model: response.model, refused: true, toolCalls: [] };
     const text = choice?.message?.content || '';
     if (choice?.finish_reason === 'length' && schema) throw new Error('AI 응답이 너무 길어 중간에 끊겼습니다. 요청을 더 작게 나누어 보세요.');
-    return { text, json: schema ? parseJson(text) : null, model: response.model, refused: false,
-      toolCalls: normalizeToolCalls(choice?.message?.tool_calls) };
+    const toolCalls = normalizeToolCalls(choice?.message?.tool_calls);
+    return { text, json: schema && (text.trim() || !toolCalls.length) ? parseJson(text) : null, model: response.model, refused: false, toolCalls };
   } catch (error) {
     if (error?.classtime) throw error;
     throw friendlyError(provider, error);
@@ -317,16 +330,20 @@ async function complete({ provider, apiKey, model, effort = 'high', system, mess
 
 function normalizeToolCalls(calls) {
   if (!Array.isArray(calls)) return [];
-  return calls.map(call => ({ id: call.id || '', name: call.function?.name || '', arguments: call.function?.arguments || '{}' }));
+  return calls.filter(call => typeof call?.function?.name === 'string' && call.function.name).map(call => ({
+    id: call.id || '', name: call.function.name,
+    arguments: typeof call.function.arguments === 'string' ? call.function.arguments : JSON.stringify(call.function.arguments ?? {})
+  }));
 }
 function mergeToolCalls(current, deltas) {
   const next = current.map(item => ({ ...item }));
   for (const delta of deltas) {
-    const index = Number.isInteger(delta.index) ? delta.index : next.length;
+    const index = Number.isInteger(delta.index) && delta.index >= 0 && delta.index < 128 ? delta.index : next.length;
     next[index] ||= { id: '', name: '', arguments: '' };
     if (delta.id) next[index].id = delta.id;
     if (delta.function?.name) next[index].name += delta.function.name;
-    if (delta.function?.arguments) next[index].arguments += delta.function.arguments;
+    if (typeof delta.function?.arguments === 'string') next[index].arguments += delta.function.arguments;
+    else if (delta.function?.arguments && !next[index].arguments) next[index].arguments = JSON.stringify(delta.function.arguments);
   }
   return next;
 }

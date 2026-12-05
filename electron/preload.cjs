@@ -3,7 +3,7 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 let dropId = 0, droppedPaths = [];
 const allow = new Set([
   'app:info', 'lesson:open', 'app-update:status', 'app-update:check', 'app-update:download', 'app-update:retry',
-  'app-update:cancel-download', 'app-update:install', 'app-update:install-cancel', 'app-update:settings', 'app-update:clear-cache',
+  'app-update:cancel-download', 'app-update:install', 'app-update:settings', 'app-update:clear-cache',
   'window:confirm', 'clipboard:write-text', 'settings:storage', 'settings:save-folder', 'settings:diagnostics', 'settings:check-data',
   'settings:reset-options', 'settings:reset', 'settings:reset-cancel',
   'settings:wizard-needed', 'settings:wizard-complete',
@@ -27,7 +27,7 @@ const allow = new Set([
   'toolchain:activate', 'toolchain:verify', 'toolchain:remove', 'toolchain:pack-create', 'toolchain:pack-open', 'toolchain:pack-install',
   'dbcheck:run', 'externalide:status', 'externalide:choose-eclipse', 'student:external-ide', 'workspace:external-ide',
   'db:inspect', 'db:provision', 'db:import-xlsx', 'student:db', 'student:project', 'run:start', 'run:input', 'run:eof', 'run:stop', 'run:cache-size', 'run:cache-clear', 'run:diagnose', 'window:chrome',
-  'ai:status', 'ai:login', 'ai:logout', 'ai:models', 'ai:preferences', 'ai:author', 'ai:cancel',
+  'ai:status', 'ai:login', 'ai:logout', 'ai:models', 'ai:preferences', 'ai:author', 'ai:cancel', 'ai:open-console',
   'ai:tutor-open', 'ai:tutor-close', 'ai:tutor-info', 'ai:tutor-ask', 'ai:tutor-remember', 'ai:tutor-cancel', 'ai:tutor-reset',
   'ai:tutor-sessions', 'ai:tutor-chat-open',
   'ai:chatgpt-login', 'ai:chatgpt-cancel', 'ai:welcomed', 'ai:open-usage',
