@@ -16,7 +16,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { runBinary, toolFor } = require('../multi-runner.cjs');
-const { compare, scoreTests } = require('../java-engine.cjs');
+const { compare, scoreTests } = require('../runtime/grading-rules.cjs');
+const { succeeded } = require('../runtime/process-outcome.cjs');
 const { DEFAULT_SETTINGS, EXTERNAL_IDE_DEFAULTS } = require('../workspace.cjs');
 const { layout } = require('./project-sync.cjs');
 
@@ -330,12 +331,12 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
           : { binary: launch.harness, roots: [], language: 'native', args: [scenario, launch.exe] };
         result = await run({ ...target, cwd: dir, input: '', limit: Math.max(settings.timeLimitMs, GUI_RUN_LIMIT), isolation, desktop: !tools.visible, memoryMb: Math.max(768, settings.memoryMb + 512) });
         const parsed = parseHarnessOutput(result.stdout), verdict = evaluateScenario(test, parsed);
-        passed = verdict.passed && result.exitCode === 0 && !result.error && !result.canceled && !result.timedOut && !result.overflow;
+        passed = verdict.passed && succeeded(result);
         item = { ...detail, stage: 'run', ...result, stdout: parsed.output.slice(0, 4000), gui: verdict };
         if (result.timedOut) item.gui.error = '시간 제한 안에 시나리오가 끝나지 않았습니다.';
       } else {
         result = await run({ ...launch, cwd: dir, input: test.input, limit: tools.manualRun && tools.visible ? Math.max(runLimit, 120000) : runLimit, isolation, ...(tools.manualRun && tools.visible ? { desktop: false } : {}), memoryMb: Math.max(512, settings.memoryMb + 512) });
-        passed = result.exitCode === 0 && !result.error && !result.timedOut && !result.overflow && !result.canceled;
+        passed = succeeded(result);
         if (passed && test.compareOutput !== false) passed = compare(result.stdout, test.expectedOutput, settings.comparison);
         item = { ...detail, stage: 'run', ...result };
       }
