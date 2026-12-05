@@ -61,7 +61,7 @@ test('phase 6: skill dependencies load atomically and version information is ins
 });
 
 test('phase 6: unsupported native tool calls are rejected instead of being silently dropped', async () => {
-  for (const provider of ['anthropic', 'cloudflare', 'codex-cli']) {
+  for (const provider of ['cloudflare', 'codex-cli']) {
     await assert.rejects(complete({ provider, model: 'test-model', tools: [{ type: 'function', function: { name: 'noop' } }] }),
       { code: 'UNSUPPORTED_TOOL_CALLING' });
   }
@@ -71,7 +71,7 @@ test('phase 6: adapter capability is not model verification; actual usage is not
   const { modelCapabilities, reportedUsage } = require('../core/ai/model-contract.cjs');
   assert.equal(modelCapabilities('ollama', 'model').nativeToolCalling, 'model-dependent');
   assert.equal(modelCapabilities('ollama', 'model').modelVerified, false);
-  assert.equal(modelCapabilities('anthropic', 'model').nativeToolCalling, 'unsupported-by-adapter');
+  assert.equal(modelCapabilities('anthropic', 'model').nativeToolCalling, 'model-dependent');
   assert.equal(reportedUsage({ prompt_tokens: -1 }), null);
   assert.deepEqual(reportedUsage({ input_tokens: 12, output_tokens: 8 }), {
     inputTokens: 12, outputTokens: 8, totalTokens: 20, source: 'provider-reported'
@@ -97,7 +97,7 @@ test('phase 6: synthetic model probes verify output and tool arguments without e
   assert.equal(report.checksPassed, true);
   assert.deepEqual(report.results.map(r => r.status), ['passed', 'passed']);
   assert.deepEqual(seen, ['model', 'model']);
-  const unsupported = await probeModel(service, { provider: 'anthropic', model: 'model' }, { nativeTools: true });
+  const unsupported = await probeModel(service, { provider: 'cloudflare', model: 'model' }, { nativeTools: true });
   assert.equal(unsupported.checksPassed, false);
   assert.equal(unsupported.results[1].status, 'unsupported-by-adapter');
   assert.equal(seen.length, 3);
@@ -165,4 +165,52 @@ test('phase 6: malformed plan selection cannot commit an unreviewed change', asy
     commitWorkspace: async () => { commits++; return true; }
   }), /계획 검토 응답/);
   assert.equal(commits, 0);
+});
+
+test('phase 6: Anthropic client tool proposals normalize in streaming and nonstreaming modes', async () => {
+  const tools = [{ type: 'function', function: { name: 'lookup', parameters: { type: 'object' } } }];
+  const base = { provider: 'anthropic', apiKey: 'test', model: 'test-model', system: 'test', messages: [], tools, toolChoice: 'required' };
+  const expected = [{ id: 'toolu_1', name: 'lookup', arguments: '{"value":"test"}' }];
+  const block = { type: 'tool_use', id: 'toolu_1', name: 'lookup', input: { value: 'test' } };
+  const result = await complete({ ...base, clients: { fetch: async (_, options) => {
+    const body = JSON.parse(options.body);
+    assert.equal(body.tools[0].input_schema.type, 'object');
+    assert.equal(body.tool_choice.type, 'any');
+    return Response.json({ stop_reason: 'tool_use', content: [block] });
+  } } });
+  assert.deepEqual(result.toolCalls, expected);
+  const events = [
+    { type: 'message_start', message: { model: 'test-model' } },
+    { type: 'content_block_start', index: 0, content_block: { ...block, input: {} } },
+    { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{"value":' } },
+    { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '"test"}' } },
+    { type: 'content_block_stop', index: 0 },
+    { type: 'message_delta', delta: { stop_reason: 'tool_use' } },
+    { type: 'message_stop' }
+  ];
+  const streamed = await complete({ ...base, onText: () => assert.fail('tool input is not visible text'), clients: {
+    fetch: async () => new Response(events.map(event => 'event: ' + event.type + '\ndata: ' + JSON.stringify(event) + '\n\n').join(''),
+      { headers: { 'Content-Type': 'text/event-stream' } })
+  } });
+  assert.deepEqual(streamed.toolCalls, expected);
+});
+
+test('phase 6: native tool proposals cannot introduce unknown tools, duplicate IDs or invalid JSON', () => {
+  const { validateToolCalls } = require('../core/ai/tool-call-contract.cjs');
+  const tools = [{ function: { name: 'lookup' } }];
+  const call = { id: 'one', name: 'lookup', arguments: '{}' };
+  assert.deepEqual(validateToolCalls([call], tools), [call]);
+  for (const calls of [[{ ...call, name: 'execute' }], [call, call], [{ ...call, arguments: '[' }], [{ ...call, arguments: '[]' }]]) {
+    assert.throws(() => validateToolCalls(calls, tools), { code: 'INVALID_TOOL_CALL' });
+  }
+});
+
+test('phase 6: external CLI tool events are detected, text events are not', () => {
+  const { unexpectedToolEvent } = require('../core/ai/cli.cjs');
+  assert.equal(unexpectedToolEvent('claude-code-cli', { type: 'stream_event', event: { content_block: { type: 'tool_use' } } }), true);
+  assert.equal(unexpectedToolEvent('codex-cli', { type: 'item.started', item: { type: 'command_execution' } }), true);
+  assert.equal(unexpectedToolEvent('gemini-cli', { type: 'tool_use' }), true);
+  assert.equal(unexpectedToolEvent('github-copilot-cli', { type: 'tool.execution_start' }), false);
+  assert.equal(unexpectedToolEvent('github-copilot-cli', { type: 'tool.execution.start' }), true);
+  assert.equal(unexpectedToolEvent('codex-cli', { type: 'item.completed', item: { type: 'agent_message' } }), false);
 });
