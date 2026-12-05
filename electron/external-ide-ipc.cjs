@@ -55,12 +55,14 @@ function eclipseImportGuide(projectDir, name) {
 
 function efCoachSteps(problem) {
   const database = problem.externalIde?.database;
-  const name = database?.engine === 'mssql' && database.name ? database.name : '문제의 데이터베이스';
+  const name = database?.name || '문제의 데이터베이스';
   return [
     '솔루션 탐색기에서 프로젝트를 마우스 오른쪽 단추로 클릭합니다.',
     '추가 › 새 항목…에서 ADO.NET 엔티티 데이터 모델을 고르고 [추가]를 누릅니다.',
     '데이터베이스의 EF 디자이너를 선택합니다.',
-    `새 연결에서 서버 이름은 .\\SQLEXPRESS, 인증은 SQL Server 인증, 사용자는 sa 입니다. 데이터베이스는 ${name} 입니다.`,
+    database?.engine === 'mysql'
+      ? `MySQL용 EF6 데이터 공급자가 설치되어 있는지 확인하고, 새 연결에서 MySQL 서버(localhost:3306)와 데이터베이스 ${name}을 선택합니다. 연결 정보는 교사의 안내를 따릅니다.`
+      : `새 연결에서 서버 이름은 .\\SQLEXPRESS, 인증은 SQL Server 인증, 사용자는 sa 입니다. 데이터베이스는 ${name} 입니다.`,
     '포함할 테이블을 고르고 [마침]을 누릅니다. 이 안내는 문제마다 한 번만 표시됩니다.'
   ];
 }
@@ -147,7 +149,7 @@ function createExternalIdeService({ userData, documents, launch = launchDetached
         child = await launch(executable, [written.open]);
         result.launched = true;
       }
-      if (result.launched && problem.externalIde.csharp?.efModel !== 'provided') await showEfCoach(workspace, problem)
+      if (result.launched && ['mysql', 'mssql'].includes(problem.externalIde.database?.engine) && problem.externalIde.csharp?.efModel !== 'provided') await showEfCoach(workspace, problem)
         .catch(error => result.warnings.push(`EF 모델 안내를 표시하지 못했습니다. ${error.message}`));
     } else {
       const eclipse = result.ide = detect.eclipse({ saved: (await readSettings()).eclipse || null });

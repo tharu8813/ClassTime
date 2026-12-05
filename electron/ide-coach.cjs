@@ -55,7 +55,7 @@ function showIdeCoach({ title, steps, ide }) {
   });
   current = win;
   const { workArea } = screen.getPrimaryDisplay();
-  const place = rect => { if (!win.isDestroyed()) win.setBounds(coachBounds(rect, size)); };
+  const place = rect => { if (!win.isDestroyed()) win.setBounds(coachBounds(rect, size, ide === 'visualstudio' ? 'left' : 'right')); };
   place(workArea);
   win.loadFile(path.join(__dirname, 'ide-coach.html'));
   win.webContents.on('did-finish-load', () => {

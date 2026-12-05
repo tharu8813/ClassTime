@@ -1,8 +1,8 @@
 'use strict';
-// Where the IDE coach sits: inside the target window, toward the top-right, with a small margin.
-function coachBounds(ide, size) {
+// Where the IDE coach sits: inside the target window, at the selected top corner with a small margin.
+function coachBounds(ide, size, corner = 'right') {
   const width = size.width, height = size.height, margin = 16;
-  const room = Math.max(margin, (ide.width || 0) - width - margin);
+  const room = corner === 'left' ? margin : Math.max(margin, (ide.width || 0) - width - margin);
   return {
     x: Math.round((ide.x || 0) + room),
     y: Math.round((ide.y || 0) + margin),

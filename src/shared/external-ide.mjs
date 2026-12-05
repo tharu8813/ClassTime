@@ -236,8 +236,6 @@ export function renderExternalIdeOptions(host, problem, { language, changed, rer
       el('p', 'small-muted', 'mysql-connector-j 같은 라이브러리는 "소스 파일 관리 › JAR 연결"로 넣으면 프로젝트의 lib 폴더와 빌드 경로에 들어갑니다.'));
   } else {
     section.append(select('.NET Framework', options.csharp.framework, [['v4.7.2', '4.7.2 (대회)'], ['v4.8', '4.8'], ['v4.8.1', '4.8.1']], value => { options.csharp.framework = value; save(); }),
-      select('EF 모델', options.csharp.efModel, [['student', '학생이 직접 생성 (ADO.NET 엔티티 데이터 모델 마법사)'], ['provided', '교사가 준비한 모델 파일 제공']], value => { options.csharp.efModel = value; save(); rerender(); }),
-      el('p', 'small-muted', options.csharp.efModel === 'provided' ? '이 옵션은 모델을 자동 생성하지 않습니다. 모델과 생성된 C# 소스, 연결 설정, 필요한 라이브러리를 준비하고 Visual Studio에서 빌드·채점을 확인하세요.' : '학생은 Visual Studio에서 데이터 모델을 직접 생성합니다.'),
       el('p', 'small-muted', '프로젝트 유형에 따라 콘솔 또는 화면 앱 기본 파일을 준비합니다. 같은 경로의 교사 파일이 우선합니다.'));
     section.append(select('프로젝트 유형', options.csharp.projectType || 'windows-forms', [['console', '콘솔 애플리케이션'], ['windows-forms', '화면 애플리케이션']], async value => {
       if (value === 'console' && problem.tests?.some(test => test.type === 'gui')) throw new Error('화면 테스트를 먼저 제거하세요.');
@@ -253,6 +251,9 @@ export function renderExternalIdeOptions(host, problem, { language, changed, rer
     options.database.engine = value; save(); rerender();
   }));
   if (options.database.engine !== 'none') {
+    if (lang === 'csharp') section.append(
+      select('EF 모델', options.csharp.efModel, [['student', '학생이 직접 생성 (ADO.NET 엔티티 데이터 모델 마법사)'], ['provided', '교사가 준비한 모델 파일 제공']], value => { options.csharp.efModel = value; save(); rerender(); }),
+      el('p', 'small-muted', options.csharp.efModel === 'provided' ? '이 옵션은 모델을 자동 생성하지 않습니다. 모델과 생성된 C# 소스, 연결 설정, 필요한 라이브러리를 준비하고 Visual Studio에서 빌드·채점을 확인하세요.' : '학생은 Visual Studio에서 데이터 모델을 직접 생성합니다.'));
     const db = labeled('DB 이름', options.database.name); db.input.maxLength = 64;
     db.input.addEventListener('change', () => { if (db.input.value && !/^[\p{L}\p{N}_]+$/u.test(db.input.value)) { toast('DB 이름은 문자·숫자·밑줄만 사용할 수 있습니다.', 'error'); db.input.value = options.database.name; return; } options.database.name = db.input.value; save(); });
     const summary = el('p', 'small-muted', databaseSummary(options.database));
