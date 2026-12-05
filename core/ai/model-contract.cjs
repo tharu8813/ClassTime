@@ -5,7 +5,7 @@ const STRICT = new Set(['openai', 'gemini', 'openrouter']);
 const JSON_MODE = new Set(['groq', 'deepseek', 'grok', 'mistral', 'ollama']);
 const CLI = new Set(['claude-code-cli', 'codex-cli', 'gemini-cli', 'github-copilot-cli']);
 function modelCapabilities(provider, model) {
-  const compatible = STRICT.has(provider) || JSON_MODE.has(provider);
+  const compatible = STRICT.has(provider) || JSON_MODE.has(provider) || provider === 'anthropic';
   const known = compatible || CLI.has(provider) || ['chatgpt', 'anthropic', 'cloudflare'].includes(provider);
   return {
     provider, model,
