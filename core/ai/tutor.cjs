@@ -51,6 +51,7 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
     system: guard.tutorSystemPrompt(context, canFocus), messages,
     schema: canFocus ? guard.CODE_REPLY_SCHEMA : null, maxTokens: 8000, signal,
     onStreamStart: modelReady,
+    onWait: onProgress,
     onText(snapshot) {
       modelReady();
       const text = canFocus ? jsonStringSoFar(snapshot, 'reply') : snapshot;

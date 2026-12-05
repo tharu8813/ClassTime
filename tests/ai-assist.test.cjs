@@ -684,3 +684,66 @@ test('Google AI Studio 모델은 공식 API의 다음 페이지까지 조회하�
   assert.match(providers.geminiLabel('gemini-4-carbon'), /유료 모델/);
   assert.match(providers.geminiLabel('gemini-future'), /요금 확인 필요/);
 });
+
+
+test('Gemini 무응답은 90초에 종료되고 연결 단계가 표시된다', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const waits = []; let options;
+  const pending = runModel({ run(_target, request) { options = request; return new Promise(() => {}); } },
+    { provider: 'gemini', model: 'gemini-4-hydrogen' }, { onText() {}, onWait: text => waits.push(text) });
+  const rejection = assert.rejects(pending, /gemini-4-hydrogen.*IDLE_TIMEOUT[\s\S]*90초/);
+  t.mock.timers.tick(15_000);
+  assert.match(waits[0], /응답 대기/);
+  options.onStreamStart();
+  t.mock.timers.tick(75_000);
+  assert.equal(options.signal.aborted, true);
+  await rejection;
+});
+test('Gemini structured output compatibility retries only rejected parameters', async () => {
+  const payloads = [];
+  const response = await providers.complete({ provider: 'gemini', apiKey: 'test', model: 'gemini-4-hydrogen', effort: 'high', system: 's', messages: [],
+    schema: { type: 'object' }, clients: { gemini: () => ({ chat: { completions: { async create(payload) {
+      payloads.push(payload);
+      if (payloads.length === 1) throw Object.assign(new Error('reasoning_effort not supported'), { status: 400 });
+      if (payloads.length === 2) throw Object.assign(new Error('response_format json_schema invalid'), { status: 400 });
+      return { choices: [{ message: { content: '{"ok":true}' }, finish_reason: 'stop' }] };
+    } } } }) } });
+  assert.equal(payloads.length, 3);
+  assert.equal(payloads[1].reasoning_effort, undefined);
+  assert.equal(payloads[2].response_format, undefined);
+  assert.match(payloads[2].messages[0].content, /JSON Schema/);
+  assert.deepEqual(response.json, { ok: true });
+});
+test('Gemini 빈 스트림과 quota 오류는 원인 코드와 함께 반환하되 키를 숨긴다', async () => {
+  const base = { provider: 'gemini', apiKey: 'secret-token-for-test', model: 'gemini-4-hydrogen', system: 's', messages: [] };
+  await assert.rejects(providers.complete({ ...base, onText() {}, clients: { gemini: () => ({ chat: { completions: { async create() {
+    return (async function* () { yield { choices: [{ delta: { role: 'assistant' }, finish_reason: 'stop' }] }; })();
+  } } } }) } }), /EMPTY_RESPONSE/);
+  await assert.rejects(providers.complete({ ...base, clients: { gemini: () => ({ chat: { completions: { async create() {
+    throw Object.assign(new Error('quota reached Bearer secret-token-for-test'), { status: 429, code: 'RESOURCE_EXHAUSTED' });
+  } } } }) } }), error => /HTTP 429.*RESOURCE_EXHAUSTED/.test(error.message) && !error.message.includes(base.apiKey));
+});
+
+
+test('모든 OpenAI 호환 API는 텍스트 파트와 빈 응답을 일관되게 처리한다', async () => {
+  for (const provider of ['openai', 'openrouter', 'gemini', 'groq', 'deepseek', 'grok', 'mistral', 'ollama']) {
+    const base = { provider, apiKey: 'test-key', model: providers.PROVIDERS[provider].defaultModel, system: 's', messages: [] };
+    const mocked = content => ({ [provider]: () => ({ chat: { completions: { async create() { return { choices: [{ message: { content }, finish_reason: 'stop' }] }; } } } }) });
+    const result = await providers.complete({ ...base, clients: mocked([{ type: 'thinking', text: 'internal' }, { type: 'text', text: 'visible' }]) });
+    assert.equal(result.text, 'visible', provider);
+    await assert.rejects(providers.complete({ ...base, clients: mocked('') }), /EMPTY_RESPONSE/, provider);
+  }
+});
+test('실제 연결 테스트는 등록한 모델에 최소 구조화 요청만 보내고 실패를 표시한다', async () => {
+  const dir = tempDir(), calls = [];
+  const service = createAiService({ userData: dir, role: 'teacher', safeStorage: fakeSafeStorage(), listModels: async () => ['mistral-small-latest'], complete: async request => {
+    calls.push(request); return { json: { ok: true } };
+  } });
+  await service.login({ provider: 'mistral', apiKey: 'mistral-test-secret-12345' });
+  const result = await service.testConnection({ provider: 'mistral' });
+  assert.equal(result.model, 'mistral-small-latest');
+  assert.equal(calls[0].maxTokens, 1024);
+  assert.deepEqual(calls[0].messages, [{ role: 'user', content: 'Connection check only.' }]);
+  assert.equal(Object.hasOwn(result, 'apiKey'), false);
+  await assert.rejects(service.testConnection({ provider: 'groq' }), /로그인하지 않았습니다/);
+});
