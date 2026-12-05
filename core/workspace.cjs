@@ -183,6 +183,7 @@ function normalizeWorkspace(raw) {
           // The teacher's approval for the student AI tutor (docs/AI_ASSIST.md). Absent means not approved.
           ...(p.aiHelp === true ? { aiHelp: true } : {}),
           ...(text(p.aiTutorGuidance, 2000) && p.aiTutorGuidance.trim() ? { aiTutorGuidance: p.aiTutorGuidance.trim() } : {}),
+          ...(!quiz && p.deferredGrading === true ? { deferredGrading: true } : {}),
           gradingVersion: Number.isSafeInteger(p.gradingVersion) && p.gradingVersion > 0 ? p.gradingVersion : 1,
           libraryIds: list(p.libraryIds ?? [], 30, '연결 라이브러리').map(value => {
             check(result.libraries.some(lib => lib.id === value), '연결된 라이브러리가 없습니다.'); return value;

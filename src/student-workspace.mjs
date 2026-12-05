@@ -347,7 +347,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     explorer.append(progressCard);
     const tree = el('div', 'ide-tree');
     for (const lesson of session.workspace.lessons) {
-      tree.append(el('div', 'ide-tree-group', lesson.title));
+      tree.append(el('div', 'ide-tree-group', lesson.problems.some(p => p.deferredGrading) ? `${lesson.title} · 추후 채점 포함` : lesson.title));
       for (const item of lesson.problems) {
         const state = session.progress[item.id];
         const attemptLimit = item.settings?.attemptLimit ?? lesson.settings?.attemptLimit ?? session.workspace.settings?.attemptLimit ?? 3;
@@ -365,8 +365,9 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         }
         const difficultyKey = Object.hasOwn(DIFFICULTY_LABEL, item.difficulty) ? item.difficulty : 'unset';
         const difficulty = DIFFICULTY_LABEL[difficultyKey] || '미지정';
+        if (item.deferredGrading) button.append(el('span', 'nav-task-kind', '추후 채점'));
         button.append(el('span', `nav-task-difficulty nav-task-difficulty-${difficultyKey}`, difficulty));
-        const problemState = PROBLEM_STATUS_LABEL[tone] || (state.unlocked ? '풀이 가능' : '잠김');
+        const problemState = item.deferredGrading && state.unlocked ? '추후 채점' : PROBLEM_STATUS_LABEL[tone] || (state.unlocked ? '풀이 가능' : '잠김');
         button.setAttribute('aria-label', `${item.title}, 난이도 ${difficulty}, ${format.label}, ${problemState}`);
         button.setAttribute('aria-current', String(item.id === selected));
         button.title = `${item.title} · 난이도 ${difficulty} · ${format.label} · ${problemState}`;
@@ -403,7 +404,8 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       fact('메모리', Number.isInteger(settings.memoryMb) ? `${settings.memoryMb}MB` : '');
       fact('출력 비교', { strict: '출력 그대로', 'trim-lines': '줄 끝 공백 무시', whitespace: '공백 차이 무시' }[settings.comparison]);
       if (settings.language === 'java' && settings.mainClass) fact('실행 클래스', settings.mainClass);
-      if (problem.tests?.length) fact('채점', `테스트 ${problem.tests.length}개`);
+      if (problem.deferredGrading) fact('채점', '추후 채점 · 소스 코드 제출');
+      else if (problem.tests?.length) fact('채점', `테스트 ${problem.tests.length}개`);
       if (Number.isFinite(settings.passPercent) && settings.passPercent < 100) fact('통과', `${settings.passPercent}% 이상`);
     }
     const shortcuts = readIdeSettings().shortcuts;
@@ -416,7 +418,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     const checkButton = action('', () => execute(true), 'button green full', 'check');
     const checkCaption = el('span');
     checkButton.append(checkCaption);
-    if (!theory) toolActions.append(checkButton);
+    if (!theory && !problem.deferredGrading) toolActions.append(checkButton);
     tools.append(el('h4', '', '이 문제'), facts, toolActions);
     if (problem.hint) {
       const hint = el('details', 'hint');
@@ -588,6 +590,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     }
 
     async function execute(checking) {
+      if (checking && problem.deferredGrading) { toast('이 문제는 추후 채점합니다. 작성한 코드를 제출 파일로 만들어 주세요.'); return; }
       if (busy || session.progress[problemId].currentPassed) return;
       if (!checking && quiz) {
         ide.showPanelTab('console');
@@ -748,7 +751,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     let overlay = null, lockedChildren = [];
     function setFeedback(mode) {
       workbench?.setStudentLocked(mode === 'checking' || mode === 'passed');
-      checkButton.disabled = !!mode;
+      checkButton.disabled = !!mode || !!problem.deferredGrading;
       resetButton.disabled = mode === 'checking';
       if (!feedbackHost) return;
       overlay?.remove(); overlay = null;
@@ -840,7 +843,12 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       checkNotice.textContent = message;
       ide.setStatus('attempts', checkLabel, { tone: practice ? 'warn' : '' });
     }
-    if (theory) {
+    if (problem.deferredGrading) {
+      attemptInfo.textContent = '추후 채점 · 소스 코드 제출';
+      checkNotice.textContent = '정답 확인 없이 코드를 작성하고 제출 파일을 만들어 주세요. 교사가 나중에 채점합니다.';
+      workbench?.setCheckLabel('추후 채점');
+      ide.setStatus('attempts', '추후 채점');
+    } else if (theory) {
       attemptInfo.textContent = progress.currentPassed ? '읽기 완료' : '본문 끝에 도달하면 점수·진도에 반영됩니다.';
       ide.setStatus('attempts', null);
     } else refreshCheck = () => {
