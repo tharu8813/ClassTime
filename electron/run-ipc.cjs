@@ -40,6 +40,7 @@ function registerRunHandlers(ipcMain, { userData, getToolchains, resolve, canSta
     const controller = new AbortController();
     const done = Promise.resolve().then(async () => {
       const { owner, ...request } = await resolve(payload || {});
+      if (request.externalRun) return { items: [], message: '외부 프로젝트는 실행 시 빌드 진단을 표시합니다.' };
       const toolchains = getToolchains();
       const result = await cache.prepare({ ...request, owner: `diagnostics-${owner}`, toolchains,
         diagnosticsOnly: true, csharpMethodsOnly: request.language === 'csharp', signal: controller.signal,

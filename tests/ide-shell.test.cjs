@@ -658,3 +658,26 @@ test('학생 문제 설명 팝업: 독립 창에 표시, 문제 변경 반영, �
   assert.equal(popup.hidden, true);
   assert.equal(body.children.length, 0);
 });
+
+test('학생 집중 모드와 패널 접기는 저장된 너비를 변경하지 않고 필요한 뷰를 다시 열 수 있다', async t => {
+  installDom(t);
+  const { createIdeShell } = await import('../src/shared/ide-shell.mjs');
+  const ide = createIdeShell({ role: 'student', studentProblemLayout: true, views: ['explorer', 'project'], panels: ['console', 'tests', 'diagnostics'] });
+  t.after(() => ide.dispose());
+  const width = ide.settings.sidebarWidth;
+  ide.toggleStudentFocus();
+  assert.equal(ide.element.dataset.studentFocus, 'true');
+  ide.showView('explorer');
+  assert.equal(ide.element.dataset.studentFocus, 'false');
+  assert.equal(ide.settings.sidebarWidth, width);
+  ide.setViewAvailable('project', false);
+  assert.equal(ide.viewButton('project').hidden, true);
+  ide.showView('project');
+  assert.equal(ide.settings.activeView, 'explorer');
+  ide.setPanelAvailable('console', false);
+  ide.setPanelAvailable('diagnostics', false);
+  assert.equal(ide.settings.activePanelTab, 'tests');
+  ide.setPanelAvailable('console', true);
+  ide.showPanelTab('console');
+  assert.equal(ide.settings.activePanelTab, 'console');
+});

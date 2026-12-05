@@ -6,10 +6,10 @@ import { crashNote } from './check-result.mjs';
 // R3 (docs/RUNTIME_DESIGN.md §3.7): the console panel as a terminal. Output streams in as the
 // program prints; the input line at the bottom sends a line on Enter (Ctrl+Z / Ctrl+D = end of
 // input). "실행 구성" holds program arguments, the Java main class and "입력 파일에서 읽기".
-// All built-in code languages share the same console. External project runners and
-// preview windows retain their existing isolated batch execution contract.
-export function createProblemRunApi(bridge, { language, preview = false, external = false, payload, batch, stopBatch }) {
-  if (!preview && !external && ['java', 'python', 'csharp', 'c', 'cpp'].includes(language) && typeof bridge.onRunEvent === 'function') {
+// All built-in languages and C# Framework console projects support live stdin.
+// GUI projects and preview windows keep their isolated batch execution contract.
+export function createProblemRunApi(bridge, { language, preview = false, external = false, externalConsole = false, payload, batch, stopBatch }) {
+  if (!preview && (!external || (language === 'csharp' && externalConsole)) && ['java', 'python', 'csharp', 'c', 'cpp'].includes(language) && typeof bridge.onRunEvent === 'function') {
     return {
       start: config => bridge.invoke('run:start', { ...payload(), config }),
       input: (runId, text) => bridge.invoke('run:input', { runId, text }),
@@ -21,37 +21,57 @@ export function createProblemRunApi(bridge, { language, preview = false, externa
   return { batch, stop: stopBatch };
 }
 
-// Stack traces are untrusted program output. Resolve only against the files in the
-// executed problem, never against the host filesystem or a URL.
-export function stackTraceLinks(text, language, files = []) {
-  const paths = files.map(file => String(file.path ?? file).replace(/\\/g, '/'));
-  const pattern = language === 'csharp' ? /^[ \t]*at[ \t]+[^\r\n]+?[ \t]+in[ \t]+(([^ \r\n][^\r\n]*?\.cs):line[ \t]+(\d+))(?=[ \t]*\r?$)/gm
+// Resolve only against the executed problem's own files, never the host filesystem.
+const normalizedPath = value => String(value).replace(/\\/g, '/').replace(/^\.\//, '');
+function sourcePath(name, files, javaPackage) {
+  const path = normalizedPath(name);
+  const windows = /^[A-Za-z]:\//.test(path) || path.startsWith('//');
+  const key = value => windows ? value.toLowerCase() : value;
+  const target = key(path);
+  const absolute = windows || path.startsWith('/');
+  const entries = files.map(file => ({ original: file.path ?? file, normalized: key(normalizedPath(file.path ?? file)) }));
+  let candidates;
+  if (javaPackage !== undefined) {
+    const qualified = javaPackage ? javaPackage + '/' + path : path;
+    candidates = entries.filter(f => f.normalized === qualified || (javaPackage && f.normalized.endsWith('/' + qualified)));
+    // Default-package classes can also be stored under a source root. Never fall back
+    // to an unrelated package for a qualified frame (including JDK/library frames).
+    if (!javaPackage && !candidates.length) candidates = entries.filter(f => f.normalized.endsWith('/' + path));
+  } else {
+    candidates = entries.filter(f => f.normalized === target || target.endsWith('/' + f.normalized));
+    if (candidates.length) {
+      const longest = Math.max(...candidates.map(f => f.normalized.length));
+      candidates = candidates.filter(f => f.normalized.length === longest);
+    } else if (!absolute && !path.includes('/')) candidates = entries.filter(f => f.normalized.endsWith('/' + target));
+  }
+  return candidates?.length === 1 ? candidates[0].original : null;
+}
+
+const MAX_SOURCE_LINKS = 500;
+export function stackTraceLinks(text, language, files = [], { build = false } = {}) {
+  const runtime = language === 'csharp' ? /^[ \t]*at[ \t]+[^\r\n]+?[ \t]+in[ \t]+(([^ \r\n][^\r\n]*?\.cs):line[ \t]+(\d+))(?=[ \t]*\r?$)/gim
     : language === 'java' ? /^[ \t]*at[ \t]+([^\s(]+)\((([^():\r\n]+\.java):(\d+))\)/gm
     : language === 'python' ? /^[ \t]*File "([^"\r\n]+)", line (\d+)(?=,|\r?$)/gm : null;
+  const compile = language === 'csharp' ? /^[ \t]*(([^\r\n]+?\.cs)\((\d+),(\d+)\)):[ \t]*(?:error|warning)\b/gim
+    : language === 'java' ? /^[ \t]*(([^:\r\n]*(?::[^:\r\n]+)?\.java):(\d+)):[ \t]*(?:error|warning|오류|경고)/gm
+    : ['c','cpp'].includes(language) ? /^[ \t]*(([^:\r\n]*(?::[^:\r\n]+)?\.(?:c|cpp|cc|cxx|h|hpp)):(\d+)(?::(\d+))?):[ \t]*(?:fatal error|error|warning)\b/gim
+    : language === 'python' ? runtime : null;
+  const pattern = build ? compile : runtime;
   if (!pattern) return [];
   const links = [];
   for (const match of text.matchAll(pattern)) {
-    const java = language === 'java', python = language === 'python';
+    const java = !build && language === 'java', python = language === 'python';
     const label = java ? match[2] : python ? match[0].trim() : match[1];
-    const name = (java ? match[3] : python ? match[1] : match[2]).replace(/\\/g, '/');
+    const name = java ? match[3] : python ? match[1] : match[2];
     const line = Number(java ? match[4] : python ? match[2] : match[3]);
-    if (!Number.isSafeInteger(line) || line < 1) continue;
-    let candidates = paths.filter(path => path === name || name.endsWith('/' + path) || path.endsWith('/' + name));
-    if (java) {
-      const owner = match[1].split('/').at(-1).split('.').slice(0, -2).join('/');
-      if (owner) {
-        const qualified = owner + '/' + name;
-        const matches = candidates.filter(path => path === qualified || path.endsWith('/' + qualified));
-        if (matches.length) candidates = matches;
-      }
-    } else {
-      // Prefer the most specific matching relative path, not a duplicate basename.
-      candidates.sort((a, b) => b.length - a.length);
-      if (candidates.length > 1 && candidates[0].length > candidates[1].length) candidates = candidates.slice(0, 1);
-    }
-    if (candidates.length !== 1) continue;
+    const column = Number(build && !python ? match[4] || 1 : 1);
+    if (!Number.isSafeInteger(line) || line < 1 || !Number.isSafeInteger(column) || column < 1) continue;
+    const pkg = java ? match[1].split('/').at(-1).split('.').slice(0, -2).join('/') : undefined;
+    const file = sourcePath(name, files, pkg);
+    if (!file) continue;
     const offset = match.index + match[0].lastIndexOf(label);
-    links.push({ start: offset, end: offset + label.length, file: candidates[0], line, column: 1 });
+    links.push({ start: offset, end: offset + label.length, file, line, column });
+    if (links.length >= MAX_SOURCE_LINKS) break;
   }
   return links;
 }
@@ -128,28 +148,48 @@ export function createRunConsole(host, api, hooks = {}) {
     }
     if (stick) output.scrollTop = output.scrollHeight;
   }
-  // Linkify once at completion so locations split across stderr chunks are intact.
+  // Reassemble each stream independently: stdout or echoed input can arrive
+  // between chunks of a single stderr/build location. Keep visible output order.
   function linkOutput() {
     if (!sourceContext?.reveal) return;
     const context = sourceContext;
-    for (const span of Array.from(output.children)) {
-      if (span.dataset.kind !== 'err') continue;
-      const text = span.textContent;
-      const links = stackTraceLinks(text, language, context.files);
-      if (!links.length) continue;
-      const parts = []; let offset = 0;
-      for (const link of links) {
-        if (link.start > offset) parts.push(el('span', '', text.slice(offset, link.start)));
-        const button = el('button', 'run-source-link', text.slice(link.start, link.end));
-        button.type = 'button';
-        button.title = link.file + ':' + link.line + ' 코드로 이동';
-        button.addEventListener('click', event => { event.stopPropagation(); context.reveal(link.file, link.line, link.column); });
-        parts.push(button); offset = link.end;
+    const stick = nearBottom();
+    for (const kind of ['err', 'build']) {
+      const spans = []; let combined = '';
+      for (const span of Array.from(output.children)) {
+        if (span.dataset.kind !== kind) continue;
+        const text = span.textContent;
+        spans.push({ span, text, start: combined.length });
+        combined += text;
       }
-      if (offset < text.length) parts.push(el('span', '', text.slice(offset)));
-      span.textContent = '';
-      span.replaceChildren(...parts);
+      const links = stackTraceLinks(combined, language, context.files, { build: kind === 'build' });
+      let first = 0;
+      for (const { span, text, start } of spans) {
+        const end = start + text.length;
+        while (first < links.length && links[first].end <= start) first++;
+        const parts = []; let offset = 0;
+        for (let i = first; i < links.length && links[i].start < end; i++) {
+          const link = links[i], from = Math.max(0, link.start - start), to = Math.min(text.length, link.end - start);
+          if (to <= from) continue;
+          if (from > offset) parts.push(el('span', '', text.slice(offset, from)));
+          const button = el('button', 'run-source-link', text.slice(from, to));
+          button.type = 'button';
+          button.title = link.file + ':' + link.line + ' 코드로 이동';
+          button.setAttribute('aria-label', button.title);
+          button.addEventListener('click', event => {
+            event.stopPropagation();
+            if (disposed || globalThis.getSelection?.()?.toString()) return;
+            context.reveal(link.file, link.line, link.column);
+          });
+          parts.push(button); offset = to;
+        }
+        if (!parts.length) continue;
+        if (offset < text.length) parts.push(el('span', '', text.slice(offset)));
+        span.textContent = '';
+        span.replaceChildren(...parts);
+      }
     }
+    if (stick) output.scrollTop = output.scrollHeight;
   }
   const system = text => { const needsBreak = output.lastChild && !output.lastChild.textContent.endsWith('\n'); write(`${needsBreak ? '\n' : ''}${text}\n`, 'sys'); };
   let lastActive = false;
@@ -181,8 +221,8 @@ export function createRunConsole(host, api, hooks = {}) {
     else if (type === 'diagnostics') hooks.onDiagnostics?.(data.items || [], { runtime: false });
     else if (type === 'started') {
       if (data.cached) system('(변경 없음 · 빌드 생략)');
-      system(useFile.checked ? '미리 입력한 내용을 전달하고 입력을 닫습니다.' : '입력은 아래 칸에 적고 Enter로 보냅니다. 입력을 기다리는 동안에도 실행 중으로 표시됩니다.');
-      setStatus(useFile.checked ? '실행 중 · 입력 파일 사용' : '실행 중 · 아래 입력 칸에 입력하세요', 'ok'); setRunning(true);
+      if (useFile.checked) system('미리 입력한 내용을 전달하고 입력을 닫습니다.');
+      setStatus(useFile.checked ? '실행 중 · 입력 파일 사용' : '실행 중', 'ok'); setRunning(true);
     }
     else if (type === 'stdout') write(data.text, 'out');
     else if (type === 'stderr') write(data.text, 'err');

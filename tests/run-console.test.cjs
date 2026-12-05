@@ -29,7 +29,7 @@ test('preview and external projects retain batch execution and cancellation rath
 });
 
 class Element extends EventTarget {
-  constructor(tag) { super(); this.tag = tag; this.children = []; this.dataset = {}; this.value = ''; this.textContent = ''; this.scrollTop = 0; this.scrollHeight = 0; this.clientHeight = 0; }
+  constructor(tag) { super(); this.tag = tag; this.children = []; this.dataset = {}; this.value = ''; this.checked = false; this.disabled = false; this.textContent = ''; this.scrollTop = 0; this.scrollHeight = 0; this.clientHeight = 0; }
   append(...children) { this.children.push(...children); children.forEach(child => { child.parent = this; }); }
   replaceChildren(...children) { this.children = []; this.append(...children); }
   setAttribute() {}
@@ -73,7 +73,8 @@ test('execution chrome stays active through startup and interactive execution, t
   global.document = { createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag) };
   const { createRunConsole } = await import('../src/shared/run-console.mjs');
   const active = []; let event, fail = false;
-  const panel = createRunConsole(new Element('div'), {
+  const host = new Element('div');
+  const panel = createRunConsole(host, {
     subscribe: callback => { event = callback; return () => {}; },
     start: async () => { if (fail) throw new Error('failed'); return { runId: 'r' }; },
     stop: async () => {}
@@ -84,6 +85,8 @@ test('execution chrome stays active through startup and interactive execution, t
   event({ runId: 'r', type: 'build-start', data: {} });
   event({ runId: 'r', type: 'started', data: {} });
   assert.deepEqual(active, [true]);
+  assert.equal(host.find(node => node.className === 'run-sys'), undefined, '실시간 실행 시작 시 안내문을 출력하지 않음');
+  assert.equal(host.find(node => node.className === 'run-input code-input').disabled, false);
   event({ runId: 'r', type: 'exit', data: { reason: 'normal', exitCode: 0 } });
   assert.deepEqual(active, [true, false]);
   fail = true; await panel.run();
@@ -123,5 +126,68 @@ test('interactive console links a fragmented runtime stack frame and opens its s
   assert.equal(link.textContent, 'Z:\\Program.cs:line 10');
   link.dispatchEvent(new Event('click'));
   assert.deepEqual(revealed, [['Program.cs', 10, 1]]);
+  panel.dispose();
+});
+
+
+test('Framework console uses streaming IPC, while GUI and preview still use batch', async () => {
+  const { createProblemRunApi } = await import('../src/shared/run-console.mjs');
+  const calls = [], bridge = { invoke: async (...args) => { calls.push(args); }, onRunEvent() {} };
+  const opts = { language: 'csharp', external: true, externalConsole: true, payload: () => ({ problemId: 'p' }), batch: async () => {} };
+  const api = createProblemRunApi(bridge, opts);
+  assert.equal(api.batch, undefined);
+  await api.start({}); await api.input('r', '2\n');
+  assert.deepEqual(calls, [['run:start', { problemId: 'p', config: {} }], ['run:input', { runId: 'r', text: '2\n' }]]);
+  for (const extra of [{ preview: true }, { externalConsole: false }, { language: 'java' }]) assert.equal(createProblemRunApi(bridge, { ...opts, ...extra }).batch, opts.batch);
+});
+
+
+test('source links choose exact paths and ignore unrelated qualified Java library frames', async () => {
+  const { stackTraceLinks } = await import('../src/shared/run-console.mjs');
+  const files = ['Program.cs', 'sub/Program.cs', 'A/Helper.cs', 'B/Helper.cs'];
+  const cs = name => '   at Program.Main() in ' + name + ':line 10\r\n';
+  assert.equal(stackTraceLinks(cs('Z:\\Program.cs'), 'csharp', files)[0].file, 'Program.cs');
+  assert.equal(stackTraceLinks(cs('z:\\SUB\\PROGRAM.CS'), 'csharp', files)[0].file, 'sub/Program.cs');
+  assert.equal(stackTraceLinks(cs('Helper.cs'), 'csharp', files).length, 0);
+  assert.equal(stackTraceLinks('\tat java.base/java.lang.Thread.run(Thread.java:1)', 'java', ['Thread.java']).length, 0);
+  assert.equal(stackTraceLinks('\tat library.Main.run(Main.java:1)', 'java', ['app/Main.java']).length, 0);
+  assert.equal(stackTraceLinks('\tat app.Main$Nested.run(Main.java:5)', 'java', ['src/app/Main.java', 'other/Main.java'])[0].file, 'src/app/Main.java');
+  assert.equal(stackTraceLinks('  File "Z:\\main.py", line 3, in <module>', 'python', ['main.py'])[0].line, 3);
+});
+
+test('compiler output links source locations with exact columns', async () => {
+  const { stackTraceLinks } = await import('../src/shared/run-console.mjs');
+  for (const [language, output, path, line, column] of [
+    ['csharp', 'Z:\\src\\Program.cs(10,8): error CS1002: ; expected', 'src/Program.cs', 10, 8],
+    ['java', 'Z:\\src\\Main.java:4: error: expected', 'src/Main.java', 4, 1],
+    ['cpp', 'Z:\\src\\main.cpp:5:6: error: expected', 'src/main.cpp', 5, 6],
+    ['python', '  File "Z:\\main.py", line 3\nSyntaxError: invalid syntax', 'main.py', 3, 1]
+  ]) {
+    const links = stackTraceLinks(output, language, [path], { build: true });
+    assert.deepEqual(links.map(x => [x.file, x.line, x.column]), [[path, line, column]]);
+  }
+});
+
+test('stderr source locations survive interleaved stdout and retain original output order', async t => {
+  const original = global.document;
+  t.after(() => { global.document = original; });
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag) };
+  const { createRunConsole } = await import('../src/shared/run-console.mjs');
+  const host = new Element('div'), revealed = [];
+  let event;
+  const panel = createRunConsole(host, {
+    subscribe: cb => { event = cb; return () => {}; }, start: async () => ({ runId: 'r' }), stop: async () => {}
+  }, { language: 'csharp', sourceContext: () => ({ files: ['Program.cs'], reveal: (...args) => revealed.push(args) }) });
+  await panel.run();
+  event({ runId: 'r', type: 'stderr', data: { text: '   at Program.Main() in Z:\\Pro' } });
+  event({ runId: 'r', type: 'stdout', data: { text: 'hello\n' } });
+  event({ runId: 'r', type: 'stderr', data: { text: 'gram.cs:line 10\n' } });
+  event({ runId: 'r', type: 'exit', data: { reason: 'normal', exitCode: 1 } });
+  const output = host.find(node => node.className === 'run-output');
+  assert.equal(output.children[1].textContent, 'hello\n');
+  const links = output.children.flatMap(node => node.children.filter(child => child.className === 'run-source-link'));
+  assert.deepEqual(links.map(link => link.textContent), ['Z:\\Pro', 'gram.cs:line 10']);
+  for (const link of links) link.dispatchEvent(new Event('click'));
+  assert.deepEqual(revealed, [['Program.cs', 10, 1], ['Program.cs', 10, 1]]);
   panel.dispose();
 });

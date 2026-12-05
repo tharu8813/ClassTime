@@ -685,7 +685,15 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     setStudentLocked(value) {
       studentLocked = !!value;
       if (studentLocked) cancelTutorComment?.();
+      for (const { button, command } of toolbarKeys) if (['run', 'check', 'format'].includes(command)) button.disabled = studentLocked;
       editor.updateOptions({ readOnly: studentLocked || (!editable && !!selected?.readOnly) });
+    },
+    setStudentCommandAvailability({ run, check, stop }) {
+      for (const { button, command } of toolbarKeys) {
+        if (command === 'run') button.disabled = !run;
+        else if (command === 'check') button.disabled = !check;
+        else if (command === 'stop') button.disabled = !stop;
+      }
     },
     feedbackHost: editorHost,
     setCheckLabel(label) {
@@ -728,10 +736,14 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     return errors;
   }, /** Jump to a diagnostic (diagnostics tab / console links). */
   reveal(filePath, line, column = 1) {
-    const file = problem.files.find(f => f.path === filePath); if (!file) return false;
+    const file = problem.files.find(f => f.path === filePath);
+    if (disposed || !file || !Number.isSafeInteger(line) || line < 1) return false;
     select(file);
-    editor.setPosition?.({ lineNumber: line, column: Math.max(1, column) });
-    editor.revealLineInCenter?.(line);
+    showTutorEditor();
+    const requested = { lineNumber: line, column: Number.isSafeInteger(column) ? Math.max(1, column) : 1 };
+    const position = models.get(file.id)?.validatePosition?.(requested) || requested;
+    editor.setPosition?.(position);
+    editor.revealLineInCenter?.(position.lineNumber);
     editor.focus?.();
     return true;
   }, dispose() {

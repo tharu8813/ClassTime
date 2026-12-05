@@ -65,16 +65,23 @@ function createRunSessionManager({ cache, emit, getToolchains = () => ({}), runn
     return { runId: session.runId };
   }
 
-  async function run(session, { owner, problemId, language, files, libraries, settings = {}, gui = false, config = {} }) {
+  async function run(session, { owner, problemId, language, files, libraries, settings = {}, gui = false, config = {}, externalRun = null }) {
     const toolchains = getToolchains();
     // Let the renderer receive { runId } before the first event.
     await new Promise(resolve => setImmediate(resolve));
     session.send('build-start', {});
+    const context = { language, files, settings, gui, config };
+    if (externalRun) return externalRun({ signal: session.aborted.signal, launch: built => runBuilt(session, context, built) });
     const built = await cache.prepare({ owner, problemId, language, files, libraries, settings, toolchains, rebuild: config.rebuild === true, batch: sandbox.batch, signal: session.aborted.signal, consoleShim: true });
+    return runBuilt(session, context, built);
+  }
+
+  async function runBuilt(session, { language, files, settings, gui, config }, built) {
+    const diagnostics = built.diagnostics || parseDiagnostics(language, built.output, files);
     if (built.output && !built.cached) session.send('build-output', { text: built.output });
-    session.send('diagnostics', { items: built.diagnostics });
+    session.send('diagnostics', { items: diagnostics });
     if (session.stopRequested) { session.send('exit', { exitCode: null, reason: 'stopped', elapsedMs: Date.now() - session.startedAt }); return; }
-    if (!built.ok) { session.send('exit', { exitCode: null, reason: 'build-failed', infrastructure: !!built.infrastructure, elapsedMs: Date.now() - session.startedAt, diagnostics: built.diagnostics }); return; }
+    if (!built.ok) { session.send('exit', { exitCode: null, reason: 'build-failed', infrastructure: !!built.infrastructure, elapsedMs: Date.now() - session.startedAt, diagnostics }); return; }
     const target = built.launch({ args: config.args, mainClass: config.mainClass, entry: config.entry });
     session.state = 'running';
     // The teacher sets the limit per problem (settings.runCpuSeconds, inherited); the student cannot change it.
@@ -86,6 +93,7 @@ function createRunSessionManager({ cache, emit, getToolchains = () => ({}), runn
       wallLimitMs: limits.wallLimitMs, memoryMb: Math.max(512, (settings.memoryMb || 128) + 512) });
     session.process = proc;
     session.startedAt = Date.now();
+    session.lastActivity = session.startedAt;
     session.send('started', { cached: built.cached, toolchain: built.toolchain });
     if (session.stopRequested) proc.stop();
 
@@ -111,9 +119,9 @@ function createRunSessionManager({ cache, emit, getToolchains = () => ({}), runn
     await Promise.race([closed, new Promise(resolve => setTimeout(resolve, 500))]);
     for (const type of ['stdout', 'stderr']) session.output(type, decoders[type].decode());
     const reason = session.reason || (result.cpuLimited ? 'cpu-limit' : result.memoryLimited ? 'memory-limit' : result.canceled ? 'stopped' : result.error ? 'error' : 'normal');
-    const diagnostics = language === 'python' || language === 'java' || language === 'csharp' ? runtimeDiagnostics(language, session.stderrTail, files) : [];
+    const runtimeItems = language === 'python' || language === 'java' || language === 'csharp' ? runtimeDiagnostics(language, session.stderrTail, files) : [];
     session.send('exit', { exitCode: result.exitCode ?? null, reason, cpuMs: result.cpuMs ?? null, cpuLimitMs: cpuTimeMs, peakMemoryMb: result.peakMemoryMb ?? null,
-      elapsedMs: Date.now() - session.startedAt, ...(result.error ? { message: result.error } : {}), diagnostics });
+      elapsedMs: Date.now() - session.startedAt, ...(result.error ? { message: result.error } : {}), diagnostics: runtimeItems });
   }
 
   const find = runId => (current && current.runId === runId && current.state !== 'finished' ? current : null);
@@ -141,11 +149,30 @@ function runtimeDiagnostics(language, stderr, files) {
   if (language === 'python') return parseDiagnostics('python', stderr, files).slice(-1);
   const list = [];
   const exception = /(?:Exception in thread "[^"]*"\s*|Unhandled exception\.\s*)?([\w.$]+(?:Exception|Error)(?::[^\r\n]*)?)/.exec(stderr)?.[1] || '실행 중 오류';
-  const pattern = language === 'java' ? /^\s*at\s+[\w.$<>]+\(([\w$]+\.java):(\d+)\)/gm : /^\s*at\s+.+?\s+in\s+(.+?\.cs):line\s+(\d+)/gm;
+  const java = language === 'java';
+  const pattern = java ? /^[ \t]*at[ \t]+([^\s(]+)\(([^():\r\n]+\.java):(\d+)\)/gm : /^[ \t]*at[ \t]+.+?[ \t]+in[ \t]+(.+?\.cs):line[ \t]+(\d+)/gim;
   for (const m of stderr.matchAll(pattern)) {
-    const name = m[1].replace(/\\/g, '/');
-    const file = files.find(f => f.path === name || f.path.endsWith(`/${name}`) || name.endsWith(`/${f.path}`));
-    if (file) { list.push({ file: file.path, line: Number(m[2]), column: 1, severity: 'error', message: exception.trim() }); break; }
+    const name = (java ? m[2] : m[1]).replace(/\\/g, '/');
+    const line = Number(java ? m[3] : m[2]);
+    if (!Number.isSafeInteger(line) || line < 1) continue;
+    const windows = /^[A-Za-z]:\//.test(name) || name.startsWith('//');
+    const key = value => windows ? value.toLowerCase() : value;
+    const target = key(name);
+    const entries = files.map(file => ({ file, path: key(file.path.replace(/\\/g, '/')) }));
+    let matches;
+    if (java) {
+      const pkg = m[1].split('/').at(-1).split('.').slice(0, -2).join('/');
+      const qualified = pkg ? pkg + '/' + target : target;
+      matches = entries.filter(entry => entry.path === qualified || (pkg && entry.path.endsWith('/' + qualified)));
+      if (!pkg && !matches.length) matches = entries.filter(entry => entry.path.endsWith('/' + target));
+    } else {
+      matches = entries.filter(entry => entry.path === target || target.endsWith('/' + entry.path));
+      if (matches.length) {
+        const longest = Math.max(...matches.map(entry => entry.path.length));
+        matches = matches.filter(entry => entry.path.length === longest);
+      } else if (!target.includes('/')) matches = entries.filter(entry => entry.path.endsWith('/' + target));
+    }
+    if (matches.length === 1) { list.push({ file: matches[0].file.path, line, column: 1, severity: 'error', message: exception.trim() }); break; }
   }
   return list;
 }
