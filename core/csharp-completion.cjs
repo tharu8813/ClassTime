@@ -39,6 +39,7 @@ class CSharpCompletionServer {
     this.getToolchains = getToolchains;
     this.root = path.join(userData, 'csharp-completion');
     this.references = [];
+    this.useRuntimeReferences = true;
     this.dotnet = null;
     this.helper = null;
     this.helperBuild = null;
@@ -160,9 +161,13 @@ ${refs}
     const frameworkMap = { 'v4.7.2': 'net472', 'v4.8': 'net48', 'v4.8.1': 'net481' };
     const targetFramework = frameworkMap[context.targetFramework] || context.targetFramework || sdkFramework;
     if (!/^net(?:\d+\.\d+|\d{2,3})$/.test(targetFramework)) throw new Error('C# 자동완성 대상 프레임워크 형식 오류');
+    const legacyFramework = Object.keys(frameworkMap).find(key => frameworkMap[key] === targetFramework);
+    const frameworkReferences = legacyFramework ? frameworkReferenceFiles(legacyFramework) : [];
+    references.unshift(...frameworkReferences);
     references.push(...await this.resolvePackages(nugetPackages, dotnet, targetFramework));
     await this.ensureHelper(dotnet, sdkFramework);
     this.references = [...new Set(references)];
+    this.useRuntimeReferences = frameworkReferences.length === 0;
     await this.startHelper();
     return { ready: true, referenceCount: this.references.length };
   }
@@ -204,7 +209,7 @@ ${refs}
       const timer = setTimeout(() => { this.pending.delete(id); reject(new Error('C# 자동완성 응답 시간 제한 초과')); }, 5000);
       this.pending.set(id, { resolve, reject, timer, operation });
     });
-    this.process.stdin.write(`${JSON.stringify({ id, source, offset, prefix, references: this.references, operation, sources })}\n`);
+    this.process.stdin.write(`${JSON.stringify({ id, source, offset, prefix, references: this.references, useRuntimeReferences: this.useRuntimeReferences, operation, sources })}\n`);
     return result;
   }
   close() {
@@ -216,4 +221,16 @@ ${refs}
   }
 }
 
-module.exports = { CSharpCompletionServer, safePackageId, safePackageVersion };
+// Use the same installed targeting pack as Visual Studio, not .NET Core runtime DLLs.
+function frameworkReferenceFiles(framework, env = process.env) {
+  if (!['v4.7.2', 'v4.8', 'v4.8.1'].includes(framework)) return [];
+  const root = env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+  const directory = path.join(root, 'Reference Assemblies', 'Microsoft', 'Framework', '.NETFramework', framework);
+  try {
+    if (!fsSync.existsSync(path.join(directory, 'mscorlib.dll'))) return [];
+    const names = fsSync.readdirSync(directory, { withFileTypes: true });
+    return names.filter(item => item.isFile() && /\.dll$/i.test(item.name)).map(item => path.join(directory, item.name));
+  } catch (_) { return []; }
+}
+
+module.exports = { CSharpCompletionServer, safePackageId, safePackageVersion, frameworkReferenceFiles };
