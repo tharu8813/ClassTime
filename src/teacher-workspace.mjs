@@ -1195,6 +1195,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
             referenceBench?.activateLanguageService();
             for (const node of testHost.querySelectorAll?.('.gui-scenario-host') || []) node.refreshGuiScenario?.();
           }
+          if (id === 'details') for (const node of propertiesHost.querySelectorAll?.('.source-required-controls') || []) node.refreshRequiredControls?.();
           if (id === 'code') workbench?.activateLanguageService();
           // The file tabs and breadcrumb belong to the start-code editor: keep them right above it, under the
           // problem header and these section tabs, instead of at the very top of the editor area.
@@ -1222,7 +1223,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         bar.setAttribute('role', 'tablist');
         bar.setAttribute('aria-label', '문제 작성 카테고리');
         const panels = new Map(), buttons = new Map();
-        const select = id => { authoringCategory = panels.has(id) ? id : 'basic'; updateTabs(panels, buttons, authoringCategory); };
+        const select = id => { authoringCategory = panels.has(id) ? id : 'basic'; updateTabs(panels, buttons, authoringCategory); if (authoringCategory === 'project') for (const node of panels.get('project')?.querySelectorAll?.('.source-required-controls') || []) node.refreshRequiredControls?.(); };
         host.append(bar);
         for (const [id, label] of problemAuthoringCategories(problem)) {
           const button = action(label, () => select(id), 'authoring-category-tab');
