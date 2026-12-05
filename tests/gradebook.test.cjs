@@ -211,3 +211,25 @@ test('부분 확정 점수와 추후 채점·시스템 오류의 배점을 구�
   assert.equal(result.score, null);
   assert.deepEqual(result.scoreBreakdown, { confirmedScore: 10, confirmedMaxScore: 20, pendingMaxScore: 70, deferred: 1, unavailable: 1 });
 });
+
+test('평가 제출은 교사 본인 확인 후에만 공식 성적에 반영되며 폐기 키를 재등록하지 않는다', t => {
+  const book = new Gradebook(':memory:'); t.after(() => book.close());
+  const { authority, imported } = fixture(), a = 'key-a', b = 'key-b';
+  const add = (id, key) => book.add({...imported, manifest:{...imported.manifest,id}, signer:key ? {id:'s',publicKey:key}:null},authority.id,{requiresIdentityConfirmation:true});
+  add('a',a); assert.equal(book.records()[0].identityPending,true); assert.equal(book.records()[0].official,false);
+  const { identity } = require('../core/gradebook.cjs');
+  book.confirmStudentIdentity('s',a,identity(book.students()[0]));
+  assert.equal(book.records()[0].official,true);
+  book.resetStudentKey('s'); assert.equal(book.records()[0].signature,'key-changed'); assert.equal(book.records()[0].official,false);
+  assert.equal(add('revoked',a).signature,'key-changed'); assert.equal(book.students()[0].publicKey,undefined);
+  add('b',b); assert.equal(book.records()[0].official,false);
+  assert.throws(()=>book.confirmStudentIdentity('s',a,identity(book.students()[0])),/변경/);
+  book.confirmStudentIdentity('s',b,identity(book.students()[0]));
+  add('unsigned',null);
+  assert.equal(book.records().find(r=>r.id==='b').official,true);
+  assert.equal(book.records().find(r=>r.id==='unsigned').official,false);
+  assert.deepEqual(book.students()[0].keyHistory.map(e=>e.action),['registered','identity-confirmed','revoked','registered','identity-confirmed']);
+  book.editStudent({id:'s',name:'변경',className:'1',number:'1'});
+  assert.equal(book.students()[0].identityConfirmation,undefined);
+  assert.equal(book.records().some(r=>r.official),false);
+});

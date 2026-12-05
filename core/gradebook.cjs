@@ -13,7 +13,11 @@ const promptGuard = (manifest, session) => Array.isArray(manifest.promptGuard) ?
 // SQLite aborts the transaction itself on errors such as a full disk, and a ROLLBACK
 // after that throws over the real cause. Roll back only when one is still open.
 function rollback(db) { try { db.exec('ROLLBACK'); } catch { /* already rolled back */ } }
-const identity = profile => JSON.stringify([profile.name, profile.className, profile.number]);
+const identity = profile => JSON.stringify([profile.name, profile.grade || '', profile.className, profile.number]);
+const keyHistory = student => Array.isArray(student?.keyHistory) ? student.keyHistory : [];
+const keyEvent = (student, action, publicKey) => [...keyHistory(student), { action, publicKey, at: new Date().toISOString() }];
+const revokedKey = (student, key) => keyHistory(student).some(event => event.action === 'revoked' && event.publicKey === key);
+const identityConfirmed = student => !!student?.publicKey && student.identityConfirmation?.publicKey === student.publicKey && student.identityConfirmation?.profile === identity(student);
 
 class Gradebook {
   constructor(filename, { shared = false } = {}) {
@@ -45,7 +49,7 @@ class Gradebook {
       this.db.exec('COMMIT');
     } catch (error) { rollback(this.db); throw error; }
   }
-  add(imported, workspaceId) {
+  add(imported, workspaceId, { requiresIdentityConfirmation = false } = {}) {
     const { session, manifest } = imported;
     if (session.workspace.id !== workspaceId) throw new Error('선택한 워크스페이스의 제출 파일이 아닙니다.');
     const duplicate = this.db.prepare('SELECT manifest FROM submissions WHERE id = ?').get(manifest.id);
@@ -58,17 +62,17 @@ class Gradebook {
     // The student's .classtime signing key (docs/FILE_FORMAT.md): the first key seen for a student ID is kept;
     // a submission signed with another key is still recorded, and marked so the teacher can see it.
     const signer = imported.signer || null;
-    const signature = !signer ? 'unsigned' : !stored?.publicKey || stored.publicKey === signer.publicKey ? 'signed' : 'key-changed';
+    const signature = !signer ? 'unsigned' : revokedKey(stored, signer.publicKey) || (stored?.publicKey && stored.publicKey !== signer.publicKey) ? 'key-changed' : 'signed';
     // New students are registered as soon as their first submission arrives; there is no approval step.
     this.db.exec('BEGIN IMMEDIATE');
     try {
-      if (!student) this.db.prepare('INSERT INTO students VALUES(?, ?, ?)').run(session.profile.id, JSON.stringify({ ...session.profile, ...(signer ? { publicKey: signer.publicKey } : {}) }), 'approved');
+      if (!student) this.db.prepare('INSERT INTO students VALUES(?, ?, ?)').run(session.profile.id, JSON.stringify({ ...session.profile, ...(signer ? { publicKey: signer.publicKey, keyHistory: keyEvent(null, 'registered', signer.publicKey) } : {}) }), 'approved');
       else {
-        const document = signer && !stored.publicKey ? JSON.stringify({ ...stored, publicKey: signer.publicKey }) : student.document;
+        const document = signer && signature === 'signed' && !stored.publicKey ? JSON.stringify({ ...stored, publicKey: signer.publicKey, keyHistory: keyEvent(stored, 'registered', signer.publicKey) }) : student.document;
         this.db.prepare("UPDATE students SET document = ?, status = 'approved' WHERE id = ?").run(document, student.id);
       }
       this.db.prepare('INSERT INTO submissions VALUES(?, ?, ?, ?, ?, ?, ?, NULL, ?)').run(manifest.id, session.profile.id,
-        session.profile.id, workspaceId, JSON.stringify(session), JSON.stringify({ ...manifest, signature, promptGuard: scanSubmission(session) }), new Date().toISOString(), 'pending-verification');
+        session.profile.id, workspaceId, JSON.stringify(session), JSON.stringify({ ...manifest, signature, signingPublicKey: signer?.publicKey || null, requiresIdentityConfirmation: requiresIdentityConfirmation === true, promptGuard: scanSubmission(session) }), new Date().toISOString(), 'pending-verification');
       this.db.exec('COMMIT');
     } catch (error) { rollback(this.db); throw error; }
     return { id: manifest.id, duplicate: false, signature };
@@ -85,17 +89,26 @@ class Gradebook {
    * write another student's ID into a file) count only while the student has no signed submission at all.
    */
   records() {
+    const students = new Map(this.students().map(student => [student.id, student]));
     const records = this.db.prepare('SELECT rowid AS sequence, id, profile_id AS profileId, student_id AS studentId, received_at AS receivedAt, score, status, document, manifest FROM submissions ORDER BY rowid DESC').all()
       .map(({ document, manifest, ...row }) => {
         const latest = this.latestVerification(row.id);
         const session = JSON.parse(document), stored = JSON.parse(manifest);
-        return { ...row, profile: session.profile, signature: stored.signature || 'unsigned', promptGuard: promptGuard(stored, session).length, summary: latest?.summary || null,
+        const student = students.get(row.studentId);
+        const key = stored.signingPublicKey ?? stored.metadata?.student?.publicKey;
+        const signature = key ? (student?.publicKey === key && !revokedKey(student, key) ? 'signed' : 'key-changed')
+          : stored.signature === 'signed' && keyHistory(student).some(event => event.action === 'revoked') ? 'key-changed' : stored.signature || 'unsigned';
+        const confirmed = signature === 'signed' && !!key && identityConfirmed(student) && identity(session.profile) === identity(student);
+        const identityPending = stored.requiresIdentityConfirmation === true && !confirmed;
+        return { ...row, profile: session.profile, signature, identityPending, identityConfirmed: confirmed, promptGuard: promptGuard(stored, session).length, summary: latest?.summary || null,
           criteria: latest?.criteria || null, previousScore: latest?.previousScore ?? null, scoreBreakdown: latest?.scoreBreakdown || null,
           problems: (latest?.problems || []).map(({ problemId, state, score, maxScore, error }) => ({ problemId, state: state || null, score, maxScore: maxScore ?? null, error: error || null })) };
       });
     const official = new Map();
     for (const record of records) {
-      if (!record.studentId) continue;
+      if (!record.studentId || record.identityPending || record.signature === 'key-changed') continue;
+      const student = students.get(record.studentId);
+      if (record.signature !== 'signed' && (student?.publicKey || keyHistory(student).some(event => event.action === 'revoked'))) continue;
       const chosen = official.get(record.studentId);
       if (!chosen || (chosen.signature !== 'signed' && record.signature === 'signed')) official.set(record.studentId, record);
     }
@@ -126,8 +139,11 @@ class Gradebook {
   editStudent(raw) {
     const checked = require('./learning.cjs').profile(raw);
     const previous = this.db.prepare('SELECT document FROM students WHERE id = ?').get(checked.id);
-    const publicKey = previous ? JSON.parse(previous.document).publicKey : undefined;
-    this.db.prepare('INSERT INTO students VALUES(?, ?, ?) ON CONFLICT(id) DO UPDATE SET document = excluded.document').run(checked.id, JSON.stringify({ ...checked, ...(publicKey ? { publicKey } : {}) }), 'approved');
+    const stored = previous ? JSON.parse(previous.document) : {};
+    const next = { ...stored, ...checked };
+    if (!checked.grade) delete next.grade;
+    if (identity(stored) !== identity(next)) delete next.identityConfirmation;
+    this.db.prepare('INSERT INTO students VALUES(?, ?, ?) ON CONFLICT(id) DO UPDATE SET document = excluded.document').run(checked.id, JSON.stringify(next), 'approved');
     return checked;
   }
   /**
@@ -139,9 +155,21 @@ class Gradebook {
     const row = this.db.prepare('SELECT document FROM students WHERE id = ?').get(id);
     if (!row) throw new Error('학생 기록이 없습니다.');
     const document = JSON.parse(row.document);
+    if (document.publicKey) document.keyHistory = keyEvent(document, 'revoked', document.publicKey);
     delete document.publicKey;
+    delete document.identityConfirmation;
     this.db.prepare('UPDATE students SET document = ? WHERE id = ?').run(JSON.stringify(document), id);
     return { id };
+  }
+  confirmStudentIdentity(id, expectedKey, expectedIdentity) {
+    const row = this.db.prepare('SELECT document FROM students WHERE id = ?').get(id);
+    if (!row) throw new Error('학생 기록이 없습니다.');
+    const document = JSON.parse(row.document);
+    if (!document.publicKey || document.publicKey !== expectedKey || identity(document) !== expectedIdentity) throw new Error('학생 정보 또는 서명 키가 변경되었습니다. 다시 확인하세요.');
+    document.identityConfirmation = { publicKey: expectedKey, profile: expectedIdentity, at: new Date().toISOString() };
+    document.keyHistory = keyEvent(document, 'identity-confirmed', expectedKey);
+    this.db.prepare('UPDATE students SET document = ? WHERE id = ?').run(JSON.stringify(document), id);
+    return { id, confirmed: true };
   }
   studentDeletionInfo(id) {
     const row = this.db.prepare('SELECT document FROM students WHERE id = ?').get(id);
@@ -337,4 +365,4 @@ function summarize(problems) {
   return { total: problems.length, attempted: problems.length - unattempted, correct, wrong, unattempted, unavailable: errors,
     maxScore: Math.round(problems.reduce((sum, r) => sum + (Number(r.maxScore) || 0), 0) * 100) / 100 };
 }
-module.exports = { Gradebook, verifySubmission, summarize };
+module.exports = { Gradebook, verifySubmission, summarize, identity };

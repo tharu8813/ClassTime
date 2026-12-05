@@ -345,6 +345,10 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
           submit: values => api.invoke('teacher:student-save', { id: student.id, ...values }) });
         if (saved !== null) await refresh();
       }, 'button subtle compact'));
+      if (student.publicKey && !student.identityConfirmation) tools.append(action('학생 본인·서명 키 확인', async () => {
+        const result = await api.invoke('teacher:student-key-reset', { id: student.id, op: 'confirm-identity' });
+        if (result?.confirmed) { await refresh(); toast('학생 본인과 현재 제출 서명 키를 확인했습니다.', 'success'); }
+      }, 'button subtle compact'));
       if (student.publicKey) tools.append(action('서명 키 재등록', async () => {
         const result = await api.invoke('teacher:student-key-reset', { id: student.id });
         if (result?.reset) { await refresh(); toast(`서명 키를 초기화했습니다. 다음 제출에서 새 키를 받습니다. 복구용 백업: ${result.backup}`, 'success'); }
@@ -357,6 +361,16 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
       if (!student.publicKey) {
         const tag = el('span', 'student-key-tag', '서명 키 없음');
         tag.title = '아직 서명된 제출을 받지 않았습니다. 학생이 지금 버전의 ClassTime으로 만든 제출 파일을 가져오면 자동으로 등록됩니다.';
+        nameCell.append(tag);
+      }
+      if (student.publicKey) {
+        const tag = el('span', 'student-key-tag', student.identityConfirmation ? '본인 확인 완료' : '본인 확인 대기');
+        tag.title = '평가 모드는 교사가 본인과 현재 서명 키를 확인해야 공식 성적에 반영됩니다.';
+        nameCell.append(tag);
+      }
+      if (student.keyHistory?.length) {
+        const tag = el('span', 'student-key-tag', `키 이력 ${student.keyHistory.length}건`);
+        tag.title = student.keyHistory.map(event => `${({registered:'등록',revoked:'폐기','identity-confirmed':'본인 확인'})[event.action] || event.action} · ${formatWhen(event.at)}`).join('\n');
         nameCell.append(tag);
       }
       const actionsCell = el('td'); actionsCell.append(tools);
@@ -412,7 +426,8 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
       badge(...(SIGNATURE[record.signature] || SIGNATURE.unsigned)),
       // Text aimed at an AI grader, or hidden control characters, in the student's work (core/ai-guard.cjs).
       // A newer unsigned / other-key submission does not replace the student's signed one in the grades.
-      ...(!record.official && record.signature !== 'signed' ? [badge('성적 미반영(서명 확인 제출 우선)', 'warn')] : []),
+      ...(record.identityPending ? [badge('본인 확인 대기 · 공식 성적 미반영', 'warn')] : []),
+       ...(!record.official && record.signature !== 'signed' ? [badge('성적 미반영(서명 확인 제출 우선)', 'warn')] : []),
       ...(record.promptGuard ? [badge(`AI 지시문·숨은 문자 의심 ${record.promptGuard}건`, 'danger')] : []),
       el('span', 'muted', formatWhen(record.receivedAt)));
     item.append(summary, el('p', 'gradebook-record-counts small-muted', counts(record.summary)));
