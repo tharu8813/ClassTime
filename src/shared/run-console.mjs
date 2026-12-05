@@ -3,6 +3,7 @@ import { el, action, clear } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 import { crashNote } from './check-result.mjs';
 import { sourcePath } from '../../core/runtime/source-location.mjs';
+import { isRunEvent, createRunEventCursor } from '../../core/runtime/run-event-contract.mjs';
 
 // R3 (docs/RUNTIME_DESIGN.md §3.7): the console panel as a terminal. Output streams in as the
 // program prints; the input line at the bottom sends a line on Enter (Ctrl+Z / Ctrl+D = end of
@@ -104,7 +105,7 @@ export function createRunConsole(host, api, hooks = {}) {
   host.append(root);
 
   let runId = null, size = 0, trimmed = false, running = false, starting = false, stopRequested = false, disposed = false, logTail = '';
-  let sourceContext = null;
+  let sourceContext = null, eventCursor = null;
   const early = [];              // events that arrived before run:start returned the runId
   const history = []; let historyIndex = 0;
 
@@ -187,9 +188,9 @@ export function createRunConsole(host, api, hooks = {}) {
   function setStatus(text, tone = '') { status.textContent = text; status.dataset.tone = tone; hooks.onStatus?.(text, tone); }
 
   function handle(event) {
-    if (disposed || (!starting && !runId)) return;
+    if (disposed || (!starting && !runId) || !isRunEvent(event)) return;
     if (!runId) { early.push(event); if (early.length > 500) early.shift(); return; }
-    if (event.runId !== runId) return;   // late output of an earlier run
+    if (!eventCursor?.accept(event)) return; // stale, duplicate or out-of-order event
     const { type, data } = event;
     if (type === 'build-start') setStatus('빌드 중…', 'warn');
     else if (type === 'build-output') write(`${data.text}\n`, 'build');
@@ -202,7 +203,7 @@ export function createRunConsole(host, api, hooks = {}) {
     else if (type === 'stdout') write(data.text, 'out');
     else if (type === 'stderr') write(data.text, 'err');
     else if (type === 'exit') {
-      runId = null;
+      runId = null; eventCursor = null;
       setRunning(false);
       const cpu = Number.isFinite(data.cpuMs) ? ` · CPU ${(data.cpuMs / 1000).toFixed(2)}초` : '';
       const note = data.reason === 'cpu-limit' && Number.isFinite(data.cpuLimitMs)
@@ -259,6 +260,7 @@ export function createRunConsole(host, api, hooks = {}) {
       const started = await api.start(settings);
       if (disposed) { await api.stop(started.runId).catch(() => {}); return; }
       runId = started.runId;
+      eventCursor = createRunEventCursor(runId);
       starting = false; setRunning(false);
       for (const event of early.splice(0)) handle(event);
       if (stopRequested && runId) await api.stop(runId).catch(() => {});
