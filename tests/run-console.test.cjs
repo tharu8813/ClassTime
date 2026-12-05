@@ -73,7 +73,8 @@ test('execution chrome stays active through startup and interactive execution, t
   global.document = { createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag) };
   const { createRunConsole } = await import('../src/shared/run-console.mjs');
   const active = []; let event, fail = false;
-  const panel = createRunConsole(new Element('div'), {
+  const host = new Element('div');
+  const panel = createRunConsole(host, {
     subscribe: callback => { event = callback; return () => {}; },
     start: async () => { if (fail) throw new Error('failed'); return { runId: 'r' }; },
     stop: async () => {}
@@ -84,6 +85,8 @@ test('execution chrome stays active through startup and interactive execution, t
   event({ runId: 'r', type: 'build-start', data: {} });
   event({ runId: 'r', type: 'started', data: {} });
   assert.deepEqual(active, [true]);
+  assert.equal(host.find(node => node.className === 'run-sys'), undefined, '실시간 실행 시작 시 안내문을 출력하지 않음');
+  assert.equal(host.find(node => node.className === 'run-input code-input').disabled, false);
   event({ runId: 'r', type: 'exit', data: { reason: 'normal', exitCode: 0 } });
   assert.deepEqual(active, [true, false]);
   fail = true; await panel.run();
