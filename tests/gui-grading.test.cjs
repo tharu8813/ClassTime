@@ -77,7 +77,7 @@ async function realDb(t, engine, schema) {
   assert.equal(inspected.ok, true, JSON.stringify(inspected.errors));
   const name = `classtime_test_c6_${engine}_${process.pid}`;
   t.after(() => dropDatabase(client, engine, name).catch(() => {}));
-  const service = createDbService({ userData: temp(t, 'ct-c6reg-'), client, dialog: { showMessageBox: async () => ({ response: 1 }) } });
+  const service = createDbService({ userData: temp(t, 'ct-c6reg-'), client, dialog: { showMessageBox: async () => ({ response: 0 }) } });
   return { name, structure: inspected.structure, service, drop: () => dropDatabase(client, engine, name) };
 }
 const SCENARIOS = (form, grid) => [
