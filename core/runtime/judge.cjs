@@ -4,7 +4,9 @@ const os = require('node:os');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { isDeepStrictEqual } = require('node:util');
-const { compare, judgeJava, runJava, scoreTests } = require('../java-engine.cjs');
+const { judgeJava, runJava } = require('../java-engine.cjs');
+const { compare, scoreTests } = require('./grading-rules.cjs');
+const { succeeded } = require('./process-outcome.cjs');
 const { DEFAULT_SETTINGS, isInternalSwing, validSourcePath } = require('../workspace.cjs');
 const { runInSandbox } = require('../windows-sandbox.cjs');
 const { createBuildCache, compileCsharp, resolveToolchain } = require('./build-cache.cjs');
@@ -17,7 +19,6 @@ const helpers = {
   csharp: path.join(__dirname, 'CSharpMethodCheck.cs')
 };
 const supportsGrading = language => LANGUAGES.includes(language);
-const succeeded = result => result.exitCode === 0 && !result.error && !result.timedOut && !result.overflow && !result.canceled && !result.memoryLimited;
 
 async function withBatch(options, tests, batch, use) {
   const { files, toolchains = {}, signal } = options;
