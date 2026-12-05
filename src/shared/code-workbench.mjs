@@ -1,7 +1,7 @@
 import { bindContextMenu, menuAction, buttonMenuAction, buttonMenuActions, copyMenuAction, textMenuActions, visibleText } from './context-menu.mjs';
 import { svgIcon } from './icons.mjs';
 import { el, action, clear, showError } from './dom.mjs';
-import { formatJava } from './java-format.mjs';
+import { formatJava, formatSafetyReason } from './java-format.mjs';
 import { readIdeSettings, writeIdeSettings, watchIdeSettings } from './ide-settings.mjs';
 import { applySyntaxTheme, editorOptionsFor, monacoLanguageId, resolveEditorStyle } from './editor-style.mjs';
 import { syntaxDiagnostics } from '../language-assist.mjs';
@@ -299,7 +299,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     disposables.push(monaco.languages.registerDefinitionProvider(languages[language] || monacoLanguageId(language), {
       provideDefinition(model, position, token) {
         const file = problem.files.find(item => models.get(item.id) === model);
-        if (!file) return [];
+        if (disposed || token?.isCancellationRequested || !file || fileLanguage(file) !== language) return [];
         const local = definitions(problem.files, file, model.getOffsetAt(position));
         if (service?.definition && (!local.length || service.isActive?.())) {
           return serviceDefinition(file, model, position, token, local);
@@ -404,7 +404,9 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   function format() {
     if (studentLocked || !selected || (!editable && selected.readOnly) || !formattable.has(language) || fileLanguage(selected, language) !== language) return;
     const model = editor.getModel(), original = model.getValue();
-    const formatted = formatJava(original, resolveEditorStyle(settings, language).tabSize);
+    const reason = formatSafetyReason(original, language);
+    if (reason) { report(reason, 'file', { tone: 'warn' }); return; }
+    const formatted = formatJava(original, resolveEditorStyle(settings, language).tabSize, language);
     if (original === formatted) return;
     editor.pushUndoStop?.();
     editor.executeEdits('classtime-format', [{ range: model.getFullModelRange(), text: formatted }]);
@@ -736,13 +738,17 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     return errors;
   }, /** Jump to a diagnostic (diagnostics tab / console links). */
   reveal(filePath, line, column = 1) {
-    const file = problem.files.find(f => f.path === filePath); if (!file) return false;
+    const file = problem.files.find(f => f.path === filePath);
+    if (disposed || !file || !Number.isSafeInteger(line) || line < 1) return false;
     select(file);
+    showTutorEditor();
     const model = editor.getModel();
     const safeLine = Math.max(1, Math.min(model?.getLineCount?.() ?? Number.MAX_SAFE_INTEGER, Number.isFinite(line) ? Math.trunc(line) : 1));
-    const safeColumn = Math.max(1, Math.min(model?.getLineMaxColumn?.(safeLine) ?? Number.MAX_SAFE_INTEGER, Number.isFinite(column) ? Math.trunc(column) : 1));
-    editor.setPosition?.({ lineNumber: safeLine, column: safeColumn });
-    editor.revealLineInCenter?.(safeLine);
+    const safeColumn = Math.max(1, Math.min(model?.getLineMaxColumn?.(safeLine) ?? Number.MAX_SAFE_INTEGER, Number.isSafeInteger(column) ? column : 1));
+    const requested = { lineNumber: safeLine, column: safeColumn };
+    const position = model?.validatePosition?.(requested) || requested;
+    editor.setPosition?.(position);
+    editor.revealLineInCenter?.(position.lineNumber);
     editor.focus?.();
     return true;
   }, dispose() {
