@@ -77,7 +77,7 @@ function typeRecord(file, next, language) {
 }
 function rewriteTypes(code, file, nextPath, types, language, warnings) {
   const original = mask(code, language);
-  const oldNs = namespaceFor(file.path, original, language);
+  const oldNs = file.id === null ? declaration(original, language) : namespaceFor(file.path, original, language);
   const newNs = nextNamespace(file.path, nextPath, oldNs, language);
   if (nextPath !== file.path) {
     code = setNamespace(code, language, language === 'java' ? declaration(original, language) : oldNs, newNs);
@@ -96,7 +96,10 @@ function rewriteTypes(code, file, nextPath, types, language, warnings) {
     const ambiguous = types.some(other => other !== t && other.oldName === t.oldName && other.oldNs !== t.oldNs && other.oldNs === oldNs);
     const simple = owner || exact || (!ambiguous && (same || wildcard));
     const used = new RegExp('(?<![\\w$.])' + esc(t.oldName) + '(?![\\w$])','u').test(original);
-    if (moved && t.oldNs) code = replaceWord(code, language, t.oldFull, t.newFull);
+    if (moved && t.oldNs) {
+      if (language === 'java' && !t.newNs && newNs && (exact || wildcard || same || original.includes(t.oldFull))) throw new Error('다른 패키지에서 참조하는 Java 클래스는 기본 패키지로 이동할 수 없습니다: ' + t.oldName);
+      code = replaceWord(code, language, t.oldFull, t.newFull);
+    }
     if (simple && moved && t.oldName !== t.newName) code = replaceWord(code, language, t.oldName, t.newName, true);
     if (!owner && simple && used && t.newNs !== newNs && !exact) {
       if (language === 'java' && !t.newNs) warnings.add('기본 패키지 클래스는 다른 패키지에서 import할 수 없습니다: ' + t.newName);
@@ -125,6 +128,7 @@ function rewritePython(code, mappings, warnings) {
     if (old.includes('.')) code = replaceWord(code, 'python', old, next);
     const oldDir = old.split('.').slice(0,-1).join('.'), newDir = next.split('.').slice(0,-1).join('.');
     const oldName = old.split('.').at(-1), newName = next.split('.').at(-1);
+    if (oldDir && !newDir) code = editCode(code,'python',new RegExp('\\bfrom\\s+'+esc(oldDir)+'\\s+import\\s+'+esc(oldName)+'(?![\\w.,])(?:\\s+as\\s+([\\w]+))?','g'),m=>'import '+next+' as '+(m[1]||oldName));
     if (oldDir && newDir) code = editCode(code,'python',new RegExp('\\bfrom\\s+'+esc(oldDir)+'\\s+import\\s+'+esc(oldName)+'(?![\\w.,])(?:\\s+as\\s+([\\w]+))?','g'),m=>'from '+(newDir||next)+' import '+(newDir?newName:oldName)+(m[1]||oldName!==newName?' as '+(m[1]||oldName):''));
   }
   return code;
@@ -182,8 +186,8 @@ export function planProjectRefactor(problem, target, destination, language) {
     if (typeof value !== 'string') return value;
     const exact=types.find(t=>t.oldFull===value);
     if (exact) return exact.newFull;
-    const matches=types.filter(t=>t.oldName===value);
-    return matches.length===1 ? matches[0].newName : value;
+    const matches=types.filter(t=>t.oldName===value && t.oldFull!==t.newFull);
+    return matches.length===1 ? (language === 'java' ? matches[0].newFull : matches[0].newName) : value;
   };
   const settings = {...problem.settings};
   if (settings.mainClass) settings.mainClass = renameType(settings.mainClass);
