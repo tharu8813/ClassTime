@@ -213,7 +213,7 @@ test('수업 패키지(.classtime)에 담은 DB 정의로 이 PC의 MySQL·SQL S
     assert.deepEqual(Object.values(made.counts), [2, 3]);
     const rows = await client.query(engine, { database: name, sql: `SELECT s.이름, d.학과명, s.재학, s.가입 FROM 학생 s LEFT JOIN 학과 d ON d.학과코드 = s.학과코드 ORDER BY s.학번` });
     assert.deepEqual(rows.results[0].rows, [['홍길동', '컴퓨터정보과', '1', '2024-03-02 13:05:00'], ['김철수', "전자'과", '1', '2024-03-01 00:00:00'], ['줄\n바꿈', null, '0', null]]);
-    assert.equal((await provisionDatabase(client, received)).ok, true, '다시 만들기(DB 초기화)');
+    assert.equal((await provisionDatabase(client, { ...received, replaceExisting: true })).ok, true, '다시 만들기(DB 초기화)');
     await dropDatabase(client, engine, name);
   }
 });
