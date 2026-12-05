@@ -24,7 +24,7 @@ const { JAVA_LAUNCHER, LAUNCHER_VERSION } = require('./java-launcher.cjs');
 
 const CACHE_VERSION = 4, BUILD_LIMIT = 60_000;
 const MEMORY = { javac: 768, python: 512, csharpCompile: 1024, gcc: 1024 };
-const LANGUAGES = new Set(['java', 'python', 'csharp', 'c', 'cpp']);
+const { supportsLanguage } = require('./language-contract.cjs');
 const NATIVE = new Set(['c', 'cpp']);
 const SOURCE = { c: /\.c$/i, cpp: /\.(cpp|cc|cxx|c\+\+)$/i };
 // Injected with -include into interactive runs only: Windows' CRT has no line buffering, so without it
@@ -146,7 +146,7 @@ function createBuildCache({ root }) {
    */
   function prepare(options) { return serialize(() => prepareBuild(options)); }
   async function prepareBuild({ owner, problemId, language, files, libraries = [], settings = {}, toolchains = {}, rebuild = false, batch, signal, csharpMethodsOnly = false, consoleShim = false, diagnosticsOnly = false }) {
-    if (!LANGUAGES.has(language)) throw new Error('실행 세션은 Java·Python·C#·C·C++를 지원합니다.');
+    if (!supportsLanguage(language)) throw new Error('실행 세션은 Java·Python·C#·C·C++를 지원합니다.');
     if (!Array.isArray(files) || !files.length || files.length > 100) throw new Error('소스 파일은 1~100개여야 합니다.');
     for (const file of files) {
       if (!validSourcePath(file.path) || file.path.split('/')[0].toLowerCase() === '.classtime') throw new Error(`잘못된 파일 경로: ${file.path}`);
