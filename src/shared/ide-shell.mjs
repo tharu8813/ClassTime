@@ -333,7 +333,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
   // markdown links and hint state) for code problems; quizzes can supply a separate copy.
   let statementContent = null, statementPopupContent = null, statementPopup = null;
   let statementPopupBody = null, statementPopupTitle = null, statementPopupOpen = false;
-  let statementDrag = null;
+  let statementDrag = null, statementResizeObserver = null;
   const statementDockTools = studentPane ? el('div', 'student-statement-tools') : null;
   const statementPopButton = studentPane ? el('button', 'button subtle compact', '팝업 창으로 보기') : null;
   if (statementPopButton) {
@@ -391,6 +391,10 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     });
     outer.append(statementPopup);
     window.addEventListener('resize', keepStatementInView);
+    if (typeof ResizeObserver === 'function') {
+      statementResizeObserver = new ResizeObserver(keepStatementInView);
+      statementResizeObserver.observe(statementPopup);
+    }
   }
   function renderStatementLocation() {
     clear(studentStatement);
@@ -810,6 +814,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     clearPanel(id) { const node = panelBodies.get(id); if (node) clear(node); return node; },
     dispose() {
       closeProblemStatement({ focus: false });
+      statementResizeObserver?.disconnect();
       statementPopup?.remove();
       globalThis.window?.removeEventListener?.('resize', keepStatementInView);
       stopSettings();
