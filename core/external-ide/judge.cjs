@@ -160,6 +160,14 @@ async function writeProject(dir, files, kind) {
  * @param tools    test seam: { javac, java, jdkHome, msbuild, csc, run, packageRoots, visible (GUI on the user's desktop) }
  */
 async function judgeExternal({ workspace, lesson, problem, files, tests, settings, toolchains = {}, db = null, signal, tools = {}, interactiveLaunch = null }) {
+  if (db?.withGradingLease) {
+    try {
+      return await db.withGradingLease(leased => judgeExternal({ workspace, lesson, problem, files, tests, settings, toolchains, db: leased, signal, tools, interactiveLaunch }));
+    } catch (error) {
+      if (error.code !== 'DB_BUSY' || interactiveLaunch) throw error;
+      return { passed: false, score: null, infrastructure: true, details: [], error: error.message };
+    }
+  }
   settings = { ...DEFAULT_SETTINGS, ...settings };
   const { kind, name, teacherPath } = layout(workspace, lesson, problem);
   if (!tools.manualRun && kind === 'visualstudio') {
@@ -187,7 +195,7 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
       const sources = files.filter(file => file.path.endsWith('.java') && folders.some(f => file.path.startsWith(`${f}/`)));
       const libraries = [];
       for (const id of problem.libraryIds || []) {
-        const lib = workspace.libraries.find(item => item.id === id); if (!lib) continue;
+        const lib = workspace.libraries.find(item => item.id === id); if (!lib) return { passed: false, score: null, infrastructure: true, details: [], error: '배포된 JAR 라이브러리를 찾지 못했습니다: ' + id, runtime: environment };
         const bytes = Buffer.from(lib.data, 'base64');
         if (createHash('sha256').update(bytes).digest('hex') !== lib.sha256) throw new Error('JAR 무결성 오류');
         const target = path.join(dir, 'classtime-lib', `${lib.id}.jar`); await fs.mkdir(path.dirname(target), { recursive: true }); await fs.writeFile(target, bytes);
@@ -243,7 +251,7 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
         await fs.writeFile(csproj, BOM + clean.csproj.replace(/\n/g, '\r\n'), 'utf8');
         for (const pkg of clean.packages) {
           const found = findPackage(pkg, { packageRoots: tools.packageRoots || [] });
-          if (!found) { warnings.push(`NuGet 패키지 ${pkg.id} ${pkg.version}을(를) 이 PC에서 찾지 못했습니다. Visual Studio에서 한 번 빌드(패키지 복원)한 뒤 다시 채점하세요.`); continue; }
+          if (!found) return { passed: false, score: null, infrastructure: true, details: [], error: `NuGet 패키지 ${pkg.id} ${pkg.version}을(를) 이 PC에서 찾지 못했습니다. 필요한 패키지를 준비한 뒤 다시 채점하세요.`, runtime: environment };
           const target = path.resolve(projectDir, ...pkg.hint.split(/[\\/]+/));
           if (!target.startsWith(path.resolve(dir) + path.sep)) continue;
           await fs.mkdir(path.dirname(target), { recursive: true }); await fs.copyFile(found, target);
