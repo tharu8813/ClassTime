@@ -26,6 +26,7 @@ function sanitizeConfig(config) {
  */
 function registerRunHandlers(ipcMain, { userData, getToolchains, resolve, canStart = () => {}, liveDiagnostics = false }) {
   const cache = createBuildCache({ root: path.join(userData, 'builds') });
+  const watchedSenders = new WeakSet();
   let sender = null, starting = false, clearingCache = false, diagnosis = null;
   const manager = createRunSessionManager({ cache, getToolchains,
     emit: event => { if (sender && !sender.isDestroyed?.()) sender.send('run:event', event); } });
@@ -61,15 +62,23 @@ function registerRunHandlers(ipcMain, { userData, getToolchains, resolve, canSta
       const request = await resolve(payload || {});
       canStart();
       if (!['java', 'python', 'csharp', 'c', 'cpp'].includes(request.language)) throw new Error('대화형 실행은 Java·Python·C#·C·C++ 문제에서 사용할 수 있습니다.');
+      // Retire the old run before changing the event destination.
+      await manager.stopAll();
       sender = event.sender;
+      const owner = sender;
+      if (owner && !watchedSenders.has(owner)) {
+        watchedSenders.add(owner);
+        owner.once?.('destroyed', () => { if (sender === owner) { sender = null; void manager.stopAll(); } });
+      }
       return await manager.start({ ...request, config: sanitizeConfig(payload?.config) });
     } finally {
       starting = false;
     }
   });
-  ipcMain.handle('run:input', (_event, p) => manager.input(String(p?.runId ?? ''), String(p?.text ?? '')));
-  ipcMain.handle('run:eof', (_event, p) => manager.eof(String(p?.runId ?? '')));
-  ipcMain.handle('run:stop', (_event, p) => manager.stop(p?.runId ? String(p.runId) : undefined));
+  const ownsRun = event => !!sender && event?.sender === sender;
+  ipcMain.handle('run:input', (event, p) => ownsRun(event) && manager.input(String(p?.runId ?? ''), String(p?.text ?? '')));
+  ipcMain.handle('run:eof', (event, p) => ownsRun(event) && manager.eof(String(p?.runId ?? '')));
+  ipcMain.handle('run:stop', (event, p) => ownsRun(event) && manager.stop(p?.runId ? String(p.runId) : undefined));
   // App settings › 저장 위치: the build cache (compiled programs of interactive runs) can be emptied.
   ipcMain.handle('run:cache-size', async () => ({ bytes: await cache.size() }));
   ipcMain.handle('run:cache-clear', async () => {

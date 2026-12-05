@@ -4,6 +4,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { StringDecoder } = require('node:string_decoder');
+const { inheritedEnvironment } = require('../process-environment.cjs');
 
 const CLI = Object.freeze({
   'claude-code-cli': Object.freeze({ binary: 'claude', label: 'Claude Code CLI' }),
@@ -178,10 +179,10 @@ async function complete({ provider, model, effort, system, messages, schema = nu
 }
 
 function cliEnvironment() {
-  const env = { ...process.env };
-  for (const key of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'OPENAI_API_KEY', 'GEMINI_API_KEY',
-    'GOOGLE_API_KEY', 'COPILOT_ALLOW_ALL', 'COPILOT_ASSISTED_APPROVAL']) delete env[key];
-  return env;
+  // The signed-in CLI still needs its normal profile/config directories; unrelated API keys,
+  // database credentials, runtime injection variables, and approval overrides are not inherited.
+  // This is environment minimization, NOT an OS filesystem/network sandbox.
+  return inheritedEnvironment(process.env, { login: true });
 }
 
 module.exports = { CLI, isInstalled, complete };

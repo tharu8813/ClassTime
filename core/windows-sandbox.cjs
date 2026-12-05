@@ -8,6 +8,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { spawn } = require('node:child_process');
 const { createHash } = require('node:crypto');
+const { inheritedEnvironment } = require('./process-environment.cjs');
 const { assertOfficialIsolation, isOfficialGrading, withSandboxHelper } = require('./official-security.cjs');
 const building = new Map();
 const LANGUAGES = new Set(['java', 'python', 'csharp', 'c', 'native']);
@@ -98,7 +99,7 @@ async function spawnInSandbox({ binary, args, cwd, roots, language, cpuTimeMs = 
   const files = await prepareRequest({ binary, args, cwd, roots, language, mode: 'interactive', isolation, limit: wallLimitMs, cpuTimeMs, memoryMb, consoleCodePage, helper });
   let child;
   try {
-    child = spawn(helper, [files.request, files.status], { cwd: files.metadata, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: process.env });
+    child = spawn(helper, [files.request, files.status], { cwd: files.metadata, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: inheritedEnvironment() });
   } catch (error) { await cleanup(files); throw error; }
   child.stdin.on('error', () => {});
   const stop = () => { try { fsSync.writeFileSync(files.cancel, 'cancel'); } catch {} };

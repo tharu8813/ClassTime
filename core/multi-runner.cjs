@@ -4,7 +4,8 @@ const fsSync = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { assertHostProcess } = require('./official-security.cjs');
+const { assertHostProcess, isOfficialGrading } = require('./official-security.cjs');
+const { inheritedEnvironment } = require('./process-environment.cjs');
 const { TextDecoder } = require('node:util');
 const { compareOutput } = require('./formats.cjs');
 const { LANGUAGES } = require('./course-v2.cjs');
@@ -16,7 +17,7 @@ function decodeOutput(buf) {
   catch { return process.platform === 'win32' ? new TextDecoder('euc-kr').decode(buf) : buf.toString('utf8'); }
 }
 function cleanEnv() {
-  const env = { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1', PYTHONDONTWRITEBYTECODE: '1',
+  const env = { ...(isOfficialGrading() ? inheritedEnvironment() : process.env), PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1', PYTHONDONTWRITEBYTECODE: '1',
     DOTNET_CLI_TELEMETRY_OPTOUT: '1', DOTNET_NOLOGO: '1', DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1',
     DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE: '1', DOTNET_MULTILEVEL_LOOKUP: '0' };
   delete env.JAVA_TOOL_OPTIONS; delete env.JDK_JAVA_OPTIONS; delete env._JAVA_OPTIONS;

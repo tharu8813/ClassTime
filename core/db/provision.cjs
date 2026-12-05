@@ -158,7 +158,15 @@ function schemaWarnings(engine, statements, structure) {
   return warnings;
 }
 
-function checkName(name) { if (!NAME.test(name || '')) throw new Error('DB 이름은 문자·숫자·밑줄 64자 이내로 정하세요.'); }
+const SYSTEM_DATABASES = {
+  mysql: new Set(['mysql', 'sys', 'information_schema', 'performance_schema', 'ndbinfo']),
+  mssql: new Set(['master', 'model', 'msdb', 'tempdb', 'distribution', 'mssqlsystemresource'])
+};
+function assertProblemDatabase(engine, name) {
+  if (!Object.hasOwn(SYSTEM_DATABASES, engine)) throw new Error('지원하지 않는 DB입니다.');
+  if (typeof name !== 'string' || !NAME.test(name)) throw new Error('DB 이름은 문자·숫자·밑줄 64자 이내로 정하세요.');
+  if (SYSTEM_DATABASES[engine].has(name.toLowerCase())) throw new Error('시스템 DB는 수업 DB로 사용할 수 없습니다.');
+}
 
 /**
  * Run the DDL in a temporary database and return the structure the server built.
@@ -190,7 +198,7 @@ async function inspectSchema(client, { engine, schema }) {
  * removed. Returns { ok, counts } or { ok:false, message, errors }.
  */
 async function provisionDatabase(client, { engine, name, schema, structure, data }) {
-  checkName(name);
+  assertProblemDatabase(engine, name);
   const checked = checkSchemaScript(engine, schema);
   if (checked.errors.length) return { ok: false, message: 'DB 정의 쿼리에 허용되지 않는 문이 있습니다.', errors: checked.errors };
   const { validateDatabase, insertionOrder } = await loadData();
@@ -212,7 +220,7 @@ async function provisionDatabase(client, { engine, name, schema, structure, data
 }
 
 async function databaseExists(client, engine, name) {
-  checkName(name);
+  assertProblemDatabase(engine, name);
   const result = await client.query(engine, { database: engine === 'mssql' ? 'master' : null,
     sql: engine === 'mysql' ? `SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ${quoteText('mysql', name)}` : `SELECT name FROM sys.databases WHERE name = ${quoteText('mssql', name)}` });
   if (!result.ok) throw new Error(result.error?.message || 'DB 목록을 읽지 못했습니다.');
@@ -220,8 +228,8 @@ async function databaseExists(client, engine, name) {
 }
 
 async function dropDatabase(client, engine, name) {
-  checkName(name);
+  assertProblemDatabase(engine, name);
   return client.execute(engine, { database: engine === 'mssql' ? 'master' : null, statements: [dropDatabaseStatement(engine, name)] });
 }
 
-module.exports = { inspectSchema, provisionDatabase, introspect, databaseExists, dropDatabase, insertStatements, familyOf };
+module.exports = { inspectSchema, provisionDatabase, introspect, databaseExists, dropDatabase, insertStatements, familyOf, assertProblemDatabase };

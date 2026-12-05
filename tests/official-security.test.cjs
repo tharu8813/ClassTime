@@ -47,7 +47,7 @@ test('교사 IPC는 등록된 교사 최상위 문서에서만 실행', async ()
   const teacher = { mainFrame }, preview = { mainFrame: { url: 'classtime://app/src/student.html' } };
   const trusted = new WeakSet([teacher]);
   const guarded = guardTeacherIpc(ipc, 'teacher', trusted);
-  for (const name of ['teacher:gradebook', 'workspace:save', 'db:provision', 'ai:agent-send']) {
+  for (const name of ['teacher:gradebook', 'workspace:save', 'db:provision', 'ai:agent-send', 'run:start', 'run:input', 'run:stop']) {
     guarded.handle(name, () => 'allowed');
     const invoke = handlers.get(name);
     assert.equal(invoke({ sender: teacher, senderFrame: mainFrame }), 'allowed');
@@ -59,6 +59,8 @@ test('교사 IPC는 등록된 교사 최상위 문서에서만 실행', async ()
   }
   guardTeacherIpc(ipc, 'student', trusted).handle('teacher:gradebook', () => 'bad');
   assert.throws(() => handlers.get('teacher:gradebook')({ sender: teacher, senderFrame: mainFrame }), /승인된 창/);
+  guardTeacherIpc(ipc, 'student', trusted).handle('run:start', () => 'student run');
+  assert.equal(handlers.get('run:start')({ sender: preview, senderFrame: preview.mainFrame }), 'student run');
   guarded.handle('preview:check', () => 'preview');
   assert.equal(handlers.get('preview:check')({ sender: preview, senderFrame: preview.mainFrame }), 'preview');
 });

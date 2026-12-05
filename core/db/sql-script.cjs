@@ -26,6 +26,8 @@ function splitStatements(engine, script) {
       current += ' '; i = stop; continue;
     }
     if (c === '/' && next === '*') { // block comment
+      // MySQL executable/version comments are not ordinary comments; do not silently turn them into trusted SQL.
+      // They are removed with other comments before forwarding checked statements.
       const end = script.indexOf('*/', i + 2); const stop = end < 0 ? script.length : end + 2;
       line += (script.slice(i, stop).match(/\n/g) || []).length; current += ' '; i = stop; continue;
     }
@@ -59,6 +61,10 @@ const ALLOWED = [
   /^insert\s+into\b/i, /^set\s+(?:names|foreign_key_checks|ansi_nulls|quoted_identifier)\b/i
 ];
 const FORBIDDEN = [
+  [/\b(?:revert|impersonate)\b/i, '실행 권한 전환'],
+  [/\buse\s+|\b(?:create|alter|drop)\s+(?:database|schema)\b/i, '다른 DB 또는 서버 변경'],
+  [/\b(?:set\s+global|set\s+persist|set\s+session\s+sql_mode|kill|install\s+plugin|uninstall\s+plugin)\b/i, '서버 설정 변경'],
+  [/\bset\s+@@/i, '서버·세션 시스템 변수 변경'],
   [/\b(?:exec|execute)\b/i, 'EXEC'], [/\bxp_\w*/i, '확장 저장 프로시저(xp_)'],
   [/\bopen(?:rowset|datasource|query|xml)\b/i, '외부 데이터 접근'], [/\bbulk\b/i, 'BULK'], [/\bload\s+data\b/i, 'LOAD DATA'],
   [/\bload_file\b/i, 'LOAD_FILE'], [/\binto\s+(?:out|dump)file\b/i, '파일 쓰기'], [/\bshutdown\b/i, 'SHUTDOWN'],

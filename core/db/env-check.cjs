@@ -9,6 +9,7 @@
 const path = require('node:path');
 const net = require('node:net');
 const { execFile } = require('node:child_process');
+const { inheritedEnvironment } = require('../process-environment.cjs');
 
 const COMPETITION = Object.freeze({
   mssql: { instance: 'SQLEXPRESS', user: 'sa', password: '1234', version: '16.' },
@@ -20,7 +21,7 @@ function runPowerShell(script, env = {}, timeout = 30_000) {
   const systemRoot = process.env.SystemRoot || 'C:\\Windows';
   const exe = path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   return new Promise(resolve => execFile(exe, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
-    { windowsHide: true, timeout, maxBuffer: 2_000_000, encoding: 'utf8', env: { ...process.env, ...env } },
+    { windowsHide: true, timeout, maxBuffer: 2_000_000, encoding: 'utf8', env: { ...inheritedEnvironment(), ...env } },
     (error, stdout, stderr) => resolve({ ok: !error, stdout: String(stdout || ''), stderr: String(stderr || error?.message || '') })));
 }
 function parseJson(text) {
@@ -168,8 +169,8 @@ function mysqlGreeting(host, port, timeout = 3000) {
   });
 }
 function mysqlLogin(client, { host, port, user, password }, timeout = 15_000) {
-  return new Promise(resolve => execFile(client, ['--protocol=TCP', '-h', host, '-P', String(port), '-u', user, '--connect-timeout=5', '-N', '-B', '-e', 'SELECT VERSION()'],
-    { windowsHide: true, timeout, encoding: 'utf8', env: { ...process.env, MYSQL_PWD: password } },
+  return new Promise(resolve => execFile(client, ['--no-defaults', '--binary-mode', '--local-infile=0', '--skip-reconnect', '--protocol=TCP', '-h', host, '-P', String(port), '-u', user, '--connect-timeout=5', '-N', '-B', '-e', 'SELECT VERSION()'],
+    { windowsHide: true, timeout, encoding: 'utf8', env: { ...inheritedEnvironment(), MYSQL_PWD: password } },
     (error, stdout, stderr) => {
       if (!error) return resolve({ ok: true, version: String(stdout).trim() });
       const text = String(stderr || error.message);

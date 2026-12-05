@@ -294,18 +294,28 @@ internal static class ClassTimeSandbox {
                 cpuLimited=cpuLimitMs>0&&cpuMs>=cpuLimitMs;
                 if(canceled||timedOut||cpuLimited){TerminateJobObject(job,124);WaitForSingleObject(process.process,5000);break;}
             }
+            uint exit;Check(GetExitCodeProcess(process.process,out exit));
+            // A student process can exit while descendants are still alive. Stop the entire job
+            // before publishing completion or revoking temporary ACLs and drive aliases.
+            Check(TerminateJobObject(job,124));
             Accounting final;
-            if(QueryInformationJobObject(job,1,out final,(uint)Marshal.SizeOf(typeof(Accounting)),IntPtr.Zero))cpuMs=(final.userTime+final.kernelTime)/10000;
+            DateTime cleanupDeadline=DateTime.UtcNow.AddSeconds(5);
+            while(true) {
+                Check(QueryInformationJobObject(job,1,out final,(uint)Marshal.SizeOf(typeof(Accounting)),IntPtr.Zero));
+                if(final.activeProcesses==0)break;
+                if(DateTime.UtcNow>=cleanupDeadline)throw new Exception("Sandbox child processes did not terminate");
+                Thread.Sleep(25);
+            }
+            cpuMs=(final.userTime+final.kernelTime)/10000;
             Limits usage; long peakMb=0;
             if(QueryInformationJobObject(job,9,out usage,(uint)Marshal.SizeOf(typeof(Limits)),IntPtr.Zero))peakMb=(long)(usage.peakJob.ToUInt64()/(1024UL*1024UL));
-            uint exit;Check(GetExitCodeProcess(process.process,out exit));
             bool memoryLimited=exit!=0&&peakMb>=memoryMb*97/100;
             File.WriteAllText(statusFile,new JavaScriptSerializer().Serialize(new { created=true, exitCode=exit, timedOut=timedOut, canceled=canceled,
                 cpuLimited=cpuLimited, memoryLimited=memoryLimited, cpuMs=cpuMs, peakMemoryMb=peakMb, mode=mode, isolation=isolation }),Encoding.UTF8);
             return unchecked((int)exit);
         } finally {
             if(process.process!=IntPtr.Zero&&!assigned)TerminateProcess(process.process,125);
-            if(job!=IntPtr.Zero)CloseHandle(job);
+            if(job!=IntPtr.Zero){TerminateJobObject(job,125);CloseHandle(job);}
             if(desktop!=IntPtr.Zero)CloseDesktop(desktop);
             if(lowToken!=IntPtr.Zero)CloseHandle(lowToken);if(lowSid!=IntPtr.Zero)LocalFree(lowSid);
             if(process.thread!=IntPtr.Zero)CloseHandle(process.thread);if(process.process!=IntPtr.Zero)CloseHandle(process.process);

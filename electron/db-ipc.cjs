@@ -11,7 +11,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { createDbClient } = require('../core/db/connection.cjs');
-const { inspectSchema, provisionDatabase, databaseExists } = require('../core/db/provision.cjs');
+const { inspectSchema, provisionDatabase, databaseExists, assertProblemDatabase } = require('../core/db/provision.cjs');
 const { exploreDatabase, readTable, runConsole } = require('../core/db/console.cjs');
 const { readWorkbook } = require('../core/db/xlsx.cjs');
 const { writeAtomic } = require('../core/atomic-file.cjs');
@@ -61,6 +61,7 @@ function createDbService({ userData, dialog, client = createDbClient(), log = ()
   function forProblem(definition) {
     const engine = engineOf(definition?.engine), database = String(definition?.name || '');
     if (!database) throw new Error('이 문제에는 DB 이름이 없습니다. 교사에게 문의하세요.');
+    assertProblemDatabase(engine, database);
     const ready = !!definition.structure?.tables?.length;
     const notReady = () => { throw new Error('교사가 이 문제의 DB 정의(구조 확인)를 아직 마치지 않았습니다.'); };
     return {

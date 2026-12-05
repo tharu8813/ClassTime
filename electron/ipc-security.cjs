@@ -2,8 +2,11 @@
 // Preload allowlists are convenience, not authorization. Trust the app's fixed build role,
 // a main-process registered WebContents, and its top-level teacher document.
 const { appPageUrl } = require('./app-page.cjs');
-function teacherChannel(channel) {
-  return /^(teacher:|workspace:|db:|ai:agent-)/.test(channel) || channel === 'ai:author' || channel === 'ai:cancel';
+function teacherChannel(channel, role) {
+  // run:* is shared by the installed student app, but in the teacher app its resolver
+  // can load the teacher reference solution. Preview uses preview:run/check instead.
+  return /^(teacher:|workspace:|db:|ai:agent-)/.test(channel) || channel === 'ai:author' || channel === 'ai:cancel'
+    || (role === 'teacher' && channel.startsWith('run:'));
 }
 function assertTeacherCaller(event, role, trusted) {
   if (role !== 'teacher' || !event?.sender || !trusted.has(event.sender)
@@ -20,7 +23,7 @@ function assertTeacherCaller(event, role, trusted) {
 function guardTeacherIpc(ipc, role, trusted) {
   return new Proxy(ipc, { get(target, key) {
     if (key === 'handle') return (channel, handler) => target.handle(channel, (event, ...args) => {
-      if (teacherChannel(channel)) assertTeacherCaller(event, role, trusted);
+      if (teacherChannel(channel, role)) assertTeacherCaller(event, role, trusted);
       return handler(event, ...args);
     });
     const value = Reflect.get(target, key);

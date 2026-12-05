@@ -7,6 +7,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 const { spawn } = require('node:child_process');
+const { inheritedEnvironment } = require('../process-environment.cjs');
 const { COMPETITION, runPowerShell, findMysqlClient } = require('./env-check.cjs');
 
 const DEFAULT_CONNECTIONS = Object.freeze({
@@ -151,10 +152,10 @@ function createDbClient({ platform = process.platform, powershell = runPowerShel
     mysqlClient ??= await locateMysql();
     if (!mysqlClient) throw new Error('MySQL 클라이언트(mysql.exe)를 찾지 못했습니다. MySQL Server가 설치되어 있는지 확인하세요.');
     const c = conn('mysql');
-    const args = ['--protocol=TCP', '-h', c.host, '-P', String(c.port), '-u', c.user, '--default-character-set=utf8mb4', '--connect-timeout=10',
+    const args = ['--no-defaults', '--binary-mode', '--local-infile=0', '--skip-reconnect', '--protocol=TCP', '-h', c.host, '-P', String(c.port), '-u', c.user, '--default-character-set=utf8mb4', '--connect-timeout=10',
       ...(xml ? ['--xml'] : ['-B']), ...(database ? ["-D", database] : []), ...(execute ? ["--column-type-info", "-e", execute] : [])];
     return new Promise((resolve, reject) => {
-      const child = spawn(mysqlClient, args, { windowsHide: true, env: { ...process.env, MYSQL_PWD: c.password || '' } });
+      const child = spawn(mysqlClient, args, { windowsHide: true, env: { ...inheritedEnvironment(), MYSQL_PWD: c.password || '' } });
       const out = [], err = [];
       let timedOut = false;
       const timer = setTimeout(() => { timedOut = true; child.kill(); }, timeout);
