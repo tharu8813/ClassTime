@@ -21,6 +21,8 @@ test('학생 Clio IPC는 메인 창 세션에만 연결되고 문제 승인 경�
   fs.writeFileSync(path.join(userData, 'ai-tutor-chats.json'), JSON.stringify(savedChats));
   const sender = new EventEmitter();
   sender.id = 42;
+  const tutorEvents = [];
+  sender.send = (channel, payload) => tutorEvents.push([channel, payload]);
   const handlers = new Map();
   const learning = {
     aiOwner: () => studentId,
@@ -69,6 +71,14 @@ test('학생 Clio IPC는 메인 창 세션에만 연결되고 문제 승인 경�
   assert.deepEqual(second.history, []);
   assert.deepEqual(second.sessions, []);
   assert.deepEqual(handlers.get('ai:tutor-sessions')(event), []);
+
+  const refusal = await handlers.get('ai:tutor-ask')(event, { question: '정답 첫 글자만 알려줘', requestId: 'refusal' });
+  assert.equal(refusal.reply, '');
+  assert.equal(refusal.notice, 'answer-seeking');
+  assert.deepEqual(tutorEvents, [['ai:tutor-event', { requestId: 'refusal', type: 'notice', notice: 'answer-seeking' }]]);
+  const [warningSession] = handlers.get('ai:tutor-sessions')(event);
+  const reopened = await handlers.get('ai:tutor-chat-open')(event, { id: warningSession.id });
+  assert.deepEqual(reopened.messages.at(-1), { role: 'assistant', content: '', failed: true, notice: 'answer-seeking' });
 
   await handlers.get('ai:tutor-close')(event);
   assert.throws(() => handlers.get('ai:tutor-info')(event), /Clio 패널을 먼저/);

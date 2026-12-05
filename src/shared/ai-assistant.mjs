@@ -664,6 +664,9 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
         if (body.lastChild !== thinking) body.append(thinking);
         scroll();
       },
+      localModelLoading(loading) {
+        thinking.firstChild.textContent = loading ? '로컬 AI 모델을 불러오는 중…' : '답변을 작성하고 있습니다…';
+      },
       preparing(activity) {
         if (activity === 'question') thinking.firstChild.textContent = '질문 작성 중…';
         else if (activity.startsWith('create_')) thinking.firstChild.textContent = progressText(activity, 'working');
@@ -893,6 +896,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
   const unsubscribe = api.onAiAgentEvent?.(async event => {
     if (!turn) return;
     if (event.type === 'thinking') { steeringOpen = event.steeringOpen !== false; turn.thinking(); }
+    else if (event.type === 'local-model-loading') turn.localModelLoading(event.loading);
     else if (event.type === 'preparing') turn.preparing(event.activity);
     else if (event.type === 'guidance') turn.guidance(event);
     else if (event.type === 'context') { paintContext(event); if (event.compressed) turn.compressedNote(); }

@@ -41,3 +41,27 @@ test('학교 Workers AI 설정은 학생에게 키를 노출하지 않고 인증
   })).status, 400);
   assert.equal(calls.length, 1);
 });
+
+test('학교 Workers AI는 한 번 호출해 응답 조각을 전달하고 완료된 JSON을 읽는다', async () => {
+  const { default: worker } = await import('../cloudflare/worker.mjs');
+  const drafts = [];
+  let calls = 0;
+  const env = { CLASSROOM_KEY: key, AI: { async run(_model, input) {
+    calls++;
+    assert.equal(input.stream, true);
+    assert.equal(input.response_format, undefined);
+    assert.match(input.messages[0].content, /JSON object matching this schema/);
+    return new Response('data: {"response":"{\\"reply\\":"}\n\ndata: {"response":"\\"힌트\\"}"}\n\ndata: [DONE]\n\n').body;
+  } } };
+  const config = cloudflare.readConfig(endpoint, key);
+  const request = { system: 'Clio', messages: [{ role: 'user', content: '도와주세요' }],
+    schema: { type: 'object' }, onText: text => drafts.push(text) };
+  const answer = await cloudflare.complete(config, request, (url, options) => worker.fetch(new Request(url, options), env));
+  assert.deepEqual(drafts, ['{"reply":', '{"reply":"힌트"}']);
+  assert.deepEqual(answer.json, { reply: '힌트' });
+  assert.equal(calls, 1);
+
+  const legacy = await cloudflare.complete(config, request,
+    async () => Response.json({ model: 'legacy', text: '{"reply":"이전 배포본"}' }));
+  assert.deepEqual(legacy.json, { reply: '이전 배포본' });
+});

@@ -7,7 +7,12 @@ const MAX_MESSAGES = 40;
 const MAX_CHARS = 8000;
 const MAX_ENTRIES = 181; // 16 rounds of up to 11 entries, plus 5 extra instructions
 const OWNER = /^(teacher|student:[0-9a-f-]{36})$/;
-const NOTICES = Object.freeze(['answer-seeking']);
+const NOTICES = Object.freeze(['answer-seeking', 'no-reply', 'code-action-failed']);
+const LEGACY_TUTOR_WARNINGS = new Map([
+  ['이번에는 바로 도움이 될 답변을 만들지 못했어요. 막힌 부분이나 오류 메시지가 있으면 그 지점부터 같이 볼게요.', 'no-reply'],
+  ['이번에는 코드에 붙일 메모를 만들지 못했어요.', 'code-action-failed'],
+  ['지금은 요청한 코드 동작을 완료하지 못했어요.', 'code-action-failed']
+]);
 
 function cleanText(value, max = MAX_CHARS) {
   const text = String(value ?? '').slice(0, max);
@@ -50,13 +55,13 @@ function normalizeEntry(entry) {
 function normalizeMessage(message) {
   if (!message || (message.role !== 'user' && message.role !== 'assistant')) return null;
   const content = cleanText(message.content);
-  if (!content) return null;
+  const notice = message.role === 'assistant' && NOTICES.includes(message.notice) ? message.notice : null;
+  if (!content && !notice) return null;
   const result = { role: message.role, content };
   if (message.role === 'assistant') {
     if (typeof message.turnId === 'string' && message.turnId) result.turnId = cleanText(message.turnId, 150);
-    if (message.failed === true) result.failed = true;
-    // A callout the student chat shows above the reply (core/ai/tutor-guard.cjs ANSWER_NOTICE).
-    if (NOTICES.includes(message.notice)) result.notice = message.notice;
+    if (message.failed === true || !content) result.failed = true;
+    if (notice) result.notice = notice;
     if (Number.isSafeInteger(message.checkpoint) && message.checkpoint > 0) result.checkpoint = message.checkpoint;
     if (message.outcome && typeof message.outcome === 'object') {
       result.outcome = {};
@@ -73,13 +78,19 @@ function normalizeMessage(message) {
 
 function normalizeSession(session, now) {
   if (!session || typeof session.id !== 'string' || !session.id) return null;
-  const messages = (Array.isArray(session.messages) ? session.messages : []).map(normalizeMessage).filter(Boolean).slice(-MAX_MESSAGES);
+  const workspaceId = typeof session.workspaceId === 'string' && cleanText(session.workspaceId, 150);
+  const messages = (Array.isArray(session.messages) ? session.messages : []).map(message => {
+    if (workspaceId && workspaceId.startsWith('tutor:') && message?.role === 'assistant') {
+      const notice = LEGACY_TUTOR_WARNINGS.get(message.content);
+      if (notice) return normalizeMessage({ role: 'assistant', content: '', notice: message.notice === 'answer-seeking' ? message.notice : notice });
+    }
+    return normalizeMessage(message);
+  }).filter(Boolean).slice(-MAX_MESSAGES);
   if (!messages.length) return null;
   const updatedAt = Number(session.updatedAt);
   if (!Number.isFinite(updatedAt) || updatedAt > now + 60_000 || updatedAt < now - KEEP_MS) return null;
   const first = messages.find(message => message.role === 'user');
   const title = cleanText(session.title, 80) || cleanText(String(first?.content || '').replace(/\s+/g, ' '), 40) || '새 대화';
-  const workspaceId = typeof session.workspaceId === 'string' && cleanText(session.workspaceId, 150);
   return { id: session.id, title, updatedAt, messages, ...(workspaceId ? { workspaceId } : {}) };
 }
 

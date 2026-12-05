@@ -38,20 +38,28 @@ export default {
     }
     let body;
     try { body = await readBody(request); } catch { return reply({ error: 'invalid_body' }, 400); }
-    const { messages, schema, maxTokens } = body || {};
+    const { messages, schema, maxTokens, stream = false } = body || {};
     if (!Array.isArray(messages) || messages.length < 2 || messages.length > 50 ||
       !messages.every((message, index) => message && typeof message.content === 'string' &&
         (index === 0 ? message.role === 'system' : ['user', 'assistant'].includes(message.role))) ||
       (schema != null && (typeof schema !== 'object' || Array.isArray(schema))) ||
-      !Number.isSafeInteger(maxTokens) || maxTokens < 1) {
+      typeof stream !== 'boolean' || !Number.isSafeInteger(maxTokens) || maxTokens < 1) {
       return reply({ error: 'invalid_request' }, 400);
     }
     try {
+      const modelMessages = messages.map(({ role, content }) => ({ role, content }));
+      if (stream && schema) {
+        // Workers AI JSON Mode only works with a buffered response.
+        modelMessages[0].content += '\n\nReturn only a single JSON object matching this schema. Do not use Markdown fences.\n' + JSON.stringify(schema);
+      }
       const result = await env.AI.run(MODEL, {
-        messages: messages.map(({ role, content }) => ({ role, content })),
+        messages: modelMessages,
         max_tokens: Math.min(maxTokens, MAX_OUTPUT_TOKENS),
-        ...(schema ? { response_format: { type: 'json_schema', json_schema: schema } } : {})
+        ...(stream ? { stream: true } : schema ? { response_format: { type: 'json_schema', json_schema: schema } } : {})
       });
+      if (stream && result instanceof ReadableStream) {
+        return new Response(result, { headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' } });
+      }
       const text = result?.response;
       if (typeof text !== 'string' && !(schema && text && typeof text === 'object')) return reply({ error: 'invalid_response' }, 502);
       return reply({ text: typeof text === 'string' ? text : JSON.stringify(text), model: MODEL });

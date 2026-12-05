@@ -449,13 +449,20 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
           send({ type: 'context', compressed: true, ...contextUsage.usage(history) });
         }
         const sections = Array.isArray(p?.sections) ? p.sections.filter(id => typeof id === 'string') : undefined;
+        let showLocalLoading = target.provider === 'ollama';
         const result = await agent.runAgent({
           workspace: p?.workspace, activeProblemId: typeof p?.activeProblemId === 'string' ? p.activeProblemId : null,
           history, message: p?.message, signal, emit: send, plan: p?.plan === true,
           takeGuidance: () => guidance.splice(0),
           focus: { sections, mentions: Array.isArray(p?.mentions) ? p.mentions : [], restrictEdits: p?.restrictEdits !== false },
           getMode: () => session.mode,
-          run: request => runModel(service, target, { ...request, signal }),
+          run: request => {
+            if (!showLocalLoading) return runModel(service, target, { ...request, signal });
+            showLocalLoading = false;
+            send({ type: 'local-model-loading', loading: true });
+            return runModel(service, target, { ...request, signal,
+              onStreamStart: () => send({ type: 'local-model-loading', loading: false }) });
+          },
           approve: step => waitForRenderer('approve', step.id),
           answer: async batch => {
             const entry = { type: 'qa', questions: batch.questions };
@@ -715,19 +722,22 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
         onNotice: notice => emitTutor({ type: 'notice', notice })
       });
       controller.signal.throwIfAborted();
+      const failed = !!answer.blocked || !answer.reply;
       tutor.messages.push({ role: 'user', content: question.trim() }, {
-        role: 'assistant', content: answer.reply, ...(answer.blocked ? { failed: true } : {}), ...(answer.notice ? { notice: answer.notice } : {})
+        role: 'assistant', content: answer.reply, ...(failed ? { failed: true } : {}), ...(answer.notice ? { notice: answer.notice } : {})
       });
       const chatId = tutor.chatId || randomUUID();
       tutorChatDoc = chats.upsert(tutorChatDoc, {
         owner: tutor.owner, id: chatId, workspaceId: tutor.scope,
-        user: question.trim(), assistant: answer.reply, failed: !!answer.blocked, notice: answer.notice
+        user: question.trim(), assistant: answer.reply, failed, notice: answer.notice
       });
       tutor.chatId = chatId;
       tutor.history = contextUsage.compressHistory(chats.modelHistory(tutor.messages)).history;
       await persistTutorChats();
       // The question and the reply go into the problem's learning timeline, which the student and teacher can review.
-      learning?.recordAi(tutor.problemId, { title: answer.blocked ? 'AI 질문 (보내지 않음)' : 'AI 질문', text: `질문:\n${question.trim().slice(0, 2000)}\n\nAI 도우미:\n${answer.reply}` });
+      const warning = answer.notice === guard.ANSWER_NOTICE ? '정답은 알려 드릴 수 없어요'
+        : answer.notice === guard.CODE_ACTION_NOTICE ? '요청한 코드 동작을 완료하지 못했어요' : 'Clio가 답변을 만들지 못했어요';
+      learning?.recordAi(tutor.problemId, { title: answer.blocked ? 'AI 질문 (보내지 않음)' : 'AI 질문', text: `질문:\n${question.trim().slice(0, 2000)}\n\nAI 도우미:\n${answer.reply || warning}` });
       return { ...answer, context: tutorUsage(tutor, item) };
     } catch (error) {
       if (controller.signal.aborted) throw new Error('AI 요청을 취소했습니다.');

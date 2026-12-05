@@ -159,6 +159,7 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
     if (channel === 'ai:tutor-ask') {
       assert.equal(flushed, true);
       if (answerGate) await answerGate;
+      if (payload.question === '힌트를 받을 수 있을까요?') return { reply: '', notice: 'no-reply' };
       return { reply: '입력을 먼저 확인해 보세요.\n다음 줄은 그대로 보여요.\n\n- **변수**를 확인해요.\n- `add()`를 살펴봐요.', highlights: [focus], comments: comment ? [comment] : [], context: { used: 100, budget: 12000 } };
     }
     if (channel === 'ai:tutor-sessions') return [
@@ -311,7 +312,11 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
   assert.equal(firstAsk[1].activeFile, 'Main.java');
   assert.deepEqual(firstAsk[1].codeSelection, { file: 'Main.java', start: 10, end: 23, excluded: false });
   tutorEventListener({ requestId: 'stale-request', type: 'draft', text: '오래된 초안' });
-  tutorEventListener({ requestId: firstAsk[1].requestId, type: 'status', text: '답변 내용을 확인하고 있습니다…' });
+  tutorEventListener({ requestId: firstAsk[1].requestId, type: 'status', text: '로컬 AI 모델을 불러오는 중…' });
+  const activity = find(panel, node => node.className === 'aia-thinking');
+  assert.match(textOf(activity), /로컬 AI 모델을 불러오는 중/);
+  assert.ok(!activity.hidden);
+  tutorEventListener({ requestId: firstAsk[1].requestId, type: 'status', text: '답변을 작성하고 있습니다…' });
   tutorEventListener({ requestId: firstAsk[1].requestId, type: 'draft', text: '실시간 초안입니다.' });
   tutorEventListener({ requestId: firstAsk[1].requestId, type: 'notice', notice: 'answer-seeking' });
   tutorEventListener({ requestId: firstAsk[1].requestId, type: 'notice', notice: 'answer-seeking' });
@@ -320,7 +325,7 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
   await new Promise(resolve => setTimeout(resolve, 40));
   assert.match(textOf(panel), /실시간 초안입니다/);
   assert.doesNotMatch(textOf(panel), /오래된 초안/);
-  assert.match(textOf(panel), /답변 내용을 확인하고 있습니다/);
+  assert.equal(activity.hidden, true, '첫 답변 조각이 표시되면 대기 표시를 숨긴다');
   tutorEventListener({ requestId: firstAsk[1].requestId, type: 'clear' });
   assert.doesNotMatch(textOf(panel), /실시간 초안입니다/);
   releaseAnswer();
@@ -333,7 +338,7 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
   assert.match(textOf(rendered.children[0]), /확인해 보세요\.\n다음 줄은/);
   assert.equal(rendered.children[1].tag, 'ul');
   assert.equal(find(rendered, node => node.tag === 'strong').children[0].textContent, '변수');
-  assert.doesNotMatch(textOf(panel), /답변 내용을 확인하고 있습니다/);
+  assert.doesNotMatch(textOf(panel), /답변을 작성하고 있습니다/);
   assert.deepEqual(focusCalls, [[focus, false]]);
   const showCode = find(panel, node => node.textContent === `${focus.file} · ${focus.startLine}줄 보기`);
   assert.equal(showCode.parentElement.className, 'aia-turn-body');
@@ -376,6 +381,13 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
   tutor.setCodeSelection(codeSelection);
   assert.ok(find(problemContext, node => node.className === 'aia-tutor-selection'));
   assert.equal(find(panel, node => node.textContent === '주석 추가'), null);
+
+  question.value = '힌트를 받을 수 있을까요?';
+  send.dispatchEvent(new Event('click'));
+  await new Promise(resolve => setImmediate(resolve));
+  const warning = [...panel.querySelectorAll('.clio-callout')].at(-1);
+  assert.match(textOf(warning), /Clio가 답변을 만들지 못했어요/);
+  assert.equal(warning.parentElement.querySelector('.aia-answer').hidden, true);
 
   tutor.setContext({ id: 'p2', title: '다른 문제', aiHelp: true }, { workspaceId: 'w1', lessonTitle: '기초' });
   await new Promise(resolve => setImmediate(resolve));

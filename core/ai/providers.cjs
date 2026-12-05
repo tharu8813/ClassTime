@@ -202,15 +202,18 @@ function parseJson(text) {
 
 /** Anthropic's Messages API is not OpenAI-compatible; this official endpoint is used directly. */
 async function anthropicComplete({ apiKey, model, system, messages, schema = null, maxTokens = 16000, signal, onText = null, fetchImpl = fetch }) {
+  const streaming = typeof onText === 'function';
   const body = {
     model, max_tokens: Math.min(Math.max(Number(maxTokens) || 16000, 256), 32000),
+    ...(streaming ? { stream: true } : {}),
     system: schema ? `${system}\n\n${schemaInstruction(schema)}` : system,
     messages: messages.map(message => ({ role: message.role === 'assistant' ? 'assistant' : 'user', content: String(message.content ?? '') }))
   };
-  const timeout = AbortSignal.timeout(10 * 60 * 1000);
+  const controller = new AbortController();
+  const requestSignal = AbortSignal.any([controller.signal, AbortSignal.timeout(10 * 60 * 1000), ...(signal ? [signal] : [])]);
   const response = await fetchImpl('https://api.anthropic.com/v1/messages', {
     method: 'POST', headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    body: JSON.stringify(body), redirect: 'error', signal: signal ? AbortSignal.any([signal, timeout]) : timeout
+    body: JSON.stringify(body), redirect: 'error', signal: requestSignal
   });
   if (!response.ok) {
     const detail = await response.text().catch(() => '');
@@ -218,11 +221,28 @@ async function anthropicComplete({ apiKey, model, system, messages, schema = nul
     error.status = response.status;
     throw error;
   }
-  const data = await response.json();
-  if (data.stop_reason === 'refusal') return { text: '', json: null, model: data.model || model, refused: true };
-  const text = (data.content || []).filter(block => block.type === 'text').map(block => block.text).join('');
-  if (typeof onText === 'function' && text) onText(text);
-  return { text, json: schema ? parseJson(text) : null, model: data.model || model, refused: false };
+  let text = '', finish, modelName = model;
+  if (streaming) {
+    const { Stream } = require('openai/core/streaming');
+    let stopped = false;
+    for await (const event of Stream.fromSSEResponse(response, controller)) {
+      if (event.type === 'message_start') modelName = event.message?.model || modelName;
+      if (event.type === 'message_delta') finish = event.delta?.stop_reason || finish;
+      if (event.type === 'message_stop') stopped = true;
+      const block = event.type === 'content_block_start' && event.content_block?.type === 'text' ? event.content_block
+        : event.type === 'content_block_delta' && event.delta?.type === 'text_delta' ? event.delta : null;
+      if (block?.text) { text += block.text; onText(text); }
+    }
+    requestSignal.throwIfAborted();
+    if (!stopped) throw new Error('AI 응답이 중간에 끊겼습니다. 다시 시도하세요.');
+  } else {
+    const data = await response.json();
+    finish = data.stop_reason;
+    modelName = data.model || model;
+    text = (data.content || []).filter(block => block.type === 'text').map(block => block.text).join('');
+  }
+  if (finish === 'refusal') return { text: '', json: null, model: modelName, refused: true };
+  return { text, json: schema ? parseJson(text) : null, model: modelName, refused: false };
 }
 
 /**
@@ -230,7 +250,7 @@ async function anthropicComplete({ apiKey, model, system, messages, schema = nul
  * reply is JSON and returned parsed as `json`. `tools` is passed to providers that support tool calling; any
  * `tool_calls` in the answer are returned as `toolCalls`. Returns { text, json, model, refused, toolCalls }.
  */
-async function complete({ provider, apiKey, model, effort = 'high', system, messages, schema = null, tools = null, toolChoice = 'auto', maxTokens = 16000, signal, clients = {}, onText = null, baseURL = null }) {
+async function complete({ provider, apiKey, model, effort = 'high', system, messages, schema = null, tools = null, toolChoice = 'auto', maxTokens = 16000, signal, clients = {}, onText = null, onStreamStart = null, baseURL = null }) {
   if (!isProvider(provider)) throw new Error('지원하지 않는 AI 서비스입니다.');
   const info = PROVIDERS[provider];
   if (info.kind === 'cli') {
@@ -244,7 +264,7 @@ async function complete({ provider, apiKey, model, effort = 'high', system, mess
   checkModel(model, provider); checkEffort(effort);
   try {
     if (provider === 'anthropic') {
-      return await anthropicComplete({ apiKey, model, system, messages, schema, maxTokens, signal, onText });
+      return await anthropicComplete({ apiKey, model, system, messages, schema, maxTokens, signal, onText, fetchImpl: clients.fetch });
     }
     const router = provider === 'openrouter';
     const localBase = provider === 'ollama' ? (baseURL || OLLAMA_DEFAULT_BASE) : baseURL;
@@ -269,6 +289,8 @@ async function complete({ provider, apiKey, model, effort = 'high', system, mess
       const stream = await client.chat.completions.create({ ...body, stream: true }, { signal });
       let buffer = '', finish = '', modelName = model, refused = false, toolCalls = [];
       for await (const chunk of stream) {
+        onStreamStart?.();
+        onStreamStart = null;
         modelName = chunk.model || modelName;
         const choice = chunk.choices?.[0];
         if (choice?.delta?.refusal) refused = true;

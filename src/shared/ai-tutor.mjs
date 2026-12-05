@@ -211,35 +211,45 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     problemTitle.textContent = problem.title || '현재 문제';
   }
 
-  /** A callout above Clio's reply. 'answer-seeking': the student asked for the answer or whether theirs is right. */
-  function noticeCallout(notice) {
-    if (notice !== 'answer-seeking') return null;
+  function noticeCallout(notice, detail) {
+    const copy = {
+      'answer-seeking': ['정답은 알려 드릴 수 없어요',
+        'Clio는 정답이나 풀이 코드를 알려 주거나, 답이 맞는지 판단해 줄 수 없어요. 첫 글자, 글자 수, 틀린 보기 빼기처럼 돌려서 묻는 것도 마찬가지예요.',
+        '막힌 개념이나 오류 메시지를 물어보면 스스로 풀 수 있게 다음 단계를 안내할게요. 답이 맞는지는 [정답 확인]으로 직접 확인해 보세요.'],
+      'no-reply': ['Clio가 답변을 만들지 못했어요', detail || '막힌 개념이나 오류 메시지를 포함해 질문해 보세요.'],
+      'code-action-failed': ['요청한 코드 동작을 완료하지 못했어요', '메모나 강조를 붙일 위치를 선택하고 다시 요청해 보세요.'],
+      'question-blocked': ['질문을 보내지 않았어요', detail]
+    };
+    if (!Object.hasOwn(copy, notice)) return null;
+    const [title, description, tip] = copy[notice];
     const box = el('aside', 'clio-callout is-warning');
     box.setAttribute('role', 'note');
     const icon = el('span', 'clio-callout-icon');
     icon.append(svgIcon('warning'));
     const content = el('div', 'clio-callout-body');
-    content.append(el('strong', 'clio-callout-title', '정답은 알려 드릴 수 없어요'),
-      el('p', '', 'Clio는 정답이나 풀이 코드를 알려 주거나, 답이 맞는지 판단해 줄 수 없어요. 첫 글자, 글자 수, 틀린 보기 빼기처럼 돌려서 묻는 것도 마찬가지예요.'),
-      el('p', 'clio-callout-tip', '막힌 개념이나 오류 메시지를 물어보면 스스로 풀 수 있게 다음 단계를 안내할게요. 답이 맞는지는 [정답 확인]으로 직접 확인해 보세요.'));
+    content.append(el('strong', 'clio-callout-title', title));
+    if (description) content.append(el('p', '', description));
+    if (tip) content.append(el('p', 'clio-callout-tip', tip));
     box.append(icon, content);
     return box;
   }
 
-  function showNotice(body, notice) {
+  function showNotice(body, notice, detail) {
     if (body.querySelector('.clio-callout')) return;
-    const callout = noticeCallout(notice);
+    const callout = noticeCallout(notice, detail);
     if (callout) body.prepend(callout);
   }
 
   function appendMessage(role, text, notice) {
     log.querySelector('.aia-tutor-empty')?.remove();
-    if (role === 'assistant') {
+    if (role === 'assistant' || role === 'notice') {
       const body = el('div', 'aia-turn-body');
-      const answer = el('div', 'aia-answer');
-      renderMarkdown(answer, text);
-      body.append(answer);
-      showNotice(body, notice);
+      if (role === 'assistant' && text) {
+        const answer = el('div', 'aia-answer');
+        renderMarkdown(answer, text);
+        body.append(answer);
+      }
+      showNotice(body, notice || (role === 'notice' ? 'question-blocked' : undefined), role === 'notice' ? text : undefined);
       const turn = el('div', 'aia-turn');
       turn.append(orb(), body);
       log.append(turn);
@@ -266,7 +276,8 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     log.scrollTop = log.scrollHeight;
     const draft = createAiDraft(text => {
       renderMarkdown(answer, text);
-      answer.hidden = false;
+      answer.hidden = !text;
+      activity.hidden = !!text;
       log.scrollTop = log.scrollHeight;
     });
     return { turn, body, answer, activity, draft };
@@ -285,6 +296,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
       activeTurn.draft.reset();
       activeTurn.answer.replaceChildren();
       activeTurn.answer.hidden = true;
+      activeTurn.activity.hidden = false;
     }
     log.scrollTop = log.scrollHeight;
   }
@@ -496,20 +508,21 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
           excluded: attachment.excluded === true, ...(attachment.changed ? { changed: true } : {}) } } : {})
       });
       if (version !== generation) return;
-      if (answer.blocked) {
-        activeTurn.turn.remove();
-        appendMessage('notice', answer.reply);
-      } else {
-        finishPendingAssistant(activeTurn, answer.reply);
-        showNotice(activeTurn.body, answer.notice);
-        if (answer.comments || answer.highlights) codeAction = addCodeActions(activeTurn.body, answer).catch(showError);
-      }
+      finishPendingAssistant(activeTurn, answer.blocked ? '' : answer.reply);
+      showNotice(activeTurn.body, answer.blocked ? 'question-blocked' : answer.notice, answer.blocked ? answer.reply : undefined);
+      if (answer.comments || answer.highlights) codeAction = addCodeActions(activeTurn.body, answer).catch(showError);
       if (version !== generation) return;
       paintContext(answer.context);
     } catch (cause) {
       if (version === generation) {
-        activeTurn?.turn.remove();
-        error.textContent = strip(cause.message);
+        const detail = strip(cause.message);
+        if (!activeTurn || detail === 'AI 요청을 취소했습니다.') {
+          activeTurn?.turn.remove();
+          error.textContent = detail;
+        } else {
+          finishPendingAssistant(activeTurn, '');
+          showNotice(activeTurn.body, 'no-reply', detail);
+        }
         paintContext();
       }
     } finally {

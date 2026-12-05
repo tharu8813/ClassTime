@@ -71,3 +71,16 @@ test('학생 대화의 정답 요청 안내는 저장되고 알 수 없는 안�
   assert.deepEqual(chats.modelHistory(reloaded.messages).map(message => message.content),
     ['정답 알려줘', '개념부터 볼게요.', '힌트 줘', '반복문을 떠올려 보세요.'], '안내 표시는 모델 대화 기록에 섞이지 않는다');
 });
+
+test('학생 튜터의 새 경고와 이전 실패 문구는 다시 열어도 답변이 없는 경고다', () => {
+  const owner = 'student:00000000-0000-4000-8000-000000000001';
+  const session = { owner, id: 'chat', workspaceId: 'tutor:ws:p' };
+  let doc = chats.upsert(chats.load(null), { ...session, user: '메모 붙여줘', assistant: '이번에는 코드에 붙일 메모를 만들지 못했어요.' });
+  doc = chats.upsert(doc, { ...session, user: '힌트 줘', assistant: '', notice: 'no-reply' });
+  const reloaded = chats.read(chats.load(JSON.parse(JSON.stringify(doc))), owner, 'chat');
+  assert.deepEqual(reloaded.messages.filter(message => message.role === 'assistant'), [
+    { role: 'assistant', content: '', failed: true, notice: 'code-action-failed' },
+    { role: 'assistant', content: '', failed: true, notice: 'no-reply' }
+  ]);
+  assert.deepEqual(chats.modelHistory(reloaded.messages), []);
+});
