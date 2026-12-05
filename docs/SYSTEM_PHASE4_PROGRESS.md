@@ -40,7 +40,15 @@ Scope: only section 12 phase 4 of [SYSTEM_REVIEW_2026-12-06.md](SYSTEM_REVIEW_20
 - Earlier ClassTime CI run [47580032836](https://github.com/tharu8813/ClassTime/actions/runs/47580032836) passed at commit `779afe3`. New head requires its own CI result. Added legacy comparison equivalence, full language capability matrix and exit reason tests.
 - Existing role execution boundary remains `problem-execution.cjs`: workspace authoring uses executeProblem; student and preview use executeLearningProblem. Existing role policies and attempt accounting remain in their callers.
 
+## Fourth increment: IPC and renderer event boundary
+- Shared `run-event-contract.mjs` validates event envelopes and required payload fields, assigns strictly increasing per-run sequence numbers and emits at most one exit. Renderer cursor rejects events for another run, duplicates, older sequence numbers and events after exit; the existing early-event buffer is retained.
+- Shared `source-location.mjs` resolves runtime diagnostic locations and console source links from the problem's file list, preserving Windows path handling, longest suffix matching and Java package disambiguation. No host filesystem lookup. Compiler diagnostic parsers are unchanged.
+- IPC interactive language validation now uses the shared language capability module. No role or channel permission changes.
+- Added `tests/run-event-contract.test.cjs`. Strict type check now covers five neutral modules. Local Node 22.16.0 focused assertions and TypeScript 5.8.3 check passed, with all five module blobs and config hashes matched to the branch. Full repository tests, renderer integration and packaged Electron require CI/Windows confirmation.
+- Previous Runtime contracts CI [47581255100](https://github.com/tharu8813/ClassTime/actions/runs/47581255100) passed. New head requires separate verification.
+- CommonJS main process uses Node 22's synchronous require of the two pure ESM modules; Vite imports those modules directly. Both are located under packaged `core/`. Actual installed Electron execution remains unverified.
+
 ## Remaining
-- Full audit of remaining role duplicates, further per-language compilation adapters, typed contracts beyond the three neutral modules (IPC/renderer/build/diagnostics), cross-process cache coordination, broader cancellation/IPC lifecycle review and Windows process-tree cleanup.
+- Full audit of remaining role duplicates, further per-language compilation adapters, typed contracts beyond the five neutral modules (full IPC request/payload, renderer/build/diagnostic shapes), cross-process cache coordination, broader cancellation/IPC lifecycle review and Windows process-tree cleanup.
 - Full teacher/student/preview regression and real toolchain tests; do not mark phase 4 fully complete before verification.
 - Concurrent phase 1/2/5 changes can affect Java, external IDE or scoring modules. Review and reconcile on merge; do not overwrite their policies.
