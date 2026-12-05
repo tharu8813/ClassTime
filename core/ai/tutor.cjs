@@ -77,7 +77,7 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
     onProgress(loading ? '로컬 AI 모델을 불러오는 중…' : writing);
     const request = {
       system: guard.tutorSystemPrompt(context, canFocus, item.problem.aiTutorGuidance, skills, discovery, allowedTools),
-      messages: feedback ? [...messages, { role: 'user', content: '[ClassTime 재작성 요청] ' + feedback + ' 정답은 제외하고 질문에 직접 도움이 되는 새로운 힌트를 작성하세요.' }] : messages,
+      messages: feedback ? [...messages, { role: 'user', content: '[ClassTime 재작성 요청] ' + feedback + ' 정답은 제외하고 질문에 직접 도움이 되는 새로운 힌트를 작성하세요.' }] : [...messages],
       schema: canFocus ? studentSchema(guard.CODE_REPLY_SCHEMA, skills, allowedTools) : null, maxTokens: 8000, signal,
       onStreamStart: modelReady,
       onWait: onProgress,
@@ -97,7 +97,7 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
           loadSkills(fallbackSkills(skills, studentSkills(question, { canFocus, mode: routing, history })), 'fallback');
           discovery = false;
         }
-        messages.push({ role: 'assistant', content: canFocus ? JSON.stringify({ reply }) : reply });
+        messages.push({ role: 'assistant', content: canFocus ? JSON.stringify({ reply, ...Object.fromEntries(request.schema.required.filter(key => key !== 'reply').map(key => [key, []])) }) : reply });
         messages.push({ role: 'user', content: '[ClassTime 안내] 로드된 Skill: ' + skills.names().join(', ') + '. 동일 Skill을 다시 요청하지 말고 원래 학생 질문에 답하세요.' });
         attempt--;
         continue;

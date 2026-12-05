@@ -390,7 +390,7 @@ function changeTarget(workspace, action) {
   return { workspaceId: workspace.id, kind: op.endsWith('_problem') ? 'problem' : 'lesson', id: op.startsWith('create_') ? created : problemId || lessonId };
 }
 
-const DIFF_LABELS = { title: '제목', type: '문제 유형', points: '배점', ...Object.fromEntries(SECTIONS) };
+const DIFF_LABELS = { title: '제목', type: '문제 유형', points: '배점', aiTutorGuidance: '학생 AI 지도 지침', deferredGrading: '추후 채점', projectFolders: '프로젝트 폴더', externalIde: '프로젝트 실행 설정', libraryIds: '라이브러리', nugetPackages: 'NuGet 패키지', ...Object.fromEntries(SECTIONS) };
 function actionDiff(before, after, action) {
   const { op, problemId, lessonId, created } = action;
   const locate = (workspace, newId) => find(workspace, {
@@ -684,7 +684,7 @@ async function runAgent({ workspace, activeProblemId = null, history = [], messa
     let modelAnswer;
     let receiving = true;
     const system = systemPrompt(current, activeProblemId, getMode(), { sections, mentions: mentions(), restrictEdits: focus?.restrictEdits, skills, discovery });
-    const request = { system: plan ? `${system}\n\n계획 모드입니다. 변경은 검토할 초안에만 적용됩니다. 최종 메시지는 제안한 변경을 요약하세요.` : system, messages, schema: teacherSchema(STEP_SCHEMA, skills, discovery), maxTokens: 32000 };
+    const request = { system: plan ? `${system}\n\n계획 모드입니다. 변경은 검토할 초안에만 적용됩니다. 최종 메시지는 제안한 변경을 요약하세요.` : system, messages: [...messages], schema: teacherSchema(STEP_SCHEMA, skills, discovery), maxTokens: 32000 };
     onRequest(usageTracker.add(request, 'action'));
     try { modelAnswer = await run({ ...request,
       onText: snapshot => { if (receiving && !signal?.aborted) onText(snapshot); } }); }

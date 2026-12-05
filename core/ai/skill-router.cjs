@@ -39,7 +39,7 @@ function studentSkills(text, { canFocus, explicit = [], mode = 'autonomous', his
   return [...new Set(ids)];
 }
 function fallbackSkills(session, preferred = []) {
-  // The finite allowlist is the last-resort compatibility path, not an authorization expansion.
+  // Select relevant unloaded skills or one bounded fallback, not the entire catalog.
   const allowed = session.allowed();
   const relevant = [...new Set(preferred)].filter(id => allowed.includes(id) && !session.has(id));
   return relevant.length ? relevant : allowed.filter(id => !session.has(id)).slice(0, 1);
