@@ -97,3 +97,13 @@ test('딕셔너리 예약 키와 대소문자만 다른 고유 ID 거부', () =>
   assert.throws(() => normalizeWorkspace(w), /고유 ID/);
   w.lessons[0].problems[0].files[0].id = 'LESSON-1'; assert.throws(() => normalizeWorkspace(w), /고유 ID/);
 });
+
+
+test('프로젝트 탐색기 표시 순서는 저장 후 복원되고 잘못된 경로는 거부된다', () => {
+  const w = fixture(), p = w.lessons[0].problems[0];
+  p.projectFolders = ['Empty'];
+  p.projectTreeOrder = ['Main.java','Empty','Main.java'];
+  assert.deepEqual(normalizeWorkspace(JSON.stringify(w)).lessons[0].problems[0].projectTreeOrder,['Main.java','Empty']);
+  p.projectTreeOrder = ['../bad'];
+  assert.throws(()=>normalizeWorkspace(w),/탐색기 순서/);
+});

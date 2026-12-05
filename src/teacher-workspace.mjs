@@ -19,6 +19,7 @@ import { chooseNugetPackage } from './shared/nuget-browser.mjs';
 import { createProjectTree, classSource, canAddProjectPath } from './shared/project-tree.mjs';
 import { childPath, parentPath, collectProjectItems, planProjectTransfer } from './shared/project-path-actions.mjs';
 import { fileIcon } from './shared/file-types.mjs';
+import { createListReorder, moveRelative } from './shared/list-reorder.mjs';
 
 // This view owns the new local workspace format; legacy course editing stays independent.
 let state = null, timer = null, queue = Promise.resolve(), generation = 0, historyToken = 0;
@@ -991,6 +992,10 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       w.lessons.push({ id: crypto.randomUUID(), title: result.title, settings: result.settings, problems: [] }); changed(); render();
     }, 'button', 'plus');
     navigation.append(addLesson);
+    const bindReorder = createListReorder();
+    const reorder = (items, source, target, after) => {
+      if (moveRelative(items, items.find(item => item.id === source), items.find(item => item.id === target), after)) { changed(); render(); }
+    };
     for (const lesson of w.lessons) {
       const section = el('section', 'result-card workspace-lesson');
       const lessonTitle = el('h3', '', lesson.title);
@@ -1008,7 +1013,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         lesson.title = result.title; lesson.settings = result.settings; changed(); render();
       };
       const lessonHead = el('div', 'workspace-lesson-head');
-      lessonHead.tabIndex = -1;
+      lessonHead.tabIndex = 0;
       lessonRows.set(lesson.id, lessonHead);
       const moveLessonUp = iconButton('up', '수업 위로 이동', () => moveLesson(-1));
       const moveLessonDown = iconButton('down', '수업 아래로 이동', () => moveLesson(1));
@@ -1021,12 +1026,8 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       // Clicking the lesson heading (or any of its buttons) counts as opening the lesson.
       lessonHead.addEventListener('click', () => { if (clearAiMark('lesson', lesson.id)) unmarkAiRow(lessonHead); });
       section.append(lessonHead);
-      section.draggable = true; section.addEventListener('dragstart', event => event.dataTransfer.setData('text/plain', `lesson:${lesson.id}`));
-      section.addEventListener('dragover', event => event.preventDefault()); section.addEventListener('drop', event => {
-        event.preventDefault(); const incoming = event.dataTransfer.getData('text/plain');
-        if (!incoming.startsWith('lesson:')) return; const item = w.lessons.find(l => l.id === incoming.slice(7)); if (!item || item === lesson) return;
-        w.lessons = w.lessons.filter(l => l !== item); w.lessons.splice(w.lessons.indexOf(lesson), 0, item); changed(); render();
-      });
+      bindReorder(lessonHead, { group: 'lessons:' + w.id, id: lesson.id, label: lesson.title,
+        onMove: (source, target, after) => reorder(w.lessons, source, target, after) });
       const addProblemMenu = action('문제 추가', async () => {
         const lastCode = [...lesson.problems].reverse().find(item => !isQuiz(item));
         const picked = await chooseNewProblem(lesson.title, lastCode?.settings?.language || lesson.settings?.language || w.settings?.language || 'java');
@@ -1083,12 +1084,9 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           editButton.append(warn);
         }
         editButton.append(el('span', 'nav-task-kind', deferred ? '추후 채점' : format.label));
-        editButton.draggable = true; editButton.addEventListener('dragstart', event => { event.stopPropagation(); event.dataTransfer.setData('text/plain', `problem:${problem.id}`); });
-        editButton.addEventListener('dragover', event => event.preventDefault()); editButton.addEventListener('drop', event => {
-          event.preventDefault(); event.stopPropagation(); const value = event.dataTransfer.getData('text/plain');
-          if (!value.startsWith('problem:')) return; const moved = lesson.problems.find(p => p.id === value.slice(8)); if (!moved || moved === problem) return;
-          lesson.problems = lesson.problems.filter(p => p !== moved); lesson.problems.splice(lesson.problems.indexOf(problem), 0, moved); changed(); render();
-        }); section.append(editButton);
+        bindReorder(editButton, { group: 'problems:' + lesson.id, id: problem.id, label: problem.title,
+          onMove: (source, target, after) => reorder(lesson.problems, source, target, after) });
+        section.append(editButton);
         const moveProblem = offset => { const index = lesson.problems.indexOf(problem), target = index + offset; if (target < 0 || target >= lesson.problems.length) return; lesson.problems.splice(index, 1); lesson.problems.splice(target, 0, problem); changed(); render(); };
         const problemActions = el('div', 'row-buttons workspace-problem-actions');
         const moveProblemUp = iconButton('up', '문제 위로 이동', () => moveProblem(-1));
@@ -1358,6 +1356,12 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         };
         const operations = {
           forms,
+          order: problem.projectTreeOrder || [],
+          reorder(paths) {
+            if (!active()) return;
+            problem.projectTreeOrder = paths;
+            refresh(treeState.folder);
+          },
           async create(parent, kind, rawName) {
             const folder = kind.kind === 'folder', name = validateName(rawName, folder), path = childPath(parent, name);
             if (!active()) return;
@@ -1390,6 +1394,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
             if (plan.remainingFolders.length + plan.mappedFolders.length > 100) throw new Error('프로젝트 폴더는 100개까지 추가할 수 있습니다.');
             problem.files = [...plan.remainingFiles, ...plan.mappedFiles];
             problem.projectFolders = [...plan.remainingFolders, ...plan.mappedFolders];
+            problem.projectTreeOrder = (problem.projectTreeOrder || []).map(item => item === target.path || item.startsWith(target.path + '/') ? path + item.slice(target.path.length) : item);
             refresh(target.kind === 'folder' ? path : parentPath(path), target.id);
             if (target.kind === 'folder' || /\.(java|cs|py)$/i.test(target.path)) toast('이름을 변경했습니다. 필요한 경우 코드 내부 선언과 참조를 수정하세요.', 'info');
           },
@@ -1419,7 +1424,10 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
               return { ...f, id };
             });
             problem.files = [...plan.remainingFiles, ...added]; problem.projectFolders = [...plan.remainingFolders, ...plan.mappedFolders];
-            if (cut) projectClipboard = null;
+            if (cut) {
+              problem.projectTreeOrder = (problem.projectTreeOrder || []).map(item => item === current || item.startsWith(current + '/') ? path + item.slice(current.length) : item);
+              projectClipboard = null;
+            }
             refresh(parent, source.kind === 'file' ? added[0]?.id : undefined);
           },
           async remove(target) {
@@ -1428,6 +1436,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
             await flushWorkspace(); if (!active()) return;
             problem.files = problem.files.filter(f => !source.files.some(item => item.id === f.id));
             problem.projectFolders = folders().filter(p => !source.folders.includes(p));
+            problem.projectTreeOrder = (problem.projectTreeOrder || []).filter(item => item !== target.path && !item.startsWith(target.path + '/') && !source.files.some(file => file.path === item));
             for (const f of source.files) if (problem.referenceCode) delete problem.referenceCode[f.id];
             refresh(parentPath(target.path));
           }
