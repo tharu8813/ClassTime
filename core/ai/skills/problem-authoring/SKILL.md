@@ -13,7 +13,7 @@ update_problem에는 요청받고 볼 수 있는 변경 필드만 쓰세요. fil
 - title(150자 이내), description(마크다운 문제 설명), type: 코드 문제 "console"|"method"|"class", 퀴즈 "choice"|"blank"|"short", 이론 "theory"(본문 끝까지 읽으면 자동 통과, 정답 설정 없음), points(>0)
 - settings: { language: "java"|"python"|"c"|"cpp"|"csharp", comparison: "strict"|"trim-lines"|"whitespace", timeLimitMs, passPercent, attemptLimit, progression: "free"|"sequential", feedback, mainClass } (비우면 수업·워크스페이스 설정 상속)
 - hint(학생 힌트), teacherNotes(교사 메모, 학생에게 안 보임), learningObjectives(문자열), difficulty: ""|"beginner"|"intermediate"|"advanced"
-- files(코드 문제의 학생 시작 코드): [{path, content, readOnly}]
+- files(코드 문제의 학생 시작 코드): [{id(기존 파일),path,content,readOnly,allowStudentDelete?,allowStudentRename?,guiForm?}]. 두 학생 파일 변경 권한은 기본 false. C# 화면 테스트의 guiForm 형식은 test-authoring 참고. 기존 파일 권한과 필수 컨트롤을 보존하세요.
 - quiz: 객관식 {multiple, shuffle, options:[{text, correct}]} · 빈칸 {template: 빈칸을 {{}}로 표시, code, caseSensitive, blanks:[{answers:["정답", "다른 정답"]}]} · 단답형 {caseSensitive, multiline, answers:[...]}
 - aiHelp: true면 학생이 이 문제에서 AI 학습 도우미에게 질문할 수 있음(교사 승인). 문제의 최상위 필드이며 settings 안에는 넣지 않습니다.
 학생 시작 코드에는 정답 로직을 넣지 마세요.
