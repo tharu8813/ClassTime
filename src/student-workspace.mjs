@@ -8,6 +8,7 @@ import { IDE_LABEL, renderExternalIdePanel, describeResult, showIdeEditing } fro
 import { renderDbTools } from './shared/db-console.mjs';
 import { createRunConsole, renderDiagnosticsList } from './shared/run-console.mjs';
 import { describeCheck } from './shared/check-result.mjs';
+import { renderStudentCheck, renderCheckMessage } from './shared/student-check-view.mjs';
 import { askSetup, askLogin, askChangePassword, askLegacyConvert } from './shared/student-auth.mjs';
 import { renderStudentTimeline } from './shared/student-timeline.mjs';
 import { enableFileDrop } from './shared/file-drop.mjs';
@@ -266,7 +267,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       recentColumn.append(row);
     }
   }
-  function workspace({ highlightFiles = false, theoryAtEnd = false, feedbackPulse = null } = {}) {
+  function workspace({ highlightFiles = false, theoryAtEnd = false, feedbackPulse = null, checkDisplay = null } = {}) {
     const problems = session.workspace.lessons.flatMap(l => l.problems.map(p => ({ lesson: l, problem: p })));
     const active = problems.find(x => x.problem.id === selected && session.progress[x.problem.id].unlocked)
       || problems.find(x => x.problem.id === session.selectedProblem && session.progress[x.problem.id].unlocked)
@@ -507,8 +508,11 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     const input = labeled('표준 입력', '', true);
     const output = el('pre', 'terminal learning-output', '실행하거나 정답을 확인하면 결과가 표시됩니다.');
     const testView = ide.clearPanel('tests');
-    const testOutput = el('pre', 'terminal', '정답 확인 결과가 여기에 표시됩니다.');
+    const testOutput = el('div', 'student-check-view');
+    testOutput.setAttribute('aria-label', '정답 확인 결과');
     testView.append(testOutput);
+    if (checkDisplay) renderStudentCheck(testOutput, checkDisplay);
+    else renderCheckMessage(testOutput, '정답 확인 결과가 여기에 표시됩니다.');
     const diagnosticsView = ide.clearPanel('diagnostics');
     const diagnosticState = el('p', 'small-muted diagnostic-state');
     diagnosticState.setAttribute('role', 'status');
@@ -598,7 +602,8 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       if (checking) setFeedback('checking');
       ide.showPanelTab(checking ? 'tests' : 'console');
       const target = checking ? testOutput : output;
-      target.textContent = checking ? (external ? '프로젝트를 빌드하고 테스트마다 DB를 초기화해 실행하는 중… (1분 이상 걸릴 수 있습니다)' : '정답 확인 중…') : '실행 중…';
+      if (checking) renderCheckMessage(target, external ? '프로젝트를 빌드하고 테스트마다 DB를 초기화해 실행하는 중… (1분 이상 걸릴 수 있습니다)' : '정답 확인 중…', 'waiting');
+      else target.textContent = '실행 중…';
       ide.setStatus('run', checking ? '정답 확인 중…' : '실행 중…', { tone: 'warn' });
       try {
         await flush();
@@ -607,7 +612,10 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
           ? describeCheck(response.result, problem.tests || [], { language: settings.language })
           : formatError(response.result);
         if (response.practice) text = `연습 확인 · 제출용 점수와 진도는 그대로입니다.\n\n${text}`;
-        target.textContent = text;
+        const checkDisplay = checking ? { result: response.result, tests: problem.tests || [], language: settings.language,
+          minimal: settings.feedback === 'minimal', practice: response.practice, title: problem.title } : null;
+        if (checking) renderStudentCheck(target, checkDisplay);
+        else target.textContent = text;
         const compileText = (response.result.details || [response.result]).filter(d => d.stage === 'compile' && d.stderr).map(d => d.stderr).join('\n');
         if (compileText) diagnosticState.textContent = compileText;
         record(response.practice ? 'practice' : checking ? 'check' : 'run',
@@ -631,16 +639,17 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
             await new Promise(resolve => setTimeout(resolve, 450));
           }
           workspace({ highlightFiles: selected !== checkedProblem, theoryAtEnd: theory && selected === checkedProblem,
-            feedbackPulse: selected === checkedProblem && !response.result.infrastructure ? (response.result.passed ? 'pass' : 'fail') : null });
-          const restored = root.querySelector('.ide-panel-view[data-panel="tests"] .terminal');
-          if (restored) restored.textContent = text;
+            feedbackPulse: selected === checkedProblem && !response.result.infrastructure ? (response.result.passed ? 'pass' : 'fail') : null,
+            checkDisplay });
           ide.showPanelTab('tests');
           return;
         }
         workbench?.setDiagnostics(response.result);
         ide.setStatus('run', null);
       } catch (error) {
-        target.textContent = `처리하지 못했습니다: ${error?.message || String(error)}\n다시 시도해 주세요.`;
+        const message = `처리하지 못했습니다: ${error?.message || String(error)}\n다시 시도해 주세요.`;
+        if (checking) renderCheckMessage(target, message, 'error');
+        else target.textContent = message;
         ide.setStatus('run', '실행 실패 · 다시 시도해 주세요', { tone: 'warn' });
         throw error;
       } finally { if (!disposed) setFeedback(session.progress[problemId].currentPassed ? 'passed' : null); busy = false; }
