@@ -52,7 +52,7 @@ export function stackTraceLinks(text, language, files = [], { build = false } = 
   const runtime = language === 'csharp' ? /^[ \t]*at[ \t]+[^\r\n]+?[ \t]+in[ \t]+(([^ \r\n][^\r\n]*?\.cs):line[ \t]+(\d+))(?=[ \t]*\r?$)/gm
     : language === 'java' ? /^[ \t]*at[ \t]+([^\s(]+)\((([^():\r\n]+\.java):(\d+))\)/gm
     : language === 'python' ? /^[ \t]*File "([^"\r\n]+)", line (\d+)(?=,|\r?$)/gm : null;
-  const compile = language === 'csharp' ? /^[ \t]*(([^()\r\n]+?\.cs)\((\d+),(\d+)\)):[ \t]*(?:error|warning)\b/gim
+  const compile = language === 'csharp' ? /^[ \t]*(([^\r\n]+?\.cs)\((\d+),(\d+)\)):[ \t]*(?:error|warning)\b/gim
     : language === 'java' ? /^[ \t]*(([^:\r\n]*(?::[^:\r\n]+)?\.java):(\d+)):[ \t]*(?:error|warning|오류|경고)/gm
     : ['c','cpp'].includes(language) ? /^[ \t]*(([^:\r\n]*(?::[^:\r\n]+)?\.(?:c|cpp|cc|cxx|h|hpp)):(\d+)(?::(\d+))?):[ \t]*(?:fatal error|error|warning)\b/gim
     : language === 'python' ? runtime : null;
