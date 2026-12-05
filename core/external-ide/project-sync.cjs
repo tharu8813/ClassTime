@@ -49,7 +49,7 @@ function isText(name) {
  * @returns {{ files: {path, content}[], skipped: {path, reason}[] }} paths are '/'-separated, relative
  */
 async function collectProject(root) {
-  const files = [], skipped = [];
+  const files = [], skipped = [], seenPaths = new Set();
   let total = 0;
   async function walk(dir, relative, depth) {
     const entries = await fs.readdir(dir, { withFileTypes: true });
@@ -69,10 +69,21 @@ async function collectProject(root) {
       const stat = await fs.stat(full);
       if (stat.size > LIMITS.fileChars * 4) { skipped.push({ path: rel, reason: '파일 크기 제한' }); continue; }
       const bytes = await fs.readFile(full);
-      if (bytes.includes(0)) { skipped.push({ path: rel, reason: '텍스트 파일이 아님' }); continue; }
-      const content = normalizeText(decode(bytes));
+      const utf16 = bytes.length >= 2 && ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff));
+      if (!utf16 && bytes.includes(0)) { skipped.push({ path: rel, reason: '텍스트 파일이 아님' }); continue; }
+      let content;
+      try { content = normalizeText(decode(bytes)); }
+      catch { skipped.push({ path: rel, reason: '텍스트 인코딩 오류' }); continue; }
+      if (content.includes('\0')) { skipped.push({ path: rel, reason: '텍스트 파일이 아님' }); continue; }
+      // The grading project is always written as UTF-8; keep XML declarations consistent.
+      if (/\.(?:xml|csproj|config|resx|edmx|settings|xsd|xss|xsc|datasource|manifest|fxml)$/i.test(rel) || TEXT_NAMES.has(entry.name.toLowerCase())) {
+        content = content.replace(/^(<\?xml\s[^?]*?\bencoding\s*=\s*)(['"])[^'"]+\2/i, '$1$2utf-8$2');
+      }
       if (content.length > LIMITS.fileChars) { skipped.push({ path: rel, reason: '파일 크기 제한' }); continue; }
       if (total + content.length > LIMITS.totalChars) { skipped.push({ path: rel, reason: '전체 크기 제한' }); continue; }
+      const canonical = rel.toLowerCase();
+      if (seenPaths.has(canonical)) throw new Error('Windows에서 이름이 충돌하는 프로젝트 파일: ' + rel);
+      seenPaths.add(canonical);
       total += content.length;
       files.push({ path: rel, content });
     }
@@ -83,6 +94,8 @@ async function collectProject(root) {
 // Visual Studio writes UTF-8; Eclipse is set to UTF-8 by ClassTime, but a file saved by another
 // editor on Korean Windows may be CP949.
 function decode(bytes) {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le', { fatal: true }).decode(bytes);
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be', { fatal: true }).decode(bytes);
   try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
   catch { return new TextDecoder('euc-kr').decode(bytes); }
 }
