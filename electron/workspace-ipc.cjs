@@ -53,6 +53,12 @@ function publicationIssues(workspace) {
       } else {
         if (!problem.files.length) issue('details', '시작 코드 파일 없음');
         if (!problem.tests.length) issue('tests', '채점 테스트 없음');
+        for (const test of problem.tests.filter(t => t.type === 'gui')) {
+          if (!test.form || test.steps.some(s => !['message','answer','wait','close'].includes(s.action) && !s.target)) issue('tests', '화면 테스트의 폼 클래스 또는 컨트롤을 선택하세요.');
+          const forms = problem.files.filter(f => f.guiForm).map(f => f.guiForm);
+          const form = forms.find(f => f.className === test.form || f.className.split('.').pop() === test.form);
+          if (form && test.steps.some(s => !['message','answer','wait','close'].includes(s.action) && !form.controls.some(c => c.name === s.target))) issue('tests', '화면 테스트에서 등록되지 않은 필수 컨트롤을 사용합니다.');
+        }
       }
     }
   }
@@ -287,7 +293,7 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     try {
       if (runs?.running) await runs.stopAll();
       const result = await judgeExternal({ workspace, lesson, problem, settings, db, tests, toolchains: getToolchains(),
-        signal: execution.signal, files: gradingFiles({ workspace, lesson, problem, sources, snapshot: null }) });
+        signal: execution.signal, files: gradingFiles({ workspace, lesson, problem, sources, snapshot: null }), ...(single ? { tools: { manualRun: true } } : {}) });
       if (!single) return result;
       return result.details?.[0] || { exitCode: -1, error: result.error || '완성 코드의 실행 결과가 없습니다.' };
     } finally { execution = null; }
