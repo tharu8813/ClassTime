@@ -164,7 +164,7 @@ test('워크스페이스에 DB 정의를 저장하고 형식이 다른 데이터
   }
 });
 
-test('DB 만들기 IPC: ClassTime이 만들지 않은 같은 이름 DB는 확인을 받고, 만든 DB는 기록한다', async t => {
+test('DB 만들기 IPC: 같은 이름 DB는 등록 기록과 무관하게 확인하고, 만든 DB는 기록한다', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-dbipc-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const handlers = new Map(); let answer = 1, exists = true; const prompts = [];
@@ -177,8 +177,8 @@ test('DB 만들기 IPC: ClassTime이 만들지 않은 같은 이름 DB는 확인
   assert.equal((await handlers.get('db:provision')({}, payload)).ok, true);
   assert.ok(JSON.parse(fs.readFileSync(path.join(dir, 'db-registry.json'), 'utf8'))['mysql:school']);
   answer = 1;
-  assert.equal((await handlers.get('db:provision')({}, payload)).ok, true, 'ClassTime이 만든 DB는 다시 묻지 않는다');
-  assert.equal(prompts.length, 2);
+  assert.equal((await handlers.get('db:provision')({}, payload)).canceled, true, '등록 기록은 현재 DB 소유권의 증명이 아니다');
+  assert.equal(prompts.length, 3);
   await assert.rejects(handlers.get('db:provision')({}, { ...payload, engine: 'oracle' }), /MySQL 또는 MSSQL/);
 });
 
