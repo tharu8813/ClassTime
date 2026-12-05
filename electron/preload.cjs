@@ -25,7 +25,7 @@ const allow = new Set([
   'csharp:completion:open', 'csharp:completion:complete', 'csharp:completion:definition', 'csharp:completion:close',
   'toolchain:overview', 'toolchain:install', 'toolchain:import', 'toolchain:import-folder', 'toolchain:cancel',
   'toolchain:activate', 'toolchain:verify', 'toolchain:remove', 'toolchain:pack-create', 'toolchain:pack-open', 'toolchain:pack-install',
-  'dbcheck:run', 'externalide:status', 'externalide:choose-eclipse', 'student:external-ide', 'workspace:external-ide',
+  'dbcheck:run', 'externalide:status', 'externalide:choose-eclipse', 'student:external-ide', 'workspace:external-ide', 'workspace:external-starter-files',
   'db:inspect', 'db:provision', 'db:import-xlsx', 'student:db', 'student:project', 'run:start', 'run:input', 'run:eof', 'run:stop', 'run:cache-size', 'run:cache-clear', 'run:diagnose', 'window:chrome',
   'ai:status', 'ai:login', 'ai:logout', 'ai:models', 'ai:test-connection', 'ai:preferences', 'ai:author', 'ai:cancel', 'ai:open-console',
   'ai:tutor-open', 'ai:tutor-close', 'ai:tutor-info', 'ai:tutor-ask', 'ai:tutor-remember', 'ai:tutor-cancel', 'ai:tutor-reset',

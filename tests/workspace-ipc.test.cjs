@@ -177,3 +177,49 @@ test('배포 파일 쓰기가 실패하면 교사 저장소에 배포 기록을 
   try { assert.equal(db.prepare('SELECT count(*) AS count FROM deployments').get().count, 0); }
   finally { db.close(); }
 });
+
+test('외부 IDE Java/C#의 완성 코드는 실제 채점 프로젝트를 따르며 예상 출력용 단일 테스트와 전체 채점을 분리한다', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-external-reference-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const handlers = new Map();
+  const requests = [];
+  registerWorkspaceHandlers({ handle: (name, fn) => handlers.set(name, fn) }, {
+    showSaveDialog: async () => ({ canceled: false, filePath: path.join(dir, 'teacher.classworkspace') })
+  }, () => ({}), null, {
+    judgeExternal: async options => {
+      requests.push(options);
+      return { passed: true, details: options.tests.map(test => ({ id: test.id, stage: 'run', exitCode: 0, stdout: '6\n', stderr: '', passed: true })) };
+    },
+    runProblem() { throw new Error('일반 런타임으로 실행하면 안 됩니다.'); }
+  });
+  const invoke = (channel, payload) => handlers.get(channel)(null, payload);
+  const created = await invoke('workspace:create');
+  const w = created.workspace;
+  w.lessons = [{ id: 'l', title: '수업', settings: {}, problems: ['java','csharp'].map(language => ({
+    id: language, title: language, description: '', points: 10, type: 'console', settings: { language }, externalIde: { enabled: true, projectName: 'Sample' },
+    files: [{ id: 'f', path: language === 'java' ? 'Main.java' : 'Program.cs', content: 'STARTER', readOnly: false }],
+    referenceCode: { f: 'TEACHER_ONLY' }, tests: [{ id: 't', type: 'console', input: '3', expectedOutput: '6\n', weight: 1, required: true }]
+  })) }];
+  const saved = invoke('workspace:save', { workspace: w, revision: created.revision });
+  for (const language of ['java','csharp']) {
+    const request = { workspaceId: w.id, revision: saved.revision, lessonId: 'l', problemId: language };
+    const result = await invoke('workspace:execute', { ...request, mode: 'run-reference', input: '3' });
+    assert.equal(result.stdout, '6\n');
+    const run = requests.at(-1);
+    assert.equal(run.tests.length, 1); assert.equal(run.tests[0].compareOutput, false);
+    assert.equal(run.tests[0].input, '3');
+    const source = run.files.find(file => file.path === (language === 'java' ? 'src/Main.java' : 'Sample/Program.cs'));
+    assert.equal(source.content, 'TEACHER_ONLY');
+    assert.equal((await invoke('workspace:execute', { ...request, mode: 'check-reference' })).passed, true);
+    assert.equal(requests.at(-1).tests[0].id, 't');
+    assert.equal(requests.at(-1).tests[0].expectedOutput, '6\n');
+  }
+  const published = (await readDistribution((await createDistribution(saved.workspace)).buffer)).workspace;
+  assert.ok(published.lessons[0].problems.every(p => p.referenceCode === undefined && p.files[0].content === 'STARTER'));
+  w.lessons[0].problems[1].files = []; delete w.lessons[0].problems[1].referenceCode;
+  invoke('workspace:save', { workspace: w, revision: saved.revision });
+  const files = invoke('workspace:external-starter-files', { workspaceId: w.id, lessonId: 'l', problemId: 'csharp' });
+  assert.ok(files.some(file => file.path === 'Program.cs'));
+  assert.ok(files.some(file => file.path === 'Form1.Designer.cs'));
+  assert.ok(files.every(file => !file.path.endsWith('.csproj')));
+});

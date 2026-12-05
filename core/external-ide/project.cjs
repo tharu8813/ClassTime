@@ -314,4 +314,4 @@ async function materializeProject(project, directory) {
   return { root, open: path.resolve(root, project.open), written, kept };
 }
 
-module.exports = { buildProject, materializeProject, projectName, guid };
+module.exports = { buildProject, materializeProject, projectName, guid, csharpDefaults };

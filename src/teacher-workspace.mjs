@@ -391,7 +391,7 @@ export async function checkAiWorkspaceTarget({ workspaceId, id }) {
   const external = problem.externalIde?.enabled;
   if (!external && !Object.values(problem.referenceCode || {}).some(code => code.trim())) return { summary: '채점할 테스트 기준 코드가 없습니다.' };
   const revision = await saveAiWorkspace(workspaceId);
-  const result = await api.invoke('workspace:execute', { workspaceId, revision, lessonId: lesson.id, problemId: id, mode: external ? 'check' : 'check-reference' });
+  const result = await api.invoke('workspace:execute', { workspaceId, revision, lessonId: lesson.id, problemId: id, mode: external && !Object.values(problem.referenceCode || {}).some(code => code.trim()) ? 'check' : 'check-reference' });
   const detail = external ? describeResult(result, { teacher: true }) : describeCheck(result, problem.tests, { teacher: true });
   const cases = result.details || [];
   const failed = cases.find(item => !item.passed && problem.tests.some(test => test.id === item.id));
@@ -1399,7 +1399,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         } else return;
         changed();
       };
-      if (!external && problem.files.length && monaco?.editor?.create) {
+      if (problem.files.length && monaco?.editor?.create) {
         referenceFiles = problem.files.map(file => ({ id: file.id, path: file.path, readOnly: false, content: referenceSource(problem, file) }));
         const studio = el('section', 'reference-studio');
         const head = el('header', 'reference-head');
@@ -1440,17 +1440,17 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           runSource = 'reference';
           showSection('tests');
           ide?.showPanelTab('console');
-          if (mode === 'run-reference' && teacherRun) return teacherRun.run();
+          if (mode === 'run-reference' && !external && teacherRun) return teacherRun.run();
           if (running) return;
           running = true;
           output.hidden = false;
           output.textContent = mode === 'check-reference' ? '채점 중…' : '실행 중…';
           try {
             await flushWorkspace();
-            const result = await api.invoke('workspace:execute', { lessonId: lesson.id, problemId: problem.id, mode, input: '' });
+            const result = await api.invoke('workspace:execute', { lessonId: lesson.id, problemId: problem.id, mode, input: stdin.input.value });
             if (activeProblem === problem.id) referenceBench?.setDiagnostics(result);
             output.textContent = mode === 'check-reference'
-              ? describeCheck(result, problem.tests || [], { teacher: true, language: problemLanguage })
+              ? external ? describeResult(result, { teacher: true }) : describeCheck(result, problem.tests || [], { teacher: true, language: problemLanguage })
               : formatError(result);
           } finally { running = false; }
         };
@@ -1475,6 +1475,20 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         if (authoringSection === 'tests') referenceBench.editor.layout?.();
         gradingHost.append(testsSplit(gradingHost));
       }
+      if (external && !problem.files.length) {
+        const setup = el('section', 'reference-studio reference-setup');
+        setup.append(el('h2', '', '완성 코드'), el('p', 'small-muted', '먼저 시작 파일을 준비하면 교사용 완성 코드를 별도로 작성할 수 있습니다. 자동 생성되는 기본 파일을 시작 코드로 가져옵니다.'));
+        const initialize = action('기본 소스 파일 가져오기', async () => {
+          if (!await confirmAction('기본 소스 파일을 시작 코드에 추가할까요?', '기본 파일 추가', { detail: '기본 파일만 학생용 시작 코드에 추가합니다. 이후 작성하는 완성 코드는 학생에게 배포되지 않습니다.' })) return;
+          const session = generation;
+          await flushWorkspace();
+          const files = await api.invoke('workspace:external-starter-files', { workspaceId: w.id, lessonId: lesson.id, problemId: problem.id });
+          if (generation !== session || state.workspace !== w || !lesson.problems.includes(problem) || problem.files.length) return;
+          problem.files.push(...files.map(file => ({ ...file, id: crypto.randomUUID(), readOnly: false })));
+          changed(); render();
+        }, 'button primary', 'plus');
+        setup.append(initialize); gradingHost.append(setup);
+      }
       // What the grading looks like at a glance.
       const allTests = problem.tests || [];
       const summary = el('div', 'test-summary');
@@ -1492,9 +1506,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       // Toolbar: add buttons on the left, fold/unfold on the right; the cards follow.
       const toolbar = el('div', 'test-toolbar');
       toolbar.append(addTests, expandAll);
-      testsPane.append(el('h2', '', '채점 테스트'), el('p', 'muted', external
-        ? '학생이 [정답 확인]으로 돌려 보고, 제출물의 공식 채점에도 쓰는 테스트입니다.'
-        : '학생이 [정답 확인]으로 돌려 보고, 제출물의 공식 채점에도 쓰는 테스트입니다. 예상 출력은 왼쪽 완성 코드를 실행해 채울 수 있습니다.'),
+      testsPane.append(el('h2', '', '채점 테스트'), el('p', 'muted', '학생이 [정답 확인]으로 돌려 보고, 제출물의 공식 채점에도 쓰는 테스트입니다. 콘솔 테스트의 예상 출력은 완성 코드를 실행해 채울 수 있습니다.'),
         summary, toolbar, tests);
       if (ide?.registerEditorRightPane && referenceBench) {
         const rightPane = el('div', 'editor-right-pane reference-tests-dock');
@@ -1519,7 +1531,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
             steps: [{ action: 'set', target: '', value: '' }, { action: 'click', target: '', value: '' }, { action: 'message', target: '', value: '' }], weight: 1, required: true });
           problem.gradingVersion = (problem.gradingVersion || 1) + 1; changed(); render();
         }, 'button', 'plus'));
-        tests.append(el('p', 'small-muted', `외부 IDE 문제는 콘솔 테스트(표준 입력 → 출력)와 화면 테스트(폼을 열어 입력·클릭·확인)로 채점합니다.${usesDb ? ' 테스트마다 DB를 정의대로 다시 만든 뒤 실행하고, "DB 검사 쿼리" 결과도 비교합니다.' : ''} 교사 미리보기 프로젝트에서 정답을 작성한 뒤 [정답 확인]으로 모든 테스트를 확인하세요.`));
+        tests.append(el('p', 'small-muted', `외부 IDE 문제는 콘솔 테스트(표준 입력 → 출력)와 화면 테스트(폼을 열어 입력·클릭·확인)로 채점합니다.${usesDb ? ' 테스트마다 DB를 정의대로 다시 만든 뒤 실행하고, "DB 검사 쿼리" 결과도 비교합니다.' : ''} 완성 코드 채점은 왼쪽에 작성한 교사 전용 소스로 실행합니다. 외부 IDE에서 편집한 교사 미리보기 프로젝트는 기존 [정답 확인]으로 별도 채점할 수 있습니다.`));
       }
       function addTest(type, fields, problemType) {
         const id = crypto.randomUUID(); openTests.add(id);
@@ -1590,20 +1602,22 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           query.input.addEventListener('input', sync); expected.input.addEventListener('input', sync);
           body.append(compareOutput.wrap, query.wrap, expected.wrap);
         }
-        if (test.type === 'console' && !external) body.append(action('완성 코드로 실행해 예상 출력 채우기', async () => {
+        if (test.type === 'console' && test.compareOutput !== false) body.append(action('완성 코드로 실행해 예상 출력 채우기', async () => {
           if (!problem.files.length) { toast('소스 파일을 먼저 추가하세요.', 'error'); return; }
           const input = test.input || '', expected = test.expectedOutput, session = generation;
-          const code = JSON.stringify([problem.files, problem.referenceCode]);
+          const executionConfig = () => JSON.stringify([w.settings, lesson.settings, problem.settings, problem.files, problem.referenceCode, problem.externalIde, problem.libraryIds, w.libraries, problem.nugetPackages]);
+          const code = executionConfig();
           const stillCurrent = () => session === generation && state.workspace === w && w.lessons.includes(lesson) &&
             lesson.problems.includes(problem) && problem.tests.includes(test) && test.input === input &&
-            test.expectedOutput === expected && JSON.stringify([problem.files, problem.referenceCode]) === code;
+            test.expectedOutput === expected && test.compareOutput !== false && executionConfig() === code;
           await flushWorkspace();
           if (!stillCurrent()) return;
-          const result = await api.invoke('workspace:execute', { lessonId: lesson.id, problemId: problem.id, mode: 'run-reference', input });
+          const result = await api.invoke('workspace:execute', { workspaceId: w.id, revision: state.revision, lessonId: lesson.id, problemId: problem.id, mode: 'run-reference', input });
           if (result.error || result.stage === 'compile' || result.timedOut || result.canceled || result.overflow || result.memoryLimited || result.exitCode !== 0) {
             toast(`완성 코드를 실행하지 못했습니다. 테스트 탭에서 확인하세요.\n${clip(result.error || result.stderr || (result.timedOut ? '시간 제한 초과' : `종료 코드 ${result.exitCode}`), 200)}`, 'error'); return;
           }
-          if (result.stdout?.length > 10000) { toast('예상 출력은 10,000자 이하여야 합니다.', 'error'); return; }
+          if (typeof result.stdout !== 'string') { toast('완성 코드의 콘솔 출력을 읽지 못했습니다.', 'error'); return; }
+          if (result.stdout.length > 10000) { toast('예상 출력은 10,000자 이하여야 합니다.', 'error'); return; }
           if (!stillCurrent()) return;
           if (test.expectedOutput && test.expectedOutput !== result.stdout && !await confirmAction('예상 출력을 실행 결과로 바꿀까요?', '예상 출력 바꾸기', {
             detail: `현재 예상 출력\n${clip(test.expectedOutput, 120)}\n\n새 실행 결과\n${clip(result.stdout, 120)}` })) return;
