@@ -61,7 +61,7 @@ function detectEclipse({ saved = null, env = process.env } = {}) {
   }
   const pick = found[0];
   if (!pick) return { found: false, candidates: [], problems: ['Eclipse를 찾지 못했습니다. [Eclipse 위치 지정]으로 eclipse.exe를 선택하세요.'] };
-  return { found: true, ...pick, candidates: found, problems: pick.windowBuilder ? [] : ['WindowBuilder가 설치되어 있지 않습니다. Swing 화면 디자이너가 필요하면 Eclipse에 WindowBuilder를 설치하세요.'] };
+  return { found: true, ...pick, candidates: found, problems: pick.windowBuilder ? [] : ['WindowBuilder가 설치되어 있지 않습니다. 화면 디자이너가 필요하면 Eclipse에 WindowBuilder를 설치하세요.'] };
 }
 
 module.exports = { detectVisualStudio, detectEclipse, inspectEclipse, frameworkTargetingPack };
