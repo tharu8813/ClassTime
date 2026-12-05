@@ -29,6 +29,24 @@ function createDbRegistry(file) {
   };
 }
 
+// Hold a named DB for the whole reset → program → check lifecycle, not just the
+// reset IPC. This is a same-process guard; it does not claim cross-PC isolation.
+const dbLeases = new Map();
+async function withDbLease(engine, name, token, task) {
+  const key = engine + ':' + String(name).toLowerCase();
+  const active = dbLeases.get(key);
+  if (active && active !== token) {
+    const error = new Error('같은 DB의 다른 작업이 진행 중입니다. 채점이 끝난 후 다시 시도하세요.');
+    error.code = 'DB_BUSY';
+    throw error;
+  }
+  if (token && active !== token) throw new Error('DB 작업 세션이 이미 종료되었습니다.');
+  if (active) return task(active);
+  const owner = Symbol(key);
+  dbLeases.set(key, owner);
+  try { return await task(owner); } finally { if (dbLeases.get(key) === owner) dbLeases.delete(key); }
+}
+
 function createDbService({ userData, dialog, client = createDbClient(), log = () => {} }) {
   const registry = createDbRegistry(path.join(userData, 'db-registry.json'));
   let busy = false;
@@ -40,7 +58,11 @@ function createDbService({ userData, dialog, client = createDbClient(), log = ()
   const engineOf = value => { if (!ENGINES.has(value)) throw new Error('MySQL 또는 MSSQL을 선택하세요.'); return value; };
 
   /** Drop & re-create; a same-name database that ClassTime did not create needs a confirmation. */
-  async function provision({ engine, name, schema, structure, data }) {
+  async function provision({ engine, name, schema, structure, data }, token = null) {
+    return withDbLease(engine, name, token, () => provisionUnlocked({ engine, name, schema, structure, data }));
+  }
+
+  async function provisionUnlocked({ engine, name, schema, structure, data }) {
     if (!name) throw new Error('DB 이름을 먼저 정하세요.');
     try {
       const exists = await databaseExists(client, engine, name);
@@ -59,27 +81,29 @@ function createDbService({ userData, dialog, client = createDbClient(), log = ()
   }
 
   /** The student's tools for one problem database. `definition` is { engine, name, schema, structure, data }. */
-  function forProblem(definition) {
+  function forProblem(definition, token = null) {
     const engine = engineOf(definition?.engine), database = String(definition?.name || '');
     if (!database) throw new Error('이 문제에는 DB 이름이 없습니다. 교사에게 문의하세요.');
     const ready = !!definition.structure?.tables?.length;
     const notReady = () => { throw new Error('교사가 이 문제의 DB 정의(구조 확인)를 아직 마치지 않았습니다.'); };
+    const guarded = task => withDbLease(engine, database, token, task);
     return {
       engine,
       ready,
+      ...(!token ? { withGradingLease: task => guarded(owner => task(forProblem(definition, owner))) } : {}),
       async status() {
-        try { return { engine, name: database, ready, ...(await exploreDatabase(client, { engine, database, schema: definition.schema || '' })) }; }
+        try { return { engine, name: database, ready, ...(await guarded(() => exploreDatabase(client, { engine, database, schema: definition.schema || '' }))) }; }
         catch (error) { log(`DB 상태 확인 실패: ${error.message}`); return { engine, name: database, ready, connected: false, message: connectionHelp(engine, error) }; }
       },
-      reset: () => exclusive(async () => { if (!ready) notReady(); return provision({ engine, name: database, schema: definition.schema, structure: definition.structure, data: definition.data }); }),
+      reset: () => exclusive(async () => { if (!ready) notReady(); return provision({ engine, name: database, schema: definition.schema, structure: definition.structure, data: definition.data }, token); }),
       async table(name) {
-        try { return await readTable(client, { engine, database, table: name }); }
+        try { return await guarded(() => readTable(client, { engine, database, table: name })); }
         catch (error) { return { ok: false, message: connectionHelp(engine, error) }; }
       },
       /** C5 grading: the teacher's check query; the last result set as { ok, columns, rows }. */
       async check(sql) {
         try {
-          const ran = await runConsole(client, { engine, database, script: String(sql ?? ''), maxRows: 5000 });
+          const ran = await guarded(() => runConsole(client, { engine, database, script: String(sql ?? ''), maxRows: 5000 }));
           if (ran.rejected) return { ok: false, message: ran.errors.map(e => e.message).join(' ') };
           if (!ran.ok) return { ok: false, message: ran.error?.message || '검사 쿼리 오류' };
           const rows = ran.items.filter(item => item.type === 'rows').pop();
@@ -87,10 +111,10 @@ function createDbService({ userData, dialog, client = createDbClient(), log = ()
           return { ok: true, columns: rows.columns, rows: rows.rows, truncated: rows.truncated };
         } catch (error) { return { ok: false, message: connectionHelp(engine, error) }; }
       },
-      query: script => exclusive(async () => {
+      query: script => exclusive(() => guarded(async () => {
         if (!(await databaseExists(client, engine, database))) return { ok: false, items: [], error: { line: null, message: `"${database}" DB가 아직 없습니다. 먼저 [DB 만들기]를 누르세요.` } };
         return runConsole(client, { engine, database, script: String(script ?? '') });
-      }).catch(error => {
+      })).catch(error => {
         if (/진행 중/.test(error.message)) throw error;
         return { ok: false, items: [], error: { line: null, message: connectionHelp(engine, error) } };
       })
