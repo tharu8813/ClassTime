@@ -264,13 +264,17 @@ test('AI Studio 키: 보호 저장소로 암호화하고 요청 직전에만 복
 
 function scriptedService(replies, reviewReplies = []) {
   const calls = [], reviews = [];
+  let previous;
   const service = { resolve: () => ({ provider: 'claude-code-cli', model: 'sonnet', effort: 'high', owner: 'teacher' }),
     run: async (target, request) => {
       const review = request.schema === guard.REVIEW_SCHEMA;
+      if (!review && request.messages.at(-1)?.content.startsWith('[Clio Skill 재생성]')) return previous;
       (review ? reviews : calls).push({ target, request });
       const next = review ? (reviewReplies.length ? reviewReplies.shift() : { json: { approved: true, reason: '' } }) : replies.shift();
       if (next instanceof Error) throw next;
-      return typeof next === 'function' ? next(request) : next;
+      const result = typeof next === 'function' ? await next(request) : next;
+      if (!review) previous = result;
+      return result;
     } };
   return { service, calls, reviews };
 }

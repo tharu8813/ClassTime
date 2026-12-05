@@ -112,8 +112,11 @@ function focusProblem(problem, sections, meta = {}) {
     lesson: meta.lessonTitle || ''
   };
   if (on.has('description')) view.description = problem.description || '';
-  if (on.has('files')) view.files = (problem.files || []).map(file => ({ path: file.path, readOnly: file.readOnly === true, content: file.content || '' }));
-  if (on.has('tests')) view.tests = problem.tests || [];
+  if (on.has('files')) {
+    view.files = (problem.files || []).map(file => ({ id: file.id, path: file.path, readOnly: file.readOnly === true, content: file.content || '' }));
+    view.projectFolders = problem.projectFolders || [];
+  }
+  if (on.has('tests')) { view.tests = problem.tests || []; view.deferredGrading = problem.deferredGrading === true; }
   if (on.has('referenceCode')) {
     const byPath = {};
     for (const [id, source] of Object.entries(problem.referenceCode || {})) byPath[(problem.files || []).find(file => file.id === id)?.path || id] = source;
@@ -127,6 +130,10 @@ function focusProblem(problem, sections, meta = {}) {
     if (problem.difficulty) view.difficulty = problem.difficulty;
     if (problem.learningObjectives) view.learningObjectives = problem.learningObjectives;
     if (problem.aiHelp === true) view.aiHelp = true;
+    if (problem.aiTutorGuidance) view.aiTutorGuidance = problem.aiTutorGuidance;
+    if (problem.externalIde) view.externalIde = problem.externalIde;
+    if (problem.libraryIds?.length) view.libraryIds = problem.libraryIds;
+    if (problem.nugetPackages?.length) view.nugetPackages = problem.nugetPackages;
   }
   if (on.has('teacherNotes')) view.teacherNotes = problem.teacherNotes || '';
   return view;

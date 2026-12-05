@@ -13,7 +13,7 @@ const { randomUUID, createHash } = require('node:crypto');
 const { createSession } = require('./skill-engine.cjs');
 const { teacherRequired, teacherSchema } = require('./tool-registry.cjs');
 const { routeMode, teacherSkills, fallbackSkills } = require('./skill-router.cjs');
-const { requestUsage } = require('./context.cjs');
+const { createUsageTracker } = require('./context.cjs');
 const { normalizeWorkspace, resolveSettings } = require('../workspace.cjs');
 const { QUIZ_TYPES } = require('../quiz.cjs');
 const { SECTIONS, normalizeSections, parseMentions, focusProblem, sectionCaption } = require('./scope.cjs');
@@ -26,7 +26,7 @@ const OPS = Object.freeze({
 });
 const LIMITS = Object.freeze({ steps: 16, actionsPerStep: 10, message: 8000, history: 20, readChars: 60000, questions: 4, guidance: 5, guidanceChars: 2000 });
 const PROBLEM_KEYS = ['title', 'description', 'type', 'points', 'settings', 'learningObjectives', 'difficulty', 'examples',
-  'hint', 'teacherNotes', 'aiHelp', 'tests', 'files', 'projectFolders', 'quiz', 'referenceCode', 'externalIde'];
+  'hint', 'teacherNotes', 'aiHelp', 'aiTutorGuidance', 'deferredGrading', 'tests', 'files', 'projectFolders', 'quiz', 'referenceCode', 'externalIde', 'libraryIds', 'nugetPackages'];
 const STARTERS = {
   java: ['Main.java', 'public class Main {\n    public static void main(String[] args) {\n    }\n}\n'],
   python: ['main.py', 'def main():\n    pass\n\n\nif __name__ == "__main__":\n    main()\n'],
@@ -177,6 +177,11 @@ function previewNotes(data) {
   if (isRecord(data.settings)) notes.push(`설정 ${Object.keys(data.settings).join(', ') || '없음'}`);
   if (data.aiHelp !== undefined) notes.push(data.aiHelp ? '학생 AI 허용' : '학생 AI 해제');
   if (data.teacherNotes !== undefined) notes.push('교사 메모');
+  if (data.aiTutorGuidance !== undefined) notes.push('학생 AI 지도 지침');
+  if (data.deferredGrading !== undefined) notes.push(data.deferredGrading ? '추후 채점' : '즉시 채점');
+  if (Array.isArray(data.projectFolders)) notes.push(`프로젝트 폴더 ${data.projectFolders.length}개`);
+  if (data.externalIde !== undefined) notes.push('프로젝트 실행 설정');
+  if (data.libraryIds !== undefined || data.nugetPackages !== undefined) notes.push('라이브러리 설정');
   return notes;
 }
 function savedNotes(problem, data) {
@@ -238,6 +243,7 @@ function applyAction(workspace, action, { createdId, replaceLessonId } = {}) {
       problem.settings = mergeSettings({}, data.settings);
       if (quiz) {
         problem.files = []; problem.tests = [];
+        delete problem.deferredGrading; delete problem.projectFolders; delete problem.externalIde; delete problem.nugetPackages; problem.libraryIds = [];
         if (type !== 'theory') problem.quiz ??= type === 'choice' ? { multiple: false, shuffle: false, options: [] } : type === 'blank' ? { template: '', code: false, caseSensitive: false, blanks: [] } : { caseSensitive: false, multiline: false, answers: [] };
       }
       else if (!problem.files.length) {
@@ -262,7 +268,7 @@ function applyAction(workspace, action, { createdId, replaceLessonId } = {}) {
         else if (key === 'aiHelp') { if (value === true) problem.aiHelp = true; else delete problem.aiHelp; }
         else problem[key] = structuredClone(value);
       }
-      if (QUIZ_TYPES.includes(problem.type)) { problem.files = []; problem.tests = []; delete problem.referenceCode; } else delete problem.quiz;
+      if (QUIZ_TYPES.includes(problem.type)) { problem.files = []; problem.tests = []; delete problem.referenceCode; delete problem.deferredGrading; delete problem.projectFolders; delete problem.externalIde; delete problem.nugetPackages; problem.libraryIds = []; } else delete problem.quiz;
       complete(problem);
       if (rawRef !== undefined && !QUIZ_TYPES.includes(problem.type)) attachReference(problem, rawRef);
       summary = joinLabel(`문제 수정: "${problem.title}"`, savedNotes(problem, data));
@@ -617,15 +623,16 @@ async function runAgent({ workspace, activeProblemId = null, history = [], messa
   const original = current, proposed = [];
   const changes = [], asked = [], guidance = [], messages = [...history, { role: 'user', content: text }];
   const skills = createSession('teacher');
-  let discoveryRounds = 0, discovery = routeMode(modelTarget) !== 'automatic';
+  const usageTracker = createUsageTracker();
+  let discoveryRounds = 0, repairRounds = 0, discovery = true;
   const routing = routeMode(modelTarget);
   const loadSkills = (ids, reason) => {
     const selection = skills.load(ids);
     if (selection.added.length) emit({ type: 'skill', id: randomUUID(), names: selection.added, reason });
     return selection;
   };
-  if (routing !== 'autonomous') loadSkills(teacherSkills(text), routing);
-  if (!discovery && !skills.names().length) loadSkills(fallbackSkills(skills), 'fallback');
+  const preferred = () => teacherSkills(text, history, { activeProblem: find(current, { problemId: activeProblemId }).problem });
+  if (routing !== 'autonomous') loadSkills(preferred(), routing);
   const failedActions = new Map(), forbidden = new Set(), rejected = new Set();
   const outcome = { failed: 0, rejected: 0, read: 0, applied: 0 };
   let streamed = '', emitted = '', activity = null, draftTimer = null;
@@ -636,6 +643,8 @@ async function runAgent({ workspace, activeProblemId = null, history = [], messa
       if (activity) emit({ type: 'preparing', activity });
     }
     if (/"op"\s*:\s*"read_skill"/.test(String(snapshot || ''))) return;
+    const operation = /"op"\s*:\s*"([a-z_]+)"/.exec(String(snapshot || ''))?.[1];
+    if (operation && teacherRequired({ op: operation }).some(id => !skills.has(id))) return;
     const message = messageSoFar(snapshot);
     if (!message || message === streamed) return;
     streamed = message;
@@ -676,7 +685,7 @@ async function runAgent({ workspace, activeProblemId = null, history = [], messa
     let receiving = true;
     const system = systemPrompt(current, activeProblemId, getMode(), { sections, mentions: mentions(), restrictEdits: focus?.restrictEdits, skills, discovery });
     const request = { system: plan ? `${system}\n\n계획 모드입니다. 변경은 검토할 초안에만 적용됩니다. 최종 메시지는 제안한 변경을 요약하세요.` : system, messages, schema: teacherSchema(STEP_SCHEMA, skills, discovery), maxTokens: 32000 };
-    onRequest(requestUsage(request));
+    onRequest(usageTracker.add(request, 'action'));
     try { modelAnswer = await run({ ...request,
       onText: snapshot => { if (receiving && !signal?.aborted) onText(snapshot); } }); }
     finally { receiving = false; flushDraft(); }
@@ -694,11 +703,12 @@ async function runAgent({ workspace, activeProblemId = null, history = [], messa
       const selection = loadSkills(names, 'model');
       discoveryRounds++;
       if (!selection.added.length || discoveryRounds >= 3) {
-        loadSkills(fallbackSkills(skills, teacherSkills(text)), 'fallback');
+        loadSkills(fallbackSkills(skills, preferred()), 'fallback');
         discovery = false;
       }
       messages.push({ role: 'assistant', content: JSON.stringify({ actions: skillActions, questions: [], message: '', done: false }) });
-      messages.push({ role: 'user', content: '[실행 결과] Skill 로드: ' + skills.names().join(', ') + (selection.rejected.length ? ' / ' + selection.rejected.join(', ') : '') + '\\n' + (discovery ? '로드한 지침을 참고해 다음 작업을 수행하세요. 동일 Skill을 다시 요청하지 마세요.' : '탐색을 종료하고 활성화된 도구로 원래 작업을 완료하세요.') });
+      messages.push({ role: 'user', content: '[실행 결과] Skill 로드: ' + skills.names().join(', ') + (selection.rejected.length ? ' / ' + selection.rejected.join(', ') : '') + '\n' + (discovery ? '로드한 지침을 참고해 다음 작업을 수행하세요. 동일 Skill을 다시 요청하지 마세요.' : '탐색을 종료하고 활성화된 도구로 원래 작업을 완료하세요.') });
+      step--; // Skill discovery has its own bounded budget.
       continue;
     }
     if (skillActions.length && !discovery) {
@@ -708,8 +718,15 @@ async function runAgent({ workspace, activeProblemId = null, history = [], messa
     }
     // Compatibility providers sometimes ignore enum constraints. Load missing guidance
     // before any operation can reach the existing scope/approval/normalization gates.
-    const needed = [...new Set(requestedActions.flatMap(teacherRequired))];
-    loadSkills(needed, 'tool-fallback');
+    const needed = [...new Set(requestedActions.flatMap(teacherRequired))].filter(id => !skills.has(id));
+    if (needed.length) {
+      if (++repairRounds > 5) { reply = '필요한 Skill을 적용한 작업을 생성하지 못했습니다.'; break; }
+      const selection = loadSkills(needed, 'tool-fallback');
+      if (needed.some(id => !skills.has(id))) { reply = '필요한 Skill을 읽을 수 없어 작업을 중단했습니다.'; break; }
+      messages.push({ role: 'user', content: '[Clio Skill 재생성] 새로 로드한 지침: ' + selection.added.join(', ') + '. 직전 제안은 실행되지 않았습니다. 원래 요청과 현재 워크스페이스에 따라 전체 작업을 다시 생성하세요.' });
+      step--;
+      continue;
+    }
     let actions = requestedActions, deferredCreation = false;
     const creationIndex = requestedActions.findIndex(action => action.op === 'create_lesson' || action.op === 'create_problem');
     if (creationIndex >= 0 && creationIndex < requestedActions.length - 1) {
@@ -909,7 +926,7 @@ async function runAgent({ workspace, activeProblemId = null, history = [], messa
   }
   if (writeScope.pending()) reply = '수업 재구성이 완료되지 않았습니다. 새 수업 생성에 성공하지 않아 기존 수업을 보존했습니다.';
   if (!reply) reply = changes.length ? '요청한 작업을 마쳤습니다.' : outcome.read ? '지정한 내용을 확인했습니다.' : '적용한 변경이 없습니다.';
-  return { reply, changes, asked, guidance, outcome, workspace: current };
+  return { reply, changes, asked, guidance, outcome, workspace: current, requestUsage: usageTracker.summary() };
 }
 
 /** The conversation kept for the next message: the teacher's words and the AI's summaries (no step details). */

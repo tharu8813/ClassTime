@@ -9,6 +9,14 @@ const path = require('node:path');
 const agent = require('../core/ai/agent.cjs');
 const { createWorkspace } = require('../core/workspace.cjs');
 const { registerAiHandlers } = require('../electron/ai-ipc.cjs');
+// Predetermined workflow fixtures simulate regeneration without consuming the next fixture.
+const runFixtureAgent = options => {
+  let last;
+  return agent.runAgent({ ...options, run: async request => {
+    if (request.messages.at(-1)?.content.startsWith('[Clio Skill 재생성]')) return last;
+    last = await options.run(request); return last;
+  } });
+};
 
 const act = (op, fields = {}) => ({ op, lessonId: '', problemId: '', data: '', index: -1, ...fields, ...(fields.data && typeof fields.data !== 'string' ? { data: JSON.stringify(fields.data) } : {}) });
 function sample() {
@@ -67,7 +75,7 @@ test('AI 도우미 실행: 읽고 → 결과를 보고 → 바꾸며, 묻기 단
     { message: '힌트를 추가했습니다.', done: true, actions: [] }
   ]);
   const events = [], asked = [];
-  const result = await agent.runAgent({ workspace: w, activeProblemId: problemId, message: '힌트 추가해 줘', getMode: () => 'ask', run: model.run,
+  const result = await runFixtureAgent({ workspace: w, activeProblemId: problemId, message: '힌트 추가해 줘', getMode: () => 'ask', run: model.run,
     emit: event => events.push(event), approve: async step => { asked.push(step.label); return step.op !== 'create_problem'; } });
   assert.match(result.reply, /변경 1건을 반영했습니다/);
   assert.equal(result.outcome.rejected, 1);
@@ -96,7 +104,7 @@ test('AI 도우미 실행: 자동 단계는 추가·수정은 바로, 항상 단
     { message: '', done: false, actions: [act('delete_lesson', { lessonId })] },
     { message: '정리했습니다.', done: true, actions: [] }
   ]);
-  const result = await agent.runAgent({ workspace: w, message: '정리해 줘', getMode: () => mode, run: model.run,
+  const result = await runFixtureAgent({ workspace: w, message: '정리해 줘', getMode: () => mode, run: model.run,
     approve: async step => { asked.push(step.label); mode = 'always'; return true; } });
   assert.equal(asked.length, 1, '자동: 첫 삭제만 묻고, 그 뒤 [항상]으로 바뀌어 다음 삭제는 묻지 않는다');
   assert.equal(result.workspace.lessons.length, 0);
@@ -117,7 +125,7 @@ test('@ 태그와 보는 범위: 지정한 수업·문제만 넣고, 끈 항목�
     { message: '읽었습니다.', done: false, actions: [act('read_problem', { problemId })] },
     { message: '끝', done: true, actions: [] }
   ]);
-  await agent.runAgent({ workspace: w, activeProblemId: problemId, message: '@문제:합 구하기', focus: { sections: ['description'] }, getMode: () => 'always', run: model.run, approve: async () => true });
+  await runFixtureAgent({ workspace: w, activeProblemId: problemId, message: '@문제:합 구하기', focus: { sections: ['description'] }, getMode: () => 'always', run: model.run, approve: async () => true });
   assert.match(model.calls[0].system, /문제 설명/);
   assert.doesNotMatch(model.calls[1].messages.at(-1).content, /public class Main|expectedOutput/);
 });
@@ -173,7 +181,7 @@ test('AI가 객관식·서술형으로 물으면 답을 받은 뒤에 이어서 
     { message: 'Java 기초 수업을 만들었습니다.', done: true, actions: [act('create_lesson', { data: { title: 'Java 기초' } })], questions: [] }
   ]);
   let asked = null;
-  const result = await agent.runAgent({ workspace: w, message: '기초 문제로 채워 줘', getMode: () => 'always', run: model.run, approve: async () => true,
+  const result = await runFixtureAgent({ workspace: w, message: '기초 문제로 채워 줘', getMode: () => 'always', run: model.run, approve: async () => true,
     answer: async batch => { asked = batch; return { answers: [{ id: 'lang', text: 'Java' }, { id: 'note', text: '반복문만' }] }; } });
   assert.equal(asked.questions[0].kind, 'choice');
   assert.match(model.calls[1].messages.at(-1).content, /\[교사 답변\][\s\S]*Java[\s\S]*반복문만/);
@@ -201,7 +209,7 @@ test('답변은 생성 중에 흘러나오고, 읽기·수정·삭제는 본 항
   const model = scripted([
     { message: '문제를 확인했습니다.', done: true, actions: [act('read_problem', { problemId })] }
   ]);
-  await agent.runAgent({ workspace: w, activeProblemId: problemId, message: '확인해 줘', getMode: () => 'always', approve: async () => true,
+  await runFixtureAgent({ workspace: w, activeProblemId: problemId, message: '확인해 줘', getMode: () => 'always', approve: async () => true,
     emit: event => events.push(event),
     run: async request => {
       request.onText?.('{"message": "문제');
@@ -216,15 +224,15 @@ test('답변은 생성 중에 흘러나오고, 읽기·수정·삭제는 본 항
 
 test('AI 도우미 실행: 빈 요청·취소·읽을 수 없는 응답, 대화 기억', async () => {
   const { w } = sample();
-  await assert.rejects(agent.runAgent({ workspace: w, message: '  ', getMode: () => 'ask', run: async () => ({}) }), /요청을 입력/);
-  await assert.rejects(agent.runAgent({ workspace: w, message: 'x', getMode: () => 'ask', run: async () => ({ json: null }) }), /읽을 수 없습니다/);
+  await assert.rejects(runFixtureAgent({ workspace: w, message: '  ', getMode: () => 'ask', run: async () => ({}) }), /요청을 입력/);
+  await assert.rejects(runFixtureAgent({ workspace: w, message: 'x', getMode: () => 'ask', run: async () => ({ json: null }) }), /읽을 수 없습니다/);
   const controller = new AbortController(); controller.abort();
-  await assert.rejects(agent.runAgent({ workspace: w, message: 'x', getMode: () => 'ask', run: async () => ({}), signal: controller.signal }), /취소/);
+  await assert.rejects(runFixtureAgent({ workspace: w, message: 'x', getMode: () => 'ask', run: async () => ({}), signal: controller.signal }), /취소/);
   const history = agent.remember([], '힌트 추가', { reply: '추가했어요', changes: ['문제 수정'] });
   assert.deepEqual(history.map(m => m.role), ['user', 'assistant']);
   assert.match(history[1].content, /적용한 변경: 문제 수정/);
   const model = scripted([{ message: '네', done: true, actions: [] }]);
-  await agent.runAgent({ workspace: w, history, message: '고마워', getMode: () => 'ask', run: model.run });
+  await runFixtureAgent({ workspace: w, history, message: '고마워', getMode: () => 'ask', run: model.run });
   assert.deepEqual(model.calls[0].messages.map(m => m.role), ['user', 'assistant', 'user'], '이전 대화를 이어서 보낸다');
 });
 
@@ -234,7 +242,7 @@ test('스트리밍 중에는 실제 작업 종류와 질문 준비를 알리고,
   const expected = ['create_lesson', 'update_lesson', 'delete_lesson', 'read_lesson', 'create_problem',
     'update_problem', 'delete_problem', 'read_problem', 'read_workspace', 'update_workspace', 'move_problem', 'question'];
   let round = 0;
-  await agent.runAgent({ workspace: w, message: '작업 상태 확인', getMode: () => 'ask', emit: event => events.push(event),
+  await runFixtureAgent({ workspace: w, message: '작업 상태 확인', getMode: () => 'ask', emit: event => events.push(event),
     run: async ({ onText }) => {
       const activity = expected[round++];
       const prefix = activity === 'question'
@@ -260,7 +268,7 @@ test('승인 직후 중지하면 워크스페이스를 바꾸지 않는다', asy
   const controller = new AbortController();
   const model = scripted([{ done: true, actions: [act('create_problem', { lessonId, data: { title: '새 문제' } })] }]);
   const events = [];
-  await assert.rejects(agent.runAgent({ workspace: w, message: '문제를 추가해 줘', getMode: () => 'ask',
+  await assert.rejects(runFixtureAgent({ workspace: w, message: '문제를 추가해 줘', getMode: () => 'ask',
     signal: controller.signal, run: model.run, emit: event => events.push(event),
     approve: async () => { controller.abort(); return true; } }), /취소/);
   assert.equal(events.some(event => event.type === 'workspace'), false);
@@ -270,7 +278,7 @@ test('승인 대기와 실제 적용 중 상태를 구분한다', async () => {
   const { w } = sample();
   const events = [];
   const model = scripted([{ done: true, actions: [act('create_lesson', { data: { title: '새 수업' } })] }]);
-  await agent.runAgent({ workspace: w, message: '수업을 만들어 줘', getMode: () => 'ask',
+  await runFixtureAgent({ workspace: w, message: '수업을 만들어 줘', getMode: () => 'ask',
     run: model.run, emit: event => events.push(event),
     approve: async () => { assert.equal(events.at(-1).status, 'pending'); return true; },
     commitWorkspace: async () => { assert.equal(events.at(-1).status, 'working'); return true; }
@@ -289,7 +297,7 @@ test('생성 카드에는 짧은 제목과 이동 대상, 읽기 카드에는 �
     ] },
     { done: true, actions: [act('create_lesson', { data: { title: '새 GUI 수업' } })] }
   ]);
-  const result = await agent.runAgent({ workspace: w, message: '추가해 줘', getMode: () => 'always', run: model.run, emit: event => events.push(event) });
+  const result = await runFixtureAgent({ workspace: w, message: '추가해 줘', getMode: () => 'always', run: model.run, emit: event => events.push(event) });
   const [read, problem, lesson] = events.filter(event => event.type === 'step' && event.status === 'done');
   assert.equal(read.caption, '수업 1개');
   assert.equal(problem.label, '클릭 횟수 세기');
@@ -309,7 +317,7 @@ test('문제 생성은 한 번에 하나씩 순서대로 적용한다', async ()
     ] },
     { done: true, actions: [act('create_problem', { lessonId, data: { title: '두 번째 문제' } })] }
   ]);
-  const result = await agent.runAgent({ workspace: w, message: '문제 두 개를 만들어 줘', getMode: () => 'always', run: model.run, emit: event => events.push(event) });
+  const result = await runFixtureAgent({ workspace: w, message: '문제 두 개를 만들어 줘', getMode: () => 'always', run: model.run, emit: event => events.push(event) });
   assert.deepEqual(result.workspace.lessons[0].problems.slice(-2).map(problem => problem.title), ['첫 번째 문제', '두 번째 문제']);
   assert.deepEqual(events.filter(event => event.type === 'step' && event.status === 'done').map(event => event.label),
     ['첫 번째 문제', '두 번째 문제']);
@@ -323,7 +331,7 @@ test('생성 검증 오류는 완료 응답이어도 한 번 수정 재시도한
     { done: true, actions: [act('create_lesson', { data: { title: '자바 자료형', settings: { language: 'java', aiHelp: true } } })] },
     { done: true, actions: [act('create_lesson', { data: { title: '자바 자료형', settings: { language: 'java' } } })] }
   ]);
-  const result = await agent.runAgent({ workspace: w, message: '자바 자료형 수업을 만들어 줘', getMode: () => 'always', run: model.run, emit: event => events.push(event) });
+  const result = await runFixtureAgent({ workspace: w, message: '자바 자료형 수업을 만들어 줘', getMode: () => 'always', run: model.run, emit: event => events.push(event) });
   assert.equal(result.workspace.lessons.at(-1).title, '자바 자료형');
   assert.equal(model.calls.length, 2);
   assert.match(model.calls[1].messages.at(-1).content, /지원하지 않는 설정: aiHelp/);
@@ -337,7 +345,7 @@ test('교사 화면이 적용을 거절하면 다음 변경을 실행하지 않�
   const model = scripted([{ done: true, actions: [action, action] }]);
   const events = [];
   const attempts = [];
-  await assert.rejects(agent.runAgent({ workspace: w, message: '문제를 추가해 줘', getMode: () => 'always',
+  await assert.rejects(runFixtureAgent({ workspace: w, message: '문제를 추가해 줘', getMode: () => 'always',
     run: model.run, emit: event => events.push(event),
     commitWorkspace: async event => { attempts.push(event); return false; } }), /워크스페이스/);
   assert.equal(attempts.length, 1);
@@ -350,7 +358,7 @@ test('수업 읽기에 숨긴 설명을 보내지 않고 태그 밖 수정은 �
     { done: false, actions: [act('read_lesson', { lessonId })] },
     { done: true, actions: [act('delete_lesson', { lessonId })] }
   ]);
-  const result = await agent.runAgent({ workspace: w, message: '@문제:합 구하기 를 점검해 줘', focus: { sections: [] },
+  const result = await runFixtureAgent({ workspace: w, message: '@문제:합 구하기 를 점검해 줘', focus: { sections: [] },
     getMode: () => 'ask', run: model.run, approve: async () => assert.fail('태그 밖 작업을 승인 요청함') });
   assert.doesNotMatch(model.calls[1].messages.at(-1).content, /1부터 N까지 합/);
   assert.equal(result.outcome.failed, 1);
@@ -359,7 +367,7 @@ test('수업 읽기에 숨긴 설명을 보내지 않고 태그 밖 수정은 �
   assert.doesNotMatch(result.reply, /^작업을 마쳤습니다/);
 
   const referenceOnly = scripted([{ done: true, actions: [act('create_lesson', { data: { title: '새 수업' } })] }]);
-  const expanded = await agent.runAgent({ workspace: w, message: '@문제:합 구하기 를 참고해 새 수업 만들기',
+  const expanded = await runFixtureAgent({ workspace: w, message: '@문제:합 구하기 를 참고해 새 수업 만들기',
     focus: { restrictEdits: false }, getMode: () => 'always', run: referenceOnly.run });
   assert.equal(expanded.workspace.lessons.at(-1).title, '새 수업');
 });
@@ -374,7 +382,7 @@ test('계획 검토 전에는 적용하지 않고 선택한 작업을 한 번에
     { done: true, actions: [act('create_lesson', { data: { title: '둘째 수업' } })] }
   ]);
   let reviewed = false, commits = 0;
-  const result = await agent.runAgent({ workspace: w, message: '수업 2개 만들기', plan: true, getMode: () => 'always', run: model.run,
+  const result = await runFixtureAgent({ workspace: w, message: '수업 2개 만들기', plan: true, getMode: () => 'always', run: model.run,
     review: async ({ entries }) => {
       assert.equal(commits, 0);
       assert.deepEqual(entries.map(entry => entry.label), ['첫 수업', '둘째 수업']);
@@ -393,7 +401,7 @@ test('계획에서 코드와 테스트가 있는 문제를 적용하고, 선행 
   const { w } = sample();
   const runPlan = async includeLesson => {
     let round = 0;
-    return agent.runAgent({ workspace: w, message: '새 수업과 문제를 만들기', plan: true, getMode: () => 'ask',
+    return runFixtureAgent({ workspace: w, message: '새 수업과 문제를 만들기', plan: true, getMode: () => 'ask',
       run: async ({ messages }) => {
         if (!round++) return { json: { done: false, actions: [act('create_lesson', { data: { title: '새 수업' } })] } };
         const lessonId = /새 ID ([\w-]+)/.exec(messages.at(-1).content)[1];
@@ -417,9 +425,9 @@ test('이름이 겹치는 태그는 직접 고른 ID로만 변경할 수 있다'
   const { w, lessonId, problemId } = sample();
   const duplicate = agent.applyAction(w, act('create_problem', { lessonId, data: { title: '합 구하기' } })).workspace;
   const model = scripted([{ done: true, actions: [act('update_problem', { problemId, data: { hint: '힌트' } })] }]);
-  await assert.rejects(agent.runAgent({ workspace: duplicate, message: '@문제:합 구하기 수정', getMode: () => 'always', run: model.run }), /같은 이름/);
+  await assert.rejects(runFixtureAgent({ workspace: duplicate, message: '@문제:합 구하기 수정', getMode: () => 'always', run: model.run }), /같은 이름/);
   assert.equal(model.calls.length, 0);
-  const result = await agent.runAgent({ workspace: duplicate, message: `@문제:#${problemId} 수정`, getMode: () => 'always', run: model.run });
+  const result = await runFixtureAgent({ workspace: duplicate, message: `@문제:#${problemId} 수정`, getMode: () => 'always', run: model.run });
   assert.equal(result.outcome.applied, 1);
   assert.equal(result.workspace.lessons[0].problems[0].hint, '힌트');
 });
@@ -428,7 +436,7 @@ test('모델 응답 대기 중 받은 추가 지시는 이전 동작을 건너�
   const { w } = sample();
   const commands = [], events = [];
   let round = 0;
-  const result = await agent.runAgent({ workspace: w, message: '수업 만들기', getMode: () => 'always',
+  const result = await runFixtureAgent({ workspace: w, message: '수업 만들기', getMode: () => 'always',
     takeGuidance: () => commands.splice(0), emit: event => events.push(event),
     run: async ({ messages }) => {
       if (!round++) {
@@ -450,7 +458,7 @@ test('계획 작성 중 새 지시가 오면 기존 초안의 적용을 제외�
   const { w } = sample();
   const commands = [], events = [];
   let round = 0;
-  const result = await agent.runAgent({ workspace: w, message: '수업 만들기', getMode: () => 'ask', plan: true,
+  const result = await runFixtureAgent({ workspace: w, message: '수업 만들기', getMode: () => 'ask', plan: true,
     takeGuidance: () => commands.splice(0), emit: event => events.push(event),
     run: async () => {
       round++;
@@ -469,7 +477,7 @@ test('변경 저장 중 접수한 지시는 이미 적용한 변경을 보존하
   const { w } = sample();
   const commands = [];
   let commits = 0, round = 0;
-  const result = await agent.runAgent({ workspace: w, message: '수업 추가', getMode: () => 'always',
+  const result = await runFixtureAgent({ workspace: w, message: '수업 추가', getMode: () => 'always',
     takeGuidance: () => commands.splice(0),
     commitWorkspace: async () => {
       if (++commits === 1) commands.push({ id: 'guide', text: '둘째 수업을 Swing으로 바꿔 줘' });
@@ -561,7 +569,7 @@ test('태그된 수업을 다시 만들 때 기존 수업을 보존하고 같은
     { done: false, actions: [act('create_lesson', { data: { title: '반복문', settings: { language: 'csharp' } } })] },
     { done: true, actions: [act('create_problem', { lessonId, data: { title: '화면 실습', externalIde: { enabled: true } } })] }
   ]);
-  const result = await agent.runAgent({ workspace: extra, message: '@수업:반복문 을 다시 처음부터 만들어줘', getMode: () => 'always', run: model.run, emit: event => events.push(event) });
+  const result = await runFixtureAgent({ workspace: extra, message: '@수업:반복문 을 다시 처음부터 만들어줘', getMode: () => 'always', run: model.run, emit: event => events.push(event) });
   assert.equal(result.workspace.lessons.length, 2);
   assert.equal(result.workspace.lessons[0].id, lessonId);
   assert.deepEqual(result.workspace.lessons[1], extra.lessons[1]);
@@ -579,7 +587,7 @@ test('태그 재구성이 실패하거나 범위 밖 작업을 반복하면 원�
     { done: false, actions: [denied] },
     { done: false, actions: [denied] }
   ]);
-  const result = await agent.runAgent({ workspace: w, message: '@수업:반복문 다시 처음부터 만들어줘', getMode: () => 'always', run: model.run, emit: event => events.push(event) });
+  const result = await runFixtureAgent({ workspace: w, message: '@수업:반복문 다시 처음부터 만들어줘', getMode: () => 'always', run: model.run, emit: event => events.push(event) });
   assert.deepEqual(result.workspace, w);
   assert.match(result.reply, /기존 수업을 보존/);
   assert.equal(model.calls.length, 3);
@@ -590,7 +598,7 @@ test('태그 재구성이 실패하거나 범위 밖 작업을 반복하면 원�
 test('태그 재구성 도중 API 오류가 발생해도 수업 삭제를 적용하지 않는다', async () => {
   const { w, lessonId } = sample();
   let calls = 0; const commits = [];
-  await assert.rejects(agent.runAgent({ workspace: w, message: '@수업:반복문 다시 처음부터 만들어줘', getMode: () => 'always',
+  await assert.rejects(runFixtureAgent({ workspace: w, message: '@수업:반복문 다시 처음부터 만들어줘', getMode: () => 'always',
     run: async () => { if (calls++ === 0) return { json: { done: false, actions: [act('delete_lesson', { lessonId })] } }; throw new Error('HTTP 503'); },
     commitWorkspace: async event => { commits.push(event); return true; }
   }), /503/);

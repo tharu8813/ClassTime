@@ -16,7 +16,7 @@ function teacherRequired(action) {
     let data;
     try { data = JSON.parse(action.data || '{}'); } catch { return names; }
     if (data && typeof data === 'object' && !Array.isArray(data)) {
-      if (['tests','examples','referenceCode'].some(key => Object.hasOwn(data, key))) names.push('test-authoring');
+      if (['tests','examples','referenceCode','deferredGrading'].some(key => Object.hasOwn(data, key))) names.push('test-authoring');
       if (Object.hasOwn(data, 'externalIde')) names.push('external-ide');
     }
   }

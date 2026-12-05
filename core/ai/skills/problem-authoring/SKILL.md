@@ -13,3 +13,10 @@ update_problem에는 요청받고 볼 수 있는 변경 필드만 쓰세요. fil
 - quiz: 객관식 {multiple, shuffle, options:[{text, correct}]} · 빈칸 {template: 빈칸을 {{}}로 표시, code, caseSensitive, blanks:[{answers:["정답", "다른 정답"]}]} · 단답형 {caseSensitive, multiline, answers:[...]}
 - aiHelp: true면 학생이 이 문제에서 AI 학습 도우미에게 질문할 수 있음(교사 승인). 문제의 최상위 필드이며 settings 안에는 넣지 않습니다.
 학생 시작 코드에는 정답 로직을 넣지 마세요.
+
+## 최신 문제 설정
+- aiTutorGuidance: 학생에게 공개되는 교사 지도 지침(최대 2,000자). aiHelp와 별도 최상위 필드이며 정답 보호보다 우선하지 않습니다.
+- projectFolders: 프로젝트 상대 폴더 경로 문자열 배열(최대 100개). files의 기존 id를 유지하고 경로 충돌을 피하세요. 두 배열은 전체 교체입니다.
+- libraryIds: 기존 등록 Java JAR/C# DLL ID. nugetPackages: C# [{id,version}]. 버전은 확인 없이 지어내지 마세요.
+- settings 추가: javaVersion(8~99), runCpuSeconds(1~600), memoryMb(32~1024), exhaustionAction: "auto"|"manual"|"practice", unlockOnExhaustion 및 partialCredit(boolean), feedback: "minimal"|"basic"|"detailed"|"full", attemptLimit(0~1000), timeLimitMs(100~60000), passPercent(0 초과 100 이하). null은 상속으로 복귀.
+- 추후 채점 및 화면 테스트에는 test-authoring, IDE 설정에는 external-ide를 읽으세요.

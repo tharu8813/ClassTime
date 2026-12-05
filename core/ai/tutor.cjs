@@ -7,7 +7,7 @@ const { parseToolMentions } = require('./tutor-tools.cjs');
 const { createSession, parseDiscovery } = require('./skill-engine.cjs');
 const { STUDENT, studentSchema, studentProposed } = require('./tool-registry.cjs');
 const { routeMode, studentSkills, fallbackSkills } = require('./skill-router.cjs');
-const { requestUsage } = require('./context.cjs');
+const { createUsageTracker } = require('./context.cjs');
 
 function spaceLongReply(reply) {
   if (reply.length < 120 || reply.includes('\n')) return reply;
@@ -49,6 +49,7 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
     : wantsNote ? question.trim() + '\n\n' + noteGuidance : question.trim();
   const skills = createSession('student', { canFocus });
   const routing = routeMode(target);
+  const usageTracker = createUsageTracker();
   const allowedTools = canFocus ? (explicit ? [...requested] : Object.keys(STUDENT)) : [];
   const allowedSkills = id => !Object.values(STUDENT).includes(id) || allowedTools.some(tool => STUDENT[tool] === id);
   const loadSkills = (ids, reason) => {
@@ -58,10 +59,10 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
   };
   if (explicit) loadSkills([...requested].map(id => STUDENT[id]), 'explicit');
   else if (wantsNote) loadSkills(['code-note', 'code-highlight'], 'explicit');
-  else if (routing !== 'autonomous') loadSkills(studentSkills(question, { canFocus, mode: routing }), routing);
-  let discovery = routing !== 'automatic' && !explicit;
+  else if (routing !== 'autonomous') loadSkills(studentSkills(question, { canFocus, mode: routing, history }), routing);
+  let discovery = !explicit;
   const messages = [...history, { role: 'user', content: ask }];
-  let discoveryRounds = 0;
+  let discoveryRounds = 0, repairRounds = 0;
   const maxAttempts = 3;
   let feedback = '', finalNotice = guard.NO_REPLY_NOTICE;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -83,7 +84,7 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
       // Receive stream chunks to maintain provider timeouts, but never send unreviewed drafts to the renderer.
       onText() { modelReady(); }
     };
-    onRequest(requestUsage(request));
+    onRequest(usageTracker.add(request, 'answer'));
     const result = await runModel(service, target, request);
     signal?.throwIfAborted();
     const reply = result?.refused ? '' : String((canFocus ? result?.json?.reply : result?.text) ?? '').trim();
@@ -93,7 +94,7 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
         const selection = loadSkills(selectionIds, 'model');
         discoveryRounds++;
         if (!selection.added.length || discoveryRounds >= 2) {
-          loadSkills(fallbackSkills(skills, studentSkills(question, { canFocus, mode: routing })), 'fallback');
+          loadSkills(fallbackSkills(skills, studentSkills(question, { canFocus, mode: routing, history })), 'fallback');
           discovery = false;
         }
         messages.push({ role: 'assistant', content: canFocus ? JSON.stringify({ reply }) : reply });
@@ -113,7 +114,15 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
     }
     // Providers without reliable structured output can return undeclared fields.
     // The host loads only the permitted matching skills before independent review.
-    if (canFocus) loadSkills(studentProposed(result.json).filter(tool => allowedTools.includes(tool)).map(tool => STUDENT[tool]), 'tool-fallback');
+    const needed = canFocus ? studentProposed(result.json).filter(tool => allowedTools.includes(tool)).map(tool => STUDENT[tool]).filter(id => !skills.has(id)) : [];
+    if (needed.length) {
+      if (++repairRounds > 3) return warning(guard.CODE_ACTION_NOTICE);
+      const selection = loadSkills(needed, 'tool-fallback');
+      if (needed.some(id => !skills.has(id))) return warning(guard.CODE_ACTION_NOTICE);
+      messages.push({ role: 'user', content: '[Clio Skill 재생성] 새로 로드한 지침: ' + selection.added.join(', ') + '. 이전 답변과 도구 제안은 표시되지 않았습니다. 원래 질문에 맞게 새 답변과 도구 위치를 작성하세요.' });
+      attempt--;
+      continue;
+    }
     const proposals = key => canFocus && Array.isArray(result.json?.[key]) ? result.json[key].slice(0, 8) : [];
     const highlights = proposals('highlights').flatMap(proposal => {
       const focus = guard.codeFocus(proposal, item.files, true);
@@ -139,7 +148,7 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
       onWait: text => onProgress('답변 검토 · ' + text),
       onText() {}
     };
-    onRequest(requestUsage(reviewRequest));
+    onRequest(usageTracker.add(reviewRequest, 'review'));
     const reviewed = await runModel(service, target, reviewRequest);
     signal?.throwIfAborted();
     const decision = reviewed?.json;
