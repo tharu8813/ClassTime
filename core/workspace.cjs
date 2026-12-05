@@ -208,7 +208,7 @@ function normalizeWorkspace(raw) {
               check(text(t.form, 200) && (t.form === '' || /^[\p{L}_$][\p{L}\p{N}_$]*(?:\.[\p{L}_$][\p{L}\p{N}_$]*)*$/u.test(t.form)), '화면 테스트의 폼 클래스 이름 오류');
               check(Array.isArray(t.steps) && t.steps.length > 0 && t.steps.length <= 100, '화면 테스트 단계는 1~100개여야 합니다.');
               const steps = t.steps.map(step => {
-                check(record(step) && ['set', 'click', 'read', 'message', 'answer'].includes(step.action) && text(step.target ?? '', 200) && text(step.value ?? '', 10000), '화면 테스트 단계 형식 오류');
+                check(record(step) && ['set', 'click', 'read', 'message', 'answer', 'enabled', 'visible', 'count', 'doubleClick', 'wait', 'focus', 'close'].includes(step.action) && text(step.target ?? '', 200) && text(step.value ?? '', 10000), '화면 테스트 단계 형식 오류');
                 check(!/[\x00-\x1f]/.test(step.target ?? ''), '컨트롤 이름에 줄바꿈·탭을 쓸 수 없습니다.');
                 return { action: step.action, target: (step.target ?? '').trim(), value: step.value ?? '' };
               });
@@ -243,7 +243,22 @@ function normalizeWorkspace(raw) {
               check(text(p.referenceCode[fileId], 150000), '완성 코드는 파일당 150,000자 이하여야 합니다.');
               if (p.referenceCode[fileId].trim()) referenceCode[fileId] = p.referenceCode[fileId];
             }
-            return { id: fileId, path: f.path, content: f.content, readOnly: f.readOnly,
+            let guiForm;
+            if (f.guiForm !== undefined) {
+              const form = f.guiForm;
+              const identifier = /^[\p{L}_$][\p{L}\p{N}_$]*$/u;
+              check(record(form) && text(form.className, 200) && form.className.split('.').every(n => identifier.test(n)), '필수 폼 클래스 이름 오류');
+              check(Array.isArray(form.controls) && form.controls.length <= 100, '필수 컨트롤 수 제한');
+              const names = new Set();
+              const controls = form.controls.map(control => {
+                check(record(control) && text(control.name, 100) && identifier.test(control.name) && text(control.type, 100) && identifier.test(control.type), '필수 컨트롤 이름·종류 오류');
+                check(!names.has(control.name), '필수 컨트롤 이름 중복'); names.add(control.name);
+                return { name: control.name, type: control.type };
+              });
+              check(f.allowStudentDelete !== true && f.allowStudentRename !== true, '필수 폼 소스 파일은 삭제·이름 변경을 허용할 수 없습니다.');
+              guiForm = { className: form.className, controls };
+            }
+            return { id: fileId, path: f.path, content: f.content, readOnly: f.readOnly, ...(guiForm ? { guiForm } : {}),
               ...(f.allowStudentDelete === true ? { allowStudentDelete: true } : {}),
               ...(f.allowStudentRename === true ? { allowStudentRename: true } : {}) };
           }),
