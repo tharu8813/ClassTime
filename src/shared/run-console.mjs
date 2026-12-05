@@ -6,10 +6,10 @@ import { crashNote } from './check-result.mjs';
 // R3 (docs/RUNTIME_DESIGN.md §3.7): the console panel as a terminal. Output streams in as the
 // program prints; the input line at the bottom sends a line on Enter (Ctrl+Z / Ctrl+D = end of
 // input). "실행 구성" holds program arguments, the Java main class and "입력 파일에서 읽기".
-// All built-in code languages share the same console. External project runners and
-// preview windows retain their existing isolated batch execution contract.
-export function createProblemRunApi(bridge, { language, preview = false, external = false, payload, batch, stopBatch }) {
-  if (!preview && !external && ['java', 'python', 'csharp', 'c', 'cpp'].includes(language) && typeof bridge.onRunEvent === 'function') {
+// All built-in languages and C# Framework console projects support live stdin.
+// GUI projects and preview windows keep their isolated batch execution contract.
+export function createProblemRunApi(bridge, { language, preview = false, external = false, externalConsole = false, payload, batch, stopBatch }) {
+  if (!preview && (!external || (language === 'csharp' && externalConsole)) && ['java', 'python', 'csharp', 'c', 'cpp'].includes(language) && typeof bridge.onRunEvent === 'function') {
     return {
       start: config => bridge.invoke('run:start', { ...payload(), config }),
       input: (runId, text) => bridge.invoke('run:input', { runId, text }),

@@ -263,13 +263,32 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
   // R3: the teacher runs the problem's starter/solution files interactively, like a student.
   const runs = userData ? require('./run-ipc.cjs').registerRunHandlers(ipcMain, { userData, getToolchains,
     canStart: () => { if (execution) throw new Error('채점이 끝난 뒤 실행하세요.'); },
-    resolve: ({ lessonId, problemId, source }) => {
+    resolve: async ({ lessonId, problemId, source }) => {
       const { workspace } = openWorkspace(requireFile());
       const lesson = workspace.lessons.find(l => l.id === lessonId), problem = lesson?.problems.find(p => p.id === problemId);
       if (!problem) throw new Error('문제가 없습니다.');
-      if (problem.externalIde?.enabled) throw new Error('외부 IDE 풀이 문제입니다. [열어 보기]로 연 프로젝트를 IDE에서 실행(F5)하세요.');
       const settings = resolveSettings(workspace, lesson, problem);
       const useReference = source === 'reference';
+      if (problem.externalIde?.enabled) {
+        const { isInteractiveFrameworkConsole, runFrameworkConsole } = require('../core/external-ide/judge.cjs');
+        if (!isInteractiveFrameworkConsole(problem, settings.language)) throw new Error('외부 IDE 풀이 문제입니다. [열어 보기]로 연 프로젝트를 IDE에서 실행(F5)하세요.');
+        const { collectProject, splitScan, gradingFiles } = require('../core/external-ide/project-sync.cjs');
+        let sources = problem.files.map(file => ({ ...file, content: useReference && Object.hasOwn(problem.referenceCode || {}, file.id) ? problem.referenceCode[file.id] : file.content }));
+        const place = !useReference && externalIde?.locate ? externalIde.locate({ owner: '교사 미리보기', workspace, lesson, problem }) : null;
+        let snapshot = null;
+        if (place?.ready) {
+          const split = splitScan({ workspace, lesson, problem, current: sources, scan: await collectProject(place.root) });
+          sources = sources.map(file => ({ ...file, content: split.codes[file.id] ?? file.content }));
+          snapshot = split.snapshot;
+        }
+        const definition = problem.externalIde.database;
+        const db = dbService && ['mysql', 'mssql'].includes(definition?.engine) && definition.name ? dbService.forProblem(definition) : null;
+        if (['mysql', 'mssql'].includes(definition?.engine) && !db) throw new Error('DB 실행 환경을 먼저 준비하세요.');
+        const graded = gradingFiles({ workspace, lesson, problem, sources, snapshot });
+        return { owner: `teacher-${workspace.id}`, problemId: problem.id, language: settings.language, settings, files: sources,
+          externalRun: hooks => runFrameworkConsole({ workspace, lesson, problem, files: graded, settings, db, toolchains: getToolchains(),
+            tools: { packageRoots: place?.ready ? [path.join(place.root, 'packages')] : [] } }, hooks) };
+      }
       return { owner: `teacher-${workspace.id}`, problemId: problem.id, language: settings.language, settings, gui: isInternalSwing(problem, settings.language),
         files: problem.files.map(file => ({ path: file.path, content: useReference && problem.referenceCode && Object.hasOwn(problem.referenceCode, file.id) ? problem.referenceCode[file.id] : file.content })),
         libraries: workspace.libraries.filter(l => problem.libraryIds.includes(l.id)) };
@@ -331,6 +350,7 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     const db = dbService && ['mysql', 'mssql'].includes(definition?.engine) && definition.name ? dbService.forProblem(definition) : null;
     execution = new AbortController();
     try {
+      if (runs?.running) await runs.stopAll();
       const result = await judgeExternal({ workspace, lesson, problem, settings, db, tests: single ? [{ id: 'manual-run', type: 'console', input: String(payload.input ?? ''), expectedOutput: '', compareOutput: false, weight: 1, required: true }] : problem.tests, toolchains: getToolchains(), signal: execution.signal,
         files: gradingFiles({ workspace, lesson, problem, sources, snapshot }), tools: { manualRun: single, visible: single && (settings.language === 'csharp' ? problem.externalIde.csharp?.projectType !== 'console' : problem.externalIde.java?.projectType === 'swing'), packageRoots: place?.ready ? [require('node:path').join(place.root, 'packages')] : [] } });
       return single ? (result.details?.[0] || { exitCode: -1, error: result.error || '실행 결과가 없습니다.' }) : { ...result, notes };

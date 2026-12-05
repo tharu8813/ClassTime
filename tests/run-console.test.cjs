@@ -125,3 +125,15 @@ test('interactive console links a fragmented runtime stack frame and opens its s
   assert.deepEqual(revealed, [['Program.cs', 10, 1]]);
   panel.dispose();
 });
+
+
+test('Framework console uses streaming IPC, while GUI and preview still use batch', async () => {
+  const { createProblemRunApi } = await import('../src/shared/run-console.mjs');
+  const calls = [], bridge = { invoke: async (...args) => { calls.push(args); }, onRunEvent() {} };
+  const opts = { language: 'csharp', external: true, externalConsole: true, payload: () => ({ problemId: 'p' }), batch: async () => {} };
+  const api = createProblemRunApi(bridge, opts);
+  assert.equal(api.batch, undefined);
+  await api.start({}); await api.input('r', '2\n');
+  assert.deepEqual(calls, [['run:start', { problemId: 'p', config: {} }], ['run:input', { runId: 'r', text: '2\n' }]]);
+  for (const extra of [{ preview: true }, { externalConsole: false }, { language: 'java' }]) assert.equal(createProblemRunApi(bridge, { ...opts, ...extra }).batch, opts.batch);
+});
