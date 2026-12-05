@@ -47,7 +47,11 @@ function cleanCode(code) {
   if (!flagged.size) return text;
   return text.split(/\r?\n/).map((line, index) => flagged.has(index + 1) ? '// [ClassTime: AI에게 보내는 지시문으로 보여 제외한 줄]' : line).join('\n');
 }
-const fence = (body, tag) => `<${tag}>\n${String(body ?? '').replaceAll(`</${tag}>`, `<\\/${tag}>`)}\n</${tag}>`;
+// Reserved delimiters are application structure, never content supplied by
+// a lesson or student. Escape nested delimiters without changing line count.
+const reservedTag = /<\/?(?:student_file|student_code_selection|student_answer|active_file|problem_description|learning_objectives|teacher_hint|choices|blank_template|example_\d+|problem_title)(?=[\s/>])[^>\r\n]*>/gi;
+const dataText = body => String(body ?? '').replace(reservedTag, tag => tag.replace(/</g, '&lt;').replace(/>/g, '&gt;'));
+const fence = (body, tag) => '<' + tag + '>\n' + dataText(body) + '\n</' + tag + '>';
 
 function withTutorSelection(item) {
   const { codeSelection } = item;
@@ -86,7 +90,7 @@ function withTutorSelection(item) {
 function tutorContext({ problem, settings, files = [], answerValues = [], activeFile, selectedCode }) {
   const quiz = isQuiz(problem);
   const language = quiz ? null : (LANGUAGES[settings?.language]?.label || settings?.language || '');
-  const parts = [`제목: ${problem.title}`, `유형: ${quiz ? { choice: '객관식', blank: '빈칸 채우기', short: '단답형', theory: '이론' }[problem.type] : `${language} 코딩 문제`}`];
+  const parts = [fence(problem.title, 'problem_title'), `유형: ${quiz ? { choice: '객관식', blank: '빈칸 채우기', short: '단답형', theory: '이론' }[problem.type] : `${language} 코딩 문제`}`];
   parts.push(fence(problem.description, 'problem_description'));
   if (problem.learningObjectives) parts.push(fence(problem.learningObjectives, 'learning_objectives'));
   for (const [index, example] of (problem.examples || []).slice(0, 10).entries()) {
@@ -104,7 +108,7 @@ function tutorContext({ problem, settings, files = [], answerValues = [], active
   if (!quiz && files.slice(0, 20).some(file => file.path === activeFile)) parts.push(fence(activeFile, 'active_file'));
   if (!quiz && selectedCode) parts.push(fence(selectedCode, 'student_code_selection'));
   if (!quiz) for (const file of files.slice(0, 20)) {
-    const body = cleanCode(file.content).replaceAll('</student_file>', '<\\/student_file>');
+    const body = dataText(cleanCode(file.content));
     parts.push(`<student_file path="${String(file.path).replace(/["<>\r\n]/g, '')}"${file.readOnly ? ' readonly="true"' : ''}>\n${body}\n</student_file>`);
   }
   return parts.join('\n\n');
