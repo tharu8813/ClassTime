@@ -560,8 +560,7 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
     if (!item.progress.unlocked) throw new Error('아직 열리지 않은 문제입니다.');
     if (item.problem.type !== 'theory' && current.missingLibraries?.length) throw new Error('필요한 JAR을 복구하려면 선생님이 준 수업 파일로 업데이트하세요.');
     if (item.problem.externalIde?.enabled) {
-      if (!checking) throw new Error('이 문제는 Eclipse·Visual Studio에서 실행(F5)합니다. 채점은 [정답 확인]을 누르세요.');
-      return checkExternal(item);
+      return checkExternal(item, checking, payload.input);
     }
     // 객관식·빈칸·단답형 (core/quiz.cjs): no runtime, graded right away with the .classtime's sealed answer key.
     const quiz = isQuiz(item.problem);
@@ -590,8 +589,8 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
   }
   // [정답 확인] for an external-IDE problem: read the project folder, then build and run it exactly
   // as the teacher's re-grade will (core/external-ide/judge.cjs).
-  async function checkExternal(item) {
-    if (!item.problem.tests.length) throw new Error('채점 테스트가 없습니다. 교사에게 수업을 확인해 달라고 요청하세요.');
+  async function checkExternal(item, checking = true, input = '') {
+    if (checking && !item.problem.tests.length) throw new Error('채점 테스트가 없습니다. 교사에게 수업을 확인해 달라고 요청하세요.');
     const target = requireDoc(), controller = new AbortController(); execution = controller;
     let place = null, syncWarning;
     try {
@@ -599,7 +598,7 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
       try { const synced = await syncProject(item.problem.id); place = synced.exists ? synced : null; }
       catch (error) { syncWarning = `프로젝트 폴더를 읽지 못해 마지막으로 저장한 내용으로 채점했습니다: ${error.message}`; }
       const session = requireSession();
-      const attempt = checkMode(session, item.problem.id) === 'official'
+      const attempt = checking && checkMode(session, item.problem.id) === 'official'
         ? target.mutate(session.profile.id, session.workspace.id, s => beginAttempt(s, item.problem.id)) : null;
       const latest = requireSession(), fresh = locate(latest, item.problem.id), snapshot = latest.projects?.[item.problem.id];
       const checkedFiles = attempt?.files || solutionFiles(latest, fresh.problem);
@@ -611,9 +610,10 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
         const definition = fresh.problem.externalIde.database;
         const database = db && ['mysql', 'mssql'].includes(definition?.engine) ? db.forProblem(definition) : null;
         result = await judgeExternal({ workspace: latest.workspace, lesson: fresh.lesson, problem: fresh.problem, files: graded, settings: fresh.settings, db: database,
-          tests: fresh.problem.tests, toolchains: getToolchains(), signal: controller.signal,
-          tools: { packageRoots: place?.root ? [path.join(place.root, 'packages')] : [] } });
+          tests: checking ? fresh.problem.tests : [{ id: 'manual-run', type: 'console', input: String(input ?? ''), expectedOutput: '', compareOutput: false, weight: 1, required: true }], toolchains: getToolchains(), signal: controller.signal,
+          tools: { manualRun: !checking, visible: !checking && (fresh.settings.language === 'csharp' ? fresh.problem.externalIde.csharp?.projectType !== 'console' : fresh.problem.externalIde.java?.projectType === 'swing'), packageRoots: place?.root ? [path.join(place.root, 'packages')] : [] } });
       } catch (error) { result = { passed: false, score: null, infrastructure: true, details: [], error: error.message }; }
+      if (!checking) return { result: result.details?.[0] || { exitCode: -1, error: result.error || '실행 결과가 없습니다.' }, warning: syncWarning };
       if (!attempt) return { result: feedback(result, fresh.settings.feedback), practice: true, availability: availability(latest, item.problem.id), warning: syncWarning };
       target.mutate(session.profile.id, session.workspace.id, s => finishAttempt(s, item.problem.id, attempt.id, result));
       const written = await target.flush().catch(error => ({ error }));
