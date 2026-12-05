@@ -31,7 +31,7 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
   }
   async function verify(filename, id, currentCriteria = false, expectedRevision) {
     const submission = withBook(filename, book => book.submission(id));
-    let authority, version;
+    let authority, version, gradingToolchains = [];
     if (currentCriteria) {
       const saved = openWorkspace(filename);
       if (expectedRevision !== undefined && expectedRevision !== saved.revision) throw new Error('워크스페이스가 바뀌었습니다. 재채점 기준을 다시 확인하세요.');
@@ -39,10 +39,14 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
       version = saved.revision;
     } else {
       const store = new WorkspaceStore(filename);
-      try { authority = store.deployment(submission.manifest.metadata.distributionId, submission.manifest.metadata.distributionHash)?.workspace; } finally { store.close(); }
-      version = submission.manifest.metadata.contentVersion ?? null;
+      try {
+        const deployment = store.deployment(submission.manifest.metadata.distributionId, submission.manifest.metadata.distributionHash);
+        authority = deployment?.workspace;
+        gradingToolchains = deployment?.manifest?.metadata?.requiredToolchains || [];
+        version = deployment?.manifest?.metadata?.contentVersion ?? null;
+      } finally { store.close(); }
     }
-    const result = await verifySubmission(submission, authority, { toolchains: getToolchains(), judgeExternal, databaseFor, currentCriteria });
+    const result = await verifySubmission(submission, authority, { toolchains: getToolchains(), judgeExternal, databaseFor, currentCriteria, gradingToolchains });
     result.criteria = { mode: currentCriteria ? 'current' : 'distributed', version };
     result.previousScore = submission.score;
     withBook(filename, book => book.recordVerification(id, result)); return result;

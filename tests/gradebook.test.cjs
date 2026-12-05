@@ -197,3 +197,17 @@ test('제출 상세는 문제별 코드·결과·확인 이력을 돌려주고 �
   assert.equal(book.students()[0].status, 'approved'); assert.equal(book.records()[0].studentId, 's'); assert.equal(book.records()[0].status, 'verified');
   book.close();
 });
+
+test('부분 확정 점수와 추후 채점·시스템 오류의 배점을 구분하고 최종 점수를 미확정으로 둔다', async () => {
+  const { authority, imported } = fixture();
+  const p = authority.lessons[0].problems[0];
+  authority.lessons[0].problems.push(
+    { ...structuredClone(p), id: 'p2', deferredGrading: true, points: 30, files: [{ ...p.files[0], id: 'f2' }] },
+    { ...structuredClone(p), id: 'p3', points: 40, files: [{ ...p.files[0], id: 'f3' }] });
+  imported.session.codes.f2 = 'student answer'; imported.session.codes.f3 = 'student answer';
+  const result = await verifySubmission({ ...imported, id: 'partial' }, authority, { judge: async ({problem}) =>
+    problem.id === 'p' ? { available: true, score: 10 } : { available: false, error: 'runtime unavailable' } });
+  assert.equal(result.status, 'unavailable');
+  assert.equal(result.score, null);
+  assert.deepEqual(result.scoreBreakdown, { confirmedScore: 10, confirmedMaxScore: 20, pendingMaxScore: 70, deferred: 1, unavailable: 1 });
+});

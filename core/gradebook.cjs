@@ -90,7 +90,7 @@ class Gradebook {
         const latest = this.latestVerification(row.id);
         const session = JSON.parse(document), stored = JSON.parse(manifest);
         return { ...row, profile: session.profile, signature: stored.signature || 'unsigned', promptGuard: promptGuard(stored, session).length, summary: latest?.summary || null,
-          criteria: latest?.criteria || null, previousScore: latest?.previousScore ?? null,
+          criteria: latest?.criteria || null, previousScore: latest?.previousScore ?? null, scoreBreakdown: latest?.scoreBreakdown || null,
           problems: (latest?.problems || []).map(({ problemId, state, score, maxScore, error }) => ({ problemId, state: state || null, score, maxScore: maxScore ?? null, error: error || null })) };
       });
     const official = new Map();
@@ -121,7 +121,7 @@ class Gradebook {
           score: attempt.result?.score ?? null, passed: !!attempt.result?.passed, files: attempt.files })) };
     }) }));
     return { id: submission.id, sequence: submission.sequence, receivedAt: submission.received_at, score: Number.isFinite(submission.score) ? submission.score : null,
-      status: submission.status, profile: session.profile, summary: verification?.summary || null, promptGuard: promptGuard(submission.manifest, session), lessons };
+      status: submission.status, profile: session.profile, summary: verification?.summary || null, scoreBreakdown: verification?.scoreBreakdown || null, promptGuard: promptGuard(submission.manifest, session), lessons };
   }
   editStudent(raw) {
     const checked = require('./learning.cjs').profile(raw);
@@ -232,10 +232,10 @@ class Gradebook {
 }
 // External-IDE problems (C5) need a grader for real projects and, for DB problems, the problem
 // database on this PC: judgeExternal(options) and databaseFor(problem) → { engine, reset, check } | null.
-async function verifySubmission(submission, authority, { toolchains = {}, signal, judge = judgeProblem, judgeExternal = null, databaseFor = () => null, currentCriteria = false } = {}) {
+async function verifySubmission(submission, authority, { toolchains = {}, signal, judge = judgeProblem, judgeExternal = null, databaseFor = () => null, currentCriteria = false, gradingToolchains = [] } = {}) {
   const verification = { id: randomUUID(), submissionId: submission.id, status: 'verified', score: 0,
     distributionId: submission.manifest.metadata.distributionId, criteriaHash: authority ? sha(JSON.stringify(authority)) : null,
-    runtime: { platform: process.platform, node: process.versions.node, jdk: toolchains.jdk || 'system' }, problems: [] };
+    runtime: { platform: process.platform, node: process.versions.node, jdk: toolchains.jdk || 'system', policy: currentCriteria ? 'teacher-current' : 'teacher-distribution', requiredToolchains: gradingToolchains }, problems: [] };
   if (!authority) return { ...verification, status: 'unavailable', score: null, error: '이 배포 버전의 교사 테스트가 없습니다.' };
   for (const lesson of authority.lessons) for (const problem of lesson.problems) {
     const policy = resolveSettings(authority, lesson, problem), files = [];
@@ -277,25 +277,37 @@ async function verifySubmission(submission, authority, { toolchains = {}, signal
       try {
         const previous = external ? null : submission.session.progress?.[problem.id]?.attempts?.findLast(attempt =>
           attempt.status === 'finished' && attempt.result?.runtime?.language === policy.language)?.result.runtime;
-        if (previous && /^\d+/.test(previous.version) && toolchains.selectForGrading) {
-          const selected = await toolchains.selectForGrading(policy.language, previous);
-          if (!selected) throw new Error(`학생과 같은 주 버전의 실행 환경(${previous.version})을 앱 설정에서 준비하세요.`);
-          const rootKey = policy.language === 'java' ? 'jdk' : policy.language;
-          base.toolchains = { ...toolchains, [rootKey]: selected.root, selected: { ...toolchains.selected, [policy.language]: selected } };
+        // Only the teacher's stored deployment metadata may select a historical runtime.
+        // Student runtime records are untrusted comparison information, never selection inputs.
+        const language = policy.language === 'cpp' ? 'c' : policy.language;
+        const pin = !external && !currentCriteria && gradingToolchains.find(item => item.language === language && item.version);
+        if (pin) {
+          let selected = toolchains.selected?.[language];
+          if (selected?.version !== pin.version && toolchains.selectForGrading) {
+            selected = await toolchains.selectForGrading(language, { version: pin.version });
+          }
+          if (!selected?.root || selected.version !== pin.version) throw new Error(`교사 배포 기준 실행 환경(${pin.version})을 앱 설정에서 준비하세요.`);
+          const rootKey = language === 'java' ? 'jdk' : language;
+          base.toolchains = { ...toolchains, [rootKey]: selected.root, selected: { ...toolchains.selected, [language]: selected, [policy.language]: selected } };
         }
-        // The official score re-runs every test of the problem (the same tests students check with).
+        // The official score re-runs every test in the teacher's authoritative problem.
         if (problem.tests.length) record.result = await grade({ ...base, tests: problem.tests });
         record.score = record.result?.available ? record.result.score : null;
         const environment = record.result?.runtime;
+        if (pin && !environment) { record.score = null; record.error = '교사 배포 기준 실행 환경을 확인할 수 없습니다.'; }
         if (environment) {
           record.runtime = environment;
+          if (pin && environment.version !== pin.version) {
+            record.score = null;
+            record.error = '실제 실행 환경이 교사 배포 기준과 다릅니다.';
+          }
           if (environment.javaVersion) verification.runtime.javaVersion = environment.javaVersion;
           verification.runtime.isolated = (verification.runtime.isolated ?? true) && environment.isolated;
           if (previous?.version && (previous.version !== environment.version || (previous.toolchainId && previous.toolchainId !== environment.toolchainId))) {
             record.environmentChanged = verification.runtime.environmentChanged = true;
           }
         }
-        if (record.score === null) record.error = record.result?.error || (problem.tests.length ? '테스트·배점·실행 환경을 확인하세요.' : '채점 테스트가 없습니다.');
+        if (record.score === null) record.error = record.error || record.result?.error || (problem.tests.length ? '테스트·배점·실행 환경을 확인하세요.' : '채점 테스트가 없습니다.');
       } catch (failure) { record.error = failure.message; }
     }
     if (error) { record.score = 0; record.state = 'wrong'; } // missing source or changed read-only file: 0 points, not a broken run
@@ -309,7 +321,14 @@ async function verifySubmission(submission, authority, { toolchains = {}, signal
   else verification.score = Math.round(verification.problems.reduce((sum, r) => sum + (Number(r.score) || 0), 0) * 100) / 100;
   verification.summary = summarize(verification.problems);
   const environments = verification.problems.flatMap(record => record.runtime ? [record.runtime] : []);
-  if (environments.some(runtime => runtime.language && runtime.language !== 'java')) verification.runtime.environments = environments;
+  if (environments.length) verification.runtime.environments = environments;
+  verification.scoreBreakdown = {
+    confirmedScore: Math.round(verification.problems.reduce((sum, r) => sum + (Number.isFinite(r.score) ? r.score : 0), 0) * 100) / 100,
+    confirmedMaxScore: Math.round(verification.problems.reduce((sum, r) => sum + (Number.isFinite(r.score) ? r.maxScore : 0), 0) * 100) / 100,
+    pendingMaxScore: Math.round(verification.problems.reduce((sum, r) => sum + (!Number.isFinite(r.score) ? r.maxScore : 0), 0) * 100) / 100,
+    deferred: verification.problems.filter(r => r.state === 'deferred').length,
+    unavailable: verification.problems.filter(r => r.state === 'error').length
+  };
   return verification;
 }
 function summarize(problems) {
