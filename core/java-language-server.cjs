@@ -112,13 +112,13 @@ class JavaLanguageServer extends EventEmitter {
         : !java ? 'JDT LS 실행에 필요한 JDK 25 이상을 찾지 못했습니다.'
           : (this.lastError || '언어 서버 준비 가능') };
   }
-  async ensureStarted() {
+  async ensureStarted(layout = sourceLayout([])) {
     if (this.ready) return this.status();
     if (this.starting) return this.starting;
     const config = this.configuration;
     const java = this.java;
     if (!config || !java) return this.status();
-    this.starting = this._start(config, java).then(() => this.status()).catch(error => {
+    this.starting = this._start(config, java, layout).then(() => this.status()).catch(error => {
       this.lastError = `언어 서버 시작 실패: ${error.message}`;
       this.emit('status', this.status());
       this.stop();
@@ -126,9 +126,27 @@ class JavaLanguageServer extends EventEmitter {
     }).finally(() => { this.starting = null; });
     return this.starting;
   }
-  async _start(config, java) {
-    await fs.mkdir(this.workspace, { recursive: true });
-    const metadata = path.join(this.userData, 'jdtls', 'metadata');
+  async prepareSourceCache({ documents, sourcePaths }) {
+    if (this.sourceCacheReady) return;
+    // JDT LS only registers source folders that exist when the project is imported.
+    // Never delete/recreate the registered source roots after initialization.
+    await fs.rm(path.join(this.workspace, 'sources'), { recursive: true, force: true });
+    for (const root of sourcePaths) await fs.mkdir(path.join(this.workspace, root), { recursive: true });
+    for (const doc of documents) {
+      const target = path.join(this.workspace, doc.location);
+      await fs.mkdir(path.dirname(target), { recursive: true });
+      await fs.writeFile(target, doc.content, 'utf8');
+    }
+    this.settings = { java: { ...JAVA_SETTINGS.java, project: {
+      sourcePaths, referencedLibraries: [...this.libraryFiles].map(filename => 'lib/' + filename)
+    } } };
+    this.sourceCacheReady = true;
+  }
+  async _start(config, java, layout) {
+    await this.prepareSourceCache(layout);
+    // Use a fresh Eclipse metadata directory for the corrected source-root layout.
+    // The previous analysis cache may contain a classpath rooted at the workspace.
+    const metadata = path.join(this.userData, 'jdtls', 'metadata-source-roots-v2');
     await fs.mkdir(metadata, { recursive: true });
     const env = { ...process.env };
     delete env.JAVA_TOOL_OPTIONS; delete env.JDK_JAVA_OPTIONS; delete env._JAVA_OPTIONS;
@@ -191,7 +209,9 @@ class JavaLanguageServer extends EventEmitter {
         textDocument: { synchronization: { didSave: true },
           completion: { completionItem: { snippetSupport: true, documentationFormat: ['markdown', 'plaintext'] } },
           publishDiagnostics: { relatedInformation: true } } },
-      initializationOptions: { bundles: [], settings: this.settings, extendedClientCapabilities: { classFileContentsSupport: true } },
+      initializationOptions: { bundles: [], settings: this.settings,
+        triggerFiles: layout.documents.map(doc => pathToFileURL(path.join(this.workspace, doc.location)).href),
+        extendedClientCapabilities: { classFileContentsSupport: true } },
       trace: 'off'
     }, 30000);
     if (!initialized) throw new Error('초기화 응답이 비어 있습니다.');
@@ -214,7 +234,7 @@ class JavaLanguageServer extends EventEmitter {
       // JDT diagnostics may omit a document version. Switch roots so the previous problem's URIs stay distinct.
       const root = sameProject ? this.sourceRoot : SOURCE_ROOTS.find(candidate => candidate !== this.sourceRoot);
       const layout = sourceLayout(files, root, sameProject ? this.documents : null);
-      const status = await this.ensureStarted();
+      const status = await this.ensureStarted(layout);
       if (!status.ready) return status;
       if (libraries !== undefined) await this.writeLibraries(libraries);
       await this.syncSources(project, layout);
@@ -225,11 +245,8 @@ class JavaLanguageServer extends EventEmitter {
   async syncSources(project, { documents, sourcePaths }) {
     const rpc = this.rpc, previous = this.documents, sameProject = project === this.project;
     const cache = path.join(this.workspace, 'sources');
-    if (!this.sourceCacheReady) {
-      await fs.rm(cache, { recursive: true, force: true });
-      for (const root of SOURCE_ROOTS) await fs.mkdir(path.join(this.workspace, root), { recursive: true });
-      this.sourceCacheReady = true;
-    }
+    // prepareSourceCache ran before JDT LS initialization; keep both roots stable.
+    if (!this.sourceCacheReady) throw new Error('Java 분석용 소스 폴더가 준비되지 않았습니다.');
     const referencedLibraries = [...this.libraryFiles].map(filename => 'lib/' + filename);
     const projectSettings = { sourcePaths, referencedLibraries };
     const next = new Map(), retained = new Set();

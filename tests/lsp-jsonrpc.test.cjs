@@ -53,7 +53,12 @@ test('JDT LS는 실제 파일명과 패키지의 여러 소스를 열고 다른 
     projectPath: '/nonexistent-classtime' });
   const notices = [];
   let completionUri;
-  language.ready = true;
+  // The mocked server bypasses _start; reproduce its real cache preparation.
+  t.mock.method(language, 'ensureStarted', async layout => {
+    await language.prepareSourceCache(layout);
+    language.ready = true;
+    return language.status();
+  });
   language.rpc = {
     notify(method, params) { notices.push({ method, params }); },
     async request(method, params) {

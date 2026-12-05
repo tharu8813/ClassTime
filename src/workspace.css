@@ -2813,3 +2813,44 @@ body.aia-applied::after {
 .student-statement-popup-body > .workbench-description { flex: 1; min-height: 0; min-width: 0; width: auto; max-width: none; overflow: auto; }
 .student-statement-popup-footer { flex: none; color: var(--text-dim); font-size: 11px; padding: 6px 20px 8px 10px; border-top: 1px solid var(--border); }
 .student-statement-popup-note { padding: 12px; color: var(--text-dim); font-size: 12px; }
+
+/* Student check results: structured, compact cards rather than one terminal text block. */
+.student-check-view { flex: 1; min-height: 0; min-width: 0; overflow: auto; padding: 4px 2px 8px; }
+.student-check-summary, .student-check-case { border: 1px solid var(--border); border-left: 3px solid var(--border-strong); border-radius: var(--radius); background: var(--bg-raised); }
+.student-check-summary { padding: 10px 12px; margin-bottom: 8px; }
+.student-check-summary.pass, .student-check-case.pass { border-left-color: var(--ok); }
+.student-check-summary.fail, .student-check-case.fail { border-left-color: var(--err); }
+.student-check-summary.environment { border-left-color: var(--warn); }
+.student-check-summary-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.student-check-outcome { font-size: 16px; }
+.student-check-summary.pass .student-check-outcome, .student-check-counts .pass, .student-check-case.pass .student-check-case-status { color: var(--ok); }
+.student-check-summary.fail .student-check-outcome, .student-check-counts .fail, .student-check-case.fail .student-check-case-status { color: var(--err); }
+.student-check-summary.environment .student-check-outcome { color: var(--warn); }
+.student-check-score { color: var(--text-strong); font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.student-check-title { color: var(--text-dim); font-size: 12px; overflow-wrap: anywhere; }
+.student-check-counts { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 6px; font-size: 12px; font-weight: 600; }
+.student-check-bar { height: 4px; border-radius: 3px; background: var(--bg-input); margin-top: 6px; overflow: hidden; }
+.student-check-bar-pass { display: block; height: 100%; background: var(--ok); }
+.student-check-list { display: grid; gap: 6px; }
+.student-check-case-heading { cursor: pointer; padding: 8px 10px; display: flex; align-items: center; gap: 8px; min-width: 0; list-style: none; }
+.student-check-case-heading::-webkit-details-marker { display: none; }
+.student-check-case-heading::before { content: '▸'; color: var(--text-dim); }
+.student-check-case[open] > .student-check-case-heading::before { content: '▾'; }
+.student-check-case-heading:hover { background: var(--bg-hover); }
+.student-check-case-heading:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.student-check-number { font: 12px var(--mono); color: var(--text-dim); }
+.student-check-case-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.student-check-case-status { flex-shrink: 0; font-size: 12px; }
+.student-check-case-body { border-top: 1px solid var(--border); padding: 8px 10px; display: grid; gap: 8px; min-width: 0; }
+.student-check-comparison { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 8px; }
+.student-check-field { min-width: 0; border: 1px solid var(--border); background: var(--bg-deep); border-radius: var(--radius); overflow: hidden; }
+.student-check-field-label { background: var(--bg-input); padding: 4px 8px; font-size: 12px; font-weight: 600; color: var(--text-dim); border-bottom: 1px solid var(--border); }
+.student-check-field.expected .student-check-field-label { color: var(--ok); }
+.student-check-field.actual .student-check-field-label, .student-check-field.error .student-check-field-label { color: var(--err); }
+.student-check-value { font: 12px/1.55 var(--mono); color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; padding: 7px 8px; max-height: 220px; overflow: auto; tab-size: 4; }
+.student-check-note, .student-check-reason { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; color: var(--text-dim); }
+.student-check-summary > .student-check-note, .student-check-summary > .student-check-field { margin-top: 6px; }
+.student-check-reason { color: var(--err); }
+.student-check-message { color: var(--text-dim); padding: 12px; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.student-check-message.waiting { color: var(--warn); }
+.student-check-message.error { color: var(--err); }
