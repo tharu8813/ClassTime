@@ -9,7 +9,7 @@ class Element extends EventTarget {
     this.classList = { add: (...names) => names.forEach(name => classes.add(name)), remove: (...names) => names.forEach(name => classes.delete(name)),
       toggle: (name, force) => (force ?? !classes.has(name)) ? classes.add(name) : classes.delete(name), contains: name => classes.has(name) };
   }
-  append(...nodes) { for (const node of nodes) { node.parentElement = this; this.children.push(node); } }
+  append(...nodes) { for (const item of nodes) { const node = typeof item === 'string' ? Object.assign(new Element('#text'), { textContent: item }) : item; node.parentElement = this; this.children.push(node); } }
   prepend(...nodes) { this.children.unshift(...nodes); }
   replaceChildren() { this.children = []; }
   setAttribute() {}
@@ -38,7 +38,7 @@ test('교사 작업 화면 상단에 현재 수업과 문제 이름을 표시한
     problems: [{ id: `problem-${index}`, title: `퀴즈 ${index + 1}`, type: 'short', quiz: { answers: ['답'] }, files: [], tests: [], settings: {} }]
   }));
   const root = new Element('main');
-  global.document = { createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag), getElementById: () => root, body: root };
+  global.document = { createElement: tag => new Element(tag), createTextNode: text => Object.assign(new Element('#text'), { textContent: String(text) }), createElementNS: (_, tag) => new Element(tag), getElementById: () => root, body: root };
   global.localStorage = { getItem: () => null, setItem() {} };
   global.window = { addEventListener() {}, classTime: { invoke: async (channel, payload) => {
     if (channel === 'workspace:open') return { workspace, revision: 1 };
@@ -89,7 +89,7 @@ test('AI가 만든 수업·문제는 탐색기에 표시되고 선택하면 표�
   workspace.lessons = [{ id: 'lesson-0', title: '입문', settings: {},
     problems: [{ id: 'problem-0', title: '기존 퀴즈', type: 'short', quiz: { answers: ['답'] }, files: [], tests: [], settings: {} }] }];
   const root = new Element('main'), store = new Map();
-  global.document = { createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag), getElementById: () => root, body: root };
+  global.document = { createElement: tag => new Element(tag), createTextNode: text => Object.assign(new Element('#text'), { textContent: String(text) }), createElementNS: (_, tag) => new Element(tag), getElementById: () => root, body: root };
   global.localStorage = { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value), removeItem: key => store.delete(key) };
   global.window = { addEventListener() {}, classTime: { invoke: async (channel, payload) => {
     if (channel === 'workspace:open') return { workspace, revision: 1 };
@@ -157,7 +157,7 @@ test('교사는 문제 메타데이터·예제를 저장하고 세 종류 테스
     if (channel === 'workspace:save') { saved = structuredClone(payload.workspace); return { revision: payload.revision + 1 }; }
     throw new Error(channel);
   } } };
-  const host = new Element('main'); global.document = { createElement: tag => new Element(tag), createElementNS: (_namespace, tag) => new Element(tag), getElementById: () => host, body: host };
+  const host = new Element('main'); global.document = { createElement: tag => new Element(tag), createTextNode: text => Object.assign(new Element('#text'), { textContent: String(text) }), createElementNS: (_namespace, tag) => new Element(tag), getElementById: () => host, body: host };
   global.localStorage = { getItem: () => null, setItem() {} }; global.confirm = () => true;
   const { renderTeacherWorkspace, flushWorkspace, disposeWorkspaceEditor } = await import('../src/teacher-workspace.mjs');
   t.after(disposeWorkspaceEditor);
@@ -240,7 +240,7 @@ test('새 문제 만들기에서 프로젝트 선택과 기본 파일 미리보�
   const original = global.document;
   t.after(() => { global.document = original; });
   const host = new Element('main');
-  global.document = { createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag), body: host };
+  global.document = { createElement: tag => new Element(tag), createTextNode: text => Object.assign(new Element('#text'), { textContent: String(text) }), createElementNS: (_ns, tag) => new Element(tag), body: host };
   const { chooseNewProblem } = await import('../src/teacher-workspace.mjs');
   const pending = chooseNewProblem('프로젝트 실습', 'java');
   const dialog = host.find(node => node.tag === 'dialog' && node.open);
