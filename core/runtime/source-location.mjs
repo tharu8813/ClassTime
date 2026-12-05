@@ -6,6 +6,7 @@ const normalizedPath = value => String(value).replace(/\\/g, '/').replace(/^\.\/
 export function sourcePath(name, files, javaPackage) {
   const path = normalizedPath(name);
   const windows = /^[A-Za-z]:\//.test(path) || path.startsWith('//');
+  /** @param {string} value */
   const key = value => windows ? value.toLowerCase() : value;
   const target = key(path);
   const absolute = windows || path.startsWith('/');
