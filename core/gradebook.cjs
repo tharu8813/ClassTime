@@ -202,11 +202,12 @@ class Gradebook {
     const records = this.records();
     const status = { verified: '검증 완료', unavailable: '검증 불가', 'pending-verification': '검증 대기' };
     const row = (student, record) => {
-      const approved = student.status === 'approved' && record?.studentId === student.id && !record.identityPending && record.signature !== 'key-changed';
+      const approved = student.status === 'approved' && record?.studentId === student.id && !record.identityPending && record.signature !== 'key-changed' &&
+        (record.signature === 'signed' || (!student.publicKey && !keyHistory(student).some(event=>event.action==='revoked')));
       const sum = record?.summary;
       return [student.className, student.number, student.name, student.status === 'approved' ? '등록' : '미등록',
         record?.sequence ?? '', record?.receivedAt ?? '', approved && Number.isFinite(record.score) ? record.score : '',
-        record ? (record.identityPending ? '본인 확인 대기 · 성적 미반영' : record.signature === 'key-changed' ? '서명 키 불일치 · 성적 미반영' : (record.status !== 'verified' && approved && Number.isFinite(record.score) ? '이전 공식 점수 유지 · ' : '') + (status[record.status] || '상태 확인 필요')) : '제출 없음', record?.id ?? '',
+        record ? (record.identityPending ? '본인 확인 대기 · 성적 미반영' : record.signature === 'key-changed' || !approved ? '서명 확인 불가 · 성적 미반영' : (record.status !== 'verified' && approved && Number.isFinite(record.score) ? '이전 공식 점수 유지 · ' : '') + (status[record.status] || '상태 확인 필요')) : '제출 없음', record?.id ?? '',
         sum?.total ?? '', sum?.attempted ?? '', sum?.correct ?? '', sum?.wrong ?? ''];
     };
     const rows = [['반', '번호', '이름', '학생 상태', '제출 순번', '접수일', '공식 점수', '검증 상태', '제출 ID', '전체 문제', '푼 문제', '맞은 문제', '틀린 문제']];
@@ -230,7 +231,7 @@ class Gradebook {
     };
     const before = summary(first), after = summary(second);
     const environments = runtime => runtime?.environments || [runtime || {}];
-    const environment = runtime => JSON.stringify(environments(runtime).map(r => [r.language || 'java', r.javaVersion ?? r.version ?? null, r.toolchainId ?? null, r.isolated ?? null, r.platform ?? null]));
+    const environment = runtime => JSON.stringify(environments(runtime).map(r => [r.language || 'java', r.javaVersion ?? r.version ?? null, r.toolchainId ?? null, r.isolated ?? null, r.platform ?? null, r.fingerprint ?? null]));
     let notice = '';
     if (before.score === null || after.score === null) notice = '공식 점수가 미확정인 제출이 있어 점수 차이를 계산하지 않습니다.';
     else if (!before.criteriaHash || !after.criteriaHash) notice = '채점 기준 기록이 없어 점수를 직접 비교할 수 없습니다.';
@@ -250,6 +251,9 @@ class Gradebook {
     this.db.exec('BEGIN IMMEDIATE');
     try {
       this.db.prepare('INSERT INTO verifications VALUES(?, ?, ?, ?)').run(verification.id || randomUUID(), submissionId, JSON.stringify(verification), new Date().toISOString());
+      if (verification.requiresIdentityConfirmation && !submission.manifest.requiresIdentityConfirmation) {
+        this.db.prepare('UPDATE submissions SET manifest = ? WHERE id = ?').run(JSON.stringify({...submission.manifest,requiresIdentityConfirmation:true}),submissionId);
+      }
       if (verification.status === 'verified' && Number.isFinite(verification.score)) {
         this.db.prepare('UPDATE submissions SET score = ?, status = ? WHERE id = ?').run(verification.score, 'verified', submissionId);
       } else this.db.prepare('UPDATE submissions SET status = ? WHERE id = ?').run(verification.status, submissionId);
@@ -260,11 +264,13 @@ class Gradebook {
 }
 // External-IDE problems (C5) need a grader for real projects and, for DB problems, the problem
 // database on this PC: judgeExternal(options) and databaseFor(problem) → { engine, reset, check } | null.
-async function verifySubmission(submission, authority, { toolchains = {}, signal, judge = judgeProblem, judgeExternal = null, databaseFor = () => null, currentCriteria = false, gradingToolchains = [] } = {}) {
+async function verifySubmission(submission, authority, { toolchains = {}, signal, judge = judgeProblem, judgeExternal = null, databaseFor = () => null, currentCriteria = false, gradingToolchains = [], gradingEnvironments = null, captureEnvironment = null } = {}) {
   const verification = { id: randomUUID(), submissionId: submission.id, status: 'verified', score: 0,
     distributionId: submission.manifest.metadata.distributionId, criteriaHash: authority ? sha(JSON.stringify(authority)) : null,
     runtime: { platform: process.platform, node: process.versions.node, jdk: toolchains.jdk || 'system', policy: currentCriteria ? 'teacher-current' : 'teacher-distribution', requiredToolchains: gradingToolchains }, problems: [] };
   if (!authority) return { ...verification, status: 'unavailable', score: null, error: '이 배포 버전의 교사 테스트가 없습니다.' };
+  verification.requiresIdentityConfirmation = authority.lessons.some(lesson=>lesson.problems.some(problem=>problem.assessmentMode==='assessment'));
+  const environmentCache=new Map();
   for (const lesson of authority.lessons) for (const problem of lesson.problems) {
     const policy = resolveSettings(authority, lesson, problem), files = [];
     let error, edits = {};
@@ -286,7 +292,7 @@ async function verifySubmission(submission, authority, { toolchains = {}, signal
     // without running anything, so a partly finished submission still gets an official score.
     const untouched = problemFiles(problem).every(file => { const content = submission.session.codes[file.id]; return content === undefined || content === file.content; })
       && !submission.session.progress?.[problem.id]?.attempts?.length && !snapshot && !Object.keys(edits).length && !error;
-    if (untouched) { record.score = 0; record.state = 'unattempted'; verification.problems.push(record); continue; }
+    if (untouched && (isQuiz(problem) || problem.assessmentMode !== 'assessment')) { record.score = 0; record.state = 'unattempted'; verification.problems.push(record); continue; }
     if (isQuiz(problem) && !error) {
       // Objective / fill-in / short answer: graded against the teacher's plaintext answers, no runtime.
       record.result = gradeQuiz(problem, files[0].content, policy);
@@ -318,13 +324,23 @@ async function verifySubmission(submission, authority, { toolchains = {}, signal
           const rootKey = language === 'java' ? 'jdk' : language;
           base.toolchains = { ...toolchains, [rootKey]: selected.root, selected: { ...toolchains.selected, [language]: selected, [policy.language]: selected } };
         }
+        const expectedEnvironment = !currentCriteria && gradingEnvironments?.[problem.id];
+        if (expectedEnvironment?.status === 'unavailable' && problem.assessmentMode === 'assessment') throw new Error('배포 당시 교사 실행 환경 지문이 없습니다. 현재 기준을 확인하여 재채점하세요.');
+        if (captureEnvironment) {
+          try {
+            record.environmentEvidence = await captureEnvironment({workspace:authority,lesson,problem,settings:policy,toolchains:base.toolchains,files:external?base.files:null,cache:environmentCache});
+          } catch (failure) {
+            record.environmentEvidence = {status:'unavailable',reason:failure.message};
+          }
+          if (expectedEnvironment?.status === 'recorded' && record.environmentEvidence.fingerprint !== expectedEnvironment.fingerprint) throw new Error('교사 배포 실행 환경 또는 라이브러리 지문이 일치하지 않습니다.');
+        } else if (expectedEnvironment?.status === 'recorded') throw new Error('교사 배포 실행 환경 지문을 검증할 수 없습니다.');
         // The official score re-runs every test in the teacher's authoritative problem.
         if (problem.tests.length) record.result = await grade({ ...base, tests: problem.tests });
         record.score = record.result?.available ? record.result.score : null;
         const environment = record.result?.runtime;
         if (pin && !environment) { record.score = null; record.error = '교사 배포 기준 실행 환경을 확인할 수 없습니다.'; }
         if (environment) {
-          record.runtime = environment;
+          record.runtime = { ...environment, ...(record.environmentEvidence?.fingerprint ? { fingerprint: record.environmentEvidence.fingerprint } : {}) };
           if (pin && environment.version !== pin.version) {
             record.score = null;
             record.error = '실제 실행 환경이 교사 배포 기준과 다릅니다.';

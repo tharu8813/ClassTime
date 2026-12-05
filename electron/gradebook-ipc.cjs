@@ -1,6 +1,7 @@
 'use strict';
 const fs = require('node:fs/promises');
 const { Gradebook, verifySubmission, identity } = require('../core/gradebook.cjs');
+const { captureEnvironment } = require('../core/grading-environment.cjs');
 const { WorkspaceStore, openWorkspace, updateWorkspace } = require('../core/workspace-store.cjs');
 const { readSubmission } = require('../core/submission.cjs');
 const { LIMITS } = require('../core/package-engine.cjs');
@@ -31,7 +32,7 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
   }
   async function verify(filename, id, currentCriteria = false, expectedRevision) {
     const submission = withBook(filename, book => book.submission(id));
-    let authority, version, gradingToolchains = [];
+    let authority, version, gradingToolchains = [], gradingEnvironments = null;
     if (currentCriteria) {
       const saved = openWorkspace(filename);
       if (expectedRevision !== undefined && expectedRevision !== saved.revision) throw new Error('워크스페이스가 바뀌었습니다. 재채점 기준을 다시 확인하세요.');
@@ -43,10 +44,11 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
         const deployment = store.deployment(submission.manifest.metadata.distributionId, submission.manifest.metadata.distributionHash);
         authority = deployment?.workspace;
         gradingToolchains = deployment?.manifest?.metadata?.requiredToolchains || [];
+        gradingEnvironments = deployment?.manifest?.teacherEnvironments || null;
         version = deployment?.manifest?.metadata?.contentVersion ?? null;
       } finally { store.close(); }
     }
-    const result = await verifySubmission(submission, authority, { toolchains: getToolchains(), judgeExternal, databaseFor, currentCriteria, gradingToolchains });
+    const result = await verifySubmission(submission, authority, { toolchains: getToolchains(), judgeExternal, databaseFor, currentCriteria, gradingToolchains, gradingEnvironments, captureEnvironment });
     result.criteria = { mode: currentCriteria ? 'current' : 'distributed', version };
     result.previousScore = submission.score;
     withBook(filename, book => book.recordVerification(id, result)); return result;

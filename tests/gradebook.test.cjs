@@ -235,3 +235,20 @@ test('평가 제출은 교사 본인 확인 후에만 공식 성적에 반영되
   assert.equal(book.students()[0].identityConfirmation,undefined);
   assert.equal(book.records().some(r=>r.official),false);
 });
+
+test('배포 실행 환경 지문이 다르면 채점하지 않고 동일한 경우만 공식 점수를 확정한다',async()=>{
+  const {authority,imported}=fixture();
+  const gradingEnvironments={p:{status:'recorded',fingerprint:'teacher-hash'}};
+  const submission={...imported,id:'fingerprint'};
+  const mismatch=await verifySubmission(submission,authority,{gradingEnvironments,captureEnvironment:async()=>({fingerprint:'changed-hash'}),judge:async()=>assert.fail('환경이 다른 경우 실행 금지')});
+  assert.equal(mismatch.status,'unavailable');assert.equal(mismatch.score,null);assert.match(mismatch.problems[0].error,/지문/);
+  const match=await verifySubmission(submission,authority,{gradingEnvironments,captureEnvironment:async()=>({fingerprint:'teacher-hash'}),judge:async()=>({available:true,score:20,passed:true,runtime:{language:'java',version:'21',isolated:true,platform:process.platform}})});
+  assert.equal(match.score,20);assert.equal(match.runtime.environments[0].fingerprint,'teacher-hash');
+});
+test('평가 모드에서는 정답 확인 이력 없이 시작 코드를 그대로 제출해도 공식 테스트로 채점한다',async()=>{
+  const {authority,imported}=fixture();
+  authority.lessons[0].problems[0].assessmentMode='assessment';
+  imported.session.codes.f='starter';
+  const result=await verifySubmission({...imported,id:'eval'},authority,{judge:async()=>({available:true,passed:true,score:20})});
+  assert.equal(result.score,20);assert.equal(result.requiresIdentityConfirmation,true);
+});

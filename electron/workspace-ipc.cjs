@@ -42,6 +42,7 @@ async function checkPublishTarget(filename) {
 
 const { assessmentIssue } = require('../core/assessment-policy.cjs');
 const { referencePlan, validateReferences } = require('../core/reference-preflight.cjs');
+const { captureDeploymentEnvironments } = require('../core/grading-environment.cjs');
 function publicationIssues(workspace) {
   if (!workspace.lessons.length) return [{ message: '배포할 수업을 추가하세요.' }];
   const issues = [];
@@ -218,10 +219,11 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     if (execution || runs?.running) throw new Error('실행·채점이 끝난 뒤 배포하세요.');
     if (openWorkspace(targetWorkspace).revision !== saved.revision) throw new Error('수업이 바뀌었습니다. 다시 배포하세요.');
     execution = new AbortController();
-    let preflight;
+    let preflight, teacherEnvironments;
     try {
       preflight = await validateReferences(saved.workspace, { signal: execution.signal, run: options =>
         executeProblem({ ...options, toolchains, checking: true, runners }) });
+      if (!preflight.issues.length && !execution.signal.aborted) teacherEnvironments = await captureDeploymentEnvironments(saved.workspace, toolchains);
       if (execution.signal.aborted) throw new Error('배포 전 검증을 취소했습니다.');
     } finally { execution = null; }
     if (preflight.issues.length) throw new Error(preflight.issues.map(issue => issue.message).join('\n'));
@@ -231,7 +233,7 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     const recovery = updateWorkspace(targetWorkspace, store => {
       if (store.load().revision !== saved.revision) throw new Error('배포 중 수업이 변경되었습니다. 다시 배포하세요.');
       const key = store.recoveryPublicKey();
-      store.recordDeployment({ ...encoded.manifest, teacherPreflight: preflight });
+      store.recordDeployment({ ...encoded.manifest, teacherPreflight: preflight, teacherEnvironments });
       return key;
     }, { keyring });
     try {
@@ -243,7 +245,7 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     }
     await require('./native-dialogs.cjs').showSavedFile(dialog, shell, target, '학생용 수업 파일을 만들었습니다',
       '이 파일(.classtime)을 학생에게 공유하세요. 학생은 ClassTime Student에서 파일을 열 수 있습니다.');
-    return { manifest: encoded.manifest, path: target, preflight };
+    return { manifest: encoded.manifest, path: target, preflight, environmentWarnings: Object.entries(teacherEnvironments || {}).filter(([,value])=>value.status !== 'recorded').map(([problemId,value])=>({problemId,reason:value.reason})) };
   });
   let execution = null;
   ipcMain.handle('workspace:execute', async (_event, payload) => {
