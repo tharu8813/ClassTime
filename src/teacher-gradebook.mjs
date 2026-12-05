@@ -288,7 +288,7 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
     ['평균 정답률', accuracy === null ? '—' : `${accuracy}%`, '', 'checkCircle']
   ]));
   // Who has not handed anything in yet: the question a teacher usually opens the dashboard with.
-  const missing = data.records.length ? data.students.filter(student => !byStudent.get(student.id)?.length) : [];
+  const missing = data.students.filter(student => !byStudent.get(student.id)?.length);
   if (missing.length) {
     const callout = el('section', 'gradebook-callout'); callout.setAttribute('role', 'status');
     const names = missing.slice(0, 8).map(student => student.name || studentName(student)).join(', ');
@@ -321,17 +321,21 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
   studentsPage.append(pageHeader('students', `등록된 학생 ${data.students.length}명 · 제출 파일을 가져오면 새 학생은 자동으로 등록됩니다.`, [importButton(), refreshButton()]));
   const filter = el('label', 'gradebook-filter');
   const search = el('input', 'field-input');
-  search.type = 'search'; search.placeholder = '이름·반·번호로 검색'; search.value = query;
+  search.type = 'search'; search.placeholder = '이름·학년·반·번호로 검색'; search.value = query;
   search.setAttribute('aria-label', '학생 및 제출 검색');
   filter.append(svgIcon('search'), search);
-  const toolbar = el('section', 'gradebook-toolbar'); toolbar.append(filter);
+  const selectFilter = (label, choices) => { const input = el('select', 'field-input'); input.setAttribute('aria-label', label); for (const [value, title] of choices) { const option = el('option', '', title); option.value = value; input.append(option); } input.value = choices[0][0]; return input; };
+  const studentStatus = selectFilter('학생 제출 상태', [['all', '전체 학생'], ['submitted', '제출 있음'], ['missing', '미제출'], ['scored', '점수 확정'], ['unscored', '점수 미확정']]);
+  const studentSort = selectFilter('학생 정렬', [['original', '기본 순서'], ['name', '이름순'], ['number', '학년·반·번호순'], ['score', '점수 높은 순']]);
+  let rosterBody = null;
+  const toolbar = el('section', 'gradebook-toolbar'); toolbar.append(filter, studentStatus, studentSort);
   const noMatches = el('p', 'empty-message muted', '일치하는 학생과 제출이 없습니다.'); noMatches.setAttribute('role', 'status');
   const rows = [];
   const roster = card('학생 명단', 'user', { count: `${data.students.length}명` });
   studentsPage.append(toolbar, noMatches, roster);
   if (!data.students.length) roster.append(el('p', 'empty-message muted', '등록된 학생이 없습니다.'));
   else {
-    const { wrap, body } = table(['이름', '학년', '반', '번호', '제출', '최신 점수', '풀이', '']);
+    const { wrap, body } = table(['이름', '학년', '반', '번호', '제출', '최신 점수', '풀이', '']); rosterBody = body;
     for (const student of data.students) {
       const latest = latestOf(student.id), row = el('tr'), tools = el('div', 'gradebook-row-actions');
       tools.append(action('제출 보기', () => { search.value = student.name || ''; filterRows(); go('submissions'); }, 'button subtle compact', 'file'));
@@ -362,7 +366,7 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
       const actionsCell = el('td'); actionsCell.append(tools);
       row.append(nameCell, el('td', '', student.grade || ''), el('td', '', student.className || ''), el('td', '', student.number || ''),
         el('td', '', `${byStudent.get(student.id)?.length || 0}건`), el('td', '', latest && Number.isFinite(latest.score) ? `${latest.score}점` : '—'), countsCell(latest?.summary), actionsCell);
-      rows.push({ node: row, profile: student });
+      rows.push({ node: row, profile: student, record: latest, kind: 'student' });
       bindContextMenu(row, () => [...buttonMenuActions(tools), null, copyMenuAction('학생 이름 복사', student.name || '')]);
       body.append(row);
     }
@@ -380,12 +384,12 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
   // -- 제출 기록 ----------------------------------------------------------
   const submissionsPage = newPage('submissions');
   const selected = new Set();
-  let comparing = false;
+  let comparing = false, batchRunning = false;
   const listView = el('div', 'gradebook-section-body'), detailView = el('div', 'gradebook-detail');
   detailView.hidden = true;
   submissionsPage.append(listView, detailView);
   const submissionSearch = el('label', 'gradebook-filter');
-  const recordSearch = el('input', 'field-input'); recordSearch.type = 'search'; recordSearch.placeholder = '학생 이름·반·번호로 제출 찾기';
+  const recordSearch = el('input', 'field-input'); recordSearch.type = 'search'; recordSearch.placeholder = '학생 이름·학년·반·번호로 제출 찾기';
   recordSearch.setAttribute('aria-label', '제출 검색');
   submissionSearch.append(svgIcon('search'), recordSearch);
   recordSearch.addEventListener('input', () => { search.value = recordSearch.value; filterRows(); });
@@ -399,7 +403,28 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
   }, 'button subtle compact');
   const submissions = card('제출 기록', 'file', { count: `${data.records.length}건`, tools: compareButton,
     hint: '학생이 제출할 때마다 그 시점의 코드와 진도가 그대로 저장됩니다. [과제 확인]으로 풀이를 보고, [복원용 파일 저장]으로 학생에게 그 시점을 돌려줄 수 있습니다.' });
-  const subToolbar = el('section', 'gradebook-toolbar'); subToolbar.append(submissionSearch);
+  const recordStatus = selectFilter('제출 검증 상태', [['all', '모든 제출'], ['verified', '검증 완료'], ['pending-verification', '검증 대기'], ['unavailable', '검증 불가']]);
+  const recordSort = selectFilter('제출 정렬', [['original', '최근 접수순'], ['name', '이름순'], ['score', '점수 높은 순']]);
+  const selectionLabel = el('span', 'small-muted', '선택 0건'); selectionLabel.setAttribute('role', 'status');
+  const selectVisible = action('보이는 제출 모두 선택', () => { for (const row of rows) if (row.kind === 'record' && !row.node.hidden) { selected.add(row.record.id); row.check.checked = true; } updateSelection(); }, 'button subtle compact');
+  const clearSelection = action('선택 해제', () => { selected.clear(); for (const row of rows) if (row.check) row.check.checked = false; updateSelection(); }, 'button subtle compact');
+  const batch = action('선택 제출 일괄 재채점', async () => {
+    if (batchRunning || !selected.size) return;
+    batchRunning = true; updateSelection();
+    const ids = [...selected];
+    try {
+      if (!await confirmAction(`선택한 제출 ${ids.length}건을 재채점할까요?`, '일괄 재채점', { detail: '각 제출의 배포 당시 채점 기준을 사용합니다. 현재 문제 기준은 개별 재채점에서 선택할 수 있습니다.' })) return;
+      let completed = 0; const failures = [];
+      for (const id of ids) {
+        if (!root.isConnected) return;
+        try { await api.invoke('teacher:regrade', { id }); } catch (error) { const record = data.records.find(item => item.id === id); failures.push(`${record?.profile.name || id} · 제출 ${record?.sequence ?? ''}: ${error.message || error}`); }
+        selectionLabel.textContent = `재채점 ${++completed}/${ids.length}건 처리`;
+      }
+      if (root.isConnected) { toast(failures.length ? `${ids.length - failures.length}건 처리 · ${failures.length}건 실패\n${failures.join('\n')}` : `${ids.length}건의 재채점 처리를 완료했습니다.`, failures.length ? 'error' : 'success'); await refresh(); }
+    } finally { batchRunning = false; updateSelection(); }
+  }, 'button primary compact');
+  function updateSelection() { selectionLabel.textContent = `선택 ${selected.size}건`; compareButton.disabled = batchRunning || selected.size !== 2; batch.disabled = batchRunning || !selected.size; selectVisible.disabled = clearSelection.disabled = batchRunning; for (const row of rows) if (row.check) row.check.disabled = batchRunning; }
+  const subToolbar = el('section', 'gradebook-toolbar'); subToolbar.append(submissionSearch, recordStatus, recordSort, selectionLabel, selectVisible, clearSelection, batch);
   listView.append(pageHeader('submissions', `받은 제출 ${data.records.length}건`, [importButton(), refreshButton()]), subToolbar, submissions);
   const comparisonHost = el('div', 'gradebook-comparison'); submissions.append(comparisonHost);
   const recordList = el('div', 'gradebook-records'); submissions.append(recordList);
@@ -422,11 +447,11 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
         record.status === 'verified' ? `공식 점수 ${scoreLabel(record.previousScore)} → ${scoreLabel(record.score)}`
           : `최근 채점 실패 · 이전 공식 점수 ${scoreLabel(record.previousScore)} 유지`));
     } else if (record.status !== 'pending-verification') item.append(el('p', 'small-muted', '최근 채점 기준 정보 없음'));
-    const compare = labeled('코드 비교 대상으로 선택'); compare.input.type = 'checkbox';
-    compare.input.addEventListener('change', () => { if (compare.input.checked) selected.add(record.id); else selected.delete(record.id); });
+    const compare = labeled('비교·일괄 작업 대상으로 선택'); compare.input.type = 'checkbox';
+    compare.input.addEventListener('change', () => { if (compare.input.checked) selected.add(record.id); else selected.delete(record.id); updateSelection(); });
     const buttons = el('div', 'gradebook-row-actions');
-    buttons.append(action('과제 확인', () => openDetail(record), 'button primary compact', 'code'),
-      action('복원용 파일 저장', () => exportSubmission(record), 'button subtle compact', 'export'),
+    const open = action('과제 확인', () => openDetail(record), 'button primary compact', 'code');
+    buttons.append(action('복원용 파일 저장', () => exportSubmission(record), 'button subtle compact', 'export'),
       action('배포 당시 기준 재채점', async () => { await api.invoke('teacher:regrade', { id: record.id }); await refresh(); }, 'button subtle compact'),
       action('현재 문제 기준으로 재채점', async () => {
         const revision = data.workspace.revision;
@@ -454,9 +479,10 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
         const result = await api.invoke('teacher:submission-delete', { id: record.id });
         if (result) { await refresh(); toast(`제출 기록을 삭제했습니다. 복구용 백업: ${result.backup}`, 'success'); }
       }, 'button danger compact'));
-    item.append(compare.wrap, buttons);
-    bindContextMenu(item, () => [...buttonMenuActions(buttons), null, copyMenuAction('제출 요약 복사', () => visibleText(summary))]);
-    rows.push({ node: item, profile: data.students.find(student => student.id === record.studentId) || record.profile, label: record.profile.name });
+    const more = el('details', 'phase3-record-more'); more.append(el('summary', '', '더보기'), buttons);
+    item.append(compare.wrap, open, more);
+    bindContextMenu(item, () => [buttonMenuAction(open), ...buttonMenuActions(buttons), null, copyMenuAction('제출 요약 복사', () => visibleText(summary))]);
+    rows.push({ node: item, profile: data.students.find(student => student.id === record.studentId) || record.profile, label: record.profile.name, record, kind: 'record', check: compare.input });
     recordList.append(item);
   }
 
@@ -566,13 +592,29 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
   function filterRows() {
     const words = search.value.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
     let found = false;
-    for (const { node, profile, label = '' } of rows) {
-      const terms = `${profile.name} ${label} ${profile.className || ''}반 ${profile.number || ''}번`.toLocaleLowerCase();
-      node.hidden = !words.every(word => terms.includes(word));
+    for (const { node, profile, label = '', record, kind, check } of rows) {
+      const terms = `${profile.name} ${label} ${profile.grade || ''}학년 ${profile.className || ''}반 ${profile.number || ''}번`.toLocaleLowerCase();
+      const mode = kind === 'student' ? studentStatus.value : recordStatus.value;
+      const matched = mode === 'all' || (kind === 'record' ? record.status === mode : mode === 'submitted' ? !!record : mode === 'missing' ? !record : mode === 'scored' ? Number.isFinite(record?.score) : !!record && !Number.isFinite(record.score));
+      node.hidden = !matched || !words.every(word => terms.includes(word));
+      if (node.hidden && check && !batchRunning) { selected.delete(record.id); check.checked = false; }
       found ||= !node.hidden;
     }
-    noMatches.hidden = !words.length || found;
+    noMatches.hidden = (!words.length && studentStatus.value === 'all' && recordStatus.value === 'all') || found;
+    if (!batchRunning) updateSelection();
   }
+  function sortRows(kind, mode, host) {
+    if (!host) return;
+    const group = rows.filter(row => row.kind === kind);
+    const cmp = (a,b) => String(a ?? '').localeCompare(String(b ?? ''), 'ko', { numeric: true });
+    if (mode === 'name') group.sort((a,b) => cmp(a.profile.name, b.profile.name));
+    if (mode === 'number') group.sort((a,b) => cmp(a.profile.grade,b.profile.grade) || cmp(a.profile.className,b.profile.className) || cmp(a.profile.number,b.profile.number) || cmp(a.profile.name,b.profile.name));
+    if (mode === 'score') group.sort((a,b) => (Number.isFinite(b.record?.score) ? b.record.score : -Infinity) - (Number.isFinite(a.record?.score) ? a.record.score : -Infinity));
+    if (group.length) { clear(host); host.append(...group.map(row => row.node)); }
+  }
+  studentStatus.addEventListener('change', filterRows); recordStatus.addEventListener('change', filterRows);
+  studentSort.addEventListener('change', () => sortRows('student', studentSort.value, rosterBody));
+  recordSort.addEventListener('change', () => sortRows('record', recordSort.value, recordList));
   search.addEventListener('input', filterRows);
   filterRows();
 
