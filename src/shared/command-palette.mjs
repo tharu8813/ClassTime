@@ -1,6 +1,11 @@
 import { el, showError } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 
+// Commands may depend on live workspace state, not only the state when menus were built.
+export function isCommandDisabled(command) {
+  return typeof command.disabled === 'function' ? !!command.disabled() : command.disabled === true;
+}
+
 const scopes = [
   { prefix: '', label: '전체' },
   { prefix: '>', label: '명령' },
@@ -122,7 +127,7 @@ export function createCommandPalette() {
       });
     matches = results.slice(0, 50).map(entry => entry.command);
     count.textContent = results.length > matches.length ? `${results.length}개 중 ${matches.length}개 표시` : `결과 ${results.length}개`;
-    active = matches.findIndex(command => !command.disabled);
+    active = matches.findIndex(command => !isCommandDisabled(command));
     list.replaceChildren();
     empty.hidden = matches.length > 0;
     empty.textContent = query ? '일치하는 결과가 없습니다. 검색어를 바꿔 보세요.'
@@ -140,7 +145,7 @@ export function createCommandPalette() {
       row.append(el('span', 'ide-palette-label', command.label));
       if (command.group) row.append(el('span', 'ide-palette-group', command.group));
       if (command.shortcut) row.append(el('kbd', 'ide-palette-shortcut', command.shortcut));
-      row.disabled = command.disabled === true;
+      row.disabled = isCommandDisabled(command);
       row.addEventListener('click', () => run(index));
       list.append(row);
     });
@@ -156,18 +161,18 @@ export function createCommandPalette() {
   }
   function move(delta) {
     if (!matches.length) return;
-    const enabled = matches.map((command, index) => command.disabled ? -1 : index).filter(index => index >= 0);
+    const enabled = matches.map((command, index) => isCommandDisabled(command) ? -1 : index).filter(index => index >= 0);
     if (!enabled.length) return;
     active = enabled[(enabled.indexOf(active) + delta + enabled.length) % enabled.length];
     highlight();
   }
   function run(index = active) {
     const command = matches[index];
-    if (!command || command.disabled) return;
+    if (!command || isCommandDisabled(command)) return;
     recent = [commandId(command), ...recent.filter(id => id !== commandId(command))].slice(0, RECENT_LIMIT);
     writeRecent(recent);
     close();
-    Promise.resolve().then(command.run).catch(showError);
+    Promise.resolve().then(() => { if (!isCommandDisabled(command)) return command.run(); }).catch(showError);
   }
   function open() {
     if (!overlay.hidden) return;

@@ -42,3 +42,11 @@ test('확장 개인 설정은 허용값만 저장하고 변경 통지를 프로�
   global.classtimeSettingsScope = 'test-b'; writeIdeSettings({ ...readIdeSettings(), accent: 'orange' }); assert.equal(notifications, 1);
   unsubscribe(); global.classtimeSettingsScope = 'test-a'; writeIdeSettings(readIdeSettings()); assert.equal(notifications, 1);
 });
+
+test('한글 IME 조합 중이거나 이미 처리된 단축키를 다시 실행하지 않는다', async () => {
+  const { matchesShortcut } = await import('../src/shared/ide-settings.mjs');
+  for (const flags of [{ isComposing: true }, { keyCode: 229 }, { defaultPrevented: true }]) {
+    assert.equal(matchesShortcut({ key: 'Enter', ctrlKey: true, ...flags }, 'Ctrl+Enter'), false);
+  }
+  assert.equal(matchesShortcut({ key: 'Enter', ctrlKey: true }, 'Ctrl+Enter'), true);
+});

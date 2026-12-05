@@ -679,12 +679,21 @@ function layoutInitializers(source, breaks, tabSize) {
   return state.n === breaks.length ? laid : source;
 }
 
-export function formatJava(source, tabSize = 4) {
+// This brace formatter is not a full C# lexer. Refuse rather than change literal values.
+export function formatSafetyReason(source, language) {
+  if (language === 'csharp' && /(?:@\$?"|\$@?"|"{3,})/.test(source))
+    return 'C# 보간·축자·raw 문자열이 포함되어 있어 안전을 위해 코드 정리를 건너뜁니다.';
+  return '';
+}
+
+export function formatJava(source, tabSize = 4, language = 'java') {
+  if (formatSafetyReason(source, language)) return source;
   if (/\\u+[0-9a-f]{4}/i.test(source)) return source;
   const normalized = source.replace(/\r\n?/g, '\n');
   const size = tabSize === 2 || tabSize === 8 ? tabSize : 4;
   const breaks = initializerBreaks(normalized);
   const { masked, saved } = mask(normalized);
   const formatted = indentJava(expandJavaLines(unmask(spaceCode(masked), saved)), size);
-  return layoutInitializers(formatted, breaks, size);
+  const result = layoutInitializers(formatted, breaks, size);
+  return source.includes('\r\n') && !/\r(?!\n)|(?<!\r)\n/.test(source) ? result.replace(/\n/g, '\r\n') : result;
 }
