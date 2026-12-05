@@ -1,7 +1,7 @@
 import { bindContextMenu, menuAction, buttonMenuAction, buttonMenuActions, copyMenuAction, textMenuActions, visibleText } from './context-menu.mjs';
 import { el, clear, showError, iconButton, appendAppBrand } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
-import { readIdeSettings, writeIdeSettings, applyIdeChrome, matchesShortcut, PANEL_TABS, SIDE_VIEWS, watchIdeSettings } from './ide-settings.mjs';
+import { readIdeSettings, writeIdeSettings, applyIdeChrome, matchesShortcut, PANEL_TABS, SIDE_VIEWS, watchIdeSettings, syncWindowChrome } from './ide-settings.mjs';
 import { openAppSettings } from './app-settings.mjs';
 import { createCommandPalette } from './command-palette.mjs';
 import { mountAppUpdateButton } from './app-update.mjs';
@@ -799,6 +799,10 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     updateTabs(panelBodies, panelButtons, settings.activePanelTab);
     applyLayout();
   });
+  function setRunActive(active) {
+    outer.classList.toggle('is-running', !!active);
+    syncWindowChrome();
+  }
   return {
     element: outer, settings, titlebar, titleActions, navigation, activityBar, sidebar, sidebarTools, body, editorArea,
     tabStrip, breadcrumb, panel, panelTools, statusBar, problemHeader,
@@ -808,7 +812,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     view: id => viewBodies.get(id),
     viewButton: id => viewButtons.get(id),
     panelView: id => panelBodies.get(id),
-    showView, showPanelTab, setMenus, setStatus, toggleSidebar, togglePanel, dockSidebar, setPanelAvailable, registerAiPanel,
+    showView, showPanelTab, setMenus, setStatus, setRunActive, toggleSidebar, togglePanel, dockSidebar, setPanelAvailable, registerAiPanel,
     setWorkAreaVisible(visible) { workAreaVisible = !!visible; applyLayout(); refreshCommands(); },
     registerEditorRightPane, refreshAiDock: layoutAiPanel,
     palette, registerPaletteFiles, openPalette: () => { refreshCommands(); closeMenus(); palette.open(); },
@@ -818,6 +822,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     clearView(id) { const node = viewBodies.get(id); if (node) clear(node); return node; },
     clearPanel(id) { const node = panelBodies.get(id); if (node) clear(node); return node; },
     dispose() {
+      setRunActive(false);
       closeProblemStatement({ focus: false });
       statementResizeObserver?.disconnect();
       statementPopup?.remove();

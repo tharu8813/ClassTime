@@ -1506,12 +1506,13 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         ide?.showPanelTab('console');
         output.hidden = false;
         output.textContent = '실행 중…';
+        if (mode === 'run') ide?.setRunActive(true);
         try {
           await flushWorkspace();
           const result = await api.invoke('workspace:execute', { lessonId: lesson.id, problemId: problem.id, mode, input: stdin.input.value });
           if (activeProblem === problem.id) workbench?.setDiagnostics(result);
           output.textContent = mode === 'check' && problem.externalIde?.enabled ? describeResult(result, { title: '모든 테스트 · ', teacher: true }) : mode === 'check' ? describeCheck(result, problem.tests || [], { teacher: true, language: problemLanguage }) : formatError(result);
-        } finally { running = false; }
+        } finally { if (mode === 'run') ide?.setRunActive(false); running = false; }
       };
       runners.run = () => execute('run'); runners.check = () => execute('check');
       let referenceFiles = [], referenceActiveId = null, paintReferenceState = () => {};
@@ -1564,6 +1565,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
               });
               if (items.length && !runtime) ide.showPanelTab('diagnostics');
             },
+            onActiveChange: active => ide.setRunActive(active),
             onStatus: (text, tone) => ide.setStatus('run', text, { tone })
           });
           output.classList.add('run-check-output');
@@ -1683,6 +1685,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           running = true;
           output.hidden = false;
           output.textContent = mode === 'check-reference' ? '채점 중…' : '실행 중…';
+          if (mode === 'run-reference') ide?.setRunActive(true);
           try {
             await flushWorkspace();
             const result = await api.invoke('workspace:execute', { lessonId: lesson.id, problemId: problem.id, mode, input: stdin.input.value, interactiveGui: mode === 'run-reference' });
@@ -1690,7 +1693,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
             output.textContent = mode === 'check-reference'
               ? external ? describeResult(result, { teacher: true }) : describeCheck(result, problem.tests || [], { teacher: true, language: problemLanguage })
               : formatError(result);
-          } finally { running = false; }
+          } finally { if (mode === 'run-reference') ide?.setRunActive(false); running = false; }
         };
         referenceBench = createCodeWorkbench(monaco, studio, {
           problem: { id: `${problem.id}:reference`, title: '완성 코드', description: '', files: referenceFiles },

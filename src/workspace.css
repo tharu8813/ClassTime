@@ -2977,3 +2977,27 @@ body.aia-applied::after {
 .source-control-repair .source-required-row { grid-template-columns:minmax(90px,1fr) minmax(90px,1fr); }
 .source-unregistered { outline:1px solid #d69a43; outline-offset:-1px; }
 @container (max-width:360px) { .source-required-row { grid-template-columns:1fr 1fr; } .source-required-row > button { grid-column:1/-1; } .source-file-header .source-controls { width:100%; } }
+
+/* Execution chrome: keep the editor and popup menus on their normal theme. */
+.ide.is-running > :is(.ide-titlebar, .ide-statusbar) {
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: color-mix(in srgb, var(--accent-text) 35%, var(--accent));
+}
+.ide.is-running > .ide-titlebar :is(.ide-product, .ide-role, .app-brand-version, .app-brand-preview, .ide-window-title, .ide-menu-button, .ide-title-actions .ide-icon-button, .app-update-progress-text, .app-update .button) {
+  color: var(--accent-text);
+}
+.ide.is-running > .ide-titlebar :is(.ide-role, .app-update .button) {
+  border-color: var(--accent-text);
+}
+.ide.is-running > .ide-statusbar .ide-status-item,
+.ide.is-running > .ide-statusbar button.ide-status-item:hover { color: var(--accent-text); }
+.ide.is-running > .ide-titlebar :is(.ide-menu-button:hover, .ide-menu-button[aria-expanded='true'], .ide-title-actions .ide-icon-button:hover, .app-update .button:hover:not(:disabled)),
+.ide.is-running > .ide-statusbar button.ide-status-item:hover {
+  background: color-mix(in srgb, var(--accent) 80%, black);
+}
+.ide.is-running > .ide-titlebar .app-update .button { background: transparent; }
+.ide.is-running > .ide-titlebar .app-update-progress { background: color-mix(in srgb, var(--accent) 65%, black); }
+.ide.is-running > .ide-titlebar .app-update-progress-fill { background: var(--accent-text); }
+.ide.is-running > .ide-titlebar :is(.ide-menu-button, .ide-title-actions button):focus-visible,
+.ide.is-running > .ide-statusbar button:focus-visible { outline-color: var(--accent-text); }
