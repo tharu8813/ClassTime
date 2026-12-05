@@ -1,67 +1,54 @@
 'use strict';
-
 const assert = require('node:assert/strict');
 const test = require('node:test');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
 const cloudflare = require('../core/ai/cloudflare.cjs');
+const providers = require('../core/ai/providers.cjs');
 const { createAiService } = require('../electron/ai-ipc.cjs');
-
-const endpoint = 'https://classtime-ai.example.com/ai';
-const key = 'a'.repeat(64);
-
-test('학교 Workers AI 설정은 학생에게 키를 노출하지 않고 인증된 Worker로 요청한다', async () => {
-  const { default: worker } = await import('../cloudflare/worker.mjs');
-  const calls = [];
-  const env = {
-    CLASSROOM_KEY: key,
-    AI: { run: async (model, input) => { calls.push({ model, input }); return { response: { message: '힌트' } }; } }
+const accountId = 'a'.repeat(32), apiKey = 'test-token-'.repeat(4), model = cloudflare.MODEL;
+test('개인 Cloudflare 모델 목록 및 스트리밍은 공식 계정 API로만 요청한다', async () => {
+  const calls = [], drafts = [];
+  const fetchImpl = async (url, options) => {
+    calls.push(url);
+    assert.equal(options.headers.Authorization, 'Bearer ' + apiKey);
+    assert.equal(options.redirect, 'error');
+    assert.ok(url.startsWith('https://api.cloudflare.com/client/v4/accounts/' + accountId + '/ai/'));
+    if (url.includes('/models/search')) return Response.json({ success: true, result: [{ name: model }, { name: '@cf/meta/llama-guard' }, { name: 'invalid' }] });
+    const body = JSON.parse(options.body);
+    assert.equal(body.model, model); assert.equal(body.max_tokens, 4096); assert.equal(body.stream, true);
+    assert.match(body.messages[0].content, /JSON object/);
+    return new Response('data: {"choices":[{"delta":{"content":"{\\"hint\\":\\"ok\\"}"}}]}\n\ndata: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } });
   };
-  const handle = (url, options) => worker.fetch(new Request(url, options), env);
-  const config = cloudflare.readConfig(endpoint, key);
-  assert.equal(cloudflare.readConfig('http://example.com/ai', key), null);
-  const options = {
-    userData: __dirname, role: 'student', owner: () => 'student:aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
-    completeWorkersAi: (config, request) => cloudflare.complete(config, request, handle)
-  };
-  assert.throws(() => createAiService(options).resolve({ provider: 'cloudflare' }), /설정되지 않았습니다/);
-  const service = createAiService({ ...options, workersAi: config });
-  assert.equal(service.status().providers.find(p => p.id === 'cloudflare').loggedIn, true);
-  assert.equal(JSON.stringify(service.status()).includes(key), false);
-  assert.throws(() => service.resolve({ provider: 'cloudflare', model: 'other' }), /학교에서 설정한 모델/);
-  const target = service.resolve({ provider: 'cloudflare' });
-  const response = await service.run(target, {
-    system: '정답 대신 힌트를 주세요.', messages: [{ role: 'user', content: '어디부터 시작할까요?' }],
-    schema: { type: 'object' }, maxTokens: 8000
-  });
-  assert.deepEqual(response.json, { message: '힌트' });
-  assert.equal(calls[0].input.max_tokens, 4096);
-  assert.equal(calls[0].input.response_format.type, 'json_schema');
-  assert.equal((await handle(endpoint, { method: 'POST' })).status, 401);
-  assert.equal((await handle(endpoint, {
-    method: 'POST', headers: { Authorization: `Bearer ${key}` }, body: ' '.repeat(140000)
-  })).status, 400);
-  assert.equal(calls.length, 1);
+  assert.deepEqual(await cloudflare.listModels({ accountId, apiKey }, fetchImpl), [model]);
+  const result = await cloudflare.complete({ accountId, apiKey, model, system: 'hint', messages: [], schema: { type: 'object' }, maxTokens: 32000, onText: text => drafts.push(text) }, fetchImpl);
+  assert.deepEqual(result.json, { hint: 'ok' }); assert.equal(drafts.length, 1); assert.equal(calls.length, 2);
+  await assert.rejects(cloudflare.listModels({ accountId: 'https://evil.invalid', apiKey }, fetchImpl), /Account ID/);
+  assert.throws(() => providers.checkModel('classroom', 'cloudflare'), /모델 이름/);
 });
-
-test('학교 Workers AI는 한 번 호출해 응답 조각을 전달하고 완료된 JSON을 읽는다', async () => {
-  const { default: worker } = await import('../cloudflare/worker.mjs');
-  const drafts = [];
-  let calls = 0;
-  const env = { CLASSROOM_KEY: key, AI: { async run(_model, input) {
-    calls++;
-    assert.equal(input.stream, true);
-    assert.equal(input.response_format, undefined);
-    assert.match(input.messages[0].content, /JSON object matching this schema/);
-    return new Response('data: {"response":"{\\"reply\\":"}\n\ndata: {"response":"\\"힌트\\"}"}\n\ndata: [DONE]\n\n').body;
-  } } };
-  const config = cloudflare.readConfig(endpoint, key);
-  const request = { system: 'Clio', messages: [{ role: 'user', content: '도와주세요' }],
-    schema: { type: 'object' }, onText: text => drafts.push(text) };
-  const answer = await cloudflare.complete(config, request, (url, options) => worker.fetch(new Request(url, options), env));
-  assert.deepEqual(drafts, ['{"reply":', '{"reply":"힌트"}']);
-  assert.deepEqual(answer.json, { reply: '힌트' });
-  assert.equal(calls, 1);
-
-  const legacy = await cloudflare.complete(config, request,
-    async () => Response.json({ model: 'legacy', text: '{"reply":"이전 배포본"}' }));
-  assert.deepEqual(legacy.json, { reply: '이전 배포본' });
+test('Cloudflare 개인 연결은 학생 프로필과 보호 저장소에 귀속되고 모델 목록을 보존한다', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'classtime-cf-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  let owner = 'student:aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  const safeStorage = { isEncryptionAvailable: () => true, encryptString: v => Buffer.from(v), decryptString: v => v.toString() };
+  const calls = [];
+  const options = { userData: dir, role: 'student', owner: () => owner, safeStorage,
+    listModels: async data => { assert.equal(data.accountId, accountId); assert.equal(data.apiKey, apiKey); return [model, '@cf/openai/gpt-oss-120b']; },
+    complete: async data => { calls.push(data); return { text: 'ok' }; } };
+  const service = createAiService(options);
+  await assert.rejects(service.login({ provider: 'cloudflare', apiKey, accountId: 'bad' }), /Account ID/);
+  const result = await service.login({ provider: 'cloudflare', apiKey, accountId });
+  assert.equal(result.status.providers.find(p => p.id === 'cloudflare').loggedIn, true);
+  assert.equal(result.status.providers.find(p => p.id === 'cloudflare').category, 'key');
+  assert.equal(JSON.stringify(result.status).includes(apiKey), false);
+  const again = createAiService(options);
+  const target = again.resolve({ provider: 'cloudflare' });
+  assert.equal(JSON.stringify(target).includes(apiKey), false);
+  await again.run(target, { system: 's', messages: [] });
+  assert.equal(calls[0].accountId, accountId); assert.equal(calls[0].apiKey, apiKey);
+  assert.deepEqual(again.status().providers.find(p => p.id === 'cloudflare').models.map(([id]) => id), result.models);
+  owner = 'student:bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+  assert.equal(again.status().providers.find(p => p.id === 'cloudflare').loggedIn, false);
+  assert.throws(() => again.resolve({ provider: 'cloudflare' }), /로그인하지 않았습니다/);
 });

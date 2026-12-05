@@ -38,7 +38,7 @@
 
 | 영역 | 현재 구현 | 파일 |
 | --- | --- | --- |
-| AI 제공자 | CLI 4종(Claude Code, Codex, Gemini, GitHub Copilot), 계정 3종(ChatGPT 요금제, OpenRouter 무료, Cloudflare), API 키 6종, 로컬 Ollama | `core/ai/providers.cjs`, `core/ai/cli.cjs`, `core/ai/chatgpt-auth.cjs`, `core/ai/ollama.cjs` |
+| AI 제공자 | CLI 4종(Claude Code, Codex, Gemini, GitHub Copilot), 계정 2종(ChatGPT 요금제, OpenRouter 무료), API 키 8종, 로컬 Ollama | `core/ai/providers.cjs`, `core/ai/cli.cjs`, `core/ai/chatgpt-auth.cjs`, `core/ai/ollama.cjs` |
 | AI 계정/설정 | 메인 프로세스에서만 자격 증명 보관, `safeStorage` 암호화, 사용자(교사/학생 프로필)별 분리, 연결 방식 탭과 로컬 AI 관리 | `electron/ai-ipc.cjs`, `src/shared/ai-settings.mjs` |
 | AI 요청 | OpenAI 호환 Chat Completions, JSON Schema 구조화 응답, CLI 비대화형 실행, Anthropic Messages API 어댑터 | `core/ai/providers.cjs`, `core/ai/request.cjs` |
 | 학생 AI 보호 | 질문 검사, 답변 검사, 테스트·정답·교사 메모 제외, 교사 문제별 허용 | `core/ai/tutor-guard.cjs`, `core/ai/tutor.cjs` |
@@ -117,7 +117,7 @@
 
 ## 4. 구현 결과 요약
 
-- **AI 통합**: `core/ai/providers.cjs`에 CLI 4종(Claude Code, Codex, Gemini, GitHub Copilot), 계정 3종(ChatGPT 요금제, OpenRouter 무료, Cloudflare), API 키 6종(OpenAI, Anthropic, Gemini, Groq, DeepSeek, Grok, Mistral), 로컬 1종(Ollama)을 등록했다. 제공자별 `category`·`free`·`toolCalling`·`keyHint`·`consoleUrl`를 포함하며, Anthropic은 공식 Messages API 어댑터로 호출한다.
+- **AI 통합**: `core/ai/providers.cjs`에 CLI 4종(Claude Code, Codex, Gemini, GitHub Copilot), 계정 2종(ChatGPT 요금제, OpenRouter 무료), API 키 8종(OpenAI, Anthropic, Gemini, Groq, DeepSeek, Grok, Mistral, Cloudflare), 로컬 1종(Ollama)을 등록했다. 제공자별 `category`·`free`·`toolCalling`·`keyHint`·`consoleUrl`를 포함하며, Anthropic은 공식 Messages API 어댑터로 호출한다.
 - **AI 설정 UI**: 상단 `전체 / CLI / 계정 연동 / API 키 / 로컬` 탭, 서비스별 무료·구독·유료·학교·로컬 배지, 학생 최상단 미성년자 안내를 추가했다. 무료 사용량 소진 시 유료로 자동 전환하지 않는다.
 - **내장 로컬 AI**: `core/ai/ollama.cjs`가 공식 Windows 배포본을 내려받아 ClassTime 전용 폴더·포트(11535)·모델 저장소로 실행한다. 기존 Ollama 설치는 건드리지 않으며, 교사 PC·학교 서버 주소를 지정하면 그 서버에 연결한다. 모델 pull 진행률·취소·삭제·자동 시작·하드웨어 기반 5단계 추천을 제공한다.
 - **업데이트**: `electron/app-update.cjs`가 채널(stable/beta), 자동 확인·다운로드, 속도·남은 시간·취소, 캐시 정리를 지원한다. 상단 제목 표시줄에 진행률·용량·속도·남은 시간·취소·재시도·설치 버튼을 표시하고, 설정에 버전·채널·자동화·변경 사항·캐시 관리 섹션을 추가했다.

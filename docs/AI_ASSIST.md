@@ -3,7 +3,7 @@
 ClassTime은 기본적으로 오프라인이지만, 교사·학생이 **앱 설정 > 클리오 AI**에서 로그인하면 AI 기능을 쓸 수 있습니다.
 AI 요청은 사람이 버튼을 눌렀을 때만 메인 프로세스에서 시작합니다. 화면(페이지)은 계속 네트워크에 접근할 수 없고 자격 증명도 받지 않습니다. 코드 실행·채점은 오프라인 그대로입니다.
 
-설정 화면 상단의 **기본 AI 설정**에서 서비스·모델·노력 레벨을 지정합니다. 아래의 **CLI / 계정 연동 / API 키 / 로컬** 탭은 연결 방식별 설명과 서비스 관리를 제공하며, 각 서비스에 `무료`, `무료 할당량`, `내 구독`, `유료 API`, `학교 서버`, `로컬 · 무료` 배지가 붙습니다. ClassTime은 무료 모델을 유료 모델로 자동 변경하지 않습니다. 무료 할당량이 있는 API는 공급자 계정의 결제 설정에 따라 같은 모델에서도 과금될 수 있습니다.
+설정 화면 상단의 **기본 AI 설정**에서 서비스·모델·노력 레벨을 지정합니다. 아래의 **CLI / 계정 연동 / API 키 / 로컬** 탭은 연결 방식별 설명과 서비스 관리를 제공하며, 각 서비스에 `무료`, `무료 할당량`, `내 구독`, `유료 API`, `로컬 · 무료` 배지가 붙습니다. ClassTime은 무료 모델을 유료 모델로 자동 변경하지 않습니다. 무료 할당량이 있는 API는 공급자 계정의 결제 설정에 따라 같은 모델에서도 과금될 수 있습니다.
 
 ## 연결 방법 (`electron/ai-ipc.cjs`, `src/shared/ai-settings.mjs`, `core/ai/providers.cjs`)
 
@@ -15,7 +15,7 @@ AI 요청은 사람이 버튼을 눌렀을 때만 메인 프로세스에서 시�
 | GitHub Copilot CLI (`github-copilot-cli`) | 로컬에 Copilot CLI 설치 및 GitHub 계정 로그인 | `copilot` 비대화형 실행 |
 | ChatGPT 요금제 (`chatgpt`) | OpenAI 공식 **Sign in with ChatGPT** (OAuth 코드 + PKCE S256, 시스템 브라우저) | Responses API (공식 `openai` SDK, `store:false`, 스트리밍) |
 | OpenRouter 무료 (`openrouter`) | OpenRouter 공식 OAuth 코드 + PKCE S256 (만 18세 이상 교사 전용) | OpenRouter의 OpenAI 호환 Chat Completions, `:free` 모델만 |
-| Cloudflare Workers AI (`cloudflare`) | 학교에서 설정한 연결 | 학교 Worker의 Workers AI 바인딩 |
+| Cloudflare Workers AI (`cloudflare`) | 개인 Account ID 및 API Token | 공식 Workers AI REST API |
 | OpenAI API (`openai`) | OpenAI API 키 | OpenAI Chat Completions |
 | Claude API (`anthropic`) | Anthropic API 키 | Anthropic 공식 Messages API |
 | Google AI Studio (`gemini`) | Google AI Studio에서 발급한 Gemini API 키 | Gemini OpenAI 호환 Chat Completions |
@@ -48,16 +48,18 @@ Gemini CLI의 개인 Google 계정 로그인 지원은 종료됐습니다. 현�
 
 OpenRouter는 만 18세 이상 교사용입니다. **앱 설정 > 클리오 AI > OpenRouter로 연결**을 눌러 브라우저에서 로그인하고 동의하면 키가 자동으로 발급되며, 앱의 보호 저장소에 보관됩니다. 기본값 `openrouter/free`로 무료 모델을 자동 선택하거나 모델 목록에서 `:free` 모델을 고를 수 있습니다. 무료 사용량 한도는 OpenRouter 계정에 적용됩니다. [연결 해제]는 이 PC의 키를 지웁니다. 발급된 키 자체는 [OpenRouter 키 관리](https://openrouter.ai/keys)에서 제거할 수 있습니다.
 
-### 학교에서 Cloudflare Workers AI 연결
+### 개인 Cloudflare Workers AI 연결
 
-Cloudflare 계정이 있는 학교 관리자가 [Workers 무료 플랜](https://developers.cloudflare.com/workers-ai/platform/pricing/)에 Worker를 한 번 배포합니다. 학생과 교사는 별도의 Cloudflare 계정 없이 같은 연결을 사용할 수 있습니다. 학생은 기존대로 교사가 AI 질문을 허용한 문제에서 질문할 수 있으며, 문제 내용·질문·허용된 학생 코드가 학교 Worker와 Cloudflare로 전송됩니다. 학교의 데이터 처리 정책에 따라 사용하세요.
+1. [Cloudflare 대시보드](https://dash.cloudflare.com/)에서 본인 계정의 Account ID를 확인합니다.
+2. [API Token 관리](https://dash.cloudflare.com/profile/api-tokens)에서 해당 계정에 한정한 Workers AI 읽기/실행 권한이 있는 토큰을 발급합니다. 글로벌 API 키나 타인의 키를 쓰지 마세요.
+3. 앱 설정 → 클리오 AI → API 키 → Cloudflare Workers AI에서 Account ID와 API Token을 입력하고 연결합니다. 모델 목록을 조회한 뒤 사용 가능한 모델을 선택합니다.
+4. 별도 Worker 배포나 환경 변수 설정은 필요하지 않습니다. 기존 학교 접속 키는 개인 토큰이 아니므로 새로 연결해야 합니다.
 
-1. [Wrangler](https://developers.cloudflare.com/workers-ai/get-started/workers-wrangler/)에서 학교 계정으로 로그인합니다. 저장소 루트에서 `npx wrangler deploy --config cloudflare/wrangler.toml`을 실행합니다.
-2. `node -p "require('node:crypto').randomBytes(32).toString('hex')"`로 교실 접속 키를 생성한 뒤, `npx wrangler secret put CLASSROOM_KEY --config cloudflare/wrangler.toml`의 입력창에 붙여 넣습니다.
-3. 학교 PC에서 ClassTime을 시작하는 관리 환경에 `CLASSTIME_WORKERS_AI_URL`(배포된 HTTPS 주소에 `/ai`를 붙인 값)과 `CLASSTIME_WORKERS_AI_KEY`(교실 접속 키)를 제공한 뒤 앱을 완전히 종료하고 다시 실행합니다. 키는 학생에게 배포하는 수업 파일이나 설치 프로그램, 저장소에 넣지 마세요. 이 키는 해당 Worker에 접속할 권한을 주므로 노출되면 Worker와 학교 PC 양쪽에서 교체합니다.
-4. **앱 설정 > 클리오 AI**에서 **Cloudflare Workers AI**를 선택합니다. 연결된 상태라면 작성 도우미와 학생 AI 질문의 서비스 메뉴에서도 선택할 수 있습니다.
+무료 플랜의 사용량은 계정별로 적용됩니다. 일부 모델은 유료 플랜이 필요하며 유료 계정은 초과 과금될 수 있습니다. [가격 및 제한](https://developers.cloudflare.com/workers-ai/platform/pricing/) · [공식 REST API](https://developers.cloudflare.com/workers-ai/configuration/open-ai-compatibility/). 개인 토큰은 기존 보호 저장소에 암호화하여 보관합니다. 서비스 이용 자격과 개인정보 정책을 먼저 확인하세요.
 
-Worker는 Workers AI 바인딩을 쓰므로 Cloudflare 계정 API 토큰을 앱이나 학교 PC에 배포할 필요가 없습니다. 기본 모델은 Llama 3.3 70B이며 출력은 요청당 최대 4,096토큰으로 제한됩니다. Workers 무료 플랜의 하루 10,000 Neurons는 운영 계정에서 공유하며, 한도가 소진되면 요청이 실패합니다.
+### Groq 및 Mistral
+
+Groq는 무료 한도가 있으나 일부 모델은 Enterprise 전용이며 모델과 토큰 제한은 계정에 따릅니다. 직접 접속 고객은 만 18세 이상이어야 합니다. [모델](https://console.groq.com/docs/models) · [약관](https://console.groq.com/docs/legal/services-agreement). Mistral Free는 일반 Chat API 사용량을 제공하지 않습니다. 키 발급/모델 조회가 성공해도 채팅 요청은 HTTP 402로 실패할 수 있습니다. [Mistral 사용량 정책](https://docs.mistral.ai/admin/billing-usage/usage-limits/).
 
 ### Sign in with ChatGPT (`core/ai/chatgpt-auth.cjs`)
 
@@ -139,6 +141,6 @@ AI는 열린 워크스페이스를 읽고 수업·문제를 추가·수정·이�
 3. **모델 지침** – 정답, 풀이 코드, 제출 답안 판정, 보기 소거처럼 정답을 추론할 수 있는 요청을 받으면 경고를 표시할 수 있도록 응답 앞에서 신호를 보냅니다.
 4. **답변 검사** – 생성 중인 답변과 최종 답변에서 4줄을 넘는 코드, main 함수 등 완성 프로그램 구조, 봉인된 퀴즈 정답에 해당하는 문구나 정답 보기 번호를 앱이 검사합니다.
 
-허용된 질문은 한 번의 모델 생성으로 처리합니다. 서비스가 응답 조각을 보내면 답변을 생성되는 대로 표시합니다. 답변이나 코드 동작을 제공할 수 없으면 경고를 표시합니다. 학생과 교사 Clio는 로컬 AI가 첫 응답을 보내기 전까지 **로컬 AI 모델을 불러오는 중…**을 표시합니다. 학교 Workers AI의 스트리밍은 최신 Worker 배포본에서 지원합니다.
+허용된 질문은 한 번의 모델 생성으로 처리합니다. 서비스가 응답 조각을 보내면 답변을 생성되는 대로 표시합니다. 답변이나 코드 동작을 제공할 수 없으면 경고를 표시합니다. 학생과 교사 Clio는 로컬 AI가 첫 응답을 보내기 전까지 **로컬 AI 모델을 불러오는 중…**을 표시합니다. 개인 Workers AI는 공식 REST API 스트리밍을 지원합니다.
 
 질문과 답변은 그 문제의 학습 기록(`kind: 'ai'`)과 학생 프로필의 Clio 대화 기록에 남습니다. 학생 Clio의 [대화 목록]은 문제별 대화만 보여 주고, [새 대화]로 새 세션을 시작할 수 있습니다. 대화는 교사 Clio와 같이 이 PC에 7일 동안 보관됩니다.

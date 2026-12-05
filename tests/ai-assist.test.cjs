@@ -624,3 +624,30 @@ test('a tool-only response does not try to parse empty assistant text as structu
   assert.equal(result.json, null);
   assert.deepEqual(result.toolCalls, [{ id: 'call-1', name: 'lookup_example', arguments: '{"language":"python"}' }]);
 });
+
+
+test('Groq는 현재 권장 모델과 제한된 max_completion_tokens를 사용하며 비채팅 모델을 제외한다', async () => {
+  const providers = require('../core/ai/providers.cjs');
+  let params;
+  const clients = { groq: () => ({
+    chat: { completions: { create: async value => { params = value; return { choices: [{ message: { content: '{"hint":"ok"}' } }] }; } } },
+    models: { list: async function* () { yield { id: 'openai/gpt-oss-20b' }; yield { id: 'whisper-large-v3' }; yield { id: 'openai/gpt-oss-safeguard-20b' }; yield { id: 'old', active: false }; } }
+  }) };
+  const model = providers.PROVIDERS.groq.defaultModel;
+  assert.equal(model, 'openai/gpt-oss-20b');
+  assert.deepEqual(await providers.listModels({ provider: 'groq', apiKey: 'test', clients }), [model]);
+  assert.deepEqual((await providers.complete({ provider: 'groq', apiKey: 'test', model, system: 'help', messages: [], schema: { type: 'object' }, maxTokens: 32000, clients })).json, { hint: 'ok' });
+  assert.equal(params.max_completion_tokens, 8192);
+  assert.equal(Object.hasOwn(params, 'max_tokens'), false);
+});
+
+test('Mistral Free의 결제 제한과 사용 가능한 채팅 모델을 구분한다', async () => {
+  const providers = require('../core/ai/providers.cjs');
+  assert.equal(providers.PROVIDERS.mistral.free, 'paid');
+  assert.match(providers.friendlyError('mistral', { status: 402 }).message, /Free.*Chat API/);
+  const models = await providers.listModels({ provider: 'mistral', apiKey: 'test', clients: { mistral: () => ({ models: { list: async function* () {
+    yield { id: 'mistral-small-latest', capabilities: { completion_chat: true } };
+    yield { id: 'non-chat', capabilities: { completion_chat: false } };
+  } } }) } });
+  assert.deepEqual(models, ['mistral-small-latest']);
+});

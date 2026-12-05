@@ -13,7 +13,7 @@ const EFFORT_HINTS = { low: '가장 빠름', medium: '빠르고 무난함', high
 const shortEffort = label => String(label).split(/\s*[·(]/)[0].trim();
 
 export function createAiModelPicker({
-  initialStatus = null, onRemember, onSettings = () => {}, onPaint = () => {}, preferConnected = false
+  initialStatus = null, onRemember, onSettings = () => {}, onPaint = () => {}, onStatus = () => {}, preferConnected = false
 }) {
   let status = initialStatus, disabled = false, disposed = false, refreshVersion = 0;
   const choice = { provider: '', model: '', effort: 'high', modelLabel: '', effortLabel: '', effortShort: '' };
@@ -86,8 +86,10 @@ export function createAiModelPicker({
 
   async function remember(change) {
     try {
+      refreshVersion++;
       status = await onRemember(change);
       paint();
+      onStatus(status);
     } catch (error) {
       toast(String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 'error');
     }
@@ -185,7 +187,7 @@ export function createAiModelPicker({
     try {
       const fresh = await api.invoke('ai:status');
       if (disposed || disabled || version !== refreshVersion) return;
-      if (fresh?.providers) { status = fresh; paint(); }
+      if (fresh?.providers) { status = fresh; paint(); onStatus(fresh); }
     } catch { /* Keep the previous state if the refresh fails. */ }
     if (!status || disabled || disposed || version !== refreshVersion) return;
     paintMenu();
