@@ -11,6 +11,7 @@
 // input or output, 4 MiB/s of output. Output is batched every 16 ms.
 const { randomUUID } = require('node:crypto');
 const { parseDiagnostics } = require('./diagnostics.cjs');
+const { sourcePath } = require('./source-location.mjs');
 const { describeExit } = require('./process-outcome.cjs');
 const { DEFAULT_SETTINGS } = require('../workspace.cjs');
 
@@ -188,24 +189,9 @@ function runtimeDiagnostics(language, stderr, files) {
     const name = (java ? m[2] : m[1]).replace(/\\/g, '/');
     const line = Number(java ? m[3] : m[2]);
     if (!Number.isSafeInteger(line) || line < 1) continue;
-    const windows = /^[A-Za-z]:\//.test(name) || name.startsWith('//');
-    const key = value => windows ? value.toLowerCase() : value;
-    const target = key(name);
-    const entries = files.map(file => ({ file, path: key(file.path.replace(/\\/g, '/')) }));
-    let matches;
-    if (java) {
-      const pkg = m[1].split('/').at(-1).split('.').slice(0, -2).join('/');
-      const qualified = pkg ? pkg + '/' + target : target;
-      matches = entries.filter(entry => entry.path === qualified || (pkg && entry.path.endsWith('/' + qualified)));
-      if (!pkg && !matches.length) matches = entries.filter(entry => entry.path.endsWith('/' + target));
-    } else {
-      matches = entries.filter(entry => entry.path === target || target.endsWith('/' + entry.path));
-      if (matches.length) {
-        const longest = Math.max(...matches.map(entry => entry.path.length));
-        matches = matches.filter(entry => entry.path.length === longest);
-      } else if (!target.includes('/')) matches = entries.filter(entry => entry.path.endsWith('/' + target));
-    }
-    if (matches.length === 1) { list.push({ file: matches[0].file.path, line, column: 1, severity: 'error', message: exception.trim() }); break; }
+    const pkg = java ? m[1].split('/').at(-1).split('.').slice(0, -2).join('/') : undefined;
+    const file = sourcePath(name, files, pkg);
+    if (file) { list.push({ file, line, column: 1, severity: 'error', message: exception.trim() }); break; }
   }
   return list;
 }
