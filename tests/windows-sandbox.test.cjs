@@ -21,8 +21,10 @@ test('Windows AppContainer는 외부 파일 읽기·쓰기·네트워크·환경
     System.out.println("secret="+System.getenv("CLASSTIME_TEST_SECRET"));
     Files.writeString(Path.of("allowed.txt"),"working file"); System.out.println(Files.readString(Path.of("allowed.txt")));
   } }`;
-  const result = await runJava({ files: [{ id: 'm', path: 'Main.java', content: source }], toolchains });
+  const { withOfficialGrading } = require('../core/official-security.cjs');
+  const result = await withOfficialGrading(() => runJava({ files: [{ id: 'm', path: 'Main.java', content: source }], toolchains }));
   assert.equal(result.exitCode, 0, JSON.stringify(result)); assert.equal(result.isolated, true);
+  assert.equal(result.isolation, 'appcontainer'); assert.equal(result.isolationConfirmed, true);
   assert.equal(result.stdout.replace(/\r/g, ''), 'read denied\nwrite denied\nnetwork denied\nsecret=null\nworking file\n');
   assert.equal(fs.readFileSync(secret, 'utf8'), 'private');
 });

@@ -16,6 +16,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { runBinary, toolFor } = require('../multi-runner.cjs');
+const { assertExternalAllowed } = require('../official-security.cjs');
 const { compare, scoreTests } = require('../java-engine.cjs');
 const { DEFAULT_SETTINGS, EXTERNAL_IDE_DEFAULTS } = require('../workspace.cjs');
 const { layout } = require('./project-sync.cjs');
@@ -160,6 +161,8 @@ async function writeProject(dir, files, kind) {
  * @param tools    test seam: { javac, java, jdkHome, msbuild, csc, run, packageRoots, visible (GUI on the user's desktop) }
  */
 async function judgeExternal({ workspace, lesson, problem, files, tests, settings, toolchains = {}, db = null, signal, tools = {}, interactiveLaunch = null }) {
+  // Before layout, writing project files, compiling, or resetting the DB.
+  assertExternalAllowed();
   settings = { ...DEFAULT_SETTINGS, ...settings };
   const { kind, name, teacherPath } = layout(workspace, lesson, problem);
   if (!tools.manualRun && kind === 'visualstudio') {
@@ -169,7 +172,8 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
   }
   const runLimit = Math.max(settings.timeLimitMs, MIN_RUN_LIMIT);
   const isolation = db?.engine === 'mssql' ? 'job' : 'lowintegrity';
-  const environment = { platform: process.platform, isolation, kind, isolated: isolation === 'lowintegrity' };
+  const runtimeIsolation = tools.run || (toolchains.sandboxHelper && process.platform === 'win32') ? isolation : 'none';
+  const environment = { platform: process.platform, isolation: runtimeIsolation, compileIsolation: 'none', kind, isolated: runtimeIsolation === 'lowintegrity' };
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-ext-'));
   try {
     await writeProject(dir, files, kind);

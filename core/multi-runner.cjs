@@ -4,6 +4,7 @@ const fsSync = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const { assertHostProcess } = require('./official-security.cjs');
 const { TextDecoder } = require('node:util');
 const { compareOutput } = require('./formats.cjs');
 const { LANGUAGES } = require('./course-v2.cjs');
@@ -31,6 +32,7 @@ function killTree(proc) {
   }
 }
 function runBinary(binary, args, cwd, stdin = '', limit = TIME_LIMIT, signal, onOverflow) {
+  assertHostProcess(binary);
   return new Promise(resolve => {
     let child; let closed = false, timedOut = false, overflow = false, error = null;
     const out = [], err = []; let size = 0;

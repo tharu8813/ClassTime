@@ -7,6 +7,7 @@ const { isDeepStrictEqual } = require('node:util');
 const { compare, judgeJava, runJava, scoreTests } = require('../java-engine.cjs');
 const { DEFAULT_SETTINGS, isInternalSwing, validSourcePath } = require('../workspace.cjs');
 const { runInSandbox } = require('../windows-sandbox.cjs');
+const { assertOfficialRuntime, assertExternalAllowed } = require('../official-security.cjs');
 const { createBuildCache, compileCsharp, resolveToolchain } = require('./build-cache.cjs');
 
 const LANGUAGES = ['java', 'python', 'csharp', 'c', 'cpp'];
@@ -27,7 +28,7 @@ async function withBatch(options, tests, batch, use) {
   try {
     const build = await createBuildCache({ root: folder }).prepare({ owner: 'batch', problemId: 'program', language, files, settings, toolchains, signal,
       batch: options => batch({ ...options, helper: toolchains.sandboxHelper }), csharpMethodsOnly: tests.length > 0 && tests.every(t => t.type === 'method') });
-    const runtime = { language, version: build.toolchain.version, toolchainId: toolchains.selected?.[language]?.id ?? null, isolated: true, platform: process.platform };
+    const runtime = { language, version: build.toolchain.version, toolchainId: toolchains.selected?.[language]?.id ?? null, isolated: true, isolation: 'appcontainer', compileIsolation: 'appcontainer', platform: process.platform };
     const run = (target, cwd, input, limit = settings.timeLimitMs, memoryMb = settings.memoryMb + 512) =>
       batch({ ...target, cwd, input, limit, signal, memoryMb, helper: toolchains.sandboxHelper });
     if (build.ok && !signal?.aborted && tests.some(test => test.type !== 'console')) {
@@ -110,7 +111,11 @@ async function judgeInternalSwing(options, tests, { visible = false, judgeGui = 
 async function judge(options, { batch = runInSandbox, judgeGui } = {}) {
   const { problem, tests, signal } = options, language = options.settings?.language ?? 'java';
   if (!supportsGrading(language)) throw new Error('ClassTime 채점은 Java·Python·C#·C·C++를 지원합니다.');
-  if (isInternalSwing(problem, language) && tests.length) return judgeInternalSwing(options, tests, { judgeGui });
+  if (isInternalSwing(problem, language) && tests.length) {
+    assertExternalAllowed();
+    return judgeInternalSwing(options, tests, { judgeGui });
+  }
+  if (tests.length) assertOfficialRuntime(options.toolchains, language);
   if (!tests.every(test => TESTS[language].includes(test.type))) throw new Error('문제 언어에서 지원하는 테스트 유형을 사용하세요.');
   if (!tests.length) return scoreTests(problem, [], [], { ...DEFAULT_SETTINGS, ...options.settings });
   if (language === 'java') return judgeJava(options);

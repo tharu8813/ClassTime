@@ -8,6 +8,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { spawn } = require('node:child_process');
 const { createHash } = require('node:crypto');
+const { assertOfficialIsolation, isOfficialGrading, withSandboxHelper } = require('./official-security.cjs');
 const building = new Map();
 const LANGUAGES = new Set(['java', 'python', 'csharp', 'c', 'native']);
 
@@ -46,6 +47,7 @@ function inStore(root, storeRoot) {
 }
 
 async function prepareRequest({ binary, args, cwd, jdk, roots, language = 'java', mode = 'batch', isolation = 'appcontainer', desktop = false, limit, cpuTimeMs = 0, memoryMb = 768, consoleCodePage = 0, helper }) {
+  assertOfficialIsolation(isolation);
   if (!['appcontainer', 'lowintegrity', 'job'].includes(isolation)) throw new Error('알 수 없는 실행 격리 방식입니다.');
   if (process.platform !== 'win32') throw new Error('Windows 실행 격리만 지원합니다.');
   if (!helper || !fsSync.existsSync(helper)) throw new Error('Windows 실행 격리 도우미가 없습니다. npm run build:sandbox를 실행하세요.');
@@ -64,11 +66,14 @@ async function cleanup(files) {
   if (!path.resolve(files.metadata).startsWith(path.resolve(os.tmpdir()) + path.sep)) throw new Error('실행 메타데이터 경로 오류');
   await fs.rm(files.metadata, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 });
 }
-function translate(status, base = {}) {
-  if (!status.created) return { ...base, error: `Windows 격리 실행 실패: ${status.error}` };
+function translate(status, base = {}, requested = 'appcontainer') {
+  if (!status.created) return { ...base, isolated: false, isolation: 'unknown', error: `Windows 격리 실행 실패: ${status.error}` };
+  if ((status.isolation !== undefined && status.isolation !== requested) || (isOfficialGrading() && status.isolation !== requested)) {
+    return { ...base, isolated: false, isolation: 'unknown', error: 'Windows 격리 실행 실패: 도우미의 격리 수준을 확인할 수 없습니다.' };
+  }
   return { ...base, exitCode: status.exitCode, timedOut: status.timedOut === true, canceled: status.canceled === true,
     cpuLimited: status.cpuLimited === true, memoryLimited: status.memoryLimited === true,
-    cpuMs: status.cpuMs ?? null, peakMemoryMb: status.peakMemoryMb ?? null, isolated: true };
+    cpuMs: status.cpuMs ?? null, peakMemoryMb: status.peakMemoryMb ?? null, isolated: true, isolation: requested, isolationConfirmed: status.isolation === requested };
 }
 
 async function runInSandbox({ binary, args, cwd, input, limit, signal, jdk, roots, language, mode, isolation, desktop, cpuTimeMs, helper, memoryMb = 768, consoleCodePage }) {
@@ -76,8 +81,8 @@ async function runInSandbox({ binary, args, cwd, input, limit, signal, jdk, root
   const abort = () => { try { fsSync.writeFileSync(files.cancel, 'cancel'); } catch {} };
   try {
     signal?.addEventListener('abort', abort, { once: true }); if (signal?.aborted) abort();
-    const result = await require('./multi-runner.cjs').runBinary(helper, [files.request, files.status], files.metadata, input, limit + 15000, undefined, abort);
-    return translate(await readStatus(files), result);
+    const result = await withSandboxHelper(helper, () => require('./multi-runner.cjs').runBinary(helper, [files.request, files.status], files.metadata, input, limit + 15000, undefined, abort));
+    return translate(await readStatus(files), result, isolation ?? 'appcontainer');
   } finally {
     signal?.removeEventListener('abort', abort);
     await cleanup(files);
@@ -101,7 +106,7 @@ async function spawnInSandbox({ binary, args, cwd, roots, language, cpuTimeMs = 
     let spawnError = null;
     child.on('error', error => { spawnError = error.message; });
     child.on('close', async code => {
-      try { resolve(translate(await readStatus(files), { helperExitCode: code })); }
+      try { resolve(translate(await readStatus(files), { helperExitCode: code }, isolation)); }
       catch (error) { resolve({ exitCode: -1, error: spawnError || error.message }); }
       finally { await cleanup(files).catch(() => {}); }
     });

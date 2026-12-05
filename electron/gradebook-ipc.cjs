@@ -1,6 +1,7 @@
 'use strict';
 const fs = require('node:fs/promises');
 const { Gradebook, verifySubmission } = require('../core/gradebook.cjs');
+const { withOfficialGrading } = require('../core/official-security.cjs');
 const { WorkspaceStore, openWorkspace, updateWorkspace } = require('../core/workspace-store.cjs');
 const { readSubmission } = require('../core/submission.cjs');
 const { LIMITS } = require('../core/package-engine.cjs');
@@ -42,7 +43,7 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
       try { authority = store.deployment(submission.manifest.metadata.distributionId, submission.manifest.metadata.distributionHash)?.workspace; } finally { store.close(); }
       version = submission.manifest.metadata.contentVersion ?? null;
     }
-    const result = await verifySubmission(submission, authority, { toolchains: getToolchains(), judgeExternal, databaseFor, currentCriteria });
+    const result = await withOfficialGrading(() => verifySubmission(submission, authority, { toolchains: getToolchains(), judgeExternal, databaseFor, currentCriteria }));
     result.criteria = { mode: currentCriteria ? 'current' : 'distributed', version };
     result.previousScore = submission.score;
     withBook(filename, book => book.recordVerification(id, result)); return result;

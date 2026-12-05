@@ -301,7 +301,7 @@ internal static class ClassTimeSandbox {
             uint exit;Check(GetExitCodeProcess(process.process,out exit));
             bool memoryLimited=exit!=0&&peakMb>=memoryMb*97/100;
             File.WriteAllText(statusFile,new JavaScriptSerializer().Serialize(new { created=true, exitCode=exit, timedOut=timedOut, canceled=canceled,
-                cpuLimited=cpuLimited, memoryLimited=memoryLimited, cpuMs=cpuMs, peakMemoryMb=peakMb, mode=mode }),Encoding.UTF8);
+                cpuLimited=cpuLimited, memoryLimited=memoryLimited, cpuMs=cpuMs, peakMemoryMb=peakMb, mode=mode, isolation=isolation }),Encoding.UTF8);
             return unchecked((int)exit);
         } finally {
             if(process.process!=IntPtr.Zero&&!assigned)TerminateProcess(process.process,125);

@@ -86,6 +86,7 @@ let fileDialogs = dialog, settingsService = null, workspaceApi = null;
 let aiService = null; // electron/ai-ipc.cjs (optional AI help; docs/AI_ASSIST.md)
 let localAi = null; // core/ai/ollama.cjs (embedded local AI runtime and model store)
 let mainWindow = null, resetPending = null, resetClosing = false;
+const trustedTeacherContents = new WeakSet();
 let updater = null, updatePending = null, updatePreparing = false, updateLaunching = false;
 const resetMarker = () => path.join(app.getPath('userData'), 'app-reset.json');
 const updateRecoveryFile = () => path.join(app.getPath('userData'), 'app-update-recovery.json');
@@ -295,23 +296,24 @@ ipcMain.handle('window:chrome', (event, payload) => {
 });
 
 async function registerHandlers() {
-  require('./clipboard-ipc.cjs').registerClipboardHandlers(ipcMain, clipboard, () => mainWindow);
-  settingsService = require('./settings-ipc.cjs').registerSettingsHandlers(ipcMain, dialog, { userData: app.getPath('userData'), role: ROLE,
+  const guardedIpc = require('./ipc-security.cjs').guardTeacherIpc(ipcMain, ROLE, trustedTeacherContents);
+  require('./clipboard-ipc.cjs').registerClipboardHandlers(guardedIpc, clipboard, () => mainWindow);
+  settingsService = require('./settings-ipc.cjs').registerSettingsHandlers(guardedIpc, dialog, { userData: app.getPath('userData'), role: ROLE,
     version: app.getVersion(), toolchainStatus, getWorkspaceFilename: () => { try { return workspaceApi?.getFilename(); } catch { return null; } } });
   fileDialogs = settingsService.dialogs;
   await initToolchains();
   javaLanguageServer = new JavaLanguageServer({ userData: app.getPath('userData'), packaged: app.isPackaged,
     resourcePath: process.resourcesPath, projectPath: path.resolve(__dirname, '..') });
-  ipcMain.handle('java:lsp:status', () => javaLanguageServer.status());
-  ipcMain.handle('java:lsp:open', (_event, data) => javaLanguageServer.open(data));
-  ipcMain.handle('java:lsp:complete', (_event, data) => javaLanguageServer.complete(data));
-  ipcMain.handle('java:lsp:definition', (_event, data) => javaLanguageServer.definition(data));
-  ipcMain.handle('java:lsp:close', (_event, data) => javaLanguageServer.closeDocument(data));
+  guardedIpc.handle('java:lsp:status', () => javaLanguageServer.status());
+  guardedIpc.handle('java:lsp:open', (_event, data) => javaLanguageServer.open(data));
+  guardedIpc.handle('java:lsp:complete', (_event, data) => javaLanguageServer.complete(data));
+  guardedIpc.handle('java:lsp:definition', (_event, data) => javaLanguageServer.definition(data));
+  guardedIpc.handle('java:lsp:close', (_event, data) => javaLanguageServer.closeDocument(data));
   csharpCompletion = new CSharpCompletionServer({ userData: app.getPath('userData'), getToolchains });
-  ipcMain.handle('csharp:completion:open', (_event, data) => csharpCompletion.open(data));
-  ipcMain.handle('csharp:completion:complete', (_event, data) => csharpCompletion.complete(data));
-  ipcMain.handle('csharp:completion:definition', (_event, data) => csharpCompletion.definition(data));
-  ipcMain.handle('csharp:completion:close', () => { csharpCompletion.close(); return true; });
+  guardedIpc.handle('csharp:completion:open', (_event, data) => csharpCompletion.open(data));
+  guardedIpc.handle('csharp:completion:complete', (_event, data) => csharpCompletion.complete(data));
+  guardedIpc.handle('csharp:completion:definition', (_event, data) => csharpCompletion.definition(data));
+  guardedIpc.handle('csharp:completion:close', () => { csharpCompletion.close(); return true; });
   // Eclipse / Visual Studio projects for problems solved in an external IDE (docs/COMPETITION_DESIGN.md §3).
   externalIde = require('./external-ide-ipc.cjs').createExternalIdeService({
     userData: app.getPath('userData'), documents: app.getPath('documents'),
@@ -322,13 +324,13 @@ async function registerHandlers() {
       return exe && fsSync.existsSync(exe) ? exe : null;
     }
   });
-  require('./external-ide-ipc.cjs').registerExternalIdeHandlers(ipcMain, dialog, externalIde);
+  require('./external-ide-ipc.cjs').registerExternalIdeHandlers(guardedIpc, dialog, externalIde);
   // Competition DB authoring: DDL inspection, database creation, Excel import (docs/COMPETITION_DESIGN.md §4).
-  dbService = require('./db-ipc.cjs').registerDbHandlers(ipcMain, dialog, { userData: app.getPath('userData'), log: settingsService.log });
+  dbService = require('./db-ipc.cjs').registerDbHandlers(guardedIpc, dialog, { userData: app.getPath('userData'), log: settingsService.log });
   // Competition DB environment check (docs/COMPETITION_DESIGN.md §5): read-only, one engine at a time.
   const dbChecker = require('../core/db/env-check.cjs').createDbEnvironmentChecker();
   let dbCheckRunning = null;
-  ipcMain.handle('dbcheck:run', async (_event, payload) => {
+  guardedIpc.handle('dbcheck:run', async (_event, payload) => {
     const engine = payload?.engine;
     if (engine !== 'mssql' && engine !== 'mysql') throw new Error('지원하지 않는 DB입니다.');
     if (dbCheckRunning) throw new Error('DB 점검이 이미 진행 중입니다.');
@@ -337,13 +339,13 @@ async function registerHandlers() {
     catch (error) { settingsService.log(`DB 점검 오류 (${engine}): ${error.message}`); throw error; }
     finally { dbCheckRunning = null; }
   });
-  if (toolchains) require('./toolchain-ipc.cjs').registerToolchainHandlers(ipcMain, dialog, toolchains, { log: settingsService.log, appVersion: `ClassTime ${app.getVersion()}` });
+  if (toolchains) require('./toolchain-ipc.cjs').registerToolchainHandlers(guardedIpc, dialog, toolchains, { log: settingsService.log, appVersion: `ClassTime ${app.getVersion()}` });
   else for (const channel of ['toolchain:overview', 'toolchain:install', 'toolchain:import', 'toolchain:import-folder', 'toolchain:cancel', 'toolchain:activate', 'toolchain:verify', 'toolchain:remove']) {
-    ipcMain.handle(channel, () => { throw new Error('실행 환경 저장소를 열지 못했습니다. 앱 설정 > 고급의 오류 로그를 확인하세요.'); });
+    guardedIpc.handle(channel, () => { throw new Error('실행 환경 저장소를 열지 못했습니다. 앱 설정 > 고급의 오류 로그를 확인하세요.'); });
   }
-  ipcMain.handle('app:info', () => ({ role: ROLE, version: app.getVersion(), packaged: app.isPackaged }));
-  ipcMain.handle('lesson:open', () => chooseOpen('classtime', normalizeLesson));
-  ipcMain.handle('toolchains:select-jdk', async () => {
+  guardedIpc.handle('app:info', () => ({ role: ROLE, version: app.getVersion(), packaged: app.isPackaged }));
+  guardedIpc.handle('lesson:open', () => chooseOpen('classtime', normalizeLesson));
+  guardedIpc.handle('toolchains:select-jdk', async () => {
     const choice = await dialog.showOpenDialog({ properties: ['openDirectory'] });
     if (choice.canceled || !choice.filePaths[0]) return null;
     if (toolchains) {
@@ -370,9 +372,9 @@ async function registerHandlers() {
   if (ROLE === 'student') {
     // Student work lives in each .classtime file (docs/FILE_FORMAT.md). A login remembered on this PC is kept
     // with the Windows protected store (DPAPI through safeStorage): only this Windows account can read it.
-    learning = require('./learning-ipc.cjs').registerLearningHandlers(ipcMain, fileDialogs, app.getPath('userData'), getToolchains, externalIde, dbService,
+    learning = require('./learning-ipc.cjs').registerLearningHandlers(guardedIpc, fileDialogs, app.getPath('userData'), getToolchains, externalIde, dbService,
       { keyring, documents: app.getPath('documents'), shell: require('electron').shell });
-    ipcMain.handle('file:drop', (event, paths) => {
+    guardedIpc.handle('file:drop', (event, paths) => {
       if (event.sender !== mainWindow?.webContents) return null;
       if (!Array.isArray(paths) || paths.length !== 1 || typeof paths[0] !== 'string' || !path.isAbsolute(paths[0]) || !/\.classtime$/i.test(paths[0])) {
         throw new Error('.classtime 수업 파일을 한 개씩 놓아 주세요.');
@@ -380,8 +382,8 @@ async function registerHandlers() {
       return learning.dropLesson(event, paths[0]);
     });
     const launched = lessonArgument(process.argv); if (launched) learning.openPath(launched);
-    ipcMain.handle('toolchains:status', toolchainStatus);
-    ipcMain.handle('progress:load', async (_event, { lessonId, studentName }) => {
+    guardedIpc.handle('toolchains:status', toolchainStatus);
+    guardedIpc.handle('progress:load', async (_event, { lessonId, studentName }) => {
       try {
         const raw = JSON.parse(await fs.readFile(progressFile(lessonId, studentName), 'utf8'));
         return raw.lessonId === lessonId && raw.studentName === studentName ? raw : null;
@@ -390,7 +392,7 @@ async function registerHandlers() {
         throw new Error('진도 파일을 읽을 수 없습니다. 파일 복구가 필요할 수 있습니다.');
       }
     });
-    ipcMain.handle('progress:save', async (_event, payload) => {
+    guardedIpc.handle('progress:save', async (_event, payload) => {
       const { lessonId, studentName, codes } = payload || {};
       if (!codes || typeof codes !== 'object' || Array.isArray(codes) || Object.keys(codes).length > 100) throw new Error('진도 데이터 오류');
       for (const [id, code] of Object.entries(codes)) {
@@ -402,17 +404,17 @@ async function registerHandlers() {
       });
       return true;
     });
-    ipcMain.handle('code:run', (_event, p) => executeCode({ ...p, toolchains: getToolchains() }));
-    ipcMain.handle('code:grade', (_event, p) => gradeCode({ ...p, toolchains: getToolchains() }));
-    ipcMain.handle('result:save', async (_event, p) => {
+    guardedIpc.handle('code:run', (_event, p) => executeCode({ ...p, toolchains: getToolchains() }));
+    guardedIpc.handle('code:grade', (_event, p) => gradeCode({ ...p, toolchains: getToolchains() }));
+    guardedIpc.handle('result:save', async (_event, p) => {
       const lesson = normalizeLesson(p.lesson);
       const result = createResult({ lesson, studentName: p.studentName, codes: p.codes, grades: p.grades });
       const safe = result.studentName.replace(/[^\p{L}\p{N}_-]/gu, '_').slice(0, 60);
       return chooseSave('classresult', `${safe}_제출.classresult`, result);
     });
   } else {
-    workspaceApi = require('./workspace-ipc.cjs').registerWorkspaceHandlers(ipcMain, fileDialogs, getToolchains, app.getPath('userData'), undefined, externalIde, dbService, require('electron').shell, keyring);
-    const gradebook = require('./gradebook-ipc.cjs').registerGradebookHandlers(ipcMain, fileDialogs, workspaceApi, getToolchains, dbService, keyring, app.getPath('userData'));
+    workspaceApi = require('./workspace-ipc.cjs').registerWorkspaceHandlers(guardedIpc, fileDialogs, getToolchains, app.getPath('userData'), undefined, externalIde, dbService, require('electron').shell, keyring);
+    const gradebook = require('./gradebook-ipc.cjs').registerGradebookHandlers(guardedIpc, fileDialogs, workspaceApi, getToolchains, dbService, keyring, app.getPath('userData'));
     async function importDroppedResults(event, targets, workspace = null) {
       try {
         return { workspace, submissions: await gradebook.importResults(event, workspaceApi.getFilename(), targets) };
@@ -420,7 +422,7 @@ async function registerHandlers() {
         return { workspace, submissions: [{ error: error.message }] };
       }
     }
-    ipcMain.handle('file:drop', async (event, targets) => {
+    guardedIpc.handle('file:drop', async (event, targets) => {
       if (event.sender !== mainWindow?.webContents) return null;
       if (!Array.isArray(targets) || !targets.length || !targets.every(target => typeof target === 'string' && path.isAbsolute(target))) {
         throw new Error('워크스페이스 또는 제출 파일을 놓아 주세요.');
@@ -434,7 +436,7 @@ async function registerHandlers() {
       return workspace ? importDroppedResults(event, targets, workspace) : null;
     });
     let launchFile = teacherFileArgument(process.argv);
-    ipcMain.handle('teacher:launch-file', async event => {
+    guardedIpc.handle('teacher:launch-file', async event => {
       if (event.sender !== mainWindow?.webContents || !launchFile) return null;
       const target = path.resolve(launchFile);
       launchFile = null;
@@ -445,7 +447,7 @@ async function registerHandlers() {
     });
     // 과제 확인: one submission opens in its own window (one window per submission; reopening focuses it).
     const reviewWindows = new Map();
-    ipcMain.handle('teacher:open-review', (event, p) => {
+    guardedIpc.handle('teacher:open-review', (event, p) => {
       const id = String(p?.id || '');
       if (!/^[\w-]{1,128}$/.test(id)) throw new Error('제출 ID 오류');
       const existing = reviewWindows.get(id);
@@ -453,13 +455,14 @@ async function registerHandlers() {
       const review = new BrowserWindow({ width: 1360, height: 900, minWidth: 900, minHeight: 600, backgroundColor: '#171b24', autoHideMenuBar: true,
         title: 'ClassTime 과제 확인', icon: APP_ICON, ...windowChrome(),
         webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, devTools: !app.isPackaged } });
+      trustedTeacherContents.add(review.webContents);
       reviewWindows.set(id, review);
       review.on('closed', () => reviewWindows.delete(id));
       review.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
       review.loadURL(`${appPageUrl('teacher')}#review=${encodeURIComponent(id)}`).catch(() => { if (!review.isDestroyed()) review.close(); });
       return true;
     });
-    require('./preview-ipc.cjs').registerPreviewHandlers(ipcMain, workspaceApi, getToolchains, parent => {
+    require('./preview-ipc.cjs').registerPreviewHandlers(guardedIpc, workspaceApi, getToolchains, parent => {
       const preview = new BrowserWindow({ parent, width: 1280, height: 900, minWidth: 960, minHeight: 640, backgroundColor: '#1e1e1e', autoHideMenuBar: true, ...windowChrome(),
         webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, devTools: !app.isPackaged, additionalArguments: ['--classtime-preview'] } });
       allowPanelWindows(preview);
@@ -480,7 +483,7 @@ async function registerHandlers() {
     onProgress: payload => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('ai:local-progress', payload); },
     onState: payload => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('ai:local-state', payload); }
   });
-  aiService = require('./ai-ipc.cjs').registerAiHandlers(ipcMain, { userData: app.getPath('userData'), role: ROLE, safeStorage, shell: require('electron').shell, BrowserWindow, localAi,
+  aiService = require('./ai-ipc.cjs').registerAiHandlers(guardedIpc, { userData: app.getPath('userData'), role: ROLE, safeStorage, shell: require('electron').shell, BrowserWindow, localAi,
     getMainWindow: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null), learning, log: message => settingsService?.log(message), appIcon: APP_ICON });
 }
 // Renderer pages stay offline. The main process handles app updates, requested toolchain downloads
@@ -558,6 +561,7 @@ app.whenReady().then(async () => {
     autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, devTools: !app.isPackaged }
   });
+  if (ROLE === 'teacher') trustedTeacherContents.add(win.webContents);
   win.on('closed', () => { aiService?.closeTutors?.(); if (resetPending || updatePending) setImmediate(() => app.quit()); });
   allowPanelWindows(win);
   win.webContents.on('console-message', event => { if (event.level === 'error') settingsService?.log(event.message); });
