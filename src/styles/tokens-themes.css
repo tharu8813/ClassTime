@@ -114,3 +114,6 @@
 :root[data-ui-text-size='large'] { --ui-font-adjust: 2px; }
 :root[data-ui-text-size='compact'] { --ui-font-adjust: -1px; }
 :root[data-theme='contrast'] { --success-fill: #135b2c; --success-fill-hover: #1a6d36; --menu-shadow: none; }
+
+:root { --dialog-backdrop: #0009; }
+:root[data-theme='contrast'] { --dialog-backdrop: #000c; --ok: #70e6a0; --warn: #ffe14a; --err: #ff9393; --link: #9edaff; }

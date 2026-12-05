@@ -1,18 +1,18 @@
 /* Student DB tools (C4): explorer + query console in the bottom "DB" panel */
 .db-tools { display: flex; flex-direction: column; gap: 6px; height: 100%; min-height: 0; }
-.db-tools-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+.db-tools-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: var(--font-label); }
 .db-tools-spacer { flex: 1; }
 .db-tools-state { color: var(--text-dim); }
 .db-tools-state.warn { color: var(--warn); }
 .db-tools-body { display: grid; grid-template-columns: minmax(180px, 260px) 1fr; gap: 8px; flex: 1; min-height: 0; }
-.db-explorer { overflow: auto; border-right: 1px solid var(--border); padding-right: 6px; font-size: 12px; }
+.db-explorer { overflow: auto; border-right: 1px solid var(--border); padding-right: 6px; font-size: var(--font-label); }
 .db-explorer-table summary { cursor: pointer; padding: 2px 0; }
 .db-explorer-name { background: none; border: 0; color: var(--text); font: inherit; font-weight: 600; padding: 0; cursor: pointer; }
 .db-explorer-name:hover { color: var(--accent); text-decoration: underline; }
 .db-explorer-view { padding: 2px 0 2px 14px; }
 .db-console { display: flex; flex-direction: column; gap: 6px; min-height: 0; min-width: 0; }
 .db-console-editor { font-family: var(--code-font, Consolas, monospace); font-size: 12px; min-height: 90px; height: 32%; resize: vertical; white-space: pre; background: var(--bg-input); color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 6px; tab-size: 2; }
-.db-console-output { flex: 1; overflow: auto; min-height: 60px; font-size: 12px; }
+.db-console-output { flex: 1; overflow: auto; min-height: 60px; font-size: var(--font-label); }
 .db-result-block { margin-bottom: 8px; }
 .db-result-head { margin: 4px 0; color: var(--text-dim); }
 .db-result-scroll { overflow: auto; max-height: 320px; }
@@ -32,7 +32,7 @@
 /* C6: GUI scenario table in the teacher's test editor */
 .gui-steps { display: flex; flex-direction: column; gap: 4px; margin: 4px 0 8px; }
 .gui-step { display: grid; grid-template-columns: 24px 120px minmax(90px, 1fr) minmax(120px, 2fr) auto; gap: 6px; align-items: start; }
-.gui-step-head { font-size: 11px; opacity: .7; }
+.gui-step-head { font-size: var(--font-caption); opacity: .7; }
 .gui-step-index { padding-top: 6px; text-align: right; opacity: .7; }
 .gui-step .field-input { min-width: 0; }
 .gui-step-value { resize: vertical; min-height: 28px; }
@@ -42,11 +42,13 @@
 .run-console { display: flex; flex-direction: column; flex: 1; height: 100%; min-height: 0; min-width: 0; gap: 4px; }
 .run-toolbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .run-status { margin-left: 6px; }
+.run-status[data-tone="info"] { color: var(--link); }
+.run-status[data-tone="err"] { color: var(--err); }
 .run-status[data-tone="warn"] { color: var(--warn, #d7ba7d); }
 .run-status[data-tone="ok"] { color: var(--ok, #89d185); }
-.run-config summary { cursor: pointer; font-size: 12px; opacity: .85; }
+.run-config summary { cursor: pointer; font-size: var(--font-label); opacity: .85; }
 .run-config[open] { display: flex; flex-direction: column; gap: 4px; padding: 4px 0; }
-.run-config-check { font-size: 12px; }
+.run-config-check { font-size: var(--font-label); }
 .run-output { flex: 1; min-height: 60px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--code-font, var(--mono)); font-size: 13px; line-height: 1.55;
   background: var(--bg-deep); border: 1px solid var(--border); padding: 8px 10px; border-radius: var(--radius); }
 .run-err { color: var(--err); }

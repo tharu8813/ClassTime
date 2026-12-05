@@ -19,13 +19,13 @@
 /* Teacher problem list: problems that cannot be graded yet. */
 .nav-task-warn { flex: none; display: inline-grid; place-items: center; color: var(--warn, #e0a040); }
 .nav-task-warn svg { width: 14px; height: 14px; }
-.nav-task-difficulty { flex: none; margin-left: auto; padding: 0 6px; border: 1px solid transparent; border-radius: 999px; font-size: 11px; white-space: nowrap; }
+.nav-task-difficulty { flex: none; margin-left: auto; padding: 0 6px; border: 1px solid transparent; border-radius: 999px; font-size: var(--font-caption); white-space: nowrap; }
 .nav-task-difficulty-beginner { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
 .nav-task-difficulty-intermediate { color: var(--warn); background: color-mix(in srgb, var(--warn) 16%, transparent); }
 .nav-task-difficulty-advanced { color: var(--err); background: color-mix(in srgb, var(--err) 14%, transparent); }
 .nav-task-difficulty-unset { color: var(--text-dim); background: var(--bg-input); border-color: var(--border); }
 /* Gradebook: the student's signing-key state as a small tag instead of a sentence after the name. */
-.student-key-tag { margin-left: 6px; padding: 0 6px; border: 1px solid var(--border); border-radius: 999px; font-size: 11px; color: var(--text-dim); white-space: nowrap; }
+.student-key-tag { margin-left: 6px; padding: 0 6px; border: 1px solid var(--border); border-radius: 999px; font-size: var(--font-caption); color: var(--text-dim); white-space: nowrap; }
 .gradebook-callout { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; border: 1px solid var(--border); border-left: 3px solid var(--warn, #e0a040); border-radius: var(--card-radius); background: var(--bg-raised); }
 .gradebook-callout svg { flex: none; width: 16px; height: 16px; color: var(--warn, #e0a040); }
 .gradebook-callout .gradebook-callout-names { color: var(--text-strong); }
