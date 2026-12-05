@@ -1,6 +1,6 @@
 'use strict';
 const { openWorkspace } = require('../core/workspace-store.cjs');
-const { reopenProblem, newSession, updateCodes, locate, sources, beginAttempt, finishAttempt, availability, checkMode, feedback } = require('../core/learning.cjs');
+const { changeSourceFile, reopenProblem, newSession, updateCodes, locate, sources, beginAttempt, finishAttempt, availability, checkMode, feedback } = require('../core/learning.cjs');
 const { supportsGrading } = require('../core/runtime/judge.cjs');
 const { isQuiz } = require('../core/quiz.cjs');
 const { executeLearningProblem } = require('../core/runtime/problem-execution.cjs');
@@ -28,6 +28,11 @@ function registerPreviewHandlers(ipcMain, workspaceApi, getToolchains, createWin
     const { session } = requirePreview(event); updateCodes(session, p?.codes);
     if (p?.selectedProblem && locate(session, p.selectedProblem).progress.unlocked) session.selectedProblem = p.selectedProblem;
     return { session: structuredClone(session) };
+  });
+  ipcMain.handle('preview:source-file', (event, p) => {
+    const preview = requirePreview(event);
+    if (preview.execution) throw new Error('정답 확인 중입니다.');
+    return { session: structuredClone(changeSourceFile(preview.session, p?.problemId, p?.fileId, p?.operation, p?.name)) };
   });
   ipcMain.handle('preview:reopen-problem', (event, p) => {
     const preview = requirePreview(event);
