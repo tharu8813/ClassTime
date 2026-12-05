@@ -3021,3 +3021,7 @@ body.aia-applied::after {
 .phase3-record-more summary { cursor: pointer; padding: 6px 0; }
 .gradebook-toolbar { flex-wrap: wrap; }
 .gradebook-toolbar select { width: auto; max-width: 100%; }
+
+.phase3-pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; padding: 10px 0; }
+.phase3-pager[hidden] { display: none; }
+.phase3-resume { margin: 0; }

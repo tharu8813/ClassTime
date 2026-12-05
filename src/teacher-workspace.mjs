@@ -34,7 +34,10 @@ let workspaceStateListener = null;
 // gradebook tab stays disabled until there is one.
 export function hasOpenWorkspace() { return !!state; }
 export function setOpenedWorkspace(saved) {
-  state = saved; activeProblem = null; authoringProblem = null; overviewOpen = true; authoringSection = 'details'; generation++; savedReadinessEpoch = ++readinessEpoch;
+  state = saved; overviewOpen = true; generation++; savedReadinessEpoch = ++readinessEpoch;
+  const resume = readAuthoringResume(saved.workspace);
+  activeProblem = resume?.problemId || null; authoringProblem = activeProblem;
+  authoringSection = resume?.section || 'details'; authoringCategory = resume?.category || 'basic';
   status(`저장본 ${state.revision} 열림`);
 }
 export function onWorkspaceStateChange(listener) { workspaceStateListener = listener; }
@@ -50,6 +53,20 @@ let activeProblem = null, workbench = null, referenceBench = null, teacherRun = 
 let releaseTestsSplit = () => {};
 let authoringSection = 'details';
 let authoringCategory = 'basic', authoringProblem = null;
+const AUTHORING_RESUME_KEY = 'classtime.teacher.resume.';
+export function readAuthoringResume(workspace, storage = globalThis.localStorage) {
+  try {
+    const saved = JSON.parse(storage?.getItem(AUTHORING_RESUME_KEY + workspace.id) || 'null');
+    const problem = workspace.lessons.flatMap(lesson => lesson.problems).find(item => item.id === saved?.problemId);
+    if (!problem) return null;
+    const sections = problem.type === 'theory' ? ['details'] : isQuiz(problem) ? ['details', 'tests'] : ['details', 'code', 'tests'];
+    return { problemId: problem.id, section: sections.includes(saved.section) ? saved.section : 'details', category: problemAuthoringCategories(problem).some(([id]) => id === saved.category) ? saved.category : 'basic' };
+  } catch { return null; }
+}
+function rememberAuthoring(workspace, problem) {
+  if (!problem || overviewOpen || state?.workspace !== workspace) return;
+  try { localStorage.setItem(AUTHORING_RESUME_KEY + workspace.id, JSON.stringify({ problemId: problem.id, section: authoringSection, category: authoringCategory })); } catch { /* storage is optional */ }
+}
 // Keep problem-writing tabs in the teacher's workflow order, not the storage schema's order.
 export function problemAuthoringCategories(problem) {
   const quiz = isQuiz(problem);
@@ -757,7 +774,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
     if (!page.isConnected) return false;
     const unmarked = clearAiMark(kind, id);
     if (kind === 'problem') {
-      activeProblem = id; overviewOpen = false;
+      activeProblem = id; overviewOpen = false; authoringProblem = null;
       authoringSection = testId ? 'tests' : 'details';
       render();
     }
@@ -862,7 +879,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       return;
     }
     const w = state.workspace;
-    if (monaco && !w.lessons.some(l => l.problems.some(p => p.id === activeProblem))) activeProblem = w.lessons.flatMap(l => l.problems)[0]?.id || null;
+    if (monaco && !w.lessons.some(l => l.problems.some(p => p.id === activeProblem))) { activeProblem = w.lessons.flatMap(l => l.problems)[0]?.id || null; authoringProblem = null; authoringSection = 'details'; authoringCategory = 'basic'; }
     const saveNow = async () => { await flushWorkspace('manual'); toast('워크스페이스를 저장했습니다.', 'success'); };
     const backup = async () => {
       await flushWorkspace();
@@ -1131,7 +1148,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         moveProblemUp.disabled = lesson.problems.indexOf(problem) === 0;
         moveProblemDown.disabled = lesson.problems.at(-1) === problem;
         problemActions.append(moveProblemUp, moveProblemDown,
-          action('복제', () => { const clone = structuredClone(problem); renewProblemIds(clone); clone.title += ' (복사)'; lesson.problems.push(clone); activeProblem = clone.id; changed(); render(); }, 'button compact'),
+          action('복제', () => { const clone = structuredClone(problem); renewProblemIds(clone); clone.title += ' (복사)'; lesson.problems.push(clone); activeProblem = clone.id; overviewOpen = false; authoringSection = 'details'; changed(); render(); }, 'button compact'),
           action('문제 삭제', async () => { if (!await confirmAction('문제를 삭제할까요?', '문제 삭제', { detail: '삭제하기 전에 현재 코드를 저장합니다.', warning: true })) return; await flushWorkspace(); lesson.problems = lesson.problems.filter(p => p.id !== problem.id); if (activeProblem === problem.id) activeProblem = null; changed(); render(); }, 'button compact danger', 'trash'));
         bindContextMenu(editButton, () => [buttonMenuAction(editButton, '문제 편집'), copyMenuAction('문제 이름 복사', problem.title), null, ...buttonMenuActions(problemActions)]);
         if (!ide) section.append(problemActions);
@@ -1192,7 +1209,12 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       const home = el('section', 'teacher-section teacher-form phase3-overview');
       home.append(el('h2', '', '워크스페이스 개요'), el('p', 'muted', '수업을 작성하고 배포에 필요한 항목을 확인하세요. 설명 작성은 권장 사항이며 배포 차단 조건과 구분됩니다.'));
       const commands = el('div', 'row-buttons');
-      if (activeProblem) commands.append(action('이어서 작업하기', () => { overviewOpen = false; render(); }, 'button primary', 'code'));
+      if (activeProblem) {
+        const lesson = w.lessons.find(item => item.problems.some(problem => problem.id === activeProblem));
+        const problem = lesson?.problems.find(item => item.id === activeProblem);
+        commands.append(action('이어서 작업하기', () => { overviewOpen = false; render(); }, 'button primary', 'code'));
+        if (problem) home.append(el('p', 'small-muted phase3-resume', `이어서 작업할 문제: ${lesson.title} · ${problem.title} · ${authoringSection === 'code' ? '시작 코드' : authoringSection === 'tests' ? '채점·정답 설정' : '문제 구성·설정'}`));
+      }
       commands.append(action('수업 추가', () => addLesson.dispatchEvent(new Event('click')), 'button subtle', 'plus'), action('준비 상태 다시 확인', async () => { await flushWorkspace(); }, 'button subtle', 'refresh'));
       home.append(commands, overviewIssues);
       for (const lesson of w.lessons) {
@@ -1224,6 +1246,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       // 객관식·빈칸·단답형: no start code; the [채점 테스트] tab becomes [정답 설정].
       const quiz = isQuiz(problem);
       const theory = problem.type === 'theory';
+      if (authoringProblem !== problem.id) { authoringProblem = problem.id; authoringCategory = 'basic'; }
       const testHost = ide ? el('section', `teacher-section ${quiz ? 'teacher-form teacher-tests' : 'teacher-tests-studio'}`) : host;
       const codeHost = ide ? el('section', 'teacher-section teacher-code') : host;
       if (ide) {
@@ -1258,6 +1281,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           if (id === 'code' && codeHost.firstChild !== ide.tabStrip) codeHost.prepend(ide.tabStrip, ide.breadcrumb);
           syncProjectSelection();
           ide.refreshAiDock?.();
+          rememberAuthoring(w, problem);
         };
         ide.editorArea.append(tabs, ...Object.values(views));
         if (quiz && !theory) testHost.append(el('h2', '', `정답 설정 · ${QUIZ_LABEL[problem.type]}`), el('p', 'muted', '학생은 실행 환경 없이 [정답 확인]으로 바로 채점받습니다. 학생용 수업 파일에는 정답이 암호화된 해시로만 들어갑니다.'));
@@ -1271,15 +1295,11 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       if (!ide) host.append(el('h2', '', problem.title));
       const groups = { basic: host, support: host, project: host, grading: host, ai: host, notes: host };
       if (ide) {
-        if (authoringProblem !== problem.id) {
-          authoringProblem = problem.id;
-          authoringCategory = 'basic';
-        }
         const bar = el('div', 'authoring-categories');
         bar.setAttribute('role', 'tablist');
         bar.setAttribute('aria-label', '문제 작성 카테고리');
         const panels = new Map(), buttons = new Map();
-        const select = id => { authoringCategory = panels.has(id) ? id : 'basic'; updateTabs(panels, buttons, authoringCategory); if (authoringCategory === 'project') for (const node of panels.get('project')?.querySelectorAll?.('.source-required-controls') || []) node.refreshRequiredControls?.(); };
+        const select = id => { authoringCategory = panels.has(id) ? id : 'basic'; updateTabs(panels, buttons, authoringCategory); if (authoringCategory === 'project') for (const node of panels.get('project')?.querySelectorAll?.('.source-required-controls') || []) node.refreshRequiredControls?.(); rememberAuthoring(w, problem); };
         host.append(bar);
         for (const [id, label] of problemAuthoringCategories(problem)) {
           const button = action(label, () => select(id), 'authoring-category-tab');

@@ -39,7 +39,8 @@ test('교사 작업 화면 상단에 현재 수업과 문제 이름을 표시한
   }));
   const root = new Element('main');
   global.document = { createElement: tag => new Element(tag), createTextNode: text => Object.assign(new Element('#text'), { textContent: String(text) }), createElementNS: (_, tag) => new Element(tag), getElementById: () => root, body: root };
-  global.localStorage = { getItem: () => null, setItem() {} };
+  const stored = new Map();
+  global.localStorage = { getItem: key => stored.get(key) || null, setItem: (key, value) => stored.set(key, value), removeItem: key => stored.delete(key) };
   let revision = 1;
   global.window = { addEventListener() {}, classTime: { invoke: async (channel, payload) => {
     if (channel === 'workspace:open') return { workspace, revision };
@@ -52,7 +53,7 @@ test('교사 작업 화면 상단에 현재 수업과 문제 이름을 표시한
   const ide = { element: root, editorArea, tabStrip: {}, breadcrumb: {},
     view() {}, clearView(name) { if (name === 'explorer') { explorer.replaceChildren(); return explorer; } },
     setMenus() {}, setStatus() {}, setSubtitle() {}, sidebarHeading() {}, clearPanel: () => new Element('section') };
-  const { renderTeacherWorkspace, flushWorkspace, disposeWorkspaceEditor, revealAiWorkspaceTarget } = await import('../src/teacher-workspace.mjs?heading-test');
+  const { renderTeacherWorkspace, flushWorkspace, disposeWorkspaceEditor, revealAiWorkspaceTarget, setOpenedWorkspace, readAuthoringResume } = await import('../src/teacher-workspace.mjs?heading-test');
   t.after(disposeWorkspaceEditor);
   renderTeacherWorkspace(ide, monaco);
   const click = async node => { node.dispatchEvent(new Event('click')); await new Promise(resolve => setImmediate(resolve)); };
@@ -86,6 +87,13 @@ test('교사 작업 화면 상단에 현재 수업과 문제 이름을 표시한
   assert.equal(workspace.lessons[0].problems[0].aiTutorGuidance, '개념부터 설명하세요.');
   assert.ok(category('ai').find(node => node.textContent === '교사 전용 메모'));
   assert.equal(category('basic').hidden, true);
+  assert.deepEqual(readAuthoringResume(workspace), { problemId: 'problem-0', section: 'details', category: 'ai' });
+  await flushWorkspace();
+  setOpenedWorkspace({ workspace, revision }); renderTeacherWorkspace(ide, monaco);
+  assert.ok(editorArea.find(node => node.textContent === '이어서 작업하기'));
+  await click(editorArea.find(node => node.textContent === '이어서 작업하기'));
+  assert.equal(category('ai').hidden, false);
+  assert.equal(readAuthoringResume({ ...workspace, lessons: [] }), null);
   await click(explorer.find(node => node.tag === 'button' && node.title === '퀴즈 2'));
   assert.deepEqual(heading().children.map(node => node.textContent), ['프로그래밍', '실습 · 퀴즈 2']);
   assert.equal(category('basic').hidden, false, '다른 문제는 기본 설정부터 표시');
