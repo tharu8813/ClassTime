@@ -982,6 +982,8 @@ button.ide-status-item:hover { background: #ffffff1f; color: var(--text-strong);
 
 /* ---------- fields ---------- */
 .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+/* A hidden project option must not inherit the field's flex display. */
+.project-create-settings > .field[hidden] { display: none; }
 .field.prominent { margin-top: 14px; }
 .field-label, .section-label { font-size: 11px; color: var(--text-dim); }
 .section-label { letter-spacing: .06em; text-transform: uppercase; }
