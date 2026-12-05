@@ -1,6 +1,10 @@
 ---
 name: workspace-management
 description: 수업·워크스페이스 추가, 수정, 삭제, 이동
+version: 1.0.0
+roles: [teacher]
+dependencies: []
+tools: [update_workspace, create_lesson, update_lesson, delete_lesson, move_problem]
 ---
 
 # 워크스페이스와 수업

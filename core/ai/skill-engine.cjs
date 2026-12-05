@@ -101,6 +101,47 @@ const CATALOG = Object.freeze([
 ].map(Object.freeze));
 const MAX_SKILLS = 8;
 const MARKER = '[[CLIO_SKILLS:';
+const cache = new Map();
+// Restricted YAML front matter for bundled immutable files. The catalog
+// remains the authorization boundary; metadata cannot grant new roles.
+function metadata(id) {
+  if (cache.has(id)) return cache.get(id);
+  const entry = CATALOG.find(s => s.id === id);
+  if (!entry) throw new Error('Unknown Clio Skill: ' + id);
+  const text = fs.readFileSync(path.join(__dirname, 'skills', id, 'SKILL.md'), 'utf8').replace(/\r\n/g, '\n');
+  if (text.length > 16000) throw new Error('Clio Skill is too large: ' + id);
+  const match = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(text);
+  if (!match) throw new Error('Invalid Skill metadata: ' + id);
+  const fields = Object.create(null);
+  for (const line of match[1].split('\n')) {
+    const parsed = /^([a-z]+):\s*(.*)$/.exec(line);
+    if (!parsed || Object.hasOwn(fields, parsed[1])) throw new Error('Invalid Skill field: ' + id);
+    fields[parsed[1]] = parsed[2];
+  }
+  const array = key => {
+    const value = /^\[([^\]]*)\]$/.exec(fields[key] || '');
+    if (!value) throw new Error('Invalid Skill array: ' + id + '/' + key);
+    const list = value[1].trim() ? value[1].split(',').map(v => v.trim()) : [];
+    if (list.some(v => !/^[a-z][a-z0-9_-]*$/.test(v)) || new Set(list).size !== list.length) throw new Error('Invalid Skill list: ' + id);
+    return Object.freeze(list);
+  };
+  const roles = array('roles'), dependencies = array('dependencies'), tools = array('tools');
+  const expected = entry.role === 'common' ? ['teacher','student'] : [entry.role];
+  if (fields.name !== id || !/^\d+\.\d+\.\d+$/.test(fields.version || '') || roles.length !== expected.length || !expected.every(role => roles.includes(role))) throw new Error('Invalid Skill identity: ' + id);
+  const result = Object.freeze({ id, version: fields.version, roles, dependencies, tools, body: match[2].trim() });
+  cache.set(id, result);
+  return result;
+}
+function bindingsFor(role) {
+  const result = Object.create(null);
+  for (const entry of available(role)) {
+    for (const tool of metadata(entry.id).tools) {
+      if (Object.hasOwn(result, tool)) throw new Error('Duplicate Clio tool binding: ' + tool);
+      result[tool] = entry.id;
+    }
+  }
+  return Object.freeze(result);
+}
 function available(role, canFocus = true, quickAuthoring = false) {
   if (role !== 'teacher' && role !== 'student') throw new Error('Invalid Clio skill role');
   return CATALOG.filter(s => quickAuthoring ? role === 'teacher' && s.quickOnly : !s.quickOnly && (s.role === 'common' || (s.role === role && (role !== 'student' || canFocus))));
@@ -110,17 +151,29 @@ function createSession(role, { canFocus = true, quickAuthoring = false } = {}) {
   const allowed = new Map(entries.map(s => [s.id, s]));
   const loaded = new Map();
   return Object.freeze({
-    catalog: () => entries.map(s => s.id + ': ' + s.description).join('\n'),
+    catalog: () => entries.filter(s => !loaded.has(s.id)).map(s => s.id + ': ' + s.description).join('\n'),
+    allowed: () => entries.map(s => s.id),
+    has: id => loaded.has(id),
     load(ids) {
       const added = [], rejected = [];
       for (const id of Array.isArray(ids) ? ids.slice(0, MAX_SKILLS) : []) {
         if (typeof id !== 'string' || !allowed.has(id)) { rejected.push('지원하지 않는 Skill'); continue; }
-        if (loaded.has(id)) continue;
-        if (loaded.size >= MAX_SKILLS) { rejected.push('Skill 한도 초과'); continue; }
-        const body = fs.readFileSync(path.join(__dirname, 'skills', id, 'SKILL.md'), 'utf8');
-        if (body.length > 16000) throw new Error('Clio Skill is too large: ' + id);
-        loaded.set(id, body);
-        added.push(id);
+        const pending = new Map(), visiting = new Set();
+        const resolve = name => {
+          if (!allowed.has(name)) throw new Error('Skill dependency not allowed: ' + name);
+          if (loaded.has(name) || pending.has(name)) return;
+          if (visiting.has(name)) throw new Error('Circular Skill dependency: ' + name);
+          visiting.add(name);
+          const spec = metadata(name);
+          for (const dep of spec.dependencies) resolve(dep);
+          visiting.delete(name);
+          pending.set(name, spec.body);
+        };
+        try {
+          resolve(id);
+          if (loaded.size + pending.size > MAX_SKILLS) { rejected.push('Skill 한도 초과'); continue; }
+          for (const [name, body] of pending) { loaded.set(name, body); added.push(name); }
+        } catch { rejected.push('Skill 로드 실패: ' + id); }
       }
       return { added, rejected };
     },
@@ -136,4 +189,4 @@ function parseDiscovery(reply) {
   const match = /^\[\[CLIO_SKILLS:([a-z][a-z-]*(?:\s*,\s*[a-z][a-z-]*)*)\]\]$/.exec(text);
   return match ? match[1].split(',').map(s => s.trim()).slice(0, MAX_SKILLS) : [];
 }
-module.exports = { createSession, parseDiscovery };
+module.exports = { createSession, parseDiscovery, metadata, bindingsFor };

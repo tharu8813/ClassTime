@@ -469,7 +469,7 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
         if (payload.type === 'step' && payload.status === 'done' && payload.kind !== 'read' && stepCheckpoints.has(payload.id)) {
           payload = { ...payload, ...stepCheckpoints.get(payload.id) };
         }
-        if (payload.type === 'step' || payload.type === 'guidance') {
+        if (payload.type === 'step' || payload.type === 'guidance' || payload.type === 'skill') {
           if (eventsById.has(payload.id)) Object.assign(eventsById.get(payload.id), payload);
           else {
             const entry = { ...payload };
@@ -500,7 +500,8 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
         let showLocalLoading = target.provider === 'ollama';
         const result = await agent.runAgent({
           workspace: p?.workspace, activeProblemId: typeof p?.activeProblemId === 'string' ? p.activeProblemId : null,
-          history, message: p?.message, signal, emit: send, plan: p?.plan === true,
+          history, message: p?.message, signal, emit: send, plan: p?.plan === true, modelTarget: target,
+          onRequest: usage => send({ type: 'request-context', ...usage }),
           takeGuidance: () => guidance.splice(0),
           focus: { sections, mentions: Array.isArray(p?.mentions) ? p.mentions : [], restrictEdits: p?.restrictEdits !== false },
           getMode: () => session.mode,
@@ -741,7 +742,7 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
     const found = chats.read(tutorChatDoc, tutor.owner, String(p?.id || ''));
     if (!found || found.workspaceId !== tutor.scope) throw new Error('이 문제의 대화를 찾을 수 없습니다.');
     tutor.chatId = found.id;
-    tutor.messages = found.messages.map(({ role, content, failed, notice }) => ({ role, content, ...(failed ? { failed: true } : {}), ...(notice ? { notice } : {}) }));
+    tutor.messages = found.messages.map(({ role, content, failed, notice, entries }) => ({ role, content, ...(failed ? { failed: true } : {}), ...(notice ? { notice } : {}), ...(entries?.length ? { entries } : {}) }));
     tutor.history = contextUsage.compressHistory(chats.modelHistory(found.messages)).history;
     return { id: found.id, title: found.title, messages: tutor.messages, context: tutorUsage(tutor, item) };
   });
@@ -762,6 +763,7 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
         sender.send('ai:tutor-event', { requestId, ...payload });
       }
     };
+    const skillEntries = [];
     try {
       const answer = await tutorAsk(service, {
         item: { ...item, activeFile: typeof p?.activeFile === 'string' ? p.activeFile : undefined, codeSelection: p?.codeSelection },
@@ -769,6 +771,8 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
         override: { model: p?.model || undefined, effort: p?.effort || undefined, provider: p?.provider || undefined },
         signal: controller.signal,
         onProgress: text => emitTutor({ type: 'status', text }),
+        onSkill: event => { const entry = { type: 'skill', ...event }; skillEntries.push(entry); emitTutor(entry); },
+        onRequest: usage => emitTutor({ type: 'request-context', ...usage }),
         onText: text => emitTutor({ type: 'draft', text }),
         onClearDraft: () => emitTutor({ type: 'clear' }),
         onNotice: notice => emitTutor({ type: 'notice', notice })
@@ -776,12 +780,12 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
       controller.signal.throwIfAborted();
       const failed = !!answer.blocked || !answer.reply;
       tutor.messages.push({ role: 'user', content: question.trim() }, {
-        role: 'assistant', content: answer.reply, ...(failed ? { failed: true } : {}), ...(answer.notice ? { notice: answer.notice } : {})
+        role: 'assistant', content: answer.reply, ...(failed ? { failed: true } : {}), ...(answer.notice ? { notice: answer.notice } : {}), ...(skillEntries.length ? { entries: skillEntries } : {})
       });
       const chatId = tutor.chatId || randomUUID();
       tutorChatDoc = chats.upsert(tutorChatDoc, {
         owner: tutor.owner, id: chatId, workspaceId: tutor.scope,
-        user: question.trim(), assistant: answer.reply, failed, notice: answer.notice
+        user: question.trim(), assistant: answer.reply, failed, notice: answer.notice, entries: skillEntries
       });
       tutor.chatId = chatId;
       tutor.history = contextUsage.compressHistory(chats.modelHistory(tutor.messages)).history;

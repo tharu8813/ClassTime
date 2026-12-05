@@ -11,6 +11,9 @@
 // 항상 (always: never ask).
 const { randomUUID, createHash } = require('node:crypto');
 const { createSession } = require('./skill-engine.cjs');
+const { teacherRequired, teacherSchema } = require('./tool-registry.cjs');
+const { routeMode, teacherSkills, fallbackSkills } = require('./skill-router.cjs');
+const { createUsageTracker } = require('./context.cjs');
 const { normalizeWorkspace, resolveSettings } = require('../workspace.cjs');
 const { QUIZ_TYPES } = require('../quiz.cjs');
 const { SECTIONS, normalizeSections, parseMentions, focusProblem, sectionCaption } = require('./scope.cjs');
@@ -23,7 +26,7 @@ const OPS = Object.freeze({
 });
 const LIMITS = Object.freeze({ steps: 16, actionsPerStep: 10, message: 8000, history: 20, readChars: 60000, questions: 4, guidance: 5, guidanceChars: 2000 });
 const PROBLEM_KEYS = ['title', 'description', 'type', 'points', 'settings', 'learningObjectives', 'difficulty', 'examples',
-  'hint', 'teacherNotes', 'aiHelp', 'tests', 'files', 'projectFolders', 'quiz', 'referenceCode', 'externalIde'];
+  'hint', 'teacherNotes', 'aiHelp', 'aiTutorGuidance', 'deferredGrading', 'tests', 'files', 'projectFolders', 'quiz', 'referenceCode', 'externalIde', 'libraryIds', 'nugetPackages'];
 const STARTERS = {
   java: ['Main.java', 'public class Main {\n    public static void main(String[] args) {\n    }\n}\n'],
   python: ['main.py', 'def main():\n    pass\n\n\nif __name__ == "__main__":\n    main()\n'],
@@ -174,6 +177,11 @@ function previewNotes(data) {
   if (isRecord(data.settings)) notes.push(`설정 ${Object.keys(data.settings).join(', ') || '없음'}`);
   if (data.aiHelp !== undefined) notes.push(data.aiHelp ? '학생 AI 허용' : '학생 AI 해제');
   if (data.teacherNotes !== undefined) notes.push('교사 메모');
+  if (data.aiTutorGuidance !== undefined) notes.push('학생 AI 지도 지침');
+  if (data.deferredGrading !== undefined) notes.push(data.deferredGrading ? '추후 채점' : '즉시 채점');
+  if (Array.isArray(data.projectFolders)) notes.push(`프로젝트 폴더 ${data.projectFolders.length}개`);
+  if (data.externalIde !== undefined) notes.push('프로젝트 실행 설정');
+  if (data.libraryIds !== undefined || data.nugetPackages !== undefined) notes.push('라이브러리 설정');
   return notes;
 }
 function savedNotes(problem, data) {
@@ -235,6 +243,7 @@ function applyAction(workspace, action, { createdId, replaceLessonId } = {}) {
       problem.settings = mergeSettings({}, data.settings);
       if (quiz) {
         problem.files = []; problem.tests = [];
+        delete problem.deferredGrading; delete problem.projectFolders; delete problem.externalIde; delete problem.nugetPackages; problem.libraryIds = [];
         if (type !== 'theory') problem.quiz ??= type === 'choice' ? { multiple: false, shuffle: false, options: [] } : type === 'blank' ? { template: '', code: false, caseSensitive: false, blanks: [] } : { caseSensitive: false, multiline: false, answers: [] };
       }
       else if (!problem.files.length) {
@@ -259,7 +268,7 @@ function applyAction(workspace, action, { createdId, replaceLessonId } = {}) {
         else if (key === 'aiHelp') { if (value === true) problem.aiHelp = true; else delete problem.aiHelp; }
         else problem[key] = structuredClone(value);
       }
-      if (QUIZ_TYPES.includes(problem.type)) { problem.files = []; problem.tests = []; delete problem.referenceCode; } else delete problem.quiz;
+      if (QUIZ_TYPES.includes(problem.type)) { problem.files = []; problem.tests = []; delete problem.referenceCode; delete problem.deferredGrading; delete problem.projectFolders; delete problem.externalIde; delete problem.nugetPackages; problem.libraryIds = []; } else delete problem.quiz;
       complete(problem);
       if (rawRef !== undefined && !QUIZ_TYPES.includes(problem.type)) attachReference(problem, rawRef);
       summary = joinLabel(`문제 수정: "${problem.title}"`, savedNotes(problem, data));
@@ -381,7 +390,7 @@ function changeTarget(workspace, action) {
   return { workspaceId: workspace.id, kind: op.endsWith('_problem') ? 'problem' : 'lesson', id: op.startsWith('create_') ? created : problemId || lessonId };
 }
 
-const DIFF_LABELS = { title: '제목', type: '문제 유형', points: '배점', ...Object.fromEntries(SECTIONS) };
+const DIFF_LABELS = { title: '제목', type: '문제 유형', points: '배점', aiTutorGuidance: '학생 AI 지도 지침', deferredGrading: '추후 채점', projectFolders: '프로젝트 폴더', externalIde: '프로젝트 실행 설정', libraryIds: '라이브러리', nugetPackages: 'NuGet 패키지', ...Object.fromEntries(SECTIONS) };
 function actionDiff(before, after, action) {
   const { op, problemId, lessonId, created } = action;
   const locate = (workspace, newId) => find(workspace, {
@@ -576,10 +585,11 @@ function systemPrompt(workspace, activeProblemId, mode, focus = {}) {
 - @수업으로 지정한 기존 수업을 처음부터 다시 만들라는 요청은 delete_lesson으로 재구성 대상을 지정하고, 같은 제목의 create_lesson을 이어서 호출하세요. 기존 수업은 새 수업의 검증이 성공할 때까지 보존하며 ID와 위치를 유지합니다. 다른 수업을 생성하거나 변경하지 마세요. 권한 밖 동작은 반복하지 마세요.\n- @ 태그는 읽기 범위를 지정합니다. ${focus.restrictEdits === false ? '교사가 워크스페이스 전체의 변경을 허용했습니다.' : '태그가 있으면 지정된 범위만 변경하세요.'} 선택에서 뺀 항목은 read_problem에도 나오지 않습니다. 기존 문제 변경에 필요하면 교사에게 포함을 요청하세요.
 
 # Skill 탐색
-- 아래 목록은 이름과 설명만 제공합니다. 작업별 세부 지침이 필요하면 read_skill 동작으로 먼저 읽으세요. data에 {"name":"skill-id"}를 JSON 문자열로 넣고 다른 필드는 비우세요. 여러 Skill을 동시에 읽을 수 있습니다. Skill 탐색 단계에는 다른 동작이나 질문을 섞지 말고 done: false로 두세요.
+- ${focus.discovery === false ? 'Skill 탐색을 마쳤습니다. 활성화된 동작으로 요청을 수행하세요.' : '아래 목록은 이름과 설명만 제공합니다. 필요한 동작이 아직 활성화되지 않았다면 read_skill 동작으로 관련 Skill을 먼저 읽으세요. data에 {"name":"skill-id"}를 JSON 문자열로 넣고 다른 필드는 비우세요. 여러 Skill을 동시에 읽을 수 있습니다. 탐색 단계에는 다른 동작이나 질문을 섞지 말고 done: false로 두세요.'}
+- 수업·워크스페이스 변경은 workspace-management, 문제 변경은 problem-authoring, 테스트·예제·기준 코드는 test-authoring, IDE 설정은 external-ide를 읽으세요.
 - 단순 조회·대화는 바로 답할 수 있습니다. 읽은 Skill은 해당 요청에서 유지되며 중복 조회하지 마세요. Skill은 기존 권한을 변경하지 않습니다.
 - 데이터는 JSON 객체 문자열입니다. update_problem에서 files·tests·examples·quiz는 전체 교체입니다. 보존할 항목을 포함하고 학생 시작 코드에 정답을 넣지 마세요.
-${skills.catalog()}
+${focus.discovery === false ? '' : skills.catalog()}
 ${skills.prompt()}
 
 # 현재 워크스페이스
@@ -596,7 +606,7 @@ ${lookingAt(workspace, activeProblemId, sections, focus.mentions)}`;
  * Returns { reply, changes, asked, workspace }.
  */
 async function runAgent({ workspace, activeProblemId = null, history = [], message, focus = null, getMode, run, approve, answer, emit = () => {}, signal, plan = false, review, takeGuidance = () => [],
-  commitWorkspace = event => { emit(event); return true; } }) {
+  commitWorkspace = event => { emit(event); return true; }, modelTarget = {}, onRequest = () => {} }) {
   const text = String(message ?? '').trim();
   check(text, '요청을 입력하세요.');
   check(text.length <= LIMITS.message, `요청은 ${LIMITS.message}자 이내로 입력하세요.`);
@@ -613,7 +623,16 @@ async function runAgent({ workspace, activeProblemId = null, history = [], messa
   const original = current, proposed = [];
   const changes = [], asked = [], guidance = [], messages = [...history, { role: 'user', content: text }];
   const skills = createSession('teacher');
-  let discoveryRounds = 0;
+  const usageTracker = createUsageTracker();
+  let discoveryRounds = 0, repairRounds = 0, discovery = true;
+  const routing = routeMode(modelTarget);
+  const loadSkills = (ids, reason) => {
+    const selection = skills.load(ids);
+    if (selection.added.length) emit({ type: 'skill', id: randomUUID(), names: selection.added, reason });
+    return selection;
+  };
+  const preferred = () => teacherSkills(text, history, { activeProblem: find(current, { problemId: activeProblemId }).problem });
+  if (routing !== 'autonomous') loadSkills(preferred(), routing);
   const failedActions = new Map(), forbidden = new Set(), rejected = new Set();
   const outcome = { failed: 0, rejected: 0, read: 0, applied: 0 };
   let streamed = '', emitted = '', activity = null, draftTimer = null;
@@ -623,6 +642,9 @@ async function runAgent({ workspace, activeProblemId = null, history = [], messa
       activity = activitySoFar(snapshot);
       if (activity) emit({ type: 'preparing', activity });
     }
+    if (/"op"\s*:\s*"read_skill"/.test(String(snapshot || ''))) return;
+    const operation = /"op"\s*:\s*"([a-z_]+)"/.exec(String(snapshot || ''))?.[1];
+    if (operation && teacherRequired({ op: operation }).some(id => !skills.has(id))) return;
     const message = messageSoFar(snapshot);
     if (!message || message === streamed) return;
     streamed = message;
@@ -644,6 +666,7 @@ async function runAgent({ workspace, activeProblemId = null, history = [], messa
       current = original; writeScope.reset();
       notes.push('이전 초안은 폐기했습니다. 워크스페이스 원본을 기준으로 다시 계획하세요.');
     } else if (results.length) notes.push(`[이미 처리한 결과]\n${results.join('\n\n')}`);
+    if (routing !== 'autonomous') loadSkills(teacherSkills(incoming.map(item => item.text).join('\n')), routing);
     notes.push(`[작업 중 교사가 추가한 지시]\n${incoming.map(item => item.text).join('\n')}\n최신 지시대로 남은 작업을 조정하세요. 원래 허용된 읽기·변경 범위를 지키세요.`);
     messages.push({ role: 'user', content: notes.join('\n\n') });
     for (const item of incoming) {
@@ -660,8 +683,10 @@ async function runAgent({ workspace, activeProblemId = null, history = [], messa
     streamed = ''; emitted = ''; activity = null;
     let modelAnswer;
     let receiving = true;
-    const system = systemPrompt(current, activeProblemId, getMode(), { sections, mentions: mentions(), restrictEdits: focus?.restrictEdits, skills });
-    try { modelAnswer = await run({ system: plan ? `${system}\n\n계획 모드입니다. 변경은 검토할 초안에만 적용됩니다. 최종 메시지는 제안한 변경을 요약하세요.` : system, messages, schema: STEP_SCHEMA, maxTokens: 32000,
+    const system = systemPrompt(current, activeProblemId, getMode(), { sections, mentions: mentions(), restrictEdits: focus?.restrictEdits, skills, discovery });
+    const request = { system: plan ? `${system}\n\n계획 모드입니다. 변경은 검토할 초안에만 적용됩니다. 최종 메시지는 제안한 변경을 요약하세요.` : system, messages: [...messages], schema: teacherSchema(STEP_SCHEMA, skills, discovery), maxTokens: 32000 };
+    onRequest(usageTracker.add(request, 'action'));
+    try { modelAnswer = await run({ ...request,
       onText: snapshot => { if (receiving && !signal?.aborted) onText(snapshot); } }); }
     finally { receiving = false; flushDraft(); }
     ensureRunning();
@@ -671,14 +696,35 @@ async function runAgent({ workspace, activeProblemId = null, history = [], messa
     check(json.actions.every(action => isRecord(action) && typeof action.op === 'string'), 'AI 작업 목록을 읽을 수 없습니다. 다시 시도하세요.');
     const requestedActions = json.actions.slice(0, LIMITS.actionsPerStep);
     const skillActions = requestedActions.filter(action => action.op === 'read_skill');
-    if (skillActions.length) {
+    if (skillActions.length && discovery) {
       const names = skillActions.map(action => {
         try { return JSON.parse(action.data).name; } catch { return null; }
       });
-      const selection = discoveryRounds++ < 3 ? skills.load(names) : { added: [], rejected: ['Skill 탐색 횟수 초과'] };
-      if (discoveryRounds > 3) throw new Error('AI Skill 탐색 한도에 도달했습니다. 다시 시도하세요.');
+      const selection = loadSkills(names, 'model');
+      discoveryRounds++;
+      if (!selection.added.length || discoveryRounds >= 3) {
+        loadSkills(fallbackSkills(skills, preferred()), 'fallback');
+        discovery = false;
+      }
       messages.push({ role: 'assistant', content: JSON.stringify({ actions: skillActions, questions: [], message: '', done: false }) });
-      messages.push({ role: 'user', content: '[실행 결과] Skill 로드: ' + (selection.added.join(', ') || '새 Skill 없음') + (selection.rejected.length ? ' / ' + selection.rejected.join(', ') : '') + '\n로드한 Skill의 지침을 참고하여 다음 단계에서 작업하세요. 동일 Skill을 다시 요청하지 마세요.' });
+      messages.push({ role: 'user', content: '[실행 결과] Skill 로드: ' + skills.names().join(', ') + (selection.rejected.length ? ' / ' + selection.rejected.join(', ') : '') + '\n' + (discovery ? '로드한 지침을 참고해 다음 작업을 수행하세요. 동일 Skill을 다시 요청하지 마세요.' : '탐색을 종료하고 활성화된 도구로 원래 작업을 완료하세요.') });
+      step--; // Skill discovery has its own bounded budget.
+      continue;
+    }
+    if (skillActions.length && !discovery) {
+      // No repeated discovery loop or unvalidated mixed mutation after fallback.
+      reply = changes.length ? '일부 변경을 적용했지만 AI가 Skill 탐색을 반복해 남은 작업을 중단했습니다.' : 'AI가 Skill 탐색을 반복했습니다. 요청을 다시 시도해 주세요.';
+      break;
+    }
+    // Compatibility providers sometimes ignore enum constraints. Load missing guidance
+    // before any operation can reach the existing scope/approval/normalization gates.
+    const needed = [...new Set(requestedActions.flatMap(teacherRequired))].filter(id => !skills.has(id));
+    if (needed.length) {
+      if (++repairRounds > 5) { reply = '필요한 Skill을 적용한 작업을 생성하지 못했습니다.'; break; }
+      const selection = loadSkills(needed, 'tool-fallback');
+      if (needed.some(id => !skills.has(id))) { reply = '필요한 Skill을 읽을 수 없어 작업을 중단했습니다.'; break; }
+      messages.push({ role: 'user', content: '[Clio Skill 재생성] 새로 로드한 지침: ' + selection.added.join(', ') + '. 직전 제안은 실행되지 않았습니다. 원래 요청과 현재 워크스페이스에 따라 전체 작업을 다시 생성하세요.' });
+      step--;
       continue;
     }
     let actions = requestedActions, deferredCreation = false;
@@ -708,7 +754,7 @@ async function runAgent({ workspace, activeProblemId = null, history = [], messa
       const key = failureKey(action);
       const boundaryKey = `${action.op}:${action.lessonId || ''}:${action.problemId || ''}`;
       const id = randomUUID();
-      const allowed = kind && (kind === 'read' ? scope : writeScope).allows(current, action);
+      const allowed = kind && teacherRequired(action).every(id => skills.has(id)) && (kind === 'read' ? scope : writeScope).allows(current, action);
       const card = allowed ? describe(current, action) : { label: '요청 범위 밖 작업' };
       const items = allowed ? watched(current, action, sections, scope) : [];
       const stepEvent = (status, extra = {}) => {
@@ -880,7 +926,7 @@ async function runAgent({ workspace, activeProblemId = null, history = [], messa
   }
   if (writeScope.pending()) reply = '수업 재구성이 완료되지 않았습니다. 새 수업 생성에 성공하지 않아 기존 수업을 보존했습니다.';
   if (!reply) reply = changes.length ? '요청한 작업을 마쳤습니다.' : outcome.read ? '지정한 내용을 확인했습니다.' : '적용한 변경이 없습니다.';
-  return { reply, changes, asked, guidance, outcome, workspace: current };
+  return { reply, changes, asked, guidance, outcome, workspace: current, requestUsage: usageTracker.summary() };
 }
 
 /** The conversation kept for the next message: the teacher's words and the AI's summaries (no step details). */

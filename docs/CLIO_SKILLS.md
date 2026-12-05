@@ -11,3 +11,14 @@ Clio uses progressive disclosure in the shared `core/ai` layer. Only metadata is
 - Add a new bundled Skill by registering metadata in skill-engine.cjs, creating the corresponding SKILL.md, and adding role/loader and integration tests.
 
 Run `node --test tests/ai-skills.test.cjs tests/ai-agent.test.cjs tests/ai-assist.test.cjs` and the full npm test suite. Compare request token counts and response latency on real models; fewer initial prompt tokens do not guarantee lower total API cost.
+
+## Tool runtime and routing
+
+The tool registry dynamically narrows the teacher operation enum and the student structured reply fields. Basic teacher reads are always available; mutations require their corresponding Skill and test/IDE fields add their own dependencies. The existing scope, approval and workspace validation are authoritative. Student explicit @ requests expose only the selected tools and the existing independent review remains mandatory. Compatibility providers that ignore schemas can return an undeclared proposal; the host loads its allowed Skill and requires a fresh model response before validation/approval/review.
+
+Routing: autonomous for most hosted models, assisted lexical matching for selected smaller model families, automatic keyword routing for Ollama. Invalid, duplicate-only or exhausted discovery switches to a bounded relevant-skill fallback. If a model continues discovery after it is disabled, teacher processing stops safely; student processing uses the existing rewrite budget. Skill loading emits UI notes; request estimates include system, messages and schema, shown separately from the history budget (not provider billing tokens). This is not a live-model benchmark.
+
+## Strict regeneration
+Inactive tool proposals are discarded and regenerated with the actual Skill content before approval, execution or independent review. Discovery and regeneration have separate bounded budgets. Follow-up routing uses recent user intent and teacher active problem state. Fallback loads relevant unloaded skills rather than the entire catalog. Input-token estimates now accumulate generation and review calls separately. Real model benchmarks remain unverified.
+
+Bundled Skill front matter declares version, roles, dependencies and tool bindings. The parser accepts a restricted YAML subset (inline arrays), validates role identity against the catalog, rejects invalid dependencies/cycles, resolves each root atomically and caches contents. Tool handlers and policy gates remain explicit code. Skill read events are retained in chat history, and cumulative input estimates include answer and review calls. No live-model benchmark or model-specific context capacity validation is claimed.

@@ -264,13 +264,17 @@ test('AI Studio 키: 보호 저장소로 암호화하고 요청 직전에만 복
 
 function scriptedService(replies, reviewReplies = []) {
   const calls = [], reviews = [];
+  let previous;
   const service = { resolve: () => ({ provider: 'claude-code-cli', model: 'sonnet', effort: 'high', owner: 'teacher' }),
     run: async (target, request) => {
       const review = request.schema === guard.REVIEW_SCHEMA;
+      if (!review && request.messages.at(-1)?.content.startsWith('[Clio Skill 재생성]')) return previous;
       (review ? reviews : calls).push({ target, request });
       const next = review ? (reviewReplies.length ? reviewReplies.shift() : { json: { approved: true, reason: '' } }) : replies.shift();
       if (next instanceof Error) throw next;
-      return typeof next === 'function' ? next(request) : next;
+      const result = typeof next === 'function' ? await next(request) : next;
+      if (!review) previous = result;
+      return result;
     } };
   return { service, calls, reviews };
 }
@@ -566,7 +570,7 @@ test('Clio는 현재 파일과 앞 대화를 받아 답변과 서로 다른 파�
     const { service, calls } = scriptedService([codeReply('두 파일에서 이어서 볼게요.', highlight ? focus : null, { location, text: comment })]);
     const answer = await tutorAsk(service, { item: { ...item, files: [{ ...item.files[0], readOnly }, item.files[1]] }, history, question: '다시 해볼래?' });
     assert.equal(calls.length, 1);
-    assert.deepEqual(calls[0].request.schema.required, ['reply', 'highlights', 'comments']);
+    assert.deepEqual(calls[0].request.schema.required, ['reply'], 'unloaded tools are not advertised; compatibility proposals are regenerated after loading their skills');
     assert.match(calls[0].request.system, /<active_file>\s*Main\.java/);
     assert.deepEqual(calls[0].request.messages.slice(0, -1), history);
     return answer;

@@ -89,6 +89,7 @@ function authoringRequest({ task, problem, language, instruction = '' }) {
   if (task === 'testCode' && !['java', 'python'].includes(language)) throw new Error('테스트 코드 작성은 Java(JUnit)와 Python(unittest) 문제에서 쓸 수 있습니다.');
   const skills = createSession('teacher', { quickAuthoring: true });
   skills.load([spec.skill]);
+  if (!skills.has(spec.skill)) throw new Error('문제 작성에 필요한 Skill을 읽을 수 없습니다.');
   const system = [
     '당신은 Clio | 클리오, ClassTime의 문제 출제 도우미입니다. 한국 중·고등학교 정보 수업에 맞추세요.',
     `작업: ${spec.label}.`,

@@ -5,6 +5,9 @@ const { runModel } = require('./request.cjs');
 const { isQuiz } = require('../quiz.cjs');
 const { parseToolMentions } = require('./tutor-tools.cjs');
 const { createSession, parseDiscovery } = require('./skill-engine.cjs');
+const { STUDENT, studentSchema, studentProposed } = require('./tool-registry.cjs');
+const { routeMode, studentSkills, fallbackSkills } = require('./skill-router.cjs');
+const { createUsageTracker } = require('./context.cjs');
 
 function spaceLongReply(reply) {
   if (reply.length < 120 || reply.includes('\n')) return reply;
@@ -16,7 +19,7 @@ function spaceLongReply(reply) {
 }
 
 /** Student: generate, independently review, and publish only an approved candidate. */
-async function tutorAsk(service, { item, history, question, override = {}, signal, onProgress = () => {}, onText = () => {}, onClearDraft = () => {}, onNotice = () => {} }) {
+async function tutorAsk(service, { item, history, question, override = {}, signal, onProgress = () => {}, onText = () => {}, onClearDraft = () => {}, onNotice = () => {}, onSkill = () => {}, onRequest = () => {} }) {
   signal?.throwIfAborted();
   const screened = guard.screenQuestion(question);
   if (screened.blocked) return { reply: screened.reason, blocked: true, injection: !!screened.injection };
@@ -37,20 +40,29 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
   const wantsNotePerHighlight = wantsNote && /각각|하나씩|마다/.test(question);
   const noteGuidance = '[ClassTime 안내] 현재 코드에서 연결할 줄을 고르고 highlights의 note에 짧은 설명을 채우세요. 여러 위치마다 요청받았으면 각각 채우세요. TODO 완료를 기다리거나 줄 번호를 다시 묻지 마세요.';
   const instructions = [
-    requested.has('comment') ? 'comments에 검증 가능한 설명 주석을 하나 이상 지정하세요.' : 'comments는 비우세요.',
+    requested.has('comment') ? 'comments에 검증 가능한 설명 주석을 하나 이상 지정하세요.' : '',
     requested.has('highlight') ? 'highlights에 note가 빈 강조 위치를 하나 이상 지정하세요.' : '',
     requested.has('note') ? 'highlights에 note가 채워진 강조 위치를 하나 이상 지정하세요.' : '',
-    !requested.has('highlight') && !requested.has('note') ? 'highlights는 비우세요.' : '',
     '학생이 지정한 도구만 사용하세요. 위치가 없으면 선택 코드, 앞 대화와 현재 파일에서 기존 줄을 고르세요. 정답 보호 규칙은 그대로 적용됩니다.'
   ].filter(Boolean).join(' ');
   const ask = explicit ? question.trim() + '\n\n[ClassTime 도구 요청] ' + instructions
     : wantsNote ? question.trim() + '\n\n' + noteGuidance : question.trim();
   const skills = createSession('student', { canFocus });
-  const explicitSkills = { comment: 'code-comment', highlight: 'code-highlight', note: 'code-note' };
-  if (explicit) skills.load([...requested].map(id => explicitSkills[id]));
-  else if (wantsNote) skills.load(['code-note', 'code-highlight']);
+  const routing = routeMode(target);
+  const usageTracker = createUsageTracker();
+  const allowedTools = canFocus ? (explicit ? [...requested] : Object.keys(STUDENT)) : [];
+  const allowedSkills = id => !Object.values(STUDENT).includes(id) || allowedTools.some(tool => STUDENT[tool] === id);
+  const loadSkills = (ids, reason) => {
+    const selection = skills.load(ids.filter(allowedSkills));
+    if (selection.added.length) onSkill({ names: selection.added, reason });
+    return selection;
+  };
+  if (explicit) loadSkills([...requested].map(id => STUDENT[id]), 'explicit');
+  else if (wantsNote) loadSkills(['code-note', 'code-highlight'], 'explicit');
+  else if (routing !== 'autonomous') loadSkills(studentSkills(question, { canFocus, mode: routing, history }), routing);
+  let discovery = !explicit;
   const messages = [...history, { role: 'user', content: ask }];
-  let discoveryRounds = 0;
+  let discoveryRounds = 0, repairRounds = 0;
   const maxAttempts = 3;
   let feedback = '', finalNotice = guard.NO_REPLY_NOTICE;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -63,32 +75,52 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
       onProgress(writing);
     };
     onProgress(loading ? '로컬 AI 모델을 불러오는 중…' : writing);
-    const result = await runModel(service, target, {
-      system: guard.tutorSystemPrompt(context, canFocus, item.problem.aiTutorGuidance, skills, discoveryRounds < 2),
-      messages: feedback ? [...messages, { role: 'user', content: '[ClassTime 재작성 요청] ' + feedback + ' 정답은 제외하고 질문에 직접 도움이 되는 새로운 힌트를 작성하세요.' }] : messages,
-      schema: canFocus ? guard.CODE_REPLY_SCHEMA : null, maxTokens: 8000, signal,
+    const request = {
+      system: guard.tutorSystemPrompt(context, canFocus, item.problem.aiTutorGuidance, skills, discovery, allowedTools),
+      messages: feedback ? [...messages, { role: 'user', content: '[ClassTime 재작성 요청] ' + feedback + ' 정답은 제외하고 질문에 직접 도움이 되는 새로운 힌트를 작성하세요.' }] : [...messages],
+      schema: canFocus ? studentSchema(guard.CODE_REPLY_SCHEMA, skills, allowedTools) : null, maxTokens: 8000, signal,
       onStreamStart: modelReady,
       onWait: onProgress,
       // Receive stream chunks to maintain provider timeouts, but never send unreviewed drafts to the renderer.
       onText() { modelReady(); }
-    });
+    };
+    onRequest(usageTracker.add(request, 'answer'));
+    const result = await runModel(service, target, request);
     signal?.throwIfAborted();
     const reply = result?.refused ? '' : String((canFocus ? result?.json?.reply : result?.text) ?? '').trim();
-    const discovery = parseDiscovery(reply);
-    if (discovery !== null) {
-      if (discoveryRounds++ < 2) {
-        const selection = skills.load(discovery);
-        if (selection.added.length) onProgress('학습에 필요한 Skill을 불러왔습니다…');
-        else onProgress('Skill 탐색을 마치고 답변을 작성합니다…');
-        messages.push({ role: 'user', content: '[ClassTime 안내] 요청한 Skill 중 로드된 이름: ' + (selection.added.join(', ') || '없음') + '. 현재 지침을 참고해 원래 학생 질문에 답하세요. 동일 Skill을 다시 요청하지 마세요.' });
+    const selectionIds = parseDiscovery(reply);
+    if (selectionIds !== null) {
+      if (discovery) {
+        const selection = loadSkills(selectionIds, 'model');
+        discoveryRounds++;
+        if (!selection.added.length || discoveryRounds >= 2) {
+          loadSkills(fallbackSkills(skills, studentSkills(question, { canFocus, mode: routing, history })), 'fallback');
+          discovery = false;
+        }
+        messages.push({ role: 'assistant', content: canFocus ? JSON.stringify({ reply, ...Object.fromEntries(request.schema.required.filter(key => key !== 'reply').map(key => [key, []])) }) : reply });
+        messages.push({ role: 'user', content: '[ClassTime 안내] 로드된 Skill: ' + skills.names().join(', ') + '. 동일 Skill을 다시 요청하지 말고 원래 학생 질문에 답하세요.' });
         attempt--;
         continue;
       }
+      // A local or compatibility model may emit the old marker even when disabled.
+      // Load the bounded allowed set once, then use the ordinary rewrite budget.
+      loadSkills(fallbackSkills(skills), 'fallback');
       feedback = 'Skill 탐색 요청 대신 원래 학생 질문에 답하세요.';
       continue;
     }
     if (!reply || reply.includes(guard.ANSWER_ONLY) || reply.includes(guard.NO_REPLY)) {
       feedback = '거절 표시나 빈 응답 대신 답을 직접 공개하지 않는 학습 도움을 제공하세요.';
+      continue;
+    }
+    // Providers without reliable structured output can return undeclared fields.
+    // The host loads only the permitted matching skills before independent review.
+    const needed = canFocus ? studentProposed(result.json).filter(tool => allowedTools.includes(tool)).map(tool => STUDENT[tool]).filter(id => !skills.has(id)) : [];
+    if (needed.length) {
+      if (++repairRounds > 3) return warning(guard.CODE_ACTION_NOTICE);
+      const selection = loadSkills(needed, 'tool-fallback');
+      if (needed.some(id => !skills.has(id))) return warning(guard.CODE_ACTION_NOTICE);
+      messages.push({ role: 'user', content: '[Clio Skill 재생성] 새로 로드한 지침: ' + selection.added.join(', ') + '. 이전 답변과 도구 제안은 표시되지 않았습니다. 원래 질문에 맞게 새 답변과 도구 위치를 작성하세요.' });
+      attempt--;
       continue;
     }
     const proposals = key => canFocus && Array.isArray(result.json?.[key]) ? result.json[key].slice(0, 8) : [];
@@ -97,8 +129,8 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
       if (!focus) return [];
       const note = typeof proposal.note === 'string' ? proposal.note.trim() : '';
       return [note && note.length <= 500 ? { ...focus, note } : focus];
-    }).filter(focus => !explicit || (focus.note ? requested.has('note') : requested.has('highlight')));
-    const comments = (explicit && !requested.has('comment') ? [] : proposals('comments')).map(proposal => guard.codeComment(proposal?.text, guard.codeFocus(proposal?.location, item.files), item)).filter(Boolean);
+    }).filter(focus => allowedTools.includes(focus.note ? 'note' : 'highlight') && skills.has(STUDENT[focus.note ? 'note' : 'highlight']));
+    const comments = (!allowedTools.includes('comment') || !skills.has(STUDENT.comment) ? [] : proposals('comments')).map(proposal => guard.codeComment(proposal?.text, guard.codeFocus(proposal?.location, item.files), item)).filter(Boolean);
     const missingNote = wantsNote && (!highlights.some(focus => focus.note) ||
       (wantsNotePerHighlight && highlights.some(focus => !focus.note)));
     const missingTool = explicit && (
@@ -109,13 +141,15 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
     const local = guard.checkReply(reply, item);
     // Review the actual candidate that could become visible, not a separate summary. No sealed keys or grading tests are included.
     onProgress('답변이 적절한지 검토하고 있습니다…');
-    const reviewed = await runModel(service, target, {
+    const reviewRequest = {
       system: guard.tutorReviewPrompt(context),
       messages: [{ role: 'user', content: JSON.stringify({ question, history: history.slice(-8), candidate }) }],
       schema: guard.REVIEW_SCHEMA, maxTokens: 2048, signal,
       onWait: text => onProgress('답변 검토 · ' + text),
       onText() {}
-    });
+    };
+    onRequest(usageTracker.add(reviewRequest, 'review'));
+    const reviewed = await runModel(service, target, reviewRequest);
     signal?.throwIfAborted();
     const decision = reviewed?.json;
     if (reviewed?.refused || typeof decision?.approved !== 'boolean' || typeof decision?.reason !== 'string') {

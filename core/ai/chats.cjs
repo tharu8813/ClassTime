@@ -5,7 +5,7 @@ const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_SESSIONS = 30;
 const MAX_MESSAGES = 40;
 const MAX_CHARS = 8000;
-const MAX_ENTRIES = 181; // 16 rounds of up to 11 entries, plus 5 extra instructions
+const MAX_ENTRIES = 197; // 16 rounds of up to 11 entries, plus 5 extra instructions
 const OWNER = /^(teacher|student:[0-9a-f-]{36})$/;
 const NOTICES = Object.freeze(['answer-seeking', 'no-reply', 'code-action-failed', 'review-failed']);
 const LEGACY_TUTOR_WARNINGS = new Map([
@@ -20,6 +20,10 @@ function cleanText(value, max = MAX_CHARS) {
 }
 
 function normalizeEntry(entry) {
+  if (entry?.type === 'skill') {
+    const names = Array.isArray(entry.names) ? [...new Set(entry.names.filter(name => typeof name === 'string' && /^[a-z][a-z0-9-]{0,63}$/.test(name)))].slice(0, 8) : [];
+    return names.length ? { type: 'skill', names, reason: ['model','explicit','assisted','automatic','fallback','tool-fallback'].includes(entry.reason) ? entry.reason : 'model' } : null;
+  }
   if (entry?.type === 'guidance') {
     const text = cleanText(entry.text, 2000);
     return text ? { type: 'guidance', text, status: entry.status === 'applied' ? 'applied' : 'interrupted' } : null;

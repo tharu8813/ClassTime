@@ -29,6 +29,26 @@ function usage(messages, extra = '') {
   return { used, budget: BUDGET, ratio: Math.max(0, Math.min(1, used / BUDGET)) };
 }
 
+function requestUsage({ system = '', messages = [], schema = null } = {}) {
+  const systemTokens = estimateTokens(system);
+  const messageCount = messageTokens(normalize(messages));
+  const schemaTokens = schema ? estimateTokens(JSON.stringify(schema)) : 0;
+  const used = systemTokens + messageCount + schemaTokens;
+  return { used, budget: BUDGET, ratio: Math.min(1, used / BUDGET), systemTokens, messageTokens: messageCount, schemaTokens, estimated: true };
+}
+
+function createUsageTracker() {
+  let requests = 0, total = 0, peak = 0, answerTokens = 0, reviewTokens = 0;
+  return {
+    add(request, phase) {
+      const info = requestUsage(request);
+      requests++; total += info.used; peak = Math.max(peak, info.used);
+      if (phase === 'review') reviewTokens += info.used; else answerTokens += info.used;
+      return { ...info, phase, requests, total, peak, answerTokens, reviewTokens };
+    },
+    summary: () => ({ requests, total, peak, answerTokens, reviewTokens, estimated: true })
+  };
+}
 function clip(text, max) {
   const value = String(text || '').replace(/\s+/g, ' ').trim();
   return value.length <= max ? value : `${value.slice(0, Math.max(0, max - 1))}…`;
@@ -54,4 +74,4 @@ function compressHistory(history) {
   return { history: next, compressed: true, ...usage(next) };
 }
 
-module.exports = { BUDGET, COMPRESS_AT, estimateTokens, usage, compressHistory };
+module.exports = { BUDGET, COMPRESS_AT, estimateTokens, usage, requestUsage, createUsageTracker, compressHistory };

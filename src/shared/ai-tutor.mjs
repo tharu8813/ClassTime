@@ -335,10 +335,11 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     if (callout) body.prepend(callout);
   }
 
-  function appendMessage(role, text, notice) {
+  function appendMessage(role, text, notice, entries = []) {
     log.querySelector('.aia-tutor-empty')?.remove();
     if (role === 'assistant' || role === 'notice') {
       const body = el('div', 'aia-turn-body');
+      for (const entry of entries) if (entry.type === 'skill') body.append(el('div', 'aia-note', `Skill 읽기 · ${entry.names.join(', ')}${['fallback','tool-fallback'].includes(entry.reason) ? ' (자동 복구)' : ''}`));
       if (role === 'assistant' && text) {
         const answer = el('div', 'aia-answer');
         renderMarkdown(answer, text);
@@ -384,6 +385,11 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     if (!activeTurn || event?.requestId !== activeRequestId) return;
     if (event.type === 'status') {
       activeTurn.activity.children[0].textContent = event.text;
+    } else if (event.type === 'skill') {
+      const note = el('div', 'aia-note', `Skill 읽기 · ${event.names.join(', ')}${event.reason === 'fallback' || event.reason === 'tool-fallback' ? ' (자동 복구)' : ''}`);
+      activeTurn.body.insertBefore(note, activeTurn.activity);
+    } else if (event.type === 'request-context') {
+      contextMeter.title = `이번 작업 누적 추정 ${event.total.toLocaleString()} 입력 토큰 · ${event.requests}회 (생성 ${event.answerTokens.toLocaleString()}, 검토 ${event.reviewTokens.toLocaleString()}, 최대 요청 ${event.peak.toLocaleString()})`;
     } else if (event.type === 'draft') {
       if (typeof event.text !== 'string') return;
       activeTurn.draft.update(event.text);
@@ -717,7 +723,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
       if (version !== generation || !visible) return;
       closeSessions();
       log.replaceChildren();
-      for (const message of data.messages || []) appendMessage(message.failed ? 'notice' : message.role, message.content, message.notice);
+      for (const message of data.messages || []) appendMessage(message.failed ? 'notice' : message.role, message.content, message.notice, message.entries);
       if (!data.messages?.length) log.append(empty());
       scroll(true);
       paintContext(data.context);
