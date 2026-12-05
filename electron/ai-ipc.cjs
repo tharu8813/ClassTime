@@ -39,7 +39,7 @@ const NOT_CONNECTED = 'ChatGPT에 연결하지 않았습니다. 앱 설정 > 클
  */
 function createAiService({ userData, safeStorage, role, owner = () => (role === 'teacher' ? 'teacher' : null),
   complete = providers.complete, listModels = providers.listModels, plan = chatgpt, router = openrouter,
-  workersAi = null, completeWorkersAi = cloudflare.complete, cliTools = cli, localAi = null,
+  cliTools = cli, localAi = null,
   openBrowser = async () => { throw new Error('브라우저를 열 수 없습니다.'); } }) {
   const filename = path.join(userData, 'ai-settings.json');
   const stored = { hostId: chatgpt.newHostId(), owners: {} };
@@ -100,11 +100,12 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
       providers: Object.entries(providers.PROVIDERS).filter(([id]) => allowedProvider(id)).map(([id, info]) => {
         const account = mine.accounts[id], loggedIn = info.kind === 'cli' ? cliTools.isInstalled(id)
           : info.kind === 'local' ? !!(local?.models?.length && !local.error && (local.source === 'external' || local.running))
-            : id === 'cloudflare' ? !!workersAi : !!(key && readSecret(key, id));
+            : !!(key && readSecret(key, id) && (id !== 'cloudflare' || cloudflare.validAccountId(account?.accountId)));
         return { id, label: info.label, kind: info.kind, category: info.category || 'key', free: info.free || 'paid',
           freeLabel: providers.FREE_LABELS[info.free] || '', toolCalling: info.toolCalling === true,
           keyHint: info.keyHint || '', consoleUrl: info.consoleUrl || '',
-          models: id === 'chatgpt' ? (account?.models || []) : id === 'ollama' ? localModelChoices(local) : info.models,
+          models: id === 'chatgpt' ? (account?.models || []) : id === 'ollama' ? localModelChoices(local) :
+             loggedIn && Array.isArray(account?.modelIds) && account.modelIds.length ? account.modelIds.map(model => [model, info.models.find(([id]) => id === model)?.[1] || model]) : info.models,
           loggedIn, account: loggedIn && info.kind !== 'local' ? { hint: account?.hint || '', email: account?.email || '', name: account?.name || '', at: account?.at || null,
             thisRunOnly: !!account?.thisRunOnly, planUsage: account?.planUsage === true, welcomed: account?.welcomed === true } : null };
       })
@@ -116,15 +117,20 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
     for (const model of local?.models || []) if (!choices.some(([id]) => id === model.id)) choices.push([model.id, model.id]);
     return choices;
   }
-  async function login({ provider, apiKey: key } = {}) {
+  async function login({ provider, apiKey: key, accountId } = {}) {
     const who = currentOwner();
     if (!allowedProvider(provider) || providers.PROVIDERS[provider].kind !== 'key') throw new Error('지원하지 않는 AI 서비스입니다.');
     const value = typeof key === 'string' ? key.trim() : '';
     if (value.length < 20 || value.length > 400 || /\s/.test(value)) throw new Error('API 키를 정확히 붙여 넣으세요.');
-    const models = await listModels({ provider, apiKey: value }); // fails for a wrong key
+    const cfAccount = provider === 'cloudflare' ? String(accountId || '').trim().toLowerCase() : undefined;
+    if (provider === 'cloudflare' && !cloudflare.validAccountId(cfAccount)) throw new Error('Cloudflare Account ID는 32자리 16진수입니다.');
+    const models = await listModels({ provider, apiKey: value, ...(cfAccount ? { accountId: cfAccount } : {}) }); // verifies authentication
     const preferences = record(who).preferences;
-    if (models.length && !models.includes(preferences.models[provider])) preferences.models[provider] = models[0];
-    writeSecret(who, provider, value, { hint: mask(value), at: new Date().toISOString() });
+    if (models.length && !models.includes(preferences.models[provider])) {
+      const recommended = providers.PROVIDERS[provider].defaultModel;
+      preferences.models[provider] = models.includes(recommended) ? recommended : models[0];
+    }
+    writeSecret(who, provider, value, { hint: mask(value), at: new Date().toISOString(), modelIds: models, ...(cfAccount ? { accountId: cfAccount } : {}) });
     await save();
     return { status: status(), models };
   }
@@ -184,7 +190,6 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
   async function models({ provider } = {}) {
     const who = currentOwner();
     if (!allowedProvider(provider)) throw new Error('지원하지 않는 AI 서비스입니다.');
-    if (provider === 'cloudflare') return workersAi ? [cloudflare.MODEL] : [];
     if (providers.PROVIDERS[provider].kind === 'cli') return providers.PROVIDERS[provider].models.map(([id]) => id);
     if (provider === 'ollama') {
       if (localAi) await localAi.refresh();
@@ -199,7 +204,15 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
       return list.map(([slug]) => slug);
     }
     const key = readSecret(who, provider); if (!key) throw new Error(`${providers.PROVIDERS[provider].label}에 먼저 로그인하세요.`);
-    return listModels({ provider, apiKey: key });
+    const account = record(who).accounts[provider];
+    const list = await listModels({ provider, apiKey: key, ...(provider === 'cloudflare' ? { accountId: account?.accountId } : {}) });
+    if (account) {
+      account.modelIds = list;
+      const prefs = record(who).preferences;
+      if (list.length && !list.includes(prefs.models[provider])) prefs.models[provider] = list.includes(providers.PROVIDERS[provider].defaultModel) ? providers.PROVIDERS[provider].defaultModel : list[0];
+      await save();
+    }
+    return list;
   }
   async function setPreferences(value) {
     const who = currentOwner();
@@ -236,10 +249,6 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
     const model = override.model ? providers.checkModel(override.model, provider) : prefs.models[provider];
     const effort = override.effort ? providers.checkEffort(override.effort) : prefs.effort;
     const label = providers.PROVIDERS[provider].label;
-    if (provider === 'cloudflare') {
-      if (!workersAi) throw new Error('이 PC에 학교 Cloudflare Workers AI 연결이 설정되지 않았습니다.');
-      return { provider, model, effort, owner: who };
-    }
     if (providers.PROVIDERS[provider].kind === 'cli') {
       if (!cliTools.isInstalled(provider)) throw new Error(`${label}가 설치되어 있지 않습니다. 설치 후 터미널에서 로그인하고 ClassTime을 다시 여세요.`);
       if (!model) throw new Error(`${label}에서 쓸 모델을 앱 설정 > 클리오 AI에서 고르세요.`);
@@ -254,14 +263,6 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
     return { provider, model, effort, owner: who };
   }
   async function run(target, request) {
-    if (target.provider === 'cloudflare') {
-      if (!workersAi) throw new Error('이 PC에 학교 Cloudflare Workers AI 연결이 설정되지 않았습니다.');
-      try { return await completeWorkersAi(workersAi, request); }
-      catch (error) {
-        if (error.status === 401) throw new Error('학교 Cloudflare Workers AI 연결을 확인하세요. 관리자에게 문의하세요.');
-        throw providers.friendlyError('cloudflare', error);
-      }
-    }
     if (target.provider === 'chatgpt') {
       const token = await planToken(target.owner);
       if (!token.planUsage) throw new Error('ChatGPT 요금제 사용 권한이 없습니다. 다시 연결하세요.');
@@ -279,7 +280,8 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
     }
     const apiKey = readSecret(target.owner, target.provider);
     if (!apiKey) throw new Error(`${providers.PROVIDERS[target.provider].label}에 로그인하지 않았습니다.`);
-    return complete({ provider: target.provider, model: target.model, effort: target.effort, apiKey, ...request });
+    return complete({ ...request, provider: target.provider, model: target.model, effort: target.effort, apiKey,
+      ...(target.provider === 'cloudflare' ? { accountId: record(target.owner).accounts.cloudflare?.accountId } : {}) });
   }
   return { status, login, chatgptLogin, chatgptCancel, openrouterLogin, openrouterCancel, markWelcomed, logout, models, setPreferences, resolve, run };
 }
@@ -295,7 +297,7 @@ async function author(service, payload, { signal } = {}) {
   return { task: payload.task, proposal: normalizeProposal(payload.task, result.json), model: result.model || target.model, provider: target.provider };
 }
 
-function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMainWindow, learning = null, log = () => {}, workersAi = null, localAi = null, appIcon = null }) {
+function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMainWindow, learning = null, log = () => {}, localAi = null, appIcon = null }) {
   // Only the app's official sign-in and usage destinations may open.
   const openBrowser = url => {
     const target = new URL(url);
@@ -303,7 +305,7 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
       (target.origin === 'https://openrouter.ai' && target.pathname === '/auth'))) throw new Error('열 수 없는 주소입니다.');
     return shell.openExternal(target.href);
   };
-  const service = createAiService({ userData, safeStorage, role, openBrowser, workersAi, localAi,
+  const service = createAiService({ userData, safeStorage, role, openBrowser, localAi,
     owner: () => role === 'teacher' ? 'teacher' : (learning?.aiOwner() ? `student:${learning.aiOwner()}` : null) });
   const fromMain = event => { const main = getMainWindow(); if (!main || event.sender !== main.webContents) throw new Error('기본 ClassTime 창에서 사용하세요.'); };
   ipcMain.handle('ai:status', () => service.status());

@@ -10,7 +10,7 @@ const CONNECTION_TABS = [
 ];
 const CONNECTION_INTRO = {
   cli: ['CLI (명령줄 도구)', '컴퓨터에 설치한 AI 명령줄 도구를 클리오 AI에서 사용합니다. 터미널에서 도구를 설치하고 로그인한 뒤 연결하세요. 사용량과 요금은 해당 도구의 계정에 따릅니다.'],
-  account: ['계정 연동 AI', '지원하는 AI 서비스의 계정으로 로그인하거나 학교에서 제공하는 AI 서버에 연결합니다. 별도 API 키 입력 없이 이용할 수 있는 방식이며, 서비스별 요금제와 이용 조건이 적용됩니다.'],
+  account: ['계정 연동 AI', '지원하는 AI 서비스의 계정으로 로그인합니다. 별도 API 키 입력 없이 이용할 수 있는 방식이며, 서비스별 요금제와 이용 조건이 적용됩니다.'],
   key: ['API 키 AI', 'AI 제공자의 개발자 페이지에서 발급한 API 키로 연결합니다. 무료 할당량과 사용량에 따른 요금은 서비스마다 다르며, 키를 다른 사람과 공유하지 마세요.'],
   local: ['로컬 AI (Ollama)', 'AI 모델을 컴퓨터에 내려받아 직접 실행합니다. 내 PC에서 실행하면 다운로드 후 인터넷 없이 사용할 수 있고 별도 API 사용료가 없습니다. 모델에 따라 메모리와 그래픽 성능이 필요하며, 교사 PC나 학교 서버에도 연결할 수 있습니다.']
 };
@@ -128,7 +128,6 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
     for (const provider of rows) {
       if (provider.kind === 'local') continue;
       if (provider.id === 'openrouter') accounts.append(withCategory(openrouterRow(provider), provider));
-      else if (provider.kind === 'managed') accounts.append(withCategory(managedRow(provider), provider));
       else if (provider.kind === 'cli') accounts.append(withCategory(cliRow(provider), provider));
       else if (provider.kind === 'oauth') accounts.append(withCategory(chatgptRow(provider), provider));
       else accounts.append(withCategory(keyRow(provider), provider));
@@ -232,13 +231,6 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
     return row;
   }
 
-  function managedRow(provider) {
-    const row = el('div', 'settings-row-text');
-    row.append(el('span', 'settings-row-label', provider.label), badge(provider),
-      el('span', 'settings-row-hint', provider.loggedIn ? '학교 AI 서버에 연결됨' : '학교 관리자가 이 PC에 연결을 설정해야 합니다.'));
-    return row;
-  }
-
   function cliRow(provider) {
     const row = el('div', 'settings-row ai-account'), copy = el('div', 'settings-row-text');
     const [install, login] = CLI_SETUP[provider.id] || [`${provider.label}를 설치하세요.`, '터미널에서 로그인한 뒤 ClassTime을 다시 엽니다.'];
@@ -258,7 +250,10 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
     }
     const key = el('input', 'field-input ai-key');
     key.type = 'password'; key.autocomplete = 'off'; key.spellcheck = false;
-    key.placeholder = 'API 키 붙여 넣기';
+    const cf = provider.id === 'cloudflare';
+    key.placeholder = cf ? 'API Token 붙여 넣기' : 'API 키 붙여 넣기';
+    const account = cf ? el('input', 'field-input ai-key') : null;
+    if (account) { account.placeholder = 'Cloudflare Account ID (32자리)'; account.setAttribute('aria-label', 'Cloudflare Account ID'); account.spellcheck = false; account.autocomplete = 'off'; }
     key.setAttribute('aria-label', `${provider.label} API 키`);
     const errorText = el('p', 'small-muted update-error');
     errorText.setAttribute('role', 'alert');
@@ -266,9 +261,10 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
     const login = action('연결', async () => {
       login.disabled = true;
       key.disabled = true;
+      if (account) account.disabled = true;
       errorText.hidden = true;
       try {
-        const result = await api.invoke('ai:login', { provider: provider.id, apiKey: key.value });
+        const result = await api.invoke('ai:login', { provider: provider.id, apiKey: key.value, ...(account ? { accountId: account.value } : {}) });
         key.value = ''; loaded.set(provider.id, result.models);
         if (!disposed) paint(result.status);
         toast(`${provider.label}에 연결했습니다.`, 'success');
@@ -277,17 +273,22 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
         errorText.hidden = false;
         key.disabled = false;
         key.focus();
-      } finally { key.disabled = false; login.disabled = !key.value.trim(); }
+      } finally { key.disabled = false; if (account) account.disabled = false; updateLogin(); }
     }, 'button primary compact', 'key');
     login.disabled = true;
-    key.addEventListener('input', () => { login.disabled = !key.value.trim(); });
+    const updateLogin = () => { login.disabled = !key.value.trim() || !!(account && !/^[a-f0-9]{32}$/i.test(account.value.trim())); };
+    key.addEventListener('input', updateLogin); account?.addEventListener('input', updateLogin);
     key.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); login.click(); } });
-    const controls = el('div', 'row-buttons'); controls.append(key, login);
+    const controls = el('div', 'row-buttons'); if (account) controls.append(account); controls.append(key, login);
     if (provider.consoleUrl) controls.append(action('키 발급 페이지', () => api.invoke('ai:open-console', { provider: provider.id }), 'button subtle compact'));
     const details = el('details', 'ai-key-disclosure');
     const summary = el('summary', '', provider.label);
     summary.append(badge(provider));
-    details.append(summary, controls, errorText);
+    details.append(summary);
+    if (cf) details.append(el('p', 'small-muted', '개인 계정의 Workers AI 권한이 있는 API Token을 사용하세요. 무료 할당량과 일부 모델 제한은 계정 요금제에 따릅니다.'));
+    if (provider.id === 'mistral') details.append(el('p', 'small-muted', 'Mistral Free 요금제는 일반 Chat API 사용량이 없습니다. API 사용 가능한 요금제가 필요합니다.'));
+    if (provider.id === 'groq') details.append(el('p', 'small-muted', 'GroqCloud의 이용 자격(만 18세 이상)과 계정별 무료 한도를 확인하세요.'));
+    details.append(controls, errorText);
     return details;
   }
 
@@ -511,7 +512,7 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
     prefs.replaceChildren(el('h4', 'settings-card-title', '기본 AI 설정'),
       el('p', 'small-muted', '모든 연결 방식에 공통으로 적용됩니다. 클리오 AI를 열 때 선택한 서비스와 모델을 먼저 사용하며 변경 즉시 저장됩니다.'));
     const service = el('select', 'field-input');
-    for (const provider of status.providers) {
+    for (const provider of [...status.providers].sort((a, b) => Number(b.loggedIn) - Number(a.loggedIn))) {
       const option = el('option', '', `${provider.label}${provider.loggedIn || provider.kind === 'local' ? '' : ' (연결 필요)'}`); option.value = provider.id; service.append(option);
     }
     const current = status.providers.find(provider => provider.id === p.provider) || status.providers[0];

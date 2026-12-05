@@ -1,7 +1,7 @@
 'use strict';
-const workersAi = require('../core/ai/cloudflare.cjs').readConfig(process.env.CLASSTIME_WORKERS_AI_URL, process.env.CLASSTIME_WORKERS_AI_KEY);
-// The classroom credential belongs to the main process, including when it starts a code runner.
+// Do not forward legacy classroom credentials into student code runner environments.
 delete process.env.CLASSTIME_WORKERS_AI_KEY;
+delete process.env.CLASSTIME_WORKERS_AI_URL;
 const { app, BrowserWindow, dialog: electronDialog, ipcMain, protocol, net, session, safeStorage, nativeImage, clipboard } = require('electron');
 const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
@@ -484,7 +484,7 @@ async function registerHandlers() {
     onProgress: payload => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('ai:local-progress', payload); },
     onState: payload => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('ai:local-state', payload); }
   });
-  aiService = require('./ai-ipc.cjs').registerAiHandlers(ipcMain, { userData: app.getPath('userData'), role: ROLE, safeStorage, shell: require('electron').shell, BrowserWindow, workersAi, localAi,
+  aiService = require('./ai-ipc.cjs').registerAiHandlers(ipcMain, { userData: app.getPath('userData'), role: ROLE, safeStorage, shell: require('electron').shell, BrowserWindow, localAi,
     getMainWindow: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null), learning, log: message => settingsService?.log(message), appIcon: APP_ICON });
 }
 // Renderer pages stay offline. The main process handles app updates, requested toolchain downloads

@@ -42,9 +42,9 @@ const PROVIDERS = Object.freeze({
     models: Object.freeze([['openrouter/free', '무료 모델 자동 선택']])
   }),
   cloudflare: Object.freeze({
-    label: 'Cloudflare Workers AI', kind: 'managed', category: 'account', free: 'school',
+    label: 'Cloudflare Workers AI', kind: 'key', category: 'key', free: 'free-tier', consoleUrl: 'https://dash.cloudflare.com/profile/api-tokens', keyHint: '',
     defaultModel: cloudflare.MODEL, toolCalling: false,
-    models: Object.freeze([[cloudflare.MODEL, '학교에서 설정한 모델']])
+    models: Object.freeze([[cloudflare.MODEL, 'GPT-OSS 20B (빠름)'], ['@cf/openai/gpt-oss-120b', 'GPT-OSS 120B']])
   }),
   openai: Object.freeze({
     label: 'OpenAI API', kind: 'key', category: 'key', free: 'paid', keyHint: 'sk-',
@@ -69,10 +69,9 @@ const PROVIDERS = Object.freeze({
   }),
   groq: Object.freeze({
     label: 'Groq', kind: 'key', category: 'key', free: 'free-tier', keyHint: 'gsk_',
-    consoleUrl: 'https://console.groq.com/keys', defaultModel: 'llama-3.3-70b-versatile', toolCalling: true,
+    consoleUrl: 'https://console.groq.com/keys', defaultModel: 'openai/gpt-oss-20b', toolCalling: true,
     models: Object.freeze([
-      ['llama-3.3-70b-versatile', 'Llama 3.3 70B (권장)'],
-      ['llama-3.1-8b-instant', 'Llama 3.1 8B (빠름)'],
+      ['openai/gpt-oss-20b', 'GPT-OSS 20B (빠름 · 권장)'],
       ['openai/gpt-oss-120b', 'GPT-OSS 120B']
     ])
   }),
@@ -87,8 +86,8 @@ const PROVIDERS = Object.freeze({
     models: Object.freeze([['grok-4', 'Grok 4 (권장)'], ['grok-3-mini', 'Grok 3 mini (빠름)']])
   }),
   mistral: Object.freeze({
-    label: 'Mistral AI', kind: 'key', category: 'key', free: 'free-tier', keyHint: '',
-    consoleUrl: 'https://console.mistral.ai/api-keys/', defaultModel: 'mistral-large-latest', toolCalling: true,
+    label: 'Mistral AI', kind: 'key', category: 'key', free: 'paid', keyHint: '',
+    consoleUrl: 'https://console.mistral.ai/api-keys/', defaultModel: 'mistral-small-latest', toolCalling: true,
     models: Object.freeze([
       ['mistral-large-latest', 'Mistral Large (권장)'], ['mistral-small-latest', 'Mistral Small (빠름)'],
       ['codestral-latest', 'Codestral (코드)']
@@ -115,6 +114,7 @@ const EFFORTS = Object.freeze([
 ]);
 const EFFORT_IDS = EFFORTS.map(([id]) => id);
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:\/-]{0,99}$/;
+const validModelId = (id, provider) => provider === 'cloudflare' ? cloudflare.validModel(id) : typeof id === 'string' && MODEL_ID.test(id);
 // Providers whose API accepts the OpenAI `json_schema` response format. The others get JSON mode plus the schema in
 // the system message: their servers reject strict schemas, and a rejected request would lose the whole answer.
 const STRICT_JSON = new Set(['openai', 'gemini', 'openrouter']);
@@ -139,9 +139,8 @@ const isFreeRouterModel = model => model === 'openrouter/free' || model.endsWith
 const categoryOf = id => PROVIDERS[id]?.category || 'key';
 
 function checkModel(model, provider) {
-  if (typeof model !== 'string' || !MODEL_ID.test(model)) throw new Error('모델 이름은 영문·숫자·.-_:/ 100자 이내로 입력하세요.');
+  if (!validModelId(model, provider)) throw new Error('모델 이름은 영문·숫자·.-_:/ 100자 이내로 입력하세요.');
   if (provider === 'openrouter' && !isFreeRouterModel(model)) throw new Error('OpenRouter에서는 무료 모델만 사용할 수 있습니다. 무료 사용량이 끝나도 유료 모델로 자동 전환하지 않습니다.');
-  if (provider === 'cloudflare' && model !== cloudflare.MODEL) throw new Error('Cloudflare Workers AI는 학교에서 설정한 모델을 사용합니다.');
   return model;
 }
 function checkEffort(effort) {
@@ -159,6 +158,7 @@ function friendlyError(provider, error) {
   }
   if (PROVIDERS[provider]?.kind === 'cli' && error?.code === 'ENOENT') return new Error(`${name}를 찾을 수 없습니다. 설치하고 터미널에서 로그인한 뒤 ClassTime을 다시 여세요.`);
   if (status === 401 || status === 403) return new Error(`${name} 로그인 정보(API 키)가 올바르지 않거나 권한이 없습니다. 설정 > 클리오 AI에서 다시 로그인하세요.`);
+  if (status === 402) return new Error(`${name}: API 사용이 포함되지 않은 요금제이거나 결제 잔액이 부족합니다. 공급자 콘솔에서 확인하세요.${provider === 'mistral' ? ' Mistral Free는 일반 Chat API 사용량을 제공하지 않습니다.' : ''}`);
   if (status === 404) return new Error(`${name}에서 이 모델을 찾을 수 없습니다. 설정 > 클리오 AI에서 모델을 다시 고르세요.`);
   if (status === 429) return new Error(`${name} 사용량 한도에 도달했습니다. 잠시 후 다시 시도하세요. 유료 모델로 자동 전환하지 않았습니다.`);
   if (status === 400) return new Error(`${name}가 요청을 받지 않았습니다: ${String(error?.message || '').slice(0, 300)}`);
@@ -250,7 +250,7 @@ async function anthropicComplete({ apiKey, model, system, messages, schema = nul
  * reply is JSON and returned parsed as `json`. `tools` is passed to providers that support tool calling; any
  * `tool_calls` in the answer are returned as `toolCalls`. Returns { text, json, model, refused, toolCalls }.
  */
-async function complete({ provider, apiKey, model, effort = 'high', system, messages, schema = null, tools = null, toolChoice = 'auto', maxTokens = 16000, signal, clients = {}, onText = null, onStreamStart = null, baseURL = null }) {
+async function complete({ provider, apiKey, accountId, model, effort = 'high', system, messages, schema = null, tools = null, toolChoice = 'auto', maxTokens = 16000, signal, clients = {}, onText = null, onStreamStart = null, baseURL = null }) {
   if (!isProvider(provider)) throw new Error('지원하지 않는 AI 서비스입니다.');
   const info = PROVIDERS[provider];
   if (info.kind === 'cli') {
@@ -263,6 +263,7 @@ async function complete({ provider, apiKey, model, effort = 'high', system, mess
   if (!['key', 'oauth-key', 'local'].includes(info.kind)) throw new Error('지원하지 않는 AI 서비스입니다.');
   checkModel(model, provider); checkEffort(effort);
   try {
+    if (provider === 'cloudflare') return await cloudflare.complete({ accountId, apiKey, model, system, messages, schema, maxTokens, signal, onText, onStreamStart }, clients.fetch);
     if (provider === 'anthropic') {
       return await anthropicComplete({ apiKey, model, system, messages, schema, maxTokens, signal, onText, fetchImpl: clients.fetch });
     }
@@ -273,13 +274,14 @@ async function complete({ provider, apiKey, model, effort = 'high', system, mess
       : STRICT_JSON.has(provider) ? { type: 'json_schema', json_schema: { name: 'classtime_result', strict: true, schema } }
         : JSON_MODE.has(provider) ? { type: 'json_object' }
           : null;
-    const tokenKey = provider === 'openai' ? 'max_completion_tokens' : 'max_tokens';
+    const tokenKey = ['openai', 'groq'].includes(provider) ? 'max_completion_tokens' : 'max_tokens';
+    const outputLimit = provider === 'groq' ? Math.min(maxTokens, 8192) : maxTokens;
     // `reasoning_effort` is a reasoning-model parameter; sending it to a plain OpenAI chat model is rejected.
     const reasoning = provider === 'gemini' || (provider === 'openai' && /^(o\d|gpt-5)/i.test(model));
     const body = {
       model,
       ...(router ? { max_tokens: maxTokens, ...(schema ? { provider: { require_parameters: true } } : {}) }
-        : { [tokenKey]: maxTokens }),
+        : { [tokenKey]: outputLimit }),
       ...(reasoning ? { reasoning_effort: effort } : {}),
       messages: [{ role: 'system', content: schema && jsonFormat?.type !== 'json_schema' ? `${system}\n\n${schemaInstruction(schema)}` : system }, ...messages],
       ...(jsonFormat ? { response_format: jsonFormat } : {}),
@@ -349,11 +351,12 @@ function mergeToolCalls(current, deltas) {
 }
 
 /** Checks a key by listing the account's models. Returns model IDs (newest first as the service lists them). */
-async function listModels({ provider, apiKey, clients = {}, baseURL = null }) {
+async function listModels({ provider, apiKey, accountId, clients = {}, baseURL = null }) {
   if (!isProvider(provider) || !['key', 'oauth-key', 'local'].includes(PROVIDERS[provider].kind)) throw new Error('지원하지 않는 AI 서비스입니다.');
   if (provider === 'ollama' && !apiKey) apiKey = 'ollama';
   try {
-    if (provider === 'anthropic') return listAnthropicModels(apiKey);
+    if (provider === 'cloudflare') return await cloudflare.listModels({ accountId, apiKey }, clients.fetch);
+    if (provider === 'anthropic') return await listAnthropicModels(apiKey);
     const ids = [];
     const localBase = provider === 'ollama' ? (baseURL || OLLAMA_DEFAULT_BASE) : baseURL;
     const client = clients[provider]?.(apiKey) || openaiClient(apiKey, provider, localBase);
@@ -363,7 +366,8 @@ async function listModels({ provider, apiKey, clients = {}, baseURL = null }) {
         continue;
       }
       if (provider === 'gemini') { if (/^gemini-/i.test(model.id) && !/(embedding|aqa|tts|image|live)/i.test(model.id)) ids.push(model.id); continue; }
-      if (MODEL_ID.test(model.id) && !/(embedding|whisper|tts|dall-e|similarity|rerank)/i.test(model.id)) ids.push(model.id);
+      if (model.active === false || model.capabilities?.completion_chat === false) continue;
+      if (MODEL_ID.test(model.id) && !/(embedding|whisper|tts|dall-e|similarity|rerank|prompt.guard|safeguard|orpheus|moderation|ocr|transcri|classifier)/i.test(model.id)) ids.push(model.id);
       if (ids.length >= 200) break;
     }
     return ids.filter(id => MODEL_ID.test(id));
