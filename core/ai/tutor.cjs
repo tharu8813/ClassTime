@@ -3,6 +3,7 @@
 const guard = require('./tutor-guard.cjs');
 const { runModel, jsonStringSoFar } = require('./request.cjs');
 const { isQuiz } = require('../quiz.cjs');
+const { parseToolMentions } = require('./tutor-tools.cjs');
 
 function spaceLongReply(reply) {
   if (reply.length < 120 || reply.includes('\n')) return reply;
@@ -25,14 +26,25 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
   if (screened.seeking) return warning(guard.ANSWER_NOTICE);
 
   onProgress('질문을 살펴보고 있습니다…');
-  const target = service.resolve(override);
   item = guard.withTutorSelection(item);
   const context = guard.tutorContext(item);
   const canFocus = !isQuiz(item.problem) && !!item.files?.length;
-  const wantsNote = canFocus && /메모장?(?:을|를|도)?\s*(?:팝업으로\s*)?(?:(?:한\s*번|하나)\s*(?:더\s*)?)?(?:(?:추가|표시|작성)해|붙여|띄워|써|해\s*(?:줘|주세요)|부탁해)(?!\s*(?:지\s*)?말)/.test(question);
+  const requested = new Set(parseToolMentions(question));
+  const explicit = requested.size > 0;
+  if (explicit && !canFocus) return warning(guard.CODE_ACTION_NOTICE);
+  const target = service.resolve(override);
+  const wantsNote = canFocus && !explicit && /메모장?(?:을|를|도)?\s*(?:팝업으로\s*)?(?:(?:한\s*번|하나)\s*(?:더\s*)?)?(?:(?:추가|표시|작성)해|붙여|띄워|써|해\s*(?:줘|주세요)|부탁해)(?!\s*(?:지\s*)?말)/.test(question);
   const wantsNotePerHighlight = wantsNote && /각각|하나씩|마다/.test(question);
   const noteGuidance = '[ClassTime 안내] 현재 코드에서 연결할 줄을 고르고 highlights의 note에 짧은 설명을 채우세요. 여러 위치마다 요청받았으면 각각 채우세요. TODO 완료를 기다리거나 줄 번호를 다시 묻지 마세요.';
-  const ask = wantsNote ? question.trim() + '\n\n' + noteGuidance : question.trim();
+  const instructions = [
+    requested.has('comment') ? 'comments에 검증 가능한 설명 주석을 하나 이상 지정하세요.' : 'comments는 비우세요.',
+    requested.has('highlight') ? 'highlights에 note가 빈 강조 위치를 하나 이상 지정하세요.' : '',
+    requested.has('note') ? 'highlights에 note가 채워진 강조 위치를 하나 이상 지정하세요.' : '',
+    !requested.has('highlight') && !requested.has('note') ? 'highlights는 비우세요.' : '',
+    '학생이 지정한 도구만 사용하세요. 위치가 없으면 선택 코드, 앞 대화와 현재 파일에서 기존 줄을 고르세요. 정답 보호 규칙은 그대로 적용됩니다.'
+  ].filter(Boolean).join(' ');
+  const ask = explicit ? question.trim() + '\n\n[ClassTime 도구 요청] ' + instructions
+    : wantsNote ? question.trim() + '\n\n' + noteGuidance : question.trim();
   const messages = [...history, { role: 'user', content: ask }];
   let draft = '', draftBlocked = false;
   const clearDraft = () => {
@@ -81,11 +93,15 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
     if (!focus) return [];
     const note = typeof proposal.note === 'string' ? proposal.note.trim() : '';
     return [note && note.length <= 500 && !guard.checkReply(note, item) ? { ...focus, note } : focus];
-  });
-  const comments = proposals('comments').map(proposal => guard.codeComment(proposal?.text, guard.codeFocus(proposal?.location, item.files), item)).filter(Boolean);
+  }).filter(focus => !explicit || (focus.note ? requested.has('note') : requested.has('highlight')));
+  const comments = (explicit && !requested.has('comment') ? [] : proposals('comments')).map(proposal => guard.codeComment(proposal?.text, guard.codeFocus(proposal?.location, item.files), item)).filter(Boolean);
   const missingNote = wantsNote && (!highlights.some(focus => focus.note) ||
     (wantsNotePerHighlight && highlights.some(focus => !focus.note)));
-  if (missingNote) {
+  const missingTool = explicit && (
+    (requested.has('comment') && !comments.length) ||
+    (requested.has('highlight') && !highlights.some(focus => !focus.note)) ||
+    (requested.has('note') && !highlights.some(focus => focus.note)));
+  if (missingNote || missingTool) {
     clearDraft();
     return warning(guard.CODE_ACTION_NOTICE);
   }

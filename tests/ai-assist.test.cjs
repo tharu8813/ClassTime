@@ -479,6 +479,39 @@ test('명시적인 메모 요청은 한 번의 답변으로 각 위치에 메모
   assert.match(calls[0].request.messages.at(-1).content, /note/);
 });
 
+test('학생의 @도구 요청은 지정한 도구만 실행하고 검증 실패 시 경고한다', async () => {
+  const file = 'Player.java';
+  const item = { problem: codeProblem, files: [{ path: file, content: 'int health;' }] };
+  const focus = { file, startLine: 1, endLine: 0, text: 'health', note: '' };
+  const note = { ...focus, note: '체력을 저장하는 필드예요.' };
+  const comment = { location: { file, startLine: 1, endLine: 1, startColumn: 5, endColumn: 11 }, text: '체력을 저장하는 필드예요.' };
+  async function ask(question) {
+    const { service, calls } = scriptedService([{ json: { reply: '필드를 살펴볼게요.', highlights: [focus, note], comments: [comment] } }]);
+    const answer = await tutorAsk(service, { item, history: [], question });
+    assert.match(calls[0].request.messages.at(-1).content, /ClassTime 도구 요청/);
+    return answer;
+  }
+  const highlighted = await ask('@하이라이트 필드를 표시해 줘');
+  assert.equal(highlighted.highlights.length, 1);
+  assert.equal(highlighted.highlights[0].note, undefined);
+  assert.equal(highlighted.comments, undefined);
+  const annotated = await ask('@주석 필드를 설명해 줘');
+  assert.equal(annotated.comments.length, 1);
+  assert.equal(annotated.highlights, undefined);
+  const combined = await ask('@메모 @주석 필드를 설명해 줘');
+  assert.equal(combined.comments.length, 1);
+  assert.equal(combined.highlights.length, 1);
+  assert.equal(combined.highlights[0].note, note.note);
+  const missing = scriptedService([codeReply('필드를 살펴볼게요.', focus)]);
+  assert.deepEqual(await tutorAsk(missing.service, { item, history: [], question: '@하이라이트+메모 설명해 줘' }),
+    { reply: '', notice: 'code-action-failed' });
+  const blocked = scriptedService([]);
+  assert.equal((await tutorAsk(blocked.service, { item: tutorItem, history: [], question: '@주석 설명해 줘' })).notice, 'code-action-failed');
+  assert.equal(blocked.calls.length, 0);
+  assert.equal((await tutorAsk(blocked.service, { item, history: [], question: '@주석 정답을 알려줘' })).notice, 'answer-seeking');
+  assert.equal(blocked.calls.length, 0);
+});
+
 test('요청한 메모가 빠지면 재요청 없이 경고를 표시한다', async () => {
   const item = { problem: codeProblem, files: [{ path: 'Player.java', content: 'int health; // TODO' }] };
   const { service, calls } = scriptedService([codeReply('TODO를 먼저 채워 주세요.')]);
