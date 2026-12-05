@@ -25,8 +25,8 @@
 // only trusts lines that parse.
 const { compareRows, canonicalCell } = require('./judge-compare.cjs');
 
-const ACTIONS = Object.freeze(['set', 'click', 'read', 'message', 'answer']);
-const ACTION_LABEL = Object.freeze({ set: '입력·선택', click: '클릭', read: '값 확인', message: '메시지 확인', answer: '대화 상자 응답' });
+const ACTIONS = Object.freeze(['set', 'click', 'read', 'message', 'answer', 'enabled', 'visible', 'count', 'doubleClick', 'wait', 'focus', 'close']);
+const ACTION_LABEL = Object.freeze({ set: '입력·선택', click: '클릭', read: '값 확인', message: '메시지 확인', answer: '대화 상자 응답', enabled: '활성화 확인', visible: '표시 확인', count: '항목 수 확인', doubleClick: '더블 클릭', wait: '대기', focus: '포커스 이동', close: '폼 닫기' });
 const TABLE_MARK = '\u0001TABLE';
 
 const escape = text => String(text ?? '').replace(/\\/g, '\\\\').replace(/\t/g, '\\t').replace(/\n/g, '\\n').replace(/\r/g, '\\r');
@@ -68,7 +68,7 @@ function evaluateScenario(test, parsed) {
     const item = { action: step.action, target: step.target || '', value: step.value || '', passed: false, message: '' };
     if (!ran) item.message = '실행되지 않았습니다(앞 단계에서 멈췄거나 시간이 초과됨).';
     else if (!ran.ok) item.message = ran.message;
-    else if (step.action === 'read') {
+    else if (['read', 'enabled', 'visible', 'count'].includes(step.action)) {
       const actual = parsed.values.get(index) ?? '';
       if (actual.startsWith(TABLE_MARK)) {
         const verdict = compareRows(readTable(actual), step.value || '');
@@ -158,8 +158,14 @@ public final class GuiCheck {
       final String action = p[1], target = unesc(p[2]), value = unesc(p[3]);
       try {
         if (action.equals("answer")) { answer = value; emit("step", String.valueOf(i), "ok", ""); continue; }
-        Object result = onEdt(i, answer, () -> action.equals("message") ? null : run(action, find(target), value));
-        if (action.equals("read")) emit("value", String.valueOf(i), esc(String.valueOf(result)));
+        Object result = onEdt(i, answer, () -> {
+          if (action.equals("message")) return null;
+          if (action.equals("wait")) return null;
+          if (action.equals("close")) { root.dispose(); return null; }
+          return run(action, find(target), value);
+        });
+        if (action.equals("wait")) Thread.sleep(Math.max(0, Math.min(5000, Integer.parseInt(value))));
+        if (Arrays.asList("read", "enabled", "visible", "count").contains(action)) emit("value", String.valueOf(i), esc(String.valueOf(result)));
         emit("step", String.valueOf(i), "ok", "");
       } catch (Throwable t) { emit("step", String.valueOf(i), "error", esc(describe(t))); }
     }
@@ -266,6 +272,16 @@ public final class GuiCheck {
 
   static Object run(String action, Object target, String value) throws Exception {
     Component c = unwrap(target);
+    if (action.equals("enabled")) return String.valueOf(c.isEnabled());
+    if (action.equals("visible")) return String.valueOf(c.isShowing());
+    if (action.equals("focus")) { c.requestFocusInWindow(); return null; }
+    if (action.equals("doubleClick")) { c.dispatchEvent(new java.awt.event.MouseEvent(c, java.awt.event.MouseEvent.MOUSE_CLICKED, System.currentTimeMillis(), 0, 1, 1, 2, false)); return null; }
+    if (action.equals("count")) {
+      if (c instanceof JComboBox) return ((JComboBox<?>) c).getItemCount();
+      if (c instanceof JList) return ((JList<?>) c).getModel().getSize();
+      if (c instanceof JTable) return ((JTable) c).getRowCount();
+      throw new IllegalArgumentException("항목 수를 확인할 수 없는 컨트롤입니다.");
+    }
     if (action.equals("click")) {
       if (!(c instanceof AbstractButton)) throw new IllegalArgumentException(c.getClass().getSimpleName() + "은(는) 누를 수 있는 버튼이 아닙니다.");
       if (!c.isEnabled()) throw new IllegalStateException("버튼이 비활성화되어 있습니다.");
@@ -403,10 +419,26 @@ static class ClassTimeGui {
             try {
                 if (action == "answer") { Answer = value; Emit("step", i.ToString(), "ok", ""); continue; }
                 if (action == "message") { Settle(); Emit("step", i.ToString(), "ok", ""); continue; }
+                if (action == "wait") { int ms = Math.Max(0, Math.Min(5000, int.Parse(value))); DateTime until = DateTime.UtcNow.AddMilliseconds(ms); while (DateTime.UtcNow < until) { Application.DoEvents(); Thread.Sleep(15); } Emit("step", i.ToString(), "ok", ""); continue; }
+                if (action == "close") { Root.Close(); Emit("step", i.ToString(), "ok", ""); continue; }
+                if (action == "require") {
+                    Control[] matches = Root.Controls.Find(target, true);
+                    object required = matches.Length == 1 ? matches[0] : null;
+                    if (required == null && matches.Length == 0) {
+                        for (Type t = Root.GetType(); t != null && t != typeof(Form); t = t.BaseType) {
+                            FieldInfo field = t.GetField(target, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+                            if (field != null) { ToolStripItem menu = field.GetValue(Root) as ToolStripItem; if (menu != null && menu.Name == target && menu.Owner != null) required = menu; break; }
+                        }
+                    }
+                    if (required == null) throw new InvalidOperationException(target + " 필수 컨트롤이 없거나 중복됩니다.");
+                    Type expected = typeof(Form).Assembly.GetType("System.Windows.Forms." + value);
+                    if (expected == null || !expected.IsInstanceOfType(required)) throw new InvalidOperationException(target + " 컨트롤 종류: 기대 " + value + ", 실제 " + required.GetType().Name);
+                    Emit("step", i.ToString(), "ok", ""); continue;
+                }
                 object control = Find(target);
                 string result = Run(action, control, value);
                 Settle();
-                if (action == "read") Emit("value", i.ToString(), Esc(result));
+                if (action == "read" || action == "enabled" || action == "visible" || action == "count") Emit("value", i.ToString(), Esc(result));
                 Emit("step", i.ToString(), "ok", "");
             } catch (Exception e) { Emit("step", i.ToString(), "error", Esc(Describe(e))); }
         }
@@ -428,8 +460,10 @@ static class ClassTimeGui {
                 StringBuilder text = new StringBuilder(4096); GetDlgItemText(h, 0xFFFF, text, 4096);
                 Emit("dialog", Step.ToString(), Esc(text.ToString()));
                 string r = Answer.Trim().ToLowerInvariant();
-                int[] order = r == "아니오" || r == "아니요" || r == "no" ? new int[] { 7, 2 } : r == "취소" || r == "cancel" ? new int[] { 2, 7 } : new int[] { 1, 6, 2 };
-                foreach (int id in order) { IntPtr button = GetDlgItem(h, id); if (button != IntPtr.Zero) { PostMessage(button, 0x00F5, IntPtr.Zero, IntPtr.Zero); break; } }
+                int[] order = r == "아니오" || r == "아니요" || r == "no" ? new int[] { 7 } : r == "취소" || r == "cancel" ? new int[] { 2 } : r == "yes" || r == "예" ? new int[] { 6 } : r == "ok" || r == "확인" ? new int[] { 1 } : r == "retry" ? new int[] { 4 } : r == "abort" ? new int[] { 3 } : r == "ignore" ? new int[] { 5 } : new int[] { 1, 6, 2, 7 };
+                bool foundButton = false;
+                foreach (int id in order) { IntPtr button = GetDlgItem(h, id); if (button != IntPtr.Zero) { PostMessage(button, 0x00F5, IntPtr.Zero, IntPtr.Zero); foundButton = true; break; } }
+                if (!foundButton) { Emit("step", Step.ToString(), "error", Esc("요청한 대화 상자 버튼이 없습니다: " + Answer)); IntPtr fallback = GetDlgItem(h, 2); if (fallback != IntPtr.Zero) PostMessage(fallback, 0x00F5, IntPtr.Zero, IntPtr.Zero); }
             }
             lock (Lock) { if (Seen.Count > 500) Seen.Clear(); }
         }
@@ -470,9 +504,22 @@ static class ClassTimeGui {
         if (item != null) {
             if (action == "click") { if (!item.Enabled) throw new InvalidOperationException("메뉴가 비활성화되어 있습니다."); item.PerformClick(); return null; }
             if (action == "read") return item.Text;
+            if (action == "enabled") return item.Enabled ? "true" : "false";
+            if (action == "visible") return item.Visible ? "true" : "false";
             throw new ArgumentException(item.GetType().Name + "에는 값을 넣을 수 없습니다.");
         }
         Control c = (Control)target;
+        if (action == "enabled") return c.Enabled ? "true" : "false";
+        if (action == "visible") return c.Visible ? "true" : "false";
+        if (action == "focus") { c.Focus(); return null; }
+        if (action == "doubleClick") { Invoke(c, "OnDoubleClick", EventArgs.Empty); return null; }
+        if (action == "count") {
+            if (c is ComboBox) return ((ComboBox)c).Items.Count.ToString();
+            if (c is ListBox) return ((ListBox)c).Items.Count.ToString();
+            if (c is DataGridView) { int count = 0; foreach (DataGridViewRow row in ((DataGridView)c).Rows) if (!row.IsNewRow) count++; return count.ToString(); }
+            if (c is ListView) return ((ListView)c).Items.Count.ToString();
+            throw new ArgumentException("항목 수를 확인할 수 없는 컨트롤입니다.");
+        }
         if (action == "click") {
             if (!c.Enabled) throw new InvalidOperationException("버튼이 비활성화되어 있습니다.");
             if (!c.Visible) throw new InvalidOperationException("버튼이 보이지 않습니다.");
