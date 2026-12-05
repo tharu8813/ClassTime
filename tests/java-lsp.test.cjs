@@ -173,3 +173,21 @@ test('실제 JDT LS에서 기본 패키지 Scanner 코드와 문제 전환 후 �
   await server.open({ project: 'third', files: [{ path: 'Main.java', content: content.replace('sc.nextInt();', 'sc.nextInt()') }] });
   await check('third', errors => errors.length > 0 && errors.every(item => !/declared package|expected package/i.test(item.message)));
 });
+
+test('Java 서버 연결을 기다리는 동안 모델이 변경되면 오래된 커서의 요청을 보내지 않는다', async () => {
+  const { setupJavaLsp } = await import('../src/java-lsp.mjs');
+  let provider, resolveOpen, version = 1;
+  const calls = [];
+  const model = { isDisposed: () => false, getVersionId: () => version, getValue: () => 'class Main {}',
+    getWordUntilPosition: () => ({ startColumn: 1, endColumn: 1 }) };
+  const api = { invoke(channel) { calls.push(channel); return channel === 'java:lsp:open'
+    ? new Promise(resolve => { resolveOpen = resolve; }) : Promise.resolve([]); } };
+  const service = setupJavaLsp({ ...monaco, languages: { ...monaco.languages, registerCompletionItemProvider(_id, p) { provider = p; } },
+    editor: { setModelMarkers() {} } }, api);
+  service.open(model, () => {}, { id: 'p', files: () => [{ path: 'Main.java', content: model.getValue() }], libraries: [], modelForPath: () => model }, 'Main.java');
+  const pending = provider.provideCompletionItems(model, { lineNumber: 1, column: 1 });
+  version++; resolveOpen({ ready: true });
+  assert.deepEqual(await pending, { suggestions: [] });
+  assert.equal(calls.includes('java:lsp:complete'), false);
+  service.dispose();
+});

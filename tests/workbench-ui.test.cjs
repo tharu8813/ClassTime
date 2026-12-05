@@ -803,3 +803,18 @@ test('C# 의미 분석 결과는 원본 파일을 열고 비 C# 파일은 분석
   assert.equal(opener.openCodeEditor(editor, links[0].uri, links[0].range), true);
   assert.equal(workbench.activeFile(), 'Form1.Designer.cs');
 });
+
+test('Python 모듈 별칭과 패키지 상대 import를 따라가고 다른 언어와 리소스는 정의 후보에서 제외한다', async () => {
+  const { createSourceDefinitionLookup } = await import('../src/shared/source-definitions.mjs');
+  const helper = { path: 'pkg/helper.py', content: 'def answer():\n    return 42' };
+  const decoy = { path: 'pkg/helper.txt', content: 'def answer():\n    return 0' };
+  const lookup = createSourceDefinitionLookup('python');
+  for (const content of ['import pkg.helper\npkg.helper.answer()', 'import pkg.helper as h\nh.answer()', 'from . import helper\nhelper.answer()']) {
+    const file = { path: 'pkg/main.py', content };
+    assert.deepEqual(lookup([file, helper, decoy], file, content.lastIndexOf('answer') + 1),
+      [{ file: helper, offset: 4, length: 6 }], content);
+  }
+  const java = { path: 'Main.java', content: 'class Main { Helper h; }' };
+  const fake = { path: 'notes.txt', content: 'class Helper {}' };
+  assert.deepEqual(createSourceDefinitionLookup('java')([java, fake], java, java.content.indexOf('Helper') + 1), []);
+});

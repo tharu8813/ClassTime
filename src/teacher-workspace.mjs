@@ -784,7 +784,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         { label: '워크스페이스 열기', run: () => controls.children[1].dispatchEvent(new Event('click')) }
       ] },
       { label: '보기', items: [
-        { label: '명령 팔레트', shortcut: 'Ctrl+Shift+P', run: () => ide.openPalette() },
+        { label: '명령 팔레트', shortcutKey: 'palette', shortcut: 'Ctrl+Shift+P', run: () => ide.openPalette() },
         { label: '실행 환경 관리', run: () => openAppSettings({ role: 'teacher', focus: 'runtime' }) }
       ] }
     ]);
@@ -1108,23 +1108,23 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           { label: '새 워크스페이스', run: () => controls.children[0].dispatchEvent(new Event('click')) },
           { label: '워크스페이스 열기', run: () => controls.children[1].dispatchEvent(new Event('click')) },
           { separator: true },
-          { label: '지금 저장', shortcut: 'Ctrl+S', run: saveNow },
+          { label: '지금 저장', shortcutKey: 'save', shortcut: 'Ctrl+S', run: saveNow },
           { label: '별도 폴더에 백업', run: backup },
           { label: '기존 수업 이관', run: importLegacy },
           { separator: true },
           { label: '저장 이력 · 복원', run: showHistory }
         ] },
         { label: '실행', icon: 'play', items: [
-          { label: '코드 실행', shortcut: 'F5', run: () => runners.run?.() },
-          { label: '교사 테스트로 채점', shortcut: 'Ctrl+Enter', run: () => runners.check?.() },
-          { label: '실행 중지', shortcut: 'Shift+F5', run: () => api.invoke('workspace:stop') },
+          { label: '코드 실행', shortcutKey: 'run', shortcut: 'F5', disabled: () => !runners.run || !!runners.isBusy?.(), run: () => runners.run?.() },
+          { label: '교사 테스트로 채점', shortcutKey: 'check', shortcut: 'Ctrl+Enter', disabled: () => !runners.check || !!runners.isBusy?.(), run: () => runners.check?.() },
+          { label: '실행 중지', shortcutKey: 'stop', shortcut: 'Shift+F5', disabled: () => !runners.isBusy?.(), run: () => teacherRun?.running ? teacherRun.stop() : api.invoke('workspace:stop') },
           { separator: true },
           { label: '실행 환경 관리…', run: () => openAppSettings({ role: 'teacher', focus: 'runtime' }) }
         ] },
         { label: '보기', icon: 'panel', items: [
           { label: '탐색기 표시/숨기기', shortcut: 'Ctrl+B', run: ide.toggleSidebar },
           { label: '패널 표시/숨기기', shortcut: 'Ctrl+J', run: ide.togglePanel },
-          { label: '명령 팔레트', shortcut: 'Ctrl+Shift+P', run: () => ide.openPalette() },
+          { label: '명령 팔레트', shortcutKey: 'palette', shortcut: 'Ctrl+Shift+P', run: () => ide.openPalette() },
           { label: '패널 좌우 이동', run: () => { ide.dockSidebar(ide.settings.panelSide === 'left' ? 'right' : 'left'); render(); } },
           { separator: true },
           { label: '문제 작성', icon: 'book', run: () => showSection('details') },
@@ -1298,8 +1298,8 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         const automaticCheck = '학생이 본문 끝까지 읽으면 자동으로 정답 처리됩니다.';
         if (!theory) renderQuizEditor(testHost, problem, { changed, card: (title, hint, className) => cardIn(testHost, title, hint, className),
           check: async values => { await flushWorkspace(); return api.invoke('workspace:execute', { lessonId: lesson.id, problemId: problem.id, mode: 'check', values }); } });
-        runners.run = () => toast(theory ? automaticCheck : '객관식·빈칸·단답형 문제는 실행하지 않습니다. [정답 설정] 탭의 미리 보기에서 채점을 시험하세요.');
-        runners.check = () => theory ? toast(automaticCheck) : showSection('tests');
+        runners.check = theory ? undefined : () => showSection('tests');
+        ide?.refreshCommandAvailability?.();
         if (ide) {
           teacherRun?.dispose(); teacherRun = null;
           ide.clearPanel('console').append(el('p', 'muted', '이 문제는 코드를 실행하지 않습니다.'));
@@ -1494,6 +1494,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         showSection('code');
         if (mode === 'run' && teacherRun) { ide?.showPanelTab('console'); return teacherRun.run(); }
         if (running) return; running = true;
+        ide?.refreshCommandAvailability?.();
         ide?.showPanelTab('console');
         output.hidden = false;
         output.textContent = '실행 중…';
@@ -1503,9 +1504,11 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           const result = await api.invoke('workspace:execute', { lessonId: lesson.id, problemId: problem.id, mode, input: stdin.input.value });
           if (activeProblem === problem.id) workbench?.setDiagnostics(result);
           output.textContent = mode === 'check' && problem.externalIde?.enabled ? describeResult(result, { title: '모든 테스트 · ', teacher: true }) : mode === 'check' ? describeCheck(result, problem.tests || [], { teacher: true, language: problemLanguage }) : formatError(result);
-        } finally { if (mode === 'run') ide?.setRunActive(false); running = false; }
+        } finally { if (mode === 'run') ide?.setRunActive(false); running = false; ide?.refreshCommandAvailability?.(); }
       };
       runners.run = () => execute('run'); runners.check = () => execute('check');
+      runners.isBusy = () => running || !!teacherRun?.running;
+      ide?.refreshCommandAvailability?.();
       let referenceFiles = [], referenceActiveId = null, paintReferenceState = () => {};
       const syncReferenceFromStarter = () => {
         if (!referenceBench) return;
@@ -1565,7 +1568,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
               }, { runtime });
               if (items.length && !runtime) ide.showPanelTab('diagnostics');
             },
-            onActiveChange: active => ide.setRunActive(active),
+            onActiveChange: active => { ide.setRunActive(active); ide.refreshCommandAvailability?.(); },
             onStatus: (text, tone) => ide.setStatus('run', text, { tone })
           });
           output.classList.add('run-check-output');
@@ -1683,6 +1686,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           if (mode === 'run-reference' && teacherRun) return teacherRun.run();
           if (running) return;
           running = true;
+          ide?.refreshCommandAvailability?.();
           output.hidden = false;
           output.textContent = mode === 'check-reference' ? '채점 중…' : '실행 중…';
           if (mode === 'run-reference') ide?.setRunActive(true);
@@ -1693,7 +1697,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
             output.textContent = mode === 'check-reference'
               ? external ? describeResult(result, { teacher: true }) : describeCheck(result, problem.tests || [], { teacher: true, language: problemLanguage })
               : formatError(result);
-          } finally { if (mode === 'run-reference') ide?.setRunActive(false); running = false; }
+          } finally { if (mode === 'run-reference') ide?.setRunActive(false); running = false; ide?.refreshCommandAvailability?.(); }
         };
         referenceBench = createCodeWorkbench(monaco, studio, {
           problem: { id: `${problem.id}:reference`, title: '완성 코드', description: '', files: referenceFiles },

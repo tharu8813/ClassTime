@@ -667,15 +667,15 @@ body.aia-applied::after {
 .nav-task.is-ai-created::after, .workspace-lesson-head.is-ai-created::after {
   content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
   background: linear-gradient(105deg, transparent 35%, #ffffff22 50%, transparent 65%) no-repeat;
-  background-size: 250% 100%; animation: ai-row-shine 3.2s ease-in-out infinite;
+  background-size: 250% 100%; animation: none; background-image: none;
 }
 @keyframes ai-row-shine { 0%, 55% { background-position: 130% 0; } 100% { background-position: -130% 0; } }
 .ai-created-badge {
   flex: none; display: inline-flex; align-items: center; gap: 2px; padding: 0 5px 0 3px; margin-left: 4px;
   border-radius: 999px; font-size: calc(10px + var(--ui-font-adjust)); font-weight: 700; letter-spacing: .02em; line-height: 16px;
-  color: #fff; background: var(--aia-grad); box-shadow: 0 0 8px #7c5cff66;
+  color: #fff; background: var(--aia-grad);
 }
-.ai-created-badge .ui-icon, .ai-created-badge svg { width: 10px; height: 10px; fill: currentColor; stroke: none; animation: aia-breathe 1.8s ease-in-out infinite; }
+.ai-created-badge .ui-icon, .ai-created-badge svg { width: 10px; height: 10px; fill: currentColor; stroke: none; animation: none; }
 /* The row the AI just added slides in with a glow; a row it edited flashes once. */
 .ai-arrive-new { animation: ai-arrive 900ms var(--aia-spring, ease-out) backwards; }
 @keyframes ai-arrive {
@@ -692,3 +692,6 @@ body.aia-applied::after {
 }
 :root[data-reduced-motion="true"] .aia-applied-fx { display: none; }
 
+/* Phase 4: optional AI telemetry. */
+.aia-context-details > summary { cursor: pointer; font-size: var(--font-label); padding: 4px 0; }
+.aia-context-details .aia-context { margin-top: 4px; }

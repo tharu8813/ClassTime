@@ -106,3 +106,5 @@
 .source-unregistered { outline:1px solid #d69a43; outline-offset:-1px; }
 @container (max-width:360px) { .source-required-row { grid-template-columns:1fr 1fr; } .source-required-row > button { grid-column:1/-1; } .source-file-header .source-controls { width:100%; } }
 
+/* Phase 4: visible keyboard focus. */
+.project-root-label:focus-visible, .project-editable-row:focus-visible, .project-folder-row:focus-visible, .project-row-add:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
