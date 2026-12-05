@@ -281,6 +281,9 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       releaseProblem();
       ide.element.classList.add('ide-instant');
       clear(ide.editorArea);
+      ide.editorArea.classList.remove('student-feedback-host');
+      ide.editorArea.classList.remove('student-pulse-pass');
+      ide.editorArea.classList.remove('student-pulse-fail');
       clear(ide.problemHeader);
       ide.tabStrip.hidden = false;
       ide.breadcrumb.hidden = false;
@@ -675,7 +678,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       files.set(file.id, button);
       folder(parts).append(button);
     }
-    let quizButton = null, feedbackHost = null;
+    let quizButton = null, quizAnswerHost = null;
     const checkNotice = el('p', 'small-muted');
     if (quiz) {
       clear(ide.tabStrip); clear(ide.breadcrumb);
@@ -691,7 +694,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       // Keep the reading-completion observer on the central theory article.
       const guide = el('aside', 'workbench-description');
       guide.append(el('h2', '', problem.title), el('p', '', '중앙의 이론 본문을 끝까지 읽으면 완료됩니다.'));
-      ide.setProblemStatement(guide, { allowAi: problem.aiHelp === true });
+      ide.setProblemStatement(guide, { allowAi: problem.aiHelp === true, label: '문제 안내', popupContent: renderQuizStatement(el('div'), problem) });
       const state = el('p', `quiz-answer-pane small-muted quiz-state${progress.currentPassed ? ' passed' : ''}`,
         progress.currentPassed ? '읽기 완료 · 정답 처리되었습니다.' : '본문 끝까지 읽으면 자동으로 정답 처리됩니다.');
       state.setAttribute('role', 'status');
@@ -720,16 +723,19 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         stopTheoryReading = () => observer.disconnect();
       }
     } else if (quiz) {
-      // 객관식·빈칸·단답형: the solver replaces the code editor, not the shared right pane.
+      // 객관식·빈칸·단답형: keep the statement and answer together in the central scroll pane.
       // The answer is still saved and graded through the existing answer-file flow.
       // Nothing runs or compiles here: show the grading results instead of an empty console or diagnostics tab.
       if (ide.settings.activePanelTab !== 'tests') ide.showPanelTab('tests', { restore: true });
-      project.append(el('p', 'small-muted', '오른쪽 문제 설명을 읽고 중앙에 답을 입력하세요.'));
+      project.append(el('p', 'small-muted', '중앙의 문제 설명 아래에 답을 입력하세요.'));
       const answerId = answerFileId(problem), pane = el('section', 'quiz-workbench');
-      const statementHost = el('div');
-      ide.setProblemStatement(renderQuizStatement(statementHost, problem), { allowAi: problem.aiHelp === true });
+      renderQuizStatement(pane, problem);
+      // Keep Clio's shared dock in the same position, without duplicating the statement.
+      const guide = el('aside', 'workbench-description');
+      guide.append(el('h2', '', problem.title), el('p', '', '중앙의 문제 설명을 읽고 아래 답안에 입력하세요.'));
+      ide.setProblemStatement(guide, { allowAi: problem.aiHelp === true, label: '문제 안내', popupContent: renderQuizStatement(el('div'), problem) });
       const answer = el('section', 'quiz-answer-pane');
-      feedbackHost = answer;
+      quizAnswerHost = answer;
       answer.append(el('h3', 'quiz-answer-title', '답안'));
       quizButton = renderQuizSolver(answer, problem, { values: parseAnswer(session.codes[answerId] ?? ''), seed: session.profile?.id || '', disabled: !progress.unlocked || progress.currentPassed,
         onChange: values => changed({ id: answerId, content: answerContent(values) }), onCheck: () => execute(true) }).checkButton;
@@ -748,11 +754,12 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       onCodeSelection: tutor.setCodeSelection,
       onFileSelected: activeFile => { for (const [id, button] of files) { button.setAttribute('aria-current', String(id === activeFile.id)); button.classList?.toggle?.('selected', id === activeFile.id); } },
       onChange: changed, onSave: saveNow, onRun: () => execute(false), onCheck: () => execute(true), onStop: () => runConsole?.running ? runConsole.stop() : api.invoke('student:stop') });
-    feedbackHost = workbench?.feedbackHost || feedbackHost;
+    // The central flex viewport is the feedback boundary, not the content-sized answer card or Monaco host.
+    const feedbackHost = theory ? null : ide.editorArea;
     const resetButton = action('처음부터 다시 풀기', () => reopen(true), 'button subtle compact');
     toolActions.append(action('처음부터 다시 풀기', () => reopen(true), 'button subtle full'));
     if (workbench?.toolbar) workbench.toolbar.append(resetButton);
-    else if (feedbackHost) feedbackHost.prepend(resetButton);
+    else if (quizAnswerHost) quizAnswerHost.prepend(resetButton);
     let overlay = null, lockedChildren = [];
     function setFeedback(mode) {
       workbench?.setStudentLocked(mode === 'checking' || mode === 'passed');
@@ -956,6 +963,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         { label: '문제 목록', icon: 'book', run: () => ide.showView('explorer') },
         { label: '프로젝트 탐색기', icon: 'folderOpen', run: () => ide.showView('project') },
         { label: '학습 기록', icon: 'history', run: () => ide.showView('run') },
+        { label: '문제 설명 팝업 열기', icon: 'book', run: () => ide.openProblemStatement() },
         { separator: true },
         { label: '사이드바 표시/숨기기', shortcut: 'Ctrl+B', run: ide.toggleSidebar },
         { label: '패널 표시/숨기기', shortcut: 'Ctrl+J', run: ide.togglePanel },

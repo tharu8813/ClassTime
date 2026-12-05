@@ -172,6 +172,38 @@ test('학생: 이론 본문 끝이 다 보일 때만 한 번 자동으로 정답
   assert.ok(host.find(node => node.textContent === '읽기 완료 · 정답 처리되었습니다.'));
 });
 
+test('학생: 비코딩 문제 설명과 답안은 중앙에 있고 정답 오버레이는 중앙 패널 전체에 붙는다', async t => {
+  const original = { window: global.window, document: global.document, localStorage: global.localStorage,
+    classtimeSettingsScope: global.classtimeSettingsScope };
+  t.after(() => Object.assign(global, original));
+  const { newSession } = require('../core/learning.cjs');
+  const w = createWorkspace();
+  w.lessons.push({ id: 'l', title: '수업', settings: {}, problems: [{ id: 'short', type: 'short', title: '변수',
+    description: '변수의 자료형을 입력하세요.', points: 10, settings: {}, files: [], tests: [],
+    quiz: { answers: ['int'] } }] });
+  const workspace = normalizeWorkspace(w), problem = workspace.lessons[0].problems[0];
+  const session = newSession({ id: 'preview', name: '학생', className: '1', number: '1' }, workspace, { metadata: { workspaceId: workspace.id } });
+  session.selectedProblem = problem.id;
+  session.progress[problem.id].currentPassed = true;
+  const host = new Element('main'); host.querySelector = () => null;
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag), getElementById: () => host, body: host };
+  global.localStorage = { getItem: () => null, setItem() {} };
+  global.window = { addEventListener() {}, classTime: { invoke: async channel => {
+    if (channel === 'app:info') return { preview: true };
+    if (channel === 'student:current') return structuredClone(session);
+    throw new Error(channel);
+  } } };
+  const { bootStudentWorkspace } = await import('../src/student-workspace.mjs');
+  await bootStudentWorkspace(monaco, host);
+  const center = host.find(node => node.className === 'ide-editor-area');
+  const pane = center.children.find(node => node.className === 'quiz-workbench');
+  assert.ok(pane.children[0].className.includes('quiz-statement'));
+  assert.ok(pane.children[1].className.includes('quiz-answer-pane'));
+  assert.ok(center.children.some(node => node.className === 'student-feedback-overlay passed'));
+  assert.equal(pane.inert, true);
+  assert.ok(!host.find(node => node.className === 'student-statement-content').find(node => node.className?.includes('quiz-statement')));
+});
+
 test('학생: 보기 선택·빈칸 입력·단답 입력이 답안 값으로 바뀌고 [정답 확인]을 부른다', async t => {
   const original = { window: global.window, document: global.document };
   t.after(() => Object.assign(global, original));
