@@ -15,7 +15,7 @@ import { fileType, fileIcon } from './file-types.mjs';
 
 const languages = { java: 'java', python: 'python', c: 'c', cpp: 'cpp', csharp: 'csharp' };
 const formattable = new Set(['java', 'c', 'cpp', 'csharp']);
-function fileLanguage(file, projectLanguage) { return fileType(file.path).language; }
+function fileLanguage(file) { return fileType(file.path).language; }
 let nextJavaProjectId = 0;
 export { renderMarkdown } from './markdown.mjs';
 // `shell` is an optional IDE frame (src/shared/ide-shell.mjs). With it, file tabs, the

@@ -743,3 +743,24 @@ test('프로젝트 탐색기 모드의 파일 탭은 열린 파일만 표시하�
   editor.selectFile(problem.files[1]);
   assert.deepEqual(tabs(), ['model/Member.java']);
 });
+
+
+test('편집기는 설정·리소스·SQL 파일을 프로젝트 언어로 처리하지 않는다', async t => {
+  dom(t);
+  const { createCodeWorkbench } = await import('../src/shared/code-workbench.mjs');
+  const monaco = monacoStub(), modes = [];
+  const create = monaco.editor.createModel;
+  monaco.editor.createModel = (value, mode) => { modes.push(mode); return create(value); };
+  const problem = { id: 'file-modes', title: '프로젝트', files: [
+    { id: 'a', path: 'App.config', content: '<configuration />', readOnly: false },
+    { id: 'b', path: 'Form1.resx', content: '<root />', readOnly: false },
+    { id: 'c', path: 'data.json', content: '{"ok":true}', readOnly: false },
+    { id: 'd', path: 'query.sql', content: 'SELECT 1;', readOnly: false },
+    { id: 'e', path: 'unknown.xyz', content: 'text', readOnly: false }
+  ] };
+  const editor = createCodeWorkbench(monaco, new Element('div'), { problem, language: 'csharp', dynamicTabs: true });
+  t.after(() => editor.dispose());
+  for (const file of problem.files.slice(1)) editor.selectFile(file);
+  assert.deepEqual(modes, ['xml', 'xml', 'json', 'sql', 'plaintext']);
+  assert.equal(monaco.markers.filter(m => m.owner === 'classtime-syntax').every(m => !m.values.length), true);
+});

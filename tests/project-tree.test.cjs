@@ -24,3 +24,18 @@ test('C# 폼의 디자이너와 리소스는 같은 폴더의 폼 아래에 묶�
   assert.equal(root.folders[0].files[1].name, 'Orphan.resx');
   assert.match(classSource('csharp', 'Models/Member.cs', 'MemberApp'), /^namespace MemberApp\.Models[\s\S]*public class Member/);
 });
+
+test('파일 형식은 XML 설정과 일반 텍스트, 코드 파일을 명확히 구분한다', async () => {
+  const { fileType, registerProjectFileLanguages } = await import('../src/shared/file-types.mjs');
+  for (const path of ['App.config', 'Form1.resx', 'Model.edmx', 'project.csproj', '.classpath', 'Build.targets']) assert.equal(fileType(path).language, 'xml');
+  assert.equal(fileType('Form1.Designer.cs').language, 'csharp');
+  assert.equal(fileType('Form1.Designer.cs').designer, true);
+  assert.equal(fileType('appsettings.json').language, 'json');
+  assert.equal(fileType('config.yml').language, 'yaml');
+  assert.equal(fileType('notes.unknown').language, 'plaintext');
+  const registrations = [], providers = [];
+  const monaco = { languages: { getLanguages: () => registrations, register: item => registrations.push(item), setMonarchTokensProvider: (id, def) => providers.push({id, def}), setLanguageConfiguration() {} } };
+  registerProjectFileLanguages(monaco); registerProjectFileLanguages(monaco);
+  assert.equal(registrations.length, 1); assert.equal(providers[0].id, 'json');
+  assert.ok(providers[0].def.tokenizer.root.some(rule => rule[1] === 'string.key'));
+});
