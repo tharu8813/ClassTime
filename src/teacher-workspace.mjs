@@ -793,7 +793,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         { label: '워크스페이스 열기', run: () => controls.children[1].dispatchEvent(new Event('click')) }
       ] },
       { label: '보기', items: [
-        { label: '명령 팔레트', shortcut: 'Ctrl+Shift+P', run: () => ide.openPalette() },
+        { label: '명령 팔레트', shortcutKey: 'palette', shortcut: 'Ctrl+Shift+P', run: () => ide.openPalette() },
         { label: '실행 환경 관리', run: () => openAppSettings({ role: 'teacher', focus: 'runtime' }) }
       ] }
     ]);
@@ -1117,23 +1117,23 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           { label: '새 워크스페이스', run: () => controls.children[0].dispatchEvent(new Event('click')) },
           { label: '워크스페이스 열기', run: () => controls.children[1].dispatchEvent(new Event('click')) },
           { separator: true },
-          { label: '지금 저장', shortcut: 'Ctrl+S', run: saveNow },
+          { label: '지금 저장', shortcutKey: 'save', shortcut: 'Ctrl+S', run: saveNow },
           { label: '별도 폴더에 백업', run: backup },
           { label: '기존 수업 이관', run: importLegacy },
           { separator: true },
           { label: '저장 이력 · 복원', run: showHistory }
         ] },
         { label: '실행', icon: 'play', items: [
-          { label: '코드 실행', shortcut: 'F5', run: () => runners.run?.() },
-          { label: '교사 테스트로 채점', shortcut: 'Ctrl+Enter', run: () => runners.check?.() },
-          { label: '실행 중지', shortcut: 'Shift+F5', run: () => api.invoke('workspace:stop') },
+          { label: '코드 실행', shortcutKey: 'run', shortcut: 'F5', run: () => runners.run?.() },
+          { label: '교사 테스트로 채점', shortcutKey: 'check', shortcut: 'Ctrl+Enter', run: () => runners.check?.() },
+          { label: '실행 중지', shortcutKey: 'stop', shortcut: 'Shift+F5', run: () => api.invoke('workspace:stop') },
           { separator: true },
           { label: '실행 환경 관리…', run: () => openAppSettings({ role: 'teacher', focus: 'runtime' }) }
         ] },
         { label: '보기', icon: 'panel', items: [
           { label: '탐색기 표시/숨기기', shortcut: 'Ctrl+B', run: ide.toggleSidebar },
           { label: '패널 표시/숨기기', shortcut: 'Ctrl+J', run: ide.togglePanel },
-          { label: '명령 팔레트', shortcut: 'Ctrl+Shift+P', run: () => ide.openPalette() },
+          { label: '명령 팔레트', shortcutKey: 'palette', shortcut: 'Ctrl+Shift+P', run: () => ide.openPalette() },
           { label: '패널 좌우 이동', run: () => { ide.dockSidebar(ide.settings.panelSide === 'left' ? 'right' : 'left'); render(); } },
           { separator: true },
           { label: '문제 작성', icon: 'book', run: () => showSection('details') },

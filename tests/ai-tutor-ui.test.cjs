@@ -247,7 +247,10 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
   assert.ok(find(panel, node => node.attributes['aria-label'] === '대화 목록'));
   assert.ok(find(panel, node => node.attributes['aria-label'] === '새 대화'));
   const composer = find(panel, node => typeof node.className === 'string' && node.className.includes('aia-composer'));
-  assert.equal(composer.children.at(-1), find(composer, node => node.className === 'aia-context'));
+  const usageDetails = composer.children.at(-1);
+  assert.equal(usageDetails.tag, 'details');
+  assert.ok(!usageDetails.open);
+  assert.equal(usageDetails.children.at(-1), find(composer, node => node.className === 'aia-context'));
   const problemContext = find(panel, node => node.className === 'aia-tutor-context');
   assert.equal(problemContext.tag, 'div');
   assert.equal(problemContext.children.length, 1);

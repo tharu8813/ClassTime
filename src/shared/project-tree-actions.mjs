@@ -131,8 +131,9 @@ export function attachTreeActions(host, { language, operations, containers, reve
     // Keep the popup in the tree: rebuilding the view also disposes stale menus.
     host.append(popup);
     const rect = row.getBoundingClientRect();
-    const x = event.type === 'contextmenu' ? event.clientX : rect.right;
-    const y = event.type === 'contextmenu' ? event.clientY : rect.bottom;
+    const pointer = event.type === 'contextmenu' && (event.clientX !== 0 || event.clientY !== 0);
+    const x = pointer ? event.clientX : rect.right;
+    const y = pointer ? event.clientY : rect.bottom;
     popup.style.left = Math.max(4, Math.min(x, window.innerWidth - popup.offsetWidth - 4)) + 'px';
     popup.style.top = Math.max(4, Math.min(y, window.innerHeight - popup.offsetHeight - 4)) + 'px';
     popup.addEventListener('keydown', e => {
@@ -149,7 +150,7 @@ export function attachTreeActions(host, { language, operations, containers, reve
     if (operations.restricted && target.kind !== 'file') return;
     row.addEventListener('contextmenu', e => showMenu(row, label, target, e));
     row.addEventListener('keydown', e => {
-      if (e.target.tagName === 'INPUT') return;
+      if (e.target !== row || e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
       if (e.key === 'F2' && target.path && operations.canRename?.(target) !== false) { e.preventDefault(); e.stopPropagation(); editName(row, label, target.path.split('/').at(-1), target.kind === 'folder', v => operations.rename(target, v)); }
       if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) showMenu(row, label, target, e);
     });

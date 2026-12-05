@@ -189,7 +189,14 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
       const model = monaco.editor.createModel(file.content, fileLanguage(file, language));
       models.set(file.id, model);
       disposables.push(model.onDidChangeContent(() => {
-        file.content = model.getValue(); sourceDiagnostics(file);
+        file.content = model.getValue();
+        // A compiler result describes the previous project snapshot, including dependent files.
+        if (markers.size) {
+          markers.clear();
+          for (const model of models.values()) monaco.editor.setModelMarkers(model, 'classtime-compiler', []);
+          shell?.setStatus?.('diagnostics', '컴파일 진단 갱신 필요', { side: 'left' });
+        }
+        sourceDiagnostics(file);
         onCodeSelection?.(null, file.path);
         if (!applying) onChange(file);
         if (file.path.endsWith('.java')) javaLsp?.update?.(javaProject);
@@ -692,8 +699,9 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
       const check = toolbarKeys.find(entry => entry.command === 'check');
       if (check) { check.caption.textContent = label; updateToolbarKeys(); }
     },
-    setMarkers: (fileId, markers) => {
-      if (models.has(fileId)) monaco.editor.setModelMarkers(models.get(fileId), 'classtime-compiler', markers);
+    setMarkers: (fileId, items) => {
+      if (items.length) markers.set(fileId, items); else markers.delete(fileId);
+      if (models.has(fileId)) monaco.editor.setModelMarkers(models.get(fileId), 'classtime-compiler', items);
     }, setDiagnostics(result) {
     markers.clear();
     const details = result.details || [result];
@@ -730,8 +738,11 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   reveal(filePath, line, column = 1) {
     const file = problem.files.find(f => f.path === filePath); if (!file) return false;
     select(file);
-    editor.setPosition?.({ lineNumber: line, column: Math.max(1, column) });
-    editor.revealLineInCenter?.(line);
+    const model = editor.getModel();
+    const safeLine = Math.max(1, Math.min(model?.getLineCount?.() ?? Number.MAX_SAFE_INTEGER, Number.isFinite(line) ? Math.trunc(line) : 1));
+    const safeColumn = Math.max(1, Math.min(model?.getLineMaxColumn?.(safeLine) ?? Number.MAX_SAFE_INTEGER, Number.isFinite(column) ? Math.trunc(column) : 1));
+    editor.setPosition?.({ lineNumber: safeLine, column: safeColumn });
+    editor.revealLineInCenter?.(safeLine);
     editor.focus?.();
     return true;
   }, dispose() {

@@ -79,3 +79,23 @@ test('행 전체에서 드래그를 시작하고 대상 폴더에 드롭하면 �
   row.dispatchEvent(makeEvent('dragend'));
   assert.equal(row.classList.contains('reorder-source'),false);
 });
+
+test('편집 가능한 프로젝트 루트는 Enter와 Space로 선택할 수 있고 IME 입력은 무시한다', async t => {
+  const original = global.document;
+  t.after(() => { global.document = original; });
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag) };
+  const { createProjectTree } = await import('../src/shared/project-tree.mjs');
+  const host = new Element('div'), selected = [];
+  createProjectTree(host, { title: 'Project', language: 'java', files: [], folders: ['model'], selectedFolder: 'model', onFolder: path => selected.push(path), onFile(){}, operations: {} });
+  const root = host.querySelector('.project-root-label');
+  assert.equal(root.attributes.role, 'button');
+  assert.equal(root.tabIndex, 0);
+  root.dispatchEvent(makeEvent('keydown', { key: 'Enter', isComposing: true }));
+  assert.deepEqual(selected, ['model']);
+  for (const key of ['Enter', ' ']) {
+    const event = makeEvent('keydown', { key });
+    root.dispatchEvent(event);
+    assert.equal(event.defaultPrevented, true);
+  }
+  assert.deepEqual(selected, ['model', '', '']);
+});
