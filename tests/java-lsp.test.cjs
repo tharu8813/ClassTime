@@ -108,3 +108,65 @@ test('실제 JDT LS가 여러 Java 소스를 함께 진단하고 인터페이스
   await server.open({ project: 'next', files: [{ path: wrongPath, content: main }, files[1]] });
   await checkDiagnostics('next', wrongPath, errors => errors.some(item => String(item.code) === '16777541'));
 });
+
+test('Java 언어 서버 시작 전에 두 소스 루트와 실제 소스를 준비하고 오래된 분석용 파일을 제거한다', async t => {
+  const fs = require('node:fs/promises');
+  const { JavaLanguageServer } = require('../core/java-language-server.cjs');
+  const userData = await fs.mkdtemp(path.join(require('node:os').tmpdir(), 'classtime-jdt-roots-'));
+  const server = new JavaLanguageServer({ userData, projectPath: path.join(__dirname, '..') });
+  t.after(() => fs.rm(userData, { recursive: true, force: true, maxRetries: 5 }));
+  const main = 'import java.util.Scanner;\npublic class Main {}';
+  const old = path.join(server.workspace, 'sources', 'swap', 'Old.java');
+  await fs.mkdir(path.dirname(old), { recursive: true });
+  await fs.writeFile(old, 'class Old {}');
+  const roots = ['sources/main', 'sources/swap'];
+  const layout = { sourcePaths: roots, documents: [{ location: 'sources/main/Main.java', content: main }] };
+  await server.prepareSourceCache(layout);
+  for (const root of roots) assert.ok((await fs.stat(path.join(server.workspace, root))).isDirectory());
+  assert.equal(await fs.readFile(path.join(server.workspace, 'sources/main/Main.java'), 'utf8'), main);
+  await assert.rejects(fs.access(old), { code: 'ENOENT' });
+  assert.deepEqual(server.settings.java.project.sourcePaths, roots);
+  // A subsequent sync must not replace the already registered roots.
+  await fs.writeFile(old, 'class Old {}');
+  await server.prepareSourceCache(layout);
+  assert.equal(await fs.readFile(old, 'utf8'), 'class Old {}');
+});
+
+test('실제 JDT LS에서 기본 패키지 Scanner 코드와 문제 전환 후 문법 오류를 정상 진단한다', { timeout: 45000 }, async t => {
+  const fs = require('node:fs/promises');
+  const { JavaLanguageServer } = require('../core/java-language-server.cjs');
+  const userData = await fs.mkdtemp(path.join(require('node:os').tmpdir(), 'classtime-jdt-default-package-'));
+  const server = new JavaLanguageServer({ userData, projectPath: path.join(__dirname, '..') });
+  t.after(async () => {
+    server.stop();
+    await fs.rm(userData, { recursive: true, force: true, maxRetries: 5 });
+  });
+  if (!server.status().available) { t.skip('JDT LS와 JDK 25+가 필요합니다.'); return; }
+  const content = [
+    'import java.util.Scanner;',
+    'public class Main {',
+    '  public static void main(String[] args) {',
+    '    Scanner sc = new Scanner(System.in);',
+    '    int age = sc.nextInt();',
+    '  }',
+    '}'
+  ].join('\n');
+  const diagnostics = [];
+  server.on('diagnostics', event => diagnostics.push(event));
+  async function check(project, predicate) {
+    for (let i = 0; i < 100; i++) {
+      const latest = diagnostics.findLast(item => item.project === project && item.path === 'Main.java');
+      if (latest && predicate(latest.diagnostics.filter(item => item.severity === 1))) return;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    assert.fail(JSON.stringify(diagnostics));
+  }
+  for (const project of ['first', 'second', 'third']) {
+    diagnostics.length = 0;
+    assert.equal((await server.open({ project, files: [{ path: 'Main.java', content }], libraries: [] })).ready, true);
+    await check(project, errors => errors.length === 0);
+  }
+  diagnostics.length = 0;
+  await server.open({ project: 'third', files: [{ path: 'Main.java', content: content.replace('sc.nextInt();', 'sc.nextInt()') }] });
+  await check('third', errors => errors.length > 0 && errors.every(item => !/declared package|expected package/i.test(item.message)));
+});
