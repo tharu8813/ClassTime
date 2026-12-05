@@ -1,6 +1,7 @@
 'use strict';
 const { DatabaseSync } = require('node:sqlite');
 const { createHash } = require('node:crypto');
+const fs = require('node:fs');
 const { normalizeWorkspace } = require('./workspace.cjs');
 const { backupPath } = require('./workspace-files.cjs');
 // SQLite aborts the transaction itself on errors such as a full disk, and a ROLLBACK
@@ -8,7 +9,6 @@ const { backupPath } = require('./workspace-files.cjs');
 function rollback(db) { try { db.exec('ROLLBACK'); } catch { /* already rolled back */ } }
 
 const APPLICATION_ID = 0x43545753; // CTWS, a teacher's local database, never a student package.
-const AUTOSAVE_WINDOW_MS = 120_000;
 const KEEP_REVISIONS = 80;
 const hash = text => createHash('sha256').update(text).digest('hex');
 // Drop JAR payloads before parsing so a history view does not materialize multi-megabyte libraries.
@@ -135,22 +135,14 @@ class WorkspaceStore {
       }
       const digest = hash(document);
       const outline = JSON.stringify(outlineFromDocument(document));
-      // Typing bursts reuse the open autosave instead of copying the whole workspace every pause.
-      // created_at stays put, so the next autosave after the window starts a new revision.
-      const reuse = reason === 'autosave' && current?.reason === 'autosave' && Date.now() - Date.parse(current.created_at) < AUTOSAVE_WINDOW_MS;
-      let revision;
-      if (reuse) {
-        revision = current.revision;
-        this.db.prepare('UPDATE revisions SET document = ?, digest = ?, outline = ? WHERE revision = ?').run(document, digest, outline, revision);
-      } else {
-        const inserted = this.db.prepare('INSERT INTO revisions(workspace_id, document, digest, created_at, reason, outline) VALUES (?, ?, ?, ?, ?, ?)')
-          .run(workspace.id, document, digest, new Date().toISOString(), reason, outline);
-        revision = Number(inserted.lastInsertRowid);
-        this.db.prepare('INSERT INTO current VALUES(1, ?) ON CONFLICT(singleton) DO UPDATE SET revision = excluded.revision').run(revision);
-      }
+      // Revision doubles as the optimistic concurrency token: never reuse it for changed bytes.
+      const inserted = this.db.prepare('INSERT INTO revisions(workspace_id, document, digest, created_at, reason, outline) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(workspace.id, document, digest, new Date().toISOString(), reason, outline);
+      const revision = Number(inserted.lastInsertRowid);
+      this.db.prepare('INSERT INTO current VALUES(1, ?) ON CONFLICT(singleton) DO UPDATE SET revision = excluded.revision').run(revision);
       this.db.exec('COMMIT');
       try {
-        if (!reuse) this.pruneRevisions();
+        this.pruneRevisions();
       } catch { /* a committed save stays committed if old revisions cannot be pruned */ }
       return { workspace: JSON.parse(document), revision };
     } catch (error) { rollback(this.db); throw error; }
@@ -169,11 +161,35 @@ class WorkspaceStore {
     const previous = this.decode(this.db.prepare('SELECT * FROM revisions WHERE revision = ?').get(revision));
     return this.save(previous.workspace, expectedRevision, `restore:${revision}`);
   }
+  validateIntegrity() {
+    const problems = this.db.prepare('PRAGMA quick_check').all();
+    if (problems.length !== 1 || problems[0].quick_check !== 'ok' || this.db.prepare('PRAGMA foreign_key_check').all().length) {
+      throw new Error('워크스페이스 DB 무결성 검사 실패');
+    }
+    this.load();
+    for (const row of this.db.prepare('SELECT revision, document, digest FROM revisions').iterate()) {
+      if (hash(row.document) !== row.digest) throw new Error('워크스페이스 이력이 손상되었습니다.');
+    }
+    if (this.db.prepare("SELECT name FROM sqlite_master WHERE name = 'deployments' AND type = 'table'").get()) {
+      for (const row of this.db.prepare('SELECT document, digest FROM deployments').iterate()) {
+        if (hash(row.document) !== row.digest) throw new Error('워크스페이스 배포 이력이 손상되었습니다.');
+      }
+    }
+    return true;
+  }
   backup(directory) {
     this.load();
     const destination = backupPath(this.filename, directory);
-    this.db.prepare('VACUUM INTO ?').run(destination);
-    return destination;
+    const temporary = destination + '.partial';
+    try {
+      this.db.prepare('VACUUM INTO ?').run(temporary);
+      const copy = new WorkspaceStore(temporary);
+      try { copy.validateIntegrity(); } finally { copy.close(); }
+      const fd = fs.openSync(temporary, 'r+');
+      try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+      fs.renameSync(temporary, destination);
+      return destination;
+    } finally { fs.rmSync(temporary, { force: true }); }
   }
   recordDeployment(manifest) {
     const current = this.load(), document = JSON.stringify(current.workspace);

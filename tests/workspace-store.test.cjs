@@ -30,18 +30,16 @@ test('생성·저장·재열기, 무변경 저장은 새 백업을 만들지 않
     assert.equal(s.history().length, 2);
   });
 });
-test('자동 저장은 2분 동안 같은 리비전을 덮어 쓰고, 그 이후에는 새 리비전을 만든다', t => {
+test('자동 저장은 매 변경마다 충돌 검사용 리비전을 새로 발급한다', t => {
   const { filename, state } = setup(t);
   updateWorkspace(filename, s => {
-    let rev = state.revision;
-    for (let i = 0; i < 3; i++) rev = s.save({ ...state.workspace, title: `자동 ${i}` }, rev, 'autosave').revision;
-    assert.equal(rev, 2);
-    assert.equal(s.history().length, 2);
+    const first = s.save({ ...state.workspace, title: '자동 1' }, state.revision, 'autosave');
+    const stale = s.load();
+    const next = s.save({ ...first.workspace, title: '자동 2' }, first.revision, 'autosave');
+    assert.notEqual(next.revision, stale.revision);
+    assert.throws(() => s.save({ ...stale.workspace, title: '덮어쓰기' }, stale.revision, 'autosave'), /다른 창/);
     assert.equal(s.load().workspace.title, '자동 2');
-    s.db.prepare(`UPDATE revisions SET created_at = ? WHERE reason = 'autosave'`).run(new Date(Date.now() - 180_000).toISOString());
-    const next = s.save({ ...state.workspace, title: '이후' }, rev, 'autosave');
-    assert.equal(next.revision, 3);
-    assert.equal(s.history().length, 3);
+    assert.equal(s.save(next.workspace, next.revision, 'autosave').revision, next.revision);
   });
 });
 test('저장 이력과 소스 사본은 최근 80개만 남긴다', t => {
@@ -169,4 +167,16 @@ test('AI 복원 지점은 자동 저장을 고정하고 각 변경 직전 상태
     assert.equal(restoredFirst.workspace.title, '직접 수정');
     assert.equal(store.restore(saved.revision, restoredFirst.revision).workspace.title, '이후 직접 수정');
   });
+});
+
+test('손상된 과거 리비전은 검증된 백업으로 공개하지 않는다', t => {
+  const { filename, state } = setup(t);
+  const dir = path.join(path.dirname(filename), 'backups');
+  updateWorkspace(filename, s => s.save({ ...state.workspace, title: '새 작업' }, state.revision));
+  const db = new DatabaseSync(filename);
+  db.exec("UPDATE revisions SET document = '{}' WHERE revision = 1"); db.close();
+  const store = new WorkspaceStore(filename);
+  try { assert.throws(() => store.backup(dir), /손상/); } finally { store.close(); }
+  assert.deepEqual(fs.readdirSync(dir), []);
+  assert.equal(openWorkspace(filename).workspace.title, '새 작업');
 });
