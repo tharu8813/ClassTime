@@ -8,6 +8,16 @@ export function authoringPolicy(host, target, inherited, changed, language, { li
   const fallback = { ...PROGRAM_DEFAULTS, ...inherited };
   // One note for the whole group instead of "· 빈 값은 상속" after every label; each empty field shows the value it inherits.
   host.append(el('p', 'small-muted policy-inherit-note', '비워 두면 회색으로 보이는 값(상위 설정 또는 프로그램 기본값)을 그대로 씁니다.'));
+  // The normal teaching policy stays visible. Runtime and compiler tuning is opt-in.
+  // Quiz problems have no runtime, so they do not get an empty advanced section.
+  const advanced = language === 'quiz' ? null : el('details', 'policy-advanced');
+  const advancedGrid = advanced ? el('div', 'policy-advanced-grid') : null;
+  if (advanced) {
+    const summary = el('summary', 'policy-advanced-summary', '고급 설정');
+    advanced.append(summary, el('p', 'small-muted policy-advanced-note', '실행 환경, 시간·메모리 제한, 출력 비교 등 세부 채점 조건을 설정합니다. 필요한 경우에만 변경하세요.'), advancedGrid);
+  }
+  const advancedKeys = new Set(['javaVersion', 'timeLimitMs', 'memoryMb', 'runCpuSeconds', 'comparison']);
+  const destination = key => advancedKeys.has(key) && advancedGrid ? advancedGrid : host;
   const numeric = [['attemptLimit', '정답 확인 횟수', 0, 1000], ['javaVersion', 'Java 소스 버전', 8, 99],
     ['passPercent', '통과 기준 (%)', 1, 100], ['timeLimitMs', '채점 시간 제한 (ms)', 100, 60000],
     ['memoryMb', '메모리 제한 (MB)', 32, 1024], ['runCpuSeconds', '[실행] CPU 시간 제한 (초)', 1, 600]];
@@ -18,11 +28,11 @@ export function authoringPolicy(host, target, inherited, changed, language, { li
     field.input.type = 'number'; field.input.min = min; field.input.max = max; field.input.step = '1';
     field.input.placeholder = fallback[key] === undefined ? '설치된 Java 기준' : `${fallback[key]} (상속)`;
     if (key === 'runCpuSeconds') field.input.title = '학생이 [실행] 버튼으로 시작한 프로그램의 CPU 사용 시간을 제한합니다. 입력 대기 시간은 제외됩니다.';
-    field.input.addEventListener(live ? 'input' : 'change', () => { if (field.input.value === '') delete target.settings[key]; else target.settings[key] = Number(field.input.value); changed(); }); host.append(field.wrap);
+    field.input.addEventListener(live ? 'input' : 'change', () => { if (field.input.value === '') delete target.settings[key]; else target.settings[key] = Number(field.input.value); changed(); }); destination(key).append(field.wrap);
   }
   if (!language || language === 'java') {
     const main = labeled('Java 실행 클래스', target.settings.mainClass ?? ''); main.input.placeholder = `${fallback.mainClass || 'Main'} (상속)`;
-    main.input.addEventListener(live ? 'input' : 'change', () => { if (main.input.value) target.settings.mainClass = main.input.value; else delete target.settings.mainClass; changed(); }); host.append(main.wrap);
+    main.input.addEventListener(live ? 'input' : 'change', () => { if (main.input.value) target.settings.mainClass = main.input.value; else delete target.settings.mainClass; changed(); }); advancedGrid.append(main.wrap);
   }
   for (const [key, title, options] of [
     ['exhaustionAction', '확인 소진 후', [['auto', '자동 이동'], ['manual', '수동 이동'], ['practice', '계속 연습']]],
@@ -37,6 +47,7 @@ export function authoringPolicy(host, target, inherited, changed, language, { li
     for (const [value, label] of [['', `상속 (${inheritedLabel})`], ...options]) { const option = el('option', '', label); option.value = value; select.append(option); }
     select.value = target.settings[key] === undefined ? '' : String(target.settings[key]);
     select.addEventListener('change', () => { if (!select.value) delete target.settings[key]; else target.settings[key] = ['partialCredit', 'unlockOnExhaustion'].includes(key) ? select.value === 'true' : select.value; changed(); });
-    field.append(select); host.append(field);
+    field.append(select); destination(key).append(field);
   }
+  if (advanced) host.append(advanced);
 }
