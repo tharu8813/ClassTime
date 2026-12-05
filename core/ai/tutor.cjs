@@ -58,7 +58,7 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
     };
     onProgress(loading ? '로컬 AI 모델을 불러오는 중…' : writing);
     const result = await runModel(service, target, {
-      system: guard.tutorSystemPrompt(context, canFocus),
+      system: guard.tutorSystemPrompt(context, canFocus, item.problem.aiTutorGuidance),
       messages: feedback ? [...messages, { role: 'user', content: '[ClassTime 재작성 요청] ' + feedback + ' 정답은 제외하고 질문에 직접 도움이 되는 새로운 힌트를 작성하세요.' }] : messages,
       schema: canFocus ? guard.CODE_REPLY_SCHEMA : null, maxTokens: 8000, signal,
       onStreamStart: modelReady,
