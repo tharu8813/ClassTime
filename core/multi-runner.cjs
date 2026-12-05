@@ -5,7 +5,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { TextDecoder } = require('node:util');
-const { compareOutput } = require('./formats.cjs');
+const { compareOutput } = require('./runtime/grading-rules.cjs');
+const { succeeded } = require('./runtime/process-outcome.cjs');
 const { LANGUAGES } = require('./course-v2.cjs');
 
 const TIME_LIMIT = 5000, COMPILE_LIMIT = 30000, OUTPUT_LIMIT = 65536;
@@ -176,7 +177,7 @@ async function gradeCode({ language, code, tests, toolchains = {} }) {
     const details = [];
     for (let i = 0; i < tests.length; i++) {
       const r = await runBinary(prep.launch, prep.args, prep.dir, tests[i].input);
-      const passed = r.exitCode === 0 && !r.error && !r.timedOut && !r.overflow && compareOutput(r.stdout, tests[i].expectedOutput);
+      const passed = succeeded(r) && compareOutput(r.stdout, tests[i].expectedOutput);
       details.push({ number: i + 1, passed, stage: 'run', ...r, expectedOutput: tests[i].expectedOutput });
     }
     return { passed: details.every(d => d.passed), details };
