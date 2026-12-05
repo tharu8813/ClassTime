@@ -2,6 +2,7 @@
 const cloudflare = require('./cloudflare.cjs');
 const cli = require('./cli.cjs');
 const { protectRequest } = require('./request-privacy.cjs');
+const { modelCapabilities, withUsage } = require('./model-contract.cjs');
 // AI providers for ClassTime's optional AI features (docs/AI_ASSIST.md). Only the main process calls these: pages
 // never see credentials and never reach the network (electron/main.cjs configureOffline). Each call is user-started.
 //
@@ -255,13 +256,13 @@ async function anthropicComplete({ apiKey, model, system, messages, schema = nul
     error.status = response.status;
     throw error;
   }
-  let text = '', finish, modelName = model;
+  let text = '', finish, modelName = model, usage;
   if (streaming) {
     const { Stream } = require('openai/core/streaming');
     let stopped = false;
     for await (const event of Stream.fromSSEResponse(response, controller)) {
-      if (event.type === 'message_start') modelName = event.message?.model || modelName;
-      if (event.type === 'message_delta') finish = event.delta?.stop_reason || finish;
+      if (event.type === 'message_start') { modelName = event.message?.model || modelName; usage = { ...event.message?.usage }; }
+      if (event.type === 'message_delta') { finish = event.delta?.stop_reason || finish; usage = { ...usage, ...event.usage }; }
       if (event.type === 'message_stop') stopped = true;
       const block = event.type === 'content_block_start' && event.content_block?.type === 'text' ? event.content_block
         : event.type === 'content_block_delta' && event.delta?.type === 'text_delta' ? event.delta : null;
@@ -272,13 +273,14 @@ async function anthropicComplete({ apiKey, model, system, messages, schema = nul
   } else {
     const data = await response.json();
     finish = data.stop_reason;
+    usage = data.usage;
     modelName = data.model || model;
     text = (data.content || []).filter(block => block.type === 'text').map(block => block.text).join('');
   }
   if (finish === 'refusal') return { text: '', json: null, model: modelName, refused: true };
   if (!text.trim()) throw Object.assign(new Error('Claude 응답 본문이 비어 있습니다.'), { code: 'EMPTY_RESPONSE' });
   if (finish === 'max_tokens' && schema) throw Object.assign(new Error('출력 토큰 한도에 도달했습니다. 요청을 나누어 주세요.'), { code: 'OUTPUT_LIMIT' });
-  return { text, json: schema ? parseJson(text) : null, model: modelName, refused: false };
+  return withUsage({ text, json: schema ? parseJson(text) : null, model: modelName, refused: false }, usage);
 }
 
 /**
@@ -290,7 +292,7 @@ async function complete({ provider, apiKey, accountId, model, effort = 'high', s
   if (!isProvider(provider)) throw new Error('지원하지 않는 AI 서비스입니다.');
   const info = PROVIDERS[provider];
   ({ system, messages } = protectRequest({ system, messages }));
-  if (tools?.length && (info.kind === 'cli' || provider === 'anthropic' || provider === 'cloudflare')) {
+  if (tools?.length && modelCapabilities(provider, model).nativeToolCalling === 'unsupported-by-adapter') {
     throw Object.assign(new Error('이 연결 방식에서는 네이티브 도구 호출이 지원되지 않습니다. Clio 구조화 응답을 사용하세요.'), { code: 'UNSUPPORTED_TOOL_CALLING' });
   }
   if (info.kind === 'cli') {
@@ -351,13 +353,14 @@ async function complete({ provider, apiKey, accountId, model, effort = 'high', s
     }
     if (typeof onText === 'function') {
       const stream = await request(true);
-      let buffer = '', finish = '', modelName = model, refused = false, toolCalls = [];
+      let buffer = '', finish = '', modelName = model, refused = false, toolCalls = [], usage;
       for await (const chunk of stream) {
         signal?.throwIfAborted();
         if (chunk?.error) { const error = new Error(chunk.error.message || '스트림 오류'); error.code = chunk.error.code || chunk.error.status; throw error; }
         onStreamStart?.();
         onStreamStart = null;
         modelName = chunk.model || modelName;
+        if (chunk.usage) usage = chunk.usage;
         const choice = chunk.choices?.[0];
         if (choice?.delta?.refusal) refused = true;
         const delta = visibleText(choice?.delta?.content);
@@ -369,7 +372,7 @@ async function complete({ provider, apiKey, accountId, model, effort = 'high', s
       if (finish === 'length' && schema) throw new Error('AI 응답이 너무 길어 중간에 끊겼습니다. 요청을 더 작게 나누어 보세요.');
       toolCalls = toolCalls.filter(call => call?.name);
       if (!buffer.trim() && !toolCalls.length) throw Object.assign(new Error(`답변 본문 없이 스트림이 종료되었습니다 (종료 사유: ${finish || '없음'}).`), { code: 'EMPTY_RESPONSE' });
-      return { text: buffer, json: schema && (buffer.trim() || !toolCalls.length) ? parseJson(buffer) : null, model: modelName, refused: false, toolCalls };
+      return withUsage({ text: buffer, json: schema && (buffer.trim() || !toolCalls.length) ? parseJson(buffer) : null, model: modelName, refused: false, toolCalls }, usage);
     }
     const response = await request(false);
     const choice = response.choices?.[0];
@@ -378,7 +381,7 @@ async function complete({ provider, apiKey, accountId, model, effort = 'high', s
     if (choice?.finish_reason === 'length' && schema) throw new Error('AI 응답이 너무 길어 중간에 끊겼습니다. 요청을 더 작게 나누어 보세요.');
     const toolCalls = normalizeToolCalls(choice?.message?.tool_calls);
     if (!text.trim() && !toolCalls.length) throw Object.assign(new Error(`답변 본문 없이 종료되었습니다 (종료 사유: ${choice?.finish_reason || '없음'}).`), { code: 'EMPTY_RESPONSE' });
-    return { text, json: schema && (text.trim() || !toolCalls.length) ? parseJson(text) : null, model: response.model, refused: false, toolCalls };
+    return withUsage({ text, json: schema && (text.trim() || !toolCalls.length) ? parseJson(text) : null, model: response.model || model, refused: false, toolCalls }, response.usage);
   } catch (error) {
     if (error?.classtime) throw error;
     throw friendlyError(provider, error, apiKey);
@@ -486,4 +489,4 @@ async function listAnthropicModels(apiKey, fetchImpl = fetch) {
 }
 
 module.exports = { PROVIDERS, CATEGORIES, FREE_LABELS, EFFORTS, EFFORT_IDS, OLLAMA_DEFAULT_BASE, defaultModels,
-  isProvider, categoryOf, isFreeRouterModel, geminiFree, geminiLabel, sortGeminiModels, checkModel, checkEffort, complete, listModels, parseJson, friendlyError, safeDiagnostic, mergeToolCalls };
+  isProvider, categoryOf, isFreeRouterModel, geminiFree, geminiLabel, sortGeminiModels, checkModel, checkEffort, complete, listModels, parseJson, friendlyError, safeDiagnostic, mergeToolCalls, modelCapabilities };
