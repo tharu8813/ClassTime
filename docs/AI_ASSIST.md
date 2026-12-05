@@ -14,7 +14,7 @@ AI 요청은 사람이 버튼을 눌렀을 때만 메인 프로세스에서 시�
 | Gemini CLI (`gemini-cli`) | 로컬에 Gemini CLI 설치 및 지원되는 조직용 인증 설정 | `gemini` 비대화형 실행 |
 | GitHub Copilot CLI (`github-copilot-cli`) | 로컬에 Copilot CLI 설치 및 GitHub 계정 로그인 | `copilot` 비대화형 실행 |
 | ChatGPT 요금제 (`chatgpt`) | OpenAI 공식 **Sign in with ChatGPT** (OAuth 코드 + PKCE S256, 시스템 브라우저) | Responses API (공식 `openai` SDK, `store:false`, 스트리밍) |
-| OpenRouter 무료 (`openrouter`) | OpenRouter 공식 OAuth 코드 + PKCE S256 (만 18세 이상 교사 전용) | OpenRouter의 OpenAI 호환 Chat Completions, `:free` 모델만 |
+| OpenRouter 무료 (`openrouter`) | OpenRouter 공식 OAuth 코드 + PKCE S256 (만 18세 이상 사용자) | OpenRouter의 OpenAI 호환 Chat Completions, `:free` 모델만 |
 | Cloudflare Workers AI (`cloudflare`) | 개인 Account ID 및 API Token | 공식 Workers AI REST API |
 | OpenAI API (`openai`) | OpenAI API 키 | OpenAI Chat Completions |
 | Claude API (`anthropic`) | Anthropic API 키 | Anthropic 공식 Messages API |
@@ -44,9 +44,9 @@ Gemini CLI의 개인 Google 계정 로그인 지원은 종료됐습니다. 현�
 
 ### Google AI Studio API 키
 
-[Google AI Studio API 키 페이지](https://aistudio.google.com/apikey)에서 키를 발급한 뒤 **교사용 앱 설정 → 클리오 AI → API 키 → Google AI Studio**에 붙여 넣으세요. 키를 확인해 해당 계정에서 사용할 수 있는 Gemini 모델 목록을 불러옵니다. 키와 기본 설정은 사람별 프로필에 저장되며, 이용량·무료 할당량·초과 요금은 Google 계정과 정책에 따릅니다. 학생용 앱에서는 Google AI Studio의 Gemini API 연결을 제공하지 않습니다. [Gemini API 약관](https://ai.google.dev/gemini-api/terms)
+[Google AI Studio API 키 페이지](https://aistudio.google.com/apikey)에서 키를 발급한 뒤 **앱 설정 → 클리오 AI → API 키 → Google AI Studio**에 붙여 넣으세요. 키를 확인해 해당 계정에서 사용할 수 있는 Gemini 모델 목록을 불러옵니다. 키와 기본 설정은 사람별 프로필에 저장되며, 이용량·무료 할당량·초과 요금은 Google 계정과 정책에 따릅니다. 교사·학생 모두 서비스가 표시됩니다. 학생은 연결 시 만 18세 이상 및 이용 조건을 확인해야 합니다. Gemini API는 미성년자가 접근할 가능성이 있는 배포 환경에서는 사용하지 마세요. 자기 확인만으로 배포 약관 준수가 보장되지는 않습니다. [Gemini API 약관](https://ai.google.dev/gemini-api/terms)
 
-OpenRouter는 만 18세 이상 교사용입니다. **앱 설정 > 클리오 AI > OpenRouter로 연결**을 눌러 브라우저에서 로그인하고 동의하면 키가 자동으로 발급되며, 앱의 보호 저장소에 보관됩니다. 기본값 `openrouter/free`로 무료 모델을 자동 선택하거나 모델 목록에서 `:free` 모델을 고를 수 있습니다. 무료 사용량 한도는 OpenRouter 계정에 적용됩니다. [연결 해제]는 이 PC의 키를 지웁니다. 발급된 키 자체는 [OpenRouter 키 관리](https://openrouter.ai/keys)에서 제거할 수 있습니다.
+OpenRouter는 만 18세 이상 교사와 학생이 연결할 수 있습니다. 학생 프로필은 연결 전 이용 자격을 확인합니다. **앱 설정 > 클리오 AI > OpenRouter로 연결**을 눌러 브라우저에서 로그인하고 동의하면 키가 자동으로 발급되며, 앱의 보호 저장소에 보관됩니다. 기본값 `openrouter/free`로 무료 모델을 자동 선택하거나 모델 목록에서 `:free` 모델을 고를 수 있습니다. 무료 사용량 한도는 OpenRouter 계정에 적용됩니다. [연결 해제]는 이 PC의 키를 지웁니다. 발급된 키 자체는 [OpenRouter 키 관리](https://openrouter.ai/keys)에서 제거할 수 있습니다.
 
 ### 개인 Cloudflare Workers AI 연결
 

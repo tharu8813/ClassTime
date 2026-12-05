@@ -43,9 +43,15 @@ test('OpenRouter: 교사 계정의 키를 보호하고 무료 모델만 호출�
   await assert.rejects(reloaded.run({ ...target, model: 'openai/gpt-5' }, request), /무료 모델/);
   assert.equal(calls.length, 1);
 
-  const student = createAiService({ userData, safeStorage, role: 'student' });
-  assert.equal(student.status().providers.some(p => p.id === 'openrouter'), false);
-  await assert.rejects(student.openrouterLogin(), /교사용/);
+  const owner = 'student:11111111-1111-4111-8111-111111111111';
+  const studentKey = 'sk-or-v1-example-student-secret';
+  const student = createAiService({ userData, safeStorage, role: 'student', owner: () => owner, router: { signIn: async () => studentKey } });
+  assert.deepEqual(student.status().providers.map(p => p.id), teacher.status().providers.map(p => p.id));
+  assert.equal(student.status().providers.find(p => p.id === 'openrouter').loggedIn, false);
+  await assert.rejects(student.openrouterLogin(), /만 18세/);
+  assert.equal((await student.openrouterLogin({ adultConfirmed: true })).providers.find(p => p.id === 'openrouter').loggedIn, true);
+  assert.equal(student.resolve({ provider: 'openrouter' }).owner, owner);
+  assert.equal(createAiService({ userData, safeStorage, role: 'student', owner: () => owner }).status().providers.find(p => p.id === 'openrouter').loggedIn, true);
 });
 
 const codeProblem = {
@@ -181,8 +187,11 @@ test('AI 계정: 학생은 열린 학습 파일의 자기 프로필에만 계정
   assert.equal(service.status().owner, null);
   await assert.rejects(service.login({ provider: 'openai', apiKey: 'sk-example-student-api-secret' }), /수업 파일을 열고/);
   who = 'student:11111111-1111-4111-8111-111111111111';
-  assert.equal(service.status().providers.some(provider => provider.id === 'gemini'), false);
-  await assert.rejects(service.login({ provider: 'gemini', apiKey: 'AIzaSy-example-account-secret' }), /지원하지 않는/);
+  assert.equal(service.status().providers.some(provider => provider.id === 'gemini'), true);
+  await assert.rejects(service.login({ provider: 'gemini', apiKey: 'AIzaSy-example-account-secret' }), /만 18세/);
+  await service.login({ provider: 'gemini', apiKey: 'AIzaSy-example-account-secret', adultConfirmed: true });
+  assert.equal(service.status().providers.find(p => p.id === 'gemini').loggedIn, true);
+  assert.equal(service.resolve({ provider: 'gemini' }).owner, who);
   await service.login({ provider: 'openai', apiKey: 'sk-example-student-api-secret' });
   await service.setPreferences({ provider: 'openai' });
   assert.equal(service.resolve().owner, who);

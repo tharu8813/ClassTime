@@ -49,7 +49,7 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
     const details = el('details', 'ai-help');
     details.append(el('summary', '', 'AI 이용약관 및 개인정보 안내'),
       el('p', 'small-muted', '서비스별 가입 연령과 보호자 동의 요건을 확인하세요. 학교와 보호자의 안내에 따라 서비스를 선택하세요.'),
-      el('p', 'small-muted', 'Google AI Studio의 Gemini API와 OpenRouter는 제공자 약관에 따라 교사용 앱에서 연결할 수 있습니다.'),
+      el('p', 'small-muted', 'Google AI Studio의 Gemini API와 OpenRouter는 만 18세 이상만 이용할 수 있습니다. Gemini API는 미성년자가 접근할 가능성이 있는 배포 환경에서는 사용하지 마세요.'),
       el('p', 'small-muted', '온라인 서비스나 교내 서버를 이용하면 질문과 문제 내용, 첨부한 코드가 해당 서비스로 전송됩니다. 이름, 연락처, 비밀번호는 질문에 넣지 마세요. 질문과 답변은 학습 기록에 남아 선생님이 확인할 수 있습니다.'));
     terms.append(el('h4', 'settings-card-title', '학생과 보호자 안내'),
       el('p', 'small-muted', '선생님이 허용한 문제에서 AI를 쓸 수 있습니다. 연결하기 전에 서비스의 연령 기준과 개인정보 처리방침을 확인하세요.'), details);
@@ -211,14 +211,16 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
     copy.append(el('span', 'settings-row-label', provider.label), badge(provider),
       el('span', 'settings-row-hint', provider.loggedIn
         ? `연결됨 · ${provider.account.hint}${provider.account.thisRunOnly ? ' · 이번 실행에서만' : ''}`
-        : '만 18세 이상 교사용입니다. 브라우저에서 로그인하고 동의하면 무료 모델을 사용할 수 있습니다.'));
+        : '만 18세 이상 교사와 학생이 브라우저에서 로그인하고 동의하면 무료 모델을 사용할 수 있습니다.'));
     if (provider.loggedIn) {
       controls.append(action('연결 해제', async () => paint(await api.invoke('ai:logout', { provider: provider.id })), 'button subtle compact', 'close'));
     } else {
       const connect = action(connectingRouter ? '브라우저에서 로그인을 계속하세요…' : 'OpenRouter로 연결', async () => {
+        const adultConfirmed = provider.adultOnly ? window.confirm('본인은 만 18세 이상이며 OpenRouter 이용약관을 충족합니다. 계속하시겠습니까?') : false;
+        if (provider.adultOnly && !adultConfirmed) return;
         connectingRouter = true; paint(status);
         try {
-          const next = await api.invoke('ai:openrouter-login');
+          const next = await api.invoke('ai:openrouter-login', { adultConfirmed });
           connectingRouter = false; paint(next);
           toast('OpenRouter에 연결했습니다. 기본 AI 또는 클리오 AI 모델 메뉴에서 선택하세요.', 'success');
         } catch (error) { connectingRouter = false; paint(status); onError(error); }
@@ -259,12 +261,14 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
     errorText.setAttribute('role', 'alert');
     errorText.hidden = true;
     const login = action('연결', async () => {
+      const adultConfirmed = provider.adultOnly ? window.confirm('본인은 만 18세 이상이며 제공자 약관을 충족합니다. Gemini API는 미성년자가 접근할 가능성이 없는 환경에서만 사용합니다. 계속하시겠습니까?') : false;
+      if (provider.adultOnly && !adultConfirmed) return;
       login.disabled = true;
       key.disabled = true;
       if (account) account.disabled = true;
       errorText.hidden = true;
       try {
-        const result = await api.invoke('ai:login', { provider: provider.id, apiKey: key.value, ...(account ? { accountId: account.value } : {}) });
+        const result = await api.invoke('ai:login', { provider: provider.id, apiKey: key.value, ...(provider.adultOnly ? { adultConfirmed } : {}), ...(account ? { accountId: account.value } : {}) });
         key.value = ''; loaded.set(provider.id, result.models);
         if (!disposed) paint(result.status);
         toast(`${provider.label}에 연결했습니다.`, 'success');
@@ -287,6 +291,7 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
     details.append(summary);
     if (cf) details.append(el('p', 'small-muted', '개인 계정의 Workers AI 권한이 있는 API Token을 사용하세요. 무료 할당량과 일부 모델 제한은 계정 요금제에 따릅니다.'));
     if (provider.id === 'mistral') details.append(el('p', 'small-muted', 'Mistral Free 요금제는 일반 Chat API 사용량이 없습니다. API 사용 가능한 요금제가 필요합니다.'));
+    if (provider.id === 'gemini') details.append(el('p', 'small-muted', '만 18세 이상이면서 미성년자가 접근할 가능성이 없는 배포 환경에서만 사용하세요.'));
     if (provider.id === 'groq') details.append(el('p', 'small-muted', 'GroqCloud의 이용 자격(만 18세 이상)과 계정별 무료 한도를 확인하세요.'));
     details.append(controls, errorText);
     return details;

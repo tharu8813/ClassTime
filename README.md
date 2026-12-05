@@ -55,7 +55,7 @@
 여러 AI 서비스 중에서 고를 수 있습니다.
 
 - **CLI**: Claude Code, Codex, Gemini, GitHub Copilot — 각 CLI를 설치하고 터미널에서 로그인하면 그 계정의 사용량으로 동작합니다.
-- **계정 연동**: ChatGPT 요금제(공식 로그인), OpenRouter 무료 모델(교사 전용).
+- **계정 연동**: ChatGPT 요금제(공식 로그인), OpenRouter 무료 모델(만 18세 이상).
 - **API 키**: OpenAI, Anthropic(Claude), Google AI Studio(Gemini), Groq, DeepSeek, Grok(xAI), Mistral, 개인 Cloudflare Workers AI(Account ID + API Token).
 - **로컬**: ClassTime이 관리하는 내장 Ollama. 내 PC 성능을 분석해 알맞은 모델을 추천하고, 무료로 오프라인 실행합니다. 기존에 설치한 Ollama는 건드리지 않으며, 교사 PC·학교 서버 주소를 지정해 연결할 수도 있습니다.
 

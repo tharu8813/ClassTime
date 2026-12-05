@@ -26,7 +26,7 @@
 - 로컬 검증용 `ClassTime-Student-1.0.2-x64-Setup.exe` SHA-256은 `7d36b9c33b6b3793352c3f361026d865f98f6638b5ddc887c22a3e605960e366`입니다.
 - 로컬 검증용 `ClassTime-Teacher-1.0.2-x64-Setup.exe` SHA-256은 `8ca0b5b8e60d7d2b0657824a8208761cf146a8d186ec8bdfde4cb65e0a5d679b`입니다.
 - 코드 서명 인증서가 제공되지 않아 로컬 설치 파일의 코드 서명은 생략됐습니다.
-- Google의 학생 앱 직접 사용 제한을 반영했습니다. 그 밖의 학생용 연결은 배포 학교와 공급자별로 계정 자격, 보호자 동의, 콘텐츠 검토와 개인정보 처리 조건을 확인해야 합니다. Anthropic API는 미성년자 대상 제품에 별도의 보호 조치를 요구하고, Groq는 서비스에 직접 접속하는 고객의 연령 조건을 명시합니다. 기존 학생 프로필과 문제별 AI 설정으로 이 요구사항 전체가 검증된 것은 아닙니다. [Anthropic 미성년자 대상 API 지침](https://support.claude.com/en/articles/9307344-responsible-use-of-anthropic-s-models-guidelines-for-organizations-serving-minors) · [Groq 서비스 약관](https://console.groq.com/docs/legal/services-agreement) · [OpenAI 미성년자 대상 API 지침](https://developers.openai.com/api/docs/guides/safety-checks/under-18-api-guidance)
+- 교사와 학생의 서비스 목록은 동일하게 제공하며, Google AI Studio와 OpenRouter는 학생 프로필에서 만 18세 이상 및 이용 조건 확인 후 연결합니다. Gemini API는 미성년자가 접근할 가능성이 있는 배포 환경에서는 사용하지 않습니다. 그 밖의 학생용 연결은 배포 학교와 공급자별로 계정 자격, 보호자 동의, 콘텐츠 검토와 개인정보 처리 조건을 확인해야 합니다. Anthropic API는 미성년자 대상 제품에 별도의 보호 조치를 요구하고, Groq는 서비스에 직접 접속하는 고객의 연령 조건을 명시합니다. 기존 학생 프로필과 문제별 AI 설정으로 이 요구사항 전체가 검증된 것은 아닙니다. [Anthropic 미성년자 대상 API 지침](https://support.claude.com/en/articles/9307344-responsible-use-of-anthropic-s-models-guidelines-for-organizations-serving-minors) · [Groq 서비스 약관](https://console.groq.com/docs/legal/services-agreement) · [OpenAI 미성년자 대상 API 지침](https://developers.openai.com/api/docs/guides/safety-checks/under-18-api-guidance)
 
 ### 화면 검증
 

@@ -44,8 +44,13 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
   const filename = path.join(userData, 'ai-settings.json');
   const stored = { hostId: chatgpt.newHostId(), owners: {} };
   const sessionSecrets = new Map(); // `${owner}:${provider}` → secret, only when the protected store is unavailable
-  // The consumer Gemini API terms exclude apps used by minors, independently of the user's own API key.
-  const allowedProvider = id => providers.isProvider(id) && (role === 'teacher' || (id !== 'openrouter' && id !== 'gemini'));
+  // A student role does not establish age. All providers are listed in both apps.
+  const allowedProvider = providers.isProvider;
+  const adultOnly = id => ['gemini', 'openrouter'].includes(id);
+  const eligible = (key, id) => !adultOnly(id) || key === 'teacher' || stored.owners[key]?.accounts?.[id]?.adultConfirmed === true;
+  function confirmEligibility(key, id, adultConfirmed) {
+    if (adultOnly(id) && key !== 'teacher' && adultConfirmed !== true) throw new Error('만 18세 이상이며 서비스 이용약관에 맞는 환경에서 사용하는 경우에만 연결할 수 있습니다.');
+  }
   try {
     const saved = JSON.parse(fsSync.readFileSync(filename, 'utf8'));
     if (chatgpt.validHostId(saved.hostId)) stored.hostId = saved.hostId;
@@ -100,10 +105,10 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
       providers: Object.entries(providers.PROVIDERS).filter(([id]) => allowedProvider(id)).map(([id, info]) => {
         const account = mine.accounts[id], loggedIn = info.kind === 'cli' ? cliTools.isInstalled(id)
           : info.kind === 'local' ? !!(local?.models?.length && !local.error && (local.source === 'external' || local.running))
-            : !!(key && readSecret(key, id) && (id !== 'cloudflare' || cloudflare.validAccountId(account?.accountId)));
+            : !!(key && eligible(key, id) && readSecret(key, id) && (id !== 'cloudflare' || cloudflare.validAccountId(account?.accountId)));
         return { id, label: info.label, kind: info.kind, category: info.category || 'key', free: info.free || 'paid',
           freeLabel: providers.FREE_LABELS[info.free] || '', toolCalling: info.toolCalling === true,
-          keyHint: info.keyHint || '', consoleUrl: info.consoleUrl || '',
+          keyHint: info.keyHint || '', consoleUrl: info.consoleUrl || '', adultOnly: adultOnly(id),
           models: id === 'chatgpt' ? (account?.models || []) : id === 'ollama' ? localModelChoices(local) :
              loggedIn && Array.isArray(account?.modelIds) && account.modelIds.length ? account.modelIds.map(model => [model, info.models.find(([id]) => id === model)?.[1] || model]) : info.models,
           loggedIn, account: loggedIn && info.kind !== 'local' ? { hint: account?.hint || '', email: account?.email || '', name: account?.name || '', at: account?.at || null,
@@ -117,9 +122,10 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
     for (const model of local?.models || []) if (!choices.some(([id]) => id === model.id)) choices.push([model.id, model.id]);
     return choices;
   }
-  async function login({ provider, apiKey: key, accountId } = {}) {
+  async function login({ provider, apiKey: key, accountId, adultConfirmed } = {}) {
     const who = currentOwner();
     if (!allowedProvider(provider) || providers.PROVIDERS[provider].kind !== 'key') throw new Error('지원하지 않는 AI 서비스입니다.');
+    confirmEligibility(who, provider, adultConfirmed);
     const value = typeof key === 'string' ? key.trim() : '';
     if (value.length < 20 || value.length > 400 || /\s/.test(value)) throw new Error('API 키를 정확히 붙여 넣으세요.');
     const cfAccount = provider === 'cloudflare' ? String(accountId || '').trim().toLowerCase() : undefined;
@@ -130,7 +136,7 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
       const recommended = providers.PROVIDERS[provider].defaultModel;
       preferences.models[provider] = models.includes(recommended) ? recommended : models[0];
     }
-    writeSecret(who, provider, value, { hint: mask(value), at: new Date().toISOString(), modelIds: models, ...(cfAccount ? { accountId: cfAccount } : {}) });
+    writeSecret(who, provider, value, { hint: mask(value), at: new Date().toISOString(), modelIds: models, ...(adultOnly(provider) ? { adultConfirmed: adultConfirmed === true } : {}), ...(cfAccount ? { accountId: cfAccount } : {}) });
     await save();
     return { status: status(), models };
   }
@@ -159,16 +165,16 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
   }
   function chatgptCancel() { pendingSignIn?.abort(); return true; }
   let pendingRouter = null;
-  async function openrouterLogin() {
-    if (role !== 'teacher') throw new Error('OpenRouter는 만 18세 이상 교사용입니다.');
+  async function openrouterLogin({ adultConfirmed } = {}) {
     const who = currentOwner();
+    confirmEligibility(who, 'openrouter', adultConfirmed);
     if (pendingRouter) throw new Error('OpenRouter 로그인 창이 이미 열려 있습니다.');
     const controller = new AbortController();
     pendingRouter = controller;
     try {
       const key = await router.signIn({ openBrowser, signal: controller.signal });
       controller.signal.throwIfAborted();
-      writeSecret(who, 'openrouter', key, { hint: mask(key), at: new Date().toISOString() });
+      writeSecret(who, 'openrouter', key, { hint: mask(key), at: new Date().toISOString(), adultConfirmed: adultConfirmed === true });
       await save();
       return status();
     } finally { controller.abort(); pendingRouter = null; }
@@ -203,7 +209,7 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
       record(who).accounts.chatgpt.models = list; await save();
       return list.map(([slug]) => slug);
     }
-    const key = readSecret(who, provider); if (!key) throw new Error(`${providers.PROVIDERS[provider].label}에 먼저 로그인하세요.`);
+    const key = eligible(who, provider) ? readSecret(who, provider) : null; if (!key) throw new Error(`${providers.PROVIDERS[provider].label}에 먼저 로그인하세요.`);
     const account = record(who).accounts[provider];
     const list = await listModels({ provider, apiKey: key, ...(provider === 'cloudflare' ? { accountId: account?.accountId } : {}) });
     if (account) {
@@ -258,7 +264,7 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
       if (!model) throw new Error('로컬 AI에서 쓸 모델을 앱 설정 > 클리오 AI에서 고르세요.');
       return { provider, model, effort, owner: who };
     }
-    if (!readSecret(who, provider)) throw new Error(provider === 'chatgpt' ? NOT_CONNECTED : `${label}에 로그인하지 않았습니다. 앱 설정 > 클리오 AI에서 로그인하세요.`);
+    if (!eligible(who, provider) || !readSecret(who, provider)) throw new Error(provider === 'chatgpt' ? NOT_CONNECTED : `${label}에 로그인하지 않았습니다. 앱 설정 > 클리오 AI에서 로그인하세요.`);
     if (!model) throw new Error(`${label}에서 쓸 모델을 앱 설정 > 클리오 AI에서 고르세요.`);
     return { provider, model, effort, owner: who };
   }
@@ -278,7 +284,7 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
       }
       return complete({ provider: 'ollama', model: target.model, effort: target.effort, ...request });
     }
-    const apiKey = readSecret(target.owner, target.provider);
+    const apiKey = eligible(target.owner, target.provider) ? readSecret(target.owner, target.provider) : null;
     if (!apiKey) throw new Error(`${providers.PROVIDERS[target.provider].label}에 로그인하지 않았습니다.`);
     return complete({ ...request, provider: target.provider, model: target.model, effort: target.effort, apiKey,
       ...(target.provider === 'cloudflare' ? { accountId: record(target.owner).accounts.cloudflare?.accountId } : {}) });
@@ -311,7 +317,7 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
   ipcMain.handle('ai:status', () => service.status());
   ipcMain.handle('ai:chatgpt-login', event => { fromMain(event); return service.chatgptLogin(); });
   ipcMain.handle('ai:chatgpt-cancel', event => { fromMain(event); return service.chatgptCancel(); });
-  ipcMain.handle('ai:openrouter-login', event => { fromMain(event); return service.openrouterLogin(); });
+  ipcMain.handle('ai:openrouter-login', (event, payload) => { fromMain(event); return service.openrouterLogin(payload); });
   ipcMain.handle('ai:openrouter-cancel', event => { fromMain(event); return service.openrouterCancel(); });
   ipcMain.handle('ai:welcomed', event => { fromMain(event); return service.markWelcomed(); });
   ipcMain.handle('ai:open-usage', () => openBrowser(chatgpt.AUTH.usage));
