@@ -1175,6 +1175,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           if (id === 'tests') {
             referenceBench?.editor?.layout?.();
             referenceBench?.activateLanguageService();
+            for (const node of testHost.querySelectorAll?.('.gui-scenario-host') || []) node.refreshGuiScenario?.();
           }
           if (id === 'code') workbench?.activateLanguageService();
           // The file tabs and breadcrumb belong to the start-code editor: keep them right above it, under the
@@ -1445,7 +1446,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         }
         row.append(identity, controls, permissions);
         fileDetails.append(row);
-        if (csharpProject && problem.externalIde.csharp?.projectType !== 'console') renderRequiredControls(fileDetails, problem, file, () => { changed(); });
+        if (csharpProject && problem.externalIde.csharp?.projectType !== 'console') renderRequiredControls(fileDetails, problem, file, () => { changed(); workbench?.refreshDescription(); for (const node of testHost.querySelectorAll?.('.gui-scenario-host') || []) node.refreshGuiScenario?.(); });
       }
       fileDetails.append(sourceActions);
       const stdin = labeled('표준 입력', '', true), output = el('pre', 'terminal', '[실행] 또는 [정답 확인]을 누르세요.');
@@ -1634,7 +1635,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           output.textContent = mode === 'check-reference' ? '채점 중…' : '실행 중…';
           try {
             await flushWorkspace();
-            const result = await api.invoke('workspace:execute', { lessonId: lesson.id, problemId: problem.id, mode, input: stdin.input.value });
+            const result = await api.invoke('workspace:execute', { lessonId: lesson.id, problemId: problem.id, mode, input: stdin.input.value, interactiveGui: mode === 'run-reference' });
             if (activeProblem === problem.id) referenceBench?.setDiagnostics(result);
             output.textContent = mode === 'check-reference'
               ? external ? describeResult(result, { teacher: true }) : describeCheck(result, problem.tests || [], { teacher: true, language: problemLanguage })
@@ -1716,7 +1717,9 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         // C6: GUI scenarios open the student's form and drive it by control name.
         addTests.append(action('화면 테스트 추가', () => {
           const id = crypto.randomUUID(); openTests.add(id);
-          (problem.tests ||= []).push({ id, type: 'gui', form: problemLanguage === 'csharp' ? (guiForms(problem)[0]?.className || '') : problem.externalIde?.java?.projectType === 'swing' && problem.files.some(file => file.path === 'ui/MainFrame.java') ? 'ui.MainFrame' : '',
+          const selectedForm = problemLanguage === 'csharp' ? guiForms(problem)[0] : null;
+          if (selectedForm && !selectedForm.file.guiForm) selectedForm.file.guiForm = { className: selectedForm.className, controls: [] };
+          (problem.tests ||= []).push({ id, type: 'gui', form: problemLanguage === 'csharp' ? (selectedForm?.className || '') : problem.externalIde?.java?.projectType === 'swing' && problem.files.some(file => file.path === 'ui/MainFrame.java') ? 'ui.MainFrame' : '',
             steps: [{ action: 'set', target: '', value: '' }, { action: 'click', target: '', value: '' }, { action: 'message', target: '', value: '' }], weight: 1, required: true });
           problem.gradingVersion = (problem.gradingVersion || 1) + 1; changed(); render();
         }, 'button', 'plus'));
@@ -1751,7 +1754,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         const body = el('div', 'test-item-body'), io = el('div', 'test-io');
         box.append(head, body);
         if (test.type === 'console') body.append(io);
-        if (test.type === 'gui') { body.append(el('h4', '', '화면 테스트')); renderGuiScenarioEditor(body, test, { changed: () => { problem.gradingVersion++; changed(); }, language: problemLanguage, usesDb, problem }); }
+        if (test.type === 'gui') { body.append(el('h4', '', '화면 테스트')); body.classList.add('gui-scenario-host'); renderGuiScenarioEditor(body, test, { changed: () => { problem.gradingVersion++; changed(); }, language: problemLanguage, usesDb, problem }); }
         const fields = {
           console: [['input', '입력'], ['expectedOutput', '예상 출력']],
           junit: [['className', '테스트 클래스'], ['source', 'JUnit 테스트 코드']],
