@@ -440,7 +440,7 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
 
   tutor.setContext({ id: 'p3', title: '미승인 문제', aiHelp: false }, { workspaceId: 'w1', lessonTitle: '기초' });
   assert.equal(tutor.launcher.disabled, true);
-  assert.equal(find(problemContext, node => node.className === 'aia-tutor-guidance'), undefined);
+  assert.equal(find(problemContext, node => node.className === 'aia-tutor-guidance'), null);
   assert.equal(ideBody.children[0].hidden, true);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(calls.at(-1)[0], 'ai:tutor-close');
