@@ -1,0 +1,92 @@
+/* Student DB tools (C4): explorer + query console in the bottom "DB" panel */
+.db-tools { display: flex; flex-direction: column; gap: 6px; height: 100%; min-height: 0; }
+.db-tools-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: var(--font-label); }
+.db-tools-spacer { flex: 1; }
+.db-tools-state { color: var(--text-dim); }
+.db-tools-state.warn { color: var(--warn); }
+.db-tools-body { display: grid; grid-template-columns: minmax(180px, 260px) 1fr; gap: 8px; flex: 1; min-height: 0; }
+.db-explorer { overflow: auto; border-right: 1px solid var(--border); padding-right: 6px; font-size: var(--font-label); }
+.db-explorer-table summary { cursor: pointer; padding: 2px 0; }
+.db-explorer-name { background: none; border: 0; color: var(--text); font: inherit; font-weight: 600; padding: 0; cursor: pointer; }
+.db-explorer-name:hover { color: var(--accent); text-decoration: underline; }
+.db-explorer-view { padding: 2px 0 2px 14px; }
+.db-console { display: flex; flex-direction: column; gap: 6px; min-height: 0; min-width: 0; }
+.db-console-editor { font-family: var(--code-font, Consolas, monospace); font-size: 12px; min-height: 90px; height: 32%; resize: vertical; white-space: pre; background: var(--bg-input); color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 6px; tab-size: 2; }
+.db-console-output { flex: 1; overflow: auto; min-height: 60px; font-size: var(--font-label); }
+.db-result-block { margin-bottom: 8px; }
+.db-result-head { margin: 4px 0; color: var(--text-dim); }
+.db-result-scroll { overflow: auto; max-height: 320px; }
+.db-result-grid td { padding: 3px 6px; white-space: pre; max-width: 360px; overflow: hidden; text-overflow: ellipsis; }
+.db-null { color: var(--text-dim); font-style: italic; }
+.db-result-message { margin: 2px 0; color: var(--ok); }
+.db-result-error { margin: 4px 0; color: var(--err); white-space: pre-wrap; }
+.db-tools-card { display: flex; flex-direction: column; gap: 6px; }
+
+/* C5: project folder auto-save status in the student's external IDE card */
+.external-ide-sync { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border, rgba(127,127,127,.25)); }
+.external-ide-sync .space-between { gap: 8px; align-items: center; }
+.external-ide-sync .space-between p { margin: 0; }
+.external-ide-sync-notes p { margin: 6px 0 0; }
+.test-card .code-input { font-family: var(--font-mono, Consolas, monospace); font-size: 12px; }
+
+/* C6: GUI scenario table in the teacher's test editor */
+.gui-steps { display: flex; flex-direction: column; gap: 4px; margin: 4px 0 8px; }
+.gui-step { display: grid; grid-template-columns: 24px 120px minmax(90px, 1fr) minmax(120px, 2fr) auto; gap: 6px; align-items: start; }
+.gui-step-head { font-size: var(--font-caption); opacity: .7; }
+.gui-step-index { padding-top: 6px; text-align: right; opacity: .7; }
+.gui-step .field-input { min-width: 0; }
+.gui-step-value { resize: vertical; min-height: 28px; }
+.gui-step-tools { display: flex; gap: 2px; }
+
+/* R3: interactive run console (terminal) */
+.run-console { display: flex; flex-direction: column; flex: 1; height: 100%; min-height: 0; min-width: 0; gap: 4px; }
+.run-toolbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.run-status { margin-left: 6px; }
+.run-status[data-tone="info"] { color: var(--link); }
+.run-status[data-tone="err"] { color: var(--err); }
+.run-status[data-tone="warn"] { color: var(--warn, #d7ba7d); }
+.run-status[data-tone="ok"] { color: var(--ok, #89d185); }
+.run-config summary { cursor: pointer; font-size: var(--font-label); opacity: .85; }
+.run-config[open] { display: flex; flex-direction: column; gap: 4px; padding: 4px 0; }
+.run-config-check { font-size: var(--font-label); }
+.run-output { flex: 1; min-height: 60px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--code-font, var(--mono)); font-size: 13px; line-height: 1.55;
+  background: var(--bg-deep); border: 1px solid var(--border); padding: 8px 10px; border-radius: var(--radius); }
+.run-err { color: var(--err); }
+.run-in { color: var(--link); }
+.run-sys { color: var(--text-dim); font-style: italic; }
+.run-build { color: var(--warn); }
+.run-input-line { display: flex; align-items: center; gap: 6px; background: var(--bg-input); border: 1px solid var(--border-strong); border-radius: var(--radius); padding: 3px 8px; }
+.run-input-line:focus-within { border-color: var(--focus); }
+.run-prompt { color: var(--link); }
+.run-input { flex: 1; background: transparent; border: none; color: inherit; outline: none; padding: 4px 0; font-size: 13px; }
+.run-input:disabled { opacity: .5; }
+.run-check-output { flex: 0 0 auto; max-height: 35%; overflow: auto; }
+.run-diagnostics { display: flex; flex-direction: column; gap: 2px; }
+.run-diagnostic { display: grid; grid-template-columns: 18px auto 1fr; gap: 8px; text-align: left; background: none; border: none; color: inherit; padding: 3px 6px; cursor: pointer; border-radius: 3px; }
+.run-diagnostic:hover { background: rgba(127,127,127,.15); }
+.run-diagnostic.err .run-diagnostic-icon { color: var(--err); }
+.run-diagnostic.warn .run-diagnostic-icon { color: var(--warn); }
+.run-diagnostic-where { font-family: var(--font-mono, Consolas, monospace); opacity: .8; }
+
+/* Custom window frame (Windows): the caption buttons are an overlay on the right of the title bar
+   (env(titlebar-area-*) from Window Controls Overlay); content stays clear of them. */
+.ide-titlebar, .app-header {
+  padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 8px);
+  -webkit-app-region: drag;
+  user-select: none;
+}
+.ide-titlebar :is(button, a, input, select, textarea, [role="menuitem"], .ide-menu, .ide-title-actions > *),
+.app-header :is(button, a, input, select, textarea) { -webkit-app-region: no-drag; }
+.ide-window-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+
+@media (max-width: 1000px) {
+  .gui-step { grid-template-columns: 20px minmax(105px, 1fr) minmax(105px, 1fr) auto; }
+  .gui-step:not(.gui-step-head) > .gui-step-value { grid-row: 2; grid-column: 2 / -1; }
+  .gui-step-head > :nth-child(4) { display: none; }
+}
+@media (max-width: 650px) {
+  .db-tools-body { grid-template-columns: minmax(115px, 34%) minmax(0, 1fr); }
+  .gradebook-metrics > div { padding: 8px; }
+  .gradebook-register { grid-template-columns: 1fr 1fr; }
+}
+

@@ -1,10 +1,9 @@
-import { api, el, action, labeled, clear } from './dom.mjs';
+import { api, el, action, labeled, clear, createDialog, closeDialog } from './dom.mjs';
 
 export function chooseNugetPackage(existing = []) {
   return new Promise(resolve => {
     const previous = document.activeElement;
-    const dialog = el('dialog', 'app-settings-dialog nuget-browser');
-    dialog.setAttribute('aria-label', 'NuGet 패키지 추가');
+    const dialog = createDialog('app-settings-dialog nuget-browser', { label: 'NuGet 패키지 추가' });
     const search = el('form', 'nuget-search-form');
     const query = labeled('패키지 검색', '');
     query.input.placeholder = '예: Newtonsoft.Json';
@@ -26,9 +25,7 @@ export function chooseNugetPackage(existing = []) {
     function finish(pkg) {
       if (done) return;
       done = true; request++;
-      if (dialog.open) dialog.close();
-      dialog.remove();
-      if (previous?.isConnected) previous.focus();
+      closeDialog(dialog, previous);
       resolve(pkg);
     }
     function add() {

@@ -50,3 +50,13 @@ test('한글 IME 조합 중이거나 이미 처리된 단축키를 다시 실행
   }
   assert.equal(matchesShortcut({ key: 'Enter', ctrlKey: true }, 'Ctrl+Enter'), true);
 });
+
+test('UI text size is normalized independently of code font size', async () => {
+  const { normalizeIdeSettings } = await import('../src/shared/ide-settings.mjs');
+  assert.equal(normalizeIdeSettings({}).uiTextSize, 'normal');
+  assert.equal(normalizeIdeSettings({ uiTextSize: 'invalid' }).uiTextSize, 'normal');
+  assert.equal(normalizeIdeSettings({ uiTextSize: 'compact' }).uiTextSize, 'compact');
+  const large = normalizeIdeSettings({ uiTextSize: 'large', fontSize: 18 });
+  assert.equal(large.uiTextSize, 'large');
+  assert.equal(large.fontSize, 18);
+});
