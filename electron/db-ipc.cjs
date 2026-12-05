@@ -15,6 +15,7 @@ const { inspectSchema, provisionDatabase, databaseExists } = require('../core/db
 const { exploreDatabase, readTable, runConsole } = require('../core/db/console.cjs');
 const { readWorkbook } = require('../core/db/xlsx.cjs');
 const { writeAtomic } = require('../core/atomic-file.cjs');
+const { SESSION_DB, withSessionDatabase } = require('../core/db/grading-session.cjs');
 
 const ENGINES = new Set(['mysql', 'mssql']);
 const LABEL = { mysql: 'MySQL', mssql: 'SQL Server' };
@@ -94,10 +95,29 @@ function createDbService({ userData, dialog, client = createDbClient(), log = ()
     const ready = !!definition.structure?.tables?.length;
     const notReady = () => { throw new Error('교사가 이 문제의 DB 정의(구조 확인)를 아직 마치지 않았습니다.'); };
     const guarded = task => withDbLease(engine, database, token, task);
+    async function checkDatabase(name, sql) {
+      const ran = await runConsole(client, { engine, database: name, script: String(sql ?? ''), maxRows: 5000 });
+      if (ran.rejected) return { ok: false, message: ran.errors.map(e => e.message).join(' ') };
+      if (!ran.ok) return { ok: false, message: ran.error?.message || '검사 쿼리 오류' };
+      const rows = ran.items.filter(item => item.type === 'rows').pop();
+      if (!rows) return { ok: false, message: '검사 쿼리가 결과 집합을 돌려주지 않았습니다. SELECT로 끝나야 합니다.' };
+      return { ok: true, columns: rows.columns, rows: rows.rows, truncated: rows.truncated };
+    }
     return {
       engine,
       ready,
-      ...(!token ? { withGradingLease: task => guarded(owner => task(forProblem(definition, owner))) } : {}),
+      ...(!token ? { withGradingLease: (task, { isolated = true } = {}) => {
+        if (isolated && database === SESSION_DB) {
+          return withSessionDatabase(client, definition, session => task({
+            engine, sessionDatabaseName: session.name, reset: session.reset,
+            async check(sql) {
+              if (!(await session.verify())) return { ok: false, message: '임시 DB 소유권 확인 실패' };
+              return checkDatabase(session.name, sql);
+            }
+          }), { log });
+        }
+        return guarded(owner => task(forProblem(definition, owner)));
+      } } : {}),
       async status() {
         try { return { engine, name: database, ready, ...(await guarded(() => exploreDatabase(client, { engine, database, schema: definition.schema || '' }))) }; }
         catch (error) { log(`DB 상태 확인 실패: ${error.message}`); return { engine, name: database, ready, connected: false, message: connectionHelp(engine, error) }; }
@@ -110,12 +130,7 @@ function createDbService({ userData, dialog, client = createDbClient(), log = ()
       /** C5 grading: the teacher's check query; the last result set as { ok, columns, rows }. */
       async check(sql) {
         try {
-          const ran = await guarded(() => runConsole(client, { engine, database, script: String(sql ?? ''), maxRows: 5000 }));
-          if (ran.rejected) return { ok: false, message: ran.errors.map(e => e.message).join(' ') };
-          if (!ran.ok) return { ok: false, message: ran.error?.message || '검사 쿼리 오류' };
-          const rows = ran.items.filter(item => item.type === 'rows').pop();
-          if (!rows) return { ok: false, message: '검사 쿼리가 결과 집합을 돌려주지 않았습니다. SELECT로 끝나야 합니다.' };
-          return { ok: true, columns: rows.columns, rows: rows.rows, truncated: rows.truncated };
+          return await guarded(() => checkDatabase(database, sql));
         } catch (error) { return { ok: false, message: connectionHelp(engine, error) }; }
       },
       query: script => exclusive(() => guarded(async () => {
