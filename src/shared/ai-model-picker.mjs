@@ -1,5 +1,6 @@
 import { api, el, toast } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
+import { providerIcon } from './ai-provider-icon.mjs';
 
 const SHORT = {
   'claude-code-cli': 'Claude Code CLI',
@@ -25,7 +26,8 @@ export function createAiModelPicker({
   button.title = 'AI·모델·노력 레벨 선택';
   const modelLabel = el('span', 'aia-chip-model', '모델');
   const effortLabel = el('span', 'aia-chip-effort');
-  button.append(modelLabel, effortLabel, svgIcon('expand'));
+  const serviceMark = el('span', 'aia-chip-provider');
+  button.append(serviceMark, modelLabel, effortLabel, svgIcon('expand'));
   const menu = el('div', 'aia-menu');
   menu.setAttribute('role', 'menu');
   menu.setAttribute('aria-label', 'AI·모델·노력 레벨');
@@ -49,6 +51,7 @@ export function createAiModelPicker({
       : preferred || status.providers[0];
     const models = modelsOf(provider);
     choice.provider = provider.id;
+    serviceMark.replaceChildren(providerIcon(provider.id));
     choice.model = preferences.models[provider.id] || models[0]?.[0] || '';
     choice.modelLabel = models.find(([id]) => id === choice.model)?.[1]
       || (provider.kind === 'oauth' ? 'ChatGPT' : SHORT[provider.id] || provider.label);
@@ -67,7 +70,7 @@ export function createAiModelPicker({
     if (!menu.hidden) paintMenu();
   }
 
-  function item(label, { checked = false, hint = '', badge = '', onPick }) {
+  function item(label, { checked = false, hint = '', badge = '', providerId, onPick }) {
     const entry = el('button', 'aia-menu-item');
     entry.type = 'button';
     entry.setAttribute('role', 'menuitemradio');
@@ -77,11 +80,31 @@ export function createAiModelPicker({
     if (hint) text.append(el('span', 'aia-menu-hint', hint));
     const mark = el('span', 'aia-menu-check');
     if (checked) mark.append(svgIcon('check'));
+    if (providerId) entry.append(providerIcon(providerId));
     entry.append(text);
     if (badge) entry.append(el('span', 'aia-menu-badge', badge));
     entry.append(mark);
     entry.addEventListener('click', onPick);
     return entry;
+  }
+
+  let geminiLoading = false, geminiError = '';
+  async function refreshGemini() {
+    if (geminiLoading || disposed || disabled || choice.provider !== 'gemini' || !choice.loggedIn) return;
+    geminiLoading = true; geminiError = '';
+    if (!menu.hidden) paintMenu();
+    try {
+      await api.invoke('ai:models', { provider: 'gemini' });
+      const fresh = await api.invoke('ai:status');
+      if (!disposed && !disabled && choice.provider === 'gemini' && fresh?.providers && fresh.preferences.provider === status.preferences.provider) {
+        status = fresh; paint(); onStatus(fresh);
+      }
+    } catch (error) {
+      geminiError = String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+    } finally {
+      geminiLoading = false;
+      if (!disposed && !menu.hidden) paintMenu();
+    }
   }
 
   async function remember(change) {
@@ -90,6 +113,7 @@ export function createAiModelPicker({
       status = await onRemember(change);
       paint();
       onStatus(status);
+      if (change.provider === 'gemini') void refreshGemini();
     } catch (error) {
       toast(String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 'error');
     }
@@ -109,7 +133,7 @@ export function createAiModelPicker({
     services.append(el('p', 'aia-menu-title', 'AI 서비스'));
     for (const service of [...status.providers].sort((a, b) => Number(b.loggedIn) - Number(a.loggedIn))) {
       services.append(item(SHORT[service.id] || service.label, {
-        checked: service.id === choice.provider,
+        checked: service.id === choice.provider, providerId: service.id,
         hint: ({ cloudflare: 'Cloudflare 개인 API Token · 무료 할당량', groq: 'GroqCloud API 키 · 무료 할당량', mistral: 'Mistral API 키 · API 사용 요금제 필요', gemini: 'Google AI Studio API 키', openai: 'OpenAI API 키', anthropic: 'Anthropic Claude API 키', deepseek: 'DeepSeek API 키', grok: 'xAI API 키', ollama: '내 PC 또는 연결한 Ollama 서버', openrouter: '무료 모델로 사용', chatgpt: '내 ChatGPT 구독으로 사용' })[service.id] || (service.kind === 'cli' ? '설치된 CLI로 사용' : `${service.label} API 키로 사용`),
         badge: service.loggedIn ? '' : '연결 필요',
         onPick: () => {
@@ -122,6 +146,13 @@ export function createAiModelPicker({
     const models = el('div', 'aia-menu-section');
     models.append(el('p', 'aia-menu-title', '모델'));
     const modelOptions = modelsOf(provider);
+    if (provider?.id === 'gemini' && provider.loggedIn) {
+      const refresh = el('button', 'aia-menu-link', geminiLoading ? '모델 목록을 불러오는 중…' : '모델 목록 새로 고침');
+      refresh.type = 'button'; refresh.disabled = geminiLoading;
+      refresh.addEventListener('click', () => refreshGemini());
+      models.append(refresh, el('p', 'aia-menu-hint', '무료 할당량은 Google의 요금 정책과 프로젝트 결제 설정에 따라 달라집니다.'));
+      if (geminiError) models.append(el('p', 'aia-menu-hint', `목록 갱신 실패: ${geminiError}`));
+    }
     if (!modelOptions.length) models.append(el('p', 'aia-menu-empty',
       provider?.kind === 'oauth' ? 'ChatGPT에 연결하면 모델이 표시됩니다.' : '모델 없음'));
     for (const [id, label] of modelOptions) {
@@ -200,6 +231,7 @@ export function createAiModelPicker({
       menu.classList.add('is-entering');
     }
     menu.querySelector('[aria-checked="true"]')?.focus();
+    if (choice.provider === 'gemini') void refreshGemini();
   }
 
   button.addEventListener('click', () => menu.hidden ? open() : close());

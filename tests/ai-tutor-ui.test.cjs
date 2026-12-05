@@ -261,6 +261,8 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
   assert.equal(pickerMenu.hidden, false);
   assert.ok(calls.some(([channel]) => channel === 'ai:status'), '선택창을 열 때 최신 연결 상태를 가져온다');
   const serviceRows = pickerMenu.children[0].children.slice(1);
+  assert.ok(serviceRows.every(row => find(row, node => node.className === 'ai-provider-icon')));
+  assert.ok(find(modelButton, node => node.className === 'ai-provider-icon'));
   assert.deepEqual(serviceRows.map(row => find(row, node => node.className === 'aia-menu-label').textContent), ['Groq', 'Claude Code CLI', 'Google AI Studio', 'Mistral AI']);
   assert.match(textOf(serviceRows[0]), /GroqCloud API 키/);
   assert.doesNotMatch(textOf(serviceRows[0]), /연결 필요/);

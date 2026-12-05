@@ -705,6 +705,30 @@ test('Mistral Free의 결제 제한과 사용 가능한 채팅 모델을 구분�
 });
 
 
+test('Google AI Studio 모델은 공식 API의 다음 페이지까지 조회하고 무료 모델을 우선 정렬한다', async () => {
+  const requests = [];
+  const models = await providers.listModels({ provider: 'gemini', apiKey: 'test-key', clients: {
+    fetch: async (url, options) => {
+      requests.push({ url, options });
+      const next = new URL(url).searchParams.get('pageToken');
+      const model = (id, method = 'generateContent') => ({ name: 'models/' + id, supportedGenerationMethods: [method] });
+      return { ok: true, json: async () => next ? { models: [
+        model('gemini-3.8-flash'), model('gemini-3.5-flash-lite'), model('gemini-4-hydrogen'),
+        model('gemini-embedding-2', 'embedContent'), model('gemini-3.8-flash-tts'), model('gemini-3.8-live')
+      ] } : { models: [model('gemini-4-carbon'), model('gemini-4-hydrogen'), model('gemini-not-chat', 'countTokens')], nextPageToken: 'next' } };
+    }
+  } });
+  assert.deepEqual(models, ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-4-carbon']);
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0].options.headers['x-goog-api-key'], 'test-key');
+  assert.equal(new URL(requests[0].url).searchParams.has('key'), false);
+  assert.equal(new URL(requests[1].url).searchParams.get('pageToken'), 'next');
+  assert.match(providers.geminiLabel('gemini-3.8-flash'), /무료 할당량/);
+  assert.match(providers.geminiLabel('gemini-4-carbon'), /유료 모델/);
+  assert.match(providers.geminiLabel('gemini-future'), /요금 확인 필요/);
+});
+
+
 test('Gemini 무응답은 90초에 종료되고 연결 단계가 표시된다', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const waits = []; let options;
