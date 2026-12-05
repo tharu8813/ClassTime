@@ -167,6 +167,7 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
   ipcMain.handle('teacher:verification-history', (_e, p) => withBook(workspaceApi.getFilename(), book => book.history(p?.id)));
   ipcMain.handle('teacher:regrade', async (_e, p) => {
     const filename = workspaceApi.getFilename(); processing++; queue = queue.catch(() => {}).then(async () => {
+      if (p?.workspaceId !== undefined && openWorkspace(filename).workspace.id !== p.workspaceId) throw new Error('워크스페이스가 바뀌었습니다. 재채점 대상을 다시 선택하세요.');
       protect(filename, true);
       return verify(filename, p?.id, p?.currentCriteria === true, p?.revision);
     }).finally(() => { processing--; }); return queue;

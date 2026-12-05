@@ -71,3 +71,30 @@ test('Roslyn event completion resolves partial types, signatures, collisions and
     assert.match(mouse?.eventEdit.signature, /void btn_MouseDown\(object sender, MouseEventArgs e\)/);
   }
 });
+
+test('취소된 C# 자동완성 응답이 새 요청의 연결 상태를 해제하지 않는다', async () => {
+  const { setupCSharpCompletion } = await import('../src/csharp-completion.mjs');
+  let provider, rejectOld, resolveNew;
+  const statuses = [];
+  const model = { getVersionId: () => 1, getValue: () => 'Console.Wri', isDisposed: () => false,
+    getWordUntilPosition: () => ({ word: 'Wri', startColumn: 9, endColumn: 12 }), getLineContent: () => 'Console.Wri', getOffsetAt: () => 11 };
+  let count = 0;
+  const api = { invoke(channel) {
+    if (channel === 'csharp:completion:open') return Promise.resolve({ ready: true });
+    if (channel === 'csharp:completion:complete') return ++count === 1
+      ? new Promise((_, reject) => { rejectOld = reject; }) : new Promise(resolve => { resolveNew = resolve; });
+    return Promise.resolve();
+  } };
+  const service = setupCSharpCompletion({ languages: { CompletionItemKind: { Method: 1 }, registerCompletionItemProvider(_id, p) { provider = p; } } }, api);
+  await service.open(model, [], [], status => statuses.push(status));
+  const token = { isCancellationRequested: false };
+  const old = provider.provideCompletionItems(model, { lineNumber: 1, column: 12 }, {}, token);
+  const fresh = provider.provideCompletionItems(model, { lineNumber: 1, column: 12 }, {});
+  token.isCancellationRequested = true;
+  rejectOld(new Error('old request'));
+  resolveNew([{ label: 'WriteLine', kind: 'Method', insertText: 'WriteLine' }]);
+  assert.deepEqual(await old, { suggestions: [] });
+  assert.equal((await fresh).suggestions[0].label, 'WriteLine');
+  assert.equal(service.isActive(), true);
+  service.dispose();
+});

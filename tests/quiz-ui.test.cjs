@@ -68,7 +68,7 @@ test('교사: [문제 추가]에서 객관식·빈칸·단답형을 고르고 �
     assert.ok(frameworkField);
     assert.equal(frameworkField.hidden, true, 'Java에는 .NET Framework 버전이 표시되지 않음');
     if (format === '객관식') {
-      const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '../src/workspace.css'), 'utf8');
+      const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '../src/styles/components.css'), 'utf8');
       assert.match(css, /\.project-create-settings\s*>\s*\.field\[hidden\]\s*\{\s*display:\s*none\s*;/, '숨긴 필드가 display:flex로 다시 표시되지 않도록 CSS에서 보장');
       const pickLanguage = key => click(dialog.find(node => node.dataset.language === key));
       const pickTemplate = key => click(dialog.find(node => node.dataset.projectType === key));

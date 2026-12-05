@@ -1,5 +1,5 @@
 import { bindContextMenu, menuAction, buttonMenuAction, buttonMenuActions, copyMenuAction, textMenuActions, visibleText } from './context-menu.mjs';
-import { el, action, clear } from './dom.mjs';
+import { el, action, clear, normalizeStatusTone } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 import { crashNote } from './check-result.mjs';
 
@@ -98,6 +98,7 @@ export function createRunConsole(host, api, hooks = {}) {
   const root = el('div', 'run-console');
   const toolbar = el('div', 'run-toolbar');
   const status = el('span', 'run-status small-muted', '실행 대기 중');
+  status.setAttribute('role', 'status');
   const config = el('details', 'run-config');
   config.append(el('summary', '', '실행 구성'));
   const argsField = el('input', 'field-input code-input'); argsField.placeholder = '프로그램 인자 (공백으로 구분, 따옴표로 묶기)'; argsField.setAttribute('aria-label', '프로그램 인자');
@@ -209,20 +210,20 @@ export function createRunConsole(host, api, hooks = {}) {
     if (!input.disabled) input.focus();
     notifyActive(active);
   }
-  function setStatus(text, tone = '') { status.textContent = text; status.dataset.tone = tone; hooks.onStatus?.(text, tone); }
+  function setStatus(text, tone = '') { status.textContent = text; status.dataset.tone = normalizeStatusTone(tone); hooks.onStatus?.(text, status.dataset.tone); }
 
   function handle(event) {
     if (disposed || (!starting && !runId)) return;
     if (!runId) { early.push(event); if (early.length > 500) early.shift(); return; }
     if (event.runId !== runId) return;   // late output of an earlier run
     const { type, data } = event;
-    if (type === 'build-start') setStatus('빌드 중…', 'warn');
+    if (type === 'build-start') setStatus('빌드 중…', 'info');
     else if (type === 'build-output') write(`${data.text}\n`, 'build');
     else if (type === 'diagnostics') hooks.onDiagnostics?.(data.items || [], { runtime: false });
     else if (type === 'started') {
       if (data.cached) system('(변경 없음 · 빌드 생략)');
       if (useFile.checked) system('미리 입력한 내용을 전달하고 입력을 닫습니다.');
-      setStatus(useFile.checked ? '실행 중 · 입력 파일 사용' : '실행 중', 'ok'); setRunning(true);
+      setStatus(useFile.checked ? '실행 중 · 입력 파일 사용' : '실행 중', 'info'); setRunning(true);
     }
     else if (type === 'stdout') write(data.text, 'out');
     else if (type === 'stderr') write(data.text, 'err');
@@ -237,7 +238,7 @@ export function createRunConsole(host, api, hooks = {}) {
       else system(`— ${note || data.reason}${data.message ? ` ${data.message}` : ''}${data.exitCode !== null && data.exitCode !== undefined && !['build-failed', 'stopped', 'cpu-limit', 'idle-timeout', 'output-limit'].includes(data.reason) ? ` · 종료 코드 ${data.exitCode}` : ''}${cpu}`);
       linkOutput();
       if (data.diagnostics?.length && data.reason !== 'build-failed') hooks.onDiagnostics?.(data.diagnostics, { runtime: true });
-      setStatus(data.reason === 'normal' ? `종료 코드 ${data.exitCode}${cpu}` : (data.reason === 'build-failed' ? '빌드 오류' : note || '종료'), data.reason === 'normal' && data.exitCode === 0 ? '' : 'warn');
+      setStatus(data.reason === 'normal' ? `종료 코드 ${data.exitCode}${cpu}` : (data.reason === 'build-failed' ? '빌드 오류' : note || '종료'), data.reason === 'normal' && data.exitCode === 0 ? 'ok' : data.reason === 'stopped' ? 'warn' : 'err');
       hooks.onFinished?.(status.textContent, logTail);
     }
   }
@@ -254,7 +255,7 @@ export function createRunConsole(host, api, hooks = {}) {
     clear(output); size = 0; trimmed = false; early.length = 0;
     logTail = ''; input.value = '';
     setRunning(false);
-    setStatus('시작하는 중…', 'warn');
+    setStatus('시작하는 중…', 'info');
     try {
       await hooks.beforeRun?.();
       if (disposed || stopRequested) return;
@@ -263,7 +264,7 @@ export function createRunConsole(host, api, hooks = {}) {
       hooks.onDiagnostics?.([], { runtime: false });
       if (batch) {
         starting = false; setRunning(true);
-        setStatus('실행 중…', 'ok');
+        setStatus('실행 중…', 'info');
         const result = await api.batch(fileText.value);
         if (disposed) return;
         if (result.stdout) write(result.stdout, 'out');
@@ -276,7 +277,7 @@ export function createRunConsole(host, api, hooks = {}) {
         else if (result.memoryLimited) system(REASONS['memory-limit']);
         const failed = result.error || result.stage === 'compile' || result.exitCode !== 0 || result.timedOut || result.overflow || result.memoryLimited || result.canceled || stopRequested;
         if (Number.isFinite(result.exitCode)) system('종료 코드 ' + result.exitCode);
-        setStatus(stopRequested || result.canceled ? '실행 중지' : failed ? '실행 실패' : '실행 완료', failed ? 'warn' : '');
+        setStatus(stopRequested || result.canceled ? '실행 중지' : failed ? '실행 실패' : '실행 완료', stopRequested || result.canceled ? 'warn' : failed ? 'err' : 'ok');
         hooks.onFinished?.(status.textContent, logTail);
         return;
       }
@@ -290,7 +291,7 @@ export function createRunConsole(host, api, hooks = {}) {
     } catch (error) {
       if (disposed) return;
       system('실행하지 못했습니다: ' + String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''));
-      setStatus('실행하지 못함', 'warn');
+      setStatus('실행하지 못함', 'err');
       hooks.onFinished?.(status.textContent, logTail);
     } finally {
       starting = false;

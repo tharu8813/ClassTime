@@ -79,3 +79,46 @@ test('행 전체에서 드래그를 시작하고 대상 폴더에 드롭하면 �
   row.dispatchEvent(makeEvent('dragend'));
   assert.equal(row.classList.contains('reorder-source'),false);
 });
+
+test('편집 가능한 프로젝트 루트는 Enter와 Space로 선택할 수 있고 IME 입력은 무시한다', async t => {
+  const original = global.document;
+  t.after(() => { global.document = original; });
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag) };
+  const { createProjectTree } = await import('../src/shared/project-tree.mjs');
+  const host = new Element('div'), selected = [];
+  createProjectTree(host, { title: 'Project', language: 'java', files: [], folders: ['model'], selectedFolder: 'model', onFolder: path => selected.push(path), onFile(){}, operations: {} });
+  const root = host.querySelector('.project-root-label');
+  assert.equal(root.attributes.role, 'button');
+  assert.equal(root.tabIndex, 0);
+  root.dispatchEvent(makeEvent('keydown', { key: 'Enter', isComposing: true }));
+  assert.deepEqual(selected, ['model']);
+  for (const key of ['Enter', ' ']) {
+    const event = makeEvent('keydown', { key });
+    root.dispatchEvent(event);
+    assert.equal(event.defaultPrevented, true);
+  }
+  assert.deepEqual(selected, ['model', '', '']);
+});
+
+test('키보드 이동 후보는 원래 위치와 자기 하위 폴더를 제외하고 루트를 허용한다', async () => {
+  const { projectMoveDestinations } = await import('../src/shared/project-move.mjs');
+  assert.deepEqual(projectMoveDestinations({ kind: 'folder', path: 'src/model' }, ['src/model/child', 'src', 'other', '', 'src/model', 'other']), ['', 'other']);
+  assert.deepEqual(projectMoveDestinations({ kind: 'file', path: 'Main.java' }, ['', 'model']), ['model']);
+});
+test('교사용 탐색기의 키보드 잘라내기와 붙여넣기는 기존 프로젝트 동작을 호출한다', async t => {
+  const original = global.document;
+  t.after(() => { global.document = original; });
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag) };
+  const { createProjectTree } = await import('../src/shared/project-tree.mjs');
+  const host = new Element('div'), calls = [];
+  const tree = createProjectTree(host, { title: 'Project', language: 'java', files: [{ id: 'f', path: 'Main.java' }], folders: ['model'], onFile(){},
+    operations: { move(){}, copy: (target, cut) => calls.push([target.path, cut]), canPaste: () => true, paste: path => calls.push(path) } });
+  const event = makeEvent('keydown', { key: 'x', ctrlKey: true });
+  tree.buttons.get('f').dispatchEvent(event);
+  assert.equal(event.defaultPrevented, true);
+  const paste = makeEvent('keydown', { key: 'v', ctrlKey: true });
+  host.querySelector('.project-folder-row').dispatchEvent(paste);
+  await Promise.resolve();
+  assert.equal(paste.defaultPrevented, true);
+  assert.deepEqual(calls, [['Main.java', true], 'model']);
+});
