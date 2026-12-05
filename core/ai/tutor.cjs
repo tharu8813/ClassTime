@@ -19,7 +19,7 @@ function spaceLongReply(reply) {
 }
 
 /** Student: generate, independently review, and publish only an approved candidate. */
-async function tutorAsk(service, { item, history, question, override = {}, signal, onProgress = () => {}, onText = () => {}, onClearDraft = () => {}, onNotice = () => {}, onSkill = () => {}, onRequest = () => {} }) {
+async function tutorAsk(service, { item, history, question, override = {}, signal, onProgress = () => {}, onText = () => {}, onClearDraft = () => {}, onNotice = () => {}, onSkill = () => {}, onRequest = () => {}, requestLimits }) {
   signal?.throwIfAborted();
   const screened = guard.screenQuestion(question);
   if (screened.blocked) return { reply: screened.reason, blocked: true, injection: !!screened.injection };
@@ -49,7 +49,7 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
     : wantsNote ? question.trim() + '\n\n' + noteGuidance : question.trim();
   const skills = createSession('student', { canFocus });
   const routing = routeMode(target);
-  const usageTracker = createUsageTracker();
+  const usageTracker = createUsageTracker({ maxRequests: 12, ...requestLimits });
   const allowedTools = canFocus ? (explicit ? [...requested] : Object.keys(STUDENT)) : [];
   const allowedSkills = id => !Object.values(STUDENT).includes(id) || allowedTools.some(tool => STUDENT[tool] === id);
   const loadSkills = (ids, reason) => {
@@ -86,6 +86,7 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
     };
     onRequest(usageTracker.add(request, 'answer'));
     const result = await runModel(service, target, request);
+    usageTracker.record(result);
     signal?.throwIfAborted();
     const reply = result?.refused ? '' : String((canFocus ? result?.json?.reply : result?.text) ?? '').trim();
     const selectionIds = parseDiscovery(reply);
@@ -150,6 +151,7 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
     };
     onRequest(usageTracker.add(reviewRequest, 'review'));
     const reviewed = await runModel(service, target, reviewRequest);
+    usageTracker.record(reviewed);
     signal?.throwIfAborted();
     const decision = reviewed?.json;
     if (reviewed?.refused || typeof decision?.approved !== 'boolean' || typeof decision?.reason !== 'string') {
