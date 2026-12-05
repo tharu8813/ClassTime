@@ -5,17 +5,14 @@ const os = require('node:os');
 const { createHash } = require('node:crypto');
 const { runBinary, toolFor } = require('./multi-runner.cjs');
 const { validSourcePath, DEFAULT_SETTINGS } = require('./workspace.cjs');
+const { compare, scoreTests } = require('./runtime/grading-rules.cjs');
+const { succeeded } = require('./runtime/process-outcome.cjs');
 const assert = (value, message) => { if (!value) throw new Error(message); };
 
 function sourceHash(files) {
   return createHash('sha256').update(JSON.stringify(files.map(f => [f.id, f.path, f.content]).sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))).digest('hex');
 }
-function compare(actual, expected, mode) {
-  const normalize = x => String(x).replace(/\r\n?/g, '\n');
-  if (mode === 'whitespace') return normalize(actual).trim().split(/\s+/).join(' ') === normalize(expected).trim().split(/\s+/).join(' ');
-  if (mode === 'trim-lines') return normalize(actual).replace(/[\t ]+$/gm, '').trimEnd() === normalize(expected).replace(/[\t ]+$/gm, '').trimEnd();
-  return normalize(actual) === normalize(expected);
-}
+
 function javaValue(value) {
   if (value === null) return 'null';
   if (typeof value === 'string') return JSON.stringify(value);
@@ -116,7 +113,7 @@ async function prepared({ files, libraries = [], settings, toolchains = {}, sign
         toolchainId: toolchains.selected?.java?.id ?? null, sourceRelease: settings.javaVersion || null, isolated: !!sandbox,
         platform: process.platform, heapMb: settings.memoryMb, processGroupMemoryMb: Math.max(768, settings.memoryMb + 512) } };
     if (/release version .*not supported|invalid target release/i.test(result.stderr || '')) result.error = '선택한 JDK가 문제의 Java 버전을 지원하지 않습니다.';
-    if (result.exitCode !== 0 || result.error || result.timedOut || result.overflow || result.canceled) return await callback({ ...runtime, compilation: result });
+    if (!succeeded(result)) return await callback({ ...runtime, compilation: result });
     return await callback(runtime);
   } finally {
     assert(path.resolve(dir).startsWith(path.resolve(os.tmpdir()) + path.sep), '실행 폴더 경로 오류');
@@ -131,16 +128,7 @@ async function runJava(options) {
   assert(typeof (options.input ?? '') === 'string' && (options.input || '').length <= 10000, '표준 입력 크기 오류');
   return prepared(options, async prep => prep.compilation ? { stage: 'compile', ...prep.compilation, runtime: prep.environment } : { stage: 'run', ...await launch(prep, prep.settings.mainClass, options.input || ''), runtime: prep.environment });
 }
-function scoreTests(problem, tests, details, settings) {
-  if (!tests.length) return { passed: false, score: null, available: false, details: [], error: '해당 테스트 세트가 없습니다.' };
-  const total = tests.reduce((sum, t) => sum + t.weight, 0), earned = tests.reduce((sum, t, i) => sum + (details[i].passed ? t.weight : 0), 0);
-  const anyRequired = tests.some(t => t.required);
-  const required = tests.every((t, i) => (anyRequired && !t.required) || details[i].passed);
-  const percent = settings.partialCredit ? 100 * earned / total : required ? 100 : 0;
-  const infrastructure = details.some(t => !!t.error && !t.canceled);
-  return { passed: !infrastructure && required && percent >= settings.passPercent, score: Math.round(problem.points * percent) / 100,
-    available: !infrastructure, infrastructure, details };
-}
+
 async function judgeJava({ problem, tests, ...options }) {
   return prepared({ ...options, useJUnit: tests.some(t => t.type === 'junit') }, async prep => {
     const details = [];
@@ -163,7 +151,7 @@ async function judgeJava({ problem, tests, ...options }) {
           }
         }
       }
-      const passed = result.exitCode === 0 && !result.error && !result.timedOut && !result.overflow && !result.canceled && (test.type !== 'console' || compare(result.stdout, test.expectedOutput, prep.settings.comparison));
+      const passed = succeeded(result) && (test.type !== 'console' || compare(result.stdout, test.expectedOutput, prep.settings.comparison));
       details.push({ id: test.id, stage, ...result, passed, expectedOutput: test.expectedOutput });
       if (prep.signal?.aborted) break;
     }
