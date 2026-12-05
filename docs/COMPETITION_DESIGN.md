@@ -352,3 +352,5 @@ R3(대화형 실행 세션)와는 독립적이다. C1·C2부터 진행할 수 �
 교사와 학생의 프로젝트 탐색기는 상대 경로로 트리를 구성하고, C# 폼의 디자이너/리소스 파일을 폼 아래 묶습니다. 교사는 폴더·Java 패키지·클래스·파일·C# 폼을 추가하고, 파일 경로 변경/삭제 및 빈 폴더 삭제를 할 수 있습니다. Java 패키지는 소스 루트 기준 경로로 저장하며 클래스 생성 시 package 문을 포함합니다. 폴더는 workspace의 선택적 projectFolders 필드로 저장되고 외부 IDE 프로젝트에도 생성됩니다. 파일 탭은 열린 파일만 표시하며 닫아도 원본이 삭제되지 않습니다. 학생은 기존 제출 규칙대로 배포된 파일 및 외부 IDE 동기화 파일을 읽고 편집합니다. 교사와 학생의 임의 프로젝트 구조 변경 권한은 구분합니다.
 
 후속 범위: Java 화면 앱 전용 초기 템플릿, ClassTime 내부 시각적 폼 디자이너(기존 Visual Studio 디자이너 연동은 유지), 패키지/폴더 이동 및 참조 자동 리팩터링, 학생 내장 편집기 임의 파일 생성/삭제와 제출 형식 확장, 의존성 트리 고도화. 실제 Visual Studio/Eclipse 및 GUI/DB/외부 패키지 통합 검증이 필요합니다.
+
+문제 추가 창에서 Java 일반 콘솔 또는 Swing 화면 앱, C# .NET SDK 콘솔 또는 .NET Framework 콘솔/Windows Forms 앱을 선택합니다. Java Swing은 app/Main.java(진입점 app.Main)와 ui/MainFrame.java를 저장하며 Eclipse 프로젝트 생성 시 src/ 아래에 배치합니다. .NET Framework 프로젝트는 4.7.2/4.8/4.8.1을 선택할 수 있습니다. 화면 앱과 .NET Framework 콘솔은 외부 IDE를 기본 활성화합니다. 현대 .NET SDK 기반 Windows Forms, WPF, ASP.NET 등은 현재 채점 경로가 검증되지 않았으므로 제공하지 않습니다.

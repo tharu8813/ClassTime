@@ -457,3 +457,17 @@ test('명시적인 C# 프로젝트는 교사가 정한 실제 파일을 사용�
   assert.ok(file(project, 'MemberApp/Program.cs'));
   assert.equal(file(project, 'MemberApp/Form1.cs'), undefined);
 });
+
+test('Java 화면 템플릿은 src 아래의 실행 패키지와 화면 패키지를 정확히 유지한다', () => {
+  const { javaDefaults } = require('../core/external-ide/project.cjs');
+  const { ws, lesson, java } = sample({ javaIde: { java: { projectType: 'swing' } } });
+  java.settings.mainClass = 'app.Main';
+  java.files = Object.entries(javaDefaults('swing')).map(([path, content], index) => ({ id: 'swing-' + index, path, content, readOnly: false }));
+  const saved = normalizeWorkspace(ws).lessons[0].problems[0];
+  assert.equal(saved.externalIde.java.projectType, 'swing');
+  const project = buildProject({ workspace: ws, lesson, problem: java, sources: java.files });
+  assert.match(file(project, 'src/app/Main.java'), /package app;/);
+  assert.match(file(project, 'src/ui/MainFrame.java'), /package ui;/);
+  assert.equal(file(project, 'src/src/app/Main.java'), undefined);
+  assert.throws(() => normalizeExternalIde({ java: { projectType: 'unknown' } }), /Eclipse/);
+});

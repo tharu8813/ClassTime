@@ -330,18 +330,24 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
   // Teacher preview of the generated Eclipse / Visual Studio project with the starter files.
   ipcMain.handle('workspace:project-template', (_event, payload) => {
     requireFile();
-    const projectType = payload?.projectType;
-    if (!['console', 'windows-forms'].includes(projectType) || typeof payload.title !== 'string' || payload.title.length > 150) throw new Error('프로젝트 템플릿 설정 오류');
-    const { projectName, csharpDefaults } = require('../core/external-ide/project.cjs');
+    const projectType = payload?.projectType, language = payload?.language || 'csharp';
+    const types = language === 'java' ? ['console', 'swing'] : language === 'csharp' ? ['console', 'windows-forms'] : [];
+    const framework = payload?.framework || 'v4.7.2';
+    if (!types.includes(projectType) || typeof payload.title !== 'string' || payload.title.length > 150 || !['v4.7.2', 'v4.8', 'v4.8.1'].includes(framework)) throw new Error('프로젝트 템플릿 설정 오류');
+    const { projectName, csharpDefaults, javaDefaults } = require('../core/external-ide/project.cjs');
+    if (language === 'java') {
+      if (payload.formPath !== undefined) throw new Error('Java 프로젝트 템플릿 설정 오류');
+      return { name: projectName({ title: payload.title }, language), files: Object.entries(javaDefaults(projectType)).map(([path, content]) => ({ path, content })), mainClass: projectType === 'swing' ? 'app.Main' : 'Main' };
+    }
     const name = projectName({ title: payload.title, externalIde: { projectName: /^[\p{L}_][\p{L}\p{N}_]{0,63}$/u.test(payload.projectName || '') ? payload.projectName : '' } }, 'csharp');
     if (payload.formPath !== undefined) {
       const form = payload.formPath;
       if (projectType !== 'windows-forms' || typeof form !== 'string' || form.length > 200 || !/^(?:[A-Za-z_][A-Za-z0-9_]*\/)*[A-Za-z_][A-Za-z0-9_]*\.cs$/.test(form)) throw new Error('폼 경로 오류');
       const parts = form.split('/'), filename = parts.pop(), className = filename.slice(0, -3), stem = form.slice(0, -3);
-      const templates = csharpDefaults([name, ...parts].join('.'), 'v4.7.2', projectType);
+      const templates = csharpDefaults([name, ...parts].join('.'), framework, projectType);
       return { name, files: [['Form1.cs', form], ['Form1.Designer.cs', stem + '.Designer.cs'], ['Form1.resx', stem + '.resx']].map(([key, path]) => ({ path, content: templates[key].replace(/\bForm1\b/g, className) })) };
     }
-    return { name, files: Object.entries(csharpDefaults(name, 'v4.7.2', projectType)).map(([path, content]) => ({ path, content })) };
+    return { name, files: Object.entries(csharpDefaults(name, framework, projectType)).map(([path, content]) => ({ path, content })) };
   });
   ipcMain.handle('workspace:external-ide', async (event, payload) => {
     if (!externalIde) throw new Error('외부 IDE 연동을 사용할 수 없습니다.');

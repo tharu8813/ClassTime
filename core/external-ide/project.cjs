@@ -66,6 +66,36 @@ ${libraries.map(lib => `\t<classpathentry kind="lib" path="lib/${xml(lib.name)}"
   return { kind: 'eclipse', name, files, open: '.' };
 }
 
+function javaDefaults(projectType = 'console') {
+  if (projectType === 'console') return { 'Main.java': 'public class Main {\n    public static void main(String[] args) {\n    }\n}\n' };
+  if (projectType !== 'swing') throw new Error('Java 프로젝트 유형 오류');
+  return {
+    'app/Main.java': `package app;
+
+import javax.swing.SwingUtilities;
+import ui.MainFrame;
+
+public class Main {
+    public static void main(String[] args) {
+        SwingUtilities.invokeLater(() -> new MainFrame().setVisible(true));
+    }
+}
+`,
+    'ui/MainFrame.java': `package ui;
+
+import javax.swing.JFrame;
+
+public class MainFrame extends JFrame {
+    public MainFrame() {
+        setTitle("ClassTime");
+        setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+        setSize(640, 400);
+        setLocationRelativeTo(null);
+    }
+}
+`
+  };
+}
 function csharpDefaults(name, framework, projectType = 'windows-forms') {
   if (projectType === 'console') return {
     'Program.cs': `using System;
@@ -342,4 +372,4 @@ async function materializeProject(project, directory) {
   return { root, open: path.resolve(root, project.open), written, kept };
 }
 
-module.exports = { buildProject, materializeProject, projectName, guid, csharpDefaults };
+module.exports = { buildProject, materializeProject, projectName, guid, csharpDefaults, javaDefaults };

@@ -220,6 +220,16 @@ test('외부 IDE Java/C#의 완성 코드는 실제 채점 프로젝트를 따�
   invoke('workspace:save', { workspace: w, revision: saved.revision });
   const template = invoke('workspace:project-template', { title: 'ConsoleApp', projectType: 'console' });
   assert.deepEqual(template.files.map(file => file.path), ['Program.cs']);
+  const javaTemplate = invoke('workspace:project-template', { title: 'JavaApp', language: 'java', projectType: 'swing' });
+  assert.equal(javaTemplate.mainClass, 'app.Main');
+  assert.deepEqual(javaTemplate.files.map(file => file.path), ['app/Main.java', 'ui/MainFrame.java']);
+  assert.match(javaTemplate.files[0].content, /package app;[\s\S]*new MainFrame/);
+  assert.match(javaTemplate.files[1].content, /package ui;[\s\S]*extends JFrame/);
+  const javaConsole = invoke('workspace:project-template', { title: 'JavaApp', language: 'java', projectType: 'console' });
+  assert.deepEqual(javaConsole.files.map(file => file.path), ['Main.java']);
+  assert.throws(() => invoke('workspace:project-template', { title: 'JavaApp', language: 'java', projectType: 'windows-forms' }), /템플릿/);
+  const frameworkTemplate = invoke('workspace:project-template', { title: 'FormsApp', projectType: 'windows-forms', framework: 'v4.8' });
+  assert.match(frameworkTemplate.files.find(file => file.path === 'App.config').content, /Version=v4\.8"/);
   const form = invoke('workspace:project-template', { title: 'Sample', projectType: 'windows-forms', formPath: 'Forms/Login.cs' });
   assert.deepEqual(form.files.map(file => file.path), ['Forms/Login.cs', 'Forms/Login.Designer.cs', 'Forms/Login.resx']);
   assert.match(form.files[0].content, /namespace Sample\.Forms/);

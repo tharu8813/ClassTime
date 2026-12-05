@@ -192,6 +192,8 @@ export function renderExternalIdeOptions(host, problem, { language, changed, rer
   const supported = Object.hasOwn(IDE_LABEL, language);
   const toggle = checkbox('외부 IDE로 풀이 허용', options.enabled, value => {
     if (value && !supported) return;
+    if (!value && (language === 'java' && options.java.projectType === 'swing' || language === 'csharp' && options.csharp.projectType === 'windows-forms')) { toast('화면 프로젝트는 외부 IDE 실행 환경이 필요합니다. 먼저 프로젝트 유형을 변경하세요.', 'info'); rerender(); return; }
+    if (value && problem.tests?.some(test => !['console', 'gui'].includes(test.type))) { toast('외부 IDE에서는 콘솔 및 화면 테스트만 지원합니다. 기존 메서드·단위 테스트를 먼저 정리하세요.', 'info'); rerender(); return; }
     options.enabled = value;
     // Keep the selected language explicit when enabling an IDE so a later workspace default
     // change cannot silently switch the problem to a different IDE.
@@ -217,6 +219,12 @@ export function renderExternalIdeOptions(host, problem, { language, changed, rer
   });
   section.append(name.wrap, checkbox('ClassTime 편집기에서도 수정 허용', options.editInClassTime, value => { options.editInClassTime = value; save(); }));
   if (lang === 'java') {
+    section.append(select('프로젝트 유형', options.java.projectType || '', [['', '기존 프로젝트 (자동 호환)'], ['console', '일반 Java 프로젝트 (콘솔)'], ['swing', 'Java 화면 앱 (Swing)']], async value => {
+      if (value === 'console' && problem.tests?.some(test => test.type === 'gui')) throw new Error('화면 테스트를 먼저 제거하세요.');
+      if (problem.files?.length && !await confirmAction('프로젝트 유형을 변경할까요?', '프로젝트 유형 변경', { detail: '기존 소스와 실행 클래스는 자동 변환하지 않습니다.' })) { rerender(); return; }
+      if (value) options.java.projectType = value; else delete options.java.projectType;
+      save(); rerender();
+    }));
     const level = labeled('Java 버전 (준수 수준)', options.java.compliance); level.input.type = 'number'; level.input.min = 8; level.input.max = 99;
     level.input.addEventListener('change', () => { const v = Number(level.input.value); if (!Number.isInteger(v) || v < 8 || v > 99) { level.input.value = options.java.compliance; return; } options.java.compliance = v; save(); });
     section.append(level.wrap, checkbox('WindowBuilder 사용 (없으면 학생에게 안내)', options.java.windowBuilder, value => { options.java.windowBuilder = value; save(); }),
