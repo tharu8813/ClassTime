@@ -29,7 +29,7 @@ test('preview and external projects retain batch execution and cancellation rath
 });
 
 class Element extends EventTarget {
-  constructor(tag) { super(); this.tag = tag; this.children = []; this.dataset = {}; this.value = ''; this.textContent = ''; this.scrollTop = 0; this.scrollHeight = 0; this.clientHeight = 0; }
+  constructor(tag) { super(); this.tag = tag; this.children = []; this.dataset = {}; this.value = ''; this.checked = false; this.disabled = false; this.textContent = ''; this.scrollTop = 0; this.scrollHeight = 0; this.clientHeight = 0; }
   append(...children) { this.children.push(...children); children.forEach(child => { child.parent = this; }); }
   replaceChildren(...children) { this.children = []; this.append(...children); }
   setAttribute() {}
