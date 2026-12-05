@@ -74,3 +74,14 @@ test('language capability contract keeps existing batch test matrix and rejects 
     assert.equal(supportsBatchTest(language, 'console'), false);
   }
 });
+
+test('interactive termination reasons distinguish limits from normal program exit', () => {
+  const { describeExit } = require('../core/runtime/process-outcome.cjs');
+  assert.deepEqual(describeExit({ exitCode: 1 }), { reason: 'normal' });
+  assert.deepEqual(describeExit({ exitCode: 0, timedOut: true }), { reason: 'error', message: '실행 시간 제한을 초과했습니다.' });
+  assert.equal(describeExit({ overflow: true }).reason, 'output-limit');
+  assert.equal(describeExit({ cpuLimited: true, timedOut: true }).reason, 'cpu-limit');
+  assert.equal(describeExit({ memoryLimited: true }).reason, 'memory-limit');
+  assert.equal(describeExit({ canceled: true }, 'idle-timeout').reason, 'idle-timeout');
+  assert.deepEqual(describeExit({ error: 'runner failed' }), { reason: 'error', message: 'runner failed' });
+});
