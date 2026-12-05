@@ -92,7 +92,7 @@ export function renderRequiredControls(host, problem, file, changed) {
     }, 'button subtle compact', 'plus'));
     list.append(add);
   }
-  draw(); host.append(section);
+  draw(); section.refreshRequiredControls = draw; host.append(section);
 }
 function compatible(type, action) {
   if (action === 'count') return ['ComboBox','ListBox','CheckedListBox','DataGridView','ListView'].includes(type);
@@ -109,7 +109,7 @@ export function renderGuiScenarioEditor(host, test, { changed, language, usesDb,
   test.steps ||= [];
   let forms = language === 'csharp' ? guiForms(problem) : [];
   const choices = [['', '폼 클래스 선택'], ...forms.map(f => [f.className, f.className])];
-  if (test.form && !choices.some(c => c[0] === test.form)) choices.push([test.form, test.form + ' (미등록)']);
+  if (test.form && !choices.some(c => c[0] === test.form)) choices.push([test.form, findGuiForm(problem,test.form)?.className || test.form + ' (미등록)']);
   const form = language === 'csharp' ? { wrap: el('label', 'field'), input: selectField(choices, test.form || '') } : labeled('창 클래스 (예: MemberFrame, view.MainFrame)', test.form || '');
   if (language === 'csharp') form.wrap.append(el('span', 'field-label', '폼 클래스'), form.input);
   form.input.spellcheck = false;
@@ -129,7 +129,7 @@ export function renderGuiScenarioEditor(host, test, { changed, language, usesDb,
     forms = language === 'csharp' ? guiForms(problem) : [];
     if (language === 'csharp') {
       const entries = [['', '폼 클래스 선택'], ...forms.map(f => [f.className, f.className])];
-      if (test.form && !entries.some(c => c[0] === test.form)) entries.push([test.form, test.form + ' (미등록)']);
+      if (test.form && !entries.some(c => c[0] === test.form)) entries.push([test.form, findGuiForm(problem,test.form)?.className || test.form + ' (미등록)']);
       clear(form.input);
       for (const [v, label] of entries) { const o = el('option', '', label); o.value = v; form.input.append(o); }
       form.input.value = test.form || '';
