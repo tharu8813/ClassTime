@@ -142,7 +142,7 @@ function runtimeDiagnostics(language, stderr, files) {
   const list = [];
   const exception = /(?:Exception in thread "[^"]*"\s*|Unhandled exception\.\s*)?([\w.$]+(?:Exception|Error)(?::[^\r\n]*)?)/.exec(stderr)?.[1] || '실행 중 오류';
   const java = language === 'java';
-  const pattern = java ? /^[ \t]*at[ \t]+([^\s(]+)\(([^():\r\n]+\.java):(\d+)\)/gm : /^[ \t]*at[ \t]+.+?[ \t]+in[ \t]+(.+?\.cs):line[ \t]+(\d+)/gm;
+  const pattern = java ? /^[ \t]*at[ \t]+([^\s(]+)\(([^():\r\n]+\.java):(\d+)\)/gm : /^[ \t]*at[ \t]+.+?[ \t]+in[ \t]+(.+?\.cs):line[ \t]+(\d+)/gim;
   for (const m of stderr.matchAll(pattern)) {
     const name = (java ? m[2] : m[1]).replace(/\\/g, '/');
     const line = Number(java ? m[3] : m[2]);
