@@ -36,7 +36,7 @@ let closing = false, switching = false;
 export async function withWorkspaceSwitch(change) {
   if (switching) return;
   switching = true;
-  try { await flushWorkspace(); await change(); }
+  try { await flushWorkspace(); return await change(); }
   finally { switching = false; }
 }
 let activeProblem = null, workbench = null, referenceBench = null, teacherRun = null;
@@ -384,21 +384,21 @@ export function revealAiWorkspaceTarget({ workspaceId, kind, id, testId }) {
     : kind === 'lesson' && state.workspace.lessons.some(lesson => lesson.id === id);
   return exists && revealWorkspaceItem(kind, id, testId);
 }
-export async function saveAiWorkspace(workspaceId) {
+export async function saveAiWorkspace(workspaceId, reason = 'autosave') {
   if (state?.workspace.id !== workspaceId) throw new Error('대상 워크스페이스를 먼저 열어 주세요.');
-  await flushWorkspace();
+  await flushWorkspace(reason);
   if (state?.workspace.id !== workspaceId) throw new Error('저장하는 동안 워크스페이스가 바뀌었습니다.');
   return state.revision;
 }
-export async function restoreAiWorkspace(workspaceId, checkpoint) {
+export async function restoreAiWorkspace(workspaceId, checkpoint, label = '') {
   if (state?.workspace.id !== workspaceId) throw new Error('이 변경의 워크스페이스를 먼저 열어 주세요.');
-  if (!await confirmAction('AI 작업 전 저장본으로 돌아갈까요?', '저장본 복원', {
-    detail: '현재 변경을 저장 이력에 보관한 뒤 이전 저장본을 복원합니다.', warning: true
+  if (!await confirmAction('AI 작업 직전으로 돌아갈까요?', '저장본 복원', {
+    detail: `${label ? label + '\n' : ''}저장본 ${checkpoint}로 워크스페이스 전체를 복원합니다. 이후의 AI 작업과 직접 편집도 되돌아갑니다. 현재 상태는 저장 이력에 보관합니다.`, warning: true
   })) return false;
   return (await withWorkspaceSwitch(async () => {
     if (state?.workspace.id !== workspaceId) throw new Error('복원 전에 워크스페이스가 바뀌었습니다.');
     const revision = state.revision;
-    state = await api.invoke('workspace:restore', { targetRevision: checkpoint, revision });
+    state = await api.invoke('workspace:restore', { targetRevision: checkpoint, revision, workspaceId });
     generation++; status(`저장본 ${state.revision}로 복원됨`); rerenderWorkspace();
     return true;
   })) === true;

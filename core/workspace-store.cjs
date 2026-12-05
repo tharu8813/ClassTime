@@ -129,6 +129,8 @@ class WorkspaceStore {
         if (current.workspace_id !== workspace.id) throw new Error('워크스페이스 ID는 변경할 수 없습니다.');
       }
       if (current?.document === document) {
+        // Freeze the current autosave before exposing its revision as an AI rollback point.
+        if (reason === 'ai-checkpoint' && current.reason === 'autosave') this.db.prepare('UPDATE revisions SET reason = ? WHERE revision = ?').run(reason, current.revision);
         this.db.exec('COMMIT'); return this.decode(current);
       }
       const digest = hash(document);

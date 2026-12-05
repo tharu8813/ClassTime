@@ -551,7 +551,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
   }
 
   function paintStepCard(card, event) {
-    const { kind, op, label, status, caption, items, target, error, diff } = event;
+    const { kind, op, label, status, caption, items, target, error, diff, checkpoint, checkpointBatch, checkpointWorkspaceId } = event;
     paintStableStep(card, event, {
       icon: () => {
         const icon = el('span', 'aia-step-icon');
@@ -567,6 +567,19 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
         if (await revealTarget(target)) { if (!panel.classList.contains('is-docked')) await minimize({ focus: false }); }
         else toast('이 항목을 찾을 수 없습니다. 원래 워크스페이스와 항목을 확인해 주세요.', 'info');
       }, 'aia-card-button'));
+    }
+    if (restoreWorkspace && kind !== 'read' && status === 'done' && Number.isSafeInteger(checkpoint) && checkpoint > 0 && checkpointWorkspaceId) {
+      const button = action(checkpointBatch ? '계획 적용 전으로 복원' : '이 작업 직전으로 복원', async () => {
+        if (busy || checking || restoring || switchingChat) { toast('현재 작업을 마치거나 중지한 뒤 복원해 주세요.', 'info'); return; }
+        if (getContext()?.workspace.id !== checkpointWorkspaceId) { toast('원래 워크스페이스를 먼저 열어 주세요.', 'info'); return; }
+        restoring = true; paintControls();
+        try {
+          if (await restoreWorkspace(checkpointWorkspaceId, checkpoint, label)) toast(`저장본 ${checkpoint}로 복원했습니다.`, 'success');
+        } finally { restoring = false; paintControls(); }
+      }, 'aia-card-button aia-step-restore');
+      button.title = `저장본 ${checkpoint} · 이후 변경도 함께 되돌아갑니다`;
+      button.disabled = busy || checking || restoring || switchingChat;
+      tools.append(button);
     }
     if (items?.length || error) {
       const details = el('details', 'aia-step-details');
@@ -661,14 +674,15 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
       async apply(change) {
         const document = change.workspace;
         if (stopping || !matchesWorkspace()) return { applied: false };
-        if (checkpoint === undefined && saveWorkspace) checkpoint = await saveWorkspace(document.id);
+        const stepCheckpoint = saveWorkspace ? await saveWorkspace(document.id, 'ai-checkpoint') : undefined;
+        checkpoint ??= stepCheckpoint;
         if (stopping || !matchesWorkspace() || !applyWorkspace(document)) return { applied: false };
         expected = getContext()?.workspace;
         applied += change.count || 1;
         if (!saveWorkspace) return { applied: true };
         thinking.firstChild.textContent = '워크스페이스 저장 중…';
-        try { await saveWorkspace(document.id); return { applied: true, checkpoint, saved: true }; }
-        catch (error) { toast(strip(error.message), 'error'); return { applied: true, checkpoint, saved: false }; }
+        try { await saveWorkspace(document.id, 'ai-change'); return { applied: true, checkpoint: stepCheckpoint, saved: true }; }
+        catch (error) { toast(strip(error.message), 'error'); return { applied: true, checkpoint: stepCheckpoint, saved: false }; }
       },
       thinking() {
         settleLive();
@@ -945,6 +959,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
     sessionsButton.disabled = newChatButton.disabled = busy || switchingChat || checking || restoring;
     modelPicker.setDisabled(busy);
     planButton.disabled = busy;
+    for (const button of panel.querySelectorAll('.aia-step-restore')) button.disabled = busy || checking || restoring || switchingChat;
     if (busy) { modelPicker.close(); closeSessions(); }
     paintPill();
     paintQueue();

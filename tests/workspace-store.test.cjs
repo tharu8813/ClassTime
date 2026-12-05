@@ -150,3 +150,23 @@ test('소스 파일은 워크스페이스 DB에 저장되고 별도 DB 백업은
   fs.unlinkSync(filename);
   assert.deepEqual(openWorkspace(backup), saved);
 });
+
+test('AI 복원 지점은 자동 저장을 고정하고 각 변경 직전 상태를 유지한다', t => {
+  const { filename, state } = setup(t);
+  updateWorkspace(filename, store => {
+    let saved = store.save({ ...state.workspace, title: '직접 수정' }, state.revision, 'autosave');
+    const first = store.save(saved.workspace, saved.revision, 'ai-checkpoint');
+    assert.equal(first.revision, saved.revision);
+    assert.equal(store.history()[0].reason, 'ai-checkpoint');
+    saved = store.save({ ...first.workspace, title: 'AI 추가' }, first.revision, 'ai-change');
+    const second = store.save(saved.workspace, saved.revision, 'ai-checkpoint');
+    saved = store.save({ ...second.workspace, title: 'AI 수정' }, second.revision, 'ai-change');
+    saved = store.save({ ...saved.workspace, title: '이후 직접 수정' }, saved.revision, 'autosave');
+    assert.notEqual(first.revision, second.revision);
+    const restored = store.restore(second.revision, saved.revision);
+    assert.equal(restored.workspace.title, 'AI 추가');
+    const restoredFirst = store.restore(first.revision, restored.revision);
+    assert.equal(restoredFirst.workspace.title, '직접 수정');
+    assert.equal(store.restore(saved.revision, restoredFirst.revision).workspace.title, '이후 직접 수정');
+  });
+});

@@ -16,6 +16,8 @@ export function reasonLabel(reason) {
   if (reason === 'autosave') return '자동 저장';
   if (reason === 'save') return '저장';
   if (reason === 'manual') return '직접 저장';
+  if (reason === 'ai-checkpoint') return 'AI 작업 전 저장';
+  if (reason === 'ai-change') return 'AI 변경 적용';
   if (reason === 'create') return '새로 만듦';
   if (reason === 'import-legacy') return '수업 이관';
   if (reason === 'attach-library') return '라이브러리 추가';

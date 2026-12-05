@@ -545,6 +545,8 @@ test('교사 IPC는 변경 적용 확인을 기다리고, 응답 없는 모델�
   assert.equal(restored.messages[1].entries[0].status, 'done');
   assert.equal(restored.messages[1].entries[0].target.id, change.workspace.lessons[0].problems.at(-1).id);
   assert.equal(restored.messages[1].checkpoint, 4);
+  assert.equal(restored.messages[1].entries[0].checkpoint, 4);
+  assert.equal(restored.messages[1].entries[0].checkpointWorkspaceId, w.id);
   assert.deepEqual(restored.messages.at(-1).entries, [{ type: 'guidance', text: '수업 이름만 알려 줘', status: 'applied' }]);
   assert.equal(sender.listenerCount('destroyed'), 0);
 });
@@ -593,4 +595,37 @@ test('태그 재구성 도중 API 오류가 발생해도 수업 삭제를 적용
     commitWorkspace: async event => { commits.push(event); return true; }
   }), /503/);
   assert.equal(commits.length, 0);
+});
+
+test('교사 IPC는 연속 추가·수정·삭제의 복원 지점을 각 카드에 구분해 저장한다', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'classtime-ai-restore-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const { w, lessonId, problemId } = sample();
+  const sender = new EventEmitter(); sender.isDestroyed = () => false;
+  sender.send = (_channel, event) => sender.emit(event.type, event);
+  const handlers = new Map();
+  registerAiHandlers({ handle: (channel, handler) => handlers.set(channel, handler) }, {
+    userData: dir, role: 'teacher', getMainWindow: () => ({ webContents: sender })
+  });
+  const invoke = (channel, payload) => handlers.get(`ai:agent-${channel}`)({ sender }, payload);
+  const steps = [
+    { done: false, actions: [act('create_problem', { lessonId, data: { title: '추가' } })] },
+    { done: true, actions: [act('update_problem', { problemId, data: { title: '수정' } }), act('delete_problem', { problemId })] }
+  ];
+  t.mock.method(globalThis, 'fetch', async url => String(url).includes('/models/search')
+    ? Response.json({ success: true, result: [{ name: '@cf/openai/gpt-oss-20b' }] })
+    : Response.json({ choices: [{ message: { content: JSON.stringify(steps.shift()) }, finish_reason: 'stop' }] }));
+  await handlers.get('ai:login')({ sender }, { provider: 'cloudflare', accountId: 'a'.repeat(32), apiKey: 'test-token-'.repeat(4) });
+  let revision = 4;
+  sender.on('workspace', event => invoke('applied', { id: event.id, applied: true, saved: true, checkpoint: revision++ }));
+  const done = [];
+  sender.on('step', event => { if (event.status === 'done') done.push(event); });
+  const result = await invoke('send', { workspace: w, message: '추가 수정 삭제', mode: 'always', provider: 'cloudflare' });
+  assert.equal(result.changes.length, 3);
+  assert.deepEqual(done.map(event => event.checkpoint), [4, 5, 6]);
+  assert.ok(done.every(event => event.checkpointWorkspaceId === w.id));
+  const [session] = invoke('sessions');
+  invoke('reset');
+  const restored = invoke('open', { id: session.id });
+  assert.deepEqual(restored.messages[1].entries.map(entry => entry.checkpoint), [4, 5, 6]);
 });

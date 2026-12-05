@@ -139,13 +139,15 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
   }
   ipcMain.handle('workspace:open', () => chooseWorkspace());
   const requireFile = () => { if (!filename) throw new Error('워크스페이스를 먼저 열어 주세요.'); return filename; };
-  const clientSaveReason = value => value === 'manual' || value === 'autosave' ? value : 'save';
+  const clientSaveReason = value => ['manual', 'autosave', 'ai-checkpoint', 'ai-change'].includes(value) ? value : 'save';
   ipcMain.handle('workspace:save', (_event, p) => maintain(updateWorkspace(requireFile(), store => store.save(p?.workspace, p?.revision, clientSaveReason(p?.reason)))));
   ipcMain.handle('workspace:history', () => {
     const store = new WorkspaceStore(requireFile());
     try { return store.history(); } finally { store.close(); }
   });
   ipcMain.handle('workspace:restore', (_event, p) => updateWorkspace(requireFile(), store => {
+    if (p?.workspaceId !== undefined && store.load().workspace.id !== p.workspaceId) throw new Error('복원할 워크스페이스가 바뀌었습니다.');
+    if (!store.history().some(entry => entry.revision === p?.targetRevision)) throw new Error('해당 저장본이 남아 있지 않습니다. 최근 저장 이력이나 백업을 확인하세요.');
     store.backup(workspaceBackupDirectory(filename, userData)); return store.restore(p?.targetRevision, p?.revision);
   }));
   ipcMain.handle('workspace:backup', async () => {
