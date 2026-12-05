@@ -8,6 +8,7 @@
 const path = require('node:path');
 const { createRunSessionManager } = require('../core/runtime/run-session.cjs');
 const { createBuildCache } = require('../core/runtime/build-cache.cjs');
+const { supportsLanguage } = require('../core/runtime/language-contract.cjs');
 
 function sanitizeConfig(config) {
   const c = config && typeof config === 'object' ? config : {};
@@ -60,7 +61,7 @@ function registerRunHandlers(ipcMain, { userData, getToolchains, resolve, canSta
       await stopDiagnostics();
       const request = await resolve(payload || {});
       canStart();
-      if (!['java', 'python', 'csharp', 'c', 'cpp'].includes(request.language)) throw new Error('대화형 실행은 Java·Python·C#·C·C++ 문제에서 사용할 수 있습니다.');
+      if (!supportsLanguage(request.language)) throw new Error('대화형 실행은 Java·Python·C#·C·C++ 문제에서 사용할 수 있습니다.');
       sender = event.sender;
       return await manager.start({ ...request, config: sanitizeConfig(payload?.config) });
     } finally {
