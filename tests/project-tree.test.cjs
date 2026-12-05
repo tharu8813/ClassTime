@@ -72,3 +72,25 @@ test('동일 이름 대소문자 변경은 허용하지만 파일과 암시적 �
   assert.throws(() => planProjectTransfer(files,[],target,'SRC'),/경로/);
   assert.throws(() => planProjectTransfer(files,[],{kind:'folder',path:'missing'},'other'),/원본/);
 });
+
+
+test('순서 변경은 앞/뒤 삽입, 마지막 이동, 제자리 이동을 정확하게 처리한다', async () => {
+  const { moveRelative, dropAfter } = await import('../src/shared/list-reorder.mjs');
+  const items = ['a','b','c'];
+  assert.equal(moveRelative(items,'a','c',true), true);
+  assert.deepEqual(items,['b','c','a']);
+  assert.equal(moveRelative(items,'a','b'), true);
+  assert.deepEqual(items,['a','b','c']);
+  assert.equal(moveRelative(items,'b','a',true), false);
+  assert.equal(moveRelative(items,'missing','a'), false);
+  assert.equal(dropAfter(19,10,20),false);
+  assert.equal(dropAfter(20,10,20),true);
+});
+test('사용자 지정 프로젝트 순서는 파일과 폴더를 함께 배치하고 경로와 폼 그룹을 보존한다', async () => {
+  const { projectTree } = await import('../src/shared/project-tree.mjs');
+  const files = ['Main.cs','Forms/Form.cs','Forms/Form.Designer.cs','Forms/Form.resx','Other.cs'].map((path,id)=>({id,path}));
+  const root = projectTree(files,['Empty'],'csharp',['Other.cs','Forms','Main.cs','Empty']);
+  assert.deepEqual(root.entries.map(e=>e.path),['Other.cs','Forms','Main.cs','Empty']);
+  assert.deepEqual(root.folders.find(f=>f.path==='Forms').entries[0].item.children.map(c=>c.file.path),['Forms/Form.Designer.cs','Forms/Form.resx']);
+  assert.equal(files[0].path,'Main.cs');
+});
