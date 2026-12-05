@@ -180,14 +180,25 @@ test('이미 등록된 Eclipse 프로젝트는 다시 가져오지 않고, EF �
   fs.mkdirSync(path.join(first.eclipseWorkspace, '.metadata', '.plugins', 'org.eclipse.core.resources', '.projects', '회원관리'), { recursive: true });
   const again = await service.open({ owner: '학생', workspace: ws, lesson, problem: java, sources: java.files });
   assert.equal(prepares, 1); assert.equal(again.imported, true); assert.equal(again.importing, false); assert.deepEqual(again.guide, []);
+  // The default non-DB problem must not display or consume its one-time EF guide.
+  assert.equal(cs.externalIde.database.engine, 'none');
+  await service.open({ owner: '교사 미리보기', workspace: ws, lesson, problem: cs, sources: [] });
+  await service.open({ owner: '학생', workspace: ws, lesson, problem: cs, sources: [] });
+  assert.equal(coaches.length, 0);
+  cs.externalIde.database = { engine: 'mssql', name: 'Member' };
   await service.open({ owner: '학생', workspace: ws, lesson, problem: cs, sources: [] });
   await service.open({ owner: '학생', workspace: ws, lesson, problem: cs, sources: [] });
   assert.equal(coaches.filter(item => item.ide === 'visualstudio').length, 1);
-  assert.match(coaches[0].steps[3], /문제의 데이터베이스/);
+  assert.match(coaches[0].steps[3], /Member/);
   const provided = sample({ csharpIde: { csharp: { efModel: 'provided' }, database: { engine: 'mssql', name: 'Member' } } });
   const quiet = createExternalIdeService({ userData: path.join(root, 'data2'), documents: path.join(root, 'docs'), launch: () => {}, coach: info => coaches.push(info), detect, prepareEclipse: async () => ({ ok: false }) });
   await quiet.open({ owner: '학생', workspace: provided.ws, lesson: provided.lesson, problem: provided.cs, sources: [] });
   assert.equal(coaches.filter(item => item.ide === 'visualstudio').length, 1);
+  const mysql = sample({ csharpIde: { database: { engine: 'mysql', name: 'Shop' } } });
+  await quiet.open({ owner: '교사 미리보기', workspace: mysql.ws, lesson: mysql.lesson, problem: mysql.cs, sources: [] });
+  assert.equal(coaches.filter(item => item.ide === 'visualstudio').length, 2);
+  assert.match(coaches.at(-1).steps[3], /MySQL.*Shop/);
+  assert.doesNotMatch(coaches.at(-1).steps[3], /SQLEXPRESS/);
 });
 
 test('학생 IDE 편집: 실시간 반영, 종료 직전 수정의 최종 저장, 정리 후 제출·재열기, 제외 파일 보관', async t => {
@@ -370,10 +381,13 @@ test('외부 IDE 화면: 교사 설정과 미리보기, 학생 화면 잠금·�
   problem.settings.language = 'csharp'; draw();
   assert.ok(!labels().includes('IDE · 언어'));
   assert.ok(host.all(n => n.className.split(/\s+/).includes('external-ide-assignment') && /Visual Studio/.test(n.textContent)).length);
-  assert.ok(labels().includes('.NET Framework')); assert.ok(labels().includes('EF 모델'));
+  assert.ok(labels().includes('.NET Framework')); assert.ok(!labels().includes('EF 모델'));
   const dbSelect = host.all(n => n.tag === 'select').find(s => s.children.some(o => o.value === 'mssql'));
   dbSelect.value = 'mssql'; dbSelect.dispatchEvent(new Event('change'));
-  assert.equal(problem.externalIde.database.engine, 'mssql'); assert.ok(labels().includes('DB 이름'));
+  assert.equal(problem.externalIde.database.engine, 'mssql'); assert.ok(labels().includes('DB 이름')); assert.ok(labels().includes('EF 모델'));
+  const withoutDb = host.all(n => n.tag === 'select').find(s => s.children.some(o => o.value === 'mssql'));
+  withoutDb.value = 'none'; withoutDb.dispatchEvent(new Event('change'));
+  assert.equal(problem.externalIde.database.engine, 'none'); assert.ok(!labels().includes('EF 모델'));
   const previewButton = host.all(n => n.tag === 'button' && n.textContent.includes('교사 미리보기'))[0];
   assert.match(previewButton.textContent, /Visual Studio/);
   previewButton.dispatchEvent(new Event('click')); await new Promise(r => setImmediate(r)); await new Promise(r => setImmediate(r));
