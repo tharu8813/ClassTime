@@ -51,7 +51,7 @@ async function runModel(service, target, request) {
       }) }))();
     return await Promise.race([aborted, response]);
   } catch (error) {
-    if (request.signal?.aborted || error?.name === 'AbortError' || error?.message === 'AI 요청을 취소했습니다.') throw new Error('AI 요청을 취소했습니다.');
+    if (request.signal?.aborted || error?.name === 'AbortError' || error?.message === 'AI 요청을 취소했습니다.') throw new DOMException('AI 요청을 취소했습니다.', 'AbortError');
     if (!target.provider) throw error;
     // Provider-specific errors are already redacted; retain two concise lines at most.
     const detail = String(error?.message || error).split('\n').slice(0, 2).map(line => safeDiagnostic(line)).join('\n');
