@@ -2,7 +2,7 @@ import { svgIcon } from './icons.mjs';
 import { el, action, clear, showError } from './dom.mjs';
 import { formatJava } from './java-format.mjs';
 import { readIdeSettings, writeIdeSettings, watchIdeSettings } from './ide-settings.mjs';
-import { applySyntaxTheme, editorOptionsFor, resolveEditorStyle } from './editor-style.mjs';
+import { applySyntaxTheme, editorOptionsFor, monacoLanguageId, resolveEditorStyle } from './editor-style.mjs';
 import { syntaxDiagnostics } from '../language-assist.mjs';
 import { openAppSettings } from './app-settings.mjs';
 import { renderMarkdown } from './markdown.mjs';
