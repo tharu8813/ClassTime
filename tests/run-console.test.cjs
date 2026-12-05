@@ -91,3 +91,15 @@ test('execution chrome stays active through startup and interactive execution, t
   fail = false; await panel.run(); panel.dispose();
   assert.deepEqual(active, [true, false, true, false, true, false]);
 });
+
+
+test('stack trace links resolve sandbox C# paths and Java packages without guessing ambiguous files', async () => {
+  const { stackTraceLinks } = await import('../src/shared/run-console.mjs');
+  const cs = 'Unhandled exception. System.IndexOutOfRangeException\n   at Program.Main(String[] args) in Z:\\Program.cs:line 10\n   at Helper.Run() in Z:\\lib\\Helper.cs:line 2\n';
+  const locations = stackTraceLinks(cs, 'csharp', [{ path: 'Program.cs' }, { path: 'lib/Helper.cs' }]);
+  assert.deepEqual(locations.map(d => [cs.slice(d.start, d.end), d.file, d.line]), [['Z:\\Program.cs:line 10', 'Program.cs', 10], ['Z:\\lib\\Helper.cs:line 2', 'lib/Helper.cs', 2]]);
+  const java = '\tat app.Main.main(Main.java:10)\n\tat java.base/java.lang.Thread.run(Thread.java:1)';
+  assert.deepEqual(stackTraceLinks(java, 'java', ['app/Main.java', 'other/Main.java']).map(d => [java.slice(d.start, d.end), d.file, d.line]), [['Main.java:10', 'app/Main.java', 10]]);
+  assert.equal(stackTraceLinks('\tat Main.main(Main.java:10)', 'java', ['app/Main.java', 'other/Main.java']).length, 0);
+  assert.equal(stackTraceLinks(cs, 'csharp', ['Other.cs']).length, 0);
+});
