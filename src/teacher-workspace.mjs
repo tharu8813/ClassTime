@@ -1555,14 +1555,23 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
             language: problemLanguage,
             canRun: () => !running,
             beforeRun: async () => { output.hidden = true; await flushWorkspace(); },
+            sourceContext: () => {
+              const reference = runSource === 'reference';
+              return { files: reference ? referenceFiles : problem.files, reveal: (file, line, column) => {
+                if (activeProblem !== problem.id) return;
+                if (reference) { showSection('tests'); referenceBench?.reveal(file, line, column); }
+                else { showSection('code'); workbench?.reveal(file, line, column); }
+              } };
+            },
             onDiagnostics: (items, { runtime }) => {
               const bench = runSource === 'reference' ? referenceBench : workbench;
-              bench?.showDiagnostics(items);
+              if (!runtime) bench?.showDiagnostics(items);
               const view = ide.clearPanel('diagnostics');
+              const reference = runSource === 'reference';
               renderDiagnosticsList(view, items, (file, line, column) => {
-                if (runSource === 'reference') { showSection('tests'); referenceBench?.reveal(file, line, column); }
+                if (reference) { showSection('tests'); referenceBench?.reveal(file, line, column); }
                 else { showSection('code'); workbench?.reveal(file, line, column); }
-              });
+              }, { runtime });
               if (items.length && !runtime) ide.showPanelTab('diagnostics');
             },
             onActiveChange: active => ide.setRunActive(active),
