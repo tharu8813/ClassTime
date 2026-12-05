@@ -16,7 +16,7 @@ function bindSessionDatabase(files, name) {
     const content = file.content.replace(/\bCLASSTIME_SESSION_DB\b/g, () => { bindings++; return name; });
     return content === file.content ? file : { ...file, content };
   });
-  if (!bindings) throw new Error('임시 채점 DB 연결 이름(CLASS­TIME_SESSION_DB)을 프로젝트에서 찾지 못했습니다.'.replace('\u00ad', ''));
+  if (!bindings) throw new Error('임시 채점 DB 연결 이름(CLASSTIME_SESSION_DB)을 프로젝트에서 찾지 못했습니다.');
   return bound;
 }
 
