@@ -86,7 +86,7 @@ async function complete({ provider, model, effort, system, messages, schema = nu
         ...(model === 'default' ? [] : ['--model', model]), '-c', `model_reasoning_effort=${effort}`, '-'];
     }
     return await new Promise((resolve, reject) => {
-      let child, timer, stdoutSize = 0, pending = '', stderr = '', latestText = '', settled = false;
+      let child, timer, stdoutSize = 0, pending = '', latestText = '', settled = false;
       const utf8 = new StringDecoder('utf8');
       const finish = (error, result) => {
         if (settled) return;
@@ -147,13 +147,14 @@ async function complete({ provider, model, effort, system, messages, schema = nu
         pending = lines.pop() || '';
         lines.forEach(consume);
       });
-      child.stderr.on('data', chunk => { stderr = (stderr + chunk.toString('utf8')).slice(-4000); });
+      // Provider stderr can contain credentials or local file contents; never relay it.
+      child.stderr.on('data', () => {});
       child.on('error', error => finish(error));
       child.on('close', (code, exitSignal) => {
         pending += utf8.end();
         if (pending) consume(pending);
         if (code !== 0) {
-          finish(new Error(`${command.label} 실행 실패 (${code ?? exitSignal}): ${stderr.trim().slice(-1000)}`));
+          finish(new Error(`${command.label} 실행 실패 (${code ?? exitSignal}). CLI 로그인 상태와 설치 버전을 확인하세요.`));
           return;
         }
         const text = latestText.trim();
@@ -177,11 +178,17 @@ async function complete({ provider, model, effort, system, messages, schema = nu
   }
 }
 
-function cliEnvironment() {
-  const env = { ...process.env };
-  for (const key of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'OPENAI_API_KEY', 'GEMINI_API_KEY',
-    'GOOGLE_API_KEY', 'COPILOT_ALLOW_ALL', 'COPILOT_ASSISTED_APPROVAL']) delete env[key];
-  return env;
+// Preserve executable discovery, OS/locale and user config locations for existing
+// account login, but never inherit arbitrary API keys, proxy credentials,
+// NODE_OPTIONS, provider approval flags or application-specific environment.
+const CLI_ENV = new Set(['PATH', 'PATHEXT', 'SYSTEMROOT', 'WINDIR', 'COMSPEC',
+  'SYSTEMDRIVE', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'PROGRAMDATA',
+  'PROGRAMFILES', 'PROGRAMFILES(X86)', 'COMMONPROGRAMFILES', 'TEMP', 'TMP',
+  'HOME', 'HOMEDRIVE', 'HOMEPATH', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME',
+  'XDG_CACHE_HOME', 'LANG', 'LANGUAGE', 'LC_ALL', 'LC_CTYPE', 'TERM']);
+function cliEnvironment(source = process.env) {
+  return Object.fromEntries(Object.entries(source).filter(([key, value]) =>
+    CLI_ENV.has(key.toUpperCase()) && typeof value === 'string'));
 }
 
-module.exports = { CLI, isInstalled, complete };
+module.exports = { CLI, isInstalled, complete, cliEnvironment };
