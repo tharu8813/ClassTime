@@ -86,11 +86,11 @@ test('순서 변경은 앞/뒤 삽입, 마지막 이동, 제자리 이동을 정
   assert.equal(dropAfter(19,10,20),false);
   assert.equal(dropAfter(20,10,20),true);
 });
-test('사용자 지정 프로젝트 순서는 파일과 폴더를 함께 배치하고 경로와 폼 그룹을 보존한다', async () => {
+test('프로젝트 탐색기는 이전 사용자 지정 순서를 무시하고 폴더 우선 이름순과 폼 그룹을 유지한다', async () => {
   const { projectTree } = await import('../src/shared/project-tree.mjs');
   const files = ['Main.cs','Forms/Form.cs','Forms/Form.Designer.cs','Forms/Form.resx','Other.cs'].map((path,id)=>({id,path}));
   const root = projectTree(files,['Empty'],'csharp',['Other.cs','Forms','Main.cs','Empty']);
-  assert.deepEqual(root.entries.map(e=>e.path),['Other.cs','Forms','Main.cs','Empty']);
+  assert.deepEqual(root.entries.map(e=>e.path),['Empty','Forms','Main.cs','Other.cs']);
   assert.deepEqual(root.folders.find(f=>f.path==='Forms').entries[0].item.children.map(c=>c.file.path),['Forms/Form.Designer.cs','Forms/Form.resx']);
   assert.equal(files[0].path,'Main.cs');
 });

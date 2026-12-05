@@ -73,9 +73,11 @@ export function attachTreeActions(host, { language, operations, containers, reve
       try {
         const value = input.value.trim();
         if (!value) throw new Error('이름을 입력하세요.');
-        if (!folder && extensionOf(initial) !== extensionOf(value) &&
+        if (temporary && !folder && extensionOf(initial) !== extensionOf(value) &&
             !await confirmAction('파일 확장명을 변경할까요?', '변경', { detail: '파일 형식과 실행 결과에 영향을 줄 수 있습니다.', warning: true })) { input.focus(); return; }
-        await commit(value); finish();
+        const committed = await commit(value);
+        if (committed === false) { input.focus(); return; }
+        finish();
       } catch (error) { showError(error); input.focus(); }
       finally { busy = false; }
     });

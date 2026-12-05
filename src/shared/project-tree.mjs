@@ -3,11 +3,10 @@ import { el, action, clear } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 import { fileIcon } from './file-types.mjs';
 import { attachTreeActions } from './project-tree-actions.mjs';
-import { createListReorder, moveRelative } from './list-reorder.mjs';
+import { attachProjectMove } from './project-move.mjs';
 
 // Paths are relative to the source root; never invent an extra src/ in the saved Java path.
-export function projectTree(files, folders = [], language = 'java', order = []) {
-  const ranks = new Map(order.map((path, index) => [path, index]));
+export function projectTree(files, folders = [], language = 'java') {
   const root = { path: '', name: '', folders: [], files: [] };
   const byPath = new Map([['', root]]);
   function ensure(path) {
@@ -36,7 +35,7 @@ export function projectTree(files, folders = [], language = 'java', order = []) 
     node.files.sort((a, b) => a.name.localeCompare(b.name));
     for (const file of node.files) file.children.sort((a,b) => a.name.localeCompare(b.name));
     node.entries = [...node.folders.map(folder => ({ folder, path: folder.path })), ...node.files.map(item => ({ item, path: item.file.path }))];
-    node.entries.sort((a, b) => (ranks.get(a.path) ?? Infinity) - (ranks.get(b.path) ?? Infinity));
+
   }
   return root;
 }
@@ -44,8 +43,7 @@ export function createProjectTree(host, { title, language, files, folders, onFil
   clear(host);
   const buttons = new Map(), folderRows = new Map(), branches = new Map(), ancestors = new Map();
   let selectedId, activeFolder = selectedFolder;
-  const data = projectTree(files, folders, language, operations?.order);
-  const bindReorder = operations?.reorder ? createListReorder() : null;
+  const data = projectTree(files, folders, language);
   const containers = new Map();
   const bindActions = operations ? attachTreeActions(host, { language, operations, containers, revealFolder(path) {
     search.value = ''; filter();
@@ -62,12 +60,14 @@ export function createProjectTree(host, { title, language, files, folders, onFil
   const searchRow = el('div', 'project-search');
   const search = el('input', 'project-search-input'); search.type = 'search'; search.placeholder = '파일 이름 검색'; search.setAttribute('aria-label', '프로젝트 파일 검색');
   searchRow.append(svgIcon('search'), search);
+  const mover = operations?.move ? attachProjectMove(host, operations, () => !search.value.trim() && !host.querySelector('.project-inline-name')) : null;
   const root = el('div', 'project-tree-root');
   const rootLabel = operations ? el('div', 'button subtle project-root-label project-editable-row') : action('', () => chooseFolder(''), 'button subtle project-root-label');
   if (operations) { rootLabel.tabIndex = 0; rootLabel.addEventListener('click', () => chooseFolder('')); }
   const rootName = el('span', '', language === 'java' ? 'src' : '프로젝트 루트');
   rootLabel.append(svgIcon('folderOpen'), rootName, el('span', 'project-count', String(files.length)));
   containers.set('', root); bindActions?.(rootLabel, rootName, { kind: 'folder', path: '' });
+  mover?.destination(rootLabel, '');
   if (!operations) bindContextMenu(rootLabel, () => [buttonMenuAction(expand), buttonMenuAction(collapse)]);
   rootLabel.title = '소스 루트 · 파일 ' + files.length + '개';
   const empty = el('p', 'project-tree-empty small-muted'); empty.hidden = true;
@@ -103,15 +103,6 @@ export function createProjectTree(host, { title, language, files, folders, onFil
     parent.append(button); return button;
   }
   function visit(node, parent, lineage = []) {
-    const bindOrder = (row, path) => bindReorder?.(row, { group: 'project:' + title + ':' + node.path, id: path, label: path.split('/').at(-1),
-      enabled: () => !search.value.trim() && !host.querySelector('.project-inline-name'),
-      onMove(source, target, after) {
-        const siblings = node.entries.map(entry => entry.path);
-        if (!moveRelative(siblings, source, target, after)) return;
-        const previous = (operations.order || []).filter(path => !siblings.includes(path));
-        operations.reorder([...previous, ...siblings]);
-      }
-    });
     for (const entry of node.entries) {
       const dir = entry.folder;
       if (dir) {
@@ -123,12 +114,13 @@ export function createProjectTree(host, { title, language, files, folders, onFil
       summary.addEventListener('click', () => chooseFolder(dir.path));
       if (!operations) bindContextMenu(summary, () => [menuAction(details.open ? '접기' : '펼치기', () => { details.open = !details.open; }), copyMenuAction('상대 경로 복사', dir.path)]);
       details.append(summary); const body = el('div', 'project-folder-children'); details.append(body); containers.set(dir.path, body);
-      bindOrder(summary, dir.path);
+      mover?.source(summary, { kind: 'folder', path: dir.path });
+      mover?.destination(summary, dir.path, () => { details.open = true; });
       visit(dir, body, [...lineage, details]);
       continue;
       }
       const item = entry.item;
-      if (!item.children.length) bindOrder(fileButton(item, parent, lineage), item.file.path);
+      if (!item.children.length) mover ? mover.source(fileButton(item, parent, lineage), { kind: 'file', path: item.file.path, id: item.file.id }) : fileButton(item, parent, lineage);
       else {
         const key = 'form:' + item.file.path;
         const details = branchFor(key, parent); details.classList.add('project-form-group');
@@ -136,7 +128,7 @@ export function createProjectTree(host, { title, language, files, folders, onFil
         summary.append(svgIcon('right', 'project-chevron'));
         const main = fileButton(item, summary, [...lineage, details], true);
         main.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); });
-        bindOrder(main, item.file.path);
+        mover?.source(main, { kind: 'file', path: item.file.path, id: item.file.id });
         details.append(summary);
         const body = el('div', 'project-folder-children'); details.append(body);
         for (const child of item.children) fileButton(child, body, [...lineage, details]);

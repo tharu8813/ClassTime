@@ -18,6 +18,7 @@ import { mountMarkdownEditor } from './shared/markdown-editor.mjs';
 import { chooseNugetPackage } from './shared/nuget-browser.mjs';
 import { createProjectTree, classSource, canAddProjectPath } from './shared/project-tree.mjs';
 import { childPath, parentPath, collectProjectItems, planProjectTransfer } from './shared/project-path-actions.mjs';
+import { planProjectRefactor } from './shared/project-refactor.mjs';
 import { fileIcon } from './shared/file-types.mjs';
 import { createListReorder, moveRelative } from './shared/list-reorder.mjs';
 
@@ -1334,6 +1335,30 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         const bench = authoringSection === 'tests' ? referenceBench : workbench;
         projectTreeView?.select(problem.files.find(file => file.path === bench?.activeFile())?.id);
       };
+      async function transferProjectItem(target, path) {
+        if (!active() || path === target.path) return false;
+        await flushWorkspace(); if (!active()) return false;
+        const plan = planProjectRefactor(problem, target, path, problemLanguage);
+        const fingerprint = JSON.stringify([problem.files, problem.projectFolders, problem.referenceCode, problem.settings, problem.tests]);
+        const detail = [target.path + ' → ' + path,
+          '변경될 파일: ' + plan.changedFiles.length + '개 (시작 코드, 완성 코드 및 채점 참조 포함 검토)',
+          ...plan.mappings.slice(0,12).map(([from,to]) => from + ' → ' + to),
+          ...(plan.mappings.length > 12 ? ['외 ' + (plan.mappings.length - 12) + '개'] : []),
+          ...plan.warnings,
+          ...(target.kind === 'file' && target.path.split('.').at(-1) !== path.split('.').at(-1) ? ['파일 확장명이 변경됩니다. 실행에 영향을 줄 수 있습니다.'] : []),
+          '정적 참조를 자동 변경합니다. 동적 참조, 문자열 및 복잡한 코드의 참조는 변경 후 확인하세요.'].join('\n');
+        if (!await confirmAction('경로 및 관련 참조를 변경할까요?', '변경', { detail, warning: true }) || !active()) return false;
+        if (fingerprint !== JSON.stringify([problem.files, problem.projectFolders, problem.referenceCode, problem.settings, problem.tests])) throw new Error('확인 중 프로젝트가 변경되었습니다. 다시 시도하세요.');
+        problem.files = plan.files; problem.projectFolders = plan.projectFolders;
+        if (plan.referenceCode) problem.referenceCode = plan.referenceCode;
+        problem.settings = plan.settings; problem.tests = plan.tests;
+        delete problem.projectTreeOrder;
+        treeState.folder = target.kind === 'folder' ? path : parentPath(path);
+        for (let parent = treeState.folder; parent; parent = parentPath(parent)) treeState.expanded.set(parent, true);
+        changed(); render(); ide?.showView('project');
+        if (target.id) { showSection('code'); workbench?.selectFile(problem.files.find(f => f.id === target.id)); }
+        return true;
+      }
       if (projectView) {
         clear(projectView);
         const tree = el('div', 'project-tree');
@@ -1356,12 +1381,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         };
         const operations = {
           forms,
-          order: problem.projectTreeOrder || [],
-          reorder(paths) {
-            if (!active()) return;
-            problem.projectTreeOrder = paths;
-            refresh(treeState.folder);
-          },
+          move(target, parent) { return transferProjectItem(target, childPath(parent, target.path.split('/').at(-1))); },
           async create(parent, kind, rawName) {
             const folder = kind.kind === 'folder', name = validateName(rawName, folder), path = childPath(parent, name);
             if (!active()) return;
@@ -1386,17 +1406,10 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
             problem.files.push(...added); refresh(parent, added.find(f => f.path === path)?.id);
           },
           async rename(target, rawName) {
-            const name = validateName(rawName, target.kind === 'folder'), path = childPath(parentPath(target.path), name);
-            if (!active() || path === target.path) return;
-            planProjectTransfer(problem.files, folders(), target, path);
-            await flushWorkspace(); if (!active()) return;
-            const plan = planProjectTransfer(problem.files, folders(), target, path);
-            if (plan.remainingFolders.length + plan.mappedFolders.length > 100) throw new Error('프로젝트 폴더는 100개까지 추가할 수 있습니다.');
-            problem.files = [...plan.remainingFiles, ...plan.mappedFiles];
-            problem.projectFolders = [...plan.remainingFolders, ...plan.mappedFolders];
-            problem.projectTreeOrder = (problem.projectTreeOrder || []).map(item => item === target.path || item.startsWith(target.path + '/') ? path + item.slice(target.path.length) : item);
-            refresh(target.kind === 'folder' ? path : parentPath(path), target.id);
-            if (target.kind === 'folder' || /\.(java|cs|py)$/i.test(target.path)) toast('이름을 변경했습니다. 필요한 경우 코드 내부 선언과 참조를 수정하세요.', 'info');
+            const name = validateName(rawName, target.kind === 'folder');
+            const path = childPath(parentPath(target.path), name);
+            if (path === target.path) return true;
+            return transferProjectItem(target, path);
           },
           copy(target, cut) {
             projectClipboard = { problemId: problem.id, target: { ...target }, cut };
@@ -1411,9 +1424,11 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
             const source = { ...target, path: current };
             if (source.kind === 'folder' && !folders().some(p => p === current || p.startsWith(current + '/')) && !problem.files.some(f => f.path.startsWith(current + '/'))) throw new Error('원본 폴더가 삭제되었습니다.');
             const path = childPath(parent, current.split('/').at(-1));
-            if (cut && path === current) { projectClipboard = null; return; }
-            planProjectTransfer(problem.files, folders(), source, path, !cut);
-            if (cut && (!await confirmAction('항목을 이동할까요?', '이동', { detail: '코드 내부의 경로 및 클래스 참조는 자동 변경되지 않습니다.' }) || !active())) return;
+            if (cut) {
+              if (path === current || await transferProjectItem(source, path)) projectClipboard = null;
+              return;
+            }
+            planProjectTransfer(problem.files, folders(), source, path, true);
             await flushWorkspace(); if (!active()) return;
             const plan = planProjectTransfer(problem.files, folders(), source, path, !cut);
             if (plan.remainingFiles.length + plan.mappedFiles.length > 100 || plan.remainingFolders.length + plan.mappedFolders.length > 100) throw new Error('프로젝트 항목 수 제한을 초과했습니다.');
@@ -1424,10 +1439,6 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
               return { ...f, id };
             });
             problem.files = [...plan.remainingFiles, ...added]; problem.projectFolders = [...plan.remainingFolders, ...plan.mappedFolders];
-            if (cut) {
-              problem.projectTreeOrder = (problem.projectTreeOrder || []).map(item => item === current || item.startsWith(current + '/') ? path + item.slice(current.length) : item);
-              projectClipboard = null;
-            }
             refresh(parent, source.kind === 'file' ? added[0]?.id : undefined);
           },
           async remove(target) {
@@ -1436,7 +1447,6 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
             await flushWorkspace(); if (!active()) return;
             problem.files = problem.files.filter(f => !source.files.some(item => item.id === f.id));
             problem.projectFolders = folders().filter(p => !source.folders.includes(p));
-            problem.projectTreeOrder = (problem.projectTreeOrder || []).filter(item => item !== target.path && !item.startsWith(target.path + '/') && !source.files.some(file => file.path === item));
             for (const f of source.files) if (problem.referenceCode) delete problem.referenceCode[f.id];
             refresh(parentPath(target.path));
           }
@@ -1458,7 +1468,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         identity.append(open, el('span', `source-flag ${file.readOnly ? 'locked' : ''}`, file.readOnly ? '읽기 전용' : '학생 수정 가능'));
         controls.append(
           action(file.readOnly ? '읽기 전용 해제' : '읽기 전용 설정', () => { file.readOnly = !file.readOnly; changed(); render(); }, 'button subtle compact'),
-          action('이름 변경', async () => { const name = await askSourcePath('이름 변경', file.path); if (!name || name === file.path) return; file.path = name; changed(); render(); }, 'button subtle compact'),
+          action('이름 변경', async () => { const name = await askSourcePath('이름 변경', file.path); if (!name || name === file.path) return; try { await transferProjectItem({ kind: 'file', id: file.id, path: file.path }, name); } catch (error) { showError(error); } }, 'button subtle compact'),
           action('파일 삭제', async () => { if (!await confirmAction('코드 파일을 삭제할까요?', '파일 삭제', { detail: `${file.path}\n저장 이력에서 복원할 수 있습니다.`, warning: true })) return; await flushWorkspace();
             problem.files = problem.files.filter(f => f.id !== file.id);
             if (problem.referenceCode) delete problem.referenceCode[file.id];
