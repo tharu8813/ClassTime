@@ -149,11 +149,30 @@ function runtimeDiagnostics(language, stderr, files) {
   if (language === 'python') return parseDiagnostics('python', stderr, files).slice(-1);
   const list = [];
   const exception = /(?:Exception in thread "[^"]*"\s*|Unhandled exception\.\s*)?([\w.$]+(?:Exception|Error)(?::[^\r\n]*)?)/.exec(stderr)?.[1] || '실행 중 오류';
-  const pattern = language === 'java' ? /^\s*at\s+[\w.$<>]+\(([\w$]+\.java):(\d+)\)/gm : /^\s*at\s+.+?\s+in\s+(.+?\.cs):line\s+(\d+)/gm;
+  const java = language === 'java';
+  const pattern = java ? /^[ \t]*at[ \t]+([^\s(]+)\(([^():\r\n]+\.java):(\d+)\)/gm : /^[ \t]*at[ \t]+.+?[ \t]+in[ \t]+(.+?\.cs):line[ \t]+(\d+)/gim;
   for (const m of stderr.matchAll(pattern)) {
-    const name = m[1].replace(/\\/g, '/');
-    const file = files.find(f => f.path === name || f.path.endsWith(`/${name}`) || name.endsWith(`/${f.path}`));
-    if (file) { list.push({ file: file.path, line: Number(m[2]), column: 1, severity: 'error', message: exception.trim() }); break; }
+    const name = (java ? m[2] : m[1]).replace(/\\/g, '/');
+    const line = Number(java ? m[3] : m[2]);
+    if (!Number.isSafeInteger(line) || line < 1) continue;
+    const windows = /^[A-Za-z]:\//.test(name) || name.startsWith('//');
+    const key = value => windows ? value.toLowerCase() : value;
+    const target = key(name);
+    const entries = files.map(file => ({ file, path: key(file.path.replace(/\\/g, '/')) }));
+    let matches;
+    if (java) {
+      const pkg = m[1].split('/').at(-1).split('.').slice(0, -2).join('/');
+      const qualified = pkg ? pkg + '/' + target : target;
+      matches = entries.filter(entry => entry.path === qualified || (pkg && entry.path.endsWith('/' + qualified)));
+      if (!pkg && !matches.length) matches = entries.filter(entry => entry.path.endsWith('/' + target));
+    } else {
+      matches = entries.filter(entry => entry.path === target || target.endsWith('/' + entry.path));
+      if (matches.length) {
+        const longest = Math.max(...matches.map(entry => entry.path.length));
+        matches = matches.filter(entry => entry.path.length === longest);
+      } else if (!target.includes('/')) matches = entries.filter(entry => entry.path.endsWith('/' + target));
+    }
+    if (matches.length === 1) { list.push({ file: matches[0].file.path, line, column: 1, severity: 'error', message: exception.trim() }); break; }
   }
   return list;
 }

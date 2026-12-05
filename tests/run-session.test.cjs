@@ -308,3 +308,13 @@ test('external Framework build keeps stdin open until input and shares session l
   assert.equal(rec.text(runId, 'stdout'), 'Even\n');
   assert.equal(cleaned, true);
 });
+
+
+test('runtime diagnostics do not jump to unrelated Java classes or ambiguous C# basenames', () => {
+  const files = [{ path: 'other/Main.java' }, { path: 'app/Main.java' }, { path: 'Thread.java' }];
+  const trace = 'Exception in thread "main" java.lang.IllegalStateException\n\tat java.base/java.lang.Thread.run(Thread.java:1)\n\tat app.Main.run(Main.java:7)';
+  assert.deepEqual(runtimeDiagnostics('java', trace, files).map(d => [d.file, d.line]), [['app/Main.java', 7]]);
+  const cs = 'Unhandled exception. System.Exception\n   at Program.Main() in Z:\\SUB\\PROGRAM.CS:line 10';
+  assert.deepEqual(runtimeDiagnostics('csharp', cs, [{ path: 'Program.cs' }, { path: 'sub/Program.cs' }]).map(d => [d.file, d.line]), [['sub/Program.cs', 10]]);
+  assert.equal(runtimeDiagnostics('csharp', '   at Helper.Run() in Helper.cs:line 1', [{ path: 'a/Helper.cs' }, { path: 'b/Helper.cs' }]).length, 0);
+});
