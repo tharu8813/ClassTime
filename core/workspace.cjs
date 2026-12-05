@@ -275,6 +275,8 @@ function normalizeWorkspace(raw) {
       language === 'java' ? 'Java 문제에는 JAR만 연결할 수 있습니다.'
         : language === 'csharp' ? 'C# 문제에는 DLL만 연결할 수 있습니다.' : '이 언어에는 외부 라이브러리를 연결할 수 없습니다.');
     }
+    check(!problem.files.some(f => f.guiForm) || (language === 'csharp' && problem.externalIde?.enabled && problem.externalIde.csharp?.projectType !== 'console'), '필수 폼 설정은 C# 화면 프로젝트에서만 지원합니다.');
+    check(new Set(problem.files.filter(f => f.guiForm).map(f => f.guiForm.className)).size === problem.files.filter(f => f.guiForm).length, '필수 폼 클래스 중복');
     check(language === 'csharp' || !problem.nugetPackages?.length, 'NuGet 패키지는 C# 문제에서만 사용할 수 있습니다.');
     check(language === 'python' || !problem.tests.some(t => t.type === 'unittest'), 'unittest 테스트는 Python 문제에서만 쓸 수 있습니다.');
     // R5: C/C++ are graded with console tests only (tier 2).
