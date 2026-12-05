@@ -12,7 +12,7 @@ const allow = new Set([
   'workspace:recent', 'workspace:open-recent',
   'teacher:launch-file',
   'workspace:preview',
-  'workspace:execute', 'workspace:stop', 'workspace:library',
+  'workspace:execute', 'workspace:stop', 'workspace:library', 'workspace:nuget-search',
   'toolchains:select-jdk',
   'student:file', 'student:current',
   'student:import', 'student:save', 'student:run', 'student:check', 'student:stop', 'student:submit', 'student:restore', 'student:history', 'student:undo-restore',

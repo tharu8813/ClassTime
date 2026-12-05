@@ -2773,3 +2773,29 @@ body.aia-applied::after {
 @keyframes student-feedback-spin { to { transform: rotate(360deg); } }
 @keyframes student-feedback-pulse { from { box-shadow: inset 0 0 45px 9px var(--feedback-color), inset 0 0 0 3px var(--feedback-color); opacity: .8; } to { box-shadow: inset 0 0 0 0 var(--feedback-color); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .student-feedback-spinner { animation: none; } .student-feedback-host.student-pulse-pass::after, .student-feedback-host.student-pulse-fail::after { animation-duration: .1s; } }
+
+/* Keep problem-authoring controls inside the available editor pane, even with sidebars open. */
+.authoring-card, .authoring-card > *, .source-dependencies { min-width: 0; }
+.authoring-card { container-type: inline-size; }
+.authoring-files .source-properties { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.source-identity, .source-controls, .source-actions { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.authoring-files .source-name { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
+.authoring-files .source-controls > button, .authoring-files .source-actions > button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.source-dependencies { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--border); padding-top: 12px; }
+.source-dependencies h4, .source-dependencies p { margin: 0; }
+.authoring-files .nuget-package-row { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.nuget-package-identity { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; gap: 3px; }
+.authoring-policy { grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); }
+@container (max-width: 420px) {
+  .example-io, .test-io { grid-template-columns: minmax(0, 1fr); }
+}
+.nuget-browser { width: min(760px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); box-sizing: border-box; }
+.nuget-browser[open] { display: flex; flex-direction: column; gap: 12px; overflow: auto; }
+.nuget-browser h2, .nuget-browser p { margin: 0; overflow-wrap: anywhere; }
+.nuget-search-form { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; }
+.nuget-search-form .field { flex: 1 1 200px; }
+.nuget-search-results { display: flex; flex-direction: column; gap: 8px; max-height: 34vh; overflow: auto; min-height: 0; }
+.nuget-search-result { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius); min-width: 0; overflow-wrap: anywhere; }
+.nuget-search-result .button { align-self: flex-start; max-width: 100%; white-space: normal; }
+.nuget-manual-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 8px; }
+.nuget-browser .row-buttons { justify-content: flex-end; }
