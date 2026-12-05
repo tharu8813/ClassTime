@@ -31,7 +31,16 @@ Scope: only section 12 phase 4 of [SYSTEM_REVIEW_2026-12-06.md](SYSTEM_REVIEW_20
 - Added `tests/runtime-lifecycle-contract.test.cjs`: concurrent restart, canceled build rejection, interrupted rebuild, and cache clear/prepare ordering using fake processes and compiler. Run `node --test tests/runtime-lifecycle-contract.test.cjs`.
 - Scope limit: cache mutations are serialized within one instance, not across separate processes; callers must protect the lifetime of launched programs. Real Windows process-tree termination still requires validation.
 
+## Third increment: typed neutral contracts
+- `language-contract.cjs` is the shared supported-language and batch-test matrix for dispatcher and build cache. Swing's GUI routing remains separate. Prototype properties are not recognized as languages.
+- Legacy Java, multi-runner and sandboxed-runner now use the neutral output comparison and process success predicate rather than importing file-format code for comparison. The original file-format exports remain unchanged for phase 3 compatibility.
+- Strict JSDoc contracts cover language/test capabilities, scoring inputs and generic test detail shape, process outcomes and interactive exit reasons. The interactive runner reports wall-clock timeout as an error with an explicit message and overflow as output-limit; ordinary nonzero student exit remains normal with its exit code.
+- `tsconfig.runtime.json` and independent `Runtime contracts` workflow run TypeScript 5.8.3 with strict/checkJs/noEmit for the three dependency-free runtime modules. No application dependencies or package lock changes.
+- Local TypeScript 5.8.3 check and focused Node 22.16.0 assertions passed on copies of the three pure modules; Git blob hashes matched the branch. This is not a full repository test.
+- Earlier ClassTime CI run [47580032836](https://github.com/tharu8813/ClassTime/actions/runs/47580032836) passed at commit `779afe3`. New head requires its own CI result. Added legacy comparison equivalence, full language capability matrix and exit reason tests.
+- Existing role execution boundary remains `problem-execution.cjs`: workspace authoring uses executeProblem; student and preview use executeLearningProblem. Existing role policies and attempt accounting remain in their callers.
+
 ## Remaining
-- Full audit of role duplicates and legacy multi-runner, per-language compilation adapters, uniform typed contracts across IPC/renderer, cross-process cache coordination, broader cancellation/IPC lifecycle review and Windows process-tree cleanup.
+- Full audit of remaining role duplicates, further per-language compilation adapters, typed contracts beyond the three neutral modules (IPC/renderer/build/diagnostics), cross-process cache coordination, broader cancellation/IPC lifecycle review and Windows process-tree cleanup.
 - Full teacher/student/preview regression and real toolchain tests; do not mark phase 4 fully complete before verification.
 - Concurrent phase 1/2/5 changes can affect Java, external IDE or scoring modules. Review and reconcile on merge; do not overwrite their policies.
