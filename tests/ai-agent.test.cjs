@@ -548,3 +548,49 @@ test('교사 IPC는 변경 적용 확인을 기다리고, 응답 없는 모델�
   assert.deepEqual(restored.messages.at(-1).entries, [{ type: 'guidance', text: '수업 이름만 알려 줘', status: 'applied' }]);
   assert.equal(sender.listenerCount('destroyed'), 0);
 });
+
+
+test('태그된 수업을 다시 만들 때 기존 수업을 보존하고 같은 ID 및 위치에서만 교체한다', async () => {
+  const { w, lessonId } = sample();
+  const extra = agent.applyAction(w, act('create_lesson', { data: { title: '다른 수업' } })).workspace;
+  const events = [];
+  const model = scripted([
+    { done: false, actions: [act('delete_lesson', { lessonId })] },
+    { done: false, actions: [act('create_lesson', { data: { title: '반복문', settings: { language: 'csharp' } } })] },
+    { done: true, actions: [act('create_problem', { lessonId, data: { title: '화면 실습', externalIde: { enabled: true } } })] }
+  ]);
+  const result = await agent.runAgent({ workspace: extra, message: '@수업:반복문 을 다시 처음부터 만들어줘', getMode: () => 'always', run: model.run, emit: event => events.push(event) });
+  assert.equal(result.workspace.lessons.length, 2);
+  assert.equal(result.workspace.lessons[0].id, lessonId);
+  assert.deepEqual(result.workspace.lessons[1], extra.lessons[1]);
+  assert.equal(result.workspace.lessons[0].problems[0].externalIde.enabled, true);
+  assert.equal(events.filter(e => e.type === 'workspace').length, 2, '삭제만 별도로 적용하지 않는다');
+  assert.equal(events.find(e => e.type === 'workspace').workspace.lessons[0].id, lessonId);
+});
+
+test('태그 재구성이 실패하거나 범위 밖 작업을 반복하면 원본을 보존하고 종료한다', async () => {
+  const { w, lessonId } = sample();
+  const events = [];
+  const denied = act('create_lesson', { data: { title: '다른 수업' } });
+  const model = scripted([
+    { done: false, actions: [act('delete_lesson', { lessonId })] },
+    { done: false, actions: [denied] },
+    { done: false, actions: [denied] }
+  ]);
+  const result = await agent.runAgent({ workspace: w, message: '@수업:반복문 다시 처음부터 만들어줘', getMode: () => 'always', run: model.run, emit: event => events.push(event) });
+  assert.deepEqual(result.workspace, w);
+  assert.match(result.reply, /기존 수업을 보존/);
+  assert.equal(model.calls.length, 3);
+  assert.equal(events.filter(e => e.type === 'step' && e.status === 'failed').length, 1);
+  assert.equal(events.filter(e => e.type === 'workspace').length, 0);
+});
+
+test('태그 재구성 도중 API 오류가 발생해도 수업 삭제를 적용하지 않는다', async () => {
+  const { w, lessonId } = sample();
+  let calls = 0; const commits = [];
+  await assert.rejects(agent.runAgent({ workspace: w, message: '@수업:반복문 다시 처음부터 만들어줘', getMode: () => 'always',
+    run: async () => { if (calls++ === 0) return { json: { done: false, actions: [act('delete_lesson', { lessonId })] } }; throw new Error('HTTP 503'); },
+    commitWorkspace: async event => { commits.push(event); return true; }
+  }), /503/);
+  assert.equal(commits.length, 0);
+});
