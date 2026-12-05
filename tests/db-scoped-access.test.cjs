@@ -41,3 +41,33 @@ test('제한 계정 실패는 관리자 SQL 실행으로 폴백하지 않음', a
   };
   await assert.rejects(runConsole(client, { engine: 'mssql', database: 'school', script: 'SELECT 1' }), /restricted access failed/);
 });
+
+test('실제 SQL Server: 제한 사용자는 다른 DB 조회와 REVERT 불가', { skip: process.platform !== 'win32', timeout: 180000 }, async t => {
+  const { randomBytes } = require('node:crypto');
+  const { createDbClient } = require('../core/db/connection.cjs');
+  const { dropDatabase } = require('../core/db/provision.cjs');
+  const admin = createDbClient({ connections: { mssql: { integrated: true } } });
+  const probe = await admin.query('mssql', { sql: 'SELECT 1' }).catch(() => ({ ok: false }));
+  if (!probe.ok) { t.skip('로컬 SQL Server 또는 관리자 로그인 없음'); return; }
+  const db = 'classtime_scope_test_' + randomBytes(8).toString('hex');
+  const created = await admin.execute('mssql', { database: 'master', statements: ['CREATE DATABASE [' + db + ']'] });
+  assert.equal(created.ok, true, JSON.stringify(created.error));
+  t.after(async () => { assert.equal((await dropDatabase(admin, 'mssql', db)).ok, true); });
+  let principal;
+  await admin.withDatabaseAccess('mssql', db, async scoped => {
+    const who = await scoped.query('mssql', { database: db, sql: 'SELECT USER_NAME()' });
+    assert.equal(who.ok, true, JSON.stringify(who.error));
+    principal = who.results[0].rows[0][0];
+    assert.match(principal, /^ctdb_[0-9a-f]{24}$/);
+    const built = await scoped.execute('mssql', { database: db, statements: ['CREATE TABLE dbo.sample (id INT)', 'INSERT INTO dbo.sample VALUES (1)'] });
+    assert.equal(built.ok, true, JSON.stringify(built.error));
+    const own = await scoped.query('mssql', { database: db, sql: 'SELECT id FROM dbo.sample' });
+    assert.equal(own.results[0].rows[0][0], '1');
+    const cross = await scoped.query('mssql', { database: db, sql: 'SELECT name FROM master.sys.databases' });
+    assert.equal(cross.ok, false, 'DB 엔진 자체가 다른 DB를 거부해야 함');
+    const revert = await scoped.execute('mssql', { database: db, statements: ['REVERT'] });
+    assert.equal(revert.ok, false, '권한 복귀 차단');
+  });
+  const left = await admin.query('mssql', { database: db, sql: "SELECT COUNT(*) FROM sys.database_principals WHERE name = '" + principal + "'" });
+  assert.equal(left.results[0].rows[0][0], '0', '임시 사용자 정리');
+});

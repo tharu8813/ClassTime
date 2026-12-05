@@ -48,6 +48,8 @@
 - 공식 문서: https://learn.microsoft.com/en-us/sql/t-sql/statements/execute-as-transact-sql , https://dev.mysql.com/doc/refman/8.0/en/grant.html , https://dev.mysql.com/doc/refman/8.0/en/stored-objects-security.html .
 - 2차 CI #47580138281 성공. 3차 모의 서버 회귀 테스트를 추가했으나 실제 MySQL/SQL Server 실행 및 CI/skip 확인은 미완료다.
 
+- 실제 SQL Server 회귀 테스트를 추가: 수업 DB의 정상 DDL/DML, 다른 DB 읽기 차단, REVERT 거부, 임시 사용자 삭제. 로컬 SQL Server가 없는 Windows 및 비 Windows 환경에서는 명시적으로 skip된다.
+
 ## 완료 판정
 
 이번 변경은 안전한 기본 정책과 경계의 첫 구현이다. 실제 Windows 테스트 결과와 남은 격리/DB/IPC 감사를 확인하기 전에는 1단계 전체 완료로 표시하지 않는다.
