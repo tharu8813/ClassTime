@@ -136,7 +136,7 @@ function parseMysqlXml(xml, maxRows = Infinity) {
   return results;
 }
 
-function createDbClient({ platform = process.platform, powershell = runPowerShell, locateMysql = findMysqlClient, connections = {}, principal = null } = {}) {
+function createDbClient({ platform = process.platform, powershell = runPowerShell, locateMysql = findMysqlClient, connections = {}, principal = null, mysqlScoped = false } = {}) {
   const conn = engine => ({ ...DEFAULT_CONNECTIONS[engine], ...(connections[engine] || {}) });
   let mysqlClient;
 
@@ -236,12 +236,17 @@ function createDbClient({ platform = process.platform, powershell = runPowerShel
       return header ? header.split('\t') : null;
     }
   };
-  if (!principal) {
+  if (!principal && !mysqlScoped) {
     api.withDatabaseAccess = (engine, database, task) => {
-      if (engine !== 'mssql') throw new Error('이 DB의 제한 계정 실행은 아직 지원하지 않습니다.');
-      return require('./scoped-access.cjs').withMssqlAccess(api, database,
+      if (engine === 'mssql') return require('./scoped-access.cjs').withMssqlAccess(api, database,
         user => createDbClient({ platform, powershell, locateMysql, connections, principal: user }), task);
+      if (engine !== 'mysql' || !['localhost','127.0.0.1'].includes(conn('mysql').host)) throw new Error('제한 계정은 로컬 MySQL 및 SQL Server에서 지원합니다.');
+      return require('./mysql-scoped.cjs').withMysqlAccess(api, database,
+        credentials => createDbClient({ platform, powershell, locateMysql, mysqlScoped: true,
+          connections: { ...connections, mysql: { ...conn('mysql'), ...credentials } } }), task);
     };
+    api.assertMysqlPolicy = database => require('./mysql-scoped.cjs').assertMysqlPolicy(api, database);
+    api.releaseMysqlAccess = database => require('./mysql-scoped.cjs').releaseMysqlAccess(api, database);
     api.assertMssqlServerPolicy = () => require('./scoped-access.cjs').assertMssqlServerPolicy(api);
   }
   return api;

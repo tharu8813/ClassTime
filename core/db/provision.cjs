@@ -186,11 +186,12 @@ async function inspectSchema(client, { engine, schema }) {
       const failed = statements[ran.error?.index];
       return { ok: false, errors: [{ line: failed ? failed.line + Math.max(0, (ran.error.line || 1) - 1) : null, message: ran.error?.message || '실행 오류' }] };
     }
-    const structure = await introspect(client, engine, scratch, schema);
+    const structure = await require('./scoped-access.cjs').withDatabaseAccess(client, engine, scratch,
+      restricted => introspect(restricted, engine, scratch, schema));
     if (!structure.tables.length) return { ok: false, errors: [{ line: null, message: '만들어진 테이블이 없습니다.' }] };
     return { ok: true, structure, warnings: schemaWarnings(engine, checked.statements, structure) };
   } finally {
-    await client.execute(engine, { database: engine === 'mssql' ? 'master' : null, statements: [dropDatabaseStatement(engine, scratch)] }).catch(() => {});
+    await dropDatabase(client, engine, scratch);
   }
 }
 
@@ -207,6 +208,7 @@ async function provisionDatabase(client, { engine, name, schema, structure, data
   if (validated.errors.length) return { ok: false, message: `데이터 오류 ${validated.errors.length}건`, errors: validated.errors };
   // Check server policy before the existing destructive reset, not after dropping the DB.
   if (engine === 'mssql' && client.assertMssqlServerPolicy) await client.assertMssqlServerPolicy();
+  if (engine === 'mysql' && client.assertMysqlPolicy) await client.assertMysqlPolicy(name);
   const created = await client.execute(engine, { database: engine === 'mssql' ? 'master' : null, statements: createDatabaseStatements(engine, name) });
   if (!created.ok) return { ok: false, message: `DB를 만들지 못했습니다: ${created.error?.message}` };
   const statements = [...checked.statements.map(s => ({ text: s.text, line: s.line })), ...insertStatements(engine, structure, validated.data, insertionOrder)];
@@ -225,7 +227,8 @@ async function provisionDatabase(client, { engine, name, schema, structure, data
   }
   // Count rows so the caller can confirm everything arrived.
   const tables = structure.tables.map(t => t.name);
-  const counted = await client.query(engine, { database: name, sql: tables.map(t => `SELECT COUNT(*) AS n FROM ${quoteIdent(engine, t)}`) });
+  const counted = await require('./scoped-access.cjs').withDatabaseAccess(client, engine, name,
+    restricted => restricted.query(engine, { database: name, sql: tables.map(t => `SELECT COUNT(*) AS n FROM ${quoteIdent(engine, t)}`) }));
   const counts = Object.fromEntries(tables.map((t, i) => [t, counted.ok ? Number(counted.results[i]?.rows?.[0]?.[0] ?? 0) : null]));
   return { ok: true, counts };
 }
@@ -240,7 +243,9 @@ async function databaseExists(client, engine, name) {
 
 async function dropDatabase(client, engine, name) {
   assertProblemDatabase(engine, name);
-  return client.execute(engine, { database: engine === 'mssql' ? 'master' : null, statements: [dropDatabaseStatement(engine, name)] });
+  const result = await client.execute(engine, { database: engine === 'mssql' ? 'master' : null, statements: [dropDatabaseStatement(engine, name)] });
+  if (result.ok && engine === 'mysql' && client.releaseMysqlAccess) await client.releaseMysqlAccess(name);
+  return result;
 }
 
 module.exports = { inspectSchema, provisionDatabase, introspect, databaseExists, dropDatabase, insertStatements, familyOf, assertProblemDatabase };

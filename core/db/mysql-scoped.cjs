@@ -1,0 +1,119 @@
+'use strict';
+// Per-database least-privilege MySQL 8.0.21+ account. Retain a locked DEFINER identity
+// for views, but rotate its random password and never run lesson SQL as root.
+const { randomBytes, createHash } = require('node:crypto');
+const { quoteIdent, quoteText } = require('./sql-script.cjs');
+const { assertProblemDatabase } = require('./provision.cjs');
+const { restrictedFacade } = require('./scoped-access.cjs');
+const busy = new Set();
+const RIGHTS = ['SELECT','INSERT','UPDATE','DELETE','CREATE','ALTER','DROP','INDEX','REFERENCES','CREATE VIEW','SHOW VIEW'];
+const HOST = '127.0.0.1';
+function requireOk(result, step) {
+  if (!result?.ok) throw new Error('MySQL 제한 계정 ' + step + ' 실패. DB 관리자 설정을 확인하세요.');
+  return result;
+}
+function identity(database) {
+  const marker = createHash('sha256').update('ClassTime scoped database v1:' + database).digest('hex');
+  const user = 'ctdb_' + marker.slice(0,24);
+  return { marker, user, account: "'" + user + "'@'" + HOST + "'" };
+}
+function grantDatabase(database, partial) {
+  return quoteIdent('mysql', partial ? database : database.replace(/_/g, '\\_'));
+}
+const password = () => 'Ct!9' + randomBytes(24).toString('hex');
+async function policy(admin, database) {
+  assertProblemDatabase('mysql', database);
+  const result = requireOk(await admin.query('mysql', { sql: "SELECT @@GLOBAL.partial_revokes, COALESCE(@@GLOBAL.mandatory_roles, ''), @@GLOBAL.skip_grant_tables, @@GLOBAL.lower_case_table_names" }), '서버 설정 확인');
+  const row = result.results?.[0]?.rows?.[0];
+  if (!row || row.length !== 4 || !['0','1'].includes(String(row[0])) || row[1] !== '' || String(row[2]) !== '0' || !['0','1','2'].includes(String(row[3])))
+    throw new Error('MySQL 권한 설정을 안전하게 확인할 수 없거나 필수 역할이 설정되어 있습니다.');
+  const canonical = String(row[3]) === '0' ? database : database.toLowerCase();
+  return { canonical, partial: String(row[0]) === '1', ...identity(canonical) };
+}
+async function owned(admin, id) {
+  const result = requireOk(await admin.query('mysql', { sql: "SELECT ATTRIBUTE FROM information_schema.USER_ATTRIBUTES WHERE USER = '" + id.user + "' AND HOST = '" + HOST + "'" }), '계정 소유권 확인');
+  const rows = result.results?.[0]?.rows;
+  if (!Array.isArray(rows)) throw new Error('MySQL 계정 목록을 확인할 수 없습니다.');
+  if (!rows.length) return false;
+  let attr; try { attr = JSON.parse(rows[0][0]); } catch {}
+  if (rows.length !== 1 || attr?.classtimeScope !== id.marker) throw new Error('동일 이름의 외부 MySQL 계정은 변경하지 않습니다.');
+  return true;
+}
+async function lock(admin, id) {
+  requireOk(await admin.execute('mysql', { statements: [
+    'ALTER USER ' + id.account + " IDENTIFIED BY '" + password() + "' ACCOUNT LOCK"
+  ] }), '잠금 및 비밀번호 교체');
+}
+async function verifyGrants(admin, id) {
+  const result = requireOk(await admin.query('mysql', { sql: 'SHOW GRANTS FOR ' + id.account }), '실제 권한 확인');
+  const rows = result.results?.[0]?.rows || [];
+  const expected = grantDatabase(id.canonical, id.partial) + '.*';
+  const account = quoteIdent('mysql', id.user) + '@' + quoteIdent('mysql', HOST);
+  const scope = rows.map(row => row[0]).find(s => typeof s === 'string' && s.endsWith(' ON ' + expected + ' TO ' + account));
+  const usage = 'GRANT USAGE ON *.* TO ' + account;
+  const rights = scope?.slice(6, scope.indexOf(' ON ')).split(', ').sort();
+  if (rows.length !== 2 || !rows.some(row => row[0] === usage) || JSON.stringify(rights) !== JSON.stringify([...RIGHTS].sort()))
+    throw new Error('MySQL 제한 계정에 예상 밖의 권한 또는 역할이 있습니다.');
+}
+async function checkStoredObjects(admin, id) {
+  const db = quoteText('mysql', id.canonical);
+  const definer = quoteText('mysql', id.user + '@' + HOST);
+  // Existing privileged definers can bypass otherwise limited privileges. Do not modify them.
+  const result = requireOk(await admin.query('mysql', { sql: [
+    "SELECT COUNT(*) FROM information_schema.VIEWS WHERE TABLE_SCHEMA = " + db + " AND SECURITY_TYPE = 'DEFINER' AND DEFINER <> " + definer,
+    "SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = " + db,
+    "SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = " + db,
+    "SELECT COUNT(*) FROM information_schema.EVENTS WHERE EVENT_SCHEMA = " + db
+  ] }), '저장 개체 권한 확인');
+  if (result.results?.length !== 4 || result.results.some(set => String(set.rows?.[0]?.[0]) !== '0'))
+    throw new Error('기존 고권한 뷰 또는 저장 프로그램이 있어 안전한 제한 계정으로 실행할 수 없습니다. 관리자에게 문의하세요.');
+}
+async function withMysqlAccess(admin, database, open, task) {
+  const id = await policy(admin, database);
+  if (busy.has(id.user)) throw new Error('다른 MySQL 보안 작업이 진행 중입니다.');
+  busy.add(id.user);
+  let managed = false;
+  try {
+    if (!(await owned(admin, id))) {
+      requireOk(await admin.execute('mysql', { statements: [
+        'CREATE USER ' + id.account + " IDENTIFIED BY '" + password() + "' ACCOUNT LOCK ATTRIBUTE '" + JSON.stringify({ classtimeScope: id.marker }) + "'"
+      ] }), '생성');
+    }
+    managed = true;
+    // Recovery after an interrupted invocation: invalidate its credential before doing anything else.
+    await lock(admin, id);
+    const active = requireOk(await admin.query('mysql', { sql: "SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE USER = '" + id.user + "'" }), '남은 연결 확인');
+    if (String(active.results?.[0]?.rows?.[0]?.[0]) !== '0') throw new Error('이전 MySQL 제한 계정 연결이 남아 있습니다. 해당 연결을 종료한 뒤 다시 시도하세요.');
+    await checkStoredObjects(admin, id);
+    requireOk(await admin.execute('mysql', { statements: [
+      'REVOKE ALL PRIVILEGES, GRANT OPTION FROM ' + id.account,
+      'GRANT ' + RIGHTS.join(', ') + ' ON ' + grantDatabase(id.canonical, id.partial) + '.* TO ' + id.account
+    ] }), '권한 설정');
+    await verifyGrants(admin, id);
+    const secret = password();
+    requireOk(await admin.execute('mysql', { statements: [
+      'ALTER USER ' + id.account + " IDENTIFIED BY '" + secret + "' ACCOUNT UNLOCK"
+    ] }), '로그인 준비');
+    const scoped = restrictedFacade(open({ user: id.user, host: HOST, password: secret }), 'mysql', database);
+    const probe = requireOk(await scoped.query('mysql', { database, sql: 'SELECT CURRENT_USER(), CURRENT_ROLE()' }), '실제 로그인 확인');
+    const who = probe.results?.[0]?.rows?.[0];
+    if (who?.[0] !== id.user + '@' + HOST || who?.[1] !== 'NONE') throw new Error('MySQL 제한 계정의 실제 로그인 또는 역할이 다릅니다.');
+    return await task(scoped);
+  } finally {
+    try { if (managed) await lock(admin, id); }
+    finally { busy.delete(id.user); }
+  }
+}
+// Only after the associated database was successfully dropped. A foreign account is never deleted.
+async function releaseMysqlAccess(admin, database) {
+  const id = await policy(admin, database);
+  if (busy.has(id.user)) throw new Error('다른 MySQL 보안 작업이 진행 중입니다.');
+  busy.add(id.user);
+  try {
+    if (await owned(admin, id)) {
+      await lock(admin, id);
+      requireOk(await admin.execute('mysql', { statements: ['DROP USER ' + id.account] }), '계정 삭제');
+    }
+  } finally { busy.delete(id.user); }
+}
+module.exports = { withMysqlAccess, releaseMysqlAccess, assertMysqlPolicy: policy, identity, grantDatabase, RIGHTS };

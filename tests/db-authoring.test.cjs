@@ -119,7 +119,7 @@ test('구조 확인·DB 만들기는 오류 줄을 알려 주고 실패하면 �
   }, query: async () => ({ ok: true, results: [] }) };
   const failed = await inspectSchema(fake, { engine: 'mssql', schema: 'CREATE TABLE a (x INT)\nGO\n\nCREATE TABLE b (\n y INTT\n)' });
   assert.deepEqual(failed.errors, [{ line: 5, message: 'bad type' }], 'GO 뒤 문장의 시작 줄 4 + 오류 줄 2 - 1');
-  assert.match(calls.at(-1).statements[0], /DROP DATABASE \[classtime_check_[0-9a-f]{8}\]/, '확인용 DB는 항상 지운다');
+  assert.match(calls.at(-1).statements[0], /DROP DATABASE \[classtime_check_[0-9a-f]{24}\]/, '확인용 DB는 항상 지운다');
   const unsafe = await inspectSchema(fake, { engine: 'mysql', schema: 'DROP DATABASE x' });
   assert.equal(unsafe.ok, false); assert.equal(calls.filter(c => /classtime_check/.test(c.statements.join())).length, 2, '허용되지 않는 쿼리는 서버에 보내지 않는다');
   const invalid = await provisionDatabase(fake, { engine: 'mysql', name: 'db1', schema: 'CREATE TABLE 학과 (x INT)', structure: STRUCTURE, data: { 학과: [['C1', '']] } });

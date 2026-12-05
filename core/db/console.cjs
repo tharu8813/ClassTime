@@ -14,7 +14,7 @@ const RETURNS_ROWS = /^\s*(?:select|with|show|desc|describe|explain)\b/i;
 /** Structure + row counts of the problem database; { exists:false } when it has not been created yet. */
 async function exploreDatabase(client, { engine, database, schema = '' }) {
   if (!(await databaseExists(client, engine, database))) return { exists: false };
-  if (engine === 'mssql' && client.withDatabaseAccess) return client.withDatabaseAccess(engine, database, scoped => exploreExistingDatabase(scoped, { engine, database, schema }));
+  if (client.withDatabaseAccess) return client.withDatabaseAccess(engine, database, scoped => exploreExistingDatabase(scoped, { engine, database, schema }));
   return exploreExistingDatabase(client, { engine, database, schema });
 }
 async function exploreExistingDatabase(client, { engine, database, schema }) {
@@ -31,7 +31,7 @@ async function exploreExistingDatabase(client, { engine, database, schema }) {
 /** First rows of one table or view (the name is quoted, never spliced). */
 async function readTable(client, { engine, database, table, limit = TABLE_ROWS }) {
   if (typeof table !== 'string' || !table || table.length > 128) throw new Error('테이블 이름이 올바르지 않습니다.');
-  if (engine === 'mssql' && client.withDatabaseAccess) return client.withDatabaseAccess(engine, database, scoped => readTable(scoped, { engine, database, table, limit }));
+  if (client.withDatabaseAccess) return client.withDatabaseAccess(engine, database, scoped => readTable(scoped, { engine, database, table, limit }));
   const name = quoteIdent(engine, table);
   const sql = engine === 'mssql' ? `SELECT TOP (${limit + 1}) * FROM ${name}` : `SELECT * FROM ${name} LIMIT ${limit + 1}`;
   const result = await client.query(engine, { database, sql, maxRows: limit + 1 });
@@ -53,7 +53,7 @@ async function readTable(client, { engine, database, table, limit = TABLE_ROWS }
 async function runConsole(client, { engine, database, script, maxRows = MAX_ROWS, timeoutSeconds = 60 }) {
   const checked = checkConsoleScript(engine, script);
   if (checked.errors.length) return { ok: false, rejected: true, items: [], error: checked.errors[0], errors: checked.errors };
-  if (engine === 'mssql' && client.withDatabaseAccess) return client.withDatabaseAccess(engine, database, scoped => runConsole(scoped, { engine, database, script, maxRows, timeoutSeconds }));
+  if (client.withDatabaseAccess) return client.withDatabaseAccess(engine, database, scoped => runConsole(scoped, { engine, database, script, maxRows, timeoutSeconds }));
   const started = Date.now();
   const items = [];
   let error = null;

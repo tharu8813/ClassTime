@@ -57,9 +57,9 @@ async function withMssqlAccess(admin, database, open, task) {
   } finally { busy.delete(key); }
 }
 // The real client always installs withDatabaseAccess. In-memory unit test clients have no
-// server credentials. MySQL is intentionally not switched to a new privilege policy yet.
+// server credentials. Both real engines must establish a scoped principal.
 function withDatabaseAccess(client, engine, database, task) {
-  return engine === 'mssql' && typeof client.withDatabaseAccess === 'function'
+  return typeof client.withDatabaseAccess === 'function'
     ? client.withDatabaseAccess(engine, database, task) : task(client);
 }
 module.exports = { withMssqlAccess, withDatabaseAccess, restrictedFacade, assertMssqlServerPolicy, assertMssqlDatabasePolicy };

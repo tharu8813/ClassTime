@@ -50,6 +50,15 @@
 
 - 실제 SQL Server 회귀 테스트를 추가: 수업 DB의 정상 DDL/DML, 다른 DB 읽기 차단, REVERT 거부, 임시 사용자 삭제. 로컬 SQL Server가 없는 Windows 및 비 Windows 환경에서는 명시적으로 skip된다.
 
+## 4차 보안 강화: MySQL 권한 경계
+
+- MySQL 8.0.21+ 수업 SQL·DDL·콘솔·조회 경로에 DB별 최소 권한 계정을 적용했다. 실제 권한 검증 실패 시 관리자 실행으로 대체하지 않는다.
+- DB별 계정은 서버의 사용자 속성으로 식별한다. 동일 이름의 외부 계정을 변경하지 않으며, 필수 역할·예상 밖 권한·고권한 DEFINER 뷰·기존 저장 프로그램·남은 연결을 확인한다. GRANT의 밑줄 와일드카드와 partial_revokes 설정을 구분한다.
+- 뷰의 DEFINER 호환성을 위해 계정은 유지하되 사용하지 않을 때 잠그고 무작위 비밀번호를 교체한다. 다음 실행에서도 먼저 잠가 이전 비밀번호를 무효화한다. 임시 구조 확인 DB를 삭제할 때 소유권 확인 후 제한 계정을 삭제한다.
+- 기존 관리자 DEFINER 뷰는 자동 변경하지 않고 해당 DB 작업을 중단한다. 관리자 DB 생성·삭제, 외부 IDE 직접 연결 문자열, 계정 잠금 전 비정상 종료 및 별도 앱 프로세스 간 경쟁, 서버 전역 옵션 변경, 기존 DB 소유권 문제는 남은 위험이다. 계정 잠금은 기존 연결을 종료하지 않으므로 남은 연결이 있으면 작업을 거부한다.
+- MySQL 공식 문서: https://dev.mysql.com/doc/refman/8.0/en/grant.html , https://dev.mysql.com/doc/refman/8.0/en/account-locking.html , https://dev.mysql.com/doc/refman/8.0/en/information-schema-user-attributes-table.html .
+- 3차 Ubuntu CI 실패 원인: 임시 DB 이름을 8자리에서 24자리 난수로 변경했으나 기존 테스트 정규식이 이전 길이를 요구함. 회귀 테스트 갱신. 신규 MySQL 모의 및 실서버 테스트를 추가했으나 이번 커밋의 실행 결과는 미확인.
+
 ## 완료 판정
 
 이번 변경은 안전한 기본 정책과 경계의 첫 구현이다. 실제 Windows 테스트 결과와 남은 격리/DB/IPC 감사를 확인하기 전에는 1단계 전체 완료로 표시하지 않는다.
