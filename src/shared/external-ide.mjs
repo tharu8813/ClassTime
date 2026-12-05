@@ -254,8 +254,26 @@ export function renderExternalIdeOptions(host, problem, { language, changed, rer
     if (lang === 'csharp') section.append(
       select('EF 모델', options.csharp.efModel, [['student', '학생이 직접 생성 (ADO.NET 엔티티 데이터 모델 마법사)'], ['provided', '교사가 준비한 모델 파일 제공']], value => { options.csharp.efModel = value; save(); rerender(); }),
       el('p', 'small-muted', options.csharp.efModel === 'provided' ? '이 옵션은 모델을 자동 생성하지 않습니다. 모델과 생성된 C# 소스, 연결 설정, 필요한 라이브러리를 준비하고 Visual Studio에서 빌드·채점을 확인하세요.' : '학생은 Visual Studio에서 데이터 모델을 직접 생성합니다.'));
-    const db = labeled('DB 이름', options.database.name); db.input.maxLength = 64;
-    db.input.addEventListener('change', () => { if (db.input.value && !/^[\p{L}\p{N}_]+$/u.test(db.input.value)) { toast('DB 이름은 문자·숫자·밑줄만 사용할 수 있습니다.', 'error'); db.input.value = options.database.name; return; } options.database.name = db.input.value; save(); });
+    const sessionDb = 'CLASSTIME_SESSION_DB';
+    const sessionMode = options.database.name === sessionDb;
+    section.append(select('채점 DB 환경', sessionMode ? 'session' : 'named', [
+      ['named', '기존 DB 이름 사용 (호환 모드)'], ['session', '채점 세션마다 독립 DB 생성']
+    ], async value => {
+      if ((value === 'session') === sessionMode) return;
+      const detail = value === 'session'
+        ? 'DB 이름을 CLASSTIME_SESSION_DB로 변경합니다. Java JDBC 또는 C# 연결 문자열에도 이 이름을 지정해야 합니다. 기존 소스와 실제 DB는 자동 변경하거나 삭제하지 않습니다.'
+        : '독립 DB 연결을 해제합니다. 기존 과제에 맞는 DB 이름을 다시 입력하고 연결 문자열도 확인하세요. 실제 DB는 삭제하지 않습니다.';
+      if (!await confirmAction('채점 DB 환경을 변경할까요?', '환경 변경', { detail, warning: true })) { rerender(); return; }
+      options.database.name = value === 'session' ? sessionDb : '';
+      save(); rerender();
+    }));
+    const db = labeled(sessionMode ? '외부 IDE 연결 이름 (고정)' : 'DB 이름', options.database.name); db.input.maxLength = 64;
+    db.input.readOnly = sessionMode;
+    if (sessionMode) {
+      const help = el('p', 'small-muted', 'IDE에서 직접 실행할 때는 위 이름을 사용합니다. 정답 확인과 교사 채점에서는 복사된 코드의 연결 이름을 세션별 임시 DB 이름으로 변경합니다. 기존 연결 코드를 직접 확인하세요.');
+      section.append(help);
+    }
+    db.input.addEventListener('change', () => { if (db.input.value && !/^[\p{L}\p{N}_]+$/u.test(db.input.value)) { toast('DB 이름은 문자·숫자·밑줄만 사용할 수 있습니다.', 'error'); db.input.value = options.database.name; return; } if (db.input.value === sessionDb) { toast('독립 DB는 위 채점 DB 환경에서 선택하세요.', 'info'); db.input.value = options.database.name; return; } options.database.name = db.input.value; save(); });
     const summary = el('p', 'small-muted', databaseSummary(options.database));
     section.append(db.wrap, summary, action('DB 정의·데이터 편집…', () => {
       if (!options.database.name) { toast('DB 이름을 먼저 정하세요.', 'error'); return; }
