@@ -735,9 +735,15 @@ async function runAgent({ workspace, activeProblemId = null, history = [], messa
       }
       stepEvent('working');
       ensureRunning();
-      const committed = await commitWorkspace({ type: 'workspace', id, workspace: applied.workspace, summary: applied.summary });
-      if (!committed) ensureRunning();
-      check(committed, '워크스페이스 변경을 적용하지 못해 작업을 중단했습니다. 열린 워크스페이스와 이미 적용된 변경을 확인해 주세요.');
+      let committed;
+      try {
+        committed = await commitWorkspace({ type: 'workspace', id, workspace: applied.workspace, summary: applied.summary });
+        if (!committed) ensureRunning();
+        check(committed, '워크스페이스 변경을 적용하지 못해 작업을 중단했습니다. 열린 워크스페이스와 이미 적용된 변경을 확인해 주세요.');
+      } catch (error) {
+        stepEvent('failed', { error: String(error?.message || error).slice(0, 400) });
+        throw error;
+      }
       current = applied.workspace; changes.push(applied.summary);
       failedActions.delete(failureKey(action));
       if (action.op === 'create_problem') scope.includeCreated(action.lessonId, action.created);

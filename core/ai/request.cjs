@@ -1,16 +1,28 @@
 'use strict';
 
 const IDLE_TIMEOUT_MS = 180_000;
+const GEMINI_IDLE_MS = 90_000;
+const GEMINI_TOTAL_MS = 240_000;
+const { PROVIDERS, safeDiagnostic } = require('./providers.cjs');
 
 async function runModel(service, target, request) {
   const idle = new AbortController();
   const signal = request.signal ? AbortSignal.any([request.signal, idle.signal]) : idle.signal;
   signal.throwIfAborted();
-  const { onText, onStreamStart } = request;
-  let timer, onAbort, active = true;
+  const { onText, onStreamStart, onWait } = request;
+  const gemini = target.provider === 'gemini';
+  let timer, totalTimer, waitTimer, onAbort, active = true, received = false, streamed = false;
+  const started = Date.now();
+  const label = [PROVIDERS[target.provider]?.label, target.model].filter(Boolean).join(' · ') || 'AI';
+  const timeout = (message, code) => idle.abort(Object.assign(new Error(message), { code }));
+  const wait = () => {
+    if (!active || signal.aborted || received) return;
+    onWait?.(`${streamed ? 'AI 응답 수신 중' : 'AI 서버 응답 대기 중'}… (${Math.max(15, Math.round((Date.now() - started) / 1000))}초)`);
+    waitTimer = setTimeout(wait, 15000);
+  };
   const restartTimer = () => {
     clearTimeout(timer);
-    timer = setTimeout(() => idle.abort(new Error('AI 응답을 3분 동안 받지 못했습니다. 연결을 확인한 뒤 다시 시도해 주세요.')), IDLE_TIMEOUT_MS);
+    timer = setTimeout(() => timeout(gemini ? 'Gemini 답변 본문을 90초 동안 받지 못했습니다. 빠른 모델 또는 낮은 노력 레벨로 다시 시도하세요.' : 'AI 응답을 3분 동안 받지 못했습니다. 연결을 확인한 뒤 다시 시도해 주세요.', 'IDLE_TIMEOUT'), gemini ? GEMINI_IDLE_MS : IDLE_TIMEOUT_MS);
   };
   const aborted = new Promise((_, reject) => {
     onAbort = () => reject(idle.signal.reason || new DOMException('AI 요청을 취소했습니다.', 'AbortError'));
@@ -18,22 +30,35 @@ async function runModel(service, target, request) {
   });
   const receive = onText && (text => {
     if (!active || signal.aborted) return;
+    received = true;
+    clearTimeout(waitTimer);
     restartTimer();
     onText(text);
   });
   restartTimer();
+  if (gemini) {
+    totalTimer = setTimeout(() => timeout('Gemini 요청이 전체 제한 시간 4분을 초과했습니다.', 'REQUEST_TIMEOUT'), GEMINI_TOTAL_MS);
+    if (onWait) waitTimer = setTimeout(wait, 15000);
+  }
   try {
     // A provider may ignore the signal or fail synchronously while the abort promise is being created.
     const response = (async () => service.run(target, { ...request, signal, onText: receive,
-      onStreamStart: onStreamStart && (() => {
+      onStreamStart: (() => {
         if (!active || signal.aborted) return;
-        restartTimer();
-        onStreamStart();
+        streamed = true;
+        if (!gemini) restartTimer();
+        onStreamStart?.();
       }) }))();
     return await Promise.race([aborted, response]);
+  } catch (error) {
+    if (request.signal?.aborted || error?.name === 'AbortError' || error?.message === 'AI 요청을 취소했습니다.') throw new Error('AI 요청을 취소했습니다.');
+    if (!target.provider) throw error;
+    // Provider-specific errors are already redacted; retain two concise lines at most.
+    const detail = String(error?.message || error).split('\n').slice(0, 2).map(line => safeDiagnostic(line)).join('\n');
+    throw new Error(`${label} · 답변 생성 실패${idle.signal.aborted ? ` [${error.code || 'TIMEOUT'}]` : ''}\n${detail}`);
   } finally {
     active = false;
-    clearTimeout(timer);
+    clearTimeout(timer); clearTimeout(totalTimer); clearTimeout(waitTimer);
     signal.removeEventListener('abort', onAbort);
   }
 }

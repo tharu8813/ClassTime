@@ -338,7 +338,11 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
         item.append(el('span', 'clio-step-icon'), el('span', 'clio-step-label', label));
         steps.append(item);
         log.scrollTop = log.scrollHeight;
-        return { done: () => settle(item, 'is-done'), skip: () => settle(item, 'is-skipped') };
+        return { done: () => settle(item, 'is-done'), skip: () => settle(item, 'is-skipped'), fail: cause => {
+          settle(item, 'is-skipped');
+          const detail = el('span', 'aia-action-error', strip(String(cause?.message || cause)).slice(0, 240));
+          detail.setAttribute('role', 'alert'); item.append(detail);
+        } };
       },
       finish(text) {
         box.classList.remove('is-working');
@@ -360,9 +364,11 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     let added = 0;
     for (const [index, comment] of comments.entries()) {
       const step = work.step(`${lineLabel({ file: comment.location.file, startLine: comment.location.startLine })}에 설명 주석 쓰기`);
-      const result = await onApplyComment(comment, null, cursorOrigin, batch).catch(() => null);
+      let result;
+      try { result = await onApplyComment(comment, null, cursorOrigin, batch); }
+      catch (cause) { if (version === generation) step.fail(cause); continue; }
       if (version !== generation) return;
-      if (!result) { step.skip(); continue; }
+      if (!result) { step.fail('주석을 추가하지 못했습니다. 코드 변경 여부를 확인하세요.'); continue; }
       step.done();
       added++;
       const { file, startLine } = comment.location;
@@ -389,9 +395,11 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
         show.disabled = true;
       });
       shown.push(show);
-      const result = await onFocusCode(focus, false, cursorOrigin, batch);
-      if (version !== generation) return;
-      if (result === false) step.skip(); else step.done();
+      try {
+        const result = await onFocusCode(focus, false, cursorOrigin, batch);
+        if (version !== generation) return;
+        if (result === false) step.fail('코드 위치를 찾지 못했습니다. 코드 변경 여부를 확인하세요.'); else step.done();
+      } catch (cause) { if (version !== generation) return; step.fail(cause); }
     }
     const summary = [];
     if (comments.length) summary.push(added === comments.length ? `설명 주석 ${added}개를 추가했어요.` : `설명 주석 ${comments.length}개 중 ${added}개를 추가했어요.`);
@@ -522,7 +530,8 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
           error.textContent = detail;
         } else {
           finishPendingAssistant(activeTurn, '');
-          showNotice(activeTurn.body, 'no-reply', detail);
+          const failure = el('div', 'aia-error', detail);
+          failure.setAttribute('role', 'alert'); activeTurn.body.append(failure);
         }
         paintContext();
       }

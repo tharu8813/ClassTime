@@ -474,7 +474,7 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
           focus: { sections, mentions: Array.isArray(p?.mentions) ? p.mentions : [], restrictEdits: p?.restrictEdits !== false },
           getMode: () => session.mode,
           run: request => {
-            if (!showLocalLoading) return runModel(service, target, { ...request, signal });
+            if (!showLocalLoading) return runModel(service, target, { ...request, signal, onWait: text => send({ type: 'model-wait', text }) });
             showLocalLoading = false;
             send({ type: 'local-model-loading', loading: true });
             return runModel(service, target, { ...request, signal,
