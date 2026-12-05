@@ -328,8 +328,8 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     tutor.setContext(problem, { workspaceId, studentId: session.profile?.id || file?.profile?.id });
     const external = !!problem.externalIde?.enabled, quiz = isQuiz(problem);
     const theory = problem.type === 'theory';
-    const canExecute = checking => !disposed && !busy && !runConsole?.running && !!session.progress[problemId]?.unlocked && !session.progress[problemId]?.currentPassed &&
-      (checking ? !theory && !problem.deferredGrading : !quiz);
+    const canExecute = (checking, { readingComplete = false } = {}) => !disposed && !busy && !runConsole?.running && !!session.progress[problemId]?.unlocked && !session.progress[problemId]?.currentPassed &&
+      (checking ? (!theory || readingComplete) && !problem.deferredGrading : !quiz);
     const canStop = () => !disposed && (busy || !!runConsole?.running);
     const projectFiles = (session.projects?.[problemId]?.files || []).map(file => ({ ...file, id: `project:${file.path}`, readOnly: true }));
     for (const file of projectFiles) if (!problem.files.some(item => item.path === file.path)) problem.files.push(file);
@@ -607,9 +607,9 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       });
     } else consoleView.append(output);
 
-    async function execute(checking) {
+    async function execute(checking, options) {
       if (checking && problem.deferredGrading) { toast('이 문제는 추후 채점합니다. 작성한 코드를 제출 파일로 만들어 주세요.'); return; }
-      if (!canExecute(checking)) return;
+      if (!canExecute(checking, options)) return;
       if (!checking && quiz) {
         ide.showPanelTab('console');
         output.textContent = '객관식·빈칸·단답형 문제는 실행하지 않습니다. 답을 입력한 뒤 [정답 확인]을 누르세요.';
@@ -728,10 +728,10 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         end.setAttribute('aria-hidden', 'true');
         pane.append(end);
         const completeReading = async () => {
-          if (disposed || busy) return;
+          if (!canExecute(true, { readingComplete: true })) return;
           state.textContent = '읽기 완료를 저장하는 중입니다.';
           changed({ id: answerFileId(problem), content: answerContent(['read']) });
-          try { await execute(true); }
+          try { await execute(true, { readingComplete: true }); }
           catch (error) {
             state.textContent = '읽기 완료를 저장하지 못했습니다. ';
             state.append(action('다시 시도', completeReading, 'button subtle compact'));
