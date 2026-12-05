@@ -183,6 +183,9 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
     await writeProject(dir, files, kind);
     const out = path.join(dir, 'classtime-out'); await fs.mkdir(out);
     const warnings = [];
+    const dependencyFailure = message => interactiveLaunch
+      ? interactiveLaunch({ ok: false, cached: false, output: message })
+      : { passed: false, score: null, infrastructure: true, details: [], error: message, runtime: environment };
     let compilation = null, launch = null, guiError = null;
     const requiredForms = kind === 'visualstudio' && !tools.manualRun ? problem.files.filter(f => f.guiForm).map(f => f.guiForm) : [];
     const needsMain = tests.some(t => t.type === 'console'), needsGui = tests.some(t => t.type === 'gui') || requiredForms.length > 0;
@@ -195,9 +198,9 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
       const sources = files.filter(file => file.path.endsWith('.java') && folders.some(f => file.path.startsWith(`${f}/`)));
       const libraries = [];
       for (const id of problem.libraryIds || []) {
-        const lib = workspace.libraries.find(item => item.id === id); if (!lib) return { passed: false, score: null, infrastructure: true, details: [], error: '배포된 JAR 라이브러리를 찾지 못했습니다: ' + id, runtime: environment };
+        const lib = workspace.libraries.find(item => item.id === id); if (!lib) return await dependencyFailure('배포된 JAR 라이브러리를 찾지 못했습니다: ' + id);
         const bytes = Buffer.from(lib.data, 'base64');
-        if (createHash('sha256').update(bytes).digest('hex') !== lib.sha256) throw new Error('JAR 무결성 오류');
+        if (createHash('sha256').update(bytes).digest('hex') !== lib.sha256) return await dependencyFailure('JAR 무결성 오류: ' + lib.name);
         const target = path.join(dir, 'classtime-lib', `${lib.id}.jar`); await fs.mkdir(path.dirname(target), { recursive: true }); await fs.writeFile(target, bytes);
         libraries.push(target);
       }
@@ -251,7 +254,7 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
         await fs.writeFile(csproj, BOM + clean.csproj.replace(/\n/g, '\r\n'), 'utf8');
         for (const pkg of clean.packages) {
           const found = findPackage(pkg, { packageRoots: tools.packageRoots || [] });
-          if (!found) return { passed: false, score: null, infrastructure: true, details: [], error: `NuGet 패키지 ${pkg.id} ${pkg.version}을(를) 이 PC에서 찾지 못했습니다. 필요한 패키지를 준비한 뒤 다시 채점하세요.`, runtime: environment };
+          if (!found) return await dependencyFailure(`NuGet 패키지 ${pkg.id} ${pkg.version}을(를) 이 PC에서 찾지 못했습니다. 필요한 패키지를 준비한 뒤 다시 채점하세요.`);
           const target = path.resolve(projectDir, ...pkg.hint.split(/[\\/]+/));
           if (!target.startsWith(path.resolve(dir) + path.sep)) continue;
           await fs.mkdir(path.dirname(target), { recursive: true }); await fs.copyFile(found, target);
