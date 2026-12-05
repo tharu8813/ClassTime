@@ -624,3 +624,33 @@ test('교사 시작 화면은 작업 패널만 숨기고 Clio는 수동으로 �
   assert.equal(ide.panel.hidden, false);
   assert.equal(ide.view('explorer').hidden, false);
 });
+
+test('학생 문제 설명 팝업: 독립 창에 표시, 문제 변경 반영, 복귀 및 닫기', async t => {
+  installDom(t);
+  const { createIdeShell } = await import('../src/shared/ide-shell.mjs');
+  const ide = createIdeShell({ role: 'student', roleLabel: 'STUDENT', studentProblemLayout: true });
+  t.after(() => ide.dispose());
+  const first = new Element('aside'); first.textContent = '첫 문제';
+  ide.setProblemStatement(first);
+  const dock = ide.element.find(n => n.classList.contains('student-statement-content'));
+  assert.ok(dock.children.includes(first));
+  ide.openProblemStatement();
+  const popup = ide.element.find(n => n.classList.contains('student-statement-popup'));
+  const body = popup.find(n => n.classList.contains('student-statement-popup-body'));
+  assert.equal(popup.hidden, false);
+  assert.ok(body.children.includes(first));
+  assert.ok(!dock.children.includes(first));
+  const second = new Element('aside'), full = new Element('aside');
+  second.textContent = '문제 안내'; full.textContent = '두 번째 문제의 전체 설명';
+  ide.setProblemStatement(second, { label: '문제 안내', popupContent: full });
+  assert.ok(body.children.includes(full));
+  assert.ok(!body.children.includes(first));
+  ide.closeProblemStatement();
+  assert.equal(popup.hidden, true);
+  assert.ok(dock.children.includes(second));
+  ide.openProblemStatement();
+  assert.ok(body.children.includes(full));
+  ide.setProblemStatement(null);
+  assert.equal(popup.hidden, true);
+  assert.equal(body.children.length, 0);
+});

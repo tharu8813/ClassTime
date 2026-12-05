@@ -329,11 +329,111 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
       }
     };
   }
-  function setProblemStatement(content, { allowAi = false, label = '문제 설명' } = {}) {
-    if (!studentPane) return;
+  // Non-modal, resizable statement window. Keep the original live statement (including
+  // markdown links and hint state) for code problems; quizzes can supply a separate copy.
+  let statementContent = null, statementPopupContent = null, statementPopup = null;
+  let statementPopupBody = null, statementPopupTitle = null, statementPopupOpen = false;
+  let statementDrag = null;
+  const statementDockTools = studentPane ? el('div', 'student-statement-tools') : null;
+  const statementPopButton = studentPane ? el('button', 'button subtle compact', '팝업 창으로 보기') : null;
+  if (statementPopButton) {
+    statementPopButton.type = 'button';
+    statementPopButton.addEventListener('click', () => statementPopupOpen ? closeProblemStatement() : openProblemStatement());
+    statementDockTools.append(statementPopButton);
+  }
+  function clampStatementPopup(left, top) {
+    if (!statementPopup) return;
+    const rect = statementPopup.getBoundingClientRect();
+    const width = rect.width ?? rect.right - rect.left;
+    const height = rect.height ?? rect.bottom - rect.top;
+    const viewportWidth = window.innerWidth || document.documentElement?.clientWidth || 1400;
+    const viewportHeight = window.innerHeight || document.documentElement?.clientHeight || 900;
+    statementPopup.style.left = Math.max(0, Math.min(left, Math.max(0, viewportWidth - width))) + 'px';
+    statementPopup.style.top = Math.max(0, Math.min(top, Math.max(0, viewportHeight - height))) + 'px';
+  }
+  function keepStatementInView() {
+    if (!statementPopupOpen || !statementPopup) return;
+    const rect = statementPopup.getBoundingClientRect();
+    clampStatementPopup(rect.left, rect.top);
+  }
+  function ensureStatementPopup() {
+    if (statementPopup) return;
+    statementPopup = el('section', 'student-statement-popup');
+    statementPopup.setAttribute('role', 'dialog');
+    statementPopup.setAttribute('aria-label', '문제 설명 팝업');
+    statementPopup.setAttribute('aria-modal', 'false');
+    statementPopup.tabIndex = -1;
+    const header = el('header', 'student-statement-popup-header');
+    statementPopupTitle = el('strong', '', '문제 설명');
+    const dock = el('button', 'button subtle compact', '패널로 돌아가기');
+    dock.type = 'button'; dock.addEventListener('click', closeProblemStatement);
+    const close = frameButton('close', '문제 설명 팝업 닫기', closeProblemStatement);
+    header.append(statementPopupTitle, dock, close);
+    statementPopupBody = el('div', 'student-statement-popup-body');
+    const resizeHint = el('div', 'student-statement-popup-footer', '오른쪽 아래 모서리를 드래그하여 크기를 조절하세요.');
+    statementPopup.append(header, statementPopupBody, resizeHint);
+    // Use pointer capture so dragging never affects the Monaco editor underneath.
+    statementPopupTitle.addEventListener('pointerdown', event => {
+      if (event.button !== 0) return;
+      const rect = statementPopup.getBoundingClientRect();
+      statementDrag = { id: event.pointerId, dx: event.clientX - rect.left, dy: event.clientY - rect.top };
+      statementPopupTitle.setPointerCapture?.(event.pointerId);
+      event.preventDefault?.();
+    });
+    statementPopupTitle.addEventListener('pointermove', event => {
+      if (statementDrag?.id !== event.pointerId) return;
+      clampStatementPopup(event.clientX - statementDrag.dx, event.clientY - statementDrag.dy);
+    });
+    for (const name of ['pointerup', 'pointercancel', 'lostpointercapture'])
+      statementPopupTitle.addEventListener(name, () => { statementDrag = null; });
+    statementPopup.addEventListener('keydown', event => {
+      if (event.key === 'Escape') { event.stopPropagation(); closeProblemStatement(); }
+    });
+    outer.append(statementPopup);
+    window.addEventListener('resize', keepStatementInView);
+  }
+  function renderStatementLocation() {
     clear(studentStatement);
+    if (statementPopupBody) clear(statementPopupBody);
+    if (!statementContent) return;
+    statementPopButton.textContent = statementPopupOpen ? '패널로 돌아가기' : '팝업 창으로 보기';
+    studentStatement.append(statementDockTools);
+    if (!statementPopupOpen) studentStatement.append(statementContent);
+    else {
+      statementPopupBody.append(statementPopupContent || statementContent);
+      const note = el('p', 'student-statement-popup-note', '문제 설명이 팝업 창에 열려 있습니다.');
+      studentStatement.append(note);
+      statementPopupTitle.textContent = '문제 설명';
+    }
+  }
+  function openProblemStatement() {
+    if (!statementContent) return;
+    ensureStatementPopup();
+    statementPopupOpen = true;
+    statementPopup.hidden = false;
+    renderStatementLocation();
+    keepStatementInView();
+    statementPopup.focus();
+  }
+  function closeProblemStatement({ focus = true } = {}) {
+    if (!statementPopupOpen) return;
+    statementPopupOpen = false;
+    statementDrag = null;
+    statementPopup.hidden = true;
+    renderStatementLocation();
+    if (focus) {
+      rightPane = 'editor';
+      layoutAiPanel();
+      statementPopButton?.focus();
+    }
+  }
+  function setProblemStatement(content, { allowAi = false, label = '문제 설명', popupContent = null } = {}) {
+    if (!studentPane) return;
+    statementContent = content;
+    statementPopupContent = popupContent;
+    if (!content) closeProblemStatement({ focus: false });
     editorPaneTab.textContent = label;
-    if (content) studentStatement.append(content);
+    renderStatementLocation();
     studentPane.hidden = !content;
     aiPaneTab.hidden = studentPreview || !allowAi;
     if (aiPaneTab.hidden) rightPane = 'editor';
@@ -694,6 +794,8 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     element: outer, settings, titlebar, titleActions, navigation, activityBar, sidebar, sidebarTools, body, editorArea,
     tabStrip, breadcrumb, panel, panelTools, statusBar, problemHeader,
     setProblemStatement: studentProblemLayout ? setProblemStatement : null,
+    openProblemStatement: studentProblemLayout ? openProblemStatement : null,
+    closeProblemStatement: studentProblemLayout ? closeProblemStatement : null,
     view: id => viewBodies.get(id),
     viewButton: id => viewButtons.get(id),
     panelView: id => panelBodies.get(id),
@@ -707,6 +809,9 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     clearView(id) { const node = viewBodies.get(id); if (node) clear(node); return node; },
     clearPanel(id) { const node = panelBodies.get(id); if (node) clear(node); return node; },
     dispose() {
+      closeProblemStatement({ focus: false });
+      statementPopup?.remove();
+      globalThis.window?.removeEventListener?.('resize', keepStatementInView);
       stopSettings();
       stopAppUpdates?.();
       sideSplit.release(); aiSplit.release(); panelSplit.release(); closeMenus(); palette.close();

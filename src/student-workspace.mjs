@@ -685,7 +685,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       // Keep the reading-completion observer on the central theory article.
       const guide = el('aside', 'workbench-description');
       guide.append(el('h2', '', problem.title), el('p', '', '중앙의 이론 본문을 끝까지 읽으면 완료됩니다.'));
-      ide.setProblemStatement(guide, { allowAi: problem.aiHelp === true, label: '문제 안내' });
+      ide.setProblemStatement(guide, { allowAi: problem.aiHelp === true, label: '문제 안내', popupContent: renderQuizStatement(el('div'), problem) });
       const state = el('p', `quiz-answer-pane small-muted quiz-state${progress.currentPassed ? ' passed' : ''}`,
         progress.currentPassed ? '읽기 완료 · 정답 처리되었습니다.' : '본문 끝까지 읽으면 자동으로 정답 처리됩니다.');
       state.setAttribute('role', 'status');
@@ -724,7 +724,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       // Keep Clio's shared dock in the same position, without duplicating the statement.
       const guide = el('aside', 'workbench-description');
       guide.append(el('h2', '', problem.title), el('p', '', '중앙의 문제 설명을 읽고 아래 답안에 입력하세요.'));
-      ide.setProblemStatement(guide, { allowAi: problem.aiHelp === true, label: '문제 안내' });
+      ide.setProblemStatement(guide, { allowAi: problem.aiHelp === true, label: '문제 안내', popupContent: renderQuizStatement(el('div'), problem) });
       const answer = el('section', 'quiz-answer-pane');
       quizAnswerHost = answer;
       answer.append(el('h3', 'quiz-answer-title', '답안'));
@@ -954,6 +954,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         { label: '문제 목록', icon: 'book', run: () => ide.showView('explorer') },
         { label: '프로젝트 탐색기', icon: 'folderOpen', run: () => ide.showView('project') },
         { label: '학습 기록', icon: 'history', run: () => ide.showView('run') },
+        { label: '문제 설명 팝업 열기', icon: 'book', run: () => ide.openProblemStatement() },
         { separator: true },
         { label: '사이드바 표시/숨기기', shortcut: 'Ctrl+B', run: ide.toggleSidebar },
         { label: '패널 표시/숨기기', shortcut: 'Ctrl+J', run: ide.togglePanel },
