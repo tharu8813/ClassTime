@@ -50,6 +50,12 @@ while ((requestLine = Console.ReadLine()) is not null)
             Console.WriteLine(JsonSerializer.Serialize(new { id = requestId, definition }, jsonOptions));
             continue;
         }
+        var eventItems = EventCompletions(model, syntaxRoot, source, offset, prefix);
+        if (eventItems is not null)
+        {
+            Console.WriteLine(JsonSerializer.Serialize(new { id = requestId, items = eventItems }, jsonOptions));
+            continue;
+        }
         var token = syntaxRoot.FindToken(offset > 0 ? offset - 1 : offset);
         var access = token.Parent?.AncestorsAndSelf().OfType<MemberAccessExpressionSyntax>()
             .FirstOrDefault(node => node.OperatorToken.SpanStart < offset && node.Expression.SpanStart < offset);
@@ -91,6 +97,105 @@ while ((requestLine = Console.ReadLine()) is not null)
     {
         Console.WriteLine(JsonSerializer.Serialize(new { id = requestId, error = error.Message, items = Array.Empty<Completion>() }, jsonOptions));
     }
+}
+
+// Recognize only a real event subscription with an empty or simple identifier RHS.
+static Completion[]? EventCompletions(SemanticModel model, SyntaxNode root, string source, int offset, string prefix)
+{
+    var start = offset - prefix.Length;
+    if (start < 0 || !source.AsSpan(start, prefix.Length).SequenceEqual(prefix.AsSpan())) return null;
+    var opEnd = start;
+    while (opEnd > 0 && source[opEnd - 1] is ' ' or '\t') opEnd--;
+    if (opEnd < 2 || source[opEnd - 2] != '+' || source[opEnd - 1] != '=') return null;
+    var token = root.FindToken(opEnd - 1);
+    if (token.Parent is not AssignmentExpressionSyntax assignment || !assignment.IsKind(SyntaxKind.AddAssignmentExpression)
+        || assignment.OperatorToken != token || assignment.Parent is not ExpressionStatementSyntax statement
+        || model.GetSymbolInfo(assignment.Left).Symbol is not IEventSymbol evt
+        || evt.Type is not INamedTypeSymbol { DelegateInvokeMethod: { } invoke }) return null;
+    var end = offset;
+    if (!assignment.Right.IsMissing)
+    {
+        if (assignment.Right is not IdentifierNameSyntax identifier || identifier.SpanStart != start
+            || identifier.Span.End < offset) return null;
+        end = identifier.Span.End;
+    }
+    else if (prefix.Length != 0) return null;
+    var type = assignment.Ancestors().OfType<TypeDeclarationSyntax>().FirstOrDefault();
+    if (type is null || type is InterfaceDeclarationSyntax || type.CloseBraceToken.IsMissing
+        || model.GetDeclaredSymbol(type) is not INamedTypeSymbol containingType
+        || invoke.ReturnType.TypeKind == TypeKind.Error || invoke.Parameters.Any(p => p.Type.TypeKind == TypeKind.Error)) return [];
+    var insertAt = type.CloseBraceToken.SpanStart;
+    if (insertAt <= end) return [];
+    var semicolon = statement.SemicolonToken.IsMissing ? ";" : "";
+    var staticContext = false;
+    for (var enclosing = model.GetEnclosingSymbol(offset); enclosing is not null && enclosing is not INamedTypeSymbol;
+        enclosing = enclosing.ContainingSymbol)
+        staticContext |= enclosing.IsStatic;
+    var visible = model.LookupSymbols(offset);
+    var names = new HashSet<string>(visible.Select(s => s.Name).Concat(containingType.GetMembers().Select(s => s.Name)), StringComparer.Ordinal);
+    var receiver = assignment.Left is MemberAccessExpressionSyntax member ? member.Expression switch
+    {
+        IdentifierNameSyntax id => id.Identifier.ValueText,
+        MemberAccessExpressionSyntax ma => ma.Name.Identifier.ValueText,
+        _ => containingType.Name
+    } : containingType.Name;
+    var baseName = receiver + "_" + evt.Name;
+    if (!SyntaxFacts.IsValidIdentifier(baseName)) baseName = "Handle_" + evt.Name;
+    if (!SyntaxFacts.IsValidIdentifier(baseName)) return [];
+    var name = baseName;
+    for (var n = 1; names.Contains(name); n++) name = baseName + "_" + n;
+    var items = new List<Completion>();
+    if (name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+    {
+        var display = SymbolDisplayFormat.MinimallyQualifiedFormat.WithMiscellaneousOptions(
+            SymbolDisplayMiscellaneousOptions.UseSpecialTypes | SymbolDisplayMiscellaneousOptions.EscapeKeywordIdentifiers);
+        string TypeName(ITypeSymbol symbol) => symbol.ToMinimalDisplayString(model, insertAt, display);
+        var parameters = string.Join(", ", invoke.Parameters.Select(p =>
+            RefModifier(p.RefKind) + TypeName(p.Type) + " " + EscapeIdentifier(p.Name)));
+        var returnModifier = invoke.ReturnsByRefReadonly ? "ref readonly " : invoke.ReturnsByRef ? "ref " : "";
+        var signature = "private " + (staticContext ? "static " : "") + returnModifier
+            + TypeName(invoke.ReturnType) + " " + name + "(" + parameters + ")";
+        var body = !invoke.ReturnsVoid || invoke.Parameters.Any(p => p.RefKind == RefKind.Out)
+            ? "throw new global::System.NotImplementedException();" : "";
+        items.Add(new Completion(name, "새 이벤트 핸들러 생성", "Method", name + semicolon, false,
+            new EventEdit(start, end, insertAt, type.SpanStart, signature, body)));
+    }
+    foreach (var method in visible.OfType<IMethodSymbol>()
+        .Where(m => m.MethodKind == MethodKind.Ordinary && !m.IsGenericMethod && (!staticContext || m.IsStatic)
+            && m.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+            && CompatibleHandler(model.Compilation, invoke, m))
+        .GroupBy(m => m.Name, StringComparer.Ordinal).Select(g => g.First()).Take(100))
+    {
+        var methodName = EscapeIdentifier(method.Name);
+        items.Add(new Completion(methodName, "기존 이벤트 핸들러 연결", "Method", methodName + semicolon, false,
+            new EventEdit(start, end, null, null, null, null)));
+    }
+    return items.ToArray();
+}
+
+static string EscapeIdentifier(string name) => SyntaxFacts.GetKeywordKind(name) != SyntaxKind.None
+    || SyntaxFacts.GetContextualKeywordKind(name) != SyntaxKind.None ? "@" + name : name;
+
+static string RefModifier(RefKind kind) => kind switch
+{
+    RefKind.Ref => "ref ", RefKind.Out => "out ", RefKind.In => "in ",
+    _ => kind.ToString() == "RefReadOnlyParameter" ? "ref readonly " : ""
+};
+
+static bool CompatibleHandler(Compilation compilation, IMethodSymbol invoke, IMethodSymbol method)
+{
+    if (invoke.Parameters.Length != method.Parameters.Length || invoke.ReturnsVoid != method.ReturnsVoid
+        || invoke.ReturnsByRef != method.ReturnsByRef || invoke.ReturnsByRefReadonly != method.ReturnsByRefReadonly) return false;
+    bool Convertible(ITypeSymbol from, ITypeSymbol to, bool byRef)
+    {
+        if (SymbolEqualityComparer.Default.Equals(from, to)) return true;
+        if (byRef || compilation is not CSharpCompilation csharp) return false;
+        var conversion = csharp.ClassifyConversion(from, to);
+        return conversion.IsImplicit && conversion.IsReference;
+    }
+    if (!invoke.ReturnsVoid && !Convertible(method.ReturnType, invoke.ReturnType, invoke.ReturnsByRef || invoke.ReturnsByRefReadonly)) return false;
+    return invoke.Parameters.Zip(method.Parameters).All(pair => pair.First.RefKind == pair.Second.RefKind
+        && Convertible(pair.First.Type, pair.Second.Type, pair.First.RefKind != RefKind.None));
 }
 
 static object? FindDefinition(SemanticModel model, SyntaxNode root, int offset, List<SyntaxTree> trees, SyntaxTree implicitUsings)
@@ -194,4 +299,5 @@ static Completion? ToItem(ISymbol symbol)
     return new Completion(label, symbol.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat), kind, insertText, isSnippet);
 }
 
-sealed record Completion(string Label, string Detail, string Kind, string InsertText, bool IsSnippet);
+sealed record Completion(string Label, string Detail, string Kind, string InsertText, bool IsSnippet, EventEdit? EventEdit = null);
+sealed record EventEdit(int Start, int End, int? InsertAt, int? TypeStart, string? Signature, string? Body);

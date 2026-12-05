@@ -134,7 +134,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     if (language === 'csharp' && selected.path.endsWith('.cs') && csharpLsp) csharpLsp.open(model, libraries, nugetPackages, state => {
       shell?.setStatus?.('language', state?.ready ? (state.warning || 'C# Roslyn 자동완성 연결됨') : `기본 C# 자동완성 · ${(state?.reason || 'Roslyn을 사용할 수 없음').slice(0, 100)}`,
         { side: 'right', tone: state?.ready && !state.warning ? 'ok' : 'warn' });
-    }, csharpTargetFramework, () => problem.files.filter(file => file !== selected && /\.cs$/i.test(file.path)).map(file => file.content));
+    }, csharpTargetFramework, () => problem.files.filter(file => file !== selected && /\.cs$/i.test(file.path)).map(file => file.content), editor);
   }
   function rememberView() {
     if (dynamicTabs) { savedView.openFileIds = [...openTabs.keys()]; savedView.selectedFileId = selected?.id || null; }
