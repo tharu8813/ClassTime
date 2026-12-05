@@ -11,6 +11,7 @@
 // input or output, 4 MiB/s of output. Output is batched every 16 ms.
 const { randomUUID } = require('node:crypto');
 const { parseDiagnostics } = require('./diagnostics.cjs');
+const { describeExit } = require('./process-outcome.cjs');
 const { DEFAULT_SETTINGS } = require('../workspace.cjs');
 
 const DEFAULTS = Object.freeze({ cpuTimeMs: DEFAULT_SETTINGS.runCpuSeconds * 1000, idleMs: 30 * 60_000, outputRate: 4 * 1024 * 1024, batchMs: 16, wallLimitMs: 2 * 60 * 60_000, inputLimit: 100_000 });
@@ -150,10 +151,10 @@ function createRunSessionManager({ cache, emit, getToolchains = () => ({}), runn
         session.output(type, tail);
       }
     }
-    const reason = session.reason || (result.cpuLimited ? 'cpu-limit' : result.memoryLimited ? 'memory-limit' : result.canceled ? 'stopped' : result.error ? 'error' : 'normal');
+    const outcome = describeExit(result, session.reason);
     const runtimeItems = language === 'python' || language === 'java' || language === 'csharp' ? runtimeDiagnostics(language, session.stderrTail, files) : [];
-    session.send('exit', { exitCode: result.exitCode ?? null, reason, cpuMs: result.cpuMs ?? null, cpuLimitMs: cpuTimeMs, peakMemoryMb: result.peakMemoryMb ?? null,
-      elapsedMs: Date.now() - session.startedAt, ...(result.error ? { message: result.error } : {}), diagnostics: runtimeItems });
+    session.send('exit', { exitCode: result.exitCode ?? null, ...outcome, cpuMs: result.cpuMs ?? null, cpuLimitMs: cpuTimeMs, peakMemoryMb: result.peakMemoryMb ?? null,
+      elapsedMs: Date.now() - session.startedAt, diagnostics: runtimeItems });
   }
 
   const find = runId => (current && current.runId === runId && current.state !== 'finished' ? current : null);
