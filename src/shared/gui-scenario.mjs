@@ -13,9 +13,12 @@ export const GUI_ACTIONS = [
   ['doubleClick', '더블 클릭', '더블 클릭 이벤트를 실행합니다'],
   ['focus', '포커스 이동', '컨트롤에 포커스를 줍니다'],
   ['wait', '대기', '0~5000ms 대기'],
-  ['close', '폼 닫기', '현재 폼을 닫습니다']
+  ['close', '폼 닫기', '현재 폼을 닫습니다'],
+  ['key', '키 이벤트', '선택한 컨트롤의 키 이벤트를 실행합니다'],
+  ['formOpen', '폼 열림 확인', '선택한 폼의 표시 여부'],
+  ['messageTitle', '대화 상자 제목 확인', '표시된 대화 상자의 제목을 확인합니다']
 ];
-const needsTarget = action => !['message', 'answer', 'wait', 'close'].includes(action);
+const needsTarget = action => !['message', 'messageTitle', 'answer', 'wait', 'close'].includes(action);
 const needsValue = action => !['click', 'doubleClick', 'focus', 'close'].includes(action);
 const CONTROL_TYPES = ['Button', 'TextBox', 'RichTextBox', 'MaskedTextBox', 'Label', 'LinkLabel', 'ComboBox', 'ListBox', 'CheckedListBox', 'CheckBox', 'RadioButton', 'NumericUpDown', 'DateTimePicker', 'DataGridView', 'ListView', 'TreeView', 'PictureBox', 'Panel', 'GroupBox', 'TabControl', 'TabPage', 'ProgressBar', 'TrackBar', 'MenuStrip', 'ToolStrip', 'ToolStripMenuItem', 'ToolStripButton', 'StatusStrip'];
 const ID = /^[\p{L}_$][\p{L}\p{N}_$]*$/u;
@@ -42,6 +45,7 @@ export function renderRequiredControls(host, problem, file, changed) {
   if (!className) return;
   const section = el('details', 'test-card');
   section.append(el('summary', '', '필수 폼·컨트롤 · ' + className), el('p', 'small-muted', '학생이 직접 만들 컨트롤입니다. 이름과 종류가 일치하지 않으면 정답 확인 횟수를 차감하지 않습니다.'));
+  section.open = !!file.guiForm;
   const list = el('div', 'stack-gap'); section.append(list);
   function save(controls) {
     file.guiForm = { className, controls };
@@ -94,17 +98,33 @@ function compatible(type, action) {
  */
 export function renderGuiScenarioEditor(host, test, { changed, language, usesDb, problem }) {
   test.steps ||= [];
-  const forms = language === 'csharp' ? guiForms(problem) : [];
+  let forms = language === 'csharp' ? guiForms(problem) : [];
   const choices = [['', '폼 클래스 선택'], ...forms.map(f => [f.className, f.className])];
   if (test.form && !choices.some(c => c[0] === test.form)) choices.push([test.form, test.form + ' (기존 설정)']);
   const form = language === 'csharp' ? { wrap: el('label', 'field'), input: selectField(choices, test.form || '') } : labeled('창 클래스 (예: MemberFrame, view.MainFrame)', test.form || '');
   if (language === 'csharp') form.wrap.append(el('span', 'field-label', '폼 클래스'), form.input);
   form.input.spellcheck = false;
-  form.input.addEventListener(language === 'csharp' ? 'change' : 'input', () => { test.form = form.input.value.trim(); changed(); draw(); });
+  form.input.addEventListener(language === 'csharp' ? 'change' : 'input', () => {
+    test.form = form.input.value.trim();
+    if (language === 'csharp') {
+      const selected = guiForms(problem).find(f => f.className === test.form);
+      if (selected && !selected.file.guiForm) selected.file.guiForm = { className: selected.className, controls: [] };
+      for (const step of test.steps) if (needsTarget(step.action) && step.action !== 'formOpen' && !selected?.file.guiForm?.controls.some(c => c.name === step.target)) step.target = '';
+    }
+    changed(); draw();
+  });
   host.append(el('p', 'small-muted', `채점할 때 이 ${language === 'csharp' ? '폼' : '창'}을 바로 열고 아래 단계를 차례로 실행합니다. 컨트롤은 명세의 변수 이름(${language === 'csharp' ? 'Name' : '필드 이름'})으로 찾고, "텍스트:등록"처럼 쓰면 글자로 찾습니다. 메시지 상자는 자동으로 닫습니다.`), form.wrap);
   const table = el('div', 'gui-steps');
   host.append(table);
   function draw() {
+    forms = language === 'csharp' ? guiForms(problem) : [];
+    if (language === 'csharp') {
+      const entries = [['', '폼 클래스 선택'], ...forms.map(f => [f.className, f.className])];
+      if (test.form && !entries.some(c => c[0] === test.form)) entries.push([test.form, test.form + ' (기존 설정)']);
+      clear(form.input);
+      for (const [v, label] of entries) { const o = el('option', '', label); o.value = v; form.input.append(o); }
+      form.input.value = test.form || '';
+    }
     clear(table);
     const head = el('div', 'gui-step gui-step-head');
     head.append(el('span', '', '#'), el('span', '', '동작'), el('span', '', '컨트롤'), el('span', '', '값 · 기대값'), el('span', '', ''));
@@ -117,18 +137,18 @@ export function renderGuiScenarioEditor(host, test, { changed, language, usesDb,
       kind.title = GUI_ACTIONS.find(a => a[0] === step.action)?.[2] || '';
       const selected = forms.find(f => f.className === test.form || f.className.split('.').pop() === test.form);
       const controls = selected?.controls || [];
-      const candidates = [['', '컨트롤 선택'], ...controls.filter(c => compatible(c.type, step.action)).map(c => [c.name, c.name + ' (' + c.type + ')'])];
+      const candidates = step.action === 'formOpen' ? [['', '폼 선택'], ...forms.map(f => [f.className,f.className])] : [['', '컨트롤 선택'], ...controls.filter(c => compatible(c.type, step.action)).map(c => [c.name, c.name + ' (' + c.type + ')'])];
       if (step.target && !candidates.some(c => c[0] === step.target)) candidates.push([step.target, step.target + ' (기존 설정)']);
       const target = language === 'csharp' ? selectField(candidates, step.target || '') : el('input', 'field-input code-input');
       target.value = step.target || ''; target.placeholder = needsTarget(step.action) ? 'txtName' : '(없음)'; target.disabled = !needsTarget(step.action);
       target.spellcheck = false; target.setAttribute('aria-label', (index + 1) + '단계 컨트롤');
       const replies = [['', '기본 응답'], ['예', '예'], ['아니요', '아니요'], ['확인', '확인'], ['취소', '취소'], ...(language === 'csharp' ? [['retry','다시 시도'],['abort','중단'],['ignore','무시']] : [])];
       if (step.action === 'answer' && step.value && !replies.some(c => c[0] === step.value)) replies.push([step.value, step.value + ' (기존 응답)']);
-      const value = step.action === 'answer' && language === 'csharp' ? selectField(replies, step.value || '') : ['enabled','visible'].includes(step.action) ? selectField([['true','예'],['false','아니요']], step.value || 'true') : el('textarea', 'field-input code-input gui-step-value');
+      const value = step.action === 'answer' && language === 'csharp' ? selectField(replies, step.value || '') : ['enabled','visible','formOpen'].includes(step.action) ? selectField([['true','예'],['false','아니요']], step.value || 'true') : step.action === 'key' ? selectField(['ENTER','TAB','ESCAPE','SPACE','UP','DOWN','LEFT','RIGHT','DELETE','BACK_SPACE'].map(k => [k,k]), step.value || 'ENTER') : el('textarea', 'field-input code-input gui-step-value');
       if (value.tagName === 'TEXTAREA') value.rows = Math.min(6, Math.max(1, (step.value || '').split('\n').length));
-      value.value = step.value || (['enabled','visible'].includes(step.action) ? 'true' : ''); value.disabled = !needsValue(step.action); value.spellcheck = false; value.setAttribute('aria-label', (index + 1) + '단계 값');
+      value.value = step.value || (['enabled','visible','formOpen'].includes(step.action) ? 'true' : step.action === 'key' ? 'ENTER' : ''); value.disabled = !needsValue(step.action); value.spellcheck = false; value.setAttribute('aria-label', (index + 1) + '단계 값');
       value.placeholder = { set: '홍길동', read: '회원 수: 2', message: '등록되었습니다', answer: '예' }[step.action] || '';
-      kind.addEventListener('change', () => { step.action = kind.value; if (!needsTarget(step.action)) step.target = ''; if (!needsValue(step.action)) step.value = ''; else if (['enabled','visible'].includes(step.action)) step.value = 'true'; else if (step.action === 'wait') step.value = '500'; changed(); draw(); });
+      kind.addEventListener('change', () => { step.action = kind.value; if (!needsTarget(step.action)) step.target = ''; if (!needsValue(step.action)) step.value = ''; else if (['enabled','visible','formOpen'].includes(step.action)) step.value = 'true'; else if (step.action === 'key') step.value = 'ENTER'; else if (step.action === 'wait') step.value = '500'; changed(); draw(); });
       target.addEventListener(target.tagName === 'SELECT' ? 'change' : 'input', () => { step.target = target.value; changed(); });
       value.addEventListener(value.tagName === 'SELECT' ? 'change' : 'input', () => { step.value = value.value; if (value.tagName === 'TEXTAREA') value.rows = Math.min(6, Math.max(1, value.value.split('\n').length)); changed(); });
       const tools = el('span', 'gui-step-tools');
@@ -151,6 +171,7 @@ export function renderGuiScenarioEditor(host, test, { changed, language, usesDb,
     table.append(add);
   }
   draw();
+  host.refreshGuiScenario = draw;
   if (usesDb) {
     const query = labeled('DB 검사 쿼리 (시나리오가 끝난 뒤 확인할 SELECT · 선택)', test.database?.query || '', true);
     const expected = labeled('기대 결과 (SSMS·Workbench 결과 표를 복사해 붙여넣기)', test.database?.expected || '', true);
