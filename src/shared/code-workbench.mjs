@@ -63,6 +63,12 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     if (problem.description?.trim()) renderMarkdown(content, problem.description);
     else content.append(el('p', 'small-muted', '작성된 문제 설명이 없습니다.'));
     describe.append(content);
+    const required = problem.files.filter(f => f.guiForm);
+    if (required.length) {
+      const section = el('section', 'statement-objectives'); section.append(el('h3', '', '필수 폼 및 컨트롤'));
+      for (const file of required) section.append(el('p', '', file.guiForm.className + ' · ' + file.path), ...file.guiForm.controls.map(c => el('p', 'small-muted', c.name + ' (' + c.type + ')')));
+      describe.append(section);
+    }
     if (problem.examples?.length) {
       const examples = el('section', 'statement-examples');
       examples.append(el('h3', '', '입출력 예제'));
