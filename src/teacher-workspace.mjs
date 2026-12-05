@@ -711,6 +711,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
     // The editor area also holds the welcome screen and the Monaco workbench, so clear
     // everything except this view's toolbar before drawing the next state.
     if (ide) {
+      ide.setWorkAreaVisible?.(!!state);
       clear(ide.editorArea);
       ide.editorArea.append(page);
       ide.element.dataset.authoringSection = 'details';
@@ -725,12 +726,8 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         { label: '워크스페이스 열기', run: () => controls.children[1].dispatchEvent(new Event('click')) }
       ] },
       { label: '보기', items: [
-        { label: '탐색기 표시/숨기기', shortcut: 'Ctrl+B', run: ide.toggleSidebar },
-        { label: '패널 표시/숨기기', shortcut: 'Ctrl+J', run: ide.togglePanel },
         { label: '명령 팔레트', shortcut: 'Ctrl+Shift+P', run: () => ide.openPalette() },
-        { label: '패널 좌우 이동', run: () => { ide.dockSidebar(ide.settings.panelSide === 'left' ? 'right' : 'left'); } },
-        { separator: true },
-        { label: '실행 환경 팩', run: () => ide.showView('packs') }
+        { label: '실행 환경 관리', run: () => openAppSettings({ role: 'teacher', focus: 'runtime' }) }
       ] }
     ]);
     const navigation = ide ? ide.clearView('explorer') : el('aside', 'workspace-navigation');
@@ -750,37 +747,40 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
     statusNode = el('p', 'small-muted', saveStatus); statusNode.setAttribute('role', 'status');
     if (!ide) page.append(statusNode); else shellStatus(saveStatus);
     if (!state) {
-      const recent = el('section', 'result-cards workspace-recent');
-      recent.append(el('h3', '', '최근 워크스페이스'));
-      (ide ? navigation : page).append(recent);
+      const recent = el('section', ide ? 'start-recent' : 'result-cards workspace-recent');
+      recent.append(el(ide ? 'h2' : 'h3', '', '최근 워크스페이스'));
       if (ide) {
-        const welcome = el('div', 'ide-page-host workspace-welcome');
-        const empty = el('div', 'teacher-empty');
-        const welcomeActions = el('div', 'row-buttons');
-        welcomeActions.append(
+        const welcome = el('main', 'results-page start-page teacher-start-page');
+        const card = el('section', 'start-card learning-home view-enter');
+        const heading = el('header', 'start-heading');
+        heading.append(svgIcon('folderOpen', 'start-heading-icon'), el('h1', '', '내 워크스페이스'));
+        const columns = el('div', 'start-columns');
+        const start = el('section', 'start-actions');
+        start.append(el('h2', '', '워크스페이스 시작'),
+          el('p', 'muted', '수업, 문제, 채점 기준을 .classworkspace 파일로 관리하세요.'),
           action('새 워크스페이스', () => controls.children[0].dispatchEvent(new Event('click')), 'button primary', 'plus'),
-          action('워크스페이스 열기', () => controls.children[1].dispatchEvent(new Event('click')), 'button', 'folderOpen'));
-        empty.append(svgIcon('folderOpen', 'illustration-symbol'), el('h1', '', '워크스페이스'),
-          el('p', 'muted', '수업, 문제, 채점 기준을 .classworkspace 파일로 관리하세요.'), welcomeActions,
-          el('p', 'small-muted', '.classworkspace 또는 .classresult 파일을 이 창에 끌어다 놓을 수도 있습니다.'));
-        welcome.append(empty); ide.editorArea.append(welcome);
+          action('워크스페이스 열기', () => controls.children[1].dispatchEvent(new Event('click')), 'button', 'folderOpen'),
+          el('p', 'small-muted', '.classworkspace 또는 .classresult 파일을 이 창에 끌어다 놓을 수도 있습니다.'),
+          action('실행 환경 관리', () => openAppSettings({ role: 'teacher', focus: 'runtime' }), 'button', 'settings'));
+        columns.append(start, recent); card.append(heading, columns); welcome.append(card); ide.editorArea.append(welcome);
         ide.setMenus(baseMenus());
         ide.setStatus('workspace', '열린 워크스페이스 없음');
         ide.setStatus('counts', '');
-        const run = ide.view('run');
-        if (run) {
-          clear(run);
-          run.append(el('p', 'small-muted save-history-empty', '워크스페이스를 열면 저장 이력이 여기에 표시됩니다.'));
-        }
-      }
+      } else page.append(recent);
       api.invoke('workspace:recent').then(records => {
         if (!records.length) recent.append(el('p', 'empty-message muted', '최근에 연 워크스페이스가 없습니다.'));
         for (const record of records) {
-          const open = action(`${record.title}`, () => withWorkspaceSwitch(async () => {
-            setOpenedWorkspace(await api.invoke('workspace:open-recent', { id: record.id })); render();
+          const open = action(record.title || record.path, () => withWorkspaceSwitch(async () => {
+            const loaded = await api.invoke('workspace:open-recent', { id: record.id });
+            if (loaded) { setOpenedWorkspace(loaded); render(); }
           }), 'button subtle full', 'history');
           open.title = record.path;
-          recent.append(open);
+          if (ide) {
+            const row = el('div', 'start-recent-row teacher-recent-row');
+            const meta = el('span', 'small-muted start-recent-meta', record.path);
+            meta.title = record.path;
+            row.append(open, meta); recent.append(row);
+          } else recent.append(open);
         }
       }).catch(showError);
       if (!ide) page.append(navigation, canvas);

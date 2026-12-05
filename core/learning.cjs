@@ -53,6 +53,20 @@ function updateCodes(session, codes) {
     if (p.currentPassed && p.lastPassedHash !== hash) { p.currentPassed = false; p.needsCheck = true; }
   }
 }
+// Reset only this problem. Attempts, earned unlocks and bonus charges are historical facts.
+function reopenProblem(session, problemId, reset = false) {
+  const { problem, progress } = locate(session, problemId);
+  assert(progress.unlocked, '잠긴 문제입니다.');
+  assert(!availability(session, problemId).pending, '정답 확인 중에는 초기화할 수 없습니다.');
+  if (reset) {
+    for (const file of problemFiles(problem)) session.codes[file.id] = file.content;
+    if (session.projects) delete session.projects[problemId];
+    session.conflicts = (session.conflicts || []).filter(c => c.problemId !== problemId);
+  }
+  progress.currentPassed = false;
+  progress.needsCheck = progress.everPassed;
+  return session;
+}
 function availability(session, problemId) {
   const { problem, progress, settings } = locate(session, problemId);
   const remaining = problem.type === 'theory' ? Number(!progress.currentPassed) : Math.max(0, settings.attemptLimit - progress.used);
@@ -200,4 +214,4 @@ function keepCharges(current, restored) {
   for (const item of restored.archived || []) if (item?.problem && item.progress) apply(item.problem.id, item.progress);
   return restored;
 }
-module.exports = { keepCharges, profile, newSession, locate, sources, solutionFiles, applyProjectScan, updateCodes, availability, checkMode, beginAttempt, finishAttempt, recoverPending, feedback, updateSession };
+module.exports = { reopenProblem, keepCharges, profile, newSession, locate, sources, solutionFiles, applyProjectScan, updateCodes, availability, checkMode, beginAttempt, finishAttempt, recoverPending, feedback, updateSession };
