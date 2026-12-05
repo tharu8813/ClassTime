@@ -11,6 +11,8 @@
   "files": [
     "core/runtime/language-contract.cjs",
     "core/runtime/grading-rules.cjs",
-    "core/runtime/process-outcome.cjs"
+    "core/runtime/process-outcome.cjs",
+    "core/runtime/source-location.mjs",
+    "core/runtime/run-event-contract.mjs"
   ]
 }
