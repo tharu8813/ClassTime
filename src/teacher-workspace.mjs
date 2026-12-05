@@ -1602,7 +1602,8 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           query.input.addEventListener('input', sync); expected.input.addEventListener('input', sync);
           body.append(compareOutput.wrap, query.wrap, expected.wrap);
         }
-        if (test.type === 'console' && test.compareOutput !== false) body.append(action('완성 코드로 실행해 예상 출력 채우기', async () => {
+        if (test.type === 'console') body.append(action('완성 코드로 실행해 예상 출력 채우기', async () => {
+          if (test.compareOutput === false) { toast('출력 비교를 켠 뒤 예상 출력을 채우세요.', 'info'); return; }
           if (!problem.files.length) { toast('소스 파일을 먼저 추가하세요.', 'error'); return; }
           const input = test.input || '', expected = test.expectedOutput, session = generation;
           const executionConfig = () => JSON.stringify([w.settings, lesson.settings, problem.settings, problem.files, problem.referenceCode, problem.externalIde, problem.libraryIds, w.libraries, problem.nugetPackages]);
