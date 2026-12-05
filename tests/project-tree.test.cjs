@@ -39,3 +39,36 @@ test('파일 형식은 XML 설정과 일반 텍스트, 코드 파일을 명확�
   assert.equal(registrations.length, 1); assert.equal(providers[0].id, 'json');
   assert.ok(providers[0].def.tokenizer.root.some(rule => rule[1] === 'string.key'));
 });
+
+
+test('인라인 이름 선택은 확장명을 제외하고 폴더와 점 파일은 전체 선택한다', async () => {
+  const { nameSelection, extensionOf, projectFileKinds } = await import('../src/shared/project-tree-actions.mjs');
+  assert.deepEqual(nameSelection('Main.java'), [0,4]);
+  assert.deepEqual(nameSelection('com.example', true), [0,11]);
+  assert.deepEqual(nameSelection('.gitignore'), [0,10]);
+  assert.equal(extensionOf('Form.Designer.cs'), '.cs');
+  assert.equal(projectFileKinds('python')[0].ext, '.py');
+  assert.ok(projectFileKinds('csharp', true).some(k => k.kind === 'form'));
+});
+test('폴더 이동과 복사는 하위 경로 및 파일 ID를 보존하고 충돌과 자기 하위 이동을 차단한다', async () => {
+  const { planProjectTransfer } = await import('../src/shared/project-path-actions.mjs');
+  const files = [{id:'a',path:'src/Main.java',content:'x'}, {id:'b',path:'other/Util.java'}];
+  const target = {kind:'folder',path:'src'};
+  const plan = planProjectTransfer(files,['src/empty'],target,'renamed');
+  assert.deepEqual(plan.mappedFolders,['renamed','renamed/empty']);
+  assert.deepEqual(plan.mappedFiles,[{id:'a',path:'renamed/Main.java',content:'x'}]);
+  assert.equal(plan.remainingFiles.length,1);
+  assert.throws(() => planProjectTransfer(files,[],target,'src/sub'),/하위/);
+  assert.throws(() => planProjectTransfer(files,[],target,'other'),/경로/);
+  assert.throws(() => planProjectTransfer(files,[],target,'../bad'),/경로/);
+  assert.equal(planProjectTransfer(files,[],target,'copy',true).remainingFiles.length,2);
+});
+
+test('동일 이름 대소문자 변경은 허용하지만 파일과 암시적 폴더 충돌은 차단한다', async () => {
+  const { planProjectTransfer } = await import('../src/shared/project-path-actions.mjs');
+  const files = [{id:'a',path:'Main.java'}, {id:'b',path:'src/Helper.java'}];
+  const target = {kind:'file',id:'a',path:'Main.java'};
+  assert.equal(planProjectTransfer(files,[],target,'main.java').mappedFiles[0].path,'main.java');
+  assert.throws(() => planProjectTransfer(files,[],target,'SRC'),/경로/);
+  assert.throws(() => planProjectTransfer(files,[],{kind:'folder',path:'missing'},'other'),/원본/);
+});

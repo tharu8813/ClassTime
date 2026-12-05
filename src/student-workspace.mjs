@@ -666,36 +666,27 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     const project = ide.clearView('project');
     const projectTreeView = createProjectTree(project, { title: problem.externalIde?.projectName || problem.title,
       language: settings.language, files: problem.files, folders: problem.projectFolders, onFile: file => workbench?.selectFile(file),
-      onFileContext: external || quiz ? undefined : (source, event) => {
-        const dialog = el('dialog', 'app-settings-dialog add-problem-dialog');
-        const title = el('h3', '', source.path), actions = el('div', 'row-buttons');
-        const rename = el('input'); rename.type = 'text'; rename.value = source.path.split('/').pop(); rename.setAttribute('aria-label', '새 파일 이름');
-        const locked = busy || progress.currentPassed || !progress.unlocked;
-        rename.disabled = locked || source.allowStudentRename !== true;
-        async function apply(operation) {
-          if (busy || progress.currentPassed) return;
-          dialog.close();
-          if (operation === 'delete' && !await confirmAction('파일을 삭제할까요?', '파일 삭제', { detail: source.path, warning: true })) return;
-          if (operation === 'rename' && source.path.split('/').pop().split('.').pop() !== rename.value.split('.').pop() &&
-              !await confirmAction('파일 확장자를 변경할까요?', '확장자 변경', { detail: '파일을 실행하거나 채점하지 못할 수 있습니다.', warning: true })) return;
-          if (busy || selected !== problemId) return;
-          busy = true;
-          try {
-            await flush();
-            const result = await api.invoke('student:source-file', { problemId, fileId: source.id, operation, name: rename.value.trim() });
-            session = result.session; workspace(); ide.showView('project');
-            toast(result.warning || '파일 변경을 저장했습니다.', result.warning ? 'info' : 'success');
-          } catch (error) { showError(error); } finally { busy = false; }
+      operations: external || quiz ? undefined : {
+        restricted: true,
+        canRename: target => !busy && !progress.currentPassed && progress.unlocked && problem.files.find(f => f.id === target.id)?.allowStudentRename === true,
+        canRemove: target => !busy && !progress.currentPassed && progress.unlocked && problem.files.find(f => f.id === target.id)?.allowStudentDelete === true,
+        rename: (target, name) => applySourceChange(target, 'rename', name),
+        remove: async target => {
+          if (await confirmAction('파일을 삭제할까요?', '파일 삭제', { detail: target.path, warning: true })) await applySourceChange(target, 'delete');
         }
-        const renameButton = action('이름 변경', () => apply('rename'), 'button');
-        const deleteButton = action('삭제', () => apply('delete'), 'button danger-text');
-        renameButton.disabled = rename.disabled;
-        deleteButton.disabled = locked || source.allowStudentDelete !== true;
-        actions.append(renameButton, deleteButton, action('닫기', () => dialog.close(), 'button subtle'));
-        dialog.append(title, el('p', 'small-muted', '교사가 허용한 파일 작업만 할 수 있습니다.'), rename, actions);
-        dialog.addEventListener('close', () => dialog.remove(), { once: true });
-        document.body.append(dialog); dialog.showModal();
       } });
+    async function applySourceChange(target, operation, name) {
+      if (busy || selected !== problemId || progress.currentPassed) throw new Error('현재 파일을 변경할 수 없습니다.');
+      busy = true;
+      try {
+        await flush();
+        const result = await api.invoke('student:source-file', { problemId, fileId: target.id, operation, name });
+        session = result.session;
+        busy = false;
+        workspace(); ide.showView('project');
+        toast(result.warning || '파일 변경을 저장했습니다.', result.warning ? 'info' : 'success');
+      } finally { busy = false; }
+    }
     let quizButton = null, quizAnswerHost = null;
     const checkNotice = el('p', 'small-muted');
     if (quiz) {
