@@ -19,6 +19,7 @@ const { runBinary, toolFor } = require('../multi-runner.cjs');
 const { compare, scoreTests } = require('../java-engine.cjs');
 const { DEFAULT_SETTINGS, EXTERNAL_IDE_DEFAULTS } = require('../workspace.cjs');
 const { layout } = require('./project-sync.cjs');
+const { bindSessionDatabase } = require('../db/grading-session.cjs');
 
 const BUILD_LIMIT = 180_000, MIN_RUN_LIMIT = 10_000, GUI_RUN_LIMIT = 40_000, CHECK_ROWS = 5000;
 const CSC = path.join(process.env.SystemRoot || 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
@@ -162,7 +163,14 @@ async function writeProject(dir, files, kind) {
 async function judgeExternal({ workspace, lesson, problem, files, tests, settings, toolchains = {}, db = null, signal, tools = {}, interactiveLaunch = null }) {
   if (db?.withGradingLease) {
     try {
-      return await db.withGradingLease(leased => judgeExternal({ workspace, lesson, problem, files, tests, settings, toolchains, db: leased, signal, tools, interactiveLaunch }));
+      return await db.withGradingLease(leased => {
+        let bound = files;
+        if (leased.sessionDatabaseName) {
+          try { bound = bindSessionDatabase(files, leased.sessionDatabaseName); }
+          catch (error) { return { passed: false, score: null, infrastructure: true, details: [], error: error.message }; }
+        }
+        return judgeExternal({ workspace, lesson, problem, files: bound, tests, settings, toolchains, db: leased, signal, tools, interactiveLaunch });
+      }, { isolated: !tools.manualRun && !interactiveLaunch });
     } catch (error) {
       if (error.code !== 'DB_BUSY' || interactiveLaunch) throw error;
       return { passed: false, score: null, infrastructure: true, details: [], error: error.message };
@@ -177,7 +185,7 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
   }
   const runLimit = Math.max(settings.timeLimitMs, MIN_RUN_LIMIT);
   const isolation = db?.engine === 'mssql' ? 'job' : 'lowintegrity';
-  const environment = { platform: process.platform, isolation, kind, isolated: isolation === 'lowintegrity' };
+  const environment = { platform: process.platform, isolation, kind, isolated: isolation === 'lowintegrity', ...(db?.sessionDatabaseName ? { databaseMode: 'session' } : db ? { databaseMode: 'legacy-named' } : {}) };
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-ext-'));
   try {
     await writeProject(dir, files, kind);
