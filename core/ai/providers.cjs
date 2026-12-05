@@ -119,6 +119,12 @@ const validModelId = (id, provider) => provider === 'cloudflare' ? cloudflare.va
 // the system message: their servers reject strict schemas, and a rejected request would lose the whole answer.
 const STRICT_JSON = new Set(['openai', 'gemini', 'openrouter']);
 const JSON_MODE = new Set(['groq', 'deepseek', 'grok', 'mistral', 'ollama']);
+// Some providers return message content as typed parts rather than one string. Never include reasoning parts.
+function visibleText(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content.filter(part => part?.type === 'text' || part?.type === 'output_text').map(part => typeof part.text === 'string' ? part.text : '').join('');
+}
 const OPENAI_BASE = Object.freeze({
   openrouter: 'https://openrouter.ai/api/v1',
   gemini: 'https://generativelanguage.googleapis.com/v1beta/openai/',
@@ -150,7 +156,7 @@ function checkEffort(effort) {
 
 // Server-side refusal fallback: a model that declines (stop_reason "refusal") is retried on a fallback model inside
 // the same call. Claude Haiku 5.5 has no server-side fallback.
-function friendlyError(provider, error) {
+function describeProviderError(provider, error) {
   const status = error?.status;
   const name = PROVIDERS[provider]?.label || 'AI';
   if (PROVIDERS[provider]?.kind === 'local' && /ECONNREFUSED|fetch failed|ECONNRESET/i.test(String(error?.message || error?.cause?.message || ''))) {
@@ -160,21 +166,42 @@ function friendlyError(provider, error) {
   if (status === 401 || status === 403) return new Error(`${name} 로그인 정보(API 키)가 올바르지 않거나 권한이 없습니다. 설정 > 클리오 AI에서 다시 로그인하세요.`);
   if (status === 402) return new Error(`${name}: API 사용이 포함되지 않은 요금제이거나 결제 잔액이 부족합니다. 공급자 콘솔에서 확인하세요.${provider === 'mistral' ? ' Mistral Free는 일반 Chat API 사용량을 제공하지 않습니다.' : ''}`);
   if (status === 404) return new Error(`${name}에서 이 모델을 찾을 수 없습니다. 설정 > 클리오 AI에서 모델을 다시 고르세요.`);
-  if (status === 429) return new Error(`${name} 사용량 한도에 도달했습니다. 잠시 후 다시 시도하세요. 유료 모델로 자동 전환하지 않았습니다.`);
-  if (status === 400) return new Error(`${name}가 요청을 받지 않았습니다: ${String(error?.message || '').slice(0, 300)}`);
+  if (status === 429) return new Error(`${name} 사용량 한도에 도달했습니다. 공급자 콘솔에서 무료 한도·요청 제한을 확인하세요.`);
+  if (status === 400) return new Error(`${name}가 요청을 거부했습니다. 모델 또는 요청 형식을 확인하세요.`);
+  if (status === 408 || status === 504) return new Error(`${name}의 응답 시간이 초과되었습니다. 작은 요청이나 빠른 모델로 다시 시도하세요.`);
   if (status >= 500) return new Error(`${name} 서버에 일시적인 문제가 있습니다. 잠시 후 다시 시도하세요.`);
+  if (error?.name === 'TimeoutError' || error?.name === 'APIConnectionTimeoutError') return new Error(`${name} 응답 시간이 초과되었습니다. 인터넷 연결 및 공급자 상태를 확인하세요.`);
   if (error?.name === 'AbortError' || /abort/i.test(error?.message || '')) return new Error('AI 요청을 취소했습니다.');
   if (/fetch failed|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|network|timed? ?out/i.test(String(error?.message || error?.cause?.message || ''))) {
     return new Error(`${name}에 연결할 수 없습니다. 인터넷 연결과 서버 주소를 확인하세요.`);
   }
-  return new Error(`${name} 오류: ${String(error?.message || error).slice(0, 300)}`);
+  return new Error(`${name} 요청 실패`);
+}
+
+// Bound and redact diagnostic text before it crosses IPC or enters chat history.
+function safeDiagnostic(value, secret) {
+  let text = String(value || '');
+  if (secret) text = text.split(String(secret)).join('[인증 정보 숨김]');
+  return text.replace(/Bearer\s+[^\s,;"']+/gi, 'Bearer [숨김]')
+    .replace(/(?:AIza[\w-]{20,}|(?:sk-|gsk_|xai-)[\w-]{12,})/g, '[인증 정보 숨김]')
+    .replace(/([?&](?:key|api_key|token)=)[^&\s]+/gi, '$1[숨김]')
+    .replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim().slice(0, 240);
+}
+function friendlyError(provider, error, secret) {
+  const friendly = describeProviderError(provider, error);
+  if (friendly.message === 'AI 요청을 취소했습니다.') return friendly;
+  const status = Number.isInteger(error?.status) ? `HTTP ${error.status}` : '';
+  const code = safeDiagnostic(error?.error?.status || error?.error?.code || error?.code, secret);
+  const detail = safeDiagnostic(error?.error?.message || error?.message, secret);
+  const tags = [status, code && code !== String(error?.status) ? code : ''].filter(Boolean).join(' · ');
+  const message = `${friendly.message}${tags ? ` [${tags}]` : ''}${detail && !friendly.message.includes(detail) ? `\n원인: ${detail}` : ''}`;
+  return new Error(message);
 }
 
 function openaiClient(apiKey, provider, baseURL) {
   const { default: OpenAI } = require('openai');
   const url = baseURL || OPENAI_BASE[provider];
-  if (url) return new OpenAI({ apiKey, baseURL: url, maxRetries: provider === 'openrouter' ? 0 : 2, timeout: 10 * 60 * 1000 });
-  return new OpenAI({ apiKey, maxRetries: 2, timeout: 10 * 60 * 1000 });
+  return new OpenAI({ apiKey, ...(url ? { baseURL: url } : {}), maxRetries: 0, timeout: provider === 'ollama' ? 180_000 : 90_000 });
 }
 
 const schemaInstruction = schema =>
@@ -242,6 +269,8 @@ async function anthropicComplete({ apiKey, model, system, messages, schema = nul
     text = (data.content || []).filter(block => block.type === 'text').map(block => block.text).join('');
   }
   if (finish === 'refusal') return { text: '', json: null, model: modelName, refused: true };
+  if (!text.trim()) throw Object.assign(new Error('Claude 응답 본문이 비어 있습니다.'), { code: 'EMPTY_RESPONSE' });
+  if (finish === 'max_tokens' && schema) throw Object.assign(new Error('출력 토큰 한도에 도달했습니다. 요청을 나누어 주세요.'), { code: 'OUTPUT_LIMIT' });
   return { text, json: schema ? parseJson(text) : null, model: modelName, refused: false };
 }
 
@@ -277,7 +306,7 @@ async function complete({ provider, apiKey, accountId, model, effort = 'high', s
     const tokenKey = ['openai', 'groq'].includes(provider) ? 'max_completion_tokens' : 'max_tokens';
     const outputLimit = provider === 'groq' ? Math.min(maxTokens, 8192) : maxTokens;
     // `reasoning_effort` is a reasoning-model parameter; sending it to a plain OpenAI chat model is rejected.
-    const reasoning = provider === 'gemini' || (provider === 'openai' && /^(o\d|gpt-5)/i.test(model));
+    const reasoning = (provider === 'gemini' && /^gemini-(?:2\.5|[3-9])/.test(model)) || (provider === 'openai' && /^(o\d|gpt-5)/i.test(model));
     const body = {
       model,
       ...(router ? { max_tokens: maxTokens, ...(schema ? { provider: { require_parameters: true } } : {}) }
@@ -289,44 +318,59 @@ async function complete({ provider, apiKey, accountId, model, effort = 'high', s
     };
     async function request(stream) {
       const send = payload => client.chat.completions.create(stream ? { ...payload, stream: true } : payload, { signal });
-      try { return await send(body); }
-      catch (error) {
-        if (!jsonFormat || error.status !== 400 || !/response[_ ]format|json[_ ]schema|json[_ ]object/i.test(String(error.message)) ||
-          !/unsupported|not supported|unknown parameter|not allowed/i.test(String(error.message))) throw error;
-        signal?.throwIfAborted();
-        const { response_format: _format, ...fallback } = body;
-        fallback.messages = [{ role: 'system', content: `${system}\n\n${schemaInstruction(schema)}` }, ...messages];
-        return send(fallback);
+      let payload = body;
+      // Retry only explicit parameter rejection, never timeouts, quota errors, or partial answers.
+      for (let attempt = 0; ; attempt++) {
+        try { return await send(payload); }
+        catch (error) {
+          const detail = String(error?.error?.message || error.message || '');
+          const rejected = /unsupported|not supported|unknown parameter|not allowed|invalid|not valid|not available|cannot/i.test(detail);
+          if (attempt >= 2 || error.status !== 400 || !rejected) throw error;
+          signal?.throwIfAborted();
+          if (payload.response_format && /response[_ ]format|json[_ ]schema|json[_ ]object|schema/i.test(detail)) {
+            const { response_format: _format, ...fallback } = payload;
+            fallback.messages = [{ role: 'system', content: `${system}\n\n${schemaInstruction(schema)}` }, ...messages];
+            payload = fallback;
+          } else if (provider === 'gemini' && payload.reasoning_effort && /reasoning[_ ]effort|thinking[_ ]level|thinking[_ ]budget|thinking config/i.test(detail)) {
+            const { reasoning_effort: _effort, ...fallback } = payload;
+            payload = fallback;
+          } else throw error;
+        }
       }
     }
     if (typeof onText === 'function') {
       const stream = await request(true);
       let buffer = '', finish = '', modelName = model, refused = false, toolCalls = [];
       for await (const chunk of stream) {
+        signal?.throwIfAborted();
+        if (chunk?.error) { const error = new Error(chunk.error.message || '스트림 오류'); error.code = chunk.error.code || chunk.error.status; throw error; }
         onStreamStart?.();
         onStreamStart = null;
         modelName = chunk.model || modelName;
         const choice = chunk.choices?.[0];
         if (choice?.delta?.refusal) refused = true;
-        if (choice?.delta?.content) { buffer += choice.delta.content; onText(buffer); }
+        const delta = visibleText(choice?.delta?.content);
+        if (delta) { buffer += delta; onText(buffer); }
         if (choice?.delta?.tool_calls) toolCalls = mergeToolCalls(toolCalls, choice.delta.tool_calls);
         if (choice?.finish_reason) finish = choice.finish_reason;
       }
-      if (refused) return { text: '', json: null, model: modelName, refused: true, toolCalls: [] };
+      if (refused || finish === 'content_filter') return { text: '', json: null, model: modelName, refused: true, toolCalls: [] };
       if (finish === 'length' && schema) throw new Error('AI 응답이 너무 길어 중간에 끊겼습니다. 요청을 더 작게 나누어 보세요.');
       toolCalls = toolCalls.filter(call => call?.name);
+      if (!buffer.trim() && !toolCalls.length) throw Object.assign(new Error(`답변 본문 없이 스트림이 종료되었습니다 (종료 사유: ${finish || '없음'}).`), { code: 'EMPTY_RESPONSE' });
       return { text: buffer, json: schema && (buffer.trim() || !toolCalls.length) ? parseJson(buffer) : null, model: modelName, refused: false, toolCalls };
     }
     const response = await request(false);
     const choice = response.choices?.[0];
-    if (choice?.message?.refusal) return { text: '', json: null, model: response.model, refused: true, toolCalls: [] };
-    const text = choice?.message?.content || '';
+    if (choice?.message?.refusal || choice?.finish_reason === 'content_filter') return { text: '', json: null, model: response.model, refused: true, toolCalls: [] };
+    const text = visibleText(choice?.message?.content);
     if (choice?.finish_reason === 'length' && schema) throw new Error('AI 응답이 너무 길어 중간에 끊겼습니다. 요청을 더 작게 나누어 보세요.');
     const toolCalls = normalizeToolCalls(choice?.message?.tool_calls);
+    if (!text.trim() && !toolCalls.length) throw Object.assign(new Error(`답변 본문 없이 종료되었습니다 (종료 사유: ${choice?.finish_reason || '없음'}).`), { code: 'EMPTY_RESPONSE' });
     return { text, json: schema && (text.trim() || !toolCalls.length) ? parseJson(text) : null, model: response.model, refused: false, toolCalls };
   } catch (error) {
     if (error?.classtime) throw error;
-    throw friendlyError(provider, error);
+    throw friendlyError(provider, error, apiKey);
   }
 }
 
@@ -356,11 +400,11 @@ async function listModels({ provider, apiKey, accountId, clients = {}, baseURL =
   if (provider === 'ollama' && !apiKey) apiKey = 'ollama';
   try {
     if (provider === 'cloudflare') return await cloudflare.listModels({ accountId, apiKey }, clients.fetch);
-    if (provider === 'anthropic') return await listAnthropicModels(apiKey);
+    if (provider === 'anthropic') return await listAnthropicModels(apiKey, clients.fetch);
     const ids = [];
     const localBase = provider === 'ollama' ? (baseURL || OLLAMA_DEFAULT_BASE) : baseURL;
     const client = clients[provider]?.(apiKey) || openaiClient(apiKey, provider, localBase);
-    for await (const model of client.models.list()) {
+    for await (const model of client.models.list({},{ timeout: 20_000, maxRetries: 0 })) {
       if (provider === 'openrouter') {
         if (MODEL_ID.test(model.id) && isFreeRouterModel(model.id)) ids.push(model.id);
         continue;
@@ -370,8 +414,8 @@ async function listModels({ provider, apiKey, accountId, clients = {}, baseURL =
       if (MODEL_ID.test(model.id) && !/(embedding|whisper|tts|dall-e|similarity|rerank|prompt.guard|safeguard|orpheus|moderation|ocr|transcri|classifier)/i.test(model.id)) ids.push(model.id);
       if (ids.length >= 200) break;
     }
-    return ids.filter(id => MODEL_ID.test(id));
-  } catch (error) { throw friendlyError(provider, error); }
+    return [...new Set(ids.filter(id => MODEL_ID.test(id)))];
+  } catch (error) { throw friendlyError(provider, error, apiKey); }
 }
 
 async function listAnthropicModels(apiKey, fetchImpl = fetch) {
@@ -385,4 +429,4 @@ async function listAnthropicModels(apiKey, fetchImpl = fetch) {
 }
 
 module.exports = { PROVIDERS, CATEGORIES, FREE_LABELS, EFFORTS, EFFORT_IDS, OLLAMA_DEFAULT_BASE, defaultModels,
-  isProvider, categoryOf, isFreeRouterModel, checkModel, checkEffort, complete, listModels, parseJson, friendlyError, mergeToolCalls };
+  isProvider, categoryOf, isFreeRouterModel, checkModel, checkEffort, complete, listModels, parseJson, friendlyError, safeDiagnostic, mergeToolCalls };

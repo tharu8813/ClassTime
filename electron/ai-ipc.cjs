@@ -289,7 +289,27 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
     return complete({ ...request, provider: target.provider, model: target.model, effort: target.effort, apiKey,
       ...(target.provider === 'cloudflare' ? { accountId: record(target.owner).accounts.cloudflare?.accountId } : {}) });
   }
-  return { status, login, chatgptLogin, chatgptCancel, openrouterLogin, openrouterCancel, markWelcomed, logout, models, setPreferences, resolve, run };
+  // A model catalog lookup is not proof that inference works. This explicit diagnostic sends no workspace or student data.
+  const connectionTests = new Set();
+  async function testConnection({ provider, model } = {}) {
+    if (!allowedProvider(provider) || !['key', 'oauth-key', 'local'].includes(providers.PROVIDERS[provider].kind)) throw new Error('이 서비스는 API 연결 테스트 대상이 아닙니다.');
+    const target = resolve({ provider, model, effort: 'low' });
+    const key = `${target.owner}:${provider}`;
+    if (connectionTests.has(key)) throw new Error('이미 연결 테스트를 진행 중입니다.');
+    connectionTests.add(key);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 45_000);
+    const start = Date.now();
+    try {
+      const result = await runModel({ run }, target, { system: 'Return exactly the JSON object {"ok":true}.', messages: [{ role: 'user', content: 'Connection check only.' }], schema: { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'], additionalProperties: false }, maxTokens: 1024, signal: controller.signal });
+      if (result.refused || result.json?.ok !== true) throw new Error('응답은 도착했지만 구조화된 연결 테스트 결과가 올바르지 않습니다. 다른 모델을 선택하세요.');
+      return { model: target.model, elapsedMs: Date.now() - start };
+    } catch (error) {
+      if (controller.signal.aborted) throw new Error(`${providers.PROVIDERS[provider].label} · ${target.model} [TEST_TIMEOUT]\n45초 안에 연결 테스트 응답을 받지 못했습니다.`);
+      throw error;
+    } finally { clearTimeout(timer); connectionTests.delete(key); }
+  }
+  return { status, login, chatgptLogin, chatgptCancel, openrouterLogin, openrouterCancel, markWelcomed, logout, models, setPreferences, resolve, run, testConnection };
 }
 
 /** Teacher: proposals while writing a problem. */
@@ -330,6 +350,7 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
   ipcMain.handle('ai:login', (event, p) => { fromMain(event); return service.login(p); });
   ipcMain.handle('ai:logout', (event, p) => { fromMain(event); return service.logout(p); });
   ipcMain.handle('ai:models', (_event, p) => service.models(p));
+  ipcMain.handle('ai:test-connection', (event, p) => { fromMain(event); return service.testConnection(p); });
   ipcMain.handle('ai:preferences', (event, p) => { fromMain(event); return service.setPreferences(p); });
 
   // ---- 내장 로컬 AI (Ollama) ------------------------------------------------------------------------------
@@ -474,7 +495,7 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
           focus: { sections, mentions: Array.isArray(p?.mentions) ? p.mentions : [], restrictEdits: p?.restrictEdits !== false },
           getMode: () => session.mode,
           run: request => {
-            if (!showLocalLoading) return runModel(service, target, { ...request, signal });
+            if (!showLocalLoading) return runModel(service, target, { ...request, signal, onWait: text => send({ type: 'model-wait', text }) });
             showLocalLoading = false;
             send({ type: 'local-model-loading', loading: true });
             return runModel(service, target, { ...request, signal,
