@@ -63,3 +63,12 @@ test('폴더 이동과 복사는 하위 경로 및 파일 ID를 보존하고 충
   assert.throws(() => planProjectTransfer(files,[],target,'../bad'),/경로/);
   assert.equal(planProjectTransfer(files,[],target,'copy',true).remainingFiles.length,2);
 });
+
+test('동일 이름 대소문자 변경은 허용하지만 파일과 암시적 폴더 충돌은 차단한다', async () => {
+  const { planProjectTransfer } = await import('../src/shared/project-path-actions.mjs');
+  const files = [{id:'a',path:'Main.java'}, {id:'b',path:'src/Helper.java'}];
+  const target = {kind:'file',id:'a',path:'Main.java'};
+  assert.equal(planProjectTransfer(files,[],target,'main.java').mappedFiles[0].path,'main.java');
+  assert.throws(() => planProjectTransfer(files,[],target,'SRC'),/경로/);
+  assert.throws(() => planProjectTransfer(files,[],{kind:'folder',path:'missing'},'other'),/원본/);
+});

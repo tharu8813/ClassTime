@@ -52,6 +52,7 @@ export function attachTreeActions(host, { language, operations, containers, reve
     editing?.(); closeMenu();
     const input = el('input', 'project-inline-name'); input.value = initial; input.maxLength = 240; input.spellcheck = false;
     input.setAttribute('aria-label', folder ? folderLabel + ' 이름' : '파일 이름');
+    input.title = 'Enter: 확정 · Esc: 취소';
     label.hidden = true; label.after(input);
     let finished = false, busy = false;
     const finish = () => { if (finished) return; finished = true; input.remove(); label.hidden = false; if (temporary) row.remove(); if (editing === finish) editing = null; };
@@ -119,7 +120,7 @@ export function attachTreeActions(host, { language, operations, containers, reve
       const enabled = [...popup.querySelectorAll('button:not(:disabled)')], i = enabled.indexOf(document.activeElement);
       if (enabled.length) enabled[(i + (e.key === 'ArrowDown' ? 1 : -1) + enabled.length) % enabled.length].focus();
     });
-    popup.addEventListener('focusout', e => { if (e.relatedTarget && !popup.contains(e.relatedTarget)) closeMenu(); });
+    popup.addEventListener('focusout', e => { if (!popup.contains(e.relatedTarget)) closeMenu(); });
     popup.querySelector('button:not(:disabled)')?.focus();
   }
   return function bind(row, label, target) {

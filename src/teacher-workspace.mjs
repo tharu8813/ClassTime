@@ -1341,7 +1341,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           async create(parent, kind, rawName) {
             const folder = kind.kind === 'folder', name = validateName(rawName, folder), path = childPath(parent, name);
             if (!active()) return;
-            if (!validRelativePath(path) || !canAddProjectPath(path, problem.files, folders(), folder)) throw new Error('사용할 수 없거나 이미 존재하는 경로입니다.');
+            if (!validRelativePath(path) || !canAddProjectPath(path, problem.files, folders(), folder) || (folder && [...problem.files.map(f => f.path), ...folders()].some(p => p.toLowerCase().startsWith(path.toLowerCase() + '/')))) throw new Error('사용할 수 없거나 이미 존재하는 경로입니다.');
             if (folder) {
               if (folders().length >= 100) throw new Error('프로젝트 폴더는 100개까지 추가할 수 있습니다.');
               (problem.projectFolders ||= []).push(path); refresh(path); return;
@@ -1365,12 +1365,13 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
             const name = validateName(rawName, target.kind === 'folder'), path = childPath(parentPath(target.path), name);
             if (!active() || path === target.path) return;
             planProjectTransfer(problem.files, folders(), target, path);
-            if (!await confirmAction('이름을 변경할까요?', '변경', { detail: '클래스명, 패키지 선언, 네임스페이스 및 관련 파일 참조는 자동으로 변경되지 않습니다.' }) || !active()) throw new Error('이름 변경이 취소되었습니다.');
             await flushWorkspace(); if (!active()) return;
             const plan = planProjectTransfer(problem.files, folders(), target, path);
+            if (plan.remainingFolders.length + plan.mappedFolders.length > 100) throw new Error('프로젝트 폴더는 100개까지 추가할 수 있습니다.');
             problem.files = [...plan.remainingFiles, ...plan.mappedFiles];
             problem.projectFolders = [...plan.remainingFolders, ...plan.mappedFolders];
             refresh(target.kind === 'folder' ? path : parentPath(path), target.id);
+            if (target.kind === 'folder' || /\.(java|cs|py)$/i.test(target.path)) toast('이름을 변경했습니다. 필요한 경우 코드 내부 선언과 참조를 수정하세요.', 'info');
           },
           copy(target, cut) {
             projectClipboard = { problemId: problem.id, target: { ...target }, cut };

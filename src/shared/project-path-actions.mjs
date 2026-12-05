@@ -16,6 +16,7 @@ export function planProjectTransfer(files, folders, target, destination, copy = 
   if (target.kind === 'folder' && next.startsWith(old + '/')) throw new Error('폴더를 자기 하위로 이동하거나 복사할 수 없습니다.');
   const source = collectProjectItems(files, folders, target);
   if (target.kind === 'file' && !source.files.length) throw new Error('원본 파일이 없습니다.');
+  if (target.kind === 'folder' && !source.files.length && !folders.some(p => p.toLowerCase() === old || p.toLowerCase().startsWith(old + '/'))) throw new Error('원본 폴더가 없습니다.');
   const convert = path => destination + path.slice(target.path.length);
   const mappedFiles = source.files.map(f => ({ ...f, path: convert(f.path) }));
   const mappedFolders = source.folders.map(convert);
