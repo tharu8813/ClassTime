@@ -145,6 +145,34 @@ test('Swing 대화 상자는 창이 뜬 동안 이벤트 스레드에서 읽고 
   assert.deepEqual(result.details[0].gui.dialogs.map(dialog => dialog.step), [2, 6]);
 });
 
+test('Swing 상태 검사는 지연된 이벤트를 기다리되 클릭을 반복하지 않는다', { skip: process.platform !== 'win32' || !fs.existsSync(JDK), timeout: 60_000 }, async () => {
+  const scenario = gui('delayed', 'Main', [['click', 'button'], ['read', 'label', '1']]);
+  const workspace = workspaceWith({ id: 'p-delayed', title: '지연 이벤트', files: [], externalIde: { enabled: true }, tests: [scenario] });
+  const lesson = workspace.lessons[0], problem = lesson.problems[0];
+  const files = [{ path: 'src/Main.java', content: `
+    import javax.swing.*;
+    import java.awt.*;
+    public class Main extends JFrame {
+      JButton button = new JButton("시작");
+      JLabel label = new JLabel("0");
+      int clicks;
+      public Main() {
+        add(button, BorderLayout.NORTH);
+        add(label, BorderLayout.SOUTH);
+        button.addActionListener(e -> {
+          clicks++;
+          Timer timer = new Timer(450, tick -> label.setText(Integer.toString(clicks)));
+          timer.setRepeats(false);
+          timer.start();
+        });
+        pack();
+      }
+    }` }];
+  const result = await judgeExternal({ workspace, lesson, problem, files, tests: problem.tests, toolchains: { jdk: JDK } });
+  assert.equal(result.passed, true, steps(result.details[0]));
+  assert.equal(result.details[0].gui.steps[1].actual, '1');
+});
+
 test('실제: 대회 예제(회원 등록·삭제) Swing 폼을 숨은 데스크톱에서 채점하고 교사 재채점과 일치', { skip: process.platform !== 'win32' || !fs.existsSync(JDK) || !fs.existsSync(CONNECTOR), timeout: 300_000 }, async t => {
   const schema = 'CREATE TABLE 회원 (번호 INT AUTO_INCREMENT PRIMARY KEY, 이름 VARCHAR(20) NOT NULL);';
   const db = await realDb(t, 'mysql', schema);
