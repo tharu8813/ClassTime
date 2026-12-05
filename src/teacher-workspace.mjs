@@ -1442,7 +1442,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           input.disabled = problem.externalIde?.enabled === true;
           input.title = input.disabled ? '외부 IDE의 파일 변경 권한은 ClassTime에서 제어할 수 없습니다.' : label;
           input.addEventListener('change', () => { if (input.checked) file[key] = true; else delete file[key]; changed(); });
-          field.append(input, document.createTextNode(' ' + label)); permissions.append(field);
+          field.append(input, el('span', '', ' ' + label)); permissions.append(field);
         }
         row.append(identity, controls, permissions);
         fileDetails.append(row);
