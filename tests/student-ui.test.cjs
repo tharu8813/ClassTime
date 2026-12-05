@@ -297,7 +297,7 @@ test('학생: 일반 문제의 문제 도구에 제한과 실행·정답 확인�
   assert.ok(calls.includes('student:run'));
 });
 
-test('학생: 퀴즈 답안은 중앙, 문제 설명은 공통 오른쪽 패널에 표시된다', async t => {
+test('학생: 퀴즈 설명과 답안은 중앙, 공통 오른쪽 패널에는 문제 안내가 표시된다', async t => {
   const original = { window: global.window, document: global.document, localStorage: global.localStorage, classtimeSettingsScope: global.classtimeSettingsScope };
   t.after(() => Object.assign(global, original));
   const problem = { id: 'q', title: '빈칸 예제', description: '값을 입력하세요.', points: 10, type: 'blank', files: [], tests: [],
@@ -320,12 +320,15 @@ test('학생: 퀴즈 답안은 중앙, 문제 설명은 공통 오른쪽 패널�
   await bootStudentWorkspace(null, host);
   const pane = host.find(node => node.className === 'quiz-workbench');
   assert.equal(pane.parentElement.className, 'ide-editor-area');
-  assert.deepEqual(pane.children.map(node => node.className), ['quiz-answer-pane']);
-  assert.equal(pane.children[0].find(node => node.className === 'quiz-blank').value, '1');
-  assert.ok(pane.children[0].find(node => node.tag === 'button' && node.textContent?.startsWith('정답 확인')));
+  assert.deepEqual(pane.children.map(node => node.className), ['workbench-description quiz-statement', 'quiz-answer-pane']);
+  assert.equal(pane.children[1].find(node => node.className === 'quiz-blank').value, '1');
+  assert.ok(pane.children[1].find(node => node.tag === 'button' && node.textContent?.startsWith('정답 확인')));
   const right = host.find(node => node.className?.split(/\s+/).includes('student-right-pane'));
   assert.ok(right, '공통 오른쪽 패널이 표시된다');
-  assert.ok(right.find(node => node.className === 'workbench-description quiz-statement'));
+  const dock = right.find(node => node.className === 'student-statement-content');
+  assert.ok(dock);
+  assert.ok(dock.find(node => node.textContent === '중앙의 문제 설명을 읽고 아래 답안에 입력하세요.'));
+  assert.equal(dock.find(node => node.className === 'workbench-description quiz-statement'), undefined);
   assert.equal(right.parentElement, pane.parentElement.parentElement);
   assert.equal(right.parentElement.parentElement.find(node => node.className === 'ide-panel').parentElement, right.parentElement.parentElement);
 });
