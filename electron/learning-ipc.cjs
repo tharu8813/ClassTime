@@ -7,7 +7,7 @@ const path = require('node:path');
 const { isDeepStrictEqual } = require('node:util');
 const classtimeFile = require('../core/classtime-file.cjs');
 const { createStudentFiles, TIMELINE_MERGE_MS } = require('../core/student-files.cjs');
-const { reopenProblem, keepCharges, locate, sources, solutionFiles, updateCodes, beginAttempt, finishAttempt, feedback, updateSession, availability, checkMode, applyProjectScan } = require('../core/learning.cjs');
+const { changeSourceFile, reopenProblem, keepCharges, locate, sources, solutionFiles, updateCodes, beginAttempt, finishAttempt, feedback, updateSession, availability, checkMode, applyProjectScan } = require('../core/learning.cjs');
 const { collectProject, splitScan, gradingFiles, layout, projectPathOf } = require('../core/external-ide/project-sync.cjs');
 const { judgeExternal } = require('../core/external-ide/judge.cjs');
 const { createProjectWatcher } = require('./project-watch.cjs');
@@ -496,6 +496,14 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
     } else if (target.failed) warning = `학습 파일에 저장하지 못하고 있습니다: ${target.failed}`;
     if (changedIds.size) { const failed = await writeBack(saved, changedIds); if (failed.length) warning = [warning, ...failed].filter(Boolean).join('\n'); }
     return { session: display(saved), warning };
+  });
+  ipcMain.handle('student:source-file', async (_e, p) => {
+    requireIdle();
+    if (ideEdit || submitting || resetting) throw new Error('다른 작업이 진행 중입니다.');
+    const target = requireDoc(), current = requireSession();
+    const saved = target.mutate(current.profile.id, current.workspace.id, session => changeSourceFile(session, p?.problemId, p?.fileId, p?.operation, p?.name));
+    const written = await target.flush();
+    return { session: display(saved), warning: written.recovery ? '복구 사본에 저장했습니다. 학습 파일 위치를 확인하세요.' : undefined };
   });
   ipcMain.handle('student:reopen-problem', async (_e, p) => {
     requireIdle();
