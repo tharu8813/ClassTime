@@ -571,6 +571,20 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
         : current.kind === 'cli' ? '설치된 CLI에서 지원하는 모델 또는 CLI 기본 모델을 선택하세요.'
           : current.kind === 'local' ? '내 PC 성능에 맞는 모델을 고르세요. [로컬] 탭에서 다운로드·삭제와 추천을 볼 수 있습니다.'
             : '기본값은 가장 균형 잡힌 모델입니다. 빠른 모델은 답이 빠르지만 덜 정확할 수 있습니다.', model, custom, refresh);
+    if (['key', 'oauth-key', 'local'].includes(current.kind)) {
+      const diagnostic = el('p', 'small-muted'); diagnostic.setAttribute('role', 'status');
+      const test = action('실제 응답 테스트', async () => {
+        test.disabled = true; diagnostic.textContent = '모델에 테스트 요청을 보내고 있습니다…';
+        try {
+          const result = await api.invoke('ai:test-connection', { provider: current.id, model: model.value === '__custom' ? custom.value.trim() : model.value });
+          diagnostic.textContent = `응답 정상 · ${result.model} · ${(result.elapsedMs / 1000).toFixed(1)}초`;
+        } catch (error) { diagnostic.textContent = strip(error.message); }
+        finally { test.disabled = !current.loggedIn; }
+      }, 'button subtle compact');
+      test.disabled = !current.loggedIn;
+      line('연결 진단', '모델 목록 조회와 실제 답변 가능 여부는 다릅니다. 테스트는 수업·개인 정보를 보내지 않으며 API 사용량이 발생할 수 있습니다.', test);
+      prefs.append(diagnostic);
+    }
     line('노력 레벨', effort.disabled ? '이 서비스는 모델의 기본 설정을 사용합니다.'
       : '높을수록 더 깊이 생각해 정확하지만 느리고 사용량이 늘어납니다. 학생 질문은 [중간]~[높음], 테스트·풀이 작성은 [높음]을 권장합니다.', effort);
     prefs.append(el('p', 'small-muted', role === 'student'

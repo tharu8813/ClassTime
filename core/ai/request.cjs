@@ -11,6 +11,8 @@ async function runModel(service, target, request) {
   signal.throwIfAborted();
   const { onText, onStreamStart, onWait } = request;
   const gemini = target.provider === 'gemini';
+  const online = ['key', 'oauth-key'].includes(PROVIDERS[target.provider]?.kind);
+  const idleMs = online ? GEMINI_IDLE_MS : IDLE_TIMEOUT_MS;
   let timer, totalTimer, waitTimer, onAbort, active = true, received = false, streamed = false;
   const started = Date.now();
   const label = [PROVIDERS[target.provider]?.label, target.model].filter(Boolean).join(' · ') || 'AI';
@@ -22,7 +24,7 @@ async function runModel(service, target, request) {
   };
   const restartTimer = () => {
     clearTimeout(timer);
-    timer = setTimeout(() => timeout(gemini ? 'Gemini 답변 본문을 90초 동안 받지 못했습니다. 빠른 모델 또는 낮은 노력 레벨로 다시 시도하세요.' : 'AI 응답을 3분 동안 받지 못했습니다. 연결을 확인한 뒤 다시 시도해 주세요.', 'IDLE_TIMEOUT'), gemini ? GEMINI_IDLE_MS : IDLE_TIMEOUT_MS);
+    timer = setTimeout(() => timeout(online ? `${gemini ? 'Gemini' : 'AI'} 답변 본문을 90초 동안 받지 못했습니다. 빠른 모델이나 연결 상태를 확인하세요.` : 'AI 응답을 3분 동안 받지 못했습니다. 연결을 확인한 뒤 다시 시도해 주세요.', 'IDLE_TIMEOUT'), idleMs);
   };
   const aborted = new Promise((_, reject) => {
     onAbort = () => reject(idle.signal.reason || new DOMException('AI 요청을 취소했습니다.', 'AbortError'));
@@ -36,17 +38,15 @@ async function runModel(service, target, request) {
     onText(text);
   });
   restartTimer();
-  if (gemini) {
-    totalTimer = setTimeout(() => timeout('Gemini 요청이 전체 제한 시간 4분을 초과했습니다.', 'REQUEST_TIMEOUT'), GEMINI_TOTAL_MS);
-    if (onWait) waitTimer = setTimeout(wait, 15000);
-  }
+  if (online) totalTimer = setTimeout(() => timeout('AI 요청이 전체 제한 시간 4분을 초과했습니다.', 'REQUEST_TIMEOUT'), GEMINI_TOTAL_MS);
+  if (onWait && (online || target.provider === 'ollama')) waitTimer = setTimeout(wait, 15000);
   try {
     // A provider may ignore the signal or fail synchronously while the abort promise is being created.
     const response = (async () => service.run(target, { ...request, signal, onText: receive,
       onStreamStart: (() => {
         if (!active || signal.aborted) return;
         streamed = true;
-        if (!gemini) restartTimer();
+        if (!online) restartTimer();
         onStreamStart?.();
       }) }))();
     return await Promise.race([aborted, response]);
