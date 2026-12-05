@@ -1460,34 +1460,39 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         const name = await askSourcePath('파일 추가', example); if (!name) return;
         problem.files.push({ id: crypto.randomUUID(), path: name, content: '', readOnly: false }); changed(); render();
       }, 'button subtle', 'plus'));
+      const sourceHeader = el('div','source-files-header');
+      sourceHeader.append(el('strong','','소스 파일 '+problem.files.length+'개'),sourceActions);
+      fileDetails.append(sourceHeader,el('p','small-muted','파일별 학생 권한과 필수 컨트롤을 설정합니다. 파일 이름을 누르면 시작 코드가 열립니다.'));
+      const sourceList = el('div','source-file-list'); fileDetails.append(sourceList);
       for (const file of problem.files) {
-        const row = el('div', 'source-properties');
+        const row = el('article', 'source-properties source-file-card');
         const open = action(file.path, () => { showSection('code'); workbench?.selectFile(file); }, 'button subtle compact source-name', 'file');
         open.title = '시작 코드 탭에서 열기';
         const identity = el('div', 'source-identity'), controls = el('div', 'row-buttons source-controls');
         open.title = `${file.path} · 시작 코드 탭에서 열기`;
         identity.append(open, el('span', `source-flag ${file.readOnly ? 'locked' : ''}`, file.readOnly ? '읽기 전용' : '학생 수정 가능'));
         controls.append(
-          action(file.readOnly ? '읽기 전용 해제' : '읽기 전용 설정', () => { file.readOnly = !file.readOnly; changed(); render(); }, 'button subtle compact'),
           action('이름 변경', async () => { const name = await askSourcePath('이름 변경', file.path); if (!name || name === file.path) return; try { await transferProjectItem({ kind: 'file', id: file.id, path: file.path }, name); } catch (error) { showError(error); } }, 'button subtle compact'),
           action('파일 삭제', async () => { if (!await confirmAction('코드 파일을 삭제할까요?', '파일 삭제', { detail: `${file.path}\n저장 이력에서 복원할 수 있습니다.`, warning: true })) return; await flushWorkspace();
             problem.files = problem.files.filter(f => f.id !== file.id);
             if (problem.referenceCode) delete problem.referenceCode[file.id];
             changed(); render(); }, 'button subtle compact danger-text'));
-        const permissions = el('div', 'row-buttons source-controls');
-        for (const [key, label] of [['allowStudentDelete', '학생 파일 삭제 허용'], ['allowStudentRename', '학생 파일 이름 변경 허용']]) {
-          const field = el('label', 'small-muted'), input = el('input');
-          input.type = 'checkbox'; input.checked = file[key] === true;
-          input.disabled = problem.externalIde?.enabled === true;
-          input.title = input.disabled ? '외부 IDE의 파일 변경 권한은 ClassTime에서 제어할 수 없습니다.' : label;
-          input.addEventListener('change', () => { if (input.checked) file[key] = true; else delete file[key]; changed(); });
+        const permissions = el('div', 'source-permissions');
+        permissions.append(el('span','source-permissions-label','학생 권한'));
+        for (const [key, label] of [['edit','내용 수정'],['allowStudentDelete', '파일 삭제'], ['allowStudentRename', '이름 변경']]) {
+          const field = el('label', 'source-permission'), input = el('input');
+          input.type = 'checkbox'; input.checked = key === 'edit' ? !file.readOnly : file[key] === true;
+          input.disabled = key !== 'edit' && (problem.externalIde?.enabled === true || !!file.guiForm);
+          input.title = input.disabled ? '외부 IDE 또는 필수 폼 파일의 구조 변경은 여기서 허용할 수 없습니다.' : label;
+          input.setAttribute('aria-label', '학생 '+label+' 허용');
+          input.addEventListener('change', () => { if (key === 'edit') file.readOnly = !input.checked; else if (input.checked) file[key] = true; else delete file[key]; changed(); render(); });
           field.append(input, el('span', '', ' ' + label)); permissions.append(field);
         }
-        row.append(identity, controls, permissions);
-        fileDetails.append(row);
-        if (csharpProject && problem.externalIde.csharp?.projectType !== 'console') renderRequiredControls(fileDetails, problem, file, () => { changed(); workbench?.refreshDescription(); for (const node of testHost.querySelectorAll?.('.gui-scenario-host') || []) node.refreshGuiScenario?.(); });
+        const header = el('div','source-file-header'); header.append(identity,controls);
+        row.append(header, permissions);
+        sourceList.append(row);
+        if (csharpProject && problem.externalIde.csharp?.projectType !== 'console') renderRequiredControls(row, problem, file, () => { changed(); workbench?.refreshDescription(); for (const node of testHost.querySelectorAll?.('.gui-scenario-host') || []) node.refreshGuiScenario?.(); });
       }
-      fileDetails.append(sourceActions);
       const stdin = labeled('표준 입력', '', true), output = el('pre', 'terminal', '[실행] 또는 [정답 확인]을 누르세요.');
       stdin.input.className = 'stdin';
       let running = false, runSource = 'files';
