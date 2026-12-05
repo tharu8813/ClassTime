@@ -1273,11 +1273,12 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         const tree = el('div', 'project-tree');
         const folderPrefix = () => treeState.folder ? treeState.folder + '/' : '';
         const create = async kind => {
+          const prefix = folderPrefix();
           const folder = kind === 'folder';
           let name = await askSourcePath(folder ? (problemLanguage === 'java' ? '패키지 추가' : '폴더 추가') : kind === 'class' ? '클래스 추가' : '파일 추가', folder ? (problemLanguage === 'java' ? 'example' : 'NewFolder') : starter?.helper || 'new.txt');
           if (!name || !active()) return;
           if (folder && problemLanguage === 'java') name = name.replace(/\\./g, '/');
-          const path = folderPrefix() + name;
+          const path = prefix + name;
           if (!validRelativePath(path) || !canAddProjectPath(path, problem.files, problem.projectFolders, folder)) { toast('사용할 수 없거나 이미 존재하는 경로입니다.', 'error'); return; }
           if (folder) {
             if ((problem.projectFolders || []).length >= 100) { toast('프로젝트 폴더는 100개까지 추가할 수 있습니다.', 'error'); return; }
@@ -1318,9 +1319,10 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         }, 'button subtle compact');
         toolbar.append(rename, remove, removeFolder);
         if (problemLanguage === 'csharp' && problem.externalIde?.enabled && problem.externalIde.csharp?.projectType !== 'console') toolbar.append(action('화면 폼 추가', async () => {
+          const prefix = folderPrefix();
           const name = await askSourcePath('화면 폼 추가', 'Form2.cs');
           if (!name || !active()) return;
-          const path = folderPrefix() + name;
+          const path = prefix + name;
           if (!path.endsWith('.cs')) { toast('폼 이름은 .cs로 끝나야 합니다.', 'error'); return; }
           classSource('csharp', path, problem.externalIde.projectName || '');
           const stem = path.slice(0, -3), targets = [path, stem + '.Designer.cs', stem + '.resx'];

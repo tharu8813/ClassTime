@@ -218,6 +218,13 @@ test('외부 IDE Java/C#의 완성 코드는 실제 채점 프로젝트를 따�
   assert.ok(published.lessons[0].problems.every(p => p.referenceCode === undefined && p.files[0].content === 'STARTER'));
   w.lessons[0].problems[1].files = []; delete w.lessons[0].problems[1].referenceCode;
   invoke('workspace:save', { workspace: w, revision: saved.revision });
+  const template = invoke('workspace:project-template', { title: 'ConsoleApp', projectType: 'console' });
+  assert.deepEqual(template.files.map(file => file.path), ['Program.cs']);
+  const form = invoke('workspace:project-template', { title: 'Sample', projectType: 'windows-forms', formPath: 'Forms/Login.cs' });
+  assert.deepEqual(form.files.map(file => file.path), ['Forms/Login.cs', 'Forms/Login.Designer.cs', 'Forms/Login.resx']);
+  assert.match(form.files[0].content, /namespace Sample\.Forms/);
+  assert.match(form.files[1].content, /partial class Login/);
+  assert.throws(() => invoke('workspace:project-template', { title: 'Sample', projectType: 'windows-forms', formPath: '../Bad.cs' }), /폼 경로/);
   const files = invoke('workspace:external-starter-files', { workspaceId: w.id, lessonId: 'l', problemId: 'csharp' });
   assert.ok(files.some(file => file.path === 'Program.cs'));
   assert.ok(files.some(file => file.path === 'Form1.Designer.cs'));

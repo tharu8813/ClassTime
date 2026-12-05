@@ -734,8 +734,10 @@ test('프로젝트 탐색기 모드의 파일 탭은 열린 파일만 표시하�
   editor.selectFile(problem.files[1]);
   assert.deepEqual(tabs(), ['Main.java', 'model/Member.java']);
   host.all(node => node.className === 'file-tab-close').at(-1).dispatchEvent(new Event('click'));
+  await Promise.resolve();
   assert.deepEqual(tabs(), ['Main.java']); assert.equal(editor.activeFile(), 'Main.java');
   host.all(node => node.className === 'file-tab-close')[0].dispatchEvent(new Event('click'));
+  await Promise.resolve();
   assert.deepEqual(tabs(), []); assert.equal(editor.activeFile(), undefined);
   assert.equal(problem.files.length, 2);
   editor.selectFile(problem.files[1]);

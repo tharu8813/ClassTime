@@ -72,7 +72,7 @@ export function createProjectTree(host, { title, language, files, folders, onFil
     }
   }
   visit(projectTree(files, folders, language), root);
-  chooseFolder(selectedFolder);
+  chooseFolder(folderRows.has(selectedFolder) ? selectedFolder : '');
   return { buttons, select(fileId) {
     for (const [id, button] of buttons) {
       button.setAttribute('aria-current', String(id === fileId));

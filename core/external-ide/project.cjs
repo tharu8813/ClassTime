@@ -21,7 +21,7 @@ function projectName(problem, language) {
   if (name) return name;
   // Fallback: an identifier built from the title (VS namespaces must be valid identifiers).
   const cleaned = problem.title.normalize('NFC').replace(/[^\p{L}\p{N}_]+/gu, '_').replace(/^_+|_+$/g, '').slice(0, 48);
-  const base = cleaned && /^[\p{L}_]/u.test(cleaned) ? cleaned : `${language === 'csharp' ? 'WinForms' : 'Java'}Project`;
+  const base = cleaned && /^[\p{L}_]/u.test(cleaned) ? cleaned : `${language === 'csharp' ? 'CSharp' : 'Java'}Project`;
   return base;
 }
 const executionEnvironment = level => level <= 8 ? `JavaSE-1.${level}` : `JavaSE-${level}`;
