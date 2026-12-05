@@ -210,7 +210,7 @@ test('phase 6: external CLI tool events are detected, text events are not', () =
   assert.equal(unexpectedToolEvent('claude-code-cli', { type: 'stream_event', event: { content_block: { type: 'tool_use' } } }), true);
   assert.equal(unexpectedToolEvent('codex-cli', { type: 'item.started', item: { type: 'command_execution' } }), true);
   assert.equal(unexpectedToolEvent('gemini-cli', { type: 'tool_use' }), true);
-  assert.equal(unexpectedToolEvent('github-copilot-cli', { type: 'tool.execution_start' }), false);
+  assert.equal(unexpectedToolEvent('github-copilot-cli', { type: 'tool.execution_start' }), true);
   assert.equal(unexpectedToolEvent('github-copilot-cli', { type: 'tool.execution.start' }), true);
   assert.equal(unexpectedToolEvent('codex-cli', { type: 'item.completed', item: { type: 'agent_message' } }), false);
 });
