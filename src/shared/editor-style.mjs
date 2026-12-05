@@ -26,7 +26,7 @@ export function editorOptionsFor(settings, language) {
   const options = settings.completionOptions || {};
   const on = completionEnabled(settings, language);
   return { fontSize: look.fontSize, fontFamily: look.fontFamilyCss, fontLigatures: look.fontLigatures, tabSize: look.tabSize,
-    ...(language === 'java' ? { bracketPairColorization: { enabled: false } } : {}),
+    bracketPairColorization: { enabled: language !== 'java' || settings.theme === 'hc-black' },
     lineHeight: look.lineHeight, minimap: { enabled: !!settings.minimap }, lineNumbers: settings.lineNumbers === false ? 'off' : 'on',
     autoIndent: settings.autoIndent === false ? 'none' : 'full', smoothScrolling: !settings.reducedMotion,
     quickSuggestions: on ? { other: true, comments: false, strings: false } : false,
