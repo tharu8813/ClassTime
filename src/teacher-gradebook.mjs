@@ -4,7 +4,7 @@ import { svgIcon } from './shared/icons.mjs';
 import { describeVerifications, runtimeSummary } from './shared/verification-view.mjs';
 import { readIdeSettings } from './shared/ide-settings.mjs';
 import { applySyntaxTheme, editorOptionsFor } from './shared/editor-style.mjs';
-import { formDialog, SIX_DIGITS } from './shared/student-auth.mjs';
+import { formDialog, newPassword, passwordsMatch, PASSWORD_HINT } from './shared/student-auth.mjs';
 
 // The gradebook is four full pages picked from the activity bar on the left:
 // 대시보드 · 학생 관리 · 제출 기록 · 통계. Students are registered as soon as their first
@@ -37,8 +37,8 @@ async function resetStudentPassword() {
   const { profile } = opened;
   const done = await formDialog({ title: '학생 비밀번호 재설정', icon: 'key', submitLabel: '새 비밀번호로 저장',
     lead: `${studentName(profile)} · 「${opened.title}」\n새 비밀번호를 정하면 파일의 암호화 키도 바뀌어, 이전 비밀번호와 다른 PC에 저장된 로그인으로는 열 수 없습니다.`,
-    groups: [[{ key: 'password', label: '새 비밀번호', type: 'password', autocomplete: 'new-password', maxLength: 6, inputMode: 'numeric', placeholder: '숫자 6자리', hint: '숫자 6자리' }, { key: 'confirm', label: '새 비밀번호 확인', type: 'password', autocomplete: 'new-password', maxLength: 6, inputMode: 'numeric', placeholder: '숫자 6자리' }]],
-    validate: values => !SIX_DIGITS.test(values.password) ? { field: 'password', message: '비밀번호는 숫자 6자리로 정하세요.' } : values.password !== values.confirm ? { field: 'confirm', message: '비밀번호 확인이 다릅니다.' } : null,
+    groups: [[newPassword('password', '새 비밀번호', PASSWORD_HINT), newPassword('confirm', '새 비밀번호 확인')]],
+    validate: passwordsMatch('password', 'confirm'),
     submit: ({ password }) => api.invoke('teacher:student-file', { op: 'reset', password }) });
   if (done) toast(`${done.name} 학생 파일의 비밀번호를 바꿨습니다. 파일을 학생에게 돌려주세요.`, 'success');
 }

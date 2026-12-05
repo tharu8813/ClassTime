@@ -70,3 +70,33 @@ test('교사 학생 정보 변경 전에 워크스페이스 DB의 이전 상태�
   const backup = new Gradebook(path.join(workspaceBackupDirectory(filename, userData), names[0]), { shared: true });
   try { assert.equal(backup.students().length, 0, '변경 직전 데이터를 백업해야 함'); } finally { backup.close(); }
 });
+
+test('교사 비밀번호 재설정은 확인 후 학생 파일이 변경되면 원본을 덮어쓰지 않는다', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-reset-conflict-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const filename = path.join(root, 'teacher.classworkspace'), target = path.join(root, 'student.classtime');
+  const workspace = createWorkspace('복구 수업');
+  const store = new WorkspaceStore(filename, { create: true });
+  store.save(workspace, 0); const pair = store.recoveryKey(); store.close();
+  const { newSession } = require('../core/learning.cjs');
+  const fresh = classtimeFile.parse(classtimeFile.encodeFresh({ workspace, distribution: {
+    id: 'dist1', contentHash: 'a'.repeat(64), metadata: { workspaceId: workspace.id, contentVersion: 1 }
+  }, recoveryKey: pair.publicKey }));
+  const locked = await classtimeFile.lockFresh(fresh, { identity: { name: '학생', grade: '1', className: '1', number: '2' }, password: '123456',
+    session: (profile, lesson) => newSession(profile, lesson.workspace, lesson.distribution), kdf: { N: 1 << 14, r: 8, p: 1 } });
+  await fs.writeFile(target, locked.buffer);
+  const handlers = new Map(), event = { sender: {} };
+  registerGradebookHandlers({ handle: (channel, handler) => handlers.set(channel, handler) }, {
+    showOpenDialog: async () => ({ canceled: false, filePaths: [target] })
+  }, { getFilename: () => filename }, () => ({}));
+  const invoke = payload => handlers.get('teacher:student-file')(event, payload);
+  await invoke({ op: 'open' });
+  const changed = classtimeFile.encodeLocked(locked.header, locked.dek, locked.data);
+  await fs.writeFile(target, changed);
+  await assert.rejects(invoke({ op: 'reset', password: 'new long password' }), /변경/);
+  assert.deepEqual(await fs.readFile(target), changed);
+  await invoke({ op: 'open' });
+  await invoke({ op: 'reset', password: 'new long password' });
+  const reset = classtimeFile.parse(await fs.readFile(target));
+  assert.equal(classtimeFile.decrypt(reset, await classtimeFile.unlockWithPassword(reset, '학생', 'new long password')).profile.name, '학생');
+});

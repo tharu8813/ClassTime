@@ -109,11 +109,15 @@ function readFresh(parsed) {
 
 // ----------------------------------------------------------------------------------------- locking
 const normalizeName = name => String(name ?? '').normalize('NFC').trim();
-// New passwords (first setup, change, teacher reset, carrying over old work) are exactly 6 digits. Logging in does
-// not check the format, so files locked earlier with a 4~128-character password still open with that password.
+// Keep PIN compatibility; longer passwords are opt-in. Login never applies the new-password policy.
 const PASSWORD_PATTERN = /^[0-9]{6}$/;
+const PASSWORD_MESSAGE = '비밀번호는 숫자 6자리 또는 12~128자의 긴 비밀번호로 정하세요.';
+function validNewPassword(password) {
+  return typeof password === 'string' && (PASSWORD_PATTERN.test(password) ||
+    (password.length >= 12 && password.length <= 128 && password.trim().length > 0 && !password.includes('\0')));
+}
 function checkPassword(password) {
-  assert(typeof password === 'string' && PASSWORD_PATTERN.test(password), '비밀번호는 숫자 6자리로 정하세요.');
+  assert(validNewPassword(password), PASSWORD_MESSAGE);
   return password;
 }
 function passwordKey(name, password, kdf) {
@@ -253,4 +257,4 @@ function verify(publicKey, signature, fields) {
 }
 
 module.exports = { MAGIC, FORMAT, KIND, LIMITS, MAX_FILE_SIZE, SCRYPT, AuthError, isClassTimeFile, parse, encodeFresh, readFresh, lockFresh,
-  unlockWithPassword, decrypt, encodeLocked, rewrap, rekey, recoverKey, createRecoveryKeyPair, keyId, sign, verify, normalizeName, checkPassword, PASSWORD_PATTERN };
+  unlockWithPassword, decrypt, encodeLocked, rewrap, rekey, recoverKey, createRecoveryKeyPair, keyId, sign, verify, normalizeName, checkPassword, validNewPassword, PASSWORD_PATTERN, PASSWORD_MESSAGE };
