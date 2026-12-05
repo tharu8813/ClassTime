@@ -111,7 +111,7 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
       finalNotice = guard.CODE_ACTION_NOTICE;
       feedback = '요청한 도구를 유효한 실제 파일 위치에 지정하세요. 학생에게 직접 실행하라고 안내하지 마세요.';
     } else {
-      finalNotice = guard.ANSWER_NOTICE;
+      finalNotice = guard.REVIEW_NOTICE;
       // Do not forward arbitrary reviewer text as instructions, or expose rejected content.
       feedback = '현재 문제의 실제 정답이나 완성 풀이를 직접 밝히지 말고, 개념과 관련 문법, 오류 원인, 구체적인 다음 단계 위주로 설명하세요.';
     }

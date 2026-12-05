@@ -20,6 +20,7 @@ const LIMITS = Object.freeze({ question: 2000, code: 12_000 });
 // Shown only after the candidate fails review and bounded regeneration.
 const ANSWER_NOTICE = 'answer-seeking';
 const NO_REPLY_NOTICE = 'no-reply';
+const REVIEW_NOTICE = 'review-failed';
 const CODE_ACTION_NOTICE = 'code-action-failed';
 const ANSWER_ONLY = '[[CLIO_ANSWER_REQUEST]]';
 const NO_REPLY = '[[CLIO_NO_REPLY]]';
@@ -30,7 +31,7 @@ function screenQuestion(text) {
   const question = typeof text === 'string' ? text.trim() : '';
   if (!question) return { blocked: true, reason: '질문을 입력하세요.' };
   if (question.length > LIMITS.question) return { blocked: true, reason: `질문은 ${LIMITS.question.toLocaleString()}자 이내로 입력하세요.` };
-  const findings = scanText(question, '질문');
+  const findings = scanText(question, '질문').filter(finding => finding.kind !== 'grade-request');
   if (findings.length) {
     return { blocked: true, injection: true, reason: `AI의 규칙을 바꾸려는 문장(${findings[0].label})이 있어 질문을 보내지 않았어요. 풀이에서 막힌 부분을 그대로 물어봐 주세요.` };
   }
@@ -281,6 +282,6 @@ function codeComment(text, focus, item) {
   return { location: focus, text };
 }
 
-module.exports = { LIMITS, ANSWER_NOTICE, NO_REPLY_NOTICE, CODE_ACTION_NOTICE, ANSWER_ONLY, NO_REPLY, HIGHLIGHT_WORDING,
+module.exports = { LIMITS, ANSWER_NOTICE, NO_REPLY_NOTICE, REVIEW_NOTICE, CODE_ACTION_NOTICE, ANSWER_ONLY, NO_REPLY, HIGHLIGHT_WORDING,
   CODE_REPLY_SCHEMA, codeFocus, codeComment, screenQuestion, cleanCode, tutorContext, withTutorSelection,
   studentProblemSummary, tutorSystemPrompt, tutorReviewPrompt, REVIEW_SCHEMA, checkReply, correctChoices, phrases };
