@@ -79,7 +79,11 @@ export function createProjectTree(host, { title, language, files, folders, onFil
   if (!operations) bindContextMenu(rootLabel, () => [buttonMenuAction(expand), buttonMenuAction(collapse)]);
   rootLabel.title = '소스 루트 · 파일 ' + files.length + '개';
   const empty = el('p', 'project-tree-empty small-muted'); empty.hidden = true;
-  host.append(header, searchRow, rootLabel, root, empty);
+  host.append(header, searchRow);
+  if (operations?.move && !operations.restricted) {
+    host.append(el('p', 'small-muted project-keyboard-help', 'Shift+F10: 메뉴 · Ctrl+X/C/V: 이동·복사·붙여넣기'));
+  }
+  host.append(rootLabel, root, empty);
   function setExpanded(value) {
     for (const [key, branch] of branches) { branch.open = value; folderOpen.set(key, value); }
   }

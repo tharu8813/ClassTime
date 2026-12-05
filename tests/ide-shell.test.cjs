@@ -658,3 +658,33 @@ test('학생 문제 설명 팝업: 독립 창에 표시, 문제 변경 반영, �
   assert.equal(popup.hidden, true);
   assert.equal(body.children.length, 0);
 });
+
+test('메뉴와 명령 팔레트는 같은 실시간 실행 가능 조건을 사용하고 비활성 명령을 실행하지 않는다', async t => {
+  installDom(t);
+  const { createIdeShell } = await import('../src/shared/ide-shell.mjs');
+  let busy = true, ran = 0;
+  const ide = createIdeShell({ role: 'student', menus: [{ label: '실행', items: [
+    { label: '코드 실행', disabled: () => busy, run: () => { ran++; } }
+  ] }] });
+  t.after(() => ide.dispose());
+  const entry = ide.element.find(node => node.classList.contains('ide-menu-item'));
+  assert.equal(entry.disabled, true);
+  entry.dispatchEvent(new Event('click'));
+  await Promise.resolve();
+  assert.equal(ran, 0);
+  ide.openPalette();
+  ide.palette.input.value = '코드 실행';
+  ide.palette.input.dispatchEvent(new Event('input'));
+  assert.equal(ide.palette.list.children[0].disabled, true);
+  busy = false; ide.refreshCommandAvailability();
+  assert.equal(entry.disabled, false);
+  assert.equal(ide.palette.list.children[0].disabled, false);
+  busy = true;
+  ide.palette.input.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Enter' }));
+  await Promise.resolve();
+  assert.equal(ran, 0, '열린 팔레트에서 상태가 바뀌어도 실행 직전에 막아야 한다');
+  busy = false; ide.refreshCommandAvailability();
+  ide.palette.input.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Enter' }));
+  await Promise.resolve();
+  assert.equal(ran, 1);
+});

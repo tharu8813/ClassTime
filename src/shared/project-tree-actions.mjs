@@ -1,6 +1,7 @@
 import { el, action, confirmAction, showError } from './dom.mjs';
 import { fileIcon } from './file-types.mjs';
 import { svgIcon } from './icons.mjs';
+import { projectMoveDestinations } from './project-move.mjs';
 
 // Every sibling reserves one chevron column, whether or not it can expand.
 export function projectChevronSlot(expandable = false) {
@@ -49,6 +50,44 @@ export function chooseProjectFile(language, forms) {
     form.addEventListener('submit', event => { event.preventDefault(); const k = kinds[Number(select.value)]; const value = name.value.trim(); if (!value) { name.focus(); return; } finish({ ...k, initial: k.ext && !extensionOf(value) ? value + k.ext : value }); });
     cancel.addEventListener('click', () => finish(null));
     dialog.addEventListener('cancel', event => { event.preventDefault(); finish(null); });
+    dialog.addEventListener('close', () => finish(null));
+    dialog.append(form); document.body.append(dialog); dialog.showModal(); select.focus();
+  });
+}
+
+// Native select and dialog affordances keep the alternative usable without a pointer.
+export function chooseProjectDestination(target, paths, folderLabel) {
+  const destinations = projectMoveDestinations(target, paths);
+  if (!destinations.length) return Promise.resolve(null);
+  return new Promise(resolve => {
+    const dialog = el('dialog', 'app-settings-dialog add-problem-dialog');
+    dialog.setAttribute('aria-label', '프로젝트 항목 이동');
+    const previous = document.activeElement;
+    const form = el('form', 'add-problem-form');
+    form.method = 'dialog';
+    const select = el('select', 'field-input');
+    select.setAttribute('aria-label', '대상 ' + folderLabel);
+    select.size = Math.min(8, destinations.length);
+    for (const [index, path] of destinations.entries()) {
+      const option = el('option', '', path || '프로젝트 루트');
+      option.value = String(index); select.append(option);
+    }
+    select.value = '0';
+    const move = el('button', 'button primary', '이동'); move.type = 'submit';
+    const cancel = el('button', 'button subtle', '취소'); cancel.type = 'button';
+    const footer = el('footer', 'row-buttons add-problem-foot'); footer.append(cancel, move);
+    form.append(el('h2', '', '항목 이동'), el('p', 'small-muted', target.path),
+      el('p', 'small-muted', '이동할 ' + folderLabel + '를 선택하세요. 참조 변경 확인은 기존 이동 규칙을 따릅니다.'), select, footer);
+    let done = false;
+    const finish = value => {
+      if (done) return; done = true;
+      if (dialog.open) dialog.close();
+      dialog.remove(); if (previous?.isConnected) previous.focus?.({ preventScroll: true });
+      resolve(value);
+    };
+    form.addEventListener('submit', e => { e.preventDefault(); finish(destinations[Number(select.value)] ?? null); });
+    cancel.addEventListener('click', () => finish(null));
+    dialog.addEventListener('cancel', e => { e.preventDefault(); finish(null); });
     dialog.addEventListener('close', () => finish(null));
     dialog.append(form); document.body.append(dialog); dialog.showModal(); select.focus();
   });
@@ -121,6 +160,10 @@ export function attachTreeActions(host, { language, operations, containers, reve
       if (target.path) {
         item('이름 변경', () => editName(row, label, target.path.split('/').at(-1), target.kind === 'folder', value => operations.rename(target, value)), operations.canRename?.(target) === false);
         if (!operations.restricted) {
+          if (operations.move) item('다른 ' + folderLabel + '로 이동…', async () => {
+            const path = await chooseProjectDestination(target, containers.keys(), folderLabel);
+            if (path !== null && host.isConnected && row.isConnected) await operations.move(target, path);
+          }, !projectMoveDestinations(target, containers.keys()).length);
           item('잘라내기', () => operations.copy(target, true));
           item('복사', () => operations.copy(target, false));
         }
@@ -152,7 +195,16 @@ export function attachTreeActions(host, { language, operations, containers, reve
     row.addEventListener('keydown', e => {
       if (e.target !== row || e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
       if (e.key === 'F2' && target.path && operations.canRename?.(target) !== false) { e.preventDefault(); e.stopPropagation(); editName(row, label, target.path.split('/').at(-1), target.kind === 'folder', v => operations.rename(target, v)); }
-      if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) showMenu(row, label, target, e);
+      if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) { showMenu(row, label, target, e); return; }
+      if (operations.restricted || e.repeat || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
+      const key = e.key.toLowerCase();
+      if (target.path && operations.copy && (key === 'x' || key === 'c')) {
+        e.preventDefault(); e.stopPropagation(); operations.copy(target, key === 'x');
+      } else if (key === 'v' && operations.paste && operations.canPaste?.()) {
+        e.preventDefault(); e.stopPropagation();
+        const directory = target.kind === 'folder' ? target.path : target.path.split('/').slice(0, -1).join('/');
+        Promise.resolve().then(() => operations.paste(directory)).catch(showError);
+      }
     });
     if (!operations.restricted && target.kind === 'folder') {
       const plus = el('button', 'project-row-add', '+'); plus.type = 'button'; plus.title = '새 항목'; plus.setAttribute('aria-label', '새 항목');
