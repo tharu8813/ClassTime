@@ -95,9 +95,11 @@ export function createRunConsole(host, api, hooks = {}) {
   const system = text => { const needsBreak = output.lastChild && !output.lastChild.textContent.endsWith('\n'); write(`${needsBreak ? '\n' : ''}${text}\n`, 'sys'); };
   function setRunning(value) {
     running = value;
-    stopButton.disabled = !(value || starting);
-    runButton.disabled = value || starting;
-    rebuildButton.disabled = batch || value || starting;
+    const active = value || starting || !!runId;
+    stopButton.disabled = !active;
+    runButton.disabled = active;
+    rebuildButton.disabled = batch || active;
+    for (const field of [argsField, mainField, useFile, fileText]) field.disabled = active;
     input.disabled = !value || batch || useFile.checked;
     if (!input.disabled) input.focus();
   }
@@ -119,6 +121,7 @@ export function createRunConsole(host, api, hooks = {}) {
     else if (type === 'stdout') write(data.text, 'out');
     else if (type === 'stderr') write(data.text, 'err');
     else if (type === 'exit') {
+      runId = null;
       setRunning(false);
       const cpu = Number.isFinite(data.cpuMs) ? ` · CPU ${(data.cpuMs / 1000).toFixed(2)}초` : '';
       const note = data.reason === 'cpu-limit' && Number.isFinite(data.cpuLimitMs)
@@ -129,7 +132,6 @@ export function createRunConsole(host, api, hooks = {}) {
       if (data.diagnostics?.length && data.reason !== 'build-failed') hooks.onDiagnostics?.(data.diagnostics, { runtime: true });
       setStatus(data.reason === 'normal' ? `종료 코드 ${data.exitCode}${cpu}` : (data.reason === 'build-failed' ? '빌드 오류' : note || '종료'), data.reason === 'normal' && data.exitCode === 0 ? '' : 'warn');
       hooks.onFinished?.(status.textContent, logTail);
-      runId = null;
     }
   }
   const unsubscribe = batch ? null : api.subscribe(handle);
@@ -172,7 +174,7 @@ export function createRunConsole(host, api, hooks = {}) {
       const started = await api.start(settings);
       if (disposed) { await api.stop(started.runId).catch(() => {}); return; }
       runId = started.runId;
-      starting = false; setRunning(false); runButton.disabled = true; rebuildButton.disabled = true; stopButton.disabled = false;
+      starting = false; setRunning(false);
       for (const event of early.splice(0)) handle(event);
       if (stopRequested && runId) await api.stop(runId).catch(() => {});
     } catch (error) {
@@ -213,7 +215,7 @@ export function createRunConsole(host, api, hooks = {}) {
       event.preventDefault(); historyIndex = Math.min(history.length, historyIndex + 1); input.value = history[historyIndex] ?? '';
     }
   });
-  output.addEventListener('click', () => { if (running && !getSelection()?.toString()) input.focus(); });
+  output.addEventListener('click', () => { if (running && !input.disabled && !globalThis.getSelection?.()?.toString()) input.focus(); });
 
   return {
     run, stop, element: root,

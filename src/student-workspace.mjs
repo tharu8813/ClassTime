@@ -580,6 +580,9 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
           if (!disposed) {
             workbench?.setDiagnostics(response.result);
             if (response.warning) toast(response.warning, 'error');
+            await flush();
+            const fresh = await api.invoke('student:current');
+            if (!disposed) session = fresh;
           }
           return response.result;
         },
