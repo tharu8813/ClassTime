@@ -1412,7 +1412,16 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
             problem.files = problem.files.filter(f => f.id !== file.id);
             if (problem.referenceCode) delete problem.referenceCode[file.id];
             changed(); render(); }, 'button subtle compact danger-text'));
-        row.append(identity, controls);
+        const permissions = el('div', 'row-buttons source-controls');
+        for (const [key, label] of [['allowStudentDelete', '학생 파일 삭제 허용'], ['allowStudentRename', '학생 파일 이름 변경 허용']]) {
+          const field = el('label', 'small-muted'), input = el('input');
+          input.type = 'checkbox'; input.checked = file[key] === true;
+          input.disabled = problem.externalIde?.enabled === true;
+          input.title = input.disabled ? '외부 IDE의 파일 변경 권한은 ClassTime에서 제어할 수 없습니다.' : label;
+          input.addEventListener('change', () => { if (input.checked) file[key] = true; else delete file[key]; changed(); });
+          field.append(input, document.createTextNode(' ' + label)); permissions.append(field);
+        }
+        row.append(identity, controls, permissions);
         fileDetails.append(row);
       }
       fileDetails.append(sourceActions);
