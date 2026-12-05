@@ -2,7 +2,7 @@ import { api, el, iconButton, showError } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 import { createAiModelPicker } from './ai-model-picker.mjs';
 import { createAiComposer, createAiComposerControls, createAiContextMeter } from './ai-composer.mjs';
-import { createAiActivity, createAiDraft, createAiScrollFollower } from './ai-response.mjs';
+import { createAiActivity, createAiDraft, createAiScrollFollower, paintStableMarkdown } from './ai-response.mjs';
 import { toolMentionQuery } from '../../core/ai/tutor-tools.cjs';
 import { renderMarkdown } from './markdown.mjs';
 import { openAppSettings } from './app-settings.mjs';
@@ -336,6 +336,8 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
       const item = el('div', 'aia-user');
       item.append(el('div', 'aia-bubble', text));
       log.append(item);
+      scroll();
+      return item;
     } else {
       log.append(el('div', 'aia-note', text));
     }
@@ -354,7 +356,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     log.append(turn);
     scroll();
     const draft = createAiDraft(text => {
-      renderMarkdown(answer, text);
+      paintStableMarkdown(answer, text, renderMarkdown);
       answer.hidden = !text;
       activity.hidden = !!text;
       scroll();
@@ -576,8 +578,9 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     question.value = '';
     const requestId = `tutor-${++requestSequence}`;
     activeRequestId = requestId;
-    appendMessage('user', text);
+    const pendingUser = appendMessage('user', text);
     activeTurn = appendPendingAssistant();
+    activeTurn.pendingUser = pendingUser;
     scroll(true);
     pendingText = text;
     paintContext(null, text);
@@ -638,6 +641,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
   function cancelAsk() {
     if (preparing) {
       generation++;
+      activeTurn?.pendingUser?.remove();
       activeTurn?.turn.remove();
       activeTurn = null;
       activeRequestId = null;

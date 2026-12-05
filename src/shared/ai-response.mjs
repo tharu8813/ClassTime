@@ -84,9 +84,23 @@ export function createAiScrollFollower(log, onFollow = () => {}) {
   return (force = false) => {
     if (force) follow = true;
     if (follow) {
-      if (log.scrollTop !== log.scrollHeight) log.scrollTop = log.scrollHeight;
+      const bottom = Math.max(0, log.scrollHeight - log.clientHeight);
+      if (Math.abs(log.scrollTop - bottom) > 1) log.scrollTop = bottom;
       lastTop = log.scrollTop;
     }
     onFollow(follow);
   };
+}
+
+
+// Streaming Markdown may change its last block; keep all identical, already-rendered blocks mounted.
+export function paintStableMarkdown(host, text, render) {
+  if (typeof host.isEqualNode !== 'function') { render(host, text); return; }
+  const scratch = el('div');
+  render(scratch, text);
+  const previous = Array.from(host.childNodes), next = Array.from(scratch.childNodes);
+  let prefix = 0;
+  while (prefix < previous.length && prefix < next.length && previous[prefix].isEqualNode(next[prefix])) prefix++;
+  for (const node of previous.slice(prefix)) node.remove();
+  for (const node of next.slice(prefix)) host.append(node);
 }

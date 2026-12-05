@@ -3,7 +3,7 @@ import { svgIcon } from './icons.mjs';
 import { createAiModelPicker } from './ai-model-picker.mjs';
 import { createAiComposer, createAiComposerControls, createAiContextMeter } from './ai-composer.mjs';
 import { mentionDeletion } from './ai-mention-input.mjs';
-import { createAiActivity, createAiDraft, paintStableStep, createAiScrollFollower } from './ai-response.mjs';
+import { createAiActivity, createAiDraft, paintStableStep, createAiScrollFollower, paintStableMarkdown } from './ai-response.mjs';
 import { renderMarkdown } from './markdown.mjs';
 import { SECTIONS, mentionRanges, parseMentions, sectionState } from '../../core/ai/scope.cjs';
 import { BUDGET, COMPRESS_AT, estimateTokens } from '../../core/ai/context.cjs';
@@ -599,7 +599,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
     body.append(thinking); node.append(avatar, body); log.append(node); scroll();
     const cards = new Map(), guidanceCards = new Map(); let applied = 0, expected = before, live = null, compressedNoted = false;
     let lastResult = '', openQuestion = null, checkpoint;
-    const draft = createAiDraft(text => { renderMarkdown(live, text); scroll(); });
+    const draft = createAiDraft(text => { paintStableMarkdown(live, text, renderMarkdown); scroll(); });
     function discardDraft() {
       draft.reset();
       live?.remove();

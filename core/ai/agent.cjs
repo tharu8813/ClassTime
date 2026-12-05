@@ -648,7 +648,7 @@ async function runAgent({ workspace, activeProblemId = null, history = [], messa
     const incoming = takeGuidance();
     if (!incoming.length) return false;
     const notes = [];
-    if (plan && proposed.length) {
+    if (plan && (proposed.length || writeScope.pending())) {
       for (const item of proposed.splice(0)) {
         item.stepEvent('skipped', { diff: item.diff });
         outcome.skipped = (outcome.skipped || 0) + 1;
@@ -716,7 +716,7 @@ async function runAgent({ workspace, activeProblemId = null, history = [], messa
         if (status === 'failed' || status === 'rejected') outcome[status]++;
         emit({ type: 'step', id, op: action.op, kind: kind || 'change', ...card, status, items, ...extra });
       };
-      if (!allowed && forbidden.has(boundaryKey) || rejected.has(key) || (failedActions.get(key) || 0) >= 2) {
+      if ((!allowed && forbidden.has(boundaryKey)) || rejected.has(key) || (failedActions.get(key) || 0) >= 2) {
         repeatedBlocked = true;
         results.push(`${action.op}: 이미 거부되었거나 재시도 한도를 초과한 작업입니다. 반복하지 마세요.`);
         continue;
