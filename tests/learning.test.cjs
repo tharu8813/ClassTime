@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { createWorkspace, normalizeWorkspace } = require('../core/workspace.cjs');
-const { newSession, updateCodes, availability, beginAttempt, finishAttempt, recoverPending, updateSession, feedback } = require('../core/learning.cjs');
+const { reopenProblem, newSession, updateCodes, availability, beginAttempt, finishAttempt, recoverPending, updateSession, feedback } = require('../core/learning.cjs');
 const { LearningStore } = require('../core/learning-store.cjs');
 const { createSubmission, readSubmission, restoreSubmission } = require('../core/submission.cjs');
 function fixture() {
@@ -171,4 +171,27 @@ test('외부 프로젝트의 필수 소스가 사라지면 최근 통과가 무�
   applyProjectScan(session, 'p1', { codes: {}, snapshot: { files: [], missing: ['src/Main.java'] } });
   assert.equal(session.progress.p1.currentPassed, false);
   assert.equal(session.progress.p1.needsCheck, true);
+});
+
+test('문제 재풀이: 코드 유지 해제, 시작 코드 복원, 사용한 횟수 및 다른 문제 보존', () => {
+  const s = fixture();
+  updateCodes(s, { f1: 'student solution' });
+  const attempt = beginAttempt(s, 'p1');
+  assert.throws(() => reopenProblem(s, 'p1', true), /정답 확인 중/);
+  finishAttempt(s, 'p1', attempt.id, result(true));
+  updateCodes(s, { f2: 'other solution' });
+  reopenProblem(s, 'p1', false);
+  assert.equal(s.codes.f1, 'student solution');
+  assert.equal(s.progress.p1.currentPassed, false);
+  assert.equal(s.progress.p1.used, 1);
+  assert.equal(s.progress.p1.everPassed, true);
+  const bonus = (updateCodes(s, { f1: 'second solution' }), beginAttempt(s, 'p1'));
+  finishAttempt(s, 'p1', bonus.id, result(true));
+  reopenProblem(s, 'p1', true);
+  assert.equal(s.codes.f1, 'class Main {}');
+  assert.equal(s.codes.f2, 'other solution');
+  assert.equal(s.progress.p2.unlocked, true);
+  assert.equal(s.progress.p1.bonusUsed, true);
+  assert.equal(s.progress.p1.attempts.length, 2);
+  assert.equal(availability(s, 'p1').canCheck, false);
 });

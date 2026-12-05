@@ -3,8 +3,8 @@ import { svgIcon } from './icons.mjs';
 import { isQuiz } from './quiz.mjs';
 
 // 문제 작성 > AI (docs/AI_ASSIST.md). The teacher's approval for the student AI tutor ([학생 AI 질문 허용],
-// problem.aiHelp) and quick requests that open the floating AI 도우미 (src/shared/ai-assistant.mjs) with the
-// request ready; the AI 도우미 itself reads and changes the workspace.
+// problem.aiHelp) and quick requests that open the floating 클리오 AI (src/shared/ai-assistant.mjs) with the
+// request ready; the 클리오 AI itself reads and changes the workspace.
 const CODE_ASKS = [
   ['문제 설명 다듬기', 'book', '지금 보고 있는 문제의 설명을 학생이 이해하기 쉽게 다듬어 줘. 입력·출력 형식과 제한도 분명히 적어 줘.'],
   ['힌트 쓰기', 'info', '지금 보고 있는 문제에 답을 알려 주지 않는 단계별 힌트를 써 줘.'],
@@ -23,14 +23,14 @@ const THEORY_ASKS = [QUIZ_ASKS[0], ['문제 검토', 'search', '지금 보고 �
 export const askAiAssistant = prompt => globalThis.dispatchEvent?.(new CustomEvent('classtime:ai-assistant', { detail: { prompt } }));
 
 export function renderAiAuthoring(host, { problem, changed, card }) {
-  const box = card('AI', '오른쪽 위 [AI 도우미]가 워크스페이스 전체를 읽고 수업·문제를 추가·수정·삭제할 수 있습니다.', 'authoring-ai');
+  const box = card('AI', '오른쪽 위 [클리오 AI]가 워크스페이스 전체를 읽고 수업·문제를 추가·수정·삭제할 수 있습니다.', 'authoring-ai');
   // Teacher approval for the student tutor.
   const allowLine = el('label', 'ai-allow');
   const allow = el('input'); allow.type = 'checkbox'; allow.checked = problem.aiHelp === true;
   allow.addEventListener('change', () => {
     if (allow.checked) problem.aiHelp = true; else delete problem.aiHelp;
     changed();
-    toast(allow.checked ? '학생이 이 문제에서 AI 도우미에게 질문할 수 있습니다. 학생용 수업 파일을 다시 배포하면 적용됩니다.' : '이 문제에서 학생 AI 질문을 막았습니다.', 'success');
+    toast(allow.checked ? '학생이 이 문제에서 클리오 AI에게 질문할 수 있습니다. 학생용 수업 파일을 다시 배포하면 적용됩니다.' : '이 문제에서 학생 AI 질문을 막았습니다.', 'success');
   });
   const allowText = el('span', 'ai-allow-text');
   allowText.append(el('strong', '', '학생 AI 질문 허용 (교사 승인)'),
@@ -43,5 +43,5 @@ export function renderAiAuthoring(host, { problem, changed, card }) {
     button.addEventListener('click', () => askAiAssistant(prompt));
     asks.append(button);
   }
-  box.append(allowLine, el('p', 'small-muted ai-quick-title', 'AI 도우미에게 맡기기'), asks);
+  box.append(allowLine, el('p', 'small-muted ai-quick-title', '클리오 AI에게 맡기기'), asks);
 }

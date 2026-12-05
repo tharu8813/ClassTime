@@ -4,7 +4,7 @@ const cli = require('./cli.cjs');
 // AI providers for ClassTime's optional AI features (docs/AI_ASSIST.md). Only the main process calls these: pages
 // never see credentials and never reach the network (electron/main.cjs configureOffline). Each call is user-started.
 //
-// `category` groups the service in 앱 설정 > AI 도우미:
+// `category` groups the service in 앱 설정 > 클리오 AI:
 //   cli     — an officially supported command line tool installed and signed in on this PC
 //   account — an official account link (OAuth / device sign-in) or a school-managed server
 //   key     — a service API key issued by the provider
@@ -155,11 +155,11 @@ function friendlyError(provider, error) {
   const status = error?.status;
   const name = PROVIDERS[provider]?.label || 'AI';
   if (PROVIDERS[provider]?.kind === 'local' && /ECONNREFUSED|fetch failed|ECONNRESET/i.test(String(error?.message || error?.cause?.message || ''))) {
-    return new Error('로컬 AI(Ollama)가 실행 중이 아닙니다. 앱 설정 > AI 도우미에서 로컬 AI를 시작하거나 서버 주소를 확인하세요.');
+    return new Error('로컬 AI(Ollama)가 실행 중이 아닙니다. 앱 설정 > 클리오 AI에서 로컬 AI를 시작하거나 서버 주소를 확인하세요.');
   }
   if (PROVIDERS[provider]?.kind === 'cli' && error?.code === 'ENOENT') return new Error(`${name}를 찾을 수 없습니다. 설치하고 터미널에서 로그인한 뒤 ClassTime을 다시 여세요.`);
-  if (status === 401 || status === 403) return new Error(`${name} 로그인 정보(API 키)가 올바르지 않거나 권한이 없습니다. 설정 > AI 도우미에서 다시 로그인하세요.`);
-  if (status === 404) return new Error(`${name}에서 이 모델을 찾을 수 없습니다. 설정 > AI 도우미에서 모델을 다시 고르세요.`);
+  if (status === 401 || status === 403) return new Error(`${name} 로그인 정보(API 키)가 올바르지 않거나 권한이 없습니다. 설정 > 클리오 AI에서 다시 로그인하세요.`);
+  if (status === 404) return new Error(`${name}에서 이 모델을 찾을 수 없습니다. 설정 > 클리오 AI에서 모델을 다시 고르세요.`);
   if (status === 429) return new Error(`${name} 사용량 한도에 도달했습니다. 잠시 후 다시 시도하세요. 유료 모델로 자동 전환하지 않았습니다.`);
   if (status === 400) return new Error(`${name}가 요청을 받지 않았습니다: ${String(error?.message || '').slice(0, 300)}`);
   if (status >= 500) return new Error(`${name} 서버에 일시적인 문제가 있습니다. 잠시 후 다시 시도하세요.`);
@@ -259,7 +259,7 @@ async function complete({ provider, apiKey, model, effort = 'high', system, mess
     catch (error) { throw friendlyError(provider, error); }
   }
   if (provider === 'ollama' && !apiKey) apiKey = 'ollama';
-  if (!apiKey && info.kind !== 'local') throw new Error(`${info.label}에 로그인하지 않았습니다. 설정 > AI 도우미에서 로그인하세요.`);
+  if (!apiKey && info.kind !== 'local') throw new Error(`${info.label}에 로그인하지 않았습니다. 설정 > 클리오 AI에서 로그인하세요.`);
   if (!['key', 'oauth-key', 'local'].includes(info.kind)) throw new Error('지원하지 않는 AI 서비스입니다.');
   checkModel(model, provider); checkEffort(effort);
   try {

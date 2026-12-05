@@ -27,6 +27,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     id: Date.now() + '-' + ++nextJavaProjectId, libraries, files: () => problem.files,
     modelForPath: path => models.get(problem.files.find(file => file.path === path)?.id)
   } : null;
+  let studentLocked = false;
   let selected = null, disposed = false, applying = false, cancelTutorComment, activeTutorBatch;
   let reference = null, referencePreview = null, definitionRequest = 0;
   const tutorSelections = new Set();
@@ -200,7 +201,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     sourceDiagnostics(file); saveView();
     monaco.editor.setModelMarkers(models.get(file.id), 'classtime-compiler', markers.get(file.id) || []);
     if (descriptionView() !== 'tabs' || descriptionSlot) editorHost.hidden = false;
-    editor.updateOptions({ readOnly: !editable && file.readOnly });
+    editor.updateOptions({ readOnly: studentLocked || (!editable && file.readOnly) });
     const readOnly = !editable && file.readOnly;
     report(`${file.path}${readOnly ? ' · 읽기 전용' : ''}`, 'file', { tone: readOnly ? 'warn' : '' });
     shell?.setStatus?.('language', language === 'java' ? 'Java' : language, { side: 'right' });
@@ -323,7 +324,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     button.dataset.fileId = file.id; tabs.append(button);
   }
   function format() {
-    if (!selected || (!editable && selected.readOnly) || !formattable.has(language)) return;
+    if (studentLocked || !selected || (!editable && selected.readOnly) || !formattable.has(language)) return;
     const model = editor.getModel(), original = model.getValue();
     const formatted = formatJava(original, resolveEditorStyle(settings, language).tabSize);
     if (original === formatted) return;
@@ -548,7 +549,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   function applyTutorComment(comment, focus, origin, batch) {
     const location = comment.location;
     const file = problem.files.find(item => item.path === location.file);
-    if (!file || file.readOnly || disposed || cancelTutorComment) return Promise.resolve(null);
+    if (studentLocked || !file || file.readOnly || disposed || cancelTutorComment) return Promise.resolve(null);
     if (file !== selected) select(file);
     const model = editor.getModel(), range = tutorRange(model, location);
     if (!range) return Promise.resolve(null);
@@ -608,6 +609,12 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   }
   return { editor, toolbar, settings, selectFile: select, setFileContent, toggleDescriptionView, refreshDescription, activateLanguageService,
     applyTutorComment, focusTutorCode, beginTutorWork, activeFile: () => selected?.path,
+    setStudentLocked(value) {
+      studentLocked = !!value;
+      if (studentLocked) cancelTutorComment?.();
+      editor.updateOptions({ readOnly: studentLocked || (!editable && !!selected?.readOnly) });
+    },
+    feedbackHost: editorHost,
     setCheckLabel(label) {
       const check = toolbarKeys.find(entry => entry.command === 'check');
       if (check) { check.caption.textContent = label; updateToolbarKeys(); }

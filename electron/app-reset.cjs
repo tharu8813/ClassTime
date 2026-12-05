@@ -8,7 +8,7 @@ const groups = {
   export: { label: '기본 내보내기 폴더', detail: '파일을 저장할 때 처음 열리는 폴더를 기본값으로 되돌립니다.', files: ['app-settings.json'] },
   history: { label: '최근에 연 파일', detail: '최근 수업과 워크스페이스 목록을 비웁니다.', files: ['recent-lessons.json', 'recent-workspaces.json'] },
   login: { label: '저장된 로그인', detail: '이 PC에 기억한 학습 파일 로그인을 지웁니다. 다음에 열 때 비밀번호가 필요합니다.', files: ['login-keys.json'] },
-  ai: { label: 'AI 도우미 로그인과 설정', detail: '이 PC에 저장한 Claude·ChatGPT API 키와 모델·노력 레벨 설정을 지웁니다.', files: ['ai-settings.json'] },
+  ai: { label: '클리오 AI 로그인과 설정', detail: '이 PC에 저장한 Claude·ChatGPT API 키와 모델·노력 레벨 설정을 지웁니다.', files: ['ai-settings.json'] },
   recovery: { label: '복구 사본과 이전 버전 학습 기록', detail: '이 PC에 자동 저장된 복구 사본과 이전 버전의 로컬 진도·학습 DB를 삭제합니다. 원본 파일에 반영되지 않은 작업도 사라질 수 있습니다.',
     files: ['recovery', 'progress', 'learning.sqlite', 'learning.sqlite-wal', 'learning.sqlite-shm', 'learning.sqlite-journal'] },
   connections: { label: '외부 도구와 대회 DB 설정', detail: '직접 지정한 Java·Eclipse 경로와 ClassTime의 대회 DB 등록 기록을 지웁니다.',

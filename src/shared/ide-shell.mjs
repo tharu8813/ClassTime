@@ -193,10 +193,12 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
   statusBar.append(statusLeft, statusRight);
 
   // -- side views -------------------------------------------------------
+  // The start screen hides workspace chrome without changing persisted layout preferences.
+  let workAreaVisible = true;
   const viewBodies = new Map();
   const viewButtons = new Map();
   function showView(id, { restore = false } = {}) {
-    if (!viewBodies.has(id)) return;
+    if (!viewBodies.has(id) || (!workAreaVisible && !restore)) return;
     settings.activeView = id;
     if (pages) { writeIdeSettings(settings); updateTabs(viewBodies, viewButtons, id); applyLayout(); if (!restore) onPage?.(id); return; }
     // Restoring a saved layout must not expand a panel the user left collapsed.
@@ -237,7 +239,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
   const panelButtons = new Map();
   const panelLabels = { ...(role === 'teacher' ? { ...PANEL_LABELS, tests: '테스트 편집' } : PANEL_LABELS), ...panelNames };
   function showPanelTab(id, { restore = false } = {}) {
-    if (!panelBodies.has(id) || panelButtons.get(id)?.hidden) return;
+    if (!panelBodies.has(id) || panelButtons.get(id)?.hidden || (!workAreaVisible && !restore)) return;
     settings.activePanelTab = id;
     if (!restore) settings.panelCollapsed = false;
     writeIdeSettings(settings);
@@ -266,18 +268,19 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
   bindTabKeys(panelTabList, panelButtons, { select: showPanelTab });
 
   function toggleSidebar() {
-    if (!viewBodies.size) return;
+    if (!workAreaVisible || !viewBodies.size) return;
     settings.sidebarCollapsed = !settings.sidebarCollapsed;
     writeIdeSettings(settings);
     applyLayout();
   }
   function togglePanel() {
-    if (!panelBodies.size) return;
+    if (!workAreaVisible || !panelBodies.size) return;
     settings.panelCollapsed = !settings.panelCollapsed;
     writeIdeSettings(settings);
     applyLayout();
   }
   function dockSidebar(side) {
+    if (!workAreaVisible) return;
     settings.panelSide = side === 'right' ? 'right' : 'left';
     writeIdeSettings(settings);
     applyLayout();
@@ -405,10 +408,12 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     outer.style?.setProperty('--ide-sidebar-width', `${settings.sidebarWidth}px`);
     outer.style?.setProperty('--ide-ai-panel-width', `${settings.aiPanelWidth}px`);
     outer.style?.setProperty('--ide-panel-height', `${settings.outputHeight}px`);
-    sidebar.hidden = sideSplit.handle.hidden = pages || settings.sidebarCollapsed || !viewBodies.size;
+    activityBar.hidden = !workAreaVisible || !viewBodies.size;
+    sidebar.hidden = sideSplit.handle.hidden = !workAreaVisible || pages || settings.sidebarCollapsed || !viewBodies.size;
+    panel.hidden = !workAreaVisible || !panelBodies.size;
     layoutAiPanel();
     panelBody.hidden = settings.panelCollapsed;
-    panelSplit.handle.hidden = settings.panelCollapsed || !panelBodies.size;
+    panelSplit.handle.hidden = !workAreaVisible || settings.panelCollapsed || !panelBodies.size;
     panelFold.setAttribute?.('aria-expanded', String(!settings.panelCollapsed));
     panelFold.title = settings.panelCollapsed ? '하단 패널 펼치기' : '하단 패널 접기';
     panelFold.setAttribute('aria-label', panelFold.title);
@@ -480,6 +485,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     const list = [
       { group: '설정', label: '앱 설정', shortcut: 'Ctrl+,', run: () => openAppSettings({ role }) }
     ];
+    if (!workAreaVisible) return list;
     if (viewBodies.size) list.push(
       { group: '보기', label: '사이드 패널 접기/펼치기', shortcut: 'Ctrl+B', run: toggleSidebar, like: ['사이드패널', '탐색기'] },
       { group: '보기', label: `사이드 패널을 ${settings.panelSide === 'left' ? '오른쪽' : '왼쪽'}으로 이동`, run: () => dockSidebar(settings.panelSide === 'left' ? 'right' : 'left'), like: ['좌우이동'] });
@@ -691,6 +697,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     viewButton: id => viewButtons.get(id),
     panelView: id => panelBodies.get(id),
     showView, showPanelTab, setMenus, setStatus, toggleSidebar, togglePanel, dockSidebar, setPanelAvailable, registerAiPanel,
+    setWorkAreaVisible(visible) { workAreaVisible = !!visible; applyLayout(); refreshCommands(); },
     registerEditorRightPane, refreshAiDock: layoutAiPanel,
     palette, registerPaletteFiles, openPalette: () => { refreshCommands(); closeMenus(); palette.open(); },
     openSettings: () => openAppSettings({ role }),

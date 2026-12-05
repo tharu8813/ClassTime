@@ -595,3 +595,32 @@ test('공통 브랜드는 역할별 이름, 아이콘과 실제 앱 버전을 �
     assert.equal(ide.element.find(node => node.className === 'ide-role'), undefined);
   }
 });
+
+
+test('교사 시작 화면은 작업 패널만 숨기고 Clio는 수동으로 열 수 있다', async t => {
+  const dom = installDom(t);
+  const { createIdeShell } = await import('../src/shared/ide-shell.mjs');
+  const ide = createIdeShell({ role: 'teacher', views: ['explorer', 'packs'], panels: ['console'] });
+  t.after(() => ide.dispose());
+  ide.showView('explorer');
+  const saved = [...dom.store.entries()];
+  ide.setWorkAreaVisible(false);
+  assert.equal(ide.activityBar.hidden, true);
+  assert.equal(ide.sidebar.hidden, true);
+  assert.equal(ide.panel.hidden, true);
+  ide.toggleSidebar(); ide.togglePanel(); ide.showView('packs'); ide.dockSidebar('right');
+  assert.deepEqual([...dom.store.entries()], saved, '시작 화면은 기존 배치를 바꾸지 않는다');
+  const ai = new Element('section');
+  const clio = ide.registerAiPanel(ai);
+  assert.equal(ai.hidden, true);
+  clio.setVisible(true);
+  assert.equal(ai.hidden, false);
+  assert.equal(ide.activityBar.hidden, true);
+  clio.setVisible(false);
+  assert.equal(ai.hidden, true);
+  ide.setWorkAreaVisible(true);
+  assert.equal(ide.activityBar.hidden, false);
+  assert.equal(ide.sidebar.hidden, false);
+  assert.equal(ide.panel.hidden, false);
+  assert.equal(ide.view('explorer').hidden, false);
+});
