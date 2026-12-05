@@ -1,0 +1,19 @@
+/* Phase 3: teacher authoring overview and gradebook controls. */
+.phase3-readiness { padding: 6px 18px; margin: 0; color: var(--text-dim); border-bottom: 1px solid var(--border); font-size: var(--font-label); }
+.phase3-overview { overflow: auto; display: flex; flex-direction: column; gap: 12px; padding: 18px; }
+.phase3-overview-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; }
+.phase3-issues { display: flex; flex-direction: column; gap: 4px; }
+.phase3-issues:empty { display: none; }
+.phase3-lesson-state, .phase3-problem-state { font-size: var(--font-label); color: var(--text-dim); }
+.phase3-lesson-state { margin-inline-start: 6px; font-weight: normal; }
+.workspace-problem { flex-wrap: wrap; height: auto; min-height: 34px; }
+.workspace-problem .phase3-problem-state { flex: 0 0 100%; padding-inline-start: 22px; white-space: normal; text-align: start; }
+.phase3-problem-state[data-tone="warn"] { font-weight: 600; }
+.phase3-record-more { margin-top: 6px; }
+.phase3-record-more summary { cursor: pointer; padding: 6px 0; }
+.gradebook-toolbar { flex-wrap: wrap; }
+.gradebook-toolbar select { width: auto; max-width: 100%; }
+
+.phase3-pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; padding: 10px 0; }
+.phase3-pager[hidden] { display: none; }
+.phase3-resume { margin: 0; }
