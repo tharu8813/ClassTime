@@ -209,8 +209,7 @@ test('필수 폼 설정 저장·배포 및 소스 파일 보호, 중복 컨트�
   assert.deepEqual(workspace.lessons[0].problems[0].files[0].guiForm, form);
   const { createDistribution, readDistribution } = require('../core/package-engine.cjs');
   const distributed = await createDistribution(workspace, 1);
-  // The package roundtrip is independently exercised by the normal submission workflow below.
-  assert.ok(distributed.buffer);
+  assert.deepEqual((await readDistribution(distributed.buffer)).workspace.lessons[0].problems[0].files[0].guiForm, form);
   assert.throws(() => workspaceWith({ ...problem, files: [{ ...item, allowStudentDelete: true }] }, { language: 'csharp' }), /삭제/);
   assert.throws(() => workspaceWith({ ...problem, files: [{ ...item, guiForm: { ...form, controls: [form.controls[0], form.controls[0]] } }] }, { language: 'csharp' }), /중복/);
   const session = newSession(profile, workspace, distribution), lesson = workspace.lessons[0], p = lesson.problems[0];
