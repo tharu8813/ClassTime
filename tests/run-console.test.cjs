@@ -31,7 +31,7 @@ test('preview and external projects retain batch execution and cancellation rath
 class Element extends EventTarget {
   constructor(tag) { super(); this.tag = tag; this.children = []; this.dataset = {}; this.value = ''; this.textContent = ''; this.scrollTop = 0; this.scrollHeight = 0; this.clientHeight = 0; }
   append(...children) { this.children.push(...children); children.forEach(child => { child.parent = this; }); }
-  replaceChildren() { this.children = []; }
+  replaceChildren(...children) { this.children = []; this.append(...children); }
   setAttribute() {}
   focus() {}
   remove() { if (this.parent) this.parent.children = this.parent.children.filter(c => c !== this); }
@@ -90,4 +90,38 @@ test('execution chrome stays active through startup and interactive execution, t
   assert.deepEqual(active, [true, false, true, false]);
   fail = false; await panel.run(); panel.dispose();
   assert.deepEqual(active, [true, false, true, false, true, false]);
+});
+
+
+test('stack trace links resolve sandbox C# paths and Java packages without guessing ambiguous files', async () => {
+  const { stackTraceLinks } = await import('../src/shared/run-console.mjs');
+  const cs = 'Unhandled exception. System.IndexOutOfRangeException\n   at Program.Main(String[] args) in Z:\\Program.cs:line 10\n   at Helper.Run() in Z:\\lib\\Helper.cs:line 2\n';
+  const locations = stackTraceLinks(cs, 'csharp', [{ path: 'Program.cs' }, { path: 'lib/Helper.cs' }]);
+  assert.deepEqual(locations.map(d => [cs.slice(d.start, d.end), d.file, d.line]), [['Z:\\Program.cs:line 10', 'Program.cs', 10], ['Z:\\lib\\Helper.cs:line 2', 'lib/Helper.cs', 2]]);
+  const java = '\tat app.Main.main(Main.java:10)\n\tat java.base/java.lang.Thread.run(Thread.java:1)';
+  assert.deepEqual(stackTraceLinks(java, 'java', ['app/Main.java', 'other/Main.java']).map(d => [java.slice(d.start, d.end), d.file, d.line]), [['Main.java:10', 'app/Main.java', 10]]);
+  assert.equal(stackTraceLinks('\tat Main.main(Main.java:10)', 'java', ['app/Main.java', 'other/Main.java']).length, 0);
+  assert.equal(stackTraceLinks(cs, 'csharp', ['Other.cs']).length, 0);
+});
+
+
+test('interactive console links a fragmented runtime stack frame and opens its source on click', async t => {
+  const original = global.document;
+  t.after(() => { global.document = original; });
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag) };
+  const { createRunConsole } = await import('../src/shared/run-console.mjs');
+  const host = new Element('div'), revealed = [];
+  let event;
+  const panel = createRunConsole(host, {
+    subscribe: cb => { event = cb; return () => {}; }, start: async () => ({ runId: 'r' }), stop: async () => {}
+  }, { language: 'csharp', sourceContext: () => ({ files: [{ path: 'Program.cs' }], reveal: (...args) => revealed.push(args) }) });
+  await panel.run();
+  event({ runId: 'r', type: 'stderr', data: { text: '   at Program.Main() in Z:\\Pro' } });
+  event({ runId: 'r', type: 'stderr', data: { text: 'gram.cs:line 10\n' } });
+  event({ runId: 'r', type: 'exit', data: { reason: 'normal', exitCode: 1 } });
+  const link = host.find(node => node.className === 'run-source-link');
+  assert.equal(link.textContent, 'Z:\\Program.cs:line 10');
+  link.dispatchEvent(new Event('click'));
+  assert.deepEqual(revealed, [['Program.cs', 10, 1]]);
+  panel.dispose();
 });

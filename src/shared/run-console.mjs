@@ -21,6 +21,41 @@ export function createProblemRunApi(bridge, { language, preview = false, externa
   return { batch, stop: stopBatch };
 }
 
+// Stack traces are untrusted program output. Resolve only against the files in the
+// executed problem, never against the host filesystem or a URL.
+export function stackTraceLinks(text, language, files = []) {
+  const paths = files.map(file => String(file.path ?? file).replace(/\\/g, '/'));
+  const pattern = language === 'csharp' ? /^[ \t]*at[ \t]+[^\r\n]+?[ \t]+in[ \t]+(([^ \r\n][^\r\n]*?\.cs):line[ \t]+(\d+))(?=[ \t]*\r?$)/gm
+    : language === 'java' ? /^[ \t]*at[ \t]+([^\s(]+)\((([^():\r\n]+\.java):(\d+))\)/gm
+    : language === 'python' ? /^[ \t]*File "([^"\r\n]+)", line (\d+)(?=,|\r?$)/gm : null;
+  if (!pattern) return [];
+  const links = [];
+  for (const match of text.matchAll(pattern)) {
+    const java = language === 'java', python = language === 'python';
+    const label = java ? match[2] : python ? match[0].trim() : match[1];
+    const name = (java ? match[3] : python ? match[1] : match[2]).replace(/\\/g, '/');
+    const line = Number(java ? match[4] : python ? match[2] : match[3]);
+    if (!Number.isSafeInteger(line) || line < 1) continue;
+    let candidates = paths.filter(path => path === name || name.endsWith('/' + path) || path.endsWith('/' + name));
+    if (java) {
+      const owner = match[1].split('/').at(-1).split('.').slice(0, -2).join('/');
+      if (owner) {
+        const qualified = owner + '/' + name;
+        const matches = candidates.filter(path => path === qualified || path.endsWith('/' + qualified));
+        if (matches.length) candidates = matches;
+      }
+    } else {
+      // Prefer the most specific matching relative path, not a duplicate basename.
+      candidates.sort((a, b) => b.length - a.length);
+      if (candidates.length > 1 && candidates[0].length > candidates[1].length) candidates = candidates.slice(0, 1);
+    }
+    if (candidates.length !== 1) continue;
+    const offset = match.index + match[0].lastIndexOf(label);
+    links.push({ start: offset, end: offset + label.length, file: candidates[0], line, column: 1 });
+  }
+  return links;
+}
+
 const BUFFER = 1024 * 1024, KEEP = 900 * 1024;
 const REASONS = {
   normal: null,
@@ -74,6 +109,7 @@ export function createRunConsole(host, api, hooks = {}) {
   host.append(root);
 
   let runId = null, size = 0, trimmed = false, running = false, starting = false, stopRequested = false, disposed = false, logTail = '';
+  let sourceContext = null;
   const early = [];              // events that arrived before run:start returned the runId
   const history = []; let historyIndex = 0;
 
@@ -91,6 +127,29 @@ export function createRunConsole(host, api, hooks = {}) {
       if (!trimmed) { trimmed = true; output.prepend(Object.assign(el('span', 'run-sys'), { textContent: '… 앞부분 출력 일부 생략\n' })); }
     }
     if (stick) output.scrollTop = output.scrollHeight;
+  }
+  // Linkify once at completion so locations split across stderr chunks are intact.
+  function linkOutput() {
+    if (!sourceContext?.reveal) return;
+    const context = sourceContext;
+    for (const span of Array.from(output.children)) {
+      if (span.dataset.kind !== 'err') continue;
+      const text = span.textContent;
+      const links = stackTraceLinks(text, language, context.files);
+      if (!links.length) continue;
+      const parts = []; let offset = 0;
+      for (const link of links) {
+        if (link.start > offset) parts.push(el('span', '', text.slice(offset, link.start)));
+        const button = el('button', 'run-source-link', text.slice(link.start, link.end));
+        button.type = 'button';
+        button.title = link.file + ':' + link.line + ' 코드로 이동';
+        button.addEventListener('click', event => { event.stopPropagation(); context.reveal(link.file, link.line, link.column); });
+        parts.push(button); offset = link.end;
+      }
+      if (offset < text.length) parts.push(el('span', '', text.slice(offset)));
+      span.textContent = '';
+      span.replaceChildren(...parts);
+    }
   }
   const system = text => { const needsBreak = output.lastChild && !output.lastChild.textContent.endsWith('\n'); write(`${needsBreak ? '\n' : ''}${text}\n`, 'sys'); };
   let lastActive = false;
@@ -136,6 +195,7 @@ export function createRunConsole(host, api, hooks = {}) {
       if (data.reason === 'normal' && crashNote(data.exitCode)) system(`— 비정상 종료: ${crashNote(data.exitCode)}${cpu}`);
       else if (data.reason === 'normal') system(`— 프로그램이 끝났습니다 · 종료 코드 ${data.exitCode}${cpu}`);
       else system(`— ${note || data.reason}${data.message ? ` ${data.message}` : ''}${data.exitCode !== null && data.exitCode !== undefined && !['build-failed', 'stopped', 'cpu-limit', 'idle-timeout', 'output-limit'].includes(data.reason) ? ` · 종료 코드 ${data.exitCode}` : ''}${cpu}`);
+      linkOutput();
       if (data.diagnostics?.length && data.reason !== 'build-failed') hooks.onDiagnostics?.(data.diagnostics, { runtime: true });
       setStatus(data.reason === 'normal' ? `종료 코드 ${data.exitCode}${cpu}` : (data.reason === 'build-failed' ? '빌드 오류' : note || '종료'), data.reason === 'normal' && data.exitCode === 0 ? '' : 'warn');
       hooks.onFinished?.(status.textContent, logTail);
@@ -158,6 +218,8 @@ export function createRunConsole(host, api, hooks = {}) {
     try {
       await hooks.beforeRun?.();
       if (disposed || stopRequested) return;
+      const context = hooks.sourceContext?.();
+      sourceContext = context ? { ...context, files: (context.files || []).map(file => file.path ?? file) } : null;
       hooks.onDiagnostics?.([], { runtime: false });
       if (batch) {
         starting = false; setRunning(true);
@@ -166,6 +228,7 @@ export function createRunConsole(host, api, hooks = {}) {
         if (disposed) return;
         if (result.stdout) write(result.stdout, 'out');
         if (result.stderr) write(result.stderr, result.stage === 'compile' ? 'build' : 'err');
+        linkOutput();
         if (result.error) system(result.error);
         if (result.canceled || stopRequested) system(REASONS.stopped);
         else if (result.timedOut) system('시간 제한을 초과했습니다.');
@@ -234,16 +297,16 @@ export function createRunConsole(host, api, hooks = {}) {
 }
 
 /** Diagnostics list for the "진단" tab; clicking an item jumps to the line. */
-export function renderDiagnosticsList(host, items, reveal) {
+export function renderDiagnosticsList(host, items, reveal, { runtime = false } = {}) {
   if (!host) return;
   clear(host);
   if (!items.length) { host.append(el('p', 'small-muted', '컴파일 오류와 진단이 여기에 표시됩니다.')); return; }
   const list = el('div', 'run-diagnostics');
   for (const d of items) {
     const row = action('', () => reveal?.(d.file, d.line, d.column), `run-diagnostic ${d.severity === 'warning' ? 'warn' : 'err'}`);
-    const severity = d.severity === 'warning' ? '경고' : '오류';
+    const severity = runtime ? '실행 오류' : d.severity === 'warning' ? '경고' : '오류';
     row.setAttribute('aria-label', `${severity} · ${d.file} ${d.line}줄 · ${d.message}`);
-    row.append(svgIcon(d.severity === 'warning' ? 'warning' : 'error', 'run-diagnostic-icon'), el('span', 'run-diagnostic-where', `${d.file}:${d.line}${d.column > 1 ? `:${d.column}` : ''}`), el('span', 'run-diagnostic-message', d.message));
+    row.append(svgIcon(d.severity === 'warning' ? 'warning' : 'error', 'run-diagnostic-icon'), el('span', 'run-diagnostic-where', `${runtime ? '실행 오류 · ' : ''}${d.file}:${d.line}${d.column > 1 ? `:${d.column}` : ''}`), el('span', 'run-diagnostic-message', d.message));
     bindContextMenu(row, () => [buttonMenuAction(row, '오류 위치로 이동'), ...textMenuActions(row, '진단 내용 복사')]);
     list.append(row);
   }
