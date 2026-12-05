@@ -663,7 +663,6 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     const project = ide.clearView('project');
     const projectTreeView = createProjectTree(project, { title: problem.externalIde?.projectName || problem.title,
       language: settings.language, files: problem.files, folders: problem.projectFolders, onFile: file => workbench?.selectFile(file) });
-    const files = projectTreeView.buttons;
     let quizButton = null, quizAnswerHost = null;
     const checkNotice = el('p', 'small-muted');
     if (quiz) {

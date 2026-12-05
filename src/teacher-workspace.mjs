@@ -1549,6 +1549,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         referenceActiveId = referenceFiles.find(file => file.id === referenceActiveId)?.id || referenceFiles[0]?.id || null;
         paintReferenceState();
         if (authoringSection === 'tests') referenceBench.editor.layout?.();
+        syncProjectSelection();
         gradingHost.append(testsSplit(gradingHost));
       }
       // What the grading looks like at a glance.
@@ -1587,7 +1588,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         problem.gradingVersion = (problem.gradingVersion || 1) + 1; changed(); render();
       }, 'button primary', 'plus'));
       const usesDb = external && ['mysql', 'mssql'].includes(problem.externalIde.database?.engine);
-      if (external) {
+      if (external && !(problemLanguage === 'csharp' && problem.externalIde?.csharp?.projectType === 'console')) {
         // C6: GUI scenarios open the student's form and drive it by control name.
         addTests.append(action('화면 테스트 추가', () => {
           const id = crypto.randomUUID(); openTests.add(id);
