@@ -113,7 +113,7 @@ function focusProblem(problem, sections, meta = {}) {
   };
   if (on.has('description')) view.description = problem.description || '';
   if (on.has('files')) {
-    view.files = (problem.files || []).map(file => ({ id: file.id, path: file.path, readOnly: file.readOnly === true, content: file.content || '' }));
+    view.files = (problem.files || []).map(file => ({ id: file.id, path: file.path, readOnly: file.readOnly === true, allowStudentDelete: file.allowStudentDelete === true, allowStudentRename: file.allowStudentRename === true, ...(file.guiForm ? { guiForm: structuredClone(file.guiForm) } : {}), content: file.content || '' }));
     view.projectFolders = problem.projectFolders || [];
   }
   if (on.has('tests')) { view.tests = problem.tests || []; view.deferredGrading = problem.deferredGrading === true; }

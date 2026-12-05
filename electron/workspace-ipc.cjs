@@ -9,6 +9,7 @@ const { workspaceBackupDirectory } = require('../core/workspace-files.cjs');
 const classtimeFile = require('../core/classtime-file.cjs');
 const { resolveSettings, isInternalSwing } = require('../core/workspace.cjs');
 const { isQuiz, quizIssue } = require('../core/quiz.cjs');
+const { isCsharpGui, guiRegistrationIssues } = require('../core/gui-requirements.mjs');
 const { executeProblem } = require('../core/runtime/problem-execution.cjs');
 const { runProblem, judge, supportsGrading } = require('../core/runtime/judge.cjs');
 
@@ -53,11 +54,10 @@ function publicationIssues(workspace) {
       } else {
         if (!problem.files.length) issue('details', '시작 코드 파일 없음');
         if (!problem.tests.length && !problem.deferredGrading) issue('tests', '채점 테스트 없음');
+        if (isCsharpGui(problem, resolveSettings(workspace,lesson,problem).language)) for (const message of guiRegistrationIssues(problem)) issue('tests',message);
         for (const test of problem.tests.filter(t => t.type === 'gui')) {
           if (!test.form || test.steps.some(s => !['message','messageTitle','answer','wait','close'].includes(s.action) && !s.target)) issue('tests', '화면 테스트의 폼 클래스 또는 컨트롤을 선택하세요.');
-          const forms = problem.files.filter(f => f.guiForm).map(f => f.guiForm);
-          const form = forms.find(f => f.className === test.form || f.className.split('.').pop() === test.form);
-          if (form && test.steps.some(s => !['message','messageTitle','answer','wait','close','formOpen'].includes(s.action) && !form.controls.some(c => c.name === s.target))) issue('tests', '화면 테스트에서 등록되지 않은 필수 컨트롤을 사용합니다.');
+
         }
       }
     }

@@ -20,20 +20,8 @@ export const GUI_ACTIONS = [
 ];
 const needsTarget = action => !['message', 'messageTitle', 'answer', 'wait', 'close'].includes(action);
 const needsValue = action => !['click', 'doubleClick', 'focus', 'close'].includes(action);
-const CONTROL_TYPES = ['Button', 'TextBox', 'RichTextBox', 'MaskedTextBox', 'Label', 'LinkLabel', 'ComboBox', 'ListBox', 'CheckedListBox', 'CheckBox', 'RadioButton', 'NumericUpDown', 'DateTimePicker', 'DataGridView', 'ListView', 'TreeView', 'PictureBox', 'Panel', 'GroupBox', 'TabControl', 'TabPage', 'ProgressBar', 'TrackBar', 'MenuStrip', 'ToolStrip', 'ToolStripMenuItem', 'ToolStripButton', 'StatusStrip'];
-const ID = /^[\p{L}_$][\p{L}\p{N}_$]*$/u;
-function inferredForm(file) {
-  if (file.allowStudentDelete || file.allowStudentRename || !/\.cs$/i.test(file.path) || /\.Designer\.cs$/i.test(file.path)) return '';
-  if (file.guiForm) return file.guiForm.className;
-  const source = file.content || '';
-  const found = /\bclass\s+([\p{L}_][\p{L}\p{N}_]*)\s*:\s*(?:System\.Windows\.Forms\.)?Form\b/u.exec(source);
-  if (!found) return '';
-  const ns = /\bnamespace\s+([\p{L}\p{N}_.]+)\s*[;{]/u.exec(source)?.[1];
-  return ns ? ns + '.' + found[1] : found[1];
-}
-export function guiForms(problem) {
-  return (problem?.files || []).map(file => ({ file, className: inferredForm(file), controls: file.guiForm?.controls || [] })).filter(f => f.className);
-}
+import { CONTROL_TYPES, CONTROL_ID as ID, inferredForm, guiForms, findGuiForm, missingControls } from '../../core/gui-requirements.mjs';
+export { guiForms };
 function selectField(choices, value) {
   const field = el('select', 'field-input');
   for (const [v, label] of choices) { const option = el('option', '', label); option.value = v; field.append(option); }
@@ -43,18 +31,39 @@ function selectField(choices, value) {
 export function renderRequiredControls(host, problem, file, changed) {
   const className = inferredForm(file);
   if (!className) return;
-  const section = el('details', 'test-card');
-  section.append(el('summary', '', '필수 폼·컨트롤 · ' + className), el('p', 'small-muted', '학생이 직접 만들 컨트롤입니다. 이름과 종류가 일치하지 않으면 정답 확인 횟수를 차감하지 않습니다.'));
-  section.open = !!file.guiForm;
-  const list = el('div', 'stack-gap'); section.append(list);
+  const section = el('details', 'source-required-controls');
+  const summary = el('summary', 'source-required-summary');
+  section.append(summary, el('p', 'small-muted', className + ' · 누락 또는 종류 불일치 시 정답 확인 횟수를 차감하지 않습니다.'));
+  section.open = !!file.guiForm || missingControls(problem, {file,className,controls:[]}).length > 0;
+  const list = el('div', 'source-control-list'); section.append(list);
   function save(controls) {
     file.guiForm = { className, controls };
     problem.gradingVersion = (problem.gradingVersion || 1) + 1; changed();
   }
   function draw() {
     clear(list);
+    const pending = missingControls(problem, {file,className,controls:file.guiForm?.controls || []});
+    summary.textContent = '필수 컨트롤 ' + (file.guiForm?.controls.length || 0) + '개' + (pending.length ? ' · 미등록 ' + pending.length + '개' : '');
+    if (pending.length) {
+      const repair = el('div','source-control-repair');
+      repair.append(el('strong','','테스트에서 사용 중인 미등록 컨트롤'), el('p','small-muted','코드에서 확인된 종류는 미리 선택했습니다. 종류를 확인하고 등록하세요.'));
+      const picks = [];
+      for (const item of pending) {
+        const line = el('div','source-required-row'), type = selectField([['','종류 선택'],...CONTROL_TYPES.map(t=>[t,t])],item.type);
+        type.setAttribute('aria-label',item.name+' 컨트롤 종류');
+        line.append(el('span','source-control-name',item.name),type); repair.append(line); picks.push({item,type});
+      }
+      repair.append(action('미등록 컨트롤 등록', async () => {
+        if (picks.some(p=>!ID.test(p.item.name)||!p.type.value)) { toast('모든 이름과 컨트롤 종류를 확인하세요. 텍스트 검색 방식은 테스트에서 실제 Name으로 변경해야 합니다.','error'); return; }
+        const current = file.guiForm?.controls || [];
+        if (current.length+picks.length>100) { toast('최대 100개까지 등록할 수 있습니다.','error'); return; }
+        if (!await confirmAction('테스트의 컨트롤을 필수로 등록할까요?', '등록', {detail:picks.map(p=>p.item.name+' ('+p.type.value+')').join('\n')})) return;
+        save([...current,...picks.map(p=>({name:p.item.name,type:p.type.value}))]); draw();
+      },'button primary compact','plus')); list.append(repair);
+    }
+    if (!file.guiForm?.controls.length && !pending.length) list.append(el('p','small-muted','등록된 필수 컨트롤이 없습니다.'));
     for (const control of file.guiForm?.controls || []) {
-      const row = el('div', 'row-buttons'), type = selectField(CONTROL_TYPES.map(t => [t, t]), control.type);
+      const row = el('div', 'source-required-row'), type = selectField(CONTROL_TYPES.map(t => [t, t]), control.type);
       const name = el('input', 'field-input'); name.value = control.name; name.setAttribute('aria-label', '필수 컨트롤 이름');
       type.setAttribute('aria-label', '필수 컨트롤 종류');
       name.addEventListener('change', () => {
@@ -73,7 +82,7 @@ export function renderRequiredControls(host, problem, file, changed) {
       }));
       list.append(row);
     }
-    const add = el('div', 'row-buttons'), type = selectField(CONTROL_TYPES.map(t => [t,t]), 'Button'), name = el('input', 'field-input');
+    const add = el('div', 'source-required-row source-required-add'), type = selectField(CONTROL_TYPES.map(t => [t,t]), 'Button'), name = el('input', 'field-input');
     name.placeholder = '예: btnSubmit'; name.setAttribute('aria-label', '추가할 컨트롤 이름');
     type.setAttribute('aria-label', '추가할 컨트롤 종류');
     add.append(type, name, action('컨트롤 추가', () => {
@@ -83,7 +92,7 @@ export function renderRequiredControls(host, problem, file, changed) {
     }, 'button subtle compact', 'plus'));
     list.append(add);
   }
-  draw(); host.append(section);
+  draw(); section.refreshRequiredControls = draw; host.append(section);
 }
 function compatible(type, action) {
   if (action === 'count') return ['ComboBox','ListBox','CheckedListBox','DataGridView','ListView'].includes(type);
@@ -100,7 +109,7 @@ export function renderGuiScenarioEditor(host, test, { changed, language, usesDb,
   test.steps ||= [];
   let forms = language === 'csharp' ? guiForms(problem) : [];
   const choices = [['', '폼 클래스 선택'], ...forms.map(f => [f.className, f.className])];
-  if (test.form && !choices.some(c => c[0] === test.form)) choices.push([test.form, test.form + ' (기존 설정)']);
+  if (test.form && !choices.some(c => c[0] === test.form)) choices.push([test.form, findGuiForm(problem,test.form)?.className || test.form + ' (미등록)']);
   const form = language === 'csharp' ? { wrap: el('label', 'field'), input: selectField(choices, test.form || '') } : labeled('창 클래스 (예: MemberFrame, view.MainFrame)', test.form || '');
   if (language === 'csharp') form.wrap.append(el('span', 'field-label', '폼 클래스'), form.input);
   form.input.spellcheck = false;
@@ -120,7 +129,7 @@ export function renderGuiScenarioEditor(host, test, { changed, language, usesDb,
     forms = language === 'csharp' ? guiForms(problem) : [];
     if (language === 'csharp') {
       const entries = [['', '폼 클래스 선택'], ...forms.map(f => [f.className, f.className])];
-      if (test.form && !entries.some(c => c[0] === test.form)) entries.push([test.form, test.form + ' (기존 설정)']);
+      if (test.form && !entries.some(c => c[0] === test.form)) entries.push([test.form, findGuiForm(problem,test.form)?.className || test.form + ' (미등록)']);
       clear(form.input);
       for (const [v, label] of entries) { const o = el('option', '', label); o.value = v; form.input.append(o); }
       form.input.value = test.form || '';
@@ -135,12 +144,14 @@ export function renderGuiScenarioEditor(host, test, { changed, language, usesDb,
       for (const [value, label, hint] of GUI_ACTIONS) { const o = el('option', '', label); o.value = value; o.title = hint; kind.append(o); }
       kind.value = step.action;
       kind.title = GUI_ACTIONS.find(a => a[0] === step.action)?.[2] || '';
-      const selected = forms.find(f => f.className === test.form || f.className.split('.').pop() === test.form);
+      const selected = findGuiForm(problem,test.form);
       const controls = selected?.controls || [];
       const candidates = step.action === 'formOpen' ? [['', '폼 선택'], ...forms.map(f => [f.className,f.className])] : [['', '컨트롤 선택'], ...controls.filter(c => compatible(c.type, step.action)).map(c => [c.name, c.name + ' (' + c.type + ')'])];
-      if (step.target && !candidates.some(c => c[0] === step.target)) candidates.push([step.target, step.target + ' (기존 설정)']);
+      const invalidTarget = needsTarget(step.action) && !!step.target && !candidates.some(c => c[0] === step.target);
+      if (invalidTarget) candidates.push([step.target, step.target + ' (미등록 또는 호환 불가)']);
       const target = language === 'csharp' ? selectField(candidates, step.target || '') : el('input', 'field-input code-input');
       target.value = step.target || ''; target.placeholder = needsTarget(step.action) ? 'txtName' : '(없음)'; target.disabled = !needsTarget(step.action);
+      if (language === 'csharp' && invalidTarget) { target.classList.add('source-unregistered'); target.title = '프로젝트 설정의 소스 파일에서 필수 컨트롤을 등록하거나 올바른 대상을 선택하세요.'; }
       target.spellcheck = false; target.setAttribute('aria-label', (index + 1) + '단계 컨트롤');
       const replies = [['', '기본 응답'], ['예', '예'], ['아니요', '아니요'], ['확인', '확인'], ['취소', '취소'], ...(language === 'csharp' ? [['retry','다시 시도'],['abort','중단'],['ignore','무시']] : [])];
       if (step.action === 'answer' && step.value && !replies.some(c => c[0] === step.value)) replies.push([step.value, step.value + ' (기존 응답)']);

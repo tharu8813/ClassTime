@@ -2952,3 +2952,28 @@ body.aia-applied::after {
 .project-tree .project-draggable-row :is(button, .project-file) { cursor:inherit; }
 .project-tree .project-draggable-row .project-row-add { cursor:pointer; }
 .project-tree .project-draggable-row .project-inline-name { cursor:text; user-select:text; }
+
+/* Source-file settings: one cohesive card per file, with responsive controls and compact rows. */
+.source-files-header,.source-file-header { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; min-width:0; }
+.source-file-list { display:grid; gap:10px; min-width:0; }
+.authoring-files .source-file-card { padding:12px; gap:10px; }
+.source-file-card .source-identity { flex:1 1 170px; }
+.source-file-card .source-controls { flex:0 1 auto; }
+.source-permissions { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; padding:8px 0; border-top:1px solid var(--border); }
+.source-permissions-label { font-size:11px; font-weight:600; opacity:.75; }
+.source-permission { display:inline-flex; align-items:center; gap:5px; font-size:12px; white-space:nowrap; }
+.source-permission input { flex:none; }
+.source-permission:has(input:disabled) { opacity:.65; }
+.source-required-controls { border-top:1px solid var(--border); padding-top:9px; min-width:0; }
+.source-required-summary { font-weight:600; cursor:pointer; padding:3px 0; }
+.source-required-controls > p { margin:6px 0 9px; overflow-wrap:anywhere; }
+.source-control-list { display:grid; gap:6px; min-width:0; }
+.source-required-row { display:grid; grid-template-columns:minmax(95px,.85fr) minmax(100px,1.15fr) auto; align-items:center; gap:6px; min-width:0; }
+.source-required-row > * { min-width:0; }
+.source-required-row .field-input { width:100%; box-sizing:border-box; }
+.source-control-name { overflow-wrap:anywhere; font-family:var(--mono,monospace); font-size:12px; }
+.source-control-repair { display:grid; gap:8px; border:1px solid var(--border); border-radius:var(--radius); padding:9px; }
+.source-control-repair p { margin:0; }
+.source-control-repair .source-required-row { grid-template-columns:minmax(90px,1fr) minmax(90px,1fr); }
+.source-unregistered { outline:1px solid #d69a43; outline-offset:-1px; }
+@container (max-width:360px) { .source-required-row { grid-template-columns:1fr 1fr; } .source-required-row > button { grid-column:1/-1; } .source-file-header .source-controls { width:100%; } }

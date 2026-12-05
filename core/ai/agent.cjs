@@ -16,6 +16,7 @@ const { routeMode, teacherSkills, fallbackSkills } = require('./skill-router.cjs
 const { createUsageTracker } = require('./context.cjs');
 const { normalizeWorkspace, resolveSettings } = require('../workspace.cjs');
 const { QUIZ_TYPES } = require('../quiz.cjs');
+const { isCsharpGui, registerScenarioControls } = require('../gui-requirements.mjs');
 const { SECTIONS, normalizeSections, parseMentions, focusProblem, sectionCaption } = require('./scope.cjs');
 
 const MODES = Object.freeze({ ask: '묻기', auto: '자동', always: '항상' });
@@ -252,13 +253,15 @@ function applyAction(workspace, action, { createdId, replaceLessonId } = {}) {
       }
       complete(problem);
       if (rawRef) attachReference(problem, rawRef);
+      if (isCsharpGui(problem, resolveSettings(w,lesson,problem).language)) registerScenarioControls(problem);
       place(lesson.problems, problem, action.index);
       summary = joinLabel(`문제 추가: "${problem.title}" → 수업 "${lesson.title}"`, savedNotes(problem, data));
       action.created = problem.id;
       break;
     }
     case 'update_problem': {
-      const { problem } = problemOf(w, action.problemId);
+      const { lesson, problem } = problemOf(w, action.problemId);
+      const previousFiles = problem.files || [];
       pickProblemFields(data);
       const rawRef = Object.hasOwn(data, 'referenceCode') ? data.referenceCode : undefined;
       check(rawRef === undefined || !QUIZ_TYPES.includes(data.type || problem.type), '퀴즈 문제에는 테스트 기준 코드를 넣을 수 없습니다.');
@@ -266,11 +269,16 @@ function applyAction(workspace, action, { createdId, replaceLessonId } = {}) {
         if (key === 'referenceCode') continue;
         if (key === 'settings') problem.settings = mergeSettings(problem.settings, value);
         else if (key === 'aiHelp') { if (value === true) problem.aiHelp = true; else delete problem.aiHelp; }
+        else if (key === 'files' && Array.isArray(value)) problem.files = value.map(file => {
+          const previous = previousFiles.find(f => (file.id && f.id === file.id) || f.path === file.path);
+          return previous ? { ...previous, ...structuredClone(file), id: previous.id } : structuredClone(file);
+        });
         else problem[key] = structuredClone(value);
       }
       if (QUIZ_TYPES.includes(problem.type)) { problem.files = []; problem.tests = []; delete problem.referenceCode; delete problem.deferredGrading; delete problem.projectFolders; delete problem.externalIde; delete problem.nugetPackages; problem.libraryIds = []; } else delete problem.quiz;
       complete(problem);
       if (rawRef !== undefined && !QUIZ_TYPES.includes(problem.type)) attachReference(problem, rawRef);
+      if (['tests','files','referenceCode','externalIde','settings'].some(key=>Object.hasOwn(data,key)) && isCsharpGui(problem, resolveSettings(w,lesson,problem).language)) registerScenarioControls(problem);
       summary = joinLabel(`문제 수정: "${problem.title}"`, savedNotes(problem, data));
       break;
     }
