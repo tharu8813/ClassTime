@@ -1,11 +1,13 @@
 'use strict';
 
+const { protectRequest } = require('./request-privacy.cjs');
 const IDLE_TIMEOUT_MS = 180_000;
 const GEMINI_IDLE_MS = 90_000;
 const GEMINI_TOTAL_MS = 240_000;
 const { PROVIDERS, safeDiagnostic } = require('./providers.cjs');
 
 async function runModel(service, target, request) {
+  request = protectRequest(request);
   const idle = new AbortController();
   const signal = request.signal ? AbortSignal.any([request.signal, idle.signal]) : idle.signal;
   signal.throwIfAborted();
