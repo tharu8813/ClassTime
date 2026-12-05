@@ -44,7 +44,7 @@ function parseHarnessOutput(stdout) {
     if (!line.startsWith('@@CT\t')) { if (line) other.push(line); continue; }
     const parts = line.split('\t');
     if (parts[1] === 'done') done = true;
-    else if (parts[1] === 'step' && parts.length >= 5) steps.set(Number(parts[2]), { ok: parts[3] === 'ok', message: unescape(parts.slice(4).join('\t')) });
+    else if (parts[1] === 'step' && parts.length >= 5) { const index = Number(parts[2]); if (steps.get(index)?.ok !== false || parts[3] !== 'ok') steps.set(index, { ok: parts[3] === 'ok', message: unescape(parts.slice(4).join('\t')) }); }
     else if (parts[1] === 'value' && parts.length >= 4) values.set(Number(parts[2]), unescape(parts.slice(3).join('\t')));
     else if (parts[1] === 'dialog' && parts.length >= 4) dialogs.push({ step: Number(parts[2]), text: unescape(parts.slice(3).join('\t')) });
   }
@@ -161,7 +161,7 @@ public final class GuiCheck {
         Object result = onEdt(i, answer, () -> {
           if (action.equals("message")) return null;
           if (action.equals("wait")) return null;
-          if (action.equals("close")) { root.dispose(); return null; }
+          if (action.equals("close")) { window.dispose(); return null; }
           return run(action, find(target), value);
         });
         if (action.equals("wait")) Thread.sleep(Math.max(0, Math.min(5000, Integer.parseInt(value))));
