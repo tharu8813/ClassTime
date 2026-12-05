@@ -24,7 +24,14 @@ Scope: only section 12 phase 4 of [SYSTEM_REVIEW_2026-12-06.md](SYSTEM_REVIEW_20
 - Run `node --test tests/shared-runtime-contract.test.cjs`, `npm test`, `npm run build:ui`. These are verification commands, not claimed results.
 - Existing real runtime, external IDE and role regression tests should run in CI; Windows runtime availability and skipped tests need separate confirmation.
 
+## Second increment: run and cache lifecycle
+- Serialized start/restart and stopAll per run-session manager; a previous session must finish before another can own its work folder. Canceled builds that reject report stopped, not infrastructure error.
+- Clear output batch and drain timers, detach data listeners before the terminal event, preserve decoder tail, and reject input/EOF after EOF or stop.
+- Serialized prepare/remove/clear per cache instance; atomically invalidate successful metadata before destructive rebuild and never mark aborted compilation successful. Cache key now includes library IDs and names as well as hashes (version 4 invalidates old caches).
+- Added `tests/runtime-lifecycle-contract.test.cjs`: concurrent restart, canceled build rejection, interrupted rebuild, and cache clear/prepare ordering using fake processes and compiler. Run `node --test tests/runtime-lifecycle-contract.test.cjs`.
+- Scope limit: cache mutations are serialized within one instance, not across separate processes; callers must protect the lifetime of launched programs. Real Windows process-tree termination still requires validation.
+
 ## Remaining
-- Full audit of role duplicates and legacy multi-runner, per-language compilation adapters, uniform typed contracts across IPC/renderer, interactive cancellation/cache concurrency and Windows process-tree cleanup.
+- Full audit of role duplicates and legacy multi-runner, per-language compilation adapters, uniform typed contracts across IPC/renderer, cross-process cache coordination, broader cancellation/IPC lifecycle review and Windows process-tree cleanup.
 - Full teacher/student/preview regression and real toolchain tests; do not mark phase 4 fully complete before verification.
 - Concurrent phase 1/2/5 changes can affect Java, external IDE or scoring modules. Review and reconcile on merge; do not overwrite their policies.
