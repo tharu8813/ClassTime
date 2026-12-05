@@ -40,6 +40,7 @@ class CSharpCompletionServer {
     this.root = path.join(userData, 'csharp-completion');
     this.references = [];
     this.useRuntimeReferences = true;
+    this.referenceWarning = '';
     this.dotnet = null;
     this.helper = null;
     this.helperBuild = null;
@@ -140,7 +141,7 @@ ${refs}
     this.dotnet = dotnet;
     if (context.libraries === undefined && context.nugetPackages === undefined) {
       if (!this.process || this.process.exitCode !== null) throw new Error('C# 자동완성 참조가 아직 설정되지 않았습니다.');
-      return { ready: true, referenceCount: this.references.length };
+      return { ready: true, referenceCount: this.references.length, warning: this.referenceWarning };
     }
     const libraries = context.libraries ?? [], nugetPackages = context.nugetPackages ?? [];
     await fs.mkdir(path.join(this.root, 'references'), { recursive: true });
@@ -168,8 +169,10 @@ ${refs}
     await this.ensureHelper(dotnet, sdkFramework);
     this.references = [...new Set(references)];
     this.useRuntimeReferences = frameworkReferences.length === 0;
+    this.referenceWarning = legacyFramework && !frameworkReferences.length
+      ? `${legacyFramework} 대상 팩을 찾지 못했습니다. Visual Studio에서 해당 .NET Framework 개발자 팩을 설치하세요.` : '';
     await this.startHelper();
-    return { ready: true, referenceCount: this.references.length };
+    return { ready: true, referenceCount: this.references.length, warning: this.referenceWarning };
   }
   async startHelper() {
     if (this.process && this.process.exitCode === null) return;
