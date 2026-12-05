@@ -80,3 +80,16 @@ node scripts/probe-clio-ollama.cjs qwen3.5:4b 11536
 - 3차 head의 CI는 별도 확인 필요. 실제 Windows 저장 실패/강제 종료/복원 시험은 미수행.
 - 기존 UI의 추정 토큰 표시 및 저장 이력 복원 흐름을 유지한다. 공급자별 실제 가격·월간 지출·비용 상한 UI와 OS 수준 CLI 격리는 미구현이다.
 - 상한 값은 실측 비용 데이터가 없는 상태에서 과도한 반복을 방지하기 위해 선택한 보수적 애플리케이션 기본값이며, 향후 실제 사용량에 따라 조정한다.
+
+## 4차 구현: CLI 활동 감시, 네이티브 Tool Calling 및 문맥 경계
+
+- 외부 CLI의 알려진 도구 실행 이벤트(명령 실행, 파일 변경, MCP 등)를 감지하면 요청을 중단하고 후속 출력은 버린다. 취소 직후 출력 및 프로세스 생성 도중 취소도 처리한다. Windows taskkill 실패 시 직접 종료를 재시도한다. 이 기능은 사후 감지 방어이며 도구 실행 이전 차단 또는 프로세스 트리/파일/네트워크 OS 격리를 보증하지 않는다.
+- Anthropic Messages API에 클라이언트 정의 도구의 전달 및 일반/스트리밍 응답을 추가한다. 스트리밍 JSON 조각을 모아 완료된 tool_use만 반환한다. 참고: https://platform.claude.com/docs/en/agents-and-tools/tool-use/fine-grained-tool-streaming 및 https://platform.claude.com/docs/en/api/http/messages .
+- 실제 도구 목록을 요청한 경우 공통 도구 제안의 이름, 중복 ID, 입력 JSON 객체 및 크기를 검사한다. 이는 JSON Schema 전체 검증 또는 실행 권한이 아니다. 기존 Clio JSON 도구 흐름과 역할·승인 검사를 유지하며 네이티브 도구를 자동 실행하지 않는다.
+- 학생 문제 제목, 설명, 코드 등 데이터 속 예약 태그를 이스케이프하여 문맥 경계 위조를 줄인다. 모델 수준의 프롬프트 인젝션 차단 보장은 아니다.
+- CLI 사용량은 지원 이벤트가 보고하는 경우에만 보존한다.
+- 회귀 테스트 4개 추가(Anthropic 일반/스트리밍, 도구 제안 검증, CLI 이벤트 인식, 문맥 태그 경계).
+
+### 남은 검증
+
+실제 Claude 및 CLI 4종 연결/버전별 이벤트, OS 권한 격리와 자식 프로세스 종료 검증, Ollama 실측은 수행하지 않았다. ChatGPT 계정과 Cloudflare의 네이티브 Tool Calling은 미지원 상태이며 도구 결과를 공급자로 다시 전달하는 공통 네이티브 루프도 남아 있다. 최신 CI 성공 전에는 완료로 처리하지 않는다.
