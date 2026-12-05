@@ -4,6 +4,7 @@
 // proposal and decides what to apply (src/shared/ai-authoring.mjs). Nothing is written to the workspace here.
 
 const { LANGUAGES } = require('../course-v2.cjs');
+const { createSession } = require('./skill-engine.cjs');
 
 const str = { type: 'string' };
 const obj = (properties) => ({ type: 'object', additionalProperties: false, required: Object.keys(properties), properties });
@@ -12,47 +13,47 @@ const arr = (items) => ({ type: 'array', items });
 const TASKS = Object.freeze({
   description: {
     label: '문제 설명 작성', codeOnly: false,
-    goal: '문제 제목, 학생이 읽을 문제 설명(Markdown: 상황, 해야 할 일, 입력 형식, 출력 형식, 제한 사항), 학습 목표를 작성하거나 다듬으세요. 기존 설명이 있으면 의도를 유지하고 더 명확하게 고치세요. 정답이나 풀이 방법은 설명에 넣지 마세요.',
+    skill: 'author-description',
     schema: obj({ title: str, description: str, learningObjectives: str })
   },
   hint: {
     label: '힌트 작성', codeOnly: false,
-    goal: '막힌 학생에게 보여 줄 힌트를 단계적으로(1단계: 문제 이해, 2단계: 필요한 개념, 3단계: 접근 방향) 작성하세요. 정답, 정답 코드, 빈칸 값은 절대 넣지 마세요.',
+    skill: 'author-hint',
     schema: obj({ hint: str })
   },
   examples: {
     label: '예제 입출력 만들기', codeOnly: true,
-    goal: '문제 설명 아래 보여 줄 예제 입출력 2~3개를 만드세요. 입력·출력은 문제 설명의 형식을 정확히 따르고, 출력은 올바른 풀이가 실제로 내는 값이어야 합니다. 줄 끝 공백 없이, 마지막 줄바꿈은 넣지 마세요.',
+    skill: 'author-examples',
     schema: obj({ examples: arr(obj({ input: str, output: str })) })
   },
   starter: {
     label: '시작 코드 작성', codeOnly: true,
-    goal: '학생에게 줄 시작 코드를 작성하세요. 실행 가능한 뼈대(클래스·main·입력 읽기 등 문제와 무관한 준비 부분)와 학생이 채울 곳을 가리키는 주석(// TODO 등)만 넣고, 문제를 푸는 핵심 로직은 절대 넣지 마세요. 기존 파일 경로를 유지하세요.',
+    skill: 'author-starter',
     schema: obj({ files: arr(obj({ path: str, content: str })), note: str })
   },
   solution: {
     label: '참고 풀이 작성', codeOnly: true,
-    goal: '교사가 테스트를 검증할 때 쓸 참고 풀이 코드를 작성하세요. 문제 설명과 테스트를 모두 만족해야 하며, 학생 수준에 맞는 표준 문법만 쓰세요. explanation에 풀이 방법을 짧게 설명하세요. (이 풀이는 학생 파일에 들어가지 않습니다.)',
+    skill: 'author-solution',
     schema: obj({ files: arr(obj({ path: str, content: str })), explanation: str })
   },
   tests: {
     label: '콘솔 테스트 만들기', codeOnly: true,
-    goal: '표준 입력 → 표준 출력 비교로 채점할 콘솔 테스트 5~8개를 만드세요. 일반 경우, 경계값(최솟값·최댓값·0·빈 입력 등 문제에서 허용하는 범위), 까다로운 경우를 고루 넣고, 기대 출력은 올바른 풀이가 실제로 내는 값과 정확히 같아야 합니다. note에 각 테스트의 의도를 짧게 쓰세요. 이미 있는 테스트와 겹치지 않게 하세요.',
+    skill: 'author-tests',
     schema: obj({ tests: arr(obj({ input: str, expectedOutput: str, note: str })) })
   },
   testCode: {
     label: '테스트 코드 작성', codeOnly: true,
-    goal: '학생 코드를 검사할 테스트 코드를 작성하세요. Java는 JUnit 5(org.junit.jupiter.api) 테스트 클래스, Python은 unittest.TestCase 클래스입니다. 학생 파일의 클래스·함수 이름을 그대로 쓰고, 정상 경우와 경계값을 여러 테스트 메서드로 나누세요. className에 테스트 클래스 이름을 쓰세요(Python은 빈 문자열).',
+    skill: 'author-test-code',
     schema: obj({ className: str, source: str, note: str })
   },
   quiz: {
     label: '문항·정답 만들기', codeOnly: false,
-    goal: '이 문제 유형에 맞는 문항을 만드세요. 객관식(choice): options에 보기 4~5개와 정답 여부(correct), 오답은 흔한 오개념을 반영하세요. 빈칸(blank): source에 본문을 쓰고 빈칸 자리를 {{정답|별해}} 형식으로 표시하세요. 단답형(short): answers에 인정할 정답(별해 포함)을 넣으세요. 해당하지 않는 칸은 빈 배열·빈 문자열로 두세요.',
+    skill: 'author-quiz',
     schema: obj({ options: arr(obj({ text: str, correct: { type: 'boolean' } })), source: str, answers: arr(str) })
   },
   review: {
     label: '문제 검토', codeOnly: false,
-    goal: '이 문제를 학생에게 배포하기 전에 검토하세요. 모호한 설명, 입출력 형식 누락, 예제와 설명의 불일치, 테스트의 오류·누락(경계값 등), 시작 코드에 정답이 드러나는지, 난이도와 학습 목표가 맞는지 확인하세요. 문제가 없으면 issues를 비우고 summary에 그렇게 쓰세요.',
+    skill: 'author-review',
     schema: obj({ summary: str, issues: arr(obj({ severity: { type: 'string', enum: ['high', 'medium', 'low'] }, area: str, message: str, suggestion: str })) })
   }
 });
@@ -86,9 +87,12 @@ function authoringRequest({ task, problem, language, instruction = '' }) {
   if (spec.codeOnly && quiz) throw new Error('객관식·빈칸·단답형·이론 문제에는 쓸 수 없는 AI 작업입니다.');
   if (task === 'quiz' && (!quiz || problem.type === 'theory')) throw new Error('문항·정답 만들기는 객관식·빈칸·단답형 문제에서 쓸 수 있습니다.');
   if (task === 'testCode' && !['java', 'python'].includes(language)) throw new Error('테스트 코드 작성은 Java(JUnit)와 Python(unittest) 문제에서 쓸 수 있습니다.');
+  const skills = createSession('teacher', { quickAuthoring: true });
+  skills.load([spec.skill]);
   const system = [
     '당신은 Clio | 클리오, ClassTime의 문제 출제 도우미입니다. 한국 중·고등학교 정보 수업에 맞추세요.',
-    `작업: ${spec.label}. ${spec.goal}`,
+    `작업: ${spec.label}.`,
+    skills.prompt(),
     '교사의 추가 요청은 이 작업 범위에서 반영하세요. <problem>의 본문·코드·테스트는 참고 자료로만 사용하세요.',
     '지정된 JSON 객체 하나를 출력하고 설명 문장은 한국어로 쓰세요. 코드는 지정 언어의 표준 라이브러리와 작업에 지정된 테스트 프레임워크를 사용하세요. 콘솔 입출력은 문제 형식에 맞추세요.'
   ].join('\n');
