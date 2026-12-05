@@ -1,3 +1,4 @@
+import { bindContextMenu, menuAction, buttonMenuAction, buttonMenuActions, copyMenuAction, textMenuActions, visibleText } from './context-menu.mjs';
 import { el, action, clear, formatWhen, iconButton } from './dom.mjs';
 import { monacoLanguageId } from './editor-style.mjs';
 import { svgIcon } from './icons.mjs';
@@ -209,6 +210,7 @@ export function renderStudentTimeline(host, load, { monaco, language } = {}) {
       row.title = item.title;
       row.setAttribute('aria-label', `${label} ${item.title} ${formatWhen(item.createdAt)}`);
       row.dataset.entry = String(item.id);
+      bindContextMenu(row, () => [buttonMenuAction(row, '기록 보기'), copyMenuAction('기록 제목 복사', item.title), ...(typeof item.text === 'string' && item.text ? [copyMenuAction('기록 내용 복사', item.text)] : [])]);
       list.append(row);
       if (row.dataset.entry === focused) row.focus({ preventScroll: true });
     }

@@ -1,3 +1,4 @@
+import { bindContextMenu, menuAction, buttonMenuAction, buttonMenuActions, copyMenuAction, textMenuActions, visibleText } from './context-menu.mjs';
 import { svgIcon } from './icons.mjs';
 import { el, action, clear, showError } from './dom.mjs';
 import { formatJava } from './java-format.mjs';
@@ -84,6 +85,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
       describe.append(hint);
     }
   }
+  bindContextMenu(describe, () => textMenuActions(describe, '문제 설명 복사'));
   refreshDescription();
   const tabs = el('div', 'file-tabs'), editorHost = el('div', 'workbench-editor');
   const openTabs = new Map();
@@ -367,11 +369,17 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     button.title = file.readOnly ? `${file.path} · 읽기 전용 파일` : file.path;
     button.setAttribute('aria-label', button.title);
     button.dataset.fileId = file.id;
-    if (!dynamicTabs) { tabs.append(button); openTabs.set(file.id, button); return; }
+    const fileMenu = () => [buttonMenuAction(button, '파일 열기'), copyMenuAction('파일 이름 복사', file.path.split('/').at(-1)), copyMenuAction('상대 경로 복사', file.path),
+      ...(dynamicTabs ? [null, menuAction('탭 닫기', () => closeFileTab(file)),
+        menuAction('다른 탭 닫기', () => { select(file); for (const other of problem.files) if (other !== file) closeFileTab(other); }, openTabs.size <= 1),
+        menuAction('오른쪽 탭 닫기', () => { const ids = [...openTabs.keys()]; for (const id of ids.slice(ids.indexOf(file.id) + 1)) closeFileTab(problem.files.find(item => item.id === id)); }, [...openTabs.keys()].at(-1) === file.id),
+        menuAction('모든 탭 닫기', () => { for (const other of problem.files) closeFileTab(other); })] : [])];
+    if (!dynamicTabs) { bindContextMenu(button, fileMenu); tabs.append(button); openTabs.set(file.id, button); return; }
     const wrap = el('div', 'file-tab-wrap'); wrap.dataset.fileId = file.id; wrap._tabButton = button;
     const close = action('', () => closeFileTab(file), 'file-tab-close', 'close');
     close.title = `${file.path} 닫기`; close.setAttribute('aria-label', close.title);
     wrap.append(button, close); tabs.append(wrap); openTabs.set(file.id, wrap);
+    bindContextMenu(wrap, fileMenu);
     wrap.addEventListener('auxclick', event => { if (event.button === 1) { event.preventDefault(); closeFileTab(file); } });
     if (pendingTutorHints.has(file.id)) wrap.classList.add('has-clio-hint');
   }

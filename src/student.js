@@ -1,6 +1,7 @@
 import { initializeEditor } from './shared/editor-bootstrap.mjs';
 import { api, showError } from './shared/dom.mjs';
 import './workspace.css';
+import './shared/context-menu.css';
 import { bootStudentWorkspace } from './student-workspace.mjs';
 import { showFirstRunWizard } from './shared/startup-wizard.mjs';
 
