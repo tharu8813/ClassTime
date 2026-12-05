@@ -43,6 +43,33 @@ test('문법 색은 언어 토큰에만 적용되고 편집기 옵션은 언어 
   assert.equal(editorOptionsFor(normalizeIdeSettings({ completion: false }), 'java').quickSuggestions, false);
 });
 
+test('Java는 Eclipse 색상을 기본으로 사용하고 사용자 색상과 다른 언어는 유지한다', async () => {
+  const { normalizeIdeSettings } = await import('../src/shared/ide-settings.mjs');
+  const { syntaxThemeRules, editorOptionsFor } = await import('../src/shared/editor-style.mjs');
+  const rules = (theme, languageStyles) => syntaxThemeRules(normalizeIdeSettings({ theme, languageStyles }));
+  const find = (all, token) => all.find(rule => rule.token === token);
+  const dark = rules('vs-dark'), light = rules('vs');
+  assert.deepEqual(find(dark, 'keyword.public.java'), { token: 'keyword.public.java', foreground: 'cc6c1d', fontStyle: '' });
+  assert.deepEqual(find(light, 'keyword.public.java'), { token: 'keyword.public.java', foreground: '7f0055', fontStyle: 'bold' });
+  assert.equal(find(dark, 'string.java').foreground, '17c6a3');
+  assert.equal(find(light, 'string.escape.java').foreground, '2a00ff');
+  assert.equal(find(light, 'comment.doc.java').foreground, '3f5fbf');
+  assert.equal(find(light, 'comment.java').foreground, '3f7f5f');
+  assert.equal(find(dark, 'number.hex.java').foreground, '6897bb');
+  assert.equal(find(dark, 'identifier.java').foreground, 'd9e8f7');
+  assert.equal(find(dark, 'annotation.java').fontStyle, 'italic');
+  assert.ok(dark.every(rule => rule.token.endsWith('.java')));
+  assert.ok(light.every(rule => rule.token.endsWith('.java')));
+  assert.deepEqual(rules('hc-black'), []);
+  const custom = rules('vs', { java: { keyword: '#123456', comment: '#112233' }, csharp: { keyword: '#abcdef' } });
+  assert.equal(find(custom, 'keyword.public.java').foreground, '123456');
+  assert.equal(find(custom, 'comment.doc.java').foreground, '112233');
+  assert.equal(find(custom, 'keyword.public.cs').foreground, 'abcdef');
+  const settings = normalizeIdeSettings({});
+  assert.equal(editorOptionsFor(settings, 'java').bracketPairColorization.enabled, false);
+  assert.equal(editorOptionsFor(settings, 'csharp').bracketPairColorization, undefined);
+});
+
 test('다른 언어 자동완성과 실시간 괄호·문자열 진단을 만든다', async () => {
   const { assistSuggestions, signatureHelp, syntaxDiagnostics } = await import('../src/language-assist.mjs');
   assert.ok(assistSuggestions('python', 'items.str').some(item => item.label.startsWith('strip')));
