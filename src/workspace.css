@@ -2087,6 +2087,10 @@ dialog.shake { animation: ct-shake 360ms ease-in-out; }
 .aia-tutor-context-summary { display: flex; align-items: baseline; gap: 8px; padding: 8px 10px; }
 .aia-tutor-context-label { color: var(--text-dim); font-size: 11px; }
 .aia-tutor-context-title { min-width: 0; overflow: hidden; color: var(--text-strong); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.aia-tutor-guidance { border-top: 1px solid var(--border); font-size: 12px; color: var(--text-dim); }
+.aia-tutor-guidance > summary { cursor: pointer; padding: 6px 10px; }
+.aia-tutor-guidance > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.aia-tutor-guidance-text { margin: 0 10px 8px; max-height: 120px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
 .aia-tutor-selection { display: flex; align-items: flex-start; gap: 8px; padding: 6px 8px 8px 10px; border-top: 1px solid var(--border); }
 .aia-tutor-selection[hidden] { display: none; }
 .aia-tutor-selection-text { display: grid; flex: 1; min-width: 0; gap: 2px; }
@@ -2659,11 +2663,6 @@ body.aia-applied::after {
   .ai-arrive-new, .ai-arrive-edited { animation: none; }
 }
 :root[data-reduced-motion="true"] .aia-applied-fx { display: none; }
-.ai-quick-title { margin: 12px 0 6px; }
-.ai-quick-asks { display: flex; flex-wrap: wrap; gap: 6px; }
-.ai-quick-ask { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; transition: border-color var(--motion) ease, transform var(--motion) var(--ease-out), background var(--motion) ease; }
-.ai-quick-ask:hover { border-color: #7c5cff88; background: var(--bg-hover); transform: translateY(-1px); }
-.ai-quick-ask svg { width: 13px; height: 13px; color: #8b7bff; }
 
 /* ---- UX polish -------------------------------------------------------------------------------- */
 /* An empty run console says what will appear there instead of showing a blank box. */

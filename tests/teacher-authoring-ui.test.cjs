@@ -74,6 +74,10 @@ test('교사 작업 화면 상단에 현재 수업과 문제 이름을 표시한
   await click(tab('클리오 AI'));
   assert.equal(category('ai').hidden, false);
   assert.ok(category('ai').find(node => node.textContent === '학생 AI 질문 허용 (교사 승인)'));
+  assert.equal(category('ai').find(node => node.className === 'ai-quick-asks'), undefined);
+  const guidance = category('ai').find(node => node.tag === 'label' && node.children[0]?.textContent === '추가 요청').children[1];
+  guidance.value = '개념부터 설명하세요.'; guidance.dispatchEvent(new Event('input'));
+  assert.equal(workspace.lessons[0].problems[0].aiTutorGuidance, '개념부터 설명하세요.');
   assert.equal(category('ai').find(node => node.textContent === '교사 전용 메모'), undefined);
   await click(tab('교사 메모'));
   assert.equal(category('ai').hidden, true);

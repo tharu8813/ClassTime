@@ -670,7 +670,7 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
     return item;
   };
   const tutorUsage = (tutor, item) => contextUsage.usage(tutor.history,
-    guard.tutorSystemPrompt(guard.tutorContext(item)));
+    guard.tutorSystemPrompt(guard.tutorContext(item), !['choice', 'blank', 'short', 'theory'].includes(item.problem.type) && !!item.files?.length, item.problem.aiTutorGuidance));
   ipcMain.handle('ai:tutor-open', (event, p) => {
     fromMain(event);
     const item = approved(String(p?.problemId || ''));
