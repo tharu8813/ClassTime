@@ -71,7 +71,7 @@ function createRunSessionManager({ cache, emit, getToolchains = () => ({}), runn
     const session = makeSession(randomUUID());
     current = session;
     session.done = run(session, request).catch(error => {
-      session.send('exit', { exitCode: null, reason: session.reason || 'error', ...(session.stopRequested ? {} : { message: error.message }), elapsedMs: Date.now() - session.startedAt });
+      session.send('exit', { exitCode: null, reason: session.reason || 'error', ...(session.reason && session.reason !== 'error' ? {} : { message: error.message }), elapsedMs: Date.now() - session.startedAt });
     }).finally(() => { session.state = 'finished'; session.flush(); });
     return { runId: session.runId };
   }
