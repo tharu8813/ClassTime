@@ -439,7 +439,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     if (session.conflicts?.some(c => c.problemId === selected)) properties.append(el('p', 'warning-note', '수업 업데이트 충돌이 있습니다. 작성한 코드를 보존했습니다.'));
     // Problems solved in Eclipse / Visual Studio: open the generated project; ClassTime's editor
     // stays read-only unless the teacher allowed editing here too.
-    let externalAvailability = null;
+    let externalAvailability = null, openExternalIde = null;
     if (external) {
       const acceptAvailability = result => {
         if (result.problemId === problem.id && result.availability) {
@@ -486,7 +486,8 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
             });
           }) }) });
       stopProjectSync = panel.stopSync;
-      toolActions.append(action('IDE 실행', () => panel.openIde(), 'button subtle full', 'play'));
+      openExternalIde = () => panel.openIde();
+      const openButton = action('IDE 실행', openExternalIde, 'button subtle full', 'play'); openButton.disabled = preview; toolActions.append(openButton);
       if (!problem.externalIde.editInClassTime) for (const file of problem.files) file.readOnly = true;
     }
     // The problem database (C4): explorer, query console and [DB 초기화] in the bottom "DB" panel.
@@ -761,7 +762,10 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     const feedbackHost = theory ? null : ide.editorArea;
     const resetButton = action('처음부터 다시 풀기', () => reopen(true), 'button subtle compact');
     toolActions.append(action('처음부터 다시 풀기', () => reopen(true), 'button subtle full'));
-    if (workbench?.toolbar) workbench.toolbar.append(resetButton);
+    if (workbench?.toolbar) {
+      if (openExternalIde) { const button = action('IDE 실행', openExternalIde, 'button subtle compact', 'play'); button.disabled = preview; workbench.toolbar.append(button); }
+      workbench.toolbar.append(resetButton);
+    }
     else if (quizAnswerHost) quizAnswerHost.prepend(resetButton);
     let overlay = null, lockedChildren = [];
     function setFeedback(mode) {
