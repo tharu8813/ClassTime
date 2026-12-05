@@ -43,6 +43,7 @@ function property(text, name) { return unxml(new RegExp(`<${name}>([^<]*)</${nam
  */
 function sanitizeCsproj(text, { name, framework }) {
   const warnings = [], items = [], packages = [];
+  const packageReferences = [...text.matchAll(/<PackageReference\b[^>]*>/gi)].map(match => unxml(/\bInclude\s*=\s*["']([^"']+)["']/i.exec(match[0])?.[1] || '?'));
   const assemblyName = /^[\p{L}\p{N}_.-]{1,100}$/u.test(property(text, 'AssemblyName')) ? property(text, 'AssemblyName') : name;
   const rootNamespace = /^[\p{L}_][\p{L}\p{N}_.]{0,200}$/u.test(property(text, 'RootNamespace')) ? property(text, 'RootNamespace') : name;
   const outputType = ['Exe', 'WinExe'].includes(property(text, 'OutputType')) ? property(text, 'OutputType') : 'WinExe';
@@ -58,7 +59,7 @@ function sanitizeCsproj(text, { name, framework }) {
       const hint = unxml(/<HintPath>([^<]*)<\/HintPath>/.exec(body)?.[1] || '').trim();
       if (hint) {
         const pkg = PACKAGE_HINT.exec(hint);
-        if (pkg) packages.push({ hint, id: pkg[1], version: pkg[2], file: pkg[3] });
+        if (pkg && pkg[3].split(/[\\/]+/).every(part => part && part !== '.' && part !== '..')) packages.push({ hint, id: pkg[1], version: pkg[2], file: pkg[3] });
         else if (!LOCAL_LIBRARY_HINT.test(hint)) {
           warnings.push(`참조 "${include}"의 DLL 위치(${hint})는 채점 빌드에서 쓰지 않습니다.`);
           continue;
@@ -99,12 +100,13 @@ ${groups}
   <Import Project="$(MSBuildToolsPath)\\Microsoft.CSharp.targets" />
 </Project>
 `;
-  return { csproj, assemblyName, outputType, packages, warnings };
+  return { csproj, assemblyName, outputType, packages, packageReferences, targetFramework, warnings };
 }
 
 /** NuGet DLLs referenced as ..\packages\<id>.<version>\lib\…: the project's own packages folder first, then the user cache. */
 function findPackage(pkg, { packageRoots = [], env = process.env } = {}) {
   const relative = pkg.file.split(/[\\/]+/);
+  if (!/^[\w.-]+$/.test(pkg.id) || !/^\d+(?:\.\d+){1,3}(?:-[\w.]+)?$/.test(pkg.version) || relative.some(part => !part || part === '.' || part === '..')) return null;
   const candidates = packageRoots.map(root => path.join(root, `${pkg.id}.${pkg.version}`, ...relative));
   const home = env.USERPROFILE || env.HOME;
   if (env.NUGET_PACKAGES) candidates.push(path.join(env.NUGET_PACKAGES, pkg.id.toLowerCase(), pkg.version.toLowerCase(), ...relative));
@@ -115,7 +117,7 @@ function findPackage(pkg, { packageRoots = [], env = process.env } = {}) {
 // ---------------------------------------------------------------- Java sources and main class
 function sourceFolders(files) {
   const classpath = files.find(file => file.path === '.classpath')?.content || '';
-  const folders = [...classpath.matchAll(/<classpathentry\b[^>]*\bkind="src"[^>]*\bpath="([^"]+)"/g)].map(m => unxml(m[1]).replace(/\\/g, '/').replace(/\/+$/, ''))
+  const folders = [...classpath.matchAll(/<classpathentry\b[^>]*>/g)].filter(m => /\bkind\s*=\s*['"]src['"]/.test(m[0])).map(m => unxml(/\bpath\s*=\s*['"]([^'"]+)['"]/.exec(m[0])?.[1] || '').replace(/\\/g, '/').replace(/\/+$/, ''))
     .filter(folder => folder && !folder.startsWith('/') && !folder.split('/').includes('..'));
   return folders.length ? folders : ['src'];
 }
@@ -124,7 +126,7 @@ function javaMainClasses(files, folders) {
   for (const file of files) {
     const folder = folders.find(f => file.path.startsWith(`${f}/`));
     if (!folder || !file.path.endsWith('.java') || !/\bstatic\s+void\s+main\s*\(/.test(file.content)) continue;
-    const pkg = /^\s*package\s+([\w.]+)\s*;/m.exec(file.content.replace(/\/\*[\s\S]*?\*\//g, ''))?.[1];
+    const pkg = /^\s*package\s+([\p{L}\p{N}_$.]+)\s*;/mu.exec(file.content.replace(/\/\*[\s\S]*?\*\//g, ''))?.[1];
     const simple = path.posix.basename(file.path, '.java');
     found.push(pkg ? `${pkg}.${simple}` : simple);
   }
@@ -205,12 +207,14 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
       const folders = sourceFolders(files);
       const sources = files.filter(file => file.path.endsWith('.java') && folders.some(f => file.path.startsWith(`${f}/`)));
       const libraries = [];
+      environment.dependencies = [];
       for (const id of problem.libraryIds || []) {
         const lib = workspace.libraries.find(item => item.id === id); if (!lib) return await dependencyFailure('배포된 JAR 라이브러리를 찾지 못했습니다: ' + id);
         const bytes = Buffer.from(lib.data, 'base64');
         if (createHash('sha256').update(bytes).digest('hex') !== lib.sha256) return await dependencyFailure('JAR 무결성 오류: ' + lib.name);
         const target = path.join(dir, 'classtime-lib', `${lib.id}.jar`); await fs.mkdir(path.dirname(target), { recursive: true }); await fs.writeFile(target, bytes);
         libraries.push(target);
+        environment.dependencies.push({ id: lib.id, name: lib.name, sha256: lib.sha256 });
       }
       if (!sources.length) compilation = { exitCode: 1, stdout: '', stderr: `${folders.join(', ')} 폴더에 Java 소스가 없습니다.` };
       else {
@@ -257,6 +261,12 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
         const clean = sanitizeCsproj(project.content, { name, framework });
         if (interactiveLaunch && clean.outputType !== 'Exe') throw new Error('콘솔 실행 파일(Exe) 프로젝트만 실시간 표준 입력을 지원합니다.');
         warnings.push(...clean.warnings);
+        environment.targetFramework = clean.targetFramework;
+        environment.dependencies = [];
+        if (clean.packageReferences.length || (problem.nugetPackages || []).length) {
+          const declared = [...new Set([...clean.packageReferences, ...(problem.nugetPackages || []).map(pkg => pkg.id)])];
+          return await dependencyFailure('PackageReference 채점용 오프라인 잠금 복원이 준비되지 않았습니다: ' + declared.join(', ') + '. 교사가 고정 DLL 참조를 배포하거나 채점 환경을 준비해야 합니다.');
+        }
         const projectDir = path.join(dir, ...path.posix.dirname(project.path).split('/').filter(part => part !== '.'));
         const csproj = path.join(dir, ...project.path.split('/'));
         await fs.writeFile(csproj, BOM + clean.csproj.replace(/\n/g, '\r\n'), 'utf8');
@@ -265,7 +275,10 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
           if (!found) return await dependencyFailure(`NuGet 패키지 ${pkg.id} ${pkg.version}을(를) 이 PC에서 찾지 못했습니다. 필요한 패키지를 준비한 뒤 다시 채점하세요.`);
           const target = path.resolve(projectDir, ...pkg.hint.split(/[\\/]+/));
           if (!target.startsWith(path.resolve(dir) + path.sep)) continue;
-          await fs.mkdir(path.dirname(target), { recursive: true }); await fs.copyFile(found, target);
+          await fs.mkdir(path.dirname(target), { recursive: true });
+          const bytes = await fs.readFile(found);
+          await fs.writeFile(target, bytes);
+          environment.dependencies.push({ id: pkg.id, version: pkg.version, file: pkg.file.replace(/\\/g, '/'), sha256: createHash('sha256').update(bytes).digest('hex') });
         }
         const built = await runBinary(msbuild, [csproj, '-nologo', '-v:minimal', '-nr:false', '-p:Configuration=Debug', '-p:Platform=AnyCPU',
           `-p:OutDir=${out}${path.sep}`, '-p:UseSharedCompilation=false', '-p:GenerateDocumentationFile=false'], dir, '', BUILD_LIMIT, signal);
