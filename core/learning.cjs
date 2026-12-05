@@ -22,7 +22,7 @@ function newSession(student, workspace, distribution) {
   });
   for (const lesson of session.workspace.lessons) lesson.problems.forEach((problem, index) => {
     const settings = resolveSettings(session.workspace, lesson, problem);
-    if (session.progress[problem.id].unlocked && settings.attemptLimit === 0 && settings.unlockOnExhaustion && lesson.problems[index + 1]) session.progress[lesson.problems[index + 1].id].unlocked = true;
+    if (session.progress[problem.id].unlocked && (problem.deferredGrading || (settings.attemptLimit === 0 && settings.unlockOnExhaustion)) && lesson.problems[index + 1]) session.progress[lesson.problems[index + 1].id].unlocked = true;
   });
   return session;
 }
@@ -69,12 +69,14 @@ function reopenProblem(session, problemId, reset = false) {
 }
 function availability(session, problemId) {
   const { problem, progress, settings } = locate(session, problemId);
+  if (problem.deferredGrading) return { remaining: 0, bonus: false, pending: false, canCheck: false };
   const remaining = problem.type === 'theory' ? Number(!progress.currentPassed) : Math.max(0, settings.attemptLimit - progress.used);
   const bonus = !remaining && progress.everPassed && progress.lastPassedHash !== sourceHash(solutionFiles(session, problem)) && !progress.bonusUsed;
   return { remaining, bonus, pending: progress.attempts.some(a => a.status === 'pending'), canCheck: progress.unlocked && (remaining > 0 || bonus) };
 }
 function checkMode(session, problemId) {
-  const { progress } = locate(session, problemId);
+  const { problem, progress } = locate(session, problemId);
+  assert(!problem.deferredGrading, '추후 채점 문제입니다. 소스 코드를 제출하세요.');
   const available = availability(session, problemId);
   assert(progress.unlocked, '아직 열리지 않은 문제입니다.');
   assert(!available.pending, '이미 정답 확인 중입니다.');
@@ -104,7 +106,12 @@ function finishAttempt(session, problemId, attemptId, result) {
   progress.needsCheck = progress.everPassed && !progress.currentPassed;
   const exhausted = settings.attemptLimit <= progress.used;
   const index = lesson.problems.indexOf(problem), next = lesson.problems[index + 1];
-  if (next && (result.passed || (exhausted && settings.unlockOnExhaustion))) session.progress[next.id].unlocked = true;
+  if (next && (result.passed || (exhausted && settings.unlockOnExhaustion))) {
+    for (let i = index + 1; i < lesson.problems.length; i++) {
+      const candidate = lesson.problems[i]; session.progress[candidate.id].unlocked = true;
+      if (!candidate.deferredGrading) break;
+    }
+  }
 }
 function recoverPending(session) {
   for (const lesson of session.workspace.lessons) for (const problem of lesson.problems) {
@@ -160,7 +167,7 @@ function updateSession(session, incoming, distribution) {
     const settings = resolveSettings(incoming, lesson, problem);
     const gradingKeys = ['language', 'javaVersion', 'partialCredit', 'comparison', 'passPercent', 'timeLimitMs', 'memoryMb', 'mainClass'];
     const libraries = (workspace, item) => (item.libraryIds || []).map(id => workspace.libraries.find(lib => lib.id === id)?.sha256);
-    const criteriaChanged = JSON.stringify(old.tests) !== JSON.stringify(problem.tests) || old.gradingVersion !== problem.gradingVersion
+    const criteriaChanged = !!old.deferredGrading !== !!problem.deferredGrading || JSON.stringify(old.tests) !== JSON.stringify(problem.tests) || old.gradingVersion !== problem.gradingVersion
       || old.type !== problem.type || JSON.stringify(old.quiz ?? null) !== JSON.stringify(problem.quiz ?? null) || old.points !== problem.points || gradingKeys.some(key => oldSettings[key] !== settings[key])
       || JSON.stringify(libraries(session.workspace, old)) !== JSON.stringify(libraries(incoming, problem));
     if (session.projects?.[problem.id]) fresh.projects[problem.id] = structuredClone(session.projects[problem.id]);
@@ -171,6 +178,9 @@ function updateSession(session, incoming, distribution) {
   }
   for (const problem of oldProblems.values()) fresh.archived.push({ problem, progress: session.progress[problem.id], files: sources(session, problem),
     settings: resolveSettings(session.workspace, session.workspace.lessons.find(l => l.problems.some(p => p.id === problem.id)), problem) });
+  for (const lesson of incoming.lessons) lesson.problems.forEach((problem, index) => {
+    if (problem.deferredGrading && fresh.progress[problem.id].unlocked && lesson.problems[index + 1]) fresh.progress[lesson.problems[index + 1].id].unlocked = true;
+  });
   fresh.selectedProblem = incoming.lessons.some(l => l.problems.some(p => p.id === session.selectedProblem)) ? session.selectedProblem : null;
   return fresh;
 }

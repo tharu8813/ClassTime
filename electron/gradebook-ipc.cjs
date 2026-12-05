@@ -42,7 +42,7 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
       try { authority = store.deployment(submission.manifest.metadata.distributionId, submission.manifest.metadata.distributionHash)?.workspace; } finally { store.close(); }
       version = submission.manifest.metadata.contentVersion ?? null;
     }
-    const result = await verifySubmission(submission, authority, { toolchains: getToolchains(), judgeExternal, databaseFor });
+    const result = await verifySubmission(submission, authority, { toolchains: getToolchains(), judgeExternal, databaseFor, currentCriteria });
     result.criteria = { mode: currentCriteria ? 'current' : 'distributed', version };
     result.previousScore = submission.score;
     withBook(filename, book => book.recordVerification(id, result)); return result;

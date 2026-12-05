@@ -52,7 +52,7 @@ function publicationIssues(workspace) {
         if (invalid) issue('tests', invalid);
       } else {
         if (!problem.files.length) issue('details', '시작 코드 파일 없음');
-        if (!problem.tests.length) issue('tests', '채점 테스트 없음');
+        if (!problem.tests.length && !problem.deferredGrading) issue('tests', '채점 테스트 없음');
       }
     }
   }

@@ -18,7 +18,7 @@ const statusLabel = status => STATUS_LABEL[status] || status;
 const statusTone = status => status === 'verified' ? 'success' : 'warn';
 const criteriaLabel = criteria => `${criteria.mode === 'current' ? '현재 문제' : '배포 당시'} 기준 · v${criteria.version ?? '미상'}`;
 const scoreLabel = score => Number.isFinite(score) ? `${score}점` : '미확정';
-const STATE = { correct: ['정답', 'success'], wrong: ['오답', 'danger'], unattempted: ['미풀이', ''], error: ['검증 불가', 'warn'] };
+const STATE = { correct: ['정답', 'success'], wrong: ['오답', 'danger'], unattempted: ['미풀이', ''], deferred: ['추후 채점', 'warn'], error: ['검증 불가', 'warn'] };
 const studentName = s => `${s.grade ? `${s.grade}학년 ` : ''}${s.className || '-'}반 ${s.number || '-'}번 ${s.name || ''}`.trim();
 const LANG = { java: 'java', py: 'python', c: 'cpp', cpp: 'cpp', h: 'cpp', hpp: 'cpp', cs: 'csharp', sql: 'sql', js: 'javascript', json: 'json', xml: 'xml' };
 const languageOf = path => LANG[String(path).split('.').pop().toLowerCase()] || 'plaintext';
