@@ -22,7 +22,7 @@ function lockedPackages(lockText, framework, declared) {
   const entries = new Map();
   for (const [id, entry] of Object.entries(group)) {
     if (!ID.test(id) || entries.has(id.toLowerCase()) || !VERSION.test(entry?.resolved || '') || !/^[A-Za-z0-9+/]{86}==$/.test(entry?.contentHash || '')) fail('잘못된 잠금 항목: ' + id);
-    entries.set(id.toLowerCase(), { id, ...entry });
+    entries.set(id.toLowerCase(), { ...entry, id });
   }
   const pending = [], seen = new Set(), result = [];
   for (const pkg of declared) {
@@ -87,7 +87,7 @@ function managedLibraries(bytes, framework, id) {
 async function resolveLockedNuget({ lockText, framework, declared, packageRoots, env }) {
   const entries = lockedPackages(lockText, framework, declared);
   const libraries = new Map(), dependencies = [];
-  let total = 0;
+  let total = 0, expanded = 0;
   for (const entry of entries) {
     const bytes = await archiveFor(entry, { packageRoots, env });
     total += bytes.length;
@@ -95,6 +95,8 @@ async function resolveLockedNuget({ lockText, framework, declared, packageRoots,
     const assets = managedLibraries(bytes, framework, entry.id);
     const files = [];
     for (const dll of assets) {
+      expanded += dll.bytes.length;
+      if (expanded > 150_000_000) fail('전체 DLL 크기 제한 초과');
       const hash = sha('sha256', dll.bytes, 'hex'), key = dll.name.toLowerCase();
       const previous = libraries.get(key);
       if (previous && previous.sha256 !== hash) fail('동일 DLL 이름에 다른 내용이 있습니다: ' + dll.name);
