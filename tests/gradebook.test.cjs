@@ -252,3 +252,21 @@ test('평가 모드에서는 정답 확인 이력 없이 시작 코드를 그대
   const result=await verifySubmission({...imported,id:'eval'},authority,{judge:async()=>({available:true,passed:true,score:20})});
   assert.equal(result.score,20);assert.equal(result.requiresIdentityConfirmation,true);
 });
+
+test('채점 도중 실행 환경 지문이 변경되면 점수를 확정하지 않는다',async()=>{
+  const {authority,imported}=fixture();let checks=0;
+  const result=await verifySubmission({...imported,id:'drift'},authority,{
+    gradingEnvironments:{p:{status:'recorded',fingerprint:'initial'}},
+    captureEnvironment:async()=>({fingerprint:++checks===1?'initial':'changed'}),
+    judge:async()=>({available:true,score:20,passed:true})
+  });
+  assert.equal(checks,2);assert.equal(result.score,null);assert.equal(result.status,'unavailable');assert.match(result.problems[0].error,/채점 중/);
+});
+test('현재 기준 평가 재채점도 기존 미확인 제출의 성적 반영을 제한한다',t=>{
+  const book=new Gradebook(':memory:');t.after(()=>book.close());
+  const {authority,imported}=fixture();book.add(imported,authority.id);
+  book.recordVerification(imported.manifest.id,{status:'verified',score:20,requiresIdentityConfirmation:true});
+  assert.equal(book.records()[0].scoreEligible,false);assert.equal(book.records()[0].official,false);
+  assert.equal(book.detail(imported.manifest.id).scoreEligible,false);
+  assert.equal(book.exportRows('all')[1][6],'');
+});

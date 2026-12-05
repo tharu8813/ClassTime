@@ -949,7 +949,19 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         })) return;
         await flushWorkspace();
         if (referenceCheck?.automatic) toast('완성 코드를 반복 채점하여 배포 기준을 확인합니다.', 'info');
-        await api.invoke('workspace:publish', { revision });
+        const published = await api.invoke('workspace:publish', { revision });
+        if (published?.environmentWarnings?.length) {
+          const warnings = published.environmentWarnings;
+          clear(publication);
+          publication.hidden = false;
+          publication.append(el('h3', '', '배포 완료 · 공식 채점 환경 기록 확인 필요'));
+          for (const warning of warnings) {
+            const title = w.lessons.flatMap(lesson=>lesson.problems).find(problem=>problem.id===warning.problemId)?.title || warning.problemId;
+            publication.append(el('p', 'warning-note', `${title} · ${warning.reason}`));
+          }
+          publication.append(el('p','small-muted','평가 문제의 실행 환경 지문을 기록하지 못한 경우 배포 당시 기준으로 공식 채점할 수 없습니다. 교사 PC의 실행 환경을 확인하세요.'));
+          toast(`실행 환경 지문 기록 실패 ${warnings.length}개 · 배포 후 확인 필요`, 'warn');
+        }
       } finally { publishing = false; }
     };
     const previewCurrent = async () => {

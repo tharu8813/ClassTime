@@ -126,7 +126,7 @@ export async function renderSubmissionReview(host, monaco, { id, history = null,
     host.append(reviewHeader(detail, tools));
     const s = detail.summary;
     host.append(metricGrid([
-      ['공식 점수', Number.isFinite(detail.score) ? `${detail.score}${s ? ` / ${s.maxScore}` : ''}점` : '미확정', '', 'chart'],
+      [detail.scoreEligible === false ? '채점 결과(성적 미반영)' : '공식 점수', Number.isFinite(detail.score) ? `${detail.score}${s ? ` / ${s.maxScore}` : ''}점` : '미확정', '', 'chart'],
       ['푼 문제', s ? `${s.attempted} / ${s.total}` : '—', '', 'file'],
       ['맞은 문제', s ? `${s.correct}` : '—', 'ok', 'checkCircle'],
       ['틀린 문제', s ? `${s.wrong}` : '—', s?.wrong ? 'warn' : '', 'warning']
@@ -223,7 +223,7 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
   for (const record of data.records) byStudent.get(record.studentId)?.push(record); // records arrive newest first
   // The submission that counts (core/gradebook.cjs records: the newest one signed with the student's key).
   const latestOf = id => byStudent.get(id)?.find(record => record.official) || null;
-  const scored = data.records.filter(record => !record.identityPending && record.signature !== 'key-changed' && Number.isFinite(record.score));
+  const scored = data.records.filter(record => record.scoreEligible !== false && Number.isFinite(record.score));
   const latestScored = data.students.map(s => latestOf(s.id)).filter(record => record && Number.isFinite(record.score));
   const average = latestScored.length ? Math.round(10 * latestScored.reduce((sum, r) => sum + r.score, 0) / latestScored.length) / 10 : null;
   const maxScore = problems.reduce((sum, p) => sum + (Number(p.points) || 0), 0);
@@ -475,7 +475,7 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
     rows.push({ profile: studentById.get(record.studentId) || record.profile, label: record.profile.name, record, kind: 'record', make: () => {
     const item = el('article', `result-card gradebook-record status-${record.status}`), summary = el('header', 'result-summary');
     summary.append(el('strong', '', `${record.profile.name} · 제출 ${record.sequence}`),
-      el('span', '', Number.isFinite(record.score) ? `${record.identityPending || record.signature === 'key-changed' ? '채점 결과(미반영)' : '공식'} ${record.score}점${record.summary ? ` / ${record.summary.maxScore}점` : ''}` : '점수 미확정'),
+      el('span', '', Number.isFinite(record.score) ? `${record.scoreEligible === false ? '채점 결과(미반영)' : '공식'} ${record.score}점${record.summary ? ` / ${record.summary.maxScore}점` : ''}` : '점수 미확정'),
       badge(statusLabel(record.status), statusTone(record.status)),
       badge(...(SIGNATURE[record.signature] || SIGNATURE.unsigned)),
       // Text aimed at an AI grader, or hidden control characters, in the student's work (core/ai-guard.cjs).

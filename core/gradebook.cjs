@@ -18,6 +18,16 @@ const keyHistory = student => Array.isArray(student?.keyHistory) ? student.keyHi
 const keyEvent = (student, action, publicKey) => [...keyHistory(student), { action, publicKey, at: new Date().toISOString() }];
 const revokedKey = (student, key) => keyHistory(student).some(event => event.action === 'revoked' && event.publicKey === key);
 const identityConfirmed = student => !!student?.publicKey && student.identityConfirmation?.publicKey === student.publicKey && student.identityConfirmation?.profile === identity(student);
+function submissionIdentity(student, stored, profile) {
+  const key = stored.signingPublicKey ?? stored.metadata?.student?.publicKey;
+  const signature = key ? (student?.publicKey === key && !revokedKey(student,key) ? 'signed' : 'key-changed')
+    : stored.signature === 'signed' && keyHistory(student).some(event=>event.action==='revoked') ? 'key-changed' : stored.signature || 'unsigned';
+  const confirmed = signature === 'signed' && !!key && identityConfirmed(student) && identity(profile) === identity(student);
+  const identityPending = stored.requiresIdentityConfirmation === true && !confirmed;
+  const scoreEligible = !!student && !identityPending && signature !== 'key-changed' &&
+    (signature === 'signed' || (!student.publicKey && !keyHistory(student).some(event=>event.action==='revoked')));
+  return {signature,identityPending,identityConfirmed:confirmed,scoreEligible};
+}
 
 class Gradebook {
   constructor(filename, { shared = false } = {}) {
@@ -95,20 +105,13 @@ class Gradebook {
         const latest = this.latestVerification(row.id);
         const session = JSON.parse(document), stored = JSON.parse(manifest);
         const student = students.get(row.studentId);
-        const key = stored.signingPublicKey ?? stored.metadata?.student?.publicKey;
-        const signature = key ? (student?.publicKey === key && !revokedKey(student, key) ? 'signed' : 'key-changed')
-          : stored.signature === 'signed' && keyHistory(student).some(event => event.action === 'revoked') ? 'key-changed' : stored.signature || 'unsigned';
-        const confirmed = signature === 'signed' && !!key && identityConfirmed(student) && identity(session.profile) === identity(student);
-        const identityPending = stored.requiresIdentityConfirmation === true && !confirmed;
-        return { ...row, profile: session.profile, signature, identityPending, identityConfirmed: confirmed, promptGuard: promptGuard(stored, session).length, summary: latest?.summary || null,
+        return { ...row, profile: session.profile, ...submissionIdentity(student,stored,session.profile), promptGuard: promptGuard(stored, session).length, summary: latest?.summary || null,
           criteria: latest?.criteria || null, previousScore: latest?.previousScore ?? null, scoreBreakdown: latest?.scoreBreakdown || null,
           problems: (latest?.problems || []).map(({ problemId, state, score, maxScore, error }) => ({ problemId, state: state || null, score, maxScore: maxScore ?? null, error: error || null })) };
       });
     const official = new Map();
     for (const record of records) {
-      if (!record.studentId || record.identityPending || record.signature === 'key-changed') continue;
-      const student = students.get(record.studentId);
-      if (record.signature !== 'signed' && (student?.publicKey || keyHistory(student).some(event => event.action === 'revoked'))) continue;
+      if (!record.studentId || !record.scoreEligible) continue;
       const chosen = official.get(record.studentId);
       if (!chosen || (chosen.signature !== 'signed' && record.signature === 'signed')) official.set(record.studentId, record);
     }
@@ -122,6 +125,8 @@ class Gradebook {
   /** Everything the teacher needs to look at one submission: the code per problem, the official result and the student's checks. */
   detail(id) {
     const submission = this.submission(id), verification = this.latestVerification(id), session = submission.session;
+    const student = this.students().find(item=>item.id===submission.student_id);
+    const eligibility = submissionIdentity(student,submission.manifest,session.profile);
     const results = new Map((verification?.problems || []).map(record => [record.problemId, record]));
     const lessons = session.workspace.lessons.map(lesson => ({ id: lesson.id, title: lesson.title, problems: lesson.problems.map(problem => {
       const record = results.get(problem.id), progress = session.progress?.[problem.id];
@@ -134,7 +139,7 @@ class Gradebook {
           score: attempt.result?.score ?? null, passed: !!attempt.result?.passed, files: attempt.files })) };
     }) }));
     return { id: submission.id, sequence: submission.sequence, receivedAt: submission.received_at, score: Number.isFinite(submission.score) ? submission.score : null,
-      status: submission.status, profile: session.profile, summary: verification?.summary || null, scoreBreakdown: verification?.scoreBreakdown || null, promptGuard: promptGuard(submission.manifest, session), lessons };
+      status: submission.status, profile: session.profile, ...eligibility, summary: verification?.summary || null, scoreBreakdown: verification?.scoreBreakdown || null, promptGuard: promptGuard(submission.manifest, session), lessons };
   }
   editStudent(raw) {
     const checked = require('./learning.cjs').profile(raw);
@@ -202,8 +207,7 @@ class Gradebook {
     const records = this.records();
     const status = { verified: '검증 완료', unavailable: '검증 불가', 'pending-verification': '검증 대기' };
     const row = (student, record) => {
-      const approved = student.status === 'approved' && record?.studentId === student.id && !record.identityPending && record.signature !== 'key-changed' &&
-        (record.signature === 'signed' || (!student.publicKey && !keyHistory(student).some(event=>event.action==='revoked')));
+      const approved = student.status === 'approved' && record?.studentId === student.id && record.scoreEligible;
       const sum = record?.summary;
       return [student.className, student.number, student.name, student.status === 'approved' ? '등록' : '미등록',
         record?.sequence ?? '', record?.receivedAt ?? '', approved && Number.isFinite(record.score) ? record.score : '',
@@ -223,10 +227,12 @@ class Gradebook {
     if (firstId === secondId) throw new Error('서로 다른 제출 두 개를 선택하세요.');
     const [first, second] = [this.submission(firstId), this.submission(secondId)].sort((a, b) => a.sequence - b.sequence);
     if (!first.student_id || first.student_id !== second.student_id) throw new Error('같은 학생의 제출 두 개를 선택하세요.');
+    const student = this.students().find(item=>item.id===first.student_id);
     const summary = submission => {
+      const eligible = submissionIdentity(student,submission.manifest,submission.session.profile).scoreEligible;
       const official = this.history(submission.id).find(v => v.status === 'verified' && Number.isFinite(v.score) && v.score === submission.score);
       return { id: submission.id, sequence: submission.sequence, receivedAt: submission.received_at,
-        score: Number.isFinite(submission.score) ? submission.score : null, status: submission.status,
+        score: eligible && Number.isFinite(submission.score) ? submission.score : null, status: submission.status,
         criteriaHash: official?.criteriaHash || null, runtime: official?.runtime || null };
     };
     const before = summary(first), after = summary(second);
@@ -337,10 +343,16 @@ async function verifySubmission(submission, authority, { toolchains = {}, signal
         // The official score re-runs every test in the teacher's authoritative problem.
         if (problem.tests.length) record.result = await grade({ ...base, tests: problem.tests });
         record.score = record.result?.available ? record.result.score : null;
+        if (record.environmentEvidence?.fingerprint && captureEnvironment && Number.isFinite(record.score)) {
+          const after = await captureEnvironment({workspace:authority,lesson,problem,settings:policy,toolchains:base.toolchains,files:external?base.files:null,cache:environmentCache});
+          if (after.fingerprint !== record.environmentEvidence.fingerprint) throw new Error('채점 중 실행 환경 또는 라이브러리가 변경되었습니다.');
+        }
         const environment = record.result?.runtime;
         if (pin && !environment) { record.score = null; record.error = '교사 배포 기준 실행 환경을 확인할 수 없습니다.'; }
         if (environment) {
-          record.runtime = { ...environment, ...(record.environmentEvidence?.fingerprint ? { fingerprint: record.environmentEvidence.fingerprint } : {}) };
+          record.runtime = { ...environment, ...(record.environmentEvidence?.fingerprint ? { fingerprint: record.environmentEvidence.fingerprint,
+            language: environment.language || record.environmentEvidence.language || policy.language,
+            version: environment.version || record.environmentEvidence.version || null } : {}) };
           if (pin && environment.version !== pin.version) {
             record.score = null;
             record.error = '실제 실행 환경이 교사 배포 기준과 다릅니다.';
@@ -352,7 +364,7 @@ async function verifySubmission(submission, authority, { toolchains = {}, signal
           }
         }
         if (record.score === null) record.error = record.error || record.result?.error || (problem.tests.length ? '테스트·배점·실행 환경을 확인하세요.' : '채점 테스트가 없습니다.');
-      } catch (failure) { record.error = failure.message; }
+      } catch (failure) { record.score = null; record.error = failure.message; }
     }
     if (error) { record.score = 0; record.state = 'wrong'; } // missing source or changed read-only file: 0 points, not a broken run
     else if (record.score === null) record.state = 'error';
