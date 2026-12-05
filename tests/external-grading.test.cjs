@@ -250,7 +250,7 @@ test('제출 파일에 프로젝트 스냅샷이 들어가고, 읽을 때 검사
 const CONNECTOR = 'C:\\Program Files (x86)\\MySQL\\Connector J 8.0\\mysql-connector-java-8.0.16.jar';
 const helper = path.resolve(__dirname, '..', 'native-bin', 'ClassTimeSandbox.exe');
 const toolchains = { jdk: JDK, sandboxHelper: helper, requireIsolation: true };
-const dialog = { showMessageBox: async () => ({ response: 1 }) };
+const dialog = { showMessageBox: async () => ({ response: 0 }) };
 
 async function realDb(t, engine, schema) {
   const { createDbClient } = require('../core/db/connection.cjs');
