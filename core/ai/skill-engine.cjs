@@ -3,6 +3,7 @@
 // workspace attachment, or user-authored skill as executable instructions.
 const fs = require('node:fs');
 const path = require('node:path');
+const { estimateTokens } = require('./context.cjs');
 const CATALOG = Object.freeze([
   {
     "id": "learning-guide",
@@ -100,6 +101,9 @@ const CATALOG = Object.freeze([
   }
 ].map(Object.freeze));
 const MAX_SKILLS = 8;
+const MAX_SKILL_TOKENS = 12000;
+const section = (id, spec) => '[Clio Skill: ' + id + ']\n' + spec.body;
+const skillTokens = entries => estimateTokens([...entries].map(([id, spec]) => section(id, spec)).join('\n\n'));
 const MARKER = '[[CLIO_SKILLS:';
 const cache = new Map();
 // Restricted YAML front matter for bundled immutable files. The catalog
@@ -146,7 +150,8 @@ function available(role, canFocus = true, quickAuthoring = false) {
   if (role !== 'teacher' && role !== 'student') throw new Error('Invalid Clio skill role');
   return CATALOG.filter(s => quickAuthoring ? role === 'teacher' && s.quickOnly : !s.quickOnly && (s.role === 'common' || (s.role === role && (role !== 'student' || canFocus))));
 }
-function createSession(role, { canFocus = true, quickAuthoring = false } = {}) {
+function createSession(role, { canFocus = true, quickAuthoring = false, maxSkillTokens = MAX_SKILL_TOKENS } = {}) {
+  if (!Number.isSafeInteger(maxSkillTokens) || maxSkillTokens < 1 || maxSkillTokens > MAX_SKILL_TOKENS) throw new Error('Invalid Skill token budget');
   const entries = available(role, canFocus, quickAuthoring);
   const allowed = new Map(entries.map(s => [s.id, s]));
   const loaded = new Map();
@@ -167,17 +172,20 @@ function createSession(role, { canFocus = true, quickAuthoring = false } = {}) {
           const spec = metadata(name);
           for (const dep of spec.dependencies) resolve(dep);
           visiting.delete(name);
-          pending.set(name, spec.body);
+          pending.set(name, spec);
         };
         try {
           resolve(id);
           if (loaded.size + pending.size > MAX_SKILLS) { rejected.push('Skill 한도 초과'); continue; }
-          for (const [name, body] of pending) { loaded.set(name, body); added.push(name); }
+          if (skillTokens([...loaded, ...pending]) > maxSkillTokens) { rejected.push('Skill 토큰 한도 초과'); continue; }
+          for (const [name, spec] of pending) { loaded.set(name, spec); added.push(name); }
         } catch { rejected.push('Skill 로드 실패: ' + id); }
       }
       return { added, rejected };
     },
-    prompt: () => [...loaded].map(([id, body]) => '[Clio Skill: ' + id + ']\n' + body).join('\n\n'),
+    prompt: () => [...loaded].map(([id, spec]) => section(id, spec)).join('\n\n'),
+    manifest: () => [...loaded].map(([id, spec]) => ({ id, version: spec.version, dependencies: [...spec.dependencies], estimatedTokens: estimateTokens(section(id, spec)) })),
+    usage: () => ({ estimatedTokens: skillTokens(loaded), budget: maxSkillTokens }),
     names: () => [...loaded.keys()]
   });
 }
