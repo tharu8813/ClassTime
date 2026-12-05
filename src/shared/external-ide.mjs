@@ -178,7 +178,7 @@ export function renderExternalIdeOptions(host, problem, { language, changed, rer
   section.append(el('h3', '', '외부 IDE 풀이'));
   const options = problem.externalIde ? { ...DEFAULTS, ...problem.externalIde, java: { ...DEFAULTS.java, ...problem.externalIde.java }, csharp: { ...DEFAULTS.csharp, ...problem.externalIde.csharp }, database: { ...DEFAULTS.database, ...problem.externalIde.database } } : structuredClone(DEFAULTS);
   const save = () => { problem.externalIde = structuredClone(options); changed(); };
-  const checkbox = (title, value, onChange) => { const f = labeled(title); f.input.type = 'checkbox'; f.input.checked = value; f.input.addEventListener('change', () => onChange(f.input.checked)); return f.wrap; };
+  const checkbox = (title, value, onChange, disabled = false) => { const f = labeled(title); f.input.type = 'checkbox'; f.input.checked = value; f.input.disabled = disabled; f.input.addEventListener('change', () => { if (!disabled) onChange(f.input.checked); }); return f.wrap; };
   const select = (title, value, choices, onChange) => {
     const field = el('label', 'field'); field.append(el('span', 'field-label', title)); const input = el('select', 'field-input');
     for (const [v, label] of choices) { const o = el('option', '', label); o.value = v; input.append(o); }
@@ -197,8 +197,7 @@ export function renderExternalIdeOptions(host, problem, { language, changed, rer
     // change cannot silently switch the problem to a different IDE.
     if (value) problem.settings.language = language;
     save(); rerender();
-  });
-  if (!supported && !options.enabled) toggle.querySelector('input').disabled = true;
+  }, !supported && !options.enabled);
   section.append(toggle);
   if (!supported) {
     section.append(el('p', 'small-muted', '외부 IDE 풀이는 Java(Eclipse)와 C#(Visual Studio) 문제에서만 사용할 수 있습니다. 문제 언어를 먼저 변경하세요.'));
@@ -224,7 +223,8 @@ export function renderExternalIdeOptions(host, problem, { language, changed, rer
       el('p', 'small-muted', 'mysql-connector-j 같은 라이브러리는 "소스 파일 관리 › JAR 연결"로 넣으면 프로젝트의 lib 폴더와 빌드 경로에 들어갑니다.'));
   } else {
     section.append(select('.NET Framework', options.csharp.framework, [['v4.7.2', '4.7.2 (대회)'], ['v4.8', '4.8'], ['v4.8.1', '4.8.1']], value => { options.csharp.framework = value; save(); }),
-      select('EF 모델', options.csharp.efModel, [['student', '학생이 직접 생성 (ADO.NET 엔티티 데이터 모델 마법사)'], ['provided', '미리 만들어 제공 (소스 파일에 포함)']], value => { options.csharp.efModel = value; save(); }),
+      select('EF 모델', options.csharp.efModel, [['student', '학생이 직접 생성 (ADO.NET 엔티티 데이터 모델 마법사)'], ['provided', '교사가 준비한 모델 파일 제공']], value => { options.csharp.efModel = value; save(); rerender(); }),
+      el('p', 'small-muted', options.csharp.efModel === 'provided' ? '이 옵션은 모델을 자동 생성하지 않습니다. 모델과 생성된 C# 소스, 연결 설정, 필요한 라이브러리를 준비하고 Visual Studio에서 빌드·채점을 확인하세요.' : '학생은 Visual Studio에서 데이터 모델을 직접 생성합니다.'),
       el('p', 'small-muted', '소스 파일이 없으면 Visual Studio용 .NET Framework 데스크톱 앱 기본 템플릿(Program.cs, Form1)을 만듭니다. 같은 경로의 파일을 추가하면 교사 파일이 우선합니다.'));
   }
   section.append(select('사용할 DB', options.database.engine, [['none', '사용 안 함'], ['mysql', 'MySQL (localhost:3306)'], ['mssql', 'MSSQL (.\\SQLEXPRESS)']], async value => {
