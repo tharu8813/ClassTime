@@ -1,5 +1,5 @@
 import { bindContextMenu, menuAction, buttonMenuAction, buttonMenuActions, copyMenuAction, textMenuActions, visibleText } from './context-menu.mjs';
-import { el, clear, showError, iconButton, appendAppBrand } from './dom.mjs';
+import { el, clear, showError, iconButton, appendAppBrand, createToastHost } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 import { readIdeSettings, writeIdeSettings, applyIdeChrome, matchesShortcut, PANEL_TABS, SIDE_VIEWS, watchIdeSettings, syncWindowChrome } from './ide-settings.mjs';
 import { openAppSettings } from './app-settings.mjs';
@@ -117,8 +117,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
   titlebar.append(brand, menubar, titleCenter, titleActions);
   const navigation = el('div', 'ide-navigation');
 
-  const toasts = el('div', 'toast-host');
-  toasts.id = 'toast-host';
+  const toasts = createToastHost();
 
   const body = el('div', 'ide-body');
   const activityBar = el('div', 'ide-activitybar');

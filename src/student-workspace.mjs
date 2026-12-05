@@ -977,7 +977,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       ] },
       ...(!theory ? [{ label: '실행', icon: 'play', items: [
         { label: '코드 실행', icon: 'play', shortcut: readIdeSettings().shortcuts.run, run: () => execute(false) },
-        { label: '답안 확인', icon: 'check', shortcut: readIdeSettings().shortcuts.check, run: () => execute(true) },
+        { label: '정답 확인', icon: 'check', disabled: !!problem.deferredGrading, shortcut: readIdeSettings().shortcuts.check, run: () => execute(true) },
         { label: '처음부터 다시 풀기…', run: () => reopen(true) },
         ...(runConsole?.supportsRebuild ? [{ label: '다시 빌드 후 실행', shortcut: 'Ctrl+F5', run: () => { if (busy || session.progress[problemId].currentPassed) return; ide.showPanelTab('console'); runConsole.run({ rebuild: true }); } }] : []),
         { label: '실행 중지', icon: 'stop', shortcut: readIdeSettings().shortcuts.stop, run: () => runConsole?.running ? runConsole.stop() : api.invoke('student:stop') },

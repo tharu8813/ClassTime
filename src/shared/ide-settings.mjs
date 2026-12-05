@@ -1,4 +1,4 @@
-export const IDE_DEFAULTS = Object.freeze({ theme: 'vs-dark', fontSize: 14, minimap: false, lineNumbers: true,
+export const IDE_DEFAULTS = Object.freeze({ theme: 'vs-dark', uiTextSize: 'normal', fontSize: 14, minimap: false, lineNumbers: true,
   fontFamily: 'cascadia', accent: 'blue', autoIndent: true, completion: true, teacherStart: 'workspace', studentStart: 'home',
   panelSide: 'left', descriptionView: 'split', reducedMotion: false, sidebarWidth: 285, aiPanelWidth: 380, statementWidth: null, outputHeight: 210, testsPaneWidth: 420,
   sidebarCollapsed: false, panelCollapsed: false, activePanelTab: 'console', activeView: 'explorer',
@@ -120,6 +120,7 @@ export function normalizeIdeSettings(s = {}) {
   let shortcuts; try { shortcuts = validateShortcuts({ ...IDE_DEFAULTS.shortcuts, ...s.shortcuts }); } catch { shortcuts = { ...IDE_DEFAULTS.shortcuts }; }
   const completionOptions = normalizeCompletionOptions(s);
   return { ...IDE_DEFAULTS, shortcuts, theme: ['vs-dark', 'vs', 'hc-black'].includes(s.theme) ? s.theme : IDE_DEFAULTS.theme,
+    uiTextSize: ['compact', 'normal', 'large'].includes(s.uiTextSize) ? s.uiTextSize : 'normal',
     fontSize: Number.isInteger(s.fontSize) && s.fontSize >= 10 && s.fontSize <= 32 ? s.fontSize : 14,
     fontFamily: Object.hasOwn(FONT_FAMILIES, s.fontFamily) ? s.fontFamily : 'cascadia',
     accent: ['blue', 'green', 'orange'].includes(s.accent) ? s.accent : 'blue', autoIndent: s.autoIndent !== false,
@@ -157,6 +158,7 @@ export function applyIdeChrome(settings) {
   root.dataset.reducedMotion = String(settings.reducedMotion);
   root.dataset.theme = settings.theme === 'vs' ? 'light' : settings.theme === 'hc-black' ? 'contrast' : 'dark';
   root.dataset.accent = settings.accent || 'blue';
+  root.dataset.uiTextSize = ['compact', 'normal', 'large'].includes(settings.uiTextSize) ? settings.uiTextSize : 'normal';
   syncWindowChrome();
 }
 

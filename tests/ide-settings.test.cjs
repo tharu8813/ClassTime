@@ -42,3 +42,13 @@ test('확장 개인 설정은 허용값만 저장하고 변경 통지를 프로�
   global.classtimeSettingsScope = 'test-b'; writeIdeSettings({ ...readIdeSettings(), accent: 'orange' }); assert.equal(notifications, 1);
   unsubscribe(); global.classtimeSettingsScope = 'test-a'; writeIdeSettings(readIdeSettings()); assert.equal(notifications, 1);
 });
+
+ test('UI text size is normalized independently of code font size', async () => {
+  const { normalizeIdeSettings } = await import('../src/shared/ide-settings.mjs');
+  assert.equal(normalizeIdeSettings({}).uiTextSize, 'normal');
+  assert.equal(normalizeIdeSettings({ uiTextSize: 'invalid' }).uiTextSize, 'normal');
+  assert.equal(normalizeIdeSettings({ uiTextSize: 'compact' }).uiTextSize, 'compact');
+  const large = normalizeIdeSettings({ uiTextSize: 'large', fontSize: 18 });
+  assert.equal(large.uiTextSize, 'large');
+  assert.equal(large.fontSize, 18);
+});

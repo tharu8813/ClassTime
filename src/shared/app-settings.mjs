@@ -162,6 +162,7 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
   const look = card(appearance, '화면');
   choice(look, 'theme', '테마', [['vs-dark', '어둡게'], ['vs', '밝게'], ['hc-black', '고대비']]);
   choice(look, 'accent', '강조색', [['blue', '파랑'], ['green', '초록'], ['orange', '주황']], { swatch: true });
+  select(look, 'uiTextSize', '화면 글자 크기', '공통 UI 글자 크기입니다. 코드 편집기 글꼴은 아래에서 따로 설정합니다.', [['compact', '작게'], ['normal', '기본'], ['large', '크게']]);
   toggle(look, 'reducedMotion', '애니메이션 줄이기', '화면 전환과 알림 움직임을 끕니다.');
   const editor = card(appearance, '코드 편집기');
   const family = select(editor, 'fontFamily', '코드 글꼴', '설치되지 않은 글꼴은 Consolas로 표시합니다.', [['cascadia', 'Cascadia Code'], ['consolas', 'Consolas'], ['d2coding', 'D2Coding']]);
