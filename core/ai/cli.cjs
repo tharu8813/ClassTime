@@ -33,12 +33,13 @@ function promptText({ system, messages, schema }) {
 }
 
 function textFromEvent(provider, event) {
+  if (!event || typeof event !== 'object') return '';
   if (provider === 'claude-code-cli') {
     const item = event.type === 'stream_event' ? event.event : event;
     if (item?.type === 'content_block_delta' && item.delta?.type === 'text_delta') return item.delta.text;
     if (event.type === 'result' && typeof event.result === 'string') return event.result;
     if (event.type === 'assistant') {
-      return (event.message?.content || []).filter(block => block.type === 'text').map(block => block.text).join('');
+      return (Array.isArray(event.message?.content) ? event.message.content : []).filter(block => block.type === 'text').map(block => block.text).join('');
     }
     return '';
   }
@@ -58,11 +59,11 @@ function unexpectedToolEvent(provider, event) {
   if (provider === 'claude-code-cli') {
     const item = event.type === 'stream_event' ? event.event : event;
     return item?.content_block?.type === 'tool_use' ||
-      (event.type === 'assistant' && (event.message?.content || []).some(block => block.type === 'tool_use'));
+      (event.type === 'assistant' && (Array.isArray(event.message?.content) ? event.message.content : []).some(block => block.type === 'tool_use'));
   }
   if (provider === 'codex-cli') return ['command_execution', 'file_change', 'mcp_tool_call', 'web_search', 'collab_tool_call'].includes(event.item?.type);
   if (provider === 'gemini-cli') return ['tool_use', 'tool_result'].includes(event.type);
-  if (provider === 'github-copilot-cli') return /^tool\.(execution|call)(\.|$)/.test(event.type || '');
+  if (provider === 'github-copilot-cli') return /^tool\.(execution|call)([._]|$)/.test(event.type || '');
   return false;
 }
 
@@ -158,7 +159,6 @@ async function complete({ provider, model, effort, system, messages, schema = nu
         return;
       }
       signal?.addEventListener('abort', abort, { once: true });
-      if (signal?.aborted) { abort(); return; }
       timer = setTimeout(() => {
         stopChild(child, platform);
         finish(new Error(`${command.label} 응답 시간이 초과되었습니다.`));
@@ -202,6 +202,7 @@ async function complete({ provider, model, effort, system, messages, schema = nu
       child.stdin.on('error', error => {
         if (error.code !== 'EPIPE' && !settled) { stopChild(child, platform); finish(error); }
       });
+      if (signal?.aborted) { abort(); return; }
       child.stdin.end(prompt);
     });
   } finally {
