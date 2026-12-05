@@ -423,3 +423,30 @@ test('없는 배포 JAR와 NuGet DLL은 학생 오답이 아닌 환경 오류로
   assert.equal(result.score, null);
   assert.match(result.error, /NuGet 패키지/);
 });
+
+test('IDE synchronization accepts UTF-16 source/config files and normalizes XML encoding', async t => {
+  const root = temp(t, 'ct-sync-utf16-');
+  const le = Buffer.concat([Buffer.from([255, 254]), Buffer.from('class Example { string name = "한글"; }\r\n', 'utf16le')]);
+  const be = Buffer.concat([Buffer.from([254, 255]), Buffer.from('<?xml version="1.0" encoding="utf-16"?><configuration/>', 'utf16le').swap16()]);
+  fs.writeFileSync(path.join(root, 'Example.cs'), le);
+  fs.writeFileSync(path.join(root, 'App.config'), be);
+  const scan = await collectProject(root);
+  assert.deepEqual(scan.skipped, []);
+  assert.equal(scan.files.find(f => f.path === 'Example.cs').content, 'class Example { string name = "한글"; }\n');
+  assert.equal(scan.files.find(f => f.path === 'App.config').content, '<?xml version="1.0" encoding="utf-8"?><configuration/>');
+});
+
+test('Eclipse source folders accept reordered attributes and Unicode Java package names', () => {
+  const files = [{ path: '.classpath', content: '<classpath><classpathentry path="src" kind="src"/><classpathentry kind="src" path="gen"/></classpath>' },
+    { path: 'src/학교/Main.java', content: 'package 학교; public class Main { public static void main(String[] a) {} }' }];
+  const folders = sourceFolders(files);
+  assert.deepEqual(folders, ['src', 'gen']);
+  assert.deepEqual(javaMainClasses(files, folders), ['학교.Main']);
+});
+
+test('Linux project synchronization rejects paths that collide on Windows', { skip: process.platform !== 'linux' }, async t => {
+  const root = temp(t, 'ct-sync-case-');
+  write(root, 'src/Main.java', 'class Main {}');
+  write(root, 'src/main.java', 'class main {}');
+  await assert.rejects(collectProject(root), /이름이 충돌/);
+});
