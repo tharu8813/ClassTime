@@ -153,7 +153,7 @@ export function renderExternalIdePanel(host, { problem, language, open, disabled
   const box = el('section', 'test-card external-ide-panel');
   const ide = IDE_LABEL[language] || '외부 IDE';
   box.append(el('h4', '', `${ide}에서 풀기`),
-    el('p', 'small-muted', `이 문제는 대회와 같이 ${ide}에서 풉니다.${problem.externalIde.editInClassTime ? ' ClassTime 편집기로도 수정할 수 있습니다.' : ' ClassTime 편집기는 읽기 전용입니다.'}`));
+    el('p', 'small-muted', `이 문제는 ${ide}에서 풉니다.${problem.externalIde.editInClassTime ? ' ClassTime 편집기로도 수정할 수 있습니다.' : ' ClassTime 편집기는 읽기 전용입니다.'}`));
   const result = el('div', 'external-ide-result');
   const button = action(`${ide}에서 열기`, async () => {
     button.disabled = true;
@@ -175,7 +175,7 @@ export function renderExternalIdePanel(host, { problem, language, open, disabled
 /** Teacher: the option and its sub-options in the problem properties. */
 export function renderExternalIdeOptions(host, problem, { language, changed, rerender, preview }) {
   const section = el('section', 'test-card external-ide-options');
-  section.append(el('h3', '', '외부 IDE 풀이 (Eclipse · Visual Studio)'));
+  section.append(el('h3', '', '외부 IDE 풀이'));
   const options = problem.externalIde ? { ...DEFAULTS, ...problem.externalIde, java: { ...DEFAULTS.java, ...problem.externalIde.java }, csharp: { ...DEFAULTS.csharp, ...problem.externalIde.csharp }, database: { ...DEFAULTS.database, ...problem.externalIde.database } } : structuredClone(DEFAULTS);
   const save = () => { problem.externalIde = structuredClone(options); changed(); };
   const checkbox = (title, value, onChange) => { const f = labeled(title); f.input.type = 'checkbox'; f.input.checked = value; f.input.addEventListener('change', () => onChange(f.input.checked)); return f.wrap; };
@@ -189,17 +189,27 @@ export function renderExternalIdeOptions(host, problem, { language, changed, rer
     });
     field.append(input); return field;
   };
-  section.append(checkbox('외부 IDE로 풀이 허용', options.enabled, value => {
+  const supported = Object.hasOwn(IDE_LABEL, language);
+  const toggle = checkbox('외부 IDE로 풀이 허용', options.enabled, value => {
+    if (value && !supported) return;
     options.enabled = value;
-    if (value && !['java', 'csharp'].includes(language)) problem.settings.language = 'java';
+    // Keep the selected language explicit when enabling an IDE so a later workspace default
+    // change cannot silently switch the problem to a different IDE.
+    if (value) problem.settings.language = language;
     save(); rerender();
-  }));
-  if (!options.enabled) {
-    section.append(el('p', 'small-muted', '켜면 학생은 Java 문제를 Eclipse, C# 문제를 Visual Studio에서 풉니다. ClassTime이 대회 형식의 프로젝트를 만들어 줍니다.'));
+  });
+  if (!supported && !options.enabled) toggle.querySelector('input').disabled = true;
+  section.append(toggle);
+  if (!supported) {
+    section.append(el('p', 'small-muted', '외부 IDE 풀이는 Java(Eclipse)와 C#(Visual Studio) 문제에서만 사용할 수 있습니다. 문제 언어를 먼저 변경하세요.'));
     host.append(section); return section;
   }
-  const lang = ['java', 'csharp'].includes(language) ? language : 'java';
-  section.append(select('IDE · 언어', lang, [['java', 'Eclipse · Java (Swing)'], ['csharp', 'Visual Studio · C# (WinForms)']], value => { problem.settings.language = value; changed(); rerender(); }));
+  const lang = language, ideName = IDE_LABEL[lang];
+  section.append(el('p', 'small-muted external-ide-assignment', `사용 IDE: ${ideName} · ${lang === 'java' ? 'Java' : 'C#'} (문제 언어에 따라 자동 지정)`));
+  if (!options.enabled) {
+    section.append(el('p', 'small-muted', `켜면 학생은 ${ideName}에서 문제를 풉니다. ClassTime이 프로젝트를 자동으로 준비합니다.`));
+    host.append(section); return section;
+  }
   const name = labeled('프로젝트 이름 · 빈 값은 문제 제목', options.projectName);
   name.input.maxLength = 64;
   name.input.addEventListener('change', () => {
@@ -215,7 +225,7 @@ export function renderExternalIdeOptions(host, problem, { language, changed, rer
   } else {
     section.append(select('.NET Framework', options.csharp.framework, [['v4.7.2', '4.7.2 (대회)'], ['v4.8', '4.8'], ['v4.8.1', '4.8.1']], value => { options.csharp.framework = value; save(); }),
       select('EF 모델', options.csharp.efModel, [['student', '학생이 직접 생성 (ADO.NET 엔티티 데이터 모델 마법사)'], ['provided', '미리 만들어 제공 (소스 파일에 포함)']], value => { options.csharp.efModel = value; save(); }),
-      el('p', 'small-muted', '소스 파일이 없으면 Visual Studio의 Windows Forms 앱(.NET Framework) 기본 템플릿(Program.cs, Form1)을 만듭니다. 같은 경로의 파일을 추가하면 교사 파일이 우선합니다.'));
+      el('p', 'small-muted', '소스 파일이 없으면 Visual Studio용 .NET Framework 데스크톱 앱 기본 템플릿(Program.cs, Form1)을 만듭니다. 같은 경로의 파일을 추가하면 교사 파일이 우선합니다.'));
   }
   section.append(select('사용할 DB', options.database.engine, [['none', '사용 안 함'], ['mysql', 'MySQL (localhost:3306)'], ['mssql', 'MSSQL (.\\SQLEXPRESS)']], async value => {
     // The structure was read from one server type; another engine needs its own definition.
