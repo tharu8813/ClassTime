@@ -2,6 +2,7 @@ import { bindContextMenu, menuAction, buttonMenuAction, buttonMenuActions, copyM
 import { el, action, clear } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 import { crashNote } from './check-result.mjs';
+import { sourcePath } from '../../core/runtime/source-location.mjs';
 
 // R3 (docs/RUNTIME_DESIGN.md §3.7): the console panel as a terminal. Output streams in as the
 // program prints; the input line at the bottom sends a line on Enter (Ctrl+Z / Ctrl+D = end of
@@ -19,32 +20,6 @@ export function createProblemRunApi(bridge, { language, preview = false, externa
     };
   }
   return { batch, stop: stopBatch };
-}
-
-// Resolve only against the executed problem's own files, never the host filesystem.
-const normalizedPath = value => String(value).replace(/\\/g, '/').replace(/^\.\//, '');
-function sourcePath(name, files, javaPackage) {
-  const path = normalizedPath(name);
-  const windows = /^[A-Za-z]:\//.test(path) || path.startsWith('//');
-  const key = value => windows ? value.toLowerCase() : value;
-  const target = key(path);
-  const absolute = windows || path.startsWith('/');
-  const entries = files.map(file => ({ original: file.path ?? file, normalized: key(normalizedPath(file.path ?? file)) }));
-  let candidates;
-  if (javaPackage !== undefined) {
-    const qualified = javaPackage ? javaPackage + '/' + path : path;
-    candidates = entries.filter(f => f.normalized === qualified || (javaPackage && f.normalized.endsWith('/' + qualified)));
-    // Default-package classes can also be stored under a source root. Never fall back
-    // to an unrelated package for a qualified frame (including JDK/library frames).
-    if (!javaPackage && !candidates.length) candidates = entries.filter(f => f.normalized.endsWith('/' + path));
-  } else {
-    candidates = entries.filter(f => f.normalized === target || target.endsWith('/' + f.normalized));
-    if (candidates.length) {
-      const longest = Math.max(...candidates.map(f => f.normalized.length));
-      candidates = candidates.filter(f => f.normalized.length === longest);
-    } else if (!absolute && !path.includes('/')) candidates = entries.filter(f => f.normalized.endsWith('/' + target));
-  }
-  return candidates?.length === 1 ? candidates[0].original : null;
 }
 
 const MAX_SOURCE_LINKS = 500;
