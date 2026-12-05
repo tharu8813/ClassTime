@@ -51,8 +51,8 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
   let stopHomeUpdates = null;
   let clearFileHighlight = null, stopTheoryReading = null, refreshStudentCommands = null;
   let ideEditing = null, lastIdeResult = null;
-  function status(message) {
-    if (ide) ide.setStatus('save', message, { side: 'right' });
+  function status(message, tone = '') {
+    if (ide) ide.setStatus('save', message, { side: 'right', tone });
     if (statusNode?.isConnected) statusNode.textContent = message;
   }
   function releaseProblem() {
@@ -94,7 +94,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         status(result.warning || (Object.keys(pending).length ? '변경됨 · 자동 저장 대기'
           : checkpoint && lastSaved ? `저장됨 · ${lastSaved.toLocaleTimeString()}` : '학습 파일에 저장하는 중…'));
         return result;
-      } catch (error) { status('저장 실패 · 변경 내용이 아직 저장되지 않았습니다.'); throw error; }
+      } catch (error) { status('저장 실패 · 변경 내용이 아직 저장되지 않았습니다.', 'err'); throw error; }
     });
     return queue;
   }
@@ -227,7 +227,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       if (!Object.keys(pending).length) status(`저장됨 · ${lastSaved.toLocaleTimeString()}`);
       return;
     }
-    status('저장 실패 · 복구 사본 확인');
+    status('저장 실패 · 복구 사본 확인', 'warn');
     toast(state.recovery ? `학습 파일에 저장하지 못해 이 PC의 복구 사본에 저장했습니다. 파일 위치(USB 등)를 확인하세요.\n${state.error}` : state.error, 'error');
   });
   async function home() {
@@ -626,7 +626,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       const target = checking ? testOutput : output;
       if (checking) renderCheckMessage(target, external ? '프로젝트를 빌드하고 테스트마다 DB를 초기화해 실행하는 중… (1분 이상 걸릴 수 있습니다)' : '정답 확인 중…', 'waiting');
       else target.textContent = '실행 중…';
-      ide.setStatus('run', checking ? (theory ? '읽기 완료 저장 중…' : `${checkLabel} 중…`) : '실행 중…', { tone: 'warn' });
+      ide.setStatus('run', checking ? (theory ? '읽기 완료 저장 중…' : `${checkLabel} 중…`) : '실행 중…', { tone: 'info' });
       if (!checking) ide.setRunActive(true);
       try {
         await flush();
@@ -664,7 +664,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
           workspace({ highlightFiles: selected !== checkedProblem, theoryAtEnd: theory && selected === checkedProblem,
             feedbackPulse: selected === checkedProblem && !response.result.infrastructure ? (response.result.passed ? 'pass' : 'fail') : null,
             checkDisplay: selected === checkedProblem ? checkDisplay : null });
-          if (selected === checkedProblem) { ide.showPanelTab('tests'); ide.setStatus('run', response.result.infrastructure ? '채점 실패 · 다시 시도해 주세요' : theory ? '읽기 완료' : response.result.passed ? '정답 확인 완료 · 통과' : '정답 확인 완료 · 미통과', { tone: response.result.passed ? 'ok' : 'warn' }); }
+          if (selected === checkedProblem) { ide.showPanelTab('tests'); ide.setStatus('run', response.result.infrastructure ? '채점 실패 · 다시 시도해 주세요' : theory ? '읽기 완료' : response.result.passed ? '정답 확인 완료 · 통과' : '정답 확인 완료 · 미통과', { tone: response.result.infrastructure ? 'err' : response.result.passed ? 'ok' : 'warn' }); }
           return;
         }
         workbench?.setDiagnostics(response.result);
@@ -673,7 +673,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         const message = `처리하지 못했습니다: ${error?.message || String(error)}\n다시 시도해 주세요.`;
         if (checking) renderCheckMessage(target, message, 'error');
         else target.textContent = message;
-        ide.setStatus('run', '실행 실패 · 다시 시도해 주세요', { tone: 'warn' });
+        ide.setStatus('run', '실행 실패 · 다시 시도해 주세요', { tone: 'err' });
         throw error;
       } finally {
         if (!checking) ide.setRunActive(false);

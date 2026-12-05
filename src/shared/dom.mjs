@@ -37,15 +37,44 @@ export function labeled(label, value = '', multi = false) {
   return { wrap, input };
 }
 export function clear(element) { element.replaceChildren(); }
+// Modal callers own their promise/close guard. These helpers preserve native dialog semantics.
+export function createDialog(className, { label, labelledBy } = {}) {
+  const dialog = el('dialog', className);
+  if (labelledBy) dialog.setAttribute('aria-labelledby', labelledBy);
+  else if (label) dialog.setAttribute('aria-label', label);
+  return dialog;
+}
+export function removeDialog(dialog, previous) {
+  dialog.remove();
+  if (previous?.isConnected) previous.focus?.({ preventScroll: true });
+}
+export function closeDialog(dialog, previous) {
+  if (dialog.open) dialog.close();
+  removeDialog(dialog, previous);
+}
+export function normalizeStatusTone(tone) {
+  switch (tone) {
+    case 'info': case 'running': return 'info';
+    case 'success': case 'ok': return 'ok';
+    case 'warning': case 'warn': return 'warn';
+    case 'error': case 'err': return 'err';
+    default: return '';
+  }
+}
 export function confirmAction(message, action, { detail, warning = false } = {}) {
   return api.invoke('window:confirm', { message, action, detail, warning });
 }
 export function showError(error) { toast(error?.message || String(error), 'error'); }
+export function createToastHost() {
+  const host = el('div', 'toast-host'); host.id = 'toast-host'; return host;
+}
+const TOAST_TONES = Object.freeze({ info: 'info', success: 'checkCircle', warning: 'warning', error: 'error' });
 export function toast(message, type = 'info') {
   const box = document.getElementById('toast-host') || document.body;
-  const item = el('div', `toast ${type}`);
-  item.append(svgIcon(type === 'error' ? 'error' : type === 'success' ? 'checkCircle' : 'info'), el('span', '', message));
-  item.setAttribute('role', type === 'error' ? 'alert' : 'status');
+  const tone = Object.hasOwn(TOAST_TONES, type) ? type : 'info';
+  const item = el('div', `toast ${tone}`);
+  item.append(svgIcon(TOAST_TONES[tone]), el('span', '', message));
+  item.setAttribute('role', tone === 'error' ? 'alert' : 'status');
   item.setAttribute('aria-atomic', 'true');
   box.append(item);
   setTimeout(() => item.remove(), 6000);
@@ -75,7 +104,7 @@ export function shell(role, title, tagline) {
   const detail = el('div', 'header-detail');
   detail.append(el('span', 'header-tagline', tagline));
   header.append(brand, detail);
-  const host = el('div', 'toast-host'); host.id = 'toast-host';
+  const host = createToastHost();
   outer.append(header, host);
   document.body.dataset.role = role;
   return outer;

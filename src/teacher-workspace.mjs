@@ -1,5 +1,5 @@
 import { bindContextMenu, menuAction, buttonMenuAction, buttonMenuActions, copyMenuAction, textMenuActions, visibleText } from './shared/context-menu.mjs';
-import { api, el, action, iconButton, clear, labeled, showError, toast, formatError, confirmAction } from './shared/dom.mjs';
+import { api, el, action, iconButton, clear, labeled, showError, toast, formatError, confirmAction, createDialog, closeDialog } from './shared/dom.mjs';
 import { svgIcon } from './shared/icons.mjs';
 import { createCodeWorkbench } from './shared/code-workbench.mjs';
 import { readIdeSettings, writeIdeSettings } from './shared/ide-settings.mjs';
@@ -120,8 +120,7 @@ const FORMATS = [['code', '코드 작성', '시작 코드를 고쳐 채점 테�
 const LANGUAGE_HINTS = { java: '콘솔·메서드·JUnit 테스트', python: '콘솔·함수·unittest 테스트', csharp: '콘솔·메서드 테스트', c: '콘솔 테스트 (GCC)', cpp: '콘솔 테스트 (G++)' };
 export function chooseNewProblem(lessonTitle, defaultLanguage = null) {
   return new Promise(resolve => {
-    const previous = document.activeElement, dialog = el('dialog', 'app-settings-dialog add-problem-dialog project-create-dialog');
-    dialog.setAttribute('aria-label', '문제 추가');
+    const previous = document.activeElement, dialog = createDialog('app-settings-dialog add-problem-dialog project-create-dialog', { label: '문제 추가' });
     const form = el('form', 'add-problem-form'); form.method = 'dialog';
     const head = el('header', 'add-problem-head');
     head.append(el('p', 'project-create-eyebrow', lessonTitle), el('h2', '', '새 문제 만들기'), el('p', 'small-muted', '문제 형식을 선택한 뒤 프로젝트와 이름을 설정하세요.'));
@@ -214,8 +213,7 @@ export function chooseNewProblem(lessonTitle, defaultLanguage = null) {
     let done = false;
     const close = result => {
       if (done) return; done = true;
-      if (dialog.open) dialog.close(); dialog.remove();
-      if (previous?.isConnected) previous.focus?.();
+      closeDialog(dialog, previous);
       resolve(result);
     };
     const finish = () => { if (format === 'code' && !language) return; close({ format, language: format === 'code' ? language : null, projectType: format === 'code' && templates[language] ? projectType : null, framework: framework.value, title: name.input.value.trim() || '새 문제' }); };
@@ -234,8 +232,7 @@ function lessonDialog({ mode, lesson, inherited = {}, manage = null }) {
   return new Promise(resolve => {
     const adding = mode === 'add';
     const draft = { title: lesson.title, settings: structuredClone(lesson.settings || {}) };
-    const previous = document.activeElement, dialog = el('dialog', 'app-settings-dialog lesson-settings-dialog');
-    dialog.setAttribute('aria-label', adding ? '수업 추가' : '수업 설정');
+    const previous = document.activeElement, dialog = createDialog('app-settings-dialog lesson-settings-dialog', { label: adding ? '수업 추가' : '수업 설정' });
     const form = el('form', 'lesson-settings-form'); form.method = 'dialog';
     const head = el('header', 'add-problem-head');
     head.append(el('h2', '', adding ? '수업 추가' : '수업 설정'),
@@ -269,8 +266,7 @@ function lessonDialog({ mode, lesson, inherited = {}, manage = null }) {
     let done = false;
     const close = (result = null) => {
       if (done) return; done = true;
-      if (dialog.open) dialog.close(); dialog.remove();
-      if (previous?.isConnected) previous.focus?.();
+      closeDialog(dialog, previous);
       resolve(result);
     };
     const footer = el('footer', 'lesson-settings-foot'), left = el('div', 'row-buttons'), buttons = el('div', 'row-buttons');
@@ -306,8 +302,7 @@ function validRelativePath(value) {
 }
 function askSourcePath(title, initial) {
   return new Promise(resolve => {
-    const previous = document.activeElement, dialog = el('dialog', 'app-settings-dialog add-problem-dialog');
-    dialog.setAttribute('aria-label', title);
+    const previous = document.activeElement, dialog = createDialog('app-settings-dialog add-problem-dialog', { label: title });
     const form = el('form', 'add-problem-form'); form.method = 'dialog';
     const field = labeled('상대 경로', initial || '');
     field.input.maxLength = 240; field.input.spellcheck = false; field.input.autocomplete = 'off';
@@ -321,8 +316,7 @@ function askSourcePath(title, initial) {
     let done = false;
     const close = result => {
       if (done) return; done = true;
-      if (dialog.open) dialog.close(); dialog.remove();
-      if (previous?.isConnected) previous.focus?.();
+      closeDialog(dialog, previous);
       resolve(result);
     };
     form.addEventListener('submit', event => {
@@ -531,23 +525,23 @@ window.addEventListener('beforeunload', event => {
     }
   }).catch(showError);
 });
-function status(message) {
+function status(message, tone = '') {
   saveStatus = message;
   if (statusNode?.isConnected) statusNode.textContent = message;
-  shellStatus?.(message);
+  shellStatus?.(message, tone);
 }
 function persist(reason = 'autosave') {
   if (!state) return queue;
   const document = structuredClone(state.workspace), session = generation;
   queue = queue.catch(() => {}).then(async () => {
     if (session !== generation) return;
-    status('저장 중…');
+    status('저장 중…', 'info');
     try {
       const saved = await api.invoke('workspace:save', { workspace: document, revision: state.revision, reason });
       state.revision = saved.revision;
       status(saved.warning || `${reason === 'manual' ? '저장됨' : '자동 저장됨'} · 저장본 ${saved.revision}`);
       refreshHistory();
-    } catch (error) { status('저장 실패 · 변경 내용이 아직 저장되지 않았습니다.'); throw error; }
+    } catch (error) { status('저장 실패 · 변경 내용이 아직 저장되지 않았습니다.', 'err'); throw error; }
   });
   return queue;
 }
@@ -654,8 +648,7 @@ function createWorkspaceDialog(currentSettings) {
     const draft = { settings: {} };
     let pending = false, closed = false;
     const previous = document.activeElement;
-    const dialog = el('dialog', 'app-settings-dialog lesson-settings-dialog workspace-create-dialog');
-    dialog.setAttribute('aria-labelledby', 'workspace-create-title');
+    const dialog = createDialog('app-settings-dialog lesson-settings-dialog workspace-create-dialog', { labelledBy: 'workspace-create-title' });
     const form = el('form', 'lesson-settings-form');
     const header = el('header', 'add-problem-head');
     const heading = el('h2', '', '새 워크스페이스'); heading.id = 'workspace-create-title';
@@ -700,9 +693,7 @@ function createWorkspaceDialog(currentSettings) {
     function finish(result) {
       if (closed) return;
       closed = true;
-      if (dialog.open) dialog.close();
-      dialog.remove();
-      if (previous?.isConnected) previous.focus?.();
+      closeDialog(dialog, previous);
       resolve(result);
     }
     function showProblem(message) { notice.textContent = message; notice.hidden = false; }
@@ -740,7 +731,7 @@ function createWorkspaceDialog(currentSettings) {
 // The plain-host path keeps the headless save-boundary tests working without the IDE chrome.
 export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp = null) {
   const ide = typeof outer?.view === 'function' ? outer : null;
-  shellStatus = ide ? message => ide.setStatus('save', message, { side: 'right' }) : null;
+  shellStatus = ide ? (message, tone = '') => ide.setStatus('save', message, { side: 'right', tone }) : null;
   const page = el('main', ide ? 'ide-toolbar-wrap' : 'results-page');
   if (!ide) page.classList.add('workspace-page');
   (ide ? ide.editorArea : outer).append(page);

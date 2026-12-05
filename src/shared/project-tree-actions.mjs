@@ -1,4 +1,4 @@
-import { el, action, confirmAction, showError } from './dom.mjs';
+import { el, action, confirmAction, showError, createDialog, closeDialog } from './dom.mjs';
 import { fileIcon } from './file-types.mjs';
 import { svgIcon } from './icons.mjs';
 import { projectMoveDestinations } from './project-move.mjs';
@@ -30,8 +30,8 @@ export function projectFileKinds(language, forms = false) {
 }
 export function chooseProjectFile(language, forms) {
   return new Promise(resolve => {
-    const dialog = el('dialog', 'app-settings-dialog add-problem-dialog');
-    dialog.setAttribute('aria-label', '새 파일');
+    const previous = document.activeElement;
+    const dialog = createDialog('app-settings-dialog add-problem-dialog', { label: '새 파일' });
     const form = el('form', 'add-problem-form'); form.method = 'dialog';
     const select = el('select', 'field-input'); select.size = 7; select.setAttribute('aria-label', '파일 종류');
     const kinds = projectFileKinds(language, forms);
@@ -46,7 +46,7 @@ export function chooseProjectFile(language, forms) {
     footer.append(cancel, add);
     form.append(el('h2', '', '새 파일'), el('p', 'small-muted', '파일 종류와 이름을 선택하세요. 탐색기에서 이름을 확정할 수 있습니다.'), select, name, footer);
     let done = false;
-    const finish = value => { if (done) return; done = true; if (dialog.open) dialog.close(); dialog.remove(); resolve(value); };
+    const finish = value => { if (done) return; done = true; closeDialog(dialog, previous); resolve(value); };
     form.addEventListener('submit', event => { event.preventDefault(); const k = kinds[Number(select.value)]; const value = name.value.trim(); if (!value) { name.focus(); return; } finish({ ...k, initial: k.ext && !extensionOf(value) ? value + k.ext : value }); });
     cancel.addEventListener('click', () => finish(null));
     dialog.addEventListener('cancel', event => { event.preventDefault(); finish(null); });
@@ -60,8 +60,7 @@ export function chooseProjectDestination(target, paths, folderLabel) {
   const destinations = projectMoveDestinations(target, paths);
   if (!destinations.length) return Promise.resolve(null);
   return new Promise(resolve => {
-    const dialog = el('dialog', 'app-settings-dialog add-problem-dialog');
-    dialog.setAttribute('aria-label', '프로젝트 항목 이동');
+    const dialog = createDialog('app-settings-dialog add-problem-dialog', { label: '프로젝트 항목 이동' });
     const previous = document.activeElement;
     const form = el('form', 'add-problem-form');
     form.method = 'dialog';
@@ -81,8 +80,7 @@ export function chooseProjectDestination(target, paths, folderLabel) {
     let done = false;
     const finish = value => {
       if (done) return; done = true;
-      if (dialog.open) dialog.close();
-      dialog.remove(); if (previous?.isConnected) previous.focus?.({ preventScroll: true });
+      closeDialog(dialog, previous);
       resolve(value);
     };
     form.addEventListener('submit', e => { e.preventDefault(); finish(destinations[Number(select.value)] ?? null); });

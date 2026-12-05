@@ -1,4 +1,4 @@
-import { api, action, clear, el, labeled, showError } from './dom.mjs';
+import { api, action, clear, el, labeled, showError, createDialog, removeDialog } from './dom.mjs';
 import { applyIdeChrome, readIdeSettings, writeIdeSettings } from './ide-settings.mjs';
 
 const roles = {
@@ -46,9 +46,8 @@ export function openStartupWizard(role, { firstRun = false } = {}) {
   const initial = readIdeSettings();
   applyIdeChrome(initial);
   const draft = { theme: initial.theme, fontSize: String(initial.fontSize), [info.startKey]: initial[info.startKey] };
-  const dialog = el('dialog', 'app-settings-dialog startup-wizard');
+  const dialog = createDialog('app-settings-dialog startup-wizard', { labelledBy: 'startup-wizard-title' });
   if (firstRun) dialog.dataset.firstRun = '';
-  dialog.setAttribute('aria-labelledby', 'startup-wizard-title');
   const icon = el('img', 'startup-wizard-icon');
   icon.src = info.icon;
   icon.alt = '';
@@ -183,8 +182,7 @@ export function openStartupWizard(role, { firstRun = false } = {}) {
     dialog.addEventListener('keydown', event => event.stopPropagation());
     dialog.addEventListener('cancel', event => { if (saving) event.preventDefault(); });
     dialog.addEventListener('close', () => {
-      dialog.remove();
-      if (previous?.isConnected) previous.focus();
+      removeDialog(dialog, previous);
       resolve();
     }, { once: true });
     document.body.append(dialog);

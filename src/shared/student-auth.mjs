@@ -1,7 +1,7 @@
 // Dialogs for the student's .classtime file (docs/FILE_FORMAT.md): first-time setup, login, password change
 // and carrying over work from an older ClassTime. Each dialog runs its request itself and stays open on an
 // error (wrong password, too many attempts) so the student can try again.
-import { el } from './dom.mjs';
+import { el, createDialog, closeDialog } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 
 const field = ({ key, label, type = 'text', value = '', autocomplete = 'off', maxLength = 100, required = true, hint, inputMode, placeholder }) => {
@@ -31,8 +31,7 @@ const checkbox = (label, { checked = false, disabled = false, hint } = {}) => {
 export function formDialog({ title, lead, icon = 'lock', groups, checks = [], notes = [], submitLabel, submit, validate = () => null, resetProgress }) {
   return new Promise(resolve => {
     const focused = document.activeElement;
-    const dialog = el('dialog', 'app-settings-dialog auth-dialog');
-    dialog.setAttribute('aria-label', title);
+    const dialog = createDialog('app-settings-dialog auth-dialog', { label: title });
     const heading = el('header', 'auth-heading');
     heading.append(svgIcon(icon, 'auth-icon'), el('h2', '', title));
     const form = el('form', 'auth-form'), fields = {};
@@ -57,12 +56,12 @@ export function formDialog({ title, lead, icon = 'lock', groups, checks = [], no
     let closed = false, working = false;
     function finish(result) {
       if (closed) return; closed = true;
-      dialog.close(); dialog.remove();
-      if (focused?.isConnected) focused.focus();
+      closeDialog(dialog, focused);
       resolve(result);
     }
     cancel.addEventListener('click', () => { if (!working) finish(null); });
     dialog.addEventListener('cancel', event => { event.preventDefault(); if (!working) finish(null); });
+    dialog.addEventListener('close', () => finish(null));
     async function run(request, button, label) {
       if (working) return;
       working = true; ok.disabled = cancel.disabled = true; if (reset) reset.disabled = true;
@@ -98,7 +97,7 @@ export function formDialog({ title, lead, icon = 'lock', groups, checks = [], no
     });
     document.body.append(dialog);
     dialog.showModal();
-    Object.values(fields).find(input => !input.value)?.focus() || Object.values(fields)[0]?.focus();
+    (Object.values(fields).find(input => !input.value) || Object.values(fields)[0])?.focus();
   });
 }
 

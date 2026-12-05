@@ -1,0 +1,59 @@
+# ClassTime 공통 디자인 시스템 (Phase 1 초기 구현)
+
+기준: [UI/UX 평가](UI_UX_REVIEW_2026-12-06.md). 학생/교사 UI는 동일한 디자인 토큰과 컴포넌트를 사용하되 업무 흐름은 역할별로 유지한다.
+
+## CSS 구조
+
+`src/workspace.css`는 공통 진입점이다. `src/styles/`의 17개 모듈을 기존 순서로 가져온다. 동일한 선택자가 뒤에서 재정의되는 경우가 있으므로 임의로 import 순서를 바꾸지 않는다. 기존 CSS의 재배치 단계에서는 원본을 그대로 복원할 수 있는지와 각 분할점의 중괄호 균형을 확인했다.
+
+| 모듈 | 역할 |
+|---|---|
+| `tokens-themes.css` | 테마와 디자인 토큰 |
+| `settings-and-base.css` | 설정, 시작 마법사, 공통 기본 요소 |
+| `ide-frame.css` | IDE 외곽, 메뉴, 패널 |
+| `editor.css` | 편집기, 문제 설명 |
+| `components.css` | 버튼, 목록, 폼, 카드, 토스트, 대화상자 |
+| `gradebook.css` | 성적 관리 |
+| `pages-and-layout.css` | 시작/문서 페이지, 레이아웃 |
+| `commands.css` | 명령 팔레트 |
+| `runtime-and-window.css` | DB·실행 콘솔, Windows 창 |
+| `motion.css` | 모션 정책 |
+| `authoring-and-quiz.css` | 문제 작성과 퀴즈 |
+| `clio-and-updates.css` | 클리오 AI 및 업데이트 |
+| `workflow-polish.css` | 기존 UX 보완 규칙 |
+| `student-and-authoring.css` | 학생 채점, 교사 작성 화면 |
+| `project-explorer.css` | 프로젝트 탐색기 |
+| `execution.css` | 실행 강조와 오류 위치 링크 |
+| `student-learning-layout.css` | Phase 2 학생 집중 모드, 반응형 패널 및 복습 배너 |
+
+## 공통 규격
+
+- 색상은 기존 `--bg`, `--text`, `--accent`, `--ok`, `--warn`, `--err` 등 의미 기반 토큰을 사용한다. 성공 버튼과 메뉴에도 공통 토큰을 적용했다.
+- 여백: 4/8/12/16/24/32px의 `--space-*` 규격. 새 컴포넌트는 우선 토큰을 사용한다.
+- 버튼: `action()`, `iconButton()`을 우선 사용한다. 기본/primary/subtle/green/danger 계열을 유지한다. 기본 크기는 32px, compact는 26px. 아이콘만 있는 버튼은 접근 가능한 이름을 제공한다.
+- 글자: `--font-ui`, `--font-label`, `--font-control`, `--font-caption`, `--font-section`, `--font-heading`, `--font-reading`. 설정의 화면 글자 크기는 작게/기본/크게이며 코드 글자 크기와 별개로 저장된다. 아직 모든 전용 UI의 고정 px 글자 크기를 전환하지 않았다.
+- 알림: `toast(message, type)` (info/success/warning/error), `createToastHost()`. 오류는 alert, 나머지는 status. 확인은 기존 `confirmAction()` IPC 사용. 별도 custom dialog를 전부 교체하지 않는다.
+- 메뉴: 기존 우클릭 `bindContextMenu()`, IDE 메뉴와 공통 메뉴 패딩·모서리·그림자·글꼴을 공유한다. Monaco의 자체 메뉴는 유지한다.
+- 용어: 학생 점수 반영 작업은 '정답 확인'으로 표현한다. 추후 채점 문제에서는 해당 메뉴 명령을 비활성화한다. 다른 명령 및 모든 문구를 아우르는 상태 사전은 후속 작업이다.
+- 모션: 기존 Windows 접근성 및 앱 모션 감소 설정을 유지한다. AI 반복 강조의 전체 정리는 후속 단계에서 진행한다.
+
+## 검증
+
+새 CSS import 순서/모듈 누락 검증, 설정 정규화 및 저장·적용 회귀 테스트, 기존 퀴즈 CSS 테스트 경로 수정. 실제 Windows 실행, 빌드 및 전체 테스트는 이 변경 작성 환경에서 수행하지 못했다. CI 및 실제 GUI 검증 전에는 Phase 1 전체를 완료로 표시하지 않는다.
+
+## Phase 1 후속 구현
+
+- 공통 `createDialog`, `closeDialog`, `removeDialog`를 추가하고 학생 인증, NuGet, 새 파일, 교사 문제/수업/워크스페이스, 앱 설정, 시작 마법사에 적용했다. 각 기능의 요청 중 취소 방지 및 promise 완료 가드는 유지한다.
+- 공통 상태 tone: info(진행), ok(성공), warn(주의/중지), err(실패), 기본(중립). 기존 CSS 이름과 호환되는 별칭을 제공한다. 콘솔과 IDE 상태 표시줄을 연결하고 저장 실패에 의미 색상을 부여한다.
+- 공통 UI 스타일의 고정 글자 크기를 디자인 토큰 및 조절 변수에 추가 연결했다. 코드/터미널/Monaco 전용 규칙은 가능한 한 별도로 유지한다. 실제 Windows에서 글자 확대 시 잘림 여부는 미검증이다.
+- 고대비 상태 색상 및 공통 팝업 backdrop 토큰을 추가했다.
+- 새 공통 헬퍼 회귀 테스트를 추가했다. 전체 CI 및 GUI 검증, 나머지 특수 팝업의 마이그레이션, 모든 문구 통합은 여전히 남아 있다.
+
+### CI 통합 보완
+
+- main의 외부 C# 콘솔 실시간 입력 지원 및 입력 대기 문구 삭제를 보존하면서 상태 색상 규격을 통합했다.
+- CI #47578077113의 Windows C# 실행/채점 및 Roslyn 정의 이동 시간 초과에 대응하여 Windows 테스트 파일을 순차 실행한다. Linux 병렬도 2, 실제 학생 실행 시간 제한 및 기존 테스트의 검증 조건은 변경하지 않았다. 수정 후 CI에서 효과를 재확인해야 한다.
+
+### Phase 2 main 통합
+
+Phase 2의 학생 집중 모드, 복습 배너, 문제 유형별 패널/명령 가용성 및 제출 검토를 보존했다. 새 학생 레이아웃 CSS는 기존 cascade 맨 뒤에 독립 모듈로 추가했다. Phase 1 상태 색상과 공통 알림 호스트를 최신 IDE 및 학생 워크스페이스에 다시 적용했다. 통합 커밋의 CI 재검증이 필요하다.
