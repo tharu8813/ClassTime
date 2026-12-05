@@ -272,6 +272,13 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
 
     const run = tools.run || (options => runProgram({ ...options, toolchains, signal }));
     const details = [];
+    if (requiredForms.length && guiError) return { passed: false, score: null, infrastructure: true, details: [], error: guiError, runtime: environment };
+    if (requiredForms.length && compilation && !compilation.canceled) {
+      const messages = String(compilation.stderr || '');
+      const names = requiredForms.flatMap(f => [f.className.split('.').pop(), ...f.controls.map(c => c.name)]);
+      const missing = names.filter(name => messages.split('\n').some(line => /CS0103|CS1061|CS0246/.test(line) && (line.includes("'" + name + "'") || line.includes('"' + name + '"'))));
+      if (missing.length) return { passed: false, score: null, infrastructure: true, requiredControls: true, details: [], error: '필수 폼·컨트롤을 찾지 못했습니다: ' + [...new Set(missing)].join(', ') + '\n' + messages.slice(0, 3000), runtime: environment };
+    }
     // Separate, non-scoring preflight: verify the actual constructed form before executing any test.
     if (requiredForms.length && !compilation && !guiError) {
       for (const [index, form] of requiredForms.entries()) {
@@ -295,7 +302,7 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
       if (!['console', 'gui'].includes(test.type)) { details.push({ ...detail, stage: 'run', passed: false, error: '외부 IDE 문제는 콘솔·화면 테스트만 채점할 수 있습니다.' }); continue; }
       if (gui && guiError) { details.push({ ...detail, stage: 'run', passed: false, error: guiError }); continue; }
       // An unfinished scenario is the teacher's to fix: an infrastructure error, the attempt is given back.
-      const unfinished = gui && (!test.form || test.steps.some(step => !['message', 'answer', 'wait', 'close'].includes(step.action) && !step.target));
+      const unfinished = gui && (!test.form || test.steps.some(step => !['message', 'messageTitle', 'answer', 'wait', 'close'].includes(step.action) && !step.target));
       if (unfinished) { details.push({ ...detail, stage: 'run', passed: false, error: '교사가 화면 테스트를 아직 완성하지 않았습니다(폼 클래스 또는 컨트롤 이름이 비어 있음).' }); continue; }
       if (db) {
         const reset = await Promise.resolve().then(() => db.reset()).catch(error => ({ ok: false, message: error.message }));
