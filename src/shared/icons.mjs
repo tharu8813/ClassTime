@@ -12,6 +12,7 @@ const paths = {
   pause: 'M9 5v14m6-14v14',
   stop: 'M6 6h12v12H6z',
   check: 'm5 12 4 4L19 6',
+  download: 'M12 3v12m0 0 4-4m-4 4-4-4M4 19h16',
   checkCircle: 'M22 12a10 10 0 1 0-20 0 10 10 0 1 0 20 0m-14 0 3 3 5-6',
   close: 'm6 6 12 12M18 6 6 18',
   error: 'M22 12a10 10 0 1 0-20 0 10 10 0 1 0 20 0M9 9l6 6m0-6-6 6',

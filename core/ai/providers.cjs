@@ -3,47 +3,144 @@ const cloudflare = require('./cloudflare.cjs');
 const cli = require('./cli.cjs');
 // AI providers for ClassTime's optional AI features (docs/AI_ASSIST.md). Only the main process calls these: pages
 // never see credentials and never reach the network (electron/main.cjs configureOffline). Each call is user-started.
-
+//
+// `category` groups the service in 앱 설정 > AI 도우미:
+//   cli     — an officially supported command line tool installed and signed in on this PC
+//   account — an official account link (OAuth / device sign-in) or a school-managed server
+//   key     — a service API key issued by the provider
+//   local   — a local runtime managed by ClassTime (Ollama)
+// `free` is shown in the UI so nobody is moved to a paid model without choosing it:
+//   free | free-tier | subscription | paid | school | local
 const PROVIDERS = Object.freeze({
   'claude-code-cli': Object.freeze({
-    label: 'Claude Code CLI', kind: 'cli', defaultModel: 'sonnet',
+    label: 'Claude Code CLI', kind: 'cli', category: 'cli', free: 'subscription', defaultModel: 'sonnet',
+    toolCalling: true,
     models: Object.freeze([
       ['sonnet', 'Sonnet (권장)'], ['opus', 'Opus'], ['haiku', 'Haiku']
     ])
   }),
   'codex-cli': Object.freeze({
-    label: 'Codex CLI', kind: 'cli', defaultModel: 'default',
-    models: Object.freeze([['default', 'Codex CLI 기본 모델']])
+    label: 'Codex CLI', kind: 'cli', category: 'cli', free: 'subscription', defaultModel: 'default',
+    toolCalling: true, models: Object.freeze([['default', 'Codex CLI 기본 모델']])
+  }),
+  'gemini-cli': Object.freeze({
+    label: 'Gemini CLI', kind: 'cli', category: 'cli', free: 'free-tier', defaultModel: 'default',
+    toolCalling: true, models: Object.freeze([['default', 'Gemini CLI 기본 모델']])
+  }),
+  'github-copilot-cli': Object.freeze({
+    label: 'GitHub Copilot CLI', kind: 'cli', category: 'cli', free: 'subscription', defaultModel: 'default',
+    toolCalling: true, models: Object.freeze([['default', 'GitHub Copilot CLI 기본 모델']])
   }),
   // Sign in with ChatGPT: the person's own ChatGPT plan (core/ai/chatgpt-auth.cjs). Models come from the account.
   chatgpt: Object.freeze({
-    label: 'ChatGPT 요금제 (ChatGPT로 계속하기)', kind: 'oauth', defaultModel: null, models: Object.freeze([])
+    label: 'ChatGPT 요금제 (ChatGPT로 계속하기)', kind: 'oauth', category: 'account', free: 'subscription',
+    defaultModel: null, toolCalling: true, models: Object.freeze([])
   }),
   openrouter: Object.freeze({
-    label: 'OpenRouter (무료 모델)', kind: 'oauth-key', defaultModel: 'openrouter/free',
+    label: 'OpenRouter (무료 모델)', kind: 'oauth-key', category: 'account', free: 'free',
+    defaultModel: 'openrouter/free', toolCalling: true,
     models: Object.freeze([['openrouter/free', '무료 모델 자동 선택']])
   }),
   cloudflare: Object.freeze({
-    label: 'Cloudflare Workers AI', kind: 'managed', defaultModel: cloudflare.MODEL,
+    label: 'Cloudflare Workers AI', kind: 'managed', category: 'account', free: 'school',
+    defaultModel: cloudflare.MODEL, toolCalling: false,
     models: Object.freeze([[cloudflare.MODEL, '학교에서 설정한 모델']])
   }),
+  openai: Object.freeze({
+    label: 'OpenAI API', kind: 'key', category: 'key', free: 'paid', keyHint: 'sk-',
+    consoleUrl: 'https://platform.openai.com/api-keys', defaultModel: 'gpt-4.1', toolCalling: true,
+    models: Object.freeze([
+      ['gpt-4.1', 'GPT-4.1 (권장)'], ['gpt-4.1-mini', 'GPT-4.1 mini (빠름)'],
+      ['gpt-4o', 'GPT-4o'], ['o4-mini', 'o4-mini (추론)']
+    ])
+  }),
+  anthropic: Object.freeze({
+    label: 'Claude API (Anthropic)', kind: 'key', category: 'key', free: 'paid', keyHint: 'sk-ant-',
+    consoleUrl: 'https://console.anthropic.com/settings/keys', defaultModel: 'claude-sonnet-4-5', toolCalling: true,
+    models: Object.freeze([
+      ['claude-sonnet-4-5', 'Claude Sonnet 4.5 (권장)'], ['claude-opus-4-1', 'Claude Opus 4.1'],
+      ['claude-haiku-4-5', 'Claude Haiku 4.5 (빠름)']
+    ])
+  }),
   gemini: Object.freeze({
-    label: 'Google AI Studio (Gemini API 키)', kind: 'key', keyHint: 'AIza',
-    consoleUrl: 'https://aistudio.google.com/apikey', defaultModel: 'gemini-4-hydrogen',
+    label: 'Google AI Studio (Gemini API 키)', kind: 'key', category: 'key', free: 'free-tier', keyHint: 'AIza',
+    consoleUrl: 'https://aistudio.google.com/apikey', defaultModel: 'gemini-4-hydrogen', toolCalling: true,
     models: Object.freeze([['gemini-4-hydrogen', 'Gemini 4 Hydrogen (기본 · 권장)']])
+  }),
+  groq: Object.freeze({
+    label: 'Groq', kind: 'key', category: 'key', free: 'free-tier', keyHint: 'gsk_',
+    consoleUrl: 'https://console.groq.com/keys', defaultModel: 'llama-3.3-70b-versatile', toolCalling: true,
+    models: Object.freeze([
+      ['llama-3.3-70b-versatile', 'Llama 3.3 70B (권장)'],
+      ['llama-3.1-8b-instant', 'Llama 3.1 8B (빠름)'],
+      ['openai/gpt-oss-120b', 'GPT-OSS 120B']
+    ])
+  }),
+  deepseek: Object.freeze({
+    label: 'DeepSeek', kind: 'key', category: 'key', free: 'paid', keyHint: 'sk-',
+    consoleUrl: 'https://platform.deepseek.com/api_keys', defaultModel: 'deepseek-chat', toolCalling: true,
+    models: Object.freeze([['deepseek-chat', 'DeepSeek Chat (권장)'], ['deepseek-reasoner', 'DeepSeek Reasoner']])
+  }),
+  grok: Object.freeze({
+    label: 'Grok (xAI)', kind: 'key', category: 'key', free: 'paid', keyHint: 'xai-',
+    consoleUrl: 'https://console.x.ai/', defaultModel: 'grok-4', toolCalling: true,
+    models: Object.freeze([['grok-4', 'Grok 4 (권장)'], ['grok-3-mini', 'Grok 3 mini (빠름)']])
+  }),
+  mistral: Object.freeze({
+    label: 'Mistral AI', kind: 'key', category: 'key', free: 'free-tier', keyHint: '',
+    consoleUrl: 'https://console.mistral.ai/api-keys/', defaultModel: 'mistral-large-latest', toolCalling: true,
+    models: Object.freeze([
+      ['mistral-large-latest', 'Mistral Large (권장)'], ['mistral-small-latest', 'Mistral Small (빠름)'],
+      ['codestral-latest', 'Codestral (코드)']
+    ])
+  }),
+  // ClassTime manages the runtime and model store (core/ai/ollama.cjs). The person never needs a separate install.
+  ollama: Object.freeze({
+    label: 'Ollama (로컬 AI)', kind: 'local', category: 'local', free: 'local', defaultModel: 'qwen3.5:4b',
+    toolCalling: true, models: Object.freeze([
+      ['qwen3.5:2b', 'Qwen3.5 2B · 초경량'], ['qwen3.5:4b', 'Qwen3.5 4B · 경량'],
+      ['qwen3.5:9b', 'Qwen3.5 9B · 표준'], ['qwen3.5:27b', 'Qwen3.5 27B · 고성능'],
+      ['qwen3.5:35b', 'Qwen3.5 35B · 최고 성능']
+    ])
   })
+});
+const CATEGORIES = Object.freeze([
+  ['all', '전체'], ['cli', 'CLI'], ['account', '계정 연동'], ['key', 'API 키'], ['local', '로컬']
+]);
+const FREE_LABELS = Object.freeze({
+  free: '무료', 'free-tier': '무료 할당량', subscription: '내 구독', paid: '유료 API', school: '학교 서버', local: '로컬 · 무료'
 });
 const EFFORTS = Object.freeze([
   ['low', '낮음'], ['medium', '중간'], ['high', '높음']
 ]);
 const EFFORT_IDS = EFFORTS.map(([id]) => id);
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:\/-]{0,99}$/;
+// Providers whose API accepts the OpenAI `json_schema` response format. The others get JSON mode plus the schema in
+// the system message: their servers reject strict schemas, and a rejected request would lose the whole answer.
+const STRICT_JSON = new Set(['openai', 'gemini', 'openrouter']);
+const JSON_MODE = new Set(['groq', 'deepseek', 'grok', 'mistral', 'ollama']);
+const OPENAI_BASE = Object.freeze({
+  openrouter: 'https://openrouter.ai/api/v1',
+  gemini: 'https://generativelanguage.googleapis.com/v1beta/openai/',
+  groq: 'https://api.groq.com/openai/v1',
+  deepseek: 'https://api.deepseek.com/v1',
+  grok: 'https://api.x.ai/v1',
+  mistral: 'https://api.mistral.ai/v1'
+});
+// ClassTime runs its own Ollama on a private port so a separately installed Ollama keeps its own models and port.
+const OLLAMA_DEFAULT_BASE = 'http://127.0.0.1:11535/v1';
+
+/** Default model per provider, including the providers added after the saved format was written. */
+const defaultModels = () => Object.fromEntries(Object.entries(PROVIDERS)
+  .filter(([, info]) => info.defaultModel).map(([id, info]) => [id, info.defaultModel]));
 
 const isProvider = value => Object.hasOwn(PROVIDERS, value);
 const isFreeRouterModel = model => model === 'openrouter/free' || model.endsWith(':free');
+const categoryOf = id => PROVIDERS[id]?.category || 'key';
+
 function checkModel(model, provider) {
   if (typeof model !== 'string' || !MODEL_ID.test(model)) throw new Error('모델 이름은 영문·숫자·.-_:/ 100자 이내로 입력하세요.');
-  if (provider === 'openrouter' && !isFreeRouterModel(model)) throw new Error('OpenRouter에서는 무료 모델만 사용할 수 있습니다.');
+  if (provider === 'openrouter' && !isFreeRouterModel(model)) throw new Error('OpenRouter에서는 무료 모델만 사용할 수 있습니다. 무료 사용량이 끝나도 유료 모델로 자동 전환하지 않습니다.');
   if (provider === 'cloudflare' && model !== cloudflare.MODEL) throw new Error('Cloudflare Workers AI는 학교에서 설정한 모델을 사용합니다.');
   return model;
 }
@@ -57,97 +154,192 @@ function checkEffort(effort) {
 function friendlyError(provider, error) {
   const status = error?.status;
   const name = PROVIDERS[provider]?.label || 'AI';
+  if (PROVIDERS[provider]?.kind === 'local' && /ECONNREFUSED|fetch failed|ECONNRESET/i.test(String(error?.message || error?.cause?.message || ''))) {
+    return new Error('로컬 AI(Ollama)가 실행 중이 아닙니다. 앱 설정 > AI 도우미에서 로컬 AI를 시작하거나 서버 주소를 확인하세요.');
+  }
   if (PROVIDERS[provider]?.kind === 'cli' && error?.code === 'ENOENT') return new Error(`${name}를 찾을 수 없습니다. 설치하고 터미널에서 로그인한 뒤 ClassTime을 다시 여세요.`);
   if (status === 401 || status === 403) return new Error(`${name} 로그인 정보(API 키)가 올바르지 않거나 권한이 없습니다. 설정 > AI 도우미에서 다시 로그인하세요.`);
   if (status === 404) return new Error(`${name}에서 이 모델을 찾을 수 없습니다. 설정 > AI 도우미에서 모델을 다시 고르세요.`);
-  if (status === 429) return new Error(`${name} 사용량 한도에 도달했습니다. 잠시 후 다시 시도하세요.`);
+  if (status === 429) return new Error(`${name} 사용량 한도에 도달했습니다. 잠시 후 다시 시도하세요. 유료 모델로 자동 전환하지 않았습니다.`);
   if (status === 400) return new Error(`${name}가 요청을 받지 않았습니다: ${String(error?.message || '').slice(0, 300)}`);
   if (status >= 500) return new Error(`${name} 서버에 일시적인 문제가 있습니다. 잠시 후 다시 시도하세요.`);
   if (error?.name === 'AbortError' || /abort/i.test(error?.message || '')) return new Error('AI 요청을 취소했습니다.');
   if (/fetch failed|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|network|timed? ?out/i.test(String(error?.message || error?.cause?.message || ''))) {
-    return new Error(`${name}에 연결할 수 없습니다. 인터넷 연결을 확인하세요.`);
+    return new Error(`${name}에 연결할 수 없습니다. 인터넷 연결과 서버 주소를 확인하세요.`);
   }
   return new Error(`${name} 오류: ${String(error?.message || error).slice(0, 300)}`);
 }
 
-function openaiClient(apiKey, provider) {
+function openaiClient(apiKey, provider, baseURL) {
   const { default: OpenAI } = require('openai');
-  if (provider === 'openrouter') return new OpenAI({ apiKey, baseURL: 'https://openrouter.ai/api/v1', maxRetries: 0, timeout: 120000 });
-  if (provider === 'gemini') return new OpenAI({ apiKey, baseURL: 'https://generativelanguage.googleapis.com/v1beta/openai/', maxRetries: 2, timeout: 10 * 60 * 1000 });
+  const url = baseURL || OPENAI_BASE[provider];
+  if (url) return new OpenAI({ apiKey, baseURL: url, maxRetries: provider === 'openrouter' ? 0 : 2, timeout: 10 * 60 * 1000 });
   return new OpenAI({ apiKey, maxRetries: 2, timeout: 10 * 60 * 1000 });
+}
+
+const schemaInstruction = schema =>
+  `Return exactly one JSON object and nothing else. No Markdown fences. It must match this JSON Schema:\n${JSON.stringify(schema)}`;
+
+function withoutFence(text) {
+  const source = String(text ?? '').trim();
+  const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(source);
+  return fenced ? fenced[1].trim() : source;
+}
+/** Tolerant JSON parsing: fenced answers, a leading sentence, or a trailing note are repaired instead of lost. */
+function parseJson(text) {
+  const source = withoutFence(text);
+  try { return JSON.parse(source); } catch { /* try the first value */ }
+  const start = source.search(/[[{]/);
+  if (start >= 0) {
+    const open = source[start], close = open === '{' ? '}' : ']';
+    for (let end = source.length; end > start; end--) {
+      if (source[end - 1] !== close) continue;
+      try { return JSON.parse(source.slice(start, end)); } catch { /* keep looking */ }
+    }
+  }
+  const error = new Error('AI 응답을 읽을 수 없습니다. 다시 시도하세요.'); error.classtime = true; throw error;
+}
+
+/** Anthropic's Messages API is not OpenAI-compatible; this official endpoint is used directly. */
+async function anthropicComplete({ apiKey, model, system, messages, schema = null, maxTokens = 16000, signal, onText = null, fetchImpl = fetch }) {
+  const body = {
+    model, max_tokens: Math.min(Math.max(Number(maxTokens) || 16000, 256), 32000),
+    system: schema ? `${system}\n\n${schemaInstruction(schema)}` : system,
+    messages: messages.map(message => ({ role: message.role === 'assistant' ? 'assistant' : 'user', content: String(message.content ?? '') }))
+  };
+  const timeout = AbortSignal.timeout(10 * 60 * 1000);
+  const response = await fetchImpl('https://api.anthropic.com/v1/messages', {
+    method: 'POST', headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+    body: JSON.stringify(body), redirect: 'error', signal: signal ? AbortSignal.any([signal, timeout]) : timeout
+  });
+  if (!response.ok) {
+    const detail = await response.text().catch(() => '');
+    const error = new Error(detail.slice(0, 300) || `HTTP ${response.status}`);
+    error.status = response.status;
+    throw error;
+  }
+  const data = await response.json();
+  if (data.stop_reason === 'refusal') return { text: '', json: null, model: data.model || model, refused: true };
+  const text = (data.content || []).filter(block => block.type === 'text').map(block => block.text).join('');
+  if (typeof onText === 'function' && text) onText(text);
+  return { text, json: schema ? parseJson(text) : null, model: data.model || model, refused: false };
 }
 
 /**
  * One request. messages: [{ role: 'user' | 'assistant', content: string }]. With `schema` (a JSON schema object) the
- * reply is JSON and returned parsed as `json`. Returns { text, json, model, refused }.
+ * reply is JSON and returned parsed as `json`. `tools` is passed to providers that support tool calling; any
+ * `tool_calls` in the answer are returned as `toolCalls`. Returns { text, json, model, refused, toolCalls }.
  */
-async function complete({ provider, apiKey, model, effort = 'high', system, messages, schema = null, maxTokens = 16000, signal, clients = {}, onText = null }) {
+async function complete({ provider, apiKey, model, effort = 'high', system, messages, schema = null, tools = null, toolChoice = 'auto', maxTokens = 16000, signal, clients = {}, onText = null, baseURL = null }) {
   if (!isProvider(provider)) throw new Error('지원하지 않는 AI 서비스입니다.');
-  if (PROVIDERS[provider].kind === 'cli') {
+  const info = PROVIDERS[provider];
+  if (info.kind === 'cli') {
     checkModel(model, provider); checkEffort(effort);
     try { return await (clients.cli || cli.complete)({ provider, model, effort, system, messages, schema, signal, onText }); }
     catch (error) { throw friendlyError(provider, error); }
   }
-  if (!['key', 'oauth-key'].includes(PROVIDERS[provider].kind)) throw new Error('지원하지 않는 AI 서비스입니다.');
-  if (!apiKey) throw new Error(`${PROVIDERS[provider].label}에 로그인하지 않았습니다. 설정 > AI 도우미에서 로그인하세요.`);
+  if (provider === 'ollama' && !apiKey) apiKey = 'ollama';
+  if (!apiKey && info.kind !== 'local') throw new Error(`${info.label}에 로그인하지 않았습니다. 설정 > AI 도우미에서 로그인하세요.`);
+  if (!['key', 'oauth-key', 'local'].includes(info.kind)) throw new Error('지원하지 않는 AI 서비스입니다.');
   checkModel(model, provider); checkEffort(effort);
   try {
+    if (provider === 'anthropic') {
+      return await anthropicComplete({ apiKey, model, system, messages, schema, maxTokens, signal, onText });
+    }
     const router = provider === 'openrouter';
-    const client = clients[provider]?.(apiKey) || openaiClient(apiKey, provider);
+    const localBase = provider === 'ollama' ? (baseURL || OLLAMA_DEFAULT_BASE) : baseURL;
+    const client = clients[provider]?.(apiKey) || openaiClient(apiKey, provider, localBase);
+    const jsonFormat = !schema ? null
+      : STRICT_JSON.has(provider) ? { type: 'json_schema', json_schema: { name: 'classtime_result', strict: true, schema } }
+        : JSON_MODE.has(provider) ? { type: 'json_object' }
+          : null;
+    const tokenKey = provider === 'openai' ? 'max_completion_tokens' : 'max_tokens';
+    // `reasoning_effort` is a reasoning-model parameter; sending it to a plain OpenAI chat model is rejected.
+    const reasoning = provider === 'gemini' || (provider === 'openai' && /^(o\d|gpt-5)/i.test(model));
     const body = {
       model,
       ...(router ? { max_tokens: maxTokens, ...(schema ? { provider: { require_parameters: true } } : {}) }
-        : { reasoning_effort: effort, [provider === 'gemini' ? 'max_tokens' : 'max_completion_tokens']: maxTokens }),
-      messages: [{ role: 'system', content: system }, ...messages],
-      ...(schema ? { response_format: { type: 'json_schema', json_schema: { name: 'classtime_result', strict: true, schema } } } : {})
+        : { [tokenKey]: maxTokens }),
+      ...(reasoning ? { reasoning_effort: effort } : {}),
+      messages: [{ role: 'system', content: schema && !jsonFormat ? `${system}\n\n${schemaInstruction(schema)}` : system }, ...messages],
+      ...(jsonFormat ? { response_format: jsonFormat } : {}),
+      ...(tools ? { tools, ...(toolChoice ? { tool_choice: toolChoice } : {}) } : {})
     };
     if (typeof onText === 'function') {
       const stream = await client.chat.completions.create({ ...body, stream: true }, { signal });
-      let buffer = '', finish = '', modelName = model, refused = false;
+      let buffer = '', finish = '', modelName = model, refused = false, toolCalls = [];
       for await (const chunk of stream) {
         modelName = chunk.model || modelName;
         const choice = chunk.choices?.[0];
         if (choice?.delta?.refusal) refused = true;
         if (choice?.delta?.content) { buffer += choice.delta.content; onText(buffer); }
+        if (choice?.delta?.tool_calls) toolCalls = mergeToolCalls(toolCalls, choice.delta.tool_calls);
         if (choice?.finish_reason) finish = choice.finish_reason;
       }
-      if (refused) return { text: '', json: null, model: modelName, refused: true };
+      if (refused) return { text: '', json: null, model: modelName, refused: true, toolCalls: [] };
       if (finish === 'length' && schema) throw new Error('AI 응답이 너무 길어 중간에 끊겼습니다. 요청을 더 작게 나누어 보세요.');
-      return { text: buffer, json: schema ? parseJson(buffer) : null, model: modelName, refused: false };
+      return { text: buffer, json: schema ? parseJson(buffer) : null, model: modelName, refused: false, toolCalls };
     }
     const response = await client.chat.completions.create(body, { signal });
     const choice = response.choices?.[0];
-    if (choice?.message?.refusal) return { text: '', json: null, model: response.model, refused: true };
+    if (choice?.message?.refusal) return { text: '', json: null, model: response.model, refused: true, toolCalls: [] };
     const text = choice?.message?.content || '';
     if (choice?.finish_reason === 'length' && schema) throw new Error('AI 응답이 너무 길어 중간에 끊겼습니다. 요청을 더 작게 나누어 보세요.');
-    return { text, json: schema ? parseJson(text) : null, model: response.model, refused: false };
+    return { text, json: schema ? parseJson(text) : null, model: response.model, refused: false,
+      toolCalls: normalizeToolCalls(choice?.message?.tool_calls) };
   } catch (error) {
     if (error?.classtime) throw error;
     throw friendlyError(provider, error);
   }
 }
-function parseJson(text) {
-  try { return JSON.parse(text); } catch {
-    const error = new Error('AI 응답을 읽을 수 없습니다. 다시 시도하세요.'); error.classtime = true; throw error;
+
+function normalizeToolCalls(calls) {
+  if (!Array.isArray(calls)) return [];
+  return calls.map(call => ({ id: call.id || '', name: call.function?.name || '', arguments: call.function?.arguments || '{}' }));
+}
+function mergeToolCalls(current, deltas) {
+  const next = current.map(item => ({ ...item }));
+  for (const delta of deltas) {
+    const index = Number.isInteger(delta.index) ? delta.index : next.length;
+    next[index] ||= { id: '', name: '', arguments: '' };
+    if (delta.id) next[index].id = delta.id;
+    if (delta.function?.name) next[index].name += delta.function.name;
+    if (delta.function?.arguments) next[index].arguments += delta.function.arguments;
   }
+  return next;
 }
 
 /** Checks a key by listing the account's models. Returns model IDs (newest first as the service lists them). */
-async function listModels({ provider, apiKey, clients = {} }) {
-  if (!isProvider(provider) || !['key', 'oauth-key'].includes(PROVIDERS[provider].kind)) throw new Error('지원하지 않는 AI 서비스입니다.');
+async function listModels({ provider, apiKey, clients = {}, baseURL = null }) {
+  if (!isProvider(provider) || !['key', 'oauth-key', 'local'].includes(PROVIDERS[provider].kind)) throw new Error('지원하지 않는 AI 서비스입니다.');
+  if (provider === 'ollama' && !apiKey) apiKey = 'ollama';
   try {
+    if (provider === 'anthropic') return listAnthropicModels(apiKey);
     const ids = [];
-    const client = clients[provider]?.(apiKey) || openaiClient(apiKey, provider);
+    const localBase = provider === 'ollama' ? (baseURL || OLLAMA_DEFAULT_BASE) : baseURL;
+    const client = clients[provider]?.(apiKey) || openaiClient(apiKey, provider, localBase);
     for await (const model of client.models.list()) {
       if (provider === 'openrouter') {
         if (MODEL_ID.test(model.id) && isFreeRouterModel(model.id)) ids.push(model.id);
         continue;
       }
-      if (/^gemini-/i.test(model.id) && !/(embedding|aqa|tts|image|live)/i.test(model.id)) ids.push(model.id);
+      if (provider === 'gemini') { if (/^gemini-/i.test(model.id) && !/(embedding|aqa|tts|image|live)/i.test(model.id)) ids.push(model.id); continue; }
+      if (MODEL_ID.test(model.id) && !/(embedding|whisper|tts|dall-e|similarity|rerank)/i.test(model.id)) ids.push(model.id);
       if (ids.length >= 200) break;
     }
     return ids.filter(id => MODEL_ID.test(id));
   } catch (error) { throw friendlyError(provider, error); }
 }
 
-module.exports = { PROVIDERS, EFFORTS, EFFORT_IDS, isProvider, checkModel, checkEffort, complete, listModels, friendlyError };
+async function listAnthropicModels(apiKey, fetchImpl = fetch) {
+  const response = await fetchImpl('https://api.anthropic.com/v1/models?limit=100', {
+    headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
+    redirect: 'error', signal: AbortSignal.timeout(15_000)
+  });
+  if (!response.ok) { const error = new Error(`HTTP ${response.status}`); error.status = response.status; throw error; }
+  const data = await response.json();
+  return (data.data || []).map(item => item.id).filter(id => MODEL_ID.test(id));
+}
+
+module.exports = { PROVIDERS, CATEGORIES, FREE_LABELS, EFFORTS, EFFORT_IDS, OLLAMA_DEFAULT_BASE, defaultModels,
+  isProvider, categoryOf, isFreeRouterModel, checkModel, checkEffort, complete, listModels, parseJson, friendlyError, mergeToolCalls };

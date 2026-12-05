@@ -1,18 +1,38 @@
-# AI 도우미 (Claude Code CLI · Codex CLI · ChatGPT 요금제 · Gemini · OpenRouter · Workers AI)
+# AI 도우미 (CLI · 계정 연동 · API 키 · 로컬 AI)
 
 ClassTime은 기본적으로 오프라인이지만, 교사·학생이 **앱 설정 > AI 도우미**에서 로그인하면 AI 기능을 쓸 수 있습니다.
 AI 요청은 사람이 버튼을 눌렀을 때만 메인 프로세스에서 시작합니다. 화면(페이지)은 계속 네트워크에 접근할 수 없고 자격 증명도 받지 않습니다. 코드 실행·채점은 오프라인 그대로입니다.
 
-## 연결 방법 (`electron/ai-ipc.cjs`, `src/shared/ai-settings.mjs`)
+설정 화면은 상단의 **전체 / CLI / 계정 연동 / API 키 / 로컬** 탭으로 나뉘며, 각 서비스에 `무료`, `무료 할당량`, `내 구독`, `유료 API`, `학교 서버`, `로컬 · 무료` 배지가 붙습니다. 무료 사용량이 끝나도 유료 모델로 자동 전환하지 않습니다.
+
+## 연결 방법 (`electron/ai-ipc.cjs`, `src/shared/ai-settings.mjs`, `core/ai/providers.cjs`)
 
 | 서비스 | 연결 | 요청 |
 | --- | --- | --- |
 | Claude Code CLI (`claude-code-cli`) | 로컬에 Claude Code CLI 설치 및 CLI 로그인 | `claude -p` 비대화형 실행 |
 | Codex CLI (`codex-cli`) | 로컬에 Codex CLI 설치 및 `codex login` | `codex exec` 비대화형 실행 |
+| Gemini CLI (`gemini-cli`) | 로컬에 Gemini CLI 설치 및 Google 계정 로그인 | `gemini` 비대화형 실행 |
+| GitHub Copilot CLI (`github-copilot-cli`) | 로컬에 Copilot CLI 설치 및 GitHub 계정 로그인 | `copilot` 비대화형 실행 |
 | ChatGPT 요금제 (`chatgpt`) | OpenAI 공식 **Sign in with ChatGPT** (OAuth 코드 + PKCE S256, 시스템 브라우저) | Responses API (공식 `openai` SDK, `store:false`, 스트리밍) |
-| Google AI Studio (`gemini`) | Google AI Studio에서 발급한 Gemini API 키 | Gemini OpenAI 호환 Chat Completions (공식 `openai` SDK) |
-| OpenRouter (`openrouter`) | OpenRouter 공식 OAuth 코드 + PKCE S256 | OpenRouter의 OpenAI 호환 Chat Completions |
+| OpenRouter 무료 (`openrouter`) | OpenRouter 공식 OAuth 코드 + PKCE S256 (만 18세 이상 교사 전용) | OpenRouter의 OpenAI 호환 Chat Completions, `:free` 모델만 |
 | Cloudflare Workers AI (`cloudflare`) | 학교에서 설정한 연결 | 학교 Worker의 Workers AI 바인딩 |
+| OpenAI API (`openai`) | OpenAI API 키 | OpenAI Chat Completions |
+| Claude API (`anthropic`) | Anthropic API 키 | Anthropic 공식 Messages API |
+| Google AI Studio (`gemini`) | Google AI Studio에서 발급한 Gemini API 키 | Gemini OpenAI 호환 Chat Completions |
+| Groq (`groq`) | Groq API 키 | Groq OpenAI 호환 Chat Completions |
+| DeepSeek (`deepseek`) | DeepSeek API 키 | DeepSeek OpenAI 호환 Chat Completions |
+| Grok (`grok`) | xAI API 키 | xAI OpenAI 호환 Chat Completions |
+| Mistral (`mistral`) | Mistral API 키 | Mistral OpenAI 호환 Chat Completions |
+| Ollama 로컬 (`ollama`) | ClassTime 내장 런타임 또는 교사 PC·학교 서버 주소 | 로컬 Ollama의 OpenAI 호환 Chat Completions |
+
+### 로컬 AI (Ollama, `core/ai/ollama.cjs`)
+
+- ClassTime이 관리하는 **별도 런타임 폴더·모델 폴더·전용 포트(기본 11535)**를 씁니다. 사용자가 따로 설치한 Ollama와 모델은 그대로 남습니다.
+- **로컬 AI 설치**를 누르면 공식 `ollama/ollama` GitHub 릴리스의 Windows 배포본을 내려받아 압축을 풀고, **시작/종료**로 ClassTime이 직접 실행·종료합니다. 다운로드 진행률·취소를 표시하고, 앱을 닫으면 ClassTime이 시작한 프로세스만 종료합니다.
+- 모델은 내려받기(pull) 진행률·취소·삭제·저장 공간을 보여 줍니다. 기본 모델은 한국어·프로그래밍·JSON 구조화 응답·도구 호출을 기준으로 고른 5단계(Qwen3.5 2B/4B/9B/27B/35B)입니다.
+- **내 PC에 맞는 모델 추천**은 CPU·RAM·GPU VRAM·디스크 여유 공간을 확인해 단계·이유·예상 속도를 알려 줍니다.
+- **교사 PC·학교 AI 서버**에 Ollama가 있으면 주소(`http://192.168.0.10:11434`)를 입력해 연결할 수 있습니다. 이 경우 ClassTime은 그 서버를 설치·종료하지 않습니다.
+
 
 ### Claude Code CLI와 Codex CLI
 
@@ -57,16 +77,18 @@ Worker는 Workers AI 바인딩을 쓰므로 Cloudflare 계정 API 토큰을 앱�
 
 - 계정은 **사람마다** 따로 연결합니다. 교사 앱은 `teacher`, 학생 앱은 열린 `.classtime` 학습 파일의 학생 프로필(`student:<profile id>`)이 주인입니다.
   학습 파일을 열고 로그인하기 전에는 연결할 수 없고, 같은 PC의 다른 학생 프로필은 그 계정을 쓰지 못합니다. 기본 서비스·모델·노력 레벨도 사람별입니다.
-- Google AI Studio API 키와 ChatGPT 토큰은 Electron `safeStorage`(Windows에서는 DPAPI: 현재 Windows 사용자에게 묶인 운영체제 암호화)로 암호화해 `userData/ai-settings.json`에 저장합니다. Claude Code/Codex CLI 인증 정보는 각 CLI가 관리하며 ClassTime 설정 파일에 복사하지 않습니다.
+- API 키(OpenAI·Anthropic·Google AI Studio·Groq·DeepSeek·Grok·Mistral)와 ChatGPT/OpenRouter 토큰은 Electron `safeStorage`(Windows에서는 DPAPI: 현재 Windows 사용자에게 묶인 운영체제 암호화)로 암호화해 `userData/ai-settings.json`에 저장합니다. Claude Code/Codex/Gemini/Copilot CLI 인증 정보는 각 CLI가 관리하며 ClassTime 설정 파일에 복사하지 않습니다.
   Windows 자격 증명 관리자는 항목당 2,560바이트 제한이 있어 ChatGPT 토큰 묶음이 들어가지 않고 별도 네이티브 모듈이 필요하므로 쓰지 않습니다. 보호 저장소를 쓸 수 없으면 디스크에 쓰지 않고 이번 실행 동안만 메모리에 둡니다.
 - 저장된 자격 증명은 메인 프로세스에서 요청 직전에만 복호화하며 화면(렌더러)에는 가린 값과 이메일만 보냅니다. **수업 파일, 학생 배포본, 제출·결과 파일에는 들어가지 않습니다**(AI 설정은 별도 파일이고, 문제에는 교사 승인 여부 `aiHelp`만 저장).
 - 설정: 사용할 서비스, 서비스별 **모델**(기본 목록 + [모델 목록 불러오기] + 직접 입력), **노력 레벨**(낮음 · 중간 · 높음). 교사 작성 도우미와 학생 AI 창에서도 요청마다 바꿀 수 있습니다.
-- Gemini: Google AI Studio의 OpenAI 호환 API 엔드포인트를 사용하며 `reasoning_effort`를 전달합니다. ChatGPT 요금제는 공식 Sign in with ChatGPT 흐름을 그대로 사용합니다.
+- Gemini: Google AI Studio의 OpenAI 호환 API 엔드포인트를 사용하며 `reasoning_effort`를 전달합니다. Claude API는 Anthropic 공식 Messages API를 사용합니다. ChatGPT 요금제는 공식 Sign in with ChatGPT 흐름을 그대로 사용합니다. 도구 호출과 JSON 구조화 응답은 제공자별 지원 여부에 따라 자동으로 조정됩니다.
 - 앱 설정 > 고급 > 초기화의 **AI 도우미 로그인과 설정**으로 지울 수 있습니다.
 
 ### 이용약관과 연령
 
-- ChatGPT는 만 13세 이상이 쓸 수 있고, 만 18세 미만은 보호자 동의가 필요합니다. 학생용 설정 화면에 이 안내를 표시합니다.
+- 학생용 AI 설정 최상단에 미성년자 이용 안내를 표시합니다. 만 14세 미만은 보호자 동의가 필요하고, 만 18세 미만은 서비스별 연령 기준과 학교·보호자의 안내를 따라야 합니다.
+- ChatGPT는 만 13세 이상이 쓸 수 있고, 만 18세 미만은 보호자 동의가 필요합니다. 서비스마다 가입 연령과 무료 사용량이 다르므로 각 제공자의 이용약관을 확인하세요.
+- ClassTime은 서비스 제공자의 공식 로그인·인증만 사용하며, 비공식 API나 인증 우회를 사용하지 않습니다.
 - 학교 배포 시에는 각 서비스의 이용약관과 학교·보호자 정책을 확인하세요.
 
 ## 교사: AI 도우미 창 (`core/ai/agent.cjs`, `src/shared/ai-assistant.mjs`)

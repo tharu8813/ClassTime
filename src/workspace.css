@@ -448,6 +448,12 @@ h3 { font-size: 13px; font-weight: 600; }
 .ide-title-actions { display: flex; gap: 4px; flex: none; -webkit-app-region: no-drag; }
 .ide-title-actions .ide-icon-button { width: 28px; height: 27px; }
 .app-update-button[hidden] { display: none; }
+.app-update[hidden], .app-update :is(.app-update-progress, .app-update-progress-text, .app-update-cancel, .app-update-retry)[hidden] { display: none; }
+.app-update { display: flex; align-items: center; min-width: 0; }
+.app-update-shell { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.app-update-progress { width: 96px; height: 5px; overflow: hidden; border-radius: 999px; background: var(--border); flex: none; }
+.app-update-progress-fill { display: block; height: 100%; border-radius: inherit; background: var(--aia-grad, linear-gradient(90deg, #4f8cff, #22c7c0)); transition: width .25s ease; }
+.app-update-progress-text { max-width: 230px; overflow: hidden; color: var(--text-dim); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .ide-navigation { grid-row: 2; min-width: 0; padding: 4px 14px; background: var(--bg-deep); border-bottom: 1px solid var(--border); }
 .ide-navigation:empty { display: none; }
 
@@ -1982,6 +1988,30 @@ dialog.shake { animation: ct-shake 360ms ease-in-out; }
 .ai-plan-badge { display: inline-block; margin-top: 3px; color: var(--success, #89d185); font-size: 12px; }
 .ai-siwc-button { white-space: nowrap; }
 .ai-welcome { max-width: 480px; }
+
+/* AI 설정: 연결 방식 탭, 무료 표시, 내장 로컬 AI 관리 */
+.ai-terms { border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); background: color-mix(in srgb, var(--warn) 7%, var(--bg-raised)); }
+.ai-terms .small-muted { margin: 4px 0 0; }
+.ai-tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-deep); }
+.ai-tab { padding: 6px 12px; border: 0; border-radius: 7px; background: transparent; color: var(--text-dim); font: inherit; font-size: 12px; cursor: pointer; transition: background .15s ease, color .15s ease; }
+.ai-tab:hover { background: var(--bg-hover); color: var(--text); }
+.ai-tab.active { background: var(--bg-active); color: var(--text-strong); box-shadow: 0 1px 0 #ffffff12 inset; }
+.ai-tab:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.ai-free-badge { display: inline-block; margin-left: 7px; padding: 1px 7px; border: 1px solid var(--border); border-radius: 999px; color: var(--text-dim); font-size: 10px; line-height: 16px; vertical-align: middle; }
+.ai-free-badge.free, .ai-free-badge.local { border-color: color-mix(in srgb, var(--ok, #89d185) 45%, var(--border)); color: var(--ok, #89d185); }
+.ai-free-badge.free-tier { border-color: color-mix(in srgb, var(--warn) 40%, var(--border)); color: var(--warn); }
+.ai-free-badge.paid { border-color: color-mix(in srgb, var(--err) 30%, var(--border)); color: var(--text-dim); }
+.ai-free-badge.school { border-color: color-mix(in srgb, var(--focus) 45%, var(--border)); color: var(--focus); }
+.ai-local-host { display: flex; flex-direction: column; gap: 10px; padding: 10px 0; border-top: 1px solid var(--border); }
+.ai-local-host .settings-row { align-items: center; }
+.ai-local-server input { width: min(260px, 45vw); }
+.ai-local-models select { width: auto; min-width: 220px; }
+.ai-local-model { padding-left: 12px; border-left: 2px solid var(--border); }
+.ai-local-auto input { width: 16px; height: 16px; }
+.ai-progress-box { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-deep); }
+.ai-progress { position: relative; overflow: hidden; height: 6px; border-radius: 999px; background: var(--border); }
+.ai-progress-fill { display: block; height: 100%; min-width: 2px; border-radius: inherit; background: var(--aia-grad, linear-gradient(90deg, var(--focus), var(--ok, #89d185))); transition: width .25s ease; }
+.ai-progress-text { color: var(--text-dim); font-size: 11px; }
 
 /* ---- AI 도우미: floating chat window (src/shared/ai-assistant.mjs) -------------------------------------- */
 :root {

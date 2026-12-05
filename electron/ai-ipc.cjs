@@ -27,9 +27,7 @@ const chats = require('../core/ai/chats.cjs');
 const contextUsage = require('../core/ai/context.cjs');
 
 const DEFAULT_PREFERENCES = Object.freeze({ provider: 'chatgpt', effort: 'high',
-  models: Object.freeze({ 'claude-code-cli': providers.PROVIDERS['claude-code-cli'].defaultModel,
-    'codex-cli': providers.PROVIDERS['codex-cli'].defaultModel, gemini: providers.PROVIDERS.gemini.defaultModel,
-    openrouter: providers.PROVIDERS.openrouter.defaultModel, cloudflare: cloudflare.MODEL, chatgpt: '' }) });
+  models: Object.freeze(providers.defaultModels()) });
 const mask = key => `${key.slice(0, Math.min(7, key.length - 4))}…${key.slice(-4)}`;
 const OWNER = /^(teacher|student:[0-9a-f-]{36})$/;
 const NOT_CONNECTED = 'ChatGPT에 연결하지 않았습니다. 앱 설정 > AI 도우미에서 [Continue with ChatGPT]로 연결하세요.';
@@ -41,7 +39,7 @@ const NOT_CONNECTED = 'ChatGPT에 연결하지 않았습니다. 앱 설정 > AI 
  */
 function createAiService({ userData, safeStorage, role, owner = () => (role === 'teacher' ? 'teacher' : null),
   complete = providers.complete, listModels = providers.listModels, plan = chatgpt, router = openrouter,
-  workersAi = null, completeWorkersAi = cloudflare.complete, cliTools = cli,
+  workersAi = null, completeWorkersAi = cloudflare.complete, cliTools = cli, localAi = null,
   openBrowser = async () => { throw new Error('브라우저를 열 수 없습니다.'); } }) {
   const filename = path.join(userData, 'ai-settings.json');
   const stored = { hostId: chatgpt.newHostId(), owners: {} };
@@ -93,18 +91,29 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
 
   function status() {
     const key = currentOwner({ required: false }), mine = key ? record(key) : { preferences: structuredClone(DEFAULT_PREFERENCES), accounts: {} };
+    const local = localAi?.state?.() || null;
     return {
       role, owner: key ? (key === 'teacher' ? 'teacher' : 'student') : null, protectedStore: canProtect(),
       preferences: structuredClone(mine.preferences), efforts: providers.EFFORTS, usageUrl: chatgpt.AUTH.usage,
+      categories: providers.CATEGORIES, freeLabels: providers.FREE_LABELS, local,
       providers: Object.entries(providers.PROVIDERS).filter(([id]) => allowedProvider(id)).map(([id, info]) => {
         const account = mine.accounts[id], loggedIn = info.kind === 'cli' ? cliTools.isInstalled(id)
-          : id === 'cloudflare' ? !!workersAi : !!(key && readSecret(key, id));
-        return { id, label: info.label, kind: info.kind, keyHint: info.keyHint || '', consoleUrl: info.consoleUrl || '',
-          models: id === 'chatgpt' ? (account?.models || []) : info.models, loggedIn,
-          account: loggedIn ? { hint: account?.hint || '', email: account?.email || '', name: account?.name || '', at: account?.at || null,
+          : info.kind === 'local' ? !!(local && (local.source === 'external' || local.running))
+            : id === 'cloudflare' ? !!workersAi : !!(key && readSecret(key, id));
+        return { id, label: info.label, kind: info.kind, category: info.category || 'key', free: info.free || 'paid',
+          freeLabel: providers.FREE_LABELS[info.free] || '', toolCalling: info.toolCalling === true,
+          keyHint: info.keyHint || '', consoleUrl: info.consoleUrl || '',
+          models: id === 'chatgpt' ? (account?.models || []) : id === 'ollama' ? localModelChoices(local) : info.models,
+          loggedIn, account: loggedIn && info.kind !== 'local' ? { hint: account?.hint || '', email: account?.email || '', name: account?.name || '', at: account?.at || null,
             thisRunOnly: !!account?.thisRunOnly, planUsage: account?.planUsage === true, welcomed: account?.welcomed === true } : null };
       })
     };
+  }
+  function localModelChoices(local) {
+    const installed = new Set((local?.models || []).map(item => item.id));
+    const choices = providers.PROVIDERS.ollama.models.map(([id, label]) => [id, installed.has(id) ? label : `${label} · 다운로드 필요`]);
+    for (const model of local?.models || []) if (!choices.some(([id]) => id === model.id)) choices.push([model.id, model.id]);
+    return choices;
   }
   async function login({ provider, apiKey: key } = {}) {
     const who = currentOwner();
@@ -166,6 +175,7 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
   async function logout({ provider } = {}) {
     const who = currentOwner();
     if (!allowedProvider(provider)) throw new Error('지원하지 않는 AI 서비스입니다.');
+    if (providers.PROVIDERS[provider].kind === 'local') throw new Error('로컬 AI는 계정 연결이 아니라 앱 설정에서 관리합니다.');
     if (provider === 'chatgpt') await plan.revoke(planRecord(who));
     sessionSecrets.delete(`${who}:${provider}`); delete record(who).accounts[provider]; await save();
     return status();
@@ -175,6 +185,12 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
     if (!allowedProvider(provider)) throw new Error('지원하지 않는 AI 서비스입니다.');
     if (provider === 'cloudflare') return workersAi ? [cloudflare.MODEL] : [];
     if (providers.PROVIDERS[provider].kind === 'cli') return providers.PROVIDERS[provider].models.map(([id]) => id);
+    if (provider === 'ollama') {
+      if (localAi) await localAi.refresh();
+      const state = localAi?.state?.();
+      const ids = (state?.models || []).map(item => item.id);
+      return ids.length ? ids : providers.PROVIDERS.ollama.models.map(([id]) => id);
+    }
     if (provider === 'chatgpt') {
       const token = await planToken(who);
       const list = await plan.listPlanModels(token.accessToken);
@@ -188,7 +204,9 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
     const who = currentOwner();
     if (value?.provider !== undefined && !allowedProvider(value.provider)) throw new Error('지원하지 않는 AI 서비스입니다.');
     if (value?.effort !== undefined) providers.checkEffort(value.effort);
-    for (const [id, model] of Object.entries(value?.models || {})) providers.checkModel(model, id);
+    for (const [id, model] of Object.entries(value?.models || {})) {
+      if (providers.isProvider(id)) providers.checkModel(model, id);
+    }
     const mine = record(who);
     mine.preferences = normalizePreferences({ ...mine.preferences, ...value, models: { ...mine.preferences.models, ...(value?.models || {}) } });
     await save(); return status();
@@ -226,6 +244,10 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
       if (!model) throw new Error(`${label}에서 쓸 모델을 앱 설정 > AI 도우미에서 고르세요.`);
       return { provider, model, effort, owner: who };
     }
+    if (providers.PROVIDERS[provider].kind === 'local') {
+      if (!model) throw new Error('로컬 AI에서 쓸 모델을 앱 설정 > AI 도우미에서 고르세요.');
+      return { provider, model, effort, owner: who };
+    }
     if (!readSecret(who, provider)) throw new Error(provider === 'chatgpt' ? NOT_CONNECTED : `${label}에 로그인하지 않았습니다. 앱 설정 > AI 도우미에서 로그인하세요.`);
     if (!model) throw new Error(`${label}에서 쓸 모델을 앱 설정 > AI 도우미에서 고르세요.`);
     return { provider, model, effort, owner: who };
@@ -247,6 +269,13 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
     if (providers.PROVIDERS[target.provider].kind === 'cli') {
       return complete({ provider: target.provider, model: target.model, effort: target.effort, ...request });
     }
+    if (providers.PROVIDERS[target.provider].kind === 'local') {
+      if (localAi) {
+        if (localAi.state?.().source !== 'external') await localAi.start();
+        return complete({ provider: 'ollama', model: target.model, effort: target.effort, baseURL: localAi.baseURL(), ...request });
+      }
+      return complete({ provider: 'ollama', model: target.model, effort: target.effort, ...request });
+    }
     const apiKey = readSecret(target.owner, target.provider);
     if (!apiKey) throw new Error(`${providers.PROVIDERS[target.provider].label}에 로그인하지 않았습니다.`);
     return complete({ provider: target.provider, model: target.model, effort: target.effort, apiKey, ...request });
@@ -265,7 +294,7 @@ async function author(service, payload, { signal } = {}) {
   return { task: payload.task, proposal: normalizeProposal(payload.task, result.json), model: result.model || target.model, provider: target.provider };
 }
 
-function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMainWindow, learning = null, log = () => {}, workersAi = null }) {
+function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMainWindow, learning = null, log = () => {}, workersAi = null, localAi = null, appIcon = null }) {
   // Only the app's official sign-in and usage destinations may open.
   const openBrowser = url => {
     const target = new URL(url);
@@ -273,7 +302,7 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
       (target.origin === 'https://openrouter.ai' && target.pathname === '/auth'))) throw new Error('열 수 없는 주소입니다.');
     return shell.openExternal(target.href);
   };
-  const service = createAiService({ userData, safeStorage, role, openBrowser, workersAi,
+  const service = createAiService({ userData, safeStorage, role, openBrowser, workersAi, localAi,
     owner: () => role === 'teacher' ? 'teacher' : (learning?.aiOwner() ? `student:${learning.aiOwner()}` : null) });
   const fromMain = event => { const main = getMainWindow(); if (!main || event.sender !== main.webContents) throw new Error('기본 ClassTime 창에서 사용하세요.'); };
   ipcMain.handle('ai:status', () => service.status());
@@ -287,6 +316,38 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
   ipcMain.handle('ai:logout', (event, p) => { fromMain(event); return service.logout(p); });
   ipcMain.handle('ai:models', (_event, p) => service.models(p));
   ipcMain.handle('ai:preferences', (event, p) => { fromMain(event); return service.setPreferences(p); });
+
+  // ---- 내장 로컬 AI (Ollama) ------------------------------------------------------------------------------
+  // The runtime, model store and port belong to ClassTime, so a separately installed Ollama is untouched.
+  const requireLocal = () => {
+    if (!localAi) throw new Error('이 실행에서는 내장 로컬 AI를 관리할 수 없습니다.');
+    return localAi;
+  };
+  ipcMain.handle('ai:local-status', () => localAi ? localAi.refresh() : null);
+  ipcMain.handle('ai:local-install', event => { fromMain(event); return requireLocal().install(); });
+  ipcMain.handle('ai:local-cancel-install', event => { fromMain(event); return requireLocal().cancelInstall(); });
+  ipcMain.handle('ai:local-start', async event => { fromMain(event); try { return await requireLocal().start(); } catch (error) { log(`로컬 AI 시작 실패: ${error.message}`); throw error; } });
+  ipcMain.handle('ai:local-stop', event => { fromMain(event); return requireLocal().stop(); });
+  ipcMain.handle('ai:local-pull', (event, p) => {
+    fromMain(event);
+    if (typeof p?.model !== 'string' || !p.model.trim()) throw new Error('내려받을 모델을 고르세요.');
+    return requireLocal().pull(p.model.trim());
+  });
+  ipcMain.handle('ai:local-cancel-pull', event => { fromMain(event); return requireLocal().cancelPull(); });
+  ipcMain.handle('ai:local-remove', (event, p) => {
+    fromMain(event);
+    if (typeof p?.model !== 'string' || !p.model.trim()) throw new Error('삭제할 모델을 고르세요.');
+    return requireLocal().remove(p.model.trim());
+  });
+  ipcMain.handle('ai:local-recommend', () => localAi ? localAi.recommend() : null);
+  ipcMain.handle('ai:local-server', async (event, p) => {
+    fromMain(event);
+    const manager = requireLocal();
+    if (p?.url !== undefined) await manager.setExternal(String(p.url || ''));
+    if (p?.autoStart !== undefined) await manager.setAutoStart(p.autoStart === true);
+    if (p?.url !== undefined && String(p.url || '').trim()) await manager.refresh();
+    return manager.state();
+  });
 
   if (role === 'teacher') {
     let running = null;

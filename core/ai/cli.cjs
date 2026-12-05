@@ -6,7 +6,9 @@ const path = require('node:path');
 
 const CLI = Object.freeze({
   'claude-code-cli': Object.freeze({ binary: 'claude', label: 'Claude Code CLI' }),
-  'codex-cli': Object.freeze({ binary: 'codex', label: 'Codex CLI' })
+  'codex-cli': Object.freeze({ binary: 'codex', label: 'Codex CLI' }),
+  'gemini-cli': Object.freeze({ binary: 'gemini', label: 'Gemini CLI' }),
+  'github-copilot-cli': Object.freeze({ binary: 'copilot', label: 'GitHub Copilot CLI' })
 });
 const MAX_OUTPUT = 8_000_000;
 
@@ -39,6 +41,9 @@ function textFromEvent(provider, event) {
   }
   if (event.type === 'item.completed' && event.item?.type === 'agent_message') return event.item.text || '';
   if (event.type === 'item.delta' && event.delta?.type === 'text_delta') return event.delta.text || '';
+  // Gemini CLI JSON output and Copilot CLI JSON events.
+  if (event.type === 'message' && event.role === 'assistant') return event.content?.map?.(part => part.text || '').join('') || event.content || '';
+  if (event.type === 'response' && typeof event.response === 'string') return event.response;
   return '';
 }
 
@@ -58,13 +63,25 @@ async function complete({ provider, model, effort, system, messages, schema = nu
   const workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'classtime-ai-cli-'));
   try {
     signal?.throwIfAborted();
+    const prompt = promptText({ system, messages, schema });
     const toolArgs = platform === 'win32' ? '""' : '';
-    const args = provider === 'claude-code-cli'
-      ? ['-p', '--output-format', 'stream-json', '--verbose',
-          ...(typeof onText === 'function' ? ['--include-partial-messages'] : []),
-          '--model', model, '--effort', effort, '--tools', toolArgs]
-      : ['--ask-for-approval', 'never', 'exec', '--json', '--ephemeral', '--sandbox', 'read-only',
+    // Each CLI is used exactly as its vendor documents it. The prompt goes through stdin where the CLI supports it;
+    // Gemini CLI and Copilot CLI take it as an argument.
+    let args;
+    if (provider === 'claude-code-cli') {
+      args = ['-p', '--output-format', 'stream-json', '--verbose',
+        ...(typeof onText === 'function' ? ['--include-partial-messages'] : []),
+        '--model', model, '--effort', effort, '--tools', toolArgs];
+    } else if (provider === 'gemini-cli') {
+      args = ['-p', prompt, '--output-format', 'json', '--approval-mode', 'plan'];
+      if (model !== 'default') args.push('--model', model);
+    } else if (provider === 'github-copilot-cli') {
+      args = ['-p', prompt, '--allow-all-tools', '--no-ask-user'];
+      if (model !== 'default') args.push('--model', model);
+    } else {
+      args = ['--ask-for-approval', 'never', 'exec', '--json', '--ephemeral', '--sandbox', 'read-only',
         ...(model === 'default' ? [] : ['--model', model]), '-c', `model_reasoning_effort=${effort}`, '-'];
+    }
     return await new Promise((resolve, reject) => {
       let child, timer, stdoutSize = 0, pending = '', stderr = '', latestText = '', settled = false;
       const finish = (error, result) => {
@@ -82,7 +99,11 @@ async function complete({ provider, model, effort, system, messages, schema = nu
       const consume = line => {
         if (!line.trim()) return;
         let event;
-        try { event = JSON.parse(line); } catch { return; }
+        try { event = JSON.parse(line); } catch {
+          // Copilot CLI prints its answer as plain text unless a JSON output format is requested.
+          if (provider === 'github-copilot-cli' && !/^\s*\[/.test(line)) emit(latestText ? `${latestText}\n${line}` : line);
+          return;
+        }
         const text = textFromEvent(provider, event);
         const claudeDelta = provider === 'claude-code-cli' &&
           (event.type === 'content_block_delta' || (event.type === 'stream_event' && event.event?.type === 'content_block_delta'));
@@ -143,7 +164,7 @@ async function complete({ provider, model, effort, system, messages, schema = nu
       child.stdin.on('error', error => {
         if (error.code !== 'EPIPE') finish(error);
       });
-      child.stdin.end(promptText({ system, messages, schema }));
+      child.stdin.end(prompt);
     });
   } finally {
     await fs.rm(workDir, { recursive: true, force: true });

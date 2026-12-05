@@ -33,6 +33,22 @@ OutputBaseFilename={#DownloadName}-{#AppVersion}-x64-Setup
 Compression=lzma2
 ChangesAssociations=yes
 SolidCompression=yes
+CloseApplications=yes
+RestartApplications=no
+
+[InstallDelete]
+; Remove the previous app bundle so no renamed/left-behind Electron file survives the update. The uninstaller
+; itself, the app's own icons and every kind of user data (settings, .classtime, results, AI models) stay.
+Type: filesandordirs; Name: "{app}\resources"
+Type: filesandordirs; Name: "{app}\locales"
+Type: files; Name: "{app}\{#AppExe}"
+Type: files; Name: "{app}\*.dll"
+Type: files; Name: "{app}\*.pak"
+Type: files; Name: "{app}\*.bin"
+Type: files; Name: "{app}\*.dat"
+Type: files; Name: "{app}\*.asar"
+Type: files; Name: "{app}\version"
+Type: files; Name: "{app}\LICENSE*"
 
 [Languages]
 Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"
@@ -40,6 +56,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+Name: "relaunch"; Description: "설치가 끝나면 {#AppName} 시작"; GroupDescription: "추가 작업:"
 
 [Files]
 Source: "..\release\{#AppRole}\win-unpacked\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -73,4 +90,4 @@ Name: "{userprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{ap
 Name: "{userdesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; AppUserModelID: "{#AppId}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; WorkingDir: "{app}"; Flags: nowait postinstall; Tasks: relaunch

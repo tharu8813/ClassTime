@@ -11,9 +11,11 @@ const installer = Buffer.from('installer fixture');
 const digest = `sha256:${createHash('sha256').update(installer).digest('hex')}`;
 function release(version, app = 'Student', extra = {}) {
   const name = `ClassTime-${app}-${version}-x64-Setup.exe`;
-  return { tag_name: `v${version}`, assets: [{ name, state: 'uploaded', size: installer.length, digest,
-    browser_download_url: `${repo}/releases/download/v${version}/${name}` }], ...extra };
+  return { tag_name: `v${version}`, body: `변경 사항 ${version}`, published_at: '2026-01-01T00:00:00Z',
+    assets: [{ name, state: 'uploaded', size: installer.length, digest,
+      browser_download_url: `${repo}/releases/download/v${version}/${name}` }], ...extra };
 }
+const tempDir = () => fs.mkdtemp(path.join(os.tmpdir(), 'classtime-update-'));
 
 test('finds the newest verified installer for this role and release channel', () => {
   const { selectUpdate } = require('../electron/app-update.cjs');
@@ -23,12 +25,14 @@ test('finds the newest verified installer for this role and release channel', ()
     release('2.0.0-beta.2'), release('3.0.0', 'Teacher'), release('5.0.0', 'Student', { draft: true }), bad];
   assert.equal(selectUpdate(releases, '1.0.0-alpha.1', 'student').version, '2.0.0-beta.10');
   assert.equal(selectUpdate(releases, '1.0.0', 'student'), null);
+  assert.equal(selectUpdate(releases, '1.0.0', 'student', 'beta').version, '2.0.0-beta.10');
   assert.equal(selectUpdate(releases, '1.0.0', 'teacher').version, '3.0.0');
+  assert.equal(selectUpdate(releases, '1.0.0', 'student', 'beta').notes, '변경 사항 2.0.0-beta.10');
 });
 
-test('announces only a fully verified download and rechecks the file before install', async t => {
+test('reports download progress and announces only a fully verified installer', async t => {
   const { createAppUpdater } = require('../electron/app-update.cjs');
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'classtime-update-'));
+  const directory = await tempDir();
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
   const states = [];
   let payload = Buffer.alloc(installer.length);
@@ -36,22 +40,83 @@ test('announces only a fully verified download and rechecks the file before inst
     fetchImpl: async url => String(url).startsWith('https://api.github.com/')
       ? Response.json([release('1.0.1')]) : new Response(payload) });
   await assert.rejects(updater.check(), /SHA-256/);
-  assert.equal(updater.state(), null);
-  assert.deepEqual(await fs.readdir(directory), []);
+  assert.equal(updater.state().status, 'error');
+  assert.deepEqual(await fs.readdir(directory).then(files => files.filter(file => file.endsWith('.exe') || file.endsWith('.part'))), []);
   payload = installer;
   await Promise.all([updater.check(), updater.check()]);
-  assert.deepEqual(states, [{ version: '1.0.1' }]);
-  const { file, verify } = await updater.prepareInstaller();
+  assert.ok(states.some(state => state?.status === 'downloading'));
+  assert.equal(updater.state().status, 'ready');
+  assert.equal(updater.state().latest, '1.0.1');
+  assert.equal(updater.state().percent, 100);
+  const { file, verify, version } = await updater.prepareInstaller();
+  assert.equal(version, '1.0.1');
   assert.equal(path.extname(file), '.exe');
   assert.deepEqual(await fs.readFile(file), installer);
   await fs.writeFile(file, Buffer.alloc(installer.length));
   await assert.rejects(verify(), /SHA-256/);
-  assert.equal(updater.state(), null);
+  assert.equal(updater.state().status, 'available');
+});
+
+test('honours the manual-download setting and clears the cached installer', async t => {
+  const { createAppUpdater } = require('../electron/app-update.cjs');
+  const directory = await tempDir();
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const updater = createAppUpdater({ directory, version: '1.0.0', role: 'student', settings: { autoDownload: false },
+    fetchImpl: async url => String(url).startsWith('https://api.github.com/') ? Response.json([release('1.0.1')]) : new Response(installer) });
+  await updater.check();
+  assert.equal(updater.state().status, 'available');
+  assert.deepEqual(await fs.readdir(directory).then(files => files.filter(file => file.endsWith('.exe'))), []);
+  await updater.download();
+  assert.equal(updater.state().status, 'ready');
+  await updater.clearCache();
+  assert.equal(updater.state().status, 'idle');
+  assert.deepEqual(await fs.readdir(directory).catch(() => []), []);
+});
+
+test('persists channel and automation settings for the next run', async t => {
+  const { createAppUpdater } = require('../electron/app-update.cjs');
+  const directory = await tempDir();
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const updater = createAppUpdater({ directory, version: '1.0.0', role: 'student' });
+  const next = await updater.setSettings({ channel: 'beta', autoCheck: false, installOnQuit: true, relaunchAfterInstall: false });
+  assert.deepEqual(next, { channel: 'beta', autoCheck: false, autoDownload: true, installOnQuit: true, relaunchAfterInstall: false });
+  const reloaded = createAppUpdater({ directory, version: '1.0.0', role: 'student' });
+  assert.equal(reloaded.settings().channel, 'beta');
+  assert.equal(reloaded.settings().installOnQuit, true);
+  assert.equal(reloaded.settings().relaunchAfterInstall, false);
+});
+
+test('cancels an in-flight download without leaving a partial file', async t => {
+  const { createAppUpdater } = require('../electron/app-update.cjs');
+  const directory = await tempDir();
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  let controller;
+  const updater = createAppUpdater({ directory, version: '1.0.0', role: 'student', settings: { autoDownload: false },
+    fetchImpl: async (url, options) => {
+      if (String(url).startsWith('https://api.github.com/')) return Response.json([release('1.0.1')]);
+      controller = options.signal;
+      const stream = new ReadableStream({
+        start(streamController) {
+          streamController.enqueue(new Uint8Array(installer.subarray(0, 4)));
+          options.signal.addEventListener('abort', () => {
+            streamController.error(new DOMException('aborted', 'AbortError'));
+          });
+        }
+      });
+      return new Response(stream);
+    } });
+  await updater.check();
+  const download = updater.download();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(updater.cancelDownload(), true);
+  await download;
+  assert.equal(controller.aborted, true);
+  assert.equal(updater.state().status, 'available');
 });
 
 test('discards stale partial downloads and refuses non-GitHub redirects', async t => {
   const { createAppUpdater } = require('../electron/app-update.cjs');
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'classtime-update-'));
+  const directory = await tempDir();
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
   const partial = path.join(directory, '9d6d1856-232e-4935-a6ea-1d96546ebd51.part');
   const obsolete = path.join(directory, `1.0.0-${'a'.repeat(64)}.exe`);
@@ -59,7 +124,7 @@ test('discards stale partial downloads and refuses non-GitHub redirects', async 
   await fs.writeFile(obsolete, installer);
   const yesterday = new Date(Date.now() - 24 * 60 * 60_000);
   await fs.utimes(partial, yesterday, yesterday);
-  const updater = createAppUpdater({ directory, version: '1.0.0', role: 'student', onChange: () => assert.fail('installer must stay hidden'),
+  const updater = createAppUpdater({ directory, version: '1.0.0', role: 'student', onChange: () => {},
     fetchImpl: async url => {
       const host = new URL(url).host;
       if (host === 'api.github.com') return Response.json([release('1.0.1')]);
@@ -70,27 +135,63 @@ test('discards stale partial downloads and refuses non-GitHub redirects', async 
   assert.deepEqual(await fs.readdir(directory), []);
 });
 
-test('the title-bar button appears when download completes and installs on click', async t => {
+class FakeElement extends EventTarget {
+  constructor(tag = 'div') {
+    super();
+    this.tagName = tag.toUpperCase();
+    this.children = [];
+    this.classList = { toggle() {}, add() {}, remove() {} };
+    this.dataset = {};
+    this.style = { setProperty(name, value) { this[name] = value; } };
+    this.hidden = false;
+    this.disabled = false;
+    this.textContent = '';
+    this.title = '';
+  }
+  append(...nodes) { this.children.push(...nodes); }
+  prepend(...nodes) { this.children.unshift(...nodes); }
+  setAttribute() {}
+  removeAttribute() {}
+}
+
+test('the title bar shows download progress, cancel and the install button', async t => {
   const { mountAppUpdateButton } = await import('../src/shared/app-update.mjs');
   const original = { window: global.window, document: global.document };
   t.after(() => Object.assign(global, original));
-  let button, onStatus;
+  let onStatus, wrapper;
   const calls = [];
-  global.document = { createElement: () => new EventTarget() };
+  global.document = { createElement: tag => new FakeElement(tag) };
   global.window = { classTime: {
     onAppUpdate(callback) { onStatus = callback; return () => { onStatus = null; }; },
     async invoke(channel) { calls.push(channel); return null; }
   } };
-  const dispose = mountAppUpdateButton({ prepend(node) { button = node; } });
+  const dispose = mountAppUpdateButton({ prepend(node) { wrapper = node; } });
   await new Promise(setImmediate);
-  assert.equal(button.hidden, true);
-  onStatus({ version: '1.0.1' });
+  const controls = () => {
+    const found = new Map();
+    const walk = node => { for (const child of node.children || []) { if (child.className) found.set(child.className, child); walk(child); } };
+    walk(wrapper);
+    return found;
+  };
+  assert.equal(controls().get('button primary compact app-update-button').hidden, true);
+
+  onStatus({ supported: true, status: 'downloading', latest: '1.0.1', percent: 42, received: 420, size: 1000, bytesPerSecond: 210, remainingMs: 3000 });
+  let parts = controls();
+  assert.equal(parts.get('app-update-progress').hidden, false);
+  assert.equal(parts.get('button subtle compact app-update-cancel').hidden, false);
+  assert.match(parts.get('app-update-progress-text').textContent, /42%/);
+  parts.get('button subtle compact app-update-cancel').dispatchEvent(new Event('click'));
+  await new Promise(setImmediate);
+  assert.deepEqual(calls, ['app-update:status', 'app-update:cancel-download']);
+
+  onStatus({ supported: true, status: 'ready', latest: '1.0.1' });
+  parts = controls();
+  const button = parts.get('button primary compact app-update-button');
   assert.equal(button.hidden, false);
-  assert.match(button.title, /1\.0\.1/);
-  assert.deepEqual(calls, ['app-update:status']);
+  assert.match(button.textContent, /지금 업데이트/);
   button.dispatchEvent(new Event('click'));
   await new Promise(setImmediate);
-  assert.deepEqual(calls, ['app-update:status', 'app-update:install']);
+  assert.deepEqual(calls, ['app-update:status', 'app-update:cancel-download', 'app-update:install']);
   dispose();
   assert.equal(onStatus, null);
 });

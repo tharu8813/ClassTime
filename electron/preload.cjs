@@ -2,7 +2,8 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 let dropId = 0, droppedPaths = [];
 const allow = new Set([
-  'app:info', 'lesson:open', 'app-update:status', 'app-update:install', 'app-update:cancel',
+  'app:info', 'lesson:open', 'app-update:status', 'app-update:check', 'app-update:download', 'app-update:retry',
+  'app-update:cancel-download', 'app-update:install', 'app-update:install-cancel', 'app-update:settings', 'app-update:clear-cache',
   'window:confirm', 'clipboard:write-text', 'settings:storage', 'settings:save-folder', 'settings:diagnostics', 'settings:check-data',
   'settings:reset-options', 'settings:reset', 'settings:reset-cancel',
   'settings:wizard-needed', 'settings:wizard-complete',
@@ -31,6 +32,8 @@ const allow = new Set([
   'ai:tutor-sessions', 'ai:tutor-chat-open',
   'ai:chatgpt-login', 'ai:chatgpt-cancel', 'ai:welcomed', 'ai:open-usage',
   'ai:openrouter-login', 'ai:openrouter-cancel',
+  'ai:local-status', 'ai:local-install', 'ai:local-cancel-install', 'ai:local-start', 'ai:local-stop',
+  'ai:local-pull', 'ai:local-cancel-pull', 'ai:local-remove', 'ai:local-recommend', 'ai:local-server',
   'ai:agent-send', 'ai:agent-approve', 'ai:agent-answer', 'ai:agent-mode', 'ai:agent-cancel', 'ai:agent-reset',
   'ai:agent-sessions', 'ai:agent-open', 'ai:agent-usage', 'ai:agent-applied', 'ai:agent-review', 'ai:agent-steer'
 ]);
@@ -104,6 +107,18 @@ contextBridge.exposeInMainWorld('classTime', Object.freeze({
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on('ai:tutor-event', listener);
     return () => ipcRenderer.removeListener('ai:tutor-event', listener);
+  },
+  onAiLocalProgress(callback) {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('ai:local-progress', listener);
+    return () => ipcRenderer.removeListener('ai:local-progress', listener);
+  },
+  onAiLocalState(callback) {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('ai:local-state', listener);
+    return () => ipcRenderer.removeListener('ai:local-state', listener);
   },
   onExternalIde(callback) {
     if (typeof callback !== 'function') return () => {};
