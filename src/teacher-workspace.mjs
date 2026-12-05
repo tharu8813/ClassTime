@@ -16,6 +16,7 @@ import { renderAiAuthoring } from './shared/ai-authoring.mjs';
 import { mountMarkdownEditor } from './shared/markdown-editor.mjs';
 import { chooseNugetPackage } from './shared/nuget-browser.mjs';
 import { createProjectTree, classSource, canAddProjectPath } from './shared/project-tree.mjs';
+import { fileIcon } from './shared/file-types.mjs';
 
 // This view owns the new local workspace format; legacy course editing stays independent.
 let state = null, timer = null, queue = Promise.resolve(), generation = 0, historyToken = 0;
@@ -101,71 +102,98 @@ const FORMATS = [['code', '코드 작성', '시작 코드를 고쳐 채점 테�
   ['blank', '빈칸 채우기', '코드·문장 속 빈칸에 답 입력'], ['short', '단답형', '짧은 답 입력'],
   ['theory', '이론', '본문 끝까지 읽으면 자동으로 정답 처리']];
 const LANGUAGE_HINTS = { java: '콘솔·메서드·JUnit 테스트', python: '콘솔·함수·unittest 테스트', csharp: '콘솔·메서드 테스트', c: '콘솔 테스트 (GCC)', cpp: '콘솔 테스트 (G++)' };
-function chooseNewProblem(lessonTitle, defaultLanguage = null) {
+export function chooseNewProblem(lessonTitle, defaultLanguage = null) {
   return new Promise(resolve => {
-    const previous = document.activeElement, dialog = el('dialog', 'app-settings-dialog add-problem-dialog');
+    const previous = document.activeElement, dialog = el('dialog', 'app-settings-dialog add-problem-dialog project-create-dialog');
     dialog.setAttribute('aria-label', '문제 추가');
     const form = el('form', 'add-problem-form'); form.method = 'dialog';
     const head = el('header', 'add-problem-head');
-    head.append(el('h2', '', '문제 추가'), el('p', 'small-muted', `${lessonTitle}에 새 문제를 만듭니다. 문제 형식과 언어를 고르세요.`));
+    head.append(el('p', 'project-create-eyebrow', lessonTitle), el('h2', '', '새 문제 만들기'), el('p', 'small-muted', '문제 형식을 선택한 뒤 프로젝트와 이름을 설정하세요.'));
     const formats = el('div', 'add-problem-choices add-problem-formats'); formats.setAttribute('role', 'radiogroup'); formats.setAttribute('aria-label', '문제 형식');
-    const choices = el('div', 'add-problem-choices'); choices.setAttribute('role', 'radiogroup'); choices.setAttribute('aria-label', '언어');
+    const choices = el('div', 'project-language-choices'); choices.setAttribute('role', 'radiogroup'); choices.setAttribute('aria-label', '언어');
+    const templateList = el('div', 'project-template-list'); templateList.setAttribute('role', 'radiogroup'); templateList.setAttribute('aria-label', '프로젝트 유형');
     const languageSection = el('div', 'add-problem-languages');
-    languageSection.append(el('h3', 'add-problem-subhead', '언어'), choices);
-    const projectType = el('select', 'field-input'), framework = el('select', 'field-input');
-    const projectField = el('label', 'field'); projectField.append(el('span', 'field-label', '프로젝트 유형'), projectType); projectField.hidden = true;
+    const framework = el('select', 'field-input');
     const frameworkField = el('label', 'field'); frameworkField.append(el('span', 'field-label', '.NET Framework 버전'), framework); frameworkField.hidden = true;
     for (const value of ['v4.7.2', 'v4.8', 'v4.8.1']) { const option = el('option', '', value.slice(1)); option.value = value; framework.append(option); }
     framework.value = 'v4.7.2';
-    const templateHint = el('p', 'small-muted'); templateHint.hidden = true;
-    languageSection.append(projectField, frameworkField, templateHint);
     const templates = {
-      java: [['console', '일반 Java 프로젝트 (콘솔)', 'Main.java부터 시작합니다.'], ['swing', 'Java 화면 앱 (Swing)', '실행 클래스와 화면 클래스를 별도 패키지로 만들며 Eclipse에서 풀이합니다.']],
-      csharp: [['console', '콘솔 앱 (.NET SDK)', 'ClassTime의 기본 C# 실행 환경을 사용합니다.'], ['framework-console', '콘솔 앱 (.NET Framework)', 'Visual Studio와 MSBuild를 사용하는 콘솔 프로젝트입니다.'], ['windows-forms', 'Windows Forms 앱 (.NET Framework)', '폼, 디자이너, 리소스 파일을 생성하고 Visual Studio에서 풀이합니다.']]
+      java: [
+        ['console', '일반 Java 프로젝트', 'ClassTime · 콘솔 및 메서드 테스트', ['src/Main.java'], 'terminal'],
+        ['swing', 'Java 화면 앱 (Swing)', 'Eclipse · 화면 클래스 및 WindowBuilder', ['src/app/Main.java', 'src/ui/MainFrame.java'], 'panel']
+      ],
+      csharp: [
+        ['console', '콘솔 앱 (.NET SDK)', 'ClassTime · 기본 C# 실행 환경', ['Program.cs'], 'terminal'],
+        ['framework-console', '콘솔 앱 (.NET Framework)', 'Visual Studio · MSBuild', ['Program.cs'], 'terminal'],
+        ['windows-forms', 'Windows Forms 앱 (.NET Framework)', 'Visual Studio · 폼, 디자이너, 리소스', ['Program.cs', 'Form1.cs', 'Form1.Designer.cs', 'Form1.resx', 'App.config', 'Properties/AssemblyInfo.cs'], 'panel']
+      ]
     };
-    const paintTemplateHint = () => {
-      const choice = templates[language]?.find(item => item[0] === projectType.value);
-      frameworkField.hidden = language !== 'csharp' || !['framework-console', 'windows-forms'].includes(projectType.value);
-      templateHint.hidden = !choice;
-      templateHint.textContent = choice?.[2] || '';
-    };
-    projectType.addEventListener('change', paintTemplateHint);
-    let language = null, format = 'code';
-    const buttons = new Map(), formatButtons = new Map();
+    const languageFiles = { java: 'Main.java', csharp: 'Program.cs', python: 'main.py', c: 'main.c', cpp: 'main.cpp' };
+    const name = labeled('문제 이름', '새 문제'); name.input.maxLength = 150;
+    const preview = el('aside', 'project-create-preview');
+    const summary = el('p', 'project-create-summary'), previewFiles = el('div', 'project-create-files');
+    const settings = el('div', 'project-create-settings');
+    settings.append(el('h3', 'add-problem-subhead', '2. 언어'), choices, el('h3', 'add-problem-subhead', '3. 프로젝트 유형'), templateList, frameworkField);
+    preview.append(el('h3', '', '생성될 프로젝트'), summary, previewFiles);
+    languageSection.append(settings, preview);
+    const footer = el('footer', 'row-buttons add-problem-foot');
+    const submit = el('button', 'button primary', '문제 만들기'); submit.type = 'submit'; submit.dataset.action = 'create-problem'; submit.disabled = true;
+    const cancel = el('button', 'button subtle', '취소'); cancel.type = 'button';
+    footer.append(cancel, submit);
+    let language = null, format = 'code', projectType = null;
+    const buttons = new Map(), formatButtons = new Map(), templateButtons = new Map();
+    function options() {
+      return templates[language] || (language ? [['console', starters[language].label + ' 프로젝트', LANGUAGE_HINTS[language] || '기본 실행 환경', [languageFiles[language]], 'terminal']] : []);
+    }
+    function paintPreview() {
+      const choice = options().find(item => item[0] === projectType);
+      frameworkField.hidden = language !== 'csharp' || !['framework-console', 'windows-forms'].includes(projectType);
+      clear(previewFiles);
+      summary.textContent = choice ? choice[1] + (frameworkField.hidden ? '' : ' · ' + framework.value.slice(1)) : '먼저 언어를 선택하세요.';
+      for (const path of choice?.[3] || []) {
+        const row = el('div', 'project-preview-file');
+        row.append(fileIcon(path, { form: path === 'Form1.cs' }), el('span', '', path));
+        previewFiles.append(row);
+      }
+      for (const [key, button] of templateButtons) { button.classList.toggle('selected', key === projectType); button.setAttribute('aria-checked', String(key === projectType)); }
+    }
+    framework.addEventListener('change', paintPreview);
     const pickFormat = value => {
       format = value; languageSection.hidden = value !== 'code'; submit.disabled = value === 'code' && !language;
-      for (const [key, button] of formatButtons) { button.classList?.toggle?.('selected', key === value); button.setAttribute('aria-checked', String(key === value)); }
+      for (const [key, button] of formatButtons) { button.classList.toggle('selected', key === value); button.setAttribute('aria-checked', String(key === value)); }
     };
+    const formatIcons = { code: 'code', choice: 'quizChoice', blank: 'quizBlank', short: 'quizShort', theory: 'book' };
     for (const [key, label, hint] of FORMATS) {
-      const button = el('button', 'add-problem-choice'); button.type = 'button'; button.setAttribute('role', 'radio');
-      button.append(el('strong', '', label), el('span', 'small-muted', hint));
+      const button = el('button', 'add-problem-choice'); button.type = 'button'; button.dataset.format = key; button.setAttribute('role', 'radio'); button.setAttribute('aria-label', label); button.title = hint;
+      const heading = el('span', 'project-format-title'); heading.append(svgIcon(formatIcons[key]), el('strong', '', label));
+      button.append(heading, el('span', 'small-muted', hint));
       button.addEventListener('click', () => pickFormat(key));
-      if (key !== 'code') button.addEventListener('dblclick', () => { pickFormat(key); finish(); });
       formatButtons.set(key, button); formats.append(button);
     }
     const pick = value => {
       language = value; submit.disabled = false;
-      projectField.hidden = !templates[value]; clear(projectType);
-      for (const [key, label] of templates[value] || []) { const option = el('option', '', label); option.value = key; projectType.append(option); }
-      projectType.value = templates[value]?.[0][0] || ''; paintTemplateHint();
-      for (const [key, button] of buttons) { button.classList?.toggle?.('selected', key === value); button.setAttribute('aria-checked', String(key === value)); }
+      clear(templateList); templateButtons.clear(); projectType = options()[0]?.[0] || null;
+      for (const [key, label, hint, , icon] of options()) {
+        const button = el('button', 'project-template-choice'); button.type = 'button'; button.dataset.projectType = key; button.setAttribute('role', 'radio'); button.setAttribute('aria-label', label);
+        const copy = el('span', 'project-template-copy'); copy.append(el('strong', '', label), el('span', 'small-muted', hint));
+        button.append(svgIcon(icon), copy, el('span', 'project-template-radio'));
+        button.addEventListener('click', () => { projectType = key; paintPreview(); });
+        templateButtons.set(key, button); templateList.append(button);
+      }
+      for (const [key, button] of buttons) { button.classList.toggle('selected', key === value); button.setAttribute('aria-checked', String(key === value)); }
+      paintPreview();
     };
     for (const [key, { label }] of Object.entries(starters)) {
-      const button = el('button', 'add-problem-choice'); button.type = 'button'; button.setAttribute('role', 'radio'); button.setAttribute('aria-checked', 'false');
-      button.append(el('strong', '', label), el('span', 'small-muted', LANGUAGE_HINTS[key] || ''));
+      const button = el('button', 'project-language-choice'); button.type = 'button'; button.dataset.language = key; button.setAttribute('role', 'radio'); button.setAttribute('aria-label', label); button.setAttribute('aria-checked', 'false');
+      button.append(fileIcon(languageFiles[key] || 'main.txt'), el('span', '', label));
       button.addEventListener('click', () => pick(key));
-      button.addEventListener('dblclick', () => { pick(key); if (!templates[key]) finish(); });
       buttons.set(key, button); choices.append(button);
     }
-    const name = labeled('문제 이름', '새 문제'); name.input.maxLength = 150;
-    const footer = el('footer', 'row-buttons add-problem-foot');
-    const submit = el('button', 'button primary', '추가'); submit.type = 'submit'; submit.disabled = true;
-    const cancel = el('button', 'button subtle', '취소'); cancel.type = 'button';
-    footer.append(cancel, submit);
-    form.append(head, el('h3', 'add-problem-subhead', '문제 형식'), formats, languageSection, name.wrap, footer);
+    const body = el('div', 'project-create-body');
+    body.append(el('h3', 'add-problem-subhead', '1. 문제 형식'), formats, languageSection, name.wrap);
+    form.append(head, body, footer);
     pickFormat('code');
-    // Start from the language this lesson already uses, so most additions are just a name and Enter.
-    if (starters[defaultLanguage]) pick(defaultLanguage);
+    if (starters[defaultLanguage]) pick(defaultLanguage); else paintPreview();
     dialog.append(form);
     let done = false;
     const close = result => {
@@ -174,13 +202,12 @@ function chooseNewProblem(lessonTitle, defaultLanguage = null) {
       if (previous?.isConnected) previous.focus?.();
       resolve(result);
     };
-    const finish = () => { if (format === 'code' && !language) return; close({ format, language: format === 'code' ? language : null, projectType: format === 'code' && templates[language] ? projectType.value : null, framework: framework.value, title: name.input.value.trim() || '새 문제' }); };
+    const finish = () => { if (format === 'code' && !language) return; close({ format, language: format === 'code' ? language : null, projectType: format === 'code' && templates[language] ? projectType : null, framework: framework.value, title: name.input.value.trim() || '새 문제' }); };
     form.addEventListener('submit', event => { event.preventDefault(); finish(); });
     cancel.addEventListener('click', () => close(null));
     dialog.addEventListener('cancel', event => { event.preventDefault(); close(null); });
     dialog.addEventListener('close', () => close(null));
-    document.body.append(dialog);
-    dialog.showModal();
+    document.body.append(dialog); dialog.showModal();
     if (language) { name.input.focus?.(); name.input.select?.(); }
     else buttons.values().next().value?.focus?.();
   });
@@ -1289,7 +1316,17 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       };
       if (projectView) {
         clear(projectView);
-        const toolbar = el('div', 'row-buttons project-tree-toolbar');
+        const toolbar = el('div', 'project-tree-toolbar');
+        const addMenu = el('details', 'project-action-menu'), manageMenu = el('details', 'project-action-menu');
+        const addLabel = el('summary'); addLabel.append(svgIcon('plus'), el('span', '', '새로 만들기'), svgIcon('expand', 'project-menu-arrow'));
+        const manageLabel = el('summary'); manageLabel.append(svgIcon('settings'), el('span', '', '관리'), svgIcon('expand', 'project-menu-arrow'));
+        const addActions = el('div', 'project-menu-items'), manageActions = el('div', 'project-menu-items');
+        addMenu.append(addLabel, addActions); manageMenu.append(manageLabel, manageActions); toolbar.append(addMenu, manageMenu);
+        for (const [menu, other] of [[addMenu, manageMenu], [manageMenu, addMenu]]) {
+          menu.addEventListener('toggle', () => { if (menu.open) other.open = false; });
+          menu.addEventListener('click', event => { if (event.target.closest?.('button')) menu.open = false; });
+          menu.addEventListener('keydown', event => { if (event.key === 'Escape') menu.open = false; });
+        }
         const context = el('p', 'small-muted project-tree-context');
         const tree = el('div', 'project-tree');
         const folderPrefix = () => treeState.folder ? treeState.folder + '/' : '';
@@ -1298,7 +1335,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           const folder = kind === 'folder';
           let name = await askSourcePath(folder ? (problemLanguage === 'java' ? '패키지 추가' : '폴더 추가') : kind === 'class' ? '클래스 추가' : '파일 추가', folder ? (problemLanguage === 'java' ? 'example' : 'NewFolder') : starter?.helper || 'new.txt');
           if (!name || !active()) return;
-          if (folder && problemLanguage === 'java') name = name.replace(/\\./g, '/');
+          if (folder && problemLanguage === 'java') name = name.replace(/\./g, '/');
           const path = prefix + name;
           if (!validRelativePath(path) || !canAddProjectPath(path, problem.files, problem.projectFolders, folder)) { toast('사용할 수 없거나 이미 존재하는 경로입니다.', 'error'); return; }
           if (folder) {
@@ -1314,8 +1351,8 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           if (!folder) { showSection('code'); workbench?.selectFile(problem.files.find(file => file.path === path)); }
           ide.showView('project');
         };
-        toolbar.append(action('파일 추가', () => create('file'), 'button subtle compact', 'plus'), action(problemLanguage === 'java' ? '패키지 추가' : '폴더 추가', () => create('folder'), 'button subtle compact', 'folder'));
-        if (['java', 'csharp'].includes(problemLanguage)) toolbar.append(action('클래스 추가', () => create('class'), 'button subtle compact', 'file'));
+        addActions.append(action('파일 추가', () => create('file'), 'button subtle compact', 'file'), action(problemLanguage === 'java' ? '패키지 추가' : '폴더 추가', () => create('folder'), 'button subtle compact', 'folder'));
+        if (['java', 'csharp'].includes(problemLanguage)) addActions.append(action('클래스 추가', () => create('class'), 'button subtle compact', 'file'));
         const rename = action('파일 이름 변경', async () => {
           const file = problem.files.find(file => file.path === (authoringSection === 'tests' ? referenceBench : workbench)?.activeFile());
           if (!file) return;
@@ -1338,8 +1375,8 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           if (!await confirmAction('빈 폴더를 삭제할까요?', '폴더 삭제', { detail: folder }) || !active()) return;
           problem.projectFolders = problem.projectFolders.filter(path => path !== folder); treeState.folder = ''; changed(); render();
         }, 'button subtle compact');
-        toolbar.append(rename, remove, removeFolder);
-        if (problemLanguage === 'csharp' && problem.externalIde?.enabled && problem.externalIde.csharp?.projectType !== 'console') toolbar.append(action('화면 폼 추가', async () => {
+        manageActions.append(rename, remove, removeFolder);
+        if (problemLanguage === 'csharp' && problem.externalIde?.enabled && problem.externalIde.csharp?.projectType !== 'console') addActions.append(action('화면 폼 추가', async () => {
           const prefix = folderPrefix();
           const name = await askSourcePath('화면 폼 추가', 'Form2.cs');
           if (!name || !active()) return;
@@ -1543,7 +1580,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           for (const file of referenceFiles) {
             const custom = file.content !== (problem.files.find(item => item.id === file.id)?.content ?? '');
             if (custom) dirty += 1;
-            for (const tab of tabStrip.children) if (tab.dataset.fileId === file.id) tab.classList.toggle('is-dirty', custom);
+            for (const tab of tabStrip.querySelectorAll?.('[data-file-id]') || []) if (tab.dataset.fileId === file.id && tab.className.includes('file-tab-wrap')) tab.classList.toggle('is-dirty', custom);
           }
           const active = referenceFiles.find(file => file.id === referenceActiveId) || referenceFiles[0];
           const same = !active || active.content === (problem.files.find(item => item.id === active.id)?.content ?? '');

@@ -11,13 +11,11 @@ import { editorStateKey, readEditorState, readTutorHints, writeEditorState } fro
 import { addStatementSplitter } from './ide-shell.mjs';
 import { createTutorWorkBatch, showTutorComment, showTutorSelection } from './tutor-selection.mjs';
 import { createSourceDefinitionLookup } from './source-definitions.mjs';
+import { fileType, fileIcon } from './file-types.mjs';
 
 const languages = { java: 'java', python: 'python', c: 'c', cpp: 'cpp', csharp: 'csharp' };
 const formattable = new Set(['java', 'c', 'cpp', 'csharp']);
-function fileLanguage(file, projectLanguage) {
-  const ext = file.path.split('.').at(-1).toLowerCase();
-  return ({ java: 'java', cs: 'csharp', py: 'python', c: 'c', h: 'c', cpp: 'cpp', hpp: 'cpp', cc: 'cpp', xml: 'xml', resx: 'xml', config: 'xml', csproj: 'xml', settings: 'xml', edmx: 'xml', json: 'json', sql: 'sql', md: 'markdown', txt: 'plaintext', properties: 'plaintext', sln: 'plaintext' })[ext] || projectLanguage;
-}
+function fileLanguage(file) { return fileType(file.path).language; }
 let nextJavaProjectId = 0;
 export { renderMarkdown } from './markdown.mjs';
 // `shell` is an optional IDE frame (src/shared/ide-shell.mjs). With it, file tabs, the
@@ -89,6 +87,10 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   refreshDescription();
   const tabs = el('div', 'file-tabs'), editorHost = el('div', 'workbench-editor');
   const openTabs = new Map();
+  tabs.setAttribute('role', 'group'); tabs.setAttribute('aria-label', '열린 파일');
+  const emptyEditor = el('div', 'editor-empty-state');
+  emptyEditor.append(svgIcon('file'), el('strong', '', '열린 파일이 없습니다'), el('p', 'small-muted', '프로젝트 탐색기에서 파일을 선택하세요.'));
+  emptyEditor.hidden = true;
   const splitRow = el('div', 'workbench-split');
   const sharedStatement = fixedDescription && !hideDescription && shell?.setProblemStatement;
   const descriptionPane = !sharedStatement && fixedDescription && !hideDescription && shell?.registerEditorRightPane
@@ -195,6 +197,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     if (selected !== file) cancelTutorComment?.();
     if (selected) { rememberView(); views.set(selected.id, editor.saveViewState()); }
     selected = file;
+    emptyEditor.hidden = true;
     editor.setModel(modelFor(file));
     reference?.tab.remove();
     reference?.model.dispose();
@@ -213,16 +216,20 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     editor.updateOptions({ readOnly: studentLocked || (!editable && file.readOnly) });
     const readOnly = !editable && file.readOnly;
     report(`${file.path}${readOnly ? ' · 읽기 전용' : ''}`, 'file', { tone: readOnly ? 'warn' : '' });
-    shell?.setStatus?.('language', language === 'java' ? 'Java' : language, { side: 'right' });
+    shell?.setStatus?.('language', fileType(file.path).label, { side: 'right' });
     if (shell?.breadcrumb) {
       clear(shell.breadcrumb);
-      shell.breadcrumb.append(el('span', '', problem.title || '문제'), svgIcon('right', 'crumb-arrow'), el('span', '', file.path));
+      shell.breadcrumb.append(el('span', '', problem.title || '문제'));
+      const segments = file.path.split('/');
+      for (const segment of segments.slice(0, -1)) shell.breadcrumb.append(svgIcon('right', 'crumb-arrow'), el('span', '', segment));
+      shell.breadcrumb.append(svgIcon('right', 'crumb-arrow'), fileIcon(file.path), el('span', 'breadcrumb-file', segments.at(-1)));
     }
     for (const child of tabs.children) {
       const active = child.dataset.fileId === file.id;
       child.classList.toggle('selected', active);
       (child._tabButton || child).setAttribute('aria-pressed', String(active));
     }
+    openTabs.get(file.id)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
     onFileSelected(file);
     for (const hint of unmountedHints) if (hint.file === file.path) {
       unmountedHints.delete(hint);
@@ -336,7 +343,8 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
       if (nextId) select(problem.files.find(f => f.id === nextId));
       else {
         definitionRequest++; cancelTutorComment?.(); selected = null;
-        editor.setModel(null); editor.updateOptions({ readOnly: true }); sourceWarning.hidden = true;
+        editor.setModel(null); editor.updateOptions({ readOnly: true }); sourceWarning.hidden = true; emptyEditor.hidden = false;
+        shell?.setStatus?.('language', null);
         onCodeSelection?.(null); onFileSelected(null);
         report('프로젝트 탐색기에서 파일을 열어 주세요.');
         if (shell?.breadcrumb) clear(shell.breadcrumb);
@@ -347,7 +355,9 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   function openFileTab(file) {
     if (openTabs.has(file.id)) return;
     const button = action('', () => select(file), 'file-tab');
-    button.append(svgIcon(file.readOnly ? 'lock' : 'file'), el('span', 'file-tab-label', dynamicTabs ? file.path.split('/').at(-1) : file.path));
+    button.append(fileIcon(file.path), el('span', 'file-tab-label', dynamicTabs ? file.path.split('/').at(-1) : file.path));
+    if (file.readOnly) button.append(svgIcon('lock', 'file-readonly-icon'));
+    if (dynamicTabs && problem.files.filter(item => item.path.split('/').at(-1).toLowerCase() === file.path.split('/').at(-1).toLowerCase()).length > 1) button.append(el('span', 'file-tab-directory', file.path.split('/').slice(0, -1).join('/') || '루트'));
     button.title = file.readOnly ? `${file.path} · 읽기 전용 파일` : file.path;
     button.setAttribute('aria-label', button.title);
     button.dataset.fileId = file.id;
@@ -356,6 +366,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     const close = action('', () => closeFileTab(file), 'file-tab-close', 'close');
     close.title = `${file.path} 닫기`; close.setAttribute('aria-label', close.title);
     wrap.append(button, close); tabs.append(wrap); openTabs.set(file.id, wrap);
+    wrap.addEventListener('auxclick', event => { if (event.button === 1) { event.preventDefault(); closeFileTab(file); } });
     if (pendingTutorHints.has(file.id)) wrap.classList.add('has-clio-hint');
   }
   if (!dynamicTabs) for (const file of problem.files) openFileTab(file);
@@ -411,7 +422,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   updateToolbarKeys();
   let commandIds = [];
   const callbacks = { save: onSave, run: onRun, stop: onStop, check: onCheck, format: formattable.has(language) ? format : null,
-    nextFile: () => { const index = problem.files.indexOf(selected); if (problem.files.length) select(problem.files[(index + 1) % problem.files.length]); },
+    nextFile: () => { const files = dynamicTabs ? [...openTabs.keys()].map(id => problem.files.find(file => file.id === id)).filter(Boolean) : problem.files; const index = files.indexOf(selected); if (files.length) select(files[(index + 1) % files.length]); },
     palette: () => (shell?.openPalette ? shell.openPalette() : editor.trigger('classtime', 'editor.action.quickCommand')) };
   function bindCommands() {
     commandIds.forEach(command => command.dispose()); commandIds = [];
@@ -422,6 +433,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
       commandIds.push(editor.addAction({ id: `classtime-${key}`, label: `ClassTime ${key}`, keybindings: [value], run: () => Promise.resolve(callbacks[key]()).catch(showError) }));
     }
   }
+  editorHost.append(emptyEditor);
   splitRow.append(editorHost);
   if (!sharedStatement) splitRow.append(descriptionPane || describe);
   const releaseStatementSplit = !sharedStatement && fixedDescription && !hideDescription
@@ -434,7 +446,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   const releaseDescriptionPane = descriptionPane && shell.registerEditorRightPane(descriptionPane, describe, '문제 설명');
   const initialFile = problem.files.find(file => file.id === savedView.selectedFileId) || (dynamicTabs && savedView.openFileIds ? problem.files.find(file => openTabs.has(file.id)) : problem.files[0]);
   if (initialFile) select(initialFile);
-  else if (dynamicTabs) { editor.updateOptions({ readOnly: true }); report('프로젝트 탐색기에서 파일을 열어 주세요.'); }
+  else if (dynamicTabs) { editor.setModel(null); editor.updateOptions({ readOnly: true }); emptyEditor.hidden = false; report('프로젝트 탐색기에서 파일을 열어 주세요.'); }
   const unregisterPaletteFiles = shell?.registerPaletteFiles?.(() => problem.files.map(file => ({
     label: file.path,
     icon: file.readOnly ? 'lock' : 'file',

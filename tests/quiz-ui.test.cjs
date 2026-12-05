@@ -57,13 +57,18 @@ test('교사: [문제 추가]에서 객관식·빈칸·단답형을 고르고 �
   const addProblem = async format => {
     await click(host.find(node => node.tag === 'button' && node.textContent === '문제 추가'));
     const dialog = host.find(node => node.tag === 'dialog' && node.open);
-    const submit = dialog.find(node => node.textContent === '추가');
+    const submit = dialog.find(node => node.tag === 'button' && node.type === 'submit' && node.dataset.action === 'create-problem');
+    assert.ok(submit, '새 문제 만들기 버튼이 존재함');
     const languages = dialog.find(node => node.className === 'add-problem-languages');
     // Code problems start from the lesson's language (Java here), so [추가] is ready right away.
-    assert.equal(dialog.find(node => node.tag === 'button' && node.children.some(child => child.textContent === 'Java')).getAttribute('aria-checked'), 'true', '수업 언어를 미리 고름');
+    assert.equal(dialog.find(node => node.tag === 'button' && node.dataset.language === 'java').getAttribute('aria-checked'), 'true', '수업 언어를 미리 고름');
     assert.equal(submit.disabled, false, '언어가 미리 골라져 있어 바로 추가할 수 있음');
     assert.equal(languages.hidden, false);
-    await click(dialog.find(node => node.tag === 'button' && hasText(node, format)));
+    const key = { '객관식': 'choice', '빈칸 채우기': 'blank', '단답형': 'short', '이론': 'theory' }[format];
+    const choice = dialog.find(node => node.tag === 'button' && node.dataset.format === key);
+    assert.ok(choice, `${format} 선택 카드가 존재함`);
+    await click(choice);
+    assert.equal(choice.getAttribute('aria-checked'), 'true');
     assert.equal(submit.disabled, false, `${format}은 언어 없이 추가`);
     assert.equal(languages.hidden, true, '코드가 없는 형식은 언어 선택을 숨김');
     dialog.find(node => node.tag === 'form').dispatchEvent(new Event('submit', { cancelable: true }));

@@ -1,5 +1,6 @@
 import { el, action, clear } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
+import { fileIcon } from './file-types.mjs';
 
 // Paths are relative to the source root; never invent an extra src/ in the saved Java path.
 export function projectTree(files, folders = [], language = 'java') {
@@ -35,51 +36,117 @@ export function projectTree(files, folders = [], language = 'java') {
 }
 export function createProjectTree(host, { title, language, files, folders, onFile, onFolder = () => {}, selectedFolder = '', folderOpen = new Map() }) {
   clear(host);
-  const buttons = new Map(), folderRows = new Map();
-  host.append(el('h3', 'project-heading', title));
+  const buttons = new Map(), folderRows = new Map(), branches = new Map(), ancestors = new Map();
+  let selectedId, activeFolder = selectedFolder;
+  const data = projectTree(files, folders, language);
+  const header = el('div', 'project-tree-header');
+  const heading = el('div', 'project-title');
+  heading.append(svgIcon('box'), el('h3', 'project-heading', title));
+  const collapse = action('', () => setExpanded(false), 'project-icon-button', 'collapseAll');
+  collapse.title = '모두 접기'; collapse.setAttribute('aria-label', collapse.title);
+  const expand = action('', () => setExpanded(true), 'project-icon-button', 'expandAll');
+  expand.title = '모두 펼치기'; expand.setAttribute('aria-label', expand.title);
+  header.append(heading, collapse, expand);
+  const searchRow = el('div', 'project-search');
+  const search = el('input', 'project-search-input'); search.type = 'search'; search.placeholder = '파일 이름 검색'; search.setAttribute('aria-label', '프로젝트 파일 검색');
+  searchRow.append(svgIcon('search'), search);
   const root = el('div', 'project-tree-root');
-  const rootLabel = action(language === 'java' ? 'src · 소스 루트' : '프로젝트 루트', () => chooseFolder(''), 'button subtle project-root-label', 'folderOpen');
-  rootLabel.title = '프로젝트 루트'; host.append(rootLabel, root); folderRows.set('', rootLabel);
+  const rootLabel = action('', () => chooseFolder(''), 'button subtle project-root-label');
+  rootLabel.append(svgIcon('folderOpen'), el('span', '', language === 'java' ? 'src' : '프로젝트 루트'), el('span', 'project-count', String(files.length)));
+  rootLabel.title = '소스 루트 · 파일 ' + files.length + '개';
+  const empty = el('p', 'project-tree-empty small-muted'); empty.hidden = true;
+  host.append(header, searchRow, rootLabel, root, empty);
+  function setExpanded(value) {
+    for (const [key, branch] of branches) { branch.open = value; folderOpen.set(key, value); }
+  }
   function chooseFolder(path) {
-    for (const [key, row] of folderRows) row.classList?.toggle?.('selected', key === path);
+    activeFolder = path;
+    for (const [key, row] of folderRows) row.classList?.toggle?.('folder-selected', key === path);
+    rootLabel.classList?.toggle?.('folder-selected', path === '');
     onFolder(path);
   }
-  function fileButton(item, parent) {
-    const button = action(item.name, () => onFile(item.file), 'button subtle project-file', item.file.readOnly ? 'lock' : 'file');
-    button.title = item.file.path; buttons.set(item.file.id, button); parent.append(button);
+  function branchFor(key, parent) {
+    const details = el('details', 'project-folder');
+    details.open = folderOpen.get(key) !== false;
+    details.addEventListener('toggle', () => { if (!search.value?.trim()) folderOpen.set(key, details.open); });
+    branches.set(key, details); parent.append(details); return details;
   }
-  function visit(node, parent) {
+  function fileButton(item, parent, lineage, form = false) {
+    const file = item.file;
+    const button = action('', () => {
+      chooseFolder(file.path.split('/').slice(0, -1).join('/'));
+      onFile(file);
+    }, 'button subtle project-file');
+    button.append(fileIcon(file.path, { form }), el('span', 'project-file-name', item.name));
+    if (file.readOnly) button.append(svgIcon('lock', 'file-readonly-icon'));
+    button.title = file.path + (file.readOnly ? ' · 읽기 전용' : '');
+    button.setAttribute('aria-label', button.title);
+    buttons.set(file.id, button); ancestors.set(file.id, lineage);
+    parent.append(button); return button;
+  }
+  function visit(node, parent, lineage = []) {
     for (const dir of node.folders) {
-      const details = el('details', 'project-folder'), summary = el('summary');
-      summary.append(svgIcon(language === 'java' ? 'box' : 'folder'), el('span', '', dir.name));
+      const details = branchFor(dir.path, parent), summary = el('summary', 'project-folder-row');
+      summary.append(svgIcon('right', 'project-chevron'), svgIcon(language === 'java' ? 'box' : 'folder', 'project-folder-icon'), el('span', 'project-file-name', dir.name));
       summary.title = dir.path; folderRows.set(dir.path, summary);
-      details.open = folderOpen.get(dir.path) !== false;
-      details.addEventListener('toggle', () => folderOpen.set(dir.path, details.open));
       summary.addEventListener('click', () => chooseFolder(dir.path));
-      details.append(summary); visit(dir, details); parent.append(details);
+      details.append(summary); const body = el('div', 'project-folder-children'); details.append(body);
+      visit(dir, body, [...lineage, details]);
     }
     for (const item of node.files) {
-      if (!item.children.length) fileButton(item, parent);
+      if (!item.children.length) fileButton(item, parent, lineage);
       else {
-        const details = el('details', 'project-folder project-form-group'), summary = el('summary');
         const key = 'form:' + item.file.path;
-        details.open = folderOpen.get(key) !== false;
-        details.addEventListener('toggle', () => folderOpen.set(key, details.open));
-        fileButton(item, summary); details.append(summary);
-        for (const child of item.children) fileButton(child, details);
-        parent.append(details);
+        const details = branchFor(key, parent); details.classList.add('project-form-group');
+        const summary = el('summary', 'project-form-row');
+        summary.append(svgIcon('right', 'project-chevron'));
+        const main = fileButton(item, summary, [...lineage, details], true);
+        main.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); });
+        details.append(summary);
+        const body = el('div', 'project-folder-children'); details.append(body);
+        for (const child of item.children) fileButton(child, body, [...lineage, details]);
       }
     }
   }
-  visit(projectTree(files, folders, language), root);
-  chooseFolder(folderRows.has(selectedFolder) ? selectedFolder : '');
+  visit(data, root);
+  chooseFolder(activeFolder === '' || folderRows.has(activeFolder) ? activeFolder : '');
+  function filter() {
+    const query = (search.value || '').trim().toLowerCase();
+    const visibleBranches = new Set();
+    let count = 0;
+    for (const file of files) {
+      const match = !query || file.path.toLowerCase().includes(query);
+      const button = buttons.get(file.id); if (button) button.hidden = !match;
+      if (match) { count++; for (const branch of ancestors.get(file.id) || []) visibleBranches.add(branch); }
+    }
+    // A matching nested file must retain its form row as the group label.
+    for (const [key, branch] of branches) {
+      const visible = !query || visibleBranches.has(branch) || key.toLowerCase().includes(query);
+      branch.hidden = !visible;
+      if (query && visible) branch.open = true;
+      else if (!query) branch.open = folderOpen.get(key) !== false;
+      if (query && key.startsWith('form:') && visible) {
+        const owner = files.find(file => file.path === key.slice(5));
+        if (owner) buttons.get(owner.id).hidden = false;
+      }
+    }
+    empty.hidden = query ? count > 0 || [...branches.values()].some(branch => !branch.hidden) : files.length > 0 || branches.size > 0;
+    empty.textContent = query ? '일치하는 파일이나 폴더가 없습니다.' : '아직 파일이 없습니다.';
+  }
+  search.addEventListener('input', filter);
+  filter();
   return { buttons, select(fileId) {
+    const changed = selectedId !== fileId; selectedId = fileId;
     for (const [id, button] of buttons) {
       button.setAttribute('aria-current', String(id === fileId));
       button.classList?.toggle?.('selected', id === fileId);
     }
+    if (changed && fileId) for (const branch of ancestors.get(fileId) || []) {
+      if (!branch.hidden) branch.open = true;
+    }
   } };
 }
+
 const identifier = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 const csharpIdentifier = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const reserved = new Set('class public private protected internal static void int string namespace package import using new return if else for while switch case default null true false abstract final sealed interface enum struct extends implements this super base'.split(' '));
