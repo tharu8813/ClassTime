@@ -8,7 +8,8 @@ const { writeAtomic } = require('../core/atomic-file.cjs');
 const { workspaceBackupDirectory } = require('../core/workspace-files.cjs');
 const classtimeFile = require('../core/classtime-file.cjs');
 const { resolveSettings } = require('../core/workspace.cjs');
-const { isQuiz, quizIssue, gradeQuiz } = require('../core/quiz.cjs');
+const { isQuiz, quizIssue } = require('../core/quiz.cjs');
+const { executeProblem } = require('../core/runtime/problem-execution.cjs');
 const { runProblem, judge, supportsGrading } = require('../core/runtime/judge.cjs');
 
 async function openTeacherWorkspace(filename) {
@@ -235,7 +236,7 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     if (isQuiz(problem)) {
       if (payload.mode !== 'check') throw new Error('객관식·빈칸·단답형 문제는 실행하지 않습니다. 미리 보기에서 답을 골라 [정답 확인]을 누르세요.');
       const values = Array.isArray(payload.values) ? payload.values.slice(0, 50).map(v => String(v ?? '').slice(0, 2000)) : [];
-      return gradeQuiz(problem, JSON.stringify({ values }), settings);
+      return executeProblem({ workspace, problem, files: [{ content: JSON.stringify({ values }) }], settings, checking: true, runners });
     }
     if (!supportsGrading(settings.language)) throw new Error('워크스페이스 실행과 채점은 Java·Python·C#·C·C++를 지원합니다.');
     const reference = payload.mode === 'run-reference' || payload.mode === 'check-reference';
@@ -245,10 +246,8 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     execution = new AbortController();
     try {
       if (runs?.running) await runs.stopAll();
-      const options = { files, libraries: workspace.libraries.filter(l => problem.libraryIds.includes(l.id)), settings, toolchains: getToolchains(), signal: execution.signal };
-      return await (payload.mode === 'check' || payload.mode === 'check-reference'
-        ? runners.judge({ ...options, problem, tests: problem.tests })
-        : runners.runProblem({ ...options, input: payload.input || '' }));
+      return await executeProblem({ workspace, problem, files, settings, toolchains: getToolchains(), signal: execution.signal,
+        checking: payload.mode === 'check' || payload.mode === 'check-reference', input: payload.input, runners });
     } finally { execution = null; }
   });
   ipcMain.handle('workspace:stop', () => { execution?.abort(); return true; });

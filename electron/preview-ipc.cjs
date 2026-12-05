@@ -1,8 +1,9 @@
 'use strict';
 const { openWorkspace } = require('../core/workspace-store.cjs');
 const { reopenProblem, newSession, updateCodes, locate, sources, beginAttempt, finishAttempt, availability, checkMode, feedback } = require('../core/learning.cjs');
-const { judge, runProblem, supportsGrading } = require('../core/runtime/judge.cjs');
-const { isQuiz, gradeQuiz } = require('../core/quiz.cjs');
+const { supportsGrading } = require('../core/runtime/judge.cjs');
+const { isQuiz } = require('../core/quiz.cjs');
+const { executeLearningProblem } = require('../core/runtime/problem-execution.cjs');
 function registerPreviewHandlers(ipcMain, workspaceApi, getToolchains, createWindow) {
   const previews = new Map();
   const requirePreview = event => { const preview = previews.get(event.sender.id); if (!preview) throw new Error('학생 미리보기 창에서만 사용할 수 있습니다.'); return preview; };
@@ -47,11 +48,10 @@ function registerPreviewHandlers(ipcMain, workspaceApi, getToolchains, createWin
     if (!quiz && !problem.tests.length && mode === 'check') throw new Error('채점 테스트가 없습니다.');
     const attempt = mode === 'check' && checkMode(session, problem.id) === 'official' ? beginAttempt(session, problem.id) : null;
     const controller = new AbortController(); preview.execution = controller;
-    let result;
     try {
-      const options = { files: attempt?.files || sources(session, problem), settings, libraries: session.workspace.libraries.filter(l => problem.libraryIds.includes(l.id)), toolchains: getToolchains(), signal: controller.signal };
-      try { result = quiz ? gradeQuiz(problem, options.files[0].content, settings) : mode === 'check' ? await judge({ ...options, problem, tests: problem.tests }) : await runProblem({ ...options, input: p.input || '' }); }
-      catch (error) { result = { passed: false, score: null, infrastructure: true, error: error.message, details: [] }; }
+      const result = await executeLearningProblem({ workspace: session.workspace, problem,
+        files: attempt?.files || sources(session, problem), settings, toolchains: getToolchains(),
+        signal: controller.signal, checking: mode === 'check', input: p.input });
       if (attempt) finishAttempt(session, problem.id, attempt.id, result);
       return { result: mode === 'check' ? feedback(result, settings.feedback) : result, practice: mode === 'check' && !attempt,
         session: structuredClone(session), availability: availability(session, problem.id) };

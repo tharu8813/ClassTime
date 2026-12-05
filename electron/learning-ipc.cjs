@@ -14,8 +14,9 @@ const { createProjectWatcher } = require('./project-watch.cjs');
 const { registerRunHandlers } = require('./run-ipc.cjs');
 const { readDistribution, LIMITS, sha } = require('../core/package-engine.cjs');
 const { migrateLesson } = require('../core/workspace.cjs');
-const { isQuiz, problemFiles, parseAnswer, gradeQuiz } = require('../core/quiz.cjs');
-const { runProblem, judge, supportsGrading } = require('../core/runtime/judge.cjs');
+const { isQuiz, problemFiles, parseAnswer } = require('../core/quiz.cjs');
+const { supportsGrading } = require('../core/runtime/judge.cjs');
+const { executeLearningProblem } = require('../core/runtime/problem-execution.cjs');
 const { createSubmission, readSubmission, restoreSubmission } = require('../core/submission.cjs');
 const { writeAtomic } = require('../core/atomic-file.cjs');
 
@@ -566,11 +567,9 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
       if (checking && checkMode(current, item.problem.id) === 'official') {
         attempt = target.mutate(current.profile.id, current.workspace.id, session => beginAttempt(session, item.problem.id));
       }
-      const options = { files: attempt?.files || sources(current, item.problem), settings: item.settings,
-        libraries: current.workspace.libraries.filter(l => item.problem.libraryIds.includes(l.id)), toolchains: getToolchains(), signal: controller.signal };
-      let result;
-      try { result = quiz ? gradeQuiz(item.problem, options.files[0].content, item.settings) : checking ? await judge({ ...options, problem: item.problem, tests: item.problem.tests }) : await runProblem({ ...options, input: payload.input || '' }); }
-      catch (error) { result = { passed: false, score: null, infrastructure: true, details: [], error: error.message }; }
+      const result = await executeLearningProblem({ workspace: current.workspace, problem: item.problem,
+        files: attempt?.files || sources(current, item.problem), settings: item.settings,
+        toolchains: getToolchains(), signal: controller.signal, checking, input: payload.input });
       if (!checking) return { result };
       if (!attempt) return { result: feedback(result, item.settings.feedback), practice: true, availability: availability(requireSession(), item.problem.id) };
       target.mutate(current.profile.id, current.workspace.id, session => finishAttempt(session, item.problem.id, attempt.id, result));
