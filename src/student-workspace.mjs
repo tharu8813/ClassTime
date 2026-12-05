@@ -534,10 +534,10 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     diagnosticState.setAttribute('role', 'status');
     const diagnosticList = el('div', 'diagnostic-results');
     diagnosticsView.append(diagnosticState, diagnosticList);
-    const renderCurrentDiagnostics = (items, message) => {
-      workbench?.showDiagnostics(items);
+    const renderCurrentDiagnostics = (items, message, runtime = false) => {
+      if (!runtime) workbench?.showDiagnostics(items);
       diagnosticState.textContent = message || (items.length ? `진단 ${items.length}개 · 항목을 누르면 코드로 이동합니다.` : '컴파일 진단 항목이 없습니다.');
-      if (items.length) renderDiagnosticsList(diagnosticList, items, (file, line, column) => workbench?.reveal(file, line, column));
+      if (items.length) renderDiagnosticsList(diagnosticList, items, (file, line, column) => workbench?.reveal(file, line, column), { runtime });
       else clear(diagnosticList);
     };
     let liveTimer, liveVersion = 0, disposed = false, runVersion = 0;
@@ -591,9 +591,10 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         language: settings.language,
         canRun: () => !busy && !session.progress[problemId].currentPassed,
         beforeRun: async () => { runVersion = liveVersion; await flush(); },
+        sourceContext: () => ({ files: problem.files, reveal: (file, line, column) => { if (!disposed) workbench?.reveal(file, line, column); } }),
         onDiagnostics: (items, { runtime }) => {
           if (runVersion !== liveVersion) return;
-          renderCurrentDiagnostics(items);
+          renderCurrentDiagnostics(items, runtime ? '실행 중 발생한 오류 · 항목을 누르면 코드로 이동합니다.' : undefined, runtime);
           if (items.length && !runtime) ide.showPanelTab('diagnostics');
         },
         onFinished: (title, text) => record('run', title, text),
