@@ -126,9 +126,9 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
         { side: 'right', tone: state?.ready ? 'ok' : '' });
     }, javaProject, selected.path);
     if (language === 'csharp' && selected.path.endsWith('.cs') && csharpLsp) csharpLsp.open(model, libraries, nugetPackages, state => {
-      shell?.setStatus?.('language', state?.ready ? 'C# Roslyn 자동완성 연결됨' : `기본 C# 자동완성 · ${(state?.reason || 'Roslyn을 사용할 수 없음').slice(0, 100)}`,
-        { side: 'right', tone: state?.ready ? 'ok' : 'warn' });
-    }, csharpTargetFramework);
+      shell?.setStatus?.('language', state?.ready ? (state.warning || 'C# Roslyn 자동완성 연결됨') : `기본 C# 자동완성 · ${(state?.reason || 'Roslyn을 사용할 수 없음').slice(0, 100)}`,
+        { side: 'right', tone: state?.ready && !state.warning ? 'ok' : 'warn' });
+    }, csharpTargetFramework, () => problem.files.filter(file => file !== selected && /\.cs$/i.test(file.path)).map(file => file.content));
   }
   function rememberView() {
     if (dynamicTabs) { savedView.openFileIds = [...openTabs.keys()]; savedView.selectedFileId = selected?.id || null; }
@@ -257,18 +257,24 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     async function serviceDefinition(file, model, position, token, local) {
       const request = ++definitionRequest, version = model.getVersionId?.();
       let result;
-      const sources = language === 'csharp' ? problem.files.filter(item => item !== file).map(item => item.content) : undefined;
+      const sourceFiles = language === 'csharp' ? [file, ...problem.files.filter(item => item !== file && /\.cs$/i.test(item.path))] : [];
+      const snapshot = problem.files.map(item => ({ item, path: item.path, content: item.content }));
+      const sources = language === 'csharp' ? sourceFiles.slice(1).map(item => item.content) : undefined;
       try { result = await service.definition(model, position, sources); }
       catch (_) { result = null; }
       if (disposed || token?.isCancellationRequested || request !== definitionRequest
-        || model !== editor.getModel() || version !== model.getVersionId?.()) return [];
-      if (!result) return localLinks(local);
-      if (result.path) {
-        const file = problem.files.find(item => item.path === result.path);
-        if (!file) return [];
-        const target = modelFor(file);
+        || model !== editor.getModel() || version !== model.getVersionId?.()
+        || snapshot.length !== problem.files.length || snapshot.some(({ item, path, content }, index) =>
+          problem.files[index] !== item || item.path !== path || item.content !== content)) return [];
+      if (!result?.range) return localLinks(local);
+      if (result.path || Number.isInteger(result.sourceIndex)) {
+        const destination = Number.isInteger(result.sourceIndex) ? sourceFiles[result.sourceIndex]
+          : problem.files.find(item => item.path.replaceAll('\\', '/') === result.path.replaceAll('\\', '/'));
+        if (!destination) return localLinks(local);
+        const target = modelFor(destination);
         return [{ uri: target.uri, range: target.validateRange?.(result.range) || result.range }];
       }
+      if (typeof result.content !== 'string' || !result.id || !result.name) return localLinks(local);
       if (referencePreview?.id !== result.id || referencePreview?.content !== result.content) {
         referencePreview?.model.dispose();
         const preview = monaco.editor.createModel(result.content, languages[language]);
@@ -282,7 +288,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
         const file = problem.files.find(item => models.get(item.id) === model);
         if (!file) return [];
         const local = definitions(problem.files, file, model.getOffsetAt(position));
-        if (service?.definition && (!local.length || (language === 'java' && service.isActive?.()))) {
+        if (service?.definition && (!local.length || service.isActive?.())) {
           return serviceDefinition(file, model, position, token, local);
         }
         return localLinks(local);

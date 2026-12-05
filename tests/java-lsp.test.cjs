@@ -165,6 +165,9 @@ test('실제 JDT LS에서 기본 패키지 Scanner 코드와 문제 전환 후 �
     diagnostics.length = 0;
     assert.equal((await server.open({ project, files: [{ path: 'Main.java', content }], libraries: [] })).ready, true);
     await check(project, errors => errors.length === 0);
+    const scanner = await server.definition({ project, path: 'Main.java', text: content, line: 4,
+      character: content.split('\n')[4].indexOf('nextInt') + 1 });
+    assert.equal(scanner?.name, 'Scanner.java');
   }
   diagnostics.length = 0;
   await server.open({ project: 'third', files: [{ path: 'Main.java', content: content.replace('sc.nextInt();', 'sc.nextInt()') }] });

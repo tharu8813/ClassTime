@@ -148,7 +148,7 @@ test('답변 검사: 정답 단어의 우연한 등장이나 코드 길이 대�
 test('워크스페이스: 교사 승인(aiHelp)은 켰을 때만 저장되고 학생 배포본에 남는다', async () => {
   const workspace = createWorkspace('AI');
   workspace.lessons.push({ id: 'l1', title: '수업', settings: {}, problems: [
-    { ...codeProblem, aiHelp: true, files: [{ id: 'f1', path: 'Main.java', content: 'x', readOnly: false }] },
+    { ...codeProblem, aiHelp: true, aiTutorGuidance: '  반복문부터 단계별로 설명하세요.  ', files: [{ id: 'f1', path: 'Main.java', content: 'x', readOnly: false }] },
     { ...codeProblem, id: 'p2', aiHelp: 'yes', files: [{ id: 'f2', path: 'Main.java', content: 'x', readOnly: false }], tests: [] }
   ] });
   const normalized = normalizeWorkspace(workspace);
@@ -157,6 +157,16 @@ test('워크스페이스: 교사 승인(aiHelp)은 켰을 때만 저장되고 �
   const { createDistribution, readDistribution } = require('../core/package-engine.cjs');
   const read = await readDistribution((await createDistribution(normalized)).buffer);
   assert.equal(read.workspace.lessons[0].problems[0].aiHelp, true);
+  assert.equal(read.workspace.lessons[0].problems[0].aiTutorGuidance, '반복문부터 단계별로 설명하세요.');
+  assert.equal(Object.hasOwn(read.workspace.lessons[0].problems[1], 'aiTutorGuidance'), false);
+  const item = read.workspace.lessons[0].problems[0];
+  assert.equal(guard.studentProblemSummary(item).aiTutorGuidance, item.aiTutorGuidance);
+  const context = guard.tutorContext({ problem: item, files: [] });
+  assert.doesNotMatch(context, /반복문부터 단계별로/);
+  const prompt = guard.tutorSystemPrompt(context, false, item.aiTutorGuidance);
+  assert.match(prompt, /반복문부터 단계별로 설명하세요/);
+  assert.match(prompt, /충돌하지 않는 범위에서만/);
+  assert.doesNotMatch(guard.tutorSystemPrompt(context), /교사가 작성한 공개 지도 지침/);
   assert.equal(read.workspace.lessons[0].problems[0].teacherNotes, '');
 });
 

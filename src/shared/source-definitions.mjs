@@ -107,7 +107,9 @@ export function createSourceDefinitionLookup(language) {
       } else if (visibleMatches.length) {
         candidates = visibleMatches;
       } else {
-        candidates = members(currentClass?.parent);
+        // C# partial classes can declare private members in a different source file.
+        candidates = language === 'csharp' ? members(currentClass?.name) : [];
+        if (!candidates.length) candidates = members(currentClass?.parent);
         if (!candidates.length && language !== 'python') {
           candidates = files.filter(target => target !== file).flatMap(target => inFile(target, name, symbol =>
             !symbol.owner && !local(symbol) && (symbol.scope === 0 || symbol.kind === 'Class')));

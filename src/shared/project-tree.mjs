@@ -1,7 +1,8 @@
-import { bindContextMenu, menuAction, buttonMenuAction, buttonMenuActions, copyMenuAction, textMenuActions, visibleText } from './context-menu.mjs';
+import { bindContextMenu, menuAction, buttonMenuAction, copyMenuAction } from './context-menu.mjs';
 import { el, action, clear } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 import { fileIcon } from './file-types.mjs';
+import { attachTreeActions } from './project-tree-actions.mjs';
 
 // Paths are relative to the source root; never invent an extra src/ in the saved Java path.
 export function projectTree(files, folders = [], language = 'java') {
@@ -35,11 +36,16 @@ export function projectTree(files, folders = [], language = 'java') {
   }
   return root;
 }
-export function createProjectTree(host, { title, language, files, folders, onFile, onFolder = () => {}, selectedFolder = '', folderOpen = new Map(), folderMenu = () => [], fileMenu = () => [] }) {
+export function createProjectTree(host, { title, language, files, folders, onFile, onFolder = () => {}, selectedFolder = '', folderOpen = new Map(), operations }) {
   clear(host);
   const buttons = new Map(), folderRows = new Map(), branches = new Map(), ancestors = new Map();
   let selectedId, activeFolder = selectedFolder;
   const data = projectTree(files, folders, language);
+  const containers = new Map();
+  const bindActions = operations ? attachTreeActions(host, { language, operations, containers, revealFolder(path) {
+    search.value = ''; filter();
+    for (const [key, branch] of branches) if (key === path || path.startsWith(key + '/')) { branch.open = true; folderOpen.set(key, true); }
+  } }) : null;
   const header = el('div', 'project-tree-header');
   const heading = el('div', 'project-title');
   heading.append(svgIcon('box'), el('h3', 'project-heading', title));
@@ -52,9 +58,12 @@ export function createProjectTree(host, { title, language, files, folders, onFil
   const search = el('input', 'project-search-input'); search.type = 'search'; search.placeholder = '파일 이름 검색'; search.setAttribute('aria-label', '프로젝트 파일 검색');
   searchRow.append(svgIcon('search'), search);
   const root = el('div', 'project-tree-root');
-  const rootLabel = action('', () => chooseFolder(''), 'button subtle project-root-label');
-  rootLabel.append(svgIcon('folderOpen'), el('span', '', language === 'java' ? 'src' : '프로젝트 루트'), el('span', 'project-count', String(files.length)));
-  bindContextMenu(rootLabel, () => { const actions = folderMenu('', () => chooseFolder('')); return [...actions, ...(actions.length ? [null] : []), buttonMenuAction(expand), buttonMenuAction(collapse)]; });
+  const rootLabel = operations ? el('div', 'button subtle project-root-label project-editable-row') : action('', () => chooseFolder(''), 'button subtle project-root-label');
+  if (operations) { rootLabel.tabIndex = 0; rootLabel.addEventListener('click', () => chooseFolder('')); }
+  const rootName = el('span', '', language === 'java' ? 'src' : '프로젝트 루트');
+  rootLabel.append(svgIcon('folderOpen'), rootName, el('span', 'project-count', String(files.length)));
+  containers.set('', root); bindActions?.(rootLabel, rootName, { kind: 'folder', path: '' });
+  if (!operations) bindContextMenu(rootLabel, () => [buttonMenuAction(expand), buttonMenuAction(collapse)]);
   rootLabel.title = '소스 루트 · 파일 ' + files.length + '개';
   const empty = el('p', 'project-tree-empty small-muted'); empty.hidden = true;
   host.append(header, searchRow, rootLabel, root, empty);
@@ -75,26 +84,29 @@ export function createProjectTree(host, { title, language, files, folders, onFil
   }
   function fileButton(item, parent, lineage, form = false) {
     const file = item.file;
-    const button = action('', () => {
-      chooseFolder(file.path.split('/').slice(0, -1).join('/'));
-      onFile(file);
-    }, 'button subtle project-file');
-    button.append(fileIcon(file.path, { form }), el('span', 'project-file-name', item.name));
+    const openFile = () => { chooseFolder(file.path.split('/').slice(0, -1).join('/')); onFile(file); };
+    const button = operations ? el('div', 'button subtle project-file project-editable-row') : action('', openFile, 'button subtle project-file');
+    if (operations) { button.tabIndex = 0; button.setAttribute('role', 'button'); button.addEventListener('click', openFile); button.addEventListener('keydown', e => { if (e.target === button && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openFile(); } }); }
+    const name = el('span', 'project-file-name', item.name);
+    button.append(fileIcon(file.path, { form }), name);
+    bindActions?.(button, name, { kind: 'file', path: file.path, id: file.id });
     if (file.readOnly) button.append(svgIcon('lock', 'file-readonly-icon'));
     button.title = file.path + (file.readOnly ? ' · 읽기 전용' : '');
     button.setAttribute('aria-label', button.title);
-    bindContextMenu(button, () => [buttonMenuAction(button, '파일 열기'), copyMenuAction('파일 이름 복사', item.name), copyMenuAction('상대 경로 복사', file.path), ...fileMenu(file, () => chooseFolder(file.path.split('/').slice(0, -1).join('/')))]);
+    if (!operations) bindContextMenu(button, () => [buttonMenuAction(button, '파일 열기'), copyMenuAction('파일 이름 복사', item.name), copyMenuAction('상대 경로 복사', file.path)]);
     buttons.set(file.id, button); ancestors.set(file.id, lineage);
     parent.append(button); return button;
   }
   function visit(node, parent, lineage = []) {
     for (const dir of node.folders) {
       const details = branchFor(dir.path, parent), summary = el('summary', 'project-folder-row');
-      summary.append(svgIcon('right', 'project-chevron'), svgIcon(language === 'java' ? 'box' : 'folder', 'project-folder-icon'), el('span', 'project-file-name', dir.name));
+      const name = el('span', 'project-file-name', dir.name);
+      summary.append(svgIcon('right', 'project-chevron'), svgIcon(language === 'java' ? 'box' : 'folder', 'project-folder-icon'), name);
+      bindActions?.(summary, name, { kind: 'folder', path: dir.path });
       summary.title = dir.path; folderRows.set(dir.path, summary);
       summary.addEventListener('click', () => chooseFolder(dir.path));
-      bindContextMenu(summary, () => [...folderMenu(dir.path, () => chooseFolder(dir.path)), menuAction(details.open ? '접기' : '펼치기', () => { details.open = !details.open; }), copyMenuAction('상대 경로 복사', dir.path)]);
-      details.append(summary); const body = el('div', 'project-folder-children'); details.append(body);
+      if (!operations) bindContextMenu(summary, () => [menuAction(details.open ? '접기' : '펼치기', () => { details.open = !details.open; }), copyMenuAction('상대 경로 복사', dir.path)]);
+      details.append(summary); const body = el('div', 'project-folder-children'); details.append(body); containers.set(dir.path, body);
       visit(dir, body, [...lineage, details]);
     }
     for (const item of node.files) {

@@ -3,7 +3,7 @@ const REFERENCE_KINDS = new Set(['Method', 'Class', 'Interface', 'Struct', 'Enum
 
 export function setupCSharpCompletion(monaco, api) {
   let model = null, contextKey = null, active = false, reportStatus = () => {};
-  let opening = null;
+  let opening = null, getSources = () => [];
   if (!registered.has(monaco)) {
     registered.add(monaco);
     monaco.languages.registerCompletionItemProvider('csharp', {
@@ -15,7 +15,7 @@ export function setupCSharpCompletion(monaco, api) {
           startColumn: word.startColumn, endColumn: word.endColumn };
         try {
           const items = await api.invoke('csharp:completion:complete', {
-            source: currentModel.getValue(), offset: currentModel.getOffsetAt(position), prefix: word.word
+            source: currentModel.getValue(), offset: currentModel.getOffsetAt(position), prefix: word.word, sources: getSources()
           });
           if (!active || model !== currentModel) return { suggestions: [] };
           return { suggestions: (items || []).filter(item => item && typeof item.label === 'string'
@@ -26,6 +26,7 @@ export function setupCSharpCompletion(monaco, api) {
             insertTextRules: item.isSnippet ? monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet : undefined
           })) };
         } catch (error) {
+          if (model !== currentModel) return { suggestions: [] };
           active = false;
           reportStatus({ ready: false, reason: error.message });
           return { suggestions: [] };
@@ -34,8 +35,11 @@ export function setupCSharpCompletion(monaco, api) {
     });
   }
   return {
-    async open(editorModel, libraries = [], nugetPackages = [], onStatus = () => {}, targetFramework = null) {
+    isActive: () => active,
+    async open(editorModel, libraries = [], nugetPackages = [], onStatus = () => {}, targetFramework = null, sources = () => []) {
+      getSources = sources;
       if (model === editorModel && (active || opening)) return;
+      const wasActive = active;
       model = editorModel; active = false;
       reportStatus = onStatus;
       onStatus({ ready: false, reason: 'C# 자동완성 준비 중' });
@@ -46,7 +50,7 @@ export function setupCSharpCompletion(monaco, api) {
       ]);
       let request;
       try {
-        const contextChanged = key !== contextKey || opening;
+        const contextChanged = key !== contextKey || opening || !wasActive;
         opening = request = api.invoke('csharp:completion:open', contextChanged
           ? { libraries, nugetPackages, targetFramework } : {});
         const status = await request;
@@ -65,7 +69,7 @@ export function setupCSharpCompletion(monaco, api) {
       const result = await api.invoke('csharp:completion:definition', {
         source: currentModel.getValue(), offset: currentModel.getOffsetAt(position), sources
       });
-      return model === currentModel ? result : null;
+      return active && model === currentModel ? result : null;
     },
     disposeModel() { model = null; active = false; opening = null; },
     dispose() { this.disposeModel(); api.invoke('csharp:completion:close').catch(() => {}); }

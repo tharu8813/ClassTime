@@ -13,6 +13,7 @@ const trim = text => { const s = String(text ?? '').trim(); return s.length > MA
 
 export function testLabel(test, index, language = 'java') {
   if (!test) return `테스트 ${index + 1}`;
+  if (test.type === 'gui') return `화면 테스트 ${index + 1}`;
   if (test.type === 'console') return `콘솔 테스트 ${index + 1}`;
   if (test.type === 'method') {
     let args = '';

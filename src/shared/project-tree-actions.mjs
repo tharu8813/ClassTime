@@ -1,0 +1,138 @@
+import { el, action, confirmAction, showError } from './dom.mjs';
+import { fileIcon } from './file-types.mjs';
+
+export function nameSelection(name, folder = false) {
+  const dot = name.lastIndexOf('.');
+  return [0, !folder && dot > 0 ? dot : name.length];
+}
+export function extensionOf(name) {
+  const dot = name.lastIndexOf('.');
+  return dot > 0 ? name.slice(dot) : '';
+}
+export function projectFileKinds(language, forms = false) {
+  const code = { java: ['Java 클래스', '.java', 'NewClass', 'class'], csharp: ['C# 클래스', '.cs', 'NewClass', 'class'], python: ['Python 파일', '.py', 'new_file', 'file'] }[language];
+  return [code, ...(forms ? [['화면 폼', '.cs', 'Form', 'form']] : []),
+    ['일반 텍스트', '.txt', 'NewFile', 'file'], ['JSON', '.json', 'config', 'file'], ['XML', '.xml', 'config', 'file'],
+    ['Markdown', '.md', 'README', 'file'], ['SQL', '.sql', 'query', 'file'], ['설정 파일', '.config', 'App', 'file'],
+    ['Properties', '.properties', 'config', 'file'], ['YAML', '.yaml', 'config', 'file'],
+    ['기타 파일', '', 'NewFile', 'file']].filter(Boolean).map(([label, ext, name, kind]) => ({ label, ext, name, kind }));
+}
+export function chooseProjectFile(language, forms) {
+  return new Promise(resolve => {
+    const dialog = el('dialog', 'app-settings-dialog add-problem-dialog');
+    dialog.setAttribute('aria-label', '새 파일');
+    const form = el('form', 'add-problem-form'); form.method = 'dialog';
+    const select = el('select', 'field-input'); select.size = 7; select.setAttribute('aria-label', '파일 종류');
+    const kinds = projectFileKinds(language, forms);
+    kinds.forEach((kind, i) => { const opt = el('option', '', kind.label + (kind.ext ? ' (' + kind.ext + ')' : '')); opt.value = String(i); select.append(opt); });
+    select.value = '0';
+    const name = el('input', 'field-input'); name.setAttribute('aria-label', '파일 이름'); name.maxLength = 240; name.spellcheck = false;
+    const resetName = () => { const k = kinds[Number(select.value)]; name.value = k.name + k.ext; };
+    resetName(); select.addEventListener('change', resetName);
+    const footer = el('footer', 'row-buttons add-problem-foot');
+    const add = el('button', 'button primary', '추가'); add.type = 'submit';
+    const cancel = el('button', 'button subtle', '취소'); cancel.type = 'button';
+    footer.append(cancel, add);
+    form.append(el('h2', '', '새 파일'), el('p', 'small-muted', '파일 종류와 이름을 선택하세요. 탐색기에서 이름을 확정할 수 있습니다.'), select, name, footer);
+    let done = false;
+    const finish = value => { if (done) return; done = true; if (dialog.open) dialog.close(); dialog.remove(); resolve(value); };
+    form.addEventListener('submit', event => { event.preventDefault(); const k = kinds[Number(select.value)]; const value = name.value.trim(); if (!value) { name.focus(); return; } finish({ ...k, initial: k.ext && !extensionOf(value) ? value + k.ext : value }); });
+    cancel.addEventListener('click', () => finish(null));
+    dialog.addEventListener('cancel', event => { event.preventDefault(); finish(null); });
+    dialog.addEventListener('close', () => finish(null));
+    dialog.append(form); document.body.append(dialog); dialog.showModal(); select.focus();
+  });
+}
+
+export function attachTreeActions(host, { language, operations, containers, revealFolder }) {
+  const folderLabel = language === 'java' ? '패키지' : '폴더';
+  let menu, editing;
+  const closeMenu = () => { menu?.remove(); menu = null; };
+  function editName(row, label, initial, folder, commit, temporary = false) {
+    editing?.(); closeMenu();
+    const input = el('input', 'project-inline-name'); input.value = initial; input.maxLength = 240; input.spellcheck = false;
+    input.setAttribute('aria-label', folder ? folderLabel + ' 이름' : '파일 이름');
+    input.title = 'Enter: 확정 · Esc: 취소';
+    label.hidden = true; label.after(input);
+    let finished = false, busy = false;
+    const finish = () => { if (finished) return; finished = true; input.remove(); label.hidden = false; if (temporary) row.remove(); if (editing === finish) editing = null; };
+    editing = finish;
+    for (const type of ['click', 'mousedown', 'contextmenu']) input.addEventListener(type, e => e.stopPropagation());
+    input.addEventListener('keydown', async e => {
+      e.stopPropagation();
+      if (e.key === 'Escape') { e.preventDefault(); if (!busy) finish(); }
+      if (e.key !== 'Enter' || busy || e.isComposing) return;
+      e.preventDefault(); busy = true;
+      try {
+        const value = input.value.trim();
+        if (!value) throw new Error('이름을 입력하세요.');
+        if (!folder && extensionOf(initial) !== extensionOf(value) &&
+            !await confirmAction('파일 확장명을 변경할까요?', '변경', { detail: '파일 형식과 실행 결과에 영향을 줄 수 있습니다.', warning: true })) { input.focus(); return; }
+        await commit(value); finish();
+      } catch (error) { showError(error); input.focus(); }
+      finally { busy = false; }
+    });
+    input.addEventListener('blur', () => { if (!busy) finish(); });
+    input.focus(); input.setSelectionRange(...nameSelection(initial, folder)); input.scrollIntoView?.({ block: 'nearest' });
+  }
+  async function create(path, folder) {
+    closeMenu();
+    const kind = folder ? { kind: 'folder', initial: language === 'java' ? 'newpackage' : 'NewFolder' } : await chooseProjectFile(language, operations.forms);
+    if (!kind || !host.isConnected) return;
+    revealFolder(path);
+    const parent = containers.get(path); if (!parent) return;
+    const row = el('div', 'project-pending-row'), label = el('span', 'project-file-name', kind.initial);
+    if (!folder) row.append(fileIcon(kind.initial));
+    row.append(label); parent.prepend(row);
+    editName(row, label, kind.initial, folder, value => operations.create(path, kind, value), true);
+  }
+  function showMenu(row, label, target, event, addOnly = false) {
+    event.preventDefault(); event.stopPropagation(); closeMenu();
+    const previous = document.activeElement;
+    const popup = el('div', 'project-row-menu'); menu = popup; popup.setAttribute('role', 'menu'); popup.tabIndex = -1;
+    const directory = target.kind === 'folder' ? target.path : target.path.split('/').slice(0, -1).join('/');
+    const item = (title, run, disabled = false) => {
+      const button = action(title, async () => { closeMenu(); await run(); }, 'button subtle compact');
+      button.disabled = disabled; button.setAttribute('role', 'menuitem'); popup.append(button);
+    };
+    item('새 파일', () => create(directory, false));
+    item('새 ' + folderLabel, () => create(directory, true));
+    if (!addOnly) {
+      if (target.path) {
+        item('이름 변경', () => editName(row, label, target.path.split('/').at(-1), target.kind === 'folder', value => operations.rename(target, value)));
+        item('잘라내기', () => operations.copy(target, true));
+        item('복사', () => operations.copy(target, false));
+      }
+      item('붙여넣기', () => operations.paste(directory), !operations.canPaste());
+      if (target.path) item('삭제', () => operations.remove(target));
+    }
+    // Keep the popup in the tree: rebuilding the view also disposes stale menus.
+    host.append(popup);
+    const rect = row.getBoundingClientRect();
+    const x = event.type === 'contextmenu' ? event.clientX : rect.right;
+    const y = event.type === 'contextmenu' ? event.clientY : rect.bottom;
+    popup.style.left = Math.max(4, Math.min(x, window.innerWidth - popup.offsetWidth - 4)) + 'px';
+    popup.style.top = Math.max(4, Math.min(y, window.innerHeight - popup.offsetHeight - 4)) + 'px';
+    popup.addEventListener('keydown', e => {
+      if (e.key === 'Escape') { closeMenu(); previous?.focus?.(); return; }
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+      e.preventDefault();
+      const enabled = [...popup.querySelectorAll('button:not(:disabled)')], i = enabled.indexOf(document.activeElement);
+      if (enabled.length) enabled[(i + (e.key === 'ArrowDown' ? 1 : -1) + enabled.length) % enabled.length].focus();
+    });
+    popup.addEventListener('focusout', e => { if (!popup.contains(e.relatedTarget)) closeMenu(); });
+    popup.querySelector('button:not(:disabled)')?.focus();
+  }
+  return function bind(row, label, target) {
+    row.addEventListener('contextmenu', e => showMenu(row, label, target, e));
+    row.addEventListener('keydown', e => {
+      if (e.target.tagName === 'INPUT') return;
+      if (e.key === 'F2' && target.path) { e.preventDefault(); e.stopPropagation(); editName(row, label, target.path.split('/').at(-1), target.kind === 'folder', v => operations.rename(target, v)); }
+      if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) showMenu(row, label, target, e);
+    });
+    if (target.kind === 'folder') {
+      const plus = el('button', 'project-row-add', '+'); plus.type = 'button'; plus.title = '새 항목'; plus.setAttribute('aria-label', '새 항목');
+      plus.addEventListener('click', e => showMenu(row, label, target, e, true)); row.append(plus);
+    }
+  };
+}
