@@ -243,7 +243,9 @@ function normalizeWorkspace(raw) {
               check(text(p.referenceCode[fileId], 150000), '완성 코드는 파일당 150,000자 이하여야 합니다.');
               if (p.referenceCode[fileId].trim()) referenceCode[fileId] = p.referenceCode[fileId];
             }
-            return { id: fileId, path: f.path, content: f.content, readOnly: f.readOnly };
+            return { id: fileId, path: f.path, content: f.content, readOnly: f.readOnly,
+              ...(f.allowStudentDelete === true ? { allowStudentDelete: true } : {}),
+              ...(f.allowStudentRename === true ? { allowStudentRename: true } : {}) };
           }),
           ...(Object.keys(referenceCode).length ? { referenceCode } : {}),
           ...(p.externalIde !== undefined && p.externalIde !== null ? { externalIde: normalizeExternalIde(p.externalIde) } : {}) };
