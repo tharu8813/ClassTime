@@ -1,6 +1,10 @@
 ---
 name: external-ide
 description: Java Eclipse 및 C# Visual Studio 프로젝트 설정
+version: 1.0.0
+roles: [teacher]
+dependencies: [problem-authoring]
+tools: []
 ---
 
 # 외부 IDE

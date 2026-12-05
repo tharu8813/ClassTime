@@ -1,6 +1,10 @@
 ---
 name: test-authoring
 description: 채점 테스트, 예제, 기준 코드
+version: 1.0.0
+roles: [teacher]
+dependencies: [problem-authoring]
+tools: []
 ---
 
 # 예제·채점

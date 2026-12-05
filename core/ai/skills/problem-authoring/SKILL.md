@@ -1,6 +1,10 @@
 ---
 name: problem-authoring
 description: 문제 작성, 설정, 시작 코드, 퀴즈
+version: 1.0.0
+roles: [teacher]
+dependencies: []
+tools: [create_problem, update_problem, delete_problem]
 ---
 
 # 문제 작성
