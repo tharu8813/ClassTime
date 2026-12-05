@@ -30,7 +30,7 @@ export function renderStudentCheck(host, { result, tests = [], language = 'java'
   const summary = el('section', 'student-check-summary ' + tone);
   summary.setAttribute('role', 'status');
   const heading = el('div', 'student-check-summary-heading');
-  heading.append(el('strong', 'student-check-outcome', result.infrastructure ? '채점 환경 오류' : result.passed ? '정답입니다' : '미통과'));
+  heading.append(el('strong', 'student-check-outcome', result.requiredControls ? '필수 폼·컨트롤 검사 실패' : result.infrastructure ? '채점 환경 오류' : result.passed ? '정답입니다' : '미통과'));
   if (result.score !== undefined) heading.append(el('span', 'student-check-score', Number.isFinite(result.score) ? result.score + '점' : '채점 불가'));
   summary.append(heading);
   if (title) summary.append(el('div', 'student-check-title', title));

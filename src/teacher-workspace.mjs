@@ -7,7 +7,7 @@ import { applySyntaxTheme, editorOptionsFor } from './shared/editor-style.mjs';
 import { openAppSettings } from './shared/app-settings.mjs';
 import { authoringPolicy } from './shared/authoring-policy.mjs';
 import { renderExternalIdeOptions, describeResult } from './shared/external-ide.mjs';
-import { renderGuiScenarioEditor } from './shared/gui-scenario.mjs';
+import { renderGuiScenarioEditor, renderRequiredControls, guiForms } from './shared/gui-scenario.mjs';
 import { createRunConsole, renderDiagnosticsList } from './shared/run-console.mjs';
 import { describeCheck } from './shared/check-result.mjs';
 import { isQuiz, newQuiz, renderQuizEditor, QUIZ_LABEL, problemFormat } from './shared/quiz.mjs';
@@ -1192,6 +1192,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           if (id === 'tests') {
             referenceBench?.editor?.layout?.();
             referenceBench?.activateLanguageService();
+            for (const node of testHost.querySelectorAll?.('.gui-scenario-host') || []) node.refreshGuiScenario?.();
           }
           if (id === 'code') workbench?.activateLanguageService();
           // The file tabs and breadcrumb belong to the start-code editor: keep them right above it, under the
@@ -1463,8 +1464,18 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
             problem.files = problem.files.filter(f => f.id !== file.id);
             if (problem.referenceCode) delete problem.referenceCode[file.id];
             changed(); render(); }, 'button subtle compact danger-text'));
-        row.append(identity, controls);
+        const permissions = el('div', 'row-buttons source-controls');
+        for (const [key, label] of [['allowStudentDelete', '학생 파일 삭제 허용'], ['allowStudentRename', '학생 파일 이름 변경 허용']]) {
+          const field = el('label', 'small-muted'), input = el('input');
+          input.type = 'checkbox'; input.checked = file[key] === true;
+          input.disabled = problem.externalIde?.enabled === true;
+          input.title = input.disabled ? '외부 IDE의 파일 변경 권한은 ClassTime에서 제어할 수 없습니다.' : label;
+          input.addEventListener('change', () => { if (input.checked) file[key] = true; else delete file[key]; changed(); });
+          field.append(input, el('span', '', ' ' + label)); permissions.append(field);
+        }
+        row.append(identity, controls, permissions);
         fileDetails.append(row);
+        if (csharpProject && problem.externalIde.csharp?.projectType !== 'console') renderRequiredControls(fileDetails, problem, file, () => { changed(); workbench?.refreshDescription(); for (const node of testHost.querySelectorAll?.('.gui-scenario-host') || []) node.refreshGuiScenario?.(); });
       }
       fileDetails.append(sourceActions);
       const stdin = labeled('표준 입력', '', true), output = el('pre', 'terminal', '[실행] 또는 [정답 확인]을 누르세요.');
@@ -1505,6 +1516,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         dynamicTabs: !!projectView, onFileSelected: file => projectTreeView?.select(file?.id),
         onChange: () => { changed(); syncReferenceFromStarter(); }, onSave: flushWorkspace,
         onRun: () => execute('run'), onCheck: () => execute('check'), onStop: () => teacherRun?.running ? teacherRun.stop() : api.invoke('workspace:stop') });
+      if (problem.externalIde?.enabled && workbench?.toolbar) workbench.toolbar.append(action('IDE 실행', async () => { await flushWorkspace(); const result = await api.invoke('workspace:external-ide', { lessonId: lesson.id, problemId: problem.id }); if (result) toast('IDE 프로젝트를 열었습니다.', 'success'); }, 'button subtle compact', 'play'));
       if (ide) {
         const consoleView = ide.clearPanel('console');
         // R3: the teacher runs the problem files interactively, exactly like a student would.
@@ -1653,7 +1665,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           output.textContent = mode === 'check-reference' ? '채점 중…' : '실행 중…';
           try {
             await flushWorkspace();
-            const result = await api.invoke('workspace:execute', { lessonId: lesson.id, problemId: problem.id, mode, input: stdin.input.value });
+            const result = await api.invoke('workspace:execute', { lessonId: lesson.id, problemId: problem.id, mode, input: stdin.input.value, interactiveGui: mode === 'run-reference' });
             if (activeProblem === problem.id) referenceBench?.setDiagnostics(result);
             output.textContent = mode === 'check-reference'
               ? external ? describeResult(result, { teacher: true }) : describeCheck(result, problem.tests || [], { teacher: true, language: problemLanguage })
@@ -1749,7 +1761,9 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         // C6: GUI scenarios open the student's form and drive it by control name.
         addTests.append(action('화면 테스트 추가', () => {
           const id = crypto.randomUUID(); openTests.add(id);
-          (problem.tests ||= []).push({ id, type: 'gui', form: problemLanguage === 'csharp' ? 'Form1' : problem.externalIde?.java?.projectType === 'swing' && problem.files.some(file => file.path === 'ui/MainFrame.java') ? 'ui.MainFrame' : '',
+          const selectedForm = problemLanguage === 'csharp' ? guiForms(problem)[0] : null;
+          if (selectedForm && !selectedForm.file.guiForm) selectedForm.file.guiForm = { className: selectedForm.className, controls: [] };
+          (problem.tests ||= []).push({ id, type: 'gui', form: problemLanguage === 'csharp' ? (selectedForm?.className || '') : problem.externalIde?.java?.projectType === 'swing' && problem.files.some(file => file.path === 'ui/MainFrame.java') ? 'ui.MainFrame' : '',
             steps: [{ action: 'set', target: '', value: '' }, { action: 'click', target: '', value: '' }, { action: 'message', target: '', value: '' }], weight: 1, required: true });
           problem.gradingVersion = (problem.gradingVersion || 1) + 1; changed(); render();
         }, 'button', 'plus'));
@@ -1784,7 +1798,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         const body = el('div', 'test-item-body'), io = el('div', 'test-io');
         box.append(head, body);
         if (test.type === 'console') body.append(io);
-        if (test.type === 'gui') { body.append(el('h4', '', '화면 테스트')); renderGuiScenarioEditor(body, test, { changed: () => { problem.gradingVersion++; changed(); }, language: problemLanguage, usesDb }); }
+        if (test.type === 'gui') { body.append(el('h4', '', '화면 테스트')); body.classList.add('gui-scenario-host'); renderGuiScenarioEditor(body, test, { changed: () => { problem.gradingVersion++; changed(); }, language: problemLanguage, usesDb, problem }); }
         const fields = {
           console: [['input', '입력'], ['expectedOutput', '예상 출력']],
           junit: [['className', '테스트 클래스'], ['source', 'JUnit 테스트 코드']],

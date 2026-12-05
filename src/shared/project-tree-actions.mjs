@@ -99,19 +99,23 @@ export function attachTreeActions(host, { language, operations, containers, reve
     const popup = el('div', 'project-row-menu'); menu = popup; popup.setAttribute('role', 'menu'); popup.tabIndex = -1;
     const directory = target.kind === 'folder' ? target.path : target.path.split('/').slice(0, -1).join('/');
     const item = (title, run, disabled = false) => {
-      const button = action(title, async () => { if (closeMenu(popup) && host.isConnected && row.isConnected) await run(); }, 'button subtle compact');
+      const button = action(title, async () => { if (closeMenu(popup) && host.isConnected && row.isConnected) { try { await run(); } catch (error) { showError(error); } } }, 'button subtle compact');
       button.disabled = disabled; button.setAttribute('role', 'menuitem'); popup.append(button);
     };
-    item('새 파일', () => create(directory, false));
-    item('새 ' + folderLabel, () => create(directory, true));
+    if (!operations.restricted) {
+      item('새 파일', () => create(directory, false));
+      item('새 ' + folderLabel, () => create(directory, true));
+    }
     if (!addOnly) {
       if (target.path) {
-        item('이름 변경', () => editName(row, label, target.path.split('/').at(-1), target.kind === 'folder', value => operations.rename(target, value)));
-        item('잘라내기', () => operations.copy(target, true));
-        item('복사', () => operations.copy(target, false));
+        item('이름 변경', () => editName(row, label, target.path.split('/').at(-1), target.kind === 'folder', value => operations.rename(target, value)), operations.canRename?.(target) === false);
+        if (!operations.restricted) {
+          item('잘라내기', () => operations.copy(target, true));
+          item('복사', () => operations.copy(target, false));
+        }
       }
-      item('붙여넣기', () => operations.paste(directory), !operations.canPaste());
-      if (target.path) item('삭제', () => operations.remove(target));
+      if (!operations.restricted) item('붙여넣기', () => operations.paste(directory), !operations.canPaste());
+      if (target.path) item('삭제', () => operations.remove(target), operations.canRemove?.(target) === false);
     }
     // Keep the popup in the tree: rebuilding the view also disposes stale menus.
     host.append(popup);
@@ -128,16 +132,17 @@ export function attachTreeActions(host, { language, operations, containers, reve
       if (enabled.length) enabled[(i + (e.key === 'ArrowDown' ? 1 : -1) + enabled.length) % enabled.length].focus();
     });
     popup.addEventListener('focusout', e => { if (!popup.contains(e.relatedTarget)) closeMenu(popup); });
-    popup.querySelector('button:not(:disabled)')?.focus();
+    (popup.querySelector('button:not(:disabled)') || popup).focus();
   }
   return function bind(row, label, target) {
+    if (operations.restricted && target.kind !== 'file') return;
     row.addEventListener('contextmenu', e => showMenu(row, label, target, e));
     row.addEventListener('keydown', e => {
       if (e.target.tagName === 'INPUT') return;
-      if (e.key === 'F2' && target.path) { e.preventDefault(); e.stopPropagation(); editName(row, label, target.path.split('/').at(-1), target.kind === 'folder', v => operations.rename(target, v)); }
+      if (e.key === 'F2' && target.path && operations.canRename?.(target) !== false) { e.preventDefault(); e.stopPropagation(); editName(row, label, target.path.split('/').at(-1), target.kind === 'folder', v => operations.rename(target, v)); }
       if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) showMenu(row, label, target, e);
     });
-    if (target.kind === 'folder') {
+    if (!operations.restricted && target.kind === 'folder') {
       const plus = el('button', 'project-row-add', '+'); plus.type = 'button'; plus.title = '새 항목'; plus.setAttribute('aria-label', '새 항목');
       plus.addEventListener('click', e => showMenu(row, label, target, e, true)); row.append(plus);
     }

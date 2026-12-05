@@ -198,3 +198,57 @@ test('실제: 같은 예제 WinForms 폼(MSBuild + SQL Server)을 채점하고 �
   assert.match(failed[0].message, /저장 완료/);
   await db.drop();
 });
+
+
+test('필수 폼 설정 저장·배포 및 소스 파일 보호, 중복 컨트롤 검증', async () => {
+  const form = { className: 'Sample.Form1', controls: [{ name: 'btnSubmit', type: 'Button' }] };
+  const item = { id: 'f', path: 'Form1.cs', content: 'namespace Sample { class Form1 : System.Windows.Forms.Form {} }', readOnly: false, guiForm: form };
+  const problem = { id: 'p', title: '폼', files: [item], externalIde: { enabled: true, projectName: 'Sample', csharp: { projectType: 'windows-forms' } },
+    tests: [gui('g', 'Sample.Form1', [['enabled', 'btnSubmit', 'true'], ['formOpen', 'Sample.Form1', 'true'], ['wait', '', '100'], ['messageTitle', '', '확인']])] };
+  const workspace = workspaceWith(problem, { language: 'csharp' });
+  assert.deepEqual(workspace.lessons[0].problems[0].files[0].guiForm, form);
+  const { createDistribution, readDistribution } = require('../core/package-engine.cjs');
+  const distributed = await createDistribution(workspace, 1);
+  assert.deepEqual((await readDistribution(distributed.buffer)).workspace.lessons[0].problems[0].files[0].guiForm, form);
+  assert.throws(() => workspaceWith({ ...problem, files: [{ ...item, allowStudentDelete: true }] }, { language: 'csharp' }), /삭제/);
+  assert.throws(() => workspaceWith({ ...problem, files: [{ ...item, guiForm: { ...form, controls: [form.controls[0], form.controls[0]] } }] }, { language: 'csharp' }), /중복/);
+  const session = newSession(profile, workspace, distribution), lesson = workspace.lessons[0], p = lesson.problems[0];
+  const attempt = beginAttempt(session, p.id);
+  const result = await judgeExternal({ workspace, lesson, problem: p, files: [], tests: p.tests, settings: { language: 'csharp' } });
+  assert.equal(result.requiredControls, true);
+  assert.equal(result.infrastructure, true);
+  finishAttempt(session, p.id, attempt.id, result);
+  assert.equal(session.progress[p.id].used, 0);
+  assert.deepEqual((await readSubmission((await createSubmission(session)).buffer)).session.workspace.lessons[0].problems[0].files[0].guiForm, form);
+});
+test('추가 화면 동작 판정 및 중복 성공 로그가 앞선 오류를 덮지 않음', () => {
+  const scenario = gui('g', 'F', [['enabled','b','true'], ['visible','b','false'], ['count','list','2'], ['messageTitle','','확인'], ['formOpen','F','true']]);
+  const out = parseHarnessOutput([
+    '@@CT\tstep\t0\tok\t', ...[1,2,3,4,5].map(i => '@@CT\tstep\t' + i + '\tok\t'),
+    '@@CT\tvalue\t1\ttrue', '@@CT\tvalue\t2\tfalse', '@@CT\tvalue\t3\t2', '@@CT\tdialog\t3\t계속할까요?', '@@CT\tdialogTitle\t3\t확인',
+    '@@CT\tvalue\t5\ttrue', '@@CT\tdone'
+  ].join('\n'));
+  assert.equal(evaluateScenario(scenario, out).passed, true);
+  const bad = parseHarnessOutput('@@CT\tstep\t1\terror\tmissing\n@@CT\tstep\t1\tok\t\n');
+  assert.equal(bad.steps.get(1).ok, false);
+});
+test('실제 WinForms 필수 컨트롤 누락·종류 불일치는 차감 없이 실패하고 올바른 컨트롤은 채점', { skip: process.platform !== 'win32', timeout: 180000 }, async t => {
+  const vs = await require('../core/external-ide/ide-detect.cjs').detectVisualStudio({ framework: 'v4.7.2' });
+  if (!vs.msbuild) { t.skip('MSBuild 없음'); return; }
+  const base = 'using System; using System.Windows.Forms; namespace Sample { public class Form1 : Form { public Form1() { %CONTROL% } } static class Program { [STAThread] static void Main() { Application.Run(new Form1()); } } }';
+  const required = { className: 'Sample.Form1', controls: [{ name: 'btnSubmit', type: 'Button' }] };
+  const workspace = workspaceWith({ id:'p', title:'Sample', externalIde:{ enabled:true, projectName:'Sample', csharp:{projectType:'windows-forms',framework:'v4.7.2'} },
+    files:[{id:'f',path:'Form1.cs',content:base.replace('%CONTROL%',''),readOnly:false,guiForm:required}],
+    tests:[gui('g','Sample.Form1',[['enabled','btnSubmit','true']])] }, { language:'csharp' });
+  const lesson=workspace.lessons[0], problem=lesson.problems[0], session=newSession(profile,workspace,distribution);
+  for (const [code, expected] of [['',false], ['Controls.Add(new Label { Name = "btnSubmit" });',false], ['Controls.Add(new Button { Name = "btnSubmit" });',true]]) {
+    session.codes.f=base.replace('%CONTROL%',code);
+    const attempt=beginAttempt(session,problem.id);
+    const files=gradingFiles({workspace,lesson,problem,sources:sources(session,problem),snapshot:null});
+    const result=await judgeExternal({workspace,lesson,problem,files,tests:problem.tests,settings:{language:'csharp'},tools:{msbuild:vs.msbuild}});
+    assert.equal(result.passed, expected, JSON.stringify(result));
+    if (!expected) assert.equal(result.requiredControls,true,JSON.stringify(result));
+    finishAttempt(session,problem.id,attempt.id,result);
+    assert.equal(session.progress.p.used,expected?1:0);
+  }
+});

@@ -53,6 +53,12 @@ function publicationIssues(workspace) {
       } else {
         if (!problem.files.length) issue('details', '시작 코드 파일 없음');
         if (!problem.tests.length && !problem.deferredGrading) issue('tests', '채점 테스트 없음');
+        for (const test of problem.tests.filter(t => t.type === 'gui')) {
+          if (!test.form || test.steps.some(s => !['message','messageTitle','answer','wait','close'].includes(s.action) && !s.target)) issue('tests', '화면 테스트의 폼 클래스 또는 컨트롤을 선택하세요.');
+          const forms = problem.files.filter(f => f.guiForm).map(f => f.guiForm);
+          const form = forms.find(f => f.className === test.form || f.className.split('.').pop() === test.form);
+          if (form && test.steps.some(s => !['message','messageTitle','answer','wait','close','formOpen'].includes(s.action) && !form.controls.some(c => c.name === s.target))) issue('tests', '화면 테스트에서 등록되지 않은 필수 컨트롤을 사용합니다.');
+        }
       }
     }
   }
@@ -232,8 +238,8 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     const settings = resolveSettings(workspace, lesson, problem);
     if (problem.externalIde?.enabled) {
       if (payload.mode === 'run-reference' || payload.mode === 'check-reference') return checkExternalReference(workspace, lesson, problem, settings, payload);
-      if (payload.mode !== 'check') throw new Error('외부 IDE 풀이 문제입니다. [열어 보기]로 연 프로젝트를 IDE에서 실행(F5)하세요. [정답 확인]은 그 프로젝트로 모든 테스트를 채점합니다.');
-      return checkTeacherProject(workspace, lesson, problem, settings);
+      if (!['run', 'check'].includes(payload.mode)) throw new Error('알 수 없는 실행 요청입니다.');
+      return checkTeacherProject(workspace, lesson, problem, settings, payload);
     }
     // 객관식·빈칸·단답형: the teacher tries an answer in the preview; graded like the student's check.
     if (isQuiz(problem)) {
@@ -287,7 +293,7 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     try {
       if (runs?.running) await runs.stopAll();
       const result = await judgeExternal({ workspace, lesson, problem, settings, db, tests, toolchains: getToolchains(),
-        signal: execution.signal, files: gradingFiles({ workspace, lesson, problem, sources, snapshot: null }) });
+        signal: execution.signal, files: gradingFiles({ workspace, lesson, problem, sources, snapshot: null }), ...(single ? { tools: { manualRun: true, visible: payload.interactiveGui === true && (settings.language === 'csharp' ? problem.externalIde.csharp?.projectType !== 'console' : problem.externalIde.java?.projectType === 'swing') } } : {}) });
       if (!single) return result;
       return result.details?.[0] || { exitCode: -1, error: result.error || '완성 코드의 실행 결과가 없습니다.' };
     } finally { execution = null; }
@@ -308,10 +314,11 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
   });
   // C5: the teacher solves the problem in the preview project ([열어 보기]) and grades that folder
   // with every test (local and official), to check the tests and expected DB results before publishing.
-  async function checkTeacherProject(workspace, lesson, problem, settings) {
+  async function checkTeacherProject(workspace, lesson, problem, settings, payload = { mode: 'check' }) {
+    const single = payload.mode === 'run';
     const { collectProject, splitScan, gradingFiles } = require('../core/external-ide/project-sync.cjs');
     const { judgeExternal } = require('../core/external-ide/judge.cjs');
-    if (!problem.tests.length) throw new Error('테스트가 없습니다. 테스트를 먼저 추가하세요.');
+    if (!single && !problem.tests.length) throw new Error('테스트가 없습니다. 테스트를 먼저 추가하세요.');
     const place = externalIde?.locate ? externalIde.locate({ owner: '교사 미리보기', workspace, lesson, problem }) : null;
     let sources = problem.files, snapshot = null;
     const notes = [];
@@ -324,9 +331,9 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     const db = dbService && ['mysql', 'mssql'].includes(definition?.engine) && definition.name ? dbService.forProblem(definition) : null;
     execution = new AbortController();
     try {
-      const result = await judgeExternal({ workspace, lesson, problem, settings, db, tests: problem.tests, toolchains: getToolchains(), signal: execution.signal,
-        files: gradingFiles({ workspace, lesson, problem, sources, snapshot }), tools: { packageRoots: place?.ready ? [require('node:path').join(place.root, 'packages')] : [] } });
-      return { ...result, notes };
+      const result = await judgeExternal({ workspace, lesson, problem, settings, db, tests: single ? [{ id: 'manual-run', type: 'console', input: String(payload.input ?? ''), expectedOutput: '', compareOutput: false, weight: 1, required: true }] : problem.tests, toolchains: getToolchains(), signal: execution.signal,
+        files: gradingFiles({ workspace, lesson, problem, sources, snapshot }), tools: { manualRun: single, visible: single && (settings.language === 'csharp' ? problem.externalIde.csharp?.projectType !== 'console' : problem.externalIde.java?.projectType === 'swing'), packageRoots: place?.ready ? [require('node:path').join(place.root, 'packages')] : [] } });
+      return single ? (result.details?.[0] || { exitCode: -1, error: result.error || '실행 결과가 없습니다.' }) : { ...result, notes };
     } finally { execution = null; }
   }
   // Teacher preview of the generated Eclipse / Visual Studio project with the starter files.

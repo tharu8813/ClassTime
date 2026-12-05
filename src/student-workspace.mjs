@@ -316,6 +316,9 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     }
     selected = active.problem.id;
     const problem = structuredClone(active.problem);
+    const sourceEdits = session.sourceEdits?.[problem.id] || {};
+    problem.files = problem.files.filter(f => !Object.hasOwn(sourceEdits, f.id) || sourceEdits[f.id] !== null).map(f => ({ ...f, path: Object.hasOwn(sourceEdits, f.id) ? sourceEdits[f.id] : f.path }));
+    const currentSourceFiles = [...problem.files];
     for (const file of problem.files) file.content = session.codes[file.id] ?? file.content;
     const settings = { attemptLimit: 3, exhaustionAction: 'practice', feedback: 'basic', language: 'java',
       ...session.workspace.settings, ...active.lesson.settings, ...problem.settings };
@@ -413,7 +416,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     }
     const shortcuts = readIdeSettings().shortcuts;
     const toolActions = el('div', 'problem-tool-actions');
-    if (!quiz && !external) {
+    if (!quiz) {
       const runButton = action('실행 · 출력 보기', () => execute(false), 'button primary full', 'play');
       runButton.title = `실행 · 출력 보기 (${shortcuts.run})`;
       toolActions.append(runButton);
@@ -442,7 +445,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     if (session.conflicts?.some(c => c.problemId === selected)) properties.append(el('p', 'warning-note', '수업 업데이트 충돌이 있습니다. 작성한 코드를 보존했습니다.'));
     // Problems solved in Eclipse / Visual Studio: open the generated project; ClassTime's editor
     // stays read-only unless the teacher allowed editing here too.
-    let externalAvailability = null;
+    let externalAvailability = null, openExternalIde = null;
     if (external) {
       const acceptAvailability = result => {
         if (result.problemId === problem.id && result.availability) {
@@ -489,6 +492,8 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
             });
           }) }) });
       stopProjectSync = panel.stopSync;
+      openExternalIde = () => panel.openIde();
+      const openButton = action('IDE 실행', openExternalIde, 'button subtle full', 'play'); openButton.disabled = preview; toolActions.append(openButton);
       if (!problem.externalIde.editInClassTime) for (const file of problem.files) file.readOnly = true;
     }
     // The problem database (C4): explorer, query console and [DB 초기화] in the bottom "DB" panel.
@@ -602,13 +607,6 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         output.textContent = '객관식·빈칸·단답형 문제는 실행하지 않습니다. 답을 입력한 뒤 [정답 확인]을 누르세요.';
         return;
       }
-      if (!checking && external) {
-        ide.showPanelTab('console');
-        const ideName = settings.language === 'csharp' ? 'Visual Studio' : 'Eclipse';
-        ide.showView('properties');
-        output.textContent = `이 문제는 ${ideName}에서 실행(F5)합니다.\n문제 도구에서 프로젝트를 열고, 채점은 [정답 확인](Ctrl+Enter)을 누르세요.`;
-        return;
-      }
       if (!checking && runConsole) { ide.showPanelTab('console'); return runConsole.run(); }
       if (busy) return; busy = true;
       if (checking) setFeedback('checking');
@@ -670,7 +668,28 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     // --- editor ---------------------------------------------------------
     const project = ide.clearView('project');
     const projectTreeView = createProjectTree(project, { title: problem.externalIde?.projectName || problem.title,
-      language: settings.language, files: problem.files, folders: problem.projectFolders, onFile: file => workbench?.selectFile(file) });
+      language: settings.language, files: problem.files, folders: problem.projectFolders, onFile: file => workbench?.selectFile(file),
+      operations: external || quiz ? undefined : {
+        restricted: true,
+        canRename: target => !busy && !progress.currentPassed && progress.unlocked && problem.files.find(f => f.id === target.id)?.allowStudentRename === true,
+        canRemove: target => !busy && !progress.currentPassed && progress.unlocked && problem.files.find(f => f.id === target.id)?.allowStudentDelete === true,
+        rename: (target, name) => applySourceChange(target, 'rename', name),
+        remove: async target => {
+          if (await confirmAction('파일을 삭제할까요?', '파일 삭제', { detail: target.path, warning: true })) await applySourceChange(target, 'delete');
+        }
+      } });
+    async function applySourceChange(target, operation, name) {
+      if (busy || selected !== problemId || progress.currentPassed) throw new Error('현재 파일을 변경할 수 없습니다.');
+      busy = true;
+      try {
+        await flush();
+        const result = await api.invoke('student:source-file', { problemId, fileId: target.id, operation, name });
+        session = result.session;
+        busy = false;
+        workspace(); ide.showView('project');
+        toast(result.warning || '파일 변경을 저장했습니다.', result.warning ? 'info' : 'success');
+      } finally { busy = false; }
+    }
     let quizButton = null, quizAnswerHost = null;
     const checkNotice = el('p', 'small-muted');
     if (quiz) {
@@ -743,7 +762,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       language: settings.language, editable: false, shell: ide, dynamicTabs: true,
       javaLsp, csharpLsp, libraries: (session.workspace.libraries || []).filter(lib => problem.libraryIds?.includes(lib.id)),
       nugetPackages: problem.nugetPackages || [], csharpTargetFramework: problem.externalIde?.csharp?.framework,
-      fixedDescription: true, runLabel: external ? 'IDE 실행 안내' : '실행 · 출력 보기',
+      fixedDescription: true, runLabel: '실행 · 출력 보기',
       onCodeSelection: tutor.setCodeSelection,
       onFileSelected: activeFile => projectTreeView.select(activeFile?.id),
       onChange: changed, onSave: saveNow, onRun: () => execute(false), onCheck: () => execute(true), onStop: () => runConsole?.running ? runConsole.stop() : api.invoke('student:stop') });
@@ -751,7 +770,10 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     const feedbackHost = theory ? null : ide.editorArea;
     const resetButton = action('처음부터 다시 풀기', () => reopen(true), 'button subtle compact');
     toolActions.append(action('처음부터 다시 풀기', () => reopen(true), 'button subtle full'));
-    if (workbench?.toolbar) workbench.toolbar.append(resetButton);
+    if (workbench?.toolbar) {
+      if (openExternalIde) { const button = action('IDE 실행', openExternalIde, 'button subtle compact', 'play'); button.disabled = preview; workbench.toolbar.append(button); }
+      workbench.toolbar.append(resetButton);
+    }
     else if (quizAnswerHost) quizAnswerHost.prepend(resetButton);
     let overlay = null, lockedChildren = [];
     function setFeedback(mode) {
@@ -862,7 +884,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       if (externalAvailability && !active.problem.files.some(file => Object.hasOwn(pending, file.id))) {
         showCheckMode(externalAvailability.bonus); return;
       }
-      const sourceFiles = quiz ? [{ id: answerFileId(problem), path: 'answer.json', content: answerContent([]) }] : active.problem.files;
+      const sourceFiles = quiz ? [{ id: answerFileId(problem), path: 'answer.json', content: answerContent([]) }] : currentSourceFiles;
       const values = [...sourceFiles, ...projectFiles].map(f => [f.id, f.path, session.codes[f.id] ?? f.content])
         .sort(([first], [second]) => first < second ? -1 : first > second ? 1 : 0);
       showCheckMode(false, true);

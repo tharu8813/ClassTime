@@ -161,7 +161,12 @@ async function writeProject(dir, files, kind) {
  */
 async function judgeExternal({ workspace, lesson, problem, files, tests, settings, toolchains = {}, db = null, signal, tools = {} }) {
   settings = { ...DEFAULT_SETTINGS, ...settings };
-  const { kind, name } = layout(workspace, lesson, problem);
+  const { kind, name, teacherPath } = layout(workspace, lesson, problem);
+  if (!tools.manualRun && kind === 'visualstudio') {
+    const present = new Set(files.map(f => f.path.toLowerCase()));
+    const missing = problem.files.filter(f => f.guiForm && !present.has(teacherPath(f).toLowerCase()));
+    if (missing.length) return { passed: false, score: null, infrastructure: true, requiredControls: true, details: [], error: '필수 폼 파일을 삭제하거나 이름을 변경했습니다: ' + missing.map(f => f.path).join(', ') };
+  }
   const runLimit = Math.max(settings.timeLimitMs, MIN_RUN_LIMIT);
   const isolation = db?.engine === 'mssql' ? 'job' : 'lowintegrity';
   const environment = { platform: process.platform, isolation, kind, isolated: isolation === 'lowintegrity' };
@@ -171,7 +176,8 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
     const out = path.join(dir, 'classtime-out'); await fs.mkdir(out);
     const warnings = [];
     let compilation = null, launch = null, guiError = null;
-    const needsMain = tests.some(t => t.type === 'console'), needsGui = tests.some(t => t.type === 'gui');
+    const requiredForms = kind === 'visualstudio' && !tools.manualRun ? problem.files.filter(f => f.guiForm).map(f => f.guiForm) : [];
+    const needsMain = tests.some(t => t.type === 'console'), needsGui = tests.some(t => t.type === 'gui') || requiredForms.length > 0;
 
     if (kind === 'eclipse') {
       const javac = tools.javac || toolFor('java', 'javac', toolchains), java = tools.java || toolFor('java', 'java', toolchains);
@@ -266,6 +272,29 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
 
     const run = tools.run || (options => runProgram({ ...options, toolchains, signal }));
     const details = [];
+    if (requiredForms.length && guiError) return { passed: false, score: null, infrastructure: true, details: [], error: guiError, runtime: environment };
+    if (requiredForms.length && compilation && !compilation.canceled) {
+      const messages = String(compilation.stderr || '');
+      const names = requiredForms.flatMap(f => [f.className.split('.').pop(), ...f.controls.map(c => c.name)]);
+      const missing = names.filter(name => messages.split('\n').some(line => /CS0103|CS1061|CS0246/.test(line) && (line.includes("'" + name + "'") || line.includes('"' + name + '"'))));
+      if (missing.length) return { passed: false, score: null, infrastructure: true, requiredControls: true, details: [], error: '필수 폼·컨트롤을 찾지 못했습니다: ' + [...new Set(missing)].join(', ') + '\n' + messages.slice(0, 3000), runtime: environment };
+    }
+    // Separate, non-scoring preflight: verify the actual constructed form before executing any test.
+    if (requiredForms.length && !compilation && !guiError) {
+      for (const [index, form] of requiredForms.entries()) {
+        if (db) { const reset = await Promise.resolve().then(() => db.reset()).catch(error => ({ ok: false, message: error.message })); if (!reset?.ok) return { passed: false, score: null, infrastructure: true, details: [], error: '필수 폼 검사 전 DB 초기화 실패: ' + (reset?.message || '') }; }
+        const scenario = path.join(dir, 'classtime-required-' + index + '.txt');
+        const steps = form.controls.map(c => ({ action: 'require', target: c.name, value: c.type }));
+        await fs.writeFile(scenario, encodeScenario({ form: form.className, steps }), 'utf8');
+        const result = await run({ binary: launch.harness, args: [scenario, launch.exe], roots: [], language: 'native', cwd: dir, input: '', limit: Math.max(settings.timeLimitMs, GUI_RUN_LIMIT), isolation, desktop: !tools.visible, memoryMb: Math.max(768, settings.memoryMb + 512) });
+        const parsed = parseHarnessOutput(result.stdout);
+        const verdict = evaluateScenario({ steps }, parsed);
+        if (!verdict.passed || result.exitCode !== 0 || result.error || result.timedOut || result.canceled) {
+          const errors = [verdict.error, ...verdict.steps.filter(s => !s.passed).map(s => s.target + ': ' + s.message), result.error].filter(Boolean);
+          return { passed: false, score: null, infrastructure: true, requiredControls: true, details: [], error: '필수 폼·컨트롤 검사 실패 (확인 횟수 차감 없음): ' + form.className + '\n' + (errors.join('\n') || '폼을 열어 필수 컨트롤을 확인하지 못했습니다.'), runtime: environment };
+        }
+      }
+    }
     for (const test of tests) {
       const gui = test.type === 'gui';
       const detail = { id: test.id, ...(gui ? { kind: 'gui' } : { expectedOutput: test.expectedOutput }), ...(test.compareOutput === false ? { compareOutput: false } : {}) };
@@ -273,7 +302,7 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
       if (!['console', 'gui'].includes(test.type)) { details.push({ ...detail, stage: 'run', passed: false, error: '외부 IDE 문제는 콘솔·화면 테스트만 채점할 수 있습니다.' }); continue; }
       if (gui && guiError) { details.push({ ...detail, stage: 'run', passed: false, error: guiError }); continue; }
       // An unfinished scenario is the teacher's to fix: an infrastructure error, the attempt is given back.
-      const unfinished = gui && (!test.form || test.steps.some(step => !['message', 'answer'].includes(step.action) && !step.target));
+      const unfinished = gui && (!test.form || test.steps.some(step => !['message', 'messageTitle', 'answer', 'wait', 'close'].includes(step.action) && !step.target));
       if (unfinished) { details.push({ ...detail, stage: 'run', passed: false, error: '교사가 화면 테스트를 아직 완성하지 않았습니다(폼 클래스 또는 컨트롤 이름이 비어 있음).' }); continue; }
       if (db) {
         const reset = await Promise.resolve().then(() => db.reset()).catch(error => ({ ok: false, message: error.message }));
@@ -292,7 +321,7 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
         item = { ...detail, stage: 'run', ...result, stdout: parsed.output.slice(0, 4000), gui: verdict };
         if (result.timedOut) item.gui.error = '시간 제한 안에 시나리오가 끝나지 않았습니다.';
       } else {
-        result = await run({ ...launch, cwd: dir, input: test.input, limit: runLimit, isolation, memoryMb: Math.max(512, settings.memoryMb + 512) });
+        result = await run({ ...launch, cwd: dir, input: test.input, limit: tools.manualRun && tools.visible ? Math.max(runLimit, 120000) : runLimit, isolation, ...(tools.manualRun && tools.visible ? { desktop: false } : {}), memoryMb: Math.max(512, settings.memoryMb + 512) });
         passed = result.exitCode === 0 && !result.error && !result.timedOut && !result.overflow && !result.canceled;
         if (passed && test.compareOutput !== false) passed = compare(result.stdout, test.expectedOutput, settings.comparison);
         item = { ...detail, stage: 'run', ...result };

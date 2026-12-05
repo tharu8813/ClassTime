@@ -1,6 +1,6 @@
 'use strict';
 const { openWorkspace } = require('../core/workspace-store.cjs');
-const { reopenProblem, newSession, updateCodes, locate, sources, beginAttempt, finishAttempt, availability, checkMode, feedback } = require('../core/learning.cjs');
+const { changeSourceFile, reopenProblem, newSession, updateCodes, locate, sources, beginAttempt, finishAttempt, availability, checkMode, feedback } = require('../core/learning.cjs');
 const { supportsGrading } = require('../core/runtime/judge.cjs');
 const { isQuiz } = require('../core/quiz.cjs');
 const { executeLearningProblem } = require('../core/runtime/problem-execution.cjs');
@@ -29,6 +29,11 @@ function registerPreviewHandlers(ipcMain, workspaceApi, getToolchains, createWin
     if (p?.selectedProblem && locate(session, p.selectedProblem).progress.unlocked) session.selectedProblem = p.selectedProblem;
     return { session: structuredClone(session) };
   });
+  ipcMain.handle('preview:source-file', (event, p) => {
+    const preview = requirePreview(event);
+    if (preview.execution) throw new Error('정답 확인 중입니다.');
+    return { session: structuredClone(changeSourceFile(preview.session, p?.problemId, p?.fileId, p?.operation, p?.name)) };
+  });
   ipcMain.handle('preview:reopen-problem', (event, p) => {
     const preview = requirePreview(event);
     if (preview.execution) throw new Error('정답 확인 중입니다.');
@@ -39,10 +44,10 @@ function registerPreviewHandlers(ipcMain, workspaceApi, getToolchains, createWin
   for (const mode of ['run', 'check']) ipcMain.handle(`preview:${mode}`, async (event, p) => {
     const preview = requirePreview(event), { session } = preview;
     if (preview.execution) throw new Error('이미 실행 중입니다.');
-    const { problem, settings } = locate(session, p?.problemId);
+    const { lesson, problem, settings } = locate(session, p?.problemId);
     if (!session.progress[problem.id].unlocked) throw new Error('잠긴 문제입니다.');
     if (mode === 'check' && problem.deferredGrading) throw new Error('추후 채점 문제입니다.');
-    if (problem.externalIde?.enabled) throw new Error('외부 IDE 문제는 교사 편집기에서 [열어 보기]와 [정답 확인]을 사용하세요.');
+    if (problem.externalIde?.enabled && problem.externalIde.database?.engine !== 'none' && problem.externalIde.database?.engine) throw new Error('DB 연동 문제는 교사 편집기에서 실행하세요.');
     const quiz = isQuiz(problem);
     if (quiz && mode !== 'check') throw new Error('객관식·빈칸·단답형 문제는 실행하지 않습니다. [정답 확인]을 누르세요.');
     if (!quiz && !supportsGrading(settings.language)) throw new Error('학생 미리보기 실행과 채점은 Java·Python·C#·C·C++를 지원합니다.');
@@ -50,7 +55,19 @@ function registerPreviewHandlers(ipcMain, workspaceApi, getToolchains, createWin
     const attempt = mode === 'check' && checkMode(session, problem.id) === 'official' ? beginAttempt(session, problem.id) : null;
     const controller = new AbortController(); preview.execution = controller;
     try {
-      const result = await executeLearningProblem({ workspace: session.workspace, problem,
+      let result;
+      if (problem.externalIde?.enabled) {
+        const { gradingFiles } = require('../core/external-ide/project-sync.cjs');
+        const { judgeExternal } = require('../core/external-ide/judge.cjs');
+        const manualRun = mode === 'run';
+        try {
+          result = await judgeExternal({ workspace: session.workspace, lesson, problem, settings, toolchains: getToolchains(), signal: controller.signal,
+            files: gradingFiles({ workspace: session.workspace, lesson, problem, sources: sources(session, problem), snapshot: null }),
+            tests: manualRun ? [{ id: 'manual-run', type: 'console', input: String(p.input ?? ''), expectedOutput: '', compareOutput: false, required: true, weight: 1 }] : problem.tests,
+            tools: { manualRun, visible: manualRun && (settings.language === 'csharp' ? problem.externalIde.csharp?.projectType !== 'console' : problem.externalIde.java?.projectType === 'swing') } });
+          if (manualRun) result = result.details?.[0] || { exitCode: -1, error: result.error };
+        } catch (error) { result = { passed: false, score: null, infrastructure: true, details: [], error: error.message }; }
+      } else result = await executeLearningProblem({ workspace: session.workspace, problem,
         files: attempt?.files || sources(session, problem), settings, toolchains: getToolchains(),
         signal: controller.signal, checking: mode === 'check', input: p.input });
       if (attempt) finishAttempt(session, problem.id, attempt.id, result);

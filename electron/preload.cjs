@@ -16,7 +16,7 @@ const allow = new Set([
   'toolchains:select-jdk',
   'student:file', 'student:current',
   'student:import', 'student:save', 'student:run', 'student:check', 'student:stop', 'student:submit', 'student:restore', 'student:history', 'student:undo-restore',
-  'student:reopen-problem', 'student:resolve-conflict', 'student:timeline', 'student:timeline-record',
+  'student:source-file', 'student:reopen-problem', 'student:resolve-conflict', 'student:timeline', 'student:timeline-record',
   'student:import-legacy-progress',
   'teacher:gradebook', 'teacher:import-results', 'teacher:submission-detail', 'teacher:submission-export', 'teacher:open-review', 'teacher:student-save', 'teacher:student-key-reset', 'teacher:verification-history', 'teacher:regrade', 'teacher:compare',
   'teacher:student-delete', 'teacher:submission-delete', 'teacher:export-csv', 'teacher:student-file',

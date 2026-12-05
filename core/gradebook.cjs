@@ -239,11 +239,14 @@ async function verifySubmission(submission, authority, { toolchains = {}, signal
   if (!authority) return { ...verification, status: 'unavailable', score: null, error: '이 배포 버전의 교사 테스트가 없습니다.' };
   for (const lesson of authority.lessons) for (const problem of lesson.problems) {
     const policy = resolveSettings(authority, lesson, problem), files = [];
-    let error;
+    let error, edits = {};
+    try { edits = require('./learning.cjs').validateSourceEdits(problem, submission.session.sourceEdits?.[problem.id] ?? {}); }
+    catch (e) { error = e.message; }
     for (const file of problemFiles(problem)) {
       const content = submission.session.codes[file.id];
       if (typeof content !== 'string' || (file.readOnly && content !== file.content)) { error = '제출 소스 누락 또는 읽기 전용 파일 변경'; break; }
-      files.push({ ...file, content });
+      if (Object.hasOwn(edits, file.id) && edits[file.id] === null) continue;
+      files.push({ ...file, path: Object.hasOwn(edits, file.id) ? edits[file.id] : file.path, content });
     }
     const external = !!problem.externalIde?.enabled, snapshot = submission.session.projects?.[problem.id];
     const hashed = external && snapshot ? [...files, ...snapshot.files.map(f => ({ id: `project:${f.path}`, path: f.path, content: f.content, readOnly: false }))] : files;
@@ -254,7 +257,7 @@ async function verifySubmission(submission, authority, { toolchains = {}, signal
     // A problem the student never touched (starter code unchanged, no checks, no project) scores 0
     // without running anything, so a partly finished submission still gets an official score.
     const untouched = problemFiles(problem).every(file => { const content = submission.session.codes[file.id]; return content === undefined || content === file.content; })
-      && !submission.session.progress?.[problem.id]?.attempts?.length && !snapshot;
+      && !submission.session.progress?.[problem.id]?.attempts?.length && !snapshot && !Object.keys(edits).length && !error;
     if (untouched) { record.score = 0; record.state = 'unattempted'; verification.problems.push(record); continue; }
     if (isQuiz(problem) && !error) {
       // Objective / fill-in / short answer: graded against the teacher's plaintext answers, no runtime.
