@@ -430,7 +430,7 @@ function skipLiteral(source, index) {
 }
 
 function classifyBrace(source, open) {
-  let depth = 0, comma = false, semi = false;
+  let depth = 0, parentheses = 0, brackets = 0, comma = false, semi = false;
   for (let i = open; i < source.length;) {
     const skip = skipLiteral(source, i);
     if (skip > i) { i = skip; continue; }
@@ -438,8 +438,22 @@ function classifyBrace(source, open) {
     if (ch === '{') depth++;
     else if (ch === '}') {
       if (--depth === 0) return { end: i, initializer: comma && !semi };
-    } else if (depth === 1 && ch === ',') comma = true;
-    else if (depth === 1 && ch === ';') semi = true;
+    } else if (depth === 1) {
+      // Commas in member signatures, attributes and generic type arguments are not
+      // elements of a brace initializer. In particular a class with only methods
+      // must never be re-laid out as an array merely because a method has two args.
+      if (ch === '(') parentheses++;
+      else if (ch === ')') parentheses = Math.max(0, parentheses - 1);
+      else if (ch === '[') brackets++;
+      else if (ch === ']') brackets = Math.max(0, brackets - 1);
+      else if (ch === '<' && canStartGeneric(source, i)) {
+        const end = genericEnd(source, i);
+        if (end > i) { i = end + 1; continue; }
+      } else if (!parentheses && !brackets) {
+        if (ch === ',') comma = true;
+        else if (ch === ';') semi = true;
+      }
+    }
     i++;
   }
   return null;

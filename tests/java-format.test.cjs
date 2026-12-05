@@ -101,3 +101,55 @@ test('중괄호 목록은 값마다 줄을 나누고, 이미 한 줄로 정돈�
     '};'
   ].join('\n'));
 });
+
+
+test('C# WinForms constructors and event handlers are aligned within the class, not treated as initializer elements', async () => {
+  const { formatJava } = await import('../src/shared/java-format.mjs');
+  const source = [
+    'using System;',
+    'using System.Windows.Forms;',
+    '',
+    'namespace LoginApp',
+    '{',
+    '    public partial class LoginForm : Form',
+    '    {',
+    '        public LoginForm()',
+    '        {',
+    '            InitializeComponent();',
+    '        }',
+    '',
+    '        private void btnLogin_Click(object sender, EventArgs e)',
+    '        {',
+    '            // TODO: 로그인 처리',
+    '        }',
+    '    }',
+    '}'
+  ].join('\n');
+  const expected = source.replace('LoginForm : Form', 'LoginForm: Form');
+  const once = formatJava(source);
+  assert.equal(once, expected);
+  assert.equal(formatJava(once), once);
+  for (const size of [2, 8]) {
+    assert.equal(formatJava(source, size), expected.replace(/^ +/gm, spaces => ' '.repeat(spaces.length / 4 * size)));
+  }
+});
+
+test('member signatures with generics and attribute arguments are not brace initializer lists', async () => {
+  const { formatJava } = await import('../src/shared/java-format.mjs');
+  const source = [
+    'class C',
+    '{',
+    '    [Example(1, 2)]',
+    '    void M<T, U>(T a, U b)',
+    '    {',
+    '        Work();',
+    '    }',
+    '    void N()',
+    '    {',
+    '        Work();',
+    '    }',
+    '}'
+  ].join('\n');
+  assert.equal(formatJava(source), source);
+  assert.equal(formatJava('int[] a={1,2,3};'), 'int[] a = {\n    1,\n    2,\n    3\n};');
+});
