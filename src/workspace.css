@@ -2732,3 +2732,5 @@ body.aia-applied::after {
 .student-problem-tab { display: flex; align-items: center; padding: 0 14px; color: var(--text-strong); font-size: 12px; border-bottom: 1px solid var(--accent); }
 .student-right-pane > .ide-ai-dock-content.aia.is-docked { max-width: none; }
 .student-right-pane .ide-right-pane-tab[hidden] { display: none; }
+
+.student-right-pane[hidden] { display: none; }
