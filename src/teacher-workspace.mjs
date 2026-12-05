@@ -1298,7 +1298,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           const folder = kind === 'folder';
           let name = await askSourcePath(folder ? (problemLanguage === 'java' ? '패키지 추가' : '폴더 추가') : kind === 'class' ? '클래스 추가' : '파일 추가', folder ? (problemLanguage === 'java' ? 'example' : 'NewFolder') : starter?.helper || 'new.txt');
           if (!name || !active()) return;
-          if (folder && problemLanguage === 'java') name = name.replace(/\\./g, '/');
+          if (folder && problemLanguage === 'java') name = name.replace(/\./g, '/');
           const path = prefix + name;
           if (!validRelativePath(path) || !canAddProjectPath(path, problem.files, problem.projectFolders, folder)) { toast('사용할 수 없거나 이미 존재하는 경로입니다.', 'error'); return; }
           if (folder) {
@@ -1543,7 +1543,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           for (const file of referenceFiles) {
             const custom = file.content !== (problem.files.find(item => item.id === file.id)?.content ?? '');
             if (custom) dirty += 1;
-            for (const tab of tabStrip.children) if (tab.dataset.fileId === file.id) tab.classList.toggle('is-dirty', custom);
+            for (const tab of tabStrip.querySelectorAll?.('[data-file-id]') || []) if (tab.dataset.fileId === file.id && tab.className.includes('file-tab-wrap')) tab.classList.toggle('is-dirty', custom);
           }
           const active = referenceFiles.find(file => file.id === referenceActiveId) || referenceFiles[0];
           const same = !active || active.content === (problem.files.find(item => item.id === active.id)?.content ?? '');

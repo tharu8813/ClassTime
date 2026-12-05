@@ -2,6 +2,8 @@ const paths = {
   code: 'm8 6-6 6 6 6m8-12 6 6-6 6m-2-15-4 18',
   folder: 'M3 19V5h6l3 3h9v11z',
   folderOpen: 'M3 19V5h6l3 3h8v3m-17 8 3-8h16l-3 8z',
+  collapseAll: 'M5 4h14v16H5zm3 8h8',
+  expandAll: 'M5 4h14v16H5zm3 8h8m-4-4v8',
   file: 'M6 3h8l4 4v14H6zm8 0v5h4',
   quizChoice: 'M8 7a2 2 0 1 1-4 0 2 2 0 0 1 4 0zm0 10a2 2 0 1 1-4 0 2 2 0 0 1 4 0zM12 7h8m-8 10h8',
   quizBlank: 'M4 5h16v14H4zm3 10h3m4 0h3m-6-6h2',
