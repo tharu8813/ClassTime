@@ -72,3 +72,26 @@ test('GUI read with missing observation fails, while a real empty value passes',
   const observed = evaluateScenario(testCase, parseHarnessOutput([...prefix, '@@CT\tvalue\t1\t', '@@CT\tdone'].join('\n')));
   assert.equal(observed.passed, true);
 });
+
+test('DB replacement permission is scoped to one grading lease, not the historical registry', async t => {
+  const userData = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-phase5-approval-'));
+  t.after(() => fs.rm(userData, { recursive: true, force: true }));
+  let prompts = 0, answer = 0, drops = 0;
+  const client = {
+    query: async () => ({ ok: true, results: [{ columns: ['name'], rows: [['school']] }] }),
+    execute: async (_engine, request) => { drops += request.statements.filter(s => /DROP DATABASE/.test(s)).length; return { ok: true }; }
+  };
+  const service = createDbService({ userData, client, dialog: { showMessageBox: async () => { prompts++; return { response: answer }; } } });
+  const definition = { engine: 'mysql', name: 'school', schema: 'CREATE TABLE t (id INT)', structure: { tables: [{ name: 't', columns: [{ name: 'id', family: 'int', dataType: 'int', nullable: true }], primaryKey: [], uniques: [], foreignKeys: [] }] }, data: {} };
+  const db = service.forProblem(definition);
+  await db.withGradingLease(async leased => {
+    assert.equal((await leased.reset()).ok, true);
+    assert.equal((await leased.reset()).ok, true);
+    assert.equal(prompts, 1);
+  });
+  assert.equal(drops, 2);
+  answer = 1;
+  await db.withGradingLease(async leased => { assert.equal((await leased.reset()).canceled, true); });
+  assert.equal(prompts, 2);
+  assert.equal(drops, 2, 'cancel must not send a DROP');
+});
