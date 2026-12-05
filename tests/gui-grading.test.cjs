@@ -54,9 +54,9 @@ test('시나리오 판정: 값 확인, 메시지는 직전 메시지 단계 이�
   assert.match(closed.error, /폼을 열지 못했습니다/);
 });
 
-test('스키마: 화면 테스트는 외부 IDE 문제에서만, 단계 형식 검사', () => {
+test('스키마: 화면 테스트는 Java 화면 앱 또는 외부 IDE 문제에서만, 단계 형식 검사', () => {
   const base = { id: 'p', title: 'x', files: [{ id: 'f', path: 'Main.java', content: '', readOnly: false }] };
-  assert.throws(() => workspaceWith({ ...base, tests: [gui('g', 'F', [['click', 'b']])] }), /화면 테스트는 외부 IDE/);
+  assert.throws(() => workspaceWith({ ...base, tests: [gui('g', 'F', [['click', 'b']])] }), /화면 테스트는 Java 화면 앱 또는 외부 IDE/);
   const external = { ...base, externalIde: { enabled: true } };
   assert.throws(() => workspaceWith({ ...external, tests: [gui('g', 'F', [['press', 'b']])] }), /단계 형식/);
   assert.doesNotThrow(() => workspaceWith({ ...external, tests: [gui('g', '', [['click', '']])] }), '편집 중인 빈 단계는 저장할 수 있음(채점 때 알림)');
