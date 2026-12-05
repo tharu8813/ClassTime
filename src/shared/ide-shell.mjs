@@ -198,8 +198,30 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
   let workAreaVisible = true;
   const viewBodies = new Map();
   const viewButtons = new Map();
+  let studentFocus = false, studentFocusButton = null, studentDockButton = null;
+  const isStudentDockOpen = () => !studentFocus && (outer.dataset.studentDockOpen === 'true' || (outer.dataset.studentDockOpen !== 'false' && (globalThis.window?.innerWidth || 1400) > 1100));
+  function syncStudentLayoutButtons() {
+    studentFocusButton?.setAttribute('aria-pressed', String(studentFocus));
+    studentDockButton?.setAttribute('aria-pressed', String(isStudentDockOpen()));
+  }
+  if (studentProblemLayout) globalThis.window?.addEventListener?.('resize', syncStudentLayoutButtons);
+  function setStudentFocus(value) {
+    if (!studentProblemLayout) return;
+    studentFocus = !!value;
+    outer.dataset.studentFocus = String(studentFocus);
+    syncStudentLayoutButtons();
+
+  }
+  function toggleStudentDock() {
+    if (!studentPane) return;
+    const open = isStudentDockOpen();
+    setStudentFocus(false);
+    outer.dataset.studentDockOpen = open ? 'false' : 'true';
+    syncStudentLayoutButtons();
+  }
   function showView(id, { restore = false } = {}) {
-    if (!viewBodies.has(id) || (!workAreaVisible && !restore)) return;
+    if (!viewBodies.has(id) || viewButtons.get(id)?.hidden || (!workAreaVisible && !restore)) return;
+    if (!restore) setStudentFocus(false);
     settings.activeView = id;
     if (pages) { writeIdeSettings(settings); updateTabs(viewBodies, viewButtons, id); applyLayout(); if (!restore) onPage?.(id); return; }
     // Restoring a saved layout must not expand a panel the user left collapsed.
@@ -242,6 +264,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
   const panelLabels = { ...(role === 'teacher' ? { ...PANEL_LABELS, tests: '테스트 편집' } : PANEL_LABELS), ...panelNames };
   function showPanelTab(id, { restore = false } = {}) {
     if (!panelBodies.has(id) || panelButtons.get(id)?.hidden || (!workAreaVisible && !restore)) return;
+    if (!restore) setStudentFocus(false);
     settings.activePanelTab = id;
     if (!restore) settings.panelCollapsed = false;
     writeIdeSettings(settings);
@@ -274,12 +297,14 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
   bindContextMenu(statusBar, () => textMenuActions(statusBar, '상태 정보 복사'));
   function toggleSidebar() {
     if (!workAreaVisible || !viewBodies.size) return;
+    if (studentFocus) { setStudentFocus(false); return; }
     settings.sidebarCollapsed = !settings.sidebarCollapsed;
     writeIdeSettings(settings);
     applyLayout();
   }
   function togglePanel() {
     if (!workAreaVisible || !panelBodies.size) return;
+    if (studentFocus) { setStudentFocus(false); return; }
     settings.panelCollapsed = !settings.panelCollapsed;
     writeIdeSettings(settings);
     applyLayout();
@@ -322,7 +347,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
         const wasVisible = aiPanelVisible;
         aiPanelVisible = !!value;
         if (!aiPanelVisible) rightPane = 'editor';
-        else if (activate || !wasVisible) rightPane = 'ai';
+        else if (activate || !wasVisible) { rightPane = 'ai'; if (studentPane) { setStudentFocus(false); outer.dataset.studentDockOpen = 'true'; syncStudentLayoutButtons(); } }
         applyLayout();
       },
       detach() {
@@ -520,10 +545,10 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     outer.style?.setProperty('--ide-panel-height', `${settings.outputHeight}px`);
     activityBar.hidden = !workAreaVisible || !viewBodies.size;
     sidebar.hidden = sideSplit.handle.hidden = !workAreaVisible || pages || settings.sidebarCollapsed || !viewBodies.size;
-    panel.hidden = !workAreaVisible || !panelBodies.size;
+    panel.hidden = !workAreaVisible || ![...panelButtons.values()].some(button => !button.hidden);
     layoutAiPanel();
     panelBody.hidden = settings.panelCollapsed;
-    panelSplit.handle.hidden = !workAreaVisible || settings.panelCollapsed || !panelBodies.size;
+    panelSplit.handle.hidden = panel.hidden || settings.panelCollapsed;
     panelFold.setAttribute?.('aria-expanded', String(!settings.panelCollapsed));
     panelFold.title = settings.panelCollapsed ? '하단 패널 펼치기' : '하단 패널 접기';
     panelFold.setAttribute('aria-label', panelFold.title);
@@ -603,7 +628,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
       { group: '보기', label: '사이드 패널 접기/펼치기', shortcut: 'Ctrl+B', run: toggleSidebar, like: ['사이드패널', '탐색기'] },
       { group: '보기', label: `사이드 패널을 ${settings.panelSide === 'left' ? '오른쪽' : '왼쪽'}으로 이동`, run: () => dockSidebar(settings.panelSide === 'left' ? 'right' : 'left'), like: ['좌우이동'] });
     if (panelBodies.size) list.push({ group: '보기', label: '하단 패널 접기/펼치기', shortcut: 'Ctrl+J', run: togglePanel, like: ['하단패널', '패널표시'] });
-    for (const id of viewBodies.keys()) list.push({ group: '보기', label: `${labels[id] || id} 뷰 열기`, run: () => showView(id), like: [squeeze(labels[id] || id)] });
+    for (const id of viewBodies.keys()) if (!viewButtons.get(id)?.hidden) list.push({ group: '보기', label: `${labels[id] || id} 뷰 열기`, run: () => showView(id), like: [squeeze(labels[id] || id)] });
     for (const [id, button] of panelButtons) if (!button.hidden) list.push({ group: '패널', label: `${panelLabels[id] || id} 패널 열기`, run: () => showPanelTab(id), like: [squeeze(panelLabels[id] || id)] });
     return list;
   }
@@ -790,14 +815,23 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
   showPanelTab(panelBodies.has(settings.activePanelTab) ? settings.activePanelTab : panels[0], { restore: true });
   applyLayout();
 
+  function setViewAvailable(id, available) {
+    const button = viewButtons.get(id);
+    if (!button) return;
+    button.hidden = !available;
+    if (!available && settings.activeView === id) showView([...viewButtons].find(([, item]) => !item.hidden)?.[0], { restore: true });
+    refreshCommands();
+  }
   function setPanelAvailable(id, available) {
     const button = panelButtons.get(id);
     if (!button || button.hidden === !available) return;
     button.hidden = !available;
     if (!available && settings.activePanelTab === id) {
       const fallback = [...panelButtons].find(([, item]) => !item.hidden)?.[0];
-      showPanelTab(fallback, { restore: true });
-    }
+      if (fallback) showPanelTab(fallback, { restore: true });
+      else { settings.activePanelTab = undefined; updateTabs(panelBodies, panelButtons, undefined); }
+    } else if (available && (!panelButtons.has(settings.activePanelTab) || panelButtons.get(settings.activePanelTab)?.hidden)) showPanelTab(id, { restore: true });
+    applyLayout(); refreshCommands();
   }
 
   const shortcutsChangedForMenu = next => JSON.stringify(settings.shortcuts) !== JSON.stringify(next.shortcuts);
@@ -805,7 +839,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     const shortcutsChanged = shortcutsChangedForMenu(next);
     Object.assign(settings, next);
     if (shortcutsChanged) setMenus(currentMenus);
-    if (!viewBodies.has(settings.activeView)) settings.activeView = views[0];
+    if (!viewBodies.has(settings.activeView) || viewButtons.get(settings.activeView)?.hidden) settings.activeView = [...viewButtons].find(([, button]) => !button.hidden)?.[0];
     if (!panelButtons.has(settings.activePanelTab) || panelButtons.get(settings.activePanelTab).hidden) {
       settings.activePanelTab = [...panelButtons].find(([, item]) => !item.hidden)?.[0];
     }
@@ -827,7 +861,9 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     view: id => viewBodies.get(id),
     viewButton: id => viewButtons.get(id),
     panelView: id => panelBodies.get(id),
-    showView, showPanelTab, setMenus, refreshCommandAvailability: refreshCommands, setStatus, setRunActive, toggleSidebar, togglePanel, dockSidebar, setPanelAvailable, registerAiPanel,
+    showView, showPanelTab, setMenus, refreshCommandAvailability: refreshCommands, setStatus, setRunActive, toggleSidebar, togglePanel, dockSidebar, setPanelAvailable, setViewAvailable, registerAiPanel,
+    toggleStudentFocus: () => setStudentFocus(!studentFocus), toggleStudentDock,
+    bindStudentLayoutButtons(focusButton, dockButton) { studentFocusButton = focusButton; studentDockButton = dockButton; syncStudentLayoutButtons(); },
     setWorkAreaVisible(visible) { workAreaVisible = !!visible; applyLayout(); refreshCommands(); },
     registerEditorRightPane, refreshAiDock: layoutAiPanel,
     palette, registerPaletteFiles, openPalette: () => { refreshCommands(); closeMenus(); palette.open(); },
@@ -842,6 +878,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
       statementResizeObserver?.disconnect();
       statementPopup?.remove();
       globalThis.window?.removeEventListener?.('resize', keepStatementInView);
+      globalThis.window?.removeEventListener?.('resize', syncStudentLayoutButtons);
       stopSettings();
       stopAppUpdates?.();
       sideSplit.release(); aiSplit.release(); panelSplit.release(); closeMenus(); palette.close();

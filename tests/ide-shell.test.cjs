@@ -688,3 +688,26 @@ test('메뉴와 명령 팔레트는 같은 실시간 실행 가능 조건을 사
   await Promise.resolve();
   assert.equal(ran, 1);
 });
+
+test('학생 집중 모드와 패널 접기는 저장된 너비를 변경하지 않고 필요한 뷰를 다시 열 수 있다', async t => {
+  installDom(t);
+  const { createIdeShell } = await import('../src/shared/ide-shell.mjs');
+  const ide = createIdeShell({ role: 'student', studentProblemLayout: true, views: ['explorer', 'project'], panels: ['console', 'tests', 'diagnostics'] });
+  t.after(() => ide.dispose());
+  const width = ide.settings.sidebarWidth;
+  ide.toggleStudentFocus();
+  assert.equal(ide.element.dataset.studentFocus, 'true');
+  ide.showView('explorer');
+  assert.equal(ide.element.dataset.studentFocus, 'false');
+  assert.equal(ide.settings.sidebarWidth, width);
+  ide.setViewAvailable('project', false);
+  assert.equal(ide.viewButton('project').hidden, true);
+  ide.showView('project');
+  assert.equal(ide.settings.activeView, 'explorer');
+  ide.setPanelAvailable('console', false);
+  ide.setPanelAvailable('diagnostics', false);
+  assert.equal(ide.settings.activePanelTab, 'tests');
+  ide.setPanelAvailable('console', true);
+  ide.showPanelTab('console');
+  assert.equal(ide.settings.activePanelTab, 'console');
+});
