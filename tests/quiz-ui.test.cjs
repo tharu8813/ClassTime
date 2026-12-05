@@ -64,6 +64,32 @@ test('교사: [문제 추가]에서 객관식·빈칸·단답형을 고르고 �
     assert.equal(dialog.find(node => node.tag === 'button' && node.dataset.language === 'java').getAttribute('aria-checked'), 'true', '수업 언어를 미리 고름');
     assert.equal(submit.disabled, false, '언어가 미리 골라져 있어 바로 추가할 수 있음');
     assert.equal(languages.hidden, false);
+    const frameworkField = dialog.find(node => node.tag === 'label' && hasText(node, '.NET Framework 버전'));
+    assert.ok(frameworkField);
+    assert.equal(frameworkField.hidden, true, 'Java에는 .NET Framework 버전이 표시되지 않음');
+    if (format === '객관식') {
+      const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '../src/workspace.css'), 'utf8');
+      assert.match(css, /\.project-create-settings\s*>\s*\.field\[hidden\]\s*\{\s*display:\s*none\s*;/, '숨긴 필드가 display:flex로 다시 표시되지 않도록 CSS에서 보장');
+      const pickLanguage = key => click(dialog.find(node => node.dataset.language === key));
+      const pickTemplate = key => click(dialog.find(node => node.dataset.projectType === key));
+      await pickTemplate('swing');
+      assert.equal(frameworkField.hidden, true);
+      await pickLanguage('csharp');
+      assert.equal(frameworkField.hidden, true, '.NET SDK 콘솔에서는 숨김');
+      await pickTemplate('framework-console');
+      assert.equal(frameworkField.hidden, false);
+      await pickTemplate('windows-forms');
+      assert.equal(frameworkField.hidden, false);
+      await pickTemplate('console');
+      assert.equal(frameworkField.hidden, true);
+      await pickTemplate('framework-console');
+      await pickLanguage('python');
+      assert.equal(frameworkField.hidden, true);
+      await pickLanguage('csharp');
+      await pickTemplate('windows-forms');
+      await pickLanguage('java');
+      assert.equal(frameworkField.hidden, true, 'C#에서 Java로 전환해도 숨김');
+    }
     const key = { '객관식': 'choice', '빈칸 채우기': 'blank', '단답형': 'short', '이론': 'theory' }[format];
     const choice = dialog.find(node => node.tag === 'button' && node.dataset.format === key);
     assert.ok(choice, `${format} 선택 카드가 존재함`);
