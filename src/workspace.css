@@ -1840,7 +1840,7 @@ dialog.shake { animation: ct-shake 360ms ease-in-out; }
 .source-name { font-family: var(--mono, Consolas, monospace); }
 .source-flag { font-size: 11px; color: var(--text-dim); padding: 1px 7px; border: 1px solid var(--border); border-radius: 999px; }
 .source-flag.locked { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); }
-.authoring-policy { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px 14px; }
+.authoring-policy { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: 10px 14px; }
 /* 채점 테스트 */
 .test-toolbar { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin: 12px 0 10px; }
 .test-toolbar > .row-buttons { flex-wrap: wrap; }
@@ -2666,6 +2666,13 @@ body.aia-applied::after {
 .test-card[hidden], .answer-card[hidden] { display: none; }
 /* Grading policy forms: one note on inheritance for the whole group (authoring-policy.mjs). */
 .policy-inherit-note { grid-column: 1 / -1; margin: 0 0 2px; }
+.policy-advanced { grid-column: 1 / -1; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius); }
+.policy-advanced-summary { cursor: pointer; padding: 10px 12px; font-weight: 600; }
+.policy-advanced[open] > .policy-advanced-summary { border-bottom: 1px solid var(--border); }
+.policy-advanced-note { margin: 10px 12px 0; }
+.policy-advanced-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 10px 14px; padding: 10px 12px 12px; }
+.policy-advanced-grid > .field, .policy-advanced-grid .field-input { min-width: 0; }
+
 /* Teacher problem list: problems that cannot be graded yet. */
 .nav-task-warn { flex: none; display: inline-grid; place-items: center; color: var(--warn, #e0a040); }
 .nav-task-warn svg { width: 14px; height: 14px; }
