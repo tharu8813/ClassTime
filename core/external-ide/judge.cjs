@@ -20,6 +20,7 @@ const { compare, scoreTests } = require('../java-engine.cjs');
 const { DEFAULT_SETTINGS, EXTERNAL_IDE_DEFAULTS } = require('../workspace.cjs');
 const { layout } = require('./project-sync.cjs');
 const { bindSessionDatabase } = require('../db/grading-session.cjs');
+const { resolveLockedNuget } = require('./nuget-offline.cjs');
 
 const BUILD_LIMIT = 180_000, MIN_RUN_LIMIT = 10_000, GUI_RUN_LIMIT = 40_000, CHECK_ROWS = 5000;
 const CSC = path.join(process.env.SystemRoot || 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
@@ -263,13 +264,31 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
         warnings.push(...clean.warnings);
         environment.targetFramework = clean.targetFramework;
         environment.dependencies = [];
-        if (clean.packageReferences.length || (problem.nugetPackages || []).length) {
-          const declared = [...new Set([...clean.packageReferences, ...(problem.nugetPackages || []).map(pkg => pkg.id)])];
-          return await dependencyFailure('PackageReference 채점용 오프라인 잠금 복원이 준비되지 않았습니다: ' + declared.join(', ') + '. 교사가 고정 DLL 참조를 배포하거나 채점 환경을 준비해야 합니다.');
-        }
         const projectDir = path.join(dir, ...path.posix.dirname(project.path).split('/').filter(part => part !== '.'));
         const csproj = path.join(dir, ...project.path.split('/'));
-        await fs.writeFile(csproj, BOM + clean.csproj.replace(/\n/g, '\r\n'), 'utf8');
+        let projectXml = clean.csproj;
+        if (clean.packageReferences.length || (problem.nugetPackages || []).length) {
+          const declared = problem.nugetPackages || [];
+          const known = new Set(declared.map(pkg => pkg.id.toLowerCase()));
+          if (clean.packageReferences.some(id => !known.has(id.toLowerCase()))) return await dependencyFailure('교사가 지정하지 않은 PackageReference는 채점에서 사용할 수 없습니다.');
+          if (clean.packages.length) return await dependencyFailure('PackageReference와 기존 packages HintPath를 함께 사용하는 프로젝트는 잠금 채점으로 변환해야 합니다.');
+          const lock = problem.files.find(file => file.readOnly && file.path === 'packages.lock.json');
+          if (!lock) return await dependencyFailure('교사의 읽기 전용 packages.lock.json이 필요합니다. Visual Studio에서 잠금 파일을 생성한 뒤 문제에 추가하세요.');
+          try {
+            const restored = await resolveLockedNuget({ lockText: lock.content, framework: clean.targetFramework, declared, packageRoots: tools.packageRoots || [] });
+            const assets = await fs.mkdtemp(path.join(projectDir, 'ct-nuget-'));
+            const references = [];
+            for (const dll of restored.libraries) {
+              const target = path.join(assets, dll.name);
+              await fs.writeFile(target, dll.bytes);
+              references.push('    <Reference Include="' + xml(path.basename(dll.name, path.extname(dll.name))) + '"><HintPath>' + xml(path.relative(projectDir, target)) + '</HintPath><Private>True</Private></Reference>');
+            }
+            projectXml = projectXml.replace('</Project>', '  <ItemGroup>\n' + references.join('\n') + '\n  </ItemGroup>\n</Project>');
+            environment.dependencies.push(...restored.dependencies);
+            environment.nugetMode = 'locked-offline';
+          } catch (error) { return await dependencyFailure(error.message); }
+        }
+        await fs.writeFile(csproj, BOM + projectXml.replace(/\n/g, '\r\n'), 'utf8');
         for (const pkg of clean.packages) {
           const found = findPackage(pkg, { packageRoots: tools.packageRoots || [] });
           if (!found) return await dependencyFailure(`NuGet 패키지 ${pkg.id} ${pkg.version}을(를) 이 PC에서 찾지 못했습니다. 필요한 패키지를 준비한 뒤 다시 채점하세요.`);
