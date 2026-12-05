@@ -44,6 +44,18 @@ let activeProblem = null, workbench = null, referenceBench = null, teacherRun = 
 let releaseTestsSplit = () => {};
 let authoringSection = 'details';
 let authoringCategory = 'basic', authoringProblem = null;
+// Keep problem-writing tabs in the teacher's workflow order, not the storage schema's order.
+export function problemAuthoringCategories(problem) {
+  const quiz = isQuiz(problem);
+  return [
+    ['basic', '문제 정보'],
+    ['support', quiz ? '힌트' : '예제·힌트'],
+    ...(!quiz ? [['project', '프로젝트 설정']] : []),
+    ['grading', problem.type === 'theory' ? '완료·배점' : quiz ? '채점 설정' : '채점·실행 설정'],
+    ['ai', '클리오 AI'],
+    ['notes', '교사 메모']
+  ];
+}
 const starters = {
   java: { label: 'Java', path: 'Main.java', helper: 'Helper.java', content: 'public class Main {\n    public static void main(String[] args) {\n    }\n}\n' },
   python: { label: 'Python', path: 'main.py', helper: 'helper.py', content: 'def main():\n    pass\n\n\nif __name__ == "__main__":\n    main()\n' },
@@ -1191,7 +1203,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         propertiesHost.append(titleRow, canvas);
       }
       if (!ide) host.append(el('h2', '', problem.title));
-      const groups = { basic: host, support: host, grading: host, notes: host };
+      const groups = { basic: host, support: host, project: host, grading: host, ai: host, notes: host };
       if (ide) {
         if (authoringProblem !== problem.id) {
           authoringProblem = problem.id;
@@ -1201,9 +1213,9 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         bar.setAttribute('role', 'tablist');
         bar.setAttribute('aria-label', '문제 작성 카테고리');
         const panels = new Map(), buttons = new Map();
-        const select = id => { authoringCategory = id; updateTabs(panels, buttons, id); };
+        const select = id => { authoringCategory = panels.has(id) ? id : 'basic'; updateTabs(panels, buttons, authoringCategory); };
         host.append(bar);
-        for (const [id, label] of [['basic', '기본 설정'], ['support', quiz ? '힌트' : '예제·힌트'], ['grading', quiz ? '채점 설정' : '채점·실행'], ['notes', '교사 메모·AI']]) {
+        for (const [id, label] of problemAuthoringCategories(problem)) {
           const button = action(label, () => select(id), 'authoring-category-tab');
           const panel = el('section', 'authoring-category');
           button.id = `authoring-tab-${id}`; panel.id = `authoring-category-${id}`;
@@ -1257,20 +1269,22 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       const descriptionEditor = el('div');
       mountMarkdownEditor(descriptionEditor, description.wrap, description.input);
       describe.append(descriptionEditor, objectives.wrap);
-      const exampleCard = cardIn(groups.support, '예제 입출력', '문제 설명 아래에 예시로 보여 줍니다.'), examples = el('div', 'example-list');
-      for (const [index, example] of (problem.examples || []).entries()) {
-        const item = el('div', 'example-item'), head = el('div', 'example-head'), io = el('div', 'example-io');
-        head.append(el('strong', '', `예제 ${index + 1}`), action('예제 삭제', () => { problem.examples.splice(index, 1); changed(); render(); }, 'button subtle compact danger-text', 'trash'));
-        for (const [key, title] of [['input', '예제 입력'], ['output', '예제 출력']]) {
-          const field = labeled(title, example[key], true); field.input.maxLength = 10000; field.input.spellcheck = false; field.input.classList?.add('code-input');
-          field.input.addEventListener('input', () => { example[key] = field.input.value; workbench?.refreshDescription(); changed(); }); io.append(field.wrap);
-        }
-        item.append(head, io); examples.append(item);
+      if (!quiz) {
+        const exampleCard = cardIn(groups.support, '예제 입출력', '문제 설명 아래에 예시로 보여 줍니다.'), examples = el('div', 'example-list');
+        for (const [index, example] of (problem.examples || []).entries()) {
+          const item = el('div', 'example-item'), head = el('div', 'example-head'), io = el('div', 'example-io');
+          head.append(el('strong', '', `예제 ${index + 1}`), action('예제 삭제', () => { problem.examples.splice(index, 1); changed(); render(); }, 'button subtle compact danger-text', 'trash'));
+          for (const [key, title] of [['input', '예제 입력'], ['output', '예제 출력']]) {
+            const field = labeled(title, example[key], true); field.input.maxLength = 10000; field.input.spellcheck = false; field.input.classList?.add('code-input');
+            field.input.addEventListener('input', () => { example[key] = field.input.value; workbench?.refreshDescription(); changed(); }); io.append(field.wrap);
+          }
+          item.append(head, io); examples.append(item);
       }
       if (!(problem.examples || []).length) examples.append(el('p', 'small-muted example-empty', '아직 예제가 없습니다.'));
       const addExample = action('예제 추가', () => { (problem.examples ||= []).push({ input: '', output: '' }); changed(); render(); }, 'button subtle compact', 'plus');
       addExample.disabled = (problem.examples || []).length >= 30;
       exampleCard.append(examples, addExample);
+      }
       for (const [target, key, title, placeholder] of [[groups.support, 'hint', '학생 힌트', '막힌 학생에게 보여 줄 힌트'],
         [groups.notes, 'teacherNotes', '교사 전용 메모', '학생용 수업 파일에는 들어가지 않습니다.']]) {
         const f = labeled(title, problem[key] || '', true); f.input.placeholder = placeholder; f.input.rows = 3;
@@ -1278,9 +1292,8 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         cardIn(target, key === 'hint' ? '힌트' : '교사 메모').append(f.wrap);
       }
       // The teacher's approval for the student AI tutor and quick requests for the AI 도우미 (docs/AI_ASSIST.md).
-      renderAiAuthoring(groups.notes, { problem, changed, card: (title, hint, className) => cardIn(groups.notes, title, hint, className) });
+      renderAiAuthoring(groups.ai, { problem, changed, card: (title, hint, className) => cardIn(groups.ai, title, hint, className) });
       if (quiz) {
-        exampleCard.hidden = true;
         const automaticCheck = '학생이 본문 끝까지 읽으면 자동으로 정답 처리됩니다.';
         if (!theory) renderQuizEditor(testHost, problem, { changed, card: (title, hint, className) => cardIn(testHost, title, hint, className),
           check: async values => { await flushWorkspace(); return api.invoke('workspace:execute', { lessonId: lesson.id, problemId: problem.id, mode: 'check', values }); } });
@@ -1296,7 +1309,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         authoringPolicy(policy, problem, { ...w.settings, ...lesson.settings }, changed, 'quiz');
         return;
       }
-      const fileDetails = cardIn(groups.grading, '소스 파일', ide ? '파일 내용은 [시작 코드] 탭에서 편집합니다.' : null, 'authoring-files');
+      const fileDetails = cardIn(groups.project, '소스 파일', ide ? '파일 내용은 [시작 코드] 탭에서 편집합니다.' : null, 'authoring-files');
       const sourceActions = el('div', 'row-buttons source-actions');
       const problemLanguage = problem.settings.language || lesson.settings.language || w.settings.language || 'java';
       const csharpProject = problem.externalIde?.enabled && problemLanguage === 'csharp';
@@ -1533,7 +1546,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       const properties = cardIn(groups.grading, '채점·실행 설정', '비워 둔 항목은 수업·워크스페이스 설정을 그대로 따릅니다.');
       const policy = el('div', 'authoring-policy'); properties.append(policy);
       authoringPolicy(policy, problem, { ...w.settings, ...lesson.settings }, changed, problemLanguage);
-      renderExternalIdeOptions(groups.grading, problem, { language: problemLanguage, changed, rerender: render,
+      renderExternalIdeOptions(groups.project, problem, { language: problemLanguage, changed, rerender: render,
         preview: async () => { await flushWorkspace(); return api.invoke('workspace:external-ide', { lessonId: lesson.id, problemId: problem.id }); } });
       const tests = el('section', 'test-grid'), addTests = el('div', 'row-buttons');
       const external = !!problem.externalIde?.enabled;
