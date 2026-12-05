@@ -229,6 +229,7 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     if (!problem) throw new Error('문제가 없습니다.');
     const settings = resolveSettings(workspace, lesson, problem);
     if (problem.externalIde?.enabled) {
+      if (payload.mode === 'run-reference' || payload.mode === 'check-reference') return checkExternalReference(workspace, lesson, problem, settings, payload);
       if (payload.mode !== 'check') throw new Error('외부 IDE 풀이 문제입니다. [열어 보기]로 연 프로젝트를 IDE에서 실행(F5)하세요. [정답 확인]은 그 프로젝트로 모든 테스트를 채점합니다.');
       return checkTeacherProject(workspace, lesson, problem, settings);
     }
@@ -265,6 +266,44 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
         files: problem.files.map(file => ({ path: file.path, content: useReference && problem.referenceCode && Object.hasOwn(problem.referenceCode, file.id) ? problem.referenceCode[file.id] : file.content })),
         libraries: workspace.libraries.filter(l => problem.libraryIds.includes(l.id)) };
     } }) : null;
+  // Private reference source uses the same generated project and isolated grader as external-IDE submissions.
+  // Never copy the teacher's answer into the preview/student project on disk.
+  async function checkExternalReference(workspace, lesson, problem, settings, payload) {
+    const { gradingFiles } = require('../core/external-ide/project-sync.cjs');
+    const judgeExternal = runners.judgeExternal || require('../core/external-ide/judge.cjs').judgeExternal;
+    const single = payload.mode === 'run-reference';
+    if (!problem.files.length) throw new Error('시작 파일을 먼저 준비하고 완성 코드를 작성하세요.');
+    const tests = single ? [{ id: 'reference-output', type: 'console', input: String(payload.input ?? ''), expectedOutput: '', compareOutput: false, weight: 1, required: true }] : problem.tests;
+    if (!tests.length) throw new Error('테스트가 없습니다. 테스트를 먼저 추가하세요.');
+    const sources = problem.files.map(file => ({ ...file,
+      content: Object.hasOwn(problem.referenceCode || {}, file.id) ? problem.referenceCode[file.id] : file.content }));
+    const definition = problem.externalIde.database;
+    if (['mysql', 'mssql'].includes(definition?.engine) && !dbService) throw new Error('DB 실행 환경을 먼저 준비하세요.');
+    const db = dbService && ['mysql', 'mssql'].includes(definition?.engine) && definition.name ? dbService.forProblem(definition) : null;
+    if (['mysql', 'mssql'].includes(definition?.engine) && !db) throw new Error('문제의 DB 설정을 먼저 완료하세요.');
+    execution = new AbortController();
+    try {
+      if (runs?.running) await runs.stopAll();
+      const result = await judgeExternal({ workspace, lesson, problem, settings, db, tests, toolchains: getToolchains(),
+        signal: execution.signal, files: gradingFiles({ workspace, lesson, problem, sources, snapshot: null }) });
+      if (!single) return result;
+      return result.details?.[0] || { exitCode: -1, error: result.error || '완성 코드의 실행 결과가 없습니다.' };
+    } finally { execution = null; }
+  }
+  ipcMain.handle('workspace:external-starter-files', (_event, payload) => {
+    const { workspace } = openWorkspace(requireFile());
+    if (workspace.id !== payload?.workspaceId) throw new Error('워크스페이스가 바뀌었습니다.');
+    const lesson = workspace.lessons.find(l => l.id === payload.lessonId), problem = lesson?.problems.find(p => p.id === payload.problemId);
+    if (!problem?.externalIde?.enabled || problem.files.length) throw new Error('시작 파일이 없는 외부 IDE 문제만 기본 파일을 가져올 수 있습니다.');
+    const settings = resolveSettings(workspace, lesson, problem);
+    if (settings.language === 'csharp') {
+      const { projectName, csharpDefaults } = require('../core/external-ide/project.cjs');
+      const defaults = csharpDefaults(projectName(problem, 'csharp'), problem.externalIde.csharp.framework, problem.externalIde.csharp.projectType || 'windows-forms');
+      return Object.entries(defaults).map(([path, content]) => ({ path, content }));
+    }
+    if (settings.language === 'java') return [{ path: 'Main.java', content: 'public class Main {\\n    public static void main(String[] args) {\\n    }\\n}\\n' }];
+    throw new Error('외부 IDE 언어를 지원하지 않습니다.');
+  });
   // C5: the teacher solves the problem in the preview project ([열어 보기]) and grades that folder
   // with every test (local and official), to check the tests and expected DB results before publishing.
   async function checkTeacherProject(workspace, lesson, problem, settings) {
