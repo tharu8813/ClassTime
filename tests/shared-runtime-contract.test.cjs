@@ -48,3 +48,29 @@ test('runtime dispatcher rejects invalid languages and tests before starting an 
   await assert.rejects(judge({ problem: {}, tests: [{ type: 'junit' }], settings: { language: 'python' } }, { batch }), /테스트 유형/);
   await assert.rejects(runProblem({ settings: { language: 'unknown' } }, { batch }), /지원합니다/);
 });
+
+test('legacy output comparison and modern trim-lines comparison are identical', () => {
+  const { compareOutput, normalizeOutput } = require('../core/runtime/grading-rules.cjs');
+  const legacy = require('../core/formats.cjs');
+  for (const value of [' a ', 'a\rb\r\n', 'a\t\n b  \n', '', null, 42]) {
+    assert.equal(normalizeOutput(value), legacy.normalizeOutput(value));
+    for (const expected of ['', 'a', 'a\nb', ' a']) {
+      assert.equal(compareOutput(value, expected), legacy.compareOutput(value, expected));
+    }
+  }
+});
+
+test('language capability contract keeps existing batch test matrix and rejects inherited keys', () => {
+  const { supportsLanguage, supportsBatchTest } = require('../core/runtime/language-contract.cjs');
+  const expected = { java: ['console', 'method', 'junit'], python: ['console', 'method', 'unittest'], csharp: ['console', 'method'], c: ['console'], cpp: ['console'] };
+  for (const [language, types] of Object.entries(expected)) {
+    assert.equal(supportsLanguage(language), true);
+    for (const type of ['console', 'method', 'junit', 'unittest', 'gui', 'sql', '__proto__']) {
+      assert.equal(supportsBatchTest(language, type), types.includes(type), language + '/' + type);
+    }
+  }
+  for (const language of ['toString', '__proto__', 'constructor', '', null, 42]) {
+    assert.equal(supportsLanguage(language), false);
+    assert.equal(supportsBatchTest(language, 'console'), false);
+  }
+});
