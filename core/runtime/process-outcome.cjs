@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 // Shared execution outcome contract for compiler, batch and interactive adapters.
 // Optional flags are absent on older runners. A resource-limited process never succeeds,
