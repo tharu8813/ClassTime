@@ -14,7 +14,7 @@ const identity = { name: '통합 학생', grade: '2', className: '1', number: '1
 // The whole flow of docs/FILE_FORMAT.md: the teacher publishes a .classtime file, the student sets it up
 // (name, grade, class, number, password), works in it, submits a signed .classresult, and the teacher's
 // workspace verifies the signature and re-grades with the private tests.
-test('교사 배포(.classtime) → 학생 설정·풀이·서명된 제출 → 교사 서명 확인·승인·재채점 → 복원', { skip: !hasJava }, async t => {
+test('교사 배포(.classtime) → 학생 설정·풀이·서명된 제출 → 교사 서명 확인·승인·재채점 → 복원', { skip: process.platform !== 'win32' ? 'Windows 실행 격리 통합 테스트' : !hasJava ? 'JDK 필요' : false }, async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-e2e-'));
   let openPath, savePath = path.join(root, 'teacher.classworkspace');
   const dialog = { showSaveDialog: async () => ({ canceled: false, filePath: savePath }),

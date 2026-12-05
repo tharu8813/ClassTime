@@ -112,19 +112,19 @@ async function interactive(t, code, options = {}) {
   fs.writeFileSync(path.join(dir, 'main.py'), code);
   const session = await spawnInSandbox({ binary: path.join(ctx.toolchains.python, 'python.exe'), args: ['-E', '-s', '-B', '-u', '-X', 'utf8', path.join(dir, 'main.py')],
     cwd: dir, roots: [ctx.toolchains.python], language: 'python', helper: ctx.helper, ...options });
-  let output = '';
+  let output = '', stderr = '';
   session.stdout.setEncoding('utf8'); session.stdout.on('data', chunk => { output += chunk; });
-  session.stderr.setEncoding('utf8'); session.stderr.on('data', chunk => { output += chunk; });
+  session.stderr.setEncoding('utf8'); session.stderr.on('data', chunk => { stderr += chunk; });
   const waitFor = async (text, ms = 10_000) => {
     const end = Date.now() + ms;
     while (!output.includes(text)) { if (Date.now() > end) throw new Error(`출력 대기 시간 초과: ${JSON.stringify(output)}`); await new Promise(r => setTimeout(r, 20)); }
   };
-  return { session, waitFor, output: () => output };
+  return { session, waitFor, output: () => output, stderr: () => stderr };
 }
 
 test('대화형 격리 실행: 입력 전에 프롬프트가 보이고, 입력 대기는 CPU 시간을 쓰지 않는다', { skip: !win }, async t => {
   if (skip()) return t.skip(skip());
-  const { session, waitFor, output } = await interactive(t, 'name = input("이름: ")\nprint("안녕", name)\nage = input("나이: ")\nprint("내년", int(age) + 1)\n', { cpuTimeMs: 1000 });
+  const { session, waitFor, output, stderr } = await interactive(t, 'name = input("이름: ")\nprint("안녕", name)\nage = input("나이: ")\nprint("내년", int(age) + 1)\n', { cpuTimeMs: 1000 });
   await waitFor('이름: ');
   assert.equal(output().includes('안녕'), false, '입력하기 전에는 다음 줄이 나오지 않는다');
   await new Promise(r => setTimeout(r, 1500)); // waiting longer than the CPU budget must be fine
@@ -134,6 +134,10 @@ test('대화형 격리 실행: 입력 전에 프롬프트가 보이고, 입력 �
   const result = await session.result;
   assert.equal(result.exitCode, 0, JSON.stringify(result)); assert.equal(result.cpuLimited, false); assert.equal(result.isolated, true);
   assert.equal(output().replace(/\r/g, ''), '이름: 안녕 민수\n나이: 내년 17\n');
+  // Some CPython builds cannot resolve the sandbox's temporary drive alias. They emit
+  // this startup diagnostic on stderr, but stdout and the actual exit status remain valid.
+  const diagnostics = stderr().replace(/\r/g, '').split('\n').filter(line => line && !/^Failed to find real location of [A-Z]:\\python\.exe$/i.test(line));
+  assert.deepEqual(diagnostics, [], stderr());
 });
 
 test('대화형 격리 실행: CPU 한도와 중지를 구분해 보고한다', { skip: !win }, async t => {

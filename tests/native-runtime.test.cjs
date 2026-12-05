@@ -31,7 +31,7 @@ test('GCC 폴더 검사: 실행하지 않고 도구·버전 확인, 카탈로그
     assert.deepEqual(requiredFiles('c', item, 'win32'), [path.join('bin', 'gcc.exe'), path.join('bin', 'g++.exe')]);
     assert.equal(toolchainEnv('c', root, root, 'win32').PATH.split(';')[0], path.join(root, 'bin'), 'GCC는 bin이 PATH에 있어야 cc1·as·ld를 찾음');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
-  const catalog = createCatalog();
+  const catalog = createCatalog(undefined, 'win32-x64');
   const entry = catalog.forLanguage('c')[0];
   assert.equal(entry.url.startsWith('https://github.com/brechtsanders/winlibs_mingw/'), true);
   assert.equal(entry.hash.value.length, 64);
