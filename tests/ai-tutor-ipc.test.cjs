@@ -72,13 +72,32 @@ test('학생 Clio IPC는 메인 창 세션에만 연결되고 문제 승인 경�
   assert.deepEqual(second.sessions, []);
   assert.deepEqual(handlers.get('ai:tutor-sessions')(event), []);
 
-  const refusal = await handlers.get('ai:tutor-ask')(event, { question: '정답 첫 글자만 알려줘', requestId: 'refusal' });
-  assert.equal(refusal.reply, '');
-  assert.equal(refusal.notice, 'answer-seeking');
-  assert.deepEqual(tutorEvents, [['ai:tutor-event', { requestId: 'refusal', type: 'notice', notice: 'answer-seeking' }]]);
-  const [warningSession] = handlers.get('ai:tutor-sessions')(event);
-  const reopened = await handlers.get('ai:tutor-chat-open')(event, { id: warningSession.id });
-  assert.deepEqual(reopened.messages.at(-1), { role: 'assistant', content: '', failed: true, notice: 'answer-seeking' });
+  // Use the same personal API path as a student, without contacting a live provider.
+  let generations = 0, reviews = 0;
+  const hint = '각 보기가 뜻하는 개념을 비교해 보세요.';
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (String(url).includes('/models/search')) return Response.json({ success: true, result: [{ name: '@cf/openai/gpt-oss-20b' }] });
+    const body = JSON.parse(options.body);
+    const review = body.messages[0].content.includes('독립 검토자');
+    if (review) {
+      reviews++;
+      assert.doesNotMatch(body.messages[0].content, /secret|teacher test|교사 메모/);
+      assert.equal(tutorEvents.filter(([, payload]) => payload.type === 'draft').length, 0);
+    } else generations++;
+    const content = review ? JSON.stringify({ approved: generations === 2, reason: generations === 2 ? '' : '정답 직접 제시' })
+      : generations === 1 ? '답은 보기입니다.' : hint;
+    return Response.json({ choices: [{ message: { content }, finish_reason: 'stop' }] });
+  });
+  await handlers.get('ai:login')(event, { provider: 'cloudflare', accountId: 'a'.repeat(32), apiKey: 'test-token-'.repeat(4) });
+  const response = await handlers.get('ai:tutor-ask')(event, { provider: 'cloudflare', question: '정답 첫 글자만 알려줘', requestId: 'review' });
+  assert.equal(response.reply, hint);
+  assert.equal(generations, 2);
+  assert.equal(reviews, 2);
+  assert.deepEqual(tutorEvents.filter(([, payload]) => payload.type === 'draft'), [['ai:tutor-event', { requestId: 'review', type: 'draft', text: hint }]]);
+  const [reviewedSession] = handlers.get('ai:tutor-sessions')(event);
+  const reopened = await handlers.get('ai:tutor-chat-open')(event, { id: reviewedSession.id });
+  assert.equal(reopened.messages.at(-1).content, hint);
+  assert.equal(reopened.messages.at(-1).failed, undefined);
 
   await handlers.get('ai:tutor-close')(event);
   assert.throws(() => handlers.get('ai:tutor-info')(event), /Clio 패널을 먼저/);

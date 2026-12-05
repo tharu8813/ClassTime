@@ -87,7 +87,7 @@ test('튜터가 보는 문제: 테스트·교사 메모·정답 키는 빠지고
   assert.doesNotMatch(quizContext, /key|[a-f0-9]{64}/);
   assert.match(quizContext, /2\. int/);
   assert.match(guard.tutorSystemPrompt(context), /Clio \| 클리오/);
-  assert.match(guard.tutorSystemPrompt(context), /정답을 알려 주지 마세요/);
+  assert.match(guard.tutorSystemPrompt(context), /정답을 사실상 그대로 알려 주지 마세요/);
   assert.match(systemPrompt(createWorkspace('AI'), null, 'ask'), /Clio \| 클리오/);
 });
 
