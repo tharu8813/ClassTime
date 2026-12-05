@@ -8,7 +8,7 @@ import { openAppSettings } from './shared/app-settings.mjs';
 import { authoringPolicy } from './shared/authoring-policy.mjs';
 import { renderExternalIdeOptions, describeResult } from './shared/external-ide.mjs';
 import { renderGuiScenarioEditor, renderRequiredControls, guiForms } from './shared/gui-scenario.mjs';
-import { createRunConsole, renderDiagnosticsList } from './shared/run-console.mjs';
+import { createProblemRunApi, createRunConsole, renderDiagnosticsList } from './shared/run-console.mjs';
 import { describeCheck } from './shared/check-result.mjs';
 import { isQuiz, newQuiz, renderQuizEditor, QUIZ_LABEL, problemFormat } from './shared/quiz.mjs';
 import { updateTabs, bindTabKeys } from './shared/ide-shell.mjs';
@@ -1492,6 +1492,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       stdin.input.className = 'stdin';
       let running = false, runSource = 'files';
       const execute = async mode => {
+        if (running || teacherRun?.running) return;
         runSource = 'files';
         showSection('code');
         if (mode === 'run' && teacherRun) { ide?.showPanelTab('console'); return teacherRun.run(); }
@@ -1529,19 +1530,24 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       if (problem.externalIde?.enabled && workbench?.toolbar) workbench.toolbar.append(action('IDE 실행', async () => { await flushWorkspace(); const result = await api.invoke('workspace:external-ide', { lessonId: lesson.id, problemId: problem.id }); if (result) toast('IDE 프로젝트를 열었습니다.', 'success'); }, 'button subtle compact', 'play'));
       if (ide) {
         const consoleView = ide.clearPanel('console');
-        // R3: the teacher runs the problem files interactively, exactly like a student would.
-        if (!problem.externalIde?.enabled && ['java', 'python', 'csharp', 'c', 'cpp'].includes(problemLanguage) && typeof api.onRunEvent === 'function') {
+        // Use the same console and execution adapter as the student.
+        {
           teacherRun?.dispose();
           const ids = { lessonId: lesson.id, problemId: problem.id };
-          teacherRun = createRunConsole(consoleView, {
-            start: config => api.invoke('run:start', { ...ids, source: runSource, config }),
-            input: (runId, text) => api.invoke('run:input', { runId, text }),
-            eof: runId => api.invoke('run:eof', { runId }),
-            stop: runId => api.invoke('run:stop', { runId }),
-            subscribe: callback => api.onRunEvent(callback)
-          }, {
+          teacherRun = createRunConsole(consoleView, createProblemRunApi(api, {
+            language: problemLanguage, external: !!problem.externalIde?.enabled,
+            payload: () => ({ ...ids, source: runSource }),
+            batch: async input => {
+              const reference = runSource === 'reference';
+              const result = await api.invoke('workspace:execute', { ...ids, mode: reference ? 'run-reference' : 'run', input, interactiveGui: reference });
+              if (activeProblem === problem.id) (reference ? referenceBench : workbench)?.setDiagnostics(result);
+              return result;
+            },
+            stopBatch: () => api.invoke('workspace:stop')
+          }), {
             language: problemLanguage,
-            beforeRun: () => flushWorkspace(),
+            canRun: () => !running,
+            beforeRun: async () => { output.hidden = true; await flushWorkspace(); },
             onDiagnostics: (items, { runtime }) => {
               const bench = runSource === 'reference' ? referenceBench : workbench;
               bench?.showDiagnostics(items);
@@ -1557,9 +1563,6 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           output.classList.add('run-check-output');
           output.hidden = true;
           consoleView.append(output);
-        } else {
-          const io = el('div', 'io-layout'), left = el('div', 'io-column'), right = el('div', 'io-column');
-          left.append(stdin.wrap); right.append(output); io.append(left, right); consoleView.append(io);
         }
       } else host.append(stdin.wrap, output);
       if (['java', 'csharp'].includes(problemLanguage)) {
@@ -1665,10 +1668,11 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         };
         gradingHost.append(studio);
         const runReference = async mode => {
+          if (running || teacherRun?.running) return;
           runSource = 'reference';
           showSection('tests');
           ide?.showPanelTab('console');
-          if (mode === 'run-reference' && !external && teacherRun) return teacherRun.run();
+          if (mode === 'run-reference' && teacherRun) return teacherRun.run();
           if (running) return;
           running = true;
           output.hidden = false;

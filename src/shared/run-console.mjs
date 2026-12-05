@@ -6,6 +6,21 @@ import { crashNote } from './check-result.mjs';
 // R3 (docs/RUNTIME_DESIGN.md §3.7): the console panel as a terminal. Output streams in as the
 // program prints; the input line at the bottom sends a line on Enter (Ctrl+Z / Ctrl+D = end of
 // input). "실행 구성" holds program arguments, the Java main class and "입력 파일에서 읽기".
+// All built-in code languages share the same console. External project runners and
+// preview windows retain their existing isolated batch execution contract.
+export function createProblemRunApi(bridge, { language, preview = false, external = false, payload, batch, stopBatch }) {
+  if (!preview && !external && ['java', 'python', 'csharp', 'c', 'cpp'].includes(language) && typeof bridge.onRunEvent === 'function') {
+    return {
+      start: config => bridge.invoke('run:start', { ...payload(), config }),
+      input: (runId, text) => bridge.invoke('run:input', { runId, text }),
+      eof: runId => bridge.invoke('run:eof', { runId }),
+      stop: runId => bridge.invoke('run:stop', { runId }),
+      subscribe: callback => bridge.onRunEvent(callback)
+    };
+  }
+  return { batch, stop: stopBatch };
+}
+
 const BUFFER = 1024 * 1024, KEEP = 900 * 1024;
 const REASONS = {
   normal: null,
@@ -24,6 +39,7 @@ const REASONS = {
  */
 export function createRunConsole(host, api, hooks = {}) {
   const language = hooks.language || 'java';
+  const batch = typeof api.batch === 'function';
   const root = el('div', 'run-console');
   const toolbar = el('div', 'run-toolbar');
   const status = el('span', 'run-status small-muted', '실행 대기 중');
@@ -35,22 +51,29 @@ export function createRunConsole(host, api, hooks = {}) {
   const fileLabel = el('label', 'run-config-check'); fileLabel.append(useFile, el('span', '', ' 입력 파일에서 읽기 (아래 내용을 처음에 보내고 입력을 닫음)'));
   const fileText = el('textarea', 'field-input code-input run-input-file'); fileText.rows = 4; fileText.placeholder = '반복해서 넣을 테스트 입력'; fileText.hidden = true;
   useFile.addEventListener('change', () => { fileText.hidden = !useFile.checked; });
-  config.append(argsField, ...(language === 'java' ? [mainField] : []), fileLabel, fileText);
+  if (batch) {
+    config.open = true; fileText.hidden = false;
+    fileText.setAttribute('aria-label', '표준 입력');
+    fileText.placeholder = '실행 전에 표준 입력을 입력하세요.';
+    config.append(el('p', 'small-muted', '이 실행 방식은 실행 전에 입력을 전달하며, 실행이 끝난 뒤 출력을 표시합니다.'), fileText);
+  } else config.append(argsField, ...(language === 'java' ? [mainField] : []), fileLabel, fileText);
   const output = el('div', 'run-output'); output.setAttribute('role', 'log'); output.setAttribute('aria-live', 'polite'); output.tabIndex = 0;
   const inputLine = el('div', 'run-input-line');
   const prompt = svgIcon('right', 'run-prompt');
   const input = el('input', 'run-input code-input'); input.disabled = true; input.placeholder = '실행 중일 때 입력 · Enter 전송 · Ctrl+Z 입력 끝'; input.setAttribute('aria-label', '프로그램 입력');
+  if (batch) input.placeholder = '이 실행 방식은 실행 전 입력만 지원합니다.';
   inputLine.append(prompt, input);
   const runButton = action('실행', () => run(), 'button primary compact', 'play');
   const rebuildButton = action('다시 빌드 후 실행', () => run({ rebuild: true }), 'button subtle compact', 'refresh');
   const stopButton = action('중지', () => stop(), 'button subtle compact', 'stop'); stopButton.disabled = true;
   const clearButton = action('출력 지우기', () => { clear(output); size = 0; trimmed = false; }, 'button subtle compact', 'trash');
+  if (batch) { rebuildButton.disabled = true; rebuildButton.title = '이 실행 방식은 별도의 다시 빌드 옵션을 지원하지 않습니다.'; }
   toolbar.append(runButton, rebuildButton, stopButton, clearButton, status);
   bindContextMenu(output, () => [...textMenuActions(output, '콘솔 출력 전체 복사'), null, ...[runButton, rebuildButton, stopButton, clearButton].map(button => buttonMenuAction(button))]);
   root.append(toolbar, config, output, inputLine);
   host.append(root);
 
-  let runId = null, size = 0, trimmed = false, running = false, disposed = false, logTail = '';
+  let runId = null, size = 0, trimmed = false, running = false, starting = false, stopRequested = false, disposed = false, logTail = '';
   const early = [];              // events that arrived before run:start returned the runId
   const history = []; let historyIndex = 0;
 
@@ -71,13 +94,19 @@ export function createRunConsole(host, api, hooks = {}) {
   }
   const system = text => { const needsBreak = output.lastChild && !output.lastChild.textContent.endsWith('\n'); write(`${needsBreak ? '\n' : ''}${text}\n`, 'sys'); };
   function setRunning(value) {
-    running = value; stopButton.disabled = !value; input.disabled = !value;
-    if (value) input.focus();
+    running = value;
+    const active = value || starting || !!runId;
+    stopButton.disabled = !active;
+    runButton.disabled = active;
+    rebuildButton.disabled = batch || active;
+    for (const field of [argsField, mainField, useFile, fileText]) field.disabled = active;
+    input.disabled = !value || batch || useFile.checked;
+    if (!input.disabled) input.focus();
   }
   function setStatus(text, tone = '') { status.textContent = text; status.dataset.tone = tone; hooks.onStatus?.(text, tone); }
 
   function handle(event) {
-    if (disposed) return;
+    if (disposed || (!starting && !runId)) return;
     if (!runId) { early.push(event); if (early.length > 500) early.shift(); return; }
     if (event.runId !== runId) return;   // late output of an earlier run
     const { type, data } = event;
@@ -86,12 +115,13 @@ export function createRunConsole(host, api, hooks = {}) {
     else if (type === 'diagnostics') hooks.onDiagnostics?.(data.items || [], { runtime: false });
     else if (type === 'started') {
       if (data.cached) system('(변경 없음 · 빌드 생략)');
-      system('입력은 아래 칸에 적고 Enter로 보냅니다. 입력을 기다리는 동안에도 실행 중으로 표시됩니다.');
-      setStatus('실행 중 · 아래 입력 칸에 입력하세요', 'ok'); setRunning(true);
+      system(useFile.checked ? '미리 입력한 내용을 전달하고 입력을 닫습니다.' : '입력은 아래 칸에 적고 Enter로 보냅니다. 입력을 기다리는 동안에도 실행 중으로 표시됩니다.');
+      setStatus(useFile.checked ? '실행 중 · 입력 파일 사용' : '실행 중 · 아래 입력 칸에 입력하세요', 'ok'); setRunning(true);
     }
     else if (type === 'stdout') write(data.text, 'out');
     else if (type === 'stderr') write(data.text, 'err');
     else if (type === 'exit') {
+      runId = null;
       setRunning(false);
       const cpu = Number.isFinite(data.cpuMs) ? ` · CPU ${(data.cpuMs / 1000).toFixed(2)}초` : '';
       const note = data.reason === 'cpu-limit' && Number.isFinite(data.cpuLimitMs)
@@ -102,10 +132,9 @@ export function createRunConsole(host, api, hooks = {}) {
       if (data.diagnostics?.length && data.reason !== 'build-failed') hooks.onDiagnostics?.(data.diagnostics, { runtime: true });
       setStatus(data.reason === 'normal' ? `종료 코드 ${data.exitCode}${cpu}` : (data.reason === 'build-failed' ? '빌드 오류' : note || '종료'), data.reason === 'normal' && data.exitCode === 0 ? '' : 'warn');
       hooks.onFinished?.(status.textContent, logTail);
-      runId = null;
     }
   }
-  const unsubscribe = api.subscribe(handle);
+  const unsubscribe = batch ? null : api.subscribe(handle);
 
   function parseArgs(text) {
     const args = []; const pattern = /"((?:[^"\\]|\\.)*)"|'([^']*)'|(\S+)/g; let m;
@@ -113,30 +142,62 @@ export function createRunConsole(host, api, hooks = {}) {
     return args;
   }
   async function run({ rebuild = false } = {}) {
-    if (disposed) return;
-    if (running && runId) { await api.stop(runId).catch(() => {}); }
-    await hooks.beforeRun?.();
-    clear(output); size = 0; trimmed = false; early.length = 0; runId = null;
-    logTail = '';
-    setRunning(false); stopButton.disabled = false;
-    hooks.onDiagnostics?.([], { runtime: false });
-    const settings = { args: parseArgs(argsField.value), rebuild, ...(mainField.value.trim() ? { mainClass: mainField.value.trim() } : {}), ...(useFile.checked ? { input: fileText.value.endsWith('\n') || !fileText.value ? fileText.value : `${fileText.value}\n` } : {}) };
+    if (disposed || starting || running || runId || hooks.canRun?.() === false) return;
+    starting = true; stopRequested = false;
+    clear(output); size = 0; trimmed = false; early.length = 0;
+    logTail = ''; input.value = '';
+    setRunning(false);
     setStatus('시작하는 중…', 'warn');
     try {
+      await hooks.beforeRun?.();
+      if (disposed || stopRequested) return;
+      hooks.onDiagnostics?.([], { runtime: false });
+      if (batch) {
+        starting = false; setRunning(true);
+        setStatus('실행 중…', 'ok');
+        const result = await api.batch(fileText.value);
+        if (disposed) return;
+        if (result.stdout) write(result.stdout, 'out');
+        if (result.stderr) write(result.stderr, result.stage === 'compile' ? 'build' : 'err');
+        if (result.error) system(result.error);
+        if (result.canceled || stopRequested) system(REASONS.stopped);
+        else if (result.timedOut) system('시간 제한을 초과했습니다.');
+        else if (result.overflow) system('출력 크기 제한을 초과했습니다.');
+        else if (result.memoryLimited) system(REASONS['memory-limit']);
+        const failed = result.error || result.stage === 'compile' || result.exitCode !== 0 || result.timedOut || result.overflow || result.memoryLimited || result.canceled || stopRequested;
+        if (Number.isFinite(result.exitCode)) system('종료 코드 ' + result.exitCode);
+        setStatus(stopRequested || result.canceled ? '실행 중지' : failed ? '실행 실패' : '실행 완료', failed ? 'warn' : '');
+        hooks.onFinished?.(status.textContent, logTail);
+        return;
+      }
+      const settings = { args: parseArgs(argsField.value), rebuild, ...(mainField.value.trim() ? { mainClass: mainField.value.trim() } : {}), ...(useFile.checked ? { input: fileText.value.endsWith('\n') || !fileText.value ? fileText.value : fileText.value + '\n' } : {}) };
       const started = await api.start(settings);
+      if (disposed) { await api.stop(started.runId).catch(() => {}); return; }
       runId = started.runId;
+      starting = false; setRunning(false);
       for (const event of early.splice(0)) handle(event);
+      if (stopRequested && runId) await api.stop(runId).catch(() => {});
     } catch (error) {
-      stopButton.disabled = true;
-      system(`실행하지 못했습니다: ${String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}`);
+      if (disposed) return;
+      system('실행하지 못했습니다: ' + String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''));
       setStatus('실행하지 못함', 'warn');
       hooks.onFinished?.(status.textContent, logTail);
+    } finally {
+      starting = false;
+      if (!runId && !disposed) {
+        setRunning(false);
+        if (stopRequested && !running && status.textContent === '시작하는 중…') setStatus('실행 중지', 'warn');
+      }
     }
   }
-  async function stop() { if (runId) await api.stop(runId).catch(() => {}); }
+  async function stop() {
+    stopRequested = true;
+    if (batch && running) await api.stop?.().catch(() => {});
+    else if (runId) await api.stop(runId).catch(() => {});
+  }
 
   input.addEventListener('keydown', async event => {
-    if (!runId || !running) return;
+    if (!runId || !running || input.disabled || event.isComposing) return;
     if (event.key === 'Enter') {
       event.preventDefault();
       const text = input.value; input.value = '';
@@ -154,12 +215,14 @@ export function createRunConsole(host, api, hooks = {}) {
       event.preventDefault(); historyIndex = Math.min(history.length, historyIndex + 1); input.value = history[historyIndex] ?? '';
     }
   });
-  output.addEventListener('click', () => { if (running && !getSelection()?.toString()) input.focus(); });
+  output.addEventListener('click', () => { if (running && !input.disabled && !globalThis.getSelection?.()?.toString()) input.focus(); });
 
   return {
     run, stop, element: root,
-    get running() { return running || !!runId; },
-    dispose() { disposed = true; unsubscribe?.(); if (runId) api.stop(runId).catch(() => {}); root.remove(); }
+    get running() { return starting || running || !!runId; },
+    get supportsRebuild() { return !batch; },
+    get configuredInput() { return batch || useFile.checked ? fileText.value : ''; },
+    dispose() { disposed = true; unsubscribe?.(); if (batch && running) api.stop?.().catch(() => {}); else if (runId) api.stop(runId).catch(() => {}); root.remove(); }
   };
 }
 
