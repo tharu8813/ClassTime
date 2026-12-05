@@ -153,3 +153,57 @@ test('member signatures with generics and attribute arguments are not brace init
   assert.equal(formatJava(source), source);
   assert.equal(formatJava('int[] a={1,2,3};'), 'int[] a = {\n    1,\n    2,\n    3\n};');
 });
+
+
+test('unbraced C# Dispose keeps the conditional call nested and the following call aligned', async () => {
+  const { formatJava } = await import('../src/shared/java-format.mjs');
+  const expected = [
+    'protected override void Dispose(bool disposing)',
+    '{',
+    '    if (disposing && (components != null))',
+    '        components.Dispose();',
+    '    base.Dispose(disposing);',
+    '}'
+  ].join('\n');
+  assert.equal(formatJava(expected), expected);
+  assert.equal(formatJava(expected.replace('        components.Dispose();', '    components.Dispose();').replace('&& (', '&&(')), expected);
+  for (const size of [2, 8]) {
+    assert.equal(formatJava(expected, size), expected.replace(/^ +/gm, s => ' '.repeat(s.length / 4 * size)));
+  }
+});
+
+test('nested unbraced if/else, loops, comments and do/while stop indenting at the correct statement', async () => {
+  const { formatJava } = await import('../src/shared/java-format.mjs');
+  const expected = [
+    'void M()',
+    '{',
+    '    if (a)',
+    '        if (b)',
+    '            // keep the comment with the body',
+    '            X();',
+    '        else',
+    '            Y();',
+    '    else if (c)',
+    '        Z();',
+    '    else',
+    '        W();',
+    '    for (int i = 0; i < 3; i++)',
+    '        while (ready)',
+    '        {',
+    '            Run();',
+    '        }',
+    '    do',
+    '        Tick();',
+    '    while (ready);',
+    '    Done();',
+    '}'
+  ].join('\n');
+  assert.equal(formatJava(expected.replace(/^ +/gm, '')), expected);
+  assert.equal(formatJava(expected), expected);
+});
+
+test('grouped expressions preserve operator spacing without changing invocation parentheses', async () => {
+  const { formatJava } = await import('../src/shared/java-format.mjs');
+  assert.equal(formatJava('if(a&&(b||c))\nF(a,(b+c));\nDone();'), 'if (a && (b || c))\n    F(a, (b + c));\nDone();');
+  assert.equal(formatJava('x=!(a==b);'), 'x = !(a == b);');
+});

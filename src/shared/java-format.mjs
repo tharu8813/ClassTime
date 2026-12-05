@@ -203,7 +203,7 @@ function spaceCode(source) {
     }
     if (source[i] === '(') {
       const word = wordBefore(out);
-      gap(CONTROL_PAREN.has(word) || UNARY_WORD.has(word));
+      gap(CONTROL_PAREN.has(word) || UNARY_WORD.has(word) || endsSpace());
       emit('(', true);
       tern[++paren] = 0;
       if (word === 'for' || word === 'foreach') fors.push(paren);
@@ -360,10 +360,114 @@ function expandJavaLines(source) {
   });
 }
 
+// Braces alone cannot describe the indentation of embedded statements. Track
+// their actual token spans, including a nested if/else, rather than adding a
+// permanent brace depth or blindly indenting the next physical line.
+function embeddedStatementPadding(lines) {
+  const source = lines.join('\n'), tokens = [], pairs = new Map(), stack = [];
+  let line = 0;
+  function advance(start, end) {
+    for (let i = start; i < end; i++) if (source[i] === '\n') line++;
+  }
+  for (let i = 0; i < source.length;) {
+    const start = i, startLine = line, char = source[i];
+    if (/\s/.test(char)) { advance(i, ++i); continue; }
+    if (char === '#') {
+      const end = source.indexOf('\n', i);
+      i = end < 0 ? source.length : end; continue;
+    }
+    const end = skipLiteral(source, i);
+    if (end > i) {
+      advance(i, end); i = end;
+      if (!source.startsWith('//', start) && !source.startsWith('/*', start))
+        tokens.push({ text: 'literal', line: startLine, endLine: line });
+      continue;
+    }
+    const word = /^[@A-Za-z_][A-Za-z0-9_]*/.exec(source.slice(i));
+    const text = word ? word[0] : char;
+    i += text.length;
+    const index = tokens.length;
+    tokens.push({ text, line, endLine: line });
+    if ('([{'.includes(text) && text.length === 1) stack.push(index);
+    else if (')]}'.includes(text) && text.length === 1) {
+      const opening = stack.at(-1);
+      if (opening !== undefined && '([{'.indexOf(tokens[opening].text) === ')]}'.indexOf(text)) {
+        pairs.set(stack.pop(), index);
+      }
+    }
+  }
+  const value = i => tokens[i]?.text;
+  const controls = new Set(['if', 'for', 'foreach', 'while', 'using', 'lock', 'fixed', 'synchronized']);
+  function headerEnd(i) {
+    if (!controls.has(value(i))) return null;
+    const open = i + (value(i) === 'if' && value(i + 1) === 'constexpr' ? 2 : 1);
+    return value(open) === '(' && pairs.has(open) ? pairs.get(open) : null;
+  }
+  // Return the exclusive end of exactly one embedded statement, not the next
+  // semicolon in an unrelated sibling. Bounded recursion tolerates incomplete code.
+  function statementEnd(i, depth = 0) {
+    if (depth > 128 || i >= tokens.length || value(i) === '}') return null;
+    if (value(i) === '{') return pairs.has(i) ? pairs.get(i) + 1 : null;
+    const header = headerEnd(i);
+    if (header !== null) {
+      let end = statementEnd(header + 1, depth + 1);
+      if (end !== null && value(i) === 'if' && value(end) === 'else')
+        end = statementEnd(end + 1, depth + 1);
+      return end;
+    }
+    if (value(i) === 'do') {
+      const end = statementEnd(i + 1, depth + 1);
+      const tail = end === null ? null : headerEnd(end);
+      return tail !== null && value(end) === 'while' && value(tail + 1) === ';' ? tail + 2 : null;
+    }
+    if (value(i) === 'try') {
+      // Java try-with-resources and ordinary try/catch/finally.
+      let start = i + 1;
+      if (value(start) === '(' && pairs.has(start)) start = pairs.get(start) + 1;
+      if (value(start) !== '{') return null;
+      let end = statementEnd(start, depth + 1);
+      while (end !== null && ['catch', 'finally'].includes(value(end))) {
+        start = end + 1;
+        if (value(start) === '(' && pairs.has(start)) start = pairs.get(start) + 1;
+        if (value(start) === 'when' && value(start + 1) === '(' && pairs.has(start + 1)) start = pairs.get(start + 1) + 1;
+        if (value(start) !== '{') return null;
+        end = statementEnd(start, depth + 1);
+      }
+      return end;
+    }
+    for (let j = i; j < tokens.length; j++) {
+      if (value(j) === ';') return j + 1;
+      if (value(j) === '}' || value(j) === 'else') return null;
+      if (['(', '[', '{'].includes(value(j))) {
+        if (!pairs.has(j)) return null;
+        j = pairs.get(j);
+      }
+    }
+    return null;
+  }
+  const changes = Array(lines.length + 1).fill(0);
+  for (let i = 0; i < tokens.length; i++) {
+    const text = value(i), header = headerEnd(i);
+    if (header === null && text !== 'else' && text !== 'do') continue;
+    const lastHeader = header ?? i, body = lastHeader + 1;
+    if (value(body) === '{' || value(body) === ';' || body >= tokens.length) continue;
+    // An else-if on the same line is a single aligned header, not an extra level.
+    if (text === 'else' && value(body) === 'if' && tokens[body].line === tokens[i].line) continue;
+    const end = statementEnd(body);
+    if (end === null) continue;
+    const firstLine = tokens[lastHeader].endLine + 1;
+    const lastLine = tokens[end - 1].endLine;
+    if (firstLine <= lastLine) { changes[firstLine]++; changes[lastLine + 1]--; }
+  }
+  let level = 0;
+  return lines.map((_, i) => level += changes[i]);
+}
+
 function indentJava(lines, tabSize) {
+  const embeddedPadding = embeddedStatementPadding(lines);
   let depth = 0, comment = false, textBlock = false;
   const casePad = [];
-  return lines.map(raw => {
+  return lines.map((raw, lineIndex) => {
     const line = raw.replace(/\r$/, '');
     const inComment = comment, preserve = textBlock;
     let quote = '', escaped = false, delta = 0;
@@ -385,7 +489,7 @@ function indentJava(lines, tabSize) {
     if (isCase) casePad[depth] = 0;
     const closing = codeLine && trimmed.startsWith('}') ? 1 : 0;
     const at = Math.max(0, depth - closing);
-    const level = Math.max(0, depth - closing + (isCase ? 0 : (casePad[at] || 0)));
+    const level = Math.max(0, depth - closing + (isCase ? 0 : (casePad[at] || 0)) + embeddedPadding[lineIndex]);
     let text = trimmed;
     if (inComment && (trimmed.startsWith('*') || trimmed.startsWith('/'))) text = ` ${trimmed}`;
     const result = preserve ? line : !text ? '' : directive ? trimmed : ' '.repeat(level * tabSize) + text;
