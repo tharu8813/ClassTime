@@ -13,7 +13,7 @@ const { judgeExternal } = require('../core/external-ide/judge.cjs');
 const { createProjectWatcher } = require('./project-watch.cjs');
 const { registerRunHandlers } = require('./run-ipc.cjs');
 const { readDistribution, LIMITS, sha } = require('../core/package-engine.cjs');
-const { migrateLesson } = require('../core/workspace.cjs');
+const { migrateLesson, isInternalSwing } = require('../core/workspace.cjs');
 const { isQuiz, problemFiles, parseAnswer } = require('../core/quiz.cjs');
 const { supportsGrading } = require('../core/runtime/judge.cjs');
 const { executeLearningProblem } = require('../core/runtime/problem-execution.cjs');
@@ -257,7 +257,7 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
       if (!item.progress.unlocked) throw new Error('아직 열리지 않은 문제입니다.');
       if (item.problem.externalIde?.enabled) throw new Error('이 문제는 외부 IDE(Eclipse·Visual Studio)에서 실행(F5)합니다.');
       if (current.missingLibraries?.length) throw new Error('필요한 JAR을 복구하려면 선생님이 준 수업 파일로 업데이트하세요.');
-      return { owner: current.profile.id, problemId: item.problem.id, language: item.settings.language, settings: item.settings,
+      return { owner: current.profile.id, problemId: item.problem.id, language: item.settings.language, settings: item.settings, gui: isInternalSwing(item.problem, item.settings.language),
         files: sources(current, item.problem).map(({ path: p, content }) => ({ path: p, content })),
         libraries: current.workspace.libraries.filter(l => item.problem.libraryIds.includes(l.id)) };
     } });

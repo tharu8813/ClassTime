@@ -107,6 +107,15 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
   const problemTitle = el('strong', 'aia-tutor-context-title', '문제를 불러오는 중…');
   problemSummary.append(el('span', 'aia-tutor-context-label', 'AI가 보고 있는 문제'), problemTitle);
   problemContext.append(problemSummary);
+  const teacherGuidance = el('details', 'aia-tutor-guidance');
+  const guidanceSummary = el('summary', '', '교사 AI 지도 지침');
+  const guidanceText = el('div', 'aia-tutor-guidance-text');
+  teacherGuidance.append(guidanceSummary, guidanceText);
+  function clearGuidance() {
+    teacherGuidance.open = false;
+    guidanceText.textContent = '';
+    teacherGuidance.remove();
+  }
   const selectionSummary = el('div', 'aia-tutor-selection');
   selectionSummary.hidden = true;
   const selectionLocation = el('span', 'aia-tutor-context-title');
@@ -287,6 +296,11 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
 
   function showProblem(problem) {
     problemTitle.textContent = problem.title || '현재 문제';
+    clearGuidance();
+    if (typeof problem.aiTutorGuidance === 'string' && problem.aiTutorGuidance.trim()) {
+      guidanceText.textContent = problem.aiTutorGuidance;
+      problemContext.append(teacherGuidance);
+    }
   }
 
   function noticeCallout(notice, detail) {
@@ -533,6 +547,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     error.textContent = '';
     log.replaceChildren(el('div', 'aia-note', 'Clio를 불러오는 중…'));
     problemTitle.textContent = '문제를 불러오는 중…';
+    clearGuidance();
     try {
       await api.invoke('ai:tutor-open', { problemId: context.problemId });
       const info = await api.invoke('ai:tutor-info');
@@ -887,6 +902,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     if (same) return;
     const hadContext = !!context;
     context = next;
+    clearGuidance();
     closeTools();
     codeSelection = null;
     selectionSummary.remove();

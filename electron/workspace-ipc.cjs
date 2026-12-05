@@ -7,7 +7,7 @@ const { createDistribution, readDistribution, LIMITS } = require('../core/packag
 const { writeAtomic } = require('../core/atomic-file.cjs');
 const { workspaceBackupDirectory } = require('../core/workspace-files.cjs');
 const classtimeFile = require('../core/classtime-file.cjs');
-const { resolveSettings } = require('../core/workspace.cjs');
+const { resolveSettings, isInternalSwing } = require('../core/workspace.cjs');
 const { isQuiz, quizIssue } = require('../core/quiz.cjs');
 const { executeProblem } = require('../core/runtime/problem-execution.cjs');
 const { runProblem, judge, supportsGrading } = require('../core/runtime/judge.cjs');
@@ -270,7 +270,7 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
       if (problem.externalIde?.enabled) throw new Error('외부 IDE 풀이 문제입니다. [열어 보기]로 연 프로젝트를 IDE에서 실행(F5)하세요.');
       const settings = resolveSettings(workspace, lesson, problem);
       const useReference = source === 'reference';
-      return { owner: `teacher-${workspace.id}`, problemId: problem.id, language: settings.language, settings,
+      return { owner: `teacher-${workspace.id}`, problemId: problem.id, language: settings.language, settings, gui: isInternalSwing(problem, settings.language),
         files: problem.files.map(file => ({ path: file.path, content: useReference && problem.referenceCode && Object.hasOwn(problem.referenceCode, file.id) ? problem.referenceCode[file.id] : file.content })),
         libraries: workspace.libraries.filter(l => problem.libraryIds.includes(l.id)) };
     } }) : null;

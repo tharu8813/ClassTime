@@ -65,7 +65,7 @@ function createRunSessionManager({ cache, emit, getToolchains = () => ({}), runn
     return { runId: session.runId };
   }
 
-  async function run(session, { owner, problemId, language, files, libraries, settings = {}, config = {} }) {
+  async function run(session, { owner, problemId, language, files, libraries, settings = {}, gui = false, config = {} }) {
     const toolchains = getToolchains();
     // Let the renderer receive { runId } before the first event.
     await new Promise(resolve => setImmediate(resolve));
@@ -81,6 +81,8 @@ function createRunSessionManager({ cache, emit, getToolchains = () => ({}), runn
     const configuredCpuMs = settings.runCpuSeconds == null ? limits.cpuTimeMs : settings.runCpuSeconds * 1000;
     const cpuTimeMs = Math.max(1000, Math.min(configuredCpuMs, 600_000));
     const proc = await sandbox.spawn({ ...target, cwd: built.work, cpuTimeMs,
+      // Swing needs an interactive desktop, like the existing C6 GUI sandbox. The flag comes from the opened problem, not renderer config.
+      ...(gui && language === 'java' ? { isolation: 'lowintegrity' } : {}),
       wallLimitMs: limits.wallLimitMs, memoryMb: Math.max(512, (settings.memoryMb || 128) + 512) });
     session.process = proc;
     session.startedAt = Date.now();

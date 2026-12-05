@@ -383,7 +383,7 @@ test('외부 IDE 화면: 교사 설정과 미리보기, 학생 화면 잠금·�
   const panelHost = new Element('div');
   renderExternalIdePanel(panelHost, { problem: { externalIde: { editInClassTime: false } }, language: 'java', disabled: true, open: async () => ({}) });
   const openButton = panelHost.all(n => n.tag === 'button')[0];
-  assert.equal(openButton.textContent, 'Eclipse에서 열기'); assert.equal(openButton.disabled, true, '미리보기에서는 열 수 없다');
+  assert.equal(openButton.textContent, 'IDE 실행 · Eclipse'); assert.equal(openButton.disabled, true, '미리보기에서는 열 수 없다');
   assert.ok(panelHost.all(n => /읽기 전용/.test(n.textContent)).length);
   const pending = new Element('div');
   renderOpenResult(pending, { launched: true, language: 'java', root: 'C:\\ws', warnings: [], guide: [], importing: true });
