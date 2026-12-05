@@ -559,9 +559,9 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
     }
     if (items?.length || error) {
       const details = el('details', 'aia-step-details');
-      details.open = !!wasOpen;
+      details.open = !!wasOpen || status === 'failed';
       details.append(el('summary', '', error ? '오류 보기' : '세부 정보'));
-      if (error) details.append(el('p', 'aia-action-error', error));
+      if (error) details.append(el('p', 'aia-action-error', `${op || '작업'}: ${strip(String(error)).slice(0, 400)}`));
       if (items?.length) {
         const list = el('ul', 'aia-step-items');
         list.append(...items.map(line => el('li', '', line)));
@@ -666,6 +666,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
         if (body.lastChild !== thinking) body.append(thinking);
         scroll();
       },
+      modelWait(text) { thinking.firstChild.textContent = text; scroll(); },
       localModelLoading(loading) {
         thinking.firstChild.textContent = loading ? '로컬 AI 모델을 불러오는 중…' : '답변을 작성하고 있습니다…';
       },
@@ -899,6 +900,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
     if (!turn) return;
     if (event.type === 'thinking') { steeringOpen = event.steeringOpen !== false; turn.thinking(); }
     else if (event.type === 'local-model-loading') turn.localModelLoading(event.loading);
+    else if (event.type === 'model-wait') turn.modelWait(event.text);
     else if (event.type === 'preparing') turn.preparing(event.activity);
     else if (event.type === 'guidance') turn.guidance(event);
     else if (event.type === 'context') { paintContext(event); if (event.compressed) turn.compressedNote(); }
