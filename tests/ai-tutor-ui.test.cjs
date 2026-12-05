@@ -114,6 +114,14 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
   let tutorEventListener = null;
   let activeProblem = '두 수의 합';
   let activeHistory = [];
+  const cli = { id: 'claude-code-cli', label: 'Claude Code CLI', loggedIn: true,
+    models: [['sonnet', 'Sonnet'], ['haiku', 'Haiku']], kind: 'cli' };
+  const apiProviders = [
+    { id: 'gemini', label: 'Google AI Studio', loggedIn: false, models: [], kind: 'key' },
+    { id: 'groq', label: 'Groq', loggedIn: true, models: [['openai/gpt-oss-20b', 'GPT-OSS 20B']], kind: 'key' },
+    { id: 'mistral', label: 'Mistral AI', loggedIn: false, models: [], kind: 'key' }
+  ];
+  let pickerPreferences = { provider: 'claude-code-cli', models: { 'claude-code-cli': 'sonnet' }, effort: 'high' };
   const body = new Element('body');
   global.innerWidth = 1024;
   global.innerHeight = 768;
@@ -137,6 +145,11 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
       activeHistory = [];
       return true;
     }
+    if (channel === 'ai:status') return {
+      providers: [apiProviders[0], apiProviders[1], cli, apiProviders[2]],
+      preferences: pickerPreferences,
+      efforts: [['low', '낮음'], ['medium', '보통'], ['high', '높음']]
+    };
     if (channel === 'ai:tutor-info') return {
       title: activeProblem, lesson: '기초', history: activeHistory,
       sessions: [{ id: 'saved-chat', title: '저장한 질문', updatedAt: Date.now(), active: false }],
@@ -150,12 +163,15 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
         efforts: [['low', '낮음'], ['medium', '보통'], ['high', '높음']]
       }
     };
-    if (channel === 'ai:tutor-remember') return {
-      providers: [{ id: 'claude-code-cli', label: 'Claude Code CLI', loggedIn: true,
-        models: [['sonnet', 'Sonnet'], ['haiku', 'Haiku']], kind: 'cli' }],
-      preferences: { provider: payload.provider || 'claude-code-cli', models: { 'claude-code-cli': payload.models?.['claude-code-cli'] || 'sonnet' }, effort: payload.effort || 'high' },
-      efforts: [['low', '낮음'], ['medium', '보통'], ['high', '높음']]
-    };
+    if (channel === 'ai:tutor-remember') {
+      pickerPreferences = { ...pickerPreferences, ...payload,
+        models: { ...pickerPreferences.models, ...payload.models } };
+      return {
+        providers: [apiProviders[0], apiProviders[1], cli, apiProviders[2]],
+        preferences: pickerPreferences,
+        efforts: [['low', '낮음'], ['medium', '보통'], ['high', '높음']]
+      };
+    }
     if (channel === 'ai:tutor-ask') {
       assert.equal(flushed, true);
       if (answerGate) await answerGate;
@@ -240,14 +256,22 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
   assert.ok(modelButton);
   assert.equal(modelButton.disabled, false);
   modelButton.dispatchEvent(new Event('click'));
+  await new Promise(resolve => setImmediate(resolve));
   const pickerMenu = find(panel, node => typeof node.className === 'string' && node.className.split(/\s+/).includes('aia-menu'));
   assert.equal(pickerMenu.hidden, false);
+  assert.ok(calls.some(([channel]) => channel === 'ai:status'), '선택창을 열 때 최신 연결 상태를 가져온다');
+  const serviceRows = pickerMenu.children[0].children.slice(1);
+  assert.deepEqual(serviceRows.map(row => find(row, node => node.className === 'aia-menu-label').textContent), ['Groq', 'Claude Code CLI', 'Google AI Studio', 'Mistral AI']);
+  assert.match(textOf(serviceRows[0]), /GroqCloud API 키/);
+  assert.doesNotMatch(textOf(serviceRows[0]), /연결 필요/);
+  assert.match(textOf(serviceRows[3]), /Mistral API 키.*연결 필요/);
   assert.match(textOf(pickerMenu), /AI 서비스|모델|노력 레벨|높을수록 정확/);
   const alternateModel = find(pickerMenu, node => node.className === 'aia-menu-label' && node.textContent === 'Haiku');
   alternateModel.parentElement.parentElement.dispatchEvent(new Event('click'));
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(calls.some(([channel, payload]) => channel === 'ai:tutor-remember' && payload.models?.['claude-code-cli'] === 'haiku'), true);
   modelButton.dispatchEvent(new Event('click'));
+  await new Promise(resolve => setImmediate(resolve));
   const effort = find(pickerMenu, node => node.className === 'aia-effort-option' && node.attributes['aria-label'] === '보통');
   effort.dispatchEvent(new Event('click'));
   await new Promise(resolve => setImmediate(resolve));
