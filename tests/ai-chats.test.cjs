@@ -84,3 +84,17 @@ test('학생 튜터의 새 경고와 이전 실패 문구는 다시 열어도 �
   ]);
   assert.deepEqual(chats.modelHistory(reloaded.messages), []);
 });
+
+test('개별 작업 복원 지점과 계획 일괄 복원 지점은 저장된 카드에 남는다', () => {
+  const entries = [
+    { type: 'step', op: 'delete_lesson', kind: 'delete', label: '삭제', status: 'done', checkpoint: 4, checkpointWorkspaceId: 'ws' },
+    { type: 'step', op: 'create_problem', kind: 'change', label: '추가', status: 'done', checkpoint: 5, checkpointWorkspaceId: 'ws', checkpointBatch: true },
+    { type: 'step', op: 'read_workspace', kind: 'read', label: '읽기', status: 'done', checkpoint: 6, checkpointWorkspaceId: 'ws' },
+    { type: 'step', op: 'update_problem', kind: 'change', label: '실패', status: 'failed', checkpoint: 7, checkpointWorkspaceId: 'ws' }
+  ];
+  const doc = chats.upsert(chats.load(null), { owner: 'teacher', id: 'restore', workspaceId: 'ws', user: '수업 수정', assistant: '완료', entries });
+  const restored = chats.read(chats.load(JSON.parse(JSON.stringify(doc))), 'teacher', 'restore').messages[1].entries;
+  assert.deepEqual(restored.map(entry => entry.checkpoint), [4, 5, undefined, undefined]);
+  assert.equal(restored[1].checkpointBatch, true);
+  assert.equal(restored[0].checkpointWorkspaceId, 'ws');
+});

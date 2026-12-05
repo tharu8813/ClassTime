@@ -861,7 +861,7 @@ async function runAgent({ workspace, activeProblemId = null, history = [], messa
     }
     ensureRunning();
     if (pending.length) {
-      const committed = await commitWorkspace({ type: 'workspace', id, workspace: current, count: pending.length });
+      const committed = await commitWorkspace({ type: 'workspace', id, workspace: current, count: pending.length, stepIds: pending.map(({ item }) => item.id) });
       if (!committed) ensureRunning();
       check(committed, '계획 작성 중 워크스페이스가 바뀌었거나 변경이 적용되지 않았습니다.');
     }

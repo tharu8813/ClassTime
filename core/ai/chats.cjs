@@ -38,6 +38,11 @@ function normalizeEntry(entry) {
   if (entry?.type !== 'step' || !['read', 'change', 'delete'].includes(entry.kind) || typeof entry.label !== 'string') return null;
   const status = ['done', 'rejected', 'failed', 'skipped'].includes(entry.status) ? entry.status : 'interrupted';
   const step = { type: 'step', op: cleanText(entry.op, 40), kind: entry.kind, label: cleanText(entry.label, 200), status };
+  if (status === 'done' && entry.kind !== 'read' && Number.isSafeInteger(entry.checkpoint) && entry.checkpoint > 0 && typeof entry.checkpointWorkspaceId === 'string' && entry.checkpointWorkspaceId) {
+    step.checkpoint = entry.checkpoint;
+    step.checkpointWorkspaceId = cleanText(entry.checkpointWorkspaceId, 150);
+    if (entry.checkpointBatch === true) step.checkpointBatch = true;
+  }
   if (entry.caption) step.caption = cleanText(entry.caption, 200);
   if (entry.error) step.error = cleanText(entry.error, 500);
   if (Array.isArray(entry.items)) step.items = entry.items.slice(0, 12).map(item => cleanText(item, 500)).filter(Boolean);

@@ -128,10 +128,10 @@ if (reviewId) {
 } else showFirstRunWizard('teacher').then(async () => {
   assistant = createAiAssistant({ getContext: aiWorkspaceContext, applyWorkspace: applyAiWorkspace,
     saveWorkspace: saveAiWorkspace, checkTarget: checkAiWorkspaceTarget,
-    restoreWorkspace: async (workspaceId, checkpoint) => {
+    restoreWorkspace: async (workspaceId, checkpoint, label) => {
       if (aiWorkspaceContext()?.workspace.id !== workspaceId) return false;
       await switchMode('workspace');
-      return restoreAiWorkspace(workspaceId, checkpoint);
+      return restoreAiWorkspace(workspaceId, checkpoint, label);
     },
     revealTarget: async target => {
       if (aiWorkspaceContext()?.workspace.id !== target.workspaceId) return false;

@@ -444,6 +444,7 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
       const entries = [], eventsById = new Map(), guidance = [];
       const turnId = randomUUID();
       let checkpoint, saved, appliedCount = 0, journalTimer;
+      const stepCheckpoints = new Map();
       const saveTurn = async (reply, failed = false, outcome) => {
         if (typeof p?.message !== 'string' || !p.message.trim()) return;
         sessionId ||= randomUUID();
@@ -464,6 +465,9 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
         if (payload.type === 'thinking') {
           session.steeringOpen = payload.step < agent.LIMITS.steps;
           payload = { ...payload, steeringOpen: session.steeringOpen };
+        }
+        if (payload.type === 'step' && payload.status === 'done' && payload.kind !== 'read' && stepCheckpoints.has(payload.id)) {
+          payload = { ...payload, ...stepCheckpoints.get(payload.id) };
         }
         if (payload.type === 'step' || payload.type === 'guidance') {
           if (eventsById.has(payload.id)) Object.assign(eventsById.get(payload.id), payload);
@@ -529,6 +533,10 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
               const result = await acknowledgement;
               if (result?.applied !== true) return false;
               checkpoint ??= result.checkpoint;
+              if (result.checkpoint) {
+                const ids = Array.isArray(change.stepIds) ? change.stepIds : [change.id];
+                for (const id of ids) stepCheckpoints.set(id, { checkpoint: result.checkpoint, checkpointWorkspaceId: workspaceId, checkpointBatch: ids.length > 1 });
+              }
               saved = result.saved;
               appliedCount += change.count || 1;
               return true;

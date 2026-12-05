@@ -545,6 +545,8 @@ test('교사 IPC는 변경 적용 확인을 기다리고, 응답 없는 모델�
   assert.equal(restored.messages[1].entries[0].status, 'done');
   assert.equal(restored.messages[1].entries[0].target.id, change.workspace.lessons[0].problems.at(-1).id);
   assert.equal(restored.messages[1].checkpoint, 4);
+  assert.equal(restored.messages[1].entries[0].checkpoint, 4);
+  assert.equal(restored.messages[1].entries[0].checkpointWorkspaceId, w.id);
   assert.deepEqual(restored.messages.at(-1).entries, [{ type: 'guidance', text: '수업 이름만 알려 줘', status: 'applied' }]);
   assert.equal(sender.listenerCount('destroyed'), 0);
 });

@@ -49,7 +49,7 @@ export function paintStableStep(card, event, { icon, statusText, tools, diff }) 
   if (card.dataset.status !== status) card.dataset.status = status;
   if (view.title.textContent !== label) { view.title.textContent = label; view.title.title = label; }
   if (view.state.textContent !== statusText) view.state.textContent = statusText;
-  const toolsKey = JSON.stringify([event.caption, event.items, event.error, status === 'done' ? event.target : null]);
+  const toolsKey = JSON.stringify([event.caption, event.items, event.error, status === 'done' ? [event.target, event.checkpoint, event.checkpointBatch, event.checkpointWorkspaceId] : null]);
   if (view.toolsKey !== toolsKey) {
     const wasOpen = view.tools?.querySelector('.aia-step-details')?.open;
     const next = tools(wasOpen);
