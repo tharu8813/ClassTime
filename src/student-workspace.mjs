@@ -7,7 +7,7 @@ import { readIdeSettings, applyIdeChrome, matchesShortcut } from './shared/ide-s
 import { openAppSettings } from './shared/app-settings.mjs';
 import { IDE_LABEL, renderExternalIdePanel, describeResult, showIdeEditing } from './shared/external-ide.mjs';
 import { renderDbTools } from './shared/db-console.mjs';
-import { createRunConsole, renderDiagnosticsList } from './shared/run-console.mjs';
+import { createProblemRunApi, createRunConsole, renderDiagnosticsList } from './shared/run-console.mjs';
 import { describeCheck } from './shared/check-result.mjs';
 import { renderStudentCheck, renderCheckMessage } from './shared/student-check-view.mjs';
 import { askSetup, askLogin, askChangePassword, askLegacyConvert } from './shared/student-auth.mjs';
@@ -570,19 +570,23 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         diagnose(++liveVersion);
       };
     } else diagnosticState.textContent = quiz ? '이 문제는 코드를 실행하지 않습니다.' : external ? '이 문제의 실시간 진단은 Eclipse 또는 Visual Studio에서 확인하세요.' : '이 창에서는 실행과 정답 확인 시 컴파일 진단을 표시합니다.';
-    // R3: Java · Python · C# run as interactive sessions in a terminal-style console (preview windows
-    // and external-IDE problems keep the one-shot run).
-    const interactive = !preview && !quiz && !problem.externalIde?.enabled && ['java', 'python', 'csharp', 'c', 'cpp'].includes(settings.language) && typeof api.onRunEvent === 'function';
-    if (interactive) {
+    // Every code problem uses the shared console, including preview and external projects.
+    if (!quiz) {
       const problemId = selected;
-      runConsole = createRunConsole(consoleView, {
-        start: config => api.invoke('run:start', { problemId, config }),
-        input: (runId, text) => api.invoke('run:input', { runId, text }),
-        eof: runId => api.invoke('run:eof', { runId }),
-        stop: runId => api.invoke('run:stop', { runId }),
-        subscribe: callback => api.onRunEvent(callback)
-      }, {
+      runConsole = createRunConsole(consoleView, createProblemRunApi(api, {
+        language: settings.language, preview, external, payload: () => ({ problemId }),
+        batch: async input => {
+          const response = await api.invoke('student:run', { problemId, input });
+          if (!disposed) {
+            workbench?.setDiagnostics(response.result);
+            if (response.warning) toast(response.warning, 'error');
+          }
+          return response.result;
+        },
+        stopBatch: () => api.invoke('student:stop')
+      }), {
         language: settings.language,
+        canRun: () => !busy && !session.progress[problemId].currentPassed,
         beforeRun: async () => { runVersion = liveVersion; await flush(); },
         onDiagnostics: (items, { runtime }) => {
           if (runVersion !== liveVersion) return;
@@ -592,12 +596,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         onFinished: (title, text) => record('run', title, text),
         onStatus: (text, tone) => ide.setStatus('run', text, { tone })
       });
-    } else {
-      const io = el('div', 'io-layout'), stdinColumn = el('div', 'io-column'), outColumn = el('div', 'io-column');
-      input.input.className = 'stdin';
-      stdinColumn.append(input.wrap); outColumn.append(output); io.append(stdinColumn, outColumn);
-      consoleView.append(io);
-    }
+    } else consoleView.append(output);
 
     async function execute(checking) {
       if (checking && problem.deferredGrading) { toast('이 문제는 추후 채점합니다. 작성한 코드를 제출 파일로 만들어 주세요.'); return; }
@@ -608,7 +607,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         return;
       }
       if (!checking && runConsole) { ide.showPanelTab('console'); return runConsole.run(); }
-      if (busy) return; busy = true;
+      if (busy || runConsole?.running) return; busy = true;
       if (checking) setFeedback('checking');
       ide.showPanelTab(checking ? 'tests' : 'console');
       const target = checking ? testOutput : output;
@@ -974,7 +973,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         { label: '코드 실행', icon: 'play', shortcut: readIdeSettings().shortcuts.run, run: () => execute(false) },
         { label: '답안 확인', icon: 'check', shortcut: readIdeSettings().shortcuts.check, run: () => execute(true) },
         { label: '처음부터 다시 풀기…', run: () => reopen(true) },
-        ...(runConsole ? [{ label: '다시 빌드 후 실행', shortcut: 'Ctrl+F5', run: () => { if (busy || session.progress[problemId].currentPassed) return; ide.showPanelTab('console'); runConsole.run({ rebuild: true }); } }] : []),
+        ...(runConsole?.supportsRebuild ? [{ label: '다시 빌드 후 실행', shortcut: 'Ctrl+F5', run: () => { if (busy || session.progress[problemId].currentPassed) return; ide.showPanelTab('console'); runConsole.run({ rebuild: true }); } }] : []),
         { label: '실행 중지', icon: 'stop', shortcut: readIdeSettings().shortcuts.stop, run: () => runConsole?.running ? runConsole.stop() : api.invoke('student:stop') },
         { separator: true },
         { label: '실행 환경 관리…', run: () => openAppSettings({ role: 'student', focus: 'runtime' }) }

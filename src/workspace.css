@@ -1663,7 +1663,7 @@ html[data-reduced-motion='true'] ::details-content {
 .gui-step-tools { display: flex; gap: 2px; }
 
 /* R3: interactive run console (terminal) */
-.run-console { display: flex; flex-direction: column; height: 100%; min-height: 0; gap: 4px; }
+.run-console { display: flex; flex-direction: column; flex: 1; height: 100%; min-height: 0; min-width: 0; gap: 4px; }
 .run-toolbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .run-status { margin-left: 6px; }
 .run-status[data-tone="warn"] { color: var(--warn, #d7ba7d); }
