@@ -2864,3 +2864,7 @@ body.aia-applied::after {
 .aia-chip-provider { display: inline-flex; flex: none; }
 .aia-chip-provider .ai-provider-icon { width: 14px; height: 14px; flex-basis: 14px; }
 .aia-menu-item > .ai-provider-icon { width: 18px; height: 18px; }
+
+/* Keep conversation content stationary when tool results arrive or a streaming answer settles. */
+.aia :is(.aia-turn, .aia-user, .aia-answer, .aia-note, .aia-step, .aia-turn-footer, .aia-error) { animation: none; }
+.aia .aia-step[data-status='pending'] { animation: none; }

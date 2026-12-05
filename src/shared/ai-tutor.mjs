@@ -2,7 +2,7 @@ import { api, el, iconButton, showError } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 import { createAiModelPicker } from './ai-model-picker.mjs';
 import { createAiComposer, createAiComposerControls, createAiContextMeter } from './ai-composer.mjs';
-import { createAiActivity, createAiDraft } from './ai-response.mjs';
+import { createAiActivity, createAiDraft, createAiScrollFollower } from './ai-response.mjs';
 import { toolMentionQuery } from '../../core/ai/tutor-tools.cjs';
 import { renderMarkdown } from './markdown.mjs';
 import { openAppSettings } from './app-settings.mjs';
@@ -135,6 +135,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     if (selectionSummary.parentElement !== problemContext) problemContext.append(selectionSummary);
   }
   const log = el('main', 'aia-log aia-tutor-log');
+  const scroll = createAiScrollFollower(log);
   log.setAttribute('aria-live', 'polite');
   const inputRow = el('div', 'aia-input');
   const question = el('textarea', 'aia-textarea');
@@ -338,7 +339,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     } else {
       log.append(el('div', 'aia-note', text));
     }
-    log.scrollTop = log.scrollHeight;
+    scroll();
   }
 
   function appendPendingAssistant() {
@@ -351,12 +352,12 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     const turn = el('div', 'aia-turn');
     turn.append(orb(), body);
     log.append(turn);
-    log.scrollTop = log.scrollHeight;
+    scroll();
     const draft = createAiDraft(text => {
       renderMarkdown(answer, text);
       answer.hidden = !text;
       activity.hidden = !!text;
-      log.scrollTop = log.scrollHeight;
+      scroll();
     });
     return { turn, body, answer, activity, draft };
   }
@@ -376,14 +377,14 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
       activeTurn.answer.hidden = true;
       activeTurn.activity.hidden = false;
     }
-    log.scrollTop = log.scrollHeight;
+    scroll();
   }
 
   function finishPendingAssistant(turn, text) {
     turn.draft.flush(text);
     turn.answer.classList.remove('is-streaming');
     turn.activity.remove();
-    log.scrollTop = log.scrollHeight;
+    scroll();
   }
 
   async function addCodeActions(body, answer) {
@@ -414,7 +415,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
         const item = el('li', 'clio-step is-running');
         item.append(el('span', 'clio-step-icon'), el('span', 'clio-step-label', label));
         steps.append(item);
-        log.scrollTop = log.scrollHeight;
+        scroll();
         return { done: () => settle(item, 'is-done'), skip: () => settle(item, 'is-skipped'), fail: cause => {
           settle(item, 'is-skipped');
           const detail = el('span', 'aia-action-error', strip(String(cause?.message || cause)).slice(0, 240));
@@ -483,9 +484,10 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     if (highlights.length) summary.push(`코드 ${highlights.length}곳을 표시했어요.`);
     work.finish(summary.join(' '));
     body.append(...shown);
-    log.scrollTop = log.scrollHeight;
+    scroll();
   }
 
+  let sendAppearance;
   function updateSend() {
     const connected = !!status?.providers.find(item => item.id === modelPicker.choice.provider)?.loggedIn;
     send.disabled = !busy && !preparing && !connected;
@@ -494,8 +496,12 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     sessionsButton.disabled = newChatButton.disabled = busy || preparing || switchingChat;
     connect.hidden = !!connected;
     send.classList.toggle('is-stop', busy || preparing);
-    send.replaceChildren(svgIcon(busy || preparing ? 'stop' : 'up'));
-    if (busy || preparing) send.append(el('span', '', preparing ? '저장 중' : '중지'));
+    const appearance = preparing ? 'preparing' : busy ? 'busy' : 'ready';
+    if (sendAppearance !== appearance) {
+      sendAppearance = appearance;
+      send.replaceChildren(svgIcon(busy || preparing ? 'stop' : 'up'));
+      if (busy || preparing) send.append(el('span', '', preparing ? '저장 중' : '중지'));
+    }
     send.setAttribute('aria-label', preparing ? '저장 중, 전송 취소' : busy ? '응답 중지' : '보내기');
     send.title = preparing ? '저장 중인 질문 취소' : busy ? '응답 중지' : '보내기';
     modelPicker.setDisabled(busy || preparing || !status);
@@ -538,6 +544,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
       log.replaceChildren();
       for (const item of info.history) appendMessage(item.failed ? 'notice' : item.role, item.content, item.notice);
       if (!info.history.length) log.append(empty());
+      scroll(true);
       paintContext(info.context);
       question.focus({ preventScroll: true });
     } catch (cause) {
@@ -569,7 +576,9 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     question.value = '';
     const requestId = `tutor-${++requestSequence}`;
     activeRequestId = requestId;
+    appendMessage('user', text);
     activeTurn = appendPendingAssistant();
+    scroll(true);
     pendingText = text;
     paintContext(null, text);
     busy = true;
@@ -580,9 +589,6 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
       if (version !== generation) return;
       await beforeAsk();
       if (version !== generation || !context?.allowed) return;
-      const pendingTurn = activeTurn.turn;
-      appendMessage('user', text);
-      log.append(pendingTurn);
       activeTurn.activity.children[0].textContent = '답변을 준비하고 있습니다…';
       preparing = false;
       pendingText = '';
