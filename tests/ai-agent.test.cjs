@@ -550,11 +550,12 @@ test('교사 IPC는 변경 적용 확인을 기다리고, 응답 없는 모델�
   assert.throws(() => invoke('open', { id: saved.id, workspaceId: 'another' }), /워크스페이스/);
   invoke('reset');
   const restored = invoke('open', { id: saved.id });
-  assert.equal(restored.messages[1].entries[0].status, 'done');
-  assert.equal(restored.messages[1].entries[0].target.id, change.workspace.lessons[0].problems.at(-1).id);
+  const restoredStep = restored.messages[1].entries.find(entry => entry.type === 'step');
+  assert.equal(restoredStep.status, 'done');
+  assert.equal(restoredStep.target.id, change.workspace.lessons[0].problems.at(-1).id);
   assert.equal(restored.messages[1].checkpoint, 4);
-  assert.equal(restored.messages[1].entries[0].checkpoint, 4);
-  assert.equal(restored.messages[1].entries[0].checkpointWorkspaceId, w.id);
+  assert.equal(restoredStep.checkpoint, 4);
+  assert.equal(restoredStep.checkpointWorkspaceId, w.id);
   assert.deepEqual(restored.messages.at(-1).entries, [{ type: 'guidance', text: '수업 이름만 알려 줘', status: 'applied' }]);
   assert.equal(sender.listenerCount('destroyed'), 0);
 });
@@ -635,5 +636,5 @@ test('교사 IPC는 연속 추가·수정·삭제의 복원 지점을 각 카드
   const [session] = invoke('sessions');
   invoke('reset');
   const restored = invoke('open', { id: session.id });
-  assert.deepEqual(restored.messages[1].entries.map(entry => entry.checkpoint), [4, 5, 6]);
+  assert.deepEqual(restored.messages[1].entries.filter(entry => entry.type === 'step').map(entry => entry.checkpoint), [4, 5, 6]);
 });

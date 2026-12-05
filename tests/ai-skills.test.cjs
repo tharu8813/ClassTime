@@ -164,3 +164,21 @@ test('latest teacher fields respect section visibility', () => {
   assert.equal(focusProblem(p, ['settings']).aiTutorGuidance, '힌트만 제공');
   assert.equal(focusProblem(p, ['tests']).deferredGrading, true);
 });
+
+test('metadata resolves dependent skills and role-scoped tool bindings', () => {
+  const { metadata, bindingsFor } = require('../core/ai/skill-engine.cjs');
+  const teacher = createSession('teacher');
+  assert.deepEqual(metadata('test-authoring').dependencies, ['problem-authoring']);
+  assert.deepEqual(teacher.load(['test-authoring']).added, ['problem-authoring','test-authoring']);
+  assert.equal(bindingsFor('teacher').create_problem, 'problem-authoring');
+  assert.equal(bindingsFor('student').comment, 'code-comment');
+  assert.equal(bindingsFor('student').create_problem, undefined);
+  assert.equal(createSession('student').load(['test-authoring']).rejected.length, 1);
+});
+test('skill records survive chat storage without becoming model instructions', () => {
+  const chats = require('../core/ai/chats.cjs');
+  const doc = chats.upsert({}, { owner: 'teacher', id: 's', user: '문제 작성', assistant: '완료', entries: [{ type: 'skill', names: ['problem-authoring', '../secret'], reason: 'model' }] });
+  const messages = chats.read(doc, 'teacher', 's').messages;
+  assert.deepEqual(messages[1].entries, [{ type: 'skill', names: ['problem-authoring'], reason: 'model' }]);
+  assert.equal(chats.modelHistory(messages)[1].content, '완료');
+});

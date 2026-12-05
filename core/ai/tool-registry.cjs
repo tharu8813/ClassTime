@@ -1,14 +1,13 @@
 'use strict';
 // Declarative tool → required skill bindings. Skills are guidance, never permissions.
 // The calling agent must still enforce scope, approval, file checks and tutor review.
+const { bindingsFor } = require('./skill-engine.cjs');
+const teacherBindings = bindingsFor('teacher');
 const TEACHER = Object.freeze({
   read_workspace: [], read_lesson: [], read_problem: [],
-  update_workspace: ['workspace-management'], create_lesson: ['workspace-management'],
-  update_lesson: ['workspace-management'], delete_lesson: ['workspace-management'],
-  move_problem: ['workspace-management'], create_problem: ['problem-authoring'],
-  update_problem: ['problem-authoring'], delete_problem: ['problem-authoring']
+  ...Object.fromEntries(Object.entries(teacherBindings).map(([tool, skill]) => [tool, Object.freeze([skill])]))
 });
-const STUDENT = Object.freeze({ highlight: 'code-highlight', note: 'code-note', comment: 'code-comment' });
+const STUDENT = bindingsFor('student');
 function teacherRequired(action) {
   if (!Object.hasOwn(TEACHER, action?.op)) return [];
   const names = [...TEACHER[action.op]];

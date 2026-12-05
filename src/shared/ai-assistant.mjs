@@ -363,6 +363,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
         registerCheck(entry);
       } else if (entry.type === 'qa') body.append(questionSummary(entry.questions, entry.answers));
       else if (entry.type === 'guidance') body.append(guidanceCard(entry));
+      else if (entry.type === 'skill') body.append(el('div', 'aia-note', `Skill 읽기 · ${entry.names.join(', ')}${['fallback','tool-fallback'].includes(entry.reason) ? ' (자동 복구)' : ''}`));
     }
     const answer = el('div', message.failed ? 'aia-error' : 'aia-answer');
     if (message.failed) answer.textContent = message.content;
@@ -933,7 +934,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
     else if (event.type === 'preparing') turn.preparing(event.activity);
     else if (event.type === 'guidance') turn.guidance(event);
     else if (event.type === 'context') { paintContext(event); if (event.compressed) turn.compressedNote(); }
-    else if (event.type === 'request-context') { contextMeter.title = `현재 요청 추정 ${event.used.toLocaleString()} 토큰 (시스템 ${event.systemTokens}, 대화 ${event.messageTokens}, 도구 ${event.schemaTokens})`; }
+    else if (event.type === 'request-context') { contextMeter.title = `이번 작업 누적 추정 ${event.total.toLocaleString()} 입력 토큰 · ${event.requests}회 (생성 ${event.answerTokens.toLocaleString()}, 검토 ${event.reviewTokens.toLocaleString()}, 최대 요청 ${event.peak.toLocaleString()})`; }
     else if (event.type === 'skill') turn.skill(event);
     else if (event.type === 'draft') turn.draft(event.text);
     else if (event.type === 'message') turn.note(event.text);
