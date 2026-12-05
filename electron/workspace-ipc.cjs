@@ -298,6 +298,10 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     return externalIde.open({ owner: '교사 미리보기', workspace, lesson, problem, sources: problem.files,
       notify: update => { if (!event.sender.isDestroyed()) event.sender.send('externalide:import', update); } });
   });
+  ipcMain.handle('workspace:nuget-search', async (_event, payload) => {
+    requireFile();
+    return require('../core/nuget-search.cjs').searchNuget(payload);
+  });
   ipcMain.handle('workspace:library', async (_event, payload) => {
     requireFile();
     const extension = payload?.kind === 'dll' ? 'dll' : 'jar';

@@ -14,6 +14,7 @@ import { updateTabs, bindTabKeys } from './shared/ide-shell.mjs';
 import { mountSaveHistory } from './shared/save-history.mjs';
 import { renderAiAuthoring } from './shared/ai-authoring.mjs';
 import { mountMarkdownEditor } from './shared/markdown-editor.mjs';
+import { chooseNugetPackage } from './shared/nuget-browser.mjs';
 
 // This view owns the new local workspace format; legacy course editing stays independent.
 let state = null, timer = null, queue = Promise.resolve(), generation = 0, historyToken = 0;
@@ -1235,7 +1236,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         return;
       }
       const fileDetails = cardIn(groups.grading, '소스 파일', ide ? '파일 내용은 [시작 코드] 탭에서 편집합니다.' : null, 'authoring-files');
-      const sourceActions = el('div', 'row-buttons');
+      const sourceActions = el('div', 'row-buttons source-actions');
       const problemLanguage = problem.settings.language || lesson.settings.language || w.settings.language || 'java';
       const csharpProject = problem.externalIde?.enabled && problemLanguage === 'csharp';
       const starter = starters[problemLanguage];
@@ -1248,13 +1249,17 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         const row = el('div', 'source-properties');
         const open = action(file.path, () => { showSection('code'); workbench?.selectFile(file); }, 'button subtle compact source-name', 'file');
         open.title = '시작 코드 탭에서 열기';
-        row.append(open, el('span', `source-flag ${file.readOnly ? 'locked' : ''}`, file.readOnly ? '읽기 전용' : '학생 수정 가능'), el('span', 'spacer'),
+        const identity = el('div', 'source-identity'), controls = el('div', 'row-buttons source-controls');
+        open.title = `${file.path} · 시작 코드 탭에서 열기`;
+        identity.append(open, el('span', `source-flag ${file.readOnly ? 'locked' : ''}`, file.readOnly ? '읽기 전용' : '학생 수정 가능'));
+        controls.append(
           action(file.readOnly ? '읽기 전용 해제' : '읽기 전용 설정', () => { file.readOnly = !file.readOnly; changed(); render(); }, 'button subtle compact'),
           action('이름 변경', async () => { const name = await askSourcePath('이름 변경', file.path); if (!name || name === file.path) return; file.path = name; changed(); render(); }, 'button subtle compact'),
           action('파일 삭제', async () => { if (!await confirmAction('코드 파일을 삭제할까요?', '파일 삭제', { detail: `${file.path}\n저장 이력에서 복원할 수 있습니다.`, warning: true })) return; await flushWorkspace();
             problem.files = problem.files.filter(f => f.id !== file.id);
             if (problem.referenceCode) delete problem.referenceCode[file.id];
             changed(); render(); }, 'button subtle compact danger-text'));
+        row.append(identity, controls);
         fileDetails.append(row);
       }
       fileDetails.append(sourceActions);
@@ -1330,34 +1335,43 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           left.append(stdin.wrap); right.append(output); io.append(left, right); consoleView.append(io);
         }
       } else host.append(stdin.wrap, output);
-      if (problemLanguage === 'java') sourceActions.append(action('JAR 연결', async () => { await flushWorkspace(); const saved = await api.invoke('workspace:library', { problemId: problem.id }); if (saved) { state = saved; generation++; render(); } }, 'button subtle'),
-        action('JUnit JAR 연결', async () => { await flushWorkspace(); const saved = await api.invoke('workspace:library', { problemId: problem.id, purpose: 'junit' }); if (saved) { state = saved; generation++; render(); } }, 'button subtle'));
-      if (problemLanguage === 'csharp') {
-        sourceActions.append(action('DLL 연결', async () => { await flushWorkspace(); const saved = await api.invoke('workspace:library', { problemId: problem.id, kind: 'dll' }); if (saved) { state = saved; generation++; render(); } }, 'button subtle'));
-        const packages = el('div', 'row-buttons'), packageId = el('input', 'field-input'), packageVersion = el('input', 'field-input');
-        packageId.placeholder = 'NuGet 패키지 ID'; packageId.maxLength = 100;
-        packageVersion.placeholder = '버전 (예: 1.2.3)'; packageVersion.maxLength = 100;
-        const addPackage = action('NuGet 추가', () => {
-          const id = packageId.value.trim(), version = packageVersion.value.trim();
-          if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/.test(id) || !/^\d+(?:\.\d+){1,3}(?:[-+][0-9A-Za-z.-]+)?$/.test(version)) {
-            toast('NuGet 패키지 ID와 정확한 버전을 입력하세요.', 'error'); return;
+      if (['java', 'csharp'].includes(problemLanguage)) {
+        const dependencies = el('section', 'source-dependencies');
+        const libraryActions = el('div', 'row-buttons source-actions');
+        dependencies.append(el('h4', '', '외부 라이브러리'), libraryActions);
+        fileDetails.append(dependencies);
+        if (problemLanguage === 'java') libraryActions.append(action('JAR 연결', async () => { await flushWorkspace(); const saved = await api.invoke('workspace:library', { problemId: problem.id }); if (saved) { state = saved; generation++; render(); } }, 'button subtle'),
+          action('JUnit JAR 연결', async () => { await flushWorkspace(); const saved = await api.invoke('workspace:library', { problemId: problem.id, purpose: 'junit' }); if (saved) { state = saved; generation++; render(); } }, 'button subtle'));
+        if (problemLanguage === 'csharp') {
+          libraryActions.append(action('DLL 연결', async () => { await flushWorkspace(); const saved = await api.invoke('workspace:library', { problemId: problem.id, kind: 'dll' }); if (saved) { state = saved; generation++; render(); } }, 'button subtle'));
+          const packages = el('section', 'source-dependencies');
+          const toolbar = el('div', 'row-buttons source-actions');
+          const addPackage = action('NuGet 패키지 추가', async () => {
+            const pkg = await chooseNugetPackage(problem.nugetPackages || []);
+            if (!pkg || !fileDetails.isConnected) return;
+            problem.nugetPackages ||= [];
+            if (problem.nugetPackages.some(item => item.id.toLowerCase() === pkg.id.toLowerCase())) {
+              toast('이미 추가한 NuGet 패키지입니다.', 'info'); return;
+            }
+            if (problem.nugetPackages.length >= 30) { toast('문제당 NuGet 패키지는 30개까지만 추가할 수 있습니다.', 'error'); return; }
+            problem.nugetPackages.push(pkg); changed(); render();
+          }, 'button subtle', 'plus');
+          addPackage.disabled = (problem.nugetPackages || []).length >= 30;
+          toolbar.append(addPackage);
+          packages.append(el('h4', '', 'NuGet 패키지'), el('p', 'small-muted', '온라인에서 패키지를 검색하거나 ID와 버전을 직접 입력할 수 있습니다.'), toolbar);
+          if (!(problem.nugetPackages || []).length) packages.append(el('p', 'small-muted', '추가된 패키지가 없습니다.'));
+          for (const [index, pkg] of (problem.nugetPackages || []).entries()) {
+            const row = el('div', 'source-properties nuget-package-row');
+            const identity = el('div', 'nuget-package-identity');
+            identity.append(el('strong', '', pkg.id), el('span', 'small-muted', pkg.version));
+            row.append(identity, action('제거', () => {
+              problem.nugetPackages.splice(index, 1);
+              if (!problem.nugetPackages.length) delete problem.nugetPackages;
+              changed(); render();
+            }, 'button subtle compact danger-text'));
+            packages.append(row);
           }
-          problem.nugetPackages ||= [];
-          if (problem.nugetPackages.some(item => item.id.toLowerCase() === id.toLowerCase())) {
-            toast('이미 추가한 NuGet 패키지입니다.', 'info'); return;
-          }
-          if (problem.nugetPackages.length >= 30) { toast('문제당 NuGet 패키지는 30개까지만 추가할 수 있습니다.', 'error'); return; }
-          problem.nugetPackages.push({ id, version }); changed(); render();
-        }, 'button subtle');
-        packageVersion.addEventListener('keydown', event => { if (event.key === 'Enter') addPackage.click(); });
-        packages.append(packageId, packageVersion, addPackage);
-        sourceActions.append(packages);
-        for (const [index, pkg] of (problem.nugetPackages || []).entries()) {
-          sourceActions.append(action(`NuGet ${pkg.id} ${pkg.version} 제거`, () => {
-            problem.nugetPackages.splice(index, 1);
-            if (!problem.nugetPackages.length) delete problem.nugetPackages;
-            changed(); render();
-          }, 'button subtle'));
+          fileDetails.append(packages);
         }
       }
       if (!ide) host.prepend(action('학생 화면으로 미리보기', async () => { await flushWorkspace(); await api.invoke('workspace:preview', { problemId: problem.id }); }, 'button primary'));
