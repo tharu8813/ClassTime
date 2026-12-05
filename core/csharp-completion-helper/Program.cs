@@ -20,7 +20,8 @@ while ((requestLine = Console.ReadLine()) is not null)
         var source = root.GetProperty("source").GetString() ?? "";
         var offset = Math.Clamp(root.GetProperty("offset").GetInt32(), 0, source.Length);
         var prefix = root.GetProperty("prefix").GetString() ?? "";
-        var references = runtimeReferences.ToList();
+        var references = root.TryGetProperty("useRuntimeReferences", out var useRuntime) && !useRuntime.GetBoolean()
+            ? new List<PortableExecutableReference>() : runtimeReferences.ToList();
         foreach (var reference in root.GetProperty("references").EnumerateArray())
         {
             var path = reference.GetString();
@@ -42,7 +43,7 @@ while ((requestLine = Console.ReadLine()) is not null)
         var syntaxRoot = tree.GetRoot();
         if (root.TryGetProperty("operation", out var operation) && operation.GetString() == "definition")
         {
-            var definition = ExternalDefinition(model, syntaxRoot, offset);
+            var definition = FindDefinition(model, syntaxRoot, offset, trees, implicitUsings);
             Console.WriteLine(JsonSerializer.Serialize(new { id = requestId, definition }, jsonOptions));
             continue;
         }
@@ -89,7 +90,7 @@ while ((requestLine = Console.ReadLine()) is not null)
     }
 }
 
-static object? ExternalDefinition(SemanticModel model, SyntaxNode root, int offset)
+static object? FindDefinition(SemanticModel model, SyntaxNode root, int offset, List<SyntaxTree> trees, SyntaxTree implicitUsings)
 {
     var token = root.FindToken(offset);
     if (!token.IsKind(SyntaxKind.IdentifierToken) && offset > 0)
@@ -101,10 +102,20 @@ static object? ExternalDefinition(SemanticModel model, SyntaxNode root, int offs
         || token.Parent is not SimpleNameSyntax name) return null;
     var symbol = model.GetSymbolInfo(name).Symbol;
     if (symbol is IMethodSymbol { ReducedFrom: { } original }) symbol = original;
-    if (symbol is null || symbol is INamespaceSymbol || symbol is ITypeSymbol { TypeKind: TypeKind.Error }
-        || symbol.ContainingAssembly is null
-        || SymbolEqualityComparer.Default.Equals(symbol.ContainingAssembly, model.Compilation.Assembly)) return null;
+    if (symbol is null || symbol is INamespaceSymbol || symbol is ITypeSymbol { TypeKind: TypeKind.Error }) return null;
+    if (symbol is IMethodSymbol { PartialImplementationPart: { } implementation }) symbol = implementation;
     symbol = symbol.OriginalDefinition;
+    foreach (var location in symbol.Locations.Where(location => location.IsInSource && location.SourceTree != implicitUsings))
+    {
+        var index = trees.IndexOf(location.SourceTree!);
+        if (index < 0) continue;
+        var span = location.GetLineSpan().Span;
+        return new { sourceIndex = index == 0 ? 0 : index - 1,
+            range = new { startLineNumber = span.Start.Line + 1, startColumn = span.Start.Character + 1,
+                endLineNumber = span.End.Line + 1, endColumn = span.End.Character + 1 } };
+    }
+    if (symbol.ContainingAssembly is null
+        || SymbolEqualityComparer.Default.Equals(symbol.ContainingAssembly, model.Compilation.Assembly)) return null;
     var type = symbol as INamedTypeSymbol ?? symbol.ContainingType;
     if (type is null) return null;
     type = type.OriginalDefinition;
