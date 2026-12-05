@@ -549,3 +549,49 @@ test('팔레트는 파일 범위에서 경로로 검색하고 현재 작업의 �
   search('@');
   assert.equal(ide.palette.list.children.length, 0);
 });
+
+
+test('학생 공통 작업 영역은 문제를 바꿔도 오른쪽 패널과 하단 패널을 재배치하지 않는다', async t => {
+  installDom(t);
+  const { createIdeShell } = await import('../src/shared/ide-shell.mjs');
+  const ide = createIdeShell({ role: 'student', studentProblemLayout: true });
+  t.after(() => ide.dispose());
+  const find = predicate => ide.element.find(predicate);
+  const right = find(node => node.classList.contains('student-right-pane'));
+  const row = right.parentElement;
+  const clio = new Element('aside');
+  const registration = ide.registerAiPanel(clio, { onActivate: () => registration.setVisible(true) });
+  ide.setProblemStatement(new Element('aside'), { allowAi: true });
+  registration.setVisible(true);
+  assert.equal(clio.parentElement, right);
+  assert.equal(clio.hidden, false);
+  const next = new Element('aside');
+  ide.setProblemStatement(next, { allowAi: true });
+  assert.equal(clio.parentElement, right);
+  assert.equal(clio.hidden, false);
+  assert.equal(right.parentElement, row);
+  assert.equal(ide.editorArea.parentElement, row);
+  assert.equal(ide.problemHeader.parentElement, row.parentElement);
+  assert.equal(ide.panel.parentElement, row.parentElement);
+  registration.setVisible(false);
+  assert.equal(next.parentElement.hidden, false);
+  ide.setProblemStatement(new Element('aside'), { allowAi: false });
+  assert.equal(find(node => node.textContent === 'Clio').hidden, true);
+  assert.equal(clio.hidden, true);
+  registration.detach();
+});
+test('공통 브랜드는 역할별 이름, 아이콘과 실제 앱 버전을 표시한다', async t => {
+  installDom(t);
+  global.window.classTime.invoke = async () => ({ version: '1.2.3' });
+  const { createIdeShell } = await import('../src/shared/ide-shell.mjs');
+  const student = createIdeShell({ role: 'student', roleLabel: '학생용' });
+  const editor = createIdeShell({ role: 'teacher', roleLabel: '교사용' });
+  t.after(() => { student.dispose(); editor.dispose(); });
+  await new Promise(resolve => setImmediate(resolve));
+  for (const [ide, name, image] of [[student, 'Student', 'student.png'], [editor, 'Editor', 'teacher.png']]) {
+    assert.equal(ide.element.find(node => node.className === 'ide-product').textContent, 'ClassTime ' + name);
+    assert.ok(ide.element.find(node => node.className === 'ide-logo').src.endsWith(image));
+    assert.equal(ide.element.find(node => node.className === 'app-brand-version').textContent, 'v1.2.3');
+    assert.equal(ide.element.find(node => node.className === 'ide-role'), undefined);
+  }
+});

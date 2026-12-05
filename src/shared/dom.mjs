@@ -50,13 +50,28 @@ export function toast(message, type = 'info') {
   box.append(item);
   setTimeout(() => item.remove(), 6000);
 }
+// Use the same role artwork as the native Electron windows and installers.
+export function appendAppBrand(brand, role, { title = 'ClassTime', preview = false, logoClass, nameClass } = {}) {
+  const icon = el('img', logoClass);
+  icon.src = role === 'student'
+    ? new URL('../../electron/icons/student.png', import.meta.url).href
+    : new URL('../../electron/icons/teacher.png', import.meta.url).href;
+  icon.alt = '';
+  icon.draggable = false;
+  const name = role === 'student' ? 'Student' : 'Editor';
+  const version = el('span', 'app-brand-version');
+  version.hidden = true;
+  brand.append(icon, el('span', nameClass, `${title} ${name}`), version);
+  if (preview) brand.append(el('span', 'app-brand-preview', '미리보기'));
+  if (typeof api.invoke === 'function') Promise.resolve().then(() => api.invoke('app:info')).then(info => {
+    if (info?.version) { version.textContent = `v${info.version}`; version.hidden = false; }
+  }).catch(() => {});
+}
 export function shell(role, title, tagline) {
   const outer = el('div', 'app-shell');
   const header = el('header', 'app-header');
   const brand = el('div', 'app-brand');
-  const logo = el('span', 'brand-glyph');
-  logo.append(svgIcon(role === 'student' ? 'book' : 'code'));
-  brand.append(logo, el('span', 'brand-name', 'ClassTime'), el('span', 'role-tag', title));
+  appendAppBrand(brand, role, { preview: title === '미리보기', logoClass: 'brand-glyph', nameClass: 'brand-name' });
   const detail = el('div', 'header-detail');
   detail.append(el('span', 'header-tagline', tagline));
   header.append(brand, detail);

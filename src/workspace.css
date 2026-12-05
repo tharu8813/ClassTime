@@ -2714,3 +2714,21 @@ body.aia-applied::after {
   border-radius: 6px;
   background: var(--bg-input);
 }
+
+/* Shared student problem frame: the right dock spans only the area between the
+   submission bar and the output panel, regardless of the central solver. */
+.ide-logo, .brand-glyph { display: block; width: 23px; height: 23px; flex: none; object-fit: contain; background: transparent; }
+.ide-product, .brand-name { white-space: nowrap; }
+.app-brand-version { font-size: 10px; font-weight: 400; color: var(--text-dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.app-brand-version[hidden] { display: none; }
+.app-brand-preview { font-size: 10px; color: var(--text-dim); white-space: nowrap; }
+.student-problem-header { flex: none; }
+.student-problem-header:empty { display: none; }
+.student-problem-row { display: flex; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+.student-problem-row > .ide-editor-area { min-width: 0; }
+.student-right-pane { flex: 0 0 min(var(--ide-ai-panel-width, 380px), 50%); border-left: 1px solid var(--border); background: var(--bg-raised); }
+.student-statement-content { display: flex; flex-direction: column; overflow: hidden; }
+.student-statement-content > .workbench-description { flex: 1; min-height: 0; min-width: 0; width: auto; max-width: none; overflow: auto; }
+.student-problem-tab { display: flex; align-items: center; padding: 0 14px; color: var(--text-strong); font-size: 12px; border-bottom: 1px solid var(--accent); }
+.student-right-pane > .ide-ai-dock-content.aia.is-docked { max-width: none; }
+.student-right-pane .ide-right-pane-tab[hidden] { display: none; }
