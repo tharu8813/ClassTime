@@ -26,6 +26,7 @@ export function setupCSharpCompletion(monaco, api) {
             insertTextRules: item.isSnippet ? monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet : undefined
           })) };
         } catch (error) {
+          if (model !== currentModel) return { suggestions: [] };
           active = false;
           reportStatus({ ready: false, reason: error.message });
           return { suggestions: [] };
@@ -38,6 +39,7 @@ export function setupCSharpCompletion(monaco, api) {
     async open(editorModel, libraries = [], nugetPackages = [], onStatus = () => {}, targetFramework = null, sources = () => []) {
       getSources = sources;
       if (model === editorModel && (active || opening)) return;
+      const wasActive = active;
       model = editorModel; active = false;
       reportStatus = onStatus;
       onStatus({ ready: false, reason: 'C# 자동완성 준비 중' });
@@ -48,7 +50,7 @@ export function setupCSharpCompletion(monaco, api) {
       ]);
       let request;
       try {
-        const contextChanged = key !== contextKey || opening || !active;
+        const contextChanged = key !== contextKey || opening || !wasActive;
         opening = request = api.invoke('csharp:completion:open', contextChanged
           ? { libraries, nugetPackages, targetFramework } : {});
         const status = await request;
