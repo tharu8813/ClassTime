@@ -280,3 +280,31 @@ test('실제 WinForms 필수 컨트롤 누락·종류 불일치는 차감 없이
     assert.equal(session.progress.p.used,expected?1:0);
   }
 });
+
+test('실제 WinForms 지연된 한글 상태 갱신은 클릭을 반복하지 않고 관측한다', { skip: process.platform !== 'win32', timeout: 180000 }, async t => {
+  const vs = await require('../core/external-ide/ide-detect.cjs').detectVisualStudio({ framework: 'v4.7.2' });
+  if (!vs.msbuild) { t.skip('MSBuild 없음'); return; }
+  const code = `using System;
+using System.Windows.Forms;
+namespace Sample {
+ public class Form1 : Form {
+  int clicks;
+  readonly Timer timer = new Timer { Interval = 300 };
+  readonly Button button = new Button { Name = "btnSubmit", Text = "등록" };
+  readonly Label label = new Label { Name = "lblStatus", Text = "대기", Top = 40 };
+  public Form1() {
+   AutoScaleMode = AutoScaleMode.Dpi;
+   Controls.Add(button); Controls.Add(label);
+   button.Click += (s,e) => { clicks++; timer.Start(); };
+   timer.Tick += (s,e) => { timer.Stop(); label.Text = "완료 " + clicks; };
+  }
+ }
+ static class Program { [STAThread] static void Main() { Application.Run(new Form1()); } }
+}`;
+  const workspace = workspaceWith({ id:'p', title:'Delayed', externalIde:{ enabled:true, projectName:'Sample', csharp:{projectType:'windows-forms',framework:'v4.7.2'} },
+    files:[{id:'f',path:'Form1.cs',content:code,readOnly:false}], tests:[gui('g','Sample.Form1',[['click','btnSubmit'],['read','lblStatus','완료 1']])] }, { language:'csharp' });
+  const lesson=workspace.lessons[0], problem=lesson.problems[0], session=newSession(profile,workspace,distribution);
+  const files=gradingFiles({workspace,lesson,problem,sources:sources(session,problem),snapshot:null});
+  const result=await judgeExternal({workspace,lesson,problem,files,tests:problem.tests,settings:{language:'csharp'},tools:{msbuild:vs.msbuild}});
+  assert.equal(result.passed,true,JSON.stringify(result));
+});
