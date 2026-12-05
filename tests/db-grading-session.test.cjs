@@ -1,0 +1,97 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { SESSION_DB, bindSessionDatabase, withSessionDatabase } = require('../core/db/grading-session.cjs');
+const definition = { engine: 'mysql', name: SESSION_DB, schema: 'CREATE TABLE t (id INT)', structure: { tables: [{ name: 't', columns: [{ name: 'id', family: 'int', dataType: 'int', nullable: true }], primaryKey: [], uniques: [], foreignKeys: [] }] }, data: {} };
+
+function fakeServer(engine) {
+  const dbs = new Map(), drops = [];
+  const identifier = sql => /(?:CREATE|DROP) DATABASE(?: IF EXISTS)? [`\[]([a-z0-9_]+)[`\]]/i.exec(sql)?.[1];
+  const client = {
+    async query(_engine, request) {
+      const sql = String(request.sql);
+      if (/SCHEMATA|sys\.databases/i.test(sql)) {
+        const name = /'([a-z0-9_]+)'/i.exec(sql)?.[1];
+        return { ok: true, results: [{ rows: dbs.has(name) ? [[name]] : [] }] };
+      }
+      if (/SELECT owner_token/.test(sql)) {
+        const token = dbs.get(request.database)?.token;
+        return { ok: true, results: [{ rows: token ? [[token]] : [] }] };
+      }
+      return { ok: true, results: [{ rows: [['0']] }] };
+    },
+    async execute(_engine, request) {
+      for (const sql of request.statements) {
+        if (/DROP DATABASE/.test(sql)) { const name = identifier(sql); drops.push(name); dbs.delete(name); }
+        else if (/^CREATE DATABASE/.test(sql)) {
+          const name = identifier(sql);
+          if (dbs.has(name)) return { ok: false, error: { message: 'exists' } };
+          dbs.set(name, {});
+        } else if (/INSERT INTO .*owner_token/.test(sql)) dbs.get(request.database).token = /'([a-f0-9]{64})'/.exec(sql)[1];
+      }
+      return { ok: true };
+    }
+  };
+  return { client, dbs, drops };
+}
+
+test('binding changes only temporary source copies; missing marker is explicit failure', () => {
+  const name = 'ct_grade_' + 'a'.repeat(32);
+  const files = [{ path: 'src/Main.java', content: 'jdbc:mysql://localhost/CLASSTIME_SESSION_DB?x=1' }, { path: 'App/App.config', content: 'Initial Catalog=CLASSTIME_SESSION_DB' }, { path: 'README.md', content: SESSION_DB }];
+  const result = bindSessionDatabase(files, name);
+  assert.match(result[0].content, new RegExp(name));
+  assert.match(result[1].content, new RegExp(name));
+  assert.equal(result[2].content, SESSION_DB);
+  assert.match(files[0].content, /CLASSTIME_SESSION_DB/);
+  assert.throws(() => bindSessionDatabase([{ path: 'src/Main.java', content: 'legacy_db' }], name), /찾지 못했습니다/);
+  assert.throws(() => bindSessionDatabase(files, 'legacy_db'), /이름 오류/);
+});
+
+for (const engine of ['mysql', 'mssql']) {
+  test(engine + ': concurrent grading gets independent DBs, resets and removes only its own DB', async () => {
+    const { client, dbs, drops } = fakeServer(engine);
+    const def = { ...definition, engine };
+    dbs.set('legacy', { token: 'other' });
+    await withSessionDatabase(client, def, async a => {
+      assert.equal((await a.reset()).ok, true);
+      assert.equal(await a.verify(), true);
+      await withSessionDatabase(client, def, async b => {
+        assert.notEqual(a.name, b.name);
+        assert.equal((await b.reset()).ok, true);
+        assert.equal((await a.reset()).ok, true);
+        assert.equal(await b.verify(), true);
+      });
+      assert.equal(await a.verify(), true);
+      assert.equal(dbs.size, 2);
+    });
+    assert.deepEqual([...dbs.keys()], ['legacy']);
+    assert.equal(drops.length, 3);
+    assert.ok(drops.every(name => /^ct_grade_/.test(name)));
+  });
+
+  test(engine + ': changed ownership prevents reset and cleanup', async () => {
+    const { client, dbs, drops } = fakeServer(engine);
+    const logs = [];
+    let name;
+    await assert.rejects(withSessionDatabase(client, { ...definition, engine }, async session => {
+      name = session.name;
+      assert.equal((await session.reset()).ok, true);
+      dbs.set(name, { token: 'replacement' });
+      assert.equal(await session.verify(), false);
+      assert.equal((await session.reset()).ok, false);
+      throw new Error('run failed');
+    }, { log: msg => logs.push(msg) }), /run failed/);
+    assert.equal(dbs.get(name).token, 'replacement');
+    assert.equal(drops.length, 0);
+    assert.ok(logs.some(msg => msg.includes('소유권 미확인')));
+  });
+
+  test(engine + ': failure after successful reset cleans up session DB', async () => {
+    const { client, dbs } = fakeServer(engine);
+    await assert.rejects(withSessionDatabase(client, { ...definition, engine }, async session => {
+      assert.equal((await session.reset()).ok, true);
+      throw new Error('run failed');
+    }), /run failed/);
+    assert.equal(dbs.size, 0);
+  });
+}
