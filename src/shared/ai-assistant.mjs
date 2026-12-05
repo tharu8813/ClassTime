@@ -1267,7 +1267,8 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
     paintInput(); paintScope(); paintContext(); paintQueue(); input.focus();
   };
   addEventListener('classtime:ai-assistant', onRequest); remove.push(() => removeEventListener('classtime:ai-assistant', onRequest));
-  if (saved.view === 'open') open(); else if (saved.view === 'minimized') { view = 'minimized'; show(pill, 'is-entering'); }
+  // A new Editor session starts closed even if Clio was open or minimized last time.
+  // Keep the saved docking, size, model and other preferences for a manual open.
   return { open, minimize, close, toggle, launcher, element: panel, refreshScope: paintScope,
     mount(ide) {
       dockHost = ide.body;
