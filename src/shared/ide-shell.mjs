@@ -329,9 +329,10 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
       }
     };
   }
-  function setProblemStatement(content, { allowAi = false } = {}) {
+  function setProblemStatement(content, { allowAi = false, label = '문제 설명' } = {}) {
     if (!studentPane) return;
     clear(studentStatement);
+    editorPaneTab.textContent = label;
     if (content) studentStatement.append(content);
     studentPane.hidden = !content;
     aiPaneTab.hidden = studentPreview || !allowAi;
