@@ -175,12 +175,13 @@ function assertProblemDatabase(engine, name) {
 async function inspectSchema(client, { engine, schema }) {
   const checked = checkSchemaScript(engine, schema);
   if (checked.errors.length) return { ok: false, errors: checked.errors };
-  const scratch = `classtime_check_${randomBytes(4).toString('hex')}`;
+  const scratch = `classtime_check_${randomBytes(12).toString('hex')}`;
   const created = await client.execute(engine, { database: engine === 'mssql' ? 'master' : null, statements: createDatabaseStatements(engine, scratch) });
   if (!created.ok) return { ok: false, errors: [{ line: null, message: `확인용 DB를 만들지 못했습니다: ${created.error?.message}` }] };
   try {
     const statements = checked.statements.map(s => ({ text: s.text, line: s.line }));
-    const ran = await client.execute(engine, { database: scratch, statements: statements.map(s => s.text), transaction: engine === 'mssql' });
+    const ran = await require('./scoped-access.cjs').withDatabaseAccess(client, engine, scratch,
+      restricted => restricted.execute(engine, { database: scratch, statements: statements.map(s => s.text), transaction: engine === 'mssql' }));
     if (!ran.ok) {
       const failed = statements[ran.error?.index];
       return { ok: false, errors: [{ line: failed ? failed.line + Math.max(0, (ran.error.line || 1) - 1) : null, message: ran.error?.message || '실행 오류' }] };
@@ -204,10 +205,20 @@ async function provisionDatabase(client, { engine, name, schema, structure, data
   const { validateDatabase, insertionOrder } = await loadData();
   const validated = validateDatabase(structure, data || {}, engine);
   if (validated.errors.length) return { ok: false, message: `데이터 오류 ${validated.errors.length}건`, errors: validated.errors };
+  // Check server policy before the existing destructive reset, not after dropping the DB.
+  if (engine === 'mssql' && client.assertMssqlServerPolicy) await client.assertMssqlServerPolicy();
   const created = await client.execute(engine, { database: engine === 'mssql' ? 'master' : null, statements: createDatabaseStatements(engine, name) });
   if (!created.ok) return { ok: false, message: `DB를 만들지 못했습니다: ${created.error?.message}` };
   const statements = [...checked.statements.map(s => ({ text: s.text, line: s.line })), ...insertStatements(engine, structure, validated.data, insertionOrder)];
-  const ran = await client.execute(engine, { database: name, statements: statements.map(s => s.text), transaction: engine === 'mssql' });
+  let ran;
+  try {
+    ran = await require('./scoped-access.cjs').withDatabaseAccess(client, engine, name,
+      restricted => restricted.execute(engine, { database: name, statements: statements.map(s => s.text), transaction: engine === 'mssql' }));
+  } catch (error) {
+    // No retry with administrator privileges. Follow the existing failed-initialization cleanup.
+    await client.execute(engine, { database: engine === 'mssql' ? 'master' : null, statements: [dropDatabaseStatement(engine, name)] }).catch(() => {});
+    return { ok: false, message: error.message };
+  }
   if (!ran.ok) {
     await client.execute(engine, { database: engine === 'mssql' ? 'master' : null, statements: [dropDatabaseStatement(engine, name)] }).catch(() => {});
     return { ok: false, message: locate(statements, ran.error) };

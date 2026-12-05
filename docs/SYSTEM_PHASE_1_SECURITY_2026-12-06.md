@@ -39,6 +39,15 @@
 - Windows Job Object의 최종 자식 프로세스 종료를 확인한 후 성공 상태를 기록한다. 종료 확인에 실패하면 실행 오류를 반환한다.
 - 1차 커밋 CI #47579623043: Ubuntu 성공, Windows 진행 중(2차 작업 시점). 2차 커밋의 신규 테스트 및 Windows 실제 실행 결과는 별도 CI 확인 필요.
 
+## 3차 보안 강화: SQL Server 권한 경계
+
+- 실제 SQL Server 클라이언트에 제한 계정 실행 경로를 추가했다. 수업 DDL·초기 데이터, SQL 콘솔·테이블 조회·탐색은 DB 범위 사용자로 실행한다. 실패 시 관리자 실행으로 폴백하지 않는다.
+- 로그인 없는 임시 사용자, dbo 스키마 제한 권한, 연결마다 EXECUTE AS USER WITH NO REVERT 및 USER_NAME 확인, TRUSTWORTHY/DB_CHAINING/서버 교차 DB 체인 검사, 종료 시 DROP USER. DB 재생성 전 서버 체인 설정을 먼저 확인한다.
+- MySQL 8.0의 기본 로그인 파일을 임시 빈 경로로 분리한다. MySQL의 제한 계정 적용은 아직 완료하지 않았다. VIEW DEFINER 계정의 수명 및 DB 이름의 밑줄 권한 와일드카드 처리 등은 별도 설계·검증이 필요하며 기존 뷰를 임의 변경하지 않는다.
+- MSSQL 관리자 계정은 DB 생성/삭제, 메타데이터 관리 및 제한 계정 설정에 여전히 필요하다. 임시 사용자 정리 실패, 비정상 종료, 기존 DB의 공개 권한/모듈 검토, 실제 서버 호환성, 기존 초기화 시 데이터 보존 및 외부 IDE 연결 문자열은 남은 위험이다. 공식 외부 IDE/GUI/DB 자동 검증은 계속 차단한다.
+- 공식 문서: https://learn.microsoft.com/en-us/sql/t-sql/statements/execute-as-transact-sql , https://dev.mysql.com/doc/refman/8.0/en/grant.html , https://dev.mysql.com/doc/refman/8.0/en/stored-objects-security.html .
+- 2차 CI #47580138281 성공. 3차 모의 서버 회귀 테스트를 추가했으나 실제 MySQL/SQL Server 실행 및 CI/skip 확인은 미완료다.
+
 ## 완료 판정
 
 이번 변경은 안전한 기본 정책과 경계의 첫 구현이다. 실제 Windows 테스트 결과와 남은 격리/DB/IPC 감사를 확인하기 전에는 1단계 전체 완료로 표시하지 않는다.
