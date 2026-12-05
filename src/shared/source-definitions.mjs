@@ -1,5 +1,6 @@
 import { extractSymbols } from '../java-completion.mjs';
 import { analyzeSourceSymbols } from '../language-assist.mjs';
+import { fileType } from './file-types.mjs';
 
 function analyze(language, source) {
   if (language !== 'java') return analyzeSourceSymbols(language, source);
@@ -40,6 +41,8 @@ export function createSourceDefinitionLookup(language) {
   }
 
   return (files, file, offset) => {
+    if (fileType(file.path).language !== language || !Number.isSafeInteger(offset) || offset < 0 || offset > file.content.length) return [];
+    files = files.filter(target => fileType(target.path).language === language);
     const { masked, classes, parents, scopeAt } = index(file);
     let start = offset;
     while (start > 0 && wordChar.test(masked[start - 1])) start--;
@@ -90,7 +93,16 @@ export function createSourceDefinitionLookup(language) {
       const root = qualified.split('.')[0];
       const receiver = findVisible(root)[0]?.symbol;
       if (receiver?.kind === 'Module') {
-        candidates = moduleFiles(receiver.module).flatMap(target => inFile(target, name, symbol => symbol.scope === 0));
+        const suffix = qualified.split('.').slice(1).join('.');
+        const module = receiver.module;
+        // import pkg.helper binds pkg, whereas import pkg.helper as h binds h.
+        const unaliased = root === module.split('.')[0];
+        const full = unaliased ? qualified : [module, suffix].filter(Boolean).join('.');
+        candidates = moduleFiles(full).flatMap(target => inFile(target, name, symbol => symbol.scope === 0));
+      } else if (language === 'python' && receiver?.importedName) {
+        const base = receiver.module.endsWith('.') ? receiver.module : receiver.module + '.';
+        const full = base + receiver.importedName + (qualified.includes('.') ? '.' + qualified.split('.').slice(1).join('.') : '');
+        candidates = moduleFiles(full).flatMap(target => inFile(target, name, symbol => symbol.scope === 0));
       } else if (['this', 'self', 'base', 'super'].includes(qualified)) {
         candidates = members(qualified === 'base' || qualified === 'super' ? currentClass?.parent : currentClass?.name);
       } else {

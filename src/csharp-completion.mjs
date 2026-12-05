@@ -1,3 +1,4 @@
+import { completionEnabled, readIdeSettings } from './shared/ide-settings.mjs';
 const registered = new WeakSet();
 const EVENT_CURSOR_COMMAND = 'classtime.csharp.eventHandlerCursor';
 
@@ -39,6 +40,7 @@ const REFERENCE_KINDS = new Set(['Method', 'Class', 'Interface', 'Struct', 'Enum
 
 export function setupCSharpCompletion(monaco, api) {
   let model = null, contextKey = null, active = false, reportStatus = () => {};
+  let requestGeneration = 0;
   let opening = null, getSources = () => [], editor = null;
   if (!registered.has(monaco)) {
     registered.add(monaco);
@@ -52,10 +54,15 @@ export function setupCSharpCompletion(monaco, api) {
     });
     monaco.languages.registerCompletionItemProvider('csharp', {
       triggerCharacters: ['.', '=', ' '],
-      async provideCompletionItems(currentModel, position, completionContext) {
-        if (!active || model !== currentModel) return { suggestions: [] };
+      async provideCompletionItems(currentModel, position, completionContext, token) {
+        const enabled = () => {
+          const settings = readIdeSettings();
+          return completionEnabled(settings, 'csharp') && (!completionContext?.triggerCharacter || settings.completionOptions.triggerCharacters);
+        };
+        if (!active || model !== currentModel || token?.isCancellationRequested || !enabled()) return { suggestions: [] };
         if (editor && (editor.getModel() !== currentModel || editor.getOption(monaco.editor.EditorOption.readOnly))) return { suggestions: [] };
         const version = currentModel.getVersionId();
+        const generation = ++requestGeneration;
         const word = currentModel.getWordUntilPosition(position);
         const before = currentModel.getLineContent(position.lineNumber).slice(0, position.column - 1);
         // '=' and spaces are triggers for subscriptions only; do not analyze every space.
@@ -67,17 +74,18 @@ export function setupCSharpCompletion(monaco, api) {
           const items = await api.invoke('csharp:completion:complete', {
             source: currentModel.getValue(), offset: currentModel.getOffsetAt(position), prefix: word.word, sources: getSources()
           });
-          if (!active || model !== currentModel || currentModel.getVersionId() !== version
+          if (!active || model !== currentModel || generation !== requestGeneration || token?.isCancellationRequested || !enabled() || currentModel.isDisposed?.() || currentModel.getVersionId() !== version
             || (editor && (editor.getModel() !== currentModel || editor.getOption(monaco.editor.EditorOption.readOnly)))) return { suggestions: [] };
+          const prefs = readIdeSettings().completionOptions;
           return { suggestions: (items || []).filter(item => item && typeof item.label === 'string'
-            && REFERENCE_KINDS.has(item.kind)).map(item => item.eventEdit ? eventHandlerSuggestion(monaco, currentModel, item) : ({
+            && REFERENCE_KINDS.has(item.kind) && (prefs.snippets || !item.isSnippet) && (prefs.wordBased || !['Variable', 'Field'].includes(item.kind))).map(item => item.eventEdit ? eventHandlerSuggestion(monaco, currentModel, item) : ({
             label: item.label, detail: item.detail || '', documentation: item.detail || undefined,
             kind: monaco.languages.CompletionItemKind[item.kind] || monaco.languages.CompletionItemKind.Text,
             insertText: item.insertText || item.label, range,
             insertTextRules: item.isSnippet ? monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet : undefined
           })).filter(Boolean) };
         } catch (error) {
-          if (model !== currentModel) return { suggestions: [] };
+          if (model !== currentModel || generation !== requestGeneration || token?.isCancellationRequested || currentModel.isDisposed?.() || currentModel.getVersionId() !== version) return { suggestions: [] };
           active = false;
           reportStatus({ ready: false, reason: error.message });
           return { suggestions: [] };
@@ -91,7 +99,7 @@ export function setupCSharpCompletion(monaco, api) {
       getSources = sources; editor = activeEditor;
       if (model === editorModel && (active || opening)) return;
       const wasActive = active;
-      model = editorModel; active = false;
+      model = editorModel; active = false; requestGeneration++;
       reportStatus = onStatus;
       onStatus({ ready: false, reason: 'C# 자동완성 준비 중' });
       const key = JSON.stringify([
@@ -108,7 +116,7 @@ export function setupCSharpCompletion(monaco, api) {
         if (opening !== request || model !== editorModel || editorModel.isDisposed()) return;
         contextKey = key; active = !!status?.ready; onStatus(status);
       } catch (error) {
-        if (model === editorModel && !editorModel.isDisposed()) onStatus({ ready: false, reason: error.message });
+        if (opening === request && model === editorModel && !editorModel.isDisposed()) onStatus({ ready: false, reason: error.message });
       } finally {
         if (opening === request) opening = null;
       }
@@ -122,7 +130,7 @@ export function setupCSharpCompletion(monaco, api) {
       });
       return active && model === currentModel ? result : null;
     },
-    disposeModel() { model = null; editor = null; active = false; opening = null; },
+    disposeModel() { requestGeneration++; model = null; editor = null; active = false; opening = null; },
     dispose() { this.disposeModel(); api.invoke('csharp:completion:close').catch(() => {}); }
   };
 }

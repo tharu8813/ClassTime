@@ -63,7 +63,15 @@ export function createProjectTree(host, { title, language, files, folders, onFil
   const mover = operations?.move ? attachProjectMove(host, operations, () => !search.value.trim() && !host.querySelector('.project-inline-name')) : null;
   const root = el('div', 'project-tree-root');
   const rootLabel = operations ? el('div', 'button subtle project-root-label project-editable-row') : action('', () => chooseFolder(''), 'button subtle project-root-label');
-  if (operations) { rootLabel.tabIndex = 0; rootLabel.addEventListener('click', () => chooseFolder('')); }
+  if (operations) {
+    rootLabel.tabIndex = 0;
+    rootLabel.setAttribute('role', 'button');
+    rootLabel.addEventListener('click', () => chooseFolder(''));
+    rootLabel.addEventListener('keydown', event => {
+      if (event.target !== rootLabel || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
+      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); chooseFolder(''); }
+    });
+  }
   const rootName = el('span', '', language === 'java' ? 'src' : '프로젝트 루트');
   rootLabel.append(projectChevronSlot(), svgIcon('folderOpen', 'project-folder-icon'), rootName, el('span', 'project-count', String(files.length)));
   containers.set('', root); bindActions?.(rootLabel, rootName, { kind: 'folder', path: '' });
@@ -71,7 +79,11 @@ export function createProjectTree(host, { title, language, files, folders, onFil
   if (!operations) bindContextMenu(rootLabel, () => [buttonMenuAction(expand), buttonMenuAction(collapse)]);
   rootLabel.title = '소스 루트 · 파일 ' + files.length + '개';
   const empty = el('p', 'project-tree-empty small-muted'); empty.hidden = true;
-  host.append(header, searchRow, rootLabel, root, empty);
+  host.append(header, searchRow);
+  if (operations?.move && !operations.restricted) {
+    host.append(el('p', 'small-muted project-keyboard-help', 'Shift+F10: 메뉴 · Ctrl+X/C/V: 이동·복사·붙여넣기'));
+  }
+  host.append(rootLabel, root, empty);
   function setExpanded(value) {
     for (const [key, branch] of branches) { branch.open = value; folderOpen.set(key, value); }
   }
@@ -91,7 +103,7 @@ export function createProjectTree(host, { title, language, files, folders, onFil
     const file = item.file;
     const openFile = () => { chooseFolder(file.path.split('/').slice(0, -1).join('/')); onFile(file); };
     const button = operations ? el('div', 'button subtle project-file project-editable-row') : action('', openFile, 'button subtle project-file');
-    if (operations) { button.tabIndex = 0; button.setAttribute('role', 'button'); button.addEventListener('click', openFile); button.addEventListener('keydown', e => { if (e.target === button && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openFile(); } }); }
+    if (operations) { button.tabIndex = 0; button.setAttribute('role', 'button'); button.addEventListener('click', openFile); button.addEventListener('keydown', e => { if (e.target === button && !e.isComposing && e.keyCode !== 229 && !e.defaultPrevented && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.stopPropagation(); openFile(); } }); }
     const name = el('span', 'project-file-name', item.name);
     // A form summary already owns the chevron slot; other files reserve the same width.
     if (!form) button.append(projectChevronSlot());
