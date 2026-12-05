@@ -62,7 +62,7 @@ function efCoachSteps(problem) {
     '데이터베이스의 EF 디자이너를 선택합니다.',
     database?.engine === 'mysql'
       ? `MySQL용 EF6 데이터 공급자가 설치되어 있는지 확인하고, 새 연결에서 MySQL 서버(localhost:3306)와 데이터베이스 ${name}을 선택합니다. 연결 정보는 교사의 안내를 따릅니다.`
-  `새 연결에서 서버 이름은 .\\SQLEXPRESS, 인증은 SQL Server 인증, 사용자는 sa 입니다. 데이터베이스는 ${name} 입니다.`,
+      : `새 연결에서 서버 이름은 .\\SQLEXPRESS, 인증은 SQL Server 인증, 사용자는 sa 입니다. 데이터베이스는 ${name} 입니다.`,
     '포함할 테이블을 고르고 [마침]을 누릅니다. 이 안내는 문제마다 한 번만 표시됩니다.'
   ];
 }
