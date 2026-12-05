@@ -7,6 +7,7 @@ const { createDistribution, readDistribution, LIMITS } = require('../core/packag
 const { writeAtomic } = require('../core/atomic-file.cjs');
 const { workspaceBackupDirectory } = require('../core/workspace-files.cjs');
 const portableBackup = require('../core/portable-workspace-backup.cjs');
+const { cloneWorkspace } = require('../core/workspace-clone.cjs');
 const classtimeFile = require('../core/classtime-file.cjs');
 const { resolveSettings, isInternalSwing } = require('../core/workspace.cjs');
 const { isQuiz, quizIssue } = require('../core/quiz.cjs');
@@ -174,6 +175,17 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
   }
   const workspaceFilter = [{ name: 'ClassTime 워크스페이스', extensions: ['classworkspace'] }];
   const extension = target => target.toLowerCase().endsWith('.classworkspace') ? target : target + '.classworkspace';
+  ipcMain.handle('workspace:clone', (_event, payload) => portableOperation(async () => {
+    const source = requireFile();
+    const current = openWorkspace(source);
+    if (current.workspace.id !== payload?.workspaceId || current.revision !== payload?.revision) throw new Error('복제할 워크스페이스가 변경되었습니다. 다시 저장해 주세요.');
+    const selection = await dialog.showSaveDialog({ title: '수업만 복제할 새 워크스페이스 저장 위치',
+      defaultPath: path.basename(source, '.classworkspace') + '.copy.classworkspace', filters: workspaceFilter });
+    if (selection.canceled || !selection.filePath) return null;
+    if (requireFile() !== source) throw new Error('복제할 워크스페이스가 바뀌었습니다.');
+    const target = await cloneWorkspace(source, extension(selection.filePath), { workspaceId: payload.workspaceId, revision: payload.revision });
+    return openPath(target);
+  }));
   ipcMain.handle('workspace:backup-encrypted', (_event, payload) => portableOperation(async () => {
     const source = requireFile();
     const selection = await dialog.showSaveDialog({ title: '암호화 백업 저장', defaultPath: path.basename(source, '.classworkspace') + '.encrypted.classworkspace', filters: workspaceFilter });

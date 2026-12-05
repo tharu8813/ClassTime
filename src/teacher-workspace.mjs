@@ -894,6 +894,14 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       const destination = await api.invoke('workspace:backup-encrypted', { password });
       if (destination) toast(`암호화 백업 완료: ${destination}`, 'success');
     };
+    const cloneCurrent = () => withWorkspaceSwitch(async () => {
+      if (!state) return;
+      if (!await confirmAction('현재 수업을 새 워크스페이스로 복제할까요?', '복제 파일 저장 위치 선택', {
+        detail: '수업·문제·정답·테스트·라이브러리를 복제합니다. 학생 명단·제출·성적·배포 이력·복구 키와 이전 저장 이력은 제외합니다. 문제 설명과 교사 메모 등 직접 입력한 내용에 개인정보가 없는지 확인하세요.'
+      })) return;
+      const cloned = await api.invoke('workspace:clone', { workspaceId: state.workspace.id, revision: state.revision });
+      if (cloned) { setOpenedWorkspace(cloned); render(); toast('새 워크스페이스로 복제했습니다.', 'success'); }
+    });
     const importLegacy = async () => {
       await flushWorkspace();
       const imported = await api.invoke('workspace:import-legacy');
@@ -1020,7 +1028,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
     };
     const showHistory = async () => { ide?.showView('run'); await paintHistory({ flush: true, force: true }); };
     refreshHistory = () => { if (historyHost._redraw || ide) paintHistory(); };
-    controls.append(action('지금 저장', saveNow, 'button subtle'), action('별도 폴더에 백업', backup, 'button subtle'), action('암호화 백업 만들기', backupEncrypted, 'button subtle'),
+    controls.append(action('지금 저장', saveNow, 'button subtle'), action('별도 폴더에 백업', backup, 'button subtle'), action('암호화 백업 만들기', backupEncrypted, 'button subtle'), action('수업만 복제', cloneCurrent, 'button subtle'),
       action('기존 수업 이관', importLegacy, 'button subtle'), action('학생용 수업 파일 만들기', publish, 'button primary'),
       action('저장 이력 · 복원', showHistory, 'button subtle'));
     const settings = readIdeSettings();
@@ -1182,6 +1190,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           { label: '별도 폴더에 백업', run: backup },
           { label: '암호화 백업 만들기', run: backupEncrypted },
           { label: '암호화 백업 복원', run: restoreEncrypted },
+          { label: '수업만 복제…', run: cloneCurrent },
           { label: '기존 수업 이관', run: importLegacy },
           { separator: true },
           { label: '저장 이력 · 복원', run: showHistory }
