@@ -55,8 +55,8 @@
 여러 AI 서비스 중에서 고를 수 있습니다.
 
 - **CLI**: Claude Code, Codex, Gemini, GitHub Copilot — 각 CLI를 설치하고 터미널에서 로그인하면 그 계정의 사용량으로 동작합니다.
-- **계정 연동**: ChatGPT 요금제(공식 로그인), OpenRouter 무료 모델(교사 전용), 학교 Cloudflare Workers AI.
-- **API 키**: OpenAI, Anthropic(Claude), Google AI Studio(Gemini), Groq, DeepSeek, Grok(xAI), Mistral.
+- **계정 연동**: ChatGPT 요금제(공식 로그인), OpenRouter 무료 모델(만 18세 이상).
+- **API 키**: OpenAI, Anthropic(Claude), Google AI Studio(Gemini), Groq, DeepSeek, Grok(xAI), Mistral, 개인 Cloudflare Workers AI(Account ID + API Token).
 - **로컬**: ClassTime이 관리하는 내장 Ollama. 내 PC 성능을 분석해 알맞은 모델을 추천하고, 무료로 오프라인 실행합니다. 기존에 설치한 Ollama는 건드리지 않으며, 교사 PC·학교 서버 주소를 지정해 연결할 수도 있습니다.
 
 클리오 AI 설정은 상단의 공통 기본 AI 설정과 하단의 `CLI / 계정 연동 / API 키 / 로컬` 연결 탭으로 나뉘며, 서비스별로 무료 전용, 무료 할당량, 구독 및 유료 API를 표시합니다. ClassTime은 무료 모델을 유료 모델로 바꾸지 않습니다. 무료 할당량이 있는 API의 실제 과금은 공급자 계정의 결제 설정을 따릅니다. 자세한 연결 방법은 [클리오 AI 안내](docs/AI_ASSIST.md)를 보세요.

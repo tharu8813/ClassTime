@@ -128,6 +128,8 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
       return status;
     },
     onSettings: showSettings,
+    onStatus: next => { status = next; paintEmpty(); },
+    preferConnected: true,
     onPaint: (choice, provider) => {
       subtitle.textContent = provider.loggedIn
         ? `${provider.kind === 'oauth' ? 'ChatGPT 요금제 · ' : `${choice.providerName} · `}${choice.modelLabel}`

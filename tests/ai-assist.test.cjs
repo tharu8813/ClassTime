@@ -43,9 +43,15 @@ test('OpenRouter: 교사 계정의 키를 보호하고 무료 모델만 호출�
   await assert.rejects(reloaded.run({ ...target, model: 'openai/gpt-5' }, request), /무료 모델/);
   assert.equal(calls.length, 1);
 
-  const student = createAiService({ userData, safeStorage, role: 'student' });
-  assert.equal(student.status().providers.some(p => p.id === 'openrouter'), false);
-  await assert.rejects(student.openrouterLogin(), /교사용/);
+  const owner = 'student:11111111-1111-4111-8111-111111111111';
+  const studentKey = 'sk-or-v1-example-student-secret';
+  const student = createAiService({ userData, safeStorage, role: 'student', owner: () => owner, router: { signIn: async () => studentKey } });
+  assert.deepEqual(student.status().providers.map(p => p.id), teacher.status().providers.map(p => p.id));
+  assert.equal(student.status().providers.find(p => p.id === 'openrouter').loggedIn, false);
+  await assert.rejects(student.openrouterLogin(), /만 18세/);
+  assert.equal((await student.openrouterLogin({ adultConfirmed: true })).providers.find(p => p.id === 'openrouter').loggedIn, true);
+  assert.equal(student.resolve({ provider: 'openrouter' }).owner, owner);
+  assert.equal(createAiService({ userData, safeStorage, role: 'student', owner: () => owner }).status().providers.find(p => p.id === 'openrouter').loggedIn, true);
 });
 
 const codeProblem = {
@@ -181,8 +187,11 @@ test('AI 계정: 학생은 열린 학습 파일의 자기 프로필에만 계정
   assert.equal(service.status().owner, null);
   await assert.rejects(service.login({ provider: 'openai', apiKey: 'sk-example-student-api-secret' }), /수업 파일을 열고/);
   who = 'student:11111111-1111-4111-8111-111111111111';
-  assert.equal(service.status().providers.some(provider => provider.id === 'gemini'), false);
-  await assert.rejects(service.login({ provider: 'gemini', apiKey: 'AIzaSy-example-account-secret' }), /지원하지 않는/);
+  assert.equal(service.status().providers.some(provider => provider.id === 'gemini'), true);
+  await assert.rejects(service.login({ provider: 'gemini', apiKey: 'AIzaSy-example-account-secret' }), /만 18세/);
+  await service.login({ provider: 'gemini', apiKey: 'AIzaSy-example-account-secret', adultConfirmed: true });
+  assert.equal(service.status().providers.find(p => p.id === 'gemini').loggedIn, true);
+  assert.equal(service.resolve({ provider: 'gemini' }).owner, who);
   await service.login({ provider: 'openai', apiKey: 'sk-example-student-api-secret' });
   await service.setPreferences({ provider: 'openai' });
   assert.equal(service.resolve().owner, who);
@@ -623,4 +632,31 @@ test('a tool-only response does not try to parse empty assistant text as structu
   });
   assert.equal(result.json, null);
   assert.deepEqual(result.toolCalls, [{ id: 'call-1', name: 'lookup_example', arguments: '{"language":"python"}' }]);
+});
+
+
+test('Groq는 현재 권장 모델과 제한된 max_completion_tokens를 사용하며 비채팅 모델을 제외한다', async () => {
+  const providers = require('../core/ai/providers.cjs');
+  let params;
+  const clients = { groq: () => ({
+    chat: { completions: { create: async value => { params = value; return { choices: [{ message: { content: '{"hint":"ok"}' } }] }; } } },
+    models: { list: async function* () { yield { id: 'openai/gpt-oss-20b' }; yield { id: 'whisper-large-v3' }; yield { id: 'openai/gpt-oss-safeguard-20b' }; yield { id: 'old', active: false }; } }
+  }) };
+  const model = providers.PROVIDERS.groq.defaultModel;
+  assert.equal(model, 'openai/gpt-oss-20b');
+  assert.deepEqual(await providers.listModels({ provider: 'groq', apiKey: 'test', clients }), [model]);
+  assert.deepEqual((await providers.complete({ provider: 'groq', apiKey: 'test', model, system: 'help', messages: [], schema: { type: 'object' }, maxTokens: 32000, clients })).json, { hint: 'ok' });
+  assert.equal(params.max_completion_tokens, 8192);
+  assert.equal(Object.hasOwn(params, 'max_tokens'), false);
+});
+
+test('Mistral Free의 결제 제한과 사용 가능한 채팅 모델을 구분한다', async () => {
+  const providers = require('../core/ai/providers.cjs');
+  assert.equal(providers.PROVIDERS.mistral.free, 'paid');
+  assert.match(providers.friendlyError('mistral', { status: 402 }).message, /Free.*Chat API/);
+  const models = await providers.listModels({ provider: 'mistral', apiKey: 'test', clients: { mistral: () => ({ models: { list: async function* () {
+    yield { id: 'mistral-small-latest', capabilities: { completion_chat: true } };
+    yield { id: 'non-chat', capabilities: { completion_chat: false } };
+  } } }) } });
+  assert.deepEqual(models, ['mistral-small-latest']);
 });

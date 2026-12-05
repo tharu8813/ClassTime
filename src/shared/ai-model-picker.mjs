@@ -13,9 +13,9 @@ const EFFORT_HINTS = { low: '가장 빠름', medium: '빠르고 무난함', high
 const shortEffort = label => String(label).split(/\s*[·(]/)[0].trim();
 
 export function createAiModelPicker({
-  initialStatus = null, onRemember, onSettings = () => {}, onPaint = () => {}, preferConnected = false
+  initialStatus = null, onRemember, onSettings = () => {}, onPaint = () => {}, onStatus = () => {}, preferConnected = false
 }) {
-  let status = initialStatus, disabled = false;
+  let status = initialStatus, disabled = false, disposed = false, refreshVersion = 0;
   const choice = { provider: '', model: '', effort: 'high', modelLabel: '', effortLabel: '', effortShort: '' };
   const root = el('div', 'aia-picker');
   const button = el('button', 'aia-chip');
@@ -86,8 +86,10 @@ export function createAiModelPicker({
 
   async function remember(change) {
     try {
+      refreshVersion++;
       status = await onRemember(change);
       paint();
+      onStatus(status);
     } catch (error) {
       toast(String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 'error');
     }
@@ -105,14 +107,10 @@ export function createAiModelPicker({
     const provider = status.providers.find(item => item.id === choice.provider);
     const services = el('div', 'aia-menu-section');
     services.append(el('p', 'aia-menu-title', 'AI 서비스'));
-    for (const service of status.providers) {
+    for (const service of [...status.providers].sort((a, b) => Number(b.loggedIn) - Number(a.loggedIn))) {
       services.append(item(SHORT[service.id] || service.label, {
         checked: service.id === choice.provider,
-        hint: service.kind === 'managed' ? '학교 AI 서버로 사용'
-          : service.id === 'openrouter' ? '무료 모델로 사용'
-            : service.kind === 'oauth' ? '내 ChatGPT 구독으로 사용'
-              : service.kind === 'cli' ? '설치된 CLI로 사용'
-                : 'Google AI Studio API 키로 사용',
+        hint: ({ cloudflare: 'Cloudflare 개인 API Token · 무료 할당량', groq: 'GroqCloud API 키 · 무료 할당량', mistral: 'Mistral API 키 · API 사용 요금제 필요', gemini: 'Google AI Studio API 키', openai: 'OpenAI API 키', anthropic: 'Anthropic Claude API 키', deepseek: 'DeepSeek API 키', grok: 'xAI API 키', ollama: '내 PC 또는 연결한 Ollama 서버', openrouter: '무료 모델로 사용', chatgpt: '내 ChatGPT 구독으로 사용' })[service.id] || (service.kind === 'cli' ? '설치된 CLI로 사용' : `${service.label} API 키로 사용`),
         badge: service.loggedIn ? '' : '연결 필요',
         onPick: () => {
           if (!service.loggedIn) { close(); onSettings(); return; }
@@ -183,8 +181,15 @@ export function createAiModelPicker({
     menu.replaceChildren(...children);
   }
 
-  function open() {
-    if (!status || disabled) return;
+  async function open() {
+    if (disabled || disposed) return;
+    const version = ++refreshVersion;
+    try {
+      const fresh = await api.invoke('ai:status');
+      if (disposed || disabled || version !== refreshVersion) return;
+      if (fresh?.providers) { status = fresh; paint(); onStatus(fresh); }
+    } catch { /* Keep the previous state if the refresh fails. */ }
+    if (!status || disabled || disposed || version !== refreshVersion) return;
     paintMenu();
     menu.hidden = false;
     button.setAttribute('aria-expanded', 'true');
@@ -215,9 +220,9 @@ export function createAiModelPicker({
     element: root,
     button,
     choice,
-    setStatus(value) { status = value; paint(); },
+    setStatus(value) { refreshVersion++; status = value; paint(); },
     setDisabled(value) { disabled = !!value; button.disabled = disabled; if (disabled) close(); },
     close,
-    dispose() { globalThis.removeEventListener?.('pointerdown', outside, true); }
+    dispose() { disposed = true; refreshVersion++; globalThis.removeEventListener?.('pointerdown', outside, true); }
   };
 }

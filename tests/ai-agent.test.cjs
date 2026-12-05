@@ -498,15 +498,17 @@ test('교사 IPC는 변경 적용 확인을 기다리고, 응답 없는 모델�
   sender.send = (_channel, event) => sender.emit(event.type, event);
   const handlers = new Map();
   registerAiHandlers({ handle: (channel, handler) => handlers.set(channel, handler) }, {
-    userData: dir, role: 'teacher', getMainWindow: () => ({ webContents: sender }),
-    workersAi: { endpoint: 'https://example.invalid/ai', key: 'test' }
+    userData: dir, role: 'teacher', getMainWindow: () => ({ webContents: sender })
   });
   const invoke = (channel, payload) => handlers.get(`ai:agent-${channel}`)({ sender }, payload);
   const request = { workspace: w, message: '새 문제', mode: 'always', provider: 'cloudflare' };
   const action = act('create_problem', { lessonId, data: { title: '새 문제' } });
-  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({
-    text: JSON.stringify({ message: '문제를 추가했습니다.', done: true, actions: [action] })
-  })));
+  const response = value => Response.json({ choices: [{ message: { content: JSON.stringify(value) }, finish_reason: 'stop' }] });
+  const fetch = t.mock.method(globalThis, 'fetch', async url => {
+    if (String(url).includes('/models/search')) return Response.json({ success: true, result: [{ name: '@cf/openai/gpt-oss-20b' }] });
+    return response({ message: '문제를 추가했습니다.', done: true, actions: [action] });
+  });
+  await handlers.get('ai:login')({ sender }, { provider: 'cloudflare', accountId: 'a'.repeat(32), apiKey: 'test-token-'.repeat(4) });
   const checkpoint = once(sender, 'workspace');
   const completed = invoke('send', request);
   const [change] = await checkpoint;
@@ -522,21 +524,17 @@ test('교사 IPC는 변경 적용 확인을 기다리고, 응답 없는 모델�
   const stalled = invoke('send', request);
   invoke('cancel');
   await assert.rejects(stalled, /취소/);
-  fetch.mock.mockImplementation(async () => new Response(JSON.stringify({
-    text: JSON.stringify({ message: '확인했습니다.', done: true, actions: [] })
-  })));
+  fetch.mock.mockImplementation(async () => response({ message: '확인했습니다.', done: true, actions: [] }));
   assert.equal((await invoke('send', request)).reply, '확인했습니다.');
   let resolveModel, issued = 0;
   fetch.mock.mockImplementation((_url, options) => {
     if (issued++ === 0) return new Promise(resolve => { resolveModel = resolve; });
     assert.match(JSON.parse(options.body).messages.at(-1).content, /수업 이름만 알려 줘/);
-    return Promise.resolve(new Response(JSON.stringify({
-      text: JSON.stringify({ message: '수업 이름을 확인했습니다.', done: true, actions: [] })
-    })));
+    return Promise.resolve(response({ message: '수업 이름을 확인했습니다.', done: true, actions: [] }));
   });
   const steered = invoke('send', request);
   assert.equal(invoke('steer', { workspaceId: w.id, text: '수업 이름만 알려 줘' }), true);
-  resolveModel(new Response(JSON.stringify({ text: JSON.stringify({ done: true, actions: [action] }) })));
+  resolveModel(response({ done: true, actions: [action] }));
   assert.equal((await steered).changes.length, 0);
   assert.equal(issued, 2);
   const [saved] = invoke('sessions');

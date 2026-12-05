@@ -1,51 +1,65 @@
 'use strict';
 
-const MODEL = 'classroom';
-
-function readConfig(endpoint, key) {
-  try {
-    const url = new URL(endpoint);
-    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash ||
-      url.pathname !== '/ai' || !/^[a-f0-9]{64}$/.test(key || '')) return null;
-    return { endpoint: url.href, key };
-  } catch { return null; }
+const MODEL = '@cf/openai/gpt-oss-20b';
+const validAccountId = value => typeof value === 'string' && /^[a-f0-9]{32}$/i.test(value);
+const validModel = value => typeof value === 'string' && /^@cf\/[a-z0-9._-]+\/[a-z0-9._-]+$/i.test(value) && value.length <= 150;
+function base(accountId) {
+  if (!validAccountId(accountId)) throw new Error('Cloudflare Account ID가 올바르지 않습니다.');
+  return 'https://api.cloudflare.com/client/v4/accounts/' + accountId + '/ai';
 }
-
-async function complete(config, { system, messages, schema, maxTokens = 4096, signal, onText }, fetchImpl = fetch) {
-  const controller = new AbortController();
-  const streaming = typeof onText === 'function';
-  const requestSignal = AbortSignal.any([controller.signal, AbortSignal.timeout(120000), ...(signal ? [signal] : [])]);
-  const response = await fetchImpl(config.endpoint, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${config.key}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ messages: [{ role: 'system', content: system }, ...messages], schema, maxTokens,
-      ...(streaming ? { stream: true } : {}) }),
-    redirect: 'error',
-    signal: requestSignal
-  });
-  if (!response.ok) {
-    const error = new Error('학교 AI 서버가 요청을 처리하지 못했습니다.');
-    error.status = response.status;
-    throw error;
+function headers(apiKey) {
+  if (typeof apiKey !== 'string' || !apiKey || /\s/.test(apiKey)) throw new Error('Cloudflare API Token을 확인하세요.');
+  return { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' };
+}
+function fail(status, message) {
+  const error = new Error(message); error.status = status; throw error;
+}
+async function listModels({ accountId, apiKey }, fetchImpl = fetch) {
+  const ids = new Set();
+  for (let page = 1; page <= 10; page++) {
+    const url = base(accountId) + '/models/search?task=Text%20Generation&per_page=100&page=' + page;
+    const response = await fetchImpl(url, { headers: headers(apiKey), redirect: 'error', signal: AbortSignal.timeout(15000) });
+    if (!response.ok) fail(response.status, 'Cloudflare 모델 목록 조회 실패');
+    const data = await response.json();
+    if (data.success !== true || !Array.isArray(data.result)) fail(400, 'Cloudflare 모델 목록 응답 오류');
+    for (const item of data.result) if (validModel(item.name) && !/(guard|embedding|rerank|vision|moderation)/i.test(item.name)) ids.add(item.name);
+    if (data.result.length < 100) break;
   }
-  let text = '', model = MODEL;
+  if (!ids.size) fail(400, '사용 가능한 텍스트 모델이 없습니다. Workers AI 권한을 확인하세요.');
+  return [...ids];
+}
+async function complete({ accountId, apiKey, model, system, messages, schema, maxTokens = 4096, signal, onText, onStreamStart }, fetchImpl = fetch) {
+  if (!validModel(model)) throw new Error('Cloudflare 모델 ID가 올바르지 않습니다.');
+  const streaming = typeof onText === 'function';
+  const controller = new AbortController();
+  const requestSignal = AbortSignal.any([controller.signal, AbortSignal.timeout(120000), ...(signal ? [signal] : [])]);
+  const instruction = schema ? system + '\n\nReturn exactly one JSON object matching this schema, no Markdown fences:\n' + JSON.stringify(schema) : system;
+  const response = await fetchImpl(base(accountId) + '/v1/chat/completions', {
+    method: 'POST', headers: headers(apiKey), redirect: 'error', signal: requestSignal,
+    body: JSON.stringify({ model, messages: [{ role: 'system', content: instruction }, ...messages], max_tokens: Math.min(Math.max(Number(maxTokens) || 4096, 1), 4096), stream: streaming })
+  });
+  if (!response.ok) fail(response.status, 'Cloudflare Workers AI 요청 실패');
+  let text = '', modelName = model, finish = '';
   if (streaming && response.headers.get('Content-Type')?.startsWith('text/event-stream')) {
     const { Stream } = require('openai/core/streaming');
     for await (const event of Stream.fromSSEResponse(response, controller)) {
-      const delta = event.response ?? event.choices?.[0]?.delta?.content;
-      if (typeof delta === 'string' && delta) { text += delta; onText(text); }
+      onStreamStart?.(); onStreamStart = null;
+      const choice = event.choices?.[0];
+      if (typeof choice?.delta?.content === 'string') { text += choice.delta.content; onText(text); }
+      if (choice?.finish_reason) finish = choice.finish_reason;
+      modelName = event.model || modelName;
     }
-    requestSignal.throwIfAborted();
   } else {
-    // Workers already deployed with the JSON-only contract still answer the same request.
-    ({ text, model } = await response.json());
+    const data = await response.json();
+    text = data.choices?.[0]?.message?.content;
+    finish = data.choices?.[0]?.finish_reason;
+    modelName = data.model || model;
+    if (streaming && typeof text === 'string') onText(text);
   }
-  if (typeof text !== 'string') throw new Error('학교 AI 서버의 응답 형식이 올바르지 않습니다.');
-  let json = null;
-  if (schema) {
-    try { json = JSON.parse(text); } catch { throw new Error('AI 응답을 읽을 수 없습니다. 요청을 더 작게 나누어 보세요.'); }
-  }
-  return { text, json, model, refused: false };
+  requestSignal.throwIfAborted();
+  if (typeof text !== 'string' || !text.trim()) throw new Error('Cloudflare AI 응답이 비어 있습니다.');
+  if (schema && finish === 'length') throw new Error('AI 응답이 너무 길어 중간에 끊겼습니다.');
+  const json = schema ? require('./providers.cjs').parseJson(text) : null;
+  return { text, json, model: modelName, refused: false, toolCalls: [] };
 }
-
-module.exports = { MODEL, readConfig, complete };
+module.exports = { MODEL, validAccountId, validModel, listModels, complete };

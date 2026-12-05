@@ -34,7 +34,7 @@ test('앱 설정은 입력 검증·실시간 변경 통지·프로필별 초기�
       efforts: [['medium', '중간']],
       providers: [
         { id: 'codex-cli', label: 'Codex CLI', kind: 'cli', category: 'cli', loggedIn: true, models: [['default', '기본 모델']] },
-        { id: 'cloudflare', label: 'Cloudflare Workers AI', kind: 'managed', category: 'account', loggedIn: true, models: [['school', '학교 모델']] }
+        { id: 'cloudflare', label: 'Cloudflare Workers AI', kind: 'key', category: 'key', loggedIn: true, models: [['@cf/openai/gpt-oss-20b', 'GPT-OSS 20B']] }
       ]
     };
     if (channel === 'run:cache-size') return { bytes: 2048 };
@@ -104,10 +104,11 @@ test('앱 설정은 입력 검증·실시간 변경 통지·프로필별 초기�
   assert.equal(aiTabs.children[1].focused, true);
   assert.equal(aiPanel.attributes['aria-labelledby'], aiTabs.children[1].id);
   assert.ok(aiPanel.find(node => node.textContent === '계정 연동 AI'));
-  assert.ok(aiPanel.find(node => node.textContent === 'Cloudflare Workers AI'));
+  assert.equal(aiPanel.find(node => node.textContent === 'Cloudflare Workers AI'), undefined);
   assert.equal(aiPanel.find(node => node.textContent === 'Codex CLI'), undefined);
   await click(aiSection, 'API 키');
   assert.ok(aiPanel.find(node => node.textContent === 'API 키 AI'));
+  assert.ok(aiPanel.find(node => node.textContent === 'Cloudflare Workers AI'));
   await click(aiSection, '로컬');
   assert.ok(aiPanel.find(node => node.textContent === '로컬 AI (Ollama)'));
   assert.equal(defaults.hidden, false);

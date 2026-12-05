@@ -69,6 +69,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     },
     onSettings: () => openAppSettings({ role: 'student', focus: 'ai' })
       ?.addEventListener('close', () => refreshPickerStatus(), { once: true }),
+    onStatus: next => { status = next; updateSend(); },
     preferConnected: true
   });
   let acceptedConsent = null;
