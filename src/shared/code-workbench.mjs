@@ -14,6 +14,10 @@ import { createSourceDefinitionLookup } from './source-definitions.mjs';
 
 const languages = { java: 'java', python: 'python', c: 'c', cpp: 'cpp', csharp: 'csharp' };
 const formattable = new Set(['java', 'c', 'cpp', 'csharp']);
+function fileLanguage(file, projectLanguage) {
+  const ext = file.path.split('.').at(-1).toLowerCase();
+  return ({ java: 'java', cs: 'csharp', py: 'python', c: 'c', h: 'c', cpp: 'cpp', hpp: 'cpp', cc: 'cpp', xml: 'xml', resx: 'xml', config: 'xml', csproj: 'xml', settings: 'xml', edmx: 'xml', json: 'json', sql: 'sql', md: 'markdown', txt: 'plaintext', properties: 'plaintext', sln: 'plaintext' })[ext] || projectLanguage;
+}
 let nextJavaProjectId = 0;
 export { renderMarkdown } from './markdown.mjs';
 // `shell` is an optional IDE frame (src/shared/ide-shell.mjs). With it, file tabs, the
@@ -113,11 +117,11 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   function activateLanguageService() {
     const model = selected && models.get(selected.id);
     if (!model) return;
-    if (javaProject && isJavaAnalysisVisible()) javaLsp.open(model, state => {
+    if (javaProject && selected.path.endsWith('.java') && isJavaAnalysisVisible()) javaLsp.open(model, state => {
       shell?.setStatus?.('language', state?.ready ? 'Java 자동완성 연결됨' : '기본 Java 자동완성',
         { side: 'right', tone: state?.ready ? 'ok' : '' });
     }, javaProject, selected.path);
-    if (language === 'csharp' && csharpLsp) csharpLsp.open(model, libraries, nugetPackages, state => {
+    if (language === 'csharp' && selected.path.endsWith('.cs') && csharpLsp) csharpLsp.open(model, libraries, nugetPackages, state => {
       shell?.setStatus?.('language', state?.ready ? 'C# Roslyn 자동완성 연결됨' : `기본 C# 자동완성 · ${(state?.reason || 'Roslyn을 사용할 수 없음').slice(0, 100)}`,
         { side: 'right', tone: state?.ready ? 'ok' : 'warn' });
     }, csharpTargetFramework);
@@ -134,12 +138,13 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   function scheduleView() { clearTimeout(viewTimer); viewTimer = setTimeout(saveView, 300); }
   function sourceDiagnostics(file) {
     const model = models.get(file.id);
-    const warnings = language === 'java' ? javaFileWarnings(file) : [];
+    const fileLang = fileLanguage(file, language);
+    const warnings = fileLang === 'java' ? javaFileWarnings(file) : [];
     monaco.editor.setModelMarkers(model, 'classtime-source-name', warnings.map(warning => ({
       severity: monaco.MarkerSeverity?.Warning || 4, message: warning.message, startLineNumber: warning.lineNumber,
       endLineNumber: warning.lineNumber, startColumn: 1, endColumn: 1000
     })));
-    monaco.editor.setModelMarkers(model, 'classtime-syntax', syntaxDiagnostics(model.getValue(), language).map(item => ({
+    monaco.editor.setModelMarkers(model, 'classtime-syntax', (Object.hasOwn(languages, fileLang) ? syntaxDiagnostics(model.getValue(), fileLang) : []).map(item => ({
       severity: monaco.MarkerSeverity?.Error || 8, message: item.message, startLineNumber: item.lineNumber,
       startColumn: item.column, endLineNumber: item.endLineNumber, endColumn: item.endColumn
     })));
@@ -171,7 +176,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   }
   function modelFor(file) {
     if (!models.has(file.id)) {
-      const model = monaco.editor.createModel(file.content, languages[language] || monacoLanguageId(language));
+      const model = monaco.editor.createModel(file.content, fileLanguage(file, language));
       models.set(file.id, model);
       disposables.push(model.onDidChangeContent(() => {
         file.content = model.getValue(); sourceDiagnostics(file);
@@ -359,7 +364,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     if (file) openFileTab(file);
   }
   function format() {
-    if (studentLocked || !selected || (!editable && selected.readOnly) || !formattable.has(language)) return;
+    if (studentLocked || !selected || (!editable && selected.readOnly) || !formattable.has(language) || fileLanguage(selected, language) !== language) return;
     const model = editor.getModel(), original = model.getValue();
     const formatted = formatJava(original, resolveEditorStyle(settings, language).tabSize);
     if (original === formatted) return;

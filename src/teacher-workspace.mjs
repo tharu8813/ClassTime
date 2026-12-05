@@ -1309,7 +1309,26 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           if (!active()) return; await flushWorkspace(); if (!active()) return;
           problem.files = problem.files.filter(item => item !== file); if (problem.referenceCode) delete problem.referenceCode[file.id]; changed(); render();
         }, 'button subtle compact');
-        toolbar.append(rename, remove);
+        const removeFolder = action(problemLanguage === 'java' ? '빈 패키지 삭제' : '빈 폴더 삭제', async () => {
+          const folder = treeState.folder;
+          if (!folder || !problem.projectFolders?.includes(folder)) { toast('직접 추가한 빈 폴더를 선택하세요.', 'info'); return; }
+          if (problem.files.some(file => file.path.toLowerCase().startsWith(folder.toLowerCase() + '/')) || problem.projectFolders.some(path => path.toLowerCase().startsWith(folder.toLowerCase() + '/'))) { toast('비어 있는 폴더만 삭제할 수 있습니다.', 'info'); return; }
+          if (!await confirmAction('빈 폴더를 삭제할까요?', '폴더 삭제', { detail: folder }) || !active()) return;
+          problem.projectFolders = problem.projectFolders.filter(path => path !== folder); treeState.folder = ''; changed(); render();
+        }, 'button subtle compact');
+        toolbar.append(rename, remove, removeFolder);
+        if (problemLanguage === 'csharp' && problem.externalIde?.enabled && problem.externalIde.csharp?.projectType !== 'console') toolbar.append(action('화면 폼 추가', async () => {
+          const name = await askSourcePath('화면 폼 추가', 'Form2.cs');
+          if (!name || !active()) return;
+          const path = folderPrefix() + name;
+          if (!path.endsWith('.cs')) { toast('폼 이름은 .cs로 끝나야 합니다.', 'error'); return; }
+          classSource('csharp', path, problem.externalIde.projectName || '');
+          const stem = path.slice(0, -3), targets = [path, stem + '.Designer.cs', stem + '.resx'];
+          if (problem.files.length + 3 > 100 || targets.some(path => !canAddProjectPath(path, problem.files, problem.projectFolders))) { toast('파일 수 제한 또는 중복 파일 경로를 확인하세요.', 'error'); return; }
+          const form = await api.invoke('workspace:project-template', { title: problem.title, projectName: problem.externalIde.projectName, projectType: 'windows-forms', formPath: path });
+          if (!active() || form.files.some(file => !canAddProjectPath(file.path, problem.files, problem.projectFolders)) || problem.files.length + form.files.length > 100) return;
+          problem.files.push(...form.files.map(file => ({ ...file, id: crypto.randomUUID(), readOnly: false }))); changed(); render(); showSection('code'); workbench?.selectFile(problem.files.find(file => file.path === path)); ide.showView('project');
+        }, 'button subtle compact', 'plus'));
         projectView.append(toolbar, context, tree);
         projectTreeView = createProjectTree(tree, { title: problem.externalIde?.projectName || problem.title, language: problemLanguage, files: problem.files, folders: problem.projectFolders,
           selectedFolder: treeState.folder, folderOpen: treeState.expanded, onFolder: path => { treeState.folder = path; context.textContent = '추가 위치: ' + (path || '프로젝트 루트'); }, onFile: openProjectFile });

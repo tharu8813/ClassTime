@@ -82,7 +82,7 @@ export function createProjectTree(host, { title, language, files, folders, onFil
 }
 const identifier = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 const csharpIdentifier = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const reserved = new Set('class public private protected internal static void int string namespace package import using new return if else for while switch case default null true false abstract final sealed interface enum struct extends implements this super base main'.split(' '));
+const reserved = new Set('class public private protected internal static void int string namespace package import using new return if else for while switch case default null true false abstract final sealed interface enum struct extends implements this super base'.split(' '));
 export function classSource(language, path, namespace = '') {
   const parts = path.split('/'), filename = parts.pop(), ext = language === 'java' ? '.java' : '.cs';
   if (!filename.endsWith(ext)) throw new Error('클래스 파일 확장자가 올바르지 않습니다.');

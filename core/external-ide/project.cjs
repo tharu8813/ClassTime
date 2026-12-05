@@ -202,9 +202,9 @@ using System.Runtime.InteropServices;
   };
 }
 
-function visualStudioProject({ name, framework, sources, libraries, nugetPackages = [], seed, projectType = 'windows-forms' }) {
+function visualStudioProject({ name, framework, sources, libraries, nugetPackages = [], seed, projectType = 'windows-forms', explicitType = false, folders = [] }) {
   // Teacher files win; the standard WinForms template fills in whatever is missing.
-  const byPath = new Map(Object.entries(csharpDefaults(name, framework, projectType)).map(([p, content]) => [p.toLowerCase(), { path: p, content }]));
+  const byPath = new Map(Object.entries(explicitType && sources.length ? {} : csharpDefaults(name, framework, projectType)).map(([p, content]) => [p.toLowerCase(), { path: p, content }]));
   for (const source of sources) byPath.set(source.path.toLowerCase(), { path: source.path, content: source.content });
   const items = [...byPath.values()].sort((a, b) => a.path.localeCompare(b.path));
   const has = p => byPath.has(p.toLowerCase());
@@ -258,7 +258,7 @@ ${libraries.map(lib => `    <Reference Include="${xml(path.posix.basename(lib.na
   </ItemGroup>
 ${nugetPackages.length ? `  <ItemGroup>\n${nugetPackages.map(pkg => `    <PackageReference Include="${xml(pkg.id)}" Version="${xml(pkg.version)}" />`).join('\n')}\n  </ItemGroup>\n` : ''}  <ItemGroup>
 ${compile.join('\n')}
-  </ItemGroup>${embedded.length ? `\n  <ItemGroup>\n${embedded.join('\n')}\n  </ItemGroup>` : ''}${none.length ? `\n  <ItemGroup>\n${none.join('\n')}\n  </ItemGroup>` : ''}
+  </ItemGroup>${folders.length ? `\n  <ItemGroup>\n${folders.map(folder => `    <Folder Include="${xml(win(folder))}\\" />`).join('\n')}\n  </ItemGroup>` : ''}${embedded.length ? `\n  <ItemGroup>\n${embedded.join('\n')}\n  </ItemGroup>` : ''}${none.length ? `\n  <ItemGroup>\n${none.join('\n')}\n  </ItemGroup>` : ''}
   <Import Project="$(MSBuildToolsPath)\\Microsoft.CSharp.targets" />
 </Project>
 `;
@@ -313,7 +313,7 @@ function buildProject({ workspace, lesson, problem, sources }) {
   if (language === 'csharp') {
     const libraries = (problem.libraryIds || []).map(id => workspace.libraries.find(lib => lib.id === id)).filter(lib => lib && /\.dll$/i.test(lib.name));
     return { ...visualStudioProject({ name, framework: options.csharp?.framework ?? EXTERNAL_IDE_DEFAULTS.csharp.framework,
-      projectType: options.csharp?.projectType || 'windows-forms', sources, libraries, nugetPackages: problem.nugetPackages || [], seed: `${workspace.id}:${problem.id}` }), directories: (problem.projectFolders || []).map(folder => `${name}/${folder}`) };
+      projectType: options.csharp?.projectType || 'windows-forms', explicitType: !!options.csharp?.projectType, folders: problem.projectFolders || [], sources, libraries, nugetPackages: problem.nugetPackages || [], seed: `${workspace.id}:${problem.id}` }), directories: (problem.projectFolders || []).map(folder => `${name}/${folder}`) };
   }
   throw new Error('외부 IDE 풀이는 Java와 C# 문제만 지원합니다.');
 }

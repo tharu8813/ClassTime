@@ -22,7 +22,7 @@ const OPS = Object.freeze({
 });
 const LIMITS = Object.freeze({ steps: 16, actionsPerStep: 10, message: 8000, history: 20, readChars: 60000, questions: 4, guidance: 5, guidanceChars: 2000 });
 const PROBLEM_KEYS = ['title', 'description', 'type', 'points', 'settings', 'learningObjectives', 'difficulty', 'examples',
-  'hint', 'teacherNotes', 'aiHelp', 'tests', 'files', 'quiz', 'referenceCode', 'externalIde'];
+  'hint', 'teacherNotes', 'aiHelp', 'tests', 'files', 'projectFolders', 'quiz', 'referenceCode', 'externalIde'];
 const STARTERS = {
   java: ['Main.java', 'public class Main {\n    public static void main(String[] args) {\n    }\n}\n'],
   python: ['main.py', 'def main():\n    pass\n\n\nif __name__ == "__main__":\n    main()\n'],

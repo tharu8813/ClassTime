@@ -449,3 +449,11 @@ test('C# 콘솔 템플릿에는 화면 기본 파일이나 WinExe가 없으며 �
   assert.throws(() => normalizeExternalIde({ csharp: { projectType: 'unknown' } }), /Visual Studio/);
   cs.projectFolders = ['../outside']; assert.throws(() => normalizeWorkspace(ws), /프로젝트 폴더/);
 });
+
+
+test('명시적인 C# 프로젝트는 교사가 정한 실제 파일을 사용하고 삭제한 기본 파일을 되살리지 않는다', () => {
+  const { ws, lesson, cs } = sample({ csharpIde: { csharp: { projectType: 'windows-forms' } }, csharpFiles: [{ id: 'only', path: 'Program.cs', content: 'class Program {}', readOnly: false }] });
+  const project = buildProject({ workspace: ws, lesson, problem: cs, sources: cs.files });
+  assert.ok(file(project, 'MemberApp/Program.cs'));
+  assert.equal(file(project, 'MemberApp/Form1.cs'), undefined);
+});
