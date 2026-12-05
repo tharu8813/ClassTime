@@ -360,7 +360,7 @@ test('외부 IDE 화면: 교사 설정과 미리보기, 학생 화면 잠금·�
   assert.equal(problem.externalIde.enabled, true); assert.equal(problem.settings.language, 'java', '외부 IDE를 켜면 현재 언어를 고정');
   assert.ok(labels().includes('Java 버전 (준수 수준)')); assert.ok(labels().includes('사용할 DB'));
   assert.ok(!labels().includes('IDE · 언어'));
-  assert.ok(host.all(n => n.className === 'external-ide-assignment' && /Eclipse/.test(n.textContent)).length);
+  assert.ok(host.all(n => n.className.split(/\s+/).includes('external-ide-assignment') && /Eclipse/.test(n.textContent)).length);
   const unsupported = new Element('div'), python = { settings: { language: 'python' } };
   renderExternalIdeOptions(unsupported, python, { language: 'python', changed: () => assert.fail('지원하지 않는 언어는 변경하지 않음'), rerender: () => {}, preview: async () => ({}) });
   const unsupportedToggle = unsupported.all(n => n.tag === 'input' && n.type === 'checkbox')[0];
@@ -369,7 +369,7 @@ test('외부 IDE 화면: 교사 설정과 미리보기, 학생 화면 잠금·�
   assert.equal(python.settings.language, 'python'); assert.equal(python.externalIde, undefined);
   problem.settings.language = 'csharp'; draw();
   assert.ok(!labels().includes('IDE · 언어'));
-  assert.ok(host.all(n => n.className === 'external-ide-assignment' && /Visual Studio/.test(n.textContent)).length);
+  assert.ok(host.all(n => n.className.split(/\s+/).includes('external-ide-assignment') && /Visual Studio/.test(n.textContent)).length);
   assert.ok(labels().includes('.NET Framework')); assert.ok(labels().includes('EF 모델'));
   const dbSelect = host.all(n => n.tag === 'select').find(s => s.children.some(o => o.value === 'mssql'));
   dbSelect.value = 'mssql'; dbSelect.dispatchEvent(new Event('change'));
