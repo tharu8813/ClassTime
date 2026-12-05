@@ -49,7 +49,7 @@ function sourcePath(name, files, javaPackage) {
 
 const MAX_SOURCE_LINKS = 500;
 export function stackTraceLinks(text, language, files = [], { build = false } = {}) {
-  const runtime = language === 'csharp' ? /^[ \t]*at[ \t]+[^\r\n]+?[ \t]+in[ \t]+(([^ \r\n][^\r\n]*?\.cs):line[ \t]+(\d+))(?=[ \t]*\r?$)/gm
+  const runtime = language === 'csharp' ? /^[ \t]*at[ \t]+[^\r\n]+?[ \t]+in[ \t]+(([^ \r\n][^\r\n]*?\.cs):line[ \t]+(\d+))(?=[ \t]*\r?$)/gim
     : language === 'java' ? /^[ \t]*at[ \t]+([^\s(]+)\((([^():\r\n]+\.java):(\d+))\)/gm
     : language === 'python' ? /^[ \t]*File "([^"\r\n]+)", line (\d+)(?=,|\r?$)/gm : null;
   const compile = language === 'csharp' ? /^[ \t]*(([^\r\n]+?\.cs)\((\d+),(\d+)\)):[ \t]*(?:error|warning)\b/gim
