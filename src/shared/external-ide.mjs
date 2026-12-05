@@ -155,12 +155,14 @@ export function renderExternalIdePanel(host, { problem, language, open, disabled
   box.append(el('h4', '', `${ide}에서 풀기`),
     el('p', 'small-muted', `이 문제는 ${ide}에서 풉니다.${problem.externalIde.editInClassTime ? ' ClassTime 편집기로도 수정할 수 있습니다.' : ' ClassTime 편집기는 읽기 전용입니다.'}`));
   const result = el('div', 'external-ide-result');
-  const button = action(`${ide}에서 열기`, async () => {
+  const openIde = async () => {
     button.disabled = true;
     try { const opened = await open(); if (opened) renderOpenResult(result, opened); }
     finally { button.disabled = disabled; }
-  }, 'button primary full');
+  };
+  const button = action(`IDE 실행 · ${ide}`, openIde, 'button primary full');
   button.disabled = disabled;
+  box.openIde = () => disabled || button.disabled ? undefined : openIde();
   box.append(button, result);
   if (lastResult?.error) box.append(el('p', 'warning-note', `최종 동기화에 문제가 있었습니다. ${lastResult.error}`));
   for (const warning of lastResult?.warnings || []) box.append(el('p', 'warning-note', warning));
