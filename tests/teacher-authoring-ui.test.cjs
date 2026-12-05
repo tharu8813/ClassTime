@@ -194,10 +194,14 @@ test('교사는 문제 메타데이터·예제를 저장하고 세 종류 테스
     await click(host.find(node => node.tag === 'button' && node.textContent === '문제 추가'));
     const dialog = host.find(node => node.tag === 'dialog' && node.open);
     assert.ok(dialog, '문제 추가 팝업이 열림');
-    const submit = dialog.find(node => node.textContent === '추가');
+    const submit = dialog.find(node => node.tag === 'button' && node.type === 'submit' && node.dataset.action === 'create-problem');
+    assert.ok(submit, '새 문제 만들기 버튼이 존재함');
     // The lesson's language (Java for a new workspace) is picked already; choosing another one keeps [추가] ready.
     assert.equal(submit.disabled, false, '수업 언어가 미리 골라져 있음');
-    await click(dialog.find(node => node.tag === 'button' && node.children.some(child => child.textContent === label)));
+    const language = { Python: 'python', 'C#': 'csharp', Java: 'java' }[label];
+    const choice = dialog.find(node => node.tag === 'button' && node.dataset.language === language);
+    assert.ok(choice, `${label} 언어 카드가 존재함`);
+    await click(choice);
     assert.equal(submit.disabled, false);
     dialog.find(node => node.tag === 'form').dispatchEvent(new Event('submit', { cancelable: true }));
     for (let i = 0; i < 3; i++) await new Promise(resolve => setImmediate(resolve));
@@ -230,4 +234,36 @@ test('교사는 문제 메타데이터·예제를 저장하고 세 종류 테스
   for (let i = 0; i < 3; i++) await new Promise(resolve => setImmediate(resolve));
   await flushWorkspace();
   assert.ok(saved.lessons[0].problems[2].files.some(file => file.path === 'Util.cs'));
+});
+
+test('새 문제 만들기에서 프로젝트 선택과 기본 파일 미리보기, Framework 버전이 함께 반영된다', async t => {
+  const original = global.document;
+  t.after(() => { global.document = original; });
+  const host = new Element('main');
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag), body: host };
+  const { chooseNewProblem } = await import('../src/teacher-workspace.mjs');
+  const pending = chooseNewProblem('프로젝트 실습', 'java');
+  const dialog = host.find(node => node.tag === 'dialog' && node.open);
+  assert.ok(dialog);
+  const click = node => { assert.ok(node); node.dispatchEvent(new Event('click')); };
+  const files = () => dialog.all(node => node.className === 'project-preview-file').map(row => row.children.at(-1).textContent);
+  const framework = dialog.find(node => node.tag === 'label' && node.children.some(child => child.textContent === '.NET Framework 버전'));
+  assert.deepEqual(files(), ['src/Main.java']);
+  assert.equal(framework.hidden, true);
+  click(dialog.find(node => node.dataset.projectType === 'swing'));
+  assert.deepEqual(files(), ['src/app/Main.java', 'src/ui/MainFrame.java']);
+  click(dialog.find(node => node.dataset.language === 'csharp'));
+  assert.deepEqual(files(), ['Program.cs']);
+  click(dialog.find(node => node.dataset.projectType === 'windows-forms'));
+  assert.equal(framework.hidden, false);
+  assert.ok(files().includes('Form1.Designer.cs'));
+  assert.ok(files().includes('Form1.resx'));
+  const select = framework.find(node => node.tag === 'select');
+  select.value = 'v4.8'; select.dispatchEvent(new Event('change'));
+  assert.match(dialog.find(node => node.className === 'project-create-summary').textContent, /4\.8/);
+  const name = dialog.find(node => node.tag === 'input');
+  name.value = '화면 실습';
+  dialog.find(node => node.tag === 'form').dispatchEvent(new Event('submit', { cancelable: true }));
+  assert.deepEqual(await pending, { format: 'code', language: 'csharp', projectType: 'windows-forms', framework: 'v4.8', title: '화면 실습' });
+  assert.equal(host.find(node => node.tag === 'dialog'), undefined);
 });

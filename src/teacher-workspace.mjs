@@ -137,7 +137,7 @@ export function chooseNewProblem(lessonTitle, defaultLanguage = null) {
     preview.append(el('h3', '', '생성될 프로젝트'), summary, previewFiles);
     languageSection.append(settings, preview);
     const footer = el('footer', 'row-buttons add-problem-foot');
-    const submit = el('button', 'button primary', '문제 만들기'); submit.type = 'submit'; submit.disabled = true;
+    const submit = el('button', 'button primary', '문제 만들기'); submit.type = 'submit'; submit.dataset.action = 'create-problem'; submit.disabled = true;
     const cancel = el('button', 'button subtle', '취소'); cancel.type = 'button';
     footer.append(cancel, submit);
     let language = null, format = 'code', projectType = null;
@@ -164,7 +164,7 @@ export function chooseNewProblem(lessonTitle, defaultLanguage = null) {
     };
     const formatIcons = { code: 'code', choice: 'quizChoice', blank: 'quizBlank', short: 'quizShort', theory: 'book' };
     for (const [key, label, hint] of FORMATS) {
-      const button = el('button', 'add-problem-choice'); button.type = 'button'; button.setAttribute('role', 'radio'); button.title = hint;
+      const button = el('button', 'add-problem-choice'); button.type = 'button'; button.dataset.format = key; button.setAttribute('role', 'radio'); button.setAttribute('aria-label', label); button.title = hint;
       const heading = el('span', 'project-format-title'); heading.append(svgIcon(formatIcons[key]), el('strong', '', label));
       button.append(heading, el('span', 'small-muted', hint));
       button.addEventListener('click', () => pickFormat(key));
@@ -174,7 +174,7 @@ export function chooseNewProblem(lessonTitle, defaultLanguage = null) {
       language = value; submit.disabled = false;
       clear(templateList); templateButtons.clear(); projectType = options()[0]?.[0] || null;
       for (const [key, label, hint, , icon] of options()) {
-        const button = el('button', 'project-template-choice'); button.type = 'button'; button.setAttribute('role', 'radio');
+        const button = el('button', 'project-template-choice'); button.type = 'button'; button.dataset.projectType = key; button.setAttribute('role', 'radio'); button.setAttribute('aria-label', label);
         const copy = el('span', 'project-template-copy'); copy.append(el('strong', '', label), el('span', 'small-muted', hint));
         button.append(svgIcon(icon), copy, el('span', 'project-template-radio'));
         button.addEventListener('click', () => { projectType = key; paintPreview(); });
@@ -184,7 +184,7 @@ export function chooseNewProblem(lessonTitle, defaultLanguage = null) {
       paintPreview();
     };
     for (const [key, { label }] of Object.entries(starters)) {
-      const button = el('button', 'project-language-choice'); button.type = 'button'; button.setAttribute('role', 'radio'); button.setAttribute('aria-checked', 'false');
+      const button = el('button', 'project-language-choice'); button.type = 'button'; button.dataset.language = key; button.setAttribute('role', 'radio'); button.setAttribute('aria-label', label); button.setAttribute('aria-checked', 'false');
       button.append(fileIcon(languageFiles[key] || 'main.txt'), el('span', '', label));
       button.addEventListener('click', () => pick(key));
       buttons.set(key, button); choices.append(button);
