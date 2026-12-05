@@ -7,7 +7,8 @@ const path = require('node:path');
 const os = require('node:os');
 const { inspect, subdirs } = require('./toolchain/layout.cjs');
 const { runInSandbox } = require('./windows-sandbox.cjs');
-const { compareOutput } = require('./formats.cjs');
+const { compareOutput } = require('./runtime/grading-rules.cjs');
+const { succeeded } = require('./runtime/process-outcome.cjs');
 
 const RUN_LIMIT = 5000, COMPILE_LIMIT = 30000;
 const MEMORY = { python: 512, csharp: 512, csharpCompile: 1024 };
@@ -107,7 +108,7 @@ async function gradeSandboxed({ language, code, tests, toolchains, signal }) {
     const details = [];
     for (let i = 0; i < tests.length; i++) {
       const r = await prep.run(tests[i].input);
-      const passed = r.exitCode === 0 && !r.error && !r.timedOut && !r.overflow && compareOutput(r.stdout, tests[i].expectedOutput);
+      const passed = succeeded(r) && compareOutput(r.stdout, tests[i].expectedOutput);
       details.push({ number: i + 1, passed, stage: 'run', ...r, expectedOutput: tests[i].expectedOutput });
     }
     return { passed: details.every(d => d.passed), details };
