@@ -34,7 +34,7 @@ export function projectTree(files, folders = [], language = 'java') {
   }
   return root;
 }
-export function createProjectTree(host, { title, language, files, folders, onFile, onFolder = () => {}, selectedFolder = '', folderOpen = new Map() }) {
+export function createProjectTree(host, { title, language, files, folders, onFile, onFileContext, onFolder = () => {}, selectedFolder = '', folderOpen = new Map() }) {
   clear(host);
   const buttons = new Map(), folderRows = new Map(), branches = new Map(), ancestors = new Map();
   let selectedId, activeFolder = selectedFolder;
@@ -81,6 +81,7 @@ export function createProjectTree(host, { title, language, files, folders, onFil
     if (file.readOnly) button.append(svgIcon('lock', 'file-readonly-icon'));
     button.title = file.path + (file.readOnly ? ' · 읽기 전용' : '');
     button.setAttribute('aria-label', button.title);
+    if (onFileContext) button.addEventListener('contextmenu', event => { event.preventDefault(); onFileContext(file, event); });
     buttons.set(file.id, button); ancestors.set(file.id, lineage);
     parent.append(button); return button;
   }
