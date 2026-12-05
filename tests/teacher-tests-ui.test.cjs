@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { createWorkspace } = require('../core/workspace.cjs');
 class Element extends EventTarget {
   constructor(tag) { super(); this.tag = tag; this.children = []; this.dataset = {}; this.style = { setProperty() {} }; this.classList = { add() {}, toggle() {} }; this.isConnected = true; this.value = ''; }
-  append(...nodes) { for (const node of nodes) { node.parentElement = this; this.children.push(node); } }
+  append(...nodes) { for (const item of nodes) { const node = typeof item === 'string' ? Object.assign(new Element('#text'), { textContent: item }) : item; node.parentElement = this; this.children.push(node); } }
   prepend(...nodes) { this.children.unshift(...nodes); }
   replaceChildren() { this.children = []; }
   setAttribute() {}
@@ -45,7 +45,7 @@ for (const [language, external] of [['java', false], ['csharp', false], ['java',
     if (channel === 'workspace:execute') { runs.push(payload); return { stage: 'run', stdout: String(Number(payload.input) * 2) + '\n', stderr: '', exitCode: 0 }; }
     throw new Error(channel);
   } } };
-  const host = new Element('main'); global.document = { createElement: tag => new Element(tag), createElementNS: (_namespace, tag) => new Element(tag), getElementById: () => host, body: host };
+  const host = new Element('main'); global.document = { createElement: tag => new Element(tag), createTextNode: text => Object.assign(new Element('#text'), { textContent: String(text) }), createElementNS: (_namespace, tag) => new Element(tag), getElementById: () => host, body: host };
   global.localStorage = { getItem: () => null, setItem() {} }; global.confirm = () => true;
   const { renderTeacherWorkspace, flushWorkspace, disposeWorkspaceEditor } = await import('../src/teacher-workspace.mjs');
   t.after(disposeWorkspaceEditor);
