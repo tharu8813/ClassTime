@@ -717,3 +717,29 @@ test('편집기는 재생성 후 선택 파일·커서·스크롤을 복원하�
   assert.deepEqual(workbench.editor.getPosition(), { lineNumber: 1, column: 5 }, '짧아진 코드에 맞게 위치를 제한한다');
   workbench.dispose();
 });
+
+
+test('프로젝트 탐색기 모드의 파일 탭은 열린 파일만 표시하고 닫아도 소스를 삭제하지 않는다', async t => {
+  dom(t);
+  const { createCodeWorkbench } = await import('../src/shared/code-workbench.mjs');
+  const host = new Element('div'), monaco = monacoStub();
+  const problem = { id: 'tabs-project', title: '프로젝트', files: [
+    { id: 'a', path: 'Main.java', content: 'class Main {}', readOnly: false },
+    { id: 'b', path: 'model/Member.java', content: 'package model; class Member {}', readOnly: false }
+  ] };
+  const editor = createCodeWorkbench(monaco, host, { problem, workspaceId: 'ws', dynamicTabs: true });
+  t.after(() => editor.dispose());
+  const tabs = () => host.all(node => node.className === 'file-tab').map(tab => tab.title);
+  assert.deepEqual(tabs(), ['Main.java']);
+  editor.selectFile(problem.files[1]);
+  assert.deepEqual(tabs(), ['Main.java', 'model/Member.java']);
+  host.all(node => node.className === 'file-tab-close').at(-1).dispatchEvent(new Event('click'));
+  await Promise.resolve();
+  assert.deepEqual(tabs(), ['Main.java']); assert.equal(editor.activeFile(), 'Main.java');
+  host.all(node => node.className === 'file-tab-close')[0].dispatchEvent(new Event('click'));
+  await Promise.resolve();
+  assert.deepEqual(tabs(), []); assert.equal(editor.activeFile(), undefined);
+  assert.equal(problem.files.length, 2);
+  editor.selectFile(problem.files[1]);
+  assert.deepEqual(tabs(), ['model/Member.java']);
+});

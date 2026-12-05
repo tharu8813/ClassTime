@@ -2868,3 +2868,21 @@ body.aia-applied::after {
 /* Keep conversation content stationary when tool results arrive or a streaming answer settles. */
 .aia :is(.aia-turn, .aia-user, .aia-answer, .aia-note, .aia-step, .aia-turn-footer, .aia-error) { animation: none; }
 .aia .aia-step[data-status='pending'] { animation: none; }
+
+/* Project explorer: one path tree, explicit file and folder operations. */
+.project-tree-toolbar { flex-wrap: wrap; gap: 5px; padding: 6px; }
+.project-tree-context { padding: 0 8px; overflow-wrap: anywhere; }
+.project-root-label { width: 100%; justify-content: flex-start; }
+.project-tree-root { padding-left: 4px; }
+.project-folder > summary.selected { background: var(--bg-active); }
+.project-form-group > summary { display: flex; align-items: center; }
+.project-form-group > summary .project-file { flex: 1; min-width: 0; }
+
+.file-tab-wrap { display: inline-flex; flex: 0 0 auto; align-items: stretch; min-width: 0; border-bottom: 2px solid transparent; }
+.file-tab-wrap.selected { background: var(--bg-active); border-bottom-color: var(--accent, #6485d6); }
+.file-tab-wrap .file-tab { border-bottom: 0; min-width: 0; }
+.file-tab-close { display: flex; align-items: center; justify-content: center; padding: 0 5px; color: inherit; background: transparent; border: 0; cursor: pointer; }
+.file-tab-close:hover { background: var(--bg-hover); }
+.file-tab-close .ui-icon { width: 12px; height: 12px; }
+.file-tab-wrap.is-dirty .file-tab-label::after { content: ' •'; }
+.file-tab-wrap.has-clio-hint .file-tab-label::after { content: ' •'; color: var(--accent, #6485d6); }

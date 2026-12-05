@@ -8,6 +8,7 @@ export function readEditorState(key, files, storage = globalThis.localStorage) {
     const saved = JSON.parse(storage?.getItem(key) || '{}');
     const ids = new Set(files.map(file => file.id));
     if (ids.has(saved.selectedFileId)) state.selectedFileId = saved.selectedFileId;
+    if (Array.isArray(saved.openFileIds)) state.openFileIds = [...new Set(saved.openFileIds.filter(id => ids.has(id)))];
     for (const file of files) {
       const view = saved.files?.[file.id];
       if (view && ['lineNumber', 'column'].every(name => Number.isSafeInteger(view[name]) && view[name] > 0 && view[name] <= 10_000_000)

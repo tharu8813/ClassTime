@@ -26,11 +26,15 @@ const monaco = {
     }, setModelMarkers() {}, setTheme() {}
   }
 };
-test('교사는 완성 코드의 실행 결과로 콘솔 테스트의 예상 출력을 채우고, 테스트 수·배점을 한눈에 보며 공개/비공개 선택은 없다', async t => {
+for (const [language, external] of [['java', false], ['csharp', false], ['java', true], ['csharp', true]]) {
+  test(`교사는 ${language} (외부 IDE: ${external}) 완성 코드로 예상 출력을 채운다`, async t => {
   const original = { window: global.window, document: global.document, localStorage: global.localStorage, confirm: global.confirm };
   t.after(() => Object.assign(global, original));
-  const w = createWorkspace(); w.lessons.push({ id: 'l', title: '수업', settings: {}, problems: [{ id: 'p', title: '두 배', description: '', points: 10, type: 'console', settings: {},
-    files: [{ id: 'f', path: 'Main.java', content: 'class Main {}', readOnly: false }], tests: [
+  const sourcePath = language === 'csharp' ? 'Program.cs' : 'Main.java';
+  const starterCode = language === 'csharp' ? 'class Program {}' : 'class Main {}';
+  const w = createWorkspace(); w.lessons.push({ id: 'l', title: '수업', settings: {}, problems: [{ id: 'p', title: '두 배', description: '', points: 10, type: 'console', settings: { language },
+    ...(external ? { externalIde: { enabled: true, database: { engine: 'none' } } } : {}),
+    files: [{ id: 'f', path: sourcePath, content: starterCode, readOnly: false }], tests: [
       { id: 't1', type: 'console', input: '3', expectedOutput: '', weight: 2, required: true },
       { id: 't2', type: 'console', input: '5', expectedOutput: '10\n', weight: 3, required: false }] }] });
   let saved; const runs = [];
@@ -58,14 +62,16 @@ test('교사는 완성 코드의 실행 결과로 콘솔 테스트의 예상 출
   const fill = card.find(node => node.textContent === '완성 코드로 실행해 예상 출력 채우기');
   assert.ok(fill);
   const solution = models.at(-1);
-  assert.equal(solution?.getValue(), 'class Main {}', '완성 코드 편집기는 시작 코드로 시작');
+  assert.equal(solution?.getValue(), starterCode, '완성 코드 편집기는 시작 코드로 시작');
   assert.match(host.find(node => String(node.className).includes('reference-note')).textContent, /시작 코드가 채워져/);
-  solution.setValue('class Main { /* solution */ }');
+  solution.setValue(starterCode.replace('{}', '{ /* solution */ }'));
   await click(fill);
   assert.deepEqual(runs.map(r => [r.problemId, r.mode, r.input]), [['p', 'run-reference', '3']]);
   await flushWorkspace();
   assert.equal(saved.lessons[0].problems[0].referenceCode.f, solution.getValue());
-  assert.equal(saved.lessons[0].problems[0].files[0].content, 'class Main {}');
+  assert.equal(saved.lessons[0].problems[0].files[0].content, starterCode);
   assert.equal(saved.lessons[0].problems[0].tests[0].expectedOutput, '6\n');
   assert.equal(saved.lessons[0].problems[0].tests[1].expectedOutput, '10\n', '다른 테스트는 그대로');
 });
+
+}

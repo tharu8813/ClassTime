@@ -32,6 +32,7 @@ if (!app.isPackaged && process.argv.includes('--classtime-vscode-debug')) {
 // an empty app-data folder would bypass the login lockout and the check ledger. (Development keeps
 // --classtime-data=, see below.)
 const { blockedSwitch } = require('./packaged-guards.cjs');
+const { writeAtomic: writeAtomicFile } = require('../core/atomic-file.cjs');
 if (app.isPackaged && blockedSwitch({ hasSwitch: name => app.commandLine.hasSwitch(name), argv: process.argv })) app.exit(1);
 const ROLE = determineRole({ packaged: app.isPackaged });
 const APP_TITLE = ROLE === 'teacher' ? 'ClassTime Editor' : 'ClassTime Student';
@@ -179,13 +180,8 @@ function progressFile(lessonId, studentName) {
   const hash = crypto.createHash('sha256').update(`${lessonId}\0${validateName(studentName)}`).digest('hex');
   return path.join(app.getPath('userData'), 'progress', `${hash}.classprogress`);
 }
-async function writeAtomic(filename, data, json = true) {
-  await fs.mkdir(path.dirname(filename), { recursive: true });
-  const temp = `${filename}.${process.pid}.${crypto.randomUUID()}.tmp`;
-  try {
-    await fs.writeFile(temp, json ? JSON.stringify(data, null, 2) : data, { encoding: 'utf8', flag: 'wx' });
-    await fs.rename(temp, filename);
-  } finally { await fs.rm(temp, { force: true }).catch(() => {}); }
+function writeAtomic(filename, data, json = true) {
+  return writeAtomicFile(filename, json ? JSON.stringify(data, null, 2) : data);
 }
 async function readDocument(filename, parse) {
   const stat = await fs.stat(filename);

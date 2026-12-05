@@ -21,7 +21,7 @@ function projectName(problem, language) {
   if (name) return name;
   // Fallback: an identifier built from the title (VS namespaces must be valid identifiers).
   const cleaned = problem.title.normalize('NFC').replace(/[^\p{L}\p{N}_]+/gu, '_').replace(/^_+|_+$/g, '').slice(0, 48);
-  const base = cleaned && /^[\p{L}_]/u.test(cleaned) ? cleaned : `${language === 'csharp' ? 'WinForms' : 'Java'}Project`;
+  const base = cleaned && /^[\p{L}_]/u.test(cleaned) ? cleaned : `${language === 'csharp' ? 'CSharp' : 'Java'}Project`;
   return base;
 }
 const executionEnvironment = level => level <= 8 ? `JavaSE-1.${level}` : `JavaSE-${level}`;
@@ -66,7 +66,51 @@ ${libraries.map(lib => `\t<classpathentry kind="lib" path="lib/${xml(lib.name)}"
   return { kind: 'eclipse', name, files, open: '.' };
 }
 
-function csharpDefaults(name, framework) {
+function javaDefaults(projectType = 'console') {
+  if (projectType === 'console') return { 'Main.java': 'public class Main {\n    public static void main(String[] args) {\n    }\n}\n' };
+  if (projectType !== 'swing') throw new Error('Java 프로젝트 유형 오류');
+  return {
+    'app/Main.java': `package app;
+
+import javax.swing.SwingUtilities;
+import ui.MainFrame;
+
+public class Main {
+    public static void main(String[] args) {
+        SwingUtilities.invokeLater(() -> new MainFrame().setVisible(true));
+    }
+}
+`,
+    'ui/MainFrame.java': `package ui;
+
+import javax.swing.JFrame;
+
+public class MainFrame extends JFrame {
+    public MainFrame() {
+        setTitle("ClassTime");
+        setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+        setSize(640, 400);
+        setLocationRelativeTo(null);
+    }
+}
+`
+  };
+}
+function csharpDefaults(name, framework, projectType = 'windows-forms') {
+  if (projectType === 'console') return {
+    'Program.cs': `using System;
+
+namespace ${name}
+{
+    internal static class Program
+    {
+        static void Main(string[] args)
+        {
+        }
+    }
+}
+`
+  };
   const sku = `.NETFramework,Version=${framework}`;
   return {
     'Program.cs': `using System;
@@ -153,6 +197,14 @@ namespace ${name}
     }
 }
 `,
+    'Form1.resx': `<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+</root>
+`,
     'App.config': `<?xml version="1.0" encoding="utf-8" ?>
 <configuration>
     <startup>
@@ -180,9 +232,9 @@ using System.Runtime.InteropServices;
   };
 }
 
-function visualStudioProject({ name, framework, sources, libraries, nugetPackages = [], seed }) {
+function visualStudioProject({ name, framework, sources, libraries, nugetPackages = [], seed, projectType = 'windows-forms', explicitType = false, folders = [] }) {
   // Teacher files win; the standard WinForms template fills in whatever is missing.
-  const byPath = new Map(Object.entries(csharpDefaults(name, framework)).map(([p, content]) => [p.toLowerCase(), { path: p, content }]));
+  const byPath = new Map(Object.entries(explicitType && sources.length ? {} : csharpDefaults(name, framework, projectType)).map(([p, content]) => [p.toLowerCase(), { path: p, content }]));
   for (const source of sources) byPath.set(source.path.toLowerCase(), { path: source.path, content: source.content });
   const items = [...byPath.values()].sort((a, b) => a.path.localeCompare(b.path));
   const has = p => byPath.has(p.toLowerCase());
@@ -220,7 +272,7 @@ function visualStudioProject({ name, framework, sources, libraries, nugetPackage
     <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
     <Platform Condition=" '$(Platform)' == '' ">AnyCPU</Platform>
     <ProjectGuid>{${projectGuid}}</ProjectGuid>
-    <OutputType>WinExe</OutputType>
+    <OutputType>${projectType === 'console' ? 'Exe' : 'WinExe'}</OutputType>
     <RootNamespace>${xml(name)}</RootNamespace>
     <AssemblyName>${xml(name)}</AssemblyName>
     <TargetFrameworkVersion>${framework}</TargetFrameworkVersion>
@@ -231,12 +283,12 @@ function visualStudioProject({ name, framework, sources, libraries, nugetPackage
 ${configuration('Debug', true)}
 ${configuration('Release', false)}
   <ItemGroup>
-${['System', 'System.Core', 'System.Xml.Linq', 'System.Data.DataSetExtensions', 'Microsoft.CSharp', 'System.Data', 'System.Deployment', 'System.Drawing', 'System.Net.Http', 'System.Windows.Forms', 'System.Xml'].map(r => `    <Reference Include="${r}" />`).join('\n')}
+${['System', 'System.Core', 'System.Xml.Linq', 'System.Data.DataSetExtensions', 'Microsoft.CSharp', 'System.Data', 'System.Deployment', 'System.Drawing', 'System.Net.Http', ...(projectType === 'console' ? [] : ['System.Windows.Forms']), 'System.Xml'].map(r => `    <Reference Include="${r}" />`).join('\n')}
 ${libraries.map(lib => `    <Reference Include="${xml(path.posix.basename(lib.name, path.posix.extname(lib.name)))}">\n      <HintPath>lib\\${xml(lib.name)}</HintPath>\n      <Private>True</Private>\n    </Reference>`).join('\n')}
   </ItemGroup>
 ${nugetPackages.length ? `  <ItemGroup>\n${nugetPackages.map(pkg => `    <PackageReference Include="${xml(pkg.id)}" Version="${xml(pkg.version)}" />`).join('\n')}\n  </ItemGroup>\n` : ''}  <ItemGroup>
 ${compile.join('\n')}
-  </ItemGroup>${embedded.length ? `\n  <ItemGroup>\n${embedded.join('\n')}\n  </ItemGroup>` : ''}${none.length ? `\n  <ItemGroup>\n${none.join('\n')}\n  </ItemGroup>` : ''}
+  </ItemGroup>${folders.length ? `\n  <ItemGroup>\n${folders.map(folder => `    <Folder Include="${xml(win(folder))}\\" />`).join('\n')}\n  </ItemGroup>` : ''}${embedded.length ? `\n  <ItemGroup>\n${embedded.join('\n')}\n  </ItemGroup>` : ''}${none.length ? `\n  <ItemGroup>\n${none.join('\n')}\n  </ItemGroup>` : ''}
   <Import Project="$(MSBuildToolsPath)\\Microsoft.CSharp.targets" />
 </Project>
 `;
@@ -286,12 +338,12 @@ function buildProject({ workspace, lesson, problem, sources }) {
   const name = projectName(problem, language);
   if (language === 'java') {
     const libraries = (problem.libraryIds || []).map(id => workspace.libraries.find(lib => lib.id === id)).filter(Boolean);
-    return eclipseProject({ name, compliance: options.java?.compliance ?? EXTERNAL_IDE_DEFAULTS.java.compliance, sources, libraries });
+    return { ...eclipseProject({ name, compliance: options.java?.compliance ?? EXTERNAL_IDE_DEFAULTS.java.compliance, sources, libraries }), directories: (problem.projectFolders || []).map(folder => `src/${folder}`) };
   }
   if (language === 'csharp') {
     const libraries = (problem.libraryIds || []).map(id => workspace.libraries.find(lib => lib.id === id)).filter(lib => lib && /\.dll$/i.test(lib.name));
-    return visualStudioProject({ name, framework: options.csharp?.framework ?? EXTERNAL_IDE_DEFAULTS.csharp.framework,
-      sources, libraries, nugetPackages: problem.nugetPackages || [], seed: `${workspace.id}:${problem.id}` });
+    return { ...visualStudioProject({ name, framework: options.csharp?.framework ?? EXTERNAL_IDE_DEFAULTS.csharp.framework,
+      projectType: options.csharp?.projectType || 'windows-forms', explicitType: !!options.csharp?.projectType, folders: problem.projectFolders || [], sources, libraries, nugetPackages: problem.nugetPackages || [], seed: `${workspace.id}:${problem.id}` }), directories: (problem.projectFolders || []).map(folder => `${name}/${folder}`) };
   }
   throw new Error('외부 IDE 풀이는 Java와 C# 문제만 지원합니다.');
 }
@@ -303,6 +355,12 @@ function buildProject({ workspace, lesson, problem, sources }) {
 async function materializeProject(project, directory) {
   const root = path.resolve(directory);
   const written = [], kept = [];
+  for (const folder of project.directories || []) {
+    if (!validSourcePath(folder)) throw new Error('프로젝트 폴더 경로 오류');
+    const target = path.resolve(root, ...folder.split('/'));
+    if (!target.startsWith(root + path.sep)) throw new Error('프로젝트 폴더 경로 오류');
+    await fs.mkdir(target, { recursive: true });
+  }
   for (const file of project.files) {
     const target = path.resolve(root, ...file.path.split('/'));
     if (!target.startsWith(root + path.sep)) throw new Error('프로젝트 경로 오류');
@@ -314,4 +372,4 @@ async function materializeProject(project, directory) {
   return { root, open: path.resolve(root, project.open), written, kept };
 }
 
-module.exports = { buildProject, materializeProject, projectName, guid };
+module.exports = { buildProject, materializeProject, projectName, guid, csharpDefaults, javaDefaults };

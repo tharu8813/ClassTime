@@ -1,11 +1,4 @@
-import 'monaco-editor/nls/lang/ko';
-import * as monaco from 'monaco-editor/editor';
-import 'monaco-editor/features/register.all';
-import 'monaco-editor/languages/definitions/java/register';
-import 'monaco-editor/languages/definitions/python/register';
-import 'monaco-editor/languages/definitions/cpp/register';
-import 'monaco-editor/languages/definitions/csharp/register';
-import EditorWorker from 'monaco-editor/editor/editor.worker?worker';
+import { initializeEditor } from './shared/editor-bootstrap.mjs';
 import { api, el, action, clear, showError, toast } from './shared/dom.mjs';
 import { createIdeShell } from './shared/ide-shell.mjs';
 import './workspace.css';
@@ -14,15 +7,13 @@ import { renderTeacherWorkspace, flushWorkspace, withWorkspaceSwitch, disposeWor
 import { createAiAssistant } from './shared/ai-assistant.mjs';
 import { renderGradebook, disposeGradebook, GRADEBOOK_PAGES } from './teacher-gradebook.mjs';
 import { renderReviewWindow } from './teacher-review.mjs';
-import { setupEditorServices } from './shared/editor-services.mjs';
 import { readIdeSettings } from './shared/ide-settings.mjs';
 import { applySyntaxTheme } from './shared/editor-style.mjs';
 import { openAppSettings } from './shared/app-settings.mjs';
 import { renderRuntimePack } from './shared/runtime-settings.mjs';
 import { showFirstRunWizard } from './shared/startup-wizard.mjs';
 import { enableFileDrop } from './shared/file-drop.mjs';
-self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
-const { javaLsp, csharpLsp } = setupEditorServices(monaco, api);
+const { monaco, javaLsp, csharpLsp } = initializeEditor(api);
 applySyntaxTheme(monaco, readIdeSettings());
 
 // Two places: the workspace (lessons, problems, tests, grading rules, publishing .classtime files) and the
@@ -49,7 +40,7 @@ function layout() {
   gradebookTab = null;
   const authoring = mode === 'workspace';
   ide = createIdeShell({ role: 'teacher', roleLabel: '교사용', appUpdates: true,
-    views: authoring ? ['explorer', 'workspace', 'run', 'packs'] : [...GRADEBOOK_PAGES],
+    views: authoring ? ['explorer', 'project', 'workspace', 'run', 'packs'] : [...GRADEBOOK_PAGES],
     panels: authoring ? ['console', 'diagnostics'] : [],
     // In the gradebook the left menu switches whole pages that fill the window.
     pages: !authoring, onPage: id => gradebook.show(id) });
