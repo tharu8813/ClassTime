@@ -685,6 +685,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     setStudentLocked(value) {
       studentLocked = !!value;
       if (studentLocked) cancelTutorComment?.();
+      for (const { button, command } of toolbarKeys) if (['run', 'check', 'format'].includes(command)) button.disabled = studentLocked;
       editor.updateOptions({ readOnly: studentLocked || (!editable && !!selected?.readOnly) });
     },
     feedbackHost: editorHost,
