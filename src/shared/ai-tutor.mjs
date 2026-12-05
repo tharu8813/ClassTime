@@ -702,6 +702,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
       log.replaceChildren();
       for (const message of data.messages || []) appendMessage(message.failed ? 'notice' : message.role, message.content, message.notice);
       if (!data.messages?.length) log.append(empty());
+      scroll(true);
       paintContext(data.context);
       question.focus({ preventScroll: true });
     } finally {

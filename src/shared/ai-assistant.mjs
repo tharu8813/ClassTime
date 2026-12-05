@@ -482,35 +482,56 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
     if (panel.dataset.pane === 'checks') paintChecks();
   }
 
+  const checkViews = new Map();
+  let checkEmpty;
   function paintChecks() {
-    checks.replaceChildren();
+    for (const [id, view] of checkViews) {
+      if (!inspectionItems.has(id)) { view.row.remove(); checkViews.delete(id); }
+    }
     if (!inspectionItems.size) {
-      checks.append(el('p', 'aia-empty-checks', '이 대화에서 생성하거나 수정한 문제의 채점 결과를 확인할 수 있습니다.'));
+      if (!checkEmpty) {
+        checkEmpty = el('p', 'aia-empty-checks', '이 대화에서 생성하거나 수정한 문제의 채점 결과를 확인할 수 있습니다.');
+        checks.append(checkEmpty);
+      }
       return;
     }
-    for (const item of inspectionItems.values()) {
-      const row = el('section', 'aia-check-card');
-      const head = el('div', 'aia-check-head');
-      const run = action(item.running ? '채점 중…' : '채점 실행', async () => {
-        if (busy || checking || restoring) return;
-        checking = true; item.running = true; paintControls(); paintChecks();
-        try { item.result = await checkTarget(item.target); }
-        catch (error) { item.result = { summary: strip(error.message) }; }
-        finally { checking = false; item.running = false; paintControls(); paintChecks(); }
-      }, 'aia-card-button');
-      run.disabled = busy || checking || restoring;
-      head.append(el('strong', '', item.label), run); row.append(head);
+    checkEmpty?.remove(); checkEmpty = null;
+    for (const [id, item] of inspectionItems) {
+      let view = checkViews.get(id);
+      if (!view) {
+        const row = el('section', 'aia-check-card');
+        const head = el('div', 'aia-check-head'), title = el('strong');
+        const run = action('채점 실행', async () => {
+          if (busy || checking || restoring) return;
+          const current = inspectionItems.get(id);
+          if (!current) return;
+          checking = true; current.running = true; paintControls();
+          try { current.result = await checkTarget(current.target); }
+          catch (error) { current.result = { summary: strip(error.message) }; }
+          finally { checking = false; current.running = false; paintControls(); }
+        }, 'aia-card-button');
+        head.append(title, run); row.append(head); checks.append(row);
+        view = { row, title, run, result: undefined, extras: [] }; checkViews.set(id, view);
+      }
+      if (view.title.textContent !== item.label) view.title.textContent = item.label;
+      const label = item.running ? '채점 중…' : '채점 실행';
+      if (view.run.textContent !== label) view.run.textContent = label;
+      view.run.disabled = busy || checking || restoring;
+      if (view.result === item.result) continue;
+      const wasOpen = view.row.querySelector('.aia-step-details')?.open;
+      for (const node of view.extras) node.remove();
+      view.extras = []; view.result = item.result;
       if (item.result) {
-        row.append(el('div', 'aia-check-result', item.result.summary));
+        view.extras.push(el('div', 'aia-check-result', item.result.summary));
         if (item.result.detail) {
-          const detail = el('details', 'aia-step-details');
-          detail.append(el('summary', '', '채점 결과 보기'), el('pre', '', item.result.detail)); row.append(detail);
+          const detail = el('details', 'aia-step-details'); detail.open = !!wasOpen;
+          detail.append(el('summary', '', '채점 결과 보기'), el('pre', '', item.result.detail)); view.extras.push(detail);
         }
-        if (item.result.testId && revealTarget) row.append(action('실패한 테스트 열기', async () => {
+        if (item.result.testId && revealTarget) view.extras.push(action('실패한 테스트 열기', async () => {
           if (await revealTarget({ ...item.target, testId: item.result.testId }) && !panel.classList.contains('is-docked')) await minimize({ focus: false });
         }, 'aia-card-button'));
+        view.row.append(...view.extras);
       }
-      checks.append(row);
     }
   }
 
