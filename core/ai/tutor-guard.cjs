@@ -17,7 +17,7 @@ const { isQuiz, normalizeAnswer } = require('../quiz.cjs');
 const { LANGUAGES } = require('../course-v2.cjs');
 
 const LIMITS = Object.freeze({ question: 2000, code: 12_000 });
-// The chat shows this callout (src/shared/ai-tutor.mjs) when screenQuestion() sees a request for the answer.
+// Shown only after the candidate fails review and bounded regeneration.
 const ANSWER_NOTICE = 'answer-seeking';
 const NO_REPLY_NOTICE = 'no-reply';
 const CODE_ACTION_NOTICE = 'code-action-failed';
