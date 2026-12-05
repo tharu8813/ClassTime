@@ -14,13 +14,17 @@ import { createSourceDefinitionLookup } from './source-definitions.mjs';
 
 const languages = { java: 'java', python: 'python', c: 'c', cpp: 'cpp', csharp: 'csharp' };
 const formattable = new Set(['java', 'c', 'cpp', 'csharp']);
+function fileLanguage(file, projectLanguage) {
+  const ext = file.path.split('.').at(-1).toLowerCase();
+  return ({ java: 'java', cs: 'csharp', py: 'python', c: 'c', h: 'c', cpp: 'cpp', hpp: 'cpp', cc: 'cpp', xml: 'xml', resx: 'xml', config: 'xml', csproj: 'xml', settings: 'xml', edmx: 'xml', json: 'json', sql: 'sql', md: 'markdown', txt: 'plaintext', properties: 'plaintext', sln: 'plaintext' })[ext] || projectLanguage;
+}
 let nextJavaProjectId = 0;
 export { renderMarkdown } from './markdown.mjs';
 // `shell` is an optional IDE frame (src/shared/ide-shell.mjs). With it, file tabs, the
 // toolbar and the cursor position live in the real IDE chrome instead of inside the editor box.
 export function createCodeWorkbench(monaco, host, { problem, workspaceId = null, studentId = null, language = 'java', editable = true, shell = null,
   javaLsp = null, csharpLsp = null, libraries = [], nugetPackages = [], csharpTargetFramework = null,
-  fixedDescription = false, hideDescription = false, showEditor = () => {}, isJavaAnalysisVisible = () => true, onFileSelected = () => {}, onCodeSelection,
+  fixedDescription = false, hideDescription = false, dynamicTabs = false, showEditor = () => {}, isJavaAnalysisVisible = () => true, onFileSelected = () => {}, onCodeSelection,
   onChange = () => {}, onSave = () => {}, onRun, onCheck, onStop, runLabel = '실행', checkLabel = '정답 확인' }) {
   const settings = readIdeSettings(), models = new Map(), views = new Map(), markers = new Map(), disposables = [];
   const javaProject = language === 'java' && javaLsp ? {
@@ -84,6 +88,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   }
   refreshDescription();
   const tabs = el('div', 'file-tabs'), editorHost = el('div', 'workbench-editor');
+  const openTabs = new Map();
   const splitRow = el('div', 'workbench-split');
   const sharedStatement = fixedDescription && !hideDescription && shell?.setProblemStatement;
   const descriptionPane = !sharedStatement && fixedDescription && !hideDescription && shell?.registerEditorRightPane
@@ -112,16 +117,17 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   function activateLanguageService() {
     const model = selected && models.get(selected.id);
     if (!model) return;
-    if (javaProject && isJavaAnalysisVisible()) javaLsp.open(model, state => {
+    if (javaProject && selected.path.endsWith('.java') && isJavaAnalysisVisible()) javaLsp.open(model, state => {
       shell?.setStatus?.('language', state?.ready ? 'Java 자동완성 연결됨' : '기본 Java 자동완성',
         { side: 'right', tone: state?.ready ? 'ok' : '' });
     }, javaProject, selected.path);
-    if (language === 'csharp' && csharpLsp) csharpLsp.open(model, libraries, nugetPackages, state => {
+    if (language === 'csharp' && selected.path.endsWith('.cs') && csharpLsp) csharpLsp.open(model, libraries, nugetPackages, state => {
       shell?.setStatus?.('language', state?.ready ? 'C# Roslyn 자동완성 연결됨' : `기본 C# 자동완성 · ${(state?.reason || 'Roslyn을 사용할 수 없음').slice(0, 100)}`,
         { side: 'right', tone: state?.ready ? 'ok' : 'warn' });
     }, csharpTargetFramework);
   }
   function rememberView() {
+    if (dynamicTabs) { savedView.openFileIds = [...openTabs.keys()]; savedView.selectedFileId = selected?.id || null; }
     if (!selected) return;
     const position = editor.getPosition?.();
     savedView.selectedFileId = selected.id;
@@ -132,12 +138,13 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   function scheduleView() { clearTimeout(viewTimer); viewTimer = setTimeout(saveView, 300); }
   function sourceDiagnostics(file) {
     const model = models.get(file.id);
-    const warnings = language === 'java' ? javaFileWarnings(file) : [];
+    const fileLang = fileLanguage(file, language);
+    const warnings = fileLang === 'java' ? javaFileWarnings(file) : [];
     monaco.editor.setModelMarkers(model, 'classtime-source-name', warnings.map(warning => ({
       severity: monaco.MarkerSeverity?.Warning || 4, message: warning.message, startLineNumber: warning.lineNumber,
       endLineNumber: warning.lineNumber, startColumn: 1, endColumn: 1000
     })));
-    monaco.editor.setModelMarkers(model, 'classtime-syntax', syntaxDiagnostics(model.getValue(), language).map(item => ({
+    monaco.editor.setModelMarkers(model, 'classtime-syntax', (Object.hasOwn(languages, fileLang) ? syntaxDiagnostics(model.getValue(), fileLang) : []).map(item => ({
       severity: monaco.MarkerSeverity?.Error || 8, message: item.message, startLineNumber: item.lineNumber,
       startColumn: item.column, endLineNumber: item.endLineNumber, endColumn: item.endColumn
     })));
@@ -169,7 +176,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   }
   function modelFor(file) {
     if (!models.has(file.id)) {
-      const model = monaco.editor.createModel(file.content, languages[language] || monacoLanguageId(language));
+      const model = monaco.editor.createModel(file.content, fileLanguage(file, language));
       models.set(file.id, model);
       disposables.push(model.onDidChangeContent(() => {
         file.content = model.getValue(); sourceDiagnostics(file);
@@ -181,6 +188,8 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     return models.get(file.id);
   }
   function select(file) {
+    if (!file || disposed) return;
+    if (dynamicTabs) openFileTab(file);
     definitionRequest++;
     if (selected !== file) onCodeSelection?.(null);
     if (selected !== file) cancelTutorComment?.();
@@ -212,7 +221,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     for (const child of tabs.children) {
       const active = child.dataset.fileId === file.id;
       child.classList.toggle('selected', active);
-      child.setAttribute('aria-pressed', String(active));
+      (child._tabButton || child).setAttribute('aria-pressed', String(active));
     }
     onFileSelected(file);
     for (const hint of unmountedHints) if (hint.file === file.path) {
@@ -316,15 +325,46 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
       }
     }));
   }
-  for (const file of problem.files) {
+  function closeFileTab(file) {
+    const item = openTabs.get(file.id);
+    if (!item) return;
+    if (selected === file) { rememberView(); views.set(file.id, editor.saveViewState()); }
+    const remaining = [...openTabs.keys()], index = remaining.indexOf(file.id);
+    openTabs.delete(file.id); item.remove();
+    if (selected === file) {
+      const nextId = remaining[index + 1] || remaining[index - 1];
+      if (nextId) select(problem.files.find(f => f.id === nextId));
+      else {
+        definitionRequest++; cancelTutorComment?.(); selected = null;
+        editor.setModel(null); editor.updateOptions({ readOnly: true }); sourceWarning.hidden = true;
+        onCodeSelection?.(null); onFileSelected(null);
+        report('프로젝트 탐색기에서 파일을 열어 주세요.');
+        if (shell?.breadcrumb) clear(shell.breadcrumb);
+      }
+    }
+    saveView();
+  }
+  function openFileTab(file) {
+    if (openTabs.has(file.id)) return;
     const button = action('', () => select(file), 'file-tab');
-    button.append(svgIcon(file.readOnly ? 'lock' : 'file'), el('span', 'file-tab-label', file.path));
+    button.append(svgIcon(file.readOnly ? 'lock' : 'file'), el('span', 'file-tab-label', dynamicTabs ? file.path.split('/').at(-1) : file.path));
     button.title = file.readOnly ? `${file.path} · 읽기 전용 파일` : file.path;
     button.setAttribute('aria-label', button.title);
-    button.dataset.fileId = file.id; tabs.append(button);
+    button.dataset.fileId = file.id;
+    if (!dynamicTabs) { tabs.append(button); openTabs.set(file.id, button); return; }
+    const wrap = el('div', 'file-tab-wrap'); wrap.dataset.fileId = file.id; wrap._tabButton = button;
+    const close = action('', () => closeFileTab(file), 'file-tab-close', 'close');
+    close.title = `${file.path} 닫기`; close.setAttribute('aria-label', close.title);
+    wrap.append(button, close); tabs.append(wrap); openTabs.set(file.id, wrap);
+    if (pendingTutorHints.has(file.id)) wrap.classList.add('has-clio-hint');
+  }
+  if (!dynamicTabs) for (const file of problem.files) openFileTab(file);
+  else for (const id of savedView.openFileIds || []) {
+    const file = problem.files.find(item => item.id === id);
+    if (file) openFileTab(file);
   }
   function format() {
-    if (studentLocked || !selected || (!editable && selected.readOnly) || !formattable.has(language)) return;
+    if (studentLocked || !selected || (!editable && selected.readOnly) || !formattable.has(language) || fileLanguage(selected, language) !== language) return;
     const model = editor.getModel(), original = model.getValue();
     const formatted = formatJava(original, resolveEditorStyle(settings, language).tabSize);
     if (original === formatted) return;
@@ -392,8 +432,9 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   placeDescription();
   if (sharedStatement) shell.setProblemStatement(describe, { allowAi: problem.aiHelp === true });
   const releaseDescriptionPane = descriptionPane && shell.registerEditorRightPane(descriptionPane, describe, '문제 설명');
-  const initialFile = problem.files.find(file => file.id === savedView.selectedFileId) || problem.files[0];
+  const initialFile = problem.files.find(file => file.id === savedView.selectedFileId) || (dynamicTabs && savedView.openFileIds ? problem.files.find(file => openTabs.has(file.id)) : problem.files[0]);
   if (initialFile) select(initialFile);
+  else if (dynamicTabs) { editor.updateOptions({ readOnly: true }); report('프로젝트 탐색기에서 파일을 열어 주세요.'); }
   const unregisterPaletteFiles = shell?.registerPaletteFiles?.(() => problem.files.map(file => ({
     label: file.path,
     icon: file.readOnly ? 'lock' : 'file',

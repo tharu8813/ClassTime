@@ -192,6 +192,8 @@ export function renderExternalIdeOptions(host, problem, { language, changed, rer
   const supported = Object.hasOwn(IDE_LABEL, language);
   const toggle = checkbox('외부 IDE로 풀이 허용', options.enabled, value => {
     if (value && !supported) return;
+    if (!value && (language === 'java' && options.java.projectType === 'swing' || language === 'csharp' && options.csharp.projectType === 'windows-forms')) { toast('화면 프로젝트는 외부 IDE 실행 환경이 필요합니다. 먼저 프로젝트 유형을 변경하세요.', 'info'); rerender(); return; }
+    if (value && problem.tests?.some(test => !['console', 'gui'].includes(test.type))) { toast('외부 IDE에서는 콘솔 및 화면 테스트만 지원합니다. 기존 메서드·단위 테스트를 먼저 정리하세요.', 'info'); rerender(); return; }
     options.enabled = value;
     // Keep the selected language explicit when enabling an IDE so a later workspace default
     // change cannot silently switch the problem to a different IDE.
@@ -217,6 +219,12 @@ export function renderExternalIdeOptions(host, problem, { language, changed, rer
   });
   section.append(name.wrap, checkbox('ClassTime 편집기에서도 수정 허용', options.editInClassTime, value => { options.editInClassTime = value; save(); }));
   if (lang === 'java') {
+    section.append(select('프로젝트 유형', options.java.projectType || '', [['', '기존 프로젝트 (자동 호환)'], ['console', '일반 Java 프로젝트 (콘솔)'], ['swing', 'Java 화면 앱 (Swing)']], async value => {
+      if (value === 'console' && problem.tests?.some(test => test.type === 'gui')) throw new Error('화면 테스트를 먼저 제거하세요.');
+      if (problem.files?.length && !await confirmAction('프로젝트 유형을 변경할까요?', '프로젝트 유형 변경', { detail: '기존 소스와 실행 클래스는 자동 변환하지 않습니다.' })) { rerender(); return; }
+      if (value) options.java.projectType = value; else delete options.java.projectType;
+      save(); rerender();
+    }));
     const level = labeled('Java 버전 (준수 수준)', options.java.compliance); level.input.type = 'number'; level.input.min = 8; level.input.max = 99;
     level.input.addEventListener('change', () => { const v = Number(level.input.value); if (!Number.isInteger(v) || v < 8 || v > 99) { level.input.value = options.java.compliance; return; } options.java.compliance = v; save(); });
     section.append(level.wrap, checkbox('WindowBuilder 사용 (없으면 학생에게 안내)', options.java.windowBuilder, value => { options.java.windowBuilder = value; save(); }),
@@ -225,7 +233,12 @@ export function renderExternalIdeOptions(host, problem, { language, changed, rer
     section.append(select('.NET Framework', options.csharp.framework, [['v4.7.2', '4.7.2 (대회)'], ['v4.8', '4.8'], ['v4.8.1', '4.8.1']], value => { options.csharp.framework = value; save(); }),
       select('EF 모델', options.csharp.efModel, [['student', '학생이 직접 생성 (ADO.NET 엔티티 데이터 모델 마법사)'], ['provided', '교사가 준비한 모델 파일 제공']], value => { options.csharp.efModel = value; save(); rerender(); }),
       el('p', 'small-muted', options.csharp.efModel === 'provided' ? '이 옵션은 모델을 자동 생성하지 않습니다. 모델과 생성된 C# 소스, 연결 설정, 필요한 라이브러리를 준비하고 Visual Studio에서 빌드·채점을 확인하세요.' : '학생은 Visual Studio에서 데이터 모델을 직접 생성합니다.'),
-      el('p', 'small-muted', '소스 파일이 없으면 Visual Studio용 .NET Framework 데스크톱 앱 기본 템플릿(Program.cs, Form1)을 만듭니다. 같은 경로의 파일을 추가하면 교사 파일이 우선합니다.'));
+      el('p', 'small-muted', '프로젝트 유형에 따라 콘솔 또는 화면 앱 기본 파일을 준비합니다. 같은 경로의 교사 파일이 우선합니다.'));
+    section.append(select('프로젝트 유형', options.csharp.projectType || 'windows-forms', [['console', '콘솔 애플리케이션'], ['windows-forms', '화면 애플리케이션']], async value => {
+      if (value === 'console' && problem.tests?.some(test => test.type === 'gui')) throw new Error('화면 테스트를 먼저 제거하세요.');
+      if (problem.files?.length && !await confirmAction('프로젝트 유형을 변경할까요?', '프로젝트 유형 변경', { detail: '기존 소스 파일은 그대로 유지합니다. 기존 폼·진입점·참조는 직접 정리해야 합니다.' })) { rerender(); return; }
+      options.csharp.projectType = value; save(); rerender();
+    }));
   }
   section.append(select('사용할 DB', options.database.engine, [['none', '사용 안 함'], ['mysql', 'MySQL (localhost:3306)'], ['mssql', 'MSSQL (.\\SQLEXPRESS)']], async value => {
     // The structure was read from one server type; another engine needs its own definition.

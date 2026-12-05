@@ -154,7 +154,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
   sidebar.append(sidebarTitle, sidebarBody);
   const labels = role === 'student' ? { ...VIEW_LABELS, run: '학습 기록',
     ...(views.includes('project') ? { explorer: '문제 목록', project: '프로젝트 탐색기', properties: '문제 도구' } : {}) }
-    : { ...VIEW_LABELS, ...(views.includes('properties') ? {} : { explorer: '수업과 문제' }), run: '저장 이력' };
+    : { ...VIEW_LABELS, ...(views.includes('properties') ? {} : { explorer: '수업과 문제' }), run: '저장 이력', project: '프로젝트 탐색기' };
   Object.assign(labels, viewLabels);
   const icons = { ...VIEW_ICONS, ...(role === 'student' && views.includes('project') ? { explorer: 'book' } : {}), run: 'history' };
 
