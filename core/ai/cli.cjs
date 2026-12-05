@@ -12,6 +12,8 @@ const CLI = Object.freeze({
   'github-copilot-cli': Object.freeze({ binary: 'copilot', label: 'GitHub Copilot CLI' })
 });
 const MAX_OUTPUT = 8_000_000;
+const { protectRequest } = require('./request-privacy.cjs');
+const { withUsage } = require('./model-contract.cjs');
 
 function isInstalled(provider) {
   const command = CLI[provider]?.binary;
@@ -49,16 +51,34 @@ function textFromEvent(provider, event) {
   return '';
 }
 
+// CLI events are only a detection layer: a tool might already have executed
+// before the event arrives. Never describe this as an OS sandbox.
+function unexpectedToolEvent(provider, event) {
+  if (!event || typeof event !== 'object') return false;
+  if (provider === 'claude-code-cli') {
+    const item = event.type === 'stream_event' ? event.event : event;
+    return item?.content_block?.type === 'tool_use' ||
+      (event.type === 'assistant' && (event.message?.content || []).some(block => block.type === 'tool_use'));
+  }
+  if (provider === 'codex-cli') return ['command_execution', 'file_change', 'mcp_tool_call', 'web_search', 'collab_tool_call'].includes(event.item?.type);
+  if (provider === 'gemini-cli') return ['tool_use', 'tool_result'].includes(event.type);
+  if (provider === 'github-copilot-cli') return /^tool\.(execution|call)(\.|$)/.test(event.type || '');
+  return false;
+}
+
 function stopChild(child, platform) {
   if (platform === 'win32' && child.pid) {
     const killer = spawn('taskkill.exe', ['/T', '/F', '/PID', String(child.pid)], { windowsHide: true, stdio: 'ignore' });
-    killer.on('error', () => child.kill());
+    const fallback = () => { if (child.exitCode == null && child.signalCode == null) child.kill(); };
+    killer.on('error', fallback);
+    killer.on('exit', code => { if (code !== 0) fallback(); });
     return;
   }
   child.kill('SIGTERM');
 }
 
 async function complete({ provider, model, effort, system, messages, schema = null, signal, onText = null, spawnProcess = spawn, platform = process.platform }) {
+  ({ system, messages } = protectRequest({ system, messages }));
   const command = CLI[provider];
   if (!command) throw new Error('지원하지 않는 CLI입니다.');
   if (!/^[\w][\w.:/-]{0,99}$/.test(model) || !['low', 'medium', 'high'].includes(effort)) throw new Error('CLI 모델 또는 추론 설정을 확인하세요.');
@@ -86,7 +106,7 @@ async function complete({ provider, model, effort, system, messages, schema = nu
         ...(model === 'default' ? [] : ['--model', model]), '-c', `model_reasoning_effort=${effort}`, '-'];
     }
     return await new Promise((resolve, reject) => {
-      let child, timer, stdoutSize = 0, pending = '', latestText = '', settled = false;
+      let child, timer, stdoutSize = 0, pending = '', latestText = '', settled = false, usage;
       const utf8 = new StringDecoder('utf8');
       const finish = (error, result) => {
         if (settled) return;
@@ -96,18 +116,25 @@ async function complete({ provider, model, effort, system, messages, schema = nu
         if (error) reject(error); else resolve(result);
       };
       const emit = text => {
-        if (!text || text === latestText) return;
+        if (settled || signal?.aborted || typeof text !== 'string' || !text || text === latestText) return;
         latestText = text;
         if (typeof onText === 'function') onText(text);
       };
       const consume = line => {
-        if (!line.trim()) return;
+        if (settled || signal?.aborted || !line.trim()) return;
         let event;
         try { event = JSON.parse(line); } catch {
           // Copilot CLI prints its answer as plain text unless a JSON output format is requested.
           if (provider === 'github-copilot-cli' && !/^\s*\[/.test(line)) emit(latestText ? `${latestText}\n${line}` : line);
           return;
         }
+        if (unexpectedToolEvent(provider, event)) {
+          stopChild(child, platform);
+          finish(new Error('Clio AI에서 허용하지 않는 외부 CLI 도구 동작이 감지되었습니다. 요청을 중단했습니다. 실행 기록과 PC 상태를 확인하세요.'));
+          return;
+        }
+        if (event?.type === 'turn.completed' && event.usage) usage = event.usage;
+        if (provider === 'claude-code-cli' && event?.type === 'result' && event.usage) usage = event.usage;
         const text = textFromEvent(provider, event);
         const claudeDelta = provider === 'claude-code-cli' &&
           (event.type === 'content_block_delta' || (event.type === 'stream_event' && event.event?.type === 'content_block_delta'));
@@ -131,11 +158,13 @@ async function complete({ provider, model, effort, system, messages, schema = nu
         return;
       }
       signal?.addEventListener('abort', abort, { once: true });
+      if (signal?.aborted) { abort(); return; }
       timer = setTimeout(() => {
         stopChild(child, platform);
         finish(new Error(`${command.label} 응답 시간이 초과되었습니다.`));
       }, 10 * 60 * 1000);
       child.stdout.on('data', chunk => {
+        if (settled || signal?.aborted) return;
         stdoutSize += chunk.length;
         if (stdoutSize > MAX_OUTPUT) {
           stopChild(child, platform);
@@ -151,8 +180,10 @@ async function complete({ provider, model, effort, system, messages, schema = nu
       child.stderr.on('data', () => {});
       child.on('error', error => finish(error));
       child.on('close', (code, exitSignal) => {
+        if (settled || signal?.aborted) return;
         pending += utf8.end();
         if (pending) consume(pending);
+        if (settled) return;
         if (code !== 0) {
           finish(new Error(`${command.label} 실행 실패 (${code ?? exitSignal}). CLI 로그인 상태와 설치 버전을 확인하세요.`));
           return;
@@ -163,13 +194,13 @@ async function complete({ provider, model, effort, system, messages, schema = nu
           return;
         }
         try {
-          finish(null, { text, json: schema ? JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/gi, '')) : null, model, refused: false });
+          finish(null, withUsage({ text, json: schema ? JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/gi, '')) : null, model, refused: false }, usage));
         } catch {
           finish(new Error('CLI 응답이 올바른 JSON 형식이 아닙니다. 다시 시도하세요.'));
         }
       });
       child.stdin.on('error', error => {
-        if (error.code !== 'EPIPE') finish(error);
+        if (error.code !== 'EPIPE' && !settled) { stopChild(child, platform); finish(error); }
       });
       child.stdin.end(prompt);
     });
@@ -191,4 +222,4 @@ function cliEnvironment(source = process.env) {
     CLI_ENV.has(key.toUpperCase()) && typeof value === 'string'));
 }
 
-module.exports = { CLI, isInstalled, complete, cliEnvironment };
+module.exports = { CLI, isInstalled, complete, cliEnvironment, unexpectedToolEvent };
