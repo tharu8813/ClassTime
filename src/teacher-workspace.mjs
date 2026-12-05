@@ -1533,7 +1533,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           teacherRun?.dispose();
           const ids = { lessonId: lesson.id, problemId: problem.id };
           teacherRun = createRunConsole(consoleView, createProblemRunApi(api, {
-            language: problemLanguage, external: !!problem.externalIde?.enabled,
+            language: problemLanguage, external: !!problem.externalIde?.enabled, externalConsole: problem.externalIde?.csharp?.projectType === 'console',
             payload: () => ({ ...ids, source: runSource }),
             batch: async input => {
               const reference = runSource === 'reference';

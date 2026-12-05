@@ -159,7 +159,7 @@ async function writeProject(dir, files, kind) {
  * @param db       null, or { engine, reset(), check(sql) } for the problem database
  * @param tools    test seam: { javac, java, jdkHome, msbuild, csc, run, packageRoots, visible (GUI on the user's desktop) }
  */
-async function judgeExternal({ workspace, lesson, problem, files, tests, settings, toolchains = {}, db = null, signal, tools = {} }) {
+async function judgeExternal({ workspace, lesson, problem, files, tests, settings, toolchains = {}, db = null, signal, tools = {}, interactiveLaunch = null }) {
   settings = { ...DEFAULT_SETTINGS, ...settings };
   const { kind, name, teacherPath } = layout(workspace, lesson, problem);
   if (!tools.manualRun && kind === 'visualstudio') {
@@ -236,6 +236,7 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
       else {
         const framework = problem.externalIde?.csharp?.framework ?? EXTERNAL_IDE_DEFAULTS.csharp.framework;
         const clean = sanitizeCsproj(project.content, { name, framework });
+        if (interactiveLaunch && clean.outputType !== 'Exe') throw new Error('콘솔 실행 파일(Exe) 프로젝트만 실시간 표준 입력을 지원합니다.');
         warnings.push(...clean.warnings);
         const projectDir = path.join(dir, ...path.posix.dirname(project.path).split('/').filter(part => part !== '.'));
         const csproj = path.join(dir, ...project.path.split('/'));
@@ -270,6 +271,18 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
       }
     }
 
+    // Reuse the sanitized MSBuild project and keep its temporary folder alive for the
+    // entire interactive process. Grading remains a separate, fixed-input path.
+    if (interactiveLaunch) {
+      if (compilation || signal?.aborted) return interactiveLaunch({ ok: false, cached: false,
+        output: [compilation?.stdout, compilation?.stderr, compilation?.error, ...warnings].filter(Boolean).join('\n') });
+      if (db) {
+        const reset = await db.reset();
+        if (!reset?.ok) throw new Error('DB 초기화 실패: ' + (reset?.message || '알 수 없는 오류'));
+      }
+      return await interactiveLaunch({ ok: true, cached: false, output: warnings.join('\n'), work: dir,
+        toolchain: { id: 'framework-msbuild' }, launch: config => ({ ...launch, args: config.args || [], isolation }) });
+    }
     const run = tools.run || (options => runProgram({ ...options, toolchains, signal }));
     const details = [];
     if (requiredForms.length && guiError) return { passed: false, score: null, infrastructure: true, details: [], error: guiError, runtime: environment };
@@ -357,4 +370,12 @@ async function runProgram({ binary, args, cwd, input, limit, roots, language, is
   return runBinary(binary, args, cwd, input, limit, signal);
 }
 
-module.exports = { judgeExternal, sanitizeCsproj, findPackage, compareRows, canonicalCell, parseExpected, javaMainClasses, pickMainClass, sourceFolders };
+function isInteractiveFrameworkConsole(problem, language) {
+  return language === 'csharp' && problem.externalIde?.enabled === true && problem.externalIde.csharp?.projectType === 'console';
+}
+function runFrameworkConsole(options, { signal, launch }) {
+  if (!isInteractiveFrameworkConsole(options.problem, options.settings.language)) throw new Error('C# 콘솔 프로젝트만 실시간 입력을 지원합니다.');
+  return judgeExternal({ ...options, signal, tests: [{ type: 'console' }], tools: { ...options.tools, manualRun: true }, interactiveLaunch: launch });
+}
+
+module.exports = { judgeExternal, isInteractiveFrameworkConsole, runFrameworkConsole, sanitizeCsproj, findPackage, compareRows, canonicalCell, parseExpected, javaMainClasses, pickMainClass, sourceFolders };

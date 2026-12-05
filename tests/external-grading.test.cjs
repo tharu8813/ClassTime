@@ -375,3 +375,30 @@ test('실제: Visual Studio C# 프로젝트를 MSBuild로 빌드해 SQL Server 2
   assert.match(broken.details[0].stderr, /CS1002|;/);
   await real.drop();
 });
+
+
+test('실제: Framework 콘솔은 입력을 기다렸다가 한글 및 숫자를 읽고 종료한다', { skip: process.platform !== 'win32', timeout: 90000 }, async t => {
+  const { detectVisualStudio } = require('../core/external-ide/ide-detect.cjs');
+  const vs = await detectVisualStudio({ framework: 'v4.7.2' });
+  if (!vs.msbuild) return t.skip('MSBuild 없음');
+  const sandboxHelper = require('../scripts/build-sandbox.cjs').buildSandbox();
+  const { createRunSessionManager } = require('../core/runtime/run-session.cjs');
+  const { runFrameworkConsole } = require('../core/external-ide/judge.cjs');
+  const workspace = workspaceWith({ id: 'p-live', title: 'Live', files: [], externalIde: { enabled: true, csharp: { projectType: 'console', framework: 'v4.7.2' } }, tests: [] }, { language: 'csharp' });
+  const lesson = workspace.lessons[0], problem = lesson.problems[0], settings = { language: 'csharp' };
+  const files = [{ path: 'ConsoleApp.csproj', content: '<Project><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup><ItemGroup><Compile Include="Program.cs" /></ItemGroup></Project>' },
+    { path: 'Program.cs', content: 'using System; class Program { static void Main() { int n = int.Parse(Console.ReadLine()); Console.WriteLine(n % 2 == 0 ? "Even" : "Odd"); Console.WriteLine(Console.ReadLine()); } }' }];
+  const events = []; let onStart, onExit;
+  const started = new Promise(r => { onStart = r; }), exited = new Promise(r => { onExit = r; });
+  const manager = createRunSessionManager({ cache: { prepare() { throw new Error('wrong compiler'); } }, getToolchains: () => ({ sandboxHelper }), emit: e => { events.push(e); if (e.type === 'started' || e.type === 'exit') onStart(); if (e.type === 'exit') onExit(e); } });
+  t.after(() => manager.stopAll());
+  const { runId } = await manager.start({ owner: 'o', problemId: problem.id, language: 'csharp', files, settings,
+    externalRun: hooks => runFrameworkConsole({ workspace, lesson, problem, files, settings, tools: { msbuild: vs.msbuild } }, hooks) });
+  await started; await new Promise(r => setTimeout(r, 1500));
+  assert.ok(events.some(e => e.type === 'started'), JSON.stringify(events));
+  assert.ok(!events.some(e => e.type === 'exit'), JSON.stringify(events));
+  assert.equal(manager.input(runId, '2\n'), true); assert.equal(manager.input(runId, '홍길동\n'), true);
+  const end = await exited;
+  assert.equal(end.data.exitCode, 0, JSON.stringify(events));
+  assert.match(events.filter(e => e.type === 'stdout').map(e => e.data.text).join(''), /Even\s+홍길동/);
+});

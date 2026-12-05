@@ -6,10 +6,10 @@ import { crashNote } from './check-result.mjs';
 // R3 (docs/RUNTIME_DESIGN.md §3.7): the console panel as a terminal. Output streams in as the
 // program prints; the input line at the bottom sends a line on Enter (Ctrl+Z / Ctrl+D = end of
 // input). "실행 구성" holds program arguments, the Java main class and "입력 파일에서 읽기".
-// All built-in code languages share the same console. External project runners and
-// preview windows retain their existing isolated batch execution contract.
-export function createProblemRunApi(bridge, { language, preview = false, external = false, payload, batch, stopBatch }) {
-  if (!preview && !external && ['java', 'python', 'csharp', 'c', 'cpp'].includes(language) && typeof bridge.onRunEvent === 'function') {
+// All built-in languages and C# Framework console projects support live stdin.
+// GUI projects and preview windows keep their isolated batch execution contract.
+export function createProblemRunApi(bridge, { language, preview = false, external = false, externalConsole = false, payload, batch, stopBatch }) {
+  if (!preview && (!external || (language === 'csharp' && externalConsole)) && ['java', 'python', 'csharp', 'c', 'cpp'].includes(language) && typeof bridge.onRunEvent === 'function') {
     return {
       start: config => bridge.invoke('run:start', { ...payload(), config }),
       input: (runId, text) => bridge.invoke('run:input', { runId, text }),
@@ -222,8 +222,8 @@ export function createRunConsole(host, api, hooks = {}) {
     else if (type === 'diagnostics') hooks.onDiagnostics?.(data.items || [], { runtime: false });
     else if (type === 'started') {
       if (data.cached) system('(변경 없음 · 빌드 생략)');
-      system(useFile.checked ? '미리 입력한 내용을 전달하고 입력을 닫습니다.' : '입력은 아래 칸에 적고 Enter로 보냅니다. 입력을 기다리는 동안에도 실행 중으로 표시됩니다.');
-      setStatus(useFile.checked ? '실행 중 · 입력 파일 사용' : '실행 중 · 아래 입력 칸에 입력하세요', 'info'); setRunning(true);
+      if (useFile.checked) system('미리 입력한 내용을 전달하고 입력을 닫습니다.');
+      setStatus(useFile.checked ? '실행 중 · 입력 파일 사용' : '실행 중', 'info'); setRunning(true);
     }
     else if (type === 'stdout') write(data.text, 'out');
     else if (type === 'stderr') write(data.text, 'err');

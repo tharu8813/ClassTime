@@ -574,7 +574,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     if (!quiz) {
       const problemId = selected;
       runConsole = createRunConsole(consoleView, createProblemRunApi(api, {
-        language: settings.language, preview, external, payload: () => ({ problemId }),
+        language: settings.language, preview, external, externalConsole: problem.externalIde?.csharp?.projectType === 'console', payload: () => ({ problemId }),
         batch: async input => {
           const response = await api.invoke('student:run', { problemId, input });
           if (!disposed) {
