@@ -161,7 +161,12 @@ async function writeProject(dir, files, kind) {
  */
 async function judgeExternal({ workspace, lesson, problem, files, tests, settings, toolchains = {}, db = null, signal, tools = {} }) {
   settings = { ...DEFAULT_SETTINGS, ...settings };
-  const { kind, name } = layout(workspace, lesson, problem);
+  const { kind, name, teacherPath } = layout(workspace, lesson, problem);
+  if (!tools.manualRun && kind === 'visualstudio') {
+    const present = new Set(files.map(f => f.path.toLowerCase()));
+    const missing = problem.files.filter(f => f.guiForm && !present.has(teacherPath(f).toLowerCase()));
+    if (missing.length) return { passed: false, score: null, infrastructure: true, requiredControls: true, details: [], error: '필수 폼 파일을 삭제하거나 이름을 변경했습니다: ' + missing.map(f => f.path).join(', ') };
+  }
   const runLimit = Math.max(settings.timeLimitMs, MIN_RUN_LIMIT);
   const isolation = db?.engine === 'mssql' ? 'job' : 'lowintegrity';
   const environment = { platform: process.platform, isolation, kind, isolated: isolation === 'lowintegrity' };
@@ -270,6 +275,7 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
     // Separate, non-scoring preflight: verify the actual constructed form before executing any test.
     if (requiredForms.length && !compilation && !guiError) {
       for (const [index, form] of requiredForms.entries()) {
+        if (db) { const reset = await Promise.resolve().then(() => db.reset()).catch(error => ({ ok: false, message: error.message })); if (!reset?.ok) return { passed: false, score: null, infrastructure: true, details: [], error: '필수 폼 검사 전 DB 초기화 실패: ' + (reset?.message || '') }; }
         const scenario = path.join(dir, 'classtime-required-' + index + '.txt');
         const steps = form.controls.map(c => ({ action: 'require', target: c.name, value: c.type }));
         await fs.writeFile(scenario, encodeScenario({ form: form.className, steps }), 'utf8');
