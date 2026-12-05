@@ -67,7 +67,8 @@ test('Java는 Eclipse 색상을 기본으로 사용하고 사용자 색상과 �
   assert.equal(find(custom, 'keyword.public.cs').foreground, 'abcdef');
   const settings = normalizeIdeSettings({});
   assert.equal(editorOptionsFor(settings, 'java').bracketPairColorization.enabled, false);
-  assert.equal(editorOptionsFor(settings, 'csharp').bracketPairColorization, undefined);
+  assert.equal(editorOptionsFor(settings, 'csharp').bracketPairColorization.enabled, true);
+  assert.equal(editorOptionsFor(normalizeIdeSettings({ theme: 'hc-black' }), 'java').bracketPairColorization.enabled, true);
 });
 
 test('다른 언어 자동완성과 실시간 괄호·문자열 진단을 만든다', async () => {
