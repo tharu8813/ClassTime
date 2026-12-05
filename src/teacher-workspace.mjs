@@ -6,7 +6,7 @@ import { applySyntaxTheme, editorOptionsFor } from './shared/editor-style.mjs';
 import { openAppSettings } from './shared/app-settings.mjs';
 import { authoringPolicy } from './shared/authoring-policy.mjs';
 import { renderExternalIdeOptions, describeResult } from './shared/external-ide.mjs';
-import { renderGuiScenarioEditor } from './shared/gui-scenario.mjs';
+import { renderGuiScenarioEditor, renderRequiredControls, guiForms } from './shared/gui-scenario.mjs';
 import { createRunConsole, renderDiagnosticsList } from './shared/run-console.mjs';
 import { describeCheck } from './shared/check-result.mjs';
 import { isQuiz, newQuiz, renderQuizEditor, QUIZ_LABEL, problemFormat } from './shared/quiz.mjs';
@@ -1445,6 +1445,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         }
         row.append(identity, controls, permissions);
         fileDetails.append(row);
+        if (csharpProject && problem.externalIde.csharp?.projectType !== 'console') renderRequiredControls(fileDetails, problem, file, () => { changed(); });
       }
       fileDetails.append(sourceActions);
       const stdin = labeled('표준 입력', '', true), output = el('pre', 'terminal', '[실행] 또는 [정답 확인]을 누르세요.');
@@ -1485,6 +1486,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         dynamicTabs: !!projectView, onFileSelected: file => projectTreeView?.select(file?.id),
         onChange: () => { changed(); syncReferenceFromStarter(); }, onSave: flushWorkspace,
         onRun: () => execute('run'), onCheck: () => execute('check'), onStop: () => teacherRun?.running ? teacherRun.stop() : api.invoke('workspace:stop') });
+      if (problem.externalIde?.enabled && workbench?.toolbar) workbench.toolbar.append(action('IDE 실행', async () => { await flushWorkspace(); const result = await api.invoke('workspace:external-ide', { lessonId: lesson.id, problemId: problem.id }); if (result) toast('IDE 프로젝트를 열었습니다.', 'success'); }, 'button subtle compact', 'play'));
       if (ide) {
         const consoleView = ide.clearPanel('console');
         // R3: the teacher runs the problem files interactively, exactly like a student would.
@@ -1714,7 +1716,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         // C6: GUI scenarios open the student's form and drive it by control name.
         addTests.append(action('화면 테스트 추가', () => {
           const id = crypto.randomUUID(); openTests.add(id);
-          (problem.tests ||= []).push({ id, type: 'gui', form: problemLanguage === 'csharp' ? 'Form1' : problem.externalIde?.java?.projectType === 'swing' && problem.files.some(file => file.path === 'ui/MainFrame.java') ? 'ui.MainFrame' : '',
+          (problem.tests ||= []).push({ id, type: 'gui', form: problemLanguage === 'csharp' ? (guiForms(problem)[0]?.className || '') : problem.externalIde?.java?.projectType === 'swing' && problem.files.some(file => file.path === 'ui/MainFrame.java') ? 'ui.MainFrame' : '',
             steps: [{ action: 'set', target: '', value: '' }, { action: 'click', target: '', value: '' }, { action: 'message', target: '', value: '' }], weight: 1, required: true });
           problem.gradingVersion = (problem.gradingVersion || 1) + 1; changed(); render();
         }, 'button', 'plus'));
@@ -1749,7 +1751,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         const body = el('div', 'test-item-body'), io = el('div', 'test-io');
         box.append(head, body);
         if (test.type === 'console') body.append(io);
-        if (test.type === 'gui') { body.append(el('h4', '', '화면 테스트')); renderGuiScenarioEditor(body, test, { changed: () => { problem.gradingVersion++; changed(); }, language: problemLanguage, usesDb }); }
+        if (test.type === 'gui') { body.append(el('h4', '', '화면 테스트')); renderGuiScenarioEditor(body, test, { changed: () => { problem.gradingVersion++; changed(); }, language: problemLanguage, usesDb, problem }); }
         const fields = {
           console: [['input', '입력'], ['expectedOutput', '예상 출력']],
           junit: [['className', '테스트 클래스'], ['source', 'JUnit 테스트 코드']],
