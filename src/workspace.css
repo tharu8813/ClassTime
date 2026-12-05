@@ -1412,6 +1412,8 @@ details > summary:hover { color: var(--text-strong); }
 
 /* ---------- start pages (login, student home) ---------- */
 .start-page { align-items: center; padding: clamp(22px, 6vw, 72px) 24px; background: var(--bg-deep); }
+.ide-editor-area > .teacher-start-page { padding: clamp(22px, 6vw, 72px) 24px; }
+.teacher-recent-row .start-recent-meta { overflow-wrap: anywhere; }
 .start-card {
   width: 100%; max-width: 860px; display: flex; flex-direction: column; gap: 10px;
   padding: 34px 38px; background: var(--bg-raised);
@@ -1767,6 +1769,7 @@ dialog.shake { animation: ct-shake 360ms ease-in-out; }
 .start-recent-row > .button.full:disabled { opacity: .6; }
 .start-recent-meta { grid-area: meta; padding-inline: 36px 10px; }
 .start-recent-row > .icon-only { grid-area: forget; }
+.start-recent-row.teacher-recent-row { grid-template-columns: minmax(0, 1fr); grid-template-areas: "open" "meta"; }
 .legacy-card summary { cursor: pointer; }
 
 /* ---- teacher: grading tests as compact cards ------------------------------------------------------- */
@@ -1967,7 +1970,7 @@ dialog.shake { animation: ct-shake 360ms ease-in-out; }
 .review-tests-head { display: flex; align-items: center; gap: 10px; padding: 10px 12px 6px; }
 .ide-panel-view .gradebook-test-list { padding: 0 12px 12px; }
 
-/* AI 도우미 (docs/AI_ASSIST.md) */
+/* 클리오 AI (docs/AI_ASSIST.md) */
 .ai-allow { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-deep); cursor: pointer; }
 .ai-allow input { margin-top: 3px; }
 .ai-allow-text { display: flex; flex-direction: column; gap: 2px; }
@@ -2002,6 +2005,13 @@ dialog.shake { animation: ct-shake 360ms ease-in-out; }
 .ai-tab:hover { background: var(--bg-hover); color: var(--text); }
 .ai-tab.active { background: var(--bg-active); color: var(--text-strong); box-shadow: inset 0 -2px var(--focus); }
 .ai-tab:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.ai-default-card .settings-row { flex-wrap: wrap; gap: 8px 16px; }
+.ai-default-card .ai-pref-controls { min-width: 0; max-width: 100%; }
+.ai-default-card .ai-pref-controls select, .ai-default-card .ai-pref-controls input { min-width: min(180px, 100%); max-width: 100%; }
+.ai-tab-intro { padding: 12px 14px; margin-bottom: 8px; border-radius: 8px; background: var(--bg-deep); border: 1px solid var(--border); }
+.ai-tab-intro .settings-card-title { margin: 0 0 5px; }
+.ai-tab-intro .small-muted { margin: 0; line-height: 1.6; }
+.ai-tab-empty { padding: 8px 0; }
 .ai-free-badge { align-self: flex-start; display: inline-block; padding: 1px 7px; border: 1px solid var(--border); border-radius: 999px; color: var(--text-dim); font-size: 10px; line-height: 16px; vertical-align: middle; }
 .ai-free-badge.free, .ai-free-badge.local { border-color: color-mix(in srgb, var(--ok, #89d185) 45%, var(--border)); color: var(--ok, #89d185); }
 .ai-free-badge.free-tier { border-color: color-mix(in srgb, var(--warn) 40%, var(--border)); color: var(--warn); }
@@ -2038,7 +2048,7 @@ dialog.shake { animation: ct-shake 360ms ease-in-out; }
   .ai-tab, .app-update-progress-fill { transition: none; }
 }
 
-/* ---- AI 도우미: floating chat window (src/shared/ai-assistant.mjs) -------------------------------------- */
+/* ---- 클리오 AI: floating chat window (src/shared/ai-assistant.mjs) -------------------------------------- */
 :root {
   --aia-grad: linear-gradient(135deg, #7c5cff 0%, #4f8cff 45%, #22c7c0 100%);
   --aia-conic: conic-gradient(from 0deg, #7c5cff, #4f8cff, #22c7c0, #ff7ac6, #7c5cff);
@@ -2714,3 +2724,25 @@ body.aia-applied::after {
   border-radius: 6px;
   background: var(--bg-input);
 }
+
+/* Student grading feedback: only the editable pane, never the right statement or Clio. */
+.student-feedback-host { position: relative; isolation: isolate; }
+.student-feedback-overlay { position: absolute; inset: 0; z-index: 15; display: grid; place-items: center; padding: 12px; overflow: auto; background: color-mix(in srgb, var(--bg) 77%, transparent); }
+.student-feedback-overlay.checking { background: color-mix(in srgb, var(--bg) 58%, #80808055); }
+.student-feedback-card { width: min(100%, 340px); box-sizing: border-box; padding: 14px; text-align: center; color: var(--text); background: var(--bg-raised); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow); }
+.student-feedback-card h2 { margin: 6px 0; font-size: 25px; color: var(--text-strong); }
+.student-feedback-card p { margin: 6px 0 12px; font-size: 12px; color: var(--text-dim); }
+.student-feedback-overlay.passed { box-shadow: inset 0 0 0 2px #26a66b99; }
+.student-feedback-overlay.passed h2, .student-feedback-overlay.passed .student-feedback-mark { color: #26a66b; }
+.student-feedback-mark { width: 32px; height: 32px; margin: 0 auto; display: grid; place-items: center; }
+.student-feedback-mark svg { width: 32px; height: 32px; }
+.student-feedback-spinner { border-radius: 50%; border: 3px solid var(--border); border-top-color: var(--accent); animation: student-feedback-spin .8s linear infinite; }
+.student-feedback-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+.student-feedback-actions .full { grid-column: 1 / -1; }
+.student-feedback-actions .button { white-space: normal; }
+.student-feedback-host.student-pulse-pass::after, .student-feedback-host.student-pulse-fail::after { content: ''; position: absolute; inset: 0; pointer-events: none; z-index: 16; animation: student-feedback-pulse .65s ease-out forwards; }
+.student-feedback-host.student-pulse-pass::after { --feedback-color: #26a66b; }
+.student-feedback-host.student-pulse-fail::after { --feedback-color: #e34e58; }
+@keyframes student-feedback-spin { to { transform: rotate(360deg); } }
+@keyframes student-feedback-pulse { from { box-shadow: inset 0 0 45px 9px var(--feedback-color), inset 0 0 0 3px var(--feedback-color); opacity: .8; } to { box-shadow: inset 0 0 0 0 var(--feedback-color); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .student-feedback-spinner { animation: none; } .student-feedback-host.student-pulse-pass::after, .student-feedback-host.student-pulse-fail::after { animation-duration: .1s; } }

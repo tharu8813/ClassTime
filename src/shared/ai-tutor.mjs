@@ -7,7 +7,7 @@ import { renderMarkdown } from './markdown.mjs';
 import { openAppSettings } from './app-settings.mjs';
 import { BUDGET, COMPRESS_AT, estimateTokens } from '../../core/ai/context.cjs';
 
-const NAME = 'Clio | 클리오';
+const NAME = '클리오 AI';
 const POSITION_KEY = 'classtime.aiTutor.position';
 const today = () => new Date().toDateString();
 const strip = message => String(message || '').replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
@@ -32,7 +32,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
   const panel = el('section', 'aia aia-tutor is-docked');
   panel.hidden = true;
   panel.setAttribute('role', 'dialog');
-  panel.setAttribute('aria-label', `${NAME} 학습 도우미`);
+  panel.setAttribute('aria-label', `${NAME} 학습`);
 
   const orb = () => {
     const node = el('span', 'aia-orb');

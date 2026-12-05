@@ -5,7 +5,7 @@
 //   - Google AI Studio: a Gemini API key; Claude Code and Codex use their locally installed CLIs.
 // Credentials stay in the main process, encrypted with the operating system's protected storage (Electron safeStorage:
 // DPAPI on Windows, Keychain on macOS) in userData/ai-settings.json — never in pages, logs, lesson or result files.
-//   Teacher: ai:agent-* — the floating AI 도우미 reads and changes the open workspace (core/ai/agent.cjs), asking
+//   Teacher: ai:agent-* — the floating 클리오 AI reads and changes the open workspace (core/ai/agent.cjs), asking
 //            the teacher before changes as the permission level (묻기 / 자동 / 항상) says.
 //            ai:author — single proposals for the problem being edited (core/ai/authoring.cjs).
 //   Student: ai:tutor-* opens the in-app tutor panel for a teacher-approved problem (problem.aiHelp); every
@@ -30,7 +30,7 @@ const DEFAULT_PREFERENCES = Object.freeze({ provider: 'chatgpt', effort: 'high',
   models: Object.freeze(providers.defaultModels()) });
 const mask = key => `${key.slice(0, Math.min(7, key.length - 4))}…${key.slice(-4)}`;
 const OWNER = /^(teacher|student:[0-9a-f-]{36})$/;
-const NOT_CONNECTED = 'ChatGPT에 연결하지 않았습니다. 앱 설정 > AI 도우미에서 [Continue with ChatGPT]로 연결하세요.';
+const NOT_CONNECTED = 'ChatGPT에 연결하지 않았습니다. 앱 설정 > 클리오 AI에서 [Continue with ChatGPT]로 연결하세요.';
 
 /**
  * owner(): whose accounts are in use — 'teacher', or `student:<profile id>` of the open .classtime (null when no file
@@ -242,15 +242,15 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
     }
     if (providers.PROVIDERS[provider].kind === 'cli') {
       if (!cliTools.isInstalled(provider)) throw new Error(`${label}가 설치되어 있지 않습니다. 설치 후 터미널에서 로그인하고 ClassTime을 다시 여세요.`);
-      if (!model) throw new Error(`${label}에서 쓸 모델을 앱 설정 > AI 도우미에서 고르세요.`);
+      if (!model) throw new Error(`${label}에서 쓸 모델을 앱 설정 > 클리오 AI에서 고르세요.`);
       return { provider, model, effort, owner: who };
     }
     if (providers.PROVIDERS[provider].kind === 'local') {
-      if (!model) throw new Error('로컬 AI에서 쓸 모델을 앱 설정 > AI 도우미에서 고르세요.');
+      if (!model) throw new Error('로컬 AI에서 쓸 모델을 앱 설정 > 클리오 AI에서 고르세요.');
       return { provider, model, effort, owner: who };
     }
-    if (!readSecret(who, provider)) throw new Error(provider === 'chatgpt' ? NOT_CONNECTED : `${label}에 로그인하지 않았습니다. 앱 설정 > AI 도우미에서 로그인하세요.`);
-    if (!model) throw new Error(`${label}에서 쓸 모델을 앱 설정 > AI 도우미에서 고르세요.`);
+    if (!readSecret(who, provider)) throw new Error(provider === 'chatgpt' ? NOT_CONNECTED : `${label}에 로그인하지 않았습니다. 앱 설정 > 클리오 AI에서 로그인하세요.`);
+    if (!model) throw new Error(`${label}에서 쓸 모델을 앱 설정 > 클리오 AI에서 고르세요.`);
     return { provider, model, effort, owner: who };
   }
   async function run(target, request) {
@@ -370,7 +370,7 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
     });
     ipcMain.handle('ai:cancel', event => { fromMain(event); running?.abort(); return true; });
 
-    // ---- AI 도우미: the agent over the open workspace -----------------------------------------------------
+    // ---- 클리오 AI: the agent over the open workspace -----------------------------------------------------
     // The page sends its current workspace with each message; every applied change comes back as an
     // 'ai:agent-event' { type: 'workspace' } that the page takes over and saves like the teacher's own edits.
     let session = null, history = [], sessionId = null, sessionWorkspaceId = null;
@@ -396,7 +396,7 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
     const cancel = () => { session?.controller.abort(); settle(null); };
     ipcMain.handle('ai:agent-send', async (event, p) => {
       fromMain(event);
-      if (session) throw new Error('AI 도우미가 앞의 요청을 처리하고 있습니다.');
+      if (session) throw new Error('클리오 AI가 앞의 요청을 처리하고 있습니다.');
       const mode = Object.hasOwn(agent.MODES, p?.mode) ? p.mode : 'ask';
       const target = service.resolve({ provider: p?.provider || undefined, model: p?.model || undefined, effort: p?.effort || undefined });
       const workspaceId = typeof p?.workspace?.id === 'string' ? p.workspace.id : null;
@@ -518,7 +518,7 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
       } catch (error) {
         session.steeringOpen = false;
         clearTimeout(journalTimer);
-        log(`AI 도우미 오류: ${error.message}`);
+        log(`클리오 AI 오류: ${error.message}`);
         if (entries.length) await saveTurn(error.message, true, { applied: appliedCount, saved });
         throw error;
       }
@@ -746,7 +746,7 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
       // The question and the reply go into the problem's learning timeline, which the student and teacher can review.
       const warning = answer.notice === guard.ANSWER_NOTICE ? '정답은 알려 드릴 수 없어요'
         : answer.notice === guard.CODE_ACTION_NOTICE ? '요청한 코드 동작을 완료하지 못했어요' : 'Clio가 답변을 만들지 못했어요';
-      learning?.recordAi(tutor.problemId, { title: answer.blocked ? 'AI 질문 (보내지 않음)' : 'AI 질문', text: `질문:\n${question.trim().slice(0, 2000)}\n\nAI 도우미:\n${answer.reply || warning}` });
+      learning?.recordAi(tutor.problemId, { title: answer.blocked ? 'AI 질문 (보내지 않음)' : 'AI 질문', text: `질문:\n${question.trim().slice(0, 2000)}\n\n클리오 AI:\n${answer.reply || warning}` });
       return { ...answer, context: tutorUsage(tutor, item) };
     } catch (error) {
       if (controller.signal.aborted) throw new Error('AI 요청을 취소했습니다.');

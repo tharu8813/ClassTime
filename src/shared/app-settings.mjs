@@ -370,8 +370,8 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
   disposeRuntime = renderRuntimeSettings(runtime, { onError: showError });
   const competitionDb = section('database', '대회 DB 환경', 'database');
   renderDbCheck(competitionDb);
-  // AI 도우미 (docs/AI_ASSIST.md): sign-in, model and effort level, applied right away.
-  disposeAi = renderAiSettings(section('ai', 'AI 도우미', 'sparkle'), { onError: showError, role });
+  // 클리오 AI (docs/AI_ASSIST.md): sign-in, model and effort level, applied right away.
+  disposeAi = renderAiSettings(section('ai', '클리오 AI', 'sparkle'), { onError: showError, role });
   // 업데이트 (docs/AI_UPDATE_ROADMAP.md): version, channel, automatic download and install.
   disposeUpdate = renderUpdateSettings(section('update', '업데이트', 'refresh'), { onError: showError });
 

@@ -1,6 +1,6 @@
 'use strict';
 const { openWorkspace } = require('../core/workspace-store.cjs');
-const { newSession, updateCodes, locate, sources, beginAttempt, finishAttempt, availability, checkMode, feedback } = require('../core/learning.cjs');
+const { reopenProblem, newSession, updateCodes, locate, sources, beginAttempt, finishAttempt, availability, checkMode, feedback } = require('../core/learning.cjs');
 const { judge, runProblem, supportsGrading } = require('../core/runtime/judge.cjs');
 const { isQuiz, gradeQuiz } = require('../core/quiz.cjs');
 function registerPreviewHandlers(ipcMain, workspaceApi, getToolchains, createWindow) {
@@ -27,6 +27,12 @@ function registerPreviewHandlers(ipcMain, workspaceApi, getToolchains, createWin
     const { session } = requirePreview(event); updateCodes(session, p?.codes);
     if (p?.selectedProblem && locate(session, p.selectedProblem).progress.unlocked) session.selectedProblem = p.selectedProblem;
     return { session: structuredClone(session) };
+  });
+  ipcMain.handle('preview:reopen-problem', (event, p) => {
+    const preview = requirePreview(event);
+    if (preview.execution) throw new Error('정답 확인 중입니다.');
+    if (p?.reset !== true && p?.reset !== false) throw new Error('잘못된 초기화 요청입니다.');
+    return { session: structuredClone(reopenProblem(preview.session, p.problemId, p.reset)) };
   });
   ipcMain.handle('preview:stop', event => { requirePreview(event).execution?.abort(); return true; });
   for (const mode of ['run', 'check']) ipcMain.handle(`preview:${mode}`, async (event, p) => {

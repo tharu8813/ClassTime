@@ -161,7 +161,7 @@ async function freshToken(record, { fetchImpl = fetch, now = Date.now(), save })
   const result = await postForm(fetchImpl, AUTH.token, { grant_type: 'refresh_token', client_id: record.clientId, refresh_token: record.refreshToken, resource: AUTH.resource });
   if (!result.ok) {
     const code = result.body.error;
-    if (RELOGIN.has(code) || result.status === 400 || result.status === 401) throw fail('ChatGPT 로그인이 만료되었습니다. 앱 설정 > AI 도우미에서 다시 연결하세요.', { relogin: true });
+    if (RELOGIN.has(code) || result.status === 400 || result.status === 401) throw fail('ChatGPT 로그인이 만료되었습니다. 앱 설정 > 클리오 AI에서 다시 연결하세요.', { relogin: true });
     throw fail(`ChatGPT 토큰을 갱신하지 못했습니다(${code || result.status}). 잠시 후 다시 시도하세요.`);
   }
   const next = tokenRecord(result.body, record, now);
