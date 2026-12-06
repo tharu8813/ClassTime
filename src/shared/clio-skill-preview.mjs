@@ -22,20 +22,30 @@ const clamp = (n,lo,hi) => Math.max(lo,Math.min(hi,n));
 const smooth = t => { t=clamp(t,0,1); return t*t*(3-2*t); };
 const lerp=(a,b,t)=>a+(b-a)*t;
 export function previewFlight(from,to,progress,arc=true) {
+  if(progress<=0)return {...from};
+  if(progress>=1)return {...to};
   const f=smooth(progress), lift=arc?Math.min(22,Math.hypot(to.x-from.x,to.y-from.y)*.12):0;
   return {x:lerp(from.x,to.x,f),y:lerp(from.y,to.y,f)-Math.sin(Math.PI*f)*lift};
+}
+export function previewRectanglePoint(rect,progress) {
+  const w=Math.max(0,rect.width),h=Math.max(0,rect.height),d=clamp(progress,0,1)*2*(w+h);
+  if(d<=w)return {x:rect.x+d,y:rect.y};
+  if(d<=w+h)return {x:rect.x+w,y:rect.y+d-w};
+  if(d<=2*w+h)return {x:rect.x+2*w+h-d,y:rect.y+h};
+  return {x:rect.x,y:rect.y+2*(w+h)-d};
 }
 // Time is local to each segment. Even after a dropped frame, render the end
 // of the current segment before beginning the next one.
 export function createPreviewTimeline(steps, initial) {
-  let index=0, began=null, from={...initial}, current={...initial}, entered=false;
+  let index=0, began=null, previous=null, from={...initial}, current={...initial}, entered=false;
   return {
     tick(now) {
       const step=steps[index];
       if(!step)return {point:current,done:true};
       if(!entered){entered=true;began=now;from={...current};step.enter?.();}
       const p=clamp((now-began)/step.duration,0,1);
-      current=step.draw(p,from,current)||current;
+      const dt=previous===null?16.67:clamp(now-previous,0,64);previous=now;
+      current=step.draw(p,from,current,dt)||current;
       if(p===1){step.finish?.();index++;entered=false;}
       return {point:current,done:index>=steps.length};
     }
@@ -82,7 +92,13 @@ function makeScene(tool, factories, staticOnly = false) {
   const noteContent=el('span','clio-preview-note-content'),noteCaret=el('span','clio-code-note-caret clio-preview-caret',' ');
   noteText.append(noteContent,noteCaret);note.append(noteHeader,noteText);note.hidden=true;root.append(note);
   const line=el('div','clio-code-note-line clio-preview-note-line');line.hidden=true;root.append(line);
-  const edge=el('div','clio-preview-edge');edge.hidden=true;root.append(edge);
+  const ns='http://www.w3.org/2000/svg';
+  const edge=document.createElementNS(ns,'svg');edge.setAttribute('class','clio-preview-edge-svg');edge.setAttribute('aria-hidden','true');edge.style.display='none';
+  const halo=document.createElementNS(ns,'path'),stroke=document.createElementNS(ns,'path'),dot=document.createElementNS(ns,'circle');
+  halo.setAttribute('class','clio-preview-edge-halo');stroke.setAttribute('class','clio-preview-edge-stroke');dot.setAttribute('r','3');dot.setAttribute('fill','#38bdf8');
+  edge.append(halo,stroke,dot);root.append(edge);
+  const outline=document.createElementNS(ns,'svg');outline.setAttribute('class','clio-preview-note-outline');outline.style.display='none';
+  const outlinePath=document.createElementNS(ns,'path');outline.append(outlinePath);root.append(outline);
   const typing=el('div','clio-typing-row clio-preview-typing');typing.hidden=true;
   const typed=el('span','clio-typing-text'),typingCaret=el('span','clio-typing-caret clio-preview-caret');typing.append(typed,typingCaret);
   if(def.comment){typing.hidden=false;typing.style.visibility='hidden';code.insertBefore(typing,rows[def.target-1].row);}
@@ -147,10 +163,14 @@ function makeScene(tool, factories, staticOnly = false) {
   }
   function updateEdge(){
     if(!second)return;
-    const a=point(target.content,'end'),b=point(second.content,'end');
+    const a=point(target.content,'start'),b=point(second.content,'start');
     if(!a||!b)return;
-    edge.hidden=false;edge.style.left=Math.min(a.x,b.x)+'px';edge.style.top=Math.min(a.y,b.y)+'px';
-    edge.style.width=Math.max(16,Math.abs(a.x-b.x)+15)+'px';edge.style.height=Math.max(8,Math.abs(a.y-b.y))+'px';
+    const bounds=root.getBoundingClientRect();
+    edge.style.display='';edge.setAttribute('viewBox','0 0 '+bounds.width+' '+bounds.height);
+    const x=Math.min(bounds.width-12,Math.max(a.x,b.x)+32);
+    const d='M '+a.x+' '+a.y+' C '+x+' '+a.y+', '+x+' '+b.y+', '+b.x+' '+b.y;
+    halo.setAttribute('d',d);stroke.setAttribute('d',d);
+    dot.setAttribute('cx',String(b.x));dot.setAttribute('cy',String(b.y));
   }
   const steps=[];
   function step(duration,draw,enter,finish){steps.push({duration,draw,enter,finish});}
@@ -185,7 +205,7 @@ function makeScene(tool, factories, staticOnly = false) {
   function typeText(text,targetElement,caret,kind){
     const chars=Array.from(text),timing=typingSchedule(chars);
     const isNote=kind==='note';
-    step(isNote?1550:1650,(p,from,current)=>{
+    step(isNote?1550:1650,(p,from,current,dt)=>{
       const count=typedCount(timing,p);
       if(count!==(isNote?noteLength:typedLength)){
         targetElement.textContent=chars.slice(0,count).join('');
@@ -194,7 +214,7 @@ function makeScene(tool, factories, staticOnly = false) {
       // The target moves as characters are inserted or wrap. Ease toward
       // the measured caret continuously, using the previous rendered point.
       const to=point(caret,'start')||current;
-      const f=p===1?1:.26;
+      const f=p===1?1:1-Math.exp(-dt/42);
       return {x:lerp(current.x,to.x,f),y:lerp(current.y,to.y,f)};
     },()=>{say(isNote?'메모 남기는 중':'설명 주석 쓰는 중');},()=>{
       targetElement.textContent=text;
@@ -203,18 +223,20 @@ function makeScene(tool, factories, staticOnly = false) {
     });
   }
   function drawNote(row){
-    move(()=>{const r=note.getBoundingClientRect(),b=root.getBoundingClientRect();return {x:r.left-b.left,y:r.top-b.top};},'메모 위치로 이동 중',400,true,()=>{
-      note.hidden=false;note.classList.add('is-drawing');note.style.setProperty('--clio-note-size','0%');
+    const rect=()=>{const r=note.getBoundingClientRect(),b=root.getBoundingClientRect();return {x:r.left-b.left-(root.clientLeft||0),y:r.top-b.top-(root.clientTop||0),width:r.width,height:r.height};};
+    move(()=>previewRectanglePoint(rect(),0),'메모 위치로 이동 중',400,true,()=>{
+      note.hidden=false;note.classList.add('is-drawing','clio-preview-outline-drawing');
     });
     // Follow the perimeter of the actual note window instead of jumping
     // directly from the code selection to the text inside it.
     step(650,(p,_from,current)=>{
-      const r=note.getBoundingClientRect(),b=root.getBoundingClientRect(),f=smooth(p);
-      const w=r.width*f,h=r.height*f;
-      note.style.setProperty('--clio-note-size',(f*100)+'%');
-      return {x:clamp(r.left-b.left+w,2,b.width-4),y:clamp(r.top-b.top+h,2,b.height-4)};
+      const r=rect(),b=root.getBoundingClientRect(),f=smooth(p),length=2*(r.width+r.height);
+      outline.style.display='';outline.setAttribute('viewBox','0 0 '+b.width+' '+b.height);
+      outlinePath.setAttribute('d','M '+r.x+' '+r.y+' h '+r.width+' v '+r.height+' h '+(-r.width)+' Z');
+      outlinePath.setAttribute('stroke-dasharray',String(length));outlinePath.setAttribute('stroke-dashoffset',String(length*(1-f)));
+      return previewRectanglePoint(r,f);
     },()=>say('메모 창 그리는 중'),()=>{
-      note.classList.remove('is-drawing');note.classList.add('is-typing');updateNoteLink(row);
+      outline.style.display='none';note.classList.remove('is-drawing','clio-preview-outline-drawing');note.classList.add('is-typing');updateNoteLink(row);
     });
     move(()=>point(noteCaret,'start'),'메모 남기는 중',300,false);
     typeText(def.note,noteContent,noteCaret,'note');

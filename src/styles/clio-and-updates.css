@@ -925,3 +925,11 @@ body.aia-applied::after {
 .clio-preview-caret[hidden] { display:none; }
 .clio-preview-code { min-height:128px; }
 .clio-preview-note { overflow:hidden; }
+
+.clio-skill-preview .clio-preview-edge-svg,.clio-skill-preview .clio-preview-note-outline { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; z-index:2; overflow:visible; }
+.clio-preview-edge-svg path,.clio-preview-note-outline path { fill:none; }
+.clio-preview-edge-halo { stroke:var(--bg-raised); stroke-width:4px; }
+.clio-preview-edge-stroke { stroke:#38bdf8; stroke-width:2px; }
+.clio-skill-preview .clio-preview-note-outline { z-index:4; }
+.clio-preview-note-outline path { stroke:#986bff; stroke-width:1px; }
+.clio-preview-note.clio-preview-outline-drawing::before { display:none; }

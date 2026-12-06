@@ -734,3 +734,12 @@ test('static preview state uses the real study and variable card renderers',asyn
   const trace=createTutorVisualCard('trace',items,async()=>true,{previewComplete:true});
   assert.match(textOf(trace),/1 → 2/);
 });
+
+test('note outline cursor follows the exact rectangular perimeter',async()=>{
+  const {previewRectanglePoint}=await import('../src/shared/clio-skill-preview.mjs');
+  const rect={x:20,y:30,width:100,height:50};
+  assert.deepEqual(previewRectanglePoint(rect,0),{x:20,y:30});
+  assert.deepEqual(previewRectanglePoint(rect,1/3),{x:120,y:30});
+  assert.deepEqual(previewRectanglePoint(rect,.5),{x:120,y:80});
+  assert.deepEqual(previewRectanglePoint(rect,1),{x:20,y:30});
+});
