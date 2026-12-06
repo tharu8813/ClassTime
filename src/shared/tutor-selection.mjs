@@ -1,5 +1,6 @@
 import { el } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
+import { ANNOTATION_TOOLS } from '../../core/ai/tutor-tools.cjs';
 
 const mix = (a, b, t) => a + (b - a) * t;
 const ease = t => t * t * (3 - 2 * t);
@@ -179,13 +180,15 @@ export function createTutorWorkBatch(getOrigin) {
 }
 
 export function showTutorSelection(editor, monaco, model, range, getOrigin, initialPoint = null, note = '', onClose = () => {}, onFinish = () => {}, {
-  restore = false, batch, noteOffset, noteSize, onRangeChange = () => {}, onNoteMove = () => {}, onNoteResize = () => {}, onNoteClose = () => {}
+  restore = false, batch, kind, noteOffset, noteSize, onRangeChange = () => {}, onNoteMove = () => {}, onNoteResize = () => {}, onNoteClose = () => {}
 } = {}) {
   let start = model.getOffsetAt(range.getStartPosition());
   let end = model.getOffsetAt(range.getEndPosition());
   const motion = batch?.motion || createTutorCursor(restore);
   const { cursor, reducedMotion, place, fly, animate } = motion;
-  let phase = 'approach', selectedTo = -1, cleared = false, selectionStyle = 'clio-code-selection';
+  const skill = ANNOTATION_TOOLS.find(tool => tool.id === kind);
+  const baseStyle = 'clio-code-selection' + (skill ? ` clio-skill-${skill.id}` : '');
+  let phase = 'approach', selectedTo = -1, cleared = false, selectionStyle = baseStyle;
   const selection = trackTutorSelection(editor, monaco, {
     model, range: () => ({ start, end }), dismiss: dispose,
     span: () => selectedTo > start ? { start, end: selectedTo, style: selectionStyle } : null
@@ -210,10 +213,10 @@ export function showTutorSelection(editor, monaco, model, range, getOrigin, init
 
   /** The highlight flashes once when the drag lets go, then settles into the normal colour. */
   function landSelection() {
-    if (reducedMotion || restore) { paintSelection(end, 'clio-code-selection'); return; }
-    paintSelection(end, 'clio-code-selection is-landed');
+    if (reducedMotion || restore) { paintSelection(end, baseStyle); return; }
+    paintSelection(end, baseStyle + ' is-landed');
     clearTimeout(landTimer);
-    landTimer = setTimeout(() => paintSelection(end, 'clio-code-selection'), 900);
+    landTimer = setTimeout(() => paintSelection(end, baseStyle), 900);
   }
 
   function editorPoint(offset) {
@@ -241,7 +244,7 @@ export function showTutorSelection(editor, monaco, model, range, getOrigin, init
   function openNote(onFinish) {
     return showTutorNote(note, noteAnchor, motion, onFinish, {
       placeNote: (anchor, width, height, panel, previous) => findNoteSpace(editor, model, anchor, width, height, panel, previous),
-      noteOffset, noteSize, onNoteMove, onNoteResize, onNoteClose
+      noteOffset, noteSize, onNoteMove, onNoteResize, onNoteClose, skill
     });
   }
 
@@ -266,7 +269,7 @@ export function showTutorSelection(editor, monaco, model, range, getOrigin, init
       return;
     }
     phase = 'noting';
-    motion.say('메모 남기는 중');
+    motion.say(skill ? `${skill.label} 작성 중` : '메모 남기는 중');
     popup = openNote(() => { motion.say(''); waitToReturn(); });
   }
 
@@ -281,8 +284,8 @@ export function showTutorSelection(editor, monaco, model, range, getOrigin, init
   function drag() {
     phase = 'dragging';
     motion.press();
-    motion.say('코드 강조하는 중');
-    selectionStyle = 'clio-code-selection is-live';
+    motion.say(skill ? `${skill.label} 위치 표시 중` : '코드 강조하는 중');
+    selectionStyle = baseStyle + ' is-live';
     cursor.classList.add('is-dragging');
     animate(Math.min(1250, 500 + (end - start) * 3 + (range.endLineNumber - range.startLineNumber) * 75), (progress, elapsed) => {
       const offset = mix(start, end, ease(progress));
@@ -456,7 +459,7 @@ function findNoteSpace(editor, model, anchor, width, height, panel, previous) {
   return best;
 }
 
-function showTutorNote(value, getAnchor, motion, onFinish, { placeNote, noteOffset, noteSize, onNoteMove, onNoteResize, onNoteClose }) {
+function showTutorNote(value, getAnchor, motion, onFinish, { placeNote, noteOffset, noteSize, onNoteMove, onNoteResize, onNoteClose, skill }) {
   const panel = el('div', 'clio-code-note');
   const header = el('div', 'clio-code-note-header');
   const close = el('button');
@@ -468,6 +471,10 @@ function showTutorNote(value, getAnchor, motion, onFinish, { placeNote, noteOffs
   const caret = el('span', 'clio-code-note-caret');
   text.append(content, caret);
   const line = el('div', 'clio-code-note-line');
+  if (skill) {
+    panel.classList.add(`clio-skill-${skill.id}`);
+    header.append(el('span', 'clio-skill-note-title', skill.label));
+  }
   header.append(close);
   panel.append(header, text);
   if (noteSize) {

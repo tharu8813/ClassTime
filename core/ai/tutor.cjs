@@ -3,7 +3,7 @@
 const guard = require('./tutor-guard.cjs');
 const { runModel } = require('./request.cjs');
 const { isQuiz } = require('../quiz.cjs');
-const { parseToolMentions } = require('./tutor-tools.cjs');
+const { parseToolMentions, ANNOTATION_TOOLS } = require('./tutor-tools.cjs');
 const { createSession, parseDiscovery } = require('./skill-engine.cjs');
 const { STUDENT, studentSchema, studentProposed } = require('./tool-registry.cjs');
 const { routeMode, studentSkills, fallbackSkills } = require('./skill-router.cjs');
@@ -45,6 +45,7 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
     requested.has('comment') ? 'comments에 검증 가능한 설명 주석을 하나 이상 지정하세요.' : '',
     requested.has('highlight') ? 'highlights에 note가 빈 강조 위치를 하나 이상 지정하세요.' : '',
     requested.has('note') ? 'highlights에 note가 채워진 강조 위치를 하나 이상 지정하세요.' : '',
+    ...ANNOTATION_TOOLS.filter(tool => requested.has(tool.id)).map(tool => `annotations에 kind가 ${tool.id}인 유효한 위치를 지정하세요.`),
     '학생이 지정한 도구만 사용하세요. 위치가 없으면 선택 코드, 앞 대화와 현재 파일에서 기존 줄을 고르세요. 정답 보호 규칙은 그대로 적용됩니다.'
   ].filter(Boolean).join(' ');
   const ask = explicit ? question.trim() + '\n\n[ClassTime 도구 요청] ' + instructions
@@ -134,12 +135,36 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
       return [note && note.length <= 500 ? { ...focus, note } : focus];
     }).filter(focus => allowedTools.includes(focus.note ? 'note' : 'highlight') && skills.has(STUDENT[focus.note ? 'note' : 'highlight']));
     const comments = (!allowedTools.includes('comment') || !skills.has(STUDENT.comment) ? [] : proposals('comments')).map(proposal => guard.codeComment(proposal?.text, guard.codeFocus(proposal?.location, visibleFiles), item)).filter(Boolean);
+    // Atomic, read-only groups; all displayed annotations are independently reviewed.
+    const annotations = [];
+    const rawAnnotations = proposals('annotations');
+    for (const tool of ANNOTATION_TOOLS) {
+      if (!allowedTools.includes(tool.id) || !skills.has(STUDENT[tool.id])) continue;
+      const group = rawAnnotations.filter(entry => entry?.kind === tool.id);
+      const seen = new Set();
+      const validated = group.map(entry => {
+        const focus = guard.codeFocus(entry, visibleFiles, true);
+        const note = typeof entry.note === 'string' ? entry.note.trim() : '';
+        if (!focus || !note || note.length > 450 || guard.checkReply(note, item) ||
+            (tool.id === 'question' && !/[?？]$/.test(note))) return null;
+        const key = JSON.stringify([focus.file, focus.startLine, focus.startColumn, focus.endLine, focus.endColumn]);
+        if (seen.has(key)) return null;
+        seen.add(key);
+        return { ...focus, note };
+      });
+      const numbered = ['relation', 'flow'].includes(tool.id);
+      if (validated.length < (numbered ? 2 : 1) || validated.some(focus => !focus)) continue;
+      validated.forEach((focus, index) => annotations.push({ ...focus, kind: tool.id,
+        note: numbered ? `${index + 1}. ${focus.note}` : focus.note }));
+    }
+    highlights.push(...annotations);
     const missingNote = wantsNote && (!highlights.some(focus => focus.note) ||
       (wantsNotePerHighlight && highlights.some(focus => !focus.note)));
     const missingTool = explicit && (
       (requested.has('comment') && !comments.length) ||
       (requested.has('highlight') && !highlights.some(focus => !focus.note)) ||
-      (requested.has('note') && !highlights.some(focus => focus.note)));
+      (requested.has('note') && !highlights.some(focus => focus.note && !focus.kind)) ||
+      ANNOTATION_TOOLS.some(tool => requested.has(tool.id) && !annotations.some(focus => focus.kind === tool.id)));
     const candidate = { reply: spaceLongReply(reply), ...(highlights.length ? { highlights } : {}), ...(comments.length ? { comments } : {}) };
     const local = guard.checkReply(reply, item);
     // Candidates that cannot be published under the host's existing checks

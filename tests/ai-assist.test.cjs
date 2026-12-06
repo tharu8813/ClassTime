@@ -806,3 +806,27 @@ test('실제 연결 테스트는 등록한 모델에 최소 구조화 요청만 
   assert.equal(Object.hasOwn(result, 'apiKey'), false);
   await assert.rejects(service.testConnection({ provider: 'groq' }), /로그인하지 않았습니다/);
 });
+
+test('student relationship annotations are reviewed atomically and cannot write code', async () => {
+  const file = 'Main.java';
+  const item = { problem: codeProblem, files: [{ path: file, content: 'int count = 0;\ncount++;' }] };
+  const annotations = [
+    { kind: 'relation', file, startLine: 1, endLine: 1, text: 'count', note: '변수 선언' },
+    { kind: 'relation', file, startLine: 2, endLine: 2, text: 'count', note: '변수 사용' }
+  ];
+  const response = { json: { reply: '변수의 선언과 사용을 비교해 보세요.', annotations,
+    comments: [{ location: { file, startLine: 1, endLine: 1, startColumn: 1, endColumn: 4 }, text: '허용되지 않은 주석' }] } };
+  const { service, reviews } = scriptedService([response]);
+  const result = await tutorAsk(service, { item, history: [], question: '@연결 변수 관계를 보여줘' });
+  assert.equal(result.comments, undefined);
+  assert.deepEqual(result.highlights.map(x => [x.kind, x.note]), [['relation','1. 변수 선언'], ['relation','2. 변수 사용']]);
+  assert.equal(reviews.length, 1);
+  assert.match(reviews[0].request.messages[0].content, /변수 사용/);
+  const malformed = { json: { ...response.json, annotations: [annotations[0], { ...annotations[1], startLine: 99 }] } };
+  const bad = scriptedService([malformed, malformed, malformed]);
+  assert.equal((await tutorAsk(bad.service, { item, history: [], question: '@연결 변수 관계' })).notice, 'code-action-failed');
+  assert.equal(bad.reviews.length, 0);
+  const denied = scriptedService([response, response, response], Array.from({length:3}, () => ({json:{approved:false,reason:'정답'}})));
+  assert.equal((await tutorAsk(denied.service, { item, history: [], question: '@연결 변수 관계' })).highlights, undefined);
+  assert.equal(denied.reviews.length, 3);
+});

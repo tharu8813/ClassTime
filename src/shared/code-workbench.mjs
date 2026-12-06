@@ -638,7 +638,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   }
   function sameTutorHint(a, b) {
     return ['file', 'startLine', 'startColumn', 'endLine', 'endColumn', 'source'].every(key => a[key] === b[key]) &&
-      (!b.note || a.note === b.note);
+      a.kind === b.kind && (!b.note || a.note === b.note);
   }
   function mountTutorHint(hint, origin, initialPoint, restore = false, batch, complete) {
     const model = editor.getModel(), range = tutorRange(model, hint);
@@ -654,7 +654,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
         playingTutorHint = false;
         drainTutorHints();
       }); }, {
-        restore, batch, noteOffset: hint.noteOffset, noteSize: hint.noteSize,
+        restore, batch, kind: hint.kind, noteOffset: hint.noteOffset, noteSize: hint.noteSize,
         onRangeChange: (start, end) => {
           Object.assign(hint, { startLine: start.lineNumber, startColumn: start.column, endLine: end.lineNumber, endColumn: end.column });
           saveTutorHints();

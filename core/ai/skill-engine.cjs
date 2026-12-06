@@ -25,6 +25,11 @@ const CATALOG = Object.freeze([
     "role": "student",
     "description": "편집 가능한 코드에 설명 주석 작성"
   },
+  {"id":"code-diagnosis","role":"student","description":"의심되는 코드 위치와 확인할 원인을 표시합니다."},
+  {"id":"code-relation","role":"student","description":"선언·사용 및 호출·정의 위치를 순서대로 표시합니다."},
+  {"id":"code-flow","role":"student","description":"개념적 실행 순서를 번호와 설명으로 표시합니다."},
+  {"id":"code-question","role":"student","description":"생각해 볼 질문을 코드에 붙입니다."},
+  {"id":"code-bookmark","role":"student","description":"복습할 코드 위치를 저장합니다."},
   {
     "id": "workspace-management",
     "role": "teacher",

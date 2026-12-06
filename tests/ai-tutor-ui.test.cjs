@@ -379,14 +379,15 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
 
   const question = find(panel, node => node.className === 'aia-textarea');
   const toolMenu = find(panel, node => node.className === 'aia-mentions aia-tutor-tools');
-  assert.ok(find(panel, node => node.attributes['aria-label'] === 'Clio 코드 도구 선택'));
+  assert.ok(find(panel, node => node.attributes['aria-label'] === '클리오 AI 스킬 선택'));
   assert.ok(find(panel, node => node.className === 'aia-jump'));
   question.value = '';
-  find(panel, node => node.attributes['aria-label'] === 'Clio 코드 도구 선택').dispatchEvent(new Event('click'));
+  find(panel, node => node.attributes['aria-label'] === '클리오 AI 스킬 선택').dispatchEvent(new Event('click'));
   assert.equal(question.value, '@');
   question.dispatchEvent(new Event('input'));
   assert.equal(toolMenu.hidden, false);
   assert.match(textOf(toolMenu), /@주석.*@하이라이트.*@하이라이트\+메모/);
+  assert.match(textOf(toolMenu), /@진단.*@연결.*@흐름.*@질문.*@북마크/);
   const noteRow = find(toolMenu, node => node.className === 'aia-mention-title' && node.textContent === '@하이라이트+메모');
   noteRow.parentElement.dispatchEvent(new Event('click'));
   assert.equal(question.value, '@하이라이트+메모 ');

@@ -803,3 +803,18 @@ body.aia-applied::after {
 .ai-default-card .ai-pref-controls > [hidden] { display: none; }
 .ai-default-card .ai-service-select { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; }
 .ai-default-card .ai-service-select select { min-width: 0; }
+
+/* Student skill palette and read-only annotations. */
+.aia .aia-tutor-tools { max-height: min(360px, 48vh); }
+.aia .aia-tutor-tools .aia-mention-kind { min-width: 55px; text-align: center; }
+.clio-skill-note-title { font-size: 11px; font-weight: 700; padding-inline: 8px; color: var(--text-strong); }
+.clio-code-selection.clio-skill-diagnosis { background: #c084fc38; text-decoration: underline wavy #c084fc; text-underline-offset: 3px; }
+.clio-code-selection.clio-skill-relation { background: #38bdf840; }
+.clio-code-selection.clio-skill-flow { background: #2dd4bf40; }
+.clio-code-selection.clio-skill-question { background: #f59e0b38; }
+.clio-code-selection.clio-skill-bookmark { background: #a3e63535; }
+.clio-code-note.clio-skill-diagnosis { border-color: #a78bfa; }
+.clio-code-note.clio-skill-relation { border-color: #38bdf8; }
+.clio-code-note.clio-skill-flow { border-color: #2dd4bf; }
+.clio-code-note.clio-skill-question { border-color: #f59e0b; }
+.clio-code-note.clio-skill-bookmark { border-color: #84cc16; }

@@ -4,7 +4,7 @@ import { svgIcon } from './icons.mjs';
 import { createAiModelPicker } from './ai-model-picker.mjs';
 import { createAiComposer, createAiComposerControls, createAiContextMeter, isAiComposition, insertAiMention, aiConnectionLabel, createAiFailure, createAiInputHint } from './ai-composer.mjs';
 import { createAiActivity, createAiDraft, createAiScrollFollower, paintStableMarkdown, createAiSkillView, createAiProblemDrafts, createAiHistoryPopup, renderAiMarkdown, aiMarkdownMenuActions, createAiAnnouncement } from './ai-response.mjs';
-import { toolMentionQuery } from '../../core/ai/tutor-tools.cjs';
+import { toolMentionQuery, ANNOTATION_TOOLS } from '../../core/ai/tutor-tools.cjs';
 import { renderMarkdown } from './markdown.mjs';
 const renderClioMarkdown = (host, text) => renderAiMarkdown(host, text, renderMarkdown);
 import { openAppSettings } from './app-settings.mjs';
@@ -170,14 +170,14 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
   const toolMenu = el('div', 'aia-mentions aia-tutor-tools');
   toolMenu.hidden = true;
   toolMenu.setAttribute('role', 'listbox');
-  toolMenu.setAttribute('aria-label', '클리오 AI 도구 선택');
+  toolMenu.setAttribute('aria-label', '클리오 AI 스킬 선택');
   toolMenu.id = 'aia-tutor-tool-menu';
   question.setAttribute('aria-controls', toolMenu.id);
   question.setAttribute('aria-autocomplete', 'list');
   let toolMatch = null, toolIndex = 0;
   const toolButton = el('button', 'aia-mention-trigger', '@');
-  toolButton.type = 'button'; toolButton.title = '주석 · 하이라이트 · 메모 도구 선택';
-  toolButton.setAttribute('aria-label', 'Clio 코드 도구 선택');
+  toolButton.type = 'button'; toolButton.title = '클리오 AI 스킬 선택 (@)';
+  toolButton.setAttribute('aria-label', '클리오 AI 스킬 선택');
   toolButton.setAttribute('aria-controls', toolMenu.id);
   toolButton.addEventListener('click', () => {
     if (toolButton.disabled || toolButton.hidden) return;
@@ -213,12 +213,13 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
       row.tabIndex = -1;
       row.setAttribute('role', 'option');
       row.setAttribute('aria-selected', String(index === toolIndex));
-      row.append(el('span', 'aia-mention-kind', '도구'), el('span', 'aia-mention-title', tool.token),
+      row.append(el('span', 'aia-mention-kind', tool.category || '코드 표시'), el('span', 'aia-mention-title', tool.token),
         el('span', 'aia-mention-hint', tool.hint));
       row.addEventListener('mousedown', event => event.preventDefault());
       row.addEventListener('click', () => chooseTool(index));
       toolMenu.append(row);
     });
+    toolMenu.children[toolIndex]?.scrollIntoView?.({ block: 'nearest' });
   }
 
   function chooseTool(index) {
@@ -517,7 +518,8 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     let highlighted = 0;
     for (const focus of highlights) {
       if (version !== generation) return;
-      const step = work.step(`${lineLabel(focus)} ${focus.note ? '강조하고 메모 남기기' : '강조하기'}`);
+      const skill = ANNOTATION_TOOLS.find(tool => tool.id === focus.kind);
+      const step = work.step(`${lineLabel(focus)} ${skill?.label || (focus.note ? '강조하고 메모 남기기' : '강조하기')}`);
       const show = el('button', 'aia-tutor-example clio-show-selection', `${focus.file} · ${focus.startLine}줄 보기`);
       show.type = 'button';
       show.addEventListener('click', () => {

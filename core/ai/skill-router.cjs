@@ -34,6 +34,11 @@ function studentSkills(text, { canFocus, explicit = [], mode = 'autonomous', his
     if (/하이라이트|강조|표시|highlight/i.test(q)) ids.push('code-highlight');
     if (/메모|note/i.test(q)) ids.push('code-note');
     if (/주석|comment/i.test(q)) ids.push('code-comment');
+    if (/진단|논리.*오류|diagnos/i.test(q)) ids.push('code-diagnosis');
+    if (/관계|선언.*사용|호출.*정의|연결/i.test(q)) ids.push('code-relation');
+    if (/실행.*순서|실행.*흐름|@흐름/i.test(q)) ids.push('code-flow');
+    if (/인라인.*질문|생각해.*질문|@질문/i.test(q)) ids.push('code-question');
+    if (/북마크|bookmark|복습.*위치/i.test(q)) ids.push('code-bookmark');
     if (mode === 'automatic' && !ids.some(id => id.startsWith('code-'))) ids.push('code-highlight');
   }
   return [...new Set(ids)];
