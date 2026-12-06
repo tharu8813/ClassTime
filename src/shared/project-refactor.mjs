@@ -8,7 +8,7 @@ const extension = path => nameOf(path).split('.').at(-1).toLowerCase();
 const stem = path => nameOf(path).replace(/\.(?:designer\.cs|java|cs|py|resx)$/i, '');
 const qualified = (ns, name) => [ns, name].filter(Boolean).join('.');
 const declaration = (code, language) => language === 'java'
-  ? /^\s*package\s+([\w$.]+)\s*;/m.exec(code)?.[1] || ''
+  ? /^\s*package\s+([\p{L}\p{N}_$.]+)\s*;/mu.exec(code)?.[1] || ''
   : /\bnamespace\s+([\p{L}_][\p{L}\p{N}_.]*)\s*[;{]/u.exec(code)?.[1] || '';
 // Keep offsets identical; comments, quoted literals and text blocks are not symbol references.
 function mask(code, language) {
@@ -50,7 +50,7 @@ function addImport(code, language, value) {
   if (mask(code, language).includes(line)) return code;
   const eol = code.includes('\r\n') ? '\r\n' : '\n';
   if (language === 'java') {
-    const pkg = /^\s*package\s+[\w$.]+\s*;/m.exec(mask(code, language));
+    const pkg = /^\s*package\s+[\p{L}\p{N}_$.]+\s*;/mu.exec(mask(code, language));
     if (pkg) { const end = pkg.index + pkg[0].length; return code.slice(0, end) + eol + line + eol + code.slice(end); }
   }
   return line + eol + code;
@@ -58,7 +58,7 @@ function addImport(code, language, value) {
 function setNamespace(code, language, before, after) {
   if (before === after) return code;
   if (language === 'java') {
-    const re = /\bpackage\s+[\w$.]+\s*;/g;
+    const re = /\bpackage\s+[\p{L}\p{N}_$.]+\s*;/gu;
     if (re.test(mask(code, language))) { re.lastIndex = 0; return editCode(code, language, re, () => after ? 'package ' + after + ';' : ''); }
     return after ? 'package ' + after + ';\n\n' + code : code;
   }
@@ -189,6 +189,15 @@ export function planProjectRefactor(problem, target, destination, language) {
     const matches=types.filter(t=>t.oldName===value && t.oldFull!==t.newFull);
     return matches.length===1 ? (language === 'java' ? matches[0].newFull : matches[0].newName) : value;
   };
+  // Keep required-control preflight bound to the moved form type as well as GUI tests.
+  nextFiles = nextFiles.map(file => {
+    if (!file.guiForm) return file;
+    const type = types.find(t => t.id === file.id);
+    const className = type && [type.oldFull, type.oldName].includes(file.guiForm.className) ? type.newFull : renameType(file.guiForm.className);
+    if (className === file.guiForm.className) return file;
+    if (!changedFiles.includes(file.path)) changedFiles.push(file.path);
+    return { ...file, guiForm: { ...file.guiForm, className } };
+  });
   const settings = {...problem.settings};
   if (settings.mainClass) settings.mainClass = renameType(settings.mainClass);
   const tests = (problem.tests || []).map(t=>{

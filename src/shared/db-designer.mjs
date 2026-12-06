@@ -1,3 +1,4 @@
+import { renderDbRecovery } from './db-recovery.mjs';
 import { api, el, action, iconButton, clear, toast, confirmAction } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 import { parseClipboardTable, mapPastedRows, validateDatabase } from './db-data.mjs';
@@ -252,6 +253,8 @@ export function openDbDesigner({ database, changed, onClose = () => {} }) {
       }
     }, 'button primary'), buildResult);
   dialog.append(buildSection);
+
+  dialog.append(renderDbRecovery({title:'4. 임시 채점 DB 복구 기록'}));
 
   dialog.addEventListener('cancel', event => { event.preventDefault?.(); close(); });
   renderStructure(); renderData();
