@@ -679,3 +679,21 @@ test('phase 6: shared AI service enforces the opt-in policy for the active owner
   assert.equal(service.status().preferences.costPolicy, undefined);
   assert.equal(service.status().costUsage.accountedMicros, 21);
 });
+
+test('phase 6: cost settings convert decimal USD values without rounding and reject invalid input', async () => {
+  const { dollarsToMicros, microsToDollars, buildCostPolicy } = await import('../src/shared/ai-cost-settings.mjs');
+  assert.equal(dollarsToMicros('0.000001'), 1);
+  assert.equal(dollarsToMicros('12.34'), 12340000);
+  assert.equal(microsToDollars(1), '0.000001');
+  assert.equal(microsToDollars(0), '0');
+  assert.equal(microsToDollars(12000000), '12');
+  for (const bad of ['', '-1', '1e-3', '0.0000001', 'Infinity', '1000000.000001']) assert.throws(() => dollarsToMicros(bad));
+  assert.throws(() => dollarsToMicros('0', { positive: true }));
+  const row = { provider: 'openai', model: 'test-model', input: '0.15', output: '0.6' };
+  const policy = buildCostPolicy('2', [row]);
+  assert.deepEqual(policy, { sessionBudgetMicros: 2000000, rates: [{ provider: 'openai', model: 'test-model', inputMicrosPerMillion: 150000, outputMicrosPerMillion: 600000 }] });
+  assert.deepEqual(require('../core/ai/cost-policy.cjs').normalizeCostPolicy(policy), policy);
+  assert.throws(() => buildCostPolicy('2', [row, row]));
+  assert.throws(() => buildCostPolicy('2', [{ ...row, provider: 'ollama' }]));
+  assert.throws(() => buildCostPolicy('2', []));
+});
