@@ -67,6 +67,16 @@ async function inspect(theme,size,accent) {
   const rootStyle = getComputedStyle(html);
   const fontSize = parseFloat(buttonStyle.fontSize), fontAdjust = parseFloat(rootStyle.getPropertyValue('--ui-font-adjust'));
   const buttonBackground = buttonStyle.backgroundColor, buttonColor = buttonStyle.color;
+  const neutral = getComputedStyle(document.getElementById('selected-neutral'));
+  const marker = neutral.boxShadow;
+  const focusColor = rootStyle.getPropertyValue('--focus').trim();
+  const colorProbe = document.createElement('span'); colorProbe.style.color = focusColor; document.body.append(colorProbe);
+  const markerColor = getComputedStyle(colorProbe).color; colorProbe.remove();
+  field.setAttribute('aria-invalid','true'); field.focus();
+  const errorBorder = getComputedStyle(field).borderTopColor;
+  const errorProbe = document.createElement('span'); errorProbe.style.color = rootStyle.getPropertyValue('--err').trim(); document.body.append(errorProbe);
+  const errorColor = getComputedStyle(errorProbe).color; errorProbe.remove();
+  field.removeAttribute('aria-invalid'); trigger.focus();
   window.smoke.palette.open();
   const paletteBox = window.smoke.palette.element.querySelector('.ide-palette');
   const paletteRect = paletteBox.getBoundingClientRect();
@@ -76,7 +86,7 @@ async function inspect(theme,size,accent) {
   return { width: innerWidth, height: innerHeight, dpr: devicePixelRatio, buttonHeight: rect.height, inputHeight: input.height,
     border:style.borderTopColor, selected:active.backgroundColor, modalFocus, modalHost, dialogFits, paletteFits, paletteFocus,
     restored:document.activeElement === trigger, motion:getComputedStyle(trigger).transitionDuration,
-    fontSize, fontAdjust, buttonBackground, buttonColor,
+    fontSize, fontAdjust, buttonBackground, buttonColor, marker, markerColor, errorBorder, errorColor,
     overflow:document.getElementById('app').scrollWidth > document.getElementById('app').clientWidth + 1 };
 }
 const exec = (fn,...args) => win.webContents.executeJavaScript('(' + fn.toString() + ')(' + args.map(arg => JSON.stringify(arg)).join(',') + ')');
@@ -105,6 +115,8 @@ async function run() {
         const expectedFill = theme === 'contrast' ? 'rgb(15, 74, 133)' : accent === 'green' ? 'rgb(34, 116, 71)' : accent === 'orange' ? 'rgb(160, 78, 19)' : theme === 'light' ? 'rgb(49, 85, 187)' : 'rgb(63, 99, 206)';
         assert.equal(result.buttonBackground,expectedFill,label+' actual accent fill');
         assert.equal(result.buttonColor,'rgb(255, 255, 255)',label+' accent foreground');
+        assert.ok(result.marker.includes(result.markerColor),label+' visible selection marker');
+        assert.equal(result.errorBorder,result.errorColor,label+' invalid border retained during focus');
         assert.ok(result.buttonHeight >= (size === 'large' ? 34 : 32),label+' button height');
         assert.ok(result.inputHeight >= (size === 'large' ? 34 : 32),label+' input height');
         assert.ok(result.modalFocus && result.modalHost && result.dialogFits && result.restored,label+' modal: '+JSON.stringify(result));

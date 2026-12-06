@@ -35,6 +35,8 @@
   --status-tint: 8%;
   --status-tint-hover: 12%;
   --selection-marker: 3px;
+  --selection-ink: var(--focus);
+  --selection-hover-tint: 5%;
   --switch-track: #70829c;
   --switch-thumb: #ffffff;
   --focus-on-fill: #ffffff;

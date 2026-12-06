@@ -14,4 +14,5 @@
   background: var(--bg-active); color: var(--text-strong); outline: var(--focus-width) solid var(--focus); outline-offset: -2px;
 }
 .ct-context-item:disabled { color: var(--text-dim); opacity: .6; cursor: default; }
+:root[data-theme='contrast'] .ct-context-item:disabled { opacity: 1; text-decoration: line-through; }
 .ct-context-separator { height: 1px; background: var(--border); margin: var(--space-1) var(--space-1-5); flex-shrink: 0; }

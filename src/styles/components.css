@@ -51,12 +51,12 @@
 .button.subtle.project-file[aria-current="true"],
 .button.subtle.timeline-entry[aria-current="true"] {
   background: var(--bg-active); color: var(--text-strong); font-weight: 650;
-  box-shadow: inset var(--selection-marker) 0 0 var(--accent);
+  box-shadow: inset var(--selection-marker) 0 0 var(--selection-ink);
 }
 .nav-task.selected:hover:not(:disabled),
 .button.subtle.project-file[aria-current="true"]:hover:not(:disabled),
 .button.subtle.timeline-entry[aria-current="true"]:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 22%, var(--bg-active));
+  background: color-mix(in srgb, var(--accent) var(--selection-hover-tint), var(--bg-active));
 }
 .button.subtle.project-file[aria-current="true"] > .ui-icon { color: var(--link); }
 .nav-task-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -64,9 +64,9 @@
   flex: none; width: 18px; height: 18px; display: grid; place-items: center; border-radius: 3px;
   background: var(--bg-input); color: var(--text-dim); font-size: var(--font-micro);
 }
-.nav-index.passed { background: color-mix(in srgb, var(--ok) 15%, var(--bg-raised)); color: var(--ok); }
-.nav-index.progress { background: color-mix(in srgb, var(--warn) 20%, var(--bg-raised)); color: var(--warn); }
-.nav-index.spent { background: color-mix(in srgb, var(--err) 16%, var(--bg-raised)); color: var(--err); }
+.nav-index.passed { background: color-mix(in srgb, var(--ok) var(--status-tint), var(--bg-raised)); color: var(--ok); }
+.nav-index.progress { background: color-mix(in srgb, var(--warn) var(--status-tint), var(--bg-raised)); color: var(--warn); }
+.nav-index.spent { background: color-mix(in srgb, var(--err) var(--status-tint), var(--bg-raised)); color: var(--err); }
 .nav-index .ui-icon { width: var(--icon-small); height: var(--icon-small); }
 .nav-task-status { flex: none; display: grid; color: var(--text-dim); }
 .nav-task-status.passed { color: var(--ok); }
@@ -117,7 +117,8 @@
 :is(.field-input, .stdin, select)[aria-invalid='true'] { border-color: var(--err); }
 :is(.field-input, .stdin, select):disabled { color: var(--text-dim); background: var(--bg-deep); cursor: not-allowed; }
 .field-input:focus, .stdin:focus, select:focus { border-color: var(--focus); }
-.field-input::placeholder, .stdin::placeholder { color: var(--text-dim); }
+:is(.field-input, .stdin, select)[aria-invalid='true']:focus { border-color: var(--err); }
+.field-input::placeholder, .stdin::placeholder { color: var(--text-dim); opacity: 1; }
 .field input[type='checkbox'] { width: auto; }
 .field textarea { resize: vertical; line-height: 1.5; min-height: 54px; }
 .markdown-editor { display: flex; flex-direction: column; min-width: 0; gap: 6px; }
@@ -127,7 +128,7 @@
   background: transparent; color: var(--text-dim); font: inherit; font-size: var(--font-label); cursor: pointer;
 }
 .markdown-editor-tab:hover { color: var(--text); background: var(--bg-hover); }
-.markdown-editor-tab.active { border-bottom-color: var(--accent); color: var(--text-strong); font-weight: 600; }
+.markdown-editor-tab.active { border-bottom-color: var(--selection-ink); color: var(--text-strong); font-weight: 600; }
 .markdown-editor-tab:focus-visible, .markdown-tool-button:focus-visible, .markdown-color-input:focus-visible { outline: var(--focus-width) solid var(--focus); outline-offset: 2px; }
 .markdown-editor-toolbar {
   display: flex; flex-wrap: wrap; align-items: center; gap: 0;
@@ -146,6 +147,7 @@
 .markdown-tool-button:hover:not(:disabled) { border-color: var(--border-strong); background: var(--bg-hover); color: var(--text-strong); }
 .markdown-tool-button:active:not(:disabled) { background: var(--bg-active); }
 .markdown-tool-button:disabled { opacity: .42; cursor: default; }
+:root[data-theme='contrast'] .markdown-tool-button:disabled { opacity: 1; color: var(--text-dim); border-color: var(--border); border-style: dashed; }
 .markdown-color-control { display: inline-flex; align-items: center; gap: 5px; padding: 3px 5px; border: 1px solid transparent; border-radius: 6px; color: var(--text-dim); cursor: pointer; }
 .markdown-color-control:hover { border-color: var(--border-strong); background: var(--bg-hover); color: var(--text-strong); }
 .markdown-color-input { width: 22px; height: 22px; padding: 2px; border: 1px solid var(--border-strong); border-radius: 5px; background: var(--bg-input); cursor: pointer; }
