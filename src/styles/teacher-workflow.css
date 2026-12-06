@@ -115,3 +115,11 @@
 .teacher-test-list-title { font-size: var(--font-ui); margin: 0 0 8px; }
 .reference-tests .test-summary { margin-bottom: 10px; }
 .reference-tests .test-toolbar { gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+
+/* Problem attributes have their own secondary tabs; the right dock is project-only. */
+.teacher-properties-view { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
+.teacher-properties-header { flex: none; padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--bg); }
+.teacher-properties-header .teacher-properties-nav { display: flex; flex-wrap: wrap; gap: 5px; margin: 0; }
+.teacher-properties-view > .workspace-authoring { flex: 1 1 0; min-height: 0; min-width: 0; max-width: none; overflow: auto; padding: clamp(16px, 3cqi, 32px); }
+.teacher-properties-view > .workspace-authoring > .authoring-category { width: 100%; max-width: 840px; }
+.teacher-properties-view > .workspace-authoring > .authoring-category[hidden] { display: none; }
