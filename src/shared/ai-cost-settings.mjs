@@ -13,7 +13,7 @@ export function microsToDollars(value) {
   if (!Number.isSafeInteger(value) || value < 0) return '';
   return (value / 1000000).toFixed(6).replace(/\.?0+$/, '') || '0';
 }
-export function buildCostPolicy(budget, rows) {
+export function buildCostPolicy(budget, rows, { allowUnpriced = false } = {}) {
   if (!Array.isArray(rows) || rows.length < 1 || rows.length > 100) throw new Error('모델 단가를 1~100개 등록하세요.');
   const seen = new Set();
   const rates = rows.map(row => {
@@ -24,7 +24,7 @@ export function buildCostPolicy(budget, rows) {
     seen.add(key);
     return { provider: row.provider, model, inputMicrosPerMillion: dollarsToMicros(row.input), outputMicrosPerMillion: dollarsToMicros(row.output) };
   });
-  return { sessionBudgetMicros: dollarsToMicros(budget, { positive: true }), rates };
+  return { sessionBudgetMicros: dollarsToMicros(budget, { positive: true }), rates, ...(allowUnpriced ? { allowUnpriced: true } : {}) };
 }
 
 export function renderCostSettings({ status, apply, refresh, onError }) {
@@ -34,14 +34,15 @@ export function renderCostSettings({ status, apply, refresh, onError }) {
   const active = !!policy;
   details.append(el('summary', '', '추정 비용 제한 · ' + (active ? '사용 중' : '사용 안 함')),
     el('p', 'small-muted', '선택 기능입니다. 공급자 공식 가격표에서 확인한 USD 단가를 직접 입력하세요. 설정 전 요청은 포함되지 않으며 앱을 재시작하면 사용량이 초기화됩니다. 실제 결제 한도가 아닙니다.'),
-    el('p', 'small-muted', '활성화하면 등록되지 않은 모델과 ChatGPT 구독, CLI, Cloudflare, Ollama 연결은 차단됩니다. 무료 모델도 확인한 단가를 직접 등록해야 합니다.'));
+    el('p', 'small-muted', '기본적으로 등록한 모델에만 예산을 적용합니다. 구독·CLI·로컬 모델 등 단가를 계산하지 않는 연결은 별도 사용량 정책을 따르며, 필요하면 아래에서 차단할 수 있습니다.'));
   const usage = el('p', 'settings-row-hint');
   usage.setAttribute('role', 'status');
   const showUsage = next => {
     const data = next?.costUsage;
     usage.textContent = !data ? '이번 실행의 추정 사용량 확인 불가' :
       '이번 실행 예약·보정 추정액: $' + microsToDollars(data.accountedMicros) + ' · ' + data.requests + '회' +
-      (data.unknown ? ' · 모델 단가 불명: 후속 요청 차단' : '') +
+      (data.unpricedRequests ? ' · 비용 계산 불가 ' + data.unpricedRequests + '회' : '') +
+      (data.unknown && next.preferences.costPolicy && !next.preferences.costPolicy.allowUnpriced ? ' · 단가 불명으로 후속 요청 제한' : '') +
       (next.preferences.costPolicy?.sessionBudgetMicros ? ' / 예산 $' + microsToDollars(next.preferences.costPolicy.sessionBudgetMicros) : '');
   };
   showUsage(status);
@@ -56,6 +57,10 @@ export function renderCostSettings({ status, apply, refresh, onError }) {
   budget.input.inputMode = 'decimal';
   budget.input.placeholder = 'USD';
   details.append(budget.wrap);
+  const scope = el('label', 'ai-allow'), strict = el('input');
+  strict.type = 'checkbox'; strict.checked = active && policy.allowUnpriced !== true;
+  scope.append(strict, el('span', '', '단가를 등록하지 않은 모델 및 별도 요금 방식도 차단'));
+  details.append(scope);
   const list = el('div');
   const rows = [];
   const add = (rate = {}) => {
@@ -92,8 +97,8 @@ export function renderCostSettings({ status, apply, refresh, onError }) {
     if (busy) return;
     busy = true; save.disabled = true; errorText.hidden = true;
     try {
-      const next = buildCostPolicy(budget.input.value, rows.map(row => Object.fromEntries(Object.entries(row).map(([key, field]) => [key, field.value]))));
-      const ok = await confirmAction('추정 비용 제한을 저장할까요?', '저장', { detail: '등록하지 않은 모델과 지원하지 않는 연결이 차단됩니다. 실제 청구액 제한은 제공자 콘솔에서 별도로 설정해야 합니다.' });
+      const next = buildCostPolicy(budget.input.value, rows.map(row => Object.fromEntries(Object.entries(row).map(([key, field]) => [key, field.value]))), { allowUnpriced: !strict.checked });
+      const ok = await confirmAction('추정 비용 제한을 저장할까요?', '저장', { detail: strict.checked ? '등록하지 않은 모델과 지원하지 않는 연결이 차단됩니다. 실제 청구액 제한은 제공자 콘솔에서 별도로 설정해야 합니다.' : '등록한 모델에만 예산 제한을 적용합니다. 그 외 모델은 비용 계산에서 제외되며 실제 요금이 발생할 수 있습니다.' });
       if (!ok) return;
       await apply({ costPolicy: next }); toast('비용 정책을 저장했습니다.', 'success');
     } catch (error) { errorText.textContent = error.message; errorText.hidden = false; }
