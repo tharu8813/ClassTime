@@ -54,7 +54,14 @@ Scope: only section 12 phase 4 of [SYSTEM_REVIEW_2026-12-06.md](SYSTEM_REVIEW_20
 - Preserved Java launcher and release flags, Python syntax check and buffering, C# response file/runtimeconfig/library copying and method-only fallback, GCC standards/console shim/diagnosis-only mode. This extraction does not change grading or external IDE policies.
 - Added `tests/compiler-adapters.test.cjs` for fake compiler command contracts and compatibility exports. New CI results pending; real compiler and packaged app regression still required.
 
+## Sixth increment: external project build adapters
+- Prior head `a3a6105` passed both [ClassTime CI](https://github.com/tharu8813/ClassTime/actions/runs/47618206680) and [Runtime contracts](https://github.com/tharu8813/ClassTime/actions/runs/47618206590); the console fixture repair and internal compiler extraction are verified at that head.
+- Extracted Eclipse and Visual Studio build pipelines into `core/external-ide/adapters/eclipse.cjs` and `visualstudio.cjs`. Both return compilation, launch and guiError, retaining existing tool detection, JAR validation, sanitized MSBuild project, package lookup, GUI harness build and launch arguments.
+- External judge retains project staging, temp folder lifetime, interactive launch, DB resets/checks, required-form preflight, scenario evaluation, cancellation and scoring. No changes to permission, attempt or DB policy.
+- Eclipse source roots remain project-specific while Java main discovery reuses the built-in adapter; compatibility exports and IDE-specific main-selection error messages remain unchanged.
+- Added `tests/external-compiler-adapters.test.cjs` for compatibility exports, source-root filtering and early compilation failures without real tools. New head CI and actual IDE installation validation remain pending.
+
 ## Remaining
-- Full audit of remaining role duplicates, further Java judge and external-IDE adapter boundaries, typed contracts beyond the five neutral modules (full IPC request/payload, renderer/build/diagnostic shapes), cross-process cache coordination, broader cancellation/IPC lifecycle review and Windows process-tree cleanup.
+- Full audit of remaining role duplicates, further Java judge and external-IDE execution/test adapter boundaries, typed contracts beyond the five neutral modules (full IPC request/payload, renderer/build/diagnostic shapes), cross-process cache coordination, broader cancellation/IPC lifecycle review and Windows process-tree cleanup.
 - Full teacher/student/preview regression and real toolchain tests; do not mark phase 4 fully complete before verification.
 - Concurrent phase 1/2/5 changes can affect Java, external IDE or scoring modules. Review and reconcile on merge; do not overwrite their policies.
