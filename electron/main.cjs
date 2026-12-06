@@ -146,10 +146,13 @@ async function prepareAppUpdate() {
 ipcMain.handle('app-update:install', event => {
   if (fromMainWindow(event)) return prepareAppUpdate();
 });
-ipcMain.handle('window:confirm', (event, payload) => nativeDialogs.confirm(BrowserWindow.fromWebContents(event.sender), payload || {}));
-ipcMain.handle('settings:reset-options', event => event.sender === mainWindow?.webContents ? resetOptions : []);
+ipcMain.handle('window:confirm', (event, payload) => {
+  require('./ipc-security.cjs').assertAppCaller(event, trustedAppPages);
+  return nativeDialogs.confirm(BrowserWindow.fromWebContents(event.sender), payload || {});
+});
+ipcMain.handle('settings:reset-options', event => fromMainWindow(event) ? resetOptions : []);
 ipcMain.handle('settings:reset', async (event, id) => {
-  if (event.sender !== mainWindow?.webContents) throw new Error('기본 ClassTime 창에서 초기화해 주세요.');
+  if (!fromMainWindow(event)) throw new Error('기본 ClassTime 창에서 초기화해 주세요.');
   resetSelection(id);
   if (resetPending || updatePending || updatePreparing) return false;
   if (toolchains?.jobs.size) throw new Error('진행 중인 실행 환경 작업을 마친 뒤 초기화해 주세요.');
@@ -171,7 +174,7 @@ ipcMain.handle('settings:reset', async (event, id) => {
   return true;
 });
 ipcMain.handle('settings:reset-cancel', event => {
-  if (event.sender !== mainWindow?.webContents || !resetPending) return false;
+  if (!fromMainWindow(event) || !resetPending) return false;
   resetPending = null;
   return true;
 });
@@ -378,11 +381,9 @@ async function registerHandlers() {
     // with the Windows protected store (DPAPI through safeStorage): only this Windows account can read it.
     learning = require('./learning-ipc.cjs').registerLearningHandlers(guardedIpc, fileDialogs, app.getPath('userData'), getToolchains, externalIde, dbService,
       { keyring, documents: app.getPath('documents'), shell: require('electron').shell });
-    guardedIpc.handle('file:drop', (event, paths) => {
-      if (event.sender !== mainWindow?.webContents) return null;
-      if (!Array.isArray(paths) || paths.length !== 1 || typeof paths[0] !== 'string' || !path.isAbsolute(paths[0]) || !/\.classtime$/i.test(paths[0])) {
-        throw new Error('.classtime 수업 파일을 한 개씩 놓아 주세요.');
-      }
+    guardedIpc.handle('file:drop', async (event, paths) => {
+      if (!fromMainWindow(event)) return null;
+      await require('./file-drop-security.cjs').validateDroppedPaths(paths, { role: ROLE });
       return learning.dropLesson(event, paths[0]);
     });
     const launched = lessonArgument(process.argv); if (launched) learning.openPath(launched);
@@ -427,10 +428,8 @@ async function registerHandlers() {
       }
     }
     guardedIpc.handle('file:drop', async (event, targets) => {
-      if (event.sender !== mainWindow?.webContents) return null;
-      if (!Array.isArray(targets) || !targets.length || !targets.every(target => typeof target === 'string' && path.isAbsolute(target))) {
-        throw new Error('워크스페이스 또는 제출 파일을 놓아 주세요.');
-      }
+      if (!fromMainWindow(event)) return null;
+      await require('./file-drop-security.cjs').validateDroppedPaths(targets, { role: ROLE });
       if (targets.length === 1 && /\.classworkspace$/i.test(targets[0])) return { workspace: await workspaceApi.openPath(targets[0]) };
       if (!targets.every(target => /\.classresult$/i.test(target))) {
         throw new Error('.classworkspace 파일 한 개 또는 .classresult 제출 파일만 함께 놓아 주세요.');

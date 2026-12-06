@@ -1,6 +1,6 @@
 'use strict';
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
-let dropId = 0, droppedPaths = [];
+let dropId = 0, droppedPaths = [], droppedAt = 0;
 const allow = new Set([
   'app:info', 'lesson:open', 'app-update:status', 'app-update:check', 'app-update:download', 'app-update:retry',
   'app-update:cancel-download', 'app-update:install', 'app-update:settings', 'app-update:clear-cache',
@@ -47,12 +47,16 @@ contextBridge.exposeInMainWorld('classTime', Object.freeze({
       const paths = files.map(file => webUtils.getPathForFile(file));
       droppedPaths = [];
       if (paths.some(path => !path)) return;
+      if (paths.length > 100) return;
       droppedPaths = paths;
+      droppedAt = Date.now();
       callback(files.map(file => file.name), ++dropId);
     }, true);
   },
   async invokeDrop(id) {
-    if (id !== dropId || !droppedPaths.length) throw new Error('파일을 다시 놓아 주세요.');
+    if (id !== dropId || !droppedPaths.length || Date.now() - droppedAt > 60000) {
+      droppedPaths = []; throw new Error('파일을 다시 놓아 주세요.');
+    }
     const paths = droppedPaths;
     droppedPaths = [];
     return ipcRenderer.invoke('file:drop', paths);

@@ -208,7 +208,7 @@ test('CLI 연결: 교사와 학생 모두 설치된 CLI를 쓰고, CLI 실행은
   const calls = [];
   const service = createAiService({
     userData: dir, safeStorage: fakeSafeStorage(), role: 'student', owner: () => who,
-    cliTools: { isInstalled: () => true },
+    cliTools: { isInstalled: () => true }, confirmCli: async () => true,
     complete: async request => { calls.push(request); return { text: 'CLI reply', json: null }; }
   });
   assert.equal(service.status().providers.find(p => p.id === 'codex-cli').loggedIn, true);
@@ -219,6 +219,8 @@ test('CLI 연결: 교사와 학생 모두 설치된 CLI를 쓰고, CLI 실행은
   assert.equal(calls[0].provider, 'codex-cli');
   assert.equal(Object.hasOwn(calls[0], 'apiKey'), false);
   who = 'student:22222222-2222-4222-8222-222222222222';
+  await assert.rejects(service.run(target, { system: 's', messages: [] }), /계정이 바뀌/);
+  assert.equal(calls.length, 1);
   assert.equal(service.status().providers.find(p => p.id === 'codex-cli').loggedIn, true, 'CLI 로그인은 OS 사용자 범위이고 설치 상태와 기본 설정은 구분된다');
   assert.equal(service.status().preferences.provider, 'chatgpt');
 });
