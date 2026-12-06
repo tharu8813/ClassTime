@@ -426,6 +426,7 @@ test('학생: 문제 이동 시 답안 스크롤을 복원하고 평가 전용 �
     progress: { a: { used: 0, unlocked: true }, b: { used: 0, unlocked: true }, c: { used: 0, unlocked: false } },
     codes: { 'answer.a': '{"values":["1"]}' }, projects: {}, conflicts: [], selectedProblem: 'a', profile: { id: 's' } };
   const host = new Element('main'), calls = [];
+  let releaseSave, holdSave = true;
   global.localStorage = { getItem: () => null, setItem() {} };
   global.document = { createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag),
     body: new Element('body'), documentElement: new Element('html'), getElementById: () => host, querySelector: () => null };
@@ -433,7 +434,10 @@ test('학생: 문제 이동 시 답안 스크롤을 복원하고 평가 전용 �
     calls.push(channel);
     if (channel === 'app:info') return { preview: true };
     if (channel === 'student:current') return session;
-    if (channel === 'student:save') { session.selectedProblem = payload.selectedProblem; return { session }; }
+    if (channel === 'student:save') {
+      if (holdSave) { holdSave = false; await new Promise(resolve => { releaseSave = resolve; }); }
+      session.selectedProblem = payload.selectedProblem; return { session };
+    }
     throw new Error(channel);
   } } };
   const { bootStudentWorkspace } = await import('../src/student-workspace.mjs');
@@ -444,7 +448,14 @@ test('학생: 문제 이동 시 답안 스크롤을 복원하고 평가 전용 �
   assert.equal(button('이전').disabled, true);
   assert.equal(button('다음').disabled, false);
   pane().scrollTop = 137;
+  const input = pane().find(node => node.className === 'quiz-blank');
+  input.value = '2'; input.dispatchEvent(new Event('input'));
   button('다음').dispatchEvent(new Event('click'));
+  await flush();
+  assert.equal(pane().find(node => node.className === 'quiz-answer-pane').inert, true, '저장 중 답안 입력 제한');
+  assert.equal(button('다음').disabled, true);
+  assert.equal(typeof releaseSave, 'function');
+  releaseSave();
   for (let i = 0; i < 5; i++) await flush();
   assert.ok(host.find(node => node.textContent === '평가 · 교사 공식 채점'));
   assert.equal(button('다음').disabled, true);
@@ -453,7 +464,8 @@ test('학생: 문제 이동 시 답안 스크롤을 복원하고 평가 전용 �
   button('이전').dispatchEvent(new Event('click'));
   for (let i = 0; i < 5; i++) await flush();
   assert.equal(pane().scrollTop, 137);
-  assert.equal(pane().find(node => node.className === 'quiz-blank').value, '1');
+  assert.equal(pane().find(node => node.className === 'quiz-blank').value, '2');
+  assert.equal(pane().find(node => node.className === 'quiz-answer-pane').inert, false);
   assert.ok(pane().find(node => node.className?.includes('quiz-check')));
   assert.ok(!calls.includes('student:check'));
 });
