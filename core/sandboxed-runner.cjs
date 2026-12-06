@@ -5,16 +5,13 @@ const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { inspect, subdirs } = require('./toolchain/layout.cjs');
+const { csharpToolchain, csharpBootstrap, cleanPaths, IMPLICIT_USINGS } = require('./runtime/csharp-support.cjs');
 const { runInSandbox } = require('./windows-sandbox.cjs');
-const { compareOutput } = require('./formats.cjs');
+const { compareOutput } = require('./runtime/grading-rules.cjs');
+const { succeeded } = require('./runtime/process-outcome.cjs');
 
 const RUN_LIMIT = 5000, COMPILE_LIMIT = 30000;
 const MEMORY = { python: 512, csharp: 512, csharpCompile: 1024 };
-// Same set the .NET SDK adds for console apps with ImplicitUsings, so lessons written for
-// `dotnet new console` compile unchanged.
-const IMPLICIT_USINGS = ['System', 'System.Collections.Generic', 'System.IO', 'System.Linq', 'System.Net.Http', 'System.Threading', 'System.Threading.Tasks'];
-
 function toolchainRoot(language, toolchains) {
   const root = toolchains[language];
   if (!root || !fsSync.existsSync(root)) {
@@ -23,34 +20,6 @@ function toolchainRoot(language, toolchains) {
   }
   return path.resolve(root);
 }
-
-/** The newest complete SDK in a dotnet root, with its compiler and reference assemblies. */
-function csharpToolchain(root) {
-  const sdk = inspect('csharp', root).find(item => item.complete);
-  if (!sdk) throw new Error('.NET SDK 구성이 완전하지 않습니다. 앱 설정 › 실행 환경에서 검사하세요.');
-  const refBase = path.join(root, 'packs', 'Microsoft.NETCore.App.Ref', sdk.features.refPack, 'ref');
-  const tfm = subdirs(refBase).filter(name => /^net\d+\.\d+$/.test(name)).sort().at(-1);
-  if (!tfm) throw new Error('.NET 참조 어셈블리를 찾지 못했습니다.');
-  const refDir = path.join(refBase, tfm);
-  const references = fsSync.readdirSync(refDir).filter(name => name.endsWith('.dll'));
-  return { dotnet: path.join(root, 'dotnet.exe'), csc: path.join(root, 'sdk', sdk.version, 'Roslyn', 'bincore', 'csc.dll'), refDir, references, tfm, runtimeVersion: sdk.features.runtimeVersion, sdkVersion: sdk.version };
-}
-
-function csharpBootstrap() {
-  return `namespace ClassTime.Runtime {
-  internal static class Utf8Console {
-    [System.Runtime.CompilerServices.ModuleInitializer]
-    internal static void Setup() {
-      var utf8 = new System.Text.UTF8Encoding(false);
-      System.Console.InputEncoding = utf8;
-      System.Console.OutputEncoding = utf8;
-    }
-  }
-}`;
-}
-
-// Compiler messages mention the sandbox's temporary drive letter; students should see "Program.cs(3,5)".
-const cleanPaths = text => String(text || '').replace(/\b[D-Z]:\\(?:[^\\\r\n:]+\\)*(?=[^\\\r\n]+\.(?:cs|py)\b)/g, '');
 
 async function withSandbox({ language, code, toolchains, signal }, callback) {
   if (typeof code !== 'string' || code.length > 150000) throw new Error('코드는 150,000자 이하여야 합니다.');
@@ -107,7 +76,7 @@ async function gradeSandboxed({ language, code, tests, toolchains, signal }) {
     const details = [];
     for (let i = 0; i < tests.length; i++) {
       const r = await prep.run(tests[i].input);
-      const passed = r.exitCode === 0 && !r.error && !r.timedOut && !r.overflow && compareOutput(r.stdout, tests[i].expectedOutput);
+      const passed = succeeded(r) && compareOutput(r.stdout, tests[i].expectedOutput);
       details.push({ number: i + 1, passed, stage: 'run', ...r, expectedOutput: tests[i].expectedOutput });
     }
     return { passed: details.every(d => d.passed), details };

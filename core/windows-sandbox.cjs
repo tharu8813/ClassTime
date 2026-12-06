@@ -72,11 +72,14 @@ function translate(status, base = {}) {
 }
 
 async function runInSandbox({ binary, args, cwd, input, limit, signal, jdk, roots, language, mode, isolation, desktop, cpuTimeMs, helper, memoryMb = 768, consoleCodePage }) {
+  const { canceledProcess } = require('./runtime/process-outcome.cjs');
+  if (signal?.aborted) return canceledProcess();
   const files = await prepareRequest({ binary, args, cwd, jdk, roots, language, mode, isolation, desktop, limit, cpuTimeMs, memoryMb, consoleCodePage, helper });
   const abort = () => { try { fsSync.writeFileSync(files.cancel, 'cancel'); } catch {} };
   try {
+    if (signal?.aborted) return canceledProcess();
     signal?.addEventListener('abort', abort, { once: true }); if (signal?.aborted) abort();
-    const result = await require('./multi-runner.cjs').runBinary(helper, [files.request, files.status], files.metadata, input, limit + 15000, undefined, abort);
+    const result = await require('./runtime/process-runner.cjs').runBinary(helper, [files.request, files.status], files.metadata, input, limit + 15000, undefined, abort);
     return translate(await readStatus(files), result);
   } finally {
     signal?.removeEventListener('abort', abort);
@@ -101,9 +104,12 @@ async function spawnInSandbox({ binary, args, cwd, roots, language, cpuTimeMs = 
     let spawnError = null;
     child.on('error', error => { spawnError = error.message; });
     child.on('close', async code => {
-      try { resolve(translate(await readStatus(files), { helperExitCode: code })); }
-      catch (error) { resolve({ exitCode: -1, error: spawnError || error.message }); }
+      let outcome;
+      try { outcome = translate(await readStatus(files), { helperExitCode: code }); }
+      catch (error) { outcome = { exitCode: -1, error: spawnError || error.message }; }
       finally { await cleanup(files).catch(() => {}); }
+      // Consumers release their work-folder lease when result settles.
+      resolve(outcome);
     });
   });
   return { stdin: child.stdin, stdout: child.stdout, stderr: child.stderr, stop, result };
