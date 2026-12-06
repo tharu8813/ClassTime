@@ -127,7 +127,7 @@ test('recovery journal retains uncertain sessions and clears successful cleanup 
 
 const integrationEngine = process.env.CLASSTIME_DB_TEST_ENGINE;
 const strictIntegration = !!integrationEngine;
-test('real DB session isolation: independent data, simultaneous reset and normal cleanup', { skip: process.platform !== 'win32' && integrationEngine !== 'mysql', timeout: 900_000 }, async t => {
+test('real DB session isolation: independent data, simultaneous reset and normal cleanup', { skip: process.platform !== 'win32' && integrationEngine !== 'mysql', timeout: strictIntegration && integrationEngine === 'mssql' ? 1_800_000 : 900_000 }, async t => {
   const { createIntegrationClient } = require('./helpers/db-integration-client.cjs');
   const { inspectSchema, databaseExists } = require('../core/db/provision.cjs');
   if (strictIntegration && !['mysql','mssql'].includes(integrationEngine)) throw new Error('Unknown integration DB engine');
@@ -143,9 +143,13 @@ test('real DB session isolation: independent data, simultaneous reset and normal
     await t.test(engine, async sub => {
       const probe = await client.query(engine, { sql: 'SELECT 1' }).catch(() => ({ ok: false }));
       if (!probe.ok) { if (strictIntegration) assert.fail('Required integration DB connection failed: ' + engine); sub.skip('실제 DB 서버 연결 환경 없음'); return; }
+      const started=Date.now();
+      const checkpoint=label=>{if(strictIntegration)console.log('[DB integration '+engine+'] '+label+' ('+Math.round((Date.now()-started)/1000)+'s)');};
+      checkpoint('connection verified');
       const schema = 'CREATE TABLE t (id INT NOT NULL PRIMARY KEY)';
       const inspected = await inspectSchema(client, { engine, schema });
       assert.equal(inspected.ok, true, JSON.stringify(inspected));
+      checkpoint('schema inspected');
       const def = { engine, name: SESSION_DB, schema, structure: inspected.structure, data: { t: [['1']] } };
       let firstName, secondName;
       await withSessionDatabase(client, def, async a => {
@@ -153,7 +157,9 @@ test('real DB session isolation: independent data, simultaneous reset and normal
         await withSessionDatabase(client, def, async b => {
           secondName = b.name;
           assert.notEqual(firstName, secondName);
+          checkpoint('starting simultaneous resets');
           const results = await Promise.all([a.reset(), b.reset()]);
+          checkpoint('simultaneous resets finished');
           assert.ok(results.every(r => r.ok), JSON.stringify(results));
           const change = await client.execute(engine, { database: a.name, statements: ['UPDATE t SET id = 2'] });
           assert.equal(change.ok, true);
@@ -166,6 +172,7 @@ test('real DB session isolation: independent data, simultaneous reset and normal
         assert.equal(await a.verify(), true);
       });
       assert.equal(await databaseExists(client, engine, firstName), false);
+      checkpoint('independent sessions and normal cleanup verified');
       // Simulate loss of the final cleanup operation without crashing or touching unrelated DBs.
       const fs = require('node:fs/promises'), os = require('node:os'), path = require('node:path');
       const { createSessionJournal } = require('../core/db/session-journal.cjs');
@@ -185,6 +192,7 @@ test('real DB session isolation: independent data, simultaneous reset and normal
       assert.equal((await recoverSessionDatabase(client,journal,leftover,async()=>true)).status,'cleaned');
       assert.equal(await databaseExists(client,engine,leftover),false);
       assert.deepEqual(await journal.list(),[]);
+      checkpoint('interrupted cleanup recovery verified');
       if (strictIntegration) {
         // A disposable CI server only: kill the actual owner after it has finished reset.
         // No simulated PID probe and no normal finally cleanup.
@@ -222,6 +230,7 @@ test('real DB session isolation: independent data, simultaneous reset and normal
           });
           child.send({definition:def,options:{platform:'win32',connections:{[engine]:client.connection(engine)}},directory:crashDir});
           crashName=await ready;
+          checkpoint('crash fixture ready');
           const persisted=createSessionJournal(crashDir);
           assert.equal((await persisted.read(crashName)).owner,'running');
           assert.equal((await recoverSessionDatabase(client,persisted,crashName,()=>assert.fail('active session'))).status,'active-or-unknown');
@@ -232,6 +241,7 @@ test('real DB session isolation: independent data, simultaneous reset and normal
           assert.equal((await recoverSessionDatabase(client,persisted,crashName,async()=>true)).status,'cleaned');
           assert.equal(await databaseExists(client,engine,crashName),false);
           assert.deepEqual(await persisted.list(),[]);
+          checkpoint('crash recovery verified');
         } finally {
           if (child.exitCode === null && child.signalCode === null) { child.kill('SIGKILL'); await exit; }
           if (crashName) await recoverSessionDatabase(client,createSessionJournal(crashDir),crashName,async()=>true).catch(()=>{});

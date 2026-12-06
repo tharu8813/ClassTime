@@ -22,7 +22,11 @@ test('actual ASAR role marker is checked before packaging installer',async t=>{
  }
  fs.writeFileSync(path.join(source,'electron/build-role.json'),JSON.stringify({role:'student'}));
  await asar.createPackage(source,archive);
- assert.equal(verifyPackagedRole(archive,'student',asar.extractFile),'student');
+ const names=[];
+ const extract=(archive,file)=>{names.push(file);return asar.extractFile(archive,file);};
+ assert.equal(verifyPackagedRole(archive,'student',extract),'student');
+ assert.ok(names.includes(path.join('dist','src','student.html')));
+ assert.ok(names.includes(path.join('electron','build-role.json')));
  assert.throws(()=>verifyPackagedRole(archive,'teacher',asar.extractFile),/역할 불일치/);
 });
 test('student scheme cannot serve teacher HTML but teacher preview can serve student HTML',()=>{
