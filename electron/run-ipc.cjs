@@ -10,7 +10,7 @@ const { createRunSessionManager } = require('../core/runtime/run-session.cjs');
 const { createBuildCache } = require('../core/runtime/build-cache.cjs');
 const { supportsLanguage } = require('../core/runtime/language-contract.cjs');
 
-const { sanitizeConfig, sanitizeStart, sanitizeInput, sanitizeRunId, sanitizeStopId } = require('../core/runtime/run-request-contract.cjs');
+const { sanitizeConfig, sanitizeStart, sanitizeInput, sanitizeRunId, sanitizeStopId, cacheSize, diagnoseResult } = require('../core/runtime/run-request-contract.cjs');
 
 /**
  * @param resolve  async (payload) → { owner, problemId, language, files, libraries, settings } (throws with a message for the user)
@@ -39,7 +39,7 @@ function registerRunHandlers(ipcMain, { userData, getToolchains, resolve, canSta
           diagnosticsOnly: true, csharpMethodsOnly: request.language === 'csharp', signal: controller.signal,
           batch: options => require('../core/windows-sandbox.cjs').runInSandbox({ ...options, helper: toolchains.sandboxHelper }) }, result => {
           if (controller.signal.aborted) return { busy: true };
-          return { items: result.diagnostics.slice(0, 100), message: !result.ok && !result.diagnostics.length ? result.output.slice(0, 1000) : '' };
+          return diagnoseResult(result);
         }, { fallbackOnBusy: true, waitMs: 1000 });
       } catch (error) {
         if (controller.signal.aborted) return { busy: true };
@@ -70,7 +70,7 @@ function registerRunHandlers(ipcMain, { userData, getToolchains, resolve, canSta
   ipcMain.handle('run:eof', (_event, p) => manager.eof(sanitizeRunId(p)));
   ipcMain.handle('run:stop', (_event, p) => manager.stop(sanitizeStopId(p)));
   // App settings › 저장 위치: the build cache (compiled programs of interactive runs) can be emptied.
-  ipcMain.handle('run:cache-size', async () => ({ bytes: await cache.size() }));
+  ipcMain.handle('run:cache-size', async () => cacheSize(await cache.size()));
   ipcMain.handle('run:cache-clear', async () => {
     if (starting || manager.running) throw new Error('프로그램 실행을 멈춘 뒤 빌드 캐시를 비우세요.');
     if (clearingCache) throw new Error('빌드 캐시를 비우고 있습니다.');
@@ -78,7 +78,7 @@ function registerRunHandlers(ipcMain, { userData, getToolchains, resolve, canSta
     try {
       await stopDiagnostics();
       await cache.clear();
-      return { bytes: 0 };
+      return cacheSize(0);
     } finally {
       clearingCache = false;
     }
