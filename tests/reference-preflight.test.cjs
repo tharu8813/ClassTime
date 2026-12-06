@@ -25,10 +25,23 @@ test('반복 결과 불일치·필수 테스트 실패·실행 환경 장애를 
   const broken=await validateReferences(w,{run:async()=>({available:false,infrastructure:true})});
   assert.match(broken.issues[0].message,/환경/);
 });
-test('완성 코드가 없는 기존 문제와 외부 IDE 문제는 자동 검증 제외 사유를 기록한다',async()=>{
+test('완성 코드가 없는 기존 문제는 제외하고 외부 IDE는 반복 검증한다',async()=>{
   const w=fixture(),p=w.lessons[0].problems[0];delete p.referenceCode;
   assert.equal(referencePlan(w).skipped[0].reason,'교사 완성 코드 없음');
   p.referenceCode={f:'teacher'};p.externalIde={enabled:true};
-  const r=await validateReferences(w,{run:async()=>assert.fail('외부 IDE 자동 검증 금지')});
-  assert.equal(r.results.length,0);assert.match(r.skipped[0].reason,/외부 IDE/);
+  let runs=0;
+  const r=await validateReferences(w,{run:async({external,problem})=>{assert.equal(external,true);runs++;return result(problem.tests);}});
+  assert.equal(r.results[0].status,'passed');assert.equal(runs,2);assert.equal(r.skipped.length,0);
+});
+
+test('DB 문제는 별도 임시 복원 경로를 사용하고 완성 코드 자동 실행을 하지 않는다',async()=>{
+  const w=fixture(),p=w.lessons[0].problems[0];p.externalIde={enabled:true,database:{engine:'mysql',name:'real'}};
+  let checks=0;
+  const report=await validateReferences(w,{run:async()=>assert.fail('실제 DB 연결 코드 실행 금지'),validateDatabase:async(def,options)=>{
+    checks++;assert.equal(def.name,'real');assert.equal(options.tests.length,2);
+    return {status:'passed',scope:'schema-and-seed'};
+  }});
+  assert.equal(checks,1);assert.equal(report.databases[0].status,'passed');assert.equal(report.results.length,0);assert.match(report.skipped[0].reason,/별도 교사 확인/);
+  const failed=await validateReferences(w,{validateDatabase:async()=>{throw Error('seed failed');}});
+  assert.match(failed.issues[0].message,/seed failed/);
 });

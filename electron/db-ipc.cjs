@@ -12,6 +12,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { createDbClient } = require('../core/db/connection.cjs');
 const { inspectSchema, provisionDatabase, databaseExists } = require('../core/db/provision.cjs');
+const { validateDatabaseReference, captureDatabaseEnvironment } = require('../core/db/grading-preflight.cjs');
 const { exploreDatabase, readTable, runConsole } = require('../core/db/console.cjs');
 const { readWorkbook } = require('../core/db/xlsx.cjs');
 const { writeAtomic } = require('../core/atomic-file.cjs');
@@ -66,6 +67,7 @@ function createDbService({ userData, dialog, client = createDbClient(), log = ()
     return {
       engine,
       ready,
+      evidence: () => captureDatabaseEnvironment(client, definition),
       async status() {
         try { return { engine, name: database, ready, ...(await exploreDatabase(client, { engine, database, schema: definition.schema || '' })) }; }
         catch (error) { log(`DB 상태 확인 실패: ${error.message}`); return { engine, name: database, ready, connected: false, message: connectionHelp(engine, error) }; }
@@ -96,7 +98,8 @@ function createDbService({ userData, dialog, client = createDbClient(), log = ()
     };
   }
 
-  return { registry, exclusive, provision, forProblem, engineOf, client };
+  const preflight = (definition, options) => exclusive(() => validateDatabaseReference(client, definition, options));
+  return { registry, exclusive, provision, forProblem, engineOf, client, preflight };
 }
 
 function registerDbHandlers(ipcMain, dialog, { userData, client = createDbClient(), log = () => {} }) {

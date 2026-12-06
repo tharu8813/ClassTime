@@ -189,7 +189,7 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     const plan = issues.length ? null : referencePlan(workspace);
     return { revision, issues, lessonCount: workspace.lessons.length,
       problemCount: workspace.lessons.reduce((count, lesson) => count + lesson.problems.length, 0),
-      ...(plan ? { referenceCheck: { automatic: plan.checks.length, skipped: plan.skipped } } : {}) };
+      ...(plan ? { referenceCheck: { automatic: plan.checks.length, databaseChecks: plan.databaseChecks.length, skipped: plan.skipped } } : {}) };
   });
   ipcMain.handle('workspace:publish', async (_event, payload) => {
     const targetWorkspace = requireFile(), saved = openWorkspace(targetWorkspace);
@@ -221,8 +221,16 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     execution = new AbortController();
     let preflight, teacherEnvironments;
     try {
-      preflight = await validateReferences(saved.workspace, { signal: execution.signal, run: options =>
-        executeProblem({ ...options, toolchains, checking: true, runners }) });
+      preflight = await validateReferences(saved.workspace, { signal: execution.signal,
+        validateDatabase: dbService?.preflight,
+        run: options => {
+          if (!options.external) return executeProblem({ ...options, toolchains, checking: true, runners });
+          const { workspace,lesson,problem,files,settings,signal } = options;
+          const { gradingFiles } = require('../core/external-ide/project-sync.cjs');
+          const judgeExternal = runners.judgeExternal || require('../core/external-ide/judge.cjs').judgeExternal;
+          return judgeExternal({workspace,lesson,problem,settings,signal,toolchains,db:null,tests:problem.tests,
+            files:gradingFiles({workspace,lesson,problem,sources:files,snapshot:null}),tools:{visible:false}});
+        } });
       if (!preflight.issues.length && !execution.signal.aborted) teacherEnvironments = await captureDeploymentEnvironments(saved.workspace, toolchains);
       if (execution.signal.aborted) throw new Error('배포 전 검증을 취소했습니다.');
     } finally { execution = null; }
