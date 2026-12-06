@@ -60,7 +60,8 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
   }
   function status(message, tone = '') {
     saveState = { message, tone };
-    if (ide) ide.setStatus('save', message, { side: 'right', tone });
+    if (ide) ide.setStatus('save', message, { side: 'right', tone,
+      ...(['warn', 'err'].includes(tone) ? { title: `${message}\n클릭하면 학습 파일 저장을 다시 시도합니다.`, run: saveNow, icon: 'warning' } : {}) });
     if (statusNode?.isConnected) statusNode.textContent = message;
   }
   function releaseProblem() {
@@ -118,6 +119,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     onApplyComment: async (comment, focus, origin, batch) => busy || session?.progress[selected]?.currentPassed ? null : workbench?.applyTutorComment(comment, focus, origin, batch) ?? null });
   window.__classtimeFlush = async (close = true) => { await flush({ checkpoint: true }); if (close) closing = true; };
   async function saveNow() {
+    if (busy || ideEditing || savingOnClose) return;
     const result = await flush({ checkpoint: true });
     timeline?.refresh();
     toast(result?.warning || '학습 파일을 저장했습니다.', result?.warning ? 'error' : 'success');
@@ -366,14 +368,20 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     const canExecute = (checking, { readingComplete = false } = {}) => !disposed && !busy && !ideEditing && !runConsole?.running && !!session.progress[problemId]?.unlocked && !session.progress[problemId]?.currentPassed && (checking ? (!theory || readingComplete) && !noLocalCheck : codeProblem);
     const canStop = () => codeProblem && !!runConsole?.running;
     const canChangeProblem = () => !disposed && !busy && !ideEditing && !runConsole?.running;
+    // Keep the current answer immutable until an operation that can replace session state ends.
+    async function learningTransaction(task) {
+      if (!canChangeProblem()) return;
+      busy = true; refreshStudentCommands?.();
+      try { return await task(); }
+      finally { busy = false; refreshStudentCommands?.(); }
+    }
     async function moveTo(target, { focusProblem = false } = {}) {
       if (!canChangeProblem() || !target || !session.progress[target.id]?.unlocked) return;
-      busy = true; refreshStudentCommands?.();
-      try {
+      await learningTransaction(async () => {
         await flush();
         selected = target.id;
         workspace({ highlightFiles: true, focusProblem });
-      } finally { busy = false; refreshStudentCommands?.(); }
+      });
     }
     const projectFiles = (session.projects?.[problemId]?.files || []).map(file => ({ ...file, id: `project:${file.path}`, readOnly: true }));
     for (const file of projectFiles) if (!problem.files.some(item => item.path === file.path)) problem.files.push(file);
@@ -1015,24 +1023,24 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         }, 'button subtle full'));
     }
     renderSavedSubmission();
-    const restoreAction = action('제출 파일에서 복원', async () => {
-      if (!canChangeProblem()) return; await flush(); const restored = await api.invoke('student:restore'); if (restored) enter(restored);
-    }, 'button subtle full', 'import');
+    const restoreAction = action('제출 파일에서 복원', () => learningTransaction(async () => {
+      await flush(); const restored = await api.invoke('student:restore'); if (restored) enter(restored);
+    }), 'button subtle full', 'import');
     const historyAction = action('작업 기록(되돌리기 지점) 보기', async () => {
       if (!canChangeProblem()) return; await flush(); const history = await api.invoke('student:history'), list = el('section', 'result-cards');
+      if (disposed) return;
       clear(historyHost); historyHost.append(list);
       if (!history.length) list.append(el('p', 'small-muted', '아직 되돌리기 지점이 없습니다. 수업 업데이트·복원 전에 자동으로 만들어집니다.'));
       const reasons = { 'course-update': '수업 업데이트 전', 'result-restore': '제출 파일 복원 전', 'undo-restore': '되돌리기 전', 'resolve-conflict': '충돌 해결 전', 'legacy-progress-import': '이전 진도 가져오기 전' };
-      for (const snapshot of history) list.append(action(`${formatWhen(snapshot.createdAt)} · ${reasons[snapshot.reason] || snapshot.reason}`, async () => {
-        if (!canChangeProblem()) return;
+      for (const snapshot of history) list.append(action(`${formatWhen(snapshot.createdAt)} · ${reasons[snapshot.reason] || snapshot.reason}`, () => learningTransaction(async () => {
         await flush();
         const restored = await api.invoke('student:undo-restore', { id: snapshot.id }); if (restored) { checkDisplays.clear(); session = restored; workspace(); }
-      }, 'button subtle full'));
+      }), 'button subtle full'));
     }, 'button subtle full', 'history');
-    const legacyAction = action('기존 진도 코드 이관', async () => {
-      if (!canChangeProblem()) return; await flush(); const imported = await api.invoke('student:import-legacy-progress');
+    const legacyAction = action('기존 진도 코드 이관', () => learningTransaction(async () => {
+      await flush(); const imported = await api.invoke('student:import-legacy-progress');
       if (imported) { checkDisplays.clear(); session = imported; workspace(); }
-    }, 'button subtle full', 'refresh');
+    }), 'button subtle full', 'refresh');
     const historyHost = el('div', 'stack-gap');
     if (!preview) {
       timeline = renderStudentTimeline(runView, () => api.invoke('student:timeline', { problemId }),
@@ -1065,31 +1073,30 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       const compare = el('section', 'answer-card conflict-card');
       compare.append(el('h3', '', `업데이트 충돌 · ${conflict.path}`), el('p', 'small-muted', '새 시작 코드'),
         el('pre', 'code-preview', conflict.incomingStarter), el('p', 'small-muted', '보존한 학생 코드'), el('pre', 'code-preview', conflict.studentCode));
-      for (const [useIncoming, label] of [[false, '내 코드 유지'], [true, '새 시작 코드 적용']]) compare.append(action(label, async () => {
-        if (!canChangeProblem()) return; await flush(); session = await api.invoke('student:resolve-conflict', { fileId: conflict.fileId, useIncoming }); checkDisplays.delete(problemId); workspace();
-      }, 'button subtle'));
+      for (const [useIncoming, label] of [[false, '내 코드 유지'], [true, '새 시작 코드 적용']]) compare.append(action(label, () => learningTransaction(async () => {
+        await flush(); session = await api.invoke('student:resolve-conflict', { fileId: conflict.fileId, useIncoming }); checkDisplays.delete(problemId); workspace();
+      }), 'button subtle'));
       ide.view('properties').append(compare);
     }
 
     // --- menus and status ----------------------------------------------
     refreshMenus = () => ide.setMenus([
       { label: '파일', icon: 'file', items: [
-        { label: '코드 저장', icon: 'save', shortcutKey: 'save', shortcut: readIdeSettings().shortcuts.save, run: saveNow },
+        { label: '학습 파일 저장', icon: 'save', shortcutKey: 'save', shortcut: readIdeSettings().shortcuts.save, disabled: () => busy || !!ideEditing, run: saveNow },
         { label: '제출 파일 만들기', icon: 'export', run: () => submit.click(), disabled: () => preview || !canChangeProblem() },
         { separator: true },
-        { label: '수업 업데이트 (선생님의 새 파일)…', icon: 'import', disabled: preview, run: async () => {
-          if (!canChangeProblem()) return;
+        { label: '수업 업데이트 (선생님의 새 파일)…', icon: 'import', disabled: () => preview || !canChangeProblem(), run: () => learningTransaction(async () => {
           await flush(); finishLessonUpdate(await api.invoke('student:import'));
-        } },
-        { label: '학습 파일 사본 저장…', icon: 'save', disabled: preview, run: async () => { await flush(); const saved = await fileOp('save-copy'); if (saved) toast(`사본을 저장했습니다: ${saved}`, 'success'); } },
+        }) },
+        { label: '학습 파일 사본 저장…', icon: 'save', disabled: () => preview || !canChangeProblem(), run: () => learningTransaction(async () => { await flush(); const saved = await fileOp('save-copy'); if (saved) toast(`사본을 저장했습니다: ${saved}`, 'success'); }) },
         { separator: true },
-        { label: '비밀번호 변경…', icon: 'lock', disabled: preview, run: async () => { await flush(); const changed = await askChangePassword(api.invoke); if (changed) { file = changed; toast('비밀번호를 바꿨습니다.', 'success'); } } },
-        { label: file?.remembered ? '이 PC에 저장한 로그인 지우기' : '이 PC에 로그인 정보 저장', icon: 'key', disabled: preview || (!file?.remembered && !file?.canRemember), run: async () => {
-          file = await fileOp('remember-login', { remember: !file?.remembered });
+        { label: '비밀번호 변경…', icon: 'lock', disabled: () => preview || !canChangeProblem(), run: () => learningTransaction(async () => { await flush(); const changed = await askChangePassword(api.invoke); if (changed) { file = changed; toast('비밀번호를 바꿨습니다.', 'success'); } }) },
+        { label: file?.remembered ? '이 PC에 저장한 로그인 지우기' : '이 PC에 로그인 정보 저장', icon: 'key', disabled: () => preview || !canChangeProblem() || (!file?.remembered && !file?.canRemember), run: () => learningTransaction(async () => {
+          await flush(); file = await fileOp('remember-login', { remember: !file?.remembered });
           toast(file.remembered ? '이 PC에서는 다음부터 로그인 없이 엽니다.' : '이 PC에 저장한 로그인을 지웠습니다.', 'success'); workspace();
-        } },
+        }) },
         { separator: true },
-        { label: preview ? '미리보기 닫기' : '다른 수업 파일 열기 / 닫기', run: async () => { if (!canChangeProblem()) return; if (preview) window.close(); else await home(); } }
+        { label: preview ? '미리보기 닫기' : '다른 수업 파일 열기 / 닫기', disabled: () => !canChangeProblem(), run: () => learningTransaction(async () => { if (preview) window.close(); else await home(); }) }
       ] },
       ...(!theory ? [{ label: '실행', icon: 'play', items: [
         ...(codeProblem ? [{ label: '코드 실행', icon: 'play', disabled: () => !canExecute(false), shortcutKey: 'run', shortcut: shortcuts.run, run: () => execute(false) }] : []),
@@ -1123,6 +1130,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       if (quizButton) quizButton.disabled = !manualCheck || !canExecute(true);
       resetButton.disabled = resetToolButton.disabled = !canChangeProblem();
       submit.disabled = preview || !canChangeProblem();
+      for (const button of [restoreAction, historyAction, legacyAction]) button.disabled = !canChangeProblem();
       previousButton.disabled = !canChangeProblem() || !previous || !session.progress[previous.id]?.unlocked;
       nextButton.disabled = !canChangeProblem() || !next || !session.progress[next.id]?.unlocked;
       for (const button of reviewNavigation) button.disabled = !canChangeProblem();
