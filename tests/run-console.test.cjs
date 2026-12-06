@@ -341,3 +341,48 @@ test('console follow mode pauses when scrolling up and resumes on explicit reque
   event({ runId: 'r', seq: 3, type: 'stdout', data: { text: 'last' } });
   assert.equal(output.scrollTop, 600);
 });
+
+
+test('alternating output streams keep the DOM span count bounded while retaining the latest text', async t => {
+  const original = global.document; t.after(() => { global.document = original; });
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag) };
+  const { createRunConsole } = await import('../src/shared/run-console.mjs');
+  const host = new Element('div'); let event;
+  const panel = createRunConsole(host, { subscribe: cb => { event = cb; return () => {}; }, start: async () => ({ runId: 'r' }), stop: async () => {} });
+  t.after(() => panel.dispose()); await panel.run();
+  event({ runId: 'r', seq: 1, type: 'started', data: {} });
+  for (let seq = 2; seq <= 10001; seq++) {
+    event({ runId: 'r', seq, type: seq % 2 ? 'stdout' : 'stderr', data: { text: String(seq) + '\n' } });
+  }
+  const output = host.find(node => node.className === 'run-output');
+  assert.ok(output.children.length <= 2048);
+  assert.equal(output.children.filter(node => node.dataset.kind === 'trim').length, 1);
+  assert.equal(output.lastChild.textContent, '10001\n');
+});
+
+test('pre-start output retains control events and bounded recent output', async t => {
+  const original = global.document; t.after(() => { global.document = original; });
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag) };
+  const { createRunConsole } = await import('../src/shared/run-console.mjs');
+  const host = new Element('div'); let event, release;
+  const diagnostics = [];
+  const panel = createRunConsole(host, { subscribe: cb => { event = cb; return () => {}; }, start: () => new Promise(resolve => { release = resolve; }), stop: async () => {} },
+    { onDiagnostics: items => diagnostics.push(items) });
+  t.after(() => panel.dispose());
+  const pending = panel.run(); await Promise.resolve();
+  event({ runId: 'r', seq: 1, type: 'started', data: {} });
+  event({ runId: 'r', seq: 2, type: 'diagnostics', data: { items: [{ message: 'keep' }] } });
+  for (let seq = 3; seq < 605; seq++) {
+    event({ runId: 'r', seq, type: 'stdout', data: { text: 'x'.repeat(4096) + String(seq) } });
+  }
+  event({ runId: 'r', seq: 605, type: 'stdout', data: { text: 'TAIL' } });
+  event({ runId: 'r', seq: 606, type: 'exit', data: { reason: 'normal', exitCode: 0 } });
+  release({ runId: 'r' }); await pending;
+  const output = host.find(node => node.className === 'run-output');
+  const stdout = output.children.filter(node => node.dataset.kind === 'out').map(node => node.textContent).join('');
+  assert.ok(stdout.length <= 1024 * 1024);
+  assert.ok(stdout.endsWith('TAIL'));
+  assert.equal(output.children.filter(node => node.dataset.kind === 'trim').length, 1);
+  assert.ok(diagnostics.some(items => items[0]?.message === 'keep'));
+  assert.equal(panel.running, false);
+});

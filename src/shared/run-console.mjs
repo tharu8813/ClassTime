@@ -53,6 +53,15 @@ export function stackTraceLinks(text, language, files = [], { build = false } = 
 }
 
 const BUFFER = 1024 * 1024, KEEP = 900 * 1024;
+const MAX_SPANS = 2048, KEEP_SPANS = 1800;
+const MAX_EARLY_EVENTS = 500;
+const outputEvent = event => ['stdout', 'stderr', 'build-output'].includes(event.type);
+function tailText(text, limit) {
+  if (text.length <= limit) return text;
+  let start = text.length - limit;
+  if (/[\uDC00-\uDFFF]/.test(text[start])) start++;
+  return text.slice(start);
+}
 // Recognize only familiar runtime exception signatures in stderr, not stdout or compilation output.
 export function runtimeErrorHint(language, stderr) {
   const text = String(stderr || '').slice(-16384);
@@ -137,6 +146,28 @@ export function createRunConsole(host, api, hooks = {}) {
   let runId = null, size = 0, trimmed = false, running = false, starting = false, stopRequested = false, disposed = false, logTail = '';
   let sourceContext = null, eventCursor = null, stderrTail = '';
   const early = [];              // events that arrived before run:start returned the runId
+  let earlySize = 0;
+  const earlyTruncated = new Set();
+  function rememberEarlyDrop(id) {
+    earlyTruncated.add(id);
+    if (earlyTruncated.size > 32) earlyTruncated.delete(earlyTruncated.values().next().value);
+  }
+  function queueEarly(event) {
+    if (outputEvent(event) && event.data.text.length > BUFFER) {
+      rememberEarlyDrop(event.runId);
+      event = { ...event, data: { ...event.data, text: tailText(event.data.text, KEEP) } };
+    }
+    early.push(event);
+    if (outputEvent(event)) earlySize += event.data.text.length;
+    while (early.length > MAX_EARLY_EVENTS || earlySize > BUFFER) {
+      const index = early.findIndex(outputEvent);
+      const [removed] = early.splice(index < 0 ? 0 : index, 1);
+      if (outputEvent(removed)) {
+        earlySize -= removed.data.text.length;
+        rememberEarlyDrop(removed.runId);
+      }
+    }
+  }
   const history = []; let historyIndex = 0, historyDraft = '';
 
   let following = true;
@@ -166,9 +197,7 @@ export function createRunConsole(host, api, hooks = {}) {
     // Avoid constructing DOM nodes for output that would immediately be discarded.
     if (text.length > BUFFER) {
       clear(output); size = 0; trimmed = true;
-      let start = text.length - KEEP;
-      if (/[\uDC00-\uDFFF]/.test(text[start])) start++;
-      text = text.slice(start);
+      text = tailText(text, KEEP);
     }
     for (let offset = 0; offset < text.length;) {
       const last = output.lastChild;
@@ -182,9 +211,12 @@ export function createRunConsole(host, api, hooks = {}) {
       offset = end;
     }
     size += text.length;
-    if (size > BUFFER) {
+    if (size > BUFFER || output.children.length > MAX_SPANS) {
       if (output.firstChild?.dataset?.kind === 'trim') output.firstChild.remove();
-      while (size > KEEP && output.firstChild) { size -= output.firstChild.textContent.length; output.firstChild.remove(); }
+      while ((size > KEEP || output.children.length > KEEP_SPANS) && output.firstChild) {
+        size -= output.firstChild.textContent.length;
+        output.firstChild.remove();
+      }
       trimmed = true;
     }
     if (trimmed && output.firstChild?.dataset?.kind !== 'trim') {
@@ -259,7 +291,7 @@ export function createRunConsole(host, api, hooks = {}) {
 
   function handle(event) {
     if (disposed || (!starting && !runId) || !isRunEvent(event)) return;
-    if (!runId) { early.push(event); if (early.length > 500) early.shift(); return; }
+    if (!runId) { queueEarly(event); return; }
     if (!eventCursor?.accept(event)) return; // stale, duplicate or out-of-order event
     const { type, data } = event;
     if (type === 'build-start') setStatus('빌드 중…', 'info');
@@ -300,7 +332,7 @@ export function createRunConsole(host, api, hooks = {}) {
   async function run({ rebuild = false } = {}) {
     if (disposed || starting || running || runId || hooks.canRun?.() === false) return;
     starting = true; stopRequested = false;
-    clear(output); size = 0; trimmed = false; early.length = 0; setFollow(true);
+    clear(output); size = 0; trimmed = false; early.length = 0; earlySize = 0; earlyTruncated.clear(); setFollow(true);
     logTail = ''; stderrTail = ''; setSummary(''); input.value = ''; historyIndex = history.length; historyDraft = '';
     setRunning(false);
     setStatus('시작하는 중…', 'info');
@@ -339,7 +371,9 @@ export function createRunConsole(host, api, hooks = {}) {
       runId = started.runId;
       eventCursor = createRunEventCursor(runId);
       starting = false; setRunning(false);
-      for (const event of early.splice(0)) handle(event);
+      trimmed = earlyTruncated.has(runId);
+      const pendingEvents = early.splice(0); earlySize = 0; earlyTruncated.clear();
+      for (const event of pendingEvents) handle(event);
       if (stopRequested && runId) await api.stop(runId).catch(() => {});
     } catch (error) {
       if (disposed) return;
@@ -349,6 +383,7 @@ export function createRunConsole(host, api, hooks = {}) {
       hooks.onFinished?.(status.textContent, logTail);
     } finally {
       starting = false;
+      early.length = 0; earlySize = 0; earlyTruncated.clear();
       if (!runId && !disposed) {
         setRunning(false);
         if (stopRequested && !running && status.textContent === '시작하는 중…') setStatus('실행 중지', 'warn');
@@ -410,7 +445,7 @@ export function createRunConsole(host, api, hooks = {}) {
     get running() { return starting || running || !!runId; },
     get supportsRebuild() { return !batch; },
     get configuredInput() { return batch || useFile.checked ? fileText.value : ''; },
-    dispose() { disposed = true; resizeObserver?.disconnect(); notifyActive(false); unsubscribe?.(); if (batch && running) api.stop?.().catch(() => {}); else if (runId) api.stop(runId).catch(() => {}); root.remove(); }
+    dispose() { disposed = true; early.length = 0; earlySize = 0; earlyTruncated.clear(); resizeObserver?.disconnect(); notifyActive(false); unsubscribe?.(); if (batch && running) api.stop?.().catch(() => {}); else if (runId) api.stop(runId).catch(() => {}); root.remove(); }
   };
 }
 
