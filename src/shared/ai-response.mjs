@@ -149,3 +149,82 @@ export function aiSessionUsageLabel(status) {
   const unknown = usage.unpricedRequests > 0 ? ' · 비용 미확인 ' + usage.unpricedRequests + '회' : '';
   return '이번 앱 실행 추정액 ' + money(usage.accountedMicros) + cap + unknown;
 }
+
+const SKILL_LABELS = Object.freeze({
+  'learning-guide': '개념 설명 및 학습 힌트',
+  'code-highlight': '코드 위치 강조',
+  'code-note': '코드 메모',
+  'code-comment': '설명 주석',
+  'workspace-management': '수업·워크스페이스 관리',
+  'problem-authoring': '문제 작성',
+  'test-authoring': '채점 테스트 작성',
+  'external-ide': '외부 IDE 설정',
+  'author-description': '문제 설명 작성',
+  'author-hint': '힌트 작성',
+  'author-examples': '예제 작성',
+  'author-starter': '시작 코드 작성',
+  'author-solution': '기준 코드 작성',
+  'author-tests': '테스트 작성',
+  'author-test-code': '테스트 코드 작성',
+  'author-quiz': '퀴즈 작성',
+  'author-review': '문제 검토'
+});
+
+export function summarizeAiSkills(entries) {
+  const names = new Set();
+  let fallback = false;
+  for (const entry of entries) {
+    if (!Array.isArray(entry?.names)) continue;
+    for (const id of entry.names) if (typeof id === 'string' && Object.hasOwn(SKILL_LABELS, id)) names.add(id);
+    fallback ||= ['fallback', 'tool-fallback'].includes(entry.reason);
+  }
+  return { labels: [...names].map(id => SKILL_LABELS[id]), fallback };
+}
+
+/** One compact disclosure per answer; Skill loading is not tool execution. */
+export function createAiSkillView() {
+  const element = el('details', 'aia-skill-summary');
+  const title = el('summary');
+  const list = el('ul');
+  const entries = [];
+  element.append(title, list);
+  return {
+    element,
+    add(entry) {
+      entries.push(entry);
+      const { labels, fallback } = summarizeAiSkills(entries);
+      if (!labels.length) return false;
+      title.textContent = `참고한 AI 기능 ${labels.length}개${fallback ? ' · 자동 복구 포함' : ''}`;
+      list.replaceChildren(...labels.map(label => el('li', '', label)));
+      return true;
+    }
+  };
+}
+
+/** In-memory, bounded unsent drafts. Never written to disk or shared across students/workspaces. */
+export function createAiProblemDrafts(limit = 20) {
+  const drafts = new Map();
+  const scope = context => context?.workspaceId ? JSON.stringify([context.workspaceId, context.studentId ?? null]) : null;
+  let currentScope = null;
+  const key = context => context?.allowed && context?.problemId && scope(context) ? context.problemId : null;
+  return {
+    switch(previous, next, value) {
+      const from = scope(previous), to = scope(next);
+      if (!to || from !== to || currentScope !== to) {
+        drafts.clear(); currentScope = to;
+        return '';
+      }
+      const oldKey = key(previous), newKey = key(next);
+      if (oldKey) {
+        drafts.delete(oldKey);
+        if (typeof value === 'string' && value.trim()) drafts.set(oldKey, value);
+        while (drafts.size > limit) drafts.delete(drafts.keys().next().value);
+      }
+      if (!next?.allowed && next?.problemId) drafts.delete(next.problemId);
+      const restored = newKey ? drafts.get(newKey) || '' : '';
+      if (newKey) drafts.delete(newKey);
+      return restored;
+    },
+    clear() { drafts.clear(); currentScope = null; }
+  };
+}

@@ -18,7 +18,8 @@ const shortEffort = label => String(label).split(/\s*[·(]/)[0].trim();
 export function createAiModelPicker({
   initialStatus = null, onRemember, onSettings = () => {}, onPaint = () => {}, onStatus = () => {}, preferConnected = false
 }) {
-  let status = initialStatus, disabled = false, disposed = false, refreshVersion = 0, saving = false;
+  let status = initialStatus, disabled = false, disposed = false, refreshVersion = 0, saving = false, opening = false;
+  let searchQuery = '', searchProvider = '', composingSearch = false, deferredPaint = false;
   const choice = { provider: '', model: '', effort: 'high', modelLabel: '', effortLabel: '', effortShort: '' };
   const root = el('div', 'aia-picker');
   const button = el('button', 'aia-chip');
@@ -75,9 +76,10 @@ export function createAiModelPicker({
     if (!menu.hidden) paintMenu();
   }
 
-  function item(label, { checked = false, hint = '', badge = '', providerId, onPick }) {
+  function item(label, { checked = false, hint = '', badge = '', providerId, key, onPick }) {
     const entry = el('button', 'aia-menu-item');
     entry.type = 'button';
+    if (key) entry.dataset.focusKey = key;
     entry.setAttribute('role', 'menuitemradio');
     entry.setAttribute('aria-checked', String(checked));
     const text = el('span', 'aia-menu-text');
@@ -96,16 +98,17 @@ export function createAiModelPicker({
   let geminiLoading = false, geminiError = '';
   async function refreshGemini() {
     if (geminiLoading || disposed || disabled || choice.provider !== 'gemini' || !choice.loggedIn) return;
+    const version = refreshVersion;
     geminiLoading = true; geminiError = '';
     if (!menu.hidden) paintMenu();
     try {
       await api.invoke('ai:models', { provider: 'gemini' });
       const fresh = await api.invoke('ai:status');
-      if (!disposed && !disabled && choice.provider === 'gemini' && fresh?.providers && fresh.preferences.provider === status.preferences.provider) {
+      if (!disposed && !disabled && version === refreshVersion && choice.provider === 'gemini' && fresh?.providers && fresh.preferences.provider === status.preferences.provider) {
         status = fresh; paint(); onStatus(fresh);
       }
     } catch (error) {
-      geminiError = String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+      if (version === refreshVersion) geminiError = String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
     } finally {
       geminiLoading = false;
       if (!disposed && !menu.hidden) paintMenu();
@@ -116,8 +119,10 @@ export function createAiModelPicker({
     if (saving || disabled || disposed) return;
     saving = true;
     try {
-      refreshVersion++;
-      status = await onRemember(change);
+      const version = ++refreshVersion;
+      const fresh = await onRemember(change);
+      if (disposed || version !== refreshVersion) return;
+      status = fresh;
       paint();
       onStatus(status);
       if (change.provider === 'gemini') void refreshGemini();
@@ -127,20 +132,28 @@ export function createAiModelPicker({
   }
 
   function close({ focus = false } = {}) {
+    if (opening) { opening = false; refreshVersion++; }
     if (menu.hidden) return;
     menu.hidden = true;
+    searchQuery = ''; searchProvider = ''; composingSearch = false; deferredPaint = false;
     button.setAttribute('aria-expanded', 'false');
     button.classList.remove('is-open');
     if (focus) button.focus();
   }
 
   function paintMenu() {
+    if (composingSearch) { deferredPaint = true; return; }
+    deferredPaint = false;
+    const active = document.activeElement;
+    const focusKey = menu.contains(active) ? active.dataset?.focusKey : null;
+    const oldScroll = menu.scrollTop;
     const provider = status.providers.find(item => item.id === choice.provider);
+    if (searchProvider !== choice.provider) { searchProvider = choice.provider; searchQuery = ''; }
     const services = el('div', 'aia-menu-section');
     services.append(el('p', 'aia-menu-title', 'AI 서비스'));
     for (const service of [...status.providers].sort((a, b) => Number(b.loggedIn) - Number(a.loggedIn))) {
       services.append(item(SHORT[service.id] || service.label, {
-        checked: service.id === choice.provider, providerId: service.id,
+        checked: service.id === choice.provider, providerId: service.id, key: `provider:${service.id}`,
         hint: ({ cloudflare: 'Cloudflare 개인 API Token · 무료 할당량', groq: 'GroqCloud API 키 · 무료 할당량', mistral: 'Mistral API 키 · API 사용 요금제 필요', gemini: 'Google AI Studio API 키', openai: 'OpenAI API 키', anthropic: 'Anthropic Claude API 키', deepseek: 'DeepSeek API 키', grok: 'xAI API 키', ollama: '내 PC 또는 연결한 Ollama 서버', openrouter: '무료 모델로 사용', chatgpt: '내 ChatGPT 구독으로 사용' })[service.id] || (service.kind === 'cli' ? '설치된 CLI로 사용' : `${service.label} API 키로 사용`),
         badge: aiConnectionLabel(service, status, status.preferences.models[service.id]),
         onPick: () => {
@@ -155,7 +168,7 @@ export function createAiModelPicker({
     const modelOptions = modelsOf(provider);
     if (provider?.id === 'gemini' && provider.loggedIn) {
       const refresh = el('button', 'aia-menu-link', geminiLoading ? '모델 목록을 불러오는 중…' : '모델 목록 새로 고침');
-      refresh.type = 'button'; refresh.disabled = geminiLoading;
+      refresh.type = 'button'; refresh.disabled = geminiLoading; refresh.dataset.focusKey = 'refresh-models';
       refresh.addEventListener('click', () => refreshGemini());
       models.append(refresh, el('p', 'aia-menu-hint', '무료 할당량은 Google의 요금 정책과 프로젝트 결제 설정에 따라 달라집니다.'));
       if (geminiError) models.append(el('p', 'aia-menu-hint', `목록 갱신 실패: ${geminiError}`));
@@ -168,7 +181,7 @@ export function createAiModelPicker({
         provider?.kind === 'oauth' ? 'ChatGPT에 연결하면 모델이 표시됩니다.' : '모델 없음'));
       for (const [id, label] of matches) {
         modelList.append(item(label, {
-          checked: id === choice.model,
+          checked: id === choice.model, key: `model:${provider.id}:${id}`,
           hint: [id === status.preferences.models[provider.id] ? '최근 선택한 모델' : '',
             provider.kind === 'local' ? aiConnectionLabel(provider, status, id) : ''].filter(Boolean).join(' · '),
           onPick: () => {
@@ -179,15 +192,21 @@ export function createAiModelPicker({
         }));
       }
     };
-    if (modelOptions.length > 6) {
+    if (modelOptions.length > 6 || searchQuery) {
       const search = el('input', 'aia-model-search');
-      search.type = 'search'; search.placeholder = '모델 이름 검색';
+      search.type = 'search'; search.placeholder = '모델 이름 검색'; search.value = searchQuery;
+      search.dataset.focusKey = 'model-search';
       search.setAttribute('aria-label', '모델 이름 검색');
-      search.addEventListener('input', () => paintModels(search.value));
+      search.addEventListener('compositionstart', () => { composingSearch = true; });
+      search.addEventListener('compositionend', () => {
+        composingSearch = false; searchQuery = search.value;
+        if (deferredPaint) paintMenu(); else paintModels(searchQuery);
+      });
+      search.addEventListener('input', event => { searchQuery = search.value; if (!composingSearch && !event.isComposing) paintModels(searchQuery); });
       models.append(search);
     }
     models.append(modelList);
-    paintModels();
+    paintModels(searchQuery);
     const estimate = aiSessionUsageLabel(status);
     if (estimate) models.append(el('p', 'aia-menu-hint aia-session-usage', estimate + ' · 공급자 잔여 할당량 아님'));
 
@@ -202,13 +221,13 @@ export function createAiModelPicker({
     scale.append(el('span', 'aia-effort-thumb'));
     for (const [id, label] of status.efforts) {
       const option = el('button', 'aia-effort-option', shortEffort(label));
-      option.type = 'button';
+      option.type = 'button'; option.dataset.focusKey = `effort:${id}`;
       option.setAttribute('role', 'radio');
       option.setAttribute('aria-checked', String(id === choice.effort));
       option.title = label;
       option.setAttribute('aria-label', label);
       option.addEventListener('click', () => {
-        if (id !== choice.effort) {
+        if (!saving && !disabled && id !== choice.effort) {
           scale.style.setProperty('--index', status.efforts.findIndex(([effort]) => effort === id));
           remember({ effort: id });
         }
@@ -236,16 +255,24 @@ export function createAiModelPicker({
     }
     children.push(settings);
     menu.replaceChildren(...children);
+    if (focusKey) {
+      const target = [...menu.querySelectorAll('button, input')].find(node => node.dataset.focusKey === focusKey && !node.disabled);
+      if (target) target.focus({ preventScroll: true });
+      else menu.querySelector('[aria-checked="true"]')?.focus({ preventScroll: true });
+    }
+    if (Number.isFinite(oldScroll)) menu.scrollTop = oldScroll;
   }
 
   async function open() {
-    if (disabled || disposed || saving) return;
+    if (disabled || disposed || saving || opening) return;
+    opening = true;
     const version = ++refreshVersion;
     try {
       const fresh = await api.invoke('ai:status');
       if (disposed || disabled || version !== refreshVersion) return;
       if (fresh?.providers) { status = fresh; paint(); onStatus(fresh); }
     } catch { /* Keep the previous state if the refresh fails. */ }
+    finally { if (version === refreshVersion) opening = false; }
     if (!status || disabled || disposed || version !== refreshVersion) return;
     paintMenu();
     menu.hidden = false;
@@ -260,10 +287,11 @@ export function createAiModelPicker({
     if (choice.provider === 'gemini') void refreshGemini();
   }
 
-  button.addEventListener('click', () => menu.hidden ? open() : close());
+  button.addEventListener('click', () => opening || !menu.hidden ? close() : open());
   menu.addEventListener('keydown', event => {
+    if (event.isComposing || event.keyCode === 229) return;
     if (event.key === 'Escape') { event.stopPropagation(); close({ focus: true }); return; }
-    if (event.isComposing || event.keyCode === 229 || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return;
+    if ( (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return;
     event.preventDefault();
     const items = [...menu.querySelectorAll('button')].filter(item => !item.disabled);
     if (!items.length) return;
@@ -272,7 +300,7 @@ export function createAiModelPicker({
     items[next]?.focus();
   });
   const outside = event => {
-    if (!menu.hidden && !root.contains(event.target)) close();
+    if ((opening || !menu.hidden) && !root.contains(event.target)) close();
   };
   globalThis.addEventListener?.('pointerdown', outside, true);
 
@@ -280,7 +308,7 @@ export function createAiModelPicker({
     element: root,
     button,
     choice,
-    setStatus(value) { refreshVersion++; status = value; paint(); },
+    setStatus(value) { refreshVersion++; opening = false; status = value; paint(); },
     setDisabled(value) { disabled = !!value; button.disabled = disabled; if (disabled) close(); },
     close,
     dispose() { disposed = true; refreshVersion++; globalThis.removeEventListener?.('pointerdown', outside, true); }

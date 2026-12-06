@@ -748,3 +748,19 @@ body.aia-applied::after {
 .aia .aia-model-search:focus-visible { outline: 2px solid var(--focus); }
 .aia .aia-session-usage { margin: 6px 8px; }
 .aia .aia-tutor-context-title { overflow: hidden; text-overflow: ellipsis; }
+
+/* Skill disclosures keep internal loading notes out of the main answer flow. */
+.aia .aia-skill-summary { font-size: var(--font-caption); color: var(--text-dim); border: 1px solid var(--border); border-radius: 7px; padding: 5px 8px; overflow-wrap: anywhere; }
+.aia .aia-skill-summary > summary { cursor: pointer; }
+.aia .aia-skill-summary > summary:focus-visible { outline: 2px solid var(--focus); }
+.aia .aia-skill-summary ul { margin: 5px 0 0; padding-inline-start: 18px; }
+.aia[data-pane="changes"] .aia-skill-summary { display: none; }
+.aia .clio-worklog.is-partial { border-color: var(--warn); }
+.aia .clio-worklog.is-partial .clio-worklog-spinner { animation: none; border-color: var(--warn); }
+.aia .clio-step.is-failed { color: var(--warn); flex-wrap: wrap; }
+.aia .clio-step.is-failed .clio-step-icon { border-color: var(--warn); }
+.aia .clio-step.is-failed .aia-action-error { flex-basis: 100%; padding-inline-start: 17px; }
+.aia .clio-worklog.is-working { box-shadow: none; border-color: var(--border-strong); }
+.aia .markdown-code-block { min-width: 0; max-width: 100%; }
+.aia .markdown-code-toolbar { flex-wrap: wrap; }
+.aia .markdown-code-source { max-width: 100%; }

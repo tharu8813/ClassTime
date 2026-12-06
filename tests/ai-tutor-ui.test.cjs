@@ -441,7 +441,9 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
   assert.match(textOf(warning), /Clio가 답변을 만들지 못했어요/);
   assert.equal(warning.parentElement.querySelector('.aia-answer').hidden, true);
 
+  question.value = '첫 문제의 미전송 질문';
   tutor.setContext({ id: 'p2', title: '다른 문제', aiHelp: true }, { workspaceId: 'w1', lessonTitle: '기초' });
+  assert.equal(question.value, '');
   await new Promise(resolve => setImmediate(resolve));
   assert.match(textOf(problemContext), /AI가 보고 있는 문제다른 문제/);
   const guidance = find(problemContext, node => node.className === 'aia-tutor-guidance');
@@ -449,6 +451,10 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
   assert.equal(guidance.open, false);
   assert.match(textOf(guidance), /교사 AI 지도 지침한 단계씩 힌트를 제공하세요/);
 
+  question.value = '두 번째 문제의 미전송 질문';
+  tutor.setContext({ id: 'p1', title: '두 수의 합', aiHelp: true }, { workspaceId: 'w1', lessonTitle: '기초' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(question.value, '첫 문제의 미전송 질문');
   tutor.setContext({ id: 'p3', title: '미승인 문제', aiHelp: false }, { workspaceId: 'w1', lessonTitle: '기초' });
   assert.equal(tutor.launcher.disabled, true);
   assert.equal(find(problemContext, node => node.className === 'aia-tutor-guidance'), null);

@@ -4,7 +4,7 @@ import { svgIcon } from './icons.mjs';
 import { createAiModelPicker } from './ai-model-picker.mjs';
 import { createAiComposer, createAiComposerControls, createAiContextMeter, isAiComposition, insertAiMention, aiConnectionLabel, createAiFailure } from './ai-composer.mjs';
 import { mentionDeletion } from './ai-mention-input.mjs';
-import { createAiActivity, createAiDraft, paintStableStep, createAiScrollFollower, paintStableMarkdown, createAiReviewSelection } from './ai-response.mjs';
+import { createAiActivity, createAiDraft, paintStableStep, createAiScrollFollower, paintStableMarkdown, createAiReviewSelection, createAiSkillView } from './ai-response.mjs';
 import { renderMarkdown } from './markdown.mjs';
 import { SECTIONS, mentionRanges, parseMentions, sectionState } from '../../core/ai/scope.cjs';
 import { BUDGET, COMPRESS_AT, estimateTokens } from '../../core/ai/context.cjs';
@@ -366,6 +366,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
   }
   function assistantMessage(message) {
     const node = el('div', 'aia-turn'), body = el('div', 'aia-turn-body');
+    const skills = createAiSkillView();
     for (const entry of message.entries || []) {
       if (entry.type === 'step') {
         const card = el('div', `aia-step kind-${entry.kind}`);
@@ -374,7 +375,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
         registerCheck(entry);
       } else if (entry.type === 'qa') body.append(questionSummary(entry.questions, entry.answers));
       else if (entry.type === 'guidance') body.append(guidanceCard(entry));
-      else if (entry.type === 'skill') body.append(el('div', 'aia-note', `Skill 읽기 · ${entry.names.join(', ')}${['fallback','tool-fallback'].includes(entry.reason) ? ' (자동 복구)' : ''}`));
+      else if (entry.type === 'skill' && skills.add(entry) && !skills.element.parentElement) body.append(skills.element);
     }
     const answer = el('div', message.failed ? 'aia-error' : 'aia-answer');
     if (message.failed) body.append(createAiFailure(message.content));
@@ -654,6 +655,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
     const node = el('div', 'aia-turn'), avatar = orb(), body = el('div', 'aia-turn-body');
     const thinking = createAiActivity(waitingForModel);
     body.append(thinking); node.append(avatar, body); log.append(node); scroll();
+    const skills = createAiSkillView();
     const cards = new Map(), guidanceCards = new Map(); let applied = 0, expected = before, live = null, compressedNoted = false;
     let lastResult = '', openQuestion = null, checkpoint;
     const draft = createAiDraft(text => { paintStableMarkdown(live, text, renderMarkdown); scroll(); });
@@ -756,7 +758,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
         scroll();
       },
       note(text) { const note = el('div', 'aia-note'); renderMarkdown(note, text); body.insertBefore(note, thinking); scroll(); },
-      skill(event) { const note = el('div', 'aia-note', `Skill 읽기 · ${event.names.join(', ')}${event.reason === 'fallback' || event.reason === 'tool-fallback' ? ' (자동 복구)' : ''}`); body.insertBefore(note, thinking); scroll(); },
+      skill(event) { if (skills.add(event) && !skills.element.parentElement) body.insertBefore(skills.element, thinking); scroll(); },
       step(event) {
         let card = cards.get(event.id);
         if (!card) {

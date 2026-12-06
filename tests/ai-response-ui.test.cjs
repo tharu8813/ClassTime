@@ -111,3 +111,25 @@ test('model search keeps the current model first and does not invent recommendat
   assert.equal(aiSessionUsageLabel({}), '');
   assert.equal(aiSessionUsageLabel({ costUsage: { accountedMicros: 500000, unpricedRequests: 1 }, preferences: { costPolicy: { sessionBudgetMicros: 1000000 } } }), '이번 앱 실행 추정액 $0.5 / 예산 $1 · 비용 미확인 1회');
 });
+
+test('Skill summary deduplicates trusted labels and records fallback separately from execution', async () => {
+  const { summarizeAiSkills } = await import('../src/shared/ai-response.mjs');
+  assert.deepEqual(summarizeAiSkills([{ names: ['learning-guide', 'code-note'] }, { names: ['code-note', 'unknown'], reason: 'tool-fallback' }]), { labels: ['개념 설명 및 학습 힌트', '코드 메모'], fallback: true });
+  assert.deepEqual(summarizeAiSkills([{ names: null }]), { labels: [], fallback: false });
+});
+test('unsent drafts are isolated by workspace and student, consumed on return and cleared on detach', async () => {
+  const { createAiProblemDrafts } = await import('../src/shared/ai-response.mjs');
+  const drafts = createAiProblemDrafts(2);
+  const a = { workspaceId: 'w', studentId: 's', problemId: 'a', allowed: true };
+  const b = { ...a, problemId: 'b' };
+  const other = { ...a, studentId: 'other' };
+  assert.equal(drafts.switch(null, a, ''), '');
+  assert.equal(drafts.switch(a, b, '질문 A'), '');
+  assert.equal(drafts.switch(b, a, '질문 B'), '질문 A');
+  assert.equal(drafts.switch(a, b, ''), '질문 B');
+  assert.equal(drafts.switch(b, other, '비공개'), '');
+  assert.equal(drafts.switch(other, a, '다른 학생'), '');
+  drafts.switch(a, b, '임시');
+  drafts.clear();
+  assert.equal(drafts.switch(b, a, ''), '');
+});

@@ -3,7 +3,7 @@ import { api, el, iconButton, showError } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 import { createAiModelPicker } from './ai-model-picker.mjs';
 import { createAiComposer, createAiComposerControls, createAiContextMeter, isAiComposition, insertAiMention, aiConnectionLabel, createAiFailure } from './ai-composer.mjs';
-import { createAiActivity, createAiDraft, createAiScrollFollower, paintStableMarkdown } from './ai-response.mjs';
+import { createAiActivity, createAiDraft, createAiScrollFollower, paintStableMarkdown, createAiSkillView, createAiProblemDrafts } from './ai-response.mjs';
 import { toolMentionQuery } from '../../core/ai/tutor-tools.cjs';
 import { renderMarkdown } from './markdown.mjs';
 import { openAppSettings } from './app-settings.mjs';
@@ -26,6 +26,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
   getActiveFile = () => undefined, onFocusCode = () => false, onApplyComment = async () => null, beginCodeActions = () => null } = {}) {
   let context = null, visible = false, busy = false, preparing = false, switchingChat = false, pendingText = '', status = null, generation = 0;
   let activeRequestId = null, activeTurn = null, requestSequence = 0, stopping = false;
+  const problemDrafts = createAiProblemDrafts();
   let codeAction;
   let codeSelection = null;
   let unsubscribeTutorEvents = null;
@@ -360,7 +361,8 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     log.querySelector('.aia-tutor-empty')?.remove();
     if (role === 'assistant' || role === 'notice') {
       const body = el('div', 'aia-turn-body');
-      for (const entry of entries) if (entry.type === 'skill') body.append(el('div', 'aia-note', `Skill 읽기 · ${entry.names.join(', ')}${['fallback','tool-fallback'].includes(entry.reason) ? ' (자동 복구)' : ''}`));
+      const skills = createAiSkillView();
+      for (const entry of entries) if (entry.type === 'skill' && skills.add(entry) && !skills.element.parentElement) body.append(skills.element);
       if (role === 'assistant' && text) {
         const answer = el('div', 'aia-answer');
         renderMarkdown(answer, text);
@@ -399,7 +401,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
       activity.hidden = !!text;
       scroll();
     });
-    return { turn, body, answer, activity, draft };
+    return { turn, body, answer, activity, draft, skills: createAiSkillView() };
   }
 
   function onTutorEvent(event) {
@@ -407,8 +409,8 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     if (event.type === 'status') {
       activeTurn.activity.children[0].textContent = event.text;
     } else if (event.type === 'skill') {
-      const note = el('div', 'aia-note', `Skill 읽기 · ${event.names.join(', ')}${event.reason === 'fallback' || event.reason === 'tool-fallback' ? ' (자동 복구)' : ''}`);
-      activeTurn.body.insertBefore(note, activeTurn.activity);
+      const skills = activeTurn.skills;
+      if (skills.add(event) && !skills.element.parentElement) activeTurn.body.insertBefore(skills.element, activeTurn.activity);
     } else if (event.type === 'request-context') {
       contextMeter.title = `이번 작업 누적 추정 ${event.total.toLocaleString()} 입력 토큰 · ${event.requests}회 (생성 ${event.answerTokens.toLocaleString()}, 검토 ${event.reviewTokens.toLocaleString()}, 최대 요청 ${event.peak.toLocaleString()})`;
     } else if (event.type === 'draft') {
@@ -462,14 +464,14 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
         steps.append(item);
         scroll();
         return { done: () => settle(item, 'is-done'), skip: () => settle(item, 'is-skipped'), fail: cause => {
-          settle(item, 'is-skipped');
+          settle(item, 'is-failed');
           const detail = el('span', 'aia-action-error', strip(String(cause?.message || cause)).slice(0, 240));
           detail.setAttribute('role', 'alert'); item.append(detail);
         } };
       },
-      finish(text) {
+      finish(text, complete = true) {
         box.classList.remove('is-working');
-        box.classList.add('is-done');
+        box.classList.add(complete ? 'is-done' : 'is-partial');
         headText.textContent = text;
         count.remove();
       }
@@ -487,9 +489,10 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     let added = 0;
     for (const [index, comment] of comments.entries()) {
       const step = work.step(`${lineLabel({ file: comment.location.file, startLine: comment.location.startLine })}에 설명 주석 쓰기`);
+      if (version !== generation) return;
       let result;
       try { result = await onApplyComment(comment, null, cursorOrigin, batch); }
-      catch (cause) { if (version === generation) step.fail(cause); continue; }
+      catch (cause) { if (version !== generation) return; step.fail(cause); continue; }
       if (version !== generation) return;
       if (!result) { step.fail('주석을 추가하지 못했습니다. 코드 변경 여부를 확인하세요.'); continue; }
       step.done();
@@ -508,7 +511,9 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
       }
     }
     const shown = [];
+    let highlighted = 0;
     for (const focus of highlights) {
+      if (version !== generation) return;
       const step = work.step(`${lineLabel(focus)} ${focus.note ? '강조하고 메모 남기기' : '강조하기'}`);
       const show = el('button', 'aia-tutor-example clio-show-selection', `${focus.file} · ${focus.startLine}줄 보기`);
       show.type = 'button';
@@ -521,13 +526,14 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
       try {
         const result = await onFocusCode(focus, false, cursorOrigin, batch);
         if (version !== generation) return;
-        if (result === false) step.fail('코드 위치를 찾지 못했습니다. 코드 변경 여부를 확인하세요.'); else step.done();
+        if (result === false) step.fail('코드 위치를 찾지 못했습니다. 코드 변경 여부를 확인하세요.');
+        else { step.done(); highlighted++; }
       } catch (cause) { if (version !== generation) return; step.fail(cause); }
     }
     const summary = [];
     if (comments.length) summary.push(added === comments.length ? `설명 주석 ${added}개를 추가했어요.` : `설명 주석 ${comments.length}개 중 ${added}개를 추가했어요.`);
-    if (highlights.length) summary.push(`코드 ${highlights.length}곳을 표시했어요.`);
-    work.finish(summary.join(' '));
+    if (highlights.length) summary.push(highlighted === highlights.length ? `코드 ${highlighted}곳을 표시했어요.` : `코드 ${highlights.length}곳 중 ${highlighted}곳을 표시했어요.`);
+    work.finish(summary.join(' '), added + highlighted === comments.length + highlights.length);
     body.append(...shown);
     scroll();
   }
@@ -887,6 +893,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     dockRegistration?.setVisible(false);
     consent.hidden = true;
     closeTools();
+    modelPicker.close();
     launcher.classList.remove('is-active');
     launcher.setAttribute('aria-pressed', 'false');
     closeSessions();
@@ -955,10 +962,10 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
       && context?.problemId === next?.problemId && context?.allowed === next?.allowed && context?.codeTools === next?.codeTools;
     if (same) return;
     const hadContext = !!context;
+    const restored = problemDrafts.switch(context, next, preparing ? pendingText : question.value);
     context = next;
     stopping = false;
-    // An unsent question belongs to its original problem, never the next one.
-    question.value = '';
+    question.value = restored;
     switchingChat = false;
     clearGuidance();
     closeTools();
@@ -972,6 +979,8 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     preparing = false;
     pendingText = '';
     status = null;
+    contextUsage = { used: 0, budget: BUDGET };
+    paintContext();
     updateSend();
     const enabled = !preview && !!context?.allowed;
     launcher.disabled = !enabled;
@@ -1009,6 +1018,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     activeTurn = null;
     const hadContext = !!context;
     context = null;
+    problemDrafts.clear(); question.value = '';
     codeSelection = null;
     selectionSummary.remove();
     generation++;
