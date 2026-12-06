@@ -550,7 +550,7 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
     }
     const current = status.providers.find(provider => provider.id === p.provider) || status.providers[0];
     if (!current) return;
-    service.value = current.id;
+    service.value = current.id; service.setAttribute('aria-label', 'AI 서비스');
     const model = el('select', 'field-input'), custom = el('input', 'field-input');
     const choices = new Map(current.models);
     for (const id of loaded.get(current.id) || []) if (!choices.has(id)) choices.set(id, id);
@@ -560,11 +560,11 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
     if (current.kind !== 'managed') {
       const other = el('option', '', '직접 입력…'); other.value = '__custom'; model.append(other);
     }
-    model.value = p.models[current.id] || '';
+    model.value = p.models[current.id] || ''; model.setAttribute('aria-label', '모델'); custom.setAttribute('aria-label', '모델 ID');
     custom.placeholder = '모델 ID'; custom.hidden = true; custom.spellcheck = false;
     const effort = el('select', 'field-input');
     for (const [id, label] of status.efforts) { const option = el('option', '', label); option.value = id; effort.append(option); }
-    effort.value = p.effort;
+    effort.value = p.effort; effort.setAttribute('aria-label', '추론 수준');
     effort.disabled = current.id === 'openrouter' || current.kind === 'managed';
 
     const apply = async change => {
@@ -583,7 +583,7 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
     custom.addEventListener('change', () => { if (custom.value.trim()) apply({ models: { [current.id]: custom.value.trim() } }); });
     effort.addEventListener('change', () => apply({ effort: effort.value }));
     const line = (label, hint, ...controls) => {
-      const row = el('label', 'settings-row'), text = el('span', 'settings-row-text');
+      const row = el('div', 'settings-row'), text = el('span', 'settings-row-text');
       text.append(el('span', 'settings-row-label', label)); if (hint) text.append(el('span', 'settings-row-hint', hint));
       const box = el('span', 'ai-pref-controls'); box.append(...controls);
       row.append(text, box); prefs.append(row);
