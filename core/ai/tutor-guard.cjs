@@ -83,8 +83,10 @@ function withTutorSelection(item) {
   const block = source.slice(from, until < 0 ? undefined : until).slice(0, LIMITS.code);
   const original = block.split('\n'), safe = cleanCode(block).split('\n');
   const selected = source.slice(start, selectedEnd);
+  const sourceLines = source.split('\n'), redactedLines = redactCredentials(source).split('\n');
+  const firstLine = source.slice(0, from).split('\n').length - 1;
   const lines = selected.split('\n').map((line, index) =>
-    safe[index] === original[index] && safe[index] !== undefined ? line : '// [ClassTime: 제외한 줄]');
+    safe[index] === original[index] && safe[index] !== undefined && sourceLines[firstLine + index] === redactedLines[firstLine + index] ? line : '// [ClassTime: 제외한 줄]');
   const startLine = source.slice(0, from).split('\n').length;
   const endLine = startLine + lines.length - 1 - Number(lines.at(-1) === '');
   const label = startLine === endLine ? `${startLine}줄` : `${startLine}~${endLine}줄`;
