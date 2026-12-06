@@ -912,3 +912,31 @@ test('C++ projects include .h header definitions without changing C project mode
   const result = createSourceDefinitionLookup('cpp')([main, header], main, main.content.lastIndexOf('x'));
   assert.ok(result.some(link => link.file === header && link.offset === header.content.indexOf('x')));
 });
+
+
+test('compiler status separates errors and warnings and resolves the longest matching source path', async t => {
+  dom(t);
+  const { createCodeWorkbench } = await import('../src/shared/code-workbench.mjs');
+  const monaco = monacoStub(), statuses = [];
+  const files = [{ id: 'root', path: 'Main.java', content: 'class Main {}' },
+    { id: 'nested', path: 'pkg/Main.java', content: 'package pkg; class Main {}' }];
+  const bench = createCodeWorkbench(monaco, new Element('div'), {
+    problem: { id: 'compiler-status', files }, shell: { setStatus: (...args) => statuses.push(args) }
+  });
+  t.after(() => bench.dispose());
+  bench.selectFile(files[1]); const nestedModel = bench.editor.getModel();
+  const count = bench.setDiagnostics({ stage: 'compile', stderr: 'Z:\\pkg\\Main.java:1: warning: example' });
+  assert.equal(count, 1);
+  const last = statuses.filter(item => item[0] === 'diagnostics').at(-1);
+  assert.equal(last[1], '경고 1개'); assert.equal(last[2].tone, 'warn');
+  assert.equal(monaco.markers.filter(m => m.owner === 'classtime-compiler' && m.model === nestedModel).at(-1).values.length, 1);
+  assert.equal(bench.showDiagnostics([
+    { file: 'pkg/Main.java', line: 1, column: 4, severity: 'error', message: 'error' },
+    { file: 'Main.java', line: 1, severity: 'warning', message: 'warning' },
+    { file: 'Main.java', line: 0, severity: 'error', message: 'invalid position' },
+    { file: 'missing.java', line: 1, severity: 'error', message: 'unknown' }
+  ]), 1);
+  assert.equal(statuses.filter(item => item[0] === 'diagnostics').at(-1)[1], '오류 1개 · 경고 1개');
+  bench.showDiagnostics([]);
+  assert.equal(statuses.filter(item => item[0] === 'diagnostics').at(-1)[1], '오류 없음');
+});

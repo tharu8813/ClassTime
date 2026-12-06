@@ -182,3 +182,19 @@ test('selection updates only previous and next project file rows', async t => {
   assert.equal(tree.buttons.get('0').attributes['aria-current'], 'false');
   assert.equal(tree.buttons.get('1').attributes['aria-current'], 'true');
 });
+
+
+test('a draggable button row is not treated as its own embedded control', async () => {
+  const { attachProjectMove } = await import('../src/shared/project-move.mjs');
+  const host = new Element('div'), row = new Element('button'), input = new Element('input'), folder = new Element('summary');
+  row.append(input); host.append(row, folder);
+  const moves = [], mover = attachProjectMove(host, { move: (...args) => moves.push(args) }, () => true);
+  mover.source(row, { kind: 'file', path: 'Main.java' }); mover.destination(folder, 'pkg');
+  const dataTransfer = { setData(){}, effectAllowed: '', dropEffect: '' };
+  row.dispatchEvent(makeEvent('pointerdown'));
+  const drag = makeEvent('dragstart', { dataTransfer });
+  row.dispatchEvent(drag);
+  assert.equal(drag.defaultPrevented, false);
+  folder.dispatchEvent(makeEvent('drop', { dataTransfer }));
+  assert.equal(moves.length, 1);
+});
