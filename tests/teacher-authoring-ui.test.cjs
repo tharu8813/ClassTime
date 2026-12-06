@@ -108,7 +108,15 @@ test('교사 작업 화면 상단에 현재 수업과 문제 이름을 표시한
   assert.ok(category('basic').find(node => node.textContent === '학생 힌트'));
   assert.ok(category('grading').find(node => node.textContent === '문제 배점'));
   assert.ok(category('grading').find(node => node.textContent === '정답 확인 횟수'));
+  const propertyScroll = () => editorArea.find(node => node.className === 'workspace-authoring');
+  propertyScroll().scrollTop = 155;
   await click(tab('학습 지원'));
+  assert.equal(propertyScroll().scrollTop, 0, '새 속성 탭의 스크롤은 독립적');
+  propertyScroll().scrollTop = 87;
+  await click(tab('채점 설정'));
+  assert.equal(propertyScroll().scrollTop, 155);
+  await click(tab('학습 지원'));
+  assert.equal(propertyScroll().scrollTop, 87);
   assert.equal(category('ai').hidden, false);
   assert.ok(category('ai').find(node => node.textContent === '학생 AI 질문 허용 (교사 승인)'));
   assert.equal(category('ai').find(node => node.className === 'ai-quick-asks'), undefined);
@@ -118,6 +126,15 @@ test('교사 작업 화면 상단에 현재 수업과 문제 이름을 표시한
   assert.ok(category('ai').find(node => node.textContent === '교사 전용 메모'));
   assert.equal(category('basic').hidden, true, '다른 속성 탭을 선택하면 기본 정보는 숨김');
   assert.deepEqual(readAuthoringResume(workspace), { problemId: 'problem-0', section: 'details', category: 'ai' });
+  await click(tab('정답 설정'));
+  const quizScroll = () => editorArea.find(node => node.id === 'authoring-category-tests');
+  quizScroll().scrollTop = 120;
+  const mode = quizScroll().find(node => node.tag === 'select');
+  mode.value = 'assessment'; mode.dispatchEvent(new Event('change'));
+  assert.equal(quizScroll().scrollTop, 120, '평가 설정 변경으로 화면을 다시 그려도 스크롤 유지');
+  await click(tab('문제 속성'));
+  assert.equal(propertyScroll().scrollTop, 87);
+
   await flushWorkspace();
   setOpenedWorkspace({ workspace, revision }); renderTeacherWorkspace(ide, monaco);
   assert.equal(editorArea.find(node => node.textContent === '이어서 작업하기'), undefined);
