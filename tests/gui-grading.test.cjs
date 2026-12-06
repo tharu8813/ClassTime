@@ -311,3 +311,36 @@ namespace Sample {
   const result=await judgeExternal({workspace,lesson,problem,files,tests:problem.tests,settings:{language:'csharp'},tools:{msbuild:vs.msbuild}});
   assert.equal(result.passed,true,JSON.stringify(result));
 });
+
+test('WinForms named controls remain gradeable after 100, 150 and 200 percent layout scaling', {skip:process.platform!=='win32',timeout:180_000}, async t=>{
+  const vs=await require('../core/external-ide/ide-detect.cjs').detectVisualStudio({framework:'v4.7.2'});
+  if (!vs.msbuild) return t.skip('MSBuild 없음');
+  for (const scale of [100,150,200]) {
+    const code=`using System;
+using System.Drawing;
+using System.Windows.Forms;
+namespace Scaled {
+ public class Form1:Form {
+  public Form1() {
+   AutoScaleMode=AutoScaleMode.None;
+   ClientSize=new Size(250,140);
+   var input=new TextBox {Name="inputName",Left=10,Top=10,Width=130};
+   var button=new Button {Name="btnApply",Text="적용",Left=10,Top=40};
+   var label=new Label {Name="lblResult",Text="대기",Left=10,Top=80,AutoSize=true};
+   Controls.Add(input); Controls.Add(button); Controls.Add(label);
+   button.Click+=(sender,e)=>{label.Text=input.Text;};
+   float factor=${scale}.0f / 100.0f;
+   Scale(new SizeF(factor,factor));
+   label.Text=button.Width.ToString();
+  }
+ }
+ static class Program { [STAThread] static void Main(){Application.Run(new Form1());} }
+}`;
+    const workspace=workspaceWith({id:'p',title:'Scaled',externalIde:{enabled:true,projectName:'Scaled',csharp:{projectType:'windows-forms',framework:'v4.7.2'}},
+      files:[{id:'f',path:'Form1.cs',content:code,readOnly:false}],
+      tests:[gui('g','Scaled.Form1',[['visible','inputName','true'],['enabled','btnApply','true'],['set','inputName','한글 입력'],['click','btnApply'],['read','lblResult','한글 입력']])]}, {language:'csharp'});
+    const lesson=workspace.lessons[0],problem=lesson.problems[0];
+    const result=await judgeExternal({workspace,lesson,problem,files:gradingFiles({workspace,lesson,problem,sources:problem.files,snapshot:null}),tests:problem.tests,settings:{language:'csharp'},tools:{msbuild:vs.msbuild}});
+    assert.equal(result.passed,true,scale+'% '+JSON.stringify(result));
+  }
+});
