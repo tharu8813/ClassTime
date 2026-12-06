@@ -1,7 +1,7 @@
 import { el } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 import { createTypingSequence, typingFrame, typingDuration } from './tutor-selection.mjs';
-import { NOTE_MOTION, rectanglePoint, rectanglePath, interpolatePoint, noteConnector, paintNoteConnector, relationStroke, RELATION_MOTION, localRect } from './clio-drawing-geometry.mjs';
+import { NOTE_MOTION, rectanglePoint, rectanglePath, interpolatePoint, noteConnector, paintNoteConnector, relationStroke, RELATION_MOTION, localRect, createCursorBodyLanguage } from './clio-drawing-geometry.mjs';
 
 const source = Object.freeze(['int total = 0;', 'for (int i = 1; i <= 3; i++) {', '    total += i;', '}', 'System.out.println(total);']);
 const integerSource = Object.freeze(['int count = 2;', 'count += 3;', 'count *= 2;']);
@@ -20,6 +20,7 @@ const definitions = {
 };
 export const SKILL_PREVIEW_IDS = Object.freeze(Object.keys(definitions));
 const clamp = (n,lo,hi) => Math.max(lo,Math.min(hi,n));
+export const PREVIEW_REPLAY_DELAY=1600;
 const smooth = t => { t=clamp(t,0,1); return t*t*(3-2*t); };
 const lerp=(a,b,t)=>a+(b-a)*t;
 export function previewFlight(from,to,progress,arc=true) {
@@ -32,16 +33,23 @@ export const previewRectanglePoint=rectanglePoint;
 // Time is local to each segment. Even after a dropped frame, render the end
 // of the current segment before beginning the next one.
 export function createPreviewTimeline(steps, initial) {
-  let index=0, began=null, previous=null, from={...initial}, current={...initial}, entered=false;
+  let index=0, began=null, previous=null, from={...initial}, current={...initial}, entered=false, local=0;
+  const total=steps.reduce((sum,step)=>sum+step.duration,0)||1;
   return {
+    // Overall 0..1 position across every segment, for the preview progress bar.
+    get progress(){
+      if(index>=steps.length)return 1;
+      let done=0;for(let i=0;i<index;i++)done+=steps[i].duration;
+      return clamp((done+local*steps[index].duration)/total,0,1);
+    },
     tick(now) {
       const step=steps[index];
       if(!step)return {point:current,done:true};
       if(!entered){entered=true;began=now;from={...current};step.enter?.();}
-      const p=clamp((now-began)/step.duration,0,1);
+      const p=clamp((now-began)/step.duration,0,1);local=p;
       const dt=previous===null?16.67:clamp(now-previous,0,64);previous=now;
       current=step.draw(p,from,current,dt)||current;
-      if(p===1){step.finish?.();index++;entered=false;}
+      if(p===1){step.finish?.();index++;entered=false;local=0;}
       return {point:current,done:index>=steps.length};
     }
   };
@@ -144,11 +152,21 @@ function makeScene(tool, factories, staticOnly = false) {
   }
   const origin=()=>point(tabs,'end')||{x:28,y:12};
   let lastPosition=null, statusText='';
-  function say(text) { if(text!==statusText){statusText=text;status.textContent=text;} }
-  function place(p,opacity=1) {
+  const body=createCursorBodyLanguage(cursor);
+  function say(text) {
+    if(text===statusText)return;
+    statusText=text;status.textContent=text;
+    cursor.classList.toggle('is-complete',text==='작업 완료');
+  }
+  function place(p,opacity=1,now) {
     lastPosition=p;
     cursor.style.transform='translate3d('+p.x.toFixed(2)+'px,'+p.y.toFixed(2)+'px,0)';
     cursor.style.opacity=String(opacity);
+    body.update(p,now);
+    // Clio "Lens": a soft spotlight follows the AI pointer over the code.
+    root.style.setProperty?.('--lens-x',p.x.toFixed(1)+'px');
+    root.style.setProperty?.('--lens-y',p.y.toFixed(1)+'px');
+    root.style.setProperty?.('--lens-on',String(opacity));
     // Keep the label inside the scene without changing the tip position.
     cursor.classList.toggle('is-near-right',p.x>(root.clientWidth||320)-118);
     cursor.classList.toggle('is-near-bottom',p.y>(root.clientHeight||220)-47);
@@ -248,7 +266,9 @@ function makeScene(tool, factories, staticOnly = false) {
     move(()=>point(noteCaret,'start'),'메모 남기는 중',NOTE_MOTION.caret,false,()=>note.classList.add('is-typing'));
     typeText(def.note,noteContent,noteCaret,'note');
   }
-  let studentPoint=null,studentFrom=null,studentTarget=null;
+  let studentPoint=null,studentFrom=null,studentTarget=null,usesStudent=false;
+  // Where the student's pointer waits while Clio works: bottom-right corner.
+  const studentRest=()=>({x:Math.max(4,sceneWidth()-26),y:Math.max(4,sceneHeight()-22)});
   function placeStudent(p,opacity=1){
     studentPoint=p;
     studentCursor.style.transform='translate3d('+p.x.toFixed(2)+'px,'+p.y.toFixed(2)+'px,0)';
@@ -259,6 +279,7 @@ function makeScene(tool, factories, staticOnly = false) {
   function cardAction(getTarget,action,label){
     // Student motion is a separate track. Each step returns the *unchanged*
     // Clio point, so AI never flies from a student's button position.
+    usesStudent=true;
     step(460,(p,_from,current)=>{
       const to=point(studentTarget,'center');
       if(to)placeStudent(previewFlight(studentFrom,to,p,false));
@@ -266,8 +287,8 @@ function makeScene(tool, factories, staticOnly = false) {
     },()=>{
       studentTarget=getTarget();
       root.classList.add('is-preview-student-action');
-      studentFrom=studentPoint||{x:Math.max(4,sceneWidth()-24),y:Math.max(4,sceneHeight()-24)};
-      studentCursor.hidden=!studentTarget;
+      studentFrom=studentPoint||studentRest();
+      studentCursor.hidden=false;
       placeStudent(studentFrom);
     });
     step(170,(p,_from,current)=>{
@@ -282,11 +303,17 @@ function makeScene(tool, factories, staticOnly = false) {
       studentCursor.classList.remove('is-pressing');studentRipple.hidden=true;
       if(studentTarget&&!studentTarget.disabled)action();
     });
+    // Step back a little so the student's pointer does not cover the card,
+    // but stay visible: it is Clio's turn now, the student keeps watching.
+    let backFrom=null,backTo=null;
     step(180,(p,_from,current)=>{
-      if(studentPoint)placeStudent(studentPoint,1-p);
+      if(backFrom&&backTo)placeStudent(previewFlight(backFrom,backTo,p,false));
       return current;
-    },undefined,()=>{
-      studentCursor.hidden=true;studentTarget=null;
+    },()=>{
+      backFrom=studentPoint;
+      backTo=backFrom&&{x:clamp(backFrom.x+14,4,Math.max(4,sceneWidth()-8)),y:clamp(backFrom.y+12,4,Math.max(4,sceneHeight()-8))};
+    },()=>{
+      studentTarget=null;
       root.classList.remove('is-preview-student-action');
     });
     hold(100);
@@ -329,7 +356,11 @@ function makeScene(tool, factories, staticOnly = false) {
   }
   hold(620,'작업 완료');
   move(origin,'작업 완료',480);
-  step(250,(p,_from,current)=>{cursor.style.opacity=String(1-p);return current;});
+  step(250,(p,_from,current)=>{
+    cursor.style.opacity=String(1-p);
+    if(usesStudent&&studentPoint)placeStudent(studentPoint,1-p);
+    return current;
+  },undefined,()=>{studentCursor.hidden=true;});
   let timeline;
   function tick(now,staticFrame=false){
     if(staticFrame){
@@ -339,16 +370,20 @@ function makeScene(tool, factories, staticOnly = false) {
       if(def.note){note.hidden=false;noteContent.textContent=def.note;noteCaret.hidden=true;updateNoteLink(second||target);}
       cursor.style.opacity='0';return true;
     }
-    if(!timeline){timeline=createPreviewTimeline(steps,origin());place(origin());}
+    if(!timeline){
+      timeline=createPreviewTimeline(steps,origin());place(origin(),1,now);
+      // Show both pointers from the first frame in a two-actor demonstration.
+      if(usesStudent){studentCursor.hidden=false;placeStudent(studentRest());}
+    }
     const state=timeline.tick(now);
     // The fade stage manages opacity separately.
     if(!state.done) {
       const opacity=cursor.style.opacity==='0'&&lastPosition?0:Number(cursor.style.opacity||1);
-      place(state.point,opacity);
-    } else cursor.style.opacity='0';
+      place(state.point,opacity,now);
+    } else {cursor.style.opacity='0';root.style.setProperty?.('--lens-on','0');body.settle();}
     return state.done;
   }
-  return {root,tick,description:def.description};
+  return {root,tick,description:def.description,get progress(){return timeline?timeline.progress:0;}};
 }
 
 // Mount on pointer enter, with one cancellable animation-frame loop.
@@ -368,8 +403,16 @@ export function createSkillHoverPreview({menu,factories={}}={}){
       const reduced=!!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches||!globalThis.requestAnimationFrame;
       const scene=makeScene(tool,factories,reduced);if(!scene)return;
       popup=el('aside','clio-skill-preview');popup.setAttribute('aria-hidden','true');popup.inert=true;
-      const title=el('div','clio-preview-head');title.append(el('strong','',tool.label||tool.token),el('span','','동작 미리보기'));
-      popup.append(title,scene.root,el('p','clio-preview-caption',scene.description));
+      const title=el('div','clio-preview-head');
+      const name=el('strong','');
+      if(tool.token)name.append(el('span','clio-preview-token',tool.token));
+      if(tool.label&&tool.label!==tool.token||!tool.token)name.append(el('span','',tool.label||tool.id));
+      title.append(name,el('span','clio-preview-live',reduced?'완료 상태':'동작 미리보기'));
+      // Thin playback bar under the scene; it restarts with each replay.
+      const track=el('div','clio-preview-progress'),bar=el('span','clio-preview-progress-bar');
+      track.setAttribute('aria-hidden','true');track.append(bar);
+      if(reduced)bar.style.width='100%';
+      popup.append(title,scene.root,track,el('p','clio-preview-caption',scene.description));
       document.body.append(popup);
       const viewport={width:globalThis.innerWidth||document.documentElement?.clientWidth||800,height:globalThis.innerHeight||document.documentElement?.clientHeight||600};
       let lastHeight=-1;
@@ -383,11 +426,23 @@ export function createSkillHoverPreview({menu,factories={}}={}){
       }
       if(reduced){scene.tick(5200,true);layout();return;}
       layout();
+      // While the pointer stays on the skill, replay the demonstration after a
+      // short pause. The same rAF loop is used so leaving cancels everything.
+      let current=scene,finishedAt=null;
       function animate(now){
         if(version!==serial||menu.hidden||!row.isConnected||!menu.contains(row)){stop();return;}
-        const finished=scene.tick(now);
-        if(!finished)frame=globalThis.requestAnimationFrame(animate);
-        else frame=undefined;
+        if(finishedAt===null){
+          if(current.tick(now))finishedAt=now;
+          bar.style.width=(current.progress*100).toFixed(1)+'%';
+        }else if(typeof current.root.replaceWith!=='function'){frame=undefined;return;}
+        else if(now-finishedAt>=PREVIEW_REPLAY_DELAY){
+          const next=makeScene(tool,factories,false);
+          if(!next){frame=undefined;return;}
+          next.root.classList.add('is-replay');
+          current.root.replaceWith(next.root);current=next;finishedAt=null;
+          bar.style.width='0%';
+        }
+        frame=globalThis.requestAnimationFrame(animate);
       }
       frame=globalThis.requestAnimationFrame(animate);
   }

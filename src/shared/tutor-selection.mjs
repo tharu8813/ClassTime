@@ -1,6 +1,6 @@
 import { el } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
-import { NOTE_MOTION, rectanglePoint, rectanglePath, interpolatePoint, noteConnector, paintNoteConnector, relationStroke, RELATION_MOTION } from './clio-drawing-geometry.mjs';
+import { NOTE_MOTION, rectanglePoint, rectanglePath, interpolatePoint, noteConnector, paintNoteConnector, relationStroke, RELATION_MOTION, createCursorBodyLanguage } from './clio-drawing-geometry.mjs';
 import { ANNOTATION_TOOLS } from '../../core/ai/tutor-tools.cjs';
 
 const mix = (a, b, t) => a + (b - a) * t;
@@ -219,7 +219,8 @@ function createTutorCursor(skip = false) {
   const status = el('span', 'clio-cursor-status');
   status.hidden = true;
   cursor.append(svgIcon('tutorPointer'), el('span', 'clio-cursor-name', '클리오 AI'), status);
-  let frame, point, moving = false, pressTimer;
+  let frame, point, moving = false, pressTimer, arriveTimer;
+  const body = createCursorBodyLanguage(cursor);
   if (!reducedMotion) document.body.append(cursor);
 
   /** Show what Clio is doing right now next to the cursor. An empty text hides the chip. */
@@ -250,7 +251,14 @@ function createTutorCursor(skip = false) {
 
   function place(next, opacity = 1) {
     if (!next) return;
+    // First appearance: a short pop so the student notices where Clio starts.
+    if (!point && !reducedMotion) {
+      cursor.classList.add('is-arriving');
+      clearTimeout(arriveTimer);
+      arriveTimer = setTimeout(() => cursor.classList.remove('is-arriving'), 320);
+    }
     point = next;
+    body.update(next);
     cursor.style.transform = `translate3d(${next.x}px, ${next.y}px, 0)`;
     cursor.style.opacity = String(opacity);
   }
@@ -264,6 +272,7 @@ function createTutorCursor(skip = false) {
   function stop() {
     if (frame !== undefined) cancelAnimationFrame(frame);
     frame = undefined;
+    body.settle();
     if (!moving) return;
     moving = false;
     if (--movingCursors === 0) document.body.classList.remove('clio-cursor-moving');
@@ -283,13 +292,13 @@ function createTutorCursor(skip = false) {
       draw(progress, previous === undefined ? 16 : now - previous);
       previous = now;
       if (progress < 1) frame = requestAnimationFrame(tick);
-      else { frame = undefined; done(); }
+      else { frame = undefined; body.settle(); done(); }
     }
     frame = requestAnimationFrame(tick);
   }
 
   return { cursor, reducedMotion, get point() { return point; }, place, fly, animate, stop, say, press,
-    remove() { stop(); clearTimeout(pressTimer); cursor.remove(); } };
+    remove() { stop(); clearTimeout(pressTimer); clearTimeout(arriveTimer); cursor.remove(); } };
 }
 
 export function createTutorWorkBatch(getOrigin) {
@@ -330,6 +339,7 @@ export function createTutorWorkBatch(getOrigin) {
     const from = motion.point;
     if (!from || motion.reducedMotion) { cancel(); return done; }
     motion.say('작업 완료');
+    motion.cursor.classList.add('is-complete');
     timer = setTimeout(() => {
       if (!getOrigin?.()) { cancel(); return; }
       motion.say('');

@@ -51,23 +51,32 @@ function showIdeCoach({ title, steps, ide }) {
   const win = new BrowserWindow({
     ...size, frame: false, alwaysOnTop: true, skipTaskbar: true, resizable: false, minimizable: false, maximizable: false,
     show: false, backgroundColor: '#252526', autoHideMenuBar: true,
-    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: false, devTools: !require('electron').app.isPackaged }
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, devTools: !require('electron').app.isPackaged }
   });
   current = win;
   const { workArea } = screen.getPrimaryDisplay();
   const place = rect => { if (!win.isDestroyed()) win.setBounds(coachBounds(rect, size, ide === 'visualstudio' ? 'left' : 'right')); };
   place(workArea);
+  // The card is a static local page: it never opens windows or navigates.
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', event => event.preventDefault());
   win.loadFile(path.join(__dirname, 'ide-coach.html'));
   win.webContents.on('did-finish-load', () => {
     win.webContents.executeJavaScript(`render(${JSON.stringify({ title, steps: steps || [] })})`).catch(() => {});
   });
   win.once('ready-to-show', () => { if (!win.isDestroyed()) win.showInactive(); });
   const processName = PROCESS[ide];
+  // PowerShell start-up plus Add-Type can take longer than the poll interval;
+  // skip a tick while the previous lookup is still running so processes never pile up.
+  let polling = false;
   const timer = setInterval(async () => {
     if (win.isDestroyed()) { clearInterval(timer); return; }
-    if (!processName) return;
-    const found = await findIdeWindow(processName);
-    if (found) place(toDip(screen, found));
+    if (!processName || polling) return;
+    polling = true;
+    try {
+      const found = await findIdeWindow(processName);
+      if (found) place(toDip(screen, found));
+    } finally { polling = false; }
   }, 1200);
   timer.unref?.();
   win.on('closed', () => { clearInterval(timer); if (current === win) current = null; });

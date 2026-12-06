@@ -413,9 +413,23 @@ test('튜터: 검토가 실패하거나 승인되지 않으면 답변과 도구�
   assert.equal(reviews.length, 3);
   assert.match(reviews[0].request.messages[0].content, /검토할 메모/);
   assert.deepEqual(drafts, []);
-  const broken = scriptedService([candidate], [{ json: { approved: 'true' } }]);
+  const broken = scriptedService([candidate], [{ json: { approved: 'true' } }, { json: null, text: 'not json' }]);
   await assert.rejects(tutorAsk(broken.service, { item, history: [], question: '힌트 좀', onText: text => drafts.push(text) }), /검토 결과/);
+  assert.equal(broken.reviews.length, 2, '읽을 수 없는 검토는 한 번만 다시 묻는다');
   assert.deepEqual(drafts, []);
+});
+
+test('튜터: 읽을 수 없는 검토 응답은 같은 후보로 한 번 다시 검토하고 승인될 때만 공개한다', async () => {
+  const item = { problem: codeProblem, files: [{ path: 'Main.java', content: 'int count;' }] };
+  const candidate = codeReply('설명입니다.', { file: 'Main.java', startLine: 1, note: '검토할 메모' });
+  const drafts = [];
+  const { service, calls, reviews } = scriptedService([candidate], [{ json: { approved: 'yes' } }, { json: { approved: true, reason: '' } }]);
+  const answer = await tutorAsk(service, { item, history: [], question: '힌트 좀', onText: text => drafts.push(text) });
+  assert.equal(answer.reply, '설명입니다.');
+  assert.equal(calls.length, 1, '답변을 다시 생성하지 않는다');
+  assert.equal(reviews.length, 2);
+  assert.equal(reviews[0].request.messages[0].content, reviews[1].request.messages[0].content);
+  assert.deepEqual(drafts, ['설명입니다.']);
 });
 
 test('로컬 튜터의 로딩 상태는 첫 모델 응답까지 표시된다', async () => {
@@ -877,6 +891,31 @@ test('compare uses actual previous source and refuses a student-excluded selecti
   const fallback=await tutorAsk(masked.service,{item:{...item,codeSelection:{file,start:0,end:3,excluded:true}},history:[],question:'@비교 변경 내용'});
   assert.equal(fallback.highlights,undefined);
   assert.doesNotMatch(JSON.stringify(masked.reviews),/int n = 1;/);
+});
+
+test('host-only tools without host data answer without any model call',async()=>{
+  const file='Main.java',content='int n = 2;\nint m = n;';
+  const cases=[
+    ['@비교 변경 내용',{previousFiles:undefined},/비교할 수 있는/],
+    ['@비교 변경 내용',{previousFiles:[{path:file,content}]},/비교할 수 있는/],
+    ['@오류추적 왜 안 돼?',{diagnostics:[]},/진단 위치가 없어요/],
+    ['@오류추적 @비교 확인',{diagnostics:[{file,line:9,message:'범위 밖'}]},/진단 위치가 없어요/]
+  ];
+  for(const [question,extra,pattern] of cases){
+    const drafts=[];
+    const {service,calls,reviews}=scriptedService([]);
+    const result=await tutorAsk(service,{item:{problem:codeProblem,files:[{path:file,content}],...extra},history:[],question,onText:text=>drafts.push(text)});
+    assert.match(result.reply,pattern);
+    assert.equal(result.highlights,undefined);
+    assert.equal(calls.length+reviews.length,0);
+    assert.deepEqual(drafts,[result.reply]);
+  }
+  // A tool the model can still satisfy keeps the normal generation and review path.
+  const mixed=scriptedService([codeReply('강조했어요.',{file,startLine:1,text:'',note:''})]);
+  const result=await tutorAsk(mixed.service,{item:{problem:codeProblem,files:[{path:file,content}]},history:[],question:'@비교 @하이라이트 확인'});
+  assert.equal(mixed.calls.length,1);
+  assert.equal(mixed.reviews.length,1);
+  assert.match(result.reply,/비교할 수 있는/);
 });
 
 test('combined student skill groups above eight annotations remain complete and independently reviewed',async()=>{

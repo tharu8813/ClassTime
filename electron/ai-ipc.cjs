@@ -826,7 +826,7 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
     tutor.chatId = found.id;
     tutor.previousFiles = undefined;
     tutor.messages = found.messages.map(({ role, content, failed, notice, entries }) => ({ role, content, ...(failed ? { failed: true } : {}), ...(notice ? { notice } : {}), ...(entries?.length ? { entries } : {}) }));
-    tutor.history = contextUsage.compressHistory(chats.modelHistory(found.messages)).history;
+    tutor.history = contextUsage.compressHistory(chats.modelHistory(found.messages), { speaker: 'student' }).history;
     return { id: found.id, title: found.title, messages: tutor.messages, context: tutorUsage(tutor, item) };
   });
   ipcMain.handle('ai:tutor-ask', async (event, p) => {
@@ -881,7 +881,7 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
         user: question.trim(), assistant: answer.reply, failed, notice: answer.notice, entries: skillEntries
       });
       tutor.chatId = chatId;
-      tutor.history = contextUsage.compressHistory(chats.modelHistory(tutor.messages)).history;
+      tutor.history = contextUsage.compressHistory(chats.modelHistory(tutor.messages), { speaker: 'student' }).history;
       await persistTutorChats();
       // The question and the reply go into the problem's learning timeline, which the student and teacher can review.
       const warning = answer.notice === guard.ANSWER_NOTICE ? '정답은 알려 드릴 수 없어요'

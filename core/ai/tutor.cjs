@@ -20,6 +20,24 @@ function spaceLongReply(reply) {
   return paragraphs.join('\n\n');
 }
 
+// Host-computed tools whose result cannot exist without host-side data.
+const UNAVAILABLE = Object.freeze({
+  compare: '직전 질문과 비교할 수 있는 작은 코드 변경 구간이 없어요. 같은 대화에서 질문한 뒤 코드를 수정하고 다시 비교해 주세요.',
+  trace: '현재 코드에서는 지원되는 정수 계산 범위를 찾지 못했어요. 실제 실행값은 제공하지 않습니다.',
+  'error-trace': '현재 확인할 수 있는 진단 위치가 없어요. 프로그램 실행 또는 컴파일 후 다시 확인해 주세요.'
+});
+const MAX_REVIEW_READS = 2;
+
+// A complete, unmasked visible file must contain at least one bounded change.
+function compareAvailable(item, visibleFiles) {
+  if (item.codeSelection?.excluded || !Array.isArray(item.previousFiles)) return false;
+  return visibleFiles.some(file => {
+    const complete = item.files?.find(candidate => candidate.path === file.path);
+    return typeof complete?.content === 'string' && file.content === complete.content.replace(/\r\n?/g, '\n') &&
+      compareStudentChanges(item.previousFiles, visibleFiles, file.path, guard.codeFocus).length > 0;
+  });
+}
+
 /** Student: generate, independently review, and publish only an approved candidate. */
 async function tutorAsk(service, { item, history, question, override = {}, signal, onProgress = () => {}, onText = () => {}, onClearDraft = () => {}, onNotice = () => {}, onSkill = () => {}, onRequest = () => {}, requestLimits }) {
   signal?.throwIfAborted();
@@ -40,6 +58,16 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
   const canFocus = !isQuiz(item.problem) && !!visibleFiles.length;
   const explicit = requested.size > 0;
   if (explicit && !canFocus) return warning(guard.CODE_ACTION_NOTICE);
+  // @오류추적 without diagnostics and @비교 without a real change can never produce
+  // a card; answer with the fixed host notice instead of paying for model calls.
+  if (explicit) {
+    const hostless = [...requested].filter(id => (id === 'error-trace' && !diagnostics.length) || (id === 'compare' && !compareAvailable(item, visibleFiles)));
+    if (hostless.length === requested.size) {
+      const reply = UNAVAILABLE[hostless[0]];
+      onText(reply);
+      return { reply };
+    }
+  }
   const target = service.resolve(override);
   const wantsNote = canFocus && !explicit && /메모장?(?:을|를|도)?\s*(?:팝업으로\s*)?(?:(?:한\s*번|하나)\s*(?:더\s*)?)?(?:(?:추가|표시|작성)해|붙여|띄워|써|해\s*(?:줘|주세요)|부탁해)(?!\s*(?:지\s*)?말)/.test(question);
   const wantsNotePerHighlight = wantsNote && /각각|하나씩|마다/.test(question);
@@ -211,7 +239,7 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
       (requested.has('note') && !highlights.some(focus => focus.note && !focus.kind)) ||
       ANNOTATION_TOOLS.some(tool => requested.has(tool.id) && !annotations.some(focus => focus.kind === tool.id) && !(['trace', 'error-trace', 'compare'].includes(tool.id))));
     // A progressive hint must not be disclosed early via the free-form reply.
-    const unavailable = requested.has('compare') && !annotations.some(focus => focus.kind === 'compare') ? '직전 질문과 비교할 수 있는 작은 코드 변경 구간이 없어요. 같은 대화에서 질문한 뒤 코드를 수정하고 다시 비교해 주세요.' : requested.has('trace') && !annotations.some(focus => focus.kind === 'trace') ? '현재 코드에서는 지원되는 정수 계산 범위를 찾지 못했어요. 실제 실행값은 제공하지 않습니다.' : requested.has('error-trace') && !annotations.some(focus => focus.kind === 'error-trace') ? '현재 확인할 수 있는 진단 위치가 없어요. 프로그램 실행 또는 컴파일 후 다시 확인해 주세요.' : '';
+    const unavailable = UNAVAILABLE[['compare', 'trace', 'error-trace'].find(id => requested.has(id) && !annotations.some(focus => focus.kind === id))] || '';
     const publicReply = unavailable || (annotations.some(focus => focus.kind === 'compare') ? '직전 질문 당시의 코드와 현재 코드를 비교했어요. 실제 변경 내용이며 정답 여부를 판정하지 않습니다.' : annotations.some(focus => focus.kind === 'hint')
       ? '단계별 힌트를 준비했어요. 하나씩 확인하며 스스로 생각해 보세요.' : annotations.some(focus => focus.kind === 'trace')
         ? '선택한 정수 코드의 제한된 단계별 계산을 준비했어요. 실제 프로그램 실행값은 아닙니다.' : spaceLongReply(reply));
@@ -229,14 +257,18 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
         onWait: text => onProgress('답변 검토 · ' + text),
         onText() {}
       };
-      onRequest(usageTracker.add(reviewRequest, 'review'));
-      const reviewed = await runModel(service, target, reviewRequest);
-      usageTracker.record(reviewed);
-      signal?.throwIfAborted();
-      const decision = reviewed?.json;
-      if (reviewed?.refused || typeof decision?.approved !== 'boolean' || typeof decision?.reason !== 'string') {
-        throw new Error('AI 답변 검토 결과를 읽을 수 없습니다. 검토되지 않은 답변은 표시하지 않았습니다.');
+      // Local models occasionally emit malformed review JSON. Re-ask the same
+      // review once; still fail closed if it remains unreadable.
+      let decision = null;
+      for (let read = 1; read <= MAX_REVIEW_READS && !decision; read++) {
+        onRequest(usageTracker.add(reviewRequest, 'review'));
+        const reviewed = await runModel(service, target, reviewRequest);
+        usageTracker.record(reviewed);
+        signal?.throwIfAborted();
+        const json = reviewed?.json;
+        if (!reviewed?.refused && typeof json?.approved === 'boolean' && typeof json?.reason === 'string') decision = json;
       }
+      if (!decision) throw new Error('AI 답변 검토 결과를 읽을 수 없습니다. 검토되지 않은 답변은 표시하지 않았습니다.');
       if (decision.approved) {
         onProgress('답변 검토 완료');
         onText(candidate.reply);
