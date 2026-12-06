@@ -11,13 +11,22 @@ function redactCredentials(value) {
     .replace(/(-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----)([\s\S]*?)(-----END (?:[A-Z]+ )*PRIVATE KEY-----)/g,
       (_, begin, body, end) => begin + body.replace(/[^\r\n]+/g, REDACTED) + end);
 }
+function redactToolArguments(value) {
+  if (typeof value !== 'string') return value;
+  // Redact decoded strings before re-encoding so escaped JSON cannot hide a secret.
+  try {
+    const parsed = JSON.parse(value);
+    return JSON.stringify(parsed, (_, item) => typeof item === 'string' ? redactCredentials(item) : item);
+  } catch { return redactCredentials(value); }
+}
 function protectRequest(request) {
   return {
     ...request,
     system: redactCredentials(request.system),
     messages: Array.isArray(request.messages) ? request.messages.map(message => ({
       ...message,
-      content: redactCredentials(message.content)
+      content: redactCredentials(message.content),
+      ...(Array.isArray(message.toolCalls) ? { toolCalls: message.toolCalls.map(call => ({ ...call, arguments: redactToolArguments(call.arguments) })) } : {})
     })) : request.messages
   };
 }
