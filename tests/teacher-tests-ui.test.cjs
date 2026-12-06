@@ -28,8 +28,9 @@ const monaco = {
 };
 for (const [language, external] of [['java', false], ['csharp', false], ['java', true], ['csharp', true]]) {
   test(`교사는 ${language} (외부 IDE: ${external}) 완성 코드로 예상 출력을 채운다`, async t => {
-  const original = { window: global.window, document: global.document, localStorage: global.localStorage, confirm: global.confirm };
+  const original = { window: global.window, document: global.document, localStorage: global.localStorage, confirm: global.confirm, setTimeout: global.setTimeout };
   t.after(() => Object.assign(global, original));
+  global.setTimeout = (fn, ms) => { const timer = original.setTimeout(fn, ms); timer.unref(); return timer; };
   const sourcePath = language === 'csharp' ? 'Program.cs' : 'Main.java';
   const starterCode = language === 'csharp' ? 'class Program {}' : 'class Main {}';
   const w = createWorkspace(); w.lessons.push({ id: 'l', title: '수업', settings: {}, problems: [{ id: 'p', title: '두 배', description: '', points: 10, type: 'console', settings: { language },
@@ -59,6 +60,13 @@ for (const [language, external] of [['java', false], ['csharp', false], ['java',
   assert.equal(host.find(node => node.textContent === '학생 공개' || node.textContent === '비공개'), undefined, '공개 여부 선택이 없음'); assert.equal(value('필수'), '1');
   const card = host.find(node => node.tag === 'details' && node.children[0]?.textContent?.startsWith('1. 콘솔'));
   assert.match(card.children[0].textContent, /^1\. 콘솔 · 2점 · 필수 · 입력 「3」 → 출력 미입력/);
+  const weight = card.find(node => node.tag === 'label' && node.children[0]?.textContent === '배점').children[1];
+  const required = card.find(node => node.tag === 'label' && node.children[0]?.textContent === '필수 테스트').children[1];
+  weight.value = '4'; weight.dispatchEvent(new Event('change')); assert.equal(value('테스트 배점 합계'), '7');
+  required.checked = false; required.dispatchEvent(new Event('change')); assert.equal(value('필수'), '0');
+  weight.value = '0'; weight.dispatchEvent(new Event('change')); assert.equal(weight.value, '4'); assert.equal(value('테스트 배점 합계'), '7');
+  weight.value = '2'; weight.dispatchEvent(new Event('change'));
+  required.checked = true; required.dispatchEvent(new Event('change')); assert.equal(value('필수'), '1');
   const fold = host.find(node => node.textContent === '모두 접기');
   assert.ok(fold); await click(fold); assert.equal(card.open, false);
   await click(fold); assert.equal(card.open, true);

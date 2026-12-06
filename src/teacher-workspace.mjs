@@ -1882,13 +1882,24 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       }
       sourceActions.append(action('파일 추가', async () => {
         const example = csharpProject ? 'Form2.cs' : starter?.helper || '';
-        const name = await askSourcePath('파일 추가', example); if (!name) return;
+        const name = await askSourcePath('파일 추가', example); if (!name || !active()) return;
+        if (problem.files.length >= 100 || !canAddProjectPath(name, problem.files, problem.projectFolders || [])) { toast('파일 수 제한 또는 중복 파일 경로를 확인하세요.', 'error'); return; }
         problem.files.push({ id: crypto.randomUUID(), path: name, content: '', readOnly: false }); changed(); render();
       }, 'button subtle', 'plus'));
       const sourceHeader = el('div','source-files-header');
       sourceHeader.append(el('strong','','소스 파일 '+problem.files.length+'개'),sourceActions);
       fileDetails.append(sourceHeader,el('p','small-muted','파일별 학생 권한과 필수 컨트롤을 설정합니다. 파일 이름을 누르면 시작 코드가 열립니다.'));
-      const sourceList = el('div','source-file-list'); fileDetails.append(sourceList);
+      const sourceList = el('div','source-file-list'), sourceRows = [];
+      const sourceSearch = labeled('소스 파일 검색'); sourceSearch.input.type = 'search'; sourceSearch.input.placeholder = '파일 이름 또는 경로';
+      const sourceCount = el('p', 'small-muted phase3-file-count'); sourceCount.setAttribute('role', 'status');
+      const filterSourceFiles = () => {
+        const query = sourceSearch.input.value.trim().toLowerCase(); let visible = 0;
+        for (const [file, row] of sourceRows) { row.hidden = !file.path.toLowerCase().includes(query); if (!row.hidden) visible++; }
+        sourceCount.textContent = query ? `${visible}/${sourceRows.length}개 표시${visible ? '' : ' · 검색 결과 없음'}` : `${sourceRows.length}개 파일`;
+      };
+      sourceSearch.input.addEventListener('input', filterSourceFiles);
+      if (problem.files.length > 1) fileDetails.append(sourceSearch.wrap, sourceCount);
+      fileDetails.append(sourceList);
       for (const file of problem.files) {
         const row = el('article', 'source-properties source-file-card');
         const open = action(file.path, () => { showSection('code'); workbench?.selectFile(file); }, 'button subtle compact source-name', 'file');
@@ -1898,7 +1909,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         identity.append(open, el('span', `source-flag ${file.readOnly ? 'locked' : ''}`, file.readOnly ? '읽기 전용' : '학생 수정 가능'));
         controls.append(
           action('이름 변경', async () => { const name = await askSourcePath('이름 변경', file.path); if (!name || name === file.path) return; try { await transferProjectItem({ kind: 'file', id: file.id, path: file.path }, name); } catch (error) { showError(error); } }, 'button subtle compact'),
-          action('파일 삭제', async () => { if (!await confirmAction('코드 파일을 삭제할까요?', '파일 삭제', { detail: `${file.path}\n저장 이력에서 복원할 수 있습니다.`, warning: true })) return; await flushWorkspace();
+          action('파일 삭제', async () => { if (!await confirmAction('코드 파일을 삭제할까요?', '파일 삭제', { detail: `${file.path}\n저장 이력에서 복원할 수 있습니다.`, warning: true }) || !active() || !problem.files.includes(file)) return; await flushWorkspace(); if (!active() || !problem.files.includes(file)) return;
             problem.files = problem.files.filter(f => f.id !== file.id);
             if (problem.referenceCode) delete problem.referenceCode[file.id];
             changed(); render(); }, 'button subtle compact danger-text'));
@@ -1915,9 +1926,10 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         }
         const header = el('div','source-file-header'); header.append(identity,controls);
         row.append(header, permissions);
-        sourceList.append(row);
+        sourceList.append(row); sourceRows.push([file, row]);
         if (csharpProject && problem.externalIde.csharp?.projectType !== 'console') renderRequiredControls(row, problem, file, () => { changed(); workbench?.refreshDescription(); for (const node of testHost.querySelectorAll?.('.gui-scenario-host') || []) node.refreshGuiScenario?.(); });
       }
+      filterSourceFiles();
       const stdin = labeled('표준 입력', '', true), output = el('pre', 'terminal', '[실행] 또는 [정답 확인]을 누르세요.');
       stdin.input.className = 'stdin';
       let running = false, runSource = 'files';
@@ -2192,11 +2204,17 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       }
       // What the grading looks like at a glance.
       const allTests = problem.tests || [];
-      const summary = el('div', 'test-summary');
-      for (const [label, value, tone] of [['테스트', allTests.length, allTests.length ? '' : 'warn'],
-        ['테스트 배점 합계', allTests.reduce((sum, t) => sum + (Number(t.weight) || 0), 0), ''], ['필수', allTests.filter(t => t.required).length, '']]) {
-        const item = el('div', `test-summary-item ${tone}`); item.append(el('strong', '', String(value)), el('span', 'small-muted', label)); summary.append(item);
+      const summary = el('div', 'test-summary'), summaryValues = new Map();
+      for (const label of ['테스트', '테스트 배점 합계', '필수']) {
+        const item = el('div', `test-summary-item ${label === '테스트' && !allTests.length ? 'warn' : ''}`), value = el('strong');
+        item.append(value, el('span', 'small-muted', label)); summaryValues.set(label, value); summary.append(item);
       }
+      const refreshTestSummary = () => {
+        summaryValues.get('테스트').textContent = String(allTests.length);
+        summaryValues.get('테스트 배점 합계').textContent = String(allTests.reduce((sum, t) => sum + (Number(t.weight) || 0), 0));
+        summaryValues.get('필수').textContent = String(allTests.filter(t => t.required).length);
+      };
+      refreshTestSummary();
       if (problem.deferredGrading) summary.append(el('p', 'warning-note', '추후 채점 모드: 학생에게 테스트를 배포하지 않습니다. 제출을 받은 뒤 테스트를 추가하고 현재 문제 기준으로 재채점하세요.'));
       else if (!allTests.length) summary.append(el('p', 'warning-note', '채점 테스트가 하나 이상 있어야 배포할 수 있습니다.'));
       const modeLabel = el('label', ''); modeLabel.append(el('span', '', '평가 운영 모드 '));
@@ -2258,7 +2276,9 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         releaseTestsSplit = () => { releasePane(); releaseSplit(); };
       } else gradingHost.append(testsPane);
       if (!allTests.length) tests.append(el('p', 'empty-message muted test-empty', '아직 채점 테스트가 없습니다. 위의 버튼으로 테스트를 추가하세요.'));
+      const canAddTest = () => { if ((problem.tests || []).length < 100) return true; toast('문제당 테스트는 100개까지 추가할 수 있습니다.', 'error'); return false; };
       addTests.append(action('콘솔 테스트 추가', () => {
+        if (!canAddTest()) return;
         const id = crypto.randomUUID(); openTests.add(id);
         (problem.tests ||= []).push({ id, type: 'console', input: '', expectedOutput: '', weight: 1, required: true });
         problem.gradingVersion = (problem.gradingVersion || 1) + 1; changed(); render();
@@ -2267,6 +2287,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       if ((external || internalSwing) && !(problemLanguage === 'csharp' && problem.externalIde?.csharp?.projectType === 'console') && !(problemLanguage === 'java' && problem.externalIde?.java?.projectType === 'console')) {
         // C6: GUI scenarios open the student's form and drive it by control name.
         addTests.append(action('화면 테스트 추가', () => {
+          if (!canAddTest()) return;
           const id = crypto.randomUUID(); openTests.add(id);
           const selectedForm = problemLanguage === 'csharp' ? guiForms(problem)[0] : null;
           if (selectedForm && !selectedForm.file.guiForm) selectedForm.file.guiForm = { className: selectedForm.className, controls: [] };
@@ -2277,6 +2298,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         tests.append(el('p', 'small-muted', internalSwing ? 'ClassTime에서 Java 화면 앱을 실행하고 콘솔·화면 테스트로 채점합니다. 화면 테스트는 별도의 숨겨진 데스크톱에서 실행됩니다.' : `외부 IDE 문제는 콘솔 테스트(표준 입력 → 출력)와 화면 테스트(폼을 열어 입력·클릭·확인)로 채점합니다.${usesDb ? ' 테스트마다 DB를 정의대로 다시 만든 뒤 실행하고, "DB 검사 쿼리" 결과도 비교합니다.' : ''} 완성 코드 채점은 왼쪽에 작성한 교사 전용 소스로 실행합니다. 외부 IDE에서 편집한 교사 미리보기 프로젝트는 기존 [정답 확인]으로 별도 채점할 수 있습니다.`));
       }
       function addTest(type, fields, problemType) {
+        if (!canAddTest()) return;
         const id = crypto.randomUUID(); openTests.add(id);
         (problem.tests ||= []).push({ id, type, weight: 1, required: true, ...fields });
         problem.type = problemType; problem.gradingVersion = (problem.gradingVersion || 1) + 1; changed(); render();
@@ -2294,6 +2316,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           className: 'MainTest', source: 'import org.junit.jupiter.api.Test;\nimport static org.junit.jupiter.api.Assertions.*;\npublic class MainTest {\n    @Test void test() {\n        // 생성자·메서드·객체 상태를 검사하세요.\n        fail("테스트를 작성하세요.");\n    }\n}\n'
         }, 'class'), 'button', 'plus'));
       }
+      if (allTests.length >= 100) { for (const button of addTests.children) button.disabled = true; toolbar.append(el('p', 'small-muted', '테스트 100개 제한에 도달했습니다.')); }
       for (const [index, test] of (problem.tests || []).entries()) {
         const box = el('details', 'test-card test-item'), head = el('summary', 'test-item-summary', describeTest(test, index));
         testRows.set(test.id, box);
@@ -2434,10 +2457,14 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         // Footer: score and required on the left, order / duplicate / delete on the right.
         const foot = el('div', 'test-item-foot');
         const weight = labeled('배점', test.weight); weight.input.type = 'number'; weight.input.min = 1; weight.input.max = 10000; weight.wrap.classList?.add('test-weight');
-        weight.input.addEventListener('change', () => { test.weight = Number(weight.input.value); problem.gradingVersion++; changed(); });
+        weight.input.addEventListener('change', () => {
+          const value = Number(weight.input.value);
+          if (!Number.isFinite(value) || value <= 0 || value > 10000) { weight.input.value = String(test.weight); toast('배점은 0보다 크고 10,000 이하이어야 합니다.', 'error'); return; }
+          test.weight = value; problem.gradingVersion++; changed(); refreshTestSummary(); head.textContent = describeTest(test, index);
+        });
         const required = labeled('필수 테스트'); required.input.type = 'checkbox'; required.input.checked = test.required;
         required.wrap.title = '필수 테스트를 하나라도 통과하지 못하면 이 문제는 통과로 인정되지 않습니다.';
-        required.input.addEventListener('change', () => { test.required = required.input.checked; problem.gradingVersion++; changed(); });
+        required.input.addEventListener('change', () => { test.required = required.input.checked; problem.gradingVersion++; changed(); refreshTestSummary(); head.textContent = describeTest(test, index); });
         const moveTest = offset => {
           const from = problem.tests.indexOf(test), to = from + offset;
           if (to < 0 || to >= problem.tests.length) return;
@@ -2446,6 +2473,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         const up = iconButton('up', '테스트 위로 이동', () => moveTest(-1)), down = iconButton('down', '테스트 아래로 이동', () => moveTest(1));
         up.disabled = index === 0; down.disabled = index === problem.tests.length - 1;
         const duplicate = action('테스트 복제', () => {
+          if (!canAddTest()) return;
           const copy = structuredClone(test); copy.id = crypto.randomUUID(); openTests.add(copy.id);
           problem.tests.splice(problem.tests.indexOf(test) + 1, 0, copy); problem.gradingVersion++; changed(); render();
         }, 'button subtle compact');

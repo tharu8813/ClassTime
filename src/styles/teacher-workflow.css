@@ -62,3 +62,7 @@
 .phase3-lesson-problems[hidden] { display: none; }
 .workspace-lesson-head .phase3-lesson-toggle { flex: none; padding: 0; min-width: 22px; min-height: 28px; font-size: 14px; }
 .phase3-lesson-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* Keep source filtering local to the teacher's file properties. */
+.source-file-list > .source-file-card[hidden] { display: none; }
+.phase3-file-count { margin: 0; }
