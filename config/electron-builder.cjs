@@ -25,6 +25,11 @@ module.exports = {
     onlyLoadAppFromAsar: true,
     enableCookieEncryption: true
   },
+  // electronDist copies Electron's own fallback app. The fuses only load app.asar, and the release check
+  // rejects any alternative app path, so drop it from the packaged resources.
+  afterPack: async context => {
+    require('node:fs').rmSync(require('node:path').join(context.appOutDir, 'resources', 'default_app.asar'), { force: true });
+  },
   files: ['electron/**/*', 'core/**/*', 'dist/**/*', 'package.json'],
   extraResources: [
     { from: 'LICENSE', to: 'LICENSE.ClassTime.txt' },
