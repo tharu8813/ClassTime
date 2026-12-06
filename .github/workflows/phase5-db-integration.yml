@@ -1,0 +1,64 @@
+name: Phase 5 DB integration
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'core/db/**'
+      - 'electron/db-ipc.cjs'
+      - 'tests/db-grading-session.test.cjs'
+      - '.github/workflows/phase5-db-integration.yml'
+permissions:
+  contents: read
+jobs:
+  mysql:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: classtime-ci-disposable
+          MYSQL_ROOT_HOST: '%'
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install MySQL CLI
+        run: sudo apt-get update && sudo apt-get install -y mysql-client
+      - name: Required real MySQL session isolation test
+        env:
+          CLASSTIME_DB_TEST_ENGINE: mysql
+          CLASSTIME_DB_TEST_PASSWORD: classtime-ci-disposable
+        run: node --test tests/db-grading-session.test.cjs
+  mssql:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Start disposable LocalDB instance
+        shell: pwsh
+        run: |
+          $command = Get-Command SqlLocalDB.exe -ErrorAction SilentlyContinue
+          if ($command) { $exe = $command.Source }
+          else {
+            $exe = Get-ChildItem 'C:\Program Files\Microsoft SQL Server' -Filter SqlLocalDB.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+          }
+          if (-not $exe) { throw 'SQL Server LocalDB is required for this integration job' }
+          & $exe create ClassTimePhase5
+          if ($LASTEXITCODE -ne 0) { throw 'LocalDB create failed' }
+          & $exe start ClassTimePhase5
+          if ($LASTEXITCODE -ne 0) { throw 'LocalDB start failed' }
+      - name: Required real SQL Server session isolation test
+        env:
+          CLASSTIME_DB_TEST_ENGINE: mssql
+          CLASSTIME_DB_TEST_MSSQL_SERVER: '(localdb)\ClassTimePhase5'
+        run: node --test tests/db-grading-session.test.cjs
