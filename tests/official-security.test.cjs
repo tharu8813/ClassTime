@@ -96,3 +96,62 @@ test('Windows 공식 외부 경로의 제한 승인은 범위 내에서만 유�
   assert.equal(asked,1);
   await assert.rejects(withOfficialGrading(()=>withExternalGrading({kind:'visualstudio',toolchains},()=>{throw Error('must not run')})),/승인하지/);
 });
+
+function officialWorkspace(language, externalIde, tests) {
+  const {normalizeWorkspace,KIND,SCHEMA_VERSION}=require('../core/workspace.cjs');
+  const workspace=normalizeWorkspace({kind:KIND,schemaVersion:SCHEMA_VERSION,id:'official-test',title:'보호된 채점',
+    settings:{language},libraries:[],lessons:[{id:'l',title:'실습',settings:{},problems:[{
+      id:'p',title:'실습',type:'console',description:'',points:10,files:[],externalIde,tests
+    }]}]});
+  const lesson=workspace.lessons[0],problem=lesson.problems[0];
+  return {workspace,lesson,problem,tests:problem.tests,settings:{language}};
+}
+const consoleCase={id:'c',type:'console',input:'',expectedOutput:'ok',weight:1,required:true};
+function officialToolchains(t){
+  const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'ct-official-test-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true,maxRetries:5,retryDelay:100}));
+  return {sandboxHelper:require('../scripts/build-sandbox.cjs').buildSandbox(),sandboxRoot:root,requireIsolation:true};
+}
+test('Windows official Java console and Swing preserve protected grading and report the actual policy', {skip:process.platform!=='win32',timeout:180000},async t=>{
+  const fs=require('node:fs'),path=require('node:path');
+  const jdk=[process.env.JAVA_HOME,path.resolve('vendor/jdk')].filter(Boolean).find(root=>
+    ['bin/java.exe','bin/javac.exe','release'].every(file=>fs.existsSync(path.join(root,file))));
+  if(!jdk){t.skip('Java JDK 없음');return;}
+  const toolchains={...officialToolchains(t),jdk};
+  let approvals=0;
+  const consoleProblem=officialWorkspace('java',{enabled:true,java:{projectType:'console'}},[consoleCase]);
+  const consoleResult=await withOfficialGrading(()=>judgeExternal({...consoleProblem,toolchains,files:[
+    {path:'src/Main.java',content:'public class Main { public static void main(String[] args) { System.out.println("ok"); } }'}
+  ]}),{confirmLimitedExternal:async()=>{approvals++;return false;}});
+  assert.equal(consoleResult.passed,true,JSON.stringify(consoleResult));
+  assert.equal(consoleResult.runtime.isolated,true);
+  assert.equal(consoleResult.runtime.securityPolicy,'appcontainer');
+  assert.equal(approvals,0);
+  const guiCase={id:'g',type:'gui',form:'Main',steps:[{action:'read',target:'label',value:'ok'}],weight:1,required:true};
+  const guiProblem=officialWorkspace('java',{enabled:true,java:{projectType:'swing'}},[guiCase]);
+  const options={...guiProblem,toolchains,files:[{path:'src/Main.java',content:'import javax.swing.*; public class Main extends JFrame { JLabel label=new JLabel("ok"); public Main(){ add(label); pack(); } }'}]};
+  await assert.rejects(withOfficialGrading(()=>judgeExternal(options)),/승인하지/);
+  const guiResult=await withOfficialGrading(()=>judgeExternal(options),{confirmLimitedExternal:async()=>{approvals++;return true;}});
+  assert.equal(guiResult.passed,true,JSON.stringify(guiResult));
+  assert.equal(guiResult.runtime.isolated,false);
+  assert.equal(guiResult.runtime.isolation,'lowintegrity');
+  assert.equal(guiResult.runtime.compileIsolation,'appcontainer');
+  assert.equal(guiResult.runtime.securityPolicy,'teacher-approved-limited');
+  assert.equal(approvals,1);
+});
+test('Windows official C# console uses limited compiler and AppContainer runtime', {skip:process.platform!=='win32',timeout:180000},async t=>{
+  const vs=await require('../core/external-ide/ide-detect.cjs').detectVisualStudio({framework:'v4.7.2'});
+  if(!vs.msbuild || vs.problems?.some(p=>p.includes('대상 팩'))){t.skip('Visual Studio/MSBuild 대상 팩 없음');return;}
+  const toolchains=officialToolchains(t);
+  const options={...officialWorkspace('csharp',{enabled:true,csharp:{projectType:'console'}},[consoleCase]),toolchains,files:[
+    {path:'ConsoleApp.csproj',content:'<Project><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup><ItemGroup><Compile Include="Program.cs" /></ItemGroup></Project>'},
+    {path:'Program.cs',content:'using System; class Program { static void Main(){ Console.WriteLine("ok"); } }'}
+  ]};
+  const result=await withOfficialGrading(()=>judgeExternal(options),{confirmLimitedExternal:async()=>true});
+  assert.equal(result.passed,true,JSON.stringify(result));
+  assert.equal(result.runtime.compileIsolation,'lowintegrity');
+  assert.equal(result.runtime.isolation,'appcontainer');
+  assert.equal(result.runtime.isolated,false);
+  assert.equal(result.runtime.securityPolicy,'teacher-approved-limited');
+});
