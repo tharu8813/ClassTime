@@ -12,6 +12,8 @@ const CLI = Object.freeze({
   'github-copilot-cli': Object.freeze({ binary: 'copilot', label: 'GitHub Copilot CLI' })
 });
 const MAX_OUTPUT = 8_000_000;
+const { protectRequest } = require('./request-privacy.cjs');
+const { withUsage } = require('./model-contract.cjs');
 
 function isInstalled(provider) {
   const command = CLI[provider]?.binary;
@@ -31,12 +33,13 @@ function promptText({ system, messages, schema }) {
 }
 
 function textFromEvent(provider, event) {
+  if (!event || typeof event !== 'object') return '';
   if (provider === 'claude-code-cli') {
     const item = event.type === 'stream_event' ? event.event : event;
     if (item?.type === 'content_block_delta' && item.delta?.type === 'text_delta') return item.delta.text;
     if (event.type === 'result' && typeof event.result === 'string') return event.result;
     if (event.type === 'assistant') {
-      return (event.message?.content || []).filter(block => block.type === 'text').map(block => block.text).join('');
+      return (Array.isArray(event.message?.content) ? event.message.content : []).filter(block => block?.type === 'text').map(block => block.text).join('');
     }
     return '';
   }
@@ -49,21 +52,58 @@ function textFromEvent(provider, event) {
   return '';
 }
 
-function stopChild(child, platform) {
-  if (platform === 'win32' && child.pid) {
-    const killer = spawn('taskkill.exe', ['/T', '/F', '/PID', String(child.pid)], { windowsHide: true, stdio: 'ignore' });
-    killer.on('error', () => child.kill());
-    return;
+// CLI events are only a detection layer: a tool might already have executed
+// before the event arrives. Never describe this as an OS sandbox.
+function unexpectedToolEvent(provider, event) {
+  if (!event || typeof event !== 'object') return false;
+  if (provider === 'claude-code-cli') {
+    const item = event.type === 'stream_event' ? event.event : event;
+    return item?.content_block?.type === 'tool_use' ||
+      (event.type === 'assistant' && (Array.isArray(event.message?.content) ? event.message.content : []).some(block => block?.type === 'tool_use'));
   }
-  child.kill('SIGTERM');
+  if (provider === 'codex-cli') return ['command_execution', 'file_change', 'mcp_tool_call', 'web_search', 'collab_tool_call'].includes(event.item?.type);
+  if (provider === 'gemini-cli') return ['tool_use', 'tool_result'].includes(event.type);
+  if (provider === 'github-copilot-cli') return typeof event.type === 'string' && /^tool\.(execution|call)([._]|$)/.test(event.type);
+  return false;
+}
+
+// Best-effort tree termination; not a security sandbox. The POSIX group is
+// created only for the real spawned child, never for injected test processes.
+function stopChild(child, platform, { processGroup = false } = {}) {
+  const direct = () => { try { if (child.exitCode == null && child.signalCode == null) child.kill('SIGKILL'); } catch { /* already exited */ } };
+  if (platform === 'win32' && Number.isSafeInteger(child.pid) && child.pid > 1) {
+    return new Promise(resolve => {
+      let killer, timer, done = false;
+      const finish = fallback => {
+        if (done) return;
+        done = true; clearTimeout(timer);
+        if (fallback) direct();
+        resolve();
+      };
+      try {
+        const exe = path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe');
+        killer = spawn(exe, ['/T', '/F', '/PID', String(child.pid)], { windowsHide: true, stdio: 'ignore' });
+        killer.once('error', () => finish(true));
+        killer.once('exit', code => finish(code !== 0));
+        timer = setTimeout(() => { try { killer.kill(); } catch {} finish(true); }, 3000);
+      } catch { finish(true); }
+    });
+  }
+  if (processGroup && Number.isSafeInteger(child.pid) && child.pid > 1) {
+    try { process.kill(-child.pid, 'SIGKILL'); } catch { direct(); }
+  } else direct();
+  return Promise.resolve();
 }
 
 async function complete({ provider, model, effort, system, messages, schema = null, signal, onText = null, spawnProcess = spawn, platform = process.platform }) {
+  ({ system, messages } = protectRequest({ system, messages }));
   const command = CLI[provider];
   if (!command) throw new Error('지원하지 않는 CLI입니다.');
-  if (!/^[\w][\w.:/-]{0,99}$/.test(model) || !['low', 'medium', 'high'].includes(effort)) throw new Error('CLI 모델 또는 추론 설정을 확인하세요.');
+  if (typeof model !== 'string' || !/^[\w][\w.:/-]{0,99}$/.test(model) || !['low', 'medium', 'high'].includes(effort)) throw new Error('CLI 모델 또는 추론 설정을 확인하세요.');
   signal?.throwIfAborted();
   const workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'classtime-ai-cli-'));
+  let termination = null;
+  const processGroup = platform !== 'win32' && spawnProcess === spawn;
   try {
     signal?.throwIfAborted();
     const prompt = promptText({ system, messages, schema });
@@ -86,8 +126,23 @@ async function complete({ provider, model, effort, system, messages, schema = nu
         ...(model === 'default' ? [] : ['--model', model]), '-c', `model_reasoning_effort=${effort}`, '-'];
     }
     return await new Promise((resolve, reject) => {
-      let child, timer, stdoutSize = 0, pending = '', stderr = '', latestText = '', settled = false;
+      let child, timer, stdoutSize = 0, pending = '', latestText = '', settled = false, usage;
       const utf8 = new StringDecoder('utf8');
+      let closed = false;
+      const terminate = () => {
+        if (!child || termination) return;
+        // Wait briefly for close before deleting the temp directory. Descendants
+        // that escape the process group or retain inherited handles are not guaranteed to exit.
+        termination = (async () => {
+          await stopChild(child, platform, { processGroup });
+          if (closed) return;
+          await new Promise(resolve => {
+            const done = () => { clearTimeout(wait); child.removeListener('close', done); resolve(); };
+            const wait = setTimeout(done, 2000);
+            child.once('close', done);
+          });
+        })();
+      };
       const finish = (error, result) => {
         if (settled) return;
         settled = true;
@@ -96,19 +151,36 @@ async function complete({ provider, model, effort, system, messages, schema = nu
         if (error) reject(error); else resolve(result);
       };
       const emit = text => {
-        if (!text || text === latestText) return;
+        if (settled || signal?.aborted || typeof text !== 'string' || !text || text === latestText) return;
         latestText = text;
-        if (typeof onText === 'function') onText(text);
+        if (typeof onText === 'function') {
+          try { onText(text); } catch { failProcess(new Error('CLI 응답을 처리할 수 없습니다.')); }
+        }
       };
+      const failProcess = error => { terminate(); finish(error); };
       const consume = line => {
-        if (!line.trim()) return;
+        if (settled || signal?.aborted || !line.trim()) return;
         let event;
         try { event = JSON.parse(line); } catch {
           // Copilot CLI prints its answer as plain text unless a JSON output format is requested.
           if (provider === 'github-copilot-cli' && !/^\s*\[/.test(line)) emit(latestText ? `${latestText}\n${line}` : line);
           return;
         }
-        const text = textFromEvent(provider, event);
+        if (unexpectedToolEvent(provider, event)) {
+          terminate();
+          finish(new Error('Clio AI에서 허용하지 않는 외부 CLI 도구 동작이 감지되었습니다. 요청을 중단했습니다. 실행 기록과 PC 상태를 확인하세요.'));
+          return;
+        }
+        if (event?.type === 'turn.completed' && event.usage) usage = event.usage;
+        if (provider === 'claude-code-cli' && event?.type === 'result' && event.usage) usage = event.usage;
+        if (!event || typeof event !== 'object') return;
+        if (event.type === 'error' || event.type === 'turn.failed' || event.is_error === true || event.status === 'error' || event.status === 'failed') {
+          failProcess(new Error(`${command.label}에서 실패 응답을 반환했습니다. CLI 상태를 확인하세요.`));
+          return;
+        }
+        let text;
+        try { text = textFromEvent(provider, event); } catch { failProcess(new Error('CLI 응답 형식이 올바르지 않습니다.')); return; }
+        if (typeof text !== 'string') return;
         const claudeDelta = provider === 'claude-code-cli' &&
           (event.type === 'content_block_delta' || (event.type === 'stream_event' && event.event?.type === 'content_block_delta'));
         const delta = (provider === 'codex-cli' && event.type === 'item.delta') ||
@@ -117,14 +189,14 @@ async function complete({ provider, model, effort, system, messages, schema = nu
         else emit(text);
       };
       const abort = () => {
-        if (child) stopChild(child, platform);
+        terminate();
         const error = new Error('AI 요청을 취소했습니다.');
         error.name = 'AbortError';
         finish(error);
       };
       try {
         child = spawnProcess(command.binary, args, {
-            cwd: workDir, env: cliEnvironment(), shell: platform === 'win32', windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']
+            cwd: workDir, env: cliEnvironment(), shell: platform === 'win32', detached: processGroup, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']
         });
       } catch (error) {
         finish(error);
@@ -132,13 +204,14 @@ async function complete({ provider, model, effort, system, messages, schema = nu
       }
       signal?.addEventListener('abort', abort, { once: true });
       timer = setTimeout(() => {
-        stopChild(child, platform);
+        terminate();
         finish(new Error(`${command.label} 응답 시간이 초과되었습니다.`));
       }, 10 * 60 * 1000);
       child.stdout.on('data', chunk => {
+        if (settled || signal?.aborted) return;
         stdoutSize += chunk.length;
         if (stdoutSize > MAX_OUTPUT) {
-          stopChild(child, platform);
+          terminate();
           finish(new Error(`${command.label} 응답이 너무 큽니다.`));
           return;
         }
@@ -147,13 +220,19 @@ async function complete({ provider, model, effort, system, messages, schema = nu
         pending = lines.pop() || '';
         lines.forEach(consume);
       });
-      child.stderr.on('data', chunk => { stderr = (stderr + chunk.toString('utf8')).slice(-4000); });
-      child.on('error', error => finish(error));
+      // Provider stderr can contain credentials or local file contents; never relay it.
+      child.stderr.on('data', () => {});
+      child.on('error', error => { if (!settled) failProcess(error); });
+      child.stdout.on('error', error => { if (!settled) failProcess(error); });
+      child.stderr.on('error', error => { if (!settled) failProcess(error); });
       child.on('close', (code, exitSignal) => {
+        closed = true;
+        if (settled || signal?.aborted) return;
         pending += utf8.end();
         if (pending) consume(pending);
+        if (settled) return;
         if (code !== 0) {
-          finish(new Error(`${command.label} 실행 실패 (${code ?? exitSignal}): ${stderr.trim().slice(-1000)}`));
+          finish(new Error(`${command.label} 실행 실패 (${code ?? exitSignal}). CLI 로그인 상태와 설치 버전을 확인하세요.`));
           return;
         }
         const text = latestText.trim();
@@ -162,26 +241,34 @@ async function complete({ provider, model, effort, system, messages, schema = nu
           return;
         }
         try {
-          finish(null, { text, json: schema ? JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/gi, '')) : null, model, refused: false });
+          finish(null, withUsage({ text, json: schema ? JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/gi, '')) : null, model, refused: false }, usage));
         } catch {
           finish(new Error('CLI 응답이 올바른 JSON 형식이 아닙니다. 다시 시도하세요.'));
         }
       });
       child.stdin.on('error', error => {
-        if (error.code !== 'EPIPE') finish(error);
+        if (error.code !== 'EPIPE' && !settled) { terminate(); finish(error); }
       });
+      if (signal?.aborted) { abort(); return; }
       child.stdin.end(prompt);
     });
   } finally {
-    await fs.rm(workDir, { recursive: true, force: true });
+    if (termination) await termination;
+    await fs.rm(workDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   }
 }
 
-function cliEnvironment() {
-  const env = { ...process.env };
-  for (const key of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'OPENAI_API_KEY', 'GEMINI_API_KEY',
-    'GOOGLE_API_KEY', 'COPILOT_ALLOW_ALL', 'COPILOT_ASSISTED_APPROVAL']) delete env[key];
-  return env;
+// Preserve executable discovery, OS/locale and user config locations for existing
+// account login, but never inherit arbitrary API keys, proxy credentials,
+// NODE_OPTIONS, provider approval flags or application-specific environment.
+const CLI_ENV = new Set(['PATH', 'PATHEXT', 'SYSTEMROOT', 'WINDIR', 'COMSPEC',
+  'SYSTEMDRIVE', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'PROGRAMDATA',
+  'PROGRAMFILES', 'PROGRAMFILES(X86)', 'COMMONPROGRAMFILES', 'TEMP', 'TMP',
+  'HOME', 'HOMEDRIVE', 'HOMEPATH', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME',
+  'XDG_CACHE_HOME', 'LANG', 'LANGUAGE', 'LC_ALL', 'LC_CTYPE', 'TERM']);
+function cliEnvironment(source = process.env) {
+  return Object.fromEntries(Object.entries(source).filter(([key, value]) =>
+    CLI_ENV.has(key.toUpperCase()) && typeof value === 'string'));
 }
 
-module.exports = { CLI, isInstalled, complete };
+module.exports = { CLI, isInstalled, complete, cliEnvironment, unexpectedToolEvent, stopChild };

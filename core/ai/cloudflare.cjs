@@ -1,4 +1,5 @@
 'use strict';
+const { withUsage } = require('./model-contract.cjs');
 
 const MODEL = '@cf/openai/gpt-oss-20b';
 const validAccountId = value => typeof value === 'string' && /^[a-f0-9]{32}$/i.test(value);
@@ -44,7 +45,7 @@ async function complete({ accountId, apiKey, model, system, messages, schema, ma
     body: JSON.stringify({ model, messages: [{ role: 'system', content: instruction }, ...messages], max_tokens: Math.min(Math.max(Number(maxTokens) || 4096, 1), 4096), stream: streaming })
   });
   if (!response.ok) await responseError(response, 'Cloudflare Workers AI 요청 실패');
-  let text = '', modelName = model, finish = '';
+  let text = '', modelName = model, finish = '', usage;
   if (streaming && response.headers.get('Content-Type')?.startsWith('text/event-stream')) {
     const { Stream } = require('openai/core/streaming');
     for await (const event of Stream.fromSSEResponse(response, controller)) {
@@ -55,12 +56,14 @@ async function complete({ accountId, apiKey, model, system, messages, schema, ma
       if (typeof choice?.delta?.content === 'string') { text += choice.delta.content; onText(text); }
       if (choice?.finish_reason) finish = choice.finish_reason;
       modelName = event.model || modelName;
+      if (event.usage) usage = event.usage;
     }
   } else {
     const data = await response.json();
     text = data.choices?.[0]?.message?.content;
     finish = data.choices?.[0]?.finish_reason;
     modelName = data.model || model;
+    usage = data.usage;
     if (streaming && typeof text === 'string') onText(text);
   }
   requestSignal.throwIfAborted();
@@ -68,6 +71,6 @@ async function complete({ accountId, apiKey, model, system, messages, schema, ma
   if (typeof text !== 'string' || !text.trim()) throw Object.assign(new Error('Cloudflare AI 응답이 비어 있습니다.'), { code: 'EMPTY_RESPONSE' });
   if (schema && finish === 'length') throw new Error('AI 응답이 너무 길어 중간에 끊겼습니다.');
   const json = schema ? require('./providers.cjs').parseJson(text) : null;
-  return { text, json, model: modelName, refused: false, toolCalls: [] };
+  return withUsage({ text, json, model: modelName, refused: false, toolCalls: [] }, usage);
 }
 module.exports = { MODEL, validAccountId, validModel, listModels, complete };

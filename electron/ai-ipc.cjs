@@ -21,6 +21,9 @@ const cloudflare = require('../core/ai/cloudflare.cjs');
 const guard = require('../core/ai/tutor-guard.cjs');
 const { tutorAsk } = require('../core/ai/tutor.cjs');
 const { runModel } = require('../core/ai/request.cjs');
+const { protectRequest } = require('../core/ai/request-privacy.cjs');
+const { probeModel, diagnosticTimeoutMs, validConnectionResult } = require('../core/ai/model-probe.cjs');
+const { normalizeCostPolicy, createCostLedger } = require('../core/ai/cost-policy.cjs');
 const { authoringRequest, normalizeProposal } = require('../core/ai/authoring.cjs');
 const agent = require('../core/ai/agent.cjs');
 const chats = require('../core/ai/chats.cjs');
@@ -39,13 +42,20 @@ const NOT_CONNECTED = 'ChatGPT에 연결하지 않았습니다. 앱 설정 > 클
  */
 function createAiService({ userData, safeStorage, role, owner = () => (role === 'teacher' ? 'teacher' : null),
   complete = providers.complete, listModels = providers.listModels, plan = chatgpt, router = openrouter,
-  cliTools = cli, localAi = null,
+  cliTools = cli, localAi = null, cliAccessPolicy = process.env.CLASSTIME_DISABLE_AI_CLI === '1' ? 'blocked' : 'compatible',
   openBrowser = async () => { throw new Error('브라우저를 열 수 없습니다.'); } }) {
   const filename = path.join(userData, 'ai-settings.json');
   const stored = { hostId: chatgpt.newHostId(), owners: {} };
   const sessionSecrets = new Map(); // `${owner}:${provider}` → secret, only when the protected store is unavailable
   // A student role does not establish age. All providers are listed in both apps.
   const allowedProvider = providers.isProvider;
+  // No verified network-enabled OS sandbox exists for these authenticated CLIs.
+  // A host requiring isolation must fail closed rather than falling back to ordinary execution.
+  const hostCliBlocked = cliAccessPolicy !== 'compatible';
+  const cliBlocked = key => hostCliBlocked || stored.owners[key]?.preferences?.disableCli === true;
+  const assertCliAccess = key => {
+    if (cliBlocked(key)) throw Object.assign(new Error('외부 CLI 실행이 제한되었습니다. 클리오 AI 설정에서 다른 연결을 선택하세요.'), { code: 'AI_CLI_BLOCKED' });
+  };
   const adultOnly = id => ['gemini', 'openrouter'].includes(id);
   const eligible = (key, id) => !adultOnly(id) || key === 'teacher' || stored.owners[key]?.accounts?.[id]?.adultConfirmed === true;
   function confirmEligibility(key, id, adultConfirmed) {
@@ -65,6 +75,16 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
   let saving = Promise.resolve();
   const save = () => (saving = saving.catch(() => {}).then(() => writeAtomic(filename, JSON.stringify(stored))));
   const locks = new Map();
+  const costLedgers = new Map();
+  const settingsContexts = new Map();
+  const settingsContext = key => {
+    if (!settingsContexts.has(key)) settingsContexts.set(key, randomUUID());
+    return settingsContexts.get(key);
+  };
+  const costLedger = key => {
+    if (!costLedgers.has(key)) costLedgers.set(key, createCostLedger());
+    return costLedgers.get(key);
+  };
 
   function currentOwner({ required = true } = {}) {
     const key = owner();
@@ -78,6 +98,11 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
     if (providers.EFFORT_IDS.includes(value?.effort)) result.effort = value.effort;
     for (const id of Object.keys(providers.PROVIDERS)) {
       try { if (value?.models?.[id]) result.models[id] = providers.checkModel(value.models[id], id); } catch { /* keep default */ }
+    }
+    if (value?.disableCli === true) result.disableCli = true;
+    if (value?.costPolicy != null) {
+      try { result.costPolicy = normalizeCostPolicy(value.costPolicy); }
+      catch { result.costPolicy = { invalid: true }; }
     }
     return result;
   }
@@ -100,10 +125,11 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
     const local = localAi?.state?.() || null;
     return {
       role, owner: key ? (key === 'teacher' ? 'teacher' : 'student') : null, protectedStore: canProtect(),
-      preferences: structuredClone(mine.preferences), efforts: providers.EFFORTS, usageUrl: chatgpt.AUTH.usage,
+      preferences: structuredClone(mine.preferences), settingsContext: key ? settingsContext(key) : null, costUsage: key ? costLedger(key).summary() : null, efforts: providers.EFFORTS, usageUrl: chatgpt.AUTH.usage,
       categories: providers.CATEGORIES, freeLabels: providers.FREE_LABELS, local,
+      cliAccess: { hostBlocked: hostCliBlocked, blocked: cliBlocked(key), osIsolationVerified: false },
       providers: Object.entries(providers.PROVIDERS).filter(([id]) => allowedProvider(id)).map(([id, info]) => {
-        const account = mine.accounts[id], loggedIn = info.kind === 'cli' ? cliTools.isInstalled(id)
+        const account = mine.accounts[id], loggedIn = info.kind === 'cli' ? !cliBlocked(key) && cliTools.isInstalled(id)
           : info.kind === 'local' ? !!(local?.models?.length && !local.error && (local.source === 'external' || local.running))
             : !!(key && eligible(key, id) && readSecret(key, id) && (id !== 'cloudflare' || cloudflare.validAccountId(account?.accountId)));
         return { id, label: info.label, kind: info.kind, category: info.category || 'key', free: info.free || 'paid',
@@ -233,6 +259,9 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
     for (const [id, model] of Object.entries(value?.models || {})) {
       if (providers.isProvider(id)) providers.checkModel(model, id);
     }
+    if (value?.settingsContext !== undefined && value.settingsContext !== settingsContext(who)) throw new Error('사용자가 변경되었습니다. 설정을 다시 열어 주세요.');
+    if (value?.disableCli !== undefined && typeof value.disableCli !== 'boolean') throw new Error('CLI 실행 제한 설정이 올바르지 않습니다.');
+    if (value?.costPolicy !== undefined) normalizeCostPolicy(value.costPolicy);
     const mine = record(who);
     mine.preferences = normalizePreferences({ ...mine.preferences, ...value, models: { ...mine.preferences.models, ...(value?.models || {}) } });
     await save(); return status();
@@ -262,6 +291,7 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
     const effort = override.effort ? providers.checkEffort(override.effort) : prefs.effort;
     const label = providers.PROVIDERS[provider].label;
     if (providers.PROVIDERS[provider].kind === 'cli') {
+      assertCliAccess(who);
       if (!cliTools.isInstalled(provider)) throw new Error(`${label}가 설치되어 있지 않습니다. 설치 후 터미널에서 로그인하고 ClassTime을 다시 여세요.`);
       if (!model) throw new Error(`${label}에서 쓸 모델을 앱 설정 > 클리오 AI에서 고르세요.`);
       return { provider, model, effort, owner: who };
@@ -275,43 +305,78 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
     return { provider, model, effort, owner: who };
   }
   async function run(target, request) {
-    if (target.provider === 'chatgpt') {
-      const token = await planToken(target.owner);
-      if (!token.planUsage) throw new Error('ChatGPT 요금제 사용 권한이 없습니다. 다시 연결하세요.');
-      return plan.completeWithPlan({ accessToken: token.accessToken, model: target.model, effort: target.effort, ...request });
-    }
-    if (providers.PROVIDERS[target.provider].kind === 'cli') {
-      return complete({ provider: target.provider, model: target.model, effort: target.effort, ...request });
-    }
-    if (providers.PROVIDERS[target.provider].kind === 'local') {
-      if (localAi) {
-        if (localAi.state?.().source !== 'external') await localAi.start();
-        return complete({ provider: 'ollama', model: target.model, effort: target.effort, baseURL: localAi.baseURL(), ...request });
+    const assertOwner = () => {
+      if (!target || currentOwner({ required: false }) !== target.owner ||
+          (role === 'teacher' ? target.owner !== 'teacher' : !target.owner?.startsWith('student:'))) {
+        throw new Error('AI 요청을 시작한 사용자와 현재 사용자가 다릅니다. 다시 요청하세요.');
       }
-      return complete({ provider: 'ollama', model: target.model, effort: target.effort, ...request });
+      request.signal?.throwIfAborted();
+    };
+    assertOwner();
+    if (!allowedProvider(target.provider)) throw new Error('지원하지 않는 AI 서비스입니다.');
+    providers.checkModel(target.model, target.provider);
+    // Only the resolved host target determines the credential and endpoint.
+    // A request cannot override provider/model/account/endpoint/client objects.
+    const { system, messages, schema, tools, toolChoice, maxTokens, signal, onText, onStreamStart } = protectRequest(request);
+    const guarded = {
+      system, messages, schema, tools, toolChoice, maxTokens, signal,
+      onText: typeof onText === 'function' ? text => { if (currentOwner({ required: false }) === target.owner && !signal?.aborted) onText(text); } : undefined,
+      onStreamStart: typeof onStreamStart === 'function' ? () => { if (currentOwner({ required: false }) === target.owner && !signal?.aborted) onStreamStart(); } : undefined
+    };
+    const model = target.model, effort = target.effort, provider = target.provider;
+    if (providers.PROVIDERS[provider].kind === 'cli') assertCliAccess(target.owner);
+    const policy = record(target.owner).preferences.costPolicy;
+    // Reserve before sending any model request; keep the reservation on uncertain failures.
+    const settleCost = costLedger(target.owner).reserve(policy, target, guarded);
+    let result;
+    if (provider === 'chatgpt') {
+      const token = await planToken(target.owner);
+      assertOwner();
+      if (!token.planUsage) throw new Error('ChatGPT 요금제 사용 권한이 없습니다. 다시 연결하세요.');
+      result = await plan.completeWithPlan({ ...guarded, accessToken: token.accessToken, model, effort });
+    } else if (providers.PROVIDERS[provider].kind === 'cli') {
+      result = await complete({ ...guarded, provider, model, effort });
+    } else if (providers.PROVIDERS[provider].kind === 'local') {
+      if (localAi && localAi.state?.().source !== 'external') await localAi.start();
+      assertOwner();
+      result = await complete({ ...guarded, provider: 'ollama', model, effort, ...(localAi ? { baseURL: localAi.baseURL() } : {}) });
+    } else {
+      const apiKey = eligible(target.owner, provider) ? readSecret(target.owner, provider) : null;
+      if (!apiKey) throw new Error(`${providers.PROVIDERS[provider].label}에 로그인하지 않았습니다.`);
+      result = await complete({ ...guarded, provider, model, effort, apiKey,
+        ...(provider === 'cloudflare' ? { accountId: record(target.owner).accounts.cloudflare?.accountId } : {}) });
     }
-    const apiKey = eligible(target.owner, target.provider) ? readSecret(target.owner, target.provider) : null;
-    if (!apiKey) throw new Error(`${providers.PROVIDERS[target.provider].label}에 로그인하지 않았습니다.`);
-    return complete({ ...request, provider: target.provider, model: target.model, effort: target.effort, apiKey,
-      ...(target.provider === 'cloudflare' ? { accountId: record(target.owner).accounts.cloudflare?.accountId } : {}) });
+    settleCost(result);
+    assertOwner();
+    return result;
   }
   // A model catalog lookup is not proof that inference works. This explicit diagnostic sends no workspace or student data.
   const connectionTests = new Set();
-  async function testConnection({ provider, model } = {}) {
+  async function testConnection({ provider, model, diagnostic, confirmAdditionalRequests, settingsContext: expectedContext } = {}) {
+    const extended = diagnostic === 'native-round-trip';
+    if (diagnostic !== undefined && !extended) throw new Error('지원하지 않는 AI 진단 방식입니다.');
+    if (extended && confirmAdditionalRequests !== true) throw new Error('추가 모델 요청에 대한 확인이 필요합니다.');
     if (!allowedProvider(provider) || !['key', 'oauth-key', 'local'].includes(providers.PROVIDERS[provider].kind)) throw new Error('이 서비스는 API 연결 테스트 대상이 아닙니다.');
     const target = resolve({ provider, model, effort: 'low' });
+    if (expectedContext !== undefined && expectedContext !== settingsContext(target.owner)) throw new Error('사용자가 변경되었습니다. 설정을 다시 열어 주세요.');
     const key = `${target.owner}:${provider}`;
     if (connectionTests.has(key)) throw new Error('이미 연결 테스트를 진행 중입니다.');
     connectionTests.add(key);
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 45_000);
+    const timeoutMs = diagnosticTimeoutMs(provider, extended);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     const start = Date.now();
     try {
+      if (extended) {
+        const report = await probeModel({ run }, target, { roundTrip: true, signal: controller.signal });
+        if (currentOwner({ required: false }) !== target.owner) throw new Error('AI 요청을 시작한 사용자와 현재 사용자가 다릅니다. 다시 요청하세요.');
+        return { model: target.model, elapsedMs: Date.now() - start, diagnostic: report };
+      }
       const result = await runModel({ run }, target, { system: 'Return exactly the JSON object {"ok":true}.', messages: [{ role: 'user', content: 'Connection check only.' }], schema: { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'], additionalProperties: false }, maxTokens: 1024, signal: controller.signal });
-      if (result.refused || result.json?.ok !== true) throw new Error('응답은 도착했지만 구조화된 연결 테스트 결과가 올바르지 않습니다. 다른 모델을 선택하세요.');
+      if (!validConnectionResult(result)) throw new Error('응답은 도착했지만 구조화된 연결 테스트 결과가 올바르지 않습니다. 다른 모델을 선택하세요.');
       return { model: target.model, elapsedMs: Date.now() - start };
     } catch (error) {
-      if (controller.signal.aborted) throw new Error(`${providers.PROVIDERS[provider].label} · ${target.model} [TEST_TIMEOUT]\n45초 안에 연결 테스트 응답을 받지 못했습니다.`);
+      if (controller.signal.aborted) throw new Error(`${providers.PROVIDERS[provider].label} · ${target.model} [TEST_TIMEOUT]\n${timeoutMs / 1000}초 안에 연결 테스트 응답을 받지 못했습니다.`);
       throw error;
     } finally { clearTimeout(timer); connectionTests.delete(key); }
   }
@@ -324,7 +389,7 @@ async function author(service, payload, { signal } = {}) {
   if (!problem || typeof problem !== 'object' || typeof problem.title !== 'string') throw new Error('문제를 먼저 선택하세요.');
   const request = authoringRequest({ task: payload.task, problem, language: payload.language, instruction: payload.instruction || '' });
   const target = service.resolve(payload);
-  const result = await service.run(target, { ...request, maxTokens: 32000, signal });
+  const result = await runModel(service, target, { ...request, maxTokens: 32000, signal });
   if (result.refused) throw new Error('AI가 이 요청을 처리하지 않았습니다. 요청 내용을 바꿔 다시 시도하세요.');
   return { task: payload.task, proposal: normalizeProposal(payload.task, result.json), model: result.model || target.model, provider: target.provider };
 }
@@ -540,7 +605,8 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
               }
               saved = result.saved;
               appliedCount += change.count || 1;
-              return true;
+              // Preserve the checkpoint and record the in-memory change, but stop further writes on a failed save.
+              return result.saved === false ? { applied: true, saved: false } : true;
             }
             finally { clearTimeout(timer); }
           }

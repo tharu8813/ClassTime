@@ -1,5 +1,6 @@
 import { api, el, action, toast, confirmAction } from './dom.mjs';
 import { providerIcon } from './ai-provider-icon.mjs';
+import { renderCostSettings } from './ai-cost-settings.mjs';
 
 // 앱 설정 > 클리오 AI (docs/AI_ASSIST.md, docs/AI_UPDATE_ROADMAP.md): official CLI tools, account links and API keys,
 // plus the local AI runtime ClassTime manages itself. Applied right away, like the runtime and storage sections.
@@ -142,6 +143,13 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
         accounts.append(el('p', 'small-muted ai-tab-empty', '이 앱에서 사용할 수 있는 연결이 없습니다.'));
       }
     }
+    if (filter === 'cli') {
+      const notice = el('div', 'ai-help');
+      notice.append(el('p', 'warning-note', '외부 CLI는 이 PC의 운영체제 계정과 CLI 로그인 설정을 사용합니다. ClassTime의 도구 제한 및 프로세스 종료 기능은 외부 파일과 네트워크 접근을 완전히 격리하지 않습니다.'));
+      if (status.cliAccess?.hostBlocked) notice.append(el('p', 'warning-note', '이 앱 실행에서는 호스트 정책에 따라 외부 CLI가 차단되어 있습니다.'));
+      else if (status.cliAccess?.blocked) notice.append(el('p', 'small-muted', '현재 프로필에서 외부 CLI 실행이 차단되어 있습니다.'));
+      accounts.append(notice);
+    }
     if (filter === 'key') {
       const help = el('details', 'ai-help');
       help.append(el('summary', '', '사용량과 인증 정보'),
@@ -243,7 +251,7 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
     const row = el('div', 'settings-row ai-account'), copy = el('div', 'settings-row-text');
     const [install, login] = CLI_SETUP[provider.id] || [`${provider.label}를 설치하세요.`, '터미널에서 로그인한 뒤 ClassTime을 다시 엽니다.'];
     copy.append(serviceLabel(provider.id, provider.label), badge(provider),
-      el('span', 'settings-row-hint', provider.loggedIn ? 'CLI가 설치되어 있습니다. 터미널에서 로그인해야 사용할 수 있으며, 해당 CLI 계정의 사용량을 씁니다.' : `${install} ${login}`));
+      el('span', 'settings-row-hint', status.cliAccess?.blocked ? '외부 CLI 실행이 제한되어 있습니다.' : provider.loggedIn ? 'CLI가 설치되어 있습니다. 터미널에서 로그인해야 사용할 수 있으며, 해당 CLI 계정의 사용량을 씁니다.' : `${install} ${login}`));
     row.append(copy);
     return row;
   }
@@ -531,6 +539,9 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
   }
   function paintPreferences() {
     const p = status.preferences;
+    const settingsContext = status.settingsContext;
+    const sameContext = () => !disposed && status.settingsContext === settingsContext;
+    const assertContext = () => { if (!sameContext()) throw new Error('사용자가 변경되었거나 설정이 닫혔습니다. 설정을 다시 열어 주세요.'); };
     prefs.replaceChildren(el('h4', 'settings-card-title', '기본 AI 설정'),
       el('p', 'small-muted', '모든 연결 방식에 공통으로 적용됩니다. 클리오 AI를 열 때 선택한 서비스와 모델을 먼저 사용하며 변경 즉시 저장됩니다.'));
     const service = el('select', 'field-input');
@@ -557,7 +568,7 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
     effort.disabled = current.id === 'openrouter' || current.kind === 'managed';
 
     const apply = async change => {
-      try { paint(await api.invoke('ai:preferences', change)); toast('AI 설정을 저장했습니다.', 'success'); }
+      try { assertContext(); const next = await api.invoke('ai:preferences', { ...change, settingsContext }); if (sameContext()) { paint(next); toast('AI 설정을 저장했습니다.', 'success'); } }
       catch (error) { onError(error); paintPreferences(); }
     };
     service.addEventListener('change', async () => {
@@ -597,20 +608,65 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
               : '기본값은 가장 균형 잡힌 모델입니다. 빠른 모델은 답이 빠르지만 덜 정확할 수 있습니다.', model, custom, refresh);
     if (['key', 'oauth-key', 'local'].includes(current.kind)) {
       const diagnostic = el('p', 'small-muted'); diagnostic.setAttribute('role', 'status');
-      const test = action('실제 응답 테스트', async () => {
-        test.disabled = true; diagnostic.textContent = '모델에 테스트 요청을 보내고 있습니다…';
+      const supported = current.id !== 'cloudflare';
+      let testing = false;
+      const runTest = async extended => {
+        if (testing) return;
+        testing = true; test.disabled = true; advanced.disabled = true;
         try {
-          const result = await api.invoke('ai:test-connection', { provider: current.id, model: model.value === '__custom' ? custom.value.trim() : model.value });
-          diagnostic.textContent = `응답 정상 · ${result.model} · ${(result.elapsedMs / 1000).toFixed(1)}초`;
+          if (extended && !await confirmAction('모델 도구 호환성을 검사할까요?', '검사', {
+            detail: '합성 데이터로 최대 3회의 모델 요청을 실행합니다. API 사용량 또는 비용이 발생할 수 있습니다.'
+          })) return;
+          assertContext();
+          diagnostic.textContent = '모델에 테스트 요청을 보내고 있습니다…';
+          const result = await api.invoke('ai:test-connection', { provider: current.id,
+            model: model.value === '__custom' ? custom.value.trim() : model.value, settingsContext,
+            ...(extended ? { diagnostic: 'native-round-trip', confirmAdditionalRequests: true } : {}) });
+          if (!sameContext()) return;
+          diagnostic.textContent = extended
+            ? (result.diagnostic.checksPassed ? '검사 통과' : '일부 검사 실패') + ' · ' + result.model + ' · ' +
+              result.diagnostic.results.map(row => (row.kind === 'structured' ? '구조화 응답' : '도구 왕복') + ': ' +
+                ({ passed: '통과', failed: '실패', skipped: '생략', 'invalid-response': '응답 불일치', 'unsupported-by-adapter': '연결 방식 미지원' }[row.status] || '확인 불가') +
+                (row.reason ? ' (' + ({ 'budget-limit': '추정 비용 한도', 'request-limit': '요청량 한도', 'policy-blocked': '실행 정책 제한', timeout: '응답 시간 초과', 'tool-unsupported': '도구 호출 미지원', 'invalid-output': '불완전한 응답', 'connection-or-provider': '연결 또는 공급자 오류' }[row.reason] || '원인 확인 필요') + ')' : '')).join(' / ')
+            : '응답 정상 · ' + result.model + ' · ' + (result.elapsedMs / 1000).toFixed(1) + '초';
         } catch (error) { diagnostic.textContent = strip(error.message); }
-        finally { test.disabled = !current.loggedIn; }
-      }, 'button subtle compact');
+        finally { testing = false; test.disabled = !current.loggedIn; advanced.disabled = !current.loggedIn || !supported; }
+      };
+      const test = action('실제 응답 테스트', () => runTest(false), 'button subtle compact');
+      const advanced = action('도구 호환성 검사', () => runTest(true), 'button subtle compact');
       test.disabled = !current.loggedIn;
-      line('연결 진단', '모델 목록 조회와 실제 답변 가능 여부는 다릅니다. 테스트는 수업·개인 정보를 보내지 않으며 API 사용량이 발생할 수 있습니다.', test);
+      advanced.disabled = !current.loggedIn || !supported;
+      line('연결 진단', '모델 목록 조회와 실제 답변 가능 여부는 다릅니다. 합성 데이터만 사용하며 API 사용량이 발생할 수 있습니다.', test, advanced);
       prefs.append(diagnostic);
     }
     line('노력 레벨', effort.disabled ? '이 서비스는 모델의 기본 설정을 사용합니다.'
       : '높을수록 더 깊이 생각해 정확하지만 느리고 사용량이 늘어납니다. 학생 질문은 [중간]~[높음], 테스트·풀이 작성은 [높음]을 권장합니다.', effort);
+    const cliAccess = el('input'); cliAccess.type = 'checkbox'; cliAccess.checked = status.cliAccess?.blocked === true;
+    cliAccess.disabled = status.cliAccess?.hostBlocked === true;
+    cliAccess.addEventListener('change', async () => {
+      const next = cliAccess.checked;
+      try {
+        if (!next && !await confirmAction('외부 CLI 실행 제한을 해제할까요?', '해제', {
+          detail: '외부 CLI는 이 PC의 로그인 계정과 파일 접근 권한을 사용하며 OS 수준에서 격리되지 않습니다.', warning: true
+        })) { cliAccess.checked = true; return; }
+        await apply({ disableCli: next });
+      } catch (error) { cliAccess.checked = !next; onError(error); }
+    });
+    line('외부 CLI 실행 차단', status.cliAccess?.hostBlocked ? '호스트 정책에 의해 차단되었으며 설정에서 해제할 수 없습니다.'
+      : '공용 PC 등에서 외부 CLI를 사용하지 않으려면 활성화하세요. 실행 중인 요청을 취소하는 기능은 아닙니다.', cliAccess);
+    prefs.append(renderCostSettings({ status, apply: async change => {
+      assertContext();
+      const next = await api.invoke('ai:preferences', { ...change, settingsContext });
+      assertContext();
+      if (next.settingsContext !== settingsContext) throw new Error('사용자가 변경되었습니다. 설정을 다시 열어 주세요.');
+      paint(next);
+    }, refresh: async () => {
+      assertContext();
+      const next = await api.invoke('ai:status');
+      assertContext();
+      if (next.settingsContext !== settingsContext) throw new Error('사용자가 변경되었습니다. 설정을 다시 열어 주세요.');
+      return next;
+    }, onError }));
     prefs.append(el('p', 'small-muted', role === 'student'
       ? '선생님은 AI 질문을 허용할지만 정하고, 어떤 AI·모델을 쓸지는 내가 고릅니다. [AI에게 질문] 창에서도 바꿀 수 있고, 마지막으로 고른 것을 기억합니다.'
       : 'AI·모델·노력 레벨은 문제에 저장되지 않는 나만의 설정입니다. 클리오 AI에서도 쓸 때마다 바꿀 수 있고, 마지막으로 고른 것을 기억합니다. 학생은 자기 계정으로 각자 고릅니다.'));

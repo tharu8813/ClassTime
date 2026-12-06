@@ -1,17 +1,27 @@
 'use strict';
 
+const { requestUsage, TURN_LIMITS } = require('./context.cjs');
+const { protectRequest, redactCredentials } = require('./request-privacy.cjs');
 const IDLE_TIMEOUT_MS = 180_000;
 const GEMINI_IDLE_MS = 90_000;
 const GEMINI_TOTAL_MS = 240_000;
 const { PROVIDERS, safeDiagnostic } = require('./providers.cjs');
 
 async function runModel(service, target, request) {
+  request = protectRequest(request);
+  // All single-call paths, including quick authoring and diagnostics, share this ceiling.
+  if (requestUsage(request).used > TURN_LIMITS.maxInputTokens) {
+    throw Object.assign(new Error('AI 요청 입력량 한도를 초과했습니다. 요청 범위를 줄여 주세요.'), { code: 'AI_TURN_LIMIT' });
+  }
+  if (request.maxTokens !== undefined && (!Number.isSafeInteger(request.maxTokens) || request.maxTokens < 1 || request.maxTokens > 32000)) {
+    throw Object.assign(new Error('AI 출력 토큰 설정이 올바르지 않습니다.'), { code: 'AI_TURN_LIMIT' });
+  }
   const idle = new AbortController();
   const signal = request.signal ? AbortSignal.any([request.signal, idle.signal]) : idle.signal;
   signal.throwIfAborted();
   const { onText, onStreamStart, onWait } = request;
   const gemini = target.provider === 'gemini';
-  const online = ['key', 'oauth-key'].includes(PROVIDERS[target.provider]?.kind);
+  const online = ['key', 'oauth-key'].includes(PROVIDERS[target.provider]?.kind) || target.provider === 'chatgpt';
   const idleMs = online ? GEMINI_IDLE_MS : IDLE_TIMEOUT_MS;
   let timer, totalTimer, waitTimer, onAbort, active = true, received = false, streamed = false;
   const started = Date.now();
@@ -38,7 +48,8 @@ async function runModel(service, target, request) {
     onText(text);
   });
   restartTimer();
-  if (online) totalTimer = setTimeout(() => timeout('AI 요청이 전체 제한 시간 4분을 초과했습니다.', 'REQUEST_TIMEOUT'), GEMINI_TOTAL_MS);
+  const totalMs = online ? GEMINI_TOTAL_MS : 600_000;
+  totalTimer = setTimeout(() => timeout('AI 요청이 전체 제한 시간을 초과했습니다.', 'REQUEST_TIMEOUT'), totalMs);
   if (onWait && (online || target.provider === 'ollama')) waitTimer = setTimeout(wait, 15000);
   try {
     // A provider may ignore the signal or fail synchronously while the abort promise is being created.
@@ -49,13 +60,17 @@ async function runModel(service, target, request) {
         if (!online) restartTimer();
         onStreamStart?.();
       }) }))();
-    return await Promise.race([aborted, response]);
+    const result = await Promise.race([aborted, response]);
+    signal.throwIfAborted();
+    return result;
   } catch (error) {
     if (request.signal?.aborted || error?.name === 'AbortError' || error?.message === 'AI 요청을 취소했습니다.') throw new DOMException('AI 요청을 취소했습니다.', 'AbortError');
     if (!target.provider) throw error;
     // Provider-specific errors are already redacted; retain two concise lines at most.
-    const detail = String(error?.message || error).split('\n').slice(0, 2).map(line => safeDiagnostic(line)).join('\n');
-    throw new Error(`${label} · 답변 생성 실패${idle.signal.aborted ? ` [${error.code || 'TIMEOUT'}]` : ''}\n${detail}`);
+    const detail = redactCredentials(String(error?.message || error)).split('\n').slice(0, 2).map(line => safeDiagnostic(line)).join('\n');
+    const wrapped = new Error(`${label} · 답변 생성 실패${idle.signal.aborted ? ` [${error.code || 'TIMEOUT'}]` : ''}\n${detail}`);
+    if (typeof error?.code === 'string' && /^[A-Z0-9_]{1,64}$/.test(error.code)) wrapped.code = error.code;
+    throw wrapped;
   } finally {
     active = false;
     clearTimeout(timer); clearTimeout(totalTimer); clearTimeout(waitTimer);

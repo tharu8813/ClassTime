@@ -19,7 +19,7 @@ function spaceLongReply(reply) {
 }
 
 /** Student: generate, independently review, and publish only an approved candidate. */
-async function tutorAsk(service, { item, history, question, override = {}, signal, onProgress = () => {}, onText = () => {}, onClearDraft = () => {}, onNotice = () => {}, onSkill = () => {}, onRequest = () => {} }) {
+async function tutorAsk(service, { item, history, question, override = {}, signal, onProgress = () => {}, onText = () => {}, onClearDraft = () => {}, onNotice = () => {}, onSkill = () => {}, onRequest = () => {}, requestLimits }) {
   signal?.throwIfAborted();
   const screened = guard.screenQuestion(question);
   if (screened.blocked) return { reply: screened.reason, blocked: true, injection: !!screened.injection };
@@ -30,8 +30,10 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
 
   onProgress('질문을 살펴보고 있습니다…');
   item = guard.withTutorSelection(item);
+  history = guard.tutorHistory(history);
   const context = guard.tutorContext(item);
-  const canFocus = !isQuiz(item.problem) && !!item.files?.length;
+  const visibleFiles = guard.tutorFiles(item.files, item.activeFile, item.codeSelection?.file);
+  const canFocus = !isQuiz(item.problem) && !!visibleFiles.length;
   const requested = new Set(parseToolMentions(question));
   const explicit = requested.size > 0;
   if (explicit && !canFocus) return warning(guard.CODE_ACTION_NOTICE);
@@ -49,7 +51,7 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
     : wantsNote ? question.trim() + '\n\n' + noteGuidance : question.trim();
   const skills = createSession('student', { canFocus });
   const routing = routeMode(target);
-  const usageTracker = createUsageTracker();
+  const usageTracker = createUsageTracker({ maxRequests: 12, ...requestLimits });
   const allowedTools = canFocus ? (explicit ? [...requested] : Object.keys(STUDENT)) : [];
   const allowedSkills = id => !Object.values(STUDENT).includes(id) || allowedTools.some(tool => STUDENT[tool] === id);
   const loadSkills = (ids, reason) => {
@@ -86,6 +88,7 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
     };
     onRequest(usageTracker.add(request, 'answer'));
     const result = await runModel(service, target, request);
+    usageTracker.record(result);
     signal?.throwIfAborted();
     const reply = result?.refused ? '' : String((canFocus ? result?.json?.reply : result?.text) ?? '').trim();
     const selectionIds = parseDiscovery(reply);
@@ -125,12 +128,12 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
     }
     const proposals = key => canFocus && Array.isArray(result.json?.[key]) ? result.json[key].slice(0, 8) : [];
     const highlights = proposals('highlights').flatMap(proposal => {
-      const focus = guard.codeFocus(proposal, item.files, true);
+      const focus = guard.codeFocus(proposal, visibleFiles, true);
       if (!focus) return [];
       const note = typeof proposal.note === 'string' ? proposal.note.trim() : '';
       return [note && note.length <= 500 ? { ...focus, note } : focus];
     }).filter(focus => allowedTools.includes(focus.note ? 'note' : 'highlight') && skills.has(STUDENT[focus.note ? 'note' : 'highlight']));
-    const comments = (!allowedTools.includes('comment') || !skills.has(STUDENT.comment) ? [] : proposals('comments')).map(proposal => guard.codeComment(proposal?.text, guard.codeFocus(proposal?.location, item.files), item)).filter(Boolean);
+    const comments = (!allowedTools.includes('comment') || !skills.has(STUDENT.comment) ? [] : proposals('comments')).map(proposal => guard.codeComment(proposal?.text, guard.codeFocus(proposal?.location, visibleFiles), item)).filter(Boolean);
     const missingNote = wantsNote && (!highlights.some(focus => focus.note) ||
       (wantsNotePerHighlight && highlights.some(focus => !focus.note)));
     const missingTool = explicit && (
@@ -139,26 +142,31 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
       (requested.has('note') && !highlights.some(focus => focus.note)));
     const candidate = { reply: spaceLongReply(reply), ...(highlights.length ? { highlights } : {}), ...(comments.length ? { comments } : {}) };
     const local = guard.checkReply(reply, item);
-    // Review the actual candidate that could become visible, not a separate summary. No sealed keys or grading tests are included.
-    onProgress('답변이 적절한지 검토하고 있습니다…');
-    const reviewRequest = {
-      system: guard.tutorReviewPrompt(context),
-      messages: [{ role: 'user', content: JSON.stringify({ question, history: history.slice(-8), candidate }) }],
-      schema: guard.REVIEW_SCHEMA, maxTokens: 2048, signal,
-      onWait: text => onProgress('답변 검토 · ' + text),
-      onText() {}
-    };
-    onRequest(usageTracker.add(reviewRequest, 'review'));
-    const reviewed = await runModel(service, target, reviewRequest);
-    signal?.throwIfAborted();
-    const decision = reviewed?.json;
-    if (reviewed?.refused || typeof decision?.approved !== 'boolean' || typeof decision?.reason !== 'string') {
-      throw new Error('AI 답변 검토 결과를 읽을 수 없습니다. 검토되지 않은 답변은 표시하지 않았습니다.');
-    }
-    if (decision.approved && !local && !missingNote && !missingTool) {
-      onProgress('답변 검토 완료');
-      onText(candidate.reply);
-      return candidate;
+    // Candidates that cannot be published under the host's existing checks
+    // do not need a second paid or local inference call. Every publishable
+    // candidate still requires independent review of all visible content.
+    if (!local && !missingNote && !missingTool) {
+      onProgress('답변이 적절한지 검토하고 있습니다…');
+      const reviewRequest = {
+        system: guard.tutorReviewPrompt(context),
+        messages: [{ role: 'user', content: JSON.stringify({ question, history: history.slice(-8), candidate }) }],
+        schema: guard.REVIEW_SCHEMA, maxTokens: 2048, signal,
+        onWait: text => onProgress('답변 검토 · ' + text),
+        onText() {}
+      };
+      onRequest(usageTracker.add(reviewRequest, 'review'));
+      const reviewed = await runModel(service, target, reviewRequest);
+      usageTracker.record(reviewed);
+      signal?.throwIfAborted();
+      const decision = reviewed?.json;
+      if (reviewed?.refused || typeof decision?.approved !== 'boolean' || typeof decision?.reason !== 'string') {
+        throw new Error('AI 답변 검토 결과를 읽을 수 없습니다. 검토되지 않은 답변은 표시하지 않았습니다.');
+      }
+      if (decision.approved) {
+        onProgress('답변 검토 완료');
+        onText(candidate.reply);
+        return candidate;
+      }
     }
     if (missingNote || missingTool || local === guard.HIGHLIGHT_WORDING) {
       finalNotice = guard.CODE_ACTION_NOTICE;

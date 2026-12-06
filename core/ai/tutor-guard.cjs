@@ -12,12 +12,13 @@
 //      checkReply() additionally blocks unambiguous direct quiz answers locally without transmitting answer keys.
 
 const { createHash } = require('node:crypto');
+const { redactCredentials } = require('./request-privacy.cjs');
 const { createSession } = require('./skill-engine.cjs');
 const { scanText } = require('../ai-guard.cjs');
 const { isQuiz, normalizeAnswer } = require('../quiz.cjs');
 const { LANGUAGES } = require('../course-v2.cjs');
 
-const LIMITS = Object.freeze({ question: 2000, code: 12_000 });
+const LIMITS = Object.freeze({ question: 2000, code: 12_000, files: 20, fileContext: 36_000, history: 12_000 });
 // Shown only after the candidate fails review and bounded regeneration.
 const ANSWER_NOTICE = 'answer-seeking';
 const NO_REPLY_NOTICE = 'no-reply';
@@ -43,11 +44,22 @@ function screenQuestion(text) {
 // Lines of the student's code that read like instructions to an AI are replaced before the code is sent.
 function cleanCode(code) {
   const text = String(code ?? '').slice(0, LIMITS.code);
-  const flagged = new Set(scanText(text).map(finding => finding.line));
-  if (!flagged.size) return text;
-  return text.split(/\r?\n/).map((line, index) => flagged.has(index + 1) ? '// [ClassTime: AI에게 보내는 지시문으로 보여 제외한 줄]' : line).join('\n');
+  const findings = scanText(text);
+  const flagged = new Set(findings.map(finding => finding.line));
+  // scanText intentionally caps findings; scan each line individually if that cap was reached.
+  // Otherwise a long series of malicious comments could hide later flagged lines.
+  return text.split(/\r?\n/).map((line, index) => flagged.has(index + 1) || (findings.length >= 50 && scanText(line).length)
+    ? '// [ClassTime: AI에게 보내는 지시문으로 보여 제외한 줄]' : line).join('\n');
 }
-const fence = (body, tag) => `<${tag}>\n${String(body ?? '').replaceAll(`</${tag}>`, `<\\/${tag}>`)}\n</${tag}>`;
+// Reserved delimiters are application structure, never content supplied by
+// a lesson or student. Escape nested delimiters without changing line count.
+const reservedTag = /<\/?(?:student_file|student_code_selection|student_answer|active_file|problem_description|learning_objectives|teacher_hint|choices|blank_template|example_\d+|problem_title)(?=[\s/>])[^>\r\n]*>/gi;
+const dataText = body => String(body ?? '').replace(reservedTag, tag => tag.replace(/</g, '&lt;').replace(/>/g, '&gt;'));
+function fence(body, tag) {
+  const data = dataText(String(body ?? '').slice(0, LIMITS.code));
+  const clipped = data.length > LIMITS.code || String(body ?? '').length > LIMITS.code;
+  return '<' + tag + '>\n' + data.slice(0, LIMITS.code) + (clipped ? '\n[ClassTime: 일부 내용 생략]' : '') + '\n</' + tag + '>';
+}
 
 function withTutorSelection(item) {
   const { codeSelection } = item;
@@ -71,8 +83,10 @@ function withTutorSelection(item) {
   const block = source.slice(from, until < 0 ? undefined : until).slice(0, LIMITS.code);
   const original = block.split('\n'), safe = cleanCode(block).split('\n');
   const selected = source.slice(start, selectedEnd);
+  const sourceLines = source.split('\n'), redactedLines = redactCredentials(source).split('\n');
+  const firstLine = source.slice(0, from).split('\n').length - 1;
   const lines = selected.split('\n').map((line, index) =>
-    safe[index] === original[index] && safe[index] !== undefined ? line : '// [ClassTime: 제외한 줄]');
+    safe[index] === original[index] && safe[index] !== undefined && sourceLines[firstLine + index] === redactedLines[firstLine + index] ? line : '// [ClassTime: 제외한 줄]');
   const startLine = source.slice(0, from).split('\n').length;
   const endLine = startLine + lines.length - 1 - Number(lines.at(-1) === '');
   const label = startLine === endLine ? `${startLine}줄` : `${startLine}~${endLine}줄`;
@@ -83,10 +97,55 @@ function withTutorSelection(item) {
  * The problem as the tutor may see it: what the student sees on screen, minus anything that gives the answer away.
  * No grading tests, no sealed quiz keys, no teacher notes. Files and answers are the student's current work.
  */
-function tutorContext({ problem, settings, files = [], answerValues = [], activeFile, selectedCode }) {
+// Select the same bounded file snapshots for both the outbound prompt and
+// validation of editor actions. Explicit selection and the active file have priority.
+function tutorFiles(files, activeFile, selectionFile) {
+  const candidates = Array.isArray(files) ? files : [];
+  const priority = [selectionFile, activeFile].filter(path => typeof path === 'string');
+  const ordered = [...priority.map(path => candidates.find(file => file?.path === path)), ...candidates];
+  const seen = new Set(), chosen = [];
+  let remaining = LIMITS.fileContext;
+  for (const file of ordered) {
+    if (!file || typeof file.path !== 'string' || typeof file.content !== 'string' || seen.has(file.path)) continue;
+    if (chosen.length >= LIMITS.files || remaining < 200) break;
+    seen.add(file.path);
+    const overhead = file.path.length + 100;
+    const available = Math.min(LIMITS.code, remaining - overhead);
+    if (available <= 0) continue;
+    let content = file.content.replace(/\r\n?/g, '\n');
+    if (content.length > available) {
+      const end = content.lastIndexOf('\n', available - 1);
+      if (end < 0) continue; // a partial source line must never authorize a code edit
+      content = content.slice(0, end);
+    }
+    const cost = overhead + dataText(cleanCode(content)).length;
+    if (cost > remaining) continue;
+    chosen.push({ ...file, content });
+    remaining -= cost;
+  }
+  return chosen;
+}
+
+function tutorHistory(history) {
+  const kept = [];
+  let remaining = LIMITS.history;
+  const list = Array.isArray(history) ? history : [];
+  for (let i = list.length - 1; i >= 0 && kept.length < 8 && remaining > 0; i--) {
+    const item = list[i];
+    if (!['user', 'assistant'].includes(item?.role) || typeof item.content !== 'string') continue;
+    // Do not relay forged role markers or instructions from prior turns.
+    const content = cleanCode(item.content);
+    if (content.length > remaining) break;
+    kept.unshift({ role: item.role, content });
+    remaining -= content.length + 20;
+  }
+  return kept;
+}
+
+function tutorContext({ problem, settings, files = [], answerValues = [], activeFile, selectedCode, codeSelection }) {
   const quiz = isQuiz(problem);
   const language = quiz ? null : (LANGUAGES[settings?.language]?.label || settings?.language || '');
-  const parts = [`제목: ${problem.title}`, `유형: ${quiz ? { choice: '객관식', blank: '빈칸 채우기', short: '단답형', theory: '이론' }[problem.type] : `${language} 코딩 문제`}`];
+  const parts = [fence(problem.title, 'problem_title'), `유형: ${quiz ? { choice: '객관식', blank: '빈칸 채우기', short: '단답형', theory: '이론' }[problem.type] : `${language} 코딩 문제`}`];
   parts.push(fence(problem.description, 'problem_description'));
   if (problem.learningObjectives) parts.push(fence(problem.learningObjectives, 'learning_objectives'));
   for (const [index, example] of (problem.examples || []).slice(0, 10).entries()) {
@@ -101,12 +160,14 @@ function tutorContext({ problem, settings, files = [], answerValues = [], active
       : answerValues.slice(0, problem.type === 'blank' ? problem.quiz.template.split('{{}}').length - 1 : 1);
     parts.push(fence(JSON.stringify(values.map(value => cleanCode(value))), 'student_answer'));
   }
-  if (!quiz && files.slice(0, 20).some(file => file.path === activeFile)) parts.push(fence(activeFile, 'active_file'));
+  const visible = quiz ? [] : tutorFiles(files, activeFile, codeSelection?.file);
+  if (!quiz && visible.some(file => file.path === activeFile)) parts.push(fence(activeFile, 'active_file'));
   if (!quiz && selectedCode) parts.push(fence(selectedCode, 'student_code_selection'));
-  if (!quiz) for (const file of files.slice(0, 20)) {
-    const body = cleanCode(file.content).replaceAll('</student_file>', '<\\/student_file>');
+  if (!quiz) for (const file of visible) {
+    const body = dataText(cleanCode(file.content));
     parts.push(`<student_file path="${String(file.path).replace(/["<>\r\n]/g, '')}"${file.readOnly ? ' readonly="true"' : ''}>\n${body}\n</student_file>`);
   }
+  if (!quiz && (visible.length < files.length || visible.some(file => file.content.length < String(files.find(original => original.path === file.path)?.content ?? '').replace(/\r\n?/g, '\n').length))) parts.push('일부 파일 또는 코드가 문맥 제한으로 생략되었습니다. 보이지 않는 코드는 추측하지 마세요.');
   return parts.join('\n\n');
 }
 
@@ -258,10 +319,11 @@ function codeFocus(location, files, wholeLines = false) {
   if (!location || typeof location.file !== 'string') return null;
   const { file, startLine } = location;
   const endLine = wholeLines ? (location.endLine || startLine) : location.endLine;
-  const current = files.slice(0, 20).find(candidate => candidate.path === file);
+  const current = files.find(candidate => candidate.path === file);
   if (!current || ![startLine, endLine].every(Number.isSafeInteger)) return null;
   const original = String(current.content ?? '').split(/\r\n?|\n/);
   const shown = cleanCode(current.content).split(/\r\n?|\n/);
+  const redacted = redactCredentials(String(current.content ?? '')).split(/\r\n?|\n/);
   if (startLine < 1 || endLine < startLine || endLine >= startLine + 5 || endLine > original.length) return null;
   let startColumn = wholeLines ? 1 : location.startColumn;
   let endColumn = wholeLines ? original[endLine - 1].length + 1 : location.endColumn;
@@ -277,7 +339,7 @@ function codeFocus(location, files, wholeLines = false) {
   if (startColumn < 1 || endColumn < 1 || startColumn > original[startLine - 1].length + 1 ||
       endColumn > original[endLine - 1].length + 1 || (startLine === endLine && endColumn <= startColumn)) return null;
   const lines = original.slice(startLine - 1, endLine);
-  if (lines.some((line, index) => line !== shown[startLine - 1 + index])) return null;
+  if (lines.some((line, index) => line !== shown[startLine - 1 + index] || line !== redacted[startLine - 1 + index] || dataText(line) !== line)) return null;
   lines[lines.length - 1] = lines.at(-1).slice(0, endColumn - 1);
   lines[0] = lines[0].slice(startColumn - 1);
   const source = lines.join('\n');
@@ -293,4 +355,4 @@ function codeComment(text, focus, item) {
 
 module.exports = { LIMITS, ANSWER_NOTICE, NO_REPLY_NOTICE, REVIEW_NOTICE, CODE_ACTION_NOTICE, ANSWER_ONLY, NO_REPLY, HIGHLIGHT_WORDING,
   CODE_REPLY_SCHEMA, codeFocus, codeComment, screenQuestion, cleanCode, tutorContext, withTutorSelection,
-  studentProblemSummary, tutorSystemPrompt, tutorReviewPrompt, REVIEW_SCHEMA, checkReply, correctChoices, phrases };
+  studentProblemSummary, tutorSystemPrompt, tutorReviewPrompt, REVIEW_SCHEMA, checkReply, correctChoices, phrases, tutorFiles, tutorHistory };
