@@ -43,12 +43,14 @@ export function projectTree(files, folders = [], language = 'java') {
 // Do not key by the shared sidebar host: switching problems must not inherit a search.
 const treePreferences = new WeakMap();
 const paneScrollListeners = new WeakMap();
+const hostKeys = new WeakMap();
 export function createProjectTree(host, { title, language, files, folders, onFile, onFolder = () => {}, selectedFolder = '', folderOpen, operations }) {
   const key = folderOpen || files;
   let preference = treePreferences.get(key);
   if (!preference) { preference = { search: '', scrollTop: 0 }; treePreferences.set(key, preference); }
   folderOpen ||= new Map();
-  const oldFocus = host.contains?.(document.activeElement) ? document.activeElement : null;
+  const oldFocus = hostKeys.get(host) === key && host.contains?.(document.activeElement) ? document.activeElement : null;
+  hostKeys.set(host, key);
   const focusKey = oldFocus?.classList?.contains('project-search-input') ? 'search' : oldFocus?._projectFocusKey;
   const searchSelection = focusKey === 'search' ? [oldFocus.selectionStart, oldFocus.selectionEnd] : null;
   clear(host);
@@ -214,13 +216,17 @@ export function createProjectTree(host, { title, language, files, folders, onFil
   });
   filter();
   // The sidebar body usually owns scrolling, while standalone trees can scroll themselves.
-  const pane = host.closest?.('.ide-view-body') || host.parentElement || host;
-  const priorListener = paneScrollListeners.get(pane);
-  if (priorListener) pane.removeEventListener('scroll', priorListener);
-  const recordScroll = () => { if (host.isConnected !== false) preference.scrollTop = pane.scrollTop || 0; };
-  paneScrollListeners.set(pane, recordScroll);
+  const pane = host.closest?.('.ide-sidebar-body') || host.parentElement || host;
+  const view = host.closest?.('[role="tabpanel"]');
+  paneScrollListeners.get(pane)?.();
+  const visible = () => host.isConnected !== false && !view?.hidden;
+  const recordScroll = () => { if (visible()) preference.scrollTop = pane.scrollTop || 0; };
+  const restoreScroll = () => { if (visible()) pane.scrollTop = preference.scrollTop; };
+  const observer = view && typeof globalThis.MutationObserver === 'function' ? new globalThis.MutationObserver(restoreScroll) : null;
+  observer?.observe(view, { attributes: true, attributeFilter: ['hidden'] });
+  paneScrollListeners.set(pane, () => { pane.removeEventListener('scroll', recordScroll); observer?.disconnect(); });
   pane.addEventListener('scroll', recordScroll);
-  pane.scrollTop = preference.scrollTop;
+  restoreScroll();
   if (focusKey) {
     const target = focusKey === 'search' ? search : navigationRows.find(entry => entry.row._projectFocusKey === focusKey && !entry.row.hidden && entry.lineage.every(branch => !branch.hidden && branch.open))?.row;
     target?.focus?.({ preventScroll: true });
