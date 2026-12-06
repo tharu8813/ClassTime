@@ -4,6 +4,7 @@ const cli = require('./cli.cjs');
 const { protectRequest } = require('./request-privacy.cjs');
 const { modelCapabilities, withUsage } = require('./model-contract.cjs');
 const { validateToolCalls } = require('./tool-call-contract.cjs');
+const { encodeToolTranscript } = require('./tool-transcript.cjs');
 // AI providers for ClassTime's optional AI features (docs/AI_ASSIST.md). Only the main process calls these: pages
 // never see credentials and never reach the network (electron/main.cjs configureOffline). Each call is user-started.
 //
@@ -261,7 +262,7 @@ async function anthropicComplete({ apiKey, model, system, messages, schema = nul
     ...(streaming ? { stream: true } : {}),
     ...anthropicTools(tools, toolChoice),
     system: schema ? `${system}\n\n${schemaInstruction(schema)}` : system,
-    messages: messages.map(message => ({ role: message.role === 'assistant' ? 'assistant' : 'user', content: String(message.content ?? '') }))
+    messages: tools?.length ? encodeToolTranscript(messages, tools, 'anthropic') : messages.map(message => ({ role: message.role === 'assistant' ? 'assistant' : 'user', content: String(message.content ?? '') }))
   };
   const controller = new AbortController();
   const requestSignal = AbortSignal.any([controller.signal, AbortSignal.timeout(10 * 60 * 1000), ...(signal ? [signal] : [])]);
@@ -329,9 +330,10 @@ async function complete({ provider, apiKey, accountId, model, effort = 'high', s
   if (!isProvider(provider)) throw new Error('지원하지 않는 AI 서비스입니다.');
   const info = PROVIDERS[provider];
   ({ system, messages } = protectRequest({ system, messages }));
-  if (tools?.length && modelCapabilities(provider, model).nativeToolCalling === 'unsupported-by-adapter') {
+  if ((tools?.length || messages?.some(message => message.role === 'tool' || message.toolCalls?.length)) && modelCapabilities(provider, model).nativeToolCalling === 'unsupported-by-adapter') {
     throw Object.assign(new Error('이 연결 방식에서는 네이티브 도구 호출이 지원되지 않습니다. Clio 구조화 응답을 사용하세요.'), { code: 'UNSUPPORTED_TOOL_CALLING' });
   }
+  if (!tools?.length && messages?.some(message => message.role === 'tool' || message.toolCalls?.length)) throw Object.assign(new Error('도구 결과에는 등록된 도구 목록이 필요합니다.'), { code: 'INVALID_TOOL_TRANSCRIPT' });
   if (info.kind === 'cli') {
     checkModel(model, provider); checkEffort(effort);
     try { return await (clients.cli || cli.complete)({ provider, model, effort, system, messages, schema, signal, onText }); }
@@ -346,6 +348,7 @@ async function complete({ provider, apiKey, accountId, model, effort = 'high', s
     if (provider === 'anthropic') {
       return await anthropicComplete({ apiKey, model, system, messages, schema, tools, toolChoice, maxTokens, signal, onText, fetchImpl: clients.fetch });
     }
+    if (tools?.length) messages = encodeToolTranscript(messages, tools, provider);
     const router = provider === 'openrouter';
     const localBase = provider === 'ollama' ? (baseURL || OLLAMA_DEFAULT_BASE) : baseURL;
     const client = clients[provider]?.(apiKey) || openaiClient(apiKey, provider, localBase);
@@ -406,7 +409,7 @@ async function complete({ provider, apiKey, accountId, model, effort = 'high', s
         if (choice?.finish_reason) finish = choice.finish_reason;
       }
       if (refused || finish === 'content_filter') return { text: '', json: null, model: modelName, refused: true, toolCalls: [] };
-      if (finish === 'length' && schema) throw new Error('AI 응답이 너무 길어 중간에 끊겼습니다. 요청을 더 작게 나누어 보세요.');
+      if (finish === 'length' && (schema || toolCalls.length)) throw new Error('AI 응답이 너무 길어 중간에 끊겼습니다. 요청을 더 작게 나누어 보세요.');
       toolCalls = toolCalls.filter(call => call?.name);
       if (tools?.length && toolCalls.length) toolCalls = validateToolCalls(toolCalls, tools);
       if (!buffer.trim() && !toolCalls.length) throw Object.assign(new Error(`답변 본문 없이 스트림이 종료되었습니다 (종료 사유: ${finish || '없음'}).`), { code: 'EMPTY_RESPONSE' });
@@ -416,7 +419,7 @@ async function complete({ provider, apiKey, accountId, model, effort = 'high', s
     const choice = response.choices?.[0];
     if (choice?.message?.refusal || choice?.finish_reason === 'content_filter') return { text: '', json: null, model: response.model, refused: true, toolCalls: [] };
     const text = visibleText(choice?.message?.content);
-    if (choice?.finish_reason === 'length' && schema) throw new Error('AI 응답이 너무 길어 중간에 끊겼습니다. 요청을 더 작게 나누어 보세요.');
+    if (choice?.finish_reason === 'length' && (schema || choice?.message?.tool_calls?.length)) throw new Error('AI 응답이 너무 길어 중간에 끊겼습니다. 요청을 더 작게 나누어 보세요.');
     let toolCalls = normalizeToolCalls(choice?.message?.tool_calls);
     if (tools?.length && toolCalls.length) toolCalls = validateToolCalls(toolCalls, tools);
     if (!text.trim() && !toolCalls.length) throw Object.assign(new Error(`답변 본문 없이 종료되었습니다 (종료 사유: ${choice?.finish_reason || '없음'}).`), { code: 'EMPTY_RESPONSE' });
