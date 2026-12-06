@@ -7,6 +7,8 @@ on:
       - 'electron/db-ipc.cjs'
       - 'tests/db-grading-session.test.cjs'
       - 'tests/helpers/db-integration-client.cjs'
+      - 'tests/helpers/localdb-powershell-worker.cjs'
+      - 'tests/db-integration-client.test.cjs'
       - 'tests/gui-grading.test.cjs'
       - 'core/external-ide/**'
       - '.github/workflows/phase5-db-integration.yml'

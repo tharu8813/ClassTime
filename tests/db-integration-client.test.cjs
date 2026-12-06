@@ -69,3 +69,38 @@ test('LocalDB CI transport accepts only the dedicated local pipe with integrated
   assert.throws(() => localDbPipePowerShell({ ...connection, integrated: false }, pipe, run), /Windows authentication/);
   assert.throws(() => localDbPipePowerShell({ ...connection, server: '(localdb)\\Other' }, pipe, run), /Dedicated disposable LocalDB/);
 });
+
+test('LocalDB worker serializes calls, reuses the host and does not replay failed requests', async () => {
+  const { EventEmitter } = require('node:events');
+  const { PassThrough } = require('node:stream');
+  const { createLocalDbWorker } = require('./helpers/localdb-powershell-worker.cjs');
+  const calls = [], children = [];
+  const spawnProcess = (_exe, args) => {
+    const child = new EventEmitter();
+    child.stdin = new PassThrough();
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.kill = () => { child.stdin.end(); return true; };
+    child.stdin.on('end', () => { child.stdout.end(); child.stderr.end(); child.emit('close', 0); });
+    child.stdin.on('data', data => {
+      const job = JSON.parse(data.toString());
+      calls.push(job.request);
+      setImmediate(() => child.stdout.write((job.request === 'bad' ? 'ERROR' : 'OK') + ' 1\n'));
+    });
+    const script = Buffer.from(args.at(-1), 'base64').toString('utf16le');
+    assert.match(script, /\[Console\]::ReadLine/);
+    assert.match(script, /WITH NO REVERT/);
+    assert.match(script, /\['Pooling'\] = \$false/);
+    children.push(child);
+    return child;
+  };
+  const worker = createLocalDbWorker(MSSQL_RUNNER, { spawnProcess, idleMs: 10, log() {} });
+  const invoke = request => worker({ CT_REQUEST: request, CT_RESULT: request + '.json', CT_CI_LOCALDB_PIPE: 'fixture' }, 1000);
+  const results = await Promise.all([invoke('first'), invoke('bad'), invoke('last')]);
+  assert.deepEqual(results.map(x => x.ok), [true, false, true]);
+  assert.deepEqual(calls, ['first', 'bad', 'last']);
+  assert.equal(children.length, 1);
+  await new Promise(resolve => setTimeout(resolve, 30));
+  assert.equal((await invoke('new-host')).ok, true);
+  assert.equal(children.length, 2);
+});

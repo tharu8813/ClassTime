@@ -33,12 +33,14 @@ function workerScript(runner) {
   ].join('\n');
 }
 
-function createLocalDbWorker(runner, { spawnProcess = spawn, idleMs = 3000, log = console.log } = {}) {
-  let current = null, tail = Promise.resolve();
+function createLocalDbWorker(runner, { spawnProcess = spawn, idleMs = 5000, log = console.log } = {}) {
+  let current = null, tail = Promise.resolve(), retirement = Promise.resolve();
   function close(worker, kill = false) {
+    if (worker.closing) return;
     if (current === worker) current = null;
     clearTimeout(worker.idle);
     worker.closing = true;
+    retirement = worker.closed;
     if (kill) worker.child.kill();
     else worker.child.stdin.end();
   }
@@ -51,7 +53,8 @@ function createLocalDbWorker(runner, { spawnProcess = spawn, idleMs = 3000, log 
       windowsHide: true, shell: false, stdio: ['pipe','pipe','pipe'],
       env: inheritedEnvironment(process.env, { login: true })
     });
-    const worker = { child, pending: null, closing: false, idle: null };
+    const closed = new Promise(resolve => child.once('close', resolve));
+    const worker = { child, closed, pending: null, closing: false, idle: null };
     current = worker;
     function fail(message) {
       if (worker.pending) worker.pending.finish({ ok: false, stdout: '', stderr: message });
@@ -77,6 +80,7 @@ function createLocalDbWorker(runner, { spawnProcess = spawn, idleMs = 3000, log 
     return worker;
   }
   async function invoke(env, timeout) {
+    await retirement;
     const worker = current && !current.closing ? current : start();
     clearTimeout(worker.idle);
     const result = await new Promise(resolve => {
