@@ -12,8 +12,10 @@ if (!dir) throw new Error('Missing smoke directory');
 const filename = path.join(dir, 'smoke.classworkspace');
 app.setPath('userData', dir);
 app.disableHardwareAcceleration();
-let win;
+let win, finished = false;
 function finish(report) {
+  if (finished) return;
+  finished = true;
   fs.writeFileSync(path.join(dir, 'report.json'), JSON.stringify(report), 'utf8');
   win?.destroy();
   app.exit(report.error ? 1 : 0);

@@ -19,7 +19,10 @@ const instrumented = {
 window.runGradebookSmoke = async () => {
   const host = document.getElementById('host'), controller = { show() {} };
   const ide = { settings: { activeView: 'dashboard' }, showView: id => controller.show(id) };
-  const tick = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const tick = () => new Promise((resolve, reject) => {
+    const deadline = setTimeout(() => reject(new Error('Electron frame callback unavailable')), 5000);
+    requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(deadline); resolve(); }));
+  });
   const waitFor = async predicate => {
     const limit = performance.now() + 10000;
     while (!predicate()) {
@@ -41,7 +44,9 @@ window.runGradebookSmoke = async () => {
   controller.show('submissions'); await tick();
   const firstPageCards = cards(), firstTabToFrameMs = performance.now() - tabStart;
   controller.show('students');
-  const firstStudent = [...visiblePage().querySelectorAll('tr')].find(row => row.textContent.includes('동명이인') && row.textContent.includes('1번'));
+  const search = visiblePage().querySelector('input[aria-label="학생 및 제출 검색"]');
+  search.value = '동명이인'; search.dispatchEvent(new Event('input'));
+  const firstStudent = [...visiblePage().querySelectorAll('tbody tr')].find(row => row.cells[0]?.textContent === '동명이인' && row.cells[3]?.textContent === '1');
   if (!firstStudent) throw new Error('Expected first student row not present');
   button('제출 보기', firstStudent).click();
   await waitFor(() => visiblePage()?.getAttribute('data-page') === 'submissions' && cards() === 5);
