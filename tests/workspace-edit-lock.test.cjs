@@ -41,3 +41,28 @@ test('같은 경로의 원본 파일을 다른 파일로 교체하면 기존 잠
   manager.acquire(filename);
   assert.ok(manager.assertOwned(filename));
 });
+
+test('새 파일 생성 전에 편집 잠금을 확보하고 실패 시 자신이 만든 파일만 정리한다', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-lock-create-'));
+  const filename = path.join(dir, 'teacher.classworkspace'), lock = filename + '.ct-edit-lock';
+  const manager = new WorkspaceEditLocks(), other = new WorkspaceEditLocks();
+  t.after(() => { manager.close(); other.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  fs.writeFileSync(lock, 'abandoned');
+  assert.throws(() => manager.create(filename, () => assert.fail('must not initialize')), { code: 'CLASSTIME_WORKSPACE_LOCKED' });
+  assert.equal(fs.existsSync(filename), false);
+  assert.equal(fs.readFileSync(lock, 'utf8'), 'abandoned');
+  fs.unlinkSync(lock);
+  assert.throws(() => manager.create(filename, target => {
+    fs.writeFileSync(target, 'partial');
+    assert.throws(() => other.acquire(target), { code: 'CLASSTIME_WORKSPACE_LOCKED' });
+    throw new Error('initialization failed');
+  }), /initialization failed/);
+  assert.equal(fs.existsSync(filename), false);
+  assert.equal(fs.existsSync(lock), false);
+  const created = manager.create(filename, target => { fs.writeFileSync(target, 'complete'); return 1; });
+  assert.equal(created.value, 1);
+  assert.equal(fs.readFileSync(filename, 'utf8'), 'complete');
+  assert.throws(() => other.create(filename, () => assert.fail('must not initialize')), { code: 'EEXIST' });
+  assert.equal(fs.readFileSync(filename, 'utf8'), 'complete');
+  manager.close();
+});

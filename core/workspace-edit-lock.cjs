@@ -33,6 +33,12 @@ class WorkspaceEditLocks {
       if (!owns(held) || held.identity !== identity) throw conflict(lock);
       return { target, fresh: false };
     }
+    this.reserve(target, identity);
+    return { target, fresh: true };
+  }
+  reserve(target, identity) {
+    const key = keyOf(target), lock = target + '.ct-edit-lock';
+    if (this.leases.has(key)) throw conflict(lock);
     const token = randomUUID();
     let fd;
     try { fd = fs.openSync(lock, 'wx', 0o600); }
@@ -45,8 +51,39 @@ class WorkspaceEditLocks {
       throw error;
     }
     fs.closeSync(fd);
-    this.leases.set(key, { target, lock, token, identity });
-    return { target, fresh: true };
+    const lease = { target, lock, token, identity };
+    this.leases.set(key, lease);
+    return lease;
+  }
+  create(filename, initialize) {
+    // Reserve the canonical destination before making a file visible. Failed initialization
+    // must not delete an unrelated replacement, and stale locks must not leave empty files.
+    const resolved = path.resolve(filename);
+    const target = path.join(fs.realpathSync.native(path.dirname(resolved)), path.basename(resolved));
+    try {
+      fs.lstatSync(target);
+      throw Object.assign(new Error('이미 존재하는 워크스페이스입니다.'), { code: 'EEXIST' });
+    } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    const lease = this.reserve(target, null);
+    let fd, created = false;
+    try {
+      fd = fs.openSync(target, 'wx', 0o600);
+      const stat = fs.fstatSync(fd, { bigint: true });
+      lease.identity = [stat.dev, stat.ino, stat.birthtimeNs].join(':');
+      created = true;
+      fs.closeSync(fd); fd = undefined;
+      this.assertOwned(target);
+      const value = initialize(target);
+      this.assertOwned(target);
+      return { target, value };
+    } catch (error) {
+      try { if (fd !== undefined) fs.closeSync(fd); } catch {}
+      if (created) {
+        try { this.assertOwned(target); fs.unlinkSync(target); } catch { /* never delete a replacement */ }
+      }
+      this.release(target);
+      throw error;
+    }
   }
   assertOwned(filename) {
     const { target, identity } = canonicalFile(filename), lease = this.leases.get(keyOf(target));

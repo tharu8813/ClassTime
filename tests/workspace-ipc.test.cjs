@@ -288,3 +288,27 @@ test('열기 실패 시 잠금을 해제하고 기존 열린 워크스페이스�
   await assert.rejects(fs.access(broken + '.ct-edit-lock'), { code: 'ENOENT' });
   assert.equal(handlers.get('workspace:history')()[0].revision, saved.revision);
 });
+
+test('생성 실패 후 기존 워크스페이스가 유지되고 잠금 때문에 빈 파일이 생기지 않는다', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-create-locked-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const first = path.join(dir, 'first.classworkspace'), next = path.join(dir, 'next.classworkspace');
+  const handlers = new Map();
+  let selected = first;
+  const api = registerWorkspaceHandlers({ handle: (key, fn) => handlers.set(key, fn) }, {
+    showSaveDialog: async () => ({ canceled: false, filePath: selected })
+  }, undefined, path.join(dir, 'app'));
+  t.after(() => api.close());
+  const invoke = (channel, payload) => handlers.get(channel)(null, payload);
+  const saved = await invoke('workspace:create');
+  selected = next;
+  await fs.writeFile(next + '.ct-edit-lock', 'stale');
+  await assert.rejects(invoke('workspace:create'), { code: 'CLASSTIME_WORKSPACE_LOCKED' });
+  await assert.rejects(fs.stat(next), { code: 'ENOENT' });
+  assert.equal(await fs.readFile(next + '.ct-edit-lock', 'utf8'), 'stale');
+  assert.equal(invoke('workspace:history')[0].revision, saved.revision);
+  await fs.unlink(next + '.ct-edit-lock');
+  const created = await invoke('workspace:create');
+  assert.notEqual(created.workspace.id, saved.workspace.id);
+  api.close();
+});

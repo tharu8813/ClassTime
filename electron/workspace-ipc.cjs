@@ -129,25 +129,14 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
       workspace.settings = normalizeSettings(draft?.settings);
       const target = draft == null ? await chooseCreationPath() : selection.target;
       if (!target) return null;
-      // Never overwrite a workspace (even after the system save dialog's overwrite prompt).
-      const handle = await fs.open(target, 'wx');
-      await handle.close();
-      let acquired;
-      try {
-        acquired = editLocks.acquire(target);
-        const store = new WorkspaceStore(acquired.target, { create: true });
-        let saved;
-        try { saved = store.save(workspace, 0, 'create'); } finally { store.close(); }
-        if (draft != null && creationPath === selection) creationPath = null;
-        filename = acquired.target;
-        lastBackup = 0; return remember(maintain(saved));
-      } catch (error) {
-        if (acquired?.fresh) {
-          editLocks.release(acquired.target);
-          await fs.unlink(target).catch(() => {});
-        }
-        throw error;
-      }
+      // Reserve the edit lock before creating the new file. Never overwrite a workspace.
+      const created = editLocks.create(target, canonical => {
+        const store = new WorkspaceStore(canonical, { create: true });
+        try { return store.save(workspace, 0, 'create'); } finally { store.close(); }
+      });
+      if (draft != null && creationPath === selection) creationPath = null;
+      filename = created.target;
+      lastBackup = 0; return remember(maintain(created.value));
     } finally { opening = false; }
   });
   async function chooseWorkspace(title) {
