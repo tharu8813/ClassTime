@@ -71,7 +71,7 @@ function unexpectedToolEvent(provider, event) {
 // created only for the real spawned child, never for injected test processes.
 function stopChild(child, platform, { processGroup = false } = {}) {
   const direct = () => { try { child.kill('SIGKILL'); } catch { /* already exited */ } };
-  if (platform === 'win32' && child.pid) {
+  if (platform === 'win32' && Number.isSafeInteger(child.pid) && child.pid > 1) {
     return new Promise(resolve => {
       let killer, timer, done = false;
       const finish = fallback => {
@@ -99,7 +99,7 @@ async function complete({ provider, model, effort, system, messages, schema = nu
   ({ system, messages } = protectRequest({ system, messages }));
   const command = CLI[provider];
   if (!command) throw new Error('지원하지 않는 CLI입니다.');
-  if (!/^[\w][\w.:/-]{0,99}$/.test(model) || !['low', 'medium', 'high'].includes(effort)) throw new Error('CLI 모델 또는 추론 설정을 확인하세요.');
+  if (typeof model !== 'string' || !/^[\w][\w.:/-]{0,99}$/.test(model) || !['low', 'medium', 'high'].includes(effort)) throw new Error('CLI 모델 또는 추론 설정을 확인하세요.');
   signal?.throwIfAborted();
   const workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'classtime-ai-cli-'));
   let termination = null;
@@ -153,8 +153,11 @@ async function complete({ provider, model, effort, system, messages, schema = nu
       const emit = text => {
         if (settled || signal?.aborted || typeof text !== 'string' || !text || text === latestText) return;
         latestText = text;
-        if (typeof onText === 'function') onText(text);
+        if (typeof onText === 'function') {
+          try { onText(text); } catch { failProcess(new Error('CLI 응답을 처리할 수 없습니다.')); }
+        }
       };
+      const failProcess = error => { terminate(); finish(error); };
       const consume = line => {
         if (settled || signal?.aborted || !line.trim()) return;
         let event;
@@ -171,7 +174,13 @@ async function complete({ provider, model, effort, system, messages, schema = nu
         if (event?.type === 'turn.completed' && event.usage) usage = event.usage;
         if (provider === 'claude-code-cli' && event?.type === 'result' && event.usage) usage = event.usage;
         if (!event || typeof event !== 'object') return;
-        const text = textFromEvent(provider, event);
+        if (event.type === 'error' || event.type === 'turn.failed' || event.is_error === true || event.status === 'error' || event.status === 'failed') {
+          failProcess(new Error(`${command.label}에서 실패 응답을 반환했습니다. CLI 상태를 확인하세요.`));
+          return;
+        }
+        let text;
+        try { text = textFromEvent(provider, event); } catch { failProcess(new Error('CLI 응답 형식이 올바르지 않습니다.')); return; }
+        if (typeof text !== 'string') return;
         const claudeDelta = provider === 'claude-code-cli' &&
           (event.type === 'content_block_delta' || (event.type === 'stream_event' && event.event?.type === 'content_block_delta'));
         const delta = (provider === 'codex-cli' && event.type === 'item.delta') ||
@@ -213,7 +222,9 @@ async function complete({ provider, model, effort, system, messages, schema = nu
       });
       // Provider stderr can contain credentials or local file contents; never relay it.
       child.stderr.on('data', () => {});
-      child.on('error', error => finish(error));
+      child.on('error', error => { if (!settled) failProcess(error); });
+      child.stdout.on('error', error => { if (!settled) failProcess(error); });
+      child.stderr.on('error', error => { if (!settled) failProcess(error); });
       child.on('close', (code, exitSignal) => {
         closed = true;
         if (settled || signal?.aborted) return;
@@ -260,4 +271,4 @@ function cliEnvironment(source = process.env) {
     CLI_ENV.has(key.toUpperCase()) && typeof value === 'string'));
 }
 
-module.exports = { CLI, isInstalled, complete, cliEnvironment, unexpectedToolEvent };
+module.exports = { CLI, isInstalled, complete, cliEnvironment, unexpectedToolEvent, stopChild };
