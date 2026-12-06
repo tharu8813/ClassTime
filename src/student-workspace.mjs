@@ -339,6 +339,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       ide.setStatus('save', '열 수 있는 문제 없음', { side: 'right', tone: 'warn' });
       return;
     }
+    const enteredProblem = renderedProblem !== active.problem.id || !reuse;
     selected = active.problem.id;
     renderedProblem = selected;
     const restoredView = problemViews.get(selected);
@@ -935,13 +936,30 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       // Start a fresh pulse even if another problem was selected during the previous one.
       void ide.activityBar.offsetWidth;
       for (const target of targets) target.classList.add('multi-file-highlight');
+      let notice = null;
       const clearHighlight = () => {
         for (const target of targets) {
           target.classList.remove('multi-file-highlight');
           target.removeEventListener('click', clearHighlight);
         }
+        notice?.remove(); notice = null;
         clearFileHighlight = null;
       };
+      // Count authored, editable source files, not generated/read-only project files.
+      const editableFiles = currentSourceFiles.filter(file => !file.readOnly);
+      if (enteredProblem && editableFiles.length >= 2 && workbench?.feedbackHost) {
+        notice = el('div', 'student-multi-file-notice');
+        notice.setAttribute('role', 'status');
+        notice.setAttribute('aria-live', 'polite');
+        const title = el('strong', 'student-multi-file-notice-title', '여러 파일을 사용하는 문제입니다');
+        title.prepend(svgIcon('folderOpen'));
+        const message = el('p', '', `이 문제는 편집할 수 있는 소스 파일이 ${editableFiles.length}개 있습니다. 프로젝트 탐색기에서 각 파일을 확인하세요.`);
+        const actions = el('div', 'row-buttons');
+        actions.append(action('프로젝트 탐색기 열기', () => { ide.showView('project'); clearHighlight(); }, 'button primary compact', 'folderOpen'),
+          action('확인', clearHighlight, 'button subtle compact'));
+        notice.append(title, message, actions);
+        workbench.feedbackHost.append(notice);
+      }
       for (const target of targets) target.addEventListener('click', clearHighlight);
       clearFileHighlight = clearHighlight;
     }

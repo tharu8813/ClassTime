@@ -126,7 +126,7 @@
   .ide-activity-item.multi-file-highlight > svg,
   .ide-activity-item.multi-file-highlight::after { animation: none; }
 }
-.workbench-editor { flex: 1; min-height: 0; }
+.workbench-editor { flex: 1; min-height: 0; position: relative; }
 .workbench-editor[hidden] { display: none; }
 .workbench-description {
   min-height: 0; overflow: auto; padding: 16px 22px; line-height: 1.7; font-size: var(--font-reading);
@@ -308,3 +308,35 @@
 .diagnostic-results { min-height: 0; overflow: auto; }
 .diagnostic-state { margin-bottom: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
 
+
+/* A non-modal entry notice stays within the editor rather than covering the IDE. */
+.student-multi-file-notice {
+  position: absolute; z-index: 12; top: 50%; left: 50%; transform: translate(-50%, -50%);
+  width: min(360px, calc(100% - 24px)); max-height: calc(100% - 24px); overflow: auto;
+  box-sizing: border-box; display: grid; gap: 12px; padding: 16px;
+  color: var(--text); background: var(--bg-raised); border: 1px solid var(--accent);
+  border-radius: var(--card-radius); box-shadow: var(--menu-shadow);
+}
+.student-multi-file-notice-title { display: flex; align-items: center; gap: 8px; color: var(--text-strong); font-size: var(--font-ui); }
+.student-multi-file-notice-title svg { flex: none; width: 20px; height: 20px; color: var(--accent); }
+.student-multi-file-notice p { margin: 0; line-height: 1.6; overflow-wrap: anywhere; }
+.student-multi-file-notice .row-buttons { justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
+
+/* Per-file student rights remain visible in the project tree. */
+.project-file-status { display: inline-flex; align-items: center; gap: 3px; flex: 0 0 auto; margin-inline-start: auto; }
+.project-file-status:empty { display: none; }
+.project-permission-badge { display: inline-block; flex: none; padding: 1px 3px; border: 1px solid var(--border); border-radius: 3px; font-size: var(--font-micro); line-height: 1.25; white-space: nowrap; color: var(--text-dim); background: var(--bg-deep); }
+.project-permission-badge.allowed { color: var(--text); border-color: var(--border-strong); }
+.project-permission-badge.locked { color: var(--text-dim); border-style: dashed; }
+.project-permission-badge.controls { color: var(--link); border-color: var(--border-strong); }
+.project-file:has(.project-permission-badge.locked) .project-file-name { color: var(--text-dim); }
+.project-menu-section { padding: 7px 8px 3px; margin-top: 4px; border-top: 1px solid var(--border); color: var(--text-dim); font-size: var(--font-caption); font-weight: 600; }
+.project-row-menu [role='menuitemcheckbox'] { justify-content: flex-start; }
+.project-menu-check { width: 14px; height: 14px; flex: none; }
+.project-menu-check.unchecked { visibility: hidden; }
+.project-controls-dialog { width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 32px); }
+.project-controls-body { min-width: 0; max-height: min(60vh, 520px); overflow: auto; }
+.project-controls-body .source-required-controls { margin: 0; min-width: 0; }
+.project-controls-body .source-required-row { min-width: 0; }
+.project-controls-dialog footer { align-items: center; }
+.project-controls-dialog footer p { margin: 0 auto 0 0; }

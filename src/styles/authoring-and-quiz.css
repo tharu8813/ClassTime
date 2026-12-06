@@ -223,3 +223,23 @@
 .review-tests-head { display: flex; align-items: center; gap: 10px; padding: 10px 12px 6px; }
 .ide-panel-view .gradebook-test-list { padding: 0 12px 12px; }
 
+
+/* New project file: a compact type picker and editable name/path preview. */
+.new-project-file-dialog { width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 32px); }
+.new-project-file-form { min-width: 0; }
+.new-project-file-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 16px; align-items: start; }
+.new-project-file-fields > .field, .new-project-file-details, .new-project-file-details > .field { min-width: 0; }
+.new-project-file-fields select { width: 100%; min-width: 0; padding: 4px; min-height: 186px; }
+.new-project-file-fields select option { padding: 5px 7px; }
+.new-project-file-details { display: grid; gap: 10px; }
+.new-project-file-details > p { margin: 0; overflow-wrap: anywhere; }
+.new-project-file-location, .new-project-file-preview { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-deep); }
+.new-project-file-location > svg, .new-project-file-icon { flex: none; width: 18px; height: 18px; }
+.new-project-file-icon svg { width: 18px; height: 18px; }
+.new-project-file-location > strong, .new-project-file-preview > strong { min-width: 0; overflow-wrap: anywhere; font-size: var(--font-label); }
+.new-project-file-preview { color: var(--text-strong); border-color: var(--accent); }
+.new-project-file-form .add-problem-foot { border-top: 1px solid var(--border); padding-top: 12px; }
+@media (max-width: 560px) {
+  .new-project-file-fields { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .new-project-file-fields select { min-height: 112px; max-height: 150px; }
+}

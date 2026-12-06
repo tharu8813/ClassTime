@@ -44,6 +44,14 @@ export function projectTree(files, folders = [], language = 'java') {
 const treePreferences = new WeakMap();
 const paneScrollListeners = new WeakMap();
 const hostKeys = new WeakMap();
+// Keep permission semantics shared by row decorations and teacher menu entries.
+export function projectFilePermissions(file, structuralLocked = false) {
+  return [
+    { key: 'edit', label: '내용 수정 허용', checked: !file.readOnly, disabled: false, short: '수정' },
+    { key: 'allowStudentDelete', label: '파일 삭제 허용', checked: !structuralLocked && !file.guiForm && file.allowStudentDelete === true, disabled: structuralLocked || !!file.guiForm, short: '삭제' },
+    { key: 'allowStudentRename', label: '이름 변경 허용', checked: !structuralLocked && !file.guiForm && file.allowStudentRename === true, disabled: structuralLocked || !!file.guiForm, short: '이름' }
+  ];
+}
 export function createProjectTree(host, { title, language, files, folders, onFile, onFolder = () => {}, selectedFolder = '', folderOpen, operations }) {
   const key = folderOpen || files;
   let preference = treePreferences.get(key);
@@ -54,6 +62,7 @@ export function createProjectTree(host, { title, language, files, folders, onFil
   const focusKey = oldFocus?.classList?.contains('project-search-input') ? 'search' : oldFocus?._projectFocusKey;
   const searchSelection = focusKey === 'search' ? [oldFocus.selectionStart, oldFocus.selectionEnd] : null;
   clear(host);
+  const decorations = new Map();
   const buttons = new Map(), folderRows = new Map(), branches = new Map(), ancestors = new Map();
   let selectedId, activeFolder = selectedFolder;
   const navigationRows = [];
@@ -126,9 +135,31 @@ export function createProjectTree(host, { title, language, files, folders, onFil
     if (!form) button.append(projectChevronSlot());
     button.append(fileIcon(file.path, { form }), name);
     bindActions?.(button, name, { kind: 'file', path: file.path, id: file.id });
-    if (file.readOnly) button.append(svgIcon('lock', 'file-readonly-icon'));
-    button.title = file.path + (file.readOnly ? ' · 읽기 전용' : '');
-    button.setAttribute('aria-label', button.title);
+    const status = el('span', 'project-file-status');
+    button.append(status);
+    const decorate = () => {
+      clear(status);
+      const settings = operations?.fileSettings?.({ kind: 'file', path: file.path, id: file.id });
+      const labels = [];
+      if (settings) {
+        for (const permission of settings.permissions || []) {
+          labels.push(permission.label + (permission.checked ? ': 허용' : ': 금지'));
+          if (permission.key === 'edit' || permission.checked) {
+            const text = permission.key === 'edit' ? (permission.checked ? '편집' : '읽기') : permission.short;
+            const badge = el('span', 'project-permission-badge' + (permission.checked ? ' allowed' : ' locked'), text);
+            badge.title = labels.at(-1); status.append(badge);
+          }
+        }
+        if (settings.controls) {
+          const count = settings.controls.count || 0;
+          const badge = el('span', 'project-permission-badge controls', 'GUI ' + count);
+          badge.title = '필수 컨트롤 ' + count + '개'; status.append(badge); labels.push(badge.title);
+        }
+      } else if (file.readOnly) { status.append(svgIcon('lock', 'file-readonly-icon')); labels.push('읽기 전용'); }
+      button.title = [file.path, ...labels].join(' · ');
+      button.setAttribute('aria-label', button.title);
+    };
+    decorations.set(file.id, decorate); decorate();
     if (!operations) bindContextMenu(button, () => [buttonMenuAction(button, '파일 열기'), copyMenuAction('파일 이름 복사', item.name), copyMenuAction('상대 경로 복사', file.path)]);
     buttons.set(file.id, button); ancestors.set(file.id, lineage);
     button._projectFocusKey = 'file:' + file.id;
@@ -232,7 +263,7 @@ export function createProjectTree(host, { title, language, files, folders, onFil
     target?.focus?.({ preventScroll: true });
     if (target === search && searchSelection?.every(Number.isInteger)) search.setSelectionRange?.(...searchSelection);
   }
-  return { buttons, select(fileId) {
+  return { buttons, refreshFileSettings(fileId) { if (fileId) decorations.get(fileId)?.(); else for (const decorate of decorations.values()) decorate(); }, select(fileId) {
     const changed = selectedId !== fileId;
     if (changed) {
       for (const [id, active] of [[selectedId, false], [fileId, true]]) {
