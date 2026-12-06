@@ -251,7 +251,7 @@ function registerExternalIdeHandlers(ipcMain, dialog, service) {
     if (selected.canceled || !selected.filePaths[0]) return null;
     return prepareOfflineCache({ ...request, ...(payload.mode === 'export' ? { destinationRoot: selected.filePaths[0] } : { sourceRoot: selected.filePaths[0] }) });
   });
-  ipcMain.handle('externalide:nuget-lock', async () => {
+  ipcMain.handle('externalide:nuget-lock', async (_event, payload) => {
     const selection = await dialog.showOpenDialog({ title: 'Visual Studio packages.lock.json 선택', properties: ['openFile'], filters: [{ name: 'NuGet 잠금 파일', extensions: ['json'] }] });
     if (selection.canceled || !selection.filePaths[0]) return null;
     const filename = selection.filePaths[0];
@@ -260,7 +260,7 @@ function registerExternalIdeHandlers(ipcMain, dialog, service) {
     const bytes = await fs.readFile(filename);
     const content = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     if (content.length > 150_000) throw new Error('잠금 파일 크기 제한 초과');
-    JSON.parse(content);
+    require('../core/external-ide/nuget-offline.cjs').lockedPackages(content, payload?.framework, payload?.declared);
     return content;
   });
   ipcMain.handle('externalide:choose-eclipse', async () => {
