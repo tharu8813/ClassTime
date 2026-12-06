@@ -564,7 +564,7 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
     custom.placeholder = '모델 ID'; custom.hidden = true; custom.spellcheck = false;
     const effort = el('select', 'field-input');
     for (const [id, label] of status.efforts) { const option = el('option', '', label); option.value = id; effort.append(option); }
-    effort.value = p.effort; effort.setAttribute('aria-label', '추론 수준');
+    effort.value = p.effort; effort.setAttribute('aria-label', '노력 레벨');
     effort.disabled = current.id === 'openrouter' || current.kind === 'managed';
 
     const apply = async change => {
@@ -641,7 +641,7 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
     }
     line('노력 레벨', effort.disabled ? '이 서비스는 모델의 기본 설정을 사용합니다.'
       : '높을수록 더 깊이 생각해 정확하지만 느리고 사용량이 늘어납니다. 학생 질문은 [중간]~[높음], 테스트·풀이 작성은 [높음]을 권장합니다.', effort);
-    const cliAccess = el('input'); cliAccess.type = 'checkbox'; cliAccess.checked = status.cliAccess?.blocked === true;
+    const cliAccess = el('input'); cliAccess.type = 'checkbox'; cliAccess.setAttribute('aria-label', '외부 CLI 실행 차단'); cliAccess.checked = status.cliAccess?.blocked === true;
     cliAccess.disabled = status.cliAccess?.hostBlocked === true;
     cliAccess.addEventListener('change', async () => {
       const next = cliAccess.checked;
