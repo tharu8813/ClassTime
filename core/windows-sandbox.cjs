@@ -72,9 +72,12 @@ function translate(status, base = {}) {
 }
 
 async function runInSandbox({ binary, args, cwd, input, limit, signal, jdk, roots, language, mode, isolation, desktop, cpuTimeMs, helper, memoryMb = 768, consoleCodePage }) {
+  const { canceledProcess } = require('./runtime/process-outcome.cjs');
+  if (signal?.aborted) return canceledProcess();
   const files = await prepareRequest({ binary, args, cwd, jdk, roots, language, mode, isolation, desktop, limit, cpuTimeMs, memoryMb, consoleCodePage, helper });
   const abort = () => { try { fsSync.writeFileSync(files.cancel, 'cancel'); } catch {} };
   try {
+    if (signal?.aborted) return canceledProcess();
     signal?.addEventListener('abort', abort, { once: true }); if (signal?.aborted) abort();
     const result = await require('./runtime/process-runner.cjs').runBinary(helper, [files.request, files.status], files.metadata, input, limit + 15000, undefined, abort);
     return translate(await readStatus(files), result);
