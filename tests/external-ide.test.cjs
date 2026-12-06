@@ -313,6 +313,22 @@ test('IDE 감지: 저장한 Eclipse 경로·WindowBuilder·VS 워크로드·대�
   assert.equal((await detectVisualStudio({ exec, env: { 'ProgramFiles(x86)': path.join(root, 'none') } })).found, false);
 });
 
+test('IDE detection prefers a working older Visual Studio over an incomplete newer installation', async t=>{
+  const root=tempDir(t),x86=path.join(root,'x86');
+  fs.mkdirSync(path.join(x86,'Microsoft Visual Studio','Installer'),{recursive:true});
+  fs.writeFileSync(path.join(x86,'Microsoft Visual Studio','Installer','vswhere.exe'),'');
+  const newer=path.join(root,'newer'),older=path.join(root,'older');
+  const instances=[{installationVersion:'18.0',installationPath:newer,productPath:path.join(newer,'devenv.exe'),displayName:'New'},
+    {installationVersion:'17.14',installationPath:older,productPath:path.join(older,'devenv.exe'),displayName:'Working'}];
+  const msbuild=path.join(older,'MSBuild','Current','Bin','MSBuild.exe');
+  fs.mkdirSync(path.dirname(msbuild),{recursive:true});
+  fs.writeFileSync(msbuild,'');fs.writeFileSync(instances[1].productPath,'');
+  const result=await detectVisualStudio({exec:async()=>JSON.stringify(instances),env:{'ProgramFiles(x86)':x86}});
+  assert.equal(result.version,'17.14');
+  assert.equal(result.devenv,instances[1].productPath);
+  assert.equal(result.msbuild,msbuild);
+});
+
 test('외부 IDE 문제의 C# 파일·설정 파일도 수업 배포 파일에 들어간다', async () => {
   const { createDistribution, readDistribution } = require('../core/package-engine.cjs');
   const { ws } = sample({ csharpFiles: [{ id: 'c1', path: 'Form1.resx', readOnly: false, content: '<root/>' }, { id: 'c2', path: 'App.config', readOnly: false, content: '<configuration/>' }] });
