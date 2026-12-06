@@ -30,18 +30,16 @@ test('생성·저장·재열기, 무변경 저장은 새 백업을 만들지 않
     assert.equal(s.history().length, 2);
   });
 });
-test('자동 저장은 2분 동안 같은 리비전을 덮어 쓰고, 그 이후에는 새 리비전을 만든다', t => {
+test('자동 저장은 매 변경마다 충돌 검사용 리비전을 새로 발급한다', t => {
   const { filename, state } = setup(t);
   updateWorkspace(filename, s => {
-    let rev = state.revision;
-    for (let i = 0; i < 3; i++) rev = s.save({ ...state.workspace, title: `자동 ${i}` }, rev, 'autosave').revision;
-    assert.equal(rev, 2);
-    assert.equal(s.history().length, 2);
+    const first = s.save({ ...state.workspace, title: '자동 1' }, state.revision, 'autosave');
+    const stale = s.load();
+    const next = s.save({ ...first.workspace, title: '자동 2' }, first.revision, 'autosave');
+    assert.notEqual(next.revision, stale.revision);
+    assert.throws(() => s.save({ ...stale.workspace, title: '덮어쓰기' }, stale.revision, 'autosave'), /다른 창/);
     assert.equal(s.load().workspace.title, '자동 2');
-    s.db.prepare(`UPDATE revisions SET created_at = ? WHERE reason = 'autosave'`).run(new Date(Date.now() - 180_000).toISOString());
-    const next = s.save({ ...state.workspace, title: '이후' }, rev, 'autosave');
-    assert.equal(next.revision, 3);
-    assert.equal(s.history().length, 3);
+    assert.equal(s.save(next.workspace, next.revision, 'autosave').revision, next.revision);
   });
 });
 test('저장 이력과 소스 사본은 최근 80개만 남긴다', t => {
@@ -169,4 +167,109 @@ test('AI 복원 지점은 자동 저장을 고정하고 각 변경 직전 상태
     assert.equal(restoredFirst.workspace.title, '직접 수정');
     assert.equal(store.restore(saved.revision, restoredFirst.revision).workspace.title, '이후 직접 수정');
   });
+});
+
+test('손상된 과거 리비전은 검증된 백업으로 공개하지 않는다', t => {
+  const { filename, state } = setup(t);
+  const dir = path.join(path.dirname(filename), 'backups');
+  updateWorkspace(filename, s => s.save({ ...state.workspace, title: '새 작업' }, state.revision));
+  const db = new DatabaseSync(filename);
+  db.exec("UPDATE revisions SET document = '{}' WHERE revision = 1"); db.close();
+  const store = new WorkspaceStore(filename);
+  try { assert.throws(() => store.backup(dir), /손상/); } finally { store.close(); }
+  assert.deepEqual(fs.readdirSync(dir), []);
+  assert.equal(openWorkspace(filename).workspace.title, '새 작업');
+});
+
+test('자동 저장 폭주 후에도 직접 저장 및 AI 복원 지점을 80개 한도에서 보존한다', t => {
+  const { filename, state } = setup(t);
+  updateWorkspace(filename, store => {
+    let saved = store.save({ ...state.workspace, title: '수동 지점' }, state.revision, 'manual');
+    const manual = saved.revision;
+    saved = store.save({ ...saved.workspace, title: 'AI 이전' }, saved.revision, 'autosave');
+    const checkpoint = store.save(saved.workspace, saved.revision, 'ai-checkpoint').revision;
+    for (let i = 0; i < 100; i++) saved = store.save({ ...saved.workspace, title: '자동 ' + i }, saved.revision, 'autosave');
+    const history = store.history();
+    assert.equal(history.length, 80);
+    assert.ok(history.some(entry => entry.revision === manual));
+    assert.ok(history.some(entry => entry.revision === checkpoint));
+    assert.equal(store.restore(checkpoint, saved.revision).workspace.title, 'AI 이전');
+  });
+});
+test('변경 없는 직접 저장은 자동 저장본을 중요한 복원 지점으로 고정한다', t => {
+  const { filename, state } = setup(t);
+  updateWorkspace(filename, store => {
+    const saved = store.save({ ...state.workspace, title: '자동' }, state.revision, 'autosave');
+    assert.equal(store.save(saved.workspace, saved.revision, 'manual').revision, saved.revision);
+    assert.equal(store.history()[0].reason, 'manual');
+  });
+});
+test('자동 백업은 중복 사본을 재사용하고 수동 백업과 다른 워크스페이스를 정리하지 않는다', t => {
+  const { filename, state } = setup(t);
+  const dir = path.join(path.dirname(filename), 'backups');
+  let store = new WorkspaceStore(filename);
+  const manual = store.backup(dir), first = store.backup(dir, { automatic: true });
+  const second = store.backup(dir, { automatic: true }); store.close();
+  assert.equal(first, second, '동일한 검증된 전체 스냅샷은 재사용');
+  const other = path.join(path.dirname(filename), 'other.classworkspace');
+  store = new WorkspaceStore(other, { create: true });
+  store.save(createWorkspace('다른 수업'), 0);
+  const unrelated = store.backup(dir, { automatic: true }); store.close();
+  let revision = state.revision;
+  for (let i = 0; i < 20; i++) {
+    revision = updateWorkspace(filename, s => s.save({ ...state.workspace, title: '변경 ' + i }, revision)).revision;
+    const read = new WorkspaceStore(filename);
+    try { read.backup(dir, { automatic: true }); } finally { read.close(); }
+  }
+  assert.ok(fs.existsSync(manual));
+  assert.ok(fs.existsSync(unrelated));
+  const names = fs.readdirSync(dir);
+  assert.ok(names.filter(name => name.startsWith('auto-')).length <= 17);
+  for (const name of names) {
+    const read = new WorkspaceStore(path.join(dir, name));
+    try { assert.equal(read.validateIntegrity(), true); } finally { read.close(); }
+  }
+});
+
+test('버전 1/2/3 스키마를 읽기 전용으로 열고 원본 이력을 유지한 채 4로 갱신한다', t => {
+  for (const version of [1, 2, 3]) {
+    const { filename, state } = setup(t);
+    const db = new DatabaseSync(filename);
+    db.exec('ALTER TABLE revisions DROP COLUMN outline');
+    if (version < 3) db.exec('DROP TABLE students; DROP TABLE submissions; DROP TABLE verifications; DROP TABLE approvals; DROP TABLE imports');
+    if (version < 2) db.exec('DROP TABLE deployments');
+    db.exec('PRAGMA user_version = ' + version); db.close();
+    const before = fs.readFileSync(filename);
+    assert.deepEqual(openWorkspace(filename), state);
+    assert.deepEqual(fs.readFileSync(filename), before);
+    updateWorkspace(filename, s => {
+      assert.equal(s.db.prepare('PRAGMA user_version').get().user_version, 4);
+      assert.deepEqual(s.load(), state);
+      assert.equal(s.history()[0].outline.title, state.workspace.title);
+      assert.ok(s.validateIntegrity());
+    });
+  }
+});
+test('이관 실패 시 스키마 변경과 이미 복사한 성적 기록을 전부 롤백한다', t => {
+  const { filename, state } = setup(t);
+  const db = new DatabaseSync(filename);
+  db.exec('ALTER TABLE revisions DROP COLUMN outline; DROP TABLE students; DROP TABLE submissions; DROP TABLE verifications; DROP TABLE approvals; DROP TABLE imports; DROP TABLE deployments; PRAGMA user_version = 1');
+  db.close();
+  const { Gradebook } = require('../core/gradebook.cjs');
+  const legacyPath = filename + '.grades.sqlite', legacy = new Gradebook(legacyPath);
+  legacy.db.prepare('INSERT INTO students VALUES (?, ?, ?)').run('s', '{"id":"s"}', 'approved');
+  legacy.db.prepare('INSERT INTO submissions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run('bad', 's', 's', state.workspace.id, 'broken-json', '{}', '2026-01-01', 5, 'verified');
+  legacy.close();
+  const before = fs.readFileSync(legacyPath);
+  const read = new WorkspaceStore(filename);
+  try { assert.throws(() => read.backup(), /이관/); } finally { read.close(); }
+  assert.throws(() => updateWorkspace(filename, () => {}));
+  const after = new DatabaseSync(filename, { readOnly: true });
+  try {
+    assert.equal(after.prepare('PRAGMA user_version').get().user_version, 1);
+    assert.equal(after.prepare("SELECT name FROM sqlite_master WHERE name = 'students'").get(), undefined);
+    assert.equal(after.prepare("SELECT name FROM pragma_table_info('revisions') WHERE name = 'outline'").get(), undefined);
+  } finally { after.close(); }
+  assert.deepEqual(openWorkspace(filename), state);
+  assert.deepEqual(fs.readFileSync(legacyPath), before);
 });

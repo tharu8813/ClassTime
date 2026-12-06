@@ -6,6 +6,14 @@ const { WorkspaceStore, openWorkspace, updateWorkspace } = require('../core/work
 const { createDistribution, readDistribution, LIMITS } = require('../core/package-engine.cjs');
 const { writeAtomic } = require('../core/atomic-file.cjs');
 const { workspaceBackupDirectory } = require('../core/workspace-files.cjs');
+const { listLocalBackups, restoreLocalBackup, inspectLockedWorkspace } = require('../core/workspace-recovery.cjs');
+const portableBackup = require('../core/portable-workspace-backup.cjs');
+const { transferStatus } = require('../core/workspace-transfer-status.cjs');
+const { scratchRoot, listScratch } = require('../core/workspace-scratch.cjs');
+const { cloneWorkspace } = require('../core/workspace-clone.cjs');
+const { createIncrementalBackup, listIncrementalBackups, restoreIncrementalBackup } = require('../core/incremental-workspace-backup.cjs');
+const { WorkspaceEditLocks } = require('../core/workspace-edit-lock.cjs');
+const { passwordRecord, verifyPassword, changeWorkspacePassword } = require('../core/workspace-password.cjs');
 const classtimeFile = require('../core/classtime-file.cjs');
 const { resolveSettings, isInternalSwing } = require('../core/workspace.cjs');
 const { isQuiz, quizIssue } = require('../core/quiz.cjs');
@@ -19,6 +27,8 @@ async function openTeacherWorkspace(filename) {
     const { buffer } = await file.read(Buffer.alloc(2), 0, 2, 0);
     if (buffer[0] === 31 && buffer[1] === 139) throw new Error('학생용 배포 파일입니다. 교사 편집기에서는 수업 작업 원본을 열어 주세요.');
     const head = (await file.read(Buffer.alloc(classtimeFile.MAGIC.length), 0, classtimeFile.MAGIC.length, 0)).buffer;
+    const backupHead = (await file.read(Buffer.alloc(portableBackup.MAGIC.length), 0, portableBackup.MAGIC.length, 0)).buffer;
+    if (portableBackup.isPortableBackup(backupHead)) throw new Error('암호화 백업입니다. 파일 메뉴의 암호화 백업 복원으로 열어 주세요.');
     if (head.equals(classtimeFile.MAGIC)) throw new Error('학생용 수업 파일(.classtime)입니다. 교사 편집기에서는 작업 원본(.classworkspace)을 열어 주세요.');
   } finally { await file.close(); }
   return openWorkspace(filename);
@@ -70,8 +80,9 @@ function publicationIssues(workspace) {
   return issues;
 }
 
-function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), userData = null, runners = { runProblem, judge }, externalIde = null, dbService = null, shell = null, keyring = null) {
-  let filename = null, lastBackup = 0;
+function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), userData = null, runners = { runProblem, judge }, externalIde = null, dbService = null, shell = null, keyring = null, promptPassword = null) {
+  let filename = null, lastBackup = 0, opening = false, changingPassword = false;
+  const editLocks = new WorkspaceEditLocks();
   const recentFile = userData ? require('node:path').join(userData, 'recent-workspaces.json') : null;
   let recent = [];
   if (recentFile) {
@@ -86,13 +97,16 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
   ipcMain.handle('workspace:recent', () => recent);
   ipcMain.handle('workspace:open-recent', async (_e, p) => {
     const record = recent.find(r => r.id === p?.id); if (!record) throw new Error('최근 작업 기록이 없습니다.');
-    const saved = await openTeacherWorkspace(record.path); filename = record.path; lastBackup = 0; return remember(saved);
+    return openPath(record.path);
   });
-  function maintain(saved) {
-    if (Date.now() - lastBackup < 5 * 60_000) return saved;
+  function maintain(saved, { force = false, source = filename } = {}) {
+    if (!force && Date.now() - lastBackup < 5 * 60_000) return saved;
     try {
-      const store = new WorkspaceStore(filename);
-      try { store.backup(workspaceBackupDirectory(filename, userData)); lastBackup = Date.now(); } finally { store.close(); }
+      const store = new WorkspaceStore(editLocks.assertOwned(source));
+      try {
+        store.backup(workspaceBackupDirectory(source, userData), { automatic: true });
+        if (source === filename) lastBackup = Date.now();
+      } finally { store.close(); }
       return saved;
     } catch (error) { return { ...saved, warning: `작업은 저장되었으나 별도 백업 생성에 실패했습니다: ${error.message}` }; }
   }
@@ -111,27 +125,28 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     return target;
   });
   ipcMain.handle('workspace:create', async (event, draft) => {
-    const selection = creationPath;
-    if (draft != null && (!selection || selection.sender !== event?.sender || selection.target !== draft.path)) {
-      throw new Error('파일 선택 창에서 저장 위치를 다시 선택하세요.');
-    }
-    const title = typeof draft?.title === 'string' ? draft.title.trim() : '';
-    if (draft != null && (!title || title.length > 150)) throw new Error('워크스페이스 이름을 1~150자로 입력하세요.');
-    const workspace = createWorkspace(title || undefined);
-    workspace.settings = normalizeSettings(draft?.settings);
-    const target = draft == null ? await chooseCreationPath() : selection.target;
-    if (!target) return null;
-    // Never overwrite a workspace (even after the system save dialog's overwrite prompt).
-    const handle = await fs.open(target, 'wx');
-    await handle.close();
+    if (opening || changingPassword) throw new Error('워크스페이스 열기 또는 비밀번호 변경이 진행 중입니다.');
+    opening = true;
     try {
-      const store = new WorkspaceStore(target, { create: true });
-      let saved;
-      try { saved = store.save(workspace, 0, 'create'); } finally { store.close(); }
+      const selection = creationPath;
+      if (draft != null && (!selection || selection.sender !== event?.sender || selection.target !== draft.path)) {
+        throw new Error('파일 선택 창에서 저장 위치를 다시 선택하세요.');
+      }
+      const title = typeof draft?.title === 'string' ? draft.title.trim() : '';
+      if (draft != null && (!title || title.length > 150)) throw new Error('워크스페이스 이름을 1~150자로 입력하세요.');
+      const workspace = createWorkspace(title || undefined);
+      workspace.settings = normalizeSettings(draft?.settings);
+      const target = draft == null ? await chooseCreationPath() : selection.target;
+      if (!target) return null;
+      // Reserve the edit lock before creating the new file. Never overwrite a workspace.
+      const created = editLocks.create(target, canonical => {
+        const store = new WorkspaceStore(canonical, { create: true });
+        try { return store.save(workspace, 0, 'create'); } finally { store.close(); }
+      });
       if (draft != null && creationPath === selection) creationPath = null;
-      filename = target;
-      lastBackup = 0; return remember(maintain(saved));
-    } catch (error) { await fs.unlink(target).catch(() => {}); throw error; }
+      filename = created.target;
+      lastBackup = 0; return remember(maintain(created.value));
+    } finally { opening = false; }
   });
   async function chooseWorkspace(title) {
     const result = await dialog.showOpenDialog({ properties: ['openFile'],
@@ -141,17 +156,55 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     return openPath(result.filePaths[0]);
   }
   async function openPath(target) {
-    const saved = await openTeacherWorkspace(target);
-    filename = target;
-    // A workspace made by an older build keeps its recovery private key in plaintext. Encrypt it now that
-    // this PC has a protected store; a failure here must not stop the teacher from opening the workspace.
-    if (keyring) { try { updateWorkspace(target, store => store.protectRecoveryKey(), { keyring }); } catch {} }
-    lastBackup = 0; return remember(saved);
+    if (opening || changingPassword) throw new Error('워크스페이스 열기 또는 비밀번호 변경이 진행 중입니다.');
+    opening = true;
+    let acquired;
+    try {
+      acquired = editLocks.acquire(target);
+      let saved = await openTeacherWorkspace(acquired.target);
+      const record = passwordRecord(acquired.target);
+      if (record) {
+        if (!promptPassword) throw new Error('교사 비밀번호 확인 기능을 사용할 수 없습니다.');
+        const password = await promptPassword();
+        if (password === null) { if (acquired.fresh) editLocks.release(acquired.target); return null; }
+        if (!await verifyPassword(record, password)) throw new Error('교사 비밀번호가 맞지 않습니다. 파일을 다시 선택하세요.');
+        if (passwordRecord(acquired.target) !== record) throw new Error('비밀번호 보호 설정이 변경되었습니다. 다시 열어 주세요.');
+      }
+      editLocks.assertOwned(acquired.target);
+      const checked = openWorkspace(acquired.target);
+      if (checked.workspace.id !== saved.workspace.id || checked.revision !== saved.revision || passwordRecord(acquired.target) !== record) throw new Error('열기 도중 워크스페이스가 변경되었습니다. 다시 열어 주세요.');
+      // After authentication, finish any pending schema/gradebook migration before exposing the file.
+      // A failed migration leaves the previous workspace selected and both source files intact.
+      const read = new WorkspaceStore(acquired.target);
+      let migrate;
+      try { migrate = read.needsMigration(); } finally { read.close(); }
+      if (migrate) updateWorkspace(acquired.target, () => {});
+      saved = openWorkspace(acquired.target);
+      filename = acquired.target;
+      // A legacy recovery key is upgraded when the OS protected store is available.
+      if (keyring) { try { updateWorkspace(filename, store => store.protectRecoveryKey(), { keyring }); } catch {} }
+      lastBackup = 0; return remember(saved);
+    } catch (error) {
+      if (acquired?.fresh) editLocks.release(acquired.target);
+      throw error;
+    } finally { opening = false; }
   }
   ipcMain.handle('workspace:open', () => chooseWorkspace());
-  const requireFile = () => { if (!filename) throw new Error('워크스페이스를 먼저 열어 주세요.'); return filename; };
+  const requireFile = () => { if (!filename) throw new Error('워크스페이스를 먼저 열어 주세요.'); return editLocks.assertOwned(filename); };
+  ipcMain.handle('workspace:password-status', () => ({ enabled: !!passwordRecord(requireFile()) }));
+  ipcMain.handle('workspace:password-change', async (_event, payload) => {
+    if (changingPassword || opening) throw new Error('비밀번호 또는 워크스페이스 열기 작업이 진행 중입니다.');
+    const source = requireFile();
+    if (openWorkspace(source).workspace.id !== payload?.workspaceId) throw new Error('워크스페이스가 바뀌었습니다.');
+    changingPassword = true;
+    try {
+      return { enabled: await changeWorkspacePassword(source, payload, () => {
+        if (requireFile() !== source) throw new Error('워크스페이스가 바뀌었습니다.');
+      }) };
+    } finally { changingPassword = false; }
+  });
   const clientSaveReason = value => ['manual', 'autosave', 'ai-checkpoint', 'ai-change'].includes(value) ? value : 'save';
-  ipcMain.handle('workspace:save', (_event, p) => maintain(updateWorkspace(requireFile(), store => store.save(p?.workspace, p?.revision, clientSaveReason(p?.reason)))));
+  ipcMain.handle('workspace:save', (_event, p) => maintain(updateWorkspace(requireFile(), store => store.save(p?.workspace, p?.revision, clientSaveReason(p?.reason))), { force: p?.reason === 'manual' }));
   ipcMain.handle('workspace:history', () => {
     const store = new WorkspaceStore(requireFile());
     try { return store.history(); } finally { store.close(); }
@@ -161,22 +214,154 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     if (!store.history().some(entry => entry.revision === p?.targetRevision)) throw new Error('해당 저장본이 남아 있지 않습니다. 최근 저장 이력이나 백업을 확인하세요.');
     store.backup(workspaceBackupDirectory(filename, userData)); return store.restore(p?.targetRevision, p?.revision);
   }));
-  ipcMain.handle('workspace:backup', async () => {
-    requireFile();
+  ipcMain.handle('workspace:backup', () => portableOperation(async () => {
+    const source = requireFile();
     const selection = await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] });
     if (selection.canceled || !selection.filePaths[0]) return null;
-    const store = new WorkspaceStore(filename);
+    const store = new WorkspaceStore(editLocks.assertOwned(source));
     try { return store.backup(selection.filePaths[0]); } finally { store.close(); }
-  });
+  }));
+  let portableBusy = false;
+  async function portableOperation(operation) {
+    if (portableBusy) throw new Error('백업 또는 복원이 이미 진행 중입니다.');
+    portableBusy = true;
+    try { return await operation(); } finally { portableBusy = false; }
+  }
+  const workspaceFilter = [{ name: 'ClassTime 워크스페이스', extensions: ['classworkspace'] }];
+  const extension = target => target.toLowerCase().endsWith('.classworkspace') ? target : target + '.classworkspace';
+  let recoverySelection = null;
+  ipcMain.handle('workspace:recovery-list', event => portableOperation(async () => {
+    recoverySelection = null;
+    const listing = listLocalBackups(userData);
+    const token = require('node:crypto').randomUUID();
+    recoverySelection = { token, sender: event?.sender, entries: listing.entries };
+    return { token, root: listing.root, omitted: listing.omitted, entries: listing.entries.map(
+      ({ source, stamp, workspaceId, ...entry }) => entry) };
+  }));
+  ipcMain.handle('workspace:recovery-restore', (event, payload) => portableOperation(async () => {
+    const selection = recoverySelection;
+    if (!selection || selection.sender !== event?.sender || selection.token !== payload?.token) throw new Error('자동 백업 목록을 다시 열어 주세요.');
+    const entry = selection.entries.find(item => item.id === payload?.id && item.valid);
+    if (!entry) throw new Error('복원할 백업을 다시 선택하세요.');
+    recoverySelection = null;
+    const result = await dialog.showSaveDialog({ title: '백업을 복원할 새 워크스페이스', defaultPath: '복원.classworkspace', filters: workspaceFilter });
+    if (result.canceled || !result.filePath) return null;
+    const target = restoreLocalBackup(entry, extension(result.filePath));
+    try {
+      const workspace = await openPath(target);
+      return { workspace, path: target };
+    } catch (error) {
+      throw new Error('백업은 새 파일에 복원되었습니다. 열기는 실패했습니다: ' + error.message + '\n복원 파일: ' + target);
+    }
+  }));
+  ipcMain.handle('workspace:recover-locked', () => portableOperation(async () => {
+    const selected = await dialog.showOpenDialog({ title: '편집 잠금이 남아 있는 원본 워크스페이스', properties: ['openFile'], filters: workspaceFilter });
+    if (selected.canceled || !selected.filePaths[0]) return null;
+    const entry = inspectLockedWorkspace(selected.filePaths[0]);
+    if (entry.passwordRecord) {
+      if (!promptPassword) throw new Error('교사 비밀번호 확인 기능을 사용할 수 없습니다.');
+      const password = await promptPassword();
+      if (password === null) return null;
+      if (!await verifyPassword(entry.passwordRecord, password)) throw new Error('교사 비밀번호가 맞지 않습니다.');
+    }
+    const confirmation = await dialog.showMessageBox({ type: 'warning', message: '잠긴 원본의 새 복구 사본을 만들까요?',
+      detail: entry.title + ' · 저장본 ' + entry.revision + '\n원본과 편집 잠금은 변경하지 않습니다. 모든 PC에서 원래 파일 작업을 중단하고, 이후에는 새 사본만 사용하세요. 같은 워크스페이스의 두 파일을 동시에 편집하거나 배포하면 기록이 갈라질 수 있습니다. 읽을 수 없는 원본은 자동 백업 및 복구를 사용하세요.',
+      buttons: ['새 사본 만들기', '취소'], defaultId: 1, cancelId: 1 });
+    if (confirmation.response !== 0) return null;
+    const output = await dialog.showSaveDialog({ title: '복구할 새 파일 저장 위치', defaultPath: path.basename(entry.source, '.classworkspace') + '.recovered.classworkspace', filters: workspaceFilter });
+    if (output.canceled || !output.filePath) return null;
+    const target = restoreLocalBackup(entry, extension(output.filePath));
+    try {
+      const workspace = await openPath(target);
+      return { workspace, path: target };
+    } catch (error) {
+      throw new Error('복구 사본을 만들었습니다. 열기는 실패했습니다: ' + error.message + '\n복구 파일: ' + target);
+    }
+  }));
+  ipcMain.handle('workspace:backup-incremental', () => portableOperation(async () => {
+    const source = requireFile();
+    const selection = await dialog.showOpenDialog({ title: '증분 백업을 보관할 폴더', properties: ['openDirectory', 'createDirectory'] });
+    if (selection.canceled || !selection.filePaths[0]) return null;
+    if (requireFile() !== source) throw new Error('백업할 워크스페이스가 바뀌었습니다.');
+    return createIncrementalBackup(source, selection.filePaths[0], userData ? { scratch: scratchRoot(userData, true) } : {});
+  }));
+  let incrementalSelection = null;
+  ipcMain.handle('workspace:incremental-list', event => portableOperation(async () => {
+    incrementalSelection = null;
+    const input = await dialog.showOpenDialog({ title: 'ClassTime-incremental 폴더가 들어 있는 백업 폴더', properties: ['openDirectory'] });
+    if (input.canceled || !input.filePaths[0]) return null;
+    const listing = await listIncrementalBackups(input.filePaths[0]);
+    const token = require('node:crypto').randomUUID();
+    incrementalSelection = { token, sender: event?.sender, folder: input.filePaths[0], entries: listing.entries };
+    // Do not expose local paths or block manifests to the renderer.
+    return { token, omitted: listing.omitted, entries: listing.entries.map(({ fingerprint, ...entry }) => entry) };
+  }));
+  ipcMain.handle('workspace:restore-incremental', (event, payload) => portableOperation(async () => {
+    const selection = incrementalSelection;
+    if (!selection || selection.token !== payload?.token || selection.sender !== event?.sender) throw new Error('백업 폴더를 다시 선택하세요.');
+    const entry = selection.entries.find(item => item.name === payload?.snapshot && item.valid);
+    if (!entry) throw new Error('복원할 백업 시점을 다시 선택하세요.');
+    incrementalSelection = null;
+    const output = await dialog.showSaveDialog({ title: '선택한 증분 백업을 복원할 새 파일', defaultPath: '증분복원.classworkspace', filters: workspaceFilter });
+    if (output.canceled || !output.filePath) return null;
+    const target = await restoreIncrementalBackup(selection.folder, extension(output.filePath), { snapshot: entry.name, expectedManifest: entry.fingerprint });
+    return openPath(target);
+  }));
+  ipcMain.handle('workspace:clone', (_event, payload) => portableOperation(async () => {
+    const source = requireFile();
+    const current = openWorkspace(source);
+    if (current.workspace.id !== payload?.workspaceId || current.revision !== payload?.revision) throw new Error('복제할 워크스페이스가 변경되었습니다. 다시 저장해 주세요.');
+    const selection = await dialog.showSaveDialog({ title: '수업만 복제할 새 워크스페이스 저장 위치',
+      defaultPath: path.basename(source, '.classworkspace') + '.copy.classworkspace', filters: workspaceFilter });
+    if (selection.canceled || !selection.filePath) return null;
+    if (requireFile() !== source) throw new Error('복제할 워크스페이스가 바뀌었습니다.');
+    const target = await cloneWorkspace(source, extension(selection.filePath), { workspaceId: payload.workspaceId, revision: payload.revision });
+    return openPath(target);
+  }));
+  ipcMain.handle('workspace:transfer-status', () => transferStatus(requireFile(), keyring));
+  ipcMain.handle('workspace:scratch-list', () => portableOperation(async () => listScratch(userData)));
+  ipcMain.handle('workspace:scratch-open', (_event, payload) => portableOperation(async () => {
+    if (!shell?.openPath) throw new Error('폴더 열기 기능을 사용할 수 없습니다.');
+    const listing = listScratch(userData);
+    const target = payload?.legacy === true ? listing.legacyRoot : listing.root;
+    const error = await shell.openPath(target);
+    if (error) throw new Error(error);
+    return true;
+  }));
+  ipcMain.handle('workspace:inspect-encrypted', (_event, payload) => portableOperation(async () => {
+    const input = await dialog.showOpenDialog({ title: '검사할 암호화 백업 선택', properties: ['openFile'], filters: workspaceFilter });
+    if (input.canceled || !input.filePaths[0]) return null;
+    return portableBackup.inspectPortableBackup(input.filePaths[0], payload?.password, { keyring, ...(userData ? { scratch: scratchRoot(userData, true) } : {}) });
+  }));
+  ipcMain.handle('workspace:backup-encrypted', (_event, payload) => portableOperation(async () => {
+    const source = requireFile();
+    const selection = await dialog.showSaveDialog({ title: '암호화 백업 저장', defaultPath: path.basename(source, '.classworkspace') + '.encrypted.classworkspace', filters: workspaceFilter });
+    if (selection.canceled || !selection.filePath) return null;
+    return portableBackup.exportPortableBackup(editLocks.assertOwned(source), extension(selection.filePath), payload?.password, { keyring, ...(userData ? { scratch: scratchRoot(userData, true) } : {}) });
+  }));
+  ipcMain.handle('workspace:restore-encrypted', (_event, payload) => portableOperation(async () => {
+    const input = await dialog.showOpenDialog({ title: '암호화 백업 선택', properties: ['openFile'], filters: workspaceFilter });
+    if (input.canceled || !input.filePaths[0]) return null;
+    const output = await dialog.showSaveDialog({ title: '복원할 새 워크스페이스 저장 위치', defaultPath: '복원.classworkspace', filters: workspaceFilter });
+    if (output.canceled || !output.filePath) return null;
+    const target = await portableBackup.restorePortableBackup(input.filePaths[0], extension(output.filePath), payload?.password, { keyring });
+    try {
+      const workspace = await openPath(target);
+      return { workspace, path: target, recovery: workspace ? transferStatus(target, keyring).recovery : null };
+    } catch (error) {
+      throw new Error('백업은 새 파일에 복원되었습니다. 열기는 실패했습니다: ' + error.message + '\n복원 파일: ' + target);
+    }
+  }));
   ipcMain.handle('workspace:import-legacy', async () => {
-    requireFile();
+    const source = requireFile();
     const selection = await dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: 'ClassTime 이전 수업', extensions: ['classtime'] }] });
     if (selection.canceled || !selection.filePaths[0]) return null;
     const selected = selection.filePaths[0];
     if ((await fs.stat(selected)).size > 5_000_000) throw new Error('이전 수업은 5MB 이하여야 합니다.');
     const migrated = migrateLesson(await fs.readFile(selected, 'utf8'));
-    return updateWorkspace(filename, store => {
-      store.backup(workspaceBackupDirectory(filename, userData));
+    if (requireFile() !== source) throw new Error('수업을 가져올 워크스페이스가 바뀌었습니다.');
+    return updateWorkspace(source, store => {
+      store.backup(workspaceBackupDirectory(source, userData));
       const current = store.load();
       if (current.workspace.lessons.some(l => migrated.lessons.some(m => m.id === l.id))) throw new Error('이미 가져온 수업입니다.');
       current.workspace.lessons.push(...migrated.lessons);
@@ -240,6 +425,7 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     // The .classtime file (docs/FILE_FORMAT.md): the public lesson read back from the checked package, and
     // the workspace's recovery public key for resetting a forgotten student password.
     const lesson = await readDistribution(encoded.buffer);
+    if (requireFile() !== targetWorkspace) throw new Error('배포할 워크스페이스가 바뀌었습니다.');
     const recovery = updateWorkspace(targetWorkspace, store => {
       if (store.load().revision !== saved.revision) throw new Error('배포 중 수업이 변경되었습니다. 다시 배포하세요.');
       const key = store.recoveryPublicKey();
@@ -253,9 +439,12 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
       catch (cleanupError) { throw new Error(`${error.message}\n실패한 배포 기록을 정리하지 못했습니다: ${cleanupError.message}`); }
       throw error;
     }
+    // A deployment can create the only recovery key and authority snapshot, even when
+    // the lesson revision did not change. Capture them before the teacher shares the file.
+    const result = maintain({ manifest: encoded.manifest, path: target }, { force: true, source: targetWorkspace });
     await require('./native-dialogs.cjs').showSavedFile(dialog, shell, target, '학생용 수업 파일을 만들었습니다',
       '이 파일(.classtime)을 학생에게 공유하세요. 학생은 ClassTime Student에서 파일을 열 수 있습니다.');
-    return { manifest: encoded.manifest, path: target, preflight, environmentWarnings: Object.entries(teacherEnvironments || {}).filter(([,value])=>value.status !== 'recorded').map(([problemId,value])=>({problemId,reason:value.reason})) };
+    return { ...result, preflight, environmentWarnings: Object.entries(teacherEnvironments || {}).filter(([,value])=>value.status !== 'recorded').map(([problemId,value])=>({problemId,reason:value.reason})) };
   });
   let execution = null;
   ipcMain.handle('workspace:execute', async (_event, payload) => {
@@ -422,7 +611,7 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     return require('../core/nuget-search.cjs').searchNuget(payload);
   });
   ipcMain.handle('workspace:library', async (_event, payload) => {
-    requireFile();
+    const source = requireFile();
     const extension = payload?.kind === 'dll' ? 'dll' : 'jar';
     const label = extension === 'dll' ? 'C# DLL' : 'Java JAR';
     const selection = await dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: label, extensions: [extension] }] });
@@ -435,7 +624,8 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     const sha256 = require('node:crypto').createHash('sha256').update(bytes).digest('hex');
     const library = { id: require('node:crypto').randomUUID(), name: require('node:path').basename(target),
       data: bytes.toString('base64'), sha256, ...(extension === 'jar' ? { purpose: payload?.purpose === 'junit' ? 'junit' : 'classpath' } : {}) };
-    return updateWorkspace(filename, store => {
+    if (requireFile() !== source) throw new Error('라이브러리를 추가할 워크스페이스가 바뀌었습니다.');
+    return updateWorkspace(source, store => {
       const current = store.load(), problem = current.workspace.lessons.flatMap(l => l.problems).find(p => p.id === payload?.problemId);
       if (!problem) throw new Error('문제가 없습니다.');
       const language = resolveSettings(current.workspace,
@@ -452,6 +642,8 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
       return store.save(current.workspace, current.revision, 'attach-library');
     });
   });
-  return { getFilename: requireFile, hasOpenWorkspace: () => !!filename, chooseWorkspace, openPath };
+  return { getFilename: requireFile, hasOpenWorkspace: () => !!filename, chooseWorkspace, openPath,
+    busyReason: () => portableBusy ? '백업·복원·복제 작업이 진행 중입니다.' : changingPassword ? '교사 비밀번호 변경이 진행 중입니다.' : opening ? '워크스페이스 열기·생성이 진행 중입니다.' : null,
+    assertOwned: target => editLocks.assertOwned(target), close: () => { editLocks.close(); filename = null; } };
 }
 module.exports = { registerWorkspaceHandlers };

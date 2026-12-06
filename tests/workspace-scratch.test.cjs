@@ -1,0 +1,31 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+const { scratchRoot, listScratch } = require('../core/workspace-scratch.cjs');
+test('임시 사본을 전용 폴더에 격리하고 이전 위치의 사본도 삭제 없이 확인한다', t => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-scratch-test-'));
+  t.after(() => fs.rmSync(data, { recursive: true, force: true }));
+  const root = scratchRoot(data, true);
+  assert.equal(root, path.join(data, 'workspace-scratch'));
+  const current = fs.mkdtempSync(path.join(root, '.classtime-backup-'));
+  const legacy = fs.mkdtempSync(path.join(data, '.ct-incremental-'));
+  fs.writeFileSync(path.join(current, 'snapshot.classworkspace'), 'recoverable');
+  fs.mkdirSync(path.join(root, 'unrelated'));
+  fs.writeFileSync(path.join(root, '.ct-incremental-abcdef'), 'not a directory');
+  const listing = listScratch(data);
+  assert.equal(listing.entries.length, 2);
+  assert.equal(listing.entries.filter(e => e.legacy).length, 1);
+  assert.equal(listing.skipped, 1);
+  assert.equal(fs.readFileSync(path.join(current, 'snapshot.classworkspace'), 'utf8'), 'recoverable');
+  assert.ok(fs.existsSync(legacy));
+  assert.ok(fs.existsSync(path.join(root, 'unrelated')));
+});
+test('임시 폴더 위치가 다른 종류의 파일이면 쓰거나 삭제하지 않는다', t => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-scratch-test-'));
+  t.after(() => fs.rmSync(data, { recursive: true, force: true }));
+  const root = path.join(data, 'workspace-scratch');
+  fs.writeFileSync(root, 'preserve');
+  assert.throws(() => scratchRoot(data, true), /일반 폴더/);
+  assert.equal(fs.readFileSync(root, 'utf8'), 'preserve');
+});
