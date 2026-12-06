@@ -1,7 +1,7 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { withOfficialGrading, isOfficialGrading, assertOfficialIsolation, assertOfficialRuntime, assertExternalAllowed, withExternalGrading, withSandboxHelper, assertHostProcess } = require('../core/official-security.cjs');
+const { withOfficialGrading, isOfficialGrading, assertOfficialIsolation, assertOfficialRuntime, assertExternalAllowed, withExternalGrading, assertOfficialDatabaseConnection, withSandboxHelper, assertHostProcess } = require('../core/official-security.cjs');
 const { judgeExternal } = require('../core/external-ide/judge.cjs');
 const { judge } = require('../core/runtime/judge.cjs');
 const { runBinary } = require('../core/multi-runner.cjs');
@@ -154,4 +154,34 @@ test('Windows official C# console uses limited compiler and AppContainer runtime
   assert.equal(result.runtime.isolation,'appcontainer');
   assert.equal(result.runtime.isolated,false);
   assert.equal(result.runtime.securityPolicy,'teacher-approved-limited');
+});
+
+test('temporary DB credentials are never accepted outside the approved official MySQL scope',()=>{
+  const connection={database:'ct_grade_'+'a'.repeat(32),user:'ctdb_'+'b'.repeat(24),password:'Ct!9'+'c'.repeat(48)};
+  assert.throws(()=>assertOfficialDatabaseConnection(connection,'lowintegrity'),/승인된 MySQL/);
+  withOfficialGrading(()=>assert.throws(()=>assertOfficialDatabaseConnection(connection,'lowintegrity'),/승인된 MySQL/));
+});
+test('Windows dedicated MySQL scope passes only temporary connection fields to native process', {skip:process.platform!=='win32',timeout:60000},async t=>{
+  const path=require('node:path'),fs=require('node:fs'),os=require('node:os');
+  const {spawnSync}=require('node:child_process');
+  const {runInSandbox}=require('../core/windows-sandbox.cjs');
+  const toolchains=officialToolchains(t),work=fs.mkdtempSync(path.join(os.tmpdir(),'ct-db-env-'));
+  t.after(()=>fs.rmSync(work,{recursive:true,force:true,maxRetries:5,retryDelay:100}));
+  const source=path.join(work,'Program.cs'),binary=path.join(work,'test.exe');
+  fs.writeFileSync(source,'using System; class Program { static void Main(){ Console.WriteLine(Environment.GetEnvironmentVariable("CLASSTIME_DB_NAME")); Console.WriteLine(Environment.GetEnvironmentVariable("CLASSTIME_DB_USER")); Console.WriteLine(Environment.GetEnvironmentVariable("CLASSTIME_DB_PASSWORD") != null); Console.WriteLine(Environment.GetEnvironmentVariable("CLASSTIME_GRADING_MYSQL_ADMIN_PASSWORD") == null); }}');
+  const csc=path.join(process.env.SystemRoot||'C:\\Windows','Microsoft.NET','Framework64','v4.0.30319','csc.exe');
+  assert.equal(spawnSync(csc,['/nologo','/out:'+binary,source],{windowsHide:true,encoding:'utf8'}).status,0);
+  const dbConnection={database:'ct_grade_'+'a'.repeat(32),user:'ctdb_'+'b'.repeat(24),password:'Ct!9'+'c'.repeat(48)};
+  const problem={files:[{content:'CLASSTIME_DB_NAME CLASSTIME_DB_USER CLASSTIME_DB_PASSWORD'}]};
+  const prior=process.env.CLASSTIME_GRADING_MYSQL_ADMIN_PASSWORD;
+  process.env.CLASSTIME_GRADING_MYSQL_ADMIN_PASSWORD='test-admin-password';
+  t.after(()=>{if(prior===undefined)delete process.env.CLASSTIME_GRADING_MYSQL_ADMIN_PASSWORD;else process.env.CLASSTIME_GRADING_MYSQL_ADMIN_PASSWORD=prior;});
+  await withOfficialGrading(()=>withExternalGrading({kind:'visualstudio',engine:'mysql',problem,toolchains},async db=>{
+    assert.equal(db.officialScratch,true);
+    assert.throws(()=>assertOfficialDatabaseConnection(dbConnection,'appcontainer'),/승인된 MySQL/);
+    const run=await runInSandbox({binary,args:[],cwd:work,input:'',limit:10000,language:'native',isolation:'lowintegrity',helper:toolchains.sandboxHelper,dbConnection});
+    assert.equal(run.exitCode,0,JSON.stringify(run));
+    assert.equal(run.isolation,'lowintegrity');
+    assert.deepEqual(run.stdout.trim().split(/\r?\n/),[dbConnection.database,dbConnection.user,'True','True']);
+  }),{confirmLimitedExternal:async()=>true,withOfficialDatabase:async(_problem,task)=>task({officialScratch:true})});
 });
