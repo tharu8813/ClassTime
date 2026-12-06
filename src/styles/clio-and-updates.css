@@ -837,3 +837,14 @@ body.aia-applied::after {
 .clio-study-card button:disabled { opacity: .55; cursor: default; }
 .clio-study-card input { flex: none; }
 .clio-study-status { color: var(--text-dim); font-size: var(--font-caption); }
+
+.clio-code-selection.clio-skill-concept { background: #a78bfa35; text-decoration: underline dotted #a78bfa; text-underline-offset: 3px; }
+.clio-code-selection.clio-skill-error-trace { background: #fb923c35; }
+.clio-code-selection.clio-skill-trace { background: #22d3ee35; }
+.clio-code-selection.clio-skill-structure { background: #818cf835; }
+.clio-visual-node { border: 1px solid var(--border); border-radius: 6px; padding: 7px; display: grid; gap: 5px; }
+.clio-visual-node + .clio-visual-node { margin-top: 10px; }
+.clio-visual-link { text-align: center; color: var(--text-dim); }
+.clio-visual-value { display: flex; justify-content: space-between; gap: 8px; padding: 4px 6px; background: var(--bg-raised); border-radius: 4px; font-variant-numeric: tabular-nums; }
+.clio-visual-controls { display: flex; gap: 5px; flex-wrap: wrap; }
+.clio-visual-node span { overflow-wrap: anywhere; white-space: pre-wrap; }

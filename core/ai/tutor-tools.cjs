@@ -39,7 +39,11 @@ const ANNOTATION_TOOLS = Object.freeze([
   },
   {"id":"focus","token":"@집중","label":"코드 집중","hint":"관련 코드만 강조하고 나머지를 흐리게 표시합니다.","category":"코드 분석"},
   {"id":"hint","token":"@힌트","label":"단계별 힌트","hint":"코드에 연결된 힌트를 한 단계씩 확인합니다.","category":"학습"},
-  {"id":"checklist","token":"@체크리스트","label":"학습 체크리스트","hint":"코드 위치와 연결된 자기 점검 목록을 만듭니다.","category":"학습"}
+  {"id":"checklist","token":"@체크리스트","label":"학습 체크리스트","hint":"코드 위치와 연결된 자기 점검 목록을 만듭니다.","category":"학습"},
+  {"id":"trace","token":"@변수","label":"변수 변화 시각화","hint":"간단한 정수 코드의 단계별 계산을 시각화합니다.","category":"시각화"},
+  {"id":"structure","token":"@구조","label":"코드 구조도","hint":"클래스·메서드 등 코드 구조를 카드로 정리합니다.","category":"시각화"},
+  {"id":"concept","token":"@개념","label":"개념 툴팁","hint":"코드 용어에 마우스를 올리면 개념을 설명합니다.","category":"학습"},
+  {"id":"error-trace","token":"@오류추적","label":"오류 원인 추적","hint":"현재 진단 메시지와 관련 코드 위치를 연결합니다.","category":"코드 분석"}
 ].map(Object.freeze));
 const TOOL_MENTIONS = Object.freeze([
   Object.freeze({ id: 'comment', token: '@주석', hint: '편집 가능한 코드에 설명 주석을 추가합니다.' }),
@@ -53,7 +57,7 @@ tokens.set('@메모', 'note');
 
 function parseToolMentions(text) {
   const found = new Set();
-  for (const match of String(text ?? '').matchAll(/(?:^|\s)(@하이라이트\+메모|@하이라이트|@주석|@메모|@진단|@연결|@흐름|@질문|@북마크|@집중|@힌트|@체크리스트)(?=$|[\s.,!?;:])/gu)) {
+  for (const match of String(text ?? '').matchAll(/(?:^|\s)(@하이라이트\+메모|@하이라이트|@주석|@메모|@진단|@연결|@흐름|@질문|@북마크|@집중|@힌트|@체크리스트|@변수|@구조|@개념|@오류추적)(?=$|[\s.,!?;:])/gu)) {
     found.add(tokens.get(match[1]));
   }
   return [...found];

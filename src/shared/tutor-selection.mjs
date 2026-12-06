@@ -68,6 +68,13 @@ function trackTutorSelection(editor, monaco, entry) {
       range: monaco.Range.fromPositions(model.getPositionAt(start), model.getPositionAt(end)),
       options: { className: style, stickiness: monaco.editor.TrackedRangeStickiness?.NeverGrowsWhenTypingAtEdges }
     }));
+    for (const item of state.entries) {
+      if (item.model !== model || item.kind !== 'concept' || !item.span() || !item.note) continue;
+      const { start, end } = item.range();
+      const safe = item.note.replace(/[\\`*_{}\[\]()#+.!<>|~]/g, '\\    const focused = [...state.entries]');
+      decorations.push({ range: monaco.Range.fromPositions(model.getPositionAt(start), model.getPositionAt(end)),
+        options: { hoverMessage: { value: safe, isTrusted: false, supportHtml: false }, stickiness: monaco.editor.TrackedRangeStickiness?.NeverGrowsWhenTypingAtEdges } });
+    }
     const focused = [...state.entries].filter(item => item.model === model && item.kind === 'focus' && item.span()).at(-1);
     if (focused && model.getLineCount && model.getLineMaxColumn) {
       const start = model.getPositionAt(focused.range().start).lineNumber;
@@ -237,7 +244,7 @@ export function showTutorSelection(editor, monaco, model, range, getOrigin, init
   const baseStyle = 'clio-code-selection' + (skill ? ` clio-skill-${skill.id}` : '');
   let phase = 'approach', selectedTo = -1, cleared = false, selectionStyle = baseStyle;
   const selection = trackTutorSelection(editor, monaco, {
-    model, kind, groupId, order, range: () => ({ start, end }), dismiss: dispose,
+    model, kind, groupId, order, note, range: () => ({ start, end }), dismiss: dispose,
     span: () => selectedTo > start ? { start, end: selectedTo, style: selectionStyle } : null
   });
   let returnTimer, landTimer, popup;
