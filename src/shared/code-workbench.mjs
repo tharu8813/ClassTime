@@ -643,7 +643,17 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     cancelTutorComment?.();
     showTutorEditor();
     for (const entry of tutorSelections) {
-      if (sameTutorHint(entry.hint, focus)) { editor.revealRangeInCenterIfOutsideViewport(range, monaco.editor.ScrollType.Immediate); return true; }
+      if (sameTutorHint(entry.hint, focus)) {
+        editor.revealRangeInCenterIfOutsideViewport(range, monaco.editor.ScrollType.Immediate);
+        if (!batch?.visit) return true;
+        return batch.visit(()=>{
+          if (disposed || editor.getModel() !== model || !tutorHints.has(entry.hint)) return null;
+          const box=editor.getDomNode?.()?.getBoundingClientRect();
+          const p=editor.getScrolledVisiblePosition?.(range.getStartPosition());
+          return box && p && p.top>=0 && p.top<box.height && p.left>=0 && p.left<box.width
+            ? {x:box.left+p.left,y:box.top+p.top+p.height*.55} : null;
+        });
+      }
     }
     if (batch) return new Promise(resolve => {
       if (!mountTutorHint(focus, origin, initialPoint, false, batch, resolve)) resolve(false);

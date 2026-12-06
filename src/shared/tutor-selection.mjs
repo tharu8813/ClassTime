@@ -222,7 +222,21 @@ export function createTutorWorkBatch(getOrigin) {
     motion.remove();
     resolve();
   }
-  return { motion, cancel, finish() {
+  function visit(getTarget) {
+    if (cancelled || motion.reducedMotion) return Promise.resolve(!cancelled);
+    const target=getTarget(), from=motion.point || getOrigin?.();
+    if (!target) return Promise.resolve(false);
+    const arrived=new Promise(resolve=>{
+      const finish=()=>{motion.stop();motion.place(getTarget()||target);motion.press();motion.say('');resolve(true);};
+      motion.say('코드 위치로 이동 중');
+      if(!from){finish();return;}
+      motion.place(from);
+      motion.animate(Math.min(650,300+Math.hypot(target.x-from.x,target.y-from.y)*.35),
+        progress=>motion.fly(from,getTarget()||target,progress),finish);
+    });
+    return Promise.race([arrived,done.then(()=>false)]);
+  }
+  return { motion, cancel, visit, finish() {
     if (cancelled) return done;
     const from = motion.point;
     if (!from || motion.reducedMotion) { cancel(); return done; }

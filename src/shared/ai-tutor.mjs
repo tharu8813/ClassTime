@@ -146,7 +146,7 @@ export function createTutorRelationGroup(entries) {
   for(const [i,{focus,show}] of sorted.entries()) {
     if(i) card.append(el('span','clio-relation-transition',sorted[i-1].focus.file===focus.file?'↓':'↓ 다른 파일'));
     const row=el('div','clio-visual-node');
-    row.append(el('strong','',`${i+1}. ${focus.file}:${focus.startLine}`),el('span','',focus.note||''),show);
+    row.append(el('strong','',`${i+1}. ${focus.file}:${focus.startLine}`),el('span','',String(focus.note||'').replace(/^\d+\.\s*/,'')),show);
     card.append(row);
   }
   return card;
