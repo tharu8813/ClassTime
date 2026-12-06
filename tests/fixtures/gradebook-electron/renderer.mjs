@@ -46,11 +46,18 @@ window.runGradebookSmoke = async () => {
   controller.show('students');
   const search = visiblePage().querySelector('input[aria-label="학생 및 제출 검색"]');
   search.value = '동명이인'; search.dispatchEvent(new Event('input'));
-  const firstStudent = [...visiblePage().querySelectorAll('tbody tr')].find(row => row.cells[0]?.textContent === '동명이인' && row.cells[3]?.textContent === '1');
-  if (!firstStudent) throw new Error('Expected first student row not present');
+  // The name cell also contains the signature badge. Read only its direct
+  // text node, not the concatenated textContent of the badge.
+  const nameOf = cell => [...(cell?.childNodes || [])].filter(node => node.nodeType === Node.TEXT_NODE).map(node => node.textContent).join('').trim();
+  const matchingRows = [...visiblePage().querySelectorAll('tbody tr')].filter(row => nameOf(row.cells[0]) === '동명이인');
+  if (matchingRows.length !== 2) throw new Error('Expected two same-name students, found ' + matchingRows.length);
+  const firstStudent = matchingRows.find(row => row.cells[1]?.textContent.trim() === '2' && row.cells[2]?.textContent.trim() === '1' && row.cells[3]?.textContent.trim() === '1');
+  if (!firstStudent) throw new Error('Expected first student row not present: ' + JSON.stringify(matchingRows.map(row => [...row.cells].slice(0, 4).map(cell => cell.textContent))));
   button('제출 보기', firstStudent).click();
   await waitFor(() => visiblePage()?.getAttribute('data-page') === 'submissions' && cards() === 5);
   const scopedCards = cards();
+  const scopedLabel = visiblePage().querySelector('.gradebook-student-scope').textContent;
+  if (!scopedLabel.includes('2학년 1반 1번 동명이인')) throw new Error('Unexpected student scope: ' + scopedLabel);
   button('검색 결과 전체 선택', visiblePage()).click();
   await waitFor(() => visiblePage().textContent.includes('선택 5건'));
   await actual.failNextRead();

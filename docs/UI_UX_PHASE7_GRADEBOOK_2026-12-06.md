@@ -62,3 +62,7 @@ Phase 2 PR #65에 연동 요청을 전달했다: https://github.com/tharu8813/Cl
 - f7352d7 전체 CI 성공(47654563365), Ubuntu 909개 중 839 PASS / 0 FAIL / 70 SKIP. 실제 SQLite 직접 조회 중앙값 16.395ms, V8 직렬화 0.811ms. 가상 1000명/5000건 렌더러 초기 12.448ms, 첫 제출 탭 7.663ms, 검색 5회 21.514ms. 환경별 변동이 있어 개선율로 직접 비교하지 않는다.
 - #61~#67 변경 경로를 비교했다. #66과 겹치는 파일은 #65의 학생 제출 요약 모듈/테스트 2개뿐이고 최신 #65 1a9eabc와 blob SHA가 일치한다. 공통 IDE/디자인 시스템/교사 워크스페이스 변경과 실제 동작 통합은 별도 검증 대상이다.
 - Windows CI에서 실제 Electron BrowserWindow, 격리 preload, 실제 SQLite 성적 조회 IPC, production renderer DOM을 사용하는 전용 스모크 테스트를 추가했다. 101명/501건 초기 조회·탭 이동·동명이인 학생 범위 선택·조회 실패 및 재시도 상태 복원을 확인한다. 조회 IPC 시간 및 프레임 대기 포함 렌더러 진단을 기록한다. 실제 보이는 창/Monaco/패키지 앱 전체/접근성은 검증 범위가 아니며 결과는 신규 CI 확인 후 기록한다. Linux에서 기본 skip이며 데스크톱 환경에서는 CLASSTIME_GRADEBOOK_ELECTRON=1로 실행 가능하다. 공통 CI 설정과 프로덕션 IPC 변경 없음.
+
+## 후속 6차: 실제 Electron 스모크 실패 수정
+- 72b4d03의 Runtime contracts 및 Ubuntu CI 통과(910개 중 839 PASS / 0 FAIL / 71 SKIP). Windows shard 2에서 새 Electron 스모크가 `Expected first student row not present`로 실패했다. 실제 Chromium 실행 및 초기 조회 이후의 실패다.
+- 원인: 명단 이름 셀의 textContent에 서명 상태 배지가 포함된다. 테스트가 이름만 있는 셀을 가정했다. 직접 텍스트 노드에서 이름을 추출하고, 동명이인 2명과 정확한 학년/반/번호 및 제출 학생 범위를 확인하도록 수정했다. 제품 코드와 테스트의 기대 카드 수를 변경하지 않았다. 새 CI 통과 여부 및 실제 IPC 시간은 별도 확인한다.
