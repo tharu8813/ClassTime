@@ -215,3 +215,7 @@
 .gradebook-history-list summary { cursor: pointer; overflow-wrap: anywhere; }
 .gradebook-history-list p { margin: 6px 0; overflow-wrap: anywhere; }
 .gradebook-history-raw pre { max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.gradebook-refresh-error { display: grid; gap: 12px; align-items: start; justify-items: start; padding: 16px; border: 1px solid var(--border); border-radius: var(--card-radius); }
+.gradebook-refresh-error[hidden] { display: none; }
+.gradebook-refresh-error p { margin: 0; overflow-wrap: anywhere; }

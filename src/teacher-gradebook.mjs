@@ -2,7 +2,7 @@ import { bindContextMenu, menuAction, buttonMenuAction, buttonMenuActions, copyM
 import { api, el, action, labeled, clear, toast, badge, formatWhen, confirmAction } from './shared/dom.mjs';
 import { svgIcon } from './shared/icons.mjs';
 import { describeVerifications, runtimeSummary } from './shared/verification-view.mjs';
-import { searchKey, searchWords, recordMatchesScope, clampPage, gradebookImportReport, operationSummary, scorePresentation, problemStatistics, studentGradeStatus } from './shared/gradebook-ux.mjs';
+import { searchKey, searchWords, recordMatchesScope, clampPage, gradebookImportReport, operationSummary, scorePresentation, problemStatistics, studentGradeStatus, gradebookLoadMessage } from './shared/gradebook-ux.mjs';
 import { readIdeSettings } from './shared/ide-settings.mjs';
 import { applySyntaxTheme, editorOptionsFor } from './shared/editor-style.mjs';
 import { formDialog, newPassword, passwordsMatch, PASSWORD_HINT } from './shared/student-auth.mjs';
@@ -207,20 +207,27 @@ export async function renderSubmissionReview(host, monaco, { id, history = null,
     else pane.append(el('p', 'muted', '이 제출에는 문제가 없습니다.'));
   }
 
-export async function renderGradebook(outer, monaco, { ide = null, query = '', page: initialPage = null, controller = { show() {} }, filters = {}, viewState = {} } = {}) {
+export async function renderGradebook(outer, monaco, { ide = null, query = '', page: initialPage = null, controller = { show() {} }, filters = {}, viewState = {}, prefetchedData = null } = {}) {
   disposeGradebook();
   const root = el('main', 'results-page gradebook-page');
   outer.append(root);
   const loading = el('p', 'gradebook-progress', '성적 데이터를 불러오는 중…'); loading.setAttribute('role', 'status'); root.append(loading);
   let data;
-  try { data = await api.invoke('teacher:gradebook'); } catch {
+  try { data = prefetchedData || await api.invoke('teacher:gradebook'); } catch (error) {
+    if (!root.isConnected) return controller;
     const empty = el('div', 'teacher-empty');
+    const retry = action('다시 시도', async () => {
+      if (retry.disabled || !root.isConnected) return;
+      retry.disabled = true; root.remove();
+      await renderGradebook(outer, monaco, { ide, query, page: initialPage, controller, filters, viewState });
+    }, 'button primary', 'refresh');
     empty.append(svgIcon('chart', 'illustration-symbol'), el('h1', '', '성적 관리'),
-      el('p', 'muted', '워크스페이스 탭에서 교사의 작업 파일을 먼저 열어 주세요.'));
+      el('p', 'muted', gradebookLoadMessage(error)), retry);
     root.append(empty);
     controller.show = () => {};
     return controller;
   } finally { loading.remove(); }
+  if (!root.isConnected) return controller;
   // Never restore a previous workspace's filters, selection or operation details.
   if (viewState.workspaceId && viewState.workspaceId !== data.workspace?.id) { query = ''; filters = {}; viewState = {}; }
   const lessons = data.workspace?.lessons || [];
@@ -241,10 +248,10 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
   const statsPaints = [];
   const statsPagers = {};
   const statsFilters = { problemQuery: '', problemOrder: 'original', studentQuery: '', studentState: 'all', studentOrder: 'original', ...viewState.statsFilters };
-  let statsPainted = false, importRunning = false, refreshing = false, singleRunning = false, comparing = false, batchRunning = false;
+  let statsPainted = false, importRunning = false, refreshing = false, singleRunning = false, comparing = false, batchRunning = false, refreshFailed = false;
   const mutationButtons = new Set();
   let collectingRowButtons = null;
-  const operationBusy = () => importRunning || batchRunning || singleRunning || refreshing;
+  const operationBusy = () => importRunning || batchRunning || singleRunning || refreshing || refreshFailed;
   const mutationAction = (label, handler, className, icon) => {
     const button = action(label, () => { if (!operationBusy() && !comparing) return handler(); }, className, icon);
     mutationButtons.add(button); collectingRowButtons?.push(button); button.disabled = operationBusy() || comparing; return button;
@@ -255,9 +262,13 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
   const csvControls = [];
   const reportHost = el('section', 'gradebook-operation-report');
   const progress = el('p', 'gradebook-progress'); progress.hidden = true; progress.setAttribute('role', 'status');
-  reportHost.hidden = true; root.append(progress, reportHost);
+  const refreshError = el('section', 'gradebook-refresh-error'); refreshError.hidden = true;
+  const refreshMessage = el('p', 'warning-note'); refreshMessage.setAttribute('role', 'alert');
+  const retryRefresh = action('성적 데이터 다시 불러오기', () => refresh(), 'button primary', 'refresh');
+  refreshError.append(refreshMessage, retryRefresh);
+  reportHost.hidden = true; root.append(progress, refreshError, reportHost);
   function paintReport() {
-    clear(reportHost); reportHost.hidden = !report;
+    clear(reportHost); reportHost.hidden = refreshFailed || refreshing || !report;
     if (!report) return;
     const heading = el('div', 'gradebook-report-heading');
     heading.append(el('strong', '', report.kind === 'import' ? '최근 제출 파일 가져오기 결과' : report.single ? '최근 제출 재채점 결과' : '최근 일괄 재채점 결과'), action('결과 닫기', () => { report = null; paintReport(); }, 'button subtle compact'));
@@ -274,7 +285,8 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
   const show = id => {
     if (!pages.has(id)) return;
     current = id;
-    for (const [key, node] of pages) node.hidden = key !== id;
+    for (const [key, node] of pages) node.hidden = refreshFailed || refreshing || key !== id;
+    if (refreshFailed || refreshing) return;
     if (id !== 'submissions') closeDetail();
     if (id === 'students' && dirty.student) paintPage('student');
     if (id === 'submissions' && dirty.record) paintPage('record');
@@ -282,12 +294,29 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
   };
   const refresh = async () => {
     if (!root.isConnected || refreshing) return;
-    refreshing = true;
+    refreshing = true; retryRefresh.disabled = true; updateSelection();
     const state = { workspaceId: data.workspace?.id, studentIdFilter, selected: [...selected], studentPage: studentPager.page, recordPage: recordPager.page, problemStatsPage: statsPagers.problem?.page, studentStatsPage: statsPagers.student?.page, statsFilters: { ...statsFilters }, csvScope, report };
     const scroll = outer.scrollTop;
+    const filterSnapshot = { studentStatus: studentStatus.value, studentSort: studentSort.value, recordStatus: recordStatus.value, recordSort: recordSort.value, criteria: criteria.value };
+    // Preserve state, but never show or act on old data while a new workspace
+    // or a failed reload is possible.
+    for (const node of pages.values()) { node.hidden = true; node.inert = true; }
+    reportHost.hidden = true; reportHost.inert = true;
+    refreshError.hidden = true;
+    progress.hidden = false; progress.textContent = '최신 성적 데이터를 불러오는 중…';
+    let next;
+    try { next = await api.invoke('teacher:gradebook'); }
+    catch (error) {
+      if (!root.isConnected) return;
+      refreshing = false; refreshFailed = true; retryRefresh.disabled = false;
+      progress.hidden = true; refreshError.hidden = false;
+      refreshMessage.textContent = gradebookLoadMessage(error) + ' 이전 화면의 검색·선택 상태는 보존되며, 최신 데이터 확인 전에는 성적 작업을 할 수 없습니다.';
+      updateSelection(); return;
+    }
+    if (!root.isConnected) return;
     disposeGradebook(); clear(root); root.remove();
-    await renderGradebook(outer, monaco, { ide, query: search.value, page: current, controller, filters: { studentStatus: studentStatus.value, studentSort: studentSort.value, recordStatus: recordStatus.value, recordSort: recordSort.value, criteria: criteria.value }, viewState: state });
-    if (Number.isFinite(scroll)) outer.scrollTop = scroll;
+    await renderGradebook(outer, monaco, { ide, query: search.value, page: current, controller, filters: filterSnapshot, viewState: state, prefetchedData: next });
+    if (Number.isFinite(scroll) && state.workspaceId === next.workspace?.id) outer.scrollTop = scroll;
   };
   const importResults = async () => {
     if (operationBusy() || comparing) return;
@@ -316,6 +345,7 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
     csvControls.push({ scope, explain });
     scope.addEventListener('change', () => { csvScope = scope.value; for (const control of csvControls) { control.scope.value = csvScope; control.explain(); } }); explain();
     box.append(el('span', 'gradebook-export-label', '성적표 내보내기'), scope, action('공식 성적표 CSV 저장', async () => {
+      if (refreshing || refreshFailed) return;
       const result = await api.invoke('teacher:export-csv', { scope: scope.value });
       if (result) toast(`${result.count}개 기록을 CSV로 저장했습니다.`, 'success');
     }, 'button subtle', 'export'), hint);
@@ -588,16 +618,16 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
     const buttons = el('div', 'gradebook-row-actions');
     const open = action('과제 확인', () => openDetail(record), 'button primary compact', 'code');
     let historyLoading = false, historyHost = null;
-    buttons.append(action('복원용 파일 저장', () => exportSubmission(record), 'button subtle compact', 'export'),
+    buttons.append(action('복원용 파일 저장', () => { if (!refreshing && !refreshFailed) return exportSubmission(record); }, 'button subtle compact', 'export'),
       mutationAction('배포 당시 기준 재채점', () => regradeOne(record, false), 'button subtle compact'),
       mutationAction('현재 문제 기준으로 재채점', () => regradeOne(record, true), 'button subtle compact'),
       action('검증 이력', async () => {
-        if (historyLoading) return;
+        if (historyLoading || refreshing || refreshFailed) return;
         if (historyHost) { historyHost.remove(); historyHost = null; return; }
         historyLoading = true;
         try {
         const history = await api.invoke('teacher:verification-history', { id: record.id });
-        if (!item.isConnected || !root.isConnected) return;
+        if (!item.isConnected || !root.isConnected || refreshing || refreshFailed) return;
         const host = el('div', 'result-cards gradebook-verification-history');
         host.append(el('h3', '', `검증 이력 ${history.length}건`), el('p', 'small-muted', '최신 검증부터 표시합니다. 과거 점수는 현재 공식 성적과 다를 수 있습니다.'));
         if (!history.length) host.append(el('p', 'small-muted', '아직 검증 이력이 없습니다.'));
@@ -705,6 +735,7 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
     if (detailFocus?.isConnected) detailFocus.focus?.({ preventScroll: true });
   }
   async function openDetail(record) {
+    if (refreshing || refreshFailed) return;
     if (ide) { await api.invoke('teacher:open-review', { id: record.id }); return; }
     detailScroll = outer.scrollTop; detailFocus = document.activeElement;
     clear(comparisonHost); listView.hidden = true; detailView.hidden = false;

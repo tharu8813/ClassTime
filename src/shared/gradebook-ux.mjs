@@ -37,7 +37,7 @@ export function scorePresentation(record) {
   if (!Number.isFinite(record?.score)) return '점수 미확정';
   if (record.scoreEligible === false) return '채점 결과(성적 미반영)';
   if (record.status !== 'verified') return '이전 점수(최근 검증 미완료)';
-  return record.official === false ? '이전 제출 점수' : '공식 점수';
+  return record.official === true ? '공식 점수' : record.official === false ? '이전 제출 점수' : '채점 점수(반영 여부 미확인)';
 }
 export function checkCaseLabel(detail) {
   if (detail.passed) return '통과';
@@ -71,4 +71,25 @@ export function studentGradeStatus(latest, received) {
   if (latest.status === 'pending-verification') return Number.isFinite(latest.score) ? '검증 대기 · 이전 점수 유지' : '검증 대기';
   if (latest.status === 'unavailable') return Number.isFinite(latest.score) ? '검증 불가 · 이전 점수 유지' : '검증 불가';
   return Number.isFinite(latest.score) ? '점수 확정' : '점수 미확정';
+}
+
+/** Reuse only overlapping read requests, never retain a stale official-grade snapshot. */
+export function createReviewLoader(invoke) {
+  let inFlightBook = null;
+  return async id => {
+    if (!inFlightBook) {
+      const pending = Promise.resolve().then(() => invoke('teacher:gradebook'));
+      inFlightBook = pending;
+      const release = () => { if (inFlightBook === pending) inFlightBook = null; };
+      pending.then(release, release);
+    }
+    const [detail, book] = await Promise.all([invoke('teacher:submission-detail', { id }), inFlightBook]);
+    const mine = book.records.find(record => record.id === id);
+    return { detail, mine, history: mine ? book.records.filter(record => record.studentId === mine.studentId) : [] };
+  };
+}
+export function gradebookLoadMessage(error) {
+  return String(error?.message || error || '').includes('워크스페이스를 먼저 열어 주세요')
+    ? '워크스페이스 탭에서 교사의 작업 파일을 먼저 열어 주세요.'
+    : '성적 데이터를 불러오지 못했습니다. 작업 파일이 열려 있는지 확인하고 다시 시도하세요.';
 }

@@ -37,3 +37,19 @@ test('statistics separate missing, deferred, verification errors and legitimate 
   assert.equal(studentGradeStatus({ status: 'verified', score: 0 }, true), '점수 확정');
   assert.equal(studentGradeStatus({ status: 'unavailable', score: 0 }, true), '검증 불가 · 이전 점수 유지');
 });
+
+test('review loader coalesces only overlapping gradebook reads and handles removed records', async () => {
+  const { createReviewLoader, gradebookLoadMessage, scorePresentation } = await import('../src/shared/gradebook-ux.mjs');
+  let calls = 0, resolveBook;
+  const records = [{ id: 'r1', studentId: 's', official: false }, { id: 'r2', studentId: 's', official: true }, { id: 'unrelated' }];
+  const load = createReviewLoader((channel, payload) => channel === 'teacher:gradebook'
+    ? (++calls === 1 ? new Promise(resolve => { resolveBook = resolve; }) : Promise.resolve({ records }))
+    : Promise.resolve({ id: payload.id }));
+  const one = load('r1'), two = load('r2');
+  await Promise.resolve(); assert.equal(calls, 1); resolveBook({ records });
+  assert.equal((await one).mine.official, false); assert.equal((await two).history.length, 2);
+  assert.deepEqual((await load('removed')).history, []); assert.equal(calls, 2);
+  assert.match(scorePresentation({ score: 0, status: 'verified' }), /반영 여부 미확인/);
+  assert.match(gradebookLoadMessage(new Error('워크스페이스를 먼저 열어 주세요.')), /먼저 열어/);
+  assert.match(gradebookLoadMessage(new Error('DB read failed')), /불러오지 못했습니다/);
+});

@@ -27,10 +27,10 @@ test('성적 관리는 대시보드·학생 관리·제출 기록·통계 화면
   const comparison = { before: { sequence: 1, score: 0, status: 'verified', runtime }, after: { sequence: 2, score: 10, status: 'verified', runtime }, scoreChange: { delta: 10, notice: '' },
     files: [{ path: 'Main.java', beforePath: 'Old.java', afterPath: 'Main.java', before: 'before', after: 'after' }, { path: 'Deleted.java', beforePath: 'Deleted.java', afterPath: null, before: 'deleted', after: null }] };
   const requests = [];
-  let approveBatch = false, holdSingle = null;
+  let approveBatch = false, holdSingle = null, failGradebook = false;
   global.window = { classTime: { invoke: async (channel, payload) => {
     requests.push({ channel, payload });
-    if (channel === 'teacher:gradebook') return data;
+    if (channel === 'teacher:gradebook') { if (failGradebook) throw new Error('DB read failed'); return data; }
     if (channel === 'window:confirm') return approveBatch;
     if (channel === 'teacher:verification-history') return Array.from({ length: 101 }, (_, i) => ({ createdAt: '2026-12-06T12:00:00Z', status: i === 0 ? 'verified' : 'unavailable', score: i === 0 ? 0 : null, error: '환경 기록 ' + i }));
     if (channel === 'teacher:regrade') { if (holdSingle) await holdSingle; return { status: payload.id === 'r1' ? 'unavailable' : 'verified' }; }
@@ -168,6 +168,25 @@ test('성적 관리는 대시보드·학생 관리·제출 기록·통계 화면
   assert.ok(bulk.text().includes('선택 123건'), '선택 상태 복원');
   const bulkStatus = bulk.find(node => node.attributes['aria-label'] === '제출 검증 상태'); bulkStatus.value = 'unavailable'; bulkStatus.dispatchEvent(new Event('change'));
   assert.equal(cards().length, 0); assert.ok(bulk.text().includes('선택 0건'));
+  const recovery = new Element('main'); await renderGradebook(recovery, monaco);
+  await click(recovery.find(node => node.textContent === '검색 결과 전체 선택'));
+  await click(recovery.find(node => node.textContent === '제출 다음 페이지'));
+  failGradebook = true;
+  await click(recovery.find(node => node.textContent === '새로 고침'));
+  assert.ok(recovery.text().includes('성적 데이터를 불러오지 못했습니다'));
+  assert.ok(recovery.all(node => node.attributes['data-page']).every(node => node.hidden));
+  const beforeRetry = requests.length;
+  await click(recovery.find(node => node.textContent === '제출 기록 삭제'));
+  assert.equal(requests.length, beforeRetry, 'stale hidden mutation cannot run');
+  failGradebook = false;
+  await click(recovery.find(node => node.textContent === '성적 데이터 다시 불러오기'));
+  assert.ok(recovery.text().includes('선택 123건'));
+  assert.ok(recovery.text().includes('2/3 페이지'));
+  failGradebook = true;
+  const failedInitial = new Element('main'); await renderGradebook(failedInitial, monaco);
+  assert.ok(failedInitial.text().includes('성적 데이터를 불러오지 못했습니다'));
+  failGradebook = false; await click(failedInitial.find(node => node.textContent === '다시 시도'));
+  assert.ok(failedInitial.text().includes('제출 기록'));
   data.records = []; const empty = new Element('main'); await renderGradebook(empty, monaco);
   assert.ok(empty.text().includes('가져온 제출이 없습니다.'));
 });

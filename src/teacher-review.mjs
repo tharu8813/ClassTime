@@ -1,6 +1,6 @@
 import { api, el, action, clear, toast, badge, showError, formatWhen } from './shared/dom.mjs';
 import { svgIcon } from './shared/icons.mjs';
-import { scorePresentation } from './shared/gradebook-ux.mjs';
+import { scorePresentation, createReviewLoader, checkCaseLabel } from './shared/gradebook-ux.mjs';
 import { createIdeShell } from './shared/ide-shell.mjs';
 import { readIdeSettings } from './shared/ide-settings.mjs';
 import { applySyntaxTheme, editorOptionsFor } from './shared/editor-style.mjs';
@@ -15,15 +15,15 @@ const who = p => `${p.grade ? `${p.grade}학년 ` : ''}${p.className || '-'}반 
 
 export async function renderReviewWindow(root, monaco, id) {
   let ide = null, editor = null, diff = null, models = [], openVersion = 0;
+  const load = createReviewLoader((channel, payload) => api.invoke(channel, payload));
   const dispose = () => { editor?.dispose(); diff?.dispose(); editor = diff = null; models.forEach(m => m.dispose()); models = []; };
 
   async function open(submissionId) {
     const version = ++openVersion;
-    const [detail, book] = await Promise.all([api.invoke('teacher:submission-detail', { id: submissionId }), api.invoke('teacher:gradebook')]);
+    const { detail, mine, history } = await load(submissionId);
     if (version !== openVersion) return;
-    const mine = book.records.find(r => r.id === submissionId);
-    const scoreTitle = scorePresentation({ ...detail, official: mine?.official });
-    const history = book.records.filter(r => r.studentId === mine?.studentId);
+    if (!mine) throw new Error('현재 워크스페이스의 제출 기록을 확인할 수 없습니다. 성적 관리에서 다시 열어 주세요.');
+    const scoreTitle = scorePresentation({ ...detail, official: mine.official, scoreEligible: mine.scoreEligible ?? detail.scoreEligible });
     dispose(); ide?.dispose(); clear(root);
     ide = createIdeShell({ role: 'teacher', roleLabel: '과제 확인', views: ['explorer', 'run'], panels: ['tests', 'problems'],
       viewLabels: { explorer: '문제 목록', run: '제출·확인 이력' }, panelNames: { tests: '테스트 결과', problems: '채점 요약' } });
@@ -63,7 +63,7 @@ export async function renderReviewWindow(root, monaco, id) {
     }
     summary.append(grid, el('p', 'small-muted', '채점 요약은 교사의 최근 재채점 결과입니다. 학생 확인 기록 및 제출한 코드는 아래에서 별도로 볼 수 있습니다.'));
     if (detail.status !== 'verified' && Number.isFinite(detail.score)) summary.append(el('p', 'warning-note', '최근 검증을 완료하지 못했습니다. 표시된 점수는 이전 기록입니다.'));
-    if (detail.scoreEligible === false) summary.append(el('p', 'warning-note', '이 제출의 채점 결과는 공식 성적에 반영되지 않습니다.'));
+    if ((mine.scoreEligible ?? detail.scoreEligible) === false) summary.append(el('p', 'warning-note', '이 제출의 채점 결과는 공식 성적에 반영되지 않습니다.'));
     // Prompt-injection check (core/ai-guard.cjs): instructions to an AI grader, or invisible characters, in the
     // student's work. Shown as text only; the official score never comes from an AI.
     if (detail.promptGuard?.length) {
@@ -149,7 +149,7 @@ export async function renderReviewWindow(root, monaco, id) {
       panel.append(head);
       if (problem.result?.error) panel.append(el('p', 'warning-note', problem.result.error));
       const list = el('ul', 'gradebook-test-list');
-      for (const d of problem.result?.details || []) list.append(el('li', d.passed ? 'ok' : 'fail', `${d.passed ? '✔' : '✘'} ${d.name || '테스트'}${d.message ? ` — ${d.message}` : ''}`));
+      for (const d of problem.result?.details || []) list.append(el('li', d.passed ? 'ok' : 'fail', `${d.passed ? '✔' : '✘'} ${d.name || '테스트'} · ${checkCaseLabel(d)}${d.message ? ` · ${d.message}` : ''}`));
       if (list.children.length) panel.append(list);
       else if (!problem.result?.error) panel.append(el('p', 'small-muted', problem.result?.state === 'unattempted' ? '학생이 풀지 않은 문제라 실행하지 않았습니다.' : '테스트 결과가 없습니다.'));
     }
