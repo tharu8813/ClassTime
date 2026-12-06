@@ -6,6 +6,7 @@ const { WorkspaceStore, openWorkspace, updateWorkspace } = require('../core/work
 const { createDistribution, readDistribution, LIMITS } = require('../core/package-engine.cjs');
 const { writeAtomic } = require('../core/atomic-file.cjs');
 const { workspaceBackupDirectory } = require('../core/workspace-files.cjs');
+const { listLocalBackups, restoreLocalBackup } = require('../core/workspace-recovery.cjs');
 const portableBackup = require('../core/portable-workspace-backup.cjs');
 const { cloneWorkspace } = require('../core/workspace-clone.cjs');
 const { createIncrementalBackup, listIncrementalBackups, restoreIncrementalBackup } = require('../core/incremental-workspace-backup.cjs');
@@ -229,6 +230,31 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
   }
   const workspaceFilter = [{ name: 'ClassTime 워크스페이스', extensions: ['classworkspace'] }];
   const extension = target => target.toLowerCase().endsWith('.classworkspace') ? target : target + '.classworkspace';
+  let recoverySelection = null;
+  ipcMain.handle('workspace:recovery-list', event => portableOperation(async () => {
+    recoverySelection = null;
+    const listing = listLocalBackups(userData);
+    const token = require('node:crypto').randomUUID();
+    recoverySelection = { token, sender: event?.sender, entries: listing.entries };
+    return { token, root: listing.root, omitted: listing.omitted, entries: listing.entries.map(
+      ({ source, stamp, workspaceId, ...entry }) => entry) };
+  }));
+  ipcMain.handle('workspace:recovery-restore', (event, payload) => portableOperation(async () => {
+    const selection = recoverySelection;
+    if (!selection || selection.sender !== event?.sender || selection.token !== payload?.token) throw new Error('자동 백업 목록을 다시 열어 주세요.');
+    const entry = selection.entries.find(item => item.id === payload?.id && item.valid);
+    if (!entry) throw new Error('복원할 백업을 다시 선택하세요.');
+    recoverySelection = null;
+    const result = await dialog.showSaveDialog({ title: '백업을 복원할 새 워크스페이스', defaultPath: '복원.classworkspace', filters: workspaceFilter });
+    if (result.canceled || !result.filePath) return null;
+    const target = restoreLocalBackup(entry, extension(result.filePath));
+    try {
+      const workspace = await openPath(target);
+      return { workspace, path: target };
+    } catch (error) {
+      throw new Error('백업은 새 파일에 복원되었습니다. 열기는 실패했습니다: ' + error.message + '\n복원 파일: ' + target);
+    }
+  }));
   ipcMain.handle('workspace:backup-incremental', () => portableOperation(async () => {
     const source = requireFile();
     const selection = await dialog.showOpenDialog({ title: '증분 백업을 보관할 폴더', properties: ['openDirectory', 'createDirectory'] });

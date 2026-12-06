@@ -9,13 +9,16 @@ function directory(dirname) {
   const stat = fs.lstatSync(dirname);
   if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('작업 폴더가 일반 디렉터리가 아닙니다.');
 }
+function workspaceBackupRoot(dataDirectory) {
+  return path.join(dataDirectory || path.join(os.tmpdir(), 'ClassTime'), 'workspace-backups');
+}
 function workspaceBackupDirectory(filename, dataDirectory) {
-  const root = dataDirectory || path.join(os.tmpdir(), 'ClassTime');
+  const root = workspaceBackupRoot(dataDirectory);
   let resolved = path.resolve(filename);
   try { resolved = fs.realpathSync.native(resolved); } catch { /* a missing original still has a usable path */ }
   if (process.platform === 'win32') resolved = resolved.toLowerCase();
   const id = createHash('sha256').update(resolved).digest('hex');
-  return path.join(root, 'workspace-backups', id);
+  return path.join(root, id);
 }
 function backupPath(filename, backupDirectory, { automatic = false, workspaceId } = {}) {
   const root = path.resolve(backupDirectory || `${filename}.backups`);
@@ -77,4 +80,4 @@ function pruneAutomaticBackups(newest, workspaceId) {
     try { fs.unlinkSync(entry.path); } catch { /* another writer or a locked file: leave it */ }
   }
 }
-module.exports = { workspaceBackupDirectory, backupPath, findIdenticalAutomaticBackup, pruneAutomaticBackups };
+module.exports = { workspaceBackupRoot, workspaceBackupDirectory, backupPath, findIdenticalAutomaticBackup, pruneAutomaticBackups };

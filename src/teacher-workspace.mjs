@@ -15,6 +15,7 @@ import { updateTabs, bindTabKeys } from './shared/ide-shell.mjs';
 import { mountSaveHistory } from './shared/save-history.mjs';
 import { requestBackupPassword } from './shared/portable-backup-dialog.mjs';
 import { chooseIncrementalSnapshot } from './shared/incremental-backup-dialog.mjs';
+import { chooseLocalBackup } from './shared/workspace-recovery-dialog.mjs';
 import { formDialog } from './shared/student-auth.mjs';
 import { renderAiAuthoring } from './shared/ai-authoring.mjs';
 import { mountMarkdownEditor } from './shared/markdown-editor.mjs';
@@ -803,6 +804,14 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
     }
     const runners = {};
     let showSection = id => { if (activeProblem && overviewOpen) { overviewOpen = false; authoringSection = id; render(); } };
+    const recoverLocal = () => withWorkspaceSwitch(async () => {
+      const listing = await api.invoke('workspace:recovery-list');
+      const id = await chooseLocalBackup(listing);
+      if (!id) return;
+      const result = await api.invoke('workspace:recovery-restore', { token: listing.token, id });
+      if (result?.workspace) { setOpenedWorkspace(result.workspace); render(); toast('백업을 새 워크스페이스로 복원했습니다.', 'success'); }
+      else if (result?.path) toast('복원 파일을 만들었습니다. 파일 메뉴에서 다시 열 수 있습니다: ' + result.path);
+    });
     const restoreEncrypted = () => withWorkspaceSwitch(async () => {
       const password = await requestBackupPassword(true);
       if (password === null) return;
@@ -824,6 +833,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       { label: '파일', items: [
         { label: '새 워크스페이스', run: () => controls.children[0].dispatchEvent(new Event('click')) },
         { label: '워크스페이스 열기', run: () => controls.children[1].dispatchEvent(new Event('click')) },
+        { label: '자동 백업 및 복구…', run: recoverLocal },
         { label: '암호화 백업 복원', run: restoreEncrypted },
         { label: '증분 백업 복원', run: restoreIncremental }
       ] },
@@ -847,7 +857,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         if (loaded) { setOpenedWorkspace(loaded); render(); }
       }), 'button primary', channel === 'workspace:create' ? 'plus' : 'folderOpen'));
     }
-    controls.append(action('암호화 백업 복원', restoreEncrypted, 'button subtle'));
+    controls.append(action('자동 백업 및 복구', recoverLocal, 'button subtle'), action('암호화 백업 복원', restoreEncrypted, 'button subtle'));
     controls.append(action('실행 환경 관리 (Java·Python·.NET)', () => openAppSettings({ role: 'teacher', focus: 'runtime' }), 'button subtle'));
     statusNode = el('p', 'small-muted', saveStatus); statusNode.setAttribute('role', 'status');
     if (!ide) page.append(statusNode); else shellStatus(saveStatus);
@@ -865,6 +875,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           el('p', 'muted', '수업, 문제, 채점 기준을 .classworkspace 파일로 관리하세요.'),
           action('새 워크스페이스', () => controls.children[0].dispatchEvent(new Event('click')), 'button primary', 'plus'),
           action('워크스페이스 열기', () => controls.children[1].dispatchEvent(new Event('click')), 'button', 'folderOpen'),
+          action('자동 백업 및 복구', recoverLocal, 'button'),
           action('암호화 백업 복원', restoreEncrypted, 'button'),
           el('p', 'small-muted', '.classworkspace 또는 .classresult 파일을 이 창에 끌어다 놓을 수도 있습니다.'),
           action('실행 환경 관리', () => openAppSettings({ role: 'teacher', focus: 'runtime' }), 'button', 'settings'));
@@ -897,6 +908,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
     if (monaco && !w.lessons.some(l => l.problems.some(p => p.id === activeProblem))) { activeProblem = w.lessons.flatMap(l => l.problems)[0]?.id || null; authoringProblem = null; authoringSection = 'details'; authoringCategory = 'basic'; }
     const saveNow = async () => { await flushWorkspace('manual'); toast('워크스페이스를 저장했습니다.', 'success'); };
     const backup = async () => {
+      if (!await confirmAction('일반 백업을 저장할까요?', '저장 폴더 선택', { detail: '일반 백업은 암호화되지 않으며 학생 정보와 성적을 포함합니다. 개인 폴더에 보관하고 다른 사람과 공유하지 마세요. 다른 PC로 복구 키까지 옮길 때는 암호화 백업을 사용하세요.' })) return;
       await flushWorkspace();
       const destination = await api.invoke('workspace:backup');
       if (destination) toast(`백업 완료: ${destination}`, 'success');
@@ -1230,6 +1242,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           { label: '지금 저장', shortcutKey: 'save', shortcut: 'Ctrl+S', run: saveNow },
           { label: '별도 폴더에 백업', run: backup },
           { label: '암호화 백업 만들기', run: backupEncrypted },
+          { label: '자동 백업 및 복구…', run: recoverLocal },
           { label: '암호화 백업 복원', run: restoreEncrypted },
           { label: '증분 백업 만들기…', run: backupIncremental },
           { label: '증분 백업 복원…', run: restoreIncremental },
