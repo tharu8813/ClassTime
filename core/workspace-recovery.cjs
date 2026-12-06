@@ -5,6 +5,7 @@ const { randomUUID } = require('node:crypto');
 const { WorkspaceStore } = require('./workspace-store.cjs');
 const { snapshotWorkspaceDatabase } = require('./workspace-database.cjs');
 const { workspaceBackupRoot } = require('./workspace-files.cjs');
+const { publishNewFile } = require('./publish-new-file.cjs');
 const BACKUP_NAME = /^(?:b-|auto-[a-f0-9]{32}-)[0-9a-z]+-[a-f0-9]{8}\.classworkspace$/;
 const MAX_LIST = 100;
 function regularDirectory(dir) {
@@ -67,9 +68,7 @@ function restoreLocalBackup(entry, destination) {
       const saved = check.load();
       if (saved.workspace.id !== entry.workspaceId || saved.revision !== entry.revision) throw new Error('복원할 저장본이 변경되었습니다.');
     } finally { check.close(); }
-    const fd = fs.openSync(staged, 'r+');
-    try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-    fs.linkSync(staged, target);
+    publishNewFile(staged, target);
     return target;
   } finally { fs.rmSync(staging, { recursive: true, force: true }); }
 }

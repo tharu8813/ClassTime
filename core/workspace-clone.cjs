@@ -5,6 +5,7 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { WorkspaceStore, openWorkspace } = require('./workspace-store.cjs');
 const { normalizeWorkspace } = require('./workspace.cjs');
+const { publishNewFile } = require('./publish-new-file.cjs');
 
 async function cloneWorkspace(source, destination, { workspaceId, revision } = {}) {
   if (!Number.isSafeInteger(revision) || revision < 1 || typeof workspaceId !== 'string') throw new Error('복제할 저장본 정보가 올바르지 않습니다.');
@@ -21,10 +22,8 @@ async function cloneWorkspace(source, destination, { workspaceId, revision } = {
     const store = new WorkspaceStore(staged, { create: true });
     try { store.save(workspace, 0, 'create'); store.validateIntegrity(); }
     finally { store.close(); }
-    const handle = await fs.open(staged, 'r+');
-    try { await handle.sync(); } finally { await handle.close(); }
     // Publish without ever replacing a user's existing file.
-    await fs.link(staged, destination);
+    publishNewFile(staged, destination);
     return destination;
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
 }

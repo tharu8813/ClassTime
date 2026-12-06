@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { normalizeWorkspace } = require('./workspace.cjs');
 const { validateStoredRecords } = require('./workspace-integrity.cjs');
+const { publishNewFile } = require('./publish-new-file.cjs');
 const { backupPath, findIdenticalAutomaticBackup, pruneAutomaticBackups } = require('./workspace-files.cjs');
 // SQLite aborts the transaction itself on errors such as a full disk, and a ROLLBACK
 // after that throws over the real cause. Roll back only when one is still open.
@@ -262,7 +263,7 @@ class WorkspaceStore {
         const identical = findIdenticalAutomaticBackup(temporary, workspace.id, path.dirname(destination));
         if (identical) return identical;
       }
-      fs.renameSync(temporary, destination);
+      publishNewFile(temporary, destination);
       if (automatic) {
         // Cleanup is best-effort and must never turn a successful backup into a reported failure.
         try { pruneAutomaticBackups(destination, workspace.id); } catch {}

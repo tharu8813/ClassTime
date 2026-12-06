@@ -7,6 +7,7 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const { promisify } = require('node:util');
 const { WorkspaceStore } = require('./workspace-store.cjs');
+const { publishNewFile } = require('./publish-new-file.cjs');
 const scrypt = promisify(crypto.scrypt);
 const MAGIC = Buffer.from('CTWSBACKUP1\0', 'ascii');
 const HEADER = MAGIC.length + 16 + 12;
@@ -55,13 +56,6 @@ async function tempDir(parent, task) {
   try { return await task(dir); }
   finally { await fs.rm(dir, { recursive: true, force: true }); }
 }
-async function publishNew(staged, destination) {
-  const handle = await fs.open(staged, 'r+');
-  try { await handle.sync(); } finally { await handle.close(); }
-  // A hard link publishes a complete file without ever overwriting an existing destination.
-  // On filesystems without hard links, fail safely; choose a local NTFS directory.
-  await fs.link(staged, destination);
-}
 function isPortableBackup(buffer) {
   return Buffer.isBuffer(buffer) && buffer.subarray(0, MAGIC.length).equals(MAGIC);
 }
@@ -91,7 +85,7 @@ async function exportPortableBackup(source, destination, password, { keyring = n
       return await tempDir(path.dirname(path.resolve(destination)), async out => {
         const staged = path.join(out, 'encrypted');
         await fs.writeFile(staged, Buffer.concat([header, cipher.getAuthTag(), encrypted]), { flag: 'wx', mode: 0o600 });
-        await publishNew(staged, destination);
+        publishNewFile(staged, destination);
         return destination;
       });
     } finally { key.fill(0); keyJson.fill(0); db.fill(0); }
@@ -142,7 +136,7 @@ async function restorePortableBackup(source, destination, password, { keyring = 
         }
         store.validateIntegrity();
       } finally { store.close(); }
-      await publishNew(staged, destination);
+      publishNewFile(staged, destination);
       return destination;
     });
   } finally { clear.fill(0); }

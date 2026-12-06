@@ -6,6 +6,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { createHash, randomUUID } = require('node:crypto');
 const { WorkspaceStore } = require('./workspace-store.cjs');
+const { publishNewFile } = require('./publish-new-file.cjs');
 const BLOCK = 64 * 1024, MAX_DB = 256 * 1024 * 1024, MAX_MANIFEST = 1024 * 1024;
 const HEX = /^[a-f0-9]{64}$/;
 const SNAPSHOT = /^snapshot-\d{13}-[a-f0-9-]{36}\.json$/;
@@ -28,7 +29,7 @@ async function publishNew(target, bytes) {
   try {
     const handle = await fs.open(staged, 'wx', 0o600);
     try { await handle.writeFile(bytes); await handle.sync(); } finally { await handle.close(); }
-    await fs.link(staged, target);
+    publishNewFile(staged, target);
   } finally { await fs.rm(staged, { force: true }); }
 }
 async function owner(root) {
@@ -81,15 +82,17 @@ async function listIncrementalBackups(folder) {
 }
 async function storeBlock(dir, bytes) {
   const digest = sha(bytes), target = path.join(dir, digest);
-  let reused = false;
-  try { await publishNew(target, bytes); }
-  catch (error) {
-    if (error.code !== 'EEXIST') throw error;
+  const verifyExisting = async () => {
     const existing = await readRegular(target, BLOCK);
     if (existing.length !== bytes.length || sha(existing) !== digest) throw new Error('기존 증분 백업 블록이 손상되었습니다.');
-    reused = true;
-  }
-  return { digest, reused };
+    return { digest, reused: true };
+  };
+  // Avoid writing duplicate blocks to a slow USB drive. Race-safe exclusive publish still
+  // handles another backup creating the same hash between the check and publication.
+  try { return await verifyExisting(); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; }
+  try { await publishNew(target, bytes); return { digest, reused: false }; }
+  catch (error) { if (error.code !== 'EEXIST') throw error; return verifyExisting(); }
 }
 async function createIncrementalBackup(source, folder, { scratch = os.tmpdir() } = {}) {
   const temporary = await fs.mkdtemp(path.join(scratch, '.ct-incremental-'));
@@ -168,7 +171,7 @@ async function restoreIncrementalBackup(folder, destination, { snapshot, expecte
       if (saved.workspace.id !== workspaceId || saved.revision !== manifest.revision) throw new Error('복원된 워크스페이스 식별 정보 불일치');
     } finally { copy.close(); }
     // Never overwrite an existing original or backup.
-    await fs.link(staged, destination);
+    publishNewFile(staged, destination);
     return destination;
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
 }
