@@ -679,6 +679,12 @@ test('승인된 Clio 주석은 한 번만 삽입되고 그 뒤에 밀린 줄의 
   t.after(() => workbench.dispose());
   const focus = { file: 'Main.java', startLine: 1, endLine: 1, startColumn: 7, endColumn: 11, source: 'Main' };
   const comment = { location: focus, text: '클래스 이름과 파일 이름을 비교해 보세요.' };
+  const cancelledBatch = workbench.beginTutorWork(() => null);
+  const cancelledComment = workbench.applyTutorComment(comment, null, undefined, cancelledBatch);
+  cancelledBatch.cancel();
+  assert.equal(await cancelledComment, null);
+  await cancelledBatch.finish();
+  assert.equal(actions.length, 0);
   const applying = workbench.applyTutorComment(comment, focus);
   assert.equal(workbench.editor.getModel().getValue(), 'class Main {}');
   const result = await applying;

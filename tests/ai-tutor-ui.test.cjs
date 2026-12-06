@@ -475,6 +475,10 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(calls.filter(([channel]) => channel === 'ai:tutor-ask').length, 1);
   flushGate = null;
+  // Cancelling a new question must not invalidate the preceding answer's code link.
+  showCode.dispatchEvent(new Event('click'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(focusCalls, [[focus,false],[focus,true],[focus,true]]);
 
   const dismissSelection = find(selectionSummary, node => node.attributes['aria-label'] === '선택한 코드 제외');
   dismissSelection.dispatchEvent(new Event('click'));
@@ -484,7 +488,7 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
   question.value = '이 부분에 설명 주석을 남겨 줘';
   send.dispatchEvent(new Event('click'));
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(focusCalls.length, 3);
+  assert.equal(focusCalls.length, 4);
   assert.deepEqual(commentCalls, [[comment, null]]);
   assert.match(textOf(panel), /설명 주석 1개를 추가했어요/);
   const workLog = [...panel.querySelectorAll('.clio-worklog')].at(-1);

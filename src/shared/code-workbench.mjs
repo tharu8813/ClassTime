@@ -713,6 +713,11 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     activeTutorBatch?.cancel();
     const batch = createTutorWorkBatch(origin);
     activeTutorBatch = batch;
+    const cancel = batch.cancel;
+    batch.cancel = () => {
+      cancel();
+      if (activeTutorBatch === batch) activeTutorBatch = undefined;
+    };
     const finish = batch.finish;
     batch.finish = async () => {
       await finish();

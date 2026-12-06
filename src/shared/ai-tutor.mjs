@@ -1012,11 +1012,11 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
       question.focus({ preventScroll: true });
       return;
     }
-    const version = generation;
+    const version = generation, requestId = activeRequestId;
     stopping = true;
     updateSend();
     return api.invoke('ai:tutor-cancel').catch(cause => {
-      if (version !== generation) return;
+      if (version !== generation || requestId !== activeRequestId) return;
       stopping = false; updateSend(); showError(cause);
     });
   }
