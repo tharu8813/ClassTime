@@ -1,7 +1,7 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { SESSION_DB, bindSessionDatabase, withSessionDatabase } = require('../core/db/grading-session.cjs');
+const { SESSION_DB, bindSessionDatabase, withSessionDatabase, recoverSessionDatabase } = require('../core/db/grading-session.cjs');
 const definition = { engine: 'mysql', name: SESSION_DB, schema: 'CREATE TABLE t (id INT)', structure: { tables: [{ name: 't', columns: [{ name: 'id', family: 'int', dataType: 'int', nullable: true }], primaryKey: [], uniques: [], foreignKeys: [] }] }, data: {} };
 
 function fakeServer(engine) {
@@ -168,4 +168,44 @@ test('real DB session isolation: independent data, simultaneous reset and normal
       assert.equal(await databaseExists(client, engine, firstName), false);
     });
   }
+});
+
+test('interrupted session recovery requires same server, stopped process, matching marker and confirmation', async t => {
+  const fs = require('node:fs/promises'), os = require('node:os'), path = require('node:path');
+  const { createSessionJournal } = require('../core/db/session-journal.cjs');
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-db-safe-recover-'));
+  t.after(() => fs.rm(folder, {recursive:true,force:true}));
+  const { client, dbs, drops } = fakeServer('mysql');
+  let server = 'server-one', owner = 'running';
+  client.connection = () => ({host:'localhost',port:3306});
+  const query = client.query;
+  client.query = async (engine, req) => req.sql === 'SELECT @@server_uuid' ? {ok:true,results:[{rows:[[server]]}]} : query(engine,req);
+  const journal = createSessionJournal(folder,{pid:12345,probe:()=>owner});
+  const execute = client.execute;
+  let failDrop = true;
+  client.execute = async (engine, req) => failDrop && req.statements.some(s=>/DROP DATABASE/.test(s)) ? {ok:false} : execute(engine,req);
+  let name;
+  await withSessionDatabase(client,definition,async session=>{
+    name=session.name;
+    assert.equal((await session.reset()).ok,true);
+  },{journal});
+  failDrop=false;
+  const entry=await journal.read(name);
+  assert.equal(entry.state,'review');
+  assert.ok(entry.proof);
+  assert.equal(JSON.stringify(entry).includes(dbs.get(name).token),false);
+  const refuse=()=>assert.fail('unexpected confirmation');
+  assert.equal((await recoverSessionDatabase(client,journal,name,refuse)).status,'active-or-unknown');
+  owner='stopped';
+  server='server-two';
+  assert.equal((await recoverSessionDatabase(client,journal,name,refuse)).status,'different-server');
+  server='server-one';
+  assert.equal((await recoverSessionDatabase(client,journal,name,async()=>false)).status,'canceled');
+  const original=dbs.get(name).token;
+  assert.equal((await recoverSessionDatabase(client,journal,name,async()=>{dbs.get(name).token='replacement';return true;})).status,'unverified');
+  assert.equal(drops.length,0);
+  dbs.get(name).token=original;
+  assert.equal((await recoverSessionDatabase(client,journal,name,async()=>true)).status,'cleaned');
+  assert.equal(dbs.has(name),false);
+  assert.deepEqual(await journal.list(),[]);
 });
