@@ -66,11 +66,8 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
   header.append(headerOrb, heading, headerButtons);
 
   const modelPicker = createAiModelPicker({
-    onRemember: async change => {
-      status = await api.invoke('ai:tutor-remember', change);
-      updateSend();
-      return status;
-    },
+    onRemember: change => api.invoke('ai:tutor-remember', change),
+    onPendingChange: () => updateSend(),
     onSettings: () => openAppSettings({ role: 'student', focus: 'ai' })
       ?.addEventListener('close', () => refreshPickerStatus(), { once: true }),
     onStatus: next => { status = next; updateSend(); },
@@ -548,17 +545,20 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
   function updateSend() {
     const provider = status?.providers.find(item => item.id === modelPicker.choice.provider);
     const connected = !!provider?.loggedIn;
-    send.disabled = stopping || switchingChat || (!busy && !preparing && !connected);
+    const loading = !status;
+    const savingModel = modelPicker.saving;
+    send.disabled = stopping || switchingChat || (!busy && !preparing && (!connected || loading || savingModel));
     question.disabled = busy || switchingChat;
     toolButton.hidden = !context?.codeTools;
     toolButton.disabled = busy || preparing || switchingChat;
-    connect.textContent = status
-      ? `${aiConnectionLabel(provider, status, modelPicker.choice.model)}. 모델 선택 또는 AI 설정을 확인하세요.`
+    const readiness = aiConnectionLabel(provider, status, modelPicker.choice.model);
+    connect.textContent = savingModel ? '선택한 모델을 저장하고 있습니다…' : status
+      ? `${readiness}. 모델 선택 또는 AI 설정을 확인하세요.`
       : 'AI 연결 상태를 확인하고 있습니다…';
     if (busy || preparing || switchingChat || !context?.codeTools) closeTools();
     if (busy || preparing || switchingChat) closeSessions();
-    sessionsButton.disabled = newChatButton.disabled = busy || preparing || switchingChat;
-    connect.hidden = !!connected;
+    sessionsButton.disabled = newChatButton.disabled = busy || preparing || switchingChat || loading || savingModel;
+    connect.hidden = !savingModel && !!connected && !/다운로드 필요|실행 오류|오프라인/.test(readiness);
     send.classList.toggle('is-stop', busy || preparing);
     const appearance = stopping ? 'stopping' : preparing ? 'preparing' : busy ? 'busy' : 'ready';
     if (sendAppearance !== appearance) {
@@ -594,6 +594,8 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     stopping = false;
     switchingChat = false;
     status = null;
+    modelPicker.setStatus(null);
+    closeSessions();
     updateSend();
     error.textContent = '';
     log.replaceChildren(el('div', 'aia-note', 'Clio를 불러오는 중…'));
@@ -601,6 +603,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     clearGuidance();
     try {
       await api.invoke('ai:tutor-open', { problemId: context.problemId });
+      if (version !== generation || !visible) return;
       const info = await api.invoke('ai:tutor-info');
       if (version !== generation || !visible) return;
       status = info.status;
@@ -625,10 +628,11 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
   }
 
   async function refreshPickerStatus() {
+    if (!visible || !status || modelPicker.saving) return;
     const version = generation;
     try {
       const info = await api.invoke('ai:tutor-info');
-      if (version !== generation || !context?.allowed) return;
+      if (version !== generation || !visible || !context?.allowed || modelPicker.saving) return;
       status = info.status;
       modelPicker.setStatus(status);
       updateSend();
@@ -745,7 +749,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
   const historyPopup = createAiHistoryPopup({
     element: sessionsPop, trigger: sessionsButton,
     load: () => api.invoke('ai:tutor-sessions'),
-    isCurrent: () => visible && !!context?.allowed && !busy && !preparing && !switchingChat,
+    isCurrent: () => visible && !!context?.allowed && !!status && !modelPicker.saving && !busy && !preparing && !switchingChat,
     onPick: openSession, onError: showError
   });
   function closeSessions(options) { historyPopup.close(options); }
@@ -755,7 +759,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
   }
 
   async function openSession(id) {
-    if (busy || preparing || switchingChat) return;
+    if (!status || !visible || !context?.allowed || modelPicker.saving || busy || preparing || switchingChat) return;
     switchingChat = true;
     updateSend();
     const version = generation;
@@ -774,7 +778,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
   }
 
   async function newChat() {
-    if (busy || preparing || switchingChat) return;
+    if (!status || !visible || !context?.allowed || modelPicker.saving || busy || preparing || switchingChat) return;
     switchingChat = true;
     updateSend();
     const version = generation;
@@ -919,7 +923,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     if (!docked && floatingPosition) applyFloatingPosition();
     launcher.classList.add('is-active');
     launcher.setAttribute('aria-pressed', 'true');
-    if (busy) return;
+    if (busy || switchingChat) return;
     await load();
   }
 
@@ -968,6 +972,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     preparing = false;
     pendingText = '';
     status = null;
+    modelPicker.setStatus(null);
     contextUsage = { used: 0, budget: BUDGET };
     paintContext();
     updateSend();
@@ -1007,6 +1012,8 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     activeTurn = null;
     const hadContext = !!context;
     context = null;
+    status = null;
+    modelPicker.setStatus(null);
     problemDrafts.clear(); question.value = '';
     codeSelection = null;
     selectionSummary.remove();

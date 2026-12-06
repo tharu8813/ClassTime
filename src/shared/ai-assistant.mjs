@@ -126,18 +126,15 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
   }
   const modeThumb = el('span', 'aia-mode-thumb'); modeGroup.prepend(modeThumb);
   const modelPicker = createAiModelPicker({
-    onRemember: async change => {
-      status = await api.invoke('ai:preferences', change);
-      paintEmpty();
-      return status;
-    },
+    onRemember: change => api.invoke('ai:preferences', change),
+    onPendingChange: () => paintControls(),
     onSettings: showSettings,
     onStatus: next => { status = next; paintEmpty(); },
     preferConnected: true,
-    onPaint: (choice, provider) => {
+    onPaint: (choice, provider, currentStatus) => {
       subtitle.textContent = provider.loggedIn
-        ? `${choice.modelLabel} · ${aiConnectionLabel(provider, status, choice.model)}`
-        : aiConnectionLabel(provider, status, choice.model);
+        ? `${choice.modelLabel} · ${aiConnectionLabel(provider, currentStatus, choice.model)}`
+        : aiConnectionLabel(provider, currentStatus, choice.model);
     }
   });
   const choice = modelPicker.choice;
@@ -302,16 +299,9 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
   };
   addEventListener('pointerdown', outside, true); remove.push(() => removeEventListener('pointerdown', outside, true));
   async function refreshStatus() {
-    try { status = await api.invoke('ai:status'); modelPicker.setStatus(status); paintEmpty(); }
-    catch (error) { subtitle.textContent = strip(error.message); }
+    try { await modelPicker.refresh(); }
+    catch (error) { if (view === 'open') subtitle.textContent = strip(error.message); }
   }
-  const remember = async change => {
-    try {
-      status = await api.invoke('ai:preferences', change);
-      modelPicker.setStatus(status);
-      paintEmpty();
-    } catch (error) { toast(strip(error.message), 'error'); }
-  };
   const connected = () => !!status?.providers.find(item => item.id === choice.provider)?.loggedIn;
 
   function setMode(next, { sync = true } = {}) {
@@ -1010,7 +1000,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
       if (busy) sendButton.append(el('span', '', label));
     }
     sendButton.setAttribute('aria-label', label);
-    sendButton.disabled = stopping || switchingChat || checking || restoring;
+    sendButton.disabled = stopping || switchingChat || checking || restoring || (!busy && modelPicker.saving);
     sessionsButton.disabled = newChatButton.disabled = busy || switchingChat || checking || restoring;
     modelPicker.setDisabled(busy || switchingChat || checking || restoring);
     input.disabled = switchingChat || checking || restoring;
@@ -1032,11 +1022,17 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
     steerButton.disabled = !steeringOpen || !askHost.hidden || stopping || steeringSending || !input.value.trim();
     queueRow.hidden = !queued;
     if (!queued) { queueRow.replaceChildren(); return; }
-    const label = el('span', '', `예약 · ${queued.text}`); label.title = queued.text;
+    const sameWorkspace = queued.workspaceId === workspaceId && getContext()?.workspace.id === workspaceId;
+    const label = el('span', '', sameWorkspace ? `예약 · ${queued.text}` : '다른 워크스페이스에 예약된 요청');
+    if (sameWorkspace) label.title = queued.text;
     const buttons = [];
-    if (!busy && queued.workspaceId === workspaceId) buttons.push(action('보내기', () => sendQueued(), 'aia-card-button'));
+    if (!busy && sameWorkspace) {
+      const send = action('보내기', () => sendQueued(), 'aia-card-button');
+      send.disabled = switchingChat || checking || restoring || modelPicker.saving;
+      buttons.push(send);
+    }
     buttons.push(action('취소', () => {
-      if (queued.workspaceId === workspaceId && !input.value.trim()) { input.value = queued.text; paintInput(); paintScope(); paintContext(); }
+      if (sameWorkspace && !input.value.trim()) { input.value = queued.text; paintInput(); paintScope(); paintContext(); }
       queued = null; paintQueue();
     }, 'aia-card-button'));
     queueRow.replaceChildren(label, ...buttons);
@@ -1067,7 +1063,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
     finally { steeringSending = false; paintQueue(); }
   }
   function sendQueued() {
-    if (!queued || busy || checking || restoring || queued.workspaceId !== workspaceId) return;
+    if (!queued || busy || switchingChat || checking || restoring || modelPicker.saving || queued.workspaceId !== workspaceId) return;
     const next = queued;
     queued = null; paintQueue();
     return send(next);
@@ -1084,7 +1080,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
     workspaceId = next; clearConversation(); selectPane('chat'); paintEmpty(); paintQueue();
   }
   async function send(next = null) {
-    if (switchingChat || stopping || checking || restoring) return;
+    if (switchingChat || stopping || checking || restoring || (!busy && modelPicker.saving)) return;
     if (busy) {
       stopping = true; paintControls();
       try { await api.invoke('ai:agent-cancel'); }
@@ -1124,7 +1120,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
     }
   }
   async function newChat() {
-    if (busy || switchingChat || checking || restoring) return;
+    if (busy || switchingChat || checking || restoring || modelPicker.saving) return;
     switchingChat = true; paintControls();
     const currentWorkspace = workspaceId;
     try {

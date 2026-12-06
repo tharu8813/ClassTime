@@ -16,7 +16,7 @@ const EFFORT_HINTS = { low: '가장 빠름', medium: '빠르고 무난함', high
 const shortEffort = label => String(label).split(/\s*[·(]/)[0].trim();
 
 export function createAiModelPicker({
-  initialStatus = null, onRemember, onSettings = () => {}, onPaint = () => {}, onStatus = () => {}, preferConnected = false
+  initialStatus = null, onRemember, onSettings = () => {}, onPaint = () => {}, onStatus = () => {}, onPendingChange = () => {}, preferConnected = false
 }) {
   let status = initialStatus, disabled = false, disposed = false, refreshVersion = 0, saving = false, opening = false;
   let searchQuery = '', searchProvider = '', composingSearch = false, deferredPaint = false;
@@ -46,7 +46,12 @@ export function createAiModelPicker({
   }
 
   function paint() {
-    if (!status?.providers?.length) return;
+    if (!status?.providers?.length) {
+      Object.assign(choice, { provider: '', model: '', modelLabel: '', effortLabel: '', effortShort: '', providerName: '', providerKind: '', loggedIn: false });
+      modelLabel.textContent = '모델 확인 중'; effortLabel.textContent = ''; serviceMark.replaceChildren();
+      button.title = 'AI 연결 상태 확인 중'; button.setAttribute('aria-label', button.title);
+      return;
+    }
     const preferences = status.preferences;
     const preferred = status.providers.find(item => item.id === preferences.provider);
     const provider = preferConnected && !preferred?.loggedIn
@@ -71,8 +76,8 @@ export function createAiModelPicker({
     button.title = `${choice.modelLabel} · ${aiConnectionLabel(provider, status, choice.model)} · AI·모델 선택`;
     effortLabel.textContent = provider.loggedIn ? choice.effortShort : '';
     button.classList.toggle('needs-connect', !provider.loggedIn);
-    button.disabled = disabled;
-    onPaint(choice, provider);
+    button.disabled = disabled || saving;
+    onPaint(choice, provider, status);
     if (!menu.hidden) paintMenu();
   }
 
@@ -91,7 +96,8 @@ export function createAiModelPicker({
     entry.append(text);
     if (badge) entry.append(el('span', 'aia-menu-badge', badge));
     entry.append(mark);
-    entry.addEventListener('click', onPick);
+    entry.disabled = saving || disabled;
+    entry.addEventListener('click', () => { if (!saving && !disabled) onPick(); });
     return entry;
   }
 
@@ -118,6 +124,8 @@ export function createAiModelPicker({
   async function remember(change) {
     if (saving || disabled || disposed) return;
     saving = true;
+    button.disabled = true; button.setAttribute('aria-busy', 'true');
+    onPendingChange(true);
     try {
       const version = ++refreshVersion;
       const fresh = await onRemember(change);
@@ -128,7 +136,12 @@ export function createAiModelPicker({
       if (change.provider === 'gemini') void refreshGemini();
     } catch (error) {
       toast(String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 'error');
-    } finally { saving = false; }
+    } finally {
+      saving = false;
+      button.disabled = disabled;
+      button.setAttribute('aria-busy', 'false');
+      if (!disposed) { if (!menu.hidden && status?.providers?.length) paintMenu(); onPendingChange(false); }
+    }
   }
 
   function close({ focus = false } = {}) {
@@ -138,7 +151,7 @@ export function createAiModelPicker({
     searchQuery = ''; searchProvider = ''; composingSearch = false; deferredPaint = false;
     button.setAttribute('aria-expanded', 'false');
     button.classList.remove('is-open');
-    if (focus) button.focus();
+    if (focus && !button.disabled) button.focus();
   }
 
   function paintMenu() {
@@ -168,7 +181,7 @@ export function createAiModelPicker({
     const modelOptions = modelsOf(provider);
     if (provider?.id === 'gemini' && provider.loggedIn) {
       const refresh = el('button', 'aia-menu-link', geminiLoading ? '모델 목록을 불러오는 중…' : '모델 목록 새로 고침');
-      refresh.type = 'button'; refresh.disabled = geminiLoading; refresh.dataset.focusKey = 'refresh-models';
+      refresh.type = 'button'; refresh.disabled = geminiLoading || saving; refresh.dataset.focusKey = 'refresh-models';
       refresh.addEventListener('click', () => refreshGemini());
       models.append(refresh, el('p', 'aia-menu-hint', '무료 할당량은 Google의 요금 정책과 프로젝트 결제 설정에 따라 달라집니다.'));
       if (geminiError) models.append(el('p', 'aia-menu-hint', `목록 갱신 실패: ${geminiError}`));
@@ -221,7 +234,7 @@ export function createAiModelPicker({
     scale.append(el('span', 'aia-effort-thumb'));
     for (const [id, label] of status.efforts) {
       const option = el('button', 'aia-effort-option', shortEffort(label));
-      option.type = 'button'; option.dataset.focusKey = `effort:${id}`;
+      option.type = 'button'; option.disabled = saving || disabled; option.dataset.focusKey = `effort:${id}`;
       option.setAttribute('role', 'radio');
       option.setAttribute('aria-checked', String(id === choice.effort));
       option.title = label;
@@ -261,6 +274,15 @@ export function createAiModelPicker({
       else menu.querySelector('[aria-checked="true"]')?.focus({ preventScroll: true });
     }
     if (Number.isFinite(oldScroll)) menu.scrollTop = oldScroll;
+  }
+
+  async function refresh() {
+    if (disposed || saving) return;
+    const version = ++refreshVersion;
+    opening = false;
+    const fresh = await api.invoke('ai:status');
+    if (disposed || version !== refreshVersion || saving || !fresh?.providers) return;
+    status = fresh; paint(); onStatus(fresh);
   }
 
   async function open() {
@@ -307,9 +329,10 @@ export function createAiModelPicker({
   return {
     element: root,
     button,
-    choice,
-    setStatus(value) { refreshVersion++; opening = false; status = value; paint(); },
-    setDisabled(value) { disabled = !!value; button.disabled = disabled; if (disabled) close(); },
+    choice, refresh,
+    get saving() { return saving; },
+    setStatus(value) { refreshVersion++; opening = false; status = value; if (!value) close(); paint(); },
+    setDisabled(value) { disabled = !!value; button.disabled = disabled || saving; if (disabled) close(); },
     close,
     dispose() { disposed = true; refreshVersion++; globalThis.removeEventListener?.('pointerdown', outside, true); }
   };

@@ -790,3 +790,5 @@ body.aia-applied::after {
 .aia .aia-heading { min-width: 0; }
 .aia .aia-mention-title, .aia .aia-mention-hint { min-width: 0; }
 :root[data-reduced-motion="true"] .aia *, :root[data-reduced-motion="true"] .clio-launch * { animation-duration: 0s !important; transition-duration: 0s !important; }
+
+.aia .aia-chip[aria-busy="true"] { cursor: progress; }
