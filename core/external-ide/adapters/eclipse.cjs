@@ -1,7 +1,8 @@
 'use strict';
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { runBinary, toolFor } = require('../../multi-runner.cjs');
+const { runBinary } = require('../../runtime/process-runner.cjs');
+const { toolFor } = require('../../runtime/tool-resolver.cjs');
 const { EXTERNAL_IDE_DEFAULTS } = require('../../workspace.cjs');
 const { JAVA_HARNESS } = require('../gui-harness.cjs');
 const { createHash } = require('node:crypto');
