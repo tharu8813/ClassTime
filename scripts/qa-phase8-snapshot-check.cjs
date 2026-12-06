@@ -14,10 +14,10 @@ const git=(...args)=>run('git',args);
 const show=(ref,file)=>git('show',ref+':'+file);
 const sha=(ref,file)=>git('rev-parse','--verify',ref+':'+file).toString().trim();
 const guards={
-  'src/shared/command-palette.mjs':['796fc14aa56ccaa08f5857b8c51767b1bb76326b','089ffcf7d65a694c372b33b7d2d7e6619f789e72','603a9ba7e9e831afc192ba85d6b6ebdd596e0cdf'],
+  'src/shared/command-palette.mjs':['796fc14aa56ccaa08f5857b8c51767b1bb76326b','0d2106ae484fdab300063036f5e6e09d0ba64114','4e1e3a17fc2e33096dd26845eca05eedffa4102e'],
   'src/shared/context-menu.mjs':['935bb0cae4e3d56643a084bf42a28929cb6a0a0c','0232b1d259eedce70cc5491b4b52a4b2dc12e84d','7b07ab04ca019dbb84c59c780fac17e6bb7bfef6'],
   'tests/context-menu.test.cjs':['0c27715c5aa0f650827e09c101559c9ba5c11248','8244087ad569a67f594536b87b87062db6c40cd6','257ae9255ff2897cc7f8016039aa6b551927efb1'],
-  'tests/ide-shell.test.cjs':['164def2d41748609d46469cb7e23fdcb9125005f','ca379b9873f0b722c3ee22a09d57efe5b0700e63','25e07d80ab32bfa57ec72e484d729ff438c89470']
+  'tests/ide-shell.test.cjs':['164def2d41748609d46469cb7e23fdcb9125005f','ca379b9873f0b722c3ee22a09d57efe5b0700e63','569f1979b02877cbaa770ced294c0d555dfef0b2']
 };
 function replaceOnce(s,old,next) {assert.equal(s.split(old).length,2,'expected one source match: '+old);return s.replace(old,next);}
 function resolveKnown(file,base,owners) {
@@ -28,7 +28,28 @@ function resolveKnown(file,base,owners) {
   if(file==='src/shared/command-palette.mjs') {
     // Phase 1 already incorporates Phase 4's selection preservation, disabled navigation
     // and preventScroll focus restoration; adds explicit close and ARIA state.
-    return Buffer.from(a);
+    // Preserve the new Phase 4 command revision and stale-row guards as well.
+    let result=replaceOnce(a,'recent = readRecent(), previousFocus = null;','recent = readRecent(), previousFocus = null, commandRevision = 0;');
+    result=replaceOnce(result,"row.addEventListener('click', () => run(index));","row.addEventListener('click', () => { if (matches[index] === command) run(index); });");
+    result=replaceOnce(result,`    if (!command || isCommandDisabled(command)) { highlight(); return; }
+    recent = [commandId(command), ...recent.filter(id => id !== commandId(command))].slice(0, RECENT_LIMIT);
+    writeRecent(recent);
+    close();
+    Promise.resolve().then(() => { if (!isCommandDisabled(command)) return command.run(); }).catch(showError);`,`    if (overlay.hidden || !command) return;
+    if (isCommandDisabled(command)) { highlight(); return; }
+    const revision = commandRevision;
+    close();
+    Promise.resolve().then(() => {
+      if (revision !== commandRevision || isCommandDisabled(command)) return;
+      recent = [commandId(command), ...recent.filter(id => id !== commandId(command))].slice(0, RECENT_LIMIT);
+      writeRecent(recent);
+      return command.run();
+    }).catch(showError);`);
+    const oldGuard='if (event.isComposing || event.keyCode === 229) return;';
+    assert.equal(result.split(oldGuard).length,3);
+    result=result.replaceAll(oldGuard,'if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;');
+    result=replaceOnce(result,'setCommands(next) { commands =','setCommands(next) { commandRevision++; commands =');
+    return Buffer.from(result);
   }
   if(file==='src/shared/context-menu.mjs') {
     const oldOpen=original.split('\n').find(l=>l.includes('if (event.defaultPrevented || event.target'));
@@ -94,6 +115,7 @@ function assemble(out,base,refs) {
     }
     const qa='scripts/qa-phase8-cross-phase.test.cjs';
     fs.copyFileSync(path.join(root,qa),path.join(out,qa));
+    fs.copyFileSync(path.join(root,'scripts/qa-phase8-capture.cjs'),path.join(out,'scripts/qa-phase8-capture.cjs'));
     const tests=[...records.map(x=>x.file).filter(x=>/^tests\/.*\.test\.cjs$/.test(x)),qa].sort();
     fs.writeFileSync(path.join(out,'phase8-snapshot.json'),JSON.stringify({base,refs,records,tests},null,2));
     console.log(JSON.stringify({unique:records.length,overlaps:records.filter(x=>x.phases.length>1).length,reviewed:records.filter(x=>x.method==='reviewed-resolution').length,targetedTests:tests.length}));
@@ -105,7 +127,7 @@ if(mode==='assemble') assemble(out,base,refs);
 else if(mode==='test') {
   const {tests}=JSON.parse(fs.readFileSync(path.join(out,'phase8-snapshot.json'),'utf8'));
   assert.ok(tests.length>1&&tests.every(x=>/^(tests\/.*\.test\.cjs|scripts\/qa-phase8-cross-phase\.test\.cjs)$/.test(x)));
-  const result=spawnSync(process.execPath,['--test','--test-concurrency=2',...tests],{cwd:out,stdio:'inherit'});
+  const result=spawnSync(process.execPath,['--test','--test-concurrency='+(process.platform==='win32'?'1':'2'),...tests],{cwd:out,stdio:'inherit'});
   if(result.error)throw result.error;
   if(result.status!==0)throw new Error('Targeted integrated tests failed: '+result.status);
 } else throw new Error('Usage: assemble <new directory> <base> <P1> ... <P7> | test <directory>');

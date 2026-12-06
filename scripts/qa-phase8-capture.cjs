@@ -40,8 +40,9 @@ async function capture(role, output, temp, electron) {
       });
     });
     const log = fs.readFileSync(logPath,'utf8');
-    if (!log.includes('[ClassTime] UI capture saved') || /\[renderer stopped\]|\[page load failed\]|\[ClassTime\] UI capture failed/.test(log))
+    if (!log.includes('[ClassTime] UI loaded') || !log.includes('[ClassTime] UI capture saved') || /\[renderer stopped\]|\[page load failed\]|\[ClassTime\] UI capture failed/.test(log))
       throw new Error(role + ' capture did not complete cleanly; see ' + logPath);
+    if (log.split(/\r?\n/).some(line => line.includes('[renderer]'))) throw new Error(role + ' renderer reported an error; see ' + logPath);
     return { role, screenshot: path.basename(screenshot), log: path.basename(logPath),
       ...pngSize(fs.readFileSync(screenshot)), elapsedProcessMs: Math.round(performance.now()-start),
       rendererErrors: log.split(/\r?\n/).filter(line => line.includes('[renderer]')).length };

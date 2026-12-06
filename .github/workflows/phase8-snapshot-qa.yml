@@ -1,28 +1,29 @@
-name: Phase 8 disposable integrated snapshot
+name: Phase 8 integrated Windows smoke
 on:
   push:
     branches: ['qa/ui-v2-phase8-integration']
     paths:
       - '.github/workflows/phase8-snapshot-qa.yml'
       - 'scripts/qa-phase8-snapshot-check.cjs'
+      - 'scripts/qa-phase8-capture.cjs'
 permissions:
   contents: read
 concurrency:
   group: phase8-snapshot-qa-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  snapshot-ubuntu:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
+  snapshot-windows:
+    runs-on: windows-latest
+    timeout-minutes: 18
     env:
       BASE: '056c04d177317a88e3294e439e4b20dda7c56e24'
-      P1: '75faead5a30b7083ef7412452f7ce6437706afcc'
+      P1: 'd91e6eef8d85fa59bb496d5fc461e3856322d2d8'
       P2: '1a9eabc04e1262b6c7a2fb378177720728ebd430'
-      P3: '64adb5b869eaa6ea558635c57f6aadf53a7c3dce'
-      P4: '396cab355d1e6ac60ad6df43252ee07934c36178'
-      P5: 'fb7dff98ec5fa20c1677d33412dd5a4a5e7aa0fa'
-      P6: '14fc2af02cf3b6a83a8deacb1315b02e0c6f9318'
-      P7: 'f7352d7d02eca44883705ab207e57010622a7a71'
+      P3: '670c29459784742ccd5dfffeeec24e58f07d98e5'
+      P4: '3122d29b239bf90610d67c9191b133af98beead6'
+      P5: '4e5f23bb43c33accd59f15c2442d3031b9019671'
+      P6: '787f58ee1c5a18fd0d903417c232dd343afa044c'
+      P7: '72b4d03e20350011d90ae8b1db424596bce585e5'
       CLASSTIME_CI_NO_LOCAL_DB: '1'
     steps:
       - uses: actions/checkout@v4
@@ -31,14 +32,28 @@ jobs:
           node-version: '22'
           cache: npm
       - name: Set snapshot directory
-        run: echo "SNAPSHOT=$RUNNER_TEMP/classtime-phase8-snapshot" >> "$GITHUB_ENV"
+        run: '"SNAPSHOT=$env:RUNNER_TEMP\classtime-phase8-snapshot" >> $env:GITHUB_ENV'
       - name: Fetch exact commits
-        run: git fetch --no-tags --depth=1 origin "$BASE" "$P1" "$P2" "$P3" "$P4" "$P5" "$P6" "$P7"
+        run: git fetch --no-tags --depth=1 origin $env:BASE $env:P1 $env:P2 $env:P3 $env:P4 $env:P5 $env:P6 $env:P7
       - name: Assemble full disposable source tree
-        run: node scripts/qa-phase8-snapshot-check.cjs assemble "$SNAPSHOT" "$BASE" "$P1" "$P2" "$P3" "$P4" "$P5" "$P6" "$P7"
+        run: node scripts/qa-phase8-snapshot-check.cjs assemble "$env:SNAPSHOT" $env:BASE $env:P1 $env:P2 $env:P3 $env:P4 $env:P5 $env:P6 $env:P7
       - name: Install dependencies once
-        run: npm ci --prefix "$SNAPSHOT"
+        run: npm ci --prefix "$env:SNAPSHOT"
       - name: Run changed test files and cross-phase regressions
-        run: node scripts/qa-phase8-snapshot-check.cjs test "$SNAPSHOT"
+        run: node scripts/qa-phase8-snapshot-check.cjs test "$env:SNAPSHOT"
       - name: Build integrated renderer
-        run: npm --prefix "$SNAPSHOT" run build:ui
+        run: npm --prefix "$env:SNAPSHOT" run build:ui
+      - name: Run existing shared Electron smoke
+        working-directory: ${{ env.SNAPSHOT }}
+        run: npx --no-install electron scripts/check-design-system-gui.cjs
+      - name: Capture actual Student and Editor fresh startup
+        working-directory: ${{ env.SNAPSHOT }}
+        run: node scripts/qa-phase8-capture.cjs "$env:RUNNER_TEMP\classtime-phase8-evidence"
+      - name: Upload capture evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase8-startup-evidence
+          path: ${{ runner.temp }}/classtime-phase8-evidence
+          if-no-files-found: warn
+          retention-days: 7

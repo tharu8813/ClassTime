@@ -264,3 +264,13 @@ main 056c04d 유지. 아래 고정 HEAD의 ClassTime CI 및 Runtime contracts �
 측정 참고: 실제 SQLite 101명/501건 직접 핸들러 샘플 18.30/18.05/17.84ms, V8 직렬화 중앙값 0.562ms, JSON 250061B, V8 216649B. 1000명/5000건/20문제 mock DOM 및 mock IPC 초기 22.76ms, 탭 19.41ms, 검색 32.59ms, JSON 9653040B, 초기 node 512개. 실 Electron 전송/페인트 및 동일 환경 baseline 비교가 아니므로 앱 성능 개선 확정 금지.
 
 다른 세션의 후속 커밋은 위 성공과 별도. 다음 통합 단계는 최신 확정 HEAD 재검사, 실제 원격 통합 승인 후 전체 CI/Windows 앱 및 접근성 검증. main 및 다른 단계 브랜치 변경 없음.
+
+## 7차 검증 — Windows 통합 실행 경로 및 stale command 보호
+
+main 056c04d 유지. 초기 조회 고정 HEAD: P1 d91e6ee, P2 1a9eabc, P3 670c294, P4 3122d29, P5 4e5f23b, P6 f345230, P7 72b4d03. 93개 경로(중복 포함), 고유 86, 중복 7. 초기 CI P1~5 성공, P6 실패, P7 진행 중; Runtime contracts 7/7 성공. P6 run 47655714746 Ubuntu/Windows 1: student-ui.test.cjs:100 업데이트 종료/저장 경고 테스트의 app-update.mjs:92 button.removeAttribute is not a function. [#67 전달](https://github.com/tharu8813/ClassTime/pull/67#issuecomment-7458382991). 후속 P6 787f58e에서 optional chaining 수정 확인, CI run 47656525850 당시 진행 중. 실제 Windows 스냅샷은 P6만 787f58e로 교체 고정(경로 수 동일). 이후 다른 브랜치 변경은 포함하지 않음.
+
+Phase 1 palette tooltip opt-out과 Phase 4의 commandRevision, stale click, 지연 실행 취소, defaultPrevented를 모두 보존하는 명시적 해결 규칙을 추가. 이전 Phase 1 aria-disabled/active clearing, 닫기 버튼, focus restoration 유지. 두 Phase 테스트도 보존. 새 blob SHA 고정, 예기치 않은 변경은 중단.
+
+기존 snapshot workflow를 이번 실행에 한해 Windows 단일 runner로 갱신. 변경 파일 및 cross-phase 테스트(Windows 직렬), 기존 Phase 7 gradebook Electron 테스트 포함, build:ui, Phase 1 기존 shared Electron smoke, 실제 Student/Editor fresh-profile capture 및 evidence artifact. 새 스모크 중복 구현 대신 기존 capture 사용; UI loaded + saved marker, renderer error/crash 및 page load error를 실패로 간주. Capture는 최초 프레임 증거이지 화면 육안 판정/OS DPI 검증/성능 측정 아님. 기존 제품 main/debug/보안/테스트 정책 변경 없음. Windows runner 테스트 완료 상태는 별도 기록.
+
+실제 source checkout은 임시 스냅샷만, 다른 PR 및 main 병합/수정 없음. 스크립트 구문 파싱 완료, 실제 CI 결과 미확정.
