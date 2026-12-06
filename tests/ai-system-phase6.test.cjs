@@ -350,3 +350,46 @@ test('phase 6: editor actions cannot quote credentials that are removed from out
   assert.equal(guard.codeFocus({ file: 'Main.java', startLine: 2 }, files, true), null);
   assert.equal(guard.codeFocus({ file: 'Main.java', startLine: 4 }, files, true), null);
 });
+
+test('phase 6: selected fragments and truncated private keys cannot bypass credential masking', () => {
+  const guard = require('../core/ai/tutor-guard.cjs');
+  const content = '-----BEGIN PRIVATE KEY-----\nsecret fragment\n-----END PRIVATE KEY-----';
+  const start = content.indexOf('secret fragment');
+  const selected = guard.withTutorSelection({ problem: { type: 'console' },
+    files: [{ path: 'Main.java', content }],
+    codeSelection: { file: 'Main.java', start, end: start + 'secret fragment'.length } });
+  assert.doesNotMatch(selected.selectedCode, /secret fragment/);
+  assert.doesNotMatch(redactCredentials('-----BEGIN PRIVATE KEY-----\nunclosed-secret'), /unclosed-secret/);
+});
+
+test('phase 6: AI service pins resolved identity and suppresses responses after profile switching', async t => {
+  const fs = require('node:fs/promises'), os = require('node:os'), path = require('node:path');
+  const { createAiService } = require('../electron/ai-ipc.cjs');
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'clio-owner-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  let who = 'student:11111111-1111-4111-8111-111111111111';
+  const seen = [], drafts = [];
+  let release;
+  const service = createAiService({ userData: dir, role: 'student', owner: () => who,
+    cliTools: { isInstalled: () => true },
+    complete: async request => {
+      seen.push(request);
+      await new Promise(resolve => { release = resolve; });
+      request.onText?.('old profile draft');
+      return { text: 'old profile answer' };
+    }
+  });
+  const target = service.resolve({ provider: 'codex-cli' });
+  const work = service.run(target, { system: 'test', messages: [], onText: text => drafts.push(text),
+    provider: 'openai', model: 'other-model', apiKey: 'injected', baseURL: 'https://example.invalid' });
+  assert.equal(seen[0].provider, 'codex-cli');
+  assert.equal(seen[0].model, target.model);
+  assert.equal(Object.hasOwn(seen[0], 'apiKey'), false);
+  assert.equal(Object.hasOwn(seen[0], 'baseURL'), false);
+  who = 'student:22222222-2222-4222-8222-222222222222';
+  release();
+  await assert.rejects(work, /현재 사용자/);
+  assert.deepEqual(drafts, []);
+  await assert.rejects(service.run(target, { system: 'test', messages: [] }), /현재 사용자/);
+  assert.equal(seen.length, 1);
+});
