@@ -218,9 +218,15 @@ export function attachTreeActions(host, { language, operations, containers, reve
     const previous = document.activeElement;
     const popup = el('div', 'project-row-menu'); menu = popup; popup.setAttribute('role', 'menu'); popup.tabIndex = -1;
     const directory = target.kind === 'folder' ? target.path : target.path.split('/').slice(0, -1).join('/');
-    const item = (title, run, disabled = false) => {
+    const item = (title, run, disabled = false, checked, hint) => {
       const button = action(title, async () => { if (closeMenu(popup) && host.isConnected && row.isConnected) { row.focus?.({ preventScroll: true }); try { await run(); } catch (error) { showError(error); } } }, 'button subtle compact');
-      button.disabled = disabled; button.setAttribute('role', 'menuitem'); popup.append(button);
+      button.disabled = disabled; button.setAttribute('role', checked === undefined ? 'menuitem' : 'menuitemcheckbox');
+      if (checked !== undefined) {
+        button.setAttribute('aria-checked', String(checked));
+        button.prepend(svgIcon(checked ? 'check' : 'file', 'project-menu-check' + (checked ? '' : ' unchecked')));
+      }
+      if (hint) button.title = hint;
+      popup.append(button);
     };
     if (!operations.restricted) {
       item('새 파일', () => create(directory, false));
@@ -239,6 +245,17 @@ export function attachTreeActions(host, { language, operations, containers, reve
         }
       }
       if (!operations.restricted) item('붙여넣기', () => operations.paste(directory), !operations.canPaste());
+      if (target.kind === 'file' && !operations.restricted && operations.fileSettings) {
+        const settings = operations.fileSettings(target);
+        if (settings?.permissions?.length) {
+          popup.append(el('div', 'project-menu-section', '학생 권한'));
+          for (const permission of settings.permissions) item(permission.label, permission.run, permission.disabled, permission.checked, permission.hint);
+        }
+        if (settings?.controls) {
+          popup.append(el('div', 'project-menu-section', 'GUI 설정'));
+          item(settings.controls.label, settings.controls.run);
+        }
+      }
       if (target.path) item('삭제', () => operations.remove(target), operations.canRemove?.(target) === false);
     }
     // Keep the popup in the tree: rebuilding the view also disposes stale menus.
