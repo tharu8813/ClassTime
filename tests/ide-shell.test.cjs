@@ -128,7 +128,7 @@ test('분할선 드래그는 저장된 너비와 높이를 허용 범위로 제�
   vertical.dispatchEvent(new Event('mousedown'));
   dom.fire('mousemove', { clientX: 9000, clientY: 0, preventDefault() {} });
   dom.fire('mouseup', {});
-  horizontal.dispatchEvent(new Event('mousedown'));
+  horizontal.dispatchEvent(Object.assign(new Event('mousedown'), { clientY: 650 }));
   dom.fire('mousemove', { clientX: 0, clientY: -9000, preventDefault() {} });
   dom.fire('mouseup', {});
   const { readIdeSettings } = await import('../src/shared/ide-settings.mjs');
@@ -812,4 +812,37 @@ test('IDE menu clamps to viewport and protects IME and stale actions', async t =
   const newEntry = ide.element.find(node => node.classList.contains('ide-menu-item'));
   newEntry.dispatchEvent(new Event('click')); await Promise.resolve();
   assert.deepEqual(calls, ['new']);
+});
+
+
+test('하단 패널은 교사와 학생 모두 실제 본문 높이에서 포인터 이동량만큼 조절된다', async t => {
+  const dom = installDom(t);
+  const { createIdeShell } = await import('../src/shared/ide-shell.mjs');
+  for (const role of ['teacher', 'student']) {
+    const ide = createIdeShell({ role, studentProblemLayout: role === 'student' });
+    const find = name => ide.element.find(node => node.classList.contains(name));
+    const main = find('ide-main'), panel = find('ide-panel'), body = find('ide-panel-body');
+    const splitter = find('ide-splitter-horizontal');
+    // Simulate a window that constrains a previously saved larger height.
+    ide.settings.outputHeight = 400;
+    main.clientHeight = 600; panel.offsetHeight = 186; body.offsetHeight = 150;
+    splitter.dispatchEvent(Object.assign(new Event('mousedown'), { clientY: 420 }));
+    dom.fire('mousemove', { clientY: 420 });
+    assert.equal(ide.settings.outputHeight, 150, '같은 위치에서 높이가 튀지 않는다');
+    dom.fire('mousemove', { clientY: 400 });
+    assert.equal(ide.settings.outputHeight, 170);
+    dom.fire('mousemove', { clientY: 450 });
+    assert.equal(ide.settings.outputHeight, 120);
+    dom.fire('mousemove', { clientY: 0 });
+    assert.equal(ide.settings.outputHeight, 312, '탭과 테두리를 제외한 화면 최대 높이');
+    dom.fire('mousemove', { clientY: 1000 });
+    assert.equal(ide.settings.outputHeight, 90);
+    dom.fire('mouseup', {});
+    dom.fire('mousemove', { clientY: 410 });
+    assert.equal(ide.settings.outputHeight, 90);
+    assert.equal(splitter.classList.contains('is-dragging'), false);
+    splitter.dispatchEvent(Object.assign(new Event('keydown'), { key: 'ArrowUp' }));
+    assert.equal(ide.settings.outputHeight, 166, '방향키도 실제 본문 높이 기준');
+    ide.dispose();
+  }
 });
