@@ -72,6 +72,14 @@ test('앱 설정은 입력 검증·실시간 변경 통지·프로필별 초기�
   assert.equal(java.tabIndex, 0);
   assert.equal(python.tabIndex, -1);
   assert.equal(java.attributes['aria-controls'], panel.id);
+  const theme = dialog.find(node => node.attributes.role === 'radiogroup' && node.attributes['aria-label'] === '테마');
+  assert.equal(theme.children[0].tabIndex, 0);
+  assert.equal(theme.children[1].tabIndex, -1);
+  theme.children[0].dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'ArrowRight' }));
+  assert.equal(theme.children[1].focused, true);
+  assert.equal(theme.children[1].attributes['aria-checked'], 'true');
+  assert.ok(dialog.all(node => node.className === 'settings-font-preview').every(node => node.dataset.previewTheme === 'vs'));
+  assert.equal(document.documentElement.dataset.theme, undefined, '미리보기는 저장 전에 전체 앱 테마를 바꾸지 않는다');
   const uiSize = input(dialog, '화면 글자 크기');
   assert.equal(uiSize.value, 'normal');
   uiSize.value = 'large'; uiSize.dispatchEvent(new Event('change'));
@@ -94,7 +102,12 @@ test('앱 설정은 입력 검증·실시간 변경 통지·프로필별 초기�
   assert.equal(input(dialog, '이 언어 글꼴 크기').value, '17');
   input(dialog, '글꼴 크기').value = '99'; await click(dialog, '설정 저장'); assert.equal(dialog.open, true);
   assert.ok(dialog.find(node => node.textContent.includes('10~32'))); assert.equal(storage.size, 0);
-  input(dialog, '글꼴 크기').value = '20'; input(dialog, '코드 글꼴').value = 'consolas'; await click(dialog, '초록');
+  input(dialog, '글꼴 크기').value = '20';
+  input(dialog, '줄 간격').value = '0'; await click(dialog, '설정 저장'); assert.equal(dialog.open, true); assert.equal(input(dialog, '줄 간격').focused, true);
+  input(dialog, '줄 간격').value = '';
+  input(dialog, '제안 지연').value = ''; await click(dialog, '설정 저장'); assert.equal(dialog.open, true); assert.equal(input(dialog, '제안 지연').focused, true);
+  input(dialog, '제안 지연').value = '0';
+  input(dialog, '코드 글꼴').value = 'consolas'; await click(dialog, '초록');
   await click(dialog, '밝게'); assert.equal(dialog.find(node => node.textContent === '밝게').attributes['aria-checked'], 'true'); input(dialog, '자동완성 제안').checked = false; input(dialog, '앱 시작 화면').value = 'recent';
   await click(dialog, '설정 저장'); assert.equal(dialog.open, false); assert.equal(previous.focused, true);
   assert.equal(readIdeSettings().fontSize, 20); assert.equal(readIdeSettings().uiTextSize, 'large'); assert.equal(global.document.documentElement.dataset.uiTextSize, 'large'); assert.equal(changed.fontFamily, 'consolas'); assert.equal(changed.completion, false);

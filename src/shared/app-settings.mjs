@@ -49,19 +49,21 @@ export function matchesSettingsSearch(key, query) {
 export function openAppSettings({ role = document.body.dataset.role || 'teacher', focus = null } = {}) {
   if (active?.isConnected) { if (focus) active.revealSettingsSection?.(focus); else active.focus(); return active; }
   const previous = document.activeElement, dialog = createDialog('app-settings-dialog settings-dialog', { label: '앱 설정' }); active = dialog;
-  let cleaned = false, dirty = false;
+  let cleaned = false, dirty = false, closePending = null;
   let disposeRuntime = () => {}, disposeUpdate = () => {}, disposeAi = () => {};
   const cleanup = () => { if (cleaned) return; cleaned = true; disposeRuntime(); disposeUpdate(); disposeAi(); if (active === dialog) active = null; removeDialog(dialog, previous); };
   const close = () => { dialog.close(); cleanup(); };
   const requestClose = () => {
     if (!dirty) { close(); return true; }
-    return confirmAction('저장하지 않은 설정을 버릴까요?', '저장하지 않고 닫기').then(confirmed => {
-      if (confirmed) close();
+    if (closePending) return closePending;
+    closePending = confirmAction('저장하지 않은 설정을 버릴까요?', '저장하지 않고 닫기').then(confirmed => {
+      if (confirmed && !cleaned) close();
       return confirmed;
-    });
+    }).finally(() => { closePending = null; });
+    return closePending;
   };
   const feedback = el('p', 'field-warning settings-feedback'); feedback.setAttribute('role', 'alert');
-  const showError = error => { feedback.textContent = error.message || String(error); feedback.scrollIntoView?.({ block: 'nearest' }); };
+  const showError = error => { if (cleaned) return; feedback.textContent = error?.message || String(error); feedback.scrollIntoView?.({ block: 'nearest' }); };
   const settingAction = (label, handler, className, icon) => action(label, () => Promise.resolve().then(handler).catch(showError), className, icon);
 
   const header = el('header', 'settings-header'), titles = el('div', 'settings-titles');
@@ -85,7 +87,7 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
   const footer = el('footer', 'settings-footer');
   let activeSection = 'general';
   const updateFooter = () => { footer.hidden = !dirty && !['general', 'appearance', 'shortcuts'].includes(activeSection); };
-  const markDirty = () => { dirty = true; updateFooter(); status.textContent = '저장하지 않은 변경 사항이 있습니다.'; toggleClass(status, 'pending', true); };
+  const markDirty = () => { feedback.textContent = ''; dirty = true; updateFooter(); status.textContent = '저장하지 않은 변경 사항이 있습니다.'; toggleClass(status, 'pending', true); };
   function filterSettings() {
     let count = 0;
     for (const [key, button] of navButtons) {
@@ -177,10 +179,19 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
     group.setAttribute('role', 'radiogroup'); group.setAttribute('aria-label', label);
     let value = settings[key];
     const buttons = new Map();
-    const paint = () => { for (const [v, button] of buttons) { toggleClass(button, 'selected', v === value); button.setAttribute('aria-checked', String(v === value)); } };
-    for (const [v, title] of options) {
-      const button = action(title, () => { if (value === v) return; value = v; paint(); markDirty(); onChange?.(); }, `button compact segment${swatch ? ` swatch swatch-${v}` : ''}`);
+    const paint = () => { for (const [v, button] of buttons) { toggleClass(button, 'selected', v === value); button.setAttribute('aria-checked', String(v === value)); button.tabIndex = v === value ? 0 : -1; } };
+    const choose = v => { if (value === v) return; value = v; paint(); markDirty(); onChange?.(); };
+    for (const [index, [v, title]] of options.entries()) {
+      const button = action(title, () => choose(v), `button compact segment${swatch ? ` swatch swatch-${v}` : ''}`);
       button.setAttribute('role', 'radio');
+      button.addEventListener('keydown', event => {
+        if (event.isComposing || event.keyCode === 229) return;
+        const count = options.length;
+        const next = { ArrowLeft: (index + count - 1) % count, ArrowUp: (index + count - 1) % count, ArrowRight: (index + 1) % count, ArrowDown: (index + 1) % count, Home: 0, End: count - 1 }[event.key];
+        if (!Number.isInteger(next)) return;
+        event.preventDefault(); event.stopPropagation();
+        const target = options[next][0]; choose(target); buttons.get(target)?.focus();
+      });
       buttons.set(v, button); group.append(button);
     }
     let onChange = null;
@@ -223,13 +234,14 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
   const editor = card(appearance, '코드 편집기');
   const family = select(editor, 'fontFamily', '코드 글꼴', '설치되지 않은 글꼴은 Consolas로 표시합니다.', [['cascadia', 'Cascadia Code'], ['consolas', 'Consolas'], ['d2coding', 'D2Coding']]);
   const size = el('input', 'field-input settings-number');
-  size.type = 'number'; size.min = 10; size.max = 32; size.value = settings.fontSize;
+  size.type = 'number'; size.min = 10; size.max = 32; size.step = 1; size.required = true; size.value = settings.fontSize;
   size.addEventListener('input', markDirty);
   row(editor, '글꼴 크기', '10~32', size); controls.set('fontSize', size);
   const preview = el('pre', 'settings-font-preview', 'int total = score + 10;  // 0O 1lI {}[]');
   preview.setAttribute('aria-hidden', 'true');
   const paintPreview = () => {
     if (!preview.style) return;
+    preview.dataset.previewTheme = controls.get('theme').value;
     preview.style.fontFamily = FONT_FAMILIES[family.value] || FONT_FAMILIES.cascadia;
     const px = Number(size.value); preview.style.fontSize = `${px >= 10 && px <= 32 ? px : settings.fontSize}px`;
   };
@@ -242,6 +254,7 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
   const langCard = card(appearance, '언어별 스타일');
   langCard.append(el('p', 'small-muted settings-lang-note', '글꼴·탭·문법 색은 언어마다 저장됩니다. 비운 문법 색은 Java에서는 Eclipse 기본 색(밝은/어두운 테마), 그 외 언어에서는 공통 테마 색을 따릅니다. C와 C++는 문법 색을 함께 씁니다.'));
   const styles = structuredClone(settings.languageStyles);
+  for (const style of Object.values(styles)) if (style.lineHeight === 0) style.lineHeight = null;
   let langId = EDITOR_LANGUAGES[0];
   const langTabs = el('div', 'settings-language-tabs'), langPanel = el('div');
   langTabs.setAttribute('role', 'tablist');
@@ -297,13 +310,13 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
   langPreview.setAttribute('aria-hidden', 'true');
   langPanel.append(colorGrid, langPreview);
   const usesSharedColors = () => langId === 'c' || langId === 'cpp';
-  const readOptionalNumber = input => input.value.trim() === '' ? null : Number(input.value);
+  const readOptionalNumber = input => input.validity?.badInput ? NaN : String(input.value).trim() === '' ? null : Number(input.value);
   function writeStyle() {
     const style = styles[langId];
     style.fontFamily = langFont.value;
     style.fontSize = readOptionalNumber(langSize);
     style.tabSize = Number(tabSize.value);
-    style.lineHeight = readOptionalNumber(lineHeight) || 0;
+    style.lineHeight = readOptionalNumber(lineHeight) ?? null;
     style.fontLigatures = ligatures.checked;
   }
   function writeColors() {
@@ -325,6 +338,7 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
     }
     clear(langPreview);
     const theme = controls.get('theme').value;
+    langPreview.dataset.previewTheme = theme;
     const eclipse = langId === 'java' ? JAVA_ECLIPSE_COLORS[theme] : undefined;
     const fallback = eclipse || previewColors[theme] || previewColors['vs-dark'];
     const chosen = key => normalizeColor(usesSharedColors() ? (styles.cpp[key] || styles.c[key]) : style[key]) || fallback[key];
@@ -349,7 +363,7 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
     langFont.value = style.fontFamily;
     langSize.value = style.fontSize == null ? '' : String(style.fontSize);
     tabSize.value = String(style.tabSize);
-    lineHeight.value = style.lineHeight ? String(style.lineHeight) : '';
+    lineHeight.value = style.lineHeight == null ? '' : String(style.lineHeight);
     ligatures.checked = style.fontLigatures !== false;
     for (const key of COLOR_KEYS) colorInputs[key].value = usesSharedColors() ? (styles.cpp[key] || styles.c[key] || '') : (style[key] || '');
     paintLanguagePreview();
@@ -365,7 +379,7 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
   ligatures.addEventListener('change', () => { writeStyle(); markDirty(); paintLanguagePreview(); });
   for (const input of [langSize, lineHeight]) input.addEventListener('input', () => { writeStyle(); markDirty(); paintLanguagePreview(); });
   family.addEventListener('change', paintLanguagePreview); size.addEventListener('input', paintLanguagePreview);
-  controls.get('theme').onChange(paintLanguagePreview);
+  controls.get('theme').onChange(() => { paintPreview(); paintLanguagePreview(); });
   paintLanguageFields();
 
   const completion = card(appearance, '자동완성');
@@ -395,7 +409,7 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
   selection.value = prefs.selection; selection.addEventListener('change', () => { prefs.selection = selection.value; markDirty(); });
   row(completion, '제안 순서', '목록에서 먼저 가리킬 항목', selection);
   const delay = el('input', 'field-input settings-number');
-  delay.type = 'number'; delay.min = 0; delay.max = 2000; delay.value = prefs.delay;
+  delay.type = 'number'; delay.min = 0; delay.max = 2000; delay.step = 1; delay.required = true; delay.value = prefs.delay;
   delay.addEventListener('input', () => { prefs.delay = Number(delay.value); markDirty(); });
   row(completion, '제안 지연', '입력을 멈춘 뒤 제안이 뜨기까지. 0~2000ms', delay);
   for (const id of EDITOR_LANGUAGES) optionSwitch(`${EDITOR_LANGUAGE_LABELS[id]} 자동완성`, '이 언어의 제안만 켜거나 끕니다.', `languages.${id}`);
@@ -530,12 +544,12 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
       const style = styles[id];
       const showLanguage = () => { langId = id; paintLanguageFields(); revealSection(sections.get('appearance')); };
       if (style.fontSize != null && (!Number.isInteger(style.fontSize) || style.fontSize < 10 || style.fontSize > 32)) { showLanguage(); langSize.focus(); throw new Error(`${EDITOR_LANGUAGE_LABELS[id]} 글꼴 크기는 비우거나 10~32 사이 정수로 입력하세요.`); }
-      if (style.lineHeight && (!Number.isInteger(style.lineHeight) || style.lineHeight < 12 || style.lineHeight > 48)) { showLanguage(); lineHeight.focus(); throw new Error(`${EDITOR_LANGUAGE_LABELS[id]} 줄 간격은 비우거나 12~48 사이 정수로 입력하세요.`); }
+      if (style.lineHeight != null && (!Number.isInteger(style.lineHeight) || style.lineHeight < 12 || style.lineHeight > 48)) { showLanguage(); lineHeight.focus(); throw new Error(`${EDITOR_LANGUAGE_LABELS[id]} 줄 간격은 비우거나 12~48 사이 정수로 입력하세요.`); }
       for (const key of COLOR_KEYS) if (style[key] && !normalizeColor(style[key])) { showLanguage(); colorInputs[key].focus(); throw new Error(`${EDITOR_LANGUAGE_LABELS[id]} ${colorLabels[key]}은 #RGB 또는 #RRGGBB 형식이어야 합니다.`); }
       for (const key of COLOR_KEYS) style[key] = normalizeColor(style[key]);
     }
     const delayValue = Number(delay.value);
-    if (!Number.isInteger(delayValue) || delayValue < 0 || delayValue > 2000) { revealSection(sections.get('appearance')); delay.focus(); throw new Error('제안 지연은 0~2000 사이 정수로 입력하세요.'); }
+    if (String(delay.value).trim() === '' || delay.validity?.badInput || !Number.isInteger(delayValue) || delayValue < 0 || delayValue > 2000) { revealSection(sections.get('appearance')); delay.focus(); throw new Error('제안 지연은 0~2000 사이 정수로 입력하세요.'); }
     const next = readIdeSettings();
     for (const [key, input] of controls) next[key] = input.type === 'checkbox' ? input.checked : key === 'fontSize' ? fontSize : input.value;
     next.languageStyles = styles;
@@ -546,6 +560,7 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
   }, 'button primary', 'save'));
   footer.append(status, footerButtons);
   dialog.append(footer);
+  dialog.addEventListener('keydown', event => event.stopPropagation());
   dialog.addEventListener('close', cleanup);
   dialog.addEventListener('cancel', event => { event.preventDefault(); Promise.resolve(requestClose()).catch(showError); });
   document.body.append(dialog);

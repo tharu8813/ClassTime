@@ -308,3 +308,27 @@ h3 { font-size: var(--font-ui); font-weight: 600; }
 .startup-runtime-list { margin: 0; padding: 12px 28px; border: 1px solid var(--border); border-radius: var(--radius); line-height: 1.8; }
 .runtime-scan-status { margin: 0; }
 @media (max-width: 680px) { .settings-search-row { padding: 8px 12px; } }
+
+/* Phase 6: preview the selected theme without applying it to the application. */
+.settings-font-preview[data-preview-theme='vs'] { color: #253044; background: #fff; }
+.settings-font-preview[data-preview-theme='vs-dark'] { color: #dbe2ef; background: #171b24; }
+.settings-font-preview[data-preview-theme='hc-black'] { color: #fff; background: #000; }
+.settings-font-preview[data-preview-theme] { overflow: auto; text-overflow: clip; }
+.runtime-progress { flex-wrap: wrap; }
+.runtime-progress .small-muted { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .settings-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .settings-nav { flex-direction: row; max-height: 84px; border-right: 0; border-bottom: 1px solid var(--border); }
+  .settings-nav .settings-nav-button { flex: 0 0 auto; white-space: nowrap; }
+  .settings-nav .settings-nav-button.active::before { inset: auto 7px 0; width: auto; height: 3px; }
+  .settings-content { padding: 12px 14px 24px; }
+  .settings-footer { flex-wrap: wrap; padding: 8px 12px; }
+  .settings-footer > .row-buttons { margin-left: auto; }
+  .settings-row { flex-wrap: wrap; gap: 8px; }
+  .settings-row > select.field-input { width: min(220px, 100%); }
+  .settings-choice { flex-wrap: wrap; max-width: 100%; }
+  .settings-shortcuts { grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); }
+  .runtime-head, .runtime-reco, .runtime-row, .runtime-pack-file { flex-wrap: wrap; }
+  .startup-wizard-footer { flex-wrap: wrap; padding: 10px 14px; }
+  .startup-wizard-navigation { margin-left: auto; }
+}

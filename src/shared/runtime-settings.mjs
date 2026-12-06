@@ -29,7 +29,8 @@ function progressRegistry() {
   const keyFor = key => key === 'pack-install' ? 'pack' : key;
   function paint(view, data) {
     const percent = Number(data?.total) > 0 && Number.isFinite(Number(data?.done)) ? Math.max(0, Math.min(100, Math.round(100 * data.done / data.total))) : null;
-    view.line.textContent = data ? `${PHASES[data.phase] || data.phase}${percent !== null && data.total > 1 ? ` ${percent}% (${mb(data.done)} / ${mb(data.total)})` : ''}` : '준비 중…';
+    view.line.textContent = data ? `${data.itemLanguage ? (LANGUAGE_LABEL[data.itemLanguage] || data.itemLanguage) + ' · ' : ''}${PHASES[data.phase] || data.phase}${percent !== null && data.total > 1 ? ` ${percent}%` : ''}` : '준비 중…';
+    if (data?.phase === 'download' && percent !== null && data.total > 1) view.line.textContent += ` (${mb(data.done)} / ${mb(data.total)})`;
     if (cancelRequested.has(keyFor(view.key))) view.line.textContent += ' · 취소 요청 중';
     if (view.bar?.style) view.bar.style.width = `${percent ?? 0}%`;
     if (percent !== null) view.track.setAttribute('aria-valuenow', String(percent));
@@ -112,7 +113,7 @@ export function renderRuntimeSettings(section, { onError = error => toast(error.
   function languageCard(info) {
     const group = el('div', `runtime-language runtime-${info.language}`);
     const card = el('section', 'settings-card runtime-card');
-    card.id = `runtime-card-${info.language}`;
+    card.id = `runtime-card-${info.language}`; card.tabIndex = -1; card.setAttribute('aria-label', `${info.label} 실행 환경`);
     group.append(card);
     const head = el('div', 'runtime-head'), title = el('div', 'runtime-title');
     title.append(el('strong', '', info.label), el('span', 'small-muted', info.product));
@@ -203,7 +204,12 @@ export function renderRuntimeSettings(section, { onError = error => toast(error.
       const label = info.busy || run.busy(info.language) ? '작업 중' : info.active ? info.active.version : info.installed.some(item => item.healthy) ? '버전 선택 필요' : info.installed.length ? '검사 필요' : '설치 필요';
       chip.append(svgIcon(info.active ? 'checkCircle' : 'warning'), el('span', '', `${info.label} ${label}`));
       chip.title = info.active ? `${info.product} ${info.active.version} 사용 중` : `${info.product}이(가) 없습니다. 아래에서 설치하세요.`;
-      chip.addEventListener('click', () => body.querySelector?.(`#runtime-card-${info.language}`)?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }));
+      chip.addEventListener('click', () => {
+        const target = body.querySelector?.(`#runtime-card-${info.language}`);
+        const reduced = globalThis.document?.documentElement?.dataset?.reducedMotion === 'true' || globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+        target?.scrollIntoView?.({ block: 'start', behavior: reduced ? 'instant' : 'smooth' });
+        target?.focus?.({ preventScroll: true });
+      });
       chips.append(chip);
     }
   }
@@ -265,7 +271,7 @@ export function renderRuntimePack(host, { onError = error => toast(error.message
       return made;
     }, made => made && `팩을 만들었습니다: ${made.path} (${mb(made.size)})`)();
   }, 'button primary', 'export');
-  make.append(el('h4', 'runtime-pack-heading', '팩 만들기'), el('p', 'small-muted', '넣을 실행 환경을 고르세요. 팩 하나는 4GB(USB FAT32 한계)까지입니다.'), picks, total, makeProgress, create);
+  make.append(el('h4', 'runtime-pack-heading', '팩 만들기'), el('p', 'small-muted', '넣을 실행 환경을 고르세요. 팩 하나는 4GB(USB FAT32 한계)까지입니다. 공식 설치 파일이 캐시에 없으면 팩 생성 중 다시 내려받을 수 있습니다.'), picks, total, makeProgress, create);
   function updateTotal(items) {
     const checked = new Set([...picks.querySelectorAll?.('input:checked') || []].map(input => input.value));
     const bytes = items.filter(item => checked.has(item.id)).reduce((sum, item) => sum + (item.bytes || 0), 0);

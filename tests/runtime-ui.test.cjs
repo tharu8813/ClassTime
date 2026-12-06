@@ -264,3 +264,18 @@ test('팩 작업 중 취소 요청은 작업 종료까지 잠기며 진행률이
   finish(null); await tick();
   assert.equal(button(host, '팩 만들기…').disabled, false);
 });
+
+test('팩 IPC 진행 이벤트는 작업 키를 보존하고 대상 언어를 별도로 전달한다', async () => {
+  const { registerToolchainHandlers } = require('../electron/toolchain-ipc.cjs');
+  const handlers = new Map(), messages = [];
+  registerToolchainHandlers({ handle: (name, callback) => handlers.set(name, callback) }, {
+    showSaveDialog: async () => ({ canceled: false, filePath: 'runtime.ctpack' })
+  }, { createPack: async (_ids, _path, { onProgress }) => {
+    onProgress({ phase: 'pack-archive', language: 'java', done: 0, total: 100 });
+    return { path: 'runtime.ctpack' };
+  } });
+  await handlers.get('toolchain:pack-create')({ sender: { send: (name, data) => messages.push({ name, data }) } }, { ids: ['j17'] });
+  assert.equal(messages[0].name, 'toolchain:progress');
+  assert.equal(messages[0].data.language, 'pack');
+  assert.equal(messages[0].data.itemLanguage, 'java');
+});
