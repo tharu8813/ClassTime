@@ -1,14 +1,16 @@
 'use strict';
 const fs = require('node:fs/promises');
-const { Gradebook, verifySubmission } = require('../core/gradebook.cjs');
+const { Gradebook, verifySubmission, identity } = require('../core/gradebook.cjs');
 const { withOfficialGrading } = require('../core/official-security.cjs');
 const { createHash } = require('node:crypto');
+const { readRegularFile } = require('../core/file-security.cjs');
+const { captureEnvironment } = require('../core/grading-environment.cjs');
+const { requiresIdentityConfirmation } = require('../core/assessment-policy.cjs');
 const { WorkspaceStore, openWorkspace, updateWorkspace } = require('../core/workspace-store.cjs');
 const { readSubmission } = require('../core/submission.cjs');
 const { LIMITS } = require('../core/package-engine.cjs');
 const { encodeCsv } = require('../core/csv.cjs');
 const { writeAtomic } = require('../core/atomic-file.cjs');
-const { readRegularFile } = require('../core/file-security.cjs');
 const { workspaceBackupDirectory } = require('../core/workspace-files.cjs');
 function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains, dbService = null, keyring = null, userData = null) {
   // External-IDE problems (C5) are rebuilt and run on this PC; DB problems use this PC's DB server.
@@ -47,7 +49,7 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
   }
   async function verify(filename, id, currentCriteria = false, expectedRevision) {
     const submission = withBook(filename, book => book.submission(id));
-    let authority, version;
+    let authority, version, gradingToolchains = [], gradingEnvironments = null;
     if (currentCriteria) {
       const saved = openWorkspace(filename);
       if (expectedRevision !== undefined && expectedRevision !== saved.revision) throw new Error('워크스페이스가 바뀌었습니다. 재채점 기준을 다시 확인하세요.');
@@ -55,10 +57,15 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
       version = saved.revision;
     } else {
       const store = new WorkspaceStore(filename);
-      try { authority = store.deployment(submission.manifest.metadata.distributionId, submission.manifest.metadata.distributionHash)?.workspace; } finally { store.close(); }
-      version = submission.manifest.metadata.contentVersion ?? null;
+      try {
+        const deployment = store.deployment(submission.manifest.metadata.distributionId, submission.manifest.metadata.distributionHash);
+        authority = deployment?.workspace;
+        gradingToolchains = deployment?.manifest?.metadata?.requiredToolchains || [];
+        gradingEnvironments = deployment?.manifest?.teacherEnvironments || null;
+        version = deployment?.manifest?.metadata?.contentVersion ?? null;
+      } finally { store.close(); }
     }
-    const result = await withOfficialGrading(() => verifySubmission(submission, authority, { toolchains: getToolchains(), judgeExternal, databaseFor, currentCriteria }),
+    const result = await withOfficialGrading(() => verifySubmission(submission, authority, { toolchains: getToolchains(), judgeExternal, databaseFor, currentCriteria, gradingToolchains, gradingEnvironments, captureEnvironment }),
       { confirmLimitedExternal: options => confirmLimitedExternal(filename, authority, options),
         withOfficialDatabase: (process.env.CLASSTIME_GRADING_MYSQL==='1'||process.env.CLASSTIME_GRADING_MSSQL==='1') ? (problem,task) => {
           const engine=problem.externalIde?.database?.engine;
@@ -125,13 +132,30 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
     const student = withBook(filename, book => book.students().find(item => item.id === id));
     if (!student) throw new Error('학생 기록이 없습니다.');
     if (!student.publicKey) return { reset: false };
+    if (p?.op === 'confirm-identity') {
+      const fingerprint = require('node:crypto').createHash('sha256').update(student.publicKey).digest('hex');
+      const choice = await dialog.showMessageBox({ type: 'warning', buttons: ['본인 및 키 확인 완료', '취소'], defaultId: 1, cancelId: 1,
+        message: '학생 본인과 제출 서명 키를 확인했나요?',
+        detail: `${student.name} · ${student.grade || ''}학년 ${student.className}반 ${student.number}번\n서명 키 지문: ${fingerprint}\n학생을 직접 확인하고 실제 학생의 제출 파일인지 확인한 경우에만 승인하세요. 서명은 학생 본인이 코드를 작성했다는 증명이 아닙니다.` });
+      if (choice.response !== 0) return null;
+      requireIdle();
+      if (workspaceApi.getFilename() !== filename) throw new Error('워크스페이스가 변경되었습니다.');
+      const backup = protect(filename, true);
+      const result = withBook(filename, book => book.confirmStudentIdentity(id, student.publicKey, identity(student)));
+      return { ...result, backup };
+    }
+    if (p?.op !== undefined && p.op !== 'reset') throw new Error('알 수 없는 서명 키 작업입니다.');
     const choice = await dialog.showMessageBox({ type: 'warning', buttons: ['새 서명 키 받기', '취소'], defaultId: 1, cancelId: 1,
       message: '이 학생의 제출 서명 키를 다시 받을까요?',
       detail: `${student.name || ''} 학생이 학습 파일을 잃어 새로 만들었다면 다음 제출부터 새 키를 이 학생의 키로 등록합니다. 이전 키로 서명된 제출은 "다른 학습 파일에서 만든 제출"로 표시됩니다.\n\n학생 본인 확인은 교사가 직접 해야 합니다.` });
     if (choice.response !== 0) return null;
     requireIdle();
     const backup = protect(filename, true);
-    withBook(filename, book => book.resetStudentKey(id));
+    if (workspaceApi.getFilename() !== filename) throw new Error('워크스페이스가 변경되었습니다.');
+    withBook(filename, book => {
+      if (book.students().find(item => item.id === id)?.publicKey !== student.publicKey) throw new Error('서명 키가 변경되었습니다. 다시 확인하세요.');
+      book.resetStudentKey(id);
+    });
     return { reset: true, backup };
   });
   ipcMain.handle('teacher:import-results', async (event) => {
@@ -151,11 +175,17 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
       for (const selected of paths.slice(0, 300)) {
         try {
           const imported = await readSubmission(await readRegularFile(selected, LIMITS.compressed));
-          const added = withBook(filename, book => book.add(imported, workspaceId)); results.push(added);
+          const store = new WorkspaceStore(filename);
+          let authority;
+          try { authority = store.deployment(imported.manifest.metadata.distributionId, imported.manifest.metadata.distributionHash)?.workspace; }
+          finally { store.close(); }
+          const added = withBook(filename, book => book.add(imported, workspaceId, { requiresIdentityConfirmation: requiresIdentityConfirmation(authority) }));
           if (!added.duplicate) {
             queue = queue.catch(() => {}).then(() => verify(filename, added.id));
-            await queue;
+            try { const verified = await queue; added.verificationStatus = verified.status; }
+            catch (error) { added.verificationStatus = 'pending-verification'; added.verificationError = error.message; }
           }
+          results.push(added);
         } catch (error) { results.push({ filename: selected, error: error.message }); }
         if (event.sender && !event.sender.isDestroyed()) event.sender.send('teacher:verification', { completed: results.length, total: Math.min(paths.length, 300) });
       }
@@ -182,6 +212,7 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
   ipcMain.handle('teacher:verification-history', (_e, p) => withBook(workspaceApi.getFilename(), book => book.history(p?.id)));
   ipcMain.handle('teacher:regrade', async (_e, p) => {
     const filename = workspaceApi.getFilename(); processing++; queue = queue.catch(() => {}).then(async () => {
+      if (p?.workspaceId !== undefined && openWorkspace(filename).workspace.id !== p.workspaceId) throw new Error('워크스페이스가 바뀌었습니다. 재채점 대상을 다시 선택하세요.');
       protect(filename, true);
       return verify(filename, p?.id, p?.currentCriteria === true, p?.revision);
     }).finally(() => { processing--; }); return queue;

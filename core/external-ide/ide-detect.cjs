@@ -25,9 +25,15 @@ async function detectVisualStudio({ exec = defaultExec, env = process.env, frame
   const parse = text => { try { return JSON.parse(text || '[]'); } catch { return []; } };
   const all = parse(await exec(vswhere, ['-all', '-products', '*', '-format', 'json', '-utf8']));
   const desktop = parse(await exec(vswhere, ['-all', '-products', '*', '-requires', 'Microsoft.VisualStudio.Workload.ManagedDesktop', '-format', 'json', '-utf8']));
-  const pick = (desktop.length ? desktop : all).sort((a, b) => String(b.installationVersion).localeCompare(String(a.installationVersion), undefined, { numeric: true }))[0];
+  const newestFirst = (a, b) => String(b.installationVersion).localeCompare(String(a.installationVersion), undefined, { numeric: true });
+  const msbuildPath = instance => path.join(instance.installationPath, 'MSBuild', 'Current', 'Bin', 'MSBuild.exe');
+  const ordered = (desktop.length ? desktop : all).filter(instance => typeof instance.installationPath === 'string' && instance.installationPath).sort(newestFirst);
+  // A school PC can have a newer incomplete installation alongside a working older VS.
+  // Prefer a complete desktop IDE, not just the highest advertised version.
+  const pick = ordered.find(instance => instance.productPath && isFile(instance.productPath) && isFile(msbuildPath(instance)))
+    || ordered.find(instance => isFile(msbuildPath(instance))) || ordered[0];
   if (!pick) return { found: false, problems: ['Visual Studio가 설치되어 있지 않습니다.'] };
-  const msbuild = path.join(pick.installationPath, 'MSBuild', 'Current', 'Bin', 'MSBuild.exe');
+  const msbuild = msbuildPath(pick);
   const problems = [];
   if (!desktop.length) problems.push('".NET 데스크톱 개발" 워크로드가 없습니다. Visual Studio Installer › 수정에서 설치하세요.');
   if (!packExists(framework, env)) problems.push(`.NET Framework ${framework.slice(1)} 대상 팩이 없습니다. Visual Studio Installer › 개별 구성 요소에서 ".NET Framework ${framework.slice(1)} 대상 팩"을 설치하세요.`);

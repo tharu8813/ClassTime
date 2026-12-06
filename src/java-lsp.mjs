@@ -1,3 +1,4 @@
+import { completionEnabled, readIdeSettings } from './shared/ide-settings.mjs';
 // Monaco <-> local Eclipse JDT LS. Transport is Electron IPC, not HTTP/WebSocket.
 const KIND_MAP = {
   1: 'Text', 2: 'Method', 3: 'Function', 4: 'Constructor', 5: 'Field',
@@ -73,25 +74,35 @@ export function setupJavaLsp(monaco, api) {
   }
   async function query(channel, model, position) {
     const target = current;
-    if (target?.model !== model) return null;
+    if (target?.model !== model || model.isDisposed()) return null;
+    const version = model.getVersionId?.();
     if (timer !== null) synchronize();
     await opening;
-    if (!active || current !== target || model.isDisposed()) return null;
-    const version = model.getVersionId?.();
+    if (!active || current !== target || model.isDisposed() || model.getVersionId?.() !== version) return null;
     const result = await api.invoke(channel, { project: target.context.id, path: target.path,
       text: model.getValue(), line: position.lineNumber - 1, character: position.column - 1 });
-    return active && current === target && model.getVersionId?.() === version ? result : null;
+    return active && current === target && !model.isDisposed() && model.getVersionId?.() === version ? result : null;
   }
   monaco.languages.registerCompletionItemProvider('java', {
     triggerCharacters: ['.'],
-    async provideCompletionItems(currentModel, position) {
-      if (current?.model !== currentModel) return { suggestions: [] };
+    async provideCompletionItems(currentModel, position, context, token) {
+      const enabled = () => {
+        const settings = readIdeSettings();
+        return completionEnabled(settings, 'java') && (!context?.triggerCharacter || settings.completionOptions.triggerCharacters);
+      };
+      if (current?.model !== currentModel || token?.isCancellationRequested || !enabled()) return { suggestions: [] };
       const word = currentModel.getWordUntilPosition(position);
       const range = { startLineNumber: position.lineNumber, endLineNumber: position.lineNumber,
         startColumn: word.startColumn, endColumn: word.endColumn };
       try {
         const raw = await query('java:lsp:complete', currentModel, position);
-        return { suggestions: (raw || []).map(item => convertCompletion(monaco, item, range)).filter(Boolean) };
+        if (token?.isCancellationRequested || !enabled()) return { suggestions: [] };
+        const prefs = readIdeSettings().completionOptions;
+        return { suggestions: (raw || []).filter(item => item &&
+          (prefs.snippets || (item.kind !== 15 && item.insertTextFormat !== 2)) &&
+          (prefs.keywords || item.kind !== 14) &&
+          (prefs.wordBased || ![5, 6].includes(item.kind)))
+          .map(item => convertCompletion(monaco, item, range)).filter(Boolean) };
       } catch (_) { return { suggestions: [] }; }
     }
   });

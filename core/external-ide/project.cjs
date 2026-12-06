@@ -278,7 +278,7 @@ function visualStudioProject({ name, framework, sources, libraries, nugetPackage
     <TargetFrameworkVersion>${framework}</TargetFrameworkVersion>
     <FileAlignment>512</FileAlignment>
     <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
-    <Deterministic>true</Deterministic>
+    <Deterministic>true</Deterministic>${nugetPackages.length ? `\n    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>${sources.some(file => file.path === 'packages.lock.json' && file.readOnly) ? '\n    <RestoreLockedMode>true</RestoreLockedMode>' : ''}` : ''}
   </PropertyGroup>
 ${configuration('Debug', true)}
 ${configuration('Release', false)}

@@ -1,0 +1,119 @@
+/* ClassTime IDE theme. Tokens first, then the IDE frame, then the shared widgets. */
+:root {
+  --bg: #171b24;
+  --bg-deep: #121620;
+  --bg-raised: #1e2430;
+  --bg-input: #252d3b;
+  --bg-hover: #293344;
+  --bg-active: #27385c;
+  --titlebar: #141924;
+  --statusbar: #141924;
+  --activitybar: #141924;
+  --border: #2b3443;
+  --border-strong: #46536b;
+  --text: #dbe2ef;
+  --text-strong: #f4f7fc;
+  --text-dim: #a6b4cb;
+  --accent: #3f63ce;
+  --accent-hover: #3457bf;
+  --accent-text: #ffffff;
+  --focus: #9ab8ff;
+  --ok: #70d6a3;
+  --warn: #f1c777;
+  --err: #ff938e;
+  --link: #9ebdff;
+  --multi-file-cue: #ffd166;
+  --markdown-inline-code: #d7b4ff;
+  --radius: 6px;
+  --card-radius: 12px;
+  --shadow: 0 12px 28px #080b124f;
+  --mono: 'Cascadia Code', 'Consolas', 'D2Coding', 'Malgun Gothic', monospace;
+  color-scheme: dark;
+  font-family: 'Segoe UI', 'Pretendard Variable', system-ui, 'Malgun Gothic', sans-serif;
+  --ui-font-adjust: 0px;
+  --font-ui: calc(13px + var(--ui-font-adjust));
+  --font-label: calc(12px + var(--ui-font-adjust));
+  --font-control: calc(13px + var(--ui-font-adjust));
+  --font-caption: calc(11px + var(--ui-font-adjust));
+  --font-section: calc(15px + var(--ui-font-adjust));
+  --font-heading: calc(22px + var(--ui-font-adjust));
+  --font-reading: calc(14px + var(--ui-font-adjust));
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --control-height: 32px;
+  --control-compact-height: 26px;
+  --menu-radius: 6px;
+  --menu-item-radius: 4px;
+  --menu-padding: 4px;
+  --menu-shadow: 0 8px 28px #0005;
+  --success-fill: #1f7a3d;
+  --success-fill-hover: #246d3b;
+  --success-fill-text: #fff;
+  font-size: var(--font-ui);
+  color: var(--text);
+  background: var(--bg);
+  font-synthesis: none;
+}
+:root[data-theme='light'] {
+  --bg: #ffffff;
+  --bg-deep: #eff2f8;
+  --bg-raised: #f6f8fc;
+  --bg-input: #ffffff;
+  --bg-hover: #e8edf7;
+  --bg-active: #e1eafd;
+  --titlebar: #f0f3f9;
+  --statusbar: #f0f3f9;
+  --activitybar: #f0f3f9;
+  --border: #dce3ef;
+  --border-strong: #acbad0;
+  --text: #253044;
+  --text-strong: #121d30;
+  --text-dim: #52627b;
+  --accent: #3155bb;
+  --accent-hover: #2748a7;
+  --focus: #345dc4;
+  --ok: #146a44;
+  --warn: #815700;
+  --err: #a22431;
+  --link: #284eb0;
+  --multi-file-cue: #c2410c;
+  --markdown-inline-code: #663399;
+  --shadow: 0 12px 28px #30446420;
+  color-scheme: light;
+}
+:root[data-theme='contrast'] {
+  --bg: #000000;
+  --bg-deep: #000000;
+  --bg-raised: #0c0c0c;
+  --bg-input: #000000;
+  --bg-hover: #1f1f1f;
+  --bg-active: #0f4a85;
+  --titlebar: #000000;
+  --statusbar: #000000;
+  --activitybar: #000000;
+  --border: #6fc3df;
+  --border-strong: #6fc3df;
+  --text: #ffffff;
+  --text-strong: #ffffff;
+  --text-dim: #d6d6d6;
+  --accent: #0f4a85;
+  --focus: #f38518;
+  --multi-file-cue: #ffe14a;
+  --markdown-inline-code: #ffff00;
+  --shadow: none;
+  color-scheme: dark;
+}
+:root[data-accent='green']:not([data-theme='contrast']) { --accent: #227447; --accent-hover: #185b36; --focus: #359761; }
+:root[data-accent='orange']:not([data-theme='contrast']) { --accent: #a04e13; --accent-hover: #823d0c; --focus: #b95b15; }
+
+/* UI text size is independent of Monaco's code font size. */
+:root[data-ui-text-size='large'] { --ui-font-adjust: 2px; }
+:root[data-ui-text-size='compact'] { --ui-font-adjust: -1px; }
+:root[data-theme='contrast'] { --success-fill: #135b2c; --success-fill-hover: #1a6d36; --menu-shadow: none; }
+
+:root { --dialog-backdrop: #0009; }
+:root[data-theme='contrast'] { --dialog-backdrop: #000c; --ok: #70e6a0; --warn: #ffe14a; --err: #ff9393; --link: #9edaff; }

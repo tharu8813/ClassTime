@@ -1,9 +1,9 @@
 import { bindContextMenu, menuAction, buttonMenuAction, buttonMenuActions, copyMenuAction, textMenuActions, visibleText } from './context-menu.mjs';
-import { el, clear, showError, iconButton, appendAppBrand } from './dom.mjs';
+import { el, clear, showError, iconButton, appendAppBrand, createToastHost, normalizeStatusTone } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 import { readIdeSettings, writeIdeSettings, applyIdeChrome, matchesShortcut, PANEL_TABS, SIDE_VIEWS, watchIdeSettings, syncWindowChrome } from './ide-settings.mjs';
 import { openAppSettings } from './app-settings.mjs';
-import { createCommandPalette } from './command-palette.mjs';
+import { createCommandPalette, isCommandDisabled } from './command-palette.mjs';
 import { mountAppUpdateButton } from './app-update.mjs';
 
 // A single IDE frame for both roles: menu bar, activity bar, dockable side panel,
@@ -117,8 +117,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
   titlebar.append(brand, menubar, titleCenter, titleActions);
   const navigation = el('div', 'ide-navigation');
 
-  const toasts = el('div', 'toast-host');
-  toasts.id = 'toast-host';
+  const toasts = createToastHost();
 
   const body = el('div', 'ide-body');
   const activityBar = el('div', 'ide-activitybar');
@@ -603,7 +602,10 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
 
   // -- menu bar ---------------------------------------------------------
   const palette = createCommandPalette();
-  let openMenu = null, openMenuButton = null, menuCommands = [], readPaletteFiles = null;
+  let openMenu = null, openMenuButton = null, menuCommands = [], readPaletteFiles = null, currentMenus = [];
+  const menuEntries = new Map();
+  function syncMenuAvailability() { for (const [entry, item] of menuEntries) entry.disabled = isCommandDisabled(item); }
+  const commandShortcut = item => item.shortcutKey ? settings.shortcuts[item.shortcutKey] : item.shortcut;
   function closeMenus() {
     if (openMenu) {
       openMenu.hidden = true;
@@ -631,6 +633,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
   }
   const squeeze = text => String(text || '').replace(/\s+/g, '');
   function refreshCommands() {
+    syncMenuAvailability();
     const taken = menuCommands.map(command => squeeze(command.label));
     const extra = frameCommands().filter(command => {
       const label = squeeze(command.label);
@@ -654,6 +657,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
   window.addEventListener('click', outsideClick);
   window.addEventListener('keydown', escapeMenu);
   const paletteKey = event => {
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat || document.querySelector?.('dialog[open]')) return;
     if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key === ',' && !event.defaultPrevented) {
       event.preventDefault?.(); openAppSettings({ role }); return;
     }
@@ -676,6 +680,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     return pane;
   }
   function openMenuPane(pane, { focusFirst = false } = {}) {
+    syncMenuAvailability();
     closeMenus();
     pane.list.hidden = false;
     openMenu = pane.list;
@@ -684,7 +689,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     focusMenuButton(menuPanes.indexOf(pane));
     if (focusFirst) focusMenuItem(pane, 0);
   }
-  function enabledItems(pane) { return pane.items.filter(item => !item.disabled); }
+  function enabledItems(pane) { syncMenuAvailability(); return pane.items.filter(item => !item.disabled); }
   function focusMenuItem(pane, index) {
     const items = enabledItems(pane);
     if (!items.length) return;
@@ -705,9 +710,11 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     else { closeMenus(); focusMenuButton(menuPanes.indexOf(next)); }
   }
   function setMenus(definitions) {
+    currentMenus = definitions;
     closeMenus();
     clear(menubar);
     menuPanes.length = 0;
+    menuEntries.clear();
     for (const menu of definitions) {
       const wrap = el('div', 'ide-menu');
       const button = el('button', 'ide-menu-button');
@@ -726,17 +733,20 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
         entry.type = 'button';
         if (item.icon) entry.append(svgIcon(item.icon, 'ide-menu-icon'));
         entry.append(el('span', 'ide-menu-label', item.label));
-        if (item.shortcut) entry.append(el('span', 'ide-menu-shortcut', item.shortcut));
+        const shortcut = commandShortcut(item);
+        if (shortcut) entry.append(el('span', 'ide-menu-shortcut', shortcut));
         entry.setAttribute('role', item.checked === undefined ? 'menuitem' : 'menuitemcheckbox');
         if (item.checked !== undefined) {
           entry.setAttribute('aria-checked', String(item.checked === true));
           if (item.checked) entry.append(svgIcon('check', 'ide-menu-check'));
         }
-        entry.disabled = item.disabled === true;
+        menuEntries.set(entry, item);
+        entry.disabled = isCommandDisabled(item);
         entry.tabIndex = -1;
         entry.addEventListener('click', () => {
+          if (isCommandDisabled(item)) return;
           closeMenus();
-          Promise.resolve().then(item.run).catch(showError);
+          Promise.resolve().then(() => { if (!isCommandDisabled(item)) return item.run(); }).catch(showError);
         });
         list.append(entry);
       }
@@ -744,6 +754,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
         const wasOpen = openMenu === list;
         closeMenus();
         if (!wasOpen) {
+          syncMenuAvailability();
           list.hidden = false; openMenu = list; openMenuButton = button;
           button.setAttribute('aria-expanded', 'true');
         }
@@ -775,7 +786,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     // The palette mirrors the menus, so each role declares its commands only once.
     menuCommands = (definitions || []).flatMap(menu => (menu.items || [])
       .filter(item => !item.separator && typeof item.run === 'function')
-      .map(item => ({ group: menu.label, label: item.label, icon: item.icon, shortcut: item.shortcut, disabled: item.disabled === true, run: item.run })));
+      .map(item => ({ group: menu.label, label: item.label, icon: item.icon, shortcut: commandShortcut(item), disabled: item.disabled ?? false, run: item.run })));
     refreshCommands();
   }
   setMenus(menus);
@@ -790,11 +801,12 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
       statusItems.set(id, item);
       (side === 'right' ? statusRight : statusLeft).append(item);
     }
-    item.className = `ide-status-item${tone ? ` ${tone}` : ''}`;
+    const statusTone = normalizeStatusTone(tone);
+    item.className = `ide-status-item${statusTone ? ` ${statusTone}` : ''}`;
     item.textContent = text ?? '';
     if (icon) { item.classList.add('has-icon'); item.append(svgIcon(icon)); }
     item.hidden = text === null || text === undefined || text === '';
-    if (hint) item.title = hint;
+    item.title = hint;
     return item;
   }
 
@@ -822,8 +834,11 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     applyLayout(); refreshCommands();
   }
 
+  const shortcutsChangedForMenu = next => JSON.stringify(settings.shortcuts) !== JSON.stringify(next.shortcuts);
   const stopSettings = watchIdeSettings(next => {
+    const shortcutsChanged = shortcutsChangedForMenu(next);
     Object.assign(settings, next);
+    if (shortcutsChanged) setMenus(currentMenus);
     if (!viewBodies.has(settings.activeView) || viewButtons.get(settings.activeView)?.hidden) settings.activeView = [...viewButtons].find(([, button]) => !button.hidden)?.[0];
     if (!panelButtons.has(settings.activePanelTab) || panelButtons.get(settings.activePanelTab).hidden) {
       settings.activePanelTab = [...panelButtons].find(([, item]) => !item.hidden)?.[0];
@@ -846,7 +861,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     view: id => viewBodies.get(id),
     viewButton: id => viewButtons.get(id),
     panelView: id => panelBodies.get(id),
-    showView, showPanelTab, setMenus, setStatus, setRunActive, toggleSidebar, togglePanel, dockSidebar, setPanelAvailable, setViewAvailable, registerAiPanel,
+    showView, showPanelTab, setMenus, refreshCommandAvailability: refreshCommands, setStatus, setRunActive, toggleSidebar, togglePanel, dockSidebar, setPanelAvailable, setViewAvailable, registerAiPanel,
     toggleStudentFocus: () => setStudentFocus(!studentFocus), toggleStudentDock,
     bindStudentLayoutButtons(focusButton, dockButton) { studentFocusButton = focusButton; studentDockButton = dockButton; syncStudentLayoutButtons(); },
     setWorkAreaVisible(visible) { workAreaVisible = !!visible; applyLayout(); refreshCommands(); },

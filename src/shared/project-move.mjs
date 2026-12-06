@@ -7,6 +7,12 @@ export function canDropProjectItem(source, destination) {
   return parentPath(from) !== to && (source.kind !== 'folder' || (from !== to && !to.startsWith(from + '/')));
 }
 
+// The keyboard/menu route uses exactly the same destination exclusions as drag and drop.
+export function projectMoveDestinations(source, paths) {
+  return [...new Set(paths)].filter(path => canDropProjectItem(source, path))
+    .sort((a, b) => a === '' ? -1 : b === '' ? 1 : a.localeCompare(b));
+}
+
 export function attachProjectMove(host, operations, enabled) {
   let dragging, highlight, expandTimer;
   const clearHighlight = () => {

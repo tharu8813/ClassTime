@@ -40,3 +40,21 @@ test('드롭은 동일 부모, 자기 자신, 자기 하위 폴더를 차단하�
   assert.equal(canDropProjectItem(dir,''),true);
   assert.equal(canDropProjectItem(dir,'x'),true);
 });
+
+test('required GUI control metadata follows moved C# form without changing original',async()=>{
+  const {planProjectRefactor}=await import('../src/shared/project-refactor.mjs');
+  const form={...file('f','Forms/Form1.cs','namespace App.Forms { public class Form1 {} }'),guiForm:{className:'App.Forms.Form1',controls:[{name:'submit',type:'Button'}]}};
+  const p={files:[form],tests:[{type:'gui',form:'App.Forms.Form1'}]};
+  const plan=planProjectRefactor(p,{kind:'file',id:'f',path:form.path},'Views/Screen.cs','csharp');
+  assert.equal(plan.files[0].guiForm.className,'App.Views.Screen');
+  assert.deepEqual(plan.files[0].guiForm.controls,form.guiForm.controls);
+  assert.equal(plan.tests[0].form,'App.Views.Screen');
+  assert.equal(form.guiForm.className,'App.Forms.Form1');
+});
+test('Java refactoring replaces an existing Unicode package declaration instead of duplicating it',async()=>{
+  const {planProjectRefactor}=await import('../src/shared/project-refactor.mjs');
+  const p={files:[file('a','학교/Main.java','package 학교; public class Main {}')],settings:{mainClass:'학교.Main'},tests:[]};
+  const plan=planProjectRefactor(p,{kind:'file',id:'a',path:'학교/Main.java'},'수업/Main.java','java');
+  assert.equal(plan.files[0].content,'package 수업; public class Main {}');
+  assert.equal(plan.settings.mainClass,'수업.Main');
+});

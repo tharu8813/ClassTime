@@ -5,6 +5,8 @@ const { appPageUrl } = require('./app-page.cjs');
 function teacherChannel(channel, role) {
   // run:* is shared by the installed student app, but in the teacher app its resolver
   // can load the teacher reference solution. Preview uses preview:run/check instead.
+  // Phase 5 recovery is scoped to the local role's journal and native confirmation.
+  if(role==='student'&&['db:recovery-records','db:recover-session'].includes(channel))return false;
   return /^(teacher:|workspace:|db:|ai:agent-)/.test(channel) || channel === 'ai:author' || channel === 'ai:cancel'
     || (role === 'teacher' && channel.startsWith('run:'));
 }

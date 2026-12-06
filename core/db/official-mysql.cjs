@@ -50,14 +50,15 @@ async function withScratchGrading({engine,definition,admin,preflight,withAccess,
     const name=makeName();
     if(!/^ct_grade_[0-9a-f]{32}$/.test(name)||await databaseExists(admin,engine,name))
       throw Error('새 임시 채점 DB를 안전하게 할당하지 못했습니다.');
-    let resetStarted=false,ready=false,running=false,closed=false,accessUncertain=false;
+    let owned=false,ready=false,running=false,closed=false,accessUncertain=false;
     const db={
       engine,officialScratch:true,
       async reset(){
         if(closed||running||accessUncertain)throw Error('임시 채점 DB 상태 오류');
-        ready=false;resetStarted=true;
-        const result=await provisionDatabase(admin,{...definition,name});
-        ready=result.ok===true;return result;
+        ready=false;
+        const replacing=owned;owned=false;
+        const result=await provisionDatabase(admin,{...definition,name,replaceExisting:replacing});
+        owned=result.ok===true;ready=owned;return result;
       },
       async withRun(run){
         if(closed||!ready||running)throw Error('임시 채점 DB가 준비되지 않았습니다.');
@@ -85,7 +86,7 @@ async function withScratchGrading({engine,definition,admin,preflight,withAccess,
     try{return await task(Object.freeze(db));}
     finally{
       closed=true;
-      if(resetStarted){
+      if(owned){
         // SQL Server DROP DATABASE forcibly disconnects sessions. Do not do that
         // if the temporary login could not be proven disabled and retired.
         if(engine==='mssql'&&accessUncertain)throw Error('임시 SQL Server 로그인 정리를 확인하지 못했습니다. 전용 서버에서 '+name+'을 확인하세요.');

@@ -21,6 +21,8 @@ const { MSBUILD_SECURITY_ARGS, isBuildCustomization, validateProjectFiles, safeR
 const { compare, scoreTests } = require('../java-engine.cjs');
 const { DEFAULT_SETTINGS, EXTERNAL_IDE_DEFAULTS } = require('../workspace.cjs');
 const { layout } = require('./project-sync.cjs');
+const { bindSessionDatabase } = require('../db/grading-session.cjs');
+const { resolveLockedNuget } = require('./nuget-offline.cjs');
 
 const BUILD_LIMIT = 180_000, MIN_RUN_LIMIT = 10_000, GUI_RUN_LIMIT = 40_000, CHECK_ROWS = 5000;
 const CSC = path.join(process.env.SystemRoot || 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
@@ -44,6 +46,7 @@ function property(text, name) { return unxml(new RegExp(`<${name}>([^<]*)</${nam
  */
 function sanitizeCsproj(text, { name, framework }) {
   const warnings = [], items = [], packages = [];
+  const packageReferences = [...text.matchAll(/<PackageReference\b[^>]*>/gi)].map(match => unxml(/\bInclude\s*=\s*["']([^"']+)["']/i.exec(match[0])?.[1] || '?'));
   const assemblyName = /^[\p{L}\p{N}_.-]{1,100}$/u.test(property(text, 'AssemblyName')) ? property(text, 'AssemblyName') : name;
   const rootNamespace = /^[\p{L}_][\p{L}\p{N}_.]{0,200}$/u.test(property(text, 'RootNamespace')) ? property(text, 'RootNamespace') : name;
   const outputType = ['Exe', 'WinExe'].includes(property(text, 'OutputType')) ? property(text, 'OutputType') : 'WinExe';
@@ -103,7 +106,7 @@ ${groups}
   <Import Project="$(MSBuildToolsPath)\\Microsoft.CSharp.targets" />
 </Project>
 `;
-  return { csproj, assemblyName, outputType, packages, warnings };
+  return { csproj, assemblyName, outputType, packages, packageReferences, targetFramework, warnings };
 }
 
 /** NuGet DLLs referenced as ..\packages\<id>.<version>\lib\…: the project's own packages folder first, then the user cache. */
@@ -120,7 +123,7 @@ function findPackage(pkg, { packageRoots = [], env = process.env } = {}) {
 // ---------------------------------------------------------------- Java sources and main class
 function sourceFolders(files) {
   const classpath = files.find(file => file.path === '.classpath')?.content || '';
-  const folders = [...classpath.matchAll(/<classpathentry\b[^>]*\bkind="src"[^>]*\bpath="([^"]+)"/g)].map(m => unxml(m[1]).replace(/\\/g, '/').replace(/\/+$/, ''))
+  const folders = [...classpath.matchAll(/<classpathentry\b[^>]*>/g)].filter(m => /\bkind\s*=\s*['"]src['"]/.test(m[0])).map(m => unxml(/\bpath\s*=\s*['"]([^'"]+)['"]/.exec(m[0])?.[1] || '').replace(/\\/g, '/').replace(/\/+$/, ''))
     .filter(folder => folder && !folder.startsWith('/') && !folder.split('/').includes('..'));
   return folders.length ? folders : ['src'];
 }
@@ -129,7 +132,7 @@ function javaMainClasses(files, folders) {
   for (const file of files) {
     const folder = folders.find(f => file.path.startsWith(`${f}/`));
     if (!folder || !file.path.endsWith('.java') || !/\bstatic\s+void\s+main\s*\(/.test(file.content)) continue;
-    const pkg = /^\s*package\s+([\w.]+)\s*;/m.exec(file.content.replace(/\/\*[\s\S]*?\*\//g, ''))?.[1];
+    const pkg = /^\s*package\s+([\p{L}\p{N}_$.]+)\s*;/mu.exec(file.content.replace(/\/\*[\s\S]*?\*\//g, ''))?.[1];
     const simple = path.posix.basename(file.path, '.java');
     found.push(pkg ? `${pkg}.${simple}` : simple);
   }
@@ -188,6 +191,22 @@ async function judgeExternalProtected({ workspace, lesson, problem, files, tests
   assertExternalAllowed();
   assertProtectedExternal(toolchains, { injectedRun: typeof tools.run === 'function' });
   validateProjectFiles(files);
+  // Practice leases never precede the official security decision.
+  if (db?.withGradingLease) {
+    try {
+      return await db.withGradingLease(leased => {
+        let bound = files;
+        if (leased.sessionDatabaseName) {
+          try { bound = bindSessionDatabase(files, leased.sessionDatabaseName); }
+          catch (error) { return { passed: false, score: null, infrastructure: true, details: [], error: error.message }; }
+        }
+        return judgeExternalProtected({ workspace, lesson, problem, files: bound, tests, settings, toolchains, db: leased, signal, tools, interactiveLaunch });
+      }, { isolated: !tools.manualRun && !interactiveLaunch });
+    } catch (error) {
+      if (!['DB_BUSY', 'DB_SESSION_JOURNAL'].includes(error.code) || interactiveLaunch) throw error;
+      return { passed: false, score: null, infrastructure: true, details: [], error: error.message };
+    }
+  }
   settings = { ...DEFAULT_SETTINGS, ...settings };
   const { kind, name, teacherPath } = layout(workspace, lesson, problem);
   if (!tools.manualRun && kind === 'visualstudio') {
@@ -203,6 +222,7 @@ async function judgeExternalProtected({ workspace, lesson, problem, files, tests
   const nativeAvailable = !!toolchains.sandboxHelper && process.platform === 'win32' && fsSync.existsSync(toolchains.sandboxHelper);
   const runtimeIsolation = tools.run || nativeAvailable ? isolation : 'none';
   const environment = { platform: process.platform, isolation: runtimeIsolation, compileIsolation: 'none', kind, isolated: false,
+    ...(db?.officialScratch || db?.sessionDatabaseName ? {databaseMode:'session'} : db ? {databaseMode:'legacy-named'} : {}),
     ...(isOfficialGrading() ? { securityPolicy: kind === 'eclipse' && isolation === 'appcontainer' ? 'appcontainer' : 'teacher-approved-limited',
       ...(db?.officialScratch ? { databaseIsolation:'dedicated-'+db.engine+'-scratch' } : {}),
       securityNotice: kind === 'eclipse' && isolation === 'appcontainer' ? 'AppContainer 컴파일·실행' : '교사 승인 제한 격리: Low Integrity는 호스트 읽기 및 네트워크를 차단하지 않습니다.' } : {}) };
@@ -218,6 +238,9 @@ async function judgeExternalProtected({ workspace, lesson, problem, files, tests
     await writeProject(dir, files, kind);
     const out = path.join(dir, 'classtime-out'); await fs.mkdir(out);
     const warnings = [];
+    const dependencyFailure = message => interactiveLaunch
+      ? interactiveLaunch({ ok: false, cached: false, output: message })
+      : { passed: false, score: null, infrastructure: true, details: [], error: message, runtime: environment };
     let compilation = null, launch = null, guiError = null;
     const requiredForms = kind === 'visualstudio' && !tools.manualRun ? problem.files.filter(f => f.guiForm).map(f => f.guiForm) : [];
     const needsMain = tests.some(t => t.type === 'console'), needsGui = tests.some(t => t.type === 'gui') || requiredForms.length > 0;
@@ -241,12 +264,14 @@ async function judgeExternalProtected({ workspace, lesson, problem, files, tests
       const folders = sourceFolders(files);
       const sources = files.filter(file => file.path.endsWith('.java') && folders.some(f => file.path.startsWith(`${f}/`)));
       const libraries = [];
+      environment.dependencies = [];
       for (const id of problem.libraryIds || []) {
-        const lib = workspace.libraries.find(item => item.id === id); if (!lib) continue;
+        const lib = workspace.libraries.find(item => item.id === id); if (!lib) return await dependencyFailure('배포된 JAR 라이브러리를 찾지 못했습니다: ' + id);
         const bytes = Buffer.from(lib.data, 'base64');
-        if (createHash('sha256').update(bytes).digest('hex') !== lib.sha256) throw new Error('JAR 무결성 오류');
+        if (createHash('sha256').update(bytes).digest('hex') !== lib.sha256) return await dependencyFailure('JAR 무결성 오류: ' + lib.name);
         const target = path.join(dir, 'classtime-lib', `${lib.id}.jar`); await fs.mkdir(path.dirname(target), { recursive: true }); await fs.writeFile(target, bytes);
         libraries.push(target);
+        environment.dependencies.push({ id: lib.id, name: lib.name, sha256: lib.sha256 });
       }
       if (!sources.length) compilation = { exitCode: 1, stdout: '', stderr: `${folders.join(', ')} 폴더에 Java 소스가 없습니다.` };
       else {
@@ -254,6 +279,9 @@ async function judgeExternalProtected({ workspace, lesson, problem, files, tests
         // Relative paths are valid both on the host and the helper's temporary drive.
         await fs.writeFile(list, sources.map(file => `"${file.path}"`).join('\n'), 'utf8');
         const compliance = problem.externalIde?.java?.compliance ?? EXTERNAL_IDE_DEFAULTS.java.compliance;
+        environment.javaCompliance = compliance;
+        const major = Number(/^(?:1\.)?(\d+)/.exec(environment.javaVersion)?.[1] || 0);
+        if (major && (major < 9 || compliance > major)) return await dependencyFailure(`설치된 JDK ${environment.javaVersion}은(는) 지정된 Java ${compliance} 소스 호환 수준의 --release 빌드를 지원하지 않습니다. 호환되는 JDK를 준비하세요.`);
         const built = await compileJava(['-J-Xmx384m', '-encoding', 'UTF-8', '-proc:none', '--release', String(compliance), '-d', out,
           ...(libraries.length ? ['-cp', libraries.map(file => path.relative(dir, file)).join(path.delimiter)] : []), `@${list}`]);
         if (built.exitCode !== 0 || built.error || built.timedOut || built.canceled || built.memoryLimited || built.overflow) compilation = built;
@@ -285,7 +313,7 @@ async function judgeExternalProtected({ workspace, lesson, problem, files, tests
     } else {
       let msbuild = tools.msbuild;
       if (!msbuild) { const vs = await require('./ide-detect.cjs').detectVisualStudio({ framework: problem.externalIde?.csharp?.framework }); msbuild = vs.msbuild; environment.visualStudio = vs.version || null; }
-      if (!msbuild) throw new Error('Visual Studio의 MSBuild를 찾지 못했습니다. ".NET 데스크톱 개발" 워크로드가 설치된 Visual Studio가 필요합니다.');
+      if (!msbuild) return await dependencyFailure('Visual Studio의 MSBuild를 찾지 못했습니다. ".NET 데스크톱 개발" 워크로드가 설치된 Visual Studio가 필요합니다.');
       const projects = files.filter(file => file.path.toLowerCase().endsWith('.csproj'));
       const project = projects.find(file => file.path.toLowerCase() === `${name}/${name}.csproj`.toLowerCase()) || projects[0];
       if (!project) compilation = { exitCode: 1, stdout: '', stderr: '프로젝트 파일(.csproj)이 없습니다.' };
@@ -294,18 +322,57 @@ async function judgeExternalProtected({ workspace, lesson, problem, files, tests
         const clean = sanitizeCsproj(project.content, { name, framework });
         if (interactiveLaunch && clean.outputType !== 'Exe') throw new Error('콘솔 실행 파일(Exe) 프로젝트만 실시간 표준 입력을 지원합니다.');
         warnings.push(...clean.warnings);
+        environment.targetFramework = clean.targetFramework;
+        environment.dependencies = [];
         const projectDir = path.join(dir, ...path.posix.dirname(project.path).split('/').filter(part => part !== '.'));
         const csproj = path.join(dir, ...project.path.split('/'));
-        await fs.writeFile(csproj, BOM + clean.csproj.replace(/\n/g, '\r\n'), 'utf8');
+        let projectXml = clean.csproj;
+        const declared = problem.nugetPackages || [];
+        const lock = problem.files.find(file => file.readOnly && file.path === 'packages.lock.json');
+        // Existing packages.config / explicit HintPath projects are a supported school workflow.
+        // Do not require conversion or a new lock file just because teacher metadata lists a package.
+        const legacyOnly = clean.packages.length > 0 && clean.packageReferences.length === 0 && !lock;
+        if (legacyOnly) {
+          const mismatched = declared.find(pkg => !clean.packages.some(ref => ref.id.toLowerCase() === pkg.id.toLowerCase() && ref.version === pkg.version));
+          if (mismatched) return await dependencyFailure('기존 NuGet 참조에서 교사가 지정한 버전을 찾을 수 없습니다: ' + mismatched.id + ' ' + mismatched.version + '. Visual Studio에서 참조를 확인하세요.');
+          environment.nugetMode = 'legacy-local';
+          warnings.push('기존 NuGet DLL 참조로 오프라인 채점합니다. DLL 해시는 기록되지만 잠금 파일 기반 재현성은 보장되지 않습니다.');
+        }
+        if (!legacyOnly && (clean.packageReferences.length || declared.length)) {
+          const known = new Set(declared.map(pkg => pkg.id.toLowerCase()));
+          if (clean.packageReferences.some(id => !known.has(id.toLowerCase()))) return await dependencyFailure('교사가 지정하지 않은 PackageReference는 채점에서 사용할 수 없습니다.');
+          if (clean.packages.length) return await dependencyFailure('PackageReference와 기존 packages HintPath를 함께 사용하는 프로젝트는 잠금 채점으로 변환해야 합니다.');
+          if (!lock) return await dependencyFailure('교사의 읽기 전용 packages.lock.json이 필요합니다. Visual Studio에서 잠금 파일을 생성한 뒤 문제에 추가하세요.');
+          try {
+            const restored = await resolveLockedNuget({ lockText: lock.content, framework: clean.targetFramework, declared, packageRoots: tools.packageRoots || [] });
+            const assets = await fs.mkdtemp(path.join(projectDir, 'ct-nuget-'));
+            const references = [];
+            for (const dll of restored.libraries) {
+              const target = path.join(assets, dll.name);
+              await fs.writeFile(target, dll.bytes);
+              references.push('    <Reference Include="' + xml(path.basename(dll.name, path.extname(dll.name))) + '"><HintPath>' + xml(path.relative(projectDir, target)) + '</HintPath><Private>True</Private></Reference>');
+            }
+            projectXml = projectXml.replace('</Project>', '  <ItemGroup>\n' + references.join('\n') + '\n  </ItemGroup>\n</Project>');
+            environment.dependencies.push(...restored.dependencies);
+            environment.nugetMode = 'locked-offline';
+          } catch (error) { return await dependencyFailure(error.message); }
+        }
+        await fs.writeFile(csproj, BOM + projectXml.replace(/\n/g, '\r\n'), 'utf8');
         for (const pkg of clean.packages) {
           const found = findPackage(pkg, { packageRoots: tools.packageRoots || [] });
-          if (!found) { warnings.push(`NuGet 패키지 ${pkg.id} ${pkg.version}을(를) 이 PC에서 찾지 못했습니다. Visual Studio에서 한 번 빌드(패키지 복원)한 뒤 다시 채점하세요.`); continue; }
+          if (!found) return await dependencyFailure(`NuGet 패키지 ${pkg.id} ${pkg.version}을(를) 이 PC에서 찾지 못했습니다. 필요한 패키지를 준비한 뒤 다시 채점하세요.`);
           const target = path.resolve(projectDir, ...pkg.hint.split(/[\\/]+/));
           if (!target.startsWith(path.resolve(dir) + path.sep)) continue;
-          await fs.mkdir(path.dirname(target), { recursive: true }); await fs.copyFile(found, target);
+          await fs.mkdir(path.dirname(target), { recursive: true });
+          const bytes = await fs.readFile(found);
+          await fs.writeFile(target, bytes);
+          environment.dependencies.push({ id: pkg.id, version: pkg.version, file: pkg.file.replace(/\\/g, '/'), sha256: createHash('sha256').update(bytes).digest('hex') });
         }
         const built = await buildCsharp(msbuild, [csproj, ...MSBUILD_SECURITY_ARGS, '-nologo', '-v:minimal', '-nr:false', '-p:Configuration=Debug', '-p:Platform=AnyCPU',
           `-p:OutDir=${out}${path.sep}`, '-p:UseSharedCompilation=false', '-p:GenerateDocumentationFile=false'], dir);
+        if (!built.canceled && !built.timedOut && /\berror\s+MSB3644\s*:/i.test([built.stdout,built.stderr].filter(Boolean).join('\n'))) {
+          return await dependencyFailure(`.NET Framework ${clean.targetFramework} 대상 팩이 없습니다. Visual Studio Installer에서 해당 대상 팩을 설치한 뒤 다시 시도하세요.`);
+        }
         const exe = path.join(out, `${clean.assemblyName}.exe`);
         if (built.exitCode !== 0 || built.error || built.timedOut || built.canceled || built.memoryLimited || built.overflow || !fsSync.existsSync(exe)) {
           compilation = { ...built, exitCode: built.exitCode || 1, stdout: '', stderr: [built.stdout, built.stderr].filter(Boolean).join('\n').trim() || '빌드한 실행 파일이 없습니다.' };

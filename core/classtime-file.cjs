@@ -11,6 +11,7 @@
 const crypto = require('node:crypto');
 const { gzipSync, gunzipSync } = require('node:zlib');
 const { normalizeWorkspace } = require('./workspace.cjs');
+const { assertPublicProblem } = require('./assessment-policy.cjs');
 const { AI_NOTICE } = require('./ai-guard.cjs');
 
 const MAGIC = Buffer.from('CLASSTIME', 'ascii');
@@ -83,10 +84,7 @@ function checkStudentHeader(student) {
 // ------------------------------------------------------------------------------------------- fresh
 function publicOnly(workspace) {
   for (const lesson of workspace.lessons) for (const problem of lesson.problems) {
-    assert(!problem.deferredGrading || !problem.tests.length, '추후 채점 문제에는 교사 테스트를 배포할 수 없습니다.');
-    assert(!problem.teacherNotes && !problem.referenceCode, '교사 전용 정보가 들어 있는 수업 파일입니다.');
-    // 객관식·빈칸·단답형 answers are sealed (core/quiz.cjs sealQuiz) before a lesson is distributed.
-    assert(!problem.quiz || problem.quiz.sealed, '정답이 그대로 들어 있는 수업 파일입니다.');
+    assertPublicProblem(problem);
   }
   return workspace;
 }

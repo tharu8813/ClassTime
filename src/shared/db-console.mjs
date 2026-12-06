@@ -1,3 +1,4 @@
+import { renderDbRecovery } from './db-recovery.mjs';
 import { svgIcon } from './icons.mjs';
 import { el, action, clear, toast, showError, confirmAction } from './dom.mjs';
 
@@ -113,6 +114,11 @@ export function renderDbTools(host, { database, invoke, disabled = false, onStat
   const body = el('div', 'db-tools-body');
   body.append(explorer, consoleColumn);
   root.append(toolbar, body);
+  if (!disabled) {
+    const recovery = el('details', 'db-result-block');
+    recovery.append(el('summary', '', '임시 채점 DB 복구'), renderDbRecovery());
+    root.append(recovery);
+  }
   host.append(root);
 
   let busy = false, status = null;

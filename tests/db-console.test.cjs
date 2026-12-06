@@ -130,7 +130,7 @@ test('이 PC의 MySQL·SQL Server에서 예제 DB 조회·수정·초기화', { 
   };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-dbreal-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const service = createDbService({ userData: dir, client, dialog: { showMessageBox: async () => ({ response: 1 }) } });
+  const service = createDbService({ userData: dir, client, dialog: { showMessageBox: async () => ({ response: 0 }) } });
   for (const engine of ['mysql', 'mssql']) {
     const probe = await client.query(engine, { sql: 'SELECT 1' }).catch(error => ({ ok: false, error }));
     if (!probe.ok) { t.diagnostic(`${engine}: 서버가 없거나 계정이 달라 건너뜀`); continue; }

@@ -39,10 +39,13 @@ test('교사 작업 화면 상단에 현재 수업과 문제 이름을 표시한
   }));
   const root = new Element('main');
   global.document = { createElement: tag => new Element(tag), createTextNode: text => Object.assign(new Element('#text'), { textContent: String(text) }), createElementNS: (_, tag) => new Element(tag), getElementById: () => root, body: root };
-  global.localStorage = { getItem: () => null, setItem() {} };
+  const stored = new Map();
+  global.localStorage = { getItem: key => stored.get(key) || null, setItem: (key, value) => stored.set(key, value), removeItem: key => stored.delete(key) };
+  let revision = 1;
   global.window = { addEventListener() {}, classTime: { invoke: async (channel, payload) => {
-    if (channel === 'workspace:open') return { workspace, revision: 1 };
-    if (channel === 'workspace:save') return { revision: payload.revision + 1 };
+    if (channel === 'workspace:open') return { workspace, revision };
+    if (channel === 'workspace:save') return { revision: ++revision };
+    if (channel === 'workspace:publish-check') return { revision, issues: [{ lessonId: 'lesson-1', problemId: 'problem-1', section: 'tests', message: '정답 설정 필요' }] };
     return [];
   } } };
   const explorer = new Element('aside'), editorArea = new Element('section');
@@ -50,11 +53,15 @@ test('교사 작업 화면 상단에 현재 수업과 문제 이름을 표시한
   const ide = { element: root, editorArea, tabStrip: {}, breadcrumb: {},
     view() {}, clearView(name) { if (name === 'explorer') { explorer.replaceChildren(); return explorer; } },
     setMenus() {}, setStatus() {}, setSubtitle() {}, sidebarHeading() {}, clearPanel: () => new Element('section') };
-  const { renderTeacherWorkspace, flushWorkspace, disposeWorkspaceEditor, revealAiWorkspaceTarget } = await import('../src/teacher-workspace.mjs?heading-test');
+  const { renderTeacherWorkspace, flushWorkspace, disposeWorkspaceEditor, revealAiWorkspaceTarget, setOpenedWorkspace, readAuthoringResume } = await import('../src/teacher-workspace.mjs?heading-test');
   t.after(disposeWorkspaceEditor);
   renderTeacherWorkspace(ide, monaco);
   const click = async node => { node.dispatchEvent(new Event('click')); await new Promise(resolve => setImmediate(resolve)); };
   await click(editorArea.find(node => node.textContent === '워크스페이스 열기'));
+  assert.ok(editorArea.find(node => node.textContent === '워크스페이스 개요'));
+  assert.ok(editorArea.find(node => node.textContent === '배포 준비 1/2개 · 수정 항목 1개'));
+  assert.ok(editorArea.find(node => node.textContent === '정답 설정 필요'));
+  await click(editorArea.find(node => node.textContent === '이어서 작업하기'));
   const heading = () => editorArea.find(node => node.className === 'workspace-heading');
   assert.deepEqual(heading().children.map(node => node.textContent), ['프로그래밍', '입문 · 퀴즈 1']);
   const row = explorer.find(node => node.tag === 'button' && node.title === '퀴즈 1');
@@ -65,25 +72,28 @@ test('교사 작업 화면 상단에 현재 수업과 문제 이름을 표시한
   assert.equal(category('basic').hidden, false);
   assert.ok(category('basic').find(node => node.textContent === '문제 설명 (Markdown)'));
   assert.ok(category('basic').find(node => node.tag === 'button' && node.textContent === '미리보기'));
-  assert.deepEqual(editorArea.all(node => node.dataset.category).map(node => node.dataset.category), ['basic', 'support', 'grading', 'ai', 'notes']);
+  assert.deepEqual(editorArea.all(node => node.dataset.category).map(node => node.dataset.category), ['basic', 'grading', 'ai']);
   assert.equal(category('project'), undefined, '퀴즈에는 프로젝트 설정이 필요하지 않음');
-  assert.equal(category('support').find(node => node.textContent === '예제 입출력'), undefined);
-  assert.ok(category('support').find(node => node.textContent === '학생 힌트'));
+  assert.equal(category('basic').find(node => node.textContent === '예제 입출력'), undefined);
+  assert.ok(category('basic').find(node => node.textContent === '학생 힌트'));
   assert.ok(category('grading').find(node => node.textContent === '문제 배점'));
   assert.ok(category('grading').find(node => node.textContent === '정답 확인 횟수'));
-  await click(tab('클리오 AI'));
+  await click(tab('학습 지원'));
   assert.equal(category('ai').hidden, false);
   assert.ok(category('ai').find(node => node.textContent === '학생 AI 질문 허용 (교사 승인)'));
   assert.equal(category('ai').find(node => node.className === 'ai-quick-asks'), undefined);
   const guidance = category('ai').find(node => node.tag === 'label' && node.children[0]?.textContent === '추가 요청').children[1];
   guidance.value = '개념부터 설명하세요.'; guidance.dispatchEvent(new Event('input'));
   assert.equal(workspace.lessons[0].problems[0].aiTutorGuidance, '개념부터 설명하세요.');
-  assert.equal(category('ai').find(node => node.textContent === '교사 전용 메모'), undefined);
-  await click(tab('교사 메모'));
-  assert.equal(category('ai').hidden, true);
+  assert.ok(category('ai').find(node => node.textContent === '교사 전용 메모'));
   assert.equal(category('basic').hidden, true);
-  assert.ok(category('notes').find(node => node.textContent === '교사 전용 메모'));
-  assert.equal(category('notes').hidden, false);
+  assert.deepEqual(readAuthoringResume(workspace), { problemId: 'problem-0', section: 'details', category: 'ai' });
+  await flushWorkspace();
+  setOpenedWorkspace({ workspace, revision }); renderTeacherWorkspace(ide, monaco);
+  assert.ok(editorArea.find(node => node.textContent === '이어서 작업하기'));
+  await click(editorArea.find(node => node.textContent === '이어서 작업하기'));
+  assert.equal(category('ai').hidden, false);
+  assert.equal(readAuthoringResume({ ...workspace, lessons: [] }), null);
   await click(explorer.find(node => node.tag === 'button' && node.title === '퀴즈 2'));
   assert.deepEqual(heading().children.map(node => node.textContent), ['프로그래밍', '실습 · 퀴즈 2']);
   assert.equal(category('basic').hidden, false, '다른 문제는 기본 설정부터 표시');
@@ -103,18 +113,15 @@ test('문제 작성 하위 탭은 문제 유형에 맞는 설정만 표시한다
   global.window = { addEventListener() {} };
   const { problemAuthoringCategories } = await import('../src/teacher-workspace.mjs?categories-test');
   assert.deepEqual(problemAuthoringCategories({ type: 'console' }), [
-    ['basic', '문제 정보'], ['support', '예제·힌트'], ['project', '프로젝트 설정'],
-    ['grading', '채점·실행 설정'], ['ai', '클리오 AI'], ['notes', '교사 메모']
+    ['basic', '문제 구성'], ['project', '코드·프로젝트'], ['grading', '채점 설정'], ['ai', '학습 지원']
   ]);
   for (const type of ['choice', 'blank', 'short']) {
     assert.deepEqual(problemAuthoringCategories({ type }), [
-      ['basic', '문제 정보'], ['support', '힌트'], ['grading', '채점 설정'],
-      ['ai', '클리오 AI'], ['notes', '교사 메모']
+      ['basic', '문제 구성'], ['grading', '채점 설정'], ['ai', '학습 지원']
     ]);
   }
   assert.deepEqual(problemAuthoringCategories({ type: 'theory' }), [
-    ['basic', '문제 정보'], ['support', '힌트'], ['grading', '완료·배점'],
-    ['ai', '클리오 AI'], ['notes', '교사 메모']
+    ['basic', '문제 구성'], ['grading', '완료·배점'], ['ai', '학습 지원']
   ]);
 });
 

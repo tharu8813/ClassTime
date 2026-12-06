@@ -1,4 +1,4 @@
-import { api, el, action, clear, toast, confirmAction } from './dom.mjs';
+import { api, el, action, clear, toast, confirmAction, createDialog, removeDialog } from './dom.mjs';
 import { IDE_DEFAULTS, FONT_FAMILIES, EDITOR_LANGUAGES, EDITOR_LANGUAGE_LABELS, COLOR_KEYS, JAVA_ECLIPSE_COLORS, normalizeColor, readIdeSettings, writeIdeSettings, SHORTCUT_LABELS, shortcutIssues, validateShortcuts } from './ide-settings.mjs';
 import { renderRuntimeSettings } from './runtime-settings.mjs';
 import { renderDbCheck } from './db-check.mjs';
@@ -30,10 +30,10 @@ const SECTION_INFO = {
 // storage and diagnostics act immediately because they are actions, not preferences.
 export function openAppSettings({ role = document.body.dataset.role || 'teacher', focus = null } = {}) {
   if (active?.isConnected) { active.focus(); return active; }
-  const previous = document.activeElement, dialog = el('dialog', 'app-settings-dialog settings-dialog'); active = dialog;
+  const previous = document.activeElement, dialog = createDialog('app-settings-dialog settings-dialog', { label: '앱 설정' }); active = dialog;
   let cleaned = false, dirty = false;
   let disposeRuntime = () => {}, disposeUpdate = () => {}, disposeAi = () => {};
-  const cleanup = () => { if (cleaned) return; cleaned = true; disposeRuntime(); disposeUpdate(); disposeAi(); dialog.remove(); if (active === dialog) active = null; if (previous?.isConnected) previous.focus(); };
+  const cleanup = () => { if (cleaned) return; cleaned = true; disposeRuntime(); disposeUpdate(); disposeAi(); if (active === dialog) active = null; removeDialog(dialog, previous); };
   const close = () => { dialog.close(); cleanup(); };
   const requestClose = () => {
     if (!dirty) { close(); return true; }
@@ -42,7 +42,6 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
       return confirmed;
     });
   };
-  dialog.setAttribute('aria-label', '앱 설정');
   const feedback = el('p', 'field-warning settings-feedback'); feedback.setAttribute('role', 'alert');
   const showError = error => { feedback.textContent = error.message || String(error); feedback.scrollIntoView?.({ block: 'nearest' }); };
   const settingAction = (label, handler, className, icon) => action(label, () => Promise.resolve().then(handler).catch(showError), className, icon);
@@ -162,6 +161,7 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
   const look = card(appearance, '화면');
   choice(look, 'theme', '테마', [['vs-dark', '어둡게'], ['vs', '밝게'], ['hc-black', '고대비']]);
   choice(look, 'accent', '강조색', [['blue', '파랑'], ['green', '초록'], ['orange', '주황']], { swatch: true });
+  select(look, 'uiTextSize', '화면 글자 크기', '공통 UI 글자 크기입니다. 코드 편집기 글꼴은 아래에서 따로 설정합니다.', [['compact', '작게'], ['normal', '기본'], ['large', '크게']]);
   toggle(look, 'reducedMotion', '애니메이션 줄이기', '화면 전환과 알림 움직임을 끕니다.');
   const editor = card(appearance, '코드 편집기');
   const family = select(editor, 'fontFamily', '코드 글꼴', '설치되지 않은 글꼴은 Consolas로 표시합니다.', [['cascadia', 'Cascadia Code'], ['consolas', 'Consolas'], ['d2coding', 'D2Coding']]);

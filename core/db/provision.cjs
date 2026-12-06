@@ -2,7 +2,7 @@
 // Competition DB definition → real database (docs/COMPETITION_DESIGN.md §4).
 //   inspectSchema   run the teacher's DDL in a throw-away database and read the structure back
 //                   from the server (types, keys, foreign keys exactly as the server understood them)
-//   provisionDatabase  drop & re-create the named database, run the DDL, insert the table data
+//   provisionDatabase  create (or explicitly replace) the named database, run the DDL, insert the table data
 const { randomBytes } = require('node:crypto');
 const { checkSchemaScript, quoteIdent, quoteText } = require('./sql-script.cjs');
 const { withDatabaseOperation } = require('./operation-lock.cjs');
@@ -88,10 +88,9 @@ async function introspect(client, engine, database, schemaText = '') {
 }
 
 // ---- statements -------------------------------------------------------------
-function createDatabaseStatements(engine, name) {
-  if (engine === 'mysql') return [`DROP DATABASE IF EXISTS ${quoteIdent('mysql', name)}`, `CREATE DATABASE ${quoteIdent('mysql', name)} DEFAULT CHARACTER SET utf8mb4`];
-  return [`IF DB_ID(${quoteText('mssql', name)}) IS NOT NULL BEGIN ALTER DATABASE ${quoteIdent('mssql', name)} SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE ${quoteIdent('mssql', name)}; END`,
-    `CREATE DATABASE ${quoteIdent('mssql', name)}`];
+function createDatabaseStatements(engine, name, replaceExisting = false) {
+  const create = engine === 'mysql' ? `CREATE DATABASE ${quoteIdent('mysql', name)} DEFAULT CHARACTER SET utf8mb4` : `CREATE DATABASE ${quoteIdent('mssql', name)}`;
+  return replaceExisting ? [dropDatabaseStatement(engine, name), create] : [create];
 }
 function dropDatabaseStatement(engine, name) {
   return engine === 'mysql' ? `DROP DATABASE IF EXISTS ${quoteIdent('mysql', name)}`
@@ -203,13 +202,13 @@ async function inspectSchemaLocked(client, { engine, schema }) {
 }
 
 /**
- * Drop and re-create `name`, run the DDL and insert the data. On failure the half-built database is
+ * Create (or explicitly replace) `name`, run the DDL and insert the data. On failure the half-built database is
  * removed. Returns { ok, counts } or { ok:false, message, errors }.
  */
 async function provisionDatabase(client, definition) {
   return withDatabaseOperation(client, definition.engine, () => provisionDatabaseLocked(client, definition));
 }
-async function provisionDatabaseLocked(client, { engine, name, schema, structure, data }) {
+async function provisionDatabaseLocked(client, { engine, name, schema, structure, data, replaceExisting = false }) {
   assertProblemDatabase(engine, name);
   const checked = checkSchemaScript(engine, schema);
   if (checked.errors.length) return { ok: false, message: 'DB 정의 쿼리에 허용되지 않는 문이 있습니다.', errors: checked.errors };
@@ -221,7 +220,7 @@ async function provisionDatabaseLocked(client, { engine, name, schema, structure
   if (engine === 'mssql' && client.prepareMssqlReset) await client.prepareMssqlReset();
   if (engine === 'mysql' && client.prepareMysqlReset) await client.prepareMysqlReset(name);
   else if (engine === 'mysql' && client.assertMysqlPolicy) await client.assertMysqlPolicy(name);
-  const created = await client.execute(engine, { database: engine === 'mssql' ? 'master' : null, statements: createDatabaseStatements(engine, name) });
+  const created = await client.execute(engine, { database: engine === 'mssql' ? 'master' : null, statements: createDatabaseStatements(engine, name, replaceExisting) });
   if (!created.ok) return { ok: false, message: `DB를 만들지 못했습니다: ${created.error?.message}` };
   const statements = [...checked.statements.map(s => ({ text: s.text, line: s.line })), ...insertStatements(engine, structure, validated.data, insertionOrder)];
   let ran;

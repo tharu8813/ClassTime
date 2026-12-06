@@ -198,6 +198,153 @@ test('제출 상세는 문제별 코드·결과·확인 이력을 돌려주고 �
   book.close();
 });
 
+test('부분 확정 점수와 추후 채점·시스템 오류의 배점을 구분하고 최종 점수를 미확정으로 둔다', async () => {
+  const { authority, imported } = fixture();
+  const p = authority.lessons[0].problems[0];
+  authority.lessons[0].problems.push(
+    { ...structuredClone(p), id: 'p2', deferredGrading: true, points: 30, files: [{ ...p.files[0], id: 'f2' }] },
+    { ...structuredClone(p), id: 'p3', points: 40, files: [{ ...p.files[0], id: 'f3' }] });
+  imported.session.codes.f2 = 'student answer'; imported.session.codes.f3 = 'student answer';
+  const result = await verifySubmission({ ...imported, id: 'partial' }, authority, { judge: async ({problem}) =>
+    problem.id === 'p' ? { available: true, score: 10 } : { available: false, error: 'runtime unavailable' } });
+  assert.equal(result.status, 'unavailable');
+  assert.equal(result.score, null);
+  assert.deepEqual(result.scoreBreakdown, { confirmedScore: 10, confirmedMaxScore: 20, pendingMaxScore: 70, deferred: 1, unavailable: 1 });
+});
+
+test('평가 제출은 교사 본인 확인 후에만 공식 성적에 반영되며 폐기 키를 재등록하지 않는다', t => {
+  const book = new Gradebook(':memory:'); t.after(() => book.close());
+  const { authority, imported } = fixture(), a = 'key-a', b = 'key-b';
+  const add = (id, key) => book.add({...imported, manifest:{...imported.manifest,id}, signer:key ? {id:'s',publicKey:key}:null},authority.id,{requiresIdentityConfirmation:true});
+  add('a',a); book.recordVerification('a',{status:'verified',score:20});
+  assert.equal(book.records()[0].identityPending,true); assert.equal(book.records()[0].official,false);
+  assert.equal(book.exportRows('all')[1][6],''); assert.match(book.exportRows('latest')[1][7],/본인 확인 대기/);
+  const { identity } = require('../core/gradebook.cjs');
+  book.confirmStudentIdentity('s',a,identity(book.students()[0]));
+  assert.equal(book.records()[0].official,true); assert.equal(book.exportRows('latest')[1][6],20);
+  book.resetStudentKey('s'); assert.equal(book.records()[0].signature,'key-changed'); assert.equal(book.records()[0].official,false);
+  assert.equal(add('revoked',a).signature,'key-changed'); assert.equal(book.students()[0].publicKey,undefined);
+  add('b',b); assert.equal(book.records()[0].official,false);
+  assert.throws(()=>book.confirmStudentIdentity('s',a,identity(book.students()[0])),/변경/);
+  book.confirmStudentIdentity('s',b,identity(book.students()[0]));
+  add('unsigned',null);
+  assert.equal(book.records().find(r=>r.id==='b').official,true);
+  assert.equal(book.records().find(r=>r.id==='unsigned').official,false);
+  assert.deepEqual(book.students()[0].keyHistory.map(e=>e.action),['registered','identity-confirmed','revoked','registered','identity-confirmed']);
+  book.editStudent({id:'s',name:'변경',className:'1',number:'1'});
+  assert.equal(book.students()[0].identityConfirmation,undefined);
+  assert.equal(book.records().some(r=>r.official),false);
+});
+
+test('배포 실행 환경 지문이 다르면 채점하지 않고 동일한 경우만 공식 점수를 확정한다',async()=>{
+  const {authority,imported}=fixture();
+  const gradingEnvironments={p:{status:'recorded',fingerprint:'teacher-hash'}};
+  const submission={...imported,id:'fingerprint'};
+  const mismatch=await verifySubmission(submission,authority,{gradingEnvironments,captureEnvironment:async()=>({fingerprint:'changed-hash'}),judge:async()=>assert.fail('환경이 다른 경우 실행 금지')});
+  assert.equal(mismatch.status,'unavailable');assert.equal(mismatch.score,null);assert.match(mismatch.problems[0].error,/지문/);
+  const match=await verifySubmission(submission,authority,{gradingEnvironments,captureEnvironment:async()=>({fingerprint:'teacher-hash'}),judge:async()=>({available:true,score:20,passed:true,runtime:{language:'java',version:'21',isolated:true,platform:process.platform}})});
+  assert.equal(match.score,20);assert.equal(match.runtime.environments[0].fingerprint,'teacher-hash');
+});
+test('평가 모드에서는 정답 확인 이력 없이 시작 코드를 그대로 제출해도 공식 테스트로 채점한다',async()=>{
+  const {authority,imported}=fixture();
+  authority.lessons[0].problems[0].assessmentMode='assessment';
+  imported.session.codes.f='starter';
+  const result=await verifySubmission({...imported,id:'eval'},authority,{judge:async()=>({available:true,passed:true,score:20})});
+  assert.equal(result.score,20);assert.equal(result.requiresIdentityConfirmation,false);
+  authority.lessons[0].problems[0].requireIdentityConfirmation=true;
+  const strict=await verifySubmission({...imported,id:'eval-confirm'},authority,{judge:async()=>({available:true,passed:true,score:20})});
+  assert.equal(strict.score,20);assert.equal(strict.requiresIdentityConfirmation,true);
+});
+
+test('채점 도중 실행 환경 지문이 변경되면 점수를 확정하지 않는다',async()=>{
+  const {authority,imported}=fixture();let checks=0;
+  const result=await verifySubmission({...imported,id:'drift'},authority,{
+    gradingEnvironments:{p:{status:'recorded',fingerprint:'initial'}},
+    captureEnvironment:async()=>({fingerprint:++checks===1?'initial':'changed'}),
+    judge:async()=>({available:true,score:20,passed:true})
+  });
+  assert.equal(checks,2);assert.equal(result.score,null);assert.equal(result.status,'unavailable');assert.match(result.problems[0].error,/채점 중/);
+});
+test('현재 기준 평가 재채점도 기존 미확인 제출의 성적 반영을 제한한다',t=>{
+  const book=new Gradebook(':memory:');t.after(()=>book.close());
+  const {authority,imported}=fixture();book.add(imported,authority.id);
+  book.recordVerification(imported.manifest.id,{status:'verified',score:20,requiresIdentityConfirmation:true});
+  assert.equal(book.records()[0].scoreEligible,false);assert.equal(book.records()[0].official,false);
+  assert.equal(book.detail(imported.manifest.id).scoreEligible,false);
+  assert.equal(book.exportRows('all')[1][6],'');
+});
+
+test('공식 DB 채점의 서버 지문 불일치는 실행 전에 차단하고 같은 지문이면 채점한다',async()=>{
+  const {authority,imported}=fixture(),p=authority.lessons[0].problems[0];
+  p.externalIde={enabled:true,projectName:'Demo',java:{compliance:12,windowBuilder:true},csharp:{framework:'v4.7.2',efModel:'student'},database:{engine:'mysql',name:'test'}};
+  const {captureDbEvidence}=require('../core/grading-environment.cjs');
+  const db=version=>({engine:'mysql',evidence:async()=>({engine:'mysql',settings:{version},definitionHash:'data'})});
+  const expected=await captureDbEvidence(db('8.4'));
+  const options={gradingEnvironments:{[p.id]:{status:'recorded',fingerprint:'runtime',database:expected}},captureEnvironment:async()=>({fingerprint:'runtime'}),databaseFor:()=>db('8.0'),
+    judgeExternal:async()=>assert.fail('서버 버전이 다르면 실행하면 안 됨')};
+  const mismatch=await verifySubmission({...imported,id:'db-mismatch'},authority,options);
+  assert.equal(mismatch.status,'unavailable');assert.match(mismatch.problems[0].error,/DB 서버/);
+  const match=await verifySubmission({...imported,id:'db-match'},authority,{...options,databaseFor:()=>db('8.4'),judgeExternal:async()=>({available:true,passed:true,score:20,runtime:{language:'java',version:'21'}})});
+  assert.equal(match.score,20);assert.equal(match.runtime.environments[0].databaseFingerprint,expected.fingerprint);
+});
+
+test('취소·시스템 오류·비정상 점수는 0점 또는 확정 점수가 되지 않는다',async()=>{
+  const {authority,imported}=fixture();
+  const cases=[
+    {available:true,score:0,passed:false,details:[{canceled:true}]},
+    {available:true,score:20,passed:true,infrastructure:true,error:'system'},
+    {available:true,score:20,passed:true,details:[{error:'system'}]},
+    {available:true,score:NaN},{available:true,score:21},{available:true,score:-1},{available:true,score:null}
+  ];
+  for(const result of cases){
+    const verified=await verifySubmission({...imported,id:'bad'},authority,{judge:async()=>result});
+    assert.equal(verified.status,'unavailable');assert.equal(verified.score,null);assert.equal(verified.problems[0].state,'error');
+  }
+  const controller=new AbortController();controller.abort();
+  const canceled=await verifySubmission({...imported,id:'aborted'},authority,{signal:controller.signal,judge:async()=>assert.fail('취소 후 실행 금지')});
+  assert.equal(canceled.status,'unavailable');assert.equal(canceled.score,null);
+  const wrong=await verifySubmission({...imported,id:'wrong'},authority,{judge:async()=>({available:true,score:0,passed:false,details:[{timedOut:true}]})});
+  assert.equal(wrong.status,'verified');assert.equal(wrong.score,0);
+});
+
+test('과거 배포 JDK 선택은 현재 java/javac 별칭보다 우선하며 원래 설정은 변경하지 않는다',async()=>{
+  const {authority,imported}=fixture();
+  const original={jdk:'current-jdk',java:'current-java',javac:'current-javac',selected:{java:{root:'current-jdk',version:'25'}},selectForGrading:async(language,criteria)=>{
+    assert.equal(language,'java');assert.equal(criteria.version,'21');return {root:'teacher-jdk',version:'21'};
+  }};
+  let ran=0;
+  const result=await verifySubmission({...imported,id:'pinned'},authority,{toolchains:original,gradingToolchains:[{language:'java',version:'21'}],judge:async({toolchains})=>{
+    ran++;assert.equal(toolchains.jdk,'teacher-jdk');assert.equal(toolchains.java,undefined);assert.equal(toolchains.javac,undefined);
+    return {available:true,score:20,passed:true,runtime:{language:'java',version:'21'}};
+  }});
+  assert.equal(ran,1);assert.equal(result.score,20);assert.equal(original.java,'current-java');assert.equal(original.jdk,'current-jdk');
+});
+test('평가 배포의 환경 기록이 일부 누락되면 공식 점수를 확정하지 않되 구버전 배포는 호환한다',async()=>{
+  const {authority,imported}=fixture();authority.lessons[0].problems[0].assessmentMode='assessment';
+  const missing=await verifySubmission({...imported,id:'missing'},authority,{gradingEnvironments:{},judge:async()=>assert.fail('환경 증거 누락')});
+  assert.equal(missing.status,'unavailable');assert.match(missing.problems[0].error,/기록이 누락/);
+  const legacy=await verifySubmission({...imported,id:'legacy'},authority,{judge:async()=>({available:true,score:20,passed:true})});
+  assert.equal(legacy.score,20);
+});
+
+test('기본 평가는 서명 일치만으로 성적 반영, 본인 확인은 교사 선택이며 실패한 재채점은 기존 자격 유지',async t=>{
+ const book=new Gradebook(':memory:');t.after(()=>book.close());
+ const {authority,imported}=fixture();authority.lessons[0].problems[0].assessmentMode='assessment';
+ const signed={...imported,signer:{id:'s',publicKey:'registered-key'}};
+ book.add(signed,authority.id);
+ const judge=async()=>({available:true,passed:true,score:20});
+ const submission={...signed,id:imported.manifest.id};
+ const initial=await verifySubmission(submission,authority,{judge});
+ book.recordVerification(submission.id,initial);assert.equal(book.records()[0].official,true);
+ authority.lessons[0].problems[0].requireIdentityConfirmation=true;
+ const failed=await verifySubmission(submission,authority,{judge:async()=>({available:false,error:'환경 오류'})});
+ book.recordVerification(submission.id,failed);assert.equal(book.records()[0].official,true);
+ const required=await verifySubmission(submission,authority,{judge});
+ book.recordVerification(submission.id,required);assert.equal(book.records()[0].identityPending,true);assert.equal(book.records()[0].official,false);
+ delete authority.lessons[0].problems[0].requireIdentityConfirmation;
+ const relaxed=await verifySubmission(submission,authority,{judge});
+ book.recordVerification(submission.id,relaxed);assert.equal(book.records()[0].official,true);
+});
 test('외부 DB 채점 준비 오류는 제출 전체를 중단하지 않고 해당 문제만 검증 대기로 유지',async()=>{
   const {authority,imported}=fixture();
   const lesson=authority.lessons[0],problem=lesson.problems[0];
@@ -224,3 +371,4 @@ test('공식 채점 실행 취소 또는 호스트 종료 결과는 확정 점�
     assert.equal(result.score,null);assert.equal(result.status,'unavailable');
   }
 });
+

@@ -1,0 +1,67 @@
+/* ---- UX polish -------------------------------------------------------------------------------- */
+/* An empty run console says what will appear there instead of showing a blank box. */
+.run-output:empty::before { content: '[실행]을 누르면 프로그램 출력이 여기에 표시됩니다. 입력이 필요하면 아래 입력 줄에 쓰고 Enter를 누르세요.'; color: var(--text-dim); font-family: var(--ui-font, inherit); font-size: 12.5px; }
+/* Problem list: the kind pill (객관식 …) stays readable next to long titles. */
+.nav-task .nav-task-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-task .nav-task-kind { flex: none; }
+/* Cards toggled with the hidden attribute (e.g. the publish-issues box) must really disappear: their own
+   display: flex would otherwise win over [hidden] and leave an empty strip. */
+.test-card[hidden], .answer-card[hidden] { display: none; }
+/* Grading policy forms: one note on inheritance for the whole group (authoring-policy.mjs). */
+.policy-inherit-note { grid-column: 1 / -1; margin: 0 0 2px; }
+.policy-advanced { grid-column: 1 / -1; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius); }
+.policy-advanced-summary { cursor: pointer; padding: 10px 12px; font-weight: 600; }
+.policy-advanced[open] > .policy-advanced-summary { border-bottom: 1px solid var(--border); }
+.policy-advanced-note { margin: 10px 12px 0; }
+.policy-advanced-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 10px 14px; padding: 10px 12px 12px; }
+.policy-advanced-grid > .field, .policy-advanced-grid .field-input { min-width: 0; }
+
+/* Teacher problem list: problems that cannot be graded yet. */
+.nav-task-warn { flex: none; display: inline-grid; place-items: center; color: var(--warn, #e0a040); }
+.nav-task-warn svg { width: 14px; height: 14px; }
+.nav-task-difficulty { flex: none; margin-left: auto; padding: 0 6px; border: 1px solid transparent; border-radius: 999px; font-size: var(--font-caption); white-space: nowrap; }
+.nav-task-difficulty-beginner { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.nav-task-difficulty-intermediate { color: var(--warn); background: color-mix(in srgb, var(--warn) 16%, transparent); }
+.nav-task-difficulty-advanced { color: var(--err); background: color-mix(in srgb, var(--err) 14%, transparent); }
+.nav-task-difficulty-unset { color: var(--text-dim); background: var(--bg-input); border-color: var(--border); }
+/* Gradebook: the student's signing-key state as a small tag instead of a sentence after the name. */
+.student-key-tag { margin-left: 6px; padding: 0 6px; border: 1px solid var(--border); border-radius: 999px; font-size: var(--font-caption); color: var(--text-dim); white-space: nowrap; }
+.gradebook-callout { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; border: 1px solid var(--border); border-left: 3px solid var(--warn, #e0a040); border-radius: var(--card-radius); background: var(--bg-raised); }
+.gradebook-callout svg { flex: none; width: 16px; height: 16px; color: var(--warn, #e0a040); }
+.gradebook-callout .gradebook-callout-names { color: var(--text-strong); }
+.ide-editing-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgb(10 16 25 / 65%);
+}
+.ide-editing-dialog {
+  display: grid;
+  gap: 12px;
+  width: min(720px, 100%);
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--card-radius);
+  background: var(--bg-raised);
+  color: var(--text);
+}
+.ide-editing-dialog h2,
+.ide-editing-dialog p { margin: 0; }
+.ide-editing-dialog [hidden] { display: none; }
+.ide-editing-result { overflow-wrap: anywhere; }
+.ide-editing-code {
+  min-height: 100px;
+  max-height: 38vh;
+  overflow: auto;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-input);
+}
+
