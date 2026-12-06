@@ -1,6 +1,7 @@
 'use strict';
 const { spawn } = require('node:child_process');
 const { TextDecoder } = require('node:util');
+const { canceledProcess } = require('./process-outcome.cjs');
 
 // Compatibility runner for trusted tool processes and explicitly unisolated legacy execution.
 // Isolation policy remains with callers. Keep existing timeout and output limits.
@@ -27,7 +28,7 @@ function killTree(proc) {
   }
 }
 function runBinary(binary, args, cwd, stdin = '', limit = TIME_LIMIT, signal, onOverflow) {
-  if (signal?.aborted) return Promise.resolve({ exitCode: -1, stdout: '', stderr: '', timedOut: false, overflow: false, error: null, canceled: true });
+  if (signal?.aborted) return Promise.resolve(canceledProcess());
   return new Promise(resolve => {
     let child; let closed = false, timedOut = false, overflow = false, error = null;
     const out = [], err = []; let size = 0;
