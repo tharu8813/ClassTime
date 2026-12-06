@@ -240,3 +240,55 @@ test('외부 IDE Java/C#의 완성 코드는 실제 채점 프로젝트를 따�
   assert.ok(files.some(file => file.path === 'Form1.Designer.cs'));
   assert.ok(files.every(file => !file.path.endsWith('.csproj')));
 });
+
+test('배포 전 교사 완성 코드 실패 시 학생 파일과 배포 기록을 만들지 않는다', async t => {
+  const { DatabaseSync } = require('node:sqlite');
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-publish-preflight-'));
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const filename=path.join(dir,'teacher.classworkspace'),target=path.join(dir,'student.classtime');
+  let selected=filename, calls=0; const handlers=new Map();
+  registerWorkspaceHandlers({handle:(name,handler)=>handlers.set(name,handler)},{
+    showSaveDialog:async()=>({canceled:false,filePath:selected})
+  },()=>({}),null,{judge:async({tests,files})=>{calls++;assert.equal(files[0].content,'teacher');return {available:true,passed:false,score:0,details:tests.map(t=>({id:t.id,passed:false,stdout:'wrong',exitCode:0}))};}});
+  const created=await handlers.get('workspace:create')();
+  created.workspace.lessons=[{id:'l',title:'수업',settings:{},problems:[{id:'p',title:'문제',description:'',type:'console',points:10,settings:{},files:[{id:'f',path:'Main.java',content:'starter',readOnly:false}],referenceCode:{f:'teacher'},tests:[{id:'t',type:'console',input:'',expectedOutput:'answer',weight:1,required:true}]}]}];
+  handlers.get('workspace:save')(null,created);
+  selected=target;
+  await assert.rejects(handlers.get('workspace:publish')(),/통과 기준/);
+  assert.equal(calls,2);await assert.rejects(fs.access(target),{code:'ENOENT'});
+  const db=new DatabaseSync(filename,{readOnly:true});
+  try{assert.equal(db.prepare('SELECT count(*) AS count FROM deployments').get().count,0);}finally{db.close();}
+});
+
+test('교사 배포 기록에만 원본 비공개 테스트와 사전 검증·환경 증거가 보존된다',async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'ct-phase2-authority-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const filename=path.join(dir,'teacher.classworkspace'),target=path.join(dir,'student.classtime'),jdk=path.join(dir,'jdk');
+  await fs.mkdir(path.join(jdk,'bin'),{recursive:true});await fs.mkdir(path.join(jdk,'lib'));
+  for(const name of ['java','javac'])await fs.writeFile(path.join(jdk,'bin',name+(process.platform==='win32'?'.exe':'')),name);
+  await fs.writeFile(path.join(jdk,'release'),'JAVA_VERSION="21"\n');await fs.writeFile(path.join(jdk,'lib','modules'),'runtime');
+  let selected=filename,calls=0;const handlers=new Map();
+  registerWorkspaceHandlers({handle:(name,handler)=>handlers.set(name,handler)},{showSaveDialog:async()=>({canceled:false,filePath:selected})},
+    ()=>({jdk,selected:{java:{root:jdk,version:'21'}}}),null,{judge:async({tests,files})=>{
+      calls++;assert.equal(files[0].content,'TEACHER_REFERENCE');assert.equal(tests.length,2);
+      return {available:true,passed:true,score:10,runtime:{language:'java',version:'21'},details:tests.map(test=>({id:test.id,passed:true,stdout:test.expectedOutput,exitCode:0}))};
+    }});
+  const created=await handlers.get('workspace:create')();
+  created.workspace.lessons=[{id:'l',title:'수업',settings:{},problems:[{id:'p',title:'문제',description:'',type:'console',points:10,settings:{},assessmentMode:'assignment',
+    files:[{id:'f',path:'Main.java',content:'starter',readOnly:false}],referenceCode:{f:'TEACHER_REFERENCE'},teacherNotes:'TEACHER_NOTES',
+    tests:[{id:'public',type:'console',input:'public',expectedOutput:'public',weight:1,required:true},{id:'private',type:'console',input:'PRIVATE_INPUT',expectedOutput:'PRIVATE_EXPECTED',weight:1,required:true,officialOnly:true}]}]}];
+  handlers.get('workspace:save')(null,created);selected=target;
+  const published=await handlers.get('workspace:publish')();
+  assert.equal(calls,2);
+  const cf=require('../core/classtime-file.cjs');
+  const student=cf.readFresh(cf.parse(await fs.readFile(target)));
+  const publicJson=JSON.stringify(student);
+  for(const secret of ['TEACHER_REFERENCE','TEACHER_NOTES','PRIVATE_INPUT','PRIVATE_EXPECTED','teacherPreflight','teacherEnvironments'])assert.ok(!publicJson.includes(secret),secret);
+  const {WorkspaceStore}=require('../core/workspace-store.cjs'),store=new WorkspaceStore(filename);
+  try{
+    const stored=store.deployment(published.manifest.id,published.manifest.contentHash);
+    assert.equal(stored.workspace.lessons[0].problems[0].tests[1].expectedOutput,'PRIVATE_EXPECTED');
+    assert.equal(stored.manifest.teacherPreflight.results[0].runs,2);
+    assert.equal(stored.manifest.teacherEnvironments.p.status,'recorded');
+    assert.match(stored.manifest.teacherEnvironments.p.fingerprint,/^[a-f0-9]{64}$/);
+  }finally{store.close();}
+});

@@ -54,7 +54,7 @@ test('Python 일괄 채점: 소스 복원, 출력 비교·배점, 메서드 인�
   await assert.rejects(fs.access(seen[0]), { code: 'ENOENT' });
 });
 
-test('Python 공식 채점은 배포에 들어간 것과 같은 테스트 전체와 제출에 기록된 실행 환경을 사용', async () => {
+test('Python 공식 채점은 교사 배포 테스트 전체와 교사 배포 실행 환경을 사용', async () => {
   const workspace = createWorkspace();
   workspace.lessons = [{ id: 'lesson', title: 'Python', settings: { language: 'python' },
     problems: [{ id: 'problem', title: '테스트', description: '', type: 'class', points: 10, files: [file], tests: [methodCase, unittestCase] }] }];
@@ -67,7 +67,7 @@ test('Python 공식 채점은 배포에 들어간 것과 같은 테스트 전체
     progress: { problem: { attempts: [{ status: 'finished', result: { runtime: previous } }] } } } };
   const selectForGrading = async (language, runtime) => {
     assert.equal(language, 'python');
-    assert.deepEqual(runtime, previous);
+    assert.deepEqual(runtime, { version: '3.14.2' });
     return { id: 'teacher-runtime', version: '3.14.2', root: 'python-root' };
   };
   const grade = async ({ tests, files, toolchains }) => {
@@ -77,9 +77,16 @@ test('Python 공식 채점은 배포에 들어간 것과 같은 테스트 전체
     return { available: true, score: 10, runtime: { language: 'python', isolated: true, platform: process.platform,
       version: toolchains.selected.python.version, toolchainId: toolchains.selected.python.id } };
   };
-  const verified = await verifySubmission(submission, authority, { toolchains: { selectForGrading }, judge: grade });
+  const verified = await verifySubmission(submission, authority, { toolchains: { selectForGrading }, judge: grade, gradingToolchains: [{ language: 'python', version: '3.14.2' }] });
   assert.equal(verified.status, 'verified');
   assert.equal(verified.score, 10);
   assert.equal(verified.runtime.environmentChanged, true);
   assert.equal(verified.runtime.environments[0].version, '3.14.2');
+  const mismatch = await verifySubmission(submission, authority, { toolchains: { selectForGrading: async () => ({ id: 'nearby', version: '3.14.2', root: 'python-root' }) },
+    judge: async () => assert.fail('다른 버전으로 채점하면 안 됩니다.'), gradingToolchains: [{ language: 'python', version: '3.14.0' }] });
+  assert.equal(mismatch.status, 'unavailable');
+  assert.equal(mismatch.score, null);
+  const legacy = await verifySubmission(submission, authority, { toolchains: { selectForGrading: () => { throw new Error('학생 기록으로 선택하면 안 됩니다.'); } },
+    judge: async () => ({ available: true, score: 10 }) });
+  assert.equal(legacy.status, 'verified');
 });

@@ -13,6 +13,7 @@ const { judgeExternal, isInteractiveFrameworkConsole, runFrameworkConsole } = re
 const { createProjectWatcher } = require('./project-watch.cjs');
 const { registerRunHandlers } = require('./run-ipc.cjs');
 const { readDistribution, LIMITS, sha } = require('../core/package-engine.cjs');
+const { noLocalCheck } = require('../core/assessment-policy.cjs');
 const { migrateLesson, isInternalSwing } = require('../core/workspace.cjs');
 const { isQuiz, problemFiles, parseAnswer } = require('../core/quiz.cjs');
 const { supportsGrading } = require('../core/runtime/judge.cjs');
@@ -572,7 +573,7 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
     requireIdle();
     const target = requireDoc(), current = requireSession(), item = locate(current, payload?.problemId);
     if (!item.progress.unlocked) throw new Error('아직 열리지 않은 문제입니다.');
-    if (checking && item.problem.deferredGrading) throw new Error('추후 채점 문제입니다. 소스 코드를 제출하세요.');
+    if (checking && noLocalCheck(item.problem)) throw new Error('추후 채점 또는 평가 문제입니다. 소스 코드를 제출하세요.');
     if (item.problem.type !== 'theory' && current.missingLibraries?.length) throw new Error('필요한 JAR을 복구하려면 선생님이 준 수업 파일로 업데이트하세요.');
     if (item.problem.externalIde?.enabled) {
       return checkExternal(item, checking, payload.input);

@@ -107,6 +107,7 @@ const clip = (text, size = 28) => { const line = oneLine(text); return line.leng
 function describeTest(test, index) {
   const parts = [`${index + 1}. ${TEST_TYPE[test.type] || test.type}`, `${test.weight}점`];
   if (test.required) parts.push('필수');
+  if (test.officialOnly) parts.push('비공개');
   if (test.type === 'console') parts.push(`입력 ${test.input ? `「${clip(test.input, 18)}」` : '없음'} → ${test.expectedOutput ? `「${clip(test.expectedOutput, 18)}」` : '출력 미입력'}`);
   else if (test.type === 'method') parts.push(`${test.className || '?'}.${test.methodName || '?'}`);
   else if (test.type === 'gui') parts.push(`${test.steps?.length || 0}단계`);
@@ -934,7 +935,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       publishing = true;
       try {
         await flushWorkspace();
-        const { revision, issues, lessonCount, problemCount } = await api.invoke('workspace:publish-check');
+        const { revision, issues, lessonCount, problemCount, referenceCheck } = await api.invoke('workspace:publish-check');
         clear(publication);
         publication.hidden = !issues.length;
         if (issues.length) {
@@ -944,10 +945,23 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           return;
         }
         if (!await confirmAction('학생용 수업 파일을 만들까요?', '저장 위치 선택', {
-          detail: `「${w.title}」 전체 · 수업 ${lessonCount}개 · 문제 ${problemCount}개 · v${revision}\n파일을 저장한 뒤 학생에게 공유하세요.`
+          detail: `「${w.title}」 전체 · 수업 ${lessonCount}개 · 문제 ${problemCount}개 · v${revision}\n파일을 저장한 뒤 학생에게 공유하세요.${referenceCheck ? `\n\n완성 코드 자동 검증: ${referenceCheck.automatic}개 (2회 반복)\nDB 구조·초기 데이터 임시 복원 검증: ${referenceCheck.databaseChecks || 0}개\n완성 코드 자동 실행 제외: ${referenceCheck.skipped.length}개${referenceCheck.skipped.length ? '\n' + referenceCheck.skipped.slice(0, 8).map(item=>item.label + ' · ' + item.reason).join('\n') + (referenceCheck.skipped.length > 8 ? '\n외 ' + (referenceCheck.skipped.length - 8) + '개' : '') + '\n제외된 문제는 교사가 별도로 확인해야 합니다.' : ''}` : ''}`
         })) return;
         await flushWorkspace();
-        await api.invoke('workspace:publish', { revision });
+        if (referenceCheck?.automatic) toast('완성 코드를 반복 채점하여 배포 기준을 확인합니다.', 'info');
+        const published = await api.invoke('workspace:publish', { revision });
+        if (published?.environmentWarnings?.length) {
+          const warnings = published.environmentWarnings;
+          clear(publication);
+          publication.hidden = false;
+          publication.append(el('h3', '', '배포 완료 · 공식 채점 환경 기록 확인 필요'));
+          for (const warning of warnings) {
+            const title = w.lessons.flatMap(lesson=>lesson.problems).find(problem=>problem.id===warning.problemId)?.title || warning.problemId;
+            publication.append(el('p', 'warning-note', `${title} · ${warning.reason}`));
+          }
+          publication.append(el('p','small-muted','평가 문제의 실행 환경 지문을 기록하지 못한 경우 배포 당시 기준으로 공식 채점할 수 없습니다. 교사 PC의 실행 환경을 확인하세요.'));
+          toast(`실행 환경 지문 기록 실패 ${warnings.length}개 · 배포 후 확인 필요`, 'warn');
+        }
       } finally { publishing = false; }
     };
     const previewCurrent = async () => {
@@ -1377,6 +1391,25 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       renderAiAuthoring(groups.ai, { problem, changed, card: (title, hint, className) => cardIn(groups.ai, title, hint, className) });
       if (quiz) {
         const automaticCheck = '학생이 본문 끝까지 읽으면 자동으로 정답 처리됩니다.';
+        if (!theory) {
+          const modeCard = cardIn(testHost, '평가 운영 모드', '평가에서는 학생에게 정답 원문과 검증용 해시를 모두 배포하지 않습니다.');
+          const mode = el('select');
+          for (const [value,label] of [['learning','학습 · 즉시 정답 확인'],['assessment','평가 · 교사 공식 채점 전용']]) {
+            const option = el('option','',label); option.value=value; mode.append(option);
+          }
+          mode.value=problem.assessmentMode || 'learning';
+          mode.addEventListener('change', () => {
+            if (mode.value === 'assessment') problem.assessmentMode='assessment'; else { delete problem.assessmentMode; delete problem.requireIdentityConfirmation; }
+            problem.gradingVersion=(problem.gradingVersion || 1)+1; changed(); render();
+          });
+          const label=el('label',''); label.append(el('span','','정답 공개 방식 '),mode); modeCard.append(label);
+          if (problem.assessmentMode === 'assessment') {
+            const identityLabel=el('label',''), identityCheck=el('input'); identityCheck.type='checkbox'; identityCheck.checked=problem.requireIdentityConfirmation===true;
+            identityLabel.append(identityCheck,' 공식 성적 반영 전에 교사 본인 확인 필요 (선택)');
+            identityCheck.addEventListener('change',()=>{if(identityCheck.checked)problem.requireIdentityConfirmation=true;else delete problem.requireIdentityConfirmation;changed();});
+            modeCard.append(identityLabel,el('p','small-muted','기본값은 사용 안 함입니다. 켜면 학생은 평소처럼 제출하고, 교사는 학생 관리에서 본인과 서명 키를 확인합니다. 서명은 코드 작성자를 증명하지 않습니다.'));
+          }
+        }
         if (!theory) renderQuizEditor(testHost, problem, { changed, card: (title, hint, className) => cardIn(testHost, title, hint, className),
           check: async values => { await flushWorkspace(); return api.invoke('workspace:execute', { lessonId: lesson.id, problemId: problem.id, mode: 'check', values }); } });
         runners.check = theory ? undefined : () => showSection('tests');
@@ -1827,6 +1860,29 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       }
       if (problem.deferredGrading) summary.append(el('p', 'warning-note', '추후 채점 모드: 학생에게 테스트를 배포하지 않습니다. 제출을 받은 뒤 테스트를 추가하고 현재 문제 기준으로 재채점하세요.'));
       else if (!allTests.length) summary.append(el('p', 'warning-note', '채점 테스트가 하나 이상 있어야 배포할 수 있습니다.'));
+      const modeLabel = el('label', ''); modeLabel.append(el('span', '', '평가 운영 모드 '));
+      const assessmentMode = el('select');
+      for (const [value, label] of [['learning', '학습 · 전체 공개'], ['assignment', '과제 · 공개/비공개 분리'], ['assessment', '평가 · 교사 공식 채점 전용']]) {
+        const option = el('option', '', label); option.value = value; assessmentMode.append(option);
+      }
+      assessmentMode.value = problem.assessmentMode || 'learning';
+      assessmentMode.addEventListener('change', () => {
+        const value = assessmentMode.value;
+        if (value === 'learning') delete problem.assessmentMode; else problem.assessmentMode = value;
+        if (value !== 'assessment') delete problem.requireIdentityConfirmation;
+        problem.gradingVersion = (problem.gradingVersion || 1) + 1; changed(); render();
+      });
+      modeLabel.append(assessmentMode);
+      if (problem.assessmentMode === 'assessment') summary.append(el('p', 'warning-note', '학생에게 테스트와 AI 사용 설정을 배포하지 않습니다. 제출을 교사 원본으로 채점합니다. 추후 채점 체크는 해제하세요.'));
+      else if (problem.assessmentMode === 'assignment') summary.append(el('p', 'small-muted', '공개 테스트 결과는 연습용이며 공식 점수는 교사가 전체 테스트로 재채점합니다.'));
+      else if (allTests.some(test => test.officialOnly)) summary.append(el('p', 'warning-note', '비공개 테스트를 공개하려면 직접 공개 범위를 변경하거나 과제 모드를 선택하세요.'));
+      const identityOption = el('div', '');
+      if (problem.assessmentMode === 'assessment') {
+        const identityLabel=el('label',''), identityCheck=el('input'); identityCheck.type='checkbox'; identityCheck.checked=problem.requireIdentityConfirmation===true;
+        identityLabel.append(identityCheck,' 공식 성적 반영 전에 교사 본인 확인 필요 (선택)');
+        identityCheck.addEventListener('change',()=>{if(identityCheck.checked)problem.requireIdentityConfirmation=true;else delete problem.requireIdentityConfirmation;changed();});
+        identityOption.append(identityLabel,el('p','small-muted','기본값은 사용 안 함입니다. 켜면 학생은 평소처럼 제출하고, 교사는 학생 관리에서 본인과 서명 키를 확인합니다. 서명은 코드 작성자를 증명하지 않습니다.'));
+      }
       const deferLabel = el('label', '');
       const deferCheck = el('input'); deferCheck.type = 'checkbox'; deferCheck.checked = problem.deferredGrading === true;
       deferLabel.append(deferCheck, ' 테스트 없이 학생에게 소스 코드 수집 후 나중에 채점');
@@ -1850,7 +1906,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       const toolbar = el('div', 'test-toolbar');
       toolbar.append(addTests, expandAll);
       testsPane.append(el('h2', '', '채점 테스트'), el('p', 'muted', '학생이 [정답 확인]으로 돌려 보고, 제출물의 공식 채점에도 쓰는 테스트입니다. 콘솔 테스트의 예상 출력은 완성 코드를 실행해 채울 수 있습니다.'),
-        deferLabel, summary, toolbar, tests);
+        modeLabel, ...(problem.assessmentMode === 'assessment' ? [identityOption] : []), deferLabel, summary, toolbar, tests);
       if (ide?.registerEditorRightPane && referenceBench) {
         const rightPane = el('div', 'editor-right-pane reference-tests-dock');
         rightPane.append(testsPane);
@@ -2002,7 +2058,17 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           problem.tests.splice(problem.tests.indexOf(test) + 1, 0, copy); problem.gradingVersion++; changed(); render();
         }, 'button subtle compact');
         duplicate.disabled = problem.tests.length >= 100;
-        foot.append(weight.wrap, required.wrap, el('span', 'spacer'), up, down, duplicate,
+        const privateTest = labeled('비공개 (교사 전용)'); privateTest.input.type = 'checkbox';
+        privateTest.input.checked = problem.assessmentMode === 'assessment' || !!test.officialOnly;
+        privateTest.input.disabled = problem.assessmentMode === 'assessment';
+        privateTest.input.addEventListener('change', () => {
+          if (privateTest.input.checked) {
+            test.officialOnly = true;
+            if (!problem.assessmentMode) problem.assessmentMode = 'assignment';
+          } else delete test.officialOnly;
+          problem.gradingVersion = (problem.gradingVersion || 1) + 1; changed(); render();
+        });
+        foot.append(weight.wrap, required.wrap, privateTest.wrap, el('span', 'spacer'), up, down, duplicate,
           action('테스트 삭제', async () => { if (!await confirmAction('테스트를 삭제할까요?', '테스트 삭제', { warning: true }) || !active() || !problem.tests.includes(test)) return; problem.tests = problem.tests.filter(t => t.id !== test.id); problem.gradingVersion++; changed(); render(); }, 'button subtle compact danger-text', 'trash'));
         bindContextMenu(box, () => [...buttonMenuActions(foot)]);
         body.append(foot);

@@ -17,6 +17,7 @@ const { readWorkbook } = require('../core/db/xlsx.cjs');
 const { writeAtomic } = require('../core/atomic-file.cjs');
 const { SESSION_DB, withSessionDatabase, recoverSessionDatabase } = require('../core/db/grading-session.cjs');
 const { createSessionJournal } = require('../core/db/session-journal.cjs');
+const { validateDatabaseReference, captureDatabaseEnvironment } = require('../core/db/grading-preflight.cjs');
 
 const ENGINES = new Set(['mysql', 'mssql']);
 const LABEL = { mysql: 'MySQL', mssql: 'SQL Server' };
@@ -108,6 +109,7 @@ function createDbService({ userData, dialog, client = createDbClient(), log = ()
     return {
       engine,
       ready,
+      evidence: () => captureDatabaseEnvironment(client, definition),
       ...(!token ? { withGradingLease: (task, { isolated = true } = {}) => {
         if (isolated && database === SESSION_DB) {
           return withSessionDatabase(client, definition, session => task({
@@ -158,7 +160,8 @@ function createDbService({ userData, dialog, client = createDbClient(), log = ()
       }));
     });
   }
-  return { registry, exclusive, provision, forProblem, engineOf, client, recoveryRecords: () => journal.list(), recover };
+  const preflight = (definition, options) => exclusive(() => validateDatabaseReference(client, definition, options));
+  return { registry, exclusive, provision, forProblem, engineOf, client, preflight, recoveryRecords: () => journal.list(), recover };
 }
 
 function registerDbHandlers(ipcMain, dialog, { userData, client = createDbClient(), log = () => {} }) {

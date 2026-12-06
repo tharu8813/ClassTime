@@ -3,6 +3,7 @@ const { openWorkspace } = require('../core/workspace-store.cjs');
 const { changeSourceFile, reopenProblem, newSession, updateCodes, locate, sources, beginAttempt, finishAttempt, availability, checkMode, feedback } = require('../core/learning.cjs');
 const { supportsGrading } = require('../core/runtime/judge.cjs');
 const { isQuiz } = require('../core/quiz.cjs');
+const { projectPublicProblem, noLocalCheck } = require('../core/assessment-policy.cjs');
 const { executeLearningProblem } = require('../core/runtime/problem-execution.cjs');
 function registerPreviewHandlers(ipcMain, workspaceApi, getToolchains, createWindow) {
   const previews = new Map();
@@ -10,8 +11,7 @@ function registerPreviewHandlers(ipcMain, workspaceApi, getToolchains, createWin
   ipcMain.handle('workspace:preview', async (event, p) => {
     const workspace = openWorkspace(workspaceApi.getFilename()).workspace;
     for (const lesson of workspace.lessons) for (const problem of lesson.problems) {
-      problem.teacherNotes = '';
-      delete problem.referenceCode;
+      projectPublicProblem(problem);
     }
     const session = newSession({ id: 'preview', name: '학생 미리보기', className: '미리보기', number: '0' }, workspace,
       { id: 'preview', contentHash: '0'.repeat(64), metadata: { workspaceId: workspace.id, contentVersion: 1 } });
@@ -46,7 +46,7 @@ function registerPreviewHandlers(ipcMain, workspaceApi, getToolchains, createWin
     if (preview.execution) throw new Error('이미 실행 중입니다.');
     const { lesson, problem, settings } = locate(session, p?.problemId);
     if (!session.progress[problem.id].unlocked) throw new Error('잠긴 문제입니다.');
-    if (mode === 'check' && problem.deferredGrading) throw new Error('추후 채점 문제입니다.');
+    if (mode === 'check' && noLocalCheck(problem)) throw new Error('추후 채점 또는 평가 문제입니다.');
     if (problem.externalIde?.enabled && problem.externalIde.database?.engine !== 'none' && problem.externalIde.database?.engine) throw new Error('DB 연동 문제는 교사 편집기에서 실행하세요.');
     const quiz = isQuiz(problem);
     if (quiz && mode !== 'check') throw new Error('객관식·빈칸·단답형 문제는 실행하지 않습니다. [정답 확인]을 누르세요.');

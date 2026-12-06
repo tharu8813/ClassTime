@@ -18,7 +18,7 @@ test('성적 관리는 대시보드·학생 관리·제출 기록·통계 화면
   const summary = { total: 2, attempted: 1, correct: 1, wrong: 0, unattempted: 1, unavailable: 0, maxScore: 20 };
   const data = { workspace: { id: 'workspace-test', revision: 7, title: '수업', lessons: [{ id: 'l', title: '1차시', problems: [{ id: 'p', title: '덧셈', points: 10 }, { id: 'q', title: '곱셈', points: 10 }] }] },
     students: [{ id: 's', name: '학생', className: '1', number: '1', status: 'approved' }, { id: 'alias', name: '다른 프로필', className: '1', number: '2', status: 'approved' }],
-    records: [2, 1].map(sequence => ({ id: 'r' + sequence, sequence, studentId: 's', profile: { name: '학생' }, score: sequence === 1 ? 0 : 10, status: 'verified', receivedAt: '2026-11-22T00:00:00Z',
+    records: [2, 1].map(sequence => ({ id: 'r' + sequence, sequence, studentId: 's', official: sequence === 2, profile: { name: '학생' }, score: sequence === 1 ? 0 : 10, status: 'verified', receivedAt: '2026-11-22T00:00:00Z',
       summary, problems: [{ problemId: 'p', state: 'correct', score: 10, maxScore: 10 }, { problemId: 'q', state: 'unattempted', score: 0, maxScore: 10 }] })) };
   const detail = { id: 'r2', sequence: 2, receivedAt: '2026-11-22T00:00:00Z', score: 10, status: 'verified', profile: { name: '학생', className: '1', number: '1' }, summary,
     lessons: [{ id: 'l', title: '1차시', problems: [{ id: 'p', title: '덧셈', points: 10, files: [{ id: 'f', path: 'Main.java', starter: 'start', content: 'final', readOnly: false }], project: null,

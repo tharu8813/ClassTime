@@ -47,6 +47,8 @@ function normalizeQuiz(type, quiz) {
   if (type === 'theory') return quiz?.sealed === true ? { sealed: true } : {};
   check(record(quiz), '문제 형식 설정이 없습니다.');
   const sealed = quiz.sealed === true;
+  const withheld = quiz.withheld === true;
+  check(!withheld || sealed, '평가 정답 비공개 형식 오류');
   if (type === 'choice') {
     check(Array.isArray(quiz.options) && quiz.options.length <= 20, '객관식 보기는 20개 이하여야 합니다.');
     const ids = new Set();
@@ -56,6 +58,10 @@ function normalizeQuiz(type, quiz) {
       return sealed ? { id: option.id, text: option.text } : { id: option.id, text: option.text, correct: option.correct === true };
     });
     const result = { multiple: quiz.multiple === true, shuffle: quiz.shuffle === true, options };
+    if (withheld) {
+      check(!Object.hasOwn(quiz, 'key') && quiz.options.every(o => !Object.hasOwn(o, 'correct')), '평가 문제에 객관식 정답이 포함되어 있습니다.');
+      return { ...result, sealed: true, withheld: true };
+    }
     if (sealed) { check(hex(quiz.key), '객관식 정답 키 오류'); return { ...result, sealed: true, key: quiz.key }; }
     return result;
   }
@@ -66,12 +72,20 @@ function normalizeQuiz(type, quiz) {
     check(count === quiz.blanks.length && (quiz.template.match(BLANK) || []).every(m => m === '{{}}'), '빈칸 표시({{}})와 정답 목록 수가 맞지 않습니다.');
     const blanks = quiz.blanks.map((blank, index) => {
       check(record(blank), '빈칸 형식 오류');
+      if (withheld) {
+        check(!Object.hasOwn(blank,'keys') && !Object.hasOwn(blank,'answers'), '평가 문제에 빈칸 정답이 포함되어 있습니다.');
+        return {};
+      }
       return sealed ? { keys: keyList(blank.keys, `${index + 1}번 빈칸`) } : { answers: answerList(blank.answers, `${index + 1}번 빈칸`) };
     });
-    return { template: quiz.template, code: quiz.code === true, caseSensitive: quiz.caseSensitive === true, blanks, ...(sealed ? { sealed: true } : {}) };
+    return { template: quiz.template, code: quiz.code === true, caseSensitive: quiz.caseSensitive === true, blanks, ...(sealed ? { sealed: true } : {}), ...(withheld ? { withheld: true } : {}) };
   }
   if (type === 'short') {
     const base = { caseSensitive: quiz.caseSensitive === true, multiline: quiz.multiline === true };
+    if (withheld) {
+      check(!Object.hasOwn(quiz,'keys') && !Object.hasOwn(quiz,'answers'), '평가 문제에 단답형 정답이 포함되어 있습니다.');
+      return { ...base, sealed: true, withheld: true };
+    }
     return sealed ? { ...base, sealed: true, keys: keyList(quiz.keys, '단답형') } : { ...base, answers: answerList(quiz.answers, '단답형') };
   }
   throw new Error('문제 형식 오류');
@@ -81,6 +95,12 @@ function normalizeQuiz(type, quiz) {
 function sealQuiz(problem) {
   if (problem.type === 'theory') return { sealed: true };
   const quiz = problem.quiz;
+  if (problem.assessmentMode === 'assessment') {
+    const flags = { sealed: true, withheld: true };
+    if (problem.type === 'choice') return { ...flags, multiple: quiz.multiple, shuffle: quiz.shuffle, options: quiz.options.map(({id,text})=>({id,text})) };
+    if (problem.type === 'blank') return { ...flags, template: quiz.template, code: quiz.code, caseSensitive: quiz.caseSensitive, blanks: quiz.blanks.map(()=>({})) };
+    return { ...flags, caseSensitive: quiz.caseSensitive, multiline: quiz.multiline };
+  }
   if (quiz.sealed) return structuredClone(quiz);
   if (problem.type === 'choice') return { multiple: quiz.multiple, shuffle: quiz.shuffle, sealed: true,
     options: quiz.options.map(({ id, text }) => ({ id, text })), key: choiceKey(problem.id, quiz.options.filter(o => o.correct).map(o => o.id)) };
@@ -93,6 +113,7 @@ function sealQuiz(problem) {
 /** Why a quiz cannot be distributed yet, or null. */
 function quizIssue(problem) {
   const quiz = problem.quiz;
+  if (quiz?.withheld) return '교사 원본의 정답이 없습니다. 학생용 평가 파일에서는 채점할 수 없습니다.';
   if (problem.type === 'choice') {
     if (quiz.options.length < 2) return '객관식 보기를 2개 이상 넣으세요.';
     if (quiz.options.some(o => !o.text.trim())) return '내용이 빈 객관식 보기가 있습니다.';

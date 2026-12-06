@@ -40,6 +40,9 @@ async function checkPublishTarget(filename) {
   throw new Error('작업 원본이나 백업에 배포 파일을 덮어쓸 수 없습니다. 학생용 파일을 다른 이름으로 저장하세요.');
 }
 
+const { assessmentIssue } = require('../core/assessment-policy.cjs');
+const { referencePlan, validateReferences } = require('../core/reference-preflight.cjs');
+const { captureDeploymentEnvironments } = require('../core/grading-environment.cjs');
 function publicationIssues(workspace) {
   if (!workspace.lessons.length) return [{ message: '배포할 수업을 추가하세요.' }];
   const issues = [];
@@ -49,9 +52,11 @@ function publicationIssues(workspace) {
       const issue = (section, message) => issues.push({ lessonId: lesson.id, problemId: problem.id, section,
         message: `${lesson.title} → ${problem.title} → ${message}` });
       if (isQuiz(problem)) {
-        const invalid = quizIssue(problem);
+        const invalid = quizIssue(problem) || assessmentIssue(problem);
         if (invalid) issue('tests', invalid);
       } else {
+        const modeIssue = assessmentIssue(problem);
+        if (modeIssue) issue('tests', modeIssue);
         if (!problem.files.length) issue('details', '시작 코드 파일 없음');
         if (!problem.tests.length && !problem.deferredGrading) issue('tests', '채점 테스트 없음');
         if (isCsharpGui(problem, resolveSettings(workspace,lesson,problem).language)) for (const message of guiRegistrationIssues(problem)) issue('tests',message);
@@ -180,8 +185,11 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
   });
   ipcMain.handle('workspace:publish-check', () => {
     const { workspace, revision } = openWorkspace(requireFile());
-    return { revision, issues: publicationIssues(workspace), lessonCount: workspace.lessons.length,
-      problemCount: workspace.lessons.reduce((count, lesson) => count + lesson.problems.length, 0) };
+    const issues = publicationIssues(workspace);
+    const plan = issues.length ? null : referencePlan(workspace);
+    return { revision, issues, lessonCount: workspace.lessons.length,
+      problemCount: workspace.lessons.reduce((count, lesson) => count + lesson.problems.length, 0),
+      ...(plan ? { referenceCheck: { automatic: plan.checks.length, databaseChecks: plan.databaseChecks.length, skipped: plan.skipped } } : {}) };
   });
   ipcMain.handle('workspace:publish', async (_event, payload) => {
     const targetWorkspace = requireFile(), saved = openWorkspace(targetWorkspace);
@@ -195,7 +203,9 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
       const language = resolveSettings(saved.workspace, l, p).language;
       needed.add(language === 'cpp' ? 'c' : language);
     }
-    const selected = getToolchains().selected || {};
+    if (execution || runs?.running) throw new Error('실행·채점이 끝난 뒤 배포하세요.');
+    const toolchains = getToolchains();
+    const selected = toolchains.selected || {};
     const encoded = await createDistribution(saved.workspace, saved.revision, { requiredToolchains: [...needed].filter(language => ['java', 'python', 'csharp', 'c'].includes(language)).sort()
       .map(language => ({ language, version: selected[language]?.version || null })) });
     const title = saved.workspace.title.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 80).trim();
@@ -206,13 +216,34 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     const target = ext === '.classtime' ? selection.filePath : `${ext === '.classworkspace' ? selection.filePath.slice(0, -ext.length) : selection.filePath}.classtime`;
     if (path.resolve(target).toLowerCase() === path.resolve(targetWorkspace).toLowerCase()) throw new Error('작업 원본과 다른 위치에 저장하세요.');
     await checkPublishTarget(target);
+    if (execution || runs?.running) throw new Error('실행·채점이 끝난 뒤 배포하세요.');
+    if (openWorkspace(targetWorkspace).revision !== saved.revision) throw new Error('수업이 바뀌었습니다. 다시 배포하세요.');
+    execution = new AbortController();
+    let preflight, teacherEnvironments;
+    try {
+      preflight = await validateReferences(saved.workspace, { signal: execution.signal,
+        validateDatabase: dbService?.preflight,
+        run: options => {
+          if (!options.external) return executeProblem({ ...options, toolchains, checking: true, runners });
+          const { workspace,lesson,problem,files,settings,signal } = options;
+          const { gradingFiles } = require('../core/external-ide/project-sync.cjs');
+          const judgeExternal = runners.judgeExternal || require('../core/external-ide/judge.cjs').judgeExternal;
+          return judgeExternal({workspace,lesson,problem,settings,signal,toolchains,db:null,tests:problem.tests,
+            files:gradingFiles({workspace,lesson,problem,sources:files,snapshot:null}),tools:{visible:false}});
+        } });
+      if (!preflight.issues.length && !execution.signal.aborted) teacherEnvironments = await captureDeploymentEnvironments(saved.workspace, toolchains, {
+        databaseFor: problem => dbService?.forProblem(problem.externalIde.database)
+      });
+      if (execution.signal.aborted) throw new Error('배포 전 검증을 취소했습니다.');
+    } finally { execution = null; }
+    if (preflight.issues.length) throw new Error(preflight.issues.map(issue => issue.message).join('\n'));
     // The .classtime file (docs/FILE_FORMAT.md): the public lesson read back from the checked package, and
     // the workspace's recovery public key for resetting a forgotten student password.
     const lesson = await readDistribution(encoded.buffer);
     const recovery = updateWorkspace(targetWorkspace, store => {
       if (store.load().revision !== saved.revision) throw new Error('배포 중 수업이 변경되었습니다. 다시 배포하세요.');
       const key = store.recoveryPublicKey();
-      store.recordDeployment(encoded.manifest);
+      store.recordDeployment({ ...encoded.manifest, teacherPreflight: preflight, teacherEnvironments });
       return key;
     }, { keyring });
     try {
@@ -224,7 +255,7 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     }
     await require('./native-dialogs.cjs').showSavedFile(dialog, shell, target, '학생용 수업 파일을 만들었습니다',
       '이 파일(.classtime)을 학생에게 공유하세요. 학생은 ClassTime Student에서 파일을 열 수 있습니다.');
-    return { manifest: encoded.manifest, path: target };
+    return { manifest: encoded.manifest, path: target, preflight, environmentWarnings: Object.entries(teacherEnvironments || {}).filter(([,value])=>value.status !== 'recorded').map(([problemId,value])=>({problemId,reason:value.reason})) };
   });
   let execution = null;
   ipcMain.handle('workspace:execute', async (_event, payload) => {

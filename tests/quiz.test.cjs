@@ -183,6 +183,9 @@ test('학생 미리보기: 퀴즈는 실행 없이 채점되고 기본 피드백
     registerPreviewHandlers({ handle: (name, handler) => handlers.set(name, handler) }, { getFilename: () => filename }, () => ({}), () => ({ webContents: { id: 7 }, on() {} }));
     await handlers.get('workspace:preview')({ sender: { getOwnerBrowserWindow: () => null } }, { problemId: 'choice1' });
     const event = { sender: { id: 7 } };
+    const preview = handlers.get('preview:current')(event);
+    assert.equal(problemOf(preview.workspace,'choice1').quiz.sealed,true);
+    assert.doesNotMatch(JSON.stringify(preview.workspace), /"correct"|"answers"|System\.out\.println/);
     handlers.get('preview:save')(event, { codes: { 'answer.choice1': answer(['a']), 'answer.blank1': answer(['0', 'x']) } });
     const choice = await handlers.get('preview:check')(event, { problemId: 'choice1' });
     assert.equal(choice.result.passed, true);
@@ -197,4 +200,30 @@ test('학생 미리보기: 퀴즈는 실행 없이 채점되고 기본 피드백
     assert.equal(feedback(graded, 'minimal').details.length, 0);
     assert.equal(feedback(graded, 'minimal').score, undefined);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('객관식·빈칸·단답 평가 배포에는 정답 원문과 검증 해시가 없으며 교사 원본으로만 채점한다', async () => {
+  const teacher=quizWorkspace();
+  for(const problem of teacher.lessons[0].problems.filter(p=>p.quiz)) { problem.assessmentMode='assessment'; problem.aiHelp=true; }
+  const lesson=await readDistribution((await createDistribution(teacher)).buffer);
+  for(const p of lesson.workspace.lessons[0].problems.filter(p=>p.quiz)) {
+    assert.equal(p.quiz.withheld,true); assert.equal(p.aiHelp,undefined);
+    assert.doesNotMatch(JSON.stringify(p.quiz),/"(?:correct|answers|key|keys)"\s*:/);
+    assert.equal(gradeQuiz(p,answer(['a']),settingsOf(lesson.workspace,p.id)).available,false);
+  }
+  const session=newSession({id:'s',name:'학생',className:'1',number:'1'},lesson.workspace,lesson.distribution);
+  assert.equal(availability(session,'choice1').canCheck,false);
+  assert.throws(()=>beginAttempt(session,'choice1'),/정답 확인/);
+  updateCodes(session,{'answer.choice1':answer(['a']),'answer.multi1':answer(['b','a']),'answer.blank1':answer(['0','<']),'answer.short1':answer(['println'])});
+  const imported=await readSubmission((await createSubmission(session)).buffer);
+  const result=await verifySubmission({id:imported.manifest.id,...imported},teacher);
+  assert.equal(result.score,45);
+  assert.equal(result.status,'verified');
+  const invalid=structuredClone(lesson.workspace);invalid.lessons[0].problems[0].quiz.key='a'.repeat(64);
+  assert.throws(()=>normalizeWorkspace(invalid),/정답이 포함/);
+  const nonPrivate=structuredClone(lesson.workspace);nonPrivate.lessons[0].problems[0].quiz=sealQuiz({...teacher.lessons[0].problems[0],assessmentMode:'learning'});
+  assert.throws(()=>classtimeFile.encodeFresh({workspace:nonPrivate,distribution:lesson.distribution}),/검증용 해시/);
+  const archive=structuredClone(session);archive.archived=[{problem:teacher.lessons[0].problems[0]}];
+  const exported=await readSubmission((await createSubmission(archive)).buffer);
+  assert.equal(exported.session.archived[0].problem.quiz.withheld,true);
 });
