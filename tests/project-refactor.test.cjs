@@ -58,3 +58,37 @@ test('Java refactoring replaces an existing Unicode package declaration instead 
   assert.equal(plan.files[0].content,'package 수업; public class Main {}');
   assert.equal(plan.settings.mainClass,'수업.Main');
 });
+
+
+test('refactor preview counts distinct path, starter, solution, setting and test changes without exposing code', async () => {
+  const { planProjectRefactor, summarizeProjectRefactor, projectRefactorConfirmation } = await import('../src/shared/project-refactor.mjs');
+  const p = { files: [file('a', 'old/Thing.java', 'package old; public class Thing {}'), file('b', 'app/Main.java', 'package app; class Main {}')],
+    referenceCode: { a: 'package old; public class Thing {}', b: 'package app; import old.Thing; class Main { Thing secretSolution; }' },
+    settings: { mainClass: 'old.Thing' }, tests: [{ type: 'method', className: 'old.Thing' }] };
+  const target = { kind: 'file', id: 'a', path: 'old/Thing.java' }, destination = 'app/Item.java';
+  const before = JSON.stringify(p), plan = planProjectRefactor(p, target, destination, 'java');
+  const summary = summarizeProjectRefactor(p, plan);
+  assert.deepEqual(summary.paths, ['old/Thing.java → app/Item.java']);
+  assert.deepEqual(summary.sources, ['app/Item.java']);
+  assert.deepEqual(summary.references, ['app/Item.java', 'app/Main.java']);
+  assert.deepEqual(summary.settings, ['mainClass']);
+  assert.deepEqual(summary.tests, ['1번 테스트 (클래스)']);
+  const detail = projectRefactorConfirmation(p, plan, target, destination);
+  assert.match(detail, /경로 변경 1개 · 시작 코드 1개 · 완성 코드 2개/);
+  assert.match(detail, /실행 클래스/);
+  assert.doesNotMatch(detail, /secretSolution/);
+  assert.equal(JSON.stringify(p), before);
+});
+
+test('large refactor preview preserves complete counts, limits displayed paths and handles empty folders', async () => {
+  const { planProjectRefactor, projectRefactorConfirmation } = await import('../src/shared/project-refactor.mjs');
+  const p = { files: Array.from({ length: 100 }, (_, i) => file(String(i), 'old/File' + i + '.txt', 'unchanged')), projectFolders: ['old', 'empty'], tests: [] };
+  const target = { kind: 'folder', path: 'old' }, plan = planProjectRefactor(p, target, 'new', 'python');
+  const detail = projectRefactorConfirmation(p, plan, target, 'new');
+  assert.match(detail, /경로 변경 100개 · 시작 코드 0개 · 완성 코드 0개/);
+  assert.match(detail, /외 92개/);
+  assert.equal(detail.split('\n').filter(line => line.startsWith('• ')).length, 8);
+  const empty = { kind: 'folder', path: 'empty' }, emptyPlan = planProjectRefactor(p, empty, 'renamed', 'python');
+  assert.match(projectRefactorConfirmation(p, emptyPlan, empty, 'renamed'), /empty → renamed/);
+  assert.match(projectRefactorConfirmation(p, emptyPlan, empty, 'renamed'), /경로 변경 0개/);
+});

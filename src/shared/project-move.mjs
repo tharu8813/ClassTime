@@ -30,10 +30,14 @@ export function attachProjectMove(host, operations, enabled) {
       row.draggable = true;
       row.classList.add('project-draggable-row');
       // The entire row is draggable, but embedded controls remain independently clickable/editable.
-      const isControl = node => !!node?.closest?.('button, input, select, textarea, [contenteditable="true"]');
+      const isControl = node => {
+        const control = node?.closest?.('button, input, select, textarea, [contenteditable="true"]');
+        return !!control && control !== row && row.contains(control);
+      };
       let startedOnControl = false;
       row.addEventListener('pointerdown', e => { startedOnControl = isControl(e.target); }, true);
       row.addEventListener('pointerup', () => { startedOnControl = false; }, true);
+      row.addEventListener('pointercancel', () => { startedOnControl = false; }, true);
       row.addEventListener('dragstart', e => {
         e.stopPropagation();
         if (startedOnControl || isControl(e.target) || !enabled() || !e.dataTransfer) { e.preventDefault(); startedOnControl = false; return; }
@@ -48,7 +52,7 @@ export function attachProjectMove(host, operations, enabled) {
     destination(row, path, expand) {
       const accepts = () => dragging && enabled() && canDropProjectItem(dragging.target, path);
       row.addEventListener('dragover', e => {
-        if (!accepts()) { if (dragging) clearHighlight(); return; }
+        if (!accepts() || !e.dataTransfer) { if (dragging) clearHighlight(); return; }
         e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'move';
         if (highlight !== row) {
           clearHighlight(); highlight = row; row.classList.add('project-drop-target');

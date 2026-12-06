@@ -180,3 +180,42 @@
   .gradebook-header { align-items: flex-start; }
 }
 
+
+/* Phase 7: explicit operation feedback and compact, readable metadata. */
+.gradebook-operation-report { display: grid; gap: 8px; padding: 12px 16px; border: 1px solid var(--border); border-radius: var(--card-radius); background: var(--bg-raised); }
+.gradebook-operation-report[hidden], .gradebook-progress[hidden], .gradebook-student-scope[hidden] { display: none; }
+.gradebook-report-heading, .gradebook-student-scope { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.gradebook-operation-report p, .gradebook-export-hint { margin: 0; overflow-wrap: anywhere; }
+.gradebook-operation-details ul { max-height: 220px; overflow: auto; padding-inline-start: 24px; overflow-wrap: anywhere; }
+.gradebook-progress { padding: 10px 14px; background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--radius); font-variant-numeric: tabular-nums; }
+.gradebook-student-scope { flex-basis: 100%; color: var(--text-dim); }
+.gradebook-export-hint { flex-basis: 100%; }
+.gradebook-record-score { font-variant-numeric: tabular-nums; font-weight: 600; }
+.gradebook-record .result-summary { flex-wrap: wrap; overflow-wrap: anywhere; }
+.gradebook-table td { font-variant-numeric: tabular-nums; }
+.gradebook-table td:first-child { overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .gradebook-page { padding: 12px 10px 24px; }
+  .gradebook-header, .gradebook-card { padding: 12px; }
+  .gradebook-metric { padding: 10px; gap: 8px; }
+  .gradebook-metric dd { font-size: calc(19px + var(--ui-font-adjust)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gradebook-page *, .gradebook-page *::before { transition: none; animation: none; }
+  .gradebook-metric:hover { transform: none; }
+}
+
+/* Phase 7: statistics and verification history remain readable without expanding raw data. */
+.gradebook-stat-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.gradebook-stat-controls input { flex: 1 1 200px; min-width: 0; }
+.gradebook-stat-controls select { width: auto; max-width: 100%; }
+.gradebook-stat-note { margin: 0; overflow-wrap: anywhere; }
+.gradebook-history-list { display: grid; gap: 8px; min-width: 0; }
+.gradebook-verification-history > h3 { margin: 0; font-size: var(--font-section); }
+.gradebook-history-list summary { cursor: pointer; overflow-wrap: anywhere; }
+.gradebook-history-list p { margin: 6px 0; overflow-wrap: anywhere; }
+.gradebook-history-raw pre { max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.gradebook-refresh-error { display: grid; gap: 12px; align-items: start; justify-items: start; padding: 16px; border: 1px solid var(--border); border-radius: var(--card-radius); }
+.gradebook-refresh-error[hidden] { display: none; }
+.gradebook-refresh-error p { margin: 0; overflow-wrap: anywhere; }

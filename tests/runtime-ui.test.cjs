@@ -192,3 +192,119 @@ test('사이드 뷰 실행 환경 팩은 저장되고 활동 막대에 표시된
   assert.equal(ide.view('packs').hidden, false);
   assert.equal(normalizeIdeSettings(JSON.parse(store.get('classtime.ide.teacher'))).activeView, 'packs');
 });
+
+test('오프라인 팩 설치 중 취소는 지원되는 pack IPC로 전달되고 중복 설치를 막는다', async t => {
+  const { host } = install(t);
+  let finish;
+  handlers['toolchain:pack-install'] = () => new Promise(resolve => { finish = resolve; });
+  handlers['toolchain:cancel'] = () => true;
+  const { renderRuntimePack } = await import('../src/shared/runtime-settings.mjs');
+  t.after(renderRuntimePack(host)); await tick();
+  button(host, '팩 파일 열기…').dispatchEvent(new Event('click')); await tick();
+  const installButton = button(host, '이 팩 설치');
+  installButton.dispatchEvent(new Event('click')); await tick();
+  installButton.dispatchEvent(new Event('click')); await tick();
+  assert.equal(calls.filter(call => call.channel === 'toolchain:pack-install').length, 1);
+  const preview = host.find(node => node.className === 'runtime-pack-preview');
+  button(preview, '취소').dispatchEvent(new Event('click')); await tick();
+  assert.deepEqual(calls.find(call => call.channel === 'toolchain:cancel').payload, { language: 'pack' });
+  finish(null); await tick();
+  assert.equal(installButton.disabled, false);
+});
+
+test('실행 환경 검사 실패와 설치 실패는 재시도 안내를 남긴다', async t => {
+  const { host } = install(t);
+  handlers['toolchain:overview'] = async () => { throw new Error('검사 실패'); };
+  const { renderRuntimeSettings } = await import('../src/shared/runtime-settings.mjs');
+  t.after(renderRuntimeSettings(host)); await tick();
+  assert.match(host.find(node => node.className === 'small-muted runtime-scan-status').textContent, /검사 실패/);
+  handlers['toolchain:overview'] = async () => overview;
+  button(host, '이 PC 다시 검색').dispatchEvent(new Event('click')); await tick();
+  assert.ok(button(host, 'Python 설치 필요'));
+  handlers['toolchain:install'] = async () => { throw new Error('인터넷 연결 실패'); };
+  button(host, '3.12.7 내려받기 (25.0MB)').dispatchEvent(new Event('click')); await tick();
+  assert.ok(host.find(node => node.textContent.includes('최근 작업 실패: 인터넷 연결 실패')));
+});
+
+test('팩 목록을 확인하기 전에는 만들기를 비활성화하고 조회 실패 뒤 재시도할 수 있다', async t => {
+  const { host } = install(t);
+  let settle;
+  handlers['toolchain:overview'] = () => new Promise((_resolve, reject) => { settle = reject; });
+  const { renderRuntimePack } = await import('../src/shared/runtime-settings.mjs');
+  t.after(renderRuntimePack(host));
+  const create = button(host, '팩 만들기…');
+  assert.equal(create.disabled, true);
+  create.dispatchEvent(new Event('click')); await tick();
+  assert.equal(calls.some(call => call.channel === 'toolchain:pack-create'), false);
+  settle(new Error('목록 조회 실패')); await tick();
+  assert.equal(create.disabled, true);
+  handlers['toolchain:overview'] = async () => overview;
+  button(host, '실행 환경 목록 다시 불러오기').dispatchEvent(new Event('click')); await tick();
+  assert.equal(create.disabled, false);
+});
+
+test('팩 작업 중 취소 요청은 작업 종료까지 잠기며 진행률이 유지된다', async t => {
+  const { host } = install(t);
+  let finish;
+  handlers['toolchain:pack-install'] = () => new Promise(resolve => { finish = resolve; });
+  handlers['toolchain:cancel'] = () => true;
+  const { renderRuntimePack } = await import('../src/shared/runtime-settings.mjs');
+  t.after(renderRuntimePack(host)); await tick();
+  button(host, '팩 파일 열기…').dispatchEvent(new Event('click')); await tick();
+  button(host, '이 팩 설치').dispatchEvent(new Event('click')); await tick();
+  const preview = host.find(node => node.className === 'runtime-pack-preview');
+  const cancel = button(preview, '취소');
+  assert.equal(button(host, '팩 만들기…').disabled, true);
+  listeners.forEach(callback => callback({ language: 'pack', phase: 'pack-extract', done: 50, total: 100 }));
+  assert.ok(preview.find(node => node.textContent.includes('팩 푸는 중 50%')));
+  cancel.dispatchEvent(new Event('click')); await tick();
+  cancel.dispatchEvent(new Event('click')); await tick();
+  assert.equal(cancel.disabled, true);
+  assert.equal(calls.filter(call => call.channel === 'toolchain:cancel').length, 1);
+  finish(null); await tick();
+  assert.equal(button(host, '팩 만들기…').disabled, false);
+});
+
+test('팩 IPC 진행 이벤트는 작업 키를 보존하고 대상 언어를 별도로 전달한다', async () => {
+  const { registerToolchainHandlers } = require('../electron/toolchain-ipc.cjs');
+  const handlers = new Map(), messages = [];
+  registerToolchainHandlers({ handle: (name, callback) => handlers.set(name, callback) }, {
+    showSaveDialog: async () => ({ canceled: false, filePath: 'runtime.ctpack' })
+  }, { createPack: async (_ids, _path, { onProgress }) => {
+    onProgress({ phase: 'pack-archive', language: 'java', done: 0, total: 100 });
+    return { path: 'runtime.ctpack' };
+  } });
+  await handlers.get('toolchain:pack-create')({ sender: { send: (name, data) => messages.push({ name, data }) } }, { ids: ['j17'] });
+  assert.equal(messages[0].name, 'toolchain:progress');
+  assert.equal(messages[0].data.language, 'pack');
+  assert.equal(messages[0].data.itemLanguage, 'java');
+});
+
+test('언어별 작업 도중 관리 버튼을 잠그고 목록 갱신 후 선택 상태를 보존한다', async t => {
+  const { host } = install(t);
+  let finish;
+  handlers['toolchain:install'] = () => new Promise(resolve => { finish = resolve; });
+  const { renderRuntimeSettings } = await import('../src/shared/runtime-settings.mjs');
+  t.after(renderRuntimeSettings(host)); await tick();
+  const python = () => host.find(node => node.id === 'runtime-card-python');
+  const more = () => python().find(node => node.tag === 'details');
+  const version = () => more().find(node => node.tag === 'select');
+  more().open = true;
+  version().value = 'py-312';
+  version().dispatchEvent(new Event('change'));
+  const download = button(python(), '3.12.7 내려받기 (25.0MB)');
+  download.dispatchEvent(new Event('click')); await tick();
+  assert.equal(download.disabled, true);
+  assert.equal(version().disabled, true);
+  assert.equal(python().parentElement.getAttribute('aria-busy'), 'true');
+  assert.equal(button(python(), '취소').disabled, false);
+  download.dispatchEvent(new Event('click')); await tick();
+  assert.equal(calls.filter(call => call.channel === 'toolchain:install').length, 1);
+  button(host, '이 PC 다시 검색').dispatchEvent(new Event('click')); await tick();
+  assert.equal(more().open, true);
+  assert.equal(version().value, 'py-312');
+  assert.equal(version().disabled, true);
+  finish({ version: '3.12.7' }); await tick();
+  assert.equal(more().open, true);
+  assert.equal(version().disabled, false);
+});

@@ -94,3 +94,13 @@ test('프로젝트 탐색기는 이전 사용자 지정 순서를 무시하고 �
   assert.deepEqual(root.folders.find(f=>f.path==='Forms').entries[0].item.children.map(c=>c.file.path),['Forms/Form.Designer.cs','Forms/Form.resx']);
   assert.equal(files[0].path,'Main.cs');
 });
+
+
+test('C and C++ projects offer matching source and header file kinds', async () => {
+  const { projectFileKinds } = await import('../src/shared/project-tree-actions.mjs');
+  for (const [language, extensions] of [['c', ['.c', '.h']], ['cpp', ['.cpp', '.hpp']]]) {
+    const kinds = projectFileKinds(language);
+    assert.deepEqual(kinds.slice(0, 2).map(kind => kind.ext), extensions);
+    assert.ok(kinds.slice(0, 2).every(kind => kind.kind === 'file'));
+  }
+});

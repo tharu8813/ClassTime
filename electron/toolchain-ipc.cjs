@@ -8,7 +8,7 @@ function registerToolchainHandlers(ipcMain, dialog, manager, { log = () => {}, a
     return value;
   };
   const progress = (event, lang) => data => {
-    try { if (!event.sender.isDestroyed?.()) event.sender.send('toolchain:progress', { language: lang, ...data }); } catch {}
+    try { if (!event.sender.isDestroyed?.()) event.sender.send('toolchain:progress', { ...data, ...(lang === 'pack' && data.language && data.language !== 'pack' ? { itemLanguage: data.language } : {}), language: lang }); } catch {}
   };
   const wrap = (label, task) => task().catch(error => {
     if (error.code !== 'CANCELED') log(`${label}: ${error.message}`);

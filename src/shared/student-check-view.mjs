@@ -1,6 +1,7 @@
 import { bindContextMenu, menuAction, buttonMenuAction, buttonMenuActions, copyMenuAction, textMenuActions, visibleText } from './context-menu.mjs';
 import { el, clear } from './dom.mjs';
 import { crashNote, testLabel } from './check-result.mjs';
+import { checkCaseLabel } from './gradebook-ux.mjs';
 import { describeGuiResult } from './gui-scenario.mjs';
 
 // Render only the result returned by student:check. In particular, never reconstruct
@@ -46,7 +47,7 @@ export function renderStudentCheck(host, { result, tests = [], language = 'java'
     bar.append(segment);
     summary.append(counts, bar);
   }
-  if (result.infrastructure && !practice) summary.append(el('p', 'student-check-note', '확인 횟수가 복구됩니다.'));
+  if (result.infrastructure && !practice) summary.append(el('p', 'student-check-note', result.requiredControls ? '필수 폼·컨트롤을 확인한 뒤 다시 시도하세요. 확인 횟수가 복구됩니다.' : '채점 환경 문제로 정답 여부를 판단하지 못했습니다. 확인 횟수가 복구됩니다.'));
   if (practice) summary.append(el('p', 'student-check-note', '연습 확인 · 제출용 점수와 진도는 그대로입니다.'));
   if (result.quiz) summary.append(el('p', 'student-check-note', '맞힌 항목: ' + result.quiz.correct + ' / ' + result.quiz.total));
   if (result.error) summary.append(field('확인 오류', result.error, 'error'));
@@ -60,14 +61,15 @@ export function renderStudentCheck(host, { result, tests = [], language = 'java'
   }
   const list = el('div', 'student-check-list');
   const shownBuilds = new Set();
+  const testsById = new Map(tests.map(test => [test.id, test]));
   details.forEach((d, index) => {
-    const test = tests.find(t => t.id === d.id);
+    const test = testsById.get(d.id);
     const card = el('details', 'student-check-case ' + (d.passed ? 'pass' : 'fail'));
     const header = el('summary', 'student-check-case-heading');
     const label = d.stage === 'answer' ? (d.label || '답안') :
       d.stage === 'compile' ? '빌드' : d.kind === 'gui' || test?.type === 'gui' ? '화면 테스트' : testLabel(test, index, language);
     header.append(el('span', 'student-check-number', String(index + 1).padStart(2, '0')),
-      el('span', 'student-check-case-label', label), el('strong', 'student-check-case-status', d.passed ? '통과' : '미통과'));
+      el('span', 'student-check-case-label', label), el('strong', 'student-check-case-status', checkCaseLabel(d)));
     card.append(header);
     bindContextMenu(card, () => [menuAction(card.open ? '상세 결과 접기' : '상세 결과 펼치기', () => { card.open = !card.open; }), ...textMenuActions(card, '표시된 테스트 결과 복사')]);
     const body = el('div', 'student-check-case-body');

@@ -695,3 +695,102 @@ body.aia-applied::after {
 /* Phase 4: optional AI telemetry. */
 .aia-context-details > summary { cursor: pointer; font-size: var(--font-label); padding: 4px 0; }
 .aia-context-details .aia-context { margin-top: 4px; }
+
+/* Phase 5: conversation-first Clio, independent of the IDE shell. */
+.aia .aia-log { gap: 10px; padding: 12px 12px 8px; overscroll-behavior: contain; }
+.aia .aia-turn { grid-template-columns: 20px minmax(0, 1fr); gap: 8px; }
+.aia .aia-turn > .aia-orb { width: 20px; height: 20px; }
+.aia .aia-turn-body, .aia .aia-answer, .aia .aia-note { min-width: 0; overflow-wrap: anywhere; }
+.aia .aia-answer pre { max-width: 100%; overflow-x: auto; white-space: pre; }
+.aia .aia-answer a { overflow-wrap: anywhere; }
+.aia .aia-composer { flex: none; padding: 8px 10px; }
+.aia .aia-input { gap: 5px; padding: 6px 7px; border-radius: 12px; }
+.aia .aia-input:focus-within { border-color: var(--focus); box-shadow: none; }
+.aia .aia-textarea { max-height: min(168px, 24vh); }
+.aia-mention-trigger { flex: none; align-self: flex-end; min-width: 28px; min-height: 30px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg-raised); color: var(--text); cursor: pointer; font: inherit; }
+.aia-mention-trigger:hover, .aia-mention-trigger[aria-expanded="true"] { background: var(--bg-hover); }
+.aia-mention-trigger:disabled { opacity: .5; cursor: default; }
+.aia-mention-trigger[hidden] { display: none; }
+.aia-mention-trigger:focus-visible, .aia .aia-jump:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.aia .aia-tutor-context { margin: 6px 10px 0; }
+.aia .aia-tutor-context-summary { padding: 6px 8px; }
+.aia .aia-menu-item { min-width: 0; flex-wrap: wrap; }
+.aia .aia-menu-badge { max-width: 100%; white-space: normal; overflow-wrap: anywhere; color: var(--text-dim); background: var(--bg-deep); }
+.aia .aia-orb, .aia .aia-orb-core, .clio-launch .aia-orb, .clio-launch .aia-orb-core { animation: none; box-shadow: none; }
+.aia .aia-shimmer { background: none; color: var(--text-dim); animation: none; }
+.aia .aia-dots, .aia .aia-answer.is-streaming::after, .aia .aia-step[data-status="pending"], .aia.is-busy .aia-progress { animation: none; }
+.aia .aia-turn, .aia .aia-user, .aia .aia-answer, .aia .aia-note, .aia .aia-step, .aia .aia-error { animation: none; }
+.aia .aia-step[data-status="pending"] { border-color: var(--focus); }
+@media (prefers-reduced-motion: reduce) {
+  .aia *, .clio-launch * { animation-duration: 0s !important; transition-duration: 0s !important; }
+}
+
+.aia .aia-request-failure { display: grid; gap: 5px; }
+.aia .aia-request-failure p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.aia .aia-request-failure[data-kind="cancelled"] { color: var(--text-dim); background: var(--bg-raised); border: 1px solid var(--border); }
+.aia .aia-request-failure[data-kind="quota"] { color: var(--warn); background: color-mix(in srgb, var(--warn) 8%, var(--bg-raised)); }
+.aia .aia-request-failure .aia-undo { justify-self: start; }
+
+/* Phase 5: review and model discovery remain inside the Clio panel. */
+.aia .aia-ask { border-color: var(--border-strong); background: var(--bg-raised); border-radius: 10px; }
+.aia .aia-review-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.aia .aia-review-count { flex: 1 1 auto; font-weight: 600; color: var(--text-strong); font-size: var(--font-label); }
+.aia .aia-review-list { display: grid; gap: 6px; }
+.aia .aia-review-row { padding: 7px; border: 1px solid var(--border); border-radius: 7px; }
+.aia .aia-review-hint, .aia .aia-review-warning { margin: 0; font-size: var(--font-caption); overflow-wrap: anywhere; }
+.aia .aia-review-hint { color: var(--text-dim); }
+.aia .aia-review-warning { color: var(--warn); }
+.aia .aia-ask-option span { min-width: 0; overflow-wrap: anywhere; }
+.aia .aia-diff-pair { grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 6px; }
+.aia .aia-diff-pair pre { font-size: calc(11px + var(--ui-font-adjust)); }
+.aia .aia-menu-hint { white-space: normal; overflow-wrap: anywhere; }
+.aia .aia-model-search { box-sizing: border-box; width: calc(100% - 12px); margin: 4px 6px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-input); color: var(--text); font: inherit; }
+.aia .aia-model-search:focus-visible { outline: 2px solid var(--focus); }
+.aia .aia-session-usage { margin: 6px 8px; }
+.aia .aia-tutor-context-title { overflow: hidden; text-overflow: ellipsis; }
+
+/* Skill disclosures keep internal loading notes out of the main answer flow. */
+.aia .aia-skill-summary { font-size: var(--font-caption); color: var(--text-dim); border: 1px solid var(--border); border-radius: 7px; padding: 5px 8px; overflow-wrap: anywhere; }
+.aia .aia-skill-summary > summary { cursor: pointer; }
+.aia .aia-skill-summary > summary:focus-visible { outline: 2px solid var(--focus); }
+.aia .aia-skill-summary ul { margin: 5px 0 0; padding-inline-start: 18px; }
+.aia[data-pane="changes"] .aia-skill-summary { display: none; }
+.aia .clio-worklog.is-partial { border-color: var(--warn); }
+.aia .clio-worklog.is-partial .clio-worklog-spinner { animation: none; border-color: var(--warn); }
+.aia .clio-step.is-failed { color: var(--warn); flex-wrap: wrap; }
+.aia .clio-step.is-failed .clio-step-icon { border-color: var(--warn); }
+.aia .clio-step.is-failed .aia-action-error { flex-basis: 100%; padding-inline-start: 17px; }
+.aia .clio-worklog.is-working { box-shadow: none; border-color: var(--border-strong); }
+.aia .markdown-code-block { min-width: 0; max-width: 100%; }
+.aia .markdown-code-toolbar { flex-wrap: wrap; }
+.aia .markdown-code-source { max-width: 100%; }
+
+/* Shared history and input guidance, scoped to Clio. */
+.aia .aia-history-search { box-sizing: border-box; width: 100%; min-width: 0; padding: 7px 9px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg-input); color: var(--text); font: inherit; }
+.aia .aia-history-search:focus-visible, .aia .aia-session:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.aia .aia-history-count { margin: 6px 4px; }
+.aia .aia-history-list { display: grid; gap: 3px; }
+.aia .aia-session.is-active { border-inline-start: 2px solid var(--accent); }
+.aia .aia-input-hint { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 2px 8px; padding: 3px 2px 0; color: var(--text-dim); font-size: var(--font-caption); }
+.aia .aia-input-count { font-variant-numeric: tabular-nums; }
+.aia .aia-input-count.is-limit { color: var(--warn); }
+.aia .aia-input-count[hidden] { display: none; }
+
+/* Clio-only response interactions and accessible announcements. */
+.aia .aia-sr-status { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; pointer-events: none; }
+.aia .aia-code-wrap[aria-pressed="true"] { color: var(--text-strong); background: var(--bg-hover); border-color: var(--focus); }
+.aia .aia-code-wrapped .markdown-code-source,
+.aia .aia-code-wrapped .markdown-code-source code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.aia .aia-link-copy { display: inline-block; margin-inline-start: 5px; padding: 1px 5px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg-raised); color: var(--text-dim); font: inherit; font-size: var(--font-caption); cursor: pointer; vertical-align: baseline; }
+.aia .aia-link-copy:hover { background: var(--bg-hover); color: var(--text-strong); }
+.aia .markdown-table { max-width: 100%; overflow: auto; }
+.aia :is(button, a, summary, .markdown-code-source, .markdown-table):focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.aia .aia-menu-item:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.aia .aia-header-buttons { flex-shrink: 0; gap: 3px; }
+.aia .aia-heading { min-width: 0; }
+.aia .aia-mention-title, .aia .aia-mention-hint { min-width: 0; }
+:root[data-reduced-motion="true"] .aia *, :root[data-reduced-motion="true"] .clio-launch * { animation-duration: 0s !important; transition-duration: 0s !important; }
+
+.aia .aia-chip[aria-busy="true"] { cursor: progress; }
+
+.aia .aia-menu-save-error { margin: 4px; padding: 7px 8px; border: 1px solid var(--warn); border-radius: 7px; color: var(--text-strong); font-size: var(--font-caption); white-space: normal; overflow-wrap: anywhere; }

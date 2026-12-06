@@ -17,6 +17,9 @@ const local = symbol => symbol.kind === 'Variable' || symbol.kind === 'Parameter
 const callable = symbol => symbol.kind === 'Method' || symbol.kind === 'Function';
 const pathOf = file => file.path.replaceAll('\\', '/');
 const wordChar = /[\w$]/;
+export function projectSourceLanguage(path, projectLanguage) {
+  return projectLanguage === 'cpp' && /\.h$/i.test(path) ? 'cpp' : fileType(path).language;
+}
 
 function selectCandidates(candidates, call) {
   if (call && candidates.some(({ symbol }) => callable(symbol) || symbol.kind === 'Class')) {
@@ -41,8 +44,8 @@ export function createSourceDefinitionLookup(language) {
   }
 
   return (files, file, offset) => {
-    if (fileType(file.path).language !== language || !Number.isSafeInteger(offset) || offset < 0 || offset > file.content.length) return [];
-    files = files.filter(target => fileType(target.path).language === language);
+    if (projectSourceLanguage(file.path, language) !== language || !Number.isSafeInteger(offset) || offset < 0 || offset > file.content.length) return [];
+    files = files.filter(target => projectSourceLanguage(target.path, language) === language);
     const { masked, classes, parents, scopeAt } = index(file);
     let start = offset;
     while (start > 0 && wordChar.test(masked[start - 1])) start--;

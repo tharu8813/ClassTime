@@ -290,3 +290,32 @@ Windows CI는 기존 workflow 재사용. 변경 테스트 실패 시에도 의�
 수정된 ec6b5a4의 Windows shard 2 [job 146104219801](https://github.com/tharu8813/ClassTime/actions/runs/47656542899/job/146104219801) 실제 로그에서 test 180 PASS 확인. 숨겨진 Electron BrowserWindow, 실제 Chromium DOM, SQLite IPC, Monaco 미개방. 101명/501건에서 첫 IPC 88.7ms, 초기 렌더 558.3ms, 초기 조회부터 프레임까지 647ms, 첫 탭 전환 72.2ms, 조회 실패 후 재시도부터 프레임까지 1933.3ms. 초기 카드 0, 첫 페이지 50, 학생 필터 5, 복원 5, 선택 복원 true, 오래된 데이터 숨김 true, queryCalls 3, viewport/rootScrollWidth 1008/1008 (높이 655). 단일 runner/단일 smoke 측정이므로 실제 사용자 PC의 성능이나 기존 대비 개선율로 해석하지 않는다. 이번 통합 결과와 별도 증거.
 
 8차 Windows snapshot [run 47657451860](https://github.com/tharu8813/ClassTime/actions/runs/47657451860) / job 146107051891: 조회 시점 snapshot-windows in_progress/pending. 완료 step: Set up job=success, Run actions/checkout@v4=success, Run actions/setup-node@v4=success, Set snapshot directory=success, Fetch exact commits=success, Assemble full disposable source tree=success. 아직 최종 통합 실행/화면 증거를 성공으로 간주하지 않는다. 문서만 갱신하여 중복 실행 방지.
+
+## 최종 병합 준비 (2026-12-06)
+
+사용자 확인: 각 Phase 작업 완료, main 병합 준비만 요청. main 056c04d177317a88e3294e439e4b20dda7c56e24 고정, 원래 7개 PR은 그대로 유지. 통합 후보의 Git commit은 main을 first parent, 7개 Phase 최종 HEAD를 추가 parent로 사용해 전체 작업 이력을 보존한다. 별도 Draft PR을 main 대상으로 열며 사용자 승인 없이 병합하거나 기존 PR을 닫지 않는다.
+
+### 직전 Windows 통합 근거
+
+[47657451860](https://github.com/tharu8813/ClassTime/actions/runs/47657451860) completed/success: 88개 고유 변경 경로, 9개 중복, 6개 명시 해결, 28 테스트 파일, 204/204 PASS/0 FAIL/0 SKIP. build:ui Vite 17.08s. Shared design smoke 216 CDP viewport/theme/text-size/accent 조합, context menu/palette/tooltip keyboard PASS. 실제 Student/Editor fresh-profile 캡처 정상 종료 및 [artifact 15991038153](https://github.com/tharu8813/ClassTime/actions/runs/47657451860/artifacts/15991038153) 업로드 확인(121414 bytes). 캡처 이미지 자체 육안 검토는 미수행. 실제 성적 관리 IPC 51.4ms, 렌더 569.8ms, 최초 frame 621.3ms, 탭 42.6ms, 복구 1933.1ms, 101명/501건, 숨겨진 Electron 창 한 번 측정. 설치본 전체/OS DPI/스크린리더/실 공급자/전 언어 실기 검증과 구분.
+
+### 최종 고정 입력
+
+- Phase 1 [#63](https://github.com/tharu8813/ClassTime/pull/63): `e4983c39dcbe628835c0f503cfccca9ac260dff0`
+- Phase 2 [#65](https://github.com/tharu8813/ClassTime/pull/65): `1a9eabc04e1262b6c7a2fb378177720728ebd430`
+- Phase 3 [#62](https://github.com/tharu8813/ClassTime/pull/62): `e361d56d50d31cf3c4d37750e0848fcddb43d75f`
+- Phase 4 [#61](https://github.com/tharu8813/ClassTime/pull/61): `957955ac134776dad21e2b05a44b8c3f392bd0b0`
+- Phase 5 [#64](https://github.com/tharu8813/ClassTime/pull/64): `25d2034177b7882b691b463eb401b67d37ee9174`
+- Phase 6 [#67](https://github.com/tharu8813/ClassTime/pull/67): `787f58ee1c5a18fd0d903417c232dd343afa044c`
+- Phase 7 [#66](https://github.com/tharu8813/ClassTime/pull/66): `7cf17d9567cc0a66fdda7a5e2eb1f5ba3e4faaed`
+
+101개 변경 경로(중복 포함), 91개 고유, 10개 중복. 83개 경로는 단독 또는 동일 blob으로 직접 채택, 8개 경로는 명시적 조합:
+- command-palette/context-menu: 직전 검증한 source blob과 동일, stale command/IME/ARIA/포커스 보존.
+- commands.css/ide-frame.css: Phase 1 최종 스타일에 Phase 4의 크기/스크롤/forced-colors 적용.
+- settings-and-base.css: Phase 6 patch가 baseline을 정확히 재현하는지 확인 후 Phase 1에 적용.
+- context-menu.test.cjs/ide-shell.test.cjs: Phase 1 테스트와 Phase 4 append-only 테스트 보존.
+- teacher-workspace.mjs: Phase 4 patch가 baseline을 정확히 재현하는지 확인 후 Phase 3에 적용, projectRefactorConfirmation import 및 확인창 helper 유지.
+- 제출 summary/test: 동일 blob 직접 채택.
+- Phase 8 교차 테스트를 tests/ui-v2-cross-phase.test.cjs로 추가해 일반 CI에서 실행하고 이 문서를 포함한다. 임시 QA workflow 및 스크립트는 QA 브랜치에만 보존.
+
+병합 전: 통합 PR의 전체 ClassTime CI(Windows 3 shards + Ubuntu), Runtime contracts, Shared design smoke, 필요한 DB/설치본 검증 및 main/heads 불변 재확인. 실제 Windows 전체 배율, 보조기술, 모든 언어와 AI 실기 시나리오는 수동 미검증으로 표시. 승인 후 merge commit 방식 권장(원래 PR 이력 보존), squash/rebase를 사용하지 않음. 병합 후 main CI 확인, 기존 PR 병합 상태 확인; 필요하면 기존 브랜치 정리는 사용자 승인 후. 문제 발생 시 전체 통합 merge commit revert를 우선 고려하고 강제 push 금지.

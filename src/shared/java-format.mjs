@@ -683,12 +683,17 @@ function layoutInitializers(source, breaks, tabSize) {
 export function formatSafetyReason(source, language) {
   if (language === 'csharp' && /(?:@\$?"|\$@?"|"{3,})/.test(source))
     return 'C# 보간·축자·raw 문자열이 포함되어 있어 안전을 위해 코드 정리를 건너뜁니다.';
+  // C/C++ raw strings and continued preprocessing lines need a language-aware formatter.
+  if (language === 'cpp' && /(?:u8|u|U|L)?R"[^\s()\\]{0,16}\(/.test(source))
+    return 'C++ raw 문자열이 포함되어 있어 안전을 위해 코드 정리를 건너뜁니다.';
+  if (['c', 'cpp'].includes(language) && /\\\r?\n/.test(source))
+    return '줄 연결(\\)이 포함되어 있어 안전을 위해 코드 정리를 건너뜁니다.';
+  if (/\\u+[0-9a-f]{4}/i.test(source)) return '유니코드 이스케이프가 포함되어 있어 안전을 위해 코드 정리를 건너뜁니다.';
   return '';
 }
 
 export function formatJava(source, tabSize = 4, language = 'java') {
   if (formatSafetyReason(source, language)) return source;
-  if (/\\u+[0-9a-f]{4}/i.test(source)) return source;
   const normalized = source.replace(/\r\n?/g, '\n');
   const size = tabSize === 2 || tabSize === 8 ? tabSize : 4;
   const breaks = initializerBreaks(normalized);

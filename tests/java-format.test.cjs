@@ -219,3 +219,15 @@ test('C# 축자·보간·raw 문자열은 안전하지 않은 포매팅을 건�
   assert.match(formatted, /\r\n    int x = 1;/);
   assert.equal(/(?<!\r)\n/.test(formatted), false);
 });
+
+
+test('C/C++ raw strings and line splices are not changed by the classroom formatter', async () => {
+  const { formatJava, formatSafetyReason } = await import('../src/shared/java-format.mjs');
+  const raw = 'auto value = R"tag(line one\n"quoted" { braces }\n)tag";';
+  const macro = '#define SUM(a,b) \\' + '\n ((a)+(b))\n';
+  for (const [language, source] of [['cpp', raw], ['c', macro], ['cpp', macro]]) {
+    assert.ok(formatSafetyReason(source, language));
+    assert.equal(formatJava(source, 4, language), source);
+  }
+  assert.equal(formatSafetyReason('int a=1;', 'c'), '');
+});
