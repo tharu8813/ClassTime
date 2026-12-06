@@ -806,3 +806,87 @@ test('실제 연결 테스트는 등록한 모델에 최소 구조화 요청만 
   assert.equal(Object.hasOwn(result, 'apiKey'), false);
   await assert.rejects(service.testConnection({ provider: 'groq' }), /로그인하지 않았습니다/);
 });
+
+test('student relationship annotations are reviewed atomically and cannot write code', async () => {
+  const file = 'Main.java';
+  const item = { problem: codeProblem, files: [{ path: file, content: 'int count = 0;\ncount++;' }] };
+  const annotations = [
+    { kind: 'relation', file, startLine: 1, endLine: 1, text: 'count', note: '변수 선언' },
+    { kind: 'relation', file, startLine: 2, endLine: 2, text: 'count', note: '변수 사용' }
+  ];
+  const response = { json: { reply: '변수의 선언과 사용을 비교해 보세요.', annotations,
+    comments: [{ location: { file, startLine: 1, endLine: 1, startColumn: 1, endColumn: 4 }, text: '허용되지 않은 주석' }] } };
+  const { service, reviews } = scriptedService([response]);
+  const result = await tutorAsk(service, { item, history: [], question: '@연결 변수 관계를 보여줘' });
+  assert.equal(result.comments, undefined);
+  assert.deepEqual(result.highlights.map(x => [x.kind, x.note]), [['relation','1. 변수 선언'], ['relation','2. 변수 사용']]);
+  assert.equal(reviews.length, 1);
+  assert.match(reviews[0].request.messages[0].content, /변수 사용/);
+  const malformed = { json: { ...response.json, annotations: [annotations[0], { ...annotations[1], startLine: 99 }] } };
+  const bad = scriptedService([malformed, malformed, malformed]);
+  assert.equal((await tutorAsk(bad.service, { item, history: [], question: '@연결 변수 관계' })).notice, 'code-action-failed');
+  assert.equal(bad.reviews.length, 0);
+  const denied = scriptedService([response, response, response], Array.from({length:3}, () => ({json:{approved:false,reason:'정답'}})));
+  assert.equal((await tutorAsk(denied.service, { item, history: [], question: '@연결 변수 관계' })).highlights, undefined);
+  assert.equal(denied.reviews.length, 3);
+});
+
+test('progressive hints and checklist support repeated source anchors and independent review', async () => {
+  const file = 'Main.java', item = { problem: codeProblem, files: [{path:file,content:'int count = 0;'}] };
+  for (const [token, kind] of [['@힌트','hint'], ['@체크리스트','checklist']]) {
+    const annotations = ['변수의 역할 확인', '초기값이 사용되는 위치 확인'].map(note => ({kind,file,startLine:1,endLine:1,text:'count',note}));
+    const {service,reviews} = scriptedService([{json:{reply:'차례대로 살펴보세요.',annotations}}]);
+    const result = await tutorAsk(service,{item,history:[],question:token+' 변수 이해'});
+    assert.equal(result.highlights.length,2);
+    assert.equal(result.highlights[0].groupId,result.highlights[1].groupId);
+    assert.deepEqual(result.highlights.map(x=>x.order),[0,1]);
+    assert.match(reviews[0].request.messages[0].content,/초기값이 사용되는 위치 확인/);
+    if (kind === 'hint') assert.equal(result.reply, '단계별 힌트를 준비했어요. 하나씩 확인하며 스스로 생각해 보세요.');
+  }
+});
+
+test('variable visualization uses host-computed values and sends them for independent review', async () => {
+  const file = 'Main.java';
+  const item = { problem: codeProblem, settings: {language:'java'}, files: [{path:file,content:'int a = 2;\na += 3;'}] };
+  const proposal = {kind:'trace',file,startLine:1,endLine:2,text:'',note:'계산 과정을 확인해 보세요.'};
+  const {service,reviews} = scriptedService([{json:{reply:'변수의 값을 확인하세요.',annotations:[proposal]}}]);
+  const result = await tutorAsk(service,{item,history:[],question:'@변수 값 변화'});
+  assert.deepEqual(result.highlights.map(x=>x.values),[{a:2},{a:5}]);
+  assert.match(result.reply,/실제 프로그램 실행값은 아닙니다/);
+  const candidate = JSON.parse(reviews[0].request.messages[0].content).candidate;
+  assert.equal(candidate.highlights[1].values.a,5);
+  const unsupported = {...item,files:[{path:file,content:'int a = 2;\na = f();'}]};
+  const invalid = scriptedService([{json:{reply:'현재 범위를 확인해 주세요.',annotations:[proposal]}}]);
+  const fallback = await tutorAsk(invalid.service,{item:unsupported,history:[],question:'@변수 값 변화'});
+  assert.equal(fallback.highlights,undefined);
+  assert.match(fallback.reply,/지원되는 정수 계산 범위/);
+});
+
+
+
+test('compare uses actual previous source and refuses a student-excluded selection',async()=>{
+  const file='Main.java',item={problem:codeProblem,files:[{path:file,content:'int n = 2;\nint m = n;'}],previousFiles:[{path:file,content:'int n = 1;\nint m = n;'}]};
+  const annotations=[{kind:'compare',file,startLine:1,endLine:1,text:'',note:'변경된 코드를 확인해 보세요.'}];
+  const reply={json:{reply:'코드 비교',annotations}};
+  const {service,reviews}=scriptedService([reply]);
+  const result=await tutorAsk(service,{item,history:[],question:'@비교 변경 내용'});
+  assert.equal(result.highlights[0].before,'int n = 1;');
+  assert.equal(result.highlights[0].source,'int n = 2;');
+  assert.match(reviews[0].request.messages[0].content,/int n = 1;/);
+  const masked=scriptedService([reply]);
+  const fallback=await tutorAsk(masked.service,{item:{...item,codeSelection:{file,start:0,end:3,excluded:true}},history:[],question:'@비교 변경 내용'});
+  assert.equal(fallback.highlights,undefined);
+  assert.doesNotMatch(JSON.stringify(masked.reviews),/int n = 1;/);
+});
+
+test('combined student skill groups above eight annotations remain complete and independently reviewed',async()=>{
+  const file='Main.java',item={problem:codeProblem,files:[{path:file,content:'int count = 0;'}]};
+  const annotation=(kind,note)=>({kind,file,startLine:1,endLine:1,text:'count',note});
+  const annotations=[...Array.from({length:6},(_,i)=>annotation('checklist','확인할 항목 '+(i+1))),
+    annotation('hint','먼저 초기값의 역할을 생각하세요.'),annotation('hint','변수가 사용되는 위치를 확인하세요.'),annotation('focus','변수 선언에 집중해 보세요.')];
+  const {service,reviews}=scriptedService([{json:{reply:'학습 자료를 확인해 보세요.',annotations}}]);
+  const result=await tutorAsk(service,{item,history:[],question:'@체크리스트 @힌트 @집중 확인'});
+  assert.equal(result.highlights.length,9);
+  assert.equal(result.highlights.filter(x=>x.kind==='focus').length,1);
+  assert.equal(JSON.parse(reviews[0].request.messages[0].content).candidate.highlights.length,9);
+});

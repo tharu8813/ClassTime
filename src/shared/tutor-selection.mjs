@@ -1,5 +1,6 @@
 import { el } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
+import { ANNOTATION_TOOLS } from '../../core/ai/tutor-tools.cjs';
 
 const mix = (a, b, t) => a + (b - a) * t;
 const ease = t => t * t * (3 - 2 * t);
@@ -13,6 +14,47 @@ function trackTutorSelection(editor, monaco, entry) {
     editorSelections.set(editor, state);
   }
   state.entries.add(entry);
+  function paintExtras() {
+    const model = editor.getModel?.() ?? entry.model;
+    const active = [...state.entries].filter(item => item.model === model && item.span());
+    const connected = active.filter(item => item.groupId && item.kind === 'relation');
+    if (!connected.length || !document.createElementNS) { state.lines?.remove(); state.lines = null; return; }
+    const box = editor.getDomNode()?.getBoundingClientRect();
+    if (!box || !box.width || !box.height) { state.lines?.remove(); state.lines = null; return; }
+    const groups = new Map();
+    for (const item of connected) {
+      const list = groups.get(item.groupId) || []; list.push(item); groups.set(item.groupId, list);
+    }
+    const edges = [];
+    const point = item => {
+      const p = editor.getScrolledVisiblePosition(model.getPositionAt(item.range().start));
+      if (!p || p.top < 0 || p.top + p.height > box.height || p.left < 0 || p.left >= box.width) return null;
+      return { x: p.left, y: p.top + p.height / 2 };
+    };
+    for (const list of groups.values()) {
+      list.sort((a, b) => a.order - b.order);
+      for (let i = 1; i < list.length; i++) {
+        if (list[i].order !== list[i-1].order + 1) continue;
+        const a = point(list[i-1]), b = point(list[i]);
+        if (a && b) edges.push({ a, b, kind: list[i].kind });
+      }
+    }
+    if (!edges.length) { state.lines?.remove(); state.lines = null; return; }
+    const ns = 'http://www.w3.org/2000/svg';
+    if (!state.lines) { state.lines = document.createElementNS(ns, 'svg'); state.lines.setAttribute('class', 'clio-relation-lines'); state.lines.setAttribute('aria-hidden', 'true'); document.body.append(state.lines); }
+    Object.assign(state.lines.style, { left: box.left + 'px', top: box.top + 'px', width: box.width + 'px', height: box.height + 'px' });
+    state.lines.setAttribute('viewBox', `0 0 ${box.width} ${box.height}`);
+    state.lines.replaceChildren(...edges.flatMap(({ a, b, kind }) => {
+      const path = document.createElementNS(ns, 'path');
+      const x = Math.min(box.width - 12, Math.max(a.x,b.x)+32);
+      const d = `M ${a.x} ${a.y} C ${x} ${a.y}, ${x} ${b.y}, ${b.x} ${b.y}`;
+      path.setAttribute('d',d);
+      path.setAttribute('class','clio-edge-'+kind);
+      const halo=document.createElementNS(ns,'path'); halo.setAttribute('d',d); halo.setAttribute('class','clio-edge-halo');
+      const endpoint=document.createElementNS(ns,'circle'); endpoint.setAttribute('cx',String(b.x)); endpoint.setAttribute('cy',String(b.y)); endpoint.setAttribute('r','3'); endpoint.setAttribute('class','clio-edge-endpoint');
+      return [halo,path,endpoint];
+    }));
+  }
   function paint() {
     const model = editor.getModel?.() ?? entry.model;
     const spans = [...state.entries].filter(item => item.model === model).map(item => item.span()).filter(Boolean)
@@ -25,20 +67,37 @@ function trackTutorSelection(editor, monaco, entry) {
         if (span.style.includes('is-landed')) previous.style = span.style;
       } else merged.push(span);
     }
-    if (!merged.length) { state.decoration.clear(); return; }
-    state.decoration.set(merged.map(({ start, end, style }) => ({
+    if (!merged.length) { state.decoration.clear(); paintExtras(); return; }
+    const decorations = merged.map(({ start, end, style }) => ({
       range: monaco.Range.fromPositions(model.getPositionAt(start), model.getPositionAt(end)),
       options: { className: style, stickiness: monaco.editor.TrackedRangeStickiness?.NeverGrowsWhenTypingAtEdges }
-    })));
+    }));
+    for (const item of state.entries) {
+      if (item.model !== model || item.kind || !item.span() || !item.note) continue;
+      const { start, end } = item.range();
+      const safe = item.note.replace(/[\\`*_{}\[\]()#+.!<>|~]/g, char => '\\' + char);
+      decorations.push({ range: monaco.Range.fromPositions(model.getPositionAt(start), model.getPositionAt(end)),
+        options: { hoverMessage: { value: safe, isTrusted: false, supportHtml: false }, stickiness: monaco.editor.TrackedRangeStickiness?.NeverGrowsWhenTypingAtEdges } });
+    }
+    const focused = [...state.entries].filter(item => item.model === model && item.kind === 'focus' && item.span()).at(-1);
+    if (focused && model.getLineCount && model.getLineMaxColumn) {
+      const start = model.getPositionAt(focused.range().start).lineNumber;
+      const end = model.getPositionAt(focused.range().end).lineNumber;
+      for (const [first, last] of [[1, start - 1], [end + 1, model.getLineCount()]]) {
+        if (first <= last) decorations.push({ range: new monaco.Range(first, 1, last, model.getLineMaxColumn(last)), options: { inlineClassName: 'clio-focus-dim' } });
+      }
+    }
+    state.decoration.set(decorations);
+    paintExtras();
   }
   function duplicates() {
     const range = entry.range();
     return [...state.entries].filter(item => {
       const other = item.range();
-      return item.model === entry.model && other.start === range.start && other.end === range.end;
+      return item.model === entry.model && item.kind === entry.kind && item.groupId === entry.groupId && other.start === range.start && other.end === range.end;
     });
   }
-  return { paint, isPrimary: () => duplicates()[0] === entry,
+  return { paint, paintExtras, isPrimary: () => duplicates()[0] === entry,
     dismiss() { for (const item of duplicates()) item.dismiss(); }, remove() {
     state.entries.delete(entry);
     paint();
@@ -154,17 +213,39 @@ function createTutorCursor(skip = false) {
 
 export function createTutorWorkBatch(getOrigin) {
   const motion = createTutorCursor();
-  let timer, resolve, cancelled = false;
+  let timer, resolve, cancelled = false, finishing = false;
+  const cancellation = new Set();
   const done = new Promise(complete => { resolve = complete; });
   function cancel() {
     if (cancelled) return;
     cancelled = true;
     clearTimeout(timer);
     motion.remove();
+    for (const listener of [...cancellation]) { try { listener(); } catch { /* settle remaining work */ } }
+    cancellation.clear();
     resolve();
   }
-  return { motion, cancel, finish() {
-    if (cancelled) return done;
+  function visit(getTarget) {
+    if (cancelled || finishing) return Promise.resolve(false);
+    if (motion.reducedMotion) return Promise.resolve(!!getTarget());
+    const target=getTarget(), from=motion.point || getOrigin?.();
+    if (!target) return Promise.resolve(false);
+    const arrived=new Promise(resolve=>{
+      const finish=()=>{motion.stop();const current=getTarget();if(current){motion.place(current);motion.press();}motion.say('');resolve(!!current);};
+      motion.say('코드 위치로 이동 중');
+      if(!from){finish();return;}
+      motion.place(from);
+      motion.animate(Math.min(650,300+Math.hypot(target.x-from.x,target.y-from.y)*.35),
+        progress=>motion.fly(from,getTarget()||target,progress),finish);
+    });
+    return Promise.race([arrived,done.then(()=>false)]);
+  }
+  return { motion, cancel, visit, get cancelled() { return cancelled; }, onCancel(listener) {
+    if (cancelled) { listener(); return () => {}; }
+    cancellation.add(listener); return () => cancellation.delete(listener);
+  }, finish() {
+    if (cancelled || finishing) return done;
+    finishing = true;
     const from = motion.point;
     if (!from || motion.reducedMotion) { cancel(); return done; }
     motion.say('작업 완료');
@@ -179,18 +260,22 @@ export function createTutorWorkBatch(getOrigin) {
 }
 
 export function showTutorSelection(editor, monaco, model, range, getOrigin, initialPoint = null, note = '', onClose = () => {}, onFinish = () => {}, {
-  restore = false, batch, noteOffset, noteSize, onRangeChange = () => {}, onNoteMove = () => {}, onNoteResize = () => {}, onNoteClose = () => {}
+  restore = false, batch, kind, groupId, order, noteOffset, noteSize, onRangeChange = () => {}, onNoteMove = () => {}, onNoteResize = () => {}, onNoteClose = () => {}
 } = {}) {
   let start = model.getOffsetAt(range.getStartPosition());
   let end = model.getOffsetAt(range.getEndPosition());
   const motion = batch?.motion || createTutorCursor(restore);
   const { cursor, reducedMotion, place, fly, animate } = motion;
-  let phase = 'approach', selectedTo = -1, cleared = false, selectionStyle = 'clio-code-selection';
+  const skill = ANNOTATION_TOOLS.find(tool => tool.id === kind);
+  const baseStyle = 'clio-code-selection' + (skill ? ` clio-skill-${skill.id}` : '');
+  let phase = 'approach', selectedTo = -1, cleared = false, selectionStyle = baseStyle;
   const selection = trackTutorSelection(editor, monaco, {
-    model, range: () => ({ start, end }), dismiss: dispose,
+    model, kind, groupId, order, get note() { return note; }, range: () => ({ start, end }), dismiss: dispose,
     span: () => selectedTo > start ? { start, end: selectedTo, style: selectionStyle } : null
   });
-  let returnTimer, landTimer, popup;
+  let returnTimer, landTimer, popup, unsubscribeCancel;
+  let completed = false;
+  function complete(success) { if (completed) return; completed = true; unsubscribeCancel?.(); onFinish(success); }
   const close = el('button', 'clio-clear-selection');
   close.append(svgIcon('close'));
   close.type = 'button';
@@ -210,10 +295,10 @@ export function showTutorSelection(editor, monaco, model, range, getOrigin, init
 
   /** The highlight flashes once when the drag lets go, then settles into the normal colour. */
   function landSelection() {
-    if (reducedMotion || restore) { paintSelection(end, 'clio-code-selection'); return; }
-    paintSelection(end, 'clio-code-selection is-landed');
+    if (reducedMotion || restore) { paintSelection(end, baseStyle); return; }
+    paintSelection(end, baseStyle + ' is-landed');
     clearTimeout(landTimer);
-    landTimer = setTimeout(() => paintSelection(end, 'clio-code-selection'), 900);
+    landTimer = setTimeout(() => paintSelection(end, baseStyle), 900);
   }
 
   function editorPoint(offset) {
@@ -241,7 +326,7 @@ export function showTutorSelection(editor, monaco, model, range, getOrigin, init
   function openNote(onFinish) {
     return showTutorNote(note, noteAnchor, motion, onFinish, {
       placeNote: (anchor, width, height, panel, previous) => findNoteSpace(editor, model, anchor, width, height, panel, previous),
-      noteOffset, noteSize, onNoteMove, onNoteResize, onNoteClose
+      noteOffset, noteSize, onNoteMove, onNoteResize, onNoteClose: () => { note = ''; selection.paint(); onNoteClose(); }, skill
     });
   }
 
@@ -266,14 +351,14 @@ export function showTutorSelection(editor, monaco, model, range, getOrigin, init
       return;
     }
     phase = 'noting';
-    motion.say('메모 남기는 중');
+    motion.say(skill ? `${skill.label} 작성 중` : '메모 남기는 중');
     popup = openNote(() => { motion.say(''); waitToReturn(); });
   }
 
   function waitToReturn() {
     if (cleared) return;
     motion.stop();
-    if (batch) { phase = 'done'; onFinish(); }
+    if (batch) { phase = 'done'; complete(true); }
     else if (reducedMotion) returnToClio();
     else returnTimer = setTimeout(returnToClio, 1000);
   }
@@ -281,8 +366,8 @@ export function showTutorSelection(editor, monaco, model, range, getOrigin, init
   function drag() {
     phase = 'dragging';
     motion.press();
-    motion.say('코드 강조하는 중');
-    selectionStyle = 'clio-code-selection is-live';
+    motion.say(skill ? `${skill.label} 위치 표시 중` : '코드 강조하는 중');
+    selectionStyle = baseStyle + ' is-live';
     cursor.classList.add('is-dragging');
     animate(Math.min(1250, 500 + (end - start) * 3 + (range.endLineNumber - range.startLineNumber) * 75), (progress, elapsed) => {
       const offset = mix(start, end, ease(progress));
@@ -310,7 +395,7 @@ export function showTutorSelection(editor, monaco, model, range, getOrigin, init
     function finish() {
       motion.remove();
       phase = 'done';
-      onFinish();
+      complete(true);
     }
     if (reducedMotion || !active() || !from || !getOrigin?.()) { finish(); return; }
     animate(460, progress => fly(from, getOrigin?.() || from, progress, Math.min(1, (1 - progress) * 4)), finish, { vignette: false });
@@ -355,6 +440,7 @@ export function showTutorSelection(editor, monaco, model, range, getOrigin, init
     followEnd();
     placeClose();
     popup?.update();
+    selection.paintExtras();
   }
   const scrolled = editor.onDidScrollChange(updateOverlay);
   const layout = editor.onDidLayoutChange(updateOverlay);
@@ -362,10 +448,12 @@ export function showTutorSelection(editor, monaco, model, range, getOrigin, init
   const switched = editor.onDidChangeModel?.(() => {
     close.hidden = true;
     if (active()) selection.paint();
-    else if (phase === 'approach' || phase === 'dragging') finishDrag();
+    else if (phase === 'approach' || phase === 'dragging' || phase === 'noting') { dispose(); return; }
+    else selection.paint();
     updateOverlay();
   });
 
+  if (batch) unsubscribeCancel = batch.onCancel?.(() => { if (phase !== 'done') dispose(); });
   if (restore) {
     phase = 'done';
     paintSelection();
@@ -395,7 +483,8 @@ export function showTutorSelection(editor, monaco, model, range, getOrigin, init
     selection.remove();
     close.remove();
     popup?.remove();
-    if (phase !== 'done') onFinish();
+    if (phase !== 'done') complete(false);
+    unsubscribeCancel?.();
     onClose();
   }
   return dispose;
@@ -456,7 +545,7 @@ function findNoteSpace(editor, model, anchor, width, height, panel, previous) {
   return best;
 }
 
-function showTutorNote(value, getAnchor, motion, onFinish, { placeNote, noteOffset, noteSize, onNoteMove, onNoteResize, onNoteClose }) {
+function showTutorNote(value, getAnchor, motion, onFinish, { placeNote, noteOffset, noteSize, onNoteMove, onNoteResize, onNoteClose, skill }) {
   const panel = el('div', 'clio-code-note');
   const header = el('div', 'clio-code-note-header');
   const close = el('button');
@@ -468,6 +557,10 @@ function showTutorNote(value, getAnchor, motion, onFinish, { placeNote, noteOffs
   const caret = el('span', 'clio-code-note-caret');
   text.append(content, caret);
   const line = el('div', 'clio-code-note-line');
+  if (skill) {
+    panel.classList.add(`clio-skill-${skill.id}`);
+    header.append(el('span', 'clio-skill-note-title', skill.label));
+  }
   header.append(close);
   panel.append(header, text);
   if (noteSize) {

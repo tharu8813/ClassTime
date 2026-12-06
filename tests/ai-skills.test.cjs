@@ -233,3 +233,36 @@ test('teacher library context exposes metadata only when settings are included',
   assert.doesNotMatch(shown, /DO_NOT_SEND_BINARY/);
   assert.doesNotMatch(agent.systemPrompt(w, null, 'ask', { sections: ['description'] }), /helper\.jar/);
 });
+
+test('new student skill mentions and scoped annotation schema', () => {
+  const { parseToolMentions, toolMentionQuery, ANNOTATION_TOOLS } = require('../core/ai/tutor-tools.cjs');
+  const { studentSchema, studentProposed } = require('../core/ai/tool-registry.cjs');
+  const ids = ANNOTATION_TOOLS.map(tool => tool.id);
+  assert.deepEqual(parseToolMentions('@하이라이트+메모 @연결 @집중 @힌트 @체크리스트 @변수 @오류추적 @비교'), ['note', ...ids]);
+  assert.equal(toolMentionQuery('@연', 2).items[0].id, 'relation');
+  assert.equal(ANNOTATION_TOOLS.length, 7);
+  assert.equal(parseToolMentions('@진단 @흐름 @질문 @북마크 @구조 @개념 @이해도 @복습 @연습').length, 0);
+  for (const id of ['diagnosis','flow','question','bookmark','structure','concept','understanding','review','practice']) assert.equal(createSession('student').load(['code-' + id]).added.length, 0);
+  assert.equal(parseToolMentions('메일@연결').length, 0);
+  assert.equal(require('../core/ai/tutor-tools.cjs').TOOL_MENTIONS.length, 10);
+  assert.deepEqual(studentProposed({ annotations: [{kind:'diagnosis'},{kind:'flow'},{kind:'practice'}] }), []);
+  const session = createSession('student');
+  assert.equal(session.load(ids.map(id => 'code-' + id)).added.length, ids.length);
+  assert.deepEqual(studentSchema(guard.CODE_REPLY_SCHEMA, session, ['relation']).properties.annotations.items.properties.kind.enum, ['relation']);
+  assert.equal(studentSchema(guard.CODE_REPLY_SCHEMA, session, ['highlight']).properties.annotations, undefined);
+  assert.deepEqual(studentProposed({ annotations: [{ kind: 'relation' }, { kind: 'unknown' }] }), ['relation']);
+  assert.equal(createSession('teacher').load(['code-relation']).added.length, 0);
+  assert.equal(createSession('student', { canFocus: false }).load(['code-relation']).added.length, 0);
+});
+
+test('all ten student tools can be loaded within the existing token budget',()=>{
+  const {TOOL_MENTIONS}=require('../core/ai/tutor-tools.cjs');
+  const {STUDENT}=require('../core/ai/tool-registry.cjs');
+  const session=createSession('student');
+  const ids=TOOL_MENTIONS.map(tool=>STUDENT[tool.id]);
+  assert.equal(ids.every(Boolean),true);
+  const result=session.load(ids);
+  assert.deepEqual(result.rejected,[]);
+  assert.equal(ids.every(id=>session.has(id)),true);
+  assert.equal(session.usage().estimatedTokens<=session.usage().budget,true);
+});

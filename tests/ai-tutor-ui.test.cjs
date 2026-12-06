@@ -379,17 +379,26 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
 
   const question = find(panel, node => node.className === 'aia-textarea');
   const toolMenu = find(panel, node => node.className === 'aia-mentions aia-tutor-tools');
-  assert.ok(find(panel, node => node.attributes['aria-label'] === 'Clio 코드 도구 선택'));
+  assert.ok(find(panel, node => node.attributes['aria-label'] === '클리오 AI 스킬 선택'));
   assert.ok(find(panel, node => node.className === 'aia-jump'));
   question.value = '';
-  find(panel, node => node.attributes['aria-label'] === 'Clio 코드 도구 선택').dispatchEvent(new Event('click'));
+  find(panel, node => node.attributes['aria-label'] === '클리오 AI 스킬 선택').dispatchEvent(new Event('click'));
   assert.equal(question.value, '@');
   question.dispatchEvent(new Event('input'));
   assert.equal(toolMenu.hidden, false);
   assert.match(textOf(toolMenu), /@주석.*@하이라이트.*@하이라이트\+메모/);
+  assert.match(textOf(toolMenu), /@연결.*@집중.*@힌트.*@체크리스트.*@변수.*@오류추적.*@비교/);
+  assert.doesNotMatch(textOf(toolMenu), /@진단|@흐름|@질문|@북마크|@구조|@개념|@이해도|@복습|@연습/);
   const noteRow = find(toolMenu, node => node.className === 'aia-mention-title' && node.textContent === '@하이라이트+메모');
   noteRow.parentElement.dispatchEvent(new Event('click'));
   assert.equal(question.value, '@하이라이트+메모 ');
+  assert.equal(toolMenu.hidden, true);
+  question.value = '@연';
+  question.dispatchEvent(new Event('input'));
+  const relationRow = find(toolMenu, node => node.className === 'aia-mention-title' && node.textContent === '@연결');
+  assert.ok(relationRow);
+  relationRow.parentElement.dispatchEvent(new Event('click'));
+  assert.equal(question.value, '@연결 ');
   assert.equal(toolMenu.hidden, true);
   question.value = '@주';
   question.dispatchEvent(new Event('input'));
@@ -449,6 +458,7 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
   const showCode = find(panel, node => node.textContent === `${focus.file} · ${focus.startLine}줄 보기`);
   assert.equal(showCode.parentElement.className, 'aia-turn-body');
   showCode.dispatchEvent(new Event('click'));
+  await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(focusCalls, [[focus, false], [focus, true]]);
 
   let releaseFlush;
@@ -465,6 +475,10 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(calls.filter(([channel]) => channel === 'ai:tutor-ask').length, 1);
   flushGate = null;
+  // Cancelling a new question must not invalidate the preceding answer's code link.
+  showCode.dispatchEvent(new Event('click'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(focusCalls, [[focus,false],[focus,true],[focus,true]]);
 
   const dismissSelection = find(selectionSummary, node => node.attributes['aria-label'] === '선택한 코드 제외');
   dismissSelection.dispatchEvent(new Event('click'));
@@ -474,7 +488,7 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
   question.value = '이 부분에 설명 주석을 남겨 줘';
   send.dispatchEvent(new Event('click'));
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(focusCalls.length, 3);
+  assert.equal(focusCalls.length, 4);
   assert.deepEqual(commentCalls, [[comment, null]]);
   assert.match(textOf(panel), /설명 주석 1개를 추가했어요/);
   const workLog = [...panel.querySelectorAll('.clio-worklog')].at(-1);
@@ -561,4 +575,102 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
   const nextDay = await reopenAs('student-a');
   assert.equal(nextDay.notice.hidden, false);
   nextDay.next.detach();
+});
+
+test('study cards reveal hints only on demand and track checklist independently', async t => {
+  const original = global.document;
+  t.after(() => { global.document = original; });
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag) };
+  const { createTutorStudyCard } = await import('../src/shared/ai-tutor.mjs');
+  const items = [{note:'첫 단계',file:'Main.java'},{note:'숨은 두 번째',file:'Main.java'}];
+  const visited = [];
+  const visit = async focus => { visited.push(focus); return true; };
+  const hints = createTutorStudyCard('hint', items, visit);
+  const next = find(hints, node => node.tag === 'button');
+  assert.doesNotMatch(textOf(hints), /첫 단계|숨은 두 번째/);
+  next.dispatchEvent(new Event('click'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(textOf(hints), /첫 단계/);
+  assert.doesNotMatch(textOf(hints), /숨은 두 번째/);
+  assert.equal(visited.length, 1);
+  next.dispatchEvent(new Event('click'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(textOf(hints), /숨은 두 번째/);
+  assert.equal(next.disabled, true);
+  assert.equal(visited.length, 2);
+  const checklist = createTutorStudyCard('checklist', items, visit);
+  const check = find(checklist, node => node.tag === 'input');
+  check.checked = true; check.dispatchEvent(new Event('change')); check.dispatchEvent(new Event('change'));
+  assert.match(textOf(checklist), /1\/2/);
+  check.checked = false; check.dispatchEvent(new Event('change'));
+  assert.match(textOf(checklist), /0\/2/);
+  assert.equal(visited.length, 2);
+});
+
+test('study card progress restores without replaying editor actions',async t=>{
+  const original=global.document, storage=Object.getOwnPropertyDescriptor(global,'localStorage');
+  t.after(()=>{global.document=original; if(storage) Object.defineProperty(global,'localStorage',storage); else delete global.localStorage;});
+  global.document={createElement:tag=>new Element(tag)};
+  const store=new Map(); Object.defineProperty(global,'localStorage',{configurable:true,value:{getItem:key=>store.get(key),setItem:(key,value)=>store.set(key,value)}});
+  const {createTutorStudyCard}=await import('../src/shared/ai-tutor.mjs');
+  const items=[{groupId:'00000000-0000-4000-8000-000000000099',note:'첫 힌트'},{groupId:'00000000-0000-4000-8000-000000000099',note:'둘째 힌트'}];
+  let visits=0;
+  const visit=async()=>{visits++;return true;};
+  const card=createTutorStudyCard('hint',items,visit);
+  find(card,node=>node.tag==='button').dispatchEvent(new Event('click'));
+  await new Promise(resolve=>setImmediate(resolve));
+  const restored=createTutorStudyCard('hint',items,visit);
+  assert.match(textOf(restored),/첫 힌트/);
+  assert.doesNotMatch(textOf(restored),/둘째 힌트/);
+  assert.equal(visits,1);
+});
+
+test('Clio display manager confirms bulk deletion and toggles only selected displays',async t=>{
+  const original=global.document;
+  t.after(()=>{global.document=original;});
+  global.document={createElement:tag=>new Element(tag)};
+  const {createTutorHintManager}=await import('../src/shared/ai-tutor.mjs');
+  let items=[{id:1,file:'Main.java',startLine:2,endLine:2,kind:'note',note:'메모',hidden:false},{id:2,file:'Other.java',startLine:1,endLine:1,kind:'highlight',note:'',hidden:false}];
+  const calls=[];
+  const view=createTutorHintManager({getItems:()=>items,onClose:()=>{},onAction:async(action,id)=>{
+    calls.push([action,id]);
+    if(action==='hide')items=items.map(item=>item.id===id?{...item,hidden:true}:item);
+    if(action==='clear')items=[];
+    return true;
+  }});
+  const click=label=>find(view.element,node=>node.tag==='button'&&node.textContent===label).dispatchEvent(new Event('click'));
+  click('숨기기');await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(calls,[['hide',1]]);
+  assert.match(textOf(view.element),/숨김/);
+  click('전체 삭제');assert.equal(calls.length,1);
+  click('전체 삭제 확인');await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(calls,[['hide',1],['clear',undefined]]);
+  assert.match(textOf(view.element),/코드 표시 0개/);
+});
+
+test('relation group preserves order and offers navigation across files',async t=>{
+  const original=global.document;
+  t.after(()=>{global.document=original;});
+  global.document={createElement:tag=>new Element(tag)};
+  const {createTutorRelationGroup}=await import('../src/shared/ai-tutor.mjs');
+  const a=new Element('button'),b=new Element('button');a.textContent='A 보기';b.textContent='B 보기';
+  let visits=0;b.addEventListener('click',()=>visits++);
+  const card=createTutorRelationGroup([{focus:{file:'B.java',startLine:3,order:1,note:'사용'},show:b},{focus:{file:'A.java',startLine:1,order:0,note:'선언'},show:a}]);
+  assert.match(textOf(card),/2개 위치 · 2개 파일/);
+  assert.match(textOf(card),/1\. A\.java:1.*다른 파일.*2\. B\.java:3/);
+  b.dispatchEvent(new Event('click'));assert.equal(visits,1);
+});
+
+test('comparison cards show deleted code without presenting adjacent anchor as replacement',async t=>{
+  const original=global.document;t.after(()=>{global.document=original;});
+  global.document={createElement:tag=>new Element(tag)};
+  const {createTutorVisualCard}=await import('../src/shared/ai-tutor.mjs');
+  const item={file:'Main.java',startLine:3,source:'neighbor()',before:'removed()',after:'',changeType:'delete',oldLine:3,newLine:3,note:'삭제 위치'};
+  const visits=[];
+  const card=createTutorVisualCard('compare',[item],async x=>{visits.push(x);return true;});
+  assert.match(textOf(card),/removed\(\).*삭제됨/);
+  assert.doesNotMatch(textOf(card),/neighbor\(\)/);
+  find(card,x=>x.textContent==='인접 코드 보기').dispatchEvent(new Event('click'));
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(visits,[item]);
 });

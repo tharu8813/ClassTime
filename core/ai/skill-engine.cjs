@@ -25,6 +25,13 @@ const CATALOG = Object.freeze([
     "role": "student",
     "description": "편집 가능한 코드에 설명 주석 작성"
   },
+  {"id":"code-relation","role":"student","description":"코드 관계, 구조 및 개념적 실행 흐름을 연결합니다."},
+  {"id":"code-focus","role":"student","description":"관련 코드만 강조하고 나머지를 흐리게 표시합니다."},
+  {"id":"code-hint","role":"student","description":"코드에 연결된 힌트를 한 단계씩 확인합니다."},
+  {"id":"code-checklist","role":"student","description":"코드 위치와 연결된 자기 점검 목록을 만듭니다."},
+  {"id":"code-trace","role":"student","description":"간단한 정수 코드의 단계별 계산을 시각화합니다."},
+  {"id":"code-error-trace","role":"student","description":"현재 진단 메시지와 관련 코드 위치를 연결합니다."},
+  {"id":"code-compare","role":"student","description":"직전 질문 이후 바뀐 코드의 실제 차이를 확인합니다."},
   {
     "id": "workspace-management",
     "role": "teacher",
@@ -100,7 +107,7 @@ const CATALOG = Object.freeze([
     "quickOnly": true
   }
 ].map(Object.freeze));
-const MAX_SKILLS = 8;
+const MAX_SKILLS = 11; // ten student tools plus the common learning guide; token budget still applies
 const MAX_SKILL_TOKENS = 12000;
 const section = (id, spec) => '[Clio Skill: ' + id + ']\n' + spec.body;
 const skillTokens = entries => estimateTokens([...entries].map(([id, spec]) => section(id, spec)).join('\n\n'));

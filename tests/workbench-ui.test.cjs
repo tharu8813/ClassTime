@@ -560,7 +560,7 @@ test('다른 파일의 Clio 힌트가 적용되고 같은 학생과 문제에서
   const create = monaco.editor.create, createModel = monaco.editor.createModel;
   const disposable = { dispose() {} };
   monaco.editor.create = () => Object.assign(create(), {
-    createDecorationsCollection: () => ({ set: ranges => highlights.push(...ranges), clear() {} }),
+    createDecorationsCollection: () => ({ set: ranges => highlights.push(...ranges.filter(range => range.options?.className)), clear() {} }),
     getDomNode: () => ({ getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 500 }) }),
     getScrolledVisiblePosition: p => ({ top: 10, left: p.column * 8, height: 20 }),
     revealRangeInCenterIfOutsideViewport() {}, onDidChangeCursorSelection: () => disposable, onDidLayoutChange: () => disposable
@@ -588,12 +588,21 @@ test('다른 파일의 Clio 힌트가 적용되고 같은 학생과 문제에서
   assert.equal(workbench.editor.getModel().getValue(), files[1].content);
   assert.equal(helperTab.classList.contains('has-clio-hint'), false);
   assert.deepEqual(highlights[0].range, new Range(1, 7, 1, 13));
+  const managed = workbench.listTutorHints()[0];
+  assert.equal(managed.file, 'Helper.java');
+  assert.equal(managed.hidden, false);
+  assert.equal(workbench.manageTutorHints('hide',managed.id),true);
+  assert.equal(workbench.listTutorHints()[0].hidden,true);
+  assert.equal(workbench.manageTutorHints('show',managed.id),true);
+  assert.equal(workbench.listTutorHints()[0].hidden,false);
+  assert.equal(files[1].content,'class Helper {}');
+  const afterManage = highlights.length;
   workbench.dispose();
   workbench = make('student-B');
-  assert.equal(highlights.length, 1);
+  assert.equal(highlights.length, afterManage);
   workbench.dispose();
   workbench = make('student-A');
-  assert.equal(highlights.length, 2);
+  assert.equal(highlights.length, afterManage + 1);
   const note = document.body.children.find(node => node.className === 'clio-code-note');
   assert.equal(note.children[1].children[0].textContent, hint.note);
   assert.equal(note.style.left, '136px');
@@ -602,12 +611,12 @@ test('다른 파일의 Clio 힌트가 적용되고 같은 학생과 문제에서
   note.children[0].children[0].dispatchEvent(new Event('click'));
   workbench.dispose();
   workbench = make('student-A');
-  assert.equal(highlights.length, 3);
+  assert.equal(highlights.length, afterManage + 3);
   assert.equal(document.body.children.some(node => node.className === 'clio-code-note'), false);
   document.body.children.find(node => node.className === 'clio-clear-selection').dispatchEvent(new Event('click'));
   workbench.dispose();
   workbench = make('student-A');
-  assert.equal(highlights.length, 3);
+  assert.equal(highlights.length, afterManage + 3);
   const editorHost = new Element('main');
   workbench.dispose();
   workbench = make('student-A', editorHost);
@@ -670,6 +679,12 @@ test('승인된 Clio 주석은 한 번만 삽입되고 그 뒤에 밀린 줄의 
   t.after(() => workbench.dispose());
   const focus = { file: 'Main.java', startLine: 1, endLine: 1, startColumn: 7, endColumn: 11, source: 'Main' };
   const comment = { location: focus, text: '클래스 이름과 파일 이름을 비교해 보세요.' };
+  const cancelledBatch = workbench.beginTutorWork(() => null);
+  const cancelledComment = workbench.applyTutorComment(comment, null, undefined, cancelledBatch);
+  cancelledBatch.cancel();
+  assert.equal(await cancelledComment, null);
+  await cancelledBatch.finish();
+  assert.equal(actions.length, 0);
   const applying = workbench.applyTutorComment(comment, focus);
   assert.equal(workbench.editor.getModel().getValue(), 'class Main {}');
   const result = await applying;
@@ -939,4 +954,12 @@ test('compiler status separates errors and warnings and resolves the longest mat
   assert.equal(statuses.filter(item => item[0] === 'diagnostics').at(-1)[1], '오류 1개 · 경고 1개');
   bench.showDiagnostics([]);
   assert.equal(statuses.filter(item => item[0] === 'diagnostics').at(-1)[1], '오류 없음');
+});
+
+test('compact focus hides only unrelated lines and keeps two lines of context',async()=>{
+  const {compactFocusBounds}=await import('../src/shared/code-workbench.mjs');
+  assert.deepEqual(compactFocusBounds(30,10,12),{first:8,last:14,hidden:[[1,7],[15,30]]});
+  assert.deepEqual(compactFocusBounds(5,1,3),{first:1,last:5,hidden:[]});
+  assert.deepEqual(compactFocusBounds(10,9,10),{first:7,last:10,hidden:[[1,6]]});
+  assert.equal(compactFocusBounds(10,9,11),null);
 });

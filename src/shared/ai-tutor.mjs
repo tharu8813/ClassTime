@@ -4,7 +4,7 @@ import { svgIcon } from './icons.mjs';
 import { createAiModelPicker } from './ai-model-picker.mjs';
 import { createAiComposer, createAiComposerControls, createAiContextMeter, isAiComposition, insertAiMention, aiConnectionLabel, createAiFailure, createAiInputHint } from './ai-composer.mjs';
 import { createAiActivity, createAiDraft, createAiScrollFollower, paintStableMarkdown, createAiSkillView, createAiProblemDrafts, createAiHistoryPopup, renderAiMarkdown, aiMarkdownMenuActions, createAiAnnouncement } from './ai-response.mjs';
-import { toolMentionQuery } from '../../core/ai/tutor-tools.cjs';
+import { toolMentionQuery, TOOL_MENTIONS, ANNOTATION_TOOLS, STUDY_KINDS } from '../../core/ai/tutor-tools.cjs';
 import { renderMarkdown } from './markdown.mjs';
 const renderClioMarkdown = (host, text) => renderAiMarkdown(host, text, renderMarkdown);
 import { openAppSettings } from './app-settings.mjs';
@@ -23,8 +23,196 @@ const readPosition = () => {
   }
 };
 
+// Store only small progress flags, keyed by a host-generated card UUID, not student source or answers.
+const STUDY_PROGRESS_KEY = 'classtime.clio.study.progress.v1';
+function progressMap() {
+  try {
+    const raw = JSON.parse(globalThis.localStorage?.getItem(STUDY_PROGRESS_KEY) || '{}');
+    return Object.fromEntries(Object.entries(raw || {}).filter(([id,value]) => /^[a-f0-9-]{36}$/i.test(id) && Number.isFinite(value?.at) && value.at >= Date.now()-7*86400000 && value.at <= Date.now()+60000).sort((a,b)=>b[1].at-a[1].at).slice(0,199));
+  } catch { return {}; }
+}
+function readStudyProgress(id) {
+  const value = progressMap()[id];
+  return {shown:Number.isInteger(value?.shown) && value.shown>=0 && value.shown<=8 ? value.shown : 0,
+    checked:Array.isArray(value?.checked) ? value.checked.filter(n=>Number.isInteger(n)&&n>=0&&n<8) : []};
+}
+function saveStudyProgress(id, value) {
+  if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/i.test(id)) return;
+  try { globalThis.localStorage?.setItem(STUDY_PROGRESS_KEY,JSON.stringify({...progressMap(),[id]:{...value,at:Date.now()}})); } catch {}
+}
+
+// Plain text only: all items were independently reviewed by the trusted tutor.
+export function createTutorStudyCard(kind, items, visit) {
+  const card = el('section', 'clio-study-card');
+  const head = el('div', 'clio-study-head');
+  const count = el('span', 'clio-study-progress');
+  const list = el('div');
+  const status = el('div', 'clio-study-status');
+  status.setAttribute('role', 'status');
+  const hint = kind === 'hint';
+  const title = ANNOTATION_TOOLS.find(tool => tool.id === kind)?.label || '학습 체크리스트';
+  head.append(el('strong', '', title), count);
+  card.append(head, list, status);
+  const groupId = items[0]?.groupId;
+  const saved = readStudyProgress(groupId);
+  let shown = hint ? Math.min(items.length, saved.shown || 0) : 0, working = false;
+  const checked = new Set((saved.checked || []).filter(index => index < items.length));
+  const update = () => { count.textContent = `${hint ? shown : checked.size}/${items.length}`; saveStudyProgress(groupId, {shown,checked:[...checked]}); };
+  function row(focus, index) {
+    const node = el('div', 'clio-study-row');
+    if (!hint) {
+      const check = el('input'); check.type = 'checkbox'; check.setAttribute('aria-label', focus.note);
+      check.checked = checked.has(index);
+      check.addEventListener('change', () => { if (check.checked) checked.add(index); else checked.delete(index); update(); });
+      node.append(check);
+    }
+    const locate = el('button', '', '코드 보기'); locate.type = 'button';
+    locate.addEventListener('click', async () => {
+      if (working) return;
+      working = true; locate.disabled = true;
+      try { status.textContent = await visit(focus) ? '' : '현재 코드 위치를 표시할 수 없어요.'; }
+      catch { status.textContent = '코드 위치를 표시하지 못했어요.'; }
+      finally { working = false; locate.disabled = false; }
+    });
+    node.append(el('span', '', hint ? `${index + 1}. ${focus.note}` : focus.note), locate);
+    list.append(node);
+  }
+  if (hint) {
+    for (let i=0;i<shown;i++) row(items[i],i);
+    const next = el('button', '', shown === 0 ? '첫 번째 힌트 보기' : shown === items.length ? '모든 힌트를 확인했습니다' : '다음 힌트 보기'); next.type = 'button'; next.disabled = shown === items.length;
+    next.addEventListener('click', async () => {
+      if (working || shown >= items.length) return;
+      const focus = items[shown]; row(focus, shown++); update();
+      next.textContent = shown < items.length ? '다음 힌트 보기' : '모든 힌트를 확인했습니다';
+      working = true; next.disabled = true;
+      try { status.textContent = await visit(focus) ? '' : '현재 코드 위치를 표시할 수 없어요.'; }
+      catch { status.textContent = '코드 위치를 표시하지 못했어요.'; }
+      finally { working = false; next.disabled = shown >= items.length; }
+    });
+    card.append(next);
+  } else items.forEach(row);
+  update(); return card;
+}
+
+export function createTutorVisualCard(kind, items, visit) {
+  const card = el('section', 'clio-study-card clio-visual-card');
+  const trace = kind === 'trace';
+  const body = el('div'), status = el('div','clio-study-status');
+  status.setAttribute('role','status');
+  card.append(el('strong','',trace ? '변수 변화 · 제한된 정수 계산' : '코드 수정 전후 비교'),
+    el('p','clio-study-status',trace ? '선택한 구간을 순서대로 계산한 예시입니다. 실제 실행·디버거 값이 아닙니다.' : '직전 질문 당시의 코드와 현재 코드의 실제 변경 구간입니다.'),body,status);
+  let index = 0, busy = false;
+  async function locate(item) {
+    if (busy) return;
+    busy = true;
+    try { status.textContent = await visit(item) ? '' : '현재 코드 위치를 표시할 수 없어요.'; }
+    catch { status.textContent = '코드 위치를 표시하지 못했어요.'; }
+    finally { busy = false; }
+  }
+  const button = (text, fn) => { const b = el('button','',text); b.type='button'; b.addEventListener('click',fn); return b; };
+  if (trace && items.length) {
+    const previous = button('이전 단계', () => { if (!busy && index > 0) { index--; paint(); void locate(items[index]); } });
+    const next = button('다음 단계', () => { if (!busy && index+1 < items.length) { index++; paint(); void locate(items[index]); } });
+    const show = button('코드 보기', () => locate(items[index]));
+    const controls = el('div','clio-visual-controls'); controls.append(previous,next,show);
+    function paint() {
+      const item=items[index];
+      const node=el('div','clio-visual-node');
+      node.append(el('strong','',`${index+1}/${items.length} · ${item.file}:${item.startLine}`));
+      node.append(el('pre','clio-trace-source',item.source||''));
+      const old=items[index-1]?.values||{};
+      for (const [name,value] of Object.entries(item.values || {})) {
+        const exists=Object.hasOwn(old,name);
+        const changed=exists&&old[name]!==value;
+        const row=el('div','clio-visual-value'+(changed?' is-changed':''));
+        row.append(el('code','',name),el('strong','',changed?`${old[name]} → ${value}`:String(value)));
+        if(!exists) row.append(el('span','clio-study-status','새 변수'));
+        node.append(row);
+      }
+      body.replaceChildren(node);
+      previous.disabled=index===0; next.disabled=index===items.length-1;
+    }
+    paint(); card.append(controls);
+  } else items.forEach((item,index) => {
+    const node=el('div','clio-visual-node');
+    const type=item.changeType||'replace', label={insert:'추가',delete:'삭제',replace:'수정'}[type];
+    node.append(el('strong','',`${index+1}/${items.length} · ${item.file} · ${label}`));
+    node.append(el('span','clio-study-status',`이전 · ${item.oldLine||item.startLine}줄`),el('pre','clio-diff-before',item.before || '(추가 전 코드 없음)'),el('span','clio-study-status',`현재 · ${item.newLine||item.startLine}줄`),el('pre','clio-diff-after',type==='delete'?'(삭제됨)':item.after??item.source));
+    node.append(el('span','',item.note),button(type==='delete'?'인접 코드 보기':'코드 보기',()=>locate(item)));
+    body.append(node);
+  });
+  return card;
+}
+
+const TUTOR_SKILL_ICONS = Object.freeze({ comment:'code', highlight:'palette', note:'book', relation:'link', focus:'maximize', hint:'sparkle', checklist:'checkCircle', trace:'chart', 'error-trace':'warning', compare:'history' });
+
+export function createTutorRelationGroup(entries) {
+  const card=el('section','clio-study-card clio-relation-group');
+  const sorted=[...entries].sort((a,b)=>a.focus.order-b.focus.order);
+  const files=new Set(sorted.map(item=>item.focus.file));
+  card.append(el('strong','','코드 관계·흐름'),el('p','clio-study-status',`${sorted.length}개 위치 · ${files.size}개 파일 · 코드 위치를 선택해 이동하세요.`));
+  for(const [i,{focus,show}] of sorted.entries()) {
+    if(i) card.append(el('span','clio-relation-transition',sorted[i-1].focus.file===focus.file?'↓':'↓ 다른 파일'));
+    const row=el('div','clio-visual-node');
+    row.append(el('strong','',`${i+1}. ${focus.file}:${focus.startLine}`),el('span','',String(focus.note||'').replace(/^\d+\.\s*/,'')),show);
+    card.append(row);
+  }
+  return card;
+}
+
+export function createTutorHintManager({getItems,onAction,onClose}) {
+  const element=el('div','clio-manager-body');
+  const head=el('div','clio-manager-head');
+  const count=el('strong','','코드 표시 관리');
+  const rows=el('div','clio-manager-body');
+  const status=el('p','clio-study-status');
+  status.setAttribute('role','status');
+  let pending=false, confirmClear=false, confirmGroup=null;
+  const button=(label,click,cls='')=>{const b=el('button',cls,label);b.type='button';b.addEventListener('click',click);return b;};
+  const refreshButton=button('새로고침',()=>{confirmClear=false;confirmGroup=null;refresh();});
+  const close=button('닫기',onClose);
+  const clear=button('전체 삭제',()=>{if(pending)return;if(!confirmClear){confirmClear=true;confirmGroup=null;refresh();return;}void run('clear');},'clio-manager-danger');
+  head.append(count,refreshButton,clear,close);
+  element.append(head,el('p','clio-study-status','현재 문제의 AI 강조·메모·연결선만 관리합니다. 소스 주석과 대화는 삭제하지 않습니다.'),rows,status);
+  async function run(action,id) {
+    if(pending)return;
+    pending=true;confirmClear=false;confirmGroup=null;refresh();
+    try { status.textContent=await onAction(action,id) ? '' : '작업을 완료하지 못했어요. 코드 위치와 작업 상태를 확인해 주세요.'; }
+    catch { status.textContent='코드 표시를 관리하지 못했어요.'; }
+    finally {pending=false;refresh();}
+  }
+  function refresh() {
+    const items=getItems();
+    count.textContent=`코드 표시 ${items.length}개`;
+    clear.textContent=confirmClear?'전체 삭제 확인':'전체 삭제';
+    clear.disabled=pending||!items.length;refreshButton.disabled=pending;
+    rows.replaceChildren();
+    if(!items.length) rows.append(el('p','clio-study-status','아직 관리할 코드 표시가 없어요.'));
+    for(const item of items) {
+      const row=el('div','clio-manager-row'+(item.hidden?' is-hidden':''));
+      const label=TOOL_MENTIONS.find(tool=>tool.id===item.kind)?.label || (item.kind==='note'?'하이라이트 + 메모':'하이라이트');
+      row.append(el('strong','',`${item.file} · ${item.startLine}${item.endLine!==item.startLine?'~'+item.endLine:''}줄`),
+        el('p','',label+(item.hidden?' · 숨김':'')+(item.note?' · '+item.note:'')));
+      const actions=el('div','clio-manager-actions');
+      const visit=button('코드 보기',()=>run('visit',item.id));
+      const toggle=button(item.hidden?'표시':'숨기기',()=>run(item.hidden?'show':'hide',item.id));
+      const remove=button('삭제',()=>run('delete',item.id),'clio-manager-danger');
+      actions.append(visit,toggle,remove);
+      if (item.canCompact || item.compact) actions.append(button(item.compact?'접힌 코드 펼치기':'주변 코드 접기',()=>run(item.compact?'expand':'compact',item.id)));
+      if(item.groupId&&items.filter(other=>other.groupId===item.groupId).length>1) actions.append(button(confirmGroup===item.groupId?'그룹 삭제 확인':'그룹 삭제',()=>{
+        if(pending)return;
+        if(confirmGroup!==item.groupId){confirmGroup=item.groupId;confirmClear=false;refresh();return;}
+        void run('delete-group',item.id);
+      },'clio-manager-danger'));
+      for(const action of actions.children) action.disabled=pending;
+      row.append(actions);rows.append(row);
+    }
+  }
+  refresh();return {element,refresh};
+}
+
 export function createAiTutor({ preview = false, beforeOpen = async () => {}, beforeAsk = async () => {},
-  getActiveFile = () => undefined, onFocusCode = () => false, onApplyComment = async () => null, beginCodeActions = () => null } = {}) {
+  getActiveFile = () => undefined, getDiagnostics = () => [], getTutorHints = () => [], onManageTutorHints = () => false, onClearFocus = () => {}, onFocusCode = () => false, onApplyComment = async () => null, beginCodeActions = () => null } = {}) {
   let context = null, visible = false, busy = false, preparing = false, switchingChat = false, pendingText = '', status = null, generation = 0;
   let activeRequestId = null, activeTurn = null, requestSequence = 0, stopping = false;
   const problemDrafts = createAiProblemDrafts();
@@ -167,21 +355,49 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
   send.type = 'button';
   send.setAttribute('aria-label', '보내기');
   send.append(svgIcon('up'));
+  const manager = el('section', 'clio-hint-manager');
+  manager.hidden = true;
+  manager.setAttribute('aria-label','클리오 AI 코드 표시 관리');
+  const managerButton = iconButton('bulletList','클리오 AI 코드 표시 관리', () => {
+    if (managerButton.disabled || managerButton.hidden) return;
+    if (!manager.hidden) { closeManager(); return; }
+    closeTools(); manager.hidden = false; managerButton.setAttribute('aria-expanded','true'); managerView.refresh();
+  }, 'aia-mention-trigger clio-manager-trigger');
+  managerButton.setAttribute('aria-expanded','false');
+  let managing = false;
+  const managerView = createTutorHintManager({ getItems: getTutorHints, onClose: () => closeManager(), onAction: async (action,id) => {
+    if (managing || busy || preparing || switchingChat || !context?.allowed || !context.codeTools) return false;
+    const version = generation;
+    managing = true;
+    try {
+      await codeAction;
+      if (version !== generation || manager.hidden || busy || preparing || switchingChat) return false;
+      if (action !== 'visit') return await onManageTutorHints(action,id);
+      const batch = beginCodeActions(cursorOrigin);
+      try { return (await onManageTutorHints(action,id,cursorOrigin,batch)) !== false; }
+      finally { await batch?.finish(); }
+    } finally { managing = false; }
+  }});
+  manager.append(managerView.element);
+  function closeManager() {
+    manager.hidden = true; managerButton.setAttribute('aria-expanded','false');
+  }
   const toolMenu = el('div', 'aia-mentions aia-tutor-tools');
   toolMenu.hidden = true;
   toolMenu.setAttribute('role', 'listbox');
-  toolMenu.setAttribute('aria-label', '클리오 AI 도구 선택');
+  toolMenu.setAttribute('aria-label', '사용 가능한 클리오 AI 스킬');
   toolMenu.id = 'aia-tutor-tool-menu';
   question.setAttribute('aria-controls', toolMenu.id);
   question.setAttribute('aria-autocomplete', 'list');
   let toolMatch = null, toolIndex = 0;
   const toolButton = el('button', 'aia-mention-trigger', '@');
-  toolButton.type = 'button'; toolButton.title = '주석 · 하이라이트 · 메모 도구 선택';
-  toolButton.setAttribute('aria-label', 'Clio 코드 도구 선택');
+  toolButton.type = 'button'; toolButton.title = '클리오 AI 스킬 선택 (@)';
+  toolButton.setAttribute('aria-label', '클리오 AI 스킬 선택');
   toolButton.setAttribute('aria-controls', toolMenu.id);
   toolButton.addEventListener('click', () => {
     if (toolButton.disabled || toolButton.hidden) return;
     if (!toolMenu.hidden) { closeTools(); question.focus(); return; }
+    closeManager();
     if (insertAiMention(question)) { paintTools(true); paintContext(); }
   });
 
@@ -201,6 +417,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
       ? toolMentionQuery(question.value, caret) : null;
     if (!match) { closeTools(); return; }
     if (reset || toolIndex >= match.items.length) toolIndex = 0;
+    closeManager();
     toolMatch = match;
     toolMenu.replaceChildren();
     toolMenu.hidden = false;
@@ -213,12 +430,15 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
       row.tabIndex = -1;
       row.setAttribute('role', 'option');
       row.setAttribute('aria-selected', String(index === toolIndex));
-      row.append(el('span', 'aia-mention-kind', '도구'), el('span', 'aia-mention-title', tool.token),
+      const kind = el('span', 'aia-mention-kind');
+      kind.append(svgIcon(TUTOR_SKILL_ICONS[tool.id] || 'code'), el('span','',tool.category || '코드 표시'));
+      row.append(kind, el('span', 'aia-mention-title', tool.token),
         el('span', 'aia-mention-hint', tool.hint));
       row.addEventListener('mousedown', event => event.preventDefault());
       row.addEventListener('click', () => chooseTool(index));
       toolMenu.append(row);
     });
+    toolMenu.children[toolIndex]?.scrollIntoView?.({ block: 'nearest' });
   }
 
   function chooseTool(index) {
@@ -264,7 +484,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
       if (!busy && !preparing && !switchingChat && !send.disabled) ask();
     }
   });
-  inputRow.append(toolMenu, toolButton, question, send);
+  inputRow.append(toolMenu, toolButton, managerButton, question, send);
   const error = el('div', 'aia-error');
   error.setAttribute('role', 'alert');
   const controls = createAiComposerControls({ modelPicker });
@@ -277,7 +497,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
   const composer = createAiComposer({
     input: inputRow, status: error, controls, contextMeter, inputHint: inputHint.element
   });
-  panel.append(header, problemContext, connect, logWrap, composer, sessionsPop, consent);
+  panel.append(header, problemContext, connect, logWrap, manager, composer, sessionsPop, consent);
 
   const launcher = el('button', 'ide-ai-launch clio-launch');
   launcher.type = 'button';
@@ -371,6 +591,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
         renderClioMarkdown(answer, text);
         body.append(answer);
       }
+      if (role === 'assistant' && !notice) for (const entry of entries) if (entry.type === 'tutor-card' && STUDY_KINDS.includes(entry.kind) && entry.items?.length) appendStudyCard(body, entry.kind, entry.items);
       showNotice(body, notice || (role === 'notice' ? 'question-blocked' : undefined), role === 'notice' ? text : undefined);
       const turn = el('div', 'aia-turn');
       turn.append(orb(), body);
@@ -488,7 +709,9 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     const comments = (answer.comments || []).map(comment => ({ ...comment, location: { ...comment.location } }))
       .sort((a, b) => b.location.startLine - a.location.startLine);
     if (!comments.length && !highlights.length) return;
-    const work = createWorkLog(body, comments.length + highlights.length);
+    const isStudy = focus => STUDY_KINDS.includes(focus.kind);
+    const direct = highlights.filter(focus => !isStudy(focus));
+    const work = comments.length + direct.length ? createWorkLog(body, comments.length + direct.length) : null;
     let added = 0;
     for (const [index, comment] of comments.entries()) {
       const step = work.step(`${lineLabel({ file: comment.location.file, startLine: comment.location.startLine })}에 설명 주석 쓰기`);
@@ -502,7 +725,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
       added++;
       const { file, startLine } = comment.location;
       for (const focus of highlights) {
-        if (focus.file !== file || startLine <= focus.startLine || startLine > focus.endLine || typeof result.insertedLine !== 'string') continue;
+        if (focus.kind === 'compare' || focus.kind === 'trace' || focus.file !== file || startLine <= focus.startLine || startLine > focus.endLine || typeof result.insertedLine !== 'string') continue;
         const lines = focus.source.split('\n');
         lines.splice(startLine - focus.startLine, 0, result.insertedLine);
         focus.source = lines.join('\n');
@@ -514,18 +737,40 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
       }
     }
     const shown = [];
+    const relationGroups = new Map();
     let highlighted = 0;
-    for (const focus of highlights) {
+    for (const focus of direct) {
       if (version !== generation) return;
-      const step = work.step(`${lineLabel(focus)} ${focus.note ? '강조하고 메모 남기기' : '강조하기'}`);
+      const skill = ANNOTATION_TOOLS.find(tool => tool.id === focus.kind);
+      const step = work.step(`${lineLabel(focus)} ${skill?.label || (focus.note ? '강조하고 메모 남기기' : '강조하기')}`);
       const show = el('button', 'aia-tutor-example clio-show-selection', `${focus.file} · ${focus.startLine}줄 보기`);
       show.type = 'button';
-      show.addEventListener('click', () => {
-        if (onFocusCode(focus, true, cursorOrigin)) return;
-        show.textContent = '코드가 변경되어 위치를 표시할 수 없어요';
-        show.disabled = true;
+      show.addEventListener('click', async () => {
+        if (version !== generation || !body.isConnected || busy || preparing || switchingChat || managing) return;
+        show.disabled=true;
+        const pending=codeAction;
+        const run=async()=>{
+          await pending;
+          if (version !== generation || !body.isConnected || busy || preparing || switchingChat || managing) return false;
+          const nextBatch=beginCodeActions(cursorOrigin);
+          try { return (await onFocusCode(focus,true,cursorOrigin,nextBatch)) !== false; }
+          finally { await nextBatch?.finish(); }
+        };
+        const next=run(); codeAction=next.catch(showError);
+        try { if (!await next) show.textContent='현재 코드 위치를 표시할 수 없어요'; }
+        catch { show.textContent='코드 위치를 표시하지 못했어요'; }
+        finally { show.disabled=false; }
       });
-      shown.push(show);
+      if (focus.kind === 'relation' && focus.groupId) {
+        const group = relationGroups.get(focus.groupId) || [];
+        group.push({focus,show}); relationGroups.set(focus.groupId,group);
+      } else shown.push(show);
+      if (focus.kind === 'focus') {
+        const exit = el('button', 'aia-tutor-example clio-exit-focus', '코드 집중 해제');
+        exit.type = 'button';
+        exit.addEventListener('click', () => { if (version === generation) onClearFocus(focus.groupId); exit.disabled = true; });
+        shown.push(exit);
+      }
       try {
         const result = await onFocusCode(focus, false, cursorOrigin, batch);
         if (version !== generation) return;
@@ -535,10 +780,34 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     }
     const summary = [];
     if (comments.length) summary.push(added === comments.length ? `설명 주석 ${added}개를 추가했어요.` : `설명 주석 ${comments.length}개 중 ${added}개를 추가했어요.`);
-    if (highlights.length) summary.push(highlighted === highlights.length ? `코드 ${highlighted}곳을 표시했어요.` : `코드 ${highlights.length}곳 중 ${highlighted}곳을 표시했어요.`);
-    work.finish(summary.join(' '), added + highlighted === comments.length + highlights.length);
+    if (direct.length) summary.push(highlighted === direct.length ? `코드 ${highlighted}곳을 표시했어요.` : `코드 ${direct.length}곳 중 ${highlighted}곳을 표시했어요.`);
+    work?.finish(summary.join(' '), added + highlighted === comments.length + direct.length);
     body.append(...shown);
+    for (const group of relationGroups.values()) body.append(createTutorRelationGroup(group));
+    for (const kind of STUDY_KINDS) {
+      const items = highlights.filter(focus => focus.kind === kind).sort((a,b) => a.order-b.order);
+      if (items.length) appendStudyCard(body,kind,items);
+    }
     scroll();
+  }
+
+  function appendStudyCard(body, kind, items) {
+    const version = generation;
+    const createCard = ['trace','compare'].includes(kind) ? createTutorVisualCard : createTutorStudyCard;
+    body.append(createCard(kind, items, async focus => {
+      if (version !== generation || !body.isConnected || busy || preparing || switchingChat || managing) return false;
+      const pending = codeAction;
+      const run = async () => {
+        await pending;
+        if (version !== generation || !body.isConnected || busy || preparing || switchingChat || managing) return false;
+        const nextBatch = beginCodeActions(cursorOrigin);
+        try { return (await onFocusCode(focus, false, cursorOrigin, nextBatch)) !== false; }
+        finally { await nextBatch?.finish(); }
+      };
+      const next = run();
+      codeAction = next.catch(showError);
+      return next;
+    }));
   }
 
   let sendAppearance;
@@ -551,6 +820,9 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     question.disabled = busy || switchingChat;
     toolButton.hidden = !context?.codeTools;
     toolButton.disabled = busy || preparing || switchingChat;
+    managerButton.hidden = !context?.allowed || !context?.codeTools;
+    managerButton.disabled = busy || preparing || switchingChat;
+    if (managerButton.hidden || managerButton.disabled) closeManager();
     const readiness = aiConnectionLabel(provider, status, modelPicker.choice.model);
     connect.textContent = savingModel ? '선택한 모델을 저장하고 있습니다…' : status
       ? `${readiness}. 모델 선택 또는 AI 설정을 확인하세요.`
@@ -602,6 +874,8 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     problemTitle.textContent = '문제를 불러오는 중…';
     clearGuidance();
     try {
+      await codeAction;
+      if (version !== generation || !visible) return;
       await api.invoke('ai:tutor-open', { problemId: context.problemId });
       if (version !== generation || !visible) return;
       const info = await api.invoke('ai:tutor-info');
@@ -643,7 +917,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
 
   async function ask() {
     const text = question.value.trim();
-    if (!text || busy || preparing || switchingChat || send.disabled || !context?.allowed) return;
+    if (!text || busy || preparing || switchingChat || managing || send.disabled || !context?.allowed) return;
     if (!hasConsent()) { showConsent(); return; }
     const version = generation;
     error.textContent = '';
@@ -651,6 +925,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     announcement.say();
     const requestId = `tutor-${++requestSequence}`;
     activeRequestId = requestId;
+    const isCurrent = () => version === generation && activeRequestId === requestId;
     const pendingUser = appendMessage('user', text);
     activeTurn = appendPendingAssistant();
     activeTurn.pendingUser = pendingUser;
@@ -662,9 +937,9 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     updateSend();
     try {
       await codeAction;
-      if (version !== generation) return;
+      if (!isCurrent()) return;
       await beforeAsk();
-      if (version !== generation || !context?.allowed) return;
+      if (!isCurrent() || !context?.allowed) return;
       activeTurn.activity.children[0].textContent = '답변을 준비하고 있습니다…';
       preparing = false;
       pendingText = '';
@@ -673,18 +948,19 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
       const answer = await api.invoke('ai:tutor-ask', {
         question: text, provider: modelPicker.choice.provider, model: modelPicker.choice.model,
         effort: modelPicker.choice.effort, requestId, activeFile: getActiveFile(),
+        ...(/(?:^|\s)@오류추적(?=$|[\s.,!?;:])/.test(text) ? { diagnostics: getDiagnostics() } : {}),
         ...(attachment ? { codeSelection: { file: attachment.file, start: attachment.start, end: attachment.end,
           excluded: attachment.excluded === true, ...(attachment.changed ? { changed: true } : {}) } } : {})
       });
-      if (version !== generation) return;
+      if (!isCurrent()) return;
       finishPendingAssistant(activeTurn, answer.blocked ? '' : answer.reply);
       showNotice(activeTurn.body, answer.blocked ? 'question-blocked' : answer.notice, answer.blocked ? answer.reply : undefined);
       announcement.say(answer.blocked || answer.notice ? '클리오 AI 안내가 도착했습니다.' : '클리오 AI 답변이 완료되었습니다.');
-      if (answer.comments || answer.highlights) codeAction = addCodeActions(activeTurn.body, answer).catch(showError);
-      if (version !== generation) return;
+      if (!answer.blocked && !answer.notice && (answer.comments || answer.highlights)) codeAction = addCodeActions(activeTurn.body, answer).catch(showError);
+      if (!isCurrent()) return;
       paintContext(answer.context);
     } catch (cause) {
-      if (version === generation) {
+      if (isCurrent()) {
         const detail = strip(cause.message);
         if (!activeTurn) {
           error.textContent = detail;
@@ -703,7 +979,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
         paintContext();
       }
     } finally {
-      if (version === generation) {
+      if (isCurrent()) {
         if (activeRequestId === requestId) {
           activeTurn?.draft.reset();
           activeRequestId = null;
@@ -722,7 +998,6 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
   function cancelAsk() {
     if (stopping || (!busy && !preparing)) return;
     if (preparing) {
-      generation++;
       activeTurn?.pendingUser?.remove();
       activeTurn?.turn.remove();
       activeTurn = null;
@@ -737,11 +1012,11 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
       question.focus({ preventScroll: true });
       return;
     }
-    const version = generation;
+    const version = generation, requestId = activeRequestId;
     stopping = true;
     updateSend();
     return api.invoke('ai:tutor-cancel').catch(cause => {
-      if (version !== generation) return;
+      if (version !== generation || requestId !== activeRequestId) return;
       stopping = false; updateSend(); showError(cause);
     });
   }
@@ -759,11 +1034,13 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
   }
 
   async function openSession(id) {
-    if (!status || !visible || !context?.allowed || modelPicker.saving || busy || preparing || switchingChat) return;
+    if (!status || !visible || !context?.allowed || modelPicker.saving || busy || preparing || switchingChat || managing) return;
     switchingChat = true;
     updateSend();
     const version = generation;
     try {
+      await codeAction;
+      if (version !== generation || !visible) return;
       const data = await api.invoke('ai:tutor-chat-open', { id });
       if (version !== generation || !visible) return;
       closeSessions();
@@ -778,11 +1055,13 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
   }
 
   async function newChat() {
-    if (!status || !visible || !context?.allowed || modelPicker.saving || busy || preparing || switchingChat) return;
+    if (!status || !visible || !context?.allowed || modelPicker.saving || busy || preparing || switchingChat || managing) return;
     switchingChat = true;
     updateSend();
     const version = generation;
     try {
+      await codeAction;
+      if (version !== generation || !visible) return;
       const result = await api.invoke('ai:tutor-reset');
       if (version !== generation || !visible) return;
       closeSessions();
@@ -883,6 +1162,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     panel.hidden = true;
     dockRegistration?.setVisible(false);
     consent.hidden = true;
+    closeManager();
     closeTools();
     modelPicker.close();
     launcher.classList.remove('is-active');
@@ -957,10 +1237,12 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     context = next;
     announcement.say();
     closeSessions();
+    codeAction = undefined;
     stopping = false;
     question.value = restored;
     switchingChat = false;
     clearGuidance();
+    closeManager();
     closeTools();
     codeSelection = null;
     selectionSummary.remove();
@@ -1018,6 +1300,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     codeSelection = null;
     selectionSummary.remove();
     generation++;
+    codeAction = undefined;
     busy = false;
     launcher.disabled = true;
     launcher.remove();
