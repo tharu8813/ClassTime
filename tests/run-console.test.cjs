@@ -191,3 +191,60 @@ test('stderr source locations survive interleaved stdout and retain original out
   assert.deepEqual(revealed, [['Program.cs', 10, 1], ['Program.cs', 10, 1]]);
   panel.dispose();
 });
+
+test('pending EOF input cannot close or disable the next console run', async t => {
+  const original = global.document;
+  t.after(() => { global.document = original; });
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag) };
+  const { createRunConsole } = await import('../src/shared/run-console.mjs');
+  const host = new Element('div'), eofCalls = [], inputs = [];
+  let event, release, count = 0;
+  const panel = createRunConsole(host, {
+    subscribe: cb => { event = cb; return () => {}; }, start: async () => ({ runId: 'r' + ++count }),
+    input: (id, text) => { inputs.push([id, text]); return new Promise(resolve => { release = resolve; }); },
+    eof: async id => { eofCalls.push(id); return true; }, stop: async () => {}
+  });
+  try {
+    await panel.run();
+    event({ runId: 'r1', seq: 1, type: 'started', data: {} });
+    const input = host.find(node => node.className === 'run-input code-input');
+    input.value = 'last input';
+    input.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'd', ctrlKey: true }));
+    assert.equal(input.disabled, true);
+    assert.deepEqual(inputs, [['r1', 'last input']]);
+    event({ runId: 'r1', seq: 2, type: 'exit', data: { reason: 'normal', exitCode: 0 } });
+    await panel.run();
+    event({ runId: 'r2', seq: 1, type: 'started', data: {} });
+    input.value = 'new input';
+    release(true);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(eofCalls, []);
+    assert.equal(input.disabled, false);
+    assert.equal(input.value, 'new input');
+    event({ runId: 'r2', seq: 2, type: 'exit', data: { reason: 'normal', exitCode: 0 } });
+  } finally { panel.dispose(); }
+});
+
+test('console reports input rejection without leaving the next input disabled', async t => {
+  const original = global.document;
+  t.after(() => { global.document = original; });
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag) };
+  const { createRunConsole } = await import('../src/shared/run-console.mjs');
+  const host = new Element('div');
+  let event;
+  const panel = createRunConsole(host, {
+    subscribe: cb => { event = cb; return () => {}; }, start: async () => ({ runId: 'r' }),
+    input: async () => { throw Error('input transport failed'); }, eof: async () => assert.fail('unexpected EOF'), stop: async () => {}
+  });
+  try {
+    await panel.run();
+    event({ runId: 'r', seq: 1, type: 'started', data: {} });
+    const input = host.find(node => node.className === 'run-input code-input');
+    input.value = 'text';
+    input.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'z', ctrlKey: true }));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(input.disabled, false);
+    assert.match(host.find(node => node.className === 'run-sys').textContent, /input transport failed/);
+    event({ runId: 'r', seq: 2, type: 'exit', data: { reason: 'normal', exitCode: 0 } });
+  } finally { panel.dispose(); }
+});
