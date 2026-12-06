@@ -286,17 +286,38 @@ export function createRunConsole(host, api, hooks = {}) {
 
   input.addEventListener('keydown', async event => {
     if (!runId || !running || input.disabled || event.isComposing) return;
+    const activeRun = runId;
+    const stillActive = () => !disposed && runId === activeRun && running;
     if (event.key === 'Enter') {
       event.preventDefault();
       const text = input.value; input.value = '';
       if (text) { history.push(text); if (history.length > 100) history.shift(); }
       historyIndex = history.length;
       write(`${text}\n`, 'in');
-      await api.input(runId, `${text}\n`);
+      try {
+        const accepted = await api.input(activeRun, `${text}\n`);
+        if (accepted === false && stillActive()) system('입력을 전달하지 못했습니다.');
+      } catch (error) {
+        if (stillActive()) system('입력을 전달하지 못했습니다: ' + (error?.message || error));
+      }
     } else if ((event.key === 'z' || event.key === 'd') && event.ctrlKey) {
       event.preventDefault();
-      if (input.value) { write(input.value, 'in'); await api.input(runId, input.value); input.value = ''; }
-      system('^Z (입력 끝)'); await api.eof(runId); input.disabled = true;
+      // Disable further input immediately. An in-flight IPC reply must never close the next run.
+      const text = input.value; input.value = ''; input.disabled = true;
+      try {
+        if (text) {
+          write(text, 'in');
+          const accepted = await api.input(activeRun, text);
+          if (!stillActive()) return;
+          if (accepted === false) throw new Error('입력을 전달하지 못했습니다.');
+        }
+        if (!stillActive()) return;
+        system('^Z (입력 끝)');
+        const accepted = await api.eof(activeRun);
+        if (accepted === false && stillActive()) throw new Error('입력을 닫지 못했습니다.');
+      } catch (error) {
+        if (stillActive()) { system(String(error?.message || error)); input.disabled = false; }
+      }
     } else if (event.key === 'ArrowUp' && history.length) {
       event.preventDefault(); historyIndex = Math.max(0, historyIndex - 1); input.value = history[historyIndex];
     } else if (event.key === 'ArrowDown' && history.length) {
