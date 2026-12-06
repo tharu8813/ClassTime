@@ -101,6 +101,8 @@ test('새 워크스페이스와 수업 설정 팝업은 선택한 설정만 확�
   await click(addButton());
   dialog = host.find(node => node.tag === 'dialog' && node.open); assert.ok(dialog, '수업 추가 팝업');
   assert.equal(field(dialog, '수업 이름').value, '2교시', '다음 차시 이름을 제안');
+  const optionalPolicy = dialog.find(node => node.tag === 'details' && node.children.some(child => child.textContent === '채점·실행 정책 (선택)'));
+  assert.ok(optionalPolicy && !optionalPolicy.open, '새 수업은 선택 정책을 기본적으로 접어 표시');
   await click(dialog.find(node => node.textContent === '취소'));
   await flushWorkspace(); assert.equal(saved.lessons.length, 1, '취소하면 추가하지 않음');
   await click(addButton());

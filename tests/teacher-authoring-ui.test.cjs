@@ -50,9 +50,10 @@ test('교사 작업 화면 상단에 현재 수업과 문제 이름을 표시한
   } } };
   const explorer = new Element('aside'), editorArea = new Element('section');
   root.append(explorer, editorArea);
+  let menus;
   const ide = { element: root, editorArea, tabStrip: {}, breadcrumb: {},
     view() {}, clearView(name) { if (name === 'explorer') { explorer.replaceChildren(); return explorer; } },
-    setMenus() {}, setStatus() {}, setSubtitle() {}, sidebarHeading() {}, clearPanel: () => new Element('section') };
+    setMenus(value) { menus = value; }, setStatus() {}, setSubtitle() {}, sidebarHeading() {}, clearPanel: () => new Element('section') };
   const { renderTeacherWorkspace, flushWorkspace, disposeWorkspaceEditor, revealAiWorkspaceTarget, setOpenedWorkspace, readAuthoringResume } = await import('../src/teacher-workspace.mjs?heading-test');
   t.after(disposeWorkspaceEditor);
   renderTeacherWorkspace(ide, monaco);
@@ -61,6 +62,13 @@ test('교사 작업 화면 상단에 현재 수업과 문제 이름을 표시한
   assert.ok(editorArea.find(node => node.textContent === '워크스페이스 개요'));
   assert.ok(editorArea.find(node => node.textContent === '배포 준비 1/2개 · 수정 항목 1개'));
   assert.ok(editorArea.find(node => node.textContent === '정답 설정 필요'));
+  assert.ok(editorArea.find(node => node.textContent === '배포 전 필수 수정'));
+  assert.ok(editorArea.find(node => node.textContent === '권장 사항 · 배포 가능 여부와 별개'));
+  assert.ok(editorArea.find(node => node.textContent === '입문 → 퀴즈 1 → 설명 작성'));
+  const viewLabels = () => menus.find(menu => menu.label === '보기').items.map(item => item.label);
+  assert.ok(viewLabels().includes('정답 설정'));
+  assert.ok(!viewLabels().includes('시작 코드'));
+  assert.ok(!viewLabels().includes('콘솔'));
   await click(editorArea.find(node => node.textContent === '이어서 작업하기'));
   const heading = () => editorArea.find(node => node.className === 'workspace-heading');
   assert.deepEqual(heading().children.map(node => node.textContent), ['프로그래밍', '입문 · 퀴즈 1']);
@@ -94,6 +102,10 @@ test('교사 작업 화면 상단에 현재 수업과 문제 이름을 표시한
   await click(editorArea.find(node => node.textContent === '이어서 작업하기'));
   assert.equal(category('ai').hidden, false);
   assert.equal(readAuthoringResume({ ...workspace, lessons: [] }), null);
+  const theory = { ...workspace.lessons[0].problems[0], type: 'theory' };
+  const changedType = { ...workspace, lessons: [{ ...workspace.lessons[0], problems: [theory] }] };
+  stored.set('classtime.teacher.resume.' + workspace.id, JSON.stringify({ problemId: theory.id, section: 'code', category: 'project' }));
+  assert.deepEqual(readAuthoringResume(changedType), { problemId: theory.id, section: 'details', category: 'basic' });
   await click(explorer.find(node => node.tag === 'button' && node.title === '퀴즈 2'));
   assert.deepEqual(heading().children.map(node => node.textContent), ['프로그래밍', '실습 · 퀴즈 2']);
   assert.equal(category('basic').hidden, false, '다른 문제는 기본 설정부터 표시');
@@ -111,7 +123,11 @@ test('문제 작성 하위 탭은 문제 유형에 맞는 설정만 표시한다
   const original = global.window;
   t.after(() => { global.window = original; });
   global.window = { addEventListener() {} };
-  const { problemAuthoringCategories } = await import('../src/teacher-workspace.mjs?categories-test');
+  const { problemAuthoringCategories, problemAuthoringSections } = await import('../src/teacher-workspace.mjs?categories-test');
+  assert.deepEqual(problemAuthoringSections(null), []);
+  assert.deepEqual(problemAuthoringSections({ type: 'theory' }).map(([id]) => id), ['details']);
+  for (const type of ['choice', 'blank', 'short']) assert.deepEqual(problemAuthoringSections({ type }).map(([id, label]) => [id, label]), [['details', '문제 구성·설정'], ['tests', '정답 설정']]);
+  assert.deepEqual(problemAuthoringSections({ type: 'console' }).map(([id]) => id), ['details', 'code', 'tests']);
   assert.deepEqual(problemAuthoringCategories({ type: 'console' }), [
     ['basic', '문제 구성'], ['project', '코드·프로젝트'], ['grading', '채점 설정'], ['ai', '학습 지원']
   ]);

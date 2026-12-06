@@ -17,3 +17,12 @@
 .phase3-pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; padding: 10px 0; }
 .phase3-pager[hidden] { display: none; }
 .phase3-resume { margin: 0; }
+
+/* Round 2: teacher-only authoring guidance and optional policies. */
+.phase3-recommendations { border-top: 1px solid var(--border); padding-block-start: 12px; }
+.phase3-issues h3, .phase3-issues p { margin: 0; }
+.phase3-issues .button { white-space: normal; text-align: start; }
+.phase3-optional-policy { min-width: 0; border: 1px solid var(--border); border-radius: 6px; padding: 10px; }
+.phase3-optional-policy > summary { cursor: pointer; font-weight: 600; }
+.phase3-optional-policy[open] > summary { margin-bottom: 10px; }
+.phase3-test-guide { margin: 0; padding: 6px 12px; }
