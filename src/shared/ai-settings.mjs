@@ -143,6 +143,13 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
         accounts.append(el('p', 'small-muted ai-tab-empty', '이 앱에서 사용할 수 있는 연결이 없습니다.'));
       }
     }
+    if (filter === 'cli') {
+      const notice = el('div', 'ai-help');
+      notice.append(el('p', 'warning-note', '외부 CLI는 이 PC의 운영체제 계정과 CLI 로그인 설정을 사용합니다. ClassTime의 도구 제한 및 프로세스 종료 기능은 외부 파일과 네트워크 접근을 완전히 격리하지 않습니다.'));
+      if (status.cliAccess?.hostBlocked) notice.append(el('p', 'warning-note', '이 앱 실행에서는 호스트 정책에 따라 외부 CLI가 차단되어 있습니다.'));
+      else if (status.cliAccess?.blocked) notice.append(el('p', 'small-muted', '현재 프로필에서 외부 CLI 실행이 차단되어 있습니다.'));
+      accounts.append(notice);
+    }
     if (filter === 'key') {
       const help = el('details', 'ai-help');
       help.append(el('summary', '', '사용량과 인증 정보'),
@@ -244,7 +251,7 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
     const row = el('div', 'settings-row ai-account'), copy = el('div', 'settings-row-text');
     const [install, login] = CLI_SETUP[provider.id] || [`${provider.label}를 설치하세요.`, '터미널에서 로그인한 뒤 ClassTime을 다시 엽니다.'];
     copy.append(serviceLabel(provider.id, provider.label), badge(provider),
-      el('span', 'settings-row-hint', provider.loggedIn ? 'CLI가 설치되어 있습니다. 터미널에서 로그인해야 사용할 수 있으며, 해당 CLI 계정의 사용량을 씁니다.' : `${install} ${login}`));
+      el('span', 'settings-row-hint', status.cliAccess?.blocked ? '외부 CLI 실행이 제한되어 있습니다.' : provider.loggedIn ? 'CLI가 설치되어 있습니다. 터미널에서 로그인해야 사용할 수 있으며, 해당 CLI 계정의 사용량을 씁니다.' : `${install} ${login}`));
     row.append(copy);
     return row;
   }
@@ -633,6 +640,19 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
     }
     line('노력 레벨', effort.disabled ? '이 서비스는 모델의 기본 설정을 사용합니다.'
       : '높을수록 더 깊이 생각해 정확하지만 느리고 사용량이 늘어납니다. 학생 질문은 [중간]~[높음], 테스트·풀이 작성은 [높음]을 권장합니다.', effort);
+    const cliAccess = el('input'); cliAccess.type = 'checkbox'; cliAccess.checked = status.cliAccess?.blocked === true;
+    cliAccess.disabled = status.cliAccess?.hostBlocked === true;
+    cliAccess.addEventListener('change', async () => {
+      const next = cliAccess.checked;
+      try {
+        if (!next && !await confirmAction('외부 CLI 실행 제한을 해제할까요?', '해제', {
+          detail: '외부 CLI는 이 PC의 로그인 계정과 파일 접근 권한을 사용하며 OS 수준에서 격리되지 않습니다.', warning: true
+        })) { cliAccess.checked = true; return; }
+        await apply({ disableCli: next });
+      } catch (error) { cliAccess.checked = !next; onError(error); }
+    });
+    line('외부 CLI 실행 차단', status.cliAccess?.hostBlocked ? '호스트 정책에 의해 차단되었으며 설정에서 해제할 수 없습니다.'
+      : '공용 PC 등에서 외부 CLI를 사용하지 않으려면 활성화하세요. 실행 중인 요청을 취소하는 기능은 아닙니다.', cliAccess);
     prefs.append(renderCostSettings({ status, apply: async change => {
       assertContext();
       const next = await api.invoke('ai:preferences', { ...change, settingsContext });
