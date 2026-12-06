@@ -32,13 +32,28 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Install MySQL CLI
-        run: sudo apt-get update && sudo apt-get install -y mysql-client
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install MySQL CLI and virtual display
+        run: sudo apt-get update && sudo apt-get install -y mysql-client xvfb xauth
+      - name: Prepare pinned JDBC integration fixture
+        run: |
+          curl --fail --silent --show-error --retry 3 --location 'https://repo.maven.apache.org/maven2/com/mysql/mysql-connector-j/8.4.0/mysql-connector-j-8.4.0.jar' --output "$RUNNER_TEMP/mysql-connector-j-8.4.0.jar"
+          echo "CLASSTIME_TEST_MYSQL_JAR=$RUNNER_TEMP/mysql-connector-j-8.4.0.jar" >> "$GITHUB_ENV"
       - name: Required real MySQL session isolation test
         env:
           CLASSTIME_DB_TEST_ENGINE: mysql
           CLASSTIME_DB_TEST_PASSWORD: classtime-ci-disposable
         run: node --test tests/db-grading-session.test.cjs
+      - run: npm ci
+      - name: Required real Swing and MySQL JDBC submission regrade (Linux Xvfb fixture)
+        env:
+          CLASSTIME_DB_TEST_ENGINE: mysql
+          CLASSTIME_DB_TEST_PASSWORD: classtime-ci-disposable
+          CLASSTIME_PHASE5_SWING_TEST: '1'
+        run: xvfb-run -a node --test --test-name-pattern='Phase 5 real MySQL Swing' tests/gui-grading.test.cjs
   mssql:
     runs-on: windows-latest
     steps:
