@@ -60,7 +60,8 @@ async function withSessionDatabase(client, definition, task, { log = () => {}, j
       return { ok: false, message: error.message };
     } finally { resetting = false; }
   };
-  await record('planned');
+  try { await record('planned'); }
+  catch (cause) { const error = new Error('임시 DB 복구 기록을 저장할 수 없습니다.', { cause }); error.code = 'DB_SESSION_JOURNAL'; throw error; }
   try {
     return await task({ engine, name, reset, async verify() { return active && await matches(); } });
   } finally {
