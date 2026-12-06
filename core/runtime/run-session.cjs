@@ -130,10 +130,17 @@ function createRunSessionManager({ cache, emit, getToolchains = () => ({}), runn
     };
     const streams = ['stdout', 'stderr'];
     const listeners = Object.fromEntries(streams.map(name => [name, onData(name)]));
+    const drainListeners = new Map();
     const closed = Promise.all(streams.map(name => new Promise(resolve => {
       const stream = proc[name];
       if (stream.readableEnded || stream.destroyed) { resolve(); return; }
-      stream.once('end', resolve); stream.once('close', resolve); stream.once('error', resolve);
+      const finish = () => {
+        for (const event of ['end', 'close', 'error']) stream.removeListener(event, finish);
+        drainListeners.delete(name);
+        resolve();
+      };
+      drainListeners.set(name, finish);
+      for (const event of ['end', 'close', 'error']) stream.once(event, finish);
     })));
     for (const name of streams) proc[name].on('data', listeners[name]);
     const idle = setInterval(() => { if (Date.now() - session.lastActivity >= limits.idleMs) stopSession(session, 'idle-timeout'); }, Math.min(30_000, limits.idleMs / 2));
@@ -151,6 +158,7 @@ function createRunSessionManager({ cache, emit, getToolchains = () => ({}), runn
     } finally {
       clearInterval(idle);
       clearTimeout(drainTimer);
+      for (const finish of drainListeners.values()) finish();
       for (const type of streams) {
         proc[type].removeListener('data', listeners[type]);
         const tail = decoders[type].decode();
