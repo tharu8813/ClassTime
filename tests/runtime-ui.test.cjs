@@ -279,3 +279,32 @@ test('팩 IPC 진행 이벤트는 작업 키를 보존하고 대상 언어를 �
   assert.equal(messages[0].data.language, 'pack');
   assert.equal(messages[0].data.itemLanguage, 'java');
 });
+
+test('언어별 작업 도중 관리 버튼을 잠그고 목록 갱신 후 선택 상태를 보존한다', async t => {
+  const { host } = install(t);
+  let finish;
+  handlers['toolchain:install'] = () => new Promise(resolve => { finish = resolve; });
+  const { renderRuntimeSettings } = await import('../src/shared/runtime-settings.mjs');
+  t.after(renderRuntimeSettings(host)); await tick();
+  const python = () => host.find(node => node.id === 'runtime-card-python');
+  const more = () => python().find(node => node.tag === 'details');
+  const version = () => more().find(node => node.tag === 'select');
+  more().open = true;
+  version().value = 'py-312';
+  version().dispatchEvent(new Event('change'));
+  const download = button(python(), '3.12.7 내려받기 (25.0MB)');
+  download.dispatchEvent(new Event('click')); await tick();
+  assert.equal(download.disabled, true);
+  assert.equal(version().disabled, true);
+  assert.equal(python().parentElement.getAttribute('aria-busy'), 'true');
+  assert.equal(button(python(), '취소').disabled, false);
+  download.dispatchEvent(new Event('click')); await tick();
+  assert.equal(calls.filter(call => call.channel === 'toolchain:install').length, 1);
+  button(host, '이 PC 다시 검색').dispatchEvent(new Event('click')); await tick();
+  assert.equal(more().open, true);
+  assert.equal(version().value, 'py-312');
+  assert.equal(version().disabled, true);
+  finish({ version: '3.12.7' }); await tick();
+  assert.equal(more().open, true);
+  assert.equal(version().disabled, false);
+});

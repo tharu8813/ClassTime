@@ -107,8 +107,22 @@ export function renderRuntimeSettings(section, { onError = error => toast(error.
   section.append(overview, body);
   const progress = progressRegistry();
   let disposed = false, generation = 0;
-  const failures = new Map();
-  const run = jobRunner(progress, (error, key) => { failures.set(key, error?.message || String(error)); onError(error); }, () => load(false), key => failures.delete(key));
+  const failures = new Map(), cards = new Map(), preferences = new Map();
+  function paintBusy(key) {
+    const view = cards.get(key);
+    if (!view) return;
+    const busy = view.info.busy || run.busy(key);
+    view.group.setAttribute('aria-busy', String(busy));
+    view.status.textContent = busy ? '작업 중' : view.label;
+    view.status.classList?.toggle?.('warn', busy || view.tone === 'warn');
+    view.status.classList?.toggle?.('success', !busy && view.tone === 'success');
+    view.status.classList?.toggle?.('danger', !busy && view.tone === 'danger');
+    for (const control of view.controls) control.disabled = busy;
+  }
+  const run = jobRunner(progress, (error, key) => { failures.set(key, error?.message || String(error)); onError(error); }, async () => {
+    for (const key of cards.keys()) paintBusy(key);
+    await load(false);
+  }, key => { failures.delete(key); paintBusy(key); });
 
   function languageCard(info) {
     const group = el('div', `runtime-language runtime-${info.language}`);
@@ -118,7 +132,14 @@ export function renderRuntimeSettings(section, { onError = error => toast(error.
     const head = el('div', 'runtime-head'), title = el('div', 'runtime-title');
     title.append(el('strong', '', info.label), el('span', 'small-muted', info.product));
     const busy = info.busy || run.busy(info.language);
-    head.append(title, busy ? badge('작업 중', 'warn') : info.active ? badge(`사용 중 ${info.active.version}`, 'success') : info.installed.some(item => item.healthy) ? badge('사용할 버전 선택 필요', 'warn') : info.installed.length ? badge('검사 또는 재설치 필요', 'danger') : badge('설치 필요', 'danger'));
+    const label = info.active ? `사용 중 ${info.active.version}` : info.installed.some(item => item.healthy) ? '사용할 버전 선택 필요' : info.installed.length ? '검사 또는 재설치 필요' : '설치 필요';
+    const tone = info.active ? 'success' : info.installed.some(item => item.healthy) ? 'warn' : 'danger';
+    const status = badge(label, tone);
+    // Store the status/control handles separately from the progress cancel button.
+    const view = { info, group, status, label, tone, controls: [] };
+    const jobAction = (...args) => { const button = action(...args); view.controls.push(button); return button; };
+    cards.set(info.language, view);
+    head.append(title, status);
     card.append(head);
     if (info.active) {
       const active = el('div', 'runtime-active');
@@ -136,11 +157,11 @@ export function renderRuntimeSettings(section, { onError = error => toast(error.
       text.append(el('span', 'runtime-reco-title', `추천: ${info.product} ${recommended.version}`), el('span', 'small-muted', REASONS[info.recommended.reason]?.(info.recommended.basedOn) || ''));
       const buttons = el('div', 'row-buttons');
       if (primary && !info.installed.some(item => item.source?.from === primary.root && item.version === primary.version)) {
-        buttons.append(action(`이 PC의 ${info.label} ${primary.version} 복사해서 쓰기`, run(info.language,
+        buttons.append(jobAction(`이 PC의 ${info.label} ${primary.version} 복사해서 쓰기`, run(info.language,
           () => api.invoke('toolchain:import', { language: info.language, root: primary.root, version: primary.version }),
           record => `${info.label} ${record.version}을(를) ClassTime 전용으로 준비했습니다.`), 'button subtle compact'));
       }
-      buttons.append(action(`${recommended.version} 내려받기 (${mb(recommended.size)})`, run(info.language,
+      buttons.append(jobAction(`${recommended.version} 내려받기 (${mb(recommended.size)})`, run(info.language,
         () => api.invoke('toolchain:install', { catalogId: recommended.id }),
         record => `${info.label} ${record.version} 설치를 마쳤습니다.`), 'button primary compact', 'import'));
       callout.append(text, buttons);
@@ -161,12 +182,12 @@ export function renderRuntimeSettings(section, { onError = error => toast(error.
         const tools = el('div', 'row-buttons');
         if (!item.healthy) tools.append(badge('손상됨', 'danger'));
         if (info.active?.id === item.id && item.healthy) tools.append(badge('사용 중', 'success'));
-        else if (item.healthy) tools.append(action('사용', run(info.language, () => api.invoke('toolchain:activate', { language: info.language, id: item.id }), () => `${info.label} ${item.version}을(를) 사용합니다.`), 'button subtle compact'));
-        tools.append(action('검사', run(info.language, () => api.invoke('toolchain:verify', { id: item.id }).then(result => {
+        else if (item.healthy) tools.append(jobAction('사용', run(info.language, () => api.invoke('toolchain:activate', { language: info.language, id: item.id }), () => `${info.label} ${item.version}을(를) 사용합니다.`), 'button subtle compact'));
+        tools.append(jobAction('검사', run(info.language, () => api.invoke('toolchain:verify', { id: item.id }).then(result => {
           if (!result.ok) throw new Error(`검사 실패: ${result.problems.join(' / ')}`);
           return result;
         }), () => `${info.label} ${item.version} 검사를 통과했습니다.`), 'button subtle compact'),
-        action('제거', run(info.language, () => api.invoke('toolchain:remove', { id: item.id }), removed => removed ? `${info.label} ${item.version}을(를) 제거했습니다.` : null), 'button danger compact'));
+        jobAction('제거', run(info.language, () => api.invoke('toolchain:remove', { id: item.id }), removed => removed ? `${info.label} ${item.version}을(를) 제거했습니다.` : null), 'button danger compact'));
         row.append(label, tools);
         list.append(row);
       }
@@ -177,10 +198,16 @@ export function renderRuntimeSettings(section, { onError = error => toast(error.
     const more = el('details', 'runtime-more');
     more.append(el('summary', '', '다른 버전 · 이 PC에서 가져오기'));
     const pick = el('select', 'field-input');
+    const remembered = preferences.get(info.language);
+    more.open = remembered?.open === true;
+    more.addEventListener('toggle', () => preferences.set(info.language, { open: more.open, version: pick.value }));
+    view.controls.push(pick);
     pick.setAttribute('aria-label', `${info.label} 버전`);
     for (const entry of info.catalog) { const option = el('option', '', `${entry.version} (${mb(entry.size)}) · ${entry.license}`); option.value = entry.id; pick.append(option); }
+    if (remembered && info.catalog.some(entry => entry.id === remembered.version)) pick.value = remembered.version;
+    pick.addEventListener('change', () => preferences.set(info.language, { open: more.open, version: pick.value }));
     const downloadRow = el('div', 'runtime-more-row');
-    if (info.catalog.length) downloadRow.append(pick, action('선택한 버전 내려받기', run(info.language, () => api.invoke('toolchain:install', { catalogId: pick.value }), record => `${info.label} ${record.version} 설치를 마쳤습니다.`), 'button subtle compact', 'import'));
+    if (info.catalog.length) downloadRow.append(pick, jobAction('선택한 버전 내려받기', run(info.language, () => api.invoke('toolchain:install', { catalogId: pick.value }), record => `${info.label} ${record.version} 설치를 마쳤습니다.`), 'button subtle compact', 'import'));
     more.append(el('span', 'settings-card-title', '공식 배포본'), info.catalog.length ? downloadRow : el('p', 'small-muted', '현재 제공되는 다운로드 버전이 없습니다.'), el('span', 'settings-card-title', '이 PC에서 찾은 실행 환경'));
     if (!info.detected.length) more.append(el('p', 'small-muted', `이 PC에서 ${info.label} 실행 환경을 찾지 못했습니다.`));
     for (const item of info.detected) {
@@ -188,11 +215,12 @@ export function renderRuntimeSettings(section, { onError = error => toast(error.
       text.append(el('span', 'runtime-version', `${item.version || '버전 알 수 없음'}${item.primary ? ' (기본)' : ''}`),
         el('span', 'settings-path', item.complete ? item.root : `${item.root} — 사용할 수 없음: ${item.missing.join(', ')}`));
       row.append(text);
-      if (item.complete) row.append(action('가져오기', run(info.language, () => api.invoke('toolchain:import', { language: info.language, root: item.root, version: item.version }), record => `${info.label} ${record.version}을(를) 가져왔습니다.`), 'button subtle compact'));
+      if (item.complete) row.append(jobAction('가져오기', run(info.language, () => api.invoke('toolchain:import', { language: info.language, root: item.root, version: item.version }), record => `${info.label} ${record.version}을(를) 가져왔습니다.`), 'button subtle compact'));
       more.append(row);
     }
-    more.append(action('폴더 직접 선택…', run(info.language, () => api.invoke('toolchain:import-folder', { language: info.language }), record => record && `${info.label} ${record.version}을(를) 가져왔습니다.`), 'button subtle compact', 'folderOpen'));
+    more.append(jobAction('폴더 직접 선택…', run(info.language, () => api.invoke('toolchain:import-folder', { language: info.language }), record => record && `${info.label} ${record.version}을(를) 가져왔습니다.`), 'button subtle compact', 'folderOpen'));
     card.append(more);
+    paintBusy(info.language);
     return group;
   }
 
@@ -221,8 +249,8 @@ export function renderRuntimeSettings(section, { onError = error => toast(error.
     try {
       const state = await api.invoke('toolchain:overview', { refresh });
       if (disposed || request !== generation) return;
-      clear(body); progress.clear();
-      const ready = state.languages.filter(info => info.active && !info.busy).length;
+      clear(body); progress.clear(); cards.clear();
+      const ready = state.languages.filter(info => info.active && !info.busy && !run.busy(info.language)).length;
       scanStatus.textContent = `사용 가능한 환경 ${ready}/${state.languages.length}개 · 필요한 언어만 준비하세요.`;
       storePath.textContent = state.storeRoot;
       summary(state);
