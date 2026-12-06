@@ -1819,11 +1819,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       }
       const fileDetails = ide ? null : cardIn(groups.project, '소스 파일', null, 'authoring-files');
       const sourceActions = el('div', 'row-buttons source-actions');
-      if (ide && projectView) {
-        const guide = el('section', 'authoring-card');
-        guide.append(el('h3', '', '소스 파일 관리'), el('p', 'small-muted', '프로젝트 탐색기에서 파일을 우클릭하여 학생 권한과 필수 컨트롤을 설정하세요.'), action('프로젝트 탐색기 열기', () => ide.showView('project'), 'button subtle compact', 'folderOpen'));
-        groups.project.append(guide);
-      }
+
       const problemLanguage = problem.settings.language || lesson.settings.language || w.settings.language || 'java';
       const csharpProject = problem.externalIde?.enabled && problemLanguage === 'csharp';
       const starter = starters[problemLanguage];
