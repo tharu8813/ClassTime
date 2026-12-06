@@ -60,23 +60,24 @@ const acquire=engine=>process.platform==='linux'?linuxLock(engine):acquireQueued
 // Use that pipe instead of invoking the LocalDB instance-name resolver on every
 // PowerShell/SqlClient call. Keep the actual SQL runner, account and lock checks.
 // This is test-only; the production local-server allowlist is unchanged.
-function localDbPipePowerShell(connection,pipe,run=runPowerShell){
+function localDbPipePowerShell(connection,pipe,run){
  if(connection?.integrated!==true||!/^\(localdb\)\\ClassTimePhase5$/i.test(connection.server||'')||
    !/^np:\\\\\.\\pipe\\LOCALDB#[a-z0-9]+\\tsql\\query$/i.test(pipe||''))
    throw Error('Dedicated disposable LocalDB pipe and Windows authentication required');
  const source="$b['Data Source'] = $req['server']";
  if(!MSSQL_RUNNER.includes(source))throw Error('LocalDB SQL runner contract changed');
  const runner=MSSQL_RUNNER.replace(source,"$b['Data Source'] = $env:CT_CI_LOCALDB_PIPE");
+ const worker=run ? null : require('./localdb-powershell-worker.cjs').createLocalDbWorker(runner);
  return async(script,env,timeout)=>{
-   if(script!==MSSQL_RUNNER)return run(script,env,timeout);
+   if(script!==MSSQL_RUNNER)return (run||runPowerShell)(script,env,timeout);
    const started=Date.now();
-   try{return await run(runner,{...env,CT_CI_LOCALDB_PIPE:pipe},timeout)}
+   try{return await (worker ? worker({...env,CT_CI_LOCALDB_PIPE:pipe},timeout) : run(runner,{...env,CT_CI_LOCALDB_PIPE:pipe},timeout))}
    finally{const elapsed=Date.now()-started;if(elapsed>=5000)console.log('[LocalDB SQL runner] slow invocation: '+elapsed+'ms');}
  };
 }
 function createIntegrationClient(options={}){
  const strictLocalDb=process.platform==='win32'&&process.env.CLASSTIME_DB_TEST_ENGINE==='mssql';
- const powershell=strictLocalDb?localDbPipePowerShell(options.connections?.mssql,process.env.CLASSTIME_DB_TEST_GUI_SERVER,options.powershell||runPowerShell):options.powershell;
+ const powershell=strictLocalDb?localDbPipePowerShell(options.connections?.mssql,process.env.CLASSTIME_DB_TEST_GUI_SERVER,options.powershell):options.powershell;
  return createDbClient({...options,...(powershell?{powershell}:{}),operationGuard:createDatabaseOperationGuard(acquire)});
 }
 module.exports={createIntegrationClient,queueLockAcquisition,localDbPipePowerShell};
