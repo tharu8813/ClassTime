@@ -484,3 +484,52 @@ test('학생: 문제 이동 시 답안 스크롤을 복원하고 평가 전용 �
   assert.ok(pane().find(node => node.className?.includes('quiz-check')));
   assert.ok(!calls.includes('student:check'));
 });
+
+test('학생: 채점 환경 오류는 자동 이동하지 않고 공식 결과는 반환된 진도로 즉시 반영한다', async t => {
+  const original = { window: global.window, document: global.document, localStorage: global.localStorage, classtimeSettingsScope: global.classtimeSettingsScope };
+  t.after(() => Object.assign(global, original));
+  const blank = (id, title) => ({ id, title, description: '값을 입력하세요.', points: 10, type: 'blank', files: [], tests: [],
+    quiz: { template: 'print({{}})', code: true, blanks: [{ answers: ['1'] }] } });
+  const session = { workspace: { id: 'check-w', title: '수업', settings: { attemptLimit: 1, exhaustionAction: 'auto' },
+    lessons: [{ id: 'l', title: '1단원', settings: {}, problems: [blank('a', '첫 문제'), blank('b', '다음 문제')] }] },
+    progress: { a: { used: 0, unlocked: true }, b: { used: 0, unlocked: true } },
+    codes: { 'answer.a': '{"values":["1"]}' }, projects: {}, conflicts: [], selectedProblem: 'a', profile: { id: 's' } };
+  const host = new Element('main');
+  let reads = 0, checks = 0;
+  global.localStorage = { getItem: () => null, setItem() {} };
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag),
+    body: new Element('body'), documentElement: new Element('html'), getElementById: () => host, querySelector: () => null };
+  global.window = { addEventListener() {}, removeEventListener() {}, classTime: { invoke: async (channel, payload) => {
+    if (channel === 'app:info') return { preview: true };
+    if (channel === 'student:current') {
+      if (++reads > 1) throw new Error('채점 이후 별도 조회 실패');
+      return structuredClone(session);
+    }
+    if (channel === 'student:save') return { session: { ...structuredClone(session), selectedProblem: payload.selectedProblem } };
+    if (channel === 'student:check') {
+      assert.equal(payload.problemId, 'a');
+      checks++;
+      const next = structuredClone(session);
+      if (checks === 1) return { result: { passed: false, infrastructure: true, score: null, details: [], error: '실행 환경 없음' }, session: next, availability: { remaining: 0 } };
+      next.progress.a = { used: 1, unlocked: true, currentPassed: true, everPassed: true };
+      return { result: { passed: true, score: 10, details: [] }, session: next, availability: { remaining: 0 } };
+    }
+    throw new Error(channel);
+  } } };
+  const { bootStudentWorkspace } = await import('../src/student-workspace.mjs');
+  await bootStudentWorkspace(null, host);
+  const check = () => host.find(node => node.className?.includes('quiz-check'));
+  check().dispatchEvent(new Event('click'));
+  for (let i = 0; i < 5; i++) await flush();
+  assert.equal(checks, 1);
+  assert.equal(reads, 1);
+  assert.equal(check().disabled, false);
+  assert.ok(host.find(node => node.className === 'student-check-outcome' && node.textContent === '채점 환경 오류'));
+  assert.equal(host.find(node => node.className === 'student-problem-tab').textContent, '첫 문제');
+  check().dispatchEvent(new Event('click'));
+  for (let i = 0; i < 5; i++) await flush();
+  assert.equal(checks, 2);
+  assert.equal(reads, 1, '공식 채점 이후 재조회에 의존하지 않는다');
+  assert.ok(host.find(node => node.className === 'student-passed-banner'));
+  assert.equal(check().disabled, true);
+});
