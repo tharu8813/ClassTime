@@ -3,7 +3,7 @@ import { el, action, clear } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 import { crashNote } from './check-result.mjs';
 import { sourcePath } from '../../core/runtime/source-location.mjs';
-import { isRunEvent, createRunEventCursor } from '../../core/runtime/run-event-contract.mjs';
+import { isRunEvent, isRunStarted, createRunEventCursor } from '../../core/runtime/run-event-contract.mjs';
 
 // R3 (docs/RUNTIME_DESIGN.md §3.7): the console panel as a terminal. Output streams in as the
 // program prints; the input line at the bottom sends a line on Enter (Ctrl+Z / Ctrl+D = end of
@@ -258,6 +258,7 @@ export function createRunConsole(host, api, hooks = {}) {
       }
       const settings = { args: parseArgs(argsField.value), rebuild, ...(mainField.value.trim() ? { mainClass: mainField.value.trim() } : {}), ...(useFile.checked ? { input: fileText.value.endsWith('\n') || !fileText.value ? fileText.value : fileText.value + '\n' } : {}) };
       const started = await api.start(settings);
+      if (!isRunStarted(started)) throw new Error('실행 세션 응답이 올바르지 않습니다.');
       if (disposed) { await api.stop(started.runId).catch(() => {}); return; }
       runId = started.runId;
       eventCursor = createRunEventCursor(runId);
