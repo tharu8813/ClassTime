@@ -236,3 +236,32 @@ test('empty directory gets a placeholder and nonempty directory does not', async
   assert.ok(placeholders[0].children.some(n => n.textContent === '비어있는 폴더'));
   assert.equal(placeholders[0].parentElement.parentElement.children[0].title, 'empty');
 });
+
+test('student explorer uses the same permission badges without exposing teacher permission editors', async t => {
+  const original = global.document; t.after(() => { global.document = original; });
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag) };
+  const { createProjectTree, projectFilePermissions } = await import('../src/shared/project-tree.mjs');
+  const files = [
+    { id: 'a', path: 'Main.cs', content: '', readOnly: false },
+    { id: 'b', path: 'Helper.cs', content: '', readOnly: true },
+    { id: 'c', path: 'Student.cs', content: '', readOnly: false, allowStudentDelete: true, allowStudentRename: true },
+    { id: 'd', path: 'Form.cs', content: '', readOnly: false, guiForm: { className: 'Form', controls: [{ name: 'btnLogin', type: 'Button' }] } }
+  ];
+  const fileSettings = target => {
+    const file = files.find(f => f.id === target.id);
+    return { permissions: projectFilePermissions(file), ...(file.guiForm ? { controls: { count: file.guiForm.controls.length } } : {}) };
+  };
+  const make = options => createProjectTree(new Element('div'), { title: 'Project', language: 'csharp', files, folders: [], onFile(){}, ...options });
+  const teacher = make({ operations: { fileSettings } });
+  const student = make({ operations: { restricted: true }, fileSettings });
+  const external = make({ fileSettings: target => ({ ...fileSettings(target), permissions: projectFilePermissions(files.find(f => f.id === target.id), true) }) });
+  const badges = (tree, id) => tree.buttons.get(id).all(node => node.classList.contains('project-permission-badge')).map(node => node.textContent);
+  for (const file of files) assert.deepEqual(badges(student, file.id), badges(teacher, file.id));
+  assert.deepEqual(badges(student, 'a'), ['편집']);
+  assert.deepEqual(badges(student, 'b'), ['읽기']);
+  assert.deepEqual(badges(student, 'c'), ['편집', '삭제', '이름']);
+  assert.deepEqual(badges(student, 'd'), ['편집', 'GUI 1']);
+  assert.deepEqual(badges(external, 'c'), ['편집']);
+  assert.match(student.buttons.get('b').attributes['aria-label'], /내용 수정 허용: 금지/);
+  assert.match(student.buttons.get('c').title, /파일 삭제 허용: 허용/);
+});

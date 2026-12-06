@@ -52,7 +52,7 @@ export function projectFilePermissions(file, structuralLocked = false) {
     { key: 'allowStudentRename', label: '이름 변경 허용', checked: !structuralLocked && !file.guiForm && file.allowStudentRename === true, disabled: structuralLocked || !!file.guiForm, short: '이름' }
   ];
 }
-export function createProjectTree(host, { title, language, files, folders, onFile, onFolder = () => {}, selectedFolder = '', folderOpen, operations }) {
+export function createProjectTree(host, { title, language, files, folders, onFile, onFolder = () => {}, selectedFolder = '', folderOpen, operations, fileSettings = operations?.fileSettings }) {
   const key = folderOpen || files;
   let preference = treePreferences.get(key);
   if (!preference) { preference = { search: '', scrollTop: 0, rootExpanded: true }; treePreferences.set(key, preference); }
@@ -153,7 +153,7 @@ export function createProjectTree(host, { title, language, files, folders, onFil
     button.append(status);
     const decorate = () => {
       clear(status);
-      const settings = operations?.fileSettings?.({ kind: 'file', path: file.path, id: file.id });
+      const settings = fileSettings?.({ kind: 'file', path: file.path, id: file.id });
       const labels = [];
       if (settings) {
         for (const permission of settings.permissions || []) {

@@ -17,7 +17,8 @@ import { isQuiz, QUIZ_LABEL, problemFormat, answerFileId, parseAnswer, answerCon
 import { problemListStatus, PROBLEM_STATUS_LABEL } from './shared/problem-list-status.mjs';
 import { mountAppUpdateButton } from './shared/app-update.mjs';
 import { createAiTutor } from './shared/ai-tutor.mjs';
-import { createProjectTree, classSource } from './shared/project-tree.mjs';
+import { createProjectTree, classSource, projectFilePermissions } from './shared/project-tree.mjs';
+import { inferredForm, isCsharpGui } from '../core/gui-requirements.mjs';
 import { studentSubmissionSummary, formatStudentSubmissionReview, studentSubmissionSavedNotice } from './shared/student-submission-summary.mjs';
 
 const studentRoots = new WeakMap();
@@ -764,6 +765,14 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     if (!projectFolderStates.has(problemId)) projectFolderStates.set(problemId, new Map());
     const projectTreeView = createProjectTree(project, { title: problem.externalIde?.projectName || problem.title,
       language: settings.language, files: problem.files, folders: problem.projectFolders, folderOpen: projectFolderStates.get(problemId), onFile: file => workbench?.selectFile(file),
+      // Display the same published file permissions as the teacher, without exposing permission editors.
+      fileSettings: codeProblem ? target => {
+        const file = problem.files.find(item => item.id === target.id);
+        if (!file) return null;
+        const gui = isCsharpGui(problem, settings.language) && !!inferredForm(file);
+        return { permissions: projectFilePermissions(file, external),
+          ...(gui ? { controls: { count: file.guiForm?.controls?.length || 0 } } : {}) };
+      } : undefined,
       operations: external || quiz ? undefined : {
         restricted: true,
         canCreate: kind => !busy && !progress.currentPassed && progress.unlocked && (kind === 'folder' ? problem.allowStudentCreateFolder === true : problem.allowStudentCreateFile === true),
