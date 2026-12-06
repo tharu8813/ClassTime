@@ -127,10 +127,14 @@ function createExternalIdeService({ userData, documents, launch = launchDetached
       throw new Error(`ClassTime이 만들지 않은 폴더가 이미 있습니다. 폴더를 옮기거나 지운 뒤 다시 시도하세요.\n${root}`);
     }
     if (!existing && snapshot) {
-      const retained = project.files.filter(file => Buffer.isBuffer(file.data) || file.path.startsWith('.settings/'));
       const restored = gradingFiles({ workspace, lesson, problem, sources, snapshot });
+      // Snapshot restoration includes C# binary libraries. Do not convert them to text,
+      // and keep the generated IDE settings/JARs when absent from the snapshot.
+      const restoredPaths = new Set(restored.map(file => file.path.toLowerCase()));
+      const retained = project.files.filter(file => (Buffer.isBuffer(file.data) || file.path.startsWith('.settings/')) && !restoredPaths.has(file.path.toLowerCase()));
       project.files = [...retained, ...restored.map(file => ({ path: file.path,
-        data: language === 'csharp' && /\.(cs|resx|config|settings)$/i.test(file.path) ? '\uFEFF' + file.content.replace(/\n/g, '\r\n') : file.content }))];
+        data: Buffer.isBuffer(file.data) ? file.data
+          : language === 'csharp' && /\.(cs|resx|config|settings)$/i.test(file.path) ? '\uFEFF' + file.content.replace(/\n/g, '\r\n') : file.content }))];
     }
     const written = existing && trackExit ? { open: path.resolve(root, project.open), written: [], kept: [] } : await materializeProject(project, root);
     if (!existing) {
