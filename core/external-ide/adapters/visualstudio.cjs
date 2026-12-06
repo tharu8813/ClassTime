@@ -2,9 +2,9 @@
 const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
 const path = require('node:path');
-const { runBinary, toolFor } = require('../../multi-runner.cjs');
+const { runBinary } = require('../../multi-runner.cjs');
 const { EXTERNAL_IDE_DEFAULTS } = require('../../workspace.cjs');
-const { JAVA_HARNESS, CSHARP_HARNESS } = require('../gui-harness.cjs');
+const { CSHARP_HARNESS } = require('../gui-harness.cjs');
 const CSC = path.join(process.env.SystemRoot || 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
 const xml = value => String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const unxml = value => String(value).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
