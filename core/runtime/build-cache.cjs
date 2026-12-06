@@ -20,6 +20,7 @@ const { writeAtomic } = require('../atomic-file.cjs');
 const { parseDiagnostics } = require('./diagnostics.cjs');
 const { succeeded } = require('./process-outcome.cjs');
 const { LAUNCHER_VERSION } = require('./java-launcher.cjs');
+const { withCacheLock } = require('./cache-lock.cjs');
 
 const CACHE_VERSION = 4, BUILD_LIMIT = 60_000;
 const { supportsLanguage } = require('./language-contract.cjs');
@@ -47,7 +48,7 @@ async function resolveToolchain(language, toolchains) {
 
 function createBuildCache({ root }) {
   root = path.resolve(root);
-  // Protect cache mutations in this manager. Callers still own the lifetime of launched work folders.
+  // Queue local requests; an exclusive filesystem lease coordinates other cooperating processes.
   let mutation = Promise.resolve();
   function serialize(operation) {
     const next = mutation.then(operation);
@@ -65,7 +66,11 @@ function createBuildCache({ root }) {
    * @param batch  (options) → result of one sandboxed batch run (compile steps); options as runInSandbox
    * @returns { ok, cached, output, diagnostics, work, toolchain, launch: (config) → { binary, args, roots, language } }
    */
-  function prepare(options) { return serialize(() => prepareBuild(options)); }
+  function prepare(options) { return withPrepared(options, built => built); }
+  // Keep the same work folder stable until the consumer has stopped using it.
+  function withPrepared(options, use) {
+    return serialize(() => withCacheLock(root, async () => use(await prepareBuild(options)), { signal: options.signal }));
+  }
   async function prepareBuild({ owner, problemId, language, files, libraries = [], settings = {}, toolchains = {}, rebuild = false, batch, signal, csharpMethodsOnly = false, consoleShim = false, diagnosticsOnly = false }) {
     if (!supportsLanguage(language)) throw new Error('실행 세션은 Java·Python·C#·C·C++를 지원합니다.');
     if (!Array.isArray(files) || !files.length || files.length > 100) throw new Error('소스 파일은 1~100개여야 합니다.');
@@ -131,14 +136,14 @@ function createBuildCache({ root }) {
     return { ok: succeeded(ran), output, diagnostics: parseDiagnostics(language, output, files) };
   }
 
-  function remove(owner, problemId) { return serialize(() => removeBuild(owner, problemId)); }
+  function remove(owner, problemId) { return serialize(() => withCacheLock(root, () => removeBuild(owner, problemId))); }
   async function removeBuild(owner, problemId) {
     const target = problemId ? locate(owner, problemId).base : path.join(root, safe(owner));
     if (!path.resolve(target).startsWith(root + path.sep)) throw new Error('빌드 폴더 경로 오류');
     await fs.rm(target, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 });
   }
   function clear() {
-    return serialize(() => fs.rm(root, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 }));
+    return serialize(() => withCacheLock(root, () => fs.rm(root, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 })));
   }
   async function size() {
     async function walk(target) {
@@ -156,7 +161,7 @@ function createBuildCache({ root }) {
     }
     return walk(root);
   }
-  return { prepare, locate, remove, clear, size, root };
+  return { prepare, withPrepared, locate, remove, clear, size, root };
 }
 
 // Messages from the sandbox mention the temporary drive letter of the work folder; show relative paths.
