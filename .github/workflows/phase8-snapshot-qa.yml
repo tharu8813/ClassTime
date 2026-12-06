@@ -1,0 +1,43 @@
+name: Phase 8 disposable integrated snapshot
+on:
+  push:
+    branches: ['qa/ui-v2-phase8-integration']
+    paths:
+      - '.github/workflows/phase8-snapshot-qa.yml'
+      - 'scripts/qa-phase8-snapshot-check.cjs'
+permissions:
+  contents: read
+concurrency:
+  group: phase8-snapshot-qa-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  snapshot-ubuntu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      BASE: '056c04d177317a88e3294e439e4b20dda7c56e24'
+      P1: '75faead5a30b7083ef7412452f7ce6437706afcc'
+      P2: '1a9eabc04e1262b6c7a2fb378177720728ebd430'
+      P3: '64adb5b869eaa6ea558635c57f6aadf53a7c3dce'
+      P4: '396cab355d1e6ac60ad6df43252ee07934c36178'
+      P5: 'fb7dff98ec5fa20c1677d33412dd5a4a5e7aa0fa'
+      P6: '14fc2af02cf3b6a83a8deacb1315b02e0c6f9318'
+      P7: 'f7352d7d02eca44883705ab207e57010622a7a71'
+      SNAPSHOT: ${{ runner.temp }}/classtime-phase8-snapshot
+      CLASSTIME_CI_NO_LOCAL_DB: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Fetch exact commits
+        run: git fetch --no-tags --depth=1 origin "$BASE" "$P1" "$P2" "$P3" "$P4" "$P5" "$P6" "$P7"
+      - name: Assemble full disposable source tree
+        run: node scripts/qa-phase8-snapshot-check.cjs assemble "$SNAPSHOT" "$BASE" "$P1" "$P2" "$P3" "$P4" "$P5" "$P6" "$P7"
+      - name: Install dependencies once
+        run: npm ci --prefix "$SNAPSHOT"
+      - name: Run changed test files and cross-phase regressions
+        run: node scripts/qa-phase8-snapshot-check.cjs test "$SNAPSHOT"
+      - name: Build integrated renderer
+        run: npm --prefix "$SNAPSHOT" run build:ui

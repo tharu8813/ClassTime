@@ -236,3 +236,21 @@ Phase 1 GUI smoke 로그에서 72 simulated viewport/theme/text-size combination
 #65 1a9eabc 재조회: Runtime contracts completed/success; ClassTime CI completed/success. Job 상태: Windows tests (2/3) completed/success; tests-and-build (ubuntu-latest) completed/success; Windows tests (3/3) completed/success; Windows tests (1/3) completed/success; tests-and-build (windows-latest) completed/success. 최초 failure 표시는 상태 불일치로 원인 확정하지 않음. 이후 #65 제외 다른 여섯 PR의 head 변경을 확인했으므로 5차 pinned 결과는 해당 SHA에만 유효하며 새 HEAD로 승계하지 않는다.
 
 실제 전체 통합 테스트, Windows 앱 설치/실기/OS DPI/성능은 미실행. 문서만 갱신하므로 pinned QA 재실행 트리거하지 않음.
+
+## 6차 검증 — 전 변경 경로의 일회성 통합 스냅샷
+
+main 056c04d 유지. 아래 고정 HEAD의 ClassTime CI 및 Runtime contracts 각각 7/7 성공. 84개 경로(중복 포함), 고유 77개, 중복 7개. 추가 중복: command-palette.mjs, ide-shell.test.cjs (#63/#61). 삭제 없음.
+
+| Phase | PR | HEAD | 파일 수 | ClassTime CI |
+|---|---|---|---:|---|
+| 1 | #63 | 75faead | 23 | [PASS](https://github.com/tharu8813/ClassTime/actions/runs/47654424785) |
+| 2 | #65 | 1a9eabc | 6 | [PASS](https://github.com/tharu8813/ClassTime/actions/runs/47653105075) |
+| 3 | #62 | 64adb5b | 9 | [PASS](https://github.com/tharu8813/ClassTime/actions/runs/47654435884) |
+| 4 | #61 | 396cab3 | 16 | [PASS](https://github.com/tharu8813/ClassTime/actions/runs/47654491455) |
+| 5 | #64 | fb7dff9 | 8 | [PASS](https://github.com/tharu8813/ClassTime/actions/runs/47654466459) |
+| 6 | #67 | 14fc2af | 11 | [PASS](https://github.com/tharu8813/ClassTime/actions/runs/47654361690) |
+| 7 | #66 | f7352d7 | 11 | [PASS](https://github.com/tharu8813/ClassTime/actions/runs/47654563365) |
+
+명령 팔레트: #63 구현에 #61 선택 보존/활성 항목 탐색/preventScroll 포커스 복원 개선이 포함되어 있고 닫기 버튼/ARIA 갱신 추가. #63 구현을 통합 후보로 사용하고 양쪽 테스트를 보존하는 방안 검증. #63의 새 닫기 버튼으로 변경된 기존 Tab assertion은 그대로 유지하고 #61의 append-only 테스트를 추가. 공통 메뉴 또한 이전 검증과 동일한 blob 기준의 가드 조합을 사용. 모든 명시 해결은 base/양쪽 blob SHA가 정확히 일치할 때만 적용. 새로운 충돌, 삭제, 파일 모드 등은 실패 처리.
+
+새 전용 workflow .github/workflows/phase8-snapshot-qa.yml, scripts/qa-phase8-snapshot-check.cjs: Git archive로 baseline 전체 소스를 runner 임시 디렉터리에 추출한 후 7개 커밋의 모든 변경 경로를 overlay. 동일 blob, text-clean, 명시 해결을 구분하여 manifest 출력. Git merge/commit/ref write/push 없음. 타 브랜치 및 main 미수정. 변경된 테스트 파일과 cross-phase 테스트만 실행하고 UI 빌드(의존성 설치 1회) 실행하도록 구성. 전체 npm test, Windows GUI, installer는 아직 범위 밖. 이전 pinned subset CI를 반복하지 않도록 경로 필터 분리. 이 단계는 작업 중인 브랜치를 실제 병합하지 않는 진단이며 최종 통합 SHA/승인 아님. 작성 시 스크립트 구문 확인, CI 결과는 별도 기록한다.
