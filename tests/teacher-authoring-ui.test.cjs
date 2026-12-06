@@ -75,6 +75,11 @@ test('교사 작업 화면 상단에 현재 수업과 문제 이름을 표시한
   const row = explorer.find(node => node.tag === 'button' && node.title === '퀴즈 1');
   assert.equal(row.find(node => node.className === 'nav-task-kind').textContent, '단답형');
   assert.ok(row.find(node => node.className?.split(' ').includes('nav-task-format-short')));
+  const lessonBody = id => explorer.find(node => node.id === `lesson-problems-${id}`);
+  const lessonToggle = title => explorer.find(node => node.className?.includes('phase3-lesson-toggle') && node.title?.startsWith(title));
+  await click(lessonToggle('실습')); assert.equal(lessonBody('lesson-1').hidden, true);
+  assert.equal(lessonBody('lesson-0').hidden, false);
+  assert.deepEqual(heading().children.map(node => node.textContent), ['프로그래밍', '입문 · 퀴즈 1']);
   const category = id => editorArea.find(node => node.dataset.category === id);
   const tab = text => editorArea.find(node => node.tag === 'button' && node.textContent === text);
   assert.equal(category('basic').hidden, false);
@@ -108,6 +113,9 @@ test('교사 작업 화면 상단에 현재 수업과 문제 이름을 표시한
   assert.ok(editorArea.find(node => node.textContent === '이어서 작업하기'));
   await click(editorArea.find(node => node.textContent === '이어서 작업하기'));
   assert.equal(category('ai').hidden, false);
+  assert.equal(lessonBody('lesson-1').hidden, true, '접기 상태는 다시 열어도 유지');
+  assert.equal(revealAiWorkspaceTarget({ workspaceId: workspace.id, kind: 'lesson', id: 'lesson-1' }), true);
+  assert.equal(lessonBody('lesson-1').hidden, false, '대상 수업으로 이동 시 펼침');
   assert.equal(readAuthoringResume({ ...workspace, lessons: [] }), null);
   const theory = { ...workspace.lessons[0].problems[0], type: 'theory' };
   const changedType = { ...workspace, lessons: [{ ...workspace.lessons[0], problems: [theory] }] };

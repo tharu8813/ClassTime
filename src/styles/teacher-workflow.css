@@ -56,3 +56,9 @@
 .phase3-publication-skipped summary { cursor: pointer; }
 .phase3-publication-skipped p { padding-block-start: 6px; }
 .phase3-publication-footer { justify-content: flex-end; border-top: 1px solid var(--border); }
+
+/* Teacher explorer: collapse a lesson without rebuilding the active editor. */
+.phase3-lesson-problems { display: grid; gap: 3px; min-width: 0; }
+.phase3-lesson-problems[hidden] { display: none; }
+.workspace-lesson-head .phase3-lesson-toggle { flex: none; padding: 0; min-width: 22px; min-height: 28px; font-size: 14px; }
+.phase3-lesson-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
