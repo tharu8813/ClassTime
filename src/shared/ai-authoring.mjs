@@ -12,7 +12,7 @@ export function renderAiAuthoring(host, { problem, changed, card }) {
   });
   const allowText = el('span', 'ai-allow-text');
   allowText.append(el('strong', '', '학생 AI 질문 허용 (교사 승인)'),
-    el('span', 'small-muted', '켜면 학생이 이 문제에서 클리오 AI에게 질문할 수 있습니다. AI는 정답·완성 풀이를 제공하지 않으며 질문 기록은 학생의 학습 기록에 남습니다.'));
+    el('span', 'small-muted', '일반 연습 문제에서 힌트와 설명을 제공하려면 켜세요. 평가 문제에서 Clio 질문을 제한하려면 끄세요. AI는 정답·완성 풀이 대신 학습을 돕고 질문 기록은 학생의 학습 기록에 남습니다. 이 설정은 ClassTime 내부 AI에 적용되며 외부 AI 사용까지 차단하지 않습니다.'));
   allowLine.append(allow, allowText);
   box.append(allowLine);
 

@@ -1,4 +1,6 @@
 'use strict';
+const { withUsage } = require('./model-contract.cjs');
+const { protectRequest, redactCredentials } = require('./request-privacy.cjs');
 // "Continue with ChatGPT" (docs/AI_ASSIST.md): OpenAI's official Sign in with ChatGPT with ChatGPT plan usage, as
 // documented for open-source and locally hosted apps at https://developers.openai.com/siwc/token-sharing-open-source.
 //
@@ -195,7 +197,8 @@ const PLAN_ERRORS = {
   chatpass_v2_invalid_authorization_context: 'ChatGPT 요금제 사용 권한이 없습니다. 다시 연결하세요.'
 };
 function planError(status, body = {}) {
-  const code = body?.error?.code || body?.code || body?.error;
+  const rawCode = body?.error?.code || body?.code || body?.error;
+  const code = typeof rawCode === 'string' && /^[A-Za-z0-9_]{1,100}$/.test(rawCode) && redactCredentials(rawCode) === rawCode ? rawCode : null;
   const message = PLAN_ERRORS[code] || (status === 401 ? 'ChatGPT 로그인이 만료되었습니다. 다시 연결하세요.' : status === 429 ? 'ChatGPT 요금제의 사용 한도에 도달했습니다.' : `ChatGPT 요청 오류 (${code || status})`);
   return fail(message, { planCode: code || null, status, relogin: status === 401 || code === 'subscription_sharing_invalid_user' });
 }
@@ -205,8 +208,15 @@ function planError(status, body = {}) {
  * Effort and JSON schema are sent as reasoning.effort / text.format; if the plan route rejects them as an
  * unsupported capability, the request is sent once more without them (JSON then asked for in the instructions).
  */
-async function completeWithPlan({ accessToken, model, effort, system, messages, schema, signal, client = null, onText = null }) {
-  const sdk = client || new (require('openai').default)({ apiKey: accessToken, maxRetries: 1, timeout: 10 * 60 * 1000 });
+async function completeWithPlan({ accessToken, model, effort, system, messages, schema, signal, client = null, onText = null, tools = null, maxTokens = 16000 }) {
+  if (tools?.length || messages?.some(message => message.role === 'tool' || message.toolCalls?.length)) throw fail('ChatGPT 계정 연결에서는 Clio 네이티브 도구 호출이 지원되지 않습니다.', { code: 'UNSUPPORTED_TOOL_CALLING' });
+  ({ system, messages } = protectRequest({ system, messages }));
+  // The existing subscription-sharing contract intentionally omits max_output_tokens.
+  // Validate the application's requested budget but do not claim a provider-side cap.
+  if (!Number.isSafeInteger(maxTokens) || maxTokens < 1 || maxTokens > 32000) throw fail('AI 출력 토큰 설정이 올바르지 않습니다.');
+  signal?.throwIfAborted();
+  let startedResponse = false;
+  const sdk = client || new (require('openai').default)({ apiKey: accessToken, maxRetries: 0, timeout: 10 * 60 * 1000 });
   const input = messages.map(message => ({ role: message.role === 'assistant' ? 'assistant' : 'user', content: message.content }));
   // The raw event stream is read here instead of the SDK's responses.stream() helper: the ChatGPT plan route may send
   // event types the helper does not know, and the helper stops on any unknown event. Unknown events are skipped.
@@ -215,23 +225,32 @@ async function completeWithPlan({ accessToken, model, effort, system, messages, 
       input, store: false, stream: true, ...(extras ? { reasoning: { effort }, ...(schema ? { text: { format: { type: 'json_schema', name: 'classtime_result', schema, strict: true } } } : {}) } : {}) }, { signal });
     let final = null, streamed = '';
     for await (const event of stream) {
-      if (event?.type === 'response.output_text.delta') { streamed += event.delta || ''; if (typeof onText === 'function') onText(streamed); }
-      else if (event?.type === 'response.completed' || event?.type === 'response.incomplete') final = event.response || final;
+      signal?.throwIfAborted();
+      if (event?.type === 'response.output_text.delta') { startedResponse = true; streamed += event.delta || ''; if (typeof onText === 'function') onText(streamed); }
+      else if (event?.type === 'response.output_item.added' || event?.type === 'response.reasoning_summary_text.delta') startedResponse = true;
+      else if (event?.type === 'response.incomplete') throw fail('ChatGPT 응답이 완료되지 않았습니다. 요청을 나누어 주세요.');
+      else if (event?.type === 'response.completed') { startedResponse = true; final = event.response || final; }
       else if (event?.type === 'response.failed') throw planError(400, { error: event.response?.error });
       else if (event?.type === 'error') throw planError(400, { error: { code: event.code || event.error?.code, message: event.message } });
     }
-    return { model: final?.model || model, output_text: outputText(final) || streamed };
+    signal?.throwIfAborted();
+    if (!final) throw fail('ChatGPT 응답이 중간에 끊겼습니다. 다시 시도하세요.');
+    if (final.status === 'incomplete' || final.incomplete_details) throw fail('ChatGPT 응답이 완료되지 않았습니다. 요청을 나누어 주세요.');
+    const refused = (Array.isArray(final.output) ? final.output : []).some(item => item?.type === 'message' && (Array.isArray(item.content) ? item.content : []).some(part => part?.type === 'refusal'));
+    return { model: final.model || model, output_text: outputText(final) || streamed, refused, usage: final.usage };
   };
   let response;
   try { response = await send(true); }
   catch (error) {
     const code = error?.code || error?.error?.code || error?.planCode;
-    if (code === 'subscription_sharing_unsupported_capability' || (error?.status === 400 && /reasoning|text\.format|json_schema|effort/i.test(String(error?.message)))) response = await send(false).catch(next => { throw normalize(next); });
-    else throw normalize(error);
+    if (!startedResponse && !signal?.aborted && (code === 'subscription_sharing_unsupported_capability' || (error?.status === 400 && /reasoning|text\.format|json_schema|effort/i.test(String(error?.message))))) response = await send(false).catch(next => { throw normalize(next, accessToken); });
+    else throw normalize(error, accessToken);
   }
   const text = response.output_text || '';
-  if (!schema) return { text, json: null, model: response.model || model, refused: false };
-  try { return { text, json: JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/g, '')), model: response.model || model, refused: false }; }
+  if (response.refused) return withUsage({ text: '', json: null, model: response.model || model, refused: true }, response.usage);
+  if (!text.trim()) throw fail('ChatGPT 응답 본문이 비어 있습니다.');
+  if (!schema) return withUsage({ text, json: null, model: response.model || model, refused: false }, response.usage);
+  try { return withUsage({ text, json: JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/g, '')), model: response.model || model, refused: false }, response.usage); }
   catch { throw fail('AI 응답을 읽을 수 없습니다. 다시 시도하세요.'); }
 }
 /** The text of a finished response: its message items' output_text parts (raw stream events have no output_text). */
@@ -240,12 +259,13 @@ function outputText(response) {
   return (Array.isArray(response?.output) ? response.output : []).filter(item => item?.type === 'message')
     .flatMap(item => Array.isArray(item.content) ? item.content : []).filter(part => part?.type === 'output_text').map(part => part.text || '').join('');
 }
-function normalize(error) {
+function normalize(error, secret) {
   if (error?.classtime) return error;
   if (error?.name === 'AbortError' || /abort/i.test(String(error?.message))) return fail('AI 요청을 취소했습니다.');
   if (Number.isInteger(error?.status)) return planError(error.status, { error: { code: error.code || error.error?.code } });
   if (/fetch failed|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|network/i.test(String(error?.message || error?.cause?.message))) return fail('ChatGPT에 연결할 수 없습니다. 인터넷 연결을 확인하세요.');
-  return fail(`ChatGPT 오류: ${String(error?.message || error).slice(0, 300)}`);
+  const detail = String(error?.message || error);
+  return fail(`ChatGPT 오류: ${redactCredentials(secret ? detail.split(secret).join('[인증 정보 숨김]') : detail).slice(0, 300)}`);
 }
 
 module.exports = { AUTH, newHostId, validHostId, pkce, authorizeUrl, listenForCallback, verifyIdToken, signIn, freshToken, revoke, listPlanModels, completeWithPlan, planError, hasPlanScope };
