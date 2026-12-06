@@ -764,7 +764,7 @@ test('phase 6: cost settings render without an eligible provider and preserve co
   confirmed = true;
   await click('비용 제한 사용');
   assert.equal(changes.length, 1);
-  assert.deepEqual(changes[0].costPolicy, { sessionBudgetMicros: 2000000, rates: [{ provider: 'openai', model: 'test-model', inputMicrosPerMillion: 150000, outputMicrosPerMillion: 600000 }] });
+  assert.deepEqual(changes[0].costPolicy, { sessionBudgetMicros: 2000000, allowUnpriced: true, rates: [{ provider: 'openai', model: 'test-model', inputMicrosPerMillion: 150000, outputMicrosPerMillion: 600000 }] });
 });
 
 test('phase 6: CLI denial prevents stale resolved targets and is isolated by profile', async t => {
@@ -813,4 +813,44 @@ test('phase 6: host requiring CLI isolation fails closed and cannot be overridde
   assert.equal(calls, 0);
   await service.run(service.resolve({ provider: 'ollama', model: 'test-model' }), { system: 'test', messages: [] });
   assert.equal(calls, 1);
+});
+
+test('phase 6: education-friendly budget scope preserves unpriced, local and CLI connections', async t => {
+  const fs = require('node:fs/promises'), os = require('node:os'), path = require('node:path');
+  const { createAiService } = require('../electron/ai-ipc.cjs');
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'clio-cost-scope-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  let calls = [];
+  const service = createAiService({ userData: dir, role: 'teacher', cliAccessPolicy: 'compatible',
+    cliTools: { isInstalled: () => true }, listModels: async () => ['test-model'],
+    complete: async request => { calls.push(request.provider); return { text: 'ok', model: request.model }; } });
+  await service.login({ provider: 'openai', apiKey: 'example-secret-for-cost-test' });
+  const policy = { sessionBudgetMicros: 20, allowUnpriced: true,
+    rates: [{ provider: 'openai', model: 'test-model', inputMicrosPerMillion: 1000000, outputMicrosPerMillion: 1000000 }] };
+  await service.setPreferences({ costPolicy: policy });
+  const request = { system: 'abcd', messages: [], maxTokens: 10 };
+  const paid = service.resolve({ provider: 'openai', model: 'test-model' });
+  await service.run(paid, request);
+  await assert.rejects(service.run(paid, request), { code: 'AI_COST_LIMIT' });
+  for (const provider of ['ollama', 'codex-cli']) await service.run(service.resolve({ provider }), request);
+  assert.deepEqual(calls, ['openai', 'ollama', 'codex-cli']);
+  assert.equal(service.status().costUsage.accountedMicros, 11);
+  assert.equal(service.status().costUsage.unpricedRequests, 2);
+  await service.setPreferences({ costPolicy: { ...policy, allowUnpriced: false } });
+  await assert.rejects(service.run(service.resolve({ provider: 'ollama' }), request), { code: 'AI_COST_LIMIT' });
+  assert.equal(calls.length, 3);
+});
+
+test('phase 6: an unpriced response alias does not block unrelated registered models in permissive scope', () => {
+  const { createCostLedger, normalizeCostPolicy } = require('../core/ai/cost-policy.cjs');
+  const target = { provider: 'openai', model: 'test-model' };
+  const policy = { sessionBudgetMicros: 100, allowUnpriced: true, rates: [{ ...target, inputMicrosPerMillion: 1000000, outputMicrosPerMillion: 1000000 }] };
+  const ledger = createCostLedger();
+  ledger.reserve(policy, target, { maxTokens: 10 })({ model: 'unknown-version' });
+  assert.equal(ledger.summary().unknown, true);
+  assert.equal(ledger.summary().unpricedRequests, 1);
+  ledger.reserve(policy, target, { maxTokens: 10 })({ model: target.model });
+  assert.equal(ledger.summary().accountedMicros, 20);
+  assert.throws(() => ledger.reserve({ ...policy, allowUnpriced: false }, target, { maxTokens: 1 }), { code: 'AI_COST_LIMIT' });
+  assert.throws(() => normalizeCostPolicy({ ...policy, allowUnpriced: 'true' }), { code: 'AI_COST_LIMIT' });
 });
