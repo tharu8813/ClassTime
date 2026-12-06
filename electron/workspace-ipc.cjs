@@ -9,6 +9,7 @@ const { workspaceBackupDirectory } = require('../core/workspace-files.cjs');
 const { listLocalBackups, restoreLocalBackup, inspectLockedWorkspace } = require('../core/workspace-recovery.cjs');
 const portableBackup = require('../core/portable-workspace-backup.cjs');
 const { transferStatus } = require('../core/workspace-transfer-status.cjs');
+const { scratchRoot, listScratch } = require('../core/workspace-scratch.cjs');
 const { cloneWorkspace } = require('../core/workspace-clone.cjs');
 const { createIncrementalBackup, listIncrementalBackups, restoreIncrementalBackup } = require('../core/incremental-workspace-backup.cjs');
 const { WorkspaceEditLocks } = require('../core/workspace-edit-lock.cjs');
@@ -282,7 +283,7 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     const selection = await dialog.showOpenDialog({ title: '증분 백업을 보관할 폴더', properties: ['openDirectory', 'createDirectory'] });
     if (selection.canceled || !selection.filePaths[0]) return null;
     if (requireFile() !== source) throw new Error('백업할 워크스페이스가 바뀌었습니다.');
-    return createIncrementalBackup(source, selection.filePaths[0], userData ? { scratch: userData } : {});
+    return createIncrementalBackup(source, selection.filePaths[0], userData ? { scratch: scratchRoot(userData, true) } : {});
   }));
   let incrementalSelection = null;
   ipcMain.handle('workspace:incremental-list', event => portableOperation(async () => {
@@ -318,16 +319,25 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     return openPath(target);
   }));
   ipcMain.handle('workspace:transfer-status', () => transferStatus(requireFile(), keyring));
+  ipcMain.handle('workspace:scratch-list', () => portableOperation(async () => listScratch(userData)));
+  ipcMain.handle('workspace:scratch-open', (_event, payload) => portableOperation(async () => {
+    if (!shell?.openPath) throw new Error('폴더 열기 기능을 사용할 수 없습니다.');
+    const listing = listScratch(userData);
+    const target = payload?.legacy === true ? listing.legacyRoot : listing.root;
+    const error = await shell.openPath(target);
+    if (error) throw new Error(error);
+    return true;
+  }));
   ipcMain.handle('workspace:inspect-encrypted', (_event, payload) => portableOperation(async () => {
     const input = await dialog.showOpenDialog({ title: '검사할 암호화 백업 선택', properties: ['openFile'], filters: workspaceFilter });
     if (input.canceled || !input.filePaths[0]) return null;
-    return portableBackup.inspectPortableBackup(input.filePaths[0], payload?.password, { keyring, ...(userData ? { scratch: userData } : {}) });
+    return portableBackup.inspectPortableBackup(input.filePaths[0], payload?.password, { keyring, ...(userData ? { scratch: scratchRoot(userData, true) } : {}) });
   }));
   ipcMain.handle('workspace:backup-encrypted', (_event, payload) => portableOperation(async () => {
     const source = requireFile();
     const selection = await dialog.showSaveDialog({ title: '암호화 백업 저장', defaultPath: path.basename(source, '.classworkspace') + '.encrypted.classworkspace', filters: workspaceFilter });
     if (selection.canceled || !selection.filePath) return null;
-    return portableBackup.exportPortableBackup(editLocks.assertOwned(source), extension(selection.filePath), payload?.password, { keyring, ...(userData ? { scratch: userData } : {}) });
+    return portableBackup.exportPortableBackup(editLocks.assertOwned(source), extension(selection.filePath), payload?.password, { keyring, ...(userData ? { scratch: scratchRoot(userData, true) } : {}) });
   }));
   ipcMain.handle('workspace:restore-encrypted', (_event, payload) => portableOperation(async () => {
     const input = await dialog.showOpenDialog({ title: '암호화 백업 선택', properties: ['openFile'], filters: workspaceFilter });

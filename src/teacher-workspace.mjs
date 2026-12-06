@@ -821,6 +821,17 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         toast('복구 사본을 열었습니다. 이후에는 이 사본만 사용하세요.', 'success');
       } else if (result?.path) toast('복구 사본을 만들었습니다: ' + result.path);
     });
+    const manageScratch = async () => {
+      const listing = await api.invoke('workspace:scratch-list');
+      const current = listing.entries.filter(item => !item.legacy).length;
+      const legacy = listing.entries.filter(item => item.legacy).length;
+      const detail = '앱 전용 임시 폴더: ' + listing.root + '\n확인된 임시 폴더: ' + current + '개 (이전 버전 위치 ' + legacy + '개)' +
+        (listing.omitted || listing.skipped ? '\n일부 목록이 생략되었거나 확인할 수 없습니다.' : '') +
+        '\n\n임시 폴더에는 암호화되지 않은 수업·학생·성적 사본이 남을 수 있습니다. 다른 ClassTime 창에서 작업 중인 파일일 수도 있습니다. 원본 및 정상 백업을 확인하고 모든 교사 프로그램을 닫기 전에는 삭제하지 마세요. 프로그램은 이 목록의 파일을 자동 삭제하지 않습니다. 외부 저장장치의 임시 파일은 이 목록에 포함되지 않습니다.';
+      if (!await confirmAction('백업 임시 파일 보관 위치', '임시 폴더 열기', { detail, warning: true })) return;
+      await api.invoke('workspace:scratch-open', { legacy: false });
+      if (legacy && await confirmAction('이전 버전의 임시 파일 위치도 열까요?', '이전 위치 열기', { detail: listing.legacyRoot })) await api.invoke('workspace:scratch-open', { legacy: true });
+    };
     const inspectEncrypted = async () => {
       const password = await requestBackupPassword(true, true);
       if (password === null) return;
@@ -853,6 +864,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         { label: '워크스페이스 열기', run: () => controls.children[1].dispatchEvent(new Event('click')) },
         { label: '자동 백업 및 복구…', run: recoverLocal },
         { label: '편집 잠금 파일 복구…', run: recoverLocked },
+        { label: '백업 임시 파일 관리…', run: manageScratch },
         { label: '암호화 백업 검사…', run: inspectEncrypted },
         { label: '암호화 백업 복원', run: restoreEncrypted },
         { label: '증분 백업 복원', run: restoreIncremental }
@@ -1286,6 +1298,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           { label: '암호화 백업 만들기', run: backupEncrypted },
           { label: '자동 백업 및 복구…', run: recoverLocal },
           { label: '편집 잠금 파일 복구…', run: recoverLocked },
+          { label: '백업 임시 파일 관리…', run: manageScratch },
           { label: '암호화 백업 검사…', run: inspectEncrypted },
           { label: '암호화 백업 복원', run: restoreEncrypted },
           { label: '증분 백업 만들기…', run: backupIncremental },
