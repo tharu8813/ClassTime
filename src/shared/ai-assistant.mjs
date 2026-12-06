@@ -4,7 +4,7 @@ import { svgIcon } from './icons.mjs';
 import { createAiModelPicker } from './ai-model-picker.mjs';
 import { createAiComposer, createAiComposerControls, createAiContextMeter, isAiComposition, insertAiMention, aiConnectionLabel, createAiFailure, createAiInputHint } from './ai-composer.mjs';
 import { mentionDeletion } from './ai-mention-input.mjs';
-import { createAiActivity, createAiDraft, paintStableStep, createAiScrollFollower, paintStableMarkdown, createAiReviewSelection, createAiSkillView, createAiHistoryPopup, renderAiMarkdown, aiMarkdownMenuActions, createAiAnnouncement } from './ai-response.mjs';
+import { createAiActivity, createAiDraft, paintStableStep, createAiScrollFollower, paintStableMarkdown, createAiReviewSelection, createAiSkillView, createAiHistoryPopup, renderAiMarkdown, aiMarkdownMenuActions, createAiAnnouncement, createAiWorkspaceDrafts } from './ai-response.mjs';
 import { renderMarkdown } from './markdown.mjs';
 const renderClioMarkdown = (host, text) => renderAiMarkdown(host, text, renderMarkdown);
 import { SECTIONS, mentionRanges, parseMentions, sectionState } from '../../core/ai/scope.cjs';
@@ -46,6 +46,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
   let rect = saved.rect || null, view = 'closed', busy = false, switchingChat = false, stopping = false, status = null, turn = null;
   let docked = saved.docked !== false, dockHost = null, dockRegistration = null, plan = saved.plan === true;
   let workspaceId = null, legacyOpen = false, queued = null, checking = false, restoring = false;
+  const workspaceDrafts = createAiWorkspaceDrafts();
   let steeringOpen = false, steeringSending = false;
   let restrictEdits = true;
   const hidden = new Set((Array.isArray(saved.hidden) ? saved.hidden : []).filter(id => SECTIONS.some(([key]) => key === id)));
@@ -259,7 +260,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
   function focusAssistant() { (askHost.querySelector('input, textarea, button') || input).focus({ preventScroll: true }); }
   let viewVersion = 0;
   async function open() {
-    if (view === 'open') { dockRegistration?.setVisible(true); panel.hidden = false; refreshStatus(); focusAssistant(); return; }
+    if (view === 'open') { dockRegistration?.setVisible(true); panel.hidden = false; refreshStatus(); paintScope(); focusAssistant(); return; }
     const version = ++viewVersion;
     const from = view; view = 'open'; writeStore({ view });
     if (from === 'minimized') await animateOut(pill, 'is-leaving');
@@ -1076,8 +1077,12 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
   }
   function syncWorkspace(context) {
     const next = context?.workspace.id || null;
-    if (next === workspaceId || busy) return;
-    workspaceId = next; clearConversation(); selectPane('chat'); paintEmpty(); paintQueue();
+    if (next === workspaceId || busy) return false;
+    input.value = workspaceDrafts.switch(workspaceId, next, input.value);
+    workspaceId = next;
+    paintInput(); closeMentions(); closeScopePop();
+    clearConversation(); selectPane('chat'); paintEmpty(); paintQueue();
+    return true;
   }
   async function send(next = null) {
     if (switchingChat || stopping || checking || restoring || (!busy && modelPicker.saving)) return;
@@ -1087,16 +1092,20 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
       catch (error) { stopping = false; paintControls(); toast(strip(error.message), 'error'); }
       return;
     }
-    const text = next?.text || input.value.trim();
-    if (!text) return;
     const context = getContext();
     if (!context) { toast('워크스페이스를 먼저 열어 주세요.', 'info'); return; }
     if (next && next.workspaceId !== context.workspace.id) { queued = next; paintQueue(); return; }
+    if (syncWorkspace(context) && !next) {
+      paintScope();
+      toast('워크스페이스가 바뀌었습니다. 작성 중인 요청을 확인해 주세요.', 'info');
+      return;
+    }
+    const text = next?.text || input.value.trim();
+    if (!text) return;
     if (!connected()) {
       if (next) { queued = next; paintQueue(); }
       toast('AI 계정을 먼저 연결해 주세요.', 'info'); showSettings(); return;
     }
-    syncWorkspace(context);
     if (legacyOpen) clearConversation();
     const options = next || requestOptions(context, text);
     if (!next) { input.value = ''; restrictEdits = true; }
@@ -1334,6 +1343,11 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
   const onRequest = event => {
     open();
     if (!event.detail?.prompt) return;
+    const context = getContext();
+    if (!context?.workspace || (busy && context.workspace.id !== workspaceId)) {
+      toast('현재 워크스페이스의 AI 작업이 끝난 뒤 요청을 추가해 주세요.', 'info'); return;
+    }
+    syncWorkspace(context);
     if (input.value.trim()) input.setRangeText(`\n${event.detail.prompt}`, input.value.length, input.value.length, 'end');
     else input.value = event.detail.prompt;
     paintInput(); paintScope(); paintContext(); paintQueue(); input.focus();
@@ -1347,5 +1361,5 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
       dockRegistration = ide.registerAiPanel(panel, { onActivate: open });
       place();
     },
-    dispose() { modelPicker.dispose(); for (const stop of remove) stop(); dockRegistration?.detach(); panel.remove(); pill.remove(); } };
+    dispose() { workspaceDrafts.clear(); modelPicker.dispose(); for (const stop of remove) stop(); dockRegistration?.detach(); panel.remove(); pill.remove(); } };
 }

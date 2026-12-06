@@ -394,3 +394,23 @@ export function createAiAnnouncement() {
   element.setAttribute('aria-atomic', 'true');
   return { element, say(text = '') { element.textContent = text; } };
 }
+
+// Teacher drafts belong to the workspace where they were composed, not to the next AI request.
+export function createAiWorkspaceDrafts(limit = 10) {
+  const drafts = new Map();
+  return {
+    switch(previousId, nextId, value) {
+      if (previousId === nextId) return value;
+      if (!nextId) { drafts.clear(); return ''; }
+      if (previousId) {
+        drafts.delete(previousId);
+        if (typeof value === 'string' && value.trim()) drafts.set(previousId, value);
+        while (drafts.size > limit) drafts.delete(drafts.keys().next().value);
+      }
+      const restored = drafts.get(nextId) || '';
+      drafts.delete(nextId);
+      return restored;
+    },
+    clear() { drafts.clear(); }
+  };
+}

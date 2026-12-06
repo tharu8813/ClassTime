@@ -289,6 +289,7 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
   releasePreference(); preferenceGate = null;
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(pendingSend.disabled, false);
+  assert.equal(pickerMenu.hidden, true, '성공한 모델 저장 후 선택창을 닫는다');
   pendingQuestion.value = '';
   assert.equal(calls.some(([channel, payload]) => channel === 'ai:tutor-remember' && payload.models?.['claude-code-cli'] === 'haiku'), true);
   modelButton.dispatchEvent(new Event('click'));

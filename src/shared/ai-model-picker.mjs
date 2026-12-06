@@ -122,20 +122,23 @@ export function createAiModelPicker({
   }
 
   async function remember(change) {
-    if (saving || disabled || disposed) return;
+    if (saving || disabled || disposed) return false;
     saving = true;
     button.disabled = true; button.setAttribute('aria-busy', 'true');
     onPendingChange(true);
     try {
       const version = ++refreshVersion;
       const fresh = await onRemember(change);
-      if (disposed || version !== refreshVersion) return;
+      if (disposed || version !== refreshVersion) return false;
+      if (!fresh?.providers?.length) throw new Error('모델 설정 결과를 확인하지 못했습니다.');
       status = fresh;
       paint();
       onStatus(status);
       if (change.provider === 'gemini') void refreshGemini();
+      return true;
     } catch (error) {
       toast(String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 'error');
+      return false;
     } finally {
       saving = false;
       button.disabled = disabled;
@@ -197,10 +200,10 @@ export function createAiModelPicker({
           checked: id === choice.model, key: `model:${provider.id}:${id}`,
           hint: [id === status.preferences.models[provider.id] ? '최근 선택한 모델' : '',
             provider.kind === 'local' ? aiConnectionLabel(provider, status, id) : ''].filter(Boolean).join(' · '),
-          onPick: () => {
+          onPick: async () => {
             if (saving || disabled) return;
-            if (id !== choice.model) remember({ models: { [choice.provider]: id } });
-            close({ focus: true });
+            const accepted = id === choice.model || await remember({ models: { [choice.provider]: id } });
+            if (accepted && !menu.hidden) close({ focus: true });
           }
         }));
       }
@@ -241,7 +244,6 @@ export function createAiModelPicker({
       option.setAttribute('aria-label', label);
       option.addEventListener('click', () => {
         if (!saving && !disabled && id !== choice.effort) {
-          scale.style.setProperty('--index', status.efforts.findIndex(([effort]) => effort === id));
           remember({ effort: id });
         }
       });

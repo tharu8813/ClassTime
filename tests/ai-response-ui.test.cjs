@@ -173,3 +173,19 @@ test('streaming preserves interactive state in an unchanged Markdown block', asy
   paintStableMarkdown(host, 'changed\nsecond', render);
   assert.notEqual(host.children[0], original);
 });
+
+test('teacher drafts do not cross workspaces, are bounded and clear on closing the workspace', async () => {
+  const { createAiWorkspaceDrafts } = await import('../src/shared/ai-response.mjs');
+  const drafts = createAiWorkspaceDrafts(2);
+  assert.equal(drafts.switch(null, 'a', ''), '');
+  assert.equal(drafts.switch('a', 'a', '동일'), '동일');
+  assert.equal(drafts.switch('a', 'b', 'A 문제 요청'), '');
+  assert.equal(drafts.switch('b', 'a', 'B 문제 요청'), 'A 문제 요청');
+  assert.equal(drafts.switch('a', 'c', 'A 수정'), '');
+  assert.equal(drafts.switch('c', 'd', 'C 요청'), '');
+  assert.equal(drafts.switch('d', 'b', ''), '', '오래된 초안은 한도에서 제거된다');
+  assert.equal(drafts.switch('b', 'a', ''), 'A 수정');
+  assert.equal(drafts.switch('a', null, '닫기'), '');
+  assert.equal(drafts.switch(null, 'c', ''), '');
+  drafts.clear();
+});
