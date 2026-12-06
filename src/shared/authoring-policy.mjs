@@ -4,14 +4,17 @@ import { el, labeled } from './dom.mjs';
 const PROGRAM_DEFAULTS = Object.freeze({ attemptLimit: 10, exhaustionAction: 'practice', unlockOnExhaustion: false, partialCredit: true,
   feedback: 'basic', comparison: 'trim-lines', passPercent: 100, timeLimitMs: 10000, runCpuSeconds: 10, memoryMb: 128, mainClass: 'Main' });
 // language 'quiz': 객관식·빈칸·단답형 problems have no runtime, so only the check and score policy is shown.
-export function authoringPolicy(host, target, inherited, changed, language, { live = false } = {}) {
+export function authoringPolicy(host, target, inherited, changed, language, { live = false, advancedHost = null } = {}) {
   const fallback = { ...PROGRAM_DEFAULTS, ...inherited };
   // One note for the whole group instead of "· 빈 값은 상속" after every label; each empty field shows the value it inherits.
   host.append(el('p', 'small-muted policy-inherit-note', '비워 두면 회색으로 보이는 값(상위 설정 또는 프로그램 기본값)을 그대로 씁니다.'));
   // The normal teaching policy stays visible. Runtime and compiler tuning is opt-in.
   // Quiz problems have no runtime, so they do not get an empty advanced section.
-  const advanced = language === 'quiz' ? null : el('details', 'policy-advanced');
-  const advancedGrid = advanced ? el('div', 'policy-advanced-grid') : null;
+  const advanced = language === 'quiz' || advancedHost ? null : el('details', 'policy-advanced');
+  const advancedGrid = language === 'quiz' ? null : el('div', 'policy-advanced-grid');
+  if (advancedHost && advancedGrid) {
+    advancedHost.append(el('p', 'small-muted policy-inherit-note', '비워 두면 상위 설정 또는 프로그램 기본값을 사용합니다.'), advancedGrid);
+  }
   if (advanced) {
     const summary = el('summary', 'policy-advanced-summary', '고급 설정');
     advanced.append(summary, el('p', 'small-muted policy-advanced-note', '실행 환경, 시간·메모리 제한, 출력 비교 등 세부 채점 조건을 설정합니다. 필요한 경우에만 변경하세요.'), advancedGrid);

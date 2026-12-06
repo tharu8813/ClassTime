@@ -88,7 +88,8 @@ export function problemAuthoringCategories(problem) {
     ['basic', '문제 구성'],
     ...(!quiz ? [['project', '코드·프로젝트']] : []),
     ['grading', problem.type === 'theory' ? '완료·배점' : '채점 설정'],
-    ['ai', '학습 지원']
+    ['ai', '학습 지원'],
+    ...(!quiz ? [['advanced', '고급 설정']] : [])
   ];
 }
 const starters = {
@@ -566,7 +567,7 @@ window.addEventListener('beforeunload', event => {
 });
 function status(message, tone = '') {
   saveStatus = message; saveTone = tone;
-  if (statusNode?.isConnected) { statusNode.textContent = message; statusNode.dataset.tone = tone; }
+  if (statusNode?.isConnected) { statusNode.textContent = message; statusNode.setAttribute('data-tone', tone); }
   shellStatus?.(message, tone);
 }
 function persist(reason = 'autosave') {
@@ -909,7 +910,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
     controls.append(action('자동 백업 및 복구', recoverLocal, 'button subtle'), action('암호화 백업 복원', restoreEncrypted, 'button subtle'));
     controls.append(action('실행 환경 관리 (Java·Python·.NET)', () => openAppSettings({ role: 'teacher', focus: 'runtime' }), 'button subtle'));
     statusNode = el('p', 'small-muted', saveStatus); statusNode.setAttribute('role', 'status');
-    statusNode.dataset.tone = saveTone;
+    statusNode.setAttribute('data-tone', saveTone);
     if (!ide) page.append(statusNode); else shellStatus(saveStatus, saveTone);
     if (!state) {
       const recent = el('section', ide ? 'start-recent' : 'result-cards workspace-recent');
@@ -1394,7 +1395,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         group.append(action('문제 추가', () => lessonActions.get(lesson.id)?.dispatchEvent(new Event('click')), 'button subtle compact', 'plus'));
         for (const problem of lesson.problems) {
           const row = el('div', 'phase3-overview-row');
-          const button = action(problem.title, () => { activeProblem = problem.id; overviewOpen = false; authoringSection = 'details'; render(); }, 'button subtle');
+          const button = action(problem.title, () => { if (activeProblem !== problem.id) { authoringSection = 'details'; authoringCategory = 'basic'; } activeProblem = problem.id; overviewOpen = false; render(); }, 'button subtle');
           const label = el('span', 'phase3-problem-state', '확인 대기'); overviewRows.set(problem.id, label); row.append(button, label); group.append(row);
         }
         home.append(group);
@@ -1409,7 +1410,8 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
     if (!ide) { split.append(navigation, canvas); page.append(split, historyHost); }
     if (readinessEpoch !== savedReadinessEpoch) pendingReadiness(); else updateReadiness();
     function renderProblem(host, lesson, problem, updateRowTitle, problemActions) {
-      let syncProjectSelection = () => {}, selectCategory = () => {};
+      let syncProjectSelection = () => {}, selectCategory = () => {}, syncWorkflow = () => {};
+      let workflowNav;
       const updateWorkspaceContext = () => {
         if (workspaceContext) workspaceContext.textContent = `${lesson.title} · ${problem.title}`;
       };
@@ -1423,20 +1425,14 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       const codeHost = ide ? el('section', 'teacher-section teacher-code') : host;
       if (ide) {
         const views = theory ? { details: propertiesHost } : quiz ? { details: propertiesHost, tests: testHost } : { details: propertiesHost, code: codeHost, tests: testHost };
-        const tabs = el('nav', 'authoring-nav'), buttons = new Map();
-        tabs.setAttribute('aria-label', '문제 편집 영역');
-        const sections = problemAuthoringSections(problem);
-        for (const [id, title, icon] of sections) {
-          const button = action(title, () => showSection(id), 'button subtle authoring-tab', icon);
-          buttons.set(id, button); tabs.append(button);
-        }
+        workflowNav = el('nav', 'authoring-nav phase3-authoring-workflow');
+        workflowNav.setAttribute('role', 'tablist');
+        workflowNav.setAttribute('aria-label', '문제 제작 영역');
         showSection = id => {
           if (!views[id]) id = 'details';
           authoringSection = ide.element.dataset.authoringSection = id;
-          for (const [name, node] of Object.entries(views)) {
-            node.hidden = name !== id;
-            buttons.get(name).setAttribute('aria-pressed', String(name === id));
-          }
+          for (const [name, node] of Object.entries(views)) node.hidden = name !== id;
+          syncWorkflow();
           ide.tabStrip.hidden = id !== 'code';
           ide.breadcrumb.hidden = id !== 'code';
           if (id === 'tests') {
@@ -1453,38 +1449,45 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           ide.refreshAiDock?.();
           rememberAuthoring(w, problem);
         };
-        ide.editorArea.append(tabs, ...Object.values(views));
+        ide.editorArea.append(workflowNav, ...Object.values(views));
         if (quiz && !theory) testHost.append(el('h2', '', `정답 설정 · ${QUIZ_LABEL[problem.type]}`), el('p', 'muted', '학생은 실행 환경 없이 [정답 확인]으로 바로 채점받습니다. 학생용 수업 파일에는 정답이 암호화된 해시로만 들어갑니다.'));
         if (ide) ide.element.dataset.authoringQuiz = quiz ? 'true' : '';
-        showSection(authoringSection);
         // Title row: the problem's own actions (move, duplicate, delete) sit next to the heading.
         const titleRow = el('div', 'authoring-title-row');
         titleRow.append(el('h2', '', '문제 작성'), problemActions);
         propertiesHost.append(titleRow, canvas);
       }
       if (!ide) host.append(el('h2', '', problem.title));
-      const groups = { basic: host, support: host, project: host, grading: host, ai: host, notes: host };
+      const groups = { basic: host, support: host, project: host, grading: host, ai: host, notes: host, advanced: host };
       if (ide) {
-        const bar = el('div', 'authoring-categories');
-        bar.setAttribute('role', 'tablist');
-        bar.setAttribute('aria-label', '문제 작성 카테고리');
         const panels = new Map(), buttons = new Map();
-        const select = id => { authoringCategory = panels.has(id) ? id : 'basic'; updateTabs(panels, buttons, authoringCategory); if (authoringCategory === 'project') for (const node of panels.get('project')?.querySelectorAll?.('.source-required-controls') || []) node.refreshRequiredControls?.(); rememberAuthoring(w, problem); };
-        host.append(bar);
-        for (const [id, label] of problemAuthoringCategories(problem)) {
+        const categories = problemAuthoringCategories(problem);
+        const sections = new Map(problemAuthoringSections(problem).map(([id, label]) => [id, label]));
+        const select = id => {
+          if (id === 'code' || id === 'tests') { showSection(id); return; }
+          authoringCategory = categories.some(([key]) => key === id) ? id : 'basic';
+          showSection('details');
+        };
+        const addTab = (id, label, panel) => {
           const button = action(label, () => select(id), 'authoring-category-tab');
-          const panel = el('section', 'authoring-category');
           button.id = `authoring-tab-${id}`; panel.id = `authoring-category-${id}`;
           button.setAttribute('role', 'tab'); button.setAttribute('aria-controls', panel.id);
           panel.setAttribute('role', 'tabpanel'); panel.setAttribute('aria-labelledby', button.id);
-          panel.dataset.category = id;
-          buttons.set(id, button); panels.set(id, panel); groups[id] = panel;
-          bar.append(button); host.append(panel);
+          buttons.set(id, button); panels.set(id, panel); workflowNav.append(button);
+        };
+        for (const [id, label] of categories) {
+          const panel = el('section', 'authoring-category');
+          panel.dataset.category = id; groups[id] = panel; host.append(panel);
+          addTab(id, label, panel);
+          if (id === 'project' && sections.has('code')) addTab('code', sections.get('code'), codeHost);
+          if (id === 'grading' && sections.has('tests')) addTab('tests', sections.get('tests'), testHost);
         }
-        bindTabKeys(bar, buttons, { select });
+        syncWorkflow = () => updateTabs(panels, buttons, authoringSection === 'details' ? authoringCategory : authoringSection);
+        bindTabKeys(workflowNav, buttons, { select });
         groups.support = groups.basic; groups.notes = groups.ai;
         selectCategory = select;
-        select(authoringCategory);
+        if (!categories.some(([id]) => id === authoringCategory)) authoringCategory = 'basic';
+        showSection(authoringSection);
       }
       // Every field keeps the label > span + input shape so clicking a label focuses its field.
       const cardIn = (target, title, hint, className = '') => {
@@ -1521,7 +1524,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       if (ide && !theory) gradeCard.append(action(quiz ? '정답 설정 열기' : '채점 테스트·완성 코드 열기', () => showSection('tests'), 'button primary compact', 'checkCircle'));
       if (ide && !quiz) groups.project.append(action('시작 코드 편집', () => showSection('code'), 'button primary compact', 'code'));
       if (ide && !theory && quiz) testHost.append(el('p', 'small-muted phase3-test-guide', '정답과 평가 방식을 설정한 뒤 학생 화면에서 확인하세요.'));
-      if (ide && !theory && quiz) testHost.append(action('배점·채점 설정', () => { showSection('details'); selectCategory('grading'); }, 'button subtle compact'));
+      if (ide && !theory && quiz) testHost.append(action('배점·채점 설정', () => selectCategory('grading'), 'button subtle compact'));
       const describe = cardIn(groups.basic, '문제 설명', '학생 화면에 Markdown으로 표시됩니다. ## 제목, 목록, `코드`를 쓸 수 있습니다.');
       const description = labeled('문제 설명 (Markdown)', problem.description, true);
       description.input.rows = ide ? 9 : 5; description.input.spellcheck = false;
@@ -1897,9 +1900,14 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       }
       if (!ide) host.prepend(action('학생 화면으로 미리보기', async () => { await flushWorkspace(); await api.invoke('workspace:preview', { problemId: problem.id }); }, 'button primary'));
       // Grading and run policy for this problem. Empty fields inherit the lesson and workspace.
-      const properties = cardIn(groups.grading, '채점·실행 설정', '비워 둔 항목은 수업·워크스페이스 설정을 그대로 따릅니다.');
+      const properties = cardIn(groups.grading, '채점 설정', '비워 둔 항목은 수업·워크스페이스 설정을 그대로 따릅니다.');
       const policy = el('div', 'authoring-policy'); properties.append(policy);
-      authoringPolicy(policy, problem, { ...w.settings, ...lesson.settings }, changed, problemLanguage);
+      let advancedHost;
+      if (ide) {
+        const advancedCard = cardIn(groups.advanced, '실행 및 상세 채점 조건', '상위 설정을 따르는 경우 변경할 필요가 없습니다.');
+        advancedHost = el('div', 'authoring-policy'); advancedCard.append(advancedHost);
+      }
+      authoringPolicy(policy, problem, { ...w.settings, ...lesson.settings }, changed, problemLanguage, { advancedHost });
       renderExternalIdeOptions(groups.project, problem, { language: problemLanguage, changed, rerender: render,
         preview: async () => { await flushWorkspace(); return api.invoke('workspace:external-ide', { lessonId: lesson.id, problemId: problem.id }); } });
       const tests = el('section', 'test-grid'), addTests = el('div', 'row-buttons');
@@ -1908,7 +1916,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       const gradingHost = ide ? testHost : el('section', 'teacher-tests-studio embedded');
       if (!ide) host.append(gradingHost);
       const testsPane = el('div', 'teacher-form teacher-tests reference-tests');
-      if (ide) testsPane.append(action('배점·채점 설정 열기', () => { showSection('details'); selectCategory('grading'); }, 'button subtle compact', 'settings'));
+      if (ide) testsPane.append(action('배점·채점 설정 열기', () => selectCategory('grading'), 'button subtle compact', 'settings'));
       const rememberReference = file => {
         const starter = problem.files.find(item => item.id === file.id);
         const same = !starter || file.content === starter.content;

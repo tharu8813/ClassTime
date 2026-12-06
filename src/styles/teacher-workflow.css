@@ -26,3 +26,8 @@
 .phase3-optional-policy > summary { cursor: pointer; font-weight: 600; }
 .phase3-optional-policy[open] > summary { margin-bottom: 10px; }
 .phase3-test-guide { margin: 0; padding: 6px 12px; }
+
+/* One keyboard-accessible workflow bar; the editor panels keep their existing layout. */
+.phase3-authoring-workflow { align-items: center; gap: 4px; flex-shrink: 0; }
+.phase3-authoring-workflow .authoring-category-tab { min-height: 32px; white-space: normal; }
+.phase3-authoring-workflow .authoring-category-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
