@@ -78,3 +78,37 @@
 .reference-tests .test-summary-item { min-width: 0; padding: 6px 8px; }
 .reference-tests .test-summary > p { grid-column: 1 / -1; }
 .reference-tests .phase3-test-shortcuts { gap: 6px; }
+
+/* A single resizable right dock for all teacher authoring views. */
+.teacher-authoring-stage { display: flex; flex: 1 1 0; min-height: 0; min-width: 0; overflow: hidden; }
+.teacher-authoring-main { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; min-width: 0; overflow: hidden; }
+.teacher-authoring-main > .teacher-section { flex: 1 1 0; min-width: 0; }
+.teacher-authoring-main .reference-studio { min-width: 0; }
+.teacher-settings-dock { flex: 0 1 var(--tests-pane-width, 420px); max-width: 55%; background: var(--bg); }
+.teacher-dock-content { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; }
+.teacher-dock-switch { display: flex; flex: none; flex-wrap: wrap; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--bg-raised); }
+.teacher-dock-switch > .button[aria-pressed="true"] { background: var(--bg-active); color: var(--text-strong); }
+.teacher-dock-settings, .teacher-dock-tests { flex: 1 1 0; min-height: 0; min-width: 0; overflow: auto; }
+.teacher-dock-settings { padding: 14px; }
+.teacher-dock-settings > h2 { margin: 0 0 12px; font-size: calc(18px + var(--ui-font-adjust)); }
+.teacher-settings-nav { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); gap: 5px; margin-bottom: 14px; }
+.teacher-settings-nav .authoring-category-tab { justify-content: flex-start; display: inline-flex; align-items: center; gap: 5px; padding: 7px 9px; min-width: 0; white-space: normal; }
+.teacher-settings-nav .ui-icon { order: -1; flex: none; }
+.teacher-settings-nav .authoring-category-tab[aria-selected="true"] { background: var(--bg-active); color: var(--text-strong); }
+.teacher-dock-settings .authoring-card { min-width: 0; padding: 12px; overflow-wrap: anywhere; }
+.teacher-dock-settings .authoring-policy { grid-template-columns: minmax(0, 1fr); }
+.teacher-dock-settings .source-properties { flex-wrap: wrap; min-width: 0; }
+.teacher-dock-settings .field-input { min-width: 0; max-width: 100%; }
+.teacher-dock-settings .authoring-category { min-width: 0; }
+.teacher-dock-content > [hidden], .teacher-authoring-main > [hidden], .teacher-dock-settings > [hidden] { display: none; }
+.teacher-dock-tests > .reference-tests { width: auto; border: 0; padding: 14px; overflow: visible; }
+.teacher-dock-tests .reference-tests h2 { margin: 0 0 6px; }
+.teacher-tests-intro { margin: 0 0 12px; line-height: 1.55; }
+.reference-tests .teacher-test-settings { padding: 12px; margin-bottom: 14px; background: var(--bg-raised); }
+.teacher-mode-description { line-height: 1.55; margin: 0; color: var(--text); }
+.teacher-mode-guide-row { display: grid; gap: 3px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.teacher-mode-guide-row:last-child { border-bottom: 0; padding-bottom: 0; }
+.teacher-mode-guide-row p { margin: 0; line-height: 1.5; }
+.teacher-test-list-title { font-size: var(--font-ui); margin: 0 0 8px; }
+.reference-tests .test-summary { margin-bottom: 10px; }
+.reference-tests .test-toolbar { gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
