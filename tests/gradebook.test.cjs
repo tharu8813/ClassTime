@@ -202,3 +202,43 @@ test('제출 상세는 문제별 코드·결과·확인 이력을 돌려주고 �
   assert.equal(book.students()[0].status, 'approved'); assert.equal(book.records()[0].studentId, 's'); assert.equal(book.records()[0].status, 'verified');
   book.close();
 });
+
+test('검증된 백업은 학생·제출·성적·접수 순서·채점 기록을 보존하고 논리적 손상을 거부한다', t => {
+  const { WorkspaceStore } = require('../core/workspace-store.cjs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-grade-integrity-')), filename = path.join(root, 'teacher.classworkspace');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const { authority, imported } = fixture();
+  const original = new WorkspaceStore(filename, { create: true }); original.save(authority, 0); original.close();
+  const book = new Gradebook(filename, { shared: true });
+  book.add(imported, authority.id);
+  book.recordVerification('submission-1', { id: 'v1', status: 'verified', score: 12 });
+  book.db.exec('UPDATE submissions SET rowid = 42');
+  const before = { students: book.students(), records: book.records(), history: book.history('submission-1') }; book.close();
+  const source = new WorkspaceStore(filename);
+  let backup; try { backup = source.backup(path.join(root, 'valid')); } finally { source.close(); }
+  const copy = new Gradebook(backup, { shared: true });
+  try {
+    assert.deepEqual(copy.students(), before.students);
+    assert.deepEqual(copy.records(), before.records);
+    assert.deepEqual(copy.history('submission-1'), before.history);
+  } finally { copy.close(); }
+  const db = new WorkspaceStore(filename, { readOnly: false });
+  const checks = [
+    ['students', 'document', 'broken', /학생 기록/],
+    ['submissions', 'document', 'null', /제출 기록/],
+    ['submissions', 'manifest', '{"id":"wrong"}', /제출 목록/],
+    ['submissions', 'workspace_id', 'other-workspace', /제출 기록/],
+    ['verifications', 'document', '{"problems":42}', /채점 이력/]
+  ];
+  try {
+    for (const [table, column, broken, pattern] of checks) {
+      const old = db.db.prepare('SELECT ' + column + ' AS value FROM ' + table).get().value;
+      db.db.prepare('UPDATE ' + table + ' SET ' + column + ' = ?').run(broken);
+      assert.equal(db.db.prepare('PRAGMA quick_check').get().quick_check, 'ok', 'SQLite 구조 자체는 정상');
+      assert.throws(() => db.backup(path.join(root, 'rejected')), pattern);
+      assert.deepEqual(fs.readdirSync(path.join(root, 'rejected')), []);
+      db.db.prepare('UPDATE ' + table + ' SET ' + column + ' = ?').run(old);
+    }
+    assert.ok(db.validateIntegrity());
+  } finally { db.close(); }
+});

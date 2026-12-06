@@ -74,3 +74,23 @@ test('복구 키가 아직 없는 워크스페이스도 복원되며 기존 파�
   const copy = new WorkspaceStore(restored);
   try { assert.deepEqual(copy.load(), saved); assert.equal(copy.existingRecoveryKey(), null); } finally { copy.close(); }
 });
+
+test('교사 비밀번호 검증자와 복구 키 손상 시 암호화 백업을 공개하지 않는다', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-portable-integrity-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const source = path.join(root, 'source.classworkspace'), target = path.join(root, 'backup.classworkspace');
+  const store = new WorkspaceStore(source, { create: true });
+  store.save(createWorkspace(), 0);
+  store.recoveryKey();
+  const original = store.db.prepare("SELECT document FROM secrets WHERE name = 'recovery'").get().document;
+  store.db.prepare("UPDATE secrets SET document = ? WHERE name = 'recovery'").run(JSON.stringify({ ...JSON.parse(original), publicKey: 'wrong' }));
+  store.close();
+  await assert.rejects(exportPortableBackup(source, target, 'long-backup-passphrase', { scratch: root }), /복구 키/);
+  await assert.rejects(fs.stat(target), { code: 'ENOENT' });
+  const repaired = new WorkspaceStore(source, { readOnly: false });
+  repaired.db.prepare("UPDATE secrets SET document = ? WHERE name = 'recovery'").run(original);
+  repaired.db.prepare("INSERT INTO secrets VALUES ('editor-password', ?)").run('{"version":1,"salt":"wrong"}');
+  repaired.close();
+  await assert.rejects(exportPortableBackup(source, target, 'long-backup-passphrase', { scratch: root }), /교사 비밀번호/);
+  await assert.rejects(fs.stat(target), { code: 'ENOENT' });
+});

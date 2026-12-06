@@ -3,6 +3,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const { normalizeWorkspace } = require('./workspace.cjs');
+const { validateStoredRecords } = require('./workspace-integrity.cjs');
 const { backupPath, findIdenticalAutomaticBackup, pruneAutomaticBackups } = require('./workspace-files.cjs');
 // SQLite aborts the transaction itself on errors such as a full disk, and a ROLLBACK
 // after that throws over the real cause. Roll back only when one is still open.
@@ -234,7 +235,7 @@ class WorkspaceStore {
     if (problems.length !== 1 || problems[0].quick_check !== 'ok' || this.db.prepare('PRAGMA foreign_key_check').all().length) {
       throw new Error('워크스페이스 DB 무결성 검사 실패');
     }
-    this.load();
+    const { workspace } = this.load();
     for (const row of this.db.prepare('SELECT revision, document, digest FROM revisions').iterate()) {
       if (hash(row.document) !== row.digest) throw new Error('워크스페이스 이력이 손상되었습니다.');
     }
@@ -243,6 +244,7 @@ class WorkspaceStore {
         if (hash(row.document) !== row.digest) throw new Error('워크스페이스 배포 이력이 손상되었습니다.');
       }
     }
+    validateStoredRecords(this.db, workspace.id);
     return true;
   }
   backup(directory, { automatic = false } = {}) {
