@@ -841,5 +841,6 @@ test('progressive hints and checklist support repeated source anchors and indepe
     assert.equal(result.highlights[0].groupId,result.highlights[1].groupId);
     assert.deepEqual(result.highlights.map(x=>x.order),[0,1]);
     assert.match(reviews[0].request.messages[0].content,/초기값이 사용되는 위치 확인/);
+    if (kind === 'hint') assert.equal(result.reply, '단계별 힌트를 준비했어요. 하나씩 확인하며 스스로 생각해 보세요.');
   }
 });

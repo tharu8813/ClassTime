@@ -34,13 +34,14 @@ export function createTutorStudyCard(kind, items, visit) {
   const hint = kind === 'hint';
   head.append(el('strong', '', hint ? '단계별 힌트' : '학습 체크리스트'), count);
   card.append(head, list, status);
-  let shown = 0, working = false, checked = 0;
-  const update = () => { count.textContent = `${hint ? shown : checked}/${items.length}`; };
+  let shown = 0, working = false;
+  const checked = new Set();
+  const update = () => { count.textContent = `${hint ? shown : checked.size}/${items.length}`; };
   function row(focus, index) {
     const node = el('div', 'clio-study-row');
     if (!hint) {
       const check = el('input'); check.type = 'checkbox'; check.setAttribute('aria-label', focus.note);
-      check.addEventListener('change', () => { checked += check.checked ? 1 : -1; update(); });
+      check.addEventListener('change', () => { if (check.checked) checked.add(index); else checked.delete(index); update(); });
       node.append(check);
     }
     const locate = el('button', '', '코드 보기'); locate.type = 'button';

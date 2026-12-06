@@ -169,7 +169,10 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
       (requested.has('highlight') && !highlights.some(focus => !focus.note)) ||
       (requested.has('note') && !highlights.some(focus => focus.note && !focus.kind)) ||
       ANNOTATION_TOOLS.some(tool => requested.has(tool.id) && !annotations.some(focus => focus.kind === tool.id)));
-    const candidate = { reply: spaceLongReply(reply), ...(highlights.length ? { highlights } : {}), ...(comments.length ? { comments } : {}) };
+    // A progressive hint must not be disclosed early via the free-form reply.
+    const publicReply = annotations.some(focus => focus.kind === 'hint')
+      ? '단계별 힌트를 준비했어요. 하나씩 확인하며 스스로 생각해 보세요.' : spaceLongReply(reply);
+    const candidate = { reply: publicReply, ...(highlights.length ? { highlights } : {}), ...(comments.length ? { comments } : {}) };
     const local = guard.checkReply(reply, item);
     // Candidates that cannot be published under the host's existing checks
     // do not need a second paid or local inference call. Every publishable

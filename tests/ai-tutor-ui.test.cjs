@@ -570,3 +570,33 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
   assert.equal(nextDay.notice.hidden, false);
   nextDay.next.detach();
 });
+
+test('study cards reveal hints only on demand and track checklist independently', async t => {
+  const original = global.document;
+  t.after(() => { global.document = original; });
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag) };
+  const { createTutorStudyCard } = await import('../src/shared/ai-tutor.mjs');
+  const items = [{note:'첫 단계',file:'Main.java'},{note:'숨은 두 번째',file:'Main.java'}];
+  const visited = [];
+  const visit = async focus => { visited.push(focus); return true; };
+  const hints = createTutorStudyCard('hint', items, visit);
+  const next = find(hints, node => node.tag === 'button');
+  assert.doesNotMatch(textOf(hints), /첫 단계|숨은 두 번째/);
+  next.dispatchEvent(new Event('click'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(textOf(hints), /첫 단계/);
+  assert.doesNotMatch(textOf(hints), /숨은 두 번째/);
+  assert.equal(visited.length, 1);
+  next.dispatchEvent(new Event('click'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(textOf(hints), /숨은 두 번째/);
+  assert.equal(next.disabled, true);
+  assert.equal(visited.length, 2);
+  const checklist = createTutorStudyCard('checklist', items, visit);
+  const check = find(checklist, node => node.tag === 'input');
+  check.checked = true; check.dispatchEvent(new Event('change')); check.dispatchEvent(new Event('change'));
+  assert.match(textOf(checklist), /1\/2/);
+  check.checked = false; check.dispatchEvent(new Event('change'));
+  assert.match(textOf(checklist), /0\/2/);
+  assert.equal(visited.length, 2);
+});
