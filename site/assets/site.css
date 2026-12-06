@@ -256,3 +256,9 @@ table.ref td.wrap-ok { white-space: normal; }
   .guide-toc ol.toc-list { display: block; }
   table.ref td:first-child { white-space: normal; }
 }
+
+/* Actual Clio screenshot, shared by the home and Clio introduction pages. */
+.clio-media.clio-screenshot { margin-top: 1.5rem; }
+.clio-screenshot-link { display:block; border:1px solid #6473b5; border-radius:.8rem; overflow:hidden; background:#151923; }
+.clio-screenshot-link img { display:block; width:100%; height:auto; }
+.clio-screenshot-link:focus-visible { outline:3px solid #60a5fa; outline-offset:4px; }
