@@ -453,3 +453,30 @@ test('Linux project synchronization rejects paths that collide on Windows', { sk
   write(root, 'src/main.java', 'class main {}');
   await assert.rejects(collectProject(root), /이름이 충돌/);
 });
+
+test('Windows MSBuild consumes a verified offline NuGet DLL and runs the compiled console application', { skip: process.platform !== 'win32', timeout: 120_000 }, async t => {
+  const vs = await require('../core/external-ide/ide-detect.cjs').detectVisualStudio({ framework: 'v4.7.2' });
+  if (!vs.msbuild) return t.skip('MSBuild 없음');
+  const { runBinary } = require('../core/multi-runner.cjs');
+  const { zipStore } = require('../core/external-ide/eclipse-import.cjs');
+  const dir = temp(t, 'ct-nuget-real-');
+  const csc = path.join(process.env.SystemRoot || 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
+  if (!fs.existsSync(csc)) return t.skip('Framework C# 컴파일러 없음');
+  const source = path.join(dir, 'Example.cs'), dll = path.join(dir, 'ClassTimeExample.dll');
+  fs.writeFileSync(source, 'public static class Example { public static string Value() { return "offline-verified"; } }');
+  const compiled = await runBinary(csc, ['/nologo','/target:library','/out:' + dll, source], dir, '', 30_000);
+  assert.equal(compiled.exitCode, 0, JSON.stringify(compiled));
+  const bytes = zipStore([{name:'lib/net472/ClassTimeExample.dll', data:fs.readFileSync(dll)}]);
+  const pkg = {id:'ClassTime.Offline.Example', version:'1.2.3'};
+  const lock = JSON.stringify({version:1, dependencies:{'.NETFramework,Version=v4.7.2':{[pkg.id]:{type:'Direct',resolved:pkg.version,contentHash:createHash('sha512').update(bytes).digest('base64')}}}});
+  const cache = path.join(dir, 'cache');
+  write(cache, 'classtime.offline.example/1.2.3/classtime.offline.example.1.2.3.nupkg', bytes);
+  const workspace = workspaceWith({id:'p-locked', title:'Offline', externalIde:{enabled:true, projectName:'OfflineApp', csharp:{projectType:'console', framework:'v4.7.2'}}, nugetPackages:[pkg],
+    files:[{id:'main',path:'Program.cs',content:'using System; class Program { static void Main() { Console.WriteLine(Example.Value()); } }',readOnly:false},{id:'lock',path:'packages.lock.json',content:lock,readOnly:true}],
+    tests:[test1('t',{expectedOutput:'offline-verified'})]}, {language:'csharp'});
+  const lesson = workspace.lessons[0], problem = lesson.problems[0], files = gradingFiles({workspace,lesson,problem,sources:problem.files,snapshot:null});
+  const result = await judgeExternal({workspace,lesson,problem,files,tests:problem.tests,settings:{language:'csharp'},tools:{msbuild:vs.msbuild,packageRoots:[cache]}});
+  assert.equal(result.passed,true,JSON.stringify(result));
+  assert.equal(result.runtime.nugetMode,'locked-offline');
+  assert.equal(result.runtime.dependencies[0].contentHash,createHash('sha512').update(bytes).digest('base64'));
+});
