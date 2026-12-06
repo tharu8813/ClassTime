@@ -933,3 +933,18 @@ body.aia-applied::after {
 .clio-skill-preview .clio-preview-note-outline { z-index:4; }
 .clio-preview-note-outline path { stroke:#986bff; stroke-width:1px; }
 .clio-preview-note.clio-preview-outline-drawing::before { display:none; }
+
+/* Shared note drawing: an exact SVG perimeter rather than a diagonally growing box. */
+.clio-code-note.clio-outline-drawing::before { display:none; }
+.clio-note-outline { position:fixed; z-index:904; pointer-events:none; overflow:visible; }
+.clio-note-outline path { fill:none; stroke:#986bff; stroke-width:1px; }
+.clio-note-outline.clio-skill-relation path { stroke:#38bdf8; }
+.clio-code-note-line[hidden] { display:none; }
+.clio-code-note-line { transition:none; }
+.clio-preview-source { display:inline-block; flex:0 0 auto; }
+.clio-preview-selection { height:100%; }
+.clio-skill-preview .clio-preview-edge-svg,.clio-skill-preview .clio-preview-note-outline { box-sizing:content-box; padding:0; border:0; }
+.clio-preview-scene:has(.clio-preview-note:not([hidden])) .clio-preview-code { min-height:154px; }
+.clio-preview-scene .clio-preview-note { top:66px; }
+/* Reserve note space before the animation; a note must not move the popup. */
+.clio-preview-scene.clio-preview-with-note .clio-preview-code { min-height:154px; }

@@ -57,3 +57,6 @@ Preview motion uses sequential measured-target stages, carrying the last rendere
 
 ### Korean typing composition
 Actual Clio note/comment animations and picker previews share a display-only two-set Hangul composition sequence, with initial/medial/final strokes, compound vowels/finals and provisional 받침 migration. Korean strokes use a bounded per-key duration. Non-Hangul text retains the previous character timing; reduced-motion skips the animation. The final note/comment is the exact original string; temporary frames never enter the student's source or the OS input method.
+
+### Shared note drawing and connectors
+Live notes and picker previews use shared CSS-pixel rectangle/perimeter and connector geometry, matching stage durations. Clio draws the whole note outline, moves to the nearest highlight boundary, draws the connector to the note edge, then types using the existing Hangul sequence. Automatic and dragged notes keep their connector attached when scrolling/resizing; overlapping rectangles suppress zero-length lines. Relation edges use the right boundary of the visible selection and the same outward cubic path in both renderers. Offscreen notes and canceled work clean up their overlays.
