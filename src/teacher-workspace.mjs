@@ -41,7 +41,7 @@ export function setOpenedWorkspace(saved) {
   state = saved; generation++; savedReadinessEpoch = ++readinessEpoch;
   const resume = readAuthoringResume(saved.workspace);
   activeProblem = resume?.problemId || null; authoringProblem = activeProblem;
-  authoringSection = resume?.section || 'details'; authoringCategory = resume?.category || 'basic';
+  authoringSection = resume?.section || 'details'; authoringCategory = resume?.category || 'basic'; authoringDockMode = null;
   status(`저장본 ${state.revision} 열림`);
 }
 export function onWorkspaceStateChange(listener) { workspaceStateListener = listener; }
@@ -56,7 +56,7 @@ export async function withWorkspaceSwitch(change) {
 let activeProblem = null, workbench = null, referenceBench = null, teacherRun = null;
 let releaseTestsSplit = () => {};
 let authoringSection = 'details';
-let authoringCategory = 'basic', authoringProblem = null;
+let authoringCategory = 'basic', authoringProblem = null, authoringDockMode = null;
 const AUTHORING_RESUME_KEY = 'classtime.teacher.resume.';
 const LESSON_COLLAPSE_KEY = 'classtime.teacher.collapsed-lessons.';
 const collapsedByWorkspace = new Map();
@@ -1525,7 +1525,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
     function renderProblem(host, lesson, problem, updateRowTitle, problemActions) {
       let syncProjectSelection = () => {}, selectCategory = () => {}, syncWorkflow = () => {};
       let workflowNav, rightContent, settingsContent, testDockContent, dockSwitch, syncDock = () => {};
-      let dockMode = authoringSection === 'tests' ? 'tests' : 'settings';
+      let dockMode = authoringProblem === problem.id && authoringDockMode ? authoringDockMode : authoringSection === 'tests' ? 'tests' : 'settings';
       const updateWorkspaceContext = () => {
         if (workspaceTitle) workspaceTitle.textContent = problem.title || '이름 없는 문제';
         if (workspaceContext) workspaceContext.textContent = lesson.title;
@@ -1555,7 +1555,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           if (id === 'tests') {
             referenceBench?.editor?.layout?.();
             referenceBench?.activateLanguageService();
-            for (const node of testHost.querySelectorAll?.('.gui-scenario-host') || []) node.refreshGuiScenario?.();
+            for (const node of (testDockContent || testHost).querySelectorAll?.('.gui-scenario-host') || []) node.refreshGuiScenario?.();
           }
           for (const node of settingsContent?.querySelectorAll?.('.source-required-controls') || []) node.refreshRequiredControls?.();
           if (id === 'code') { workbench?.activateLanguageService(); workbench?.editor?.layout?.(); }
@@ -1575,7 +1575,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         dock.setAttribute('aria-label', '문제 설정 및 채점 테스트');
         rightContent = el('div', 'teacher-dock-content');
         dockSwitch = el('div', 'teacher-dock-switch');
-        const showTests = action('채점 테스트', () => { dockMode = 'tests'; syncDock(); }, 'button subtle compact', 'checkCircle');
+        const showTests = action('테스트 목록', () => { dockMode = 'tests'; syncDock(); for (const node of testDockContent.querySelectorAll?.('.gui-scenario-host') || []) node.refreshGuiScenario?.(); }, 'button subtle compact', 'checkCircle');
         const showSettings = action('문제 설정', () => { dockMode = 'settings'; syncDock(); }, 'button subtle compact', 'settings');
         dockSwitch.append(showTests, showSettings);
         settingsContent = el('div', 'teacher-dock-settings');
@@ -1590,6 +1590,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           dockSwitch.hidden = !canShowTests;
           settingsContent.hidden = dockMode !== 'settings';
           testDockContent.hidden = dockMode !== 'tests';
+          authoringDockMode = dockMode;
           showTests.setAttribute('aria-pressed', String(dockMode === 'tests'));
           showSettings.setAttribute('aria-pressed', String(dockMode === 'settings'));
         };
@@ -1598,7 +1599,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           const releaseSplit = releaseTestsSplit;
           releaseTestsSplit = () => { release(); releaseSplit(); };
         }
-        if (quiz && !theory) testHost.append(el('h2', '', `정답 설정 · ${QUIZ_LABEL[problem.type]}`), el('p', 'muted', '학생은 실행 환경 없이 [정답 확인]으로 바로 채점받습니다. 학생용 수업 파일에는 정답이 암호화된 해시로만 들어갑니다.'));
+        if (quiz && !theory) testHost.append(el('h2', '', `정답 설정 · ${QUIZ_LABEL[problem.type]}`), el('p', 'muted', problem.assessmentMode === 'assessment' ? '학생은 답안을 제출하고 교사가 공식 채점합니다. 정답과 검증용 해시는 학생에게 배포하지 않습니다.' : '학생은 실행 환경 없이 [정답 확인]으로 바로 채점받습니다. 학생용 수업 파일에는 정답 검증용 해시가 들어갑니다.'));
         if (ide) ide.element.dataset.authoringQuiz = quiz ? 'true' : '';
         propertiesHost.append(el('h2', '', '문제 작성'), canvas);
       }
@@ -1732,7 +1733,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
             if (mode.value === 'assessment') problem.assessmentMode='assessment'; else { delete problem.assessmentMode; delete problem.requireIdentityConfirmation; }
             problem.gradingVersion=(problem.gradingVersion || 1)+1; changed(); render();
           });
-          const label=el('label',''); label.append(el('span','','정답 공개 방식 '),mode); modeCard.append(label);
+          const label=el('label',''); label.append(el('span','','정답 공개 방식 '),mode); modeCard.append(label, el('p', 'small-muted', problem.assessmentMode === 'assessment' ? '평가: 학생은 답안만 제출하고 교사가 공식 채점합니다.' : '학습: 학생이 정답 확인 버튼으로 직접 채점 결과를 확인합니다.'));
           if (problem.assessmentMode === 'assessment') {
             const identityLabel=el('label',''), identityCheck=el('input'); identityCheck.type='checkbox'; identityCheck.checked=problem.requireIdentityConfirmation===true;
             identityLabel.append(identityCheck,' 공식 성적 반영 전에 교사 본인 확인 필요 (선택)');
@@ -1938,7 +1939,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         const header = el('div','source-file-header'); header.append(identity,controls);
         row.append(header, permissions);
         sourceList.append(row); sourceRows.push([file, row]);
-        if (csharpProject && problem.externalIde.csharp?.projectType !== 'console') renderRequiredControls(row, problem, file, () => { changed(); workbench?.refreshDescription(); for (const node of testHost.querySelectorAll?.('.gui-scenario-host') || []) node.refreshGuiScenario?.(); });
+        if (csharpProject && problem.externalIde.csharp?.projectType !== 'console') renderRequiredControls(row, problem, file, () => { changed(); workbench?.refreshDescription(); for (const node of (testDockContent || testHost).querySelectorAll?.('.gui-scenario-host') || []) node.refreshGuiScenario?.(); });
       }
       filterSourceFiles();
       const stdin = labeled('표준 입력', '', true), output = el('pre', 'terminal', '[실행] 또는 [정답 확인]을 누르세요.');
