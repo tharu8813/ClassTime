@@ -563,9 +563,10 @@ function persist(reason = 'autosave') {
     try {
       const saved = await api.invoke('workspace:save', { workspace: document, revision: state.revision, reason });
       state.revision = saved.revision;
-      status(saved.warning || `${reason === 'manual' ? '저장됨' : '자동 저장됨'} · 저장본 ${saved.revision}`);
+      status(saved.warning || `${reason === 'manual' ? '저장됨' : '자동 저장됨'} · 저장본 ${saved.revision}`, saved.warning ? 'warn' : '');
       refreshHistory();
       if (session === generation) { savedReadinessEpoch = epoch; if (epoch === readinessEpoch) refreshReadiness(); }
+      return saved;
     } catch (error) { status('저장 실패 · 변경 내용이 아직 저장되지 않았습니다.', 'err'); throw error; }
   });
   return queue;
@@ -579,7 +580,7 @@ function changed() {
 }
 export async function flushWorkspace(reason = 'autosave') {
   clearTimeout(timer); timer = null;
-  await persist(reason);
+  return persist(reason);
 }
 window.__classtimeFlush = async (close = true) => { await flushWorkspace(); if (close) closing = true; };
 function edit(host, title, value, change) {
@@ -940,7 +941,11 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
     }
     const w = state.workspace;
     if (monaco && !w.lessons.some(l => l.problems.some(p => p.id === activeProblem))) { activeProblem = w.lessons.flatMap(l => l.problems)[0]?.id || null; authoringProblem = null; authoringSection = 'details'; authoringCategory = 'basic'; }
-    const saveNow = async () => { await flushWorkspace('manual'); toast('워크스페이스를 저장했습니다.', 'success'); };
+    const saveNow = async () => {
+      const saved = await flushWorkspace('manual');
+      if (saved?.warning) toast(saved.warning, 'warning');
+      else if (saved) toast('워크스페이스를 저장했습니다.', 'success');
+    };
     const backup = async () => {
       if (!await confirmAction('일반 백업을 저장할까요?', '저장 폴더 선택', { detail: '일반 백업은 암호화되지 않으며 학생 정보와 성적을 포함합니다. 개인 폴더에 보관하고 다른 사람과 공유하지 마세요. 다른 PC로 복구 키까지 옮길 때는 암호화 백업을 사용하세요.' })) return;
       await flushWorkspace();
