@@ -299,3 +299,12 @@ h3 { font-size: var(--font-ui); font-weight: 600; }
 :is(button, .ide-status-item) > .ui-icon { order: -1; }
 .empty-message { padding: 12px; border: 1px dashed var(--border-strong); border-radius: var(--radius); line-height: 1.6; }
 
+
+/* Phase 6: settings navigation search and optional first-run runtime overview. */
+.settings-search-row { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 18px; border-bottom: 1px solid var(--border); }
+.settings-search-row .settings-search { flex: 1 1 220px; min-width: 0; }
+.settings-search-status { overflow-wrap: anywhere; }
+.settings-nav .settings-nav-button[hidden] { display: none; }
+.startup-runtime-list { margin: 0; padding: 12px 28px; border: 1px solid var(--border); border-radius: var(--radius); line-height: 1.8; }
+.runtime-scan-status { margin: 0; }
+@media (max-width: 680px) { .settings-search-row { padding: 8px 12px; } }

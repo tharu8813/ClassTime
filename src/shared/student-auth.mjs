@@ -128,7 +128,7 @@ export function askSetup(info, invoke, previous = {}) {
       [newPassword('confirm', '비밀번호 확인')]
     ],
     checks: [rememberCheck(info)],
-    notes: ['이름·학년·반·번호는 제출 파일에 함께 기록됩니다. PIN은 파일 사본의 오프라인 공격에 약합니다. 복구 키가 있는 경우 선생님이 비밀번호를 다시 설정해 줄 수 있습니다.'],
+    notes: ['이름·학년·반·번호는 제출 파일에 함께 기록됩니다. 숫자 6자리 PIN은 파일을 복사한 다른 사람이 추측하기 쉽습니다. 가능하면 긴 비밀번호를 사용하세요. 선생님이 이 수업의 복구 키를 가진 경우에만 비밀번호를 다시 설정할 수 있습니다.'],
     validate: passwordsMatch('password', 'confirm'),
     submit: ({ name, grade, className, number, password }, { remember }) =>
       invoke('student:file', { op: 'setup', path: info.path, identity: { name, grade, className, number }, password, remember })
@@ -144,7 +144,7 @@ export async function askLogin(info, invoke) {
     lead: `「${info.title}」 학습 파일을 열려면 이 파일을 만든 학생의 이름과 비밀번호를 입력하세요.`,
     groups: [[{ key: 'name', label: '이름', autocomplete: 'name' }], [currentPassword('password', '비밀번호')]],
     checks: [rememberCheck(info), ...recovery],
-    notes: ['비밀번호를 잊었으면 이 파일을 선생님께 보내 비밀번호를 다시 설정받으세요.'],
+    notes: ['비밀번호를 잊었다면 선생님에게 먼저 문의하세요. 선생님이 이 수업의 복구 키를 가지고 있을 때만 비밀번호를 다시 설정할 수 있습니다.'],
     resetProgress: () => invoke('student:file', { op: 'reset-progress', path: info.path, studentId: info.studentId }),
     submit: ({ name, password }, { remember, useRecovery }) => invoke('student:file', { op: 'login', path: info.path, name, password, remember, useRecovery: !!useRecovery })
   });

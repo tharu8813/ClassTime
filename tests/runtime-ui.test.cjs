@@ -192,3 +192,36 @@ test('사이드 뷰 실행 환경 팩은 저장되고 활동 막대에 표시된
   assert.equal(ide.view('packs').hidden, false);
   assert.equal(normalizeIdeSettings(JSON.parse(store.get('classtime.ide.teacher'))).activeView, 'packs');
 });
+
+test('오프라인 팩 설치 중 취소는 지원되는 pack IPC로 전달되고 중복 설치를 막는다', async t => {
+  const { host } = install(t);
+  let finish;
+  handlers['toolchain:pack-install'] = () => new Promise(resolve => { finish = resolve; });
+  handlers['toolchain:cancel'] = () => true;
+  const { renderRuntimePack } = await import('../src/shared/runtime-settings.mjs');
+  t.after(renderRuntimePack(host)); await tick();
+  button(host, '팩 파일 열기…').dispatchEvent(new Event('click')); await tick();
+  const installButton = button(host, '이 팩 설치');
+  installButton.dispatchEvent(new Event('click')); await tick();
+  installButton.dispatchEvent(new Event('click')); await tick();
+  assert.equal(calls.filter(call => call.channel === 'toolchain:pack-install').length, 1);
+  const preview = host.find(node => node.className === 'runtime-pack-preview');
+  button(preview, '취소').dispatchEvent(new Event('click')); await tick();
+  assert.deepEqual(calls.find(call => call.channel === 'toolchain:cancel').payload, { language: 'pack' });
+  finish(null); await tick();
+  assert.equal(installButton.disabled, false);
+});
+
+test('실행 환경 검사 실패와 설치 실패는 재시도 안내를 남긴다', async t => {
+  const { host } = install(t);
+  handlers['toolchain:overview'] = async () => { throw new Error('검사 실패'); };
+  const { renderRuntimeSettings } = await import('../src/shared/runtime-settings.mjs');
+  t.after(renderRuntimeSettings(host)); await tick();
+  assert.match(host.find(node => node.className === 'small-muted runtime-scan-status').textContent, /검사 실패/);
+  handlers['toolchain:overview'] = async () => overview;
+  button(host, '이 PC 다시 검색').dispatchEvent(new Event('click')); await tick();
+  assert.ok(button(host, 'Python 설치 필요'));
+  handlers['toolchain:install'] = async () => { throw new Error('인터넷 연결 실패'); };
+  button(host, '3.12.7 내려받기 (25.0MB)').dispatchEvent(new Event('click')); await tick();
+  assert.ok(host.find(node => node.textContent.includes('최근 작업 실패: 인터넷 연결 실패')));
+});

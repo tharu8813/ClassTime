@@ -52,6 +52,15 @@ test('앱 설정은 입력 검증·실시간 변경 통지·프로필별 초기�
   const click = async (dialog, label) => { dialog.find(node => node.tag === 'button' && node.textContent === label).dispatchEvent(new Event('click')); await tick(); };
   const input = (dialog, label) => dialog.find(node => node.tag === 'label' && node.all(child => child !== node && child.textContent === label).length).all(node => ['select', 'input'].includes(node.tag))[0];
   let dialog = openAppSettings(); await tick(); assert.equal(openAppSettings(), dialog); assert.equal(dialog.open, true);
+  const search = dialog.find(node => node.attributes['aria-label'] === '설정 검색');
+  search.value = '오프라인 팩'; search.dispatchEvent(new Event('input'));
+  assert.equal(dialog.find(node => node.tag === 'button' && node.textContent === '실행 환경').hidden, false);
+  assert.equal(dialog.find(node => node.tag === 'button' && node.textContent === '일반').hidden, true);
+  search.value = '검색결과없음'; search.dispatchEvent(new Event('input'));
+  assert.ok(dialog.find(node => node.textContent.includes('검색 결과가 없습니다')));
+  assert.equal(openAppSettings({ focus: 'appearance' }), dialog);
+  assert.equal(search.value, '');
+  assert.equal(dialog.find(node => node.attributes['aria-labelledby'] === 'settings-appearance').hidden, false);
   const languageTabs = dialog.find(node => node.attributes.role === 'tablist' && node.attributes['aria-label'] === '편집 언어');
   assert.ok(languageTabs);
   assert.deepEqual(languageTabs.children.map(tab => tab.textContent), ['Java', 'Python', 'C', 'C++', 'C#']);
@@ -141,4 +150,12 @@ test('앱 설정은 입력 검증·실시간 변경 통지·프로필별 초기�
   dialog.dispatchEvent(new Event('cancel', { cancelable: true })); assert.equal(dialog.isConnected, true);
   assert.ok(dialog.find(node => node.textContent === '저장하지 않은 변경 사항이 있습니다.'));
   confirm = true; dialog.dispatchEvent(new Event('cancel', { cancelable: true })); await tick(); assert.equal(dialog.isConnected, false); assert.equal(readIdeSettings().fontSize, 14);
+});
+
+test('설정 검색은 한글·영문 복수 키워드와 빈 입력을 처리한다', async () => {
+  const { matchesSettingsSearch } = await import('../src/shared/app-settings.mjs');
+  assert.equal(matchesSettingsSearch('runtime', ' Java  오프라인 '), true);
+  assert.equal(matchesSettingsSearch('appearance', 'font 모션'), true);
+  assert.equal(matchesSettingsSearch('shortcuts', '오프라인'), false);
+  assert.equal(matchesSettingsSearch('general', ''), true);
 });
