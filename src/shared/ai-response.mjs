@@ -1,4 +1,5 @@
-import { el } from './dom.mjs';
+import { el, action } from './dom.mjs';
+import { copyMenuAction, textMenuActions } from './context-menu.mjs';
 
 export function createAiActivity(text) {
   const activity = el('div', 'aia-thinking');
@@ -93,16 +94,26 @@ export function createAiScrollFollower(log, onFollow = () => {}) {
 }
 
 
-// Streaming Markdown may change its last block; keep all identical, already-rendered blocks mounted.
+// Keep the original rendered signature, not the DOM after a user toggles wrapping or copies code.
+const markdownSignatures = new WeakMap();
 export function paintStableMarkdown(host, text, render) {
   if (typeof host.isEqualNode !== 'function') { render(host, text); return; }
   const scratch = el('div');
   render(scratch, text);
   const previous = Array.from(host.childNodes), next = Array.from(scratch.childNodes);
   let prefix = 0;
-  while (prefix < previous.length && prefix < next.length && previous[prefix].isEqualNode(next[prefix])) prefix++;
+  while (prefix < previous.length && prefix < next.length) {
+    const signature = markdownSignatures.get(previous[prefix]);
+    const equal = signature !== undefined && typeof next[prefix].outerHTML === 'string'
+      ? signature === next[prefix].outerHTML : previous[prefix].isEqualNode(next[prefix]);
+    if (!equal) break;
+    prefix++;
+  }
   for (const node of previous.slice(prefix)) node.remove();
-  for (const node of next.slice(prefix)) host.append(node);
+  for (const node of next.slice(prefix)) {
+    if (typeof node.outerHTML === 'string') markdownSignatures.set(node, node.outerHTML);
+    host.append(node);
+  }
 }
 
 /** A review is scoped to the original proposal IDs; no actions execute here. */
@@ -319,4 +330,67 @@ export function createAiHistoryPopup({ element, trigger, load, isCurrent, onPick
     }
   }
   return { toggle, close };
+}
+
+/** Only explicit HTTP(S) addresses; no file paths, credentials, executable schemes or network requests. */
+export function aiCopyableLink(value) {
+  if (typeof value !== 'string' || !/^https?:\/\//i.test(value) || /[\x00-\x20]/.test(value)) return '';
+  try {
+    const url = new URL(value);
+    return url.hostname && !url.username && !url.password && ['http:', 'https:'].includes(url.protocol) ? value : '';
+  } catch { return ''; }
+}
+
+/** Decorate only Clio Markdown. The existing shared renderer and link policy stay unchanged. */
+export function renderAiMarkdown(host, text, render) {
+  render(host, text);
+  for (const block of host.querySelectorAll('.markdown-code-block')) {
+    const toolbar = block.querySelector('.markdown-code-toolbar');
+    const source = block.querySelector('.markdown-code-source');
+    if (!toolbar || !source) continue;
+    source.tabIndex = 0;
+    source.setAttribute('aria-label', '코드 블록 · 방향키로 스크롤');
+    const wrap = el('button', 'markdown-code-copy aia-code-wrap', '줄바꿈');
+    wrap.type = 'button';
+    wrap.title = '긴 코드의 화면상 줄바꿈을 전환합니다. 복사되는 원본은 바뀌지 않습니다.';
+    wrap.setAttribute('aria-label', '긴 코드 줄바꿈');
+    wrap.setAttribute('aria-pressed', 'false');
+    wrap.addEventListener('click', () => {
+      const enabled = block.classList.toggle('aia-code-wrapped');
+      wrap.setAttribute('aria-pressed', String(enabled));
+    });
+    toolbar.append(wrap);
+  }
+  for (const link of host.querySelectorAll('a[href]')) {
+    const address = aiCopyableLink(link.getAttribute('href'));
+    if (!address) continue;
+    const copy = action('주소 복사', copyMenuAction('링크 주소 복사', address).run, 'aia-link-copy');
+    copy.title = address;
+    copy.setAttribute('aria-label', '링크 주소 복사: ' + address);
+    link.after(copy);
+  }
+  for (const table of host.querySelectorAll('.markdown-table')) {
+    table.tabIndex = 0;
+    table.setAttribute('role', 'region');
+    table.setAttribute('aria-label', '표 · 방향키로 스크롤');
+  }
+}
+
+export function aiMarkdownMenuActions(target, log) {
+  const entries = [];
+  const block = target.closest?.('.markdown-code-block');
+  const source = block?.querySelector('.markdown-code-source code');
+  if (source && log.contains(block)) entries.push(copyMenuAction('코드 원본 복사', source.textContent));
+  const link = target.closest?.('a[href]');
+  const address = aiCopyableLink(link?.getAttribute('href'));
+  if (address && log.contains(link)) entries.push(copyMenuAction('링크 주소 복사', address));
+  return [...entries, ...(entries.length ? [null] : []), ...textMenuActions(target.closest?.('.aia-user, .aia-turn') || log, '표시된 대화 복사')];
+}
+
+export function createAiAnnouncement() {
+  const element = el('span', 'aia-sr-status');
+  element.setAttribute('role', 'status');
+  element.setAttribute('aria-live', 'polite');
+  element.setAttribute('aria-atomic', 'true');
+  return { element, say(text = '') { element.textContent = text; } };
 }

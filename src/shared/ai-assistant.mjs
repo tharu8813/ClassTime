@@ -4,8 +4,9 @@ import { svgIcon } from './icons.mjs';
 import { createAiModelPicker } from './ai-model-picker.mjs';
 import { createAiComposer, createAiComposerControls, createAiContextMeter, isAiComposition, insertAiMention, aiConnectionLabel, createAiFailure, createAiInputHint } from './ai-composer.mjs';
 import { mentionDeletion } from './ai-mention-input.mjs';
-import { createAiActivity, createAiDraft, paintStableStep, createAiScrollFollower, paintStableMarkdown, createAiReviewSelection, createAiSkillView, createAiHistoryPopup } from './ai-response.mjs';
+import { createAiActivity, createAiDraft, paintStableStep, createAiScrollFollower, paintStableMarkdown, createAiReviewSelection, createAiSkillView, createAiHistoryPopup, renderAiMarkdown, aiMarkdownMenuActions, createAiAnnouncement } from './ai-response.mjs';
 import { renderMarkdown } from './markdown.mjs';
+const renderClioMarkdown = (host, text) => renderAiMarkdown(host, text, renderMarkdown);
 import { SECTIONS, mentionRanges, parseMentions, sectionState } from '../../core/ai/scope.cjs';
 import { BUDGET, COMPRESS_AT, estimateTokens } from '../../core/ai/context.cjs';
 
@@ -73,8 +74,9 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
   header.append(orb(), heading, headerButtons);
   const glow = el('div', 'aia-progress'); glow.setAttribute('aria-hidden', 'true');
   const logWrap = el('div', 'aia-log-wrap');
-  const log = el('div', 'aia-log'); log.setAttribute('aria-live', 'polite');
-  bindContextMenu(log, event => textMenuActions(event.target.closest?.('.aia-user, .aia-turn') || log, '표시된 대화 복사'));
+  const log = el('div', 'aia-log'); log.setAttribute('role', 'region'); log.setAttribute('aria-label', '클리오 AI 대화 내용');
+  bindContextMenu(log, event => aiMarkdownMenuActions(event.target, log));
+  const announcement = createAiAnnouncement();
   const checks = el('div', 'aia-checks'); checks.hidden = true;
   const inspectionItems = new Map();
   const viewTabs = el('div', 'aia-view-tabs');
@@ -95,7 +97,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
   panel.dataset.pane = 'chat';
   const jump = el('button', 'aia-jump'); jump.type = 'button'; jump.hidden = true;
   jump.append(svgIcon('down'), el('span', '', '최신 메시지로'));
-  logWrap.append(log, jump);
+  logWrap.append(log, jump, announcement.element);
   const box = el('div', 'aia-input');
   const field = el('div', 'aia-mention-field');
   const backdrop = el('div', 'aia-textarea aia-mention-backdrop');
@@ -383,7 +385,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
     }
     const answer = el('div', message.failed ? 'aia-error' : 'aia-answer');
     if (message.failed) body.append(createAiFailure(message.content));
-    else { renderMarkdown(answer, message.content); body.append(answer); }
+    else { renderClioMarkdown(answer, message.content); body.append(answer); }
     showOutcome(body, message.outcome, message.checkpoint);
     node.append(orb(), body); log.append(node);
   }
@@ -645,7 +647,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
     const skills = createAiSkillView();
     const cards = new Map(), guidanceCards = new Map(); let applied = 0, expected = before, live = null, compressedNoted = false;
     let lastResult = '', openQuestion = null, checkpoint;
-    const draft = createAiDraft(text => { paintStableMarkdown(live, text, renderMarkdown); scroll(); });
+    const draft = createAiDraft(text => { paintStableMarkdown(live, text, renderClioMarkdown); scroll(); });
     function discardDraft() {
       draft.reset();
       live?.remove();
@@ -744,7 +746,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
         body.insertBefore(note, thinking);
         scroll();
       },
-      note(text) { const note = el('div', 'aia-note'); renderMarkdown(note, text); body.insertBefore(note, thinking); scroll(); },
+      note(text) { const note = el('div', 'aia-note'); renderClioMarkdown(note, text); body.insertBefore(note, thinking); scroll(); },
       skill(event) { if (skills.add(event) && !skills.element.parentElement) body.insertBefore(skills.element, thinking); scroll(); },
       step(event) {
         let card = cards.get(event.id);
@@ -944,6 +946,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
         showUndo();
         if (used) body.append(el('span', 'aia-meta', used));
         clearAsk();
+        announcement.say(outcome?.failed ? '클리오 AI 응답 완료. 실패한 작업을 확인하세요.' : '클리오 AI 응답이 완료되었습니다.');
         scroll();
       },
       fail(message, text) {
@@ -1070,6 +1073,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
     return send(next);
   }
   function clearConversation() {
+    announcement.say();
     closeSessions(); clearAsk();
     log.replaceChildren(); inspectionItems.clear(); paintChecks();
     legacyOpen = false; restrictEdits = true; paintContext({ used: 0, budget: BUDGET });
@@ -1101,6 +1105,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
     const options = next || requestOptions(context, text);
     if (!next) { input.value = ''; restrictEdits = true; }
     paintInput(); closeMentions(); closeScopePop(); paintScope(); paintContext(); selectPane('chat');
+    announcement.say();
     userMessage(text);
     scroll(true);
     const current = turn = createTurn(structuredClone(context.workspace), context.generation);
@@ -1154,7 +1159,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
     backdrop.replaceChildren(...parts);
     syncBackdrop();
   }
-  function closeMentions() { mentionMenu.hidden = true; mentionMenu.replaceChildren(); mentionItems = []; input.setAttribute('aria-expanded', 'false'); mentionButton.setAttribute('aria-expanded', 'false'); }
+  function closeMentions() { mentionMenu.hidden = true; mentionMenu.replaceChildren(); mentionItems = []; input.setAttribute('aria-expanded', 'false'); input.removeAttribute?.('aria-activedescendant'); mentionButton.setAttribute('aria-expanded', 'false'); }
   function activeProblem(context) {
     if (!context?.activeProblemId) return null;
     for (const lesson of context.workspace.lessons) {
@@ -1266,11 +1271,11 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
     mentionAt = at;
     if (mentionIndex >= mentionItems.length) mentionIndex = 0;
     mentionMenu.hidden = false;
-    input.setAttribute('aria-expanded', 'true'); mentionButton.setAttribute('aria-expanded', 'true');
+    input.setAttribute('aria-expanded', 'true'); input.setAttribute('aria-activedescendant', `${mentionMenu.id}-option-${mentionIndex}`); mentionButton.setAttribute('aria-expanded', 'true');
     mentionMenu.replaceChildren();
     mentionItems.forEach((item, index) => {
       const button = el('button', 'aia-mention');
-      button.type = 'button';
+      button.type = 'button'; button.id = `${mentionMenu.id}-option-${index}`; button.tabIndex = -1;
       button.setAttribute('role', 'option');
       button.setAttribute('aria-selected', String(index === mentionIndex));
       button.append(el('span', 'aia-mention-kind', item.kind === 'lesson' ? '수업' : '문제'), el('span', 'aia-mention-title', item.title), el('span', 'aia-mention-hint', item.hint));

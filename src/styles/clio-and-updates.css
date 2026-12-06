@@ -775,3 +775,18 @@ body.aia-applied::after {
 .aia .aia-input-count { font-variant-numeric: tabular-nums; }
 .aia .aia-input-count.is-limit { color: var(--warn); }
 .aia .aia-input-count[hidden] { display: none; }
+
+/* Clio-only response interactions and accessible announcements. */
+.aia .aia-sr-status { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; pointer-events: none; }
+.aia .aia-code-wrap[aria-pressed="true"] { color: var(--text-strong); background: var(--bg-hover); border-color: var(--focus); }
+.aia .aia-code-wrapped .markdown-code-source,
+.aia .aia-code-wrapped .markdown-code-source code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.aia .aia-link-copy { display: inline-block; margin-inline-start: 5px; padding: 1px 5px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg-raised); color: var(--text-dim); font: inherit; font-size: var(--font-caption); cursor: pointer; vertical-align: baseline; }
+.aia .aia-link-copy:hover { background: var(--bg-hover); color: var(--text-strong); }
+.aia .markdown-table { max-width: 100%; overflow: auto; }
+.aia :is(button, a, summary, .markdown-code-source, .markdown-table):focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.aia .aia-menu-item:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.aia .aia-header-buttons { flex-shrink: 0; gap: 3px; }
+.aia .aia-heading { min-width: 0; }
+.aia .aia-mention-title, .aia .aia-mention-hint { min-width: 0; }
+:root[data-reduced-motion="true"] .aia *, :root[data-reduced-motion="true"] .clio-launch * { animation-duration: 0s !important; transition-duration: 0s !important; }

@@ -3,9 +3,10 @@ import { api, el, iconButton, showError } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 import { createAiModelPicker } from './ai-model-picker.mjs';
 import { createAiComposer, createAiComposerControls, createAiContextMeter, isAiComposition, insertAiMention, aiConnectionLabel, createAiFailure, createAiInputHint } from './ai-composer.mjs';
-import { createAiActivity, createAiDraft, createAiScrollFollower, paintStableMarkdown, createAiSkillView, createAiProblemDrafts, createAiHistoryPopup } from './ai-response.mjs';
+import { createAiActivity, createAiDraft, createAiScrollFollower, paintStableMarkdown, createAiSkillView, createAiProblemDrafts, createAiHistoryPopup, renderAiMarkdown, aiMarkdownMenuActions, createAiAnnouncement } from './ai-response.mjs';
 import { toolMentionQuery } from '../../core/ai/tutor-tools.cjs';
 import { renderMarkdown } from './markdown.mjs';
+const renderClioMarkdown = (host, text) => renderAiMarkdown(host, text, renderMarkdown);
 import { openAppSettings } from './app-settings.mjs';
 import { BUDGET, COMPRESS_AT, estimateTokens } from '../../core/ai/context.cjs';
 
@@ -148,14 +149,15 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     if (selectionSummary.parentElement !== problemContext) problemContext.append(selectionSummary);
   }
   const log = el('main', 'aia-log aia-tutor-log');
-  bindContextMenu(log, event => textMenuActions(event.target.closest?.('.aia-user, .aia-turn') || log, '표시된 대화 복사'));
+  bindContextMenu(log, event => aiMarkdownMenuActions(event.target, log));
+  const announcement = createAiAnnouncement();
   const logWrap = el('div', 'aia-log-wrap');
   const jump = el('button', 'aia-jump');
   jump.type = 'button'; jump.hidden = true;
   jump.append(svgIcon('down'), el('span', '', '최신 메시지로'));
   const scroll = createAiScrollFollower(log, follow => { jump.hidden = follow; });
   jump.addEventListener('click', () => scroll(true));
-  logWrap.append(log, jump);
+  logWrap.append(log, jump, announcement.element);
   log.setAttribute('aria-label', 'Clio 대화 내용');
   const inputRow = el('div', 'aia-input');
   const question = el('textarea', 'aia-textarea');
@@ -192,6 +194,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     toolMenu.hidden = true;
     toolMenu.replaceChildren();
     question.setAttribute('aria-expanded', 'false');
+    question.removeAttribute?.('aria-activedescendant');
     toolButton.setAttribute('aria-expanded', 'false');
   }
 
@@ -205,10 +208,12 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     toolMenu.replaceChildren();
     toolMenu.hidden = false;
     question.setAttribute('aria-expanded', 'true');
+    question.setAttribute('aria-activedescendant', `${toolMenu.id}-option-${toolIndex}`);
     toolButton.setAttribute('aria-expanded', 'true');
     match.items.forEach((tool, index) => {
       const row = el('button', 'aia-mention');
-      row.type = 'button';
+      row.type = 'button'; row.id = `${toolMenu.id}-option-${index}`;
+      row.tabIndex = -1;
       row.setAttribute('role', 'option');
       row.setAttribute('aria-selected', String(index === toolIndex));
       row.append(el('span', 'aia-mention-kind', '도구'), el('span', 'aia-mention-title', tool.token),
@@ -250,7 +255,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
         paintTools();
         return;
       }
-      if ((event.key === 'Enter' && !event.shiftKey) || event.key === 'Tab') {
+      if ((event.key === 'Enter' && !event.shiftKey) || (event.key === 'Tab' && !event.shiftKey)) {
         event.preventDefault();
         chooseTool(toolIndex);
         return;
@@ -366,7 +371,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
       for (const entry of entries) if (entry.type === 'skill' && skills.add(entry) && !skills.element.parentElement) body.append(skills.element);
       if (role === 'assistant' && text) {
         const answer = el('div', 'aia-answer');
-        renderMarkdown(answer, text);
+        renderClioMarkdown(answer, text);
         body.append(answer);
       }
       showNotice(body, notice || (role === 'notice' ? 'question-blocked' : undefined), role === 'notice' ? text : undefined);
@@ -397,7 +402,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     log.append(turn);
     scroll();
     const draft = createAiDraft(text => {
-      paintStableMarkdown(answer, text, renderMarkdown);
+      paintStableMarkdown(answer, text, renderClioMarkdown);
       answer.hidden = !text;
       activity.hidden = !!text;
       scroll();
@@ -639,6 +644,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     const version = generation;
     error.textContent = '';
     question.value = '';
+    announcement.say();
     const requestId = `tutor-${++requestSequence}`;
     activeRequestId = requestId;
     const pendingUser = appendMessage('user', text);
@@ -669,6 +675,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
       if (version !== generation) return;
       finishPendingAssistant(activeTurn, answer.blocked ? '' : answer.reply);
       showNotice(activeTurn.body, answer.blocked ? 'question-blocked' : answer.notice, answer.blocked ? answer.reply : undefined);
+      announcement.say(answer.blocked || answer.notice ? '클리오 AI 안내가 도착했습니다.' : '클리오 AI 답변이 완료되었습니다.');
       if (answer.comments || answer.highlights) codeAction = addCodeActions(activeTurn.body, answer).catch(showError);
       if (version !== generation) return;
       paintContext(answer.context);
@@ -944,6 +951,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     const hadContext = !!context;
     const restored = problemDrafts.switch(context, next, preparing ? pendingText : question.value);
     context = next;
+    announcement.say();
     closeSessions();
     stopping = false;
     question.value = restored;

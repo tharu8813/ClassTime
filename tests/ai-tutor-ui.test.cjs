@@ -418,6 +418,7 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
   assert.equal(rendered.children[1].tag, 'ul');
   assert.equal(find(rendered, node => node.tag === 'strong').children[0].textContent, '변수');
   assert.doesNotMatch(textOf(panel), /답변을 작성하고 있습니다/);
+  assert.match(textOf(find(panel, node => node.className === 'aia-sr-status')), /클리오 AI 안내가 도착했습니다|클리오 AI 답변이 완료되었습니다/);
   assert.deepEqual(focusCalls, [[focus, false]]);
   const showCode = find(panel, node => node.textContent === `${focus.file} · ${focus.startLine}줄 보기`);
   assert.equal(showCode.parentElement.className, 'aia-turn-body');

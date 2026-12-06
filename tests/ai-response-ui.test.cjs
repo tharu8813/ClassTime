@@ -143,3 +143,33 @@ test('history title search preserves authorized ordering and labels calendar day
   assert.equal(aiSessionWhen(new Date(2026, 11, 5, 23, 59), new Date(2026, 11, 6, 0, 1)), '어제');
   assert.equal(aiSessionWhen('invalid'), '날짜 미확인');
 });
+
+test('Clio copies only explicit HTTP(S) addresses without credentials or local path navigation', async () => {
+  const { aiCopyableLink } = await import('../src/shared/ai-response.mjs');
+  assert.equal(aiCopyableLink('https://example.com/docs?q=java#loop'), 'https://example.com/docs?q=java#loop');
+  assert.equal(aiCopyableLink('http://localhost:8080/'), 'http://localhost:8080/');
+  for (const value of ['javascript:alert(1)', 'file:///C:/secret.txt', 'C:/secret.txt', 'https://', 'https://user:pass@example.com/', 'https://example.com/ bad', null])
+    assert.equal(aiCopyableLink(value), '');
+});
+
+test('streaming preserves interactive state in an unchanged Markdown block', async t => {
+  const old = global.document; t.after(() => { global.document = old; });
+  global.document = { createElement: tag => new Node(tag) };
+  const { paintStableMarkdown } = await import('../src/shared/ai-response.mjs');
+  const host = new Node('div');
+  const render = (parent, text) => {
+    for (const line of text.split('\n')) {
+      const node = new Node('div'); node.textContent = line;
+      Object.defineProperty(node, 'outerHTML', { get: () => node.textContent + (node.wrapped ? ':wrapped' : '') });
+      parent.append(node);
+    }
+  };
+  paintStableMarkdown(host, 'code\nfirst', render);
+  const original = host.children[0]; original.wrapped = true;
+  paintStableMarkdown(host, 'code\nsecond', render);
+  assert.equal(host.children[0], original);
+  assert.equal(original.wrapped, true);
+  assert.equal(host.children[1].textContent, 'second');
+  paintStableMarkdown(host, 'changed\nsecond', render);
+  assert.notEqual(host.children[0], original);
+});
