@@ -1823,6 +1823,21 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       const problemLanguage = problem.settings.language || lesson.settings.language || w.settings.language || 'java';
       const csharpProject = problem.externalIde?.enabled && problemLanguage === 'csharp';
       const starter = starters[problemLanguage];
+      const creationPolicy = cardIn(groups.project, '학생 프로젝트 생성 권한', '학생이 프로젝트 탐색기에서 새 파일이나 폴더를 만들 수 있는지 설정합니다.');
+      for (const [key, title] of [['allowStudentCreateFile', '파일 추가 허용'], ['allowStudentCreateFolder', problemLanguage === 'java' ? '패키지 추가 허용' : '폴더 추가 허용']]) {
+        const row = el('label', 'student-project-create-permission'), checkbox = el('input');
+        checkbox.type = 'checkbox';
+        checkbox.checked = problem[key] === true;
+        checkbox.disabled = problem.externalIde?.enabled === true;
+        checkbox.addEventListener('change', () => {
+          if (problem.externalIde?.enabled) return;
+          if (checkbox.checked) problem[key] = true; else delete problem[key];
+          changed();
+        });
+        row.append(checkbox, el('span', '', title)); creationPolicy.append(row);
+      }
+      if (problem.externalIde?.enabled) creationPolicy.append(el('p', 'small-muted', '외부 IDE 프로젝트의 구조는 외부 IDE에서 관리합니다.'));
+
       if (ide) {
         const context = el('div', 'phase3-project-context');
         const type = problemLanguage === 'java' && problem.externalIde?.java?.projectType === 'swing' ? 'Swing 화면 앱' : problemLanguage === 'csharp' && problem.externalIde?.csharp?.projectType === 'windows-forms' ? 'Windows Forms' : '코드 프로젝트';
