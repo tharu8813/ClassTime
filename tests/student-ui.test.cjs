@@ -426,7 +426,12 @@ test('학생: 문제 이동 시 답안 스크롤을 복원하고 평가 전용 �
     progress: { a: { used: 0, unlocked: true }, b: { used: 0, unlocked: true }, c: { used: 0, unlocked: false } },
     codes: { 'answer.a': '{"values":["1"]}' }, projects: {}, conflicts: [], selectedProblem: 'a', profile: { id: 's' } };
   const host = new Element('main'), calls = [];
-  let releaseSave, holdSave = true;
+  let rejectSave, holdSave = true;
+  t.mock.method(global, 'setTimeout', (callback, delay) => {
+    const timer = require('node:timers').setTimeout(callback, delay);
+    if (delay === 6000) timer.unref();
+    return timer;
+  });
   global.localStorage = { getItem: () => null, setItem() {} };
   global.document = { createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag),
     body: new Element('body'), documentElement: new Element('html'), getElementById: () => host, querySelector: () => null };
@@ -435,7 +440,7 @@ test('학생: 문제 이동 시 답안 스크롤을 복원하고 평가 전용 �
     if (channel === 'app:info') return { preview: true };
     if (channel === 'student:current') return session;
     if (channel === 'student:save') {
-      if (holdSave) { holdSave = false; await new Promise(resolve => { releaseSave = resolve; }); }
+      if (holdSave) { holdSave = false; await new Promise((_resolve, reject) => { rejectSave = reject; }); }
       session.selectedProblem = payload.selectedProblem; return { session };
     }
     throw new Error(channel);
@@ -454,8 +459,18 @@ test('학생: 문제 이동 시 답안 스크롤을 복원하고 평가 전용 �
   await flush();
   assert.equal(pane().find(node => node.className === 'quiz-answer-pane').inert, true, '저장 중 답안 입력 제한');
   assert.equal(button('다음').disabled, true);
-  assert.equal(typeof releaseSave, 'function');
-  releaseSave();
+  assert.equal(typeof rejectSave, 'function');
+  rejectSave(new Error('저장 실패 테스트'));
+  for (let i = 0; i < 5; i++) await flush();
+  assert.equal(pane().find(node => node.className === 'quiz-blank').value, '2', '저장 실패 시 기존 문제/답안 유지');
+  assert.equal(pane().find(node => node.className === 'quiz-answer-pane').inert, false);
+  assert.equal(button('다음').disabled, false);
+  const retry = host.find(node => node.className?.includes('student-save-retry'));
+  assert.equal(retry.hidden, false);
+  retry.dispatchEvent(new Event('click'));
+  for (let i = 0; i < 5; i++) await flush();
+  assert.equal(retry.hidden, true, '체크포인트 저장 성공 후 경고 해제');
+  button('다음').dispatchEvent(new Event('click'));
   for (let i = 0; i < 5; i++) await flush();
   assert.ok(host.find(node => node.textContent === '평가 · 교사 공식 채점'));
   assert.equal(button('다음').disabled, true);
