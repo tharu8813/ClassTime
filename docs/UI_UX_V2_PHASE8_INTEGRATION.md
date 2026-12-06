@@ -216,3 +216,23 @@ Phase 1의 [Shared design smoke](https://github.com/tharu8813/ClassTime/actions/
 QA 브랜치 push에만 제한된 workflow .github/workflows/phase8-pinned-qa.yml 및 scripts/qa-phase8-pinned-check.cjs 추가. 설치 및 전체 CI 없이 Ubuntu Node 22에서 고정 SHA를 fetch해 임시 디렉터리에서 baseline shared 모듈/네이티브 확인 코드를 추출하고 관련 Phase 1/2/4/6/7 파일의 제한된 조합을 검사. 실제 Git merge-file 출력, CSS 병합 가능성, 제출 모듈/테스트 동일성, 공통 메뉴 Phase 1/4 양측 기존 테스트 및 신규 cross-phase 테스트를 실행하도록 설계. Phase 4 메뉴가 두 가드 외 변경되면 실패 처리. 기존 PR, main 또는 실제 통합 브랜치를 병합하지 않는다. SHA 고정으로 이후 변경은 포함되지 않는다. 스크립트 문법 파싱만 확인했으며 workflow 결과는 별도로 기록해야 한다.
 
 직접 clone은 재시도해도 DNS 실패. 실제 전체 통합, Windows 앱/설치, OS 배율 및 성능은 여전히 미실행. 기존 전체 CI 설정은 변경하지 않음.
+
+### pinned QA 실제 실행 결과 (062d7e2)
+
+[run 47654561582](https://github.com/tharu8813/ClassTime/actions/runs/47654561582), [job 146097891202](https://github.com/tharu8813/ClassTime/actions/runs/47654561582/job/146097891202): 전체 steps 성공. Ubuntu Node 22에서 실제 commit fetch, merge-preview fixture 1/1, pinned subset 17/17, 합계 18/18 PASS, 0 FAIL, 0 SKIP.
+
+| 파일 | git merge-file 결과 |
+|---|---|
+| src/shared/context-menu.mjs | conflict, 1 hunk |
+| src/styles/settings-and-base.css | text-clean |
+| src/shared/student-submission-summary.mjs | text-clean |
+| tests/student-submission-summary.test.cjs | text-clean |
+| tests/context-menu.test.cjs | conflict, 1 hunk |
+
+실제 충돌을 임시 후보에서만 해결: Phase 1 메뉴 본체와 Phase 4 IME/open 가드를 합치고 양쪽 기존 테스트 파일을 독립 실행(공통 테스트 중복은 의도적). 17개 중 Phase 1 메뉴 6, Phase 4 메뉴 6, 제출 3, Phase 8 cross-phase 2. QA 도구 자체 fixture 1개 별도. CSS는 text merge 검사까지만 수행. 제품 원격 브랜치 변경/병합 없음. 완전한 통합 앱이 아니며 Phase 3/5 및 다른 기능은 이번 실행 범위에서 제외.
+
+Phase 1 GUI smoke 로그에서 72 simulated viewport/theme/text-size combinations; context menu keyboard PASS 확인 ([job 146093783877](https://github.com/tharu8813/ClassTime/actions/runs/47653241741/job/146093783877)). 전체 프로그램의 72 OS 배율 조합과 구분.
+
+#65 1a9eabc 재조회: Runtime contracts completed/success; ClassTime CI completed/success. Job 상태: Windows tests (2/3) completed/success; tests-and-build (ubuntu-latest) completed/success; Windows tests (3/3) completed/success; Windows tests (1/3) completed/success; tests-and-build (windows-latest) completed/success. 최초 failure 표시는 상태 불일치로 원인 확정하지 않음. 이후 #65 제외 다른 여섯 PR의 head 변경을 확인했으므로 5차 pinned 결과는 해당 SHA에만 유효하며 새 HEAD로 승계하지 않는다.
+
+실제 전체 통합 테스트, Windows 앱 설치/실기/OS DPI/성능은 미실행. 문서만 갱신하므로 pinned QA 재실행 트리거하지 않음.
