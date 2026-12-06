@@ -22,7 +22,7 @@ const guard = require('../core/ai/tutor-guard.cjs');
 const { tutorAsk } = require('../core/ai/tutor.cjs');
 const { runModel } = require('../core/ai/request.cjs');
 const { protectRequest } = require('../core/ai/request-privacy.cjs');
-const { probeModel } = require('../core/ai/model-probe.cjs');
+const { probeModel, diagnosticTimeoutMs, validConnectionResult } = require('../core/ai/model-probe.cjs');
 const { normalizeCostPolicy, createCostLedger } = require('../core/ai/cost-policy.cjs');
 const { authoringRequest, normalizeProposal } = require('../core/ai/authoring.cjs');
 const agent = require('../core/ai/agent.cjs');
@@ -363,7 +363,7 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
     if (connectionTests.has(key)) throw new Error('이미 연결 테스트를 진행 중입니다.');
     connectionTests.add(key);
     const controller = new AbortController();
-    const timeoutMs = extended ? 120_000 : 45_000;
+    const timeoutMs = diagnosticTimeoutMs(provider, extended);
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     const start = Date.now();
     try {
@@ -373,7 +373,7 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
         return { model: target.model, elapsedMs: Date.now() - start, diagnostic: report };
       }
       const result = await runModel({ run }, target, { system: 'Return exactly the JSON object {"ok":true}.', messages: [{ role: 'user', content: 'Connection check only.' }], schema: { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'], additionalProperties: false }, maxTokens: 1024, signal: controller.signal });
-      if (result.refused || result.json?.ok !== true) throw new Error('응답은 도착했지만 구조화된 연결 테스트 결과가 올바르지 않습니다. 다른 모델을 선택하세요.');
+      if (!validConnectionResult(result)) throw new Error('응답은 도착했지만 구조화된 연결 테스트 결과가 올바르지 않습니다. 다른 모델을 선택하세요.');
       return { model: target.model, elapsedMs: Date.now() - start };
     } catch (error) {
       if (controller.signal.aborted) throw new Error(`${providers.PROVIDERS[provider].label} · ${target.model} [TEST_TIMEOUT]\n${timeoutMs / 1000}초 안에 연결 테스트 응답을 받지 못했습니다.`);
