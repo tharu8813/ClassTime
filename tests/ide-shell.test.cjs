@@ -846,3 +846,32 @@ test('하단 패널은 교사와 학생 모두 실제 본문 높이에서 포인
     ide.dispose();
   }
 });
+
+test('파일 메뉴의 하위 그룹은 명령을 보존하고 다시 열면 최상위로 돌아간다', async t => {
+  installDom(t);
+  const { createIdeShell } = await import('../src/shared/ide-shell.mjs');
+  let ran = 0;
+  const ide = createIdeShell({ role: 'teacher', menus: [{ label: '파일', items: [
+    { label: '저장', run() {} },
+    { label: '백업 및 복구', items: [{ label: '백업 만들기', run: () => { ran++; } }] }
+  ] }] });
+  t.after(() => ide.dispose());
+  const button = ide.element.find(node => node.classList.contains('ide-menu-button'));
+  const list = ide.element.find(node => node.classList.contains('ide-menu-list'));
+  const entry = name => list.find(node => node.classList.contains('ide-menu-label') && node.textContent === name)?.parentElement;
+  assert.ok(ide.palette.commands().some(command => command.label === '백업 만들기'));
+  button.dispatchEvent(new Event('click'));
+  assert.equal(entry('백업 만들기'), undefined);
+  entry('백업 및 복구').dispatchEvent(new Event('click'));
+  assert.ok(entry('백업 만들기'));
+  list.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'Escape' }));
+  assert.ok(entry('백업 및 복구'));
+  entry('백업 및 복구').dispatchEvent(new Event('click'));
+  entry('백업 만들기').dispatchEvent(new Event('click'));
+  await Promise.resolve();
+  assert.equal(ran, 1);
+  assert.equal(list.hidden, true);
+  button.dispatchEvent(new Event('click'));
+  assert.ok(entry('백업 및 복구'));
+  assert.equal(entry('백업 만들기'), undefined);
+});

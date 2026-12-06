@@ -332,3 +332,24 @@ h3 { font-size: var(--font-ui); font-weight: 600; }
   .startup-wizard-footer { flex-wrap: wrap; padding: 10px 14px; }
   .startup-wizard-navigation { margin-left: auto; }
 }
+
+/* Checkbox rows must retain their own control column even at narrow widths. */
+.app-settings-dialog .settings-row:has(> input[type='checkbox']) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  align-items: center;
+  column-gap: 12px;
+}
+.app-settings-dialog .settings-row:has(> input[type='checkbox']) > .settings-row-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.app-settings-dialog .settings-row > input[type='checkbox'] {
+  order: 0;
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: end;
+  align-self: center;
+  flex: none;
+  margin: 0;
+}
