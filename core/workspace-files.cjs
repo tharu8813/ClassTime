@@ -50,8 +50,8 @@ function fileDigest(filename) {
     return digest.digest('hex');
   } finally { fs.closeSync(fd); }
 }
-function findIdenticalAutomaticBackup(temporary, workspaceId) {
-  const latest = automaticBackups(path.dirname(temporary), workspaceId)[0];
+function findIdenticalAutomaticBackup(temporary, workspaceId, directory = path.dirname(temporary)) {
+  const latest = automaticBackups(directory, workspaceId)[0];
   if (!latest) return null;
   try {
     // A validated new snapshot may be replaced only by a byte-identical complete snapshot.

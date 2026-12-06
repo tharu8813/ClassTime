@@ -1,7 +1,8 @@
 'use strict';
-const { DatabaseSync } = require('node:sqlite');
+const { APPLICATION_ID, openWorkspaceDatabase, openGradebookDatabase, snapshotWorkspaceDatabase } = require('./workspace-database.cjs');
 const { createHash } = require('node:crypto');
 const fs = require('node:fs');
+const path = require('node:path');
 const { normalizeWorkspace } = require('./workspace.cjs');
 const { validateStoredRecords } = require('./workspace-integrity.cjs');
 const { backupPath, findIdenticalAutomaticBackup, pruneAutomaticBackups } = require('./workspace-files.cjs');
@@ -9,7 +10,6 @@ const { backupPath, findIdenticalAutomaticBackup, pruneAutomaticBackups } = requ
 // after that throws over the real cause. Roll back only when one is still open.
 function rollback(db) { try { db.exec('ROLLBACK'); } catch { /* already rolled back */ } }
 
-const APPLICATION_ID = 0x43545753; // CTWS, a teacher's local database, never a student package.
 const KEEP_REVISIONS = 80;
 // Keep recent edits, intentional checkpoints, and spaced historical samples within the old cap.
 function retainedRevisions(rows, current) {
@@ -52,9 +52,8 @@ class WorkspaceStore {
   constructor(filename, { create = false, readOnly = !create, keyring = null } = {}) {
     this.filename = filename;
     this.keyring = keyring;
-    this.db = new DatabaseSync(filename, { readOnly, enableForeignKeyConstraints: true });
+    this.db = openWorkspaceDatabase(filename, { create, readOnly });
     try {
-      this.db.exec('PRAGMA busy_timeout = 3000; PRAGMA trusted_schema = OFF; PRAGMA synchronous = FULL;');
       if (create) {
         // create must target a fresh file; never initialize an unrelated or older database.
         const objects = this.db.prepare("SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").all();
@@ -125,9 +124,9 @@ class WorkspaceStore {
     const filename = this.filename + '.grades.sqlite';
     const stat = fs.lstatSync(filename);
     if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('이전 성적 DB가 일반 파일이 아닙니다.');
-    const legacy = new DatabaseSync(filename, { readOnly: true, enableForeignKeyConstraints: true });
+    const legacy = openGradebookDatabase(filename, { readOnly: true });
     try {
-      legacy.exec('PRAGMA trusted_schema = OFF; PRAGMA busy_timeout = 3000; BEGIN');
+      legacy.exec('BEGIN');
       const version = legacy.prepare('PRAGMA user_version').get().user_version;
       const check = legacy.prepare('PRAGMA quick_check').all();
       if (![1, 2].includes(version) || check.length !== 1 || check[0].quick_check !== 'ok') throw new Error('이전 성적 DB 형식 또는 무결성 오류');
@@ -251,15 +250,16 @@ class WorkspaceStore {
     if (this.pendingLegacyGrades()) throw new Error('아직 이관되지 않은 이전 성적 DB가 있습니다. 교사 프로그램에서 워크스페이스를 열어 이관한 뒤 백업하세요.');
     const { workspace } = this.load();
     const destination = backupPath(this.filename, directory, { automatic, workspaceId: workspace.id });
-    const temporary = destination + '.partial';
+    const staging = fs.mkdtempSync(path.join(path.dirname(destination), '.ct-backup-'));
+    const temporary = path.join(staging, 'snapshot.partial');
     try {
-      this.db.prepare('VACUUM INTO ?').run(temporary);
+      snapshotWorkspaceDatabase(this.db, temporary);
       const copy = new WorkspaceStore(temporary);
       try { copy.validateIntegrity(); } finally { copy.close(); }
       const fd = fs.openSync(temporary, 'r+');
       try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
       if (automatic) {
-        const identical = findIdenticalAutomaticBackup(temporary, workspace.id);
+        const identical = findIdenticalAutomaticBackup(temporary, workspace.id, path.dirname(destination));
         if (identical) return identical;
       }
       fs.renameSync(temporary, destination);
@@ -268,7 +268,7 @@ class WorkspaceStore {
         try { pruneAutomaticBackups(destination, workspace.id); } catch {}
       }
       return destination;
-    } finally { fs.rmSync(temporary, { force: true }); }
+    } finally { fs.rmSync(staging, { recursive: true, force: true }); }
   }
   recordDeployment(manifest) {
     const current = this.load(), document = JSON.stringify(current.workspace);

@@ -1,5 +1,5 @@
 'use strict';
-const { DatabaseSync } = require('node:sqlite');
+const { APPLICATION_ID, openGradebookDatabase } = require('./workspace-database.cjs');
 const { randomUUID } = require('node:crypto');
 const { sha } = require('./package-engine.cjs');
 const { sourceHash } = require('./java-engine.cjs');
@@ -17,22 +17,23 @@ const identity = profile => JSON.stringify([profile.name, profile.className, pro
 
 class Gradebook {
   constructor(filename, { shared = false } = {}) {
-    this.db = new DatabaseSync(filename);
-    this.db.exec('PRAGMA synchronous = FULL; PRAGMA busy_timeout = 3000; PRAGMA trusted_schema = OFF;');
-    const version = this.db.prepare('PRAGMA user_version').get().user_version;
-    if (shared) {
-      if (![3, 4].includes(version) || this.db.prepare('PRAGMA application_id').get().application_id !== 0x43545753) { this.db.close(); throw new Error('성적 관리용 워크스페이스 스키마를 먼저 갱신하세요.'); }
+    this.db = openGradebookDatabase(filename, { shared });
+    try {
+      const version = this.db.prepare('PRAGMA user_version').get().user_version;
+      if (shared) {
+        if (![3, 4].includes(version) || this.db.prepare('PRAGMA application_id').get().application_id !== APPLICATION_ID) { throw new Error('성적 관리용 워크스페이스 스키마를 먼저 갱신하세요.'); }
+        this.registerWaiting();
+        return;
+      }
+      if (version === 0) this.db.exec(`BEGIN IMMEDIATE;
+        CREATE TABLE students(id TEXT PRIMARY KEY, document TEXT NOT NULL, status TEXT NOT NULL) STRICT;
+        CREATE TABLE submissions(id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, student_id TEXT, workspace_id TEXT NOT NULL, document TEXT NOT NULL, manifest TEXT NOT NULL, received_at TEXT NOT NULL, score REAL, status TEXT NOT NULL) STRICT;
+        CREATE TABLE verifications(id TEXT PRIMARY KEY, submission_id TEXT NOT NULL, document TEXT NOT NULL, created_at TEXT NOT NULL) STRICT;
+        PRAGMA user_version = 1; COMMIT;`);
+      else if (![1, 2].includes(version)) { throw new Error('지원하지 않는 성적 저장소 버전'); }
+      if (version < 2) this.db.exec(`BEGIN IMMEDIATE; CREATE TABLE approvals(id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, target_id TEXT NOT NULL, action TEXT NOT NULL, created_at TEXT NOT NULL) STRICT; PRAGMA user_version = 2; COMMIT;`);
       this.registerWaiting();
-      return;
-    }
-    if (version === 0) this.db.exec(`BEGIN IMMEDIATE;
-      CREATE TABLE students(id TEXT PRIMARY KEY, document TEXT NOT NULL, status TEXT NOT NULL) STRICT;
-      CREATE TABLE submissions(id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, student_id TEXT, workspace_id TEXT NOT NULL, document TEXT NOT NULL, manifest TEXT NOT NULL, received_at TEXT NOT NULL, score REAL, status TEXT NOT NULL) STRICT;
-      CREATE TABLE verifications(id TEXT PRIMARY KEY, submission_id TEXT NOT NULL, document TEXT NOT NULL, created_at TEXT NOT NULL) STRICT;
-      PRAGMA user_version = 1; COMMIT;`);
-    else if (![1, 2].includes(version)) { this.db.close(); throw new Error('지원하지 않는 성적 저장소 버전'); }
-    if (version < 2) this.db.exec(`BEGIN IMMEDIATE; CREATE TABLE approvals(id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, target_id TEXT NOT NULL, action TEXT NOT NULL, created_at TEXT NOT NULL) STRICT; PRAGMA user_version = 2; COMMIT;`);
-    this.registerWaiting();
+    } catch (error) { this.db.close(); throw error; }
   }
   close() { this.db.close(); }
   /** Students and submissions left waiting by the old approval step are registered as they are. */
