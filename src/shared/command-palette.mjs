@@ -95,7 +95,7 @@ export function createCommandPalette() {
   box.append(search, filters, list, empty, footer);
   overlay.append(box);
 
-  let commands = [], matches = [], active = 0, recent = readRecent(), previousFocus = null;
+  let commands = [], matches = [], active = 0, recent = readRecent(), previousFocus = null, commandRevision = 0;
 
   function parseQuery() {
     const value = String(input.value || '').trim();
@@ -148,7 +148,7 @@ export function createCommandPalette() {
       if (command.group) row.append(el('span', 'ide-palette-group', command.group));
       if (command.shortcut) row.append(el('kbd', 'ide-palette-shortcut', command.shortcut));
       row.disabled = isCommandDisabled(command);
-      row.addEventListener('click', () => run(index));
+      row.addEventListener('click', () => { if (matches[index] === command) run(index); });
       list.append(row);
     });
     highlight();
@@ -171,11 +171,16 @@ export function createCommandPalette() {
   }
   function run(index = active) {
     const command = matches[index];
-    if (!command || isCommandDisabled(command)) return;
-    recent = [commandId(command), ...recent.filter(id => id !== commandId(command))].slice(0, RECENT_LIMIT);
-    writeRecent(recent);
+    if (overlay.hidden || !command) return;
+    if (isCommandDisabled(command)) { render({ preserveActive: true }); return; }
+    const revision = commandRevision;
     close();
-    Promise.resolve().then(() => { if (!isCommandDisabled(command)) return command.run(); }).catch(showError);
+    Promise.resolve().then(() => {
+      if (revision !== commandRevision || isCommandDisabled(command)) return;
+      recent = [commandId(command), ...recent.filter(id => id !== commandId(command))].slice(0, RECENT_LIMIT);
+      writeRecent(recent);
+      return command.run();
+    }).catch(showError);
   }
   function open() {
     if (!overlay.hidden) return;
@@ -198,14 +203,14 @@ export function createCommandPalette() {
 
   input.addEventListener('input', render);
   input.addEventListener('keydown', event => {
-    if (event.isComposing || event.keyCode === 229) return;
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     if (event.key === 'ArrowDown') { event.preventDefault?.(); move(1); }
     else if (event.key === 'ArrowUp') { event.preventDefault?.(); move(-1); }
     else if (event.key === 'Enter') { event.preventDefault?.(); run(); }
     else if (event.key === 'Escape') { event.preventDefault?.(); close(); }
   });
   overlay.addEventListener('keydown', event => {
-    if (event.isComposing || event.keyCode === 229) return;
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     if (event.key === 'Tab') {
       event.preventDefault?.();
       const stops = filters.hidden ? [input] : [input, ...filterButtons];
@@ -218,7 +223,7 @@ export function createCommandPalette() {
 
   return {
     element: overlay, input, list,
-    setCommands(next) { commands = (next || []).filter(command => command && command.label && typeof command.run === 'function'); if (!overlay.hidden) render({ preserveActive: true }); },
+    setCommands(next) { commandRevision++; commands = (next || []).filter(command => command && command.label && typeof command.run === 'function'); if (!overlay.hidden) render({ preserveActive: true }); },
     open, close, recent: () => recent.slice(),
     toggle() { if (overlay.hidden) open(); else close(); },
     get isOpen() { return !overlay.hidden; },

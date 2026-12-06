@@ -120,3 +120,29 @@ test('다른 언어 자동완성과 실시간 괄호·문자열 진단을 만든
   assert.match(syntaxDiagnostics('print("hi', 'python')[0].message, /문자열/);
   assert.match(syntaxDiagnostics('/* 주석', 'cpp')[0].message, /주석/);
 });
+
+
+test('signature hints ignore delimiters in strings/comments and nested list arguments', async () => {
+  const { callContext } = await import('../src/language-assist.mjs');
+  assert.deepEqual(callContext('print("a,b", [1, 2], ', 'python'), { name: 'print', argument: 2 });
+  assert.deepEqual(callContext('f(")", /* , */ value, ', 'csharp'), { name: 'f', argument: 2 });
+  assert.deepEqual(callContext('f(g(1, ', 'java'), { name: 'g', argument: 1 });
+  assert.deepEqual(callContext('f ([1, 2', 'python'), { name: 'f', argument: 0 });
+});
+
+test('C header completion supports quotes and replaces dotted header prefix', async () => {
+  const { assistSuggestions, registerLanguageAssist } = await import('../src/language-assist.mjs');
+  assert.ok(assistSuggestions('c', '#include "std').some(item => item.label === 'stdio.h'));
+  assert.equal(assistSuggestions('c', '/*\n#include "std').length, 0);
+  const providers = new Map();
+  registerLanguageAssist({ languages: { registerCompletionItemProvider: (id, provider) => providers.set(id, provider),
+    CompletionItemKind: { Module: 9, Text: 0 }, CompletionItemInsertTextRule: { InsertAsSnippet: 4 } } });
+  const source = '#include <stdio.';
+  const model = { getValue: () => source, getOffsetAt: () => source.length, getWordUntilPosition: () => ({ startColumn: source.length + 1, endColumn: source.length + 1 }) };
+  const position = { lineNumber: 1, column: source.length + 1 };
+  const provider = providers.get('c') || providers.get('cpp');
+  const suggestion = provider.provideCompletionItems(model, position).suggestions.find(item => item.label === 'stdio.h');
+  assert.equal(suggestion.range.startColumn, source.indexOf('stdio.') + 1);
+  assert.equal(suggestion.range.endColumn, position.column);
+  assert.deepEqual(provider.provideCompletionItems(model, position, {}, { isCancellationRequested: true }).suggestions, []);
+});

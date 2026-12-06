@@ -747,3 +747,21 @@ test('command refresh preserves the keyboard-selected enabled command', async t 
   assert.equal(palette.list.children[1].getAttribute('aria-selected'), 'true');
   palette.close();
 });
+
+
+test('palette refuses stale queued commands after the workspace command set is replaced', async t => {
+  installDom(t);
+  const { createCommandPalette } = await import('../src/shared/command-palette.mjs');
+  const palette = createCommandPalette(), ran = [];
+  palette.setCommands([{ label: 'old', run: () => ran.push('old') }]);
+  palette.open();
+  palette.input.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Enter' }));
+  palette.setCommands([{ label: 'new', run: () => ran.push('new') }]);
+  await Promise.resolve();
+  assert.deepEqual(ran, []);
+  assert.deepEqual(palette.recent(), []);
+  palette.open();
+  palette.input.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Enter' }));
+  await Promise.resolve();
+  assert.deepEqual(ran, ['new']);
+});

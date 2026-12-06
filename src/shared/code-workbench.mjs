@@ -11,12 +11,12 @@ import { javaFileWarnings } from './java-source.mjs';
 import { editorStateKey, readEditorState, readTutorHints, writeEditorState } from './editor-state.mjs';
 import { addStatementSplitter } from './ide-shell.mjs';
 import { createTutorWorkBatch, showTutorComment, showTutorSelection } from './tutor-selection.mjs';
-import { createSourceDefinitionLookup } from './source-definitions.mjs';
+import { createSourceDefinitionLookup, projectSourceLanguage } from './source-definitions.mjs';
 import { fileType, fileIcon } from './file-types.mjs';
 
 const languages = { java: 'java', python: 'python', c: 'c', cpp: 'cpp', csharp: 'csharp' };
 const formattable = new Set(['java', 'c', 'cpp', 'csharp']);
-function fileLanguage(file) { return fileType(file.path).language; }
+function fileLanguage(file, language) { return projectSourceLanguage(file.path, language); }
 let nextJavaProjectId = 0;
 export { renderMarkdown } from './markdown.mjs';
 // `shell` is an optional IDE frame (src/shared/ide-shell.mjs). With it, file tabs, the
@@ -321,7 +321,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     disposables.push(monaco.languages.registerDefinitionProvider(languages[language] || monacoLanguageId(language), {
       provideDefinition(model, position, token) {
         const file = problem.files.find(item => models.get(item.id) === model);
-        if (disposed || token?.isCancellationRequested || !file || fileLanguage(file) !== language) return [];
+        if (disposed || token?.isCancellationRequested || !file || fileLanguage(file, language) !== language) return [];
         const local = definitions(problem.files, file, model.getOffsetAt(position));
         if (service?.definition && (!local.length || service.isActive?.())) {
           return serviceDefinition(file, model, position, token, local);
@@ -431,7 +431,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     const file = problem.files.find(item => item.id === id);
     if (file) openFileTab(file);
   }
-  function canFormat() { return !studentLocked && !!selected && (editable || !selected.readOnly) && formattable.has(language) && fileLanguage(selected) === language; }
+  function canFormat() { return !studentLocked && !!selected && (editable || !selected.readOnly) && formattable.has(language) && fileLanguage(selected, language) === language; }
   function format() {
     if (!canFormat() || composing) return;
     const model = editor.getModel(), original = model.getValue();

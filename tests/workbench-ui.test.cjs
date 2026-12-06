@@ -901,3 +901,14 @@ test('unchanged source selection reuses diagnostics and edits invalidate the cac
   bench.selectFile(files[1]); bench.selectFile(files[0]);
   assert.equal(count(), 3);
 });
+
+
+test('C++ projects include .h header definitions without changing C project mode', async () => {
+  const { createSourceDefinitionLookup, projectSourceLanguage } = await import('../src/shared/source-definitions.mjs');
+  assert.equal(projectSourceLanguage('lib/Point.h', 'cpp'), 'cpp');
+  assert.equal(projectSourceLanguage('lib/Point.h', 'c'), 'c');
+  const header = { path: 'lib/Point.h', content: 'struct Point { int x; };' };
+  const main = { path: 'main.cpp', content: 'int main() { Point p; return p.x; }' };
+  const result = createSourceDefinitionLookup('cpp')([main, header], main, main.content.lastIndexOf('x'));
+  assert.ok(result.some(link => link.file === header && link.offset === header.content.indexOf('x')));
+});
