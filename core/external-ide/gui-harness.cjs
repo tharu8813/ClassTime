@@ -70,8 +70,10 @@ function evaluateScenario(test, parsed) {
     if (!ran) item.message = '실행되지 않았습니다(앞 단계에서 멈췄거나 시간이 초과됨).';
     else if (!ran.ok) item.message = ran.message;
     else if (['read', 'enabled', 'visible', 'count', 'formOpen'].includes(step.action)) {
-      const actual = parsed.values.get(index) ?? '';
-      if (actual.startsWith(TABLE_MARK)) {
+      const actual = parsed.values.get(index);
+      if (!parsed.values.has(index)) {
+        item.message = '컨트롤 상태 결과를 받지 못했습니다.';
+      } else if (actual.startsWith(TABLE_MARK)) {
         const verdict = compareRows(readTable(actual), step.value || '');
         item.passed = verdict.passed; item.message = verdict.message; item.actual = verdict.actual;
       } else { item.passed = sameValue(actual, step.value || ''); item.actual = actual; if (!item.passed) item.message = `기대 "${step.value}", 실제 "${actual}"`; }
@@ -160,7 +162,7 @@ public final class GuiCheck {
       final String action = p[1], target = unesc(p[2]), value = unesc(p[3]);
       try {
         if (action.equals("answer")) { answer = value; emit("step", String.valueOf(i), "ok", ""); continue; }
-        Object result = onEdt(i, answer, () -> {
+        final Callable<Object> operation = () -> {
           if (action.equals("message") || action.equals("messageTitle")) return null;
           if (action.equals("formOpen")) {
             for (Window w : Window.getWindows()) if (w.isShowing() && (w.getClass().getName().equals(target) || w.getClass().getSimpleName().equals(target))) return "true";
@@ -169,9 +171,19 @@ public final class GuiCheck {
           if (action.equals("wait")) return null;
           if (action.equals("close")) { window.dispose(); return null; }
           return run(action, find(target), value);
-        });
+        };
+        boolean observe = Arrays.asList("read", "enabled", "visible", "count", "formOpen").contains(action);
+        Object result = onEdt(i, answer, operation);
         if (action.equals("wait")) Thread.sleep(Math.max(0, Math.min(5000, Integer.parseInt(value))));
-        if (Arrays.asList("read", "enabled", "visible", "count", "formOpen").contains(action)) emit("value", String.valueOf(i), esc(String.valueOf(result)));
+        // Only repeat observations, never clicks or writes. Give delayed UI callbacks a bounded chance
+        // to update state; the host still makes the final normalized comparison.
+        if (observe) {
+          long until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(750);
+          while (!String.valueOf(result).trim().equals(value.trim()) && System.nanoTime() < until) {
+            result = onEdt(i, answer, operation);
+          }
+          emit("value", String.valueOf(i), esc(String.valueOf(result)));
+        }
         emit("step", String.valueOf(i), "ok", "");
       } catch (Throwable t) { emit("step", String.valueOf(i), "error", esc(describe(t))); }
     }
@@ -427,6 +439,16 @@ static class ClassTimeGui {
 
     static void Settle() { for (int i = 0; i < 6; i++) { Application.DoEvents(); Thread.Sleep(25); } }
 
+    // Poll observations only; actions with side effects must execute exactly once.
+    static string Observe(Func<string> read, string expected) {
+        System.Diagnostics.Stopwatch timer = System.Diagnostics.Stopwatch.StartNew();
+        string result = read();
+        while ((result ?? "").Trim() != expected.Trim() && timer.ElapsedMilliseconds < 750) {
+            Application.DoEvents(); Thread.Sleep(25); result = read();
+        }
+        return result;
+    }
+
     static void RunSteps(string[] lines) {
         for (int i = 1; i < lines.Length; i++) {
             string[] p = lines[i].Split('\t');
@@ -437,8 +459,11 @@ static class ClassTimeGui {
                 if (action == "answer") { Answer = value; Emit("step", i.ToString(), "ok", ""); continue; }
                 if (action == "message" || action == "messageTitle") { Settle(); Emit("step", i.ToString(), "ok", ""); continue; }
                 if (action == "formOpen") {
-                    bool open = false; foreach (Form f in Application.OpenForms) if (f.Visible && (f.GetType().FullName == target || f.GetType().Name == target)) open = true;
-                    Emit("value", i.ToString(), open ? "true" : "false"); Emit("step", i.ToString(), "ok", ""); continue;
+                    string open = Observe(delegate {
+                        foreach (Form f in Application.OpenForms) if (f.Visible && (f.GetType().FullName == target || f.GetType().Name == target)) return "true";
+                        return "false";
+                    }, value);
+                    Emit("value", i.ToString(), open); Emit("step", i.ToString(), "ok", ""); continue;
                 }
                 if (action == "wait") { int ms = Math.Max(0, Math.Min(5000, int.Parse(value))); DateTime until = DateTime.UtcNow.AddMilliseconds(ms); while (DateTime.UtcNow < until) { Application.DoEvents(); Thread.Sleep(15); } Emit("step", i.ToString(), "ok", ""); continue; }
                 if (action == "close") { Root.Close(); Emit("step", i.ToString(), "ok", ""); continue; }
@@ -456,10 +481,10 @@ static class ClassTimeGui {
                     if (expected == null || !expected.IsInstanceOfType(required)) throw new InvalidOperationException(target + " 컨트롤 종류: 기대 " + value + ", 실제 " + required.GetType().Name);
                     Emit("step", i.ToString(), "ok", ""); continue;
                 }
-                object control = Find(target);
-                string result = Run(action, control, value);
+                bool observe = action == "read" || action == "enabled" || action == "visible" || action == "count";
+                string result = observe ? Observe(delegate { return Run(action, Find(target), value); }, value) : Run(action, Find(target), value);
                 Settle();
-                if (action == "read" || action == "enabled" || action == "visible" || action == "count") Emit("value", i.ToString(), Esc(result));
+                if (observe) Emit("value", i.ToString(), Esc(result));
                 Emit("step", i.ToString(), "ok", "");
             } catch (Exception e) { Emit("step", i.ToString(), "error", Esc(Describe(e))); }
         }

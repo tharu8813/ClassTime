@@ -148,6 +148,57 @@ function renderProjectSync(host, { sync, subscribe, problemId }) {
   return stop;
 }
 
+
+// The locked package list is a teacher-provided contract. No network or package scripts run here.
+function renderOfflineNuget(host, problem, { teacher = false, changed = () => {}, rerender = () => {}, disabled = false } = {}) {
+  if (!problem.nugetPackages?.length) return;
+  const panel = el('section', 'test-card');
+  panel.append(el('h4', '', 'NuGet 오프라인 채점 환경'));
+  const note = el('p', 'small-muted', '잠금 파일과 로컬 패키지 원본을 검사합니다. 인터넷 연결 없이 준비된 폴더를 옮길 수 있습니다.');
+  const status = el('p', 'small-muted'); status.setAttribute('role', 'status');
+  panel.append(note, status);
+  const buttons = el('div', 'row-buttons');
+  let busy = false;
+  function lock() { return problem.files?.find(file => file.path === 'packages.lock.json' && file.readOnly); }
+  async function perform(mode) {
+    if (busy) return;
+    const file = lock();
+    if (!file) { status.textContent = '교사가 제공한 읽기 전용 packages.lock.json이 필요합니다.'; return; }
+    busy = true;
+    for (const button of buttons.querySelectorAll('button')) button.disabled = true;
+    status.textContent = '패키지 검증 중…';
+    try {
+      const result = await api.invoke('externalide:nuget-offline', { mode, lockText: file.content, declared: problem.nugetPackages, framework: problem.externalIde?.csharp?.framework || 'v4.7.2' });
+      status.textContent = result ? '검증 완료: ' + result.packages.map(pkg => pkg.id + ' ' + pkg.version).join(', ') : '취소했습니다.';
+    } catch (error) { status.textContent = error.message || '오프라인 패키지를 준비하지 못했습니다.'; }
+    finally { busy = false; for (const button of buttons.querySelectorAll('button')) button.disabled = disabled; }
+  }
+  if (teacher) {
+    const choose = action('잠금 파일 가져오기', async () => {
+      if (busy) return;
+      try {
+        const existing = problem.files?.find(file => file.path.toLowerCase() === 'packages.lock.json');
+        if (existing && !await confirmAction('기존 잠금 파일을 바꿀까요?', '교체', { detail: '채점에 사용할 패키지 잠금 정보가 변경됩니다.' })) return;
+        const content = await api.invoke('externalide:nuget-lock', { declared:problem.nugetPackages, framework:problem.externalIde?.csharp?.framework || 'v4.7.2' });
+        if (content === null) return;
+        if (existing) { existing.content = content; existing.readOnly = true; existing.path = 'packages.lock.json'; existing.allowStudentDelete = false; existing.allowStudentRename = false; }
+        else {
+          if (problem.files.length >= 100) throw new Error('파일 수 제한에 도달했습니다.');
+          problem.files.push({ id: crypto.randomUUID(), path: 'packages.lock.json', content, readOnly: true, allowStudentDelete:false, allowStudentRename:false });
+        }
+        changed(); rerender();
+      } catch (error) { status.textContent = error.message; }
+    }, 'button subtle');
+    buttons.append(choose);
+    panel.append(el('p', 'small-muted', 'Visual Studio에서 복원한 packages.lock.json을 가져오세요. 배포 전 잠금 파일과 패키지 버전을 검사하세요.'));
+  }
+  for (const [label, mode] of [['환경 검사','check'], ['로컬 캐시 준비','prepare'], ['오프라인 폴더 가져오기','import'], ...(teacher ? [['오프라인 폴더 내보내기','export']] : [])]) {
+    const button = action(label, () => perform(mode), 'button subtle compact'); button.disabled = disabled; buttons.append(button);
+  }
+  if (!lock()) status.textContent = 'PackageReference 방식은 교사의 잠금 파일이 필요합니다. 기존 packages.config / DLL 참조 프로젝트는 준비된 로컬 DLL로 채점할 수 있으며, 버전과 파일 해시는 채점 결과에 기록됩니다.';
+  panel.append(buttons); host.append(panel);
+}
+
 /** Student: banner + [Eclipse/Visual Studio에서 열기]. */
 export function renderExternalIdePanel(host, { problem, language, open, disabled = false, sync = null, subscribe = null, lastResult = null }) {
   const box = el('section', 'test-card external-ide-panel');
@@ -164,6 +215,7 @@ export function renderExternalIdePanel(host, { problem, language, open, disabled
   button.disabled = disabled;
   box.openIde = () => disabled || button.disabled ? undefined : openIde();
   box.append(button, result);
+  if (language === 'csharp') renderOfflineNuget(box, problem, { disabled });
   if (lastResult?.error) box.append(el('p', 'warning-note', `최종 동기화에 문제가 있었습니다. ${lastResult.error}`));
   for (const warning of lastResult?.warnings || []) box.append(el('p', 'warning-note', warning));
   box.append(el('p', 'small-muted', 'IDE에서 파일을 저장하고 실행해 확인하세요. 저장한 내용은 ClassTime에서 볼 수 있습니다. IDE를 종료하면 최종 저장을 마친 뒤 [정답 확인]과 제출을 할 수 있습니다.'));
@@ -254,14 +306,33 @@ export function renderExternalIdeOptions(host, problem, { language, changed, rer
     if (lang === 'csharp') section.append(
       select('EF 모델', options.csharp.efModel, [['student', '학생이 직접 생성 (ADO.NET 엔티티 데이터 모델 마법사)'], ['provided', '교사가 준비한 모델 파일 제공']], value => { options.csharp.efModel = value; save(); rerender(); }),
       el('p', 'small-muted', options.csharp.efModel === 'provided' ? '이 옵션은 모델을 자동 생성하지 않습니다. 모델과 생성된 C# 소스, 연결 설정, 필요한 라이브러리를 준비하고 Visual Studio에서 빌드·채점을 확인하세요.' : '학생은 Visual Studio에서 데이터 모델을 직접 생성합니다.'));
-    const db = labeled('DB 이름', options.database.name); db.input.maxLength = 64;
-    db.input.addEventListener('change', () => { if (db.input.value && !/^[\p{L}\p{N}_]+$/u.test(db.input.value)) { toast('DB 이름은 문자·숫자·밑줄만 사용할 수 있습니다.', 'error'); db.input.value = options.database.name; return; } options.database.name = db.input.value; save(); });
+    const sessionDb = 'CLASSTIME_SESSION_DB';
+    const sessionMode = options.database.name === sessionDb;
+    section.append(select('채점 DB 환경', sessionMode ? 'session' : 'named', [
+      ['named', '기존 DB 이름 사용 (호환 모드)'], ['session', '채점 세션마다 독립 DB 생성']
+    ], async value => {
+      if ((value === 'session') === sessionMode) return;
+      const detail = value === 'session'
+        ? 'DB 이름을 CLASSTIME_SESSION_DB로 변경합니다. Java JDBC 또는 C# 연결 문자열에도 이 이름을 지정해야 합니다. 기존 소스와 실제 DB는 자동 변경하거나 삭제하지 않습니다.'
+        : '독립 DB 연결을 해제합니다. 기존 과제에 맞는 DB 이름을 다시 입력하고 연결 문자열도 확인하세요. 실제 DB는 삭제하지 않습니다.';
+      if (!await confirmAction('채점 DB 환경을 변경할까요?', '환경 변경', { detail, warning: true })) { rerender(); return; }
+      options.database.name = value === 'session' ? sessionDb : '';
+      save(); rerender();
+    }));
+    const db = labeled(sessionMode ? '외부 IDE 연결 이름 (고정)' : 'DB 이름', options.database.name); db.input.maxLength = 64;
+    db.input.readOnly = sessionMode;
+    if (sessionMode) {
+      const help = el('p', 'small-muted', 'IDE에서 직접 실행할 때는 위 이름을 사용합니다. 정답 확인과 교사 채점에서는 복사된 코드의 연결 이름을 세션별 임시 DB 이름으로 변경합니다. 기존 연결 코드를 직접 확인하세요.');
+      section.append(help);
+    }
+    db.input.addEventListener('change', () => { if (db.input.value && !/^[\p{L}\p{N}_]+$/u.test(db.input.value)) { toast('DB 이름은 문자·숫자·밑줄만 사용할 수 있습니다.', 'error'); db.input.value = options.database.name; return; } if (db.input.value === sessionDb) { toast('독립 DB는 위 채점 DB 환경에서 선택하세요.', 'info'); db.input.value = options.database.name; return; } options.database.name = db.input.value; save(); });
     const summary = el('p', 'small-muted', databaseSummary(options.database));
     section.append(db.wrap, summary, action('DB 정의·데이터 편집…', () => {
       if (!options.database.name) { toast('DB 이름을 먼저 정하세요.', 'error'); return; }
       openDbDesigner({ database: options.database, changed: () => { save(); summary.textContent = databaseSummary(options.database); } });
     }, 'button subtle'));
   }
+  if (lang === 'csharp') renderOfflineNuget(section, problem, { teacher: true, changed, rerender });
   const result = el('div', 'external-ide-result');
   section.append(action(`${IDE_LABEL[lang]}에서 열어 보기 (교사 미리보기)`, async () => renderOpenResult(result, await preview()), 'button subtle'), result);
   host.append(section);
