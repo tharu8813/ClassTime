@@ -487,3 +487,57 @@ test('phase 6: a provider response that arrives after abort is not published', a
   await assert.rejects(task, { name: 'AbortError' });
   assert.deepEqual(drafts, []);
 });
+
+test('phase 6: truncated compatible streams are not accepted as complete answers', async () => {
+  const base = { provider: 'openai', model: 'test-model', apiKey: 'test', system: 'test', messages: [], onText() {} };
+  await assert.rejects(complete({ ...base, clients: { openai: () => ({ chat: { completions: { create: async () => (async function* () {
+    yield { choices: [{ delta: { content: 'partial' } }] };
+  })() } } }) } }), { code: 'INCOMPLETE_RESPONSE' });
+});
+
+test('phase 6: explicit native tool requests reject malformed proposals and accept text plus valid tools', async () => {
+  const tools = [{ type: 'function', function: { name: 'lookup', parameters: { type: 'object' } } }];
+  const base = { provider: 'openai', model: 'test-model', apiKey: 'test', system: 'test', messages: [], tools, schema: { type: 'object' } };
+  const call = { id: 'call-a', type: 'function', function: { name: 'lookup', arguments: '{}' } };
+  const client = calls => ({ openai: () => ({ chat: { completions: { create: async () => ({
+    choices: [{ message: { content: 'Looking up the example.', tool_calls: calls }, finish_reason: 'tool_calls' }]
+  }) } } }) });
+  await assert.rejects(complete({ ...base, clients: client([call, null]) }), { code: 'INVALID_TOOL_CALL' });
+  const result = await complete({ ...base, clients: client([call]) });
+  assert.equal(result.json, null);
+  assert.equal(result.text, 'Looking up the example.');
+  assert.equal(result.toolCalls[0].name, 'lookup');
+  await assert.rejects(complete({ ...base, onText() {}, clients: { openai: () => ({ chat: { completions: { create: async () => (async function* () {
+    yield { choices: [{ delta: { tool_calls: [{ ...call, index: 128 }] } }] };
+    yield { choices: [{ finish_reason: 'tool_calls' }] };
+  })() } } }) } }), { code: 'INVALID_TOOL_CALL' });
+});
+
+test('phase 6: ChatGPT incomplete events fail even without status and output-item errors never retry', async () => {
+  const { completeWithPlan } = require('../core/ai/chatgpt-auth.cjs');
+  const base = { accessToken: 'test', model: 'test-model', effort: 'low', system: 'test', messages: [] };
+  await assert.rejects(completeWithPlan({ ...base, client: { responses: { create: async () => (async function* () {
+    yield { type: 'response.incomplete', response: { output_text: 'partial' } };
+  })() } } }), /완료되지 않았습니다/);
+  let attempts = 0;
+  await assert.rejects(completeWithPlan({ ...base, client: { responses: { create: async () => {
+    attempts++;
+    return (async function* () {
+      yield { type: 'response.output_item.added', item: { type: 'reasoning' } };
+      throw Object.assign(new Error('unsupported reasoning'), { status: 400 });
+    })();
+  } } } }));
+  assert.equal(attempts, 1);
+});
+
+test('phase 6: provider diagnostics redact complete multiline key bodies and preserve safe error codes', async () => {
+  const { safeDiagnostic, friendlyError } = require('../core/ai/providers.cjs');
+  const key = '-----BEGIN PRIVATE KEY-----\nprivate-body\n-----END PRIVATE KEY-----';
+  assert.doesNotMatch(safeDiagnostic(key), /private-body/);
+  const error = friendlyError('openai', Object.assign(new Error(key), { code: 'INCOMPLETE_RESPONSE' }));
+  assert.equal(error.code, 'INCOMPLETE_RESPONSE');
+  assert.doesNotMatch(error.message, /private-body/);
+  const { runModel } = require('../core/ai/request.cjs');
+  await assert.rejects(runModel({ run: async () => { throw new Error(key); } },
+    { provider: 'openai', model: 'test-model' }, { system: 'test', messages: [] }), error => !error.message.includes('private-body'));
+});
