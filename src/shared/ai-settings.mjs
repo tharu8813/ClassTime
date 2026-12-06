@@ -1,5 +1,6 @@
 import { api, el, action, toast, confirmAction } from './dom.mjs';
 import { providerIcon } from './ai-provider-icon.mjs';
+import { renderCostSettings } from './ai-cost-settings.mjs';
 
 // 앱 설정 > 클리오 AI (docs/AI_ASSIST.md, docs/AI_UPDATE_ROADMAP.md): official CLI tools, account links and API keys,
 // plus the local AI runtime ClassTime manages itself. Applied right away, like the runtime and storage sections.
@@ -597,20 +598,38 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
               : '기본값은 가장 균형 잡힌 모델입니다. 빠른 모델은 답이 빠르지만 덜 정확할 수 있습니다.', model, custom, refresh);
     if (['key', 'oauth-key', 'local'].includes(current.kind)) {
       const diagnostic = el('p', 'small-muted'); diagnostic.setAttribute('role', 'status');
-      const test = action('실제 응답 테스트', async () => {
-        test.disabled = true; diagnostic.textContent = '모델에 테스트 요청을 보내고 있습니다…';
+      const supported = current.id !== 'cloudflare';
+      let testing = false;
+      const runTest = async extended => {
+        if (testing) return;
+        testing = true; test.disabled = true; advanced.disabled = true;
         try {
-          const result = await api.invoke('ai:test-connection', { provider: current.id, model: model.value === '__custom' ? custom.value.trim() : model.value });
-          diagnostic.textContent = `응답 정상 · ${result.model} · ${(result.elapsedMs / 1000).toFixed(1)}초`;
+          if (extended && !await confirmAction('모델 도구 호환성을 검사할까요?', '검사', {
+            detail: '합성 데이터로 최대 3회의 모델 요청을 실행합니다. API 사용량 또는 비용이 발생할 수 있습니다.'
+          })) return;
+          diagnostic.textContent = '모델에 테스트 요청을 보내고 있습니다…';
+          const result = await api.invoke('ai:test-connection', { provider: current.id,
+            model: model.value === '__custom' ? custom.value.trim() : model.value,
+            ...(extended ? { diagnostic: 'native-round-trip', confirmAdditionalRequests: true } : {}) });
+          diagnostic.textContent = extended
+            ? (result.diagnostic.checksPassed ? '검사 통과' : '일부 검사 실패') + ' · ' + result.model + ' · ' +
+              result.diagnostic.results.map(row => (row.kind === 'structured' ? '구조화 응답' : '도구 왕복') + ': ' +
+                ({ passed: '통과', failed: '실패', 'invalid-response': '응답 불일치', 'unsupported-by-adapter': '연결 방식 미지원' }[row.status] || '확인 불가')).join(' / ')
+            : '응답 정상 · ' + result.model + ' · ' + (result.elapsedMs / 1000).toFixed(1) + '초';
         } catch (error) { diagnostic.textContent = strip(error.message); }
-        finally { test.disabled = !current.loggedIn; }
-      }, 'button subtle compact');
+        finally { testing = false; test.disabled = !current.loggedIn; advanced.disabled = !current.loggedIn || !supported; }
+      };
+      const test = action('실제 응답 테스트', () => runTest(false), 'button subtle compact');
+      const advanced = action('도구 호환성 검사', () => runTest(true), 'button subtle compact');
       test.disabled = !current.loggedIn;
-      line('연결 진단', '모델 목록 조회와 실제 답변 가능 여부는 다릅니다. 테스트는 수업·개인 정보를 보내지 않으며 API 사용량이 발생할 수 있습니다.', test);
+      advanced.disabled = !current.loggedIn || !supported;
+      line('연결 진단', '모델 목록 조회와 실제 답변 가능 여부는 다릅니다. 합성 데이터만 사용하며 API 사용량이 발생할 수 있습니다.', test, advanced);
       prefs.append(diagnostic);
     }
     line('노력 레벨', effort.disabled ? '이 서비스는 모델의 기본 설정을 사용합니다.'
       : '높을수록 더 깊이 생각해 정확하지만 느리고 사용량이 늘어납니다. 학생 질문은 [중간]~[높음], 테스트·풀이 작성은 [높음]을 권장합니다.', effort);
+    prefs.append(renderCostSettings({ status, apply: async change => paint(await api.invoke('ai:preferences', change)),
+      refresh: () => api.invoke('ai:status'), onError }));
     prefs.append(el('p', 'small-muted', role === 'student'
       ? '선생님은 AI 질문을 허용할지만 정하고, 어떤 AI·모델을 쓸지는 내가 고릅니다. [AI에게 질문] 창에서도 바꿀 수 있고, 마지막으로 고른 것을 기억합니다.'
       : 'AI·모델·노력 레벨은 문제에 저장되지 않는 나만의 설정입니다. 클리오 AI에서도 쓸 때마다 바꿀 수 있고, 마지막으로 고른 것을 기억합니다. 학생은 자기 계정으로 각자 고릅니다.'));
