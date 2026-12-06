@@ -30,7 +30,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     id: Date.now() + '-' + ++nextJavaProjectId, libraries, files: () => problem.files,
     modelForPath: path => models.get(problem.files.find(file => file.path === path)?.id)
   } : null;
-  let studentLocked = false;
+  let studentLocked = false, commandAvailability = null, composing = false;
   let selected = null, disposed = false, applying = false, cancelTutorComment, activeTutorBatch;
   let reference = null, referencePreview = null, definitionRequest = 0;
   const tutorSelections = new Set();
@@ -111,6 +111,8 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     status.textContent = text;
     shell?.setStatus?.(slot, text, options);
   }
+  editorHost.addEventListener('compositionstart', () => { composing = true; });
+  editorHost.addEventListener('compositionend', () => { composing = false; });
   const editor = monaco.editor.create(editorHost, { theme: applySyntaxTheme(monaco, settings), automaticLayout: true, insertSpaces: true,
     scrollBeyondLastLine: false, mouseWheelZoom: true, renderLineHighlight: 'all', ...editorOptionsFor(settings, language) });
   const { CtrlCmd, Shift } = monaco.KeyMod;
@@ -235,6 +237,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     monaco.editor.setModelMarkers(models.get(file.id), 'classtime-compiler', markers.get(file.id) || []);
     if (descriptionView() !== 'tabs' || descriptionSlot) editorHost.hidden = false;
     editor.updateOptions({ readOnly: studentLocked || (!editable && file.readOnly) });
+    syncToolbarAvailability();
     const readOnly = !editable && file.readOnly;
     report(`${file.path}${readOnly ? ' · 읽기 전용' : ''}`, 'file', { tone: readOnly ? 'warn' : '' });
     shell?.setStatus?.('language', fileType(file.path).label, { side: 'right' });
@@ -337,6 +340,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
           reference.tab = tab;
           editor.updateOptions({ readOnly: true });
           editor.setModel(reference.model);
+          syncToolbarAvailability();
           sourceWarning.hidden = true;
           report(tab.title, 'file', { tone: 'warn' });
           if (shell?.breadcrumb) {
@@ -372,6 +376,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
       else {
         definitionRequest++; cancelTutorComment?.(); selected = null;
         editor.setModel(null); editor.updateOptions({ readOnly: true }); sourceWarning.hidden = true; emptyEditor.hidden = false;
+        syncToolbarAvailability();
         shell?.setStatus?.('language', null);
         onCodeSelection?.(null); onFileSelected(null);
         report('프로젝트 탐색기에서 파일을 열어 주세요.');
@@ -413,8 +418,9 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     const file = problem.files.find(item => item.id === id);
     if (file) openFileTab(file);
   }
+  function canFormat() { return !studentLocked && !!selected && (editable || !selected.readOnly) && formattable.has(language) && fileLanguage(selected) === language; }
   function format() {
-    if (studentLocked || !selected || (!editable && selected.readOnly) || !formattable.has(language) || fileLanguage(selected, language) !== language) return;
+    if (!canFormat() || composing) return;
     const model = editor.getModel(), original = model.getValue();
     const reason = formatSafetyReason(original, language);
     if (reason) { report(reason, 'file', { tone: 'warn' }); return; }
@@ -432,8 +438,18 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     descriptionMode.textContent = settings.descriptionView === 'tabs' ? '설명 분할 보기' : '설명 탭 보기';
   }
   const toolbarKeys = [];
+  function syncToolbarAvailability() {
+    for (const { button, command } of toolbarKeys) {
+      if (command === 'format') button.disabled = !canFormat();
+      else if (command === 'run' || command === 'check') button.disabled = studentLocked || commandAvailability?.[command] === false;
+      else if (command === 'stop' && commandAvailability) button.disabled = !commandAvailability.stop;
+    }
+  }
+  function canInvoke(command) {
+    return !disposed && !composing && toolbarKeys.find(entry => entry.command === command)?.button.disabled !== true;
+  }
   function shortcutAction(label, handler, icon, command, className, showKey = false) {
-    const button = action('', handler, className, icon);
+    const button = action('', () => { if (canInvoke(command)) return handler(); }, className, icon);
     const caption = el('span', '', label);
     button.append(caption);
     const hint = showKey ? el('kbd', 'toolbar-shortcut') : null;
@@ -471,7 +487,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
       if (!callbacks[key]) continue;
       const parts = binding.split('+'), code = parts.pop(); let value = monaco.KeyCode[code.length === 1 ? `Key${code}` : code];
       for (const modifier of parts) value |= modifier === 'Ctrl' ? monaco.KeyMod.CtrlCmd : modifier === 'Shift' ? monaco.KeyMod.Shift : monaco.KeyMod.Alt;
-      commandIds.push(editor.addAction({ id: `classtime-${key}`, label: `ClassTime ${key}`, keybindings: [value], run: () => Promise.resolve(callbacks[key]()).catch(showError) }));
+      commandIds.push(editor.addAction({ id: `classtime-${key}`, label: `ClassTime ${key}`, keybindings: [value], run: () => Promise.resolve().then(() => { if (canInvoke(key)) return callbacks[key](); }).catch(showError) }));
     }
   }
   editorHost.append(emptyEditor);
@@ -489,6 +505,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   const initialFile = problem.files.find(file => file.id === restoredId) || (dynamicTabs && savedView.openFileIds ? null : problem.files[0]);
   if (initialFile) select(initialFile);
   else if (dynamicTabs) { editor.setModel(null); editor.updateOptions({ readOnly: true }); emptyEditor.hidden = false; report('프로젝트 탐색기에서 파일을 열어 주세요.'); }
+  syncToolbarAvailability();
   const unregisterPaletteFiles = shell?.registerPaletteFiles?.(() => problem.files.map(file => ({
     label: file.path,
     icon: file.readOnly ? 'lock' : 'file',
@@ -707,15 +724,12 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     setStudentLocked(value) {
       studentLocked = !!value;
       if (studentLocked) cancelTutorComment?.();
-      for (const { button, command } of toolbarKeys) if (['run', 'check', 'format'].includes(command)) button.disabled = studentLocked;
-      editor.updateOptions({ readOnly: studentLocked || (!editable && !!selected?.readOnly) });
+      syncToolbarAvailability();
+      editor.updateOptions({ readOnly: studentLocked || !selected || (!editable && !!selected.readOnly) });
     },
     setStudentCommandAvailability({ run, check, stop }) {
-      for (const { button, command } of toolbarKeys) {
-        if (command === 'run') button.disabled = !run;
-        else if (command === 'check') button.disabled = !check;
-        else if (command === 'stop') button.disabled = !stop;
-      }
+      commandAvailability = { run: !!run, check: !!check, stop: !!stop };
+      syncToolbarAvailability();
     },
     feedbackHost: editorHost,
     setCheckLabel(label) {

@@ -143,3 +143,24 @@ test('popup removal tolerates another blur handler removing it first', async t =
   removeFocusedPopup(popup);
   assert.equal(popup.removals, 1); assert.equal(popup.parentNode, null);
 });
+
+
+test('project tree menu Home/End skip disabled entries and IME Escape does not close it', async t => {
+  const { doc, element } = installFocusDom(t);
+  const { attachTreeActions } = await import('../src/shared/project-tree-actions.mjs');
+  const host = element('div'), row = element('button'), label = element('span');
+  doc.body.append(host); host.append(row); row.append(label); row.focus();
+  const bind = attachTreeActions(host, { language: 'java', containers: new Map(), revealFolder() {},
+    operations: { canPaste: () => false, canRemove: () => false, copy() {} } });
+  bind(row, label, { kind: 'file', path: 'Main.java' });
+  row.fire('contextmenu', { clientX: 30, clientY: 40 });
+  const popup = host.children.at(-1), enabled = popup.querySelectorAll('button:not(:disabled)');
+  popup.fire('keydown', { key: 'End' });
+  assert.equal(doc.activeElement, enabled.at(-1));
+  popup.fire('keydown', { key: 'Home' });
+  assert.equal(doc.activeElement, enabled[0]);
+  popup.fire('keydown', { key: 'Escape', keyCode: 229 });
+  assert.equal(popup.parentNode, host);
+  popup.fire('keydown', { key: 'Escape' });
+  assert.equal(doc.activeElement, row);
+});

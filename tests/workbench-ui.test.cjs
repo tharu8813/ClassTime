@@ -850,3 +850,35 @@ test('restored tabs follow persisted tab order when selected file no longer exis
   t.after(() => workbench.dispose());
   assert.equal(workbench.activeFile(), 'B.java');
 });
+
+
+test('workbench commands follow toolbar availability, preserve locks and ignore IME composition', async t => {
+  dom(t);
+  const { createCodeWorkbench } = await import('../src/shared/code-workbench.mjs');
+  const monaco = monacoStub(), create = monaco.editor.create, actions = new Map();
+  let editorHost;
+  monaco.editor.create = (...args) => {
+    editorHost = args[0];
+    const editor = create(...args);
+    editor.addAction = action => { actions.set(action.id, action); return { dispose() {} }; };
+    return editor;
+  };
+  const host = new Element('div'), calls = [];
+  const files = [{ id: 'main', path: 'Main.java', content: 'class Main {}', readOnly: true }];
+  const workbench = createCodeWorkbench(monaco, host, { problem: { id: 'commands', files }, editable: false,
+    onRun: () => calls.push('run'), onCheck: () => calls.push('check') });
+  t.after(() => workbench.dispose());
+  const run = actions.get('classtime-run'), check = actions.get('classtime-check');
+  workbench.setStudentCommandAvailability({ run: false, check: true, stop: false });
+  await run.run(); await check.run(); assert.deepEqual(calls, ['check']);
+  workbench.setStudentLocked(true);
+  workbench.setStudentCommandAvailability({ run: true, check: true, stop: false });
+  await run.run(); await check.run(); assert.deepEqual(calls, ['check']);
+  workbench.setStudentLocked(false);
+  assert.equal(workbench.editor.options.readOnly, true);
+  await run.run(); assert.deepEqual(calls, ['check', 'run']);
+  editorHost.dispatchEvent(new Event('compositionstart'));
+  await run.run(); assert.deepEqual(calls, ['check', 'run']);
+  editorHost.dispatchEvent(new Event('compositionend'));
+  await run.run(); assert.deepEqual(calls, ['check', 'run', 'run']);
+});

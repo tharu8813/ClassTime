@@ -10,7 +10,7 @@ export function projectChevronSlot(expandable = false) {
   slot.setAttribute('aria-hidden', 'true');
   return slot;
 }
-import { removeFocusedPopup } from './context-menu.mjs';
+import { removeFocusedPopup, menuIndex } from './context-menu.mjs';
 
 export function nameSelection(name, folder = false) {
   const dot = name.lastIndexOf('.');
@@ -21,8 +21,10 @@ export function extensionOf(name) {
   return dot > 0 ? name.slice(dot) : '';
 }
 export function projectFileKinds(language, forms = false) {
-  const code = { java: ['Java 클래스', '.java', 'NewClass', 'class'], csharp: ['C# 클래스', '.cs', 'NewClass', 'class'], python: ['Python 파일', '.py', 'new_file', 'file'] }[language];
-  return [code, ...(forms ? [['화면 폼', '.cs', 'Form', 'form']] : []),
+  const code = { java: [['Java 클래스', '.java', 'NewClass', 'class']], csharp: [['C# 클래스', '.cs', 'NewClass', 'class']], python: [['Python 파일', '.py', 'new_file', 'file']],
+    c: [['C 소스 파일', '.c', 'new_file', 'file'], ['C 헤더 파일', '.h', 'new_header', 'file']],
+    cpp: [['C++ 소스 파일', '.cpp', 'new_file', 'file'], ['C++ 헤더 파일', '.hpp', 'new_header', 'file']] }[language] || [];
+  return [...code, ...(forms ? [['화면 폼', '.cs', 'Form', 'form']] : []),
     ['일반 텍스트', '.txt', 'NewFile', 'file'], ['JSON', '.json', 'config', 'file'], ['XML', '.xml', 'config', 'file'],
     ['Markdown', '.md', 'README', 'file'], ['SQL', '.sql', 'query', 'file'], ['설정 파일', '.config', 'App', 'file'],
     ['Properties', '.properties', 'config', 'file'], ['YAML', '.yaml', 'config', 'file'],
@@ -117,13 +119,24 @@ export function attachTreeActions(host, { language, operations, containers, reve
     input.title = 'Enter: 확정 · Esc: 취소';
     label.hidden = true; label.after(input);
     let finished = false, busy = false;
-    const finish = () => { if (finished) return; finished = true; input.remove(); label.hidden = false; if (temporary) row.remove(); if (editing === finish) editing = null; };
+    const finish = (restoreFocus = false) => {
+      if (finished) return;
+      finished = true; input.remove(); label.hidden = false;
+      const parent = row.parentElement;
+      if (temporary) row.remove();
+      if (editing === finish) editing = null;
+      if (restoreFocus) {
+        const target = temporary ? parent?.closest?.('details')?.querySelector?.('summary') || host.querySelector?.('.project-root-label') : row;
+        if (target?.isConnected) target.focus?.({ preventScroll: true });
+      }
+    };
     editing = finish;
     for (const type of ['click', 'mousedown', 'contextmenu']) input.addEventListener(type, e => e.stopPropagation());
     input.addEventListener('keydown', async e => {
       e.stopPropagation();
-      if (e.key === 'Escape') { e.preventDefault(); if (!busy) finish(); }
-      if (e.key !== 'Enter' || busy || e.isComposing) return;
+      if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
+      if (e.key === 'Escape') { e.preventDefault(); if (!busy) finish(true); return; }
+      if (e.key !== 'Enter' || busy) return;
       e.preventDefault(); busy = true;
       try {
         const value = input.value.trim();
@@ -132,7 +145,7 @@ export function attachTreeActions(host, { language, operations, containers, reve
             !await confirmAction('파일 확장명을 변경할까요?', '변경', { detail: '파일 형식과 실행 결과에 영향을 줄 수 있습니다.', warning: true })) { input.focus(); return; }
         const committed = await commit(value);
         if (committed === false) { input.focus(); return; }
-        finish();
+        finish(true);
       } catch (error) { showError(error); input.focus(); }
       finally { busy = false; }
     });
@@ -156,7 +169,7 @@ export function attachTreeActions(host, { language, operations, containers, reve
     const popup = el('div', 'project-row-menu'); menu = popup; popup.setAttribute('role', 'menu'); popup.tabIndex = -1;
     const directory = target.kind === 'folder' ? target.path : target.path.split('/').slice(0, -1).join('/');
     const item = (title, run, disabled = false) => {
-      const button = action(title, async () => { if (closeMenu(popup) && host.isConnected && row.isConnected) { try { await run(); } catch (error) { showError(error); } } }, 'button subtle compact');
+      const button = action(title, async () => { if (closeMenu(popup) && host.isConnected && row.isConnected) { row.focus?.({ preventScroll: true }); try { await run(); } catch (error) { showError(error); } } }, 'button subtle compact');
       button.disabled = disabled; button.setAttribute('role', 'menuitem'); popup.append(button);
     };
     if (!operations.restricted) {
@@ -187,11 +200,12 @@ export function attachTreeActions(host, { language, operations, containers, reve
     popup.style.left = Math.max(4, Math.min(x, window.innerWidth - popup.offsetWidth - 4)) + 'px';
     popup.style.top = Math.max(4, Math.min(y, window.innerHeight - popup.offsetHeight - 4)) + 'px';
     popup.addEventListener('keydown', e => {
+      if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (closeMenu(popup) && previous?.isConnected) previous.focus?.({ preventScroll: true }); return; }
-      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-      e.preventDefault();
+      if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+      e.preventDefault(); e.stopPropagation();
       const enabled = [...popup.querySelectorAll('button:not(:disabled)')], i = enabled.indexOf(document.activeElement);
-      if (enabled.length) enabled[(i + (e.key === 'ArrowDown' ? 1 : -1) + enabled.length) % enabled.length].focus();
+      enabled[menuIndex(i, enabled.length, e.key)]?.focus({ preventScroll: true });
     });
     popup.addEventListener('focusout', e => { if (!popup.contains(e.relatedTarget)) closeMenu(popup); });
     (popup.querySelector('button:not(:disabled)') || popup).focus();
