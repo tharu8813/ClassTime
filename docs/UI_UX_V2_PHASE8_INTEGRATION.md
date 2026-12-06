@@ -89,3 +89,34 @@ PR CI 조회 결과 (해당 SHA):
 - #64: ClassTime CI [in_progress/pending] (run 47648951615); Runtime contracts [completed/success] (run 47648951616)
 
 QA 스크립트 2개는 작성 시 V8 구문 파싱만 확인했다. Node/Git 실제 동작 및 Electron 실행은 미검증. 다른 단계 PR의 CI 반복 실행을 피하기 위해 Phase 8 브랜치만 준비하고 이 시점에는 PR을 열지 않았다.
+
+## 2차 교차 검증 — 전체 7개 PR 생성 후
+
+기준 main은 여전히 056c04d. 아래는 고정 HEAD 기준이며 계속 변경되는 PR의 최신 상태와 다를 수 있다. 58개 변경 경로(중복 포함), 고유 55개, 중복 3개. 조회 당시 각 PR의 main 상대 mergeable=true; 상호 병합 성공은 보장하지 않음.
+
+| Phase | PR | HEAD | 경로 수 | CI 스냅샷 |
+|---|---|---|---:|---|
+| 1 | [#63](https://github.com/tharu8813/ClassTime/pull/63) | 233b435 | 11 | [Runtime contracts](https://github.com/tharu8813/ClassTime/actions/runs/47648950070): success; [ClassTime CI](https://github.com/tharu8813/ClassTime/actions/runs/47648950038): success |
+| 2 | [#65](https://github.com/tharu8813/ClassTime/pull/65) | dc8c3d5 | 6 | [Runtime contracts](https://github.com/tharu8813/ClassTime/actions/runs/47649060473): success; [ClassTime CI](https://github.com/tharu8813/ClassTime/actions/runs/47649060521): cancelled |
+| 3 | [#62](https://github.com/tharu8813/ClassTime/pull/62) | 1e41780 | 5 | [Runtime contracts](https://github.com/tharu8813/ClassTime/actions/runs/47648884829): success; [ClassTime CI](https://github.com/tharu8813/ClassTime/actions/runs/47648884878): failure |
+| 4 | [#61](https://github.com/tharu8813/ClassTime/pull/61) | 92af0bc | 10 | [Runtime contracts](https://github.com/tharu8813/ClassTime/actions/runs/47648845214): success; [ClassTime CI](https://github.com/tharu8813/ClassTime/actions/runs/47648845216): failure |
+| 5 | [#64](https://github.com/tharu8813/ClassTime/pull/64) | d530ad0 | 7 | [Runtime contracts](https://github.com/tharu8813/ClassTime/actions/runs/47649122470): success; [ClassTime CI](https://github.com/tharu8813/ClassTime/actions/runs/47649122319): in_progress |
+| 6 | [#67](https://github.com/tharu8813/ClassTime/pull/67) | 605dc2d | 9 | [ClassTime CI](https://github.com/tharu8813/ClassTime/actions/runs/47649261729): in_progress; [Runtime contracts](https://github.com/tharu8813/ClassTime/actions/runs/47649261762): success |
+| 7 | [#66](https://github.com/tharu8813/ClassTime/pull/66) | ab8b0c0 | 10 | [Runtime contracts](https://github.com/tharu8813/ClassTime/actions/runs/47649097751): success; [ClassTime CI](https://github.com/tharu8813/ClassTime/actions/runs/47649097816): cancelled |
+
+### 중복 변경 경로
+
+- src/styles/settings-and-base.css (#63/#67): #63은 토큰 기반 padding/focus/icon 규칙, #67은 파일 끝에 설정 검색/런타임 CSS 추가. 비교한 diff의 수정 라인은 다르지만 GUI에서 토큰·좁은 창과 검색창의 결합 검증 필요.
+- src/shared/student-submission-summary.mjs (#65/#66): #65는 평가 전용 집계, #66은 제한된 detail 포매터. API 의미 충돌 및 호출부 연동 필요.
+- tests/student-submission-summary.test.cjs (#65/#66): 같은 파일 끝에 별도 테스트를 추가. 양쪽 테스트를 유지하고 합성 통합 케이스 추가 필요. 실제 git merge 미실행.
+
+### P1-QA-001 제출 확인창의 긴 detail로 제출 파일 생성 차단 (함수 재현)
+
+재현 기준: #65 dc8c3d5, #66 ab8b0c0, 기준 main의 electron/native-dialogs.cjs. GitHub에서 파일 원문을 받아 V8에서 순수 함수 및 #65 호출부의 detail 생성 표현식을 실행하고 Electron 대화상자만 mock 처리했다. 실제 GUI 아님. 200개 합성 문제, 앞 20개 assessmentMode='assessment', 나머지 180개 미완료, title='아주 긴 문제 이름'.repeat(20), lesson.title='수업', progress={}, saveState={tone:'err',message:'저장 실패'}.
+
+- #65 detail 길이 42,435자. 기존 native confirm은 4,000자 초과를 거절: '확인 창에 표시할 내용이 올바르지 않습니다.' 기존 main부터 존재한 무제한 detail 위험이 아직 남아 있음.
+- #66 포매터를 #65 summary와 조합하면 3,627자이지만 평가 전용 20 집계 및 저장 실패 경고 누락. #66 helper는 #65 학생 호출부에 아직 연결되지 않은 상태.
+- 요구 계약: total=passed+deferred+assessment+incomplete; 4,000자 이하, 생략 수 안내, 저장 경고 보존, 파일 생성과 수신 구분, 기존 native dialog 검증 완화 금지.
+- 조치: [#65 리뷰 전달](https://github.com/tharu8813/ClassTime/pull/65#issuecomment-7457420220), [#66 리뷰 전달](https://github.com/tharu8813/ClassTime/pull/66#issuecomment-7457420606). 담당 단계 간 수정 요청; 해당 브랜치 직접 수정/병합 없음. 해결 후 pinned HEAD에서 재현 및 통합 회귀 재검증 필요.
+
+별도 CI rerun/새 PR/병합 없음. 실제 checkout은 DNS 제한으로 여전히 불가. 72개 Windows GUI 환경 및 실제 성능, 설치 빌드 검증은 미실행. 위 함수 재현은 전체 테스트와 구분한다.
