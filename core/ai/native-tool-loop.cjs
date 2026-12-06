@@ -17,7 +17,7 @@ async function runNativeToolLoop(service, target, { system, messages, registry, 
   if (!Number.isSafeInteger(maxTokens) || maxTokens < 1 || maxTokens > 32000) throw fail('출력 토큰 설정 오류');
   if (!Array.isArray(messages) || messages.some(m => !['user', 'assistant'].includes(m?.role) || typeof m.content !== 'string')) throw fail('초기 대화 형식 오류');
   if (!(registry instanceof Map) || registry.size < 1 || registry.size > MAX_CALLS) throw fail('도구 등록 형식 오류');
-  const entries = new Map(registry);
+  const entries = new Map([...registry].map(([name, entry]) => [name, entry && { ...entry }]));
   const tools = [...entries].map(([name, entry]) => {
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(name) || entry?.definition?.function?.name !== name || entry.definition.type !== 'function' ||
         entry.definition.function.parameters?.type !== 'object' || typeof entry.validate !== 'function' ||
@@ -30,11 +30,12 @@ async function runNativeToolLoop(service, target, { system, messages, registry, 
   let calls = 0;
   for (let round = 0; round <= maxRounds; round++) {
     signal?.throwIfAborted();
-    const request = { system, messages: structuredClone(transcript), tools, toolChoice: round === maxRounds ? 'none' : 'auto', maxTokens, signal };
+    const request = { system, messages: structuredClone(transcript), tools: structuredClone(tools), toolChoice: round === maxRounds ? 'none' : 'auto', maxTokens, signal };
     tracker.add(request, 'action');
     const response = await runModel(service, target, request);
     tracker.record(response);
     signal?.throwIfAborted();
+    if (!response || typeof response !== 'object') throw fail('AI 응답 형식 오류');
     if (response.refused) return { ...response, requestUsage: tracker.summary() };
     if (!response.toolCalls?.length) return { ...response, requestUsage: tracker.summary() };
     if (round === maxRounds) throw fail('도구 호출 반복 한도에 도달했습니다.');
@@ -59,6 +60,7 @@ async function runNativeToolLoop(service, target, { system, messages, registry, 
         try {
           const value = await entry.execute(structuredClone(args), { signal, callId: call.id });
           content = typeof value === 'string' ? value : JSON.stringify(value ?? null);
+          if (typeof content !== 'string') throw fail('도구 결과 형식 오류');
           content = redactCredentials(content);
           if (content.length > MAX_RESULT_CHARS) content = content.slice(0, MAX_RESULT_CHARS) + '\n[Result truncated by ClassTime]';
         } catch {
