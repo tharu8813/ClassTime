@@ -264,9 +264,9 @@ test('Clio는 중복 및 겹친 하이라이트만 합치고 떨어진 범위는
   assert.deepEqual(drawn, []);
 });
 
-test('Clio 주석은 이동 뒤에 한 글자씩 보이고 마지막 글자 뒤에만 확정된다', async t => {
+test('Clio 주석은 이동 뒤에 자모를 조합하고 마지막 키 입력 뒤에만 확정된다', async t => {
   dom(t);
-  const { showTutorComment } = await import('../src/shared/tutor-selection.mjs');
+  const { showTutorComment, createTypingSequence, typingDuration } = await import('../src/shared/tutor-selection.mjs');
   const originalFrame = globalThis.requestAnimationFrame, originalCancel = globalThis.cancelAnimationFrame;
   t.after(() => Object.assign(globalThis, { requestAnimationFrame: originalFrame, cancelAnimationFrame: originalCancel }));
   let frame, preview, completed = 0;
@@ -288,11 +288,20 @@ test('Clio 주석은 이동 뒤에 한 글자씩 보이고 마지막 글자 뒤�
   play();
   frame(0); frame(470);
   assert.equal(preview.textContent, '');
-  frame(471); frame(771);
-  assert.ok(preview.textContent.length > 0 && preview.textContent.length < line.length);
+  const sequence = createTypingSequence(line), duration = typingDuration(sequence, 'comment');
+  frame(471);
+  const firstJamo = sequence.keys.indexOf('ㅇ');
+  const atJamo = (sequence.schedule[firstJamo]+sequence.schedule[firstJamo+1])/2;
+  frame(471 + duration * atJamo);
+  assert.equal(preview.textContent, '// ㅇ');
+  frame(471 + duration * .8);
+  assert.ok(preview.textContent.length > 0 && preview.textContent !== line);
   assert.equal(completed, 0);
   assert.equal(document.body.classList.contains('clio-cursor-moving'), true);
-  frame(1100);
+  frame(471 + duration - 1);
+  assert.equal(completed, 0);
+  assert.notEqual(preview, null);
+  frame(471 + duration + 1);
   assert.equal(preview, null);
   assert.equal(completed, 1);
   assert.equal(document.body.classList.contains('clio-cursor-moving'), false);
@@ -320,7 +329,7 @@ test('Clio 타이핑은 사람처럼 리듬이 있지만 정해진 시간 안에
 
 test('Clio 커서는 지금 하는 일을 말풍선으로 보여 주고 클릭할 때 물결이 퍼진다', async t => {
   dom(t);
-  const { showTutorComment } = await import('../src/shared/tutor-selection.mjs');
+  const { showTutorComment, createTypingSequence, typingDuration } = await import('../src/shared/tutor-selection.mjs');
   const originalFrame = globalThis.requestAnimationFrame, originalCancel = globalThis.cancelAnimationFrame;
   t.after(() => Object.assign(globalThis, { requestAnimationFrame: originalFrame, cancelAnimationFrame: originalCancel }));
   let frame, scan = [];
@@ -354,7 +363,8 @@ test('Clio 커서는 지금 하는 일을 말풍선으로 보여 주고 클릭�
   assert.equal(status.textContent, '설명 주석 쓰는 중');
   assert.deepEqual(scan, []);
   assert.ok(document.body.children.some(node => node.className === 'clio-click-ripple'));
-  frame(1801); frame(2500);
+  frame(1801);
+  frame(1801 + typingDuration(createTypingSequence('// 합계를 더해요'), 'comment') + 1);
   assert.equal(completed, 1);
   assert.equal(status.hidden, true);
 });
@@ -962,4 +972,36 @@ test('compact focus hides only unrelated lines and keeps two lines of context',a
   assert.deepEqual(compactFocusBounds(5,1,3),{first:1,last:5,hidden:[]});
   assert.deepEqual(compactFocusBounds(10,9,10),{first:7,last:10,hidden:[[1,6]]});
   assert.equal(compactFocusBounds(10,9,11),null);
+});
+
+test('Korean Clio typing composes jamo, compound vowels and final consonants in keyboard order',async()=>{
+  const {createTypingSequence,typingFrame,typingDuration}=await import('../src/shared/tutor-selection.mjs');
+  const han=createTypingSequence('한글');
+  assert.deepEqual(han.keys,['ㅎ','ㅏ','ㄴ','ㄱ','ㅡ','ㄹ']);
+  assert.deepEqual(han.frames,['ㅎ','하','한','한ㄱ','한그','한글']);
+  assert.deepEqual(createTypingSequence('하나').frames,['ㅎ','하','한','하나']);
+  assert.deepEqual(createTypingSequence('괜').frames,['ㄱ','고','괘','괜']);
+  assert.deepEqual(createTypingSequence('값').frames,['ㄱ','가','갑','값']);
+  assert.deepEqual(createTypingSequence('갑사').frames,['ㄱ','가','갑','값','갑사']);
+  assert.deepEqual(createTypingSequence('까').frames,['ㄲ','까']);
+  assert.deepEqual(createTypingSequence('a+b;').frames,['a','a+','a+b','a+b;']);
+  assert.equal(typingFrame(han,0),'');
+  assert.equal(typingFrame(han,han.schedule[0]),'ㅎ');
+  assert.equal(typingFrame(han,1),'한글');
+  assert.equal(typingFrame(createTypingSequence(''),1),'');
+  const mixed='// 한글 x = 2; 괜찮아요! \n😀 e\u0301';
+  const seq=createTypingSequence(mixed);
+  assert.equal(seq.frames.at(-1),mixed);
+  assert.equal(typingFrame(seq,1),mixed);
+  assert.ok(typingDuration(createTypingSequence('한글'.repeat(10)),'note')>typingDuration(createTypingSequence('ab'.repeat(10)),'note'));
+  assert.ok(typingDuration(createTypingSequence('한'.repeat(500)),'note')<=6500);
+});
+test('every modern Hangul syllable ends in its unchanged original code point',async()=>{
+  const {createTypingSequence}=await import('../src/shared/tutor-selection.mjs');
+  for(let n=0xac00;n<=0xd7a3;n++){
+    const char=String.fromCodePoint(n);
+    const sequence=createTypingSequence(char);
+    assert.equal(sequence.frames.at(-1),char);
+    assert.equal(sequence.keys.length,sequence.frames.length);
+  }
 });

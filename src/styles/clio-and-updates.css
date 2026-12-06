@@ -910,3 +910,26 @@ body.aia-applied::after {
 
 .clio-preview-cursor.is-near-right > span { margin-left:-7px; transform:translateX(-100%); }
 .clio-preview-note .clio-code-note-caret[hidden] { display:none; }
+
+/* Stable preview geometry: no CSS transitions competing with per-frame drawing. */
+.clio-skill-preview .clio-preview-selection { transition:none; }
+.clio-preview-card-slot { display:grid; min-width:0; }
+.clio-preview-card-slot > * { grid-area:1/1; align-self:start; min-width:0; }
+.clio-preview-card-reserve { visibility:hidden; pointer-events:none; }
+.clio-skill-preview .clio-preview-cursor { will-change:transform,opacity; }
+.clio-preview-cursor.is-near-bottom > span { position:relative; top:-40px; }
+.clio-preview-cursor .clio-cursor-status { max-width:130px; overflow:hidden; text-overflow:ellipsis; }
+.clio-skill-preview .clio-preview-ripple { animation:none; }
+.clio-preview-typing.is-committed { background:transparent; }
+.clio-preview-caret { display:inline-block; width:1px; min-height:1em; vertical-align:text-bottom; }
+.clio-preview-caret[hidden] { display:none; }
+.clio-preview-code { min-height:128px; }
+.clio-preview-note { overflow:hidden; }
+
+.clio-skill-preview .clio-preview-edge-svg,.clio-skill-preview .clio-preview-note-outline { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; z-index:2; overflow:visible; }
+.clio-preview-edge-svg path,.clio-preview-note-outline path { fill:none; }
+.clio-preview-edge-halo { stroke:var(--bg-raised); stroke-width:4px; }
+.clio-preview-edge-stroke { stroke:#38bdf8; stroke-width:2px; }
+.clio-skill-preview .clio-preview-note-outline { z-index:4; }
+.clio-preview-note-outline path { stroke:#986bff; stroke-width:1px; }
+.clio-preview-note.clio-preview-outline-drawing::before { display:none; }

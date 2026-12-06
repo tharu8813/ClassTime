@@ -123,6 +123,70 @@ export function typingSchedule(characters) {
   return weights.map(weight => (sum += weight) / total);
 }
 
+// Simulate modern Korean two-set keyboard composition without invoking the OS IME.
+// The original source is never normalized or modified; only temporary display frames differ.
+const HANGUL_INITIALS=Array.from('ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ');
+const HANGUL_MEDIALS=Array.from('ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ');
+const HANGUL_FINALS=['',...Array.from('ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ')];
+const DOUBLE_MEDIALS=Object.freeze({'ㅘ':'ㅗㅏ','ㅙ':'ㅗㅐ','ㅚ':'ㅗㅣ','ㅝ':'ㅜㅓ','ㅞ':'ㅜㅔ','ㅟ':'ㅜㅣ','ㅢ':'ㅡㅣ'});
+const DOUBLE_FINALS=Object.freeze({'ㄳ':'ㄱㅅ','ㄵ':'ㄴㅈ','ㄶ':'ㄴㅎ','ㄺ':'ㄹㄱ','ㄻ':'ㄹㅁ','ㄼ':'ㄹㅂ','ㄽ':'ㄹㅅ','ㄾ':'ㄹㅌ','ㄿ':'ㄹㅍ','ㅀ':'ㄹㅎ','ㅄ':'ㅂㅅ'});
+const COMBINED_FINALS=Object.freeze(Object.fromEntries(Object.entries(DOUBLE_FINALS).map(([jamo,keys])=>[keys,jamo])));
+function hangulParts(char) {
+  const n=(char?.codePointAt(0)??0)-0xac00;
+  return n>=0&&n<11172 ? {initial:Math.floor(n/588),medial:Math.floor(n%588/28),final:n%28}:null;
+}
+function composeHangul(initial,medial,final=0) {
+  return String.fromCodePoint(0xac00+(initial*21+medial)*28+final);
+}
+/**
+ * Each keystroke owns a display frame, not a source edit.
+ * On the next vowel a provisional 받침 naturally moves to the next syllable:
+ * ㅎ → 하 → 한 → 하나. Compound vowels/finals are separate keys too.
+ */
+export function createTypingSequence(value) {
+  const original=String(value??''), keys=[], frames=[];
+  let prefix='', previous='';
+  const push=(key,display)=>{keys.push(key);frames.push(display);};
+  for(const char of original) {
+    const parts=hangulParts(char);
+    if(!parts) {prefix+=char;push(char,prefix);previous=char;continue;}
+    const {initial,medial,final}=parts;
+    const onset=HANGUL_INITIALS[initial],vowel=HANGUL_MEDIALS[medial],coda=HANGUL_FINALS[final];
+    // A following consonant can temporarily be the previous syllable's
+    // 받침. The following vowel restores the original boundary.
+    const prior=hangulParts(previous);
+    const provisional=prior&&(prior.final?COMBINED_FINALS[HANGUL_FINALS[prior.final]+onset]:onset);
+    const provisionalIndex=HANGUL_FINALS.indexOf(provisional||'');
+    push(onset,prior&&provisionalIndex>0
+      ?prefix.slice(0,-previous.length)+composeHangul(prior.initial,prior.medial,provisionalIndex)
+      :prefix+onset);
+    const vowelKeys=Array.from(DOUBLE_MEDIALS[vowel]||vowel);
+    if(vowelKeys.length===2)push(vowelKeys[0],prefix+composeHangul(initial,HANGUL_MEDIALS.indexOf(vowelKeys[0])));
+    push(vowelKeys.at(-1),prefix+composeHangul(initial,medial));
+    if(coda){
+      const codaKeys=Array.from(DOUBLE_FINALS[coda]||coda);
+      if(codaKeys.length===2)push(codaKeys[0],prefix+composeHangul(initial,medial,HANGUL_FINALS.indexOf(codaKeys[0])));
+      push(codaKeys.at(-1),prefix+char);
+    }
+    prefix+=char;previous=char;
+  }
+  const schedule=typingSchedule(keys);
+  return {original,keys,frames,schedule};
+}
+export function typingFrame(sequence,progress) {
+  if(progress>=1)return sequence.original;
+  const count=typedCount(sequence.schedule,progress);
+  return count?sequence.frames[count-1]:'';
+}
+// Give individual jamo time to appear while bounding long demonstrations.
+export function typingDuration(sequence,kind) {
+  const composing=sequence.keys.length>Array.from(sequence.original).length;
+  const isNote=kind==='note';
+  return composing
+    ?Math.min(isNote?6500:4800,Math.max(isNote?500:600,sequence.keys.length*42))
+    :Math.min(isNote?3500:2400,Math.max(isNote?500:600,sequence.keys.length*(isNote?20:30)));
+}
+
 /** Number of characters visible at the given progress of a typing schedule. */
 export function typedCount(schedule, progress) {
   if (progress >= 1) return schedule.length;
@@ -644,7 +708,7 @@ function showTutorNote(value, getAnchor, motion, onFinish, { placeNote, noteOffs
     content.textContent = value;
     finish();
   } else {
-    const characters = Array.from(value);
+    const sequence = createTypingSequence(value);
     const corner = () => ({ x: parseFloat(panel.style.left), y: parseFloat(panel.style.top) });
     panel.classList.add('is-drawing');
     panel.style.setProperty?.('--clio-note-size', '0%');
@@ -655,12 +719,12 @@ function showTutorNote(value, getAnchor, motion, onFinish, { placeNote, noteOffs
         const rect = caret.getBoundingClientRect?.();
         return rect ? { x: rect.left, y: rect.top + rect.height * .75 } : corner();
       };
-      const schedule = typingSchedule(characters);
       motion.animate(240, progress => motion.fly(from, getCaret(), progress), () => {
         motion.press();
         panel.classList.add('is-typing');
-        motion.animate(Math.min(3500, Math.max(500, characters.length * 20)), progress => {
-          content.textContent = characters.slice(0, typedCount(schedule, progress)).join('');
+        motion.animate(typingDuration(sequence,'note'), progress => {
+          const frame = typingFrame(sequence,progress);
+          if(content.textContent!==frame)content.textContent=frame;
           text.scrollTop = text.scrollHeight;
           motion.place(getCaret(), panel.hidden ? 0 : 1);
         }, finish);
@@ -731,16 +795,16 @@ export function showTutorComment(editor, monaco, range, line, getOrigin, complet
     complete(point);
   }
 
-  const characters = Array.from(line);
-  const schedule = typingSchedule(characters);
+  const sequence = createTypingSequence(line);
   function type() {
     if (cancelled) return;
     scanned?.clear();
     motion.press();
     motion.say('설명 주석 쓰는 중');
     row.classList.add('is-typing');
-    motion.animate(Math.min(2400, Math.max(600, characters.length * 30)), progress => {
-      text.textContent = characters.slice(0, typedCount(schedule, progress)).join('');
+    motion.animate(typingDuration(sequence,'comment'), progress => {
+      const frame = typingFrame(sequence,progress);
+      if(text.textContent!==frame)text.textContent=frame;
       motion.place(pointAtText());
     }, finish);
   }

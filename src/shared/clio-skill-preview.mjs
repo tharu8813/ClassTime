@@ -1,6 +1,6 @@
 import { el } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
-import { typingSchedule, typedCount } from './tutor-selection.mjs';
+import { createTypingSequence, typingFrame, typingDuration } from './tutor-selection.mjs';
 
 const source = Object.freeze(['int total = 0;', 'for (int i = 1; i <= 3; i++) {', '    total += i;', '}', 'System.out.println(total);']);
 const integerSource = Object.freeze(['int count = 2;', 'count += 3;', 'count *= 2;']);
@@ -21,6 +21,36 @@ export const SKILL_PREVIEW_IDS = Object.freeze(Object.keys(definitions));
 const clamp = (n,lo,hi) => Math.max(lo,Math.min(hi,n));
 const smooth = t => { t=clamp(t,0,1); return t*t*(3-2*t); };
 const lerp=(a,b,t)=>a+(b-a)*t;
+export function previewFlight(from,to,progress,arc=true) {
+  if(progress<=0)return {...from};
+  if(progress>=1)return {...to};
+  const f=smooth(progress), lift=arc?Math.min(22,Math.hypot(to.x-from.x,to.y-from.y)*.12):0;
+  return {x:lerp(from.x,to.x,f),y:lerp(from.y,to.y,f)-Math.sin(Math.PI*f)*lift};
+}
+export function previewRectanglePoint(rect,progress) {
+  const w=Math.max(0,rect.width),h=Math.max(0,rect.height),d=clamp(progress,0,1)*2*(w+h);
+  if(d<=w)return {x:rect.x+d,y:rect.y};
+  if(d<=w+h)return {x:rect.x+w,y:rect.y+d-w};
+  if(d<=2*w+h)return {x:rect.x+2*w+h-d,y:rect.y+h};
+  return {x:rect.x,y:rect.y+2*(w+h)-d};
+}
+// Time is local to each segment. Even after a dropped frame, render the end
+// of the current segment before beginning the next one.
+export function createPreviewTimeline(steps, initial) {
+  let index=0, began=null, previous=null, from={...initial}, current={...initial}, entered=false;
+  return {
+    tick(now) {
+      const step=steps[index];
+      if(!step)return {point:current,done:true};
+      if(!entered){entered=true;began=now;from={...current};step.enter?.();}
+      const p=clamp((now-began)/step.duration,0,1);
+      const dt=previous===null?16.67:clamp(now-previous,0,64);previous=now;
+      current=step.draw(p,from,current,dt)||current;
+      if(p===1){step.finish?.();index++;entered=false;}
+      return {point:current,done:index>=steps.length};
+    }
+  };
+}
 export function skillPreviewPosition(menu,row,size,viewport) {
   const gap=10, pad=8, w=size.width,h=size.height;
   const left=menu.left-w-gap, right=menu.right+gap;
@@ -59,13 +89,19 @@ function makeScene(tool, factories, staticOnly = false) {
   const note=el('div','clio-code-note clio-preview-note'+(['relation','error-trace'].includes(tool.id)?' clio-skill-'+tool.id:''));
   const noteHeader=el('div','clio-code-note-header');noteHeader.append(svgIcon('close'));
   const noteText=el('div','clio-code-note-text');
-  const noteContent=el('span','clio-preview-note-content'),noteCaret=el('span','clio-code-note-caret',' ');
+  const noteContent=el('span','clio-preview-note-content'),noteCaret=el('span','clio-code-note-caret clio-preview-caret',' ');
   noteText.append(noteContent,noteCaret);note.append(noteHeader,noteText);note.hidden=true;root.append(note);
   const line=el('div','clio-code-note-line clio-preview-note-line');line.hidden=true;root.append(line);
-  const edge=el('div','clio-preview-edge');edge.hidden=true;root.append(edge);
+  const ns='http://www.w3.org/2000/svg';
+  const edge=document.createElementNS(ns,'svg');edge.setAttribute('class','clio-preview-edge-svg');edge.setAttribute('aria-hidden','true');edge.style.display='none';
+  const halo=document.createElementNS(ns,'path'),stroke=document.createElementNS(ns,'path'),dot=document.createElementNS(ns,'circle');
+  halo.setAttribute('class','clio-preview-edge-halo');stroke.setAttribute('class','clio-preview-edge-stroke');dot.setAttribute('r','3');dot.setAttribute('fill','#38bdf8');
+  edge.append(halo,stroke,dot);root.append(edge);
+  const outline=document.createElementNS(ns,'svg');outline.setAttribute('class','clio-preview-note-outline');outline.style.display='none';
+  const outlinePath=document.createElementNS(ns,'path');outline.append(outlinePath);root.append(outline);
   const typing=el('div','clio-typing-row clio-preview-typing');typing.hidden=true;
-  const typed=el('span','clio-typing-text');typing.append(typed,el('span','clio-typing-caret'));
-  if(def.comment)code.insertBefore(typing,rows[def.target-1].row);
+  const typed=el('span','clio-typing-text'),typingCaret=el('span','clio-typing-caret clio-preview-caret');typing.append(typed,typingCaret);
+  if(def.comment){typing.hidden=false;typing.style.visibility='hidden';code.insertBefore(typing,rows[def.target-1].row);}
   if(def.error)below.append(el('div','clio-preview-error',def.error));
   let card, boxes=[];
   const demoVisit=async()=>true;
@@ -73,7 +109,14 @@ function makeScene(tool, factories, staticOnly = false) {
   else if(['trace','compare'].includes(tool.id))card=factories.visual?.(tool.id,def.items,demoVisit,staticOnly?{previewComplete:true}:undefined);
   else if(tool.id==='relation')card=factories.relation?.(def.items.map(focus=>({focus,show:el('button','','코드 보기')})));
   if(card) {
-    below.append(card);
+    const slot=el('div','clio-preview-card-slot');
+    // Reserve the final card height so revealing a hint cannot move the popup
+    // or change the editor's coordinate space mid-flight.
+    const reserve=!staticOnly&&['hint','checklist'].includes(tool.id)
+      ? factories.study?.(tool.id,def.items,demoVisit,{previewComplete:true})
+      : !staticOnly&&tool.id==='trace'?factories.visual?.(tool.id,def.items,demoVisit,{previewComplete:true}):null;
+    if(reserve){reserve.classList.add('clio-preview-card-reserve');reserve.setAttribute('aria-hidden','true');slot.append(reserve);}
+    slot.append(card);below.append(slot);
     boxes=Array.from(card.querySelectorAll?.('input[type="checkbox"]')||[]);
   }
   if(card||def.error)root.append(below);
@@ -81,104 +124,187 @@ function makeScene(tool, factories, staticOnly = false) {
   const status=el('span','clio-cursor-status','살펴볼 코드 찾는 중');
   cursor.append(svgIcon('tutorPointer'),el('span','clio-cursor-name','클리오 AI'),status);root.append(cursor);
   const ripple=el('div','clio-click-ripple clio-preview-ripple');ripple.hidden=true;root.append(ripple);
-  const letters=Array.from(def.note||def.comment||'');
-  const schedule=typingSchedule(letters);
-  let lastStep=-1;
-  function point(element,end=false) {
+  // Coordinates are relative to the same containing block as the cursor.
+  // Measure the tip, not the cursor nameplate; use real text/caret rectangles.
+  function point(element,where='start') {
     const r=element?.getBoundingClientRect?.(),b=root.getBoundingClientRect?.();
-    if(!r||!b)return {x:28,y:44};
-    return {x:clamp((end?r.right:r.left)-b.left,5,Math.max(5,b.width-15)),y:clamp(r.top-b.top+r.height*.55,5,Math.max(5,b.height-44))};
+    if(!r||!b||!b.width||!b.height)return null;
+    const x=where==='end'?r.right:where==='center'?(r.left+r.right)/2:r.left;
+    return {x:clamp(x-b.left-(root.clientLeft||0),2,Math.max(2,b.width-4)),
+      y:clamp(r.top-b.top-(root.clientTop||0)+r.height*.5,2,Math.max(2,b.height-4))};
   }
-  function place(p) { cursor.style.transform='translate3d('+p.x+'px,'+p.y+'px,0)';cursor.style.opacity='1';cursor.classList.toggle('is-near-right',p.x>(root.clientWidth||320)-118); }
-  function fly(a,b,t) {const f=smooth(t);place({x:lerp(a.x,b.x,f),y:lerp(a.y,b.y,f)-Math.sin(Math.PI*f)*10});}
-  const button = name => Array.from(card?.querySelectorAll?.('button')||[]).find(b=>b.textContent===name);
-  function clickButton(name) { const b=button(name);if(b&&!b.disabled)b.dispatchEvent(new Event('click')); }
-  function checkBox(index){const box=boxes[index];if(box&&!box.disabled&&!box.checked){box.checked=true;box.dispatchEvent(new Event('change'));}}
-  function tick(time, staticOnly=false) {
-    // Each stage only acts once. All targets are private, synthetic preview elements.
-    const t=staticOnly?5200:time;
-    const phase=t<650?0:t<1450?1:t<2300?2:t<3300?3:t<4400?4:5;
-    const target=rows[def.target-1],second=def.second?rows[def.second-1]:null;
-    const cardPoint=()=>point(card?.querySelector?.('button')||below);
-    const start={x:Math.max(8,(root.clientWidth||320)-110),y:10};
-    const p=point(target.content),q=point(target.content,true);
-    const isCard=['hint','checklist','trace','compare'].includes(tool.id);
-    if(!staticOnly&&phase!==lastStep){
-      if(isCard&&phase>=2&&lastStep<2) {
-        if(tool.id==='hint')clickButton('첫 번째 힌트 보기');
-        if(tool.id==='checklist')checkBox(0);
-      }
-      if(tool.id==='trace'&&phase>=3&&lastStep<3)clickButton('다음 단계');
-      if(tool.id==='trace'&&phase>=4&&lastStep<4)clickButton('다음 단계');
-      if(tool.id==='hint'&&phase>=4&&lastStep<4)clickButton('다음 힌트 보기');
-      if(tool.id==='checklist'&&phase>=4&&lastStep<4)checkBox(1);
-      lastStep=phase;
+  const origin=()=>point(tabs,'end')||{x:28,y:12};
+  let lastPosition=null, statusText='';
+  function say(text) { if(text!==statusText){statusText=text;status.textContent=text;} }
+  function place(p,opacity=1) {
+    lastPosition=p;
+    cursor.style.transform='translate3d('+p.x.toFixed(2)+'px,'+p.y.toFixed(2)+'px,0)';
+    cursor.style.opacity=String(opacity);
+    // Keep the label inside the scene without changing the tip position.
+    cursor.classList.toggle('is-near-right',p.x>(root.clientWidth||320)-118);
+    cursor.classList.toggle('is-near-bottom',p.y>(root.clientHeight||220)-47);
+  }
+  const target=rows[def.target-1],second=def.second?rows[def.second-1]:null;
+  const anchor=(row,where)=>()=>point(row.content,where);
+  const startOf=row=>anchor(row,'start'),endOf=row=>anchor(row,'end');
+  const button=name=>Array.from(card?.querySelectorAll?.('button')||[]).find(b=>b.textContent===name&&!b.disabled);
+  const getButton=name=>()=>point(button(name),'center');
+  const checkBox=index=>()=>point(boxes[index],'center');
+  function clickButton(name){button(name)?.dispatchEvent(new Event('click'));}
+  function check(index){const box=boxes[index];if(box&&!box.checked){box.checked=true;box.dispatchEvent(new Event('change'));}}
+  function highlight(row,f){row.selected.style.width=(f*100).toFixed(2)+'%';}
+  function updateNoteLink(row){
+    const a=point(row.content,'end'),b=point(note);
+    if(!a||!b)return;
+    line.hidden=false;line.style.left=a.x+'px';line.style.top=a.y+'px';
+    line.style.width=Math.hypot(b.x-a.x,b.y-a.y)+'px';line.style.transform='rotate('+Math.atan2(b.y-a.y,b.x-a.x)+'rad)';
+  }
+  function updateEdge(){
+    if(!second)return;
+    const a=point(target.content,'start'),b=point(second.content,'start');
+    if(!a||!b)return;
+    const bounds=root.getBoundingClientRect();
+    edge.style.display='';edge.setAttribute('viewBox','0 0 '+bounds.width+' '+bounds.height);
+    const x=Math.min(bounds.width-12,Math.max(a.x,b.x)+32);
+    const d='M '+a.x+' '+a.y+' C '+x+' '+a.y+', '+x+' '+b.y+', '+b.x+' '+b.y;
+    halo.setAttribute('d',d);stroke.setAttribute('d',d);
+    dot.setAttribute('cx',String(b.x));dot.setAttribute('cy',String(b.y));
+  }
+  const steps=[];
+  function step(duration,draw,enter,finish){steps.push({duration,draw,enter,finish});}
+  function move(to,label='살펴볼 코드 찾는 중',duration=480,arc=true,enter,finish){
+    step(duration,(p,from,current)=>previewFlight(from,to()||current,p,arc),()=>{
+      say(label);cursor.classList.remove('is-dragging');enter?.();
+    },finish);
+  }
+  function hold(duration,label,finish){
+    step(duration,(_p,_from,current)=>current,()=>{if(label)say(label);},finish);
+  }
+  function press(action){
+    step(170,(p,from)=>{
+      ripple.hidden=false;ripple.style.left=from.x+'px';ripple.style.top=from.y+'px';
+      ripple.style.opacity=String(1-p);ripple.style.transform='scale('+(0.25+p*1.35)+')';
+      cursor.classList.toggle('is-pressing',p<.65);return from;
+    },()=>{cursor.classList.add('is-pressing');},()=>{
+      ripple.hidden=true;cursor.classList.remove('is-pressing');action?.();
+    });
+  }
+  function select(row){
+    move(startOf(row),def.label,440);
+    press();
+    step(650,(p,from,current)=>{
+      const end=endOf(row)()||current,f=smooth(p);
+      highlight(row,f);
+      return {x:lerp(from.x,end.x,f),y:lerp(from.y,end.y,f)};
+    },()=>{cursor.classList.add('is-dragging');},()=>{
+      highlight(row,1);cursor.classList.remove('is-dragging');
+    });
+  }
+  function typeText(text,targetElement,caret,kind){
+    const sequence=createTypingSequence(text);
+    const isNote=kind==='note';
+    step(typingDuration(sequence,kind),(p,from,current,dt)=>{
+      const frame=typingFrame(sequence,p);
+      if(targetElement.textContent!==frame)targetElement.textContent=frame;
+      // The target moves as characters are inserted or wrap. Ease toward
+      // the measured caret continuously, using the previous rendered point.
+      const to=point(caret,'start')||current;
+      const f=p===1?1:1-Math.exp(-dt/42);
+      return {x:lerp(current.x,to.x,f),y:lerp(current.y,to.y,f)};
+    },()=>{say(isNote?'메모 남기는 중':'설명 주석 쓰는 중');},()=>{
+      targetElement.textContent=text;
+      if(isNote){noteCaret.hidden=true;note.classList.remove('is-typing');}
+      else{typing.classList.remove('is-typing');typingCaret.hidden=true;typing.classList.add('is-committed');}
+    });
+  }
+  function drawNote(row){
+    const rect=()=>{const r=note.getBoundingClientRect(),b=root.getBoundingClientRect();return {x:r.left-b.left-(root.clientLeft||0),y:r.top-b.top-(root.clientTop||0),width:r.width,height:r.height};};
+    move(()=>previewRectanglePoint(rect(),0),'메모 위치로 이동 중',400,true,()=>{
+      note.hidden=false;note.classList.add('is-drawing','clio-preview-outline-drawing');
+    });
+    // Follow the perimeter of the actual note window instead of jumping
+    // directly from the code selection to the text inside it.
+    step(650,(p,_from,current)=>{
+      const r=rect(),b=root.getBoundingClientRect(),f=smooth(p),length=2*(r.width+r.height);
+      outline.style.display='';outline.setAttribute('viewBox','0 0 '+b.width+' '+b.height);
+      outlinePath.setAttribute('d','M '+r.x+' '+r.y+' h '+r.width+' v '+r.height+' h '+(-r.width)+' Z');
+      outlinePath.setAttribute('stroke-dasharray',String(length));outlinePath.setAttribute('stroke-dashoffset',String(length*(1-f)));
+      return previewRectanglePoint(r,f);
+    },()=>say('메모 창 그리는 중'),()=>{
+      outline.style.display='none';note.classList.remove('is-drawing','clio-preview-outline-drawing');note.classList.add('is-typing');updateNoteLink(row);
+    });
+    move(()=>point(noteCaret,'start'),'메모 남기는 중',300,false);
+    typeText(def.note,noteContent,noteCaret,'note');
+  }
+  function cardAction(getTarget,action,label){
+    move(getTarget,label,460);press(action);hold(140);
+  }
+  function clearSelections(){for(const row of rows)highlight(row,0);}
+  if(def.error)rows[1].row.classList.add('clio-preview-diagnostic');
+  if(def.comment){
+    move(()=>point(typingCaret),'설명 주석 쓰는 중',500,true,()=>{
+      typing.style.visibility='visible';typing.classList.add('is-typing');
+    });press();typeText(def.comment,typed,typingCaret,'comment');
+  }else if(tool.id==='relation'){
+    select(target);select(second);hold(180,'코드 관계 연결 중',updateEdge);
+    if(def.note)drawNote(second);
+  }else if(tool.id==='hint'){
+    cardAction(getButton('첫 번째 힌트 보기'),()=>clickButton('첫 번째 힌트 보기'),'첫 번째 힌트 보기');
+    select(target);hold(240);
+    cardAction(getButton('다음 힌트 보기'),()=>clickButton('다음 힌트 보기'),'다음 힌트 보기');
+    select(rows[4]);
+  }else if(tool.id==='checklist'){
+    cardAction(checkBox(0),()=>check(0),'초기값 확인');select(rows[0]);
+    cardAction(checkBox(1),()=>check(1),'반복문 확인');select(target);
+  }else if(tool.id==='trace'){
+    cardAction(getButton('코드 보기'),()=>clickButton('코드 보기'),'변수 계산 위치 확인');
+    select(rows[0]);
+    for(let i=1;i<rows.length;i++){
+      cardAction(getButton('다음 단계'),()=>clickButton('다음 단계'),'다음 계산 단계');
+      hold(50,'변수 변화 확인',clearSelections);select(rows[i]);
     }
-    let selected=0,activeRow=target;
-    if(isCard){
-      activeRow=tool.id==='trace'?rows[phase>=4?2:phase>=3?1:0]:tool.id==='hint'&&phase>=4?rows[4]:target;
-      selected=phase>=2?1:0;
-    } else if(tool.id!=='comment')selected=smooth((t-650)/800);
-    for(const row of rows){
-      row.selected.style.width=(row===activeRow?selected*100:row===second?smooth((t-2300)/800)*100:0)+'%';
-      row.row.classList.toggle('clio-focus-dim',tool.id==='focus'&&t>=1450&&row!==target);
+  }else if(tool.id==='compare'){
+    cardAction(getButton('코드 보기'),()=>clickButton('코드 보기'),'변경된 코드 위치 확인');select(target);
+  }else{
+    select(target);
+    if(tool.id==='focus')hold(200,'코드 집중',()=>{for(const row of rows)row.row.classList.toggle('clio-focus-dim',row!==target);});
+    if(def.note)drawNote(target);
+  }
+  hold(620,'작업 완료');
+  move(origin,'작업 완료',480);
+  step(250,(p,_from,current)=>{cursor.style.opacity=String(1-p);return current;});
+  let timeline;
+  function tick(now,staticFrame=false){
+    if(staticFrame){
+      if(def.comment){typing.style.visibility='visible';typed.textContent=def.comment;typingCaret.hidden=true;typing.classList.add('is-committed');}
+      else {highlight(tool.id==='trace'?rows.at(-1):target,1);if(second){highlight(second,1);updateEdge();}}
+      if(tool.id==='focus')for(const row of rows)row.row.classList.toggle('clio-focus-dim',row!==target);
+      if(def.note){note.hidden=false;noteContent.textContent=def.note;noteCaret.hidden=true;updateNoteLink(second||target);}
+      cursor.style.opacity='0';return true;
     }
-    if(def.comment){
-      typing.hidden=t<650;
-      typing.classList.toggle('is-typing',t>=650&&t<2700);
-      typed.textContent=letters.slice(0,typedCount(schedule,smooth((t-650)/2000))).join('');
-    }
-    if(def.note){
-      note.hidden=t<1450;line.hidden=t<2300;
-      const f=smooth((t-1450)/650);
-      note.classList.toggle('is-drawing',t>=1450&&t<2100);
-      note.style.setProperty('--clio-note-size',(f*100)+'%');
-      note.classList.toggle('is-typing',t>=2100&&t<4200);
-      noteContent.textContent=letters.slice(0,typedCount(schedule,smooth((t-2100)/2000))).join('');
-      noteCaret.hidden=t<2100||t>=4200;
-      if(t>=2300){
-        const a=point(target.content),b=point(note);
-        line.style.left=a.x+'px';line.style.top=a.y+'px';line.style.width=Math.hypot(b.x-a.x,b.y-a.y)+'px';line.style.transform='rotate('+Math.atan2(b.y-a.y,b.x-a.x)+'rad)';
-      }
-    }
-    if(second&&t>=2800){
-      const a=point(target.content,true),b=point(second.content,true);
-      edge.hidden=false;edge.style.left=Math.min(a.x,b.x)+'px';edge.style.top=Math.min(a.y,b.y)+'px';edge.style.width=Math.max(16,Math.abs(a.x-b.x)+15)+'px';edge.style.height=Math.max(8,Math.abs(a.y-b.y))+'px';
-    }
-    if(def.error)rows[1].row.classList.add('clio-preview-diagnostic');
-    status.textContent=t<650?'살펴볼 코드 찾는 중':t>=4400?'작업 완료':def.label;
-    cursor.classList.toggle('is-dragging',!isCard&&!def.comment&&t>=650&&t<1450);
-    if(staticOnly){cursor.style.opacity='0';return;}
-    if(t<650)fly(start,isCard?cardPoint():p,t/650);
-    else if(def.comment&&t<2700)place(point(typed,true));
-    else if(t<1450)fly(isCard?cardPoint():p,isCard?point(activeRow.content):q,(t-650)/800);
-    else if(t<2300)fly(q,def.note?point(note):point(activeRow.content),(t-1450)/850);
-    else if(t<4400){
-      if(def.comment)place(point(typed,true));
-      else if(second&&t<3100)fly(q,point(second.content),(t-2300)/800);
-      else if(second)place(point(second.content,true));
-      else if(def.note)place(point(noteCaret.hidden?noteContent:noteCaret,true));
-      else if(isCard&&t>=3300&&t<3650)fly(point(activeRow.content,true),cardPoint(),(t-3300)/350);
-      else if(isCard&&t>=3650&&t<4150)fly(cardPoint(),point(activeRow.content),(t-3650)/500);
-      else place(point(activeRow.content,true));
-    }
-    else fly(point(activeRow.content,true),start,(t-4400)/650);
-    if(t>=5050)cursor.style.opacity=String(clamp((5500-t)/450,0,1));
-    ripple.hidden=!(t>=650&&t<1000);ripple.style.left=p.x+'px';ripple.style.top=p.y+'px';
+    if(!timeline){timeline=createPreviewTimeline(steps,origin());place(origin());}
+    const state=timeline.tick(now);
+    // The fade stage manages opacity separately.
+    if(!state.done) {
+      const opacity=cursor.style.opacity==='0'&&lastPosition?0:Number(cursor.style.opacity||1);
+      place(state.point,opacity);
+    } else cursor.style.opacity='0';
+    return state.done;
   }
   return {root,tick,description:def.description};
 }
-// Exactly one hover timer and one animation-frame loop; no API, workspace or code access.
-export function createSkillHoverPreview({menu,factories={},delay=220}={}){
-  let timer,frame,anchor,popup,serial=0;
+
+// Mount on pointer enter, with one cancellable animation-frame loop.
+export function createSkillHoverPreview({menu,factories={}}={}){
+  let frame,anchor,popup,serial=0;
   const stop=()=>{
-    serial++;clearTimeout(timer);timer=undefined;
+    serial++;
     if(frame!==undefined)globalThis.cancelAnimationFrame?.(frame);
     frame=undefined;anchor=null;popup?.remove();popup=null;
   };
   function show(tool,row){
+    if(anchor===row&&popup)return;
     stop();anchor=row;const version=serial;
-    timer=setTimeout(()=>{
       if(version!==serial||menu.hidden||!row.isConnected||!menu.contains(row))return;
       const menuBounds=menu.getBoundingClientRect(),rowBounds=row.getBoundingClientRect();
       if(rowBounds.bottom<=menuBounds.top||rowBounds.top>=menuBounds.bottom)return;
@@ -200,17 +326,13 @@ export function createSkillHoverPreview({menu,factories={},delay=220}={}){
       }
       if(reduced){scene.tick(5200,true);layout();return;}
       layout();
-      let began;
       function animate(now){
         if(version!==serial||menu.hidden||!row.isConnected||!menu.contains(row)){stop();return;}
-        began??=now;const elapsed=now-began;
-        scene.tick(Math.min(5500,elapsed));
-        layout();
-        if(elapsed<5500)frame=globalThis.requestAnimationFrame(animate);
+        const finished=scene.tick(now);
+        if(!finished)frame=globalThis.requestAnimationFrame(animate);
         else frame=undefined;
       }
       frame=globalThis.requestAnimationFrame(animate);
-    },delay);
   }
   return {show,hide:stop,scroll:()=>{if(popup)stop();},leave:row=>{if(anchor===row)stop();}};
 }
