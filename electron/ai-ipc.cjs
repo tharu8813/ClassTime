@@ -69,6 +69,11 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
   const save = () => (saving = saving.catch(() => {}).then(() => writeAtomic(filename, JSON.stringify(stored))));
   const locks = new Map();
   const costLedgers = new Map();
+  const settingsContexts = new Map();
+  const settingsContext = key => {
+    if (!settingsContexts.has(key)) settingsContexts.set(key, randomUUID());
+    return settingsContexts.get(key);
+  };
   const costLedger = key => {
     if (!costLedgers.has(key)) costLedgers.set(key, createCostLedger());
     return costLedgers.get(key);
@@ -112,7 +117,7 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
     const local = localAi?.state?.() || null;
     return {
       role, owner: key ? (key === 'teacher' ? 'teacher' : 'student') : null, protectedStore: canProtect(),
-      preferences: structuredClone(mine.preferences), costUsage: key ? costLedger(key).summary() : null, efforts: providers.EFFORTS, usageUrl: chatgpt.AUTH.usage,
+      preferences: structuredClone(mine.preferences), settingsContext: key ? settingsContext(key) : null, costUsage: key ? costLedger(key).summary() : null, efforts: providers.EFFORTS, usageUrl: chatgpt.AUTH.usage,
       categories: providers.CATEGORIES, freeLabels: providers.FREE_LABELS, local,
       providers: Object.entries(providers.PROVIDERS).filter(([id]) => allowedProvider(id)).map(([id, info]) => {
         const account = mine.accounts[id], loggedIn = info.kind === 'cli' ? cliTools.isInstalled(id)
@@ -245,6 +250,7 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
     for (const [id, model] of Object.entries(value?.models || {})) {
       if (providers.isProvider(id)) providers.checkModel(model, id);
     }
+    if (value?.settingsContext !== undefined && value.settingsContext !== settingsContext(who)) throw new Error('사용자가 변경되었습니다. 설정을 다시 열어 주세요.');
     if (value?.costPolicy !== undefined) normalizeCostPolicy(value.costPolicy);
     const mine = record(who);
     mine.preferences = normalizePreferences({ ...mine.preferences, ...value, models: { ...mine.preferences.models, ...(value?.models || {}) } });
@@ -334,12 +340,13 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
   }
   // A model catalog lookup is not proof that inference works. This explicit diagnostic sends no workspace or student data.
   const connectionTests = new Set();
-  async function testConnection({ provider, model, diagnostic, confirmAdditionalRequests } = {}) {
+  async function testConnection({ provider, model, diagnostic, confirmAdditionalRequests, settingsContext: expectedContext } = {}) {
     const extended = diagnostic === 'native-round-trip';
     if (diagnostic !== undefined && !extended) throw new Error('지원하지 않는 AI 진단 방식입니다.');
     if (extended && confirmAdditionalRequests !== true) throw new Error('추가 모델 요청에 대한 확인이 필요합니다.');
     if (!allowedProvider(provider) || !['key', 'oauth-key', 'local'].includes(providers.PROVIDERS[provider].kind)) throw new Error('이 서비스는 API 연결 테스트 대상이 아닙니다.');
     const target = resolve({ provider, model, effort: 'low' });
+    if (expectedContext !== undefined && expectedContext !== settingsContext(target.owner)) throw new Error('사용자가 변경되었습니다. 설정을 다시 열어 주세요.');
     const key = `${target.owner}:${provider}`;
     if (connectionTests.has(key)) throw new Error('이미 연결 테스트를 진행 중입니다.');
     connectionTests.add(key);
