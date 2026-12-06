@@ -42,13 +42,20 @@ const NOT_CONNECTED = 'ChatGPT에 연결하지 않았습니다. 앱 설정 > 클
  */
 function createAiService({ userData, safeStorage, role, owner = () => (role === 'teacher' ? 'teacher' : null),
   complete = providers.complete, listModels = providers.listModels, plan = chatgpt, router = openrouter,
-  cliTools = cli, localAi = null,
+  cliTools = cli, localAi = null, cliAccessPolicy = process.env.CLASSTIME_DISABLE_AI_CLI === '1' ? 'blocked' : 'compatible',
   openBrowser = async () => { throw new Error('브라우저를 열 수 없습니다.'); } }) {
   const filename = path.join(userData, 'ai-settings.json');
   const stored = { hostId: chatgpt.newHostId(), owners: {} };
   const sessionSecrets = new Map(); // `${owner}:${provider}` → secret, only when the protected store is unavailable
   // A student role does not establish age. All providers are listed in both apps.
   const allowedProvider = providers.isProvider;
+  // No verified network-enabled OS sandbox exists for these authenticated CLIs.
+  // A host requiring isolation must fail closed rather than falling back to ordinary execution.
+  const hostCliBlocked = cliAccessPolicy !== 'compatible';
+  const cliBlocked = key => hostCliBlocked || stored.owners[key]?.preferences?.disableCli === true;
+  const assertCliAccess = key => {
+    if (cliBlocked(key)) throw Object.assign(new Error('외부 CLI 실행이 제한되었습니다. 클리오 AI 설정에서 다른 연결을 선택하세요.'), { code: 'AI_CLI_BLOCKED' });
+  };
   const adultOnly = id => ['gemini', 'openrouter'].includes(id);
   const eligible = (key, id) => !adultOnly(id) || key === 'teacher' || stored.owners[key]?.accounts?.[id]?.adultConfirmed === true;
   function confirmEligibility(key, id, adultConfirmed) {
@@ -92,6 +99,7 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
     for (const id of Object.keys(providers.PROVIDERS)) {
       try { if (value?.models?.[id]) result.models[id] = providers.checkModel(value.models[id], id); } catch { /* keep default */ }
     }
+    if (value?.disableCli === true) result.disableCli = true;
     if (value?.costPolicy != null) {
       try { result.costPolicy = normalizeCostPolicy(value.costPolicy); }
       catch { result.costPolicy = { invalid: true }; }
@@ -119,8 +127,9 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
       role, owner: key ? (key === 'teacher' ? 'teacher' : 'student') : null, protectedStore: canProtect(),
       preferences: structuredClone(mine.preferences), settingsContext: key ? settingsContext(key) : null, costUsage: key ? costLedger(key).summary() : null, efforts: providers.EFFORTS, usageUrl: chatgpt.AUTH.usage,
       categories: providers.CATEGORIES, freeLabels: providers.FREE_LABELS, local,
+      cliAccess: { hostBlocked: hostCliBlocked, blocked: cliBlocked(key), osIsolationVerified: false },
       providers: Object.entries(providers.PROVIDERS).filter(([id]) => allowedProvider(id)).map(([id, info]) => {
-        const account = mine.accounts[id], loggedIn = info.kind === 'cli' ? cliTools.isInstalled(id)
+        const account = mine.accounts[id], loggedIn = info.kind === 'cli' ? !cliBlocked(key) && cliTools.isInstalled(id)
           : info.kind === 'local' ? !!(local?.models?.length && !local.error && (local.source === 'external' || local.running))
             : !!(key && eligible(key, id) && readSecret(key, id) && (id !== 'cloudflare' || cloudflare.validAccountId(account?.accountId)));
         return { id, label: info.label, kind: info.kind, category: info.category || 'key', free: info.free || 'paid',
@@ -251,6 +260,7 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
       if (providers.isProvider(id)) providers.checkModel(model, id);
     }
     if (value?.settingsContext !== undefined && value.settingsContext !== settingsContext(who)) throw new Error('사용자가 변경되었습니다. 설정을 다시 열어 주세요.');
+    if (value?.disableCli !== undefined && typeof value.disableCli !== 'boolean') throw new Error('CLI 실행 제한 설정이 올바르지 않습니다.');
     if (value?.costPolicy !== undefined) normalizeCostPolicy(value.costPolicy);
     const mine = record(who);
     mine.preferences = normalizePreferences({ ...mine.preferences, ...value, models: { ...mine.preferences.models, ...(value?.models || {}) } });
@@ -281,6 +291,7 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
     const effort = override.effort ? providers.checkEffort(override.effort) : prefs.effort;
     const label = providers.PROVIDERS[provider].label;
     if (providers.PROVIDERS[provider].kind === 'cli') {
+      assertCliAccess(who);
       if (!cliTools.isInstalled(provider)) throw new Error(`${label}가 설치되어 있지 않습니다. 설치 후 터미널에서 로그인하고 ClassTime을 다시 여세요.`);
       if (!model) throw new Error(`${label}에서 쓸 모델을 앱 설정 > 클리오 AI에서 고르세요.`);
       return { provider, model, effort, owner: who };
@@ -313,6 +324,7 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
       onStreamStart: typeof onStreamStart === 'function' ? () => { if (currentOwner({ required: false }) === target.owner && !signal?.aborted) onStreamStart(); } : undefined
     };
     const model = target.model, effort = target.effort, provider = target.provider;
+    if (providers.PROVIDERS[provider].kind === 'cli') assertCliAccess(target.owner);
     const policy = record(target.owner).preferences.costPolicy;
     // Reserve before sending any model request; keep the reservation on uncertain failures.
     const settleCost = costLedger(target.owner).reserve(policy, target, guarded);
