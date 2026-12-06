@@ -8,7 +8,7 @@ const { writeAtomic } = require('../core/atomic-file.cjs');
 const { workspaceBackupDirectory } = require('../core/workspace-files.cjs');
 const portableBackup = require('../core/portable-workspace-backup.cjs');
 const { cloneWorkspace } = require('../core/workspace-clone.cjs');
-const { createIncrementalBackup, restoreIncrementalBackup } = require('../core/incremental-workspace-backup.cjs');
+const { createIncrementalBackup, listIncrementalBackups, restoreIncrementalBackup } = require('../core/incremental-workspace-backup.cjs');
 const { WorkspaceEditLocks } = require('../core/workspace-edit-lock.cjs');
 const { passwordRecord, verifyPassword, changeWorkspacePassword } = require('../core/workspace-password.cjs');
 const classtimeFile = require('../core/classtime-file.cjs');
@@ -114,6 +114,7 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     return target;
   });
   ipcMain.handle('workspace:create', async (event, draft) => {
+    if (opening || changingPassword) throw new Error('워크스페이스 열기 또는 비밀번호 변경이 진행 중입니다.');
     const selection = creationPath;
     if (draft != null && (!selection || selection.sender !== event?.sender || selection.target !== draft.path)) {
       throw new Error('파일 선택 창에서 저장 위치를 다시 선택하세요.');
@@ -124,6 +125,7 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     workspace.settings = normalizeSettings(draft?.settings);
     const target = draft == null ? await chooseCreationPath() : selection.target;
     if (!target) return null;
+    if (opening || changingPassword) throw new Error('워크스페이스 열기 또는 비밀번호 변경이 진행 중입니다.');
     // Never overwrite a workspace (even after the system save dialog's overwrite prompt).
     const handle = await fs.open(target, 'wx');
     await handle.close();
@@ -153,12 +155,12 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
   }
   let opening = false;
   async function openPath(target) {
-    if (opening) throw new Error('다른 워크스페이스 열기가 진행 중입니다.');
+    if (opening || changingPassword) throw new Error('워크스페이스 열기 또는 비밀번호 변경이 진행 중입니다.');
     opening = true;
     let acquired;
     try {
       acquired = editLocks.acquire(target);
-      const saved = await openTeacherWorkspace(acquired.target);
+      let saved = await openTeacherWorkspace(acquired.target);
       const record = passwordRecord(acquired.target);
       if (record) {
         if (!promptPassword) throw new Error('교사 비밀번호 확인 기능을 사용할 수 없습니다.');
@@ -168,6 +170,9 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
         if (passwordRecord(acquired.target) !== record) throw new Error('비밀번호 보호 설정이 변경되었습니다. 다시 열어 주세요.');
       }
       editLocks.assertOwned(acquired.target);
+      const checked = openWorkspace(acquired.target);
+      if (checked.workspace.id !== saved.workspace.id || checked.revision !== saved.revision || passwordRecord(acquired.target) !== record) throw new Error('열기 도중 워크스페이스가 변경되었습니다. 다시 열어 주세요.');
+      saved = checked;
       filename = acquired.target;
       // A legacy recovery key is upgraded when the OS protected store is available.
       if (keyring) { try { updateWorkspace(filename, store => store.protectRecoveryKey(), { keyring }); } catch {} }
@@ -225,12 +230,26 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     if (requireFile() !== source) throw new Error('백업할 워크스페이스가 바뀌었습니다.');
     return createIncrementalBackup(source, selection.filePaths[0], userData ? { scratch: userData } : {});
   }));
-  ipcMain.handle('workspace:restore-incremental', () => portableOperation(async () => {
+  let incrementalSelection = null;
+  ipcMain.handle('workspace:incremental-list', event => portableOperation(async () => {
+    incrementalSelection = null;
     const input = await dialog.showOpenDialog({ title: 'ClassTime-incremental 폴더가 들어 있는 백업 폴더', properties: ['openDirectory'] });
     if (input.canceled || !input.filePaths[0]) return null;
-    const output = await dialog.showSaveDialog({ title: '최신 증분 백업을 복원할 새 파일', defaultPath: '증분복원.classworkspace', filters: workspaceFilter });
+    const listing = await listIncrementalBackups(input.filePaths[0]);
+    const token = require('node:crypto').randomUUID();
+    incrementalSelection = { token, sender: event?.sender, folder: input.filePaths[0], entries: listing.entries };
+    // Do not expose local paths or block manifests to the renderer.
+    return { token, omitted: listing.omitted, entries: listing.entries.map(({ fingerprint, ...entry }) => entry) };
+  }));
+  ipcMain.handle('workspace:restore-incremental', (event, payload) => portableOperation(async () => {
+    const selection = incrementalSelection;
+    if (!selection || selection.token !== payload?.token || selection.sender !== event?.sender) throw new Error('백업 폴더를 다시 선택하세요.');
+    const entry = selection.entries.find(item => item.name === payload?.snapshot && item.valid);
+    if (!entry) throw new Error('복원할 백업 시점을 다시 선택하세요.');
+    incrementalSelection = null;
+    const output = await dialog.showSaveDialog({ title: '선택한 증분 백업을 복원할 새 파일', defaultPath: '증분복원.classworkspace', filters: workspaceFilter });
     if (output.canceled || !output.filePath) return null;
-    const target = await restoreIncrementalBackup(input.filePaths[0], extension(output.filePath));
+    const target = await restoreIncrementalBackup(selection.folder, extension(output.filePath), { snapshot: entry.name, expectedManifest: entry.fingerprint });
     return openPath(target);
   }));
   ipcMain.handle('workspace:clone', (_event, payload) => portableOperation(async () => {

@@ -61,6 +61,24 @@ async function readManifest(file, workspaceId) {
 async function snapshotNames(dir) {
   return (await fs.readdir(dir, { withFileTypes: true })).filter(e => e.isFile() && SNAPSHOT.test(e.name)).map(e => e.name).sort().reverse();
 }
+// Listing verifies manifest structure only. Full block and database verification occurs at restore.
+async function listIncrementalBackups(folder) {
+  const { root, snapshots } = await layout(folder);
+  const workspaceId = await owner(root);
+  const names = await snapshotNames(snapshots);
+  const entries = [];
+  for (const name of names.slice(0, 500)) {
+    try {
+      const manifest = await readManifest(path.join(snapshots, name), workspaceId);
+      entries.push({ name, revision: manifest.revision, size: manifest.size,
+        createdAt: new Date(Number(name.slice(9, 22))).toISOString(),
+        fingerprint: sha(JSON.stringify(manifest)), valid: true });
+    } catch {
+      entries.push({ name, valid: false });
+    }
+  }
+  return { entries, omitted: Math.max(0, names.length - entries.length) };
+}
 async function storeBlock(dir, bytes) {
   const digest = sha(bytes), target = path.join(dir, digest);
   let reused = false;
@@ -114,13 +132,14 @@ async function createIncrementalBackup(source, folder, { scratch = os.tmpdir() }
     return { folder: root, snapshot: name, revision: saved.revision, size: stat.size, newBytes, reusedBlocks, blocks: manifest.blocks.length };
   } finally { await fs.rm(temporary, { recursive: true, force: true }); }
 }
-async function restoreIncrementalBackup(folder, destination, { snapshot } = {}) {
+async function restoreIncrementalBackup(folder, destination, { snapshot, expectedManifest } = {}) {
   const { root, blocks, snapshots } = await layout(folder);
   const workspaceId = await owner(root);
   const names = await snapshotNames(snapshots);
   const name = snapshot ?? names[0];
   if (!name || !SNAPSHOT.test(name) || !names.includes(name)) throw new Error('복원할 증분 백업 기록이 없습니다.');
   const manifest = await readManifest(path.join(snapshots, name), workspaceId);
+  if (expectedManifest !== undefined && sha(JSON.stringify(manifest)) !== expectedManifest) throw new Error('선택한 백업 목록이 변경되었습니다. 다시 선택하세요.');
   const dir = await fs.mkdtemp(path.join(path.dirname(path.resolve(destination)), '.ct-restore-'));
   try {
     const staged = path.join(dir, 'restore.classworkspace');
@@ -153,4 +172,4 @@ async function restoreIncrementalBackup(folder, destination, { snapshot } = {}) 
     return destination;
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
 }
-module.exports = { createIncrementalBackup, restoreIncrementalBackup, BLOCK };
+module.exports = { createIncrementalBackup, listIncrementalBackups, restoreIncrementalBackup, BLOCK };

@@ -14,6 +14,7 @@ import { isQuiz, newQuiz, renderQuizEditor, QUIZ_LABEL, problemFormat } from './
 import { updateTabs, bindTabKeys } from './shared/ide-shell.mjs';
 import { mountSaveHistory } from './shared/save-history.mjs';
 import { requestBackupPassword } from './shared/portable-backup-dialog.mjs';
+import { chooseIncrementalSnapshot } from './shared/incremental-backup-dialog.mjs';
 import { formDialog } from './shared/student-auth.mjs';
 import { renderAiAuthoring } from './shared/ai-authoring.mjs';
 import { mountMarkdownEditor } from './shared/markdown-editor.mjs';
@@ -809,18 +810,22 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       if (loaded) { setOpenedWorkspace(loaded); render(); toast('암호화 백업을 복원했습니다.', 'success'); }
     });
     const restoreIncremental = () => withWorkspaceSwitch(async () => {
-      if (!await confirmAction('최신 증분 백업을 새 파일로 복원할까요?', '백업 폴더 선택', {
+      if (!await confirmAction('증분 백업을 새 파일로 복원할까요?', '백업 폴더 선택', {
         detail: '이 백업은 평문이며 기존 복구 키는 원래 PC의 보호 저장소에 묶여 있을 수 있습니다. 다른 PC로 키를 옮기려면 암호화 백업을 사용하세요.'
       })) return;
-      const loaded = await api.invoke('workspace:restore-incremental');
-      if (loaded) { setOpenedWorkspace(loaded); render(); toast('최신 증분 백업을 복원했습니다.', 'success'); }
+      const listing = await api.invoke('workspace:incremental-list');
+      if (!listing) return;
+      const snapshot = await chooseIncrementalSnapshot(listing);
+      if (!snapshot) return;
+      const loaded = await api.invoke('workspace:restore-incremental', { token: listing.token, snapshot });
+      if (loaded) { setOpenedWorkspace(loaded); render(); toast('선택한 증분 백업을 복원했습니다.', 'success'); }
     });
     const baseMenus = () => ([
       { label: '파일', items: [
         { label: '새 워크스페이스', run: () => controls.children[0].dispatchEvent(new Event('click')) },
         { label: '워크스페이스 열기', run: () => controls.children[1].dispatchEvent(new Event('click')) },
         { label: '암호화 백업 복원', run: restoreEncrypted },
-        { label: '최신 증분 백업 복원', run: restoreIncremental }
+        { label: '증분 백업 복원', run: restoreIncremental }
       ] },
       { label: '보기', items: [
         { label: '명령 팔레트', shortcutKey: 'palette', shortcut: 'Ctrl+Shift+P', run: () => ide.openPalette() },
@@ -1227,7 +1232,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           { label: '암호화 백업 만들기', run: backupEncrypted },
           { label: '암호화 백업 복원', run: restoreEncrypted },
           { label: '증분 백업 만들기…', run: backupIncremental },
-          { label: '최신 증분 백업 복원…', run: restoreIncremental },
+          { label: '증분 백업 복원…', run: restoreIncremental },
           { label: '교사 비밀번호 설정·변경…', run: () => changePassword() },
           { label: '교사 비밀번호 보호 해제…', run: () => changePassword(true) },
           { label: '수업만 복제…', run: cloneCurrent },

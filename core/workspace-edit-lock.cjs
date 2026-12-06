@@ -6,9 +6,10 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 function canonicalFile(filename) {
   const canonical = fs.realpathSync.native(path.resolve(filename));
-  const stat = fs.statSync(canonical);
-  if (!stat.isFile() || stat.nlink > 1) throw new Error('일반 워크스페이스 파일을 선택하세요. 여러 하드 링크로 연결된 파일은 보호할 수 없습니다.');
-  return canonical;
+  const stat = fs.statSync(canonical, { bigint: true });
+  if (!stat.isFile() || stat.nlink > 1n) throw new Error('일반 워크스페이스 파일을 선택하세요. 여러 하드 링크로 연결된 파일은 보호할 수 없습니다.');
+  // dev/ino detect replacement even when a new file has the same path, ID and revision.
+  return { target: canonical, identity: [stat.dev, stat.ino, stat.birthtimeNs].join(':') };
 }
 const keyOf = filename => process.platform === 'win32' ? filename.toLowerCase() : filename;
 function conflict(lock) {
@@ -26,10 +27,10 @@ function owns(lease) {
 class WorkspaceEditLocks {
   constructor() { this.leases = new Map(); }
   acquire(filename) {
-    const target = canonicalFile(filename), key = keyOf(target), lock = target + '.ct-edit-lock';
+    const { target, identity } = canonicalFile(filename), key = keyOf(target), lock = target + '.ct-edit-lock';
     const held = this.leases.get(key);
     if (held) {
-      if (!owns(held)) throw conflict(lock);
+      if (!owns(held) || held.identity !== identity) throw conflict(lock);
       return { target, fresh: false };
     }
     const token = randomUUID();
@@ -44,12 +45,12 @@ class WorkspaceEditLocks {
       throw error;
     }
     fs.closeSync(fd);
-    this.leases.set(key, { target, lock, token });
+    this.leases.set(key, { target, lock, token, identity });
     return { target, fresh: true };
   }
   assertOwned(filename) {
-    const target = canonicalFile(filename), lease = this.leases.get(keyOf(target));
-    if (!lease || !owns(lease)) throw conflict(target + '.ct-edit-lock');
+    const { target, identity } = canonicalFile(filename), lease = this.leases.get(keyOf(target));
+    if (!lease || !owns(lease) || lease.identity !== identity) throw conflict(target + '.ct-edit-lock');
     return target;
   }
   release(filename) {

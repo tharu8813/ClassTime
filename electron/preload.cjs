@@ -7,7 +7,7 @@ const allow = new Set([
   'window:confirm', 'clipboard:write-text', 'settings:storage', 'settings:save-folder', 'settings:diagnostics', 'settings:check-data',
   'settings:reset-options', 'settings:reset', 'settings:reset-cancel',
   'settings:wizard-needed', 'settings:wizard-complete',
-  'workspace:create', 'workspace:create-path', 'workspace:open', 'workspace:save', 'workspace:history', 'workspace:restore', 'workspace:backup', 'workspace:backup-encrypted', 'workspace:restore-encrypted', 'workspace:clone', 'workspace:backup-incremental', 'workspace:restore-incremental', 'workspace:password-status', 'workspace:password-change',
+  'workspace:create', 'workspace:create-path', 'workspace:open', 'workspace:save', 'workspace:history', 'workspace:restore', 'workspace:backup', 'workspace:backup-encrypted', 'workspace:restore-encrypted', 'workspace:clone', 'workspace:backup-incremental', 'workspace:incremental-list', 'workspace:restore-incremental', 'workspace:password-status', 'workspace:password-change',
   'workspace:import-legacy', 'workspace:publish', 'workspace:publish-check',
   'workspace:recent', 'workspace:open-recent',
   'teacher:launch-file',

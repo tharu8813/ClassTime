@@ -6,7 +6,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { WorkspaceStore, openWorkspace, updateWorkspace } = require('../core/workspace-store.cjs');
 const { createWorkspace } = require('../core/workspace.cjs');
-const { createIncrementalBackup, restoreIncrementalBackup } = require('../core/incremental-workspace-backup.cjs');
+const { createIncrementalBackup, listIncrementalBackups, restoreIncrementalBackup } = require('../core/incremental-workspace-backup.cjs');
 
 test('증분 백업은 블록을 재사용하고 모든 시점의 독립 복원을 검증한다', async t => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-incremental-test-'));
@@ -48,4 +48,29 @@ test('증분 백업은 블록을 재사용하고 모든 시점의 독립 복원�
   await assert.rejects(restoreIncrementalBackup(backup, rejected, { snapshot: c.snapshot }), { code: 'ENOENT' });
   await assert.rejects(fs.stat(rejected), { code: 'ENOENT' });
   assert.ok((await fs.readdir(dir)).every(name => !name.startsWith('.ct-restore-')));
+});
+
+test('증분 백업 시점 목록은 손상된 manifest를 제외하고 선택 후 변경을 감지한다', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-incremental-list-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'source.classworkspace'), backup = path.join(dir, 'backup');
+  await fs.mkdir(backup);
+  const store = new WorkspaceStore(file, { create: true });
+  store.save(createWorkspace('수업'), 0); store.close();
+  const a = await createIncrementalBackup(file, backup);
+  const b = await createIncrementalBackup(file, backup);
+  const manifestA = path.join(a.folder, 'snapshots', a.snapshot);
+  await fs.writeFile(manifestA, '{}');
+  const listing = await listIncrementalBackups(backup);
+  assert.equal(listing.entries.length, 2);
+  assert.equal(listing.entries.find(x => x.name === a.snapshot).valid, false);
+  const selected = listing.entries.find(x => x.name === b.snapshot);
+  assert.equal(selected.valid, true);
+  const manifestB = path.join(b.folder, 'snapshots', b.snapshot);
+  const data = JSON.parse(await fs.readFile(manifestB, 'utf8'));
+  data.createdAt = 'changed';
+  await fs.writeFile(manifestB, JSON.stringify(data));
+  const target = path.join(dir, 'restore.classworkspace');
+  await assert.rejects(restoreIncrementalBackup(backup, target, { snapshot: selected.name, expectedManifest: selected.fingerprint }), /변경/);
+  await assert.rejects(fs.stat(target), { code: 'ENOENT' });
 });

@@ -25,3 +25,19 @@ test('다른 Node 프로세스도 편집 잠금을 우회하지 못하고 비정
   assert.throws(() => manager.acquire(filename), { code: 'CLASSTIME_WORKSPACE_LOCKED' });
   assert.ok(fs.existsSync(filename + '.ct-edit-lock'));
 });
+
+test('같은 경로의 원본 파일을 다른 파일로 교체하면 기존 잠금으로 저장할 수 없다', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-lock-identity-'));
+  const filename = path.join(dir, 'teacher.classworkspace'), old = path.join(dir, 'old.classworkspace');
+  fs.writeFileSync(filename, 'old');
+  const manager = new WorkspaceEditLocks();
+  t.after(() => { manager.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  manager.acquire(filename);
+  fs.renameSync(filename, old); fs.writeFileSync(filename, 'new');
+  assert.throws(() => manager.assertOwned(filename), { code: 'CLASSTIME_WORKSPACE_LOCKED' });
+  assert.throws(() => manager.acquire(filename), { code: 'CLASSTIME_WORKSPACE_LOCKED' });
+  assert.equal(fs.readFileSync(filename, 'utf8'), 'new');
+  manager.close();
+  manager.acquire(filename);
+  assert.ok(manager.assertOwned(filename));
+});
