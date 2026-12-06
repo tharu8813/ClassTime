@@ -724,3 +724,9 @@ body.aia-applied::after {
 @media (prefers-reduced-motion: reduce) {
   .aia *, .clio-launch * { animation-duration: 0s !important; transition-duration: 0s !important; }
 }
+
+.aia .aia-request-failure { display: grid; gap: 5px; }
+.aia .aia-request-failure p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.aia .aia-request-failure[data-kind="cancelled"] { color: var(--text-dim); background: var(--bg-raised); border: 1px solid var(--border); }
+.aia .aia-request-failure[data-kind="quota"] { color: var(--warn); background: color-mix(in srgb, var(--warn) 8%, var(--bg-raised)); }
+.aia .aia-request-failure .aia-undo { justify-self: start; }

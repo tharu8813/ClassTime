@@ -69,3 +69,20 @@ test('Clio distinguishes credentials, CLI availability and the selected local mo
   assert.equal(aiConnectionLabel(provider, status, 'a'), '로컬 모델 준비됨');
   assert.equal(aiConnectionLabel(provider, { local: { error: 'failed' } }, 'a'), '로컬 실행 오류');
 });
+
+test('Clio distinguishes cancelled, quota, credentials, missing model and network failures', async () => {
+  const { aiFailureInfo } = await import('../src/shared/ai-composer.mjs');
+  for (const [detail, kind] of [
+    ['AI 요청을 취소했습니다.', 'cancelled'],
+    ['Groq 사용량 한도에 도달했습니다.', 'quota'],
+    ['Gemini 로그인 정보(API 키)가 올바르지 않거나 권한이 없습니다.', 'auth'],
+    ['로컬 AI(Ollama)가 실행 중이 아닙니다.', 'model'],
+    ['AI에 연결할 수 없습니다. 인터넷 연결과 서버 주소를 확인하세요.', 'network'],
+    ['AI 요청 실패', 'failure']
+  ]) {
+    const result = aiFailureInfo(detail);
+    assert.equal(result.kind, kind);
+    assert.equal(result.detail, detail);
+    assert.ok(result.title);
+  }
+});

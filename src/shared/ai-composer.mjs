@@ -69,3 +69,28 @@ export function aiConnectionLabel(provider, status, model) {
   if (globalThis.navigator?.onLine === false) return '오프라인 · 서비스 확인 필요';
   return provider.kind === 'cli' ? 'CLI 감지됨 · 응답 미확인' : '연결됨 · 응답 미확인';
 }
+
+/** Present trusted core error messages in a compact, actionable UI. No retries or model changes. */
+export function aiFailureInfo(message) {
+  const detail = String(message || '').trim();
+  if (detail === 'AI 요청을 취소했습니다.') return { kind: 'cancelled', title: '응답을 중지했어요', detail };
+  if (/사용량 한도|무료 한도|요청 제한|할당량.*(?:초과|소진)|HTTP 429\b/i.test(detail))
+    return { kind: 'quota', title: '사용량 제한에 도달했어요', detail };
+  if (/로그인 정보|로그인하지 않았|권한이 없|HTTP (?:401|403)\b/i.test(detail))
+    return { kind: 'auth', title: '연결 정보를 확인해 주세요', detail };
+  if (/로컬 AI.*실행 중이 아닙니다|모델.*다운로드|모델을 찾을 수 없/i.test(detail))
+    return { kind: 'model', title: '모델을 준비해 주세요', detail };
+  if (/인터넷 연결|서버 주소|응답 시간이 초과|오프라인/i.test(detail))
+    return { kind: 'network', title: '연결 또는 응답 상태를 확인해 주세요', detail };
+  return { kind: 'failure', title: '요청을 완료하지 못했어요', detail };
+}
+
+export function createAiFailure(message) {
+  const info = aiFailureInfo(message);
+  const node = el('div', 'aia-error aia-request-failure');
+  node.dataset.kind = info.kind;
+  node.setAttribute('role', info.kind === 'cancelled' ? 'status' : 'alert');
+  node.append(el('strong', '', info.title));
+  if (info.detail) node.append(el('p', '', info.detail));
+  return node;
+}

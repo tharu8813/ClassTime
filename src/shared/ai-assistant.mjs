@@ -2,7 +2,7 @@ import { bindContextMenu, menuAction, buttonMenuAction, buttonMenuActions, copyM
 import { api, el, action, iconButton, toast } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 import { createAiModelPicker } from './ai-model-picker.mjs';
-import { createAiComposer, createAiComposerControls, createAiContextMeter, isAiComposition, insertAiMention } from './ai-composer.mjs';
+import { createAiComposer, createAiComposerControls, createAiContextMeter, isAiComposition, insertAiMention, aiConnectionLabel, createAiFailure } from './ai-composer.mjs';
 import { mentionDeletion } from './ai-mention-input.mjs';
 import { createAiActivity, createAiDraft, paintStableStep, createAiScrollFollower, paintStableMarkdown } from './ai-response.mjs';
 import { renderMarkdown } from './markdown.mjs';
@@ -134,8 +134,8 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
     preferConnected: true,
     onPaint: (choice, provider) => {
       subtitle.textContent = provider.loggedIn
-        ? `${provider.kind === 'oauth' ? 'ChatGPT 요금제 · ' : `${choice.providerName} · `}${choice.modelLabel}`
-        : '계정 연결 필요';
+        ? `${choice.modelLabel} · ${aiConnectionLabel(provider, status, choice.model)}`
+        : aiConnectionLabel(provider, status, choice.model);
     }
   });
   const choice = modelPicker.choice;
@@ -923,7 +923,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
           card.dataset.status = 'interrupted';
           card.children[2].textContent = card.children[2].textContent.replace(/(?:승인 대기|초안|중…)$/, '중단');
         }
-        const notice = el('div', 'aia-error', message);
+        const notice = createAiFailure(message);
         if (!applied) {
           const restore = el('button', 'aia-undo', '요청 다시 편집'); restore.type = 'button';
           restore.addEventListener('click', () => {

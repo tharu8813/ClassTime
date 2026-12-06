@@ -2,7 +2,7 @@ import { bindContextMenu, menuAction, buttonMenuAction, buttonMenuActions, copyM
 import { api, el, iconButton, showError } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 import { createAiModelPicker } from './ai-model-picker.mjs';
-import { createAiComposer, createAiComposerControls, createAiContextMeter, isAiComposition, insertAiMention, aiConnectionLabel } from './ai-composer.mjs';
+import { createAiComposer, createAiComposerControls, createAiContextMeter, isAiComposition, insertAiMention, aiConnectionLabel, createAiFailure } from './ai-composer.mjs';
 import { createAiActivity, createAiDraft, createAiScrollFollower, paintStableMarkdown } from './ai-response.mjs';
 import { toolMentionQuery } from '../../core/ai/tutor-tools.cjs';
 import { renderMarkdown } from './markdown.mjs';
@@ -25,7 +25,7 @@ const readPosition = () => {
 export function createAiTutor({ preview = false, beforeOpen = async () => {}, beforeAsk = async () => {},
   getActiveFile = () => undefined, onFocusCode = () => false, onApplyComment = async () => null, beginCodeActions = () => null } = {}) {
   let context = null, visible = false, busy = false, preparing = false, switchingChat = false, pendingText = '', status = null, generation = 0;
-  let activeRequestId = null, activeTurn = null, requestSequence = 0;
+  let activeRequestId = null, activeTurn = null, requestSequence = 0, stopping = false;
   let codeAction;
   let codeSelection = null;
   let unsubscribeTutorEvents = null;
@@ -533,7 +533,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
   function updateSend() {
     const provider = status?.providers.find(item => item.id === modelPicker.choice.provider);
     const connected = !!provider?.loggedIn;
-    send.disabled = switchingChat || (!busy && !preparing && !connected);
+    send.disabled = stopping || switchingChat || (!busy && !preparing && !connected);
     question.disabled = busy || switchingChat;
     toolButton.hidden = !context?.codeTools;
     toolButton.disabled = busy || preparing || switchingChat;
@@ -544,14 +544,14 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     sessionsButton.disabled = newChatButton.disabled = busy || preparing || switchingChat;
     connect.hidden = !!connected;
     send.classList.toggle('is-stop', busy || preparing);
-    const appearance = preparing ? 'preparing' : busy ? 'busy' : 'ready';
+    const appearance = stopping ? 'stopping' : preparing ? 'preparing' : busy ? 'busy' : 'ready';
     if (sendAppearance !== appearance) {
       sendAppearance = appearance;
       send.replaceChildren(svgIcon(busy || preparing ? 'stop' : 'up'));
-      if (busy || preparing) send.append(el('span', '', preparing ? '저장 중' : '중지'));
+      if (busy || preparing) send.append(el('span', '', stopping ? '중지 중…' : preparing ? '저장 중' : '중지'));
     }
-    send.setAttribute('aria-label', preparing ? '저장 중, 전송 취소' : busy ? '응답 중지' : '보내기');
-    send.title = preparing ? '저장 중인 질문 취소' : busy ? '응답 중지' : '보내기';
+    send.setAttribute('aria-label', stopping ? '응답 중지 중' : preparing ? '저장 중, 전송 취소' : busy ? '응답 중지' : '보내기');
+    send.title = stopping ? '응답 중지 중' : preparing ? '저장 중인 질문 취소' : busy ? '응답 중지' : '보내기';
     modelPicker.setDisabled(busy || preparing || !status);
   }
 
@@ -574,6 +574,8 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     if (!hasConsent()) { showConsent(); return; }
     const version = ++generation;
     busy = false;
+    stopping = false;
+    switchingChat = false;
     status = null;
     updateSend();
     error.textContent = '';
@@ -606,8 +608,10 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
   }
 
   async function refreshPickerStatus() {
+    const version = generation;
     try {
       const info = await api.invoke('ai:tutor-info');
+      if (version !== generation || !context?.allowed) return;
       status = info.status;
       modelPicker.setStatus(status);
       updateSend();
@@ -659,13 +663,19 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     } catch (cause) {
       if (version === generation) {
         const detail = strip(cause.message);
-        if (!activeTurn || detail === 'AI 요청을 취소했습니다.') {
-          activeTurn?.turn.remove();
+        if (!activeTurn) {
           error.textContent = detail;
         } else {
           finishPendingAssistant(activeTurn, '');
-          const failure = el('div', 'aia-error', detail);
-          failure.setAttribute('role', 'alert'); activeTurn.body.append(failure);
+          const failure = createAiFailure(detail);
+          const edit = el('button', 'aia-undo', '질문 다시 편집'); edit.type = 'button';
+          edit.addEventListener('click', () => {
+            if (version !== generation || busy || switchingChat || question.value.trim()) return;
+            question.value = text;
+            paintContext(); question.focus({ preventScroll: true });
+          });
+          failure.append(edit); activeTurn.body.append(failure);
+          scroll();
         }
         paintContext();
       }
@@ -679,6 +689,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
         preparing = false;
         pendingText = '';
         busy = false;
+        stopping = false;
         updateSend();
         if (panel.contains(document.activeElement)) question.focus({ preventScroll: true });
       }
@@ -686,6 +697,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
   }
 
   function cancelAsk() {
+    if (stopping || (!busy && !preparing)) return;
     if (preparing) {
       generation++;
       activeTurn?.pendingUser?.remove();
@@ -702,7 +714,13 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
       question.focus({ preventScroll: true });
       return;
     }
-    return api.invoke('ai:tutor-cancel').catch(showError);
+    const version = generation;
+    stopping = true;
+    updateSend();
+    return api.invoke('ai:tutor-cancel').catch(cause => {
+      if (version !== generation) return;
+      stopping = false; updateSend(); showError(cause);
+    });
   }
 
   function closeSessions() {
@@ -935,6 +953,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     if (same) return;
     const hadContext = !!context;
     context = next;
+    stopping = false;
     // An unsent question belongs to its original problem, never the next one.
     question.value = '';
     switchingChat = false;

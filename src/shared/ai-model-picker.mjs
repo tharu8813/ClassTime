@@ -64,6 +64,8 @@ export function createAiModelPicker({
     choice.loggedIn = provider.loggedIn;
     modelLabel.textContent = provider.loggedIn
       ? choice.modelLabel : `${SHORT[provider.id] || provider.label} · ${aiConnectionLabel(provider, status, choice.model)}`;
+    const readiness = aiConnectionLabel(provider, status, choice.model);
+    button.setAttribute('aria-label', `${choice.modelLabel} · ${readiness} · 모델 선택`);
     button.title = `${choice.modelLabel} · ${aiConnectionLabel(provider, status, choice.model)} · AI·모델 선택`;
     effortLabel.textContent = provider.loggedIn ? choice.effortShort : '';
     button.classList.toggle('needs-connect', !provider.loggedIn);
