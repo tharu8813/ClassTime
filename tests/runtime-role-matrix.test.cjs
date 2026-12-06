@@ -68,3 +68,47 @@ test('teacher, student and preview share the actual batch dispatch, scoring and 
     for (const work of workFolders) await assert.rejects(fs.stat(work), { code: 'ENOENT' });
   }
 });
+
+test('Phase 2 public practice, teacher reference preflight and official regrade use the same batch engine with different authoritative test sets', { timeout: 15000 }, async t => {
+  const { createWorkspace, normalizeWorkspace, resolveSettings } = require('../core/workspace.cjs');
+  const { createDistribution, readDistribution } = require('../core/package-engine.cjs');
+  const { validateReferences } = require('../core/reference-preflight.cjs');
+  const { verifySubmission } = require('../core/gradebook.cjs');
+  const toolchains = await fixture(t);
+  const raw = createWorkspace('공통 채점 통합');
+  raw.lessons = [{ id: 'lesson', title: '수업', settings: { language: 'python', partialCredit: true, passPercent: 100, comparison: 'trim-lines', timeLimitMs: 5000 },
+    problems: [{ id: 'problem', title: '과제', type: 'console', assessmentMode: 'assignment', description: '', points: 10,
+      files: [{ id: 'f', path: 'main.py', content: '# starter', readOnly: false }], referenceCode: { f: '# reference' },
+      tests: [{ id: 'public', type: 'console', weight: 1, required: true, input: 'public', expectedOutput: 'public' },
+        { id: 'private', type: 'console', weight: 1, required: true, officialOnly: true, input: 'private', expectedOutput: 'private' }] }] }];
+  const authority = normalizeWorkspace(raw);
+  const inputs = [];
+  const batch = async options => {
+    if (options.args.includes('-c')) return { exitCode: 0, stdout: '', stderr: '' };
+    const code = await fs.readFile(path.join(options.cwd, 'main.py'), 'utf8');
+    inputs.push([code, options.input]);
+    return { exitCode: 0, stdout: code === '# reference' || options.input === 'public' ? options.input : 'wrong', stderr: '' };
+  };
+  const runners = { judge: options => judge(options, { batch }), runProblem: options => runProblem(options, { batch }) };
+  const report = await validateReferences(authority, { run: options => executeProblem({ ...options, checking: true, toolchains, runners }) });
+  assert.deepEqual(report.issues, []);
+  assert.equal(report.results[0].runs, 2);
+  assert.deepEqual(inputs.splice(0), [['# reference', 'public'], ['# reference', 'private'], ['# reference', 'public'], ['# reference', 'private']]);
+  const distribution = await createDistribution(authority);
+  const { workspace } = await readDistribution(distribution.buffer);
+  const lesson = workspace.lessons[0], problem = lesson.problems[0];
+  const options = { workspace, problem, files: [{ ...problem.files[0], content: '# answer' }], settings: resolveSettings(workspace, lesson, problem), toolchains, checking: true, runners };
+  for (const result of [await executeLearningProblem(options), await executeLearningProblem(options)]) {
+    assert.equal(result.passed, true);
+    assert.equal(result.score, 10);
+    assert.deepEqual(result.details.map(d => d.id), ['public']);
+  }
+  assert.deepEqual(inputs.splice(0), [['# answer', 'public'], ['# answer', 'public']]);
+  const official = await verifySubmission({ id: 'submission', manifest: distribution.manifest, session: { codes: { f: '# answer' }, progress: {} } }, authority,
+    { toolchains, judge: runners.judge });
+  assert.equal(official.status, 'verified');
+  assert.equal(official.score, 5);
+  assert.equal(official.problems[0].result.passed, false);
+  assert.deepEqual(official.problems[0].result.details.map(d => [d.id, d.passed]), [['public', true], ['private', false]]);
+  assert.deepEqual(inputs, [['# answer', 'public'], ['# answer', 'private']]);
+});
