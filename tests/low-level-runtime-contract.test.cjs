@@ -66,3 +66,21 @@ test('Java JUnit harness keeps dependency check and launch arguments', async t =
   };
   assert.equal(await harness.runJavaHarness(junit, prep, () => assert.fail('unexpected ordinary launch')), success);
 });
+
+test('Java method and JUnit harnesses do not launch after canceled compilation', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-harness-cancel-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const method = { type: 'method', className: 'Main', methodName: 'add', arguments: [1, 2], isStatic: true, expected: 3 };
+  const junit = { type: 'junit', className: 'ExampleTest', source: 'class ExampleTest {}' };
+  const prep = { dir, junit: ['junit.jar'], compile: async () => ({ exitCode: 0, canceled: true, stdout: '', stderr: '' }),
+    execute: () => assert.fail('canceled JUnit must not execute') };
+  for (const testCase of [method, junit]) {
+    const result = await harness.runJavaHarness(testCase, prep, () => assert.fail('canceled method must not launch'));
+    assert.equal(result.canceled, true);
+    assert.equal(result.error, undefined);
+  }
+  const controller = new AbortController();
+  controller.abort();
+  const result = await harness.runJavaHarness(method, { signal: controller.signal }, () => assert.fail('pre-canceled harness must not launch'));
+  assert.equal(result.canceled, true);
+});
