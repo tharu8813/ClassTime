@@ -101,7 +101,9 @@ const starters = {
   cpp: { label: 'C++', path: 'main.cpp', helper: 'helper.cpp', content: '#include <iostream>\n\nint main() {\n    return 0;\n}\n' }
 };
 // Test cards the teacher opened (or just added) stay open across re-renders.
-const openTests = new Set();
+const openTests = new Set(), closedTests = new Set();
+let referenceOutputRun = null;
+const testIsOpen = (test, count) => openTests.has(test.id) || (count <= 2 && !closedTests.has(test.id));
 const referenceFor = (problem, file) => Object.hasOwn(problem.referenceCode || {}, file.id) ? problem.referenceCode[file.id] : '';
 // 완성 코드가 없으면 시작 코드를 그대로 보여 주고, 교사가 그 위에서 고친다.
 const referenceSource = (problem, file) => Object.hasOwn(problem.referenceCode || {}, file.id) ? problem.referenceCode[file.id] : file.content;
@@ -123,9 +125,12 @@ function describeTest(test, index) {
   const parts = [`${index + 1}. ${TEST_TYPE[test.type] || test.type}`, `${test.weight}점`];
   if (test.required) parts.push('필수');
   if (test.officialOnly) parts.push('비공개');
-  if (test.type === 'console') parts.push(`입력 ${test.input ? `「${clip(test.input, 18)}」` : '없음'} → ${test.expectedOutput ? `「${clip(test.expectedOutput, 18)}」` : '출력 미입력'}`);
+  if (test.type === 'console') {
+    parts.push(`입력 ${test.input ? `「${clip(test.input, 18)}」` : '없음'} → ${test.compareOutput === false ? '콘솔 출력 비교 안 함' : test.expectedOutput ? `「${clip(test.expectedOutput, 18)}」` : '출력 미입력'}`);
+    if (test.database?.query) parts.push('DB 검사');
+  }
   else if (test.type === 'method') parts.push(`${test.className || '?'}.${test.methodName || '?'}`);
-  else if (test.type === 'gui') parts.push(`${test.steps?.length || 0}단계`);
+  else if (test.type === 'gui') { parts.push(`${test.steps?.length || 0}단계`); if (test.database?.query) parts.push('DB 검사'); }
   return parts.join(' · ');
 }
 // Monaco editors inside JUnit / unittest test cards; every re-render rebuilds the cards.
@@ -1916,7 +1921,11 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       const gradingHost = ide ? testHost : el('section', 'teacher-tests-studio embedded');
       if (!ide) host.append(gradingHost);
       const testsPane = el('div', 'teacher-form teacher-tests reference-tests');
-      if (ide) testsPane.append(action('배점·채점 설정 열기', () => selectCategory('grading'), 'button subtle compact', 'settings'));
+      if (ide) {
+        const shortcuts = el('div', 'row-buttons phase3-test-shortcuts');
+        shortcuts.append(action('배점·채점 설정 열기', () => selectCategory('grading'), 'button subtle compact', 'settings'), action('파일·필수 컨트롤 설정', () => selectCategory('project'), 'button subtle compact', 'file'));
+        testsPane.append(shortcuts);
+      }
       const rememberReference = file => {
         const starter = problem.files.find(item => item.id === file.id);
         const same = !starter || file.content === starter.content;
@@ -2070,10 +2079,13 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           problem.gradingVersion = (problem.gradingVersion || 1) + 1; changed(); render();
         } finally { deferCheck.disabled = false; }
       });
-      const expandAll = action(allTests.every(t => openTests.has(t.id)) ? '모두 접기' : '모두 펼치기', () => {
-        const close = allTests.every(t => openTests.has(t.id));
-        for (const t of allTests) close ? openTests.delete(t.id) : openTests.add(t.id);
-        render();
+      const expandAll = action(allTests.every(t => testIsOpen(t, allTests.length)) ? '모두 접기' : '모두 펼치기', () => {
+        const close = allTests.every(t => testIsOpen(t, allTests.length));
+        for (const t of allTests) {
+          if (close) { openTests.delete(t.id); closedTests.add(t.id); } else { closedTests.delete(t.id); openTests.add(t.id); }
+          const row = testRows.get(t.id); if (row) row.open = !close;
+        }
+        expandAll.textContent = close ? '모두 펼치기' : '모두 접기';
       }, 'button subtle compact');
       expandAll.hidden = !allTests.length;
       // Toolbar: add buttons on the left, fold/unfold on the right; the cards follow.
@@ -2129,12 +2141,16 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       for (const [index, test] of (problem.tests || []).entries()) {
         const box = el('details', 'test-card test-item'), head = el('summary', 'test-item-summary', describeTest(test, index));
         testRows.set(test.id, box);
-        box.open = openTests.has(test.id) || allTests.length <= 2;
-        box.addEventListener('toggle', () => { box.open ? openTests.add(test.id) : openTests.delete(test.id); });
+        box.open = testIsOpen(test, allTests.length);
+        box.addEventListener('toggle', () => {
+          if (box.open) { closedTests.delete(test.id); openTests.add(test.id); } else { openTests.delete(test.id); closedTests.add(test.id); }
+          expandAll.textContent = allTests.every(t => testIsOpen(t, allTests.length)) ? '모두 접기' : '모두 펼치기';
+        });
         // Any edit inside the card refreshes its one-line summary.
         box.addEventListener('input', () => { head.textContent = describeTest(test, index); });
         box.addEventListener('change', () => { head.textContent = describeTest(test, index); });
         const body = el('div', 'test-item-body'), io = el('div', 'test-io');
+        let expectedField;
         box.append(head, body);
         if (test.type === 'console') body.append(io);
         if (test.type === 'gui') { body.append(el('h4', '', '화면 테스트')); body.classList.add('gui-scenario-host'); renderGuiScenarioEditor(body, test, { changed: () => { problem.gradingVersion++; changed(); }, language: problemLanguage, usesDb, problem }); }
@@ -2156,7 +2172,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           }
           const multi = test.type === 'console';
           const f = labeled(title, test[key], multi); f.input.addEventListener('input', () => { test[key] = f.input.value; problem.gradingVersion++; changed(); });
-          if (multi) { f.input.spellcheck = false; f.input.classList?.add('code-input'); f.input.rows = 4; io.append(f.wrap); } else body.append(f.wrap);
+          if (multi) { f.input.spellcheck = false; f.input.classList?.add('code-input'); f.input.rows = 4; io.append(f.wrap); if (key === 'expectedOutput') expectedField = f.input; } else body.append(f.wrap);
         }
         // C5: DB state check after the student's program ran (external-IDE DB problems).
         if (test.type === 'console' && usesDb) {
@@ -2175,32 +2191,78 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
             problem.gradingVersion++; changed();
           };
           query.input.addEventListener('input', sync); expected.input.addEventListener('input', sync);
-          body.append(compareOutput.wrap, query.wrap, expected.wrap);
+          const database = el('section', 'phase3-test-db');
+          database.append(el('h4', '', 'DB 상태 검사'), el('p', 'small-muted', '프로그램 실행 후 SELECT 결과를 기대 결과와 비교합니다. 콘솔 출력 비교는 별도로 설정할 수 있습니다.'), compareOutput.wrap, query.wrap, expected.wrap);
+          body.append(database);
         }
-        if (test.type === 'console') body.append(action('완성 코드로 실행해 예상 출력 채우기', async () => {
-          if (test.compareOutput === false) { toast('출력 비교를 켠 뒤 예상 출력을 채우세요.', 'info'); return; }
-          if (!problem.files.length) { toast('소스 파일을 먼저 추가하세요.', 'error'); return; }
-          const input = test.input || '', expected = test.expectedOutput, session = generation;
+        if (test.type === 'console') {
+          const preview = el('section', 'phase3-output-preview');
+          const report = el('p', 'small-muted phase3-output-status', '완성 코드를 실행하면 실제 출력을 확인할 수 있습니다.');
+          report.setAttribute('role', 'status');
+          const comparison = el('div', 'phase3-output-comparison'); comparison.hidden = true;
+          const expectedSnapshot = el('pre', 'phase3-output-value'), actualOutput = el('pre', 'phase3-output-value');
+          const expectedBox = el('div'), actualBox = el('div');
+          expectedBox.append(el('h4', '', '실행 당시 예상 출력'), expectedSnapshot);
+          actualBox.append(el('h4', '', '실제 출력'), actualOutput);
+          comparison.append(expectedBox, actualBox);
+          let snapshot = null;
           const executionConfig = () => JSON.stringify([w.settings, lesson.settings, problem.settings, problem.files, problem.referenceCode, problem.externalIde, problem.libraryIds, w.libraries, problem.nugetPackages]);
-          const code = executionConfig();
-          const stillCurrent = () => session === generation && state.workspace === w && w.lessons.includes(lesson) &&
-            lesson.problems.includes(problem) && problem.tests.includes(test) && test.input === input &&
-            test.expectedOutput === expected && test.compareOutput !== false && executionConfig() === code;
-          await flushWorkspace();
-          if (!stillCurrent()) return;
-          const result = await api.invoke('workspace:execute', { workspaceId: w.id, revision: state.revision, lessonId: lesson.id, problemId: problem.id, mode: 'run-reference', input });
-          if (result.error || result.stage === 'compile' || result.timedOut || result.canceled || result.overflow || result.memoryLimited || result.exitCode !== 0) {
-            toast(`완성 코드를 실행하지 못했습니다. 테스트 탭에서 확인하세요.\n${clip(result.error || result.stderr || (result.timedOut ? '시간 제한 초과' : `종료 코드 ${result.exitCode}`), 200)}`, 'error'); return;
-          }
-          if (typeof result.stdout !== 'string') { toast('완성 코드의 콘솔 출력을 읽지 못했습니다.', 'error'); return; }
-          if (result.stdout.length > 10000) { toast('예상 출력은 10,000자 이하여야 합니다.', 'error'); return; }
-          if (!stillCurrent()) return;
-          if (test.expectedOutput && test.expectedOutput !== result.stdout && !await confirmAction('예상 출력을 실행 결과로 바꿀까요?', '예상 출력 바꾸기', {
-            detail: `현재 예상 출력\n${clip(test.expectedOutput, 120)}\n\n새 실행 결과\n${clip(result.stdout, 120)}` })) return;
-          if (!stillCurrent()) return;
-          test.expectedOutput = result.stdout || ''; problem.gradingVersion = (problem.gradingVersion || 1) + 1; openTests.add(test.id); changed(); render();
-          toast('실행 결과로 예상 출력을 채웠습니다.', 'success');
-        }, 'button subtle compact', 'play'));
+          const current = saved => !!saved && active() && generation === saved.session && testRows.get(test.id) === box &&
+            problem.tests.includes(test) && test.input === saved.input && test.expectedOutput === saved.expected &&
+            test.compareOutput !== false && executionConfig() === saved.code && readinessEpoch === saved.epoch;
+          const display = text => text === '' ? '(빈 출력)' : text;
+          const apply = async () => {
+            const saved = snapshot;
+            if (!current(saved)) { report.textContent = '편집 내용이 달라졌습니다. 완성 코드를 다시 실행하세요.'; applyButton.disabled = true; return; }
+            if (saved.stdout.length > 10000) { report.textContent = '예상 출력은 10,000자 이하여야 합니다.'; return; }
+            if (test.expectedOutput && test.expectedOutput !== saved.stdout && !await confirmAction('예상 출력을 실행 결과로 바꿀까요?', '예상 출력 바꾸기', {
+              detail: `현재 예상 출력\n${clip(test.expectedOutput, 120)}\n\n새 실행 결과\n${clip(saved.stdout, 120)}` })) return;
+            if (!current(saved)) { report.textContent = '편집 내용이 달라졌습니다. 완성 코드를 다시 실행하세요.'; applyButton.disabled = true; return; }
+            test.expectedOutput = saved.stdout; expectedField.value = saved.stdout;
+            problem.gradingVersion = (problem.gradingVersion || 1) + 1;
+            head.textContent = describeTest(test, index); changed();
+            report.textContent = '실제 출력을 예상 출력으로 반영했습니다. 공식 채점 결과는 완성 코드 채점으로 확인하세요.';
+            applyButton.disabled = true; snapshot = null;
+            toast('실행 결과로 예상 출력을 채웠습니다.', 'success');
+          };
+          const execute = async fill => {
+            if (referenceOutputRun || running || teacherRun?.running) { report.textContent = '다른 실행이 끝난 뒤 다시 시도하세요.'; return; }
+            if (test.compareOutput === false) { report.textContent = '출력 비교를 켠 뒤 실행하세요.'; return; }
+            if (!problem.files.length) { report.textContent = '소스 파일을 먼저 추가하세요.'; return; }
+            const saved = { input: test.input, expected: test.expectedOutput, session: generation, code: executionConfig(), epoch: readinessEpoch };
+            const token = {}; referenceOutputRun = token; running = true;
+            snapshot = null; comparison.hidden = true;
+            applyButton.disabled = runButton.disabled = fillButton.disabled = true;
+            report.textContent = '완성 코드 실행 중…'; ide?.refreshCommandAvailability?.();
+            try {
+              await flushWorkspace();
+              if (!current(saved)) { report.textContent = '편집 내용이 달라졌습니다. 다시 실행하세요.'; return; }
+              const result = await api.invoke('workspace:execute', { workspaceId: w.id, revision: state.revision, lessonId: lesson.id, problemId: problem.id, mode: 'run-reference', input: saved.input || '' });
+              if (!current(saved)) { report.textContent = '실행 중 편집 내용이 달라졌습니다. 다시 실행하세요.'; return; }
+              if (result.error || result.stage === 'compile' || result.timedOut || result.canceled || result.overflow || result.memoryLimited || result.exitCode !== 0) {
+                report.textContent = `완성 코드 실행 실패 · ${clip(result.error || result.stderr || (result.timedOut ? '시간 제한 초과' : result.canceled ? '실행 취소' : `종료 코드 ${result.exitCode}`), 300)}`;
+                return;
+              }
+              if (typeof result.stdout !== 'string') { report.textContent = '완성 코드의 콘솔 출력을 읽지 못했습니다.'; return; }
+              const stdout = result.stdout;
+              expectedSnapshot.textContent = display(saved.expected ?? '');
+              actualOutput.textContent = display(stdout.slice(0, 10000)) + (stdout.length > 10000 ? '\n… (10,000자 이후 생략)' : '');
+              comparison.hidden = false;
+              report.textContent = stdout.length > 10000 ? '출력 길이 초과 · 예상 출력으로 반영할 수 없습니다.' :
+                (stdout === (saved.expected ?? '') ? '실행 당시 원문 일치' : '실행 당시 원문 차이 있음') + ' · 공식 채점은 설정된 출력 비교 방식을 따릅니다.';
+              if (stdout.length <= 10000) { snapshot = { ...saved, stdout }; applyButton.disabled = false; if (fill) await apply(); }
+            } catch (error) { report.textContent = '실행 요청 실패 · ' + clip(error?.message || error, 300); }
+            finally {
+              if (referenceOutputRun === token) referenceOutputRun = null;
+              running = false; runButton.disabled = fillButton.disabled = false; ide?.refreshCommandAvailability?.();
+            }
+          };
+          const runButton = action('완성 코드 실행 · 출력 확인', () => execute(false), 'button subtle compact', 'play');
+          const fillButton = action('완성 코드로 실행해 예상 출력 채우기', () => execute(true), 'button subtle compact', 'play');
+          const applyButton = action('실제 출력을 예상 출력으로 반영', apply, 'button subtle compact'); applyButton.disabled = true;
+          const commands = el('div', 'row-buttons phase3-output-actions'); commands.append(runButton, fillButton, applyButton);
+          preview.append(commands, report, comparison); body.append(preview);
+        }
         if (test.type === 'method') {
           for (const [key, title] of [['arguments', '인수 (JSON 배열)'], ['expected', '기대 반환값 (JSON)']]) {
             const f = labeled(title, JSON.stringify(test[key]), true); f.input.addEventListener('change', () => {

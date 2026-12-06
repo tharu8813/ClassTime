@@ -31,3 +31,12 @@
 .phase3-authoring-workflow { align-items: center; gap: 4px; flex-shrink: 0; }
 .phase3-authoring-workflow .authoring-category-tab { min-height: 32px; white-space: normal; }
 .phase3-authoring-workflow .authoring-category-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Round 2: per-test reference output, without changing the common IDE or grading engine. */
+.phase3-output-preview, .phase3-test-db { display: grid; gap: 8px; min-width: 0; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius); }
+.phase3-output-preview h4, .phase3-test-db h4, .phase3-test-db p, .phase3-output-status { margin: 0; }
+.phase3-output-actions, .phase3-test-shortcuts { flex-wrap: wrap; }
+.phase3-output-comparison { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); gap: 8px; }
+.phase3-output-comparison[hidden] { display: none; }
+.phase3-output-comparison > div { min-width: 0; }
+.phase3-output-value { margin: 4px 0 0; padding: 8px; max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg-deep); border: 1px solid var(--border); border-radius: var(--radius); }
