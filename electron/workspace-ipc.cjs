@@ -10,6 +10,7 @@ const portableBackup = require('../core/portable-workspace-backup.cjs');
 const { cloneWorkspace } = require('../core/workspace-clone.cjs');
 const { createIncrementalBackup, restoreIncrementalBackup } = require('../core/incremental-workspace-backup.cjs');
 const { WorkspaceEditLocks } = require('../core/workspace-edit-lock.cjs');
+const { passwordRecord, verifyPassword, changeWorkspacePassword } = require('../core/workspace-password.cjs');
 const classtimeFile = require('../core/classtime-file.cjs');
 const { resolveSettings, isInternalSwing } = require('../core/workspace.cjs');
 const { isQuiz, quizIssue } = require('../core/quiz.cjs');
@@ -71,7 +72,7 @@ function publicationIssues(workspace) {
   return issues;
 }
 
-function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), userData = null, runners = { runProblem, judge }, externalIde = null, dbService = null, shell = null, keyring = null) {
+function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), userData = null, runners = { runProblem, judge }, externalIde = null, dbService = null, shell = null, keyring = null, promptPassword = null) {
   let filename = null, lastBackup = 0;
   const editLocks = new WorkspaceEditLocks();
   const recentFile = userData ? require('node:path').join(userData, 'recent-workspaces.json') : null;
@@ -150,22 +151,47 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     if (result.canceled || !result.filePaths[0]) return null;
     return openPath(result.filePaths[0]);
   }
+  let opening = false;
   async function openPath(target) {
-    const acquired = editLocks.acquire(target);
+    if (opening) throw new Error('다른 워크스페이스 열기가 진행 중입니다.');
+    opening = true;
+    let acquired;
     try {
+      acquired = editLocks.acquire(target);
       const saved = await openTeacherWorkspace(acquired.target);
+      const record = passwordRecord(acquired.target);
+      if (record) {
+        if (!promptPassword) throw new Error('교사 비밀번호 확인 기능을 사용할 수 없습니다.');
+        const password = await promptPassword();
+        if (password === null) { if (acquired.fresh) editLocks.release(acquired.target); return null; }
+        if (!await verifyPassword(record, password)) throw new Error('교사 비밀번호가 맞지 않습니다. 파일을 다시 선택하세요.');
+        if (passwordRecord(acquired.target) !== record) throw new Error('비밀번호 보호 설정이 변경되었습니다. 다시 열어 주세요.');
+      }
       editLocks.assertOwned(acquired.target);
       filename = acquired.target;
       // A legacy recovery key is upgraded when the OS protected store is available.
       if (keyring) { try { updateWorkspace(filename, store => store.protectRecoveryKey(), { keyring }); } catch {} }
       lastBackup = 0; return remember(saved);
     } catch (error) {
-      if (acquired.fresh) editLocks.release(acquired.target);
+      if (acquired?.fresh) editLocks.release(acquired.target);
       throw error;
-    }
+    } finally { opening = false; }
   }
   ipcMain.handle('workspace:open', () => chooseWorkspace());
   const requireFile = () => { if (!filename) throw new Error('워크스페이스를 먼저 열어 주세요.'); return editLocks.assertOwned(filename); };
+  ipcMain.handle('workspace:password-status', () => ({ enabled: !!passwordRecord(requireFile()) }));
+  let changingPassword = false;
+  ipcMain.handle('workspace:password-change', async (_event, payload) => {
+    if (changingPassword || opening) throw new Error('비밀번호 또는 워크스페이스 열기 작업이 진행 중입니다.');
+    const source = requireFile();
+    if (openWorkspace(source).workspace.id !== payload?.workspaceId) throw new Error('워크스페이스가 바뀌었습니다.');
+    changingPassword = true;
+    try {
+      return { enabled: await changeWorkspacePassword(source, payload, () => {
+        if (requireFile() !== source) throw new Error('워크스페이스가 바뀌었습니다.');
+      }) };
+    } finally { changingPassword = false; }
+  });
   const clientSaveReason = value => ['manual', 'autosave', 'ai-checkpoint', 'ai-change'].includes(value) ? value : 'save';
   ipcMain.handle('workspace:save', (_event, p) => maintain(updateWorkspace(requireFile(), store => store.save(p?.workspace, p?.revision, clientSaveReason(p?.reason)))));
   ipcMain.handle('workspace:history', () => {

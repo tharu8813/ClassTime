@@ -411,7 +411,8 @@ async function registerHandlers() {
       return chooseSave('classresult', `${safe}_제출.classresult`, result);
     });
   } else {
-    workspaceApi = require('./workspace-ipc.cjs').registerWorkspaceHandlers(ipcMain, fileDialogs, getToolchains, app.getPath('userData'), undefined, externalIde, dbService, require('electron').shell, keyring);
+    const promptPassword = require('./workspace-password-prompt.cjs').createWorkspacePasswordPrompt({ BrowserWindow, ipcMain, getParent: () => mainWindow });
+    workspaceApi = require('./workspace-ipc.cjs').registerWorkspaceHandlers(ipcMain, fileDialogs, getToolchains, app.getPath('userData'), undefined, externalIde, dbService, require('electron').shell, keyring, promptPassword);
     const gradebook = require('./gradebook-ipc.cjs').registerGradebookHandlers(ipcMain, fileDialogs, workspaceApi, getToolchains, dbService, keyring, app.getPath('userData'));
     async function importDroppedResults(event, targets, workspace = null) {
       try {

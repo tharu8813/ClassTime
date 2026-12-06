@@ -14,6 +14,7 @@ import { isQuiz, newQuiz, renderQuizEditor, QUIZ_LABEL, problemFormat } from './
 import { updateTabs, bindTabKeys } from './shared/ide-shell.mjs';
 import { mountSaveHistory } from './shared/save-history.mjs';
 import { requestBackupPassword } from './shared/portable-backup-dialog.mjs';
+import { formDialog } from './shared/student-auth.mjs';
 import { renderAiAuthoring } from './shared/ai-authoring.mjs';
 import { mountMarkdownEditor } from './shared/markdown-editor.mjs';
 import { chooseNugetPackage } from './shared/nuget-browser.mjs';
@@ -910,6 +911,25 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       const result = await api.invoke('workspace:backup-incremental');
       if (result) toast(`증분 백업 완료 · 재사용 ${result.reusedBlocks}/${result.blocks} 블록 · 추가 ${Math.ceil(result.newBytes / 1024)}KiB`, 'success');
     };
+    const changePassword = async (remove = false) => {
+      await flushWorkspace();
+      const workspaceId = state.workspace.id;
+      const { enabled } = await api.invoke('workspace:password-status');
+      if (remove && !enabled) { toast('현재 교사 비밀번호 보호가 설정되어 있지 않습니다.'); return; }
+      const field = (key, label, autocomplete) => ({ key, label, autocomplete, type: 'password', maxLength: 128 });
+      const groups = [];
+      if (enabled) groups.push([field('currentPassword', '현재 교사 비밀번호', 'current-password')]);
+      if (!remove) groups.push([field('nextPassword', '새 교사 비밀번호 (12~128자)', 'new-password')], [field('confirm', '비밀번호 확인', 'new-password')]);
+      const result = await formDialog({
+        title: remove ? '교사 비밀번호 보호 해제' : '교사 비밀번호 설정·변경',
+        lead: '호환 ClassTime Editor에서 다시 열 때 비밀번호를 요구합니다. 원본 DB·일반 백업은 암호화되지 않으므로 Windows 계정과 저장 폴더도 보호하세요.',
+        notes: ['기존 백업은 이전 보호 설정을 유지합니다. 비밀번호를 잊으면 앱에서 열 수 없습니다.'],
+        groups, submitLabel: remove ? '보호 해제' : '비밀번호 저장',
+        validate: values => remove ? null : values.nextPassword.length < 12 ? { field: 'nextPassword', message: '12자 이상으로 설정하세요.' } : values.confirm !== values.nextPassword ? { field: 'confirm', message: '비밀번호가 일치하지 않습니다.' } : null,
+        submit: ({ currentPassword, nextPassword }) => api.invoke('workspace:password-change', { workspaceId, currentPassword, nextPassword, remove })
+      });
+      if (result) toast(result.enabled ? '교사 비밀번호 보호를 설정했습니다.' : '교사 비밀번호 보호를 해제했습니다.', 'success');
+    };
     const cloneCurrent = () => withWorkspaceSwitch(async () => {
       if (!state) return;
       if (!await confirmAction('현재 수업을 새 워크스페이스로 복제할까요?', '복제 파일 저장 위치 선택', {
@@ -1208,6 +1228,8 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           { label: '암호화 백업 복원', run: restoreEncrypted },
           { label: '증분 백업 만들기…', run: backupIncremental },
           { label: '최신 증분 백업 복원…', run: restoreIncremental },
+          { label: '교사 비밀번호 설정·변경…', run: () => changePassword() },
+          { label: '교사 비밀번호 보호 해제…', run: () => changePassword(true) },
           { label: '수업만 복제…', run: cloneCurrent },
           { label: '기존 수업 이관', run: importLegacy },
           { separator: true },

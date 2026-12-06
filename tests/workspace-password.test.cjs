@@ -1,0 +1,52 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { registerWorkspaceHandlers } = require('../electron/workspace-ipc.cjs');
+const { passwordRecord, verifyPassword } = require('../core/workspace-password.cjs');
+test('선택형 교사 비밀번호: 설정·취소·오답·재열기·변경·해제', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-teacher-password-'));
+  const target = path.join(dir, 'teacher.classworkspace');
+  let answer = null;
+  function instance() {
+    const handlers = new Map();
+    const api = registerWorkspaceHandlers({ handle: (channel, handler) => handlers.set(channel, handler) }, {
+      showSaveDialog: async () => ({ canceled: false, filePath: target }),
+      showOpenDialog: async () => ({ canceled: false, filePaths: [target] })
+    }, undefined, null, undefined, null, null, null, null, async () => answer);
+    return { api, invoke: (name, payload) => handlers.get(name)(null, payload) };
+  }
+  const a = instance(), b = instance();
+  t.after(async () => { a.api.close(); b.api.close(); await fs.rm(dir, { recursive: true, force: true }); });
+  const saved = await a.invoke('workspace:create');
+  const workspaceId = saved.workspace.id;
+  assert.deepEqual(a.invoke('workspace:password-status'), { enabled: false });
+  await assert.rejects(a.invoke('workspace:password-change', { workspaceId, nextPassword: 'short' }), /12~128/);
+  const old = 'correct long passphrase', next = 'a different long passphrase';
+  assert.deepEqual(await a.invoke('workspace:password-change', { workspaceId, nextPassword: old }), { enabled: true });
+  const record = passwordRecord(target);
+  assert.ok(record && !record.includes(old));
+  assert.equal(await verifyPassword(record, old), true);
+  a.api.close();
+  assert.equal(await b.invoke('workspace:open'), null);
+  assert.equal(b.api.hasOpenWorkspace(), false);
+  answer = 'wrong long passphrase';
+  await assert.rejects(b.invoke('workspace:open'), /비밀번호가 맞지/);
+  assert.equal(b.api.hasOpenWorkspace(), false);
+  answer = old;
+  assert.equal((await b.invoke('workspace:open')).workspace.id, workspaceId);
+  await assert.rejects(b.invoke('workspace:password-change', { workspaceId, currentPassword: 'wrong long passphrase', remove: true }), /맞지/);
+  assert.deepEqual(await b.invoke('workspace:password-change', { workspaceId, currentPassword: old, nextPassword: next }), { enabled: true });
+  b.api.close();
+  answer = old;
+  await assert.rejects(a.invoke('workspace:open'), /맞지/);
+  answer = next;
+  assert.equal((await a.invoke('workspace:open')).workspace.id, workspaceId);
+  assert.deepEqual(await a.invoke('workspace:password-change', { workspaceId, currentPassword: next, remove: true }), { enabled: false });
+  a.api.close();
+  answer = null;
+  assert.equal((await b.invoke('workspace:open')).workspace.id, workspaceId);
+  assert.equal(passwordRecord(target), null);
+});
