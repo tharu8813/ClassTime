@@ -11,10 +11,11 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { createDbClient } = require('../core/db/connection.cjs');
-const { inspectSchema, provisionDatabase, databaseExists } = require('../core/db/provision.cjs');
+const { inspectSchema, provisionDatabase, databaseExists, assertProblemDatabase } = require('../core/db/provision.cjs');
 const { exploreDatabase, readTable, runConsole } = require('../core/db/console.cjs');
 const { readWorkbook } = require('../core/db/xlsx.cjs');
 const { writeAtomic } = require('../core/atomic-file.cjs');
+const { withDatabaseOperation } = require('../core/db/operation-lock.cjs');
 const { SESSION_DB, withSessionDatabase, recoverSessionDatabase } = require('../core/db/grading-session.cjs');
 const { createSessionJournal } = require('../core/db/session-journal.cjs');
 const { validateDatabaseReference, captureDatabaseEnvironment } = require('../core/db/grading-preflight.cjs');
@@ -67,7 +68,7 @@ function createDbService({ userData, dialog, client = createDbClient(), log = ()
 
   /** The local registry cannot prove the current server DB is the one previously created. */
   async function provision({ engine, name, schema, structure, data }, token = null) {
-    return withDbLease(engine, name, token, () => provisionUnlocked({ engine, name, schema, structure, data }, token));
+    return withDbLease(engine, name, token, () => withDatabaseOperation(client,engine,() => provisionUnlocked({ engine, name, schema, structure, data }, token)));
   }
 
   async function provisionUnlocked({ engine, name, schema, structure, data }, token) {
@@ -95,6 +96,7 @@ function createDbService({ userData, dialog, client = createDbClient(), log = ()
   function forProblem(definition, token = null) {
     const engine = engineOf(definition?.engine), database = String(definition?.name || '');
     if (!database) throw new Error('이 문제에는 DB 이름이 없습니다. 교사에게 문의하세요.');
+    assertProblemDatabase(engine,database);
     const ready = !!definition.structure?.tables?.length;
     const notReady = () => { throw new Error('교사가 이 문제의 DB 정의(구조 확인)를 아직 마치지 않았습니다.'); };
     const guarded = task => withDbLease(engine, database, token, task);
@@ -112,15 +114,15 @@ function createDbService({ userData, dialog, client = createDbClient(), log = ()
       evidence: () => captureDatabaseEnvironment(client, definition),
       ...(!token ? { withGradingLease: (task, { isolated = true } = {}) => {
         if (isolated && database === SESSION_DB) {
-          return withSessionDatabase(client, definition, session => task({
+          return withDatabaseOperation(client,engine,()=>withSessionDatabase(client, definition, session => task({
             engine, sessionDatabaseName: session.name, reset: session.reset,
             async check(sql) {
               if (!(await session.verify())) return { ok: false, message: '임시 DB 소유권 확인 실패' };
               return checkDatabase(session.name, sql);
             }
-          }), { log, journal });
+          }), { log, journal }));
         }
-        return guarded(owner => task(forProblem(definition, owner)));
+        return guarded(owner => withDatabaseOperation(client,engine,()=>task(forProblem(definition, owner))));
       } } : {}),
       async status() {
         try { return { engine, name: database, ready, ...(await guarded(() => exploreDatabase(client, { engine, database, schema: definition.schema || '' }))) }; }
@@ -137,10 +139,10 @@ function createDbService({ userData, dialog, client = createDbClient(), log = ()
           return await guarded(() => checkDatabase(database, sql));
         } catch (error) { return { ok: false, message: connectionHelp(engine, error) }; }
       },
-      query: script => exclusive(() => guarded(async () => {
+      query: script => exclusive(() => guarded(() => withDatabaseOperation(client,engine,async () => {
         if (!(await databaseExists(client, engine, database))) return { ok: false, items: [], error: { line: null, message: `"${database}" DB가 아직 없습니다. 먼저 [DB 만들기]를 누르세요.` } };
         return runConsole(client, { engine, database, script: String(script ?? '') });
-      })).catch(error => {
+      }))).catch(error => {
         if (/진행 중/.test(error.message)) throw error;
         return { ok: false, items: [], error: { line: null, message: connectionHelp(engine, error) } };
       })
@@ -152,12 +154,12 @@ function createDbService({ userData, dialog, client = createDbClient(), log = ()
       if (typeof name !== 'string' || !/^ct_grade_[a-f0-9]{32}$/.test(name)) throw new Error('복구 기록 이름 오류');
       const entry = await journal.read(name);
       if (!entry) return { status:'invalid' };
-      return withDbLease(entry.engine, name, null, () => recoverSessionDatabase(client, journal, name, async ({ name, engine }) => {
+      return withDbLease(entry.engine, name, null, () => withDatabaseOperation(client,entry.engine,()=>recoverSessionDatabase(client, journal, name, async ({ name, engine }) => {
         const answer = await dialog.showMessageBox({ type:'warning', buttons:['정리','취소'], defaultId:1, cancelId:1,
           message:`${LABEL[engine]}의 종료된 임시 채점 DB ${name}을(를) 정리할까요?`,
           detail:'저장된 소유권 해시와 현재 DB의 소유권 기록, 서버 정보가 일치합니다. 정리하면 해당 임시 DB 데이터가 삭제됩니다. 최종 확인을 다시 수행합니다.' });
         return answer.response === 0;
-      }));
+      })));
     });
   }
   const preflight = (definition, options) => exclusive(() => validateDatabaseReference(client, definition, options));

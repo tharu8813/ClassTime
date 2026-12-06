@@ -390,3 +390,30 @@ test('기본 평가는 서명 일치만으로 성적 반영, 본인 확인은 �
  const relaxed=await verifySubmission(submission,authority,{judge});
  book.recordVerification(submission.id,relaxed);assert.equal(book.records()[0].official,true);
 });
+test('외부 DB 채점 준비 오류는 제출 전체를 중단하지 않고 해당 문제만 검증 대기로 유지',async()=>{
+  const {authority,imported}=fixture();
+  const lesson=authority.lessons[0],problem=lesson.problems[0];
+  problem.externalIde={enabled:true,database:{engine:'mysql',name:'school'}};
+  lesson.problems.push({...structuredClone(problem),id:'next',externalIde:{enabled:false},files:[{id:'other',path:'Main.java',content:'starter',readOnly:false}]});
+  imported.session.codes.other='changed';
+  let checked=0;
+  const result=await verifySubmission({...imported,id:imported.manifest.id},authority,{
+    databaseFor:()=>{throw Error('DB 보호 준비 실패');},
+    judgeExternal:()=>{throw Error('must not run');},
+    judge:async()=>{checked++;return {passed:true,available:true,score:20,details:[]};}
+  });
+  assert.equal(checked,1);
+  assert.equal(result.status,'unavailable');assert.equal(result.score,null);
+  assert.equal(result.problems[0].error,'DB 보호 준비 실패');
+  assert.equal(result.problems[1].score,20);
+});
+test('공식 채점 실행 취소 또는 호스트 종료 결과는 확정 점수로 기록하지 않음',async()=>{
+  const {authority,imported}=fixture();
+  for(const detail of [{canceled:true},{ownerExited:true}]){
+    const result=await verifySubmission({...imported,id:imported.manifest.id},authority,{
+      judge:async()=>({available:true,score:0,details:[detail]})
+    });
+    assert.equal(result.score,null);assert.equal(result.status,'unavailable');
+  }
+});
+

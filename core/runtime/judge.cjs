@@ -3,6 +3,7 @@ const { judgeJava, runJava } = require('../java-engine.cjs');
 const { scoreTests } = require('./grading-rules.cjs');
 const { DEFAULT_SETTINGS, isInternalSwing, validSourcePath } = require('../workspace.cjs');
 const { runInSandbox } = require('../windows-sandbox.cjs');
+const { assertOfficialRuntime } = require('../official-security.cjs');
 const { judgeBatch, runBatch } = require('./batch-adapter.cjs');
 
 const { supportsLanguage: supportsGrading, supportsBatchTest } = require('./language-contract.cjs');
@@ -21,6 +22,7 @@ async function judgeInternalSwing(options, tests, { visible = false, judgeGui = 
 async function judge(options, { batch = runInSandbox, judgeGui } = {}) {
   const { problem, tests } = options, language = options.settings?.language ?? 'java';
   if (!supportsGrading(language)) throw new Error('ClassTime 채점은 Java·Python·C#·C·C++를 지원합니다.');
+  if (tests.length) assertOfficialRuntime(options.toolchains, language);
   if (isInternalSwing(problem, language) && tests.length) return judgeInternalSwing(options, tests, { judgeGui });
   if (!tests.every(test => supportsBatchTest(language, test.type))) throw new Error('문제 언어에서 지원하는 테스트 유형을 사용하세요.');
   if (!tests.length) return scoreTests(problem, [], [], { ...DEFAULT_SETTINGS, ...options.settings });

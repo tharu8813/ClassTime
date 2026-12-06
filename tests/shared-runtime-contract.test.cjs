@@ -30,7 +30,7 @@ test('weighted scores, required tests, empty tests, and infrastructure retain se
 
 test('zero exit status cannot mask timeout, cancellation, or resource limit', () => {
   assert.equal(succeeded({ exitCode: 0 }), true);
-  for (const flag of ['timedOut', 'overflow', 'canceled', 'cpuLimited', 'memoryLimited']) {
+  for (const flag of ['timedOut', 'overflow', 'canceled', 'cpuLimited', 'memoryLimited', 'ownerExited']) {
     assert.equal(succeeded({ exitCode: 0, [flag]: true }), false, flag);
   }
   assert.equal(succeeded({ exitCode: 0, error: 'failure' }), false);
@@ -82,6 +82,7 @@ test('interactive termination reasons distinguish limits from normal program exi
   assert.equal(describeExit({ overflow: true }).reason, 'output-limit');
   assert.equal(describeExit({ cpuLimited: true, timedOut: true }).reason, 'cpu-limit');
   assert.equal(describeExit({ memoryLimited: true }).reason, 'memory-limit');
+  assert.equal(describeExit({ ownerExited: true }).reason, 'error');
   assert.equal(describeExit({ canceled: true }, 'idle-timeout').reason, 'idle-timeout');
   assert.deepEqual(describeExit({ error: 'runner failed' }), { reason: 'error', message: 'runner failed' });
 });

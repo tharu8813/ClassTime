@@ -119,7 +119,7 @@ test('구조 확인·DB 만들기는 오류 줄을 알려 주고 실패하면 �
   }, query: async () => ({ ok: true, results: [] }) };
   const failed = await inspectSchema(fake, { engine: 'mssql', schema: 'CREATE TABLE a (x INT)\nGO\n\nCREATE TABLE b (\n y INTT\n)' });
   assert.deepEqual(failed.errors, [{ line: 5, message: 'bad type' }], 'GO 뒤 문장의 시작 줄 4 + 오류 줄 2 - 1');
-  assert.match(calls.at(-1).statements[0], /DROP DATABASE \[classtime_check_[0-9a-f]{8}\]/, '확인용 DB는 항상 지운다');
+  assert.match(calls.at(-1).statements[0], /DROP DATABASE \[classtime_check_[0-9a-f]{24}\]/, '확인용 DB는 항상 지운다');
   const unsafe = await inspectSchema(fake, { engine: 'mysql', schema: 'DROP DATABASE x' });
   assert.equal(unsafe.ok, false); assert.equal(calls.filter(c => /classtime_check/.test(c.statements.join())).length, 2, '허용되지 않는 쿼리는 서버에 보내지 않는다');
   const invalid = await provisionDatabase(fake, { engine: 'mysql', name: 'db1', schema: 'CREATE TABLE 학과 (x INT)', structure: STRUCTURE, data: { 학과: [['C1', '']] } });
@@ -184,7 +184,7 @@ test('DB 만들기 IPC: 같은 이름 DB는 등록 기록과 무관하게 확인
 
 // Real servers on this PC: MSSQL through Windows authentication, MySQL with the competition
 // account. Skipped when a server is missing or the account does not match (e.g. CI).
-test('수업 패키지(.classtime)에 담은 DB 정의로 이 PC의 MySQL·SQL Server에 같은 DB가 다시 만들어진다', { skip: process.platform !== 'win32', timeout: 180_000 }, async t => {
+test('수업 패키지(.classtime)에 담은 DB 정의로 이 PC의 MySQL·SQL Server에 같은 DB가 다시 만들어진다', { skip: process.env.CLASSTIME_CI_NO_LOCAL_DB === '1' || process.platform !== 'win32', timeout: 180_000 }, async t => {
   const { createDbClient } = require('../core/db/connection.cjs');
   const { dropDatabase } = require('../core/db/provision.cjs');
   const { createDistribution, readDistribution } = require('../core/package-engine.cjs');

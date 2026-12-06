@@ -371,7 +371,7 @@ test('phase 6: AI service pins resolved identity and suppresses responses after 
   const seen = [], drafts = [];
   let release;
   const service = createAiService({ userData: dir, role: 'student', owner: () => who,
-    cliTools: { isInstalled: () => true },
+    cliTools: { isInstalled: () => true }, confirmCli: async () => true,
     complete: async request => {
       seen.push(request);
       await new Promise(resolve => { release = resolve; });
@@ -382,6 +382,9 @@ test('phase 6: AI service pins resolved identity and suppresses responses after 
   const target = service.resolve({ provider: 'codex-cli' });
   const work = service.run(target, { system: 'test', messages: [], onText: text => drafts.push(text),
     provider: 'openai', model: 'other-model', apiKey: 'injected', baseURL: 'https://example.invalid' });
+  // Native approval is asynchronous even in the test seam.
+  for(let i=0;i<100&&!release;i++)await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(typeof release,'function');
   assert.equal(seen[0].provider, 'codex-cli');
   assert.equal(seen[0].model, target.model);
   assert.equal(Object.hasOwn(seen[0], 'apiKey'), false);
@@ -773,9 +776,9 @@ test('phase 6: CLI denial prevents stale resolved targets and is isolated by pro
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'clio-cli-policy-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   let who = 'student:11111111-1111-4111-8111-111111111111';
-  let calls = 0;
+  let calls = 0, approvals = 0;
   const options = { userData: dir, role: 'student', owner: () => who, cliAccessPolicy: 'compatible',
-    cliTools: { isInstalled: () => true }, complete: async () => { calls++; return { text: 'ok' }; } };
+    cliTools: { isInstalled: () => true }, confirmCli: async () => { approvals++; return true; }, complete: async () => { calls++; return { text: 'ok' }; } };
   const service = createAiService(options);
   const target = service.resolve({ provider: 'codex-cli' });
   assert.equal(service.status().cliAccess.osIsolationVerified, false);
@@ -785,12 +788,14 @@ test('phase 6: CLI denial prevents stale resolved targets and is isolated by pro
   assert.throws(() => service.resolve({ provider: 'codex-cli' }), { code: 'AI_CLI_BLOCKED' });
   await assert.rejects(service.run(target, { system: 'test', messages: [] }), { code: 'AI_CLI_BLOCKED' });
   assert.equal(calls, 0);
+  assert.equal(approvals, 0, 'blocked CLI must not request approval');
   const reloaded = createAiService(options);
   assert.equal(reloaded.status().cliAccess.blocked, true);
   who = 'student:22222222-2222-4222-8222-222222222222';
   assert.equal(service.status().cliAccess.blocked, false);
   await service.run(service.resolve({ provider: 'codex-cli' }), { system: 'test', messages: [] });
   assert.equal(calls, 1);
+  assert.equal(approvals,1);
   who = target.owner;
   await assert.rejects(service.setPreferences({ disableCli: 'false' }), /올바르지 않습니다/);
   await service.setPreferences({ disableCli: false });
@@ -822,7 +827,7 @@ test('phase 6: education-friendly budget scope preserves unpriced, local and CLI
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   let calls = [];
   const service = createAiService({ userData: dir, role: 'teacher', cliAccessPolicy: 'compatible',
-    cliTools: { isInstalled: () => true }, listModels: async () => ['test-model'],
+    cliTools: { isInstalled: () => true }, confirmCli: async () => true, listModels: async () => ['test-model'],
     complete: async request => { calls.push(request.provider); return { text: 'ok', model: request.model }; } });
   await service.login({ provider: 'openai', apiKey: 'example-secret-for-cost-test' });
   const policy = { sessionBudgetMicros: 20, allowUnpriced: true,
@@ -998,4 +1003,23 @@ test('phase 6: basic and extended model diagnostics agree on structured response
   const extended = await service.testConnection({ ...options, diagnostic: 'native-round-trip', confirmAdditionalRequests: true });
   assert.equal(extended.diagnostic.checksPassed, false);
   assert.deepEqual(extended.diagnostic.results.map(row => row.status), ['invalid-response', 'passed']);
+});
+
+test('integrated CLI policy: disabling access while consent is pending prevents execution', async t=>{
+  const fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
+  const {createAiService}=require('../electron/ai-ipc.cjs');
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'ct-integrated-consent-'));
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  let approve,calls=0;
+  const service=createAiService({userData:dir,role:'teacher',cliAccessPolicy:'compatible',
+    cliTools:{isInstalled:()=>true},confirmCli:()=>new Promise(resolve=>{approve=resolve;}),
+    complete:async()=>{calls++;return {text:'ok'};}});
+  const task=service.run(service.resolve({provider:'codex-cli'}),{system:'test',messages:[]});
+  const rejected=assert.rejects(task,{code:'AI_CLI_BLOCKED'});
+  for(let i=0;i<100&&!approve;i++)await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(typeof approve,'function');
+  await service.setPreferences({disableCli:true});
+  approve(true);
+  await rejected;
+  assert.equal(calls,0);
 });

@@ -2,9 +2,10 @@
 // Competition DB definition → real database (docs/COMPETITION_DESIGN.md §4).
 //   inspectSchema   run the teacher's DDL in a throw-away database and read the structure back
 //                   from the server (types, keys, foreign keys exactly as the server understood them)
-//   provisionDatabase  create (or explicitly replace) the named database, run DDL, insert data
+//   provisionDatabase  create (or explicitly replace) the named database, run the DDL, insert the table data
 const { randomBytes } = require('node:crypto');
 const { checkSchemaScript, quoteIdent, quoteText } = require('./sql-script.cjs');
+const { withDatabaseOperation } = require('./operation-lock.cjs');
 
 const loadData = () => import('./data.mjs');
 const NAME = /^[\p{L}\p{N}_]{1,64}$/u;
@@ -157,61 +158,94 @@ function schemaWarnings(engine, statements, structure) {
   return warnings;
 }
 
-function checkName(name) { if (!NAME.test(name || '')) throw new Error('DB 이름은 문자·숫자·밑줄 64자 이내로 정하세요.'); }
+const SYSTEM_DATABASES = {
+  mysql: new Set(['mysql', 'sys', 'information_schema', 'performance_schema', 'ndbinfo']),
+  mssql: new Set(['master', 'model', 'msdb', 'tempdb', 'distribution', 'mssqlsystemresource'])
+};
+function assertProblemDatabase(engine, name) {
+  if (!Object.hasOwn(SYSTEM_DATABASES, engine)) throw new Error('지원하지 않는 DB입니다.');
+  if (typeof name !== 'string' || !NAME.test(name)) throw new Error('DB 이름은 문자·숫자·밑줄 64자 이내로 정하세요.');
+  if (SYSTEM_DATABASES[engine].has(name.toLowerCase())) throw new Error('시스템 DB는 수업 DB로 사용할 수 없습니다.');
+}
 
 /**
  * Run the DDL in a temporary database and return the structure the server built.
  * Returns { ok, structure } or { ok:false, errors:[{ line, message }] }.
  */
-async function inspectSchema(client, { engine, schema }) {
+async function inspectSchema(client, definition) {
+  return withDatabaseOperation(client, definition.engine, () => inspectSchemaLocked(client, definition));
+}
+async function inspectSchemaLocked(client, { engine, schema }) {
   const checked = checkSchemaScript(engine, schema);
   if (checked.errors.length) return { ok: false, errors: checked.errors };
-  const scratch = `classtime_check_${randomBytes(4).toString('hex')}`;
+  const scratch = `classtime_check_${randomBytes(12).toString('hex')}`;
+  if (engine === 'mssql' && client.assertMssqlServerPolicy) await client.assertMssqlServerPolicy();
+  if (engine === 'mssql' && client.prepareMssqlReset) await client.prepareMssqlReset();
+  if (engine === 'mysql' && client.prepareMysqlReset) await client.prepareMysqlReset(scratch);
   const created = await client.execute(engine, { database: engine === 'mssql' ? 'master' : null, statements: createDatabaseStatements(engine, scratch) });
   if (!created.ok) return { ok: false, errors: [{ line: null, message: `확인용 DB를 만들지 못했습니다: ${created.error?.message}` }] };
   try {
     const statements = checked.statements.map(s => ({ text: s.text, line: s.line }));
-    const ran = await client.execute(engine, { database: scratch, statements: statements.map(s => s.text), transaction: engine === 'mssql' });
+    const ran = await require('./scoped-access.cjs').withDatabaseAccess(client, engine, scratch,
+      restricted => restricted.execute(engine, { database: scratch, statements: statements.map(s => s.text), transaction: engine === 'mssql' }));
     if (!ran.ok) {
       const failed = statements[ran.error?.index];
       return { ok: false, errors: [{ line: failed ? failed.line + Math.max(0, (ran.error.line || 1) - 1) : null, message: ran.error?.message || '실행 오류' }] };
     }
-    const structure = await introspect(client, engine, scratch, schema);
+    const structure = await require('./scoped-access.cjs').withDatabaseAccess(client, engine, scratch,
+      restricted => introspect(restricted, engine, scratch, schema));
     if (!structure.tables.length) return { ok: false, errors: [{ line: null, message: '만들어진 테이블이 없습니다.' }] };
     return { ok: true, structure, warnings: schemaWarnings(engine, checked.statements, structure) };
   } finally {
-    await client.execute(engine, { database: engine === 'mssql' ? 'master' : null, statements: [dropDatabaseStatement(engine, scratch)] }).catch(() => {});
+    await dropDatabase(client, engine, scratch);
   }
 }
 
 /**
- * Create `name` (replace only when explicitly authorized), run the DDL and insert the data. On failure the half-built database is
+ * Create (or explicitly replace) `name`, run the DDL and insert the data. On failure the half-built database is
  * removed. Returns { ok, counts } or { ok:false, message, errors }.
  */
-async function provisionDatabase(client, { engine, name, schema, structure, data, replaceExisting = false }) {
-  checkName(name);
+async function provisionDatabase(client, definition) {
+  return withDatabaseOperation(client, definition.engine, () => provisionDatabaseLocked(client, definition));
+}
+async function provisionDatabaseLocked(client, { engine, name, schema, structure, data, replaceExisting = false }) {
+  assertProblemDatabase(engine, name);
   const checked = checkSchemaScript(engine, schema);
   if (checked.errors.length) return { ok: false, message: 'DB 정의 쿼리에 허용되지 않는 문이 있습니다.', errors: checked.errors };
   const { validateDatabase, insertionOrder } = await loadData();
   const validated = validateDatabase(structure, data || {}, engine);
   if (validated.errors.length) return { ok: false, message: `데이터 오류 ${validated.errors.length}건`, errors: validated.errors };
+  // Check server policy before the existing destructive reset, not after dropping the DB.
+  if (engine === 'mssql' && client.assertMssqlServerPolicy) await client.assertMssqlServerPolicy();
+  if (engine === 'mssql' && client.prepareMssqlReset) await client.prepareMssqlReset();
+  if (engine === 'mysql' && client.prepareMysqlReset) await client.prepareMysqlReset(name);
+  else if (engine === 'mysql' && client.assertMysqlPolicy) await client.assertMysqlPolicy(name);
   const created = await client.execute(engine, { database: engine === 'mssql' ? 'master' : null, statements: createDatabaseStatements(engine, name, replaceExisting) });
   if (!created.ok) return { ok: false, message: `DB를 만들지 못했습니다: ${created.error?.message}` };
   const statements = [...checked.statements.map(s => ({ text: s.text, line: s.line })), ...insertStatements(engine, structure, validated.data, insertionOrder)];
-  const ran = await client.execute(engine, { database: name, statements: statements.map(s => s.text), transaction: engine === 'mssql' });
+  let ran;
+  try {
+    ran = await require('./scoped-access.cjs').withDatabaseAccess(client, engine, name,
+      restricted => restricted.execute(engine, { database: name, statements: statements.map(s => s.text), transaction: engine === 'mssql' }));
+  } catch (error) {
+    // No retry with administrator privileges. Follow the existing failed-initialization cleanup.
+    await dropDatabase(client, engine, name).catch(() => {});
+    return { ok: false, message: error.message };
+  }
   if (!ran.ok) {
-    await client.execute(engine, { database: engine === 'mssql' ? 'master' : null, statements: [dropDatabaseStatement(engine, name)] }).catch(() => {});
+    await dropDatabase(client, engine, name).catch(() => {});
     return { ok: false, message: locate(statements, ran.error) };
   }
   // Count rows so the caller can confirm everything arrived.
   const tables = structure.tables.map(t => t.name);
-  const counted = await client.query(engine, { database: name, sql: tables.map(t => `SELECT COUNT(*) AS n FROM ${quoteIdent(engine, t)}`) });
+  const counted = await require('./scoped-access.cjs').withDatabaseAccess(client, engine, name,
+    restricted => restricted.query(engine, { database: name, sql: tables.map(t => `SELECT COUNT(*) AS n FROM ${quoteIdent(engine, t)}`) }));
   const counts = Object.fromEntries(tables.map((t, i) => [t, counted.ok ? Number(counted.results[i]?.rows?.[0]?.[0] ?? 0) : null]));
   return { ok: true, counts };
 }
 
 async function databaseExists(client, engine, name) {
-  checkName(name);
+  assertProblemDatabase(engine, name);
   const result = await client.query(engine, { database: engine === 'mssql' ? 'master' : null,
     sql: engine === 'mysql' ? `SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ${quoteText('mysql', name)}` : `SELECT name FROM sys.databases WHERE name = ${quoteText('mssql', name)}` });
   if (!result.ok) throw new Error(result.error?.message || 'DB 목록을 읽지 못했습니다.');
@@ -219,8 +253,15 @@ async function databaseExists(client, engine, name) {
 }
 
 async function dropDatabase(client, engine, name) {
-  checkName(name);
-  return client.execute(engine, { database: engine === 'mssql' ? 'master' : null, statements: [dropDatabaseStatement(engine, name)] });
+  return withDatabaseOperation(client, engine, () => dropDatabaseLocked(client, engine, name));
+}
+async function dropDatabaseLocked(client, engine, name) {
+  assertProblemDatabase(engine, name);
+  if (engine === 'mssql' && client.prepareMssqlReset) await client.prepareMssqlReset();
+  if (engine === 'mysql' && client.prepareMysqlReset) await client.prepareMysqlReset(name);
+  const result = await client.execute(engine, { database: engine === 'mssql' ? 'master' : null, statements: [dropDatabaseStatement(engine, name)] });
+  if (result.ok && engine === 'mysql' && client.releaseMysqlAccess) await client.releaseMysqlAccess(name);
+  return result;
 }
 
-module.exports = { inspectSchema, provisionDatabase, introspect, databaseExists, dropDatabase, insertStatements, familyOf };
+module.exports = { inspectSchema, provisionDatabase, introspect, databaseExists, dropDatabase, insertStatements, familyOf, assertProblemDatabase };

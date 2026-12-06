@@ -355,21 +355,20 @@ function buildProject({ workspace, lesson, problem, sources }) {
 async function materializeProject(project, directory) {
   const root = path.resolve(directory);
   const written = [], kept = [];
+  await fs.mkdir(root, { recursive: true });
+  const { projectPath } = require('../file-security.cjs');
   for (const folder of project.directories || []) {
     if (!validSourcePath(folder)) throw new Error('프로젝트 폴더 경로 오류');
-    const target = path.resolve(root, ...folder.split('/'));
-    if (!target.startsWith(root + path.sep)) throw new Error('프로젝트 폴더 경로 오류');
-    await fs.mkdir(target, { recursive: true });
+    await projectPath(root, folder, { directory: true });
   }
   for (const file of project.files) {
-    const target = path.resolve(root, ...file.path.split('/'));
-    if (!target.startsWith(root + path.sep)) throw new Error('프로젝트 경로 오류');
+    const target = await projectPath(root, file.path);
     if (fsSync.existsSync(target)) { kept.push(file.path); continue; }
-    await fs.mkdir(path.dirname(target), { recursive: true });
     await fs.writeFile(target, file.data, { flag: 'wx' });
     written.push(file.path);
   }
-  return { root, open: path.resolve(root, project.open), written, kept };
+  const open = project.open === '.' ? root : await projectPath(root, project.open);
+  return { root, open, written, kept };
 }
 
 module.exports = { buildProject, materializeProject, projectName, guid, csharpDefaults, javaDefaults };

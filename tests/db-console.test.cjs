@@ -120,7 +120,7 @@ test('학생 DB 서비스: 상태·초기화(다른 DB면 확인)·DB가 없을 
 
 // Real servers on this PC (MSSQL through Windows authentication, MySQL with the competition account):
 // make the competition sample DB, browse it, change it from the console, then reset it.
-test('이 PC의 MySQL·SQL Server에서 예제 DB 조회·수정·초기화', { skip: process.platform !== 'win32', timeout: 180_000 }, async t => {
+test('이 PC의 MySQL·SQL Server에서 예제 DB 조회·수정·초기화', { skip: process.env.CLASSTIME_CI_NO_LOCAL_DB === '1' || process.platform !== 'win32', timeout: 180_000 }, async t => {
   const { createDbClient } = require('../core/db/connection.cjs');
   const { inspectSchema, dropDatabase } = require('../core/db/provision.cjs');
   const client = createDbClient({ connections: { mssql: { integrated: true } } });

@@ -18,6 +18,7 @@ const { sanitizeConfig, sanitizeStart, sanitizeInput, sanitizeRunId, sanitizeSto
  */
 function registerRunHandlers(ipcMain, { userData, getToolchains, resolve, canStart = () => {}, liveDiagnostics = false }) {
   const cache = createBuildCache({ root: path.join(userData, 'builds') });
+  const watchedSenders = new WeakSet();
   let sender = null, starting = false, clearingCache = false, diagnosis = null;
   const manager = createRunSessionManager({ cache, getToolchains,
     emit: event => { if (sender && !sender.isDestroyed?.()) sender.send('run:event', event); } });
@@ -64,14 +65,20 @@ function registerRunHandlers(ipcMain, { userData, getToolchains, resolve, canSta
       await manager.stopAll();
       canStart();
       sender = event.sender;
+      const owner = sender;
+      if (owner && !watchedSenders.has(owner)) {
+        watchedSenders.add(owner);
+        owner.once?.('destroyed', () => { if (sender === owner) { sender = null; void manager.stopAll(); } });
+      }
       return await manager.start({ ...request, config: normalized.config });
     } finally {
       starting = false;
     }
   });
-  ipcMain.handle('run:input', (_event, p) => { const { runId, text } = sanitizeInput(p); return manager.input(runId, text); });
-  ipcMain.handle('run:eof', (_event, p) => manager.eof(sanitizeRunId(p)));
-  ipcMain.handle('run:stop', (_event, p) => manager.stop(sanitizeStopId(p)));
+  const ownsRun = event => !!sender && event?.sender === sender;
+  ipcMain.handle('run:input', (event, p) => { if (!ownsRun(event)) return false; const { runId, text } = sanitizeInput(p); return manager.input(runId, text); });
+  ipcMain.handle('run:eof', (event, p) => ownsRun(event) && manager.eof(sanitizeRunId(p)));
+  ipcMain.handle('run:stop', (event, p) => ownsRun(event) && manager.stop(sanitizeStopId(p)));
   // App settings › 저장 위치: the build cache (compiled programs of interactive runs) can be emptied.
   ipcMain.handle('run:cache-size', async () => cacheSize(await cache.size()));
   ipcMain.handle('run:cache-clear', async () => {

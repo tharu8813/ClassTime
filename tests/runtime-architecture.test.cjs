@@ -43,7 +43,7 @@ test('shared runtime and external IDE do not import the legacy execution facades
       assert.ok(!deps.includes(legacy), file + ' -> ' + legacy);
     }
   }
-  assert.deepEqual(dependencies('core/runtime/process-runner.cjs'), ['core/runtime/process-outcome.cjs']);
+  assert.deepEqual(dependencies('core/runtime/process-runner.cjs'), ['core/runtime/process-outcome.cjs', 'core/official-security.cjs', 'core/process-environment.cjs']);
   assert.deepEqual(dependencies('core/runtime/tool-resolver.cjs'), []);
   assert.deepEqual(dependencies('core/runtime/process-outcome.cjs'), []);
 });

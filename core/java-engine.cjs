@@ -68,6 +68,7 @@ async function prepared({ files, libraries = [], settings, toolchains = {}, sign
     const runtime = { java, javac, settings, dir, out, classpath, junit, compile, execute, signal, toolchains,
       environment: { javaVersion, version: toolchains.selected?.java?.version ?? javaVersion, language: 'java',
         toolchainId: toolchains.selected?.java?.id ?? null, sourceRelease: settings.javaVersion || null, isolated: !!sandbox,
+        isolation: sandbox ? 'appcontainer' : 'none', compileIsolation: sandbox ? 'appcontainer' : 'none',
         platform: process.platform, heapMb: settings.memoryMb, processGroupMemoryMb: Math.max(768, settings.memoryMb + 512) } };
     if (/release version .*not supported|invalid target release/i.test(result.stderr || '')) result.error = '선택한 JDK가 문제의 Java 버전을 지원하지 않습니다.';
     if (!succeeded(result)) return await callback({ ...runtime, compilation: result });

@@ -15,7 +15,7 @@ async function withBatch(options, tests, batch, use) {
   try {
     const build = await createBuildCache({ root: folder }).prepare({ owner: 'batch', problemId: 'program', language, files, settings, toolchains, signal,
       batch: options => batch({ ...options, helper: toolchains.sandboxHelper }), csharpMethodsOnly: tests.length > 0 && tests.every(t => t.type === 'method') });
-    const runtime = { language, version: build.toolchain.version, toolchainId: toolchains.selected?.[language]?.id ?? null, isolated: true, platform: process.platform };
+    const runtime = { language, version: build.toolchain.version, toolchainId: toolchains.selected?.[language]?.id ?? null, isolated: true, isolation: 'appcontainer', compileIsolation: 'appcontainer', platform: process.platform };
     const run = (target, cwd, input, limit = settings.timeLimitMs, memoryMb = settings.memoryMb + 512) =>
       batch({ ...target, cwd, input, limit, signal, memoryMb, helper: toolchains.sandboxHelper });
     await prepareHarness({ build, signal, tests, language, toolchains, run });

@@ -5,6 +5,8 @@ const { resolveLockedNuget } = require('../nuget-offline.cjs');
 const fsSync = require('node:fs');
 const path = require('node:path');
 const { runBinary } = require('../../runtime/process-runner.cjs');
+const { succeeded } = require('../../runtime/process-outcome.cjs');
+const { MSBUILD_SECURITY_ARGS, isBuildCustomization, safeRelative, safePackage, buildEnvironment } = require('../build-security.cjs');
 const { EXTERNAL_IDE_DEFAULTS } = require('../../workspace.cjs');
 const { CSHARP_HARNESS } = require('../gui-harness.cjs');
 const CSC = path.join(process.env.SystemRoot || 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
@@ -38,14 +40,17 @@ function sanitizeCsproj(text, { name, framework }) {
   for (const match of text.matchAll(pattern)) {
     const [, type, rawInclude, body = ''] = match, include = unxml(rawInclude).trim();
     const metadata = [];
-    for (const [, key, value] of body.matchAll(/<(\w+)>([^<]*)<\/\1>/g)) if (ITEM_METADATA.has(key) && key !== 'HintPath') metadata.push([key, unxml(value).trim()]);
+    for (const [, key, value] of body.matchAll(/<(\w+)>([^<]*)<\/\1>/g)) if (ITEM_METADATA.has(key) && key !== 'HintPath') {
+      const decoded = unxml(value).trim();
+      if (safeRelative(decoded)) metadata.push([key, decoded]);
+    }
     if (type === 'Reference') {
       if (!REFERENCE.test(include)) { warnings.push(`참조 "${include}"는 채점 빌드에서 뺐습니다.`); continue; }
       const hint = unxml(/<HintPath>([^<]*)<\/HintPath>/.exec(body)?.[1] || '').trim();
       if (hint) {
         const pkg = PACKAGE_HINT.exec(hint);
-        if (pkg && pkg[3].split(/[\\/]+/).every(part => part && part !== '.' && part !== '..')) packages.push({ hint, id: pkg[1], version: pkg[2], file: pkg[3] });
-        else if (!LOCAL_LIBRARY_HINT.test(hint)) {
+        if (pkg && safePackage({ id: pkg[1], version: pkg[2], file: pkg[3] })) packages.push({ hint, id: pkg[1], version: pkg[2], file: pkg[3] });
+        else if (!LOCAL_LIBRARY_HINT.test(hint) || !safeRelative(hint)) {
           warnings.push(`참조 "${include}"의 DLL 위치(${hint})는 채점 빌드에서 쓰지 않습니다.`);
           continue;
         }
@@ -53,7 +58,7 @@ function sanitizeCsproj(text, { name, framework }) {
       }
       items.push({ type, include, metadata }); continue;
     }
-    if (!SAFE_ITEM.test(include)) { warnings.push(`항목 "${include}"는 채점 빌드에서 뺐습니다.`); continue; }
+    if (!SAFE_ITEM.test(include) || !safeRelative(include) || isBuildCustomization(include.replace(/\\/g, '/'))) { warnings.push(`항목 "${include}"는 채점 빌드에서 뺐습니다.`); continue; }
     items.push({ type, include, metadata: metadata.filter(([key, value]) => key !== 'CopyToOutputDirectory' || ['Always', 'PreserveNewest'].includes(value)) });
   }
   if (!items.some(item => item.type === 'Compile')) warnings.push('프로젝트 파일에 컴파일할 소스(Compile 항목)가 없습니다.');
@@ -90,8 +95,8 @@ ${groups}
 
 /** NuGet DLLs referenced as ..\packages\<id>.<version>\lib\…: the project's own packages folder first, then the user cache. */
 function findPackage(pkg, { packageRoots = [], env = process.env } = {}) {
+  if (!safePackage(pkg)) return null;
   const relative = pkg.file.split(/[\\/]+/);
-  if (!/^[\w.-]+$/.test(pkg.id) || !/^\d+(?:\.\d+){1,3}(?:-[\w.]+)?$/.test(pkg.version) || relative.some(part => !part || part === '.' || part === '..')) return null;
   const candidates = packageRoots.map(root => path.join(root, `${pkg.id}.${pkg.version}`, ...relative));
   const home = env.USERPROFILE || env.HOME;
   if (env.NUGET_PACKAGES) candidates.push(path.join(env.NUGET_PACKAGES, pkg.id.toLowerCase(), pkg.version.toLowerCase(), ...relative));
@@ -99,11 +104,18 @@ function findPackage(pkg, { packageRoots = [], env = process.env } = {}) {
   return candidates.find(file => { try { return fsSync.statSync(file).isFile(); } catch { return false; } }) || null;
 }
 
-async function buildProject({ workspace, problem, files, settings, toolchains, tools, environment, dir, out, warnings, needsMain, needsGui, interactiveLaunch, signal, name, BUILD_LIMIT }) {
+async function buildProject({ workspace, problem, files, settings, toolchains, tools, environment, dir, out, warnings, needsMain, needsGui, interactiveLaunch, signal, name, BUILD_LIMIT, nativeAvailable = false }) {
   let compilation = null, launch = null, guiError = null;
+  const dependencyFailure = message => ({ dependencyError: message });
+  const buildCsharp = (binary, args, dir) => {
+    if (!nativeAvailable) return runBinary(binary, args, dir, '', BUILD_LIMIT, signal, undefined, { env: buildEnvironment(dir) });
+    environment.compileIsolation = 'lowintegrity';
+    return require('../../windows-sandbox.cjs').runInSandbox({ binary: path.resolve(binary), args, cwd: dir, input:'', limit:BUILD_LIMIT, signal,
+      roots:[path.dirname(path.resolve(binary))], language:'native', isolation:'lowintegrity', helper:toolchains.sandboxHelper, memoryMb:2048 });
+  };
   let msbuild = tools.msbuild;
   if (!msbuild) { const vs = await require('../ide-detect.cjs').detectVisualStudio({ framework: problem.externalIde?.csharp?.framework }); msbuild = vs.msbuild; environment.visualStudio = vs.version || null; }
-  if (!msbuild) return { dependencyError: 'Visual Studio의 MSBuild를 찾지 못했습니다. ".NET 데스크톱 개발" 워크로드가 설치된 Visual Studio가 필요합니다.' };
+  if (!msbuild) return await dependencyFailure('Visual Studio의 MSBuild를 찾지 못했습니다. ".NET 데스크톱 개발" 워크로드가 설치된 Visual Studio가 필요합니다.');
   const projects = files.filter(file => file.path.toLowerCase().endsWith('.csproj'));
   const project = projects.find(file => file.path.toLowerCase() === `${name}/${name}.csproj`.toLowerCase()) || projects[0];
   if (!project) compilation = { exitCode: 1, stdout: '', stderr: '프로젝트 파일(.csproj)이 없습니다.' };
@@ -124,15 +136,15 @@ async function buildProject({ workspace, problem, files, settings, toolchains, t
     const legacyOnly = clean.packages.length > 0 && clean.packageReferences.length === 0 && !lock;
     if (legacyOnly) {
       const mismatched = declared.find(pkg => !clean.packages.some(ref => ref.id.toLowerCase() === pkg.id.toLowerCase() && ref.version === pkg.version));
-      if (mismatched) return { dependencyError: '기존 NuGet 참조에서 교사가 지정한 버전을 찾을 수 없습니다: ' + mismatched.id + ' ' + mismatched.version + '. Visual Studio에서 참조를 확인하세요.' };
+      if (mismatched) return await dependencyFailure('기존 NuGet 참조에서 교사가 지정한 버전을 찾을 수 없습니다: ' + mismatched.id + ' ' + mismatched.version + '. Visual Studio에서 참조를 확인하세요.');
       environment.nugetMode = 'legacy-local';
       warnings.push('기존 NuGet DLL 참조로 오프라인 채점합니다. DLL 해시는 기록되지만 잠금 파일 기반 재현성은 보장되지 않습니다.');
     }
     if (!legacyOnly && (clean.packageReferences.length || declared.length)) {
       const known = new Set(declared.map(pkg => pkg.id.toLowerCase()));
-      if (clean.packageReferences.some(id => !known.has(id.toLowerCase()))) return { dependencyError: '교사가 지정하지 않은 PackageReference는 채점에서 사용할 수 없습니다.' };
-      if (clean.packages.length) return { dependencyError: 'PackageReference와 기존 packages HintPath를 함께 사용하는 프로젝트는 잠금 채점으로 변환해야 합니다.' };
-      if (!lock) return { dependencyError: '교사의 읽기 전용 packages.lock.json이 필요합니다. Visual Studio에서 잠금 파일을 생성한 뒤 문제에 추가하세요.' };
+      if (clean.packageReferences.some(id => !known.has(id.toLowerCase()))) return await dependencyFailure('교사가 지정하지 않은 PackageReference는 채점에서 사용할 수 없습니다.');
+      if (clean.packages.length) return await dependencyFailure('PackageReference와 기존 packages HintPath를 함께 사용하는 프로젝트는 잠금 채점으로 변환해야 합니다.');
+      if (!lock) return await dependencyFailure('교사의 읽기 전용 packages.lock.json이 필요합니다. Visual Studio에서 잠금 파일을 생성한 뒤 문제에 추가하세요.');
       try {
         const restored = await resolveLockedNuget({ lockText: lock.content, framework: clean.targetFramework, declared, packageRoots: tools.packageRoots || [] });
         const assets = await fs.mkdtemp(path.join(projectDir, 'ct-nuget-'));
@@ -145,12 +157,12 @@ async function buildProject({ workspace, problem, files, settings, toolchains, t
         projectXml = projectXml.replace('</Project>', '  <ItemGroup>\n' + references.join('\n') + '\n  </ItemGroup>\n</Project>');
         environment.dependencies.push(...restored.dependencies);
         environment.nugetMode = 'locked-offline';
-      } catch (error) { return { dependencyError: error.message }; }
+      } catch (error) { return await dependencyFailure(error.message); }
     }
     await fs.writeFile(csproj, BOM + projectXml.replace(/\n/g, '\r\n'), 'utf8');
     for (const pkg of clean.packages) {
       const found = findPackage(pkg, { packageRoots: tools.packageRoots || [] });
-      if (!found) return { dependencyError: `NuGet 패키지 ${pkg.id} ${pkg.version}을(를) 이 PC에서 찾지 못했습니다. 필요한 패키지를 준비한 뒤 다시 채점하세요.` };
+      if (!found) return await dependencyFailure(`NuGet 패키지 ${pkg.id} ${pkg.version}을(를) 이 PC에서 찾지 못했습니다. 필요한 패키지를 준비한 뒤 다시 채점하세요.`);
       const target = path.resolve(projectDir, ...pkg.hint.split(/[\\/]+/));
       if (!target.startsWith(path.resolve(dir) + path.sep)) continue;
       await fs.mkdir(path.dirname(target), { recursive: true });
@@ -158,13 +170,13 @@ async function buildProject({ workspace, problem, files, settings, toolchains, t
       await fs.writeFile(target, bytes);
       environment.dependencies.push({ id: pkg.id, version: pkg.version, file: pkg.file.replace(/\\/g, '/'), sha256: createHash('sha256').update(bytes).digest('hex') });
     }
-    const built = await runBinary(msbuild, [csproj, '-nologo', '-v:minimal', '-nr:false', '-p:Configuration=Debug', '-p:Platform=AnyCPU',
-      `-p:OutDir=${out}${path.sep}`, '-p:UseSharedCompilation=false', '-p:GenerateDocumentationFile=false'], dir, '', BUILD_LIMIT, signal);
+    const built = await buildCsharp(msbuild, [csproj, ...MSBUILD_SECURITY_ARGS, '-nologo', '-v:minimal', '-nr:false', '-p:Configuration=Debug', '-p:Platform=AnyCPU',
+      `-p:OutDir=${out}${path.sep}`, '-p:UseSharedCompilation=false', '-p:GenerateDocumentationFile=false'], dir);
     if (!built.canceled && !built.timedOut && /\berror\s+MSB3644\s*:/i.test([built.stdout,built.stderr].filter(Boolean).join('\n'))) {
-      return { dependencyError: `.NET Framework ${clean.targetFramework} 대상 팩이 없습니다. Visual Studio Installer에서 해당 대상 팩을 설치한 뒤 다시 시도하세요.` };
+      return await dependencyFailure(`.NET Framework ${clean.targetFramework} 대상 팩이 없습니다. Visual Studio Installer에서 해당 대상 팩을 설치한 뒤 다시 시도하세요.`);
     }
     const exe = path.join(out, `${clean.assemblyName}.exe`);
-    if (built.exitCode !== 0 || built.error || built.timedOut || built.canceled || !fsSync.existsSync(exe)) {
+    if (!succeeded(built) || !fsSync.existsSync(exe)) {
       compilation = { ...built, exitCode: built.exitCode || 1, stdout: '', stderr: [built.stdout, built.stderr].filter(Boolean).join('\n').trim() || '빌드한 실행 파일이 없습니다.' };
     } else {
       // .NET Framework reads redirected stdin in the console code page (CP949 here): give it a UTF-8 console.
@@ -173,8 +185,8 @@ async function buildProject({ workspace, problem, files, settings, toolchains, t
         // C6: ClassTimeGui.exe loads the student's assembly; it reads the student's App.config (EF, connection strings).
         const harness = path.join(dir, 'classtime-gui', 'ClassTimeGui.cs'), harnessExe = path.join(out, 'ClassTimeGui.exe');
         await fs.mkdir(path.dirname(harness), { recursive: true }); await fs.writeFile(harness, CSHARP_HARNESS, 'utf8');
-        const made = await runBinary(tools.csc || CSC, ['/nologo', '/target:exe', '/platform:anycpu', '/codepage:65001', `/out:${harnessExe}`, '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', harness], dir, '', BUILD_LIMIT, signal);
-        if (made.exitCode !== 0 || made.error || !fsSync.existsSync(harnessExe)) guiError = `화면 채점 도구를 준비하지 못했습니다: ${(made.error || made.stdout || made.stderr || '').trim().slice(0, 2000)}`;
+        const made = await buildCsharp(tools.csc || CSC, ['/nologo', '/target:exe', '/platform:anycpu', '/codepage:65001', `/out:${harnessExe}`, '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', harness], dir);
+        if (!succeeded(made) || !fsSync.existsSync(harnessExe)) guiError = `화면 채점 도구를 준비하지 못했습니다: ${(made.error || made.stdout || made.stderr || '').trim().slice(0, 2000)}`;
         else {
           if (fsSync.existsSync(`${exe}.config`)) await fs.copyFile(`${exe}.config`, `${harnessExe}.config`);
           launch.harness = harnessExe;

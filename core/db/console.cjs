@@ -4,6 +4,7 @@
 const { checkConsoleScript, splitMssqlBatches, quoteIdent } = require('./sql-script.cjs');
 const { introspect, databaseExists } = require('./provision.cjs');
 const { ROWCOUNT_MARKER } = require('./connection.cjs');
+const { withDatabaseOperation } = require('./operation-lock.cjs');
 
 const MAX_ROWS = 1000;
 const TABLE_ROWS = 200;
@@ -12,8 +13,15 @@ const CHANGES_ROWS = new Set(['insert', 'update', 'delete', 'replace', 'merge'])
 const RETURNS_ROWS = /^\s*(?:select|with|show|desc|describe|explain)\b/i;
 
 /** Structure + row counts of the problem database; { exists:false } when it has not been created yet. */
-async function exploreDatabase(client, { engine, database, schema = '' }) {
+async function exploreDatabase(client, options) {
+  return withDatabaseOperation(client, options.engine, () => exploreDatabaseLocked(client, options));
+}
+async function exploreDatabaseLocked(client, { engine, database, schema = '' }) {
   if (!(await databaseExists(client, engine, database))) return { exists: false };
+  if (client.withDatabaseAccess) return client.withDatabaseAccess(engine, database, scoped => exploreExistingDatabase(scoped, { engine, database, schema }));
+  return exploreExistingDatabase(client, { engine, database, schema });
+}
+async function exploreExistingDatabase(client, { engine, database, schema }) {
   const structure = await introspect(client, engine, database, schema);
   const tables = structure.tables.map(t => t.name);
   let counts = {};
@@ -27,6 +35,7 @@ async function exploreDatabase(client, { engine, database, schema = '' }) {
 /** First rows of one table or view (the name is quoted, never spliced). */
 async function readTable(client, { engine, database, table, limit = TABLE_ROWS }) {
   if (typeof table !== 'string' || !table || table.length > 128) throw new Error('테이블 이름이 올바르지 않습니다.');
+  if (client.withDatabaseAccess) return client.withDatabaseAccess(engine, database, scoped => readTable(scoped, { engine, database, table, limit }));
   const name = quoteIdent(engine, table);
   const sql = engine === 'mssql' ? `SELECT TOP (${limit + 1}) * FROM ${name}` : `SELECT * FROM ${name} LIMIT ${limit + 1}`;
   const result = await client.query(engine, { database, sql, maxRows: limit + 1 });
@@ -48,6 +57,7 @@ async function readTable(client, { engine, database, table, limit = TABLE_ROWS }
 async function runConsole(client, { engine, database, script, maxRows = MAX_ROWS, timeoutSeconds = 60 }) {
   const checked = checkConsoleScript(engine, script);
   if (checked.errors.length) return { ok: false, rejected: true, items: [], error: checked.errors[0], errors: checked.errors };
+  if (client.withDatabaseAccess) return client.withDatabaseAccess(engine, database, scoped => runConsole(scoped, { engine, database, script, maxRows, timeoutSeconds }));
   const started = Date.now();
   const items = [];
   let error = null;

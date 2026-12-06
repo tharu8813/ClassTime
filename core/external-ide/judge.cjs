@@ -7,15 +7,18 @@
 // Build: Java → javac (--release <compliance>, the teacher's JARs, -proc:none so no annotation
 // processor runs); C# → MSBuild of a *rebuilt* .csproj that keeps only the student's items
 // (sources, forms, resources, references) — targets, imports and tasks from the student's file are
-// dropped, so building a submission cannot run commands on the grading PC.
-// Run (native helper): Low Integrity + Job Object; SQL Server problems run with the Job Object only,
+// dropped and implicit build customizations disabled. Native builds use Low Integrity + Job Object.
+// Non-GUI/non-DB runtime uses AppContainer. GUI uses Low Integrity; SQL Server problems use Job only,
 // because Low Integrity cannot reach .\SQLEXPRESS over Shared Memory (§6, option 2).
 const fs = require('node:fs/promises');
+const fsSync = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { runBinary } = require('../runtime/process-runner.cjs');
 const { consolePassed, scoreTests, completeCanceledDetails } = require('../runtime/grading-rules.cjs');
 const { succeeded } = require('../runtime/process-outcome.cjs');
+const { assertExternalAllowed, isOfficialGrading, withExternalGrading } = require('../official-security.cjs');
+const { isBuildCustomization, validateProjectFiles, validateBuildXml, externalIsolation, assertProtectedExternal } = require('./build-security.cjs');
 const { DEFAULT_SETTINGS } = require('../workspace.cjs');
 const { layout } = require('./project-sync.cjs');
 const { bindSessionDatabase } = require('../db/grading-session.cjs');
@@ -33,6 +36,7 @@ const { encodeScenario, parseHarnessOutput, evaluateScenario } = require('./gui-
 // ---------------------------------------------------------------- build + run
 async function writeProject(dir, files, kind) {
   for (const file of files) {
+    if (kind === 'visualstudio' && isBuildCustomization(file.path)) continue;
     const target = path.resolve(dir, ...file.path.split('/'));
     if (!target.startsWith(path.resolve(dir) + path.sep)) throw new Error('프로젝트 경로 오류');
     await fs.mkdir(path.dirname(target), { recursive: true });
@@ -50,7 +54,29 @@ async function writeProject(dir, files, kind) {
  * @param db       null, or { engine, reset(), check(sql) } for the problem database
  * @param tools    test seam: { javac, java, jdkHome, msbuild, csc, run, packageRoots, visible (GUI on the user's desktop) }
  */
-async function judgeExternal({ workspace, lesson, problem, files, tests, settings, toolchains = {}, db = null, signal, tools = {}, interactiveLaunch = null }) {
+async function judgeExternal(options = {}) {
+  if (!isOfficialGrading()) return judgeExternalProtected(options);
+  // The teacher's authority, not the student snapshot or the presence of a DB callback,
+  // determines the runtime policy. A missing DB service must not downgrade a DB problem.
+  const { workspace, lesson, problem, tests, toolchains = {}, db, tools = {}, interactiveLaunch } = options;
+  if (!workspace || !lesson || !problem || !Array.isArray(tests)) assertExternalAllowed();
+  const {kind} = layout(workspace,lesson,problem);
+  const configuredEngine = problem.externalIde?.database?.engine;
+  const engine = configuredEngine && configuredEngine !== 'none' ? configuredEngine : db?.engine;
+  const gui = externalGui(kind,problem,tests);
+  return withExternalGrading({kind,engine,gui,toolchains,problem,interactive:!!interactiveLaunch || !!tools.manualRun || !!tools.visible,
+    injected:!!tools.run || !!tools.javac || !!tools.java || !!tools.jdkHome || !!tools.msbuild || !!tools.csc || !!tools.packageRoots}, scopedDb => judgeExternalProtected(scopedDb ? {...options,db:scopedDb} : options));
+}
+function externalGui(kind,problem,tests) {
+  return tests.some(t => t.type === 'gui') || (kind === 'eclipse' && problem.externalIde?.java?.projectType === 'swing') ||
+    (kind === 'visualstudio' && (problem.files.some(f => f.guiForm) || problem.externalIde?.csharp?.projectType !== 'console'));
+}
+async function judgeExternalProtected({ workspace, lesson, problem, files, tests, settings, toolchains = {}, db = null, signal, tools = {}, interactiveLaunch = null }) {
+  // Before writing project files, compiling, or resetting the DB.
+  assertExternalAllowed();
+  assertProtectedExternal(toolchains, { injectedRun: typeof tools.run === 'function' });
+  validateProjectFiles(files);
+  // Practice leases never precede the official security decision.
   if (db?.withGradingLease) {
     try {
       return await db.withGradingLease(leased => {
@@ -59,7 +85,7 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
           try { bound = bindSessionDatabase(files, leased.sessionDatabaseName); }
           catch (error) { return { passed: false, score: null, infrastructure: true, details: [], error: error.message }; }
         }
-        return judgeExternal({ workspace, lesson, problem, files: bound, tests, settings, toolchains, db: leased, signal, tools, interactiveLaunch });
+        return judgeExternalProtected({ workspace, lesson, problem, files: bound, tests, settings, toolchains, db: leased, signal, tools, interactiveLaunch });
       }, { isolated: !tools.manualRun && !interactiveLaunch });
     } catch (error) {
       if (!['DB_BUSY', 'DB_SESSION_JOURNAL'].includes(error.code) || interactiveLaunch) throw error;
@@ -73,10 +99,21 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
     const missing = problem.files.filter(f => f.guiForm && !present.has(teacherPath(f).toLowerCase()));
     if (missing.length) return { passed: false, score: null, infrastructure: true, requiredControls: true, details: [], error: '필수 폼 파일을 삭제하거나 이름을 변경했습니다: ' + missing.map(f => f.path).join(', ') };
   }
+  if (!files.length) return { passed: false, score: null, infrastructure: true, details: [], error: '실행할 프로젝트 파일이 없습니다.' };
   const runLimit = Math.max(settings.timeLimitMs, MIN_RUN_LIMIT);
-  const isolation = db?.engine === 'mssql' ? 'job' : 'lowintegrity';
-  const environment = { platform: process.platform, isolation, kind, isolated: isolation === 'lowintegrity', ...(db?.sessionDatabaseName ? { databaseMode: 'session' } : db ? { databaseMode: 'legacy-named' } : {}) };
+  const guiProject = externalGui(kind, problem, tests);
+  const isolation = externalIsolation({engine:db?.engine,gui:guiProject,manual:tools.manualRun,visible:tools.visible,dedicatedDb:db?.officialScratch===true});
+  if (kind === 'visualstudio') validateBuildXml(files);
+  const nativeAvailable = !!toolchains.sandboxHelper && process.platform === 'win32' && fsSync.existsSync(toolchains.sandboxHelper);
+  const runtimeIsolation = tools.run || nativeAvailable ? isolation : 'none';
+  const environment = { platform: process.platform, isolation: runtimeIsolation, compileIsolation: 'none', kind, isolated: false,
+    ...(db?.officialScratch || db?.sessionDatabaseName ? {databaseMode:'session'} : db ? {databaseMode:'legacy-named'} : {}),
+    ...(isOfficialGrading() ? { securityPolicy: kind === 'eclipse' && isolation === 'appcontainer' ? 'appcontainer' : 'teacher-approved-limited',
+      ...(db?.officialScratch ? { databaseIsolation:'dedicated-'+db.engine+'-scratch' } : {}),
+      securityNotice: kind === 'eclipse' && isolation === 'appcontainer' ? 'AppContainer 컴파일·실행' : '교사 승인 제한 격리: Low Integrity는 호스트 읽기 및 네트워크를 차단하지 않습니다.' } : {}) };
+  // Low integrity restricts writes, and job alone only limits resources. Neither is AppContainer.
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-ext-'));
+  let stagedRuntime = null;
   try {
     await writeProject(dir, files, kind);
     const out = path.join(dir, 'classtime-out'); await fs.mkdir(out);
@@ -88,12 +125,26 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
     const adapter = kind === 'eclipse' ? eclipse : visualstudio;
     const built = await adapter.buildProject({
       workspace, problem, files, settings, toolchains, tools, environment, dir, out, warnings,
-      needsMain, needsGui, interactiveLaunch, signal, name, BUILD_LIMIT
+      needsMain, needsGui, interactiveLaunch, signal, name, BUILD_LIMIT, nativeAvailable, runtimeIsolation
     });
     if (built.dependencyError) return interactiveLaunch
       ? await interactiveLaunch({ ok: false, cached: false, output: built.dependencyError })
       : { passed: false, score: null, infrastructure: true, details: [], error: built.dependencyError, runtime: environment };
     ({ compilation, launch, guiError } = built);
+    // The protected compiler labels its outputs Low Integrity. Legacy SQL Server
+    // is explicitly Job-only, not Low Integrity; keep that policy after compilation.
+    if (kind === 'visualstudio' && nativeAvailable && runtimeIsolation === 'job' && !compilation && launch) {
+      if (isOfficialGrading()) throw Error('공식 채점에서 Job-only 실행은 허용하지 않습니다.');
+      try {
+        const staged = await require('./job-runtime.cjs').stageJobRuntime(out, launch);
+        stagedRuntime = staged.directory;
+        launch = staged.launch;
+      } catch (error) {
+        const message = 'SQL Server 실행 파일 준비 실패: ' + error.message;
+        return interactiveLaunch ? await interactiveLaunch({ ok: false, cached: false, output: message })
+          : { passed: false, score: null, infrastructure: true, details: [], error: message, runtime: environment };
+      }
+    }
 
     // Reuse the sanitized MSBuild project and keep its temporary folder alive for the
     // entire interactive process. Grading remains a separate, fixed-input path.
@@ -107,7 +158,8 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
       return await interactiveLaunch({ ok: true, cached: false, output: warnings.join('\n'), work: dir,
         toolchain: { id: 'framework-msbuild' }, launch: config => ({ ...launch, args: config.args || [], isolation }) });
     }
-    const run = tools.run || (options => runProgram({ ...options, toolchains, signal }));
+    const nativeRun = tools.run || (options => runProgram({ ...options, toolchains, signal }));
+    const run = db?.officialScratch ? options => db.withRun(dbConnection => nativeRun({...options,dbConnection})) : nativeRun;
     const details = [];
     if (requiredForms.length && guiError) return { passed: false, score: null, infrastructure: true, details: [], error: guiError, runtime: environment };
     if (requiredForms.length && compilation && !compilation.canceled) {
@@ -123,10 +175,10 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
         const scenario = path.join(dir, 'classtime-required-' + index + '.txt');
         const steps = form.controls.map(c => ({ action: 'require', target: c.name, value: c.type }));
         await fs.writeFile(scenario, encodeScenario({ form: form.className, steps }), 'utf8');
-        const result = await run({ binary: launch.harness, args: [scenario, launch.exe], roots: [], language: 'native', cwd: dir, input: '', limit: Math.max(settings.timeLimitMs, GUI_RUN_LIMIT), isolation, desktop: !tools.visible, memoryMb: Math.max(768, settings.memoryMb + 512) });
+        const result = await run({ binary: launch.harness, args: [scenario, launch.exe], roots: launch.roots || [], language: 'native', cwd: dir, input: '', limit: Math.max(settings.timeLimitMs, GUI_RUN_LIMIT), isolation, desktop: !tools.visible, memoryMb: Math.max(768, settings.memoryMb + 512) });
         const parsed = parseHarnessOutput(result.stdout);
         const verdict = evaluateScenario({ steps }, parsed);
-        if (!verdict.passed || result.exitCode !== 0 || result.error || result.timedOut || result.canceled) {
+        if (!verdict.passed || !succeeded(result)) {
           const errors = [verdict.error, ...verdict.steps.filter(s => !s.passed).map(s => s.target + ': ' + s.message), result.error].filter(Boolean);
           return { passed: false, score: null, infrastructure: true, requiredControls: true, details: [], error: '필수 폼·컨트롤 검사 실패 (확인 횟수 차감 없음): ' + form.className + '\n' + (errors.join('\n') || '폼을 열어 필수 컨트롤을 확인하지 못했습니다.'), runtime: environment };
         }
@@ -151,14 +203,14 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
         const scenario = path.join(dir, `classtime-gui-${details.length + 1}.txt`);
         await fs.writeFile(scenario, encodeScenario(test), 'utf8');
         const target = kind === 'eclipse' ? { binary: launch.binary, roots: launch.roots, language: 'java', args: [...launch.base, 'classtime.gui.GuiCheck', scenario] }
-          : { binary: launch.harness, roots: [], language: 'native', args: [scenario, launch.exe] };
+          : { binary: launch.harness, roots: launch.roots || [], language: 'native', args: [scenario, launch.exe] };
         result = await run({ ...target, cwd: dir, input: '', limit: Math.max(settings.timeLimitMs, GUI_RUN_LIMIT), isolation, desktop: !tools.visible, memoryMb: Math.max(768, settings.memoryMb + 512) });
         const parsed = parseHarnessOutput(result.stdout), verdict = evaluateScenario(test, parsed);
         passed = verdict.passed && succeeded(result);
         item = { ...detail, stage: 'run', ...result, stdout: parsed.output.slice(0, 4000), gui: verdict };
         if (result.timedOut) item.gui.error = '시간 제한 안에 시나리오가 끝나지 않았습니다.';
       } else {
-        result = await run({ ...launch, cwd: dir, input: test.input, limit: tools.manualRun && tools.visible ? Math.max(runLimit, 120000) : runLimit, isolation, ...(tools.manualRun && tools.visible ? { desktop: false } : {}), memoryMb: Math.max(512, settings.memoryMb + 512) });
+        result = await run({ ...launch, cwd: dir, input: test.input, limit: tools.manualRun && tools.visible ? Math.max(runLimit, 120000) : runLimit, isolation, ...(guiProject ? { desktop: !tools.visible } : {}), memoryMb: Math.max(512, settings.memoryMb + 512) });
         passed = consolePassed(result, test.expectedOutput, settings.comparison, test.compareOutput !== false);
         item = { ...detail, stage: 'run', ...result };
       }
@@ -180,14 +232,15 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
     if (scored.infrastructure && !scored.error) scored.error = details.find(d => d.error && !d.canceled)?.error;
     return { ...scored, runtime: environment, ...(warnings.length ? { warnings } : {}) };
   } finally {
+    if (stagedRuntime) await fs.rm(stagedRuntime, { recursive: true, force: true, maxRetries: 4, retryDelay: 200 }).catch(() => {});
     if (path.resolve(dir).startsWith(path.resolve(os.tmpdir()) + path.sep)) await fs.rm(dir, { recursive: true, force: true, maxRetries: 4, retryDelay: 200 }).catch(() => {});
   }
 }
 
-/** One run through the native helper (Windows); without the helper only when isolation is not required. */
-async function runProgram({ binary, args, cwd, input, limit, roots, language, isolation, desktop, memoryMb, consoleCodePage, toolchains, signal }) {
+/** One run through the native helper (Windows); production callers cannot fall back to host execution. */
+async function runProgram({ binary, args, cwd, input, limit, roots, language, isolation, desktop, memoryMb, consoleCodePage, toolchains, signal, dbConnection }) {
   if (toolchains.sandboxHelper && process.platform === 'win32') {
-    return require('../windows-sandbox.cjs').runInSandbox({ binary, args, cwd, input, limit, signal, roots, language, isolation, desktop, memoryMb, consoleCodePage, helper: toolchains.sandboxHelper });
+    return require('../windows-sandbox.cjs').runInSandbox({ binary, args, cwd, input, limit, signal, roots, language, isolation, desktop, memoryMb, consoleCodePage, dbConnection, helper: toolchains.sandboxHelper });
   }
   if (toolchains.requireIsolation) return { exitCode: -1, stdout: '', stderr: '', error: '보호된 실행은 Windows 10/11에서 지원합니다.' };
   return runBinary(binary, args, cwd, input, limit, signal);

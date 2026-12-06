@@ -6,27 +6,23 @@ on:
       - 'core/db/**'
       - 'electron/db-ipc.cjs'
       - 'tests/db-grading-session.test.cjs'
+      - 'tests/helpers/db-integration-client.cjs'
+      - 'tests/helpers/localdb-powershell-worker.cjs'
+      - 'tests/db-integration-client.test.cjs'
       - 'tests/gui-grading.test.cjs'
       - 'core/external-ide/**'
+      - 'native/ClassTimeSandbox.cs'
+      - 'core/windows-sandbox.cjs'
       - '.github/workflows/phase5-db-integration.yml'
 permissions:
   contents: read
+concurrency:
+  group: classtime-db-integration-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 jobs:
   mysql:
     runs-on: ubuntu-latest
-    services:
-      mysql:
-        image: mysql:8.0
-        env:
-          MYSQL_ROOT_PASSWORD: classtime-ci-disposable
-          MYSQL_ROOT_HOST: '%'
-        ports:
-          - 3306:3306
-        options: >-
-          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
-          --health-interval=10s
-          --health-timeout=5s
-          --health-retries=12
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -37,7 +33,16 @@ jobs:
           distribution: temurin
           java-version: '17'
       - name: Install MySQL CLI and virtual display
-        run: sudo apt-get update && sudo apt-get install -y mysql-client xvfb xauth
+        run: sudo apt-get update && sudo apt-get install -y mysql-client xvfb xauth util-linux
+      - name: Start disposable loopback MySQL (no Docker bridge address translation)
+        run: |
+          docker run -d --name classtime-ci-mysql --network host -e MYSQL_ROOT_PASSWORD=classtime-ci-disposable -e MYSQL_ROOT_HOST=127.0.0.1 mysql:8.0 --bind-address=127.0.0.1
+          for i in $(seq 1 90); do
+            if MYSQL_PWD=classtime-ci-disposable mysql --protocol=TCP -h 127.0.0.1 -u root -e 'SELECT 1' >/dev/null 2>&1; then exit 0; fi
+            sleep 2
+          done
+          docker logs classtime-ci-mysql
+          exit 1
       - name: Prepare pinned JDBC integration fixture
         run: |
           curl --fail --silent --show-error --retry 3 --location 'https://repo.maven.apache.org/maven2/com/mysql/mysql-connector-j/8.4.0/mysql-connector-j-8.4.0.jar' --output "$RUNNER_TEMP/mysql-connector-j-8.4.0.jar"
@@ -56,6 +61,7 @@ jobs:
         run: xvfb-run -a node --test --test-name-pattern='Phase 5 real MySQL Swing' tests/gui-grading.test.cjs
   mssql:
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -80,14 +86,34 @@ jobs:
           $pipe = [regex]::Match($info, 'np:\\\\.\\pipe\\LOCALDB#[A-Za-z0-9]+\\tsql\\query', 'IgnoreCase').Value
           if (-not $pipe) { throw 'Unable to resolve disposable LocalDB named pipe' }
           "CLASSTIME_DB_TEST_GUI_SERVER=$pipe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Build native Windows DB lock helper
+        run: node scripts/build-sandbox.cjs
       - name: Required real SQL Server session isolation test
+        timeout-minutes: 10
         env:
           CLASSTIME_DB_TEST_ENGINE: mssql
           CLASSTIME_DB_TEST_MSSQL_SERVER: '(localdb)\ClassTimePhase5'
         run: node --test tests/db-grading-session.test.cjs
 
       - run: npm ci
+      - name: Refresh disposable LocalDB pipe before GUI grading
+        shell: pwsh
+        run: |
+          $command = Get-Command SqlLocalDB.exe -ErrorAction SilentlyContinue
+          if ($command) { $exe = $command.Source }
+          else {
+            $exe = Get-ChildItem 'C:\Program Files\Microsoft SQL Server' -Filter SqlLocalDB.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+          }
+          if (-not $exe) { throw 'LocalDB executable missing' }
+          & $exe start ClassTimePhase5
+          if ($LASTEXITCODE -ne 0) { throw 'LocalDB restart check failed' }
+          $info = (& $exe info ClassTimePhase5 | Out-String)
+          $pipe = [regex]::Match($info, 'np:\\\\.\\pipe\\LOCALDB#[A-Za-z0-9]+\\tsql\\query', 'IgnoreCase').Value
+          if (-not $pipe) { throw 'Unable to resolve current disposable LocalDB pipe' }
+          if ($pipe -ne $env:CLASSTIME_DB_TEST_GUI_SERVER) { Write-Host 'LocalDB pipe changed; using current instance' }
+          "CLASSTIME_DB_TEST_GUI_SERVER=$pipe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Required real WinForms and LocalDB submission regrade
+        timeout-minutes: 10
         env:
           CLASSTIME_DB_TEST_ENGINE: mssql
           CLASSTIME_DB_TEST_MSSQL_SERVER: '(localdb)\ClassTimePhase5'

@@ -21,6 +21,7 @@ const cloudflare = require('../core/ai/cloudflare.cjs');
 const guard = require('../core/ai/tutor-guard.cjs');
 const { tutorAsk } = require('../core/ai/tutor.cjs');
 const { runModel } = require('../core/ai/request.cjs');
+const { createCliConsent } = require('../core/ai/cli-consent.cjs');
 const { protectRequest } = require('../core/ai/request-privacy.cjs');
 const { probeModel, diagnosticTimeoutMs, validConnectionResult } = require('../core/ai/model-probe.cjs');
 const { normalizeCostPolicy, createCostLedger } = require('../core/ai/cost-policy.cjs');
@@ -42,8 +43,9 @@ const NOT_CONNECTED = 'ChatGPT에 연결하지 않았습니다. 앱 설정 > 클
  */
 function createAiService({ userData, safeStorage, role, owner = () => (role === 'teacher' ? 'teacher' : null),
   complete = providers.complete, listModels = providers.listModels, plan = chatgpt, router = openrouter,
-  cliTools = cli, localAi = null, cliAccessPolicy = process.env.CLASSTIME_DISABLE_AI_CLI === '1' ? 'blocked' : 'compatible',
+  cliTools = cli, localAi = null, confirmCli = async () => false, cliAccessPolicy = process.env.CLASSTIME_DISABLE_AI_CLI === '1' ? 'blocked' : 'compatible',
   openBrowser = async () => { throw new Error('브라우저를 열 수 없습니다.'); } }) {
+  const authorizeCli = createCliConsent(confirmCli);
   const filename = path.join(userData, 'ai-settings.json');
   const stored = { hostId: chatgpt.newHostId(), owners: {} };
   const sessionSecrets = new Map(); // `${owner}:${provider}` → secret, only when the protected store is unavailable
@@ -324,7 +326,12 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
       onStreamStart: typeof onStreamStart === 'function' ? () => { if (currentOwner({ required: false }) === target.owner && !signal?.aborted) onStreamStart(); } : undefined
     };
     const model = target.model, effort = target.effort, provider = target.provider;
-    if (providers.PROVIDERS[provider].kind === 'cli') assertCliAccess(target.owner);
+    if (providers.PROVIDERS[provider].kind === 'cli') {
+      assertCliAccess(target.owner);
+      await authorizeCli({owner:target.owner,provider,label:providers.PROVIDERS[provider].label,
+        stillCurrent:()=>currentOwner({required:false})===target.owner,signal});
+      assertOwner();assertCliAccess(target.owner);
+    }
     const policy = record(target.owner).preferences.costPolicy;
     // Reserve before sending any model request; keep the reservation on uncertain failures.
     const settleCost = costLedger(target.owner).reserve(policy, target, guarded);
@@ -394,7 +401,7 @@ async function author(service, payload, { signal } = {}) {
   return { task: payload.task, proposal: normalizeProposal(payload.task, result.json), model: result.model || target.model, provider: target.provider };
 }
 
-function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMainWindow, learning = null, log = () => {}, localAi = null, appIcon = null }) {
+function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMainWindow, learning = null, log = () => {}, localAi = null, appIcon = null, dialog = null }) {
   // Only the app's official sign-in and usage destinations may open.
   const openBrowser = url => {
     const target = new URL(url);
@@ -403,6 +410,15 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
     return shell.openExternal(target.href);
   };
   const service = createAiService({ userData, safeStorage, role, openBrowser, localAi,
+    confirmCli: async ({ label }) => {
+      const win = getMainWindow();
+      if (!dialog || !win || win.isDestroyed?.()) return false;
+      const result = await dialog.showMessageBox(win, { type: 'warning', title: '로컬 AI CLI 실행 권한',
+        message: label + '를 이 PC의 사용자 권한으로 실행할까요?',
+        detail: 'Windows에서는 CLI와 자식 프로세스의 수명을 제한하지만 학생 코드 격리와 달리 PC 계정의 파일·로그인 정보 및 네트워크에 접근할 수 있습니다. 신뢰하는 PC와 설치된 CLI에서만 허용하세요. 이 승인은 현재 앱 실행 중 이 학습 계정과 서비스에만 적용됩니다.',
+        buttons: ['취소', '이번 앱 실행 중 허용'], defaultId: 0, cancelId: 0, noLink: true });
+      return result.response === 1 && !win.isDestroyed?.();
+    },
     owner: () => role === 'teacher' ? 'teacher' : (learning?.aiOwner() ? `student:${learning.aiOwner()}` : null) });
   const fromMain = event => { const main = getMainWindow(); if (!main || event.sender !== main.webContents) throw new Error('기본 ClassTime 창에서 사용하세요.'); };
   ipcMain.handle('ai:status', () => service.status());

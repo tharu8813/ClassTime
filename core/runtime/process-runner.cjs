@@ -2,6 +2,8 @@
 const { spawn } = require('node:child_process');
 const { TextDecoder } = require('node:util');
 const { canceledProcess } = require('./process-outcome.cjs');
+const { assertHostProcess, isOfficialGrading } = require('../official-security.cjs');
+const { inheritedEnvironment } = require('../process-environment.cjs');
 
 // Compatibility runner for trusted tool processes and explicitly unisolated legacy execution.
 // Isolation policy remains with callers. Keep existing timeout and output limits.
@@ -12,7 +14,7 @@ function decodeOutput(buf) {
   catch { return process.platform === 'win32' ? new TextDecoder('euc-kr').decode(buf) : buf.toString('utf8'); }
 }
 function cleanEnv() {
-  const env = { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1', PYTHONDONTWRITEBYTECODE: '1',
+  const env = { ...(isOfficialGrading() ? inheritedEnvironment() : process.env), PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1', PYTHONDONTWRITEBYTECODE: '1',
     DOTNET_CLI_TELEMETRY_OPTOUT: '1', DOTNET_NOLOGO: '1', DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1',
     DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE: '1', DOTNET_MULTILEVEL_LOOKUP: '0' };
   delete env.JAVA_TOOL_OPTIONS; delete env.JDK_JAVA_OPTIONS; delete env._JAVA_OPTIONS;
@@ -27,14 +29,15 @@ function killTree(proc) {
     try { process.kill(-proc.pid, 'SIGKILL'); } catch { try { proc.kill('SIGKILL'); } catch {} }
   }
 }
-function runBinary(binary, args, cwd, stdin = '', limit = TIME_LIMIT, signal, onOverflow) {
+function runBinary(binary, args, cwd, stdin = '', limit = TIME_LIMIT, signal, onOverflow, options = {}) {
+  assertHostProcess(binary);
   if (signal?.aborted) return Promise.resolve(canceledProcess());
   return new Promise(resolve => {
     let child; let closed = false, timedOut = false, overflow = false, error = null;
     const out = [], err = []; let size = 0;
     try {
       child = spawn(binary, args, { cwd, shell: false, detached: process.platform !== 'win32',
-        stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: cleanEnv() });
+        stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: options.env || cleanEnv() });
     } catch (ex) { resolve({ exitCode: -1, stdout: '', stderr: '', error: ex.message, timedOut: false, overflow: false }); return; }
     let stopping = false;
     const terminate = () => { if (!stopping) { stopping = true; killTree(child); } };

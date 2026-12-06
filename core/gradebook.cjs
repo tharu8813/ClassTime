@@ -367,6 +367,7 @@ async function verifySubmission(submission, authority, { toolchains = {}, signal
         } else if (expectedEnvironment?.status === 'recorded') throw new Error('교사 배포 실행 환경 지문을 검증할 수 없습니다.');
         // The official score re-runs every test in the teacher's authoritative problem.
         if (problem.tests.length) record.result = await grade({ ...base, tests: problem.tests });
+        if(record.result?.details?.some(detail=>detail.ownerExited))throw Error('실행 소유 프로세스가 종료되었습니다. 다시 채점하세요.');
         record.score = confirmedJudgeScore(record.result, record.maxScore, signal);
         if (record.environmentEvidence?.fingerprint && captureEnvironment && Number.isFinite(record.score)) {
           const after = await captureEnvironment({workspace:authority,lesson,problem,settings:policy,toolchains:base.toolchains,files:external?base.files:null,cache:environmentCache});
