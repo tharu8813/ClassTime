@@ -859,3 +859,10 @@ body.aia-applied::after {
 .clio-manager-body .clio-manager-danger { color: var(--text); border-color: #e26b6b; }
 .aia .aia-tutor-tools .aia-mention-kind { display: inline-flex; gap: 4px; align-items: center; justify-content: center; }
 .aia .aia-tutor-tools .aia-mention-kind .ui-icon { width: 13px; height: 13px; }
+
+.clio-expand-focus[hidden] { display:none; }
+.clio-expand-focus { border-color:var(--focus); }
+.clio-relation-transition { color:var(--text-dim); font-size:var(--font-caption); text-align:center; }
+.clio-relation-lines .clio-edge-halo { stroke:var(--bg-raised); stroke-width:4px; stroke-dasharray:none; opacity:.85; }
+.clio-relation-lines .clio-edge-relation { stroke-width:2px; stroke-dasharray:none; }
+.clio-edge-endpoint { fill:#38bdf8; stroke:var(--bg-raised); stroke-width:1px; }

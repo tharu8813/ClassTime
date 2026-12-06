@@ -949,3 +949,11 @@ test('compiler status separates errors and warnings and resolves the longest mat
   bench.showDiagnostics([]);
   assert.equal(statuses.filter(item => item[0] === 'diagnostics').at(-1)[1], '오류 없음');
 });
+
+test('compact focus hides only unrelated lines and keeps two lines of context',async()=>{
+  const {compactFocusBounds}=await import('../src/shared/code-workbench.mjs');
+  assert.deepEqual(compactFocusBounds(30,10,12),{first:8,last:14,hidden:[[1,7],[15,30]]});
+  assert.deepEqual(compactFocusBounds(5,1,3),{first:1,last:5,hidden:[]});
+  assert.deepEqual(compactFocusBounds(10,9,10),{first:7,last:10,hidden:[[1,6]]});
+  assert.equal(compactFocusBounds(10,9,11),null);
+});

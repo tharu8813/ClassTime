@@ -44,11 +44,15 @@ function trackTutorSelection(editor, monaco, entry) {
     if (!state.lines) { state.lines = document.createElementNS(ns, 'svg'); state.lines.setAttribute('class', 'clio-relation-lines'); state.lines.setAttribute('aria-hidden', 'true'); document.body.append(state.lines); }
     Object.assign(state.lines.style, { left: box.left + 'px', top: box.top + 'px', width: box.width + 'px', height: box.height + 'px' });
     state.lines.setAttribute('viewBox', `0 0 ${box.width} ${box.height}`);
-    state.lines.replaceChildren(...edges.map(({ a, b, kind }) => {
+    state.lines.replaceChildren(...edges.flatMap(({ a, b, kind }) => {
       const path = document.createElementNS(ns, 'path');
-      const x = Math.min(box.width - 8, Math.max(a.x, b.x) + 22);
-      path.setAttribute('d', `M ${a.x} ${a.y} C ${x} ${a.y}, ${x} ${b.y}, ${b.x} ${b.y}`);
-      path.setAttribute('class', 'clio-edge-' + kind); return path;
+      const x = Math.min(box.width - 12, Math.max(a.x,b.x)+32);
+      const d = `M ${a.x} ${a.y} C ${x} ${a.y}, ${x} ${b.y}, ${b.x} ${b.y}`;
+      path.setAttribute('d',d);
+      path.setAttribute('class','clio-edge-'+kind);
+      const halo=document.createElementNS(ns,'path'); halo.setAttribute('d',d); halo.setAttribute('class','clio-edge-halo');
+      const endpoint=document.createElementNS(ns,'circle'); endpoint.setAttribute('cx',String(b.x)); endpoint.setAttribute('cy',String(b.y)); endpoint.setAttribute('r','3'); endpoint.setAttribute('class','clio-edge-endpoint');
+      return [halo,path,endpoint];
     }));
   }
   function paint() {

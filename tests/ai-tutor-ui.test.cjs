@@ -642,3 +642,16 @@ test('Clio display manager confirms bulk deletion and toggles only selected disp
   assert.deepEqual(calls,[['hide',1],['clear',undefined]]);
   assert.match(textOf(view.element),/코드 표시 0개/);
 });
+
+test('relation group preserves order and offers navigation across files',async t=>{
+  const original=global.document;
+  t.after(()=>{global.document=original;});
+  global.document={createElement:tag=>new Element(tag)};
+  const {createTutorRelationGroup}=await import('../src/shared/ai-tutor.mjs');
+  const a=new Element('button'),b=new Element('button');a.textContent='A 보기';b.textContent='B 보기';
+  let visits=0;b.addEventListener('click',()=>visits++);
+  const card=createTutorRelationGroup([{focus:{file:'B.java',startLine:3,order:1,note:'사용'},show:b},{focus:{file:'A.java',startLine:1,order:0,note:'선언'},show:a}]);
+  assert.match(textOf(card),/2개 위치 · 2개 파일/);
+  assert.match(textOf(card),/1\. A\.java:1.*다른 파일.*2\. B\.java:3/);
+  b.dispatchEvent(new Event('click'));assert.equal(visits,1);
+});

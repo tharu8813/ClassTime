@@ -22,6 +22,13 @@ let nextJavaProjectId = 0, nextTutorHintId = 0;
 export { renderMarkdown } from './markdown.mjs';
 // `shell` is an optional IDE frame (src/shared/ide-shell.mjs). With it, file tabs, the
 // toolbar and the cursor position live in the real IDE chrome instead of inside the editor box.
+export function compactFocusBounds(lineCount,start,end) {
+  if (![lineCount,start,end].every(Number.isSafeInteger) || start<1 || end<start || end>lineCount) return null;
+  const first=Math.max(1,start-2), last=Math.min(lineCount,end+2), hidden=[];
+  if(first>1) hidden.push([1,first-1]);
+  if(last<lineCount) hidden.push([last+1,lineCount]);
+  return {first,last,hidden};
+}
 export function createCodeWorkbench(monaco, host, { problem, workspaceId = null, studentId = null, language = 'java', editable = true, shell = null,
   javaLsp = null, csharpLsp = null, libraries = [], nugetPackages = [], csharpTargetFramework = null,
   fixedDescription = false, hideDescription = false, dynamicTabs = false, showEditor = () => {}, isJavaAnalysisVisible = () => true, onFileSelected = () => {}, onCodeSelection,
@@ -55,6 +62,8 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   let selected = null, disposed = false, applying = false, cancelTutorComment, activeTutorBatch;
   let reference = null, referencePreview = null, definitionRequest = 0;
   const tutorSelections = new Set();
+  const compactFocusSource = Object.freeze({owner:'clio-focus'});
+  let compactFocus = null;
   const tutorHintQueue = [];
   let playingTutorHint = false;
   const pendingTutorHints = new Map();
@@ -72,6 +81,9 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   let viewTimer = null;
   const outer = el('section', `code-workbench description-${settings.descriptionView}`);
   const toolbar = el('div', shell ? 'ide-toolbar' : 'run-toolbar');
+  const expandFocusButton = el('button','button subtle clio-expand-focus','접힌 코드 펼치기');
+  expandFocusButton.type='button'; expandFocusButton.hidden=true;
+  expandFocusButton.addEventListener('click',()=>clearCompactFocus());
   const describe = el('aside', 'workbench-description');
   describe.setAttribute('aria-label', '문제 설명');
   function refreshDescription() {
@@ -234,6 +246,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
       const model = monaco.editor.createModel(file.content, fileLanguage(file, language));
       models.set(file.id, model);
       disposables.push(model.onDidChangeContent(() => {
+        if (compactFocus?.model === model) clearCompactFocus();
         file.content = model.getValue();
         // A compiler result describes the previous project snapshot, including dependent files.
         if (markers.size) {
@@ -254,7 +267,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     if (dynamicTabs) openFileTab(file);
     definitionRequest++;
     if (selected !== file) onCodeSelection?.(null);
-    if (selected !== file) cancelTutorComment?.();
+    if (selected !== file) { clearCompactFocus(); cancelTutorComment?.(); }
     if (selected) { rememberView(); const state = editor.saveViewState(); if (state) views.set(selected.id, state); }
     selected = file;
     emptyEditor.hidden = true;
@@ -377,6 +390,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
           tabs.append(tab);
           reference.tab = tab;
           editor.updateOptions({ readOnly: true });
+          clearCompactFocus();
           editor.setModel(reference.model);
           syncToolbarAvailability();
           sourceWarning.hidden = true;
@@ -413,7 +427,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
       if (nextId) select(problem.files.find(f => f.id === nextId));
       else {
         definitionRequest++; cancelTutorComment?.(); selected = null;
-        editor.setModel(null); editor.updateOptions({ readOnly: true }); sourceWarning.hidden = true; emptyEditor.hidden = false;
+        clearCompactFocus(); editor.setModel(null); editor.updateOptions({ readOnly: true }); sourceWarning.hidden = true; emptyEditor.hidden = false;
         syncToolbarAvailability();
         shell?.setStatus?.('language', null);
         onCodeSelection?.(null); onFileSelected(null);
@@ -506,7 +520,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   if (onRun) toolbar.append(shortcutAction(runLabel, onRun, 'play', 'run', 'button primary', true));
   if (onCheck) toolbar.append(shortcutAction(checkLabel, onCheck, 'check', 'check', 'button green', true));
   if (onStop) toolbar.append(shortcutAction('중지', onStop, 'stop', 'stop', 'button subtle'));
-  toolbar.append(shortcutAction('저장', onSave, 'save', 'save', 'button subtle'));
+  toolbar.append(shortcutAction('저장', onSave, 'save', 'save', 'button subtle'),expandFocusButton);
   if (formattable.has(language)) toolbar.append(shortcutAction('코드 정리', format, 'format', 'format', 'button subtle'));
   const descriptionMode = el('span', '', settings.descriptionView === 'tabs' ? '설명 분할 보기' : '설명 탭 보기');
   if (!fixedDescription && !hideDescription) {
@@ -651,6 +665,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     if (hint.hidden) return false;
     if (!range) { tutorHints.delete(hint); saveTutorHints(); return false; }
     if (hint.kind === 'focus') {
+      clearCompactFocus();
       for (const entry of [...tutorSelections]) if (entry.hint.kind === 'focus') entry.clear();
       for (const saved of [...tutorHints]) if (saved.kind === 'focus' && saved !== hint) { tutorHints.delete(saved); unmountedHints.delete(saved); }
     }
@@ -660,6 +675,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     const entry = { hint, clear: showTutorSelection(editor, monaco, model, range, origin, initialPoint, hint.note,
       () => {
         tutorSelections.delete(entry);
+        if (compactFocus?.hint === hint) clearCompactFocus();
         if (!disposed && !hint.hidden) { tutorHints.delete(hint); saveTutorHints(); }
       }, () => { if (batch) complete(true); else if (!restore) queueMicrotask(() => {
         playingTutorHint = false;
@@ -752,6 +768,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   function focusTutorCode(focus, replay = false, origin, batch) {
     const file = problem.files.find(item => item.path === focus.file);
     if (!file || disposed) return false;
+    if (compactFocus && (compactFocus.hint.file !== focus.file || focus.startLine < compactFocus.first || focus.endLine > compactFocus.last)) clearCompactFocus();
     focus = [...tutorHints].find(hint => sameTutorHint(hint, focus)) || { ...focus };
     if (focus.hidden) { delete focus.hidden; saveTutorHints(); }
     if (file !== selected) {
@@ -764,16 +781,47 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     }
     return playTutorHint(focus, origin, undefined, batch);
   }
+  // Use a distinct hidden-area source so ordinary folding is not overwritten.
+  function clearCompactFocus() {
+    if (!compactFocus) return false;
+    compactFocus = null;
+    expandFocusButton.hidden = true;
+    editor.setHiddenAreas?.([], compactFocusSource);
+    return true;
+  }
+  function compactTutorFocus(hint) {
+    if (!hint || hint.kind !== 'focus' || hint.hidden || !editor.setHiddenAreas || selected?.path !== hint.file) return false;
+    const model = editor.getModel();
+    const range = model && tutorRange(model,hint);
+    if (!range || !model.getLineCount || !model.getLineMaxColumn) return false;
+    clearCompactFocus();
+    if (editor.getHiddenAreas?.().some(r => r.startLineNumber <= range.endLineNumber && r.endLineNumber >= range.startLineNumber)) return false;
+    const bounds = compactFocusBounds(model.getLineCount(),range.startLineNumber,range.endLineNumber);
+    if (!bounds || !bounds.hidden.length) return false;
+    const ranges=bounds.hidden.map(([a,b])=>new monaco.Range(a,1,b,model.getLineMaxColumn(b)));
+    compactFocus={hint,model,first:bounds.first,last:bounds.last};
+    expandFocusButton.hidden=false;
+    try {
+      editor.setHiddenAreas(ranges,compactFocusSource);
+      editor.revealRangeInCenterIfOutsideViewport(range,monaco.editor.ScrollType.Immediate);
+      return true;
+    } catch {
+      clearCompactFocus();
+      return false;
+    }
+  }
   // Manager operates on view state only, never on code or the chat transcript.
   function listTutorHints() {
     if (disposed) return [];
     return [...tutorHints].map(hint => ({
       id: tutorHintId(hint), file: hint.file, startLine: hint.startLine, endLine: hint.endLine,
       kind: hint.kind || (hint.note ? 'note' : 'highlight'), note: hint.note || '', hidden: !!hint.hidden,
-      groupId: hint.groupId || null
+      groupId: hint.groupId || null, order: hint.order ?? 0,
+      compact: compactFocus?.hint === hint, canCompact: hint.kind === 'focus' && !hint.hidden && typeof editor.setHiddenAreas === 'function' && selected?.path === hint.file
     }));
   }
   function detachTutorHint(hint) {
+    if (compactFocus?.hint === hint) clearCompactFocus();
     unmountedHints.delete(hint);
     for (let i = tutorHintQueue.length - 1; i >= 0; i--) if (tutorHintQueue[i].focus === hint) tutorHintQueue.splice(i, 1);
     const file = problem.files.find(item => item.path === hint.file);
@@ -789,6 +837,8 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     const target = [...tutorHints].find(hint => tutorHintId(hint) === id);
     if (action === 'visit') return target ? focusTutorCode(target, true, origin, batch) : false;
     if (activeTutorBatch || playingTutorHint) return false;
+    if (action === 'compact') return compactTutorFocus(target);
+    if (action === 'expand') return target && compactFocus?.hint === target ? clearCompactFocus() : false;
     const targets = action === 'clear' ? [...tutorHints] : action === 'delete-group' && target?.groupId
       ? [...tutorHints].filter(hint => hint.groupId === target.groupId) : target ? [target] : [];
     if (!targets.length || !['hide','show','delete','delete-group','clear'].includes(action)) return false;
@@ -861,6 +911,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     showTutorEditor();
     const model = editor.getModel();
     const safeLine = Math.max(1, Math.min(model?.getLineCount?.() ?? Number.MAX_SAFE_INTEGER, Number.isFinite(line) ? Math.trunc(line) : 1));
+    clearCompactFocus();
     const safeColumn = Math.max(1, Math.min(model?.getLineMaxColumn?.(safeLine) ?? Number.MAX_SAFE_INTEGER, Number.isSafeInteger(column) ? column : 1));
     const requested = { lineNumber: safeLine, column: safeColumn };
     const position = model?.validatePosition?.(requested) || requested;
@@ -869,7 +920,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     editor.focus?.();
     return true;
   }, dispose() {
-    if (disposed) return; saveView(); disposed = true;
+    if (disposed) return; clearCompactFocus(); saveView(); disposed = true;
     cancelTutorComment?.();
     for (const selection of tutorSelections) selection.clear();
     activeTutorBatch?.cancel();
