@@ -124,9 +124,12 @@ export function createRunConsole(host, api, hooks = {}) {
   const runButton = action('실행', () => run(), 'button primary compact', 'play');
   const rebuildButton = action('다시 빌드 후 실행', () => run({ rebuild: true }), 'button subtle compact', 'refresh');
   const stopButton = action('중지', () => stop(), 'button subtle compact', 'stop'); stopButton.disabled = true;
-  const clearButton = action('출력 지우기', () => { clear(output); size = 0; trimmed = false; setSummary(''); }, 'button subtle compact', 'trash');
+  const clearButton = action('출력 지우기', () => { clear(output); size = 0; trimmed = false; setSummary(''); setFollow(true); }, 'button subtle compact', 'trash');
+  const followButton = action('자동 스크롤', () => setFollow(!following), 'button subtle compact');
+  followButton.title = '새 출력이 들어올 때 마지막 줄로 이동';
+  followButton.setAttribute('aria-pressed', 'true');
   if (batch) { rebuildButton.disabled = true; rebuildButton.title = '이 실행 방식은 별도의 다시 빌드 옵션을 지원하지 않습니다.'; }
-  toolbar.append(runButton, rebuildButton, stopButton, clearButton, status);
+  toolbar.append(runButton, rebuildButton, stopButton, clearButton, followButton, status);
   bindContextMenu(output, () => [...textMenuActions(output, '콘솔 출력 전체 복사'), null, ...[runButton, rebuildButton, stopButton, clearButton].map(button => buttonMenuAction(button))]);
   root.append(toolbar, config, summary, output, inputLine);
   host.append(root);
@@ -136,12 +139,28 @@ export function createRunConsole(host, api, hooks = {}) {
   const early = [];              // events that arrived before run:start returned the runId
   const history = []; let historyIndex = 0, historyDraft = '';
 
+  let following = true;
   const nearBottom = () => output.scrollHeight - output.scrollTop - output.clientHeight < 40;
+  function setFollow(value) {
+    following = value;
+    followButton.setAttribute('aria-pressed', String(value));
+    followButton.textContent = value ? '자동 스크롤 켜짐' : '자동 스크롤 꺼짐';
+    if (value) output.scrollTop = output.scrollHeight;
+  }
+  setFollow(true);
+  // Hidden panels report zero geometry. Preserve the user's intent while hidden.
+  output.addEventListener('scroll', () => {
+    if (output.clientHeight > 0 && following && !nearBottom()) setFollow(false);
+  });
+  const resizeObserver = typeof globalThis.ResizeObserver === 'function' ? new globalThis.ResizeObserver(() => {
+    if (following && output.clientHeight > 0) output.scrollTop = output.scrollHeight;
+  }) : null;
+  resizeObserver?.observe(output);
   function write(text, kind) {
     if (!text) return;
     if (hooks.onFinished && kind !== 'in') logTail = (logTail + text).slice(-16_000);
     if (kind === 'err') stderrTail = (stderrTail + text).slice(-16384);
-    const stick = nearBottom();
+    const stick = following;
     // Bound each DOM text span so a long single stream cannot evict its entire tail.
     const chunkLimit = 8192;
     // Avoid constructing DOM nodes for output that would immediately be discarded.
@@ -179,7 +198,7 @@ export function createRunConsole(host, api, hooks = {}) {
   function linkOutput() {
     if (!sourceContext?.reveal) return;
     const context = sourceContext;
-    const stick = nearBottom();
+    const stick = following;
     for (const kind of ['err', 'build']) {
       const spans = []; let combined = '';
       for (const span of Array.from(output.children)) {
@@ -281,7 +300,7 @@ export function createRunConsole(host, api, hooks = {}) {
   async function run({ rebuild = false } = {}) {
     if (disposed || starting || running || runId || hooks.canRun?.() === false) return;
     starting = true; stopRequested = false;
-    clear(output); size = 0; trimmed = false; early.length = 0;
+    clear(output); size = 0; trimmed = false; early.length = 0; setFollow(true);
     logTail = ''; stderrTail = ''; setSummary(''); input.value = ''; historyIndex = history.length; historyDraft = '';
     setRunning(false);
     setStatus('시작하는 중…', 'info');
@@ -391,7 +410,7 @@ export function createRunConsole(host, api, hooks = {}) {
     get running() { return starting || running || !!runId; },
     get supportsRebuild() { return !batch; },
     get configuredInput() { return batch || useFile.checked ? fileText.value : ''; },
-    dispose() { disposed = true; notifyActive(false); unsubscribe?.(); if (batch && running) api.stop?.().catch(() => {}); else if (runId) api.stop(runId).catch(() => {}); root.remove(); }
+    dispose() { disposed = true; resizeObserver?.disconnect(); notifyActive(false); unsubscribe?.(); if (batch && running) api.stop?.().catch(() => {}); else if (runId) api.stop(runId).catch(() => {}); root.remove(); }
   };
 }
 

@@ -835,3 +835,18 @@ test('workbench supports a minimal editor adapter without getModel', async t => 
   t.after(() => workbench.dispose());
   assert.equal(workbench.activeFile(), 'Main.java');
 });
+
+
+test('restored tabs follow persisted tab order when selected file no longer exists', async t => {
+  const { store } = dom(t);
+  const { createCodeWorkbench } = await import('../src/shared/code-workbench.mjs');
+  const { editorStateKey } = await import('../src/shared/editor-state.mjs');
+  const problem = { id: 'reopen-order', files: [
+    { id: 'a', path: 'A.java', content: 'class A {}' },
+    { id: 'b', path: 'B.java', content: 'class B {}' }
+  ] };
+  store.set(editorStateKey('ws', problem.id), JSON.stringify({ selectedFileId: 'deleted', openFileIds: ['b', 'a'], files: {} }));
+  const workbench = createCodeWorkbench(monacoStub(), new Element('div'), { problem, workspaceId: 'ws', dynamicTabs: true });
+  t.after(() => workbench.dispose());
+  assert.equal(workbench.activeFile(), 'B.java');
+});

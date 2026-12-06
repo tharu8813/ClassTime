@@ -140,7 +140,8 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     if (dynamicTabs) {
       savedView.openFileIds = [...openTabs.keys()];
       // External references are transient; keep the last real source tab for the next session.
-      if (!reference || !openTabs.has(savedView.selectedFileId)) savedView.selectedFileId = selected?.id || null;
+      if (!reference) savedView.selectedFileId = selected?.id || null;
+      else if (!openTabs.has(savedView.selectedFileId)) savedView.selectedFileId = openTabs.keys().next().value || null;
     }
     if (!selected) return;
     const position = editor.getPosition?.();
@@ -214,7 +215,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     definitionRequest++;
     if (selected !== file) onCodeSelection?.(null);
     if (selected !== file) cancelTutorComment?.();
-    if (selected) { rememberView(); views.set(selected.id, editor.saveViewState()); }
+    if (selected) { rememberView(); const state = editor.saveViewState(); if (state) views.set(selected.id, state); }
     selected = file;
     emptyEditor.hidden = true;
     const model = modelFor(file);
@@ -361,8 +362,9 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   function closeFileTab(file) {
     const item = openTabs.get(file.id);
     if (!item) return;
-    if (selected === file) { rememberView(); views.set(file.id, editor.saveViewState()); }
+    if (selected === file) { rememberView(); const state = editor.saveViewState(); if (state) views.set(file.id, state); }
     const remaining = [...openTabs.keys()], index = remaining.indexOf(file.id);
+    const hadFocus = item.contains?.(document.activeElement);
     openTabs.delete(file.id); item.remove();
     if (selected === file) {
       const nextId = remaining[index + 1] || remaining[index - 1];
@@ -377,6 +379,11 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
       }
     }
     saveView();
+    if (hadFocus) {
+      const neighbor = openTabs.get(selected?.id || remaining[index + 1] || remaining[index - 1]);
+      if (neighbor) (neighbor._tabButton || neighbor).focus?.({ preventScroll: true });
+      else editor.focus?.();
+    }
   }
   function openFileTab(file) {
     if (openTabs.has(file.id)) return;
@@ -478,7 +485,8 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   placeDescription();
   if (sharedStatement) shell.setProblemStatement(describe, { allowAi: problem.aiHelp === true });
   const releaseDescriptionPane = descriptionPane && shell.registerEditorRightPane(descriptionPane, describe, '문제 설명');
-  const initialFile = problem.files.find(file => file.id === savedView.selectedFileId) || (dynamicTabs && savedView.openFileIds ? problem.files.find(file => openTabs.has(file.id)) : problem.files[0]);
+  const restoredId = dynamicTabs && savedView.openFileIds ? (openTabs.has(savedView.selectedFileId) ? savedView.selectedFileId : openTabs.keys().next().value) : savedView.selectedFileId;
+  const initialFile = problem.files.find(file => file.id === restoredId) || (dynamicTabs && savedView.openFileIds ? null : problem.files[0]);
   if (initialFile) select(initialFile);
   else if (dynamicTabs) { editor.setModel(null); editor.updateOptions({ readOnly: true }); emptyEditor.hidden = false; report('프로젝트 탐색기에서 파일을 열어 주세요.'); }
   const unregisterPaletteFiles = shell?.registerPaletteFiles?.(() => problem.files.map(file => ({

@@ -315,3 +315,29 @@ test('runtime hint supplements raw output and clears before the next run', async
   event({ runId: 'r2', seq: 3, type: 'exit', data: { reason: 'normal', exitCode: 0 } });
   assert.equal(summary.hidden, true);
 });
+
+
+test('console follow mode pauses when scrolling up and resumes on explicit request', async t => {
+  const original = global.document; t.after(() => { global.document = original; });
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag) };
+  const { createRunConsole } = await import('../src/shared/run-console.mjs');
+  const host = new Element('div'); let event;
+  const panel = createRunConsole(host, { subscribe: cb => { event = cb; return () => {}; }, start: async () => ({ runId: 'r' }), stop: async () => {} });
+  t.after(() => panel.dispose()); await panel.run();
+  const output = host.find(node => node.className === 'run-output');
+  const follow = host.find(node => node.textContent === '자동 스크롤 켜짐');
+  event({ runId: 'r', seq: 1, type: 'started', data: {} });
+  output.scrollHeight = 500; output.clientHeight = 100; output.scrollTop = 50;
+  output.dispatchEvent(new Event('scroll'));
+  assert.equal(follow.textContent, '자동 스크롤 꺼짐');
+  event({ runId: 'r', seq: 2, type: 'stdout', data: { text: 'next' } });
+  assert.equal(output.scrollTop, 50);
+  follow.dispatchEvent(new Event('click')); await Promise.resolve();
+  assert.equal(follow.textContent, '자동 스크롤 켜짐');
+  assert.equal(output.scrollTop, 500);
+  output.clientHeight = 0; output.scrollTop = 0; output.dispatchEvent(new Event('scroll'));
+  assert.equal(follow.textContent, '자동 스크롤 켜짐', 'hidden geometry must not disable following');
+  output.scrollHeight = 600; output.clientHeight = 100;
+  event({ runId: 'r', seq: 3, type: 'stdout', data: { text: 'last' } });
+  assert.equal(output.scrollTop, 600);
+});
