@@ -14,7 +14,10 @@ const { encodeScenario, parseHarnessOutput, evaluateScenario, escape, unescape, 
 const { createSubmission, readSubmission } = require('../core/submission.cjs');
 const { verifySubmission } = require('../core/gradebook.cjs');
 
-const JDK = 'C:/Program Files/Java/jdk-12.0.2';
+const javaExecutable = name => name + (process.platform === 'win32' ? '.exe' : '');
+const JDK = [process.env.CLASSTIME_TEST_JDK, 'C:/Program Files/Java/jdk-12.0.2', process.env.JAVA_HOME, process.env.JAVA_HOME_17_X64]
+  .filter(Boolean).find(root => ['java', 'javac'].every(name => fs.existsSync(path.join(root, 'bin', javaExecutable(name))))) || '';
+
 const CONNECTOR = 'C:/Program Files (x86)/MySQL/Connector J 8.0/mysql-connector-java-8.0.16.jar';
 const helper = path.resolve(__dirname, '..', 'native-bin', 'ClassTimeSandbox.exe');
 const toolchains = { jdk: JDK, sandboxHelper: helper, requireIsolation: true };
@@ -77,7 +80,7 @@ async function realDb(t, engine, schema) {
   assert.equal(inspected.ok, true, JSON.stringify(inspected.errors));
   const name = `classtime_test_c6_${engine}_${process.pid}`;
   t.after(() => dropDatabase(client, engine, name).catch(() => {}));
-  const service = createDbService({ userData: temp(t, 'ct-c6reg-'), client, dialog: { showMessageBox: async () => ({ response: 1 }) } });
+  const service = createDbService({ userData: temp(t, 'ct-c6reg-'), client, dialog: { showMessageBox: async () => ({ response: 0 }) } });
   return { name, structure: inspected.structure, service, drop: () => dropDatabase(client, engine, name) };
 }
 const SCENARIOS = (form, grid) => [
@@ -88,26 +91,26 @@ const SCENARIOS = (form, grid) => [
 ];
 
 /** Solve in the "IDE" (files in the project folder), check locally, submit, re-grade as the teacher: same result. */
-async function solveCheckRegrade(t, { workspace, edit, db }) {
+async function solveCheckRegrade(t, { workspace, edit, db, studentProfile = profile, runtimeTools = toolchains }) {
   const studentWorkspace = structuredClone(workspace);
-  const session = newSession(profile, studentWorkspace, distribution), lesson = studentWorkspace.lessons[0], sp = lesson.problems[0];
+  const session = newSession(studentProfile, studentWorkspace, distribution), lesson = studentWorkspace.lessons[0], sp = lesson.problems[0];
   const root = temp(t, 'ct-c6proj-');
   await materializeProject(buildProject({ workspace: studentWorkspace, lesson, problem: sp, sources: sources(session, sp) }), root);
   edit(root);
   applyProjectScan(session, sp.id, splitScan({ workspace: studentWorkspace, lesson, problem: sp, current: sources(session, sp), scan: await collectProject(root) }));
   const attempt = beginAttempt(session, sp.id);
-  const local = await judgeExternal({ workspace: studentWorkspace, lesson, problem: sp, settings: { language: sp.settings.language }, toolchains, db: db.service.forProblem(sp.externalIde.database), tests: sp.tests,
+  const local = await judgeExternal({ workspace: studentWorkspace, lesson, problem: sp, settings: { language: sp.settings.language }, toolchains:runtimeTools, db: db.service.forProblem(sp.externalIde.database), tests: sp.tests,
     files: gradingFiles({ workspace: studentWorkspace, lesson, problem: sp, sources: attempt.files.filter(f => !f.id.startsWith('project:')),
       snapshot: { files: attempt.files.filter(f => f.id.startsWith('project:')).map(f => ({ path: f.path, content: f.content })), missing: [] } }) });
   finishAttempt(session, sp.id, attempt.id, local);
   const imported = await readSubmission((await createSubmission(session)).buffer);
   const verdict = await verifySubmission({ id: 'sub', manifest: { metadata: { distributionId: distribution.id } }, session: imported.session }, workspace,
-    { toolchains, judgeExternal, databaseFor: p => db.service.forProblem(p.externalIde.database) });
+    { toolchains:runtimeTools, judgeExternal, databaseFor: p => db.service.forProblem(p.externalIde.database) });
   return { local, verdict };
 }
 const steps = detail => JSON.stringify({ error: detail.error, stderr: detail.stderr?.slice(0, 1500), gui: detail.gui, database: detail.database, stdout: detail.stdout }, null, 1);
 
-test('Swing 대화 상자는 창이 뜬 동안 이벤트 스레드에서 읽고 응답한다', { skip: process.platform !== 'win32' || !fs.existsSync(JDK), timeout: 60_000 }, async () => {
+test('Swing 대화 상자는 창이 뜬 동안 이벤트 스레드에서 읽고 응답한다', { skip: process.platform !== 'win32' || !JDK, timeout: 60_000 }, async () => {
   const scenario = gui('dialog', 'Main', [['answer', '', '아니오'], ['click', 'button'], ['message', '', '삭제하시겠습니까'],
     ['read', 'label', '1'], ['answer', '', '예'], ['click', 'button'], ['message', '', '삭제하시겠습니까'], ['read', 'label', '0']]);
   const workspace = workspaceWith({ id: 'p-dialog', title: '대화 상자', files: [], externalIde: { enabled: true }, tests: [scenario] });
@@ -145,7 +148,35 @@ test('Swing 대화 상자는 창이 뜬 동안 이벤트 스레드에서 읽고 
   assert.deepEqual(result.details[0].gui.dialogs.map(dialog => dialog.step), [2, 6]);
 });
 
-test('실제: 대회 예제(회원 등록·삭제) Swing 폼을 숨은 데스크톱에서 채점하고 교사 재채점과 일치', { skip: process.platform !== 'win32' || !fs.existsSync(JDK) || !fs.existsSync(CONNECTOR), timeout: 300_000 }, async t => {
+test('Swing 상태 검사는 지연된 이벤트를 기다리되 클릭을 반복하지 않는다', { skip: process.platform !== 'win32' || !JDK, timeout: 60_000 }, async () => {
+  const scenario = gui('delayed', 'Main', [['click', 'button'], ['read', 'label', '1']]);
+  const workspace = workspaceWith({ id: 'p-delayed', title: '지연 이벤트', files: [], externalIde: { enabled: true }, tests: [scenario] });
+  const lesson = workspace.lessons[0], problem = lesson.problems[0];
+  const files = [{ path: 'src/Main.java', content: `
+    import javax.swing.*;
+    import java.awt.*;
+    public class Main extends JFrame {
+      JButton button = new JButton("시작");
+      JLabel label = new JLabel("0");
+      int clicks;
+      public Main() {
+        add(button, BorderLayout.NORTH);
+        add(label, BorderLayout.SOUTH);
+        button.addActionListener(e -> {
+          clicks++;
+          Timer timer = new Timer(450, tick -> label.setText(Integer.toString(clicks)));
+          timer.setRepeats(false);
+          timer.start();
+        });
+        pack();
+      }
+    }` }];
+  const result = await judgeExternal({ workspace, lesson, problem, files, tests: problem.tests, toolchains: { jdk: JDK } });
+  assert.equal(result.passed, true, steps(result.details[0]));
+  assert.equal(result.details[0].gui.steps[1].actual, '1');
+});
+
+test('실제: 대회 예제(회원 등록·삭제) Swing 폼을 숨은 데스크톱에서 채점하고 교사 재채점과 일치', { skip: process.platform !== 'win32' || !JDK || !fs.existsSync(CONNECTOR), timeout: 300_000 }, async t => {
   const schema = 'CREATE TABLE 회원 (번호 INT AUTO_INCREMENT PRIMARY KEY, 이름 VARCHAR(20) NOT NULL);';
   const db = await realDb(t, 'mysql', schema);
   if (!db) { t.skip('MySQL 서버가 없거나 대회 계정이 다름'); return; }
@@ -251,4 +282,195 @@ test('실제 WinForms 필수 컨트롤 누락·종류 불일치는 차감 없이
     finishAttempt(session,problem.id,attempt.id,result);
     assert.equal(session.progress.p.used,expected?1:0);
   }
+});
+
+test('실제 WinForms 지연된 한글 상태 갱신은 클릭을 반복하지 않고 관측한다', { skip: process.platform !== 'win32', timeout: 180000 }, async t => {
+  const vs = await require('../core/external-ide/ide-detect.cjs').detectVisualStudio({ framework: 'v4.7.2' });
+  if (!vs.msbuild) { t.skip('MSBuild 없음'); return; }
+  const code = `using System;
+using System.Windows.Forms;
+namespace Sample {
+ public class Form1 : Form {
+  int clicks;
+  readonly Timer timer = new Timer { Interval = 300 };
+  readonly Button button = new Button { Name = "btnSubmit", Text = "등록" };
+  readonly Label label = new Label { Name = "lblStatus", Text = "대기", Top = 40 };
+  public Form1() {
+   AutoScaleMode = AutoScaleMode.Dpi;
+   Controls.Add(button); Controls.Add(label);
+   button.Click += (s,e) => { clicks++; timer.Start(); };
+   timer.Tick += (s,e) => { timer.Stop(); label.Text = "완료 " + clicks; };
+  }
+ }
+ static class Program { [STAThread] static void Main() { Application.Run(new Form1()); } }
+}`;
+  const workspace = workspaceWith({ id:'p', title:'Delayed', externalIde:{ enabled:true, projectName:'Sample', csharp:{projectType:'windows-forms',framework:'v4.7.2'} },
+    files:[{id:'f',path:'Form1.cs',content:code,readOnly:false}], tests:[gui('g','Sample.Form1',[['click','btnSubmit'],['read','lblStatus','완료 1']])] }, { language:'csharp' });
+  const lesson=workspace.lessons[0], problem=lesson.problems[0], session=newSession(profile,workspace,distribution);
+  const files=gradingFiles({workspace,lesson,problem,sources:sources(session,problem),snapshot:null});
+  const result=await judgeExternal({workspace,lesson,problem,files,tests:problem.tests,settings:{language:'csharp'},tools:{msbuild:vs.msbuild}});
+  assert.equal(result.passed,true,JSON.stringify(result));
+});
+
+test('WinForms named controls remain gradeable after 100, 150 and 200 percent layout scaling', {skip:process.platform!=='win32',timeout:180_000}, async t=>{
+  const vs=await require('../core/external-ide/ide-detect.cjs').detectVisualStudio({framework:'v4.7.2'});
+  if (!vs.msbuild) return t.skip('MSBuild 없음');
+  for (const scale of [100,150,200]) {
+    const code=`using System;
+using System.Drawing;
+using System.Windows.Forms;
+namespace Scaled {
+ public class Form1:Form {
+  public Form1() {
+   AutoScaleMode=AutoScaleMode.None;
+   ClientSize=new Size(250,140);
+   var input=new TextBox {Name="inputName",Left=10,Top=10,Width=130};
+   var button=new Button {Name="btnApply",Text="적용",Left=10,Top=40};
+   var label=new Label {Name="lblResult",Text="대기",Left=10,Top=80,AutoSize=true};
+   Controls.Add(input); Controls.Add(button); Controls.Add(label);
+   button.Click+=(sender,e)=>{label.Text=input.Text;};
+   float factor=${scale}.0f / 100.0f;
+   Scale(new SizeF(factor,factor));
+   label.Text=button.Width.ToString();
+  }
+ }
+ static class Program { [STAThread] static void Main(){Application.Run(new Form1());} }
+}`;
+    const workspace=workspaceWith({id:'p',title:'Scaled',externalIde:{enabled:true,projectName:'Scaled',csharp:{projectType:'windows-forms',framework:'v4.7.2'}},
+      files:[{id:'f',path:'Form1.cs',content:code,readOnly:false}],
+      tests:[gui('g','Scaled.Form1',[['visible','inputName','true'],['enabled','btnApply','true'],['set','inputName','한글 입력'],['click','btnApply'],['read','lblResult','한글 입력']])]}, {language:'csharp'});
+    const lesson=workspace.lessons[0],problem=lesson.problems[0];
+    const result=await judgeExternal({workspace,lesson,problem,files:gradingFiles({workspace,lesson,problem,sources:problem.files,snapshot:null}),tests:problem.tests,settings:{language:'csharp'},tools:{msbuild:vs.msbuild}});
+    assert.equal(result.passed,true,scale+'% '+JSON.stringify(result));
+  }
+});
+
+test('Phase 5 real LocalDB WinForms: simultaneous student grading, submission and teacher regrade with independent session databases', {skip:process.platform!=='win32'||process.env.CLASSTIME_DB_TEST_ENGINE!=='mssql',timeout:300_000}, async t=>{
+  const {createDbClient}=require('../core/db/connection.cjs');
+  const {inspectSchema}=require('../core/db/provision.cjs');
+  const {SESSION_DB}=require('../core/db/grading-session.cjs');
+  const {createDbService}=require('../electron/db-ipc.cjs');
+  const server=process.env.CLASSTIME_DB_TEST_MSSQL_SERVER;
+  assert.ok(server && /^\(localdb\)\\ClassTimePhase5$/i.test(server),'Dedicated disposable LocalDB instance required');
+  const guiServer=process.env.CLASSTIME_DB_TEST_GUI_SERVER;
+  assert.ok(guiServer && /^np:\\\\.\\pipe\\LOCALDB#[a-z0-9]+\\tsql\\query$/i.test(guiServer),'Disposable LocalDB pipe required');
+  const client=createDbClient({connections:{mssql:{server,integrated:true}}});
+  const schema='CREATE TABLE Entries (Id INT IDENTITY(1,1) PRIMARY KEY, Name NVARCHAR(40) NOT NULL)';
+  const inspected=await inspectSchema(client,{engine:'mssql',schema});
+  assert.equal(inspected.ok,true,JSON.stringify(inspected));
+  require('../scripts/build-sandbox.cjs').buildSandbox();
+  const service=createDbService({userData:temp(t,'ct-phase5-gui-session-'),client,dialog:{showMessageBox:async()=>assert.fail('isolated grading must not request named DB replacement')}});
+  const code=`using System;
+using System.Data.SqlClient;
+using System.Windows.Forms;
+namespace SessionForms {
+ public class Form1:Form {
+  readonly TextBox input=new TextBox { Name="txtName" };
+  readonly Button add=new Button { Name="btnAdd",Text="등록",Top=35 };
+  readonly Label status=new Label { Name="lblCount",Top=75,AutoSize=true };
+  const string Db=@"Data Source=${guiServer};Initial Catalog=${SESSION_DB};Integrated Security=True;Pooling=False";
+  public Form1(){
+   Controls.Add(input);Controls.Add(add);Controls.Add(status);
+   Load+=(s,e)=>RefreshCount();
+   add.Click+=(s,e)=>{
+    using(var c=new SqlConnection(Db)){c.Open();using(var cmd=new SqlCommand("INSERT INTO Entries(Name) VALUES (@name)",c)){cmd.Parameters.AddWithValue("@name",input.Text);cmd.ExecuteNonQuery();}}
+    RefreshCount();
+   };
+  }
+  void RefreshCount(){using(var c=new SqlConnection(Db)){c.Open();using(var cmd=new SqlCommand("SELECT COUNT(*) FROM Entries",c)){status.Text="회원 수: "+cmd.ExecuteScalar();}}}
+ }
+ static class Program {[STAThread]static void Main(){Application.Run(new Form1());}}
+}`;
+  const workspace=workspaceWith({id:'p-session',title:'독립 DB GUI',settings:{language:'csharp'},externalIde:{enabled:true,projectName:'SessionForms',csharp:{projectType:'windows-forms',framework:'v4.7.2'},database:{engine:'mssql',name:SESSION_DB,schema,structure:inspected.structure,data:{Entries:[[null,'기존회원']]}}},
+    files:[{id:'f-session',path:'Form1.cs',content:code,readOnly:false,guiForm:{className:'SessionForms.Form1',controls:[{name:'btnAdd',type:'Button'}]}}],
+    tests:[gui('g','SessionForms.Form1',[['read','lblCount','회원 수: 1'],['set','txtName','새회원'],['click','btnAdd'],['read','lblCount','회원 수: 2']],{database:{query:'SELECT Name FROM Entries ORDER BY Id',expected:'기존회원\n새회원'}})]},{language:'csharp'});
+  const seen=new Set();
+  const db={service:{forProblem(definition){
+    const facade=service.forProblem(definition);
+    return {...facade,withGradingLease:(task,opts)=>facade.withGradingLease(leased=>{assert.ok(leased.sessionDatabaseName);assert.ok(!seen.has(leased.sessionDatabaseName));seen.add(leased.sessionDatabaseName);return task(leased);},opts)};
+  }}};
+  const results=await Promise.allSettled(['student-A','student-B'].map((id,i)=>solveCheckRegrade(t,{workspace,db,studentProfile:{...profile,id,number:String(i+1)},edit:()=>{}})));
+  for(const outcome of results){
+    assert.equal(outcome.status,'fulfilled',String(outcome.reason?.stack||outcome.reason));
+    const {local,verdict}=outcome.value;
+    assert.equal(local.passed,true,JSON.stringify(local));
+    assert.equal(local.runtime.databaseMode,'session');
+    assert.equal(verdict.status,'verified',JSON.stringify(verdict.problems));
+    assert.equal(verdict.score,10);
+  }
+  assert.equal(seen.size,4);
+  const {databaseExists}=require('../core/db/provision.cjs');
+  for(const name of seen)assert.equal(await databaseExists(client,'mssql',name),false);
+  assert.deepEqual(await service.recoveryRecords(),[]);
+  assert.ok(workspace.lessons[0].problems[0].files[0].content.includes(SESSION_DB));
+});
+
+test('Phase 5 real MySQL Swing: concurrent JDBC GUI grading and submission regrade on Xvfb', {skip:process.platform!=='linux'||process.env.CLASSTIME_DB_TEST_ENGINE!=='mysql'||process.env.CLASSTIME_PHASE5_SWING_TEST!=='1',timeout:300_000}, async t=>{
+  // Trusted test fixture only: Linux/Xvfb is not a supported isolated production runtime.
+  const {createDbClient}=require('../core/db/connection.cjs');
+  const {inspectSchema,databaseExists}=require('../core/db/provision.cjs');
+  const {SESSION_DB}=require('../core/db/grading-session.cjs');
+  const {createDbService}=require('../electron/db-ipc.cjs');
+  assert.ok(JDK,'JDK required');
+  assert.ok(process.env.DISPLAY,'Xvfb required');
+  const connector=process.env.CLASSTIME_TEST_MYSQL_JAR;
+  assert.ok(connector&&fs.existsSync(connector),'Pinned JDBC test artifact required');
+  const password=process.env.CLASSTIME_DB_TEST_PASSWORD;
+  assert.equal(password,'classtime-ci-disposable','Disposable CI MySQL required');
+  const port=Number(process.env.CLASSTIME_DB_TEST_PORT||3306);
+  assert.ok(Number.isInteger(port)&&port>0&&port<=65535);
+  const client=createDbClient({platform:'win32',locateMysql:async()=>process.env.CLASSTIME_DB_TEST_MYSQL_CLIENT||'mysql',connections:{mysql:{host:'127.0.0.1',port,user:'root',password}}});
+  const schema='CREATE TABLE Entries (Id INT AUTO_INCREMENT PRIMARY KEY, Name VARCHAR(40) NOT NULL)';
+  const inspected=await inspectSchema(client,{engine:'mysql',schema});
+  assert.equal(inspected.ok,true,JSON.stringify(inspected));
+  const service=createDbService({userData:temp(t,'ct-phase5-swing-session-'),client,dialog:{showMessageBox:async()=>assert.fail('isolated database grading must not request named DB replacement')}});
+  const code=`import javax.swing.*;
+import java.sql.*;
+public class EntryFrame extends JFrame {
+  JTextField txtName=new JTextField(12);
+  JButton btnAdd=new JButton("등록");
+  JLabel lblCount=new JLabel();
+  Connection open() throws SQLException {
+    return DriverManager.getConnection("jdbc:mysql://127.0.0.1:${port}/${SESSION_DB}?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=UTF-8","root","${password}");
+  }
+  public EntryFrame() throws SQLException {
+    JPanel panel=new JPanel();
+    panel.add(txtName);panel.add(btnAdd);panel.add(lblCount);add(panel);pack();
+    refreshCount();
+    btnAdd.addActionListener(e->{
+      try(Connection c=open();PreparedStatement p=c.prepareStatement("INSERT INTO Entries(Name) VALUES (?)")){
+        p.setString(1,txtName.getText());p.executeUpdate();refreshCount();
+      }catch(SQLException ex){throw new RuntimeException(ex);}
+    });
+  }
+  void refreshCount() throws SQLException {
+    try(Connection c=open();Statement s=c.createStatement();ResultSet r=s.executeQuery("SELECT COUNT(*) FROM Entries")){
+      r.next();lblCount.setText("회원 수: "+r.getInt(1));
+    }
+  }
+}`;
+  const libraries=[{id:'mysqlj',name:'mysql-connector-j-8.4.0.jar',data:fs.readFileSync(connector).toString('base64'),purpose:'classpath'}];
+  const workspace=workspaceWith({id:'p-session-java',title:'독립 DB GUI',libraryIds:['mysqlj'],
+    externalIde:{enabled:true,projectName:'EntrySwing',java:{projectType:'swing',compliance:12},database:{engine:'mysql',name:SESSION_DB,schema,structure:inspected.structure,data:{Entries:[[null,'기존회원']]}}},
+    files:[{id:'f-swing',path:'EntryFrame.java',content:code,readOnly:false}],
+    tests:[gui('g','EntryFrame',[['read','lblCount','회원 수: 1'],['set','txtName','새회원'],['click','btnAdd'],['read','lblCount','회원 수: 2']],{database:{query:'SELECT Name FROM Entries ORDER BY Id',expected:'기존회원\n새회원'}})]},{libraries});
+  const seen=new Set();
+  const db={service:{forProblem(definition){
+    const facade=service.forProblem(definition);
+    return {...facade,withGradingLease:(task,opts)=>facade.withGradingLease(leased=>{assert.ok(leased.sessionDatabaseName);assert.ok(!seen.has(leased.sessionDatabaseName));seen.add(leased.sessionDatabaseName);return task(leased);},opts)};
+  }}};
+  const outcomes=await Promise.allSettled(['student-A','student-B'].map((id,i)=>solveCheckRegrade(t,{workspace,db,studentProfile:{...profile,id,number:String(i+1)},runtimeTools:{jdk:JDK,requireIsolation:false},edit:()=>{}})));
+  for(const outcome of outcomes){
+    assert.equal(outcome.status,'fulfilled',String(outcome.reason?.stack||outcome.reason));
+    const {local,verdict}=outcome.value;
+    assert.equal(local.passed,true,JSON.stringify(local));
+    assert.equal(local.runtime.databaseMode,'session');
+    assert.equal(local.runtime.dependencies.length,1);
+    assert.equal(verdict.status,'verified',JSON.stringify(verdict.problems));
+    assert.equal(verdict.score,10);
+  }
+  assert.equal(seen.size,4);
+  for(const name of seen)assert.equal(await databaseExists(client,'mysql',name),false);
+  assert.deepEqual(await service.recoveryRecords(),[]);
+  assert.ok(workspace.lessons[0].problems[0].files[0].content.includes(SESSION_DB));
 });

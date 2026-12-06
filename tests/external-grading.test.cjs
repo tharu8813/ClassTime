@@ -19,7 +19,10 @@ const { createProjectWatcher } = require('../electron/project-watch.cjs');
 
 const temp = (t, prefix) => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return dir; };
 const write = (root, rel, text) => { const file = path.join(root, ...rel.split('/')); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
-const JDK = 'C:/Program Files/Java/jdk-12.0.2';
+const javaExecutable = name => name + (process.platform === 'win32' ? '.exe' : '');
+const JDK = [process.env.CLASSTIME_TEST_JDK, 'C:/Program Files/Java/jdk-12.0.2', process.env.JAVA_HOME, process.env.JAVA_HOME_17_X64]
+  .filter(Boolean).find(root => ['java', 'javac'].every(name => fs.existsSync(path.join(root, 'bin', javaExecutable(name))))) || '';
+
 const profile = { id: 'student-1', name: '홍길동', className: '2', number: '7' };
 const distribution = { id: 'dist-1', contentHash: 'a'.repeat(64), metadata: { workspaceId: 'w-c5', contentVersion: 1 } };
 
@@ -199,7 +202,7 @@ test('Java main 클래스 찾기와 .classpath 소스 폴더', () => {
   assert.throws(() => pickMainClass(found, 'Nope'), /여러 개/);
 });
 
-test('채점 흐름(가짜 실행): 테스트마다 DB 초기화, 출력 비교 끄기, DB 검사, DB 오류는 채점 환경 오류', { skip: !fs.existsSync(JDK) }, async () => {
+test('채점 흐름(가짜 실행): 테스트마다 DB 초기화, 출력 비교 끄기, DB 검사, DB 오류는 채점 환경 오류', { skip: !JDK }, async () => {
   const workspace = workspaceWith({ id: 'p-db', title: 'DB', files: [{ id: 'f', path: 'Main.java', content: 'public class Main { public static void main(String[] a) {} }', readOnly: false }],
     externalIde: { enabled: true, projectName: 'App', database: { engine: 'mysql', name: 'shop' } },
     tests: [test1('a', { input: '1', expectedOutput: 'ok', database: { query: 'SELECT n FROM t', expected: 'n\n1' } }), test1('b', { input: '2', compareOutput: false, database: { query: 'SELECT n FROM t', expected: '2' } })] });
@@ -207,7 +210,7 @@ test('채점 흐름(가짜 실행): 테스트마다 DB 초기화, 출력 비교 
   const events = [];
   const db = { engine: 'mysql', reset: async () => { events.push('reset'); return { ok: true }; }, check: async sql => { events.push(sql); return { ok: true, columns: ['n'], rows: [[events.filter(e => e === 'reset').length === 1 ? '1' : '2']] }; } };
   const run = async options => { events.push(`run:${options.input}:${options.isolation}`); return { exitCode: 0, stdout: options.input === '1' ? 'ok\n' : 'anything', stderr: '' }; };
-  const tools = { javac: path.join(JDK, 'bin', 'javac.exe'), java: path.join(JDK, 'bin', 'java.exe'), jdkHome: JDK, run };
+  const tools = { javac: path.join(JDK, 'bin', javaExecutable('javac')), java: path.join(JDK, 'bin', javaExecutable('java')), jdkHome: JDK, run };
   const files = gradingFiles({ workspace, lesson, problem, sources: problem.files, snapshot: null });
   const result = await judgeExternal({ workspace, lesson, problem, files, tests: problem.tests, settings: { language: 'java', partialCredit: true, comparison: 'trim-lines' }, db,
     tools });
@@ -250,7 +253,7 @@ test('제출 파일에 프로젝트 스냅샷이 들어가고, 읽을 때 검사
 const CONNECTOR = 'C:\\Program Files (x86)\\MySQL\\Connector J 8.0\\mysql-connector-java-8.0.16.jar';
 const helper = path.resolve(__dirname, '..', 'native-bin', 'ClassTimeSandbox.exe');
 const toolchains = { jdk: JDK, sandboxHelper: helper, requireIsolation: true };
-const dialog = { showMessageBox: async () => ({ response: 1 }) };
+const dialog = { showMessageBox: async () => ({ response: 0 }) };
 
 async function realDb(t, engine, schema) {
   const { createDbClient } = require('../core/db/connection.cjs');
@@ -279,7 +282,7 @@ async function solveAndRegrade(t, { workspace, edit }) {
   return { session, sp, root, lesson, problem };
 }
 
-test('실제: Eclipse·Java 12 + MySQL 8.0 프로젝트를 Low Integrity로 채점하고 교사 재채점과 일치', { skip: process.platform !== 'win32' || !fs.existsSync(JDK) || !fs.existsSync(CONNECTOR), timeout: 240_000 }, async t => {
+test('실제: Eclipse·Java 12 + MySQL 8.0 프로젝트를 Low Integrity로 채점하고 교사 재채점과 일치', { skip: process.platform !== 'win32' || !JDK || !fs.existsSync(CONNECTOR), timeout: 240_000 }, async t => {
   const schema = 'CREATE TABLE 회원 (번호 INT AUTO_INCREMENT PRIMARY KEY, 이름 VARCHAR(20) NOT NULL, 가입일 DATE);';
   const real = await realDb(t, 'mysql', schema);
   if (!real) { t.skip('MySQL 서버가 없거나 대회 계정이 다름'); return; }
@@ -401,4 +404,122 @@ test('실제: Framework 콘솔은 입력을 기다렸다가 한글 및 숫자를
   const end = await exited;
   assert.equal(end.data.exitCode, 0, JSON.stringify(events));
   assert.match(events.filter(e => e.type === 'stdout').map(e => e.data.text).join(''), /Even\s+홍길동/);
+});
+
+
+test('없는 배포 JAR와 NuGet DLL은 학생 오답이 아닌 환경 오류로 처리한다', async () => {
+  const javaWs = workspaceWith({ id: 'p-missing-jar', title: 'JAR', files: [], externalIde: { enabled: true }, tests: [test1('t')] });
+  const javaLesson = javaWs.lessons[0], javaProblem = javaLesson.problems[0];
+  javaProblem.libraryIds = ['missing-jar'];
+  const jarResult = await judgeExternal({ workspace: javaWs, lesson: javaLesson, problem: javaProblem, files: [], tests: javaProblem.tests, settings: { language: 'java' },
+    tools: { javac: 'not-used', java: 'not-used', jdkHome: os.tmpdir() } });
+  assert.equal(jarResult.infrastructure, true);
+  assert.equal(jarResult.score, null);
+  assert.match(jarResult.error, /JAR/);
+  const csWs = workspaceWith({ id: 'p-missing-nuget', title: 'NuGet', files: [], externalIde: { enabled: true }, tests: [test1('t')] }, { language: 'csharp' });
+  const csLesson = csWs.lessons[0], csProblem = csLesson.problems[0];
+  const id = 'ClassTime.Missing.' + randomUUID();
+  const project = '<Project><ItemGroup><Reference Include="Missing"><HintPath>../packages/' + id + '.1.2.3/lib/net45/Missing.dll</HintPath></Reference><Compile Include="Program.cs" /></ItemGroup></Project>';
+  const result = await judgeExternal({ workspace: csWs, lesson: csLesson, problem: csProblem, files: [{ path: 'App/App.csproj', content: project }], tests: csProblem.tests,
+    settings: { language: 'csharp' }, tools: { msbuild: 'not-used' } });
+  assert.equal(result.infrastructure, true);
+  assert.equal(result.score, null);
+  assert.match(result.error, /NuGet 패키지/);
+});
+
+test('IDE synchronization accepts UTF-16 source/config files and normalizes XML encoding', async t => {
+  const root = temp(t, 'ct-sync-utf16-');
+  const le = Buffer.concat([Buffer.from([255, 254]), Buffer.from('class Example { string name = "한글"; }\r\n', 'utf16le')]);
+  const be = Buffer.concat([Buffer.from([254, 255]), Buffer.from('<?xml version="1.0" encoding="utf-16"?><configuration/>', 'utf16le').swap16()]);
+  fs.writeFileSync(path.join(root, 'Example.cs'), le);
+  fs.writeFileSync(path.join(root, 'App.config'), be);
+  const scan = await collectProject(root);
+  assert.deepEqual(scan.skipped, []);
+  assert.equal(scan.files.find(f => f.path === 'Example.cs').content, 'class Example { string name = "한글"; }\n');
+  assert.equal(scan.files.find(f => f.path === 'App.config').content, '<?xml version="1.0" encoding="utf-8"?><configuration/>');
+});
+
+test('Eclipse source folders accept reordered attributes and Unicode Java package names', () => {
+  const files = [{ path: '.classpath', content: '<classpath><classpathentry path="src" kind="src"/><classpathentry kind="src" path="gen"/></classpath>' },
+    { path: 'src/학교/Main.java', content: 'package 학교; public class Main { public static void main(String[] a) {} }' }];
+  const folders = sourceFolders(files);
+  assert.deepEqual(folders, ['src', 'gen']);
+  assert.deepEqual(javaMainClasses(files, folders), ['학교.Main']);
+});
+
+test('Linux project synchronization rejects paths that collide on Windows', { skip: process.platform !== 'linux' }, async t => {
+  const root = temp(t, 'ct-sync-case-');
+  write(root, 'src/Main.java', 'class Main {}');
+  write(root, 'src/main.java', 'class main {}');
+  await assert.rejects(collectProject(root), /이름이 충돌/);
+});
+
+test('Windows MSBuild consumes a verified offline NuGet DLL and runs the compiled console application', { skip: process.platform !== 'win32', timeout: 120_000 }, async t => {
+  const vs = await require('../core/external-ide/ide-detect.cjs').detectVisualStudio({ framework: 'v4.7.2' });
+  if (!vs.msbuild) return t.skip('MSBuild 없음');
+  const { runBinary } = require('../core/multi-runner.cjs');
+  const { zipStore } = require('../core/external-ide/eclipse-import.cjs');
+  const dir = temp(t, 'ct-nuget-real-');
+  const csc = path.join(process.env.SystemRoot || 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
+  if (!fs.existsSync(csc)) return t.skip('Framework C# 컴파일러 없음');
+  const source = path.join(dir, 'Example.cs'), dll = path.join(dir, 'ClassTimeExample.dll');
+  fs.writeFileSync(source, 'public static class Example { public static string Value() { return "offline-verified"; } }');
+  const compiled = await runBinary(csc, ['/nologo','/target:library','/out:' + dll, source], dir, '', 30_000);
+  assert.equal(compiled.exitCode, 0, JSON.stringify(compiled));
+  const bytes = zipStore([{name:'lib/net472/ClassTimeExample.dll', data:fs.readFileSync(dll)}]);
+  const pkg = {id:'ClassTime.Offline.Example', version:'1.2.3'};
+  const lock = JSON.stringify({version:1, dependencies:{'.NETFramework,Version=v4.7.2':{[pkg.id]:{type:'Direct',resolved:pkg.version,contentHash:createHash('sha512').update(bytes).digest('base64')}}}});
+  const cache = path.join(dir, 'cache');
+  write(cache, 'classtime.offline.example/1.2.3/classtime.offline.example.1.2.3.nupkg', bytes);
+  const workspace = workspaceWith({id:'p-locked', title:'Offline', externalIde:{enabled:true, projectName:'OfflineApp', csharp:{projectType:'console', framework:'v4.7.2'}}, nugetPackages:[pkg],
+    files:[{id:'main',path:'Program.cs',content:'using System; class Program { static void Main() { Console.WriteLine(Example.Value()); } }',readOnly:false},{id:'lock',path:'packages.lock.json',content:lock,readOnly:true}],
+    tests:[test1('t',{expectedOutput:'offline-verified'})]}, {language:'csharp'});
+  const lesson = workspace.lessons[0], problem = lesson.problems[0], files = gradingFiles({workspace,lesson,problem,sources:problem.files,snapshot:null});
+  const result = await judgeExternal({workspace,lesson,problem,files,tests:problem.tests,settings:{language:'csharp'},tools:{msbuild:vs.msbuild,packageRoots:[cache]}});
+  assert.equal(result.passed,true,JSON.stringify(result));
+  assert.equal(result.runtime.nugetMode,'locked-offline');
+  assert.equal(result.runtime.dependencies[0].contentHash,createHash('sha512').update(bytes).digest('base64'));
+
+  // Older school projects with packages.config + explicit DLL HintPath references
+  // must continue to grade without requiring teachers to migrate to PackageReference.
+  const legacyWorkspace=workspaceWith({id:'p-legacy',title:'Legacy offline',externalIde:{enabled:true,projectName:'LegacyApp',csharp:{projectType:'console',framework:'v4.7.2'}},nugetPackages:[pkg],
+    files:[{id:'main',path:'Program.cs',content:'using System; class Program { static void Main() { Console.WriteLine(Example.Value()); } }',readOnly:false}],
+    tests:[test1('t',{expectedOutput:'offline-verified'})]}, {language:'csharp'});
+  const legacyLesson=legacyWorkspace.lessons[0],legacyProblem=legacyLesson.problems[0];
+  const legacyProject='<Project><PropertyGroup><OutputType>Exe</OutputType><AssemblyName>LegacyApp</AssemblyName></PropertyGroup><ItemGroup><Reference Include="System" /><Reference Include="ClassTimeExample"><HintPath>../packages/'+pkg.id+'.'+pkg.version+'/lib/net472/ClassTimeExample.dll</HintPath><Private>True</Private></Reference><Compile Include="Program.cs" /></ItemGroup></Project>';
+  write(cache,pkg.id+'.'+pkg.version+'/lib/net472/ClassTimeExample.dll',fs.readFileSync(dll));
+  const legacyFiles=[{path:'LegacyApp/LegacyApp.csproj',content:legacyProject},{path:'LegacyApp/Program.cs',content:legacyProblem.files[0].content}];
+  const old=await judgeExternal({workspace:legacyWorkspace,lesson:legacyLesson,problem:legacyProblem,files:legacyFiles,tests:legacyProblem.tests,settings:{language:'csharp'},tools:{msbuild:vs.msbuild,packageRoots:[cache]}});
+  assert.equal(old.passed,true,JSON.stringify(old));
+  assert.equal(old.runtime.nugetMode,'legacy-local');
+  assert.equal(old.runtime.dependencies[0].sha256,createHash('sha256').update(fs.readFileSync(dll)).digest('hex'));
+  const wrongVersion=await judgeExternal({workspace:legacyWorkspace,lesson:legacyLesson,problem:legacyProblem,files:legacyFiles.map(f=>f.path.endsWith('.csproj')?{...f,content:f.content.replace(pkg.version,'9.9.9')}:f),tests:legacyProblem.tests,settings:{language:'csharp'},tools:{msbuild:'not-executed'}});
+  assert.equal(wrongVersion.infrastructure,true);
+  assert.match(wrongVersion.error,/교사가 지정한 버전/);
+});
+
+test('protected teacher source survives missing and altered IDE snapshots', async t => {
+  const workspace = workspaceWith({ id:'p-protected', title:'Protected', externalIde:{enabled:true,projectName:'App'}, files:[
+    {id:'locked',path:'Locked.java',content:'class Locked {}',readOnly:true},
+    {id:'editable',path:'Main.java',content:'class Main {}',readOnly:false}
+  ],tests:[test1('t')] });
+  const lesson=workspace.lessons[0], problem=lesson.problems[0];
+  const split=splitScan({workspace,lesson,problem,current:problem.files,scan:{files:[],skipped:[]}});
+  assert.deepEqual(split.snapshot.missing,['src/Main.java']);
+  assert.ok(split.warnings.some(w=>w.includes('Locked.java')&&w.includes('읽기 전용')));
+  assert.equal(split.canRemove,false);
+  const restored=gradingFiles({workspace,lesson,problem,sources:[],snapshot:{files:[{path:'src/Locked.java',content:'class Changed {}'}],missing:['src/Locked.java','src/Main.java']}});
+  assert.deepEqual(restored,[{path:'src/Locked.java',content:'class Locked {}'}]);
+});
+
+test('JDK version mismatch is an environment failure before compilation', async t=>{
+  const root=temp(t,'ct-jdk-mismatch-');
+  write(root,'release','JAVA_VERSION="17.0.12"\n');
+  const workspace=workspaceWith({id:'p',title:'Java version',externalIde:{enabled:true,projectName:'VersionCheck',java:{compliance:21}},files:[{id:'f',path:'Main.java',content:'class Main { public static void main(String[] args) {} }',readOnly:false}],tests:[test1('t')]});
+  const lesson=workspace.lessons[0],problem=lesson.problems[0];
+  const result=await judgeExternal({workspace,lesson,problem,files:gradingFiles({workspace,lesson,problem,sources:problem.files,snapshot:null}),tests:problem.tests,settings:{language:'java'},tools:{jdkHome:root,javac:'not-executed',java:'not-executed'}});
+  assert.equal(result.infrastructure,true);
+  assert.equal(result.score,null);
+  assert.equal(result.runtime.javaCompliance,21);
+  assert.match(result.error,/JDK.*17.*Java 21/);
 });

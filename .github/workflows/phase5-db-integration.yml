@@ -1,0 +1,94 @@
+name: Phase 5 DB integration
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'core/db/**'
+      - 'electron/db-ipc.cjs'
+      - 'tests/db-grading-session.test.cjs'
+      - 'tests/gui-grading.test.cjs'
+      - 'core/external-ide/**'
+      - '.github/workflows/phase5-db-integration.yml'
+permissions:
+  contents: read
+jobs:
+  mysql:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: classtime-ci-disposable
+          MYSQL_ROOT_HOST: '%'
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install MySQL CLI and virtual display
+        run: sudo apt-get update && sudo apt-get install -y mysql-client xvfb xauth
+      - name: Prepare pinned JDBC integration fixture
+        run: |
+          curl --fail --silent --show-error --retry 3 --location 'https://repo.maven.apache.org/maven2/com/mysql/mysql-connector-j/8.4.0/mysql-connector-j-8.4.0.jar' --output "$RUNNER_TEMP/mysql-connector-j-8.4.0.jar"
+          echo "CLASSTIME_TEST_MYSQL_JAR=$RUNNER_TEMP/mysql-connector-j-8.4.0.jar" >> "$GITHUB_ENV"
+      - name: Required real MySQL session isolation test
+        env:
+          CLASSTIME_DB_TEST_ENGINE: mysql
+          CLASSTIME_DB_TEST_PASSWORD: classtime-ci-disposable
+        run: node --test tests/db-grading-session.test.cjs
+      - run: npm ci
+      - name: Required real Swing and MySQL JDBC submission regrade (Linux Xvfb fixture)
+        env:
+          CLASSTIME_DB_TEST_ENGINE: mysql
+          CLASSTIME_DB_TEST_PASSWORD: classtime-ci-disposable
+          CLASSTIME_PHASE5_SWING_TEST: '1'
+        run: xvfb-run -a node --test --test-name-pattern='Phase 5 real MySQL Swing' tests/gui-grading.test.cjs
+  mssql:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Start disposable LocalDB instance
+        shell: pwsh
+        run: |
+          $command = Get-Command SqlLocalDB.exe -ErrorAction SilentlyContinue
+          if ($command) { $exe = $command.Source }
+          else {
+            $exe = Get-ChildItem 'C:\Program Files\Microsoft SQL Server' -Filter SqlLocalDB.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+          }
+          if (-not $exe) { throw 'SQL Server LocalDB is required for this integration job' }
+          & $exe create ClassTimePhase5
+          if ($LASTEXITCODE -ne 0) { throw 'LocalDB create failed' }
+          & $exe start ClassTimePhase5
+          if ($LASTEXITCODE -ne 0) { throw 'LocalDB start failed' }
+          # The sandbox intentionally replaces USERPROFILE and LOCALAPPDATA. Resolve
+          # the ephemeral instance pipe in the trusted runner, not inside student code.
+          $info = (& $exe info ClassTimePhase5 | Out-String)
+          $pipe = [regex]::Match($info, 'np:\\\\.\\pipe\\LOCALDB#[A-Za-z0-9]+\\tsql\\query', 'IgnoreCase').Value
+          if (-not $pipe) { throw 'Unable to resolve disposable LocalDB named pipe' }
+          "CLASSTIME_DB_TEST_GUI_SERVER=$pipe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Required real SQL Server session isolation test
+        env:
+          CLASSTIME_DB_TEST_ENGINE: mssql
+          CLASSTIME_DB_TEST_MSSQL_SERVER: '(localdb)\ClassTimePhase5'
+        run: node --test tests/db-grading-session.test.cjs
+
+      - run: npm ci
+      - name: Required real WinForms and LocalDB submission regrade
+        env:
+          CLASSTIME_DB_TEST_ENGINE: mssql
+          CLASSTIME_DB_TEST_MSSQL_SERVER: '(localdb)\ClassTimePhase5'
+        run: node --test --test-name-pattern='Phase 5 real LocalDB WinForms' tests/gui-grading.test.cjs
