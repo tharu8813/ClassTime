@@ -29,7 +29,7 @@ async function withExternalGrading({ kind, engine, gui, toolchains, problem, int
   const parent = scope.getStore();
   if (interactive || injected || !['eclipse','visualstudio'].includes(kind)) deny('공식 외부 IDE 채점은 네이티브 보호 경로에서만 실행합니다.');
   const database = !!engine && engine !== 'none';
-  if (database && (engine !== 'mysql' || typeof parent.withOfficialDatabase !== 'function' || !require('./db/official-mysql.cjs').supportsMysqlContract(problem)))
+  if (database && (!['mysql','mssql'].includes(engine) || typeof parent.withOfficialDatabase !== 'function' || !require('./db/official-mysql.cjs').supportsMysqlContract(problem)))
     deny('DB 연동 제출의 직접 접속은 교사 PC의 다른 DB/관리자 계정을 보호할 수 없습니다. 공식 점수는 검증 대기로 두고, 개인 데이터가 없는 별도 실습 PC의 수업 미리보기에서 DB 전용 계정으로 확인하세요.');
   assertOfficialRuntime(toolchains, kind === 'eclipse' ? 'java' : 'csharp');
   const limited = database || gui === true || kind === 'visualstudio';
@@ -40,9 +40,9 @@ async function withExternalGrading({ kind, engine, gui, toolchains, problem, int
 }
 function assertOfficialDatabaseConnection(connection,isolation) {
   if(!connection)return;
-  if(!isOfficialGrading()||scope.getStore()?.external?.database!=='mysql'||isolation!=='lowintegrity'||
+  if(!isOfficialGrading()||!['mysql','mssql'].includes(scope.getStore()?.external?.database)||isolation!=='lowintegrity'||
     !/^ct_grade_[0-9a-f]{32}$/.test(connection.database)||!/^ctdb_[0-9a-f]{24}$/.test(connection.user)||!/^Ct!9[0-9a-f]{48}$/.test(connection.password))
-    deny('임시 DB 연결 정보는 승인된 MySQL 제한 실행에서만 허용합니다.');
+    deny('임시 DB 연결 정보는 승인된 MySQL 또는 SQL Server 제한 실행에서만 허용합니다.');
 }
 // Only the native helper invocation is permitted through the otherwise unisolated host runner.
 function withSandboxHelper(binary, task) {

@@ -138,7 +138,7 @@ function parseMysqlXml(xml, maxRows = Infinity) {
   return results;
 }
 
-function createDbClient({ platform = process.platform, powershell = runPowerShell, locateMysql = findMysqlClient, connections = {}, principal = null, mysqlScoped = false, operationGuard = createDatabaseOperationGuard() } = {}) {
+function createDbClient({ platform = process.platform, powershell = runPowerShell, locateMysql = findMysqlClient, connections = {}, principal = null, mysqlScoped = false, mssqlGradingScoped = false, operationGuard = createDatabaseOperationGuard() } = {}) {
   const conn = engine => ({ ...DEFAULT_CONNECTIONS[engine], ...(connections[engine] || {}) });
   let mysqlClient;
 
@@ -240,7 +240,7 @@ function createDbClient({ platform = process.platform, powershell = runPowerShel
       return header ? header.split('\t') : null;
     }
   };
-  if (!principal && !mysqlScoped) {
+  if (!principal && !mysqlScoped && !mssqlGradingScoped) {
     const assertLocal = engine => {
       if (engine === 'mysql' && !['localhost','127.0.0.1'].includes(conn('mysql').host))
         throw new Error('제한 계정은 로컬 MySQL에서만 지원합니다.');

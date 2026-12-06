@@ -155,6 +155,14 @@
 
 - 추가 회귀: 전용 서버의 공용 암호 및 기존 DB 거부, 임시 DB 이름·계정 폐기·실패 정리, 공식 MySQL 범위 밖 연결 정보 주입 거부, 실제 Windows Low Integrity 프로세스에 임시 정보만 전달되는지 확인한다. 실제 MySQL 통합 검사는 전용 서버 환경 변수가 명시적으로 설정된 경우만 실행한다. 현재 CI 및 실제 DB 연동 검증 전이다. MySQL 제한 계정 소유권 표시는 USER_ATTRIBUTES 지원 버전(8.0.21 이상)을 요구하므로 기존 대회 버전 8.0.16은 이 경로와 호환되지 않을 수 있다.
 
+## 15차: 전용 SQL Server 임시 DB 공식 채점
+
+- 학교용 제품 방향을 유지한다. 기존 공용 sa/Windows 통합 인증을 쓰는 학생 실습은 변경하지 않고 일반 교사 PC 공식 채점은 검증 대기로 유지한다. 별도 VM을 요구하지 않는다.
+- 전용 SQL Server TCP 127.0.0.1,1433 환경을 운영자가 준비하고 CLASSTIME_GRADING_MSSQL=1 및 CLASSTIME_GRADING_MSSQL_ADMIN_PASSWORD(공용 암호와 다른 16자 이상)를 설정해야 한다. 공용 sa 로그인 및 현재 Windows 계정의 통합 인증이 실제로 거부되고, 기존 사용자 DB/잔여 임시 로그인 및 외부 실행 기능이 없을 때만 진행한다. 서버 설정을 자동 변경하지 않는다.
+- MySQL과 동일한 교사 시작 코드 연결 계약(CLASS­TIME_DB_NAME/USER/PASSWORD, 실제 변수명 CLASSTIME_DB_NAME, CLASSTIME_DB_USER, CLASSTIME_DB_PASSWORD)을 사용하고, SQL 인증으로 로컬 TCP에 연결한다. 실행마다 새 SQL 로그인 및 해당 임시 DB의 dbo 스키마 SELECT/INSERT/UPDATE/DELETE 권한만 부여한다. 로그인으로 실제 접속하여 사용자, DB, 관리자 권한 부재 및 DML 권한을 확인한다. 종료 시 로그인 비활성화, 세션 종료 확인, DB 사용자 및 로그인 제거를 수행한다.
+- SQL Server 직접 연결의 기존 Job-only 실습 경로는 유지하되 공식 임시 DB 채점은 Low Integrity + Job Object만 허용한다. 로그인 정리가 불확실하면 DB를 강제 삭제하지 않고 공식 점수를 미확정으로 두며 전용 서버에서 운영자가 확인하도록 안내한다.
+- 전용 서버는 다른 사용자 데이터/서비스/개인 파일이 없는 실습 PC를 전제로 한다. Low Integrity가 다른 네트워크 서비스나 호스트 읽기를 차단하는 것은 아니다. 기존 대회 환경의 하드코딩 연결 문자열을 자동 교체하지 않으며 실제 SQL Server 통합 검증 전이다.
+
 ## 완료 판정
 
 이번 변경은 안전한 기본 정책과 경계의 첫 구현이다. 실제 Windows 테스트 결과와 남은 격리/DB/IPC 감사를 확인하기 전에는 1단계 전체 완료로 표시하지 않는다.

@@ -198,13 +198,13 @@ async function judgeExternalProtected({ workspace, lesson, problem, files, tests
   if (!files.length) return { passed: false, score: null, infrastructure: true, details: [], error: '실행할 프로젝트 파일이 없습니다.' };
   const runLimit = Math.max(settings.timeLimitMs, MIN_RUN_LIMIT);
   const gui = externalGui(kind, problem, tests);
-  const isolation = externalIsolation({engine:db?.engine,gui,manual:tools.manualRun,visible:tools.visible});
+  const isolation = externalIsolation({engine:db?.engine,gui,manual:tools.manualRun,visible:tools.visible,dedicatedDb:db?.officialScratch===true});
   if (kind === 'visualstudio') validateBuildXml(files);
   const nativeAvailable = !!toolchains.sandboxHelper && process.platform === 'win32' && fsSync.existsSync(toolchains.sandboxHelper);
   const runtimeIsolation = tools.run || nativeAvailable ? isolation : 'none';
   const environment = { platform: process.platform, isolation: runtimeIsolation, compileIsolation: 'none', kind, isolated: false,
     ...(isOfficialGrading() ? { securityPolicy: kind === 'eclipse' && isolation === 'appcontainer' ? 'appcontainer' : 'teacher-approved-limited',
-      ...(db?.officialScratch ? { databaseIsolation:'dedicated-mysql-scratch' } : {}),
+      ...(db?.officialScratch ? { databaseIsolation:'dedicated-'+db.engine+'-scratch' } : {}),
       securityNotice: kind === 'eclipse' && isolation === 'appcontainer' ? 'AppContainer 컴파일·실행' : '교사 승인 제한 격리: Low Integrity는 호스트 읽기 및 네트워크를 차단하지 않습니다.' } : {}) };
   const buildCsharp = (binary, args, dir) => {
     if (!nativeAvailable) return runBinary(binary, args, dir, '', BUILD_LIMIT, signal, undefined, { env: buildEnvironment(dir) });

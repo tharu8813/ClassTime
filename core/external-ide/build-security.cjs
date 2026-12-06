@@ -95,7 +95,8 @@ function validateBuildXml(files) {
     if (/<\s*assembly\b/i.test(text)) throw new Error('리소스 어셈블리 별칭은 허용하지 않습니다: '+file.path);
   }
 }
-function externalIsolation({engine,gui,manual=false,visible=false}={}) {
+function externalIsolation({engine,gui,manual=false,visible=false,dedicatedDb=false}={}) {
+  if(dedicatedDb)return 'lowintegrity';
   // No network is available in AppContainer; GUI and legacy DB runs remain explicitly weaker.
   if(engine==='mssql')return 'job';
   if(engine||gui||(manual&&visible))return 'lowintegrity';

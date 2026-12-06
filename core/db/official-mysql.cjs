@@ -41,37 +41,42 @@ async function withOfficialMysql(problem,task,{env=process.env,makeClient=create
     throw Error('전용 MySQL 공식 채점 설정 또는 교사 제공 연결 코드가 없습니다. 기존 제출은 별도 실습 PC에서 검증하세요.');
   const admin=makeClient({connections:{mysql:config}});
   const publicClient=makeClient({connections:{mysql:{...config,password:COMPETITION.mysql.password}}});
-  return withDatabaseOperation(admin,'mysql',async()=>{
-    await assertDedicatedServer(admin,publicClient);
+  return withScratchGrading({engine:'mysql',definition,admin,preflight:()=>assertDedicatedServer(admin,publicClient),
+    withAccess:(database,run)=>admin.withGradingMysqlAccess(database,run),makeName},task);
+}
+async function withScratchGrading({engine,definition,admin,preflight,withAccess,makeName=()=> 'ct_grade_'+randomBytes(16).toString('hex')},task){
+  return withDatabaseOperation(admin,engine,async()=>{
+    await preflight();
     const name=makeName();
-    if(!/^ct_grade_[0-9a-f]{32}$/.test(name)||await databaseExists(admin,'mysql',name))
+    if(!/^ct_grade_[0-9a-f]{32}$/.test(name)||await databaseExists(admin,engine,name))
       throw Error('새 임시 채점 DB를 안전하게 할당하지 못했습니다.');
-    let resetStarted=false,ready=false,running=false,closed=false;
+    let resetStarted=false,ready=false,running=false,closed=false,accessUncertain=false;
     const db={
-      engine:'mysql',officialScratch:true,
+      engine,officialScratch:true,
       async reset(){
-        if(closed||running)throw Error('임시 채점 DB 상태 오류');
+        if(closed||running||accessUncertain)throw Error('임시 채점 DB 상태 오류');
         ready=false;resetStarted=true;
         const result=await provisionDatabase(admin,{...definition,name});
         ready=result.ok===true;return result;
       },
       async withRun(run){
         if(closed||!ready||running)throw Error('임시 채점 DB가 준비되지 않았습니다.');
-        if(typeof admin.withGradingMysqlAccess!=='function')throw Error('제한 계정 실행 경로가 없습니다.');
+        if(typeof withAccess!=='function')throw Error('제한 계정 실행 경로가 없습니다.');
         running=true;
         try{
-          return await admin.withGradingMysqlAccess(name,async(_scoped,credentials)=>{
+          return await withAccess(name,async(_scoped,credentials)=>{
             const result=await run({database:name,user:credentials.user,password:credentials.password});
             // This credential expires at the end of this execution, and should not be
             // stored in gradebook output even when a submission prints it.
             const scrub=value=>typeof value==='string'?value.split(credentials.password).join('[제한 계정 암호]'):value;
             return {...result,stdout:scrub(result.stdout),stderr:scrub(result.stderr),error:scrub(result.error)};
           });
-        }finally{running=false;}
+        }catch(error){accessUncertain=true;throw error;}
+        finally{running=false;}
       },
       async check(sql){
-        if(closed||!ready||running)throw Error('임시 채점 DB 상태 오류');
-        const result=await runConsole(admin,{engine:'mysql',database:name,script:String(sql??''),maxRows:5000});
+        if(closed||!ready||running||accessUncertain)throw Error('임시 채점 DB 상태 오류');
+        const result=await runConsole(admin,{engine,database:name,script:String(sql??''),maxRows:5000});
         const rows=result.items?.filter(item=>item.type==='rows').pop();
         return result.ok&&rows?{ok:true,columns:rows.columns,rows:rows.rows,truncated:rows.truncated}:
           {ok:false,message:result.error?.message||'임시 DB 검사 쿼리 오류'};
@@ -81,10 +86,13 @@ async function withOfficialMysql(problem,task,{env=process.env,makeClient=create
     finally{
       closed=true;
       if(resetStarted){
-        const result=await dropDatabase(admin,'mysql',name);
+        // SQL Server DROP DATABASE forcibly disconnects sessions. Do not do that
+        // if the temporary login could not be proven disabled and retired.
+        if(engine==='mssql'&&accessUncertain)throw Error('임시 SQL Server 로그인 정리를 확인하지 못했습니다. 전용 서버에서 '+name+'을 확인하세요.');
+        const result=await dropDatabase(admin,engine,name);
         if(!result.ok)throw Error('임시 채점 DB를 정리하지 못했습니다. 전용 서버에서 '+name+'을 확인하세요.');
       }
     }
   });
 }
-module.exports={mysqlGradingConfig,supportsMysqlContract,assertDedicatedServer,withOfficialMysql};
+module.exports={mysqlGradingConfig,supportsMysqlContract,assertDedicatedServer,withOfficialMysql,withScratchGrading};
