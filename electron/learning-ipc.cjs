@@ -19,6 +19,7 @@ const { supportsGrading } = require('../core/runtime/judge.cjs');
 const { executeLearningProblem } = require('../core/runtime/problem-execution.cjs');
 const { createSubmission, readSubmission, restoreSubmission } = require('../core/submission.cjs');
 const { writeAtomic } = require('../core/atomic-file.cjs');
+const { readRegularFile, projectPath } = require('../core/file-security.cjs');
 
 const safeName = text => String(text).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 80) || 'ClassTime';
 const sameFile = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
@@ -214,7 +215,7 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
         const text = session.codes[file.id] ?? file.content;
         // Visual Studio keeps C# sources as UTF-8 with BOM and CRLF.
         const data = kind === 'visualstudio' && /\.(cs|resx|config|settings)$/i.test(file.path) ? '﻿' + text.replace(/^﻿/, '').replace(/\r?\n/g, '\r\n') : text;
-        try { await fs.mkdir(path.dirname(target), { recursive: true }); await writeAtomic(target, data); }
+        try { await writeAtomic(await projectPath(place.root, projectPathOf(kind, name, file.path)), data); }
         catch (error) { warnings.push(`${file.path}을(를) 프로젝트 폴더에 쓰지 못했습니다: ${error.message}`); }
       }
     }
@@ -237,7 +238,7 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
           const target = path.resolve(root, ...rel.split('/'));
           if (target !== root && !target.startsWith(root + path.sep)) continue;
           const data = kind === 'visualstudio' && /\.(cs|resx|config|settings)$/i.test(rel) ? `\uFEFF${text.replace(/^\uFEFF/, '').replace(/\r?\n/g, '\r\n')}` : text;
-          try { await fs.mkdir(path.dirname(target), { recursive: true }); await writeAtomic(target, data); }
+          try { await writeAtomic(await projectPath(root, rel), data); }
           catch (error) { warnings.push(`${rel}을(를) 프로젝트 폴더에 쓰지 못했습니다: ${error.message}`); }
         }
       }
@@ -295,10 +296,8 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
   async function chooseFile(filters, title) {
     const result = await dialog.showOpenDialog({ title, properties: ['openFile'], filters });
     if (result.canceled || !result.filePaths[0]) return null;
-    const filename = result.filePaths[0], stat = await fs.stat(filename);
-    if (!stat.isFile()) throw new Error('파일을 선택하세요.');
-    if (stat.size > Math.max(LIMITS.compressed, classtimeFile.MAX_FILE_SIZE)) throw new Error('파일 크기 제한을 초과합니다.');
-    return { filename, buffer: await fs.readFile(filename) };
+    const filename = result.filePaths[0];
+    return { filename, buffer: await readRegularFile(filename, Math.max(LIMITS.compressed, classtimeFile.MAX_FILE_SIZE)) };
   }
   const LESSON_FILTERS = [{ name: 'ClassTime 수업 파일', extensions: ['classtime'] }, { name: '이전 버전 수업 파일', extensions: ['classworkspace', 'json'] }];
   /** An older lesson file becomes a .classtime next to it (the original is kept). */
@@ -452,10 +451,9 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
   ipcMain.handle('student:import', async (event, payload) => {
     if (!payload?.path) return updateLesson(event);
     const filename = checkPath(payload.path);
-    if ((await fs.stat(filename)).size > classtimeFile.MAX_FILE_SIZE) throw new Error('파일 크기 제한을 초과합니다.');
     const previous = requireDoc();
     if (payload.targetPath && !sameFile(previous.filename, checkPath(payload.targetPath))) throw new Error('열린 학습 파일이 바뀌었습니다. 다시 시도하세요.');
-    const buffer = await fs.readFile(filename);
+    const buffer = await readRegularFile(filename, classtimeFile.MAX_FILE_SIZE);
     sameView(previous);
     return updateLesson(event, { buffer });
   });
@@ -783,9 +781,7 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
       requireIdle();
       if (doc && sameFile(doc.filename, filename)) return null;
       const previous = doc;
-      const stat = await fs.stat(filename);
-      if (!stat.isFile() || stat.size > classtimeFile.MAX_FILE_SIZE) throw new Error('크기 제한 이내의 수업 파일을 놓아 주세요.');
-      const buffer = await fs.readFile(filename);
+      const buffer = await readRegularFile(filename, classtimeFile.MAX_FILE_SIZE);
       sameView(previous);
       if (!classtimeFile.isClassTimeFile(buffer)) {
         filename = await convertLegacy(filename, await readLesson(buffer));

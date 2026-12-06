@@ -71,3 +71,31 @@ test('JDK 캐시: 원본에 준비 표시 파일이 있어도 복사하고 새�
   assert.notEqual(fs.readFileSync(path.join(copied, '.classtime-ready'), 'utf8'), 'stale');
   assert.equal(fs.readFileSync(path.join(copied, 'bin', 'java.exe'), 'utf8'), 'bin/java.exe');
 });
+
+test('Windows helper stops the job when its owning host process exits', {skip:!helper||!fs.existsSync(frameworkCsc),timeout:30000},async t=>{
+  const { spawn, spawnSync }=require('node:child_process');
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ct-owner-watch-')), work=path.join(dir,'work');
+  fs.mkdirSync(work);
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true,maxRetries:5,retryDelay:100}));
+  fs.writeFileSync(path.join(work,'Program.cs'),'using System; using System.Threading; class Program { static void Main() { Console.WriteLine("ready"); while(true) Thread.Sleep(50); } }');
+  const exe=path.join(work,'test.exe');
+  const build=spawnSync(frameworkCsc,['-nologo','-out:'+exe,path.join(work,'Program.cs')],{windowsHide:true,encoding:'utf8'});
+  assert.equal(build.status,0,build.stdout);
+  const owner=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{windowsHide:true,stdio:'ignore'});
+  t.after(()=>owner.kill());
+  await new Promise((resolve,reject)=>{owner.once('spawn',resolve);owner.once('error',reject)});
+  const request=path.join(dir,'request.json'),status=path.join(dir,'status.json');
+  fs.writeFileSync(request,JSON.stringify({binary:exe,args:[],cwd:work,language:'native',mode:'interactive',isolation:'job',roots:[],ownerPid:owner.pid,timeLimitMs:20000}));
+  const proc=spawn(helper,[request,status],{windowsHide:true,stdio:['pipe','pipe','pipe']});
+  t.after(()=>proc.kill());
+  const exited=new Promise((resolve,reject)=>{proc.once('close',resolve);proc.once('error',reject)});
+  let output='';
+  proc.stdout.on('data',data=>{output+=data.toString();if(output.includes('ready'))owner.kill();});
+  await exited;
+  assert.match(output,/ready/);
+  const result=JSON.parse(fs.readFileSync(status,'utf8').replace(/^\uFEFF/,''));
+  assert.equal(result.created,true,JSON.stringify(result));
+  assert.equal(result.canceled,true);
+  assert.equal(result.ownerExited,true);
+  assert.equal(result.timedOut,false);
+});

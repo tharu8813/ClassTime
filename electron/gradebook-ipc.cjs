@@ -7,6 +7,7 @@ const { readSubmission } = require('../core/submission.cjs');
 const { LIMITS } = require('../core/package-engine.cjs');
 const { encodeCsv } = require('../core/csv.cjs');
 const { writeAtomic } = require('../core/atomic-file.cjs');
+const { readRegularFile } = require('../core/file-security.cjs');
 const { workspaceBackupDirectory } = require('../core/workspace-files.cjs');
 function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains, dbService = null, keyring = null, userData = null) {
   // External-IDE problems (C5) are rebuilt and run on this PC; DB problems use this PC's DB server.
@@ -128,8 +129,7 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
       const skipped = paths.slice(300);
       for (const selected of paths.slice(0, 300)) {
         try {
-          if ((await fs.stat(selected)).size > LIMITS.compressed) throw new Error('제출 크기 제한 초과');
-          const imported = await readSubmission(await fs.readFile(selected));
+          const imported = await readSubmission(await readRegularFile(selected, LIMITS.compressed));
           const added = withBook(filename, book => book.add(imported, workspaceId)); results.push(added);
           if (!added.duplicate) {
             queue = queue.catch(() => {}).then(() => verify(filename, added.id));

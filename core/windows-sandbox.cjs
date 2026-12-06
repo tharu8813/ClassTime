@@ -55,12 +55,15 @@ async function prepareRequest({ binary, args, cwd, jdk, roots, language = 'java'
   if (!LANGUAGES.has(language)) throw new Error('지원하지 않는 격리 실행 언어입니다.');
   const metadata = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-host-'));
   const files = { metadata, request: path.join(metadata, 'request.json'), status: path.join(metadata, 'status.json'), cancel: path.join(metadata, 'cancel') };
-  await fs.writeFile(files.request, JSON.stringify({ binary, args, cwd, language, mode, isolation, desktop: desktop === true, roots: roots || (jdk ? [jdk] : []),
-    timeLimitMs: limit, cpuTimeMs, memoryMb, cancelFile: files.cancel, ...(Number.isInteger(consoleCodePage) && consoleCodePage > 0 ? { consoleCodePage } : {}) }));
-  return files;
+  try {
+    await fs.writeFile(files.request, JSON.stringify({ binary, args, cwd, language, mode, isolation, desktop: desktop === true, roots: roots || (jdk ? [jdk] : []),
+      ownerPid: process.pid, timeLimitMs: limit, cpuTimeMs, memoryMb, cancelFile: files.cancel,
+      ...(Number.isInteger(consoleCodePage) && consoleCodePage > 0 ? { consoleCodePage } : {}) }), { flag: 'wx' });
+    return files;
+  } catch (error) { await cleanup(files); throw error; }
 }
 async function readStatus(files) {
-  try { return JSON.parse((await fs.readFile(files.status, 'utf8')).replace(/^﻿/, '')); }
+  try { return JSON.parse((await require('./file-security.cjs').readRegularFile(files.status, 65536)).toString('utf8').replace(/^﻿/, '')); }
   catch { throw new Error('실행 격리 도우미가 정상 종료되지 않았습니다.'); }
 }
 async function cleanup(files) {
@@ -73,7 +76,7 @@ function translate(status, base = {}, requested = 'appcontainer') {
     return { ...base, isolated: false, isolation: 'unknown', error: 'Windows 격리 실행 실패: 도우미의 격리 수준을 확인할 수 없습니다.' };
   }
   return { ...base, exitCode: status.exitCode, timedOut: status.timedOut === true, canceled: status.canceled === true,
-    cpuLimited: status.cpuLimited === true, memoryLimited: status.memoryLimited === true,
+    cpuLimited: status.cpuLimited === true, memoryLimited: status.memoryLimited === true, ownerExited: status.ownerExited === true,
     cpuMs: status.cpuMs ?? null, peakMemoryMb: status.peakMemoryMb ?? null, isolated: true, isolation: requested, isolationConfirmed: status.isolation === requested };
 }
 

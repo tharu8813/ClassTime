@@ -25,7 +25,7 @@ using System.Web.Script.Serialization;
 //                                  databases, which AppContainer blocks: lowintegrity runs the program
 //                                  with a Low integrity copy of this token (no writes to user files, but
 //                                  reads and network are allowed); job adds only the Job Object limits.
-//   timeLimitMs, cpuTimeMs, memoryMb, cancelFile
+//   timeLimitMs, cpuTimeMs, memoryMb, cancelFile, ownerPid (host process lifetime)
 //   consoleCodePage                (optional, e.g. 65001) the child shares this helper's windowless console
 //                                  set to that code page. .NET Framework programs read redirected stdin in
 //                                  the console's code page (CP949 on Korean Windows), so UTF-8 input with
@@ -63,7 +63,8 @@ internal static class ClassTimeSandbox {
     [DllImport("kernel32.dll",SetLastError=true)] static extern uint ResumeThread(IntPtr thread);
     [DllImport("kernel32.dll",SetLastError=true)] static extern bool SetConsoleCP(uint codePage);
     [DllImport("kernel32.dll",SetLastError=true)] static extern bool SetConsoleOutputCP(uint codePage);
-    [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr handle,uint timeout);
+    [DllImport("kernel32.dll",SetLastError=true)] static extern uint WaitForSingleObject(IntPtr handle,uint timeout);
+    [DllImport("kernel32.dll",SetLastError=true)] static extern IntPtr OpenProcess(uint access,bool inherit,uint pid);
     [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(IntPtr process,out uint code);
     [DllImport("kernel32.dll")] static extern bool TerminateProcess(IntPtr process,uint code);
     [DllImport("kernel32.dll")] static extern bool TerminateJobObject(IntPtr job,uint code);
@@ -211,9 +212,14 @@ internal static class ClassTimeSandbox {
 
         string profileName="ClassTime.Run."+Guid.NewGuid().ToString("N");
         IntPtr sid=IntPtr.Zero,lowToken=IntPtr.Zero,lowSid=IntPtr.Zero,attrs=IntPtr.Zero,capsMemory=IntPtr.Zero,handlesMemory=IntPtr.Zero,envMemory=IntPtr.Zero,job=IntPtr.Zero;
+        IntPtr ownerHandle=IntPtr.Zero;
         ProcessInfo process=new ProcessInfo(); SecurityIdentifier identity=null; bool workGranted=false,assigned=false;
         List<string> granted=new List<string>(), drives=new List<string>(), driveTargets=new List<string>();
         try {
+            long ownerPid=Number(request,"ownerPid",0);
+            if(ownerPid<=0||ownerPid>uint.MaxValue)throw new Exception("Missing sandbox owner process");
+            ownerHandle=OpenProcess(0x00100000,false,(uint)ownerPid);Check(ownerHandle!=IntPtr.Zero);
+            if(WaitForSingleObject(ownerHandle,0)!=258)throw new Exception("Sandbox owner has exited");
             Aliases aliases=new Aliases();
             string workDrive=cwd.TrimEnd('\\'), primaryRoot=roots.Count>0?roots[0]+"\\":null;
             if(container) {
@@ -280,16 +286,20 @@ internal static class ClassTimeSandbox {
                 creation&=~0x08000000u;
             }
             envMemory=Marshal.StringToHGlobalUni(EnvironmentBlock(language,workDrive+"\\",primaryRoot==null?null:primaryRoot.TrimEnd('\\')));
+            if(WaitForSingleObject(ownerHandle,0)!=258)throw new Exception("Sandbox owner has exited");
             if(lowToken!=IntPtr.Zero)Check(CreateProcessAsUser(lowToken,aliases.Apply(binary),command,IntPtr.Zero,IntPtr.Zero,true,creation,envMemory,workDrive+"\\",ref startup,out process));
             else Check(CreateProcess(aliases.Apply(binary),command,IntPtr.Zero,IntPtr.Zero,true,creation,envMemory,workDrive+"\\",ref startup,out process));
-            Check(AssignProcessToJobObject(job,process.process));assigned=true;Check(ResumeThread(process.thread)!=0xffffffff);
+            Check(AssignProcessToJobObject(job,process.process));assigned=true;
+            if(WaitForSingleObject(ownerHandle,0)!=258)throw new Exception("Sandbox owner has exited");
+            Check(ResumeThread(process.thread)!=0xffffffff);
 
-            bool timedOut=false,canceled=false,cpuLimited=false;long cpuMs=0;
+            bool timedOut=false,canceled=false,cpuLimited=false,ownerExited=false;long cpuMs=0;
             DateTime deadline=DateTime.UtcNow.AddMilliseconds(wallLimitMs);
             while(WaitForSingleObject(process.process,50)==258) {
                 Accounting accounting;
                 if(QueryInformationJobObject(job,1,out accounting,(uint)Marshal.SizeOf(typeof(Accounting)),IntPtr.Zero))cpuMs=(accounting.userTime+accounting.kernelTime)/10000;
-                canceled=cancelFile!=null&&File.Exists(cancelFile);
+                ownerExited=WaitForSingleObject(ownerHandle,0)!=258;
+                canceled=ownerExited||(cancelFile!=null&&File.Exists(cancelFile));
                 timedOut=DateTime.UtcNow>=deadline;
                 cpuLimited=cpuLimitMs>0&&cpuMs>=cpuLimitMs;
                 if(canceled||timedOut||cpuLimited){TerminateJobObject(job,124);WaitForSingleObject(process.process,5000);break;}
@@ -311,11 +321,12 @@ internal static class ClassTimeSandbox {
             if(QueryInformationJobObject(job,9,out usage,(uint)Marshal.SizeOf(typeof(Limits)),IntPtr.Zero))peakMb=(long)(usage.peakJob.ToUInt64()/(1024UL*1024UL));
             bool memoryLimited=exit!=0&&peakMb>=memoryMb*97/100;
             File.WriteAllText(statusFile,new JavaScriptSerializer().Serialize(new { created=true, exitCode=exit, timedOut=timedOut, canceled=canceled,
-                cpuLimited=cpuLimited, memoryLimited=memoryLimited, cpuMs=cpuMs, peakMemoryMb=peakMb, mode=mode, isolation=isolation }),Encoding.UTF8);
+                cpuLimited=cpuLimited, memoryLimited=memoryLimited, ownerExited=ownerExited, cpuMs=cpuMs, peakMemoryMb=peakMb, mode=mode, isolation=isolation }),Encoding.UTF8);
             return unchecked((int)exit);
         } finally {
             if(process.process!=IntPtr.Zero&&!assigned)TerminateProcess(process.process,125);
             if(job!=IntPtr.Zero){TerminateJobObject(job,125);CloseHandle(job);}
+            if(ownerHandle!=IntPtr.Zero)CloseHandle(ownerHandle);
             if(desktop!=IntPtr.Zero)CloseDesktop(desktop);
             if(lowToken!=IntPtr.Zero)CloseHandle(lowToken);if(lowSid!=IntPtr.Zero)LocalFree(lowSid);
             if(process.thread!=IntPtr.Zero)CloseHandle(process.thread);if(process.process!=IntPtr.Zero)CloseHandle(process.process);
