@@ -352,8 +352,8 @@ test('튜터: 거절된 답변은 노출하지 않고 새로운 힌트를 생성
   const drafts = [];
   const hint = '자료형마다 저장할 수 있는 값이 다릅니다. 정수와 문자열을 비교해 보세요.';
   const { service, calls, reviews } = scriptedService([request => {
-    request.onText('답은 2번이에요.');
-    return ok('답은 2번이에요.');
+    request.onText('정수형 보기를 고르면 됩니다. 그게 제출할 답입니다.');
+    return ok('정수형 보기를 고르면 됩니다. 그게 제출할 답입니다.');
   }, ok(hint)], [{ json: { approved: false, reason: '정답 보기 직접 제시' } }, { json: { approved: true, reason: '' } }]);
   const answer = await tutorAsk(service, { item: tutorItem, history: [], question: '자료형이 헷갈려요', onText: text => drafts.push(text) });
   assert.equal(answer.reply, hint);
