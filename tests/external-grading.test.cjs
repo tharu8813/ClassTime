@@ -19,7 +19,10 @@ const { createProjectWatcher } = require('../electron/project-watch.cjs');
 
 const temp = (t, prefix) => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return dir; };
 const write = (root, rel, text) => { const file = path.join(root, ...rel.split('/')); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
-const JDK = 'C:/Program Files/Java/jdk-12.0.2';
+const javaExecutable = name => name + (process.platform === 'win32' ? '.exe' : '');
+const JDK = [process.env.CLASSTIME_TEST_JDK, 'C:/Program Files/Java/jdk-12.0.2', process.env.JAVA_HOME, process.env.JAVA_HOME_17_X64]
+  .filter(Boolean).find(root => ['java', 'javac'].every(name => fs.existsSync(path.join(root, 'bin', javaExecutable(name))))) || '';
+
 const profile = { id: 'student-1', name: '홍길동', className: '2', number: '7' };
 const distribution = { id: 'dist-1', contentHash: 'a'.repeat(64), metadata: { workspaceId: 'w-c5', contentVersion: 1 } };
 
@@ -199,7 +202,7 @@ test('Java main 클래스 찾기와 .classpath 소스 폴더', () => {
   assert.throws(() => pickMainClass(found, 'Nope'), /여러 개/);
 });
 
-test('채점 흐름(가짜 실행): 테스트마다 DB 초기화, 출력 비교 끄기, DB 검사, DB 오류는 채점 환경 오류', { skip: !fs.existsSync(JDK) }, async () => {
+test('채점 흐름(가짜 실행): 테스트마다 DB 초기화, 출력 비교 끄기, DB 검사, DB 오류는 채점 환경 오류', { skip: !JDK }, async () => {
   const workspace = workspaceWith({ id: 'p-db', title: 'DB', files: [{ id: 'f', path: 'Main.java', content: 'public class Main { public static void main(String[] a) {} }', readOnly: false }],
     externalIde: { enabled: true, projectName: 'App', database: { engine: 'mysql', name: 'shop' } },
     tests: [test1('a', { input: '1', expectedOutput: 'ok', database: { query: 'SELECT n FROM t', expected: 'n\n1' } }), test1('b', { input: '2', compareOutput: false, database: { query: 'SELECT n FROM t', expected: '2' } })] });
@@ -207,7 +210,7 @@ test('채점 흐름(가짜 실행): 테스트마다 DB 초기화, 출력 비교 
   const events = [];
   const db = { engine: 'mysql', reset: async () => { events.push('reset'); return { ok: true }; }, check: async sql => { events.push(sql); return { ok: true, columns: ['n'], rows: [[events.filter(e => e === 'reset').length === 1 ? '1' : '2']] }; } };
   const run = async options => { events.push(`run:${options.input}:${options.isolation}`); return { exitCode: 0, stdout: options.input === '1' ? 'ok\n' : 'anything', stderr: '' }; };
-  const tools = { javac: path.join(JDK, 'bin', 'javac.exe'), java: path.join(JDK, 'bin', 'java.exe'), jdkHome: JDK, run };
+  const tools = { javac: path.join(JDK, 'bin', javaExecutable('javac')), java: path.join(JDK, 'bin', javaExecutable('java')), jdkHome: JDK, run };
   const files = gradingFiles({ workspace, lesson, problem, sources: problem.files, snapshot: null });
   const result = await judgeExternal({ workspace, lesson, problem, files, tests: problem.tests, settings: { language: 'java', partialCredit: true, comparison: 'trim-lines' }, db,
     tools });
@@ -279,7 +282,7 @@ async function solveAndRegrade(t, { workspace, edit }) {
   return { session, sp, root, lesson, problem };
 }
 
-test('실제: Eclipse·Java 12 + MySQL 8.0 프로젝트를 Low Integrity로 채점하고 교사 재채점과 일치', { skip: process.platform !== 'win32' || !fs.existsSync(JDK) || !fs.existsSync(CONNECTOR), timeout: 240_000 }, async t => {
+test('실제: Eclipse·Java 12 + MySQL 8.0 프로젝트를 Low Integrity로 채점하고 교사 재채점과 일치', { skip: process.platform !== 'win32' || !JDK || !fs.existsSync(CONNECTOR), timeout: 240_000 }, async t => {
   const schema = 'CREATE TABLE 회원 (번호 INT AUTO_INCREMENT PRIMARY KEY, 이름 VARCHAR(20) NOT NULL, 가입일 DATE);';
   const real = await realDb(t, 'mysql', schema);
   if (!real) { t.skip('MySQL 서버가 없거나 대회 계정이 다름'); return; }
