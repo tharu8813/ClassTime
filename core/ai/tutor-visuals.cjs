@@ -68,23 +68,48 @@ function normalizeTutorDiagnostics(input, files) {
   }
   return out;
 }
-// Compare one small contiguous changed hunk, never an invented baseline.
-// Both snapshots have already been scoped by the host; every displayed range
-// must pass the same codeFocus credential/instruction/selection checks.
-function compareStudentSnippet(previous, current, path, codeFocus) {
-  if (!Array.isArray(previous) || !Array.isArray(current)) return null;
-  const old = previous.find(f => f.path === path), now = current.find(f => f.path === path);
-  if (!old || !now || typeof old.content !== 'string' || typeof now.content !== 'string') return null;
-  const a = old.content.split(/\r\n?|\n/), b = now.content.split(/\r\n?|\n/);
-  let start = 0;
-  while (start < a.length && start < b.length && a[start] === b[start]) start++;
-  let endA = a.length, endB = b.length;
-  while (endA > start && endB > start && a[endA-1] === b[endB-1]) { endA--; endB--; }
-  if (endB === start || endB-start > 5 || endA-start > 5) return null;
-  const focus = codeFocus({file:path,startLine:start+1,endLine:endB},current,true);
-  if (!focus) return null;
-  const before = endA === start ? '' : codeFocus({file:path,startLine:start+1,endLine:endA},previous,true)?.source;
-  if (before === undefined) return null;
-  return {focus,before};
+// Bounded line LCS; all hunks must be safe or the entire comparison is refused.
+// Do not expose partial, redacted or excluded snapshots.
+function compareStudentChanges(previous,current,path,codeFocus) {
+  if (!Array.isArray(previous) || !Array.isArray(current)) return [];
+  const old=previous.find(f=>f.path===path), now=current.find(f=>f.path===path);
+  if (typeof old?.content!=='string' || typeof now?.content!=='string') return [];
+  const a=old.content.split(/\r\n?|\n/), b=now.content.split(/\r\n?|\n/);
+  if(a.length>300 || b.length>300 || a.length*b.length>90000) return [];
+  const dp=Array.from({length:a.length+1},()=>new Uint16Array(b.length+1));
+  for(let i=a.length-1;i>=0;i--) for(let j=b.length-1;j>=0;j--)
+    dp[i][j]=a[i]===b[j]?1+dp[i+1][j+1]:Math.max(dp[i+1][j],dp[i][j+1]);
+  let i=0,j=0; const changes=[];
+  while(i<a.length || j<b.length) {
+    if(i<a.length && j<b.length && a[i]===b[j]) {i++;j++;continue;}
+    const firstA=i,firstB=j;
+    while(i<a.length || j<b.length) {
+      if(i<a.length && j<b.length && a[i]===b[j]) break;
+      if(j===b.length || (i<a.length && dp[i+1][j]>=dp[i][j+1])) i++;
+      else j++;
+    }
+    if(i-firstA>5 || j-firstB>5 || changes.length>=6) return [];
+    const before=i===firstA?'':codeFocus({file:path,startLine:firstA+1,endLine:i},previous,true)?.source;
+    const after=j===firstB?'':codeFocus({file:path,startLine:firstB+1,endLine:j},current,true)?.source;
+    if(before===undefined || after===undefined) return [];
+    let focus=after?codeFocus({file:path,startLine:firstB+1,endLine:j},current,true):null;
+    // Deletion points at an unchanged neighboring line, not at a fictitious current range.
+    if(!after) {
+      const neighbors=[firstB+1,firstB];
+      for(const line of neighbors) {
+        if(line>=1 && line<=b.length) {
+          focus=codeFocus({file:path,startLine:line},current,true);
+          if(focus) break;
+        }
+      }
+    }
+    if(!focus) return [];
+    changes.push({focus,before,after,changeType:!before?'insert':!after?'delete':'replace',oldLine:firstA+1,newLine:firstB+1});
+  }
+  return changes;
 }
-module.exports={traceIntegerSnippet,normalizeTutorDiagnostics,compareStudentSnippet};
+function compareStudentSnippet(previous,current,path,codeFocus) {
+  const changes=compareStudentChanges(previous,current,path,codeFocus);
+  return changes.length===1?changes[0]:null;
+}
+module.exports={traceIntegerSnippet,normalizeTutorDiagnostics,compareStudentSnippet,compareStudentChanges};

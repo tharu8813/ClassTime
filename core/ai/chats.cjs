@@ -41,6 +41,12 @@ function normalizeTutorCard(entry) {
     if (kind === 'compare') {
       if (typeof item.before !== 'string' || item.before.length > 800) return null;
       clean.before = item.before;
+      if (item.after !== undefined) {
+        if (typeof item.after !== 'string' || item.after.length > 800 || !['insert','delete','replace'].includes(item.changeType) ||
+          ![item.oldLine,item.newLine].every(n=>Number.isSafeInteger(n)&&n>0&&n<=10000000) ||
+          (item.changeType==='delete' ? !item.before || item.after!=='' : item.after!==item.source || (item.changeType==='insert' ? item.before!=='' : !item.before))) return null;
+        Object.assign(clean,{after:item.after,changeType:item.changeType,oldLine:item.oldLine,newLine:item.newLine});
+      }
     }
     return clean;
   });

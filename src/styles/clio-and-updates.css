@@ -866,3 +866,6 @@ body.aia-applied::after {
 .clio-relation-lines .clio-edge-halo { stroke:var(--bg-raised); stroke-width:4px; stroke-dasharray:none; opacity:.85; }
 .clio-relation-lines .clio-edge-relation { stroke-width:2px; stroke-dasharray:none; }
 .clio-edge-endpoint { fill:#38bdf8; stroke:var(--bg-raised); stroke-width:1px; }
+
+.clio-trace-source { margin:0; padding:6px; white-space:pre-wrap; overflow-wrap:anywhere; background:var(--bg-raised); border-radius:5px; font-family:monospace; }
+.clio-visual-value.is-changed { border-inline-start:3px solid #22c55e; }

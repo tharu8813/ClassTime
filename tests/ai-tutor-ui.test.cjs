@@ -458,6 +458,7 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
   const showCode = find(panel, node => node.textContent === `${focus.file} · ${focus.startLine}줄 보기`);
   assert.equal(showCode.parentElement.className, 'aia-turn-body');
   showCode.dispatchEvent(new Event('click'));
+  await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(focusCalls, [[focus, false], [focus, true]]);
 
   let releaseFlush;

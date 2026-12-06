@@ -2,7 +2,7 @@
 
 const guard = require('./tutor-guard.cjs');
 const { randomUUID } = require('node:crypto');
-const { traceIntegerSnippet, normalizeTutorDiagnostics, compareStudentSnippet } = require('./tutor-visuals.cjs');
+const { traceIntegerSnippet, normalizeTutorDiagnostics, compareStudentChanges } = require('./tutor-visuals.cjs');
 const { runModel } = require('./request.cjs');
 const { isQuiz } = require('../quiz.cjs');
 const { parseToolMentions, ANNOTATION_TOOLS } = require('./tutor-tools.cjs');
@@ -167,8 +167,12 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
         // Do not compare masked or truncated snapshots.
         if (item.codeSelection?.excluded || typeof completeFile?.content !== 'string' ||
             visibleFile?.content !== completeFile.content.replace(/\r\n?/g, '\n')) continue;
-        const comparison = compareStudentSnippet(item.previousFiles, visibleFiles, focus.file, guard.codeFocus);
-        if (comparison) annotations.push({ ...comparison.focus, kind: 'compare', groupId, order: 0, note: '직전 질문 이후 변경된 코드입니다. 동작이 어떻게 달라졌는지 확인해 보세요.', before: comparison.before });
+        const changes = compareStudentChanges(item.previousFiles, visibleFiles, focus.file, guard.codeFocus);
+        for(const [order,change] of changes.entries()) {
+          const {focus:anchor,...diff}=change;
+          annotations.push({...anchor,...diff,kind:'compare',groupId,order,
+            note:change.changeType==='delete'?'삭제된 코드입니다. 현재 위치는 인접한 줄을 가리킵니다.':'직전 질문 이후 변경된 코드입니다. 동작이 어떻게 달라졌는지 확인해 보세요.'});
+        }
         continue;
       }
       if (tool.id === 'trace') {

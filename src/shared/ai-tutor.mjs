@@ -119,8 +119,15 @@ export function createTutorVisualCard(kind, items, visit) {
       const item=items[index];
       const node=el('div','clio-visual-node');
       node.append(el('strong','',`${index+1}/${items.length} · ${item.file}:${item.startLine}`));
+      node.append(el('pre','clio-trace-source',item.source||''));
+      const old=items[index-1]?.values||{};
       for (const [name,value] of Object.entries(item.values || {})) {
-        const row=el('div','clio-visual-value'); row.append(el('code','',name),el('strong','',String(value))); node.append(row);
+        const exists=Object.hasOwn(old,name);
+        const changed=exists&&old[name]!==value;
+        const row=el('div','clio-visual-value'+(changed?' is-changed':''));
+        row.append(el('code','',name),el('strong','',changed?`${old[name]} → ${value}`:String(value)));
+        if(!exists) row.append(el('span','clio-study-status','새 변수'));
+        node.append(row);
       }
       body.replaceChildren(node);
       previous.disabled=index===0; next.disabled=index===items.length-1;
@@ -128,9 +135,10 @@ export function createTutorVisualCard(kind, items, visit) {
     paint(); card.append(controls);
   } else items.forEach((item,index) => {
     const node=el('div','clio-visual-node');
-    node.append(el('strong','',`${item.file}:${item.startLine}`));
-    node.append(el('span','clio-study-status','이전'),el('pre','clio-diff-before',item.before || '(추가 전 코드 없음)'),el('span','clio-study-status','현재'),el('pre','clio-diff-after',item.source));
-    node.append(el('span','',item.note),button('코드 보기',()=>locate(item)));
+    const type=item.changeType||'replace', label={insert:'추가',delete:'삭제',replace:'수정'}[type];
+    node.append(el('strong','',`${index+1}/${items.length} · ${item.file} · ${label}`));
+    node.append(el('span','clio-study-status',`이전 · ${item.oldLine||item.startLine}줄`),el('pre','clio-diff-before',item.before || '(추가 전 코드 없음)'),el('span','clio-study-status',`현재 · ${item.newLine||item.startLine}줄`),el('pre','clio-diff-after',type==='delete'?'(삭제됨)':item.after??item.source));
+    node.append(el('span','',item.note),button(type==='delete'?'인접 코드 보기':'코드 보기',()=>locate(item)));
     body.append(node);
   });
   return card;

@@ -24,3 +24,20 @@ test('comparison uses the real preceding snapshot and validates both ranges',()=
   assert.equal(compareStudentSnippet(undefined,now,'Main.java',codeFocus),null);
   assert.equal(compareStudentSnippet(now,now,'Main.java',codeFocus),null);
 });
+
+test('comparison supports separated hunks and deletion anchors without fabricated after code',()=>{
+  const {compareStudentChanges}=require('../core/ai/tutor-visuals.cjs');
+  const {codeFocus}=require('../core/ai/tutor-guard.cjs');
+  const path='Main.java';
+  const old=[{path,content:'int a = 1;\nint b = 2;\nint c = 3;\nint d = 4;\nint e = 5;'}];
+  const now=[{path,content:'int a = 7;\nint b = 2;\nint d = 4;\nint e = 8;'}];
+  const changes=compareStudentChanges(old,now,path,codeFocus);
+  assert.deepEqual(changes.map(c=>[c.changeType,c.before,c.after]),[
+    ['replace','int a = 1;','int a = 7;'],['delete','int c = 3;',''],['replace','int e = 5;','int e = 8;']
+  ]);
+  assert.equal(changes[1].focus.source,'int d = 4;');
+  assert.equal(changes[1].oldLine,3);
+  assert.equal(compareStudentChanges(old,now,path,()=>null).length,0);
+  assert.equal(compareStudentChanges(old,[{path,content:''}],path,codeFocus).length,0);
+  assert.equal(compareStudentChanges([{path,content:Array(301).fill('x').join('\n')}],now,path,codeFocus).length,0);
+});
