@@ -3,6 +3,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const fsSync = require('node:fs');
 const { succeeded } = require('../process-outcome.cjs');
+const { csharpToolchain, csharpBootstrap, IMPLICIT_USINGS, cleanPaths } = require('../csharp-support.cjs');
 const MEMORY = { csharpCompile: 1024 };
 async function compileCsharp({ toolchain, sources, libraries = [], work, assembly, target = 'exe', run }) {
   const responseFile = assembly.replace(/\.dll$/, '.rsp');
@@ -29,13 +30,12 @@ async function resolve(language, toolchains) {
     const label = language === 'python' ? 'Python' : '.NET SDK';
     throw new Error(`${label} 실행 환경이 없습니다. 앱 설정 › 실행 환경에서 설치하거나 이 PC의 ${label}을(를) 가져오세요.`);
   }
-  const tc = require('../../sandboxed-runner.cjs').csharpToolchain(path.resolve(root));
+  const tc = csharpToolchain(path.resolve(root));
   return { id: `csharp:${tc.sdkVersion}:${path.resolve(root)}`, root: path.resolve(root), ...tc };
 
 }
 async function compile({ files, work, internal, out, libPaths, toolchain, run, csharpMethodsOnly }) {
   let ran;
-      const { csharpBootstrap, IMPLICIT_USINGS, cleanPaths } = require('../../sandboxed-runner.cjs');
       const extra = { 'ClassTimeConsole.cs': csharpBootstrap(), 'GlobalUsings.cs': IMPLICIT_USINGS.map(ns => `global using global::${ns};`).join('\n') };
       for (const [name, text] of Object.entries(extra)) await fs.writeFile(path.join(internal, name), text, 'utf8');
       const sources = files.filter(f => f.path.endsWith('.cs')).map(f => path.join(work, ...f.path.split('/')));
