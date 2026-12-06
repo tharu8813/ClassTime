@@ -156,6 +156,10 @@ function normalizeWorkspace(raw) {
         check(text(p.description, 20000), '문제 설명 오류');
         check([...CODE_TYPES, ...QUIZ_TYPES].includes(p.type), '문제 유형 오류');
         const quiz = QUIZ_TYPES.includes(p.type) ? normalizeQuiz(p.type, p.quiz) : undefined;
+        check(p.assessmentMode === undefined || ['learning', 'assignment', 'assessment'].includes(p.assessmentMode), '평가 운영 모드 오류');
+        check(!quiz || !p.assessmentMode || p.assessmentMode === 'learning' || (p.type !== 'theory' && p.assessmentMode === 'assessment'), '이론 문제 또는 비코드 과제 모드는 지원하지 않습니다.');
+        check(!quiz?.withheld || p.assessmentMode === 'assessment', '비공개 정답은 평가 모드에서만 지원합니다.');
+        check(p.requireIdentityConfirmation === undefined || typeof p.requireIdentityConfirmation === 'boolean', '본인 확인 설정 오류');
         // Quiz problems (core/quiz.cjs) have no sources, tests or external IDE.
         check(!quiz || ((p.files ?? []).length === 0 && (p.tests ?? []).length === 0 && !p.externalIde?.enabled && !(p.libraryIds ?? []).length),
           '코드를 실행하지 않는 문제에는 소스 파일·채점 테스트·외부 IDE를 넣을 수 없습니다.');
@@ -184,6 +188,8 @@ function normalizeWorkspace(raw) {
           ...(p.aiHelp === true ? { aiHelp: true } : {}),
           ...(text(p.aiTutorGuidance, 2000) && p.aiTutorGuidance.trim() ? { aiTutorGuidance: p.aiTutorGuidance.trim() } : {}),
           ...(!quiz && p.deferredGrading === true ? { deferredGrading: true } : {}),
+          ...(p.assessmentMode && p.assessmentMode !== 'learning' ? { assessmentMode: p.assessmentMode } : {}),
+          ...(p.assessmentMode === 'assessment' && p.requireIdentityConfirmation === true ? { requireIdentityConfirmation: true } : {}),
           gradingVersion: Number.isSafeInteger(p.gradingVersion) && p.gradingVersion > 0 ? p.gradingVersion : 1,
           libraryIds: list(p.libraryIds ?? [], 30, '연결 라이브러리').map(value => {
             check(result.libraries.some(lib => lib.id === value), '연결된 라이브러리가 없습니다.'); return value;
@@ -196,7 +202,8 @@ function normalizeWorkspace(raw) {
           tests: list(p.tests ?? [], 100, '테스트').map(t => {
             check(record(t) && ['console', 'method', 'junit', 'unittest', 'gui'].includes(t.type), '테스트 형식 오류');
             check(Number.isFinite(t.weight) && t.weight > 0 && t.weight <= 10000 && typeof t.required === 'boolean', '테스트 배점 오류');
-            const test = { id: id(t.id), type: t.type, weight: t.weight, required: t.required };
+            check(t.officialOnly === undefined || typeof t.officialOnly === 'boolean', '테스트 공개 범위 오류');
+            const test = { id: id(t.id), type: t.type, weight: t.weight, required: t.required, ...(t.officialOnly === true ? { officialOnly: true } : {}) };
             if (t.type === 'console') {
               check(text(t.input, 10000) && text(t.expectedOutput, 10000), '테스트 입출력 오류');
               // C5: an external-IDE DB problem may check the database after the program ran, and may

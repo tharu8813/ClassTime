@@ -313,6 +313,22 @@ test('IDE 감지: 저장한 Eclipse 경로·WindowBuilder·VS 워크로드·대�
   assert.equal((await detectVisualStudio({ exec, env: { 'ProgramFiles(x86)': path.join(root, 'none') } })).found, false);
 });
 
+test('IDE detection prefers a working older Visual Studio over an incomplete newer installation', async t=>{
+  const root=tempDir(t),x86=path.join(root,'x86');
+  fs.mkdirSync(path.join(x86,'Microsoft Visual Studio','Installer'),{recursive:true});
+  fs.writeFileSync(path.join(x86,'Microsoft Visual Studio','Installer','vswhere.exe'),'');
+  const newer=path.join(root,'newer'),older=path.join(root,'older');
+  const instances=[{installationVersion:'18.0',installationPath:newer,productPath:path.join(newer,'devenv.exe'),displayName:'New'},
+    {installationVersion:'17.14',installationPath:older,productPath:path.join(older,'devenv.exe'),displayName:'Working'}];
+  const msbuild=path.join(older,'MSBuild','Current','Bin','MSBuild.exe');
+  fs.mkdirSync(path.dirname(msbuild),{recursive:true});
+  fs.writeFileSync(msbuild,'');fs.writeFileSync(instances[1].productPath,'');
+  const result=await detectVisualStudio({exec:async()=>JSON.stringify(instances),env:{'ProgramFiles(x86)':x86}});
+  assert.equal(result.version,'17.14');
+  assert.equal(result.devenv,instances[1].productPath);
+  assert.equal(result.msbuild,msbuild);
+});
+
 test('외부 IDE 문제의 C# 파일·설정 파일도 수업 배포 파일에 들어간다', async () => {
   const { createDistribution, readDistribution } = require('../core/package-engine.cjs');
   const { ws } = sample({ csharpFiles: [{ id: 'c1', path: 'Form1.resx', readOnly: false, content: '<root/>' }, { id: 'c2', path: 'App.config', readOnly: false, content: '<configuration/>' }] });
@@ -393,6 +409,32 @@ test('외부 IDE 화면: 교사 설정과 미리보기, 학생 화면 잠금·�
   previewButton.dispatchEvent(new Event('click')); await new Promise(r => setImmediate(r)); await new Promise(r => setImmediate(r));
   assert.equal(previews, 1); assert.ok(host.all(n => n.textContent === '경고').length);
   assert.ok(changes >= 2);
+
+  problem.nugetPackages = [{id:'Example',version:'1.0.0'}];
+  draw();
+  assert.ok(host.all(n=>n.textContent==='잠금 파일 가져오기').length);
+  assert.ok(host.all(n=>n.textContent==='오프라인 폴더 내보내기').length);
+  const offlineStudent=new Element('div');
+  renderExternalIdePanel(offlineStudent,{problem,language:'csharp',open:async()=>({})});
+  assert.ok(offlineStudent.all(n=>n.textContent==='오프라인 폴더 가져오기').length);
+  assert.equal(offlineStudent.all(n=>n.textContent==='오프라인 폴더 내보내기').length,0);
+
+  const {renderDbRecovery}=await import('../src/shared/db-recovery.mjs');
+  const calls=[];
+  const records=['running','stopped','unknown','stopped'].map((owner,i)=>({name:'ct_grade_'+String(i).repeat(32),engine:'mysql',state:'review',owner,verifiable:i!==3,updatedAt:'2026-12-06T00:00:00Z'}));
+  const recovery=renderDbRecovery({invoke:async(channel,payload)=>{
+    calls.push([channel,payload]);
+    return channel==='db:recovery-records'?records:{status:'canceled'};
+  }});
+  recovery.all(n=>n.textContent==='복구 기록 확인')[0].dispatchEvent(new Event('click'));
+  await new Promise(r=>setImmediate(r));
+  const cleanup=recovery.all(n=>n.tag==='button'&&n.textContent==='소유권 확인 및 정리');
+  assert.equal(cleanup.length,1);
+  cleanup[0].dispatchEvent(new Event('click'));
+  await new Promise(r=>setImmediate(r));
+  assert.deepEqual(calls[1],['db:recover-session',{name:records[1].name}]);
+  assert.equal(cleanup[0].disabled,false);
+  assert.ok(recovery.all(n=>n.textContent==='취소했습니다.').length);
 
   const panelHost = new Element('div');
   renderExternalIdePanel(panelHost, { problem: { externalIde: { editInClassTime: false } }, language: 'java', disabled: true, open: async () => ({}) });
@@ -486,4 +528,19 @@ test('Java 화면 템플릿은 src 아래의 실행 패키지와 화면 패키�
   assert.match(file(project, 'src/ui/MainFrame.java'), /package ui;/);
   assert.equal(file(project, 'src/src/app/Main.java'), undefined);
   assert.throws(() => normalizeExternalIde({ java: { projectType: 'unknown' } }), /Eclipse/);
+});
+
+test('reopening a C# snapshot preserves teacher DLL bytes and saved source', async t => {
+  const root = tempDir(t, 'ct-restore-dll-');
+  const { ws, lesson, cs } = sample({ csharpFiles: [{ id:'c1', path:'Program.cs', content:'class Program {}', readOnly:false }] });
+  const dll = Buffer.alloc(64); dll.writeUInt16LE(0x5a4d, 0); dll[63] = 42;
+  ws.libraries.push({ id:'dll-test', name:'Helper.dll', data:dll.toString('base64'), sha256:require('node:crypto').createHash('sha256').update(dll).digest('hex') });
+  cs.libraryIds = ['dll-test'];
+  const project = buildProject({ workspace:ws, lesson, problem:cs, sources:cs.files });
+  const snapshot = { files:project.files.filter(f => typeof f.data === 'string' && f.path !== 'MemberApp/Program.cs').map(f => ({ path:f.path, content:f.data })), missing:[] };
+  const service = createExternalIdeService({ userData:root, documents:root, detect:{ visualStudio:async()=>({found:false,problems:[]}), eclipse:()=>({found:false}) } });
+  const opened = await service.open({ owner:'student', workspace:ws, lesson, problem:cs, sources:[{ ...cs.files[0], content:'class Program { int saved; }' }], snapshot });
+  assert.deepEqual(fs.readFileSync(path.join(opened.root,'MemberApp','lib','Helper.dll')),dll);
+  assert.match(fs.readFileSync(path.join(opened.root,'MemberApp','Program.cs'),'utf8'),/int saved/);
+  assert.ok(fs.existsSync(path.join(opened.root,'MemberApp.sln')));
 });

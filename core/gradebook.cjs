@@ -5,6 +5,7 @@ const { sha } = require('./package-engine.cjs');
 const { sourceHash } = require('./java-engine.cjs');
 const { judge: judgeProblem, supportsGrading } = require('./runtime/judge.cjs');
 const { resolveSettings } = require('./workspace.cjs');
+const { requiresIdentityConfirmation } = require('./assessment-policy.cjs');
 const { isQuiz, problemFiles, gradeQuiz } = require('./quiz.cjs');
 const { scanSubmission } = require('./ai-guard.cjs');
 // Text aimed at an AI grader/reviewer, or hidden control characters, in what the student wrote (core/ai-guard.cjs).
@@ -13,7 +14,21 @@ const promptGuard = (manifest, session) => Array.isArray(manifest.promptGuard) ?
 // SQLite aborts the transaction itself on errors such as a full disk, and a ROLLBACK
 // after that throws over the real cause. Roll back only when one is still open.
 function rollback(db) { try { db.exec('ROLLBACK'); } catch { /* already rolled back */ } }
-const identity = profile => JSON.stringify([profile.name, profile.className, profile.number]);
+const identity = profile => JSON.stringify([profile.name, profile.grade || '', profile.className, profile.number]);
+const keyHistory = student => Array.isArray(student?.keyHistory) ? student.keyHistory : [];
+const keyEvent = (student, action, publicKey) => [...keyHistory(student), { action, publicKey, at: new Date().toISOString() }];
+const revokedKey = (student, key) => keyHistory(student).some(event => event.action === 'revoked' && event.publicKey === key);
+const identityConfirmed = student => !!student?.publicKey && student.identityConfirmation?.publicKey === student.publicKey && student.identityConfirmation?.profile === identity(student);
+function submissionIdentity(student, stored, profile) {
+  const key = stored.signingPublicKey ?? stored.metadata?.student?.publicKey;
+  const signature = key ? (student?.publicKey === key && !revokedKey(student,key) ? 'signed' : 'key-changed')
+    : stored.signature === 'signed' && keyHistory(student).some(event=>event.action==='revoked') ? 'key-changed' : stored.signature || 'unsigned';
+  const confirmed = signature === 'signed' && !!key && identityConfirmed(student) && identity(profile) === identity(student);
+  const identityPending = stored.requiresIdentityConfirmation === true && !confirmed;
+  const scoreEligible = !!student && !identityPending && signature !== 'key-changed' &&
+    (signature === 'signed' || (!student.publicKey && !keyHistory(student).some(event=>event.action==='revoked')));
+  return {signature,identityPending,identityConfirmed:confirmed,scoreEligible};
+}
 
 class Gradebook {
   constructor(filename, { shared = false } = {}) {
@@ -46,7 +61,7 @@ class Gradebook {
       this.db.exec('COMMIT');
     } catch (error) { rollback(this.db); throw error; }
   }
-  add(imported, workspaceId) {
+  add(imported, workspaceId, { requiresIdentityConfirmation = false } = {}) {
     const { session, manifest } = imported;
     if (session.workspace.id !== workspaceId) throw new Error('선택한 워크스페이스의 제출 파일이 아닙니다.');
     const duplicate = this.db.prepare('SELECT manifest FROM submissions WHERE id = ?').get(manifest.id);
@@ -59,17 +74,17 @@ class Gradebook {
     // The student's .classtime signing key (docs/FILE_FORMAT.md): the first key seen for a student ID is kept;
     // a submission signed with another key is still recorded, and marked so the teacher can see it.
     const signer = imported.signer || null;
-    const signature = !signer ? 'unsigned' : !stored?.publicKey || stored.publicKey === signer.publicKey ? 'signed' : 'key-changed';
+    const signature = !signer ? 'unsigned' : revokedKey(stored, signer.publicKey) || (stored?.publicKey && stored.publicKey !== signer.publicKey) ? 'key-changed' : 'signed';
     // New students are registered as soon as their first submission arrives; there is no approval step.
     this.db.exec('BEGIN IMMEDIATE');
     try {
-      if (!student) this.db.prepare('INSERT INTO students VALUES(?, ?, ?)').run(session.profile.id, JSON.stringify({ ...session.profile, ...(signer ? { publicKey: signer.publicKey } : {}) }), 'approved');
+      if (!student) this.db.prepare('INSERT INTO students VALUES(?, ?, ?)').run(session.profile.id, JSON.stringify({ ...session.profile, ...(signer ? { publicKey: signer.publicKey, keyHistory: keyEvent(null, 'registered', signer.publicKey) } : {}) }), 'approved');
       else {
-        const document = signer && !stored.publicKey ? JSON.stringify({ ...stored, publicKey: signer.publicKey }) : student.document;
+        const document = signer && signature === 'signed' && !stored.publicKey ? JSON.stringify({ ...stored, publicKey: signer.publicKey, keyHistory: keyEvent(stored, 'registered', signer.publicKey) }) : student.document;
         this.db.prepare("UPDATE students SET document = ?, status = 'approved' WHERE id = ?").run(document, student.id);
       }
       this.db.prepare('INSERT INTO submissions VALUES(?, ?, ?, ?, ?, ?, ?, NULL, ?)').run(manifest.id, session.profile.id,
-        session.profile.id, workspaceId, JSON.stringify(session), JSON.stringify({ ...manifest, signature, promptGuard: scanSubmission(session) }), new Date().toISOString(), 'pending-verification');
+        session.profile.id, workspaceId, JSON.stringify(session), JSON.stringify({ ...manifest, signature, signingPublicKey: signer?.publicKey || null, requiresIdentityConfirmation: requiresIdentityConfirmation === true, promptGuard: scanSubmission(session) }), new Date().toISOString(), 'pending-verification');
       this.db.exec('COMMIT');
     } catch (error) { rollback(this.db); throw error; }
     return { id: manifest.id, duplicate: false, signature };
@@ -86,17 +101,19 @@ class Gradebook {
    * write another student's ID into a file) count only while the student has no signed submission at all.
    */
   records() {
+    const students = new Map(this.students().map(student => [student.id, student]));
     const records = this.db.prepare('SELECT rowid AS sequence, id, profile_id AS profileId, student_id AS studentId, received_at AS receivedAt, score, status, document, manifest FROM submissions ORDER BY rowid DESC').all()
       .map(({ document, manifest, ...row }) => {
         const latest = this.latestVerification(row.id);
         const session = JSON.parse(document), stored = JSON.parse(manifest);
-        return { ...row, profile: session.profile, signature: stored.signature || 'unsigned', promptGuard: promptGuard(stored, session).length, summary: latest?.summary || null,
-          criteria: latest?.criteria || null, previousScore: latest?.previousScore ?? null,
+        const student = students.get(row.studentId);
+        return { ...row, profile: session.profile, ...submissionIdentity(student,stored,session.profile), promptGuard: promptGuard(stored, session).length, summary: latest?.summary || null,
+          criteria: latest?.criteria || null, previousScore: latest?.previousScore ?? null, scoreBreakdown: latest?.scoreBreakdown || null,
           problems: (latest?.problems || []).map(({ problemId, state, score, maxScore, error }) => ({ problemId, state: state || null, score, maxScore: maxScore ?? null, error: error || null })) };
       });
     const official = new Map();
     for (const record of records) {
-      if (!record.studentId) continue;
+      if (!record.studentId || !record.scoreEligible) continue;
       const chosen = official.get(record.studentId);
       if (!chosen || (chosen.signature !== 'signed' && record.signature === 'signed')) official.set(record.studentId, record);
     }
@@ -110,6 +127,8 @@ class Gradebook {
   /** Everything the teacher needs to look at one submission: the code per problem, the official result and the student's checks. */
   detail(id) {
     const submission = this.submission(id), verification = this.latestVerification(id), session = submission.session;
+    const student = this.students().find(item=>item.id===submission.student_id);
+    const eligibility = submissionIdentity(student,submission.manifest,session.profile);
     const results = new Map((verification?.problems || []).map(record => [record.problemId, record]));
     const lessons = session.workspace.lessons.map(lesson => ({ id: lesson.id, title: lesson.title, problems: lesson.problems.map(problem => {
       const record = results.get(problem.id), progress = session.progress?.[problem.id];
@@ -122,13 +141,16 @@ class Gradebook {
           score: attempt.result?.score ?? null, passed: !!attempt.result?.passed, files: attempt.files })) };
     }) }));
     return { id: submission.id, sequence: submission.sequence, receivedAt: submission.received_at, score: Number.isFinite(submission.score) ? submission.score : null,
-      status: submission.status, profile: session.profile, summary: verification?.summary || null, promptGuard: promptGuard(submission.manifest, session), lessons };
+      status: submission.status, profile: session.profile, ...eligibility, summary: verification?.summary || null, scoreBreakdown: verification?.scoreBreakdown || null, promptGuard: promptGuard(submission.manifest, session), lessons };
   }
   editStudent(raw) {
     const checked = require('./learning.cjs').profile(raw);
     const previous = this.db.prepare('SELECT document FROM students WHERE id = ?').get(checked.id);
-    const publicKey = previous ? JSON.parse(previous.document).publicKey : undefined;
-    this.db.prepare('INSERT INTO students VALUES(?, ?, ?) ON CONFLICT(id) DO UPDATE SET document = excluded.document').run(checked.id, JSON.stringify({ ...checked, ...(publicKey ? { publicKey } : {}) }), 'approved');
+    const stored = previous ? JSON.parse(previous.document) : {};
+    const next = { ...stored, ...checked };
+    if (!checked.grade) delete next.grade;
+    if (identity(stored) !== identity(next)) delete next.identityConfirmation;
+    this.db.prepare('INSERT INTO students VALUES(?, ?, ?) ON CONFLICT(id) DO UPDATE SET document = excluded.document').run(checked.id, JSON.stringify(next), 'approved');
     return checked;
   }
   /**
@@ -140,9 +162,21 @@ class Gradebook {
     const row = this.db.prepare('SELECT document FROM students WHERE id = ?').get(id);
     if (!row) throw new Error('학생 기록이 없습니다.');
     const document = JSON.parse(row.document);
+    if (document.publicKey) document.keyHistory = keyEvent(document, 'revoked', document.publicKey);
     delete document.publicKey;
+    delete document.identityConfirmation;
     this.db.prepare('UPDATE students SET document = ? WHERE id = ?').run(JSON.stringify(document), id);
     return { id };
+  }
+  confirmStudentIdentity(id, expectedKey, expectedIdentity) {
+    const row = this.db.prepare('SELECT document FROM students WHERE id = ?').get(id);
+    if (!row) throw new Error('학생 기록이 없습니다.');
+    const document = JSON.parse(row.document);
+    if (!document.publicKey || document.publicKey !== expectedKey || identity(document) !== expectedIdentity) throw new Error('학생 정보 또는 서명 키가 변경되었습니다. 다시 확인하세요.');
+    document.identityConfirmation = { publicKey: expectedKey, profile: expectedIdentity, at: new Date().toISOString() };
+    document.keyHistory = keyEvent(document, 'identity-confirmed', expectedKey);
+    this.db.prepare('UPDATE students SET document = ? WHERE id = ?').run(JSON.stringify(document), id);
+    return { id, confirmed: true };
   }
   studentDeletionInfo(id) {
     const row = this.db.prepare('SELECT document FROM students WHERE id = ?').get(id);
@@ -175,17 +209,17 @@ class Gradebook {
     const records = this.records();
     const status = { verified: '검증 완료', unavailable: '검증 불가', 'pending-verification': '검증 대기' };
     const row = (student, record) => {
-      const approved = student.status === 'approved' && record?.studentId === student.id;
+      const approved = student.status === 'approved' && record?.studentId === student.id && record.scoreEligible;
       const sum = record?.summary;
       return [student.className, student.number, student.name, student.status === 'approved' ? '등록' : '미등록',
         record?.sequence ?? '', record?.receivedAt ?? '', approved && Number.isFinite(record.score) ? record.score : '',
-        record ? (record.status !== 'verified' && approved && Number.isFinite(record.score) ? '이전 공식 점수 유지 · ' : '') + (status[record.status] || '상태 확인 필요') : '제출 없음', record?.id ?? '',
+        record ? (record.identityPending ? '본인 확인 대기 · 성적 미반영' : record.signature === 'key-changed' || !approved ? '서명 확인 불가 · 성적 미반영' : (record.status !== 'verified' && approved && Number.isFinite(record.score) ? '이전 공식 점수 유지 · ' : '') + (status[record.status] || '상태 확인 필요')) : '제출 없음', record?.id ?? '',
         sum?.total ?? '', sum?.attempted ?? '', sum?.correct ?? '', sum?.wrong ?? ''];
     };
     const rows = [['반', '번호', '이름', '학생 상태', '제출 순번', '접수일', '공식 점수', '검증 상태', '제출 ID', '전체 문제', '푼 문제', '맞은 문제', '틀린 문제']];
     if (scope === 'latest') {
       for (const student of students.filter(s => s.status === 'approved').sort((a, b) => a.className.localeCompare(b.className, 'ko', { numeric: true }) || a.number.localeCompare(b.number, 'ko', { numeric: true }))) {
-        rows.push(row(student, records.find(record => record.studentId === student.id && record.official)));
+        rows.push(row(student, records.find(record => record.studentId === student.id && record.official) || records.find(record => record.studentId === student.id)));
       }
     } else for (const record of records) rows.push(row(profiles.get(record.studentId) || { ...record.profile,
       status: record.status === 'rejected' || profiles.get(record.profileId)?.status === 'rejected' ? 'rejected' : 'pending' }, record));
@@ -195,15 +229,17 @@ class Gradebook {
     if (firstId === secondId) throw new Error('서로 다른 제출 두 개를 선택하세요.');
     const [first, second] = [this.submission(firstId), this.submission(secondId)].sort((a, b) => a.sequence - b.sequence);
     if (!first.student_id || first.student_id !== second.student_id) throw new Error('같은 학생의 제출 두 개를 선택하세요.');
+    const student = this.students().find(item=>item.id===first.student_id);
     const summary = submission => {
+      const eligible = submissionIdentity(student,submission.manifest,submission.session.profile).scoreEligible;
       const official = this.history(submission.id).find(v => v.status === 'verified' && Number.isFinite(v.score) && v.score === submission.score);
       return { id: submission.id, sequence: submission.sequence, receivedAt: submission.received_at,
-        score: Number.isFinite(submission.score) ? submission.score : null, status: submission.status,
+        score: eligible && Number.isFinite(submission.score) ? submission.score : null, status: submission.status,
         criteriaHash: official?.criteriaHash || null, runtime: official?.runtime || null };
     };
     const before = summary(first), after = summary(second);
     const environments = runtime => runtime?.environments || [runtime || {}];
-    const environment = runtime => JSON.stringify(environments(runtime).map(r => [r.language || 'java', r.javaVersion ?? r.version ?? null, r.toolchainId ?? null, r.isolated ?? null, r.platform ?? null]));
+    const environment = runtime => JSON.stringify(environments(runtime).map(r => [r.language || 'java', r.javaVersion ?? r.version ?? null, r.toolchainId ?? null, r.isolated ?? null, r.platform ?? null, r.fingerprint ?? null, r.databaseFingerprint ?? null]));
     let notice = '';
     if (before.score === null || after.score === null) notice = '공식 점수가 미확정인 제출이 있어 점수 차이를 계산하지 않습니다.';
     else if (!before.criteriaHash || !after.criteriaHash) notice = '채점 기준 기록이 없어 점수를 직접 비교할 수 없습니다.';
@@ -223,7 +259,12 @@ class Gradebook {
     this.db.exec('BEGIN IMMEDIATE');
     try {
       this.db.prepare('INSERT INTO verifications VALUES(?, ?, ?, ?)').run(verification.id || randomUUID(), submissionId, JSON.stringify(verification), new Date().toISOString());
-      if (verification.status === 'verified' && Number.isFinite(verification.score)) {
+      if (verification.status === 'verified' && Number.isFinite(verification.score) && verification.score >= 0) {
+        // Only a successfully verified result adopts the selected teacher criteria.
+        // A failed regrade must not change the previous score's eligibility.
+        if (typeof verification.requiresIdentityConfirmation === 'boolean' && verification.requiresIdentityConfirmation !== !!submission.manifest.requiresIdentityConfirmation) {
+          this.db.prepare('UPDATE submissions SET manifest = ? WHERE id = ?').run(JSON.stringify({...submission.manifest,requiresIdentityConfirmation:verification.requiresIdentityConfirmation}),submissionId);
+        }
         this.db.prepare('UPDATE submissions SET score = ?, status = ? WHERE id = ?').run(verification.score, 'verified', submissionId);
       } else this.db.prepare('UPDATE submissions SET status = ? WHERE id = ?').run(verification.status, submissionId);
       this.db.exec('COMMIT');
@@ -231,13 +272,23 @@ class Gradebook {
   }
   history(submissionId) { return this.db.prepare('SELECT document, created_at AS createdAt FROM verifications WHERE submission_id = ? ORDER BY rowid DESC').all(submissionId).map(r => ({ ...JSON.parse(r.document), createdAt: r.createdAt })); }
 }
+// Infrastructure and cancellation must never be counted as a student's wrong answer.
+function confirmedJudgeScore(result, maxScore, signal) {
+  if (signal?.aborted || result?.canceled || result?.details?.some(d=>d.canceled)) throw new Error('공식 채점이 취소되었습니다. 다시 채점하세요.');
+  if (result?.infrastructure || result?.details?.some(d=>d.error)) throw new Error(result?.error || result.details?.find(d=>d.error)?.error || '채점 시스템 오류');
+  if (!result?.available) return null;
+  if (!Number.isFinite(result.score) || result.score < 0 || result.score > maxScore) throw new Error('채점 결과의 점수가 유효 범위를 벗어났습니다.');
+  return result.score;
+}
 // External-IDE problems (C5) need a grader for real projects and, for DB problems, the problem
 // database on this PC: judgeExternal(options) and databaseFor(problem) → { engine, reset, check } | null.
-async function verifySubmission(submission, authority, { toolchains = {}, signal, judge = judgeProblem, judgeExternal = null, databaseFor = () => null, currentCriteria = false } = {}) {
+async function verifySubmission(submission, authority, { toolchains = {}, signal, judge = judgeProblem, judgeExternal = null, databaseFor = () => null, currentCriteria = false, gradingToolchains = [], gradingEnvironments = null, captureEnvironment = null } = {}) {
   const verification = { id: randomUUID(), submissionId: submission.id, status: 'verified', score: 0,
     distributionId: submission.manifest.metadata.distributionId, criteriaHash: authority ? sha(JSON.stringify(authority)) : null,
-    runtime: { platform: process.platform, node: process.versions.node, jdk: toolchains.jdk || 'system' }, problems: [] };
+    runtime: { platform: process.platform, node: process.versions.node, jdk: toolchains.jdk || 'system', policy: currentCriteria ? 'teacher-current' : 'teacher-distribution', requiredToolchains: gradingToolchains }, problems: [] };
   if (!authority) return { ...verification, status: 'unavailable', score: null, error: '이 배포 버전의 교사 테스트가 없습니다.' };
+  verification.requiresIdentityConfirmation = requiresIdentityConfirmation(authority);
+  const environmentCache=new Map();
   for (const lesson of authority.lessons) for (const problem of lesson.problems) {
     const policy = resolveSettings(authority, lesson, problem), files = [];
     let error, edits = {};
@@ -252,6 +303,7 @@ async function verifySubmission(submission, authority, { toolchains = {}, signal
     const external = !!problem.externalIde?.enabled, snapshot = submission.session.projects?.[problem.id];
     const hashed = external && snapshot ? [...files, ...snapshot.files.map(f => ({ id: `project:${f.path}`, path: f.path, content: f.content, readOnly: false }))] : files;
     const record = { problemId: problem.id, gradingVersion: problem.gradingVersion, sourceHash: sourceHash(hashed), score: null, maxScore: Number(problem.points) || 0 };
+    if (signal?.aborted) { record.state = 'error'; record.error = '공식 채점이 취소되었습니다. 다시 채점하세요.'; verification.problems.push(record); continue; }
     if (!isQuiz(problem) && problem.deferredGrading && (!currentCriteria || !problem.tests.length)) {
       record.state = 'deferred'; record.error = '소스 수집 완료 · 추후 채점 대기'; verification.problems.push(record); continue;
     }
@@ -259,45 +311,90 @@ async function verifySubmission(submission, authority, { toolchains = {}, signal
     // without running anything, so a partly finished submission still gets an official score.
     const untouched = problemFiles(problem).every(file => { const content = submission.session.codes[file.id]; return content === undefined || content === file.content; })
       && !submission.session.progress?.[problem.id]?.attempts?.length && !snapshot && !Object.keys(edits).length && !error;
-    if (untouched) { record.score = 0; record.state = 'unattempted'; verification.problems.push(record); continue; }
+    if (untouched && (isQuiz(problem) || problem.assessmentMode !== 'assessment')) { record.score = 0; record.state = 'unattempted'; verification.problems.push(record); continue; }
     if (isQuiz(problem) && !error) {
       // Objective / fill-in / short answer: graded against the teacher's plaintext answers, no runtime.
       record.result = gradeQuiz(problem, files[0].content, policy);
-      record.score = record.result.available ? record.result.score : null;
-      if (record.score === null) record.error = record.result.error;
+      try { record.score = confirmedJudgeScore(record.result, record.maxScore, signal); }
+      catch (failure) { record.error = failure.message; }
+      if (record.score === null) record.error ||= record.result.error || '정답 채점 결과를 확인할 수 없습니다.';
     } else if (error || (!external && !supportsGrading(policy.language)) || (external && !judgeExternal)) record.error = error || '해당 언어의 공식 검증은 지원하지 않습니다.';
     else {
       let base = { problem, files, libraries: authority.libraries.filter(l => problem.libraryIds.includes(l.id)), settings: policy, toolchains, signal };
       let grade = judge;
+      try {
       if (external) {
         const { gradingFiles } = require('./external-ide/project-sync.cjs');
         base = { workspace: authority, lesson, problem, settings: policy, toolchains, signal, db: databaseFor(problem),
           files: gradingFiles({ workspace: authority, lesson, problem, sources: files, snapshot }) };
         grade = judgeExternal;
       }
-      try {
         const previous = external ? null : submission.session.progress?.[problem.id]?.attempts?.findLast(attempt =>
           attempt.status === 'finished' && attempt.result?.runtime?.language === policy.language)?.result.runtime;
-        if (previous && /^\d+/.test(previous.version) && toolchains.selectForGrading) {
-          const selected = await toolchains.selectForGrading(policy.language, previous);
-          if (!selected) throw new Error(`학생과 같은 주 버전의 실행 환경(${previous.version})을 앱 설정에서 준비하세요.`);
-          const rootKey = policy.language === 'java' ? 'jdk' : policy.language;
-          base.toolchains = { ...toolchains, [rootKey]: selected.root, selected: { ...toolchains.selected, [policy.language]: selected } };
+        // Only the teacher's stored deployment metadata may select a historical runtime.
+        // Student runtime records are untrusted comparison information, never selection inputs.
+        const language = policy.language === 'cpp' ? 'c' : policy.language;
+        const pin = !external && !currentCriteria && gradingToolchains.find(item => item.language === language && item.version);
+        if (pin) {
+          let selected = toolchains.selected?.[language];
+          if (selected?.version !== pin.version && toolchains.selectForGrading) {
+            selected = await toolchains.selectForGrading(language, { version: pin.version });
+          }
+          if (!selected?.root || selected.version !== pin.version) throw new Error(`교사 배포 기준 실행 환경(${pin.version})을 앱 설정에서 준비하세요.`);
+          const rootKey = language === 'java' ? 'jdk' : language;
+          base.toolchains = { ...toolchains, [rootKey]: selected.root, selected: { ...toolchains.selected, [language]: selected, [policy.language]: selected } };
+          // toolFor checks explicit java/javac overrides before jdk. Historical grading
+          // must resolve both executables from the selected teacher JDK, never the current aliases.
+          if (language === 'java') { delete base.toolchains.java; delete base.toolchains.javac; }
         }
-        // The official score re-runs every test of the problem (the same tests students check with).
+        const expectedEnvironment = !currentCriteria && gradingEnvironments && Object.hasOwn(gradingEnvironments,problem.id) ? gradingEnvironments[problem.id] : null;
+        if (!currentCriteria && gradingEnvironments && problem.assessmentMode === 'assessment' && !expectedEnvironment) throw new Error('배포 당시 교사 실행 환경 기록이 누락되었습니다. 현재 기준을 확인하여 재채점하세요.');
+        const hasDb = ['mysql','mssql'].includes(problem.externalIde?.database?.engine);
+        if (hasDb && !base.db) throw new Error('DB 공식 채점 환경을 먼저 준비하세요.');
+        const {captureDbEvidence} = require('./grading-environment.cjs');
+        if (hasDb && (expectedEnvironment?.database || typeof base.db.evidence === 'function' || (problem.assessmentMode === 'assessment' && gradingEnvironments))) {
+          record.databaseEvidence=await captureDbEvidence(base.db);
+          if (expectedEnvironment?.database && record.databaseEvidence.fingerprint !== expectedEnvironment.database.fingerprint) throw new Error('교사 배포 당시 DB 서버 버전·설정 또는 초기 데이터 정의가 다릅니다.');
+        }
+        if (expectedEnvironment?.status === 'unavailable' && problem.assessmentMode === 'assessment') throw new Error('배포 당시 교사 실행 환경 지문이 없습니다. 현재 기준을 확인하여 재채점하세요.');
+        if (captureEnvironment) {
+          try {
+            record.environmentEvidence = await captureEnvironment({workspace:authority,lesson,problem,settings:policy,toolchains:base.toolchains,files:external?base.files:null,cache:environmentCache});
+          } catch (failure) {
+            record.environmentEvidence = {status:'unavailable',reason:failure.message};
+          }
+          if (expectedEnvironment?.status === 'recorded' && record.environmentEvidence.fingerprint !== expectedEnvironment.fingerprint) throw new Error('교사 배포 실행 환경 또는 라이브러리 지문이 일치하지 않습니다.');
+        } else if (expectedEnvironment?.status === 'recorded') throw new Error('교사 배포 실행 환경 지문을 검증할 수 없습니다.');
+        // The official score re-runs every test in the teacher's authoritative problem.
         if (problem.tests.length) record.result = await grade({ ...base, tests: problem.tests });
-        record.score = record.result?.available ? record.result.score : null;
+        record.score = confirmedJudgeScore(record.result, record.maxScore, signal);
+        if (record.environmentEvidence?.fingerprint && captureEnvironment && Number.isFinite(record.score)) {
+          const after = await captureEnvironment({workspace:authority,lesson,problem,settings:policy,toolchains:base.toolchains,files:external?base.files:null,cache:environmentCache});
+          if (after.fingerprint !== record.environmentEvidence.fingerprint) throw new Error('채점 중 실행 환경 또는 라이브러리가 변경되었습니다.');
+        }
+        if (record.databaseEvidence && Number.isFinite(record.score)) {
+          const after = await captureDbEvidence(base.db);
+          if(after.fingerprint !== record.databaseEvidence.fingerprint) throw new Error('채점 중 DB 서버 환경이 변경되었습니다.');
+        }
         const environment = record.result?.runtime;
+        if (pin && !environment) { record.score = null; record.error = '교사 배포 기준 실행 환경을 확인할 수 없습니다.'; }
         if (environment) {
-          record.runtime = environment;
+          record.runtime = { ...environment, ...(record.environmentEvidence?.fingerprint ? { fingerprint: record.environmentEvidence.fingerprint,
+            language: environment.language || record.environmentEvidence.language || policy.language,
+            version: environment.version || record.environmentEvidence.version || null } : {}) };
+          if (record.databaseEvidence) record.runtime.databaseFingerprint=record.databaseEvidence.fingerprint;
+          if (pin && (environment.version ?? environment.javaVersion) !== pin.version) {
+            record.score = null;
+            record.error = '실제 실행 환경이 교사 배포 기준과 다릅니다.';
+          }
           if (environment.javaVersion) verification.runtime.javaVersion = environment.javaVersion;
           verification.runtime.isolated = (verification.runtime.isolated ?? true) && environment.isolated;
           if (previous?.version && (previous.version !== environment.version || (previous.toolchainId && previous.toolchainId !== environment.toolchainId))) {
             record.environmentChanged = verification.runtime.environmentChanged = true;
           }
         }
-        if (record.score === null) record.error = record.result?.error || (problem.tests.length ? '테스트·배점·실행 환경을 확인하세요.' : '채점 테스트가 없습니다.');
-      } catch (failure) { record.error = failure.message; }
+        if (record.score === null) record.error = record.error || record.result?.error || (problem.tests.length ? '테스트·배점·실행 환경을 확인하세요.' : '채점 테스트가 없습니다.');
+      } catch (failure) { record.score = null; record.error = failure.message; }
     }
     if (error) { record.score = 0; record.state = 'wrong'; } // missing source or changed read-only file: 0 points, not a broken run
     else if (record.score === null) record.state = 'error';
@@ -310,7 +407,14 @@ async function verifySubmission(submission, authority, { toolchains = {}, signal
   else verification.score = Math.round(verification.problems.reduce((sum, r) => sum + (Number(r.score) || 0), 0) * 100) / 100;
   verification.summary = summarize(verification.problems);
   const environments = verification.problems.flatMap(record => record.runtime ? [record.runtime] : []);
-  if (environments.some(runtime => runtime.language && runtime.language !== 'java')) verification.runtime.environments = environments;
+  if (environments.length) verification.runtime.environments = environments;
+  verification.scoreBreakdown = {
+    confirmedScore: Math.round(verification.problems.reduce((sum, r) => sum + (Number.isFinite(r.score) ? r.score : 0), 0) * 100) / 100,
+    confirmedMaxScore: Math.round(verification.problems.reduce((sum, r) => sum + (Number.isFinite(r.score) ? r.maxScore : 0), 0) * 100) / 100,
+    pendingMaxScore: Math.round(verification.problems.reduce((sum, r) => sum + (!Number.isFinite(r.score) ? r.maxScore : 0), 0) * 100) / 100,
+    deferred: verification.problems.filter(r => r.state === 'deferred').length,
+    unavailable: verification.problems.filter(r => r.state === 'error').length
+  };
   return verification;
 }
 function summarize(problems) {
@@ -319,4 +423,4 @@ function summarize(problems) {
   return { total: problems.length, attempted: problems.length - unattempted, correct, wrong, unattempted, unavailable: errors,
     maxScore: Math.round(problems.reduce((sum, r) => sum + (Number(r.maxScore) || 0), 0) * 100) / 100 };
 }
-module.exports = { Gradebook, verifySubmission, summarize };
+module.exports = { Gradebook, verifySubmission, summarize, identity };

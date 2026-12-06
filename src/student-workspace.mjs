@@ -330,13 +330,15 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     const external = !!problem.externalIde?.enabled, quiz = isQuiz(problem);
     const theory = problem.type === 'theory';
     const codeProblem = !quiz && !theory;
-    const manualCheck = !theory && !problem.deferredGrading;
+    const assessmentOnly = problem.assessmentMode === 'assessment';
+    const noLocalCheck = !!problem.deferredGrading || assessmentOnly;
+    const manualCheck = !theory && !noLocalCheck;
     ide.setViewAvailable('project', codeProblem);
     ide.setPanelAvailable('console', codeProblem);
     ide.setPanelAvailable('diagnostics', codeProblem);
-    ide.setPanelAvailable('tests', !problem.deferredGrading);
+    ide.setPanelAvailable('tests', !noLocalCheck);
     let refreshMenus = null;
-    const canExecute = (checking, { readingComplete = false } = {}) => !disposed && !busy && !ideEditing && !runConsole?.running && !!session.progress[problemId]?.unlocked && !session.progress[problemId]?.currentPassed && (checking ? (!theory || readingComplete) && !problem.deferredGrading : codeProblem);
+    const canExecute = (checking, { readingComplete = false } = {}) => !disposed && !busy && !ideEditing && !runConsole?.running && !!session.progress[problemId]?.unlocked && !session.progress[problemId]?.currentPassed && (checking ? (!theory || readingComplete) && !noLocalCheck : codeProblem);
     const canStop = () => codeProblem && !!runConsole?.running;
     const canChangeProblem = () => !disposed && !busy && !ideEditing && !runConsole?.running;
     const projectFiles = (session.projects?.[problemId]?.files || []).map(file => ({ ...file, id: `project:${file.path}`, readOnly: true }));
@@ -382,9 +384,10 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         }
         const difficultyKey = Object.hasOwn(DIFFICULTY_LABEL, item.difficulty) ? item.difficulty : 'unset';
         const difficulty = DIFFICULTY_LABEL[difficultyKey] || '미지정';
-        if (item.deferredGrading) button.append(el('span', 'nav-task-kind', '추후 채점'));
+        if (item.assessmentMode === 'assessment') button.append(el('span', 'nav-task-kind', '평가'));
+        else if (item.deferredGrading) button.append(el('span', 'nav-task-kind', '추후 채점'));
         button.append(el('span', `nav-task-difficulty nav-task-difficulty-${difficultyKey}`, difficulty));
-        const problemState = item.deferredGrading && state.unlocked ? '추후 채점' : PROBLEM_STATUS_LABEL[tone] || (state.unlocked ? '풀이 가능' : '잠김');
+        const problemState = item.assessmentMode === 'assessment' && state.unlocked ? '공식 채점 대기' : item.deferredGrading && state.unlocked ? '추후 채점' : PROBLEM_STATUS_LABEL[tone] || (state.unlocked ? '풀이 가능' : '잠김');
         button.setAttribute('aria-label', `${item.title}, 난이도 ${difficulty}, ${format.label}, ${problemState}`);
         button.setAttribute('aria-current', String(item.id === selected));
         button.title = `${item.title} · 난이도 ${difficulty} · ${format.label} · ${problemState}`;
@@ -422,7 +425,9 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       fact('메모리', Number.isInteger(settings.memoryMb) ? `${settings.memoryMb}MB` : '');
       fact('출력 비교', { strict: '출력 그대로', 'trim-lines': '줄 끝 공백 무시', whitespace: '공백 차이 무시' }[settings.comparison]);
       if (settings.language === 'java' && settings.mainClass) fact('실행 클래스', settings.mainClass);
-      if (problem.deferredGrading) fact('채점', '추후 채점 · 소스 코드 제출');
+      if (assessmentOnly) fact('채점', '평가 · 교사 공식 채점');
+      else if (problem.deferredGrading) fact('채점', '추후 채점 · 소스 코드 제출');
+      else if (problem.assessmentMode === 'assignment') fact('채점', `공개 연습 테스트 ${problem.tests.length}개 · 공식 점수는 교사 채점`);
       else if (problem.tests?.length) fact('채점', `테스트 ${problem.tests.length}개`);
       if (Number.isFinite(settings.passPercent) && settings.passPercent < 100) fact('통과', `${settings.passPercent}% 이상`);
     }
@@ -756,7 +761,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       // 객관식·빈칸·단답형: keep the statement and answer together in the central scroll pane.
       // The answer is still saved and graded through the existing answer-file flow.
       // Nothing runs or compiles here: show the grading results instead of an empty console or diagnostics tab.
-      if (ide.settings.activePanelTab !== 'tests') ide.showPanelTab('tests', { restore: true });
+      if (!noLocalCheck && ide.settings.activePanelTab !== 'tests') ide.showPanelTab('tests', { restore: true });
       project.append(el('p', 'small-muted', '중앙의 문제 설명 아래에 답을 입력하세요.'));
       const answerId = answerFileId(problem), pane = el('section', 'quiz-workbench');
       renderQuizStatement(pane, problem);
@@ -768,9 +773,9 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       quizAnswerHost = answer;
       answer.append(el('h3', 'quiz-answer-title', '답안'));
       quizButton = renderQuizSolver(answer, problem, { values: parseAnswer(session.codes[answerId] ?? ''), seed: session.profile?.id || '', disabled: !progress.unlocked || progress.currentPassed,
-        onChange: values => changed({ id: answerId, content: answerContent(values) }), onCheck: () => execute(true) }).checkButton;
+        onChange: values => changed({ id: answerId, content: answerContent(values) }), onCheck: noLocalCheck ? null : () => execute(true) }).checkButton;
       const state = el('p', `small-muted quiz-state${progress.currentPassed ? ' passed' : ''}`,
-        progress.currentPassed ? '정답을 맞혔습니다. 수정하려면 정답 처리를 해제하세요.' : progress.needsCheck ? '답을 수정했습니다. 다시 확인할 수 있습니다.' : '');
+        assessmentOnly ? '답안이 저장됩니다. 제출 파일을 만들어 교사에게 제출하세요. 정답은 교사가 채점합니다.' : progress.currentPassed ? '정답을 맞혔습니다. 수정하려면 정답 처리를 해제하세요.' : progress.needsCheck ? '답을 수정했습니다. 다시 확인할 수 있습니다.' : '');
       state.hidden = !state.textContent;
       answer.append(state);
       pane.append(answer);
@@ -797,7 +802,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     let overlay = null, lockedChildren = [];
     function setFeedback(mode) {
       workbench?.setStudentLocked(mode === 'checking' || mode === 'passed');
-      checkButton.disabled = !!mode || !!problem.deferredGrading;
+      checkButton.disabled = !!mode || noLocalCheck;
       if (runButton) runButton.disabled = !!mode;
       if (quizButton) quizButton.disabled = !!mode || !progress.unlocked;
       resetButton.disabled = mode === 'checking';
@@ -878,7 +883,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     scheduleLive?.();
     let checkLabel = '정답 확인';
     let checkRequest = 0;
-    const scoreText = '점수·진도에 반영됩니다.';
+    const scoreText = problem.assessmentMode === 'assignment' ? '공개 테스트 연습 점수입니다. 공식 점수는 교사가 채점합니다.' : '점수·진도에 반영됩니다.';
     function showCheckMode(bonus, waiting = false) {
       const practice = remaining === 0 && !bonus && !waiting;
       const previousLabel = checkLabel;
@@ -894,7 +899,12 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       ide.setStatus('attempts', checkLabel, { tone: progress.currentPassed ? 'ok' : practice ? 'warn' : '' });
       if (checkLabel !== previousLabel) refreshMenus?.();
     }
-    if (problem.deferredGrading) {
+    if (assessmentOnly) {
+      attemptInfo.textContent = '평가 · 교사 공식 채점';
+      checkNotice.textContent = quiz ? '답안을 작성한 뒤 제출 파일을 만들어 주세요. 교사가 정답을 채점합니다.' : '코드를 작성하고 제출 파일을 만들어 주세요. 교사가 비공개 테스트로 채점합니다.';
+      workbench?.setCheckLabel('공식 채점');
+      ide.setStatus('attempts', '공식 채점');
+    } else if (problem.deferredGrading) {
       attemptInfo.textContent = '추후 채점 · 소스 코드 제출';
       checkNotice.textContent = '정답 확인 없이 코드를 작성하고 제출 파일을 만들어 주세요. 교사가 나중에 채점합니다.';
       workbench?.setCheckLabel('추후 채점');
@@ -1023,7 +1033,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         { label: '집중 모드 전환', run: () => ide.toggleStudentFocus() },
         { label: '설명 / AI 패널 전환', run: () => ide.toggleStudentDock() },
         ...(codeProblem ? [{ label: '콘솔', icon: 'terminal', run: () => ide.showPanelTab('console') }, { label: '진단', icon: 'warning', run: () => ide.showPanelTab('diagnostics') }] : []),
-        ...(!problem.deferredGrading ? [{ label: '테스트 결과', icon: 'checkCircle', run: () => ide.showPanelTab('tests') }] : [])
+        ...(!noLocalCheck ? [{ label: '테스트 결과', icon: 'checkCircle', run: () => ide.showPanelTab('tests') }] : [])
       ] },
     ]);
     refreshStudentCommands = () => {
