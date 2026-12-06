@@ -87,10 +87,14 @@ let aiService = null; // electron/ai-ipc.cjs (optional AI help; docs/AI_ASSIST.m
 let localAi = null; // core/ai/ollama.cjs (embedded local AI runtime and model store)
 let mainWindow = null, resetPending = null, resetClosing = false;
 const trustedTeacherContents = new WeakSet();
+const trustedAppPages = new WeakMap();
 let updater = null, updatePending = null, updatePreparing = false, updateLaunching = false;
 const resetMarker = () => path.join(app.getPath('userData'), 'app-reset.json');
 const updateRecoveryFile = () => path.join(app.getPath('userData'), 'app-update-recovery.json');
-const fromMainWindow = event => event.sender === mainWindow?.webContents;
+const fromMainWindow = event => {
+  if (event?.sender !== mainWindow?.webContents) return false;
+  try { return require('./ipc-security.cjs').assertAppCaller(event, trustedAppPages) === ROLE; } catch { return false; }
+};
 
 ipcMain.handle('app-update:status', event => {
   if (!fromMainWindow(event)) return { supported: false };
@@ -296,7 +300,7 @@ ipcMain.handle('window:chrome', (event, payload) => {
 });
 
 async function registerHandlers() {
-  const guardedIpc = require('./ipc-security.cjs').guardTeacherIpc(ipcMain, ROLE, trustedTeacherContents);
+  const guardedIpc = require('./ipc-security.cjs').guardTeacherIpc(ipcMain, ROLE, trustedTeacherContents, trustedAppPages);
   require('./clipboard-ipc.cjs').registerClipboardHandlers(guardedIpc, clipboard, () => mainWindow);
   settingsService = require('./settings-ipc.cjs').registerSettingsHandlers(guardedIpc, dialog, { userData: app.getPath('userData'), role: ROLE,
     version: app.getVersion(), toolchainStatus, getWorkspaceFilename: () => { try { return workspaceApi?.getFilename(); } catch { return null; } } });
@@ -456,6 +460,7 @@ async function registerHandlers() {
         title: 'ClassTime 과제 확인', icon: APP_ICON, ...windowChrome(),
         webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, devTools: !app.isPackaged } });
       trustedTeacherContents.add(review.webContents);
+      trustedAppPages.set(review.webContents, 'teacher');
       reviewWindows.set(id, review);
       review.on('closed', () => reviewWindows.delete(id));
       review.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -465,6 +470,7 @@ async function registerHandlers() {
     require('./preview-ipc.cjs').registerPreviewHandlers(guardedIpc, workspaceApi, getToolchains, parent => {
       const preview = new BrowserWindow({ parent, width: 1280, height: 900, minWidth: 960, minHeight: 640, backgroundColor: '#1e1e1e', autoHideMenuBar: true, ...windowChrome(),
         webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, devTools: !app.isPackaged, additionalArguments: ['--classtime-preview'] } });
+      trustedAppPages.set(preview.webContents, 'preview');
       allowPanelWindows(preview);
       preview.loadURL(appPageUrl('student')).catch(async error => {
         if (preview.isDestroyed()) return;
@@ -483,7 +489,7 @@ async function registerHandlers() {
     onProgress: payload => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('ai:local-progress', payload); },
     onState: payload => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('ai:local-state', payload); }
   });
-  aiService = require('./ai-ipc.cjs').registerAiHandlers(guardedIpc, { userData: app.getPath('userData'), role: ROLE, safeStorage, shell: require('electron').shell, BrowserWindow, localAi,
+  aiService = require('./ai-ipc.cjs').registerAiHandlers(guardedIpc, { userData: app.getPath('userData'), role: ROLE, safeStorage, shell: require('electron').shell, BrowserWindow, localAi, dialog,
     getMainWindow: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null), learning, log: message => settingsService?.log(message), appIcon: APP_ICON });
 }
 // Renderer pages stay offline. The main process handles app updates, requested toolchain downloads
@@ -561,6 +567,7 @@ app.whenReady().then(async () => {
     autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, devTools: !app.isPackaged }
   });
+  trustedAppPages.set(win.webContents, ROLE);
   if (ROLE === 'teacher') trustedTeacherContents.add(win.webContents);
   win.on('closed', () => { aiService?.closeTutors?.(); if (resetPending || updatePending) setImmediate(() => app.quit()); });
   allowPanelWindows(win);

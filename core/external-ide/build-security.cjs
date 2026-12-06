@@ -20,7 +20,7 @@ function isBuildCustomization(file) {
   return /(?:^|\/)(?:[^/]+\.(?:props|targets|rsp|user)|msbuild\.exe\.config)$/i.test(file);
 }
 function validateProjectFiles(files) {
-  if (!Array.isArray(files) || !files.length || files.length > 2000) throw new Error('외부 프로젝트 파일 목록 오류');
+  if (!Array.isArray(files) || files.length > 2000) throw new Error('외부 프로젝트 파일 목록 오류');
   const seen = new Set();
   let total = 0;
   for (const file of files) {

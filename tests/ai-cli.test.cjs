@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { PassThrough } = require('node:stream');
 const cli = require('../core/ai/cli.cjs');
+const fs = require('node:fs');
 
 function fakeSpawn(events, calls) {
   return (binary, args, options) => {
@@ -85,4 +86,25 @@ test('Gemini and Copilot send request content through stdin and parse assistant 
     assert.equal(calls[0].args.includes('--allow-all-tools'), false);
     assert.deepEqual(result.json, { hint: '좋아요' });
   }
+});
+
+test('CLI abort waits for close before cleaning the work directory and ignores late output', async () => {
+  const controller = new AbortController(), updates = [];
+  let work, killed = false, child, begin;
+  const ready = new Promise(resolve => { begin = resolve; });
+  const running = cli.complete({ provider:'codex-cli', model:'default', effort:'medium', system:'test', messages:[],
+    signal:controller.signal, onText:text=>updates.push(text), platform:'linux',
+    spawnProcess: (_binary,_args,options) => {
+      work=options.cwd; child=new EventEmitter(); child.stdin=new PassThrough(); child.stdout=new PassThrough(); child.stderr=new PassThrough();
+      child.stdin.resume();
+      child.kill=()=>{ killed=true; assert.equal(fs.existsSync(work),true); };
+      begin(); return child;
+    } });
+  const rejected = assert.rejects(running, {name:'AbortError'});
+  await ready; controller.abort();
+  assert.equal(killed,true); assert.equal(fs.existsSync(work),true);
+  child.stdout.write(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:'late'}})+'\n');
+  child.emit('close',1,null);
+  await rejected;
+  assert.deepEqual(updates,[]); assert.equal(fs.existsSync(work),false);
 });

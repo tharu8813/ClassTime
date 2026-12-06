@@ -52,10 +52,13 @@ function textFromEvent(provider, event) {
 
 function stopChild(child, platform) {
   if (platform === 'win32' && child.pid) {
-    const killer = spawn('taskkill.exe', ['/T', '/F', '/PID', String(child.pid)], { windowsHide: true, stdio: 'ignore' });
+    const taskkill = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe');
+    const killer = spawn(taskkill, ['/T', '/F', '/PID', String(child.pid)], { windowsHide: true, stdio: 'ignore', shell: false, env: inheritedEnvironment() });
     killer.on('error', () => child.kill());
+    killer.on('close', code => { if (code !== 0) child.kill(); });
     return;
   }
+  if (child.pid && platform !== 'win32') { try { process.kill(-child.pid, 'SIGKILL'); return; } catch {} }
   child.kill('SIGTERM');
 }
 
@@ -65,6 +68,7 @@ async function complete({ provider, model, effort, system, messages, schema = nu
   if (!/^[\w][\w.:/-]{0,99}$/.test(model) || !['low', 'medium', 'high'].includes(effort)) throw new Error('CLI 모델 또는 추론 설정을 확인하세요.');
   signal?.throwIfAborted();
   const workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'classtime-ai-cli-'));
+  let cleanupSafe = true;
   try {
     signal?.throwIfAborted();
     const prompt = promptText({ system, messages, schema });
@@ -87,17 +91,17 @@ async function complete({ provider, model, effort, system, messages, schema = nu
         ...(model === 'default' ? [] : ['--model', model]), '-c', `model_reasoning_effort=${effort}`, '-'];
     }
     return await new Promise((resolve, reject) => {
-      let child, timer, stdoutSize = 0, pending = '', stderr = '', latestText = '', settled = false;
+      let child, timer, stopTimer, stopping = null, stdoutSize = 0, pending = '', stderr = '', latestText = '', settled = false;
       const utf8 = new StringDecoder('utf8');
       const finish = (error, result) => {
         if (settled) return;
         settled = true;
-        clearTimeout(timer);
+        clearTimeout(timer); clearTimeout(stopTimer);
         signal?.removeEventListener('abort', abort);
         if (error) reject(error); else resolve(result);
       };
       const emit = text => {
-        if (!text || text === latestText) return;
+        if (stopping || settled || !text || text === latestText) return;
         latestText = text;
         if (typeof onText === 'function') onText(text);
       };
@@ -117,15 +121,25 @@ async function complete({ provider, model, effort, system, messages, schema = nu
         if (claudeDelta || delta) emit(latestText + text);
         else emit(text);
       };
+      const requestStop = error => {
+        if (stopping || settled) return;
+        stopping = error;
+        clearTimeout(timer);
+        // No further output is accepted and the directory stays until the process closes.
+        stopTimer = setTimeout(() => {
+          cleanupSafe = false;
+          finish(new Error('AI CLI 종료를 확인하지 못했습니다. 남은 CLI 프로세스를 종료한 뒤 다시 시도하세요.'));
+        }, 5000);
+        try { if (child) stopChild(child, platform); else finish(error); } catch { cleanupSafe = false; finish(error); }
+      };
       const abort = () => {
-        if (child) stopChild(child, platform);
         const error = new Error('AI 요청을 취소했습니다.');
         error.name = 'AbortError';
-        finish(error);
+        requestStop(error);
       };
       try {
         child = spawnProcess(command.binary, args, {
-            cwd: workDir, env: cliEnvironment(), shell: platform === 'win32', windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']
+            cwd: workDir, env: cliEnvironment(), shell: platform === 'win32', detached: platform !== 'win32', windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']
         });
       } catch (error) {
         finish(error);
@@ -133,14 +147,13 @@ async function complete({ provider, model, effort, system, messages, schema = nu
       }
       signal?.addEventListener('abort', abort, { once: true });
       timer = setTimeout(() => {
-        stopChild(child, platform);
-        finish(new Error(`${command.label} 응답 시간이 초과되었습니다.`));
+        requestStop(new Error(`${command.label} 응답 시간이 초과되었습니다.`));
       }, 10 * 60 * 1000);
       child.stdout.on('data', chunk => {
+        if (stopping || settled) return;
         stdoutSize += chunk.length;
         if (stdoutSize > MAX_OUTPUT) {
-          stopChild(child, platform);
-          finish(new Error(`${command.label} 응답이 너무 큽니다.`));
+          requestStop(new Error(`${command.label} 응답이 너무 큽니다.`));
           return;
         }
         pending += utf8.write(chunk);
@@ -149,8 +162,9 @@ async function complete({ provider, model, effort, system, messages, schema = nu
         lines.forEach(consume);
       });
       child.stderr.on('data', chunk => { stderr = (stderr + chunk.toString('utf8')).slice(-4000); });
-      child.on('error', error => finish(error));
+      child.on('error', error => { if (!child.pid) finish(stopping || error); else requestStop(error); });
       child.on('close', (code, exitSignal) => {
+        if (stopping) { finish(stopping); return; }
         pending += utf8.end();
         if (pending) consume(pending);
         if (code !== 0) {
@@ -169,12 +183,13 @@ async function complete({ provider, model, effort, system, messages, schema = nu
         }
       });
       child.stdin.on('error', error => {
-        if (error.code !== 'EPIPE') finish(error);
+        if (error.code !== 'EPIPE') requestStop(error);
       });
-      child.stdin.end(prompt);
+      if (signal?.aborted) abort();
+      else child.stdin.end(prompt);
     });
   } finally {
-    await fs.rm(workDir, { recursive: true, force: true });
+    if (cleanupSafe) await fs.rm(workDir, { recursive: true, force: true });
   }
 }
 

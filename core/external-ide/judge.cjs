@@ -178,6 +178,7 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
     const missing = problem.files.filter(f => f.guiForm && !present.has(teacherPath(f).toLowerCase()));
     if (missing.length) return { passed: false, score: null, infrastructure: true, requiredControls: true, details: [], error: '필수 폼 파일을 삭제하거나 이름을 변경했습니다: ' + missing.map(f => f.path).join(', ') };
   }
+  if (!files.length) return { passed: false, score: null, infrastructure: true, details: [], error: '실행할 프로젝트 파일이 없습니다.' };
   const runLimit = Math.max(settings.timeLimitMs, MIN_RUN_LIMIT);
   const isolation = db?.engine === 'mssql' ? 'job' : 'lowintegrity';
   const nativeAvailable = !!toolchains.sandboxHelper && process.platform === 'win32' && fsSync.existsSync(toolchains.sandboxHelper);

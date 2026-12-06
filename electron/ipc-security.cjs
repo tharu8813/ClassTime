@@ -20,9 +20,34 @@ function assertTeacherCaller(event, role, trusted) {
   if (url.protocol !== expected.protocol || url.host !== expected.host || url.pathname !== expected.pathname
       || url.username || url.password || url.search) throw new Error('교사 프로그램의 승인된 페이지에서만 사용할 수 있습니다.');
 }
-function guardTeacherIpc(ipc, role, trusted) {
+function assertAppCaller(event, pages) {
+  const page = event?.sender && pages.get(event.sender);
+  if (!page || !event.senderFrame || event.senderFrame !== event.sender.mainFrame)
+    throw new Error('ClassTime의 승인된 최상위 창에서만 사용할 수 있습니다.');
+  let actual;
+  try { actual = new URL(event.senderFrame.url); } catch { throw new Error('ClassTime 창 주소 오류'); }
+  const expected = new URL(appPageUrl(page === 'preview' ? 'student' : page));
+  if (actual.protocol !== expected.protocol || actual.host !== expected.host || actual.pathname !== expected.pathname ||
+      actual.username || actual.password || actual.search) throw new Error('ClassTime의 승인된 페이지에서만 사용할 수 있습니다.');
+  return page;
+}
+// Preview may use its isolated learning session and editor diagnostics, not account,
+// toolchain installation, application configuration or real student/teacher files.
+const PREVIEW_READ = new Set(['app:info','externalide:status','toolchain:overview','toolchains:status',
+  'settings:storage','settings:wizard-needed','ai:status','ai:local-status']);
+function assertAppChannel(event, channel, pages) {
+  const page = assertAppCaller(event, pages);
+  if (page === 'preview' && !channel.startsWith('preview:') && !channel.startsWith('java:lsp:') &&
+      !channel.startsWith('csharp:completion:') && !PREVIEW_READ.has(channel))
+    throw new Error('학생 미리보기에서 사용할 수 없는 동작입니다.');
+  if (page !== 'preview' && channel.startsWith('preview:')) throw new Error('미리보기 창에서만 사용할 수 있습니다.');
+  if (page !== 'student' && /^(student:|progress:|code:|result:)/.test(channel)) throw new Error('학생 프로그램에서만 사용할 수 있습니다.');
+  return page;
+}
+function guardTeacherIpc(ipc, role, trusted, pages = null) {
   return new Proxy(ipc, { get(target, key) {
     if (key === 'handle') return (channel, handler) => target.handle(channel, (event, ...args) => {
+      if (pages) assertAppChannel(event, channel, pages);
       if (teacherChannel(channel, role)) assertTeacherCaller(event, role, trusted);
       return handler(event, ...args);
     });
@@ -30,4 +55,4 @@ function guardTeacherIpc(ipc, role, trusted) {
     return typeof value === 'function' ? value.bind(target) : value;
   } });
 }
-module.exports = { teacherChannel, assertTeacherCaller, guardTeacherIpc };
+module.exports = { teacherChannel, assertTeacherCaller, guardTeacherIpc, assertAppCaller, assertAppChannel };
