@@ -11,7 +11,7 @@ const files = [
   'core/runtime/judge.cjs', 'core/runtime/batch-adapter.cjs', 'core/runtime/batch-test-harness.cjs',
   'core/runtime/build-cache.cjs', 'core/runtime/run-session.cjs', 'core/runtime/problem-execution.cjs',
   'core/runtime/adapters/java.cjs', 'core/runtime/adapters/python.cjs', 'core/runtime/adapters/native.cjs', 'core/runtime/adapters/csharp.cjs',
-  'core/runtime/process-runner.cjs', 'core/runtime/tool-resolver.cjs', 'core/runtime/csharp-support.cjs',
+  'core/runtime/process-runner.cjs', 'core/runtime/tool-resolver.cjs', 'core/runtime/csharp-support.cjs', 'core/runtime/cache-lock.cjs',
   'core/runtime/java-test-harness.cjs', 'core/runtime/grading-rules.cjs', 'core/runtime/process-outcome.cjs',
   'core/runtime/diagnostics.cjs', 'core/runtime/run-event-contract.mjs', 'core/runtime/source-location.mjs', 'core/runtime/language-contract.cjs'
 ];
