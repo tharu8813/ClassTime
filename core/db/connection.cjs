@@ -256,6 +256,14 @@ function createDbClient({ platform = process.platform, powershell = runPowerShel
         credentials => createDbClient({ platform, powershell, locateMysql, mysqlScoped: true,
           connections: { ...connections, mysql: { ...conn('mysql'), ...credentials } }, operationGuard }), task);
     });
+    // Main-process dedicated grading only; never returned through renderer IPC.
+    api.withGradingMysqlAccess = (database, task) => api.withDatabaseOperation('mysql', () => {
+      assertLocal('mysql');
+      if (!/^ct_grade_[0-9a-f]{32}$/.test(database)) throw new Error('임시 채점 DB 이름 오류');
+      return require('./mysql-scoped.cjs').withMysqlAccess(api,database,
+        credentials=>createDbClient({platform,powershell,locateMysql,mysqlScoped:true,
+          connections:{...connections,mysql:{...conn('mysql'),...credentials}},operationGuard}),task,{exposeCredentials:true});
+    });
     api.assertMysqlPolicy = database => api.withDatabaseOperation('mysql', () => require('./mysql-scoped.cjs').assertMysqlPolicy(api, database));
     api.prepareMysqlReset = database => api.withDatabaseOperation('mysql', () => require('./mysql-scoped.cjs').prepareMysqlReset(api, database));
     api.releaseMysqlAccess = database => api.withDatabaseOperation('mysql', () => require('./mysql-scoped.cjs').releaseMysqlAccess(api, database));

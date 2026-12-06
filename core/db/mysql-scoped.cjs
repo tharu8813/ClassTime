@@ -77,7 +77,7 @@ async function checkStoredObjects(admin, id) {
   if (result.results?.length !== 4 || result.results.some(set => String(set.rows?.[0]?.[0]) !== '0'))
     throw new Error('기존 고권한 뷰 또는 저장 프로그램이 있어 안전한 제한 계정으로 실행할 수 없습니다. 관리자에게 문의하세요.');
 }
-async function withMysqlAccess(admin, database, open, task) {
+async function withMysqlAccess(admin, database, open, task, { exposeCredentials = false } = {}) {
   const id = await policy(admin, database);
   if (busy.has(id.user)) throw new Error('다른 MySQL 보안 작업이 진행 중입니다.');
   busy.add(id.user);
@@ -102,11 +102,12 @@ async function withMysqlAccess(admin, database, open, task) {
     requireOk(await admin.execute('mysql', { statements: [
       'ALTER USER ' + id.account + " IDENTIFIED BY '" + secret + "' ACCOUNT UNLOCK"
     ] }), '로그인 준비');
-    return await runRestricted(open({ user: id.user, host: HOST, password: secret }), 'mysql', database, async scoped => {
+    const credentials = Object.freeze({ user:id.user,host:HOST,password:secret });
+    return await runRestricted(open(credentials), 'mysql', database, async scoped => {
       const probe = requireOk(await scoped.query('mysql', { database, sql: 'SELECT CURRENT_USER(), CURRENT_ROLE()' }), '실제 로그인 확인');
       const who = probe.results?.[0]?.rows?.[0];
       if (who?.[0] !== id.user + '@' + HOST || who?.[1] !== 'NONE') throw new Error('MySQL 제한 계정의 실제 로그인 또는 역할이 다릅니다.');
-      return task(scoped);
+      return task(scoped, exposeCredentials ? credentials : undefined);
     });
   } finally {
     try { if (managed) { await lock(admin, id); await assertNoActive(admin, id); } }

@@ -24,13 +24,13 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
   const backups = new Map();
   // Native confirmation is scoped to this workspace and exact teacher authority, not a renderer flag.
   const limitedApprovals = new Set(), limitedDenied = new Map();
-  async function confirmLimitedExternal(filename, authority) {
-    const key = filename + ':' + createHash('sha256').update(JSON.stringify(authority)).digest('hex');
+  async function confirmLimitedExternal(filename, authority, {engine} = {}) {
+    const key = filename + ':' + createHash('sha256').update(JSON.stringify(authority)).digest('hex') + ':' + (engine||'no-db');
     if (limitedApprovals.has(key)) return true;
     if ((limitedDenied.get(key) || 0) > Date.now()) return false;
     const decision = await dialog.showMessageBox({ type:'warning', title:'제한 격리 공식 채점',
-      message:'화면 앱·C# 외부 프로젝트를 제한 격리로 채점할까요?',
-      detail:'학교 수업 호환성을 위해 C# 빌드 및 화면 실행은 Low Integrity와 Job Object를 사용합니다. 일반 사용자 폴더의 쓰기 및 실행 시간·메모리를 제한하지만 파일 읽기와 네트워크까지 차단하지는 못합니다. 신뢰할 수 있는 실습 PC에서만 허용하세요. 이 승인은 현재 앱 실행 중 이 워크스페이스의 동일 채점 기준에만 적용되며, DB 직접 연결은 허용하지 않습니다.',
+      message:engine==='mysql'?'전용 MySQL 실습 PC에서 임시 DB로 채점할까요?':'화면 앱·C# 외부 프로젝트를 제한 격리로 채점할까요?',
+      detail:engine==='mysql'?'기존 DB가 없는 전용 로컬 MySQL에서 임시 DB와 제한 계정을 사용합니다. 학생 프로그램은 Low Integrity + Job Object로 실행되며 네트워크와 파일 읽기는 차단되지 않습니다. 개인 자료와 다른 서비스가 없는 실습 PC에서만 승인하세요. 기존 공용 관리자 암호를 쓰는 제출은 지원하지 않습니다.':'학교 수업 호환성을 위해 C# 빌드 및 화면 실행은 Low Integrity와 Job Object를 사용합니다. 일반 사용자 폴더의 쓰기 및 실행 시간·메모리를 제한하지만 파일 읽기와 네트워크까지 차단하지는 못합니다. 신뢰할 수 있는 실습 PC에서만 허용하세요. 이 승인은 현재 앱 실행 중 이 워크스페이스의 동일 채점 기준에만 적용되며, DB 직접 연결은 허용하지 않습니다.',
       buttons:['검증 대기','제한 격리로 채점'],defaultId:0,cancelId:0,noLink:true });
     if (decision.response === 1) { limitedApprovals.add(key); limitedDenied.delete(key); return true; }
     limitedDenied.set(key,Date.now()+60_000); return false;
@@ -59,7 +59,8 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
       version = submission.manifest.metadata.contentVersion ?? null;
     }
     const result = await withOfficialGrading(() => verifySubmission(submission, authority, { toolchains: getToolchains(), judgeExternal, databaseFor, currentCriteria }),
-      { confirmLimitedExternal: () => confirmLimitedExternal(filename, authority) });
+      { confirmLimitedExternal: options => confirmLimitedExternal(filename, authority, options),
+        withOfficialDatabase: process.env.CLASSTIME_GRADING_MYSQL==='1' ? require('../core/db/official-mysql.cjs').withOfficialMysql : null });
     result.criteria = { mode: currentCriteria ? 'current' : 'distributed', version };
     result.previousScore = submission.score;
     withBook(filename, book => book.recordVerification(id, result)); return result;

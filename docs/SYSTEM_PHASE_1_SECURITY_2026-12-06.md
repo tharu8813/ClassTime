@@ -145,6 +145,14 @@
 
 - 12차 CI #47626900903 Windows/Ubuntu 성공 (Windows 638 pass, 0 fail, 11 skip). 실제 Windows AI CLI EXE/CMD 자식 프로세스 종료와 AppContainer 강제 종료 복구 테스트 통과. 13차에는 실제 Windows Java 콘솔과 Swing 공식 채점 승인/거부 및 격리 보고, Visual Studio가 설치된 경우 C# 콘솔 공식 채점 검사를 추가했다. 최신 CI 결과 확인 전이다.
 
+## 14차: 전용 MySQL 임시 DB 공식 채점 (선택적 학교 실습 환경)
+
+- 13차 CI #47628200869 Windows/Ubuntu 성공. Windows 642 pass, 0 fail, 11 skip. 실제 Java 콘솔/Swing 공식 채점 복원 테스트 통과.
+- 기본 대회 환경에서 root 공용 암호를 쓰는 직접 DB 연결은 기존처럼 검증 대기다. 실습 PC 운영자가 별도 로컬 MySQL 서버를 구성한 경우에만 새 경로를 선택할 수 있다. SQL Server 직접 연결은 이번 변경으로 허용하지 않는다.
+- 실행 전 환경 변수 CLASSTIME_GRADING_MYSQL=1 및 CLASSTIME_GRADING_MYSQL_ADMIN_PASSWORD(공용 암호와 다른 16자 이상)를 설정한다. 프로그램은 127.0.0.1:3306 root로 관리 연결을 시도하고, 공용 암호 로그인 거부/기존 사용자 DB 없음/local_infile 및 skip_grant_tables 비활성화를 확인한다. 개인 자료와 다른 서비스가 없는 전용 실습 PC를 사용하며 네이티브 승인도 필요하다. 환경 변수는 CLI/학생 실행 환경에 상속하지 않는다.
+- 교사 제공 시작 소스에 CLASSTIME_DB_NAME, CLASSTIME_DB_USER, CLASSTIME_DB_PASSWORD 환경 변수 사용 계약을 명시한다. Java System.getenv 또는 C# Environment.GetEnvironmentVariable로 값을 읽어 로컬 MySQL에 연결한다. 원래 문제 DB를 덮어쓰지 않고 임의 이름의 임시 DB를 매 테스트 초기화하며, 학생 실행 동안에만 제한 계정의 임시 자격 증명을 주입한다. 실행 종료 후 잠금/회전하고 마지막에 임시 DB 및 계정을 정리한다. 기존 학생 제출의 연결 문자열을 자동 수정하지 않는다.
+- 새 경로도 Low Integrity + Job Object이므로 호스트 파일 읽기와 다른 네트워크 접근 자체를 막지는 못한다. 전용 PC의 다른 서비스/계정까지 보안 상태를 증명하지 못하며, 기본 교사 PC에 강제 활성화하지 않는다. 기존 공용 계정/하드코딩 DB 이름의 수업은 기존 실습 경로에서 확인한다. DB 서버가 없는 CI에서 실제 통합 검증은 남아 있다. 임시 DB가 비정상 종료로 남으면 다음 실행은 기존 사용자 DB 존재를 감지해 보류하고 운영자 확인을 요청한다.
+
 ## 완료 판정
 
 이번 변경은 안전한 기본 정책과 경계의 첫 구현이다. 실제 Windows 테스트 결과와 남은 격리/DB/IPC 감사를 확인하기 전에는 1단계 전체 완료로 표시하지 않는다.

@@ -9,7 +9,7 @@ const os = require('node:os');
 const { spawn } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const { inheritedEnvironment } = require('./process-environment.cjs');
-const { assertOfficialIsolation, isOfficialGrading, withSandboxHelper } = require('./official-security.cjs');
+const { assertOfficialIsolation, assertOfficialDatabaseConnection, isOfficialGrading, withSandboxHelper } = require('./official-security.cjs');
 const building = new Map();
 const LANGUAGES = new Set(['java', 'python', 'csharp', 'c', 'native']);
 
@@ -47,8 +47,9 @@ function inStore(root, storeRoot) {
   return !!storeRoot && path.resolve(root).toLowerCase().startsWith(path.resolve(storeRoot).toLowerCase() + path.sep);
 }
 
-async function prepareRequest({ binary, args, cwd, jdk, roots, language = 'java', mode = 'batch', isolation = 'appcontainer', desktop = false, limit, cpuTimeMs = 0, memoryMb = 768, consoleCodePage = 0, helper }) {
+async function prepareRequest({ binary, args, cwd, jdk, roots, language = 'java', mode = 'batch', isolation = 'appcontainer', desktop = false, limit, cpuTimeMs = 0, memoryMb = 768, consoleCodePage = 0, helper, dbConnection }) {
   assertOfficialIsolation(isolation);
+  assertOfficialDatabaseConnection(dbConnection,isolation);
   if (!['appcontainer', 'lowintegrity', 'job'].includes(isolation)) throw new Error('알 수 없는 실행 격리 방식입니다.');
   if (process.platform !== 'win32') throw new Error('Windows 실행 격리만 지원합니다.');
   if (!helper || !fsSync.existsSync(helper)) throw new Error('Windows 실행 격리 도우미가 없습니다. npm run build:sandbox를 실행하세요.');
@@ -58,6 +59,7 @@ async function prepareRequest({ binary, args, cwd, jdk, roots, language = 'java'
   try {
     await fs.writeFile(files.request, JSON.stringify({ binary, args, cwd, language, mode, isolation, desktop: desktop === true, roots: roots || (jdk ? [jdk] : []),
       ownerPid: process.pid, timeLimitMs: limit, cpuTimeMs, memoryMb, cancelFile: files.cancel,
+      ...(dbConnection ? { dbConnection } : {}),
       ...(Number.isInteger(consoleCodePage) && consoleCodePage > 0 ? { consoleCodePage } : {}) }), { flag: 'wx' });
     return files;
   } catch (error) { await cleanup(files); throw error; }
@@ -90,8 +92,8 @@ function translate(status, base = {}, requested = 'appcontainer') {
     cpuMs: status.cpuMs ?? null, peakMemoryMb: status.peakMemoryMb ?? null, isolated: true, isolation: requested, isolationConfirmed: status.isolation === requested };
 }
 
-async function runInSandbox({ binary, args, cwd, input, limit, signal, jdk, roots, language, mode, isolation, desktop, cpuTimeMs, helper, memoryMb = 768, consoleCodePage }) {
-  const files = await prepareRequest({ binary, args, cwd, jdk, roots, language, mode, isolation, desktop, limit, cpuTimeMs, memoryMb, consoleCodePage, helper });
+async function runInSandbox({ binary, args, cwd, input, limit, signal, jdk, roots, language, mode, isolation, desktop, cpuTimeMs, helper, memoryMb = 768, consoleCodePage, dbConnection }) {
+  const files = await prepareRequest({ binary, args, cwd, jdk, roots, language, mode, isolation, desktop, limit, cpuTimeMs, memoryMb, consoleCodePage, helper, dbConnection });
   const abort = () => { try { fsSync.writeFileSync(files.cancel, 'cancel'); } catch {} };
   try {
     signal?.addEventListener('abort', abort, { once: true }); if (signal?.aborted) abort();

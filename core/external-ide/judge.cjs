@@ -176,8 +176,8 @@ async function judgeExternal(options = {}) {
   const configuredEngine = problem.externalIde?.database?.engine;
   const engine = configuredEngine && configuredEngine !== 'none' ? configuredEngine : db?.engine;
   const gui = externalGui(kind,problem,tests);
-  return withExternalGrading({kind,engine,gui,toolchains,interactive:!!interactiveLaunch || !!tools.manualRun || !!tools.visible,
-    injected:!!tools.run || !!tools.javac || !!tools.java || !!tools.jdkHome || !!tools.msbuild || !!tools.csc || !!tools.packageRoots}, () => judgeExternalProtected(options));
+  return withExternalGrading({kind,engine,gui,toolchains,problem,interactive:!!interactiveLaunch || !!tools.manualRun || !!tools.visible,
+    injected:!!tools.run || !!tools.javac || !!tools.java || !!tools.jdkHome || !!tools.msbuild || !!tools.csc || !!tools.packageRoots}, scopedDb => judgeExternalProtected(scopedDb ? {...options,db:scopedDb} : options));
 }
 function externalGui(kind,problem,tests) {
   return tests.some(t => t.type === 'gui') || (kind === 'eclipse' && problem.externalIde?.java?.projectType === 'swing') ||
@@ -204,6 +204,7 @@ async function judgeExternalProtected({ workspace, lesson, problem, files, tests
   const runtimeIsolation = tools.run || nativeAvailable ? isolation : 'none';
   const environment = { platform: process.platform, isolation: runtimeIsolation, compileIsolation: 'none', kind, isolated: false,
     ...(isOfficialGrading() ? { securityPolicy: kind === 'eclipse' && isolation === 'appcontainer' ? 'appcontainer' : 'teacher-approved-limited',
+      ...(db?.officialScratch ? { databaseIsolation:'dedicated-mysql-scratch' } : {}),
       securityNotice: kind === 'eclipse' && isolation === 'appcontainer' ? 'AppContainer 컴파일·실행' : '교사 승인 제한 격리: Low Integrity는 호스트 읽기 및 네트워크를 차단하지 않습니다.' } : {}) };
   const buildCsharp = (binary, args, dir) => {
     if (!nativeAvailable) return runBinary(binary, args, dir, '', BUILD_LIMIT, signal, undefined, { env: buildEnvironment(dir) });
@@ -338,7 +339,8 @@ async function judgeExternalProtected({ workspace, lesson, problem, files, tests
       return await interactiveLaunch({ ok: true, cached: false, output: warnings.join('\n'), work: dir,
         toolchain: { id: 'framework-msbuild' }, launch: config => ({ ...launch, args: config.args || [], isolation }) });
     }
-    const run = tools.run || (options => runProgram({ ...options, toolchains, signal }));
+    const nativeRun = tools.run || (options => runProgram({ ...options, toolchains, signal }));
+    const run = db?.officialScratch ? options => db.withRun(dbConnection => nativeRun({...options,dbConnection})) : nativeRun;
     const details = [];
     if (requiredForms.length && guiError) return { passed: false, score: null, infrastructure: true, details: [], error: guiError, runtime: environment };
     if (requiredForms.length && compilation && !compilation.canceled) {
@@ -417,9 +419,9 @@ async function judgeExternalProtected({ workspace, lesson, problem, files, tests
 }
 
 /** One run through the native helper (Windows); production callers cannot fall back to host execution. */
-async function runProgram({ binary, args, cwd, input, limit, roots, language, isolation, desktop, memoryMb, consoleCodePage, toolchains, signal }) {
+async function runProgram({ binary, args, cwd, input, limit, roots, language, isolation, desktop, memoryMb, consoleCodePage, toolchains, signal, dbConnection }) {
   if (toolchains.sandboxHelper && process.platform === 'win32') {
-    return require('../windows-sandbox.cjs').runInSandbox({ binary, args, cwd, input, limit, signal, roots, language, isolation, desktop, memoryMb, consoleCodePage, helper: toolchains.sandboxHelper });
+    return require('../windows-sandbox.cjs').runInSandbox({ binary, args, cwd, input, limit, signal, roots, language, isolation, desktop, memoryMb, consoleCodePage, dbConnection, helper: toolchains.sandboxHelper });
   }
   if (toolchains.requireIsolation) return { exitCode: -1, stdout: '', stderr: '', error: '보호된 실행은 Windows 10/11에서 지원합니다.' };
   return runBinary(binary, args, cwd, input, limit, signal);
