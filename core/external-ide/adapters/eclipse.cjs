@@ -1,14 +1,11 @@
 'use strict';
 const fs = require('node:fs/promises');
-const fsSync = require('node:fs');
 const path = require('node:path');
 const { runBinary, toolFor } = require('../../multi-runner.cjs');
 const { EXTERNAL_IDE_DEFAULTS } = require('../../workspace.cjs');
-const { JAVA_HARNESS, CSHARP_HARNESS } = require('../gui-harness.cjs');
+const { JAVA_HARNESS } = require('../gui-harness.cjs');
 const { createHash } = require('node:crypto');
-const xml = value => String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const unxml = value => String(value).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
-const BOM = '\uFEFF';
 
 // ---------------------------------------------------------------- Java sources and main class
 function sourceFolders(files) {
@@ -17,16 +14,10 @@ function sourceFolders(files) {
     .filter(folder => folder && !folder.startsWith('/') && !folder.split('/').includes('..'));
   return folders.length ? folders : ['src'];
 }
+// The Eclipse source-root filter is project-specific; main discovery is language-neutral.
+const { javaMainClasses: discoverJavaMainClasses } = require('../../runtime/adapters/java.cjs');
 function javaMainClasses(files, folders) {
-  const found = [];
-  for (const file of files) {
-    const folder = folders.find(f => file.path.startsWith(`${f}/`));
-    if (!folder || !file.path.endsWith('.java') || !/\bstatic\s+void\s+main\s*\(/.test(file.content)) continue;
-    const pkg = /^\s*package\s+([\w.]+)\s*;/m.exec(file.content.replace(/\/\*[\s\S]*?\*\//g, ''))?.[1];
-    const simple = path.posix.basename(file.path, '.java');
-    found.push(pkg ? `${pkg}.${simple}` : simple);
-  }
-  return found;
+  return discoverJavaMainClasses(files.filter(file => folders.some(folder => file.path.startsWith(folder + '/'))));
 }
 function pickMainClass(candidates, preferred) {
   const exact = candidates.find(c => c === preferred) || candidates.find(c => c.split('.').pop() === preferred);
