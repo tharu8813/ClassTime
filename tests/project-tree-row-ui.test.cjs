@@ -224,3 +224,15 @@ test('root collapse survives rebuild, search temporarily expands it and arrow ke
   root().dispatchEvent(makeEvent('keydown', { key: 'ArrowLeft' }));
   assert.equal(body().hidden, true);
 });
+
+test('empty directory gets a placeholder and nonempty directory does not', async t => {
+  const original = global.document; t.after(() => { global.document = original; });
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag) };
+  const { createProjectTree } = await import('../src/shared/project-tree.mjs');
+  const host = new Element('div');
+  createProjectTree(host, { title: 'Project', language: 'java', files: [{ id: 'a', path: 'model/Main.java' }], folders: ['empty', 'model'], onFile(){} });
+  const placeholders = host.all(n => n.classList.contains('project-empty-folder'));
+  assert.equal(placeholders.length, 1);
+  assert.ok(placeholders[0].children.some(n => n.textContent === '비어있는 폴더'));
+  assert.equal(placeholders[0].parentElement.parentElement.children[0].title, 'empty');
+});
