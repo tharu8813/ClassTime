@@ -264,9 +264,9 @@ test('Clio는 중복 및 겹친 하이라이트만 합치고 떨어진 범위는
   assert.deepEqual(drawn, []);
 });
 
-test('Clio 주석은 이동 뒤에 한 글자씩 보이고 마지막 글자 뒤에만 확정된다', async t => {
+test('Clio 주석은 이동 뒤에 자모를 조합하고 마지막 키 입력 뒤에만 확정된다', async t => {
   dom(t);
-  const { showTutorComment } = await import('../src/shared/tutor-selection.mjs');
+  const { showTutorComment, createTypingSequence, typingDuration } = await import('../src/shared/tutor-selection.mjs');
   const originalFrame = globalThis.requestAnimationFrame, originalCancel = globalThis.cancelAnimationFrame;
   t.after(() => Object.assign(globalThis, { requestAnimationFrame: originalFrame, cancelAnimationFrame: originalCancel }));
   let frame, preview, completed = 0;
@@ -288,11 +288,20 @@ test('Clio 주석은 이동 뒤에 한 글자씩 보이고 마지막 글자 뒤�
   play();
   frame(0); frame(470);
   assert.equal(preview.textContent, '');
-  frame(471); frame(771);
-  assert.ok(preview.textContent.length > 0 && preview.textContent.length < line.length);
+  const sequence = createTypingSequence(line), duration = typingDuration(sequence, 'comment');
+  frame(471);
+  const firstJamo = sequence.keys.indexOf('ㅇ');
+  const atJamo = (sequence.schedule[firstJamo]+sequence.schedule[firstJamo+1])/2;
+  frame(471 + duration * atJamo);
+  assert.equal(preview.textContent, '// ㅇ');
+  frame(471 + duration * .8);
+  assert.ok(preview.textContent.length > 0 && preview.textContent !== line);
   assert.equal(completed, 0);
   assert.equal(document.body.classList.contains('clio-cursor-moving'), true);
-  frame(1100);
+  frame(471 + duration - 1);
+  assert.equal(completed, 0);
+  assert.notEqual(preview, null);
+  frame(471 + duration + 1);
   assert.equal(preview, null);
   assert.equal(completed, 1);
   assert.equal(document.body.classList.contains('clio-cursor-moving'), false);
@@ -320,7 +329,7 @@ test('Clio 타이핑은 사람처럼 리듬이 있지만 정해진 시간 안에
 
 test('Clio 커서는 지금 하는 일을 말풍선으로 보여 주고 클릭할 때 물결이 퍼진다', async t => {
   dom(t);
-  const { showTutorComment } = await import('../src/shared/tutor-selection.mjs');
+  const { showTutorComment, createTypingSequence, typingDuration } = await import('../src/shared/tutor-selection.mjs');
   const originalFrame = globalThis.requestAnimationFrame, originalCancel = globalThis.cancelAnimationFrame;
   t.after(() => Object.assign(globalThis, { requestAnimationFrame: originalFrame, cancelAnimationFrame: originalCancel }));
   let frame, scan = [];
@@ -354,7 +363,8 @@ test('Clio 커서는 지금 하는 일을 말풍선으로 보여 주고 클릭�
   assert.equal(status.textContent, '설명 주석 쓰는 중');
   assert.deepEqual(scan, []);
   assert.ok(document.body.children.some(node => node.className === 'clio-click-ripple'));
-  frame(1801); frame(2500);
+  frame(1801);
+  frame(1801 + typingDuration(createTypingSequence('// 합계를 더해요'), 'comment') + 1);
   assert.equal(completed, 1);
   assert.equal(status.hidden, true);
 });
