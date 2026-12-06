@@ -950,14 +950,19 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
     });
     const baseMenus = () => ([
       { label: '파일', items: [
-        { label: '새 워크스페이스', run: () => controls.children[0].dispatchEvent(new Event('click')) },
-        { label: '워크스페이스 열기', run: () => controls.children[1].dispatchEvent(new Event('click')) },
-        { label: '자동 백업 및 복구…', run: recoverLocal },
-        { label: '편집 잠금 파일 복구…', run: recoverLocked },
-        { label: '백업 임시 파일 관리…', run: manageScratch },
-        { label: '암호화 백업 검사…', run: inspectEncrypted },
-        { label: '암호화 백업 복원', run: restoreEncrypted },
-        { label: '증분 백업 복원', run: restoreIncremental }
+        { label: '새 워크스페이스', icon: 'plus', run: () => controls.children[0].dispatchEvent(new Event('click')) },
+        { label: '워크스페이스 열기', icon: 'folderOpen', run: () => controls.children[1].dispatchEvent(new Event('click')) },
+        { separator: true },
+        { label: '백업 및 복구', icon: 'history', items: [
+          { label: '자동 백업 및 복구…', icon: 'history', run: recoverLocal },
+          { label: '암호화 백업 복원', icon: 'import', run: restoreEncrypted }
+        ] },
+        { label: '고급 관리', icon: 'settings', items: [
+          { label: '편집 잠금 파일 복구…', icon: 'lock', run: recoverLocked },
+          { label: '백업 임시 파일 관리…', icon: 'folder', run: manageScratch },
+          { label: '암호화 백업 검사…', icon: 'checkCircle', run: inspectEncrypted },
+          { label: '증분 백업 복원', icon: 'import', run: restoreIncremental }
+        ] }
       ] },
       { label: '보기', items: [
         { label: '명령 팔레트', shortcutKey: 'palette', shortcut: 'Ctrl+Shift+P', run: () => ide.openPalette() },
@@ -1467,26 +1472,33 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       const sectionItems = problemAuthoringSections(selected).map(([id, label, icon]) => ({ label, icon, run: () => showSection(id) }));
       ide.setMenus([
         { label: '파일', icon: 'file', items: [
-          { label: '새 워크스페이스', run: () => controls.children[0].dispatchEvent(new Event('click')) },
-          { label: '워크스페이스 열기', run: () => controls.children[1].dispatchEvent(new Event('click')) },
+          { label: '새 워크스페이스', icon: 'plus', run: () => controls.children[0].dispatchEvent(new Event('click')) },
+          { label: '워크스페이스 열기', icon: 'folderOpen', run: () => controls.children[1].dispatchEvent(new Event('click')) },
+          { label: '지금 저장', icon: 'save', shortcutKey: 'save', shortcut: 'Ctrl+S', icon: 'save', run: saveNow },
           { separator: true },
-          { label: '지금 저장', shortcutKey: 'save', shortcut: 'Ctrl+S', run: saveNow },
-          { label: '별도 폴더에 백업', run: backup },
-          { label: 'PC 이전 준비…', run: prepareTransfer },
-          { label: '암호화 백업 만들기', run: backupEncrypted },
-          { label: '자동 백업 및 복구…', run: recoverLocal },
-          { label: '편집 잠금 파일 복구…', run: recoverLocked },
-          { label: '백업 임시 파일 관리…', run: manageScratch },
-          { label: '암호화 백업 검사…', run: inspectEncrypted },
-          { label: '암호화 백업 복원', run: restoreEncrypted },
-          { label: '증분 백업 만들기…', run: backupIncremental },
-          { label: '증분 백업 복원…', run: restoreIncremental },
-          { label: '교사 비밀번호 설정·변경…', run: () => changePassword() },
-          { label: '교사 비밀번호 보호 해제…', run: () => changePassword(true) },
-          { label: '수업만 복제…', run: cloneCurrent },
-          { label: '기존 수업 이관', run: importLegacy },
+          { label: '수업만 복제…', icon: 'copy', run: cloneCurrent },
+          { label: '기존 수업 이관', icon: 'import', run: importLegacy },
           { separator: true },
-          { label: '저장 이력 · 복원', run: showHistory }
+          { label: '백업 및 복구', icon: 'history', items: [
+            { label: '별도 폴더에 백업', icon: 'save', run: backup },
+            { label: '자동 백업 및 복구…', icon: 'history', run: recoverLocal },
+            { label: '암호화 백업 만들기', icon: 'lock', run: backupEncrypted },
+            { label: '암호화 백업 복원', icon: 'import', run: restoreEncrypted },
+            { label: 'PC 이전 준비…', icon: 'export', run: prepareTransfer }
+          ] },
+          { label: '워크스페이스 보호', icon: 'lock', items: [
+            { label: '교사 비밀번호 설정·변경…', icon: 'lock', run: () => changePassword() },
+            { label: '교사 비밀번호 보호 해제…', icon: 'key', run: () => changePassword(true) }
+          ] },
+          { label: '고급 관리', icon: 'settings', items: [
+            { label: '편집 잠금 파일 복구…', icon: 'lock', run: recoverLocked },
+            { label: '백업 임시 파일 관리…', icon: 'folder', run: manageScratch },
+            { label: '암호화 백업 검사…', icon: 'checkCircle', run: inspectEncrypted },
+            { label: '증분 백업 만들기…', icon: 'save', run: backupIncremental },
+            { label: '증분 백업 복원…', icon: 'import', run: restoreIncremental }
+          ] },
+          { separator: true },
+          { label: '저장 이력 · 복원', icon: 'history', run: showHistory }
         ] },
         { label: '실행', icon: 'play', items: [
           { label: '코드 실행', shortcutKey: 'run', shortcut: 'F5', disabled: () => !runners.run || !!runners.isBusy?.(), run: () => runners.run?.() },
