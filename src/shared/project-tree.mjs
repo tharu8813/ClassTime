@@ -55,7 +55,7 @@ export function projectFilePermissions(file, structuralLocked = false) {
 export function createProjectTree(host, { title, language, files, folders, onFile, onFolder = () => {}, selectedFolder = '', folderOpen, operations }) {
   const key = folderOpen || files;
   let preference = treePreferences.get(key);
-  if (!preference) { preference = { search: '', scrollTop: 0 }; treePreferences.set(key, preference); }
+  if (!preference) { preference = { search: '', scrollTop: 0, rootExpanded: true }; treePreferences.set(key, preference); }
   folderOpen ||= new Map();
   const oldFocus = hostKeys.get(host) === key && host.contains?.(document.activeElement) ? document.activeElement : null;
   hostKeys.set(host, key);
@@ -69,7 +69,7 @@ export function createProjectTree(host, { title, language, files, folders, onFil
   const data = projectTree(files, folders, language);
   const containers = new Map();
   const bindActions = operations ? attachTreeActions(host, { language, operations, containers, revealFolder(path) {
-    search.value = ''; filter();
+    search.value = ''; preference.rootExpanded = true; filter();
     for (const [key, branch] of branches) if (key === path || path.startsWith(key + '/')) { branch.open = true; folderOpen.set(key, true); }
   } }) : null;
   const header = el('div', 'project-tree-header');
@@ -86,20 +86,20 @@ export function createProjectTree(host, { title, language, files, folders, onFil
   searchRow.append(svgIcon('search'), search);
   const mover = operations?.move ? attachProjectMove(host, operations, () => !search.value.trim() && !host.querySelector('.project-inline-name')) : null;
   const root = el('div', 'project-tree-root');
-  const rootLabel = operations ? el('div', 'button subtle project-root-label project-editable-row') : action('', () => chooseFolder(''), 'button subtle project-root-label');
+  const rootLabel = operations ? el('div', 'button subtle project-root-label project-editable-row') : action('', toggleRoot, 'button subtle project-root-label');
   if (operations) {
     rootLabel.tabIndex = 0;
     rootLabel.setAttribute('role', 'button');
-    rootLabel.addEventListener('click', () => chooseFolder(''));
+    rootLabel.addEventListener('click', toggleRoot);
     rootLabel.addEventListener('keydown', event => {
       if (event.target !== rootLabel || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
-      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); chooseFolder(''); }
+      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleRoot(); }
     });
   }
   const rootName = el('span', '', language === 'java' ? 'src' : '프로젝트 루트');
-  rootLabel.append(projectChevronSlot(), svgIcon('folderOpen', 'project-folder-icon'), rootName, el('span', 'project-count', String(files.length)));
+  rootLabel.append(projectChevronSlot(true), svgIcon('folderOpen', 'project-folder-icon'), rootName, el('span', 'project-count', String(files.length)));
   containers.set('', root); bindActions?.(rootLabel, rootName, { kind: 'folder', path: '' });
-  mover?.destination(rootLabel, '');
+  mover?.destination(rootLabel, '', () => setRootExpanded(true));
   if (!operations) bindContextMenu(rootLabel, () => [buttonMenuAction(expand), buttonMenuAction(collapse)]);
   rootLabel.title = '소스 루트 · 파일 ' + files.length + '개';
   const empty = el('p', 'project-tree-empty small-muted'); empty.hidden = true;
@@ -110,7 +110,21 @@ export function createProjectTree(host, { title, language, files, folders, onFil
   host.append(rootLabel, root, empty);
   rootLabel._projectFocusKey = 'root';
   navigationRows.push({ row: rootLabel, lineage: [] });
+  function setRootExpanded(value, remember = true) {
+    if (remember) preference.rootExpanded = value;
+    root.hidden = !value;
+    rootLabel.setAttribute('aria-expanded', String(value));
+    rootLabel.classList.toggle('root-expanded', value);
+  }
+  function toggleRoot() { chooseFolder(''); setRootExpanded(root.hidden); }
+  rootLabel.addEventListener('keydown', event => {
+    if (event.target !== rootLabel || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      event.preventDefault(); setRootExpanded(event.key === 'ArrowRight');
+    }
+  });
   function setExpanded(value) {
+    setRootExpanded(value);
     for (const [key, branch] of branches) { branch.open = value; folderOpen.set(key, value); }
   }
   function chooseFolder(path) {
@@ -207,6 +221,7 @@ export function createProjectTree(host, { title, language, files, folders, onFil
   function filter() {
     preference.search = search.value || '';
     const query = preference.search.trim().toLowerCase();
+    setRootExpanded(!!query || preference.rootExpanded !== false, false);
     const visibleBranches = new Set();
     // A matching folder shows its contents and all parents, even when empty.
     const matchingFolders = new Set([...folderRows.keys()].filter(path => query && path.toLowerCase().includes(query)));
@@ -237,7 +252,7 @@ export function createProjectTree(host, { title, language, files, folders, onFil
   for (const { row } of navigationRows) row.addEventListener('keydown', event => {
     if (event.target !== row || event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
     if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
-    const visible = navigationRows.filter(entry => !entry.row.hidden && entry.lineage.every((branch, index) => !branch.hidden && (branch.open || (entry.form && index === entry.lineage.length - 1))));
+    const visible = navigationRows.filter(entry => (entry.row === rootLabel || !root.hidden) && !entry.row.hidden && entry.lineage.every((branch, index) => !branch.hidden && (branch.open || (entry.form && index === entry.lineage.length - 1))));
     const index = visible.findIndex(entry => entry.row === row);
     if (index < 0) return;
     const next = event.key === 'Home' ? 0 : event.key === 'End' ? visible.length - 1 : Math.max(0, Math.min(visible.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1)));
@@ -259,7 +274,7 @@ export function createProjectTree(host, { title, language, files, folders, onFil
   pane.addEventListener('scroll', recordScroll);
   restoreScroll();
   if (focusKey) {
-    const target = focusKey === 'search' ? search : navigationRows.find(entry => entry.row._projectFocusKey === focusKey && !entry.row.hidden && entry.lineage.every(branch => !branch.hidden && branch.open))?.row;
+    const target = focusKey === 'search' ? search : navigationRows.find(entry => entry.row._projectFocusKey === focusKey && (entry.row === rootLabel || !root.hidden) && !entry.row.hidden && entry.lineage.every(branch => !branch.hidden && branch.open))?.row;
     target?.focus?.({ preventScroll: true });
     if (target === search && searchSelection?.every(Number.isInteger)) search.setSelectionRange?.(...searchSelection);
   }

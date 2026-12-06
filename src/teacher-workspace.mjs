@@ -852,6 +852,10 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
   let publicationNotice = null, paintPublicationNotice = () => {};
   const projectFolderState = new Map();
   let projectClipboard = null;
+  // Scroll offsets belong to a problem and a logical panel, never to a transient DOM node.
+  const authoringScroll = new Map();
+  let scrollWorkspaceId = null;
+  let captureAuthoringScroll = () => {}, restoreAuthoringScroll = () => {};
   rerenderWorkspace = () => { if (page.isConnected) render(); };
   revealWorkspaceItem = (kind, id, testId) => {
     if (!page.isConnected) return false;
@@ -876,6 +880,10 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
     return true;
   };
   function render() {
+    const workspaceId = state?.workspace.id ?? null;
+    if (scrollWorkspaceId === workspaceId) captureAuthoringScroll();
+    else { authoringScroll.clear(); scrollWorkspaceId = workspaceId; }
+    captureAuthoringScroll = restoreAuthoringScroll = () => {};
     workspaceStateListener?.(!!state);
     refreshHistory = () => {};
     refreshReadiness = pendingReadiness = () => {};
@@ -1534,9 +1542,40 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
     }
     if (!ide) { split.append(navigation, canvas); page.append(split, historyHost); }
     if (readinessEpoch !== savedReadinessEpoch) pendingReadiness(); else updateReadiness();
+    // All cards and test rows now exist, so restoration is not clamped by an empty panel.
+    restoreAuthoringScroll();
     function renderProblem(host, lesson, problem, updateRowTitle, problemActions) {
       let syncProjectSelection = () => {}, selectCategory = () => {}, syncWorkflow = () => {};
-      let workflowNav, rightContent, settingsContent, testDockContent, dockSwitch, syncDock = () => {};
+      let workflowNav, rightContent, settingsContent, settingsBody, testDockContent, dockSwitch, syncDock = () => {};
+      let scrollRegions = [], scrollReady = false;
+      const visibleScrollRegion = node => node && !node.hidden && (!node.getClientRects || node.getClientRects().length > 0);
+      const captureScroll = () => {
+        if (!scrollReady) return;
+        for (const [key, node] of scrollRegions) {
+          if (!visibleScrollRegion(node)) continue;
+          authoringScroll.set(key, { top: node.scrollTop || 0, left: node.scrollLeft || 0 });
+        }
+      };
+      const restoreScroll = () => {
+        if (!scrollReady) return;
+        for (const [key, node] of scrollRegions) {
+          if (!visibleScrollRegion(node)) continue;
+          const saved = authoringScroll.get(key);
+          node.scrollTop = saved?.top ?? 0;
+          node.scrollLeft = saved?.left ?? 0;
+        }
+      };
+      const updateScrollRegions = () => {
+        scrollRegions = [];
+        const add = (key, node) => { if (node) scrollRegions.push([JSON.stringify([problem.id, key]), node]); };
+        if (authoringSection === 'details') add('properties:' + authoringCategory, host);
+        else if (authoringSection === 'tests' && quiz) add('quiz-tests', testHost);
+        if (!quiz) {
+          if (dockMode === 'tests') add('test-list', testDockContent);
+          else add('project-settings', settingsBody);
+        }
+        restoreScroll();
+      };
       let dockMode = authoringProblem === problem.id && authoringDockMode ? authoringDockMode : authoringSection === 'tests' ? 'tests' : 'settings';
       const updateWorkspaceContext = () => {
         if (workspaceTitle) workspaceTitle.textContent = problem.title || '이름 없는 문제';
@@ -1557,6 +1596,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         workflowNav.setAttribute('role', 'tablist');
         workflowNav.setAttribute('aria-label', '문제 제작 영역');
         showSection = id => {
+          captureScroll();
           if (!views[id]) id = 'details';
           if (authoringSection !== id) dockMode = id === 'tests' && !quiz ? 'tests' : 'settings';
           authoringSection = ide.element.dataset.authoringSection = id;
@@ -1577,6 +1617,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           syncProjectSelection();
           ide.refreshAiDock?.();
           rememberAuthoring(w, problem);
+          restoreScroll();
         };
         const authoringBar = el('div', 'teacher-authoring-bar');
         authoringBar.append(workflowNav, problemActions);
@@ -1587,8 +1628,8 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         dock.setAttribute('aria-label', '코드·프로젝트 및 채점 테스트');
         rightContent = el('div', 'teacher-dock-content');
         dockSwitch = el('div', 'teacher-dock-switch');
-        const showTests = action('테스트 목록', () => { dockMode = 'tests'; syncDock(); for (const node of testDockContent.querySelectorAll?.('.gui-scenario-host') || []) node.refreshGuiScenario?.(); }, 'button subtle compact', 'checkCircle');
-        const showSettings = action('코드·프로젝트', () => { dockMode = 'settings'; syncDock(); }, 'button subtle compact', 'settings');
+        const showTests = action('테스트 목록', () => { captureScroll(); dockMode = 'tests'; syncDock(); for (const node of testDockContent.querySelectorAll?.('.gui-scenario-host') || []) node.refreshGuiScenario?.(); restoreScroll(); }, 'button subtle compact', 'checkCircle');
+        const showSettings = action('코드·프로젝트', () => { captureScroll(); dockMode = 'settings'; syncDock(); }, 'button subtle compact', 'settings');
         dockSwitch.append(showTests, showSettings);
         settingsContent = el('div', 'teacher-dock-settings');
         testDockContent = el('div', 'teacher-dock-tests');
@@ -1606,6 +1647,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           authoringDockMode = dockMode;
           showTests.setAttribute('aria-pressed', String(dockMode === 'tests'));
           showSettings.setAttribute('aria-pressed', String(dockMode === 'settings'));
+          updateScrollRegions();
         };
         if (!quiz && ide.registerEditorRightPane) {
           const release = ide.registerEditorRightPane(dock, rightContent, '코드·프로젝트 / 채점 테스트');
@@ -1631,7 +1673,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         propertiesHost.prepend(propertyHeader);
         const settingsHeader = el('header', 'teacher-settings-header');
         settingsHeader.append(el('h2', '', '코드·프로젝트'));
-        const settingsBody = el('div', 'teacher-settings-body');
+        settingsBody = el('div', 'teacher-settings-body');
         settingsContent.append(settingsHeader, settingsBody);
         const icons = { details: 'book', basic: 'book', project: 'folder', code: 'code', grading: 'check', tests: 'checkCircle', ai: 'user', advanced: 'settings' };
         const addTab = (nav, panelMap, buttonMap, id, label, panel, select) => {
@@ -1646,7 +1688,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         }
         const select = id => {
           if (id === 'project' && !quiz) {
-            dockMode = 'settings'; syncDock(); ide.refreshAiDock?.(); return;
+            captureScroll(); dockMode = 'settings'; syncDock(); ide.refreshAiDock?.(); return;
           }
           if (!propertyPanels.has(id)) return;
           authoringCategory = id; showSection('details');
@@ -1669,6 +1711,8 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         groups.support = groups.basic; groups.notes = groups.ai;
         selectCategory = select;
         showSection(authoringSection);
+        captureAuthoringScroll = captureScroll;
+        restoreAuthoringScroll = () => { scrollReady = true; updateScrollRegions(); };
       }
       // Every field keeps the label > span + input shape so clicking a label focuses its field.
       const cardIn = (target, title, hint, className = '') => {
@@ -1775,11 +1819,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       }
       const fileDetails = ide ? null : cardIn(groups.project, '소스 파일', null, 'authoring-files');
       const sourceActions = el('div', 'row-buttons source-actions');
-      if (ide && projectView) {
-        const guide = el('section', 'authoring-card');
-        guide.append(el('h3', '', '소스 파일 관리'), el('p', 'small-muted', '프로젝트 탐색기에서 파일을 우클릭하여 학생 권한과 필수 컨트롤을 설정하세요.'), action('프로젝트 탐색기 열기', () => ide.showView('project'), 'button subtle compact', 'folderOpen'));
-        groups.project.append(guide);
-      }
+
       const problemLanguage = problem.settings.language || lesson.settings.language || w.settings.language || 'java';
       const csharpProject = problem.externalIde?.enabled && problemLanguage === 'csharp';
       const starter = starters[problemLanguage];

@@ -340,3 +340,8 @@
 .project-controls-body .source-required-row { min-width: 0; }
 .project-controls-dialog footer { align-items: center; }
 .project-controls-dialog footer p { margin: 0 auto 0 0; }
+
+/* The root row has the same disclosure affordance as other folders. */
+.project-root-label > .project-chevron { flex: none; width: 12px; height: 12px; }
+.project-root-label.root-expanded > .project-chevron { transform: rotate(90deg); }
+.project-tree-root[hidden] { display: none; }
