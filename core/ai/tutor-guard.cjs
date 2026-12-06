@@ -55,7 +55,11 @@ function cleanCode(code) {
 // a lesson or student. Escape nested delimiters without changing line count.
 const reservedTag = /<\/?(?:student_file|student_code_selection|student_answer|active_file|problem_description|learning_objectives|teacher_hint|choices|blank_template|example_\d+|problem_title)(?=[\s/>])[^>\r\n]*>/gi;
 const dataText = body => String(body ?? '').replace(reservedTag, tag => tag.replace(/</g, '&lt;').replace(/>/g, '&gt;'));
-const fence = (body, tag) => '<' + tag + '>\n' + dataText(body) + '\n</' + tag + '>';
+function fence(body, tag) {
+  const data = dataText(String(body ?? '').slice(0, LIMITS.code));
+  const clipped = data.length > LIMITS.code || String(body ?? '').length > LIMITS.code;
+  return '<' + tag + '>\n' + data.slice(0, LIMITS.code) + (clipped ? '\n[ClassTime: 일부 내용 생략]' : '') + '\n</' + tag + '>';
+}
 
 function withTutorSelection(item) {
   const { codeSelection } = item;
@@ -161,7 +165,7 @@ function tutorContext({ problem, settings, files = [], answerValues = [], active
     const body = dataText(cleanCode(file.content));
     parts.push(`<student_file path="${String(file.path).replace(/["<>\r\n]/g, '')}"${file.readOnly ? ' readonly="true"' : ''}>\n${body}\n</student_file>`);
   }
-  if (!quiz && visible.length < files.length) parts.push('일부 파일 또는 코드가 문맥 제한으로 생략되었습니다. 보이지 않는 코드는 추측하지 마세요.');
+  if (!quiz && (visible.length < files.length || visible.some(file => file.content.length < String(files.find(original => original.path === file.path)?.content ?? '').replace(/\r\n?/g, '\n').length))) parts.push('일부 파일 또는 코드가 문맥 제한으로 생략되었습니다. 보이지 않는 코드는 추측하지 마세요.');
   return parts.join('\n\n');
 }
 
@@ -317,6 +321,7 @@ function codeFocus(location, files, wholeLines = false) {
   if (!current || ![startLine, endLine].every(Number.isSafeInteger)) return null;
   const original = String(current.content ?? '').split(/\r\n?|\n/);
   const shown = cleanCode(current.content).split(/\r\n?|\n/);
+  const redacted = redactCredentials(String(current.content ?? '')).split(/\r\n?|\n/);
   if (startLine < 1 || endLine < startLine || endLine >= startLine + 5 || endLine > original.length) return null;
   let startColumn = wholeLines ? 1 : location.startColumn;
   let endColumn = wholeLines ? original[endLine - 1].length + 1 : location.endColumn;
@@ -332,7 +337,7 @@ function codeFocus(location, files, wholeLines = false) {
   if (startColumn < 1 || endColumn < 1 || startColumn > original[startLine - 1].length + 1 ||
       endColumn > original[endLine - 1].length + 1 || (startLine === endLine && endColumn <= startColumn)) return null;
   const lines = original.slice(startLine - 1, endLine);
-  if (lines.some((line, index) => line !== shown[startLine - 1 + index] || redactCredentials(line) !== line || dataText(line) !== line)) return null;
+  if (lines.some((line, index) => line !== shown[startLine - 1 + index] || line !== redacted[startLine - 1 + index] || dataText(line) !== line)) return null;
   lines[lines.length - 1] = lines.at(-1).slice(0, endColumn - 1);
   lines[0] = lines[0].slice(startColumn - 1);
   const source = lines.join('\n');
