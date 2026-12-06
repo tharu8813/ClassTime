@@ -43,9 +43,9 @@ test('shared runtime and external IDE do not import the legacy execution facades
       assert.ok(!deps.includes(legacy), file + ' -> ' + legacy);
     }
   }
-  for (const file of ['core/runtime/process-runner.cjs', 'core/runtime/tool-resolver.cjs']) {
-    assert.deepEqual(dependencies(file), [], file);
-  }
+  assert.deepEqual(dependencies('core/runtime/process-runner.cjs'), ['core/runtime/process-outcome.cjs']);
+  assert.deepEqual(dependencies('core/runtime/tool-resolver.cjs'), []);
+  assert.deepEqual(dependencies('core/runtime/process-outcome.cjs'), []);
 });
 
 test('C# legacy helpers retain identity with common support module', () => {
