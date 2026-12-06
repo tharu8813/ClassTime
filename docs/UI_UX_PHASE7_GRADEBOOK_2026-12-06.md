@@ -66,3 +66,31 @@ Phase 2 PR #65에 연동 요청을 전달했다: https://github.com/tharu8813/Cl
 ## 후속 6차: 실제 Electron 스모크 실패 수정
 - 72b4d03의 Runtime contracts 및 Ubuntu CI 통과(910개 중 839 PASS / 0 FAIL / 71 SKIP). Windows shard 2에서 새 Electron 스모크가 `Expected first student row not present`로 실패했다. 실제 Chromium 실행 및 초기 조회 이후의 실패다.
 - 원인: 명단 이름 셀의 textContent에 서명 상태 배지가 포함된다. 테스트가 이름만 있는 셀을 가정했다. 직접 텍스트 노드에서 이름을 추출하고, 동명이인 2명과 정확한 학년/반/번호 및 제출 학생 범위를 확인하도록 수정했다. 제품 코드와 테스트의 기대 카드 수를 변경하지 않았다. 새 CI 통과 여부 및 실제 IPC 시간은 별도 확인한다.
+
+
+## 후속 7차: Phase 7 독립 구현 및 검증 완료 (2026-12-06)
+검증 대상 코드 커밋: `ec6b5a436b8ac33afde9d7e9976d4b6f2bd0396a`.
+- ClassTime CI [47656542899](https://github.com/tharu8813/ClassTime/actions/runs/47656542899) 및 Runtime contracts [47656542954](https://github.com/tharu8813/ClassTime/actions/runs/47656542954) 전부 성공.
+- Ubuntu 910개 중 839 PASS / 0 FAIL / 71 SKIP. Windows 3개 shard 합산 910개 중 892 PASS / 0 FAIL / 18 SKIP. Ubuntu와 Windows는 동일 테스트 목록을 서로 다른 OS에서 검증한 결과이며 고유 테스트 수로 합산하지 않는다.
+- 실제 Electron BrowserWindow + Chromium + production renderer + SQLite read IPC smoke PASS: [Windows shard 2 로그](https://github.com/tharu8813/ClassTime/actions/runs/47656542899/job/146104219801). 학생 101명 / 제출 501건, 격리 preload, 숨겨진 창, 1008×655 viewport. 단일 실행 관측값이며 성능 회귀의 시간 임계값이나 사용자 PC 성능 보장이 아니다.
+
+| 실제 Electron 측정 | 관측값 |
+|---|---:|
+| 최초 SQLite 조회 + IPC 왕복 | 88.7 ms |
+| 초기 renderer 구성 + 프레임 대기 | 558.3 ms |
+| 최초 조회부터 프레임까지 | 647.0 ms |
+| 최초 제출 탭 전환 + 프레임 대기 | 72.2 ms |
+| 실패 후 재시도부터 복원 프레임까지 | 1933.3 ms |
+| 초기 / 제출 탭 / 학생 선택 / 복구 후 카드 수 | 0 / 50 / 5 / 5 |
+| 조회 요청 수 (최초/실패/재시도) | 3 |
+| 복원 선택 상태 / 기존 페이지 숨김·inert | PASS / PASS |
+| 루트 scrollWidth / viewport width | 1008 / 1008 |
+
+최초 실제 IPC 왕복 시간은 한 번만 계측했다. 재시도 시간은 조회·DOM·대기/폴링·프레임을 포함한다. 실제 Electron 전송 바이트 및 메모리, 전체 설치 앱의 가시적 페인트나 접근성, Monaco 편집기, 큰 실제 DB의 Electron 성능은 미측정이며 위 값으로 대체하지 않는다.
+
+### 통합 인계
+- 최신 #61/62/63/64/65/67 변경 경로 재비교 결과 #65(`1a9eabc`)의 `src/shared/student-submission-summary.mjs`와 `tests/student-submission-summary.test.cjs`만 중복되며 동일 blob이다. Phase 2의 제출 생성/검토 호출 및 Phase 1의 DOM helper export, Phase 4의 IDE shell API를 정적으로 확인했다. 통합 브랜치의 실행 결과는 아니다.
+- 독립 Phase 7의 주요 기능/테스트는 완료. 다른 단계의 PR, main 및 공통 CI를 수정하거나 병합하지 않았다. 모든 단계 통합 후 테스트와 실제 가시적 UI 검토는 통합 담당의 잔여 작업으로 이관한다.
+- 통합 후 Windows 설치 앱에서 100/125/150% 배율, 작은 화면과 라이트·다크·고대비, 키보드 포커스·표 스크롤·문제별 통계, 파일 저장/취소/재생성 및 실제 외부 IDE·Monaco 과제 확인을 수동 확인할 것. 학생/교사 실제 워크스페이스 전환도 확인할 것.
+- 전체 성적 조회 IPC의 순차 리뷰 이동 비용과 이력 전체 반환은 남겨 둔다. 전용 IPC/DB 쿼리 변경은 성적 정책/권한 검증과 함께 별도 범위에서 처리할 것.
+- 이 항목은 문서만 변경하는 후속 커밋이다. 제품 코드 및 테스트 파일은 검증 대상 커밋과 동일하다.
