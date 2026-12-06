@@ -63,3 +63,6 @@ Live notes and picker previews use shared CSS-pixel rectangle/perimeter and conn
 
 ### Animated relationship curves
 Code-to-code relation edges remain hidden until the destination highlight lands. Clio then travels to the first highlight endpoint and traces the shared cubic curve. Each frame uses a de Casteljau partial path and its exact tip, with the destination dot appearing only at completion. Restored/reduced-motion relations are static; offscreen or cross-file pairs do not draw through invisible code. Live and preview note connectors use a 2px stroke at 85% opacity (15% transparency), purple normally and matching blue for relationship notes.
+
+### Separate student and AI preview cursors
+The hover preview's neutral white student pointer clicks actual demo card controls (hint reveal, checklist checks and code-view buttons, trace next and code-view, compare code-view). Clio's purple pointer stays on its own motion track, then moves to the relevant code; checkbox toggling itself does not trigger AI navigation. Both pointers are simulated inside the inert popup; no real mouse events or student workspace edits are sent. Reduced motion renders the final state without pointers.

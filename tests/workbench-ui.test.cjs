@@ -9,7 +9,7 @@ class Element extends EventTarget {
       toggle: (name, enabled) => enabled ? classes.add(name) : classes.delete(name) };
   }
   append(...nodes) { for (const node of nodes) { node.parentElement = this; this.children.push(node); } }
-  replaceChildren() { this.children = []; }
+  replaceChildren(...nodes) { for(const node of this.children)node.parentElement=null;this.children=[];this.append(...nodes); }
   setAttribute(key, value) { this.attributes[key] = String(value); }
   removeAttribute(key) { delete this.attributes[key]; }
   remove() { if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(child => child !== this); }
