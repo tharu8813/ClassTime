@@ -231,7 +231,9 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
           return judgeExternal({workspace,lesson,problem,settings,signal,toolchains,db:null,tests:problem.tests,
             files:gradingFiles({workspace,lesson,problem,sources:files,snapshot:null}),tools:{visible:false}});
         } });
-      if (!preflight.issues.length && !execution.signal.aborted) teacherEnvironments = await captureDeploymentEnvironments(saved.workspace, toolchains);
+      if (!preflight.issues.length && !execution.signal.aborted) teacherEnvironments = await captureDeploymentEnvironments(saved.workspace, toolchains, {
+        databaseFor: problem => dbService?.forProblem(problem.externalIde.database)
+      });
       if (execution.signal.aborted) throw new Error('배포 전 검증을 취소했습니다.');
     } finally { execution = null; }
     if (preflight.issues.length) throw new Error(preflight.issues.map(issue => issue.message).join('\n'));

@@ -22,3 +22,18 @@ test('교사 실행 환경 지문은 설치 위치가 아니라 실제 JDK 파�
  const records=await captureDeploymentEnvironments(w,{},{capture:async()=>{throw Error('not installed')}});
  assert.equal(records.p.status,'unavailable');
 });
+
+test('DB 환경 설정은 별도 지문으로 기록하고 서버 확인에 실패하면 배포 환경을 미확정 표시한다',async()=>{
+ const {captureDbEvidence}=require('../core/grading-environment.cjs');
+ const w=createWorkspace(),problem={id:'db',type:'console',settings:{},externalIde:{enabled:true,database:{engine:'mysql',name:'test'}}};
+ w.lessons=[{id:'l',settings:{},problems:[problem]}];
+ const db={evidence:async()=>({engine:'mysql',settings:{version:'8.4',collation:'a'},definitionHash:'definition'})};
+ const fakeCapture=async()=>({fingerprint:'runtime'});
+ const result=await captureDeploymentEnvironments(w,{}, {capture:fakeCapture,databaseFor:()=>db});
+ assert.equal(result.db.status,'recorded');
+ assert.equal(result.db.database.fingerprint,(await captureDbEvidence(db)).fingerprint);
+ const mismatch=await captureDbEvidence({evidence:async()=>({engine:'mysql',settings:{version:'8.4',collation:'b'},definitionHash:'definition'})});
+ assert.notEqual(result.db.database.fingerprint,mismatch.fingerprint);
+ const missing=await captureDeploymentEnvironments(w,{}, {capture:fakeCapture});
+ assert.equal(missing.db.status,'unavailable');
+});

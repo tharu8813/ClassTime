@@ -270,3 +270,17 @@ test('현재 기준 평가 재채점도 기존 미확인 제출의 성적 반영
   assert.equal(book.detail(imported.manifest.id).scoreEligible,false);
   assert.equal(book.exportRows('all')[1][6],'');
 });
+
+test('공식 DB 채점의 서버 지문 불일치는 실행 전에 차단하고 같은 지문이면 채점한다',async()=>{
+  const {authority,imported}=fixture(),p=authority.lessons[0].problems[0];
+  p.externalIde={enabled:true,projectName:'Demo',java:{compliance:12,windowBuilder:true},csharp:{framework:'v4.7.2',efModel:'student'},database:{engine:'mysql',name:'test'}};
+  const {captureDbEvidence}=require('../core/grading-environment.cjs');
+  const db=version=>({engine:'mysql',evidence:async()=>({engine:'mysql',settings:{version},definitionHash:'data'})});
+  const expected=await captureDbEvidence(db('8.4'));
+  const options={gradingEnvironments:{[p.id]:{status:'recorded',fingerprint:'runtime',database:expected}},captureEnvironment:async()=>({fingerprint:'runtime'}),databaseFor:()=>db('8.0'),
+    judgeExternal:async()=>assert.fail('서버 버전이 다르면 실행하면 안 됨')};
+  const mismatch=await verifySubmission({...imported,id:'db-mismatch'},authority,options);
+  assert.equal(mismatch.status,'unavailable');assert.match(mismatch.problems[0].error,/DB 서버/);
+  const match=await verifySubmission({...imported,id:'db-match'},authority,{...options,databaseFor:()=>db('8.4'),judgeExternal:async()=>({available:true,passed:true,score:20,runtime:{language:'java',version:'21'}})});
+  assert.equal(match.score,20);assert.equal(match.runtime.environments[0].databaseFingerprint,expected.fingerprint);
+});

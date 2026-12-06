@@ -237,7 +237,7 @@ class Gradebook {
     };
     const before = summary(first), after = summary(second);
     const environments = runtime => runtime?.environments || [runtime || {}];
-    const environment = runtime => JSON.stringify(environments(runtime).map(r => [r.language || 'java', r.javaVersion ?? r.version ?? null, r.toolchainId ?? null, r.isolated ?? null, r.platform ?? null, r.fingerprint ?? null]));
+    const environment = runtime => JSON.stringify(environments(runtime).map(r => [r.language || 'java', r.javaVersion ?? r.version ?? null, r.toolchainId ?? null, r.isolated ?? null, r.platform ?? null, r.fingerprint ?? null, r.databaseFingerprint ?? null]));
     let notice = '';
     if (before.score === null || after.score === null) notice = '공식 점수가 미확정인 제출이 있어 점수 차이를 계산하지 않습니다.';
     else if (!before.criteriaHash || !after.criteriaHash) notice = '채점 기준 기록이 없어 점수를 직접 비교할 수 없습니다.';
@@ -308,13 +308,13 @@ async function verifySubmission(submission, authority, { toolchains = {}, signal
     else {
       let base = { problem, files, libraries: authority.libraries.filter(l => problem.libraryIds.includes(l.id)), settings: policy, toolchains, signal };
       let grade = judge;
+      try {
       if (external) {
         const { gradingFiles } = require('./external-ide/project-sync.cjs');
         base = { workspace: authority, lesson, problem, settings: policy, toolchains, signal, db: databaseFor(problem),
           files: gradingFiles({ workspace: authority, lesson, problem, sources: files, snapshot }) };
         grade = judgeExternal;
       }
-      try {
         const previous = external ? null : submission.session.progress?.[problem.id]?.attempts?.findLast(attempt =>
           attempt.status === 'finished' && attempt.result?.runtime?.language === policy.language)?.result.runtime;
         // Only the teacher's stored deployment metadata may select a historical runtime.
@@ -331,6 +331,13 @@ async function verifySubmission(submission, authority, { toolchains = {}, signal
           base.toolchains = { ...toolchains, [rootKey]: selected.root, selected: { ...toolchains.selected, [language]: selected, [policy.language]: selected } };
         }
         const expectedEnvironment = !currentCriteria && gradingEnvironments?.[problem.id];
+        const hasDb = ['mysql','mssql'].includes(problem.externalIde?.database?.engine);
+        if (hasDb && !base.db) throw new Error('DB 공식 채점 환경을 먼저 준비하세요.');
+        const {captureDbEvidence} = require('./grading-environment.cjs');
+        if (hasDb && (expectedEnvironment?.database || typeof base.db.evidence === 'function' || (problem.assessmentMode === 'assessment' && gradingEnvironments))) {
+          record.databaseEvidence=await captureDbEvidence(base.db);
+          if (expectedEnvironment?.database && record.databaseEvidence.fingerprint !== expectedEnvironment.database.fingerprint) throw new Error('교사 배포 당시 DB 서버 버전·설정 또는 초기 데이터 정의가 다릅니다.');
+        }
         if (expectedEnvironment?.status === 'unavailable' && problem.assessmentMode === 'assessment') throw new Error('배포 당시 교사 실행 환경 지문이 없습니다. 현재 기준을 확인하여 재채점하세요.');
         if (captureEnvironment) {
           try {
@@ -347,13 +354,18 @@ async function verifySubmission(submission, authority, { toolchains = {}, signal
           const after = await captureEnvironment({workspace:authority,lesson,problem,settings:policy,toolchains:base.toolchains,files:external?base.files:null,cache:environmentCache});
           if (after.fingerprint !== record.environmentEvidence.fingerprint) throw new Error('채점 중 실행 환경 또는 라이브러리가 변경되었습니다.');
         }
+        if (record.databaseEvidence && Number.isFinite(record.score)) {
+          const after = await captureDbEvidence(base.db);
+          if(after.fingerprint !== record.databaseEvidence.fingerprint) throw new Error('채점 중 DB 서버 환경이 변경되었습니다.');
+        }
         const environment = record.result?.runtime;
         if (pin && !environment) { record.score = null; record.error = '교사 배포 기준 실행 환경을 확인할 수 없습니다.'; }
         if (environment) {
           record.runtime = { ...environment, ...(record.environmentEvidence?.fingerprint ? { fingerprint: record.environmentEvidence.fingerprint,
             language: environment.language || record.environmentEvidence.language || policy.language,
             version: environment.version || record.environmentEvidence.version || null } : {}) };
-          if (pin && environment.version !== pin.version) {
+          if (record.databaseEvidence) record.runtime.databaseFingerprint=record.databaseEvidence.fingerprint;
+          if (pin && (environment.version ?? environment.javaVersion) !== pin.version) {
             record.score = null;
             record.error = '실제 실행 환경이 교사 배포 기준과 다릅니다.';
           }

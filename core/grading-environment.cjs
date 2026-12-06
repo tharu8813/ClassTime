@@ -90,14 +90,23 @@ async function captureEnvironment({workspace,lesson,problem,settings,toolchains=
   const evidence={schemaVersion:1,language,external,version,platform:process.platform,arch:process.arch,artifacts};
   return {...evidence,fingerprint:sha(JSON.stringify(evidence))};
 }
-async function captureDeploymentEnvironments(workspace,toolchains,{capture=captureEnvironment}={}){
+const { digest } = require('./db/grading-preflight.cjs');
+async function captureDbEvidence(db) {
+  if (!db || typeof db.evidence !== 'function') throw new Error('DB 서버 실행 환경 기록을 확인할 수 없습니다.');
+  const evidence = await db.evidence();
+  if (!['mysql','mssql'].includes(evidence?.engine) || !evidence.settings || !evidence.definitionHash) throw new Error('DB 환경 증거 형식 오류');
+  return { ...evidence, fingerprint: digest(evidence) };
+}
+async function captureDeploymentEnvironments(workspace,toolchains,{capture=captureEnvironment,databaseFor=()=>null}={}){
   const result={},cache=new Map();
   for(const lesson of workspace.lessons)for(const problem of lesson.problems){
     if(isQuiz(problem)||problem.deferredGrading)continue;
     try{
-      result[problem.id]={status:'recorded',...await capture({workspace,lesson,problem,settings:resolveSettings(workspace,lesson,problem),toolchains,cache})};
+      const evidence=await capture({workspace,lesson,problem,settings:resolveSettings(workspace,lesson,problem),toolchains,cache});
+      const hasDb=['mysql','mssql'].includes(problem.externalIde?.database?.engine);
+      result[problem.id]={status:'recorded',...evidence,...(hasDb?{database:await captureDbEvidence(databaseFor(problem))}:{})};
     }catch(error){result[problem.id]={status:'unavailable',reason:String(error.message).slice(0,500)};}
   }
   return result;
 }
-module.exports={hashFile,captureEnvironment,captureDeploymentEnvironments};
+module.exports={hashFile,captureEnvironment,captureDeploymentEnvironments,captureDbEvidence};
