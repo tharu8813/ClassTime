@@ -18,6 +18,7 @@ const { consolePassed, scoreTests, completeCanceledDetails } = require('../runti
 const { succeeded } = require('../runtime/process-outcome.cjs');
 const { DEFAULT_SETTINGS } = require('../workspace.cjs');
 const { layout } = require('./project-sync.cjs');
+const { bindSessionDatabase } = require('../db/grading-session.cjs');
 
 const BUILD_LIMIT = 180_000, MIN_RUN_LIMIT = 10_000, GUI_RUN_LIMIT = 40_000, CHECK_ROWS = 5000;
 const eclipse = require('./adapters/eclipse.cjs');
@@ -50,6 +51,21 @@ async function writeProject(dir, files, kind) {
  * @param tools    test seam: { javac, java, jdkHome, msbuild, csc, run, packageRoots, visible (GUI on the user's desktop) }
  */
 async function judgeExternal({ workspace, lesson, problem, files, tests, settings, toolchains = {}, db = null, signal, tools = {}, interactiveLaunch = null }) {
+  if (db?.withGradingLease) {
+    try {
+      return await db.withGradingLease(leased => {
+        let bound = files;
+        if (leased.sessionDatabaseName) {
+          try { bound = bindSessionDatabase(files, leased.sessionDatabaseName); }
+          catch (error) { return { passed: false, score: null, infrastructure: true, details: [], error: error.message }; }
+        }
+        return judgeExternal({ workspace, lesson, problem, files: bound, tests, settings, toolchains, db: leased, signal, tools, interactiveLaunch });
+      }, { isolated: !tools.manualRun && !interactiveLaunch });
+    } catch (error) {
+      if (!['DB_BUSY', 'DB_SESSION_JOURNAL'].includes(error.code) || interactiveLaunch) throw error;
+      return { passed: false, score: null, infrastructure: true, details: [], error: error.message };
+    }
+  }
   settings = { ...DEFAULT_SETTINGS, ...settings };
   const { kind, name, teacherPath } = layout(workspace, lesson, problem);
   if (!tools.manualRun && kind === 'visualstudio') {
@@ -59,7 +75,7 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
   }
   const runLimit = Math.max(settings.timeLimitMs, MIN_RUN_LIMIT);
   const isolation = db?.engine === 'mssql' ? 'job' : 'lowintegrity';
-  const environment = { platform: process.platform, isolation, kind, isolated: isolation === 'lowintegrity' };
+  const environment = { platform: process.platform, isolation, kind, isolated: isolation === 'lowintegrity', ...(db?.sessionDatabaseName ? { databaseMode: 'session' } : db ? { databaseMode: 'legacy-named' } : {}) };
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-ext-'));
   try {
     await writeProject(dir, files, kind);
@@ -70,10 +86,14 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
     const needsMain = tests.some(t => t.type === 'console'), needsGui = tests.some(t => t.type === 'gui') || requiredForms.length > 0;
 
     const adapter = kind === 'eclipse' ? eclipse : visualstudio;
-    ({ compilation, launch, guiError } = await adapter.buildProject({
+    const built = await adapter.buildProject({
       workspace, problem, files, settings, toolchains, tools, environment, dir, out, warnings,
       needsMain, needsGui, interactiveLaunch, signal, name, BUILD_LIMIT
-    }));
+    });
+    if (built.dependencyError) return interactiveLaunch
+      ? await interactiveLaunch({ ok: false, cached: false, output: built.dependencyError })
+      : { passed: false, score: null, infrastructure: true, details: [], error: built.dependencyError, runtime: environment };
+    ({ compilation, launch, guiError } = built);
 
     // Reuse the sanitized MSBuild project and keep its temporary folder alive for the
     // entire interactive process. Grading remains a separate, fixed-input path.
