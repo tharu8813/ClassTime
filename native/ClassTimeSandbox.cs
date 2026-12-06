@@ -298,6 +298,15 @@ internal static class ClassTimeSandbox {
         SortedDictionary<string,string> env=new SortedDictionary<string,string>(StringComparer.OrdinalIgnoreCase);
         string system=Environment.GetFolderPath(Environment.SpecialFolder.Windows);
         env["SystemRoot"]=system; env["WINDIR"]=system;
+        // Native Windows clients (including the .NET Framework SQL network
+        // provider) need standard OS identity/path values. Derive them from
+        // Windows, not the caller's environment; profiles and secrets remain
+        // redirected or excluded.
+        env["SystemDrive"]=Path.GetPathRoot(system).TrimEnd('\\');
+        env["ComSpec"]=Path.Combine(system,"System32","cmd.exe");
+        env["OS"]="Windows_NT";
+        env["COMPUTERNAME"]=Environment.MachineName;
+        env["PATHEXT"]=".COM;.EXE;.BAT;.CMD";
         string bin=root==null?null:(language=="java"||language=="c"?Path.Combine(root,"bin"):root);
         env["PATH"]=(bin!=null?bin+";":"")+Path.Combine(system,"System32");
         foreach(string key in new string[]{"TEMP","TMP","USERPROFILE","LOCALAPPDATA","APPDATA","HOME"})env[key]=work;

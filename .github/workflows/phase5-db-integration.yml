@@ -94,6 +94,22 @@ jobs:
         run: node --test tests/db-grading-session.test.cjs
 
       - run: npm ci
+      - name: Refresh disposable LocalDB pipe before GUI grading
+        shell: pwsh
+        run: |
+          $command = Get-Command SqlLocalDB.exe -ErrorAction SilentlyContinue
+          if ($command) { $exe = $command.Source }
+          else {
+            $exe = Get-ChildItem 'C:\Program Files\Microsoft SQL Server' -Filter SqlLocalDB.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+          }
+          if (-not $exe) { throw 'LocalDB executable missing' }
+          & $exe start ClassTimePhase5
+          if ($LASTEXITCODE -ne 0) { throw 'LocalDB restart check failed' }
+          $info = (& $exe info ClassTimePhase5 | Out-String)
+          $pipe = [regex]::Match($info, 'np:\\\\.\\pipe\\LOCALDB#[A-Za-z0-9]+\\tsql\\query', 'IgnoreCase').Value
+          if (-not $pipe) { throw 'Unable to resolve current disposable LocalDB pipe' }
+          if ($pipe -ne $env:CLASSTIME_DB_TEST_GUI_SERVER) { Write-Host 'LocalDB pipe changed; using current instance' }
+          "CLASSTIME_DB_TEST_GUI_SERVER=$pipe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Required real WinForms and LocalDB submission regrade
         timeout-minutes: 10
         env:

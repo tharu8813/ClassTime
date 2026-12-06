@@ -359,6 +359,41 @@ test('Phase 5 real LocalDB WinForms: simultaneous student grading, submission an
   const inspected=await inspectSchema(client,{engine:'mssql',schema});
   assert.equal(inspected.ok,true,JSON.stringify(inspected));
   require('../scripts/build-sandbox.cjs').buildSandbox();
+  // Distinguish a stale pipe, host SQL provider failure and native Job/desktop
+  // connection failure before building and grading four student projects.
+  const { spawnSync } = require('node:child_process');
+  const { runInSandbox } = require('../core/windows-sandbox.cjs');
+  const probeDir = temp(t, 'ct-localdb-probe-');
+  const source = path.join(probeDir, 'Probe.cs'), exe = path.join(probeDir, 'Probe.exe');
+  fs.writeFileSync(source, `using System;
+using System.Data.SqlClient;
+using System.IO.Pipes;
+class Probe {
+ static int Main(string[] args) {
+  string endpoint=args[0];
+  try {
+   using(var c=new SqlConnection("Data Source="+endpoint+";Initial Catalog=master;Integrated Security=True;Pooling=False;Connect Timeout=5")){
+    c.Open();using(var cmd=new SqlCommand("SELECT 1",c)){if(Convert.ToInt32(cmd.ExecuteScalar())!=1)return 2;}
+   }
+   Console.WriteLine("SQL probe passed");return 0;
+  } catch(SqlException ex) {
+   Console.WriteLine("SQL probe failed: number="+ex.Number+" state="+ex.State+" "+ex.Message);
+   try { using(var p=new NamedPipeClientStream(".",endpoint.Substring("np:\\\\.\\pipe\\".Length),PipeDirection.InOut)){p.Connect(1000);Console.WriteLine("Raw named pipe reachable");} }
+   catch(Exception pipeError){Console.WriteLine("Raw named pipe failed: "+pipeError.GetType().Name+" "+pipeError.Message);}
+   return 1;
+  }
+ }
+}`, 'utf8');
+  const csc=path.join(process.env.SystemRoot||'C:\\Windows','Microsoft.NET','Framework64','v4.0.30319','csc.exe');
+  const built=spawnSync(csc,['/nologo','/target:exe','/r:System.Data.dll','/out:'+exe,source],{windowsHide:true,encoding:'utf8',timeout:30000});
+  assert.equal(built.status,0,built.error?.message||built.stderr||built.stdout);
+  const hostProbe=spawnSync(exe,[guiServer],{windowsHide:true,encoding:'utf8',timeout:15000});
+  assert.equal(hostProbe.status,0,'Trusted host LocalDB probe: '+(hostProbe.error?.message||hostProbe.stdout||hostProbe.stderr));
+  const sandboxProbe=await runInSandbox({binary:exe,args:[guiServer],cwd:probeDir,input:'',limit:15000,roots:[],language:'native',isolation:'job',desktop:true,helper,memoryMb:768});
+  assert.equal(sandboxProbe.exitCode,0,'Native Job + private desktop LocalDB probe: '+JSON.stringify(sandboxProbe));
+  assert.equal(sandboxProbe.isolation,'job');
+  assert.equal(sandboxProbe.isolationConfirmed,true);
+  console.log('[LocalDB WinForms] trusted host and native Job/desktop SQL probes passed');
   const service=createDbService({userData:temp(t,'ct-phase5-gui-session-'),client,dialog:{showMessageBox:async()=>assert.fail('isolated grading must not request named DB replacement')}});
   const code=`using System;
 using System.Data.SqlClient;
@@ -368,7 +403,7 @@ namespace SessionForms {
   readonly TextBox input=new TextBox { Name="txtName" };
   readonly Button add=new Button { Name="btnAdd",Text="등록",Top=35 };
   readonly Label status=new Label { Name="lblCount",Top=75,AutoSize=true };
-  const string Db=@"Data Source=${guiServer};Initial Catalog=${SESSION_DB};Integrated Security=True;Pooling=False";
+  const string Db=@"Data Source=${guiServer};Initial Catalog=${SESSION_DB};Integrated Security=True;Pooling=False;Connect Timeout=5";
   public Form1(){
    Controls.Add(input);Controls.Add(add);Controls.Add(status);
    Load+=(s,e)=>RefreshCount();
