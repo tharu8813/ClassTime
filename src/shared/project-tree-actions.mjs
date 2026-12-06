@@ -30,30 +30,73 @@ export function projectFileKinds(language, forms = false) {
     ['Properties', '.properties', 'config', 'file'], ['YAML', '.yaml', 'config', 'file'],
     ['기타 파일', '', 'NewFile', 'file']].filter(Boolean).map(([label, ext, name, kind]) => ({ label, ext, name, kind }));
 }
-export function chooseProjectFile(language, forms) {
+export function chooseProjectFile(language, forms, { folder = '', create } = {}) {
   return new Promise(resolve => {
     const previous = document.activeElement;
-    const dialog = createDialog('app-settings-dialog add-problem-dialog', { label: '새 파일' });
-    const form = el('form', 'add-problem-form'); form.method = 'dialog';
-    const select = el('select', 'field-input'); select.size = 7; select.setAttribute('aria-label', '파일 종류');
+    const dialog = createDialog('app-settings-dialog add-problem-dialog new-project-file-dialog', { label: '새 파일' });
+    const form = el('form', 'add-problem-form new-project-file-form'); form.method = 'dialog';
+    const head = el('header', 'add-problem-head');
+    head.append(el('h2', '', '새 파일'), el('p', 'small-muted', '파일 종류와 이름을 지정하세요.'));
     const kinds = projectFileKinds(language, forms);
+    const select = el('select', 'field-input'); select.setAttribute('aria-label', '파일 종류');
+    select.size = Math.min(7, kinds.length);
     kinds.forEach((kind, i) => { const opt = el('option', '', kind.label + (kind.ext ? ' (' + kind.ext + ')' : '')); opt.value = String(i); select.append(opt); });
     select.value = '0';
     const name = el('input', 'field-input'); name.setAttribute('aria-label', '파일 이름'); name.maxLength = 240; name.spellcheck = false;
-    const resetName = () => { const k = kinds[Number(select.value)]; name.value = k.name + k.ext; };
-    resetName(); select.addEventListener('change', resetName);
+    const nameField = el('label', 'field'); nameField.append(el('span', 'field-label', '파일 이름'), name);
+    const typeField = el('label', 'field'); typeField.append(el('span', 'field-label', '파일 종류'), select);
+    const location = el('div', 'new-project-file-location');
+    location.append(svgIcon('folderOpen'), el('span', 'small-muted', '생성 위치'), el('strong', '', folder || '프로젝트 루트'));
+    const preview = el('div', 'new-project-file-preview'), previewPath = el('strong'), previewIcon = el('span', 'new-project-file-icon');
+    const hint = el('p', 'small-muted'), error = el('p', 'field-warning');
+    error.setAttribute('role', 'alert'); error.hidden = true;
+    preview.setAttribute('role', 'status');
+    preview.append(previewIcon, previewPath);
     const footer = el('footer', 'row-buttons add-problem-foot');
-    const add = el('button', 'button primary', '추가'); add.type = 'submit';
+    const add = el('button', 'button primary', '파일 생성'); add.type = 'submit';
     const cancel = el('button', 'button subtle', '취소'); cancel.type = 'button';
     footer.append(cancel, add);
-    form.append(el('h2', '', '새 파일'), el('p', 'small-muted', '파일 종류와 이름을 선택하세요. 탐색기에서 이름을 확정할 수 있습니다.'), select, name, footer);
-    let done = false;
+    let done = false, busy = false;
+    const choice = () => kinds[Number(select.value)] || kinds[0];
+    const fileName = () => { const value = name.value.trim(), k = choice(); return value && k.ext && !extensionOf(value) ? value + k.ext : value; };
+    const update = () => {
+      const k = choice(), value = fileName();
+      previewPath.textContent = value ? (folder ? folder + '/' : '') + value : '파일 이름을 입력하세요.';
+      previewIcon.replaceChildren(fileIcon(value || k.name + k.ext));
+      hint.textContent = k.kind === 'form' ? '화면 폼과 Designer.cs, resx 파일이 함께 생성됩니다.' : k.kind === 'class' ? '클래스 기본 코드가 자동으로 생성됩니다.' : k.ext ? '확장자를 생략하면 ' + k.ext + '가 자동으로 추가됩니다.' : '원하는 확장자를 직접 입력할 수 있습니다.';
+      error.hidden = true;
+      add.disabled = busy || !value;
+    };
+    const resetName = () => { const k = choice(); name.value = k.name + k.ext; update(); };
+    resetName();
+    select.addEventListener('change', resetName); name.addEventListener('input', update);
     const finish = value => { if (done) return; done = true; closeDialog(dialog, previous); resolve(value); };
-    form.addEventListener('submit', event => { event.preventDefault(); const k = kinds[Number(select.value)]; const value = name.value.trim(); if (!value) { name.focus(); return; } finish({ ...k, initial: k.ext && !extensionOf(value) ? value + k.ext : value }); });
-    cancel.addEventListener('click', () => finish(null));
-    dialog.addEventListener('cancel', event => { event.preventDefault(); finish(null); });
+    form.addEventListener('submit', async event => {
+      event.preventDefault(); if (busy || done) return;
+      const k = choice(), value = fileName();
+      if (!value) { name.focus(); return; }
+      busy = true; add.disabled = cancel.disabled = select.disabled = name.disabled = true; error.hidden = true;
+      try {
+        if (k.ext && extensionOf(value).toLowerCase() !== k.ext.toLowerCase() &&
+            !await confirmAction('파일 확장명을 변경할까요?', '변경', { detail: '파일 형식과 실행 결과에 영향을 줄 수 있습니다.', warning: true })) return;
+        const result = { ...k, initial: value };
+        if (create && await create(result) === false) return;
+        finish(result);
+      } catch (cause) {
+        error.textContent = cause?.message || String(cause); error.hidden = false;
+      } finally {
+        busy = false;
+        if (!done) { add.disabled = !fileName(); cancel.disabled = select.disabled = name.disabled = false; name.focus(); }
+      }
+    });
+    cancel.addEventListener('click', () => { if (!busy) finish(null); });
+    dialog.addEventListener('cancel', event => { event.preventDefault(); if (!busy) finish(null); });
     dialog.addEventListener('close', () => finish(null));
-    dialog.append(form); document.body.append(dialog); dialog.showModal(); select.focus();
+    const fields = el('div', 'new-project-file-fields'), details = el('div', 'new-project-file-details');
+    details.append(nameField, hint, location, preview, error);
+    fields.append(typeField, details);
+    form.append(head, fields, footer);
+    dialog.append(form); document.body.append(dialog); dialog.showModal(); name.focus(); name.setSelectionRange?.(...nameSelection(name.value));
   });
 }
 
@@ -154,8 +197,15 @@ export function attachTreeActions(host, { language, operations, containers, reve
   }
   async function create(path, folder) {
     closeMenu();
-    const kind = folder ? { kind: 'folder', initial: language === 'java' ? 'newpackage' : 'NewFolder' } : await chooseProjectFile(language, operations.forms);
-    if (!kind || !host.isConnected) return;
+    if (!folder) {
+      await chooseProjectFile(language, operations.forms, { folder: path, create: async kind => {
+        if (!host.isConnected || !containers.has(path)) throw new Error('프로젝트가 변경되었습니다. 다시 시도하세요.');
+        return operations.create(path, kind, kind.initial);
+      } });
+      return;
+    }
+    const kind = { kind: 'folder', initial: language === 'java' ? 'newpackage' : 'NewFolder' };
+    if (!host.isConnected) return;
     revealFolder(path);
     const parent = containers.get(path); if (!parent) return;
     const row = el('div', 'project-pending-row'), label = el('span', 'project-file-name', kind.initial);
