@@ -20,21 +20,21 @@ async function readRegularFile(filename, maxBytes) {
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1) throw new Error('파일 크기 제한 오류');
   const first = await fs.lstat(filename);
   if (!first.isFile() || first.isSymbolicLink()) throw new Error('일반 파일을 선택하세요.');
-  if (first.size > maxBytes) throw new Error('파일 크기 제한을 초과합니다.');
+  if (first.size > maxBytes) throw new Error('파일 크기 제한 초과: 허용된 크기를 초과합니다.');
   const flags = constants.O_RDONLY | (process.platform === 'win32' ? 0 : (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0));
   const handle = await fs.open(filename, flags);
   try {
     const opened = await handle.stat(), current = await fs.lstat(filename);
     if (!opened.isFile() || !current.isFile() || current.isSymbolicLink() || !sameObject(first, opened) || !sameObject(opened, current))
       throw new Error('파일이 바뀌었습니다. 다시 선택하세요.');
-    if (opened.size > maxBytes) throw new Error('파일 크기 제한을 초과합니다.');
+    if (opened.size > maxBytes) throw new Error('파일 크기 제한 초과: 허용된 크기를 초과합니다.');
     const chunks = []; let size = 0;
     for (;;) {
       const chunk = Buffer.allocUnsafe(Math.min(65536, maxBytes - size + 1));
       const { bytesRead } = await handle.read(chunk, 0, chunk.length, null);
       if (!bytesRead) break;
       size += bytesRead;
-      if (size > maxBytes) throw new Error('파일 크기 제한을 초과합니다.');
+      if (size > maxBytes) throw new Error('파일 크기 제한 초과: 허용된 크기를 초과합니다.');
       chunks.push(chunk.subarray(0, bytesRead));
     }
     const after = await handle.stat();

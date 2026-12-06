@@ -50,6 +50,8 @@ internal static class ClassTimeSandbox {
     [StructLayout(LayoutKind.Sequential)] struct Accounting { public long userTime, kernelTime, periodUser, periodKernel; public uint pageFaults, totalProcesses, activeProcesses, terminatedProcesses; }
     [DllImport("userenv.dll",CharSet=CharSet.Unicode)] static extern int CreateAppContainerProfile(string name,string display,string description,IntPtr capabilities,uint count,out IntPtr sid);
     [DllImport("userenv.dll",CharSet=CharSet.Unicode)] static extern int DeleteAppContainerProfile(string name);
+    [DllImport("userenv.dll",CharSet=CharSet.Unicode)] static extern int DeriveAppContainerSidFromAppContainerName(string name,out IntPtr sid);
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern uint QueryDosDevice(string name,StringBuilder target,int max);
     [DllImport("advapi32.dll")] static extern IntPtr FreeSid(IntPtr sid);
     [DllImport("kernel32.dll",SetLastError=true)] static extern bool InitializeProcThreadAttributeList(IntPtr list,int count,int flags,ref IntPtr size);
     [DllImport("kernel32.dll",SetLastError=true)] static extern bool UpdateProcThreadAttribute(IntPtr list,uint flags,IntPtr attribute,IntPtr value,IntPtr size,IntPtr previous,IntPtr returned);
@@ -117,14 +119,142 @@ internal static class ClassTimeSandbox {
         } catch {}
         return false;
     }
-    static string MapDrive(string target) {
+
+    // An exclusive, durable write-ahead log lives outside the AppContainer's work directory.
+    // A record is flushed BEFORE the corresponding Windows resource is created or modified.
+    const string RecoveryFile="recovery.jsonl";
+    static string CurrentUser() { using(WindowsIdentity user=WindowsIdentity.GetCurrent())return user.User.Value; }
+    static int CurrentSession() { using(System.Diagnostics.Process p=System.Diagnostics.Process.GetCurrentProcess())return p.SessionId; }
+    static bool IsReparse(string path) { return (File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0; }
+    static bool IsJournalDirectory(string directory) {
+        string parent=Path.GetDirectoryName(Path.GetFullPath(directory));
+        return string.Equals(parent.TrimEnd('\\'),Path.GetFullPath(Path.GetTempPath()).TrimEnd('\\'),StringComparison.OrdinalIgnoreCase)
+            && System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(directory),@"^ct-host-[A-Za-z0-9]{6,32}$")
+            && Directory.Exists(directory)&&!IsReparse(directory);
+    }
+    static void Record(FileStream journal,object item) {
+        byte[] data=Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(item)+"\n");
+        if(journal.Length+data.Length>65536)throw new Exception("Sandbox recovery record too large");
+        journal.Seek(0,SeekOrigin.End);journal.Write(data,0,data.Length);journal.Flush(true);
+    }
+    static string RecoveryPath(string value) {
+        if(string.IsNullOrEmpty(value)||!System.Text.RegularExpressions.Regex.IsMatch(value,@"^[A-Za-z]:\\")
+            ||value.Substring(2).Contains(":")||Path.GetFullPath(value)!=value||value.Length<=3)
+            throw new Exception("Invalid sandbox recovery path");
+        return value;
+    }
+    static bool ExistingOrdinaryDirectory(string folder) {
+        try {
+            FileAttributes attr=File.GetAttributes(folder);
+            if((attr&FileAttributes.Directory)==0||(attr&FileAttributes.ReparsePoint)!=0)
+                throw new Exception("Unsafe sandbox recovery directory");
+            // Do not traverse a reparse point substituted for any ancestor.
+            for(DirectoryInfo p=Directory.GetParent(folder);p!=null;p=p.Parent)
+                if((p.Attributes&FileAttributes.ReparsePoint)!=0)throw new Exception("Unsafe sandbox recovery ancestor");
+            return true;
+        } catch(DirectoryNotFoundException) { return false; }
+        catch(FileNotFoundException) { return false; }
+    }
+    static string DeviceTarget(string drive) {
+        StringBuilder buffer=new StringBuilder(32768);
+        if(QueryDosDevice(drive,buffer,buffer.Capacity)==0) {
+            int error=Marshal.GetLastWin32Error();if(error==2)return null;throw new Win32Exception(error);
+        }
+        return buffer.ToString().Split('\0')[0];
+    }
+    static void RemoveDrive(string drive,string folder) {
+        string target=@"\??\"+folder;
+        // Never remove a different/reassigned mapping.
+        if(string.Equals(DeviceTarget(drive),target,StringComparison.OrdinalIgnoreCase))
+            Check(DefineDosDevice(15,drive,target));
+    }
+    static bool ReplayJournal(FileStream stream) {
+        if(stream.Length>65536)throw new Exception("Sandbox recovery record too large");
+        stream.Position=0;
+        string data;using(StreamReader reader=new StreamReader(stream,Encoding.UTF8,false,4096,true))data=reader.ReadToEnd();
+        string[] lines=data.Split('\n');
+        // Ignore only a trailing incomplete record: no resource operation follows an unflushed record.
+        if(lines.Length==1)return true;
+        var serializer=new JavaScriptSerializer();
+        var header=serializer.Deserialize<Dictionary<string,object>>(lines[0]);
+        string profile=Text(header,"profile",null);
+        if(Text(header,"kind",null)!="header"||Number(header,"version",0)!=1||
+            !System.Text.RegularExpressions.Regex.IsMatch(profile??"",@"^ClassTime\.Run\.[0-9a-f]{32}$"))
+            throw new Exception("Invalid sandbox recovery header");
+        if(Text(header,"user",null)!=CurrentUser()||Number(header,"session",-1)!=CurrentSession())return false;
+        string work=RecoveryPath(Text(header,"work",null));
+        var allowed=new HashSet<string>(StringComparer.OrdinalIgnoreCase);allowed.Add(work);
+        object raw;if(!header.TryGetValue("roots",out raw)||!(raw is ArrayList))throw new Exception("Invalid sandbox recovery roots");
+        foreach(object entry in (ArrayList)raw)allowed.Add(RecoveryPath((string)entry));
+        var entries=new List<Dictionary<string,object>>();
+        for(int i=1;i<lines.Length-1;i++){
+            var item=serializer.Deserialize<Dictionary<string,object>>(lines[i]);
+            string kind=Text(item,"kind",null),folder=RecoveryPath(Text(item,"path",null));
+            if(!allowed.Contains(folder)||!(kind=="drive"||kind=="grant"))throw new Exception("Invalid sandbox recovery entry");
+            if(kind=="drive"&&!System.Text.RegularExpressions.Regex.IsMatch(Text(item,"drive",""),@"^[D-Z]:$"))
+                throw new Exception("Invalid sandbox recovery drive");
+            if(kind=="grant"&&Text(item,"rights",null)!=(string.Equals(work,folder,StringComparison.OrdinalIgnoreCase)?"write":"read"))
+                throw new Exception("Invalid sandbox recovery permission");
+            entries.Add(item);
+        }
+        IntPtr derived=IntPtr.Zero;
+        try{
+            int code=DeriveAppContainerSidFromAppContainerName(profile,out derived);
+            if(code<0)Marshal.ThrowExceptionForHR(code);
+            SecurityIdentifier identity=new SecurityIdentifier(derived);
+            // Remove only the ACE for this unique ClassTime AppContainer SID, never reset a DACL.
+            foreach(var item in entries)if(Text(item,"kind",null)=="grant"){
+                string folder=Text(item,"path",null);
+                if(ExistingOrdinaryDirectory(folder))Grant(folder,identity,Text(item,"rights",null)=="write"?FileSystemRights.FullControl:FileSystemRights.ReadAndExecute,true);
+            }
+            foreach(var item in entries)if(Text(item,"kind",null)=="drive")RemoveDrive(Text(item,"drive",null),Text(item,"path",null));
+            code=DeleteAppContainerProfile(profile);if(code<0)Marshal.ThrowExceptionForHR(code);
+            return true;
+        }finally{if(derived!=IntPtr.Zero)FreeSid(derived);}
+    }
+    // The caller holds the same mutex as drive allocation and normal journal deletion.
+    static int RecoverAbandonedLocked() {
+        int failed=0;
+        foreach(string directory in Directory.GetDirectories(Path.GetTempPath(),"ct-host-*",SearchOption.TopDirectoryOnly)){
+            try{
+                if(!IsJournalDirectory(directory))continue;
+                string filename=Path.Combine(directory,RecoveryFile);
+                if(!File.Exists(filename))continue;
+                if(IsReparse(filename))throw new Exception("Unsafe sandbox recovery record");
+                bool recovered=false;
+                try{
+                    using(FileStream stream=new FileStream(filename,FileMode.Open,FileAccess.ReadWrite,FileShare.None))
+                        recovered=ReplayJournal(stream);
+                }catch(IOException error){
+                    int win32=Marshal.GetHRForException(error)&0xffff;
+                    if(win32==32||win32==33)continue; // active helper owns its log
+                    if(win32==2||win32==3)continue;
+                    throw;
+                }
+                if(recovered)File.Delete(filename);
+            }catch(Exception){failed++;}
+        }
+        return failed;
+    }
+    static void LockDrive(Mutex mutex){try{mutex.WaitOne();}catch(AbandonedMutexException){}}
+    static int RecoverAbandoned(){
+        using(Mutex mutex=new Mutex(false,@"Local\ClassTimeDriveMapping")){
+            LockDrive(mutex);
+            try{return RecoverAbandonedLocked();}finally{mutex.ReleaseMutex();}
+        }
+    }
+
+    static string MapDrive(string target,FileStream journal) {
         using(Mutex mutex=new Mutex(false,@"Local\ClassTimeDriveMapping")) {
             try{mutex.WaitOne();}catch(AbandonedMutexException){}
             try {
+                if(RecoverAbandonedLocked()!=0)throw new Exception("Previous sandbox recovery is incomplete");
                 foreach(char letter in "ZYXWVUTSRQPONMLKJIHGFED") {
-                    string drive=letter+":";bool used=false;
-                    foreach(DriveInfo existing in DriveInfo.GetDrives())if(existing.Name.StartsWith(drive,StringComparison.OrdinalIgnoreCase))used=true;
-                    if(!used){Check(DefineDosDevice(9,drive,@"\??\"+target));return drive;}
+                    string drive=letter+":";
+                    if(DeviceTarget(drive)==null){
+                        Record(journal,new {kind="drive",drive=drive,path=target});
+                        Check(DefineDosDevice(9,drive,@"\??\"+target));return drive;
+                    }
                 }
                 throw new Exception("No temporary drive available for protected execution");
             } finally {mutex.ReleaseMutex();}
@@ -214,7 +344,7 @@ internal static class ClassTimeSandbox {
         IntPtr sid=IntPtr.Zero,lowToken=IntPtr.Zero,lowSid=IntPtr.Zero,attrs=IntPtr.Zero,capsMemory=IntPtr.Zero,handlesMemory=IntPtr.Zero,envMemory=IntPtr.Zero,job=IntPtr.Zero;
         IntPtr ownerHandle=IntPtr.Zero;
         ProcessInfo process=new ProcessInfo(); SecurityIdentifier identity=null; bool workGranted=false,assigned=false;
-        List<string> granted=new List<string>(), drives=new List<string>(), driveTargets=new List<string>();
+        FileStream journal=null;string journalPath=null;
         try {
             long ownerPid=Number(request,"ownerPid",0);
             if(ownerPid<=0||ownerPid>uint.MaxValue)throw new Exception("Missing sandbox owner process");
@@ -223,17 +353,23 @@ internal static class ClassTimeSandbox {
             Aliases aliases=new Aliases();
             string workDrive=cwd.TrimEnd('\\'), primaryRoot=roots.Count>0?roots[0]+"\\":null;
             if(container) {
+                // The metadata directory must be a freshly created host-only ct-host folder.
+                string metadata=Path.GetDirectoryName(Path.GetFullPath(statusFile));
+                if(!IsJournalDirectory(metadata))throw new Exception("Invalid sandbox metadata directory");
+                journalPath=Path.Combine(metadata,RecoveryFile);
+                journal=new FileStream(journalPath,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None);
+                Record(journal,new {kind="header",version=1,profile=profileName,user=CurrentUser(),session=CurrentSession(),work=cwd,roots=roots});
                 int code=CreateAppContainerProfile(profileName,profileName,"ClassTime isolated execution",IntPtr.Zero,0,out sid);
                 if(code<0)Marshal.ThrowExceptionForHR(code);
                 identity=new SecurityIdentifier(sid);
-                workDrive=MapDrive(cwd);drives.Add(workDrive);driveTargets.Add(cwd);aliases.Add(cwd,workDrive);
+                workDrive=MapDrive(cwd,journal);aliases.Add(cwd,workDrive);
                 primaryRoot=null;
                 foreach(string root in roots) {
-                    string drive=MapDrive(root);drives.Add(drive);driveTargets.Add(root);aliases.Add(root,drive);
+                    string drive=MapDrive(root,journal);aliases.Add(root,drive);
                     if(primaryRoot==null)primaryRoot=drive+"\\";
-                    if(!AppContainersCanRead(root)){Grant(root,identity,FileSystemRights.ReadAndExecute,false);granted.Add(root);}
+                    if(!AppContainersCanRead(root)){Record(journal,new {kind="grant",path=root,rights="read"});Grant(root,identity,FileSystemRights.ReadAndExecute,false);}
                 }
-                Grant(cwd,identity,FileSystemRights.FullControl,false);workGranted=true;LowIntegrity(cwd);
+                Record(journal,new {kind="grant",path=cwd,rights="write"});Grant(cwd,identity,FileSystemRights.FullControl,false);LowIntegrity(cwd);
                 // GetTempPath() of an AppContainer process is %LOCALAPPDATA%\Packages\<container>\AC\Temp, and
                 // LOCALAPPDATA is the work folder here, so that folder must exist inside it. GCC (cc1/as/ld) and
                 // other native tools ask Windows for their temp folder instead of reading TEMP. Created through the
@@ -332,19 +468,28 @@ internal static class ClassTimeSandbox {
             if(process.thread!=IntPtr.Zero)CloseHandle(process.thread);if(process.process!=IntPtr.Zero)CloseHandle(process.process);
             if(attrs!=IntPtr.Zero){DeleteProcThreadAttributeList(attrs);Marshal.FreeHGlobal(attrs);}
             if(capsMemory!=IntPtr.Zero)Marshal.FreeHGlobal(capsMemory);if(handlesMemory!=IntPtr.Zero)Marshal.FreeHGlobal(handlesMemory);if(envMemory!=IntPtr.Zero)Marshal.FreeHGlobal(envMemory);
-            if(identity!=null){
-                try{if(workGranted)Grant(cwd,identity,FileSystemRights.FullControl,true);}catch{}
-                foreach(string root in granted){try{Grant(root,identity,FileSystemRights.ReadAndExecute,true);}catch{}}
-            }
             if(containerTemp!=null){ // before the drive letter goes away
                 try{Directory.Delete(containerTemp,true);}catch{}
                 try{string packages=Path.GetDirectoryName(containerTemp);if(Directory.GetFileSystemEntries(packages).Length==0)Directory.Delete(packages);}catch{}
             }
-            for(int i=0;i<drives.Count;i++)DefineDosDevice(15,drives[i],@"\??\"+driveTargets[i]);
-            if(sid!=IntPtr.Zero)FreeSid(sid);DeleteAppContainerProfile(profileName);
+            if(sid!=IntPtr.Zero)FreeSid(sid);
+            if(journal!=null){
+                using(Mutex mutex=new Mutex(false,@"Local\ClassTimeDriveMapping")){
+                    LockDrive(mutex);
+                    try{
+                        bool recovered;
+                        try{recovered=ReplayJournal(journal);}finally{journal.Dispose();}
+                        if(!recovered)throw new Exception("Sandbox recovery requires its original user/session");
+                        File.Delete(journalPath);
+                    }finally{mutex.ReleaseMutex();}
+                }
+            }
         }
     }
     public static int Main(string[] args) {
+        if(args.Length==1&&args[0]=="--recover"){
+            try{return RecoverAbandoned()==0?0:125;}catch(Exception){return 125;}
+        }
         if(args.Length!=2)return 125;
         try { var request=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(File.ReadAllText(args[0]));return Execute(request,args[1]); }
         catch(Exception error){File.WriteAllText(args[1],new JavaScriptSerializer().Serialize(new { created=false, error=error.Message }),Encoding.UTF8);return 125;}

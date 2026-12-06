@@ -88,6 +88,14 @@
 - Windows 실제 소유자 종료 테스트 및 링크/경로·파일 크기 회귀 테스트를 추가했다. 이번 CI는 확인 전이다.
 - 동시 악성 로컬 프로세스가 경로를 교체하는 TOCTOU까지 방지하는 핸들 상대 경로 API는 미구현이다. 도우미 자체 강제 종료 시 남은 AppContainer 프로필/ACL/드라이브 매핑의 복구, AI CLI 독립 자식 종료 및 임시 폴더 재수집, DB 비정상 종료 계정 복구, 실제 설치본 테스트가 남아 있다. 사용자 문서·복구 데이터를 무차별 삭제하지 않는다.
 
+## 8차 보안 강화: AppContainer 잔여 자원 복구
+
+- 7차 Ubuntu CI 실패 원인: 크기 제한 오류 문구가 기존 대량 제출 가져오기 회귀 테스트와 달랐다. 기존 '크기 제한 초과' 구절을 유지하도록 수정했다. Windows 결과는 이 작업 시작 시 검사 중이었다.
+- AppContainer 프로필 생성, 임시 DOS 드라이브 매핑, 고유 SID 파일 권한 부여 전에 호스트 메타데이터 폴더의 배타적 복구 로그에 기록하고 디스크에 flush한다. 실행 중인 도우미의 로그는 파일 잠금으로 건너뛴다.
+- 앱 시작·다음 드라이브 할당 전 및 비정상 도우미 종료 후 복구를 시도한다. 원래 Windows 사용자/세션, 프로필 이름, 기록된 경로와 권한 범위를 검증한다. 기존 DACL 전체를 덮어쓰지 않고 고유 AppContainer SID의 ACE만 제거하며, 현재 정확히 일치하는 임시 드라이브 매핑만 제거한다. 실패한 기록을 삭제하지 않는다.
+- Windows API 근거: https://learn.microsoft.com/en-us/windows/win32/api/userenv/nf-userenv-deriveappcontainersidfromappcontainername , https://learn.microsoft.com/en-us/windows/win32/api/userenv/nf-userenv-deleteappcontainerprofile , https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-definedosdevicew .
+- 복구는 새 버전의 기록이 있는 AppContainer 실행만 대상으로 한다. 오래된 기록 없는 자원, 다른 Windows 세션, Low Integrity 라벨, 사용자 작업 폴더/임시 작업 디렉터리의 재귀 삭제, 동일 OS 계정의 악성 프로세스에 의한 기록 변경 및 파일 경로 경쟁은 자동 복구 범위가 아니다. 정상 종료 시 정리 실패는 실행 오류로 처리한다. 실제 Windows 강제 종료 테스트 및 새 CI 확인 전이다.
+
 ## 완료 판정
 
 이번 변경은 안전한 기본 정책과 경계의 첫 구현이다. 실제 Windows 테스트 결과와 남은 격리/DB/IPC 감사를 확인하기 전에는 1단계 전체 완료로 표시하지 않는다.

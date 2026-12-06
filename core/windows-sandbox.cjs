@@ -66,8 +66,18 @@ async function readStatus(files) {
   try { return JSON.parse((await require('./file-security.cjs').readRegularFile(files.status, 65536)).toString('utf8').replace(/^﻿/, '')); }
   catch { throw new Error('실행 격리 도우미가 정상 종료되지 않았습니다.'); }
 }
-async function cleanup(files) {
+async function recoverSandbox(helper) {
+  if (process.platform !== 'win32' || !helper || !fsSync.existsSync(helper)) return;
+  const result = await withSandboxHelper(helper, () => require('./multi-runner.cjs').runBinary(helper, ['--recover'], os.tmpdir(), '', 30_000));
+  if (result.exitCode !== 0 || result.error || result.timedOut) throw new Error('이전 Windows 격리 자원을 복구하지 못했습니다. 실행 도우미 또는 임시 폴더를 확인하세요.');
+}
+async function cleanup(files, helper) {
   if (!path.resolve(files.metadata).startsWith(path.resolve(os.tmpdir()) + path.sep)) throw new Error('실행 메타데이터 경로 오류');
+  const journal = path.join(files.metadata, 'recovery.jsonl');
+  if (fsSync.existsSync(journal)) {
+    await recoverSandbox(helper);
+    if (fsSync.existsSync(journal)) throw new Error('격리 복구 기록을 보존했습니다. 자원 정리를 확인할 수 없습니다.');
+  }
   await fs.rm(files.metadata, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 });
 }
 function translate(status, base = {}, requested = 'appcontainer') {
@@ -89,7 +99,7 @@ async function runInSandbox({ binary, args, cwd, input, limit, signal, jdk, root
     return translate(await readStatus(files), result, isolation ?? 'appcontainer');
   } finally {
     signal?.removeEventListener('abort', abort);
-    await cleanup(files);
+    await cleanup(files, helper);
   }
 }
 
@@ -112,10 +122,10 @@ async function spawnInSandbox({ binary, args, cwd, roots, language, cpuTimeMs = 
     child.on('close', async code => {
       try { resolve(translate(await readStatus(files), { helperExitCode: code }, isolation)); }
       catch (error) { resolve({ exitCode: -1, error: spawnError || error.message }); }
-      finally { await cleanup(files).catch(() => {}); }
+      finally { await cleanup(files, helper).catch(() => {}); }
     });
   });
   return { stdin: child.stdin, stdout: child.stdout, stderr: child.stderr, stop, result };
 }
 
-module.exports = { sandboxJdk, runInSandbox, spawnInSandbox, inStore };
+module.exports = { sandboxJdk, runInSandbox, spawnInSandbox, inStore, recoverSandbox };
