@@ -30,10 +30,12 @@ async function assertDedicatedServer(admin,publicClient){
   if(!result?.ok||!Array.isArray(set?.rows)||set.truncated||!set.rows.some(row=>row[0]==='mysql')||
       set.rows.some(row=>row.length!==1||!SYSTEM.has(row[0])))
     throw Error('공식 DB 채점은 개인/기존 수업 DB가 없는 전용 MySQL 서버에서만 지원합니다. 기존 DB는 삭제하지 않습니다.');
-  const policy=await admin.query('mysql',{sql:'SELECT @@GLOBAL.local_infile, @@GLOBAL.skip_grant_tables'});
+  // TCP is disabled by MySQL in skip-grant-tables mode; the public-password
+  // denial above separately confirms that authentication is enforced.
+  const policy=await admin.query('mysql',{sql:'SELECT @@GLOBAL.local_infile, @@GLOBAL.skip_networking'});
   const flags=policy?.results?.[0]?.rows?.[0];
   if(!policy?.ok||!flags||flags.length!==2||flags.some(v=>String(v)!=='0'))
-    throw Error('전용 MySQL 서버에서 local_infile 및 skip_grant_tables를 끄세요.');
+    throw Error('전용 MySQL 서버에서 local_infile을 끄고 인증이 활성화된 TCP 연결을 사용하세요.');
 }
 async function withOfficialMysql(problem,task,{env=process.env,makeClient=createDbClient,makeName=()=> 'ct_grade_'+randomBytes(16).toString('hex')}={}){
   const config=mysqlGradingConfig(env),definition=problem?.externalIde?.database;

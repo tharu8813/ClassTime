@@ -11,7 +11,10 @@ const busy = new Set();
 const RIGHTS = ['SELECT','INSERT','UPDATE','DELETE','CREATE','ALTER','DROP','INDEX','REFERENCES','CREATE VIEW','SHOW VIEW'];
 const HOST = '127.0.0.1';
 function requireOk(result, step) {
-  if (!result?.ok) throw new Error('MySQL 제한 계정 ' + step + ' 실패. DB 관리자 설정을 확인하세요.');
+  if (!result?.ok) {
+    const number = Number.isInteger(result?.error?.number) ? ' (MySQL 오류 ' + result.error.number + ')' : '';
+    throw new Error('MySQL 제한 계정 ' + step + ' 실패. DB 관리자 설정을 확인하세요.' + number);
+  }
   return result;
 }
 function identity(database) {
@@ -25,7 +28,10 @@ function grantDatabase(database, partial) {
 const password = () => 'Ct!9' + randomBytes(24).toString('hex');
 async function policy(admin, database, registry = legacyRegistry) {
   assertProblemDatabase('mysql', database);
-  const result = requireOk(await admin.query('mysql', { sql: "SELECT @@GLOBAL.partial_revokes, COALESCE(@@GLOBAL.mandatory_roles, ''), @@GLOBAL.skip_grant_tables, @@GLOBAL.lower_case_table_names" }), '서버 설정 확인');
+  // skip-grant-tables is a startup option, not a SQL system variable. MySQL
+  // disables TCP networking in that mode; our transport always uses TCP.
+  // Keep the explicit networking check and the later real grant/login checks.
+  const result = requireOk(await admin.query('mysql', { sql: "SELECT @@GLOBAL.partial_revokes, COALESCE(@@GLOBAL.mandatory_roles, ''), @@GLOBAL.skip_networking, @@GLOBAL.lower_case_table_names" }), '서버 설정 확인');
   const row = result.results?.[0]?.rows?.[0];
   if (!row || row.length !== 4 || !['0','1'].includes(String(row[0])) || row[1] !== '' || String(row[2]) !== '0' || !['0','1','2'].includes(String(row[3])))
     throw new Error('MySQL 권한 설정을 안전하게 확인할 수 없거나 필수 역할이 설정되어 있습니다.');

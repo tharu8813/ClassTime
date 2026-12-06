@@ -16,7 +16,7 @@ function clients({existing=false,publicAllowed=false,failRun=false}={}){
     withDatabaseOperation:async(engine,task)=>{events.push('lock');try{return await task();}finally{events.push('unlock');}},
     query:async(_engine,{sql})=>{
       if(sql==='SHOW DATABASES')return result([['mysql'],['sys'],['information_schema'],['performance_schema'],...(existing?[['school_private']]:[])]);
-      if(sql.includes('local_infile'))return result([['0','0']]);
+      if(sql.includes('local_infile')){assert.match(sql,/@@GLOBAL\.skip_networking/);assert.doesNotMatch(sql,/skip_grant_tables/);return result([['0','0']]);}
       if(sql.includes('SCHEMATA'))return result([]);
       return result([['1']]);
     },
@@ -97,4 +97,11 @@ test('real dedicated MySQL scratch DB grants temporary access only to the exerci
   const admin=createDbClient({connections:{mysql:mysqlGradingConfig()}});
   const left=await admin.query('mysql',{sql:'SHOW DATABASES'});
   assert.ok(!left.results[0].rows.some(row=>row[0]===old.database));
+});
+
+test('dedicated MySQL preflight rejects enabled local infile or disabled TCP',async()=>{
+  for(const flags of [['1','0'],['0','1'],['0',null]]){
+    const admin={query:async(_engine,{sql})=>sql==='SHOW DATABASES'?result([['mysql']]):result([flags])};
+    await assert.rejects(assertDedicatedServer(admin,publicDenied),/local_infile/);
+  }
 });

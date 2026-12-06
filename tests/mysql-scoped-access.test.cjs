@@ -9,7 +9,7 @@ function fakeAdmin({ foreign = false, unsafe = false, extraGrant = false, active
   const calls = [], id = identity('school_db');
   const account = quoteIdent('mysql', id.user) + '@' + quoteIdent('mysql', '127.0.0.1');
   return { calls, id, query: async (_e, { sql }) => {
-    if (typeof sql === 'string' && sql.includes('partial_revokes')) return ok(['0','','0','1']);
+    if (typeof sql === 'string' && sql.includes('partial_revokes')) { assert.match(sql, /@@GLOBAL\.skip_networking/); assert.doesNotMatch(sql, /skip_grant_tables/); return ok(['0','','0','1']); }
     if (typeof sql === 'string' && sql.includes('SELECT VERSION()')) return ok(['8.0.36','12345678-1234-1234-1234-123456789abc','1']);
     if (typeof sql === 'string' && sql.includes('USER_ATTRIBUTES')) return foreign ? ok(['{}']) : managed ? ok([JSON.stringify({classtimeScope:id.marker})]) : { ok: true, results: [{ rows: [] }] };
     if (typeof sql === 'string' && sql.includes('PROCESSLIST')) return ok([active ? '1' : '0']);
@@ -99,7 +99,7 @@ function fakeLegacy({version='8.0.16',attributes='0',lost=false,collision=false}
   };
   const admin={
     query:async(_e,{sql})=>{
-      if(typeof sql==='string'&&sql.includes('partial_revokes'))return ok(['0','','0','1']);
+      if(typeof sql==='string'&&sql.includes('partial_revokes')){assert.match(sql,/@@GLOBAL\.skip_networking/);assert.doesNotMatch(sql,/skip_grant_tables/);return ok(['0','','0','1']);}
       if(typeof sql==='string'&&sql.includes('SELECT VERSION()'))return ok([version,serverId,attributes]);
       if(typeof sql==='string'&&sql.includes('FROM mysql.user')){
         const queried=/User = '([^']+)'/.exec(sql)[1];
@@ -165,4 +165,17 @@ test('legacy registry persists no password and rejects tampering or duplicate re
   const [file]=await fs.readdir(root);
   await fs.writeFile(path.join(root,file),JSON.stringify({version:1,server:serverId,database:'other_db',user}));
   await assert.rejects(registry.read(serverId,'school_db'),/소유 기록/);
+});
+
+test('MySQL policy rejects disabled TCP networking, mandatory roles and unreadable flags before account mutation', async () => {
+  for (const flags of [['0','','1','1'], ['0','required_role','0','1'], ['0','','unknown','1'], ['0','','0','3']]) {
+    const admin = fakeAdmin();
+    admin.query = async () => ok(flags);
+    await assert.rejects(prepareMysqlReset(admin,'school_db',{registry:emptyRegistry}), /권한 설정/);
+    assert.deepEqual(admin.calls, []);
+  }
+  const admin = fakeAdmin();
+  admin.query = async () => ({ok:false,error:{number:1193,message:'do not expose raw server error'}});
+  await assert.rejects(prepareMysqlReset(admin,'school_db',{registry:emptyRegistry}), error => /1193/.test(error.message) && !error.message.includes('do not expose'));
+  assert.deepEqual(admin.calls, []);
 });
