@@ -192,3 +192,27 @@ main 또는 작업 중인 PR을 병합하지 않았고, CI 재실행 및 신규 
 - 담당 [#67 검토 댓글](https://github.com/tharu8813/ClassTime/pull/67#issuecomment-7457907692) 등록. 로그: [Ubuntu](https://github.com/tharu8813/ClassTime/actions/runs/47652142229/job/146090396734), [Windows 1](https://github.com/tharu8813/ClassTime/actions/runs/47652142229/job/146090396753), [Windows 3](https://github.com/tharu8813/ClassTime/actions/runs/47652142229/job/146090396497).
 
 다른 PR/브랜치 및 main 수정/병합 없음. QA 문서/opt-in 테스트만 갱신. GUI 72개 환경, 설치 빌드 및 전체 통합 CI는 미실행.
+
+## 5차 검증 — pinned 실제 Node 테스트 실행 경로 및 GUI 재사용
+
+고정 main 056c04d 기준, 82개 경로(중복 포함), 고유 77개, 중복 5개. 신규 중복 tests/context-menu.test.cjs: Phase 1 포커스 복원 테스트와 Phase 4 트리 메뉴 Home/End/IME 테스트 모두 보존 필요.
+
+| Phase | PR | HEAD | 변경 수 | ClassTime CI (조회 시점) |
+|---|---|---|---:|---|
+| 1 | #63 | 56e93fc | 21 | [PASS](https://github.com/tharu8813/ClassTime/actions/runs/47653241620) |
+| 2 | #65 | 1a9eabc | 6 | [FAIL 표시 / job 상태 불일치](https://github.com/tharu8813/ClassTime/actions/runs/47653105075) |
+| 3 | #62 | 8c4fc87 | 9 | [PASS](https://github.com/tharu8813/ClassTime/actions/runs/47653348252) |
+| 4 | #61 | cedcfed | 16 | [PASS](https://github.com/tharu8813/ClassTime/actions/runs/47653183072) |
+| 5 | #64 | e96132d | 8 | [PASS](https://github.com/tharu8813/ClassTime/actions/runs/47653320245) |
+| 6 | #67 | 3d17d71 | 11 | [PASS](https://github.com/tharu8813/ClassTime/actions/runs/47653100839) |
+| 7 | #66 | 35e58ef | 11 | [PASS](https://github.com/tharu8813/ClassTime/actions/runs/47653160241) |
+
+Runtime contracts 7/7 성공. #65 run API는 completed/failure였으나 job 조회는 Ubuntu/Windows 1,3 성공, Windows 2 진행 중, 통합 job 미표시. 원인 확정 불가, 재조회 필요. #67 이전 실패는 해당 최신 HEAD CI 성공 확인. 제출 summary 및 테스트 #65/#66의 blob SHA 일치는 계속 유지.
+
+Phase 1의 [Shared design smoke](https://github.com/tharu8813/ClassTime/actions/runs/47653241741) 성공: 1366×768/1920×1080 × CDP 4개 배율 × 3개 테마 × 3개 UI 글자 크기 = 72개의 **공통 fixture** 조합 및 실제 Chromium 입력 dispatch. 전체 Student/Editor, 실제 Windows OS 배율, 2560×1440, IME, 스크린리더를 검증한 것은 아니다. 중복 GUI 도구를 만들지 않고 통합 이후 해당 도구를 재사용한다.
+
+### 전용 pinned QA 실행
+
+QA 브랜치 push에만 제한된 workflow .github/workflows/phase8-pinned-qa.yml 및 scripts/qa-phase8-pinned-check.cjs 추가. 설치 및 전체 CI 없이 Ubuntu Node 22에서 고정 SHA를 fetch해 임시 디렉터리에서 baseline shared 모듈/네이티브 확인 코드를 추출하고 관련 Phase 1/2/4/6/7 파일의 제한된 조합을 검사. 실제 Git merge-file 출력, CSS 병합 가능성, 제출 모듈/테스트 동일성, 공통 메뉴 Phase 1/4 양측 기존 테스트 및 신규 cross-phase 테스트를 실행하도록 설계. Phase 4 메뉴가 두 가드 외 변경되면 실패 처리. 기존 PR, main 또는 실제 통합 브랜치를 병합하지 않는다. SHA 고정으로 이후 변경은 포함되지 않는다. 스크립트 문법 파싱만 확인했으며 workflow 결과는 별도로 기록해야 한다.
+
+직접 clone은 재시도해도 DNS 실패. 실제 전체 통합, Windows 앱/설치, OS 배율 및 성능은 여전히 미실행. 기존 전체 CI 설정은 변경하지 않음.

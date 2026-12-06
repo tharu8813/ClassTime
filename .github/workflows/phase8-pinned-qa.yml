@@ -1,0 +1,36 @@
+name: Phase 8 pinned cross-phase QA
+on:
+  push:
+    branches: ['qa/ui-v2-phase8-integration']
+    paths:
+      - '.github/workflows/phase8-pinned-qa.yml'
+      - 'scripts/qa-phase8-pinned-check.cjs'
+      - 'scripts/qa-phase8-cross-phase.test.cjs'
+      - 'scripts/qa-phase8-merge-preview*.cjs'
+permissions:
+  contents: read
+concurrency:
+  group: phase8-pinned-qa-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  pinned-subset:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      BASE: '056c04d177317a88e3294e439e4b20dda7c56e24'
+      P1: '56e93fc548c9de87530a291ee280f7bbaed1bc9e'
+      P2: '1a9eabc04e1262b6c7a2fb378177720728ebd430'
+      P4: 'cedcfedea475dcd92bfc81d209f4e7274f6cc86e'
+      P6: '3d17d713798fdee196ad00a4c70d64c83a166e09'
+      P7: '35e58ef70cbc5ef89ec49cebe4fd6b6c5c87c75b'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Fetch exact read-only snapshot commits
+        run: git fetch --no-tags --depth=1 origin "$BASE" "$P1" "$P2" "$P4" "$P6" "$P7"
+      - name: Verify merge preview fixture
+        run: node --test scripts/qa-phase8-merge-preview.test.cjs
+      - name: Verify actual pinned shared source
+        run: node scripts/qa-phase8-pinned-check.cjs "$BASE" "$P1" "$P2" "$P4" "$P6" "$P7"
