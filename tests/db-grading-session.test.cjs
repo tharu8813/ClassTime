@@ -124,3 +124,38 @@ test('recovery journal retains uncertain sessions and clears successful cleanup 
   assert.equal(records[0].name, name);
   assert.equal(Object.hasOwn(records[0], 'token'), false);
 });
+
+test('real DB session isolation: independent data, simultaneous reset and normal cleanup', { skip: process.platform !== 'win32', timeout: 300_000 }, async t => {
+  const { createDbClient } = require('../core/db/connection.cjs');
+  const { inspectSchema, databaseExists } = require('../core/db/provision.cjs');
+  const client = createDbClient({ connections: { mssql: { integrated: true } } });
+  for (const engine of ['mysql', 'mssql']) {
+    await t.test(engine, async sub => {
+      const probe = await client.query(engine, { sql: 'SELECT 1' }).catch(() => ({ ok: false }));
+      if (!probe.ok) { sub.skip('실제 DB 서버 연결 환경 없음'); return; }
+      const schema = 'CREATE TABLE t (id INT NOT NULL PRIMARY KEY)';
+      const inspected = await inspectSchema(client, { engine, schema });
+      assert.equal(inspected.ok, true, JSON.stringify(inspected));
+      const def = { engine, name: SESSION_DB, schema, structure: inspected.structure, data: { t: [['1']] } };
+      let firstName, secondName;
+      await withSessionDatabase(client, def, async a => {
+        firstName = a.name;
+        await withSessionDatabase(client, def, async b => {
+          secondName = b.name;
+          assert.notEqual(firstName, secondName);
+          const results = await Promise.all([a.reset(), b.reset()]);
+          assert.ok(results.every(r => r.ok), JSON.stringify(results));
+          const change = await client.execute(engine, { database: a.name, statements: ['UPDATE t SET id = 2'] });
+          assert.equal(change.ok, true);
+          const second = await client.query(engine, { database: b.name, sql: 'SELECT id FROM t' });
+          assert.equal(second.results[0].rows[0][0], '1');
+          assert.equal(await a.verify(), true);
+          assert.equal(await b.verify(), true);
+        });
+        assert.equal(await databaseExists(client, engine, secondName), false);
+        assert.equal(await a.verify(), true);
+      });
+      assert.equal(await databaseExists(client, engine, firstName), false);
+    });
+  }
+});
