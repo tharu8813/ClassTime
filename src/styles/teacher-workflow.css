@@ -1,14 +1,6 @@
 /* Phase 3: teacher authoring overview and gradebook controls. */
 .phase3-readiness { padding: 6px 18px; margin: 0; color: var(--text-dim); border-bottom: 1px solid var(--border); font-size: var(--font-label); }
-.phase3-overview { overflow: auto; display: flex; flex-direction: column; gap: 12px; padding: 18px; }
-.phase3-overview-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; }
-.phase3-issues { display: flex; flex-direction: column; gap: 4px; }
-.phase3-issues:empty { display: none; }
-.phase3-lesson-state, .phase3-problem-state { font-size: var(--font-label); color: var(--text-dim); }
-.phase3-lesson-state { margin-inline-start: 6px; font-weight: normal; }
-.workspace-problem { flex-wrap: wrap; height: auto; min-height: 34px; }
-.workspace-problem .phase3-problem-state { flex: 0 0 100%; padding-inline-start: 22px; white-space: normal; text-align: start; }
-.phase3-problem-state[data-tone="warn"] { font-weight: 600; }
+.workspace-problem { flex-wrap: nowrap; height: auto; min-height: 34px; }
 .phase3-record-more { margin-top: 6px; }
 .phase3-record-more summary { cursor: pointer; padding: 6px 0; }
 .gradebook-toolbar { flex-wrap: wrap; }
@@ -16,12 +8,8 @@
 
 .phase3-pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; padding: 10px 0; }
 .phase3-pager[hidden] { display: none; }
-.phase3-resume { margin: 0; }
 
 /* Round 2: teacher-only authoring guidance and optional policies. */
-.phase3-recommendations { border-top: 1px solid var(--border); padding-block-start: 12px; }
-.phase3-issues h3, .phase3-issues p { margin: 0; }
-.phase3-issues .button { white-space: normal; text-align: start; }
 .phase3-optional-policy { min-width: 0; border: 1px solid var(--border); border-radius: 6px; padding: 10px; }
 .phase3-optional-policy > summary { cursor: pointer; font-weight: 600; }
 .phase3-optional-policy[open] > summary { margin-bottom: 10px; }
@@ -66,3 +54,27 @@
 /* Keep source filtering local to the teacher's file properties. */
 .source-file-list > .source-file-card[hidden] { display: none; }
 .phase3-file-count { margin: 0; }
+
+/* Compact teacher explorer: preserve the title, not redundant readiness text. */
+.workspace-lesson-head h3 { white-space: normal; overflow-wrap: anywhere; overflow: visible; line-height: 1.35; }
+.workspace-problem .nav-task-title { flex: 1 1 0; min-width: 0; white-space: normal; overflow-wrap: anywhere; text-align: start; line-height: 1.35; }
+.workspace-problem .phase3-problem-warning[hidden] { display: none; }
+.workspace-problem .phase3-problem-warning { flex: none; }
+/* Actions are outside the ARIA tablist; wrap only when space is insufficient. */
+.teacher-authoring-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 4px 12px; border-bottom: 1px solid var(--border); background: var(--bg-deep); flex-shrink: 0; min-width: 0; }
+.teacher-authoring-bar .phase3-authoring-workflow { flex: 1 1 500px; min-width: 0; padding: 0; border: 0; background: transparent; }
+.teacher-authoring-bar .workspace-problem-actions { margin: 0 0 0 auto; flex-wrap: wrap; justify-content: flex-end; }
+.phase3-authoring-workflow .authoring-category-tab { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; padding-inline: 8px; }
+.phase3-authoring-workflow .authoring-category-tab .ui-icon { width: 14px; height: 14px; flex: none; }
+.phase3-authoring-workflow .authoring-tab-group-start { margin-inline-start: 4px; }
+/* Assessment details are accessible without pushing the test cards down. */
+.reference-tests .teacher-test-settings, .reference-tests .teacher-test-guide { display: grid; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 10px; }
+.reference-tests .teacher-test-settings > summary, .reference-tests .teacher-test-guide > summary { cursor: pointer; font-weight: 600; }
+.reference-tests .teacher-test-settings[open] > :not(summary), .reference-tests .teacher-test-guide[open] > :not(summary) { margin-top: 8px; }
+.reference-tests .teacher-test-mode { display: grid; gap: 5px; }
+.reference-tests .teacher-test-mode select { width: 100%; min-width: 0; }
+.reference-tests .teacher-test-defer { display: flex; align-items: flex-start; gap: 7px; line-height: 1.5; }
+.reference-tests .test-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 90px), 1fr)); gap: 6px; }
+.reference-tests .test-summary-item { min-width: 0; padding: 6px 8px; }
+.reference-tests .test-summary > p { grid-column: 1 / -1; }
+.reference-tests .phase3-test-shortcuts { gap: 6px; }
