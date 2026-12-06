@@ -233,6 +233,32 @@ function createExternalIdeService({ userData, documents, launch = launchDetached
 
 function registerExternalIdeHandlers(ipcMain, dialog, service) {
   ipcMain.handle('externalide:status', (_event, payload) => service.status({ framework: payload?.framework }));
+  ipcMain.handle('externalide:nuget-offline', async (_event, payload) => {
+    const { lockedPackages, resolveLockedNuget, prepareOfflineCache } = require('../core/external-ide/nuget-offline.cjs');
+    const request = { lockText: payload?.lockText, framework: payload?.framework, declared: payload?.declared };
+    lockedPackages(request.lockText, request.framework, request.declared);
+    if (payload.mode === 'check') {
+      const result = await resolveLockedNuget(request);
+      return { packages: result.dependencies.map(({ id, version }) => ({ id, version })) };
+    }
+    if (!['prepare', 'import', 'export'].includes(payload.mode)) throw new Error('지원하지 않는 오프라인 패키지 작업입니다.');
+    if (payload.mode === 'prepare') return prepareOfflineCache(request);
+    const selected = await dialog.showOpenDialog({ title: payload.mode === 'export' ? '오프라인 NuGet 패키지를 복사할 폴더 선택' : '오프라인 NuGet 패키지 폴더 선택', properties: ['openDirectory'] });
+    if (selected.canceled || !selected.filePaths[0]) return null;
+    return prepareOfflineCache({ ...request, ...(payload.mode === 'export' ? { destinationRoot: selected.filePaths[0] } : { sourceRoot: selected.filePaths[0] }) });
+  });
+  ipcMain.handle('externalide:nuget-lock', async () => {
+    const selection = await dialog.showOpenDialog({ title: 'Visual Studio packages.lock.json 선택', properties: ['openFile'], filters: [{ name: 'NuGet 잠금 파일', extensions: ['json'] }] });
+    if (selection.canceled || !selection.filePaths[0]) return null;
+    const filename = selection.filePaths[0];
+    if (path.basename(filename).toLowerCase() !== 'packages.lock.json') throw new Error('packages.lock.json 파일을 선택하세요.');
+    if ((await fs.stat(filename)).size > 600_000) throw new Error('잠금 파일 크기 제한 초과');
+    const bytes = await fs.readFile(filename);
+    const content = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    if (content.length > 150_000) throw new Error('잠금 파일 크기 제한 초과');
+    JSON.parse(content);
+    return content;
+  });
   ipcMain.handle('externalide:choose-eclipse', async () => {
     const choice = await dialog.showOpenDialog({ title: 'eclipse.exe 선택', properties: ['openFile'], filters: [{ name: 'Eclipse', extensions: ['exe'] }] });
     if (choice.canceled || !choice.filePaths[0]) return null;
