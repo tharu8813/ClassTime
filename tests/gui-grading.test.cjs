@@ -91,7 +91,7 @@ const SCENARIOS = (form, grid) => [
 ];
 
 /** Solve in the "IDE" (files in the project folder), check locally, submit, re-grade as the teacher: same result. */
-async function solveCheckRegrade(t, { workspace, edit, db, studentProfile = profile }) {
+async function solveCheckRegrade(t, { workspace, edit, db, studentProfile = profile, runtimeTools = toolchains }) {
   const studentWorkspace = structuredClone(workspace);
   const session = newSession(studentProfile, studentWorkspace, distribution), lesson = studentWorkspace.lessons[0], sp = lesson.problems[0];
   const root = temp(t, 'ct-c6proj-');
@@ -99,13 +99,13 @@ async function solveCheckRegrade(t, { workspace, edit, db, studentProfile = prof
   edit(root);
   applyProjectScan(session, sp.id, splitScan({ workspace: studentWorkspace, lesson, problem: sp, current: sources(session, sp), scan: await collectProject(root) }));
   const attempt = beginAttempt(session, sp.id);
-  const local = await judgeExternal({ workspace: studentWorkspace, lesson, problem: sp, settings: { language: sp.settings.language }, toolchains, db: db.service.forProblem(sp.externalIde.database), tests: sp.tests,
+  const local = await judgeExternal({ workspace: studentWorkspace, lesson, problem: sp, settings: { language: sp.settings.language }, toolchains:runtimeTools, db: db.service.forProblem(sp.externalIde.database), tests: sp.tests,
     files: gradingFiles({ workspace: studentWorkspace, lesson, problem: sp, sources: attempt.files.filter(f => !f.id.startsWith('project:')),
       snapshot: { files: attempt.files.filter(f => f.id.startsWith('project:')).map(f => ({ path: f.path, content: f.content })), missing: [] } }) });
   finishAttempt(session, sp.id, attempt.id, local);
   const imported = await readSubmission((await createSubmission(session)).buffer);
   const verdict = await verifySubmission({ id: 'sub', manifest: { metadata: { distributionId: distribution.id } }, session: imported.session }, workspace,
-    { toolchains, judgeExternal, databaseFor: p => db.service.forProblem(p.externalIde.database) });
+    { toolchains:runtimeTools, judgeExternal, databaseFor: p => db.service.forProblem(p.externalIde.database) });
   return { local, verdict };
 }
 const steps = detail => JSON.stringify({ error: detail.error, stderr: detail.stderr?.slice(0, 1500), gui: detail.gui, database: detail.database, stdout: detail.stdout }, null, 1);
@@ -401,6 +401,76 @@ namespace SessionForms {
   assert.equal(seen.size,4);
   const {databaseExists}=require('../core/db/provision.cjs');
   for(const name of seen)assert.equal(await databaseExists(client,'mssql',name),false);
+  assert.deepEqual(await service.recoveryRecords(),[]);
+  assert.ok(workspace.lessons[0].problems[0].files[0].content.includes(SESSION_DB));
+});
+
+test('Phase 5 real MySQL Swing: concurrent JDBC GUI grading and submission regrade on Xvfb', {skip:process.platform!=='linux'||process.env.CLASSTIME_DB_TEST_ENGINE!=='mysql'||process.env.CLASSTIME_PHASE5_SWING_TEST!=='1',timeout:300_000}, async t=>{
+  // Trusted test fixture only: Linux/Xvfb is not a supported isolated production runtime.
+  const {createDbClient}=require('../core/db/connection.cjs');
+  const {inspectSchema,databaseExists}=require('../core/db/provision.cjs');
+  const {SESSION_DB}=require('../core/db/grading-session.cjs');
+  const {createDbService}=require('../electron/db-ipc.cjs');
+  assert.ok(JDK,'JDK required');
+  assert.ok(process.env.DISPLAY,'Xvfb required');
+  const connector=process.env.CLASSTIME_TEST_MYSQL_JAR;
+  assert.ok(connector&&fs.existsSync(connector),'Pinned JDBC test artifact required');
+  const password=process.env.CLASSTIME_DB_TEST_PASSWORD;
+  assert.equal(password,'classtime-ci-disposable','Disposable CI MySQL required');
+  const port=Number(process.env.CLASSTIME_DB_TEST_PORT||3306);
+  assert.ok(Number.isInteger(port)&&port>0&&port<=65535);
+  const client=createDbClient({platform:'win32',locateMysql:async()=>process.env.CLASSTIME_DB_TEST_MYSQL_CLIENT||'mysql',connections:{mysql:{host:'127.0.0.1',port,user:'root',password}}});
+  const schema='CREATE TABLE Entries (Id INT AUTO_INCREMENT PRIMARY KEY, Name VARCHAR(40) NOT NULL)';
+  const inspected=await inspectSchema(client,{engine:'mysql',schema});
+  assert.equal(inspected.ok,true,JSON.stringify(inspected));
+  const service=createDbService({userData:temp(t,'ct-phase5-swing-session-'),client,dialog:{showMessageBox:async()=>assert.fail('isolated database grading must not request named DB replacement')}});
+  const code=`import javax.swing.*;
+import java.sql.*;
+public class EntryFrame extends JFrame {
+  JTextField txtName=new JTextField(12);
+  JButton btnAdd=new JButton("등록");
+  JLabel lblCount=new JLabel();
+  Connection open() throws SQLException {
+    return DriverManager.getConnection("jdbc:mysql://127.0.0.1:${port}/${SESSION_DB}?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=UTF-8","root","${password}");
+  }
+  public EntryFrame() throws SQLException {
+    JPanel panel=new JPanel();
+    panel.add(txtName);panel.add(btnAdd);panel.add(lblCount);add(panel);pack();
+    refreshCount();
+    btnAdd.addActionListener(e->{
+      try(Connection c=open();PreparedStatement p=c.prepareStatement("INSERT INTO Entries(Name) VALUES (?)")){
+        p.setString(1,txtName.getText());p.executeUpdate();refreshCount();
+      }catch(SQLException ex){throw new RuntimeException(ex);}
+    });
+  }
+  void refreshCount() throws SQLException {
+    try(Connection c=open();Statement s=c.createStatement();ResultSet r=s.executeQuery("SELECT COUNT(*) FROM Entries")){
+      r.next();lblCount.setText("회원 수: "+r.getInt(1));
+    }
+  }
+}`;
+  const libraries=[{id:'mysqlj',name:'mysql-connector-j-8.4.0.jar',data:fs.readFileSync(connector).toString('base64'),purpose:'classpath'}];
+  const workspace=workspaceWith({id:'p-session-java',title:'독립 DB GUI',libraryIds:['mysqlj'],
+    externalIde:{enabled:true,projectName:'EntrySwing',java:{projectType:'swing',compliance:12},database:{engine:'mysql',name:SESSION_DB,schema,structure:inspected.structure,data:{Entries:[[null,'기존회원']]}}},
+    files:[{id:'f-swing',path:'EntryFrame.java',content:code,readOnly:false}],
+    tests:[gui('g','EntryFrame',[['read','lblCount','회원 수: 1'],['set','txtName','새회원'],['click','btnAdd'],['read','lblCount','회원 수: 2']],{database:{query:'SELECT Name FROM Entries ORDER BY Id',expected:'기존회원\n새회원'}})]},{libraries});
+  const seen=new Set();
+  const db={service:{forProblem(definition){
+    const facade=service.forProblem(definition);
+    return {...facade,withGradingLease:(task,opts)=>facade.withGradingLease(leased=>{assert.ok(leased.sessionDatabaseName);assert.ok(!seen.has(leased.sessionDatabaseName));seen.add(leased.sessionDatabaseName);return task(leased);},opts)};
+  }}};
+  const outcomes=await Promise.allSettled(['student-A','student-B'].map((id,i)=>solveCheckRegrade(t,{workspace,db,studentProfile:{...profile,id,number:String(i+1)},runtimeTools:{jdk:JDK,requireIsolation:false},edit:()=>{}})));
+  for(const outcome of outcomes){
+    assert.equal(outcome.status,'fulfilled',String(outcome.reason?.stack||outcome.reason));
+    const {local,verdict}=outcome.value;
+    assert.equal(local.passed,true,JSON.stringify(local));
+    assert.equal(local.runtime.databaseMode,'session');
+    assert.equal(local.runtime.dependencies.length,1);
+    assert.equal(verdict.status,'verified',JSON.stringify(verdict.problems));
+    assert.equal(verdict.score,10);
+  }
+  assert.equal(seen.size,4);
+  for(const name of seen)assert.equal(await databaseExists(client,'mysql',name),false);
   assert.deepEqual(await service.recoveryRecords(),[]);
   assert.ok(workspace.lessons[0].problems[0].files[0].content.includes(SESSION_DB));
 });
