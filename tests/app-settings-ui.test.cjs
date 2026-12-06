@@ -52,7 +52,14 @@ test('앱 설정은 입력 검증·실시간 변경 통지·프로필별 초기�
   let changed; const unsubscribe = watchIdeSettings(settings => { changed = settings; }); t.after(unsubscribe);
   const tick = () => new Promise(resolve => setImmediate(resolve));
   const click = async (dialog, label) => { dialog.find(node => node.tag === 'button' && node.textContent === label).dispatchEvent(new Event('click')); await tick(); };
-  const input = (dialog, label) => dialog.find(node => node.tag === 'label' && node.all(child => child !== node && child.textContent === label).length).all(node => ['select', 'input'].includes(node.tag))[0];
+  const input = (dialog, label) => {
+    const isInput = node => ['select', 'input'].includes(node.tag);
+    const named = dialog.find(node => isInput(node) && node.attributes['aria-label'] === label);
+    const wrapped = named ? undefined : dialog.find(node => node.tag === 'label' && node.all(child => child !== node && child.textContent === label).length);
+    const control = named || wrapped?.find(isInput);
+    assert.ok(control, `설정 입력을 찾을 수 없음: ${label}`);
+    return control;
+  };
   let dialog = openAppSettings(); await tick(); assert.equal(openAppSettings(), dialog); assert.equal(dialog.open, true);
   const search = dialog.find(node => node.attributes['aria-label'] === '설정 검색');
   search.value = '오프라인 팩'; search.dispatchEvent(new Event('input'));
@@ -127,6 +134,19 @@ test('앱 설정은 입력 검증·실시간 변경 통지·프로필별 초기�
   assert.ok(aiPanel.find(node => node.textContent === 'CLI (명령줄 도구)'));
   assert.ok(aiPanel.find(node => node.textContent === 'Codex CLI'));
   const defaultService = input(aiSection, 'AI 서비스');
+  assert.equal(defaultService.attributes['aria-label'], 'AI 서비스');
+  assert.equal(defaultService.value, 'codex-cli');
+  const defaultModel = input(defaults, '모델');
+  const customModel = input(defaults, '모델 ID');
+  assert.equal(defaultModel.value, 'default');
+  assert.equal(customModel.hidden, true);
+  assert.equal(input(defaults, '노력 레벨').value, 'medium');
+  assert.equal(input(defaults, '외부 CLI 실행 차단').type, 'checkbox');
+  defaultModel.value = '__custom';
+  defaultModel.dispatchEvent(new Event('change'));
+  assert.equal(customModel.hidden, false);
+  assert.equal(customModel.focused, true);
+  defaultModel.value = 'default';
   press(aiTabs.children[0], 'ArrowRight');
   assert.equal(aiTabs.children[1].focused, true);
   assert.equal(aiPanel.attributes['aria-labelledby'], aiTabs.children[1].id);
@@ -140,6 +160,7 @@ test('앱 설정은 입력 검증·실시간 변경 통지·프로필별 초기�
   assert.ok(aiPanel.find(node => node.textContent === '로컬 AI (Ollama)'));
   assert.equal(defaults.hidden, false);
   assert.equal(input(aiSection, 'AI 서비스'), defaultService, '탭을 바꾸어도 기본 설정 컨트롤을 유지한다');
+  assert.equal(input(defaults, '모델'), defaultModel, '탭 전환 중 모델 선택 컨트롤도 유지한다');
   assert.equal(dialog.find(node => node.attributes['aria-labelledby'] === 'settings-ai').hidden, false);
   assert.equal(dialog.find(node => node.attributes['aria-labelledby'] === 'settings-update').hidden, true);
   assert.equal(dialog.find(node => node.className === 'settings-footer').hidden, true, '즉시 적용되는 섹션은 저장 버튼을 표시하지 않는다');
