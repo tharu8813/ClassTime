@@ -22,3 +22,9 @@ Routing: autonomous for most hosted models, assisted lexical matching for select
 Inactive tool proposals are discarded and regenerated with the actual Skill content before approval, execution or independent review. Discovery and regeneration have separate bounded budgets. Follow-up routing uses recent user intent and teacher active problem state. Fallback loads relevant unloaded skills rather than the entire catalog. Input-token estimates now accumulate generation and review calls separately. Real model benchmarks remain unverified.
 
 Bundled Skill front matter declares version, roles, dependencies and tool bindings. The parser accepts a restricted YAML subset (inline arrays), validates role identity against the catalog, rejects invalid dependencies/cycles, resolves each root atomically and caches contents. Tool handlers and policy gates remain explicit code. Skill read events are retained in chat history, and cumulative input estimates include answer and review calls. No live-model benchmark or model-specific context capacity validation is claimed.
+
+## Teacher feature coverage
+
+The existing problem-authoring, test-authoring and external-ide skills cover project files/folders, per-file student permissions, registered library links, NuGet configuration, assessment modes, identity confirmation, official-only tests and stored database definitions. Assessment fields are visible only in the selected settings section and require test-authoring before mutation. Registered libraries expose metadata only, never embedded binary data. The teacher UI says `참고한 스킬` (loaded instructions), not `참고한 AI 기능` (executed tools).
+
+Gradebook/identity verification actions, submission import/export, publishing, program execution, new library installation and live database operations are not implemented by the teacher chat agent. Do not advertise these as executable tools without a separately authorized handler and tests.

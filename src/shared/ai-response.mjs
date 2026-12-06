@@ -205,7 +205,7 @@ export function createAiSkillView() {
       entries.push(entry);
       const { labels, fallback } = summarizeAiSkills(entries);
       if (!labels.length) return false;
-      title.textContent = `참고한 AI 기능 ${labels.length}개${fallback ? ' · 자동 복구 포함' : ''}`;
+      title.textContent = `참고한 스킬 ${labels.length}개${fallback ? ' · 자동 복구 포함' : ''}`;
       list.replaceChildren(...labels.map(label => el('li', '', label)));
       return true;
     }

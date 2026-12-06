@@ -127,6 +127,8 @@ function focusProblem(problem, sections, meta = {}) {
   if (on.has('examples')) view.examples = problem.examples || [];
   if (on.has('settings')) {
     view.settings = problem.settings || {};
+    view.assessmentMode = problem.assessmentMode || 'learning';
+    view.requireIdentityConfirmation = problem.requireIdentityConfirmation === true;
     if (problem.difficulty) view.difficulty = problem.difficulty;
     if (problem.learningObjectives) view.learningObjectives = problem.learningObjectives;
     if (problem.aiHelp === true) view.aiHelp = true;

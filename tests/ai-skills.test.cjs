@@ -191,3 +191,45 @@ test('skill records survive chat storage without becoming model instructions', (
   assert.deepEqual(messages[1].entries, [{ type: 'skill', names: ['problem-authoring'], reason: 'model' }]);
   assert.equal(chats.modelHistory(messages)[1].content, '완료');
 });
+
+
+test('teacher assessment settings are readable, writable, skill-gated and scoped', () => {
+  const { focusProblem } = require('../core/ai/scope.cjs');
+  const registry = require('../core/ai/tool-registry.cjs');
+  const router = require('../core/ai/skill-router.cjs');
+  let w = agent.applyAction(createWorkspace('평가'), { op: 'create_lesson', data: '{"title":"시험"}' }).workspace;
+  w = agent.applyAction(w, { op: 'create_problem', lessonId: w.lessons[0].id, data: JSON.stringify({
+    title: '시험 문제', assessmentMode: 'assessment', requireIdentityConfirmation: true,
+    tests: [{ type: 'console', input: '', expectedOutput: 'ok', officialOnly: true }]
+  }) }).workspace;
+  let p = w.lessons[0].problems[0];
+  assert.equal(p.assessmentMode, 'assessment');
+  assert.equal(p.requireIdentityConfirmation, true);
+  assert.equal(p.tests[0].officialOnly, true);
+  assert.equal(focusProblem(p, ['settings']).assessmentMode, 'assessment');
+  assert.equal(focusProblem(p, ['settings']).requireIdentityConfirmation, true);
+  assert.equal(focusProblem(p, ['description']).assessmentMode, undefined);
+  assert.equal(focusProblem(p, ['description']).requireIdentityConfirmation, undefined);
+  assert.equal(focusProblem(p, ['tests']).tests[0].officialOnly, true);
+  assert.deepEqual(registry.teacherRequired({ op: 'update_problem', data: '{"assessmentMode":"assignment"}' }), ['problem-authoring', 'test-authoring']);
+  assert.ok(router.teacherSkills('본인 확인 설정').includes('test-authoring'));
+  assert.ok(router.teacherSkills('MSSQL 데이터베이스').includes('external-ide'));
+  assert.ok(router.teacherSkills('NuGet 패키지').includes('problem-authoring'));
+  w = agent.applyAction(w, { op: 'update_problem', problemId: p.id, data: '{"assessmentMode":"assignment"}' }).workspace;
+  p = w.lessons[0].problems[0];
+  assert.equal(p.assessmentMode, 'assignment');
+  assert.equal(p.requireIdentityConfirmation, undefined);
+  assert.equal(p.tests[0].officialOnly, true);
+  assert.throws(() => agent.applyAction(w, { op: 'update_problem', problemId: p.id, data: '{"requireIdentityConfirmation":true}' }), /평가 모드/);
+  assert.equal(createSession('student').load(['test-authoring']).added.length, 0);
+});
+
+test('teacher library context exposes metadata only when settings are included', () => {
+  const w = createWorkspace('라이브러리');
+  w.libraries = [{ id: 'lib1', name: 'helper.jar', purpose: 'classpath', data: 'DO_NOT_SEND_BINARY' }];
+  const shown = agent.systemPrompt(w, null, 'ask', { sections: ['settings'] });
+  assert.match(shown, /helper\.jar/);
+  assert.match(shown, /lib1/);
+  assert.doesNotMatch(shown, /DO_NOT_SEND_BINARY/);
+  assert.doesNotMatch(agent.systemPrompt(w, null, 'ask', { sections: ['description'] }), /helper\.jar/);
+});

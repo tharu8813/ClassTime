@@ -16,9 +16,9 @@ function teacherSkills(text, history = [], state = {}) {
   const q = routeText(text, history);
   const ids = [];
   if (/수업|워크스페이스|이동|순서|삭제|lesson|workspace|move/i.test(q)) ids.push('workspace-management');
-  if (/문제|출제|힌트|설명|퀴즈|코드|추가|수정|삭제|problem|quiz|create|update/i.test(q)) ids.push('problem-authoring');
-  if (/테스트|채점|예제|입출력|기준 코드|정답 코드|test|grading|example/i.test(q)) ids.push('test-authoring', 'problem-authoring');
-  if (/eclipse|visual studio|외부\s*ide|swing|winforms?|윈폼|이클립스/i.test(q)) ids.push('external-ide', 'problem-authoring');
+  if (/문제|출제|힌트|설명|퀴즈|코드|추가|수정|삭제|problem|quiz|create|update|라이브러리|nuget|jar|dll|프로젝트|파일|폴더|패키지|권한/i.test(q)) ids.push('problem-authoring');
+  if (/테스트|채점|예제|입출력|기준 코드|정답 코드|평가|시험|과제|비공개|공식\s*채점|본인\s*확인|test|grading|example|assessment|officialOnly/i.test(q)) ids.push('test-authoring', 'problem-authoring');
+  if (/eclipse|visual studio|외부\s*ide|swing|winforms?|윈폼|이클립스|데이터베이스|mysql|mssql|sql\s*server|\bdb\b|ef\s*모델/i.test(q)) ids.push('external-ide', 'problem-authoring');
   if (state.activeProblem && /다시|계속|수정|이어서|continue/i.test(String(text))) {
     ids.push('problem-authoring');
     if (state.activeProblem.externalIde?.enabled || state.activeProblem.externalIde?.java?.projectType === 'swing') ids.push('external-ide');
