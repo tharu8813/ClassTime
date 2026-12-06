@@ -1740,6 +1740,25 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       renderAiAuthoring(groups.ai, { problem, changed, card: (title, hint, className) => cardIn(groups.ai, title, hint, className) });
       if (quiz) {
         const automaticCheck = '학생이 본문 끝까지 읽으면 자동으로 정답 처리됩니다.';
+        if (!theory) {
+          const modeCard = cardIn(testHost, '평가 운영 모드', '평가에서는 학생에게 정답 원문과 검증용 해시를 모두 배포하지 않습니다.');
+          const mode = el('select');
+          for (const [value,label] of [['learning','학습 · 즉시 정답 확인'],['assessment','평가 · 교사 공식 채점 전용']]) {
+            const option = el('option','',label); option.value=value; mode.append(option);
+          }
+          mode.value=problem.assessmentMode || 'learning';
+          mode.addEventListener('change', () => {
+            if (mode.value === 'assessment') problem.assessmentMode='assessment'; else { delete problem.assessmentMode; delete problem.requireIdentityConfirmation; }
+            problem.gradingVersion=(problem.gradingVersion || 1)+1; changed(); render();
+          });
+          const label=el('label',''); label.append(el('span','','정답 공개 방식 '),mode); modeCard.append(label, el('p', 'small-muted', problem.assessmentMode === 'assessment' ? '평가: 학생은 답안만 제출하고 교사가 공식 채점합니다.' : '학습: 학생이 정답 확인 버튼으로 직접 채점 결과를 확인합니다.'));
+          if (problem.assessmentMode === 'assessment') {
+            const identityLabel=el('label',''), identityCheck=el('input'); identityCheck.type='checkbox'; identityCheck.checked=problem.requireIdentityConfirmation===true;
+            identityLabel.append(identityCheck,' 공식 성적 반영 전에 교사 본인 확인 필요 (선택)');
+            identityCheck.addEventListener('change',()=>{if(identityCheck.checked)problem.requireIdentityConfirmation=true;else delete problem.requireIdentityConfirmation;changed();});
+            modeCard.append(identityLabel,el('p','small-muted','기본값은 사용 안 함입니다. 켜면 학생은 평소처럼 제출하고, 교사는 학생 관리에서 본인과 서명 키를 확인합니다. 서명은 코드 작성자를 증명하지 않습니다.'));
+          }
+        }
         if (!theory) renderQuizEditor(testHost, problem, { changed, card: (title, hint, className) => cardIn(testHost, title, hint, className),
           check: async values => { await flushWorkspace(); return api.invoke('workspace:execute', { lessonId: lesson.id, problemId: problem.id, mode: 'check', values }); } });
         runners.check = theory ? undefined : () => showSection('tests');
@@ -2223,12 +2242,43 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       refreshTestSummary();
       if (problem.deferredGrading) summary.append(el('p', 'warning-note', '추후 채점 모드: 학생에게 테스트를 배포하지 않습니다. 제출을 받은 뒤 테스트를 추가하고 현재 문제 기준으로 재채점하세요.'));
       else if (!allTests.length) summary.append(el('p', 'warning-note', '채점 테스트가 하나 이상 있어야 배포할 수 있습니다.'));
-      if (problem.assessmentMode === 'assessment') summary.append(el('p', 'warning-note', '기존 평가 문제: 테스트와 AI 사용 설정은 학생에게 배포되지 않습니다. 교사 원본으로 공식 채점합니다.'));
-      else if (problem.assessmentMode === 'assignment' || allTests.some(test => test.officialOnly)) summary.append(el('p', 'small-muted', '비공개 테스트는 교사 원본에서만 사용하며 공식 점수는 교사가 전체 테스트로 채점합니다.'));
+      const modeLabel = el('label', 'teacher-test-mode'); modeLabel.append(el('span', '', '평가 운영 모드'));
+      const assessmentMode = el('select');
+      for (const [value, label] of [['learning', '학습 · 전체 공개'], ['assignment', '과제 · 공개/비공개 분리'], ['assessment', '평가 · 교사 공식 채점 전용']]) {
+        const option = el('option', '', label); option.value = value; assessmentMode.append(option);
+      }
+      assessmentMode.value = problem.assessmentMode || 'learning';
+      assessmentMode.addEventListener('change', () => {
+        const value = assessmentMode.value;
+        if (value === 'learning') delete problem.assessmentMode; else problem.assessmentMode = value;
+        if (value !== 'assessment') delete problem.requireIdentityConfirmation;
+        problem.gradingVersion = (problem.gradingVersion || 1) + 1; changed(); render();
+      });
+      modeLabel.append(assessmentMode);
+      const modeDescriptions = {
+        learning: '수업 중 연습에 적합합니다. 공개된 테스트로 학생이 직접 정답을 확인할 수 있습니다.',
+        assignment: '과제에 적합합니다. 학생은 공개 테스트로 연습하고, 교사는 비공개 테스트를 포함한 전체 테스트로 공식 채점합니다.',
+        assessment: '시험에 적합합니다. 학생에게 채점 테스트와 AI 사용 설정을 배포하지 않고, 제출 후 교사가 공식 채점합니다.'
+      };
+      const modeExplanation = el('p', 'teacher-mode-description', modeDescriptions[assessmentMode.value] || modeDescriptions.learning);
+      const modeGuide = el('details', 'teacher-test-guide');
+      modeGuide.append(el('summary', '', '평가 운영 모드 비교'));
+      for (const [title, key] of [['학습', 'learning'], ['과제', 'assignment'], ['평가', 'assessment']]) {
+        const item = el('div', 'teacher-mode-guide-row');
+        item.append(el('strong', '', title), el('p', 'small-muted', modeDescriptions[key])); modeGuide.append(item);
+      }
+      if (problem.assessmentMode === 'assessment') summary.append(el('p', 'warning-note', '학생에게 테스트와 AI 사용 설정을 배포하지 않습니다. 제출을 교사 원본으로 채점합니다. 추후 채점 체크는 해제하세요.'));
+      else if (problem.assessmentMode === 'assignment') summary.append(el('p', 'small-muted', '공개 테스트 결과는 연습용이며 공식 점수는 교사가 전체 테스트로 재채점합니다.'));
+      else if (allTests.some(test => test.officialOnly)) summary.append(el('p', 'warning-note', '비공개 테스트를 공개하려면 직접 공개 범위를 변경하거나 과제 모드를 선택하세요.'));
+      const identityOption = el('div', '');
+      if (problem.assessmentMode === 'assessment') {
+        const identityLabel=el('label',''), identityCheck=el('input'); identityCheck.type='checkbox'; identityCheck.checked=problem.requireIdentityConfirmation===true;
+        identityLabel.append(identityCheck,' 공식 성적 반영 전에 교사 본인 확인 필요 (선택)');
+        identityCheck.addEventListener('change',()=>{if(identityCheck.checked)problem.requireIdentityConfirmation=true;else delete problem.requireIdentityConfirmation;changed();});
+        identityOption.append(identityLabel,el('p','small-muted','기본값은 사용 안 함입니다. 켜면 학생은 평소처럼 제출하고, 교사는 학생 관리에서 본인과 서명 키를 확인합니다. 서명은 코드 작성자를 증명하지 않습니다.'));
+      }
       const deferLabel = el('label', 'teacher-test-defer');
       const deferCheck = el('input'); deferCheck.type = 'checkbox'; deferCheck.checked = problem.deferredGrading === true;
-      deferCheck.disabled = problem.assessmentMode === 'assessment' && !deferCheck.checked;
-      if (deferCheck.disabled) deferLabel.title = '기존 평가 문제는 교사 공식 채점을 사용합니다.';
       deferLabel.append(deferCheck, ' 테스트 없이 학생에게 소스 코드 수집 후 나중에 채점');
       deferCheck.addEventListener('change', async () => {
         const enabled = deferCheck.checked;
@@ -2252,8 +2302,10 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       // Toolbar: add buttons on the left, fold/unfold on the right; the cards follow.
       const toolbar = el('div', 'test-toolbar');
       toolbar.append(addTests, expandAll);
-      const testSettings = el('section', 'teacher-test-settings');
-      testSettings.append(deferLabel, el('p', 'small-muted', '테스트를 배포하지 않고 코드만 수집할 때 사용하세요.'));
+      const testSettings = el('details', 'teacher-test-settings');
+      testSettings.open = true;
+      const modeText = { learning: '학습', assignment: '과제', assessment: '평가' }[problem.assessmentMode || 'learning'];
+      testSettings.append(el('summary', '', `평가 운영 설정 · ${modeText}${problem.deferredGrading ? ' · 추후 채점' : ''}`), modeLabel, modeExplanation, modeGuide, ...(problem.assessmentMode === 'assessment' ? [identityOption] : []), deferLabel, el('p', 'small-muted', '추후 채점은 평가 운영 모드와 별도 설정입니다. 테스트를 배포하지 않고 코드만 수집할 때 사용하세요.'));
       testsPane.append(el('h2', '', '채점 테스트'), el('p', 'small-muted teacher-tests-intro', '완성 코드로 테스트를 검증하고, 학생에게 제공할 채점 방식을 설정하세요.'), testSettings, el('h3', 'teacher-test-list-title', '테스트 목록'), summary, toolbar, tests);
       if (ide) testDockContent.append(testsPane); else gradingHost.append(testsPane);
       if (!allTests.length) tests.append(el('p', 'empty-message muted test-empty', '아직 채점 테스트가 없습니다. 위의 버튼으로 테스트를 추가하세요.'));
