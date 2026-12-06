@@ -101,9 +101,12 @@ async function spawnInSandbox({ binary, args, cwd, roots, language, cpuTimeMs = 
     let spawnError = null;
     child.on('error', error => { spawnError = error.message; });
     child.on('close', async code => {
-      try { resolve(translate(await readStatus(files), { helperExitCode: code })); }
-      catch (error) { resolve({ exitCode: -1, error: spawnError || error.message }); }
+      let outcome;
+      try { outcome = translate(await readStatus(files), { helperExitCode: code }); }
+      catch (error) { outcome = { exitCode: -1, error: spawnError || error.message }; }
       finally { await cleanup(files).catch(() => {}); }
+      // Consumers release their work-folder lease when result settles.
+      resolve(outcome);
     });
   });
   return { stdin: child.stdin, stdout: child.stdout, stderr: child.stderr, stop, result };
