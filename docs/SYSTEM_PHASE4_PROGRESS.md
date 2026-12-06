@@ -120,6 +120,13 @@ Scope: only section 12 phase 4 of [SYSTEM_REVIEW_2026-12-06.md](SYSTEM_REVIEW_20
 - Fixed session stream drain cleanup: remove competing end/close/error listeners when one settles or drain timeout expires. Windows interactive helper result settles after temporary metadata cleanup rather than before it, keeping the cache consumer lifetime aligned with cleanup. Existing timeout, isolation, grading and permissions remain unchanged. Cleanup remains best effort as before for the Windows helper.
 - Added three regression tests (two console input/EOF scenarios and one bounded stream-drain listener cleanup test). New head CI and real installed-app validation remain pending. No new security layer or unrelated role policy changes.
 
+## Fifteenth increment: cancellation compatibility
+- Previous head `b35d274` passed [ClassTime CI](https://github.com/tharu8813/ClassTime/actions/runs/47629403962) and [Runtime contracts](https://github.com/tharu8813/ClassTime/actions/runs/47629403951). GitHub reported it mergeable before this increment; no merge was performed.
+- Common pre-launch canceledProcess result avoids starting a binary after cancellation, without treating the canceled operation as an infrastructure error. Windows batch runner checks cancellation before preparing metadata and again before invoking the helper; finally cleanup still runs when preparation completed. Existing isolation for active requests and resource limits are unchanged.
+- Low-level runner coalesces initial termination requests; deadline retains a final kill attempt if the first request did not terminate the process. Java method/JUnit harness does not launch a follow-up test after canceled compilation. Existing scoring and role-specific attempt accounting are not changed.
+- Three additional regressions cover pre-canceled missing binary/helper, cancellation of an actual Node child process and canceled Java method/JUnit dispatch. Architecture check permits only the neutral process-outcome dependency for the low-level runner.
+- Latest CI and integrated installed-app behavior remain unverified. No other phase policies or main changes.
+
 ## Remaining
 - Broader role duplicate audit outside the checked entry points, further external-IDE execution/test adapter boundaries, typed contracts beyond the seven neutral modules (full renderer/build/IPC lifecycle shapes), persistent stale-lock cleanup UX and noncooperating cache deletion audit, broader cancellation/IPC lifecycle review and Windows process-tree cleanup.
 - Full teacher/student/preview regression and real toolchain tests; do not mark phase 4 fully complete before verification.
