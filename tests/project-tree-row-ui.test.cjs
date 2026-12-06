@@ -41,7 +41,8 @@ test('교사용·학생용 탐색기에서 형제 행은 화살표 슬롯 하나
     const root = host.querySelector('.project-root-label');
     assert.ok(folder.children[0].classList.contains('project-chevron'));
     assert.ok(form.children[0].classList.contains('project-chevron'));
-    assert.ok(root.children[0].classList.contains('project-chevron-spacer'));
+    assert.ok(root.children[0].classList.contains('project-chevron'));
+    assert.equal(root.children[0].classList.contains('project-chevron-spacer'), false);
     for (const id of [0,2,3,4]) assert.ok(tree.buttons.get(id).children[0].classList.contains('project-chevron-spacer'));
     assert.ok(tree.buttons.get(1).children[0].classList.contains('project-type-icon'));
     assert.equal(host.all(n=>n.classList.contains('reorder-grip')).length,0);
@@ -197,4 +198,29 @@ test('a draggable button row is not treated as its own embedded control', async 
   assert.equal(drag.defaultPrevented, false);
   folder.dispatchEvent(makeEvent('drop', { dataTransfer }));
   assert.equal(moves.length, 1);
+});
+
+test('root collapse survives rebuild, search temporarily expands it and arrow keys toggle it', async t => {
+  const original = global.document; t.after(() => { global.document = original; });
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag) };
+  const { createProjectTree } = await import('../src/shared/project-tree.mjs');
+  const host = new Element('div'), folderOpen = new Map();
+  const render = () => createProjectTree(host, { title: 'Project', language: 'java', files: [{ id: 'a', path: 'Main.java' }], folders: ['model'], folderOpen, onFile(){}, operations: {} });
+  const root = () => host.querySelector('.project-root-label'), body = () => host.querySelector('.project-tree-root');
+  render();
+  assert.equal(body().hidden, false);
+  root().dispatchEvent(makeEvent('keydown', { key: 'Enter' }));
+  assert.equal(body().hidden, true);
+  assert.equal(root().attributes['aria-expanded'], 'false');
+  render().select('a');
+  assert.equal(body().hidden, true, 'selected editor file must not force open the root');
+  const search = host.querySelector('.project-search-input');
+  search.value = 'main'; search.dispatchEvent(makeEvent('input'));
+  assert.equal(body().hidden, false);
+  search.value = ''; search.dispatchEvent(makeEvent('input'));
+  assert.equal(body().hidden, true);
+  root().dispatchEvent(makeEvent('keydown', { key: 'ArrowRight' }));
+  assert.equal(body().hidden, false);
+  root().dispatchEvent(makeEvent('keydown', { key: 'ArrowLeft' }));
+  assert.equal(body().hidden, true);
 });
