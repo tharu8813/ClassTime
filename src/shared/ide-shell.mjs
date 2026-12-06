@@ -635,7 +635,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     if (openMenu) {
       openMenu.hidden = true;
       const pane = menuPanes.find(entry => entry.list === openMenu);
-      if (pane) pane.activeItem = null;
+      if (pane) { pane.closeSubmenus?.(); pane.activeItem = null; }
       openMenu = null;
     }
     if (openMenuButton) { openMenuButton.setAttribute?.('aria-expanded', 'false'); openMenuButton = null; }
@@ -681,7 +681,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
   const escapeMenu = event => { if (!event.defaultPrevented && !event.isComposing && event.keyCode !== 229 && event.key === 'Escape') closeMenus(); };
   window.addEventListener('click', outsideClick);
   window.addEventListener('keydown', escapeMenu);
-  const resizeMenu = () => { if (openMenu) positionMenu(openMenu); };
+  const resizeMenu = () => { if (openMenu) { positionMenu(openMenu); menuPanes.find(pane => pane.list === openMenu)?.positionSubmenus?.(); } };
   window.addEventListener('resize', resizeMenu);
   const paletteKey = event => {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat || document.querySelector?.('dialog[open]')) return;
@@ -769,21 +769,56 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
       list.setAttribute('aria-label', menu.label);
       list.hidden = true;
       const pane = { button, list, items: [], activeItem: null, levels: [], groupEntries: new Map() };
-      const rootItems = menu.items || [];
-      const renderLevel = (items, title, back = false) => {
-        for (const entry of pane.items) menuEntries.delete(entry);
-        clear(list); pane.items = []; pane.activeItem = null; pane.groupEntries.clear();
-        list.setAttribute('aria-label', title);
-        if (back) {
-          const previous = el('button', 'ide-menu-item ide-menu-back');
-          previous.type = 'button'; previous.tabIndex = -1;
-          previous.setAttribute('role', 'menuitem');
-          previous.append(svgIcon('left', 'ide-menu-icon'), el('span', 'ide-menu-label', title + ' · 뒤로'));
-          previous.addEventListener('click', () => pane.backLevel());
-          list.append(previous, el('div', 'ide-menu-separator')); pane.items.push(previous);
+      const root = { list, items: [], groupEntries: new Map() };
+      const current = () => pane.levels.at(-1) || root;
+      const activate = level => { pane.items = level.items; pane.groupEntries = level.groupEntries; pane.activeItem = null; };
+      function positionSubmenu(level) {
+        const anchor = level.trigger.getBoundingClientRect(), parent = level.trigger.parentElement.getBoundingClientRect();
+        const child = level.list, w = window.innerWidth, h = window.innerHeight;
+        child.style.left = '0px'; child.style.top = '0px';
+        const rect = child.getBoundingClientRect(), width = rect.right - rect.left, height = rect.bottom - rect.top;
+        if (Number.isFinite(w)) {
+          const x = parent.right + width <= w - 4 || parent.left - width < 4 ? parent.right - 1 : parent.left - width + 1;
+          child.style.left = Math.max(4, Math.min(x, w - width - 4)) + 'px';
         }
+        if (Number.isFinite(h)) child.style.top = Math.max(4, Math.min(anchor.top, h - height - 4)) + 'px';
+      }
+      function closeAfter(level) {
+        const keep = level === root ? 0 : pane.levels.indexOf(level) + 1;
+        while (pane.levels.length > keep) {
+          const child = pane.levels.pop();
+          child.trigger.setAttribute('aria-expanded', 'false');
+          for (const entry of child.items) menuEntries.delete(entry);
+          child.list.remove();
+        }
+        if (pane.items !== current().items) activate(current());
+      }
+      pane.closeSubmenus = () => closeAfter(root);
+      pane.resetLevel = pane.closeSubmenus;
+      pane.positionSubmenus = () => pane.levels.forEach(positionSubmenu);
+      function openGroup(level, entry, item, keyboard = false) {
+        if (openMenu !== list || isCommandDisabled(item)) return;
+        const existing = pane.levels.find(child => child.trigger === entry);
+        if (existing) {
+          closeAfter(existing); activate(existing);
+          if (keyboard) focusMenuItem(pane, 0);
+          return;
+        }
+        closeAfter(level);
+        const childList = el('div', 'ide-menu-list ide-menu-submenu');
+        childList.setAttribute('role', 'menu'); childList.setAttribute('aria-label', item.label);
+        const child = { list: childList, items: [], groupEntries: new Map(), trigger: entry };
+        renderLevel(child, item.items);
+        childList.addEventListener('keydown', handleMenuKeys);
+        childList.addEventListener('scroll', () => pane.positionSubmenus());
+        wrap.append(childList);
+        pane.levels.push(child); entry.setAttribute('aria-expanded', 'true');
+        positionSubmenu(child); activate(child);
+        if (keyboard) focusMenuItem(pane, 0);
+      }
+      function renderLevel(level, items) {
         for (const item of items) {
-          if (item.separator) { list.append(el('div', 'ide-menu-separator')); continue; }
+          if (item.separator) { level.list.append(el('div', 'ide-menu-separator')); continue; }
           const entry = el('button', 'ide-menu-item');
           entry.type = 'button'; entry.tabIndex = -1;
           if (item.icon) entry.append(svgIcon(item.icon, 'ide-menu-icon'));
@@ -793,44 +828,39 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
           const group = Array.isArray(item.items) && item.items.length > 0;
           entry.setAttribute('role', item.checked === undefined ? 'menuitem' : 'menuitemcheckbox');
           if (group) {
-            entry.setAttribute('aria-haspopup', 'menu');
-            entry.append(svgIcon('right', 'ide-menu-shortcut'));
-            pane.groupEntries.set(entry, item);
+            entry.setAttribute('aria-haspopup', 'menu'); entry.setAttribute('aria-expanded', 'false');
+            entry.append(svgIcon('right', 'ide-menu-chevron'));
+            level.groupEntries.set(entry, item);
           }
           if (item.checked !== undefined) {
             entry.setAttribute('aria-checked', String(item.checked === true));
             if (item.checked) entry.append(svgIcon('check', 'ide-menu-check'));
           }
-          menuEntries.set(entry, item);
-          entry.disabled = isCommandDisabled(item);
+          menuEntries.set(entry, item); entry.disabled = isCommandDisabled(item);
+          entry.addEventListener('mouseenter', () => {
+            if (openMenu !== list) return;
+            if (group && !isCommandDisabled(item)) openGroup(level, entry, item);
+            else { closeAfter(level); activate(level); pane.activeItem = entry; }
+          });
           entry.addEventListener('click', () => {
             if (!menuEntries.has(entry) || isCommandDisabled(item)) return;
-            if (group) { pane.enterLevel(item); return; }
-            closeMenus();
-            button.focus?.({ preventScroll: true });
-            Promise.resolve().then(() => { if (menuEntries.has(entry) && !isCommandDisabled(item)) return item.run(); }).catch(showError);
+            if (group) { openGroup(level, entry, item, true); return; }
+            const snapshot = currentMenus;
+            closeMenus(); button.focus?.({ preventScroll: true });
+            Promise.resolve().then(() => { if (currentMenus === snapshot && !isCommandDisabled(item)) return item.run(); }).catch(showError);
           });
-          list.append(entry); pane.items.push(entry);
+          level.list.append(entry); level.items.push(entry);
         }
-      };
-      pane.resetLevel = () => {
-        if (!pane.levels.length && pane.items.length) return;
-        pane.levels = []; renderLevel(rootItems, menu.label);
-      };
-      pane.enterLevel = item => {
-        pane.levels.push(item); renderLevel(item.items, item.label, true);
-        positionMenu(list); focusMenuItem(pane, 1);
-      };
+      }
+      renderLevel(root, menu.items || []); activate(root);
+      list.addEventListener('scroll', () => pane.positionSubmenus());
       pane.backLevel = () => {
-        const previous = pane.levels.pop();
-        if (!previous) return;
-        const parent = pane.levels.at(-1);
-        renderLevel(parent?.items || rootItems, parent?.label || menu.label, !!parent);
-        positionMenu(list);
-        const entry = [...pane.groupEntries].find(([, item]) => item === previous)?.[0];
-        focusMenuItem(pane, Math.max(0, enabledItems(pane).indexOf(entry)));
+        const child = pane.levels.at(-1);
+        if (!child) return;
+        const parent = pane.levels.at(-2) || root;
+        closeAfter(parent); activate(parent);
+        focusMenuItem(pane, Math.max(0, enabledItems(pane).indexOf(child.trigger)));
       };
-      renderLevel(rootItems, menu.label);
       button.addEventListener('click', () => {
         const wasOpen = openMenu === list;
         closeMenus();
@@ -854,7 +884,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
           else openMenuPane(pane, { focusFirst: true });
         } else if (event.key === 'Escape' && openMenu === pane.list) { event.preventDefault?.(); closeMenus(); }
       });
-      list.addEventListener('keydown', event => {
+      function handleMenuKeys(event) {
         if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.ctrlKey || event.altKey || event.metaKey) return;
         if (event.key === 'ArrowDown') { event.preventDefault?.(); stepMenuItem(pane, 1); }
         else if (event.key === 'ArrowUp') { event.preventDefault?.(); stepMenuItem(pane, -1); }
@@ -863,8 +893,9 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
         else if (event.key === 'ArrowRight') {
           event.preventDefault?.();
           const entry = document.activeElement || pane.activeItem;
-          const group = pane.groupEntries.get(entry);
-          if (group && !isCommandDisabled(group)) pane.enterLevel(group);
+          const level = [root, ...pane.levels].find(level => level.items.includes(entry)) || current();
+          const group = level.groupEntries.get(entry);
+          if (group && !isCommandDisabled(group)) openGroup(level, entry, group, true);
           else siblingMenu(pane, 1, { keepOpen: true });
         }
         else if (event.key === 'ArrowLeft' || (event.key === 'Escape' && pane.levels.length)) {
@@ -876,7 +907,8 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
           if (event.key === 'Escape') { event.preventDefault?.(); event.stopPropagation?.(); }
           closeMenus(); pane.button.focus?.({ preventScroll: true });
         }
-      });
+      }
+      list.addEventListener('keydown', handleMenuKeys);
       wrap.append(button, list);
       menubar.append(wrap);
     }
