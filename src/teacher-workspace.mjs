@@ -23,7 +23,7 @@ import { mountMarkdownEditor } from './shared/markdown-editor.mjs';
 import { chooseNugetPackage } from './shared/nuget-browser.mjs';
 import { createProjectTree, classSource, canAddProjectPath } from './shared/project-tree.mjs';
 import { childPath, parentPath, collectProjectItems, planProjectTransfer } from './shared/project-path-actions.mjs';
-import { planProjectRefactor } from './shared/project-refactor.mjs';
+import { planProjectRefactor, projectRefactorConfirmation } from './shared/project-refactor.mjs';
 import { fileIcon } from './shared/file-types.mjs';
 import { createListReorder, moveRelative } from './shared/list-reorder.mjs';
 
@@ -1581,13 +1581,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         await flushWorkspace(); if (!active()) return false;
         const plan = planProjectRefactor(problem, target, path, problemLanguage);
         const fingerprint = JSON.stringify([problem.files, problem.projectFolders, problem.referenceCode, problem.settings, problem.tests]);
-        const detail = [target.path + ' → ' + path,
-          '변경될 파일: ' + plan.changedFiles.length + '개 (시작 코드, 완성 코드 및 채점 참조 포함 검토)',
-          ...plan.mappings.slice(0,12).map(([from,to]) => from + ' → ' + to),
-          ...(plan.mappings.length > 12 ? ['외 ' + (plan.mappings.length - 12) + '개'] : []),
-          ...plan.warnings,
-          ...(target.kind === 'file' && target.path.split('.').at(-1) !== path.split('.').at(-1) ? ['파일 확장명이 변경됩니다. 실행에 영향을 줄 수 있습니다.'] : []),
-          '정적 참조를 자동 변경합니다. 동적 참조, 문자열 및 복잡한 코드의 참조는 변경 후 확인하세요.'].join('\n');
+        const detail = projectRefactorConfirmation(problem, plan, target, path);
         if (!await confirmAction('경로 및 관련 참조를 변경할까요?', '변경', { detail, warning: true }) || !active()) return false;
         if (fingerprint !== JSON.stringify([problem.files, problem.projectFolders, problem.referenceCode, problem.settings, problem.tests])) throw new Error('확인 중 프로젝트가 변경되었습니다. 다시 시도하세요.');
         problem.files = plan.files; problem.projectFolders = plan.projectFolders;
