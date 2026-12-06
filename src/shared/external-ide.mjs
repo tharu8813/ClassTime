@@ -195,7 +195,7 @@ function renderOfflineNuget(host, problem, { teacher = false, changed = () => {}
   for (const [label, mode] of [['환경 검사','check'], ['로컬 캐시 준비','prepare'], ['오프라인 폴더 가져오기','import'], ...(teacher ? [['오프라인 폴더 내보내기','export']] : [])]) {
     const button = action(label, () => perform(mode), 'button subtle compact'); button.disabled = disabled; buttons.append(button);
   }
-  if (!lock()) status.textContent = '읽기 전용 잠금 파일이 아직 없습니다.';
+  if (!lock()) status.textContent = 'PackageReference 방식은 교사의 잠금 파일이 필요합니다. 기존 packages.config / DLL 참조 프로젝트는 준비된 로컬 DLL로 채점할 수 있으며, 버전과 파일 해시는 채점 결과에 기록됩니다.';
   panel.append(buttons); host.append(panel);
 }
 
