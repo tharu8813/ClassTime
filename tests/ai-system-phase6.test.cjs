@@ -969,3 +969,33 @@ test('phase 6: a structured response mismatch still allows a separate tool compa
   assert.deepEqual(result.results.map(row => row.status), ['invalid-response', 'passed']);
   assert.equal(result.checksPassed, false);
 });
+
+test('phase 6: local diagnostics allow model startup time without extending online connection checks', () => {
+  const { diagnosticTimeoutMs, validConnectionResult } = require('../core/ai/model-probe.cjs');
+  assert.equal(diagnosticTimeoutMs('openai'), 45000);
+  assert.equal(diagnosticTimeoutMs('openai', true), 120000);
+  assert.equal(diagnosticTimeoutMs('ollama'), 180000);
+  assert.equal(diagnosticTimeoutMs('ollama', true), 360000);
+  assert.equal(validConnectionResult({ json: { ok: true } }), true);
+  for (const result of [null, { refused: true, json: { ok: true } }, { json: { ok: true, extra: 1 } },
+    { json: { ok: false } }, { json: { ok: 'true' } }, { text: '{"ok":true}' }]) {
+    assert.equal(validConnectionResult(result), false);
+  }
+});
+
+test('phase 6: basic and extended model diagnostics agree on structured response validity', async t => {
+  const fs = require('node:fs/promises'), os = require('node:os'), path = require('node:path');
+  const { createAiService } = require('../electron/ai-ipc.cjs');
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'clio-local-check-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const service = createAiService({ userData: dir, role: 'teacher', complete: async request => {
+    if (request.schema) return { json: { ok: true, extra: 'invalid' } };
+    if (request.messages.at(-1).role === 'tool') return { text: 'CLIO_PROBE_CONFIRMED' };
+    return { toolCalls: [{ id: 'probe', name: 'clio_probe', arguments: '{"value":"test"}' }] };
+  } });
+  const options = { provider: 'ollama', model: 'test-model' };
+  await assert.rejects(service.testConnection(options), /구조화된 연결 테스트 결과가 올바르지 않습니다/);
+  const extended = await service.testConnection({ ...options, diagnostic: 'native-round-trip', confirmAdditionalRequests: true });
+  assert.equal(extended.diagnostic.checksPassed, false);
+  assert.deepEqual(extended.diagnostic.results.map(row => row.status), ['invalid-response', 'passed']);
+});
