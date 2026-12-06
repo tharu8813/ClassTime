@@ -256,3 +256,11 @@ main 056c04d 유지. 아래 고정 HEAD의 ClassTime CI 및 Runtime contracts �
 새 전용 workflow .github/workflows/phase8-snapshot-qa.yml, scripts/qa-phase8-snapshot-check.cjs: Git archive로 baseline 전체 소스를 runner 임시 디렉터리에 추출한 후 7개 커밋의 모든 변경 경로를 overlay. 동일 blob, text-clean, 명시 해결을 구분하여 manifest 출력. Git merge/commit/ref write/push 없음. 타 브랜치 및 main 미수정. 변경된 테스트 파일과 cross-phase 테스트만 실행하고 UI 빌드(의존성 설치 1회) 실행하도록 구성. 전체 npm test, Windows GUI, installer는 아직 범위 밖. 이전 pinned subset CI를 반복하지 않도록 경로 필터 분리. 이 단계는 작업 중인 브랜치를 실제 병합하지 않는 진단이며 최종 통합 SHA/승인 아님. 작성 시 스크립트 구문 확인, CI 결과는 별도 기록한다.
 
 첫 snapshot workflow [47655817599](https://github.com/tharu8813/ClassTime/actions/runs/47655817599)는 job 생성 없이 즉시 failure. job-level env의 runner.temp 표현식이 허용되지 않는 것으로 판단하여 runner step에서 RUNNER_TEMP를 GITHUB_ENV에 기록하도록 수정(afa6734). 새 [47655878447](https://github.com/tharu8813/ClassTime/actions/runs/47655878447)은 정상 워크플로 이름으로 등록. 최종 결과는 별도 기록. 최초 실패는 제품 테스트 실패가 아니다. 이후 #63/#62/#64/#67의 새 HEAD도 관측되어 위 pinned 기준과 구분한다.
+
+### 6차 통합 스냅샷 실제 CI 결과
+
+[run 47655878447](https://github.com/tharu8813/ClassTime/actions/runs/47655878447), [job 146102030135](https://github.com/tharu8813/ClassTime/actions/runs/47655878447/job/146102030135): completed/success, 모든 step 성공. 고정 7개 커밋의 77개 고유 경로 반영, 7개 중복 경로 중 4개 명시 해결(총 8개 conflict hunk), 1개 text-clean, 2개 동일 blob. command-palette 5 hunk, context-menu 1, context-menu.test 1, ide-shell.test 1. 변경 테스트 및 cross-phase 26개 파일, Node 190 tests / 190 PASS / 0 FAIL / 0 SKIP. npm ci 1회, build:ui 성공(Vite 16.27s). 전체 npm test 또는 Windows 통합 CI가 아님. 임시 트리의 성공으로 실제 원격 병합/릴리스 승인하지 않는다.
+
+측정 참고: 실제 SQLite 101명/501건 직접 핸들러 샘플 18.30/18.05/17.84ms, V8 직렬화 중앙값 0.562ms, JSON 250061B, V8 216649B. 1000명/5000건/20문제 mock DOM 및 mock IPC 초기 22.76ms, 탭 19.41ms, 검색 32.59ms, JSON 9653040B, 초기 node 512개. 실 Electron 전송/페인트 및 동일 환경 baseline 비교가 아니므로 앱 성능 개선 확정 금지.
+
+다른 세션의 후속 커밋은 위 성공과 별도. 다음 통합 단계는 최신 확정 HEAD 재검사, 실제 원격 통합 승인 후 전체 CI/Windows 앱 및 접근성 검증. main 및 다른 단계 브랜치 변경 없음.
