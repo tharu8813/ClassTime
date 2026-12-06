@@ -142,27 +142,31 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
       (requested.has('note') && !highlights.some(focus => focus.note)));
     const candidate = { reply: spaceLongReply(reply), ...(highlights.length ? { highlights } : {}), ...(comments.length ? { comments } : {}) };
     const local = guard.checkReply(reply, item);
-    // Review the actual candidate that could become visible, not a separate summary. No sealed keys or grading tests are included.
-    onProgress('답변이 적절한지 검토하고 있습니다…');
-    const reviewRequest = {
-      system: guard.tutorReviewPrompt(context),
-      messages: [{ role: 'user', content: JSON.stringify({ question, history: history.slice(-8), candidate }) }],
-      schema: guard.REVIEW_SCHEMA, maxTokens: 2048, signal,
-      onWait: text => onProgress('답변 검토 · ' + text),
-      onText() {}
-    };
-    onRequest(usageTracker.add(reviewRequest, 'review'));
-    const reviewed = await runModel(service, target, reviewRequest);
-    usageTracker.record(reviewed);
-    signal?.throwIfAborted();
-    const decision = reviewed?.json;
-    if (reviewed?.refused || typeof decision?.approved !== 'boolean' || typeof decision?.reason !== 'string') {
-      throw new Error('AI 답변 검토 결과를 읽을 수 없습니다. 검토되지 않은 답변은 표시하지 않았습니다.');
-    }
-    if (decision.approved && !local && !missingNote && !missingTool) {
-      onProgress('답변 검토 완료');
-      onText(candidate.reply);
-      return candidate;
+    // Candidates that cannot be published under the host's existing checks
+    // do not need a second paid or local inference call. Every publishable
+    // candidate still requires independent review of all visible content.
+    if (!local && !missingNote && !missingTool) {
+      onProgress('답변이 적절한지 검토하고 있습니다…');
+      const reviewRequest = {
+        system: guard.tutorReviewPrompt(context),
+        messages: [{ role: 'user', content: JSON.stringify({ question, history: history.slice(-8), candidate }) }],
+        schema: guard.REVIEW_SCHEMA, maxTokens: 2048, signal,
+        onWait: text => onProgress('답변 검토 · ' + text),
+        onText() {}
+      };
+      onRequest(usageTracker.add(reviewRequest, 'review'));
+      const reviewed = await runModel(service, target, reviewRequest);
+      usageTracker.record(reviewed);
+      signal?.throwIfAborted();
+      const decision = reviewed?.json;
+      if (reviewed?.refused || typeof decision?.approved !== 'boolean' || typeof decision?.reason !== 'string') {
+        throw new Error('AI 답변 검토 결과를 읽을 수 없습니다. 검토되지 않은 답변은 표시하지 않았습니다.');
+      }
+      if (decision.approved) {
+        onProgress('답변 검토 완료');
+        onText(candidate.reply);
+        return candidate;
+      }
     }
     if (missingNote || missingTool || local === guard.HIGHLIGHT_WORDING) {
       finalNotice = guard.CODE_ACTION_NOTICE;
