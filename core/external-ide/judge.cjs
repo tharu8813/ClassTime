@@ -113,6 +113,7 @@ async function judgeExternalProtected({ workspace, lesson, problem, files, tests
       securityNotice: kind === 'eclipse' && isolation === 'appcontainer' ? 'AppContainer 컴파일·실행' : '교사 승인 제한 격리: Low Integrity는 호스트 읽기 및 네트워크를 차단하지 않습니다.' } : {}) };
   // Low integrity restricts writes, and job alone only limits resources. Neither is AppContainer.
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-ext-'));
+  let stagedRuntime = null;
   try {
     await writeProject(dir, files, kind);
     const out = path.join(dir, 'classtime-out'); await fs.mkdir(out);
@@ -130,6 +131,18 @@ async function judgeExternalProtected({ workspace, lesson, problem, files, tests
       ? await interactiveLaunch({ ok: false, cached: false, output: built.dependencyError })
       : { passed: false, score: null, infrastructure: true, details: [], error: built.dependencyError, runtime: environment };
     ({ compilation, launch, guiError } = built);
+    // The protected compiler labels its outputs Low Integrity. Legacy SQL Server
+    // is explicitly Job-only, not Low Integrity; keep that policy after compilation.
+    if (kind === 'visualstudio' && nativeAvailable && runtimeIsolation === 'job' && !compilation && launch) {
+      if (isOfficialGrading()) throw Error('공식 채점에서 Job-only 실행은 허용하지 않습니다.');
+      try {
+        const staged = await require('./job-runtime.cjs').stageJobRuntime(out, launch);
+        stagedRuntime = staged.directory;
+        launch = staged.launch;
+      } catch (error) {
+        return { passed: false, score: null, infrastructure: true, details: [], error: 'SQL Server 실행 파일 준비 실패: ' + error.message, runtime: environment };
+      }
+    }
 
     // Reuse the sanitized MSBuild project and keep its temporary folder alive for the
     // entire interactive process. Grading remains a separate, fixed-input path.
@@ -160,7 +173,7 @@ async function judgeExternalProtected({ workspace, lesson, problem, files, tests
         const scenario = path.join(dir, 'classtime-required-' + index + '.txt');
         const steps = form.controls.map(c => ({ action: 'require', target: c.name, value: c.type }));
         await fs.writeFile(scenario, encodeScenario({ form: form.className, steps }), 'utf8');
-        const result = await run({ binary: launch.harness, args: [scenario, launch.exe], roots: [], language: 'native', cwd: dir, input: '', limit: Math.max(settings.timeLimitMs, GUI_RUN_LIMIT), isolation, desktop: !tools.visible, memoryMb: Math.max(768, settings.memoryMb + 512) });
+        const result = await run({ binary: launch.harness, args: [scenario, launch.exe], roots: launch.roots || [], language: 'native', cwd: dir, input: '', limit: Math.max(settings.timeLimitMs, GUI_RUN_LIMIT), isolation, desktop: !tools.visible, memoryMb: Math.max(768, settings.memoryMb + 512) });
         const parsed = parseHarnessOutput(result.stdout);
         const verdict = evaluateScenario({ steps }, parsed);
         if (!verdict.passed || !succeeded(result)) {
@@ -188,7 +201,7 @@ async function judgeExternalProtected({ workspace, lesson, problem, files, tests
         const scenario = path.join(dir, `classtime-gui-${details.length + 1}.txt`);
         await fs.writeFile(scenario, encodeScenario(test), 'utf8');
         const target = kind === 'eclipse' ? { binary: launch.binary, roots: launch.roots, language: 'java', args: [...launch.base, 'classtime.gui.GuiCheck', scenario] }
-          : { binary: launch.harness, roots: [], language: 'native', args: [scenario, launch.exe] };
+          : { binary: launch.harness, roots: launch.roots || [], language: 'native', args: [scenario, launch.exe] };
         result = await run({ ...target, cwd: dir, input: '', limit: Math.max(settings.timeLimitMs, GUI_RUN_LIMIT), isolation, desktop: !tools.visible, memoryMb: Math.max(768, settings.memoryMb + 512) });
         const parsed = parseHarnessOutput(result.stdout), verdict = evaluateScenario(test, parsed);
         passed = verdict.passed && succeeded(result);
@@ -217,6 +230,7 @@ async function judgeExternalProtected({ workspace, lesson, problem, files, tests
     if (scored.infrastructure && !scored.error) scored.error = details.find(d => d.error && !d.canceled)?.error;
     return { ...scored, runtime: environment, ...(warnings.length ? { warnings } : {}) };
   } finally {
+    if (stagedRuntime) await fs.rm(stagedRuntime, { recursive: true, force: true, maxRetries: 4, retryDelay: 200 }).catch(() => {});
     if (path.resolve(dir).startsWith(path.resolve(os.tmpdir()) + path.sep)) await fs.rm(dir, { recursive: true, force: true, maxRetries: 4, retryDelay: 200 }).catch(() => {});
   }
 }

@@ -11,6 +11,8 @@ on:
       - 'tests/db-integration-client.test.cjs'
       - 'tests/gui-grading.test.cjs'
       - 'core/external-ide/**'
+      - 'native/ClassTimeSandbox.cs'
+      - 'core/windows-sandbox.cjs'
       - '.github/workflows/phase5-db-integration.yml'
 permissions:
   contents: read

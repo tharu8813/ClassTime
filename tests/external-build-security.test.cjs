@@ -79,3 +79,28 @@ test('standard WinForms framework aliases work, redirected identities and extra 
     data.replace('System.Drawing.Size, System.Drawing','System.Drawing.Size, '+drawing+', CodeBase=C:\\private.dll')
   ])assert.throws(()=>validateBuildXml(res(content)),/리소스/);
 });
+
+test('legacy Job runtime stages only fresh regular output bytes and preserves config and dependencies', async t => {
+  const fs = require('node:fs/promises'), path = require('node:path'), os = require('node:os');
+  const { stageJobRuntime } = require('../core/external-ide/job-runtime.cjs');
+  const output = await fs.mkdtemp(path.join(os.tmpdir(),'ct-stage-test-'));
+  t.after(() => fs.rm(output,{recursive:true,force:true}));
+  await fs.writeFile(path.join(output,'App.exe'),'app');
+  await fs.writeFile(path.join(output,'ClassTimeGui.exe'),'harness');
+  await fs.writeFile(path.join(output,'ClassTimeGui.exe.config'),'config');
+  await fs.mkdir(path.join(output,'ko'));
+  await fs.writeFile(path.join(output,'ko','App.resources.dll'),'dependency');
+  const staged = await stageJobRuntime(output,{binary:path.join(output,'App.exe'),exe:path.join(output,'App.exe'),harness:path.join(output,'ClassTimeGui.exe'),roots:[],args:[]});
+  t.after(() => fs.rm(staged.directory,{recursive:true,force:true}));
+  assert.notEqual(staged.directory,output);
+  assert.deepEqual(staged.launch.roots,[staged.directory]);
+  assert.equal(await fs.readFile(staged.launch.binary,'utf8'),'app');
+  assert.equal(await fs.readFile(staged.launch.harness,'utf8'),'harness');
+  assert.equal(await fs.readFile(staged.launch.harness+'.config','utf8'),'config');
+  assert.equal(await fs.readFile(path.join(staged.directory,'ko','App.resources.dll'),'utf8'),'dependency');
+  await fs.writeFile(staged.launch.binary,'changed');
+  assert.equal(await fs.readFile(path.join(output,'App.exe'),'utf8'),'app');
+  await assert.rejects(stageJobRuntime(output,{binary:path.join(output,'missing.exe'),exe:path.join(output,'App.exe')}),/검증된 빌드 결과/);
+  await fs.link(path.join(output,'App.exe'),path.join(output,'linked.exe'));
+  await assert.rejects(stageJobRuntime(output,{binary:path.join(output,'App.exe'),exe:path.join(output,'App.exe')}),/파일 형식/);
+});
