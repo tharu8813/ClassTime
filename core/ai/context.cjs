@@ -47,26 +47,30 @@ function createUsageTracker(limits = TURN_LIMITS) {
     if (!Number.isSafeInteger(policy[key]) || policy[key] < 1 || policy[key] > TURN_LIMITS[key]) throw new Error('Invalid AI request limit: ' + key);
   }
   let requests = 0, total = 0, peak = 0, answerTokens = 0, reviewTokens = 0, reserved = 0;
-  let reportedRequests = 0, reportedTotal = 0;
+  let reportedRequests = 0, reportedTotal = 0, accounted = 0, pendingReservation = null;
   const summary = () => ({ requests, total, peak, answerTokens, reviewTokens, estimated: true,
-    reserved, limits: { ...policy }, reportedRequests, reportedTotal: reportedRequests ? reportedTotal : null });
+    reserved, accounted, limits: { ...policy }, reportedRequests, reportedTotal: reportedRequests ? reportedTotal : null });
   return {
     add(request, phase) {
       const info = requestUsage(request);
+      // A response that was not reported is conservatively charged its reservation.
+      // Never credit a smaller reported total against the original reservation.
       const output = Number.isSafeInteger(request.maxTokens) && request.maxTokens > 0 ? request.maxTokens : 16000;
       const next = info.used + output;
-      if (requests >= policy.maxRequests || info.used > policy.maxInputTokens || reserved + next > policy.maxReservedTokens) {
+      if (requests >= policy.maxRequests || info.used > policy.maxInputTokens || accounted + next > policy.maxReservedTokens) {
         throw Object.assign(new Error('Clio AI 요청의 작업량 한도에 도달했습니다. 이미 적용한 변경은 유지됩니다. 남은 요청을 나누어 진행하세요.'), { code: 'AI_TURN_LIMIT' });
       }
-      requests++; total += info.used; reserved += next; peak = Math.max(peak, info.used);
+      requests++; total += info.used; reserved += next; accounted += next; pendingReservation = next; peak = Math.max(peak, info.used);
       if (phase === 'review') reviewTokens += info.used; else answerTokens += info.used;
       return { ...info, phase, ...summary() };
     },
     record(result) {
       const count = result?.usage?.totalTokens;
-      if (result?.usage?.source === 'provider-reported' && Number.isSafeInteger(count) && count >= 0) {
-        reportedRequests++; reportedTotal += count;
+      if (pendingReservation !== null && result?.usage?.source === 'provider-reported' && Number.isSafeInteger(count) && count >= 0) {
+        reportedRequests++; reportedTotal = Math.min(Number.MAX_SAFE_INTEGER, reportedTotal + count);
+        accounted = Math.min(Number.MAX_SAFE_INTEGER, accounted + Math.max(0, count - pendingReservation));
       }
+      pendingReservation = null;
       return summary();
     },
     summary
