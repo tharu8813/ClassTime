@@ -1,6 +1,7 @@
 import { bindContextMenu, menuAction, buttonMenuAction, buttonMenuActions, copyMenuAction, textMenuActions, visibleText } from './context-menu.mjs';
 import { api, el, iconButton, showError } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
+import { createSkillHoverPreview } from './clio-skill-preview.mjs';
 import { createAiModelPicker } from './ai-model-picker.mjs';
 import { createAiComposer, createAiComposerControls, createAiContextMeter, isAiComposition, insertAiMention, aiConnectionLabel, createAiFailure, createAiInputHint } from './ai-composer.mjs';
 import { createAiActivity, createAiDraft, createAiScrollFollower, paintStableMarkdown, createAiSkillView, createAiProblemDrafts, createAiHistoryPopup, renderAiMarkdown, aiMarkdownMenuActions, createAiAnnouncement } from './ai-response.mjs';
@@ -42,7 +43,7 @@ function saveStudyProgress(id, value) {
 }
 
 // Plain text only: all items were independently reviewed by the trusted tutor.
-export function createTutorStudyCard(kind, items, visit) {
+export function createTutorStudyCard(kind, items, visit, {previewComplete=false} = {}) {
   const card = el('section', 'clio-study-card');
   const head = el('div', 'clio-study-head');
   const count = el('span', 'clio-study-progress');
@@ -55,8 +56,8 @@ export function createTutorStudyCard(kind, items, visit) {
   card.append(head, list, status);
   const groupId = items[0]?.groupId;
   const saved = readStudyProgress(groupId);
-  let shown = hint ? Math.min(items.length, saved.shown || 0) : 0, working = false;
-  const checked = new Set((saved.checked || []).filter(index => index < items.length));
+  let shown = hint ? (previewComplete?items.length:Math.min(items.length, saved.shown || 0)) : 0, working = false;
+  const checked = new Set(previewComplete&&!hint?items.map((_,i)=>i):(saved.checked || []).filter(index => index < items.length));
   const update = () => { count.textContent = `${hint ? shown : checked.size}/${items.length}`; saveStudyProgress(groupId, {shown,checked:[...checked]}); };
   function row(focus, index) {
     const node = el('div', 'clio-study-row');
@@ -94,14 +95,14 @@ export function createTutorStudyCard(kind, items, visit) {
   update(); return card;
 }
 
-export function createTutorVisualCard(kind, items, visit) {
+export function createTutorVisualCard(kind, items, visit, {previewComplete=false} = {}) {
   const card = el('section', 'clio-study-card clio-visual-card');
   const trace = kind === 'trace';
   const body = el('div'), status = el('div','clio-study-status');
   status.setAttribute('role','status');
   card.append(el('strong','',trace ? '변수 변화 · 제한된 정수 계산' : '코드 수정 전후 비교'),
     el('p','clio-study-status',trace ? '선택한 구간을 순서대로 계산한 예시입니다. 실제 실행·디버거 값이 아닙니다.' : '직전 질문 당시의 코드와 현재 코드의 실제 변경 구간입니다.'),body,status);
-  let index = 0, busy = false;
+  let index = previewComplete?Math.max(0,items.length-1):0, busy = false;
   async function locate(item) {
     if (busy) return;
     busy = true;
@@ -387,6 +388,8 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
   toolMenu.setAttribute('role', 'listbox');
   toolMenu.setAttribute('aria-label', '사용 가능한 클리오 AI 스킬');
   toolMenu.id = 'aia-tutor-tool-menu';
+  const skillPreview = createSkillHoverPreview({menu:toolMenu,factories:{study:createTutorStudyCard,visual:createTutorVisualCard,relation:createTutorRelationGroup}});
+  toolMenu.addEventListener('scroll',skillPreview.scroll,{passive:true});
   question.setAttribute('aria-controls', toolMenu.id);
   question.setAttribute('aria-autocomplete', 'list');
   let toolMatch = null, toolIndex = 0;
@@ -402,6 +405,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
   });
 
   function closeTools() {
+    skillPreview.hide();
     toolMatch = null;
     toolIndex = 0;
     toolMenu.hidden = true;
@@ -418,6 +422,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     if (!match) { closeTools(); return; }
     if (reset || toolIndex >= match.items.length) toolIndex = 0;
     closeManager();
+    skillPreview.hide();
     toolMatch = match;
     toolMenu.replaceChildren();
     toolMenu.hidden = false;
@@ -434,6 +439,8 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
       kind.append(svgIcon(TUTOR_SKILL_ICONS[tool.id] || 'code'), el('span','',tool.category || '코드 표시'));
       row.append(kind, el('span', 'aia-mention-title', tool.token),
         el('span', 'aia-mention-hint', tool.hint));
+      row.addEventListener('pointerenter', event => { if(event.pointerType!=='touch')skillPreview.show(tool,row); });
+      row.addEventListener('pointerleave',()=>skillPreview.leave(row));
       row.addEventListener('mousedown', event => event.preventDefault());
       row.addEventListener('click', () => chooseTool(index));
       toolMenu.append(row);
@@ -470,6 +477,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
         event.preventDefault();
         toolIndex = (toolIndex + (event.key === 'ArrowDown' ? 1 : -1) + toolMatch.items.length) % toolMatch.items.length;
         paintTools();
+        if(toolMatch?.items[toolIndex]&&toolMenu.children[toolIndex])skillPreview.show(toolMatch.items[toolIndex],toolMenu.children[toolIndex]);
         return;
       }
       if ((event.key === 'Enter' && !event.shiftKey) || (event.key === 'Tab' && !event.shiftKey)) {
@@ -1144,7 +1152,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     header.addEventListener('pointercancel', up, { once: true });
   });
 
-  const onResize = () => { if (!docked && visible) applyFloatingPosition(); };
+  const onResize = () => { skillPreview.hide(); if (!docked && visible) applyFloatingPosition(); };
   const outsideSessions = event => {
     if (!sessionsPop.hidden && !sessionsPop.contains(event.target) &&
       event.target !== sessionsButton && !sessionsButton.contains(event.target)) closeSessions();

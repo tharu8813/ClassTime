@@ -49,3 +49,6 @@ Cancelling a pending question no longer invalidates earlier chat-card callbacks.
 
 ### Final review limits
 Annotation proposals are bounded to 16 total per response and retain each skill's own count limits; oversized proposals are regenerated rather than silently truncated. Skill history preserves up to 11 loaded skill identifiers (ten student tools and the common guide). The separate generation/review and token budgets remain in force. This does not add skills or allow arbitrary execution.
+
+### Animated skill picker previews
+Hovering a student @ skill (or navigating with arrow keys) opens a delayed, side-positioned example popup. Each of the ten tools has a synthetic demonstration using Clio cursor/icon styles, selection colors, note styles and actual study/visual/relation card renderers. It performs no AI request or real source edits and persists no demo progress (no group ID). Animation stops on row leave, menu close, search refresh, scroll, resize or context change; reduced-motion preference shows a static completed example. Preview is illustrative, not a recording of a live Monaco editor.

@@ -34,6 +34,11 @@ class Element extends EventTarget {
       if (child) child.parentElement = this;
     }
   }
+  insertBefore(child,before) {
+    const index=this.children.indexOf(before); if(index<0)throw Error('missing child');
+    this.children.splice(index,0,child);child.parentElement=this;
+  }
+  getBoundingClientRect() {return {left:100,top:100,right:400,bottom:320,width:300,height:220};}
   prepend(...children) {
     for (const child of children) {
       if (child?.parentElement) child.parentElement.children = child.parentElement.children.filter(item => item !== child);
@@ -673,4 +678,53 @@ test('comparison cards show deleted code without presenting adjacent anchor as r
   find(card,x=>x.textContent==='인접 코드 보기').dispatchEvent(new Event('click'));
   await new Promise(resolve=>setImmediate(resolve));
   assert.deepEqual(visits,[item]);
+});
+
+test('skill hover preview covers the ten registered skills and clamps to the viewport',async()=>{
+  const {SKILL_PREVIEW_IDS,skillPreviewPosition}=await import('../src/shared/clio-skill-preview.mjs');
+  const {TOOL_MENTIONS}=require('../core/ai/tutor-tools.cjs');
+  assert.deepEqual([...SKILL_PREVIEW_IDS].sort(),TOOL_MENTIONS.map(tool=>tool.id).sort());
+  const menu={left:500,right:700,top:200,bottom:420},row={top:280};
+  assert.deepEqual(skillPreviewPosition(menu,row,{width:300,height:200},{width:1000,height:600}),{left:190,top:280});
+  const small=skillPreviewPosition({left:15,right:240,top:300,bottom:490},row,{width:230,height:250},{width:260,height:500});
+  assert.ok(small.left>=8&&small.left+230<=252&&small.top>=8&&small.top+250<=492);
+});
+test('hover delay cancels before a preview is mounted',async()=>{
+  const {createSkillHoverPreview}=await import('../src/shared/clio-skill-preview.mjs');
+  const menu=new Element('div'),row=new Element('button');menu.append(row);
+  const preview=createSkillHoverPreview({menu,delay:0});
+  preview.show({id:'note'},row);preview.leave(row);
+  await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(menu.children.length,1);
+});
+
+test('reduced-motion hover mounts an isolated example and removes it on leave',async t=>{
+  const original={document:global.document,matchMedia:global.matchMedia};
+  t.after(()=>{global.document=original.document;global.matchMedia=original.matchMedia;});
+  const body=new Element('body'),menu=new Element('div'),row=new Element('button');
+  menu.append(row);body.append(menu);
+  global.document={body,createElement:tag=>new Element(tag),createElementNS:(_,tag)=>new Element(tag)};
+  global.matchMedia=()=>({matches:true});
+  const {createSkillHoverPreview}=await import('../src/shared/clio-skill-preview.mjs');
+  const preview=createSkillHoverPreview({menu,delay:0});
+  preview.show({id:'comment',token:'@주석'},row);
+  await new Promise(resolve=>setTimeout(resolve,15));
+  const popup=find(body,n=>n.className==='clio-skill-preview');
+  assert.ok(popup);
+  assert.match(textOf(popup),/현재 값을 합계에 더합니다/);
+  assert.equal(popup.attributes['aria-hidden'],'true');
+  assert.equal(popup.inert,true);
+  preview.leave(row);
+  assert.equal(find(body,n=>n.className==='clio-skill-preview'),null);
+});
+test('static preview state uses the real study and variable card renderers',async t=>{
+  const original=global.document;t.after(()=>{global.document=original;});
+  global.document={createElement:tag=>new Element(tag)};
+  const {createTutorStudyCard,createTutorVisualCard}=await import('../src/shared/ai-tutor.mjs');
+  const items=[{note:'첫 번째',source:'int a=1;',values:{a:1},file:'Main.java',startLine:1},{note:'두 번째',source:'a++;',values:{a:2},file:'Main.java',startLine:2}];
+  const hint=createTutorStudyCard('hint',items,async()=>true,{previewComplete:true});
+  assert.match(textOf(hint),/2\/2/);
+  assert.match(textOf(hint),/두 번째/);
+  const trace=createTutorVisualCard('trace',items,async()=>true,{previewComplete:true});
+  assert.match(textOf(trace),/1 → 2/);
 });
