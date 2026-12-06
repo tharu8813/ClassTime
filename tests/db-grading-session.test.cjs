@@ -185,6 +185,58 @@ test('real DB session isolation: independent data, simultaneous reset and normal
       assert.equal((await recoverSessionDatabase(client,journal,leftover,async()=>true)).status,'cleaned');
       assert.equal(await databaseExists(client,engine,leftover),false);
       assert.deepEqual(await journal.list(),[]);
+      if (strictIntegration) {
+        // A disposable CI server only: kill the actual owner after it has finished reset.
+        // No simulated PID probe and no normal finally cleanup.
+        const { fork } = require('node:child_process');
+        const { once } = require('node:events');
+        const crashDir = await fs.mkdtemp(path.join(os.tmpdir(),'ct-db-crash-'));
+        sub.after(() => fs.rm(crashDir,{recursive:true,force:true}));
+        const worker = path.join(crashDir,'worker.cjs');
+        await fs.writeFile(worker, `
+          const { createDbClient } = require(${JSON.stringify(require.resolve('../core/db/connection.cjs'))});
+          const { withSessionDatabase } = require(${JSON.stringify(require.resolve('../core/db/grading-session.cjs'))});
+          const { createSessionJournal } = require(${JSON.stringify(require.resolve('../core/db/session-journal.cjs'))});
+          process.once('message', async ({ definition, options, directory }) => {
+            try {
+              if (definition.engine === 'mysql') options.locateMysql = async () => process.env.CLASSTIME_DB_TEST_MYSQL_CLIENT || 'mysql';
+              const client = createDbClient(options);
+              await withSessionDatabase(client, definition, async session => {
+                const result = await session.reset();
+                if (!result.ok) throw new Error(result.message);
+                process.send({name:session.name});
+                await new Promise(() => { setInterval(() => {},1000); });
+              }, {journal:createSessionJournal(directory)});
+            } catch(error) { process.send({error:error.message}); process.exitCode=1; process.disconnect(); }
+          });
+        `);
+        const child=fork(worker,[],{stdio:['ignore','ignore','ignore','ipc']});
+        const exit=once(child,'exit');
+        let crashName;
+        try {
+          const ready=new Promise((resolve,reject)=>{
+            const timer=setTimeout(()=>reject(new Error('crash fixture startup timeout')),60_000);
+            child.once('message',msg=>{clearTimeout(timer); msg.error ? reject(new Error(msg.error)) : resolve(msg.name);});
+            child.once('error',error=>{clearTimeout(timer);reject(error);});
+            child.once('exit',()=>{clearTimeout(timer);reject(new Error('crash fixture exited early'));});
+          });
+          child.send({definition:def,options:{platform:'win32',connections:{[engine]:client.connection(engine)}},directory:crashDir});
+          crashName=await ready;
+          const persisted=createSessionJournal(crashDir);
+          assert.equal((await persisted.read(crashName)).owner,'running');
+          assert.equal((await recoverSessionDatabase(client,persisted,crashName,()=>assert.fail('active session'))).status,'active-or-unknown');
+          assert.equal(child.kill('SIGKILL'),true);
+          await exit;
+          assert.equal((await persisted.read(crashName)).owner,'stopped');
+          assert.equal(await databaseExists(client,engine,crashName),true);
+          assert.equal((await recoverSessionDatabase(client,persisted,crashName,async()=>true)).status,'cleaned');
+          assert.equal(await databaseExists(client,engine,crashName),false);
+          assert.deepEqual(await persisted.list(),[]);
+        } finally {
+          if (child.exitCode === null && child.signalCode === null) { child.kill('SIGKILL'); await exit; }
+          if (crashName) await recoverSessionDatabase(client,createSessionJournal(crashDir),crashName,async()=>true).catch(()=>{});
+        }
+      }
     });
   }
 });
