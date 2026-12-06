@@ -415,10 +415,12 @@ internal static class ClassTimeSandbox {
             Limits limits=new Limits();limits.basic.flags=0x2000|0x8|0x200;limits.basic.activeProcesses=16;
             limits.jobMemory=new UIntPtr((ulong)memoryMb*1024UL*1024UL);
             Check(SetInformationJobObject(job,9,ref limits,(uint)Marshal.SizeOf(typeof(Limits))));
-            IntPtr size=IntPtr.Zero;InitializeProcThreadAttributeList(IntPtr.Zero,aiCli?3:2,0,ref size);
-            attrs=Marshal.AllocHGlobal(size);Check(InitializeProcThreadAttributeList(attrs,aiCli?3:2,0,ref size));
-            // Assign the CLI at process creation, even if the helper is killed before ResumeThread.
-            if(aiCli){jobAttributeMemory=Marshal.AllocHGlobal(IntPtr.Size);Marshal.WriteIntPtr(jobAttributeMemory,job);Check(UpdateProcThreadAttribute(attrs,0,new IntPtr(0x2000D),jobAttributeMemory,new IntPtr(IntPtr.Size),IntPtr.Zero,IntPtr.Zero));}
+            IntPtr size=IntPtr.Zero;InitializeProcThreadAttributeList(IntPtr.Zero,container?3:2,0,ref size);
+            attrs=Marshal.AllocHGlobal(size);Check(InitializeProcThreadAttributeList(attrs,container?3:2,0,ref size));
+            // All processes are assigned to the kill-on-close job at creation. There is no
+            // suspended-but-unowned child if the native helper dies before ResumeThread.
+            jobAttributeMemory=Marshal.AllocHGlobal(IntPtr.Size);Marshal.WriteIntPtr(jobAttributeMemory,job);
+            Check(UpdateProcThreadAttribute(attrs,0,new IntPtr(0x2000D),jobAttributeMemory,new IntPtr(IntPtr.Size),IntPtr.Zero,IntPtr.Zero));
             if(container) {
                 Caps caps=new Caps();caps.Sid=sid;capsMemory=Marshal.AllocHGlobal(Marshal.SizeOf(typeof(Caps)));Marshal.StructureToPtr(caps,capsMemory,false);
                 Check(UpdateProcThreadAttribute(attrs,0,new IntPtr(0x20009),capsMemory,new IntPtr(Marshal.SizeOf(typeof(Caps))),IntPtr.Zero,IntPtr.Zero));
@@ -471,7 +473,7 @@ internal static class ClassTimeSandbox {
             if(WaitForSingleObject(ownerHandle,0)!=258)throw new Exception("Sandbox owner has exited");
             if(lowToken!=IntPtr.Zero)Check(CreateProcessAsUser(lowToken,aliases.Apply(binary),command,IntPtr.Zero,IntPtr.Zero,true,creation,envMemory,workDrive+"\\",ref startup,out process));
             else Check(CreateProcess(aliases.Apply(binary),command,IntPtr.Zero,IntPtr.Zero,true,creation,envMemory,workDrive+"\\",ref startup,out process));
-            if(!aiCli)Check(AssignProcessToJobObject(job,process.process));assigned=true;
+            assigned=true;
             if(WaitForSingleObject(ownerHandle,0)!=258)throw new Exception("Sandbox owner has exited");
             Check(ResumeThread(process.thread)!=0xffffffff);
 

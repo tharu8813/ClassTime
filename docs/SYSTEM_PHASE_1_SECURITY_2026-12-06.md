@@ -183,6 +183,9 @@
 - 네이티브 결과의 isolated는 AppContainer만 true로 표시하고 공식 실행은 격리 종류 및 Job 종료 확인을 요구한다. Low Integrity와 Job-only의 실제 보호 수준은 별도로 기록한다.
 - 회귀 테스트에 활성 세션, 오래되지 않은 기록, 복구 기록, 알 수 없는 폴더, 하드링크, 비정상 상태 보존을 추가했다. 최신 CI 확인 전이다.
 
+- 15차 CI #47630983439 Windows/Ubuntu 성공 (Windows 653 pass, 0 fail, 13 skip). SQL Server 공식 승인 정책 테스트 성공. 실제 전용 SQL Server/MySQL 통합 테스트는 skip. 16차 Ubuntu 성공, Windows 검사 진행 중.
+- 추가 감사: AI CLI에서 이미 사용하는 PROC_THREAD_ATTRIBUTE_JOB_LIST를 일반 AppContainer/Low Integrity/Job 실행에도 적용한다. 프로세스 생성 시점부터 Job에 속하게 하여 도우미가 CreateProcess와 AssignProcessToJobObject 사이에 종료돼도 미할당 프로세스가 남지 않도록 한다. Windows 10/11에서 기존 실제 테스트로 호환성을 확인할 필요가 있다. Low Integrity 및 Job-only UTF-8 콘솔 테스트에도 실제 격리 보고 검사를 추가했다.
+
 ## 완료 판정
 
 이번 변경은 안전한 기본 정책과 경계의 첫 구현이다. 실제 Windows 테스트 결과와 남은 격리/DB/IPC 감사를 확인하기 전에는 1단계 전체 완료로 표시하지 않는다.

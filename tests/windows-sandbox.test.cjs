@@ -56,6 +56,8 @@ test('.NET Framework 콘솔 프로그램이 UTF-8 콘솔에서 한글 입력을 
     const utf8 = await runInSandbox({ binary: path.join(dir, 'kr.exe'), args: [], cwd: dir, input: '홍길동\n',
       limit: 15000, roots: [], language: 'native', isolation, helper, memoryMb: 512, consoleCodePage: 65001 });
     assert.equal(utf8.exitCode, 0, JSON.stringify(utf8));
+    assert.equal(utf8.isolated,false,'Low Integrity/Job-only must not be reported as AppContainer');
+    assert.equal(utf8.isolationConfirmed,true);
     assert.equal(utf8.stdout.trim(), '이름: [홍길동] 3', `${isolation}: ${JSON.stringify(utf8)}`);
   }
 });
