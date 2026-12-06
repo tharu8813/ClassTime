@@ -157,8 +157,11 @@ test('Windows recovery leaves live runs alone and reclaims the crashed helper ma
   assert.ok(fs.existsSync(journal),'live run record must remain');
   proc.kill();await closed;
   const records=fs.readFileSync(journal,'utf8').trim().split('\n').map(line=>JSON.parse(line));
-  const mapping=records.find(item=>item.kind==='drive'&&item.path.toLowerCase()===work.toLowerCase());
-  assert.ok(mapping);
+  const header=records.find(item=>item.kind==='header');
+  assert.ok(header,JSON.stringify(records));
+  // Windows GetFullPath may expand an 8.3 path from TEMP. The journal records the native path.
+  const mapping=records.find(item=>item.kind==='drive'&&item.path.toLowerCase()===header.work.toLowerCase());
+  assert.ok(mapping,JSON.stringify(records));
   assert.ok(fs.existsSync(mapping.drive+'\\'+marker),'crashed helper left the temporary mapping');
   const recovered=recover();
   assert.equal(recovered.status,0,recovered.stderr);

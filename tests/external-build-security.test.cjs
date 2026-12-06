@@ -1,7 +1,7 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { MSBUILD_SECURITY_ARGS, isBuildCustomization, validateProjectFiles, safePackage, buildEnvironment, assertProtectedExternal } = require('../core/external-ide/build-security.cjs');
+const { MSBUILD_SECURITY_ARGS, isBuildCustomization, validateProjectFiles, safePackage, buildEnvironment, validateBuildXml, externalIsolation, assertProtectedExternal } = require('../core/external-ide/build-security.cjs');
 const { sanitizeCsproj, judgeExternal, findPackage } = require('../core/external-ide/judge.cjs');
 test('외부 프로젝트는 경로 탈출, Windows 장치명, 중복, 내부 실행 파일을 차단', () => {
   for (const file of ['../a.cs','C:/a.cs','src/a.cs:stream','src/CON.cs','src/a.cs.','classtime-out/a.cs','classtime-gui-1.txt','classtime-sources.txt']) {
@@ -34,4 +34,27 @@ test('required sandbox missing aborts before layout, compiler and database callb
   assert.throws(() => assertProtectedExternal({requireIsolation:true,sandboxHelper:'missing'}, {platform:'win32',exists:()=>false}), /중단/);
   assert.doesNotThrow(() => assertProtectedExternal({requireIsolation:true,sandboxHelper:'helper'}, {platform:'win32',exists:()=>true}));
   await assert.rejects(judgeExternal({toolchains:{requireIsolation:true},db:{reset(){throw Error('must not reset');}}}), /빌드 및 실행을 중단/);
+});
+
+test('C# build rejects dangerous resource types and XML external definitions',()=>{
+  const resource=content=>[{path:'App/Form.resx',content}];
+  for(const content of [
+    '<root><data name="x" type="System.Resources.ResXFileRef, System.Windows.Forms"><value>C:\\secret.txt;System.String</value></data></root>',
+    '<root><data name="x" type="Custom.Converter, StudentAssembly"><value>abc</value></data></root>',
+    '<root><data name="x" mimetype="application/x-microsoft.net.object.binary.base64"><value>AAA</value></data></root>',
+    '<root><data name="x" type="System.String, StudentAssembly"><value>abc</value></data></root>',
+    '<root><data name="x" type="System&#46;String"><value>abc</value></data></root>',
+    '<root><assembly alias="mscorlib" name="StudentAssembly" /></root>',
+    '<!DOCTYPE root [<!ENTITY ext SYSTEM "file:///private">]><root/>'
+  ]) assert.throws(()=>validateBuildXml(resource(content)),/리소스|XML/);
+  assert.doesNotThrow(()=>validateBuildXml(resource('<root><xsd:schema><xsd:element type="xsd:string"/></xsd:schema><data name="Text" xml:space="preserve"><value>안녕</value></data><data name="size" type="System.Int32, mscorlib"><value>42</value></data></root>')));
+  assert.throws(()=>validateBuildXml([{path:'App/file.resources',content:''}]),/리소스/);
+});
+test('external console isolation uses AppContainer only without GUI or database dependencies',()=>{
+  assert.equal(externalIsolation({}),'appcontainer');
+  assert.equal(externalIsolation({engine:'mysql'}),'lowintegrity');
+  assert.equal(externalIsolation({engine:'mssql'}),'job');
+  assert.equal(externalIsolation({gui:true}),'lowintegrity');
+  assert.equal(externalIsolation({manual:true,visible:true}),'lowintegrity');
+  assert.ok(MSBUILD_SECURITY_ARGS.includes('-p:BuildProjectReferences=false'));
 });

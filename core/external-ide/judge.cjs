@@ -7,8 +7,8 @@
 // Build: Java → javac (--release <compliance>, the teacher's JARs, -proc:none so no annotation
 // processor runs); C# → MSBuild of a *rebuilt* .csproj that keeps only the student's items
 // (sources, forms, resources, references) — targets, imports and tasks from the student's file are
-// dropped and implicit build customizations disabled. Host MSBuild is still not a security boundary.
-// Run (native helper): Low Integrity + Job Object; SQL Server problems run with the Job Object only,
+// dropped and implicit build customizations disabled. Native builds use Low Integrity + Job Object.
+// Non-GUI/non-DB runtime uses AppContainer. GUI uses Low Integrity; SQL Server problems use Job only,
 // because Low Integrity cannot reach .\SQLEXPRESS over Shared Memory (§6, option 2).
 const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
@@ -17,7 +17,7 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { runBinary, toolFor } = require('../multi-runner.cjs');
 const { assertExternalAllowed } = require('../official-security.cjs');
-const { MSBUILD_SECURITY_ARGS, isBuildCustomization, validateProjectFiles, safeRelative, safePackage, buildEnvironment, assertProtectedExternal } = require('./build-security.cjs');
+const { MSBUILD_SECURITY_ARGS, isBuildCustomization, validateProjectFiles, safeRelative, safePackage, buildEnvironment, validateBuildXml, externalIsolation, assertProtectedExternal } = require('./build-security.cjs');
 const { compare, scoreTests } = require('../java-engine.cjs');
 const { DEFAULT_SETTINGS, EXTERNAL_IDE_DEFAULTS } = require('../workspace.cjs');
 const { layout } = require('./project-sync.cjs');
@@ -180,10 +180,18 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
   }
   if (!files.length) return { passed: false, score: null, infrastructure: true, details: [], error: '실행할 프로젝트 파일이 없습니다.' };
   const runLimit = Math.max(settings.timeLimitMs, MIN_RUN_LIMIT);
-  const isolation = db?.engine === 'mssql' ? 'job' : 'lowintegrity';
+  const gui = tests.some(t => t.type === 'gui') || (kind === 'visualstudio' && problem.files.some(f => f.guiForm)) || (kind === 'visualstudio' && problem.externalIde?.csharp?.projectType !== 'console');
+  const isolation = externalIsolation({engine:db?.engine,gui,manual:tools.manualRun,visible:tools.visible});
+  if (kind === 'visualstudio') validateBuildXml(files);
   const nativeAvailable = !!toolchains.sandboxHelper && process.platform === 'win32' && fsSync.existsSync(toolchains.sandboxHelper);
   const runtimeIsolation = tools.run || nativeAvailable ? isolation : 'none';
   const environment = { platform: process.platform, isolation: runtimeIsolation, compileIsolation: 'none', kind, isolated: false };
+  const buildCsharp = (binary, args, dir) => {
+    if (!nativeAvailable) return runBinary(binary, args, dir, '', BUILD_LIMIT, signal, undefined, { env: buildEnvironment(dir) });
+    environment.compileIsolation = 'lowintegrity';
+    return require('../windows-sandbox.cjs').runInSandbox({ binary: path.resolve(binary), args, cwd: dir, input:'', limit:BUILD_LIMIT, signal,
+      roots:[path.dirname(path.resolve(binary))], language:'native', isolation:'lowintegrity', helper:toolchains.sandboxHelper, memoryMb:2048 });
+  };
   // Low integrity restricts writes, and job alone only limits resources. Neither is AppContainer.
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-ext-'));
   try {
@@ -275,8 +283,8 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
           if (!target.startsWith(path.resolve(dir) + path.sep)) continue;
           await fs.mkdir(path.dirname(target), { recursive: true }); await fs.copyFile(found, target);
         }
-        const built = await runBinary(msbuild, [csproj, ...MSBUILD_SECURITY_ARGS, '-nologo', '-v:minimal', '-nr:false', '-p:Configuration=Debug', '-p:Platform=AnyCPU',
-          `-p:OutDir=${out}${path.sep}`, '-p:UseSharedCompilation=false', '-p:GenerateDocumentationFile=false'], dir, '', BUILD_LIMIT, signal, undefined, { env: buildEnvironment(dir) });
+        const built = await buildCsharp(msbuild, [csproj, ...MSBUILD_SECURITY_ARGS, '-nologo', '-v:minimal', '-nr:false', '-p:Configuration=Debug', '-p:Platform=AnyCPU',
+          `-p:OutDir=${out}${path.sep}`, '-p:UseSharedCompilation=false', '-p:GenerateDocumentationFile=false'], dir);
         const exe = path.join(out, `${clean.assemblyName}.exe`);
         if (built.exitCode !== 0 || built.error || built.timedOut || built.canceled || !fsSync.existsSync(exe)) {
           compilation = { ...built, exitCode: built.exitCode || 1, stdout: '', stderr: [built.stdout, built.stderr].filter(Boolean).join('\n').trim() || '빌드한 실행 파일이 없습니다.' };
@@ -287,7 +295,7 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
             // C6: ClassTimeGui.exe loads the student's assembly; it reads the student's App.config (EF, connection strings).
             const harness = path.join(dir, 'classtime-gui', 'ClassTimeGui.cs'), harnessExe = path.join(out, 'ClassTimeGui.exe');
             await fs.mkdir(path.dirname(harness), { recursive: true }); await fs.writeFile(harness, CSHARP_HARNESS, 'utf8');
-            const made = await runBinary(tools.csc || CSC, ['/nologo', '/target:exe', '/platform:anycpu', '/codepage:65001', `/out:${harnessExe}`, '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', harness], dir, '', BUILD_LIMIT, signal, undefined, { env: buildEnvironment(dir) });
+            const made = await buildCsharp(tools.csc || CSC, ['/nologo', '/target:exe', '/platform:anycpu', '/codepage:65001', `/out:${harnessExe}`, '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', harness], dir);
             if (made.exitCode !== 0 || made.error || !fsSync.existsSync(harnessExe)) guiError = `화면 채점 도구를 준비하지 못했습니다: ${(made.error || made.stdout || made.stderr || '').trim().slice(0, 2000)}`;
             else {
               if (fsSync.existsSync(`${exe}.config`)) await fs.copyFile(`${exe}.config`, `${harnessExe}.config`);

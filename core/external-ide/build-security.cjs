@@ -1,13 +1,14 @@
 'use strict';
-// Defense in depth for externally authored project inputs. This does NOT make
-// the host MSBuild process a security sandbox.
+// Defense in depth for externally authored project inputs. Low Integrity restricts
+// writes but does not provide a complete MSBuild security sandbox.
 const path = require('node:path');
 const fs = require('node:fs');
 const { validSourcePath } = require('../workspace.cjs');
 const { inheritedEnvironment } = require('../process-environment.cjs');
 
 const MSBUILD_SECURITY_ARGS = Object.freeze([
-  '-noAutoResponse',
+  '-noAutoResponse', '-m:1',
+  '-p:BuildProjectReferences=false', '-p:RunAnalyzers=false', '-p:RunAnalyzersDuringBuild=false',
   '-p:ImportDirectoryBuildProps=false', '-p:ImportDirectoryBuildTargets=false',
   '-p:ImportProjectExtensionProps=false', '-p:ImportProjectExtensionTargets=false',
   ...['MicrosoftCommonProps','MicrosoftCommonTargets','MicrosoftCSharpTargets','MicrosoftNetFrameworkProps','MicrosoftNetFrameworkTargets']
@@ -55,10 +56,55 @@ function buildEnvironment(work, source = process.env) {
   }
   return env;
 }
+// Resource generation happens during build, before the student executable runs.
+// Do not let ResXFileRef read an arbitrary host file or arbitrary type converters
+// and binary serializers instantiate untrusted resource objects.
+const SAFE_RESOURCE_TYPES = new Set([
+  'System.String','System.Boolean','System.Byte','System.SByte','System.Char',
+  'System.Int16','System.UInt16','System.Int32','System.UInt32','System.Int64','System.UInt64',
+  'System.Single','System.Double','System.Decimal','System.DateTime','System.TimeSpan','System.Byte[]',
+  'System.Drawing.Color','System.Drawing.Point','System.Drawing.PointF','System.Drawing.Size','System.Drawing.SizeF',
+  'System.Drawing.Rectangle','System.Drawing.RectangleF','System.Drawing.Font',
+  'System.Drawing.Bitmap','System.Drawing.Icon'
+]);
+function validateBuildXml(files) {
+  const xmlExtension = /\.(?:resx|config|settings|edmx|csproj|xml|xsd|xsl|xslt|resources)$/i;
+  for (const file of files) {
+    if (!xmlExtension.test(file.path)) continue;
+    if (/\.resources$/i.test(file.path)) throw new Error('컴파일된 리소스 파일은 보호된 빌드에서 허용하지 않습니다: ' + file.path);
+    if (Buffer.isBuffer(file.data)) throw new Error('빌드 XML 파일은 텍스트 형식이어야 합니다: ' + file.path);
+    const text=file.content;
+    if (/<\s*!\s*(?:DOCTYPE|ENTITY)\b/i.test(text) || /<\?xml-stylesheet\b/i.test(text))
+      throw new Error('외부 XML 엔티티 또는 스타일시트는 허용하지 않습니다: ' + file.path);
+    if (!/\.resx$/i.test(file.path)) continue;
+    // Only ordinary XML attribute syntax is accepted. Reject encoded attribute
+    // values rather than risk decoding aliases for unsafe type or MIME values.
+    const attributes = /\b(type|mimetype)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
+    for (const tag of text.matchAll(/<(?:data|metadata)\b[^>]*>/gi)) for (const match of tag[0].matchAll(attributes)) {
+      const value=match[2] ?? match[3];
+      if (/[&<>]/.test(value)) throw new Error('리소스 속성에 XML 참조를 사용할 수 없습니다: '+file.path);
+      if (match[1].toLowerCase()==='type') {
+        const [type,...assembly]=value.split(',').map(v=>v.trim());
+        if (!SAFE_RESOURCE_TYPES.has(type) || (assembly.length && !['mscorlib','System','System.Drawing'].includes(assembly[0])))
+          throw new Error('외부 파일 참조 또는 지원하지 않는 리소스 형식입니다: '+file.path);
+      } else if (value!=='application/x-microsoft.net.object.bytearray.base64') {
+        throw new Error('직렬화된 리소스 객체는 허용하지 않습니다: '+file.path);
+      }
+    }
+    // Reject assembly aliases: even a whitelisted type must not bind to a student-selected assembly.
+    if (/<\s*assembly\b/i.test(text)) throw new Error('리소스 어셈블리 별칭은 허용하지 않습니다: '+file.path);
+  }
+}
+function externalIsolation({engine,gui,manual=false,visible=false}={}) {
+  // No network is available in AppContainer; GUI and legacy DB runs remain explicitly weaker.
+  if(engine==='mssql')return 'job';
+  if(engine||gui||(manual&&visible))return 'lowintegrity';
+  return 'appcontainer';
+}
 function assertProtectedExternal(toolchains, { injectedRun = false, platform = process.platform, exists = fs.existsSync } = {}) {
   if (toolchains.requireIsolation && !injectedRun &&
       (platform !== 'win32' || !toolchains.sandboxHelper || !exists(toolchains.sandboxHelper))) {
     throw new Error('보호된 외부 프로젝트 실행 환경을 준비하지 못했습니다. 빌드 및 실행을 중단합니다.');
   }
 }
-module.exports = { MSBUILD_SECURITY_ARGS, isBuildCustomization, validateProjectFiles, safeRelative, safePackage, buildEnvironment, assertProtectedExternal };
+module.exports = { MSBUILD_SECURITY_ARGS, isBuildCustomization, validateProjectFiles, safeRelative, safePackage, buildEnvironment, validateBuildXml, externalIsolation, assertProtectedExternal };
