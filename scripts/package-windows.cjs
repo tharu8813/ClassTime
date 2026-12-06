@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { buildSandbox } = require('./build-sandbox.cjs');
 const { version } = require('../package.json');
-const { lockPackaging, verifyPackagedRole } = require('./package-role-security.cjs');
+const { lockPackaging, verifyUnpackedSecurity } = require('./package-role-security.cjs');
 
 const root = path.resolve(__dirname, '..');
 
@@ -47,7 +47,6 @@ async function main(role) {
 
   const { build, Platform, Arch } = require('electron-builder');
   const electronDist = path.dirname(require('electron'));
-  const asar=require(require.resolve('@electron/asar',{paths:[path.dirname(require.resolve('app-builder-lib'))]}));
   for (const appRole of role === 'all' ? ['student', 'teacher'] : [role]) {
     process.env.CLASSTIME_APP = appRole;
     // electron/role.cjs reads this marker inside app.asar. Writing it per build means renaming the student
@@ -61,7 +60,8 @@ async function main(role) {
     for (const file of files) {
       if (!fs.existsSync(path.join(root, 'release', appRole, 'win-unpacked', file))) throw new Error(`앱 빌드 파일 누락: ${file}`);
     }
-    verifyPackagedRole(path.join(root,'release',appRole,'win-unpacked','resources','app.asar'),appRole,asar.extractFile);
+    await verifyUnpackedSecurity(path.join(root,'release',appRole,'win-unpacked'),appRole);
+    console.log('[ClassTime] '+appRole+' ASAR 역할 및 Electron 보안 설정 검증 완료');
     run(compiler, ['/Qp', `/DAppRole=${appRole}`, `/DAppVersion=${version}`, path.join(root, 'config', 'installer.iss')]);
   }
   } finally {

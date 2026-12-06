@@ -44,3 +44,34 @@ test('one-shot IPC uses the same page/role checks, event listeners are rejected'
  assert.throws(()=>handlers.get('student:current')({sender,senderFrame:{url:frame.url}}),/최상위/);
  assert.throws(()=>guarded.on('teacher:gradebook',()=>{}),/보호된 IPC/);
 });
+
+test('installed executable fuse verifier reads actual fuse wire and rejects unsafe or missing states',async t=>{
+ const {verifyElectronFuses,REQUIRED_FUSES}=require('../scripts/package-role-security.cjs');
+ const api=require(require.resolve('@electron/fuses',{paths:[path.dirname(require.resolve('app-builder-lib'))]}));
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'ct-fuse-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const executable=path.join(root,'fixture.exe');
+ const bytes=Buffer.alloc(9,0x30);
+ for(const [name,enabled] of Object.entries(REQUIRED_FUSES))bytes[api.FuseV1Options[name]]=enabled?0x31:0x30;
+ function write(wire,version=1){
+   fs.writeFileSync(executable,Buffer.concat([Buffer.from('dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX'),Buffer.from([version,wire.length]),wire]));
+ }
+ write(bytes);
+ assert.equal(await verifyElectronFuses(executable,api),true);
+ const bad=Buffer.from(bytes);bad[api.FuseV1Options.RunAsNode]=0x31;write(bad);
+ await assert.rejects(verifyElectronFuses(executable,api),/RunAsNode/);
+ write(bytes.subarray(0,5));await assert.rejects(verifyElectronFuses(executable,api),/OnlyLoadAppFromAsar/);
+ write(bytes,2);await assert.rejects(verifyElectronFuses(executable,api),/버전/);
+});
+test('Windows installed Electron binary can apply and verify the required fuse configuration on a private copy',{skip:process.platform!=='win32',timeout:60000},async t=>{
+ const {verifyElectronFuses,REQUIRED_FUSES}=require('../scripts/package-role-security.cjs');
+ const api=require(require.resolve('@electron/fuses',{paths:[path.dirname(require.resolve('app-builder-lib'))]}));
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'ct-electron-fuse-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const executable=path.join(root,'ClassTime Student.exe');
+ fs.copyFileSync(require('electron'),executable);
+ const config={version:api.FuseVersion.V1};
+ for(const [name,enabled] of Object.entries(REQUIRED_FUSES))config[api.FuseV1Options[name]]=enabled;
+ await api.flipFuses(executable,config);
+ assert.equal(await verifyElectronFuses(executable,api),true);
+});

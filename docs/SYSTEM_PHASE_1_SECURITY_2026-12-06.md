@@ -200,6 +200,32 @@
 - 창 테마 변경 IPC에도 등록된 최상위 문서 검사를 적용하고, 권한 요청과 권한 확인을 모두 거부한다. handleOnce에도 동일한 IPC 역할 검사를 적용하며 보호 래퍼를 통한 이벤트형 직접 수신 등록을 금지한다.
 - 실제 ASAR fixture의 역할 불일치 거부, 동시 패키징 잠금, 학생/교사 페이지 접근 및 일회성 IPC 검사 회귀를 추가했다. 실제 Inno Setup 설치본 제작·설치·역할별 시작은 아직 수행하지 않았다.
 
+## 20차: 배포 보안 검증 게이트 및 완료 조건
+
+- Inno Setup 제작 전에 실제 win-unpacked 실행 파일의 Electron fuse wire를 읽어 RunAsNode/NodeOptions/NodeCliInspect 비활성, CookieEncryption/EmbeddedAsarIntegrityValidation/OnlyLoadAppFromAsar 활성인지 검증한다. 누락/제거/알 수 없는 버전은 실패다. 공식 API @electron/fuses 1.8.0을 사용한다. https://www.electronjs.org/docs/latest/tutorial/fuses
+- ASAR 역할 표식과 필수 파일을 함께 검사하며 대체 resources/app 또는 default_app.asar가 남은 빌드를 거부한다. 별도 재검사: node scripts/verify-package-security.cjs all (또는 student/teacher). 검증 통과 후에만 기존 설치 파일 제작을 진행한다.
+- 회귀는 실제 fuse wire 파서가 잘못된 설정·버전·누락을 거부하는지, Windows에 설치된 Electron 개발 바이너리의 별도 복사본에 해당 fuse를 적용하고 읽을 수 있는지를 확인한다. 이는 완성된 설치본이나 서명/ASAR PE 무결성 리소스 자체의 실증은 아니다.
+
+### 1단계 완료 기준 재점검 (현재 판정: 검증 진행 중)
+
+| 기준 | 코드 반영 | 실증/남은 조건 |
+|---|---|---|
+| 실행 경로별 위협 모델 | 반영 | 본 문서 및 기존 보안 경계 목록 |
+| 공식 채점 격리·실패 처리 | 반영 | AppContainer와 제한 실행 Windows 회귀, 최신 CI 필요 |
+| 컴파일/실행/자식/환경/파일 접근 | 반영 | 실제 Windows 회귀, Low Integrity 호스트 읽기·네트워크 한계 유지 |
+| DB 최소 권한·교사 데이터 | 조건부 반영 | 실제 MySQL 8.0.16 및 전용 MySQL/SQL Server 필요 |
+| IPC·역할·패키징 | 반영 | 실제 ASAR fixture, 완성 EXE fuse 및 설치 검증 필요 |
+| Windows 실제 격리 및 회귀 | 일부 실증 | 최신 CI 및 실제 배포본 재검증 필요 |
+
+### 배포본 운영자 검증 절차
+
+1. Windows x64에서 기존 JDK/runtime 준비 절차 및 Inno Setup을 구성하고 npm run dist:windows 실행. 두 역할의 역할 표식 및 fuse 검사 결과가 성공인지 확인.
+2. node scripts/verify-package-security.cjs all 실행. 학생/교사별 JSON 성공 여부를 기록.
+3. 생성된 설치 프로그램을 별도 테스트 Windows 사용자 또는 실습 PC에 설치. 학생 EXE에 --teacher를 전달하거나 이름을 변경해도 학생으로 시작하는지 확인. 교사용 EXE는 Editor로 시작하고 학생 미리보기는 작동해야 한다. 기존 실제 사용자 데이터로 검증하지 않는다.
+4. 디버거 및 사용자 데이터 경로 변경 스위치 거부, 교사 전용 IPC/파일 등록 거부, 정상 학생 수업 열기·교사 수업 배포·공식 재채점, 격리 실패의 미확정 처리 확인.
+5. 지원되는 DB 전용 실습 환경 및 WinForms에서 실제 통합 테스트를 실행하고 남은 계정/데이터/파일이 없는지 확인. 공용 관리자 인증을 사용한 기존 DB 제출은 공식 자동 채점의 지원 범위가 아니다.
+6. 실제 Windows 실행 결과와 실패·건너뜀을 기록한 후 병합 판단. 8단계의 설치·배포 전체 자동화와 코드 서명은 여기서 수정하지 않는다.
+
 ## 완료 판정
 
 이번 변경은 안전한 기본 정책과 경계의 첫 구현이다. 실제 Windows 테스트 결과와 남은 격리/DB/IPC 감사를 확인하기 전에는 1단계 전체 완료로 표시하지 않는다.
