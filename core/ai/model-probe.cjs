@@ -6,6 +6,19 @@ const { runNativeToolLoop } = require('./native-tool-loop.cjs');
 const SCHEMA = Object.freeze({ type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'], additionalProperties: false });
 const TOOL = Object.freeze({ type: 'function', function: { name: 'clio_probe', description: 'Synthetic diagnostic only; no real action is performed.', parameters: { type: 'object', properties: { value: { type: 'string' } }, required: ['value'], additionalProperties: false } } });
 
+// Fixed diagnostic categories, never raw provider messages or credentials.
+function failureReason(error) {
+  const code = error?.code;
+  if (code === 'AI_COST_LIMIT') return 'budget-limit';
+  if (code === 'AI_TURN_LIMIT') return 'request-limit';
+  if (code === 'AI_CLI_BLOCKED') return 'policy-blocked';
+  if (['IDLE_TIMEOUT', 'REQUEST_TIMEOUT', 'ETIMEDOUT'].includes(code) || error?.name === 'AbortError' || error?.name === 'TimeoutError') return 'timeout';
+  if (code === 'UNSUPPORTED_TOOL_CALLING') return 'tool-unsupported';
+  if (['INVALID_TOOL_CALL', 'INCOMPLETE_RESPONSE'].includes(code)) return 'invalid-output';
+  return 'connection-or-provider';
+}
+const stopReasons = new Set(['budget-limit', 'request-limit', 'policy-blocked', 'timeout']);
+
 // Explicit diagnostics only. No workspace, credentials, history, file or tool execution
 // in the prompt. Caller must obtain approval before using a metered service.
 async function probeModel(service, target, { nativeTools = false, roundTrip = false, signal } = {}) {
@@ -21,13 +34,15 @@ async function probeModel(service, target, { nativeTools = false, roundTrip = fa
     } catch (error) {
       signal?.throwIfAborted();
       // Do not persist arbitrary provider text in diagnostics.
-      results.push({ kind, status: 'failed', elapsedMs: Date.now() - start, usage: null });
+      results.push({ kind, status: 'failed', reason: failureReason(error), elapsedMs: Date.now() - start, usage: null });
     }
   };
   await attempt('structured', { system: 'Return exactly {"ok":true}.', messages: [{ role: 'user', content: 'Synthetic connection check only.' }], schema: SCHEMA },
     result => result.json?.ok === true && Object.keys(result.json).length === 1);
+  const stopped = () => results.find(result => stopReasons.has(result.reason))?.reason;
   if (nativeTools) {
     if (capabilities.nativeToolCalling !== 'model-dependent') results.push({ kind: 'native-tool', status: 'unsupported-by-adapter', elapsedMs: null, usage: null });
+    else if (stopped()) results.push({ kind: 'native-tool', status: 'skipped', reason: stopped(), elapsedMs: null, usage: null });
     else await attempt('native-tool', { system: 'Call clio_probe exactly once with value "test". Do not answer in prose.', messages: [{ role: 'user', content: 'Run the synthetic diagnostic.' }], tools: [TOOL] }, result => {
       if (result.toolCalls?.length !== 1 || result.toolCalls[0].name !== 'clio_probe') return false;
       try { const args = JSON.parse(result.toolCalls[0].arguments); return args?.value === 'test' && Object.keys(args).length === 1; }
@@ -36,6 +51,7 @@ async function probeModel(service, target, { nativeTools = false, roundTrip = fa
   }
   if (roundTrip) {
     if (capabilities.nativeToolCalling !== 'model-dependent') results.push({ kind: 'native-round-trip', status: 'unsupported-by-adapter', elapsedMs: null, usage: null });
+    else if (stopped()) results.push({ kind: 'native-round-trip', status: 'skipped', reason: stopped(), elapsedMs: null, usage: null });
     else {
       const start = Date.now();
       let invoked = 0;
@@ -52,9 +68,9 @@ async function probeModel(service, target, { nativeTools = false, roundTrip = fa
           signal: AbortSignal.any([AbortSignal.timeout(120_000), ...(signal ? [signal] : [])])
         });
         results.push({ kind: 'native-round-trip', status: invoked === 1 && result.text?.trim() === 'CLIO_PROBE_CONFIRMED' ? 'passed' : 'invalid-response', elapsedMs: Date.now() - start, usage: result.requestUsage || null });
-      } catch {
+      } catch (error) {
         signal?.throwIfAborted();
-        results.push({ kind: 'native-round-trip', status: 'failed', elapsedMs: Date.now() - start, usage: null });
+        results.push({ kind: 'native-round-trip', status: 'failed', reason: failureReason(error), elapsedMs: Date.now() - start, usage: null });
       }
     }
   }
