@@ -1029,3 +1029,51 @@ test('Clio note connector attaches to nearest edges and cursor shares line endpo
   assert.deepEqual(localRect({left:140,top:250,width:100,height:18},{clientLeft:1,clientTop:1,getBoundingClientRect:()=>({left:100,top:200})}),{x:39,y:49,width:100,height:18});
   assert.deepEqual(rectanglePoint({x:10,y:20,width:100,height:50},.5),{x:110,y:70});
 });
+
+test('relation cubic is drawn only up to the exact moving cursor tip',async()=>{
+  const {relationStroke,relationPath}=await import('../src/shared/clio-drawing-geometry.mjs');
+  const a={x:100,y:20},b={x:150,y:60};
+  assert.deepEqual(relationStroke(a,b,300,0),{path:'M 100 20 C 100 20, 100 20, 100 20',tip:a});
+  const half=relationStroke(a,b,300,.5);
+  assert.deepEqual(half.tip,{x:163.25,y:40});
+  assert.ok(half.path.endsWith('163.25 40'));
+  assert.deepEqual(relationStroke(a,b,300,1),{path:relationPath(a,b,300),tip:b});
+});
+test('live relation waits for the second highlight and draws a partial curve before its endpoint',async t=>{
+  dom(t);
+  t.mock.timers.enable({apis:['setTimeout']});
+  const {showTutorSelection,createTutorWorkBatch}=await import('../src/shared/tutor-selection.mjs');
+  const original={requestAnimationFrame:globalThis.requestAnimationFrame,cancelAnimationFrame:globalThis.cancelAnimationFrame};
+  t.after(()=>Object.assign(globalThis,original));
+  let frame,completed=0;
+  globalThis.requestAnimationFrame=fn=>{frame=fn;return 1;};
+  globalThis.cancelAnimationFrame=()=>{frame=null;};
+  const advance=now=>{const fn=frame;frame=null;assert.equal(typeof fn,'function');fn(now);};
+  const disposable={dispose(){}};
+  const at=n=>({lineNumber:n<20?1:2,column:n<20?n+1:n-19});
+  const model={getOffsetAt:p=>(p.lineNumber-1)*20+p.column-1,getPositionAt:at,onDidChangeContent:()=>disposable};
+  const editor={getModel:()=>model,createDecorationsCollection:()=>({set(){},clear(){}}),revealRangeInCenterIfOutsideViewport(){},
+    getDomNode:()=>({getBoundingClientRect:()=>({left:10,top:20,width:300,height:180})}),
+    getScrolledVisiblePosition:p=>({top:(p.lineNumber-1)*20+10,left:p.column*8,height:20}),
+    onDidScrollChange:()=>disposable,onDidLayoutChange:()=>disposable};
+  const monaco={Range:{fromPositions:()=>({})},editor:{ScrollType:{Immediate:1}}};
+  const origin=()=>({x:250,y:40}),batch=createTutorWorkBatch(origin);
+  const select=(start,end,order,restore=false)=>showTutorSelection(editor,monaco,model,{startLineNumber:at(start).lineNumber,endLineNumber:at(end).lineNumber,getStartPosition:()=>at(start),getEndPosition:()=>at(end)},origin,null,'',undefined,()=>{completed++;},{kind:'relation',groupId:'demo',order,restore,...(!restore?{batch}:{})});
+  const first=select(1,8,0,true);
+  const second=select(21,28,1);
+  const overlay=()=>document.body.children.find(node=>node.attributes.class==='clio-relation-lines');
+  advance(0);advance(700);advance(701);advance(1400);
+  assert.equal(overlay(),undefined);
+  advance(1401);advance(1801);
+  advance(1802);advance(2127);
+  const partial=overlay();assert.ok(partial);
+  assert.equal(partial.children.length,2);
+  assert.equal(completed,0);
+  assert.ok(partial.children[1].attributes.d.startsWith('M 72 20 C '));
+  advance(2452);
+  assert.equal(overlay().children.length,3);
+  assert.equal(overlay().children[2].attributes.cx,'72');
+  assert.equal(completed,1);
+  second();first();batch.cancel();
+  assert.equal(overlay(),undefined);
+});

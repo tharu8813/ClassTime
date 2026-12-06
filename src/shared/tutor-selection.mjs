@@ -1,6 +1,6 @@
 import { el } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
-import { NOTE_MOTION, rectanglePoint, rectanglePath, interpolatePoint, noteConnector, paintNoteConnector, relationPath } from './clio-drawing-geometry.mjs';
+import { NOTE_MOTION, rectanglePoint, rectanglePath, interpolatePoint, noteConnector, paintNoteConnector, relationStroke, RELATION_MOTION } from './clio-drawing-geometry.mjs';
 import { ANNOTATION_TOOLS } from '../../core/ai/tutor-tools.cjs';
 
 const mix = (a, b, t) => a + (b - a) * t;
@@ -15,47 +15,56 @@ function trackTutorSelection(editor, monaco, entry) {
     editorSelections.set(editor, state);
   }
   state.entries.add(entry);
-  function paintExtras() {
-    const model = editor.getModel?.() ?? entry.model;
-    const active = [...state.entries].filter(item => item.model === model && item.span());
-    const connected = active.filter(item => item.groupId && item.kind === 'relation');
-    if (!connected.length || !document.createElementNS) { state.lines?.remove(); state.lines = null; return; }
-    const box = editor.getDomNode()?.getBoundingClientRect();
-    if (!box || !box.width || !box.height) { state.lines?.remove(); state.lines = null; return; }
-    const groups = new Map();
-    for (const item of connected) {
-      const list = groups.get(item.groupId) || []; list.push(item); groups.set(item.groupId, list);
+  function relationGeometry() {
+    const model=typeof editor.getModel==='function'?editor.getModel():entry.model;
+    const box=editor.getDomNode()?.getBoundingClientRect();
+    if(!model||!box||!box.width||!box.height)return {box:null,edges:[]};
+    const groups=new Map();
+    for(const item of state.entries){
+      if(item.model!==model||!item.groupId||item.kind!=='relation'||!item.span())continue;
+      const list=groups.get(item.groupId)||[];list.push(item);groups.set(item.groupId,list);
     }
-    const edges = [];
-    const point = item => {
+    const point=item=>{
       const first=model.getPositionAt(item.range().start),last=model.getPositionAt(item.span().end);
       const end=first.lineNumber===last.lineNumber?last:{lineNumber:first.lineNumber,column:model.getLineMaxColumn?.(first.lineNumber)||first.column};
-      const p=editor.getScrolledVisiblePosition(end);
-      const begin=editor.getScrolledVisiblePosition(first);
+      const p=editor.getScrolledVisiblePosition(end),begin=editor.getScrolledVisiblePosition(first);
       const visible=p&&begin&&p.top===begin.top?p:begin;
-      if (!visible || visible.top < 0 || visible.top + visible.height > box.height || visible.left < 0 || visible.left >= box.width) return null;
-      return { x: visible.left, y: visible.top + visible.height / 2 };
+      if(!visible||visible.top<0||visible.top+visible.height>box.height||visible.left<0||visible.left>=box.width)return null;
+      return {x:visible.left,y:visible.top+visible.height/2};
     };
-    for (const list of groups.values()) {
-      list.sort((a, b) => a.order - b.order);
-      for (let i = 1; i < list.length; i++) {
-        if (list[i].order !== list[i-1].order + 1) continue;
-        const a = point(list[i-1]), b = point(list[i]);
-        if (a && b) edges.push({ a, b, kind: list[i].kind });
+    const edges=[];
+    for(const list of groups.values()){
+      list.sort((a,b)=>a.order-b.order);
+      for(let i=1;i<list.length;i++){
+        if(list[i].order!==list[i-1].order+1)continue;
+        const a=point(list[i-1]),b=point(list[i]);
+        if(a&&b)edges.push({a,b,item:list[i],progress:list[i].relationProgress??1});
       }
     }
-    if (!edges.length) { state.lines?.remove(); state.lines = null; return; }
-    const ns = 'http://www.w3.org/2000/svg';
-    if (!state.lines) { state.lines = document.createElementNS(ns, 'svg'); state.lines.setAttribute('class', 'clio-relation-lines'); state.lines.setAttribute('aria-hidden', 'true'); document.body.append(state.lines); }
-    Object.assign(state.lines.style, { left: box.left + 'px', top: box.top + 'px', width: box.width + 'px', height: box.height + 'px' });
-    state.lines.setAttribute('viewBox', `0 0 ${box.width} ${box.height}`);
-    state.lines.replaceChildren(...edges.flatMap(({ a, b, kind }) => {
-      const path = document.createElementNS(ns, 'path');
-      const d = relationPath(a,b,box.width);
-      path.setAttribute('d',d);
-      path.setAttribute('class','clio-edge-'+kind);
-      const halo=document.createElementNS(ns,'path'); halo.setAttribute('d',d); halo.setAttribute('class','clio-edge-halo');
-      const endpoint=document.createElementNS(ns,'circle'); endpoint.setAttribute('cx',String(b.x)); endpoint.setAttribute('cy',String(b.y)); endpoint.setAttribute('r','3'); endpoint.setAttribute('class','clio-edge-endpoint');
+    return {box,edges};
+  }
+  function incomingRelation(){
+    const {box,edges}=relationGeometry(),edge=edges.find(e=>e.item===entry);
+    return box&&edge?{...edge,box}:null;
+  }
+  function paintExtras(){
+    const {box,edges}=relationGeometry();
+    const visible=edges.filter(edge=>edge.progress>0);
+    if(!box||!visible.length||!document.createElementNS){
+      state.lines?.remove();state.lines=null;return;
+    }
+    const ns='http://www.w3.org/2000/svg';
+    if(!state.lines){state.lines=document.createElementNS(ns,'svg');state.lines.setAttribute('class','clio-relation-lines');state.lines.setAttribute('aria-hidden','true');document.body.append(state.lines);}
+    Object.assign(state.lines.style,{left:box.left+'px',top:box.top+'px',width:box.width+'px',height:box.height+'px'});
+    state.lines.setAttribute('viewBox','0 0 '+box.width+' '+box.height);
+    state.lines.replaceChildren(...visible.flatMap(({a,b,progress})=>{
+      const d=relationStroke(a,b,box.width,progress).path;
+      const path=document.createElementNS(ns,'path'),halo=document.createElementNS(ns,'path');
+      path.setAttribute('d',d);path.setAttribute('class','clio-edge-relation');
+      halo.setAttribute('d',d);halo.setAttribute('class','clio-edge-halo');
+      if(progress<1)return [halo,path];
+      const endpoint=document.createElementNS(ns,'circle');
+      endpoint.setAttribute('cx',String(b.x));endpoint.setAttribute('cy',String(b.y));endpoint.setAttribute('r','3');endpoint.setAttribute('class','clio-edge-endpoint');
       return [halo,path,endpoint];
     }));
   }
@@ -101,7 +110,7 @@ function trackTutorSelection(editor, monaco, entry) {
       return item.model === entry.model && item.kind === entry.kind && item.groupId === entry.groupId && other.start === range.start && other.end === range.end;
     });
   }
-  return { paint, paintExtras, isPrimary: () => duplicates()[0] === entry,
+  return { paint, paintExtras, incomingRelation, setRelationProgress(progress){entry.relationProgress=progress;paintExtras();}, isPrimary: () => duplicates()[0] === entry,
     dismiss() { for (const item of duplicates()) item.dismiss(); }, remove() {
     state.entries.delete(entry);
     paint();
@@ -338,7 +347,7 @@ export function showTutorSelection(editor, monaco, model, range, getOrigin, init
   const baseStyle = 'clio-code-selection' + (skill ? ` clio-skill-${skill.id}` : '');
   let phase = 'approach', selectedTo = -1, cleared = false, selectionStyle = baseStyle;
   const selection = trackTutorSelection(editor, monaco, {
-    model, kind, groupId, order, get note() { return note; }, range: () => ({ start, end }), dismiss: dispose,
+    model, kind, groupId, order, relationProgress:restore||reducedMotion?1:0, get note() { return note; }, range: () => ({ start, end }), dismiss: dispose,
     span: () => selectedTo > start ? { start, end: selectedTo, style: selectionStyle } : null
   });
   let returnTimer, landTimer, popup, unsubscribeCancel;
@@ -414,6 +423,41 @@ export function showTutorSelection(editor, monaco, model, range, getOrigin, init
     motion.stop();
     cursor.classList.remove('is-dragging');
     if (dragged) motion.press();
+    if(kind==='relation'&&!reducedMotion&&!restore){
+      const incoming=selection.incomingRelation();
+      if(incoming){
+        phase='connecting';
+        const screen=(point,box)=>({x:box.left+point.x,y:box.top+point.y});
+        const from=motion.point||screen(incoming.a,incoming.box);
+        motion.say('코드 관계 연결 중');
+        animate(RELATION_MOTION.approach,p=>{
+          const edge=selection.incomingRelation();
+          fly(from,edge?screen(edge.a,edge.box):from,p,edge?1:0);
+        },()=>{
+          if(cleared)return;
+          if(!selection.incomingRelation()){selection.setRelationProgress(1);finishSelection();return;}
+          motion.press();cursor.classList.add('is-dragging');
+          animate(RELATION_MOTION.draw,p=>{
+            const f=ease(p),edge=selection.incomingRelation();
+            selection.setRelationProgress(f);
+            if(edge)place(screen(relationStroke(edge.a,edge.b,edge.box.width,f).tip,edge.box));
+            else cursor.style.opacity='0';
+          },()=>{
+            if(cleared)return;
+            selection.setRelationProgress(1);cursor.classList.remove('is-dragging');finishSelection();
+          });
+        });
+        return;
+      }
+      // Offscreen or cross-file predecessor: preserve the static relation when
+      // both locations become visible, without drawing through another file.
+      selection.setRelationProgress(1);
+    }
+    finishSelection();
+  }
+
+  function finishSelection(){
+    if(cleared)return;
     if (!note) {
       phase = 'waiting';
       motion.say('');
@@ -519,7 +563,7 @@ export function showTutorSelection(editor, monaco, model, range, getOrigin, init
   const switched = editor.onDidChangeModel?.(() => {
     close.hidden = true;
     if (active()) selection.paint();
-    else if (phase === 'approach' || phase === 'dragging' || phase === 'noting') { dispose(); return; }
+    else if (phase === 'approach' || phase === 'dragging' || phase === 'noting' || phase === 'connecting') { dispose(); return; }
     else selection.paint();
     updateOverlay();
   });
@@ -630,6 +674,7 @@ function showTutorNote(value, getAnchor, motion, onFinish, { placeNote, noteOffs
   const line = el('div', 'clio-code-note-line');
   if (skill) {
     panel.classList.add(`clio-skill-${skill.id}`);
+    line.classList.add(`clio-skill-${skill.id}`);
     header.append(el('span', 'clio-skill-note-title', skill.label));
   }
   header.append(close);

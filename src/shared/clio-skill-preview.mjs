@@ -1,7 +1,7 @@
 import { el } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 import { createTypingSequence, typingFrame, typingDuration } from './tutor-selection.mjs';
-import { NOTE_MOTION, rectanglePoint, rectanglePath, interpolatePoint, noteConnector, paintNoteConnector, relationPath, localRect } from './clio-drawing-geometry.mjs';
+import { NOTE_MOTION, rectanglePoint, rectanglePath, interpolatePoint, noteConnector, paintNoteConnector, relationStroke, RELATION_MOTION, localRect } from './clio-drawing-geometry.mjs';
 
 const source = Object.freeze(['int total = 0;', 'for (int i = 1; i <= 3; i++) {', '    total += i;', '}', 'System.out.println(total);']);
 const integerSource = Object.freeze(['int count = 2;', 'count += 3;', 'count *= 2;']);
@@ -88,13 +88,15 @@ function makeScene(tool, factories, staticOnly = false) {
   const noteText=el('div','clio-code-note-text');
   const noteContent=el('span','clio-preview-note-content'),noteCaret=el('span','clio-code-note-caret clio-preview-caret',' ');
   noteText.append(noteContent,noteCaret);note.append(noteHeader,noteText);note.hidden=true;root.append(note);
-  const line=el('div','clio-code-note-line clio-preview-note-line');line.hidden=true;root.append(line);
+  const line=el('div','clio-code-note-line clio-preview-note-line');
+  if(tool.id==='relation')line.classList.add('clio-skill-relation');
+  line.hidden=true;root.append(line);
   const ns='http://www.w3.org/2000/svg';
   const edge=document.createElementNS(ns,'svg');edge.setAttribute('class','clio-preview-edge-svg');edge.setAttribute('aria-hidden','true');edge.style.display='none';
   const halo=document.createElementNS(ns,'path'),stroke=document.createElementNS(ns,'path'),dot=document.createElementNS(ns,'circle');
   halo.setAttribute('class','clio-preview-edge-halo');stroke.setAttribute('class','clio-preview-edge-stroke');dot.setAttribute('r','3');dot.setAttribute('fill','#38bdf8');
   edge.append(halo,stroke,dot);root.append(edge);
-  const outline=document.createElementNS(ns,'svg');outline.setAttribute('class','clio-preview-note-outline');outline.style.display='none';
+  const outline=document.createElementNS(ns,'svg');outline.setAttribute('class','clio-preview-note-outline'+(tool.id==='relation'?' clio-skill-relation':''));outline.style.display='none';
   const outlinePath=document.createElementNS(ns,'path');outline.append(outlinePath);root.append(outline);
   const typing=el('div','clio-typing-row clio-preview-typing');typing.hidden=true;
   const typed=el('span','clio-typing-text'),typingCaret=el('span','clio-typing-caret clio-preview-caret');typing.append(typed,typingCaret);
@@ -155,15 +157,19 @@ function makeScene(tool, factories, staticOnly = false) {
   function highlight(row,f){row.selected.style.width=(f*100).toFixed(2)+'%';}
   function getNoteLink(row){return noteConnector([rectOf(row.selected)],rectOf(note));}
   function updateNoteLink(row,progress=1){const link=getNoteLink(row);paintNoteConnector(line,link,progress);return link;}
-  function updateEdge(){
-    if(!second)return;
-    // The actual highlight element (not a line's full text or its gutter) owns the endpoints.
+  function relationEndpoints(){
+    if(!second)return null;
     const a=point(target.selected,'end'),b=point(second.selected,'end');
-    if(!a||!b)return;
-    edge.style.display='';edge.setAttribute('viewBox','0 0 '+sceneWidth()+' '+sceneHeight());
-    const d=relationPath(a,b,sceneWidth());
-    halo.setAttribute('d',d);stroke.setAttribute('d',d);
+    return a&&b?{a,b}:null;
+  }
+  function updateEdge(progress=1){
+    const endpoints=relationEndpoints();if(!endpoints)return null;
+    const {a,b}=endpoints,drawn=relationStroke(a,b,sceneWidth(),progress);
+    edge.style.display=progress>0?'':'none';edge.setAttribute('viewBox','0 0 '+sceneWidth()+' '+sceneHeight());
+    halo.setAttribute('d',drawn.path);stroke.setAttribute('d',drawn.path);
+    dot.style.display=progress>=1?'':'none';
     dot.setAttribute('cx',String(b.x));dot.setAttribute('cy',String(b.y));
+    return drawn.tip;
   }
   const steps=[];
   function step(duration,draw,enter,finish){steps.push({duration,draw,enter,finish});}
@@ -244,7 +250,10 @@ function makeScene(tool, factories, staticOnly = false) {
       typing.style.visibility='visible';typing.classList.add('is-typing');
     });press();typeText(def.comment,typed,typingCaret,'comment');
   }else if(tool.id==='relation'){
-    select(target);select(second);hold(180,'코드 관계 연결 중',updateEdge);
+    select(target);select(second);
+    move(()=>relationEndpoints()?.a,'코드 관계 연결 중',RELATION_MOTION.approach);
+    press();
+    step(RELATION_MOTION.draw,(p,_from,current)=>updateEdge(smooth(p))||current,()=>cursor.classList.add('is-dragging'),()=>{updateEdge(1);cursor.classList.remove('is-dragging');});
     if(def.note)drawNote(second);
   }else if(tool.id==='hint'){
     cardAction(getButton('첫 번째 힌트 보기'),()=>clickButton('첫 번째 힌트 보기'),'첫 번째 힌트 보기');

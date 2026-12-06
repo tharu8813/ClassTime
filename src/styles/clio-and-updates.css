@@ -184,7 +184,7 @@
 }
 .clio-code-note-caret { border-inline-start: 1px solid #986bff; }
 .clio-code-note-line {
-  position: fixed; z-index: 901; height: 1px; background: #986bff; transform-origin: left center; pointer-events: none;
+  position: fixed; z-index: 901; height: 2px; margin-top: -1px; background: #986bff; opacity: .85; transform-origin: left center; pointer-events: none;
 }
 .clio-code-note.is-drawing {
   border-color: transparent; background: transparent; pointer-events: none; resize: none;
@@ -948,3 +948,9 @@ body.aia-applied::after {
 .clio-preview-scene .clio-preview-note { top:66px; }
 /* Reserve note space before the animation; a note must not move the popup. */
 .clio-preview-scene.clio-preview-with-note .clio-preview-code { min-height:154px; }
+
+/* Same stroke palette in the editor and miniature demo. */
+.clio-code-note-line.clio-skill-relation { background:#38bdf8; }
+.clio-preview-note-outline.clio-skill-relation path { stroke:#38bdf8; }
+.clio-relation-lines .clio-edge-relation,.clio-preview-edge-stroke { stroke-width:2px; stroke-linecap:round; opacity:.85; }
+.clio-edge-endpoint { fill-opacity:.85; }
