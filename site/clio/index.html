@@ -3,232 +3,235 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Clio | 클리오 — ClassTime에서 교사의 수업 준비와 학생의 문제 풀이를 돕는 AI. 사용 방법, 연결할 수 있는 AI 서비스, 데이터 처리 방식을 확인하세요.">
+  <meta name="description" content="Clio | 클리오 — ClassTime에서 교사의 수업 준비와 학생의 문제 풀이를 돕는 AI. 정답 대신 다음 단계를 안내하고, 교사가 허용한 문제에서만 동작합니다.">
   <meta property="og:title" content="Clio AI | ClassTime">
-  <meta property="og:description" content="교사는 수업을 만들고, 학생은 스스로 답을 찾도록. ClassTime의 Clio AI를 소개합니다.">
+  <meta property="og:description" content="교사는 더 잘 만들고, 학생은 스스로 풀도록. ClassTime의 Clio AI를 소개합니다.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://tharu8813.github.io/ClassTime/clio/">
-  <meta name="theme-color" content="#273de6">
+  <meta name="theme-color" content="#0a0f2c">
   <title>Clio AI | ClassTime</title>
   <link rel="icon" href="../assets/classtime.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
-  <link rel="stylesheet" href="../assets/site.css">
-  <link rel="stylesheet" href="../assets/clio.css">
+  <link rel="stylesheet" href="../assets/ct.css">
+  <link rel="stylesheet" href="../assets/pages.css">
   <script>document.documentElement.classList.add('js')</script>
-  <script src="../assets/clio.js" defer></script>
-  <script src="../assets/clio-media.js" defer></script>
+  <script src="../assets/ct.js" defer></script>
+  <script src="../assets/pages.js" defer></script>
 </head>
-<body class="clio-page">
+<body>
   <a class="skip-link" href="#main">본문 바로가기</a>
-  <header class="site-header">
-    <div class="wrap header-inner">
-      <a class="brand" href="../"><img src="../assets/classtime.svg" width="33" height="33" alt="">ClassTime</a>
-      <nav aria-label="주 메뉴">
-        <a href="../">홈</a>
-        <a href="../student/">학생용</a>
-        <a href="../teacher/">교사용</a>
-        <a href="./" aria-current="page">Clio AI</a>
-        <a href="../integrity/index.html">부정행위 방지</a>
-        <a class="button header-download" href="https://github.com/tharu8813/ClassTime/releases">다운로드</a>
+  <header class="site-header is-dark">
+    <div class="wrap-wide header-inner">
+      <a class="brand" href="../"><img src="../assets/classtime.svg" width="30" height="30" alt="">ClassTime</a>
+      <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="main-nav" aria-label="메뉴 열기"><span></span></button>
+      <nav class="main-nav" id="main-nav" aria-label="주 메뉴">
+        <div class="nav-group" data-current>
+          <button type="button" aria-expanded="false">기술 소개</button>
+          <div class="nav-menu">
+            <a href="./" aria-current="page"><span class="ico ico-clio">✦</span><b>Clio AI</b><small>수업을 만들고, 스스로 풀게 돕는 AI</small></a>
+            <a href="../lens/"><span class="ico ico-lens">◎</span><b>Clio Lens</b><small>코드 위에 그려 주는 시각적 학습</small></a>
+            <a href="../integrity/"><span class="ico ico-shield">✓</span><b>부정행위 방지</b><small>제출 서명과 원본 기준 재채점</small></a>
+            <a href="../offline/"><span class="ico ico-file">⇄</span><b>오프라인 수업</b><small>파일 하나로 이어지는 수업</small></a>
+          </div>
+        </div>
+        <a href="../student/">학생 가이드</a>
+        <a href="../teacher/">교사 가이드</a>
+        <a href="https://github.com/tharu8813/ClassTime">GitHub</a>
+        <a class="header-cta" href="https://github.com/tharu8813/ClassTime/releases/latest">다운로드</a>
       </nav>
     </div>
   </header>
 
   <main id="main">
-    <section class="clio-hero" aria-labelledby="page-title">
-      <div class="wrap clio-hero-inner">
-        <div class="clio-intro">
-          <p class="clio-kicker">ClassTime의 Clio AI</p>
-          <h1 id="page-title">Clio <span lang="ko">| 클리오</span></h1>
-          <p class="clio-lead">수업을 준비하는 선생님 곁에서, 문제를 푸는 학생 곁에서. Clio는 수업의 맥락을 알고 각자 필요한 방식으로 돕습니다.</p>
-          <div class="clio-actions">
-            <a class="button button-blue" href="../teacher/#ai">교사용 AI 안내</a>
-            <a class="button button-blue" href="../student/#ai">학생용 AI 안내</a>
+    <section class="fx-hero on-dark" aria-labelledby="page-title">
+      <div class="glow glow-a"></div><div class="glow glow-b"></div>
+      <div class="wrap fx-hero-inner">
+        <div class="hero-in">
+          <span class="chip"><i></i>Clio | 클리오 · ClassTime AI</span>
+          <h1 id="page-title" class="h-xl">정답 대신,<br><span class="grad-text">다음 한 걸음.</span></h1>
+          <p class="lead">Clio는 수업의 맥락을 아는 ClassTime의 AI입니다. 선생님 곁에서는 문제와 테스트를 함께 만들고, 학생 곁에서는 스스로 풀 수 있도록 방향을 알려 줍니다.</p>
+          <div class="fx-actions">
+            <a class="btn btn-lime btn-lg" href="#roles">어떻게 돕는지 보기</a>
+            <a class="btn btn-ghost btn-lg" href="../lens/">Clio Lens 보기</a>
           </div>
         </div>
-
-        <figure class="clio-demo" aria-label="Clio가 학생에게 정답 대신 힌트를 주는 대화 예시">
-          <figcaption class="demo-top">
-            <span class="clio-mark" aria-hidden="true">C</span>
-            <span><b>Clio</b><small>이 문제를 함께 살펴봐요</small></span>
-            <span class="demo-context">학생 질문 예시</span>
-          </figcaption>
-          <div class="demo-chat">
-            <p class="demo-question">입력을 두 번 받아 합을 구하려면 어떻게 해야 해요?</p>
-            <div class="demo-answer">
-              <span class="answer-label">Clio의 힌트</span>
-              <p>첫 번째 값을 읽은 줄을 찾아보세요. 같은 방식으로 한 번 더 읽으면 두 번째 값도 변수에 담을 수 있어요. 두 값을 더하는 코드를 직접 이어서 써 볼까요?</p>
-            </div>
+        <div class="chat-demo rv-scale" data-typer aria-label="Clio가 학생에게 정답 대신 힌트를 주는 대화 예시">
+          <div class="chat-head"><span class="clio-orb" aria-hidden="true"></span><span><b>Clio</b><small>두 수의 합 · Java 기초</small></span><span class="ctx">AI 질문 허용됨</span></div>
+          <div class="chat-body">
+            <p class="bubble me" data-step data-wait="200"><span data-type>입력을 두 번 받아 합을 구하려면 어떻게 해야 해요? 그냥 정답 코드 알려 주세요.</span></p>
+            <p class="bubble clio" data-step data-wait="700"><span class="who">Clio의 힌트</span><span data-type>정답 코드는 알려 줄 수 없지만, 함께 찾아봐요. 첫 번째 값을 읽은 줄을 찾아보세요. 같은 방식으로 한 번 더 읽으면 두 번째 값도 변수에 담을 수 있어요.</span></p>
+            <p class="bubble me" data-step data-wait="500"><span data-type>아 nextInt()를 한 번 더 쓰면 되네요!</span></p>
+            <p class="bubble clio" data-step data-wait="600"><span class="who">Clio</span><span data-type>맞아요. 이제 두 값을 더해 출력하는 코드를 직접 써 보고 정답 확인을 눌러 보세요.</span></p>
           </div>
-          <p class="demo-foot"><span aria-hidden="true">↳</span> 정답 코드 대신, 다음에 해 볼 일을 안내합니다.</p>
-        </figure>
+          <div class="chat-foot"><b>@</b>Clio에게 질문… (@ 스킬)</div>
+        </div>
       </div>
     </section>
 
-    <section class="clio-product" aria-labelledby="product-title">
+    <!-- REAL VIDEO -->
+    <section class="sec sec-dark" style="padding-top:2rem" aria-labelledby="video-title">
       <div class="wrap">
-        <div class="clio-product-heading clio-reveal">
-          <p class="clio-kicker">Clio 실제 사용 장면</p>
-          <h2 id="product-title">Clio는 수업을 열어 둔<br>그 자리에서 이어집니다.</h2>
-          <p>교사가 Clio와 문제를 만들고, 학생이 Clio에게 질문하며 풀이를 이어 가는 실제 장면을 영상으로 보여드립니다.</p>
+        <div class="sec-head center rv">
+          <span class="kicker violet">Real screen recording</span>
+          <h2 id="video-title" class="h-lg">수업을 열어 둔 그 자리에서.</h2>
+          <p class="lead">교사가 Clio와 문제를 만들고, 학생이 Clio에게 질문하며 풀이를 이어 가는 실제 화면입니다.</p>
         </div>
-        <div class="clio-product-media clio-reveal">
-          <figure class="clio-media" data-clio-media data-video-src="../assets/videos/clio-demo.mp4" aria-label="Clio 실제 사용 장면">
-            <div class="clio-media-frame">
-              <video class="clio-media-video" autoplay loop muted playsinline preload="metadata" hidden aria-label="Clio 실제 사용 화면 녹화"></video>
-              <div class="clio-media-fallback" data-media-fallback role="status">
-                <span class="clio-media-mark" aria-hidden="true">C</span>
-                <p><strong>Clio 실제 사용 영상 불러오는 중</strong><span>영상이 재생되지 않으면 잠시 후 다시 확인해 주세요.</span></p>
+        <div class="window rv-scale">
+          <div class="window-bar"><i></i><i></i><i></i><span>ClassTime — Clio 실제 사용 장면</span></div>
+          <div class="media-frame" data-video="../assets/videos/clio-demo.mp4" style="border-radius:0">
+            <video muted loop playsinline preload="none" hidden aria-label="Clio 실제 사용 화면 녹화"></video>
+            <div class="media-fallback"><span class="clio-orb" aria-hidden="true"></span><b>Clio 사용 영상을 불러오는 중…</b></div>
+            <button class="play-toggle" type="button" aria-label="일시 정지">❚❚</button>
+          </div>
+        </div>
+        <p class="media-cap" style="text-align:center">소리 없이 반복 재생합니다. 오른쪽 아래 버튼으로 멈출 수 있어요.</p>
+      </div>
+    </section>
+
+    <!-- ROLES -->
+    <section class="sec" id="roles" aria-labelledby="roles-title">
+      <div class="wrap">
+        <div class="sec-head center rv">
+          <span class="kicker">Same Clio, different help</span>
+          <h2 id="roles-title" class="h-lg">같은 Clio, 다른 도움.</h2>
+          <p class="lead">교사는 수업을 만들고 검토하며, 학생은 허용된 문제 안에서 막힌 부분을 풀어 갑니다.</p>
+          <div class="role-tabs" role="tablist" aria-label="역할 선택" style="margin-top:1.6rem">
+            <button type="button" role="tab" id="tab-t" aria-controls="panel-t" aria-selected="true">🧑‍🏫 선생님</button>
+            <button type="button" role="tab" id="tab-s" aria-controls="panel-s" aria-selected="false">🎒 학생</button>
+          </div>
+        </div>
+
+        <div class="role-panel" id="panel-t" role="tabpanel" aria-labelledby="tab-t">
+          <div class="split">
+            <div class="split-copy">
+              <span class="kicker violet">교사용 · 수업 작성</span>
+              <h3 class="h-md">초안은 Clio가,<br>완성은 선생님이.</h3>
+              <p>열어 둔 워크스페이스를 바탕으로 수업과 문제를 추가·수정합니다. 설명, 예제, 힌트, 시작 코드, 채점 테스트, 퀴즈 문항까지 요청할 수 있어요.</p>
+              <ul class="ticks violet">
+                <li>바꾸기 전에 계획을 보여 주고 승인을 받습니다.</li>
+                <li><strong>이번 변경 되돌리기</strong>나 저장 이력으로 언제든 복원합니다.</li>
+                <li>필요한 스킬만 읽어 작업 범위와 승인 절차를 지킵니다.</li>
+                <li>배포·성적·제출 처리는 교사가 직접 합니다.</li>
+              </ul>
+              <p style="margin-top:1.4rem"><a class="link-arrow" href="../teacher/#ai" style="color:var(--blue)">교사 가이드: Clio AI 사용법</a></p>
+            </div>
+            <figure class="window">
+              <div class="window-bar"><i></i><i></i><i></i><span>ClassTime Editor — Clio와 문제 만들기 (실제 화면)</span></div>
+              <img src="../assets/media/clio-teacher.gif" width="800" height="450" loading="lazy" alt="교사용 ClassTime Editor에서 Clio에게 문제를 이어서 생성해 달라고 요청하자 Clio가 새 문제를 추가하는 실제 화면 녹화">
+            </figure>
+          </div>
+        </div>
+
+        <div class="role-panel" id="panel-s" role="tabpanel" aria-labelledby="tab-s" hidden>
+          <div class="split">
+            <div class="split-copy">
+              <span class="kicker">학생용 · 문제 풀이</span>
+              <h3 class="h-md">답을 받기보다,<br>스스로 찾아갑니다.</h3>
+              <p>선생님이 AI 질문을 허용한 문제에서만 <strong>문제 설명 / Clio</strong> 탭이 열립니다. Clio는 완성 답안 대신 다음에 살펴볼 개념이나 시도할 단계를 안내합니다.</p>
+              <ul class="ticks">
+                <li>질문 허용 여부는 문제마다 선생님이 정해요.</li>
+                <li>모든 학생 답변은 독립적인 정답 보호 검토를 거쳐요.</li>
+                <li>질문과 답변은 그 문제의 학습 기록에 남아요.</li>
+                <li><kbd>@</kbd>로 Clio Lens 스킬을 골라 코드 위에서 배울 수 있어요.</li>
+              </ul>
+              <p style="margin-top:1.4rem"><a class="link-arrow" href="../student/#ai" style="color:var(--blue)">학생 가이드: Clio에게 질문하기</a></p>
+            </div>
+            <div class="shot" style="margin:0">
+              <div class="shot-frame">
+                <img src="../assets/screenshots/clio-code-relations.png" width="1716" height="1073" loading="lazy" alt="ClassTime Student에서 Clio가 C# 코드의 변수 선언과 사용 위치를 연결선과 메모로 표시한 실제 화면">
+                <span class="hl c-violet" style="--x:79%;--y:13%;--w:20.5%;--h:45%"></span>
+                <span class="hl c-blue" style="--x:32.4%;--y:31.5%;--w:20.6%;--h:3.8%"></span>
+                <span class="hl" style="--x:79.4%;--y:59%;--w:19.6%;--h:3.4%"></span>
               </div>
+              <ol class="shot-legend">
+                <li><span><strong>Clio 패널</strong> — 지금 보고 있는 문제를 알고 대화합니다.</span></li>
+                <li><span><strong>코드 위 표시</strong> — Clio Lens가 관련 코드를 칠하고 연결합니다.</span></li>
+                <li><span><strong>질문 입력</strong> — <kbd>@</kbd>로 스킬을 고르고 <kbd>Enter</kbd>로 보냅니다.</span></li>
+              </ol>
             </div>
-            <figcaption class="clio-media-caption">실제 Clio 사용 장면을 소리 없이 반복 재생합니다.</figcaption>
-          </figure>
-          <figure class="clio-media clio-screenshot">
-            <a class="clio-screenshot-link" href="../assets/screenshots/clio-code-relations.png" aria-label="코드 관계·흐름 스크린샷 원본 보기">
-              <img src="../assets/screenshots/clio-code-relations.png" width="1716" height="1073" loading="lazy" decoding="async" alt="ClassTime Student의 C# 코드 편집기에서 클리오 AI가 변수 선언과 사용 위치를 파란색 연결선 및 설명 메모로 표시한 화면">
-            </a>
-            <figcaption class="clio-media-caption">코드 관계·흐름: 클리오 AI가 관련 코드에 하이라이트, 연결선, 설명 메모를 표시한 실제 ClassTime Student 화면.</figcaption>
-          </figure>
+          </div>
         </div>
       </div>
     </section>
 
-    <section class="clio-promise" aria-label="Clio AI의 사용 원칙">
-      <div class="wrap promise-grid">
-        <p><b>교사</b><span>문제와 테스트를 함께 만들어요.</span></p>
-        <p><b>학생</b><span>스스로 풀 수 있는 힌트를 얻어요.</span></p>
-        <p><b>수업</b><span>질문할 수 있는 문제를 교사가 정해요.</span></p>
-      </div>
-    </section>
-
-    <section class="clio-roles" aria-labelledby="roles-title">
+    <!-- PRINCIPLES -->
+    <section class="sec sec-dark" aria-labelledby="principles-title">
       <div class="wrap">
-        <div class="clio-section-heading">
-          <h2 id="roles-title">같은 Clio, 다른 도움.</h2>
-          <p>교사는 수업을 만들고 검토하며, 학생은 허용된 문제 안에서 막힌 부분을 풀어 갑니다.</p>
+        <div class="sec-head rv">
+          <span class="kicker violet">Classroom-safe by design</span>
+          <h2 id="principles-title" class="h-lg">수업을 위한 AI의<br>네 가지 원칙.</h2>
         </div>
-        <div class="role-split">
-          <article class="role-story role-teacher">
-            <p class="role-label">교사용 · 수업 작성</p>
-            <h3>초안을 만들고,<br>선생님이 완성합니다.</h3>
-            <p>열어 둔 워크스페이스를 바탕으로 수업과 문제를 작성하거나 다듬습니다. 설명, 힌트, 예제, 시작 코드, 채점 테스트도 요청할 수 있어요.</p>
-            <ul>
-              <li>AI가 바꾸기 전에 계획을 검토할 수 있어요.</li>
-              <li>변경을 승인하거나 되돌릴 수 있어요.</li>
-              <li>작성한 테스트를 실행해 확인할 수 있어요.</li>
-            </ul>
-            <a class="text-link" href="../teacher/#ai">교사용 설명서에서 AI 사용법 보기</a>
-          </article>
-          <article class="role-story role-student">
-            <p class="role-label">학생용 · 문제 풀이</p>
-            <h3>답을 받기보다,<br>스스로 찾아갑니다.</h3>
-            <p>선생님이 AI 질문을 허용한 문제에서만 Clio에게 물어볼 수 있습니다. Clio는 완성 답안 대신 다음에 살펴볼 개념이나 시도할 단계를 안내합니다.</p>
-            <ul>
-              <li>질문 허용 여부는 문제마다 선생님이 정해요.</li>
-              <li>질문과 답변은 그 문제의 학습 기록에 남아요.</li>
-              <li>어떤 AI 서비스와 모델을 쓸지는 학생이 선택해요.</li>
-            </ul>
-            <a class="text-link" href="../student/#ai">학생용 설명서에서 AI 사용법 보기</a>
-          </article>
+        <div class="principles">
+          <article class="principle rv"><div class="icon">🔒</div><h3>정답 보호</h3><p>학생 답변은 독립적인 정답 보호 검토를 거칩니다. 풀이 코드를 그대로 주지 않습니다.</p></article>
+          <article class="principle rv"><div class="icon">✋</div><h3>교사가 허용</h3><p>학생 질문은 선생님이 문제마다 켠 경우에만 가능합니다. 배포본에 허용 여부가 들어갑니다.</p></article>
+          <article class="principle rv"><div class="icon">✔</div><h3>승인 후 변경</h3><p>교사용 Clio는 기본적으로 바꾸기 전에 묻고, 변경은 언제든 되돌릴 수 있습니다.</p></article>
+          <article class="principle rv"><div class="icon">🗂</div><h3>기록이 남음</h3><p>학생의 질문과 답변은 학습 기록에 남아 교사와 학생이 다시 볼 수 있습니다.</p></article>
         </div>
       </div>
     </section>
 
-    <section class="clio-roles" id="skills" aria-labelledby="skills-title">
+    <!-- PROVIDERS -->
+    <section class="sec" id="providers" aria-labelledby="providers-title">
       <div class="wrap">
-        <div class="clio-section-heading">
-          <h2 id="skills-title">답변을 넘어,<br>코드 위에서 배우는 10가지 스킬.</h2>
-          <p>학생용 입력창에서 @ 스킬을 선택하면 클리오가 코드와 학습 카드를 연결합니다. 목록의 미리보기는 실제 편집 없이 동작 예시를 보여 줍니다.</p>
+        <div class="sec-head rv">
+          <span class="kicker">Bring your own AI</span>
+          <h2 id="providers-title" class="h-lg">이름은 Clio.<br>연결할 AI는 선택.</h2>
+          <p class="lead">Clio는 ClassTime 안의 도우미 이름입니다. 실제 답변은 연결한 AI 서비스가 만들며, <strong>앱 설정 → 클리오 AI</strong>에서 고릅니다.</p>
         </div>
-        <dl class="provider-list">
-          <div><dt>@주석</dt><dd>코드의 역할을 설명하는 주석을 작성합니다.</dd></div>
-          <div><dt>@하이라이트</dt><dd>설명과 관련된 코드 위치를 색으로 표시합니다.</dd></div>
-          <div><dt>@하이라이트+메모</dt><dd>코드에 연결선을 그려 설명 메모를 남깁니다.</dd></div>
-          <div><dt>@연결</dt><dd>코드 사이의 개념적 관계와 흐름을 연결하고 다른 파일의 위치로 이동합니다.</dd></div>
-          <div><dt>@집중</dt><dd>관련 없는 줄을 흐리게 하거나 일시적으로 접어 핵심 코드에 집중합니다.</dd></div>
-          <div><dt>@힌트</dt><dd>검토된 힌트를 한 단계씩 펼쳐 봅니다.</dd></div>
-          <div><dt>@체크리스트</dt><dd>직접 확인할 항목을 체크하며 풀이를 점검합니다.</dd></div>
-          <div><dt>@변수</dt><dd>간단한 정수 연산 예제의 변수 변화를 단계별로 살펴봅니다.</dd></div>
-          <div><dt>@오류추적</dt><dd>현재 학생 화면의 오류 정보를 코드 위치와 함께 살펴봅니다.</dd></div>
-          <div><dt>@비교</dt><dd>같은 대화에서 이전 코드와 현재 코드의 실제 변경 부분을 비교합니다.</dd></div>
-        </dl>
-        <div class="role-split">
-          <article class="role-story role-student"><h3>코드에 남기는 설명</h3><p>AI 커서가 하이라이트와 메모 테두리, 연결선을 그린 뒤 설명을 작성합니다. 코드 관계는 같은 파일 안에서 연결선으로, 다른 파일은 이동 카드로 확인합니다. 표시 관리에서 숨기기·다시 표시·삭제를 할 수 있어요.</p></article>
-          <article class="role-story role-teacher"><h3>필요한 스킬을 골라 읽는 AI</h3><p>교사용 클리오는 문제 설명·예제·힌트·정답·시작 코드·퀴즈·테스트를 만들고 프로젝트 권한, 평가 설정, 라이브러리와 IDE·DB 설정을 도울 수 있습니다. 변경은 기존 승인 절차를 거칩니다.</p></article>
+        <div class="providers">
+          <div class="provider rv"><b>ChatGPT 요금제</b><span>OpenAI 계정으로 로그인해 사용할 수 있는 요금제를 연결합니다.</span></div>
+          <div class="provider rv"><b>Claude Code · Codex · Gemini · GitHub Copilot CLI</b><span>컴퓨터에 설치하고 CLI에서 로그인한 뒤, Clio가 해당 CLI를 쓰도록 선택합니다.</span></div>
+          <div class="provider rv"><b>Google AI Studio</b><span>AI Studio에서 발급한 Gemini API 키를 연결하고 모델을 고릅니다.</span></div>
+          <div class="provider rv"><b>OpenRouter</b><span>만 18세 이상 교사와 학생은 계정을 연결해 무료 모델을 고를 수 있습니다.</span></div>
+          <div class="provider rv"><b>Cloudflare Workers AI</b><span>개인 Account ID와 API Token을 입력합니다. 무료 할당량은 계정 요금제를 따릅니다.</span></div>
+          <div class="provider rv"><b>API 키</b><span>OpenAI, Anthropic, Groq, DeepSeek, xAI, Mistral 등 지원 서비스의 키를 연결합니다.</span></div>
+          <div class="provider local rv"><b>로컬 AI · 오프라인</b><span>내장 Ollama 런타임에서 PC 사양에 맞는 모델을 준비하거나 교사 PC·학교 서버에 연결합니다. 준비 후 인터넷 없이 사용합니다.</span></div>
         </div>
-        <p class="provider-note">학생 답변은 독립적인 정답 보호 검토를 거칩니다. @변수는 제한된 정수 연산 예제의 모의 계산이며 실제 실행 값이 아닙니다. @연결은 개념적 흐름이고 실제 디버거나 검증된 의미 그래프가 아닙니다. @비교는 같은 대화의 이전 코드 스냅샷이 필요합니다. <a href="https://github.com/tharu8813/ClassTime/blob/main/docs/CLIO_SKILLS.md">스킬의 지원 범위와 제한</a></p>
+        <p class="note rv">계정·모델 사용 가능 여부와 비용은 각 서비스의 요금제, 사용 한도, 약관을 따릅니다. Gemini API는 미성년자 접근 가능성이 없는 환경에서만 사용하세요. 온라인 서비스는 인터넷이 필요합니다.</p>
       </div>
     </section>
 
-    <section class="clio-providers" aria-labelledby="providers-title">
-      <div class="wrap provider-layout">
-        <div class="clio-section-heading">
-          <h2 id="providers-title">이름은 Clio.<br>연결할 AI는 선택.</h2>
-          <p>Clio는 ClassTime 안에서 쓰는 도우미의 이름입니다. 실제 답변은 연결한 AI 서비스가 만들며, 연결 방식은 앱 설정에서 고릅니다.</p>
+    <!-- PRIVACY -->
+    <section class="sec sec-white" aria-labelledby="privacy-title">
+      <div class="wrap split">
+        <div class="rv">
+          <span class="kicker">Data &amp; privacy</span>
+          <h2 id="privacy-title" class="h-lg">수업 파일과<br>AI 설정은 따로.</h2>
         </div>
-        <dl class="provider-list">
-          <div>
-            <dt>ChatGPT 요금제</dt>
-            <dd>OpenAI 계정으로 로그인해 사용할 수 있는 요금제를 연결합니다.</dd>
-          </div>
-          <div>
-            <dt>Claude Code · Codex · Gemini · GitHub Copilot CLI</dt>
-            <dd>컴퓨터에 설치하고 CLI에서 로그인한 뒤, Clio가 해당 CLI를 사용하도록 선택합니다.</dd>
-          </div>
-          <div>
-            <dt>Google AI Studio</dt>
-            <dd>AI Studio에서 발급한 Gemini API 키를 연결하고 사용할 모델을 선택합니다.</dd>
-          </div>
-          <div>
-            <dt>OpenRouter</dt>
-            <dd>만 18세 이상 교사와 학생은 OpenRouter 계정을 연결해 무료 모델을 고를 수 있습니다.</dd>
-          </div>
-          <div>
-            <dt>Cloudflare Workers AI</dt>
-            <dd>개인 Cloudflare Account ID와 Workers AI API Token을 API 키 탭에 입력합니다. 무료 할당량과 모델 제한은 계정 요금제를 따릅니다.</dd>
-          </div>
-          <div><dt>API 키</dt><dd>OpenAI, Anthropic, Groq, DeepSeek, xAI, Mistral 등 지원 서비스에서 발급한 키를 연결합니다. 무료 할당량 및 사용 가능 여부는 서비스 정책에 따릅니다.</dd></div>
-          <div><dt>로컬 AI</dt><dd>ClassTime이 관리하는 내장 Ollama 런타임에서 PC 사양에 맞는 모델을 준비하거나 교사 PC·학교 서버에 연결할 수 있습니다. 개인 PC의 로컬 모델은 준비 후 인터넷 없이 사용할 수 있습니다.</dd></div>
-        </dl>
-      </div>
-      <p class="wrap provider-note">계정·모델 사용 가능 여부와 비용은 각 서비스의 요금제, 사용 한도, 약관을 따릅니다. 온라인 서비스는 인터넷 연결이 필요합니다. 로컬 AI는 모델 준비 후 오프라인 사용이 가능합니다.</p>
-    </section>
-
-    <section class="clio-privacy" aria-labelledby="privacy-title">
-      <div class="wrap privacy-layout">
-        <div>
-          <p class="clio-kicker">기록과 연결 정보</p>
-          <h2 id="privacy-title">수업 파일과<br>AI 설정은 따로.</h2>
-        </div>
-        <div class="privacy-copy">
-          <p>Google API 키와 ChatGPT 연결 정보는 보호 저장소를 사용할 수 있으면 이 PC에 암호화해 저장합니다. CLI 인증은 각 CLI가 관리하며 현재 운영체제 사용자에게 적용됩니다. 연결 정보는 수업 파일이나 학생 제출 파일에 들어가지 않습니다.</p>
-          <p>AI에게 질문하거나 작성을 요청하면, 답변에 필요한 내용이 선택한 AI 서비스로 전송됩니다. 교사 요청은 AI가 보는 범위 설정에 따라 워크스페이스 정보를, 학생 질문은 허용된 문제의 정보와 학생 코드를 포함할 수 있습니다.</p>
-          <p>AI 답변은 틀릴 수 있습니다. 교사는 변경 내용을 검토하고, 학생은 답을 직접 확인하며 사용하세요.</p>
-          <a class="text-link" href="../teacher/#ai">교사가 AI 범위를 설정하는 방법 보기</a>
+        <div class="split-copy rv">
+          <p>Google API 키와 ChatGPT 연결 정보는 보호 저장소를 쓸 수 있으면 이 PC에 암호화해 저장합니다. CLI 인증은 각 CLI가 관리하며 현재 운영체제 사용자에게 적용됩니다. 연결 정보는 수업 파일이나 학생 제출 파일에 들어가지 않습니다.</p>
+          <p style="margin-top:1rem">질문하거나 작성을 요청하면 답변에 필요한 내용이 선택한 AI 서비스로 전송됩니다. 교사 요청은 AI가 보는 범위 설정에 따라 워크스페이스 정보를, 학생 질문은 허용된 문제의 정보와 학생 코드를 포함할 수 있습니다.</p>
+          <p style="margin-top:1rem">AI 답변은 틀릴 수 있습니다. 교사는 변경 내용을 검토하고, 학생은 답을 직접 확인하며 사용하세요.</p>
         </div>
       </div>
     </section>
 
-    <section class="clio-next" aria-labelledby="next-title">
-      <div class="wrap next-inner">
-        <div>
-          <h2 id="next-title">수업에서 Clio를 만나 보세요.</h2>
-          <p>ClassTime을 설치한 뒤 앱 설정에서 연결 방식을 선택하면 됩니다.</p>
-        </div>
-        <div class="next-actions">
-          <a class="button button-blue" href="https://github.com/tharu8813/ClassTime/releases">ClassTime 다운로드</a>
-          <a class="text-link" href="../">ClassTime 소개로 돌아가기</a>
+    <section class="sec-tight">
+      <div class="wrap">
+        <div class="next-band on-dark rv-scale">
+          <div class="glow glow-a"></div><div class="glow glow-b"></div>
+          <div class="next-band-inner">
+            <div>
+              <span class="kicker violet">Next</span>
+              <h2 class="h-lg">코드 위에서 배우는<br><span class="grad-text">Clio Lens.</span></h2>
+              <p class="lead">클리오가 편집기 안에서 직접 움직이며 코드를 강조하고, 메모하고, 관계를 그려 주는 10가지 학습 스킬.</p>
+            </div>
+            <div class="fx-actions"><a class="btn btn-lime btn-lg" href="../lens/">Clio Lens 보기</a><a class="btn btn-ghost btn-lg" href="../student/#ai">학생 가이드</a></div>
+          </div>
         </div>
       </div>
     </section>
   </main>
 
   <footer class="site-footer">
-    <div class="wrap">
-      <a class="brand" href="../"><img src="../assets/classtime.svg" width="30" height="30" alt="">ClassTime</a>
-      <span>Clio AI | 클리오 · ClassTime</span>
+    <div class="wrap footer-grid">
+      <div><a class="brand" href="../"><img src="../assets/classtime.svg" width="30" height="30" alt="">ClassTime</a><p>파일로 주고받는 오프라인 코딩 수업. Windows 11 x64 · Java · Python · C# · C · C++</p></div>
+      <nav class="footer-col" aria-label="기술 소개"><h4>TECHNOLOGY</h4><a href="./">Clio AI</a><a href="../lens/">Clio Lens</a><a href="../integrity/">부정행위 방지</a><a href="../offline/">오프라인 수업</a></nav>
+      <nav class="footer-col" aria-label="가이드"><h4>GUIDES</h4><a href="../student/">학생 가이드</a><a href="../teacher/">교사 가이드</a><a href="../#faq">자주 묻는 질문</a></nav>
+      <nav class="footer-col" aria-label="프로젝트"><h4>PROJECT</h4><a href="https://github.com/tharu8813/ClassTime">GitHub 저장소</a><a href="https://github.com/tharu8813/ClassTime/releases">릴리스</a><a href="https://github.com/tharu8813/ClassTime/issues">문제 신고</a><a href="https://github.com/tharu8813/ClassTime/security/policy">보안 정책</a></nav>
     </div>
+    <div class="wrap footer-bottom"><span>© ClassTime · MIT License</span><span>Clio AI | 클리오</span></div>
   </footer>
 </body>
 </html>

@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Clio Lens | 클리오 렌즈 — 클리오가 코드 위를 직접 움직이며 강조하고, 메모를 남기고, 코드 사이의 관계를 그려 주는 ClassTime의 시각적 학습 스킬 10가지.">
+  <meta property="og:title" content="Clio Lens | ClassTime">
+  <meta property="og:description" content="코드를 읽는 것을 넘어, 이해하는 경험. 정답이 아닌 이해하는 방법을 보여 주는 AI.">
+  <meta property="og:image" content="https://tharu8813.github.io/ClassTime/assets/screenshots/clio-code-relations.png">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://tharu8813.github.io/ClassTime/lens/">
+  <meta name="theme-color" content="#0a0f2c">
+  <title>Clio Lens | ClassTime</title>
+  <link rel="icon" href="../assets/classtime.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+  <link rel="stylesheet" href="../assets/ct.css">
+  <link rel="stylesheet" href="../assets/pages.css">
+  <script>document.documentElement.classList.add('js')</script>
+  <script src="../assets/ct.js" defer></script>
+  <script src="../assets/pages.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">본문 바로가기</a>
+  <header class="site-header is-dark">
+    <div class="wrap-wide header-inner">
+      <a class="brand" href="../"><img src="../assets/classtime.svg" width="30" height="30" alt="">ClassTime</a>
+      <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="main-nav" aria-label="메뉴 열기"><span></span></button>
+      <nav class="main-nav" id="main-nav" aria-label="주 메뉴">
+        <div class="nav-group" data-current>
+          <button type="button" aria-expanded="false">기술 소개</button>
+          <div class="nav-menu">
+            <a href="../clio/"><span class="ico ico-clio">✦</span><b>Clio AI</b><small>수업을 만들고, 스스로 풀게 돕는 AI</small></a>
+            <a href="./" aria-current="page"><span class="ico ico-lens">◎</span><b>Clio Lens</b><small>코드 위에 그려 주는 시각적 학습</small></a>
+            <a href="../integrity/"><span class="ico ico-shield">✓</span><b>부정행위 방지</b><small>제출 서명과 원본 기준 재채점</small></a>
+            <a href="../offline/"><span class="ico ico-file">⇄</span><b>오프라인 수업</b><small>파일 하나로 이어지는 수업</small></a>
+          </div>
+        </div>
+        <a href="../student/">학생 가이드</a>
+        <a href="../teacher/">교사 가이드</a>
+        <a href="https://github.com/tharu8813/ClassTime">GitHub</a>
+        <a class="header-cta" href="https://github.com/tharu8813/ClassTime/releases/latest">다운로드</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="fx-hero on-dark" aria-labelledby="page-title">
+      <div class="glow glow-a" style="background:#22d3ee;opacity:.35"></div><div class="glow glow-b"></div>
+      <div class="wrap fx-hero-inner stack hero-in">
+        <span class="chip"><i></i>Clio Lens | 클리오 렌즈 · 인터랙티브 코드 시각화</span>
+        <h1 id="page-title" class="h-xl">코드를 읽는 것을 넘어,<br><span class="grad-text">이해하는 경험.</span></h1>
+        <p class="lead">클리오가 직접 코드 위를 움직이며 중요한 부분을 강조하고, 설명을 남기고, 코드 사이의 관계를 그려냅니다. 정답을 알려 주는 AI가 아닌, 이해하는 방법을 보여 주는 AI입니다.</p>
+      </div>
+
+      <div class="wrap-wide" style="margin-top:clamp(2.5rem,6vw,4rem)">
+        <div class="lens-demo rv-scale" data-lens aria-label="Clio Lens 동작 예시 애니메이션">
+          <div class="ld-top"><i></i><i></i><i></i><span class="file">C# Program.cs</span><span style="margin-left:auto">짝수/홀수 판별하기</span></div>
+          <div class="ld-editor" aria-hidden="true">
+<div class="ld-line" data-l="1"><span class="n">1</span><span class="c"><span><span class="tk-k">using</span> <span class="tk-t">System</span>;</span><span class="val"></span></span></div>
+<div class="ld-line" data-l="2"><span class="n">2</span><span class="c"><span>&#8203;</span><span class="val"></span></span></div>
+<div class="ld-line" data-l="3"><span class="n">3</span><span class="c"><span><span class="tk-k">class</span> <span class="tk-t">Program</span></span><span class="val"></span></span></div>
+<div class="ld-line" data-l="4"><span class="n">4</span><span class="c"><span>{</span><span class="val"></span></span></div>
+<div class="ld-line" data-l="5"><span class="n">5</span>    <span class="c"><span><span class="tk-k">static void</span> <span class="tk-f">Main</span>(<span class="tk-k">string</span>[] args)</span><span class="val"></span></span></div>
+<div class="ld-line" data-l="6"><span class="n">6</span>    <span class="c"><span>{</span><span class="val"></span></span></div>
+<div class="ld-line" data-l="7"><span class="n">7</span>        <span class="c"><span><span class="tk-k">int</span> input = <span class="tk-k">int</span>.<span class="tk-f">Parse</span>(<span class="tk-t">Console</span>.<span class="tk-f">ReadLine</span>());</span><span class="val"></span></span></div>
+<div class="ld-line" data-l="8"><span class="n">8</span>        <span class="c"><span><span class="tk-k">if</span> (input % <span class="tk-n">2</span> == <span class="tk-n">0</span>)</span><span class="val"></span></span></div>
+<div class="ld-line" data-l="9"><span class="n">9</span>        <span class="c"><span>{</span><span class="val"></span></span></div>
+<div class="ld-line" data-l="10"><span class="n">10</span>            <span class="c"><span><span class="tk-t">Console</span>.<span class="tk-f">WriteLine</span>(<span class="tk-s">"Even"</span>);</span><span class="val"></span></span></div>
+<div class="ld-line" data-l="11"><span class="n">11</span>        <span class="c"><span>}</span><span class="val"></span></span></div>
+<div class="ld-line" data-l="12"><span class="n">12</span>        <span class="c"><span><span class="tk-k">else</span></span><span class="val"></span></span></div>
+<div class="ld-line" data-l="13"><span class="n">13</span>        <span class="c"><span>{</span><span class="val"></span></span></div>
+<div class="ld-line" data-l="14"><span class="n">14</span>            <span class="c"><span><span class="tk-t">Console</span>.<span class="tk-f">WriteLine</span>(<span class="tk-s">"Odd"</span>);</span><span class="val"></span></span></div>
+<div class="ld-line" data-l="15"><span class="n">15</span>        <span class="c"><span>}</span><span class="val"></span></span></div>
+<div class="ld-line" data-l="16"><span class="n">16</span>    <span class="c"><span>}</span><span class="val"></span></span></div>
+<div class="ld-line" data-l="17"><span class="n">17</span><span class="c"><span>}</span><span class="val"></span></span></div>
+            <svg class="ld-svg"></svg>
+            <div class="ld-note"><b>코드 관계·흐름</b><p></p></div>
+            <div class="ld-note"><b>코드 관계·흐름</b><p></p></div>
+            <div class="ld-cursor"><svg viewBox="0 0 24 24"><path d="M4 2.5 20 11l-7 1.8L9.6 20z" fill="#8b5cf6" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg><span>Clio</span></div>
+          </div>
+          <div class="ld-side">
+            <div class="ld-side-head"><span class="clio-orb" aria-hidden="true"></span><b>클리오 AI · 짝수/홀수 판별하기</b></div>
+            <p class="ld-msg me"></p>
+            <div class="ld-msg card"></div>
+            <div class="ld-input"><b>@</b>Clio에게 질문… (@ 도구)</div>
+          </div>
+        </div>
+        <div class="lens-switch" role="group" aria-label="스킬 예시 선택">
+          <button type="button" data-scene="memo" aria-pressed="true">@하이라이트+메모</button>
+          <button type="button" data-scene="link" aria-pressed="false">@연결</button>
+          <button type="button" data-scene="focus" aria-pressed="false">@집중</button>
+          <button type="button" data-scene="trace" aria-pressed="false">@변수</button>
+        </div>
+        <p class="lens-caption" aria-live="polite"></p>
+      </div>
+    </section>
+
+    <!-- REAL SCREEN -->
+    <section class="sec" aria-labelledby="real-title">
+      <div class="wrap">
+        <div class="split">
+          <div class="split-copy rv">
+            <span class="kicker violet">Real screen</span>
+            <h2 id="real-title" class="h-lg">실제 ClassTime<br>Student 화면.</h2>
+            <p class="lead">위 데모는 이해를 돕기 위한 재현입니다. 오른쪽은 클리오가 <code>@연결</code>로 변수 선언과 사용 위치를 이어 준 실제 화면이에요.</p>
+            <ul class="ticks violet">
+              <li>AI 커서가 하이라이트와 메모 테두리, 연결선을 그린 뒤 설명을 작성합니다.</li>
+              <li>같은 파일은 연결선으로, 다른 파일은 이동 카드로 확인합니다.</li>
+              <li>표시 관리에서 이동·숨기기·다시 표시·삭제를 할 수 있습니다.</li>
+            </ul>
+          </div>
+          <div class="shot rv-scale" style="margin:0">
+            <div class="shot-frame">
+              <img src="../assets/screenshots/clio-code-relations.png" width="1716" height="1073" loading="lazy" alt="Clio가 C# 코드의 7번 줄과 8번 줄을 파란 하이라이트와 연결선으로 잇고 각각 설명 메모를 남긴 ClassTime Student 화면">
+              <span class="hl c-blue pulse" style="--x:32.4%;--y:31.5%;--w:20.8%;--h:3.8%"></span>
+              <span class="hl c-violet r" style="--x:50.4%;--y:38.8%;--w:14%;--h:13%"></span>
+              <span class="hl c-violet b" style="--x:29.7%;--y:51.5%;--w:14%;--h:13%"></span>
+              <span class="hl c-mint r" style="--x:81.2%;--y:35.6%;--w:18%;--h:8.4%"></span>
+            </div>
+            <ol class="shot-legend">
+              <li><span><strong>하이라이트</strong> — 관련된 7·8번 줄을 칠하고 곡선으로 연결</span></li>
+              <li><span><strong>메모 1</strong> — 선언된 input이 무엇을 담는지 설명</span></li>
+              <li><span><strong>메모 2</strong> — input이 조건문에서 어떻게 쓰이는지 설명</span></li>
+              <li><span><strong>결과 카드</strong> — 표시한 위치 목록. 누르면 해당 코드로 이동</span></li>
+            </ol>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 10 SKILLS -->
+    <section class="sec sec-white" id="skills" aria-labelledby="skills-title">
+      <div class="wrap">
+        <div class="sec-head center rv">
+          <span class="kicker violet">10 learning skills</span>
+          <h2 id="skills-title" class="h-lg"><kbd style="font-size:.6em;vertical-align:middle">@</kbd> 하나로 부르는<br>10가지 학습 스킬.</h2>
+          <p class="lead">입력창에 <kbd>@</kbd>를 입력해 스킬을 고르세요. 목록에서 마우스를 올리면 AI 요청 없이 예시 애니메이션을 먼저 볼 수 있습니다.</p>
+        </div>
+        <div class="skill-grid">
+          <article class="skill rv"><code>@주석</code><div class="vis v-comment" aria-hidden="true"><i></i><i></i><i></i><i></i><em></em></div><p>코드의 역할을 설명하는 주석을 작성합니다.</p></article>
+          <article class="skill rv"><code>@하이라이트</code><div class="vis v-hl" aria-hidden="true"><i></i><i></i><i></i><i></i><em></em></div><p>설명과 관련된 코드 위치를 색으로 표시합니다.</p></article>
+          <article class="skill rv"><code>@하이라이트+메모</code><div class="vis v-note" aria-hidden="true"><i></i><i></i><i></i><i></i><em></em></div><p>코드에 연결선을 그려 설명 메모를 남깁니다.</p></article>
+          <article class="skill rv"><code>@연결</code><div class="vis v-link" aria-hidden="true"><i></i><i></i><i></i><i></i><em></em></div><p>코드 사이의 개념적 관계와 흐름을 잇고, 다른 파일 위치로 이동합니다.</p></article>
+          <article class="skill rv"><code>@집중</code><div class="vis v-focus" aria-hidden="true"><i></i><i></i><i></i><i></i></div><p>관련 없는 줄을 흐리게 하거나 잠시 접어 핵심 코드에 집중합니다.</p></article>
+          <article class="skill rv"><code>@힌트</code><div class="vis v-hint" aria-hidden="true"><i></i><i></i><i></i><i></i><em></em></div><p>검토된 힌트를 한 단계씩 펼쳐 봅니다.</p></article>
+          <article class="skill rv"><code>@체크리스트</code><div class="vis v-check" aria-hidden="true"><i></i><i></i><i></i><i></i><em></em><em></em><em></em></div><p>직접 확인할 항목을 체크하며 풀이를 점검합니다.</p></article>
+          <article class="skill rv"><code>@변수</code><div class="vis v-var" aria-hidden="true"><i></i><i></i><i></i><i></i><em>a = 8</em></div><p>간단한 정수 연산 예제의 변수 변화를 단계별로 살펴봅니다.</p></article>
+          <article class="skill rv"><code>@오류추적</code><div class="vis v-err" aria-hidden="true"><i></i><i></i><i></i><i></i><em></em></div><p>현재 화면의 오류 정보를 코드 위치와 함께 살펴봅니다.</p></article>
+          <article class="skill rv"><code>@비교</code><div class="vis v-diff" aria-hidden="true"><i></i><i></i><i></i><i></i><em></em><em></em></div><p>같은 대화에서 이전 코드와 현재 코드의 변경 부분을 비교합니다.</p></article>
+        </div>
+        <p class="note rv">학생 답변은 독립적인 정답 보호 검토를 거칩니다. <strong>@변수</strong>는 제한된 정수 연산 예제의 모의 계산이며 실제 실행 값이 아닙니다. <strong>@연결</strong>은 개념적 흐름이고 실제 디버거나 검증된 의미 그래프가 아닙니다. <strong>@비교</strong>는 같은 대화의 이전 코드 스냅샷이 필요합니다. <a href="https://github.com/tharu8813/ClassTime/blob/main/docs/CLIO_SKILLS.md">스킬의 지원 범위와 제한</a></p>
+      </div>
+    </section>
+
+    <!-- HOW -->
+    <section class="sec" aria-labelledby="how-title">
+      <div class="wrap">
+        <div class="sec-head rv">
+          <span class="kicker">How to use</span>
+          <h2 id="how-title" class="h-lg">세 단계면 충분해요.</h2>
+        </div>
+        <div class="cards">
+          <article class="card rv"><span class="num">STEP 01</span><h3>Clio 탭 열기</h3><p>선생님이 AI 질문을 허용한 문제에서 편집기 오른쪽의 <strong>문제 설명 / Clio</strong> 탭을 엽니다.</p></article>
+          <article class="card rv"><span class="num">STEP 02</span><h3><kbd>@</kbd>로 스킬 고르기</h3><p>입력창에 <kbd>@</kbd>를 쓰고 스킬을 고른 뒤 궁금한 점을 적어 <kbd>Enter</kbd>로 보냅니다.</p></article>
+          <article class="card rv"><span class="num">STEP 03</span><h3>코드 위에서 확인</h3><p>클리오가 표시한 강조·메모·연결을 따라 읽고, 표시 관리에서 숨기거나 지웁니다.</p></article>
+        </div>
+      </div>
+    </section>
+
+    <section class="sec-tight">
+      <div class="wrap">
+        <div class="next-band on-dark rv-scale">
+          <div class="glow glow-a"></div><div class="glow glow-b"></div>
+          <div class="next-band-inner">
+            <div>
+              <span class="kicker violet">Try it</span>
+              <h2 class="h-lg">다음 실습에서<br><span class="grad-text">@연결</span>을 불러 보세요.</h2>
+              <p class="lead">학생 가이드에서 Clio AI 연결과 질문 방법을 단계별로 확인할 수 있습니다.</p>
+            </div>
+            <div class="fx-actions"><a class="btn btn-lime btn-lg" href="../student/#ai">학생 가이드: Clio AI</a><a class="btn btn-ghost btn-lg" href="../clio/">Clio AI 소개</a></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-grid">
+      <div><a class="brand" href="../"><img src="../assets/classtime.svg" width="30" height="30" alt="">ClassTime</a><p>파일로 주고받는 오프라인 코딩 수업. Windows 11 x64 · Java · Python · C# · C · C++</p></div>
+      <nav class="footer-col" aria-label="기술 소개"><h4>TECHNOLOGY</h4><a href="../clio/">Clio AI</a><a href="./">Clio Lens</a><a href="../integrity/">부정행위 방지</a><a href="../offline/">오프라인 수업</a></nav>
+      <nav class="footer-col" aria-label="가이드"><h4>GUIDES</h4><a href="../student/">학생 가이드</a><a href="../teacher/">교사 가이드</a><a href="../#faq">자주 묻는 질문</a></nav>
+      <nav class="footer-col" aria-label="프로젝트"><h4>PROJECT</h4><a href="https://github.com/tharu8813/ClassTime">GitHub 저장소</a><a href="https://github.com/tharu8813/ClassTime/releases">릴리스</a><a href="https://github.com/tharu8813/ClassTime/issues">문제 신고</a><a href="https://github.com/tharu8813/ClassTime/blob/main/docs/CLIO_SKILLS.md">Clio 스킬 문서</a></nav>
+    </div>
+    <div class="wrap footer-bottom"><span>© ClassTime · MIT License</span><span>Clio Lens | 클리오 렌즈</span></div>
+  </footer>
+</body>
+</html>

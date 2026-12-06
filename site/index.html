@@ -3,465 +3,292 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="오프라인 코딩 수업, 프로젝트 권한, GUI·DB 실습, Clio AI 학습 스킬과 공식 채점을 하나로 연결하는 ClassTime.">
-  <meta property="og:title" content="ClassTime | 파일로 이어지는 코딩 수업">
-  <meta property="og:description" content="수업 제작부터 실습과 채점까지. 인터넷 없이 파일로 주고받는 오프라인 코딩 수업 프로그램.">
+  <meta name="description" content="인터넷이 없어도 계속되는 코딩 수업. 수업 파일 배포, 오프라인 실습, Clio AI와 Clio Lens 코드 시각화 학습, 제출 서명과 원본 기준 공식 채점을 하나로 연결하는 ClassTime.">
+  <meta property="og:title" content="ClassTime | 인터넷이 없어도, 코딩 수업은 계속">
+  <meta property="og:description" content="수업 제작부터 실습과 채점까지. 파일로 주고받는 오프라인 코딩 수업 프로그램.">
   <meta property="og:image" content="https://tharu8813.github.io/ClassTime/assets/screenshots/student-editor.png">
-  <meta property="og:image:alt" content="ClassTime 학생용 코드 편집기 화면">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://tharu8813.github.io/ClassTime/">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="theme-color" content="#273de6">
-  <title>ClassTime | 파일로 이어지는 코딩 수업</title>
+  <meta name="theme-color" content="#0a0f2c">
+  <title>ClassTime | 인터넷이 없어도, 코딩 수업은 계속</title>
   <link rel="icon" href="assets/classtime.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
-  <link rel="stylesheet" href="assets/site.css">
-  <link rel="stylesheet" href="assets/home.css">
+  <link rel="stylesheet" href="assets/ct.css">
+  <link rel="stylesheet" href="assets/pages.css">
   <script>document.documentElement.classList.add('js')</script>
-  <script src="assets/story.js" defer></script>
-  <script src="assets/home.js" defer></script>
-  <script src="assets/clio-media.js" defer></script>
+  <script src="assets/ct.js" defer></script>
+  <script src="assets/pages.js" defer></script>
 </head>
-<body class="home-page">
+<body>
   <a class="skip-link" href="#main">본문 바로가기</a>
-  <header class="site-header">
-    <div class="wrap header-inner">
-      <a class="brand" href="./"><img src="assets/classtime.svg" width="33" height="33" alt="">ClassTime</a>
-      <nav aria-label="주 메뉴">
-        <a href="./" aria-current="page">홈</a>
-        <a href="student/">학생용</a>
-        <a href="teacher/">교사용</a>
-        <a href="clio/">Clio AI</a>
-        <a href="integrity/index.html">부정행위 방지</a>
-        <a class="button header-download" href="https://github.com/tharu8813/ClassTime/releases">다운로드</a>
+  <header class="site-header is-dark">
+    <div class="wrap-wide header-inner">
+      <a class="brand" href="./"><img src="assets/classtime.svg" width="30" height="30" alt="">ClassTime</a>
+      <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="main-nav" aria-label="메뉴 열기"><span></span></button>
+      <nav class="main-nav" id="main-nav" aria-label="주 메뉴">
+        <div class="nav-group">
+          <button type="button" aria-expanded="false">기술 소개</button>
+          <div class="nav-menu">
+            <a href="clio/"><span class="ico ico-clio">✦</span><b>Clio AI</b><small>수업을 만들고, 스스로 풀게 돕는 AI</small></a>
+            <a href="lens/"><span class="ico ico-lens">◎</span><b>Clio Lens</b><small>코드 위에 그려 주는 시각적 학습</small></a>
+            <a href="integrity/"><span class="ico ico-shield">✓</span><b>부정행위 방지</b><small>제출 서명과 원본 기준 재채점</small></a>
+            <a href="offline/"><span class="ico ico-file">⇄</span><b>오프라인 수업</b><small>파일 하나로 이어지는 수업</small></a>
+          </div>
+        </div>
+        <a href="student/">학생 가이드</a>
+        <a href="teacher/">교사 가이드</a>
+        <a href="https://github.com/tharu8813/ClassTime">GitHub</a>
+        <a class="header-cta" href="https://github.com/tharu8813/ClassTime/releases/latest">다운로드</a>
       </nav>
     </div>
   </header>
 
-  <nav class="page-toc" aria-label="페이지 목차">
-    <p>목차</p>
-    <a href="#features">기능</a>
-    <a href="#capabilities">주요 기능 둘러보기</a>
-    <a href="#story">수업 흐름</a>
-    <a href="#integrity">부정행위 방지</a>
-    <a href="#faq">자주 묻는 질문</a>
-  </nav>
-
   <main id="main">
     <!-- HERO -->
-    <section class="home-hero" aria-labelledby="hero-title">
-      <div class="wrap home-hero-inner">
-        <div class="home-hero-copy">
-          <p class="hero-kicker">파일로 이어지는 오프라인 코딩 수업</p>
-          <h1 id="hero-title">인터넷이 없어도,<br><em>코딩 수업은 계속.</em></h1>
-          <p class="hero-description">코드부터 GUI·DB 실습까지 수업 파일 하나로 배포하세요. 학생은 오프라인에서 실습하고, Clio AI의 도움을 받아 배우며, 교사는 원본 기준으로 평가합니다.</p>
-          <div class="hero-actions">
-            <a class="button button-blue button-lg" href="https://github.com/tharu8813/ClassTime/releases">
-              <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5.5 10 4.5v7H3zm0 13 7 1v-7H3zm8 1.2 10 1.3v-8.5H11zM11 4.3V11.5h10V3z" fill="currentColor"/></svg>
-              Windows용 무료 다운로드
-            </a>
-            <a class="button button-ghost button-lg" href="#guides">사용 설명서 보기</a>
-          </div>
+    <section class="fx-hero home-hero on-dark" aria-labelledby="hero-title">
+      <div class="glow glow-a"></div><div class="glow glow-b"></div><div class="glow glow-c"></div>
+      <div class="wrap fx-hero-inner stack hero-in">
+        <span class="chip"><i></i>Windows 11 · 무료 · 오픈 소스</span>
+        <h1 id="hero-title" class="h-xl">인터넷이 없어도,<br><span class="grad-text">코딩 수업은 계속.</span></h1>
+        <p class="lead">수업 파일 하나로 배포하고, 학생은 오프라인에서 실습하며 Clio AI와 함께 배웁니다. 교사는 제출 파일을 원본 기준으로 다시 채점합니다.</p>
+        <div class="fx-actions">
+          <a class="btn btn-lime btn-lg" href="https://github.com/tharu8813/ClassTime/releases/latest">
+            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5.5 10 4.5v7H3zm0 13 7 1v-7H3zm8 1.2 10 1.3v-8.5H11zM11 4.3V11.5h10V3z" fill="currentColor"/></svg>
+            Windows용 무료 다운로드
+          </a>
+          <a class="btn btn-ghost btn-lg" href="#guides">사용 가이드 보기</a>
         </div>
-
-        <div class="hero-visual" aria-hidden="true">
-          <div class="window window-back">
-            <div class="window-bar"><i></i><i></i><i></i><span>ClassTime Editor / 공식 성적</span></div>
-            <img src="assets/screenshots/teacher-gradebook.png" width="1440" height="900" alt="">
-          </div>
-          <div class="window window-front">
-            <div class="window-bar"><i></i><i></i><i></i><span>ClassTime Student / Main.java</span></div>
-            <img src="assets/screenshots/student-check.png" width="1440" height="900" alt="">
-          </div>
-        </div>
+        <p class="hero-meta"><span>Java · Python · C# · C · C++</span><span>수업 중 인터넷 불필요</span><span>원본 기준 공식 채점</span></p>
       </div>
-
-      <div class="wrap lang-strip">
-        <p>지원 언어</p>
-        <ul>
-          <li>Java</li>
-          <li>Python</li>
-          <li>C#</li>
-          <li>C</li>
-          <li>C++</li>
-        </ul>
+      <div class="wrap hero-stage" aria-hidden="true">
+        <div class="window">
+          <div class="window-bar"><i></i><i></i><i></i><span>ClassTime Student — 프로그래밍 첫걸음 / Main.java</span></div>
+          <img src="assets/screenshots/student-editor.png" width="1440" height="900" alt="" fetchpriority="high">
+        </div>
+        <div class="hero-badge badge-pass float"><span class="dot">✓</span><span>정답 확인 · 통과<small>테스트 2개 통과 · 10점</small></span></div>
+        <div class="hero-badge badge-lens float-2"><span class="dot">◎</span><span>Clio Lens<small>input 변수의 흐름을 연결했어요</small></span></div>
+        <div class="hero-badge badge-sign float"><span class="dot">✎</span><span>.classresult 서명 확인<small>교사 원본으로 재채점 완료</small></span></div>
+        <div class="hero-fade"></div>
       </div>
     </section>
 
-    <!-- STATS -->
-    <section class="stats" aria-label="ClassTime 한눈에 보기">
-      <div class="wrap stats-grid">
-        <div class="stat reveal"><strong data-count="5">5</strong><span>개 프로그래밍 언어</span></div>
-        <div class="stat reveal"><strong>0</strong><span>수업 중 필요한 인터넷 연결</span></div>
-        <div class="stat reveal"><strong data-count="3">3</strong><span>단계로 끝나는 수업 흐름</span></div>
-        <div class="stat reveal"><strong>CSV</strong><span>로 바로 내보내는 성적표</span></div>
+    <div class="marquee" aria-hidden="true">
+      <div class="marquee-track">
+        <span>오프라인 실행·채점</span><span>Clio AI 힌트</span><span>Clio Lens 코드 시각화</span><span>Ed25519 제출 서명</span><span>원본 기준 재채점</span><span>Eclipse · Visual Studio 문제</span><span>SQL Server · MySQL 실습</span><span>성적표 CSV</span><span>.ctpack 실행 환경 팩</span>
+        <span>오프라인 실행·채점</span><span>Clio AI 힌트</span><span>Clio Lens 코드 시각화</span><span>Ed25519 제출 서명</span><span>원본 기준 재채점</span><span>Eclipse · Visual Studio 문제</span><span>SQL Server · MySQL 실습</span><span>성적표 CSV</span><span>.ctpack 실행 환경 팩</span>
       </div>
-    </section>
+    </div>
 
-    <!-- WHY -->
-    <section class="why" aria-labelledby="why-title">
+    <!-- TECHNOLOGY -->
+    <section class="sec" id="tech" aria-labelledby="tech-title">
       <div class="wrap">
-        <div class="section-head reveal">
-          <h2 id="why-title">교실 환경에 맞춘<br>코딩 수업 도구.</h2>
-          <p class="section-description">인터넷이 불안정한 교실에서도 파일로 수업을 배포하고 결과를 모을 수 있습니다.</p>
+        <div class="sec-head rv">
+          <span class="kicker">Technology</span>
+          <h2 id="tech-title" class="h-lg">교실을 위해 만든<br>네 가지 핵심 기술.</h2>
+          <p class="lead">각 기술을 눌러 어떻게 동작하는지 자세히 살펴보세요.</p>
         </div>
-        <div class="why-grid">
-          <article class="why-card reveal">
-            <h3>인터넷 없이 실행·채점</h3>
-            <p>실행 환경을 한 번 준비하면 코드 실행, 정답 확인, 제출까지 모두 오프라인에서 동작합니다. Java는 설치 파일에 포함되어 있어요.</p>
-          </article>
-          <article class="why-card reveal">
-            <h3>파일 하나로 주고받기</h3>
-            <p>수업은 <code>.classtime</code>, 제출은 <code>.classresult</code>. USB, 공유 폴더, 메신저 등 학교에서 쓰던 방식 그대로 전달하면 됩니다.</p>
-          </article>
-          <article class="why-card reveal">
-            <h3>원본 기준 공식 채점</h3>
-            <p>학생 제출물을 가져오면 교사 원본의 테스트로 다시 채점합니다. 학생 PC의 결과에 의존하지 않아 공정합니다.</p>
-          </article>
-        </div>
-      </div>
-    </section>
-
-    <!-- FEATURES BENTO -->
-    <section class="features" id="features" aria-labelledby="features-title">
-      <div class="wrap">
-        <div class="section-head reveal">
-          <h2 id="features-title">수업에 필요한 건<br>이미 다 들어 있어요.</h2>
-        </div>
-        <div class="bento">
-          <article class="bento-card bento-wide bento-blue reveal">
-            <div class="bento-text">
-              <h3>문제를 보면서 바로 코딩</h3>
-              <p>문제 설명, 코드 편집기, 콘솔이 한 화면에. <kbd>F5</kbd>로 실행하고 <kbd>Ctrl</kbd>+<kbd>Enter</kbd>로 정답을 확인합니다.</p>
+        <div class="tech-grid">
+          <a class="tech-tile tile-clio span-4 rv" href="clio/">
+            <span class="kicker">Clio AI · 클리오</span>
+            <h3>교사는 더 잘 만들고,<br>학생은 스스로 풀도록.</h3>
+            <p>교사와 함께 문제·테스트를 만들고, 학생에게는 정답 대신 다음 단계를 안내하는 수업용 AI.</p>
+            <div class="tile-art mini-chat" aria-hidden="true">
+              <p class="q">입력을 두 번 받아 합을 구하려면 어떻게 해요?</p>
+              <p class="a"><b>Clio의 힌트</b>첫 번째 값을 읽은 줄을 찾아보세요. 같은 방식으로 한 번 더 읽으면 돼요.</p>
             </div>
-            <img src="assets/screenshots/student-editor.png" width="1440" height="900" loading="lazy" alt="학생용 코드 편집기와 문제 설명 화면">
-          </article>
-          <article class="bento-card reveal">
-            <div class="bento-icon">✓</div>
-            <h3>테스트별 즉시 피드백</h3>
-            <p>교사가 설정한 공개 범위에 따라 테스트별 통과·실패, 점수, 예상·실제 출력을 확인합니다.</p>
-          </article>
-          <article class="bento-card reveal">
-            <div class="bento-icon">{ }</div>
-            <h3>코딩에 집중하는 IDE</h3>
-            <p>언어별 자동완성, 코드 정리, 오류 위치 이동과 프로젝트 탐색기를 제공합니다. 지원 범위는 언어와 실행 환경에 따라 다릅니다.</p>
-          </article>
-          <article class="bento-card bento-night reveal">
-            <p class="card-label">CLIO | 클리오</p>
-            <h3>수업 준비부터 학생의 질문까지, Clio AI</h3>
-            <p>교사는 문제·채점 테스트·프로젝트 설정을 함께 만들고, 학생은 10가지 학습 스킬로 코드에 직접 표시하고 개념을 이해합니다.</p>
-            <a class="clio-card-link" href="clio/">Clio AI 소개 보기</a>
-          </article>
-          <article class="bento-card reveal">
-            <div class="bento-icon">↺</div>
-            <h3>자동 저장과 학습 기록</h3>
-            <p>코드와 실행 기록이 수업 파일에 자동 저장됩니다. 수업이 갱신돼도 이전 작업을 옮기거나 되돌릴 수 있어요.</p>
-          </article>
-          <article class="bento-card reveal">
-            <div class="bento-icon">▤</div>
-            <h3>성적표 CSV 내보내기</h3>
-            <p>학생별 점수와 풀이를 한눈에 보고, 클릭 한 번으로 엑셀에서 열 수 있는 CSV로 저장합니다.</p>
-          </article>
-          <article class="bento-card bento-wide bento-lime reveal">
-            <div class="bento-text">
-              <h3>학생 화면 그대로 미리보기</h3>
-              <p>문제, 시작 코드, 입력·예상 출력 테스트를 만들고 배포 전에 학생이 보게 될 화면으로 직접 풀어 볼 수 있습니다.</p>
+            <span class="link-arrow">Clio AI 알아보기</span>
+          </a>
+          <a class="tech-tile tile-lens span-2 rv" href="lens/">
+            <span class="kicker">Clio Lens</span>
+            <h3>코드 위에<br>그려 주는 설명.</h3>
+            <div class="tile-art mini-code" aria-hidden="true">
+              <div><span class="mark"></span><span class="k">int</span> input = int.Parse(…);</div>
+              <div><span class="mark two"></span><span class="k">if</span> (input % 2 == 0)</div>
+              <div>&nbsp;&nbsp;Console.WriteLine(…);</div>
+              <svg viewBox="0 0 100 40"><path d="M0 6 C 40 6, 40 34, 0 34"/></svg>
             </div>
-            <img src="assets/screenshots/teacher-preview.png" width="1440" height="900" loading="lazy" alt="교사용 학생 화면 미리보기">
-          </article>
-          <article class="bento-card reveal">
-            <div class="bento-icon">⚙</div>
-            <h3>내 손에 맞는 작업 공간</h3>
-            <p>시작 마법사에서 테마와 글꼴 크기를 고르고, 패널을 원하는 위치에 도킹해 쓰세요.</p>
-          </article>
-          <article class="bento-card reveal">
-            <div class="bento-icon">⇣</div>
-            <h3>알아서 최신 버전으로</h3>
-            <p>새 버전을 백그라운드에서 받아 두고, 업데이트 버튼 하나로 작업을 저장한 뒤 설치합니다.</p>
-          </article>
+            <span class="link-arrow">Clio Lens 보기</span>
+          </a>
+          <a class="tech-tile tile-shield span-3 rv" href="integrity/">
+            <span class="kicker">Integrity</span>
+            <h3>서명하고,<br>원본으로 다시 채점.</h3>
+            <p>제출 파일 서명을 검증하고 교사 원본 테스트로 공식 점수를 계산합니다.</p>
+            <div class="tile-art mini-shield" aria-hidden="true">
+              <svg viewBox="0 0 100 110"><path class="sh" d="M50 4 92 20v34c0 26-18 44-42 52C26 98 8 80 8 54V20z"/><rect class="scan" x="8" y="4" width="84" height="6" rx="3"/><path class="ck" d="M30 56l14 14 28-30"/></svg>
+            </div>
+            <span class="link-arrow">부정행위 방지 기술</span>
+          </a>
+          <a class="tech-tile tile-offline span-3 rv" href="offline/">
+            <span class="kicker">Offline Classroom</span>
+            <h3>네 개의 파일이면<br>수업 한 바퀴.</h3>
+            <p>서버 대신 파일이 수업을 옮깁니다. USB, 공유 폴더, 메신저 무엇이든.</p>
+            <div class="tile-art mini-files" aria-hidden="true"><span>.classworkspace</span><span>.classtime</span><span>.classresult</span><span>.ctpack</span></div>
+            <span class="link-arrow">오프라인 수업 흐름</span>
+          </a>
         </div>
       </div>
     </section>
 
-    <section class="features" id="capabilities" aria-labelledby="capabilities-title">
+    <!-- FLOW TOUR -->
+    <section class="sec sec-white" id="flow" aria-labelledby="flow-title">
       <div class="wrap">
-        <div class="section-head reveal">
-          <p class="eyebrow"><span></span> CLASSROOM TOOLKIT</p>
-          <h2 id="capabilities-title">기초 문법에서<br>실제 프로젝트까지.</h2>
-          <p class="section-description">학생의 학습 환경과 교사의 제작·평가 도구를 한곳에서 살펴보세요. 아래 기능은 현재 개발 브랜치가 아닌 main에 병합된 기능을 기준으로 소개하며, 설치한 릴리스에 따라 차이가 있을 수 있습니다.</p>
-        </div>
-        <div class="why-grid">
-          <article class="why-card reveal"><h3>공통 IDE</h3><p>프로젝트 탐색기에서 파일·폴더를 관리하고, 언어별 자동완성·코드 정리·오류 위치 이동을 활용합니다. 콘솔과 테스트 결과를 한 작업 공간에서 확인하세요.</p><p><a class="text-link" href="student/#solve">자세히 보기</a></p></article>
-          <article class="why-card reveal"><h3>학생별 프로젝트 권한</h3><p>교사가 파일 수정·이름 변경·삭제 권한과 학생의 파일·폴더 추가 허용 여부를 정합니다. 학생도 탐색기에서 자신의 권한을 확인할 수 있습니다.</p><p><a class="text-link" href="teacher/#source">자세히 보기</a></p></article>
-          <article class="why-card reveal"><h3>GUI·데이터베이스 실습</h3><p>Java Swing, C# WinForms, SQL Server·MySQL 문제를 구성하고 화면 컨트롤과 DB 결과를 평가합니다. 외부 IDE와 연결되는 프로젝트도 지원합니다.</p><p><a class="text-link" href="teacher/#external">자세히 보기</a></p></article>
-          <article class="why-card reveal"><h3>학습·과제·평가 모드</h3><p>수업 목적에 맞게 공개 테스트와 교사 전용 비공개 테스트를 구분하고, 정답 확인 횟수와 피드백을 조절합니다.</p><p><a class="text-link" href="teacher/#tests">자세히 보기</a></p></article>
-          <article class="why-card reveal"><h3>성적 및 제출 관리</h3><p>학생·문제별 성적, 제출 이력, 검색·필터·일괄 재채점과 CSV 내보내기로 여러 학생의 결과를 관리합니다.</p><p><a class="text-link" href="teacher/#gradebook">자세히 보기</a></p></article>
-          <article class="why-card reveal"><h3>백업·복구·PC 이전</h3><p>저장 이력, 자동·수동 백업, 암호화 휴대용 백업과 복구 기능으로 수업 데이터 유실에 대비합니다.</p><p><a class="text-link" href="teacher/#files">자세히 보기</a></p></article>
-        </div>
-      </div>
-    </section>
-
-    <section class="clio-spotlight" aria-labelledby="clio-spotlight-title">
-      <div class="wrap clio-spotlight-inner">
-        <div class="clio-spotlight-copy reveal">
-          <p class="clio-spotlight-kicker">Clio | 클리오</p>
-          <h2 id="clio-spotlight-title">교사는 더 잘 만들고,<br>학생은 스스로 풀도록.</h2>
-          <p>교사가 Clio와 문제를 만들고, 학생이 Clio에게 힌트를 받는 실제 사용 장면을 영상으로 확인하세요.</p>
-          <a class="button button-lg" href="clio/">Clio AI 살펴보기</a>
-        </div>
-        <div class="clio-spotlight-visual reveal">
-          <figure class="clio-media" data-clio-media data-video-src="assets/videos/clio-demo.mp4" aria-label="Clio 실제 사용 장면">
-            <div class="clio-media-frame">
-              <video class="clio-media-video" autoplay loop muted playsinline preload="metadata" hidden aria-label="Clio 실제 사용 화면 녹화"></video>
-              <div class="clio-media-fallback" data-media-fallback role="status">
-                <span class="clio-media-mark" aria-hidden="true">C</span>
-                <p><strong>Clio 실제 사용 영상 불러오는 중</strong><span>영상이 재생되지 않으면 잠시 후 다시 확인해 주세요.</span></p>
+        <div class="flow-layout">
+          <div class="split-copy rv">
+            <span class="kicker">Classroom flow</span>
+            <h2 id="flow-title" class="h-lg">만들고, 풀고,<br>채점하기까지.</h2>
+            <p class="lead">실제 프로그램 화면으로 수업 한 바퀴를 따라가 보세요. 각 단계에서 눌러야 할 곳을 표시해 두었습니다.</p>
+            <ul class="ticks">
+              <li>선생님이 문제와 채점 테스트를 만들어 <code>.classtime</code>으로 배포</li>
+              <li>학생이 오프라인에서 코드를 쓰고 <kbd>F5</kbd> 실행, <kbd>Ctrl</kbd>+<kbd>Enter</kbd> 정답 확인</li>
+              <li>제출 파일을 가져오면 교사 원본 기준으로 공식 채점</li>
+            </ul>
+          </div>
+          <div class="tour rv-scale" data-duration="5200" aria-label="수업 흐름 화면 둘러보기">
+            <div class="tour-stage">
+              <div class="tour-slide" data-title="선생님 · 채점 테스트 만들기" data-desc="입력과 예상 출력을 적고 배점과 필수 여부를 정합니다." data-cursor="40.5,43">
+                <img src="assets/screenshots/teacher-tests.png" width="1440" height="900" alt="교사용 채점 테스트 편집 화면">
+                <span class="hl" style="--x:33.8%;--y:41.2%;--w:9.2%;--h:3.6%"></span>
+                <span class="hl c-blue" style="--x:34.9%;--y:51.4%;--w:61.3%;--h:11.7%"></span>
+              </div>
+              <div class="tour-slide" data-title="선생님 · 학생용 수업 배포" data-desc="학생 화면으로 미리 풀어 본 뒤 <code>.classtime</code> 파일로 저장합니다." data-cursor="94,12.4">
+                <img src="assets/screenshots/teacher-problem.png" width="1440" height="900" alt="교사용 문제 작성 화면" loading="lazy">
+                <span class="hl" style="--x:89.1%;--y:10.8%;--w:9.5%;--h:3.3%"></span>
+                <span class="hl c-blue" style="--x:78.7%;--y:10.8%;--w:9.9%;--h:3.3%"></span>
+              </div>
+              <div class="tour-slide" data-title="학생 · 코드 작성과 실행" data-desc="문제 설명을 보며 코드를 쓰고 <kbd>F5</kbd>로 실행합니다." data-cursor="35.8,13">
+                <img src="assets/screenshots/student-editor.png" width="1440" height="900" alt="학생용 코드 편집기" loading="lazy">
+                <span class="hl" style="--x:32.4%;--y:11.4%;--w:6.8%;--h:3.4%"></span>
+                <span class="hl c-blue" style="--x:31.8%;--y:15.8%;--w:40.4%;--h:23%"></span>
+                <span class="hl c-mint" style="--x:72.9%;--y:16.7%;--w:26.4%;--h:53.3%"></span>
+              </div>
+              <div class="tour-slide" data-title="학생 · 정답 확인 후 제출" data-desc="테스트 결과를 확인하고 <strong>제출 파일 저장</strong>으로 <code>.classresult</code>를 만듭니다." data-cursor="95,13">
+                <img src="assets/screenshots/student-submit.png" width="1440" height="900" alt="학생용 제출 완료 화면" loading="lazy">
+                <span class="hl" style="--x:91%;--y:11.4%;--w:8%;--h:3.4%"></span>
+                <span class="hl c-mint" style="--x:33.2%;--y:75.1%;--w:6%;--h:2.3%"></span>
+                <span class="hl c-blue" style="--x:77%;--y:91.8%;--w:21.6%;--h:4.4%"></span>
+              </div>
+              <div class="tour-slide" data-title="선생님 · 제출 가져오기와 공식 채점" data-desc="제출 파일을 가져오면 원본 테스트로 재채점하고 성적표를 CSV로 저장합니다." data-cursor="70.7,19">
+                <img src="assets/screenshots/teacher-gradebook.png" width="1440" height="900" alt="교사용 성적 관리 대시보드" loading="lazy">
+                <span class="hl" style="--x:63.5%;--y:17.2%;--w:14.5%;--h:3.3%"></span>
+                <span class="hl c-mint" style="--x:54.2%;--y:49%;--w:4%;--h:2%"></span>
+                <span class="hl c-blue" style="--x:14.8%;--y:65.8%;--w:27.6%;--h:3.7%"></span>
               </div>
             </div>
-            <figcaption class="clio-media-caption">실제 Clio 사용 장면을 소리 없이 반복 재생합니다.</figcaption>
-          </figure>
-          <figure class="clio-media clio-screenshot">
-            <a class="clio-screenshot-link" href="assets/screenshots/clio-code-relations.png" aria-label="코드 관계·흐름 스크린샷 원본 보기">
-              <img src="assets/screenshots/clio-code-relations.png" width="1716" height="1073" loading="lazy" decoding="async" alt="ClassTime Student의 C# 코드 편집기에서 클리오 AI가 변수 선언과 사용 위치를 파란색 연결선 및 설명 메모로 표시한 화면">
-            </a>
-            <figcaption class="clio-media-caption">코드 관계·흐름: 클리오 AI가 관련 코드에 하이라이트, 연결선, 설명 메모를 표시한 실제 ClassTime Student 화면.</figcaption>
-          </figure>
-        </div>
-      </div>
-    </section>
-
-    <!-- STORY (scroll-linked) -->
-    <section id="story" class="story" aria-labelledby="story-title">
-      <div class="wrap story-intro">
-        <h2 id="story-title">수업을 만들고,<br>풀고, 확인하는 과정.</h2>
-        <p>수업 환경을 준비하면 오프라인에서도 실습하고 결과를 주고받을 수 있습니다.</p>
-      </div>
-      <div class="wrap story-grid">
-        <div class="story-rail" aria-hidden="true">
-          <div class="story-stage">
-            <div class="stage-top"><span>CLASSROOM FLOW</span><span data-stage-number>01 / 03</span></div>
-            <div class="stage-screen">
-              <img class="stage-image" src="assets/screenshots/teacher-tests.png" width="1440" height="900" alt="">
-              <img class="stage-image" src="assets/screenshots/student-editor.png" width="1440" height="900" alt="">
-              <img class="stage-image" src="assets/screenshots/teacher-gradebook.png" width="1440" height="900" alt="">
+            <div class="tour-bar">
+              <span class="tour-step-no"></span>
+              <div class="tour-text"><b></b><span></span></div>
+              <button class="tour-btn" type="button" data-tour="prev" aria-label="이전 단계">←</button>
+              <button class="tour-btn" type="button" data-tour="play" aria-label="일시 정지">❚❚</button>
+              <button class="tour-btn" type="button" data-tour="next" aria-label="다음 단계">→</button>
             </div>
-            <div class="stage-bottom"><span class="stage-progress"></span><span data-stage-file>.classtime</span></div>
+            <div class="tour-dots"></div>
           </div>
-        </div>
-        <div class="story-chapters">
-          <article class="chapter" data-file=".classtime">
-            <p class="chapter-role"><span>01</span> 선생님 · 수업 배포</p>
-            <h3>수업을 파일에 담아요.</h3>
-            <p>문제 설명과 시작 코드, 채점 테스트를 만듭니다. 학생 화면에서 미리 확인한 뒤 <code>.classtime</code>으로 저장해 전달하세요.</p>
-            <a class="text-link" href="teacher/#publish">수업 배포 방법</a>
-            <img class="chapter-image" src="assets/screenshots/teacher-tests.png" width="1440" height="900" loading="lazy" alt="교사용 채점 테스트 편집 화면">
-          </article>
-          <article class="chapter" data-file="Main.java">
-            <p class="chapter-role"><span>02</span> 학생 · 실습</p>
-            <h3>한 화면에서 쓰고 실행해요.</h3>
-            <p>받은 파일을 열고 문제를 읽으면서 코드를 작성합니다. 예제 입력으로 실행해 보고, 정답 확인에서 테스트별 결과를 살펴보세요.</p>
-            <a class="text-link" href="student/#solve">코드 작성과 실행 방법</a>
-            <img class="chapter-image" src="assets/screenshots/student-editor.png" width="1440" height="900" loading="lazy" alt="학생용 코드 편집기와 문제 설명">
-          </article>
-          <article class="chapter" data-file=".classresult">
-            <p class="chapter-role"><span>03</span> 학생 → 선생님 · 제출과 채점</p>
-            <h3>제출을 모아 성적을 확인해요.</h3>
-            <p>학생이 저장한 <code>.classresult</code> 파일을 가져오면, 교사 원본의 테스트로 공식 점수를 계산합니다. 학생별 결과는 CSV로 저장할 수 있습니다.</p>
-            <a class="text-link" href="teacher/#grade">제출물 채점 방법</a>
-            <img class="chapter-image" src="assets/screenshots/teacher-gradebook.png" width="1440" height="900" loading="lazy" alt="교사용 성적 관리 대시보드">
-          </article>
         </div>
       </div>
     </section>
 
-    <section class="integrity" id="integrity" aria-labelledby="integrity-title">
-      <div class="wrap integrity-grid">
-        <div class="integrity-intro">
-          <div class="section-head">
-            <h2 id="integrity-title">부정행위 방지 기술</h2>
-            <p class="section-description">제출 파일의 서명을 검증하고 교사 원본으로 재채점합니다. 교사는 제출 코드와 정답 확인 이력을 함께 살펴볼 수 있습니다.</p>
-          </div>
-          <a class="button button-blue" href="integrity/index.html">부정행위 방지 기술 자세히 보기</a>
-        </div>
-        <img src="assets/screenshots/teacher-gradebook.png" width="1440" height="900" loading="lazy" alt="학생 제출과 공식 점수를 확인하는 교사용 성적 관리 화면">
-      </div>
-    </section>
-
-    <!-- FILE PIPELINE -->
-    <section class="pipeline" aria-labelledby="pipeline-title">
+    <!-- TOOLKIT -->
+    <section class="sec" aria-labelledby="kit-title">
       <div class="wrap">
-        <div class="section-head section-head-center reveal">
-          <p class="eyebrow"><span></span> FILE FORMATS</p>
-          <h2 id="pipeline-title">네 개의 파일이면<br>수업 한 바퀴.</h2>
-          <p class="section-description">서버 대신 파일이 수업을 옮깁니다. 각 파일의 역할만 알면 충분해요.</p>
+        <div class="sec-head rv">
+          <span class="kicker">Classroom toolkit</span>
+          <h2 id="kit-title" class="h-lg">기초 문법부터<br>실제 프로젝트까지.</h2>
+          <p class="lead">학생의 학습 환경과 교사의 제작·평가 도구가 한 프로그램 안에 있습니다. 기능은 main 브랜치 기준이며 설치한 릴리스에 따라 차이가 있을 수 있습니다.</p>
         </div>
-        <ol class="pipe">
-          <li class="pipe-node reveal">
-            <span class="pipe-role role-teacher">선생님</span>
-            <div class="pipe-file"><span>.classworkspace</span></div>
-            <h3>교사 원본</h3>
-            <p>문제, 정답, 채점 테스트, 성적이 모두 들어 있는 작업 파일. 교사 PC에만 둡니다.</p>
-          </li>
-          <li class="pipe-node reveal">
-            <span class="pipe-role role-teacher">선생님 → 학생</span>
-            <div class="pipe-file pipe-file-blue"><span>.classtime</span></div>
-            <h3>학생용 수업</h3>
-            <p>배포 버튼으로 만든 수업 파일. 학생은 이 파일을 열어 풀고, 작업은 이 안에 저장됩니다.</p>
-          </li>
-          <li class="pipe-node reveal">
-            <span class="pipe-role role-student">학생 → 선생님</span>
-            <div class="pipe-file pipe-file-lime"><span>.classresult</span></div>
-            <h3>제출 파일</h3>
-            <p>학생이 저장해 돌려주는 결과물. 교사 원본으로 가져오면 공식 재채점이 이뤄집니다.</p>
-          </li>
-          <li class="pipe-node reveal">
-            <span class="pipe-role">공통 · 선택</span>
-            <div class="pipe-file pipe-file-dark"><span>.ctpack</span></div>
-            <h3>실행 환경 팩</h3>
-            <p>Python, C#, C/C++ 실행 환경을 오프라인 PC에 옮길 때 쓰는 패키지입니다.</p>
-          </li>
-        </ol>
-        <p class="pipe-note reveal"><span aria-hidden="true">⇄</span> USB, 학교 공유 폴더, 메신저, 이메일로 전달할 수 있어요.</p>
+        <div class="cards">
+          <a class="card card-link rv" href="student/#solve"><span class="icon">{ }</span><h3>코딩에 집중하는 IDE</h3><p>언어별 자동완성, 코드 정리, 오류 위치 이동, 프로젝트 탐색기와 콘솔·테스트 결과를 한 화면에.</p><span class="link-arrow">학생 가이드</span></a>
+          <a class="card card-link rv" href="teacher/#tests"><span class="icon">✓</span><h3>학습·과제·평가 모드</h3><p>공개 테스트와 교사 전용 비공개 테스트를 나누고, 정답 확인 횟수와 피드백 공개 범위를 조절합니다.</p><span class="link-arrow">채점 테스트</span></a>
+          <a class="card card-link rv" href="teacher/#source"><span class="icon">▦</span><h3>학생별 프로젝트 권한</h3><p>파일 수정·이름 변경·삭제와 파일·폴더 추가 허용 여부를 문제마다 정합니다.</p><span class="link-arrow">시작 코드와 파일</span></a>
+          <a class="card card-link rv" href="teacher/#external"><span class="icon">▣</span><h3>GUI·DB 대회형 실습</h3><p>Eclipse·Visual Studio 프로젝트, Swing·WinForms 화면 테스트, SQL Server·MySQL 결과 채점.</p><span class="link-arrow">외부 IDE 문제</span></a>
+          <a class="card card-link rv" href="teacher/#gradebook"><span class="icon">▤</span><h3>성적과 제출 관리</h3><p>학생·문제별 성적, 제출 이력, 검색·필터, 일괄 재채점과 공식 성적표 CSV 저장.</p><span class="link-arrow">성적 관리 화면</span></a>
+          <a class="card card-link rv" href="teacher/#files"><span class="icon">↺</span><h3>저장 이력과 백업</h3><p>자동 저장, 저장 이력 복원, 별도 폴더 백업으로 수업 데이터 유실에 대비합니다.</p><span class="link-arrow">파일·백업</span></a>
+        </div>
       </div>
     </section>
 
-    <!-- ROLES / GUIDES -->
-    <section class="roles" id="guides" aria-labelledby="guides-title">
+    <!-- GUIDES -->
+    <section class="sec sec-white" id="guides" aria-labelledby="guides-title">
       <div class="wrap">
-        <div class="section-head reveal">
-          <h2 id="guides-title">처음이라면 여기서 시작하세요.</h2>
-          <p class="section-description">역할을 고르면 해야 할 일을 순서대로 보여드려요. 설명서에는 실제 프로그램 화면이 함께 있습니다.</p>
+        <div class="sec-head center rv">
+          <span class="kicker">Guides</span>
+          <h2 id="guides-title" class="h-lg">처음이라면 여기서 시작하세요.</h2>
+          <p class="lead">실제 화면에 눌러야 할 곳을 표시한 위키형 사용 가이드입니다. 검색으로 원하는 기능을 바로 찾을 수 있어요.</p>
         </div>
-
-        <div class="role-tabs" role="tablist" aria-label="역할 선택">
-          <button role="tab" id="tab-student" aria-controls="panel-student" aria-selected="true">🎒 학생이에요</button>
-          <button role="tab" id="tab-teacher" aria-controls="panel-teacher" aria-selected="false" tabindex="-1">🧑‍🏫 선생님이에요</button>
-        </div>
-
-        <div class="role-panel role-panel-student" id="panel-student" role="tabpanel" aria-labelledby="tab-student">
-          <div class="role-copy">
-            <p class="card-label">CLASSTIME STUDENT</p>
-            <h3>받은 파일을 열고, 풀고, 제출하기</h3>
-            <ol class="steps">
-              <li><b>수업 파일 열기</b><span>선생님께 받은 <code>.classtime</code>을 열고 학생 정보와 비밀번호를 설정합니다.</span></li>
-              <li><b>코드 작성과 실행</b><span><kbd>F5</kbd>로 실행, <kbd>Ctrl</kbd>+<kbd>Enter</kbd>로 정답 확인. 작업은 자동 저장됩니다.</span></li>
-              <li><b>제출 파일 만들기</b><span><code>.classresult</code>를 만들어 선생님께 전달하면 끝.</span></li>
-            </ol>
-            <div class="role-actions">
-              <a class="button button-blue" href="student/">학생용 설명서 읽기</a>
-              <a class="text-link" href="https://github.com/tharu8813/ClassTime/releases">학생용 설치 파일 받기 →</a>
+        <div class="guide-cards">
+          <a class="guide-card rv" href="student/">
+            <div class="guide-card-body">
+              <span class="kicker">ClassTime Student</span>
+              <h3>학생 가이드</h3>
+              <p>받은 수업 파일을 열고, 풀고, 제출하기까지.</p>
+              <ul class="guide-topics"><li>수업 파일 열기</li><li>실행과 정답 확인</li><li>Clio AI · Lens</li><li>제출 파일</li><li>복원</li></ul>
+              <span class="link-arrow">학생 가이드 열기</span>
             </div>
-          </div>
-          <figure class="role-shot"><img src="assets/screenshots/student-home.png" width="1440" height="900" loading="lazy" alt="학생용 시작 화면"></figure>
-        </div>
-
-        <div class="role-panel role-panel-teacher" id="panel-teacher" role="tabpanel" aria-labelledby="tab-teacher">
-          <div class="role-copy">
-            <p class="card-label">CLASSTIME EDITOR</p>
-            <h3>만들고, 배포하고, 채점하기</h3>
-            <ol class="steps">
-              <li><b>새 워크스페이스</b><span>문제 설명, 시작 코드, 입력·예상 출력 테스트를 작성합니다.</span></li>
-              <li><b>학생용 수업 파일 만들기</b><span>포함된 수업과 문제를 확인하고 <code>.classtime</code> 파일로 저장합니다.</span></li>
-              <li><b>공식 성적</b><span>제출 파일을 가져와 원본 기준으로 재채점하고 CSV로 저장합니다.</span></li>
-            </ol>
-            <div class="role-actions">
-              <a class="button button-dark" href="teacher/">교사용 설명서 읽기</a>
-              <a class="text-link" href="https://github.com/tharu8813/ClassTime/releases">교사용 설치 파일 받기 →</a>
+            <div class="peek"><img src="assets/screenshots/student-check.png" width="1440" height="900" alt="" loading="lazy"></div>
+          </a>
+          <a class="guide-card rv" href="teacher/">
+            <div class="guide-card-body">
+              <span class="kicker">ClassTime Editor</span>
+              <h3>교사 가이드</h3>
+              <p>문제를 만들고, 배포하고, 공식 채점하기까지.</p>
+              <ul class="guide-topics"><li>워크스페이스</li><li>채점 테스트</li><li>채점 정책</li><li>배포</li><li>성적 관리</li><li>실행 환경</li></ul>
+              <span class="link-arrow">교사 가이드 열기</span>
             </div>
-          </div>
-          <figure class="role-shot"><img src="assets/screenshots/teacher-home.png" width="1440" height="900" loading="lazy" alt="교사용 시작 화면"></figure>
+            <div class="peek"><img src="assets/screenshots/teacher-tests.png" width="1440" height="900" alt="" loading="lazy"></div>
+          </a>
         </div>
       </div>
     </section>
 
     <!-- FAQ -->
-    <section class="faq" id="faq" aria-labelledby="faq-title">
-      <div class="wrap faq-grid">
-        <div class="section-head reveal">
-          <h2 id="faq-title">자주 묻는 질문</h2>
-          <p class="section-description">더 궁금한 점은 <a href="https://github.com/tharu8813/ClassTime/issues">GitHub 이슈</a>로 남겨 주세요.</p>
+    <section class="sec" id="faq" aria-labelledby="faq-title">
+      <div class="wrap split" style="align-items:start">
+        <div class="sec-head rv">
+          <span class="kicker">FAQ</span>
+          <h2 id="faq-title" class="h-lg">자주 묻는 질문</h2>
+          <p class="lead">더 궁금한 점은 <a href="https://github.com/tharu8813/ClassTime/issues">GitHub 이슈</a>로 남겨 주세요.</p>
         </div>
-        <div class="faq-list">
-          <details>
-            <summary>정말 인터넷 없이 쓸 수 있나요?</summary>
-            <p>네. 필요한 실행 환경만 준비해 두면 수업 파일 열기, 코드 실행, 정답 확인, 제출 파일 저장까지 모두 인터넷 없이 동작합니다. 온라인 Clio AI 서비스, 업데이트 및 필요한 실행 환경 다운로드에는 인터넷이 필요합니다. 로컬 AI는 모델 준비 후 오프라인으로 사용할 수 있습니다.</p>
-          </details>
-          <details>
-            <summary>학생 PC마다 Java나 Python을 따로 설치해야 하나요?</summary>
-            <p>Java는 설치 파일에 포함되어 있어 따로 준비할 필요가 없습니다. Python, C#, C, C++는 <strong>앱 설정 → 실행 환경</strong>에서 준비하거나, 인터넷이 없는 PC라면 <code>.ctpack</code> 실행 환경 팩으로 가져올 수 있습니다.</p>
-          </details>
-          <details>
-            <summary>학생이 정답 확인 결과를 조작하면 어떡하죠?</summary>
-            <p>공식 점수는 학생 PC의 결과가 아니라, 교사 원본(<code>.classworkspace</code>)의 채점 테스트로 다시 계산합니다. 제출 파일을 가져오는 순간 원본 기준으로 재채점됩니다.</p>
-          </details>
-          <details>
-            <summary>Clio AI를 학생이 마음대로 쓸 수 있나요?</summary>
-            <p>아니요. Clio AI 학생 질문은 선생님이 문제마다 허용한 경우에만 쓸 수 있습니다. 보호 저장소 사용이 가능하면 연결 정보를 이 PC에 암호화해 저장하며, 수업 파일이나 제출 파일에는 넣지 않습니다. <a href="clio/">Clio AI 사용 방식 보기</a></p>
-          </details>
-          <details>
-            <summary>어떤 운영체제를 지원하나요?</summary>
-            <p>현재는 Windows 11 x64를 대상으로 합니다. 학생용(<code>ClassTime-Student</code>)과 교사용(<code>ClassTime-Teacher</code>) 설치 파일이 따로 있습니다.</p>
-          </details>
-          <details>
-            <summary>비용이 드나요?</summary>
-            <p>ClassTime은 무료이며 소스 코드가 GitHub에 공개되어 있습니다. Clio AI 자체는 ClassTime에 포함된 도우미이고, AI 요청의 비용·한도는 연결한 서비스의 정책을 따릅니다. <a href="clio/">연결할 수 있는 AI와 개인정보 안내</a></p>
-          </details>
+        <div class="faq rv">
+          <details><summary>정말 인터넷 없이 쓸 수 있나요?</summary><p>네. 필요한 실행 환경만 준비해 두면 수업 파일 열기, 코드 실행, 정답 확인, 제출 파일 저장까지 모두 인터넷 없이 동작합니다. 온라인 Clio AI 서비스, 업데이트, 실행 환경 다운로드에는 인터넷이 필요합니다. 로컬 AI는 모델 준비 후 오프라인으로 사용할 수 있습니다.</p></details>
+          <details><summary>학생 PC마다 Java나 Python을 따로 설치해야 하나요?</summary><p>Java는 설치 파일에 포함되어 있습니다. Python, C#, C, C++는 <strong>앱 설정 → 실행 환경</strong>에서 준비하거나, 인터넷이 없는 PC라면 <code>.ctpack</code> 실행 환경 팩으로 가져올 수 있습니다. <a href="offline/#runtime">실행 환경 팩 알아보기</a></p></details>
+          <details><summary>학생이 정답 확인 결과를 조작하면 어떡하죠?</summary><p>공식 점수는 학생 PC의 결과가 아니라 교사 원본(<code>.classworkspace</code>)의 채점 테스트로 다시 계산합니다. 제출 파일 서명도 함께 검증합니다. <a href="integrity/">부정행위 방지 기술 보기</a></p></details>
+          <details><summary>Clio AI를 학생이 마음대로 쓸 수 있나요?</summary><p>아니요. 학생 질문은 선생님이 문제마다 허용한 경우에만 쓸 수 있고, Clio는 정답 코드 대신 다음 단계를 안내합니다. 연결 정보는 보호 저장소를 쓸 수 있으면 이 PC에 암호화해 저장하며 수업·제출 파일에는 넣지 않습니다. <a href="clio/">Clio AI 사용 방식 보기</a></p></details>
+          <details><summary>어떤 운영체제를 지원하나요?</summary><p>현재는 Windows 11 x64를 대상으로 합니다. 학생용(<code>ClassTime-Student</code>)과 교사용(<code>ClassTime-Teacher</code>) 설치 파일이 따로 있습니다.</p></details>
+          <details><summary>비용이 드나요?</summary><p>ClassTime은 무료이며 소스 코드가 GitHub에 공개되어 있습니다. AI 요청의 비용·한도는 연결한 AI 서비스의 정책을 따릅니다.</p></details>
         </div>
       </div>
     </section>
 
     <!-- CTA -->
-    <section class="cta" aria-labelledby="cta-title">
-      <div class="wrap cta-inner reveal">
-        <div class="cta-copy">
-          <h2 id="cta-title">다음 수업,<br><em>ClassTime으로.</em></h2>
-          <p>GitHub Releases에서 역할에 맞는 Windows 설치 파일을 받으세요.</p>
+    <section class="sec-tight" aria-labelledby="cta-title">
+      <div class="wrap">
+        <div class="next-band on-dark rv-scale">
+          <div class="glow glow-a"></div><div class="glow glow-b"></div>
+          <div class="next-band-inner">
+            <div>
+              <span class="kicker">Download</span>
+              <h2 id="cta-title" class="h-lg">다음 수업,<br><span class="grad-text">ClassTime으로.</span></h2>
+              <p class="lead">GitHub Releases에서 역할에 맞는 Windows 설치 파일을 받으세요. 학생용은 <code>ClassTime-Student-…-x64-Setup.exe</code>, 교사용은 <code>ClassTime-Teacher-…-x64-Setup.exe</code>입니다.</p>
+            </div>
+            <div class="fx-actions">
+              <a class="btn btn-lime btn-lg" href="https://github.com/tharu8813/ClassTime/releases/latest">최신 버전 다운로드</a>
+              <a class="btn btn-ghost btn-lg" href="https://github.com/tharu8813/ClassTime">GitHub 저장소</a>
+            </div>
+          </div>
         </div>
-        <div class="cta-downloads">
-          <a class="dl-card" href="https://github.com/tharu8813/ClassTime/releases">
-            <img src="assets/classtime.svg" width="40" height="40" alt="">
-            <span><b>ClassTime Student</b><small>ClassTime-Student-…-x64-Setup.exe</small></span>
-            <span class="dl-arrow" aria-hidden="true">↓</span>
-          </a>
-          <a class="dl-card dl-card-teacher" href="https://github.com/tharu8813/ClassTime/releases">
-            <img src="assets/classtime.svg" width="40" height="40" alt="">
-            <span><b>ClassTime Editor</b><small>ClassTime-Teacher-…-x64-Setup.exe</small></span>
-            <span class="dl-arrow" aria-hidden="true">↓</span>
-          </a>
-        </div>
-        <p class="install-note">Windows 11 x64용입니다. Java는 포함되어 있으며, 다른 언어의 실행 환경은 앱에서 설치하거나 <code>.ctpack</code>으로 가져올 수 있습니다. 온라인 AI 서비스와 업데이트에는 인터넷 연결이 필요합니다. 로컬 AI는 모델 준비 후 오프라인으로 사용할 수 있습니다.</p>
       </div>
     </section>
   </main>
 
-  <footer class="home-footer">
+  <footer class="site-footer">
     <div class="wrap footer-grid">
-      <div class="footer-brand">
-        <a class="brand" href="./"><img src="assets/classtime.svg" width="30" height="30" alt="">ClassTime</a>
-        <p>파일로 주고받는 오프라인 코딩 수업.</p>
-      </div>
-      <nav aria-label="설명서">
-        <p>설명서</p>
-        <a href="student/">학생용 설명서</a>
-        <a href="teacher/">교사용 설명서</a>
-        <a href="clio/">Clio AI 소개</a>
-        <a href="integrity/index.html">부정행위 방지 기술</a>
-        <a href="#faq">자주 묻는 질문</a>
-      </nav>
-      <nav aria-label="프로젝트">
-        <p>프로젝트</p>
-        <a href="https://github.com/tharu8813/ClassTime">GitHub 저장소</a>
-        <a href="https://github.com/tharu8813/ClassTime/releases">릴리스</a>
-        <a href="https://github.com/tharu8813/ClassTime/issues">문제 신고</a>
-        <a href="https://github.com/tharu8813/ClassTime/security/policy">보안 정책</a>
-        <a href="https://github.com/tharu8813/ClassTime/blob/main/LICENSE">MIT 라이선스</a>
-      </nav>
+      <div><a class="brand" href="./"><img src="assets/classtime.svg" width="30" height="30" alt="">ClassTime</a><p>파일로 주고받는 오프라인 코딩 수업. Windows 11 x64 · Java · Python · C# · C · C++</p></div>
+      <nav class="footer-col" aria-label="기술 소개"><h4>TECHNOLOGY</h4><a href="clio/">Clio AI</a><a href="lens/">Clio Lens</a><a href="integrity/">부정행위 방지</a><a href="offline/">오프라인 수업</a></nav>
+      <nav class="footer-col" aria-label="가이드"><h4>GUIDES</h4><a href="student/">학생 가이드</a><a href="teacher/">교사 가이드</a><a href="#faq">자주 묻는 질문</a></nav>
+      <nav class="footer-col" aria-label="프로젝트"><h4>PROJECT</h4><a href="https://github.com/tharu8813/ClassTime">GitHub 저장소</a><a href="https://github.com/tharu8813/ClassTime/releases">릴리스</a><a href="https://github.com/tharu8813/ClassTime/issues">문제 신고</a><a href="https://github.com/tharu8813/ClassTime/security/policy">보안 정책</a><a href="https://github.com/tharu8813/ClassTime/blob/main/LICENSE">MIT 라이선스</a></nav>
     </div>
-    <div class="wrap footer-bottom">
-      <span>© ClassTime</span>
-      <span>Windows 11 x64 · Java · Python · C# · C · C++</span>
-    </div>
+    <div class="wrap footer-bottom"><span>© ClassTime · MIT License</span><span>인터넷이 없어도, 코딩 수업은 계속.</span></div>
   </footer>
 </body>
 </html>

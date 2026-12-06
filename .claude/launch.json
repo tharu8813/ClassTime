@@ -8,6 +8,13 @@
       "port": 4173
     },
     {
+      "name": "site-rework",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["-m", "http.server", "4181", "--directory", "site"],
+      "port": 4181,
+      "autoPort": false
+    },
+    {
       "name": "ui-live",
       "runtimeExecutable": "python",
       "runtimeArgs": ["-m", "http.server", "4174", "--directory", ".ui-smoke/live"],
