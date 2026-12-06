@@ -30,6 +30,13 @@
   --border-width: 1px;
   --focus-width: 2px;
   --control-border: #70829c;
+  --scrollbar-thumb: #70829c;
+  --scrollbar-thumb-hover: #a6b4cb;
+  --status-tint: 8%;
+  --status-tint-hover: 12%;
+  --selection-marker: 3px;
+  --switch-track: #70829c;
+  --switch-thumb: #ffffff;
   --focus-on-fill: #ffffff;
   --shadow-popup: 0 8px 24px #080b1259;
   --icon-normal: 16px;
@@ -91,6 +98,9 @@
   --border: #dce3ef;
   --border-strong: #acbad0;
   --control-border: #74849a;
+  --scrollbar-thumb: #74849a;
+  --scrollbar-thumb-hover: #52627b;
+  --switch-track: #52627b;
   --shadow-popup: 0 8px 24px #30446430;
   --text: #253044;
   --text-strong: #121d30;
@@ -120,6 +130,11 @@
   --border: #6fc3df;
   --border-strong: #6fc3df;
   --control-border: #6fc3df;
+  --scrollbar-thumb: #6fc3df;
+  --scrollbar-thumb-hover: #ffffff;
+  --switch-track: #46536b;
+  --status-tint: 0%;
+  --status-tint-hover: 0%;
   --shadow-popup: none;
   --text: #ffffff;
   --text-strong: #ffffff;
@@ -144,4 +159,4 @@
 :root[data-theme='contrast'] { --success-fill: #135b2c; --success-fill-hover: #1a6d36; --menu-shadow: none; }
 
 :root { --dialog-backdrop: #0009; }
-:root[data-theme='contrast'] { --dialog-backdrop: #000c; --ok: #70e6a0; --warn: #ffe14a; --err: #ff9393; --link: #9edaff; }
+:root[data-theme='contrast'] { --dialog-backdrop: #000c; --ok: #70e6a0; --warn: #ffe14a; --err: #ffaaaa; --link: #9edaff; }

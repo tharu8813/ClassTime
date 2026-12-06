@@ -79,8 +79,20 @@ export function createToastHost() {
 }
 const TOAST_TONES = Object.freeze({ info: 'info', success: 'checkCircle', warning: 'warning', error: 'error' });
 const TOAST_LABELS = Object.freeze({ info: '안내', success: '완료', warning: '주의', error: '오류' });
+export function toastTarget(doc = document) {
+  const modal = doc.activeElement?.closest?.('dialog[open]');
+  if (modal) {
+    let host = modal.querySelector(':scope > .toast-host');
+    if (!host) {
+      host = doc.createElement('div'); host.className = 'toast-host';
+      modal.append(host);
+    }
+    return host;
+  }
+  return doc.getElementById('toast-host') || doc.body;
+}
 export function toast(message, type = 'info') {
-  const box = document.getElementById('toast-host') || document.body;
+  const box = toastTarget();
   const tone = Object.hasOwn(TOAST_TONES, type) ? type : 'info';
   const item = el('div', `toast ${tone}`);
   const content = el('span');

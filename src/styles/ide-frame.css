@@ -179,12 +179,12 @@ body.ide-dragging { user-select: none; }
   background: transparent; border: 0; border-radius: 3px; padding: 2px 6px;
   color: inherit; white-space: nowrap; max-width: 46vw; overflow: hidden; text-overflow: ellipsis;
 }
-button.ide-status-item:hover { background: #ffffff1f; color: var(--text-strong); }
+button.ide-status-item:hover { background: var(--bg-hover); color: var(--text-strong); }
 .ide-status-item.info { color: var(--link); }
 .ide-status-item.ok { color: var(--ok); }
 .ide-status-item.warn { color: var(--warn); }
 .ide-status-item.err { color: var(--err); }
 .ide-status-item[hidden] { display: none; }
 .ide-status-item.has-icon:not([hidden]) { display: inline-flex; align-items: center; gap: 4px; }
-.ide-status-item .ui-icon { width: 12px; height: 12px; }
+.ide-status-item .ui-icon { width: var(--icon-small); height: var(--icon-small); }
 

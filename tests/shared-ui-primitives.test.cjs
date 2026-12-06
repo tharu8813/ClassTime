@@ -39,3 +39,15 @@ test('dialog removal skips disabled, hidden and unrelated modal focus targets', 
   removeDialog(dialog, { isConnected: true, focus: fail });
   assert.equal(removed, 3);
 });
+
+test('toast targets the open modal and reuses its own host without duplicate global id', async () => {
+  const { toastTarget } = await import('../src/shared/dom.mjs');
+  const outside = {}, body = {};
+  const modal = { children: [], querySelector() { return this.children[0] || null; }, append(node) { this.children.push(node); } };
+  const doc = { activeElement: { closest: () => modal }, getElementById: () => outside, body, createElement: () => ({}) };
+  const first = toastTarget(doc);
+  assert.equal(first.className, 'toast-host'); assert.equal(first.id, undefined);
+  assert.equal(toastTarget(doc), first); assert.equal(modal.children.length, 1);
+  doc.activeElement = null; assert.equal(toastTarget(doc), outside);
+  doc.getElementById = () => null; assert.equal(toastTarget(doc), body);
+});

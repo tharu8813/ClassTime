@@ -92,11 +92,11 @@ html[data-reduced-motion='true'] .settings-content { scroll-behavior: auto; }
 .swatches .swatch::before { content: ''; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; background: var(--swatch); box-shadow: 0 0 0 1px #fff3; }
 .swatch-blue { --swatch: #3f63ce; } .swatch-green { --swatch: #227447; } .swatch-orange { --swatch: #a04e13; }
 /* Toggle switch built on the checkbox so forms, labels and keyboard work unchanged. */
-.app-settings-dialog input.settings-switch[type='checkbox'] { appearance: none; -webkit-appearance: none; order: 0; flex: none; position: relative; width: 36px; height: 20px; margin: 0; border-radius: 999px; background: var(--border-strong); cursor: pointer; transition: background var(--motion-fast) var(--ease-out); }
-.app-settings-dialog input.settings-switch[type='checkbox']::after { content: ''; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px #0005; transition: transform var(--motion-fast) var(--ease-out); }
-.app-settings-dialog input.settings-switch[type='checkbox']:checked { background: var(--accent); }
+.app-settings-dialog input.settings-switch[type='checkbox'] { appearance: none; -webkit-appearance: none; order: 0; flex: none; position: relative; width: 36px; height: 20px; margin: 0; border-radius: var(--radius-pill); background: var(--switch-track); border: 1px solid var(--control-border); cursor: pointer; transition: background var(--motion-fast) var(--ease-out); }
+.app-settings-dialog input.settings-switch[type='checkbox']::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--switch-thumb); transition: transform var(--motion-fast) var(--ease-out); }
+.app-settings-dialog input.settings-switch[type='checkbox']:checked { background: var(--accent); border-color: var(--accent); }
 .app-settings-dialog input.settings-switch[type='checkbox']:checked::after { transform: translateX(16px); }
-.app-settings-dialog input.settings-switch[type='checkbox']:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.app-settings-dialog input.settings-switch[type='checkbox']:focus-visible { outline: var(--focus-width) solid var(--focus); outline-offset: 2px; }
 .settings-shortcuts { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px 16px; margin: 12px 0 4px; }
 .settings-kbd { font-family: var(--mono, Consolas, monospace); font-size: 12px; text-align: center; }
 .settings-kbd[aria-invalid='true'] { border-color: var(--err); }
@@ -292,8 +292,8 @@ h1 { font-size: var(--font-heading); font-weight: 700; letter-spacing: -.015em; 
 h2 { font-size: var(--font-section); font-weight: 600; }
 h3 { font-size: var(--font-ui); font-weight: 600; }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-thumb { background: #4f4f4f66; border-radius: 10px; }
-::-webkit-scrollbar-thumb:hover { background: #6a6a6a99; }
+::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: var(--radius-pill); }
+::-webkit-scrollbar-thumb:hover { background: var(--scrollbar-thumb-hover); }
 ::-webkit-scrollbar-corner, ::-webkit-scrollbar-track { background: transparent; }
 .ui-icon { display: inline-block; flex: none; vertical-align: middle; width: var(--icon-normal); height: var(--icon-normal); }
 :is(button, .ide-status-item) > .ui-icon { order: -1; }

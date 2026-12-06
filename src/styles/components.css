@@ -51,7 +51,7 @@
 .button.subtle.project-file[aria-current="true"],
 .button.subtle.timeline-entry[aria-current="true"] {
   background: var(--bg-active); color: var(--text-strong); font-weight: 650;
-  box-shadow: inset 3px 0 0 var(--accent);
+  box-shadow: inset var(--selection-marker) 0 0 var(--accent);
 }
 .nav-task.selected:hover:not(:disabled),
 .button.subtle.project-file[aria-current="true"]:hover:not(:disabled),
@@ -67,28 +67,28 @@
 .nav-index.passed { background: color-mix(in srgb, var(--ok) 15%, var(--bg-raised)); color: var(--ok); }
 .nav-index.progress { background: color-mix(in srgb, var(--warn) 20%, var(--bg-raised)); color: var(--warn); }
 .nav-index.spent { background: color-mix(in srgb, var(--err) 16%, var(--bg-raised)); color: var(--err); }
-.nav-index .ui-icon { width: 12px; height: 12px; }
+.nav-index .ui-icon { width: var(--icon-small); height: var(--icon-small); }
 .nav-task-status { flex: none; display: grid; color: var(--text-dim); }
 .nav-task-status.passed { color: var(--ok); }
-.nav-task-status .ui-icon { width: 12px; height: 12px; }
-.nav-task.status-done { background: color-mix(in srgb, var(--ok) 14%, transparent); box-shadow: inset 3px 0 0 var(--ok); }
-.nav-task.status-progress { background: color-mix(in srgb, var(--warn) 16%, transparent); box-shadow: inset 3px 0 0 var(--warn); }
-.nav-task.status-spent { background: color-mix(in srgb, var(--err) 14%, transparent); box-shadow: inset 3px 0 0 var(--err); }
-.nav-task.status-done:hover:not(:disabled) { background: color-mix(in srgb, var(--ok) 24%, transparent); }
-.nav-task.status-progress:hover:not(:disabled) { background: color-mix(in srgb, var(--warn) 26%, transparent); }
-.nav-task.status-spent:hover:not(:disabled) { background: color-mix(in srgb, var(--err) 22%, transparent); }
-.nav-task.selected.status-done,
-.nav-task.selected.status-progress,
-.nav-task.selected.status-spent { color: var(--text-strong); font-weight: 650; }
-.nav-task.selected.status-done { background: color-mix(in srgb, var(--ok) 22%, var(--bg-active)); box-shadow: inset 3px 0 0 var(--ok); }
-.nav-task.selected.status-progress { background: color-mix(in srgb, var(--warn) 24%, var(--bg-active)); box-shadow: inset 3px 0 0 var(--warn); }
-.nav-task.selected.status-spent { background: color-mix(in srgb, var(--err) 20%, var(--bg-active)); box-shadow: inset 3px 0 0 var(--err); }
-.nav-task.selected.status-done:hover:not(:disabled) { background: color-mix(in srgb, var(--ok) 30%, var(--bg-active)); }
-.nav-task.selected.status-progress:hover:not(:disabled) { background: color-mix(in srgb, var(--warn) 32%, var(--bg-active)); }
-.nav-task.selected.status-spent:hover:not(:disabled) { background: color-mix(in srgb, var(--err) 28%, var(--bg-active)); }
-.nav-task.selected.status-done .ui-icon { color: var(--ok); }
-.nav-task.selected.status-progress .ui-icon { color: var(--warn); }
-.nav-task.selected.status-spent .ui-icon { color: var(--err); }
+.nav-task-status .ui-icon { width: var(--icon-small); height: var(--icon-small); }
+.nav-task.status-done { --task-tone: var(--ok); }
+.nav-task.status-progress { --task-tone: var(--warn); }
+.nav-task.status-spent { --task-tone: var(--err); }
+.nav-task:is(.status-done, .status-progress, .status-spent) {
+  background: color-mix(in srgb, var(--task-tone) var(--status-tint), var(--bg-raised));
+  box-shadow: inset var(--selection-marker) 0 0 var(--task-tone);
+}
+.nav-task:is(.status-done, .status-progress, .status-spent):hover:not(:disabled) {
+  background: color-mix(in srgb, var(--task-tone) var(--status-tint-hover), var(--bg-raised));
+}
+/* Selection and status are independent: selected row uses one readable surface,
+   while the icon, text and side marker continue to convey the status. */
+.nav-task.selected:is(.status-done, .status-progress, .status-spent),
+.nav-task.selected:is(.status-done, .status-progress, .status-spent):hover:not(:disabled) {
+  background: var(--bg-active); color: var(--text-strong); font-weight: 650;
+  box-shadow: inset var(--selection-marker) 0 0 var(--task-tone);
+}
+.nav-task.selected:is(.status-done, .status-progress, .status-spent) .ui-icon { color: var(--task-tone); }
 .lesson-progress { display: grid; gap: 7px; padding: 10px; background: var(--bg-deep); border: 1px solid var(--border); border-radius: var(--radius); }
 .lesson-progress > strong { overflow-wrap: anywhere; color: var(--text-strong); }
 .nav-task-lang, .nav-description, .small-muted, .muted { color: var(--text-dim); }
@@ -182,9 +182,11 @@ input:is([type='checkbox'], [type='radio']) { accent-color: var(--accent); }
 .pill.warn { --pill-tone: var(--warn); }
 .pill:is(.blue, .success, .danger, .warn) {
   color: var(--pill-tone); border-color: color-mix(in srgb, var(--pill-tone) 40%, var(--border));
-  background: color-mix(in srgb, var(--pill-tone) 9%, var(--bg-raised));
+  background: color-mix(in srgb, var(--pill-tone) var(--status-tint), var(--bg-raised));
 }
-.toast-host { position: fixed; right: 18px; bottom: 34px; z-index: 90; display: flex; flex-direction: column; gap: var(--space-2); pointer-events: none; }
+.toast-host { position: fixed; right: var(--space-4); bottom: var(--space-8); z-index: 90; display: flex; flex-direction: column; gap: var(--space-2); pointer-events: none; max-width: calc(100vw - 2 * var(--space-4)); }
+/* Native modal dialogs are above the document's toast host. Keep modal notices in that top layer. */
+dialog > .toast-host { bottom: var(--space-4); }
 .toast {
   display: flex; align-items: flex-start; gap: 8px; padding: 10px 14px; line-height: 1.5; font-size: var(--font-label);
   background: var(--bg-raised); color: var(--text-strong);
@@ -199,7 +201,8 @@ input:is([type='checkbox'], [type='radio']) { accent-color: var(--accent); }
 .toast.warning svg { color: var(--warn); }
 .toast.success svg { color: var(--ok); }
 .toast.error svg { color: var(--err); }
-.toast { overflow-wrap: anywhere; max-width: min(420px, calc(100vw - 36px)); }
+.toast { overflow-wrap: anywhere; max-width: min(420px, calc(100vw - 2 * var(--space-4))); }
+.toast > span { min-width: 0; }
 .terminal, .code-preview {
   margin: 0; flex: 1; min-height: 0; overflow: auto;
   padding: 8px 10px; border-radius: 3px;
