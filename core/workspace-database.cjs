@@ -50,7 +50,7 @@ function openWorkspaceDatabase(filename, { create = false, readOnly = !create } 
 }
 function openGradebookDatabase(filename, { shared = false, readOnly = false } = {}) {
   return connect(filename, { role: shared ? 'shared-gradebook' : 'legacy-gradebook',
-    create: !shared && !readOnly, readOnly, foreignKeys: readOnly });
+    create: !shared && !readOnly, readOnly, foreignKeys: true });
 }
 function snapshotWorkspaceDatabase(db, filename) {
   const connection = connections.get(db);
