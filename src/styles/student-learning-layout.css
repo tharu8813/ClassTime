@@ -37,3 +37,6 @@
   .student-passed-banner { max-height: 28vh; overflow: auto; }
   .student-statement-popup-footer { padding-block: 4px; }
 }
+
+.student-submission-path { min-width: 0; white-space: normal; overflow-wrap: anywhere; user-select: text; }
+.student-saved-submission[hidden] { display: none; }
