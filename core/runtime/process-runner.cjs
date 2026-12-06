@@ -37,7 +37,8 @@ function runBinary(binary, args, cwd, stdin = '', limit = TIME_LIMIT, signal, on
     } catch (ex) { resolve({ exitCode: -1, stdout: '', stderr: '', error: ex.message, timedOut: false, overflow: false }); return; }
     let stopping = false;
     const terminate = () => { if (!stopping) { stopping = true; killTree(child); } };
-    const timer = setTimeout(() => { if (!stopping) { timedOut = true; terminate(); } }, limit);
+    // Retain the deadline as a final termination attempt if cancellation did not stop the child.
+    const timer = setTimeout(() => { timedOut = true; if (stopping) killTree(child); else terminate(); }, limit);
     const abort = terminate;
     signal?.addEventListener('abort', abort, { once: true });
     if (signal?.aborted) abort();
