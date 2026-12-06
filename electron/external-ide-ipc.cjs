@@ -121,7 +121,11 @@ function createExternalIdeService({ userData, documents, launch = launchDetached
     const markerFile = path.join(root, MARKER);
     const existing = fsSync.existsSync(markerFile);
     if (existing) {
-      const marker = JSON.parse(await fs.readFile(markerFile, 'utf8'));
+      let marker;
+      try { marker = JSON.parse(await fs.readFile(markerFile, 'utf8')); } catch {
+        throw new Error(`프로젝트 폴더의 ClassTime 표시 파일이 손상되었습니다. 폴더를 옮기거나 지운 뒤 다시 시도하세요.\n${root}`);
+      }
+      if (!marker || typeof marker !== 'object') throw new Error(`프로젝트 폴더의 ClassTime 표시 파일이 손상되었습니다. 폴더를 옮기거나 지운 뒤 다시 시도하세요.\n${root}`);
       if (marker.problemId !== problem.id || marker.workspaceId !== workspace.id) throw new Error(`같은 프로젝트 이름(${project.name})을 쓰는 다른 문제의 폴더가 이미 있습니다. 교사에게 프로젝트 이름을 바꿔 달라고 요청하세요.\n${root}`);
     } else if (fsSync.existsSync(root) && (await fs.readdir(root)).length) {
       throw new Error(`ClassTime이 만들지 않은 폴더가 이미 있습니다. 폴더를 옮기거나 지운 뒤 다시 시도하세요.\n${root}`);
