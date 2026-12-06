@@ -49,3 +49,26 @@ export function checkCaseLabel(detail) {
   if (Number.isFinite(detail.exitCode) && detail.exitCode !== 0) return '실행 오류';
   return '미통과';
 }
+
+/** Display-only aggregation of recorded problem states. No missing result is a zero or a wrong answer. */
+export function problemStatistics(results, expectedCount) {
+  const counts = { correct: 0, wrong: 0, unattempted: 0, deferred: 0, error: 0, unknown: 0 };
+  let scoreCount = 0, scoreSum = 0;
+  for (const result of results) {
+    const key = Object.hasOwn(counts, result.state) ? result.state : 'unknown';
+    counts[key]++;
+    if (Number.isFinite(result.score)) { scoreCount++; scoreSum += result.score; }
+  }
+  return { ...counts, recorded: results.length, missing: Math.max(0, expectedCount - results.length),
+    attempted: results.length - counts.unattempted,
+    accuracy: results.length ? Math.round(100 * counts.correct / results.length) : null,
+    average: scoreCount ? Math.round(10 * scoreSum / scoreCount) / 10 : null, scoreCount };
+}
+/** Keep the authoritative official selection and stored score separate from receipt/verification. */
+export function studentGradeStatus(latest, received) {
+  if (!received) return '미제출';
+  if (!latest) return '성적 반영 대상 없음';
+  if (latest.status === 'pending-verification') return Number.isFinite(latest.score) ? '검증 대기 · 이전 점수 유지' : '검증 대기';
+  if (latest.status === 'unavailable') return Number.isFinite(latest.score) ? '검증 불가 · 이전 점수 유지' : '검증 불가';
+  return Number.isFinite(latest.score) ? '점수 확정' : '점수 미확정';
+}

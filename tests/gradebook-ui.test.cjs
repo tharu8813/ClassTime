@@ -32,6 +32,7 @@ test('성적 관리는 대시보드·학생 관리·제출 기록·통계 화면
     requests.push({ channel, payload });
     if (channel === 'teacher:gradebook') return data;
     if (channel === 'window:confirm') return approveBatch;
+    if (channel === 'teacher:verification-history') return Array.from({ length: 101 }, (_, i) => ({ createdAt: '2026-12-06T12:00:00Z', status: i === 0 ? 'verified' : 'unavailable', score: i === 0 ? 0 : null, error: '환경 기록 ' + i }));
     if (channel === 'teacher:regrade') { if (holdSingle) await holdSingle; return { status: payload.id === 'r1' ? 'unavailable' : 'verified' }; }
     if (channel === 'teacher:regrade-batch') return { results: payload.ids.map(id => ({ id, status: id === 'r1' ? 'unavailable' : 'verified' })), remaining: 0, warning: null };
     if (channel === 'teacher:compare') return comparison;
@@ -103,6 +104,23 @@ test('성적 관리는 대시보드·학생 관리·제출 기록·통계 화면
   await click(host.find(node => node.textContent === '이 시점 복원용 파일 저장'));
   assert.deepEqual(requests.at(-1), { channel: 'teacher:submission-export', payload: { id: 'r2' } });
   await click(host.find(node => node.textContent === '제출 기록으로 돌아가기'));
+  const statHost = new Element('main'); await renderGradebook(statHost, monaco);
+  const statSearch = statHost.find(node => node.attributes['aria-label'] === '문제 통계 검색');
+  statSearch.value = '덧셈'; statSearch.dispatchEvent(new Event('input'));
+  assert.ok(statHost.text().includes('검색 결과 1 / 2문제'));
+  const studentStatFilter = statHost.find(node => node.attributes['aria-label'] === '학생 성적 상태');
+  studentStatFilter.value = 'missing'; studentStatFilter.dispatchEvent(new Event('change'));
+  assert.ok(statHost.text().includes('검색 결과 1 / 2명'));
+  await click(statHost.find(node => node.textContent === '새로 고침'));
+  assert.equal(statHost.find(node => node.attributes['aria-label'] === '학생 성적 상태').value, 'missing');
+  await click(statHost.find(node => node.textContent === '검증 이력'));
+  assert.equal(statHost.all(node => node.className === 'gradebook-history-raw').length, 50);
+  assert.equal(statHost.all(node => node.className === 'code-preview').length, 0);
+  await click(statHost.find(node => node.textContent === '검증 이력 다음 페이지'));
+  await click(statHost.find(node => node.textContent === '검증 이력 다음 페이지'));
+  assert.equal(statHost.all(node => node.className === 'gradebook-history-raw').length, 1);
+  const raw = statHost.find(node => node.className === 'gradebook-history-raw'); raw.open = true; raw.dispatchEvent(new Event('toggle'));
+  assert.equal(statHost.all(node => node.className === 'code-preview').length, 1);
   const singleHost = new Element('main'); await renderGradebook(singleHost, monaco);
   approveBatch = true;
   let finishSingle; holdSingle = new Promise(resolve => { finishSingle = resolve; });

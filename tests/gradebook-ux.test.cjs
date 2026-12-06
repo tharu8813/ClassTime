@@ -26,3 +26,14 @@ test('gradebook presentation preserves identity, zero, eligibility and partial o
   assert.equal(checkCaseLabel({ exitCode: 1 }), '실행 오류');
   assert.equal(checkCaseLabel({ passed: true }), '통과');
 });
+
+test('statistics separate missing, deferred, verification errors and legitimate zero scores', async () => {
+  const { problemStatistics, studentGradeStatus } = await import('../src/shared/gradebook-ux.mjs');
+  const result = problemStatistics([{ state: 'correct', score: 10 }, { state: 'wrong', score: 0 }, { state: 'unattempted', score: 0 }, { state: 'deferred', score: null }, { state: 'error', score: null }, { state: 'future', score: null }], 8);
+  assert.deepEqual(result, { correct: 1, wrong: 1, unattempted: 1, deferred: 1, error: 1, unknown: 1, recorded: 6, missing: 2, attempted: 5, accuracy: 17, average: 3.3, scoreCount: 3 });
+  assert.equal(problemStatistics([], 3).average, null);
+  assert.equal(studentGradeStatus(null, false), '미제출');
+  assert.equal(studentGradeStatus(null, true), '성적 반영 대상 없음');
+  assert.equal(studentGradeStatus({ status: 'verified', score: 0 }, true), '점수 확정');
+  assert.equal(studentGradeStatus({ status: 'unavailable', score: 0 }, true), '검증 불가 · 이전 점수 유지');
+});

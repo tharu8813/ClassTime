@@ -204,3 +204,14 @@
   .gradebook-page *, .gradebook-page *::before { transition: none; animation: none; }
   .gradebook-metric:hover { transform: none; }
 }
+
+/* Phase 7: statistics and verification history remain readable without expanding raw data. */
+.gradebook-stat-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.gradebook-stat-controls input { flex: 1 1 200px; min-width: 0; }
+.gradebook-stat-controls select { width: auto; max-width: 100%; }
+.gradebook-stat-note { margin: 0; overflow-wrap: anywhere; }
+.gradebook-history-list { display: grid; gap: 8px; min-width: 0; }
+.gradebook-verification-history > h3 { margin: 0; font-size: var(--font-section); }
+.gradebook-history-list summary { cursor: pointer; overflow-wrap: anywhere; }
+.gradebook-history-list p { margin: 6px 0; overflow-wrap: anywhere; }
+.gradebook-history-raw pre { max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }

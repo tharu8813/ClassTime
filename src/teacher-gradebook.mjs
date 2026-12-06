@@ -2,7 +2,7 @@ import { bindContextMenu, menuAction, buttonMenuAction, buttonMenuActions, copyM
 import { api, el, action, labeled, clear, toast, badge, formatWhen, confirmAction } from './shared/dom.mjs';
 import { svgIcon } from './shared/icons.mjs';
 import { describeVerifications, runtimeSummary } from './shared/verification-view.mjs';
-import { searchKey, searchWords, recordMatchesScope, clampPage, gradebookImportReport, operationSummary, scorePresentation } from './shared/gradebook-ux.mjs';
+import { searchKey, searchWords, recordMatchesScope, clampPage, gradebookImportReport, operationSummary, scorePresentation, problemStatistics, studentGradeStatus } from './shared/gradebook-ux.mjs';
 import { readIdeSettings } from './shared/ide-settings.mjs';
 import { applySyntaxTheme, editorOptionsFor } from './shared/editor-style.mjs';
 import { formDialog, newPassword, passwordsMatch, PASSWORD_HINT } from './shared/student-auth.mjs';
@@ -240,12 +240,14 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
   const dirty = { student: true, record: true };
   const statsPaints = [];
   const statsPagers = {};
+  const statsFilters = { problemQuery: '', problemOrder: 'original', studentQuery: '', studentState: 'all', studentOrder: 'original', ...viewState.statsFilters };
   let statsPainted = false, importRunning = false, refreshing = false, singleRunning = false, comparing = false, batchRunning = false;
   const mutationButtons = new Set();
+  let collectingRowButtons = null;
   const operationBusy = () => importRunning || batchRunning || singleRunning || refreshing;
   const mutationAction = (label, handler, className, icon) => {
     const button = action(label, () => { if (!operationBusy() && !comparing) return handler(); }, className, icon);
-    mutationButtons.add(button); button.disabled = operationBusy() || comparing; return button;
+    mutationButtons.add(button); collectingRowButtons?.push(button); button.disabled = operationBusy() || comparing; return button;
   };
   let studentIdFilter = studentById.has(viewState.studentIdFilter) ? viewState.studentIdFilter : null;
   let report = viewState.report || null;
@@ -281,7 +283,7 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
   const refresh = async () => {
     if (!root.isConnected || refreshing) return;
     refreshing = true;
-    const state = { workspaceId: data.workspace?.id, studentIdFilter, selected: [...selected], studentPage: studentPager.page, recordPage: recordPager.page, problemStatsPage: statsPagers.problem?.page, studentStatsPage: statsPagers.student?.page, csvScope, report };
+    const state = { workspaceId: data.workspace?.id, studentIdFilter, selected: [...selected], studentPage: studentPager.page, recordPage: recordPager.page, problemStatsPage: statsPagers.problem?.page, studentStatsPage: statsPagers.student?.page, statsFilters: { ...statsFilters }, csvScope, report };
     const scroll = outer.scrollTop;
     disposeGradebook(); clear(root); root.remove();
     await renderGradebook(outer, monaco, { ide, query: search.value, page: current, controller, filters: { studentStatus: studentStatus.value, studentSort: studentSort.value, recordStatus: recordStatus.value, recordSort: recordSort.value, criteria: criteria.value }, viewState: state });
@@ -597,16 +599,33 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
         const history = await api.invoke('teacher:verification-history', { id: record.id });
         if (!item.isConnected || !root.isConnected) return;
         const host = el('div', 'result-cards gradebook-verification-history');
+        host.append(el('h3', '', `검증 이력 ${history.length}건`), el('p', 'small-muted', '최신 검증부터 표시합니다. 과거 점수는 현재 공식 성적과 다를 수 있습니다.'));
         if (!history.length) host.append(el('p', 'small-muted', '아직 검증 이력이 없습니다.'));
-        for (const { verification, runtimeLabel, changed } of describeVerifications(history)) {
-          const entry = el('details', 'answer-card');
-          const summaryRow = el('summary', '', `${formatWhen(verification.createdAt)} · ${statusLabel(verification.status)} · ${scoreLabel(verification.score)}`);
-          summaryRow.append(el('span', 'small-muted', ` ${runtimeLabel}`));
-          if (verification.criteria) summaryRow.append(el('span', 'small-muted', ` · ${criteriaLabel(verification.criteria)}`));
-          // A score produced on a different JDK is not comparable, so say so instead of hiding it.
-          if (changed) summaryRow.append(badge('실행 환경 다름', 'warn'));
-          entry.append(summaryRow, el('pre', 'code-preview', JSON.stringify(verification, null, 2)));
-          host.append(entry);
+        else {
+          const entries = describeVerifications(history);
+          const list = el('div', 'gradebook-history-list');
+          const historyPager = pager('검증 이력', paintHistory); historyPager.items = entries;
+          function paintHistory() {
+            paintPager(historyPager); clear(list);
+            for (const { verification, runtimeLabel, changed } of entries.slice(historyPager.page * PAGE_SIZE, (historyPager.page + 1) * PAGE_SIZE)) {
+              const entry = el('details', 'answer-card');
+              const summaryRow = el('summary', '', `${formatWhen(verification.createdAt)} · ${statusLabel(verification.status)} · ${scoreLabel(verification.score)}`);
+              if (verification === history[0]) summaryRow.append(badge('최근 검증', ''));
+              if (changed) summaryRow.append(badge('실행 환경 다름', 'warn'));
+              entry.append(summaryRow, el('p', 'small-muted', runtimeLabel));
+              if (verification.criteria) entry.append(el('p', 'small-muted', criteriaLabel(verification.criteria)));
+              if (verification.error) entry.append(el('p', 'warning-note', verification.error));
+              const b = verification.scoreBreakdown;
+              if (b) entry.append(el('p', 'small-muted', `확정 ${b.confirmedScore} / ${b.confirmedMaxScore}점 · 미확정 배점 ${b.pendingMaxScore}점 · 추후 채점 ${b.deferred}개 · 환경 오류 ${b.unavailable}개`));
+              // Serialize the full diagnostic only on demand; keep it available for troubleshooting.
+              const raw = el('details', 'gradebook-history-raw');
+              raw.append(el('summary', '', '원본 검증 데이터 보기'));
+              let rawLoaded = false;
+              raw.addEventListener('toggle', () => { if (raw.open && !rawLoaded) { rawLoaded = true; raw.append(el('pre', 'code-preview', JSON.stringify(verification, null, 2))); } });
+              entry.append(raw); list.append(entry);
+            }
+          }
+          host.append(list, historyPager.box); paintHistory();
         }
         item.append(host); historyHost = host;
         } finally { historyLoading = false; }
@@ -701,39 +720,58 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
   statsPage.append(metricGrid([
     ['제출한 학생', `${data.students.length - missing.length} / ${data.students.length}명`, '', 'user'],
     ['공식 성적 반영 대상', `${latestRecords.length}명`, '', 'user'],
-    ['평균 점수', average === null ? '—' : `${average} / ${maxScore}점`, '', 'chart'],
+    ['평균 점수', average === null ? '—' : `${average}점`, '', 'chart'],
     ['평균 정답률', accuracy === null ? '—' : `${accuracy}%`, '', 'checkCircle'],
     ['모두 맞힌 학생', `${solvedAll}명`, 'ok', 'checkCircle']
   ]));
-  const perProblem = card('문제별 현황', 'book', { count: `${problems.length}문제`, hint: '푼 학생 = 시작 코드를 고치거나 확인을 한 학생. 정답 = 만점을 받은 학생.' });
+  statsPage.append(el('p', 'small-muted gradebook-stat-note', `평균 점수 집계 ${latestScored.length}명 · 현재 워크스페이스 만점 ${maxScore}점. 배포/재채점 기준이 다른 기록이 포함될 수 있으며, 이전 점수 유지와 미확정은 아래에서 구분합니다.`));
+  const perProblem = card('문제별 현황', 'book', { count: `${problems.length}문제`, hint: '공식 반영 대상 제출의 최근 문제별 검증 기록입니다. 정답률은 기록이 있는 학생 전체 기준(기존 집계 방식)이며, 평균 점수는 숫자 점수가 있는 기록만 집계합니다. 기록 없음은 0점이 아닙니다.' });
   if (!problems.length) perProblem.append(el('p', 'empty-message muted', '문제가 없습니다.'));
   else {
-    const { wrap, body } = table(['수업', '문제', '배점', '푼 학생', '정답', '오답', '미풀이', '정답률', '평균 점수']);
-    const problemResults = new Map();
-    for (const record of latestRecords) for (const result of record.problems || []) { if (!problemResults.has(result.problemId)) problemResults.set(result.problemId, []); problemResults.get(result.problemId).push(result); }
+    const { wrap, body } = table(['수업', '문제', '현재 배점', '푼 학생', '정답', '오답', '미풀이', '추후 채점', '검증 불가', '기타/기록 없음', '정답률', '평균 점수']);
+    let summaries = null;
+    const problemQuery = el('input', 'field-input'); problemQuery.type = 'search'; problemQuery.value = statsFilters.problemQuery; problemQuery.placeholder = '수업·문제 이름 검색'; problemQuery.setAttribute('aria-label', '문제 통계 검색');
+    const problemOrder = selectFilter('문제 통계 정렬', [['original','수업 순서'],['accuracy','정답률 낮은 순'],['unresolved','미확정 기록 많은 순']]);
+    setFilter(problemOrder, statsFilters.problemOrder, ['original','accuracy','unresolved']);
+    const controls = el('div', 'gradebook-stat-controls'), count = el('span', 'small-muted'); count.setAttribute('role', 'status');
+    controls.append(problemQuery, problemOrder, count);
     const statsPager = pager('문제 통계', paintStats);
-    statsPager.items = problems;
-    function paintStats() {
-    statsPager.page = clampPage(statsPager.page, statsPager.items.length, PAGE_SIZE);
-    clear(body);
-    for (const problem of problems.slice(statsPager.page * PAGE_SIZE, (statsPager.page + 1) * PAGE_SIZE)) {
-      const results = problemResults.get(problem.id) || [];
-      const n = state => results.filter(r => r.state === state).length;
-      const attempted = results.length - n('unattempted');
-      const scores = results.filter(r => Number.isFinite(r.score));
-      const row = el('tr');
-      row.append(el('td', '', problem.lesson), el('td', '', problem.title), el('td', '', `${problem.points}점`), el('td', '', `${attempted}명`),
-        el('td', '', `${n('correct')}명`), el('td', '', `${n('wrong')}명`), el('td', '', `${n('unattempted')}명`),
-        el('td', '', results.length ? `${percent(n('correct'), results.length)}%` : '—'),
-        el('td', '', scores.length ? `${Math.round(10 * scores.reduce((sum, r) => sum + r.score, 0) / scores.length) / 10}점` : '—'));
-      body.append(row);
+    function prepareProblems(reset = false) {
+      if (!summaries) {
+        const resultMap = new Map();
+        for (const record of latestRecords) for (const result of record.problems || []) {
+          if (!resultMap.has(result.problemId)) resultMap.set(result.problemId, []);
+          resultMap.get(result.problemId).push(result);
+        }
+        summaries = problems.map(problem => ({ ...problem, stats: problemStatistics(resultMap.get(problem.id) || [], latestRecords.length) }));
+      }
+      const words = searchWords(problemQuery.value);
+      statsPager.items = summaries.filter(p => words.every(w => (p.lesson + ' ' + p.title).toLocaleLowerCase().includes(w)));
+      if (problemOrder.value === 'accuracy') statsPager.items.sort((a,b) => (a.stats.accuracy ?? Infinity) - (b.stats.accuracy ?? Infinity));
+      if (problemOrder.value === 'unresolved') statsPager.items.sort((a,b) => (b.stats.deferred + b.stats.error + b.stats.unknown + b.stats.missing) - (a.stats.deferred + a.stats.error + a.stats.unknown + a.stats.missing));
+      statsFilters.problemQuery = problemQuery.value; statsFilters.problemOrder = problemOrder.value;
+      if (reset) statsPager.page = 0;
+      count.textContent = `검색 결과 ${statsPager.items.length} / ${problems.length}문제`; paintStats();
     }
-    paintPager(statsPager);
+    function paintStats() {
+      statsPager.page = clampPage(statsPager.page, statsPager.items.length, PAGE_SIZE);
+      clear(body);
+      for (const problem of statsPager.items.slice(statsPager.page * PAGE_SIZE, (statsPager.page + 1) * PAGE_SIZE)) {
+        const s = problem.stats, row = el('tr');
+        row.append(el('td', '', problem.lesson), el('td', '', problem.title), el('td', '', `${problem.points}점`),
+          ...[s.attempted,s.correct,s.wrong,s.unattempted,s.deferred,s.error,s.unknown+s.missing].map(n => el('td', '', `${n}명`)),
+          el('td', '', s.accuracy === null ? '—' : `${s.accuracy}%`),
+          el('td', '', s.average === null ? '—' : `${s.average}점 (${s.scoreCount}명)`));
+        body.append(row);
+      }
+      if (!statsPager.items.length) { const row = el('tr'), cell = el('td', 'small-muted', '검색 조건과 일치하는 문제가 없습니다.'); cell.colSpan = 12; row.append(cell); body.append(row); }
+      paintPager(statsPager);
     }
     statsPager.page = viewState.problemStatsPage || 0; statsPagers.problem = statsPager;
-    perProblem.append(wrap, statsPager.box); statsPaints.push(paintStats);
+    problemQuery.addEventListener('input', () => prepareProblems(true)); problemOrder.addEventListener('change', () => prepareProblems(true));
+    perProblem.append(controls, wrap, statsPager.box); statsPaints.push(() => prepareProblems());
   }
-  const distribution = card('점수 분포', 'chart', { hint: '만점 대비 비율로 나눈 학생 수입니다.' });
+  const distribution = card('점수 분포', 'chart', { hint: '현재 워크스페이스 만점 대비 저장된 공식 점수의 비율입니다. 배포 버전이 다른 점수도 포함될 수 있습니다.' });
   if (!latestScored.length || !maxScore) distribution.append(el('p', 'empty-message muted', '공식 점수가 있는 제출이 없습니다.'));
   else {
     const buckets = [[90, '90% 이상'], [70, '70–89%'], [50, '50–69%'], [0, '50% 미만']];
@@ -751,23 +789,44 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
   const studentTable = card('학생별 성적', 'user', { tools: exportControls() });
   if (!data.students.length) studentTable.append(el('p', 'empty-message muted', '등록된 학생이 없습니다.'));
   else {
-    const { wrap, body } = table(['학생', '최신 점수', '푼 문제', '정답', '오답', '미풀이', '제출 횟수']);
+    const { wrap, body } = table(['학생', '공식 반영 점수', '성적 상태', '푼 문제', '정답', '오답', '미풀이', '제출 횟수', '']);
+    const studentQuery = el('input', 'field-input'); studentQuery.type = 'search'; studentQuery.value = statsFilters.studentQuery; studentQuery.placeholder = '이름·학년·반·번호 검색'; studentQuery.setAttribute('aria-label', '학생 성적 검색');
+    const studentState = selectFilter('학생 성적 상태', [['all','전체 학생'],['missing','미제출'],['unscored','공식 점수 미확정'],['review','검증 미완료'],['scored','점수 확정']]);
+    setFilter(studentState, statsFilters.studentState, ['all','missing','unscored','review','scored']);
+    const studentOrder = selectFilter('학생 성적 정렬', [['original','기본 순서'],['number','학년·반·번호순'],['name','이름순'],['score','점수 높은 순']]);
+    setFilter(studentOrder, statsFilters.studentOrder, ['original','number','name','score']);
+    const controls = el('div', 'gradebook-stat-controls'), count = el('span', 'small-muted'); count.setAttribute('role', 'status');
+    controls.append(studentQuery, studentState, studentOrder, count);
     const statsPager = pager('학생 성적', paintStats);
-    statsPager.items = data.students;
-    function paintStats() {
-    statsPager.page = clampPage(statsPager.page, statsPager.items.length, PAGE_SIZE);
-    clear(body);
-    for (const student of data.students.slice(statsPager.page * PAGE_SIZE, (statsPager.page + 1) * PAGE_SIZE)) {
-      const latest = latestOf(student.id), sum = latest?.summary, row = el('tr');
-      row.append(el('td', '', studentName(student)), el('td', '', latest && Number.isFinite(latest.score) ? `${latest.score}점` : '—'),
-        el('td', '', sum ? `${sum.attempted}/${sum.total}` : '—'), el('td', '', sum ? `${sum.correct}` : '—'), el('td', '', sum ? `${sum.wrong}` : '—'),
-        el('td', '', sum ? `${sum.unattempted}` : '—'), el('td', '', `${byStudent.get(student.id)?.length || 0}회`));
-      body.append(row);
+    function prepareStudents(reset = false) {
+      const words = searchWords(studentQuery.value), mode = studentState.value;
+      statsPager.items = sorted(data.students.map(profile => ({profile, record: latestOf(profile.id), received: !!byStudent.get(profile.id)?.length})).filter(row => {
+        const {profile,record,received} = row;
+        const matches = mode === 'all' || (mode === 'missing' ? !received : mode === 'unscored' ? received && !Number.isFinite(record?.score) : mode === 'review' ? received && (!record || record.status !== 'verified') : record?.status === 'verified' && Number.isFinite(record.score));
+        return matches && words.every(w => searchKey(profile).includes(w));
+      }), studentOrder.value);
+      statsFilters.studentQuery = studentQuery.value; statsFilters.studentState = mode; statsFilters.studentOrder = studentOrder.value;
+      if (reset) statsPager.page = 0;
+      count.textContent = `검색 결과 ${statsPager.items.length} / ${data.students.length}명`; paintStats();
     }
-    paintPager(statsPager);
+    function paintStats() {
+      statsPager.page = clampPage(statsPager.page, statsPager.items.length, PAGE_SIZE);
+      clear(body);
+      for (const {profile: student, record: latest, received} of statsPager.items.slice(statsPager.page * PAGE_SIZE, (statsPager.page + 1) * PAGE_SIZE)) {
+        const sum = latest?.summary, row = el('tr'), tools = el('td');
+        if (received) tools.append(action('학생 제출 기록', () => { if (operationBusy() || comparing) return; studentIdFilter = student.id; search.value = recordSearch.value = ''; recordStatus.value = 'all'; filterRows(); go('submissions'); }, 'button subtle compact'));
+        row.append(el('td', '', studentName(student)), el('td', '', scoreLabel(latest?.score)),
+          el('td', '', studentGradeStatus(latest, received)),
+          el('td', '', sum ? `${sum.attempted}/${sum.total}` : '—'), el('td', '', sum ? `${sum.correct}` : '—'), el('td', '', sum ? `${sum.wrong}` : '—'),
+          el('td', '', sum ? `${sum.unattempted}` : '—'), el('td', '', `${byStudent.get(student.id)?.length || 0}회`), tools);
+        body.append(row);
+      }
+      if (!statsPager.items.length) { const row = el('tr'), cell = el('td', 'small-muted', '검색 조건과 일치하는 학생이 없습니다.'); cell.colSpan = 9; row.append(cell); body.append(row); }
+      paintPager(statsPager);
     }
     statsPager.page = viewState.studentStatsPage || 0; statsPagers.student = statsPager;
-    studentTable.append(wrap, statsPager.box); statsPaints.push(paintStats);
+    studentQuery.addEventListener('input', () => prepareStudents(true)); studentState.addEventListener('change', () => prepareStudents(true)); studentOrder.addEventListener('change', () => prepareStudents(true));
+    studentTable.append(controls, wrap, statsPager.box); statsPaints.push(() => prepareStudents());
   }
   statsPage.append(perProblem, distribution, studentTable);
 
@@ -786,7 +845,11 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
     if (!host) return;
     for (const row of mounted[kind]) for (const button of row.mutationButtons || []) mutationButtons.delete(button);
     clear(host);
-    mounted[kind] = model.items.slice(model.page * PAGE_SIZE, (model.page + 1) * PAGE_SIZE).map(row => { const before = new Set(mutationButtons); const made = row.make(); return { ...row, ...made, mutationButtons: [...mutationButtons].filter(button => !before.has(button)) }; });
+    mounted[kind] = model.items.slice(model.page * PAGE_SIZE, (model.page + 1) * PAGE_SIZE).map(row => {
+      const buttons = []; collectingRowButtons = buttons;
+      try { return { ...row, ...row.make(), mutationButtons: buttons }; }
+      finally { collectingRowButtons = null; }
+    });
     for (const row of mounted[kind]) host.append(row.node);
     if (!mounted[kind].length && kind === 'record') host.append(el('p', 'empty-message muted', data.records.length ? '검색 조건과 일치하는 제출이 없습니다.' : '가져온 제출이 없습니다. 제출 파일을 가져오면 공식 점수와 풀이 내용을 확인할 수 있습니다.'));
     updateSelection();
