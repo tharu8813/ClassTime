@@ -120,3 +120,12 @@ QA 스크립트 2개는 작성 시 V8 구문 파싱만 확인했다. Node/Git �
 - 조치: [#65 리뷰 전달](https://github.com/tharu8813/ClassTime/pull/65#issuecomment-7457420220), [#66 리뷰 전달](https://github.com/tharu8813/ClassTime/pull/66#issuecomment-7457420606). 담당 단계 간 수정 요청; 해당 브랜치 직접 수정/병합 없음. 해결 후 pinned HEAD에서 재현 및 통합 회귀 재검증 필요.
 
 별도 CI rerun/새 PR/병합 없음. 실제 checkout은 DNS 제한으로 여전히 불가. 72개 Windows GUI 환경 및 실제 성능, 설치 빌드 검증은 미실행. 위 함수 재현은 전체 테스트와 구분한다.
+
+### CI 실패 원인 및 후속 HEAD 재검증
+
+- #62 1e41780: Ubuntu 및 Windows shard 3에서 teacher-workspace.test.cjs 1건 실패, teacher-workspace.mjs:912 statusNode.dataset.tone (테스트 DOM에 dataset 없음). 후속 663e142의 setAttribute('data-tone', ...) 수정 확인; 후속 CI는 아직 검증하지 않음.
+- #61 92af0bc: Ubuntu 7건 및 Windows 3 shards 합계 7건 실패. code-workbench.mjs:217 editor.getModel이 기존 mock에 없고, 일부 후속 UI children 오류. 후속 6af228d의 select 경로 getModel?.() 수정 확인; 기존 assertion 유지 및 후속 CI 확인 필요.
+- #65 958b1b1: P1-QA-001 대응으로 포매터 및 호출부 연결/평가 집계/저장 경고/전달 안내 반영 확인. 실제 커밋 원문 함수와 mock native confirm으로 0, 1, 200, 5000개 문제 × 일반/긴 저장 경고 = 8건 통과. 200개 재현 케이스 3436자, 최대 3735자. 전체 GUI와 통합 CI는 별도.
+- #66 6d87d0a에는 이전 포매터 정의가 여전히 존재함. #65 수정이 통합 과정에서 덮이지 않도록 두 PR의 중복 모듈과 테스트를 최종 통합할 때 재검증. P1-QA-001은 #65 함수 수준 수정 확인, 통합 완료 전까지 미종결.
+
+CI 로그 근거: #62 [Ubuntu job](https://github.com/tharu8813/ClassTime/actions/runs/47648884878/job/146080113453), [Windows shard 3](https://github.com/tharu8813/ClassTime/actions/runs/47648884878/job/146080113664); #61 [Ubuntu job](https://github.com/tharu8813/ClassTime/actions/runs/47648845216/job/146079996705), Windows 각 shard. 기존 실패를 무조건 재실행하지 않았으며 담당 세션 수정 확인 후 새 HEAD CI를 확인한다.
