@@ -127,6 +127,12 @@ Scope: only section 12 phase 4 of [SYSTEM_REVIEW_2026-12-06.md](SYSTEM_REVIEW_20
 - Three additional regressions cover pre-canceled missing binary/helper, cancellation of an actual Node child process and canceled Java method/JUnit dispatch. Architecture check permits only the neutral process-outcome dependency for the low-level runner.
 - Latest CI and integrated installed-app behavior remain unverified. No other phase policies or main changes.
 
+## Sixteenth increment: phase-4 integration candidate
+- Previous head `f42272a` passed [ClassTime CI](https://github.com/tharu8813/ClassTime/actions/runs/47630851425) and [Runtime contracts](https://github.com/tharu8813/ClassTime/actions/runs/47630851426). Logs confirm 664 tests per OS: Windows 655 pass/9 skip, Ubuntu 615 pass/49 skip, zero failures. All three cancellation regressions passed on both OSes. Windows skipped tests include DB reset mock flow, Eclipse/MySQL, SQL Server-backed console/GUI, Swing dialogs, JDT LS and bundled Temurin 25 compatibility.
+- Integrated the current main snapshot `9d3670b` into the phase-4 branch using GitHub's conflict-free PR merge candidate `fbd2bbe4148d1d0fdd30471762d33ae8edeb8f4f`. Verified the candidate is a descendant of both previous head and main (zero behind each), its changed-file sets against both parents exactly match the respective 61 main and 48 phase-4 files from their common base, and the overlapping console retains both status/accessibility changes and phase-4 event/input handling. Advanced only the phase-4 ref with an expected-head check; main was not updated.
+- This is integration with the currently merged main snapshot, not with all other open phase PRs. Subsequent merges may require further reconciliation. Integrated-head CI and installed Windows application verification are not yet confirmed. Do not mark the phase fully complete on the basis of the previous standalone CI.
+- Owner's education-product scope remains in effect; this increment does not introduce new runtime features or security layers.
+
 ## Remaining
 - Broader role duplicate audit outside the checked entry points, further external-IDE execution/test adapter boundaries, typed contracts beyond the seven neutral modules (full renderer/build/IPC lifecycle shapes), persistent stale-lock cleanup UX and noncooperating cache deletion audit, broader cancellation/IPC lifecycle review and Windows process-tree cleanup.
 - Full teacher/student/preview regression and real toolchain tests; do not mark phase 4 fully complete before verification.
