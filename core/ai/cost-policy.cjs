@@ -14,6 +14,7 @@ function normalizeCostPolicy(value) {
   if (value == null) return null;
   if (!value || typeof value !== 'object' || !money(value.sessionBudgetMicros) || value.sessionBudgetMicros === 0 ||
       !Array.isArray(value.rates) || value.rates.length > 100) throw fail('AI 비용 정책 설정이 올바르지 않습니다.');
+  if (value.allowUnpriced !== undefined && typeof value.allowUnpriced !== 'boolean') throw fail('AI 비용 적용 범위 설정이 올바르지 않습니다.');
   const seen = new Set();
   const rates = value.rates.map(rate => {
     if (!ELIGIBLE.has(rate?.provider) || typeof rate.model !== 'string' || !rate.model || rate.model.length > 150 ||
@@ -23,7 +24,7 @@ function normalizeCostPolicy(value) {
     seen.add(key);
     return { provider: rate.provider, model: rate.model, inputMicrosPerMillion: rate.inputMicrosPerMillion, outputMicrosPerMillion: rate.outputMicrosPerMillion };
   });
-  return { sessionBudgetMicros: value.sessionBudgetMicros, rates };
+  return { sessionBudgetMicros: value.sessionBudgetMicros, rates, ...(value.allowUnpriced === true ? { allowUnpriced: true } : {}) };
 }
 function quote(input, output, rate) {
   const numerator = BigInt(input) * BigInt(rate.inputMicrosPerMillion) + BigInt(output) * BigInt(rate.outputMicrosPerMillion);
@@ -35,16 +36,22 @@ function quote(input, output, rate) {
 // retained on failures and never reduced when usage is missing or smaller.
 // This is an estimate guard, not an invoice, spending guarantee or persistent quota.
 function createCostLedger() {
-  let accounted = 0, requests = 0, unknown = false;
-  const summary = () => ({ accountedMicros: accounted, requests, unknown, scope: 'app-session', estimated: true });
+  let accounted = 0, requests = 0, unknown = false, unpricedRequests = 0;
+  const summary = () => ({ accountedMicros: accounted, requests, unknown, unpricedRequests, scope: 'app-session', estimated: true });
   return {
     summary,
     reserve(policy, target, request) {
       if (!policy) return () => summary();
-      if (unknown || policy.invalid) throw fail('AI 비용을 확인할 수 없습니다. 비용 정책을 확인하세요.');
+      if (policy.invalid || (unknown && policy.allowUnpriced !== true)) throw fail('AI 비용을 확인할 수 없습니다. 비용 정책을 확인하세요.');
       const normalized = normalizeCostPolicy(policy);
       const rate = normalized.rates.find(row => row.provider === target.provider && row.model === target.model);
-      if (!rate) throw fail('선택한 AI 모델의 비용 단가가 설정되지 않았습니다.');
+      if (!rate) {
+        if (!normalized.allowUnpriced) throw fail('선택한 AI 모델의 비용 단가가 설정되지 않았습니다.');
+        // A subscription, local model or unpriced API may have a separate billing model.
+        // Do not count its cost as zero or block normal learning when the user selected this scope.
+        unpricedRequests++; requests++;
+        return () => summary();
+      }
       const output = request.maxTokens ?? 16000;
       if (!Number.isSafeInteger(output) || output < 1 || output > 32000) throw fail('AI 출력 예산이 올바르지 않습니다.');
       const reserved = quote(requestUsage(request).used, Math.max(output, target.provider === 'anthropic' ? 256 : 1), rate);
@@ -57,7 +64,7 @@ function createCostLedger() {
         const usage = result?.usage;
         const actualRate = result?.model && result.model !== target.model
           ? normalized.rates.find(row => row.provider === target.provider && row.model === result.model) : rate;
-        if (!actualRate) unknown = true;
+        if (!actualRate) { unknown = true; unpricedRequests++; }
         if (actualRate && usage?.source === 'provider-reported') {
           const input = usage.inputTokens, out = usage.outputTokens;
           let actual = null;
