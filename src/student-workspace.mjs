@@ -576,7 +576,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
 
     // R6: runtimes this lesson needs that this PC does not have yet (from the lesson file, else its problems).
     if (!preview) missingRuntimes(session).then(missing => {
-      if (!missing.length || !properties.isConnected) return;
+      if (disposed || !missing.length || !properties.isConnected) return;
       const card = el('section', 'test-card warning-card');
       card.append(el('h4', '', '실행 환경이 필요합니다'),
         el('p', 'small-muted', `이 수업을 실행하려면 ${missing.map(m => `${m.label}${m.version ? ` ${m.version}` : ''}`).join(', ')}이(가) 필요합니다${missing.some(m => m.version) ? '(버전은 선생님 PC 기준)' : ''}. 인터넷이 없으면 선생님께 실행 환경 팩(.ctpack)을 받아 [팩에서 설치]로 설치하세요.`),
@@ -705,18 +705,21 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         const compileText = (response.result.details || [response.result]).filter(d => d.stage === 'compile' && d.stderr).map(d => d.stderr).join('\n');
         if (compileText) diagnosticState.textContent = compileText;
         record(response.practice ? 'practice' : checking ? 'check' : 'run',
-          checking ? (response.result.passed ? '통과' : '미통과') : '프로그램 출력', text);
-        if (response.warning) toast(response.warning, 'error');
+          checking ? (response.result.infrastructure ? '채점 환경 오류' : response.result.requiredControls ? '필수 폼·컨트롤 검사 실패' : response.result.passed ? '통과' : '미통과') : '프로그램 출력', text);
+        if (response.warning) { status(response.warning, 'warn'); toast(response.warning, 'error'); }
         if (response.practice) {
-          ide.setStatus('run', '연습 확인 완료');
+          ide.setStatus('run', response.result.infrastructure ? '연습 확인 환경 오류 · 다시 시도해 주세요' : '연습 확인 완료', { tone: response.result.infrastructure ? 'err' : '' });
           setFeedback(null);
           if (!response.result.infrastructure) pulse(response.result.passed ? 'pass' : 'fail');
           return;
         }
-        await flush(); session = await api.invoke('student:current');
+        // Official checks already return the authoritative post-attempt session.
+        // Do not turn an accepted grade into a retryable error with another IPC read.
+        if (checking && response.session) session = response.session;
+        else { await flush(); session = await api.invoke('student:current'); }
         if (checking) {
           const checkedProblem = selected;
-          if (!session.progress[selected].currentPassed && !response.availability.remaining && settings.exhaustionAction === 'auto') {
+          if (!response.result.infrastructure && !response.result.requiredControls && !session.progress[selected].currentPassed && response.availability?.remaining === 0 && settings.exhaustionAction === 'auto') {
             const next = problems[problems.findIndex(x => x.problem.id === selected) + 1];
             if (next && session.progress[next.problem.id].unlocked) selected = next.problem.id;
           }
@@ -973,6 +976,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       ide.setStatus('attempts', '추후 채점');
     } else if (theory) {
       attemptInfo.textContent = progress.currentPassed ? '읽기 완료' : '본문 끝에 도달하면 점수·진도에 반영됩니다.';
+      checkNotice.textContent = attemptInfo.textContent;
       ide.setStatus('attempts', null);
     } else refreshCheck = () => {
       const request = ++checkRequest;
@@ -1147,8 +1151,8 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     };
     refreshStudentCommands();
     ide.setStatus('problem', `${active.lesson.title} · ${problem.title}`);
-    ide.setStatus('progress', progress.currentPassed ? '정답' : progress.needsCheck ? '재확인 필요' : '진행 중',
-      { tone: progress.currentPassed ? 'ok' : progress.needsCheck ? 'warn' : '', icon: progress.currentPassed ? 'check' : undefined });
+    ide.setStatus('progress', assessmentOnly ? '평가 · 교사 채점' : problem.deferredGrading ? '추후 채점' : progress.currentPassed ? (theory ? '읽기 완료' : '정답') : progress.needsCheck ? '재확인 필요' : '진행 중',
+      { tone: !noLocalCheck && progress.currentPassed ? 'ok' : !noLocalCheck && progress.needsCheck ? 'warn' : '', icon: !noLocalCheck && progress.currentPassed ? 'check' : undefined });
     status(saveState.message, saveState.tone);
     if (session.selectedProblem !== selected) save().catch(showError);
   }
