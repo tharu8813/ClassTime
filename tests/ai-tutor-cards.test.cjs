@@ -14,3 +14,14 @@ test('reviewed study cards persist only in scoped transcript and not in model hi
   assert.equal(chats.read(doc,'student:00000000-0000-4000-8000-000000000003','chat'),null);
   assert.equal(chats.tutorCardEntries([{...item,order:7}]).length,0);
 });
+
+test('multi-hunk comparison persists deletion data separately from its navigation anchor',()=>{
+  const groupId='00000000-0000-4000-8000-000000000003';
+  const base={kind:'compare',groupId,order:0,file:'Main.java',startLine:2,endLine:2,startColumn:1,endColumn:4,source:'int',note:'인접 코드'};
+  const deletion={...base,before:'old',after:'',changeType:'delete',oldLine:2,newLine:2};
+  const insertion={...base,order:1,before:'',after:'int',changeType:'insert',oldLine:3,newLine:3};
+  const entries=chats.tutorCardEntries([deletion,insertion]);
+  assert.equal(entries.length,1);
+  assert.deepEqual(entries[0].items.map(x=>[x.changeType,x.before,x.after]),[['delete','old',''],['insert','','int']]);
+  assert.equal(chats.tutorCardEntries([{...deletion,after:'int'}]).length,0);
+});

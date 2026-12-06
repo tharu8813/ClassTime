@@ -656,3 +656,17 @@ test('relation group preserves order and offers navigation across files',async t
   assert.match(textOf(card),/1\. A\.java:1.*다른 파일.*2\. B\.java:3/);
   b.dispatchEvent(new Event('click'));assert.equal(visits,1);
 });
+
+test('comparison cards show deleted code without presenting adjacent anchor as replacement',async t=>{
+  const original=global.document;t.after(()=>{global.document=original;});
+  global.document={createElement:tag=>new Element(tag)};
+  const {createTutorVisualCard}=await import('../src/shared/ai-tutor.mjs');
+  const item={file:'Main.java',startLine:3,source:'neighbor()',before:'removed()',after:'',changeType:'delete',oldLine:3,newLine:3,note:'삭제 위치'};
+  const visits=[];
+  const card=createTutorVisualCard('compare',[item],async x=>{visits.push(x);return true;});
+  assert.match(textOf(card),/removed\(\).*삭제됨/);
+  assert.doesNotMatch(textOf(card),/neighbor\(\)/);
+  find(card,x=>x.textContent==='인접 코드 보기').dispatchEvent(new Event('click'));
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(visits,[item]);
+});
