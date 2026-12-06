@@ -35,8 +35,7 @@ test('선택한 경로에 첫 저장본부터 지정한 제목과 기본 정책�
   assert.equal(await fs.stat(destination + '.classworkspace').then(stat => stat.isFile()), true);
   await assert.rejects(fs.access(destination + '.classworkspace.files'), { code: 'ENOENT' });
   await assert.rejects(fs.access(destination + '.classworkspace.backups'), { code: 'ENOENT' });
-  assert.ok((await fs.readdir(path.join(userData, 'workspace-backups', require('node:crypto')
-    .createHash('sha256').update(path.resolve(destination + '.classworkspace')).digest('hex')))).length > 0);
+  assert.ok((await fs.readdir(require('../core/workspace-files.cjs').workspaceBackupDirectory(selected, userData))).length > 0);
   const bytes = await fs.readFile(selected);
   await invoke('workspace:create-path', { title: '다른 수업' });
   await assert.rejects(invoke('workspace:create', { ...draft, title: '다른 수업' }), { code: 'EEXIST' });
@@ -239,6 +238,102 @@ test('외부 IDE Java/C#의 완성 코드는 실제 채점 프로젝트를 따�
   assert.ok(files.some(file => file.path === 'Program.cs'));
   assert.ok(files.some(file => file.path === 'Form1.Designer.cs'));
   assert.ok(files.every(file => !file.path.endsWith('.csproj')));
+});
+
+test('교사 편집 잠금은 다른 프로그램의 열기를 거부하고 정상 종료 후 해제한다', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-workspace-edit-lock-'));
+  const file = path.join(dir, 'teacher.classworkspace'), other = path.join(dir, 'other.classworkspace');
+  let selected = file;
+  function instance() {
+    const handlers = new Map();
+    const api = registerWorkspaceHandlers({ handle: (name, handler) => handlers.set(name, handler) }, {
+      showSaveDialog: async () => ({ canceled: false, filePath: selected }),
+      showOpenDialog: async () => ({ canceled: false, filePaths: [selected] })
+    });
+    return { api, invoke: (name, data) => handlers.get(name)(null, data) };
+  }
+  const a = instance(), b = instance();
+  t.after(async () => { a.api.close(); b.api.close(); await fs.rm(dir, { recursive: true, force: true }); });
+  const first = await a.invoke('workspace:create');
+  await assert.rejects(b.invoke('workspace:open'), { code: 'CLASSTIME_WORKSPACE_LOCKED' });
+  assert.equal((await a.invoke('workspace:open')).workspace.id, first.workspace.id);
+  selected = other;
+  await a.invoke('workspace:create');
+  selected = file;
+  // A pending gradebook job may still own the first file, even after opening another.
+  await assert.rejects(b.invoke('workspace:open'), { code: 'CLASSTIME_WORKSPACE_LOCKED' });
+  a.api.close();
+  assert.equal((await b.invoke('workspace:open')).workspace.id, first.workspace.id);
+  const canonical = b.api.getFilename();
+  const lock = canonical + '.ct-edit-lock';
+  await fs.writeFile(lock, JSON.stringify({ token: 'replacement' }));
+  assert.throws(() => b.invoke('workspace:save', first), { code: 'CLASSTIME_WORKSPACE_LOCKED' });
+  b.api.close();
+  assert.equal(JSON.parse(await fs.readFile(lock, 'utf8')).token, 'replacement');
+  await assert.rejects(a.invoke('workspace:open'), { code: 'CLASSTIME_WORKSPACE_LOCKED' });
+});
+test('열기 실패 시 잠금을 해제하고 기존 열린 워크스페이스를 유지한다', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-workspace-lock-failure-'));
+  const file = path.join(dir, 'teacher.classworkspace'), broken = path.join(dir, 'broken.classworkspace');
+  let selected = file;
+  const handlers = new Map();
+  const api = registerWorkspaceHandlers({ handle: (name, handler) => handlers.set(name, handler) }, {
+    showSaveDialog: async () => ({ canceled: false, filePath: selected }),
+    showOpenDialog: async () => ({ canceled: false, filePaths: [selected] })
+  });
+  t.after(async () => { api.close(); await fs.rm(dir, { recursive: true, force: true }); });
+  const saved = await handlers.get('workspace:create')();
+  selected = broken; await fs.writeFile(broken, 'broken');
+  await assert.rejects(handlers.get('workspace:open')());
+  await assert.rejects(fs.access(broken + '.ct-edit-lock'), { code: 'ENOENT' });
+  assert.equal(handlers.get('workspace:history')()[0].revision, saved.revision);
+});
+
+test('생성 실패 후 기존 워크스페이스가 유지되고 잠금 때문에 빈 파일이 생기지 않는다', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-create-locked-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const first = path.join(dir, 'first.classworkspace'), next = path.join(dir, 'next.classworkspace');
+  const handlers = new Map();
+  let selected = first;
+  const api = registerWorkspaceHandlers({ handle: (key, fn) => handlers.set(key, fn) }, {
+    showSaveDialog: async () => ({ canceled: false, filePath: selected })
+  }, undefined, path.join(dir, 'app'));
+  t.after(() => api.close());
+  const invoke = (channel, payload) => handlers.get(channel)(null, payload);
+  const saved = await invoke('workspace:create');
+  selected = next;
+  await fs.writeFile(next + '.ct-edit-lock', 'stale');
+  await assert.rejects(invoke('workspace:create'), { code: 'CLASSTIME_WORKSPACE_LOCKED' });
+  await assert.rejects(fs.stat(next), { code: 'ENOENT' });
+  assert.equal(await fs.readFile(next + '.ct-edit-lock', 'utf8'), 'stale');
+  assert.equal(invoke('workspace:history')[0].revision, saved.revision);
+  await fs.unlink(next + '.ct-edit-lock');
+  const created = await invoke('workspace:create');
+  assert.notEqual(created.workspace.id, saved.workspace.id);
+  api.close();
+});
+
+test('백업 선택 중 종료 보호 상태가 유지되고 취소·실패 후 해제된다', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-backup-busy-'));
+  const filename = path.join(dir, 'teacher.classworkspace'), handlers = new Map();
+  let finish, fail;
+  const api = registerWorkspaceHandlers({ handle: (name, fn) => handlers.set(name, fn) }, {
+    showSaveDialog: async () => ({ canceled: false, filePath: filename }),
+    showOpenDialog: () => new Promise((resolve, reject) => { finish = resolve; fail = reject; })
+  }, undefined, path.join(dir, 'app'));
+  t.after(async () => { api.close(); await fs.rm(dir, { recursive: true, force: true }); });
+  await handlers.get('workspace:create')();
+  assert.equal(api.busyReason(), null);
+  const backup = handlers.get('workspace:backup')();
+  assert.match(api.busyReason(), /백업/);
+  await assert.rejects(handlers.get('workspace:backup')(), /이미 진행/);
+  finish({ canceled: true }); assert.equal(await backup, null);
+  assert.equal(api.busyReason(), null);
+  const failed = handlers.get('workspace:backup')();
+  fail(new Error('device unavailable'));
+  await assert.rejects(failed, /device unavailable/);
+  assert.equal(api.busyReason(), null);
+  assert.ok(await fs.stat(api.getFilename() + '.ct-edit-lock'));
 });
 
 test('배포 전 교사 완성 코드 실패 시 학생 파일과 배포 기록을 만들지 않는다', async t => {

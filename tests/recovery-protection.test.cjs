@@ -101,7 +101,7 @@ test('교사 배포는 복구 공개 키를 넣고 개인 키는 보호 저장�
   const handlers = new Map();
   registerWorkspaceHandlers({ handle: (name, handler) => handlers.set(name, handler) }, {
     showSaveDialog: async () => ({ canceled: false, filePath: selected })
-  }, () => ({}), null, undefined, null, null, null, fakeKeyring());
+  }, () => ({}), dir, undefined, null, null, null, fakeKeyring());
   const created = await handlers.get('workspace:create')();
   created.workspace.lessons = [{ id: 'lesson', title: '수업', settings: {}, problems: [{
     id: 'problem', title: '출력', description: '', type: 'console', points: 10, settings: {},
@@ -112,6 +112,17 @@ test('교사 배포는 복구 공개 키를 넣고 개인 키는 보호 저장�
   selected = target;
   await handlers.get('workspace:publish')();
   const published = classtimeFile.parse(fs.readFileSync(target)), stored = storedSecret(filename);
+  const backups = require('../core/workspace-files.cjs').workspaceBackupDirectory(filename, dir);
+  const candidates = fs.readdirSync(backups).filter(name => name.startsWith('auto-'));
+  let found = false;
+  for (const name of candidates) {
+    const copy = new WorkspaceStore(path.join(backups, name), { keyring: fakeKeyring() });
+    try {
+      if (copy.existingRecoveryKey()?.publicKey === published.header.recoveryKey && copy.db.prepare('SELECT count(*) AS n FROM deployments').get().n > 0) found = true;
+    } finally { copy.close(); }
+  }
+  assert.equal(found, true);
+
   assert.equal(published.header.recoveryKey, stored.publicKey, '배포 파일에는 공개 키만 들어감');
   assert.equal(stored.protected, true);
   assert.notEqual(stored.privateKey, stored.publicKey);

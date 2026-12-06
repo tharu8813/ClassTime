@@ -186,3 +186,23 @@ test('원본에 저장할 수 없으면 비밀번호 변경을 취소한다', as
   assert.equal((await files.openRemembered(lessonFile)).header.student.keyId, keyId);
   await doc.close();
 });
+
+test('두 학생 세션의 동시 저장은 원본을 덮어쓰지 않고 복구 사본을 남긴다', async t => {
+  const { root, lessonFile } = setupDirs(); t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const files = createStudentFiles({ userData: path.join(root, 'pc'), kdf: FAST });
+  const a = await files.setup(lessonFile, { identity, password: '123456' });
+  const b = await files.login(lessonFile, { name: identity.name, password: '123456' });
+  a.mutate(a.profile.id, a.workspaceId, s => { s.codes.f1 = 'print(100)'; });
+  await a.close();
+  b.mutate(b.profile.id, b.workspaceId, s => { s.codes.f1 = 'print(200)'; });
+  const result = await b.flush();
+  assert.equal(result.saved, false);
+  assert.ok(result.recovery);
+  assert.equal(fs.existsSync(lessonFile + '.ct-write-lock'), false);
+  const current = await files.login(lessonFile, { name: identity.name, password: '123456' });
+  assert.equal(current.get(current.profile.id, current.workspaceId).codes.f1, 'print(100)');
+  const recovered = file.decrypt(file.parse(fs.readFileSync(result.recovery)), b.dek);
+  assert.equal(recovered.session.codes.f1, 'print(200)');
+  await assert.rejects(b.changePassword('654321'), /변경/);
+  await current.close(); await b.close();
+});

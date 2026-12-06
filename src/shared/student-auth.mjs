@@ -10,8 +10,6 @@ const field = ({ key, label, type = 'text', value = '', autocomplete = 'off', ma
   Object.assign(input, { type, value, maxLength, required, autocomplete, name: key, spellcheck: false });
   if (inputMode) input.inputMode = inputMode;
   if (placeholder) input.placeholder = placeholder;
-  // New passwords are 6 digits: other characters are dropped as they are typed or pasted.
-  if (inputMode === 'numeric' && maxLength === 6) input.addEventListener('input', () => { const digits = input.value.replace(/[^0-9]/g, '').slice(0, 6); if (digits !== input.value) input.value = digits; });
   wrap.append(el('span', 'field-label', label), input);
   if (hint) wrap.append(el('span', 'field-hint small-muted', hint));
   return { key, wrap, input };
@@ -56,6 +54,7 @@ export function formDialog({ title, lead, icon = 'lock', groups, checks = [], no
     let closed = false, working = false;
     function finish(result) {
       if (closed) return; closed = true;
+      for (const input of Object.values(fields)) if (input.type === 'password') input.value = '';
       closeDialog(dialog, focused);
       resolve(result);
     }
@@ -101,14 +100,16 @@ export function formDialog({ title, lead, icon = 'lock', groups, checks = [], no
   });
 }
 
-// Passwords are 6 digits (core/classtime-file.cjs checkPassword). Login and "current password" fields stay free-form
-// so a file locked earlier with a longer password still opens.
-const PASSWORD_HINT = '숫자 6자리. 이 파일을 열 때마다 이름과 함께 입력합니다.';
+// Match core/classtime-file.cjs. Existing login passwords are not subject to the new-password policy.
+export const PASSWORD_HINT = '숫자 6자리 PIN 또는 12~128자의 긴 비밀번호. 파일을 다른 곳으로 옮길 때에는 긴 비밀번호를 권장합니다.';
 export const SIX_DIGITS = /^[0-9]{6}$/;
-const newPassword = (key, label, hint) => ({ key, label, type: 'password', autocomplete: 'new-password', maxLength: 6, inputMode: 'numeric', placeholder: '숫자 6자리', ...(hint ? { hint } : {}) });
-const currentPassword = (key, label) => ({ key, label, type: 'password', autocomplete: 'current-password', maxLength: 128, inputMode: 'numeric', placeholder: '숫자 6자리' });
-const passwordsMatch = (a, b) => (values) => {
-  if (!SIX_DIGITS.test(values[a])) return { field: a, message: '비밀번호는 숫자 6자리로 정하세요.' };
+export const PASSWORD_MESSAGE = '비밀번호는 숫자 6자리 또는 12~128자의 긴 비밀번호로 정하세요.';
+export const validNewPassword = value => typeof value === 'string' && (SIX_DIGITS.test(value) ||
+  (value.length >= 12 && value.length <= 128 && value.trim().length > 0 && !value.includes('\0')));
+export const newPassword = (key, label, hint) => ({ key, label, type: 'password', autocomplete: 'new-password', maxLength: 128, placeholder: 'PIN 또는 긴 비밀번호', ...(hint ? { hint } : {}) });
+const currentPassword = (key, label) => ({ key, label, type: 'password', autocomplete: 'current-password', maxLength: 128, placeholder: '비밀번호 입력' });
+export const passwordsMatch = (a, b) => (values) => {
+  if (!validNewPassword(values[a])) return { field: a, message: PASSWORD_MESSAGE };
   if (values[a] !== values[b]) return { field: b, message: '비밀번호 확인이 다릅니다.' };
   return null;
 };
@@ -127,7 +128,7 @@ export function askSetup(info, invoke, previous = {}) {
       [newPassword('confirm', '비밀번호 확인')]
     ],
     checks: [rememberCheck(info)],
-    notes: ['이름·학년·반·번호는 제출 파일에 함께 기록됩니다. 비밀번호를 잊으면 선생님이 다시 설정해 줄 수 있습니다.'],
+    notes: ['이름·학년·반·번호는 제출 파일에 함께 기록됩니다. PIN은 파일 사본의 오프라인 공격에 약합니다. 복구 키가 있는 경우 선생님이 비밀번호를 다시 설정해 줄 수 있습니다.'],
     validate: passwordsMatch('password', 'confirm'),
     submit: ({ name, grade, className, number, password }, { remember }) =>
       invoke('student:file', { op: 'setup', path: info.path, identity: { name, grade, className, number }, password, remember })

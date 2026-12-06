@@ -17,11 +17,11 @@ async function setup(t) {
   book.add({ session: newSession({ id: 's', name: '=테스트', className: '1', number: '1' }, w, { id: 'd', metadata: {} }), manifest: { id: 'submission', contentHash: 'hash', metadata: { distributionId: 'd', distributionHash: 'a'.repeat(64) } } }, w.id);
   book.recordVerification('submission', { id: 'v', status: 'verified', score: 10 }); book.close();
   const state = { response: 0, saveCanceled: false, target: path.join(root, 'export'), notices: [] }, handlers = new Map();
-  registerGradebookHandlers({ handle: (channel, handler) => handlers.set(channel, handler) }, {
+  const api = registerGradebookHandlers({ handle: (channel, handler) => handlers.set(channel, handler) }, {
     showMessageBox: async options => { state.notices.push(options); return { response: state.response }; },
     showSaveDialog: async () => ({ canceled: state.saveCanceled, filePath: state.target })
   }, { getFilename: () => filename }, () => ({}), null, null, userData);
-  return { root, filename, userData, state, invoke: (channel, payload) => handlers.get(channel)({}, payload),
+  return { root, filename, userData, state, api, invoke: (channel, payload) => handlers.get(channel)({}, payload),
     read(callback) { const current = new Gradebook(filename, { shared: true }); try { return callback(current); } finally { current.close(); } } };
 }
 test('교사 삭제 IPC는 취소 시 보존하고 삭제 전 전체 DB 백업을 반환한다', async t => {
@@ -61,9 +61,70 @@ test('CSV IPC는 교사 DB로 생성하고 취소·범위·확장자를 처리�
 test('진행 중인 재채점과 삭제는 겹치지 않는다', async t => {
   const app = await setup(t);
   const grading = app.invoke('teacher:regrade', { id: 'submission' });
+  assert.match(app.api.busyReason(), /재채점/);
   await assert.rejects(app.invoke('teacher:submission-delete', { id: 'submission' }), /재채점이 끝난/);
   await grading;
+  assert.equal(app.api.busyReason(), null);
   assert.equal(app.read(book => book.records().length), 1);
   assert.ok(await app.invoke('teacher:submission-delete', { id: 'submission' }));
   assert.equal(app.read(book => book.records().length), 0);
+});
+
+test('재채점 완료 후 별도 자동 백업은 새 검증 이력까지 포함한다', async t => {
+  const app = await setup(t);
+  const result = await app.invoke('teacher:regrade', { id: 'submission' });
+  assert.equal(result.warning, undefined);
+  const dir = workspaceBackupDirectory(app.filename, app.userData);
+  const expected = app.read(book => book.history('submission'));
+  assert.equal(expected.length, 2);
+  const files = (await fs.readdir(dir)).filter(name => name.startsWith('auto-'));
+  assert.ok(files.length >= 1);
+  let found = false;
+  for (const name of files) {
+    const book = new Gradebook(path.join(dir, name), { shared: true });
+    try { if (book.history('submission').length === expected.length) { assert.deepEqual(book.history('submission'), expected); found = true; } }
+    finally { book.close(); }
+  }
+  assert.equal(found, true);
+});
+test('새 학생 등록 후 자동 백업을 생성한다', async t => {
+  const app = await setup(t);
+  const saved = await app.invoke('teacher:student-save', { name: '새 학생', grade: '1', className: '2', number: '3' });
+  assert.equal(saved.warning, undefined);
+  const dir = workspaceBackupDirectory(app.filename, app.userData);
+  let found = false;
+  for (const name of (await fs.readdir(dir)).filter(n => n.startsWith('auto-'))) {
+    const book = new Gradebook(path.join(dir, name), { shared: true });
+    try { if (book.students().some(s => s.id === saved.id)) found = true; } finally { book.close(); }
+  }
+  assert.equal(found, true);
+});
+
+test('일괄 재채점은 부분 오류에도 계속 처리하고 마지막 검증 이력을 백업한다', async t => {
+  const app = await setup(t);
+  const store = new WorkspaceStore(app.filename);
+  const workspaceId = store.load().workspace.id; store.close();
+  const book = new Gradebook(app.filename, { shared: true });
+  try {
+    const original = book.submission('submission');
+    for (let i = 0; i < 12; i++) book.add({ session: original.session, manifest: { ...original.manifest, id: 'batch-' + i, contentHash: 'hash-' + i } }, workspaceId);
+  } finally { book.close(); }
+  const ids = ['missing', ...Array.from({ length: 12 }, (_, i) => 'batch-' + i)];
+  const pending = app.invoke('teacher:regrade-batch', { ids, workspaceId });
+  await assert.rejects(app.invoke('teacher:submission-delete', { id: 'submission' }), /재채점이 끝난/);
+  const result = await pending;
+  assert.equal(result.remaining, 0); assert.equal(result.warning, null);
+  assert.equal(result.results.length, 13); assert.match(result.results[0].error, /제출 기록/);
+  assert.ok(result.results.slice(1).every(entry => !entry.error));
+  const dir = workspaceBackupDirectory(app.filename, app.userData);
+  const backups = (await fs.readdir(dir)).filter(name => name.startsWith('auto-'));
+  assert.equal(backups.length, 3, '배치 전, 10건 완료, 마지막 2건 완료 후 백업');
+  let found = false;
+  for (const name of backups) {
+    const copy = new Gradebook(path.join(dir, name), { shared: true });
+    try { if (ids.slice(1).every(id => copy.history(id).length === 1)) found = true; } finally { copy.close(); }
+  }
+  assert.equal(found, true);
+  await assert.rejects(app.invoke('teacher:regrade-batch', { ids: ['batch-0', 'batch-0'], workspaceId }), /중복/);
+  await assert.rejects(app.invoke('teacher:regrade-batch', { ids: ['batch-0'], workspaceId: 'other' }), /바뀌었습니다/);
 });

@@ -86,3 +86,26 @@ test('.classtime: 학생 서명은 같은 내용·같은 학생일 때만 확인
   assert.equal(file.verify(locked.header.student.publicKey, signature, { ...fields, contentHash: 'c'.repeat(64) }), false);
   assert.equal(file.verify(locked.header.student.publicKey, signature, { ...fields, studentId: crypto.randomUUID() }), false);
 });
+
+test('PIN과 긴 비밀번호 선택, 기존 파일 및 재설정 호환', async () => {
+  const ui = await import('../src/shared/student-auth.mjs');
+  const accepted = ['123456', 'correct horse 123', '한글로 만든 긴 비밀번호 예시', '123456789012', ' a long password '];
+  const rejected = ['12345', '1234567', 'short', ' '.repeat(12), 'x'.repeat(129), 'invalid\0password', 123456, null];
+  for (const value of accepted) {
+    assert.equal(file.validNewPassword(value), true); assert.equal(ui.validNewPassword(value), true);
+    assert.equal(file.checkPassword(value), value);
+  }
+  for (const value of rejected) {
+    assert.equal(file.validNewPassword(value), false); assert.equal(ui.validNewPassword(value), false);
+    assert.throws(() => file.checkPassword(value), /숫자 6자리/);
+  }
+  const fresh = file.parse(file.encodeFresh(lesson()));
+  const strong = 'correct horse 123';
+  const locked = await file.lockFresh(fresh, { identity, password: strong, session, kdf: FAST });
+  const parsed = file.parse(locked.buffer);
+  assert.deepEqual(file.decrypt(parsed, await file.unlockWithPassword(parsed, identity.name, strong)).session.codes, locked.data.session.codes);
+  const next = await file.rekey(parsed.header, identity.name, '123456', FAST);
+  const rekeyed = file.parse(file.encodeLocked(next.header, next.dek, locked.data));
+  await assert.rejects(file.unlockWithPassword(rekeyed, identity.name, strong), { code: 'CLASSTIME_AUTH' });
+  assert.equal(file.decrypt(rekeyed, await file.unlockWithPassword(rekeyed, identity.name, '123456')).profile.name, identity.name);
+});

@@ -19,7 +19,7 @@ class Element extends EventTarget {
 test('교사 화면은 대기 중 편집을 저장하고 정상 종료하며 저장 실패 시 종료하지 않음', async t => {
   const original = { window: global.window, document: global.document, confirm: global.confirm };
   t.after(() => Object.assign(global, original));
-  const events = new Map(), saves = []; let fail = false, closed = false, stored = createWorkspace();
+  const events = new Map(), saves = []; let fail = false, backupWarning = false, closed = false, stored = createWorkspace();
   global.window = { addEventListener: (name, handler) => events.set(name, handler), close: () => { closed = true; },
     classTime: { invoke: async (channel, payload) => {
       if (channel === 'workspace:recent') return [];
@@ -27,7 +27,7 @@ test('교사 화면은 대기 중 편집을 저장하고 정상 종료하며 저
       assert.equal(channel, 'workspace:save');
       if (fail) throw new Error('저장 공간 부족');
       saves.push(payload); stored = structuredClone(payload.workspace);
-      return { workspace: stored, revision: payload.revision + 1 };
+      return { workspace: stored, revision: payload.revision + 1, ...(backupWarning ? { warning: '작업은 저장되었으나 별도 백업 생성에 실패했습니다.' } : {}) };
     } } };
   const host = new Element('div');
   global.document = { createElement: tag => new Element(tag), createElementNS: (_namespace, tag) => new Element(tag), getElementById: () => host, body: host };
@@ -44,6 +44,12 @@ test('교사 화면은 대기 중 편집을 저장하고 정상 종료하며 저
   title.value = '저장할 이름'; title.dispatchEvent(new Event('input'));
   await flushWorkspace();
   assert.equal(saves.at(-1).workspace.title, '저장할 이름');
+  backupWarning = true;
+  const checkpoint = await flushWorkspace('manual');
+  assert.match(checkpoint.warning, /백업 생성에 실패/);
+  assert.equal(saves.at(-1).reason, 'manual');
+  assert.equal(stored.title, '저장할 이름');
+  backupWarning = false;
   title.value = '마지막 편집'; title.dispatchEvent(new Event('input'));
   fail = true; let prevented = false;
   const event = { preventDefault: () => { prevented = true; } };
