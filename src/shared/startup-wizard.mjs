@@ -31,7 +31,7 @@ const roles = {
     ]
   }
 };
-const stepLabels = ['프로그램 소개', '기본 설정', '사용법'];
+const stepLabels = ['프로그램 소개', '기본 설정', '실행 환경', '첫 작업'];
 
 export async function showFirstRunWizard(role) {
   if (!api.invoke) return;
@@ -45,7 +45,7 @@ export function openStartupWizard(role, { firstRun = false } = {}) {
   const previous = document.activeElement;
   const initial = readIdeSettings();
   applyIdeChrome(initial);
-  const draft = { theme: initial.theme, fontSize: String(initial.fontSize), [info.startKey]: initial[info.startKey] };
+  const draft = { theme: initial.theme, fontSize: String(initial.fontSize), uiTextSize: initial.uiTextSize, reducedMotion: initial.reducedMotion, [info.startKey]: initial[info.startKey] };
   const dialog = createDialog('app-settings-dialog startup-wizard', { labelledBy: 'startup-wizard-title' });
   if (firstRun) dialog.dataset.firstRun = '';
   const icon = el('img', 'startup-wizard-icon');
@@ -107,7 +107,12 @@ export function openStartupWizard(role, { firstRun = false } = {}) {
     const size = labeled('코드 글꼴 크기 (10~32)', draft.fontSize);
     Object.assign(size.input, { type: 'number', min: '10', max: '32', step: '1', required: true });
     const start = select('앱 시작 화면', info.startKey, info.starts);
-    fields.append(theme.row, size.wrap, start.row);
+    const uiSize = select('화면 글자 크기', 'uiTextSize', [['compact', '작게'], ['normal', '기본'], ['large', '크게']]);
+    const motion = el('label', 'field');
+    const motionInput = el('input', 'settings-switch'); motionInput.type = 'checkbox'; motionInput.checked = draft.reducedMotion;
+    motionInput.addEventListener('change', () => { draft.reducedMotion = motionInput.checked; });
+    motion.append(el('span', 'field-label', '애니메이션 줄이기'), motionInput);
+    fields.append(theme.row, uiSize.row, size.wrap, motion, start.row);
     const preview = el('div', 'startup-wizard-preview');
     const sample = el('pre', '', 'int total = a + b;\nSystem.out.println(total);');
     preview.append(el('span', '', '편집기 미리 보기'), sample);
@@ -144,6 +149,21 @@ export function openStartupWizard(role, { firstRun = false } = {}) {
     } else if (step === 1) {
       title.textContent = '기본 설정';
       preferences();
+    } else if (step === 2) {
+      title.textContent = '코드 실행 준비';
+      const status = el('p', 'small-muted'); status.setAttribute('role', 'status');
+      status.textContent = '이 PC의 실행 환경을 확인하고 있습니다…';
+      const list = el('ul', 'startup-runtime-list');
+      content.append(el('p', '', role === 'student' ? '선생님이 내준 문제에 필요한 언어만 준비하면 됩니다. 모든 언어를 설치할 필요는 없습니다.' : '수업에 사용할 언어를 먼저 준비하세요. 학생 PC에는 실행 환경 팩을 전달할 수도 있습니다.'), status, list,
+        el('p', 'small-muted', '온라인: 앱 설정 → 실행 환경에서 공식 배포본을 내려받거나 이 PC의 기존 도구를 가져옵니다.'),
+        el('p', 'small-muted', '오프라인: 선생님 또는 관리자에게 받은 .ctpack 파일을 앱 설정 → 실행 환경 → 팩에서 설치에서 엽니다.'),
+        el('p', 'small-muted', '지금 설치하지 않아도 시작할 수 있습니다. 필요한 도구는 나중에 준비하세요.'));
+      Promise.resolve().then(() => api.invoke('toolchain:overview', { refresh: false })).then(result => {
+        if (!Array.isArray(result?.languages)) throw new Error('실행 환경 정보 없음');
+        const ready = result.languages.filter(info => info.active && !info.busy).length;
+        status.textContent = `현재 사용 가능한 환경: ${ready}/${result.languages.length}`;
+        for (const language of result.languages) list.append(el('li', '', `${language.label}: ${language.busy ? '작업 중' : language.active ? `사용 가능 (${language.active.version})` : '준비 필요'}`));
+      }).catch(() => { status.textContent = '실행 환경 상태를 확인하지 못했습니다. 시작 후 앱 설정에서 다시 확인할 수 있습니다.'; });
     } else {
       title.textContent = role === 'student' ? '수업을 열고 실습하기' : '수업을 만들고 채점하기';
       const instructions = el('ol', 'startup-wizard-instructions');
@@ -155,7 +175,7 @@ export function openStartupWizard(role, { firstRun = false } = {}) {
       content.append(instructions, screenshot());
     }
     if (step === steps.length - 1) {
-      const note = el('p', 'small-muted startup-wizard-note', '코드 실행에 필요한 도구는 앱 설정 → 실행 환경에서 설치하거나 .ctpack 파일로 가져올 수 있습니다.');
+      const note = el('p', 'small-muted startup-wizard-note', role === 'student' ? '시작 화면에서 [수업 파일 열기] 또는 최근 수업을 선택하세요. 아직 파일이 없다면 선생님께 요청하세요.' : '시작 화면에서 [새 워크스페이스] 또는 [워크스페이스 열기]를 선택하세요. 성적 관리는 원본 워크스페이스를 연 뒤 사용할 수 있습니다.');
       content.append(note);
     }
     body.scrollTop = 0;
