@@ -452,6 +452,12 @@ test('학생: 문제 이동 시 답안 스크롤을 복원하고 평가 전용 �
   const button = label => nav().find(node => node.tag === 'button' && node.textContent === label);
   assert.equal(button('이전').disabled, true);
   assert.equal(button('다음').disabled, false);
+  const toolbar = host.find(node => node.className?.includes('student-learning-actions'));
+  assert.equal(toolbar.children.at(-1), nav(), '문제 이동은 상단 도구 모음의 마지막 그룹');
+  for (const label of ['집중 모드 전환', '설명 / AI 패널 전환', '문제 설명 팝업']) {
+    const control = toolbar.find(node => node.tag === 'button' && node.textContent === label);
+    assert.ok(control.children.some(node => node.tag === 'svg'), label + ' 아이콘');
+  }
   pane().scrollTop = 137;
   const input = pane().find(node => node.className === 'quiz-blank');
   input.value = '2'; input.dispatchEvent(new Event('input'));

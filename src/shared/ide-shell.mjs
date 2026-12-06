@@ -44,16 +44,19 @@ export function bindTabKeys(container, buttons, { vertical = false, select }) {
   });
 }
 
-function dragHandle(className, onMove, onDone, orientation) {
+function dragHandle(className, onMove, onDone, orientation, onStart) {
   const handle = el('div', `ide-splitter ${className}`);
   handle.setAttribute('role', 'separator');
   handle.setAttribute('aria-orientation', orientation);
   handle.setAttribute('aria-label', orientation === 'vertical' ? '사이드 패널 너비 조절' : '하단 패널 높이 조절');
   handle.tabIndex = 0;
-  let active = false;
-  const move = event => { if (active) { onMove(event); event.preventDefault?.(); } };
-  const stop = () => { if (!active) return; active = false; document.body.classList?.remove('ide-dragging'); onDone(); };
-  handle.addEventListener('mousedown', event => { if (event.button !== undefined && event.button !== 0) return; active = true; document.body.classList?.add('ide-dragging'); event.preventDefault?.(); });
+  let active = false, origin = null;
+  const move = event => { if (active) { onMove(event, origin); event.preventDefault?.(); } };
+  const stop = () => { if (!active) return; active = false; origin = null; handle.classList.remove('is-dragging'); document.body.classList?.remove('ide-dragging'); onDone(); };
+  handle.addEventListener('mousedown', event => {
+    if (active || (event.button !== undefined && event.button !== 0)) return;
+    origin = onStart?.(event); active = true; handle.classList.add('is-dragging'); document.body.classList?.add('ide-dragging'); event.preventDefault?.();
+  });
   window.addEventListener('mousemove', move);
   window.addEventListener('mouseup', stop);
   window.addEventListener('blur', stop);
@@ -69,7 +72,7 @@ function dragHandle(className, onMove, onDone, orientation) {
   });
   return { handle, release: () => {
     if (active) document.body.classList?.remove('ide-dragging');
-    active = false;
+    active = false; origin = null; handle.classList.remove('is-dragging');
     globalThis.window?.removeEventListener?.('blur', stop);
     globalThis.window?.removeEventListener?.('mousemove', move);
     globalThis.window?.removeEventListener?.('mouseup', stop);
@@ -593,13 +596,24 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
   }, () => writeIdeSettings(settings), 'vertical');
   aiSplit.handle.setAttribute('aria-label', studentProblemLayout ? '문제 설명 및 Clio 패널 너비 조절' : 'Clio 패널 너비 조절');
 
-  const panelSplit = dragHandle('ide-splitter-horizontal', event => {
-    const rect = main.getBoundingClientRect?.();
-    const next = event.keyStep !== undefined ? settings.outputHeight - event.keyStep : (rect?.bottom || 0) - event.clientY;
-    settings.outputHeight = Math.max(90, Math.min(640, Math.round(next)));
+  // outputHeight is the body height, not the panel height including its tab strip.
+  // Anchor to the rendered body and the grabbed pointer, even when CSS caps a saved height.
+  const renderedPanelHeight = () => panelBody.offsetHeight > 0 ? panelBody.offsetHeight : settings.outputHeight;
+  const maxPanelBodyHeight = () => {
+    if (!(main.clientHeight > 0) || !(panel.offsetHeight > 0) || !(panelBody.offsetHeight > 0)) return 640;
+    const chrome = Math.max(0, panel.offsetHeight - panelBody.offsetHeight);
+    // Match .ide-panel's 58% limit, excluding tabs and border.
+    return Math.max(90, Math.min(640, Math.floor(main.clientHeight * 0.58 - chrome)));
+  };
+  const panelSplit = dragHandle('ide-splitter-horizontal', (event, origin) => {
+    const max = maxPanelBodyHeight();
+    const next = event.keyStep !== undefined ? renderedPanelHeight() - event.keyStep
+      : origin && Number.isFinite(origin.y) && Number.isFinite(event.clientY) ? origin.height + origin.y - event.clientY : null;
+    if (next === null) return;
+    settings.outputHeight = Math.max(90, Math.min(max, Math.round(next)));
     outer.style?.setProperty('--ide-panel-height', `${settings.outputHeight}px`);
     panelSplit.handle.setAttribute?.('aria-valuenow', String(settings.outputHeight));
-  }, () => writeIdeSettings(settings), 'horizontal');
+  }, () => writeIdeSettings(settings), 'horizontal', event => ({ y: event.clientY, height: renderedPanelHeight() }));
 
   const panelFold = frameButton('expand', '하단 패널 접기', togglePanel, 'ide-panel-fold');
   panelTools.append(frameButton('dock', '사이드 패널 좌우 이동', () => dockSidebar(settings.panelSide === 'left' ? 'right' : 'left'), 'ide-panel-dock'), panelFold);

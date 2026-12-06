@@ -128,8 +128,9 @@
 
 .ide-splitter { flex: none; background: transparent; border: 0; padding: 0; }
 .ide-splitter-vertical { width: 4px; cursor: col-resize; margin: 0 -2px; z-index: 10; }
-.ide-splitter-horizontal { height: 4px; cursor: row-resize; margin: -2px 0; z-index: 10; }
-.ide-splitter:hover, .ide-splitter:focus-visible { background: var(--accent); }
+.ide-splitter-horizontal { height: 6px; cursor: row-resize; margin: -3px 0; z-index: 10; }
+.ide-splitter:hover, .ide-splitter:focus-visible, .ide-splitter.is-dragging { background: var(--accent); }
+body.ide-dragging:has(.ide-splitter-horizontal.is-dragging) * { cursor: row-resize !important; }
 .ide-splitter[hidden] { display: none; }
 body.ide-dragging { user-select: none; }
 

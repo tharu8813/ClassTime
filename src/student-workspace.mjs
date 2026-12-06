@@ -1014,7 +1014,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
           toast(studentSubmissionSavedNotice, 'success');
         }
       } finally { busy = false; refreshStudentCommands?.(); }
-    }, 'button subtle submit-work', 'export');
+    }, 'button subtle compact submit-work', 'export');
     const savedSubmission = el('section', 'test-card student-saved-submission');
     function renderSavedSubmission() {
       clear(savedSubmission);
@@ -1067,15 +1067,15 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     const nextButton = action('다음', () => moveTo(next), 'button subtle compact', 'right');
     previousButton.setAttribute('aria-label', '이전 문제'); nextButton.setAttribute('aria-label', '다음 문제');
     navigation.append(previousButton, el('span', 'small-muted', `${problemIndex + 1} / ${problems.length}`), nextButton);
-    if (!progress.currentPassed || theory) learningActions.append(navigation);
+    learningActions.append(checkNotice);
     if (!preview) learningActions.append(submit);
     retrySaveButton = action('저장 다시 시도', saveNow, 'button subtle compact student-save-retry', 'warning');
     retrySaveButton.hidden = true;
     learningActions.append(retrySaveButton);
-    const focusButton = action('집중 모드 전환', () => ide.toggleStudentFocus(), 'button subtle compact');
-    const dockButton = action('설명 / AI 패널 전환', () => ide.toggleStudentDock(), 'button subtle compact');
+    const focusButton = action('집중 모드 전환', () => ide.toggleStudentFocus(), 'button subtle compact', 'maximize');
+    const dockButton = action('설명 / AI 패널 전환', () => ide.toggleStudentDock(), 'button subtle compact', 'dock');
     ide.bindStudentLayoutButtons(focusButton, dockButton);
-    learningActions.append(focusButton, dockButton, action('문제 설명 팝업', () => ide.openProblemStatement(), 'button subtle compact'), checkNotice);
+    learningActions.append(focusButton, dockButton, action('문제 설명 팝업', () => ide.openProblemStatement(), 'button subtle compact', 'book'), navigation);
     ide.problemHeader.append(learningActions);
     for (const conflict of (session.conflicts || []).filter(c => c.problemId === selected)) {
       const compare = el('section', 'answer-card conflict-card');
