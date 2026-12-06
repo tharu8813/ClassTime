@@ -32,26 +32,36 @@ export function downloadDetails(state) {
 export function mountAppUpdateButton(host) {
   if (!api.onAppUpdate) return () => {};
   const wrap = el('div', 'app-update');
-  let current = null;
-  const button = action('업데이트', async () => {
-    if (button.hidden || button.disabled) return;
-    button.disabled = true;
-    try {
-      if (current?.status === 'available') await api.invoke('app-update:download');
-      else await api.invoke('app-update:install');
-    } finally { button.disabled = false; }
-  }, 'button primary compact app-update-button');
+  let current = null, pending = false, cancelPending = false, cancelRequested = false, actionError = '', statusFailed = false;
+  let received = false, disposed = false;
+  const button = action('업데이트', () => run(current?.status === 'available' ? 'app-update:download' : 'app-update:install', button), 'button primary compact app-update-button');
   const cancel = action('취소', async () => {
-    if (cancel.disabled) return;
-    cancel.disabled = true;
+    if (disposed || cancel.hidden || cancel.disabled || cancelPending || cancelRequested) return;
+    cancelPending = true; actionError = ''; paint(current);
     try {
-      await api.invoke('app-update:cancel-download');
-    } finally { cancel.disabled = false; }
+      const accepted = await api.invoke('app-update:cancel-download');
+      cancelRequested = accepted === true && current?.status === 'downloading';
+      if (accepted === false && current?.status === 'downloading') actionError = '취소할 다운로드가 없거나 이미 종료되었습니다.';
+    } catch (error) { actionError = describeError(error); }
+    finally { cancelPending = false; paint(current); }
   }, 'button subtle compact app-update-cancel');
-  const retry = action('다시 시도', async () => {
-    retry.disabled = true;
-    try { await api.invoke('app-update:retry'); } finally { retry.disabled = false; }
-  }, 'button subtle compact app-update-retry');
+  const retry = action('다시 시도', () => run(statusFailed ? 'app-update:status' : 'app-update:retry', retry), 'button subtle compact app-update-retry');
+  const describeError = error => String(error?.message || error || '업데이트 요청을 완료하지 못했습니다.').replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+  async function run(channel, control) {
+    if (disposed || pending || control.hidden || control.disabled) return;
+    pending = true; actionError = ''; paint(current);
+    try {
+      if (channel === 'app-update:status') {
+        const next = await api.invoke(channel);
+        if (!received && !disposed) {
+          if (!next) throw new Error('업데이트 정보가 없습니다.');
+          statusFailed = false;
+          paint(next);
+        }
+      } else await api.invoke(channel);
+    } catch (error) { actionError = describeError(error); }
+    finally { pending = false; paint(current); }
+  }
   const bar = el('div', 'app-update-progress'), fill = el('span', 'app-update-progress-fill');
   bar.setAttribute('role', 'progressbar');
   bar.setAttribute('aria-label', '업데이트 다운로드');
@@ -68,16 +78,26 @@ export function mountAppUpdateButton(host) {
 
   const hideActions = () => { cancel.hidden = retry.hidden = true; };
   const paint = state => {
+    if (disposed) return;
     current = state || null;
     const version = state?.latest || state?.version || null;
     const status = state?.status || (version ? 'ready' : 'idle');
     const percent = updatePercent(state);
     hideActions();
-    button.disabled = false;
+    if (status !== 'downloading') cancelRequested = false;
+    button.disabled = pending;
+    cancel.disabled = cancelPending || cancelRequested;
+    retry.disabled = pending;
     button.title = '';
     button.removeAttribute('aria-label');
-    if (!state?.supported && state) { wrap.hidden = true; return; }
+    if (state?.supported === false) { wrap.hidden = true; return; }
     wrap.hidden = false;
+    if (statusFailed && !state) {
+      button.hidden = true; bar.hidden = true; text.hidden = false; retry.hidden = false;
+      text.textContent = '업데이트 정보 확인 실패';
+      text.title = actionError || '업데이트 상태를 다시 확인해 주세요.';
+      return;
+    }
     if (state?.installing) {
       button.hidden = false; button.textContent = '설치 준비 중…'; button.disabled = true;
       text.hidden = false; text.textContent = '작업을 저장하고 설치 프로그램을 시작합니다…';
@@ -87,16 +107,18 @@ export function mountAppUpdateButton(host) {
     if (status === 'downloading') {
       button.hidden = true; bar.hidden = false; text.hidden = false; cancel.hidden = false;
       fill.style?.setProperty?.('width', `${percent}%`);
-      text.textContent = downloadDetails(state);
-      text.title = `ClassTime ${version || ''} 다운로드 · ${text.textContent}`;
+      const detail = downloadDetails(state);
+      text.textContent = cancelPending || cancelRequested ? '다운로드 취소 요청 중…' : actionError ? '다운로드 취소 실패' : detail;
+      text.title = actionError || `ClassTime ${version || ''} 다운로드 · ${detail}`;
       bar.setAttribute('aria-valuenow', percent);
-      bar.setAttribute('aria-valuetext', text.textContent);
+      bar.setAttribute('aria-valuetext', detail);
       return;
     }
     bar.hidden = true;
     if (status === 'available' && version) {
       button.hidden = false; button.textContent = `업데이트 받기 (${version})`;
-      text.hidden = true;
+      text.hidden = !actionError;
+      if (actionError) { text.textContent = '업데이트 요청 실패'; text.title = actionError; }
       return;
     }
     if (status === 'checking') {
@@ -105,7 +127,7 @@ export function mountAppUpdateButton(host) {
     }
     if (status === 'error' || state?.error) {
       button.hidden = true; text.hidden = false; text.textContent = '업데이트 실패';
-      text.title = state.error || '업데이트를 확인하지 못했습니다.';
+      text.title = actionError || state.error || '업데이트를 확인하지 못했습니다.';
       retry.hidden = false;
       return;
     }
@@ -113,15 +135,23 @@ export function mountAppUpdateButton(host) {
       button.hidden = false; button.textContent = '지금 업데이트';
       button.title = `ClassTime ${version} 설치`;
       button.setAttribute?.('aria-label', `ClassTime ${version} 업데이트 설치`);
-      text.hidden = true;
+      text.hidden = !actionError;
+      if (actionError) { text.textContent = '업데이트 설치 요청 실패'; text.title = actionError; }
       return;
     }
     button.hidden = true;
     text.hidden = true;
     button.title = '';
   };
-  let received = false, disposed = false;
-  const unsubscribe = api.onAppUpdate(state => { received = true; paint(state); });
-  api.invoke('app-update:status').then(state => { if (!received && !disposed) paint(state); }).catch(() => {});
-  return () => { disposed = true; unsubscribe(); };
+  const unsubscribe = api.onAppUpdate(state => {
+    if (disposed) return;
+    received = true; statusFailed = false;
+    if (current?.status !== state?.status) actionError = '';
+    paint(state);
+  });
+  api.invoke('app-update:status').then(state => { if (!received && !disposed) paint(state); }).catch(error => {
+    if (received || disposed) return;
+    statusFailed = true; actionError = describeError(error); paint(null);
+  });
+  return () => { disposed = true; unsubscribe?.(); };
 }

@@ -249,3 +249,54 @@ test('update settings can retry an initial status failure and locks cancel until
   listener({ supported: true, status: 'available', current: '1.0.0', latest: '1.0.1', settings: {} });
   assert.equal(find('다운로드').disabled, false);
 });
+
+test('title bar retains request locks across status events and reports actionable failures', async t => {
+  const { mountAppUpdateButton } = await import('../src/shared/app-update.mjs');
+  const original = { window: global.window, document: global.document };
+  t.after(() => Object.assign(global, original));
+  let listener, wrapper, rejectDownload, failStatus = true;
+  const calls = [];
+  global.document = { createElement: tag => new FakeElement(tag) };
+  global.window = { classTime: {
+    onAppUpdate(callback) { listener = callback; return () => { listener = null; }; },
+    async invoke(channel) {
+      calls.push(channel);
+      if (channel === 'app-update:status') {
+        if (failStatus) throw new Error('상태 조회 실패');
+        return { supported: true, status: 'available', latest: '1.0.1' };
+      }
+      if (channel === 'app-update:download') return new Promise((_resolve, reject) => { rejectDownload = reject; });
+      if (channel === 'app-update:cancel-download') return true;
+      return null;
+    }
+  } };
+  const dispose = mountAppUpdateButton({ prepend(node) { wrapper = node; } });
+  t.after(dispose);
+  const tick = () => new Promise(setImmediate);
+  const nodes = node => [node, ...node.children.flatMap(nodes)];
+  const part = name => nodes(wrapper).find(node => node.className?.split(' ').includes(name));
+  await tick();
+  assert.equal(part('app-update-retry').hidden, false);
+  assert.match(part('app-update-progress-text').textContent, /정보 확인 실패/);
+  failStatus = false; part('app-update-retry').dispatchEvent(new Event('click')); await tick();
+  const download = part('app-update-button');
+  assert.equal(download.hidden, false);
+  download.dispatchEvent(new Event('click')); await tick();
+  listener({ supported: true, status: 'available', latest: '1.0.1' });
+  assert.equal(download.disabled, true);
+  download.dispatchEvent(new Event('click')); await tick();
+  assert.equal(calls.filter(channel => channel === 'app-update:download').length, 1);
+  rejectDownload(new Error('다운로드 요청 실패')); await tick();
+  assert.equal(download.disabled, false);
+  assert.match(part('app-update-progress-text').title, /다운로드 요청 실패/);
+  listener({ supported: true, status: 'downloading', latest: '1.0.1', percent: 42 });
+  const cancel = part('app-update-cancel');
+  cancel.dispatchEvent(new Event('click')); await tick();
+  assert.equal(cancel.disabled, true);
+  listener({ supported: true, status: 'downloading', latest: '1.0.1', percent: 50 });
+  assert.equal(cancel.disabled, true);
+  cancel.dispatchEvent(new Event('click')); await tick();
+  assert.equal(calls.filter(channel => channel === 'app-update:cancel-download').length, 1);
+  listener({ supported: true, status: 'available', latest: '1.0.1' });
+  assert.equal(download.disabled, false);
+});
