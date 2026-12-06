@@ -393,3 +393,25 @@ test('phase 6: AI service pins resolved identity and suppresses responses after 
   await assert.rejects(service.run(target, { system: 'test', messages: [] }), /현재 사용자/);
   assert.equal(seen.length, 1);
 });
+
+test('phase 6: extended connection diagnostic needs explicit consent and exercises the real service path', async t => {
+  const fs = require('node:fs/promises'), os = require('node:os'), path = require('node:path');
+  const { createAiService } = require('../electron/ai-ipc.cjs');
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'clio-diagnostic-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const seen = [];
+  const service = createAiService({ userData: dir, role: 'teacher', complete: async request => {
+    seen.push(request);
+    if (request.schema) return { json: { ok: true } };
+    if (request.messages.at(-1).role === 'tool') return { text: 'CLIO_PROBE_CONFIRMED' };
+    return { text: '', toolCalls: [{ id: 'probe-1', name: 'clio_probe', arguments: '{"value":"test"}' }] };
+  } });
+  const options = { provider: 'ollama', model: 'test-model', diagnostic: 'native-round-trip' };
+  await assert.rejects(service.testConnection(options), /추가 모델 요청/);
+  assert.equal(seen.length, 0);
+  const result = await service.testConnection({ ...options, confirmAdditionalRequests: true });
+  assert.equal(result.diagnostic.checksPassed, true);
+  assert.equal(seen.length, 3);
+  assert.ok(seen.every(request => request.provider === 'ollama' && request.model === 'test-model'));
+  assert.equal(seen[2].messages.at(-1).content, 'CLIO_PROBE_CONFIRMED');
+});
