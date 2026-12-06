@@ -903,3 +903,7 @@ body.aia-applied::after {
 .clio-skill-preview .clio-preview-edge { position:absolute; z-index:2; border:2px solid #38bdf8; border-left:0; border-radius:0 12px 12px 0; pointer-events:none; }
 .clio-skill-preview .clio-preview-ripple { position:absolute; z-index:4; width:18px;height:18px;margin:-9px 0 0 -9px; }
 @media (prefers-reduced-motion: reduce) { .clio-skill-preview * { animation:none!important; transition:none!important; } }
+
+.clio-preview-typing.is-typing .clio-typing-caret { opacity:1; }
+.clio-preview-typing .clio-typing-text { display:inline; }
+.clio-skill-preview .clio-preview-note .clio-code-note-text { line-height:1.4; }

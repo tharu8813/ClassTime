@@ -37,7 +37,7 @@ function codeTokens(line) {
     return el('span',kind?'clio-preview-token-'+kind:'',part);
   });
 }
-function makeScene(tool, factories) {
+function makeScene(tool, factories, staticOnly = false) {
   const def=definitions[tool.id];
   if(!def)return null;
   const root=el('div','clio-preview-scene');
@@ -65,14 +65,13 @@ function makeScene(tool, factories) {
   const typed=el('span','clio-typing-text');typing.append(typed,el('span','clio-typing-caret'));
   if(def.comment)code.insertBefore(typing,rows[def.target-1].row);
   if(def.error)below.append(el('div','clio-preview-error',def.error));
-  let card, controls=[], boxes=[];
+  let card, boxes=[];
   const demoVisit=async()=>true;
-  if(['hint','checklist'].includes(tool.id))card=factories.study?.(tool.id,def.items,demoVisit);
-  else if(['trace','compare'].includes(tool.id))card=factories.visual?.(tool.id,def.items,demoVisit);
+  if(['hint','checklist'].includes(tool.id))card=factories.study?.(tool.id,def.items,demoVisit,staticOnly?{previewComplete:true}:undefined);
+  else if(['trace','compare'].includes(tool.id))card=factories.visual?.(tool.id,def.items,demoVisit,staticOnly?{previewComplete:true}:undefined);
   else if(tool.id==='relation')card=factories.relation?.(def.items.map(focus=>({focus,show:el('button','','코드 보기')})));
   if(card) {
     below.append(card);
-    controls=Array.from(card.querySelectorAll?.('button')||[]);
     boxes=Array.from(card.querySelectorAll?.('input[type="checkbox"]')||[]);
   }
   if(card||def.error)root.append(below);
@@ -101,7 +100,7 @@ function makeScene(tool, factories) {
     const start={x:Math.max(8,(root.clientWidth||320)-110),y:10};
     const p=point(target.content),q=point(target.content,true);
     const isCard=['hint','checklist','trace','compare'].includes(tool.id);
-    if(phase!==lastStep){
+    if(!staticOnly&&phase!==lastStep){
       if(isCard&&phase>=2&&lastStep<2) {
         if(tool.id==='hint')clickButton('첫 번째 힌트 보기');
         if(tool.id==='checklist'){boxes[0]?.click?.();}
@@ -147,9 +146,18 @@ function makeScene(tool, factories) {
     cursor.classList.toggle('is-dragging',!isCard&&!def.comment&&t>=650&&t<1450);
     if(staticOnly){cursor.style.opacity='0';return;}
     if(t<650)fly(start,isCard?cardPoint():p,t/650);
+    else if(def.comment&&t<2700)place(point(typed,true));
     else if(t<1450)fly(isCard?cardPoint():p,isCard?point(activeRow.content):q,(t-650)/800);
     else if(t<2300)fly(q,def.note?point(note):point(activeRow.content),(t-1450)/850);
-    else if(t<4400)place(second?point(second.content):def.note?point(noteText):point(activeRow.content,true));
+    else if(t<4400){
+      if(def.comment)place(point(typed,true));
+      else if(second&&t<3100)fly(q,point(second.content),(t-2300)/800);
+      else if(second)place(point(second.content,true));
+      else if(def.note)place(point(noteText,true));
+      else if(isCard&&t>=3300&&t<3650)fly(point(activeRow.content,true),cardPoint(),(t-3300)/350);
+      else if(isCard&&t>=3650&&t<4150)fly(cardPoint(),point(activeRow.content),(t-3650)/500);
+      else place(point(activeRow.content,true));
+    }
     else fly(point(activeRow.content,true),start,(t-4400)/650);
     if(t>=5050)cursor.style.opacity=String(clamp((5500-t)/450,0,1));
     ripple.hidden=!(t>=650&&t<1000);ripple.style.left=p.x+'px';ripple.style.top=p.y+'px';
@@ -168,26 +176,35 @@ export function createSkillHoverPreview({menu,factories={},delay=220}={}){
     stop();anchor=row;const version=serial;
     timer=setTimeout(()=>{
       if(version!==serial||menu.hidden||!row.isConnected||!menu.contains(row))return;
-      const scene=makeScene(tool,factories);if(!scene)return;
+      const reduced=!!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches||!globalThis.requestAnimationFrame;
+      const scene=makeScene(tool,factories,reduced);if(!scene)return;
       popup=el('aside','clio-skill-preview');popup.setAttribute('aria-hidden','true');
       const title=el('div','clio-preview-head');title.append(el('strong','',tool.label||tool.token),el('span','','동작 미리보기'));
       popup.append(title,scene.root,el('p','clio-preview-caption',scene.description));
       document.body.append(popup);
       const viewport={width:globalThis.innerWidth||document.documentElement?.clientWidth||800,height:globalThis.innerHeight||document.documentElement?.clientHeight||600};
-      const bounds=popup.getBoundingClientRect(),m=menu.getBoundingClientRect(),r=row.getBoundingClientRect();
-      const position=skillPreviewPosition(m,r,bounds,viewport);
-      popup.style.left=position.left+'px';popup.style.top=position.top+'px';
-      if(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches||!globalThis.requestAnimationFrame){scene.tick(5200,true);return;}
+      let lastHeight=-1;
+      function layout(){
+        if(!popup)return;
+        const bounds=popup.getBoundingClientRect(),m=menu.getBoundingClientRect(),r=row.getBoundingClientRect();
+        if(bounds.height===lastHeight)return;
+        lastHeight=bounds.height;
+        const position=skillPreviewPosition(m,r,bounds,viewport);
+        popup.style.left=position.left+'px';popup.style.top=position.top+'px';
+      }
+      if(reduced){scene.tick(5200,true);layout();return;}
+      layout();
       let began;
       function animate(now){
         if(version!==serial||menu.hidden||!row.isConnected||!menu.contains(row)){stop();return;}
         began??=now;const elapsed=now-began;
         scene.tick(Math.min(5500,elapsed));
+        layout();
         if(elapsed<5500)frame=globalThis.requestAnimationFrame(animate);
         else frame=undefined;
       }
       frame=globalThis.requestAnimationFrame(animate);
     },delay);
   }
-  return {show,hide:stop,leave:row=>{if(anchor===row)stop();}};
+  return {show,hide:stop,scroll:()=>{if(popup)stop();},leave:row=>{if(anchor===row)stop();}};
 }
