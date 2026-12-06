@@ -1,5 +1,6 @@
 import { el } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
+import { NOTE_MOTION, rectanglePoint, rectanglePath, interpolatePoint, noteConnector, paintNoteConnector, relationPath } from './clio-drawing-geometry.mjs';
 import { ANNOTATION_TOOLS } from '../../core/ai/tutor-tools.cjs';
 
 const mix = (a, b, t) => a + (b - a) * t;
@@ -27,9 +28,13 @@ function trackTutorSelection(editor, monaco, entry) {
     }
     const edges = [];
     const point = item => {
-      const p = editor.getScrolledVisiblePosition(model.getPositionAt(item.range().start));
-      if (!p || p.top < 0 || p.top + p.height > box.height || p.left < 0 || p.left >= box.width) return null;
-      return { x: p.left, y: p.top + p.height / 2 };
+      const first=model.getPositionAt(item.range().start),last=model.getPositionAt(item.span().end);
+      const end=first.lineNumber===last.lineNumber?last:{lineNumber:first.lineNumber,column:model.getLineMaxColumn?.(first.lineNumber)||first.column};
+      const p=editor.getScrolledVisiblePosition(end);
+      const begin=editor.getScrolledVisiblePosition(first);
+      const visible=p&&begin&&p.top===begin.top?p:begin;
+      if (!visible || visible.top < 0 || visible.top + visible.height > box.height || visible.left < 0 || visible.left >= box.width) return null;
+      return { x: visible.left, y: visible.top + visible.height / 2 };
     };
     for (const list of groups.values()) {
       list.sort((a, b) => a.order - b.order);
@@ -46,8 +51,7 @@ function trackTutorSelection(editor, monaco, entry) {
     state.lines.setAttribute('viewBox', `0 0 ${box.width} ${box.height}`);
     state.lines.replaceChildren(...edges.flatMap(({ a, b, kind }) => {
       const path = document.createElementNS(ns, 'path');
-      const x = Math.min(box.width - 12, Math.max(a.x,b.x)+32);
-      const d = `M ${a.x} ${a.y} C ${x} ${a.y}, ${x} ${b.y}, ${b.x} ${b.y}`;
+      const d = relationPath(a,b,box.width);
       path.setAttribute('d',d);
       path.setAttribute('class','clio-edge-'+kind);
       const halo=document.createElementNS(ns,'path'); halo.setAttribute('d',d); halo.setAttribute('class','clio-edge-halo');
@@ -378,14 +382,17 @@ export function showTutorSelection(editor, monaco, model, range, getOrigin, init
     const anchor = editorPoint(start);
     if (!anchor?.visible) return anchor;
     const first = model.getPositionAt(start), last = model.getPositionAt(end);
-    const corners = [];
+    const corners = [], rectangles=[];
     for (let lineNumber = first.lineNumber; lineNumber <= last.lineNumber; lineNumber++) {
       const left = lineNumber === first.lineNumber ? anchor : editorPoint(model.getOffsetAt({ lineNumber, column: 1 }));
       const right = lineNumber === last.lineNumber ? editorPoint(end)
         : editorPoint(model.getOffsetAt({ lineNumber, column: model.getLineMaxColumn(lineNumber) }));
-      if (left && right) corners.push(...rectangleCorners(left.x, left.top, right.x - left.x, left.height));
+      if (left && right && left.visible && right.visible && left.top===right.top) {
+        const rect={x:Math.min(left.x,right.x),y:left.top,width:Math.abs(right.x-left.x),height:left.height};
+        rectangles.push(rect);corners.push(...rectangleCorners(rect.x,rect.y,rect.width,rect.height));
+      }
     }
-    return { ...anchor, corners };
+    return { ...anchor, corners, rectangles };
   }
   function openNote(onFinish) {
     return showTutorNote(note, noteAnchor, motion, onFinish, {
@@ -631,43 +638,52 @@ function showTutorNote(value, getAnchor, motion, onFinish, { placeNote, noteOffs
     panel.style.width = `${noteSize.width}px`;
     panel.style.height = `${noteSize.height}px`;
   }
-  document.body.append(line, panel);
+  const ns='http://www.w3.org/2000/svg';
+  const outline=document.createElementNS(ns,'svg'),outlinePath=document.createElementNS(ns,'path');
+  outline.setAttribute('class','clio-note-outline');outline.setAttribute('aria-hidden','true');outline.style.display='none';outline.append(outlinePath);
+  if(skill?.id==='relation')outline.classList.add('clio-skill-relation');
+  document.body.append(line,panel,outline);
   let offset = noteOffset, position, drag, closed = false, creating = true;
+  let outlineProgress=0,linkProgress=0,drawing=false,link=null;
+  function noteRect(){
+    return {x:position?.x??0,y:position?.y??0,width:panel.offsetWidth||noteSize?.width||236,height:panel.offsetHeight||noteSize?.height||136};
+  }
+  function paintOutline(){
+    if(!drawing||panel.hidden||!position){outline.style.display='none';return;}
+    const r=noteRect(),length=2*(r.width+r.height);
+    outline.style.display='';
+    Object.assign(outline.style,{left:(r.x-2)+'px',top:(r.y-2)+'px',width:(r.width+4)+'px',height:(r.height+4)+'px'});
+    outline.setAttribute('viewBox','0 0 '+(r.width+4)+' '+(r.height+4));
+    outlinePath.setAttribute('d',rectanglePath({x:2,y:2,width:r.width,height:r.height}));
+    outlinePath.setAttribute('stroke-dasharray',String(length));
+    outlinePath.setAttribute('stroke-dashoffset',String(length*(1-outlineProgress)));
+  }
 
   function update() {
     if (closed) return;
     const anchor = getAnchor();
     panel.hidden = !anchor?.visible;
     line.hidden = true;
-    if (panel.hidden) return;
+    if (panel.hidden) { outline.style.display='none';link=null;return; }
     const width = panel.offsetWidth || noteSize?.width || 236, height = panel.offsetHeight || noteSize?.height || 136;
     position = offset ? {
       x: Math.max(4, Math.min(anchor.x + offset.x, window.innerWidth - width - 4)),
       y: Math.max(4, Math.min(anchor.y + offset.y, window.innerHeight - height - 4))
     } : placeNote(anchor, width, height, panel, position);
-    if (!position) { panel.hidden = true; return; }
+    if (!position) { panel.hidden = true; outline.style.display='none';link=null;return; }
     const { x, y } = position;
     panel.style.left = `${x}px`;
     panel.style.top = `${y}px`;
-    if (!offset) return;
-    let from, to, length = Infinity;
-    for (const start of anchor.corners) for (const end of rectangleCorners(x, y, width, height)) {
-      const distance = Math.hypot(end.x - start.x, end.y - start.y);
-      if (distance < length) { from = start; to = end; length = distance; }
-    }
-    if (!from) { line.hidden = true; return; }
-    line.hidden = false;
-    line.style.left = `${from.x}px`;
-    line.style.top = `${from.y}px`;
-    line.style.width = `${length}px`;
-    line.style.transform = `rotate(${Math.atan2(to.y - from.y, to.x - from.x)}rad)`;
+    link=noteConnector(anchor.rectangles?.length?anchor.rectangles:[{x:anchor.x,y:anchor.y,width:0,height:0}],noteRect());
+    paintNoteConnector(line,link,linkProgress);
+    paintOutline();
   }
   function remove() {
     if (closed) return;
     closed = true;
     sizeObserver?.disconnect();
-    panel.remove(); line.remove();
-    if (creating) { creating = false; onFinish(); }
+    panel.remove(); line.remove(); outline.remove();
+    if (creating) { creating = false; motion.stop(); onFinish(); }
   }
   close.addEventListener('click', () => { onNoteClose(); remove(); });
   header.addEventListener('pointerdown', event => {
@@ -699,48 +715,71 @@ function showTutorNote(value, getAnchor, motion, onFinish, { placeNote, noteOffs
   }) : null;
   sizeObserver?.observe(panel);
   function finish() {
-    creating = false;
+    if(closed)return;
+    creating = false;drawing=false;linkProgress=1;
+    outline.style.display='none';
+    content.textContent=value;
     caret.hidden = true;
-    panel.classList.remove('is-typing');
-    onFinish();
+    panel.classList.remove('is-typing');panel.classList.remove('is-drawing');panel.classList.remove('clio-outline-drawing');
+    update();onFinish();
   }
   if (motion.reducedMotion || panel.hidden) {
     content.textContent = value;
     finish();
   } else {
     const sequence = createTypingSequence(value);
-    const corner = () => ({ x: parseFloat(panel.style.left), y: parseFloat(panel.style.top) });
-    panel.classList.add('is-drawing');
-    panel.style.setProperty?.('--clio-note-size', '0%');
+    const corner = () => rectanglePoint(noteRect(),0);
+    drawing=true;panel.classList.add('is-drawing');panel.classList.add('clio-outline-drawing');
     function type() {
-      panel.classList.remove('is-drawing');
-      const from = motion.point;
-      const getCaret = () => {
-        const rect = caret.getBoundingClientRect?.();
-        return rect ? { x: rect.left, y: rect.top + rect.height * .75 } : corner();
+      if(closed)return;
+      const from=motion.point||corner();
+      const getCaret=()=>{
+        const rect=caret.getBoundingClientRect?.();
+        return rect?{x:rect.left,y:rect.top+rect.height*.75}:corner();
       };
-      motion.animate(240, progress => motion.fly(from, getCaret(), progress), () => {
-        motion.press();
-        panel.classList.add('is-typing');
-        motion.animate(typingDuration(sequence,'note'), progress => {
-          const frame = typingFrame(sequence,progress);
+      motion.say('메모 남기는 중');
+      motion.animate(NOTE_MOTION.caret,p=>motion.fly(from,getCaret(),p,panel.hidden?0:1),()=>{
+        if(closed)return;
+        motion.press();panel.classList.add('is-typing');
+        motion.animate(typingDuration(sequence,'note'),(progress,dt)=>{
+          const frame=typingFrame(sequence,progress);
           if(content.textContent!==frame)content.textContent=frame;
-          text.scrollTop = text.scrollHeight;
-          motion.place(getCaret(), panel.hidden ? 0 : 1);
-        }, finish);
+          text.scrollTop=text.scrollHeight;
+          const to=getCaret(),current=motion.point||to;
+          motion.place(interpolatePoint(current,to,progress===1?1:1-Math.exp(-dt/42)),panel.hidden?0:1);
+        },finish);
       });
     }
-    function draw() {
-      motion.press();
-      motion.animate(520, progress => {
-        const size = ease(progress);
-        const { x, y } = corner();
-        panel.style.setProperty?.('--clio-note-size', `${size * 100}%`);
-        motion.place({ x: x + panel.offsetWidth * size, y: y + panel.offsetHeight * size }, panel.hidden ? 0 : 1);
-      }, type);
+    function connect(){
+      if(closed)return;
+      update();
+      if(!link){type();return;}
+      const from=motion.point||corner();
+      motion.say('코드와 메모 연결 중');
+      motion.animate(NOTE_MOTION.linkApproach,p=>motion.fly(from,link?.from||from,p,panel.hidden?0:1),()=>{
+        if(closed)return;
+        motion.press();
+        motion.animate(NOTE_MOTION.link,p=>{
+          linkProgress=ease(p);paintNoteConnector(line,link,linkProgress);
+          if(link)motion.place(interpolatePoint(link.from,link.to,linkProgress),panel.hidden?0:1);
+        },()=>{linkProgress=1;paintNoteConnector(line,link);type();});
+      });
     }
-    const from = motion.point || corner();
-    motion.animate(300, progress => motion.fly(from, corner(), progress), draw);
+    function draw(){
+      if(closed)return;
+      motion.say('메모 창 그리는 중');motion.press();
+      motion.animate(NOTE_MOTION.outline,p=>{
+        outlineProgress=ease(p);paintOutline();
+        motion.place(rectanglePoint(noteRect(),outlineProgress),panel.hidden?0:1);
+      },()=>{
+        drawing=false;outline.style.display='none';
+        panel.classList.remove('is-drawing');panel.classList.remove('clio-outline-drawing');
+        connect();
+      });
+    }
+    const from=motion.point||corner();
+    motion.say('메모 위치로 이동 중');
+    motion.animate(NOTE_MOTION.approach,p=>motion.fly(from,corner(),p,panel.hidden?0:1),draw);
   }
   return { update, remove };
 }

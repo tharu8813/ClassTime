@@ -1,6 +1,7 @@
 import { el } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 import { createTypingSequence, typingFrame, typingDuration } from './tutor-selection.mjs';
+import { NOTE_MOTION, rectanglePoint, rectanglePath, interpolatePoint, noteConnector, paintNoteConnector, relationPath, localRect } from './clio-drawing-geometry.mjs';
 
 const source = Object.freeze(['int total = 0;', 'for (int i = 1; i <= 3; i++) {', '    total += i;', '}', 'System.out.println(total);']);
 const integerSource = Object.freeze(['int count = 2;', 'count += 3;', 'count *= 2;']);
@@ -27,13 +28,7 @@ export function previewFlight(from,to,progress,arc=true) {
   const f=smooth(progress), lift=arc?Math.min(22,Math.hypot(to.x-from.x,to.y-from.y)*.12):0;
   return {x:lerp(from.x,to.x,f),y:lerp(from.y,to.y,f)-Math.sin(Math.PI*f)*lift};
 }
-export function previewRectanglePoint(rect,progress) {
-  const w=Math.max(0,rect.width),h=Math.max(0,rect.height),d=clamp(progress,0,1)*2*(w+h);
-  if(d<=w)return {x:rect.x+d,y:rect.y};
-  if(d<=w+h)return {x:rect.x+w,y:rect.y+d-w};
-  if(d<=2*w+h)return {x:rect.x+2*w+h-d,y:rect.y+h};
-  return {x:rect.x,y:rect.y+2*(w+h)-d};
-}
+export const previewRectanglePoint=rectanglePoint;
 // Time is local to each segment. Even after a dropped frame, render the end
 // of the current segment before beginning the next one.
 export function createPreviewTimeline(steps, initial) {
@@ -70,7 +65,7 @@ function codeTokens(line) {
 function makeScene(tool, factories, staticOnly = false) {
   const def=definitions[tool.id];
   if(!def)return null;
-  const root=el('div','clio-preview-scene');
+  const root=el('div','clio-preview-scene'+(def.note?' clio-preview-with-note':''));
   const editor=el('div','monaco-editor clio-preview-editor');
   const tabs=el('div','clio-preview-tabs');tabs.append(svgIcon('code'),el('span','','Main.java'));
   const code=el('div','clio-preview-code');
@@ -87,7 +82,9 @@ function makeScene(tool, factories, staticOnly = false) {
   editor.append(tabs,code);root.append(editor);
   const below=el('div','clio-preview-below');
   const note=el('div','clio-code-note clio-preview-note'+(['relation','error-trace'].includes(tool.id)?' clio-skill-'+tool.id:''));
-  const noteHeader=el('div','clio-code-note-header');noteHeader.append(svgIcon('close'));
+  const noteHeader=el('div','clio-code-note-header');
+  if(['relation','error-trace'].includes(tool.id))noteHeader.append(el('span','clio-skill-note-title',tool.label));
+  noteHeader.append(svgIcon('close'));
   const noteText=el('div','clio-code-note-text');
   const noteContent=el('span','clio-preview-note-content'),noteCaret=el('span','clio-code-note-caret clio-preview-caret',' ');
   noteText.append(noteContent,noteCaret);note.append(noteHeader,noteText);note.hidden=true;root.append(note);
@@ -126,12 +123,15 @@ function makeScene(tool, factories, staticOnly = false) {
   const ripple=el('div','clio-click-ripple clio-preview-ripple');ripple.hidden=true;root.append(ripple);
   // Coordinates are relative to the same containing block as the cursor.
   // Measure the tip, not the cursor nameplate; use real text/caret rectangles.
-  function point(element,where='start') {
-    const r=element?.getBoundingClientRect?.(),b=root.getBoundingClientRect?.();
-    if(!r||!b||!b.width||!b.height)return null;
-    const x=where==='end'?r.right:where==='center'?(r.left+r.right)/2:r.left;
-    return {x:clamp(x-b.left-(root.clientLeft||0),2,Math.max(2,b.width-4)),
-      y:clamp(r.top-b.top-(root.clientTop||0)+r.height*.5,2,Math.max(2,b.height-4))};
+  const sceneWidth=()=>root.clientWidth||root.getBoundingClientRect().width;
+  const sceneHeight=()=>root.clientHeight||root.getBoundingClientRect().height;
+  const rectOf=element=>localRect(element.getBoundingClientRect(),root);
+  function point(element,where='start'){
+    if(!element?.getBoundingClientRect)return null;
+    const r=rectOf(element),w=sceneWidth(),h=sceneHeight();
+    if(!w||!h)return null;
+    return {x:clamp(r.x+(where==='end'?r.width:where==='center'?r.width/2:0),2,Math.max(2,w-2)),
+      y:clamp(r.y+r.height*.5,2,Math.max(2,h-2))};
   }
   const origin=()=>point(tabs,'end')||{x:28,y:12};
   let lastPosition=null, statusText='';
@@ -153,20 +153,15 @@ function makeScene(tool, factories, staticOnly = false) {
   function clickButton(name){button(name)?.dispatchEvent(new Event('click'));}
   function check(index){const box=boxes[index];if(box&&!box.checked){box.checked=true;box.dispatchEvent(new Event('change'));}}
   function highlight(row,f){row.selected.style.width=(f*100).toFixed(2)+'%';}
-  function updateNoteLink(row){
-    const a=point(row.content,'end'),b=point(note);
-    if(!a||!b)return;
-    line.hidden=false;line.style.left=a.x+'px';line.style.top=a.y+'px';
-    line.style.width=Math.hypot(b.x-a.x,b.y-a.y)+'px';line.style.transform='rotate('+Math.atan2(b.y-a.y,b.x-a.x)+'rad)';
-  }
+  function getNoteLink(row){return noteConnector([rectOf(row.selected)],rectOf(note));}
+  function updateNoteLink(row,progress=1){const link=getNoteLink(row);paintNoteConnector(line,link,progress);return link;}
   function updateEdge(){
     if(!second)return;
-    const a=point(target.content,'start'),b=point(second.content,'start');
+    // The actual highlight element (not a line's full text or its gutter) owns the endpoints.
+    const a=point(target.selected,'end'),b=point(second.selected,'end');
     if(!a||!b)return;
-    const bounds=root.getBoundingClientRect();
-    edge.style.display='';edge.setAttribute('viewBox','0 0 '+bounds.width+' '+bounds.height);
-    const x=Math.min(bounds.width-12,Math.max(a.x,b.x)+32);
-    const d='M '+a.x+' '+a.y+' C '+x+' '+a.y+', '+x+' '+b.y+', '+b.x+' '+b.y;
+    edge.style.display='';edge.setAttribute('viewBox','0 0 '+sceneWidth()+' '+sceneHeight());
+    const d=relationPath(a,b,sceneWidth());
     halo.setAttribute('d',d);stroke.setAttribute('d',d);
     dot.setAttribute('cx',String(b.x));dot.setAttribute('cy',String(b.y));
   }
@@ -218,22 +213,25 @@ function makeScene(tool, factories, staticOnly = false) {
     });
   }
   function drawNote(row){
-    const rect=()=>{const r=note.getBoundingClientRect(),b=root.getBoundingClientRect();return {x:r.left-b.left-(root.clientLeft||0),y:r.top-b.top-(root.clientTop||0),width:r.width,height:r.height};};
-    move(()=>previewRectanglePoint(rect(),0),'메모 위치로 이동 중',400,true,()=>{
-      note.hidden=false;note.classList.add('is-drawing','clio-preview-outline-drawing');
+    const rect=()=>rectOf(note);
+    move(()=>rectanglePoint(rect(),0),'메모 위치로 이동 중',NOTE_MOTION.approach,true,()=>{
+      note.hidden=false;note.classList.add('is-drawing','clio-outline-drawing');
     });
-    // Follow the perimeter of the actual note window instead of jumping
-    // directly from the code selection to the text inside it.
-    step(650,(p,_from,current)=>{
-      const r=rect(),b=root.getBoundingClientRect(),f=smooth(p),length=2*(r.width+r.height);
-      outline.style.display='';outline.setAttribute('viewBox','0 0 '+b.width+' '+b.height);
-      outlinePath.setAttribute('d','M '+r.x+' '+r.y+' h '+r.width+' v '+r.height+' h '+(-r.width)+' Z');
+    step(NOTE_MOTION.outline,(p,_from,current)=>{
+      const r=rect(),f=smooth(p),length=2*(r.width+r.height);
+      outline.style.display='';outline.setAttribute('viewBox','0 0 '+sceneWidth()+' '+sceneHeight());
+      outlinePath.setAttribute('d',rectanglePath(r));
       outlinePath.setAttribute('stroke-dasharray',String(length));outlinePath.setAttribute('stroke-dashoffset',String(length*(1-f)));
-      return previewRectanglePoint(r,f);
+      return rectanglePoint(r,f);
     },()=>say('메모 창 그리는 중'),()=>{
-      outline.style.display='none';note.classList.remove('is-drawing','clio-preview-outline-drawing');note.classList.add('is-typing');updateNoteLink(row);
+      outline.style.display='none';note.classList.remove('is-drawing','clio-outline-drawing');
     });
-    move(()=>point(noteCaret,'start'),'메모 남기는 중',300,false);
+    move(()=>getNoteLink(row)?.from||rectanglePoint(rect(),0),'코드와 메모 연결 중',NOTE_MOTION.linkApproach);
+    step(NOTE_MOTION.link,(p,_from,current)=>{
+      const f=smooth(p),link=updateNoteLink(row,f);
+      return link?interpolatePoint(link.from,link.to,f):current;
+    },()=>say('코드와 메모 연결 중'),()=>updateNoteLink(row));
+    move(()=>point(noteCaret,'start'),'메모 남기는 중',NOTE_MOTION.caret,false,()=>note.classList.add('is-typing'));
     typeText(def.note,noteContent,noteCaret,'note');
   }
   function cardAction(getTarget,action,label){
