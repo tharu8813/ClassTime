@@ -11,7 +11,7 @@ const unxml = value => String(value).replace(/&lt;/g, '<').replace(/&gt;/g, '>')
 // ---------------------------------------------------------------- Java sources and main class
 function sourceFolders(files) {
   const classpath = files.find(file => file.path === '.classpath')?.content || '';
-  const folders = [...classpath.matchAll(/<classpathentry\b[^>]*\bkind="src"[^>]*\bpath="([^"]+)"/g)].map(m => unxml(m[1]).replace(/\\/g, '/').replace(/\/+$/, ''))
+  const folders = [...classpath.matchAll(/<classpathentry\b[^>]*>/g)].filter(m => /\bkind\s*=\s*['"]src['"]/.test(m[0])).map(m => unxml(/\bpath\s*=\s*['"]([^'"]+)['"]/.exec(m[0])?.[1] || '').replace(/\\/g, '/').replace(/\/+$/, ''))
     .filter(folder => folder && !folder.startsWith('/') && !folder.split('/').includes('..'));
   return folders.length ? folders : ['src'];
 }
@@ -35,18 +35,23 @@ async function buildProject({ workspace, problem, files, settings, toolchains, t
   const folders = sourceFolders(files);
   const sources = files.filter(file => file.path.endsWith('.java') && folders.some(f => file.path.startsWith(`${f}/`)));
   const libraries = [];
+  environment.dependencies = [];
   for (const id of problem.libraryIds || []) {
-    const lib = workspace.libraries.find(item => item.id === id); if (!lib) continue;
+    const lib = workspace.libraries.find(item => item.id === id); if (!lib) return { dependencyError: '배포된 JAR 라이브러리를 찾지 못했습니다: ' + id };
     const bytes = Buffer.from(lib.data, 'base64');
-    if (createHash('sha256').update(bytes).digest('hex') !== lib.sha256) throw new Error('JAR 무결성 오류');
+    if (createHash('sha256').update(bytes).digest('hex') !== lib.sha256) return { dependencyError: 'JAR 무결성 오류: ' + lib.name };
     const target = path.join(dir, 'classtime-lib', `${lib.id}.jar`); await fs.mkdir(path.dirname(target), { recursive: true }); await fs.writeFile(target, bytes);
     libraries.push(target);
+    environment.dependencies.push({ id: lib.id, name: lib.name, sha256: lib.sha256 });
   }
   if (!sources.length) compilation = { exitCode: 1, stdout: '', stderr: `${folders.join(', ')} 폴더에 Java 소스가 없습니다.` };
   else {
     const list = path.join(dir, 'classtime-sources.txt');
     await fs.writeFile(list, sources.map(file => `"${path.join(dir, ...file.path.split('/')).replace(/\\/g, '/')}"`).join('\n'), 'utf8');
     const compliance = problem.externalIde?.java?.compliance ?? EXTERNAL_IDE_DEFAULTS.java.compliance;
+    environment.javaCompliance = compliance;
+    const major = Number(/^(?:1\.)?(\d+)/.exec(environment.javaVersion)?.[1] || 0);
+    if (major && (major < 9 || compliance > major)) return { dependencyError: `설치된 JDK ${environment.javaVersion}은(는) 지정된 Java ${compliance} 소스 호환 수준의 --release 빌드를 지원하지 않습니다. 호환되는 JDK를 준비하세요.` };
     const built = await runBinary(javac, ['-J-Xmx384m', '-encoding', 'UTF-8', '-proc:none', '--release', String(compliance), '-d', out,
       ...(libraries.length ? ['-cp', libraries.join(path.delimiter)] : []), `@${list}`], dir, '', BUILD_LIMIT, signal);
     if (built.exitCode !== 0 || built.error || built.timedOut || built.canceled) compilation = built;
