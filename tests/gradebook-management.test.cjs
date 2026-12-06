@@ -128,3 +128,36 @@ test('일괄 재채점은 부분 오류에도 계속 처리하고 마지막 검�
   await assert.rejects(app.invoke('teacher:regrade-batch', { ids: ['batch-0', 'batch-0'], workspaceId }), /중복/);
   await assert.rejects(app.invoke('teacher:regrade-batch', { ids: ['batch-0'], workspaceId: 'other' }), /바뀌었습니다/);
 });
+
+test('Phase 7: 실제 SQLite 성적 조회 핸들러 및 직렬화 크기 측정', async t => {
+  const app = await setup(t);
+  const count = 500, students = 100;
+  const book = new Gradebook(app.filename, { shared: true });
+  try {
+    const original = book.submission('submission');
+    // Use the production insertion and verification APIs. No runtime execution.
+    for (let i = 0; i < count; i++) {
+      const session = structuredClone(original.session);
+      session.profile = { ...session.profile, id: 'perf-student-' + (i % students), name: '측정 학생 ' + (i % students) };
+      const id = 'perf-submission-' + i;
+      book.add({ session, manifest: { ...original.manifest, id, contentHash: 'perf-hash-' + i } }, session.workspace.id);
+      book.recordVerification(id, { id: 'perf-verification-' + i, status: 'verified', score: i % 101 });
+    }
+  } finally { book.close(); }
+  const samples = [], sizes = [];
+  for (let i = 0; i < 3; i++) {
+    const start = performance.now();
+    const data = await app.invoke('teacher:gradebook');
+    const handlerMs = performance.now() - start;
+    assert.equal(data.students.length, students + 1);
+    assert.equal(data.records.length, count + 1);
+    const serializationStart = performance.now();
+    const serialized = require('node:v8').serialize(data);
+    const serializeMs = performance.now() - serializationStart;
+    const restored = require('node:v8').deserialize(serialized);
+    assert.deepEqual(restored, data);
+    samples.push({ handlerMs, serializeMs });
+    sizes.push({ jsonUtf8Bytes: Buffer.byteLength(JSON.stringify(data), 'utf8'), v8Bytes: serialized.byteLength });
+  }
+  t.diagnostic(JSON.stringify({ method: 'real SQLite + direct IPC handler, v8 serialization proxy; no Electron transport', students: students + 1, records: count + 1, samples, sizes }));
+});

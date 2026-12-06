@@ -1,6 +1,6 @@
 /* ---- motion: one set of durations and curves for dialogs, menus, views and notices ---------------- */
-:root { --motion-fast: 120ms; --motion: 180ms; --motion-slow: 260ms; --ease-out: cubic-bezier(.2, .8, .2, 1); }
-@keyframes ct-fade-up { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+:root { --motion-fast: 100ms; --motion: 140ms; --motion-slow: 200ms; --ease-out: cubic-bezier(.2, .8, .2, 1); }
+@keyframes ct-fade-up { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
 /* Disclosure lists (hints, tests, folders, grade rows) grow open instead of popping.
    Already-open details are inserted with [open], so this runs only when the user toggles. */
 details { interpolate-size: allow-keywords; transition: padding-bottom var(--motion-slow) var(--ease-out); }
@@ -12,24 +12,24 @@ details::details-content {
   transition: height var(--motion-slow) var(--ease-out), content-visibility var(--motion-slow) allow-discrete;
 }
 details[open]::details-content { height: auto; }
-@keyframes ct-pop { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
+@keyframes ct-pop { from { opacity: 0; transform: translateY(4px) scale(.99); } to { opacity: 1; transform: none; } }
 @keyframes ct-fade { from { opacity: 0; } to { opacity: 1; } }
-@keyframes ct-slide-in { from { opacity: 0; transform: translateX(14px); } to { opacity: 1; transform: none; } }
+@keyframes ct-slide-in { from { opacity: 0; transform: translateX(6px); } to { opacity: 1; transform: none; } }
 @keyframes ct-shake { 0%, 100% { transform: none; } 20%, 60% { transform: translateX(-6px); } 40%, 80% { transform: translateX(6px); } }
 dialog[open] { animation: ct-pop var(--motion) var(--ease-out); }
 dialog[open]::backdrop { animation: ct-fade var(--motion) ease-out; }
 .ide-menu-list:not([hidden]) { animation: ct-fade-up var(--motion-fast) var(--ease-out); transform-origin: top left; }
 .ide-palette-overlay:not([hidden]) .ide-palette { animation: ct-pop var(--motion-fast) var(--ease-out); }
 .toast { animation: ct-slide-in var(--motion) var(--ease-out); }
-.view-enter, .ide-view:not([hidden]), .ide-panel-view:not([hidden]) { animation: ct-fade-up var(--motion) var(--ease-out); }
-.ide-editor-area > * { animation: ct-fade var(--motion) ease-out; }
+.view-enter { animation: ct-fade var(--motion-fast) ease-out; }
+/* Persistent IDE panels and editor children should not replay animations on rerender. */
 /* Problem switches reuse the frame, so the sidebar and editor must not fade in again. */
 .ide.ide-instant :is(.ide-view, .ide-panel-view),
 .ide.ide-instant .ide-editor-area > * { animation: none; }
-dialog.shake { animation: ct-shake 360ms ease-in-out; }
+dialog.shake { animation: ct-shake var(--motion-slow) ease-in-out; }
 .button, .ide-menu-item, .nav-task { transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease, color var(--motion-fast) ease, opacity var(--motion-fast) ease; }
 /* Windows "animation effects" off, or the app setting [애니메이션 줄이기] (data-reduced-motion, ide-settings.mjs). */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after, ::details-content { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
+  *, *::before, *::after, ::details-content, dialog::backdrop { animation-duration: 1ms !important; animation-delay: 0ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; transition-delay: 0ms !important; scroll-behavior: auto !important; }
 }
 

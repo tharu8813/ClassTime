@@ -189,7 +189,9 @@ export function renderGuiScenarioEditor(host, test, { changed, language, usesDb,
     for (const f of [query, expected]) { f.input.spellcheck = false; f.input.classList.add('code-input'); }
     const sync = () => { if (query.input.value.trim()) test.database = { query: query.input.value, expected: expected.input.value }; else delete test.database; changed(); };
     query.input.addEventListener('input', sync); expected.input.addEventListener('input', sync);
-    host.append(query.wrap, expected.wrap);
+    const database = el('section', 'phase3-test-db');
+    database.append(el('h4', '', 'DB 상태 검사 (선택)'), el('p', 'small-muted', '화면 시나리오가 끝난 뒤 SELECT 결과를 기대 결과와 비교합니다.'), query.wrap, expected.wrap);
+    host.append(database);
   }
 }
 

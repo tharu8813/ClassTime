@@ -111,6 +111,8 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
   let flushed = false;
   let flushGate = null;
   let answerGate = null;
+  let historyGate = null;
+  let preferenceGate = null, infoGate = null, preferenceFailure = false;
   let tutorEventListener = null;
   let activeProblem = '두 수의 합';
   let activeHistory = [];
@@ -150,7 +152,7 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
       preferences: pickerPreferences,
       efforts: [['low', '낮음'], ['medium', '보통'], ['high', '높음']]
     };
-    if (channel === 'ai:tutor-info') return {
+    if (channel === 'ai:tutor-info') { if (infoGate) await infoGate; return {
       title: activeProblem, lesson: '기초', history: activeHistory,
       sessions: [{ id: 'saved-chat', title: '저장한 질문', updatedAt: Date.now(), active: false }],
       problem: { title: activeProblem, type: 'code', description: `${activeProblem} 설명.`,
@@ -162,8 +164,10 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
         preferences: { provider: 'claude-code-cli', models: { 'claude-code-cli': 'sonnet' }, effort: 'high' },
         efforts: [['low', '낮음'], ['medium', '보통'], ['high', '높음']]
       }
-    };
+    }; }
     if (channel === 'ai:tutor-remember') {
+      if (preferenceGate) await preferenceGate;
+      if (preferenceFailure) throw new Error('설정 저장 실패 테스트');
       pickerPreferences = { ...pickerPreferences, ...payload,
         models: { ...pickerPreferences.models, ...payload.models } };
       return {
@@ -178,9 +182,10 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
       if (payload.question === '힌트를 받을 수 있을까요?') return { reply: '', notice: 'no-reply' };
       return { reply: '입력을 먼저 확인해 보세요.\n다음 줄은 그대로 보여요.\n\n- **변수**를 확인해요.\n- `add()`를 살펴봐요.', highlights: [focus], comments: comment ? [comment] : [], context: { used: 100, budget: 12000 } };
     }
-    if (channel === 'ai:tutor-sessions') return [
-      { id: 'saved-chat', title: '저장한 질문', updatedAt: Date.now(), active: false }
-    ];
+    if (channel === 'ai:tutor-sessions') {
+      if (historyGate) await historyGate;
+      return [{ id: 'saved-chat', title: '저장한 질문', updatedAt: Date.now(), active: false }];
+    }
     if (channel === 'ai:tutor-chat-open') {
       activeHistory = [
         { role: 'user', content: '이전 질문' },
@@ -272,18 +277,61 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
   assert.match(textOf(serviceRows[3]), /Mistral API 키.*연결 필요/);
   assert.match(textOf(pickerMenu), /AI 서비스|모델|노력 레벨|높을수록 정확/);
   const alternateModel = find(pickerMenu, node => node.className === 'aia-menu-label' && node.textContent === 'Haiku');
+  let releasePreference;
+  preferenceGate = new Promise(resolve => { releasePreference = resolve; });
   alternateModel.parentElement.parentElement.dispatchEvent(new Event('click'));
   await new Promise(resolve => setImmediate(resolve));
+  const pendingSend = find(panel, node => node.className?.includes('aia-tutor-send'));
+  const pendingQuestion = find(panel, node => node.className === 'aia-textarea');
+  pendingQuestion.value = '모델 저장 중에는 전송하지 않아요';
+  assert.equal(pendingSend.disabled, true);
+  pendingSend.dispatchEvent(new Event('click'));
+  assert.equal(calls.some(([channel]) => channel === 'ai:tutor-ask'), false);
+  releasePreference(); preferenceGate = null;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(pendingSend.disabled, false);
+  assert.equal(pickerMenu.hidden, true, '성공한 모델 저장 후 선택창을 닫는다');
+  pendingQuestion.value = '';
   assert.equal(calls.some(([channel, payload]) => channel === 'ai:tutor-remember' && payload.models?.['claude-code-cli'] === 'haiku'), true);
   modelButton.dispatchEvent(new Event('click'));
   await new Promise(resolve => setImmediate(resolve));
+  preferenceFailure = true;
+  const failedModel = find(pickerMenu, node => node.className === 'aia-menu-label' && node.textContent === 'Sonnet');
+  failedModel.parentElement.parentElement.dispatchEvent(new Event('click'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(pickerMenu.hidden, false, '모델 저장 실패 시 팝업을 유지한다');
+  assert.match(textOf(pickerMenu), /모델 설정을 저장하지 못했습니다.*설정 저장 실패 테스트/);
+  assert.equal(find(pickerMenu, node => node.className === 'aia-menu-label' && node.textContent === 'Haiku').parentElement.parentElement.attributes['aria-checked'], 'true');
+  assert.equal(pendingSend.disabled, false);
+  preferenceFailure = false;
   const effort = find(pickerMenu, node => node.className === 'aia-effort-option' && node.attributes['aria-label'] === '보통');
   effort.dispatchEvent(new Event('click'));
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(calls.some(([channel, payload]) => channel === 'ai:tutor-remember' && payload.effort === 'medium'), true);
+  assert.equal(find(pickerMenu, node => node.className === 'aia-menu-save-error'), null, '다음 설정 저장이 성공하면 이전 오류를 지운다');
 
-  find(panel, node => node.attributes['aria-label'] === '대화 목록').dispatchEvent(new Event('click'));
+  const historyButton = find(panel, node => node.attributes['aria-label'] === '대화 목록');
+  let releaseHistory;
+  historyGate = new Promise(resolve => { releaseHistory = resolve; });
+  historyButton.dispatchEvent(new Event('click'));
   await new Promise(resolve => setImmediate(resolve));
+  const historyPopup = find(panel, node => node.className === 'aia-sessions');
+  assert.equal(historyPopup.hidden, false);
+  assert.match(textOf(historyPopup), /대화 목록을 불러오는 중/);
+  historyButton.dispatchEvent(new Event('click'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(historyPopup.hidden, true);
+  releaseHistory(); historyGate = null;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(historyPopup.hidden, true, '닫은 목록을 늦은 응답이 다시 열지 않는다');
+  historyButton.dispatchEvent(new Event('click'));
+  await new Promise(resolve => setImmediate(resolve));
+  const historySearch = find(panel, node => node.className === 'aia-history-search');
+  assert.ok(historySearch);
+  historySearch.value = '없는 대화'; historySearch.dispatchEvent(new Event('input'));
+  assert.match(textOf(panel), /검색 결과가 없습니다/);
+  assert.equal(find(panel, node => node.className === 'aia-session'), null);
+  historySearch.value = '저장한'; historySearch.dispatchEvent(new Event('input'));
   const savedChat = find(panel, node => node.className === 'aia-session');
   assert.ok(savedChat);
   savedChat.dispatchEvent(new Event('click'));
@@ -294,10 +342,15 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
   assert.equal(savedCallout.attributes.role, 'note');
   assert.match(textOf(savedCallout), /정답은 알려 드릴 수 없어요.*돌려서 묻는 것도 마찬가지예요/s);
   assert.equal(savedCallout.parentElement.children[0], savedCallout, '안내는 답변 위에 놓인다');
+  const draftInput = find(panel, node => node.className === 'aia-textarea');
+  draftInput.value = '새 대화에서도 유지할 미전송 질문';
   find(panel, node => node.attributes['aria-label'] === '새 대화').dispatchEvent(new Event('click'));
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(calls.some(([channel]) => channel === 'ai:tutor-reset'), true);
   assert.doesNotMatch(textOf(panel), /이전 질문|이전 답변/);
+  assert.equal(draftInput.value, '새 대화에서도 유지할 미전송 질문');
+  draftInput.value = '';
+  draftInput.dispatchEvent(new Event('input'));
   assert.equal(find(panel, node => node.className === 'aia-context-label').textContent, '10%');
 
   const placement = find(panel, node => node.attributes['aria-label'] === 'Clio 팝업으로 띄우기');
@@ -326,7 +379,11 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
 
   const question = find(panel, node => node.className === 'aia-textarea');
   const toolMenu = find(panel, node => node.className === 'aia-mentions aia-tutor-tools');
-  question.value = '@';
+  assert.ok(find(panel, node => node.attributes['aria-label'] === 'Clio 코드 도구 선택'));
+  assert.ok(find(panel, node => node.className === 'aia-jump'));
+  question.value = '';
+  find(panel, node => node.attributes['aria-label'] === 'Clio 코드 도구 선택').dispatchEvent(new Event('click'));
+  assert.equal(question.value, '@');
   question.dispatchEvent(new Event('input'));
   assert.equal(toolMenu.hidden, false);
   assert.match(textOf(toolMenu), /@주석.*@하이라이트.*@하이라이트\+메모/);
@@ -345,6 +402,10 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
   const selectionSummary = find(problemContext, node => node.className === 'aia-tutor-selection');
   assert.match(textOf(selectionSummary), /AI가 보고 있는 선택 코드Main\.java · 2줄int count = 0;/);
   question.value = '도와주세요';
+  const beforeIme = calls.length;
+  question.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Enter', keyCode: 229 }));
+  assert.equal(calls.length, beforeIme, '한글 조합 확정은 질문을 전송하지 않는다');
+  assert.equal(question.value, '도와주세요');
   const send = find(panel, node => typeof node.className === 'string' && node.className.includes('aia-tutor-send'));
   let releaseAnswer;
   answerGate = new Promise(resolve => { releaseAnswer = resolve; });
@@ -383,6 +444,7 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
   assert.equal(rendered.children[1].tag, 'ul');
   assert.equal(find(rendered, node => node.tag === 'strong').children[0].textContent, '변수');
   assert.doesNotMatch(textOf(panel), /답변을 작성하고 있습니다/);
+  assert.match(textOf(find(panel, node => node.className === 'aia-sr-status')), /클리오 AI 안내가 도착했습니다|클리오 AI 답변이 완료되었습니다/);
   assert.deepEqual(focusCalls, [[focus, false]]);
   const showCode = find(panel, node => node.textContent === `${focus.file} · ${focus.startLine}줄 보기`);
   assert.equal(showCode.parentElement.className, 'aia-turn-body');
@@ -433,14 +495,30 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
   assert.match(textOf(warning), /Clio가 답변을 만들지 못했어요/);
   assert.equal(warning.parentElement.querySelector('.aia-answer').hidden, true);
 
+  question.value = '첫 문제의 미전송 질문';
+  let releaseInfo;
+  infoGate = new Promise(resolve => { releaseInfo = resolve; });
   tutor.setContext({ id: 'p2', title: '다른 문제', aiHelp: true }, { workspaceId: 'w1', lessonTitle: '기초' });
+  assert.equal(question.value, '');
   await new Promise(resolve => setImmediate(resolve));
+  assert.equal(historyButton.disabled, true, '새 문제 로딩 중 이전 대화 목록을 열지 않는다');
+  const historyCalls = calls.filter(([channel]) => channel === 'ai:tutor-sessions').length;
+  historyButton.dispatchEvent(new Event('click'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.filter(([channel]) => channel === 'ai:tutor-sessions').length, historyCalls);
+  releaseInfo(); infoGate = null;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(historyButton.disabled, false);
   assert.match(textOf(problemContext), /AI가 보고 있는 문제다른 문제/);
   const guidance = find(problemContext, node => node.className === 'aia-tutor-guidance');
   assert.equal(guidance.tag, 'details');
   assert.equal(guidance.open, false);
   assert.match(textOf(guidance), /교사 AI 지도 지침한 단계씩 힌트를 제공하세요/);
 
+  question.value = '두 번째 문제의 미전송 질문';
+  tutor.setContext({ id: 'p1', title: '두 수의 합', aiHelp: true }, { workspaceId: 'w1', lessonTitle: '기초' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(question.value, '첫 문제의 미전송 질문');
   tutor.setContext({ id: 'p3', title: '미승인 문제', aiHelp: false }, { workspaceId: 'w1', lessonTitle: '기초' });
   assert.equal(tutor.launcher.disabled, true);
   assert.equal(find(problemContext, node => node.className === 'aia-tutor-guidance'), null);

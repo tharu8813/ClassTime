@@ -1,4 +1,5 @@
 import { el } from './dom.mjs';
+import { bindKeyboardTooltip } from './keyboard-tooltip.mjs';
 import { svgIcon } from './icons.mjs';
 import { renderMarkdown } from './markdown.mjs';
 
@@ -153,6 +154,7 @@ function toolbarButton(group, icon, label, onClick, shortcut = '') {
   if (shortcut) button.setAttribute('aria-keyshortcuts', shortcut);
   button.append(svgIcon(icon));
   button.addEventListener('click', onClick);
+  bindKeyboardTooltip(button);
   group.append(button);
   return button;
 }
@@ -179,6 +181,8 @@ export function mountMarkdownEditor(host, field, textarea) {
   const selectTab = (tab, isPreview) => {
     codeTab.setAttribute('aria-selected', String(!isPreview));
     previewTab.setAttribute('aria-selected', String(isPreview));
+    codeTab.tabIndex = isPreview ? -1 : 0;
+    previewTab.tabIndex = isPreview ? 0 : -1;
     codeTab.classList.toggle('active', !isPreview);
     previewTab.classList.toggle('active', isPreview);
     field.hidden = isPreview;
@@ -193,6 +197,16 @@ export function mountMarkdownEditor(host, field, textarea) {
     tab.setAttribute('role', 'tab');
     tab.setAttribute('aria-selected', 'false');
     tab.id = `markdown-editor-tab-${sequence}-${tab === codeTab ? 'code' : 'preview'}`;
+    tab.addEventListener('keydown', event => {
+      if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      let next;
+      if (event.key === 'Home') next = codeTab;
+      else if (event.key === 'End') next = previewTab;
+      else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') next = tab === codeTab ? previewTab : codeTab;
+      else return;
+      event.preventDefault(); event.stopPropagation();
+      selectTab(next, next === previewTab); next.focus();
+    });
   }
   codeTab.addEventListener('click', () => selectTab(codeTab, false));
   previewTab.addEventListener('click', () => selectTab(previewTab, true));
@@ -237,6 +251,8 @@ export function mountMarkdownEditor(host, field, textarea) {
     codeBlockButton.setAttribute('aria-expanded', String(!codeMenu.hidden));
     if (!codeMenu.hidden) codeOptions[0]?.focus();
   });
+  codeMenu.id = `markdown-code-menu-${sequence}`;
+  codeBlockButton.setAttribute('aria-controls', codeMenu.id);
   codeBlockButton.setAttribute('aria-haspopup', 'menu');
   codeBlockButton.setAttribute('aria-expanded', 'false');
   const closeCodeMenu = (returnFocus = false) => {
@@ -246,7 +262,7 @@ export function mountMarkdownEditor(host, field, textarea) {
   };
   for (const [language, label] of [['java', 'Java'], ['python', 'Python'], ['csharp', 'C#'], ['c', 'C'], ['cpp', 'C++'], ['text', '일반 텍스트']]) {
     const option = el('button', 'markdown-code-menu-item', label);
-    option.type = 'button';
+    option.type = 'button'; option.tabIndex = -1;
     option.setAttribute('role', 'menuitem');
     option.setAttribute('data-language', language);
     option.addEventListener('click', () => {
@@ -260,12 +276,22 @@ export function mountMarkdownEditor(host, field, textarea) {
   host.addEventListener('click', event => {
     if (!codeMenu.hidden && !containsElement(codeMenu, event.target) && !containsElement(codeBlockButton, event.target)) closeCodeMenu();
   });
+  codeMenu.addEventListener('focusout', event => {
+    if (!codeMenu.hidden && event.relatedTarget && !containsElement(codeMenu, event.relatedTarget) && event.relatedTarget !== codeBlockButton) closeCodeMenu();
+  });
   codeMenu.addEventListener('keydown', event => {
-    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-    event.preventDefault();
+    if (event.isComposing) return;
+    if (event.key === 'Escape' || event.key === 'Tab') {
+      event.preventDefault(); event.stopPropagation(); closeCodeMenu(true); return;
+    }
     const current = codeOptions.indexOf(event.target);
-    const direction = event.key === 'ArrowDown' ? 1 : -1;
-    codeOptions[(current + direction + codeOptions.length) % codeOptions.length]?.focus();
+    let next;
+    if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = codeOptions.length - 1;
+    else if (event.key === 'ArrowDown') next = (current + 1) % codeOptions.length;
+    else if (event.key === 'ArrowUp') next = current < 0 ? codeOptions.length - 1 : (current - 1 + codeOptions.length) % codeOptions.length;
+    else return;
+    event.preventDefault(); event.stopPropagation(); codeOptions[next]?.focus();
   });
   const linkGroup = addGroup('삽입');
   toolbarButton(linkGroup.actions, 'link', '링크', () => history.runCommand(() => insertLink(textarea)));
@@ -289,7 +315,8 @@ export function mountMarkdownEditor(host, field, textarea) {
   toolbar.setAttribute('role', 'toolbar');
   toolbar.setAttribute('aria-label', 'Markdown 편집 도구');
   toolbar.addEventListener('keydown', event => {
-    if (event.key !== 'Escape') return;
+    if (event.key !== 'Escape' || event.isComposing) return;
+    event.preventDefault(); event.stopPropagation();
     if (!codeMenu.hidden) closeCodeMenu(true);
     else textarea.focus();
   });
@@ -300,7 +327,11 @@ export function mountMarkdownEditor(host, field, textarea) {
   previewTab.setAttribute('aria-controls', previewPanelId);
   field.setAttribute('role', 'tabpanel');
   field.id = codeTabPanelId;
+  field.setAttribute('aria-labelledby', codeTab.id);
   preview.id = previewPanelId;
+  preview.removeAttribute?.('aria-label');
+  preview.setAttribute('aria-labelledby', previewTab.id);
+  preview.tabIndex = 0;
   tabs.append(codeTab, previewTab);
   host.classList.add('markdown-editor');
   host.append(tabs, toolbar, field, preview);

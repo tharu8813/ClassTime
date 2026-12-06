@@ -18,7 +18,7 @@ import { problemListStatus, PROBLEM_STATUS_LABEL } from './shared/problem-list-s
 import { mountAppUpdateButton } from './shared/app-update.mjs';
 import { createAiTutor } from './shared/ai-tutor.mjs';
 import { createProjectTree } from './shared/project-tree.mjs';
-import { studentSubmissionSummary } from './shared/student-submission-summary.mjs';
+import { studentSubmissionSummary, formatStudentSubmissionReview, studentSubmissionSavedNotice } from './shared/student-submission-summary.mjs';
 
 const studentRoots = new WeakMap();
 const RUNTIME_LABEL = { java: 'Java', python: 'Python', csharp: '.NET SDK(C#)', c: 'GCC(C/C++)' };
@@ -50,15 +50,26 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
   let timeline = null, stopLive = null, scheduleLive = null, lastSaved = null, quizCheck = null, refreshCheck = null;
   let stopHomeUpdates = null;
   let clearFileHighlight = null, stopTheoryReading = null, refreshStudentCommands = null;
-  let ideEditing = null, lastIdeResult = null;
+  let ideEditing = null, lastIdeResult = null, lastSubmissionPath = null;
+  const problemViews = new Map(), checkDisplays = new Map();
+  let renderedProblem = null, scrollPane = null, invalidateCheckDisplay = null, explorerScroll = 0, retrySaveButton = null;
+  let saveState = { message: '자동 저장 켜짐', tone: '' };
+  function resetLearningView() {
+    problemViews.clear(); checkDisplays.clear(); renderedProblem = scrollPane = null; explorerScroll = 0; lastSubmissionPath = null;
+    saveState = { message: '자동 저장 켜짐', tone: '' };
+  }
   function status(message, tone = '') {
-    if (ide) ide.setStatus('save', message, { side: 'right', tone });
+    saveState = { message, tone };
+    const failed = ['warn', 'err'].includes(tone);
+    if (ide) ide.setStatus('save', message, { side: 'right', tone, title: message, ...(failed ? { icon: 'warning' } : {}) });
+    if (retrySaveButton) retrySaveButton.hidden = !failed;
     if (statusNode?.isConnected) statusNode.textContent = message;
   }
   function releaseProblem() {
     clearFileHighlight?.(); clearFileHighlight = null;
     stopTheoryReading?.(); stopTheoryReading = null;
-    stopLive?.(); stopLive = scheduleLive = null; quizCheck = refreshCheck = refreshStudentCommands = null;
+    stopLive?.(); stopLive = scheduleLive = null; quizCheck = refreshCheck = refreshStudentCommands = invalidateCheckDisplay = null;
+    scrollPane = retrySaveButton = null;
     timeline?.dispose(); timeline = null;
     stopProjectSync?.(); stopProjectSync = null;
     runConsole?.dispose(); runConsole = null;
@@ -82,7 +93,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
   function save({ checkpoint = false } = {}) {
     if (!session) return queue;
     const codes = { ...pending }, problemId = selected;
-    if (!checkpoint && !Object.keys(codes).length && session.selectedProblem === problemId) return queue;
+    if (!checkpoint && !Object.keys(codes).length && session.selectedProblem === problemId && saveState.tone !== 'err') return queue;
     queue = queue.catch(() => {}).then(async () => {
       try {
         const result = await api.invoke('student:save', { codes, selectedProblem: problemId, ...(checkpoint ? { checkpoint: true } : {}) });
@@ -91,8 +102,11 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         session.selectedProblem = result.session.selectedProblem;
         if (Object.keys(codes).length) timeline?.refresh();
         if (checkpoint && !result.warning) lastSaved = new Date();
-        status(result.warning || (Object.keys(pending).length ? '변경됨 · 자동 저장 대기'
-          : checkpoint && lastSaved ? `저장됨 · ${lastSaved.toLocaleTimeString()}` : '학습 파일에 저장하는 중…'));
+        if (result.warning) status(result.warning, 'warn');
+        else if (checkpoint || !['warn', 'err'].includes(saveState.tone)) {
+          status(Object.keys(pending).length ? '변경됨 · 자동 저장 대기'
+            : checkpoint && lastSaved ? `저장됨 · ${lastSaved.toLocaleTimeString()}` : '학습 파일에 저장하는 중…');
+        }
         return result;
       } catch (error) { status('저장 실패 · 변경 내용이 아직 저장되지 않았습니다.', 'err'); throw error; }
     });
@@ -106,13 +120,16 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     onApplyComment: async (comment, focus, origin, batch) => busy || session?.progress[selected]?.currentPassed ? null : workbench?.applyTutorComment(comment, focus, origin, batch) ?? null });
   window.__classtimeFlush = async (close = true) => { await flush({ checkpoint: true }); if (close) closing = true; };
   async function saveNow() {
+    if (busy || ideEditing || savingOnClose) return;
     const result = await flush({ checkpoint: true });
     timeline?.refresh();
-    toast(result?.warning || '코드를 저장했습니다.', result?.warning ? 'info' : 'success');
+    toast(result?.warning || '학습 파일을 저장했습니다.', result?.warning ? 'error' : 'success');
   }
   function changed(file) {
     if (busy || session.progress[selected]?.currentPassed) return;
-    session.codes[file.id] = file.content; pending[file.id] = file.content; status('저장 중…');
+    session.codes[file.id] = file.content; pending[file.id] = file.content;
+    invalidateCheckDisplay?.();
+    if (!['warn', 'err'].includes(saveState.tone)) status('변경됨 · 자동 저장 대기');
     refreshCheck?.();
     clearTimeout(timer); timer = setTimeout(() => { timer = null; save().catch(showError); }, 500);
     scheduleLive?.();
@@ -161,6 +178,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
   function enter(result) {
     lastIdeResult = null;
     if (!result) return false;
+    resetLearningView();
     session = result.session; file = result.file; pending = {}; selected = lastSaved = null;
     workspace(); return true;
   }
@@ -217,22 +235,24 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
   api.onOpenFile?.(async ({ path }) => {
     if (ideEditing) return;
     try {
-      if (busy) { toast('실행 또는 정답 확인이 끝난 뒤 파일을 다시 열어 주세요.', 'error'); return; }
+      if (busy || runConsole?.running) { toast('실행 또는 정답 확인이 끝난 뒤 파일을 다시 열어 주세요.', 'error'); return; }
       await openInfo(await fileOp('inspect', { path }));
     } catch (error) { showError(error); }
   });
   api.onFileStatus?.(state => {
+    if (!session) return;
     if (state.saved) {
       lastSaved = new Date(state.at);
-      if (!Object.keys(pending).length) status(`저장됨 · ${lastSaved.toLocaleTimeString()}`);
+      status(Object.keys(pending).length ? '변경됨 · 자동 저장 대기' : `저장됨 · ${lastSaved.toLocaleTimeString()}`);
       return;
     }
-    status('저장 실패 · 복구 사본 확인', 'warn');
+    status(state.recovery ? '학습 파일 저장 실패 · 복구 사본에 저장됨' : '저장 실패 · 다시 저장해 주세요', state.recovery ? 'warn' : 'err');
     toast(state.recovery ? `학습 파일에 저장하지 못해 이 PC의 복구 사본에 저장했습니다. 파일 위치(USB 등)를 확인하세요.\n${state.error}` : state.error, 'error');
   });
   async function home() {
     if (session) await closeFile();
     session = file = null; pending = {}; selected = lastSaved = null;
+    resetLearningView();
     const layout = renderShell(), page = el('main', 'results-page start-page'); layout.append(page);
     const card = el('section', 'start-card learning-home view-enter'); page.append(card);
     const heading = el('header', 'start-heading');
@@ -272,7 +292,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       recentColumn.append(row);
     }
   }
-  function workspace({ highlightFiles = false, theoryAtEnd = false, feedbackPulse = null, checkDisplay = null } = {}) {
+  function workspace({ highlightFiles = false, theoryAtEnd = false, feedbackPulse = null, checkDisplay = null, focusProblem = false, resetReadingScroll = false } = {}) {
     const problems = session.workspace.lessons.flatMap(l => l.problems.map(p => ({ lesson: l, problem: p })));
     const active = problems.find(x => x.problem.id === selected && session.progress[x.problem.id].unlocked)
       || problems.find(x => x.problem.id === session.selectedProblem && session.progress[x.problem.id].unlocked)
@@ -281,7 +301,10 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     // Selecting another problem keeps the window frame. Rebuilding it fades the whole IDE in again.
     const reuse = !!ide?.element?.isConnected;
     const sidebarBody = reuse ? ide.view('explorer')?.parentElement : null;
-    const keptScroll = sidebarBody?.scrollTop || 0;
+    if (renderedProblem && ide?.settings.activeView === 'explorer') explorerScroll = sidebarBody?.scrollTop || 0;
+    if (reuse && renderedProblem) {
+      problemViews.set(renderedProblem, { view: ide.settings.activeView, panel: ide.settings.activePanelTab, scroll: scrollPane?.scrollTop || 0 });
+    }
     if (reuse) {
       releaseProblem();
       ide.element.classList.add('ide-instant');
@@ -317,6 +340,9 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       return;
     }
     selected = active.problem.id;
+    renderedProblem = selected;
+    const restoredView = problemViews.get(selected);
+    if (checkDisplay) checkDisplays.set(selected, checkDisplay);
     const problem = structuredClone(active.problem);
     const sourceEdits = session.sourceEdits?.[problem.id] || {};
     problem.files = problem.files.filter(f => !Object.hasOwn(sourceEdits, f.id) || sourceEdits[f.id] !== null).map(f => ({ ...f, path: Object.hasOwn(sourceEdits, f.id) ? sourceEdits[f.id] : f.path }));
@@ -337,10 +363,27 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     ide.setPanelAvailable('console', codeProblem);
     ide.setPanelAvailable('diagnostics', codeProblem);
     ide.setPanelAvailable('tests', !noLocalCheck);
+    if (restoredView?.view) ide.showView(restoredView.view, { restore: true });
+    if (restoredView?.panel) ide.showPanelTab(restoredView.panel, { restore: true });
     let refreshMenus = null;
     const canExecute = (checking, { readingComplete = false } = {}) => !disposed && !busy && !ideEditing && !runConsole?.running && !!session.progress[problemId]?.unlocked && !session.progress[problemId]?.currentPassed && (checking ? (!theory || readingComplete) && !noLocalCheck : codeProblem);
     const canStop = () => codeProblem && !!runConsole?.running;
     const canChangeProblem = () => !disposed && !busy && !ideEditing && !runConsole?.running;
+    // Keep the current answer immutable until an operation that can replace session state ends.
+    async function learningTransaction(task) {
+      if (!canChangeProblem()) return;
+      busy = true; refreshStudentCommands?.();
+      try { return await task(); }
+      finally { busy = false; refreshStudentCommands?.(); }
+    }
+    async function moveTo(target, { focusProblem = false } = {}) {
+      if (!canChangeProblem() || !target || !session.progress[target.id]?.unlocked) return;
+      await learningTransaction(async () => {
+        await flush();
+        selected = target.id;
+        workspace({ highlightFiles: true, focusProblem });
+      });
+    }
     const projectFiles = (session.projects?.[problemId]?.files || []).map(file => ({ ...file, id: `project:${file.path}`, readOnly: true }));
     for (const file of projectFiles) if (!problem.files.some(item => item.path === file.path)) problem.files.push(file);
     function record(kind, title, text) {
@@ -352,6 +395,11 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
 
     // --- explorer: lessons and problems as a file tree -----------------
     const explorer = ide.clearView('explorer');
+    // Record the list offset independently from the shared sidebar's other views.
+    const listViewport = explorer.parentElement;
+    if (!reuse) listViewport?.addEventListener('scroll', () => {
+      if (ide?.view('explorer')?.parentElement === listViewport && ide.settings.activeView === 'explorer') explorerScroll = listViewport.scrollTop || 0;
+    });
     const completed = problems.filter(({ problem }) => session.progress[problem.id].currentPassed).length;
     const progressCard = el('div', 'lesson-progress');
     const progressTrack = el('div', 'progress-track'), progressBar = el('div', 'progress-value');
@@ -371,9 +419,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         const state = session.progress[item.id];
         const attemptLimit = item.settings?.attemptLimit ?? lesson.settings?.attemptLimit ?? session.workspace.settings?.attemptLimit ?? 3;
         const tone = problemListStatus(state, attemptLimit, item.id === selected);
-        const button = action('', async () => {
-          if (!canChangeProblem() || !state.unlocked) return; await flush(); selected = item.id; workspace({ highlightFiles: true });
-        }, `nav-task ide-tree-indent${item.id === selected ? ' selected' : ''}${tone ? ` status-${tone}` : ''}`);
+        const button = action('', () => moveTo(item, { focusProblem: true }), `nav-task ide-tree-indent${item.id === selected ? ' selected' : ''}${tone ? ` status-${tone}` : ''}`);
         const format = problemFormat(item);
         const marker = el('span', `nav-index nav-task-format-${format.kind}${tone === 'done' ? ' passed' : tone ? ` ${tone}` : ''}`);
         marker.append(svgIcon(format.icon));
@@ -397,10 +443,12 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       }
     }
     explorer.append(tree);
-    if (reuse) {
-      if (sidebarBody) sidebarBody.scrollTop = keptScroll;
-      const currentProblem = [...tree.children].find(node => String(node.className || '').split(/\s+/).includes('selected'));
-      currentProblem?.focus?.({ preventScroll: true });
+    if (reuse && ide.settings.activeView === 'explorer') {
+      if (sidebarBody) sidebarBody.scrollTop = explorerScroll;
+      if (focusProblem) {
+        const currentProblem = [...tree.children].find(node => String(node.className || '').split(/\s+/).includes('selected'));
+        currentProblem?.focus?.({ preventScroll: true });
+      }
     }
     if (preview) explorer.append(el('p', 'notification', '학생 미리보기 · 실제 성적에 반영되지 않습니다.'));
 
@@ -477,11 +525,11 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       const panel = renderExternalIdePanel(properties, { problem, language: settings.language, disabled: preview,
         lastResult: lastIdeResult?.problemId === problemId ? lastIdeResult : null,
         open: async () => {
-          if (busy || ideEditing) return;
+          if (!canChangeProblem()) return;
           lastIdeResult = null;
           const overlay = showIdeEditing(root, ide.element, IDE_LABEL[settings.language]);
           ideEditing = overlay;
-          busy = true;
+          busy = true; refreshStudentCommands?.();
           let opened;
           try {
             await flush();
@@ -489,7 +537,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
             if (opened.editing) { overlay.opened(opened); return; }
             return opened;
           } finally {
-            if (!opened?.editing) { overlay.close(); ideEditing = null; busy = false; }
+            if (!opened?.editing) { overlay.close(); ideEditing = null; busy = false; refreshStudentCommands?.(); }
           }
         },
         ...(preview ? {} : { sync: () => api.invoke('student:project', { op: 'sync', problemId: problem.id }).then(acceptAvailability),
@@ -503,10 +551,11 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
             lastIdeResult = result;
             api.invoke('student:current').then(fresh => {
               session = fresh;
+              checkDisplays.delete(problemId);
               workspace();
               if (result.cleaned) toast('IDE 작업을 저장하고 임시 프로젝트 폴더를 정리했습니다.', 'success');
             }).catch(showError).finally(() => {
-              ideEditing?.close(); ideEditing = null; busy = false;
+              ideEditing?.close(); ideEditing = null; busy = false; refreshStudentCommands?.();
             });
           }) }) });
       stopProjectSync = panel.stopSync;
@@ -527,7 +576,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
 
     // R6: runtimes this lesson needs that this PC does not have yet (from the lesson file, else its problems).
     if (!preview) missingRuntimes(session).then(missing => {
-      if (!missing.length || !properties.isConnected) return;
+      if (disposed || !missing.length || !properties.isConnected) return;
       const card = el('section', 'test-card warning-card');
       card.append(el('h4', '', '실행 환경이 필요합니다'),
         el('p', 'small-muted', `이 수업을 실행하려면 ${missing.map(m => `${m.label}${m.version ? ` ${m.version}` : ''}`).join(', ')}이(가) 필요합니다${missing.some(m => m.version) ? '(버전은 선생님 PC 기준)' : ''}. 인터넷이 없으면 선생님께 실행 환경 팩(.ctpack)을 받아 [팩에서 설치]로 설치하세요.`),
@@ -545,8 +594,12 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     const testOutput = el('div', 'student-check-view');
     testOutput.setAttribute('aria-label', '정답 확인 결과');
     testView.append(testOutput);
-    if (checkDisplay) renderStudentCheck(testOutput, checkDisplay);
+    const savedCheckDisplay = checkDisplays.get(problemId);
+    if (savedCheckDisplay) renderStudentCheck(testOutput, savedCheckDisplay);
     else renderCheckMessage(testOutput, '정답 확인 결과가 여기에 표시됩니다.');
+    invalidateCheckDisplay = () => {
+      if (checkDisplays.delete(problemId)) renderCheckMessage(testOutput, '답안이 변경되었습니다. 다시 확인하면 새로운 결과를 볼 수 있습니다.');
+    };
     const diagnosticsView = ide.clearPanel('diagnostics');
     const diagnosticState = el('p', 'small-muted diagnostic-state');
     diagnosticState.setAttribute('role', 'status');
@@ -629,7 +682,12 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       refreshStudentCommands?.();
       ide.showPanelTab(checking ? 'tests' : 'console');
       const target = checking ? testOutput : output;
-      if (checking) renderCheckMessage(target, external ? '프로젝트를 빌드하고 테스트마다 DB를 초기화해 실행하는 중… (1분 이상 걸릴 수 있습니다)' : '정답 확인 중…', 'waiting');
+      if (checking) {
+        checkDisplays.delete(problemId);
+        renderCheckMessage(target, theory ? '읽기 완료를 저장하는 중…' : external
+          ? (usesDatabase(problem) ? '프로젝트를 빌드하고 DB 테스트를 실행하는 중…' : '프로젝트를 빌드하고 테스트를 실행하는 중…')
+          : `${checkLabel} 중…`, 'waiting');
+      }
       else target.textContent = '실행 중…';
       ide.setStatus('run', checking ? (theory ? '읽기 완료 저장 중…' : `${checkLabel} 중…`) : '실행 중…', { tone: 'info' });
       if (!checking) ide.setRunActive(true);
@@ -642,23 +700,26 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         if (response.practice) text = `연습 확인 · 제출용 점수와 진도는 그대로입니다.\n\n${text}`;
         const checkDisplay = checking ? { result: response.result, tests: problem.tests || [], language: settings.language,
           minimal: settings.feedback === 'minimal', practice: response.practice, title: problem.title } : null;
-        if (checking) renderStudentCheck(target, checkDisplay);
+        if (checking) { checkDisplays.set(problemId, checkDisplay); renderStudentCheck(target, checkDisplay); }
         else target.textContent = text;
         const compileText = (response.result.details || [response.result]).filter(d => d.stage === 'compile' && d.stderr).map(d => d.stderr).join('\n');
         if (compileText) diagnosticState.textContent = compileText;
         record(response.practice ? 'practice' : checking ? 'check' : 'run',
-          checking ? (response.result.passed ? '통과' : '미통과') : '프로그램 출력', text);
-        if (response.warning) toast(response.warning, 'error');
+          checking ? (response.result.infrastructure ? '채점 환경 오류' : response.result.requiredControls ? '필수 폼·컨트롤 검사 실패' : response.result.passed ? '통과' : '미통과') : '프로그램 출력', text);
+        if (response.warning) { status(response.warning, 'warn'); toast(response.warning, 'error'); }
         if (response.practice) {
-          ide.setStatus('run', '연습 확인 완료');
+          ide.setStatus('run', response.result.infrastructure ? '연습 확인 환경 오류 · 다시 시도해 주세요' : '연습 확인 완료', { tone: response.result.infrastructure ? 'err' : '' });
           setFeedback(null);
           if (!response.result.infrastructure) pulse(response.result.passed ? 'pass' : 'fail');
           return;
         }
-        await flush(); session = await api.invoke('student:current');
+        // Official checks already return the authoritative post-attempt session.
+        // Do not turn an accepted grade into a retryable error with another IPC read.
+        if (checking && response.session) session = response.session;
+        else { await flush(); session = await api.invoke('student:current'); }
         if (checking) {
           const checkedProblem = selected;
-          if (!session.progress[selected].currentPassed && !response.availability.remaining && settings.exhaustionAction === 'auto') {
+          if (!response.result.infrastructure && !response.result.requiredControls && !session.progress[selected].currentPassed && response.availability?.remaining === 0 && settings.exhaustionAction === 'auto') {
             const next = problems[problems.findIndex(x => x.problem.id === selected) + 1];
             if (next && session.progress[next.problem.id].unlocked) selected = next.problem.id;
           }
@@ -678,7 +739,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         const message = `처리하지 못했습니다: ${error?.message || String(error)}\n다시 시도해 주세요.`;
         if (checking) renderCheckMessage(target, message, 'error');
         else target.textContent = message;
-        ide.setStatus('run', '실행 실패 · 다시 시도해 주세요', { tone: 'err' });
+        ide.setStatus('run', `${checking ? '정답 확인' : '실행'} 실패 · 다시 시도해 주세요`, { tone: 'err' });
         throw error;
       } finally {
         if (!checking) ide.setRunActive(false);
@@ -701,16 +762,17 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         }
       } });
     async function applySourceChange(target, operation, name) {
-      if (busy || selected !== problemId || progress.currentPassed) throw new Error('현재 파일을 변경할 수 없습니다.');
-      busy = true;
+      if (!canChangeProblem() || selected !== problemId || progress.currentPassed) throw new Error('현재 파일을 변경할 수 없습니다.');
+      busy = true; refreshStudentCommands?.();
       try {
         await flush();
         const result = await api.invoke('student:source-file', { problemId, fileId: target.id, operation, name });
         session = result.session;
+        checkDisplays.delete(problemId);
         busy = false;
         workspace(); ide.showView('project');
         toast(result.warning || '파일 변경을 저장했습니다.', result.warning ? 'info' : 'success');
-      } finally { busy = false; }
+      } finally { busy = false; refreshStudentCommands?.(); }
     }
     let quizButton = null, quizAnswerHost = null;
     let passedBanner = null;
@@ -735,7 +797,9 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       state.setAttribute('role', 'status');
       pane.append(state);
       ide.editorArea.append(pane);
+      scrollPane = pane;
       if (theoryAtEnd) pane.scrollTop = pane.scrollHeight;
+      else if (restoredView && !resetReadingScroll) pane.scrollTop = restoredView.scroll;
       if (!progress.currentPassed) {
         const end = el('div', 'theory-end');
         end.setAttribute('aria-hidden', 'true');
@@ -761,7 +825,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       // 객관식·빈칸·단답형: keep the statement and answer together in the central scroll pane.
       // The answer is still saved and graded through the existing answer-file flow.
       // Nothing runs or compiles here: show the grading results instead of an empty console or diagnostics tab.
-      if (!noLocalCheck && ide.settings.activePanelTab !== 'tests') ide.showPanelTab('tests', { restore: true });
+      if (!restoredView && !noLocalCheck && ide.settings.activePanelTab !== 'tests') ide.showPanelTab('tests', { restore: true });
       project.append(el('p', 'small-muted', '중앙의 문제 설명 아래에 답을 입력하세요.'));
       const answerId = answerFileId(problem), pane = el('section', 'quiz-workbench');
       renderQuizStatement(pane, problem);
@@ -780,6 +844,8 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       answer.append(state);
       pane.append(answer);
       ide.editorArea.append(pane);
+      scrollPane = pane;
+      if (restoredView && !resetReadingScroll) pane.scrollTop = restoredView.scroll;
       quizCheck = manualCheck ? () => execute(true).catch(showError) : null;
     } else workbench = createCodeWorkbench(monaco, ide.editorArea, { problem, workspaceId, studentId: session.profile?.id || file?.profile?.id,
       language: settings.language, editable: false, shell: ide, dynamicTabs: true,
@@ -800,6 +866,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     }
     else if (quizAnswerHost) quizAnswerHost.prepend(resetButton);
     let overlay = null, lockedChildren = [];
+    let reviewNavigation = [];
     function setFeedback(mode) {
       workbench?.setStudentLocked(mode === 'checking' || mode === 'passed');
       checkButton.disabled = !!mode || noLocalCheck;
@@ -808,7 +875,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       resetButton.disabled = mode === 'checking';
       if (!feedbackHost) return;
       overlay?.remove(); overlay = null;
-      passedBanner?.remove(); passedBanner = null;
+      passedBanner?.remove(); passedBanner = null; reviewNavigation = [];
       for (const child of lockedChildren) child.inert = false;
       lockedChildren = [];
       feedbackHost.classList.add('student-feedback-host');
@@ -820,15 +887,12 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         label.prepend(svgIcon('checkCircle'));
         const index = problems.findIndex(x => x.problem.id === problemId);
         const next = problems[index + 1], prev = problems[index - 1];
-        const move = async target => {
-          if (!canChangeProblem() || !target || !session.progress[target.problem.id].unlocked) return;
-          await flush(); selected = target.problem.id; workspace({ highlightFiles: true });
-        };
         passedBanner.append(label, el('span', 'small-muted', '점수와 진도를 유지한 채 답안을 읽을 수 있습니다.'));
-        if (prev && session.progress[prev.problem.id].unlocked) passedBanner.append(action('이전 문제', () => move(prev), 'button subtle compact'));
-        if (next && session.progress[next.problem.id].unlocked) passedBanner.append(action('다음 문제', () => move(next), 'button green compact'));
-        else if (!next && !preview) passedBanner.append(action('제출 파일 만들기', () => submit.click(), 'button primary compact'));
-        passedBanner.append(action('정답 처리 해제 · 수정', () => reopen(false), 'button subtle compact'));
+        if (prev && session.progress[prev.problem.id].unlocked) reviewNavigation.push(action('이전 문제', () => moveTo(prev.problem), 'button subtle compact'));
+        if (next && session.progress[next.problem.id].unlocked) reviewNavigation.push(action('다음 문제', () => moveTo(next.problem), 'button green compact'));
+        else if (!next && !preview) reviewNavigation.push(action('제출 파일 만들기', () => submit.click(), 'button primary compact'));
+        reviewNavigation.push(action('정답 처리 해제 · 수정', () => reopen(false), 'button subtle compact'));
+        passedBanner.append(...reviewNavigation);
         feedbackHost.insertBefore(passedBanner, feedbackHost.children[0] || null);
         return;
       }
@@ -838,7 +902,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       const card = el('div', 'student-feedback-card');
       const mark = el('div', 'student-feedback-mark student-feedback-spinner');
       card.setAttribute('role', 'status');
-      card.append(mark, el('h2', '', '정답 확인 중…'), el('p', '', '채점이 끝나면 결과를 표시합니다.'));
+      card.append(mark, el('h2', '', '답안 확인 중…'), el('p', '', '확인이 끝나면 결과를 표시합니다. 잠시 답안 수정이 제한됩니다.'));
       overlay.append(card); feedbackHost.append(overlay);
     }
     function pulse(kind) {
@@ -859,7 +923,8 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         await flush({ checkpoint: true });
         const result = await api.invoke('student:reopen-problem', { problemId, reset });
         session = result.session;
-        workspace();
+        checkDisplays.delete(problemId);
+        workspace({ resetReadingScroll: reset });
         toast(result.warning || (reset ? '현재 문제를 초기화했습니다.' : '정답 처리를 해제했습니다.'), result.warning ? 'error' : 'success');
       } finally { busy = false; refreshStudentCommands?.(); }
     }
@@ -906,11 +971,12 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       ide.setStatus('attempts', '공식 채점');
     } else if (problem.deferredGrading) {
       attemptInfo.textContent = '추후 채점 · 소스 코드 제출';
-      checkNotice.textContent = '정답 확인 없이 코드를 작성하고 제출 파일을 만들어 주세요. 교사가 나중에 채점합니다.';
+      checkNotice.textContent = `정답 확인 없이 ${quiz ? '답안을' : '코드를'} 작성하고 제출 파일을 만들어 주세요. 교사가 나중에 채점합니다.`;
       workbench?.setCheckLabel('추후 채점');
       ide.setStatus('attempts', '추후 채점');
     } else if (theory) {
       attemptInfo.textContent = progress.currentPassed ? '읽기 완료' : '본문 끝에 도달하면 점수·진도에 반영됩니다.';
+      checkNotice.textContent = attemptInfo.textContent;
       ide.setStatus('attempts', null);
     } else refreshCheck = () => {
       const request = ++checkRequest;
@@ -934,39 +1000,58 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     // --- run view: submit and recovery ---------------------------------
     const runView = ide.clearView('run');
     const submit = action('제출 파일 만들기', async () => {
-      if (busy) return;
-      if (preview || runConsole?.running) return;
+      if (preview || !canChangeProblem()) return;
       busy = true; refreshStudentCommands?.();
       try {
         await flush();
         const summary = studentSubmissionSummary(session.workspace, session.progress);
-        const detail = [`전체 ${summary.total}문제 · 정답/읽기 완료 ${summary.passed} · 추후 채점 ${summary.deferred} · 미완료 ${summary.incomplete}`, '', ...summary.pending.map(item => `${item.status} · ${item.title}`), '', '현재 코드와 답안, 학습 진도 및 학생 정보가 제출 파일에 포함됩니다.', '파일을 만든 후 선생님께 직접 전달해야 합니다.'].join('\n');
-        if (!await confirmAction('제출 전 검토', '제출 파일 만들기', { detail, warning: summary.incomplete > 0 })) return;
+        const detail = formatStudentSubmissionReview(summary, { saveWarning: ['warn', 'err'].includes(saveState.tone) ? saveState.message : '' });
+        if (!await confirmAction('제출 전 검토', '제출 파일 만들기', { detail, warning: summary.incomplete > 0 || ['warn', 'err'].includes(saveState.tone) })) return;
         const result = await api.invoke('student:submit', { workspaceId: session.workspace.id });
-        if (result) toast('제출 파일을 만들었습니다. 선생님께 보내면 제출이 완료됩니다.', 'success');
+        if (result) {
+          if (typeof result.path === 'string' && result.path) lastSubmissionPath = result.path;
+          renderSavedSubmission();
+          toast(studentSubmissionSavedNotice, 'success');
+        }
       } finally { busy = false; refreshStudentCommands?.(); }
     }, 'button subtle submit-work', 'export');
-    const restoreAction = action('제출 파일에서 복원', async () => {
-      if (busy) return; await flush(); const restored = await api.invoke('student:restore'); if (restored) enter(restored);
-    }, 'button subtle full', 'import');
+    const savedSubmission = el('section', 'test-card student-saved-submission');
+    function renderSavedSubmission() {
+      clear(savedSubmission);
+      savedSubmission.hidden = !lastSubmissionPath;
+      if (!lastSubmissionPath) return;
+      savedSubmission.append(el('h4', '', '마지막으로 만든 제출 파일'), el('p', 'small-muted', studentSubmissionSavedNotice),
+        el('p', 'student-submission-path', lastSubmissionPath),
+        action('파일 경로 복사', async () => {
+          await api.invoke('clipboard:write-text', lastSubmissionPath);
+          toast('제출 파일 경로를 복사했습니다.', 'success');
+        }, 'button subtle full'));
+    }
+    renderSavedSubmission();
+    const restoreAction = action('제출 파일에서 복원', () => learningTransaction(async () => {
+      await flush(); const restored = await api.invoke('student:restore'); if (restored) enter(restored);
+    }), 'button subtle full', 'import');
     const historyAction = action('작업 기록(되돌리기 지점) 보기', async () => {
-      if (busy) return; await flush(); const history = await api.invoke('student:history'), list = el('section', 'result-cards');
+      if (!canChangeProblem()) return; await flush(); const history = await api.invoke('student:history'), list = el('section', 'result-cards');
+      if (disposed) return;
       clear(historyHost); historyHost.append(list);
       if (!history.length) list.append(el('p', 'small-muted', '아직 되돌리기 지점이 없습니다. 수업 업데이트·복원 전에 자동으로 만들어집니다.'));
       const reasons = { 'course-update': '수업 업데이트 전', 'result-restore': '제출 파일 복원 전', 'undo-restore': '되돌리기 전', 'resolve-conflict': '충돌 해결 전', 'legacy-progress-import': '이전 진도 가져오기 전' };
-      for (const snapshot of history) list.append(action(`${formatWhen(snapshot.createdAt)} · ${reasons[snapshot.reason] || snapshot.reason}`, async () => {
-        const restored = await api.invoke('student:undo-restore', { id: snapshot.id }); if (restored) { session = restored; workspace(); }
-      }, 'button subtle full'));
+      for (const snapshot of history) list.append(action(`${formatWhen(snapshot.createdAt)} · ${reasons[snapshot.reason] || snapshot.reason}`, () => learningTransaction(async () => {
+        await flush();
+        const restored = await api.invoke('student:undo-restore', { id: snapshot.id }); if (restored) { checkDisplays.clear(); session = restored; workspace(); }
+      }), 'button subtle full'));
     }, 'button subtle full', 'history');
-    const legacyAction = action('기존 진도 코드 이관', async () => {
-      if (busy) return; await flush(); const imported = await api.invoke('student:import-legacy-progress');
-      if (imported) { session = imported; workspace(); }
-    }, 'button subtle full', 'refresh');
+    const legacyAction = action('기존 진도 코드 이관', () => learningTransaction(async () => {
+      await flush(); const imported = await api.invoke('student:import-legacy-progress');
+      if (imported) { checkDisplays.clear(); session = imported; workspace(); }
+    }), 'button subtle full', 'refresh');
     const historyHost = el('div', 'stack-gap');
     if (!preview) {
       timeline = renderStudentTimeline(runView, () => api.invoke('student:timeline', { problemId }),
         { monaco, language: quiz ? null : settings.language });
       timeline.refresh();
+      runView.prepend(savedSubmission);
       const recovery = el('details', 'timeline-recovery');
       const recoveryActions = el('div', 'timeline-recovery-actions');
       recoveryActions.append(restoreAction, historyAction, legacyAction, historyHost);
@@ -975,7 +1060,18 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     }
     else runView.append(el('p', 'notification', '미리보기에서는 제출과 복원을 사용하지 않습니다.'));
     const learningActions = el('div', 'ide-toolbar student-learning-actions');
+    const problemIndex = problems.findIndex(x => x.problem.id === problemId);
+    const navigation = el('div', 'student-problem-navigation');
+    const previous = problems[problemIndex - 1]?.problem, next = problems[problemIndex + 1]?.problem;
+    const previousButton = action('이전', () => moveTo(previous), 'button subtle compact', 'left');
+    const nextButton = action('다음', () => moveTo(next), 'button subtle compact', 'right');
+    previousButton.setAttribute('aria-label', '이전 문제'); nextButton.setAttribute('aria-label', '다음 문제');
+    navigation.append(previousButton, el('span', 'small-muted', `${problemIndex + 1} / ${problems.length}`), nextButton);
+    if (!progress.currentPassed || theory) learningActions.append(navigation);
     if (!preview) learningActions.append(submit);
+    retrySaveButton = action('저장 다시 시도', saveNow, 'button subtle compact student-save-retry', 'warning');
+    retrySaveButton.hidden = true;
+    learningActions.append(retrySaveButton);
     const focusButton = action('집중 모드 전환', () => ide.toggleStudentFocus(), 'button subtle compact');
     const dockButton = action('설명 / AI 패널 전환', () => ide.toggleStudentDock(), 'button subtle compact');
     ide.bindStudentLayoutButtons(focusButton, dockButton);
@@ -985,31 +1081,30 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       const compare = el('section', 'answer-card conflict-card');
       compare.append(el('h3', '', `업데이트 충돌 · ${conflict.path}`), el('p', 'small-muted', '새 시작 코드'),
         el('pre', 'code-preview', conflict.incomingStarter), el('p', 'small-muted', '보존한 학생 코드'), el('pre', 'code-preview', conflict.studentCode));
-      for (const [useIncoming, label] of [[false, '내 코드 유지'], [true, '새 시작 코드 적용']]) compare.append(action(label, async () => {
-        if (busy) return; await flush(); session = await api.invoke('student:resolve-conflict', { fileId: conflict.fileId, useIncoming }); workspace();
-      }, 'button subtle'));
+      for (const [useIncoming, label] of [[false, '내 코드 유지'], [true, '새 시작 코드 적용']]) compare.append(action(label, () => learningTransaction(async () => {
+        await flush(); session = await api.invoke('student:resolve-conflict', { fileId: conflict.fileId, useIncoming }); checkDisplays.delete(problemId); workspace();
+      }), 'button subtle'));
       ide.view('properties').append(compare);
     }
 
     // --- menus and status ----------------------------------------------
     refreshMenus = () => ide.setMenus([
       { label: '파일', icon: 'file', items: [
-        { label: '코드 저장', icon: 'save', shortcutKey: 'save', shortcut: readIdeSettings().shortcuts.save, run: saveNow },
+        { label: '학습 파일 저장', icon: 'save', shortcutKey: 'save', shortcut: readIdeSettings().shortcuts.save, disabled: () => busy || !!ideEditing, run: saveNow },
         { label: '제출 파일 만들기', icon: 'export', run: () => submit.click(), disabled: () => preview || !canChangeProblem() },
         { separator: true },
-        { label: '수업 업데이트 (선생님의 새 파일)…', icon: 'import', disabled: preview, run: async () => {
-          if (!canChangeProblem()) return;
+        { label: '수업 업데이트 (선생님의 새 파일)…', icon: 'import', disabled: () => preview || !canChangeProblem(), run: () => learningTransaction(async () => {
           await flush(); finishLessonUpdate(await api.invoke('student:import'));
-        } },
-        { label: '학습 파일 사본 저장…', icon: 'save', disabled: preview, run: async () => { await flush(); const saved = await fileOp('save-copy'); if (saved) toast(`사본을 저장했습니다: ${saved}`, 'success'); } },
+        }) },
+        { label: '학습 파일 사본 저장…', icon: 'save', disabled: () => preview || !canChangeProblem(), run: () => learningTransaction(async () => { await flush(); const saved = await fileOp('save-copy'); if (saved) toast(`사본을 저장했습니다: ${saved}`, 'success'); }) },
         { separator: true },
-        { label: '비밀번호 변경…', icon: 'lock', disabled: preview, run: async () => { await flush(); const changed = await askChangePassword(api.invoke); if (changed) { file = changed; toast('비밀번호를 바꿨습니다.', 'success'); } } },
-        { label: file?.remembered ? '이 PC에 저장한 로그인 지우기' : '이 PC에 로그인 정보 저장', icon: 'key', disabled: preview || (!file?.remembered && !file?.canRemember), run: async () => {
-          file = await fileOp('remember-login', { remember: !file?.remembered });
+        { label: '비밀번호 변경…', icon: 'lock', disabled: () => preview || !canChangeProblem(), run: () => learningTransaction(async () => { await flush(); const changed = await askChangePassword(api.invoke); if (changed) { file = changed; toast('비밀번호를 바꿨습니다.', 'success'); } }) },
+        { label: file?.remembered ? '이 PC에 저장한 로그인 지우기' : '이 PC에 로그인 정보 저장', icon: 'key', disabled: () => preview || !canChangeProblem() || (!file?.remembered && !file?.canRemember), run: () => learningTransaction(async () => {
+          await flush(); file = await fileOp('remember-login', { remember: !file?.remembered });
           toast(file.remembered ? '이 PC에서는 다음부터 로그인 없이 엽니다.' : '이 PC에 저장한 로그인을 지웠습니다.', 'success'); workspace();
-        } },
+        }) },
         { separator: true },
-        { label: preview ? '미리보기 닫기' : '다른 수업 파일 열기 / 닫기', run: async () => { if (!canChangeProblem()) return; if (preview) window.close(); else await home(); } }
+        { label: preview ? '미리보기 닫기' : '다른 수업 파일 열기 / 닫기', disabled: () => !canChangeProblem(), run: () => learningTransaction(async () => { if (preview) window.close(); else await home(); }) }
       ] },
       ...(!theory ? [{ label: '실행', icon: 'play', items: [
         ...(codeProblem ? [{ label: '코드 실행', icon: 'play', disabled: () => !canExecute(false), shortcutKey: 'run', shortcut: shortcuts.run, run: () => execute(false) }] : []),
@@ -1043,14 +1138,22 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       if (quizButton) quizButton.disabled = !manualCheck || !canExecute(true);
       resetButton.disabled = resetToolButton.disabled = !canChangeProblem();
       submit.disabled = preview || !canChangeProblem();
+      if (retrySaveButton) retrySaveButton.disabled = busy || !!ideEditing;
+      for (const button of [restoreAction, historyAction, legacyAction]) button.disabled = !canChangeProblem();
+      previousButton.disabled = !canChangeProblem() || !previous || !session.progress[previous.id]?.unlocked;
+      nextButton.disabled = !canChangeProblem() || !next || !session.progress[next.id]?.unlocked;
+      for (const button of reviewNavigation) button.disabled = !canChangeProblem();
+      // changed() ignores edits during transactions: lock actual inputs as well as commands.
+      workbench?.setStudentLocked(busy || !!session.progress[problemId]?.currentPassed);
+      if (quizAnswerHost) quizAnswerHost.inert = busy;
       workbench?.setStudentCommandAvailability({ run: canExecute(false), check: manualCheck && canExecute(true), stop: canStop() });
       refreshMenus();
     };
     refreshStudentCommands();
     ide.setStatus('problem', `${active.lesson.title} · ${problem.title}`);
-    ide.setStatus('progress', progress.currentPassed ? '정답' : progress.needsCheck ? '재확인 필요' : '진행 중',
-      { tone: progress.currentPassed ? 'ok' : progress.needsCheck ? 'warn' : '', icon: progress.currentPassed ? 'check' : undefined });
-    ide.setStatus('save', lastSaved ? `저장됨 · ${lastSaved.toLocaleTimeString()}` : '자동 저장 켜짐', { side: 'right' });
+    ide.setStatus('progress', assessmentOnly ? '평가 · 교사 채점' : problem.deferredGrading ? '추후 채점' : progress.currentPassed ? (theory ? '읽기 완료' : '정답') : progress.needsCheck ? '재확인 필요' : '진행 중',
+      { tone: !noLocalCheck && progress.currentPassed ? 'ok' : !noLocalCheck && progress.needsCheck ? 'warn' : '', icon: !noLocalCheck && progress.currentPassed ? 'check' : undefined });
+    status(saveState.message, saveState.tone);
     if (session.selectedProblem !== selected) save().catch(showError);
   }
   studentRoots.set(root, beginLearning);

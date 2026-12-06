@@ -6,6 +6,8 @@ class Element extends EventTarget {
   append(...nodes) { for (const node of nodes) { node.parentElement = this; this.children.push(node); } }
   replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
   setAttribute(key, value) { this.attributes[key] = value; }
+  removeAttribute(key) { delete this.attributes[key]; }
+  get validity() { return { valid: this.type !== 'number' || (this.value !== '' && Number.isInteger(Number(this.value)) && Number(this.value) >= Number(this.min) && Number(this.value) <= Number(this.max)) }; }
   focus() { this.focused = true; }
   remove() { this.isConnected = false; if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(node => node !== this); }
   showModal() { this.open = true; }
@@ -52,6 +54,15 @@ test('앱 설정은 입력 검증·실시간 변경 통지·프로필별 초기�
   const click = async (dialog, label) => { dialog.find(node => node.tag === 'button' && node.textContent === label).dispatchEvent(new Event('click')); await tick(); };
   const input = (dialog, label) => dialog.find(node => node.tag === 'label' && node.all(child => child !== node && child.textContent === label).length).all(node => ['select', 'input'].includes(node.tag))[0];
   let dialog = openAppSettings(); await tick(); assert.equal(openAppSettings(), dialog); assert.equal(dialog.open, true);
+  const search = dialog.find(node => node.attributes['aria-label'] === '설정 검색');
+  search.value = '오프라인 팩'; search.dispatchEvent(new Event('input'));
+  assert.equal(dialog.find(node => node.tag === 'button' && node.textContent === '실행 환경').hidden, false);
+  assert.equal(dialog.find(node => node.tag === 'button' && node.textContent === '일반').hidden, true);
+  search.value = '검색결과없음'; search.dispatchEvent(new Event('input'));
+  assert.ok(dialog.find(node => node.textContent.includes('검색 결과가 없습니다')));
+  assert.equal(openAppSettings({ focus: 'appearance' }), dialog);
+  assert.equal(search.value, '');
+  assert.equal(dialog.find(node => node.attributes['aria-labelledby'] === 'settings-appearance').hidden, false);
   const languageTabs = dialog.find(node => node.attributes.role === 'tablist' && node.attributes['aria-label'] === '편집 언어');
   assert.ok(languageTabs);
   assert.deepEqual(languageTabs.children.map(tab => tab.textContent), ['Java', 'Python', 'C', 'C++', 'C#']);
@@ -61,6 +72,14 @@ test('앱 설정은 입력 검증·실시간 변경 통지·프로필별 초기�
   assert.equal(java.tabIndex, 0);
   assert.equal(python.tabIndex, -1);
   assert.equal(java.attributes['aria-controls'], panel.id);
+  const theme = dialog.find(node => node.attributes.role === 'radiogroup' && node.attributes['aria-label'] === '테마');
+  assert.equal(theme.children[0].tabIndex, 0);
+  assert.equal(theme.children[1].tabIndex, -1);
+  theme.children[0].dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'ArrowRight' }));
+  assert.equal(theme.children[1].focused, true);
+  assert.equal(theme.children[1].attributes['aria-checked'], 'true');
+  assert.ok(dialog.all(node => node.className === 'settings-font-preview').every(node => node.dataset.previewTheme === 'vs'));
+  assert.equal(document.documentElement.dataset.theme, undefined, '미리보기는 저장 전에 전체 앱 테마를 바꾸지 않는다');
   const uiSize = input(dialog, '화면 글자 크기');
   assert.equal(uiSize.value, 'normal');
   uiSize.value = 'large'; uiSize.dispatchEvent(new Event('change'));
@@ -83,7 +102,12 @@ test('앱 설정은 입력 검증·실시간 변경 통지·프로필별 초기�
   assert.equal(input(dialog, '이 언어 글꼴 크기').value, '17');
   input(dialog, '글꼴 크기').value = '99'; await click(dialog, '설정 저장'); assert.equal(dialog.open, true);
   assert.ok(dialog.find(node => node.textContent.includes('10~32'))); assert.equal(storage.size, 0);
-  input(dialog, '글꼴 크기').value = '20'; input(dialog, '코드 글꼴').value = 'consolas'; await click(dialog, '초록');
+  input(dialog, '글꼴 크기').value = '20';
+  input(dialog, '줄 간격').value = '0'; await click(dialog, '설정 저장'); assert.equal(dialog.open, true); assert.equal(input(dialog, '줄 간격').focused, true);
+  input(dialog, '줄 간격').value = '';
+  input(dialog, '제안 지연').value = ''; await click(dialog, '설정 저장'); assert.equal(dialog.open, true); assert.equal(input(dialog, '제안 지연').focused, true);
+  input(dialog, '제안 지연').value = '0';
+  input(dialog, '코드 글꼴').value = 'consolas'; await click(dialog, '초록');
   await click(dialog, '밝게'); assert.equal(dialog.find(node => node.textContent === '밝게').attributes['aria-checked'], 'true'); input(dialog, '자동완성 제안').checked = false; input(dialog, '앱 시작 화면').value = 'recent';
   await click(dialog, '설정 저장'); assert.equal(dialog.open, false); assert.equal(previous.focused, true);
   assert.equal(readIdeSettings().fontSize, 20); assert.equal(readIdeSettings().uiTextSize, 'large'); assert.equal(global.document.documentElement.dataset.uiTextSize, 'large'); assert.equal(changed.fontFamily, 'consolas'); assert.equal(changed.completion, false);
@@ -138,7 +162,72 @@ test('앱 설정은 입력 검증·실시간 변경 통지·프로필별 초기�
   dialog = openAppSettings(); dialog.dispatchEvent(new Event('cancel', { cancelable: true })); assert.equal(dialog.isConnected, false);
   // Unsaved edits ask before closing; declining keeps the dialog open.
   confirm = false; dialog = openAppSettings(); const size = input(dialog, '글꼴 크기'); size.value = '18'; size.dispatchEvent(new Event('input'));
+  const confirmationsBefore = requests.filter(request => request.channel === 'window:confirm').length;
   dialog.dispatchEvent(new Event('cancel', { cancelable: true })); assert.equal(dialog.isConnected, true);
+  dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+  await tick();
+  assert.equal(requests.filter(request => request.channel === 'window:confirm').length, confirmationsBefore + 1, '확인 응답 전 반복 요청은 한 번만 전달한다');
+  assert.equal(dialog.isConnected, true, '폐기 거절 후에도 설정 창을 유지한다');
   assert.ok(dialog.find(node => node.textContent === '저장하지 않은 변경 사항이 있습니다.'));
   confirm = true; dialog.dispatchEvent(new Event('cancel', { cancelable: true })); await tick(); assert.equal(dialog.isConnected, false); assert.equal(readIdeSettings().fontSize, 14);
+  assert.equal(requests.filter(request => request.channel === 'window:confirm').length, confirmationsBefore + 2, '확인 거절 후에는 새로 확인할 수 있다');
+});
+
+test('설정 검색은 한글·영문 복수 키워드와 빈 입력을 처리한다', async () => {
+  const { matchesSettingsSearch } = await import('../src/shared/app-settings.mjs');
+  assert.equal(matchesSettingsSearch('runtime', ' Java  오프라인 '), true);
+  assert.equal(matchesSettingsSearch('appearance', 'font 모션'), true);
+  assert.equal(matchesSettingsSearch('shortcuts', '오프라인'), false);
+  assert.equal(matchesSettingsSearch('general', ''), true);
+});
+
+test('첫 실행 마법사는 오프라인·미설치 환경에서 설치를 강제하지 않고 개인 설정을 저장한다', async t => {
+  const previous = { window: global.window, document: global.document, localStorage: global.localStorage, classtimeSettingsScope: global.classtimeSettingsScope };
+  t.after(() => Object.assign(global, previous));
+  const store = new Map(), calls = [];
+  let failOverview = true;
+  const body = new Element('body');
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag), body, documentElement: new Element('html'), activeElement: null, getElementById: () => body };
+  global.window = new EventTarget();
+  global.window.classTime = { invoke: async (channel, payload) => {
+    calls.push({ channel, payload });
+    if (channel === 'settings:wizard-needed') return true;
+    if (channel === 'toolchain:overview') {
+      if (failOverview) throw new Error('실행 환경 조회 실패');
+      return { languages: [{ label: 'Java', active: null, busy: false }, { label: 'Python', active: null, busy: false }] };
+    }
+    if (channel === 'settings:wizard-complete') return true;
+    throw new Error(channel);
+  } };
+  global.localStorage = { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) };
+  global.classtimeSettingsScope = 'teacher';
+  const { showFirstRunWizard, openStartupWizard } = await import('../src/shared/startup-wizard.mjs');
+  const { readIdeSettings } = await import('../src/shared/ide-settings.mjs');
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  const click = async (dialog, label) => { dialog.find(node => node.tag === 'button' && node.textContent === label).dispatchEvent(new Event('click')); await tick(); };
+  const completed = showFirstRunWizard('teacher'); await tick();
+  let dialog = body.find(node => node.tag === 'dialog');
+  await click(dialog, '다음');
+  const field = dialog.find(node => node.tag === 'label' && node.children.some(child => child.textContent === '화면 글자 크기'));
+  field.children[1].value = 'large'; field.children[1].dispatchEvent(new Event('change'));
+  await click(dialog, '다음');
+  assert.ok(dialog.find(node => node.textContent.includes('실행 환경 상태를 확인하지 못했습니다.')));
+  failOverview = false;
+  await click(dialog, '실행 환경 다시 확인');
+  assert.ok(dialog.find(node => node.textContent === '현재 사용 가능한 환경: 0/2'));
+  assert.equal(dialog.find(node => node.textContent === '실행 환경 다시 확인').hidden, true);
+  assert.ok(dialog.find(node => node.textContent === 'Java: 준비 필요'));
+  assert.ok(dialog.find(node => node.textContent.includes('.ctpack')));
+  await click(dialog, '다음');
+  assert.ok(dialog.find(node => node.textContent.includes('새 워크스페이스')));
+  await click(dialog, '설정 저장 및 시작'); await completed;
+  assert.equal(readIdeSettings().uiTextSize, 'large');
+  assert.equal(calls.filter(call => call.channel === 'settings:wizard-complete').length, 1);
+  assert.equal(calls.some(call => call.channel === 'toolchain:install'), false);
+  const existing = openStartupWizard('student'); dialog = body.find(node => node.tag === 'dialog');
+  await click(dialog, '다음');
+  const saved = dialog.find(node => node.tag === 'label' && node.children.some(child => child.textContent === '화면 글자 크기'));
+  assert.equal(saved.children[1].value, 'large');
+  await click(dialog, '닫기'); await existing;
+  assert.equal(readIdeSettings().uiTextSize, 'large');
 });

@@ -818,3 +818,125 @@ test('Python 모듈 별칭과 패키지 상대 import를 따라가고 다른 언
   const fake = { path: 'notes.txt', content: 'class Helper {}' };
   assert.deepEqual(createSourceDefinitionLookup('java')([java, fake], java, java.content.indexOf('Helper') + 1), []);
 });
+
+
+test('workbench supports a minimal editor adapter without getModel', async t => {
+  dom(t);
+  const { createCodeWorkbench } = await import('../src/shared/code-workbench.mjs');
+  const monaco = monacoStub(), create = monaco.editor.create;
+  monaco.editor.create = (...args) => {
+    const editor = create(...args);
+    delete editor.getModel;
+    return editor;
+  };
+  const workbench = createCodeWorkbench(monaco, new Element('div'), {
+    problem: { id: 'minimal-editor', files: [{ id: 'main', path: 'Main.java', content: 'class Main {}' }] }
+  });
+  t.after(() => workbench.dispose());
+  assert.equal(workbench.activeFile(), 'Main.java');
+});
+
+
+test('restored tabs follow persisted tab order when selected file no longer exists', async t => {
+  const { store } = dom(t);
+  const { createCodeWorkbench } = await import('../src/shared/code-workbench.mjs');
+  const { editorStateKey } = await import('../src/shared/editor-state.mjs');
+  const problem = { id: 'reopen-order', files: [
+    { id: 'a', path: 'A.java', content: 'class A {}' },
+    { id: 'b', path: 'B.java', content: 'class B {}' }
+  ] };
+  store.set(editorStateKey('ws', problem.id), JSON.stringify({ selectedFileId: 'deleted', openFileIds: ['b', 'a'], files: {} }));
+  const workbench = createCodeWorkbench(monacoStub(), new Element('div'), { problem, workspaceId: 'ws', dynamicTabs: true });
+  t.after(() => workbench.dispose());
+  assert.equal(workbench.activeFile(), 'B.java');
+});
+
+
+test('workbench commands follow toolbar availability, preserve locks and ignore IME composition', async t => {
+  dom(t);
+  const { createCodeWorkbench } = await import('../src/shared/code-workbench.mjs');
+  const monaco = monacoStub(), create = monaco.editor.create, actions = new Map();
+  let editorHost;
+  monaco.editor.create = (...args) => {
+    editorHost = args[0];
+    const editor = create(...args);
+    editor.addAction = action => { actions.set(action.id, action); return { dispose() {} }; };
+    return editor;
+  };
+  const host = new Element('div'), calls = [];
+  const files = [{ id: 'main', path: 'Main.java', content: 'class Main {}', readOnly: true }];
+  const workbench = createCodeWorkbench(monaco, host, { problem: { id: 'commands', files }, editable: false,
+    onRun: () => calls.push('run'), onCheck: () => calls.push('check') });
+  t.after(() => workbench.dispose());
+  const run = actions.get('classtime-run'), check = actions.get('classtime-check');
+  workbench.setStudentCommandAvailability({ run: false, check: true, stop: false });
+  await run.run(); await check.run(); assert.deepEqual(calls, ['check']);
+  workbench.setStudentLocked(true);
+  workbench.setStudentCommandAvailability({ run: true, check: true, stop: false });
+  await run.run(); await check.run(); assert.deepEqual(calls, ['check']);
+  workbench.setStudentLocked(false);
+  assert.equal(workbench.editor.options.readOnly, true);
+  await run.run(); assert.deepEqual(calls, ['check', 'run']);
+  editorHost.dispatchEvent(new Event('compositionstart'));
+  await run.run(); assert.deepEqual(calls, ['check', 'run']);
+  editorHost.dispatchEvent(new Event('compositionend'));
+  await run.run(); assert.deepEqual(calls, ['check', 'run', 'run']);
+});
+
+
+test('unchanged source selection reuses diagnostics and edits invalidate the cache', async t => {
+  dom(t);
+  const { createCodeWorkbench } = await import('../src/shared/code-workbench.mjs');
+  const monaco = monacoStub();
+  const files = [{ id: 'a', path: 'Main.java', content: 'class Main {}' }, { id: 'b', path: 'Helper.java', content: 'class Helper {}' }];
+  const bench = createCodeWorkbench(monaco, new Element('div'), { problem: { id: 'diagnostic-cache', files } });
+  t.after(() => bench.dispose());
+  const count = () => monaco.markers.filter(m => m.owner === 'classtime-syntax').length;
+  assert.equal(count(), 1);
+  bench.selectFile(files[1]); bench.selectFile(files[0]); bench.selectFile(files[0]);
+  assert.equal(count(), 2);
+  bench.setFileContent('a', 'class Main {');
+  assert.equal(count(), 3);
+  assert.ok(monaco.markers.filter(m => m.owner === 'classtime-syntax').at(-1).values.length);
+  bench.selectFile(files[1]); bench.selectFile(files[0]);
+  assert.equal(count(), 3);
+});
+
+
+test('C++ projects include .h header definitions without changing C project mode', async () => {
+  const { createSourceDefinitionLookup, projectSourceLanguage } = await import('../src/shared/source-definitions.mjs');
+  assert.equal(projectSourceLanguage('lib/Point.h', 'cpp'), 'cpp');
+  assert.equal(projectSourceLanguage('lib/Point.h', 'c'), 'c');
+  const header = { path: 'lib/Point.h', content: 'struct Point { int x; };' };
+  const main = { path: 'main.cpp', content: 'int main() { Point p; return p.x; }' };
+  const result = createSourceDefinitionLookup('cpp')([main, header], main, main.content.lastIndexOf('x'));
+  assert.ok(result.some(link => link.file === header && link.offset === header.content.indexOf('x')));
+});
+
+
+test('compiler status separates errors and warnings and resolves the longest matching source path', async t => {
+  dom(t);
+  const { createCodeWorkbench } = await import('../src/shared/code-workbench.mjs');
+  const monaco = monacoStub(), statuses = [];
+  const files = [{ id: 'root', path: 'Main.java', content: 'class Main {}' },
+    { id: 'nested', path: 'pkg/Main.java', content: 'package pkg; class Main {}' }];
+  const bench = createCodeWorkbench(monaco, new Element('div'), {
+    problem: { id: 'compiler-status', files }, shell: { setStatus: (...args) => statuses.push(args) }
+  });
+  t.after(() => bench.dispose());
+  bench.selectFile(files[1]); const nestedModel = bench.editor.getModel();
+  const count = bench.setDiagnostics({ stage: 'compile', stderr: 'Z:\\pkg\\Main.java:1: warning: example' });
+  assert.equal(count, 1);
+  const last = statuses.filter(item => item[0] === 'diagnostics').at(-1);
+  assert.equal(last[1], '경고 1개'); assert.equal(last[2].tone, 'warn');
+  assert.equal(monaco.markers.filter(m => m.owner === 'classtime-compiler' && m.model === nestedModel).at(-1).values.length, 1);
+  assert.equal(bench.showDiagnostics([
+    { file: 'pkg/Main.java', line: 1, column: 4, severity: 'error', message: 'error' },
+    { file: 'Main.java', line: 1, severity: 'warning', message: 'warning' },
+    { file: 'Main.java', line: 0, severity: 'error', message: 'invalid position' },
+    { file: 'missing.java', line: 1, severity: 'error', message: 'unknown' }
+  ]), 1);
+  assert.equal(statuses.filter(item => item[0] === 'diagnostics').at(-1)[1], '오류 1개 · 경고 1개');
+  bench.showDiagnostics([]);
+  assert.equal(statuses.filter(item => item[0] === 'diagnostics').at(-1)[1], '오류 없음');
+});
