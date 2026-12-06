@@ -125,14 +125,24 @@ test('recovery journal retains uncertain sessions and clears successful cleanup 
   assert.equal(Object.hasOwn(records[0], 'token'), false);
 });
 
-test('real DB session isolation: independent data, simultaneous reset and normal cleanup', { skip: process.platform !== 'win32', timeout: 300_000 }, async t => {
+const integrationEngine = process.env.CLASSTIME_DB_TEST_ENGINE;
+const strictIntegration = !!integrationEngine;
+test('real DB session isolation: independent data, simultaneous reset and normal cleanup', { skip: process.platform !== 'win32' && integrationEngine !== 'mysql', timeout: 300_000 }, async t => {
   const { createDbClient } = require('../core/db/connection.cjs');
   const { inspectSchema, databaseExists } = require('../core/db/provision.cjs');
-  const client = createDbClient({ connections: { mssql: { integrated: true } } });
-  for (const engine of ['mysql', 'mssql']) {
+  if (strictIntegration && !['mysql','mssql'].includes(integrationEngine)) throw new Error('Unknown integration DB engine');
+  // The production app remains Windows-only. Linux CI exercises the same MySQL CLI transport explicitly.
+  const client = createDbClient({
+    ...(integrationEngine === 'mysql' ? { platform: 'win32', locateMysql: async () => process.env.CLASSTIME_DB_TEST_MYSQL_CLIENT || 'mysql' } : {}),
+    connections: {
+      mssql: { integrated: true, ...(process.env.CLASSTIME_DB_TEST_MSSQL_SERVER ? { server: process.env.CLASSTIME_DB_TEST_MSSQL_SERVER } : {}) },
+      ...(integrationEngine === 'mysql' ? { mysql: { host: '127.0.0.1', port: Number(process.env.CLASSTIME_DB_TEST_PORT || 3306), user: 'root', password: process.env.CLASSTIME_DB_TEST_PASSWORD } } : {})
+    }
+  });
+  for (const engine of strictIntegration ? [integrationEngine] : ['mysql', 'mssql']) {
     await t.test(engine, async sub => {
       const probe = await client.query(engine, { sql: 'SELECT 1' }).catch(() => ({ ok: false }));
-      if (!probe.ok) { sub.skip('실제 DB 서버 연결 환경 없음'); return; }
+      if (!probe.ok) { if (strictIntegration) assert.fail('Required integration DB connection failed: ' + engine); sub.skip('실제 DB 서버 연결 환경 없음'); return; }
       const schema = 'CREATE TABLE t (id INT NOT NULL PRIMARY KEY)';
       const inspected = await inspectSchema(client, { engine, schema });
       assert.equal(inspected.ok, true, JSON.stringify(inspected));
