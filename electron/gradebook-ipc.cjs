@@ -157,11 +157,13 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
           try { authority = store.deployment(imported.manifest.metadata.distributionId, imported.manifest.metadata.distributionHash)?.workspace; }
           finally { store.close(); }
           const requiresIdentityConfirmation = !!authority?.lessons.some(lesson => lesson.problems.some(problem => problem.assessmentMode === 'assessment'));
-          const added = withBook(filename, book => book.add(imported, workspaceId, { requiresIdentityConfirmation })); results.push(added);
+          const added = withBook(filename, book => book.add(imported, workspaceId, { requiresIdentityConfirmation }));
           if (!added.duplicate) {
             queue = queue.catch(() => {}).then(() => verify(filename, added.id));
-            await queue;
+            try { const verified = await queue; added.verificationStatus = verified.status; }
+            catch (error) { added.verificationStatus = 'pending-verification'; added.verificationError = error.message; }
           }
+          results.push(added);
         } catch (error) { results.push({ filename: selected, error: error.message }); }
         if (event.sender && !event.sender.isDestroyed()) event.sender.send('teacher:verification', { completed: results.length, total: Math.min(paths.length, 300) });
       }

@@ -183,6 +183,9 @@ test('학생 미리보기: 퀴즈는 실행 없이 채점되고 기본 피드백
     registerPreviewHandlers({ handle: (name, handler) => handlers.set(name, handler) }, { getFilename: () => filename }, () => ({}), () => ({ webContents: { id: 7 }, on() {} }));
     await handlers.get('workspace:preview')({ sender: { getOwnerBrowserWindow: () => null } }, { problemId: 'choice1' });
     const event = { sender: { id: 7 } };
+    const preview = handlers.get('preview:current')(event);
+    assert.equal(problemOf(preview.workspace,'choice1').quiz.sealed,true);
+    assert.doesNotMatch(JSON.stringify(preview.workspace), /"correct"|"answers"|System\.out\.println/);
     handlers.get('preview:save')(event, { codes: { 'answer.choice1': answer(['a']), 'answer.blank1': answer(['0', 'x']) } });
     const choice = await handlers.get('preview:check')(event, { problemId: 'choice1' });
     assert.equal(choice.result.passed, true);

@@ -51,3 +51,12 @@ test('비공개 플래그가 포함된 배포 파일을 읽을 때 거부한다'
   const encoded=await encodePackage('classtime.distribution',[{path:'workspace/workspace.json',data:JSON.stringify(authority)},{path:'source/f.java',data:'starter'}],{workspaceId:authority.id,contentVersion:1});
   await assert.rejects(readDistribution(encoded.buffer),/비공개/);
 });
+
+test('모든 공개 경로가 교사 메모·완성 코드·비공개 테스트를 같은 정책으로 제거한다',()=>{
+ const {projectPublicProblem,assertPublicProblem}=require('../core/assessment-policy.cjs');
+ const original=fixture('assignment').lessons[0].problems[0];
+ const projected=projectPublicProblem(structuredClone(original));
+ assert.doesNotThrow(()=>assertPublicProblem(projected));
+ for(const secret of ['HIDDEN_INPUT','HIDDEN_OUTPUT','TEACHER_SECRET','REFERENCE_SECRET']) assert.ok(!JSON.stringify(projected).includes(secret));
+ assert.equal(original.tests.length,2);
+});

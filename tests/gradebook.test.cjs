@@ -284,3 +284,22 @@ test('공식 DB 채점의 서버 지문 불일치는 실행 전에 차단하고 
   const match=await verifySubmission({...imported,id:'db-match'},authority,{...options,databaseFor:()=>db('8.4'),judgeExternal:async()=>({available:true,passed:true,score:20,runtime:{language:'java',version:'21'}})});
   assert.equal(match.score,20);assert.equal(match.runtime.environments[0].databaseFingerprint,expected.fingerprint);
 });
+
+test('취소·시스템 오류·비정상 점수는 0점 또는 확정 점수가 되지 않는다',async()=>{
+  const {authority,imported}=fixture();
+  const cases=[
+    {available:true,score:0,passed:false,details:[{canceled:true}]},
+    {available:true,score:20,passed:true,infrastructure:true,error:'system'},
+    {available:true,score:20,passed:true,details:[{error:'system'}]},
+    {available:true,score:NaN},{available:true,score:21},{available:true,score:-1},{available:true,score:null}
+  ];
+  for(const result of cases){
+    const verified=await verifySubmission({...imported,id:'bad'},authority,{judge:async()=>result});
+    assert.equal(verified.status,'unavailable');assert.equal(verified.score,null);assert.equal(verified.problems[0].state,'error');
+  }
+  const controller=new AbortController();controller.abort();
+  const canceled=await verifySubmission({...imported,id:'aborted'},authority,{signal:controller.signal,judge:async()=>assert.fail('취소 후 실행 금지')});
+  assert.equal(canceled.status,'unavailable');assert.equal(canceled.score,null);
+  const wrong=await verifySubmission({...imported,id:'wrong'},authority,{judge:async()=>({available:true,score:0,passed:false,details:[{timedOut:true}]})});
+  assert.equal(wrong.status,'verified');assert.equal(wrong.score,0);
+});

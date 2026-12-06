@@ -1,7 +1,7 @@
 'use strict';
 const { encodePackage, decodePackage } = require('./package-engine.cjs');
 const { normalizeWorkspace } = require('./workspace.cjs');
-const { projectAssessment, assertPublicAssessment } = require('./assessment-policy.cjs');
+const { projectPublicProblem, assertPublicProblem } = require('./assessment-policy.cjs');
 const { profile, newSession, updateCodes, sources, solutionFiles, updateSession, validateSourceEdits } = require('./learning.cjs');
 const { checkSnapshot } = require('./external-ide/project-sync.cjs');
 const { sourceHash } = require('./java-engine.cjs');
@@ -15,10 +15,10 @@ async function createSubmission(session, signer = null) {
   assert(!signer || signer.id === session.profile.id, '제출 학생과 서명 키가 맞지 않습니다.');
   const workspace = structuredClone(session.workspace), missingLibraries = workspace.libraries.map(({ id, name, sha256, purpose }) => ({ id, name, sha256, purpose }));
   workspace.libraries = [];
-  for (const lesson of workspace.lessons) for (const problem of lesson.problems) { problem.libraryIds = []; problem.teacherNotes = ''; delete problem.referenceCode; projectAssessment(problem); }
+  for (const lesson of workspace.lessons) for (const problem of lesson.problems) { problem.libraryIds = []; projectPublicProblem(problem); }
   const archived = structuredClone(session.archived || []);
   for (const item of archived) if (item.problem) {
-    item.problem.teacherNotes = ''; delete item.problem.referenceCode; projectAssessment(item.problem);
+    projectPublicProblem(item.problem);
   }
   const entries = [{ path: 'profile.json', data: JSON.stringify(session.profile) },
     { path: 'progress.json', data: JSON.stringify({ schemaVersion: 1, workspace, progress: session.progress, conflicts: session.conflicts, archived, sourceEdits: session.sourceEdits || {}, missingLibraries }) }];
@@ -44,8 +44,7 @@ async function readSubmission(buffer) {
   const distribution = { id: decoded.manifest.metadata.distributionId, contentHash: decoded.manifest.metadata.distributionHash, metadata: { workspaceId: workspace.id, contentVersion: decoded.manifest.metadata.contentVersion } };
   const session = newSession(student, workspace, distribution), expected = new Set(['profile.json', 'progress.json']);
   for (const lesson of workspace.lessons) for (const problem of lesson.problems) {
-    assert(!problem.teacherNotes && !problem.referenceCode, '제출의 교사 전용 데이터 오류');
-    assertPublicAssessment(problem);
+    assertPublicProblem(problem);
     for (const file of problemFiles(problem)) {
       const key = `submission/${problem.id}/${file.id}.java`; expected.add(key);
       const data = decoded.entries.get(key); assert(data && data.length <= 600000, '제출 소스 누락/크기 오류');
@@ -77,6 +76,8 @@ async function readSubmission(buffer) {
   assert(decoded.entries.size === expected.size && [...decoded.entries.keys()].every(key => expected.has(key)), '예상하지 못한 제출 파일');
   session.missingLibraries = saved.missingLibraries;
   session.archived = Array.isArray(saved.archived) ? saved.archived : [];
+  // Older files may contain an archived teacher problem from a preview; never re-expose its private fields.
+  for (const item of session.archived) if (item?.problem) projectPublicProblem(item.problem);
   session.conflicts = Array.isArray(saved.conflicts) ? saved.conflicts : [];
   return { session, manifest: decoded.manifest, signer: checkSignature(decoded.manifest, student) };
 }

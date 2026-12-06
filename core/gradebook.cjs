@@ -260,13 +260,21 @@ class Gradebook {
       if (verification.requiresIdentityConfirmation && !submission.manifest.requiresIdentityConfirmation) {
         this.db.prepare('UPDATE submissions SET manifest = ? WHERE id = ?').run(JSON.stringify({...submission.manifest,requiresIdentityConfirmation:true}),submissionId);
       }
-      if (verification.status === 'verified' && Number.isFinite(verification.score)) {
+      if (verification.status === 'verified' && Number.isFinite(verification.score) && verification.score >= 0) {
         this.db.prepare('UPDATE submissions SET score = ?, status = ? WHERE id = ?').run(verification.score, 'verified', submissionId);
       } else this.db.prepare('UPDATE submissions SET status = ? WHERE id = ?').run(verification.status, submissionId);
       this.db.exec('COMMIT');
     } catch (error) { rollback(this.db); throw error; }
   }
   history(submissionId) { return this.db.prepare('SELECT document, created_at AS createdAt FROM verifications WHERE submission_id = ? ORDER BY rowid DESC').all(submissionId).map(r => ({ ...JSON.parse(r.document), createdAt: r.createdAt })); }
+}
+// Infrastructure and cancellation must never be counted as a student's wrong answer.
+function confirmedJudgeScore(result, maxScore, signal) {
+  if (signal?.aborted || result?.canceled || result?.details?.some(d=>d.canceled)) throw new Error('공식 채점이 취소되었습니다. 다시 채점하세요.');
+  if (result?.infrastructure || result?.details?.some(d=>d.error)) throw new Error(result?.error || result.details?.find(d=>d.error)?.error || '채점 시스템 오류');
+  if (!result?.available) return null;
+  if (!Number.isFinite(result.score) || result.score < 0 || result.score > maxScore) throw new Error('채점 결과의 점수가 유효 범위를 벗어났습니다.');
+  return result.score;
 }
 // External-IDE problems (C5) need a grader for real projects and, for DB problems, the problem
 // database on this PC: judgeExternal(options) and databaseFor(problem) → { engine, reset, check } | null.
@@ -291,6 +299,7 @@ async function verifySubmission(submission, authority, { toolchains = {}, signal
     const external = !!problem.externalIde?.enabled, snapshot = submission.session.projects?.[problem.id];
     const hashed = external && snapshot ? [...files, ...snapshot.files.map(f => ({ id: `project:${f.path}`, path: f.path, content: f.content, readOnly: false }))] : files;
     const record = { problemId: problem.id, gradingVersion: problem.gradingVersion, sourceHash: sourceHash(hashed), score: null, maxScore: Number(problem.points) || 0 };
+    if (signal?.aborted) { record.state = 'error'; record.error = '공식 채점이 취소되었습니다. 다시 채점하세요.'; verification.problems.push(record); continue; }
     if (!isQuiz(problem) && problem.deferredGrading && (!currentCriteria || !problem.tests.length)) {
       record.state = 'deferred'; record.error = '소스 수집 완료 · 추후 채점 대기'; verification.problems.push(record); continue;
     }
@@ -302,8 +311,9 @@ async function verifySubmission(submission, authority, { toolchains = {}, signal
     if (isQuiz(problem) && !error) {
       // Objective / fill-in / short answer: graded against the teacher's plaintext answers, no runtime.
       record.result = gradeQuiz(problem, files[0].content, policy);
-      record.score = record.result.available ? record.result.score : null;
-      if (record.score === null) record.error = record.result.error;
+      try { record.score = confirmedJudgeScore(record.result, record.maxScore, signal); }
+      catch (failure) { record.error = failure.message; }
+      if (record.score === null) record.error ||= record.result.error || '정답 채점 결과를 확인할 수 없습니다.';
     } else if (error || (!external && !supportsGrading(policy.language)) || (external && !judgeExternal)) record.error = error || '해당 언어의 공식 검증은 지원하지 않습니다.';
     else {
       let base = { problem, files, libraries: authority.libraries.filter(l => problem.libraryIds.includes(l.id)), settings: policy, toolchains, signal };
@@ -349,7 +359,7 @@ async function verifySubmission(submission, authority, { toolchains = {}, signal
         } else if (expectedEnvironment?.status === 'recorded') throw new Error('교사 배포 실행 환경 지문을 검증할 수 없습니다.');
         // The official score re-runs every test in the teacher's authoritative problem.
         if (problem.tests.length) record.result = await grade({ ...base, tests: problem.tests });
-        record.score = record.result?.available ? record.result.score : null;
+        record.score = confirmedJudgeScore(record.result, record.maxScore, signal);
         if (record.environmentEvidence?.fingerprint && captureEnvironment && Number.isFinite(record.score)) {
           const after = await captureEnvironment({workspace:authority,lesson,problem,settings:policy,toolchains:base.toolchains,files:external?base.files:null,cache:environmentCache});
           if (after.fingerprint !== record.environmentEvidence.fingerprint) throw new Error('채점 중 실행 환경 또는 라이브러리가 변경되었습니다.');

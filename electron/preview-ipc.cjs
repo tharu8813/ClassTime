@@ -3,7 +3,7 @@ const { openWorkspace } = require('../core/workspace-store.cjs');
 const { changeSourceFile, reopenProblem, newSession, updateCodes, locate, sources, beginAttempt, finishAttempt, availability, checkMode, feedback } = require('../core/learning.cjs');
 const { supportsGrading } = require('../core/runtime/judge.cjs');
 const { isQuiz } = require('../core/quiz.cjs');
-const { projectAssessment, noLocalCheck } = require('../core/assessment-policy.cjs');
+const { projectPublicProblem, noLocalCheck } = require('../core/assessment-policy.cjs');
 const { executeLearningProblem } = require('../core/runtime/problem-execution.cjs');
 function registerPreviewHandlers(ipcMain, workspaceApi, getToolchains, createWindow) {
   const previews = new Map();
@@ -11,9 +11,7 @@ function registerPreviewHandlers(ipcMain, workspaceApi, getToolchains, createWin
   ipcMain.handle('workspace:preview', async (event, p) => {
     const workspace = openWorkspace(workspaceApi.getFilename()).workspace;
     for (const lesson of workspace.lessons) for (const problem of lesson.problems) {
-      problem.teacherNotes = '';
-      delete problem.referenceCode;
-      projectAssessment(problem);
+      projectPublicProblem(problem);
     }
     const session = newSession({ id: 'preview', name: '학생 미리보기', className: '미리보기', number: '0' }, workspace,
       { id: 'preview', contentHash: '0'.repeat(64), metadata: { workspaceId: workspace.id, contentVersion: 1 } });

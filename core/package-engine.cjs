@@ -6,8 +6,7 @@ const { createHash, randomUUID } = require('node:crypto');
 const { gunzipSync } = require('node:zlib');
 const tar = require('tar');
 const { normalizeWorkspace, validSourcePath } = require('./workspace.cjs');
-const { isQuiz, sealQuiz } = require('./quiz.cjs');
-const { assessmentIssue, projectAssessment, assertPublicAssessment } = require('./assessment-policy.cjs');
+const { assessmentIssue, projectPublicProblem, assertPublicProblem } = require('./assessment-policy.cjs');
 
 const LIMITS = Object.freeze({ compressed: 25_000_000, expanded: 100_000_000, entries: 5000, file: 10_000_000 });
 const sha = value => createHash('sha256').update(value).digest('hex');
@@ -94,13 +93,9 @@ async function createDistribution(raw, contentVersion = 1, { requiredToolchains 
   assert(Number.isSafeInteger(contentVersion) && contentVersion > 0, '배포 콘텐츠 버전 오류');
   const publicWorkspace = structuredClone(workspace);
   for (const lesson of publicWorkspace.lessons) for (const problem of lesson.problems) {
-    problem.teacherNotes = '';
-    delete problem.referenceCode;
     const issue = assessmentIssue(problem);
     assert(!issue, issue);
-    projectAssessment(problem);
-    // Quiz answers travel only as salted hashes (docs/FILE_FORMAT.md "문제 형식"); the teacher's re-grade uses the plaintext.
-    if (isQuiz(problem)) problem.quiz = sealQuiz(problem);
+    projectPublicProblem(problem);
   }
   const entries = [{ path: 'workspace/workspace.json', data: JSON.stringify(publicWorkspace) }];
   for (const lesson of publicWorkspace.lessons) for (const problem of lesson.problems) for (const file of problem.files) {
@@ -118,9 +113,7 @@ async function readDistribution(buffer) {
   assert(decoded.manifest.metadata.workspaceId === workspace.id, '배포 워크스페이스 ID 불일치');
   const expected = new Set(['workspace/workspace.json']);
   for (const lesson of workspace.lessons) for (const problem of lesson.problems) {
-    assertPublicAssessment(problem);
-    assert(!problem.teacherNotes && !problem.referenceCode, '교사 전용 정보가 포함된 배포 파일');
-    assert(!isQuiz(problem) || problem.quiz.sealed, '정답이 그대로 들어 있는 배포 파일');
+    assertPublicProblem(problem);
     for (const file of problem.files) {
       const key = `source/${file.id}.${file.path.split('.').pop()}`; expected.add(key);
       assert(decoded.entries.get(key)?.toString('utf8') === file.content, '시작 코드 불일치');

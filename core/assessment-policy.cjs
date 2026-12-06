@@ -20,10 +20,23 @@ function projectAssessment(problem) {
   }
   return problem;
 }
+// All student-facing paths use the same projection, including previews and historical problems.
+function projectPublicProblem(problem) {
+  problem.teacherNotes = '';
+  delete problem.referenceCode;
+  projectAssessment(problem);
+  if (isQuiz(problem)) problem.quiz = sealQuiz(problem);
+  return problem;
+}
 function assertPublicAssessment(problem) {
   if (problem.tests.some(t => t.officialOnly)) throw new Error('교사 전용 비공개 테스트가 포함된 학생 파일');
   if (noLocalCheck(problem) && problem.tests.length) throw new Error('추후 채점 또는 평가 문제에는 교사 테스트를 배포할 수 없습니다.');
   if (modeOf(problem) === 'assessment' && isQuiz(problem) && !problem.quiz?.withheld) throw new Error('평가 학생 파일에 정답 또는 검증용 해시가 포함되어 있습니다.');
   if (modeOf(problem) === 'assessment' && (problem.aiHelp || problem.aiTutorGuidance)) throw new Error('평가 문제에는 학생 AI 설정을 배포할 수 없습니다.');
 }
-module.exports = { modeOf, noLocalCheck, assessmentIssue, projectAssessment, assertPublicAssessment };
+function assertPublicProblem(problem) {
+  assertPublicAssessment(problem);
+  if (problem.teacherNotes || problem.referenceCode) throw new Error('교사 전용 정보가 포함된 학생 파일');
+  if (isQuiz(problem) && !problem.quiz?.sealed) throw new Error('정답이 그대로 들어 있는 학생 파일');
+}
+module.exports = { modeOf, noLocalCheck, assessmentIssue, projectAssessment, assertPublicAssessment, projectPublicProblem, assertPublicProblem };
