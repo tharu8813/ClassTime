@@ -6,7 +6,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { createHash } = require('node:crypto');
 const { zipStore } = require('../core/external-ide/eclipse-import.cjs');
-const { lockedPackages, managedLibraries, resolveLockedNuget } = require('../core/external-ide/nuget-offline.cjs');
+const { lockedPackages, managedLibraries, resolveLockedNuget, prepareOfflineCache, offlineCache } = require('../core/external-ide/nuget-offline.cjs');
 
 const hash = bytes => createHash('sha512').update(bytes).digest('base64');
 const zip = entries => zipStore(entries.map(([name, data]) => ({ name, data })));
@@ -55,4 +55,32 @@ test('unsupported native, package build targets and incompatible assets are not 
   assert.throws(() => managedLibraries(zip([['build/Example.targets', '<Project/>'], ['lib/net45/A.dll', 'a']]), framework, 'Example'), /별도 빌드/);
   assert.throws(() => managedLibraries(zip([['runtimes/win/native/A.dll', 'a']]), framework, 'Example'), /별도 빌드/);
   assert.throws(() => managedLibraries(zip([['lib/net48/A.dll', 'a']]), framework, 'Example'), /호환되는/);
+});
+
+test('portable offline folder transfers verified archives between independent user caches', async t => {
+  const source = await cached(t);
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-nuget-export-'));
+  const user = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-nuget-user-'));
+  t.after(() => Promise.all([folder, user].map(dir => fs.rm(dir, { recursive: true, force: true }))));
+  const req = request(makeLock());
+  const exported = await prepareOfflineCache({ ...req, sourceRoot: source, destinationRoot: folder });
+  assert.equal(exported.packages.length, 2);
+  const env = { HOME: user };
+  await prepareOfflineCache({ ...req, sourceRoot: folder, env });
+  assert.ok(offlineCache(env).startsWith(user));
+  const restored = await resolveLockedNuget({ ...req, env });
+  assert.equal(restored.libraries.length, 2);
+  await prepareOfflineCache({ ...req, sourceRoot: folder, env });
+  const conflicting = path.join(folder, 'example.root', '1.2.3', 'example.root.1.2.3.nupkg');
+  await fs.writeFile(conflicting, 'other archive');
+  await assert.rejects(prepareOfflineCache({ ...req, sourceRoot: source, destinationRoot: folder }), /다른 패키지/);
+  assert.equal(await fs.readFile(conflicting, 'utf8'), 'other archive');
+});
+test('failed source validation does not copy a partial dependency graph', async t => {
+  const source = await cached(t);
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-nuget-invalid-'));
+  t.after(() => fs.rm(folder, { recursive: true, force: true }));
+  await fs.writeFile(path.join(source, 'example.root', '1.2.3', 'example.root.1.2.3.nupkg'), 'invalid');
+  await assert.rejects(prepareOfflineCache({ ...request(makeLock()), sourceRoot: source, destinationRoot: folder }), /해시 불일치/);
+  assert.deepEqual(await fs.readdir(folder), []);
 });
