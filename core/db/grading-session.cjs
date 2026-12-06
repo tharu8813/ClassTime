@@ -1,5 +1,6 @@
 'use strict';
-const { randomBytes } = require('node:crypto');
+const { randomBytes, createHash } = require('node:crypto');
+const { validProof } = require('./session-journal.cjs');
 const { provisionDatabase, databaseExists, dropDatabase } = require('./provision.cjs');
 const { quoteIdent, quoteText } = require('./sql-script.cjs');
 
@@ -20,6 +21,46 @@ function bindSessionDatabase(files, name) {
   return bound;
 }
 
+const digest = value => createHash('sha256').update(value).digest('hex');
+async function endpointProof(client, engine) {
+  if (typeof client.connection !== 'function') return null;
+  const c = client.connection(engine);
+  const query = engine === 'mysql' ? 'SELECT @@server_uuid' : "SELECT CONVERT(nvarchar(128), SERVERPROPERTY('ServerName'))";
+  const r = await client.query(engine, { database: engine === 'mssql' ? 'master' : null, sql: query, maxRows: 2 });
+  const identity = r.results?.[0]?.rows?.[0]?.[0];
+  if (!r.ok || typeof identity !== 'string' || !identity.trim()) return null;
+  return digest(JSON.stringify([engine, engine === 'mysql' ? [c.host, c.port] : [c.server], identity]));
+}
+async function inspectRecovery(client, record) {
+  if (!record || !/^ct_grade_[a-f0-9]{32}$/.test(record.name) || !['mysql','mssql'].includes(record.engine)) return { status:'invalid' };
+  if (record.owner !== 'stopped') return { status:'active-or-unknown' };
+  if (!validProof(record.proof)) return { status:'unverified' };
+  const { engine, name, proof } = record;
+  if (await endpointProof(client, engine) !== proof.endpoint) return { status:'different-server' };
+  if (!(await databaseExists(client, engine, name))) return { status:'absent' };
+  const result = await client.query(engine, { database:name, sql:'SELECT owner_token FROM ' + quoteIdent(engine, proof.marker), maxRows:2 });
+  const rows = result.results?.[0]?.rows;
+  if (!result.ok || rows?.length !== 1 || typeof rows[0]?.[0] !== 'string' || !/^[a-f0-9]{64}$/.test(rows[0][0]) || digest(rows[0][0]) !== proof.digest) return { status:'unverified' };
+  return { status:'verified' };
+}
+// Recovery never acts on a name prefix or local journal alone. The caller supplies
+// an explicit confirmation, after which the current record and marker are checked again.
+async function recoverSessionDatabase(client, journal, name, confirm) {
+  const before = await journal.read(name);
+  const inspected = await inspectRecovery(client, before);
+  if (inspected.status === 'absent') { await journal.forget(name); return { status:'record-cleared' }; }
+  if (inspected.status !== 'verified') return inspected;
+  if (!(await confirm({ name:before.name, engine:before.engine }))) return { status:'canceled' };
+  const current = await journal.read(name);
+  if (!current || JSON.stringify(current) !== JSON.stringify(before)) return { status:'record-changed' };
+  const rechecked = await inspectRecovery(client, current);
+  if (rechecked.status !== 'verified') return rechecked;
+  const dropped = await dropDatabase(client, current.engine, name);
+  if (!dropped.ok || await databaseExists(client, current.engine, name)) return { status:'cleanup-failed' };
+  await journal.forget(name);
+  return { status:'cleaned' };
+}
+
 async function withSessionDatabase(client, definition, task, { log = () => {}, journal = null } = {}) {
   const engine = definition.engine;
   const name = 'ct_grade_' + randomBytes(16).toString('hex');
@@ -27,7 +68,8 @@ async function withSessionDatabase(client, definition, task, { log = () => {}, j
   const secret = randomBytes(32).toString('hex');
   const table = quoteIdent(engine, marker);
   let owned = false, active = true, resetting = false;
-  const record = state => journal?.record({ name, engine, state });
+  let proof = null;
+  const record = state => journal?.record({ name, engine, state, proof });
   const matches = async () => {
     if (!owned || !(await databaseExists(client, engine, name))) return false;
     const result = await client.query(engine, { database: name, sql: 'SELECT owner_token FROM ' + table, maxRows: 2 });
@@ -60,6 +102,10 @@ async function withSessionDatabase(client, definition, task, { log = () => {}, j
       return { ok: false, message: error.message };
     } finally { resetting = false; }
   };
+  if (journal) {
+    try { const endpoint = await endpointProof(client, engine); if (endpoint) proof = { marker, digest:digest(secret), endpoint }; }
+    catch { /* Recovery remains read-only when the endpoint cannot be identified. */ }
+  }
   try { await record('planned'); }
   catch (cause) { const error = new Error('임시 DB 복구 기록을 저장할 수 없습니다.', { cause }); error.code = 'DB_SESSION_JOURNAL'; throw error; }
   try {
@@ -78,4 +124,4 @@ async function withSessionDatabase(client, definition, task, { log = () => {}, j
   }
 }
 
-module.exports = { SESSION_DB, bindSessionDatabase, withSessionDatabase };
+module.exports = { SESSION_DB, bindSessionDatabase, withSessionDatabase, inspectRecovery, recoverSessionDatabase };
