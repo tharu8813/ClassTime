@@ -16,6 +16,7 @@ const { exploreDatabase, readTable, runConsole } = require('../core/db/console.c
 const { readWorkbook } = require('../core/db/xlsx.cjs');
 const { writeAtomic } = require('../core/atomic-file.cjs');
 const { SESSION_DB, withSessionDatabase } = require('../core/db/grading-session.cjs');
+const { createSessionJournal } = require('../core/db/session-journal.cjs');
 
 const ENGINES = new Set(['mysql', 'mssql']);
 const LABEL = { mysql: 'MySQL', mssql: 'SQL Server' };
@@ -54,6 +55,7 @@ async function withDbLease(engine, name, token, task) {
 
 function createDbService({ userData, dialog, client = createDbClient(), log = () => {} }) {
   const registry = createDbRegistry(path.join(userData, 'db-registry.json'));
+  const journal = createSessionJournal(path.join(userData, 'grading-db-sessions'));
   let busy = false;
   const exclusive = async task => {
     if (busy) throw new Error('다른 DB 작업이 진행 중입니다. 잠시 후 다시 시도하세요.');
@@ -114,7 +116,7 @@ function createDbService({ userData, dialog, client = createDbClient(), log = ()
               if (!(await session.verify())) return { ok: false, message: '임시 DB 소유권 확인 실패' };
               return checkDatabase(session.name, sql);
             }
-          }), { log });
+          }), { log, journal });
         }
         return guarded(owner => task(forProblem(definition, owner)));
       } } : {}),
@@ -143,12 +145,14 @@ function createDbService({ userData, dialog, client = createDbClient(), log = ()
     };
   }
 
-  return { registry, exclusive, provision, forProblem, engineOf, client };
+  return { registry, exclusive, provision, forProblem, engineOf, client, recoveryRecords: () => journal.list() };
 }
 
 function registerDbHandlers(ipcMain, dialog, { userData, client = createDbClient(), log = () => {} }) {
   const service = createDbService({ userData, dialog, client, log });
   const { exclusive, engineOf } = service;
+
+  ipcMain.handle('db:recovery-records', () => service.recoveryRecords());
 
   ipcMain.handle('db:inspect', (_event, payload) => exclusive(async () => {
     const engine = engineOf(payload?.engine);
