@@ -91,7 +91,7 @@ async function exportPortableBackup(source, destination, password, { keyring = n
     } finally { key.fill(0); keyJson.fill(0); db.fill(0); }
   });
 }
-async function restorePortableBackup(source, destination, password, { keyring = null } = {}) {
+async function readPortableBackup(source, password, operation) {
   const input = await boundedRead(source, MAX_BACKUP);
   if (!isPortableBackup(input) || input.length <= HEADER + 16 + 4) throw new Error('암호화된 ClassTime 백업이 아닙니다.');
   const salt = input.subarray(MAGIC.length, MAGIC.length + 16);
@@ -116,18 +116,41 @@ async function restorePortableBackup(source, destination, password, { keyring = 
     if (length < 1 || length > MAX_KEY || clear.length <= 4 + length || clear.length - 4 - length > MAX_DB) throw new Error('백업 내용 크기 오류');
     const record = JSON.parse(clear.subarray(4, 4 + length).toString('utf8'));
     const pair = record === null ? null : validPair(record);
+    return await operation(clear.subarray(4 + length), pair);
+  } finally { clear.fill(0); }
+}
+function verifyRecoveryRecord(store, pair) {
+  const exists = store.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'secrets'").get();
+  const row = exists && store.db.prepare("SELECT document FROM secrets WHERE name = 'recovery'").get();
+  if (Boolean(row) !== Boolean(pair) || (pair && JSON.parse(row.document).publicKey !== pair.publicKey)) {
+    throw new Error('워크스페이스와 복구 키가 일치하지 않습니다.');
+  }
+}
+async function inspectPortableBackup(source, password, { scratch = os.tmpdir(), keyring = null } = {}) {
+  return readPortableBackup(source, password, (db, pair) => tempDir(scratch, async dir => {
+    const staged = path.join(dir, 'inspect.classworkspace');
+    await fs.writeFile(staged, db, { flag: 'wx', mode: 0o600 });
+    const store = new WorkspaceStore(staged);
+    try {
+      store.validateIntegrity(); verifyRecoveryRecord(store, pair);
+      const saved = store.load();
+      const count = table => store.hasTable(table) ? store.db.prepare('SELECT count(*) AS n FROM ' + table).get().n : 0;
+      return { title: saved.workspace.title, revision: saved.revision,
+        lessons: saved.workspace.lessons.length, students: count('students'), submissions: count('submissions'),
+        recoveryIncluded: !!pair, recoveryDestinationReady: !pair || !!keyring?.available?.() };
+    } finally { store.close(); }
+  }));
+}
+async function restorePortableBackup(source, destination, password, { keyring = null } = {}) {
+  return readPortableBackup(source, password, async (db, pair) => {
     if (pair && !keyring?.available?.()) throw new Error('새 PC의 보호 저장소를 사용할 수 없어 복구 키를 안전하게 복원할 수 없습니다.');
-    return await tempDir(path.dirname(path.resolve(destination)), async dir => {
+    return tempDir(path.dirname(path.resolve(destination)), async dir => {
       const staged = path.join(dir, 'restore.classworkspace');
-      await fs.writeFile(staged, clear.subarray(4 + length), { flag: 'wx', mode: 0o600 });
+      await fs.writeFile(staged, db, { flag: 'wx', mode: 0o600 });
       const store = new WorkspaceStore(staged, { readOnly: false, keyring });
       try {
         store.validateIntegrity();
-        const exists = store.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'secrets'").get();
-        const row = exists && store.db.prepare("SELECT document FROM secrets WHERE name = 'recovery'").get();
-        if (Boolean(row) !== Boolean(pair) || (pair && JSON.parse(row.document).publicKey !== pair.publicKey)) {
-          throw new Error('워크스페이스와 복구 키가 일치하지 않습니다.');
-        }
+        verifyRecoveryRecord(store, pair);
         if (pair) {
           const encoded = store.encodeRecoveryKey(pair);
           if (!JSON.parse(encoded).protected) throw new Error('복구 키 보호에 실패했습니다.');
@@ -139,6 +162,6 @@ async function restorePortableBackup(source, destination, password, { keyring = 
       publishNewFile(staged, destination);
       return destination;
     });
-  } finally { clear.fill(0); }
+  });
 }
-module.exports = { MAGIC, isPortableBackup, exportPortableBackup, restorePortableBackup };
+module.exports = { MAGIC, isPortableBackup, exportPortableBackup, inspectPortableBackup, restorePortableBackup };

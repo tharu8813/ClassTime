@@ -16,6 +16,7 @@ import { mountSaveHistory } from './shared/save-history.mjs';
 import { requestBackupPassword } from './shared/portable-backup-dialog.mjs';
 import { chooseIncrementalSnapshot } from './shared/incremental-backup-dialog.mjs';
 import { chooseLocalBackup } from './shared/workspace-recovery-dialog.mjs';
+import { showTransferDialog, describeRecoveryStatus } from './shared/workspace-transfer-dialog.mjs';
 import { formDialog } from './shared/student-auth.mjs';
 import { renderAiAuthoring } from './shared/ai-authoring.mjs';
 import { mountMarkdownEditor } from './shared/markdown-editor.mjs';
@@ -812,11 +813,20 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       if (result?.workspace) { setOpenedWorkspace(result.workspace); render(); toast('백업을 새 워크스페이스로 복원했습니다.', 'success'); }
       else if (result?.path) toast('복원 파일을 만들었습니다. 파일 메뉴에서 다시 열 수 있습니다: ' + result.path);
     });
+    const inspectEncrypted = async () => {
+      const password = await requestBackupPassword(true, true);
+      if (password === null) return;
+      const result = await api.invoke('workspace:inspect-encrypted', { password });
+      if (result) await showTransferDialog(result, true);
+    };
     const restoreEncrypted = () => withWorkspaceSwitch(async () => {
       const password = await requestBackupPassword(true);
       if (password === null) return;
-      const loaded = await api.invoke('workspace:restore-encrypted', { password });
-      if (loaded) { setOpenedWorkspace(loaded); render(); toast('암호화 백업을 복원했습니다.', 'success'); }
+      const result = await api.invoke('workspace:restore-encrypted', { password });
+      if (result?.workspace) {
+        setOpenedWorkspace(result.workspace); render();
+        toast('암호화 백업을 복원했습니다. ' + describeRecoveryStatus(result.recovery), 'success');
+      } else if (result?.path) toast('복원 파일을 만들었습니다. 파일 메뉴에서 다시 열 수 있습니다: ' + result.path);
     });
     const restoreIncremental = () => withWorkspaceSwitch(async () => {
       if (!await confirmAction('증분 백업을 새 파일로 복원할까요?', '백업 폴더 선택', {
@@ -834,6 +844,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         { label: '새 워크스페이스', run: () => controls.children[0].dispatchEvent(new Event('click')) },
         { label: '워크스페이스 열기', run: () => controls.children[1].dispatchEvent(new Event('click')) },
         { label: '자동 백업 및 복구…', run: recoverLocal },
+        { label: '암호화 백업 검사…', run: inspectEncrypted },
         { label: '암호화 백업 복원', run: restoreEncrypted },
         { label: '증분 백업 복원', run: restoreIncremental }
       ] },
@@ -877,6 +888,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           action('워크스페이스 열기', () => controls.children[1].dispatchEvent(new Event('click')), 'button', 'folderOpen'),
           action('자동 백업 및 복구', recoverLocal, 'button'),
           action('암호화 백업 복원', restoreEncrypted, 'button'),
+          action('암호화 백업 검사', inspectEncrypted, 'button'),
           el('p', 'small-muted', '.classworkspace 또는 .classresult 파일을 이 창에 끌어다 놓을 수도 있습니다.'),
           action('실행 환경 관리', () => openAppSettings({ role: 'teacher', focus: 'runtime' }), 'button', 'settings'));
         columns.append(start, recent); card.append(heading, columns); welcome.append(card); ide.editorArea.append(welcome);
@@ -919,6 +931,11 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       if (password === null) return;
       const destination = await api.invoke('workspace:backup-encrypted', { password });
       if (destination) toast(`암호화 백업 완료: ${destination}`, 'success');
+    };
+    const prepareTransfer = async () => {
+      await flushWorkspace();
+      const status = await api.invoke('workspace:transfer-status');
+      if (await showTransferDialog(status) === 'backup') await backupEncrypted();
     };
     const backupIncremental = async () => {
       if (!await confirmAction('증분 백업을 만들까요?', '백업 폴더 선택', {
@@ -1241,8 +1258,10 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           { separator: true },
           { label: '지금 저장', shortcutKey: 'save', shortcut: 'Ctrl+S', run: saveNow },
           { label: '별도 폴더에 백업', run: backup },
+          { label: 'PC 이전 준비…', run: prepareTransfer },
           { label: '암호화 백업 만들기', run: backupEncrypted },
           { label: '자동 백업 및 복구…', run: recoverLocal },
+          { label: '암호화 백업 검사…', run: inspectEncrypted },
           { label: '암호화 백업 복원', run: restoreEncrypted },
           { label: '증분 백업 만들기…', run: backupIncremental },
           { label: '증분 백업 복원…', run: restoreIncremental },

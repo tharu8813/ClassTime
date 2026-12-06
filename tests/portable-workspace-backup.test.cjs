@@ -7,7 +7,7 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const { WorkspaceStore } = require('../core/workspace-store.cjs');
 const { createWorkspace } = require('../core/workspace.cjs');
-const { exportPortableBackup, restorePortableBackup, isPortableBackup } = require('../core/portable-workspace-backup.cjs');
+const { exportPortableBackup, inspectPortableBackup, restorePortableBackup, isPortableBackup } = require('../core/portable-workspace-backup.cjs');
 function keyring() {
   const key = crypto.randomBytes(32);
   return { available: () => true, encrypt(data) {
@@ -93,4 +93,47 @@ test('교사 비밀번호 검증자와 복구 키 손상 시 암호화 백업을
   repaired.close();
   await assert.rejects(exportPortableBackup(source, target, 'long-backup-passphrase', { scratch: root }), /교사 비밀번호/);
   await assert.rejects(fs.stat(target), { code: 'ENOENT' });
+});
+
+test('PC 이전 준비·백업 검사·다른 보호 저장소 복원 후 이전 학생 PIN 복구가 가능하다', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-transfer-e2e-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const source = path.join(root, 'source.classworkspace'), backup = path.join(root, 'transfer.classworkspace');
+  const restored = path.join(root, 'restored.classworkspace'), password = 'transfer-test-passphrase';
+  const a = keyring(), b = keyring(), file = require('../core/classtime-file.cjs');
+  const { transferStatus } = require('../core/workspace-transfer-status.cjs');
+  const { newSession } = require('../core/learning.cjs');
+  const store = new WorkspaceStore(source, { create: true, keyring: a });
+  const saved = store.save(createWorkspace('PC 이동'), 0);
+  assert.equal(transferStatus(source, a).recovery, 'none');
+  const pair = store.recoveryKey(); store.close();
+  const original = await fs.readFile(source);
+  assert.equal(transferStatus(source, a).recovery, 'ready');
+  assert.equal(transferStatus(source, b).recovery, 'unavailable');
+  assert.deepEqual(await fs.readFile(source), original);
+  const distribution = { id: crypto.randomUUID(), contentHash: 'a'.repeat(64), metadata: { workspaceId: saved.workspace.id, contentVersion: 1 } };
+  const fresh = file.parse(file.encodeFresh({ workspace: saved.workspace, distribution, recoveryKey: pair.publicKey }));
+  const fast = { N: 1 << 14, r: 8, p: 1 };
+  const locked = await file.lockFresh(fresh, { identity: { name: '학생', grade: '1', className: '1', number: '1' }, password: '123456',
+    session: profile => newSession(profile, saved.workspace, distribution), kdf: fast });
+  const studentBefore = Buffer.from(locked.buffer);
+  await exportPortableBackup(source, backup, password, { keyring: a, scratch: root });
+  const backupBefore = await fs.readFile(backup);
+  const inspection = await inspectPortableBackup(backup, password, { keyring: b, scratch: root });
+  assert.equal(inspection.title, 'PC 이동'); assert.equal(inspection.recoveryIncluded, true); assert.equal(inspection.recoveryDestinationReady, true);
+  assert.equal((await inspectPortableBackup(backup, password, { scratch: root })).recoveryDestinationReady, false);
+  await assert.rejects(inspectPortableBackup(backup, 'wrong-long-passphrase', { scratch: root }), /암호/);
+  assert.deepEqual(await fs.readFile(backup), backupBefore);
+  await restorePortableBackup(backup, restored, password, { keyring: b });
+  assert.equal(transferStatus(restored, b).recovery, 'ready');
+  const copy = new WorkspaceStore(restored, { keyring: b });
+  let moved; try { moved = copy.existingRecoveryKey(); } finally { copy.close(); }
+  const parsed = file.parse(studentBefore), dek = file.recoverKey(parsed, moved.privateKey);
+  const data = file.decrypt(parsed, dek);
+  const next = await file.rekey(parsed.header, data.profile.name, '654321', fast);
+  const reset = file.parse(file.encodeLocked(next.header, next.dek, data));
+  assert.equal(file.decrypt(reset, await file.unlockWithPassword(reset, '학생', '654321')).profile.id, data.profile.id);
+  assert.deepEqual(locked.buffer, studentBefore);
+  assert.deepEqual(await fs.readFile(source), original);
+  assert.deepEqual(await fs.readFile(backup), backupBefore);
 });

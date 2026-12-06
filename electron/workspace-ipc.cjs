@@ -8,6 +8,7 @@ const { writeAtomic } = require('../core/atomic-file.cjs');
 const { workspaceBackupDirectory } = require('../core/workspace-files.cjs');
 const { listLocalBackups, restoreLocalBackup } = require('../core/workspace-recovery.cjs');
 const portableBackup = require('../core/portable-workspace-backup.cjs');
+const { transferStatus } = require('../core/workspace-transfer-status.cjs');
 const { cloneWorkspace } = require('../core/workspace-clone.cjs');
 const { createIncrementalBackup, listIncrementalBackups, restoreIncrementalBackup } = require('../core/incremental-workspace-backup.cjs');
 const { WorkspaceEditLocks } = require('../core/workspace-edit-lock.cjs');
@@ -295,6 +296,12 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     const target = await cloneWorkspace(source, extension(selection.filePath), { workspaceId: payload.workspaceId, revision: payload.revision });
     return openPath(target);
   }));
+  ipcMain.handle('workspace:transfer-status', () => transferStatus(requireFile(), keyring));
+  ipcMain.handle('workspace:inspect-encrypted', (_event, payload) => portableOperation(async () => {
+    const input = await dialog.showOpenDialog({ title: '검사할 암호화 백업 선택', properties: ['openFile'], filters: workspaceFilter });
+    if (input.canceled || !input.filePaths[0]) return null;
+    return portableBackup.inspectPortableBackup(input.filePaths[0], payload?.password, { keyring, ...(userData ? { scratch: userData } : {}) });
+  }));
   ipcMain.handle('workspace:backup-encrypted', (_event, payload) => portableOperation(async () => {
     const source = requireFile();
     const selection = await dialog.showSaveDialog({ title: '암호화 백업 저장', defaultPath: path.basename(source, '.classworkspace') + '.encrypted.classworkspace', filters: workspaceFilter });
@@ -307,7 +314,12 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     const output = await dialog.showSaveDialog({ title: '복원할 새 워크스페이스 저장 위치', defaultPath: '복원.classworkspace', filters: workspaceFilter });
     if (output.canceled || !output.filePath) return null;
     const target = await portableBackup.restorePortableBackup(input.filePaths[0], extension(output.filePath), payload?.password, { keyring });
-    return openPath(target);
+    try {
+      const workspace = await openPath(target);
+      return { workspace, path: target, recovery: workspace ? transferStatus(target, keyring).recovery : null };
+    } catch (error) {
+      throw new Error('백업은 새 파일에 복원되었습니다. 열기는 실패했습니다: ' + error.message + '\n복원 파일: ' + target);
+    }
   }));
   ipcMain.handle('workspace:import-legacy', async () => {
     const source = requireFile();
