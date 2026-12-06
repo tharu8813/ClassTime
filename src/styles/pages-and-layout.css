@@ -135,6 +135,30 @@
 .start-heading-icon { width: 36px; height: 36px; padding: 7px; border-radius: 9px; background: var(--bg-active); color: var(--link); }
 .start-actions, .start-recent { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 16px; border: 1px solid var(--border); border-radius: var(--card-radius); background: var(--bg); }
 .start-actions > .button { align-self: flex-start; }
+/* Editor welcome: prioritize opening work; keep maintenance available on demand. */
+.teacher-start-page .start-columns { align-items: start; gap: 20px; }
+.teacher-start-primary, .teacher-start-management, .teacher-start-recovery-actions {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px;
+}
+.teacher-start-primary > .button,
+.teacher-start-management > .button,
+.teacher-start-recovery-actions > .button {
+  width: 100%; min-width: 0; justify-content: flex-start; text-align: start;
+  white-space: normal;
+}
+.teacher-start-primary > .button { min-height: 40px; }
+.teacher-start-page .teacher-start-drop-hint { margin: 2px 0; overflow-wrap: anywhere; }
+.teacher-start-management { border-top: 1px solid var(--border); padding-top: 14px; }
+.teacher-start-management h3 { margin: 0 0 2px; font-size: var(--font-caption); color: var(--text-dim); }
+.teacher-start-recovery { min-width: 0; border: 1px solid var(--border); border-radius: var(--card-radius); }
+.teacher-start-recovery > summary {
+  cursor: pointer; padding: 9px 12px; overflow-wrap: anywhere;
+}
+.teacher-start-recovery > summary:hover { background: var(--bg-raised); }
+.teacher-start-recovery > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.teacher-start-recovery[open] > summary { border-bottom: 1px solid var(--border); }
+.teacher-start-recovery-actions { padding: 8px; }
+
 .file-drop-overlay {
   position: fixed;
   inset: 8px;

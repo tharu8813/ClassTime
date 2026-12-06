@@ -993,16 +993,26 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         heading.append(svgIcon('folderOpen', 'start-heading-icon'), el('h1', '', '내 워크스페이스'));
         const columns = el('div', 'start-columns');
         const start = el('section', 'start-actions');
+        const primaryActions = el('div', 'teacher-start-primary');
+        primaryActions.append(
+          action('새 워크스페이스', () => controls.children[0].dispatchEvent(new Event('click')), 'button primary', 'plus'),
+          action('워크스페이스 열기', () => controls.children[1].dispatchEvent(new Event('click')), 'button', 'folderOpen'));
+        const recovery = el('details', 'teacher-start-recovery');
+        const recoveryActions = el('div', 'teacher-start-recovery-actions');
+        recoveryActions.append(
+          action('자동 백업 및 복구', recoverLocal, 'button subtle', 'history'),
+          action('편집 잠금 파일 복구', recoverLocked, 'button subtle', 'lock'),
+          action('암호화 백업 복원', restoreEncrypted, 'button subtle', 'import'),
+          action('암호화 백업 검사', inspectEncrypted, 'button subtle', 'checkCircle'));
+        recovery.append(el('summary', '', '백업 및 복구'), recoveryActions);
+        const management = el('section', 'teacher-start-management');
+        management.append(el('h3', '', '관리 도구'), recovery,
+          action('실행 환경 관리', () => openAppSettings({ role: 'teacher', focus: 'runtime' }), 'button subtle', 'settings'));
         start.append(el('h2', '', '워크스페이스 시작'),
           el('p', 'muted', '수업, 문제, 채점 기준을 .classworkspace 파일로 관리하세요.'),
-          action('새 워크스페이스', () => controls.children[0].dispatchEvent(new Event('click')), 'button primary', 'plus'),
-          action('워크스페이스 열기', () => controls.children[1].dispatchEvent(new Event('click')), 'button', 'folderOpen'),
-          action('자동 백업 및 복구', recoverLocal, 'button'),
-          action('편집 잠금 파일 복구', recoverLocked, 'button'),
-          action('암호화 백업 복원', restoreEncrypted, 'button'),
-          action('암호화 백업 검사', inspectEncrypted, 'button'),
-          el('p', 'small-muted', '.classworkspace 또는 .classresult 파일을 이 창에 끌어다 놓을 수도 있습니다.'),
-          action('실행 환경 관리', () => openAppSettings({ role: 'teacher', focus: 'runtime' }), 'button', 'settings'));
+          primaryActions,
+          el('p', 'small-muted teacher-start-drop-hint', '.classworkspace 또는 .classresult 파일을 이 창에 끌어다 놓을 수도 있습니다.'),
+          management);
         columns.append(start, recent); card.append(heading, columns); welcome.append(card); ide.editorArea.append(welcome);
         ide.setMenus(baseMenus());
         ide.setStatus('workspace', '열린 워크스페이스 없음');
