@@ -52,7 +52,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
   let clearFileHighlight = null, stopTheoryReading = null, refreshStudentCommands = null;
   let ideEditing = null, lastIdeResult = null, lastSubmissionPath = null;
   const problemViews = new Map(), checkDisplays = new Map();
-  let renderedProblem = null, scrollPane = null, invalidateCheckDisplay = null, explorerScroll = 0;
+  let renderedProblem = null, scrollPane = null, invalidateCheckDisplay = null, explorerScroll = 0, retrySaveButton = null;
   let saveState = { message: '자동 저장 켜짐', tone: '' };
   function resetLearningView() {
     problemViews.clear(); checkDisplays.clear(); renderedProblem = scrollPane = null; explorerScroll = 0; lastSubmissionPath = null;
@@ -60,15 +60,16 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
   }
   function status(message, tone = '') {
     saveState = { message, tone };
-    if (ide) ide.setStatus('save', message, { side: 'right', tone,
-      ...(['warn', 'err'].includes(tone) ? { title: `${message}\n클릭하면 학습 파일 저장을 다시 시도합니다.`, run: saveNow, icon: 'warning' } : {}) });
+    const failed = ['warn', 'err'].includes(tone);
+    if (ide) ide.setStatus('save', message, { side: 'right', tone, title: message, ...(failed ? { icon: 'warning' } : {}) });
+    if (retrySaveButton) retrySaveButton.hidden = !failed;
     if (statusNode?.isConnected) statusNode.textContent = message;
   }
   function releaseProblem() {
     clearFileHighlight?.(); clearFileHighlight = null;
     stopTheoryReading?.(); stopTheoryReading = null;
     stopLive?.(); stopLive = scheduleLive = null; quizCheck = refreshCheck = refreshStudentCommands = invalidateCheckDisplay = null;
-    scrollPane = null;
+    scrollPane = retrySaveButton = null;
     timeline?.dispose(); timeline = null;
     stopProjectSync?.(); stopProjectSync = null;
     runConsole?.dispose(); runConsole = null;
@@ -1064,6 +1065,9 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     navigation.append(previousButton, el('span', 'small-muted', `${problemIndex + 1} / ${problems.length}`), nextButton);
     if (!progress.currentPassed || theory) learningActions.append(navigation);
     if (!preview) learningActions.append(submit);
+    retrySaveButton = action('저장 다시 시도', saveNow, 'button subtle compact student-save-retry', 'warning');
+    retrySaveButton.hidden = true;
+    learningActions.append(retrySaveButton);
     const focusButton = action('집중 모드 전환', () => ide.toggleStudentFocus(), 'button subtle compact');
     const dockButton = action('설명 / AI 패널 전환', () => ide.toggleStudentDock(), 'button subtle compact');
     ide.bindStudentLayoutButtons(focusButton, dockButton);
@@ -1130,6 +1134,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       if (quizButton) quizButton.disabled = !manualCheck || !canExecute(true);
       resetButton.disabled = resetToolButton.disabled = !canChangeProblem();
       submit.disabled = preview || !canChangeProblem();
+      if (retrySaveButton) retrySaveButton.disabled = busy || !!ideEditing;
       for (const button of [restoreAction, historyAction, legacyAction]) button.disabled = !canChangeProblem();
       previousButton.disabled = !canChangeProblem() || !previous || !session.progress[previous.id]?.unlocked;
       nextButton.disabled = !canChangeProblem() || !next || !session.progress[next.id]?.unlocked;
