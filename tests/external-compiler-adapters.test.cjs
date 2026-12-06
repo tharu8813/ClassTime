@@ -42,3 +42,30 @@ test('external compiler adapters return the existing missing-source failures wit
   assert.equal(c.launch, null);
   assert.equal(c.guiError, null);
 });
+
+test('Phase 5 Java source roots and Unicode packages survive shared adapter dispatch', () => {
+  const files = [
+    { path: '.classpath', content: "<classpathentry path='sources' kind='src'/>" },
+    { path: 'sources/수업/Main.java', content: 'package 수업; class Main { public static void main(String[] args) {} }' }
+  ];
+  assert.deepEqual(eclipse.sourceFolders(files), ['sources']);
+  assert.deepEqual(eclipse.javaMainClasses(files, eclipse.sourceFolders(files)), ['수업.Main']);
+  assert.deepEqual(java.javaMainClasses(files), ['수업.Main']);
+});
+
+test('external adapters report dependency failures before compiler invocation', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-ext-dependency-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const out = path.join(dir, 'out');
+  await fs.mkdir(out);
+  const common = { workspace: { libraries: [] }, problem: { libraryIds: ['missing'] }, files: [],
+    settings: {}, toolchains: {}, tools: { javac: 'unused', java: 'unused', jdkHome: dir },
+    environment: {}, dir, out, warnings: [], needsMain: true, needsGui: false, name: 'Example', BUILD_LIMIT: 180000 };
+  const j = await eclipse.buildProject(common);
+  assert.match(j.dependencyError, /JAR.*missing/);
+  assert.deepEqual(common.environment.dependencies, []);
+  const clean = vs.sanitizeCsproj('<Project><ItemGroup><PackageReference Include="Example" Version="1.0.0" /></ItemGroup><PropertyGroup><TargetFrameworkVersion>v4.8</TargetFrameworkVersion></PropertyGroup></Project>', { name: 'Example', framework: 'v4.8' });
+  assert.deepEqual(clean.packageReferences, ['Example']);
+  assert.equal(clean.targetFramework, 'v4.8');
+  assert.equal(vs.findPackage({ id: 'Example', version: '1.0.0', file: '../outside.dll' }), null);
+});
