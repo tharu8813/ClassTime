@@ -5,7 +5,7 @@ const os = require('node:os');
 const { createHash } = require('node:crypto');
 const { runBinary, toolFor } = require('./multi-runner.cjs');
 const { validSourcePath, DEFAULT_SETTINGS } = require('./workspace.cjs');
-const { compare, scoreTests } = require('./runtime/grading-rules.cjs');
+const { compare, scoreTests, consolePassed, completeCanceledDetails } = require('./runtime/grading-rules.cjs');
 const { succeeded } = require('./runtime/process-outcome.cjs');
 const assert = (value, message) => { if (!value) throw new Error(message); };
 
@@ -151,12 +151,12 @@ async function judgeJava({ problem, tests, ...options }) {
           }
         }
       }
-      const passed = succeeded(result) && (test.type !== 'console' || compare(result.stdout, test.expectedOutput, prep.settings.comparison));
+      const passed = consolePassed(result, test.expectedOutput, prep.settings.comparison, test.type === 'console');
       details.push({ id: test.id, stage, ...result, passed, expectedOutput: test.expectedOutput });
       if (prep.signal?.aborted) break;
     }
     // A canceled run is a valid failed attempt; keep one result per test for scoring.
-    while (details.length < tests.length) details.push({ id: tests[details.length].id, stage: 'run', passed: false, canceled: true });
+    completeCanceledDetails(tests, details);
     return { ...scoreTests(problem, tests, details, prep.settings), runtime: prep.environment };
   });
 }
