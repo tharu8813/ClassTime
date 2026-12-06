@@ -59,6 +59,16 @@
 - MySQL 공식 문서: https://dev.mysql.com/doc/refman/8.0/en/grant.html , https://dev.mysql.com/doc/refman/8.0/en/account-locking.html , https://dev.mysql.com/doc/refman/8.0/en/information-schema-user-attributes-table.html .
 - 3차 Ubuntu CI 실패 원인: 임시 DB 이름을 8자리에서 24자리 난수로 변경했으나 기존 테스트 정규식이 이전 길이를 요구함. 회귀 테스트 갱신. 신규 MySQL 모의 및 실서버 테스트를 추가했으나 이번 커밋의 실행 결과는 미확인.
 
+## 5차 보안 강화: GUI·외부 프로젝트 빌드 경계
+
+- 4차 CI #47581730010 Ubuntu 및 Windows 성공. Windows 614 pass, 0 fail, 11 skip. 실제 SQL Server/MySQL 제한 계정 테스트는 서버 또는 관리자 로그인 부재로 skip되었다.
+- 제품에서 요구하는 Windows 도우미가 없으면 외부 프로젝트의 레이아웃 준비·컴파일·DB 초기화 전에 실패한다. 개발용 모의 실행 경로는 유지한다.
+- 네이티브 도우미가 있는 Windows에서는 외부 Java 소스 및 Swing 검사 도구를 AppContainer에서 컴파일한다. 작업 폴더 상대 경로를 사용하고 JDK는 기존 보호 캐시를 재사용한다. 실패 시 호스트 컴파일로 폴백하지 않는다.
+- C# MSBuild의 응답 파일 및 Directory.Build.props/targets·프로젝트 확장·사용자 위치 와일드카드 가져오기를 비활성화한다. 학생이 제공한 빌드 설정 파일을 임시 빌드 폴더에 배치하지 않으며 항목 메타데이터의 MSBuild 확장 표현식, NuGet 경로 탈출, 중복·장치명·예약 내부 경로를 검사한다. 호스트 컴파일러에 불필요한 환경 변수와 실제 사용자 프로필을 상속하지 않는다.
+- 근거: https://learn.microsoft.com/en-us/visualstudio/msbuild/customize-by-directory , https://learn.microsoft.com/en-us/visualstudio/msbuild/msbuild-response-files .
+- C# MSBuild는 아직 호스트 프로세스다. 리소스/EDMX/어셈블리 입력 처리 및 설치된 빌드 확장에 대한 완전한 OS 격리가 필요하다. GUI 실행의 Low Integrity는 파일 읽기/네트워크 격리가 아니며 MSSQL Job Object는 자원 제한에 불과하다. 런타임 메타데이터에서 이를 완전 격리로 표시하지 않는다. 공식 교사 재채점의 외부 IDE·GUI·DB 거부는 그대로 유지한다. 외부 IDE 직접 실행은 여전히 사용자 권한이다. 5단계의 GUI/DB 세션 기능·채점 결과 구조는 수정하지 않는다.
+- 신규 테스트는 경로·빌드 옵션·환경 변수·도우미 부재 차단을 검사한다. 실제 Windows Java 컴파일/GUI/MSBuild 호환성은 새 CI 확인 전에는 완료로 확정하지 않는다.
+
 ## 완료 판정
 
 이번 변경은 안전한 기본 정책과 경계의 첫 구현이다. 실제 Windows 테스트 결과와 남은 격리/DB/IPC 감사를 확인하기 전에는 1단계 전체 완료로 표시하지 않는다.

@@ -32,14 +32,14 @@ function killTree(proc) {
     try { process.kill(-proc.pid, 'SIGKILL'); } catch { try { proc.kill('SIGKILL'); } catch {} }
   }
 }
-function runBinary(binary, args, cwd, stdin = '', limit = TIME_LIMIT, signal, onOverflow) {
+function runBinary(binary, args, cwd, stdin = '', limit = TIME_LIMIT, signal, onOverflow, options = {}) {
   assertHostProcess(binary);
   return new Promise(resolve => {
     let child; let closed = false, timedOut = false, overflow = false, error = null;
     const out = [], err = []; let size = 0;
     try {
       child = spawn(binary, args, { cwd, shell: false, detached: process.platform !== 'win32',
-        stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: cleanEnv() });
+        stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: options.env || cleanEnv() });
     } catch (ex) { resolve({ exitCode: -1, stdout: '', stderr: '', error: ex.message, timedOut: false, overflow: false }); return; }
     const timer = setTimeout(() => { timedOut = true; killTree(child); }, limit);
     const abort = () => killTree(child);

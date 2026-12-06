@@ -7,7 +7,7 @@
 // Build: Java → javac (--release <compliance>, the teacher's JARs, -proc:none so no annotation
 // processor runs); C# → MSBuild of a *rebuilt* .csproj that keeps only the student's items
 // (sources, forms, resources, references) — targets, imports and tasks from the student's file are
-// dropped, so building a submission cannot run commands on the grading PC.
+// dropped and implicit build customizations disabled. Host MSBuild is still not a security boundary.
 // Run (native helper): Low Integrity + Job Object; SQL Server problems run with the Job Object only,
 // because Low Integrity cannot reach .\SQLEXPRESS over Shared Memory (§6, option 2).
 const fs = require('node:fs/promises');
@@ -17,6 +17,7 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { runBinary, toolFor } = require('../multi-runner.cjs');
 const { assertExternalAllowed } = require('../official-security.cjs');
+const { MSBUILD_SECURITY_ARGS, isBuildCustomization, validateProjectFiles, safeRelative, safePackage, buildEnvironment, assertProtectedExternal } = require('./build-security.cjs');
 const { compare, scoreTests } = require('../java-engine.cjs');
 const { DEFAULT_SETTINGS, EXTERNAL_IDE_DEFAULTS } = require('../workspace.cjs');
 const { layout } = require('./project-sync.cjs');
@@ -52,14 +53,17 @@ function sanitizeCsproj(text, { name, framework }) {
   for (const match of text.matchAll(pattern)) {
     const [, type, rawInclude, body = ''] = match, include = unxml(rawInclude).trim();
     const metadata = [];
-    for (const [, key, value] of body.matchAll(/<(\w+)>([^<]*)<\/\1>/g)) if (ITEM_METADATA.has(key) && key !== 'HintPath') metadata.push([key, unxml(value).trim()]);
+    for (const [, key, value] of body.matchAll(/<(\w+)>([^<]*)<\/\1>/g)) if (ITEM_METADATA.has(key) && key !== 'HintPath') {
+      const decoded = unxml(value).trim();
+      if (safeRelative(decoded)) metadata.push([key, decoded]);
+    }
     if (type === 'Reference') {
       if (!REFERENCE.test(include)) { warnings.push(`참조 "${include}"는 채점 빌드에서 뺐습니다.`); continue; }
       const hint = unxml(/<HintPath>([^<]*)<\/HintPath>/.exec(body)?.[1] || '').trim();
       if (hint) {
         const pkg = PACKAGE_HINT.exec(hint);
-        if (pkg) packages.push({ hint, id: pkg[1], version: pkg[2], file: pkg[3] });
-        else if (!LOCAL_LIBRARY_HINT.test(hint)) {
+        if (pkg && safePackage({ id: pkg[1], version: pkg[2], file: pkg[3] })) packages.push({ hint, id: pkg[1], version: pkg[2], file: pkg[3] });
+        else if (!LOCAL_LIBRARY_HINT.test(hint) || !safeRelative(hint)) {
           warnings.push(`참조 "${include}"의 DLL 위치(${hint})는 채점 빌드에서 쓰지 않습니다.`);
           continue;
         }
@@ -67,7 +71,7 @@ function sanitizeCsproj(text, { name, framework }) {
       }
       items.push({ type, include, metadata }); continue;
     }
-    if (!SAFE_ITEM.test(include)) { warnings.push(`항목 "${include}"는 채점 빌드에서 뺐습니다.`); continue; }
+    if (!SAFE_ITEM.test(include) || !safeRelative(include) || isBuildCustomization(include.replace(/\\/g, '/'))) { warnings.push(`항목 "${include}"는 채점 빌드에서 뺐습니다.`); continue; }
     items.push({ type, include, metadata: metadata.filter(([key, value]) => key !== 'CopyToOutputDirectory' || ['Always', 'PreserveNewest'].includes(value)) });
   }
   if (!items.some(item => item.type === 'Compile')) warnings.push('프로젝트 파일에 컴파일할 소스(Compile 항목)가 없습니다.');
@@ -104,6 +108,7 @@ ${groups}
 
 /** NuGet DLLs referenced as ..\packages\<id>.<version>\lib\…: the project's own packages folder first, then the user cache. */
 function findPackage(pkg, { packageRoots = [], env = process.env } = {}) {
+  if (!safePackage(pkg)) return null;
   const relative = pkg.file.split(/[\\/]+/);
   const candidates = packageRoots.map(root => path.join(root, `${pkg.id}.${pkg.version}`, ...relative));
   const home = env.USERPROFILE || env.HOME;
@@ -143,6 +148,7 @@ const { encodeScenario, parseHarnessOutput, evaluateScenario, JAVA_HARNESS, CSHA
 // ---------------------------------------------------------------- build + run
 async function writeProject(dir, files, kind) {
   for (const file of files) {
+    if (kind === 'visualstudio' && isBuildCustomization(file.path)) continue;
     const target = path.resolve(dir, ...file.path.split('/'));
     if (!target.startsWith(path.resolve(dir) + path.sep)) throw new Error('프로젝트 경로 오류');
     await fs.mkdir(path.dirname(target), { recursive: true });
@@ -163,6 +169,8 @@ async function writeProject(dir, files, kind) {
 async function judgeExternal({ workspace, lesson, problem, files, tests, settings, toolchains = {}, db = null, signal, tools = {}, interactiveLaunch = null }) {
   // Before layout, writing project files, compiling, or resetting the DB.
   assertExternalAllowed();
+  assertProtectedExternal(toolchains, { injectedRun: typeof tools.run === 'function' });
+  validateProjectFiles(files);
   settings = { ...DEFAULT_SETTINGS, ...settings };
   const { kind, name, teacherPath } = layout(workspace, lesson, problem);
   if (!tools.manualRun && kind === 'visualstudio') {
@@ -172,8 +180,10 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
   }
   const runLimit = Math.max(settings.timeLimitMs, MIN_RUN_LIMIT);
   const isolation = db?.engine === 'mssql' ? 'job' : 'lowintegrity';
-  const runtimeIsolation = tools.run || (toolchains.sandboxHelper && process.platform === 'win32') ? isolation : 'none';
-  const environment = { platform: process.platform, isolation: runtimeIsolation, compileIsolation: 'none', kind, isolated: runtimeIsolation === 'lowintegrity' };
+  const nativeAvailable = !!toolchains.sandboxHelper && process.platform === 'win32' && fsSync.existsSync(toolchains.sandboxHelper);
+  const runtimeIsolation = tools.run || nativeAvailable ? isolation : 'none';
+  const environment = { platform: process.platform, isolation: runtimeIsolation, compileIsolation: 'none', kind, isolated: false };
+  // Low integrity restricts writes, and job alone only limits resources. Neither is AppContainer.
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-ext-'));
   try {
     await writeProject(dir, files, kind);
@@ -184,8 +194,19 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
     const needsMain = tests.some(t => t.type === 'console'), needsGui = tests.some(t => t.type === 'gui') || requiredForms.length > 0;
 
     if (kind === 'eclipse') {
-      const javac = tools.javac || toolFor('java', 'javac', toolchains), java = tools.java || toolFor('java', 'java', toolchains);
-      const jdkHome = tools.jdkHome || path.dirname(path.dirname(await fs.realpath(java).catch(() => java)));
+      let javac = tools.javac || toolFor('java', 'javac', toolchains), java = tools.java || toolFor('java', 'java', toolchains);
+      let jdkHome = tools.jdkHome || path.dirname(path.dirname(await fs.realpath(java).catch(() => java)));
+      if (nativeAvailable) {
+        const { sandboxJdk, inStore } = require('../windows-sandbox.cjs');
+        jdkHome = toolchains.sandboxRoot && !inStore(jdkHome, toolchains.storeRoot)
+          ? await sandboxJdk(jdkHome, toolchains.sandboxRoot) : path.resolve(jdkHome);
+        javac = path.join(jdkHome, 'bin', 'javac.exe'); java = path.join(jdkHome, 'bin', 'java.exe');
+        environment.compileIsolation = 'appcontainer';
+      }
+      const compileJava = args => nativeAvailable
+        ? require('../windows-sandbox.cjs').runInSandbox({ binary: javac, args, cwd: dir, input: '', limit: BUILD_LIMIT,
+          signal, jdk: jdkHome, helper: toolchains.sandboxHelper, language: 'java', memoryMb: 1024 })
+        : runBinary(javac, args, dir, '', BUILD_LIMIT, signal, undefined, { env: buildEnvironment(dir) });
       try { const release = await fs.readFile(path.join(jdkHome, 'release'), 'utf8'); environment.javaVersion = /^JAVA_VERSION="(.*)"/m.exec(release)?.[1] || 'unknown'; } catch { environment.javaVersion = 'unknown'; }
       const folders = sourceFolders(files);
       const sources = files.filter(file => file.path.endsWith('.java') && folders.some(f => file.path.startsWith(`${f}/`)));
@@ -200,10 +221,11 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
       if (!sources.length) compilation = { exitCode: 1, stdout: '', stderr: `${folders.join(', ')} 폴더에 Java 소스가 없습니다.` };
       else {
         const list = path.join(dir, 'classtime-sources.txt');
-        await fs.writeFile(list, sources.map(file => `"${path.join(dir, ...file.path.split('/')).replace(/\\/g, '/')}"`).join('\n'), 'utf8');
+        // Relative paths are valid both on the host and the helper's temporary drive.
+        await fs.writeFile(list, sources.map(file => `"${file.path}"`).join('\n'), 'utf8');
         const compliance = problem.externalIde?.java?.compliance ?? EXTERNAL_IDE_DEFAULTS.java.compliance;
-        const built = await runBinary(javac, ['-J-Xmx384m', '-encoding', 'UTF-8', '-proc:none', '--release', String(compliance), '-d', out,
-          ...(libraries.length ? ['-cp', libraries.join(path.delimiter)] : []), `@${list}`], dir, '', BUILD_LIMIT, signal);
+        const built = await compileJava(['-J-Xmx384m', '-encoding', 'UTF-8', '-proc:none', '--release', String(compliance), '-d', out,
+          ...(libraries.length ? ['-cp', libraries.map(file => path.relative(dir, file)).join(path.delimiter)] : []), `@${list}`]);
         if (built.exitCode !== 0 || built.error || built.timedOut || built.canceled) compilation = built;
         else {
           // Resources next to the sources (images aren't synced; .properties etc. are) go on the classpath too.
@@ -218,14 +240,14 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
             try { mainClass = pickMainClass(javaMainClasses(files, folders), settings.mainClass); }
             catch (error) { compilation = { exitCode: 1, stdout: '', stderr: error.message }; }
           }
-          const classpath = [out, ...libraries].join(path.delimiter);
+          const classpath = [out, ...libraries].map(file => path.relative(dir, file)).join(path.delimiter);
           const base = [`-Xmx${Math.max(settings.memoryMb, needsGui ? 256 : 0)}m`, '-Dfile.encoding=UTF-8', '-Dsun.stdout.encoding=UTF-8', '-Dsun.stderr.encoding=UTF-8', '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8', '-cp', classpath];
           if (!compilation) launch = { binary: java, roots: [jdkHome], language: 'java', args: mainClass ? [...base, mainClass] : [], base };
           if (!compilation && needsGui) {
             // C6: the Swing scenario harness is compiled against the student's classes.
             const harness = path.join(dir, 'classtime-gui', 'classtime', 'gui', 'GuiCheck.java');
             await fs.mkdir(path.dirname(harness), { recursive: true }); await fs.writeFile(harness, JAVA_HARNESS, 'utf8');
-            const made = await runBinary(javac, ['-J-Xmx256m', '-encoding', 'UTF-8', '-proc:none', '--release', String(Math.max(8, compliance)), '-d', out, '-cp', classpath, harness], dir, '', BUILD_LIMIT, signal);
+            const made = await compileJava(['-J-Xmx256m', '-encoding', 'UTF-8', '-proc:none', '--release', String(Math.max(8, compliance)), '-d', out, '-cp', classpath, harness]);
             if (made.exitCode !== 0 || made.error) guiError = `화면 채점 도구를 준비하지 못했습니다: ${(made.error || made.stderr || made.stdout || '').trim().slice(0, 2000)}`;
           }
         }
@@ -252,8 +274,8 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
           if (!target.startsWith(path.resolve(dir) + path.sep)) continue;
           await fs.mkdir(path.dirname(target), { recursive: true }); await fs.copyFile(found, target);
         }
-        const built = await runBinary(msbuild, [csproj, '-nologo', '-v:minimal', '-nr:false', '-p:Configuration=Debug', '-p:Platform=AnyCPU',
-          `-p:OutDir=${out}${path.sep}`, '-p:UseSharedCompilation=false', '-p:GenerateDocumentationFile=false'], dir, '', BUILD_LIMIT, signal);
+        const built = await runBinary(msbuild, [csproj, ...MSBUILD_SECURITY_ARGS, '-nologo', '-v:minimal', '-nr:false', '-p:Configuration=Debug', '-p:Platform=AnyCPU',
+          `-p:OutDir=${out}${path.sep}`, '-p:UseSharedCompilation=false', '-p:GenerateDocumentationFile=false'], dir, '', BUILD_LIMIT, signal, undefined, { env: buildEnvironment(dir) });
         const exe = path.join(out, `${clean.assemblyName}.exe`);
         if (built.exitCode !== 0 || built.error || built.timedOut || built.canceled || !fsSync.existsSync(exe)) {
           compilation = { ...built, exitCode: built.exitCode || 1, stdout: '', stderr: [built.stdout, built.stderr].filter(Boolean).join('\n').trim() || '빌드한 실행 파일이 없습니다.' };
@@ -264,7 +286,7 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
             // C6: ClassTimeGui.exe loads the student's assembly; it reads the student's App.config (EF, connection strings).
             const harness = path.join(dir, 'classtime-gui', 'ClassTimeGui.cs'), harnessExe = path.join(out, 'ClassTimeGui.exe');
             await fs.mkdir(path.dirname(harness), { recursive: true }); await fs.writeFile(harness, CSHARP_HARNESS, 'utf8');
-            const made = await runBinary(tools.csc || CSC, ['/nologo', '/target:exe', '/platform:anycpu', '/codepage:65001', `/out:${harnessExe}`, '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', harness], dir, '', BUILD_LIMIT, signal);
+            const made = await runBinary(tools.csc || CSC, ['/nologo', '/target:exe', '/platform:anycpu', '/codepage:65001', `/out:${harnessExe}`, '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', harness], dir, '', BUILD_LIMIT, signal, undefined, { env: buildEnvironment(dir) });
             if (made.exitCode !== 0 || made.error || !fsSync.existsSync(harnessExe)) guiError = `화면 채점 도구를 준비하지 못했습니다: ${(made.error || made.stdout || made.stderr || '').trim().slice(0, 2000)}`;
             else {
               if (fsSync.existsSync(`${exe}.config`)) await fs.copyFile(`${exe}.config`, `${harnessExe}.config`);
@@ -365,7 +387,7 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
   }
 }
 
-/** One run through the native helper (Windows); without the helper only when isolation is not required. */
+/** One run through the native helper (Windows); production callers cannot fall back to host execution. */
 async function runProgram({ binary, args, cwd, input, limit, roots, language, isolation, desktop, memoryMb, consoleCodePage, toolchains, signal }) {
   if (toolchains.sandboxHelper && process.platform === 'win32') {
     return require('../windows-sandbox.cjs').runInSandbox({ binary, args, cwd, input, limit, signal, roots, language, isolation, desktop, memoryMb, consoleCodePage, helper: toolchains.sandboxHelper });
