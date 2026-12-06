@@ -84,7 +84,7 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
   status.setAttribute('role', 'status');
   const footer = el('footer', 'settings-footer');
   let activeSection = 'general';
-  const updateFooter = () => { footer.hidden = !dirty && ['ai', 'update'].includes(activeSection); };
+  const updateFooter = () => { footer.hidden = !dirty && !['general', 'appearance', 'shortcuts'].includes(activeSection); };
   const markDirty = () => { dirty = true; updateFooter(); status.textContent = '저장하지 않은 변경 사항이 있습니다.'; toggleClass(status, 'pending', true); };
   function filterSettings() {
     let count = 0;
@@ -93,11 +93,20 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
       if (!button.hidden) count++;
     }
     searchStatus.textContent = search.value.trim() ? (count ? `${count}개 관련 항목 · 왼쪽에서 선택하세요.` : '검색 결과가 없습니다. 다른 단어를 입력하세요.') : '';
+    if (count && navButtons.get(activeSection)?.hidden) {
+      const first = [...navButtons].find(([, button]) => !button.hidden);
+      if (first) setActive(first[0]);
+    }
+    if (!count) for (const section of sections.values()) section.hidden = true;
+    else if (sections.get(activeSection)?.hidden) setActive(activeSection);
   }
   search.addEventListener('input', filterSettings);
   search.addEventListener('keydown', event => {
     if (event.isComposing) return;
-    if (event.key === 'Enter') {
+    if (event.key === 'Escape' && search.value) {
+      event.preventDefault(); event.stopPropagation();
+      search.value = ''; filterSettings();
+    } else if (event.key === 'Enter') {
       event.preventDefault();
       const first = [...navButtons].find(([, button]) => !button.hidden);
       if (first) revealSection(sections.get(first[0]));

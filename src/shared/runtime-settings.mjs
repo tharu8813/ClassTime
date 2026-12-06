@@ -25,30 +25,51 @@ const listenChanges = callback => {
 
 // Progress lines keyed by language ('pack' for pack jobs), fed by main-process progress events.
 function progressRegistry() {
-  const views = new Map();
-  const unsubscribe = api?.onToolchainProgress?.(data => {
-    const view = views.get(data.language);
-    if (!view) return;
-    const percent = data.total ? Math.min(100, Math.round(100 * data.done / data.total)) : null;
-    view.line.textContent = `${PHASES[data.phase] || data.phase}${percent !== null && data.total > 1 ? ` ${percent}% (${mb(data.done)} / ${mb(data.total)})` : ''}`;
+  const views = new Map(), latest = new Map(), cancelRequested = new Set();
+  const keyFor = key => key === 'pack-install' ? 'pack' : key;
+  function paint(view, data) {
+    const percent = Number(data?.total) > 0 && Number.isFinite(Number(data?.done)) ? Math.max(0, Math.min(100, Math.round(100 * data.done / data.total))) : null;
+    view.line.textContent = data ? `${PHASES[data.phase] || data.phase}${percent !== null && data.total > 1 ? ` ${percent}% (${mb(data.done)} / ${mb(data.total)})` : ''}` : '준비 중…';
+    if (cancelRequested.has(keyFor(view.key))) view.line.textContent += ' · 취소 요청 중';
     if (view.bar?.style) view.bar.style.width = `${percent ?? 0}%`;
+    if (percent !== null) view.track.setAttribute('aria-valuenow', String(percent));
+    else view.track.removeAttribute?.('aria-valuenow');
+    view.cancel.disabled = cancelRequested.has(keyFor(view.key));
+  }
+  const unsubscribe = api?.onToolchainProgress?.(data => {
+    latest.set(data.language, data);
+    for (const view of views.values()) if (keyFor(view.key) === data.language) paint(view, data);
   }) || (() => {});
   function box(key, busy = false, cancelLabel = '취소') {
     const wrap = el('div', 'runtime-progress'), line = el('span', 'small-muted', busy ? '작업 진행 중…' : ''), track = el('div', 'progress-track'), bar = el('div', 'progress-value');
     line.setAttribute('role', 'status');
+    track.setAttribute('role', 'progressbar'); track.setAttribute('aria-label', '실행 환경 작업 진행률');
     const cancel = action(cancelLabel, async () => {
-      if (cancel.disabled) return;
-      cancel.disabled = true;
-      try { await api.invoke('toolchain:cancel', { language: key === 'pack-install' ? 'pack' : key }); }
-      catch (error) { toast(error?.message || '취소 요청에 실패했습니다.', 'error'); }
-      finally { cancel.disabled = false; }
+      const job = keyFor(key);
+      if (cancelRequested.has(job) || wrap.hidden) return;
+      cancelRequested.add(job);
+      const refresh = () => { for (const view of views.values()) if (keyFor(view.key) === job) paint(view, latest.get(job)); };
+      refresh();
+      try {
+        if (!await api.invoke('toolchain:cancel', { language: job })) {
+          cancelRequested.delete(job); refresh(); toast('취소할 작업이 없거나 작업이 이미 끝났습니다.', 'info');
+        }
+      } catch (error) { cancelRequested.delete(job); refresh(); toast(error?.message || '취소 요청에 실패했습니다.', 'error'); }
     }, 'button subtle compact');
     track.append(bar); wrap.append(line, track, cancel);
     wrap.hidden = !busy;
-    views.set(key, { box: wrap, line, bar });
+    const view = { key, box: wrap, line, bar, track, cancel };
+    views.set(key, view);
+    if (busy) paint(view, latest.get(keyFor(key)));
     return wrap;
   }
-  return { box, get: key => views.get(key), clear: () => views.clear(), dispose: unsubscribe };
+  function start(key) {
+    latest.delete(keyFor(key)); cancelRequested.delete(keyFor(key));
+    const view = views.get(key);
+    if (view) { view.box.hidden = false; paint(view); }
+  }
+  function finish(key) { latest.delete(keyFor(key)); cancelRequested.delete(keyFor(key)); }
+  return { box, get: key => views.get(key), start, finish, clear: () => views.clear(), dispose: unsubscribe };
 }
 
 // Runs one toolchain job: shows its progress line, toasts the result, reports errors, then refreshes.
@@ -60,15 +81,14 @@ function jobRunner(progress, onError, after, onStart = () => {}) {
     busy.add(lockKey(key));
     try {
       onStart(key);
-      const view = progress.get(key);
-      if (view) { view.box.hidden = false; view.line.textContent = '준비 중…'; }
+      progress.start(key);
       const result = await task();
       if (result && success) { const message = success(result); if (message) toast(message, 'success'); }
       if (result) announce();
       return result;
     } catch (error) {
       if (!/취소/.test(error.message || '') && error.code !== 'CANCELED') onError(error, key); else toast('작업을 취소했습니다.', 'info');
-    } finally { busy.delete(lockKey(key)); await after(); }
+    } finally { busy.delete(lockKey(key)); progress.finish(key); await after(); }
   };
   run.busy = key => busy.has(lockKey(key));
   return run;
@@ -224,13 +244,20 @@ export function renderRuntimePack(host, { onError = error => toast(error.message
   if (onOpenSettings) root.append(action('실행 환경 설치·관리 열기', onOpenSettings, 'button subtle compact runtime-pack-settings', 'settings'));
   host.append(root);
   const progress = progressRegistry();
-  let disposed = false, selectionInitialized = false, opening = false;
-  let selectedIds = new Set();
+  let disposed = false, selectionInitialized = false, opening = false, loadGeneration = 0, selectionReady = false;
+  let selectedIds = new Set(), installButton = null;
+  function syncPackActions() {
+    const locked = opening || run.busy('pack');
+    create.disabled = locked || !selectionReady || !selectedIds.size;
+    open.disabled = locked;
+    if (installButton) installButton.disabled = locked;
+    for (const input of picks.querySelectorAll?.('input') || []) input.disabled = locked || !selectionReady;
+  }
 
   // -- 팩 만들기
   const picks = el('div', 'runtime-pack-picks'), total = el('div', 'runtime-pack-total'), makeProgress = progress.box('pack');
   const create = action('팩 만들기…', async () => {
-    if (opening || run.busy('pack')) return;
+    if (opening || run.busy('pack') || !selectionReady || !selectedIds.size) return;
     const ids = [...picks.querySelectorAll?.('input:checked') || []].map(input => input.value);
     await run('pack', async () => {
       const made = await api.invoke('toolchain:pack-create', { ids });
@@ -246,14 +273,16 @@ export function renderRuntimePack(host, { onError = error => toast(error.message
     total.textContent = checked.size ? `${checked.size}개 선택 · 약 ${mb(bytes)} (압축 전)` : '선택한 실행 환경이 없습니다.';
     total.classList?.toggle?.('over', bytes > PACK_LIMIT);
     if (bytes > PACK_LIMIT) total.textContent += ' — 4GB를 넘으면 팩을 나눠 만드세요.';
-    create.disabled = !checked.size;
+    syncPackActions();
   }
   function renderPicks(state) {
     clear(picks);
     const items = state.languages.flatMap(info => info.installed.filter(item => item.healthy).map(item => ({ ...item, label: info.label })));
+    selectionReady = true;
     if (!items.length) {
+      selectedIds.clear(); selectionInitialized = false;
       picks.append(el('p', 'empty-message small-muted', '팩에 넣을 실행 환경이 없습니다. 먼저 [실행 환경]에서 설치하세요. (설치 파일에 포함된 JDK는 팩에 넣지 않아도 됩니다.)'));
-      total.textContent = ''; create.disabled = true; return;
+      total.textContent = ''; syncPackActions(); return;
     }
     for (const item of items) {
       const label = el('label', 'runtime-pack-pick'), input = el('input');
@@ -271,18 +300,19 @@ export function renderRuntimePack(host, { onError = error => toast(error.message
   const preview = el('div', 'runtime-pack-preview');
   const open = action('팩 파일 열기…', async () => {
     if (opening || run.busy('pack')) return;
-    opening = open.disabled = true;
+    opening = true; syncPackActions();
     try {
       const pack = await api.invoke('toolchain:pack-open');
       if (!pack || disposed) return;
       showPack(pack);
     } catch (error) { onError(error); }
-    finally { opening = open.disabled = false; }
+    finally { opening = false; if (!disposed) syncPackActions(); }
   }, 'button subtle', 'folderOpen');
   install.append(el('h4', 'runtime-pack-heading', '팩에서 설치'), el('p', 'small-muted', 'USB로 받은 .ctpack 파일을 열어 내용을 확인한 뒤 설치합니다. 인터넷이 필요 없습니다.'), open, preview);
   const WORD = { installed: '설치함', already: '이미 있음', skipped: '건너뜀', failed: '실패' };
   function showPack(pack) {
     clear(preview);
+    installButton = null;
     const head = el('div', 'runtime-pack-file');
     head.append(svgIcon('box'), el('span', 'runtime-version', pack.name), el('span', 'small-muted', `${mb(pack.size)}${pack.createdAt ? ` · ${new Date(pack.createdAt).toLocaleString()}` : ''}`));
     preview.append(head);
@@ -294,10 +324,9 @@ export function renderRuntimePack(host, { onError = error => toast(error.message
     preview.append(progress.box('pack-install', false, '취소'));
     const button = action('이 팩 설치', async () => {
       if (opening || run.busy('pack')) return;
-      button.disabled = open.disabled = true;
       const outcome = await run('pack-install', () => api.invoke('toolchain:pack-install', { token: pack.token }))();
-      open.disabled = false;
-      if (!outcome || disposed) { button.disabled = false; return; }
+      if (!outcome || disposed) return;
+      installButton = null;
       clear(preview);
       const failed = outcome.results.filter(r => r.status === 'failed').length;
       const skipped = outcome.results.filter(r => r.status === 'skipped').length;
@@ -310,28 +339,29 @@ export function renderRuntimePack(host, { onError = error => toast(error.message
         if (r.error) preview.append(el('p', 'warning-note', r.error));
       }
     }, 'button primary', 'import');
-    preview.append(button);
+    installButton = button; preview.append(button); syncPackActions();
   }
 
   async function load() {
     if (disposed) return;
+    const request = ++loadGeneration;
     try {
       const state = await api.invoke('toolchain:overview', { refresh: false });
-      if (!disposed) renderPicks(state);
+      if (!disposed && request === loadGeneration) renderPicks(state);
     } catch (error) {
-      clear(picks); picks.append(el('p', 'warning-note', `실행 환경을 확인하지 못했습니다: ${error?.message || error}`));
+      if (disposed || request !== loadGeneration) return;
+      selectionReady = false;
+      clear(picks); picks.append(el('p', 'warning-note', `실행 환경을 확인하지 못했습니다: ${error?.message || error}`),
+        action('실행 환경 목록 다시 불러오기', load, 'button subtle compact', 'refresh'));
+      total.textContent = ''; syncPackActions();
     }
   }
-  // Pack install progress arrives as language 'pack' too; mirror it on the install half.
-  const mirror = api?.onToolchainProgress?.(data => {
-    if (data.language !== 'pack') return;
-    const target = progress.get('pack-install');
-    if (target && !target.box.hidden) { target.line.textContent = progress.get('pack')?.line.textContent || ''; if (target.bar?.style) target.bar.style.width = progress.get('pack')?.bar?.style?.width || '0%'; }
-  }) || (() => {});
   const run = jobRunner(progress, onError, async () => {
     for (const key of ['pack', 'pack-install']) { const view = progress.get(key); if (view) view.box.hidden = true; }
-  });
+    if (!disposed) syncPackActions();
+  }, syncPackActions);
   const stopListening = listenChanges(() => load());
+  syncPackActions();
   load();
-  return () => { disposed = true; progress.dispose(); mirror(); stopListening(); };
+  return () => { disposed = true; progress.dispose(); stopListening(); };
 }

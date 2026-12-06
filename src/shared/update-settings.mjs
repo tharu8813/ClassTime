@@ -25,7 +25,7 @@ export function renderUpdateSettings(host, { onError = error => toast(strip(erro
   transfer.append(progress, detail);
   transfer.hidden = true;
 
-  let state, pending = false, saving = false, disposed = false, received = false, cancelPending = false, statusRequest = 0;
+  let state, pending = false, saving = false, disposed = false, received = false, cancelPending = false, cancelRequested = false, statusRequest = 0;
   const actions = el('div', 'row-buttons');
   const primary = action('', () => run({
     downloading: 'app-update:cancel-download', ready: 'app-update:install',
@@ -87,11 +87,12 @@ export function renderUpdateSettings(host, { onError = error => toast(strip(erro
     const supported = next.supported !== false;
     const phase = next.installing ? 'installing' : next.status;
     const downloading = phase === 'downloading';
+    if (!downloading) cancelRequested = false;
     const locked = ['checking', 'downloading', 'installing'].includes(phase);
     current.textContent = next.current || '—';
     latest.textContent = next.latest || (phase === 'up-to-date' ? next.current : '확인 전');
     retryStatus.hidden = true;
-    const message = cancelPending && downloading ? '다운로드 취소를 요청했습니다. 상태를 확인하고 있습니다.' : !supported ? '업데이트는 설치된 Windows x64 앱에서 사용할 수 있습니다.' : ({
+    const message = (cancelPending || cancelRequested) && downloading ? '다운로드 취소를 요청했습니다. 상태를 확인하고 있습니다.' : !supported ? '업데이트는 설치된 Windows x64 앱에서 사용할 수 있습니다.' : ({
       checking: '새 버전을 확인하고 있습니다.',
       'up-to-date': '최신 버전입니다.',
       available: '다운로드할 새 버전이 있습니다.',
@@ -111,7 +112,7 @@ export function renderUpdateSettings(host, { onError = error => toast(strip(erro
     primary.hidden = !label;
     if (primary.textContent !== label) primary.textContent = label || '';
     // Automatic check waits for its download. Keep cancellation available throughout that request.
-    primary.disabled = cancelPending || (pending && !downloading);
+    primary.disabled = cancelPending || cancelRequested || (pending && !downloading);
     check.disabled = clear.disabled = pending || locked;
     actions.hidden = options.hidden = cache.hidden = !supported;
     checked.textContent = next.checkedAt ? `마지막 확인 ${new Date(next.checkedAt).toLocaleString('ko-KR')}` : '';
@@ -126,6 +127,7 @@ export function renderUpdateSettings(host, { onError = error => toast(strip(erro
   }
 
   async function save(patch) {
+    if (saving || disposed || !state) return;
     saving = true;
     paint();
     try {
@@ -137,9 +139,11 @@ export function renderUpdateSettings(host, { onError = error => toast(strip(erro
   async function run(channel) {
     if (!channel) return;
     if (channel === 'app-update:cancel-download') {
-      if (cancelPending) return;
-      cancelPending = true; paint();
-      try { await api.invoke(channel); } catch (error) { onError(error); }
+      if (cancelPending || cancelRequested || state?.status !== 'downloading') return;
+      cancelPending = cancelRequested = true; paint();
+      try {
+        if (!await api.invoke(channel)) { cancelRequested = false; await reloadStatus(); }
+      } catch (error) { cancelRequested = false; onError(error); }
       finally { cancelPending = false; paint(); }
       return;
     }

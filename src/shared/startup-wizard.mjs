@@ -72,6 +72,7 @@ export function openStartupWizard(role, { firstRun = false } = {}) {
   let step = 0, saving = false;
 
   const leave = action(firstRun ? '건너뛰기' : '닫기', () => firstRun ? finish(false) : dialog.close(), 'button subtle');
+  leave.title = firstRun ? '변경한 설정을 저장하지 않고 시작합니다. 앱 설정에서 다시 열 수 있습니다.' : '변경한 설정을 저장하지 않고 닫습니다.';
   const back = action('이전', () => goTo(step - 1), 'button subtle');
   const next = action('다음', () => step === steps.length - 1 ? finish(true) : goTo(step + 1), 'button primary');
   navigation.append(back, next);
@@ -125,12 +126,12 @@ export function openStartupWizard(role, { firstRun = false } = {}) {
     };
     theme.input.addEventListener('change', updatePreview);
     size.input.addEventListener('input', updatePreview);
-    content.append(fields, preview);
+    content.append(fields, preview, el('p', 'small-muted startup-wizard-note', '여기에서 변경한 설정은 마지막 단계의 저장 버튼을 눌러야 적용됩니다. 건너뛰거나 닫으면 기존 설정을 유지합니다.'));
     updatePreview();
   }
 
   function goTo(index) {
-    if (saving) return;
+    if (saving || index < 0 || index >= steps.length) return;
     step = index;
     clear(content);
     error.textContent = '';
@@ -184,6 +185,7 @@ export function openStartupWizard(role, { firstRun = false } = {}) {
 
   async function finish(save) {
     if (saving) return;
+    if (save && (!Number.isInteger(Number(draft.fontSize)) || Number(draft.fontSize) < 10 || Number(draft.fontSize) > 32)) { goTo(1); return; }
     const nextWasDisabled = next.disabled;
     saving = leave.disabled = back.disabled = next.disabled = true;
     error.textContent = '';

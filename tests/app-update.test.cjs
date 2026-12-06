@@ -212,3 +212,40 @@ test('update status and preferences remain available before a check and after cl
   assert.equal(restarted.settings().autoCheck, false);
   assert.equal(restarted.settings().installOnQuit, true);
 });
+
+test('update settings can retry an initial status failure and locks cancel until download ends', async t => {
+  const { renderUpdateSettings } = await import('../src/shared/update-settings.mjs');
+  const original = { window: global.window, document: global.document };
+  t.after(() => Object.assign(global, original));
+  let listener, fail = true;
+  const calls = [], host = new FakeElement('section');
+  global.document = { createElement: tag => new FakeElement(tag), createElementNS: (_ns, tag) => new FakeElement(tag) };
+  global.window = { classTime: {
+    onAppUpdate(callback) { listener = callback; return () => { listener = null; }; },
+    async invoke(channel) {
+      calls.push(channel);
+      if (channel === 'app-update:status') {
+        if (fail) throw new Error('상태 조회 실패');
+        return { supported: true, status: 'downloading', current: '1.0.0', latest: '1.0.1', percent: 40, settings: {} };
+      }
+      if (channel === 'app-update:cancel-download') return true;
+      return null;
+    }
+  } };
+  t.after(renderUpdateSettings(host, { onError: error => assert.fail(error.message) }));
+  const tick = () => new Promise(setImmediate);
+  const all = node => [node, ...node.children.flatMap(all)];
+  const find = label => all(host).find(node => node.textContent === label);
+  await tick();
+  const retry = find('업데이트 정보 다시 불러오기');
+  assert.equal(retry.hidden, false);
+  fail = false; retry.dispatchEvent(new Event('click')); await tick();
+  assert.equal(retry.hidden, true);
+  const cancel = find('다운로드 취소');
+  cancel.dispatchEvent(new Event('click')); await tick();
+  assert.equal(cancel.disabled, true);
+  cancel.dispatchEvent(new Event('click')); await tick();
+  assert.equal(calls.filter(channel => channel === 'app-update:cancel-download').length, 1);
+  listener({ supported: true, status: 'available', current: '1.0.0', latest: '1.0.1', settings: {} });
+  assert.equal(find('다운로드').disabled, false);
+});

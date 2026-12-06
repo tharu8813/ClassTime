@@ -225,3 +225,42 @@ test('실행 환경 검사 실패와 설치 실패는 재시도 안내를 남긴
   button(host, '3.12.7 내려받기 (25.0MB)').dispatchEvent(new Event('click')); await tick();
   assert.ok(host.find(node => node.textContent.includes('최근 작업 실패: 인터넷 연결 실패')));
 });
+
+test('팩 목록을 확인하기 전에는 만들기를 비활성화하고 조회 실패 뒤 재시도할 수 있다', async t => {
+  const { host } = install(t);
+  let settle;
+  handlers['toolchain:overview'] = () => new Promise((_resolve, reject) => { settle = reject; });
+  const { renderRuntimePack } = await import('../src/shared/runtime-settings.mjs');
+  t.after(renderRuntimePack(host));
+  const create = button(host, '팩 만들기…');
+  assert.equal(create.disabled, true);
+  create.dispatchEvent(new Event('click')); await tick();
+  assert.equal(calls.some(call => call.channel === 'toolchain:pack-create'), false);
+  settle(new Error('목록 조회 실패')); await tick();
+  assert.equal(create.disabled, true);
+  handlers['toolchain:overview'] = async () => overview;
+  button(host, '실행 환경 목록 다시 불러오기').dispatchEvent(new Event('click')); await tick();
+  assert.equal(create.disabled, false);
+});
+
+test('팩 작업 중 취소 요청은 작업 종료까지 잠기며 진행률이 유지된다', async t => {
+  const { host } = install(t);
+  let finish;
+  handlers['toolchain:pack-install'] = () => new Promise(resolve => { finish = resolve; });
+  handlers['toolchain:cancel'] = () => true;
+  const { renderRuntimePack } = await import('../src/shared/runtime-settings.mjs');
+  t.after(renderRuntimePack(host)); await tick();
+  button(host, '팩 파일 열기…').dispatchEvent(new Event('click')); await tick();
+  button(host, '이 팩 설치').dispatchEvent(new Event('click')); await tick();
+  const preview = host.find(node => node.className === 'runtime-pack-preview');
+  const cancel = button(preview, '취소');
+  assert.equal(button(host, '팩 만들기…').disabled, true);
+  listeners.forEach(callback => callback({ language: 'pack', phase: 'pack-extract', done: 50, total: 100 }));
+  assert.ok(preview.find(node => node.textContent.includes('팩 푸는 중 50%')));
+  cancel.dispatchEvent(new Event('click')); await tick();
+  cancel.dispatchEvent(new Event('click')); await tick();
+  assert.equal(cancel.disabled, true);
+  assert.equal(calls.filter(call => call.channel === 'toolchain:cancel').length, 1);
+  finish(null); await tick();
+  assert.equal(button(host, '팩 만들기…').disabled, false);
+});
