@@ -27,3 +27,15 @@ test('status tone aliases distinguish running from success', async () => {
   const { normalizeStatusTone } = await import('../src/shared/dom.mjs');
   for (const [input, expected] of [['running','info'],['success','ok'],['warning','warn'],['error','err'],['ok','ok'],['warn','warn'],['err','err'],['neutral',''],['unknown',''],['constructor','']]) assert.equal(normalizeStatusTone(input), expected);
 });
+
+test('dialog removal skips disabled, hidden and unrelated modal focus targets', async () => {
+  const { removeDialog } = await import('../src/shared/dom.mjs');
+  let removed = 0;
+  const dialog = { remove() { removed++; } };
+  const fail = () => assert.fail('unexpected focus');
+  removeDialog(dialog, { isConnected: true, disabled: true, focus: fail });
+  removeDialog(dialog, { isConnected: true, closest: () => ({}), focus: fail });
+  dialog.ownerDocument = { activeElement: { closest: () => ({ contains: () => false }) } };
+  removeDialog(dialog, { isConnected: true, focus: fail });
+  assert.equal(removed, 3);
+});

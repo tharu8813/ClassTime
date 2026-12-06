@@ -23,6 +23,7 @@ export function action(label, handler, className = 'button', icon) {
 }
 export function iconButton(icon, label, handler, className = 'button subtle compact') {
   const element = action('', handler, className, icon);
+  element.classList.add('icon-only');
   element.title = label;
   element.setAttribute('aria-label', label);
   return element;
@@ -46,7 +47,12 @@ export function createDialog(className, { label, labelledBy } = {}) {
 }
 export function removeDialog(dialog, previous) {
   dialog.remove();
-  if (previous?.isConnected) previous.focus?.({ preventScroll: true });
+  // Do not steal focus from another modal or return it to an unavailable trigger.
+  if (previous?.isConnected && !previous.disabled && !previous.closest?.('[inert], [hidden], [aria-hidden="true"]')) {
+    const active = dialog.ownerDocument?.activeElement;
+    const activeModal = active?.closest?.('dialog[open]');
+    if (!activeModal || activeModal.contains(previous)) previous.focus?.({ preventScroll: true });
+  }
 }
 export function closeDialog(dialog, previous) {
   if (dialog.open) dialog.close();
@@ -69,11 +75,14 @@ export function createToastHost() {
   const host = el('div', 'toast-host'); host.id = 'toast-host'; return host;
 }
 const TOAST_TONES = Object.freeze({ info: 'info', success: 'checkCircle', warning: 'warning', error: 'error' });
+const TOAST_LABELS = Object.freeze({ info: '안내', success: '완료', warning: '주의', error: '오류' });
 export function toast(message, type = 'info') {
   const box = document.getElementById('toast-host') || document.body;
   const tone = Object.hasOwn(TOAST_TONES, type) ? type : 'info';
   const item = el('div', `toast ${tone}`);
-  item.append(svgIcon(TOAST_TONES[tone]), el('span', '', message));
+  const content = el('span');
+  content.append(el('strong', '', TOAST_LABELS[tone] + ': '), el('span', '', message));
+  item.append(svgIcon(TOAST_TONES[tone]), content);
   item.setAttribute('role', tone === 'error' ? 'alert' : 'status');
   item.setAttribute('aria-atomic', 'true');
   box.append(item);

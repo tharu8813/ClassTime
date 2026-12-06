@@ -7,11 +7,11 @@
 }
 .ct-context-item {
   display: block; text-align: left; font: inherit; font-size: var(--font-label); color: inherit; background: transparent;
-  border: 0; border-radius: var(--menu-item-radius); padding: 7px 12px; min-height: 30px; white-space: normal;
+  border: 0; border-radius: var(--menu-item-radius); padding: var(--space-1-5) var(--space-3); min-height: var(--menu-item-height); white-space: normal;
   overflow-wrap: anywhere; cursor: pointer;
 }
 .ct-context-item:not(:disabled):hover, .ct-context-item:focus-visible {
-  background: var(--bg-active); color: var(--text-strong); outline: 1px solid var(--border-strong);
+  background: var(--bg-active); color: var(--text-strong); outline: var(--focus-width) solid var(--focus); outline-offset: -2px;
 }
 .ct-context-item:disabled { color: var(--text-dim); opacity: .6; cursor: default; }
 .ct-context-separator { height: 1px; background: var(--border); margin: 4px 6px; flex-shrink: 0; }

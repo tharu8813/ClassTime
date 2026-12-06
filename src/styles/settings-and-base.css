@@ -1,4 +1,4 @@
-.app-settings-dialog { width: min(640px, calc(100vw - 40px)); max-height: 85vh; overflow: auto; padding: 22px; color: var(--text); background: var(--bg-raised); border: 1px solid var(--border-strong); border-radius: var(--card-radius); box-shadow: var(--shadow); }
+.app-settings-dialog { width: min(640px, calc(100vw - 40px)); max-height: 85vh; overflow: auto; padding: var(--space-6); color: var(--text); background: var(--bg-raised); border: 1px solid var(--border-strong); border-radius: var(--card-radius); box-shadow: var(--shadow); }
 .app-settings-dialog::backdrop { background: var(--dialog-backdrop); }
 .startup-wizard { width: min(960px, calc(100vw - 36px)); max-height: min(680px, calc(100vh - 48px)); padding: 0; }
 .startup-wizard[open] { display: flex; flex-direction: column; overflow: hidden; }
@@ -286,7 +286,7 @@ body { background: var(--bg); color: var(--text); }
 button, textarea, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
 button:disabled { opacity: .45; cursor: not-allowed; }
-:is(button, input, textarea, select, summary, a, [tabindex]):focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+:is(button, input, textarea, select, summary, a, [tabindex]):focus-visible { outline: var(--focus-width) solid var(--focus); outline-offset: -2px; }
 h1, h2, h3, p { margin-top: 0; }
 h1 { font-size: var(--font-heading); font-weight: 700; letter-spacing: -.015em; }
 h2 { font-size: var(--font-section); font-weight: 600; }
@@ -295,7 +295,7 @@ h3 { font-size: var(--font-ui); font-weight: 600; }
 ::-webkit-scrollbar-thumb { background: #4f4f4f66; border-radius: 10px; }
 ::-webkit-scrollbar-thumb:hover { background: #6a6a6a99; }
 ::-webkit-scrollbar-corner, ::-webkit-scrollbar-track { background: transparent; }
-.ui-icon { display: inline-block; flex: none; vertical-align: middle; }
+.ui-icon { display: inline-block; flex: none; vertical-align: middle; width: var(--icon-normal); height: var(--icon-normal); }
 :is(button, .ide-status-item) > .ui-icon { order: -1; }
 .empty-message { padding: 12px; border: 1px dashed var(--border-strong); border-radius: var(--radius); line-height: 1.6; }
 

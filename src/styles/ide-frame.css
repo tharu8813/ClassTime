@@ -45,13 +45,13 @@
 .ide-menu-item {
   display: flex; align-items: center; justify-content: space-between; gap: 24px;
   background: transparent; border: 0; border-radius: var(--menu-item-radius);
-  padding: 7px 8px 7px 27px; text-align: left; font-size: var(--font-label); color: var(--text);
+  min-height: var(--menu-item-height); padding: var(--space-1-5) var(--space-2) var(--space-1-5) 27px; text-align: left; font-size: var(--font-label); color: var(--text);
 }
-.ide-menu-item:hover:not(:disabled) { background: var(--accent); color: var(--accent-text); }
+.ide-menu-item:is(:hover, :focus-visible):not(:disabled) { background: var(--bg-active); color: var(--text-strong); }
 .ide-menu-check { position: absolute; inset-inline-start: 7px; width: 14px; height: 14px; }
 .ide-menu-item { position: relative; }
 .ide-menu-shortcut { color: var(--text-dim); font-size: var(--font-caption); }
-.ide-menu-item:hover:not(:disabled) .ide-menu-shortcut { color: #e9f3ff; }
+.ide-menu-item:is(:hover, :focus-visible):not(:disabled) .ide-menu-shortcut { color: var(--text-strong); }
 .ide-menu-separator { height: 1px; margin: 4px 6px; background: var(--border-strong); }
 .ide-window-title {
   flex: 1; min-width: 0; text-align: center; font-size: var(--font-label); color: var(--text-dim);
@@ -65,7 +65,7 @@
 .app-update-shell { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .app-update-meter { display: grid; gap: 3px; min-width: 0; }
 .app-update-progress { width: 100%; height: 3px; overflow: hidden; border-radius: 999px; background: var(--border-strong); }
-.app-update-progress-fill { display: block; height: 100%; border-radius: inherit; background: var(--focus); transition: width .25s ease; }
+.app-update-progress-fill { display: block; height: 100%; border-radius: inherit; background: var(--focus); transition: width var(--motion-slow) var(--ease-out); }
 .app-update-progress-text { max-width: 250px; overflow: hidden; color: var(--text-dim); font-size: var(--font-caption); line-height: 1.2; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
 .ide-navigation { grid-row: 2; min-width: 0; padding: 4px 14px; background: var(--bg-deep); border-bottom: 1px solid var(--border); }
 .ide-navigation:empty { display: none; }
@@ -90,7 +90,7 @@
 .ide-activity-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(12.5px + var(--ui-font-adjust)); }
 .ide-activity-item.active::before { content: ''; position: absolute; inset: 8px auto 8px 0; width: 3px; border-radius: 2px; background: var(--accent); }
 .ide-activity-item.active .ide-activity-label { font-weight: 600; }
-.ide-activity-item.active { background: var(--bg-active); color: var(--text-strong); box-shadow: inset 0 0 0 1px var(--border-strong); }
+.ide-activity-item.active { background: var(--bg-active); color: var(--text-strong); box-shadow: none; }
 .ide-activitybar[hidden], .ide-panel[hidden] { display: none; }
 
 .ide-sidebar {
