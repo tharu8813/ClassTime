@@ -87,7 +87,7 @@ export function createTutorVisualCard(kind, items, visit) {
     finally { busy = false; }
   }
   const button = (text, fn) => { const b = el('button','',text); b.type='button'; b.addEventListener('click',fn); return b; };
-  if (trace) {
+  if (trace && items.length) {
     const previous = button('이전 단계', () => { if (!busy && index > 0) { index--; paint(); void locate(items[index]); } });
     const next = button('다음 단계', () => { if (!busy && index+1 < items.length) { index++; paint(); void locate(items[index]); } });
     const show = button('코드 보기', () => locate(items[index]));

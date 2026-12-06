@@ -34,9 +34,9 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
   item = guard.withTutorSelection(item);
   history = guard.tutorHistory(history);
   const requested = new Set(parseToolMentions(question));
-  const diagnostics = requested.has('error-trace') ? normalizeTutorDiagnostics(item.diagnostics, item.files) : [];
-  const context = guard.tutorContext({ ...item, diagnostics });
   const visibleFiles = guard.tutorFiles(item.files, item.activeFile, item.codeSelection?.file);
+  const diagnostics = requested.has('error-trace') ? normalizeTutorDiagnostics(item.diagnostics, visibleFiles).filter(d => guard.codeFocus({file:d.file,startLine:d.line}, visibleFiles, true)) : [];
+  const context = guard.tutorContext({ ...item, diagnostics });
   const canFocus = !isQuiz(item.problem) && !!visibleFiles.length;
   const explicit = requested.size > 0;
   if (explicit && !canFocus) return warning(guard.CODE_ACTION_NOTICE);
@@ -56,7 +56,7 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
   const skills = createSession('student', { canFocus });
   const routing = routeMode(target);
   const usageTracker = createUsageTracker({ maxRequests: 12, ...requestLimits });
-  const allowedTools = canFocus ? (explicit ? [...requested] : Object.keys(STUDENT)) : [];
+  const allowedTools = canFocus ? (explicit ? [...requested] : Object.keys(STUDENT).filter(id => id !== 'error-trace')) : [];
   const allowedSkills = id => !Object.values(STUDENT).includes(id) || allowedTools.some(tool => STUDENT[tool] === id);
   const loadSkills = (ids, reason) => {
     const selection = skills.load(ids.filter(allowedSkills));
@@ -160,6 +160,7 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
       const max = { focus: 1, hint: 4, checklist: 6, trace: 1, structure: 6, concept: 4, 'error-trace': 6 }[tool.id] ?? 8;
       if (validated.length < (numbered || study ? 2 : 1) || validated.length > max || validated.some(focus => !focus)) continue;
       const groupId = randomUUID();
+      if (tool.id === 'concept' && group.some(entry => !entry.text || entry.startLine !== (entry.endLine || entry.startLine))) continue;
       if (tool.id === 'error-trace' && !validated.some(focus => diagnostics.some(d => d.file === focus.file && d.line >= focus.startLine && d.line <= focus.endLine))) continue;
       if (tool.id === 'trace') {
         const focus = validated[0];
@@ -190,7 +191,8 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
     // A progressive hint must not be disclosed early via the free-form reply.
     const unavailable = requested.has('trace') && !annotations.some(focus => focus.kind === 'trace') ? '현재 코드에서는 지원되는 정수 계산 범위를 찾지 못했어요. 실제 실행값은 제공하지 않습니다.' : requested.has('error-trace') && !annotations.some(focus => focus.kind === 'error-trace') ? '현재 확인할 수 있는 진단 위치가 없어요. 프로그램 실행 또는 컴파일 후 다시 확인해 주세요.' : '';
     const publicReply = unavailable || (annotations.some(focus => focus.kind === 'hint')
-      ? '단계별 힌트를 준비했어요. 하나씩 확인하며 스스로 생각해 보세요.' : spaceLongReply(reply));
+      ? '단계별 힌트를 준비했어요. 하나씩 확인하며 스스로 생각해 보세요.' : annotations.some(focus => focus.kind === 'trace')
+        ? '선택한 정수 코드의 제한된 단계별 계산을 준비했어요. 실제 프로그램 실행값은 아닙니다.' : spaceLongReply(reply));
     const candidate = { reply: publicReply, ...(highlights.length ? { highlights } : {}), ...(comments.length ? { comments } : {}) };
     const local = guard.checkReply(reply, item);
     // Candidates that cannot be published under the host's existing checks

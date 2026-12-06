@@ -71,7 +71,7 @@ function trackTutorSelection(editor, monaco, entry) {
     for (const item of state.entries) {
       if (item.model !== model || item.kind !== 'concept' || !item.span() || !item.note) continue;
       const { start, end } = item.range();
-      const safe = item.note.replace(/[\\`*_{}\[\]()#+.!<>|~]/g, '\\    const focused = [...state.entries]');
+      const safe = item.note.replace(/[\\`*_{}\[\]()#+.!<>|~]/g, char => '\\' + char);
       decorations.push({ range: monaco.Range.fromPositions(model.getPositionAt(start), model.getPositionAt(end)),
         options: { hoverMessage: { value: safe, isTrusted: false, supportHtml: false }, stickiness: monaco.editor.TrackedRangeStickiness?.NeverGrowsWhenTypingAtEdges } });
     }

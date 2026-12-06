@@ -844,3 +844,20 @@ test('progressive hints and checklist support repeated source anchors and indepe
     if (kind === 'hint') assert.equal(result.reply, '단계별 힌트를 준비했어요. 하나씩 확인하며 스스로 생각해 보세요.');
   }
 });
+
+test('variable visualization uses host-computed values and sends them for independent review', async () => {
+  const file = 'Main.java';
+  const item = { problem: codeProblem, settings: {language:'java'}, files: [{path:file,content:'int a = 2;\na += 3;'}] };
+  const proposal = {kind:'trace',file,startLine:1,endLine:2,text:'',note:'계산 과정을 확인해 보세요.'};
+  const {service,reviews} = scriptedService([{json:{reply:'변수의 값을 확인하세요.',annotations:[proposal]}}]);
+  const result = await tutorAsk(service,{item,history:[],question:'@변수 값 변화'});
+  assert.deepEqual(result.highlights.map(x=>x.values),[{a:2},{a:5}]);
+  assert.match(result.reply,/실제 프로그램 실행값은 아닙니다/);
+  const candidate = JSON.parse(reviews[0].request.messages[0].content).candidate;
+  assert.equal(candidate.highlights[1].values.a,5);
+  const unsupported = {...item,files:[{path:file,content:'int a = 2;\na = f();'}]};
+  const invalid = scriptedService([{json:{reply:'현재 범위를 확인해 주세요.',annotations:[proposal]}}]);
+  const fallback = await tutorAsk(invalid.service,{item:unsupported,history:[],question:'@변수 값 변화'});
+  assert.equal(fallback.highlights,undefined);
+  assert.match(fallback.reply,/지원되는 정수 계산 범위/);
+});

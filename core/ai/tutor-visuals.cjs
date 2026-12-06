@@ -18,6 +18,7 @@ function traceIntegerSnippet(source, language) {
     return validName(text) && values.has(text) ? values.get(text) : null;
   }
   for (let i = 0; i < lines.length; i++) {
+    // Reject tokens with language-specific ambiguous meanings instead of guessing.
     let line = lines[i].trim();
     if (!line) return null;
     if (!python) { if (!line.endsWith(';')) return null; line = line.slice(0,-1).trim(); }
@@ -34,6 +35,7 @@ function traceIntegerSnippet(source, language) {
       const [, id, op, expression] = assignment;
       name = id;
       if (!validName(name) || (declaration && (values.has(name) || op !== '=')) || (!python && !declaration && !values.has(name))) return null;
+      if (!python && /--|\+\+/.test(expression)) return null;
       const m = /^(-?(?:0|[1-9]\d{0,9})|[A-Za-z_]\w*)\s*([+*-])\s*(-?(?:0|[1-9]\d{0,9})|[A-Za-z_]\w*)$/.exec(expression);
       if (m) {
         const a = atom(m[1]), b = atom(m[3]);
