@@ -14,7 +14,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { runBinary } = require('../multi-runner.cjs');
-const { compare, scoreTests } = require('../runtime/grading-rules.cjs');
+const { consolePassed, scoreTests, completeCanceledDetails } = require('../runtime/grading-rules.cjs');
 const { succeeded } = require('../runtime/process-outcome.cjs');
 const { DEFAULT_SETTINGS } = require('../workspace.cjs');
 const { layout } = require('./project-sync.cjs');
@@ -139,8 +139,7 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
         if (result.timedOut) item.gui.error = '시간 제한 안에 시나리오가 끝나지 않았습니다.';
       } else {
         result = await run({ ...launch, cwd: dir, input: test.input, limit: tools.manualRun && tools.visible ? Math.max(runLimit, 120000) : runLimit, isolation, ...(tools.manualRun && tools.visible ? { desktop: false } : {}), memoryMb: Math.max(512, settings.memoryMb + 512) });
-        passed = succeeded(result);
-        if (passed && test.compareOutput !== false) passed = compare(result.stdout, test.expectedOutput, settings.comparison);
+        passed = consolePassed(result, test.expectedOutput, settings.comparison, test.compareOutput !== false);
         item = { ...detail, stage: 'run', ...result };
       }
       if (test.database && db && !result.error && !result.canceled) {
@@ -155,7 +154,7 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
       details.push({ ...item, passed: passed && !item.error });
       if (signal?.aborted) break;
     }
-    while (details.length < tests.length) details.push({ id: tests[details.length].id, stage: 'run', passed: false, canceled: true });
+    completeCanceledDetails(tests, details);
     const scored = scoreTests(problem, tests, details, settings);
     // A DB server or helper failure is not the student's: say why at the top level, which every feedback level shows.
     if (scored.infrastructure && !scored.error) scored.error = details.find(d => d.error && !d.canceled)?.error;
