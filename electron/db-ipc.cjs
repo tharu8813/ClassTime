@@ -15,7 +15,7 @@ const { inspectSchema, provisionDatabase, databaseExists } = require('../core/db
 const { exploreDatabase, readTable, runConsole } = require('../core/db/console.cjs');
 const { readWorkbook } = require('../core/db/xlsx.cjs');
 const { writeAtomic } = require('../core/atomic-file.cjs');
-const { SESSION_DB, withSessionDatabase } = require('../core/db/grading-session.cjs');
+const { SESSION_DB, withSessionDatabase, recoverSessionDatabase } = require('../core/db/grading-session.cjs');
 const { createSessionJournal } = require('../core/db/session-journal.cjs');
 
 const ENGINES = new Set(['mysql', 'mssql']);
@@ -145,7 +145,20 @@ function createDbService({ userData, dialog, client = createDbClient(), log = ()
     };
   }
 
-  return { registry, exclusive, provision, forProblem, engineOf, client, recoveryRecords: () => journal.list() };
+  async function recover(name) {
+    return exclusive(async () => {
+      if (typeof name !== 'string' || !/^ct_grade_[a-f0-9]{32}$/.test(name)) throw new Error('복구 기록 이름 오류');
+      const entry = await journal.read(name);
+      if (!entry) return { status:'invalid' };
+      return withDbLease(entry.engine, name, null, () => recoverSessionDatabase(client, journal, name, async ({ name, engine }) => {
+        const answer = await dialog.showMessageBox({ type:'warning', buttons:['정리','취소'], defaultId:1, cancelId:1,
+          message:`${LABEL[engine]}의 종료된 임시 채점 DB ${name}을(를) 정리할까요?`,
+          detail:'저장된 소유권 해시와 현재 DB의 소유권 기록, 서버 정보가 일치합니다. 정리하면 해당 임시 DB 데이터가 삭제됩니다. 최종 확인을 다시 수행합니다.' });
+        return answer.response === 0;
+      }));
+    });
+  }
+  return { registry, exclusive, provision, forProblem, engineOf, client, recoveryRecords: () => journal.list(), recover };
 }
 
 function registerDbHandlers(ipcMain, dialog, { userData, client = createDbClient(), log = () => {} }) {
@@ -153,6 +166,7 @@ function registerDbHandlers(ipcMain, dialog, { userData, client = createDbClient
   const { exclusive, engineOf } = service;
 
   ipcMain.handle('db:recovery-records', () => service.recoveryRecords());
+  ipcMain.handle('db:recover-session', (_event, payload) => service.recover(payload?.name));
 
   ipcMain.handle('db:inspect', (_event, payload) => exclusive(async () => {
     const engine = engineOf(payload?.engine);
