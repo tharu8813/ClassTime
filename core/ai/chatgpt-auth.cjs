@@ -211,6 +211,8 @@ function planError(status, body = {}) {
 async function completeWithPlan({ accessToken, model, effort, system, messages, schema, signal, client = null, onText = null, tools = null, maxTokens = 16000 }) {
   if (tools?.length || messages?.some(message => message.role === 'tool' || message.toolCalls?.length)) throw fail('ChatGPT 계정 연결에서는 Clio 네이티브 도구 호출이 지원되지 않습니다.', { code: 'UNSUPPORTED_TOOL_CALLING' });
   ({ system, messages } = protectRequest({ system, messages }));
+  // The existing subscription-sharing contract intentionally omits max_output_tokens.
+  // Validate the application's requested budget but do not claim a provider-side cap.
   if (!Number.isSafeInteger(maxTokens) || maxTokens < 1 || maxTokens > 32000) throw fail('AI 출력 토큰 설정이 올바르지 않습니다.');
   signal?.throwIfAborted();
   let startedResponse = false;
@@ -220,11 +222,12 @@ async function completeWithPlan({ accessToken, model, effort, system, messages, 
   // event types the helper does not know, and the helper stops on any unknown event. Unknown events are skipped.
   const send = async extras => {
     const stream = await sdk.responses.create({ model, instructions: extras ? system : system + (schema ? `\n\n응답은 다음 JSON 스키마를 따르는 JSON 객체 하나로만 작성하세요(설명·코드 블록 없이):\n${JSON.stringify(schema)}` : ''),
-      input, store: false, stream: true, max_output_tokens: maxTokens, ...(extras ? { reasoning: { effort }, ...(schema ? { text: { format: { type: 'json_schema', name: 'classtime_result', schema, strict: true } } } : {}) } : {}) }, { signal });
+      input, store: false, stream: true, ...(extras ? { reasoning: { effort }, ...(schema ? { text: { format: { type: 'json_schema', name: 'classtime_result', schema, strict: true } } } : {}) } : {}) }, { signal });
     let final = null, streamed = '';
     for await (const event of stream) {
       signal?.throwIfAborted();
       if (event?.type === 'response.output_text.delta') { startedResponse = true; streamed += event.delta || ''; if (typeof onText === 'function') onText(streamed); }
+      else if (event?.type === 'response.output_item.added' || event?.type === 'response.reasoning_summary_text.delta') startedResponse = true;
       else if (event?.type === 'response.incomplete') throw fail('ChatGPT 응답이 완료되지 않았습니다. 요청을 나누어 주세요.');
       else if (event?.type === 'response.completed') { startedResponse = true; final = event.response || final; }
       else if (event?.type === 'response.failed') throw planError(400, { error: event.response?.error });
