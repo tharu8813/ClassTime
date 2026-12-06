@@ -51,3 +51,10 @@ test('toast targets the open modal and reuses its own host without duplicate glo
   doc.activeElement = null; assert.equal(toastTarget(doc), outside);
   doc.getElementById = () => null; assert.equal(toastTarget(doc), body);
 });
+
+test('popup focus restoration rejects controls disabled through fieldsets or hidden by CSS', async () => {
+  const { restorePopupFocus } = await import('../src/shared/dom.mjs');
+  const base = { isConnected: true, focus() { assert.fail('unavailable control focused'); } };
+  assert.equal(restorePopupFocus({ ...base, matches: s => s === ':disabled' }), false);
+  assert.equal(restorePopupFocus({ ...base, getClientRects: () => [] }), false);
+});

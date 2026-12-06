@@ -46,8 +46,10 @@ export function createDialog(className, { label, labelledBy } = {}) {
   return dialog;
 }
 export function restorePopupFocus(previous, doc) {
-  if (!previous?.isConnected || previous.disabled || previous.getAttribute?.('aria-disabled') === 'true' ||
-      previous.closest?.('[inert], [hidden], [aria-hidden="true"]')) return false;
+  if (!previous?.isConnected || previous.disabled || previous.matches?.(':disabled') ||
+      previous.getAttribute?.('aria-disabled') === 'true' ||
+      previous.closest?.('[inert], [hidden], [aria-hidden="true"]') ||
+      (previous.getClientRects && !previous.getClientRects().length)) return false;
   const activeModal = doc?.activeElement?.closest?.('dialog[open]');
   if (activeModal && !activeModal.contains(previous)) return false;
   previous.focus?.({ preventScroll: true });
