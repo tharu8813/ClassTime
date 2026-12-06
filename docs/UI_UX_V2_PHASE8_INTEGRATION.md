@@ -129,3 +129,27 @@ QA 스크립트 2개는 작성 시 V8 구문 파싱만 확인했다. Node/Git �
 - #66 6d87d0a에는 이전 포매터 정의가 여전히 존재함. #65 수정이 통합 과정에서 덮이지 않도록 두 PR의 중복 모듈과 테스트를 최종 통합할 때 재검증. P1-QA-001은 #65 함수 수준 수정 확인, 통합 완료 전까지 미종결.
 
 CI 로그 근거: #62 [Ubuntu job](https://github.com/tharu8813/ClassTime/actions/runs/47648884878/job/146080113453), [Windows shard 3](https://github.com/tharu8813/ClassTime/actions/runs/47648884878/job/146080113664); #61 [Ubuntu job](https://github.com/tharu8813/ClassTime/actions/runs/47648845216/job/146079996705), Windows 각 shard. 기존 실패를 무조건 재실행하지 않았으며 담당 세션 수정 확인 후 새 HEAD CI를 확인한다.
+
+## 3차 검증 — 7개 개별 PR CI 성공 및 병합 충돌 대비
+
+기준 main: 056c04d. 고정 HEAD 기준 Runtime contracts와 ClassTime CI가 모두 성공했다(각각 7/7). 최종 통합 CI 및 GUI의 성공을 의미하지 않는다.
+
+| Phase | PR | HEAD | 파일 수 | ClassTime CI | Runtime contracts |
+|---|---|---|---:|---|---|
+| 1 | #63 | 793352e | 16 | [PASS](https://github.com/tharu8813/ClassTime/actions/runs/47649642194) | [PASS](https://github.com/tharu8813/ClassTime/actions/runs/47649642111) |
+| 2 | #65 | 958b1b1 | 6 | [PASS](https://github.com/tharu8813/ClassTime/actions/runs/47649710867) | [PASS](https://github.com/tharu8813/ClassTime/actions/runs/47649710855) |
+| 3 | #62 | 663e142 | 7 | [PASS](https://github.com/tharu8813/ClassTime/actions/runs/47649678754) | [PASS](https://github.com/tharu8813/ClassTime/actions/runs/47649678648) |
+| 4 | #61 | 6af228d | 12 | [PASS](https://github.com/tharu8813/ClassTime/actions/runs/47649684258) | [PASS](https://github.com/tharu8813/ClassTime/actions/runs/47649684153) |
+| 5 | #64 | 1dab6d7 | 8 | [PASS](https://github.com/tharu8813/ClassTime/actions/runs/47649778677) | [PASS](https://github.com/tharu8813/ClassTime/actions/runs/47649778684) |
+| 6 | #67 | 9f7e3cd | 10 | [PASS](https://github.com/tharu8813/ClassTime/actions/runs/47649733643) | [PASS](https://github.com/tharu8813/ClassTime/actions/runs/47649733620) |
+| 7 | #66 | 6d87d0a | 10 | [PASS](https://github.com/tharu8813/ClassTime/actions/runs/47649596677) | [PASS](https://github.com/tharu8813/ClassTime/actions/runs/47649596643) |
+
+69개 변경 경로, 고유 65개, 중복 4개. 추가 중복 src/shared/context-menu.mjs (#63/#61): 동일 keydown 위치에 두 PR이 서로 다른 IME 가드를 추가. 통합 시 Phase 1의 restorePopupFocus, menuitem tabIndex=-1, focusout 닫기와 Phase 4의 defaultPrevented/isComposing/keyCode===229 가드 및 열기 가드를 모두 보존. 중복 가드 및 제거 중 focusout 재진입을 검증한다. settings-and-base.css (#63/#67)는 다른 위치의 변경이며 공통 토큰 및 검색 CSS를 보존한다. 제출 summary 및 test (#65/#66)는 동일 파일에 포매터/테스트 추가로 충돌 가능성 높음. #65의 평가 집계 및 저장 경고 포매터가 더 포괄적이고, #66 추가 테스트는 함께 유지해야 한다.
+
+### 읽기 전용 병합 사전 검사
+
+`node scripts/qa-phase8-merge-preview.cjs <base SHA> <ref1> <ref2> ...` (먼저 필요한 ref를 로컬에 fetch). 동일 기준점에서 변경한 중복 UTF-8 텍스트 파일에 대해 Git merge-file 3-way 검사를 수행하고 text-clean/conflict/manual을 JSON으로 출력한다. 임시 파일만 사용하며 ref, 인덱스, 워크트리, 다른 세션 브랜치에 쓰지 않는다. 삭제/바이너리/다른 기준점은 manual로 분류한다. 전체 트리, 이름 변경, 모드 및 의미 충돌을 해결하지 않으며 text-clean은 출시 승인 근거가 아니다.
+
+로컬 Git 임시 저장소에서 clean/conflict/delete의 분류와 HEAD 및 worktree 불변성을 확인했다. 동일한 fixture 재현용 테스트: `node --test scripts/qa-phase8-merge-preview.test.cjs` (opt-in, 기존 전체 CI에 추가하지 않음). 실제 저장소 Git checkout은 DNS 제한으로 실패했으므로 실제 7개 ref의 Git merge-file 실행 결과로 오인하면 안 된다. 위 4개 중복 경로 판단은 GitHub diff 검토에 근거한다.
+
+main 또는 작업 중인 PR을 병합하지 않았고, CI 재실행 및 신규 PR 생성도 하지 않았다. 실제 Windows GUI/배율/성능/설치 빌드는 미검증이다.
