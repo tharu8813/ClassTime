@@ -51,11 +51,11 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
   let stopHomeUpdates = null;
   let clearFileHighlight = null, stopTheoryReading = null, refreshStudentCommands = null;
   let ideEditing = null, lastIdeResult = null, lastSubmissionPath = null;
-  const problemViews = new Map(), checkDisplays = new Map();
+  const problemViews = new Map(), checkDisplays = new Map(), projectFolderStates = new Map();
   let renderedProblem = null, scrollPane = null, invalidateCheckDisplay = null, explorerScroll = 0, retrySaveButton = null;
   let saveState = { message: '자동 저장 켜짐', tone: '' };
   function resetLearningView() {
-    problemViews.clear(); checkDisplays.clear(); renderedProblem = scrollPane = null; explorerScroll = 0; lastSubmissionPath = null;
+    problemViews.clear(); checkDisplays.clear(); projectFolderStates.clear(); renderedProblem = scrollPane = null; explorerScroll = 0; lastSubmissionPath = null;
     saveState = { message: '자동 저장 켜짐', tone: '' };
   }
   function status(message, tone = '') {
@@ -754,8 +754,9 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
 
     // --- editor ---------------------------------------------------------
     const project = ide.clearView('project');
+    if (!projectFolderStates.has(problemId)) projectFolderStates.set(problemId, new Map());
     const projectTreeView = createProjectTree(project, { title: problem.externalIde?.projectName || problem.title,
-      language: settings.language, files: problem.files, folders: problem.projectFolders, onFile: file => workbench?.selectFile(file),
+      language: settings.language, files: problem.files, folders: problem.projectFolders, folderOpen: projectFolderStates.get(problemId), onFile: file => workbench?.selectFile(file),
       operations: external || quiz ? undefined : {
         restricted: true,
         canCreate: kind => !busy && !progress.currentPassed && progress.unlocked && (kind === 'folder' ? problem.allowStudentCreateFolder === true : problem.allowStudentCreateFile === true),
@@ -783,7 +784,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         workspace(); ide.showView('project');
         if (!folder) {
           const file = session.studentProject?.[problemId]?.files?.find(f => f.path === path);
-          if (file) workbench?.selectFile(file);
+          if (file) workbench?.reveal(file.path, 1);
         }
         toast(result.warning || (folder ? '폴더를 추가했습니다.' : '파일을 추가했습니다.'), result.warning ? 'info' : 'success');
       } finally { busy = false; refreshStudentCommands?.(); }
