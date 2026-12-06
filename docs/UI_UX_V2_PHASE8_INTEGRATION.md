@@ -65,3 +65,27 @@ PR 번호/HEAD/기준 SHA/변경 파일/삭제 파일/공통 파일/검증 근�
 | P2 | 화면 일관성/성능/접근성 | 측정 및 사용자 동선 검증 필요 |
 
 최종 검증 전 완료 표시 금지. P0/P1 결함 해결 및 회귀 확인, P2 잔여 위험 명시, 최종 SHA와 PR/변경 파일, 실제 화면 및 테스트 결과 첨부. 미실행 항목은 PASS로 기록하지 않는다. 초기 작업에서는 GitHub 연결을 통한 정적 검토만 수행했으며 실행 환경에서 GitHub clone DNS 실패, Windows GUI 및 실제 빌드 불가. 추가 QA 스크립트의 실제 실행 및 시각 baseline 확정은 아직 하지 않았다.
+
+## 후속 스냅샷 — 2차 브랜치 초기 변경 확인
+
+초기 PR 미생성 상태 이후 7개 브랜치의 pinned head를 기준 SHA와 비교했다. 모두 기준선에서 분기. 진행 중이므로 이후 재조회 필요.
+
+| Phase | HEAD | 변경 파일 수 | PR (마지막 조회) |
+|---|---|---:|---|
+| 1 | 233b435 | 11 | #63 open |
+| 2 | 717adb1 | 5 | 아직 조회되지 않음 |
+| 3 | 1e41780 | 5 | #62 draft |
+| 4 | 92af0bc | 10 | #61 draft |
+| 5 | ba6e83e | 7 | #64 draft |
+| 6 | da65cac | 1 | 아직 조회되지 않음 |
+| 7 | 056c04d | 0 | 아직 조회되지 않음 |
+
+총 39개 변경 경로, 같은 경로를 수정한 단계는 0건 (해당 SHA의 compare API 결과에 한정). 삭제 파일 0건. 의미 충돌은 여전히 미검증. Phase 1 공통 dom/CSS ↔ Phase 3/6 모달·설정, Phase 2 학생 상태 ↔ Phase 4 실행/IDE, Phase 4 콘솔 포커스 ↔ Phase 5 AI/IME, Phase 2 제출 요약 ↔ 향후 Phase 7 성적·제출을 우선 검사한다. #61/#62의 일부 주요 소스 패치를 확인: 실행 중 클래스 보존 및 IME 보호, 교사 문제 유형별 탭/저장 상태 갱신. 실제 GUI와 통합 테스트는 미수행. #62에서 이전 저장의 warning이 새 편집 발생 시 대기 상태로 대체되므로 백업 경고 전달이 유지되는지 검증 필요 (버그 확정 아님).
+
+PR CI 조회 결과 (해당 SHA):
+- #63: Runtime contracts [completed/success] (run 47648950070); ClassTime CI [in_progress/pending] (run 47648950038)
+- #62: ClassTime CI [in_progress/pending] (run 47648884878); Runtime contracts [completed/success] (run 47648884829)
+- #61: ClassTime CI [in_progress/pending] (run 47648845216); Runtime contracts [completed/success] (run 47648845214)
+- #64: ClassTime CI [in_progress/pending] (run 47648951615); Runtime contracts [completed/success] (run 47648951616)
+
+QA 스크립트 2개는 작성 시 V8 구문 파싱만 확인했다. Node/Git 실제 동작 및 Electron 실행은 미검증. 다른 단계 PR의 CI 반복 실행을 피하기 위해 Phase 8 브랜치만 준비하고 이 시점에는 PR을 열지 않았다.
