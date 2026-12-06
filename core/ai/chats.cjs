@@ -1,6 +1,7 @@
 'use strict';
 // AI 도우미 transcripts on this PC (docs/AI_ASSIST.md). Kept for 7 days, per owner, separate from
 // ai-settings.json so a chat never sits in the credential file or in a lesson.
+const { STUDY_KINDS } = require('./tutor-tools.cjs');
 const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_SESSIONS = 30;
 const MAX_MESSAGES = 40;
@@ -19,7 +20,39 @@ function cleanText(value, max = MAX_CHARS) {
   return text.trim() ? text : '';
 }
 
+function normalizeTutorCard(entry) {
+  if (!STUDY_KINDS.includes(entry?.kind) || !Array.isArray(entry.items)) return null;
+  const items = entry.items.slice(0,8).map(item => {
+    if (!item || item.kind !== entry.kind || typeof item.groupId !== 'string' || !/^[a-f0-9-]{36}$/i.test(item.groupId)
+      || !Number.isInteger(item.order) || item.order < 0 || item.order >= 8
+      || typeof item.file !== 'string' || !item.file || item.file.length > 512
+      || typeof item.source !== 'string' || !item.source.trim() || item.source.length > 800
+      || typeof item.note !== 'string' || !item.note.trim() || item.note.length > 500
+      || !['startLine','startColumn','endLine','endColumn'].every(key => Number.isSafeInteger(item[key]) && item[key] > 0 && item[key] <= 10000000)
+      || item.endLine < item.startLine || item.endLine >= item.startLine+5
+      || (item.endLine === item.startLine && item.endColumn <= item.startColumn)) return null;
+    const {kind,groupId,order,file,source,note,startLine,startColumn,endLine,endColumn} = item;
+    const clean = {kind,groupId,order,file,source,note,startLine,startColumn,endLine,endColumn};
+    if (kind === 'trace') {
+      const values = Object.entries(item.values || {});
+      if (!values.length || values.length > 5 || values.some(([name,value]) => !/^[A-Za-z_][A-Za-z0-9_]{0,29}$/.test(name) || !Number.isInteger(value) || value < -2147483648 || value > 2147483647)) return null;
+      clean.values = Object.fromEntries(values);
+    }
+    if (kind === 'compare') {
+      if (typeof item.before !== 'string' || item.before.length > 800) return null;
+      clean.before = item.before;
+    }
+    return clean;
+  });
+  if (!items.length || items.some(item => !item) || items.some((item,index) => item.groupId !== items[0].groupId || item.order !== index)) return null;
+  return {type:'tutor-card',kind:entry.kind,items};
+}
+function tutorCardEntries(highlights) {
+  const list = Array.isArray(highlights) ? highlights : [];
+  return STUDY_KINDS.map(kind => normalizeTutorCard({kind,items:list.filter(item => item?.kind === kind)})).filter(Boolean);
+}
 function normalizeEntry(entry) {
+  if (entry?.type === 'tutor-card') return normalizeTutorCard(entry);
   if (entry?.type === 'skill') {
     const names = Array.isArray(entry.names) ? [...new Set(entry.names.filter(name => typeof name === 'string' && /^[a-z][a-z0-9-]{0,63}$/.test(name)))].slice(0, 8) : [];
     return names.length ? { type: 'skill', names, reason: ['model','explicit','assisted','automatic','fallback','tool-fallback'].includes(entry.reason) ? entry.reason : 'model' } : null;
@@ -173,4 +206,4 @@ function modelHistory(messages) {
     });
 }
 
-module.exports = { KEEP_MS, load, upsert, list, read, prune, modelHistory };
+module.exports = { KEEP_MS, load, upsert, list, read, prune, modelHistory, tutorCardEntries };

@@ -848,3 +848,9 @@ body.aia-applied::after {
 .clio-visual-value { display: flex; justify-content: space-between; gap: 8px; padding: 4px 6px; background: var(--bg-raised); border-radius: 4px; font-variant-numeric: tabular-nums; }
 .clio-visual-controls { display: flex; gap: 5px; flex-wrap: wrap; }
 .clio-visual-node span { overflow-wrap: anywhere; white-space: pre-wrap; }
+
+.clio-diff-before,.clio-diff-after { margin:0; padding:7px; border-radius:5px; white-space:pre-wrap; overflow-wrap:anywhere; font-family:monospace; font-size:12px; }
+.clio-diff-before { background:#ef444415; border-inline-start:3px solid #ef4444; }
+.clio-diff-after { background:#22c55e15; border-inline-start:3px solid #22c55e; }
+.clio-code-selection.clio-skill-compare { background:#22c55e35; }
+.clio-code-selection.clio-skill-understanding,.clio-code-selection.clio-skill-review,.clio-code-selection.clio-skill-practice { background:#a78bfa35; }

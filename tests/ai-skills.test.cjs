@@ -238,7 +238,7 @@ test('new student skill mentions and scoped annotation schema', () => {
   const { parseToolMentions, toolMentionQuery, ANNOTATION_TOOLS } = require('../core/ai/tutor-tools.cjs');
   const { studentSchema, studentProposed } = require('../core/ai/tool-registry.cjs');
   const ids = ANNOTATION_TOOLS.map(tool => tool.id);
-  assert.deepEqual(parseToolMentions('@하이라이트+메모 @진단 @연결 @흐름 @질문 @북마크 @집중 @힌트 @체크리스트 @변수 @구조 @개념 @오류추적'), ['note', ...ids]);
+  assert.deepEqual(parseToolMentions('@하이라이트+메모 @진단 @연결 @흐름 @질문 @북마크 @집중 @힌트 @체크리스트 @변수 @구조 @개념 @오류추적 @비교 @이해도 @복습 @연습'), ['note', ...ids]);
   assert.equal(toolMentionQuery('@진', 2).items[0].id, 'diagnosis');
   assert.equal(parseToolMentions('메일@진단').length, 0);
   const session = createSession('student');

@@ -68,4 +68,23 @@ function normalizeTutorDiagnostics(input, files) {
   }
   return out;
 }
-module.exports={traceIntegerSnippet,normalizeTutorDiagnostics};
+// Compare one small contiguous changed hunk, never an invented baseline.
+// Both snapshots have already been scoped by the host; every displayed range
+// must pass the same codeFocus credential/instruction/selection checks.
+function compareStudentSnippet(previous, current, path, codeFocus) {
+  if (!Array.isArray(previous) || !Array.isArray(current)) return null;
+  const old = previous.find(f => f.path === path), now = current.find(f => f.path === path);
+  if (!old || !now || typeof old.content !== 'string' || typeof now.content !== 'string') return null;
+  const a = old.content.split(/\r\n?|\n/), b = now.content.split(/\r\n?|\n/);
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  let endA = a.length, endB = b.length;
+  while (endA > start && endB > start && a[endA-1] === b[endB-1]) { endA--; endB--; }
+  if (endB === start || endB-start > 5 || endA-start > 5) return null;
+  const focus = codeFocus({file:path,startLine:start+1,endLine:endB},current,true);
+  if (!focus) return null;
+  const before = endA === start ? '' : codeFocus({file:path,startLine:start+1,endLine:endA},previous,true)?.source;
+  if (before === undefined) return null;
+  return {focus,before};
+}
+module.exports={traceIntegerSnippet,normalizeTutorDiagnostics,compareStudentSnippet};

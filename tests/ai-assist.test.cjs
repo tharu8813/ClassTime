@@ -861,3 +861,13 @@ test('variable visualization uses host-computed values and sends them for indepe
   assert.equal(fallback.highlights,undefined);
   assert.match(fallback.reply,/지원되는 정수 계산 범위/);
 });
+
+test('review and understanding cards are reviewed, source-linked and do not publish model answer prose',async()=>{
+  const file='Main.java', item={problem:codeProblem,files:[{path:file,content:'int n = 2;'}]};
+  const annotations=['이 변수는 어떤 역할인가요?','값이 바뀌면 무엇이 달라질까요?'].map(note=>({kind:'understanding',file,startLine:1,endLine:1,text:'n = 2',note}));
+  const {service,reviews}=scriptedService([{json:{reply:'답변을 작성해 보세요.',annotations}}]);
+  const result=await tutorAsk(service,{item,history:[],question:'@이해도 확인'});
+  assert.equal(result.highlights.length,2);
+  assert.match(reviews[0].request.messages[0].content,/어떤 역할인가요/);
+  assert.match(result.reply,/복습 자료/);
+});

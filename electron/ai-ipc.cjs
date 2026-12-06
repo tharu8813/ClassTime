@@ -824,6 +824,7 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
     const found = chats.read(tutorChatDoc, tutor.owner, String(p?.id || ''));
     if (!found || found.workspaceId !== tutor.scope) throw new Error('이 문제의 대화를 찾을 수 없습니다.');
     tutor.chatId = found.id;
+    tutor.previousFiles = undefined;
     tutor.messages = found.messages.map(({ role, content, failed, notice, entries }) => ({ role, content, ...(failed ? { failed: true } : {}), ...(notice ? { notice } : {}), ...(entries?.length ? { entries } : {}) }));
     tutor.history = contextUsage.compressHistory(chats.modelHistory(found.messages)).history;
     return { id: found.id, title: found.title, messages: tutor.messages, context: tutorUsage(tutor, item) };
@@ -848,7 +849,7 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
     const skillEntries = [];
     try {
       const answer = await tutorAsk(service, {
-        item: { ...item, activeFile: typeof p?.activeFile === 'string' ? p.activeFile : undefined, codeSelection: p?.codeSelection, diagnostics: p?.diagnostics },
+        item: { ...item, activeFile: typeof p?.activeFile === 'string' ? p.activeFile : undefined, codeSelection: p?.codeSelection, diagnostics: p?.diagnostics, previousFiles: tutor.previousFiles },
         history: tutor.history, question,
         override: { model: p?.model || undefined, effort: p?.effort || undefined, provider: p?.provider || undefined },
         signal: controller.signal,
@@ -861,6 +862,13 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
       });
       controller.signal.throwIfAborted();
       const failed = !!answer.blocked || !answer.reply;
+      if (!failed) {
+        const snapshot = guard.withTutorSelection({ ...item, codeSelection: p?.codeSelection });
+        tutor.previousFiles = guard.tutorFiles(snapshot.files, typeof p?.activeFile === 'string' ? p.activeFile : undefined, snapshot.codeSelection?.file)
+          .map(({path,content}) => ({path,content}));
+        const cards = chats.tutorCardEntries(answer.highlights);
+        skillEntries.push(...cards);
+      }
       tutor.messages.push({ role: 'user', content: question.trim() }, {
         role: 'assistant', content: answer.reply, ...(failed ? { failed: true } : {}), ...(answer.notice ? { notice: answer.notice } : {}), ...(skillEntries.length ? { entries: skillEntries } : {})
       });
@@ -902,6 +910,7 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
     if (item.workspaceId !== tutor.workspaceId) throw new Error('열린 수업 파일이 바뀌었습니다. 이 창을 닫고 다시 여세요.');
     tutor.history = [];
     tutor.messages = [];
+    tutor.previousFiles = undefined;
     tutor.chatId = null;
     return { context: tutorUsage(tutor, item) };
   });

@@ -37,6 +37,10 @@ const CATALOG = Object.freeze([
   {"id":"code-structure","role":"student","description":"클래스·메서드 등 코드 구조를 카드로 정리합니다."},
   {"id":"code-concept","role":"student","description":"코드 용어에 마우스를 올리면 개념을 설명합니다."},
   {"id":"code-error-trace","role":"student","description":"현재 진단 메시지와 관련 코드 위치를 연결합니다."},
+  {"id":"code-compare","role":"student","description":"직전 질문 이후 바뀐 코드의 실제 차이를 확인합니다."},
+  {"id":"code-understanding","role":"student","description":"작성한 코드에 대한 자기 설명 질문을 만듭니다."},
+  {"id":"code-review","role":"student","description":"현재 코드와 질문에서 확인할 개념을 정리합니다."},
+  {"id":"code-practice","role":"student","description":"현재 과제와 다른 짧은 연습 문제를 만듭니다."},
   {
     "id": "workspace-management",
     "role": "teacher",

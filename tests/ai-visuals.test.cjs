@@ -14,3 +14,13 @@ test('diagnostics are bounded to known source locations and strip unsafe message
   const result=normalizeTutorDiagnostics([{file:'Other.java',line:1,message:'bad'},{file:'Main.java',line:99,message:'bad'},{file:'Main.java',line:2,message:'unknown variable',runtime:true}],files);
   assert.deepEqual(result,[{file:'Main.java',line:2,severity:'error',runtime:true,message:'unknown variable'}]);
 });
+
+test('comparison uses the real preceding snapshot and validates both ranges',()=>{
+  const {compareStudentSnippet}=require('../core/ai/tutor-visuals.cjs');
+  const {codeFocus}=require('../core/ai/tutor-guard.cjs');
+  const old=[{path:'Main.java',content:'int n = 1;\nint m = n;'}], now=[{path:'Main.java',content:'int n = 2;\nint m = n;'}];
+  const result=compareStudentSnippet(old,now,'Main.java',codeFocus);
+  assert.equal(result.before,'int n = 1;'); assert.equal(result.focus.source,'int n = 2;');
+  assert.equal(compareStudentSnippet(undefined,now,'Main.java',codeFocus),null);
+  assert.equal(compareStudentSnippet(now,now,'Main.java',codeFocus),null);
+});

@@ -4,7 +4,7 @@ import { svgIcon } from './icons.mjs';
 import { createAiModelPicker } from './ai-model-picker.mjs';
 import { createAiComposer, createAiComposerControls, createAiContextMeter, isAiComposition, insertAiMention, aiConnectionLabel, createAiFailure, createAiInputHint } from './ai-composer.mjs';
 import { createAiActivity, createAiDraft, createAiScrollFollower, paintStableMarkdown, createAiSkillView, createAiProblemDrafts, createAiHistoryPopup, renderAiMarkdown, aiMarkdownMenuActions, createAiAnnouncement } from './ai-response.mjs';
-import { toolMentionQuery, ANNOTATION_TOOLS } from '../../core/ai/tutor-tools.cjs';
+import { toolMentionQuery, ANNOTATION_TOOLS, STUDY_KINDS } from '../../core/ai/tutor-tools.cjs';
 import { renderMarkdown } from './markdown.mjs';
 const renderClioMarkdown = (host, text) => renderAiMarkdown(host, text, renderMarkdown);
 import { openAppSettings } from './app-settings.mjs';
@@ -23,6 +23,24 @@ const readPosition = () => {
   }
 };
 
+// Store only small progress flags, keyed by a host-generated card UUID, not student source or answers.
+const STUDY_PROGRESS_KEY = 'classtime.clio.study.progress.v1';
+function progressMap() {
+  try {
+    const raw = JSON.parse(globalThis.localStorage?.getItem(STUDY_PROGRESS_KEY) || '{}');
+    return Object.fromEntries(Object.entries(raw || {}).filter(([id,value]) => /^[a-f0-9-]{36}$/i.test(id) && Number.isFinite(value?.at) && value.at >= Date.now()-7*86400000 && value.at <= Date.now()+60000).sort((a,b)=>b[1].at-a[1].at).slice(0,199));
+  } catch { return {}; }
+}
+function readStudyProgress(id) {
+  const value = progressMap()[id];
+  return {shown:Number.isInteger(value?.shown) && value.shown>=0 && value.shown<=8 ? value.shown : 0,
+    checked:Array.isArray(value?.checked) ? value.checked.filter(n=>Number.isInteger(n)&&n>=0&&n<8) : []};
+}
+function saveStudyProgress(id, value) {
+  if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/i.test(id)) return;
+  try { globalThis.localStorage?.setItem(STUDY_PROGRESS_KEY,JSON.stringify({...progressMap(),[id]:{...value,at:Date.now()}})); } catch {}
+}
+
 // Plain text only: all items were independently reviewed by the trusted tutor.
 export function createTutorStudyCard(kind, items, visit) {
   const card = el('section', 'clio-study-card');
@@ -32,15 +50,19 @@ export function createTutorStudyCard(kind, items, visit) {
   const status = el('div', 'clio-study-status');
   status.setAttribute('role', 'status');
   const hint = kind === 'hint';
-  head.append(el('strong', '', hint ? '단계별 힌트' : '학습 체크리스트'), count);
+  const title = ANNOTATION_TOOLS.find(tool => tool.id === kind)?.label || '학습 체크리스트';
+  head.append(el('strong', '', title), count);
   card.append(head, list, status);
-  let shown = 0, working = false;
-  const checked = new Set();
-  const update = () => { count.textContent = `${hint ? shown : checked.size}/${items.length}`; };
+  const groupId = items[0]?.groupId;
+  const saved = readStudyProgress(groupId);
+  let shown = hint ? Math.min(items.length, saved.shown || 0) : 0, working = false;
+  const checked = new Set((saved.checked || []).filter(index => index < items.length));
+  const update = () => { count.textContent = `${hint ? shown : checked.size}/${items.length}`; saveStudyProgress(groupId, {shown,checked:[...checked]}); };
   function row(focus, index) {
     const node = el('div', 'clio-study-row');
     if (!hint) {
       const check = el('input'); check.type = 'checkbox'; check.setAttribute('aria-label', focus.note);
+      check.checked = checked.has(index);
       check.addEventListener('change', () => { if (check.checked) checked.add(index); else checked.delete(index); update(); });
       node.append(check);
     }
@@ -56,7 +78,8 @@ export function createTutorStudyCard(kind, items, visit) {
     list.append(node);
   }
   if (hint) {
-    const next = el('button', '', '첫 번째 힌트 보기'); next.type = 'button';
+    for (let i=0;i<shown;i++) row(items[i],i);
+    const next = el('button', '', shown === 0 ? '첫 번째 힌트 보기' : shown === items.length ? '모든 힌트를 확인했습니다' : '다음 힌트 보기'); next.type = 'button'; next.disabled = shown === items.length;
     next.addEventListener('click', async () => {
       if (working || shown >= items.length) return;
       const focus = items[shown]; row(focus, shown++); update();
@@ -73,11 +96,11 @@ export function createTutorStudyCard(kind, items, visit) {
 
 export function createTutorVisualCard(kind, items, visit) {
   const card = el('section', 'clio-study-card clio-visual-card');
-  const trace = kind === 'trace';
+  const trace = kind === 'trace', compare = kind === 'compare';
   const body = el('div'), status = el('div','clio-study-status');
   status.setAttribute('role','status');
-  card.append(el('strong','',trace ? '변수 변화 · 제한된 정수 계산' : 'AI 코드 구조 개요'),
-    el('p','clio-study-status',trace ? '선택한 구간을 순서대로 계산한 예시입니다. 실제 실행·디버거 값이 아닙니다.' : 'AI가 설명하는 구조이며 컴파일러가 생성한 관계도는 아닙니다.'),body,status);
+  card.append(el('strong','',trace ? '변수 변화 · 제한된 정수 계산' : compare ? '코드 수정 전후 비교' : 'AI 코드 구조 개요'),
+    el('p','clio-study-status',trace ? '선택한 구간을 순서대로 계산한 예시입니다. 실제 실행·디버거 값이 아닙니다.' : compare ? '직전 질문 당시의 코드와 현재 코드의 실제 변경 구간입니다.' : 'AI가 설명하는 구조이며 컴파일러가 생성한 관계도는 아닙니다.'),body,status);
   let index = 0, busy = false;
   async function locate(item) {
     if (busy) return;
@@ -106,7 +129,11 @@ export function createTutorVisualCard(kind, items, visit) {
   } else items.forEach((item,index) => {
     if(index) body.append(el('div','clio-visual-link','↓'));
     const node=el('div','clio-visual-node');
-    node.append(el('strong','',`${item.file}:${item.startLine}`),el('span','',item.note),button('코드 보기',()=>locate(item)));
+    node.append(el('strong','',`${item.file}:${item.startLine}`));
+    if (compare) {
+      node.append(el('span','clio-study-status','이전'),el('pre','clio-diff-before',item.before || '(추가 전 코드 없음)'),el('span','clio-study-status','현재'),el('pre','clio-diff-after',item.source));
+    }
+    node.append(el('span','',item.note),button('코드 보기',()=>locate(item)));
     body.append(node);
   });
   return card;
@@ -461,6 +488,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
         renderClioMarkdown(answer, text);
         body.append(answer);
       }
+      if (role === 'assistant' && !notice) for (const entry of entries) if (entry.type === 'tutor-card' && STUDY_KINDS.includes(entry.kind) && entry.items?.length) appendStudyCard(body, entry.kind, entry.items);
       showNotice(body, notice || (role === 'notice' ? 'question-blocked' : undefined), role === 'notice' ? text : undefined);
       const turn = el('div', 'aia-turn');
       turn.append(orb(), body);
@@ -578,7 +606,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     const comments = (answer.comments || []).map(comment => ({ ...comment, location: { ...comment.location } }))
       .sort((a, b) => b.location.startLine - a.location.startLine);
     if (!comments.length && !highlights.length) return;
-    const isStudy = focus => ['hint', 'checklist', 'trace', 'structure'].includes(focus.kind);
+    const isStudy = focus => STUDY_KINDS.includes(focus.kind);
     const direct = highlights.filter(focus => !isStudy(focus));
     const work = comments.length + direct.length ? createWorkLog(body, comments.length + direct.length) : null;
     let added = 0;
@@ -637,26 +665,30 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     if (direct.length) summary.push(highlighted === direct.length ? `코드 ${highlighted}곳을 표시했어요.` : `코드 ${direct.length}곳 중 ${highlighted}곳을 표시했어요.`);
     work?.finish(summary.join(' '), added + highlighted === comments.length + direct.length);
     body.append(...shown);
-    for (const kind of ['hint', 'checklist', 'trace', 'structure']) {
-      const items = highlights.filter(focus => focus.kind === kind).sort((a, b) => a.order - b.order);
-      if (!items.length) continue;
-      const createCard = ['trace', 'structure'].includes(kind) ? createTutorVisualCard : createTutorStudyCard;
-      body.append(createCard(kind, items, async focus => {
-        if (version !== generation || !body.isConnected || busy || preparing || switchingChat) return false;
-        const pending = codeAction;
-        const run = async () => {
-          await pending;
-          if (version !== generation || !body.isConnected || busy || preparing || switchingChat) return false;
-          const nextBatch = beginCodeActions(cursorOrigin);
-          try { return (await onFocusCode(focus, false, cursorOrigin, nextBatch)) !== false; }
-          finally { await nextBatch?.finish(); }
-        };
-        const next = run();
-        codeAction = next.catch(showError);
-        return next;
-      }));
+    for (const kind of STUDY_KINDS) {
+      const items = highlights.filter(focus => focus.kind === kind).sort((a,b) => a.order-b.order);
+      if (items.length) appendStudyCard(body,kind,items);
     }
     scroll();
+  }
+
+  function appendStudyCard(body, kind, items) {
+    const version = generation;
+    const createCard = ['trace','structure','compare'].includes(kind) ? createTutorVisualCard : createTutorStudyCard;
+    body.append(createCard(kind, items, async focus => {
+      if (version !== generation || !body.isConnected || busy || preparing || switchingChat) return false;
+      const pending = codeAction;
+      const run = async () => {
+        await pending;
+        if (version !== generation || !body.isConnected || busy || preparing || switchingChat) return false;
+        const nextBatch = beginCodeActions(cursorOrigin);
+        try { return (await onFocusCode(focus, false, cursorOrigin, nextBatch)) !== false; }
+        finally { await nextBatch?.finish(); }
+      };
+      const next = run();
+      codeAction = next.catch(showError);
+      return next;
+    }));
   }
 
   let sendAppearance;
