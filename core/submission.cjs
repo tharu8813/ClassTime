@@ -2,7 +2,7 @@
 const { encodePackage, decodePackage } = require('./package-engine.cjs');
 const { normalizeWorkspace } = require('./workspace.cjs');
 const { projectPublicProblem, assertPublicProblem } = require('./assessment-policy.cjs');
-const { profile, newSession, updateCodes, sources, solutionFiles, updateSession, validateSourceEdits } = require('./learning.cjs');
+const { profile, newSession, updateCodes, sources, solutionFiles, updateSession, validateSourceEdits, validateStudentProject, projectAdditions } = require('./learning.cjs');
 const { checkSnapshot } = require('./external-ide/project-sync.cjs');
 const { sourceHash } = require('./java-engine.cjs');
 const { problemFiles } = require('./quiz.cjs');
@@ -21,8 +21,8 @@ async function createSubmission(session, signer = null) {
     projectPublicProblem(item.problem);
   }
   const entries = [{ path: 'profile.json', data: JSON.stringify(session.profile) },
-    { path: 'progress.json', data: JSON.stringify({ schemaVersion: 1, workspace, progress: session.progress, conflicts: session.conflicts, archived, sourceEdits: session.sourceEdits || {}, missingLibraries }) }];
-  for (const lesson of session.workspace.lessons) for (const problem of lesson.problems) for (const file of problemFiles(problem)) entries.push({ path: `submission/${problem.id}/${file.id}.java`, data: session.codes[file.id] ?? file.content });
+    { path: 'progress.json', data: JSON.stringify({ schemaVersion: 1, workspace, progress: session.progress, conflicts: session.conflicts, archived, sourceEdits: session.sourceEdits || {}, studentProject: session.studentProject || {}, missingLibraries }) }];
+  for (const lesson of session.workspace.lessons) for (const problem of lesson.problems) for (const file of [...problemFiles(problem), ...projectAdditions(session, problem).files]) entries.push({ path: `submission/${problem.id}/${file.id}.java`, data: session.codes[file.id] ?? file.content });
   // External-IDE problems (C5): the synced Eclipse / Visual Studio project files.
   for (const lesson of session.workspace.lessons) for (const problem of lesson.problems) {
     const snapshot = session.projects?.[problem.id];
@@ -43,9 +43,14 @@ async function readSubmission(buffer) {
   assert(workspace.libraries.length === 0, '제출에 실행 라이브러리를 포함할 수 없습니다.');
   const distribution = { id: decoded.manifest.metadata.distributionId, contentHash: decoded.manifest.metadata.distributionHash, metadata: { workspaceId: workspace.id, contentVersion: decoded.manifest.metadata.contentVersion } };
   const session = newSession(student, workspace, distribution), expected = new Set(['profile.json', 'progress.json']);
+  const sourceIds = new Set(workspace.lessons.flatMap(l => l.problems.flatMap(p => problemFiles(p).map(f => f.id))));
   for (const lesson of workspace.lessons) for (const problem of lesson.problems) {
     assertPublicProblem(problem);
-    for (const file of problemFiles(problem)) {
+    const edits = validateSourceEdits(problem, saved.sourceEdits?.[problem.id] ?? {});
+    const added = validateStudentProject(problem, saved.studentProject?.[problem.id] ?? {}, edits);
+    for (const file of added.files) { assert(!sourceIds.has(file.id), '중복 학생 소스 파일 ID'); sourceIds.add(file.id); }
+    if (added.files.length || added.folders.length) (session.studentProject ||= {})[problem.id] = added;
+    for (const file of [...problemFiles(problem), ...added.files]) {
       const key = `submission/${problem.id}/${file.id}.java`; expected.add(key);
       const data = decoded.entries.get(key); assert(data && data.length <= 600000, '제출 소스 누락/크기 오류');
       const code = data.toString('utf8'); assert(code.length <= 150000, '제출 코드 크기 오류');
@@ -58,7 +63,6 @@ async function readSubmission(buffer) {
       expected.add(projectKey);
       session.projects[problem.id] = checkSnapshot(JSON.parse(decoded.entries.get(projectKey).toString('utf8')));
     }
-    const edits = validateSourceEdits(problem, saved.sourceEdits?.[problem.id] ?? {});
     if (Object.keys(edits).length) (session.sourceEdits ||= {})[problem.id] = edits;
     const p = saved.progress[problem.id];
     assert(p && Number.isInteger(p.used) && p.used >= 0 && p.used <= 1000 && ['bonusUsed', 'everPassed', 'currentPassed', 'unlocked', 'needsCheck'].every(key => typeof p[key] === 'boolean'), '진도/추가 확인 상태 오류');
@@ -105,6 +109,8 @@ function restoreSubmission(existing, imported) {
       for (const lesson of actual.workspace.lessons) for (const problem of lesson.problems) {
         const edits = validateSourceEdits(problem, imported.sourceEdits?.[problem.id] ?? {});
         if (Object.keys(edits).length) (actual.sourceEdits ||= {})[problem.id] = structuredClone(edits);
+        const added = validateStudentProject(problem, imported.studentProject?.[problem.id] ?? {}, edits);
+        if (added.files.length || added.folders.length) (actual.studentProject ||= {})[problem.id] = added;
       }
       for (const id of Object.keys(actual.progress)) {
         assert(imported.progress[id], '복원할 문제 진도가 없습니다.');
@@ -112,11 +118,11 @@ function restoreSubmission(existing, imported) {
       }
       // Use the already imported course as the authority for policies and file permissions.
       const changes = {};
-      for (const lesson of actual.workspace.lessons) for (const problem of lesson.problems) for (const file of problemFiles(problem)) {
+      for (const lesson of actual.workspace.lessons) for (const problem of lesson.problems) for (const file of [...problemFiles(problem), ...projectAdditions(actual, problem).files]) {
         assert(typeof imported.codes[file.id] === 'string', '복원 코드가 없습니다.'); changes[file.id] = imported.codes[file.id];
       }
       updateCodes(actual, changes);
-      restored.workspace = actual.workspace; restored.codes = actual.codes; restored.sourceEdits = actual.sourceEdits || {}; restored.missingLibraries = [];
+      restored.workspace = actual.workspace; restored.codes = actual.codes; restored.sourceEdits = actual.sourceEdits || {}; restored.studentProject = actual.studentProject || {}; restored.missingLibraries = [];
     }
     const usedBonus = new Set(Object.entries(existing.progress).filter(([, progress]) => progress.bonusUsed).map(([id]) => id));
     for (const archived of existing.archived || []) if (archived.problem && archived.progress?.bonusUsed) usedBonus.add(archived.problem.id);

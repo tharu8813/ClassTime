@@ -58,25 +58,91 @@ function validateSourceEdits(problem, edits = {}) {
   }
   return edits;
 }
+// Student-created paths are separate from the immutable distributed workspace.
+function validateStudentProject(problem, additions = {}, edits = {}) {
+  assert(additions && typeof additions === 'object' && !Array.isArray(additions), '학생 프로젝트 형식 오류');
+  const files = additions.files ?? [], folders = additions.folders ?? [];
+  assert(Array.isArray(files) && Array.isArray(folders), '학생 프로젝트 형식 오류');
+  const originals = problemFiles(problem);
+  const allowed = !problem.externalIde?.enabled && problem.type !== 'theory' && originals === problem.files;
+  assert(!files.length || (allowed && problem.allowStudentCreateFile === true), '교사가 파일 추가를 허용하지 않았습니다.');
+  assert(!folders.length || (allowed && problem.allowStudentCreateFolder === true), '교사가 폴더 추가를 허용하지 않았습니다.');
+  assert(originals.length + files.length <= 100 && (problem.projectFolders || []).length + folders.length <= 100, '프로젝트 파일·폴더 수 제한을 초과했습니다.');
+  const paths = originals.filter(f => edits[f.id] !== null).map(f => (edits[f.id] ?? f.path).toLowerCase());
+  const known = new Set(['', ...(problem.projectFolders || []).map(p => p.toLowerCase())]);
+  const includeParents = path => { const parts = path.split('/'); parts.pop(); while (parts.length) { known.add(parts.join('/').toLowerCase()); parts.pop(); } };
+  for (const path of [...originals.map(f => f.path), ...paths, ...(problem.projectFolders || []).map(p => p + '/_')]) includeParents(path);
+  const folderKeys = new Set();
+  for (const folder of folders) {
+    assert(validSourcePath(folder), '잘못된 폴더 경로입니다.');
+    const key = folder.toLowerCase();
+    assert(!folderKeys.has(key) && !known.has(key) && !paths.some(p => key === p || key.startsWith(p + '/')), '중복 또는 충돌하는 폴더 경로입니다.');
+    folderKeys.add(key);
+  }
+  for (const folder of folders) {
+    const parent = folder.split('/').slice(0,-1).join('/').toLowerCase();
+    assert(known.has(parent) || folderKeys.has(parent), '상위 폴더가 없습니다.');
+  }
+  const ids = new Set(originals.map(f => f.id));
+  const safeFiles = [];
+  for (const file of files) {
+    assert(file && typeof file.id === 'string' && /^student-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(file.id) && !ids.has(file.id) && validSourcePath(file.path), '학생 파일 ID 또는 경로 오류');
+    const key = file.path.toLowerCase(), parent = key.split('/').slice(0,-1).join('/');
+    assert(known.has(parent) || folderKeys.has(parent), '상위 폴더가 없습니다.');
+    assert(!paths.some(p => p === key || p.startsWith(key + '/') || key.startsWith(p + '/')) && ![...known,...folderKeys].some(p => p === key || p.startsWith(key + '/')), '중복 또는 충돌하는 파일 경로입니다.');
+    paths.push(key); ids.add(file.id); safeFiles.push({ id: file.id, path: file.path, content: '', readOnly: false, allowStudentRename: true, allowStudentDelete: true });
+  }
+  return { files: safeFiles, folders: [...folders] };
+}
+function projectAdditions(session, problem) {
+  return validateStudentProject(problem, session.studentProject?.[problem.id] ?? {}, session.sourceEdits?.[problem.id] ?? {});
+}
 function sources(session, problem) {
   const edits = validateSourceEdits(problem, session.sourceEdits?.[problem.id] ?? {});
-  return problemFiles(problem).filter(f => !Object.hasOwn(edits, f.id) || edits[f.id] !== null)
-    .map(f => ({ ...f, path: Object.hasOwn(edits, f.id) ? edits[f.id] : f.path, content: session.codes[f.id] ?? f.content }));
+  const added = projectAdditions(session, problem).files;
+  return [...problemFiles(problem).filter(f => !Object.hasOwn(edits, f.id) || edits[f.id] !== null)
+    .map(f => ({ ...f, path: Object.hasOwn(edits, f.id) ? edits[f.id] : f.path })), ...added]
+    .map(f => ({ ...f, content: session.codes[f.id] ?? f.content }));
+}
+function createStudentItem(session, problemId, operation, parent, name, content = '') {
+  const { problem, progress, settings } = locate(session, problemId);
+  assert(progress.unlocked && !progress.currentPassed && !availability(session, problemId).pending, '현재 파일을 변경할 수 없습니다.');
+  assert(['create-file','create-folder'].includes(operation) && typeof parent === 'string' && typeof name === 'string' && !name.includes('/') && validSourcePath(name), '올바른 이름을 입력하세요.');
+  assert(typeof content === 'string' && content.length <= 150000, '코드 크기 오류');
+  const path = parent ? parent + '/' + name : name;
+  const additions = projectAdditions(session, problem);
+  if (operation === 'create-folder' && settings.language === 'java') assert(/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name), 'Java 패키지 이름에는 유효한 식별자를 사용하세요.');
+  let file;
+  if (operation === 'create-folder') additions.folders.push(path);
+  else { file = { id: 'student-' + randomUUID(), path }; additions.files.push(file); }
+  const checked = validateStudentProject(problem, additions, session.sourceEdits?.[problemId] ?? {});
+  (session.studentProject ||= {})[problemId] = checked;
+  if (file) session.codes[file.id] = content;
+  if (progress.everPassed) progress.needsCheck = true;
+  return session;
 }
 function changeSourceFile(session, problemId, fileId, operation, name) {
   const { problem, progress } = locate(session, problemId);
   assert(progress.unlocked && !progress.currentPassed && !availability(session, problemId).pending, '현재 파일을 변경할 수 없습니다.');
   const file = sources(session, problem).find(f => f.id === fileId);
   assert(file && ['delete', 'rename'].includes(operation), '잘못된 파일 변경 요청입니다.');
-  const edits = { ...(session.sourceEdits?.[problemId] || {}) };
-  if (operation === 'delete') edits[fileId] = null;
-  else {
+  const edits = { ...(session.sourceEdits?.[problemId] || {}) }, additions = projectAdditions(session, problem);
+  let path = null;
+  if (operation === 'rename') {
     assert(typeof name === 'string' && name.length > 0 && !name.includes('/'), '파일 이름을 입력하세요.');
     const prefix = file.path.split('/').slice(0, -1).join('/');
-    edits[fileId] = prefix ? prefix + '/' + name : name;
+    path = prefix ? prefix + '/' + name : name;
   }
-  validateSourceEdits(problem, edits);
-  (session.sourceEdits ||= {})[problemId] = edits;
+  if (additions.files.some(f => f.id === fileId)) {
+    additions.files = additions.files.flatMap(f => f.id !== fileId ? [f] : path === null ? [] : [{ ...f, path }]);
+    (session.studentProject ||= {})[problemId] = validateStudentProject(problem, additions, edits);
+    if (path === null) delete session.codes[fileId];
+  } else {
+    edits[fileId] = path;
+    validateSourceEdits(problem, edits);
+    validateStudentProject(problem, additions, edits);
+    (session.sourceEdits ||= {})[problemId] = edits;
+  }
   if (progress.everPassed) progress.needsCheck = true;
   return session;
 }
@@ -88,7 +154,9 @@ function solutionFiles(session, problem) {
 }
 function updateCodes(session, codes) {
   assert(codes && typeof codes === 'object' && !Array.isArray(codes) && Object.keys(codes).length <= 10000, '코드 저장 형식 오류');
-  const files = new Map(session.workspace.lessons.flatMap(l => l.problems.flatMap(p => problemFiles(p).map(f => [f.id, { file: f, problemId: p.id }]))));
+  const entries = session.workspace.lessons.flatMap(l => l.problems.flatMap(p => [...problemFiles(p), ...projectAdditions(session, p).files].map(f => [f.id, { file: f, problemId: p.id }])));
+  const files = new Map(entries);
+  assert(files.size === entries.length, '중복 소스 파일 ID입니다.');
   for (const [id, code] of Object.entries(codes)) {
     const item = files.get(id), file = item?.file; assert(file && typeof code === 'string' && code.length <= 150000, '알 수 없는 파일 또는 코드 크기 오류');
     assert(session.progress[item.problemId].unlocked || code === session.codes[id], '잠긴 문제는 수정할 수 없습니다.');
@@ -109,6 +177,8 @@ function reopenProblem(session, problemId, reset = false) {
     for (const file of problemFiles(problem)) session.codes[file.id] = file.content;
     if (session.projects) delete session.projects[problemId];
     if (session.sourceEdits) delete session.sourceEdits[problemId];
+    for (const file of session.studentProject?.[problemId]?.files || []) delete session.codes[file.id];
+    if (session.studentProject) delete session.studentProject[problemId];
     session.conflicts = (session.conflicts || []).filter(c => c.problemId !== problemId);
   }
   progress.currentPassed = false;
@@ -225,6 +295,18 @@ function updateSession(session, incoming, distribution) {
       try { validateSourceEdits(problem, { ...edits, [id]: value }); edits[id] = value; } catch { /* new teacher policy takes precedence */ }
     }
     if (Object.keys(edits).length) (fresh.sourceEdits ||= {})[problem.id] = edits;
+    const previousProject = session.studentProject?.[problem.id] || {};
+    const added = { files: [], folders: [] };
+    for (const folder of [...(previousProject.folders || [])].sort((a,b) => a.split('/').length - b.split('/').length)) {
+      try { validateStudentProject(problem, { ...added, folders: [...added.folders, folder] }, edits); added.folders.push(folder); } catch { /* new policy takes precedence */ }
+    }
+    for (const file of previousProject.files || []) {
+      try {
+        validateStudentProject(problem, { ...added, files: [...added.files, file] }, edits);
+        added.files.push(file); fresh.codes[file.id] = session.codes[file.id] ?? '';
+      } catch { fresh.archived.push({ problemId: problem.id, file, code: session.codes[file.id] ?? '' }); }
+    }
+    if (added.files.length || added.folders.length) (fresh.studentProject ||= {})[problem.id] = validateStudentProject(problem, added, edits);
     if (criteriaChanged || fresh.progress[problem.id].lastPassedHash !== sourceHash(solutionFiles(fresh, problem))) {
       fresh.progress[problem.id].currentPassed = false; fresh.progress[problem.id].needsCheck = fresh.progress[problem.id].everPassed;
     }
@@ -278,4 +360,4 @@ function keepCharges(current, restored) {
   for (const item of restored.archived || []) if (item?.problem && item.progress) apply(item.problem.id, item.progress);
   return restored;
 }
-module.exports = { validateSourceEdits, changeSourceFile, reopenProblem, keepCharges, profile, newSession, locate, sources, solutionFiles, applyProjectScan, updateCodes, availability, checkMode, beginAttempt, finishAttempt, recoverPending, feedback, updateSession };
+module.exports = { validateSourceEdits, validateStudentProject, projectAdditions, createStudentItem, changeSourceFile, reopenProblem, keepCharges, profile, newSession, locate, sources, solutionFiles, applyProjectScan, updateCodes, availability, checkMode, beginAttempt, finishAttempt, recoverPending, feedback, updateSession };

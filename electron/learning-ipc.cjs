@@ -7,7 +7,7 @@ const path = require('node:path');
 const { isDeepStrictEqual } = require('node:util');
 const classtimeFile = require('../core/classtime-file.cjs');
 const { createStudentFiles, TIMELINE_MERGE_MS } = require('../core/student-files.cjs');
-const { changeSourceFile, reopenProblem, keepCharges, locate, sources, solutionFiles, updateCodes, beginAttempt, finishAttempt, feedback, updateSession, availability, checkMode, applyProjectScan } = require('../core/learning.cjs');
+const { createStudentItem, changeSourceFile, reopenProblem, keepCharges, locate, sources, solutionFiles, updateCodes, beginAttempt, finishAttempt, feedback, updateSession, availability, checkMode, applyProjectScan } = require('../core/learning.cjs');
 const { collectProject, splitScan, gradingFiles, layout, projectPathOf } = require('../core/external-ide/project-sync.cjs');
 const { judgeExternal, isInteractiveFrameworkConsole, runFrameworkConsole } = require('../core/external-ide/judge.cjs');
 const { createProjectWatcher } = require('./project-watch.cjs');
@@ -485,7 +485,7 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
       if (p?.selectedProblem) { const item = locate(session, p.selectedProblem); if (!item.progress.unlocked) throw new Error('잠긴 문제입니다.'); }
       updateCodes(session, p?.codes);
       if (changedIds.size) for (const lesson of session.workspace.lessons) {
-        for (const problem of lesson.problems) for (const file of problemFiles(problem)) {
+        for (const problem of lesson.problems) for (const file of sources(session, problem)) {
           const beforeText = current.codes[file.id] ?? file.content;
           if (!changedIds.has(file.id) || beforeText === session.codes[file.id]) continue;
           const quiz = isQuiz(problem);
@@ -514,7 +514,7 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
     requireIdle();
     if (ideEdit || submitting || resetting) throw new Error('다른 작업이 진행 중입니다.');
     const target = requireDoc(), current = requireSession();
-    const saved = target.mutate(current.profile.id, current.workspace.id, session => changeSourceFile(session, p?.problemId, p?.fileId, p?.operation, p?.name));
+    const saved = target.mutate(current.profile.id, current.workspace.id, session => ['create-file', 'create-folder'].includes(p?.operation) ? createStudentItem(session, p.problemId, p.operation, p.parent, p.name, p.content) : changeSourceFile(session, p?.problemId, p?.fileId, p?.operation, p?.name));
     const written = await target.flush();
     return { session: display(saved), warning: written.recovery ? '복구 사본에 저장했습니다. 학습 파일 위치를 확인하세요.' : undefined };
   });
