@@ -2,7 +2,7 @@ import { bindContextMenu, menuAction, buttonMenuAction, buttonMenuActions, copyM
 import { api, el, action, iconButton, toast } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 import { createAiModelPicker } from './ai-model-picker.mjs';
-import { createAiComposer, createAiComposerControls, createAiContextMeter } from './ai-composer.mjs';
+import { createAiComposer, createAiComposerControls, createAiContextMeter, isAiComposition, insertAiMention } from './ai-composer.mjs';
 import { mentionDeletion } from './ai-mention-input.mjs';
 import { createAiActivity, createAiDraft, paintStableStep, createAiScrollFollower, paintStableMarkdown } from './ai-response.mjs';
 import { renderMarkdown } from './markdown.mjs';
@@ -141,7 +141,18 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
   const choice = modelPicker.choice;
   const tools = createAiComposerControls({ leading: [planButton, modeGroup], modelPicker });
   const mentionMenu = el('div', 'aia-mentions'); mentionMenu.hidden = true; mentionMenu.setAttribute('role', 'listbox'); mentionMenu.setAttribute('aria-label', '수업·문제 지정');
-  box.append(mentionMenu, field, steerButton, queueButton, sendButton);
+  const mentionButton = el('button', 'aia-mention-trigger', '@');
+  mentionButton.type = 'button'; mentionButton.title = '수업 또는 문제 지정';
+  mentionButton.setAttribute('aria-label', '수업 또는 문제 지정');
+  mentionMenu.id = 'aia-editor-mention-menu';
+  input.setAttribute('aria-controls', mentionMenu.id);
+  mentionButton.setAttribute('aria-controls', mentionMenu.id);
+  mentionButton.addEventListener('click', () => {
+    if (!getContext()?.workspace) return;
+    if (!mentionMenu.hidden) { closeMentions(); input.focus(); return; }
+    if (insertAiMention(input)) { paintInput(); paintScope(); paintMentions(); paintContext(); paintQueue(); }
+  });
+  box.append(mentionMenu, mentionButton, field, steerButton, queueButton, sendButton);
   const scopeBar = el('div', 'aia-scope'); scopeBar.hidden = true;
   const scopePop = el('div', 'aia-scope-pop'); scopePop.hidden = true; scopePop.setAttribute('role', 'dialog'); scopePop.setAttribute('aria-label', 'AI가 보는 항목');
   const context = createAiContextMeter({
@@ -1102,7 +1113,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
     backdrop.replaceChildren(...parts);
     syncBackdrop();
   }
-  function closeMentions() { mentionMenu.hidden = true; mentionMenu.replaceChildren(); mentionItems = []; }
+  function closeMentions() { mentionMenu.hidden = true; mentionMenu.replaceChildren(); mentionItems = []; input.setAttribute('aria-expanded', 'false'); mentionButton.setAttribute('aria-expanded', 'false'); }
   function activeProblem(context) {
     if (!context?.activeProblemId) return null;
     for (const lesson of context.workspace.lessons) {
@@ -1214,6 +1225,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
     mentionAt = at;
     if (mentionIndex >= mentionItems.length) mentionIndex = 0;
     mentionMenu.hidden = false;
+    input.setAttribute('aria-expanded', 'true'); mentionButton.setAttribute('aria-expanded', 'true');
     mentionMenu.replaceChildren();
     mentionItems.forEach((item, index) => {
       const button = el('button', 'aia-mention');
@@ -1221,7 +1233,8 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
       button.setAttribute('role', 'option');
       button.setAttribute('aria-selected', String(index === mentionIndex));
       button.append(el('span', 'aia-mention-kind', item.kind === 'lesson' ? '수업' : '문제'), el('span', 'aia-mention-title', item.title), el('span', 'aia-mention-hint', item.hint));
-      button.addEventListener('mousedown', event => { event.preventDefault(); chooseMention(index); });
+      button.addEventListener('mousedown', event => event.preventDefault());
+      button.addEventListener('click', () => chooseMention(index));
       mentionMenu.append(button);
     });
   }
@@ -1229,12 +1242,15 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
     const item = mentionItems[index];
     if (!item) return;
     const end = input.selectionStart ?? input.value.length;
-    input.value = `${input.value.slice(0, mentionAt)}${item.token} ${input.value.slice(end)}`;
+    const next = `${input.value.slice(0, mentionAt)}${item.token} ${input.value.slice(end)}`;
+    if (next.length > input.maxLength) { closeMentions(); return; }
+    input.value = next;
     const caret = mentionAt + item.token.length + 1;
     input.setSelectionRange(caret, caret);
     closeMentions(); paintInput(); paintScope(); paintContext(); paintQueue(); input.focus();
   }
-  input.addEventListener('input', () => { paintInput(); paintScope(); paintMentions(); paintContext(); paintQueue(); });
+  input.addEventListener('input', event => { paintInput(); paintScope(); if (!isAiComposition(event)) paintMentions(); paintContext(); paintQueue(); });
+  input.addEventListener('compositionend', paintMentions);
   input.addEventListener('cut', () => {
     if (input.selectionStart === input.selectionEnd) return;
     const selection = mentionDeletion(input.value, tags, input.selectionStart, input.selectionEnd, 'Delete');
@@ -1243,11 +1259,12 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
   input.addEventListener('click', paintMentions);
   input.addEventListener('keyup', event => { if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') paintMentions(); });
   input.addEventListener('keydown', event => {
-    if (!event.isComposing && (event.key === 'Backspace' || event.key === 'Delete')) {
+    if (isAiComposition(event)) return;
+    if (event.key === 'Backspace' || event.key === 'Delete') {
       const selection = mentionDeletion(input.value, tags, input.selectionStart, input.selectionEnd, event.key);
       if (selection) input.setSelectionRange(...selection);
     }
-    if (!mentionMenu.hidden && !event.isComposing) {
+    if (!mentionMenu.hidden) {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault();
         mentionIndex = (mentionIndex + (event.key === 'ArrowDown' ? 1 : -1) + mentionItems.length) % mentionItems.length;
@@ -1257,7 +1274,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
       if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); chooseMention(mentionIndex); return; }
       if (event.key === 'Escape') { event.preventDefault(); closeMentions(); return; }
     }
-    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); if (busy) queueRequest(); else send(); }
+    if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); if (busy) queueRequest(); else send(); }
     if (event.key === 'Escape') { if (!sessionsPop.hidden) { closeSessions(); return; } if (!scopePop.hidden) { closeScopePop(); return; } minimize(); }
   });
   sendButton.addEventListener('click', () => send());

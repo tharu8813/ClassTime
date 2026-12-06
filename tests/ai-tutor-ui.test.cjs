@@ -326,7 +326,11 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
 
   const question = find(panel, node => node.className === 'aia-textarea');
   const toolMenu = find(panel, node => node.className === 'aia-mentions aia-tutor-tools');
-  question.value = '@';
+  assert.ok(find(panel, node => node.attributes['aria-label'] === 'Clio 코드 도구 선택'));
+  assert.ok(find(panel, node => node.className === 'aia-jump'));
+  question.value = '';
+  find(panel, node => node.attributes['aria-label'] === 'Clio 코드 도구 선택').dispatchEvent(new Event('click'));
+  assert.equal(question.value, '@');
   question.dispatchEvent(new Event('input'));
   assert.equal(toolMenu.hidden, false);
   assert.match(textOf(toolMenu), /@주석.*@하이라이트.*@하이라이트\+메모/);
@@ -345,6 +349,10 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
   const selectionSummary = find(problemContext, node => node.className === 'aia-tutor-selection');
   assert.match(textOf(selectionSummary), /AI가 보고 있는 선택 코드Main\.java · 2줄int count = 0;/);
   question.value = '도와주세요';
+  const beforeIme = calls.length;
+  question.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Enter', keyCode: 229 }));
+  assert.equal(calls.length, beforeIme, '한글 조합 확정은 질문을 전송하지 않는다');
+  assert.equal(question.value, '도와주세요');
   const send = find(panel, node => typeof node.className === 'string' && node.className.includes('aia-tutor-send'));
   let releaseAnswer;
   answerGate = new Promise(resolve => { releaseAnswer = resolve; });

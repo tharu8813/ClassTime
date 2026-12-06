@@ -2,7 +2,7 @@ import { bindContextMenu, menuAction, buttonMenuAction, buttonMenuActions, copyM
 import { api, el, iconButton, showError } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 import { createAiModelPicker } from './ai-model-picker.mjs';
-import { createAiComposer, createAiComposerControls, createAiContextMeter } from './ai-composer.mjs';
+import { createAiComposer, createAiComposerControls, createAiContextMeter, isAiComposition, insertAiMention, aiConnectionLabel } from './ai-composer.mjs';
 import { createAiActivity, createAiDraft, createAiScrollFollower, paintStableMarkdown } from './ai-response.mjs';
 import { toolMentionQuery } from '../../core/ai/tutor-tools.cjs';
 import { renderMarkdown } from './markdown.mjs';
@@ -146,8 +146,14 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
   }
   const log = el('main', 'aia-log aia-tutor-log');
   bindContextMenu(log, event => textMenuActions(event.target.closest?.('.aia-user, .aia-turn') || log, '표시된 대화 복사'));
-  const scroll = createAiScrollFollower(log);
-  log.setAttribute('aria-live', 'polite');
+  const logWrap = el('div', 'aia-log-wrap');
+  const jump = el('button', 'aia-jump');
+  jump.type = 'button'; jump.hidden = true;
+  jump.append(svgIcon('down'), el('span', '', '최신 메시지로'));
+  const scroll = createAiScrollFollower(log, follow => { jump.hidden = follow; });
+  jump.addEventListener('click', () => scroll(true));
+  logWrap.append(log, jump);
+  log.setAttribute('aria-label', 'Clio 대화 내용');
   const inputRow = el('div', 'aia-input');
   const question = el('textarea', 'aia-textarea');
   question.rows = 1;
@@ -167,6 +173,15 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
   question.setAttribute('aria-controls', toolMenu.id);
   question.setAttribute('aria-autocomplete', 'list');
   let toolMatch = null, toolIndex = 0;
+  const toolButton = el('button', 'aia-mention-trigger', '@');
+  toolButton.type = 'button'; toolButton.title = '주석 · 하이라이트 · 메모 도구 선택';
+  toolButton.setAttribute('aria-label', 'Clio 코드 도구 선택');
+  toolButton.setAttribute('aria-controls', toolMenu.id);
+  toolButton.addEventListener('click', () => {
+    if (toolButton.disabled || toolButton.hidden) return;
+    if (!toolMenu.hidden) { closeTools(); question.focus(); return; }
+    if (insertAiMention(question)) { paintTools(true); paintContext(); }
+  });
 
   function closeTools() {
     toolMatch = null;
@@ -174,6 +189,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     toolMenu.hidden = true;
     toolMenu.replaceChildren();
     question.setAttribute('aria-expanded', 'false');
+    toolButton.setAttribute('aria-expanded', 'false');
   }
 
   function paintTools(reset = false) {
@@ -186,6 +202,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     toolMenu.replaceChildren();
     toolMenu.hidden = false;
     question.setAttribute('aria-expanded', 'true');
+    toolButton.setAttribute('aria-expanded', 'true');
     match.items.forEach((tool, index) => {
       const row = el('button', 'aia-mention');
       row.type = 'button';
@@ -222,7 +239,8 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
   question.addEventListener('compositionend', () => paintTools(true));
   send.addEventListener('click', () => busy || preparing ? cancelAsk() : ask());
   question.addEventListener('keydown', event => {
-    if (!event.isComposing && !toolMenu.hidden && toolMatch) {
+    if (isAiComposition(event)) return;
+    if (!toolMenu.hidden && toolMatch) {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault();
         toolIndex = (toolIndex + (event.key === 'ArrowDown' ? 1 : -1) + toolMatch.items.length) % toolMatch.items.length;
@@ -236,12 +254,12 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
       }
       if (event.key === 'Escape') { event.preventDefault(); closeTools(); return; }
     }
-    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
-      busy || preparing ? cancelAsk() : ask();
+      if (!busy && !preparing && !switchingChat && !send.disabled) ask();
     }
   });
-  inputRow.append(toolMenu, question, send);
+  inputRow.append(toolMenu, toolButton, question, send);
   const error = el('div', 'aia-error');
   error.setAttribute('role', 'alert');
   const controls = createAiComposerControls({ modelPicker });
@@ -253,7 +271,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
   const composer = createAiComposer({
     input: inputRow, status: error, controls, contextMeter
   });
-  panel.append(header, problemContext, connect, log, composer, sessionsPop, consent);
+  panel.append(header, problemContext, connect, logWrap, composer, sessionsPop, consent);
 
   const launcher = el('button', 'ide-ai-launch clio-launch');
   launcher.type = 'button';
@@ -513,9 +531,15 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
 
   let sendAppearance;
   function updateSend() {
-    const connected = !!status?.providers.find(item => item.id === modelPicker.choice.provider)?.loggedIn;
-    send.disabled = !busy && !preparing && !connected;
-    question.disabled = busy;
+    const provider = status?.providers.find(item => item.id === modelPicker.choice.provider);
+    const connected = !!provider?.loggedIn;
+    send.disabled = switchingChat || (!busy && !preparing && !connected);
+    question.disabled = busy || switchingChat;
+    toolButton.hidden = !context?.codeTools;
+    toolButton.disabled = busy || preparing || switchingChat;
+    connect.textContent = status
+      ? `${aiConnectionLabel(provider, status, modelPicker.choice.model)}. 모델 선택 또는 AI 설정을 확인하세요.`
+      : 'AI 연결 상태를 확인하고 있습니다…';
     if (busy || preparing || switchingChat || !context?.codeTools) closeTools();
     sessionsButton.disabled = newChatButton.disabled = busy || preparing || switchingChat;
     connect.hidden = !!connected;
@@ -567,7 +591,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
       lesson.textContent = info.lesson || '';
       showProblem(info.problem || { title: info.title });
       log.replaceChildren();
-      for (const item of info.history) appendMessage(item.failed ? 'notice' : item.role, item.content, item.notice);
+      for (const item of info.history) appendMessage(item.failed ? 'notice' : item.role, item.content, item.notice, item.entries);
       if (!info.history.length) log.append(empty());
       scroll(true);
       paintContext(info.context);
@@ -594,7 +618,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
 
   async function ask() {
     const text = question.value.trim();
-    if (!text || busy || !context?.allowed) return;
+    if (!text || busy || preparing || switchingChat || send.disabled || !context?.allowed) return;
     if (!hasConsent()) { showConsent(); return; }
     const version = generation;
     error.textContent = '';
@@ -729,8 +753,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
       paintContext(data.context);
       question.focus({ preventScroll: true });
     } finally {
-      switchingChat = false;
-      updateSend();
+      if (version === generation) { switchingChat = false; updateSend(); }
     }
   }
 
@@ -738,19 +761,21 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     if (busy || preparing || switchingChat) return;
     switchingChat = true;
     updateSend();
+    const version = generation;
     try {
       const result = await api.invoke('ai:tutor-reset');
+      if (version !== generation || !visible) return;
       closeSessions();
       log.replaceChildren();
       question.value = '';
       log.append(empty());
+      scroll(true);
       paintContext(result.context);
       question.focus({ preventScroll: true });
     } catch (cause) {
-      error.textContent = strip(cause.message);
+      if (version === generation) error.textContent = strip(cause.message);
     } finally {
-      switchingChat = false;
-      updateSend();
+      if (version === generation) { switchingChat = false; updateSend(); }
     }
   }
 
@@ -910,6 +935,9 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     if (same) return;
     const hadContext = !!context;
     context = next;
+    // An unsent question belongs to its original problem, never the next one.
+    question.value = '';
+    switchingChat = false;
     clearGuidance();
     closeTools();
     codeSelection = null;
@@ -974,7 +1002,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     if (hadContext && !preview) api.invoke('ai:tutor-close').catch(showError);
   }
 
-  question.addEventListener('input', event => { paintContext(); if (!event.isComposing) paintTools(true); });
+  question.addEventListener('input', event => { paintContext(); if (!isAiComposition(event)) paintTools(true); });
 
   return { launcher, attach, detach, open, toggle, setContext, setCodeSelection };
 }

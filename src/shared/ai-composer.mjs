@@ -38,3 +38,34 @@ export function createAiContextMeter({ title, ariaLabel }) {
   element.append(el('span', 'aia-context-name', '컨텍스트'), track, label);
   return { element, fill, label };
 }
+
+/** IME confirmation must never send, stop or select a suggestion. */
+export function isAiComposition(event) {
+  return event.isComposing === true || event.keyCode === 229;
+}
+
+/** Insert @ at the caret without discarding the selected text. */
+export function insertAiMention(input) {
+  const value = input.value || '';
+  const at = input.selectionEnd ?? value.length;
+  const before = value.slice(0, at);
+  const token = before && !/\s$/.test(before) ? ' @' : '@';
+  if (value.length + token.length > input.maxLength && input.maxLength >= 0) return false;
+  input.value = before + token + value.slice(at);
+  input.focus();
+  input.setSelectionRange?.(at + token.length, at + token.length);
+  return true;
+}
+
+export function aiConnectionLabel(provider, status, model) {
+  if (!provider) return '연결 상태 확인 중';
+  if (provider.kind === 'local') {
+    if (status?.local?.error) return '로컬 실행 오류';
+    if (!provider.loggedIn) return '로컬 AI 준비 필요';
+    if (Array.isArray(status?.local?.models) && model && !status.local.models.some(item => item.id === model)) return '모델 다운로드 필요';
+    return '로컬 모델 준비됨';
+  }
+  if (!provider.loggedIn) return provider.kind === 'cli' ? 'CLI 준비 필요' : '연결 필요';
+  if (globalThis.navigator?.onLine === false) return '오프라인 · 서비스 확인 필요';
+  return provider.kind === 'cli' ? 'CLI 감지됨 · 응답 미확인' : '연결됨 · 응답 미확인';
+}

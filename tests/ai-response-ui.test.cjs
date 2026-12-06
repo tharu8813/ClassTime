@@ -45,3 +45,27 @@ test('스트리밍 Markdown은 변경되지 않은 블록을 다시 마운트하
   assert.equal(host.children[0], first); assert.notEqual(host.children[1], second);
   const updated = host.children[1]; paintStableMarkdown(host, '첫 문단\n두 번째 문단', render); assert.equal(host.children[1], updated);
 });
+
+test('Clio composer ignores IME confirmation and inserts @ without dropping selected text', async () => {
+  const { isAiComposition, insertAiMention } = await import('../src/shared/ai-composer.mjs');
+  assert.equal(isAiComposition({ isComposing: true, key: 'Enter' }), true);
+  assert.equal(isAiComposition({ keyCode: 229, key: 'Enter' }), true);
+  assert.equal(isAiComposition({ key: 'Enter' }), false);
+  const input = { value: '앞 문장 뒤', maxLength: 30, selectionEnd: 4, focus() {}, setSelectionRange(start, end) { this.selectionEnd = end; } };
+  assert.equal(insertAiMention(input), true);
+  assert.equal(input.value, '앞 문장 @ 뒤');
+  assert.equal(input.selectionEnd, 6);
+  input.maxLength = input.value.length;
+  assert.equal(insertAiMention(input), false);
+});
+test('Clio distinguishes credentials, CLI availability and the selected local model', async () => {
+  const { aiConnectionLabel } = await import('../src/shared/ai-composer.mjs');
+  assert.equal(aiConnectionLabel(null), '연결 상태 확인 중');
+  assert.equal(aiConnectionLabel({ kind: 'key', loggedIn: false }), '연결 필요');
+  assert.match(aiConnectionLabel({ kind: 'key', loggedIn: true }), /응답 미확인/);
+  assert.match(aiConnectionLabel({ kind: 'cli', loggedIn: true }), /CLI 감지됨/);
+  const provider = { kind: 'local', loggedIn: true }, status = { local: { models: [{ id: 'a' }] } };
+  assert.equal(aiConnectionLabel(provider, status, 'b'), '모델 다운로드 필요');
+  assert.equal(aiConnectionLabel(provider, status, 'a'), '로컬 모델 준비됨');
+  assert.equal(aiConnectionLabel(provider, { local: { error: 'failed' } }, 'a'), '로컬 실행 오류');
+});

@@ -1,6 +1,7 @@
 import { api, el, toast } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 import { providerIcon } from './ai-provider-icon.mjs';
+import { aiConnectionLabel } from './ai-composer.mjs';
 
 const SHORT = {
   'claude-code-cli': 'Claude Code CLI',
@@ -62,7 +63,8 @@ export function createAiModelPicker({
     choice.providerKind = provider.kind;
     choice.loggedIn = provider.loggedIn;
     modelLabel.textContent = provider.loggedIn
-      ? choice.modelLabel : `${SHORT[provider.id] || provider.label} · 연결 필요`;
+      ? choice.modelLabel : `${SHORT[provider.id] || provider.label} · ${aiConnectionLabel(provider, status, choice.model)}`;
+    button.title = `${choice.modelLabel} · ${aiConnectionLabel(provider, status, choice.model)} · AI·모델 선택`;
     effortLabel.textContent = provider.loggedIn ? choice.effortShort : '';
     button.classList.toggle('needs-connect', !provider.loggedIn);
     button.disabled = disabled;
@@ -135,7 +137,7 @@ export function createAiModelPicker({
       services.append(item(SHORT[service.id] || service.label, {
         checked: service.id === choice.provider, providerId: service.id,
         hint: ({ cloudflare: 'Cloudflare 개인 API Token · 무료 할당량', groq: 'GroqCloud API 키 · 무료 할당량', mistral: 'Mistral API 키 · API 사용 요금제 필요', gemini: 'Google AI Studio API 키', openai: 'OpenAI API 키', anthropic: 'Anthropic Claude API 키', deepseek: 'DeepSeek API 키', grok: 'xAI API 키', ollama: '내 PC 또는 연결한 Ollama 서버', openrouter: '무료 모델로 사용', chatgpt: '내 ChatGPT 구독으로 사용' })[service.id] || (service.kind === 'cli' ? '설치된 CLI로 사용' : `${service.label} API 키로 사용`),
-        badge: service.loggedIn ? '' : '연결 필요',
+        badge: aiConnectionLabel(service, status, status.preferences.models[service.id]),
         onPick: () => {
           if (!service.loggedIn) { close(); onSettings(); return; }
           if (service.id !== choice.provider) remember({ provider: service.id });
@@ -144,7 +146,7 @@ export function createAiModelPicker({
     }
 
     const models = el('div', 'aia-menu-section');
-    models.append(el('p', 'aia-menu-title', '모델'));
+    models.append(el('p', 'aia-menu-title', '모델'), el('p', 'aia-menu-hint', '연결 상태와 실제 모델 응답은 다릅니다. 할당량 및 호환성은 요청 시 확인됩니다.'));
     const modelOptions = modelsOf(provider);
     if (provider?.id === 'gemini' && provider.loggedIn) {
       const refresh = el('button', 'aia-menu-link', geminiLoading ? '모델 목록을 불러오는 중…' : '모델 목록 새로 고침');
@@ -158,6 +160,7 @@ export function createAiModelPicker({
     for (const [id, label] of modelOptions) {
       models.append(item(label, {
         checked: id === choice.model,
+        hint: id === status.preferences.models[provider.id] ? '최근 선택한 모델' : '',
         onPick: () => {
           if (id !== choice.model) remember({ models: { [choice.provider]: id } });
           close();
@@ -239,7 +242,7 @@ export function createAiModelPicker({
     if (event.key === 'Escape') { event.stopPropagation(); close({ focus: true }); return; }
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
     event.preventDefault();
-    const items = [...menu.querySelectorAll('button')];
+    const items = [...menu.querySelectorAll('button')].filter(item => !item.disabled);
     const index = items.indexOf(document.activeElement);
     items[(index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
   });

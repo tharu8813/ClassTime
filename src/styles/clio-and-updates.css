@@ -695,3 +695,32 @@ body.aia-applied::after {
 /* Phase 4: optional AI telemetry. */
 .aia-context-details > summary { cursor: pointer; font-size: var(--font-label); padding: 4px 0; }
 .aia-context-details .aia-context { margin-top: 4px; }
+
+/* Phase 5: conversation-first Clio, independent of the IDE shell. */
+.aia .aia-log { gap: 10px; padding: 12px 12px 8px; overscroll-behavior: contain; }
+.aia .aia-turn { grid-template-columns: 20px minmax(0, 1fr); gap: 8px; }
+.aia .aia-turn > .aia-orb { width: 20px; height: 20px; }
+.aia .aia-turn-body, .aia .aia-answer, .aia .aia-note { min-width: 0; overflow-wrap: anywhere; }
+.aia .aia-answer pre { max-width: 100%; overflow-x: auto; white-space: pre; }
+.aia .aia-answer a { overflow-wrap: anywhere; }
+.aia .aia-composer { flex: none; padding: 8px 10px; }
+.aia .aia-input { gap: 5px; padding: 6px 7px; border-radius: 12px; }
+.aia .aia-input:focus-within { border-color: var(--focus); box-shadow: none; }
+.aia .aia-textarea { max-height: min(168px, 24vh); }
+.aia-mention-trigger { flex: none; align-self: flex-end; min-width: 28px; min-height: 30px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg-raised); color: var(--text); cursor: pointer; font: inherit; }
+.aia-mention-trigger:hover, .aia-mention-trigger[aria-expanded="true"] { background: var(--bg-hover); }
+.aia-mention-trigger:disabled { opacity: .5; cursor: default; }
+.aia-mention-trigger[hidden] { display: none; }
+.aia-mention-trigger:focus-visible, .aia .aia-jump:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.aia .aia-tutor-context { margin: 6px 10px 0; }
+.aia .aia-tutor-context-summary { padding: 6px 8px; }
+.aia .aia-menu-item { min-width: 0; flex-wrap: wrap; }
+.aia .aia-menu-badge { max-width: 100%; white-space: normal; overflow-wrap: anywhere; color: var(--text-dim); background: var(--bg-deep); }
+.aia .aia-orb, .aia .aia-orb-core, .clio-launch .aia-orb, .clio-launch .aia-orb-core { animation: none; box-shadow: none; }
+.aia .aia-shimmer { background: none; color: var(--text-dim); animation: none; }
+.aia .aia-dots, .aia .aia-answer.is-streaming::after, .aia .aia-step[data-status="pending"], .aia.is-busy .aia-progress { animation: none; }
+.aia .aia-turn, .aia .aia-user, .aia .aia-answer, .aia .aia-note, .aia .aia-step, .aia .aia-error { animation: none; }
+.aia .aia-step[data-status="pending"] { border-color: var(--focus); }
+@media (prefers-reduced-motion: reduce) {
+  .aia *, .clio-launch * { animation-duration: 0s !important; transition-duration: 0s !important; }
+}
