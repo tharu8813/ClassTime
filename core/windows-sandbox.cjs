@@ -76,7 +76,7 @@ async function runInSandbox({ binary, args, cwd, input, limit, signal, jdk, root
   const abort = () => { try { fsSync.writeFileSync(files.cancel, 'cancel'); } catch {} };
   try {
     signal?.addEventListener('abort', abort, { once: true }); if (signal?.aborted) abort();
-    const result = await require('./multi-runner.cjs').runBinary(helper, [files.request, files.status], files.metadata, input, limit + 15000, undefined, abort);
+    const result = await require('./runtime/process-runner.cjs').runBinary(helper, [files.request, files.status], files.metadata, input, limit + 15000, undefined, abort);
     return translate(await readStatus(files), result);
   } finally {
     signal?.removeEventListener('abort', abort);
