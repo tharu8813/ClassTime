@@ -33,7 +33,9 @@ function usage(messages, extra = '') {
 
 function requestUsage({ system = '', messages = [], schema = null, tools = null } = {}) {
   const systemTokens = estimateTokens(system);
-  const messageCount = messageTokens(normalize(messages));
+  const messageCount = messageTokens(normalize(messages)) + (Array.isArray(messages) ? messages.reduce((total, message) =>
+    total + (message?.role === 'tool' ? 4 + estimateTokens(message.content) + estimateTokens(message.toolCallId) : 0)
+      + (Array.isArray(message?.toolCalls) ? estimateTokens(JSON.stringify(message.toolCalls)) : 0), 0) : 0);
   const schemaTokens = (schema ? estimateTokens(JSON.stringify(schema)) : 0) + (tools ? estimateTokens(JSON.stringify(tools)) : 0);
   const used = systemTokens + messageCount + schemaTokens;
   return { used, budget: BUDGET, ratio: Math.min(1, used / BUDGET), systemTokens, messageTokens: messageCount, schemaTokens, estimated: true };
