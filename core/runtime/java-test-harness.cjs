@@ -1,6 +1,7 @@
 'use strict';
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { canceledProcess } = require('./process-outcome.cjs');
 
 function javaValue(value) {
   if (value === null) return 'null';
@@ -48,16 +49,19 @@ public class MethodCheck {
 }`;
 }
 async function runJavaHarness(test, prep, launch) {
+  if (prep.signal?.aborted) return canceledProcess();
   let result;
   if (test.type === 'method') {
     const target = path.join(prep.dir, 'MethodCheck.java'); await fs.writeFile(target, methodHarness(test), 'utf8');
     const compiled = await prep.compile([target]);
+    if (compiled.canceled || prep.signal?.aborted) return { ...compiled, canceled: true };
     result = compiled.exitCode !== 0 || compiled.error ? { ...compiled, error: compiled.error || '메서드 테스트 구성을 확인하세요.' } : await launch(prep, 'classtime.internal.MethodCheck');
   } else if (test.type === 'junit') {
     if (prep.junit.length !== 1) result = { exitCode: -1, error: 'JUnit Console Standalone JAR을 하나 연결하세요.' };
     else {
       const target = path.join(prep.dir, `${test.className.split('.').pop()}.java`); await fs.writeFile(target, test.source, 'utf8');
       const compiled = await prep.compile([target]);
+      if (compiled.canceled || prep.signal?.aborted) return { ...compiled, canceled: true };
       result = compiled.exitCode !== 0 || compiled.error ? { ...compiled, error: compiled.error || '고급 테스트 코드 컴파일 오류' } :
         await prep.execute(prep.java, [`-Xmx${prep.settings.memoryMb}m`, '-jar', prep.junit[0], 'execute', '--class-path', [prep.out, ...prep.classpath].join(path.delimiter), '--select-class', test.className, '--disable-banner', '--details=none', '--fail-if-no-tests', '--disable-ansi-colors'], '', prep.settings.timeLimitMs);
     }
