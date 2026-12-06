@@ -1,13 +1,13 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { withMssqlAccess } = require('../core/db/scoped-access.cjs');
+const { withMssqlAccess, recoverMssqlAccess, runRestricted, MARKER } = require('../core/db/scoped-access.cjs');
 const { runConsole } = require('../core/db/console.cjs');
 const { MSSQL_RUNNER } = require('../core/db/connection.cjs');
 const ok = (...rows) => ({ ok: true, results: rows.map(row => ({ rows: [row] })) });
-function adminClient(calls, flags = ['0','0']) {
+function adminClient(calls, flags = ['0','0'], { sessions = ['1','0'], marked = [] } = {}) {
   return {
-    query: async (_engine, p) => p.sql.includes('sys.configurations') ? ok(['0']) : ok(flags),
+    query: async (_engine, p) => p.sql.includes('sys.configurations') ? ok(['0']) : p.sql.includes('dm_exec_sessions') ? ok(sessions) : p.sql.includes('extended_properties') ? {ok:true,results:[{rows:marked}]} : ok(flags),
     execute: async (_engine, p) => { calls.push(p); return ok(); }
   };
 }
@@ -22,7 +22,9 @@ test('MSSQL: 로그인 없는 사용자만 제한 DB에 사용하며 실패해�
   }), /query failed/);
   assert.match(calls[0].statements.join(' '), /WITHOUT LOGIN/);
   assert.doesNotMatch(calls[0].statements.join(' '), /db_owner|sysadmin/i);
-  assert.match(calls.at(-1).statements[0], /^DROP USER/);
+  assert.match(calls.at(-1).statements[0], /DROP USER \[ctdb_/);
+  assert.match(calls[0].statements.join(' '), /sp_addextendedproperty/);
+  assert.match(calls.at(-1).statements[0], /ClassTime\.Scope\.v1/);
   assert.match(MSSQL_RUNNER, /WITH NO REVERT/);
   assert.match(MSSQL_RUNNER, /SELECT USER_NAME/);
 });
@@ -70,4 +72,34 @@ test('실제 SQL Server: 제한 사용자는 다른 DB 조회와 REVERT 불가',
   });
   const left = await admin.query('mssql', { database: db, sql: "SELECT COUNT(*) FROM sys.database_principals WHERE name = '" + principal + "'" });
   assert.equal(left.results[0].rows[0][0], '0', '임시 사용자 정리');
+});
+
+test('MSSQL recovery removes only marked loginless principals, transactionally',async()=>{
+  const name='ctdb_'+ 'a'.repeat(24), calls=[];
+  const admin=adminClient(calls,['0','0'],{marked:[[name,'S','0','dbo',name]]});
+  assert.equal(await recoverMssqlAccess(admin,'school'),1);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].transaction,true);
+  assert.match(calls[0].statements[0],/authentication_type = 0/);
+  assert.match(calls[0].statements[0],new RegExp('DROP USER \\['+name+'\\]'));
+  assert.match(calls[0].statements[0],/ClassTime\.Scope\.v1/);
+  for(const options of [{sessions:['1','1']},{sessions:['0','0']},{marked:[[name,'S','1','dbo',name]]},{marked:[[name,'S','0','dbo','wrong']]}]){
+    const failed=[];
+    await assert.rejects(recoverMssqlAccess(adminClient(failed,['0','0'],options),'school'),/남아 있습니다|관리자 권한|소유권/);
+    assert.equal(failed.length,0);
+  }
+});
+test('scoped DB facade expires and drains outstanding operations before cleanup',async()=>{
+  let escaped,finish,start;
+  const started=new Promise(resolve=>{start=resolve});
+  const pending=new Promise(resolve=>{finish=resolve});
+  let complete=false;
+  const ran=runRestricted({query:()=>pending},'mysql','school',scoped=>{
+    escaped=scoped;scoped.query('mysql',{database:'school'});start();return 42;
+  }).then(value=>{complete=true;return value});
+  await started;await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(complete,false);
+  assert.throws(()=>escaped.query('mysql',{database:'school'}),/종료되었습니다/);
+  finish({ok:true});
+  assert.equal(await ran,42);
 });

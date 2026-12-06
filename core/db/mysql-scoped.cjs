@@ -4,7 +4,7 @@
 const { randomBytes, createHash } = require('node:crypto');
 const { quoteIdent, quoteText } = require('./sql-script.cjs');
 const { assertProblemDatabase } = require('./provision.cjs');
-const { restrictedFacade } = require('./scoped-access.cjs');
+const { runRestricted } = require('./scoped-access.cjs');
 const busy = new Set();
 const RIGHTS = ['SELECT','INSERT','UPDATE','DELETE','CREATE','ALTER','DROP','INDEX','REFERENCES','CREATE VIEW','SHOW VIEW'];
 const HOST = '127.0.0.1';
@@ -102,11 +102,12 @@ async function withMysqlAccess(admin, database, open, task) {
     requireOk(await admin.execute('mysql', { statements: [
       'ALTER USER ' + id.account + " IDENTIFIED BY '" + secret + "' ACCOUNT UNLOCK"
     ] }), '로그인 준비');
-    const scoped = restrictedFacade(open({ user: id.user, host: HOST, password: secret }), 'mysql', database);
-    const probe = requireOk(await scoped.query('mysql', { database, sql: 'SELECT CURRENT_USER(), CURRENT_ROLE()' }), '실제 로그인 확인');
-    const who = probe.results?.[0]?.rows?.[0];
-    if (who?.[0] !== id.user + '@' + HOST || who?.[1] !== 'NONE') throw new Error('MySQL 제한 계정의 실제 로그인 또는 역할이 다릅니다.');
-    return await task(scoped);
+    return await runRestricted(open({ user: id.user, host: HOST, password: secret }), 'mysql', database, async scoped => {
+      const probe = requireOk(await scoped.query('mysql', { database, sql: 'SELECT CURRENT_USER(), CURRENT_ROLE()' }), '실제 로그인 확인');
+      const who = probe.results?.[0]?.rows?.[0];
+      if (who?.[0] !== id.user + '@' + HOST || who?.[1] !== 'NONE') throw new Error('MySQL 제한 계정의 실제 로그인 또는 역할이 다릅니다.');
+      return task(scoped);
+    });
   } finally {
     try { if (managed) { await lock(admin, id); await assertNoActive(admin, id); } }
     finally { busy.delete(id.user); }

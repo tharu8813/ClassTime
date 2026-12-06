@@ -106,6 +106,15 @@
 - SQL Server 제한 연결에 구별 가능한 Application Name을 추가했다. 기존 로그인 없는 고아 사용자의 자동 삭제는 실제 서버의 소유권/세션 검증 후 별도 진행한다.
 - 머신 단위 잠금은 ClassTime 내부 협력 프로세스에만 적용된다. 외부 IDE 및 타사 DB 도구의 세션을 잠그거나 여러 PC의 공유 DB를 보호하지 않는다. 제한 경로는 로컬 서버만 허용한다. 잠금 도우미 자체 강제 종료 시 이미 진행 중인 SQL을 강제로 중단하는 기능은 없으며 MySQL의 남은 연결을 거부하고 SQL Server의 추가 확인은 남아 있다. 동시 잠금 회귀 및 실제 Windows mutex 테스트를 추가했으며 CI는 미확인이다.
 
+## 10차 보안 강화: SQL Server 잔여 사용자 복구 및 제한 계정 수명
+
+- 9차 CI #47622576683 Windows/Ubuntu 성공. 네이티브 DB mutex 테스트가 실행되는 경로를 유지한다.
+- 신규 SQL Server 제한 사용자에 생성 트랜잭션 안에서 ClassTime 소유권 확장 속성을 부여한다. 다음 동일 DB 사용 시 모든 ClassTime DB 세션이 종료되었는지 서버의 sysadmin 가시성으로 확인하고, 소유권 속성·사용자 이름·로그인 없음·dbo 기본 스키마가 일치하는 계정만 트랜잭션으로 정리한다. 삭제 SQL에서도 동일한 메타데이터 조건을 재검사한다. 표시 없는 구버전/외부 사용자는 자동 삭제하지 않는다.
+- 초기화/DB 삭제/정상 제한 계정 정리에도 SQL Server의 남은 ClassTime 연결 확인을 추가한다. 다른 연결을 강제로 종료하지 않고 작업을 거부한다. SQL Server 관리 연결에 별도 Application Name을 추가한다. 구버전 연결의 Application Name이 다르면 탐지하지 못할 수 있다.
+- 양 DB 제한 계정의 facade 사용 수명을 명시적으로 종료한다. 호출자가 참조를 보관하더라도 작업 종료 후 새 SQL을 실행할 수 없고, 이미 시작된 비동기 SQL이 완료된 뒤 계정을 정리한다.
+- SQL Server의 메타데이터/세션 가시성 근거: https://learn.microsoft.com/sql/relational-databases/system-stored-procedures/sp-addextendedproperty-transact-sql , https://learn.microsoft.com/sql/relational-databases/system-catalog-views/extended-properties-catalog-views-sys-extended-properties , https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-views/sys-dm-exec-sessions-transact-sql .
+- 소유권 표시가 변조된 외부 관리자 또는 타사 프로세스, 구버전 미표시 계정은 자동 복구 범위가 아니다. SQL Server 실제 서버에서의 복구 검증 및 최신 CI는 남아 있다. 사용자 데이터 삭제 또는 세션 강제 종료를 추가하지 않았다.
+
 ## 완료 판정
 
 이번 변경은 안전한 기본 정책과 경계의 첫 구현이다. 실제 Windows 테스트 결과와 남은 격리/DB/IPC 감사를 확인하기 전에는 1단계 전체 완료로 표시하지 않는다.

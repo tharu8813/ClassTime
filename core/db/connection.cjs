@@ -27,7 +27,7 @@ $b = New-Object System.Data.SqlClient.SqlConnectionStringBuilder
 $b['Data Source'] = $req['server']
 if ($req['integrated']) { $b['Integrated Security'] = $true } else { $b['User ID'] = $req['user']; $b['Password'] = $env:CT_PASSWORD }
 $b['Initial Catalog'] = $req['database']; $b['Connect Timeout'] = 10; $b['TrustServerCertificate'] = $true; $b['Pooling'] = $false
-if ($req['principal']) { $b['Application Name'] = 'ClassTime.Scoped.' + [string]$req['principal'] }
+if ($req['principal']) { $b['Application Name'] = 'ClassTime.Scoped.' + [string]$req['principal'] } else { $b['Application Name'] = 'ClassTime.DatabaseAdmin.v1' }
 $result = @{ ok = $true; results = (New-Object System.Collections.ArrayList); error = $null }
 $conn = New-Object System.Data.SqlClient.SqlConnection $b.ConnectionString
 $index = -1; $tx = $null
@@ -259,7 +259,8 @@ function createDbClient({ platform = process.platform, powershell = runPowerShel
     api.assertMysqlPolicy = database => api.withDatabaseOperation('mysql', () => require('./mysql-scoped.cjs').assertMysqlPolicy(api, database));
     api.prepareMysqlReset = database => api.withDatabaseOperation('mysql', () => require('./mysql-scoped.cjs').prepareMysqlReset(api, database));
     api.releaseMysqlAccess = database => api.withDatabaseOperation('mysql', () => require('./mysql-scoped.cjs').releaseMysqlAccess(api, database));
-    api.assertMssqlServerPolicy = () => require('./scoped-access.cjs').assertMssqlServerPolicy(api);
+    api.assertMssqlServerPolicy = () => api.withDatabaseOperation('mssql', () => require('./scoped-access.cjs').assertMssqlServerPolicy(api));
+    api.prepareMssqlReset = () => api.withDatabaseOperation('mssql', () => require('./scoped-access.cjs').assertNoMssqlSessions(api));
   }
   return api;
 }

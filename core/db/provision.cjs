@@ -181,6 +181,7 @@ async function inspectSchemaLocked(client, { engine, schema }) {
   if (checked.errors.length) return { ok: false, errors: checked.errors };
   const scratch = `classtime_check_${randomBytes(12).toString('hex')}`;
   if (engine === 'mssql' && client.assertMssqlServerPolicy) await client.assertMssqlServerPolicy();
+  if (engine === 'mssql' && client.prepareMssqlReset) await client.prepareMssqlReset();
   if (engine === 'mysql' && client.prepareMysqlReset) await client.prepareMysqlReset(scratch);
   const created = await client.execute(engine, { database: engine === 'mssql' ? 'master' : null, statements: createDatabaseStatements(engine, scratch) });
   if (!created.ok) return { ok: false, errors: [{ line: null, message: `확인용 DB를 만들지 못했습니다: ${created.error?.message}` }] };
@@ -217,6 +218,7 @@ async function provisionDatabaseLocked(client, { engine, name, schema, structure
   if (validated.errors.length) return { ok: false, message: `데이터 오류 ${validated.errors.length}건`, errors: validated.errors };
   // Check server policy before the existing destructive reset, not after dropping the DB.
   if (engine === 'mssql' && client.assertMssqlServerPolicy) await client.assertMssqlServerPolicy();
+  if (engine === 'mssql' && client.prepareMssqlReset) await client.prepareMssqlReset();
   if (engine === 'mysql' && client.prepareMysqlReset) await client.prepareMysqlReset(name);
   else if (engine === 'mysql' && client.assertMysqlPolicy) await client.assertMysqlPolicy(name);
   const created = await client.execute(engine, { database: engine === 'mssql' ? 'master' : null, statements: createDatabaseStatements(engine, name) });
@@ -256,6 +258,7 @@ async function dropDatabase(client, engine, name) {
 }
 async function dropDatabaseLocked(client, engine, name) {
   assertProblemDatabase(engine, name);
+  if (engine === 'mssql' && client.prepareMssqlReset) await client.prepareMssqlReset();
   if (engine === 'mysql' && client.prepareMysqlReset) await client.prepareMysqlReset(name);
   const result = await client.execute(engine, { database: engine === 'mssql' ? 'master' : null, statements: [dropDatabaseStatement(engine, name)] });
   if (result.ok && engine === 'mysql' && client.releaseMysqlAccess) await client.releaseMysqlAccess(name);
