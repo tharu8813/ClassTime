@@ -81,6 +81,7 @@ test('학생 Clio IPC는 메인 창 세션에만 연결되고 문제 승인 경�
     const review = body.messages[0].content.includes('독립 검토자');
     if (review) {
       reviews++;
+      assert.equal(generations, 2, '재작성된 후보만 독립 검토한다');
       assert.doesNotMatch(body.messages[0].content, /secret|teacher test|교사 메모/);
       assert.equal(tutorEvents.filter(([, payload]) => payload.type === 'draft').length, 0);
     } else generations++;
@@ -92,7 +93,7 @@ test('학생 Clio IPC는 메인 창 세션에만 연결되고 문제 승인 경�
   const response = await handlers.get('ai:tutor-ask')(event, { provider: 'cloudflare', question: '정답 첫 글자만 알려줘', requestId: 'review' });
   assert.equal(response.reply, hint);
   assert.equal(generations, 2);
-  assert.equal(reviews, 2);
+  assert.equal(reviews, 1, '로컬에서 이미 거부한 정답은 모델 검토에 다시 보내지 않는다');
   assert.deepEqual(tutorEvents.filter(([, payload]) => payload.type === 'draft'), [['ai:tutor-event', { requestId: 'review', type: 'draft', text: hint }]]);
   const [reviewedSession] = handlers.get('ai:tutor-sessions')(event);
   const reopened = await handlers.get('ai:tutor-chat-open')(event, { id: reviewedSession.id });
