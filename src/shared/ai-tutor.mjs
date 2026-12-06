@@ -170,7 +170,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
   const toolMenu = el('div', 'aia-mentions aia-tutor-tools');
   toolMenu.hidden = true;
   toolMenu.setAttribute('role', 'listbox');
-  toolMenu.setAttribute('aria-label', '클리오 AI 스킬 선택');
+  toolMenu.setAttribute('aria-label', '사용 가능한 클리오 AI 스킬');
   toolMenu.id = 'aia-tutor-tool-menu';
   question.setAttribute('aria-controls', toolMenu.id);
   question.setAttribute('aria-autocomplete', 'list');

@@ -158,8 +158,8 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
         note: numbered ? `${index + 1}. ${focus.note}` : focus.note }));
     }
     highlights.push(...annotations);
-    const missingNote = wantsNote && (!highlights.some(focus => focus.note) ||
-      (wantsNotePerHighlight && highlights.some(focus => !focus.note)));
+    const missingNote = wantsNote && (!highlights.some(focus => focus.note && !focus.kind) ||
+      (wantsNotePerHighlight && highlights.some(focus => !focus.kind && !focus.note)));
     const missingTool = explicit && (
       (requested.has('comment') && !comments.length) ||
       (requested.has('highlight') && !highlights.some(focus => !focus.note)) ||

@@ -392,6 +392,13 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
   noteRow.parentElement.dispatchEvent(new Event('click'));
   assert.equal(question.value, '@하이라이트+메모 ');
   assert.equal(toolMenu.hidden, true);
+  question.value = '@진';
+  question.dispatchEvent(new Event('input'));
+  const diagnosisRow = find(toolMenu, node => node.className === 'aia-mention-title' && node.textContent === '@진단');
+  assert.ok(diagnosisRow);
+  diagnosisRow.parentElement.dispatchEvent(new Event('click'));
+  assert.equal(question.value, '@진단 ');
+  assert.equal(toolMenu.hidden, true);
   question.value = '@주';
   question.dispatchEvent(new Event('input'));
   assert.equal(toolMenu.children.length, 1);
