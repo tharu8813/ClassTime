@@ -415,3 +415,75 @@ test('phase 6: extended connection diagnostic needs explicit consent and exercis
   assert.ok(seen.every(request => request.provider === 'ollama' && request.model === 'test-model'));
   assert.equal(seen[2].messages.at(-1).content, 'CLIO_PROBE_CONFIRMED');
 });
+
+test('phase 6: every model request enforces input and output ceilings before dispatch', async () => {
+  const { runModel } = require('../core/ai/request.cjs');
+  let calls = 0;
+  const service = { run: async () => { calls++; return { text: 'ok' }; } };
+  const target = { provider: 'ollama', model: 'test-model' };
+  await assert.rejects(runModel(service, target, { system: '가'.repeat(128001), messages: [] }), { code: 'AI_TURN_LIMIT' });
+  await assert.rejects(runModel(service, target, { system: 'test', messages: [], maxTokens: 32001 }), { code: 'AI_TURN_LIMIT' });
+  assert.equal(calls, 0);
+  assert.equal((await runModel(service, target, { system: 'test', messages: [], maxTokens: 128 })).text, 'ok');
+  assert.equal(calls, 1);
+});
+
+test('phase 6: reported usage above the reservation prevents further requests', () => {
+  const { createUsageTracker } = require('../core/ai/context.cjs');
+  const tracker = createUsageTracker({ maxReservedTokens: 100 });
+  tracker.add({ system: 'abcd', maxTokens: 20 }, 'answer');
+  tracker.record({ usage: { source: 'provider-reported', totalTokens: 95 } });
+  assert.equal(tracker.summary().accounted, 95);
+  assert.equal(tracker.summary().reserved, 21);
+  tracker.record({ usage: { source: 'provider-reported', totalTokens: 95 } });
+  assert.equal(tracker.summary().reportedTotal, 95);
+  assert.throws(() => tracker.add({ system: 'abcd', maxTokens: 5 }, 'answer'), { code: 'AI_TURN_LIMIT' });
+});
+
+test('phase 6: cancellation stops a CLI child and waits for close before cleaning its temporary directory', async () => {
+  const { complete } = require('../core/ai/cli.cjs');
+  const { EventEmitter } = require('node:events');
+  const { PassThrough } = require('node:stream');
+  const fs = require('node:fs');
+  const controller = new AbortController();
+  let cwd, killed = false, closed = false;
+  const child = new EventEmitter();
+  child.stdin = new PassThrough();
+  child.stdout = new PassThrough();
+  child.stderr = new PassThrough();
+  child.kill = () => {
+    killed = true;
+    setImmediate(() => {
+      assert.ok(fs.existsSync(cwd));
+      closed = true;
+      child.emit('close', null, 'SIGKILL');
+    });
+    return true;
+  };
+  const task = complete({ provider: 'codex-cli', model: 'default', effort: 'low', system: 'test',
+    messages: [], signal: controller.signal, platform: 'linux', spawnProcess: (_, __, options) => {
+      cwd = options.cwd;
+      setImmediate(() => {
+        child.stdout.write('null\n');
+        controller.abort();
+      });
+      return child;
+    } });
+  await assert.rejects(task, { name: 'AbortError' });
+  assert.equal(killed, true);
+  assert.equal(closed, true);
+  assert.equal(fs.existsSync(cwd), false);
+});
+
+test('phase 6: a provider response that arrives after abort is not published', async () => {
+  const { runModel } = require('../core/ai/request.cjs');
+  const controller = new AbortController(), drafts = [];
+  const task = runModel({ run: async (_, request) => {
+    controller.abort();
+    request.onText?.('late');
+    return { text: 'late' };
+  } }, { provider: 'ollama', model: 'test-model' },
+  { system: 'test', messages: [], signal: controller.signal, onText: text => drafts.push(text) });
+  await assert.rejects(task, { name: 'AbortError' });
+  assert.deepEqual(drafts, []);
+});
