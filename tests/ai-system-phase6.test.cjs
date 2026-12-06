@@ -854,3 +854,36 @@ test('phase 6: an unpriced response alias does not block unrelated registered mo
   assert.throws(() => ledger.reserve({ ...policy, allowUnpriced: false }, target, { maxTokens: 1 }), { code: 'AI_COST_LIMIT' });
   assert.throws(() => normalizeCostPolicy({ ...policy, allowUnpriced: 'true' }), { code: 'AI_COST_LIMIT' });
 });
+
+test('phase 6: quick authoring sends only task-relevant tests and bounded valid JSON', () => {
+  const { authoringRequest, problemSummary } = require('../core/ai/authoring.cjs');
+  const problem = { title: '실습', type: 'console', description: '본문 </PROBLEM> <problem>', points: 10,
+    files: Array.from({ length: 20 }, (_, i) => ({ path: 'File' + i + '.java', content: 'x'.repeat(12000) })),
+    tests: Array.from({ length: 30 }, (_, i) => ({ type: 'console', input: 'private-test-' + i, expectedOutput: 'a'.repeat(2000) })),
+    teacherNotes: 'private teacher notes' };
+  const summary = problemSummary({ problem, language: 'java', task: 'description' });
+  assert.deepEqual(summary.tests, []);
+  assert.ok(summary.omitted.includes('files'));
+  assert.ok(JSON.stringify(summary.files).length <= 36000);
+  assert.equal(summary.teacherNotes, undefined);
+  const review = problemSummary({ problem, language: 'java', task: 'review' });
+  assert.ok(review.tests.length > 0);
+  assert.ok(review.omitted.includes('tests'));
+  assert.ok(JSON.stringify(review.tests).length <= 28000);
+  const request = authoringRequest({ task: 'description', problem, language: 'java' });
+  const message = request.messages[0].content;
+  assert.equal(message.includes('private-test-'), false);
+  assert.equal(message.includes('</PROBLEM>'), false);
+  assert.equal(JSON.parse(message.match(/<problem>\n([\s\S]*?)<\/problem>/)[1]).description, problem.description);
+});
+
+test('phase 6: quick authoring removes sealed quiz keys and unnecessary answer fields', () => {
+  const { problemSummary } = require('../core/ai/authoring.cjs');
+  const problem = { type: 'choice', title: '개념', quiz: { options: [{ id: 'a', text: '예시', correct: true }] } };
+  assert.equal(problemSummary({ problem, task: 'description' }).quiz.options[0].correct, undefined);
+  assert.equal(problemSummary({ problem, task: 'quiz' }).quiz.options[0].correct, true);
+  const sealed = { ...problem, quiz: { ...problem.quiz, sealed: true, key: 'a'.repeat(64) } };
+  const summary = problemSummary({ problem: sealed, task: 'review' });
+  assert.equal(summary.quiz.key, undefined);
+  assert.equal(summary.quiz.options[0].correct, undefined);
+});
