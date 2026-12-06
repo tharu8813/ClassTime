@@ -871,3 +871,18 @@ test('review and understanding cards are reviewed, source-linked and do not publ
   assert.match(reviews[0].request.messages[0].content,/어떤 역할인가요/);
   assert.match(result.reply,/복습 자료/);
 });
+
+test('compare uses actual previous source and refuses a student-excluded selection',async()=>{
+  const file='Main.java',item={problem:codeProblem,files:[{path:file,content:'int n = 2;\nint m = n;'}],previousFiles:[{path:file,content:'int n = 1;\nint m = n;'}]};
+  const annotations=[{kind:'compare',file,startLine:1,endLine:1,text:'',note:'변경된 코드를 확인해 보세요.'}];
+  const reply={json:{reply:'코드 비교',annotations}};
+  const {service,reviews}=scriptedService([reply]);
+  const result=await tutorAsk(service,{item,history:[],question:'@비교 변경 내용'});
+  assert.equal(result.highlights[0].before,'int n = 1;');
+  assert.equal(result.highlights[0].source,'int n = 2;');
+  assert.match(reviews[0].request.messages[0].content,/int n = 1;/);
+  const masked=scriptedService([reply]);
+  const fallback=await tutorAsk(masked.service,{item:{...item,codeSelection:{file,start:0,end:3,excluded:true}},history:[],question:'@비교 변경 내용'});
+  assert.equal(fallback.highlights,undefined);
+  assert.doesNotMatch(JSON.stringify(masked.reviews),/int n = 1;/);
+});

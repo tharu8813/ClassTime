@@ -42,3 +42,5 @@ Added @집중 (non-destructive dimming of unrelated lines; explicit exit), @힌�
 
 ### Fourth student expansion
 @비교 compares one small changed hunk against the preceding successful request in the same in-memory tutor chat, not a fabricated previous version. Both code ranges are validated and included in independent review; pure deletion, large hunks, missing baseline, and unchanged code are not visualized. The baseline resets when opening another chat or starting a new one. @이해도, @복습, @연습 create source-linked self-study cards without grades or answer keys, reviewed like other actions. Cards are persisted in the existing student/problem-scoped seven-day tutor transcript, not automatically sent back to the model or replayed on restore. Hint reveal and checkbox flags use bounded seven-day local progress entries keyed by card UUID; they are not official grades. Actual debugging, longitudinal mistake statistics, and real code folding remain follow-up work.
+
+Comparison is disabled when the student excludes a code selection, and only complete visible file snapshots may be compared; truncated files are not treated as edits.

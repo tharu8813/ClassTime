@@ -164,6 +164,11 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
       if (tool.id === 'error-trace' && !validated.some(focus => diagnostics.some(d => d.file === focus.file && d.line >= focus.startLine && d.line <= focus.endLine))) continue;
       if (tool.id === 'compare') {
         const focus = validated[0];
+        const completeFile = item.files?.find(file => file.path === focus.file);
+        const visibleFile = visibleFiles.find(file => file.path === focus.file);
+        // Do not compare masked or truncated snapshots.
+        if (item.codeSelection?.excluded || typeof completeFile?.content !== 'string' ||
+            visibleFile?.content !== completeFile.content.replace(/\r\n?/g, '\n')) continue;
         const comparison = compareStudentSnippet(item.previousFiles, visibleFiles, focus.file, guard.codeFocus);
         if (comparison) annotations.push({ ...comparison.focus, kind: 'compare', groupId, order: 0, note: '직전 질문 이후 변경된 코드입니다. 동작이 어떻게 달라졌는지 확인해 보세요.', before: comparison.before });
         continue;

@@ -864,8 +864,11 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
       const failed = !!answer.blocked || !answer.reply;
       if (!failed) {
         const snapshot = guard.withTutorSelection({ ...item, codeSelection: p?.codeSelection });
-        tutor.previousFiles = guard.tutorFiles(snapshot.files, typeof p?.activeFile === 'string' ? p.activeFile : undefined, snapshot.codeSelection?.file)
-          .map(({path,content}) => ({path,content}));
+        tutor.previousFiles = snapshot.codeSelection?.excluded ? undefined :
+          guard.tutorFiles(snapshot.files, typeof p?.activeFile === 'string' ? p.activeFile : undefined, snapshot.codeSelection?.file)
+            .filter(file => snapshot.files.some(original => original.path === file.path && typeof original.content === 'string' &&
+              original.content.replace(/\r\n?/g, '\n') === file.content))
+            .map(({path,content}) => ({path,content}));
         const cards = chats.tutorCardEntries(answer.highlights);
         skillEntries.push(...cards);
       }

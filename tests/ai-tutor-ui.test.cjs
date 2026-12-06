@@ -600,3 +600,21 @@ test('study cards reveal hints only on demand and track checklist independently'
   assert.match(textOf(checklist), /0\/2/);
   assert.equal(visited.length, 2);
 });
+
+test('study card progress restores without replaying editor actions',async t=>{
+  const original=global.document, storage=Object.getOwnPropertyDescriptor(global,'localStorage');
+  t.after(()=>{global.document=original; if(storage) Object.defineProperty(global,'localStorage',storage); else delete global.localStorage;});
+  global.document={createElement:tag=>new Element(tag)};
+  const store=new Map(); Object.defineProperty(global,'localStorage',{configurable:true,value:{getItem:key=>store.get(key),setItem:(key,value)=>store.set(key,value)}});
+  const {createTutorStudyCard}=await import('../src/shared/ai-tutor.mjs');
+  const items=[{groupId:'00000000-0000-4000-8000-000000000099',note:'첫 힌트'},{groupId:'00000000-0000-4000-8000-000000000099',note:'둘째 힌트'}];
+  let visits=0;
+  const visit=async()=>{visits++;return true;};
+  const card=createTutorStudyCard('hint',items,visit);
+  find(card,node=>node.tag==='button').dispatchEvent(new Event('click'));
+  await new Promise(resolve=>setImmediate(resolve));
+  const restored=createTutorStudyCard('hint',items,visit);
+  assert.match(textOf(restored),/첫 힌트/);
+  assert.doesNotMatch(textOf(restored),/둘째 힌트/);
+  assert.equal(visits,1);
+});
