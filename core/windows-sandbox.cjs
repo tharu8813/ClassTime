@@ -10,6 +10,7 @@ const { spawn } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const { inheritedEnvironment } = require('./process-environment.cjs');
 const { assertOfficialIsolation, assertOfficialDatabaseConnection, isOfficialGrading, withSandboxHelper } = require('./official-security.cjs');
+const { createHostMetadata } = require('./temp-recovery.cjs');
 const building = new Map();
 const LANGUAGES = new Set(['java', 'python', 'csharp', 'c', 'native']);
 
@@ -54,7 +55,7 @@ async function prepareRequest({ binary, args, cwd, jdk, roots, language = 'java'
   if (process.platform !== 'win32') throw new Error('Windows 실행 격리만 지원합니다.');
   if (!helper || !fsSync.existsSync(helper)) throw new Error('Windows 실행 격리 도우미가 없습니다. npm run build:sandbox를 실행하세요.');
   if (!LANGUAGES.has(language)) throw new Error('지원하지 않는 격리 실행 언어입니다.');
-  const metadata = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-host-'));
+  const metadata = await createHostMetadata('ct-host-');
   const files = { metadata, request: path.join(metadata, 'request.json'), status: path.join(metadata, 'status.json'), cancel: path.join(metadata, 'cancel') };
   try {
     await fs.writeFile(files.request, JSON.stringify({ binary, args, cwd, language, mode, isolation, desktop: desktop === true, roots: roots || (jdk ? [jdk] : []),
@@ -84,12 +85,12 @@ async function cleanup(files, helper) {
 }
 function translate(status, base = {}, requested = 'appcontainer') {
   if (!status.created) return { ...base, isolated: false, isolation: 'unknown', error: `Windows 격리 실행 실패: ${status.error}` };
-  if ((status.isolation !== undefined && status.isolation !== requested) || (isOfficialGrading() && status.isolation !== requested)) {
+  if ((status.isolation !== undefined && status.isolation !== requested) || (isOfficialGrading() && (status.isolation !== requested || status.jobDrained !== true))) {
     return { ...base, isolated: false, isolation: 'unknown', error: 'Windows 격리 실행 실패: 도우미의 격리 수준을 확인할 수 없습니다.' };
   }
   return { ...base, exitCode: status.exitCode, timedOut: status.timedOut === true, canceled: status.canceled === true,
     cpuLimited: status.cpuLimited === true, memoryLimited: status.memoryLimited === true, ownerExited: status.ownerExited === true,
-    cpuMs: status.cpuMs ?? null, peakMemoryMb: status.peakMemoryMb ?? null, isolated: true, isolation: requested, isolationConfirmed: status.isolation === requested };
+    cpuMs: status.cpuMs ?? null, peakMemoryMb: status.peakMemoryMb ?? null, isolated: requested === 'appcontainer', isolation: requested, isolationConfirmed: status.isolation === requested };
 }
 
 async function runInSandbox({ binary, args, cwd, input, limit, signal, jdk, roots, language, mode, isolation, desktop, cpuTimeMs, helper, memoryMb = 768, consoleCodePage, dbConnection }) {

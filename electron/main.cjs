@@ -562,8 +562,11 @@ app.whenReady().then(async () => {
   await registerHandlers();
   // The app remains available for reading/editing if a previous sandbox cannot be recovered.
   // Protected execution checks the same journal again before allocating a drive.
-  try { await require('../core/windows-sandbox.cjs').recoverSandbox(getToolchains().sandboxHelper); }
-  catch (error) { settingsService?.log(error.message); }
+  try {
+    await require('../core/windows-sandbox.cjs').recoverSandbox(getToolchains().sandboxHelper);
+    const recovered=await require('../core/temp-recovery.cjs').recoverHostMetadata();
+    if(recovered.removed)settingsService?.log('이전 실행 임시 정보 '+recovered.removed+'개 정리');
+  } catch (error) { settingsService?.log(error.message); }
   const win = mainWindow = new BrowserWindow({
     width: 1380, height: 900, minWidth: 960, minHeight: 640, backgroundColor: '#1e1e1e', ...windowChrome(),
     title: APP_TITLE,

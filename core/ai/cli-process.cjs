@@ -7,6 +7,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { spawn } = require('node:child_process');
 const { readRegularFile } = require('../file-security.cjs');
+const { createHostMetadata } = require('../temp-recovery.cjs');
 
 function helperPath() {
   const bundled = process.resourcesPath && path.join(process.resourcesPath,'native','ClassTimeSandbox.exe');
@@ -42,7 +43,7 @@ async function prepareWindowsCli({command,args,workDir,env,helper=helperPath(),r
   if (!safeWindowsPath(binary) || !safeShimArgs(args)) throw new Error('안전하지 않은 AI CLI 실행 경로 또는 인수입니다.');
   const cmd = path.win32.join(env.SystemRoot || env.SYSTEMROOT || process.env.SystemRoot || 'C:\\Windows','System32','cmd.exe');
   if (shim && !safeWindowsPath(cmd)) throw new Error('Windows 명령 실행 경로 오류');
-  const metadata = await fs.mkdtemp(path.join(os.tmpdir(),'ct-ai-host-'));
+  const metadata = await createHostMetadata('ct-ai-host-');
   const request = path.join(metadata,'request.json'), status = path.join(metadata,'status.json'), cancel = path.join(metadata,'cancel');
   try {
     await fs.writeFile(request,JSON.stringify({
