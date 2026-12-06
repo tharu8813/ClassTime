@@ -40,3 +40,5 @@
 
 .student-submission-path { min-width: 0; white-space: normal; overflow-wrap: anywhere; user-select: text; }
 .student-saved-submission[hidden] { display: none; }
+
+.student-save-retry[hidden] { display: none; }
