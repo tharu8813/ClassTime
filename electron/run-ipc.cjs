@@ -8,17 +8,9 @@
 const path = require('node:path');
 const { createRunSessionManager } = require('../core/runtime/run-session.cjs');
 const { createBuildCache } = require('../core/runtime/build-cache.cjs');
+const { supportsLanguage } = require('../core/runtime/language-contract.cjs');
 
-function sanitizeConfig(config) {
-  const c = config && typeof config === 'object' ? config : {};
-  const args = Array.isArray(c.args) ? c.args.slice(0, 50).map(a => String(a).slice(0, 1000)) : [];
-  return {
-    args,
-    ...(typeof c.mainClass === 'string' && /^[\w.$]{1,200}$/.test(c.mainClass) ? { mainClass: c.mainClass } : {}),
-    ...(typeof c.input === 'string' ? { input: c.input.slice(0, 100_000) } : {}),
-    rebuild: c.rebuild === true
-  };
-}
+const { sanitizeConfig, sanitizeStart, sanitizeInput, sanitizeRunId, sanitizeStopId, cacheSize, diagnoseResult } = require('../core/runtime/run-request-contract.cjs');
 
 /**
  * @param resolve  async (payload) → { owner, problemId, language, files, libraries, settings } (throws with a message for the user)
@@ -39,14 +31,20 @@ function registerRunHandlers(ipcMain, { userData, getToolchains, resolve, canSta
     try { canStart(); } catch { return { busy: true }; }
     const controller = new AbortController();
     const done = Promise.resolve().then(async () => {
-      const { owner, ...request } = await resolve(payload || {});
+      const { owner, ...request } = await resolve(sanitizeStart(payload));
       if (request.externalRun) return { items: [], message: '외부 프로젝트는 실행 시 빌드 진단을 표시합니다.' };
       const toolchains = getToolchains();
-      const result = await cache.prepare({ ...request, owner: `diagnostics-${owner}`, toolchains,
-        diagnosticsOnly: true, csharpMethodsOnly: request.language === 'csharp', signal: controller.signal,
-        batch: options => require('../core/windows-sandbox.cjs').runInSandbox({ ...options, helper: toolchains.sandboxHelper }) });
-      if (controller.signal.aborted) return { busy: true };
-      return { items: result.diagnostics.slice(0, 100), message: !result.ok && !result.diagnostics.length ? result.output.slice(0, 1000) : '' };
+      try {
+        return await cache.withPrepared({ ...request, owner: `diagnostics-${owner}`, toolchains,
+          diagnosticsOnly: true, csharpMethodsOnly: request.language === 'csharp', signal: controller.signal,
+          batch: options => require('../core/windows-sandbox.cjs').runInSandbox({ ...options, helper: toolchains.sandboxHelper }) }, result => {
+          if (controller.signal.aborted) return { busy: true };
+          return diagnoseResult(result);
+        }, { fallbackOnBusy: true, waitMs: 1000 });
+      } catch (error) {
+        if (controller.signal.aborted) return { busy: true };
+        throw error;
+      }
     });
     diagnosis = { controller, done };
     try { return await done; } finally { diagnosis = null; }
@@ -58,20 +56,24 @@ function registerRunHandlers(ipcMain, { userData, getToolchains, resolve, canSta
     starting = true;
     try {
       await stopDiagnostics();
-      const request = await resolve(payload || {});
+      const normalized = sanitizeStart(payload);
+      const request = await resolve(normalized);
       canStart();
-      if (!['java', 'python', 'csharp', 'c', 'cpp'].includes(request.language)) throw new Error('대화형 실행은 Java·Python·C#·C·C++ 문제에서 사용할 수 있습니다.');
+      if (!supportsLanguage(request.language)) throw new Error('대화형 실행은 Java·Python·C#·C·C++ 문제에서 사용할 수 있습니다.');
+      // Finish the previous run while its original console is still the event recipient.
+      await manager.stopAll();
+      canStart();
       sender = event.sender;
-      return await manager.start({ ...request, config: sanitizeConfig(payload?.config) });
+      return await manager.start({ ...request, config: normalized.config });
     } finally {
       starting = false;
     }
   });
-  ipcMain.handle('run:input', (_event, p) => manager.input(String(p?.runId ?? ''), String(p?.text ?? '')));
-  ipcMain.handle('run:eof', (_event, p) => manager.eof(String(p?.runId ?? '')));
-  ipcMain.handle('run:stop', (_event, p) => manager.stop(p?.runId ? String(p.runId) : undefined));
+  ipcMain.handle('run:input', (_event, p) => { const { runId, text } = sanitizeInput(p); return manager.input(runId, text); });
+  ipcMain.handle('run:eof', (_event, p) => manager.eof(sanitizeRunId(p)));
+  ipcMain.handle('run:stop', (_event, p) => manager.stop(sanitizeStopId(p)));
   // App settings › 저장 위치: the build cache (compiled programs of interactive runs) can be emptied.
-  ipcMain.handle('run:cache-size', async () => ({ bytes: await cache.size() }));
+  ipcMain.handle('run:cache-size', async () => cacheSize(await cache.size()));
   ipcMain.handle('run:cache-clear', async () => {
     if (starting || manager.running) throw new Error('프로그램 실행을 멈춘 뒤 빌드 캐시를 비우세요.');
     if (clearingCache) throw new Error('빌드 캐시를 비우고 있습니다.');
@@ -79,7 +81,7 @@ function registerRunHandlers(ipcMain, { userData, getToolchains, resolve, canSta
     try {
       await stopDiagnostics();
       await cache.clear();
-      return { bytes: 0 };
+      return cacheSize(0);
     } finally {
       clearingCache = false;
     }
