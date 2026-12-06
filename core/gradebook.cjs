@@ -133,7 +133,7 @@ class Gradebook {
     const lessons = session.workspace.lessons.map(lesson => ({ id: lesson.id, title: lesson.title, problems: lesson.problems.map(problem => {
       const record = results.get(problem.id), progress = session.progress?.[problem.id];
       return { id: problem.id, title: problem.title, type: problem.type, points: problem.points,
-        files: require('./learning.cjs').sources(session, problem).map(file => ({ id: file.id, path: file.path, starter: problemFiles(problem).find(f => f.id === file.id)?.content ?? '', content: file.content, readOnly: !!file.readOnly })),
+        files: [...problemFiles(problem), ...require('./learning.cjs').projectAdditions(session, problem).files].map(file => ({ id: file.id, path: file.path, starter: file.content, content: session.codes[file.id] ?? null, readOnly: !!file.readOnly })),
         project: session.projects?.[problem.id] ? session.projects[problem.id].files.map(f => ({ path: f.path, content: f.content })) : null,
         result: record ? { state: record.state || null, score: record.score, maxScore: record.maxScore ?? problem.points, error: record.error || null,
           details: (record.result?.details || []).map(d => ({ name: d.label || d.name || d.title || d.id || '', passed: !!d.passed, message: d.message || d.error || '' })) } : null,
