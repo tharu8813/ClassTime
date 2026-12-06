@@ -479,6 +479,23 @@ test('Windows MSBuild consumes a verified offline NuGet DLL and runs the compile
   assert.equal(result.passed,true,JSON.stringify(result));
   assert.equal(result.runtime.nugetMode,'locked-offline');
   assert.equal(result.runtime.dependencies[0].contentHash,createHash('sha512').update(bytes).digest('base64'));
+
+  // Older school projects with packages.config + explicit DLL HintPath references
+  // must continue to grade without requiring teachers to migrate to PackageReference.
+  const legacyWorkspace=workspaceWith({id:'p-legacy',title:'Legacy offline',externalIde:{enabled:true,projectName:'LegacyApp',csharp:{projectType:'console',framework:'v4.7.2'}},nugetPackages:[pkg],
+    files:[{id:'main',path:'Program.cs',content:'using System; class Program { static void Main() { Console.WriteLine(Example.Value()); } }',readOnly:false}],
+    tests:[test1('t',{expectedOutput:'offline-verified'})]}, {language:'csharp'});
+  const legacyLesson=legacyWorkspace.lessons[0],legacyProblem=legacyLesson.problems[0];
+  const legacyProject='<Project><PropertyGroup><OutputType>Exe</OutputType><AssemblyName>LegacyApp</AssemblyName></PropertyGroup><ItemGroup><Reference Include="System" /><Reference Include="ClassTimeExample"><HintPath>../packages/'+pkg.id+'.'+pkg.version+'/lib/net472/ClassTimeExample.dll</HintPath><Private>True</Private></Reference><Compile Include="Program.cs" /></ItemGroup></Project>';
+  write(cache,pkg.id+'.'+pkg.version+'/lib/net472/ClassTimeExample.dll',fs.readFileSync(dll));
+  const legacyFiles=[{path:'LegacyApp/LegacyApp.csproj',content:legacyProject},{path:'LegacyApp/Program.cs',content:legacyProblem.files[0].content}];
+  const old=await judgeExternal({workspace:legacyWorkspace,lesson:legacyLesson,problem:legacyProblem,files:legacyFiles,tests:legacyProblem.tests,settings:{language:'csharp'},tools:{msbuild:vs.msbuild,packageRoots:[cache]}});
+  assert.equal(old.passed,true,JSON.stringify(old));
+  assert.equal(old.runtime.nugetMode,'legacy-local');
+  assert.equal(old.runtime.dependencies[0].sha256,createHash('sha256').update(fs.readFileSync(dll)).digest('hex'));
+  const wrongVersion=await judgeExternal({workspace:legacyWorkspace,lesson:legacyLesson,problem:legacyProblem,files:legacyFiles.map(f=>f.path.endsWith('.csproj')?{...f,content:f.content.replace(pkg.version,'9.9.9')}:f),tests:legacyProblem.tests,settings:{language:'csharp'},tools:{msbuild:'not-executed'}});
+  assert.equal(wrongVersion.infrastructure,true);
+  assert.match(wrongVersion.error,/교사가 지정한 버전/);
 });
 
 test('protected teacher source survives missing and altered IDE snapshots', async t => {
