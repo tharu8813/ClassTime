@@ -8,6 +8,7 @@ const { writeAtomic } = require('../core/atomic-file.cjs');
 const { workspaceBackupDirectory } = require('../core/workspace-files.cjs');
 const portableBackup = require('../core/portable-workspace-backup.cjs');
 const { cloneWorkspace } = require('../core/workspace-clone.cjs');
+const { createIncrementalBackup, restoreIncrementalBackup } = require('../core/incremental-workspace-backup.cjs');
 const { WorkspaceEditLocks } = require('../core/workspace-edit-lock.cjs');
 const classtimeFile = require('../core/classtime-file.cjs');
 const { resolveSettings, isInternalSwing } = require('../core/workspace.cjs');
@@ -191,6 +192,21 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
   }
   const workspaceFilter = [{ name: 'ClassTime 워크스페이스', extensions: ['classworkspace'] }];
   const extension = target => target.toLowerCase().endsWith('.classworkspace') ? target : target + '.classworkspace';
+  ipcMain.handle('workspace:backup-incremental', () => portableOperation(async () => {
+    const source = requireFile();
+    const selection = await dialog.showOpenDialog({ title: '증분 백업을 보관할 폴더', properties: ['openDirectory', 'createDirectory'] });
+    if (selection.canceled || !selection.filePaths[0]) return null;
+    if (requireFile() !== source) throw new Error('백업할 워크스페이스가 바뀌었습니다.');
+    return createIncrementalBackup(source, selection.filePaths[0], userData ? { scratch: userData } : {});
+  }));
+  ipcMain.handle('workspace:restore-incremental', () => portableOperation(async () => {
+    const input = await dialog.showOpenDialog({ title: 'ClassTime-incremental 폴더가 들어 있는 백업 폴더', properties: ['openDirectory'] });
+    if (input.canceled || !input.filePaths[0]) return null;
+    const output = await dialog.showSaveDialog({ title: '최신 증분 백업을 복원할 새 파일', defaultPath: '증분복원.classworkspace', filters: workspaceFilter });
+    if (output.canceled || !output.filePath) return null;
+    const target = await restoreIncrementalBackup(input.filePaths[0], extension(output.filePath));
+    return openPath(target);
+  }));
   ipcMain.handle('workspace:clone', (_event, payload) => portableOperation(async () => {
     const source = requireFile();
     const current = openWorkspace(source);

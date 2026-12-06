@@ -11,7 +11,10 @@ function directory(dirname) {
 }
 function workspaceBackupDirectory(filename, dataDirectory) {
   const root = dataDirectory || path.join(os.tmpdir(), 'ClassTime');
-  const id = createHash('sha256').update(path.resolve(filename)).digest('hex');
+  let resolved = path.resolve(filename);
+  try { resolved = fs.realpathSync.native(resolved); } catch { /* a missing original still has a usable path */ }
+  if (process.platform === 'win32') resolved = resolved.toLowerCase();
+  const id = createHash('sha256').update(resolved).digest('hex');
   return path.join(root, 'workspace-backups', id);
 }
 function backupPath(filename, backupDirectory, { automatic = false, workspaceId } = {}) {

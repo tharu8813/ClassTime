@@ -807,11 +807,19 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       const loaded = await api.invoke('workspace:restore-encrypted', { password });
       if (loaded) { setOpenedWorkspace(loaded); render(); toast('암호화 백업을 복원했습니다.', 'success'); }
     });
+    const restoreIncremental = () => withWorkspaceSwitch(async () => {
+      if (!await confirmAction('최신 증분 백업을 새 파일로 복원할까요?', '백업 폴더 선택', {
+        detail: '이 백업은 평문이며 기존 복구 키는 원래 PC의 보호 저장소에 묶여 있을 수 있습니다. 다른 PC로 키를 옮기려면 암호화 백업을 사용하세요.'
+      })) return;
+      const loaded = await api.invoke('workspace:restore-incremental');
+      if (loaded) { setOpenedWorkspace(loaded); render(); toast('최신 증분 백업을 복원했습니다.', 'success'); }
+    });
     const baseMenus = () => ([
       { label: '파일', items: [
         { label: '새 워크스페이스', run: () => controls.children[0].dispatchEvent(new Event('click')) },
         { label: '워크스페이스 열기', run: () => controls.children[1].dispatchEvent(new Event('click')) },
-        { label: '암호화 백업 복원', run: restoreEncrypted }
+        { label: '암호화 백업 복원', run: restoreEncrypted },
+        { label: '최신 증분 백업 복원', run: restoreIncremental }
       ] },
       { label: '보기', items: [
         { label: '명령 팔레트', shortcutKey: 'palette', shortcut: 'Ctrl+Shift+P', run: () => ide.openPalette() },
@@ -893,6 +901,14 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       if (password === null) return;
       const destination = await api.invoke('workspace:backup-encrypted', { password });
       if (destination) toast(`암호화 백업 완료: ${destination}`, 'success');
+    };
+    const backupIncremental = async () => {
+      if (!await confirmAction('증분 백업을 만들까요?', '백업 폴더 선택', {
+        detail: '같은 폴더를 선택하면 변경된 블록만 추가합니다. 암호화되지 않은 백업이며 수업·학생·성적 데이터가 포함됩니다. 개인 저장소에만 보관하세요. PC 이전에는 암호화 백업을 사용하세요.', warning: true
+      })) return;
+      await flushWorkspace();
+      const result = await api.invoke('workspace:backup-incremental');
+      if (result) toast(`증분 백업 완료 · 재사용 ${result.reusedBlocks}/${result.blocks} 블록 · 추가 ${Math.ceil(result.newBytes / 1024)}KiB`, 'success');
     };
     const cloneCurrent = () => withWorkspaceSwitch(async () => {
       if (!state) return;
@@ -1028,7 +1044,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
     };
     const showHistory = async () => { ide?.showView('run'); await paintHistory({ flush: true, force: true }); };
     refreshHistory = () => { if (historyHost._redraw || ide) paintHistory(); };
-    controls.append(action('지금 저장', saveNow, 'button subtle'), action('별도 폴더에 백업', backup, 'button subtle'), action('암호화 백업 만들기', backupEncrypted, 'button subtle'), action('수업만 복제', cloneCurrent, 'button subtle'),
+    controls.append(action('지금 저장', saveNow, 'button subtle'), action('별도 폴더에 백업', backup, 'button subtle'), action('암호화 백업 만들기', backupEncrypted, 'button subtle'), action('증분 백업 만들기', backupIncremental, 'button subtle'), action('수업만 복제', cloneCurrent, 'button subtle'),
       action('기존 수업 이관', importLegacy, 'button subtle'), action('학생용 수업 파일 만들기', publish, 'button primary'),
       action('저장 이력 · 복원', showHistory, 'button subtle'));
     const settings = readIdeSettings();
@@ -1190,6 +1206,8 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           { label: '별도 폴더에 백업', run: backup },
           { label: '암호화 백업 만들기', run: backupEncrypted },
           { label: '암호화 백업 복원', run: restoreEncrypted },
+          { label: '증분 백업 만들기…', run: backupIncremental },
+          { label: '최신 증분 백업 복원…', run: restoreIncremental },
           { label: '수업만 복제…', run: cloneCurrent },
           { label: '기존 수업 이관', run: importLegacy },
           { separator: true },

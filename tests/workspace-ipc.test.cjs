@@ -35,8 +35,7 @@ test('선택한 경로에 첫 저장본부터 지정한 제목과 기본 정책�
   assert.equal(await fs.stat(destination + '.classworkspace').then(stat => stat.isFile()), true);
   await assert.rejects(fs.access(destination + '.classworkspace.files'), { code: 'ENOENT' });
   await assert.rejects(fs.access(destination + '.classworkspace.backups'), { code: 'ENOENT' });
-  assert.ok((await fs.readdir(path.join(userData, 'workspace-backups', require('node:crypto')
-    .createHash('sha256').update(path.resolve(destination + '.classworkspace')).digest('hex')))).length > 0);
+  assert.ok((await fs.readdir(require('../core/workspace-files.cjs').workspaceBackupDirectory(selected, userData))).length > 0);
   const bytes = await fs.readFile(selected);
   await invoke('workspace:create-path', { title: '다른 수업' });
   await assert.rejects(invoke('workspace:create', { ...draft, title: '다른 수업' }), { code: 'EEXIST' });
