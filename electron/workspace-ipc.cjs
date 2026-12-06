@@ -173,7 +173,13 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
       editLocks.assertOwned(acquired.target);
       const checked = openWorkspace(acquired.target);
       if (checked.workspace.id !== saved.workspace.id || checked.revision !== saved.revision || passwordRecord(acquired.target) !== record) throw new Error('열기 도중 워크스페이스가 변경되었습니다. 다시 열어 주세요.');
-      saved = checked;
+      // After authentication, finish any pending schema/gradebook migration before exposing the file.
+      // A failed migration leaves the previous workspace selected and both source files intact.
+      const read = new WorkspaceStore(acquired.target);
+      let migrate;
+      try { migrate = read.needsMigration(); } finally { read.close(); }
+      if (migrate) updateWorkspace(acquired.target, () => {});
+      saved = openWorkspace(acquired.target);
       filename = acquired.target;
       // A legacy recovery key is upgraded when the OS protected store is available.
       if (keyring) { try { updateWorkspace(filename, store => store.protectRecoveryKey(), { keyring }); } catch {} }

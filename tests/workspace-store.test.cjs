@@ -230,3 +230,46 @@ test('자동 백업은 중복 사본을 재사용하고 수동 백업과 다른 
     try { assert.equal(read.validateIntegrity(), true); } finally { read.close(); }
   }
 });
+
+test('버전 1/2/3 스키마를 읽기 전용으로 열고 원본 이력을 유지한 채 4로 갱신한다', t => {
+  for (const version of [1, 2, 3]) {
+    const { filename, state } = setup(t);
+    const db = new DatabaseSync(filename);
+    db.exec('ALTER TABLE revisions DROP COLUMN outline');
+    if (version < 3) db.exec('DROP TABLE students; DROP TABLE submissions; DROP TABLE verifications; DROP TABLE approvals; DROP TABLE imports');
+    if (version < 2) db.exec('DROP TABLE deployments');
+    db.exec('PRAGMA user_version = ' + version); db.close();
+    const before = fs.readFileSync(filename);
+    assert.deepEqual(openWorkspace(filename), state);
+    assert.deepEqual(fs.readFileSync(filename), before);
+    updateWorkspace(filename, s => {
+      assert.equal(s.db.prepare('PRAGMA user_version').get().user_version, 4);
+      assert.deepEqual(s.load(), state);
+      assert.equal(s.history()[0].outline.title, state.workspace.title);
+      assert.ok(s.validateIntegrity());
+    });
+  }
+});
+test('이관 실패 시 스키마 변경과 이미 복사한 성적 기록을 전부 롤백한다', t => {
+  const { filename, state } = setup(t);
+  const db = new DatabaseSync(filename);
+  db.exec('ALTER TABLE revisions DROP COLUMN outline; DROP TABLE students; DROP TABLE submissions; DROP TABLE verifications; DROP TABLE approvals; DROP TABLE imports; DROP TABLE deployments; PRAGMA user_version = 1');
+  db.close();
+  const { Gradebook } = require('../core/gradebook.cjs');
+  const legacyPath = filename + '.grades.sqlite', legacy = new Gradebook(legacyPath);
+  legacy.db.prepare('INSERT INTO students VALUES (?, ?, ?)').run('s', '{"id":"s"}', 'approved');
+  legacy.db.prepare('INSERT INTO submissions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run('bad', 's', 's', state.workspace.id, 'broken-json', '{}', '2026-01-01', 5, 'verified');
+  legacy.close();
+  const before = fs.readFileSync(legacyPath);
+  const read = new WorkspaceStore(filename);
+  try { assert.throws(() => read.backup(), /이관/); } finally { read.close(); }
+  assert.throws(() => updateWorkspace(filename, () => {}));
+  const after = new DatabaseSync(filename, { readOnly: true });
+  try {
+    assert.equal(after.prepare('PRAGMA user_version').get().user_version, 1);
+    assert.equal(after.prepare("SELECT name FROM sqlite_master WHERE name = 'students'").get(), undefined);
+    assert.equal(after.prepare("SELECT name FROM pragma_table_info('revisions') WHERE name = 'outline'").get(), undefined);
+  } finally { after.close(); }
+  assert.deepEqual(openWorkspace(filename), state);
+  assert.deepEqual(fs.readFileSync(legacyPath), before);
+});

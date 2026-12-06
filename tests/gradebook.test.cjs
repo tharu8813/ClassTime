@@ -73,9 +73,14 @@ test('별도 성적 DB를 원본 변경 없이 통합하고 중복 이관하지 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-grade-migrate-')), filename = path.join(root, 'teacher.db');
   t.after(() => { assert.ok(path.resolve(root).startsWith(path.resolve(os.tmpdir()) + path.sep)); fs.rmSync(root, { recursive: true, force: true }); });
   const { authority, imported } = fixture(); const store = new WorkspaceStore(filename, { create: true }); store.save(authority, 0); store.close();
-  const legacy = new Gradebook(`${filename}.grades.sqlite`); legacy.add(imported, authority.id); legacy.close();
+  const legacy = new Gradebook(`${filename}.grades.sqlite`); legacy.add(imported, authority.id);
+  legacy.recordVerification('submission-1', { id: 'legacy-v', status: 'verified', score: 17 });
+  legacy.db.exec('UPDATE submissions SET rowid = 42'); legacy.close();
   const before = fs.readFileSync(`${filename}.grades.sqlite`); updateWorkspace(filename, () => {}); updateWorkspace(filename, () => {});
-  const merged = new Gradebook(filename, { shared: true }); assert.equal(merged.records().length, 1); merged.close(); assert.deepEqual(fs.readFileSync(`${filename}.grades.sqlite`), before);
+  const merged = new Gradebook(filename, { shared: true }); assert.equal(merged.records().length, 1);
+  assert.equal(merged.records()[0].score, 17); assert.equal(merged.records()[0].sequence, 42);
+  assert.equal(merged.history('submission-1').length, 1);
+  merged.close(); assert.deepEqual(fs.readFileSync(`${filename}.grades.sqlite`), before);
 });
 
 test('제출 비교는 접수 순서·공식 0점·파일 추가/삭제/이름 변경과 점수 기준을 구분한다', t => {
