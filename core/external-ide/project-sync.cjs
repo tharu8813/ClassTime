@@ -117,7 +117,13 @@ function splitScan({ workspace, lesson, problem, current, scan }) {
   for (const file of current) {
     const where = teacherPath(file), found = byPath.get(where.toLowerCase());
     teacherPaths.add(where.toLowerCase());
-    if (!found) { missing.push(where); continue; }
+    if (!found) {
+      if (file.readOnly) {
+        ignoredEdits = true;
+        warnings.push(`${where}은(는) 읽기 전용 파일이라 삭제를 반영하지 않았습니다. 채점에는 교사 원본을 씁니다.`);
+      } else missing.push(where);
+      continue;
+    }
     if (found.content === normalizeText(file.content)) continue;
     if (file.readOnly) {
       ignoredEdits = true;
@@ -148,7 +154,13 @@ function gradingFiles({ workspace, lesson, problem, sources, snapshot }) {
     : [];
   if (snapshot) {
     const missing = new Set((snapshot.missing || []).map(p => p.toLowerCase()));
-    const files = sources.filter(file => !missing.has(teacherPath(file).toLowerCase())).map(file => ({ path: teacherPath(file), content: normalizeText(file.content) }));
+    const protectedFiles = new Map((problem.files || []).filter(file => file.readOnly).map(file => [teacherPath(file).toLowerCase(), file]));
+    const files = sources.filter(file => protectedFiles.has(teacherPath(file).toLowerCase()) || !missing.has(teacherPath(file).toLowerCase())).map(file => {
+      const original = protectedFiles.get(teacherPath(file).toLowerCase());
+      return { path: teacherPath(original || file), content: normalizeText((original || file).content) };
+    });
+    const present = new Set(files.map(file => file.path.toLowerCase()));
+    for (const [key, file] of protectedFiles) if (!present.has(key)) files.push({ path: teacherPath(file), content: normalizeText(file.content) });
     const taken = new Set(files.map(file => file.path.toLowerCase()));
     const linked = new Set(libraries.map(file => file.path.toLowerCase()));
     for (const file of snapshot.files) {
