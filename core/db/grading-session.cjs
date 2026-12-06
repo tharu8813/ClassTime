@@ -20,13 +20,14 @@ function bindSessionDatabase(files, name) {
   return bound;
 }
 
-async function withSessionDatabase(client, definition, task, { log = () => {} } = {}) {
+async function withSessionDatabase(client, definition, task, { log = () => {}, journal = null } = {}) {
   const engine = definition.engine;
   const name = 'ct_grade_' + randomBytes(16).toString('hex');
   const marker = 'ct_owner_' + randomBytes(16).toString('hex');
   const secret = randomBytes(32).toString('hex');
   const table = quoteIdent(engine, marker);
   let owned = false, active = true, resetting = false;
+  const record = state => journal?.record({ name, engine, state });
   const matches = async () => {
     if (!owned || !(await databaseExists(client, engine, name))) return false;
     const result = await client.query(engine, { database: name, sql: 'SELECT owner_token FROM ' + table, maxRows: 2 });
@@ -44,6 +45,7 @@ async function withSessionDatabase(client, definition, task, { log = () => {} } 
         owned = false;
       }
       // Never replace by name alone, even if a concurrent server client wins the CREATE race.
+      await record('creating');
       const made = await provisionDatabase(client, { ...definition, name, replaceExisting: false });
       if (!made.ok) return made;
       const stamped = await client.execute(engine, { database: name, statements: [
@@ -52,11 +54,13 @@ async function withSessionDatabase(client, definition, task, { log = () => {} } 
       ] });
       if (!stamped.ok) return { ok: false, message: '임시 DB 소유권 기록 실패: 안전을 위해 자동 삭제하지 않습니다.' };
       owned = true;
+      await record('owned');
       return made;
     } catch (error) {
       return { ok: false, message: error.message };
     } finally { resetting = false; }
   };
+  await record('planned');
   try {
     return await task({ engine, name, reset, async verify() { return active && await matches(); } });
   } finally {
@@ -64,9 +68,12 @@ async function withSessionDatabase(client, definition, task, { log = () => {} } 
     try {
       if (await matches()) {
         const dropped = await dropDatabase(client, engine, name);
-        if (!dropped.ok) log('임시 DB 정리 실패: ' + name);
-      } else if (await databaseExists(client, engine, name)) log('소유권 미확인 임시 DB 보존: ' + name);
-    } catch (error) { log('임시 DB 정리 확인 실패: ' + name + ': ' + error.message); }
+        if (!dropped.ok) { log('임시 DB 정리 실패: ' + name); await record('review'); }
+        else await journal?.forget(name);
+      } else if (await databaseExists(client, engine, name)) {
+        log('소유권 미확인 임시 DB 보존: ' + name); await record('review');
+      } else await journal?.forget(name);
+    } catch (error) { log('임시 DB 정리 확인 실패: ' + name + ': ' + error.message); await Promise.resolve().then(() => record('review')).catch(() => {}); }
   }
 }
 
