@@ -23,6 +23,7 @@ const { tutorAsk } = require('../core/ai/tutor.cjs');
 const { runModel } = require('../core/ai/request.cjs');
 const { protectRequest } = require('../core/ai/request-privacy.cjs');
 const { probeModel } = require('../core/ai/model-probe.cjs');
+const { normalizeCostPolicy, createCostLedger } = require('../core/ai/cost-policy.cjs');
 const { authoringRequest, normalizeProposal } = require('../core/ai/authoring.cjs');
 const agent = require('../core/ai/agent.cjs');
 const chats = require('../core/ai/chats.cjs');
@@ -67,6 +68,11 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
   let saving = Promise.resolve();
   const save = () => (saving = saving.catch(() => {}).then(() => writeAtomic(filename, JSON.stringify(stored))));
   const locks = new Map();
+  const costLedgers = new Map();
+  const costLedger = key => {
+    if (!costLedgers.has(key)) costLedgers.set(key, createCostLedger());
+    return costLedgers.get(key);
+  };
 
   function currentOwner({ required = true } = {}) {
     const key = owner();
@@ -80,6 +86,10 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
     if (providers.EFFORT_IDS.includes(value?.effort)) result.effort = value.effort;
     for (const id of Object.keys(providers.PROVIDERS)) {
       try { if (value?.models?.[id]) result.models[id] = providers.checkModel(value.models[id], id); } catch { /* keep default */ }
+    }
+    if (value?.costPolicy != null) {
+      try { result.costPolicy = normalizeCostPolicy(value.costPolicy); }
+      catch { result.costPolicy = { invalid: true }; }
     }
     return result;
   }
@@ -102,7 +112,7 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
     const local = localAi?.state?.() || null;
     return {
       role, owner: key ? (key === 'teacher' ? 'teacher' : 'student') : null, protectedStore: canProtect(),
-      preferences: structuredClone(mine.preferences), efforts: providers.EFFORTS, usageUrl: chatgpt.AUTH.usage,
+      preferences: structuredClone(mine.preferences), costUsage: key ? costLedger(key).summary() : null, efforts: providers.EFFORTS, usageUrl: chatgpt.AUTH.usage,
       categories: providers.CATEGORIES, freeLabels: providers.FREE_LABELS, local,
       providers: Object.entries(providers.PROVIDERS).filter(([id]) => allowedProvider(id)).map(([id, info]) => {
         const account = mine.accounts[id], loggedIn = info.kind === 'cli' ? cliTools.isInstalled(id)
@@ -235,6 +245,7 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
     for (const [id, model] of Object.entries(value?.models || {})) {
       if (providers.isProvider(id)) providers.checkModel(model, id);
     }
+    if (value?.costPolicy !== undefined) normalizeCostPolicy(value.costPolicy);
     const mine = record(who);
     mine.preferences = normalizePreferences({ ...mine.preferences, ...value, models: { ...mine.preferences.models, ...(value?.models || {}) } });
     await save(); return status();
@@ -296,6 +307,9 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
       onStreamStart: typeof onStreamStart === 'function' ? () => { if (currentOwner({ required: false }) === target.owner && !signal?.aborted) onStreamStart(); } : undefined
     };
     const model = target.model, effort = target.effort, provider = target.provider;
+    const policy = record(target.owner).preferences.costPolicy;
+    // Reserve before sending any model request; keep the reservation on uncertain failures.
+    const settleCost = costLedger(target.owner).reserve(policy, target, guarded);
     let result;
     if (provider === 'chatgpt') {
       const token = await planToken(target.owner);
@@ -314,6 +328,7 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
       result = await complete({ ...guarded, provider, model, effort, apiKey,
         ...(provider === 'cloudflare' ? { accountId: record(target.owner).accounts.cloudflare?.accountId } : {}) });
     }
+    settleCost(result);
     assertOwner();
     return result;
   }
