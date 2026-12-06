@@ -137,7 +137,11 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     }, csharpTargetFramework, () => problem.files.filter(file => file !== selected && /\.cs$/i.test(file.path)).map(file => file.content), editor);
   }
   function rememberView() {
-    if (dynamicTabs) { savedView.openFileIds = [...openTabs.keys()]; savedView.selectedFileId = selected?.id || null; }
+    if (dynamicTabs) {
+      savedView.openFileIds = [...openTabs.keys()];
+      // External references are transient; keep the last real source tab for the next session.
+      if (!reference || !openTabs.has(savedView.selectedFileId)) savedView.selectedFileId = selected?.id || null;
+    }
     if (!selected) return;
     const position = editor.getPosition?.();
     savedView.selectedFileId = selected.id;
@@ -214,7 +218,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     selected = file;
     emptyEditor.hidden = true;
     const model = modelFor(file);
-    if (editor.getModel() !== model) editor.setModel(model);
+    if (editor.getModel?.() !== model) editor.setModel(model);
     reference?.tab.remove();
     reference?.model.dispose();
     referencePreview?.model.dispose();

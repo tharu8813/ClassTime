@@ -53,6 +53,29 @@ export function stackTraceLinks(text, language, files = [], { build = false } = 
 }
 
 const BUFFER = 1024 * 1024, KEEP = 900 * 1024;
+// Recognize only familiar runtime exception signatures in stderr, not stdout or compilation output.
+export function runtimeErrorHint(language, stderr) {
+  const text = String(stderr || '').slice(-16384);
+  const signatures = {
+    java: [
+      [/\b(?:java\.lang\.)?(?:ArrayIndexOutOfBoundsException|IndexOutOfBoundsException)\b/, '배열이나 목록의 인덱스가 범위를 벗어났는지 확인하세요.'],
+      [/\b(?:java\.lang\.)?NullPointerException\b/, '객체가 null인 상태에서 사용되었는지 확인하세요.'],
+      [/\b(?:java\.lang\.)?ArithmeticException\b.*(?:\/ by zero|division by zero)/i, '나누는 값이 0인지 확인하세요.']
+    ],
+    csharp: [
+      [/\b(?:System\.)?(?:IndexOutOfRangeException|ArgumentOutOfRangeException)\b/, '배열이나 목록의 인덱스가 범위를 벗어났는지 확인하세요.'],
+      [/\b(?:System\.)?NullReferenceException\b/, '객체가 null인 상태에서 사용되었는지 확인하세요.'],
+      [/\b(?:System\.)?DivideByZeroException\b/, '나누는 값이 0인지 확인하세요.']
+    ],
+    python: [
+      [/(?:^|\n)IndexError:/, '배열이나 목록의 인덱스가 범위를 벗어났는지 확인하세요.'],
+      [/(?:^|\n)ZeroDivisionError:/, '나누는 값이 0인지 확인하세요.'],
+      [/(?:^|\n)NameError:/, '변수 이름의 철자와 선언 또는 대입 위치를 확인하세요.'],
+      [/(?:^|\n)ModuleNotFoundError:/, '모듈 이름과 설치 여부를 확인하세요.']
+    ]
+  };
+  return (signatures[language] || []).find(([pattern]) => pattern.test(text))?.[1] || '';
+}
 const REASONS = {
   normal: null,
   stopped: '실행을 중지했습니다.',
@@ -89,6 +112,9 @@ export function createRunConsole(host, api, hooks = {}) {
     fileText.placeholder = '실행 전에 표준 입력을 입력하세요.';
     config.append(el('p', 'small-muted', '이 실행 방식은 실행 전에 입력을 전달하며, 실행이 끝난 뒤 출력을 표시합니다.'), fileText);
   } else config.append(argsField, ...(language === 'java' ? [mainField] : []), fileLabel, fileText);
+  const summary = el('p', 'small-muted run-error-summary'); summary.hidden = true;
+  summary.setAttribute('role', 'status');
+  const setSummary = text => { summary.textContent = text ? '오류 도움말 · ' + text : ''; summary.hidden = !text; };
   const output = el('div', 'run-output'); output.setAttribute('role', 'log'); output.setAttribute('aria-live', 'polite'); output.tabIndex = 0;
   const inputLine = el('div', 'run-input-line');
   const prompt = svgIcon('right', 'run-prompt');
@@ -98,15 +124,15 @@ export function createRunConsole(host, api, hooks = {}) {
   const runButton = action('실행', () => run(), 'button primary compact', 'play');
   const rebuildButton = action('다시 빌드 후 실행', () => run({ rebuild: true }), 'button subtle compact', 'refresh');
   const stopButton = action('중지', () => stop(), 'button subtle compact', 'stop'); stopButton.disabled = true;
-  const clearButton = action('출력 지우기', () => { clear(output); size = 0; trimmed = false; }, 'button subtle compact', 'trash');
+  const clearButton = action('출력 지우기', () => { clear(output); size = 0; trimmed = false; setSummary(''); }, 'button subtle compact', 'trash');
   if (batch) { rebuildButton.disabled = true; rebuildButton.title = '이 실행 방식은 별도의 다시 빌드 옵션을 지원하지 않습니다.'; }
   toolbar.append(runButton, rebuildButton, stopButton, clearButton, status);
   bindContextMenu(output, () => [...textMenuActions(output, '콘솔 출력 전체 복사'), null, ...[runButton, rebuildButton, stopButton, clearButton].map(button => buttonMenuAction(button))]);
-  root.append(toolbar, config, output, inputLine);
+  root.append(toolbar, config, summary, output, inputLine);
   host.append(root);
 
   let runId = null, size = 0, trimmed = false, running = false, starting = false, stopRequested = false, disposed = false, logTail = '';
-  let sourceContext = null, eventCursor = null;
+  let sourceContext = null, eventCursor = null, stderrTail = '';
   const early = [];              // events that arrived before run:start returned the runId
   const history = []; let historyIndex = 0, historyDraft = '';
 
@@ -114,6 +140,7 @@ export function createRunConsole(host, api, hooks = {}) {
   function write(text, kind) {
     if (!text) return;
     if (hooks.onFinished && kind !== 'in') logTail = (logTail + text).slice(-16_000);
+    if (kind === 'err') stderrTail = (stderrTail + text).slice(-16384);
     const stick = nearBottom();
     // Bound each DOM text span so a long single stream cannot evict its entire tail.
     const chunkLimit = 8192;
@@ -232,6 +259,9 @@ export function createRunConsole(host, api, hooks = {}) {
       const cpu = Number.isFinite(data.cpuMs) ? ` · CPU ${(data.cpuMs / 1000).toFixed(2)}초` : '';
       const note = data.reason === 'cpu-limit' && Number.isFinite(data.cpuLimitMs)
         ? `CPU 시간 제한(${Math.round(data.cpuLimitMs / 1000)}초)을 넘어 중지했습니다. 끝나지 않는 반복이 있는지 확인하세요.` : REASONS[data.reason];
+      if (data.reason === 'normal' && data.exitCode !== 0) {
+        setSummary(runtimeErrorHint(language, stderrTail) || (crashNote(data.exitCode) ? '비정상 종료 원인을 확인하세요: ' + crashNote(data.exitCode) : '원본 오류 출력과 종료 코드를 확인하세요.'));
+      } else if (data.reason === 'build-failed') setSummary('진단 탭 또는 원본 빌드 오류에서 문제가 발생한 줄을 확인하세요.');
       if (data.reason === 'normal' && crashNote(data.exitCode)) system(`— 비정상 종료: ${crashNote(data.exitCode)}${cpu}`);
       else if (data.reason === 'normal') system(`— 프로그램이 끝났습니다 · 종료 코드 ${data.exitCode}${cpu}`);
       else system(`— ${note || data.reason}${data.message ? ` ${data.message}` : ''}${data.exitCode !== null && data.exitCode !== undefined && !['build-failed', 'stopped', 'cpu-limit', 'idle-timeout', 'output-limit'].includes(data.reason) ? ` · 종료 코드 ${data.exitCode}` : ''}${cpu}`);
@@ -252,7 +282,7 @@ export function createRunConsole(host, api, hooks = {}) {
     if (disposed || starting || running || runId || hooks.canRun?.() === false) return;
     starting = true; stopRequested = false;
     clear(output); size = 0; trimmed = false; early.length = 0;
-    logTail = ''; input.value = ''; historyIndex = history.length; historyDraft = '';
+    logTail = ''; stderrTail = ''; setSummary(''); input.value = ''; historyIndex = history.length; historyDraft = '';
     setRunning(false);
     setStatus('시작하는 중…', 'info');
     try {
@@ -275,6 +305,9 @@ export function createRunConsole(host, api, hooks = {}) {
         else if (result.overflow) system('출력 크기 제한을 초과했습니다.');
         else if (result.memoryLimited) system(REASONS['memory-limit']);
         const failed = result.error || result.stage === 'compile' || result.exitCode !== 0 || result.timedOut || result.overflow || result.memoryLimited || result.canceled || stopRequested;
+        if (failed && !stopRequested && !result.canceled && !result.timedOut && !result.overflow && !result.memoryLimited) {
+          setSummary(result.stage === 'compile' ? '원본 빌드 오류에서 문제가 발생한 줄을 확인하세요.' : runtimeErrorHint(language, stderrTail) || '원본 오류 출력과 실행 결과를 확인하세요.');
+        }
         if (Number.isFinite(result.exitCode)) system('종료 코드 ' + result.exitCode);
         setStatus(stopRequested || result.canceled ? '실행 중지' : failed ? '실행 실패' : '실행 완료', stopRequested || result.canceled ? 'warn' : failed ? 'err' : 'ok');
         hooks.onFinished?.(status.textContent, logTail);
@@ -292,6 +325,7 @@ export function createRunConsole(host, api, hooks = {}) {
     } catch (error) {
       if (disposed) return;
       system('실행하지 못했습니다: ' + String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''));
+      setSummary('실행 환경과 원본 오류 메시지를 확인하세요.');
       setStatus('실행하지 못함', 'err');
       hooks.onFinished?.(status.textContent, logTail);
     } finally {

@@ -818,3 +818,20 @@ test('Python 모듈 별칭과 패키지 상대 import를 따라가고 다른 언
   const fake = { path: 'notes.txt', content: 'class Helper {}' };
   assert.deepEqual(createSourceDefinitionLookup('java')([java, fake], java, java.content.indexOf('Helper') + 1), []);
 });
+
+
+test('workbench supports a minimal editor adapter without getModel', async t => {
+  dom(t);
+  const { createCodeWorkbench } = await import('../src/shared/code-workbench.mjs');
+  const monaco = monacoStub(), create = monaco.editor.create;
+  monaco.editor.create = (...args) => {
+    const editor = create(...args);
+    delete editor.getModel;
+    return editor;
+  };
+  const workbench = createCodeWorkbench(monaco, new Element('div'), {
+    problem: { id: 'minimal-editor', files: [{ id: 'main', path: 'Main.java', content: 'class Main {}' }] }
+  });
+  t.after(() => workbench.dispose());
+  assert.equal(workbench.activeFile(), 'Main.java');
+});

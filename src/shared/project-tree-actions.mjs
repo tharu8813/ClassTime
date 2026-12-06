@@ -75,8 +75,17 @@ export function chooseProjectDestination(target, paths, folderLabel) {
     const move = el('button', 'button primary', '이동'); move.type = 'submit';
     const cancel = el('button', 'button subtle', '취소'); cancel.type = 'button';
     const footer = el('footer', 'row-buttons add-problem-foot'); footer.append(cancel, move);
-    form.append(el('h2', '', '항목 이동'), el('p', 'small-muted', target.path),
-      el('p', 'small-muted', '이동할 ' + folderLabel + '를 선택하세요. 참조 변경 확인은 기존 이동 규칙을 따릅니다.'), select, footer);
+    const preview = el('p', 'small-muted');
+    preview.setAttribute('role', 'status');
+    const updatePreview = () => {
+      const folder = destinations[Number(select.value)];
+      const name = target.path.split('/').at(-1);
+      preview.textContent = folder === undefined ? '' : '이동 후 경로: ' + (folder ? folder + '/' : '') + name;
+    };
+    select.addEventListener('change', updatePreview);
+    updatePreview();
+    form.append(el('h2', '', '항목 이동'), el('p', 'small-muted', '현재 경로: ' + target.path),
+      el('p', 'small-muted', '이동할 ' + folderLabel + '를 선택하세요. 다음 확인 화면에서 참조 변경을 검토합니다.'), select, preview, footer);
     let done = false;
     const finish = value => {
       if (done) return; done = true;

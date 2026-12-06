@@ -283,3 +283,35 @@ test('console ignores legacy IME Enter and restores the draft after history navi
   input.value = 'draft'; key('ArrowUp'); assert.equal(input.value, '한글');
   key('ArrowDown'); assert.equal(input.value, 'draft');
 });
+
+
+test('runtime hints distinguish known exceptions and never guess unknown or unsupported failures', async () => {
+  const { runtimeErrorHint } = await import('../src/shared/run-console.mjs');
+  assert.match(runtimeErrorHint('java', 'java.lang.ArrayIndexOutOfBoundsException: Index 3'), /인덱스/);
+  assert.match(runtimeErrorHint('csharp', 'Unhandled exception. System.NullReferenceException'), /null/);
+  assert.match(runtimeErrorHint('python', 'Traceback\nZeroDivisionError: division by zero'), /0/);
+  assert.equal(runtimeErrorHint('cpp', 'unrecognized message'), '');
+  assert.equal(runtimeErrorHint('python', 'my custom output mentions IndexError: text'), '');
+});
+
+test('runtime hint supplements raw output and clears before the next run', async t => {
+  const original = global.document; t.after(() => { global.document = original; });
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag) };
+  const { createRunConsole } = await import('../src/shared/run-console.mjs');
+  const host = new Element('div'); let event, run = 0;
+  const panel = createRunConsole(host, { subscribe: cb => { event = cb; return () => {}; }, start: async () => ({ runId: 'r' + ++run }), stop: async () => {} }, { language: 'csharp' });
+  t.after(() => panel.dispose());
+  await panel.run();
+  event({ runId: 'r1', seq: 1, type: 'started', data: {} });
+  const raw = 'Unhandled exception. System.IndexOutOfRangeException';
+  event({ runId: 'r1', seq: 2, type: 'stderr', data: { text: raw } });
+  event({ runId: 'r1', seq: 3, type: 'exit', data: { reason: 'normal', exitCode: 1 } });
+  const summary = host.find(node => node.className === 'small-muted run-error-summary');
+  assert.equal(summary.hidden, false); assert.match(summary.textContent, /인덱스/);
+  assert.equal(host.find(node => node.className === 'run-err').textContent, raw);
+  await panel.run(); assert.equal(summary.hidden, true);
+  event({ runId: 'r2', seq: 1, type: 'started', data: {} });
+  event({ runId: 'r2', seq: 2, type: 'stdout', data: { text: raw } });
+  event({ runId: 'r2', seq: 3, type: 'exit', data: { reason: 'normal', exitCode: 0 } });
+  assert.equal(summary.hidden, true);
+});
