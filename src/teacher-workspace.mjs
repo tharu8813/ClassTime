@@ -19,6 +19,7 @@ import { chooseLocalBackup } from './shared/workspace-recovery-dialog.mjs';
 import { showTransferDialog, describeRecoveryStatus } from './shared/workspace-transfer-dialog.mjs';
 import { formDialog } from './shared/student-auth.mjs';
 import { renderAiAuthoring } from './shared/ai-authoring.mjs';
+import { renderWorkflowSteps, openUsageGuide } from './shared/usage-guide.mjs';
 import { mountMarkdownEditor } from './shared/markdown-editor.mjs';
 import { chooseNugetPackage } from './shared/nuget-browser.mjs';
 import { createProjectTree, classSource, canAddProjectPath, projectFilePermissions } from './shared/project-tree.mjs';
@@ -1002,15 +1003,25 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       recent.append(el(ide ? 'h2' : 'h3', '', '최근 워크스페이스'));
       if (ide) {
         const welcome = el('main', 'results-page start-page teacher-start-page');
-        const card = el('section', 'start-card learning-home view-enter');
-        const heading = el('header', 'start-heading');
-        heading.append(svgIcon('folderOpen', 'start-heading-icon'), el('h1', '', '내 워크스페이스'));
+        const card = el('section', 'start-card learning-home teacher-start-shell view-enter');
+        const heading = el('header', 'start-heading teacher-start-hero');
+        const heroCopy = el('div', 'teacher-start-hero-copy');
+        heroCopy.append(el('span', 'teacher-start-eyebrow', '교사용 · 수업 제작과 채점'), el('h1', '', '내 워크스페이스'),
+          el('p', 'teacher-start-lead', '수업과 문제, 채점 테스트를 한 파일에서 만들고 학생 제출물까지 이어서 관리합니다.'));
+        heading.append(svgIcon('folderOpen', 'start-heading-icon'), heroCopy);
         const columns = el('div', 'start-columns');
         const start = el('section', 'start-actions');
         const primaryActions = el('div', 'teacher-start-primary');
+        // Each tile is one large button; the description sits beside it and the button's
+        // hit area stretches over the whole tile, so the button label stays exact.
+        const tile = (label, detail, run, className, icon) => {
+          const node = el('div', `teacher-start-tile${className.includes('primary') ? ' is-primary' : ''}`);
+          node.append(action(label, run, className, icon), el('p', 'teacher-start-tile-detail', detail));
+          return node;
+        };
         primaryActions.append(
-          action('새 워크스페이스', () => controls.children[0].dispatchEvent(new Event('click')), 'button primary', 'plus'),
-          action('워크스페이스 열기', () => controls.children[1].dispatchEvent(new Event('click')), 'button', 'folderOpen'));
+          tile('새 워크스페이스', '빈 수업 파일을 만들고 첫 수업과 문제를 추가합니다.', () => controls.children[0].dispatchEvent(new Event('click')), 'button primary', 'plus'),
+          tile('워크스페이스 열기', '컴퓨터에 저장된 .classworkspace 파일을 엽니다.', () => controls.children[1].dispatchEvent(new Event('click')), 'button', 'folderOpen'));
         const recovery = el('details', 'teacher-start-recovery');
         const recoveryActions = el('div', 'teacher-start-recovery-actions');
         recoveryActions.append(
@@ -1023,17 +1034,22 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         management.append(el('h3', '', '관리 도구'), recovery,
           action('실행 환경 관리', () => openAppSettings({ role: 'teacher', focus: 'runtime' }), 'button subtle', 'settings'));
         start.append(el('h2', '', '워크스페이스 시작'),
-          el('p', 'muted', '수업, 문제, 채점 기준을 .classworkspace 파일로 관리하세요.'),
           primaryActions,
           el('p', 'small-muted teacher-start-drop-hint', '.classworkspace 또는 .classresult 파일을 이 창에 끌어다 놓을 수도 있습니다.'),
           management);
-        columns.append(start, recent); card.append(heading, columns); welcome.append(card); ide.editorArea.append(welcome);
+        // Opening work comes first; the four-step overview is reference material below it.
+        columns.append(start, recent); card.append(heading, columns, renderWorkflowSteps('teacher', { onHelp: () => openUsageGuide('teacher') })); welcome.append(card); ide.editorArea.append(welcome);
         ide.setMenus(baseMenus());
         ide.setStatus('workspace', '열린 워크스페이스 없음');
         ide.setStatus('counts', '');
       } else page.append(recent);
       api.invoke('workspace:recent').then(records => {
-        if (!records.length) recent.append(el('p', 'empty-message muted', '최근에 연 워크스페이스가 없습니다.'));
+        if (!records.length) {
+          const empty = el('div', 'empty-message start-empty');
+          empty.append(el('strong', '', '아직 연 워크스페이스가 없습니다'),
+            el('p', 'small-muted', '[새 워크스페이스]로 첫 수업을 만들어 보세요. 한 번 연 워크스페이스는 여기에서 바로 다시 열 수 있습니다.'));
+          recent.append(empty);
+        }
         for (const record of records) {
           const open = action(record.title || record.path, () => withWorkspaceSwitch(async () => {
             const loaded = await api.invoke('workspace:open-recent', { id: record.id });
@@ -1121,6 +1137,17 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
     const readyBadges = new Map();
     const readinessSummary = el('p', 'phase3-readiness', '배포 준비 상태 확인 중…');
     readinessSummary.setAttribute('role', 'status');
+    // Explorer header: the open workspace at a glance (name, size, how much is ready to publish).
+    const problemTotal = w.lessons.reduce((sum, lesson) => sum + lesson.problems.length, 0);
+    const explorerSummary = el('section', 'teacher-explorer-summary');
+    let readinessChip = null;
+    const explorerProgress = el('progress', 'teacher-explorer-progress');
+    const explorerProgressLabel = el('span', 'teacher-explorer-progress-label', '확인 중');
+    const explorerTitle = el('strong', 'teacher-explorer-title', w.title || '이름 없는 워크스페이스');
+    explorerTitle.title = w.title || '';
+    const explorerMeta = el('div', 'teacher-explorer-meta');
+    explorerMeta.append(el('span', '', `수업 ${w.lessons.length} · 문제 ${problemTotal}`), explorerProgressLabel);
+    explorerSummary.append(explorerTitle, explorerMeta, explorerProgress);
     let readinessRequest = 0;
     const openIssue = issue => {
       if (!issue.problemId) { ide?.showView?.('explorer'); lessonVisibility.get(issue.lessonId)?.(true); (lessonActions.get(issue.lessonId) || addLesson)?.focus?.(); return; }
@@ -1139,10 +1166,21 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         for (const problem of lesson.problems) {
           count++; const ok = known && !blocked.has(problem.id); if (ok) ready++;
           const node = readyBadges.get(problem.id);
-          if (node) { node.hidden = !known || ok; node.title = '배포 전 필수 항목을 확인하세요.'; }
+          if (node) {
+            node.hidden = !known || ok;
+            const reasons = (issues || []).filter(issue => issue.problemId === problem.id).map(issue => `· ${issue.message}`);
+            node.title = reasons.length ? ['배포 전에 고쳐야 할 항목', ...reasons].join('\n') : '배포 전 필수 항목을 확인하세요.';
+          }
         }
       }
       readinessSummary.textContent = known ? `배포 준비 ${ready}/${count}개 · 수정 항목 ${issues.length}개` : message || '배포 준비 상태 확인 중…';
+      const tone = !known ? 'pending' : issues.length ? 'warn' : 'ok';
+      readinessSummary.setAttribute('data-tone', tone);
+      readinessChip?.setAttribute('data-tone', tone);
+      explorerSummary.setAttribute('data-tone', tone);
+      explorerProgress.max = Math.max(1, count); explorerProgress.value = known ? ready : 0;
+      explorerProgressLabel.textContent = known ? `${ready}/${count} 준비됨` : '확인 중';
+      explorerProgress.setAttribute('aria-label', known ? `문제 ${count}개 중 ${ready}개 배포 준비됨` : '배포 준비 상태 확인 중');
     };
     const updateReadiness = async () => {
       const request = ++readinessRequest, epoch = readinessEpoch, revision = state.revision, session = generation;
@@ -1238,15 +1276,19 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       workspaceTitle = el('h1', '', '문제를 선택하세요');
       workspaceContext = el('p', 'small-muted', `수업 ${w.lessons.length}개 · 문제 ${w.lessons.reduce((count, lesson) => count + lesson.problems.length, 0)}개`);
       context.append(workspaceTitle, workspaceContext);
-      const actions = el('div', 'row-buttons');
+      const actions = el('div', 'row-buttons workspace-heading-actions');
       const preview = action('학생 화면 미리보기', previewCurrent, 'button subtle', 'book');
       preview.disabled = !activeProblem;
       actions.append(preview, action('학생용 수업 파일 만들기', publish, 'button primary', 'export'));
-      quickActions.append(context, actions);
+      // Readiness is a status chip beside the publish button it gates, not a separate strip.
+      readinessChip = el('div', 'teacher-readiness-chip');
+      readinessChip.append(el('span', 'teacher-readiness-dot'), readinessSummary);
+      readinessChip.title = '학생용 수업 파일을 만들기 전에 확인하는 필수 항목 상태입니다.';
+      quickActions.append(context, readinessChip, actions);
       page.append(quickActions);
       ide.setSubtitle('');
-    }
-    page.append(readinessSummary, publication);
+    } else page.append(readinessSummary);
+    page.append(publication);
     const paintHistory = async ({ flush = false, force = false } = {}) => {
       const token = ++historyToken;
       if (flush) await flushWorkspace();
@@ -1309,8 +1351,9 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       const result = await lessonDialog({ mode: 'add', lesson: { title: `${w.lessons.length + 1}교시`, settings: {} }, inherited: w.settings });
       if (!result || state?.workspace !== w) return;
       w.lessons.push({ id: crypto.randomUUID(), title: result.title, settings: result.settings, problems: [] }); changed(); render();
-    }, 'button', 'plus');
-    navigation.append(addLesson);
+    }, ide ? 'button subtle teacher-add-lesson' : 'button', 'plus');
+    if (ide) navigation.append(explorerSummary);
+    else navigation.append(addLesson);
     const bindReorder = createListReorder();
     const reorder = (items, source, target, after) => {
       if (moveRelative(items, items.find(item => item.id === source), items.find(item => item.id === target), after)) { changed(); render(); }
@@ -1368,6 +1411,12 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         lessonHead.append(toggle);
       }
       lessonHead.append(lessonTitle);
+      if (ide) {
+        const count = el('span', 'teacher-lesson-count', String(lesson.problems.length));
+        count.title = `문제 ${lesson.problems.length}개`;
+        count.setAttribute('aria-label', count.title);
+        lessonHead.append(count);
+      }
       if (!ide) lessonHead.append(moveLessonUp, moveLessonDown);
       lessonHead.append(iconButton('settings', '수업 설정', openLessonSettings));
       const deferredCount = lesson.problems.filter(p => p.deferredGrading).length;
@@ -1432,6 +1481,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         // Publishing needs a grading test on every code problem; mark the ones still missing it here.
         if (missingTests) {
           const warn = el('span', 'nav-task-warn'); warn.append(svgIcon('warning'));
+          warn.title = '채점 테스트가 없습니다. 채점 테스트 탭에서 테스트를 추가해야 배포할 수 있습니다.';
           editButton.append(warn);
         }
         if (deferred || !ide) editButton.append(el('span', 'nav-task-kind', deferred ? '추후 채점' : format.label));
@@ -1468,6 +1518,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       if (ide) section.append(lessonBody);
       navigation.append(section);
     }
+    if (ide) navigation.append(addLesson);
     if (aiArrivals.size) {
       // Bring the first item the AI just created into view; the arrival animation plays only once.
       const firstNew = [...aiArrivals].find(([, kind]) => kind === 'new')?.[0];

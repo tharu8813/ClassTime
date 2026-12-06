@@ -542,8 +542,10 @@ app.whenReady().then(async () => {
   if (installArgument >= 0) { await installRuntimeFromCommandLine(process.argv[installArgument + 1]); return; }
   let resetNotice = null;
   try {
-    const id = JSON.parse(await fs.readFile(resetMarker(), 'utf8'));
+    // Remove the marker before parsing: a damaged marker must fail once, not on every launch.
+    const text = await fs.readFile(resetMarker(), 'utf8');
     await fs.unlink(resetMarker());
+    const id = JSON.parse(text);
     const userData = app.getPath('userData');
     const failures = await applyReset(resetSelection(id), {
       userData,
@@ -628,8 +630,10 @@ app.whenReady().then(async () => {
     // A previous install that did not finish: say so, keep the old version usable, and offer a fresh download.
     void (async () => {
       try {
-        const recovery = JSON.parse(await fs.readFile(updateRecoveryFile(), 'utf8'));
+        // Consume the record first so a damaged file is reported once, not on every launch.
+        const text = await fs.readFile(updateRecoveryFile(), 'utf8');
         await fs.unlink(updateRecoveryFile()).catch(() => {});
+        const recovery = JSON.parse(text);
         if (recovery?.to && recovery.to === app.getVersion()) return;
         const { response } = await dialog.showMessageBox(win, {
           type: 'warning', buttons: ['다시 시도', '나중에'], defaultId: 0, cancelId: 1,

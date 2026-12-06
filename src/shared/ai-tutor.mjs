@@ -164,7 +164,7 @@ export function createTutorRelationGroup(entries) {
 export function createTutorHintManager({getItems,onAction,onClose}) {
   const element=el('div','clio-manager-body');
   const head=el('div','clio-manager-head');
-  const count=el('strong','','코드 표시 관리');
+  const count=el('strong','','Clio Lens 표시 관리');
   const rows=el('div','clio-manager-body');
   const status=el('p','clio-study-status');
   status.setAttribute('role','status');
@@ -358,8 +358,8 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
   send.append(svgIcon('up'));
   const manager = el('section', 'clio-hint-manager');
   manager.hidden = true;
-  manager.setAttribute('aria-label','클리오 AI 코드 표시 관리');
-  const managerButton = iconButton('bulletList','클리오 AI 코드 표시 관리', () => {
+  manager.setAttribute('aria-label','Clio Lens 코드 표시 관리');
+  const managerButton = iconButton('bulletList','Clio Lens 코드 표시 관리', () => {
     if (managerButton.disabled || managerButton.hidden) return;
     if (!manager.hidden) { closeManager(); return; }
     closeTools(); manager.hidden = false; managerButton.setAttribute('aria-expanded','true'); managerView.refresh();
@@ -386,7 +386,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
   const toolMenu = el('div', 'aia-mentions aia-tutor-tools');
   toolMenu.hidden = true;
   toolMenu.setAttribute('role', 'listbox');
-  toolMenu.setAttribute('aria-label', '사용 가능한 클리오 AI 스킬');
+  toolMenu.setAttribute('aria-label', '사용 가능한 Clio Lens 스킬');
   toolMenu.id = 'aia-tutor-tool-menu';
   const skillPreview = createSkillHoverPreview({menu:toolMenu,factories:{study:createTutorStudyCard,visual:createTutorVisualCard,relation:createTutorRelationGroup}});
   toolMenu.addEventListener('scroll',skillPreview.scroll,{passive:true});
@@ -394,8 +394,8 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
   question.setAttribute('aria-autocomplete', 'list');
   let toolMatch = null, toolIndex = 0;
   const toolButton = el('button', 'aia-mention-trigger', '@');
-  toolButton.type = 'button'; toolButton.title = '클리오 AI 스킬 선택 (@)';
-  toolButton.setAttribute('aria-label', '클리오 AI 스킬 선택');
+  toolButton.type = 'button'; toolButton.title = 'Clio Lens 스킬 선택 (@)';
+  toolButton.setAttribute('aria-label', 'Clio Lens 스킬 선택');
   toolButton.setAttribute('aria-controls', toolMenu.id);
   toolButton.addEventListener('click', () => {
     if (toolButton.disabled || toolButton.hidden) return;
@@ -424,7 +424,10 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     closeManager();
     skillPreview.hide();
     toolMatch = match;
-    toolMenu.replaceChildren();
+    const brand = el('div', 'aia-lens-brand');
+    brand.setAttribute('role', 'presentation');
+    brand.append(el('strong', '', 'Clio Lens'), el('span', '', '코드 위에서 이해하는 시각적 학습'));
+    toolMenu.replaceChildren(brand);
     toolMenu.hidden = false;
     question.setAttribute('aria-expanded', 'true');
     question.setAttribute('aria-activedescendant', `${toolMenu.id}-option-${toolIndex}`);
@@ -445,7 +448,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
       row.addEventListener('click', () => chooseTool(index));
       toolMenu.append(row);
     });
-    toolMenu.children[toolIndex]?.scrollIntoView?.({ block: 'nearest' });
+    toolMenu.children[toolIndex + 1]?.scrollIntoView?.({ block: 'nearest' });
   }
 
   function chooseTool(index) {
@@ -477,7 +480,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
         event.preventDefault();
         toolIndex = (toolIndex + (event.key === 'ArrowDown' ? 1 : -1) + toolMatch.items.length) % toolMatch.items.length;
         paintTools();
-        if(toolMatch?.items[toolIndex]&&toolMenu.children[toolIndex])skillPreview.show(toolMatch.items[toolIndex],toolMenu.children[toolIndex]);
+        const row=toolMenu.children[toolIndex+1]; if(toolMatch?.items[toolIndex]&&row)skillPreview.show(toolMatch.items[toolIndex],row);
         return;
       }
       if ((event.key === 'Enter' && !event.shiftKey) || (event.key === 'Tab' && !event.shiftKey)) {

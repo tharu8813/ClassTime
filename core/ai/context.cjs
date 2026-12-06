@@ -103,7 +103,14 @@ function fitHistory(list) {
   return kept;
 }
 
-function compressHistory(history) {
+// Summary speaker labels. The teacher agent's default is unchanged; the student
+// tutor must label its user turns as the student, never as the teacher, so an
+// old student message cannot be presented to the model with teacher authority.
+const SPEAKERS = Object.freeze({ teacher: Object.freeze({ user: '교사', assistant: 'AI' }), student: Object.freeze({ user: '학생', assistant: 'Clio' }) });
+
+function compressHistory(history, { speaker = 'teacher' } = {}) {
+  const labels = SPEAKERS[speaker];
+  if (!labels) throw new Error('Invalid history speaker');
   const list = normalize(history);
   const before = messageTokens(list);
   if (before < BUDGET * COMPRESS_AT) return { history: list, compressed: false, ...usage(list) };
@@ -114,7 +121,7 @@ function compressHistory(history) {
     return { history: fitted, compressed: changed || fitted.length !== list.length, ...usage(fitted) };
   }
   const recent = list.slice(-2);
-  const summary = clip(list.slice(0, -2).map(message => `${message.role === 'user' ? '교사' : 'AI'}: ${clip(message.content, 180)}`).join('\n'), 1600);
+  const summary = clip(list.slice(0, -2).map(message => `${message.role === 'user' ? labels.user : labels.assistant}: ${clip(message.content, 180)}`).join('\n'), 1600);
   let next = [
     { role: 'user', content: `[이전 대화 요약]\n${summary}` },
     { role: 'assistant', content: '이전 대화를 이 요약으로 압축했습니다. 최근 대화는 그대로 이어집니다.' },

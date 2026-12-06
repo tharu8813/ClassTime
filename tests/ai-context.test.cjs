@@ -26,3 +26,17 @@ test('대화가 짧으면 그대로 두고, 길어지면 최근 교환은 남기
   assert.equal(empty.used, 0);
   assert.equal(empty.ratio, 0);
 });
+
+test('학생 대화 요약은 학생 발화를 교사 발화로 표시하지 않는다', () => {
+  const history = [];
+  for (let index = 0; index < 8; index++) {
+    history.push({ role: 'user', content: `질문 ${index} ${'가'.repeat(1800)}` });
+    history.push({ role: 'assistant', content: `답변 ${index} ${'나'.repeat(1800)}` });
+  }
+  const student = compressHistory(history, { speaker: 'student' });
+  assert.match(student.history[0].content, /학생: 질문 0/);
+  assert.match(student.history[0].content, /Clio: 답변 0/);
+  assert.doesNotMatch(student.history[0].content, /교사:/);
+  assert.match(compressHistory(history).history[0].content, /교사: 요청|교사: 질문/);
+  assert.throws(() => compressHistory(history, { speaker: 'admin' }), /speaker/);
+});

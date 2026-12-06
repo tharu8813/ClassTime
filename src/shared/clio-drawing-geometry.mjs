@@ -50,6 +50,40 @@ export function relationStroke(a,b,width,progress=1){
   return {path:'M '+a.x+' '+a.y+' C '+ab.x+' '+ab.y+', '+abc.x+' '+abc.y+', '+tip.x+' '+tip.y,tip};
 }
 export function relationPath(a,b,width){return relationStroke(a,b,width).path;}
+// Pointer body language shared by the live cursor and the miniature preview:
+// lean into horizontal travel and stretch a short trail behind the tip.
+// Speed is normalised to 0..1 (about 1.6 px/ms is a fast flight).
+export function cursorMotion(previous,next,dt=16.67){
+  if(!previous||!next)return {tilt:0,heading:0,speed:0};
+  const step=Math.max(1,dt),dx=next.x-previous.x,dy=next.y-previous.y;
+  const speed=clamp(Math.hypot(dx,dy)/step/1.6,0,1);
+  return {tilt:clamp(dx/step*9,-14,14),heading:Math.atan2(dy,dx)*180/Math.PI,speed};
+}
+// Writes --clio-tilt, --clio-speed and --clio-heading on the cursor element.
+// Values ease toward the measured motion so a dropped frame does not jerk the
+// pointer. A long gap (a new flight) restarts from rest instead of a jump.
+export function createCursorBodyLanguage(element){
+  let last=null,lastTime=null,tilt=0,speed=0,heading=0;
+  const write=()=>{
+    const style=element?.style;
+    style?.setProperty?.('--clio-tilt',tilt.toFixed(2)+'deg');
+    style?.setProperty?.('--clio-speed',speed.toFixed(3));
+    style?.setProperty?.('--clio-heading',heading.toFixed(1)+'deg');
+  };
+  return {
+    update(point,now=globalThis.performance?.now?.()??Date.now()){
+      if(!point)return;
+      if(last&&lastTime!==null&&now-lastTime<=120){
+        const dt=clamp(now-lastTime,1,64),motion=cursorMotion(last,point,dt),k=1-Math.exp(-dt/70);
+        tilt+=(motion.tilt-tilt)*k;speed+=(motion.speed-speed)*k;
+        if(motion.speed>.04)heading=motion.heading;
+      }
+      last={x:point.x,y:point.y};lastTime=now;write();
+    },
+    settle(){last=null;lastTime=null;tilt=0;speed=0;write();},
+    get state(){return {tilt,speed,heading};}
+  };
+}
 export function localRect(rect,root){
   const b=root.getBoundingClientRect();
   return {x:rect.left-b.left-(root.clientLeft||0),y:rect.top-b.top-(root.clientTop||0),width:rect.width,height:rect.height};

@@ -1,0 +1,190 @@
+/* Student UI rework. Mirrors the teacher rework (teacher-rework.css): same activity bar, explorer
+   summary card, lesson grouping, breadcrumb-over-title header with a status chip, and start screen.
+   Every rule is scoped to the student frame (body[data-role="student"]) or student-only classes. Loaded last. */
+
+/* ---------- Title bar ---------- */
+/* Workspace title and student identity live in the explorer summary; keep the centre as drag space. */
+body[data-role="student"] .ide-titlebar > .ide-window-title { visibility: hidden; }
+
+/* ---------- Activity bar (same metrics as the teacher program) ---------- */
+/* Below 1181px the base styles fall back to an icon-only bar; keep that. */
+@media (min-width: 1181px) { body[data-role="student"] .ide-activitybar { width: 168px; padding: 8px 6px; gap: 3px; } }
+body[data-role="student"] .ide-activity-item { min-height: 34px; border-radius: 7px; }
+body[data-role="student"] .ide-activity-item.active::before { inset: 7px auto 7px 0; }
+
+/* ---------- Explorer: lesson file summary + lesson groups ---------- */
+body[data-role="student"] .ide-view[data-view="explorer"] { display: flex; flex-direction: column; gap: 10px; }
+body[data-role="student"] .ide-view[data-view="explorer"][hidden] { display: none; }
+.student-explorer-summary.lesson-progress {
+  display: grid; gap: 6px; padding: 12px; border: 1px solid var(--border); border-radius: 10px;
+  background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 16%, var(--bg)) 0%, var(--bg) 70%);
+}
+.student-explorer-title { color: var(--text-strong); font-size: var(--font-section); line-height: 1.3; overflow-wrap: anywhere; }
+.student-explorer-meta { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; color: var(--text-dim); font-size: var(--font-caption); }
+.student-explorer-progress-label { font-variant-numeric: tabular-nums; color: var(--warn); }
+.student-explorer-summary[data-tone="ok"] .student-explorer-progress-label { color: var(--ok); }
+.student-explorer-summary[data-tone="pending"] .student-explorer-progress-label { color: var(--text-dim); }
+.student-explorer-summary .progress-track { height: 5px; border-radius: 999px; overflow: hidden; background: var(--bg-input); }
+.student-explorer-summary .progress-value { height: 100%; border-radius: 999px; background: var(--warn); transition: width var(--motion-slow, .2s) ease; }
+.student-explorer-summary[data-tone="ok"] .progress-value { background: var(--ok); }
+.student-explorer-profile {
+  display: flex; align-items: center; gap: 6px; margin-top: 2px; padding-top: 8px; border-top: 1px solid var(--border);
+  color: var(--text-dim); font-size: var(--font-caption); overflow-wrap: anywhere;
+}
+.student-explorer-profile::before { content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--link); }
+
+.student-lesson-tree { gap: 2px; }
+body[data-role="student"] .student-lesson-head {
+  gap: 6px; min-height: 30px; margin-top: 4px; padding: 2px 6px;
+  font-size: var(--font-ui); font-weight: 700; letter-spacing: 0; text-transform: none; color: var(--text-strong);
+}
+.student-lesson-tree > .student-lesson-head:first-child { margin-top: 0; }
+.student-lesson-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.student-lesson-head > .nav-task-kind { margin-left: 0; font-weight: 500; }
+.student-lesson-count {
+  flex: none; min-width: 20px; padding: 0 7px; border-radius: 999px; text-align: center;
+  font-size: var(--font-caption); font-weight: 600; line-height: 18px; font-variant-numeric: tabular-nums;
+  color: var(--text-dim); background: var(--bg-input);
+}
+.student-lesson-count.done { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.student-lesson-problems { display: flex; flex-direction: column; gap: 2px; margin: 0 0 4px 13px; padding-left: 8px; border-left: 1px solid var(--border); }
+body[data-role="student"] .student-lesson-problems > .nav-task { min-height: 32px; border-radius: 7px; padding-inline: 8px; }
+body[data-role="student"] .student-lesson-problems > .nav-task.selected { font-weight: 600; }
+
+/* ---------- Problem header: breadcrumb + title, status chip, actions ---------- */
+/* The header frames the whole problem, so it sits above the editor tabs as in the teacher program. */
+body[data-role="student"] .ide-main > .student-problem-header { order: -1; }
+body[data-role="student"] .student-learning-actions {
+  flex-wrap: nowrap; justify-content: flex-start; gap: 10px; min-height: 0;
+  padding: 10px 14px 10px 20px; background: var(--bg); border-bottom: 1px solid var(--border);
+}
+.student-problem-heading { display: flex; flex-direction: column; gap: 2px; flex: 1 1 0; min-width: 120px; }
+.student-problem-heading > p {
+  order: -1; display: flex; align-items: center; gap: 6px; margin: 0; min-width: 0;
+  font-size: var(--font-caption); font-weight: 600; letter-spacing: .02em; color: var(--link);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.student-problem-heading > p::after { content: '›'; color: var(--text-dim); font-weight: 400; }
+.student-problem-heading > h1 {
+  margin: 0; font-size: calc(19px + var(--ui-font-adjust)); line-height: 1.3; color: var(--text-strong);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+.student-status-chip {
+  flex: 0 1 auto; display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 360px;
+  padding: 5px 11px; border-radius: 999px; border: 1px solid var(--border);
+  background: var(--bg-raised); color: var(--text-dim); font-size: var(--font-caption);
+}
+body[data-role="student"] .student-learning-actions > .student-status-chip > .student-status-text {
+  flex: 1 1 auto; min-width: 0; margin: 0; color: inherit; font-size: inherit; line-height: 1.4;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal;
+}
+.student-status-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--link); }
+.student-status-chip[data-tone="ok"] { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); background: color-mix(in srgb, var(--ok) 10%, var(--bg)); }
+.student-status-chip[data-tone="ok"] .student-status-dot { background: var(--ok); }
+.student-status-chip[data-tone="warn"] { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); background: color-mix(in srgb, var(--warn) 10%, var(--bg)); }
+.student-status-chip[data-tone="warn"] .student-status-dot { background: var(--warn); }
+.student-status-chip[data-tone="pending"] .student-status-dot { background: var(--text-dim); animation: student-status-pulse 1.2s ease-in-out infinite; }
+@keyframes student-status-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .student-status-chip[data-tone="pending"] .student-status-dot { animation: none; } }
+
+/* Layout toggles: one segmented icon group. The label stays in the DOM for screen readers and tests. */
+.student-layout-group {
+  flex: none; display: inline-flex; gap: 2px; padding: 2px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--bg-deep);
+}
+body[data-role="student"] .student-layout-group > .student-layout-toggle {
+  width: 30px; min-width: 30px; min-height: 26px; padding: 0; gap: 0; justify-content: center;
+  border: 0; border-radius: 6px; background: transparent; color: var(--text-dim);
+  font-size: 0; line-height: 0;
+}
+body[data-role="student"] .student-layout-group > .student-layout-toggle > .ui-icon { width: 15px; height: 15px; margin: 0; }
+body[data-role="student"] .student-layout-group > .student-layout-toggle:hover:not(:disabled) { color: var(--text-strong); background: var(--bg-hover); }
+body[data-role="student"] .student-layout-group > .student-layout-toggle[aria-pressed="true"] {
+  color: var(--accent-text); background: var(--accent); box-shadow: 0 1px 2px #0003;
+}
+body[data-role="student"] .student-layout-group > .student-layout-toggle:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+
+body[data-role="student"] .student-learning-actions > .submit-work { flex: none; white-space: nowrap; }
+body[data-role="student"] .student-learning-actions > .student-save-retry { flex: none; white-space: nowrap; color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
+body[data-role="student"] .student-problem-navigation {
+  margin-inline-start: 0; padding-inline-start: 10px; border-inline-start: 1px solid var(--border);
+}
+body[data-role="student"] .student-problem-navigation > .button { border-color: transparent; background: transparent; }
+body[data-role="student"] .student-problem-navigation > .button:hover:not(:disabled) { background: var(--bg-hover); }
+
+/* Editor tabs sit under the header now: give them the same quiet surface as the teacher's step bar. */
+body[data-role="student"] .ide-main:has(> .student-problem-header) > .ide-tabstrip { background: var(--bg-deep); }
+
+/* ---------- Passed banner: the same "ok" chip palette ---------- */
+body[data-role="student"] .student-passed-banner {
+  gap: 8px 10px; padding: 8px 14px 8px 20px;
+  background: color-mix(in srgb, var(--ok) 8%, var(--bg)); border-bottom-color: color-mix(in srgb, var(--ok) 30%, var(--border));
+}
+body[data-role="student"] .student-passed-banner > strong { color: var(--ok); }
+
+/* ---------- Problem tools (properties view): cards like the teacher's dock ---------- */
+body[data-role="student"] .ide-view[data-view="properties"] > h3 { margin: 2px 2px 0; font-size: var(--font-section); color: var(--text-strong); }
+body[data-role="student"] .ide-view[data-view="properties"] > .attempt-count { margin: 0 2px 10px; }
+body[data-role="student"] .ide-view[data-view="properties"] > .test-card { border-radius: 12px; padding: 14px; }
+body[data-role="student"] .problem-tools > h4 { margin: 0 0 8px; font-size: var(--font-label); color: var(--text-dim); font-weight: 600; letter-spacing: .02em; }
+body[data-role="student"] .problem-tools .problem-facts { padding: 10px 12px; border-radius: 9px; background: var(--bg-deep); gap: 6px 14px; }
+body[data-role="student"] .problem-tools .problem-tool-actions { display: grid; gap: 6px; margin-top: 12px; }
+body[data-role="student"] .problem-tools .hint { margin-top: 10px; border-radius: 9px; }
+
+/* ---------- Start screen (mirrors .teacher-start-*) ---------- */
+body[data-role="student"] .start-page.student-start-page {
+  background:
+    radial-gradient(900px 420px at 15% -10%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 70%),
+    var(--bg-deep);
+}
+.student-start-shell.start-card { width: min(1040px, 100%); max-width: none; gap: 20px; padding: 0; border: 0; background: transparent; box-shadow: none; }
+.student-start-hero { align-items: flex-start; gap: 16px; padding: 4px 2px 6px; }
+.student-start-hero .start-heading-icon { width: 48px; height: 48px; padding: 11px; border-radius: 14px; background: var(--accent); color: var(--accent-text); box-shadow: 0 8px 20px color-mix(in srgb, var(--accent) 35%, transparent); }
+.student-start-hero-copy { display: grid; gap: 4px; min-width: 0; }
+.student-start-eyebrow { font-size: var(--font-caption); font-weight: 700; letter-spacing: .04em; color: var(--link); }
+.student-start-hero h1 { font-size: clamp(24px, 3vw, 30px); }
+.student-start-lead { margin: 0; color: var(--text-dim); font-size: var(--font-reading); line-height: 1.55; max-width: 62ch; }
+.student-start-page .start-columns { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 16px; }
+.student-start-page :is(.start-actions, .start-recent) { padding: 18px; gap: 12px; border-radius: 14px; background: var(--bg); }
+.student-start-page :is(.start-actions, .start-recent) > h2 { font-size: var(--font-section); }
+.student-start-primary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.student-start-tile {
+  position: relative; display: grid; align-content: start; gap: 6px; min-width: 0; padding: 14px;
+  border: 1px solid var(--border); border-radius: 12px; background: var(--bg-raised);
+  transition: border-color var(--motion-fast, .12s) ease, background-color var(--motion-fast, .12s) ease;
+}
+.student-start-tile:hover { border-color: var(--focus); background: var(--bg-hover); }
+.student-start-tile:has(.button:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+.student-start-tile.is-primary { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); background: color-mix(in srgb, var(--accent) 14%, var(--bg-raised)); }
+.student-start-primary .student-start-tile > .button {
+  position: static; justify-content: flex-start; min-height: 0; padding: 0; gap: 10px;
+  border: 0; background: transparent; color: var(--text-strong); font-size: var(--font-section); font-weight: 700; box-shadow: none;
+}
+.student-start-tile > .button:focus-visible { outline: none; }
+.student-start-tile > .button .ui-icon { order: -1; width: 32px; height: 32px; padding: 7px; border-radius: 9px; background: var(--bg-input); color: var(--link); }
+.student-start-tile.is-primary > .button .ui-icon { background: var(--accent); color: var(--accent-text); }
+/* Stretch the button's hit area over the whole tile. */
+.student-start-tile > .button::after { content: ''; position: absolute; inset: 0; border-radius: inherit; }
+.student-start-tile-detail { margin: 0; color: var(--text-dim); font-size: var(--font-caption); line-height: 1.5; padding-inline-start: 42px; }
+.student-start-page .start-columns .student-start-drop-hint { margin: 0; }
+.student-start-page .legacy-card { border-radius: 12px; }
+.student-start-page .start-recent-row { border-top: 0; padding: 2px 0; border-radius: 9px; }
+.student-start-page .start-recent-row:hover { background: var(--bg-hover); }
+.student-start-page .start-recent-row > .button.full { background: transparent; border-color: transparent; font-weight: 600; color: var(--text-strong); }
+.student-start-page .start-recent-meta { padding-bottom: 6px; font-size: var(--font-caption); }
+.student-start-page .start-empty { padding: 18px; border: 1px dashed var(--border-strong); border-radius: 12px; }
+.student-start-page .workflow-steps { border-radius: 14px; background: color-mix(in srgb, var(--bg) 70%, transparent); }
+
+/* ---------- Narrow windows ---------- */
+@media (max-width: 1180px) {
+  body[data-role="student"] .student-status-chip { max-width: 220px; }
+}
+@media (max-width: 980px) {
+  body[data-role="student"] .student-learning-actions { flex-wrap: wrap; }
+  .student-problem-heading { flex-basis: 100%; }
+  body[data-role="student"] .ide-titlebar > .ide-window-title { display: none; }
+}
+@media (max-width: 760px) {
+  .student-start-page .start-columns, .student-start-primary { grid-template-columns: minmax(0, 1fr); }
+}

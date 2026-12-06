@@ -384,10 +384,10 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
 
   const question = find(panel, node => node.className === 'aia-textarea');
   const toolMenu = find(panel, node => node.className === 'aia-mentions aia-tutor-tools');
-  assert.ok(find(panel, node => node.attributes['aria-label'] === '클리오 AI 스킬 선택'));
+  assert.ok(find(panel, node => node.attributes['aria-label'] === 'Clio Lens 스킬 선택'));
   assert.ok(find(panel, node => node.className === 'aia-jump'));
   question.value = '';
-  find(panel, node => node.attributes['aria-label'] === '클리오 AI 스킬 선택').dispatchEvent(new Event('click'));
+  find(panel, node => node.attributes['aria-label'] === 'Clio Lens 스킬 선택').dispatchEvent(new Event('click'));
   assert.equal(question.value, '@');
   question.dispatchEvent(new Event('input'));
   assert.equal(toolMenu.hidden, false);
@@ -407,7 +407,9 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
   assert.equal(toolMenu.hidden, true);
   question.value = '@주';
   question.dispatchEvent(new Event('input'));
-  assert.equal(toolMenu.children.length, 1);
+  assert.equal(toolMenu.children.length, 2);
+  assert.equal(toolMenu.children[0].className, 'aia-lens-brand');
+  assert.match(textOf(toolMenu.children[0]), /Clio Lens/);
   const escape = Object.assign(new Event('keydown'), { key: 'Escape' });
   question.dispatchEvent(escape);
   assert.equal(toolMenu.hidden, true);
@@ -767,9 +769,36 @@ test('skill preview student clicks use an independent neutral pointer before Cli
   assert.equal(student.hidden,false);assert.equal(scene.classList.contains('is-preview-student-action'),true);
   frame(460);assert.equal(ai.style.transform,aiStart);
   frame(461);frame(631);assert.equal(clicks,1);assert.equal(ai.style.transform,aiStart);
-  frame(632);frame(812);assert.equal(student.hidden,true);
+  frame(632);frame(812);assert.equal(student.hidden,false,'the student pointer stays visible while Clio takes its turn');
+  assert.equal(student.style.opacity,'1');
   assert.equal(scene.classList.contains('is-preview-student-action'),false);
+  assert.notEqual(ai.style.opacity,'0','Clio stays visible during the student turn');
   frame(813);frame(913);frame(914);frame(1354);
   assert.notEqual(ai.style.transform,aiStart);
   preview.leave(row);assert.equal(frame,null);
+});
+
+test('cursor body language leans into travel, settles at rest and restarts after a gap',async()=>{
+  const {cursorMotion,createCursorBodyLanguage}=await import('../src/shared/clio-drawing-geometry.mjs');
+  assert.deepEqual(cursorMotion(null,{x:1,y:1}),{tilt:0,heading:0,speed:0});
+  const right=cursorMotion({x:0,y:0},{x:40,y:0},16);
+  assert.ok(right.tilt>0&&right.tilt<=14);assert.equal(right.heading,0);assert.ok(right.speed>0&&right.speed<=1);
+  assert.ok(cursorMotion({x:40,y:0},{x:0,y:0},16).tilt<0);
+  const props={};const element={style:{setProperty:(k,v)=>{props[k]=v;}}};
+  const body=createCursorBodyLanguage(element);
+  body.update({x:0,y:0},0);assert.equal(props['--clio-speed'],'0.000');
+  body.update({x:30,y:0},16);body.update({x:60,y:0},32);
+  assert.ok(body.state.speed>0&&body.state.tilt>0);
+  const before=body.state.speed;body.update({x:400,y:400},1000);
+  assert.equal(body.state.speed,before,'a long pause is a new flight, not a teleport');
+  body.settle();assert.deepEqual(body.state,{tilt:0,speed:0,heading:0});assert.equal(props['--clio-tilt'],'0.00deg');
+});
+test('preview timeline reports overall playback progress',async()=>{
+  const {createPreviewTimeline}=await import('../src/shared/clio-skill-preview.mjs');
+  const timeline=createPreviewTimeline([{duration:100,draw:(_p,from)=>from},{duration:300,draw:(_p,from)=>from}],{x:0,y:0});
+  assert.equal(timeline.progress,0);
+  timeline.tick(0);timeline.tick(50);assert.equal(timeline.progress,50/400);
+  timeline.tick(100);assert.equal(timeline.progress,100/400);
+  timeline.tick(101);timeline.tick(251);assert.equal(timeline.progress,250/400);
+  timeline.tick(1000);assert.equal(timeline.progress,1);
 });

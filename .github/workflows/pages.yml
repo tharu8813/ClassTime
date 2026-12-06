@@ -32,7 +32,13 @@ jobs:
           test -s site/index.html
           test -s site/student/index.html
           test -s site/teacher/index.html
-          node --check site/assets/story.js
+          test -s site/clio/index.html
+          test -s site/lens/index.html
+          test -s site/integrity/index.html
+          test -s site/offline/index.html
+          node --check site/assets/ct.js
+          node --check site/assets/pages.js
+          node --check site/assets/wiki.js
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

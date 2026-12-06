@@ -806,10 +806,14 @@ body.aia-applied::after {
 
 /* Student skill palette and read-only annotations. */
 .aia .aia-tutor-tools { max-height: min(360px, 48vh); }
+.aia .aia-tutor-tools .aia-lens-brand { position: sticky; top: -4px; z-index: 1; display: flex; align-items: baseline; gap: 8px; margin: -4px -4px 4px; padding: 8px 12px 7px; border-bottom: 1px solid var(--border); background: var(--bg-raised); font-size: 11px; color: var(--text-dim); }
+.aia .aia-tutor-tools .aia-lens-brand strong { font-size: 12px; font-weight: 700; letter-spacing: .01em; color: #8b5cf6; }
 .aia .aia-tutor-tools .aia-mention-kind { min-width: 55px; text-align: center; }
 .clio-skill-note-title { font-size: 11px; font-weight: 700; padding-inline: 8px; color: var(--text-strong); }
 .clio-code-selection.clio-skill-relation { background: #38bdf840; }
 .clio-code-note.clio-skill-relation { border-color: #38bdf8; }
+/* Skill variants (relation etc.) must not reveal the box before Clio traces its outline. */
+.clio-code-note.is-drawing, .clio-code-note.clio-skill-relation.is-drawing, .clio-code-note.clio-skill-error-trace.is-drawing { border-color: transparent; background: transparent; box-shadow: none; }
 
 /* Study cards and source-anchored relationship overlays. */
 .clio-relation-lines { position: fixed; z-index: 25; pointer-events: none; overflow: hidden; }
@@ -964,4 +968,47 @@ body.aia-applied::after {
 .clio-preview-student-cursor.is-near-right .clio-preview-student-name { transform:translateX(-100%); margin-left:0; }
 .clio-preview-student-cursor.is-near-bottom .clio-preview-student-name { position:relative; top:-32px; }
 .clio-preview-student-ripple { position:absolute; z-index:4; width:18px; height:18px; margin:-9px 0 0 -9px; border:1.5px solid #a8adb7; border-radius:50%; pointer-events:none; }
-.clio-preview-scene.is-preview-student-action .clio-preview-cursor { visibility:hidden; }
+/* Both pointers stay on screen; each one simply waits while the other acts. */
+
+/* Clio cursor body language (src/shared/clio-drawing-geometry.mjs createCursorBodyLanguage).
+   --clio-tilt leans the pointer into horizontal travel, --clio-speed/--clio-heading
+   stretch a short trail behind the tip. Shared by the live cursor and the Lens preview. */
+.clio-selection-cursor .ui-icon { transform: rotate(var(--clio-tilt, 0deg)); transition: transform 90ms linear; }
+.clio-selection-cursor.is-pressing .ui-icon { transform: rotate(var(--clio-tilt, 0deg)) scale(.8); }
+.clio-selection-cursor::before {
+  content: ''; position: absolute; left: 0; top: 0; width: 38px; height: 3px; margin-top: -1.5px; border-radius: 3px;
+  background: linear-gradient(to right, #8a5cffb8, #38bdf855 55%, #38bdf800); transform-origin: 0 50%;
+  transform: rotate(calc(var(--clio-heading, 0deg) + 180deg)) scaleX(var(--clio-speed, 0));
+  opacity: min(1, calc(var(--clio-speed, 0) * 1.6)); pointer-events: none; z-index: -1;
+}
+.clio-selection-cursor.is-arriving .ui-icon { animation: clio-cursor-arrive 300ms cubic-bezier(.2, 1.4, .4, 1); }
+@keyframes clio-cursor-arrive { from { scale: .3; opacity: 0; } 70% { scale: 1.15; opacity: 1; } to { scale: 1; } }
+.clio-selection-cursor.is-complete .clio-cursor-status { border-color: #9be3c3; color: #16794d; background: #ecfbf3; }
+.clio-selection-cursor.is-complete .clio-cursor-status::before { background: #22a06b; animation: none; opacity: 1; transform: none; }
+@media (prefers-reduced-motion: reduce) {
+  .clio-selection-cursor::before { display: none; }
+  .clio-selection-cursor .ui-icon { transform: none; }
+  .clio-selection-cursor.is-arriving .ui-icon { animation: none; }
+}
+
+/* Clio Lens preview: entrance, lens spotlight, skill token chip and playback bar. */
+.clio-skill-preview { animation: clio-preview-in 180ms ease-out; }
+@keyframes clio-preview-in { from { opacity: 0; transform: translateY(4px) scale(.985); } to { opacity: 1; transform: none; } }
+.clio-preview-head strong { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.clio-preview-token { padding: 1px 6px; border-radius: 999px; background: #986bff24; color: #8a5cff; font: 600 10.5px/1.5 system-ui, sans-serif; white-space: nowrap; }
+.clio-preview-live { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.clio-preview-live::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: #8a5cff; animation: clio-status-pulse 1.2s ease-in-out infinite; }
+.clio-preview-scene::after {
+  content: ''; position: absolute; inset: 0; z-index: 1; pointer-events: none;
+  background: radial-gradient(70px circle at var(--lens-x, -200px) var(--lens-y, -200px), #986bff26, #986bff0a 55%, transparent 75%);
+  opacity: var(--lens-on, 0); transition: opacity 240ms ease;
+}
+.clio-preview-scene.is-replay { animation: clio-preview-replay 280ms ease-out; }
+@keyframes clio-preview-replay { from { opacity: .35; } to { opacity: 1; } }
+.clio-preview-progress { height: 2px; margin-top: -4px; border-radius: 2px; background: color-mix(in srgb, var(--border) 70%, transparent); overflow: hidden; }
+.clio-preview-progress-bar { display: block; height: 100%; width: 0; border-radius: inherit; background: linear-gradient(90deg, #8a5cff, #38bdf8); }
+.clio-preview-cursor::before { width: 26px; }
+@media (prefers-reduced-motion: reduce) {
+  .clio-skill-preview, .clio-preview-scene.is-replay, .clio-preview-live::before { animation: none; }
+  .clio-preview-scene::after { display: none; }
+}

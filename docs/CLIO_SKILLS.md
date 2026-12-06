@@ -1,5 +1,7 @@
 # Clio Skill Engine
 
+> **Clio Lens** (클리오 렌즈) is the product name for the student-facing interactive code visualization system built on these skills: the ten student @ skills (주석, 하이라이트, 하이라이트+메모, 연결, 집중, 힌트, 체크리스트, 변수, 오류추적, 비교). Brand structure: ClassTime (platform) → Clio AI (learning and teaching assistant) → Clio Lens (interactive code visualization). Use "Clio Lens" in student UI and website copy that refers to these skills as a group.
+
 Clio uses progressive disclosure in the shared `core/ai` layer. Only metadata is sent at first. Skill instructions are trusted files bundled under `core/ai/skills/<id>/SKILL.md`; the application loads an exact allowlisted ID, not an arbitrary path or workspace file.
 
 - Editor agent: request `read_skill` with `data: {"name":"test-authoring"}` (encoded as a JSON string), then continue with the existing action loop. Discovery is separate from mutations and bounded to three rounds.
@@ -66,3 +68,8 @@ Code-to-code relation edges remain hidden until the destination highlight lands.
 
 ### Separate student and AI preview cursors
 The hover preview's neutral white student pointer clicks actual demo card controls (hint reveal, checklist checks and code-view buttons, trace next and code-view, compare code-view). Clio's purple pointer stays on its own motion track, then moves to the relevant code; checkbox toggling itself does not trigger AI navigation. Both pointers are simulated inside the inert popup; no real mouse events or student workspace edits are sent. Reduced motion renders the final state without pointers.
+
+### Inspection fixes (2026-12-07)
+- Compressed student tutor history labels earlier turns as `학생`/`Clio`, not `교사`/`AI`, so an old student message is never shown to the model as a teacher instruction. The teacher agent's labels are unchanged.
+- When every requested tool depends on host data that does not exist (`@오류추적` without in-range diagnostics, `@비교` without a bounded change in a complete visible file, or a masked selection), the tutor returns the fixed host notice without generation or review calls. If any other tool is also requested, the normal generation and independent review path still runs.
+- An unreadable review response (malformed JSON, missing fields or refusal) is re-requested once for the same candidate. If it is still unreadable, the tutor fails closed as before and publishes nothing.

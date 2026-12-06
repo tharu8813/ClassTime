@@ -50,7 +50,9 @@ function layout() {
     compact: true,
     onOpenSettings: () => openAppSettings({ role: 'teacher', focus: 'runtime' })
   });
-  const tabs = el('nav', 'mode-switch');
+  // The workspace/gradebook switch lives in the title bar as one segmented control, so the
+  // teacher frame does not spend a whole toolbar row on two buttons.
+  const tabs = el('nav', 'mode-switch teacher-mode-switch');
   tabs.setAttribute('aria-label', '교사 작업 전환');
   for (const [id, label] of Object.entries(MODE_LABELS)) {
     const tab = action(label, () => switchMode(id), `switch-tab ${mode === id ? 'active' : ''}`, MODE_ICONS[id]);
@@ -58,7 +60,9 @@ function layout() {
     if (id === 'gradebook') { gradebookTab = tab; updateGradebookTab(); }
     tabs.append(tab);
   }
-  ide.navigation.append(tabs);
+  const titleCenter = ide.titlebar?.querySelector?.('.ide-window-title');
+  if (titleCenter) ide.titlebar.insertBefore(tabs, titleCenter);
+  else ide.navigation.append(tabs);
   // AI 도우미: one floating window for the whole app; the title-bar button opens and closes it.
   if (assistant) ide.titleActions.prepend(assistant.launcher());
   if (mode === 'workspace') renderTeacherWorkspace(ide, monaco, javaLsp, csharpLsp);

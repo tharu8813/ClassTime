@@ -3,587 +3,680 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="ClassTime Editor 교사용 설명서. 워크스페이스와 수업 만들기, 코드·퀴즈·외부 IDE·DB 문제와 채점 테스트, 채점 정책, Clio AI, 배포, 성적 관리, 실행 환경까지 모든 기능을 설명합니다.">
-  <title>ClassTime Editor — 교사용 프로그램과 사용 설명서</title>
+  <meta name="description" content="ClassTime Editor 교사 가이드. 워크스페이스와 수업 만들기, 코드·퀴즈·외부 IDE·DB 문제와 채점 테스트, 채점 정책, Clio AI, 배포, 성적 관리, 실행 환경까지 실제 화면으로 설명합니다.">
+  <meta property="og:title" content="교사 가이드 | ClassTime Editor">
+  <meta property="og:image" content="https://tharu8813.github.io/ClassTime/assets/screenshots/teacher-tests.png">
+  <meta name="theme-color" content="#ffffff">
+  <title>교사 가이드 | ClassTime</title>
   <link rel="icon" href="../assets/classtime.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
-  <link rel="stylesheet" href="../assets/site.css">
-  <script src="../assets/guide.js" defer></script>
+  <link rel="stylesheet" href="../assets/ct.css">
+  <link rel="stylesheet" href="../assets/wiki.css">
+  <script>document.documentElement.classList.add('js')</script>
+  <script src="../assets/ct.js" defer></script>
+  <script src="../assets/wiki.js" defer></script>
 </head>
-<body class="teacher-page guide-page">
+<body class="wiki-body">
   <a class="skip-link" href="#main">본문 바로가기</a>
   <header class="site-header">
-    <div class="wrap header-inner">
-      <a class="brand" href="../"><img src="../assets/classtime.svg" width="33" height="33" alt="">ClassTime</a>
-      <nav aria-label="주 메뉴">
-        <a href="../">홈</a>
-        <a href="../student/">학생용</a>
-        <a href="./" aria-current="page">교사용</a>
-        <a href="../clio/">Clio AI</a>
-        <a href="../integrity/index.html">부정행위 방지</a>
-        <a class="button header-download" href="https://github.com/tharu8813/ClassTime/releases">다운로드</a>
+    <div class="wrap-wide header-inner">
+      <a class="brand" href="../"><img src="../assets/classtime.svg" width="30" height="30" alt="">ClassTime</a>
+      <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="main-nav" aria-label="메뉴 열기"><span></span></button>
+      <nav class="main-nav" id="main-nav" aria-label="주 메뉴">
+        <div class="nav-group">
+          <button type="button" aria-expanded="false">기술 소개</button>
+          <div class="nav-menu">
+            <a href="../clio/"><span class="ico ico-clio">✦</span><b>Clio AI</b><small>수업을 만들고, 스스로 풀게 돕는 AI</small></a>
+            <a href="../lens/"><span class="ico ico-lens">◎</span><b>Clio Lens</b><small>코드 위에 그려 주는 시각적 학습</small></a>
+            <a href="../integrity/"><span class="ico ico-shield">✓</span><b>부정행위 방지</b><small>제출 서명과 원본 기준 재채점</small></a>
+            <a href="../offline/"><span class="ico ico-file">⇄</span><b>오프라인 수업</b><small>파일 하나로 이어지는 수업</small></a>
+          </div>
+        </div>
+        <a href="../student/">학생 가이드</a>
+        <a href="./" aria-current="page">교사 가이드</a>
+        <a href="https://github.com/tharu8813/ClassTime">GitHub</a>
+        <a class="header-cta" href="https://github.com/tharu8813/ClassTime/releases/latest">다운로드</a>
       </nav>
     </div>
   </header>
-  <main id="main">
-    <section class="guide-hero" aria-labelledby="page-title">
-      <div class="wrap guide-hero-inner">
-        <div>
-          <p class="eyebrow"><span></span> CLASSTIME EDITOR · 교사용 설명서</p>
-          <h1 id="page-title">교사용 프로그램</h1>
-          <p class="hero-description">문제와 시작 코드, 채점 테스트를 한 수업으로 묶어 배포하세요. 학생들이 돌려준 제출 파일을 가져오면 원본 기준으로 다시 채점하고, 풀이 과정과 성적을 한곳에서 관리할 수 있습니다.</p>
-          <ul class="guide-stats" aria-label="교사용 프로그램 요약">
-            <li>Java · Python · C# · C · C++</li>
-            <li>코드 · 객관식 · 빈칸 · 단답형</li>
-            <li>Eclipse · Visual Studio 문제</li>
-            <li>SQL Server · MySQL 문제</li>
-          </ul>
-          <div class="hero-links">
-            <a class="button button-dark" href="#install">처음부터 따라 하기</a>
-            <a class="text-link" href="https://github.com/tharu8813/ClassTime/releases">Windows 다운로드</a>
+
+  <div class="wiki-shell">
+    <aside class="wiki-side" aria-label="교사 가이드 목차">
+      <div class="wiki-role"><a href="../student/">🎒 학생</a><a href="./" aria-current="page">🧑‍🏫 교사</a></div>
+      <div class="wiki-search"><input type="search" placeholder="가이드 검색" aria-label="교사 가이드 검색"><kbd>/</kbd></div>
+      <div class="wiki-results" aria-live="polite"></div>
+      <nav class="wiki-nav" aria-label="교사 가이드 문서"></nav>
+    </aside>
+
+    <main class="wiki-main" id="main">
+      <button class="wiki-menu-btn" type="button">☰ 가이드 목차</button>
+      <div class="wiki-crumbs"><a href="../">ClassTime</a><span><a href="./">교사 가이드</a></span><span data-crumb></span></div>
+
+      <!-- ═════════ 시작하기 ═════════ -->
+      <article class="wiki-page" id="start" data-group="시작하기" data-title="교사 가이드 홈">
+        <h1>ClassTime Editor 교사 가이드</h1>
+        <p class="summary">문제와 시작 코드, 채점 테스트를 한 수업으로 묶어 배포하고, 학생이 돌려준 제출 파일을 원본 기준으로 다시 채점합니다. Java · Python · C# · C · C++, 코드·객관식·빈칸·단답형, Eclipse·Visual Studio·DB 문제를 지원합니다.</p>
+
+        <h2>첫 수업을 배포하기까지</h2>
+        <p>실제 화면이 자동으로 넘어가며 순서를 보여 줍니다. 노란 상자가 그 단계에서 누를 곳이에요.</p>
+        <div class="tour" data-duration="5200" aria-label="교사 수업 흐름 둘러보기">
+          <div class="tour-stage">
+            <div class="tour-slide" data-title="워크스페이스 만들기" data-desc="<strong>새 워크스페이스</strong>로 교사 원본 <code>.classworkspace</code>를 만듭니다." data-cursor="60.6,59">
+              <img src="../assets/screenshots/teacher-home.png" width="1440" height="900" alt="교사용 첫 화면">
+              <span class="hl" style="--x:56%;--y:57.3%;--w:9.3%;--h:3.6%"></span>
+              <span class="hl c-blue" style="--x:65.7%;--y:57.3%;--w:10%;--h:3.6%"></span>
+            </div>
+            <div class="tour-slide" data-title="수업과 문제 추가" data-desc="탐색기에서 <strong>수업 추가</strong>, <strong>문제 추가</strong>를 누르고 문제를 작성합니다." data-cursor="22,28">
+              <img src="../assets/screenshots/teacher-problem.png" width="1440" height="900" alt="문제 작성 화면" loading="lazy">
+              <span class="hl" style="--x:12.6%;--y:12.6%;--w:18.4%;--h:3.6%"></span>
+              <span class="hl c-blue" style="--x:13.2%;--y:26.2%;--w:17.2%;--h:3.3%"></span>
+              <span class="hl c-mint" style="--x:33.8%;--y:30.2%;--w:63.5%;--h:12.4%"></span>
+            </div>
+            <div class="tour-slide" data-title="시작 코드 준비" data-desc="학생이 받을 코드를 쓰고 <kbd>F5</kbd>로 실행해 확인합니다." data-cursor="43.5,26.5">
+              <img src="../assets/screenshots/teacher-code.png" width="1440" height="900" alt="시작 코드 탭" loading="lazy">
+              <span class="hl" style="--x:40.3%;--y:24.6%;--w:6.9%;--h:3.4%"></span>
+              <span class="hl c-blue" style="--x:40.6%;--y:48.8%;--w:13.8%;--h:2.6%"></span>
+            </div>
+            <div class="tour-slide" data-title="채점 테스트 만들기" data-desc="입력을 적고 <strong>지금 코드로 실행해 예상 출력 채우기</strong>를 누르면 빠릅니다." data-cursor="42,65.7">
+              <img src="../assets/screenshots/teacher-tests.png" width="1440" height="900" alt="채점 테스트 탭" loading="lazy">
+              <span class="hl" style="--x:33.8%;--y:41.2%;--w:9.2%;--h:3.6%"></span>
+              <span class="hl c-blue" style="--x:34.9%;--y:51.4%;--w:61.3%;--h:11.7%"></span>
+              <span class="hl c-mint" style="--x:35.3%;--y:64.4%;--w:15.8%;--h:2.6%"></span>
+            </div>
+            <div class="tour-slide" data-title="학생 화면 미리보기" data-desc="학생이 볼 화면으로 직접 풀고 정답 확인까지 해 봅니다." data-cursor="45.5,13">
+              <img src="../assets/screenshots/teacher-preview.png" width="1440" height="900" alt="학생 화면 미리보기" loading="lazy">
+              <span class="hl" style="--x:7%;--y:.7%;--w:4%;--h:2.4%"></span>
+              <span class="hl c-blue" style="--x:39.7%;--y:11.4%;--w:11.9%;--h:3.4%"></span>
+            </div>
+            <div class="tour-slide" data-title="학생용 수업 배포" data-desc="<strong>학생용 수업 배포</strong>로 <code>.classtime</code> 파일을 저장해 나눠 줍니다." data-cursor="94,12.4">
+              <img src="../assets/screenshots/teacher-problem.png" width="1440" height="900" alt="학생용 수업 배포 버튼" loading="lazy">
+              <span class="hl" style="--x:89.1%;--y:10.8%;--w:9.5%;--h:3.3%"></span>
+            </div>
+            <div class="tour-slide" data-title="제출 가져오기 · 공식 채점" data-desc="<strong>성적 관리</strong>에서 <code>.classresult</code>를 가져오면 원본 기준으로 재채점됩니다." data-cursor="70.7,19">
+              <img src="../assets/screenshots/teacher-gradebook.png" width="1440" height="900" alt="성적 관리 대시보드" loading="lazy">
+              <span class="hl" style="--x:63.5%;--y:17.2%;--w:14.5%;--h:3.3%"></span>
+              <span class="hl c-mint" style="--x:54%;--y:48.6%;--w:4.4%;--h:2.8%"></span>
+            </div>
           </div>
+          <div class="tour-bar"><span class="tour-step-no"></span><div class="tour-text"><b></b><span></span></div><button class="tour-btn" type="button" data-tour="prev" aria-label="이전 단계">←</button><button class="tour-btn" type="button" data-tour="play" aria-label="일시 정지">❚❚</button><button class="tour-btn" type="button" data-tour="next" aria-label="다음 단계">→</button></div>
+          <div class="tour-dots"></div>
         </div>
-        <figure>
-          <img src="../assets/screenshots/teacher-tests.png" width="1440" height="900" alt="ClassTime Editor에서 두 수의 합 문제의 채점 테스트를 설정하는 화면">
-          <figcaption>ClassTime Editor의 채점 테스트 편집 화면</figcaption>
-        </figure>
-      </div>
-    </section>
 
-    <section class="wrap guide-quick" aria-labelledby="quick-title">
-      <h2 id="quick-title">무엇을 하려고 하나요?</h2>
-      <div class="quick-grid">
-        <a class="quick-card" href="#workspace"><b><span>1</span>첫 수업 만들기</b><small>워크스페이스를 만들고 수업과 문제를 추가합니다.</small></a>
-        <a class="quick-card" href="#tests"><b><span>✓</span>자동 채점 설정</b><small>콘솔·메서드·JUnit·unittest 테스트와 배점을 정합니다.</small></a>
-        <a class="quick-card" href="#policy"><b><span>⚙</span>확인 횟수·피드백 정하기</b><small>정답 확인 횟수, 공개 범위, 출력 비교 방식을 조절합니다.</small></a>
-        <a class="quick-card" href="#ai"><b><span>✦</span>Clio AI로 문제 만들기</b><small>설명 다듬기, 테스트·힌트 생성, 학생 AI 허용을 설정합니다.</small></a>
-        <a class="quick-card" href="#publish"><b><span>⇪</span>학생에게 배포</b><small>미리보기로 확인하고 <code>.classtime</code> 파일로 내보냅니다.</small></a>
-        <a class="quick-card" href="#gradebook"><b><span>▤</span>채점과 성적표</b><small>제출을 가져와 재채점하고 CSV 성적표를 저장합니다.</small></a>
-        <a class="quick-card" href="#review"><b><span>⇄</span>풀이 과정 살펴보기</b><small>제출 코드, 확인 기록, 제출 간 코드 차이를 비교합니다.</small></a>
-        <a class="quick-card" href="#external"><b><span>▣</span>대회형 문제</b><small>Eclipse·Visual Studio 프로젝트, 화면 테스트, DB 문제를 만듭니다.</small></a>
-      </div>
-    </section>
-
-    <div class="wrap guide-layout">
-      <nav class="guide-toc" aria-label="교사용 설명서 목차">
-        <p>설명서 목차</p>
-        <p class="toc-group">시작하기</p>
-        <ol class="toc-list">
-          <li><a href="#install">1. 설치와 첫 실행</a></li>
-          <li><a href="#layout">2. 화면 구성</a></li>
-        </ol>
-        <p class="toc-group">수업 만들기</p>
-        <ol class="toc-list">
-          <li><a href="#workspace">3. 워크스페이스와 수업</a></li>
-          <li><a href="#problem">4. 문제 만들기</a></li>
-          <li><a href="#source">5. 시작 코드와 파일</a></li>
-          <li><a href="#tests">6. 채점 테스트</a></li>
-          <li><a href="#quiz">7. 객관식·빈칸·단답형</a></li>
-          <li><a href="#policy">8. 채점·실행 정책</a></li>
-          <li><a href="#ai">9. Clio AI</a></li>
-        </ol>
-        <p class="toc-group">대회형 문제</p>
-        <ol class="toc-list">
-          <li><a href="#external">10. 외부 IDE 문제</a></li>
-          <li><a href="#database">11. DB 문제</a></li>
-        </ol>
-        <p class="toc-group">배포와 채점</p>
-        <ol class="toc-list">
-          <li><a href="#publish">12. 미리보기와 배포</a></li>
-          <li><a href="#grade">13. 제출 가져오기·재채점</a></li>
-          <li><a href="#gradebook">14. 성적 관리 화면</a></li>
-          <li><a href="#review">15. 과제 확인과 코드 비교</a></li>
-          <li><a href="#students">16. 학생 관리</a></li>
-        </ol>
-        <p class="toc-group">관리와 설정</p>
-        <ol class="toc-list">
-          <li><a href="#files">17. 파일·저장 이력·백업</a></li>
-          <li><a href="#runtime">18. 실행 환경과 .ctpack</a></li>
-          <li><a href="#settings">19. 앱 설정과 단축키</a></li>
-          <li><a href="#help">20. 문제 해결</a></li>
-        </ol>
-      </nav>
-
-      <article aria-label="교사용 사용 설명서">
-        <p class="part-title">시작하기</p>
-
-        <section class="manual-section" id="install">
-          <h2>1. 설치와 첫 실행</h2>
-          <ol>
-            <li><a href="https://github.com/tharu8813/ClassTime/releases">GitHub Releases</a>에서 <code>ClassTime-Teacher-…-x64-Setup.exe</code>를 받아 설치합니다. 대상 환경은 Windows 11 x64입니다.</li>
-            <li><strong>ClassTime Editor</strong>를 엽니다. 시작 마법사에서 화면 구성을 확인하고 테마, 코드 글꼴 크기, 앱 시작 화면을 고른 뒤 <strong>설정 저장 및 시작</strong>을 누릅니다.</li>
-            <li>Java 실행 환경은 설치 파일에 포함되어 있습니다. Python·C#·C·C++로 수업한다면 <a href="#runtime">실행 환경</a>을 먼저 준비하세요.</li>
-          </ol>
-          <div class="callout good"><strong class="callout-title">학생 PC도 같은 실행 환경이 필요합니다</strong><span>교사 PC에서 문제를 만들 때 쓴 언어의 실행 환경이 학생 PC에도 있어야 학생이 실행·정답 확인을 할 수 있습니다. 인터넷이 없는 컴퓨터실이라면 <a href="#runtime"><code>.ctpack</code> 실행 환경 팩</a>을 만들어 USB로 나눠 주세요.</span></div>
-          <p>시작 마법사는 <span class="ui-path">앱 설정 → 일반 → 시작 마법사 다시 열기</span>에서 언제든 다시 볼 수 있습니다. 새 버전이 나오면 앱이 설치 파일을 백그라운드에서 받아 두고 상단에 <strong>업데이트</strong> 버튼을 띄웁니다. 누르면 작업을 저장한 뒤 설치 프로그램이 실행됩니다.</p>
-        </section>
-
-        <section class="manual-section" id="layout">
-          <h2>2. 화면 구성</h2>
-          <p class="lead">ClassTime Editor는 코드 편집기와 비슷한 구조입니다. 위쪽에는 메뉴와 주요 버튼, 왼쪽에는 탐색기, 가운데에는 편집 영역, 아래에는 콘솔과 테스트 결과 패널이 있습니다.</p>
-          <ul class="feature-list">
-            <li><b>상단 탭</b><span><strong>워크스페이스</strong>(문제 편집)와 <strong>성적 관리</strong>(제출·성적)를 오갑니다.</span></li>
-            <li><b>탐색기</b><span>수업과 문제 목록입니다. 수업·문제 추가, 순서 이동, 복제, 삭제를 여기서 합니다.</span></li>
-            <li><b>편집 영역 탭</b><span><strong>문제 작성</strong> · <strong>시작 코드</strong> · <strong>채점 테스트</strong>(퀴즈는 <strong>정답 설정</strong>)로 나뉩니다.</span></li>
-            <li><b>하단 패널</b><span>코드를 실행한 <strong>콘솔</strong>과 교사 채점 결과인 <strong>테스트 결과</strong>를 보여 줍니다.</span></li>
-            <li><b>활동 표시줄</b><span>탐색기, 워크스페이스 설정, 저장 이력, 실행 환경 팩 같은 사이드 뷰를 엽니다.</span></li>
-            <li><b>상태 표시줄</b><span>워크스페이스 이름, 현재 저장본 번호, 수업·문제 수, 저장 상태를 표시합니다.</span></li>
-          </ul>
-          <h3>메뉴로 할 수 있는 일</h3>
-          <div class="ref-wrap"><table class="ref">
-            <thead><tr><th>메뉴</th><th>항목</th></tr></thead>
-            <tbody>
-              <tr><td>파일</td><td class="wrap-ok">새 워크스페이스 · 워크스페이스 열기 · 지금 저장(<kbd>Ctrl</kbd>+<kbd>S</kbd>) · 별도 폴더에 백업 · 기존 수업 이관 · 저장 이력 · 복원</td></tr>
-              <tr><td>실행</td><td class="wrap-ok">코드 실행(<kbd>F5</kbd>) · 교사 테스트로 채점(<kbd>Ctrl</kbd>+<kbd>Enter</kbd>) · 실행 중지(<kbd>Shift</kbd>+<kbd>F5</kbd>) · 실행 환경 관리</td></tr>
-              <tr><td>보기</td><td class="wrap-ok">탐색기 표시/숨기기(<kbd>Ctrl</kbd>+<kbd>B</kbd>) · 패널 표시/숨기기(<kbd>Ctrl</kbd>+<kbd>J</kbd>) · 명령 팔레트(<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>) · 패널 좌우 이동 · 문제 작성/시작 코드/채점 테스트/콘솔로 바로 이동 · 실행 환경 팩</td></tr>
-            </tbody>
-          </table></div>
-          <p class="tip"><strong>명령 팔레트</strong>(<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>)에서 명령 이름을 입력하면 메뉴를 찾지 않고 바로 실행할 수 있습니다. 사이드 패널은 왼쪽·오른쪽 어디에나 붙일 수 있고, 너비와 하단 패널 높이도 드래그로 조절됩니다.</p>
-        </section>
-
-        <p class="part-title">수업 만들기</p>
-
-        <section class="manual-section" id="workspace">
-          <h2>3. 워크스페이스와 수업</h2>
-          <p class="lead">교사 원본 파일 하나(<code>.classworkspace</code>)를 <strong>워크스페이스</strong>라고 부릅니다. 워크스페이스 안에 여러 <strong>수업</strong>이 있고, 수업 안에 여러 <strong>문제</strong>가 들어갑니다.</p>
-          <ul class="flow" aria-label="구조"><li>워크스페이스 (.classworkspace)</li><li>수업 (예: 1교시 · 표준 입출력)</li><li>문제 (예: 두 수의 합)</li></ul>
-          <h3>워크스페이스 만들기와 열기</h3>
-          <ol>
-            <li>첫 화면의 <strong>새 워크스페이스</strong>를 눌러 저장 위치와 파일 이름을 정합니다. 기존 원본은 <strong>워크스페이스 열기</strong> 또는 <strong>최근 워크스페이스</strong> 목록에서 엽니다.</li>
-            <li>활동 표시줄의 <strong>워크스페이스 설정</strong>에서 이름과 <strong>워크스페이스 기본 채점 정책</strong>을 정합니다. 이 값은 모든 수업과 문제의 기본값이 됩니다.</li>
-          </ol>
-          <figure>
-            <a class="screen-link" href="../assets/screenshots/teacher-home.png"><img src="../assets/screenshots/teacher-home.png" width="1440" height="900" loading="lazy" alt="ClassTime Editor 첫 화면의 새 워크스페이스와 워크스페이스 열기 버튼"></a>
-            <figcaption>교사 원본을 새로 만들거나 기존 원본을 여는 화면입니다. 화면을 클릭하면 원본 크기로 볼 수 있습니다.</figcaption>
-          </figure>
-          <h3>수업 추가와 정리</h3>
-          <ul>
-            <li>탐색기의 <strong>수업 추가</strong>로 수업을 만듭니다(예: ‘3교시 · 배열’). 학생 화면의 수업 목록에 이 이름이 그대로 표시됩니다.</li>
-            <li>수업 메뉴에서 <strong>이름 변경</strong>, <strong>수업 복제</strong>, <strong>수업 삭제</strong>, <strong>위로/아래로 이동</strong>을 할 수 있습니다. 지난 학기 수업을 복제해 고쳐 쓰면 편합니다.</li>
-            <li><strong>수업 설정</strong>에서 그 수업에만 적용할 <a href="#policy">채점 정책</a>과 <strong>문제 진행 방식</strong>을 정합니다.</li>
-          </ul>
-          <h3>문제 진행 방식: 자유형과 순차형</h3>
-          <div class="ref-wrap"><table class="ref">
-            <thead><tr><th>방식</th><th>학생 화면에서 일어나는 일</th><th>이럴 때 추천</th></tr></thead>
-            <tbody>
-              <tr><td>자유형 (기본)</td><td class="wrap-ok">학생이 수업의 문제를 원하는 순서대로 풉니다.</td><td class="wrap-ok">과제·복습, 난이도가 섞인 문제 모음</td></tr>
-              <tr><td>순차형</td><td class="wrap-ok">앞 문제를 통과해야 다음 문제가 열립니다. 아직 못 여는 문제는 <strong>잠김</strong>으로 보입니다.</td><td class="wrap-ok">단계별 실습, 앞 개념이 뒤 문제의 전제일 때</td></tr>
-            </tbody>
-          </table></div>
-          <p>수업에서 <strong>워크스페이스와 같게</strong>를 고르면 워크스페이스 설정을 따르며, 나중에 워크스페이스 값을 바꾸면 수업도 함께 바뀝니다.</p>
-        </section>
-
-        <section class="manual-section" id="problem">
-          <h2>4. 문제 만들기</h2>
-          <p class="lead">수업 옆 <strong>문제 추가</strong>를 누르면 문제 형식과 언어를 고르는 창이 열립니다.</p>
-          <h3>문제 형식과 언어</h3>
-          <div class="ref-wrap"><table class="ref">
-            <thead><tr><th>형식</th><th>설명</th><th>채점 방식</th></tr></thead>
-            <tbody>
-              <tr><td>코드 작성</td><td class="wrap-ok">시작 코드를 고쳐 프로그램을 완성합니다.</td><td class="wrap-ok"><a href="#tests">채점 테스트</a>로 실행해 확인</td></tr>
-              <tr><td>객관식</td><td class="wrap-ok">보기 중 정답을 고릅니다. 복수 정답도 가능합니다.</td><td class="wrap-ok">실행 없이 <a href="#quiz">정답 설정</a>과 비교</td></tr>
-              <tr><td>빈칸 채우기</td><td class="wrap-ok">코드나 문장 속 빈칸에 답을 입력합니다.</td><td class="wrap-ok">빈칸별 비교, 부분 점수 가능</td></tr>
-              <tr><td>단답형</td><td class="wrap-ok">짧은 답을 입력합니다.</td><td class="wrap-ok">정답과 비교</td></tr>
-            </tbody>
-          </table></div>
-          <div class="ref-wrap"><table class="ref">
-            <thead><tr><th>언어 (코드 작성)</th><th>쓸 수 있는 테스트</th></tr></thead>
-            <tbody>
-              <tr><td>Java</td><td>콘솔 · 메서드 · JUnit 테스트</td></tr>
-              <tr><td>Python</td><td>콘솔 · 함수 · unittest 테스트</td></tr>
-              <tr><td>C#</td><td>콘솔 · 메서드 테스트</td></tr>
-              <tr><td>C</td><td>콘솔 테스트 (GCC)</td></tr>
-              <tr><td>C++</td><td>콘솔 테스트 (G++)</td></tr>
-            </tbody>
-          </table></div>
-          <h3>문제 작성 탭</h3>
-          <ul>
-            <li><strong>기본 정보</strong>: 문제 이름, <strong>난이도</strong>(기초·중급·고급), <strong>문제 배점</strong>, <strong>학습 목표</strong>를 적습니다. 학습 목표는 학생 화면 문제 설명 위에 강조되어 표시됩니다.</li>
-            <li><strong>문제 설명 (Markdown)</strong>: <strong>코드</strong>와 <strong>미리보기</strong> 탭으로 작성 결과를 확인합니다. 편집 바에서 실행 취소·다시 실행, 글자 서식, 제목·목록·인용·구분선, 링크, 글자 색을 넣을 수 있습니다. 코드 블록은 아이콘을 눌러 언어를 고릅니다. <code>## 제목</code> 같은 Markdown 문법도 직접 쓸 수 있습니다.</li>
-            <li><strong>예제 입출력</strong>: <strong>예제 추가</strong>로 예제 입력과 예제 출력을 넣으면 문제 설명 아래에 예시로 보여 줍니다. 예제는 채점에 쓰이지 않습니다.</li>
-            <li><strong>힌트와 메모</strong>: <strong>학생 힌트</strong>는 학생이 <strong>힌트 보기</strong>를 눌렀을 때 보입니다. <strong>교사 전용 메모</strong>는 학생용 수업 파일에 들어가지 않습니다.</li>
-          </ul>
-          <figure>
-            <a class="screen-link" href="../assets/screenshots/teacher-problem.png"><img src="../assets/screenshots/teacher-problem.png" width="1440" height="900" loading="lazy" alt="두 수의 합 문제의 이름, 설명, 입출력 예제를 편집하는 교사용 화면"></a>
-            <figcaption>문제의 기본 정보와 설명을 작성하는 화면입니다.</figcaption>
-          </figure>
-          <p>탐색기의 문제 메뉴에서 <strong>복제</strong>, <strong>위로/아래로 이동</strong>, <strong>문제 삭제</strong>를 할 수 있습니다. 비슷한 문제를 여러 개 만들 때는 복제한 뒤 테스트만 바꾸면 빠릅니다.</p>
-        </section>
-
-        <section class="manual-section" id="source">
-          <h2>5. 시작 코드와 소스 파일</h2>
-          <p class="lead"><strong>시작 코드</strong> 탭에서 학생이 처음 받을 파일을 준비합니다. 정답 코드를 작성해 실행해 보고, 배포 전에 학생에게 남길 부분만 지우는 방식이 편합니다.</p>
-          <ul>
-            <li><strong>파일 추가</strong>로 여러 파일을 만들 수 있습니다. 상대 경로와 파일명을 함께 입력하면 폴더 구조도 만들어집니다(예: <code>model/Student.java</code>). 파일 이름 변경과 삭제는 프로젝트 탐색기에서 관리합니다.</li>
-            <li>파일마다 <strong>읽기 전용 설정</strong>을 하면 학생이 고칠 수 없습니다. 제공용 클래스나 입력 데이터 파일처럼 바뀌면 안 되는 파일에 쓰세요. 기본값은 <strong>학생 수정 가능</strong>입니다.</li>
-            <li>Java 문제에서는 <strong>JAR 연결</strong>로 외부 라이브러리를, <strong>JUnit JAR 연결</strong>로 JUnit을 추가할 수 있습니다.</li>
-            <li><kbd>F5</kbd>(<strong>코드 실행</strong>)로 지금 코드를 실행하고 하단 <strong>콘솔</strong>에서 입력·출력을 확인합니다. <kbd>Shift</kbd>+<kbd>F5</kbd>로 중지합니다.</li>
-          </ul>
-          <figure>
-            <a class="screen-link" href="../assets/screenshots/teacher-code.png"><img src="../assets/screenshots/teacher-code.png" width="1440" height="900" loading="lazy" alt="시작 코드 탭에서 Main.java를 편집하는 화면"></a>
-            <figcaption>시작 코드 탭에서 학생에게 제공할 <code>Main.java</code>를 편집합니다.</figcaption>
-          </figure>
-          <p class="tip">Java 실행 클래스는 기본적으로 <code>Main</code>입니다. 다른 클래스에서 시작해야 한다면 <a href="#policy">채점·실행 정책</a>의 <strong>Java 실행 클래스</strong>를 바꾸세요.</p>
-        
-          <h3>프로젝트 탐색기에서 관리하는 파일 권한</h3>
-          <p>폴더와 파일을 탐색기에서 관리하고, 파일별 학생 수정·이름 변경·삭제 허용 여부를 설정합니다. 문제마다 학생 파일 추가와 폴더(Java 패키지) 추가를 따로 허용할 수 있으며 기본값은 둘 다 꺼짐입니다. 이 설정은 내장 프로젝트 기준입니다. 외부 IDE는 별도 동기화 규칙을 따릅니다.</p>
-          <p>GUI 클래스는 필수 컨트롤(컴포넌트)의 이름을 지정할 수 있습니다. 채점 시 필요한 구조가 없으면 환경·구조 오류로 안내하며 일반 오답과 구분합니다.</p>
-        </section>
-
-        <section class="manual-section" id="tests">
-          <h2>6. 채점 테스트</h2>
-          <p class="lead">채점 테스트는 학생이 <strong>정답 확인</strong>으로 돌려 보고, 제출물의 <strong>공식 채점</strong>에도 그대로 쓰이는 테스트입니다. 자동 채점 문제는 테스트가 필요합니다. 테스트 없이 배포하는 설정을 선택한 경우에는 추후 채점 방식과 경고를 확인하세요.</p>
-          <h3>테스트 종류</h3>
-          <div class="ref-wrap"><table class="ref">
-            <thead><tr><th>테스트</th><th>입력하는 내용</th><th>이럴 때</th></tr></thead>
-            <tbody>
-              <tr><td>콘솔 테스트</td><td class="wrap-ok">표준 입력, 예상 출력</td><td class="wrap-ok">입력을 받아 결과를 출력하는 일반적인 문제</td></tr>
-              <tr><td>메서드 테스트 (Java·C#)<br>함수 테스트 (Python)</td><td class="wrap-ok">대상 클래스(Python은 대상 모듈), 메서드/함수 이름, <strong>static 메서드</strong> 여부, 인수(JSON 배열), 기대 반환값(JSON), 기대 예외 클래스(선택)</td><td class="wrap-ok">특정 메서드를 구현하게 하는 문제, 예외 처리를 검사할 때</td></tr>
-              <tr><td>JUnit 테스트 (Java)</td><td class="wrap-ok">테스트 클래스 코드 (<code>MainTest</code> 틀이 자동으로 들어감)</td><td class="wrap-ok">생성자·객체 상태·여러 메서드를 한꺼번에 검사할 때</td></tr>
-              <tr><td>unittest 테스트 (Python)</td><td class="wrap-ok">unittest 테스트 코드</td><td class="wrap-ok">Python에서 여러 조건을 코드로 검사할 때</td></tr>
-            </tbody>
-          </table></div>
-          <p>예: 메서드 테스트로 <code>Calculator.add</code>를 검사하려면 인수에 <code>[3, 5]</code>, 기대 반환값에 <code>8</code>을 넣습니다. 0으로 나누면 예외가 나야 한다면 기대 예외 클래스에 <code>ArithmeticException</code>을 적습니다.</p>
-          <h3>콘솔 테스트를 빠르게 만드는 법</h3>
-          <ol>
-            <li>시작 코드 탭에 정답 코드를 작성합니다.</li>
-            <li><strong>채점 테스트 → 콘솔 테스트 추가</strong>로 테스트를 만들고 표준 입력만 적습니다.</li>
-            <li><strong>지금 코드로 실행해 예상 출력 채우기</strong>를 누르면 정답 코드의 실행 결과가 예상 출력에 들어갑니다. 이미 값이 있으면 <strong>예상 출력 바꾸기</strong>로 확인한 뒤 바꿉니다.</li>
-            <li>경계값(0, 음수, 큰 수, 빈 입력)을 넣은 테스트를 몇 개 더 만듭니다.</li>
-          </ol>
-          <figure>
-            <a class="screen-link" href="../assets/screenshots/teacher-tests.png"><img src="../assets/screenshots/teacher-tests.png" width="1440" height="900" loading="lazy" alt="채점 테스트 탭의 입력, 예상 출력, 배점, 필수 테스트 필드"></a>
-            <figcaption>채점 테스트 탭에서 어떤 입력에 어떤 출력이 나와야 하는지 지정합니다.</figcaption>
-          </figure>
-          <h3>배점과 필수 테스트</h3>
-          <ul>
-            <li>테스트마다 <strong>배점</strong>을 정합니다. 화면 위에 <strong>테스트 배점 합계</strong>가 표시됩니다.</li>
-            <li><strong>필수</strong>로 지정한 테스트를 하나라도 통과하지 못하면, 다른 테스트 점수와 상관없이 그 문제는 통과로 인정되지 않습니다.</li>
-            <li>테스트 메뉴에서 <strong>테스트 복제</strong>, <strong>위로/아래로 이동</strong>, <strong>테스트 삭제</strong>를 할 수 있고, <strong>모두 접기/펼치기</strong>로 긴 목록을 정리합니다.</li>
-          </ul>
-          <h3>교사 테스트로 채점</h3>
-          <p><kbd>Ctrl</kbd>+<kbd>Enter</kbd>(<span class="ui-path">실행 → 교사 테스트로 채점</span>)를 누르면 지금 시작 코드로 모든 테스트를 돌려 하단 <strong>테스트 결과</strong>에 보여 줍니다. 정답 코드로 전부 통과하는지, 시작 코드로는 통과하지 않는지 확인해 두면 테스트 실수를 막을 수 있습니다.</p>
-          <div class="callout"><strong class="callout-title">공개 테스트와 교사 전용 테스트</strong><span>공개 테스트는 학생 정답 확인에 사용됩니다. 비공개 테스트는 교사 원본에서 공식 평가할 때만 사용하도록 구분할 수 있습니다. 학습·과제·평가 모드, 피드백 공개 범위와 추후 채점 옵션을 함께 확인하세요.</span></div>
-        
-          <h3>학습 목적에 맞는 평가</h3>
-          <p>학습·과제·평가 모드를 선택하고 공개·비공개 테스트, 교사 완성 코드 검증, 추후 채점 옵션을 확인합니다. 평가 모드에서는 교사 본인 확인을 선택적으로 사용할 수 있습니다. GUI 화면 테스트와 DB 결과 테스트도 문제 유형에 맞게 구성합니다.</p>
-        </section>
-
-        <section class="manual-section" id="quiz">
-          <h2>7. 객관식·빈칸·단답형 문제</h2>
-          <p class="lead">퀴즈 형식 문제는 코드를 실행하지 않습니다. 편집 영역의 <strong>정답 설정</strong> 탭에서 문항과 정답을 정합니다.</p>
-          <ul>
-            <li><strong>객관식</strong>: 보기를 추가하고 정답 보기를 체크합니다. 정답을 여러 개 고를 수도 있습니다.</li>
-            <li><strong>빈칸 채우기</strong>: 코드나 문장에 빈칸을 만들고 빈칸별 정답을 적습니다. 빈칸이 여러 개면 <strong>부분 점수</strong>를 허용해 맞힌 빈칸만큼 점수를 줄 수 있습니다.</li>
-            <li><strong>단답형</strong>: 짧은 정답을 적습니다.</li>
-          </ul>
-          <p><strong>정답 설정</strong> 탭의 미리 보기에서 학생처럼 답을 넣어 채점이 맞게 되는지 시험할 수 있습니다.</p>
-          <div class="callout good"><strong class="callout-title">퀴즈 정답은 평가 방식에 따라 분리됩니다</strong><span>학습용 즉시 채점에는 정답 원문 대신 비교용 해시가 사용됩니다. 교사 전용 평가 정답은 원본에 남겨 공식 채점할 수 있습니다. 해시는 정답의 완전한 비밀성을 보장하지 않습니다.</span></div>
-        </section>
-
-        <section class="manual-section" id="policy">
-          <h2>8. 채점·실행 정책</h2>
-          <p class="lead">정답 확인 횟수, 결과를 얼마나 보여 줄지, 출력을 얼마나 엄격하게 비교할지를 정합니다. 정책은 <strong>워크스페이스 → 수업 → 문제</strong> 순서로 상속되며, 아래 단계에서 정한 값이 우선합니다. 비워 둔 항목은 <strong>상속</strong>으로 표시됩니다.</p>
-          <p>정답 확인 횟수, 부분 점수 등 자주 쓰는 설정은 바로 표시됩니다. 채점 시간, 실행 CPU 시간, 메모리 제한, 출력 비교 및 Java 실행 환경은 <strong>고급 설정</strong>을 펼쳐 변경할 수 있습니다. 워크스페이스·수업·문제에서 동일하게 사용할 수 있습니다.</p>
-          <div class="ref-wrap"><table class="ref">
-            <thead><tr><th>항목</th><th>기본값</th><th>설명</th></tr></thead>
-            <tbody>
-              <tr><td>정답 확인 횟수</td><td>3</td><td class="wrap-ok">학생이 기록에 반영되는 정답 확인을 할 수 있는 횟수입니다.</td></tr>
-              <tr><td>확인 소진 후</td><td>계속 연습</td><td class="wrap-ok"><strong>계속 연습</strong>: 기록에 남지 않는 연습 확인을 계속할 수 있습니다. <strong>자동 이동</strong>: 다음 문제로 넘어갑니다. <strong>수동 이동</strong>: 학생이 직접 다음 문제로 이동합니다.</td></tr>
-              <tr><td>소진 시 다음 문제 해제</td><td>유지</td><td class="wrap-ok">순차형 수업에서 확인 횟수를 다 쓰면 통과하지 못했어도 다음 문제를 열지 정합니다.</td></tr>
-              <tr><td>피드백 공개</td><td>기본</td><td class="wrap-ok"><strong>최소</strong>: 컴파일 결과만, 점수 비공개. <strong>기본</strong>: 점수와 컴파일 오류. <strong>상세</strong>: 테스트별 통과·실패까지. <strong>전체</strong>: 예상 출력과 실제 출력까지 모두 공개.</td></tr>
-              <tr><td>출력 비교</td><td>엄격 비교</td><td class="wrap-ok"><strong>엄격 비교</strong>: 글자 하나까지 같아야 합니다. <strong>줄 끝 공백 무시</strong>: 각 줄 끝 공백 차이는 봐줍니다. <strong>공백 구분 무시</strong>: 공백·줄바꿈 차이를 무시합니다.</td></tr>
-              <tr><td>부분 점수</td><td>허용 안 함</td><td class="wrap-ok">허용하면 통과한 테스트(빈칸)의 배점만큼 점수를 줍니다.</td></tr>
-              <tr><td>통과 기준 (%)</td><td>100</td><td class="wrap-ok">만점 대비 몇 %를 받아야 문제를 통과로 볼지 정합니다.</td></tr>
-              <tr><td>채점 시간 제한 (ms)</td><td>5000</td><td class="wrap-ok">테스트 하나가 이 시간 안에 끝나지 않으면 시간 제한 초과로 처리합니다.</td></tr>
-              <tr><td>[실행] CPU 시간 제한 (초)</td><td>10</td><td class="wrap-ok">학생이 <strong>실행</strong>으로 시작한 프로그램의 CPU 사용 시간 제한입니다. 입력을 기다리는 시간은 빠집니다.</td></tr>
-              <tr><td>메모리 제한 (MB)</td><td>128</td><td class="wrap-ok">프로그램이 쓸 수 있는 메모리 한도입니다.</td></tr>
-              <tr><td>Java 소스 버전</td><td>프로그램 기본값</td><td class="wrap-ok">Java 문제에서 컴파일할 소스 버전입니다.</td></tr>
-              <tr><td>Java 실행 클래스</td><td>Main</td><td class="wrap-ok">프로그램을 시작할 클래스 이름입니다.</td></tr>
-            </tbody>
-          </table></div>
-          <p class="tip">퀴즈 형식 문제에서는 실행과 관련된 항목(시간·메모리 제한, 출력 비교)이 보이지 않습니다. 수업 하나를 시험처럼 운영하려면 그 수업의 <strong>수업 설정</strong>에서 확인 횟수를 1로, 피드백을 <strong>최소</strong>로 바꾸는 식으로 활용하세요.</p>
-        </section>
-
-        <section class="manual-section" id="ai">
-          <h2>9. Clio AI <span class="sec-tag">온라인 · 로컬</span></h2>
-          <p class="lead">Clio AI는 교사가 만든 수업과 문제를 바탕으로 작성 작업을 돕습니다. 코드 실행과 채점은 Clio AI와 상관없이 계속 오프라인으로 동작합니다. <a href="../clio/">Clio AI 소개와 연결 서비스 보기</a></p>
-          <h3>계정 연결</h3>
-          <ol>
-            <li><span class="ui-path">앱 설정 → 클리오 AI</span>를 엽니다.</li>
-            <li><strong>ChatGPT 요금제</strong>, <strong>Claude Code/Codex CLI</strong>, <strong>Google AI Studio</strong>, <strong>OpenRouter</strong>(만 18세 이상), 또는 개인 API Token으로 연결하는 <strong>Cloudflare Workers AI</strong> 중 사용할 연결 방식을 고릅니다. 서비스별 연결 방법은 <a href="../clio/">Clio AI 안내</a>를 참고하세요.</li>
-            <li>사용할 <strong>모델</strong>과 <strong>노력 레벨</strong>(낮음·중간·높음)을 고릅니다. 높을수록 정확하지만 느리고 사용량이 늘어납니다.</li>
-          </ol>
-          <p>보호 저장소를 사용할 수 있으면 Google API 키와 ChatGPT 로그인 정보를 암호화해 이 PC에 보관합니다. CLI 인증은 각 CLI가 관리합니다. 정보는 수업 파일·배포본·제출 파일에 들어가지 않습니다.</p>
-          <h3>Clio AI에게 맡기기</h3>
-          <p>오른쪽 위 <strong>클리오 AI</strong> 버튼을 누르면 열린 워크스페이스를 바탕으로 수업과 문제를 추가·수정·삭제할 수 있습니다. 넓은 창의 코드 편집 화면에서는 오른쪽의 <strong>문제 설명 / Clio</strong> 또는 <strong>채점 테스트 / Clio</strong> 탭을 사용합니다. 패널 경계선을 끌어 너비를 조절할 수 있습니다. 예를 들어 이렇게 요청해 보세요.</p>
-          <ul>
-            <li>“반복문 기초” 수업을 만들고 난이도별 문제 3개를 넣어 줘</li>
-            <li>모든 문제 설명의 맞춤법과 표현을 다듬어 줘</li>
-          </ul>
-          <p>문제 편집 화면의 빠른 버튼으로 지금 보고 있는 문제에 대해 <strong>문제 설명 다듬기</strong>, <strong>예제 입출력</strong> 추가, <strong>시작 코드</strong> 만들기(정답 로직 제외), 경계값을 포함한 <strong>채점 테스트</strong> 추가, <strong>힌트 쓰기</strong>, <strong>문제 검토</strong>, 퀴즈의 <strong>문항·정답 만들기</strong>를 바로 요청할 수 있습니다.</p>
-          <div class="callout"><strong class="callout-title">변경은 승인하고, 언제든 되돌릴 수 있습니다</strong><span>기본적으로 AI는 바꾸기 전에 승인을 묻습니다(<strong>모든 변경 전에 물어봅니다</strong>). 필요하면 <strong>이후 자동으로 허용</strong>할 수도 있습니다. AI가 바꾼 내용은 <strong>이번 변경 되돌리기</strong>나 <a href="#files">저장 이력</a>으로 되돌릴 수 있습니다.</span></div>
-          <h3>학생 AI 질문 허용</h3>
-          <p>문제마다 <strong>학생 AI 질문 허용 (교사 승인)</strong>을 켜면 그 문제에서만 학생이 별도 창으로 AI에게 질문할 수 있습니다. 학생은 자기 계정으로 AI와 모델을 고르며, AI는 정답·풀이 코드를 알려 주지 않고 스스로 풀도록 돕습니다. 질문 기록은 학생의 학습 기록에 남고, 설정을 바꾼 뒤에는 학생용 수업 파일을 다시 배포해야 적용됩니다.</p>
-        
-          <h3>스킬 기반 수업 제작</h3>
-          <p>문제 설명·예제·힌트·시작 코드·완성 코드·퀴즈·테스트 작성 및 검토와 프로젝트·라이브러리·외부 IDE·DB 설정을 요청할 수 있습니다. 클리오는 필요한 스킬만 읽고 작업 범위와 승인 절차를 따릅니다. 학생에게 전달할 추가 AI 요청도 문제별로 지정할 수 있습니다.</p>
-          <p>성적 관리, 제출 가져오기·내보내기, 수업 배포, 프로그램 실행 및 라이브 DB 조작은 교사가 직접 수행합니다. <a href="../clio/#skills">스킬 안내</a></p>
-        </section>
-
-        <p class="part-title">대회형 문제</p>
-
-        <section class="manual-section" id="external">
-          <h2>10. 외부 IDE 문제 <span class="sec-tag">Eclipse · Visual Studio</span></h2>
-          <p class="lead">기능경기대회처럼 학생이 실제 IDE에서 프로젝트를 만들어 풀게 할 수 있습니다. 채점은 그대로 ClassTime의 <strong>정답 확인</strong>으로 합니다.</p>
-          <h3>설정 방법</h3>
-          <ol>
-            <li>Java 또는 C# 코드 문제를 만들고 <strong>외부 IDE 풀이</strong>에서 <strong>외부 IDE로 풀이 허용</strong>을 켭니다. Java는 <strong>Eclipse · Java</strong>, C#은 <strong>Visual Studio · C#</strong> 프로젝트가 됩니다. IDE는 문제 언어에 따라 자동으로 지정되며 별도로 선택하지 않습니다.</li>
-            <li><strong>프로젝트 이름</strong>(비우면 문제 제목), Java라면 <strong>Java 버전 (준수 수준)</strong>, <strong>WindowBuilder 사용</strong> 여부를 정합니다. C# 문제에서 소스 파일이 없으면 Windows Forms 앱(.NET Framework) 기본 템플릿(<code>Program.cs</code>, <code>Form1</code>)을 만들어 줍니다.</li>
-            <li><strong>ClassTime 편집기에서도 수정 허용</strong>을 끄면 학생은 IDE에서만 코드를 고칠 수 있습니다.</li>
-            <li><strong>Eclipse에서 열어 보기 (교사 미리보기)</strong>로 학생이 받을 프로젝트를 직접 확인합니다.</li>
-          </ol>
-          <p>학생이 IDE에서 저장할 때마다 ClassTime에도 자동 저장되며, 프로젝트 폴더의 소스·폼·리소스·프로젝트 파일이 채점과 제출에 쓰입니다. 이미지·DLL처럼 제출하지 않는 파일은 따로 안내됩니다. MySQL 드라이버 같은 라이브러리는 <strong>JAR 연결</strong>로 넣으면 프로젝트의 lib 폴더와 빌드 경로에 들어갑니다.</p>
-          <h3>화면 테스트</h3>
-          <p>창(폼)을 띄우는 프로그램은 콘솔 테스트로 채점할 수 없으므로 <strong>화면 테스트</strong>를 씁니다. 창 클래스(예: <code>MemberFrame</code>) 또는 폼 클래스(예: <code>Form1</code>)를 지정하고, 사람이 조작하듯 단계를 추가합니다(최대 100단계).</p>
-          <div class="ref-wrap"><table class="ref">
-            <thead><tr><th>동작</th><th>하는 일</th></tr></thead>
-            <tbody>
-              <tr><td>입력·선택</td><td class="wrap-ok">텍스트 상자에 입력, 콤보·목록 항목 선택, 체크(예/아니오), 표 행 선택(1부터)</td></tr>
-              <tr><td>클릭</td><td class="wrap-ok">버튼이나 메뉴를 누릅니다.</td></tr>
-              <tr><td>대화 상자 응답</td><td class="wrap-ok">이후 뜨는 메시지 상자에 누를 버튼(예/아니오/확인/취소)이나 입력 상자에 넣을 글자를 정합니다.</td></tr>
-              <tr><td>메시지 확인</td><td class="wrap-ok">직전 확인 이후 뜬 메시지 상자에 지정한 글자(예: ‘등록되었습니다’)가 들어 있어야 합니다.</td></tr>
-              <tr><td>값 확인</td><td class="wrap-ok">컨트롤 값이 기대값과 같아야 합니다. 표(JTable·DataGridView)는 결과 표를 붙여 넣어 비교합니다.</td></tr>
-            </tbody>
-          </table></div>
-          <p>컨트롤은 소스 코드의 <strong>필드 이름</strong>으로 지정합니다. 시나리오가 끝난 뒤 DB 상태를 확인하는 <strong>DB 검사 쿼리</strong>도 함께 넣을 수 있습니다.</p>
-        </section>
-
-        <section class="manual-section" id="database">
-          <h2>11. DB 문제 <span class="sec-tag">SQL Server · MySQL</span></h2>
-          <p class="lead">학생 프로그램이 데이터베이스를 읽고 쓰는 문제를 만들 수 있습니다. 테스트마다 DB를 정의대로 다시 만든 뒤 실행하므로 학생마다 같은 조건에서 채점됩니다.</p>
-          <h3>DB 정의하기</h3>
-          <ol>
-            <li>문제의 <strong>사용할 DB</strong>에서 SQL Server 또는 MySQL을 고르고 <strong>DB 이름</strong>(문자·숫자·밑줄)을 정합니다.</li>
-            <li><strong>DB 정의·데이터 편집</strong>을 열고 <strong>1. 테이블 정의 쿼리</strong>에 <code>CREATE TABLE</code>·<code>ALTER TABLE</code>·<code>CREATE INDEX</code>·<code>CREATE VIEW</code>만 적습니다. <code>CREATE DATABASE</code>·<code>USE</code>는 ClassTime이 대신 처리하므로 빼세요.</li>
-            <li><strong>구조 확인</strong>을 누르면 이 PC의 DB 서버에서 실제로 실행해 테이블 구조를 확인합니다.</li>
-            <li><strong>2. 테이블 데이터</strong>에 초기 데이터를 넣습니다. 행을 직접 추가하거나, 엑셀에서 범위를 복사해 붙여넣거나, <strong>엑셀 파일(.xlsx) 가져오기</strong>로 시트 이름과 같은 테이블에 한 번에 넣을 수 있습니다. 기본 키·외래 키·형식 오류는 자동으로 검사합니다.</li>
-            <li><strong>3. 이 PC에 DB 만들어 보기</strong>로 실제 DB를 만들어 SSMS나 Workbench에서 확인합니다. 학생 PC에서도 같은 방식으로 만들어집니다.</li>
-          </ol>
-          <h3>DB 결과로 채점하기</h3>
-          <p>콘솔·화면 테스트에 <strong>DB 검사 쿼리</strong>(실행 후 확인할 <code>SELECT</code>, 순서를 고정하려면 <code>ORDER BY</code>)와 <strong>기대 결과</strong>를 넣습니다. 기대 결과는 SSMS·Workbench 결과 표를 복사해 그대로 붙여 넣으면 됩니다. 출력은 상관없고 DB만 확인하려면 <strong>출력도 비교</strong>를 끕니다(DB 검사 쿼리가 있어야 끌 수 있습니다).</p>
-          <h3>학생이 쓰는 DB 도구</h3>
-          <p>학생 화면에는 <strong>DB 탐색기 · 쿼리 콘솔</strong>이 생깁니다. 테이블을 눌러 데이터를 보고, 쿼리를 <kbd>Ctrl</kbd>+<kbd>Enter</kbd>로 실행하며, <strong>DB 초기화</strong>로 수업의 처음 상태로 되돌릴 수 있습니다.</p>
-          <div class="callout warn"><strong class="callout-title">DB 서버는 미리 설치해야 합니다</strong><span>교사·학생 PC 모두 <span class="ui-path">앱 설정 → 대회 DB 환경</span>에 있는 <strong>SQL Server 2022 Express</strong> 또는 <strong>MySQL 8.0.16</strong> 설치·설정 안내를 따라 준비한 뒤 <strong>점검</strong>을 눌러 모든 항목이 통과하는지 확인하세요.</span></div>
-        </section>
-
-        <p class="part-title">배포와 채점</p>
-
-        <section class="manual-section" id="publish">
-          <h2>12. 학생 화면 미리보기와 배포</h2>
-          <ol>
-            <li>확인할 문제를 선택하고 상단 <strong>학생 화면 미리보기</strong>를 누릅니다. 학생이 보게 될 설명, 시작 코드, 예제가 그대로 열리며 직접 풀고 정답 확인도 해 볼 수 있습니다. 미리보기에서는 제출과 복원이 비활성화됩니다.</li>
-            <li>편집 화면 상단의 <strong>학생용 수업 파일 만들기</strong>에서 포함된 수업과 문제 수를 확인하고 <code>.classtime</code> 파일을 저장합니다. 누락 항목을 선택하면 해당 편집 화면으로 이동합니다.</li>
-            <li>USB, 학교 공유 폴더, 메신저 등으로 파일을 나눠 줍니다. 학생은 처음 열 때 이름·학년·반·번호와 6자리 비밀번호를 설정합니다.</li>
-          </ol>
-          <figure>
-            <a class="screen-link" href="../assets/screenshots/teacher-preview.png"><img src="../assets/screenshots/teacher-preview.png" width="1440" height="900" loading="lazy" alt="교사용 앱에서 연 학생 화면 미리보기. 왼쪽에 문제 목록, 가운데 시작 코드, 오른쪽에 문제 설명이 있습니다."></a>
-            <figcaption>배포 전에 학생이 받게 될 문제 설명과 시작 코드를 확인합니다.</figcaption>
-          </figure>
-          <h3>배포본에 들어가는 것과 빠지는 것</h3>
-          <div class="ref-wrap"><table class="ref">
-            <thead><tr><th>들어감</th><th>빠짐 (교사 원본에만 보관)</th></tr></thead>
-            <tbody><tr><td class="wrap-ok">수업·문제 설명, 예제, 힌트, 시작 코드, 공개 테스트, 학생용 채점 정책과 평가 방식에 따른 퀴즈 비교 정보, 학생 AI 허용 여부</td><td class="wrap-ok">교사 전용 메모, 비공개 테스트, 퀴즈 정답 원문과 교사 전용 평가 정보, 저장 이력, 성적·제출 기록, AI 계정 정보</td></tr></tbody>
-          </table></div>
-          <h3>수업을 고친 뒤 다시 배포하기</h3>
-          <p>문제를 고치고 다시 배포한 파일을 학생에게 주면, 학생은 <span class="ui-path">파일 → 수업 업데이트 (선생님의 새 파일)</span>로 새 버전을 적용합니다. 학생이 이미 작성한 코드는 보존되며, 시작 코드가 바뀐 문제는 학생이 <strong>내 코드 유지</strong> 또는 <strong>새 시작 코드 적용</strong> 중에서 고릅니다.</p>
-        </section>
-
-        <section class="manual-section" id="grade">
-          <h2>13. 제출 가져오기와 재채점</h2>
-          <ol>
-            <li>학생에게 받은 <code>.classresult</code> 파일을 한 폴더에 모으고, 그 수업을 배포한 <code>.classworkspace</code> 원본을 엽니다.</li>
-            <li>상단 <strong>성적 관리</strong>로 이동해 <strong>제출 파일 가져오기 · 자동 채점</strong>을 누릅니다. 여러 파일을 한 번에 선택할 수 있습니다.</li>
-            <li>가져오는 즉시 학생이 자동으로 등록되고, 학생 PC의 결과가 아니라 <strong>교사 원본의 테스트로 다시 채점</strong>한 공식 점수가 매겨집니다.</li>
-          </ol>
-          <h3>검증 상태</h3>
-          <div class="ref-wrap"><table class="ref">
-            <thead><tr><th>상태</th><th>의미</th></tr></thead>
-            <tbody>
-              <tr><td>검증 완료</td><td class="wrap-ok">원본 기준으로 재채점이 끝나 공식 점수가 확정되었습니다.</td></tr>
-              <tr><td>검증 대기</td><td class="wrap-ok">재채점을 기다리는 중입니다.</td></tr>
-              <tr><td>검증 불가 · 점수 미확정</td><td class="wrap-ok">실행 환경이 없거나 오류가 있어 채점하지 못했습니다. 이유를 확인하고 환경을 준비한 뒤 다시 채점하세요.</td></tr>
-              <tr><td>실행 환경 다름</td><td class="wrap-ok">학생 PC와 교사 PC의 실행 환경(예: Java 버전)이 달랐다는 표시입니다.</td></tr>
-            </tbody>
-          </table></div>
-          <h3>학생 서명</h3>
-          <p>제출 파일에는 학생 학습 파일의 서명이 들어 있습니다. 같은 학생의 다른 학습 파일에서 만든 제출이나 서명이 없는 제출(이전 버전)은 따로 표시되며, 공식 성적에는 <strong>서명이 확인된 제출이 우선</strong> 반영됩니다.</p>
-          <p><a class="text-link" href="../integrity/index.html#signature">제출 서명 검증과 부정행위 방지 기술</a></p>
-          <h3>두 가지 재채점</h3>
-          <ul>
-            <li><strong>배포 당시 기준 재채점</strong>: 학생이 받은 버전의 테스트로 다시 채점합니다.</li>
-            <li><strong>현재 문제 기준으로 재채점</strong>: 배포 뒤 테스트를 고쳤다면 지금 원본의 테스트를 적용합니다. 점수 변화는 ±점수로 표시됩니다.</li>
-          </ul>
-        </section>
-
-        <section class="manual-section" id="gradebook">
-          <h2>14. 성적 관리 화면</h2>
-          <p class="lead">성적 관리는 네 개의 화면으로 나뉩니다. 왼쪽 메뉴에서 이동하세요.</p>
-          <figure>
-            <a class="screen-link" href="../assets/screenshots/teacher-gradebook.png"><img src="../assets/screenshots/teacher-gradebook.png" width="1440" height="900" loading="lazy" alt="예제 제출을 가져온 교사용 성적 관리 대시보드와 왼쪽 메뉴"></a>
-            <figcaption>예제 학생의 제출을 가져온 성적 관리 대시보드입니다.</figcaption>
-          </figure>
-          <div class="ref-wrap"><table class="ref">
-            <thead><tr><th>화면</th><th>볼 수 있는 것</th></tr></thead>
-            <tbody>
-              <tr><td>대시보드</td><td class="wrap-ok">등록 학생 수, 받은 제출, 평균 점수(최신 제출), 모두 맞힌 학생, 최근 제출, 학생 비밀번호 재설정</td></tr>
-              <tr><td>학생 관리</td><td class="wrap-ok">학생 명단과 학생별 최신 점수·제출 횟수, 학생 등록·정보 수정·기록 삭제</td></tr>
-              <tr><td>제출 기록</td><td class="wrap-ok">전체 제출 이력(순번·접수 시각·점수·검증 상태), 이름·반·번호 검색, 과제 확인, 재채점, 제출 비교</td></tr>
-              <tr><td>통계</td><td class="wrap-ok"><strong>점수 분포</strong>(90% 이상 / 70–89% / 50–69% / 50% 미만), <strong>문제별 현황</strong>(푼 학생·정답·정답률), 학생별 성적, 성적표 내보내기</td></tr>
-            </tbody>
-          </table></div>
-          <p class="tip"><strong>문제별 현황</strong>에서 ‘푼 학생’은 시작 코드를 고치거나 확인을 한 학생, ‘정답’은 만점을 받은 학생입니다. 정답률이 낮은 문제는 다음 수업에서 다시 다뤄 보세요.</p>
-          <h3>성적표 CSV 저장</h3>
-          <p><strong>통계</strong>에서 <strong>성적표 내보내기 범위</strong>를 정하고 <strong>공식 성적표 CSV 저장</strong>을 누릅니다. 학생별 최신 제출의 공식 점수와 푼 문제·정답·오답 수가 엑셀에서 바로 열 수 있는 CSV로 저장됩니다. 저장 폴더 기본값은 <span class="ui-path">앱 설정 → 기본 내보내기 폴더</span>에서 바꿀 수 있습니다.</p>
-        
-          <h3>공식 반영 대상과 접수 이력</h3>
-          <p>검색·필터·정렬·페이지 이동을 활용해 학생, 제출, 문제별 통계를 확인합니다. 최근 접수된 제출과 공식 성적에 반영된 제출을 구분하고, 일괄 재채점의 진행 상태와 결과를 검토하세요. CSV 내보내기 범위와 부분 확정·미확정·추후 채점 상태도 확인합니다.</p>
-        </section>
-
-        <section class="manual-section" id="review">
-          <h2>15. 과제 확인과 코드 비교</h2>
-          <p class="lead">점수만으로는 알 수 없는 풀이 과정을 확인합니다. 제출 기록에서 제출을 고르고 <strong>과제 확인</strong>을 누르면 별도 창이 열립니다.</p>
-          <ul class="feature-list">
-            <li><b>제출한 코드</b><span>학생이 제출한 시점의 파일을 읽기 전용으로 봅니다.</span></li>
-            <li><b>채점 요약</b><span>문제별 공식 점수와 맞은·틀린·미풀이 문제 수를 봅니다.</span></li>
-            <li><b>테스트 결과</b><span>테스트별 통과 여부와 오류 내용을 봅니다.</span></li>
-            <li><b>제출·확인 이력</b><span>학생이 언제 몇 번 정답 확인을 했고 몇 점이었는지 시간순으로 봅니다.</span></li>
-            <li><b>시작 코드와 비교</b><span>학생이 시작 코드에서 무엇을 바꿨는지 차이만 표시합니다.</span></li>
-            <li><b>제출 두 개 비교</b><span>같은 학생의 두 제출을 <strong>코드 비교 대상으로 선택</strong>해 이전·이후 코드를 나란히 봅니다.</span></li>
-          </ul>
-          <h3>학생에게 그 시점을 돌려주기</h3>
-          <p>학생이 제출할 때마다 그 시점의 코드와 진도가 그대로 저장됩니다. <strong>이 시점 복원용 파일 저장</strong>을 누른 뒤 학생에게 전달하면, 학생은 <strong>제출 파일에서 복원</strong>으로 그때 상태로 돌아갈 수 있습니다. 실수로 코드를 지웠거나 다른 PC에서 이어서 할 때 유용합니다.</p>
-          <div class="callout warn"><strong class="callout-title">AI 지시문 의심 경고</strong><span>학생 코드나 답안에 AI 채점자에게 보내는 듯한 지시문이나 화면에 보이지 않는 제어 문자가 있으면 위치와 함께 경고합니다. 공식 점수에는 영향이 없지만, 그 코드를 AI 도구로 검토할 때는 해당 부분을 학생이 쓴 내용으로만 다루세요.</span></div>
-        </section>
-
-        <section class="manual-section" id="students">
-          <h2>16. 학생 관리</h2>
-          <ul>
-            <li><strong>학생 직접 등록</strong>: 보통은 제출을 가져올 때 자동 등록되지만, 미리 명단을 만들어 둘 수도 있습니다.</li>
-            <li><strong>정보 수정</strong>: 이름·학년·반·번호가 잘못 들어갔을 때 고칩니다.</li>
-            <li><strong>학생 기록 삭제 · 제출 기록 삭제</strong>: 테스트용 제출이나 잘못 가져온 기록을 지웁니다.</li>
-          </ul>
-          <h3>학생이 비밀번호를 잊었다면</h3>
-          <ol>
-            <li>학생이 작업 중인 <code>.classtime</code> 파일을 받습니다.</li>
-            <li>배포에 사용한 원본을 열고 <span class="ui-path">성적 관리 → 대시보드 → 학생 비밀번호 재설정</span>을 누릅니다.</li>
-            <li>파일을 선택하고 새 비밀번호(숫자 6자리)를 두 번 입력해 <strong>새 비밀번호로 저장</strong>합니다.</li>
-            <li>파일을 학생에게 돌려줍니다. 학생의 코드와 학습 기록은 그대로 남아 있습니다.</li>
-          </ol>
-        </section>
-
-        <p class="part-title">관리와 설정</p>
-
-        <section class="manual-section" id="files">
-          <h2>17. 파일 관리·저장 이력·백업</h2>
-          <h3>ClassTime 파일 한눈에 보기</h3>
-          <div class="ref-wrap"><table class="ref">
-            <thead><tr><th>파일</th><th>누가 만들고 누가 쓰나</th><th>내용</th></tr></thead>
-            <tbody>
-              <tr><td><code>.classworkspace</code></td><td>교사가 만들고 보관</td><td class="wrap-ok">교사 원본. 수업·문제·정답·테스트·저장 이력·성적이 모두 들어 있습니다.</td></tr>
-              <tr><td><code>.classtime</code></td><td>교사 → 학생</td><td class="wrap-ok">학생용 수업 파일. 학생의 코드와 학습 기록이 이 안에 쌓이며 학생 비밀번호로 잠깁니다.</td></tr>
-              <tr><td><code>.classresult</code></td><td>학생 → 교사</td><td class="wrap-ok">제출 파일. 제출 시점의 코드와 진도, 학생 서명이 들어 있습니다.</td></tr>
-              <tr><td><code>.ctpack</code></td><td>누구나</td><td class="wrap-ok">실행 환경 팩. 인터넷 없는 PC에 Python·.NET 등 실행 환경을 옮깁니다.</td></tr>
-            </tbody>
-          </table></div>
-          <h3>자동 저장과 저장 이력</h3>
-          <p>편집 내용은 자동 저장되며 상태 표시줄에 <strong>자동 저장됨</strong> 또는 <strong>변경됨 · 자동 저장 대기</strong>로 표시됩니다. <kbd>Ctrl</kbd>+<kbd>S</kbd>로 바로 저장할 수도 있습니다.</p>
-          <p><span class="ui-path">파일 → 저장 이력 · 복원</span>을 열면 저장본마다 언제, 무엇이 바뀌었는지(수업·문제 수 변화, 이름 변경, 코드·설정 수정) 볼 수 있습니다. 자동 저장·직접 저장·복원으로 필터링하고 검색할 수 있으며, <strong>이 저장본으로 복원</strong>을 눌러도 지금 작업은 지워지지 않고 새 저장본으로 남습니다.</p>
-          <h3>백업과 이관</h3>
-          <ul>
-            <li><strong>별도 폴더에 백업</strong>: 원본 사본을 다른 폴더(USB, 클라우드 동기화 폴더 등)에 저장합니다. 학기마다 한 번씩 백업해 두세요.</li>
-            <li><strong>기존 수업 이관</strong>: 이전 버전 ClassTime에서 만든 <code>.classtime</code> 수업(5MB 이하)을 지금 워크스페이스의 수업으로 가져옵니다. 가져오기 전에 자동으로 백업합니다.</li>
-          </ul>
-        </section>
-
-        <section class="manual-section" id="runtime">
-          <h2>18. 실행 환경과 .ctpack</h2>
-          <p class="lead">ClassTime은 PC의 PATH나 레지스트리를 바꾸지 않고 전용 폴더에 실행 환경을 설치해 수업에서만 씁니다. <span class="ui-path">앱 설정 → 실행 환경</span>(또는 <span class="ui-path">실행 → 실행 환경 관리</span>)에서 관리합니다.</p>
-          <div class="ref-wrap"><table class="ref">
-            <thead><tr><th>방법</th><th>설명</th></tr></thead>
-            <tbody>
-              <tr><td>설치 파일 포함</td><td class="wrap-ok">Java(JDK)는 처음부터 들어 있습니다.</td></tr>
-              <tr><td>선택한 버전 내려받기</td><td class="wrap-ok">공식 배포본을 내려받아 설치합니다. 인터넷은 이때만 씁니다. 추천 버전이 함께 표시됩니다.</td></tr>
-              <tr><td>이 PC에서 복사</td><td class="wrap-ok">이미 설치된 Python 등을 찾아 ClassTime 전용으로 복사해 씁니다. 못 찾으면 <strong>폴더 직접 선택</strong>을 씁니다.</td></tr>
-              <tr><td>팩에서 설치</td><td class="wrap-ok">USB로 받은 <code>.ctpack</code>을 열어 내용을 확인한 뒤 설치합니다. 인터넷이 필요 없습니다.</td></tr>
-            </tbody>
-          </table></div>
-          <h3>컴퓨터실 전체에 실행 환경 나눠 주기</h3>
-          <ol>
-            <li>인터넷이 되는 교사 PC에서 필요한 실행 환경을 설치합니다.</li>
-            <li><strong>팩 만들기</strong>에서 넣을 실행 환경을 고르고 <code>.ctpack</code> 파일을 만듭니다. 팩 하나는 4GB(USB FAT32 한계)까지이며, 넘으면 나눠 만드세요. 설치 파일에 포함된 JDK는 넣지 않아도 됩니다.</li>
-            <li>학생 PC에서 <strong>팩 파일 열기</strong> → <strong>이 팩 설치</strong>를 누릅니다. 받는 PC에서 공식 배포본인지 해시로 다시 확인하며, 확인할 수 없으면 <strong>출처 확인 불가</strong>로 표시합니다.</li>
-          </ol>
-          <p class="tip">설치된 실행 환경마다 <strong>검사</strong>로 정상 동작을 확인하고, 여러 버전 중 <strong>사용</strong>할 버전을 고르거나 <strong>제거</strong>할 수 있습니다. 실행이 이상하게 느리거나 예전 결과가 나오면 <span class="ui-path">앱 설정 → 빌드 캐시 비우기</span>를 해 보세요. 코드와 진도는 그대로입니다.</p>
-        </section>
-
-        <section class="manual-section" id="settings">
-          <h2>19. 앱 설정과 단축키</h2>
-          <p class="lead">설정은 이 PC의 교사 프로필에만 적용됩니다. 상단의 <strong>앱 설정</strong>에서 엽니다.</p>
-          <div class="ref-wrap"><table class="ref">
-            <thead><tr><th>분류</th><th>설정</th></tr></thead>
-            <tbody>
-              <tr><td>일반</td><td class="wrap-ok">앱 시작 화면(워크스페이스 편집 또는 성적 관리), 기본 내보내기 폴더, 시작 마법사 다시 열기</td></tr>
-              <tr><td>모양과 편집기</td><td class="wrap-ok">테마(밝게·어둡게·고대비), 강조색, 공통 글꼴과 크기, 글자 묶음(<code>!=</code>·<code>=&gt;</code> 합자), 미니맵, 자동 들여쓰기, 애니메이션 줄이기</td></tr>
-              <tr><td>언어별 스타일</td><td class="wrap-ok">언어마다 글꼴·크기·줄 간격·Tab 칸 수(2·4·8)·문법 색을 따로 정합니다.</td></tr>
-              <tr><td>자동완성</td><td class="wrap-ok">제안 켜기/끄기, 언어별 켜기, 예약어·코드 틀(for, main)·매개변수 힌트·문서 안 이름 제안, 제안 지연 시간, 엔터로 선택</td></tr>
-              <tr><td>단축키</td><td class="wrap-ok">아래 표의 단축키를 바꾸고, 충돌을 알려 주며, 기본값으로 되돌릴 수 있습니다.</td></tr>
-              <tr><td>실행 환경 · 대회 DB 환경 · Clio AI</td><td class="wrap-ok"><a href="#runtime">18장</a>, <a href="#database">11장</a>, <a href="#ai">9장</a>을 참고하세요.</td></tr>
-              <tr><td>고급</td><td class="wrap-ok">실행 환경·오류 로그 확인, 데이터 무결성 검사, 빌드 캐시 비우기, 개인 설정 초기화, 완전 초기화</td></tr>
-            </tbody>
-          </table></div>
-          <h3>기본 단축키</h3>
-          <div class="ref-wrap"><table class="ref">
-            <thead><tr><th>동작</th><th>단축키</th></tr></thead>
-            <tbody>
-              <tr><td>저장</td><td><kbd>Ctrl</kbd>+<kbd>S</kbd></td></tr>
-              <tr><td>코드 실행</td><td><kbd>F5</kbd></td></tr>
-              <tr><td>실행 중지</td><td><kbd>Shift</kbd>+<kbd>F5</kbd></td></tr>
-              <tr><td>교사 테스트로 채점</td><td><kbd>Ctrl</kbd>+<kbd>Enter</kbd></td></tr>
-              <tr><td>코드 정리</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd></td></tr>
-              <tr><td>파일 탭 전환</td><td><kbd>Ctrl</kbd>+<kbd>Tab</kbd></td></tr>
-              <tr><td>명령 팔레트</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd></td></tr>
-              <tr><td>탐색기 / 패널 표시</td><td><kbd>Ctrl</kbd>+<kbd>B</kbd> / <kbd>Ctrl</kbd>+<kbd>J</kbd></td></tr>
-            </tbody>
-          </table></div>
-          <p>코드 정리는 Java, C, C++, C#의 들여쓰기와 연산자·쉼표 띄어쓰기를 맞춥니다. 칸 수는 그 언어의 Tab 너비(2·4·8)를 따릅니다.</p>
-          <div class="callout"><strong class="callout-title">완전 초기화를 해도 수업 파일은 안전합니다</strong><span>완전 초기화는 설정과 앱 데이터를 지우고 앱을 다시 시작하지만, 직접 저장한 수업·워크스페이스·제출 파일과 외부 DB는 보존됩니다.</span></div>
-        </section>
-
-        <section class="manual-section" id="help">
-          <h2>20. 문제 해결</h2>
-          <h3>배포 버튼을 누르면 오류가 난다면</h3>
-          <p>모든 수업에 문제가 하나 이상 있는지, 코드 문제마다 소스 파일과 필요한 채점 테스트가 있는지 확인하세요. 테스트 없는 배포를 의도했다면 해당 문제의 추후 채점 설정과 배포 경고를 확인합니다.</p>
-          <h3>공식 점수가 미확정이라면</h3>
-          <p><strong>제출 기록</strong>에서 검증 상태와 이유를 확인하세요. 해당 언어의 실행 환경이 없다면 <a href="#runtime">실행 환경</a>을 준비한 뒤 다시 채점합니다. DB 문제라면 <span class="ui-path">앱 설정 → 대회 DB 환경</span>의 점검을 통과하는지 확인하세요.</p>
-          <h3>학생은 맞았다는데 공식 점수가 다르다면</h3>
-          <p>배포 뒤 테스트를 고쳤다면 <strong>현재 문제 기준으로 재채점</strong>한 결과일 수 있습니다. <strong>배포 당시 기준 재채점</strong>으로 비교해 보고, ‘실행 환경 다름’ 표시가 있다면 학생 PC와 교사 PC의 실행 환경 버전을 맞추세요.</p>
-          <h3>창을 띄우는 프로그램이 시간 제한 초과로 나온다면</h3>
-          <p>창을 띄우는 프로그램은 콘솔 테스트로는 끝나지 않습니다. <a href="#external">화면 테스트</a>로 채점하세요.</p>
-          <h3>실수로 문제를 지웠다면</h3>
-          <p><span class="ui-path">파일 → 저장 이력 · 복원</span>에서 지우기 전 저장본을 골라 복원합니다. 지금 상태도 새 저장본으로 남으므로 안심하고 되돌려 보세요.</p>
-          <h3>앱이 이상하게 동작한다면</h3>
-          <p><span class="ui-path">앱 설정 → 고급</span>에서 <strong>실행 환경·오류 로그 확인</strong>과 <strong>데이터 무결성 검사</strong>를 실행해 보세요. 그래도 해결되지 않으면 <a href="https://github.com/tharu8813/ClassTime/issues">GitHub 이슈</a>에 오류 로그와 함께 알려 주세요.</p>
-
-          <div class="guide-next">
-            <div><b>학생은 어떻게 쓰나요?</b><p>학생 화면에서 문제를 푸는 방법을 함께 알아 두면 수업 안내가 쉬워집니다.</p></div>
-            <a class="button" href="../student/">학생용 설명서 보기</a>
-          </div>
-        </section>
+        <h2>무엇을 하려고 하나요?</h2>
+        <div class="wiki-cards">
+          <a href="#workspace"><i>1</i><b>첫 수업 만들기</b><small>워크스페이스를 만들고 수업과 문제를 추가합니다.</small></a>
+          <a href="#tests"><i>✓</i><b>자동 채점 설정</b><small>콘솔·메서드·JUnit·unittest 테스트와 배점.</small></a>
+          <a href="#policy"><i>⚙</i><b>확인 횟수·피드백</b><small>정답 확인 횟수, 공개 범위, 출력 비교 방식.</small></a>
+          <a href="#ai"><i>✦</i><b>Clio AI로 문제 만들기</b><small>설명 다듬기, 테스트·힌트 생성, 학생 AI 허용.</small></a>
+          <a href="#publish"><i>⇪</i><b>학생에게 배포</b><small>미리보기로 확인하고 <code>.classtime</code>으로 내보냅니다.</small></a>
+          <a href="#gradebook"><i>▤</i><b>채점과 성적표</b><small>제출을 가져와 재채점하고 CSV로 저장합니다.</small></a>
+          <a href="#review"><i>⇄</i><b>풀이 과정 살펴보기</b><small>제출 코드, 확인 기록, 제출 간 코드 차이.</small></a>
+          <a href="#external"><i>▣</i><b>대회형 문제</b><small>Eclipse·Visual Studio, 화면 테스트, DB 문제.</small></a>
+        </div>
+        <div class="co tip"><b>검색을 활용하세요</b><p><kbd>/</kbd>를 누르면 검색창으로 이동합니다. “재채점”, “ctpack”, “비밀번호 재설정”처럼 입력해 보세요.</p></div>
       </article>
-    </div>
-  </main>
-  <a class="to-top" href="#main" aria-label="맨 위로">↑</a>
-  <footer class="site-footer"><div class="wrap"><a class="brand" href="../"><img src="../assets/classtime.svg" width="27" height="27" alt="">ClassTime</a><a href="../student/">학생용 프로그램</a></div></footer>
+
+      <article class="wiki-page" id="install" data-group="시작하기" data-title="설치와 첫 실행">
+        <h1>설치와 첫 실행</h1>
+        <p class="summary">교사용 프로그램(ClassTime Editor)을 설치하고 수업에 쓸 실행 환경을 준비합니다.</p>
+        <ol class="steps">
+          <li><b>설치</b><a href="https://github.com/tharu8813/ClassTime/releases">GitHub Releases</a>에서 <code>ClassTime-Teacher-…-x64-Setup.exe</code>를 받아 설치합니다. 대상 환경은 Windows 11 x64입니다.</li>
+          <li><b>시작 마법사</b><span class="ui">ClassTime Editor</span>를 열고 테마, 코드 글꼴 크기, 앱 시작 화면을 고른 뒤 <span class="ui">설정 저장 및 시작</span>을 누릅니다.</li>
+          <li><b>실행 환경</b>Java는 설치 파일에 포함되어 있습니다. Python·C#·C·C++로 수업한다면 <a href="#runtime">실행 환경</a>을 먼저 준비하세요.</li>
+        </ol>
+        <div class="co tip"><b>학생 PC도 같은 실행 환경이 필요합니다</b><p>교사 PC에서 쓴 언어의 실행 환경이 학생 PC에도 있어야 실행·정답 확인을 할 수 있습니다. 인터넷이 없는 컴퓨터실이라면 <a href="#runtime"><code>.ctpack</code> 실행 환경 팩</a>을 만들어 USB로 나눠 주세요.</p></div>
+        <p>시작 마법사는 <span class="path">앱 설정 → 일반 → 시작 마법사 다시 열기</span>에서 다시 볼 수 있습니다. 새 버전이 나오면 앱이 설치 파일을 백그라운드에서 받아 두고 상단에 <span class="ui">업데이트</span> 버튼을 띄웁니다.</p>
+      </article>
+
+      <article class="wiki-page" id="layout" data-group="시작하기" data-title="화면 구성">
+        <h1>화면 구성</h1>
+        <p class="summary">ClassTime Editor는 코드 편집기와 비슷한 구조입니다. 위에는 메뉴와 주요 버튼, 왼쪽에는 탐색기, 가운데에는 편집 영역이 있습니다.</p>
+        <figure class="shot">
+          <div class="shot-frame">
+            <img src="../assets/screenshots/teacher-problem.png" width="1440" height="900" loading="lazy" alt="교사용 문제 편집 화면 전체">
+            <span class="hl c-pink" style="--x:1%;--y:4.3%;--w:15.2%;--h:3.4%"></span>
+            <span class="hl c-violet" style="--x:.4%;--y:8.7%;--w:11%;--h:16.7%"></span>
+            <span class="hl c-blue" style="--x:12.6%;--y:12.4%;--w:18.4%;--h:18.6%"></span>
+            <span class="hl" style="--x:33%;--y:17.7%;--w:22.4%;--h:3.6%"></span>
+            <span class="hl c-mint r" style="--x:78.5%;--y:10.6%;--w:20.3%;--h:3.7%"></span>
+            <span class="hl c-lime r" style="--x:78.6%;--y:.4%;--w:6.7%;--h:3.2%"></span>
+            <span class="hl c-pink b" style="--x:0%;--y:97.4%;--w:21.2%;--h:2.6%"></span>
+          </div>
+          <ol class="shot-legend">
+            <li><span><strong>상단 탭</strong> — 워크스페이스(문제 편집)와 성적 관리(제출·성적)를 오갑니다.</span></li>
+            <li><span><strong>활동 표시줄</strong> — 수업과 문제 · 워크스페이스 설정 · 저장 이력 · 실행 환경 팩</span></li>
+            <li><span><strong>탐색기</strong> — 수업·문제 추가, 순서 이동, 복제, 삭제</span></li>
+            <li><span><strong>편집 탭</strong> — 문제 작성 · 시작 코드 · 채점 테스트(퀴즈는 정답 설정)</span></li>
+            <li><span><strong>미리보기와 배포</strong> — 학생 화면 미리보기 · 학생용 수업 배포</span></li>
+            <li><span><strong>AI 도우미</strong> — Clio AI 패널을 엽니다.</span></li>
+            <li><span><strong>상태 표시줄</strong> — 워크스페이스 이름, 저장본 번호, 수업·문제 수</span></li>
+          </ol>
+        </figure>
+        <h2>메뉴로 할 수 있는 일</h2>
+        <div class="tbl"><table>
+          <thead><tr><th>메뉴</th><th>항목</th></tr></thead>
+          <tbody>
+            <tr><td>파일</td><td>새 워크스페이스 · 워크스페이스 열기 · 지금 저장(<kbd>Ctrl</kbd>+<kbd>S</kbd>) · 별도 폴더에 백업 · 기존 수업 이관 · 저장 이력 · 복원</td></tr>
+            <tr><td>실행</td><td>코드 실행(<kbd>F5</kbd>) · 교사 테스트로 채점(<kbd>Ctrl</kbd>+<kbd>Enter</kbd>) · 실행 중지(<kbd>Shift</kbd>+<kbd>F5</kbd>) · 실행 환경 관리</td></tr>
+            <tr><td>보기</td><td>탐색기(<kbd>Ctrl</kbd>+<kbd>B</kbd>) · 패널(<kbd>Ctrl</kbd>+<kbd>J</kbd>) · 명령 팔레트(<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>) · 패널 좌우 이동 · 편집 탭 바로 이동 · 실행 환경 팩</td></tr>
+          </tbody>
+        </table></div>
+        <div class="co tip"><b>명령 팔레트</b><p><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>에서 명령 이름을 입력하면 메뉴를 찾지 않고 바로 실행합니다. 사이드 패널은 왼쪽·오른쪽 어디에나 붙일 수 있고 너비도 드래그로 조절됩니다.</p></div>
+      </article>
+
+      <!-- ═════════ 수업 만들기 ═════════ -->
+      <article class="wiki-page" id="workspace" data-group="수업 만들기" data-title="워크스페이스와 수업">
+        <h1>워크스페이스와 수업</h1>
+        <p class="summary">교사 원본 파일 하나(<code>.classworkspace</code>)를 <strong>워크스페이스</strong>라고 부릅니다. 워크스페이스 안에 여러 <strong>수업</strong>이, 수업 안에 여러 <strong>문제</strong>가 들어갑니다.</p>
+        <div class="tbl"><table><thead><tr><th>단위</th><th>예시</th></tr></thead><tbody>
+          <tr><td>워크스페이스</td><td><code>프로그래밍 첫걸음.classworkspace</code></td></tr>
+          <tr><td>└ 수업</td><td>1교시 · 표준 입출력</td></tr>
+          <tr><td>&nbsp;&nbsp;&nbsp;└ 문제</td><td>두 수의 합</td></tr>
+        </tbody></table></div>
+        <h2>워크스페이스 만들기와 열기</h2>
+        <figure class="shot">
+          <div class="shot-frame">
+            <img src="../assets/screenshots/teacher-home.png" width="1440" height="900" loading="lazy" alt="교사용 첫 화면">
+            <span class="hl pulse" style="--x:56%;--y:57.3%;--w:9.3%;--h:3.6%"></span>
+            <span class="hl c-blue r" style="--x:65.7%;--y:57.3%;--w:10%;--h:3.6%"></span>
+            <span class="hl c-mint" style="--x:12.6%;--y:13%;--w:18.4%;--h:8.2%"></span>
+            <span class="hl c-violet" style="--x:.6%;--y:13.6%;--w:10.8%;--h:3.8%"></span>
+          </div>
+          <ol class="shot-legend">
+            <li><span><strong>새 워크스페이스</strong> — 저장 위치와 파일 이름을 정합니다.</span></li>
+            <li><span><strong>워크스페이스 열기</strong> — 기존 교사 원본을 엽니다.</span></li>
+            <li><span><strong>최근 워크스페이스</strong> — 최근에 연 원본 목록</span></li>
+            <li><span><strong>워크스페이스 설정</strong> — 이름과 기본 채점 정책을 정합니다.</span></li>
+          </ol>
+        </figure>
+        <p><strong>워크스페이스 설정</strong>에서 정한 <strong>기본 채점 정책</strong>은 모든 수업과 문제의 기본값이 됩니다.</p>
+        <h2>수업 추가와 정리</h2>
+        <ul>
+          <li>탐색기의 <span class="ui">수업 추가</span>로 수업을 만듭니다(예: ‘3교시 · 배열’). 학생 화면에 이 이름이 그대로 표시됩니다.</li>
+          <li>수업 메뉴에서 <strong>이름 변경</strong>, <strong>수업 복제</strong>, <strong>수업 삭제</strong>, <strong>위로/아래로 이동</strong>을 할 수 있습니다. 지난 학기 수업을 복제해 고쳐 쓰면 편합니다.</li>
+          <li><strong>수업 설정</strong>에서 그 수업에만 적용할 <a href="#policy">채점 정책</a>과 <strong>문제 진행 방식</strong>을 정합니다.</li>
+        </ul>
+        <h2>문제 진행 방식: 자유형과 순차형</h2>
+        <div class="tbl"><table>
+          <thead><tr><th>방식</th><th>학생 화면에서 일어나는 일</th><th>이럴 때 추천</th></tr></thead>
+          <tbody>
+            <tr><td>자유형 (기본)</td><td>원하는 순서대로 풉니다.</td><td>과제·복습, 난이도가 섞인 문제 모음</td></tr>
+            <tr><td>순차형</td><td>앞 문제를 통과해야 다음 문제가 열립니다. 못 여는 문제는 <strong>잠김</strong>.</td><td>단계별 실습, 앞 개념이 뒤 문제의 전제일 때</td></tr>
+          </tbody>
+        </table></div>
+        <p>수업에서 <strong>워크스페이스와 같게</strong>를 고르면 워크스페이스 설정을 따릅니다.</p>
+      </article>
+
+      <article class="wiki-page" id="problem" data-group="수업 만들기" data-title="문제 만들기">
+        <h1>문제 만들기</h1>
+        <p class="summary">수업 옆 <span class="ui">문제 추가</span>를 누르면 문제 형식과 언어를 고르는 창이 열립니다.</p>
+        <h2>문제 형식과 언어</h2>
+        <div class="tbl"><table>
+          <thead><tr><th>형식</th><th>설명</th><th>채점 방식</th></tr></thead>
+          <tbody>
+            <tr><td>코드 작성</td><td>시작 코드를 고쳐 프로그램을 완성합니다.</td><td><a href="#tests">채점 테스트</a>로 실행해 확인</td></tr>
+            <tr><td>객관식</td><td>보기 중 정답을 고릅니다. 복수 정답 가능.</td><td>실행 없이 <a href="#quiz">정답 설정</a>과 비교</td></tr>
+            <tr><td>빈칸 채우기</td><td>코드나 문장 속 빈칸에 답을 입력합니다.</td><td>빈칸별 비교, 부분 점수 가능</td></tr>
+            <tr><td>단답형</td><td>짧은 답을 입력합니다.</td><td>정답과 비교</td></tr>
+          </tbody>
+        </table></div>
+        <div class="tbl"><table>
+          <thead><tr><th>언어</th><th>쓸 수 있는 테스트</th></tr></thead>
+          <tbody>
+            <tr><td>Java</td><td>콘솔 · 메서드 · JUnit</td></tr>
+            <tr><td>Python</td><td>콘솔 · 함수 · unittest</td></tr>
+            <tr><td>C#</td><td>콘솔 · 메서드</td></tr>
+            <tr><td>C / C++</td><td>콘솔 (GCC / G++)</td></tr>
+          </tbody>
+        </table></div>
+        <h2>문제 작성 탭</h2>
+        <figure class="shot">
+          <div class="shot-frame">
+            <img src="../assets/screenshots/teacher-problem.png" width="1440" height="900" loading="lazy" alt="문제 작성 탭">
+            <span class="hl" style="--x:33.8%;--y:30.2%;--w:63.5%;--h:12.4%"></span>
+            <span class="hl c-blue" style="--x:33.8%;--y:44.3%;--w:63.5%;--h:30%"></span>
+            <span class="hl c-mint" style="--x:34.9%;--y:75.8%;--w:61.2%;--h:8%"></span>
+            <span class="hl c-pink b" style="--x:33.8%;--y:87.2%;--w:63.5%;--h:10%"></span>
+            <span class="hl c-violet r" style="--x:87.8%;--y:25.6%;--w:9.5%;--h:3.1%"></span>
+          </div>
+          <ol class="shot-legend">
+            <li><span><strong>기본 정보</strong> — 문제 이름, 난이도(기초·중급·고급), 문제 배점</span></li>
+            <li><span><strong>문제 설명 (Markdown)</strong> — <code>## 제목</code>, 목록, 코드 블록, 글자 색까지</span></li>
+            <li><span><strong>학습 목표</strong> — 학생 화면 문제 설명 위에 강조됩니다.</span></li>
+            <li><span><strong>예제 입출력</strong> — 설명 아래 예시로 표시. 채점에는 쓰이지 않습니다.</span></li>
+            <li><span><strong>복제 · 문제 삭제</strong> — 비슷한 문제는 복제 후 테스트만 바꾸면 빠릅니다.</span></li>
+          </ol>
+        </figure>
+        <p>아래쪽 <strong>힌트와 메모</strong>에서 <strong>학생 힌트</strong>(학생이 <span class="ui">힌트 보기</span>를 누르면 보임)와 <strong>교사 전용 메모</strong>(배포본에 들어가지 않음)를 씁니다.</p>
+      </article>
+
+      <article class="wiki-page" id="source" data-group="수업 만들기" data-title="시작 코드와 파일">
+        <h1>시작 코드와 소스 파일</h1>
+        <p class="summary"><strong>시작 코드</strong> 탭에서 학생이 처음 받을 파일을 준비합니다. 정답 코드를 작성해 실행해 보고, 학생에게 남길 부분만 지우는 방식이 편합니다.</p>
+        <figure class="shot">
+          <div class="shot-frame">
+            <img src="../assets/screenshots/teacher-code.png" width="1440" height="900" loading="lazy" alt="시작 코드 탭">
+            <span class="hl" style="--x:40.3%;--y:24.6%;--w:6.9%;--h:3.4%"></span>
+            <span class="hl c-blue" style="--x:32.4%;--y:29.9%;--w:6.8%;--h:3.4%"></span>
+            <span class="hl c-mint" style="--x:40.6%;--y:48.8%;--w:13.8%;--h:2.6%"></span>
+            <span class="hl c-pink" style="--x:31.8%;--y:70.4%;--w:67.6%;--h:26%"></span>
+            <span class="hl c-violet" style="--x:32.8%;--y:5.9%;--w:5.9%;--h:3.6%"></span>
+          </div>
+          <ol class="shot-legend">
+            <li><span><strong>시작 코드 탭</strong></span></li>
+            <li><span><strong>실행</strong> <kbd>F5</kbd> — 지금 코드를 실행합니다.</span></li>
+            <li><span><strong>학생이 채울 자리</strong> — 정답 부분을 지우고 안내 주석을 남겨 두세요.</span></li>
+            <li><span><strong>콘솔</strong> — 입력·출력을 확인합니다. <kbd>Shift</kbd>+<kbd>F5</kbd>로 중지</span></li>
+            <li><span><strong>파일 탭</strong> — 여러 파일 문제는 탭으로 오갑니다.</span></li>
+          </ol>
+        </figure>
+        <ul>
+          <li><span class="ui">파일 추가</span>로 여러 파일을 만들 수 있습니다. 상대 경로와 함께 입력하면 폴더도 만들어집니다(예: <code>model/Student.java</code>).</li>
+          <li>파일마다 <strong>읽기 전용 설정</strong>을 하면 학생이 고칠 수 없습니다. 기본값은 <strong>학생 수정 가능</strong>입니다.</li>
+          <li>Java 문제에서는 <span class="ui">JAR 연결</span>로 외부 라이브러리를, <span class="ui">JUnit JAR 연결</span>로 JUnit을 추가합니다.</li>
+        </ul>
+        <div class="co"><b>Java 실행 클래스</b><p>기본은 <code>Main</code>입니다. 다른 클래스에서 시작해야 하면 <a href="#policy">채점·실행 정책</a>의 <strong>Java 실행 클래스</strong>를 바꾸세요.</p></div>
+        <h2>프로젝트 탐색기와 파일 권한</h2>
+        <p>파일별로 학생의 수정·이름 변경·삭제 허용 여부를 정합니다. 문제마다 학생의 파일 추가와 폴더(Java 패키지) 추가를 따로 허용할 수 있으며 기본값은 둘 다 꺼짐입니다. 외부 IDE 문제는 별도 동기화 규칙을 따릅니다.</p>
+        <p>GUI 클래스는 필수 컨트롤(컴포넌트) 이름을 지정할 수 있습니다. 채점 때 필요한 구조가 없으면 환경·구조 오류로 안내하며 일반 오답과 구분합니다.</p>
+      </article>
+
+      <article class="wiki-page" id="tests" data-group="수업 만들기" data-title="채점 테스트">
+        <h1>채점 테스트</h1>
+        <p class="summary">학생이 <strong>정답 확인</strong>으로 돌려 보고, 제출물의 <strong>공식 채점</strong>에도 쓰이는 테스트입니다.</p>
+        <figure class="shot">
+          <div class="shot-frame">
+            <img src="../assets/screenshots/teacher-tests.png" width="1440" height="900" loading="lazy" alt="채점 테스트 탭">
+            <span class="hl c-violet" style="--x:33.8%;--y:33.4%;--w:22%;--h:6.4%"></span>
+            <span class="hl" style="--x:33.8%;--y:41.2%;--w:33.1%;--h:3.6%"></span>
+            <span class="hl c-blue" style="--x:34.9%;--y:51.4%;--w:61.3%;--h:11.7%"></span>
+            <span class="hl c-mint pulse" style="--x:35.3%;--y:64.4%;--w:15.8%;--h:2.6%"></span>
+            <span class="hl c-pink" style="--x:34.9%;--y:69.8%;--w:13.4%;--h:5.4%"></span>
+            <span class="hl c-lime r" style="--x:82.6%;--y:72%;--w:13.6%;--h:3%"></span>
+          </div>
+          <ol class="shot-legend">
+            <li><span><strong>요약</strong> — 테스트 수, 배점 합계, 필수 테스트 수</span></li>
+            <li><span><strong>테스트 추가</strong> — 콘솔 · 메서드 · 클래스/JUnit</span></li>
+            <li><span><strong>입력과 예상 출력</strong></span></li>
+            <li><span><strong>지금 코드로 실행해 예상 출력 채우기</strong> — 정답 코드의 결과를 그대로 채웁니다.</span></li>
+            <li><span><strong>배점 · 필수 테스트</strong></span></li>
+            <li><span><strong>순서 이동 · 복제 · 삭제</strong></span></li>
+          </ol>
+        </figure>
+        <h2>테스트 종류</h2>
+        <div class="tbl"><table>
+          <thead><tr><th>테스트</th><th>입력하는 내용</th><th>이럴 때</th></tr></thead>
+          <tbody>
+            <tr><td>콘솔</td><td>표준 입력, 예상 출력</td><td>입력을 받아 결과를 출력하는 일반 문제</td></tr>
+            <tr><td>메서드(Java·C#)<br>함수(Python)</td><td>대상 클래스/모듈, 이름, static 여부, 인수(JSON 배열), 기대 반환값(JSON), 기대 예외(선택)</td><td>특정 메서드 구현, 예외 처리 검사</td></tr>
+            <tr><td>JUnit (Java)</td><td>테스트 클래스 코드 (<code>MainTest</code> 틀 자동)</td><td>생성자·객체 상태·여러 메서드를 한꺼번에</td></tr>
+            <tr><td>unittest (Python)</td><td>unittest 테스트 코드</td><td>여러 조건을 코드로 검사</td></tr>
+          </tbody>
+        </table></div>
+        <p>예: <code>Calculator.add</code>를 검사하려면 인수 <code>[3, 5]</code>, 기대 반환값 <code>8</code>. 0으로 나눌 때 예외가 나야 하면 기대 예외에 <code>ArithmeticException</code>.</p>
+        <h2>콘솔 테스트를 빠르게 만드는 법</h2>
+        <ol class="steps">
+          <li><b>정답 코드 작성</b>시작 코드 탭에 정답 코드를 씁니다.</li>
+          <li><b>입력만 적기</b><span class="ui">콘솔 테스트 추가</span>로 테스트를 만들고 표준 입력만 적습니다.</li>
+          <li><b>예상 출력 자동 채우기</b><span class="ui">지금 코드로 실행해 예상 출력 채우기</span>를 누릅니다. 이미 값이 있으면 <span class="ui">예상 출력 바꾸기</span>로 확인 후 바꿉니다.</li>
+          <li><b>경계값 추가</b>0, 음수, 큰 수, 빈 입력 테스트를 몇 개 더 만듭니다.</li>
+        </ol>
+        <h2>배점과 필수 테스트</h2>
+        <ul>
+          <li>테스트마다 <strong>배점</strong>을 정합니다. 화면 위에 합계가 표시됩니다.</li>
+          <li><strong>필수</strong> 테스트를 하나라도 통과하지 못하면 그 문제는 통과로 인정되지 않습니다.</li>
+        </ul>
+        <h2>교사 테스트로 채점</h2>
+        <p><kbd>Ctrl</kbd>+<kbd>Enter</kbd>(<span class="path">실행 → 교사 테스트로 채점</span>)로 지금 시작 코드로 모든 테스트를 돌립니다. 정답 코드로 전부 통과하는지, 시작 코드로는 통과하지 않는지 확인해 두면 테스트 실수를 막을 수 있습니다.</p>
+        <div class="co"><b>공개 테스트와 교사 전용 테스트</b><p>공개 테스트는 학생 정답 확인에 쓰이고, 비공개 테스트는 교사 원본에서 공식 평가할 때만 쓰도록 구분할 수 있습니다. 학습·과제·평가 모드, 피드백 공개 범위, 추후 채점 옵션을 함께 확인하세요. 평가 모드에서는 교사 본인 확인을 선택적으로 쓸 수 있습니다.</p></div>
+      </article>
+
+      <article class="wiki-page" id="quiz" data-group="수업 만들기" data-title="객관식·빈칸·단답형">
+        <h1>객관식·빈칸·단답형 문제</h1>
+        <p class="summary">퀴즈 형식 문제는 코드를 실행하지 않습니다. 편집 영역의 <strong>정답 설정</strong> 탭에서 문항과 정답을 정합니다.</p>
+        <ul class="defs">
+          <li><b>객관식</b><span>보기를 추가하고 정답 보기를 체크합니다. 여러 개도 가능합니다.</span></li>
+          <li><b>빈칸 채우기</b><span>빈칸별 정답을 적고, 빈칸이 여러 개면 <strong>부분 점수</strong>를 허용할 수 있습니다.</span></li>
+          <li><b>단답형</b><span>짧은 정답을 적습니다.</span></li>
+        </ul>
+        <p>정답 설정 탭의 미리 보기에서 학생처럼 답을 넣어 채점이 맞게 되는지 시험하세요.</p>
+        <div class="co tip"><b>퀴즈 정답은 평가 방식에 따라 분리됩니다</b><p>학습용 즉시 채점에는 정답 원문 대신 비교용 해시가 쓰입니다. 교사 전용 평가 정답은 원본에 남겨 공식 채점합니다. 해시는 정답의 완전한 비밀성을 보장하지 않습니다.</p></div>
+      </article>
+
+      <article class="wiki-page" id="policy" data-group="수업 만들기" data-title="채점·실행 정책">
+        <h1>채점·실행 정책</h1>
+        <p class="summary">정답 확인 횟수, 결과 공개 범위, 출력 비교 방식을 정합니다. 정책은 <strong>워크스페이스 → 수업 → 문제</strong> 순서로 상속되며 아래 단계의 값이 우선합니다.</p>
+        <p>자주 쓰는 설정은 바로 보이고, 채점 시간·CPU 시간·메모리·출력 비교·Java 환경은 <strong>고급 설정</strong>에서 바꿉니다.</p>
+        <div class="tbl"><table>
+          <thead><tr><th>항목</th><th>기본값</th><th>설명</th></tr></thead>
+          <tbody>
+            <tr><td>정답 확인 횟수</td><td>3</td><td>기록에 반영되는 정답 확인 횟수</td></tr>
+            <tr><td>확인 소진 후</td><td>계속 연습</td><td><strong>계속 연습</strong>(기록에 남지 않음) · <strong>자동 이동</strong> · <strong>수동 이동</strong></td></tr>
+            <tr><td>소진 시 다음 문제 해제</td><td>유지</td><td>순차형에서 횟수를 다 쓰면 다음 문제를 열지</td></tr>
+            <tr><td>피드백 공개</td><td>기본</td><td><strong>최소</strong>: 컴파일 결과만 · <strong>기본</strong>: 점수와 컴파일 오류 · <strong>상세</strong>: 테스트별 통과·실패 · <strong>전체</strong>: 예상·실제 출력까지</td></tr>
+            <tr><td>출력 비교</td><td>엄격 비교</td><td><strong>엄격</strong> · <strong>줄 끝 공백 무시</strong> · <strong>공백 구분 무시</strong></td></tr>
+            <tr><td>부분 점수</td><td>허용 안 함</td><td>허용하면 통과한 테스트(빈칸)의 배점만큼</td></tr>
+            <tr><td>통과 기준 (%)</td><td>100</td><td>만점 대비 몇 %면 통과로 볼지</td></tr>
+            <tr><td>채점 시간 제한 (ms)</td><td>5000</td><td>테스트 하나의 시간 제한</td></tr>
+            <tr><td>[실행] CPU 시간 (초)</td><td>10</td><td>학생 <strong>실행</strong>의 CPU 시간. 입력 대기는 제외</td></tr>
+            <tr><td>메모리 제한 (MB)</td><td>128</td><td>프로그램 메모리 한도</td></tr>
+            <tr><td>Java 소스 버전</td><td>기본값</td><td>컴파일할 Java 소스 버전</td></tr>
+            <tr><td>Java 실행 클래스</td><td>Main</td><td>시작할 클래스 이름</td></tr>
+          </tbody>
+        </table></div>
+        <div class="co tip"><b>시험처럼 운영하려면</b><p>그 수업의 <strong>수업 설정</strong>에서 확인 횟수를 1로, 피드백을 <strong>최소</strong>로 바꾸세요. 퀴즈 문제에서는 실행 관련 항목이 보이지 않습니다.</p></div>
+      </article>
+
+      <article class="wiki-page" id="ai" data-group="수업 만들기" data-title="Clio AI">
+        <h1>Clio AI</h1>
+        <p class="summary">Clio AI는 열어 둔 워크스페이스를 바탕으로 수업과 문제 작성을 돕습니다. 코드 실행과 채점은 Clio와 상관없이 계속 오프라인으로 동작합니다. <a href="../clio/">Clio AI 소개</a></p>
+        <figure class="shot">
+          <div class="shot-frame">
+            <img src="../assets/media/clio-teacher.gif" width="800" height="450" loading="lazy" alt="교사가 Clio에게 문제를 이어서 생성해 달라고 요청하고 Clio가 문제를 추가하는 실제 화면 녹화">
+          </div>
+          <figcaption>실제 화면 녹화: “문제도 이어서 생성해줘”라고 요청하자 Clio가 수업에 문제를 추가하고 변경 내용을 보여 줍니다.</figcaption>
+        </figure>
+        <h2>계정 연결</h2>
+        <ol class="steps">
+          <li><b>설정 열기</b><span class="path">앱 설정 → 클리오 AI</span>를 엽니다.</li>
+          <li><b>연결 방식</b>ChatGPT 요금제, Claude Code/Codex CLI, Google AI Studio, OpenRouter(만 18세 이상), 개인 API Token으로 연결하는 Cloudflare Workers AI 중 고릅니다.</li>
+          <li><b>모델과 노력 레벨</b>모델과 노력 레벨(낮음·중간·높음)을 고릅니다. 높을수록 정확하지만 느리고 사용량이 늘어납니다.</li>
+        </ol>
+        <p>보호 저장소를 쓸 수 있으면 Google API 키와 ChatGPT 로그인 정보를 이 PC에 암호화해 보관합니다. 수업 파일·배포본·제출 파일에는 들어가지 않습니다.</p>
+        <h2>Clio에게 맡기기</h2>
+        <p>오른쪽 위 <span class="ui">AI 도우미</span>(클리오 AI)를 누르면 수업과 문제를 추가·수정·삭제할 수 있습니다. 넓은 창에서는 오른쪽의 <strong>문제 설명 / Clio</strong> 또는 <strong>채점 테스트 / Clio</strong> 탭을 씁니다.</p>
+        <ul>
+          <li>“반복문 기초” 수업을 만들고 난이도별 문제 3개를 넣어 줘</li>
+          <li>모든 문제 설명의 맞춤법과 표현을 다듬어 줘</li>
+        </ul>
+        <p>문제 편집 화면의 빠른 버튼으로 <strong>문제 설명 다듬기</strong>, <strong>예제 입출력</strong>, <strong>시작 코드</strong>(정답 로직 제외), 경계값 포함 <strong>채점 테스트</strong>, <strong>힌트 쓰기</strong>, <strong>문제 검토</strong>, 퀴즈 <strong>문항·정답 만들기</strong>를 바로 요청합니다.</p>
+        <div class="co"><b>변경은 승인하고, 언제든 되돌릴 수 있습니다</b><p>기본적으로 AI는 바꾸기 전에 승인을 묻습니다. 필요하면 <strong>이후 자동으로 허용</strong>할 수도 있습니다. AI가 바꾼 내용은 <strong>이번 변경 되돌리기</strong>나 <a href="#files">저장 이력</a>으로 되돌립니다.</p></div>
+        <h2>학생 AI 질문 허용</h2>
+        <p>문제마다 <strong>학생 AI 질문 허용 (교사 승인)</strong>을 켜면 그 문제에서만 학생이 Clio에게 질문할 수 있습니다. 학생은 자기 계정으로 AI와 모델을 고르며, Clio는 정답·풀이 코드를 알려 주지 않습니다. 설정을 바꾼 뒤에는 학생용 수업 파일을 <strong>다시 배포</strong>해야 적용됩니다. 학생용 시각 학습 스킬은 <a href="../lens/">Clio Lens</a>로 제공됩니다.</p>
+        <h2>Clio가 하지 않는 일</h2>
+        <p>성적 관리, 제출 가져오기·내보내기, 수업 배포, 프로그램 실행, 라이브 DB 조작은 교사가 직접 수행합니다. 클리오는 필요한 스킬만 읽고 작업 범위와 승인 절차를 따릅니다.</p>
+      </article>
+
+      <!-- ═════════ 대회형 문제 ═════════ -->
+      <article class="wiki-page" id="external" data-group="대회형 문제" data-title="외부 IDE 문제">
+        <h1>외부 IDE 문제 <small style="font-size:.5em;color:var(--muted)">Eclipse · Visual Studio</small></h1>
+        <p class="summary">기능경기대회처럼 학생이 실제 IDE에서 프로젝트를 만들어 풀게 할 수 있습니다. 채점은 그대로 ClassTime의 정답 확인으로 합니다.</p>
+        <h2>설정 방법</h2>
+        <ol class="steps">
+          <li><b>외부 IDE 허용</b>Java 또는 C# 코드 문제에서 <strong>외부 IDE 풀이</strong> → <strong>외부 IDE로 풀이 허용</strong>을 켭니다. Java는 Eclipse, C#은 Visual Studio 프로젝트가 자동으로 지정됩니다.</li>
+          <li><b>프로젝트 설정</b><strong>프로젝트 이름</strong>(비우면 문제 제목), Java라면 <strong>Java 버전</strong>, <strong>WindowBuilder 사용</strong> 여부를 정합니다. C# 문제에 소스 파일이 없으면 Windows Forms 앱 기본 템플릿(<code>Program.cs</code>, <code>Form1</code>)을 만듭니다.</li>
+          <li><b>편집기 잠금(선택)</b><strong>ClassTime 편집기에서도 수정 허용</strong>을 끄면 학생은 IDE에서만 고칩니다.</li>
+          <li><b>교사 미리보기</b><span class="ui">Eclipse에서 열어 보기 (교사 미리보기)</span>로 학생이 받을 프로젝트를 확인합니다.</li>
+        </ol>
+        <p>학생이 IDE에서 저장할 때마다 ClassTime에도 자동 저장되며 프로젝트 폴더의 소스·폼·리소스·프로젝트 파일이 채점과 제출에 쓰입니다. MySQL 드라이버 같은 라이브러리는 <span class="ui">JAR 연결</span>로 넣으면 lib 폴더와 빌드 경로에 들어갑니다.</p>
+        <h2>화면 테스트</h2>
+        <p>창(폼)을 띄우는 프로그램은 <strong>화면 테스트</strong>로 채점합니다. 창 클래스(예: <code>MemberFrame</code>)나 폼(예: <code>Form1</code>)을 지정하고, 사람이 조작하듯 단계를 추가합니다(최대 100단계).</p>
+        <div class="tbl"><table>
+          <thead><tr><th>동작</th><th>하는 일</th></tr></thead>
+          <tbody>
+            <tr><td>입력·선택</td><td>텍스트 입력, 콤보·목록 선택, 체크, 표 행 선택(1부터)</td></tr>
+            <tr><td>클릭</td><td>버튼이나 메뉴를 누릅니다.</td></tr>
+            <tr><td>대화 상자 응답</td><td>뜰 메시지 상자에 누를 버튼이나 입력할 글자</td></tr>
+            <tr><td>메시지 확인</td><td>직전 확인 이후 뜬 메시지에 지정한 글자가 있어야 함</td></tr>
+            <tr><td>값 확인</td><td>컨트롤 값 비교. 표(JTable·DataGridView)는 결과 표를 붙여 넣어 비교</td></tr>
+          </tbody>
+        </table></div>
+        <p>컨트롤은 소스 코드의 <strong>필드 이름</strong>으로 지정합니다. 시나리오 뒤 DB 상태를 확인하는 <strong>DB 검사 쿼리</strong>도 넣을 수 있습니다.</p>
+      </article>
+
+      <article class="wiki-page" id="database" data-group="대회형 문제" data-title="DB 문제">
+        <h1>DB 문제 <small style="font-size:.5em;color:var(--muted)">SQL Server · MySQL</small></h1>
+        <p class="summary">학생 프로그램이 데이터베이스를 읽고 쓰는 문제를 만듭니다. 테스트마다 DB를 정의대로 다시 만든 뒤 실행하므로 모두 같은 조건에서 채점됩니다.</p>
+        <h2>DB 정의하기</h2>
+        <ol class="steps">
+          <li><b>DB 고르기</b>문제의 <strong>사용할 DB</strong>에서 SQL Server 또는 MySQL을 고르고 <strong>DB 이름</strong>(문자·숫자·밑줄)을 정합니다.</li>
+          <li><b>테이블 정의</b><span class="ui">DB 정의·데이터 편집</span>의 <strong>1. 테이블 정의 쿼리</strong>에 <code>CREATE TABLE</code>·<code>ALTER TABLE</code>·<code>CREATE INDEX</code>·<code>CREATE VIEW</code>만 적습니다. <code>CREATE DATABASE</code>·<code>USE</code>는 빼세요.</li>
+          <li><b>구조 확인</b><span class="ui">구조 확인</span>으로 이 PC의 DB 서버에서 실제로 실행해 봅니다.</li>
+          <li><b>초기 데이터</b><strong>2. 테이블 데이터</strong>에 행을 추가하거나 엑셀 범위를 붙여넣거나 <strong>엑셀 파일(.xlsx) 가져오기</strong>를 씁니다. 키·형식 오류는 자동 검사합니다.</li>
+          <li><b>만들어 보기</b><strong>3. 이 PC에 DB 만들어 보기</strong>로 SSMS나 Workbench에서 확인합니다.</li>
+        </ol>
+        <h2>DB 결과로 채점하기</h2>
+        <p>콘솔·화면 테스트에 <strong>DB 검사 쿼리</strong>(<code>SELECT</code>, 순서 고정은 <code>ORDER BY</code>)와 <strong>기대 결과</strong>를 넣습니다. SSMS·Workbench 결과 표를 그대로 붙여 넣으면 됩니다. DB만 확인하려면 <strong>출력도 비교</strong>를 끕니다.</p>
+        <div class="co warn"><b>DB 서버는 미리 설치해야 합니다</b><p>교사·학생 PC 모두 <span class="path">앱 설정 → 대회 DB 환경</span>의 <strong>SQL Server 2022 Express</strong> 또는 <strong>MySQL 8.0.16</strong> 안내대로 준비한 뒤 <span class="ui">점검</span>을 눌러 모든 항목이 통과하는지 확인하세요.</p></div>
+      </article>
+
+      <!-- ═════════ 배포와 채점 ═════════ -->
+      <article class="wiki-page" id="publish" data-group="배포와 채점" data-title="미리보기와 배포">
+        <h1>학생 화면 미리보기와 배포</h1>
+        <p class="summary">배포 전에 학생이 볼 화면으로 직접 풀어 보고, <code>.classtime</code> 파일로 내보냅니다.</p>
+        <ol class="steps">
+          <li><b>미리보기</b>상단 <span class="ui">학생 화면 미리보기</span>를 누릅니다. 설명, 시작 코드, 예제가 그대로 열리고 정답 확인도 해 볼 수 있습니다. 제출과 복원은 비활성화됩니다.</li>
+          <li><b>배포</b><span class="ui">학생용 수업 배포</span>에서 포함된 수업과 문제 수를 확인하고 <code>.classtime</code>을 저장합니다. 누락 항목을 선택하면 해당 편집 화면으로 이동합니다.</li>
+          <li><b>나눠 주기</b>USB, 학교 공유 폴더, 메신저 등으로 전달합니다. 학생은 처음 열 때 이름과 6자리 비밀번호를 정합니다.</li>
+        </ol>
+        <figure class="shot">
+          <div class="shot-frame">
+            <img src="../assets/screenshots/teacher-preview.png" width="1440" height="900" loading="lazy" alt="학생 화면 미리보기">
+            <span class="hl" style="--x:7%;--y:.7%;--w:4%;--h:2.4%"></span>
+            <span class="hl c-pink" style="--x:12.4%;--y:23.8%;--w:16.6%;--h:2.6%"></span>
+            <span class="hl c-blue" style="--x:39.7%;--y:11.4%;--w:11.9%;--h:3.4%"></span>
+            <span class="hl c-mint" style="--x:32.7%;--y:74%;--w:17.2%;--h:8.4%"></span>
+          </div>
+          <ol class="shot-legend">
+            <li><span><strong>미리보기 표시</strong> — 지금은 학생 화면 미리보기 중</span></li>
+            <li><span><strong>실제 성적에 반영되지 않음</strong> 안내</span></li>
+            <li><span><strong>정답 확인</strong> — 학생처럼 테스트를 돌려 봅니다.</span></li>
+            <li><span><strong>표준 입력</strong> — 실행할 입력을 미리 넣어 둡니다.</span></li>
+          </ol>
+        </figure>
+        <h2>배포본에 들어가는 것과 빠지는 것</h2>
+        <div class="tbl"><table>
+          <thead><tr><th>들어감</th><th>빠짐 (교사 원본에만)</th></tr></thead>
+          <tbody><tr><td style="font-weight:400;white-space:normal">수업·문제 설명, 예제, 힌트, 시작 코드, 공개 테스트, 학생용 채점 정책, 퀴즈 비교 정보, 학생 AI 허용 여부</td><td>교사 전용 메모, 비공개 테스트, 퀴즈 정답 원문과 교사 전용 평가 정보, 저장 이력, 성적·제출 기록, AI 계정 정보</td></tr></tbody>
+        </table></div>
+        <h2>고친 뒤 다시 배포하기</h2>
+        <p>다시 배포한 파일을 주면 학생은 <span class="path">파일 → 수업 업데이트 (선생님의 새 파일)</span>로 적용합니다. 학생 코드는 보존되며, 시작 코드가 바뀐 문제는 학생이 <strong>내 코드 유지</strong> 또는 <strong>새 시작 코드 적용</strong>을 고릅니다.</p>
+      </article>
+
+      <article class="wiki-page" id="grade" data-group="배포와 채점" data-title="제출 가져오기·재채점">
+        <h1>제출 가져오기와 재채점</h1>
+        <p class="summary">학생 PC의 결과가 아니라 <strong>교사 원본의 테스트로 다시 채점</strong>한 공식 점수를 매깁니다. <a href="../integrity/">부정행위 방지 기술</a></p>
+        <ol class="steps">
+          <li><b>원본 열기</b>학생에게 받은 <code>.classresult</code> 파일을 한 폴더에 모으고, 그 수업을 배포한 <code>.classworkspace</code> 원본을 엽니다.</li>
+          <li><b>가져오기</b>상단 <span class="ui">성적 관리</span> → <span class="ui">제출 파일 가져오기 · 자동 채점</span>. 여러 파일을 한 번에 고를 수 있습니다.</li>
+          <li><b>자동 등록</b>가져오는 즉시 학생이 등록되고 원본 기준 공식 점수가 매겨집니다.</li>
+        </ol>
+        <h2>검증 상태</h2>
+        <div class="tbl"><table>
+          <thead><tr><th>상태</th><th>의미</th></tr></thead>
+          <tbody>
+            <tr><td>검증 완료</td><td>원본 기준 재채점이 끝나 공식 점수가 확정되었습니다.</td></tr>
+            <tr><td>검증 대기</td><td>재채점을 기다리는 중입니다.</td></tr>
+            <tr><td>검증 불가 · 점수 미확정</td><td>실행 환경이 없거나 오류가 있어 채점하지 못했습니다. 환경을 준비한 뒤 다시 채점하세요.</td></tr>
+            <tr><td>실행 환경 다름</td><td>학생 PC와 교사 PC의 실행 환경(예: Java 버전)이 달랐습니다.</td></tr>
+          </tbody>
+        </table></div>
+        <h2>학생 서명</h2>
+        <p>제출 파일에는 학생 학습 파일의 서명이 들어 있습니다. 다른 학습 파일에서 만든 제출이나 서명 없는 제출(이전 버전)은 따로 표시되며, 공식 성적에는 <strong>서명이 확인된 제출이 우선</strong> 반영됩니다. 유효하지 않은 서명은 가져오기가 거부됩니다.</p>
+        <h2>두 가지 재채점</h2>
+        <ul class="defs">
+          <li><b>배포 당시 기준 재채점</b><span>학생이 받은 버전의 테스트로 다시 채점합니다.</span></li>
+          <li><b>현재 문제 기준으로 재채점</b><span>배포 뒤 테스트를 고쳤다면 지금 원본의 테스트를 적용합니다. 점수 변화는 ±점수로 표시됩니다.</span></li>
+        </ul>
+      </article>
+
+      <article class="wiki-page" id="gradebook" data-group="배포와 채점" data-title="성적 관리 화면">
+        <h1>성적 관리 화면</h1>
+        <p class="summary">성적 관리는 대시보드 · 학생 관리 · 제출 기록 · 통계 네 화면으로 나뉩니다.</p>
+        <figure class="shot">
+          <div class="shot-frame">
+            <img src="../assets/screenshots/teacher-gradebook.png" width="1440" height="900" loading="lazy" alt="성적 관리 대시보드">
+            <span class="hl c-violet" style="--x:.4%;--y:8.7%;--w:11%;--h:16.7%"></span>
+            <span class="hl pulse" style="--x:63.5%;--y:17.2%;--w:14.5%;--h:3.3%"></span>
+            <span class="hl c-pink r" style="--x:78.8%;--y:17.2%;--w:10.4%;--h:3.3%"></span>
+            <span class="hl c-blue" style="--x:13.3%;--y:25.3%;--w:85.3%;--h:9.3%"></span>
+            <span class="hl c-mint" style="--x:14.8%;--y:47.2%;--w:82.3%;--h:5.3%"></span>
+            <span class="hl c-lime" style="--x:14.8%;--y:65.6%;--w:27.6%;--h:4%"></span>
+          </div>
+          <ol class="shot-legend">
+            <li><span><strong>왼쪽 메뉴</strong> — 대시보드 · 학생 관리 · 제출 기록 · 통계</span></li>
+            <li><span><strong>제출 파일 가져오기 · 자동 채점</strong></span></li>
+            <li><span><strong>학생 비밀번호 재설정</strong></span></li>
+            <li><span><strong>요약 카드</strong> — 등록 학생, 받은 제출, 평균 점수, 평균 정답률</span></li>
+            <li><span><strong>최근 제출</strong> — 점수, 풀이, 검증 상태, <strong>과제 확인</strong></span></li>
+            <li><span><strong>성적표</strong> — 내보내기 범위를 고르고 공식 성적표 CSV 저장</span></li>
+          </ol>
+        </figure>
+        <div class="tbl"><table>
+          <thead><tr><th>화면</th><th>볼 수 있는 것</th></tr></thead>
+          <tbody>
+            <tr><td>대시보드</td><td>등록 학생 수, 받은 제출, 평균 점수(최신 제출), 최근 제출, 학생 비밀번호 재설정</td></tr>
+            <tr><td>학생 관리</td><td>명단과 학생별 최신 점수·제출 횟수, 등록·정보 수정·기록 삭제</td></tr>
+            <tr><td>제출 기록</td><td>전체 제출 이력(순번·접수 시각·점수·검증 상태), 검색, 과제 확인, 재채점, 제출 비교</td></tr>
+            <tr><td>통계</td><td>점수 분포, 문제별 현황(푼 학생·정답·정답률), 학생별 성적, 성적표 내보내기</td></tr>
+          </tbody>
+        </table></div>
+        <div class="co tip"><b>정답률이 낮은 문제는?</b><p><strong>문제별 현황</strong>에서 ‘푼 학생’은 시작 코드를 고치거나 확인을 한 학생, ‘정답’은 만점을 받은 학생입니다. 정답률이 낮은 문제는 다음 수업에서 다시 다뤄 보세요.</p></div>
+        <h2>성적표 CSV 저장</h2>
+        <p><strong>성적표 내보내기 범위</strong>를 정하고 <span class="ui">공식 성적표 CSV 저장</span>을 누릅니다. 학생별 최신 제출의 공식 점수와 푼 문제·정답·오답 수가 엑셀에서 바로 열리는 CSV로 저장됩니다. 기본 폴더는 <span class="path">앱 설정 → 기본 내보내기 폴더</span>에서 바꿉니다.</p>
+        <h2>공식 반영 대상과 접수 이력</h2>
+        <p>최근 접수된 제출과 공식 성적에 반영된 제출을 구분하고, 일괄 재채점의 진행 상태와 결과를 검토하세요. 부분 확정·미확정·추후 채점 상태도 확인합니다.</p>
+      </article>
+
+      <article class="wiki-page" id="review" data-group="배포와 채점" data-title="과제 확인과 코드 비교">
+        <h1>과제 확인과 코드 비교</h1>
+        <p class="summary">점수만으로 알 수 없는 풀이 과정을 확인합니다. 제출 기록에서 제출을 고르고 <span class="ui">과제 확인</span>을 누르세요.</p>
+        <ul class="defs">
+          <li><b>제출한 코드</b><span>제출 시점의 파일을 읽기 전용으로 봅니다.</span></li>
+          <li><b>채점 요약</b><span>문제별 공식 점수와 맞은·틀린·미풀이 문제 수</span></li>
+          <li><b>테스트 결과</b><span>테스트별 통과 여부와 오류 내용</span></li>
+          <li><b>제출·확인 이력</b><span>언제 몇 번 정답 확인을 했고 몇 점이었는지 시간순으로</span></li>
+          <li><b>시작 코드와 비교</b><span>학생이 시작 코드에서 무엇을 바꿨는지 차이만 표시</span></li>
+          <li><b>제출 두 개 비교</b><span>같은 학생의 두 제출을 <strong>코드 비교 대상으로 선택</strong>해 나란히 봅니다.</span></li>
+        </ul>
+        <h2>학생에게 그 시점을 돌려주기</h2>
+        <p><span class="ui">이 시점 복원용 파일 저장</span>을 눌러 학생에게 전달하면, 학생은 <strong>제출 파일에서 복원</strong>으로 그때 상태로 돌아갈 수 있습니다.</p>
+        <div class="co warn"><b>AI 지시문 의심 경고</b><p>학생 코드에 AI 채점자에게 보내는 듯한 지시문이나 보이지 않는 제어 문자가 있으면 위치와 함께 경고합니다. 공식 점수에는 영향이 없지만, AI 도구로 검토할 때는 해당 부분을 학생이 쓴 내용으로만 다루세요.</p></div>
+      </article>
+
+      <article class="wiki-page" id="students" data-group="배포와 채점" data-title="학생 관리">
+        <h1>학생 관리</h1>
+        <p class="summary">학생은 보통 제출을 가져올 때 자동 등록됩니다. 미리 명단을 만들거나 정보를 고칠 수 있습니다.</p>
+        <ul class="defs">
+          <li><b>학생 직접 등록</b><span>미리 명단을 만들어 둡니다.</span></li>
+          <li><b>정보 수정</b><span>이름·학년·반·번호가 잘못 들어갔을 때</span></li>
+          <li><b>기록 삭제</b><span>테스트용 제출이나 잘못 가져온 기록을 지웁니다.</span></li>
+        </ul>
+        <h2>학생이 비밀번호를 잊었다면</h2>
+        <ol class="steps">
+          <li><b>파일 받기</b>학생이 작업 중인 <code>.classtime</code> 파일을 받습니다.</li>
+          <li><b>재설정 열기</b>배포에 쓴 원본을 열고 <span class="path">성적 관리 → 대시보드 → 학생 비밀번호 재설정</span>을 누릅니다.</li>
+          <li><b>새 비밀번호</b>파일을 고르고 새 비밀번호(숫자 6자리)를 두 번 입력해 <span class="ui">새 비밀번호로 저장</span>합니다.</li>
+          <li><b>돌려주기</b>학생의 코드와 학습 기록은 그대로 남아 있습니다.</li>
+        </ol>
+      </article>
+
+      <!-- ═════════ 관리와 설정 ═════════ -->
+      <article class="wiki-page" id="files" data-group="관리와 설정" data-title="파일·저장 이력·백업">
+        <h1>파일 관리 · 저장 이력 · 백업</h1>
+        <p class="summary">ClassTime의 네 가지 파일과, 실수해도 되돌릴 수 있는 저장 이력입니다.</p>
+        <div class="tbl"><table>
+          <thead><tr><th>파일</th><th>누가</th><th>내용</th></tr></thead>
+          <tbody>
+            <tr><td><code>.classworkspace</code></td><td>교사가 보관</td><td>교사 원본. 수업·문제·정답·테스트·저장 이력·성적</td></tr>
+            <tr><td><code>.classtime</code></td><td>교사 → 학생</td><td>학생용 수업. 학생 코드와 학습 기록이 쌓이고 학생 비밀번호로 잠김</td></tr>
+            <tr><td><code>.classresult</code></td><td>학생 → 교사</td><td>제출 시점의 코드와 진도, 학생 서명</td></tr>
+            <tr><td><code>.ctpack</code></td><td>누구나</td><td>실행 환경 팩</td></tr>
+          </tbody>
+        </table></div>
+        <h2>자동 저장과 저장 이력</h2>
+        <p>편집 내용은 자동 저장되며 상태 표시줄에 <strong>자동 저장됨</strong> 또는 <strong>변경됨 · 자동 저장 대기</strong>로 표시됩니다.</p>
+        <p><span class="path">파일 → 저장 이력 · 복원</span>(또는 활동 표시줄의 <strong>저장 이력</strong>)에서 저장본마다 언제 무엇이 바뀌었는지 봅니다. <span class="ui">이 저장본으로 복원</span>을 눌러도 지금 작업은 지워지지 않고 새 저장본으로 남습니다.</p>
+        <h2>백업과 이관</h2>
+        <ul class="defs">
+          <li><b>별도 폴더에 백업</b><span>원본 사본을 USB나 클라우드 동기화 폴더에 저장합니다. 학기마다 한 번씩 백업하세요.</span></li>
+          <li><b>기존 수업 이관</b><span>이전 버전에서 만든 <code>.classtime</code> 수업(5MB 이하)을 지금 워크스페이스로 가져옵니다. 가져오기 전 자동 백업합니다.</span></li>
+        </ul>
+      </article>
+
+      <article class="wiki-page" id="runtime" data-group="관리와 설정" data-title="실행 환경과 .ctpack">
+        <h1>실행 환경과 .ctpack</h1>
+        <p class="summary">ClassTime은 PC의 PATH나 레지스트리를 바꾸지 않고 전용 폴더에 실행 환경을 설치합니다. <span class="path">앱 설정 → 실행 환경</span>에서 관리합니다. <a href="../offline/#runtime">오프라인 수업 소개</a></p>
+        <div class="tbl"><table>
+          <thead><tr><th>방법</th><th>설명</th></tr></thead>
+          <tbody>
+            <tr><td>설치 파일 포함</td><td>Java(JDK)는 처음부터 들어 있습니다.</td></tr>
+            <tr><td>선택한 버전 내려받기</td><td>공식 배포본을 받아 설치합니다. 인터넷은 이때만 씁니다.</td></tr>
+            <tr><td>이 PC에서 복사</td><td>이미 설치된 Python 등을 찾아 전용으로 복사합니다. 못 찾으면 <strong>폴더 직접 선택</strong>.</td></tr>
+            <tr><td>팩에서 설치</td><td>USB로 받은 <code>.ctpack</code>을 열어 확인한 뒤 설치합니다.</td></tr>
+          </tbody>
+        </table></div>
+        <h2>컴퓨터실 전체에 나눠 주기</h2>
+        <ol class="steps">
+          <li><b>교사 PC에 설치</b>인터넷이 되는 교사 PC에서 필요한 실행 환경을 설치합니다.</li>
+          <li><b>팩 만들기</b><span class="ui">팩 만들기</span>에서 넣을 환경을 고르고 <code>.ctpack</code>을 만듭니다. 한 팩은 4GB(FAT32 한계)까지이며 넘으면 나눠 만드세요. 포함된 JDK는 넣지 않아도 됩니다.</li>
+          <li><b>학생 PC에 설치</b><span class="ui">팩 파일 열기</span> → <span class="ui">이 팩 설치</span>. 받는 PC에서 공식 배포본인지 해시로 다시 확인하며, 확인할 수 없으면 <strong>출처 확인 불가</strong>로 표시합니다.</li>
+        </ol>
+        <figure class="shot">
+          <div class="shot-frame">
+            <img src="../assets/screenshots/teacher-home.png" width="1440" height="900" loading="lazy" alt="활동 표시줄의 실행 환경 팩 메뉴">
+            <span class="hl pulse" style="--x:.6%;--y:22%;--w:10.8%;--h:3.8%"></span>
+          </div>
+          <ol class="shot-legend"><li><span><strong>실행 환경 팩</strong> — 활동 표시줄에서 팩을 만들고 설치합니다.</span></li></ol>
+        </figure>
+        <div class="co tip"><b>점검과 캐시</b><p>설치된 환경마다 <strong>검사</strong>로 정상 동작을 확인하고 <strong>사용</strong>할 버전을 고르거나 <strong>제거</strong>합니다. 예전 결과가 나오면 <span class="path">앱 설정 → 빌드 캐시 비우기</span>를 해 보세요.</p></div>
+      </article>
+
+      <article class="wiki-page" id="settings" data-group="관리와 설정" data-title="앱 설정과 단축키">
+        <h1>앱 설정과 단축키</h1>
+        <p class="summary">설정은 이 PC의 교사 프로필에만 적용됩니다. 상단 <span class="ui">앱 설정</span>에서 엽니다.</p>
+        <div class="tbl"><table>
+          <thead><tr><th>분류</th><th>설정</th></tr></thead>
+          <tbody>
+            <tr><td>일반</td><td>앱 시작 화면, 기본 내보내기 폴더, 시작 마법사 다시 열기</td></tr>
+            <tr><td>모양과 편집기</td><td>테마, 강조색, 글꼴과 크기, 합자, 미니맵, 자동 들여쓰기, 애니메이션 줄이기</td></tr>
+            <tr><td>언어별 스타일</td><td>언어마다 글꼴·크기·줄 간격·Tab 칸 수(2·4·8)·문법 색</td></tr>
+            <tr><td>자동완성</td><td>제안 켜기/끄기, 언어별, 예약어·코드 틀·매개변수 힌트, 지연 시간, 엔터로 선택</td></tr>
+            <tr><td>단축키</td><td>변경, 충돌 알림, 기본값 복원</td></tr>
+            <tr><td>실행 환경 · DB · Clio AI</td><td><a href="#runtime">실행 환경</a>, <a href="#database">DB 문제</a>, <a href="#ai">Clio AI</a> 참고</td></tr>
+            <tr><td>고급</td><td>실행 환경·오류 로그, 데이터 무결성 검사, 빌드 캐시 비우기, 개인 설정 초기화, 완전 초기화</td></tr>
+          </tbody>
+        </table></div>
+        <h2>기본 단축키</h2>
+        <div class="tbl"><table>
+          <thead><tr><th>동작</th><th>단축키</th></tr></thead>
+          <tbody>
+            <tr><td>저장</td><td><kbd>Ctrl</kbd>+<kbd>S</kbd></td></tr>
+            <tr><td>코드 실행 / 중지</td><td><kbd>F5</kbd> / <kbd>Shift</kbd>+<kbd>F5</kbd></td></tr>
+            <tr><td>교사 테스트로 채점</td><td><kbd>Ctrl</kbd>+<kbd>Enter</kbd></td></tr>
+            <tr><td>코드 정리</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd></td></tr>
+            <tr><td>파일 탭 전환</td><td><kbd>Ctrl</kbd>+<kbd>Tab</kbd></td></tr>
+            <tr><td>명령 팔레트</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd></td></tr>
+            <tr><td>탐색기 / 패널</td><td><kbd>Ctrl</kbd>+<kbd>B</kbd> / <kbd>Ctrl</kbd>+<kbd>J</kbd></td></tr>
+          </tbody>
+        </table></div>
+        <div class="co"><b>완전 초기화를 해도 수업 파일은 안전합니다</b><p>완전 초기화는 설정과 앱 데이터를 지우고 앱을 다시 시작하지만, 직접 저장한 수업·워크스페이스·제출 파일과 외부 DB는 보존됩니다.</p></div>
+      </article>
+
+      <article class="wiki-page" id="help" data-group="관리와 설정" data-title="문제 해결">
+        <h1>문제 해결</h1>
+        <p class="summary">자주 묻는 상황과 해결 방법입니다.</p>
+        <h2>배포 버튼을 누르면 오류가 난다면</h2>
+        <p>모든 수업에 문제가 하나 이상 있는지, 코드 문제마다 소스 파일과 필요한 채점 테스트가 있는지 확인하세요. 테스트 없는 배포를 의도했다면 추후 채점 설정과 배포 경고를 확인합니다.</p>
+        <h2>공식 점수가 미확정이라면</h2>
+        <p><strong>제출 기록</strong>에서 검증 상태와 이유를 확인하세요. 실행 환경이 없다면 <a href="#runtime">실행 환경</a>을 준비한 뒤 다시 채점합니다. DB 문제라면 <span class="path">앱 설정 → 대회 DB 환경</span> 점검을 확인하세요.</p>
+        <h2>학생은 맞았다는데 공식 점수가 다르다면</h2>
+        <p>배포 뒤 테스트를 고쳤다면 <strong>현재 문제 기준</strong> 재채점 결과일 수 있습니다. <strong>배포 당시 기준 재채점</strong>으로 비교해 보고, ‘실행 환경 다름’ 표시가 있다면 버전을 맞추세요. 비공개 테스트는 학생 정답 확인에 포함되지 않을 수 있습니다.</p>
+        <h2>창을 띄우는 프로그램이 시간 제한 초과라면</h2>
+        <p>창을 띄우는 프로그램은 콘솔 테스트로 끝나지 않습니다. <a href="#external">화면 테스트</a>로 채점하세요.</p>
+        <h2>실수로 문제를 지웠다면</h2>
+        <p><span class="path">파일 → 저장 이력 · 복원</span>에서 지우기 전 저장본을 복원합니다. 지금 상태도 새 저장본으로 남습니다.</p>
+        <h2>앱이 이상하게 동작한다면</h2>
+        <p><span class="path">앱 설정 → 고급</span>에서 <strong>실행 환경·오류 로그 확인</strong>과 <strong>데이터 무결성 검사</strong>를 실행해 보세요. 해결되지 않으면 <a href="https://github.com/tharu8813/ClassTime/issues">GitHub 이슈</a>에 오류 로그와 함께 알려 주세요.</p>
+        <div class="co"><b>학생은 어떻게 쓰나요?</b><p>학생 화면에서 문제를 푸는 방법을 알아 두면 수업 안내가 쉬워집니다. <a href="../student/">학생 가이드</a></p></div>
+      </article>
+
+      <nav class="wiki-pager" aria-label="이전·다음 문서"></nav>
+      <div class="wiki-edit"><span>내용이 실제 프로그램과 다르다면 알려 주세요.</span><a href="https://github.com/tharu8813/ClassTime/edit/main/site/teacher/index.html">GitHub에서 수정 제안 ↗</a></div>
+    </main>
+
+    <nav class="wiki-toc" aria-label="이 페이지 목차"></nav>
+  </div>
 </body>
 </html>
