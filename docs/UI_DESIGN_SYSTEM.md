@@ -121,3 +121,10 @@ Phase 2의 학생 집중 모드, 복습 배너, 문제 유형별 패널/명령 �
 - manual popover top layer로 툴바 overflow 및 native dialog 내부 잘림을 피하고, 화면 경계에 맞게 위치를 계산한다. ESC는 표시된 툴팁만 닫으며 blur/포인터/스크롤/크기 변경/버튼 제거 시 정리한다. 팔레트 닫기 버튼은 기존 ESC 즉시 종료 계약을 위해 키보드 툴팁을 생략한다(접근 가능한 이름 및 native title 유지). Popover 미지원 환경에서는 native title만 유지한다.
 - 글자, 배경, 테두리, 모서리, 간격, 그림자는 공통 디자인 토큰을 사용한다. 위치 단위 테스트 및 실제 Electron 키보드/제거 회귀 테스트를 추가한다. 모든 특수 컴포넌트의 개별 title 및 Monaco 자체 툴팁은 이 변경의 적용 대상이 아니다.
 - 이전 75faead의 ClassTime CI, Runtime contracts 및 72개 조합 Shared design smoke 성공 확인. 최신 CI 및 실제 Windows DPI/IME/스크린리더 수동 검증 필요.
+
+### 2차 Phase 1 후속: 강조색 렌더링과 툴팁 생명주기
+
+- 기존 72개 Electron 화면 조합을 강조색 blue/green/orange까지 216개로 확장한다. 기본 UI 크기 값은 실제 설정 계약인 normal을 사용한다. CSS 계산 결과의 UI 글자 크기 조절값, 대표 버튼 글자 크기, 실제 강조 배경 및 전경 RGB를 명시적으로 검사한다. 고대비는 사용자 강조색보다 우선한다.
+- 키보드 툴팁은 버튼 내부가 아니라 body 또는 해당 native dialog에 연결한다. 버튼의 내용/복사/레이아웃에 텍스트가 섞이지 않도록 한다. DOM 제거 감시와 버튼 조상 속성 감시를 분리하여 IDE의 무관한 스타일 갱신을 감시하지 않는다. 포커스 상실, 숨김, 비활성화, 설명 변경 시 제거한다.
+- Electron 테스트에 버튼 원래 텍스트 유지, native dialog 내 툴팁 소유권, 비활성화 시 제거를 추가했다. 이전 d91e6ee 커밋의 일반 CI, Runtime contracts 및 72개 조합 Shared design smoke 모두 성공 확인. 새 216개 조합의 통과 여부는 신규 CI 확인 필요.
+- 수동 검수는 실제 학생/교사 앱의 전체 화면, OS DPI, IME, 스크린리더를 포함한다. 공통 검증의 범위를 해당 기능 전용 화면까지 확대했다고 간주하지 않는다.

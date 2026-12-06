@@ -26,7 +26,7 @@ export function bindKeyboardTooltip(button) {
   }
   function show() {
     hide();
-    if (!button.isConnected || button.disabled || button.getAttribute('aria-disabled') === 'true' ||
+    if (!button.isConnected || button.disabled || button.matches?.(':disabled') || button.getAttribute('aria-disabled') === 'true' ||
         !button.matches?.(':focus-visible')) return;
     const label = button.title?.trim() || button.getAttribute('aria-label');
     const doc = button.ownerDocument, win = doc?.defaultView;
@@ -37,8 +37,10 @@ export function bindKeyboardTooltip(button) {
     tip.setAttribute('popover', 'manual');
     tip.setAttribute('aria-hidden', 'true');
     tip.textContent = label;
-    // Keeping it in the button subtree also keeps it inside any native modal.
-    button.append(tip);
+    // Keep visual text out of the button's contents (copy, layout, accessible name).
+    // A modal's tooltip still belongs to that modal's top layer.
+    const host = button.closest('dialog[open]') || doc.body;
+    host.append(tip);
     try {
       tip.showPopover();
       const anchor = button.getBoundingClientRect();
@@ -53,10 +55,21 @@ export function bindKeyboardTooltip(button) {
       // Observe only while a tooltip is visible and disconnect on every exit.
       if (win.MutationObserver) {
         visible.observer = new win.MutationObserver(() => {
-          if (!button.isConnected || !tip.isConnected || !button.getClientRects().length ||
-              button.matches(':disabled') || button.getAttribute('aria-disabled') === 'true') hide();
+          if (!button.isConnected || !tip.isConnected || doc.activeElement !== button ||
+              button.closest('[hidden], [inert], [aria-hidden="true"]') || !button.getClientRects().length ||
+              win.getComputedStyle(button).visibility !== 'visible' || button.matches(':disabled') ||
+              button.getAttribute('aria-disabled') === 'true' ||
+              (button.title?.trim() || button.getAttribute('aria-label')) !== label) hide();
         });
-        visible.observer.observe(doc.documentElement, {childList:true,subtree:true,attributes:true,attributeFilter:['hidden','inert','disabled','aria-disabled','class','style']});
+        // Observe DOM removal globally, but attribute changes only along the
+        // button's ancestry. Editor/console style churn is not relevant.
+        visible.observer.observe(doc.documentElement, {childList:true,subtree:true});
+        for (let node = button; node; node = node.parentElement) {
+          visible.observer.observe(node, {
+            childList: true, subtree: node === doc.documentElement,
+            attributes: true, attributeFilter:['hidden','inert','disabled','aria-disabled','aria-hidden','class','style','title','aria-label']
+          });
+        }
       }
     } catch {
       if (visible) hide();
