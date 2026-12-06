@@ -135,6 +135,32 @@
       </div>
     </section>
 
+    <section class="clio-roles" id="skills" aria-labelledby="skills-title">
+      <div class="wrap">
+        <div class="clio-section-heading">
+          <h2 id="skills-title">답변을 넘어,<br>코드 위에서 배우는 10가지 스킬.</h2>
+          <p>학생용 입력창에서 @ 스킬을 선택하면 클리오가 코드와 학습 카드를 연결합니다. 목록의 미리보기는 실제 편집 없이 동작 예시를 보여 줍니다.</p>
+        </div>
+        <dl class="provider-list">
+          <div><dt>@주석</dt><dd>코드의 역할을 설명하는 주석을 작성합니다.</dd></div>
+          <div><dt>@하이라이트</dt><dd>설명과 관련된 코드 위치를 색으로 표시합니다.</dd></div>
+          <div><dt>@하이라이트+메모</dt><dd>코드에 연결선을 그려 설명 메모를 남깁니다.</dd></div>
+          <div><dt>@연결</dt><dd>코드 사이의 개념적 관계와 흐름을 연결하고 다른 파일의 위치로 이동합니다.</dd></div>
+          <div><dt>@집중</dt><dd>관련 없는 줄을 흐리게 하거나 일시적으로 접어 핵심 코드에 집중합니다.</dd></div>
+          <div><dt>@힌트</dt><dd>검토된 힌트를 한 단계씩 펼쳐 봅니다.</dd></div>
+          <div><dt>@체크리스트</dt><dd>직접 확인할 항목을 체크하며 풀이를 점검합니다.</dd></div>
+          <div><dt>@변수</dt><dd>간단한 정수 연산 예제의 변수 변화를 단계별로 살펴봅니다.</dd></div>
+          <div><dt>@오류추적</dt><dd>현재 학생 화면의 오류 정보를 코드 위치와 함께 살펴봅니다.</dd></div>
+          <div><dt>@비교</dt><dd>같은 대화에서 이전 코드와 현재 코드의 실제 변경 부분을 비교합니다.</dd></div>
+        </dl>
+        <div class="role-split">
+          <article class="role-story role-student"><h3>코드에 남기는 설명</h3><p>AI 커서가 하이라이트와 메모 테두리, 연결선을 그린 뒤 설명을 작성합니다. 코드 관계는 같은 파일 안에서 연결선으로, 다른 파일은 이동 카드로 확인합니다. 표시 관리에서 숨기기·다시 표시·삭제를 할 수 있어요.</p></article>
+          <article class="role-story role-teacher"><h3>필요한 스킬을 골라 읽는 AI</h3><p>교사용 클리오는 문제 설명·예제·힌트·정답·시작 코드·퀴즈·테스트를 만들고 프로젝트 권한, 평가 설정, 라이브러리와 IDE·DB 설정을 도울 수 있습니다. 변경은 기존 승인 절차를 거칩니다.</p></article>
+        </div>
+        <p class="provider-note">학생 답변은 독립적인 정답 보호 검토를 거칩니다. @변수는 제한된 정수 연산 예제의 모의 계산이며 실제 실행 값이 아닙니다. @연결은 개념적 흐름이고 실제 디버거나 검증된 의미 그래프가 아닙니다. @비교는 같은 대화의 이전 코드 스냅샷이 필요합니다. <a href="https://github.com/tharu8813/ClassTime/blob/main/docs/CLIO_SKILLS.md">스킬의 지원 범위와 제한</a></p>
+      </div>
+    </section>
+
     <section class="clio-providers" aria-labelledby="providers-title">
       <div class="wrap provider-layout">
         <div class="clio-section-heading">
@@ -147,7 +173,7 @@
             <dd>OpenAI 계정으로 로그인해 사용할 수 있는 요금제를 연결합니다.</dd>
           </div>
           <div>
-            <dt>Claude Code CLI · Codex CLI</dt>
+            <dt>Claude Code · Codex · Gemini · GitHub Copilot CLI</dt>
             <dd>컴퓨터에 설치하고 CLI에서 로그인한 뒤, Clio가 해당 CLI를 사용하도록 선택합니다.</dd>
           </div>
           <div>
@@ -162,9 +188,11 @@
             <dt>Cloudflare Workers AI</dt>
             <dd>개인 Cloudflare Account ID와 Workers AI API Token을 API 키 탭에 입력합니다. 무료 할당량과 모델 제한은 계정 요금제를 따릅니다.</dd>
           </div>
+          <div><dt>API 키</dt><dd>OpenAI, Anthropic, Groq, DeepSeek, xAI, Mistral 등 지원 서비스에서 발급한 키를 연결합니다. 무료 할당량 및 사용 가능 여부는 서비스 정책에 따릅니다.</dd></div>
+          <div><dt>로컬 AI</dt><dd>ClassTime이 관리하는 내장 Ollama 런타임에서 PC 사양에 맞는 모델을 준비하거나 교사 PC·학교 서버에 연결할 수 있습니다. 개인 PC의 로컬 모델은 준비 후 인터넷 없이 사용할 수 있습니다.</dd></div>
         </dl>
       </div>
-      <p class="wrap provider-note">계정·모델 사용 가능 여부와 비용은 각 서비스의 요금제, 사용 한도, 약관을 따릅니다. Clio를 사용하려면 인터넷 연결이 필요합니다.</p>
+      <p class="wrap provider-note">계정·모델 사용 가능 여부와 비용은 각 서비스의 요금제, 사용 한도, 약관을 따릅니다. 온라인 서비스는 인터넷 연결이 필요합니다. 로컬 AI는 모델 준비 후 오프라인 사용이 가능합니다.</p>
     </section>
 
     <section class="clio-privacy" aria-labelledby="privacy-title">

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="수업 제작부터 실습과 채점까지. 인터넷 없이 파일로 주고받는 오프라인 코딩 수업 프로그램, ClassTime.">
+  <meta name="description" content="오프라인 코딩 수업, 프로젝트 권한, GUI·DB 실습, Clio AI 학습 스킬과 공식 채점을 하나로 연결하는 ClassTime.">
   <meta property="og:title" content="ClassTime | 파일로 이어지는 코딩 수업">
   <meta property="og:description" content="수업 제작부터 실습과 채점까지. 인터넷 없이 파일로 주고받는 오프라인 코딩 수업 프로그램.">
   <meta property="og:image" content="https://tharu8813.github.io/ClassTime/assets/screenshots/student-editor.png">
@@ -42,6 +42,7 @@
   <nav class="page-toc" aria-label="페이지 목차">
     <p>목차</p>
     <a href="#features">기능</a>
+    <a href="#capabilities">주요 기능 둘러보기</a>
     <a href="#story">수업 흐름</a>
     <a href="#integrity">부정행위 방지</a>
     <a href="#faq">자주 묻는 질문</a>
@@ -54,7 +55,7 @@
         <div class="home-hero-copy">
           <p class="hero-kicker">파일로 이어지는 오프라인 코딩 수업</p>
           <h1 id="hero-title">인터넷이 없어도,<br><em>코딩 수업은 계속.</em></h1>
-          <p class="hero-description">문제와 채점 테스트를 수업 파일 하나로 배포하세요. 학생은 오프라인으로 코드를 실행하고 결과를 파일로 제출합니다.</p>
+          <p class="hero-description">코드부터 GUI·DB 실습까지 수업 파일 하나로 배포하세요. 학생은 오프라인에서 실습하고, Clio AI의 도움을 받아 배우며, 교사는 원본 기준으로 평가합니다.</p>
           <div class="hero-actions">
             <a class="button button-blue button-lg" href="https://github.com/tharu8813/ClassTime/releases">
               <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5.5 10 4.5v7H3zm0 13 7 1v-7H3zm8 1.2 10 1.3v-8.5H11zM11 4.3V11.5h10V3z" fill="currentColor"/></svg>
@@ -139,17 +140,17 @@
           <article class="bento-card reveal">
             <div class="bento-icon">✓</div>
             <h3>테스트별 즉시 피드백</h3>
-            <p>정답 확인을 누르면 테스트마다 통과·실패와 점수를 보여줘 어디서 틀렸는지 스스로 찾을 수 있습니다.</p>
+            <p>교사가 설정한 공개 범위에 따라 테스트별 통과·실패, 점수, 예상·실제 출력을 확인합니다.</p>
           </article>
           <article class="bento-card reveal">
             <div class="bento-icon">{ }</div>
-            <h3>똑똑한 Java 자동완성</h3>
-            <p>선언한 변수, 직접 만든 메서드와 클래스, <code>sc.</code> 같은 객체 멤버까지 오프라인에서 추천합니다.</p>
+            <h3>코딩에 집중하는 IDE</h3>
+            <p>언어별 자동완성, 코드 정리, 오류 위치 이동과 프로젝트 탐색기를 제공합니다. 지원 범위는 언어와 실행 환경에 따라 다릅니다.</p>
           </article>
           <article class="bento-card bento-night reveal">
             <p class="card-label">CLIO | 클리오</p>
             <h3>수업 준비부터 학생의 질문까지, Clio AI</h3>
-            <p>교사는 수업과 문제를 함께 만들고, 학생은 선생님이 허용한 문제에서 힌트를 얻어요. 어떤 AI를 연결하고 어떻게 쓸지 자세히 알아보세요.</p>
+            <p>교사는 문제·채점 테스트·프로젝트 설정을 함께 만들고, 학생은 10가지 학습 스킬로 코드에 직접 표시하고 개념을 이해합니다.</p>
             <a class="clio-card-link" href="clio/">Clio AI 소개 보기</a>
           </article>
           <article class="bento-card reveal">
@@ -179,6 +180,24 @@
             <h3>알아서 최신 버전으로</h3>
             <p>새 버전을 백그라운드에서 받아 두고, 업데이트 버튼 하나로 작업을 저장한 뒤 설치합니다.</p>
           </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="features" id="capabilities" aria-labelledby="capabilities-title">
+      <div class="wrap">
+        <div class="section-head reveal">
+          <p class="eyebrow"><span></span> CLASSROOM TOOLKIT</p>
+          <h2 id="capabilities-title">기초 문법에서<br>실제 프로젝트까지.</h2>
+          <p class="section-description">학생의 학습 환경과 교사의 제작·평가 도구를 한곳에서 살펴보세요. 아래 기능은 현재 개발 브랜치가 아닌 main에 병합된 기능을 기준으로 소개하며, 설치한 릴리스에 따라 차이가 있을 수 있습니다.</p>
+        </div>
+        <div class="why-grid">
+          <article class="why-card reveal"><h3>공통 IDE</h3><p>프로젝트 탐색기에서 파일·폴더를 관리하고, 언어별 자동완성·코드 정리·오류 위치 이동을 활용합니다. 콘솔과 테스트 결과를 한 작업 공간에서 확인하세요.</p><p><a class="text-link" href="student/#solve">자세히 보기</a></p></article>
+          <article class="why-card reveal"><h3>학생별 프로젝트 권한</h3><p>교사가 파일 수정·이름 변경·삭제 권한과 학생의 파일·폴더 추가 허용 여부를 정합니다. 학생도 탐색기에서 자신의 권한을 확인할 수 있습니다.</p><p><a class="text-link" href="teacher/#source">자세히 보기</a></p></article>
+          <article class="why-card reveal"><h3>GUI·데이터베이스 실습</h3><p>Java Swing, C# WinForms, SQL Server·MySQL 문제를 구성하고 화면 컨트롤과 DB 결과를 평가합니다. 외부 IDE와 연결되는 프로젝트도 지원합니다.</p><p><a class="text-link" href="teacher/#external">자세히 보기</a></p></article>
+          <article class="why-card reveal"><h3>학습·과제·평가 모드</h3><p>수업 목적에 맞게 공개 테스트와 교사 전용 비공개 테스트를 구분하고, 정답 확인 횟수와 피드백을 조절합니다.</p><p><a class="text-link" href="teacher/#tests">자세히 보기</a></p></article>
+          <article class="why-card reveal"><h3>성적 및 제출 관리</h3><p>학생·문제별 성적, 제출 이력, 검색·필터·일괄 재채점과 CSV 내보내기로 여러 학생의 결과를 관리합니다.</p><p><a class="text-link" href="teacher/#gradebook">자세히 보기</a></p></article>
+          <article class="why-card reveal"><h3>백업·복구·PC 이전</h3><p>저장 이력, 자동·수동 백업, 암호화 휴대용 백업과 복구 기능으로 수업 데이터 유실에 대비합니다.</p><p><a class="text-link" href="teacher/#files">자세히 보기</a></p></article>
         </div>
       </div>
     </section>
@@ -366,7 +385,7 @@
         <div class="faq-list">
           <details>
             <summary>정말 인터넷 없이 쓸 수 있나요?</summary>
-            <p>네. 필요한 실행 환경만 준비해 두면 수업 파일 열기, 코드 실행, 정답 확인, 제출 파일 저장까지 모두 인터넷 없이 동작합니다. 인터넷은 Clio AI와 앱 업데이트를 쓸 때만 필요합니다.</p>
+            <p>네. 필요한 실행 환경만 준비해 두면 수업 파일 열기, 코드 실행, 정답 확인, 제출 파일 저장까지 모두 인터넷 없이 동작합니다. 온라인 Clio AI 서비스, 업데이트 및 필요한 실행 환경 다운로드에는 인터넷이 필요합니다. 로컬 AI는 모델 준비 후 오프라인으로 사용할 수 있습니다.</p>
           </details>
           <details>
             <summary>학생 PC마다 Java나 Python을 따로 설치해야 하나요?</summary>
@@ -411,7 +430,7 @@
             <span class="dl-arrow" aria-hidden="true">↓</span>
           </a>
         </div>
-        <p class="install-note">Windows 11 x64용입니다. Java는 포함되어 있으며, 다른 언어의 실행 환경은 앱에서 설치하거나 <code>.ctpack</code>으로 가져올 수 있습니다. Clio AI와 업데이트에는 인터넷 연결이 필요합니다.</p>
+        <p class="install-note">Windows 11 x64용입니다. Java는 포함되어 있으며, 다른 언어의 실행 환경은 앱에서 설치하거나 <code>.ctpack</code>으로 가져올 수 있습니다. 온라인 AI 서비스와 업데이트에는 인터넷 연결이 필요합니다. 로컬 AI는 모델 준비 후 오프라인으로 사용할 수 있습니다.</p>
       </div>
     </section>
   </main>
