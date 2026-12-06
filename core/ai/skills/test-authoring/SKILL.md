@@ -1,7 +1,7 @@
 ---
 name: test-authoring
-description: 채점 테스트, 예제, 기준 코드
-version: 1.0.0
+description: 채점 테스트, 예제, 기준 코드, 평가 운영 모드·본인 확인
+version: 1.1.0
 roles: [teacher]
 dependencies: [problem-authoring]
 tools: []
@@ -20,3 +20,10 @@ files·tests·examples·quiz는 전체 교체이므로 보존할 항목까지 �
 
 - C# 화면 테스트의 form은 삭제·이름 변경이 금지된 실제 폼 클래스입니다. files의 해당 .cs 항목에 guiForm:{className:"Namespace.Form",controls:[{name:"txtUserId",type:"TextBox"},{name:"btnLogin",type:"Button"}]}를 등록하세요. 기존 필수 컨트롤 및 파일 ID를 보존하고 모든 대상 이름을 등록한 뒤 tests를 함께 적용하세요. 기준 코드/Designer에서 정확한 타입을 확인하고 임의 추측 금지. 엔진은 확인 가능한 선언만 자동 등록하며 미확인 대상은 변경을 거부합니다.
 - 추가 GUI 동작: enabled/visible/count/doubleClick/focus/key/formOpen/messageTitle/wait/close. formOpen의 target은 폼 클래스, enabled/visible/formOpen의 value는 true/false, wait는 밀리초. answer(C#)는 예/아니요/확인/취소/retry/abort/ignore.
+
+## 평가 운영 및 비공개 테스트
+- assessmentMode(문제 최상위): learning(학습, 전체 공개), assignment(과제, 공개 테스트로 연습하고 교사가 전체 테스트로 공식 채점), assessment(평가, 학생에게 테스트·AI 사용 설정을 배포하지 않고 교사 공식 채점). 이론은 learning만, 객관식·빈칸·단답형은 learning 또는 assessment만 지원합니다.
+- requireIdentityConfirmation(boolean, 문제 최상위): assessment에서만 공식 성적 반영 전에 교사의 본인 확인 요구. 다른 모드로 변경하면 해제됩니다. 본인 확인을 직접 완료하거나 성적을 변경하는 도구는 아닙니다.
+- 각 테스트의 officialOnly:true는 비공개/공식 채점용, false는 공개로 전환. 과제 모드에서 공개·비공개를 나누고 평가 모드에서는 전체 테스트가 학생에게 비공개입니다. 기존 테스트 ID, 비공개 설정과 채점 정보를 보존하세요. 공개 전환 또는 평가 모드 변경은 교사가 요청한 경우에만 제안하세요. 학습 모드에서 기존 비공개 테스트를 임의 공개하지 마세요.
+- assessment와 deferredGrading은 별도 정책입니다. 시험 채점용 테스트를 유지하고 추후 채점 여부는 명시적으로 확인하세요. 학생용으로 생성되는 sealed/withheld 퀴즈 정답 형식을 교사 원본에 직접 만들지 마세요.
+- DB 검사는 GUI 테스트에도 database:{query,expected}를 추가할 수 있습니다. DB 정의 및 기존 데이터는 external-ide 스킬을 참고하고 결과를 실행했다고 주장하지 마세요.

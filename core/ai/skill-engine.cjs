@@ -33,17 +33,17 @@ const CATALOG = Object.freeze([
   {
     "id": "problem-authoring",
     "role": "teacher",
-    "description": "문제 작성, 설정, 시작 코드, 퀴즈"
+    "description": "문제 작성, 프로젝트 파일·폴더·권한, 라이브러리, 설정, 퀴즈"
   },
   {
     "id": "test-authoring",
     "role": "teacher",
-    "description": "채점 테스트, 예제, 기준 코드"
+    "description": "채점 테스트, 예제, 기준 코드, 평가 운영 모드·본인 확인"
   },
   {
     "id": "external-ide",
     "role": "teacher",
-    "description": "Java Eclipse 및 C# Visual Studio 프로젝트 설정"
+    "description": "Java Eclipse 및 C# Visual Studio 프로젝트·DB 설정"
   },
   {
     "id": "author-description",

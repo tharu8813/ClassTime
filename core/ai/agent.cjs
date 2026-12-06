@@ -27,7 +27,7 @@ const OPS = Object.freeze({
 });
 const LIMITS = Object.freeze({ steps: 16, actionsPerStep: 10, message: 8000, history: 20, readChars: 60000, questions: 4, guidance: 5, guidanceChars: 2000 });
 const PROBLEM_KEYS = ['title', 'description', 'type', 'points', 'settings', 'learningObjectives', 'difficulty', 'examples',
-  'hint', 'teacherNotes', 'aiHelp', 'aiTutorGuidance', 'deferredGrading', 'tests', 'files', 'projectFolders', 'quiz', 'referenceCode', 'externalIde', 'libraryIds', 'nugetPackages'];
+  'hint', 'teacherNotes', 'aiHelp', 'aiTutorGuidance', 'deferredGrading', 'assessmentMode', 'requireIdentityConfirmation', 'tests', 'files', 'projectFolders', 'quiz', 'referenceCode', 'externalIde', 'libraryIds', 'nugetPackages'];
 const STARTERS = {
   java: ['Main.java', 'public class Main {\n    public static void main(String[] args) {\n    }\n}\n'],
   python: ['main.py', 'def main():\n    pass\n\n\nif __name__ == "__main__":\n    main()\n'],
@@ -78,6 +78,7 @@ const problemOf = (workspace, problemId) => { const found = find(workspace, { pr
 /** A short map of the whole workspace: every lesson and problem with its ID. */
 function outline(workspace, sections = normalizeSections(null)) {
   const lines = [`워크스페이스 "${workspace.title}"${sections.includes('settings') ? ` · 설정 ${JSON.stringify(workspace.settings)}` : ''}`];
+  if (sections.includes('settings')) lines.push('등록 라이브러리(ID·이름·용도): ' + JSON.stringify((workspace.libraries || []).map(({ id, name, purpose }) => ({ id, name, purpose }))));
   if (!workspace.lessons.length) lines.push('(수업 없음)');
   workspace.lessons.forEach((lesson, l) => {
     lines.push(`${l + 1}. 수업 [${lesson.id}] "${lesson.title}"${sections.includes('settings') && Object.keys(lesson.settings).length ? ` · 설정 ${JSON.stringify(lesson.settings)}` : ''}`);
@@ -125,6 +126,7 @@ const mergeSettings = (current, next) => {
 };
 /** Fills IDs and defaults the model may leave out (files, tests, quiz options). */
 function complete(problem) {
+  check(problem.requireIdentityConfirmation !== true || problem.assessmentMode === 'assessment', '본인 확인은 평가 모드에서만 설정할 수 있습니다.');
   for (const file of problem.files || []) { file.id ||= randomUUID(); file.readOnly = file.readOnly === true; file.content ??= ''; }
   for (const test of problem.tests || []) { test.id ||= randomUUID(); test.weight ??= 1; test.required ??= true; }
   if (problem.type === 'choice' && Array.isArray(problem.quiz?.options)) problem.quiz.options.forEach((option, i) => { option.id ||= `o${i + 1}`; });
@@ -179,6 +181,8 @@ function previewNotes(data) {
   if (data.aiHelp !== undefined) notes.push(data.aiHelp ? '학생 AI 허용' : '학생 AI 해제');
   if (data.teacherNotes !== undefined) notes.push('교사 메모');
   if (data.aiTutorGuidance !== undefined) notes.push('학생 AI 지도 지침');
+  if (data.assessmentMode !== undefined) notes.push('평가 운영 모드: ' + ({ learning: '학습', assignment: '과제', assessment: '평가' }[data.assessmentMode] || data.assessmentMode));
+  if (data.requireIdentityConfirmation !== undefined) notes.push(data.requireIdentityConfirmation ? '공식 성적 반영 전 본인 확인 필요' : '본인 확인 해제');
   if (data.deferredGrading !== undefined) notes.push(data.deferredGrading ? '추후 채점' : '즉시 채점');
   if (Array.isArray(data.projectFolders)) notes.push(`프로젝트 폴더 ${data.projectFolders.length}개`);
   if (data.externalIde !== undefined) notes.push('프로젝트 실행 설정');
@@ -262,6 +266,7 @@ function applyAction(workspace, action, { createdId, replaceLessonId } = {}) {
     case 'update_problem': {
       const { lesson, problem } = problemOf(w, action.problemId);
       const previousFiles = problem.files || [];
+      const previousMode = problem.assessmentMode || 'learning';
       pickProblemFields(data);
       const rawRef = Object.hasOwn(data, 'referenceCode') ? data.referenceCode : undefined;
       check(rawRef === undefined || !QUIZ_TYPES.includes(data.type || problem.type), '퀴즈 문제에는 테스트 기준 코드를 넣을 수 없습니다.');
@@ -275,6 +280,8 @@ function applyAction(workspace, action, { createdId, replaceLessonId } = {}) {
         });
         else problem[key] = structuredClone(value);
       }
+      if (data.assessmentMode !== undefined && data.assessmentMode !== 'assessment' && data.requireIdentityConfirmation === undefined) delete problem.requireIdentityConfirmation;
+      if (previousMode !== (problem.assessmentMode || 'learning')) problem.gradingVersion = (problem.gradingVersion || 1) + 1;
       if (QUIZ_TYPES.includes(problem.type)) { problem.files = []; problem.tests = []; delete problem.referenceCode; delete problem.deferredGrading; delete problem.projectFolders; delete problem.externalIde; delete problem.nugetPackages; problem.libraryIds = []; } else delete problem.quiz;
       complete(problem);
       if (rawRef !== undefined && !QUIZ_TYPES.includes(problem.type)) attachReference(problem, rawRef);
@@ -398,7 +405,7 @@ function changeTarget(workspace, action) {
   return { workspaceId: workspace.id, kind: op.endsWith('_problem') ? 'problem' : 'lesson', id: op.startsWith('create_') ? created : problemId || lessonId };
 }
 
-const DIFF_LABELS = { title: '제목', type: '문제 유형', points: '배점', aiTutorGuidance: '학생 AI 지도 지침', deferredGrading: '추후 채점', projectFolders: '프로젝트 폴더', externalIde: '프로젝트 실행 설정', libraryIds: '라이브러리', nugetPackages: 'NuGet 패키지', ...Object.fromEntries(SECTIONS) };
+const DIFF_LABELS = { title: '제목', type: '문제 유형', points: '배점', aiTutorGuidance: '학생 AI 지도 지침', deferredGrading: '추후 채점', assessmentMode: '평가 운영 모드', requireIdentityConfirmation: '공식 성적 반영 전 본인 확인', projectFolders: '프로젝트 폴더', externalIde: '프로젝트 실행 설정', libraryIds: '라이브러리', nugetPackages: 'NuGet 패키지', ...Object.fromEntries(SECTIONS) };
 function actionDiff(before, after, action) {
   const { op, problemId, lessonId, created } = action;
   const locate = (workspace, newId) => find(workspace, {
@@ -594,7 +601,8 @@ function systemPrompt(workspace, activeProblemId, mode, focus = {}) {
 
 # Skill 탐색
 - ${focus.discovery === false ? 'Skill 탐색을 마쳤습니다. 활성화된 동작으로 요청을 수행하세요.' : '아래 목록은 이름과 설명만 제공합니다. 필요한 동작이 아직 활성화되지 않았다면 read_skill 동작으로 관련 Skill을 먼저 읽으세요. data에 {"name":"skill-id"}를 JSON 문자열로 넣고 다른 필드는 비우세요. 여러 Skill을 동시에 읽을 수 있습니다. 탐색 단계에는 다른 동작이나 질문을 섞지 말고 done: false로 두세요.'}
-- 수업·워크스페이스 변경은 workspace-management, 문제 변경은 problem-authoring, 테스트·예제·기준 코드는 test-authoring, IDE 설정은 external-ide를 읽으세요.
+- 수업·워크스페이스 변경은 workspace-management, 문제 변경은 problem-authoring, 테스트·예제·기준 코드·평가 운영 모드는 test-authoring, IDE·DB 설정은 external-ide를 읽으세요.
+- 사용자에게 Skill은 '스킬', 실행 동작은 '도구'로 표현하세요. 지원되지 않는 성적 관리·배포·실행·외부 파일 등록 작업은 수행했다고 주장하지 마세요.
 - 단순 조회·대화는 바로 답할 수 있습니다. 읽은 Skill은 해당 요청에서 유지되며 중복 조회하지 마세요. Skill은 기존 권한을 변경하지 않습니다.
 - 데이터는 JSON 객체 문자열입니다. update_problem에서 files·tests·examples·quiz는 전체 교체입니다. 보존할 항목을 포함하고 학생 시작 코드에 정답을 넣지 마세요.
 ${focus.discovery === false ? '' : skills.catalog()}
