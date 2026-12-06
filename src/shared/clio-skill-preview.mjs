@@ -1,7 +1,7 @@
 import { el } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 import { createTypingSequence, typingFrame, typingDuration } from './tutor-selection.mjs';
-import { NOTE_MOTION, rectanglePoint, rectanglePath, interpolatePoint, noteConnector, paintNoteConnector, relationPath, localRect } from './clio-drawing-geometry.mjs';
+import { NOTE_MOTION, rectanglePoint, rectanglePath, interpolatePoint, noteConnector, paintNoteConnector, relationStroke, RELATION_MOTION, localRect } from './clio-drawing-geometry.mjs';
 
 const source = Object.freeze(['int total = 0;', 'for (int i = 1; i <= 3; i++) {', '    total += i;', '}', 'System.out.println(total);']);
 const integerSource = Object.freeze(['int count = 2;', 'count += 3;', 'count *= 2;']);
@@ -88,13 +88,15 @@ function makeScene(tool, factories, staticOnly = false) {
   const noteText=el('div','clio-code-note-text');
   const noteContent=el('span','clio-preview-note-content'),noteCaret=el('span','clio-code-note-caret clio-preview-caret',' ');
   noteText.append(noteContent,noteCaret);note.append(noteHeader,noteText);note.hidden=true;root.append(note);
-  const line=el('div','clio-code-note-line clio-preview-note-line');line.hidden=true;root.append(line);
+  const line=el('div','clio-code-note-line clio-preview-note-line');
+  if(tool.id==='relation')line.classList.add('clio-skill-relation');
+  line.hidden=true;root.append(line);
   const ns='http://www.w3.org/2000/svg';
   const edge=document.createElementNS(ns,'svg');edge.setAttribute('class','clio-preview-edge-svg');edge.setAttribute('aria-hidden','true');edge.style.display='none';
   const halo=document.createElementNS(ns,'path'),stroke=document.createElementNS(ns,'path'),dot=document.createElementNS(ns,'circle');
   halo.setAttribute('class','clio-preview-edge-halo');stroke.setAttribute('class','clio-preview-edge-stroke');dot.setAttribute('r','3');dot.setAttribute('fill','#38bdf8');
   edge.append(halo,stroke,dot);root.append(edge);
-  const outline=document.createElementNS(ns,'svg');outline.setAttribute('class','clio-preview-note-outline');outline.style.display='none';
+  const outline=document.createElementNS(ns,'svg');outline.setAttribute('class','clio-preview-note-outline'+(tool.id==='relation'?' clio-skill-relation':''));outline.style.display='none';
   const outlinePath=document.createElementNS(ns,'path');outline.append(outlinePath);root.append(outline);
   const typing=el('div','clio-typing-row clio-preview-typing');typing.hidden=true;
   const typed=el('span','clio-typing-text'),typingCaret=el('span','clio-typing-caret clio-preview-caret');typing.append(typed,typingCaret);
@@ -121,6 +123,13 @@ function makeScene(tool, factories, staticOnly = false) {
   const status=el('span','clio-cursor-status','살펴볼 코드 찾는 중');
   cursor.append(svgIcon('tutorPointer'),el('span','clio-cursor-name','클리오 AI'),status);root.append(cursor);
   const ripple=el('div','clio-click-ripple clio-preview-ripple');ripple.hidden=true;root.append(ripple);
+  // This is a simulated student's pointer, never the actual OS mouse.
+  // Only card actions use it; Clio retains its own independent code position.
+  const studentCursor=el('div','clio-preview-student-cursor');
+  studentCursor.setAttribute('aria-hidden','true');studentCursor.hidden=true;
+  studentCursor.append(svgIcon('tutorPointer'),el('span','clio-preview-student-name','학생'));
+  const studentRipple=el('div','clio-preview-student-ripple');studentRipple.hidden=true;
+  root.append(studentRipple,studentCursor);
   // Coordinates are relative to the same containing block as the cursor.
   // Measure the tip, not the cursor nameplate; use real text/caret rectangles.
   const sceneWidth=()=>root.clientWidth||root.getBoundingClientRect().width;
@@ -148,22 +157,27 @@ function makeScene(tool, factories, staticOnly = false) {
   const anchor=(row,where)=>()=>point(row.content,where);
   const startOf=row=>anchor(row,'start'),endOf=row=>anchor(row,'end');
   const button=name=>Array.from(card?.querySelectorAll?.('button')||[]).find(b=>b.textContent===name&&!b.disabled);
-  const getButton=name=>()=>point(button(name),'center');
-  const checkBox=index=>()=>point(boxes[index],'center');
+  const getButton=name=>()=>button(name);
+  const checkBox=index=>()=>boxes[index];
+  const codeButton=index=>()=>Array.from(card?.querySelectorAll?.('button')||[]).filter(b=>b.textContent==='코드 보기')[index];
   function clickButton(name){button(name)?.dispatchEvent(new Event('click'));}
   function check(index){const box=boxes[index];if(box&&!box.checked){box.checked=true;box.dispatchEvent(new Event('change'));}}
   function highlight(row,f){row.selected.style.width=(f*100).toFixed(2)+'%';}
   function getNoteLink(row){return noteConnector([rectOf(row.selected)],rectOf(note));}
   function updateNoteLink(row,progress=1){const link=getNoteLink(row);paintNoteConnector(line,link,progress);return link;}
-  function updateEdge(){
-    if(!second)return;
-    // The actual highlight element (not a line's full text or its gutter) owns the endpoints.
+  function relationEndpoints(){
+    if(!second)return null;
     const a=point(target.selected,'end'),b=point(second.selected,'end');
-    if(!a||!b)return;
-    edge.style.display='';edge.setAttribute('viewBox','0 0 '+sceneWidth()+' '+sceneHeight());
-    const d=relationPath(a,b,sceneWidth());
-    halo.setAttribute('d',d);stroke.setAttribute('d',d);
+    return a&&b?{a,b}:null;
+  }
+  function updateEdge(progress=1){
+    const endpoints=relationEndpoints();if(!endpoints)return null;
+    const {a,b}=endpoints,drawn=relationStroke(a,b,sceneWidth(),progress);
+    edge.style.display=progress>0?'':'none';edge.setAttribute('viewBox','0 0 '+sceneWidth()+' '+sceneHeight());
+    halo.setAttribute('d',drawn.path);stroke.setAttribute('d',drawn.path);
+    dot.style.display=progress>=1?'':'none';
     dot.setAttribute('cx',String(b.x));dot.setAttribute('cy',String(b.y));
+    return drawn.tip;
   }
   const steps=[];
   function step(duration,draw,enter,finish){steps.push({duration,draw,enter,finish});}
@@ -234,8 +248,48 @@ function makeScene(tool, factories, staticOnly = false) {
     move(()=>point(noteCaret,'start'),'메모 남기는 중',NOTE_MOTION.caret,false,()=>note.classList.add('is-typing'));
     typeText(def.note,noteContent,noteCaret,'note');
   }
+  let studentPoint=null,studentFrom=null,studentTarget=null;
+  function placeStudent(p,opacity=1){
+    studentPoint=p;
+    studentCursor.style.transform='translate3d('+p.x.toFixed(2)+'px,'+p.y.toFixed(2)+'px,0)';
+    studentCursor.style.opacity=String(opacity);
+    studentCursor.classList.toggle('is-near-right',p.x>sceneWidth()-65);
+    studentCursor.classList.toggle('is-near-bottom',p.y>sceneHeight()-32);
+  }
   function cardAction(getTarget,action,label){
-    move(getTarget,label,460);press(action);hold(140);
+    // Student motion is a separate track. Each step returns the *unchanged*
+    // Clio point, so AI never flies from a student's button position.
+    step(460,(p,_from,current)=>{
+      const to=point(studentTarget,'center');
+      if(to)placeStudent(previewFlight(studentFrom,to,p,false));
+      return current;
+    },()=>{
+      studentTarget=getTarget();
+      root.classList.add('is-preview-student-action');
+      studentFrom=studentPoint||{x:Math.max(4,sceneWidth()-24),y:Math.max(4,sceneHeight()-24)};
+      studentCursor.hidden=!studentTarget;
+      placeStudent(studentFrom);
+    });
+    step(170,(p,_from,current)=>{
+      if(!studentTarget||!studentPoint)return current;
+      studentCursor.classList.toggle('is-pressing',p<.65);
+      studentRipple.hidden=false;
+      studentRipple.style.left=studentPoint.x+'px';studentRipple.style.top=studentPoint.y+'px';
+      studentRipple.style.opacity=String(1-p);
+      studentRipple.style.transform='scale('+(0.25+p*1.35)+')';
+      return current;
+    },undefined,()=>{
+      studentCursor.classList.remove('is-pressing');studentRipple.hidden=true;
+      if(studentTarget&&!studentTarget.disabled)action();
+    });
+    step(180,(p,_from,current)=>{
+      if(studentPoint)placeStudent(studentPoint,1-p);
+      return current;
+    },undefined,()=>{
+      studentCursor.hidden=true;studentTarget=null;
+      root.classList.remove('is-preview-student-action');
+    });
+    hold(100);
   }
   function clearSelections(){for(const row of rows)highlight(row,0);}
   if(def.error)rows[1].row.classList.add('clio-preview-diagnostic');
@@ -244,7 +298,10 @@ function makeScene(tool, factories, staticOnly = false) {
       typing.style.visibility='visible';typing.classList.add('is-typing');
     });press();typeText(def.comment,typed,typingCaret,'comment');
   }else if(tool.id==='relation'){
-    select(target);select(second);hold(180,'코드 관계 연결 중',updateEdge);
+    select(target);select(second);
+    move(()=>relationEndpoints()?.a,'코드 관계 연결 중',RELATION_MOTION.approach);
+    press();
+    step(RELATION_MOTION.draw,(p,_from,current)=>updateEdge(smooth(p))||current,()=>cursor.classList.add('is-dragging'),()=>{updateEdge(1);cursor.classList.remove('is-dragging');});
     if(def.note)drawNote(second);
   }else if(tool.id==='hint'){
     cardAction(getButton('첫 번째 힌트 보기'),()=>clickButton('첫 번째 힌트 보기'),'첫 번째 힌트 보기');
@@ -252,8 +309,10 @@ function makeScene(tool, factories, staticOnly = false) {
     cardAction(getButton('다음 힌트 보기'),()=>clickButton('다음 힌트 보기'),'다음 힌트 보기');
     select(rows[4]);
   }else if(tool.id==='checklist'){
-    cardAction(checkBox(0),()=>check(0),'초기값 확인');select(rows[0]);
-    cardAction(checkBox(1),()=>check(1),'반복문 확인');select(target);
+    cardAction(checkBox(0),()=>check(0),'초기값 확인');
+    cardAction(codeButton(0),()=>codeButton(0)()?.dispatchEvent(new Event('click')),'코드 보기');select(rows[0]);
+    cardAction(checkBox(1),()=>check(1),'반복문 확인');
+    cardAction(codeButton(1),()=>codeButton(1)()?.dispatchEvent(new Event('click')),'코드 보기');select(target);
   }else if(tool.id==='trace'){
     cardAction(getButton('코드 보기'),()=>clickButton('코드 보기'),'변수 계산 위치 확인');
     select(rows[0]);

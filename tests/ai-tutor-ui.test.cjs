@@ -60,7 +60,7 @@ class Element extends EventTarget {
     const className = selector.startsWith('.') ? selector.slice(1) : '';
     const found = [];
     const visit = node => {
-      if (className && typeof node.className === 'string' && node.className.split(/\s+/).includes(className)) found.push(node);
+      if ((className && typeof node.className === 'string' && node.className.split(/\s+/).includes(className)) || selector==='button'&&node.tag==='button' || selector==='input[type="checkbox"]'&&node.tag==='input'&&node.type==='checkbox') found.push(node);
       for (const child of node.children || []) visit(child);
     };
     visit(this);
@@ -742,4 +742,34 @@ test('note outline cursor follows the exact rectangular perimeter',async()=>{
   assert.deepEqual(previewRectanglePoint(rect,1/3),{x:120,y:30});
   assert.deepEqual(previewRectanglePoint(rect,.5),{x:120,y:80});
   assert.deepEqual(previewRectanglePoint(rect,1),{x:20,y:30});
+});
+
+test('skill preview student clicks use an independent neutral pointer before Clio highlights code',async t=>{
+  const original={document:global.document,matchMedia:global.matchMedia,requestAnimationFrame:global.requestAnimationFrame,cancelAnimationFrame:global.cancelAnimationFrame};
+  t.after(()=>Object.assign(global,original));
+  const body=new Element('body'),menu=new Element('div'),row=new Element('button');menu.append(row);body.append(menu);
+  global.document={body,createElement:tag=>new Element(tag),createElementNS:(_,tag)=>new Element(tag)};
+  global.matchMedia=()=>({matches:false});
+  let frame,clicks=0;
+  global.requestAnimationFrame=fn=>{frame=fn;return 1;};
+  global.cancelAnimationFrame=()=>{frame=null;};
+  const {createSkillHoverPreview}=await import('../src/shared/clio-skill-preview.mjs');
+  const preview=createSkillHoverPreview({menu,factories:{study:(_kind,_items,_visit,options)=>{
+    const card=new Element('div'),next=new Element('button');next.textContent='첫 번째 힌트 보기';
+    next.addEventListener('click',()=>{if(!options?.previewComplete)clicks++;next.textContent='다음 힌트 보기';});card.append(next);return card;
+  }}});
+  preview.show({id:'hint',token:'@힌트'},row);
+  const scene=find(body,n=>n.classList?.contains('clio-preview-scene'));
+  const ai=find(scene,n=>n.classList?.contains('clio-preview-cursor'));
+  const student=find(scene,n=>n.classList?.contains('clio-preview-student-cursor'));
+  assert.ok(ai&&student);assert.equal(student.hidden,true);
+  frame(0);const aiStart=ai.style.transform;
+  assert.equal(student.hidden,false);assert.equal(scene.classList.contains('is-preview-student-action'),true);
+  frame(460);assert.equal(ai.style.transform,aiStart);
+  frame(461);frame(631);assert.equal(clicks,1);assert.equal(ai.style.transform,aiStart);
+  frame(632);frame(812);assert.equal(student.hidden,true);
+  assert.equal(scene.classList.contains('is-preview-student-action'),false);
+  frame(813);frame(913);frame(914);frame(1354);
+  assert.notEqual(ai.style.transform,aiStart);
+  preview.leave(row);assert.equal(frame,null);
 });
