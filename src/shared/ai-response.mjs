@@ -104,3 +104,48 @@ export function paintStableMarkdown(host, text, render) {
   for (const node of previous.slice(prefix)) node.remove();
   for (const node of next.slice(prefix)) host.append(node);
 }
+
+/** A review is scoped to the original proposal IDs; no actions execute here. */
+export function createAiReviewSelection(ids) {
+  const order = [...new Set(ids)];
+  const selected = new Set(order);
+  let submitting = false;
+  return {
+    get count() { return selected.size; },
+    get total() { return order.length; },
+    get submitting() { return submitting; },
+    set(id, checked) {
+      if (submitting || !order.includes(id)) return;
+      if (checked) selected.add(id); else selected.delete(id);
+    },
+    setAll(checked) {
+      if (submitting) return;
+      selected.clear();
+      if (checked) for (const id of order) selected.add(id);
+    },
+    begin(discard = false) {
+      if (submitting || (!discard && !selected.size)) return null;
+      submitting = true;
+      return discard ? [] : order.filter(id => selected.has(id));
+    },
+    unlock() { submitting = false; }
+  };
+}
+
+/** Keep the original provider order except for the already selected model. */
+export function filterAiModels(models, selected, query = '') {
+  const needle = query.trim().toLowerCase();
+  const matches = models.filter(([id, label]) => !needle || (id + ' ' + label).toLowerCase().includes(needle));
+  return [...matches.filter(([id]) => id === selected), ...matches.filter(([id]) => id !== selected)];
+}
+
+/** Only the app's estimate, never the provider's remaining free quota. */
+export function aiSessionUsageLabel(status) {
+  const usage = status?.costUsage, policy = status?.preferences?.costPolicy;
+  if (!usage || !policy || !Number.isSafeInteger(usage.accountedMicros) || usage.accountedMicros < 0) return '';
+  const money = micros => '$' + (micros / 1000000).toFixed(6).replace(/0+$/, '').replace(/\.$/, '');
+  const cap = Number.isSafeInteger(policy.sessionBudgetMicros) && policy.sessionBudgetMicros > 0
+    ? ' / 예산 ' + money(policy.sessionBudgetMicros) : '';
+  const unknown = usage.unpricedRequests > 0 ? ' · 비용 미확인 ' + usage.unpricedRequests + '회' : '';
+  return '이번 앱 실행 추정액 ' + money(usage.accountedMicros) + cap + unknown;
+}

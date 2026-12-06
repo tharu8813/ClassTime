@@ -2,6 +2,7 @@ import { api, el, toast } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 import { providerIcon } from './ai-provider-icon.mjs';
 import { aiConnectionLabel } from './ai-composer.mjs';
+import { filterAiModels, aiSessionUsageLabel } from './ai-response.mjs';
 
 const SHORT = {
   'claude-code-cli': 'Claude Code CLI',
@@ -17,7 +18,7 @@ const shortEffort = label => String(label).split(/\s*[·(]/)[0].trim();
 export function createAiModelPicker({
   initialStatus = null, onRemember, onSettings = () => {}, onPaint = () => {}, onStatus = () => {}, preferConnected = false
 }) {
-  let status = initialStatus, disabled = false, disposed = false, refreshVersion = 0;
+  let status = initialStatus, disabled = false, disposed = false, refreshVersion = 0, saving = false;
   const choice = { provider: '', model: '', effort: 'high', modelLabel: '', effortLabel: '', effortShort: '' };
   const root = el('div', 'aia-picker');
   const button = el('button', 'aia-chip');
@@ -112,6 +113,8 @@ export function createAiModelPicker({
   }
 
   async function remember(change) {
+    if (saving || disabled || disposed) return;
+    saving = true;
     try {
       refreshVersion++;
       status = await onRemember(change);
@@ -120,7 +123,7 @@ export function createAiModelPicker({
       if (change.provider === 'gemini') void refreshGemini();
     } catch (error) {
       toast(String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 'error');
-    }
+    } finally { saving = false; }
   }
 
   function close({ focus = false } = {}) {
@@ -157,18 +160,36 @@ export function createAiModelPicker({
       models.append(refresh, el('p', 'aia-menu-hint', '무료 할당량은 Google의 요금 정책과 프로젝트 결제 설정에 따라 달라집니다.'));
       if (geminiError) models.append(el('p', 'aia-menu-hint', `목록 갱신 실패: ${geminiError}`));
     }
-    if (!modelOptions.length) models.append(el('p', 'aia-menu-empty',
-      provider?.kind === 'oauth' ? 'ChatGPT에 연결하면 모델이 표시됩니다.' : '모델 없음'));
-    for (const [id, label] of modelOptions) {
-      models.append(item(label, {
-        checked: id === choice.model,
-        hint: id === status.preferences.models[provider.id] ? '최근 선택한 모델' : '',
-        onPick: () => {
-          if (id !== choice.model) remember({ models: { [choice.provider]: id } });
-          close();
-        }
-      }));
+    const modelList = el('div', 'aia-model-list');
+    const paintModels = (query = '') => {
+      const matches = filterAiModels(modelOptions, choice.model, query);
+      modelList.replaceChildren();
+      if (!matches.length) modelList.append(el('p', 'aia-menu-empty', modelOptions.length ? '검색 결과 없음' :
+        provider?.kind === 'oauth' ? 'ChatGPT에 연결하면 모델이 표시됩니다.' : '모델 없음'));
+      for (const [id, label] of matches) {
+        modelList.append(item(label, {
+          checked: id === choice.model,
+          hint: [id === status.preferences.models[provider.id] ? '최근 선택한 모델' : '',
+            provider.kind === 'local' ? aiConnectionLabel(provider, status, id) : ''].filter(Boolean).join(' · '),
+          onPick: () => {
+            if (saving || disabled) return;
+            if (id !== choice.model) remember({ models: { [choice.provider]: id } });
+            close({ focus: true });
+          }
+        }));
+      }
+    };
+    if (modelOptions.length > 6) {
+      const search = el('input', 'aia-model-search');
+      search.type = 'search'; search.placeholder = '모델 이름 검색';
+      search.setAttribute('aria-label', '모델 이름 검색');
+      search.addEventListener('input', () => paintModels(search.value));
+      models.append(search);
     }
+    models.append(modelList);
+    paintModels();
+    const estimate = aiSessionUsageLabel(status);
+    if (estimate) models.append(el('p', 'aia-menu-hint aia-session-usage', estimate + ' · 공급자 잔여 할당량 아님'));
 
     const efforts = el('div', 'aia-menu-section');
     efforts.append(el('p', 'aia-menu-title', '노력 레벨'));
@@ -218,7 +239,7 @@ export function createAiModelPicker({
   }
 
   async function open() {
-    if (disabled || disposed) return;
+    if (disabled || disposed || saving) return;
     const version = ++refreshVersion;
     try {
       const fresh = await api.invoke('ai:status');
@@ -242,11 +263,13 @@ export function createAiModelPicker({
   button.addEventListener('click', () => menu.hidden ? open() : close());
   menu.addEventListener('keydown', event => {
     if (event.key === 'Escape') { event.stopPropagation(); close({ focus: true }); return; }
-    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    if (event.isComposing || event.keyCode === 229 || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return;
     event.preventDefault();
     const items = [...menu.querySelectorAll('button')].filter(item => !item.disabled);
+    if (!items.length) return;
     const index = items.indexOf(document.activeElement);
-    items[(index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
+    const next = index < 0 ? (event.key === 'ArrowDown' ? 0 : items.length - 1) : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+    items[next]?.focus();
   });
   const outside = event => {
     if (!menu.hidden && !root.contains(event.target)) close();

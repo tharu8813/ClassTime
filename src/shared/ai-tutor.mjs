@@ -142,6 +142,8 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     const { file, firstLine, lastLine, preview } = codeSelection;
     selectionLocation.textContent = `${file} · ${firstLine === lastLine ? firstLine : `${firstLine}~${lastLine}`}줄`;
     selectionPreview.textContent = preview;
+    selectionPreview.title = preview;
+    selectionLocation.title = selectionLocation.textContent;
     if (selectionSummary.parentElement !== problemContext) problemContext.append(selectionSummary);
   }
   const log = el('main', 'aia-log aia-tutor-log');
@@ -316,6 +318,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
 
   function showProblem(problem) {
     problemTitle.textContent = problem.title || '현재 문제';
+    problemTitle.title = problemTitle.textContent;
     clearGuidance();
     if (typeof problem.aiTutorGuidance === 'string' && problem.aiTutorGuidance.trim()) {
       guidanceText.textContent = problem.aiTutorGuidance;

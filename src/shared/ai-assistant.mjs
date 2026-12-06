@@ -4,7 +4,7 @@ import { svgIcon } from './icons.mjs';
 import { createAiModelPicker } from './ai-model-picker.mjs';
 import { createAiComposer, createAiComposerControls, createAiContextMeter, isAiComposition, insertAiMention, aiConnectionLabel, createAiFailure } from './ai-composer.mjs';
 import { mentionDeletion } from './ai-mention-input.mjs';
-import { createAiActivity, createAiDraft, paintStableStep, createAiScrollFollower, paintStableMarkdown } from './ai-response.mjs';
+import { createAiActivity, createAiDraft, paintStableStep, createAiScrollFollower, paintStableMarkdown, createAiReviewSelection } from './ai-response.mjs';
 import { renderMarkdown } from './markdown.mjs';
 import { SECTIONS, mentionRanges, parseMentions, sectionState } from '../../core/ai/scope.cjs';
 import { BUDGET, COMPRESS_AT, estimateTokens } from '../../core/ai/context.cjs';
@@ -377,9 +377,8 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
       else if (entry.type === 'skill') body.append(el('div', 'aia-note', `Skill 읽기 · ${entry.names.join(', ')}${['fallback','tool-fallback'].includes(entry.reason) ? ' (자동 복구)' : ''}`));
     }
     const answer = el('div', message.failed ? 'aia-error' : 'aia-answer');
-    if (message.failed) answer.textContent = message.content;
-    else renderMarkdown(answer, message.content);
-    body.append(answer);
+    if (message.failed) body.append(createAiFailure(message.content));
+    else { renderMarkdown(answer, message.content); body.append(answer); }
     showOutcome(body, message.outcome, message.checkpoint);
     node.append(orb(), body); log.append(node);
   }
@@ -416,7 +415,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
     try {
       const currentWorkspace = workspaceId;
       const data = await api.invoke('ai:agent-open', { id, workspaceId: currentWorkspace });
-      if (workspaceId !== currentWorkspace) return;
+      if (workspaceId !== currentWorkspace || getContext()?.workspace.id !== currentWorkspace) return;
       clearConversation();
       legacyOpen = !data.workspaceId;
       selectPane('chat');
@@ -474,7 +473,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
 
   function diffView(diff) {
     const details = el('details', 'aia-diff');
-    details.append(el('summary', '', '변경 전후 보기'));
+    details.append(el('summary', '', `변경 전후 보기 · ${diff.length}개 항목`));
     for (const field of diff) {
       const item = el('div', 'aia-diff-field');
       item.append(el('strong', '', field.label));
@@ -556,12 +555,22 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
       if (outcome.applied > 0) counts.push(outcome.saved === true ? '저장 완료' : outcome.saved === false ? '저장 실패' : '저장 상태 미확인');
       if (counts.length) body.append(el('div', 'aia-outcome', counts.join(' · ')));
     }
-    if (checkpoint && restoreWorkspace) body.append(action('작업 전 저장본 복원', async () => {
-      if (busy || checking || restoring) return;
-      restoring = true; paintControls();
-      try { await restoreWorkspace(workspaceId, checkpoint); }
-      finally { restoring = false; paintControls(); }
-    }, 'aia-card-button aia-restore'));
+    if (checkpoint && restoreWorkspace) {
+      const originalWorkspace = workspaceId;
+      const button = action('작업 전 저장본 복원', async () => {
+        if (busy || checking || restoring || switchingChat) return;
+        if (legacyOpen || !originalWorkspace || getContext()?.workspace.id !== originalWorkspace) {
+          toast('원래 워크스페이스에서 저장 이력을 확인해 주세요.', 'info'); return;
+        }
+        restoring = true; paintControls();
+        try {
+          if (await restoreWorkspace(originalWorkspace, checkpoint)) toast('워크스페이스 저장본을 복원했습니다.', 'success');
+        } finally { restoring = false; paintControls(); }
+      }, 'aia-card-button aia-restore');
+      button.title = '이후 AI 작업과 직접 편집도 되돌아갑니다. 현재 상태는 저장 이력에 보관됩니다.';
+      button.disabled = busy || checking || restoring || switchingChat || legacyOpen;
+      body.append(button);
+    }
   }
 
   function paintStepCard(card, event) {
@@ -677,11 +686,13 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
       footer.append(count);
       const undo = el('button', 'aia-undo'); undo.type = 'button'; undo.append(svgIcon('history'), el('span', '', '이번 변경 되돌리기'));
       undo.addEventListener('click', () => {
-        if (busy) { toast('현재 AI 작업을 마치거나 중지한 뒤 되돌려 주세요.', 'info'); return; }
+        if (busy || checking || restoring || switchingChat) { toast('현재 작업을 마치거나 중지한 뒤 되돌려 주세요.', 'info'); return; }
         if (!matchesWorkspace() || !applyWorkspace(before)) { toast('워크스페이스가 바뀌었습니다. 저장 이력에서 되돌릴 수 있습니다.', 'error'); return; }
         count.textContent = `변경 ${applied}개 되돌림`;
-        undo.disabled = true; undo.lastChild.textContent = '되돌리기 완료';
+        undo.dataset.restored = 'true'; undo.disabled = true; undo.lastChild.textContent = '되돌리기 완료';
       });
+      undo.classList.add('aia-turn-undo');
+      undo.title = '이번 AI 변경 이후 워크스페이스가 수정되지 않았을 때만 되돌립니다.';
       footer.append(undo); body.append(footer);
     }
     return {
@@ -764,7 +775,10 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
           const errorNote = el('p', 'aia-action-error'); errorNote.setAttribute('role', 'alert'); errorNote.hidden = true;
           const yes = el('button', 'aia-allow', '이번 변경 허용'), no = el('button', 'aia-deny', '거부');
           const always = el('button', 'aia-always', event.kind === 'delete' ? '허용하고 항상 모드로' : '허용하고 자동 모드로');
+          let submitting = false;
           const answer = async (allow, nextMode) => {
+            if (submitting || stopping || !cardPrompt.isConnected) return;
+            submitting = true;
             for (const button of actions.children) button.disabled = true;
             errorNote.hidden = true;
             try {
@@ -773,6 +787,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
               if (cardPrompt.isConnected) clearAsk();
             } catch (error) {
               if (!cardPrompt.isConnected) return;
+              submitting = false;
               for (const button of actions.children) button.disabled = false;
               errorNote.textContent = `${strip(error.message)} 다시 시도하거나 작업을 중지해 주세요.`;
               errorNote.hidden = false;
@@ -787,7 +802,9 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
           if (event.caption) cardPrompt.append(el('div', 'aia-step-caption', event.caption));
           const details = card.querySelector('.aia-step-details');
           if (details) cardPrompt.append(details.cloneNode(true));
-          if (event.diff?.length) cardPrompt.append(diffView(event.diff));
+          if (event.diff?.length) { const preview = diffView(event.diff); preview.open = true; cardPrompt.append(preview); }
+          if (event.kind === 'delete') cardPrompt.append(el('p', 'aia-review-warning', '삭제할 항목과 변경 전후를 확인하세요. 항상 모드는 이후 삭제에도 승인 없이 적용합니다.'));
+          else cardPrompt.append(el('p', 'aia-review-hint', '자동 모드로 바꾸면 이후 추가·수정은 승인 없이 적용됩니다.'));
           cardPrompt.append(actions, errorNote);
           showAsk(cardPrompt, '승인이 필요합니다');
         } else if (askHost.firstElementChild?.dataset.stepId === event.id) {
@@ -798,23 +815,52 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
       review(event) {
         thinking.firstChild.textContent = '변경 검토를 기다리는 중…';
         const form = el('form', 'aia-ask');
-        form.append(el('p', 'aia-ask-title', `계획 검토 · 변경 ${event.entries.length}건`));
+        form.append(el('p', 'aia-ask-title', `계획 검토 · 변경 ${event.entries.length}건`),
+          el('p', 'aia-review-hint', '적용할 항목만 선택하세요. 선택하지 않은 변경은 적용하지 않습니다.'));
+        const selection = createAiReviewSelection(event.entries.map(entry => entry.id));
+        const toolbar = el('div', 'aia-review-toolbar');
+        const selectedCount = el('span', 'aia-review-count');
+        selectedCount.setAttribute('role', 'status');
+        const all = action('전체 선택', () => changeAll(true), 'aia-card-button');
+        const none = action('전체 해제', () => changeAll(false), 'aia-card-button');
+        toolbar.append(selectedCount, all, none); form.append(toolbar);
         const choices = [];
+        const rows = el('div', 'aia-review-list');
         for (const entry of event.entries) {
           const group = el('div', 'aia-review-row');
           const label = el('label', 'aia-ask-option');
           const choice = el('input'); choice.type = 'checkbox'; choice.checked = true;
           label.append(choice, el('span', '', `${PROGRESS[entry.op] || '변경'} · ${entry.label}`)); group.append(label);
           if (entry.diff?.length) group.append(diffView(entry.diff));
-          form.append(group); choices.push({ id: entry.id, choice });
+          if (entry.op?.startsWith('delete_')) group.append(el('p', 'aia-review-warning', '삭제 작업'));
+          rows.append(group); choices.push({ id: entry.id, choice });
+          choice.addEventListener('change', () => { selection.set(entry.id, choice.checked); update(); });
         }
         const controls = el('div', 'aia-approve');
         const errorNote = el('p', 'aia-action-error'); errorNote.setAttribute('role', 'alert'); errorNote.hidden = true;
         const apply = el('button', 'aia-allow', '선택한 변경 적용'); apply.type = 'submit';
-        const discard = action('적용 없이 끝내기', () => sendDecision([]), 'aia-deny');
-        const update = () => { apply.disabled = !choices.some(item => item.choice.checked); };
-        async function sendDecision(selected) {
-          discard.disabled = apply.disabled = true;
+        const discard = action('적용 없이 끝내기', () => sendDecision(true), 'aia-deny');
+        function changeAll(checked) {
+          if (selection.submitting || stopping) return;
+          selection.setAll(checked);
+          for (const item of choices) item.choice.checked = checked;
+          update();
+        }
+        function update() {
+          const locked = selection.submitting;
+          selectedCount.textContent = `${selection.count}/${selection.total}건 선택`;
+          apply.textContent = selection.submitting ? '처리 중…' : `선택한 ${selection.count}건 적용`;
+          apply.disabled = locked || !selection.count;
+          discard.disabled = locked;
+          all.disabled = locked || selection.count === selection.total;
+          none.disabled = locked || !selection.count;
+          for (const item of choices) item.choice.disabled = locked;
+        }
+        async function sendDecision(discardAll = false) {
+          if (stopping || !form.isConnected) return;
+          const selected = selection.begin(discardAll);
+          if (selected === null) return;
+          update();
           errorNote.hidden = true;
           try {
             if (!await api.invoke('ai:agent-review', { id: event.id, selected })) throw new Error('검토 대기 상태를 찾을 수 없습니다.');
@@ -822,15 +868,15 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
           } catch (error) {
             if (!form.isConnected) return;
             errorNote.textContent = strip(error.message); errorNote.hidden = false;
-            discard.disabled = false; update();
+            selection.unlock(); update();
           }
         }
-        controls.append(discard, apply); form.append(controls, errorNote);
-        form.addEventListener('change', update);
+        controls.append(discard, apply); form.append(rows, controls, errorNote);
         form.addEventListener('submit', event2 => {
           event2.preventDefault();
-          if (!apply.disabled) sendDecision(choices.filter(item => item.choice.checked).map(item => item.id));
+          if (!apply.disabled) sendDecision();
         });
+        update();
         showAsk(form, '계획 검토가 필요합니다');
       },
       ask(event) {
@@ -976,7 +1022,10 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
     sessionsButton.disabled = newChatButton.disabled = busy || switchingChat || checking || restoring;
     modelPicker.setDisabled(busy);
     planButton.disabled = busy;
-    for (const button of panel.querySelectorAll('.aia-step-restore')) button.disabled = busy || checking || restoring || switchingChat;
+    for (const button of panel.querySelectorAll('.aia-step-restore, .aia-restore, .aia-turn-undo')) {
+      if (button.dataset.restored === 'true') continue;
+      button.disabled = busy || checking || restoring || switchingChat || (button.classList.contains('aia-restore') && legacyOpen);
+    }
     if (busy) { modelPicker.close(); closeSessions(); }
     paintPill();
     paintQueue();
@@ -1081,8 +1130,10 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
   async function newChat() {
     if (busy || switchingChat || checking || restoring) return;
     switchingChat = true; paintControls();
+    const currentWorkspace = workspaceId;
     try {
       const result = await api.invoke('ai:agent-reset');
+      if (workspaceId !== currentWorkspace || (getContext()?.workspace.id || null) !== currentWorkspace) return;
       clearConversation(); selectPane('chat'); paintEmpty();
       paintContext(result.context);
       if (view === 'open') input.focus();

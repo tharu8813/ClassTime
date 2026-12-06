@@ -86,3 +86,28 @@ test('Clio distinguishes cancelled, quota, credentials, missing model and networ
     assert.ok(result.title);
   }
 });
+
+test('teacher review selects only known IDs, locks in flight and restores selection on failure', async () => {
+  const { createAiReviewSelection } = await import('../src/shared/ai-response.mjs');
+  const review = createAiReviewSelection(['a', 'b', 'c']);
+  assert.equal(review.count, 3);
+  review.set('b', false); review.set('unknown', true);
+  assert.deepEqual(review.begin(), ['a', 'c']);
+  review.setAll(false);
+  assert.equal(review.count, 2);
+  assert.equal(review.begin(true), null);
+  review.unlock(); review.setAll(false);
+  assert.equal(review.begin(), null);
+  assert.deepEqual(review.begin(true), []);
+  review.unlock(); review.setAll(true);
+  assert.deepEqual(review.begin(), ['a', 'b', 'c']);
+});
+test('model search keeps the current model first and does not invent recommendations or quota', async () => {
+  const { filterAiModels, aiSessionUsageLabel } = await import('../src/shared/ai-response.mjs');
+  const models = [['a', 'Alpha'], ['b', 'Beta'], ['c', 'Alpha Light']];
+  assert.deepEqual(filterAiModels(models, 'c', 'alpha'), [models[2], models[0]]);
+  assert.deepEqual(filterAiModels(models, 'b', 'missing'), []);
+  assert.deepEqual(models[0], ['a', 'Alpha']);
+  assert.equal(aiSessionUsageLabel({}), '');
+  assert.equal(aiSessionUsageLabel({ costUsage: { accountedMicros: 500000, unpricedRequests: 1 }, preferences: { costPolicy: { sessionBudgetMicros: 1000000 } } }), '이번 앱 실행 추정액 $0.5 / 예산 $1 · 비용 미확인 1회');
+});

@@ -730,3 +730,21 @@ body.aia-applied::after {
 .aia .aia-request-failure[data-kind="cancelled"] { color: var(--text-dim); background: var(--bg-raised); border: 1px solid var(--border); }
 .aia .aia-request-failure[data-kind="quota"] { color: var(--warn); background: color-mix(in srgb, var(--warn) 8%, var(--bg-raised)); }
 .aia .aia-request-failure .aia-undo { justify-self: start; }
+
+/* Phase 5: review and model discovery remain inside the Clio panel. */
+.aia .aia-ask { border-color: var(--border-strong); background: var(--bg-raised); border-radius: 10px; }
+.aia .aia-review-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.aia .aia-review-count { flex: 1 1 auto; font-weight: 600; color: var(--text-strong); font-size: var(--font-label); }
+.aia .aia-review-list { display: grid; gap: 6px; }
+.aia .aia-review-row { padding: 7px; border: 1px solid var(--border); border-radius: 7px; }
+.aia .aia-review-hint, .aia .aia-review-warning { margin: 0; font-size: var(--font-caption); overflow-wrap: anywhere; }
+.aia .aia-review-hint { color: var(--text-dim); }
+.aia .aia-review-warning { color: var(--warn); }
+.aia .aia-ask-option span { min-width: 0; overflow-wrap: anywhere; }
+.aia .aia-diff-pair { grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 6px; }
+.aia .aia-diff-pair pre { font-size: calc(11px + var(--ui-font-adjust)); }
+.aia .aia-menu-hint { white-space: normal; overflow-wrap: anywhere; }
+.aia .aia-model-search { box-sizing: border-box; width: calc(100% - 12px); margin: 4px 6px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-input); color: var(--text); font: inherit; }
+.aia .aia-model-search:focus-visible { outline: 2px solid var(--focus); }
+.aia .aia-session-usage { margin: 6px 8px; }
+.aia .aia-tutor-context-title { overflow: hidden; text-overflow: ellipsis; }
