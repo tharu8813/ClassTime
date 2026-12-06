@@ -1433,7 +1433,6 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
               const index = lesson.problems.indexOf(problem);
               activeProblem = (lesson.problems[index + 1] || lesson.problems[index - 1])?.id || null;
               authoringProblem = null; authoringSection = 'details'; authoringCategory = 'basic';
-
             }
             lesson.problems = lesson.problems.filter(p => p.id !== problem.id); changed(); render();
           }, 'button compact danger', 'trash'));
@@ -1491,7 +1490,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           { label: '명령 팔레트', shortcutKey: 'palette', shortcut: 'Ctrl+Shift+P', run: () => ide.openPalette() },
           { label: '패널 좌우 이동', run: () => { ide.dockSidebar(ide.settings.panelSide === 'left' ? 'right' : 'left'); render(); } },
           { separator: true },
-                    ...sectionItems,
+          ...sectionItems,
           ...(selected && !isQuiz(selected) ? [{ label: '콘솔', icon: 'terminal', run: () => { showSection('code'); ide.showPanelTab('console'); } }] : []),
           { separator: true },
           { label: '실행 환경 팩', icon: 'box', run: () => ide.showView('packs') }
@@ -1571,7 +1570,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           showSection('details');
         };
         const addTab = (id, label, panel) => {
-          const tabIcons = { basic: 'book', project: 'folder', code: 'code', grading: 'settings', tests: 'checkCircle', ai: 'user', advanced: 'settings' };
+          const tabIcons = { basic: 'book', project: 'folder', code: 'code', grading: 'check', tests: 'checkCircle', ai: 'user', advanced: 'settings' };
           const button = action(label, () => select(id), 'authoring-category-tab', tabIcons[id]);
           if (['project', 'grading', 'ai'].includes(id)) button.classList.add('authoring-tab-group-start');
           button.id = `authoring-tab-${id}`; panel.id = `authoring-category-${id}`;
@@ -2043,10 +2042,9 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       const gradingHost = ide ? testHost : el('section', 'teacher-tests-studio embedded');
       if (!ide) host.append(gradingHost);
       const testsPane = el('div', 'teacher-form teacher-tests reference-tests');
+      const shortcuts = el('div', 'row-buttons phase3-test-shortcuts');
       if (ide) {
-        const shortcuts = el('div', 'row-buttons phase3-test-shortcuts');
         shortcuts.append(action('배점·채점 설정 열기', () => selectCategory('grading'), 'button subtle compact', 'settings'), action(csharpProject && problem.externalIde.csharp?.projectType !== 'console' ? '파일·필수 컨트롤 설정' : '코드·프로젝트 설정', () => selectCategory('project'), 'button subtle compact', 'file'));
-        testsPane.append(shortcuts);
       }
       const rememberReference = file => {
         const starter = problem.files.find(item => item.id === file.id);
@@ -2221,8 +2219,9 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       toolbar.append(addTests, expandAll);
       const testSettings = el('details', 'teacher-test-settings');
       testSettings.open = problem.assessmentMode === 'assessment' || problem.deferredGrading === true;
-      testSettings.append(el('summary', '', '평가 운영 설정'), modeLabel, ...(problem.assessmentMode === 'assessment' ? [identityOption] : []), deferLabel);
-      testsPane.append(el('h2', '', '채점 테스트'), testSettings, summary, toolbar, tests);
+      const modeText = { learning: '학습', assignment: '과제', assessment: '평가' }[problem.assessmentMode || 'learning'];
+      testSettings.append(el('summary', '', `평가 운영 설정 · ${modeText}${problem.deferredGrading ? ' · 추후 채점' : ''}`), modeLabel, ...(problem.assessmentMode === 'assessment' ? [identityOption] : []), deferLabel);
+      testsPane.append(el('h2', '', '채점 테스트'), ...(ide ? [shortcuts] : []), testSettings, summary, toolbar, tests);
       if (ide?.registerEditorRightPane && referenceBench) {
         const rightPane = el('div', 'editor-right-pane reference-tests-dock');
         rightPane.append(testsPane);
