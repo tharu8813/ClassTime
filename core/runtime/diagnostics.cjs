@@ -1,16 +1,22 @@
+// @ts-check
 'use strict';
 // Compiler / interpreter messages → editor markers (docs/RUNTIME_DESIGN.md §3.6).
 //   { file, line, column, severity: 'error'|'warning', message }
 // `file` is the problem file path (as in problem.files[].path) when the message names one.
 const MAX = 200;
+/** @typedef {{path:string}} SourceFile */
+/** @typedef {{file:string,line:number,column:number,severity:'error'|'warning',message:string}} Diagnostic */
 
+/** @param {unknown} name @param {readonly SourceFile[]} files */
 function matchFile(name, files) {
   const clean = String(name).replace(/\\/g, '/');
   const hit = files.find(file => clean === file.path || clean.endsWith(`/${file.path}`));
   return hit ? hit.path : null;
 }
 
+/** @param {unknown} text @param {readonly SourceFile[]} files @returns {Diagnostic[]} */
 function javaDiagnostics(text, files) {
+  /** @type {Diagnostic[]} */
   const list = [];
   for (const m of String(text).matchAll(/^(.+?\.java):(\d+):\s*(error|warning|오류|경고):\s*(.*)$/gm)) {
     const file = matchFile(m[1], files); if (!file) continue;
@@ -19,19 +25,24 @@ function javaDiagnostics(text, files) {
   return list;
 }
 
+/** @param {unknown} text @param {readonly SourceFile[]} files @returns {Diagnostic[]} */
 function csharpDiagnostics(text, files) {
+  /** @type {Diagnostic[]} */
   const list = [];
   for (const m of String(text).matchAll(/^\s*(.+?\.cs)\((\d+),(\d+)\):\s*(error|warning)\s+(\w+):\s*(.*?)(?:\s*\[[^\]]*\])?\s*$/gm)) {
     const file = matchFile(m[1], files); if (!file) continue;
-    list.push({ file, line: Number(m[2]), column: Number(m[3]), severity: m[4], message: `${m[5]}: ${m[6]}` });
+    list.push({ file, line: Number(m[2]), column: Number(m[3]), severity: m[4] === 'warning' ? 'warning' : 'error', message: `${m[5]}: ${m[6]}` });
   }
   return list;
 }
 
 /** Python: syntax errors (compile check) and run-time tracebacks — the innermost frame in a student file. */
+/** @param {unknown} text @param {readonly SourceFile[]} files @returns {Diagnostic[]} */
 function pythonDiagnostics(text, files) {
   const lines = String(text).replace(/\r\n/g, '\n').split('\n');
+  /** @type {Diagnostic[]} */
   const list = [];
+  /** @type {{file:string,line:number}|null} */
   let frame = null;
   for (let i = 0; i < lines.length; i++) {
     const m = /^\s*File "(.+?)", line (\d+)/.exec(lines[i]);
@@ -49,7 +60,9 @@ function pythonDiagnostics(text, files) {
 }
 
 /** GCC / G++: "main.c:3:5: error: …", "fatal error:", "warning:"; notes are folded into nothing. */
+/** @param {unknown} text @param {readonly SourceFile[]} files @returns {Diagnostic[]} */
 function gccDiagnostics(text, files) {
+  /** @type {Diagnostic[]} */
   const list = [];
   for (const m of String(text).matchAll(/^(.+?\.(?:c|cpp|cc|cxx|h|hpp)):(\d+):(?:(\d+):)?\s*(fatal error|error|warning):\s*(.*)$/gim)) {
     const file = matchFile(m[1], files); if (!file) continue;
@@ -58,9 +71,16 @@ function gccDiagnostics(text, files) {
   return list;
 }
 
+/** @param {unknown} language @param {unknown} text @param {readonly SourceFile[]|null} [files] @returns {Diagnostic[]} */
 function parseDiagnostics(language, text, files) {
-  const parse = { java: javaDiagnostics, csharp: csharpDiagnostics, python: pythonDiagnostics, c: gccDiagnostics, cpp: gccDiagnostics }[language];
-  return parse ? parse(text || '', files || []).slice(0, MAX) : [];
+  const sources = files || [];
+  switch (language) {
+    case 'java': return javaDiagnostics(text || '', sources).slice(0, MAX);
+    case 'csharp': return csharpDiagnostics(text || '', sources).slice(0, MAX);
+    case 'python': return pythonDiagnostics(text || '', sources).slice(0, MAX);
+    case 'c': case 'cpp': return gccDiagnostics(text || '', sources).slice(0, MAX);
+    default: return [];
+  }
 }
 
 module.exports = { parseDiagnostics, javaDiagnostics, csharpDiagnostics, pythonDiagnostics, gccDiagnostics };
