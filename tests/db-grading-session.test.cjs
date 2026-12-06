@@ -95,3 +95,32 @@ for (const engine of ['mysql', 'mssql']) {
     assert.equal(dbs.size, 0);
   });
 }
+
+test('recovery journal retains uncertain sessions and clears successful cleanup records', async t => {
+  const fs = require('node:fs/promises'), os = require('node:os'), path = require('node:path');
+  const { createSessionJournal } = require('../core/db/session-journal.cjs');
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-db-recovery-'));
+  t.after(() => fs.rm(folder, { recursive: true, force: true }));
+  const journal = createSessionJournal(folder, { pid: 1234, probe: () => 'stopped' });
+  const { client, dbs } = fakeServer('mysql');
+  await withSessionDatabase(client, definition, async session => {
+    assert.equal((await journal.list())[0].state, 'planned');
+    assert.equal((await session.reset()).ok, true);
+    assert.equal((await journal.list())[0].state, 'owned');
+  }, { journal });
+  assert.deepEqual(await journal.list(), []);
+  let name;
+  await withSessionDatabase(client, definition, async session => {
+    name = session.name;
+    assert.equal((await session.reset()).ok, true);
+    dbs.set(name, { token: 'other' });
+  }, { journal });
+  assert.equal(dbs.get(name).token, 'other');
+  const reopened = createSessionJournal(folder, { probe: () => 'stopped' });
+  const records = await reopened.list();
+  assert.equal(records.length, 1);
+  assert.equal(records[0].state, 'review');
+  assert.equal(records[0].owner, 'stopped');
+  assert.equal(records[0].name, name);
+  assert.equal(Object.hasOwn(records[0], 'token'), false);
+});
