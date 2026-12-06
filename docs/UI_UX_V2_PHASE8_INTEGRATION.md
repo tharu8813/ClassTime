@@ -153,3 +153,42 @@ CI 로그 근거: #62 [Ubuntu job](https://github.com/tharu8813/ClassTime/action
 로컬 Git 임시 저장소에서 clean/conflict/delete의 분류와 HEAD 및 worktree 불변성을 확인했다. 동일한 fixture 재현용 테스트: `node --test scripts/qa-phase8-merge-preview.test.cjs` (opt-in, 기존 전체 CI에 추가하지 않음). 실제 저장소 Git checkout은 DNS 제한으로 실패했으므로 실제 7개 ref의 Git merge-file 실행 결과로 오인하면 안 된다. 위 4개 중복 경로 판단은 GitHub diff 검토에 근거한다.
 
 main 또는 작업 중인 PR을 병합하지 않았고, CI 재실행 및 신규 PR 생성도 하지 않았다. 실제 Windows GUI/배율/성능/설치 빌드는 미검증이다.
+
+## 4차 검증 — 실제 공통 계약 조합 및 CI 재실패
+
+기준 main 056c04d 유지. 아래는 조회 시점의 고정 HEAD이며 이후 변경은 별도로 확인한다.
+
+| Phase | PR | HEAD | 파일 수 | ClassTime CI | Runtime contracts |
+|---|---|---|---:|---|---|
+| 1 | #63 | f2fea85 | 18 | [PASS](https://github.com/tharu8813/ClassTime/actions/runs/47652197690) | PASS |
+| 2 | #65 | 185a1b4 | 6 | [PASS](https://github.com/tharu8813/ClassTime/actions/runs/47652130862) | PASS |
+| 3 | #62 | e21c77f | 8 | [PASS](https://github.com/tharu8813/ClassTime/actions/runs/47652131115) | PASS |
+| 4 | #61 | 7b896b2 | 12 | [PASS](https://github.com/tharu8813/ClassTime/actions/runs/47652084997) | PASS |
+| 5 | #64 | 62732b3 | 8 | [PASS](https://github.com/tharu8813/ClassTime/actions/runs/47652196810) | PASS |
+| 6 | #67 | 85344aa | 11 | [FAIL](https://github.com/tharu8813/ClassTime/actions/runs/47652142229) | PASS |
+| 7 | #66 | b4a3666 | 11 | [PASS](https://github.com/tharu8813/ClassTime/actions/runs/47652180643) | PASS |
+
+74개 경로(중복 포함), 고유 70개, 중복 4개. #65가 이후 ad5b65a로 이동했으며 해당 HEAD의 Runtime contracts 성공, ClassTime CI [취소](https://github.com/tharu8813/ClassTime/actions/runs/47653074717). 따라서 위 6/7은 초기 고정 스냅샷 결과이며 최신 #65를 PASS로 승계하지 않는다.
+
+### P1-QA-001 재확인
+
+#65 185a1b4 및 ad5b65a 모두 #66 b4a3666과 다음 두 Git blob SHA 및 내용 일치:
+- src/shared/student-submission-summary.mjs: d4d60c6a444d9fae04f7a4e0e16dae139e802a27
+- tests/student-submission-summary.test.cjs: ab7b121c241c5384fec425aac82fffb0cf458704
+
+두 단계의 충돌 위험 해소 확인. 단 최종 통합 이후 post-integration gate 재실행 전에는 출시 승인하지 않음.
+
+### P1-QA-002 공통 우클릭 메뉴의 의미 충돌 사전 검증
+
+#63 f2fea85의 context-menu.mjs에 #61 7b896b2의 keydown/open 가드를 정확한 원문 행으로 조합한 메모리 후보. Phase 1의 실제 restorePopupFocus 함수와 tests/context-menu.test.cjs의 focus DOM fixture를 사용. 코드 조합 외 실제 저장소 병합, 파일 쓰기, Electron 실행 없음. 16개 assertion 통과: IME 조합/229/이미 처리된 이벤트에서 메뉴 열기 방지(3), 키보드 열기/탭 인덱스(2), IME 탐색/Esc 보호(2), End 탐색(1), 처리된 Esc 무시(1), Esc 닫기/포커스 복원(2), 외부 포커스 닫기/유지(2), 중복 실행 및 제거 방지/리스너 정리(3). 실제 Windows IME 및 스크린리더는 미검증. 최종 통합 때 동일한 의미로 조합하고 기존 테스트 보존.
+
+추가 opt-in gate: `node --test scripts/qa-phase8-cross-phase.test.cjs` 는 **전체 변경이 통합된 후보 checkout**에서만 실행한다. QA 기준선에는 해당 제품 함수가 없으므로 실행하면 실패할 수 있다. 공통 메뉴 16개 assertion 및 제출 8개 native mock 검사를 재현. 파일 자체 구문 파싱 확인; 실제 통합 checkout에서 Node 테스트 전체 실행은 미수행. 기존 CI나 성공 조건을 수정하지 않음.
+
+### Phase 6 CI 실패 원인
+
+- Ubuntu/Windows shard 1: tests/app-settings-ui.test.cjs:167, true !== false (미저장 확인/닫기 흐름).
+- Ubuntu/Windows shard 3: tests/toolchain.test.cjs:256의 progress payload 기존 deepEqual에 itemLanguage:null 추가로 불일치. 단일 언어 계약과 pack 작업 식별자/개별 언어 분리의 의미를 조율해야 함.
+- Windows shard 3: Roslyn event completion timeout. 제품 변경과 독립된 타임아웃 가능성 있으나 원인 확정 전 재실행 남발 금지.
+- 담당 [#67 검토 댓글](https://github.com/tharu8813/ClassTime/pull/67#issuecomment-7457907692) 등록. 로그: [Ubuntu](https://github.com/tharu8813/ClassTime/actions/runs/47652142229/job/146090396734), [Windows 1](https://github.com/tharu8813/ClassTime/actions/runs/47652142229/job/146090396753), [Windows 3](https://github.com/tharu8813/ClassTime/actions/runs/47652142229/job/146090396497).
+
+다른 PR/브랜치 및 main 수정/병합 없음. QA 문서/opt-in 테스트만 갱신. GUI 72개 환경, 설치 빌드 및 전체 통합 CI는 미실행.
