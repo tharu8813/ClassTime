@@ -560,7 +560,7 @@ test('다른 파일의 Clio 힌트가 적용되고 같은 학생과 문제에서
   const create = monaco.editor.create, createModel = monaco.editor.createModel;
   const disposable = { dispose() {} };
   monaco.editor.create = () => Object.assign(create(), {
-    createDecorationsCollection: () => ({ set: ranges => highlights.push(...ranges), clear() {} }),
+    createDecorationsCollection: () => ({ set: ranges => highlights.push(...ranges.filter(range => range.options?.className)), clear() {} }),
     getDomNode: () => ({ getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 500 }) }),
     getScrolledVisiblePosition: p => ({ top: 10, left: p.column * 8, height: 20 }),
     revealRangeInCenterIfOutsideViewport() {}, onDidChangeCursorSelection: () => disposable, onDidLayoutChange: () => disposable
@@ -611,12 +611,12 @@ test('다른 파일의 Clio 힌트가 적용되고 같은 학생과 문제에서
   note.children[0].children[0].dispatchEvent(new Event('click'));
   workbench.dispose();
   workbench = make('student-A');
-  assert.equal(highlights.length, 3);
+  assert.equal(highlights.length, afterManage + 3);
   assert.equal(document.body.children.some(node => node.className === 'clio-code-note'), false);
   document.body.children.find(node => node.className === 'clio-clear-selection').dispatchEvent(new Event('click'));
   workbench.dispose();
   workbench = make('student-A');
-  assert.equal(highlights.length, 3);
+  assert.equal(highlights.length, afterManage + 3);
   const editorHost = new Element('main');
   workbench.dispose();
   workbench = make('student-A', editorHost);

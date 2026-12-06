@@ -244,7 +244,7 @@ export function showTutorSelection(editor, monaco, model, range, getOrigin, init
   const baseStyle = 'clio-code-selection' + (skill ? ` clio-skill-${skill.id}` : '');
   let phase = 'approach', selectedTo = -1, cleared = false, selectionStyle = baseStyle;
   const selection = trackTutorSelection(editor, monaco, {
-    model, kind, groupId, order, note, range: () => ({ start, end }), dismiss: dispose,
+    model, kind, groupId, order, get note() { return note; }, range: () => ({ start, end }), dismiss: dispose,
     span: () => selectedTo > start ? { start, end: selectedTo, style: selectionStyle } : null
   });
   let returnTimer, landTimer, popup;
@@ -298,7 +298,7 @@ export function showTutorSelection(editor, monaco, model, range, getOrigin, init
   function openNote(onFinish) {
     return showTutorNote(note, noteAnchor, motion, onFinish, {
       placeNote: (anchor, width, height, panel, previous) => findNoteSpace(editor, model, anchor, width, height, panel, previous),
-      noteOffset, noteSize, onNoteMove, onNoteResize, onNoteClose, skill
+      noteOffset, noteSize, onNoteMove, onNoteResize, onNoteClose: () => { note = ''; selection.paint(); onNoteClose(); }, skill
     });
   }
 

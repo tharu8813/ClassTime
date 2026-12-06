@@ -756,7 +756,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     const version = generation;
     const createCard = ['trace','compare'].includes(kind) ? createTutorVisualCard : createTutorStudyCard;
     body.append(createCard(kind, items, async focus => {
-      if (version !== generation || !body.isConnected || busy || preparing || switchingChat) return false;
+      if (version !== generation || !body.isConnected || busy || preparing || switchingChat || managing) return false;
       const pending = codeAction;
       const run = async () => {
         await pending;

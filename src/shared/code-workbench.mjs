@@ -18,7 +18,7 @@ import { sourcePath } from '../../core/runtime/source-location.mjs';
 const languages = { java: 'java', python: 'python', c: 'c', cpp: 'cpp', csharp: 'csharp' };
 const formattable = new Set(['java', 'c', 'cpp', 'csharp']);
 function fileLanguage(file, language) { return projectSourceLanguage(file.path, language); }
-let nextJavaProjectId = 0;
+let nextJavaProjectId = 0, nextTutorHintId = 0;
 export { renderMarkdown } from './markdown.mjs';
 // `shell` is an optional IDE frame (src/shared/ide-shell.mjs). With it, file tabs, the
 // toolbar and the cursor position live in the real IDE chrome instead of inside the editor box.
@@ -64,7 +64,6 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   const tutorHints = new Set(readTutorHints(tutorKey, problem.files));
   const unmountedHints = new Set([...tutorHints].filter(hint => !hint.hidden));
   const tutorHintIds = new WeakMap();
-  let nextTutorHintId = 0;
   function tutorHintId(hint) {
     if (!tutorHintIds.has(hint)) tutorHintIds.set(hint, ++nextTutorHintId);
     return tutorHintIds.get(hint);

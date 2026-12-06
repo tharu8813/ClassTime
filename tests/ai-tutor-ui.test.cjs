@@ -619,3 +619,26 @@ test('study card progress restores without replaying editor actions',async t=>{
   assert.doesNotMatch(textOf(restored),/둘째 힌트/);
   assert.equal(visits,1);
 });
+
+test('Clio display manager confirms bulk deletion and toggles only selected displays',async t=>{
+  const original=global.document;
+  t.after(()=>{global.document=original;});
+  global.document={createElement:tag=>new Element(tag)};
+  const {createTutorHintManager}=await import('../src/shared/ai-tutor.mjs');
+  let items=[{id:1,file:'Main.java',startLine:2,endLine:2,kind:'note',note:'메모',hidden:false},{id:2,file:'Other.java',startLine:1,endLine:1,kind:'highlight',note:'',hidden:false}];
+  const calls=[];
+  const view=createTutorHintManager({getItems:()=>items,onClose:()=>{},onAction:async(action,id)=>{
+    calls.push([action,id]);
+    if(action==='hide')items=items.map(item=>item.id===id?{...item,hidden:true}:item);
+    if(action==='clear')items=[];
+    return true;
+  }});
+  const click=label=>find(view.element,node=>node.tag==='button'&&node.textContent===label).dispatchEvent(new Event('click'));
+  click('숨기기');await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(calls,[['hide',1]]);
+  assert.match(textOf(view.element),/숨김/);
+  click('전체 삭제');assert.equal(calls.length,1);
+  click('전체 삭제 확인');await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(calls,[['hide',1],['clear',undefined]]);
+  assert.match(textOf(view.element),/코드 표시 0개/);
+});
