@@ -532,6 +532,9 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
   }
   function paintPreferences() {
     const p = status.preferences;
+    const settingsContext = status.settingsContext;
+    const sameContext = () => !disposed && status.settingsContext === settingsContext;
+    const assertContext = () => { if (!sameContext()) throw new Error('사용자가 변경되었거나 설정이 닫혔습니다. 설정을 다시 열어 주세요.'); };
     prefs.replaceChildren(el('h4', 'settings-card-title', '기본 AI 설정'),
       el('p', 'small-muted', '모든 연결 방식에 공통으로 적용됩니다. 클리오 AI를 열 때 선택한 서비스와 모델을 먼저 사용하며 변경 즉시 저장됩니다.'));
     const service = el('select', 'field-input');
@@ -558,7 +561,7 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
     effort.disabled = current.id === 'openrouter' || current.kind === 'managed';
 
     const apply = async change => {
-      try { paint(await api.invoke('ai:preferences', change)); toast('AI 설정을 저장했습니다.', 'success'); }
+      try { assertContext(); const next = await api.invoke('ai:preferences', { ...change, settingsContext }); if (sameContext()) { paint(next); toast('AI 설정을 저장했습니다.', 'success'); } }
       catch (error) { onError(error); paintPreferences(); }
     };
     service.addEventListener('change', async () => {
@@ -607,10 +610,12 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
           if (extended && !await confirmAction('모델 도구 호환성을 검사할까요?', '검사', {
             detail: '합성 데이터로 최대 3회의 모델 요청을 실행합니다. API 사용량 또는 비용이 발생할 수 있습니다.'
           })) return;
+          assertContext();
           diagnostic.textContent = '모델에 테스트 요청을 보내고 있습니다…';
           const result = await api.invoke('ai:test-connection', { provider: current.id,
-            model: model.value === '__custom' ? custom.value.trim() : model.value,
+            model: model.value === '__custom' ? custom.value.trim() : model.value, settingsContext,
             ...(extended ? { diagnostic: 'native-round-trip', confirmAdditionalRequests: true } : {}) });
+          if (!sameContext()) return;
           diagnostic.textContent = extended
             ? (result.diagnostic.checksPassed ? '검사 통과' : '일부 검사 실패') + ' · ' + result.model + ' · ' +
               result.diagnostic.results.map(row => (row.kind === 'structured' ? '구조화 응답' : '도구 왕복') + ': ' +
@@ -628,8 +633,19 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
     }
     line('노력 레벨', effort.disabled ? '이 서비스는 모델의 기본 설정을 사용합니다.'
       : '높을수록 더 깊이 생각해 정확하지만 느리고 사용량이 늘어납니다. 학생 질문은 [중간]~[높음], 테스트·풀이 작성은 [높음]을 권장합니다.', effort);
-    prefs.append(renderCostSettings({ status, apply: async change => paint(await api.invoke('ai:preferences', change)),
-      refresh: () => api.invoke('ai:status'), onError }));
+    prefs.append(renderCostSettings({ status, apply: async change => {
+      assertContext();
+      const next = await api.invoke('ai:preferences', { ...change, settingsContext });
+      assertContext();
+      if (next.settingsContext !== settingsContext) throw new Error('사용자가 변경되었습니다. 설정을 다시 열어 주세요.');
+      paint(next);
+    }, refresh: async () => {
+      assertContext();
+      const next = await api.invoke('ai:status');
+      assertContext();
+      if (next.settingsContext !== settingsContext) throw new Error('사용자가 변경되었습니다. 설정을 다시 열어 주세요.');
+      return next;
+    }, onError }));
     prefs.append(el('p', 'small-muted', role === 'student'
       ? '선생님은 AI 질문을 허용할지만 정하고, 어떤 AI·모델을 쓸지는 내가 고릅니다. [AI에게 질문] 창에서도 바꿀 수 있고, 마지막으로 고른 것을 기억합니다.'
       : 'AI·모델·노력 레벨은 문제에 저장되지 않는 나만의 설정입니다. 클리오 AI에서도 쓸 때마다 바꿀 수 있고, 마지막으로 고른 것을 기억합니다. 학생은 자기 계정으로 각자 고릅니다.'));
