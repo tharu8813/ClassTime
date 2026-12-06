@@ -52,10 +52,10 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
   let clearFileHighlight = null, stopTheoryReading = null, refreshStudentCommands = null;
   let ideEditing = null, lastIdeResult = null;
   const problemViews = new Map(), checkDisplays = new Map();
-  let renderedProblem = null, scrollPane = null, invalidateCheckDisplay = null;
+  let renderedProblem = null, scrollPane = null, invalidateCheckDisplay = null, explorerScroll = 0;
   let saveState = { message: '자동 저장 켜짐', tone: '' };
   function resetLearningView() {
-    problemViews.clear(); checkDisplays.clear(); renderedProblem = scrollPane = null;
+    problemViews.clear(); checkDisplays.clear(); renderedProblem = scrollPane = null; explorerScroll = 0;
     saveState = { message: '자동 저장 켜짐', tone: '' };
   }
   function status(message, tone = '') {
@@ -298,7 +298,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     // Selecting another problem keeps the window frame. Rebuilding it fades the whole IDE in again.
     const reuse = !!ide?.element?.isConnected;
     const sidebarBody = reuse ? ide.view('explorer')?.parentElement : null;
-    const keptScroll = renderedProblem && ide?.settings.activeView === 'explorer' ? sidebarBody?.scrollTop || 0 : null;
+    if (renderedProblem && ide?.settings.activeView === 'explorer') explorerScroll = sidebarBody?.scrollTop || 0;
     if (reuse && renderedProblem) {
       problemViews.set(renderedProblem, { view: ide.settings.activeView, panel: ide.settings.activePanelTab, scroll: scrollPane?.scrollTop || 0 });
     }
@@ -386,6 +386,11 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
 
     // --- explorer: lessons and problems as a file tree -----------------
     const explorer = ide.clearView('explorer');
+    // Record the list offset independently from the shared sidebar's other views.
+    const listViewport = explorer.parentElement;
+    if (!reuse) listViewport?.addEventListener('scroll', () => {
+      if (ide?.view('explorer')?.parentElement === listViewport && ide.settings.activeView === 'explorer') explorerScroll = listViewport.scrollTop || 0;
+    });
     const completed = problems.filter(({ problem }) => session.progress[problem.id].currentPassed).length;
     const progressCard = el('div', 'lesson-progress');
     const progressTrack = el('div', 'progress-track'), progressBar = el('div', 'progress-value');
@@ -430,7 +435,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     }
     explorer.append(tree);
     if (reuse && ide.settings.activeView === 'explorer') {
-      if (sidebarBody && keptScroll !== null) sidebarBody.scrollTop = keptScroll;
+      if (sidebarBody) sidebarBody.scrollTop = explorerScroll;
       if (focusProblem) {
         const currentProblem = [...tree.children].find(node => String(node.className || '').split(/\s+/).includes('selected'));
         currentProblem?.focus?.({ preventScroll: true });
@@ -954,7 +959,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       ide.setStatus('attempts', '공식 채점');
     } else if (problem.deferredGrading) {
       attemptInfo.textContent = '추후 채점 · 소스 코드 제출';
-      checkNotice.textContent = '정답 확인 없이 코드를 작성하고 제출 파일을 만들어 주세요. 교사가 나중에 채점합니다.';
+      checkNotice.textContent = `정답 확인 없이 ${quiz ? '답안을' : '코드를'} 작성하고 제출 파일을 만들어 주세요. 교사가 나중에 채점합니다.`;
       workbench?.setCheckLabel('추후 채점');
       ide.setStatus('attempts', '추후 채점');
     } else if (theory) {
@@ -988,7 +993,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         await flush();
         const summary = studentSubmissionSummary(session.workspace, session.progress);
         const detail = [`전체 ${summary.total}문제 · 정답/읽기 완료 ${summary.passed} · 추후 채점 ${summary.deferred} · 평가 전용 ${summary.assessment} · 미완료 ${summary.incomplete}`, '', ...summary.pending.map(item => `${item.status} · ${item.title}`), '', ...(['warn', 'err'].includes(saveState.tone) ? [`저장 상태: ${saveState.message}`, ''] : []), '현재 코드와 답안, 학습 진도 및 학생 정보가 제출 파일에 포함됩니다.', '파일을 만든 후 선생님께 직접 전달해야 합니다.'].join('\n');
-        if (!await confirmAction('제출 전 검토', '제출 파일 만들기', { detail, warning: summary.incomplete > 0 })) return;
+        if (!await confirmAction('제출 전 검토', '제출 파일 만들기', { detail, warning: summary.incomplete > 0 || ['warn', 'err'].includes(saveState.tone) })) return;
         const result = await api.invoke('student:submit', { workspaceId: session.workspace.id });
         if (result) toast('제출 파일을 만들었습니다. 선생님께 보내면 제출이 완료됩니다.', 'success');
       } finally { busy = false; refreshStudentCommands?.(); }
