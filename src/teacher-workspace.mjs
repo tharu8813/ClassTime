@@ -47,7 +47,7 @@ export function setOpenedWorkspace(saved) {
 }
 export function onWorkspaceStateChange(listener) { workspaceStateListener = listener; }
 let saveStatus = '워크스페이스를 생성하거나 열어 주세요.', saveTone = '', statusNode = null, shellStatus = null;
-let closing = false, switching = false, publicationInFlight = false;
+let closing = false, switching = false, publicationInFlight = false, previewInFlight = false;
 export async function withWorkspaceSwitch(change) {
   if (switching) return;
   switching = true;
@@ -643,13 +643,14 @@ function persist(reason = 'autosave') {
     status('저장 중…', 'info');
     try {
       const saved = await api.invoke('workspace:save', { workspace: document, revision: state.revision, reason });
+      if (session !== generation) return saved; // Never update the newly opened workspace with an old save response.
       state.revision = saved.revision;
       if (epoch === readinessEpoch) status(saved.warning || `${reason === 'manual' ? '저장됨' : '자동 저장됨'} · 저장본 ${saved.revision}`, saved.warning ? 'warn' : '');
       else status('변경됨 · 자동 저장 대기', 'info');
       refreshHistory();
       if (session === generation) { savedReadinessEpoch = epoch; if (epoch === readinessEpoch) refreshReadiness(); }
       return saved;
-    } catch (error) { status('저장 실패 · 변경 내용이 아직 저장되지 않았습니다.', 'err'); throw error; }
+    } catch (error) { if (session === generation) status('저장 실패 · 변경 내용이 아직 저장되지 않았습니다.', 'err'); throw error; }
   });
   return queue;
 }
@@ -848,6 +849,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
   let painted = false;
   const lessonRows = new Map(), problemRows = new Map(), testRows = new Map(), lessonVisibility = new Map();
   let lastVisibleProblem = null;
+  let publicationNotice = null, paintPublicationNotice = () => {};
   const projectFolderState = new Map();
   let projectClipboard = null;
   rerenderWorkspace = () => { if (page.isConnected) render(); };
@@ -1146,17 +1148,28 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
     refreshReadiness = updateReadiness;
     pendingReadiness = () => { readinessRequest++; paintReadiness(null, '변경 사항 저장 후 배포 준비 상태를 확인합니다.'); };
     publication.hidden = true;
-    let addLesson;
-    const lessonActions = new Map();
-    const showPublicationStatus = (title, detail, tone = '') => {
-      if (state?.workspace !== w) return;
+    paintPublicationNotice = () => {
+      if (!publicationNotice || publicationNotice.session !== generation || state?.workspace !== w) return;
+      const { title, detail, tone, warnings } = publicationNotice;
       clear(publication); publication.hidden = false;
       publication.append(el('h3', '', title), el('p', tone === 'error' ? 'warning-note' : 'small-muted', detail));
+      for (const warning of warnings || []) publication.append(el('p', 'warning-note', warning));
       publication.setAttribute('role', tone === 'error' ? 'alert' : 'status');
+    };
+    paintPublicationNotice();
+    let addLesson;
+    const lessonActions = new Map();
+    const renderSession = generation;
+    const showPublicationStatus = (title, detail, tone = '', warnings = []) => {
+      if (state?.workspace !== w || generation !== renderSession) return;
+      publicationNotice = { session: renderSession, title, detail, tone, warnings };
+      paintPublicationNotice();
     };
     const publish = async () => {
       if (publicationInFlight) return;
+      if (state?.workspace !== w || generation !== renderSession) return;
       publicationInFlight = true;
+      showPublicationStatus('배포 준비 확인 중', '현재 변경 사항을 저장하고 배포 필수 항목을 확인합니다.');
       const session = generation, epoch = readinessEpoch;
       const current = () => session === generation && epoch === readinessEpoch && state?.workspace === w;
       const changedDuringReview = () => { showPublicationStatus('배포 재검토 필요', '수업이 변경되었습니다. 배포 준비 상태를 다시 확인하세요.'); toast('수업이 변경되었습니다. 배포 준비 상태를 다시 확인하세요.', 'warning'); };
@@ -1165,6 +1178,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         if (!current()) { changedDuringReview(); return; }
         const { revision, issues, lessonCount, problemCount, referenceCheck } = await api.invoke('workspace:publish-check');
         if (!current() || state.revision !== revision) { changedDuringReview(); return; }
+        publicationNotice = null;
         clear(publication);
         publication.hidden = !issues.length;
         if (issues.length) {
@@ -1184,14 +1198,12 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         if (published?.warning) toast(published.warning, 'warning');
         if (published?.environmentWarnings?.length) {
           const warnings = published.environmentWarnings;
-          clear(publication);
-          publication.hidden = false;
-          publication.append(el('h3', '', '배포 완료 · 공식 채점 환경 기록 확인 필요'));
-          for (const warning of warnings) {
-            const title = w.lessons.flatMap(lesson=>lesson.problems).find(problem=>problem.id===warning.problemId)?.title || warning.problemId;
-            publication.append(el('p', 'warning-note', `${title} · ${warning.reason}`));
-          }
-          publication.append(el('p','small-muted','평가 문제의 실행 환경 지문을 기록하지 못한 경우 배포 당시 기준으로 공식 채점할 수 없습니다. 교사 PC의 실행 환경을 확인하세요.'));
+          showPublicationStatus('배포 완료 · 공식 채점 환경 기록 확인 필요',
+            '평가 문제의 실행 환경 지문을 기록하지 못한 경우 배포 당시 기준으로 공식 채점할 수 없습니다. 교사 PC의 실행 환경을 확인하세요.', 'warning',
+            warnings.map(warning => {
+              const title = w.lessons.flatMap(lesson => lesson.problems).find(problem => problem.id === warning.problemId)?.title || warning.problemId;
+              return `${title} · ${warning.reason}`;
+            }));
           toast(`실행 환경 지문 기록 실패 ${warnings.length}개 · 배포 후 확인 필요`, 'warn');
         }
       } catch (error) {
@@ -1199,14 +1211,14 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         showError(error);
       } finally { publicationInFlight = false; }
     };
-    let previewInFlight = false;
-    const previewCurrent = async () => {
-      if (!activeProblem || previewInFlight) return;
-      const problemId = activeProblem, session = generation;
+    const previewCurrent = async (problemId = activeProblem) => {
+      if (!problemId || previewInFlight || state?.workspace !== w) return;
+      const session = generation, epoch = readinessEpoch;
       previewInFlight = true;
       try {
         await flushWorkspace();
         if (session !== generation || state?.workspace !== w || !w.lessons.some(lesson => lesson.problems.some(problem => problem.id === problemId))) return;
+        if (epoch !== readinessEpoch) { toast('미리보기 준비 중 편집 내용이 변경되었습니다. 다시 미리보기 하세요.', 'warning'); return; }
         await api.invoke('workspace:preview', { problemId });
       } finally { previewInFlight = false; }
     };
@@ -1718,7 +1730,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         if (ide) {
           teacherRun?.dispose(); teacherRun = null;
           ide.clearPanel('console').append(el('p', 'muted', '이 문제는 코드를 실행하지 않습니다.'));
-        } else host.prepend(action('학생 화면으로 미리보기', async () => { await flushWorkspace(); await api.invoke('workspace:preview', { problemId: problem.id }); }, 'button primary'));
+        } else host.prepend(action('학생 화면으로 미리보기', () => previewCurrent(problem.id), 'button primary'));
         if (theory) { groups.grading.append(el('p', 'small-muted', automaticCheck)); return; }
         const properties = cardIn(groups.grading, '채점 설정', '비워 둔 항목은 수업·워크스페이스 설정을 그대로 따릅니다. 빈칸이 여러 개면 [부분 점수]로 맞힌 빈칸만큼 점수를 줍니다.');
         const policy = el('div', 'authoring-policy'); properties.append(policy);
@@ -2047,7 +2059,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           dependencyHost.append(packages);
         }
       }
-      if (!ide) host.prepend(action('학생 화면으로 미리보기', async () => { await flushWorkspace(); await api.invoke('workspace:preview', { problemId: problem.id }); }, 'button primary'));
+      if (!ide) host.prepend(action('학생 화면으로 미리보기', () => previewCurrent(problem.id), 'button primary'));
       // Grading and run policy for this problem. Empty fields inherit the lesson and workspace.
       const properties = cardIn(groups.grading, '채점 설정', '비워 둔 항목은 수업·워크스페이스 설정을 그대로 따릅니다.');
       const policy = el('div', 'authoring-policy'); properties.append(policy);
