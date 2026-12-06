@@ -112,7 +112,7 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
   let flushGate = null;
   let answerGate = null;
   let historyGate = null;
-  let preferenceGate = null, infoGate = null;
+  let preferenceGate = null, infoGate = null, preferenceFailure = false;
   let tutorEventListener = null;
   let activeProblem = '두 수의 합';
   let activeHistory = [];
@@ -167,6 +167,7 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
     }; }
     if (channel === 'ai:tutor-remember') {
       if (preferenceGate) await preferenceGate;
+      if (preferenceFailure) throw new Error('설정 저장 실패 테스트');
       pickerPreferences = { ...pickerPreferences, ...payload,
         models: { ...pickerPreferences.models, ...payload.models } };
       return {
@@ -294,10 +295,20 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
   assert.equal(calls.some(([channel, payload]) => channel === 'ai:tutor-remember' && payload.models?.['claude-code-cli'] === 'haiku'), true);
   modelButton.dispatchEvent(new Event('click'));
   await new Promise(resolve => setImmediate(resolve));
+  preferenceFailure = true;
+  const failedModel = find(pickerMenu, node => node.className === 'aia-menu-label' && node.textContent === 'Sonnet');
+  failedModel.parentElement.parentElement.dispatchEvent(new Event('click'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(pickerMenu.hidden, false, '모델 저장 실패 시 팝업을 유지한다');
+  assert.match(textOf(pickerMenu), /모델 설정을 저장하지 못했습니다.*설정 저장 실패 테스트/);
+  assert.equal(find(pickerMenu, node => node.className === 'aia-menu-label' && node.textContent === 'Haiku').parentElement.parentElement.attributes['aria-checked'], 'true');
+  assert.equal(pendingSend.disabled, false);
+  preferenceFailure = false;
   const effort = find(pickerMenu, node => node.className === 'aia-effort-option' && node.attributes['aria-label'] === '보통');
   effort.dispatchEvent(new Event('click'));
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(calls.some(([channel, payload]) => channel === 'ai:tutor-remember' && payload.effort === 'medium'), true);
+  assert.equal(find(pickerMenu, node => node.className === 'aia-menu-save-error'), null, '다음 설정 저장이 성공하면 이전 오류를 지운다');
 
   const historyButton = find(panel, node => node.attributes['aria-label'] === '대화 목록');
   let releaseHistory;

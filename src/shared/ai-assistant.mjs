@@ -1033,7 +1033,11 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
       buttons.push(send);
     }
     buttons.push(action('취소', () => {
-      if (sameWorkspace && !input.value.trim()) { input.value = queued.text; paintInput(); paintScope(); paintContext(); }
+      if (!queued) return;
+      const currentWorkspace = getContext()?.workspace.id;
+      if (queued.workspaceId === workspaceId && currentWorkspace === workspaceId && !input.value.trim()) {
+        input.value = queued.text; paintInput(); paintScope(); paintContext();
+      }
       queued = null; paintQueue();
     }, 'aia-card-button'));
     queueRow.replaceChildren(label, ...buttons);
@@ -1064,7 +1068,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
     finally { steeringSending = false; paintQueue(); }
   }
   function sendQueued() {
-    if (!queued || busy || switchingChat || checking || restoring || modelPicker.saving || queued.workspaceId !== workspaceId) return;
+    if (!queued || busy || switchingChat || checking || restoring || modelPicker.saving || queued.workspaceId !== workspaceId || getContext()?.workspace.id !== workspaceId) return;
     const next = queued;
     queued = null; paintQueue();
     return send(next);

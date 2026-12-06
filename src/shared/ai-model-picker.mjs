@@ -19,7 +19,7 @@ export function createAiModelPicker({
   initialStatus = null, onRemember, onSettings = () => {}, onPaint = () => {}, onStatus = () => {}, onPendingChange = () => {}, preferConnected = false
 }) {
   let status = initialStatus, disabled = false, disposed = false, refreshVersion = 0, saving = false, opening = false;
-  let searchQuery = '', searchProvider = '', composingSearch = false, deferredPaint = false;
+  let searchQuery = '', searchProvider = '', composingSearch = false, deferredPaint = false, saveError = '';
   const choice = { provider: '', model: '', effort: 'high', modelLabel: '', effortLabel: '', effortShort: '' };
   const root = el('div', 'aia-picker');
   const button = el('button', 'aia-chip');
@@ -123,7 +123,7 @@ export function createAiModelPicker({
 
   async function remember(change) {
     if (saving || disabled || disposed) return false;
-    saving = true;
+    saving = true; saveError = '';
     button.disabled = true; button.setAttribute('aria-busy', 'true');
     onPendingChange(true);
     try {
@@ -137,7 +137,10 @@ export function createAiModelPicker({
       if (change.provider === 'gemini') void refreshGemini();
       return true;
     } catch (error) {
-      toast(String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 'error');
+      if (disposed) return false;
+      const detail = String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+      if (menu.hidden) toast(detail, 'error');
+      else saveError = `모델 설정을 저장하지 못했습니다. ${detail}`;
       return false;
     } finally {
       saving = false;
@@ -151,7 +154,7 @@ export function createAiModelPicker({
     if (opening) { opening = false; refreshVersion++; }
     if (menu.hidden) return;
     menu.hidden = true;
-    searchQuery = ''; searchProvider = ''; composingSearch = false; deferredPaint = false;
+    searchQuery = ''; searchProvider = ''; composingSearch = false; deferredPaint = false; saveError = '';
     button.setAttribute('aria-expanded', 'false');
     button.classList.remove('is-open');
     if (focus && !button.disabled) button.focus();
@@ -269,6 +272,11 @@ export function createAiModelPicker({
       children.push(usage);
     }
     children.push(settings);
+    if (saveError) {
+      const notice = el('p', 'aia-menu-save-error', saveError);
+      notice.setAttribute('role', 'alert');
+      children.unshift(notice);
+    }
     menu.replaceChildren(...children);
     if (focusKey) {
       const target = [...menu.querySelectorAll('button, input')].find(node => node.dataset.focusKey === focusKey && !node.disabled);

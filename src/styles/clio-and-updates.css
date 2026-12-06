@@ -792,3 +792,5 @@ body.aia-applied::after {
 :root[data-reduced-motion="true"] .aia *, :root[data-reduced-motion="true"] .clio-launch * { animation-duration: 0s !important; transition-duration: 0s !important; }
 
 .aia .aia-chip[aria-busy="true"] { cursor: progress; }
+
+.aia .aia-menu-save-error { margin: 4px; padding: 7px 8px; border: 1px solid var(--warn); border-radius: 7px; color: var(--text-strong); font-size: var(--font-caption); white-space: normal; overflow-wrap: anywhere; }
