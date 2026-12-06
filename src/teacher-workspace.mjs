@@ -1474,7 +1474,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         { label: '파일', icon: 'file', items: [
           { label: '새 워크스페이스', icon: 'plus', run: () => controls.children[0].dispatchEvent(new Event('click')) },
           { label: '워크스페이스 열기', icon: 'folderOpen', run: () => controls.children[1].dispatchEvent(new Event('click')) },
-          { label: '지금 저장', icon: 'save', shortcutKey: 'save', shortcut: 'Ctrl+S', icon: 'save', run: saveNow },
+          { label: '지금 저장', icon: 'save', shortcutKey: 'save', shortcut: 'Ctrl+S', run: saveNow },
           { separator: true },
           { label: '수업만 복제…', icon: 'file', run: cloneCurrent },
           { label: '기존 수업 이관', icon: 'import', run: importLegacy },
