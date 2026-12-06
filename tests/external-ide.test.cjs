@@ -487,3 +487,18 @@ test('Java 화면 템플릿은 src 아래의 실행 패키지와 화면 패키�
   assert.equal(file(project, 'src/src/app/Main.java'), undefined);
   assert.throws(() => normalizeExternalIde({ java: { projectType: 'unknown' } }), /Eclipse/);
 });
+
+test('reopening a C# snapshot preserves teacher DLL bytes and saved source', async t => {
+  const root = tempDir(t, 'ct-restore-dll-');
+  const { ws, lesson, cs } = sample({ csharpFiles: [{ id:'c1', path:'Program.cs', content:'class Program {}', readOnly:false }] });
+  const dll = Buffer.alloc(64); dll.writeUInt16LE(0x5a4d, 0); dll[63] = 42;
+  ws.libraries.push({ id:'dll-test', name:'Helper.dll', data:dll.toString('base64'), sha256:require('node:crypto').createHash('sha256').update(dll).digest('hex') });
+  cs.libraryIds = ['dll-test'];
+  const project = buildProject({ workspace:ws, lesson, problem:cs, sources:cs.files });
+  const snapshot = { files:project.files.filter(f => typeof f.data === 'string' && f.path !== 'MemberApp/Program.cs').map(f => ({ path:f.path, content:f.data })), missing:[] };
+  const service = createExternalIdeService({ userData:root, documents:root, detect:{ visualStudio:async()=>({found:false,problems:[]}), eclipse:()=>({found:false}) } });
+  const opened = await service.open({ owner:'student', workspace:ws, lesson, problem:cs, sources:[{ ...cs.files[0], content:'class Program { int saved; }' }], snapshot });
+  assert.deepEqual(fs.readFileSync(path.join(opened.root,'MemberApp','lib','Helper.dll')),dll);
+  assert.match(fs.readFileSync(path.join(opened.root,'MemberApp','Program.cs'),'utf8'),/int saved/);
+  assert.ok(fs.existsSync(path.join(opened.root,'MemberApp.sln')));
+});
