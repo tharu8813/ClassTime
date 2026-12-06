@@ -4,7 +4,7 @@ import { svgIcon } from './icons.mjs';
 import { createAiModelPicker } from './ai-model-picker.mjs';
 import { createAiComposer, createAiComposerControls, createAiContextMeter, isAiComposition, insertAiMention, aiConnectionLabel, createAiFailure, createAiInputHint } from './ai-composer.mjs';
 import { createAiActivity, createAiDraft, createAiScrollFollower, paintStableMarkdown, createAiSkillView, createAiProblemDrafts, createAiHistoryPopup, renderAiMarkdown, aiMarkdownMenuActions, createAiAnnouncement } from './ai-response.mjs';
-import { toolMentionQuery, ANNOTATION_TOOLS, STUDY_KINDS } from '../../core/ai/tutor-tools.cjs';
+import { toolMentionQuery, TOOL_MENTIONS, ANNOTATION_TOOLS, STUDY_KINDS } from '../../core/ai/tutor-tools.cjs';
 import { renderMarkdown } from './markdown.mjs';
 const renderClioMarkdown = (host, text) => renderAiMarkdown(host, text, renderMarkdown);
 import { openAppSettings } from './app-settings.mjs';
@@ -136,8 +136,60 @@ export function createTutorVisualCard(kind, items, visit) {
   return card;
 }
 
+const TUTOR_SKILL_ICONS = Object.freeze({ comment:'code', highlight:'palette', note:'book', relation:'link', focus:'maximize', hint:'sparkle', checklist:'checkCircle', trace:'chart', 'error-trace':'warning', compare:'history' });
+
+export function createTutorHintManager({getItems,onAction,onClose}) {
+  const element=el('div','clio-manager-body');
+  const head=el('div','clio-manager-head');
+  const count=el('strong','','코드 표시 관리');
+  const rows=el('div','clio-manager-body');
+  const status=el('p','clio-study-status');
+  status.setAttribute('role','status');
+  let pending=false, confirmClear=false, confirmGroup=null;
+  const button=(label,click,cls='')=>{const b=el('button',cls,label);b.type='button';b.addEventListener('click',click);return b;};
+  const refreshButton=button('새로고침',()=>{confirmClear=false;confirmGroup=null;refresh();});
+  const close=button('닫기',onClose);
+  const clear=button('전체 삭제',()=>{if(pending)return;if(!confirmClear){confirmClear=true;confirmGroup=null;refresh();return;}void run('clear');},'clio-manager-danger');
+  head.append(count,refreshButton,clear,close);
+  element.append(head,el('p','clio-study-status','현재 문제의 AI 강조·메모·연결선만 관리합니다. 소스 주석과 대화는 삭제하지 않습니다.'),rows,status);
+  async function run(action,id) {
+    if(pending)return;
+    pending=true;confirmClear=false;confirmGroup=null;refresh();
+    try { status.textContent=await onAction(action,id) ? '' : '작업을 완료하지 못했어요. 코드 위치와 작업 상태를 확인해 주세요.'; }
+    catch { status.textContent='코드 표시를 관리하지 못했어요.'; }
+    finally {pending=false;refresh();}
+  }
+  function refresh() {
+    const items=getItems();
+    count.textContent=`코드 표시 ${items.length}개`;
+    clear.textContent=confirmClear?'전체 삭제 확인':'전체 삭제';
+    clear.disabled=pending||!items.length;refreshButton.disabled=pending;
+    rows.replaceChildren();
+    if(!items.length) rows.append(el('p','clio-study-status','아직 관리할 코드 표시가 없어요.'));
+    for(const item of items) {
+      const row=el('div','clio-manager-row'+(item.hidden?' is-hidden':''));
+      const label=TOOL_MENTIONS.find(tool=>tool.id===item.kind)?.label || (item.kind==='note'?'하이라이트 + 메모':'하이라이트');
+      row.append(el('strong','',`${item.file} · ${item.startLine}${item.endLine!==item.startLine?'~'+item.endLine:''}줄`),
+        el('p','',label+(item.hidden?' · 숨김':'')+(item.note?' · '+item.note:'')));
+      const actions=el('div','clio-manager-actions');
+      const visit=button('코드 보기',()=>run('visit',item.id));
+      const toggle=button(item.hidden?'표시':'숨기기',()=>run(item.hidden?'show':'hide',item.id));
+      const remove=button('삭제',()=>run('delete',item.id),'clio-manager-danger');
+      actions.append(visit,toggle,remove);
+      if(item.groupId&&items.filter(other=>other.groupId===item.groupId).length>1) actions.append(button(confirmGroup===item.groupId?'그룹 삭제 확인':'그룹 삭제',()=>{
+        if(pending)return;
+        if(confirmGroup!==item.groupId){confirmGroup=item.groupId;confirmClear=false;refresh();return;}
+        void run('delete-group',item.id);
+      },'clio-manager-danger'));
+      for(const action of actions.children) action.disabled=pending;
+      row.append(actions);rows.append(row);
+    }
+  }
+  refresh();return {element,refresh};
+}
+
 export function createAiTutor({ preview = false, beforeOpen = async () => {}, beforeAsk = async () => {},
-  getActiveFile = () => undefined, getDiagnostics = () => [], onClearFocus = () => {}, onFocusCode = () => false, onApplyComment = async () => null, beginCodeActions = () => null } = {}) {
+  getActiveFile = () => undefined, getDiagnostics = () => [], getTutorHints = () => [], onManageTutorHints = () => false, onClearFocus = () => {}, onFocusCode = () => false, onApplyComment = async () => null, beginCodeActions = () => null } = {}) {
   let context = null, visible = false, busy = false, preparing = false, switchingChat = false, pendingText = '', status = null, generation = 0;
   let activeRequestId = null, activeTurn = null, requestSequence = 0, stopping = false;
   const problemDrafts = createAiProblemDrafts();
@@ -280,6 +332,33 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
   send.type = 'button';
   send.setAttribute('aria-label', '보내기');
   send.append(svgIcon('up'));
+  const manager = el('section', 'clio-hint-manager');
+  manager.hidden = true;
+  manager.setAttribute('aria-label','클리오 AI 코드 표시 관리');
+  const managerButton = iconButton('bulletList','클리오 AI 코드 표시 관리', () => {
+    if (managerButton.disabled || managerButton.hidden) return;
+    if (!manager.hidden) { closeManager(); return; }
+    closeTools(); manager.hidden = false; managerButton.setAttribute('aria-expanded','true'); managerView.refresh();
+  }, 'aia-mention-trigger clio-manager-trigger');
+  managerButton.setAttribute('aria-expanded','false');
+  let managing = false;
+  const managerView = createTutorHintManager({ getItems: getTutorHints, onClose: () => closeManager(), onAction: async (action,id) => {
+    if (managing || busy || preparing || switchingChat || !context?.allowed || !context.codeTools) return false;
+    const version = generation;
+    managing = true;
+    try {
+      await codeAction;
+      if (version !== generation || manager.hidden || busy || preparing || switchingChat) return false;
+      if (action !== 'visit') return await onManageTutorHints(action,id);
+      const batch = beginCodeActions(cursorOrigin);
+      try { return (await onManageTutorHints(action,id,cursorOrigin,batch)) !== false; }
+      finally { await batch?.finish(); }
+    } finally { managing = false; }
+  }});
+  manager.append(managerView.element);
+  function closeManager() {
+    manager.hidden = true; managerButton.setAttribute('aria-expanded','false');
+  }
   const toolMenu = el('div', 'aia-mentions aia-tutor-tools');
   toolMenu.hidden = true;
   toolMenu.setAttribute('role', 'listbox');
@@ -295,6 +374,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
   toolButton.addEventListener('click', () => {
     if (toolButton.disabled || toolButton.hidden) return;
     if (!toolMenu.hidden) { closeTools(); question.focus(); return; }
+    closeManager();
     if (insertAiMention(question)) { paintTools(true); paintContext(); }
   });
 
@@ -314,6 +394,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
       ? toolMentionQuery(question.value, caret) : null;
     if (!match) { closeTools(); return; }
     if (reset || toolIndex >= match.items.length) toolIndex = 0;
+    closeManager();
     toolMatch = match;
     toolMenu.replaceChildren();
     toolMenu.hidden = false;
@@ -326,7 +407,9 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
       row.tabIndex = -1;
       row.setAttribute('role', 'option');
       row.setAttribute('aria-selected', String(index === toolIndex));
-      row.append(el('span', 'aia-mention-kind', tool.category || '코드 표시'), el('span', 'aia-mention-title', tool.token),
+      const kind = el('span', 'aia-mention-kind');
+      kind.append(svgIcon(TUTOR_SKILL_ICONS[tool.id] || 'code'), el('span','',tool.category || '코드 표시'));
+      row.append(kind, el('span', 'aia-mention-title', tool.token),
         el('span', 'aia-mention-hint', tool.hint));
       row.addEventListener('mousedown', event => event.preventDefault());
       row.addEventListener('click', () => chooseTool(index));
@@ -378,7 +461,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
       if (!busy && !preparing && !switchingChat && !send.disabled) ask();
     }
   });
-  inputRow.append(toolMenu, toolButton, question, send);
+  inputRow.append(toolMenu, toolButton, managerButton, question, send);
   const error = el('div', 'aia-error');
   error.setAttribute('role', 'alert');
   const controls = createAiComposerControls({ modelPicker });
@@ -391,7 +474,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
   const composer = createAiComposer({
     input: inputRow, status: error, controls, contextMeter, inputHint: inputHint.element
   });
-  panel.append(header, problemContext, connect, logWrap, composer, sessionsPop, consent);
+  panel.append(header, problemContext, connect, logWrap, manager, composer, sessionsPop, consent);
 
   const launcher = el('button', 'ide-ai-launch clio-launch');
   launcher.type = 'button';
@@ -698,6 +781,9 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     question.disabled = busy || switchingChat;
     toolButton.hidden = !context?.codeTools;
     toolButton.disabled = busy || preparing || switchingChat;
+    managerButton.hidden = !context?.allowed || !context?.codeTools;
+    managerButton.disabled = busy || preparing || switchingChat;
+    if (managerButton.hidden || managerButton.disabled) closeManager();
     const readiness = aiConnectionLabel(provider, status, modelPicker.choice.model);
     connect.textContent = savingModel ? '선택한 모델을 저장하고 있습니다…' : status
       ? `${readiness}. 모델 선택 또는 AI 설정을 확인하세요.`
@@ -790,7 +876,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
 
   async function ask() {
     const text = question.value.trim();
-    if (!text || busy || preparing || switchingChat || send.disabled || !context?.allowed) return;
+    if (!text || busy || preparing || switchingChat || managing || send.disabled || !context?.allowed) return;
     if (!hasConsent()) { showConsent(); return; }
     const version = generation;
     error.textContent = '';
@@ -1031,6 +1117,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     panel.hidden = true;
     dockRegistration?.setVisible(false);
     consent.hidden = true;
+    closeManager();
     closeTools();
     modelPicker.close();
     launcher.classList.remove('is-active');
@@ -1109,6 +1196,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     question.value = restored;
     switchingChat = false;
     clearGuidance();
+    closeManager();
     closeTools();
     codeSelection = null;
     selectionSummary.remove();

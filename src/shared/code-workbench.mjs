@@ -62,7 +62,13 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   const stateKey = editorStateKey(workspaceId, problem.id), savedView = readEditorState(stateKey, problem.files);
   const tutorKey = stateKey && studentId ? `${stateKey}.clio.${JSON.stringify(studentId)}` : null;
   const tutorHints = new Set(readTutorHints(tutorKey, problem.files));
-  const unmountedHints = new Set(tutorHints);
+  const unmountedHints = new Set([...tutorHints].filter(hint => !hint.hidden));
+  const tutorHintIds = new WeakMap();
+  let nextTutorHintId = 0;
+  function tutorHintId(hint) {
+    if (!tutorHintIds.has(hint)) tutorHintIds.set(hint, ++nextTutorHintId);
+    return tutorHintIds.get(hint);
+  }
   const saveTutorHints = () => writeEditorState(tutorKey, [...tutorHints]);
   let viewTimer = null;
   const outer = el('section', `code-workbench description-${settings.descriptionView}`);
@@ -616,6 +622,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   }
   function playTutorHint(focus, origin, initialPoint, batch) {
     const model = editor.getModel(), range = tutorRange(model, focus);
+    if (focus.hidden) return false;
     if (!range) {
       if (tutorHints.delete(focus)) saveTutorHints();
       return false;
@@ -642,6 +649,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   }
   function mountTutorHint(hint, origin, initialPoint, restore = false, batch, complete) {
     const model = editor.getModel(), range = tutorRange(model, hint);
+    if (hint.hidden) return false;
     if (!range) { tutorHints.delete(hint); saveTutorHints(); return false; }
     if (hint.kind === 'focus') {
       for (const entry of [...tutorSelections]) if (entry.hint.kind === 'focus') entry.clear();
@@ -653,7 +661,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     const entry = { hint, clear: showTutorSelection(editor, monaco, model, range, origin, initialPoint, hint.note,
       () => {
         tutorSelections.delete(entry);
-        if (!disposed) { tutorHints.delete(hint); saveTutorHints(); }
+        if (!disposed && !hint.hidden) { tutorHints.delete(hint); saveTutorHints(); }
       }, () => { if (batch) complete(true); else if (!restore) queueMicrotask(() => {
         playingTutorHint = false;
         drainTutorHints();
@@ -746,6 +754,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     const file = problem.files.find(item => item.path === focus.file);
     if (!file || disposed) return false;
     focus = [...tutorHints].find(hint => sameTutorHint(hint, focus)) || { ...focus };
+    if (focus.hidden) { delete focus.hidden; saveTutorHints(); }
     if (file !== selected) {
       if (!replay && !batch) {
         tutorHints.add(focus); saveTutorHints();
@@ -756,12 +765,56 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     }
     return playTutorHint(focus, origin, undefined, batch);
   }
+  // Manager operates on view state only, never on code or the chat transcript.
+  function listTutorHints() {
+    if (disposed) return [];
+    return [...tutorHints].map(hint => ({
+      id: tutorHintId(hint), file: hint.file, startLine: hint.startLine, endLine: hint.endLine,
+      kind: hint.kind || (hint.note ? 'note' : 'highlight'), note: hint.note || '', hidden: !!hint.hidden,
+      groupId: hint.groupId || null
+    }));
+  }
+  function detachTutorHint(hint) {
+    unmountedHints.delete(hint);
+    for (let i = tutorHintQueue.length - 1; i >= 0; i--) if (tutorHintQueue[i].focus === hint) tutorHintQueue.splice(i, 1);
+    const file = problem.files.find(item => item.path === hint.file);
+    if (file && pendingTutorHints.has(file.id)) {
+      const remaining = pendingTutorHints.get(file.id).filter(item => item.focus !== hint);
+      if (remaining.length) pendingTutorHints.set(file.id, remaining);
+      else markTutorTab(file, null);
+    }
+    for (const entry of [...tutorSelections]) if (entry.hint === hint) entry.clear();
+  }
+  function manageTutorHints(action, id, origin, batch) {
+    if (disposed) return false;
+    const target = [...tutorHints].find(hint => tutorHintId(hint) === id);
+    if (action === 'visit') return target ? focusTutorCode(target, true, origin, batch) : false;
+    if (activeTutorBatch || playingTutorHint) return false;
+    const targets = action === 'clear' ? [...tutorHints] : action === 'delete-group' && target?.groupId
+      ? [...tutorHints].filter(hint => hint.groupId === target.groupId) : target ? [target] : [];
+    if (!targets.length || !['hide','show','delete','delete-group','clear'].includes(action)) return false;
+    for (const hint of targets) {
+      if (action === 'show') {
+        if (!hint.hidden) continue;
+        delete hint.hidden;
+        if (selected?.path === hint.file) mountTutorHint(hint, undefined, undefined, true);
+        else unmountedHints.add(hint);
+      } else {
+        if (action === 'hide') hint.hidden = true;
+        detachTutorHint(hint);
+        if (action !== 'hide') tutorHints.delete(hint);
+      }
+    }
+    saveTutorHints();
+    return true;
+  }
   function clearTutorFocus(groupId) {
-    for (const entry of [...tutorSelections]) if (entry.hint.kind === 'focus' && entry.hint.groupId === groupId) entry.clear();
-    for (const hint of [...tutorHints]) if (hint.kind === 'focus' && hint.groupId === groupId) { tutorHints.delete(hint); unmountedHints.delete(hint); }
+    for (const hint of [...tutorHints]) if (hint.kind === 'focus' && hint.groupId === groupId) {
+      detachTutorHint(hint); tutorHints.delete(hint);
+    }
     saveTutorHints();
   }
-  return { clearTutorFocus, editor, toolbar, settings, selectFile: select, setFileContent, toggleDescriptionView, refreshDescription, activateLanguageService,
+  return { listTutorHints, manageTutorHints, clearTutorFocus, editor, toolbar, settings, selectFile: select, setFileContent, toggleDescriptionView, refreshDescription, activateLanguageService,
     applyTutorComment, focusTutorCode, beginTutorWork, activeFile: () => selected?.path,
     setStudentLocked(value) {
       studentLocked = !!value;

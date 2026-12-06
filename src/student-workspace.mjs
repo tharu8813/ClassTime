@@ -119,6 +119,8 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     getDiagnostics: () => tutorDiagnostics,
     beginCodeActions: origin => workbench?.beginTutorWork(origin) ?? null,
     onClearFocus: groupId => workbench?.clearTutorFocus(groupId),
+    getTutorHints: () => workbench?.listTutorHints() || [],
+    onManageTutorHints: (action, id, origin, batch) => workbench?.manageTutorHints(action, id, origin, batch) ?? false,
     onFocusCode: (focus, replay, origin, batch) => workbench?.focusTutorCode(focus, replay, origin, batch) ?? false,
     onApplyComment: async (comment, focus, origin, batch) => busy || session?.progress[selected]?.currentPassed ? null : workbench?.applyTutorComment(comment, focus, origin, batch) ?? null });
   window.__classtimeFlush = async (close = true) => { await flush({ checkpoint: true }); if (close) closing = true; };

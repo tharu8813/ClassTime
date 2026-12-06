@@ -841,3 +841,21 @@ body.aia-applied::after {
 .clio-diff-before { background:#ef444415; border-inline-start:3px solid #ef4444; }
 .clio-diff-after { background:#22c55e15; border-inline-start:3px solid #22c55e; }
 .clio-code-selection.clio-skill-compare { background:#22c55e35; }
+
+/* Shared tutor display management: current problem only. */
+.clio-manager-trigger { display: inline-flex; align-items: center; justify-content: center; }
+.clio-manager-trigger[hidden], .clio-hint-manager[hidden] { display: none; }
+.clio-hint-manager { flex: none; max-height: 42%; overflow: auto; border-top: 1px solid var(--border); background: var(--bg-raised); padding: 8px; }
+.clio-manager-body { display: grid; gap: 7px; }
+.clio-manager-head, .clio-manager-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+.clio-manager-head strong { flex: 1; }
+.clio-manager-row { display: grid; gap: 5px; border: 1px solid var(--border); border-radius: 7px; padding: 7px; }
+.clio-manager-row.is-hidden { opacity: .7; }
+.clio-manager-row strong, .clio-manager-row p { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.clio-manager-row p { font-size: var(--font-caption); color: var(--text-dim); }
+.clio-manager-body button { background: var(--bg-raised); color: var(--text); border: 1px solid var(--border); padding: 4px 7px; border-radius: 5px; font: inherit; cursor: pointer; }
+.clio-manager-body button:disabled { opacity: .55; cursor: default; }
+.clio-manager-body button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.clio-manager-body .clio-manager-danger { color: var(--text); border-color: #e26b6b; }
+.aia .aia-tutor-tools .aia-mention-kind { display: inline-flex; gap: 4px; align-items: center; justify-content: center; }
+.aia .aia-tutor-tools .aia-mention-kind .ui-icon { width: 13px; height: 13px; }
