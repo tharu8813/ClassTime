@@ -71,7 +71,7 @@ async function readStatus(files) {
 }
 async function recoverSandbox(helper) {
   if (process.platform !== 'win32' || !helper || !fsSync.existsSync(helper)) return;
-  const result = await withSandboxHelper(helper, () => require('./multi-runner.cjs').runBinary(helper, ['--recover'], os.tmpdir(), '', 30_000));
+  const result = await withSandboxHelper(helper, () => require('./runtime/process-runner.cjs').runBinary(helper, ['--recover'], os.tmpdir(), '', 30_000));
   if (result.exitCode !== 0 || result.error || result.timedOut) throw new Error('이전 Windows 격리 자원을 복구하지 못했습니다. 실행 도우미 또는 임시 폴더를 확인하세요.');
 }
 async function cleanup(files, helper) {
@@ -94,11 +94,14 @@ function translate(status, base = {}, requested = 'appcontainer') {
 }
 
 async function runInSandbox({ binary, args, cwd, input, limit, signal, jdk, roots, language, mode, isolation, desktop, cpuTimeMs, helper, memoryMb = 768, consoleCodePage, dbConnection }) {
+  const { canceledProcess } = require('./runtime/process-outcome.cjs');
+  if (signal?.aborted) return canceledProcess();
   const files = await prepareRequest({ binary, args, cwd, jdk, roots, language, mode, isolation, desktop, limit, cpuTimeMs, memoryMb, consoleCodePage, helper, dbConnection });
   const abort = () => { try { fsSync.writeFileSync(files.cancel, 'cancel'); } catch {} };
   try {
+    if (signal?.aborted) return canceledProcess();
     signal?.addEventListener('abort', abort, { once: true }); if (signal?.aborted) abort();
-    const result = await withSandboxHelper(helper, () => require('./multi-runner.cjs').runBinary(helper, [files.request, files.status], files.metadata, input, limit + 15000, undefined, abort));
+    const result = await withSandboxHelper(helper, () => require('./runtime/process-runner.cjs').runBinary(helper, [files.request, files.status], files.metadata, input, limit + 15000, undefined, abort));
     return translate(await readStatus(files), result, isolation ?? 'appcontainer');
   } finally {
     signal?.removeEventListener('abort', abort);
@@ -123,9 +126,11 @@ async function spawnInSandbox({ binary, args, cwd, roots, language, cpuTimeMs = 
     let spawnError = null;
     child.on('error', error => { spawnError = error.message; });
     child.on('close', async code => {
-      try { resolve(translate(await readStatus(files), { helperExitCode: code }, isolation)); }
-      catch (error) { resolve({ exitCode: -1, error: spawnError || error.message }); }
+      let outcome;
+      try { outcome = translate(await readStatus(files), { helperExitCode: code }, isolation); }
+      catch (error) { outcome = { exitCode: -1, error: spawnError || error.message }; }
       finally { await cleanup(files, helper).catch(() => {}); }
+      resolve(outcome);
     });
   });
   return { stdin: child.stdin, stdout: child.stdout, stderr: child.stderr, stop, result };
