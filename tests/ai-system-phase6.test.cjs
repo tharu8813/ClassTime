@@ -939,3 +939,33 @@ test('phase 6: missing explicitly requested tool never consumes reviewer calls o
   assert.deepEqual(shown, []);
   assert.deepEqual(result, { reply: '', notice: guard.CODE_ACTION_NOTICE });
 });
+
+test('phase 6: diagnostic explains budget rejection without leaking provider details or making further requests', async () => {
+  const { probeModel } = require('../core/ai/model-probe.cjs');
+  let calls = 0;
+  const service = { run: async () => {
+    calls++;
+    throw Object.assign(new Error('private provider detail'), { code: 'AI_COST_LIMIT' });
+  } };
+  const result = await probeModel(service, { provider: 'ollama', model: 'test-model' }, { nativeTools: true, roundTrip: true });
+  assert.equal(calls, 1);
+  assert.equal(result.checksPassed, false);
+  assert.deepEqual(result.results.map(row => [row.status, row.reason]), [
+    ['failed', 'budget-limit'], ['skipped', 'budget-limit'], ['skipped', 'budget-limit']
+  ]);
+  assert.doesNotMatch(JSON.stringify(result), /private provider detail/);
+});
+
+test('phase 6: a structured response mismatch still allows a separate tool compatibility check', async () => {
+  const { probeModel } = require('../core/ai/model-probe.cjs');
+  let calls = 0;
+  const service = { run: async () => {
+    calls++;
+    if (calls === 1) return { json: { ok: false } };
+    return { toolCalls: [{ name: 'clio_probe', arguments: '{"value":"test"}' }] };
+  } };
+  const result = await probeModel(service, { provider: 'ollama', model: 'test-model' }, { nativeTools: true });
+  assert.equal(calls, 2);
+  assert.deepEqual(result.results.map(row => row.status), ['invalid-response', 'passed']);
+  assert.equal(result.checksPassed, false);
+});
