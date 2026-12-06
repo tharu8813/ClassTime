@@ -122,3 +122,21 @@ test('교사용 탐색기의 키보드 잘라내기와 붙여넣기는 기존 �
   assert.equal(paste.defaultPrevented, true);
   assert.deepEqual(calls, [['Main.java', true], 'model']);
 });
+
+
+test('search keeps an empty matching nested folder and its ancestors visible', async t => {
+  const original = global.document; t.after(() => { global.document = original; });
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag) };
+  const { createProjectTree } = await import('../src/shared/project-tree.mjs');
+  const host = new Element('div');
+  const folderOpen = new Map([['parent', false]]);
+  createProjectTree(host, { title: 'Project', language: 'java', files: [], folders: ['parent/target', 'other'], onFile(){}, folderOpen });
+  const search = host.querySelector('.project-search-input');
+  search.value = 'target'; search.dispatchEvent(makeEvent('input'));
+  const branches = host.all(node => node.tag === 'details');
+  assert.equal(branches.filter(node => !node.hidden).length, 2);
+  assert.equal(branches.filter(node => !node.hidden).every(node => node.open), true);
+  search.value = ''; search.dispatchEvent(makeEvent('input'));
+  const parentBranch = branches.find(node => node.children[0]?.title === 'parent');
+  assert.equal(parentBranch.open, false);
+});

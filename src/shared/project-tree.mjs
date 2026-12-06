@@ -43,6 +43,7 @@ export function createProjectTree(host, { title, language, files, folders, onFil
   clear(host);
   const buttons = new Map(), folderRows = new Map(), branches = new Map(), ancestors = new Map();
   let selectedId, activeFolder = selectedFolder;
+  const navigationRows = [];
   const data = projectTree(files, folders, language);
   const containers = new Map();
   const bindActions = operations ? attachTreeActions(host, { language, operations, containers, revealFolder(path) {
@@ -84,6 +85,7 @@ export function createProjectTree(host, { title, language, files, folders, onFil
     host.append(el('p', 'small-muted project-keyboard-help', 'Shift+F10: 메뉴 · Ctrl+X/C/V: 이동·복사·붙여넣기'));
   }
   host.append(rootLabel, root, empty);
+  navigationRows.push({ row: rootLabel, lineage: [] });
   function setExpanded(value) {
     for (const [key, branch] of branches) { branch.open = value; folderOpen.set(key, value); }
   }
@@ -114,6 +116,7 @@ export function createProjectTree(host, { title, language, files, folders, onFil
     button.setAttribute('aria-label', button.title);
     if (!operations) bindContextMenu(button, () => [buttonMenuAction(button, '파일 열기'), copyMenuAction('파일 이름 복사', item.name), copyMenuAction('상대 경로 복사', file.path)]);
     buttons.set(file.id, button); ancestors.set(file.id, lineage);
+    navigationRows.push({ row: button, lineage, form });
     parent.append(button); return button;
   }
   function visit(node, parent, lineage = []) {
@@ -125,6 +128,7 @@ export function createProjectTree(host, { title, language, files, folders, onFil
       summary.append(projectChevronSlot(true), svgIcon(language === 'java' ? 'box' : 'folder', 'project-folder-icon'), name);
       bindActions?.(summary, name, { kind: 'folder', path: dir.path });
       summary.title = dir.path; folderRows.set(dir.path, summary);
+      navigationRows.push({ row: summary, lineage });
       summary.addEventListener('click', () => chooseFolder(dir.path));
       if (!operations) bindContextMenu(summary, () => [menuAction(details.open ? '접기' : '펼치기', () => { details.open = !details.open; }), copyMenuAction('상대 경로 복사', dir.path)]);
       details.append(summary); const body = el('div', 'project-folder-children'); details.append(body); containers.set(dir.path, body);
@@ -154,6 +158,11 @@ export function createProjectTree(host, { title, language, files, folders, onFil
   function filter() {
     const query = (search.value || '').trim().toLowerCase();
     const visibleBranches = new Set();
+    // A matching folder shows its contents and all parents, even when empty.
+    const matchingFolders = new Set([...folderRows.keys()].filter(path => query && path.toLowerCase().includes(query)));
+    for (const path of matchingFolders) {
+      for (const [key, branch] of branches) if (key === path || path.startsWith(key + '/')) visibleBranches.add(branch);
+    }
     let count = 0;
     for (const file of files) {
       const match = !query || file.path.toLowerCase().includes(query);
@@ -175,6 +184,17 @@ export function createProjectTree(host, { title, language, files, folders, onFil
     empty.textContent = query ? '일치하는 파일이나 폴더가 없습니다.' : '아직 파일이 없습니다.';
   }
   search.addEventListener('input', filter);
+  for (const { row } of navigationRows) row.addEventListener('keydown', event => {
+    if (event.target !== row || event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+    if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+    const visible = navigationRows.filter(entry => !entry.row.hidden && entry.lineage.every((branch, index) => !branch.hidden && (branch.open || (entry.form && index === entry.lineage.length - 1))));
+    const index = visible.findIndex(entry => entry.row === row);
+    if (index < 0) return;
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? visible.length - 1 : Math.max(0, Math.min(visible.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1)));
+    event.preventDefault();
+    visible[next]?.row.focus?.({ preventScroll: true });
+    visible[next]?.row.scrollIntoView?.({ block: 'nearest' });
+  });
   filter();
   return { buttons, select(fileId) {
     const changed = selectedId !== fileId; selectedId = fileId;

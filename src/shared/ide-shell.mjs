@@ -31,7 +31,7 @@ export function bindTabKeys(container, buttons, { vertical = false, select }) {
     const ordered = [...container.children];
     const entries = [...buttons].filter(([, button]) => !button.hidden).sort(([, a], [, b]) => ordered.indexOf(a) - ordered.indexOf(b));
     const index = entries.findIndex(([, button]) => button === event.target);
-    if (index < 0 || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (index < 0 || event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey) return;
     const previous = vertical ? 'ArrowUp' : 'ArrowLeft';
     const next = vertical ? 'ArrowDown' : 'ArrowRight';
     const target = event.key === 'Home' ? 0 : event.key === 'End' ? entries.length - 1
@@ -53,11 +53,15 @@ function dragHandle(className, onMove, onDone, orientation) {
   let active = false;
   const move = event => { if (active) { onMove(event); event.preventDefault?.(); } };
   const stop = () => { if (!active) return; active = false; document.body.classList?.remove('ide-dragging'); onDone(); };
-  handle.addEventListener('mousedown', event => { active = true; document.body.classList?.add('ide-dragging'); event.preventDefault?.(); });
+  handle.addEventListener('mousedown', event => { if (event.button !== undefined && event.button !== 0) return; active = true; document.body.classList?.add('ide-dragging'); event.preventDefault?.(); });
   window.addEventListener('mousemove', move);
   window.addEventListener('mouseup', stop);
+  window.addEventListener('blur', stop);
   handle.addEventListener('keydown', event => {
-    const step = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -16 : event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 16 : 0;
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.ctrlKey || event.altKey || event.metaKey) return;
+    const previous = orientation === 'vertical' ? 'ArrowLeft' : 'ArrowUp';
+    const next = orientation === 'vertical' ? 'ArrowRight' : 'ArrowDown';
+    const step = event.key === previous ? -16 : event.key === next ? 16 : 0;
     if (!step) return;
     event.preventDefault?.();
     onMove({ keyStep: step });
@@ -65,6 +69,8 @@ function dragHandle(className, onMove, onDone, orientation) {
   });
   return { handle, release: () => {
     if (active) document.body.classList?.remove('ide-dragging');
+    active = false;
+    globalThis.window?.removeEventListener?.('blur', stop);
     globalThis.window?.removeEventListener?.('mousemove', move);
     globalThis.window?.removeEventListener?.('mouseup', stop);
   } };
@@ -538,7 +544,11 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
         body.insertBefore(sideSplit.handle, main);
       }
     }
-    outer.className = `ide side-${side}${settings.sidebarCollapsed ? ' sidebar-collapsed' : ''}${settings.panelCollapsed ? ' panel-collapsed' : ''}`;
+    // Preserve independent running/focus state while changing layout classes.
+    outer.classList.toggle('side-left', side === 'left');
+    outer.classList.toggle('side-right', side === 'right');
+    outer.classList.toggle('sidebar-collapsed', !!settings.sidebarCollapsed);
+    outer.classList.toggle('panel-collapsed', !!settings.panelCollapsed);
     outer.style?.setProperty('--ide-sidebar-width', `${settings.sidebarWidth}px`);
     outer.style?.setProperty('--ide-ai-panel-width', `${settings.aiPanelWidth}px`);
     outer.style?.setProperty('--ide-panel-height', `${settings.outputHeight}px`);
@@ -588,6 +598,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     const next = event.keyStep !== undefined ? settings.outputHeight - event.keyStep : (rect?.bottom || 0) - event.clientY;
     settings.outputHeight = Math.max(90, Math.min(640, Math.round(next)));
     outer.style?.setProperty('--ide-panel-height', `${settings.outputHeight}px`);
+    panelSplit.handle.setAttribute?.('aria-valuenow', String(settings.outputHeight));
   }, () => writeIdeSettings(settings), 'horizontal');
 
   const panelFold = frameButton('expand', '하단 패널 접기', togglePanel, 'ide-panel-fold');

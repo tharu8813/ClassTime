@@ -98,6 +98,7 @@ function showMenu(anchor, entries, x, y) {
   }
   if (!enabled.length && !menu.children.length) return;
   menu.addEventListener('keydown', event => {
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     if (event.key === 'Escape' || event.key === 'Tab') {
       event.preventDefault(); event.stopPropagation(); close(true); return;
     }
@@ -120,7 +121,7 @@ function showMenu(anchor, entries, x, y) {
 }
 export function bindContextMenu(anchor, getEntries) {
   const open = (event, keyboard = false) => {
-    if (event.defaultPrevented || event.target?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"]), .monaco-editor, .ct-context-menu')) return;
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.target?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"]), .monaco-editor, .ct-context-menu')) return;
     const entries = getEntries(event);
     if (!entries?.some(Boolean)) return;
     event.preventDefault(); event.stopPropagation();

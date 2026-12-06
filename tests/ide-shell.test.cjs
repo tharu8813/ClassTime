@@ -711,3 +711,39 @@ test('학생 집중 모드와 패널 접기는 저장된 너비를 변경하지 
   ide.showPanelTab('console');
   assert.equal(ide.settings.activePanelTab, 'console');
 });
+
+
+test('IDE layout changes retain running state and splitters ignore perpendicular and IME keys', async t => {
+  installDom(t);
+  const { createIdeShell } = await import('../src/shared/ide-shell.mjs');
+  const ide = createIdeShell({ role: 'teacher' });
+  t.after(() => ide.dispose());
+  ide.setRunActive(true);
+  ide.toggleSidebar();
+  ide.togglePanel();
+  ide.dockSidebar('right');
+  assert.equal(ide.element.classList.contains('is-running'), true);
+  const splitter = ide.element.find(node => node.classList.contains('ide-splitter-horizontal'));
+  const height = ide.settings.outputHeight;
+  for (const props of [{ key: 'ArrowLeft' }, { key: 'ArrowUp', keyCode: 229 }]) {
+    splitter.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), props));
+    assert.equal(ide.settings.outputHeight, height);
+  }
+  splitter.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'ArrowUp' }));
+  assert.equal(ide.settings.outputHeight, height + 16);
+  assert.equal(splitter.getAttribute('aria-valuenow'), String(height + 16));
+});
+
+test('command refresh preserves the keyboard-selected enabled command', async t => {
+  installDom(t);
+  const { createCommandPalette } = await import('../src/shared/command-palette.mjs');
+  const palette = createCommandPalette();
+  const commands = [{ label: 'First', run() {} }, { label: 'Second', run() {} }];
+  palette.setCommands(commands); palette.open();
+  palette.input.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'ArrowDown' }));
+  const selected = palette.input.getAttribute('aria-activedescendant');
+  palette.setCommands(commands);
+  assert.equal(palette.input.getAttribute('aria-activedescendant'), selected);
+  assert.equal(palette.list.children[1].getAttribute('aria-selected'), 'true');
+  palette.close();
+});

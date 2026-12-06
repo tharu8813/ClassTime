@@ -32,6 +32,7 @@ class Element extends EventTarget {
   constructor(tag) { super(); this.tag = tag; this.children = []; this.dataset = {}; this.value = ''; this.checked = false; this.disabled = false; this.textContent = ''; this.scrollTop = 0; this.scrollHeight = 0; this.clientHeight = 0; }
   append(...children) { this.children.push(...children); children.forEach(child => { child.parent = this; }); }
   replaceChildren(...children) { this.children = []; this.append(...children); }
+  prepend(child) { this.children.unshift(child); child.parent = this; }
   setAttribute() {}
   focus() {}
   remove() { if (this.parent) this.parent.children = this.parent.children.filter(c => c !== this); }
@@ -247,4 +248,38 @@ test('console reports input rejection without leaving the next input disabled', 
     assert.match(host.find(node => node.className === 'run-sys').textContent, /input transport failed/);
     event({ runId: 'r', seq: 2, type: 'exit', data: { reason: 'normal', exitCode: 0 } });
   } finally { panel.dispose(); }
+});
+
+
+test('large single-stream output keeps its tail and one truncation marker', async t => {
+  const original = global.document; t.after(() => { global.document = original; });
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag) };
+  const { createRunConsole } = await import('../src/shared/run-console.mjs');
+  const host = new Element('div'); let event;
+  const panel = createRunConsole(host, { subscribe: cb => { event = cb; return () => {}; }, start: async () => ({ runId: 'r' }), stop: async () => {} });
+  t.after(() => panel.dispose());
+  await panel.run();
+  event({ runId: 'r', seq: 1, type: 'started', data: {} });
+  for (let seq = 2; seq < 5; seq++) event({ runId: 'r', seq, type: 'stdout', data: { text: '가'.repeat(1100000) + 'TAIL' } });
+  const output = host.find(node => node.className === 'run-output');
+  assert.equal(output.children.filter(node => node.dataset.kind === 'trim').length, 1);
+  const stdout = output.children.filter(node => node.dataset.kind === 'out').map(node => node.textContent).join('');
+  assert.ok(stdout.length > 800000 && stdout.length <= 1024 * 1024);
+  assert.ok(stdout.endsWith('TAIL'));
+});
+
+test('console ignores legacy IME Enter and restores the draft after history navigation', async t => {
+  const original = global.document; t.after(() => { global.document = original; });
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag) };
+  const { createRunConsole } = await import('../src/shared/run-console.mjs');
+  const host = new Element('div'); let event; const sent = [];
+  const panel = createRunConsole(host, { subscribe: cb => { event = cb; return () => {}; }, start: async () => ({ runId: 'r' }), input: async (_id, value) => { sent.push(value); return true; }, stop: async () => {} });
+  t.after(() => panel.dispose()); await panel.run();
+  event({ runId: 'r', seq: 1, type: 'started', data: {} });
+  const input = host.find(node => node.className === 'run-input code-input');
+  const key = (key, props = {}) => input.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key, ...props }));
+  input.value = '한글'; key('Enter', { keyCode: 229 }); assert.deepEqual(sent, []); assert.equal(input.value, '한글');
+  key('Enter'); assert.deepEqual(sent, ['한글\n']);
+  input.value = 'draft'; key('ArrowUp'); assert.equal(input.value, '한글');
+  key('ArrowDown'); assert.equal(input.value, 'draft');
 });

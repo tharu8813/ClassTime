@@ -108,20 +108,42 @@ export function createRunConsole(host, api, hooks = {}) {
   let runId = null, size = 0, trimmed = false, running = false, starting = false, stopRequested = false, disposed = false, logTail = '';
   let sourceContext = null, eventCursor = null;
   const early = [];              // events that arrived before run:start returned the runId
-  const history = []; let historyIndex = 0;
+  const history = []; let historyIndex = 0, historyDraft = '';
 
   const nearBottom = () => output.scrollHeight - output.scrollTop - output.clientHeight < 40;
   function write(text, kind) {
     if (!text) return;
     if (hooks.onFinished && kind !== 'in') logTail = (logTail + text).slice(-16_000);
     const stick = nearBottom();
-    const last = output.lastChild;
-    if (last && last.dataset?.kind === kind && kind !== 'sys') last.textContent += text;
-    else { const span = el('span', `run-${kind}`); span.dataset.kind = kind; span.textContent = text; output.append(span); }
+    // Bound each DOM text span so a long single stream cannot evict its entire tail.
+    const chunkLimit = 8192;
+    // Avoid constructing DOM nodes for output that would immediately be discarded.
+    if (text.length > BUFFER) {
+      clear(output); size = 0; trimmed = true;
+      let start = text.length - KEEP;
+      if (/[\uDC00-\uDFFF]/.test(text[start])) start++;
+      text = text.slice(start);
+    }
+    for (let offset = 0; offset < text.length;) {
+      const last = output.lastChild;
+      const available = last?.dataset?.kind === kind && kind !== 'sys' ? chunkLimit - last.textContent.length : 0;
+      const merge = available > 1;
+      let end = Math.min(text.length, offset + (merge ? available : chunkLimit));
+      if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1]) && /[\uDC00-\uDFFF]/.test(text[end])) end--;
+      const chunk = text.slice(offset, end);
+      if (merge) last.textContent += chunk;
+      else { const span = el('span', `run-${kind}`); span.dataset.kind = kind; span.textContent = chunk; output.append(span); }
+      offset = end;
+    }
     size += text.length;
     if (size > BUFFER) {
+      if (output.firstChild?.dataset?.kind === 'trim') output.firstChild.remove();
       while (size > KEEP && output.firstChild) { size -= output.firstChild.textContent.length; output.firstChild.remove(); }
-      if (!trimmed) { trimmed = true; output.prepend(Object.assign(el('span', 'run-sys'), { textContent: '… 앞부분 출력 일부 생략\n' })); }
+      trimmed = true;
+    }
+    if (trimmed && output.firstChild?.dataset?.kind !== 'trim') {
+      const marker = el('span', 'run-sys', '… 앞부분 출력 일부 생략\n');
+      marker.dataset.kind = 'trim'; output.prepend(marker);
     }
     if (stick) output.scrollTop = output.scrollHeight;
   }
@@ -183,7 +205,8 @@ export function createRunConsole(host, api, hooks = {}) {
     rebuildButton.disabled = batch || active;
     for (const field of [argsField, mainField, useFile, fileText]) field.disabled = active;
     input.disabled = !value || batch || useFile.checked;
-    if (!input.disabled) input.focus();
+    // Do not steal focus from the code editor if startup finishes asynchronously.
+    if (!input.disabled && root.contains?.(document.activeElement)) input.focus({ preventScroll: true });
     notifyActive(active);
   }
   function setStatus(text, tone = '') { status.textContent = text; status.dataset.tone = normalizeStatusTone(tone); hooks.onStatus?.(text, status.dataset.tone); }
@@ -229,7 +252,7 @@ export function createRunConsole(host, api, hooks = {}) {
     if (disposed || starting || running || runId || hooks.canRun?.() === false) return;
     starting = true; stopRequested = false;
     clear(output); size = 0; trimmed = false; early.length = 0;
-    logTail = ''; input.value = '';
+    logTail = ''; input.value = ''; historyIndex = history.length; historyDraft = '';
     setRunning(false);
     setStatus('시작하는 중…', 'info');
     try {
@@ -286,14 +309,14 @@ export function createRunConsole(host, api, hooks = {}) {
   }
 
   input.addEventListener('keydown', async event => {
-    if (!runId || !running || input.disabled || event.isComposing) return;
+    if (!runId || !running || input.disabled || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     const activeRun = runId;
     const stillActive = () => !disposed && runId === activeRun && running;
     if (event.key === 'Enter') {
       event.preventDefault();
       const text = input.value; input.value = '';
       if (text) { history.push(text); if (history.length > 100) history.shift(); }
-      historyIndex = history.length;
+      historyIndex = history.length; historyDraft = '';
       write(`${text}\n`, 'in');
       try {
         const accepted = await api.input(activeRun, `${text}\n`);
@@ -320,12 +343,14 @@ export function createRunConsole(host, api, hooks = {}) {
         if (stillActive()) { system(String(error?.message || error)); input.disabled = false; }
       }
     } else if (event.key === 'ArrowUp' && history.length) {
-      event.preventDefault(); historyIndex = Math.max(0, historyIndex - 1); input.value = history[historyIndex];
+      event.preventDefault();
+      if (historyIndex === history.length) historyDraft = input.value;
+      historyIndex = Math.max(0, historyIndex - 1); input.value = history[historyIndex];
     } else if (event.key === 'ArrowDown' && history.length) {
-      event.preventDefault(); historyIndex = Math.min(history.length, historyIndex + 1); input.value = history[historyIndex] ?? '';
+      event.preventDefault(); historyIndex = Math.min(history.length, historyIndex + 1); input.value = historyIndex === history.length ? historyDraft : history[historyIndex];
     }
   });
-  output.addEventListener('click', () => { if (running && !input.disabled && !globalThis.getSelection?.()?.toString()) input.focus(); });
+  output.addEventListener('click', event => { if (running && !input.disabled && !event.target?.closest?.('button, a') && !globalThis.getSelection?.()?.toString()) input.focus({ preventScroll: true }); });
 
   return {
     run, stop, element: root,

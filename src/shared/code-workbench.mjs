@@ -177,7 +177,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     if (descriptionPane || sharedStatement) return;
     if (view === 'tabs' && descriptionSlot) {
       // Tab view moves the statement into the bottom panel so the editor keeps the full width.
-      descriptionSlot.append(describe); describe.hidden = false; editorHost.hidden = false;
+      if (describe.parentElement !== descriptionSlot) descriptionSlot.append(describe); describe.hidden = false; editorHost.hidden = false;
     } else {
       if (describe.parentElement !== splitRow) splitRow.append(describe);
       describe.hidden = view === 'tabs';
@@ -213,7 +213,8 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     if (selected) { rememberView(); views.set(selected.id, editor.saveViewState()); }
     selected = file;
     emptyEditor.hidden = true;
-    editor.setModel(modelFor(file));
+    const model = modelFor(file);
+    if (editor.getModel() !== model) editor.setModel(model);
     reference?.tab.remove();
     reference?.model.dispose();
     referencePreview?.model.dispose();
@@ -323,7 +324,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
           tab.setAttribute('aria-label', tab.title);
           for (const child of tabs.children) {
             child.classList.toggle('selected', false);
-            child.setAttribute('aria-pressed', 'false');
+            (child._tabButton || child).setAttribute('aria-pressed', 'false');
           }
           tab.classList.add('selected');
           tab.setAttribute('aria-pressed', 'true');

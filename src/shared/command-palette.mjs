@@ -103,7 +103,8 @@ export function createCommandPalette() {
     return { prefix, query: value.slice(prefix.length).trim() };
   }
 
-  function render() {
+  function render({ preserveActive = false } = {}) {
+    const previousId = preserveActive && matches[active] ? commandId(matches[active]) : null;
     const { prefix, query } = parseQuery();
     const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
     const placeholders = { '>': '명령 이름 또는 단축키 검색', '@': '파일 이름 또는 경로 검색', '~': '최근 실행 검색' };
@@ -127,7 +128,8 @@ export function createCommandPalette() {
       });
     matches = results.slice(0, 50).map(entry => entry.command);
     count.textContent = results.length > matches.length ? `${results.length}개 중 ${matches.length}개 표시` : `결과 ${results.length}개`;
-    active = matches.findIndex(command => !isCommandDisabled(command));
+    active = previousId === null ? -1 : matches.findIndex(command => commandId(command) === previousId && !isCommandDisabled(command));
+    if (active < 0) active = matches.findIndex(command => !isCommandDisabled(command));
     list.replaceChildren();
     empty.hidden = matches.length > 0;
     empty.textContent = query ? '일치하는 결과가 없습니다. 검색어를 바꿔 보세요.'
@@ -163,7 +165,8 @@ export function createCommandPalette() {
     if (!matches.length) return;
     const enabled = matches.map((command, index) => isCommandDisabled(command) ? -1 : index).filter(index => index >= 0);
     if (!enabled.length) return;
-    active = enabled[(enabled.indexOf(active) + delta + enabled.length) % enabled.length];
+    const current = enabled.indexOf(active);
+    active = enabled[current < 0 ? (delta < 0 ? enabled.length - 1 : 0) : (current + delta + enabled.length) % enabled.length];
     highlight();
   }
   function run(index = active) {
@@ -189,7 +192,7 @@ export function createCommandPalette() {
     if (overlay.hidden) return;
     overlay.hidden = true;
     input.setAttribute('aria-expanded', 'false');
-    if (previousFocus?.isConnected) previousFocus.focus?.();
+    if (previousFocus?.isConnected) previousFocus.focus?.({ preventScroll: true });
     previousFocus = null;
   }
 
@@ -215,7 +218,7 @@ export function createCommandPalette() {
 
   return {
     element: overlay, input, list,
-    setCommands(next) { commands = (next || []).filter(command => command && command.label && typeof command.run === 'function'); if (!overlay.hidden) render(); },
+    setCommands(next) { commands = (next || []).filter(command => command && command.label && typeof command.run === 'function'); if (!overlay.hidden) render({ preserveActive: true }); },
     open, close, recent: () => recent.slice(),
     toggle() { if (overlay.hidden) open(); else close(); },
     get isOpen() { return !overlay.hidden; },
