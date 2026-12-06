@@ -108,8 +108,13 @@ async function restorePortableBackup(source, destination, password, { keyring = 
     const cipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
     cipher.setAAD(input.subarray(0, HEADER));
     cipher.setAuthTag(input.subarray(HEADER, HEADER + 16));
-    try { clear = Buffer.concat([cipher.update(input.subarray(HEADER + 16)), cipher.final()]); }
-    catch { throw new Error('백업 암호가 잘못되었거나 파일이 손상되었습니다.'); }
+    let chunk, tail;
+    try {
+      chunk = cipher.update(input.subarray(HEADER + 16));
+      tail = cipher.final();
+      clear = Buffer.concat([chunk, tail]);
+    } catch { throw new Error('백업 암호가 잘못되었거나 파일이 손상되었습니다.'); }
+    finally { chunk?.fill(0); tail?.fill(0); }
   } finally { key.fill(0); }
   try {
     if (clear.length < 5) throw new Error('백업 내용이 손상되었습니다.');

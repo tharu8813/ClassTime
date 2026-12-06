@@ -73,7 +73,7 @@ function publicationIssues(workspace) {
 }
 
 function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), userData = null, runners = { runProblem, judge }, externalIde = null, dbService = null, shell = null, keyring = null, promptPassword = null) {
-  let filename = null, lastBackup = 0;
+  let filename = null, lastBackup = 0, opening = false, changingPassword = false;
   const editLocks = new WorkspaceEditLocks();
   const recentFile = userData ? require('node:path').join(userData, 'recent-workspaces.json') : null;
   let recent = [];
@@ -115,36 +115,38 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
   });
   ipcMain.handle('workspace:create', async (event, draft) => {
     if (opening || changingPassword) throw new Error('워크스페이스 열기 또는 비밀번호 변경이 진행 중입니다.');
-    const selection = creationPath;
-    if (draft != null && (!selection || selection.sender !== event?.sender || selection.target !== draft.path)) {
-      throw new Error('파일 선택 창에서 저장 위치를 다시 선택하세요.');
-    }
-    const title = typeof draft?.title === 'string' ? draft.title.trim() : '';
-    if (draft != null && (!title || title.length > 150)) throw new Error('워크스페이스 이름을 1~150자로 입력하세요.');
-    const workspace = createWorkspace(title || undefined);
-    workspace.settings = normalizeSettings(draft?.settings);
-    const target = draft == null ? await chooseCreationPath() : selection.target;
-    if (!target) return null;
-    if (opening || changingPassword) throw new Error('워크스페이스 열기 또는 비밀번호 변경이 진행 중입니다.');
-    // Never overwrite a workspace (even after the system save dialog's overwrite prompt).
-    const handle = await fs.open(target, 'wx');
-    await handle.close();
-    let acquired;
+    opening = true;
     try {
-      acquired = editLocks.acquire(target);
-      const store = new WorkspaceStore(acquired.target, { create: true });
-      let saved;
-      try { saved = store.save(workspace, 0, 'create'); } finally { store.close(); }
-      if (draft != null && creationPath === selection) creationPath = null;
-      filename = acquired.target;
-      lastBackup = 0; return remember(maintain(saved));
-    } catch (error) {
-      if (acquired?.fresh) {
-        editLocks.release(acquired.target);
-        await fs.unlink(target).catch(() => {});
+      const selection = creationPath;
+      if (draft != null && (!selection || selection.sender !== event?.sender || selection.target !== draft.path)) {
+        throw new Error('파일 선택 창에서 저장 위치를 다시 선택하세요.');
       }
-      throw error;
-    }
+      const title = typeof draft?.title === 'string' ? draft.title.trim() : '';
+      if (draft != null && (!title || title.length > 150)) throw new Error('워크스페이스 이름을 1~150자로 입력하세요.');
+      const workspace = createWorkspace(title || undefined);
+      workspace.settings = normalizeSettings(draft?.settings);
+      const target = draft == null ? await chooseCreationPath() : selection.target;
+      if (!target) return null;
+      // Never overwrite a workspace (even after the system save dialog's overwrite prompt).
+      const handle = await fs.open(target, 'wx');
+      await handle.close();
+      let acquired;
+      try {
+        acquired = editLocks.acquire(target);
+        const store = new WorkspaceStore(acquired.target, { create: true });
+        let saved;
+        try { saved = store.save(workspace, 0, 'create'); } finally { store.close(); }
+        if (draft != null && creationPath === selection) creationPath = null;
+        filename = acquired.target;
+        lastBackup = 0; return remember(maintain(saved));
+      } catch (error) {
+        if (acquired?.fresh) {
+          editLocks.release(acquired.target);
+          await fs.unlink(target).catch(() => {});
+        }
+        throw error;
+      }
+    } finally { opening = false; }
   });
   async function chooseWorkspace(title) {
     const result = await dialog.showOpenDialog({ properties: ['openFile'],
@@ -153,7 +155,6 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     if (result.canceled || !result.filePaths[0]) return null;
     return openPath(result.filePaths[0]);
   }
-  let opening = false;
   async function openPath(target) {
     if (opening || changingPassword) throw new Error('워크스페이스 열기 또는 비밀번호 변경이 진행 중입니다.');
     opening = true;
@@ -185,7 +186,6 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
   ipcMain.handle('workspace:open', () => chooseWorkspace());
   const requireFile = () => { if (!filename) throw new Error('워크스페이스를 먼저 열어 주세요.'); return editLocks.assertOwned(filename); };
   ipcMain.handle('workspace:password-status', () => ({ enabled: !!passwordRecord(requireFile()) }));
-  let changingPassword = false;
   ipcMain.handle('workspace:password-change', async (_event, payload) => {
     if (changingPassword || opening) throw new Error('비밀번호 또는 워크스페이스 열기 작업이 진행 중입니다.');
     const source = requireFile();

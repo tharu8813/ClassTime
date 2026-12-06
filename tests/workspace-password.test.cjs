@@ -50,3 +50,31 @@ test('선택형 교사 비밀번호: 설정·취소·오답·재열기·변경·
   assert.equal((await b.invoke('workspace:open')).workspace.id, workspaceId);
   assert.equal(passwordRecord(target), null);
 });
+
+test('비밀번호 확인 도중 원본 리비전이 바뀌면 이전 저장본을 열지 않는다', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-password-race-'));
+  const target = path.join(dir, 'teacher.classworkspace');
+  const { updateWorkspace } = require('../core/workspace-store.cjs');
+  const handlers = new Map();
+  let changeDuringPrompt = false;
+  const password = 'long race test password';
+  const api = registerWorkspaceHandlers({ handle: (name, fn) => handlers.set(name, fn) }, {
+    showSaveDialog: async () => ({ canceled: false, filePath: target }),
+    showOpenDialog: async () => ({ canceled: false, filePaths: [target] })
+  }, undefined, null, undefined, null, null, null, null, async () => {
+    if (changeDuringPrompt) updateWorkspace(target, store => {
+      const saved = store.load();
+      return store.save({ ...saved.workspace, title: '외부 변경' }, saved.revision);
+    });
+    return password;
+  });
+  t.after(async () => { api.close(); await fs.rm(dir, { recursive: true, force: true }); });
+  const saved = await handlers.get('workspace:create')();
+  await handlers.get('workspace:password-change')(null, { workspaceId: saved.workspace.id, nextPassword: password });
+  api.close();
+  changeDuringPrompt = true;
+  await assert.rejects(handlers.get('workspace:open')(), /변경/);
+  assert.equal(api.hasOpenWorkspace(), false);
+  changeDuringPrompt = false;
+  assert.equal((await handlers.get('workspace:open')()).workspace.title, '외부 변경');
+});
