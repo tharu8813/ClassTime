@@ -697,3 +697,72 @@ test('phase 6: cost settings convert decimal USD values without rounding and rej
   assert.throws(() => buildCostPolicy('2', [{ ...row, provider: 'ollama' }]));
   assert.throws(() => buildCostPolicy('2', []));
 });
+
+test('phase 6: stale settings context cannot modify or diagnose another student profile', async t => {
+  const fs = require('node:fs/promises'), os = require('node:os'), path = require('node:path');
+  const { createAiService } = require('../electron/ai-ipc.cjs');
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'clio-settings-context-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  let who = 'student:11111111-1111-4111-8111-111111111111';
+  let calls = 0;
+  const service = createAiService({ userData: dir, role: 'student', owner: () => who,
+    complete: async () => { calls++; return { json: { ok: true } }; } });
+  const previous = service.status().settingsContext;
+  assert.equal(service.status().settingsContext, previous);
+  assert.notEqual(previous, who);
+  who = 'student:22222222-2222-4222-8222-222222222222';
+  const current = service.status().settingsContext;
+  assert.notEqual(current, previous);
+  await assert.rejects(service.setPreferences({ settingsContext: previous, costPolicy: null }), /사용자가 변경되었습니다/);
+  await assert.rejects(service.testConnection({ provider: 'ollama', model: 'test-model', settingsContext: previous }), /사용자가 변경되었습니다/);
+  assert.equal(calls, 0);
+  await service.setPreferences({ settingsContext: current, effort: 'low' });
+  assert.equal(service.status().preferences.effort, 'low');
+  assert.equal((await service.testConnection({ provider: 'ollama', model: 'test-model', settingsContext: current })).model, 'test-model');
+  assert.equal(calls, 1);
+  who = null;
+  assert.equal(service.status().settingsContext, null);
+});
+
+test('phase 6: cost settings render without an eligible provider and preserve confirmation and validation', async t => {
+  const original = { document: global.document, window: global.window, setTimeout: global.setTimeout };
+  t.after(() => Object.assign(global, original));
+  global.setTimeout = (fn, ms) => { const timer = original.setTimeout(fn, ms); timer.unref(); return timer; };
+  class Element extends EventTarget {
+    constructor(tag) { super(); this.tag = tag; this.children = []; this.value = ''; this.textContent = ''; this.attributes = {}; }
+    append(...nodes) { for (const node of nodes) { node.parentElement = this; this.children.push(node); } }
+    setAttribute(key, value) { this.attributes[key] = value; }
+    remove() { if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(node => node !== this); }
+    all(predicate) { return [...(predicate(this) ? [this] : []), ...this.children.flatMap(child => child.all(predicate))]; }
+    find(predicate) { return this.all(predicate)[0]; }
+  }
+  const body = new Element('body');
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag), body, getElementById: () => body };
+  let confirmed = false, confirmations = 0, changes = [];
+  global.window = { classTime: { invoke: async channel => {
+    assert.equal(channel, 'window:confirm'); confirmations++; return confirmed;
+  } } };
+  const { renderCostSettings } = await import('../src/shared/ai-cost-settings.mjs');
+  const base = { preferences: { provider: 'codex-cli', models: {} }, providers: [], costUsage: { accountedMicros: 0, requests: 0 } };
+  const render = status => renderCostSettings({ status, apply: async change => changes.push(change), refresh: async () => status, onError: error => { throw error; } });
+  const noProvider = render(base);
+  assert.equal(noProvider.find(node => node.textContent === '비용 제한 사용').disabled, true);
+  assert.equal(noProvider.find(node => node.textContent === '모델 단가 추가').disabled, true);
+  const component = render({ ...base, preferences: { provider: 'openai', models: { openai: 'test-model' } }, providers: [{ id: 'openai', label: 'OpenAI' }] });
+  const field = label => component.find(node => node.tag === 'label' && node.children.some(child => child.textContent === label)).children[1];
+  const click = async label => { component.find(node => node.tag === 'button' && node.textContent === label).dispatchEvent(new Event('click')); await new Promise(resolve => setImmediate(resolve)); };
+  await click('비용 제한 사용');
+  assert.equal(confirmations, 0);
+  assert.equal(changes.length, 0);
+  field('이번 앱 실행 예산 (USD)').value = '2';
+  field('입력 단가').value = '0.15';
+  field('출력 단가').value = '0.6';
+  assert.equal(field('모델 ID').value, 'test-model');
+  await click('비용 제한 사용');
+  assert.equal(confirmations, 1);
+  assert.equal(changes.length, 0);
+  confirmed = true;
+  await click('비용 제한 사용');
+  assert.equal(changes.length, 1);
+  assert.deepEqual(changes[0].costPolicy, { sessionBudgetMicros: 2000000, rates: [{ provider: 'openai', model: 'test-model', inputMicrosPerMillion: 150000, outputMicrosPerMillion: 600000 }] });
+});
