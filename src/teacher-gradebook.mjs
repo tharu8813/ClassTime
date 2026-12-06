@@ -247,7 +247,7 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
     try {
       const result = await api.invoke('teacher:import-results');
       if (result) {
-        for (const entry of result) if (entry.error) toast(entry.error, 'error');
+        for (const entry of result) { if (entry.error) toast(entry.error, 'error'); if (entry.warning) toast(entry.warning, 'warning'); }
         const added = result.filter(entry => entry.id && !entry.duplicate).length;
         if (added) toast(`제출 ${added}건을 가져왔습니다. 새 학생은 바로 등록됩니다.`, 'success');
       }
@@ -365,7 +365,7 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
             [{ key: 'grade', label: '학년', value: student.grade || '', required: false }, { key: 'className', label: '반', value: student.className || '', required: false }, { key: 'number', label: '번호', value: student.number || '', required: false }]
           ],
           submit: values => api.invoke('teacher:student-save', { id: student.id, ...values }) });
-        if (saved !== null) await refresh();
+        if (saved !== null) { if (saved?.warning) toast(saved.warning, 'warning'); await refresh(); }
       }, 'button subtle compact'));
       if (student.publicKey) tools.append(action('서명 키 재등록', async () => {
         const result = await api.invoke('teacher:student-key-reset', { id: student.id });
@@ -395,7 +395,8 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
   const fields = Object.fromEntries([['name', '이름'], ['grade', '학년'], ['className', '반'], ['number', '번호']].map(([key, label]) => [key, labeled(label)]));
   Object.values(fields).forEach(f => registration.append(f.wrap));
   registration.append(action('학생 등록', async () => {
-    await api.invoke('teacher:student-save', Object.fromEntries(Object.entries(fields).map(([key, f]) => [key, f.input.value]))); await refresh();
+    const saved = await api.invoke('teacher:student-save', Object.fromEntries(Object.entries(fields).map(([key, f]) => [key, f.input.value])));
+    if (saved?.warning) toast(saved.warning, 'warning'); await refresh();
   }, 'button primary', 'plus'));
   studentsPage.append(registration);
 
@@ -440,7 +441,7 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
       let completed = 0, unavailable = 0; const failures = [];
       for (const id of ids) {
         if (!root.isConnected) return;
-        try { const result = await api.invoke('teacher:regrade', { id, workspaceId: data.workspace.id, ...(currentCriteria ? { currentCriteria: true, revision } : {}) }); if (result?.status !== 'verified') unavailable++; } catch (error) { const record = recordById.get(id); failures.push(`${record?.profile.name || id} · 제출 ${record?.sequence ?? ''}: ${error.message || error}`); }
+        try { const result = await api.invoke('teacher:regrade', { id, workspaceId: data.workspace.id, ...(currentCriteria ? { currentCriteria: true, revision } : {}) }); if (result?.status !== 'verified') unavailable++; if (result?.warning) toast(result.warning, 'warning'); } catch (error) { const record = recordById.get(id); failures.push(`${record?.profile.name || id} · 제출 ${record?.sequence ?? ''}: ${error.message || error}`); }
         selectionLabel.textContent = `재채점 ${++completed}/${ids.length}건 처리`;
       }
       if (root.isConnected) { toast(`재채점 완료 ${ids.length - failures.length - unavailable}건 · 검증 불가 ${unavailable}건 · 요청 실패 ${failures.length}건${failures.length ? '\n' + failures.join('\n') : ''}`, failures.length ? 'error' : unavailable ? 'info' : 'success'); await refresh(); }
@@ -481,13 +482,14 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
     const buttons = el('div', 'gradebook-row-actions');
     const open = action('과제 확인', () => openDetail(record), 'button primary compact', 'code');
     buttons.append(action('복원용 파일 저장', () => exportSubmission(record), 'button subtle compact', 'export'),
-      action('배포 당시 기준 재채점', async () => { await api.invoke('teacher:regrade', { id: record.id }); await refresh(); }, 'button subtle compact'),
+      action('배포 당시 기준 재채점', async () => { const result = await api.invoke('teacher:regrade', { id: record.id }); if (result?.warning) toast(result.warning, 'warning'); await refresh(); }, 'button subtle compact'),
       action('현재 문제 기준으로 재채점', async () => {
         const revision = data.workspace.revision;
         if (!await confirmAction('현재 문제 기준으로 재채점할까요?', '이 기준으로 재채점', {
           detail: `워크스페이스 v${revision}의 문제와 테스트를 적용합니다.\n${record.profile.name} · 제출 ${record.sequence} · 기존 공식 점수 ${scoreLabel(record.score)}`
         })) return;
-        await api.invoke('teacher:regrade', { id: record.id, currentCriteria: true, revision });
+        const result = await api.invoke('teacher:regrade', { id: record.id, currentCriteria: true, revision });
+        if (result?.warning) toast(result.warning, 'warning');
         await refresh();
       }, 'button subtle compact'),
       action('검증 이력', async () => {

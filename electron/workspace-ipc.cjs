@@ -93,11 +93,14 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     const record = recent.find(r => r.id === p?.id); if (!record) throw new Error('최근 작업 기록이 없습니다.');
     return openPath(record.path);
   });
-  function maintain(saved) {
-    if (Date.now() - lastBackup < 5 * 60_000) return saved;
+  function maintain(saved, { force = false, source = filename } = {}) {
+    if (!force && Date.now() - lastBackup < 5 * 60_000) return saved;
     try {
-      const store = new WorkspaceStore(filename);
-      try { store.backup(workspaceBackupDirectory(filename, userData), { automatic: true }); lastBackup = Date.now(); } finally { store.close(); }
+      const store = new WorkspaceStore(editLocks.assertOwned(source));
+      try {
+        store.backup(workspaceBackupDirectory(source, userData), { automatic: true });
+        if (source === filename) lastBackup = Date.now();
+      } finally { store.close(); }
       return saved;
     } catch (error) { return { ...saved, warning: `작업은 저장되었으나 별도 백업 생성에 실패했습니다: ${error.message}` }; }
   }
@@ -195,7 +198,7 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     } finally { changingPassword = false; }
   });
   const clientSaveReason = value => ['manual', 'autosave', 'ai-checkpoint', 'ai-change'].includes(value) ? value : 'save';
-  ipcMain.handle('workspace:save', (_event, p) => maintain(updateWorkspace(requireFile(), store => store.save(p?.workspace, p?.revision, clientSaveReason(p?.reason)))));
+  ipcMain.handle('workspace:save', (_event, p) => maintain(updateWorkspace(requireFile(), store => store.save(p?.workspace, p?.revision, clientSaveReason(p?.reason))), { force: p?.reason === 'manual' }));
   ipcMain.handle('workspace:history', () => {
     const store = new WorkspaceStore(requireFile());
     try { return store.history(); } finally { store.close(); }
@@ -371,9 +374,12 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
       catch (cleanupError) { throw new Error(`${error.message}\n실패한 배포 기록을 정리하지 못했습니다: ${cleanupError.message}`); }
       throw error;
     }
+    // A deployment can create the only recovery key and authority snapshot, even when
+    // the lesson revision did not change. Capture them before the teacher shares the file.
+    const result = maintain({ manifest: encoded.manifest, path: target }, { force: true, source: targetWorkspace });
     await require('./native-dialogs.cjs').showSavedFile(dialog, shell, target, '학생용 수업 파일을 만들었습니다',
       '이 파일(.classtime)을 학생에게 공유하세요. 학생은 ClassTime Student에서 파일을 열 수 있습니다.');
-    return { manifest: encoded.manifest, path: target };
+    return result;
   });
   let execution = null;
   ipcMain.handle('workspace:execute', async (_event, payload) => {

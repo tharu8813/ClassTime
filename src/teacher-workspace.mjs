@@ -1042,7 +1042,8 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           detail: `「${w.title}」 전체 · 수업 ${lessonCount}개 · 문제 ${problemCount}개 · v${revision}\n파일을 저장한 뒤 학생에게 공유하세요.`
         })) return;
         await flushWorkspace();
-        await api.invoke('workspace:publish', { revision });
+        const published = await api.invoke('workspace:publish', { revision });
+        if (published?.warning) toast(published.warning, 'warning');
       } finally { publishing = false; }
     };
     const previewCurrent = async () => {

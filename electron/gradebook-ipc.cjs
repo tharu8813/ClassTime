@@ -19,12 +19,18 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
   let deleting = false;
   const requireIdle = () => { if (processing) throw new Error('제출 가져오기·재채점이 끝난 뒤 삭제하세요.'); };
   const backups = new Map();
-  function protect(filename, force = false) {
+  function protect(filename, force = false, automatic = false) {
     workspaceApi.assertOwned?.(filename);
     if (!force && Date.now() - (backups.get(filename) || 0) < 5 * 60_000) return;
     const store = new WorkspaceStore(filename);
-    try { const backup = store.backup(workspaceBackupDirectory(filename, userData)); backups.set(filename, Date.now()); return backup; }
+    try { const backup = store.backup(workspaceBackupDirectory(filename, userData), { automatic }); backups.set(filename, Date.now()); return backup; }
     finally { store.close(); }
+  }
+  // A committed grade is not a failed grade just because a secondary backup fails.
+  // Pre-destructive backups still fail closed and are never automatically pruned.
+  function checkpoint(filename) {
+    try { protect(filename, true, true); return null; }
+    catch (error) { return '데이터는 저장되었으나 자동 백업을 만들지 못했습니다. 백업 저장 위치를 확인하세요: ' + error.message; }
   }
   function withBook(filename, callback) {
     workspaceApi.assertOwned?.(filename);
@@ -100,8 +106,10 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
   });
   ipcMain.handle('teacher:student-save', (_e, p) => {
     const filename = workspaceApi.getFilename();
-    protect(filename, true);
-    return withBook(filename, book => book.editStudent({ ...p, id: p?.id || require('node:crypto').randomUUID() }));
+    protect(filename, false, true);
+    const saved = withBook(filename, book => book.editStudent({ ...p, id: p?.id || require('node:crypto').randomUUID() }));
+    const warning = checkpoint(filename);
+    return warning ? { ...saved, warning } : saved;
   });
   // A student lost their .classtime file and now submits with a new key. Without this, every later submission
   // stays "key-changed" and can never become official again. The teacher confirms the student in person; the
@@ -131,24 +139,34 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
     const workspaceId = openWorkspace(filename).workspace.id;
     processing++;
     try {
-      protect(filename, true);
+      protect(filename, false, true);
       const results = [];
+      let changed = false;
       // Anything past the per-batch cap is reported, never dropped without telling the teacher.
       const skipped = paths.slice(300);
       for (const selected of paths.slice(0, 300)) {
         try {
           if ((await fs.stat(selected)).size > LIMITS.compressed) throw new Error('제출 크기 제한 초과');
           const imported = await readSubmission(await fs.readFile(selected));
-          const added = withBook(filename, book => book.add(imported, workspaceId)); results.push(added);
+          const added = withBook(filename, book => book.add(imported, workspaceId));
           if (!added.duplicate) {
-            queue = queue.catch(() => {}).then(() => verify(filename, added.id));
-            await queue;
+            changed = true;
+            try {
+              queue = queue.catch(() => {}).then(() => verify(filename, added.id));
+              await queue;
+            } catch (error) {
+              added.error = '제출은 저장되었으나 채점에 실패했습니다: ' + error.message;
+            }
           }
+          results.push(added);
         } catch (error) { results.push({ filename: selected, error: error.message }); }
         if (event.sender && !event.sender.isDestroyed()) event.sender.send('teacher:verification', { completed: results.length, total: Math.min(paths.length, 300) });
       }
       for (const selected of skipped) results.push({ filename: selected, error: `한 번에 ${300}개까지만 가져옵니다. 나머지는 다시 선택해 주세요.` });
-      protect(filename, true);
+      if (changed) {
+        const warning = checkpoint(filename);
+        if (warning) results.push({ warning });
+      }
       return results;
     } finally { processing--; }
   }
@@ -171,8 +189,10 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
   ipcMain.handle('teacher:regrade', async (_e, p) => {
     const filename = workspaceApi.getFilename(); processing++; queue = queue.catch(() => {}).then(async () => {
       if (p?.workspaceId !== undefined && openWorkspace(filename).workspace.id !== p.workspaceId) throw new Error('워크스페이스가 바뀌었습니다. 재채점 대상을 다시 선택하세요.');
-      protect(filename, true);
-      return verify(filename, p?.id, p?.currentCriteria === true, p?.revision);
+      protect(filename, false, true);
+      const result = await verify(filename, p?.id, p?.currentCriteria === true, p?.revision);
+      const warning = checkpoint(filename);
+      return warning ? { ...result, warning } : result;
     }).finally(() => { processing--; }); return queue;
   });
   async function remove(kind, payload) {

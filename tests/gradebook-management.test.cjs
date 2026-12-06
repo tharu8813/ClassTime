@@ -67,3 +67,33 @@ test('진행 중인 재채점과 삭제는 겹치지 않는다', async t => {
   assert.ok(await app.invoke('teacher:submission-delete', { id: 'submission' }));
   assert.equal(app.read(book => book.records().length), 0);
 });
+
+test('재채점 완료 후 별도 자동 백업은 새 검증 이력까지 포함한다', async t => {
+  const app = await setup(t);
+  const result = await app.invoke('teacher:regrade', { id: 'submission' });
+  assert.equal(result.warning, undefined);
+  const dir = workspaceBackupDirectory(app.filename, app.userData);
+  const expected = app.read(book => book.history('submission'));
+  assert.equal(expected.length, 2);
+  const files = (await fs.readdir(dir)).filter(name => name.startsWith('auto-'));
+  assert.ok(files.length >= 1);
+  let found = false;
+  for (const name of files) {
+    const book = new Gradebook(path.join(dir, name), { shared: true });
+    try { if (book.history('submission').length === expected.length) { assert.deepEqual(book.history('submission'), expected); found = true; } }
+    finally { book.close(); }
+  }
+  assert.equal(found, true);
+});
+test('새 학생 등록 후 자동 백업을 생성한다', async t => {
+  const app = await setup(t);
+  const saved = await app.invoke('teacher:student-save', { name: '새 학생', grade: '1', className: '2', number: '3' });
+  assert.equal(saved.warning, undefined);
+  const dir = workspaceBackupDirectory(app.filename, app.userData);
+  let found = false;
+  for (const name of (await fs.readdir(dir)).filter(n => n.startsWith('auto-'))) {
+    const book = new Gradebook(path.join(dir, name), { shared: true });
+    try { if (book.students().some(s => s.id === saved.id)) found = true; } finally { book.close(); }
+  }
+  assert.equal(found, true);
+});
