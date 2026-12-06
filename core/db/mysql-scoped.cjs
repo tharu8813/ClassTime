@@ -33,7 +33,7 @@ async function policy(admin, database, registry = legacyRegistry) {
   const partial=String(row[0])==='1';
   const caps=requireOk(await admin.query('mysql',{sql:"SELECT VERSION(), @@GLOBAL.server_uuid, EXISTS(SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA='information_schema' AND TABLE_NAME='USER_ATTRIBUTES')"}),'버전 및 계정 기능 확인');
   const [version,server,attributes]=caps.results?.[0]?.rows?.[0]||[];
-  if(!/^8\.(?:0|[1-9]\d*)\.\d+(?:[-+].*)?$/.test(version)||!/^[0-9a-f-]{36}$/i.test(server)||!['0','1'].includes(String(attributes)))
+  if(typeof version!=='string'||!/^8\.(?:0|[1-9]\d*)\.\d+(?:[-+].*)?$/.test(version)||typeof server!=='string'||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(server)||!['0','1'].includes(String(attributes)))
     throw Error('지원되는 MySQL 8.x 서버인지 확인할 수 없습니다.');
   const patch=Number(/^8\.0\.(\d+)/.exec(version)?.[1]);
   if(String(attributes)==='0'&&!(patch>=16&&patch<=20))throw Error('MySQL 계정 소유권 기능을 확인할 수 없습니다.');
@@ -51,7 +51,9 @@ async function owned(admin, id) {
     if(rows.length&&!id.record)throw Error('동일 이름의 외부 MySQL 계정은 변경하지 않습니다.');
     // A missing ownership record must not silently ignore a former scoped grant.
     const target=id.partial?id.canonical:id.canonical.replace(/_/g,'\\_');
-    const grants=requireOk(await admin.query('mysql',{sql:"SELECT User, Host FROM mysql.db WHERE (Db = "+quoteText('mysql',target)+" OR Db = "+quoteText('mysql',id.canonical)+") AND LEFT(User,5)='ctdb_'"}),'구형 계정 잔여 권한 확인');
+    // Hex string literals avoid dependence on the server's backslash SQL mode.
+    const literal=value=>'CONVERT(0x'+Buffer.from(value,'utf8').toString('hex')+' USING utf8mb4)';
+    const grants=requireOk(await admin.query('mysql',{sql:"SELECT User, Host FROM mysql.db WHERE (Db = "+literal(target)+" OR Db = "+literal(id.canonical)+") AND LEFT(User,5)='ctdb_'"}),'구형 계정 잔여 권한 확인');
     const entries=grants.results?.[0]?.rows;
     if(!Array.isArray(entries)||grants.results[0].truncated||entries.some(row=>row.length!==2||row[0]!==id.user||row[1]!==HOST||!id.record))
       throw Error('이 DB의 다른 ClassTime 제한 계정 또는 잔여 권한이 있습니다. 관리자에게 계정 기록을 확인하세요.');

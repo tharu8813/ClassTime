@@ -87,3 +87,82 @@ test('MySQL crash recovery locks the managed account before destructive reset an
   await releaseMysqlAccess(owned,'school_db',{registry:emptyRegistry});
   assert.match(owned.calls.at(-1),/^DROP USER/);
 });
+
+const serverId='12345678-1234-1234-1234-123456789abc';
+function fakeLegacy({version='8.0.16',attributes='0',lost=false,collision=false}={}){
+  const calls=[],records=new Map();
+  let user=null,exists=false,granted=false,locked=true;
+  const registry={
+    read:async(server,db)=>records.get(server+':'+db)||null,
+    record:async(server,db,user)=>{assert.ok(!records.has(server+':'+db));records.set(server+':'+db,{user});},
+    remove:async(server,db,user)=>{assert.equal(records.get(server+':'+db).user,user);records.delete(server+':'+db);}
+  };
+  const admin={
+    query:async(_e,{sql})=>{
+      if(typeof sql==='string'&&sql.includes('partial_revokes'))return ok(['0','','0','1']);
+      if(typeof sql==='string'&&sql.includes('SELECT VERSION()'))return ok([version,serverId,attributes]);
+      if(typeof sql==='string'&&sql.includes('FROM mysql.user')){
+        const queried=/User = '([^']+)'/.exec(sql)[1];
+        return {ok:true,results:[{rows:exists||collision?[[queried]]:[]}]};
+      }
+      if(typeof sql==='string'&&sql.includes('FROM mysql.db'))return {ok:true,results:[{rows:lost?[['ctdb_'+'e'.repeat(24),'127.0.0.1']]:granted?[[user,'127.0.0.1']]:[]}]};
+      if(typeof sql==='string'&&sql.includes('PROCESSLIST'))return ok(['0']);
+      if(Array.isArray(sql))return ok(['0'],['0'],['0'],['0']);
+      if(sql.startsWith('SHOW GRANTS')){
+        const account=quoteIdent('mysql',user)+'@'+quoteIdent('mysql','127.0.0.1');
+        return {ok:true,results:[{rows:[['GRANT USAGE ON *.* TO '+account],['GRANT '+RIGHTS.join(', ')+' ON '+grantDatabase('school_db',false)+'.* TO '+account]]}]};
+      }
+      throw Error('unexpected '+sql);
+    },
+    execute:async(_engine,{statements})=>{
+      for(const sql of statements){
+        calls.push(sql);
+        if(sql.startsWith('CREATE USER')){assert.doesNotMatch(sql,/ATTRIBUTE/);user=/'(ctdb_[0-9a-f]{24})'/.exec(sql)[1];exists=true;locked=true;}
+        if(sql.startsWith('GRANT SELECT'))granted=true;
+        if(sql.endsWith('ACCOUNT UNLOCK'))locked=false;
+        if(sql.endsWith('ACCOUNT LOCK'))locked=true;
+        if(sql.startsWith('DROP USER')){exists=false;granted=false;}
+      }
+      return ok();
+    }
+  };
+  return {calls,records,registry,admin,state:()=>({user,exists,granted,locked})};
+}
+test('MySQL 8.0.16 legacy registry preserves a locked view definer and reuses only its recorded identity',async()=>{
+  const f=fakeLegacy(), opts={registry:f.registry};
+  const opened=c=>({query:async()=>ok([c.user+'@'+c.host,'NONE'])});
+  await withMysqlAccess(f.admin,'school_db',opened,()=>42,opts);
+  const first=f.state().user;
+  assert.match(first,/^ctdb_[0-9a-f]{24}$/);
+  assert.equal(f.state().locked,true);
+  assert.equal(f.records.get(serverId+':school_db').user,first);
+  await withMysqlAccess(f.admin,'school_db',opened,()=>42,opts);
+  assert.equal(f.calls.filter(s=>s.startsWith('CREATE USER')).length,1);
+  await prepareMysqlReset(f.admin,'school_db',opts);
+  await releaseMysqlAccess(f.admin,'school_db',opts);
+  assert.equal(f.records.size,0);
+  assert.equal(f.state().exists,false);
+});
+test('legacy ownership loss, random-name collision and unsupported missing capability do not mutate accounts',async()=>{
+  for(const options of [{lost:true},{collision:true},{version:'8.0.36'}]){
+    const f=fakeLegacy(options);
+    await assert.rejects(withMysqlAccess(f.admin,'school_db',()=>{throw Error('must not open');},()=>{}, {registry:f.registry}),/잔여 권한|외부 MySQL 계정|소유권 기능/);
+    assert.deepEqual(f.calls,[]);
+  }
+});
+test('legacy registry persists no password and rejects tampering or duplicate records',async t=>{
+  const fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
+  const {createLegacyRegistry}=require('../core/db/mysql-legacy-registry.cjs');
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'ct-legacy-account-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const registry=createLegacyRegistry(root),user='ctdb_'+'a'.repeat(24);
+  assert.equal(await registry.read(serverId,'school_db'),null);
+  await registry.record(serverId,'school_db',user);
+  assert.deepEqual(await createLegacyRegistry(root).read(serverId,'school_db'),{version:1,server:serverId,database:'school_db',user});
+  await assert.rejects(registry.record(serverId,'school_db','ctdb_'+'b'.repeat(24)),{code:'EEXIST'});
+  assert.equal(await registry.read(serverId,'other_db'),null);
+  await assert.rejects(registry.remove(serverId,'school_db','ctdb_'+'b'.repeat(24)),/변경/);
+  const [file]=await fs.readdir(root);
+  await fs.writeFile(path.join(root,file),JSON.stringify({version:1,server:serverId,database:'other_db',user}));
+  await assert.rejects(registry.read(serverId,'school_db'),/소유 기록/);
+});
