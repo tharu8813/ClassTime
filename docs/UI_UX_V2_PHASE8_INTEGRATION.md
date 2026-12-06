@@ -1,0 +1,67 @@
+# ClassTime 2차 UI/UX Phase 8 — 통합 검증 기록 (초기 기준선)
+
+- 상태: **진행 중 / 출시 승인 아님**
+- 기준 커밋: [056c04d](https://github.com/tharu8813/ClassTime/commit/056c04d177317a88e3294e439e4b20dda7c56e24), package.json 1.1.0
+- 2026-12-06 KST. 2차 Phase 1~7 변경 전 기준선; 실제 변경의 최신 HEAD마다 다시 기록한다.
+- 최초 및 재조회 시 열린 PR 없음. `ui-v2/phase-1-design-system`, `ui/phase3-editor-authoring-v2`는 기준선과 동일한 SHA였음. 다른 브랜치의 진행 여부는 미확정.
+- 이전 UI/UX PR #50, #52, #53, #51은 이미 main에 병합된 1차 작업이며 새 PR로 계산하지 않는다. 시스템 PR #54~59 및 정리 #60의 변경을 보존한다.
+- main 및 타 단계 브랜치는 수정/병합하지 않는다. 사용자의 명시적인 main 병합 지시 필요.
+
+## 기준선 증거
+
+| 항목 | 결과 |
+|---|---|
+| [ClassTime CI](https://github.com/tharu8813/ClassTime/actions/runs/47646497159) | Ubuntu npm test/UI build 성공; Windows 3개 shard 및 summary 성공; Windows shard 1 UI build 성공 |
+| [Runtime contracts](https://github.com/tharu8813/ClassTime/actions/runs/47646497027) | 성공 |
+| DB 통합 workflow | 이 기준 SHA의 push run에서 확인되지 않음; 검증 별도 |
+| Windows 패키징/설치 | 미실행 (build:ui는 설치 프로그램 빌드 아님) |
+| 실제 GUI, 성능, 시각 검증 | 미실행 |
+| 새 Phase PR 간 비교 | 대상 PR 없음; 충돌 여부 미확정 |
+
+기존 CI는 Windows 3개 shard, 파일별 직렬 실행, Linux 동시성 2를 사용한다. Windows 기본 shard는 CLASSTIME_CI_NO_LOCAL_DB=1이며 DB 통합 workflow가 별도다. tests/offline-workflow.test.cjs는 교사 배포→학생 학습→서명 제출→교사 검증·재채점→복원 IPC 시나리오를 포함하지만 Windows/JDK 조건에 따라 skip될 수 있고 실제 GUI는 아니다. tests/design-foundation.test.cjs는 18개 CSS import의 고정 순서와 파일 목록을 검증하므로 CSS 모듈 추가 시 명시적인 의도 검토가 필요하다. 테스트 삭제·완화 금지.
+
+## 단계별 계약 / 충돌 후보 (위험 예측, 실제 버그 아님)
+
+| Phase | 보존 및 확인 | 주요 경계 |
+|---|---|---|
+| 1 | CSS cascade, 공통 토큰/모달, 알림, 키보드·모션 | workspace.css, styles, shared/dom, ide-settings |
+| 2 | 집중 모드, 복습 읽기 전용, 횟수/점수, 파일 생성과 전달 구분 | student-workspace, shared/ide-shell, check-result, AI/제출 |
+| 3 | 문제별 관련 설정, 저장·배포 검증, 필수 컨트롤, 추후 채점 | teacher-workspace, teacher.js, 공통 IDE, gradebook |
+| 4 | 오류 위치 이동, C#·Java 자동완성/정리, 실제 파일 이동·참조, 권한 | ide-shell, code-workbench, run-console, project-tree, 학생/교사 |
+| 5 | Skill/도구 정책, 대화 범위, 권한·취소, 요청 중 상태 | ai-*, ide-shell, 학생/교사, AI IPC |
+| 6 | 첫 실행 마법사, 최근 파일, 시작 전 패널 숨김, 실행 환경 | student/teacher 진입점, app-settings, startup-wizard, ide-settings |
+| 7 | 공식 점수, 선택/검색/페이지, 재채점, 제출/복원/CSV | teacher-gradebook, teacher.js, student-submission-summary, gradebook IPC |
+
+PR 번호/HEAD/기준 SHA/변경 파일/삭제 파일/공통 파일/검증 근거/완료 선언을 각 단계마다 기록한다. 이름이 겹치면 실제 diff hunk와 호출 계약을 비교하고, 이름이 겹치지 않아도 CSS selector, IPC payload, settings key, 상태 전환의 의미 충돌을 확인한다. 개별 PR CI와 통합 SHA CI는 별개다. 진행 중 브랜치 임의 수정·병합 금지.
+
+## 회귀 검증 매트릭스 (전부 아직 미실행)
+
+- 환경: 1366×768, 1920×1080, 2560×1440 × Windows 100/125/150/200% × light/dark/contrast × student/teacher = 72 조합. 실제 모니터 배율과 OS work area, logical DIP, devicePixelRatio, 앱 창 최소 크기 및 최대화 상태를 각각 기록한다. 실제 Windows 배율은 Chromium emulation으로 대체하지 않는다.
+- 각 환경의 시작 화면, 마법사, 설정, 작업 공간, 모달, 패널, 콘솔, 성적 목록에서 잘림·가로 스크롤·접근 불가 작업·대비·포커스 검사. 특히 BrowserWindow 최소 960×640 DIP이므로 1366×768 / 150~200%에서 work area보다 큰 위험 (실측 필요). 학생 미리보기 최소 960×640, 제출 검토 최소 900×600도 별도 검증.
+- 접근성: Tab/Shift+Tab, Enter/Esc, 키보드 메뉴 및 드래그 대체, 모달 진입/포커스 복원, Windows Narrator/NVDA 실제 읽기, 한국어 IME 조합 도중 Enter·단축키·AI 전송 방지, OS 및 앱 모션 감소. 색만으로 상태 전달 금지.
+- 전체 동선: 새 classworkspace → 수업/문제/테스트 → 배포 검증 → classtime → 학생 인증/환경 안내 → 문제 실행/오답/정답/복습/추가·연습 확인 → classresult 생성 → 교사 가져오기·승인·재채점 → 공식 점수/CSV/복원. 실제 파일 전달 여부와 생성은 구별. 이전 버전 fixture 및 기존 점수/횟수/권한 보존.
+- 언어: Java, Python, C, C++, C# 각각 생성/편집/실행/중지/오류 이동/채점/제출; C# .NET Framework 콘솔/WinForms, Java Swing, 외부 IDE, MySQL/MSSQL, 객관식·빈칸·단답·이론·추후 채점, 기타 지원 문제 유형은 최신 schema와 대조해 추가. 환경 실패는 학생 점수/횟수 차감 금지 계약 확인.
+- AI: 학생/교사 연결 성공·실패, 모델 목록, 컨텍스트/교사 추가 요청, @ 도구 선택/승인, 주석/강조/메모, 응답 중지, 문제 변경 중 늦은 응답, 연결 끊김, 오프라인 안내; 실제 provider 테스트는 테스트 계정/키를 사용하고 증거에 비밀값 금지.
+- 복구: 저장 실패(읽기 전용/디스크 오류), 저장 중 종료, 강제 종료 후 재열기, 외부 파일 변경/충돌, 업데이트 실패, 런타임 누락. 원본 및 백업 보호, 재시도 동선 확인.
+
+## QA 실행 도구
+
+- `node scripts/qa-phase8-overlap.cjs <기준 SHA> <Phase1 ref> <Phase2 ref> ...` : 로컬에 ref를 fetch한 후 읽기 전용 비교. 각 merge-base와 head를 기록하며 변경/삭제/rename 양쪽 경로의 중복을 탐지. 충돌 판정이나 병합은 하지 않는다.
+- 실제 Windows 개발 환경에서 `npm ci`, `npm run build:ui`, `node scripts/qa-phase8-capture.cjs <아직 없는 출력 폴더>` 실행. 기존 개발 전용 --capture 및 격리 userData/Documents/toolchain 경로 재사용. 앱을 열어둔 채 실행하지 말고 전용 테스트 PC/VM에서 실행. 두 역할 PNG, 로그, report.json 생성. 최초 실행 화면 캡처에 한정; 자동화 성공은 시각 승인 아님. PNG 헤더 검사만 수행(픽셀 비교 아님). 실패 시 임시 QA 프로필 유지. 기존 sandbox 복구 등 호스트 공용 경로 영향은 전용 VM으로 제한.
+- 기존 Node 테스트는 삭제하지 않는다. 변경 범위 테스트 먼저, 모든 단계 통합 시 npm test (전체), npm run build:ui, Windows npm run dist:windows 및 설치·실행 검증. DB/GUI 관련 변경 시 해당 기존 workflow도 검증한다.
+- 캡처를 재현 가능한 실제 Windows 환경에서 확보한 뒤 SHA/OS/DPI/테마/fixture별 승인 baseline과 비교. UI 변경으로 인한 차이는 검토하며 무조건 이미지 재승인하지 않는다. 스크린리더와 실제 IME는 수동 증거를 별도로 기록한다.
+
+## 성능 측정 계획 (측정값 없음)
+
+같은 PC/전원 설정/런타임에서 동일 fixture로 기준 SHA와 통합 SHA를 비교. 시작 cold/warm 각 5회, 나머지 20회 이상, p50/p95/최댓값·실패 수. 시작은 프로세스 시작→조작 가능한 화면, 문제 전환은 클릭→편집기 준비, 입력은 키 입력→프레임 표시, 성적은 100/1000/5000명 합성 자료로 초기 로딩/필터/IPC 크기, AI는 패널 열기·긴 대화 렌더/스크롤/취소. 캡처 스크립트의 elapsedProcessMs는 5초 대기와 종료까지 포함하므로 시작 시간으로 사용하지 않는다. 제안 게이트: 동일 조건에서 p95 20% 이상 악화 시 원인 조사(실측 후 기준 확정).
+
+## 발견사항 및 종료 기준
+
+| 우선순위 | 항목 | 상태 |
+|---|---|---|
+| P0 | 실제 데이터 손실, 공식 점수/횟수 오류, 권한 위반, 실행 불가 | 검사 예정; 확인된 결함으로 집계하지 않음 |
+| P1 | Windows 고배율 최소 창 크기, CSS cascade/공통 상태 충돌 | 정적 위험; 실측/diff 필요 |
+| P1 | 기존 CI에 Electron GUI 및 설치 빌드 검증 없음 | CI 정의 확인; 별도 검증 필요 |
+| P2 | 화면 일관성/성능/접근성 | 측정 및 사용자 동선 검증 필요 |
+
+최종 검증 전 완료 표시 금지. P0/P1 결함 해결 및 회귀 확인, P2 잔여 위험 명시, 최종 SHA와 PR/변경 파일, 실제 화면 및 테스트 결과 첨부. 미실행 항목은 PASS로 기록하지 않는다. 초기 작업에서는 GitHub 연결을 통한 정적 검토만 수행했으며 실행 환경에서 GitHub clone DNS 실패, Windows GUI 및 실제 빌드 불가. 추가 QA 스크립트의 실제 실행 및 시각 baseline 확정은 아직 하지 않았다.
