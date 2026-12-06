@@ -39,7 +39,7 @@ function textFromEvent(provider, event) {
     if (item?.type === 'content_block_delta' && item.delta?.type === 'text_delta') return item.delta.text;
     if (event.type === 'result' && typeof event.result === 'string') return event.result;
     if (event.type === 'assistant') {
-      return (Array.isArray(event.message?.content) ? event.message.content : []).filter(block => block.type === 'text').map(block => block.text).join('');
+      return (Array.isArray(event.message?.content) ? event.message.content : []).filter(block => block?.type === 'text').map(block => block.text).join('');
     }
     return '';
   }
@@ -59,18 +59,18 @@ function unexpectedToolEvent(provider, event) {
   if (provider === 'claude-code-cli') {
     const item = event.type === 'stream_event' ? event.event : event;
     return item?.content_block?.type === 'tool_use' ||
-      (event.type === 'assistant' && (Array.isArray(event.message?.content) ? event.message.content : []).some(block => block.type === 'tool_use'));
+      (event.type === 'assistant' && (Array.isArray(event.message?.content) ? event.message.content : []).some(block => block?.type === 'tool_use'));
   }
   if (provider === 'codex-cli') return ['command_execution', 'file_change', 'mcp_tool_call', 'web_search', 'collab_tool_call'].includes(event.item?.type);
   if (provider === 'gemini-cli') return ['tool_use', 'tool_result'].includes(event.type);
-  if (provider === 'github-copilot-cli') return /^tool\.(execution|call)([._]|$)/.test(event.type || '');
+  if (provider === 'github-copilot-cli') return typeof event.type === 'string' && /^tool\.(execution|call)([._]|$)/.test(event.type);
   return false;
 }
 
 // Best-effort tree termination; not a security sandbox. The POSIX group is
 // created only for the real spawned child, never for injected test processes.
 function stopChild(child, platform, { processGroup = false } = {}) {
-  const direct = () => { try { child.kill('SIGKILL'); } catch { /* already exited */ } };
+  const direct = () => { try { if (child.exitCode == null && child.signalCode == null) child.kill('SIGKILL'); } catch { /* already exited */ } };
   if (platform === 'win32' && Number.isSafeInteger(child.pid) && child.pid > 1) {
     return new Promise(resolve => {
       let killer, timer, done = false;
