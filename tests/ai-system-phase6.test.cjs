@@ -766,3 +766,51 @@ test('phase 6: cost settings render without an eligible provider and preserve co
   assert.equal(changes.length, 1);
   assert.deepEqual(changes[0].costPolicy, { sessionBudgetMicros: 2000000, rates: [{ provider: 'openai', model: 'test-model', inputMicrosPerMillion: 150000, outputMicrosPerMillion: 600000 }] });
 });
+
+test('phase 6: CLI denial prevents stale resolved targets and is isolated by profile', async t => {
+  const fs = require('node:fs/promises'), os = require('node:os'), path = require('node:path');
+  const { createAiService } = require('../electron/ai-ipc.cjs');
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'clio-cli-policy-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  let who = 'student:11111111-1111-4111-8111-111111111111';
+  let calls = 0;
+  const options = { userData: dir, role: 'student', owner: () => who, cliAccessPolicy: 'compatible',
+    cliTools: { isInstalled: () => true }, complete: async () => { calls++; return { text: 'ok' }; } };
+  const service = createAiService(options);
+  const target = service.resolve({ provider: 'codex-cli' });
+  assert.equal(service.status().cliAccess.osIsolationVerified, false);
+  await service.setPreferences({ disableCli: true, settingsContext: service.status().settingsContext });
+  assert.equal(service.status().cliAccess.blocked, true);
+  assert.equal(service.status().providers.find(p => p.id === 'codex-cli').loggedIn, false);
+  assert.throws(() => service.resolve({ provider: 'codex-cli' }), { code: 'AI_CLI_BLOCKED' });
+  await assert.rejects(service.run(target, { system: 'test', messages: [] }), { code: 'AI_CLI_BLOCKED' });
+  assert.equal(calls, 0);
+  const reloaded = createAiService(options);
+  assert.equal(reloaded.status().cliAccess.blocked, true);
+  who = 'student:22222222-2222-4222-8222-222222222222';
+  assert.equal(service.status().cliAccess.blocked, false);
+  await service.run(service.resolve({ provider: 'codex-cli' }), { system: 'test', messages: [] });
+  assert.equal(calls, 1);
+  who = target.owner;
+  await assert.rejects(service.setPreferences({ disableCli: 'false' }), /올바르지 않습니다/);
+  await service.setPreferences({ disableCli: false });
+  assert.equal(service.status().cliAccess.blocked, false);
+});
+
+test('phase 6: host requiring CLI isolation fails closed and cannot be overridden by preferences', async t => {
+  const fs = require('node:fs/promises'), os = require('node:os'), path = require('node:path');
+  const { createAiService } = require('../electron/ai-ipc.cjs');
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'clio-cli-host-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  let calls = 0;
+  const service = createAiService({ userData: dir, role: 'teacher', cliAccessPolicy: 'require-isolation',
+    cliTools: { isInstalled: () => true }, complete: async () => { calls++; return { text: 'ok' }; } });
+  await service.setPreferences({ disableCli: false });
+  assert.deepEqual(service.status().cliAccess, { hostBlocked: true, blocked: true, osIsolationVerified: false });
+  assert.throws(() => service.resolve({ provider: 'codex-cli' }), { code: 'AI_CLI_BLOCKED' });
+  await assert.rejects(service.run({ provider: 'codex-cli', model: 'default', effort: 'low', owner: 'teacher' },
+    { system: 'test', messages: [], disableCli: false, cliAccessPolicy: 'compatible' }), { code: 'AI_CLI_BLOCKED' });
+  assert.equal(calls, 0);
+  await service.run(service.resolve({ provider: 'ollama', model: 'test-model' }), { system: 'test', messages: [] });
+  assert.equal(calls, 1);
+});
