@@ -13,7 +13,7 @@
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { runBinary } = require('../multi-runner.cjs');
+const { runBinary } = require('../runtime/process-runner.cjs');
 const { consolePassed, scoreTests, completeCanceledDetails } = require('../runtime/grading-rules.cjs');
 const { succeeded } = require('../runtime/process-outcome.cjs');
 const { DEFAULT_SETTINGS } = require('../workspace.cjs');
