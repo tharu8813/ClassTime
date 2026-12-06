@@ -44,7 +44,7 @@ test('제한 계정 실패는 관리자 SQL 실행으로 폴백하지 않음', a
   await assert.rejects(runConsole(client, { engine: 'mssql', database: 'school', script: 'SELECT 1' }), /restricted access failed/);
 });
 
-test('실제 SQL Server: 제한 사용자는 다른 DB 조회와 REVERT 불가', { skip: process.platform !== 'win32', timeout: 180000 }, async t => {
+test('실제 SQL Server: 제한 사용자는 다른 DB 조회와 REVERT 불가', { skip: process.env.CLASSTIME_CI_NO_LOCAL_DB === '1' || process.platform !== 'win32', timeout: 180000 }, async t => {
   const { randomBytes } = require('node:crypto');
   const { createDbClient } = require('../core/db/connection.cjs');
   const { dropDatabase } = require('../core/db/provision.cjs');

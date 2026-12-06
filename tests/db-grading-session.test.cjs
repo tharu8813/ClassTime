@@ -127,7 +127,7 @@ test('recovery journal retains uncertain sessions and clears successful cleanup 
 
 const integrationEngine = process.env.CLASSTIME_DB_TEST_ENGINE;
 const strictIntegration = !!integrationEngine;
-test('real DB session isolation: independent data, simultaneous reset and normal cleanup', { skip: process.platform !== 'win32' && integrationEngine !== 'mysql', timeout: strictIntegration && integrationEngine === 'mssql' ? 1_800_000 : 900_000 }, async t => {
+test('real DB session isolation: independent data, simultaneous reset and normal cleanup', { skip: (process.env.CLASSTIME_CI_NO_LOCAL_DB === '1' && !strictIntegration) || process.platform !== 'win32' && integrationEngine !== 'mysql', timeout: strictIntegration && integrationEngine === 'mssql' ? 1_800_000 : 900_000 }, async t => {
   const { createIntegrationClient } = require('./helpers/db-integration-client.cjs');
   const { inspectSchema, databaseExists } = require('../core/db/provision.cjs');
   if (strictIntegration && !['mysql','mssql'].includes(integrationEngine)) throw new Error('Unknown integration DB engine');

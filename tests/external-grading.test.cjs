@@ -282,7 +282,7 @@ async function solveAndRegrade(t, { workspace, edit }) {
   return { session, sp, root, lesson, problem };
 }
 
-test('실제: Eclipse·Java 12 + MySQL 8.0 프로젝트를 Low Integrity로 채점하고 교사 재채점과 일치', { skip: process.platform !== 'win32' || !JDK || !fs.existsSync(CONNECTOR), timeout: 240_000 }, async t => {
+test('실제: Eclipse·Java 12 + MySQL 8.0 프로젝트를 Low Integrity로 채점하고 교사 재채점과 일치', { skip: process.env.CLASSTIME_CI_NO_LOCAL_DB === '1' || process.platform !== 'win32' || !JDK || !fs.existsSync(CONNECTOR), timeout: 240_000 }, async t => {
   const schema = 'CREATE TABLE 회원 (번호 INT AUTO_INCREMENT PRIMARY KEY, 이름 VARCHAR(20) NOT NULL, 가입일 DATE);';
   const real = await realDb(t, 'mysql', schema);
   if (!real) { t.skip('MySQL 서버가 없거나 대회 계정이 다름'); return; }
@@ -339,7 +339,7 @@ test('Visual Studio C# 콘솔 채점에서 한글 표준 입력을 보존한다'
   assert.equal(result.passed, true, JSON.stringify(result.details));
 });
 
-test('실제: Visual Studio C# 프로젝트를 MSBuild로 빌드해 SQL Server 2022에서 채점 (학생 .csproj의 Exec는 실행 안 됨)', { skip: process.platform !== 'win32', timeout: 300_000 }, async t => {
+test('실제: Visual Studio C# 프로젝트를 MSBuild로 빌드해 SQL Server 2022에서 채점 (학생 .csproj의 Exec는 실행 안 됨)', { skip: process.env.CLASSTIME_CI_NO_LOCAL_DB === '1' || process.platform !== 'win32', timeout: 300_000 }, async t => {
   const vs = await require('../core/external-ide/ide-detect.cjs').detectVisualStudio({ framework: 'v4.7.2' });
   if (!vs.msbuild) { t.skip('MSBuild 없음'); return; }
   const schema = 'CREATE TABLE 상품 (코드 INT IDENTITY(1,1) PRIMARY KEY, 상품명 NVARCHAR(20) NOT NULL, 가격 DECIMAL(10,2) NOT NULL)';

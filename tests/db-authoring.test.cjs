@@ -184,7 +184,7 @@ test('DB 만들기 IPC: 같은 이름 DB는 등록 기록과 무관하게 확인
 
 // Real servers on this PC: MSSQL through Windows authentication, MySQL with the competition
 // account. Skipped when a server is missing or the account does not match (e.g. CI).
-test('수업 패키지(.classtime)에 담은 DB 정의로 이 PC의 MySQL·SQL Server에 같은 DB가 다시 만들어진다', { skip: process.platform !== 'win32', timeout: 180_000 }, async t => {
+test('수업 패키지(.classtime)에 담은 DB 정의로 이 PC의 MySQL·SQL Server에 같은 DB가 다시 만들어진다', { skip: process.env.CLASSTIME_CI_NO_LOCAL_DB === '1' || process.platform !== 'win32', timeout: 180_000 }, async t => {
   const { createDbClient } = require('../core/db/connection.cjs');
   const { dropDatabase } = require('../core/db/provision.cjs');
   const { createDistribution, readDistribution } = require('../core/package-engine.cjs');

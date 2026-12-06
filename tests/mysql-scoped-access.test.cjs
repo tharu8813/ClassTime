@@ -45,7 +45,7 @@ test('MySQL: 외부 계정, 위험한 저장 개체, 추가 권한, 남은 연�
     else assert.match(admin.calls.at(-1), /ACCOUNT LOCK$/);
   }
 });
-test('실제 MySQL: 다른 DB 거부, 밑줄 와일드카드 방지 및 잠긴 DEFINER 뷰 유지', { skip: process.platform !== 'win32', timeout: 180000 }, async t => {
+test('실제 MySQL: 다른 DB 거부, 밑줄 와일드카드 방지 및 잠긴 DEFINER 뷰 유지', { skip: process.env.CLASSTIME_CI_NO_LOCAL_DB === '1' || process.platform !== 'win32', timeout: 180000 }, async t => {
   const { randomBytes } = require('node:crypto');
   const { createDbClient } = require('../core/db/connection.cjs');
   const { dropDatabase } = require('../core/db/provision.cjs');

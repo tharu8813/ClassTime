@@ -5,13 +5,14 @@ on:
   pull_request:
 permissions:
   contents: read
+concurrency:
+  group: classtime-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 jobs:
-  tests-and-build:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+  ubuntu:
+    name: tests-and-build (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -21,3 +22,36 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build:ui
+  windows-shards:
+    name: Windows tests (${{ matrix.shard }}/3)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    env:
+      CLASSTIME_TEST_SHARD: ${{ matrix.shard }}/3
+      # No competition DB is provisioned here; the separate DB integration
+      # workflow starts real DBs and requires successful integration tests.
+      CLASSTIME_CI_NO_LOCAL_DB: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - if: matrix.shard == 1
+        run: npm run build:ui
+  windows-summary:
+    name: tests-and-build (windows-latest)
+    needs: windows-shards
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every Windows test shard
+        env:
+          SHARDS_RESULT: ${{ needs.windows-shards.result }}
+        run: test "$SHARDS_RESULT" = success

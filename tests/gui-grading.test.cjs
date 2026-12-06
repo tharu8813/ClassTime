@@ -176,7 +176,7 @@ test('Swing 상태 검사는 지연된 이벤트를 기다리되 클릭을 반�
   assert.equal(result.details[0].gui.steps[1].actual, '1');
 });
 
-test('실제: 대회 예제(회원 등록·삭제) Swing 폼을 숨은 데스크톱에서 채점하고 교사 재채점과 일치', { skip: process.platform !== 'win32' || !JDK || !fs.existsSync(CONNECTOR), timeout: 300_000 }, async t => {
+test('실제: 대회 예제(회원 등록·삭제) Swing 폼을 숨은 데스크톱에서 채점하고 교사 재채점과 일치', { skip: process.env.CLASSTIME_CI_NO_LOCAL_DB === '1' || process.platform !== 'win32' || !JDK || !fs.existsSync(CONNECTOR), timeout: 300_000 }, async t => {
   const schema = 'CREATE TABLE 회원 (번호 INT AUTO_INCREMENT PRIMARY KEY, 이름 VARCHAR(20) NOT NULL);';
   const db = await realDb(t, 'mysql', schema);
   if (!db) { t.skip('MySQL 서버가 없거나 대회 계정이 다름'); return; }
@@ -198,7 +198,7 @@ test('실제: 대회 예제(회원 등록·삭제) Swing 폼을 숨은 데스크
   await db.drop();
 });
 
-test('실제: 같은 예제 WinForms 폼(MSBuild + SQL Server)을 채점하고 교사 재채점과 일치, 틀린 답은 단계별로 실패', { skip: process.platform !== 'win32', timeout: 300_000 }, async t => {
+test('실제: 같은 예제 WinForms 폼(MSBuild + SQL Server)을 채점하고 교사 재채점과 일치, 틀린 답은 단계별로 실패', { skip: process.env.CLASSTIME_CI_NO_LOCAL_DB === '1' || process.platform !== 'win32', timeout: 300_000 }, async t => {
   const vs = await require('../core/external-ide/ide-detect.cjs').detectVisualStudio({ framework: 'v4.7.2' });
   if (!vs.msbuild) { t.skip('MSBuild 없음'); return; }
   const schema = 'CREATE TABLE 회원 (번호 INT IDENTITY(1,1) PRIMARY KEY, 이름 NVARCHAR(20) NOT NULL)';

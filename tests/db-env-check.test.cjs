@@ -110,7 +110,7 @@ test('MySQL 인사 패킷을 로그인 없이 읽고 오류 패킷·연결 거�
 
 // Runs against the SQL Server / MySQL installed on this PC with a deliberately wrong password,
 // so it never logs in with real credentials. Skipped where they are not installed (e.g. CI).
-test('이 PC의 SQL Server·MySQL을 틀린 암호로 점검하면 설치·서비스는 통과하고 로그인은 실패한다', { skip: process.platform !== 'win32' }, async t => {
+test('이 PC의 SQL Server·MySQL을 틀린 암호로 점검하면 설치·서비스는 통과하고 로그인은 실패한다', { skip: process.env.CLASSTIME_CI_NO_LOCAL_DB === '1' || process.platform !== 'win32' }, async t => {
   const checker = createDbEnvironmentChecker();
   const wrong = 'classtime-test-wrong-password';
   const mssql = await checker.checkMssql({ password: wrong });

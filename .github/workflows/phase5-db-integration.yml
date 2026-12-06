@@ -12,9 +12,13 @@ on:
       - '.github/workflows/phase5-db-integration.yml'
 permissions:
   contents: read
+concurrency:
+  group: classtime-db-integration-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 jobs:
   mysql:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -53,6 +57,7 @@ jobs:
         run: xvfb-run -a node --test --test-name-pattern='Phase 5 real MySQL Swing' tests/gui-grading.test.cjs
   mssql:
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -80,6 +85,7 @@ jobs:
       - name: Build native Windows DB lock helper
         run: node scripts/build-sandbox.cjs
       - name: Required real SQL Server session isolation test
+        timeout-minutes: 10
         env:
           CLASSTIME_DB_TEST_ENGINE: mssql
           CLASSTIME_DB_TEST_MSSQL_SERVER: '(localdb)\ClassTimePhase5'
@@ -87,6 +93,7 @@ jobs:
 
       - run: npm ci
       - name: Required real WinForms and LocalDB submission regrade
+        timeout-minutes: 10
         env:
           CLASSTIME_DB_TEST_ENGINE: mssql
           CLASSTIME_DB_TEST_MSSQL_SERVER: '(localdb)\ClassTimePhase5'
