@@ -21,6 +21,7 @@ const cloudflare = require('../core/ai/cloudflare.cjs');
 const guard = require('../core/ai/tutor-guard.cjs');
 const { tutorAsk } = require('../core/ai/tutor.cjs');
 const { runModel } = require('../core/ai/request.cjs');
+const { protectRequest } = require('../core/ai/request-privacy.cjs');
 const { authoringRequest, normalizeProposal } = require('../core/ai/authoring.cjs');
 const agent = require('../core/ai/agent.cjs');
 const chats = require('../core/ai/chats.cjs');
@@ -275,25 +276,45 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
     return { provider, model, effort, owner: who };
   }
   async function run(target, request) {
-    if (target.provider === 'chatgpt') {
-      const token = await planToken(target.owner);
-      if (!token.planUsage) throw new Error('ChatGPT 요금제 사용 권한이 없습니다. 다시 연결하세요.');
-      return plan.completeWithPlan({ accessToken: token.accessToken, model: target.model, effort: target.effort, ...request });
-    }
-    if (providers.PROVIDERS[target.provider].kind === 'cli') {
-      return complete({ provider: target.provider, model: target.model, effort: target.effort, ...request });
-    }
-    if (providers.PROVIDERS[target.provider].kind === 'local') {
-      if (localAi) {
-        if (localAi.state?.().source !== 'external') await localAi.start();
-        return complete({ provider: 'ollama', model: target.model, effort: target.effort, baseURL: localAi.baseURL(), ...request });
+    const assertOwner = () => {
+      if (!target || currentOwner({ required: false }) !== target.owner ||
+          (role === 'teacher' ? target.owner !== 'teacher' : !target.owner?.startsWith('student:'))) {
+        throw new Error('AI 요청을 시작한 사용자와 현재 사용자가 다릅니다. 다시 요청하세요.');
       }
-      return complete({ provider: 'ollama', model: target.model, effort: target.effort, ...request });
+      request.signal?.throwIfAborted();
+    };
+    assertOwner();
+    if (!allowedProvider(target.provider)) throw new Error('지원하지 않는 AI 서비스입니다.');
+    providers.checkModel(target.model, target.provider);
+    // Only the resolved host target determines the credential and endpoint.
+    // A request cannot override provider/model/account/endpoint/client objects.
+    const { system, messages, schema, tools, toolChoice, maxTokens, signal, onText, onStreamStart } = protectRequest(request);
+    const guarded = {
+      system, messages, schema, tools, toolChoice, maxTokens, signal,
+      onText: typeof onText === 'function' ? text => { if (currentOwner({ required: false }) === target.owner && !signal?.aborted) onText(text); } : undefined,
+      onStreamStart: typeof onStreamStart === 'function' ? () => { if (currentOwner({ required: false }) === target.owner && !signal?.aborted) onStreamStart(); } : undefined
+    };
+    const model = target.model, effort = target.effort, provider = target.provider;
+    let result;
+    if (provider === 'chatgpt') {
+      const token = await planToken(target.owner);
+      assertOwner();
+      if (!token.planUsage) throw new Error('ChatGPT 요금제 사용 권한이 없습니다. 다시 연결하세요.');
+      result = await plan.completeWithPlan({ ...guarded, accessToken: token.accessToken, model, effort });
+    } else if (providers.PROVIDERS[provider].kind === 'cli') {
+      result = await complete({ ...guarded, provider, model, effort });
+    } else if (providers.PROVIDERS[provider].kind === 'local') {
+      if (localAi && localAi.state?.().source !== 'external') await localAi.start();
+      assertOwner();
+      result = await complete({ ...guarded, provider: 'ollama', model, effort, ...(localAi ? { baseURL: localAi.baseURL() } : {}) });
+    } else {
+      const apiKey = eligible(target.owner, provider) ? readSecret(target.owner, provider) : null;
+      if (!apiKey) throw new Error(`${providers.PROVIDERS[provider].label}에 로그인하지 않았습니다.`);
+      result = await complete({ ...guarded, provider, model, effort, apiKey,
+        ...(provider === 'cloudflare' ? { accountId: record(target.owner).accounts.cloudflare?.accountId } : {}) });
     }
-    const apiKey = eligible(target.owner, target.provider) ? readSecret(target.owner, target.provider) : null;
-    if (!apiKey) throw new Error(`${providers.PROVIDERS[target.provider].label}에 로그인하지 않았습니다.`);
-    return complete({ ...request, provider: target.provider, model: target.model, effort: target.effort, apiKey,
-      ...(target.provider === 'cloudflare' ? { accountId: record(target.owner).accounts.cloudflare?.accountId } : {}) });
+    assertOwner();
+    return result;
   }
   // A model catalog lookup is not proof that inference works. This explicit diagnostic sends no workspace or student data.
   const connectionTests = new Set();
@@ -324,7 +345,7 @@ async function author(service, payload, { signal } = {}) {
   if (!problem || typeof problem !== 'object' || typeof problem.title !== 'string') throw new Error('문제를 먼저 선택하세요.');
   const request = authoringRequest({ task: payload.task, problem, language: payload.language, instruction: payload.instruction || '' });
   const target = service.resolve(payload);
-  const result = await service.run(target, { ...request, maxTokens: 32000, signal });
+  const result = await runModel(service, target, { ...request, maxTokens: 32000, signal });
   if (result.refused) throw new Error('AI가 이 요청을 처리하지 않았습니다. 요청 내용을 바꿔 다시 시도하세요.');
   return { task: payload.task, proposal: normalizeProposal(payload.task, result.json), model: result.model || target.model, provider: target.provider };
 }
