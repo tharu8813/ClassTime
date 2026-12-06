@@ -180,3 +180,53 @@ test('손상된 과거 리비전은 검증된 백업으로 공개하지 않는�
   assert.deepEqual(fs.readdirSync(dir), []);
   assert.equal(openWorkspace(filename).workspace.title, '새 작업');
 });
+
+test('자동 저장 폭주 후에도 직접 저장 및 AI 복원 지점을 80개 한도에서 보존한다', t => {
+  const { filename, state } = setup(t);
+  updateWorkspace(filename, store => {
+    let saved = store.save({ ...state.workspace, title: '수동 지점' }, state.revision, 'manual');
+    const manual = saved.revision;
+    saved = store.save({ ...saved.workspace, title: 'AI 이전' }, saved.revision, 'autosave');
+    const checkpoint = store.save(saved.workspace, saved.revision, 'ai-checkpoint').revision;
+    for (let i = 0; i < 100; i++) saved = store.save({ ...saved.workspace, title: '자동 ' + i }, saved.revision, 'autosave');
+    const history = store.history();
+    assert.equal(history.length, 80);
+    assert.ok(history.some(entry => entry.revision === manual));
+    assert.ok(history.some(entry => entry.revision === checkpoint));
+    assert.equal(store.restore(checkpoint, saved.revision).workspace.title, 'AI 이전');
+  });
+});
+test('변경 없는 직접 저장은 자동 저장본을 중요한 복원 지점으로 고정한다', t => {
+  const { filename, state } = setup(t);
+  updateWorkspace(filename, store => {
+    const saved = store.save({ ...state.workspace, title: '자동' }, state.revision, 'autosave');
+    assert.equal(store.save(saved.workspace, saved.revision, 'manual').revision, saved.revision);
+    assert.equal(store.history()[0].reason, 'manual');
+  });
+});
+test('자동 백업은 중복 사본을 재사용하고 수동 백업과 다른 워크스페이스를 정리하지 않는다', t => {
+  const { filename, state } = setup(t);
+  const dir = path.join(path.dirname(filename), 'backups');
+  let store = new WorkspaceStore(filename);
+  const manual = store.backup(dir), first = store.backup(dir, { automatic: true });
+  const second = store.backup(dir, { automatic: true }); store.close();
+  assert.equal(first, second, '동일한 검증된 전체 스냅샷은 재사용');
+  const other = path.join(path.dirname(filename), 'other.classworkspace');
+  store = new WorkspaceStore(other, { create: true });
+  store.save(createWorkspace('다른 수업'), 0);
+  const unrelated = store.backup(dir, { automatic: true }); store.close();
+  let revision = state.revision;
+  for (let i = 0; i < 20; i++) {
+    revision = updateWorkspace(filename, s => s.save({ ...state.workspace, title: '변경 ' + i }, revision)).revision;
+    const read = new WorkspaceStore(filename);
+    try { read.backup(dir, { automatic: true }); } finally { read.close(); }
+  }
+  assert.ok(fs.existsSync(manual));
+  assert.ok(fs.existsSync(unrelated));
+  const names = fs.readdirSync(dir);
+  assert.ok(names.filter(name => name.startsWith('auto-')).length <= 17);
+  for (const name of names) {
+    const read = new WorkspaceStore(path.join(dir, name));
+    try { assert.equal(read.validateIntegrity(), true); } finally { read.close(); }
+  }
+});

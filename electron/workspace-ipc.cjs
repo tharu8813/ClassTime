@@ -91,7 +91,7 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     if (Date.now() - lastBackup < 5 * 60_000) return saved;
     try {
       const store = new WorkspaceStore(filename);
-      try { store.backup(workspaceBackupDirectory(filename, userData)); lastBackup = Date.now(); } finally { store.close(); }
+      try { store.backup(workspaceBackupDirectory(filename, userData), { automatic: true }); lastBackup = Date.now(); } finally { store.close(); }
       return saved;
     } catch (error) { return { ...saved, warning: `작업은 저장되었으나 별도 백업 생성에 실패했습니다: ${error.message}` }; }
   }

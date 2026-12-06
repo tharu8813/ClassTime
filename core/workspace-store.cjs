@@ -3,13 +3,34 @@ const { DatabaseSync } = require('node:sqlite');
 const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const { normalizeWorkspace } = require('./workspace.cjs');
-const { backupPath } = require('./workspace-files.cjs');
+const { backupPath, findIdenticalAutomaticBackup, pruneAutomaticBackups } = require('./workspace-files.cjs');
 // SQLite aborts the transaction itself on errors such as a full disk, and a ROLLBACK
 // after that throws over the real cause. Roll back only when one is still open.
 function rollback(db) { try { db.exec('ROLLBACK'); } catch { /* already rolled back */ } }
 
 const APPLICATION_ID = 0x43545753; // CTWS, a teacher's local database, never a student package.
 const KEEP_REVISIONS = 80;
+// Keep recent edits, intentional checkpoints, and spaced historical samples within the old cap.
+function retainedRevisions(rows, current) {
+  const keep = new Set([current]);
+  const select = (candidates, max, key = row => row.revision) => {
+    const buckets = new Set(); let added = 0;
+    for (const row of candidates) {
+      const bucket = key(row);
+      if (buckets.has(bucket)) continue;
+      buckets.add(bucket);
+      if (keep.has(row.revision)) continue;
+      if (added >= max || keep.size >= KEEP_REVISIONS) break;
+      keep.add(row.revision); added++;
+    }
+  };
+  select(rows, 39);
+  select(rows.filter(row => !['autosave', 'save'].includes(row.reason)), 24);
+  select(rows, 8, row => row.created_at.slice(0, 13));
+  select(rows, 8, row => row.created_at.slice(0, 10));
+  select(rows, KEEP_REVISIONS);
+  return keep;
+}
 const hash = text => createHash('sha256').update(text).digest('hex');
 // Drop JAR payloads before parsing so a history view does not materialize multi-megabyte libraries.
 function outlineFromDocument(document) {
@@ -130,7 +151,7 @@ class WorkspaceStore {
       }
       if (current?.document === document) {
         // Freeze the current autosave before exposing its revision as an AI rollback point.
-        if (reason === 'ai-checkpoint' && current.reason === 'autosave') this.db.prepare('UPDATE revisions SET reason = ? WHERE revision = ?').run(reason, current.revision);
+        if (['manual', 'ai-checkpoint'].includes(reason) && ['autosave', 'save'].includes(current.reason)) this.db.prepare('UPDATE revisions SET reason = ? WHERE revision = ?').run(reason, current.revision);
         this.db.exec('COMMIT'); return this.decode(current);
       }
       const digest = hash(document);
@@ -148,13 +169,17 @@ class WorkspaceStore {
     } catch (error) { rollback(this.db); throw error; }
   }
   pruneRevisions() {
-    const stale = this.db.prepare(`SELECT revision, digest FROM revisions WHERE revision NOT IN (
-      SELECT revision FROM revisions ORDER BY revision DESC LIMIT ${KEEP_REVISIONS})`).all();
-    if (!stale.length) return;
-    const current = this.db.prepare('SELECT revision FROM current WHERE singleton = 1').get()?.revision;
-    const drop = stale.filter(row => row.revision !== current);
-    if (!drop.length) return;
-    this.db.prepare(`DELETE FROM revisions WHERE revision IN (${drop.map(() => '?').join(',')})`).run(...drop.map(row => row.revision));
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const current = this.db.prepare('SELECT revision FROM current WHERE singleton = 1').get()?.revision;
+      const rows = this.db.prepare('SELECT revision, reason, created_at FROM revisions ORDER BY revision DESC').all();
+      if (rows.length > KEEP_REVISIONS) {
+        const keep = retainedRevisions(rows, current);
+        const remove = this.db.prepare('DELETE FROM revisions WHERE revision = ? AND revision <> ?');
+        for (const row of rows) if (!keep.has(row.revision)) remove.run(row.revision, current);
+      }
+      this.db.exec('COMMIT');
+    } catch (error) { rollback(this.db); throw error; }
   }
   restore(revision, expectedRevision) {
     if (!Number.isSafeInteger(revision) || revision < 1) throw new Error('복원 버전 오류');
@@ -177,9 +202,9 @@ class WorkspaceStore {
     }
     return true;
   }
-  backup(directory) {
-    this.load();
-    const destination = backupPath(this.filename, directory);
+  backup(directory, { automatic = false } = {}) {
+    const { workspace } = this.load();
+    const destination = backupPath(this.filename, directory, { automatic, workspaceId: workspace.id });
     const temporary = destination + '.partial';
     try {
       this.db.prepare('VACUUM INTO ?').run(temporary);
@@ -187,7 +212,15 @@ class WorkspaceStore {
       try { copy.validateIntegrity(); } finally { copy.close(); }
       const fd = fs.openSync(temporary, 'r+');
       try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+      if (automatic) {
+        const identical = findIdenticalAutomaticBackup(temporary, workspace.id);
+        if (identical) return identical;
+      }
       fs.renameSync(temporary, destination);
+      if (automatic) {
+        // Cleanup is best-effort and must never turn a successful backup into a reported failure.
+        try { pruneAutomaticBackups(destination, workspace.id); } catch {}
+      }
       return destination;
     } finally { fs.rmSync(temporary, { force: true }); }
   }
