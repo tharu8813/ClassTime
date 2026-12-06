@@ -847,31 +847,41 @@ test('하단 패널은 교사와 학생 모두 실제 본문 높이에서 포인
   }
 });
 
-test('파일 메뉴의 하위 그룹은 명령을 보존하고 다시 열면 최상위로 돌아간다', async t => {
+test('파일 메뉴 하위 그룹은 호버로 펼치며 클릭·키보드·명령 팔레트를 유지한다', async t => {
   installDom(t);
   const { createIdeShell } = await import('../src/shared/ide-shell.mjs');
   let ran = 0;
   const ide = createIdeShell({ role: 'teacher', menus: [{ label: '파일', items: [
     { label: '저장', run() {} },
-    { label: '백업 및 복구', items: [{ label: '백업 만들기', run: () => { ran++; } }] }
+    { label: '백업 및 복구', items: [{ label: '백업 만들기', run: () => { ran++; } }] },
+    { label: '고급 관리', items: [{ label: '백업 검사', run() {} }] }
   ] }] });
   t.after(() => ide.dispose());
   const button = ide.element.find(node => node.classList.contains('ide-menu-button'));
   const list = ide.element.find(node => node.classList.contains('ide-menu-list'));
-  const entry = name => list.find(node => node.classList.contains('ide-menu-label') && node.textContent === name)?.parentElement;
+  const submenu = () => ide.element.find(node => node.classList.contains('ide-menu-submenu'));
+  const entry = (parent, name) => parent.find(node => node.classList.contains('ide-menu-label') && node.textContent === name)?.parentElement;
   assert.ok(ide.palette.commands().some(command => command.label === '백업 만들기'));
   button.dispatchEvent(new Event('click'));
-  assert.equal(entry('백업 만들기'), undefined);
-  entry('백업 및 복구').dispatchEvent(new Event('click'));
-  assert.ok(entry('백업 만들기'));
-  list.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'Escape' }));
-  assert.ok(entry('백업 및 복구'));
-  entry('백업 및 복구').dispatchEvent(new Event('click'));
-  entry('백업 만들기').dispatchEvent(new Event('click'));
+  const backup = entry(list, '백업 및 복구'), advanced = entry(list, '고급 관리');
+  assert.equal(submenu(), undefined);
+  backup.dispatchEvent(new Event('mouseenter'));
+  assert.equal(backup.getAttribute('aria-expanded'), 'true');
+  assert.equal(list.hidden, false, '부모 메뉴 유지');
+  assert.ok(entry(submenu(), '백업 만들기'));
+  advanced.dispatchEvent(new Event('mouseenter'));
+  assert.equal(backup.getAttribute('aria-expanded'), 'false');
+  assert.ok(entry(submenu(), '백업 검사'));
+  submenu().dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'Escape' }));
+  assert.equal(submenu(), undefined);
+  assert.equal(advanced.focused, true);
+  backup.dispatchEvent(new Event('click'));
+  entry(submenu(), '백업 만들기').dispatchEvent(new Event('click'));
   await Promise.resolve();
   assert.equal(ran, 1);
   assert.equal(list.hidden, true);
+  assert.equal(submenu(), undefined);
   button.dispatchEvent(new Event('click'));
-  assert.ok(entry('백업 및 복구'));
-  assert.equal(entry('백업 만들기'), undefined);
+  assert.ok(entry(list, '백업 및 복구'));
+  assert.equal(submenu(), undefined);
 });
