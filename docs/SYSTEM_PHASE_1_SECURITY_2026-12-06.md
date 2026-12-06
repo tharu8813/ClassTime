@@ -115,6 +115,8 @@
 - SQL Server의 메타데이터/세션 가시성 근거: https://learn.microsoft.com/sql/relational-databases/system-stored-procedures/sp-addextendedproperty-transact-sql , https://learn.microsoft.com/sql/relational-databases/system-catalog-views/extended-properties-catalog-views-sys-extended-properties , https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-views/sys-dm-exec-sessions-transact-sql .
 - 소유권 표시가 변조된 외부 관리자 또는 타사 프로세스, 구버전 미표시 계정은 자동 복구 범위가 아니다. SQL Server 실제 서버에서의 복구 검증 및 최신 CI는 남아 있다. 사용자 데이터 삭제 또는 세션 강제 종료를 추가하지 않았다.
 
+- 9차 Windows 실제 mutex 테스트 통과, 전체 630 pass / 0 fail / 12 skip. 10차 실제 SQL Server 테스트에 표시된 잔여 계정과 표시 없는 외부 계정을 함께 만들고 전자만 제거하는 검사를 추가했다. Windows 강제 종료 복구 테스트는 내장 JDK가 없을 때 JAVA_HOME 또는 PATH의 JDK를 찾고 실제 런타임 복사 루틴을 사용하도록 개선했다. 실제 서버는 여전히 별도 필요하다.
+
 ## 완료 판정
 
 이번 변경은 안전한 기본 정책과 경계의 첫 구현이다. 실제 Windows 테스트 결과와 남은 격리/DB/IPC 감사를 확인하기 전에는 1단계 전체 완료로 표시하지 않는다.

@@ -100,9 +100,24 @@ test('Windows helper stops the job when its owning host process exits', {skip:!h
   assert.equal(result.timedOut,false);
 });
 
-const recoveryJdk = path.resolve('vendor/jdk');
+function findRecoveryJdk() {
+  if (!helper) return null;
+  const candidates = [path.resolve('vendor/jdk'), process.env.JAVA_HOME].filter(Boolean);
+  const found = require('node:child_process').spawnSync('where.exe',['javac.exe'],{windowsHide:true,encoding:'utf8'});
+  if(found.status===0)for(const filename of found.stdout.trim().split(/\r?\n/)){
+    try{candidates.push(path.dirname(path.dirname(fs.realpathSync(filename.trim()))));}catch{}
+  }
+  for(const candidate of candidates){
+    try{
+      const root=fs.realpathSync(candidate);
+      if(['bin/java.exe','bin/javac.exe','release'].every(file=>fs.existsSync(path.join(root,file))))return root;
+    }catch{}
+  }
+  return null;
+}
+const recoveryJdk = findRecoveryJdk();
 test('Windows recovery leaves live runs alone and reclaims the crashed helper mapping and profile record', {
-  skip: !helper || !fs.existsSync(path.join(recoveryJdk,'bin','javac.exe')), timeout:60000
+  skip: !helper || !recoveryJdk, timeout:120000
 },async t=>{
   const { spawn, spawnSync }=require('node:child_process');
   const { randomUUID }=require('node:crypto');
@@ -112,12 +127,14 @@ test('Windows recovery leaves live runs alone and reclaims the crashed helper ma
   const metadata=fs.mkdtempSync(path.join(testTemp,'ct-host-'));
   const work=fs.mkdtempSync(path.join(testTemp,'ct-recovery-work-'));
   const journal=path.join(metadata,'recovery.jsonl'), request=path.join(metadata,'request.json'),status=path.join(metadata,'status.json');
+  // Use the same runtime-copy routine as the real Java engine, not a machine-specific JDK path.
+  const runtime=await require('../core/windows-sandbox.cjs').sandboxJdk(recoveryJdk,path.join(testTemp,'runtime'));
   const marker='marker-'+randomUUID()+'.txt';
   fs.writeFileSync(path.join(work,marker),'owned by this test');
   fs.writeFileSync(path.join(work,'Main.java'),'public class Main { public static void main(String[] args) throws Exception { System.out.println("ready"); Thread.sleep(30000); } }');
-  const compiled=spawnSync(path.join(recoveryJdk,'bin','javac.exe'),['-proc:none','Main.java'],{cwd:work,windowsHide:true,encoding:'utf8'});
+  const compiled=spawnSync(path.join(runtime,'bin','javac.exe'),['-proc:none','Main.java'],{cwd:work,windowsHide:true,encoding:'utf8'});
   assert.equal(compiled.status,0,compiled.stderr);
-  fs.writeFileSync(request,JSON.stringify({binary:path.join(recoveryJdk,'bin','java.exe'),args:['-cp','.', 'Main'],cwd:work,language:'java',mode:'batch',isolation:'appcontainer',roots:[recoveryJdk],ownerPid:process.pid,timeLimitMs:45000}));
+  fs.writeFileSync(request,JSON.stringify({binary:path.join(runtime,'bin','java.exe'),args:['-cp','.', 'Main'],cwd:work,language:'java',mode:'batch',isolation:'appcontainer',roots:[runtime],ownerPid:process.pid,timeLimitMs:45000}));
   const proc=spawn(helper,[request,status],{windowsHide:true,stdio:['pipe','pipe','pipe'],env});
   const closed=new Promise((resolve,reject)=>{proc.once('close',resolve);proc.once('error',reject)});
   const recover=()=>spawnSync(helper,['--recover'],{windowsHide:true,encoding:'utf8',timeout:15000,env});

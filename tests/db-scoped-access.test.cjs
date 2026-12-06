@@ -55,6 +55,14 @@ test('실제 SQL Server: 제한 사용자는 다른 DB 조회와 REVERT 불가',
   const created = await admin.execute('mssql', { database: 'master', statements: ['CREATE DATABASE [' + db + ']'] });
   assert.equal(created.ok, true, JSON.stringify(created.error));
   t.after(async () => { assert.equal((await dropDatabase(admin, 'mssql', db)).ok, true); });
+  const abandoned = 'ctdb_' + randomBytes(12).toString('hex');
+  const foreign = 'ctdb_' + randomBytes(12).toString('hex');
+  const planted = await admin.execute('mssql', { database: db, transaction: true, statements: [
+    'CREATE USER [' + abandoned + '] WITHOUT LOGIN WITH DEFAULT_SCHEMA = dbo',
+    "EXEC sys.sp_addextendedproperty @name=N'" + MARKER + "', @value=N'" + abandoned + "', @level0type=N'USER', @level0name=N'" + abandoned + "'",
+    'CREATE USER [' + foreign + '] WITHOUT LOGIN WITH DEFAULT_SCHEMA = dbo'
+  ] });
+  assert.equal(planted.ok,true,JSON.stringify(planted.error));
   let principal;
   await admin.withDatabaseAccess('mssql', db, async scoped => {
     const who = await scoped.query('mssql', { database: db, sql: 'SELECT USER_NAME()' });
@@ -72,6 +80,9 @@ test('실제 SQL Server: 제한 사용자는 다른 DB 조회와 REVERT 불가',
   });
   const left = await admin.query('mssql', { database: db, sql: "SELECT COUNT(*) FROM sys.database_principals WHERE name = '" + principal + "'" });
   assert.equal(left.results[0].rows[0][0], '0', '임시 사용자 정리');
+  const recovered = await admin.query('mssql', {database:db,sql:"SELECT name FROM sys.database_principals WHERE name IN (N'"+abandoned+"',N'"+foreign+"')"});
+  assert.equal(recovered.ok,true,JSON.stringify(recovered.error));
+  assert.deepEqual(recovered.results[0].rows,[[foreign]],'표시된 계정만 복구하고 외부 계정은 유지');
 });
 
 test('MSSQL recovery removes only marked loginless principals, transactionally',async()=>{
