@@ -13,7 +13,7 @@ function canonicalFile(filename) {
 }
 const keyOf = filename => process.platform === 'win32' ? filename.toLowerCase() : filename;
 function conflict(lock) {
-  const error = new Error('다른 교사 프로그램에서 사용 중이거나 이전 종료의 편집 잠금이 남아 있습니다. 모든 PC에서 이 파일을 닫았는지 확인하세요. 잠금: ' + lock);
+  const error = new Error('다른 교사 프로그램에서 사용 중이거나 이전 종료의 편집 잠금이 남아 있습니다. 모든 PC에서 이 파일을 닫았는지 확인하세요. 파일 메뉴의 [편집 잠금 파일 복구]에서 새 사본을 만들 수 있습니다. 잠금: ' + lock);
   error.code = 'CLASSTIME_WORKSPACE_LOCKED';
   return error;
 }

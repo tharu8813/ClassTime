@@ -813,6 +813,13 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       if (result?.workspace) { setOpenedWorkspace(result.workspace); render(); toast('백업을 새 워크스페이스로 복원했습니다.', 'success'); }
       else if (result?.path) toast('복원 파일을 만들었습니다. 파일 메뉴에서 다시 열 수 있습니다: ' + result.path);
     });
+    const recoverLocked = () => withWorkspaceSwitch(async () => {
+      const result = await api.invoke('workspace:recover-locked');
+      if (result?.workspace) {
+        setOpenedWorkspace(result.workspace); render();
+        toast('복구 사본을 열었습니다. 이후에는 이 사본만 사용하세요.', 'success');
+      } else if (result?.path) toast('복구 사본을 만들었습니다: ' + result.path);
+    });
     const inspectEncrypted = async () => {
       const password = await requestBackupPassword(true, true);
       if (password === null) return;
@@ -844,6 +851,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         { label: '새 워크스페이스', run: () => controls.children[0].dispatchEvent(new Event('click')) },
         { label: '워크스페이스 열기', run: () => controls.children[1].dispatchEvent(new Event('click')) },
         { label: '자동 백업 및 복구…', run: recoverLocal },
+        { label: '편집 잠금 파일 복구…', run: recoverLocked },
         { label: '암호화 백업 검사…', run: inspectEncrypted },
         { label: '암호화 백업 복원', run: restoreEncrypted },
         { label: '증분 백업 복원', run: restoreIncremental }
@@ -887,6 +895,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           action('새 워크스페이스', () => controls.children[0].dispatchEvent(new Event('click')), 'button primary', 'plus'),
           action('워크스페이스 열기', () => controls.children[1].dispatchEvent(new Event('click')), 'button', 'folderOpen'),
           action('자동 백업 및 복구', recoverLocal, 'button'),
+          action('편집 잠금 파일 복구', recoverLocked, 'button'),
           action('암호화 백업 복원', restoreEncrypted, 'button'),
           action('암호화 백업 검사', inspectEncrypted, 'button'),
           el('p', 'small-muted', '.classworkspace 또는 .classresult 파일을 이 창에 끌어다 놓을 수도 있습니다.'),
@@ -1262,6 +1271,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           { label: 'PC 이전 준비…', run: prepareTransfer },
           { label: '암호화 백업 만들기', run: backupEncrypted },
           { label: '자동 백업 및 복구…', run: recoverLocal },
+          { label: '편집 잠금 파일 복구…', run: recoverLocked },
           { label: '암호화 백업 검사…', run: inspectEncrypted },
           { label: '암호화 백업 복원', run: restoreEncrypted },
           { label: '증분 백업 만들기…', run: backupIncremental },

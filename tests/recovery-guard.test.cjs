@@ -66,9 +66,14 @@ test('교사 학생 정보 변경 전에 워크스페이스 DB의 이전 상태�
   const live = new Gradebook(filename, { shared: true });
   try { assert.equal(live.students()[0].id, registered.id); } finally { live.close(); }
   const names = (await fs.readdir(workspaceBackupDirectory(filename, userData))).filter(name => name.endsWith('.classworkspace'));
-  assert.equal(names.length, 1);
-  const backup = new Gradebook(path.join(workspaceBackupDirectory(filename, userData), names[0]), { shared: true });
-  try { assert.equal(backup.students().length, 0, '변경 직전 데이터를 백업해야 함'); } finally { backup.close(); }
+  assert.equal(names.length, 2);
+  const snapshots = [];
+  for (const name of names) {
+    const backup = new Gradebook(path.join(workspaceBackupDirectory(filename, userData), name), { shared: true });
+    try { snapshots.push(backup.students()); } finally { backup.close(); }
+  }
+  assert.ok(snapshots.some(students => students.length === 0), '변경 직전 데이터를 백업해야 함');
+  assert.ok(snapshots.some(students => students.length === 1 && students[0].id === registered.id), '변경 직후 데이터도 백업해야 함');
 });
 
 test('교사 비밀번호 재설정은 확인 후 학생 파일이 변경되면 원본을 덮어쓰지 않는다', async t => {

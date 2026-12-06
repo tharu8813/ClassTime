@@ -94,7 +94,7 @@ const dataQuitGuard = require('./data-quit-guard.cjs').createDataQuitGuard(
   () => workspaceApi?.busyReason?.() || gradebookApi?.busyReason?.(),
   reason => {
     const options = { type: 'info', message: '데이터 작업이 진행 중입니다.', detail: reason + ' 완료하거나 취소한 뒤 다시 종료해 주세요.', buttons: ['확인'] };
-    return mainWindow && !mainWindow.isDestroyed() ? dialog.showMessageBox(mainWindow, options) : dialog.showMessageBox(options);
+    return mainWindow && !mainWindow.isDestroyed() ? dialog.showMessageBox(options, mainWindow) : dialog.showMessageBox(options);
   });
 
 ipcMain.handle('app-update:status', event => {

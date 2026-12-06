@@ -6,6 +6,7 @@ const { WorkspaceStore } = require('./workspace-store.cjs');
 const { snapshotWorkspaceDatabase } = require('./workspace-database.cjs');
 const { workspaceBackupRoot } = require('./workspace-files.cjs');
 const { publishNewFile } = require('./publish-new-file.cjs');
+const { passwordRecord } = require('./workspace-password.cjs');
 const BACKUP_NAME = /^(?:b-|auto-[a-f0-9]{32}-)[0-9a-z]+-[a-f0-9]{8}\.classworkspace$/;
 const MAX_LIST = 100;
 function regularDirectory(dir) {
@@ -47,6 +48,27 @@ function listLocalBackups(userData) {
   });
   return { entries, omitted: Math.max(0, candidates.length - entries.length), root };
 }
+// Never remove or take ownership of an existing edit lock. The user can recover
+// a read-only, verified snapshot as an independent file; original stays untouched.
+function inspectLockedWorkspace(filename) {
+  const source = fs.realpathSync.native(path.resolve(filename));
+  const lock = source + '.ct-edit-lock';
+  try { fs.lstatSync(lock); }
+  catch (error) {
+    if (error.code === 'ENOENT') throw new Error('편집 잠금이 없습니다. 일반 워크스페이스 열기를 사용하세요.');
+    throw error;
+  }
+  const item = fileStamp(source);
+  const store = new WorkspaceStore(source);
+  try {
+    if (store.pendingLegacyGrades()) throw new Error('이전 성적 DB가 이관되지 않았습니다. 원본과 성적 DB를 함께 보관하세요.');
+    store.validateIntegrity();
+    const saved = store.load();
+    const record = passwordRecord(source);
+    if (fileStamp(source).stamp !== item.stamp) throw new Error('검사 도중 원본이 변경되었습니다. 다른 작업을 닫고 다시 시도하세요.');
+    return { ...item, source, valid: true, title: saved.workspace.title, workspaceId: saved.workspace.id, revision: saved.revision, passwordRecord: record };
+  } finally { store.close(); }
+}
 function restoreLocalBackup(entry, destination) {
   if (!entry?.valid || !entry.source || !entry.stamp) throw new Error('복원할 백업을 다시 선택하세요.');
   if (!regularDirectory(path.dirname(entry.source)) || fileStamp(entry.source).stamp !== entry.stamp) throw new Error('선택한 백업이 변경되었습니다. 목록을 다시 열어 주세요.');
@@ -66,10 +88,11 @@ function restoreLocalBackup(entry, destination) {
     try {
       check.validateIntegrity();
       const saved = check.load();
-      if (saved.workspace.id !== entry.workspaceId || saved.revision !== entry.revision) throw new Error('복원할 저장본이 변경되었습니다.');
+      if (saved.workspace.id !== entry.workspaceId || saved.revision !== entry.revision ||
+          (Object.hasOwn(entry, 'passwordRecord') && passwordRecord(staged) !== entry.passwordRecord)) throw new Error('복원할 저장본이 변경되었습니다.');
     } finally { check.close(); }
     publishNewFile(staged, target);
     return target;
   } finally { fs.rmSync(staging, { recursive: true, force: true }); }
 }
-module.exports = { listLocalBackups, restoreLocalBackup };
+module.exports = { listLocalBackups, restoreLocalBackup, inspectLockedWorkspace };

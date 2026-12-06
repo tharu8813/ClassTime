@@ -6,7 +6,7 @@ const { WorkspaceStore, openWorkspace, updateWorkspace } = require('../core/work
 const { createDistribution, readDistribution, LIMITS } = require('../core/package-engine.cjs');
 const { writeAtomic } = require('../core/atomic-file.cjs');
 const { workspaceBackupDirectory } = require('../core/workspace-files.cjs');
-const { listLocalBackups, restoreLocalBackup } = require('../core/workspace-recovery.cjs');
+const { listLocalBackups, restoreLocalBackup, inspectLockedWorkspace } = require('../core/workspace-recovery.cjs');
 const portableBackup = require('../core/portable-workspace-backup.cjs');
 const { transferStatus } = require('../core/workspace-transfer-status.cjs');
 const { cloneWorkspace } = require('../core/workspace-clone.cjs');
@@ -246,6 +246,30 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
       return { workspace, path: target };
     } catch (error) {
       throw new Error('백업은 새 파일에 복원되었습니다. 열기는 실패했습니다: ' + error.message + '\n복원 파일: ' + target);
+    }
+  }));
+  ipcMain.handle('workspace:recover-locked', () => portableOperation(async () => {
+    const selected = await dialog.showOpenDialog({ title: '편집 잠금이 남아 있는 원본 워크스페이스', properties: ['openFile'], filters: workspaceFilter });
+    if (selected.canceled || !selected.filePaths[0]) return null;
+    const entry = inspectLockedWorkspace(selected.filePaths[0]);
+    if (entry.passwordRecord) {
+      if (!promptPassword) throw new Error('교사 비밀번호 확인 기능을 사용할 수 없습니다.');
+      const password = await promptPassword();
+      if (password === null) return null;
+      if (!await verifyPassword(entry.passwordRecord, password)) throw new Error('교사 비밀번호가 맞지 않습니다.');
+    }
+    const confirmation = await dialog.showMessageBox({ type: 'warning', message: '잠긴 원본의 새 복구 사본을 만들까요?',
+      detail: entry.title + ' · 저장본 ' + entry.revision + '\n원본과 편집 잠금은 변경하지 않습니다. 모든 PC에서 원래 파일 작업을 중단하고, 이후에는 새 사본만 사용하세요. 같은 워크스페이스의 두 파일을 동시에 편집하거나 배포하면 기록이 갈라질 수 있습니다. 읽을 수 없는 원본은 자동 백업 및 복구를 사용하세요.',
+      buttons: ['새 사본 만들기', '취소'], defaultId: 1, cancelId: 1 });
+    if (confirmation.response !== 0) return null;
+    const output = await dialog.showSaveDialog({ title: '복구할 새 파일 저장 위치', defaultPath: path.basename(entry.source, '.classworkspace') + '.recovered.classworkspace', filters: workspaceFilter });
+    if (output.canceled || !output.filePath) return null;
+    const target = restoreLocalBackup(entry, extension(output.filePath));
+    try {
+      const workspace = await openPath(target);
+      return { workspace, path: target };
+    } catch (error) {
+      throw new Error('복구 사본을 만들었습니다. 열기는 실패했습니다: ' + error.message + '\n복구 파일: ' + target);
     }
   }));
   ipcMain.handle('workspace:backup-incremental', () => portableOperation(async () => {

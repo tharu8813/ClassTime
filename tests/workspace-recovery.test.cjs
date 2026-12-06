@@ -7,7 +7,7 @@ const path = require('node:path');
 const { WorkspaceStore, openWorkspace } = require('../core/workspace-store.cjs');
 const { workspaceBackupDirectory } = require('../core/workspace-files.cjs');
 const { createWorkspace } = require('../core/workspace.cjs');
-const { listLocalBackups, restoreLocalBackup } = require('../core/workspace-recovery.cjs');
+const { listLocalBackups, restoreLocalBackup, inspectLockedWorkspace } = require('../core/workspace-recovery.cjs');
 const { registerWorkspaceHandlers } = require('../electron/workspace-ipc.cjs');
 test('원본과 최근 기록이 없어도 로컬 백업을 찾고 검증된 새 파일로 복원한다', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-local-recovery-'));
@@ -63,4 +63,35 @@ test('목록에서 읽을 수 있는 백업도 과거 이력 손상이 있으면
   const target = path.join(root, 'restored.classworkspace');
   assert.throws(() => restoreLocalBackup(entry, target), /손상/);
   assert.equal(fs.existsSync(target), false);
+});
+
+test('남은 편집 잠금을 지우지 않고 검증된 새 사본으로 원본의 최근 저장본을 복구한다', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-locked-recovery-'));
+  const source = path.join(root, 'source.classworkspace'), target = path.join(root, 'recovered.classworkspace');
+  const store = new WorkspaceStore(source, { create: true });
+  const saved = store.save(createWorkspace('잠금 복구 수업'), 0);
+  store.close();
+  const lock = source + '.ct-edit-lock';
+  assert.throws(() => inspectLockedWorkspace(source), /잠금이 없습니다/);
+  fs.writeFileSync(lock, 'abandoned');
+  const original = fs.readFileSync(source);
+  const entry = inspectLockedWorkspace(source);
+  assert.equal(entry.revision, saved.revision);
+  assert.throws(() => restoreLocalBackup(entry, source), /존재/);
+  const handlers = new Map();
+  const api = registerWorkspaceHandlers({ handle: (key, fn) => handlers.set(key, fn) }, {
+    showOpenDialog: async () => ({ canceled: false, filePaths: [source] }),
+    showMessageBox: async () => ({ response: 0 }),
+    showSaveDialog: async () => ({ canceled: false, filePath: target })
+  });
+  t.after(() => { api.close(); fs.rmSync(root, { recursive: true, force: true }); });
+  const recovered = await handlers.get('workspace:recover-locked')();
+  assert.deepEqual(recovered.workspace, saved);
+  assert.deepEqual(fs.readFileSync(source), original);
+  assert.equal(fs.readFileSync(lock, 'utf8'), 'abandoned');
+  assert.deepEqual(openWorkspace(target), saved);
+  await assert.rejects(handlers.get('workspace:recover-locked')(), /존재/);
+  api.close();
+  fs.appendFileSync(source, 'changed');
+  assert.throws(() => restoreLocalBackup(entry, path.join(root, 'other.classworkspace')), /변경/);
 });
