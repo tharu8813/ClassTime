@@ -818,3 +818,22 @@ body.aia-applied::after {
 .clio-code-note.clio-skill-flow { border-color: #2dd4bf; }
 .clio-code-note.clio-skill-question { border-color: #f59e0b; }
 .clio-code-note.clio-skill-bookmark { border-color: #84cc16; }
+
+/* Study cards and source-anchored relationship overlays. */
+.clio-relation-lines { position: fixed; z-index: 25; pointer-events: none; overflow: hidden; }
+.clio-relation-lines path { fill: none; stroke-width: 1.8px; stroke-dasharray: 5 3; }
+.clio-edge-relation { stroke: #38bdf8; }
+.clio-edge-flow { stroke: #2dd4bf; }
+.clio-focus-dim { opacity: .42; }
+.clio-code-selection.clio-skill-focus { background: #60a5fa45; }
+.clio-code-selection.clio-skill-hint { background: #fbbf2438; }
+.clio-code-selection.clio-skill-checklist { background: #34d39938; }
+.clio-study-card { border: 1px solid var(--border); padding: 9px; border-radius: 8px; display: grid; gap: 7px; }
+.clio-study-head { display: flex; justify-content: space-between; gap: 8px; }
+.clio-study-progress { color: var(--text-dim); font-size: var(--font-caption); }
+.clio-study-row { display: flex; align-items: start; gap: 7px; }
+.clio-study-row > span { flex: 1; white-space: pre-wrap; overflow-wrap: anywhere; }
+.clio-study-card button { font: inherit; color: var(--text); background: var(--bg-raised); border: 1px solid var(--border); border-radius: 5px; padding: 4px 7px; cursor: pointer; }
+.clio-study-card button:disabled { opacity: .55; cursor: default; }
+.clio-study-card input { flex: none; }
+.clio-study-status { color: var(--text-dim); font-size: var(--font-caption); }

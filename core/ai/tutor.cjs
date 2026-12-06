@@ -1,6 +1,7 @@
 'use strict';
 
 const guard = require('./tutor-guard.cjs');
+const { randomUUID } = require('node:crypto');
 const { runModel } = require('./request.cjs');
 const { isQuiz } = require('../quiz.cjs');
 const { parseToolMentions, ANNOTATION_TOOLS } = require('./tutor-tools.cjs');
@@ -142,19 +143,22 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
       if (!allowedTools.includes(tool.id) || !skills.has(STUDENT[tool.id])) continue;
       const group = rawAnnotations.filter(entry => entry?.kind === tool.id);
       const seen = new Set();
+      const study = ['hint', 'checklist'].includes(tool.id);
       const validated = group.map(entry => {
         const focus = guard.codeFocus(entry, visibleFiles, true);
         const note = typeof entry.note === 'string' ? entry.note.trim() : '';
         if (!focus || !note || note.length > 450 || guard.checkReply(note, item) ||
             (tool.id === 'question' && !/[?？]$/.test(note))) return null;
         const key = JSON.stringify([focus.file, focus.startLine, focus.startColumn, focus.endLine, focus.endColumn]);
-        if (seen.has(key)) return null;
+        if (!study && seen.has(key)) return null;
         seen.add(key);
         return { ...focus, note };
       });
       const numbered = ['relation', 'flow'].includes(tool.id);
-      if (validated.length < (numbered ? 2 : 1) || validated.some(focus => !focus)) continue;
-      validated.forEach((focus, index) => annotations.push({ ...focus, kind: tool.id,
+      const max = { focus: 1, hint: 4, checklist: 6 }[tool.id] ?? 8;
+      if (validated.length < (numbered || study ? 2 : 1) || validated.length > max || validated.some(focus => !focus)) continue;
+      const groupId = randomUUID();
+      validated.forEach((focus, index) => annotations.push({ ...focus, kind: tool.id, groupId, order: index,
         note: numbered ? `${index + 1}. ${focus.note}` : focus.note }));
     }
     highlights.push(...annotations);

@@ -30,6 +30,9 @@ const CATALOG = Object.freeze([
   {"id":"code-flow","role":"student","description":"개념적 실행 순서를 번호와 설명으로 표시합니다."},
   {"id":"code-question","role":"student","description":"생각해 볼 질문을 코드에 붙입니다."},
   {"id":"code-bookmark","role":"student","description":"복습할 코드 위치를 저장합니다."},
+  {"id":"code-focus","role":"student","description":"관련 코드만 강조하고 나머지를 흐리게 표시합니다."},
+  {"id":"code-hint","role":"student","description":"코드에 연결된 힌트를 한 단계씩 확인합니다."},
+  {"id":"code-checklist","role":"student","description":"코드 위치와 연결된 자기 점검 목록을 만듭니다."},
   {
     "id": "workspace-management",
     "role": "teacher",

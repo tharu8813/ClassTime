@@ -23,8 +23,55 @@ const readPosition = () => {
   }
 };
 
+// Plain text only: all items were independently reviewed by the trusted tutor.
+export function createTutorStudyCard(kind, items, visit) {
+  const card = el('section', 'clio-study-card');
+  const head = el('div', 'clio-study-head');
+  const count = el('span', 'clio-study-progress');
+  const list = el('div');
+  const status = el('div', 'clio-study-status');
+  status.setAttribute('role', 'status');
+  const hint = kind === 'hint';
+  head.append(el('strong', '', hint ? '단계별 힌트' : '학습 체크리스트'), count);
+  card.append(head, list, status);
+  let shown = 0, working = false, checked = 0;
+  const update = () => { count.textContent = `${hint ? shown : checked}/${items.length}`; };
+  function row(focus, index) {
+    const node = el('div', 'clio-study-row');
+    if (!hint) {
+      const check = el('input'); check.type = 'checkbox'; check.setAttribute('aria-label', focus.note);
+      check.addEventListener('change', () => { checked += check.checked ? 1 : -1; update(); });
+      node.append(check);
+    }
+    const locate = el('button', '', '코드 보기'); locate.type = 'button';
+    locate.addEventListener('click', async () => {
+      if (working) return;
+      working = true; locate.disabled = true;
+      try { status.textContent = await visit(focus) ? '' : '현재 코드 위치를 표시할 수 없어요.'; }
+      catch { status.textContent = '코드 위치를 표시하지 못했어요.'; }
+      finally { working = false; locate.disabled = false; }
+    });
+    node.append(el('span', '', hint ? `${index + 1}. ${focus.note}` : focus.note), locate);
+    list.append(node);
+  }
+  if (hint) {
+    const next = el('button', '', '첫 번째 힌트 보기'); next.type = 'button';
+    next.addEventListener('click', async () => {
+      if (working || shown >= items.length) return;
+      const focus = items[shown]; row(focus, shown++); update();
+      next.textContent = shown < items.length ? '다음 힌트 보기' : '모든 힌트를 확인했습니다';
+      working = true; next.disabled = true;
+      try { status.textContent = await visit(focus) ? '' : '현재 코드 위치를 표시할 수 없어요.'; }
+      catch { status.textContent = '코드 위치를 표시하지 못했어요.'; }
+      finally { working = false; next.disabled = shown >= items.length; }
+    });
+    card.append(next);
+  } else items.forEach(row);
+  update(); return card;
+}
+
 export function createAiTutor({ preview = false, beforeOpen = async () => {}, beforeAsk = async () => {},
-  getActiveFile = () => undefined, onFocusCode = () => false, onApplyComment = async () => null, beginCodeActions = () => null } = {}) {
+  getActiveFile = () => undefined, onClearFocus = () => {}, onFocusCode = () => false, onApplyComment = async () => null, beginCodeActions = () => null } = {}) {
   let context = null, visible = false, busy = false, preparing = false, switchingChat = false, pendingText = '', status = null, generation = 0;
   let activeRequestId = null, activeTurn = null, requestSequence = 0, stopping = false;
   const problemDrafts = createAiProblemDrafts();
@@ -489,7 +536,9 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     const comments = (answer.comments || []).map(comment => ({ ...comment, location: { ...comment.location } }))
       .sort((a, b) => b.location.startLine - a.location.startLine);
     if (!comments.length && !highlights.length) return;
-    const work = createWorkLog(body, comments.length + highlights.length);
+    const isStudy = focus => ['hint', 'checklist'].includes(focus.kind);
+    const direct = highlights.filter(focus => !isStudy(focus));
+    const work = comments.length + direct.length ? createWorkLog(body, comments.length + direct.length) : null;
     let added = 0;
     for (const [index, comment] of comments.entries()) {
       const step = work.step(`${lineLabel({ file: comment.location.file, startLine: comment.location.startLine })}에 설명 주석 쓰기`);
@@ -516,7 +565,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     }
     const shown = [];
     let highlighted = 0;
-    for (const focus of highlights) {
+    for (const focus of direct) {
       if (version !== generation) return;
       const skill = ANNOTATION_TOOLS.find(tool => tool.id === focus.kind);
       const step = work.step(`${lineLabel(focus)} ${skill?.label || (focus.note ? '강조하고 메모 남기기' : '강조하기')}`);
@@ -528,6 +577,12 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
         show.disabled = true;
       });
       shown.push(show);
+      if (focus.kind === 'focus') {
+        const exit = el('button', 'aia-tutor-example clio-exit-focus', '코드 집중 해제');
+        exit.type = 'button';
+        exit.addEventListener('click', () => { if (version === generation) onClearFocus(focus.groupId); exit.disabled = true; });
+        shown.push(exit);
+      }
       try {
         const result = await onFocusCode(focus, false, cursorOrigin, batch);
         if (version !== generation) return;
@@ -537,9 +592,27 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     }
     const summary = [];
     if (comments.length) summary.push(added === comments.length ? `설명 주석 ${added}개를 추가했어요.` : `설명 주석 ${comments.length}개 중 ${added}개를 추가했어요.`);
-    if (highlights.length) summary.push(highlighted === highlights.length ? `코드 ${highlighted}곳을 표시했어요.` : `코드 ${highlights.length}곳 중 ${highlighted}곳을 표시했어요.`);
-    work.finish(summary.join(' '), added + highlighted === comments.length + highlights.length);
+    if (direct.length) summary.push(highlighted === direct.length ? `코드 ${highlighted}곳을 표시했어요.` : `코드 ${direct.length}곳 중 ${highlighted}곳을 표시했어요.`);
+    work?.finish(summary.join(' '), added + highlighted === comments.length + direct.length);
     body.append(...shown);
+    for (const kind of ['hint', 'checklist']) {
+      const items = highlights.filter(focus => focus.kind === kind).sort((a, b) => a.order - b.order);
+      if (!items.length) continue;
+      body.append(createTutorStudyCard(kind, items, async focus => {
+        if (version !== generation || !body.isConnected || busy || preparing || switchingChat) return false;
+        const pending = codeAction;
+        const run = async () => {
+          await pending;
+          if (version !== generation || !body.isConnected || busy || preparing || switchingChat) return false;
+          const nextBatch = beginCodeActions(cursorOrigin);
+          try { return (await onFocusCode(focus, false, cursorOrigin, nextBatch)) !== false; }
+          finally { await nextBatch?.finish(); }
+        };
+        const next = run();
+        codeAction = next.catch(showError);
+        return next;
+      }));
+    }
     scroll();
   }
 

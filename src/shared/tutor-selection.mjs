@@ -14,6 +14,43 @@ function trackTutorSelection(editor, monaco, entry) {
     editorSelections.set(editor, state);
   }
   state.entries.add(entry);
+  function paintExtras() {
+    const model = editor.getModel?.() ?? entry.model;
+    const active = [...state.entries].filter(item => item.model === model && item.span());
+    const connected = active.filter(item => item.groupId && ['relation', 'flow'].includes(item.kind));
+    if (!connected.length || !document.createElementNS) { state.lines?.remove(); state.lines = null; return; }
+    const box = editor.getDomNode()?.getBoundingClientRect();
+    if (!box || !box.width || !box.height) { state.lines?.remove(); state.lines = null; return; }
+    const groups = new Map();
+    for (const item of connected) {
+      const list = groups.get(item.groupId) || []; list.push(item); groups.set(item.groupId, list);
+    }
+    const edges = [];
+    const point = item => {
+      const p = editor.getScrolledVisiblePosition(model.getPositionAt(item.range().start));
+      if (!p || p.top < 0 || p.top + p.height > box.height || p.left < 0 || p.left >= box.width) return null;
+      return { x: p.left, y: p.top + p.height / 2 };
+    };
+    for (const list of groups.values()) {
+      list.sort((a, b) => a.order - b.order);
+      for (let i = 1; i < list.length; i++) {
+        if (list[i].order !== list[i-1].order + 1) continue;
+        const a = point(list[i-1]), b = point(list[i]);
+        if (a && b) edges.push({ a, b, kind: list[i].kind });
+      }
+    }
+    if (!edges.length) { state.lines?.remove(); state.lines = null; return; }
+    const ns = 'http://www.w3.org/2000/svg';
+    if (!state.lines) { state.lines = document.createElementNS(ns, 'svg'); state.lines.setAttribute('class', 'clio-relation-lines'); state.lines.setAttribute('aria-hidden', 'true'); document.body.append(state.lines); }
+    Object.assign(state.lines.style, { left: box.left + 'px', top: box.top + 'px', width: box.width + 'px', height: box.height + 'px' });
+    state.lines.setAttribute('viewBox', `0 0 ${box.width} ${box.height}`);
+    state.lines.replaceChildren(...edges.map(({ a, b, kind }) => {
+      const path = document.createElementNS(ns, 'path');
+      const x = Math.min(box.width - 8, Math.max(a.x, b.x) + 22);
+      path.setAttribute('d', `M ${a.x} ${a.y} C ${x} ${a.y}, ${x} ${b.y}, ${b.x} ${b.y}`);
+      path.setAttribute('class', 'clio-edge-' + kind); return path;
+    }));
+  }
   function paint() {
     const model = editor.getModel?.() ?? entry.model;
     const spans = [...state.entries].filter(item => item.model === model).map(item => item.span()).filter(Boolean)
@@ -26,20 +63,30 @@ function trackTutorSelection(editor, monaco, entry) {
         if (span.style.includes('is-landed')) previous.style = span.style;
       } else merged.push(span);
     }
-    if (!merged.length) { state.decoration.clear(); return; }
-    state.decoration.set(merged.map(({ start, end, style }) => ({
+    if (!merged.length) { state.decoration.clear(); paintExtras(); return; }
+    const decorations = merged.map(({ start, end, style }) => ({
       range: monaco.Range.fromPositions(model.getPositionAt(start), model.getPositionAt(end)),
       options: { className: style, stickiness: monaco.editor.TrackedRangeStickiness?.NeverGrowsWhenTypingAtEdges }
-    })));
+    }));
+    const focused = [...state.entries].filter(item => item.model === model && item.kind === 'focus' && item.span()).at(-1);
+    if (focused && model.getLineCount && model.getLineMaxColumn) {
+      const start = model.getPositionAt(focused.range().start).lineNumber;
+      const end = model.getPositionAt(focused.range().end).lineNumber;
+      for (const [first, last] of [[1, start - 1], [end + 1, model.getLineCount()]]) {
+        if (first <= last) decorations.push({ range: new monaco.Range(first, 1, last, model.getLineMaxColumn(last)), options: { inlineClassName: 'clio-focus-dim' } });
+      }
+    }
+    state.decoration.set(decorations);
+    paintExtras();
   }
   function duplicates() {
     const range = entry.range();
     return [...state.entries].filter(item => {
       const other = item.range();
-      return item.model === entry.model && other.start === range.start && other.end === range.end;
+      return item.model === entry.model && item.kind === entry.kind && item.groupId === entry.groupId && other.start === range.start && other.end === range.end;
     });
   }
-  return { paint, isPrimary: () => duplicates()[0] === entry,
+  return { paint, paintExtras, isPrimary: () => duplicates()[0] === entry,
     dismiss() { for (const item of duplicates()) item.dismiss(); }, remove() {
     state.entries.delete(entry);
     paint();
@@ -180,7 +227,7 @@ export function createTutorWorkBatch(getOrigin) {
 }
 
 export function showTutorSelection(editor, monaco, model, range, getOrigin, initialPoint = null, note = '', onClose = () => {}, onFinish = () => {}, {
-  restore = false, batch, kind, noteOffset, noteSize, onRangeChange = () => {}, onNoteMove = () => {}, onNoteResize = () => {}, onNoteClose = () => {}
+  restore = false, batch, kind, groupId, order, noteOffset, noteSize, onRangeChange = () => {}, onNoteMove = () => {}, onNoteResize = () => {}, onNoteClose = () => {}
 } = {}) {
   let start = model.getOffsetAt(range.getStartPosition());
   let end = model.getOffsetAt(range.getEndPosition());
@@ -190,7 +237,7 @@ export function showTutorSelection(editor, monaco, model, range, getOrigin, init
   const baseStyle = 'clio-code-selection' + (skill ? ` clio-skill-${skill.id}` : '');
   let phase = 'approach', selectedTo = -1, cleared = false, selectionStyle = baseStyle;
   const selection = trackTutorSelection(editor, monaco, {
-    model, range: () => ({ start, end }), dismiss: dispose,
+    model, kind, groupId, order, range: () => ({ start, end }), dismiss: dispose,
     span: () => selectedTo > start ? { start, end: selectedTo, style: selectionStyle } : null
   });
   let returnTimer, landTimer, popup;
@@ -358,6 +405,7 @@ export function showTutorSelection(editor, monaco, model, range, getOrigin, init
     followEnd();
     placeClose();
     popup?.update();
+    selection.paintExtras();
   }
   const scrolled = editor.onDidScrollChange(updateOverlay);
   const layout = editor.onDidLayoutChange(updateOverlay);
@@ -366,6 +414,7 @@ export function showTutorSelection(editor, monaco, model, range, getOrigin, init
     close.hidden = true;
     if (active()) selection.paint();
     else if (phase === 'approach' || phase === 'dragging') finishDrag();
+    else selection.paint();
     updateOverlay();
   });
 

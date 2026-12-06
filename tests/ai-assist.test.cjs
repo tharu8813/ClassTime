@@ -830,3 +830,16 @@ test('student relationship annotations are reviewed atomically and cannot write 
   assert.equal((await tutorAsk(denied.service, { item, history: [], question: '@연결 변수 관계' })).highlights, undefined);
   assert.equal(denied.reviews.length, 3);
 });
+
+test('progressive hints and checklist support repeated source anchors and independent review', async () => {
+  const file = 'Main.java', item = { problem: codeProblem, files: [{path:file,content:'int count = 0;'}] };
+  for (const [token, kind] of [['@힌트','hint'], ['@체크리스트','checklist']]) {
+    const annotations = ['변수의 역할 확인', '초기값이 사용되는 위치 확인'].map(note => ({kind,file,startLine:1,endLine:1,text:'count',note}));
+    const {service,reviews} = scriptedService([{json:{reply:'차례대로 살펴보세요.',annotations}}]);
+    const result = await tutorAsk(service,{item,history:[],question:token+' 변수 이해'});
+    assert.equal(result.highlights.length,2);
+    assert.equal(result.highlights[0].groupId,result.highlights[1].groupId);
+    assert.deepEqual(result.highlights.map(x=>x.order),[0,1]);
+    assert.match(reviews[0].request.messages[0].content,/초기값이 사용되는 위치 확인/);
+  }
+});

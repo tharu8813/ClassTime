@@ -36,7 +36,10 @@ const ANNOTATION_TOOLS = Object.freeze([
     "label": "코드 북마크",
     "hint": "복습할 코드 위치를 저장합니다.",
     "category": "학습"
-  }
+  },
+  {"id":"focus","token":"@집중","label":"코드 집중","hint":"관련 코드만 강조하고 나머지를 흐리게 표시합니다.","category":"코드 분석"},
+  {"id":"hint","token":"@힌트","label":"단계별 힌트","hint":"코드에 연결된 힌트를 한 단계씩 확인합니다.","category":"학습"},
+  {"id":"checklist","token":"@체크리스트","label":"학습 체크리스트","hint":"코드 위치와 연결된 자기 점검 목록을 만듭니다.","category":"학습"}
 ].map(Object.freeze));
 const TOOL_MENTIONS = Object.freeze([
   Object.freeze({ id: 'comment', token: '@주석', hint: '편집 가능한 코드에 설명 주석을 추가합니다.' }),
@@ -50,7 +53,7 @@ tokens.set('@메모', 'note');
 
 function parseToolMentions(text) {
   const found = new Set();
-  for (const match of String(text ?? '').matchAll(/(?:^|\s)(@하이라이트\+메모|@하이라이트|@주석|@메모|@진단|@연결|@흐름|@질문|@북마크)(?=$|[\s.,!?;:])/gu)) {
+  for (const match of String(text ?? '').matchAll(/(?:^|\s)(@하이라이트\+메모|@하이라이트|@주석|@메모|@진단|@연결|@흐름|@질문|@북마크|@집중|@힌트|@체크리스트)(?=$|[\s.,!?;:])/gu)) {
     found.add(tokens.get(match[1]));
   }
   return [...found];
