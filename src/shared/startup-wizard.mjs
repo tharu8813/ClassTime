@@ -69,7 +69,7 @@ export function openStartupWizard(role, { firstRun = false } = {}) {
   body.append(title, content, error);
   const footer = el('footer', 'startup-wizard-footer');
   const navigation = el('div', 'startup-wizard-navigation');
-  let step = 0, saving = false;
+  let step = 0, saving = false, closed = false, stepGeneration = 0;
 
   const leave = action(firstRun ? '건너뛰기' : '닫기', () => firstRun ? finish(false) : dialog.close(), 'button subtle');
   leave.title = firstRun ? '변경한 설정을 저장하지 않고 시작합니다. 앱 설정에서 다시 열 수 있습니다.' : '변경한 설정을 저장하지 않고 닫습니다.';
@@ -133,6 +133,7 @@ export function openStartupWizard(role, { firstRun = false } = {}) {
   function goTo(index) {
     if (saving || index < 0 || index >= steps.length) return;
     step = index;
+    const generation = ++stepGeneration;
     clear(content);
     error.textContent = '';
     for (const [i, item] of steps.entries()) {
@@ -153,18 +154,38 @@ export function openStartupWizard(role, { firstRun = false } = {}) {
     } else if (step === 2) {
       title.textContent = '코드 실행 준비';
       const status = el('p', 'small-muted'); status.setAttribute('role', 'status');
-      status.textContent = '이 PC의 실행 환경을 확인하고 있습니다…';
       const list = el('ul', 'startup-runtime-list');
-      content.append(el('p', '', role === 'student' ? '선생님이 내준 문제에 필요한 언어만 준비하면 됩니다. 모든 언어를 설치할 필요는 없습니다.' : '수업에 사용할 언어를 먼저 준비하세요. 학생 PC에는 실행 환경 팩을 전달할 수도 있습니다.'), status, list,
+      const retry = action('실행 환경 다시 확인', () => inspectRuntime(true), 'button subtle compact', 'refresh');
+      retry.hidden = true;
+      const check = el('div', 'startup-runtime-check');
+      check.append(status, list, retry);
+      content.append(el('p', '', role === 'student' ? '선생님이 내준 문제에 필요한 언어만 준비하면 됩니다. 모든 언어를 설치할 필요는 없습니다.' : '수업에 사용할 언어를 먼저 준비하세요. 학생 PC에는 실행 환경 팩을 전달할 수도 있습니다.'), check,
         el('p', 'small-muted', '온라인: 앱 설정 → 실행 환경에서 공식 배포본을 내려받거나 이 PC의 기존 도구를 가져옵니다.'),
         el('p', 'small-muted', '오프라인: 선생님 또는 관리자에게 받은 .ctpack 파일을 앱 설정 → 실행 환경 → 팩에서 설치에서 엽니다.'),
         el('p', 'small-muted', '지금 설치하지 않아도 시작할 수 있습니다. 필요한 도구는 나중에 준비하세요.'));
-      Promise.resolve().then(() => api.invoke('toolchain:overview', { refresh: false })).then(result => {
-        if (!Array.isArray(result?.languages)) throw new Error('실행 환경 정보 없음');
-        const ready = result.languages.filter(info => info.active && !info.busy).length;
-        status.textContent = `현재 사용 가능한 환경: ${ready}/${result.languages.length}`;
-        for (const language of result.languages) list.append(el('li', '', `${language.label}: ${language.busy ? '작업 중' : language.active ? `사용 가능 (${language.active.version})` : '준비 필요'}`));
-      }).catch(() => { status.textContent = '실행 환경 상태를 확인하지 못했습니다. 시작 후 앱 설정에서 다시 확인할 수 있습니다.'; });
+      let inspecting = false;
+      const current = () => !closed && generation === stepGeneration;
+      async function inspectRuntime(refresh = false) {
+        if (inspecting || !current()) return;
+        inspecting = true;
+        retry.hidden = true; retry.disabled = true;
+        list.hidden = true; clear(list);
+        status.textContent = '이 PC의 실행 환경을 확인하고 있습니다…';
+        try {
+          const result = await api.invoke('toolchain:overview', { refresh });
+          if (!current()) return;
+          if (!Array.isArray(result?.languages) || !result.languages.length) throw new Error('실행 환경 정보 없음');
+          const ready = result.languages.filter(info => info.active && !info.busy).length;
+          status.textContent = `현재 사용 가능한 환경: ${ready}/${result.languages.length}`;
+          for (const language of result.languages) list.append(el('li', '', `${language.label}: ${language.busy ? '작업 중' : language.active ? `사용 가능 (${language.active.version})` : '준비 필요'}`));
+          list.hidden = false;
+        } catch {
+          if (!current()) return;
+          status.textContent = '실행 환경 상태를 확인하지 못했습니다. 다시 확인하거나 설치 없이 계속할 수 있습니다.';
+          retry.hidden = false;
+        } finally { inspecting = false; if (current()) retry.disabled = false; }
+      }
+      inspectRuntime();
     } else {
       title.textContent = role === 'student' ? '수업을 열고 실습하기' : '수업을 만들고 채점하기';
       const instructions = el('ol', 'startup-wizard-instructions');
@@ -204,6 +225,7 @@ export function openStartupWizard(role, { firstRun = false } = {}) {
     dialog.addEventListener('keydown', event => event.stopPropagation());
     dialog.addEventListener('cancel', event => { if (saving) event.preventDefault(); });
     dialog.addEventListener('close', () => {
+      closed = true;
       removeDialog(dialog, previous);
       resolve();
     }, { once: true });

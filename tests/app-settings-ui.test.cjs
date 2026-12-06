@@ -162,9 +162,15 @@ test('앱 설정은 입력 검증·실시간 변경 통지·프로필별 초기�
   dialog = openAppSettings(); dialog.dispatchEvent(new Event('cancel', { cancelable: true })); assert.equal(dialog.isConnected, false);
   // Unsaved edits ask before closing; declining keeps the dialog open.
   confirm = false; dialog = openAppSettings(); const size = input(dialog, '글꼴 크기'); size.value = '18'; size.dispatchEvent(new Event('input'));
+  const confirmationsBefore = requests.filter(request => request.channel === 'window:confirm').length;
   dialog.dispatchEvent(new Event('cancel', { cancelable: true })); assert.equal(dialog.isConnected, true);
+  dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+  await tick();
+  assert.equal(requests.filter(request => request.channel === 'window:confirm').length, confirmationsBefore + 1, '확인 응답 전 반복 요청은 한 번만 전달한다');
+  assert.equal(dialog.isConnected, true, '폐기 거절 후에도 설정 창을 유지한다');
   assert.ok(dialog.find(node => node.textContent === '저장하지 않은 변경 사항이 있습니다.'));
   confirm = true; dialog.dispatchEvent(new Event('cancel', { cancelable: true })); await tick(); assert.equal(dialog.isConnected, false); assert.equal(readIdeSettings().fontSize, 14);
+  assert.equal(requests.filter(request => request.channel === 'window:confirm').length, confirmationsBefore + 2, '확인 거절 후에는 새로 확인할 수 있다');
 });
 
 test('설정 검색은 한글·영문 복수 키워드와 빈 입력을 처리한다', async () => {
@@ -179,13 +185,17 @@ test('첫 실행 마법사는 오프라인·미설치 환경에서 설치를 강
   const previous = { window: global.window, document: global.document, localStorage: global.localStorage, classtimeSettingsScope: global.classtimeSettingsScope };
   t.after(() => Object.assign(global, previous));
   const store = new Map(), calls = [];
+  let failOverview = true;
   const body = new Element('body');
   global.document = { createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag), body, documentElement: new Element('html'), activeElement: null, getElementById: () => body };
   global.window = new EventTarget();
   global.window.classTime = { invoke: async (channel, payload) => {
     calls.push({ channel, payload });
     if (channel === 'settings:wizard-needed') return true;
-    if (channel === 'toolchain:overview') return { languages: [{ label: 'Java', active: null, busy: false }, { label: 'Python', active: null, busy: false }] };
+    if (channel === 'toolchain:overview') {
+      if (failOverview) throw new Error('실행 환경 조회 실패');
+      return { languages: [{ label: 'Java', active: null, busy: false }, { label: 'Python', active: null, busy: false }] };
+    }
     if (channel === 'settings:wizard-complete') return true;
     throw new Error(channel);
   } };
@@ -201,7 +211,11 @@ test('첫 실행 마법사는 오프라인·미설치 환경에서 설치를 강
   const field = dialog.find(node => node.tag === 'label' && node.children.some(child => child.textContent === '화면 글자 크기'));
   field.children[1].value = 'large'; field.children[1].dispatchEvent(new Event('change'));
   await click(dialog, '다음');
+  assert.ok(dialog.find(node => node.textContent.includes('실행 환경 상태를 확인하지 못했습니다.')));
+  failOverview = false;
+  await click(dialog, '실행 환경 다시 확인');
   assert.ok(dialog.find(node => node.textContent === '현재 사용 가능한 환경: 0/2'));
+  assert.equal(dialog.find(node => node.textContent === '실행 환경 다시 확인').hidden, true);
   assert.ok(dialog.find(node => node.textContent === 'Java: 준비 필요'));
   assert.ok(dialog.find(node => node.textContent.includes('.ctpack')));
   await click(dialog, '다음');
