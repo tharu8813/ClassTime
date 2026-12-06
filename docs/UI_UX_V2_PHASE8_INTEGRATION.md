@@ -274,3 +274,5 @@ Phase 1 palette tooltip opt-out과 Phase 4의 commandRevision, stale click, 지�
 기존 snapshot workflow를 이번 실행에 한해 Windows 단일 runner로 갱신. 변경 파일 및 cross-phase 테스트(Windows 직렬), 기존 Phase 7 gradebook Electron 테스트 포함, build:ui, Phase 1 기존 shared Electron smoke, 실제 Student/Editor fresh-profile capture 및 evidence artifact. 새 스모크 중복 구현 대신 기존 capture 사용; UI loaded + saved marker, renderer error/crash 및 page load error를 실패로 간주. Capture는 최초 프레임 증거이지 화면 육안 판정/OS DPI 검증/성능 측정 아님. 기존 제품 main/debug/보안/테스트 정책 변경 없음. Windows runner 테스트 완료 상태는 별도 기록.
 
 실제 source checkout은 임시 스냅샷만, 다른 PR 및 main 병합/수정 없음. 스크립트 구문 파싱 완료, 실제 CI 결과 미확정.
+
+Windows snapshot 실행 [47656744567](https://github.com/tharu8813/ClassTime/actions/runs/47656744567), job 146104824940. 조회 시점 snapshot-windows in_progress/pending. 완료 step: Set up job=success, Run actions/checkout@v4=success, Run actions/setup-node@v4=success, Set snapshot directory=success, Fetch exact commits=success. Phase 7의 72b4d03 개별 CI 47656000335는 후속 조회에서 cancelled이며 PASS 아님. 이 시점 Windows 결과/PNG/실기 승인 없음. 문서 갱신은 CI 재실행을 트리거하지 않는다.
