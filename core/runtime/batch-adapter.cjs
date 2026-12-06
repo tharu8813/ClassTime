@@ -2,7 +2,7 @@
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { consolePassed, scoreTests } = require('./grading-rules.cjs');
+const { consolePassed, scoreTests, canceledDetail } = require('./grading-rules.cjs');
 const { DEFAULT_SETTINGS } = require('../workspace.cjs');
 const { createBuildCache } = require('./build-cache.cjs');
 const { prepareHarness, runHarness } = require('./batch-test-harness.cjs');
@@ -48,7 +48,7 @@ async function judgeBatch(options, batch) {
     const { build, runtime, settings } = context, details = [];
     for (const test of tests) {
       let result, stage = 'run';
-      if (signal?.aborted) result = { canceled: true, passed: false };
+      if (signal?.aborted) { details.push(canceledDetail(test)); continue; }
       else if (!build.ok) {
         stage = 'compile';
         result = { passed: false, stderr: build.output, ...(build.infrastructure ? { error: build.output } : {}) };
