@@ -97,3 +97,32 @@ test('새 학생 등록 후 자동 백업을 생성한다', async t => {
   }
   assert.equal(found, true);
 });
+
+test('일괄 재채점은 부분 오류에도 계속 처리하고 마지막 검증 이력을 백업한다', async t => {
+  const app = await setup(t);
+  const store = new WorkspaceStore(app.filename);
+  const workspaceId = store.load().workspace.id; store.close();
+  const book = new Gradebook(app.filename, { shared: true });
+  try {
+    const original = book.submission('submission');
+    for (let i = 0; i < 12; i++) book.add({ session: original.session, manifest: { ...original.manifest, id: 'batch-' + i, contentHash: 'hash-' + i } }, workspaceId);
+  } finally { book.close(); }
+  const ids = ['missing', ...Array.from({ length: 12 }, (_, i) => 'batch-' + i)];
+  const pending = app.invoke('teacher:regrade-batch', { ids, workspaceId });
+  await assert.rejects(app.invoke('teacher:submission-delete', { id: 'submission' }), /재채점이 끝난/);
+  const result = await pending;
+  assert.equal(result.remaining, 0); assert.equal(result.warning, null);
+  assert.equal(result.results.length, 13); assert.match(result.results[0].error, /제출 기록/);
+  assert.ok(result.results.slice(1).every(entry => !entry.error));
+  const dir = workspaceBackupDirectory(app.filename, app.userData);
+  const backups = (await fs.readdir(dir)).filter(name => name.startsWith('auto-'));
+  assert.equal(backups.length, 3, '배치 전, 10건 완료, 마지막 2건 완료 후 백업');
+  let found = false;
+  for (const name of backups) {
+    const copy = new Gradebook(path.join(dir, name), { shared: true });
+    try { if (ids.slice(1).every(id => copy.history(id).length === 1)) found = true; } finally { copy.close(); }
+  }
+  assert.equal(found, true);
+  await assert.rejects(app.invoke('teacher:regrade-batch', { ids: ['batch-0', 'batch-0'], workspaceId }), /중복/);
+  await assert.rejects(app.invoke('teacher:regrade-batch', { ids: ['batch-0'], workspaceId: 'other' }), /바뀌었습니다/);
+});

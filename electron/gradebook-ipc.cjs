@@ -195,6 +195,44 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
       return warning ? { ...result, warning } : result;
     }).finally(() => { processing--; }); return queue;
   });
+  ipcMain.handle('teacher:regrade-batch', async (event, payload) => {
+    const filename = workspaceApi.getFilename(), ids = payload?.ids;
+    if (!Array.isArray(ids) || !ids.length || ids.length > 300 ||
+        ids.some(id => typeof id !== 'string' || !id || id.length > 200) || new Set(ids).size !== ids.length) {
+      throw new Error('재채점할 제출을 중복 없이 1~300개 선택하세요.');
+    }
+    if (typeof payload.workspaceId !== 'string' || !payload.workspaceId) throw new Error('워크스페이스를 다시 선택하세요.');
+    processing++;
+    queue = queue.catch(() => {}).then(async () => {
+      workspaceApi.assertOwned?.(filename);
+      if (openWorkspace(filename).workspace.id !== payload.workspaceId) throw new Error('워크스페이스가 바뀌었습니다.');
+      protect(filename, false, true);
+      const results = [];
+      let dirty = 0, lastCheckpoint = Date.now(), warning = null;
+      const saveCheckpoint = () => {
+        if (!dirty) return;
+        warning = checkpoint(filename);
+        // Failed backups remain dirty and are retried at the next interval/end.
+        if (!warning) dirty = 0;
+        lastCheckpoint = Date.now();
+      };
+      try {
+        for (const id of ids) {
+          if (event?.sender?.isDestroyed?.() || workspaceApi.getFilename() !== filename) break;
+          try {
+            const result = await verify(filename, id, payload.currentCriteria === true, payload.revision);
+            results.push({ id, status: result.status }); dirty++;
+          } catch (error) { results.push({ id, error: error.message }); }
+          if ((dirty >= 10 && !warning) || (dirty && Date.now() - lastCheckpoint >= 60_000)) saveCheckpoint();
+          if (event?.sender && !event.sender.isDestroyed?.()) {
+            try { event.sender.send('teacher:verification', { completed: results.length, total: ids.length }); } catch {}
+          }
+        }
+      } finally { saveCheckpoint(); }
+      return { results, remaining: ids.length - results.length, warning };
+    }).finally(() => { processing--; });
+    return queue;
+  });
   async function remove(kind, payload) {
     if (deleting) throw new Error('삭제 확인이 진행 중입니다.');
     deleting = true;

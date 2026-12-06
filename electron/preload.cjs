@@ -18,7 +18,7 @@ const allow = new Set([
   'student:import', 'student:save', 'student:run', 'student:check', 'student:stop', 'student:submit', 'student:restore', 'student:history', 'student:undo-restore',
   'student:source-file', 'student:reopen-problem', 'student:resolve-conflict', 'student:timeline', 'student:timeline-record',
   'student:import-legacy-progress',
-  'teacher:gradebook', 'teacher:import-results', 'teacher:submission-detail', 'teacher:submission-export', 'teacher:open-review', 'teacher:student-save', 'teacher:student-key-reset', 'teacher:verification-history', 'teacher:regrade', 'teacher:compare',
+  'teacher:gradebook', 'teacher:import-results', 'teacher:submission-detail', 'teacher:submission-export', 'teacher:open-review', 'teacher:student-save', 'teacher:student-key-reset', 'teacher:verification-history', 'teacher:regrade', 'teacher:regrade-batch', 'teacher:compare',
   'teacher:student-delete', 'teacher:submission-delete', 'teacher:export-csv', 'teacher:student-file',
   'progress:load', 'progress:save', 'toolchains:status', 'code:run', 'code:grade', 'result:save',
   'java:lsp:open', 'java:lsp:complete', 'java:lsp:definition', 'java:lsp:close', 'java:lsp:status',

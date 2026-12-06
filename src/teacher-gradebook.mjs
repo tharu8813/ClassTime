@@ -438,13 +438,27 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
     const ids = [...selected], currentCriteria = criteria.value === 'current', revision = data.workspace.revision;
     try {
       if (!await confirmAction(`선택한 제출 ${ids.length}건을 재채점할까요?`, '일괄 재채점', { detail: currentCriteria ? `현재 워크스페이스 v${revision}의 문제와 테스트를 적용합니다. 공식 점수가 변경될 수 있습니다.` : '각 제출의 배포 당시 채점 기준을 사용합니다.', warning: currentCriteria })) return;
-      let completed = 0, unavailable = 0; const failures = [];
-      for (const id of ids) {
-        if (!root.isConnected) return;
-        try { const result = await api.invoke('teacher:regrade', { id, workspaceId: data.workspace.id, ...(currentCriteria ? { currentCriteria: true, revision } : {}) }); if (result?.status !== 'verified') unavailable++; if (result?.warning) toast(result.warning, 'warning'); } catch (error) { const record = recordById.get(id); failures.push(`${record?.profile.name || id} · 제출 ${record?.sequence ?? ''}: ${error.message || error}`); }
-        selectionLabel.textContent = `재채점 ${++completed}/${ids.length}건 처리`;
-      }
-      if (root.isConnected) { toast(`재채점 완료 ${ids.length - failures.length - unavailable}건 · 검증 불가 ${unavailable}건 · 요청 실패 ${failures.length}건${failures.length ? '\n' + failures.join('\n') : ''}`, failures.length ? 'error' : unavailable ? 'info' : 'success'); await refresh(); }
+      let completed = 0, unavailable = 0, verified = 0; const failures = [];
+      const unsubscribe = api.onVerificationProgress?.(p => { selectionLabel.textContent = `재채점 ${completed + p.completed}/${ids.length}건 처리`; });
+      try {
+        for (let offset = 0; offset < ids.length; offset += 300) {
+          if (!root.isConnected) return;
+          const chunk = ids.slice(offset, offset + 300);
+          const result = await api.invoke('teacher:regrade-batch', { ids: chunk, workspaceId: data.workspace.id, ...(currentCriteria ? { currentCriteria: true, revision } : {}) });
+          for (const entry of result.results) {
+            if (entry.error) {
+              const record = recordById.get(entry.id);
+              failures.push(`${record?.profile.name || entry.id} · 제출 ${record?.sequence ?? ''}: ${entry.error}`);
+            } else if (entry.status === 'verified') verified++;
+            else unavailable++;
+          }
+          completed += result.results.length;
+          if (result.warning) toast(result.warning, 'warning');
+          selectionLabel.textContent = `재채점 ${completed}/${ids.length}건 처리`;
+          if (result.remaining) break;
+        }
+      } finally { unsubscribe?.(); }
+      if (root.isConnected) { toast(`재채점 완료 ${verified}건 · 검증 불가 ${unavailable}건 · 요청 실패 ${failures.length}건 · 미처리 ${ids.length - completed}건${failures.length ? '\n' + failures.join('\n') : ''}`, failures.length ? 'error' : unavailable || completed < ids.length ? 'info' : 'success'); await refresh(); }
     } finally { batchRunning = false; updateSelection(); }
   }, 'button primary compact');
   function updateSelection() {

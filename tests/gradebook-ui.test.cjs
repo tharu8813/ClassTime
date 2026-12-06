@@ -33,6 +33,7 @@ test('성적 관리는 대시보드·학생 관리·제출 기록·통계 화면
     if (channel === 'teacher:gradebook') return data;
     if (channel === 'window:confirm') return approveBatch;
     if (channel === 'teacher:regrade') return { status: payload.id === 'r1' ? 'unavailable' : 'verified' };
+    if (channel === 'teacher:regrade-batch') return { results: payload.ids.map(id => ({ id, status: id === 'r1' ? 'unavailable' : 'verified' })), remaining: 0, warning: null };
     if (channel === 'teacher:compare') return comparison;
     if (channel === 'teacher:submission-detail') return detail;
     if (channel === 'teacher:submission-export') return { path: 'x.classresult' };
@@ -108,12 +109,11 @@ test('성적 관리는 대시보드·학생 관리·제출 기록·통계 화면
   const batchButton = batchHost.find(node => node.textContent === '선택 제출 일괄 재채점');
   const requestStart = requests.length;
   await click(batchButton);
-  assert.equal(requests.slice(requestStart).filter(request => request.channel === 'teacher:regrade').length, 0, '취소 시 재채점하지 않음');
+  assert.equal(requests.slice(requestStart).filter(request => request.channel.startsWith('teacher:regrade')).length, 0, '취소 시 재채점하지 않음');
   approveBatch = true;
   await click(batchButton);
-  assert.deepEqual(requests.slice(requestStart).filter(request => request.channel === 'teacher:regrade').map(request => request.payload), [
-    { id: 'r2', workspaceId: 'workspace-test', currentCriteria: true, revision: 7 },
-    { id: 'r1', workspaceId: 'workspace-test', currentCriteria: true, revision: 7 }
+  assert.deepEqual(requests.slice(requestStart).filter(request => request.channel === 'teacher:regrade-batch').map(request => request.payload), [
+    { ids: ['r2', 'r1'], workspaceId: 'workspace-test', currentCriteria: true, revision: 7 }
   ]);
   data.records = Array.from({ length: 123 }, (_, index) => ({ ...data.records[0], id: `bulk-${index}`, sequence: 123 - index, score: index }));
   const bulk = new Element('main'); await renderGradebook(bulk, monaco);
