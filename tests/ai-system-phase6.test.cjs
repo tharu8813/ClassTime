@@ -887,3 +887,55 @@ test('phase 6: quick authoring removes sealed quiz keys and unnecessary answer f
   assert.equal(summary.quiz.key, undefined);
   assert.equal(summary.quiz.options[0].correct, undefined);
 });
+
+test('phase 6: deterministically rejected student answer avoids a redundant review without exposing drafts', async () => {
+  const { tutorAsk } = require('../core/ai/tutor.cjs');
+  const guard = require('../core/ai/tutor-guard.cjs');
+  const { sealQuiz } = require('../core/quiz.cjs');
+  const problem = { id: 'test', type: 'choice', title: '자료형', description: '정수형은?',
+    quiz: { multiple: false, shuffle: false, options: [{ id: 'a', text: 'String', correct: false }, { id: 'b', text: 'int', correct: true }] } };
+  problem.quiz = sealQuiz(problem);
+  const item = { problem, settings: {}, files: [] };
+  assert.ok(guard.checkReply('답은 2번이에요.', item));
+  const phases = [], shown = [];
+  let answerCalls = 0, reviewCalls = 0;
+  const service = { resolve: () => ({ provider: 'ollama' }), run: async (_target, request) => {
+    if (request.schema === guard.REVIEW_SCHEMA) {
+      reviewCalls++;
+      assert.match(request.messages[0].content, /자료형의 특징/);
+      assert.doesNotMatch(request.messages[0].content, /답은 2번이에요/);
+      assert.deepEqual(shown, []);
+      return { json: { approved: true, reason: '' } };
+    }
+    answerCalls++;
+    const text = answerCalls === 1 ? '답은 2번이에요.' : '자료형의 특징을 비교해 보세요.';
+    request.onText(text);
+    return { text };
+  } };
+  const result = await tutorAsk(service, { item, history: [], question: '힌트 좀', onRequest: event => phases.push(event.phase), onText: text => shown.push(text) });
+  assert.equal(answerCalls, 2);
+  assert.equal(reviewCalls, 1);
+  assert.deepEqual(phases, ['answer', 'answer', 'review']);
+  assert.deepEqual(shown, [result.reply]);
+  assert.equal(result.reply, '자료형의 특징을 비교해 보세요.');
+});
+
+test('phase 6: missing explicitly requested tool never consumes reviewer calls or publishes unverified content', async () => {
+  const { tutorAsk } = require('../core/ai/tutor.cjs');
+  const guard = require('../core/ai/tutor-guard.cjs');
+  const item = { problem: { id: 'p', type: 'console', title: '연습', description: '변수 설명' },
+    settings: { language: 'java' }, files: [{ path: 'Main.java', content: 'int count;' }] };
+  const phases = [], shown = [];
+  let calls = 0;
+  const service = { resolve: () => ({ provider: 'ollama' }), run: async (_target, request) => {
+    assert.notEqual(request.schema, guard.REVIEW_SCHEMA);
+    calls++;
+    return { json: { reply: '변수를 살펴보세요.', highlights: [], comments: [] } };
+  } };
+  const result = await tutorAsk(service, { item, history: [], question: '@주석 설명해 줘',
+    onText: text => shown.push(text), onRequest: event => phases.push(event.phase) });
+  assert.equal(calls, 3);
+  assert.deepEqual(phases, ['answer', 'answer', 'answer']);
+  assert.deepEqual(shown, []);
+  assert.deepEqual(result, { reply: '', notice: guard.CODE_ACTION_NOTICE });
+});
