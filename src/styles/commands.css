@@ -64,3 +64,18 @@
 .start-card.narrow { max-width: 560px; }
 .start-card .profile-form { display: flex; flex-direction: column; gap: 10px; }
 .start-card .profile-form .field-input { width: 100%; }
+
+@media (max-height: 460px) {
+  .ide-palette-overlay { padding: 8px; }
+  .ide-palette { max-height: calc(100vh - 16px); }
+  .ide-palette-search { margin-top: 6px; }
+  .ide-palette-input { padding-block: 8px; }
+  .ide-palette-footer { padding-block: 4px; gap: 4px 8px; }
+}
+@media (forced-colors: active) {
+  .ide-palette-search:focus-within, .ide-palette-filter:focus-visible,
+  .ide-palette-filter[aria-pressed="true"], .ide-palette-item.active {
+    outline: 2px solid Highlight; outline-offset: -2px;
+  }
+  .ide-palette-item:disabled { color: GrayText; opacity: 1; }
+}

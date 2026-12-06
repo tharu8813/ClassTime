@@ -36,7 +36,8 @@
 .ide-menu-button:hover, .ide-menu-button[aria-expanded='true'] { background: var(--bg-hover); }
 .ide-menu-list {
   position: absolute; top: calc(100% + 4px); left: 0; z-index: 60;
-  min-width: 250px; padding: var(--menu-padding);
+  min-width: min(250px, calc(100vw - 8px)); max-width: calc(100vw - 8px);
+  max-height: calc(100vh - 43px); overflow: auto; overscroll-behavior: contain; padding: var(--menu-padding);
   background: var(--bg-raised); border: 1px solid var(--border-strong);
   border-radius: var(--menu-radius); box-shadow: var(--menu-shadow);
   display: flex; flex-direction: column;
@@ -47,11 +48,14 @@
   background: transparent; border: 0; border-radius: var(--menu-item-radius);
   padding: 7px 8px 7px 27px; text-align: left; font-size: var(--font-label); color: var(--text);
 }
-.ide-menu-item:hover:not(:disabled) { background: var(--accent); color: var(--accent-text); }
+.ide-menu-item:hover:not(:disabled), .ide-menu-item:focus-visible:not(:disabled) { background: var(--accent); color: var(--accent-text); }
 .ide-menu-check { position: absolute; inset-inline-start: 7px; width: 14px; height: 14px; }
 .ide-menu-item { position: relative; }
 .ide-menu-shortcut { color: var(--text-dim); font-size: var(--font-caption); }
-.ide-menu-item:hover:not(:disabled) .ide-menu-shortcut { color: #e9f3ff; }
+.ide-menu-item:is(:hover, :focus-visible):not(:disabled) .ide-menu-shortcut { color: inherit; }
+.ide-menu-item { flex: none; }
+.ide-menu-label { min-width: 0; overflow-wrap: anywhere; }
+.ide-menu-shortcut { flex: none; }
 .ide-menu-separator { height: 1px; margin: 4px 6px; background: var(--border-strong); }
 .ide-window-title {
   flex: 1; min-width: 0; text-align: center; font-size: var(--font-label); color: var(--text-dim);
@@ -188,3 +192,18 @@ button.ide-status-item:hover { background: #ffffff1f; color: var(--text-strong);
 .ide-status-item.has-icon:not([hidden]) { display: inline-flex; align-items: center; gap: 4px; }
 .ide-status-item .ui-icon { width: 12px; height: 12px; }
 
+
+/* Shared IDE chrome only: leave role-specific editor layout to its owner. */
+@media (max-width: 760px) {
+  .ide-titlebar { gap: 4px; }
+  .ide-menu-button { padding-inline: 5px; }
+  .ide-window-title { min-width: 0; }
+  .ide-status-item { max-width: 34vw; }
+}
+@media (forced-colors: active) {
+  .ide-menu-item:focus-visible:not(:disabled), .ide-activity-item.active, .ide-panel-tab.active, .ide-right-pane-tab.active {
+    outline: 2px solid Highlight; outline-offset: -2px;
+  }
+  .ide-splitter:focus-visible { outline: 2px solid Highlight; outline-offset: -1px; }
+  .ide-menu-list { border-color: CanvasText; }
+}

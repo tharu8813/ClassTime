@@ -765,3 +765,29 @@ test('palette refuses stale queued commands after the workspace command set is r
   await Promise.resolve();
   assert.deepEqual(ran, ['new']);
 });
+
+
+test('IDE menu clamps to viewport and protects IME and stale actions', async t => {
+  installDom(t);
+  const { createIdeShell } = await import('../src/shared/ide-shell.mjs');
+  const calls = [];
+  const ide = createIdeShell({ role: 'teacher', menus: [{ label: '파일', items: [{ label: '저장', run: () => calls.push('old') }] }] });
+  t.after(() => ide.dispose());
+  window.innerWidth = 400; window.innerHeight = 240;
+  const button = ide.element.find(node => node.classList.contains('ide-menu-button'));
+  const list = ide.element.find(node => node.classList.contains('ide-menu-list'));
+  list.getBoundingClientRect = () => ({ left: 320, right: 570, top: 35, bottom: 350 });
+  const key = (node, name, extra = {}) => node.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: name, ...extra }));
+  key(button, 'Enter', { isComposing: true }); assert.equal(list.hidden, true);
+  key(button, 'Enter'); assert.equal(list.hidden, false);
+  assert.equal(list.style.left, '-174px');
+  assert.equal(list.style.maxHeight, '201px');
+  key(list, 'Escape', { keyCode: 229 }); assert.equal(list.hidden, false);
+  const entry = list.children[0];
+  entry.dispatchEvent(new Event('click'));
+  ide.setMenus([{ label: '파일', items: [{ label: '저장', run: () => calls.push('new') }] }]);
+  await Promise.resolve(); assert.deepEqual(calls, []);
+  const newEntry = ide.element.find(node => node.classList.contains('ide-menu-item'));
+  newEntry.dispatchEvent(new Event('click')); await Promise.resolve();
+  assert.deepEqual(calls, ['new']);
+});

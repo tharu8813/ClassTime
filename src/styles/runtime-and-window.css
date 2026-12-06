@@ -90,3 +90,14 @@
   .gradebook-register { grid-template-columns: 1fr 1fr; }
 }
 
+
+/* Keep console controls readable in short/narrow or scaled panels. */
+.run-error-summary { margin: 0; overflow-wrap: anywhere; }
+.run-toolbar .run-status { min-width: 0; overflow-wrap: anywhere; }
+.run-toolbar button[aria-pressed="true"] { border-color: var(--focus); }
+@media (forced-colors: active) {
+  .run-toolbar button[aria-pressed="true"], .run-output:focus-visible, .run-source-link:focus-visible {
+    outline: 2px solid Highlight; outline-offset: -2px;
+  }
+  .run-source-link { color: LinkText; }
+}
