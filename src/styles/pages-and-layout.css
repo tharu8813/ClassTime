@@ -37,7 +37,7 @@
 }
 .brand-name { font-size: var(--font-label); font-weight: 600; color: var(--text-strong); }
 .role-tag {
-  font-size: calc(9px + var(--ui-font-adjust)); font-weight: 700; letter-spacing: .1em; padding: 2px 5px;
+  font-size: var(--font-micro); font-weight: 700; letter-spacing: .06em; padding: 2px 6px;
   border-radius: 3px; color: var(--text-dim); border: 1px solid var(--border-strong);
 }
 .header-detail { display: flex; align-items: center; gap: 14px; margin-inline-start: auto; font-size: var(--font-caption); color: var(--text-dim); }

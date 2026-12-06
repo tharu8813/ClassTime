@@ -44,7 +44,7 @@ test('제한 계정 실패는 관리자 SQL 실행으로 폴백하지 않음', a
   await assert.rejects(runConsole(client, { engine: 'mssql', database: 'school', script: 'SELECT 1' }), /restricted access failed/);
 });
 
-test('실제 SQL Server: 제한 사용자는 다른 DB 조회와 REVERT 불가', { skip: process.env.CLASSTIME_CI_NO_LOCAL_DB === '1' || process.platform !== 'win32', timeout: 180000 }, async t => {
+test('실제 SQL Server: 제한 사용자는 다른 DB 데이터 조회와 REVERT 불가', { skip: process.env.CLASSTIME_CI_NO_LOCAL_DB === '1' || process.platform !== 'win32', timeout: 180000 }, async t => {
   const { randomBytes } = require('node:crypto');
   const { createDbClient } = require('../core/db/connection.cjs');
   const { dropDatabase } = require('../core/db/provision.cjs');
@@ -52,9 +52,18 @@ test('실제 SQL Server: 제한 사용자는 다른 DB 조회와 REVERT 불가',
   const probe = await admin.query('mssql', { sql: 'SELECT 1' }).catch(() => ({ ok: false }));
   if (!probe.ok) { t.skip('로컬 SQL Server 또는 관리자 로그인 없음'); return; }
   const db = 'classtime_scope_test_' + randomBytes(8).toString('hex');
-  const created = await admin.execute('mssql', { database: 'master', statements: ['CREATE DATABASE [' + db + ']'] });
+  const other = 'classtime_scope_other_' + randomBytes(8).toString('hex');
+  const created = await admin.execute('mssql', { database: 'master', statements: ['CREATE DATABASE [' + db + ']', 'CREATE DATABASE [' + other + ']'] });
   assert.equal(created.ok, true, JSON.stringify(created.error));
-  t.after(async () => { assert.equal((await dropDatabase(admin, 'mssql', db)).ok, true); });
+  t.after(async () => {
+    assert.equal((await dropDatabase(admin, 'mssql', db)).ok, true);
+    assert.equal((await dropDatabase(admin, 'mssql', other)).ok, true);
+  });
+  const plantedOther = await admin.execute('mssql', { database: other, statements: [
+    'CREATE TABLE dbo.secret (v NVARCHAR(20))',
+    "INSERT INTO dbo.secret VALUES (N'top-secret')"
+  ] });
+  assert.equal(plantedOther.ok, true, JSON.stringify(plantedOther.error));
   const abandoned = 'ctdb_' + randomBytes(12).toString('hex');
   const foreign = 'ctdb_' + randomBytes(12).toString('hex');
   const planted = await admin.execute('mssql', { database: db, transaction: true, statements: [
@@ -73,8 +82,12 @@ test('실제 SQL Server: 제한 사용자는 다른 DB 조회와 REVERT 불가',
     assert.equal(built.ok, true, JSON.stringify(built.error));
     const own = await scoped.query('mssql', { database: db, sql: 'SELECT id FROM dbo.sample' });
     assert.equal(own.results[0].rows[0][0], '1');
-    const cross = await scoped.query('mssql', { database: db, sql: 'SELECT name FROM master.sys.databases' });
-    assert.equal(cross.ok, false, 'DB 엔진 자체가 다른 DB를 거부해야 함');
+    const cross = await scoped.query('mssql', { database: db, sql: 'SELECT v FROM [' + other + '].dbo.secret' });
+    assert.equal(cross.ok, false, 'DB 엔진 자체가 다른 DB의 데이터를 거부해야 함');
+    // master.sys.databases is public catalogue metadata (VIEW ANY DATABASE is granted to public
+    // by default); it does not grant data access. The security boundary is table access above.
+    const role = await scoped.query('mssql', { database: db, sql: "SELECT IS_SRVROLEMEMBER('sysadmin')" });
+    assert.equal(role.results[0].rows[0][0], '0', '제한 계정이 서버 관리자 역할을 받으면 안 됨');
     const revert = await scoped.execute('mssql', { database: db, statements: ['REVERT'] });
     assert.equal(revert.ok, false, '권한 복귀 차단');
   });

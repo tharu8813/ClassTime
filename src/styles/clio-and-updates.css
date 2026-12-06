@@ -18,7 +18,7 @@
 .ai-proposal-text { margin: 0; white-space: pre-wrap; }
 .ai-proposal-actions { justify-content: flex-end; }
 .ai-ask { margin-top: 6px; }
-.ai-plan-badge { display: inline-block; margin-top: 3px; color: var(--success, #89d185); font-size: var(--font-label); }
+.ai-plan-badge { display: inline-block; margin-top: 3px; color: var(--ok); font-size: var(--font-label); }
 .ai-siwc-button { white-space: nowrap; }
 .ai-welcome { max-width: 480px; }
 

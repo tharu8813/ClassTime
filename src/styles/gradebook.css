@@ -82,7 +82,7 @@
 .gradebook-code-host { min-height: 420px; height: 55vh; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
 .gradebook-test-list { margin: 0; padding-left: 4px; list-style: none; display: flex; flex-direction: column; gap: 4px; font-size: calc(12.5px + var(--ui-font-adjust)); }
 .gradebook-test-list .ok { color: var(--ok); }
-.gradebook-test-list .fail { color: var(--danger, #e5534b); }
+.gradebook-test-list .fail { color: var(--err); }
 .gradebook-bars { display: flex; flex-direction: column; gap: 8px; }
 .gradebook-bar { display: grid; grid-template-columns: 90px minmax(0, 1fr) 56px; align-items: center; gap: 10px; font-size: calc(12.5px + var(--ui-font-adjust)); }
 .gradebook-bar-fill { height: 12px; border-radius: 6px; background: linear-gradient(to right, var(--accent) var(--fill, 0%), var(--bg-input) var(--fill, 0%)); }

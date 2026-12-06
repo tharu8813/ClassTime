@@ -18,3 +18,13 @@ test('shared CSS entry imports all modules exactly once in cascade order', () =>
   assert.ok(styles.includes("data-reduced-motion='true'"));
   assert.ok(styles.includes('prefers-reduced-motion: reduce'));
 });
+
+test('status colors and micro labels use the canonical theme tokens', () => {
+  const styles = fs.readdirSync(path.join(src, 'styles')).filter(name => name.endsWith('.css'))
+    .map(name => fs.readFileSync(path.join(src, 'styles', name), 'utf8')).join('\n');
+  // --err/--ok follow light, dark and high-contrast themes. Undefined aliases such as
+  // --danger/--success silently fall back to one fixed color in every theme.
+  assert.doesNotMatch(styles, /var\(--danger(?![\w-])/);
+  assert.doesNotMatch(styles, /var\(--success(?![\w-])/);
+  assert.doesNotMatch(styles, /font-size:\s*calc\(9px \+ var\(--ui-font-adjust\)\)/);
+});

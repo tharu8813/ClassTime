@@ -136,7 +136,9 @@ test('Windows recovery leaves live runs alone and reclaims the crashed helper ma
   fs.writeFileSync(path.join(work,'Main.java'),'public class Main { public static void main(String[] args) throws Exception { System.out.println("ready"); Thread.sleep(30000); } }');
   const compiled=spawnSync(path.join(runtime,'bin','javac.exe'),['-proc:none','Main.java'],{cwd:work,windowsHide:true,encoding:'utf8'});
   assert.equal(compiled.status,0,compiled.stderr);
-  fs.writeFileSync(request,JSON.stringify({binary:path.join(runtime,'bin','java.exe'),args:['-cp','.', 'Main'],cwd:work,language:'java',mode:'batch',isolation:'appcontainer',roots:[runtime],ownerPid:process.pid,timeLimitMs:45000}));
+  // Mirror the product's Java launch: the sandbox caps the job's memory, so the JVM heap must be
+  // bounded explicitly instead of using ergonomics derived from the whole machine's RAM.
+  fs.writeFileSync(request,JSON.stringify({binary:path.join(runtime,'bin','java.exe'),args:['-Xmx128m','-cp','.', 'Main'],cwd:work,language:'java',mode:'batch',isolation:'appcontainer',roots:[runtime],ownerPid:process.pid,timeLimitMs:45000,memoryMb:768}));
   const proc=spawn(helper,[request,status],{windowsHide:true,stdio:['pipe','pipe','pipe'],env});
   const closed=new Promise((resolve,reject)=>{proc.once('close',resolve);proc.once('error',reject)});
   const recover=()=>spawnSync(helper,['--recover'],{windowsHide:true,encoding:'utf8',timeout:15000,env});

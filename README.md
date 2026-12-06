@@ -75,4 +75,4 @@
 
 ---
 
-[개발 및 설계 문서](docs/README.md) · [Windows 빌드 안내](docs/WINDOWS_BUILD.md) · [파일 형식](docs/FILE_FORMAT.md) · [MIT 라이선스](LICENSE) · [제3자 라이선스](THIRD_PARTY_NOTICES.md) · [보안 정책 및 취약점 신고](SECURITY.md)
+[개발 및 설계 문서](docs/README.md) · [Windows 빌드 안내](WINDOWS_BUILD.md) · [파일 형식](docs/FILE_FORMAT.md) · [MIT 라이선스](LICENSE) · [제3자 라이선스](THIRD_PARTY_NOTICES.md) · [보안 정책 및 취약점 신고](SECURITY.md)

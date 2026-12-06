@@ -7,6 +7,7 @@
 - [프로젝트 README](../README.md): 설치, 사용 방법 및 역할별 안내
 - [파일 형식](FILE_FORMAT.md): 교사 워크스페이스, 학생 수업 및 제출 파일
 - [클리오 AI 사용 안내](AI_ASSIST.md)
+- [Windows 빌드 안내](../WINDOWS_BUILD.md)
 - [보안 정책](../SECURITY.md)
 
 ## 설계 및 개발 참고
