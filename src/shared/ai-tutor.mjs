@@ -1,6 +1,7 @@
 import { bindContextMenu, menuAction, buttonMenuAction, buttonMenuActions, copyMenuAction, textMenuActions, visibleText } from './context-menu.mjs';
 import { api, el, iconButton, showError } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
+import { createSkillHoverPreview } from './clio-skill-preview.mjs';
 import { createAiModelPicker } from './ai-model-picker.mjs';
 import { createAiComposer, createAiComposerControls, createAiContextMeter, isAiComposition, insertAiMention, aiConnectionLabel, createAiFailure, createAiInputHint } from './ai-composer.mjs';
 import { createAiActivity, createAiDraft, createAiScrollFollower, paintStableMarkdown, createAiSkillView, createAiProblemDrafts, createAiHistoryPopup, renderAiMarkdown, aiMarkdownMenuActions, createAiAnnouncement } from './ai-response.mjs';
@@ -387,6 +388,8 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
   toolMenu.setAttribute('role', 'listbox');
   toolMenu.setAttribute('aria-label', '사용 가능한 클리오 AI 스킬');
   toolMenu.id = 'aia-tutor-tool-menu';
+  const skillPreview = createSkillHoverPreview({menu:toolMenu,factories:{study:createTutorStudyCard,visual:createTutorVisualCard,relation:createTutorRelationGroup}});
+  toolMenu.addEventListener('scroll',skillPreview.hide,{passive:true});
   question.setAttribute('aria-controls', toolMenu.id);
   question.setAttribute('aria-autocomplete', 'list');
   let toolMatch = null, toolIndex = 0;
@@ -402,6 +405,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
   });
 
   function closeTools() {
+    skillPreview.hide();
     toolMatch = null;
     toolIndex = 0;
     toolMenu.hidden = true;
@@ -418,6 +422,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     if (!match) { closeTools(); return; }
     if (reset || toolIndex >= match.items.length) toolIndex = 0;
     closeManager();
+    skillPreview.hide();
     toolMatch = match;
     toolMenu.replaceChildren();
     toolMenu.hidden = false;
@@ -434,6 +439,8 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
       kind.append(svgIcon(TUTOR_SKILL_ICONS[tool.id] || 'code'), el('span','',tool.category || '코드 표시'));
       row.append(kind, el('span', 'aia-mention-title', tool.token),
         el('span', 'aia-mention-hint', tool.hint));
+      row.addEventListener('pointerenter', event => { if(event.pointerType!=='touch')skillPreview.show(tool,row); });
+      row.addEventListener('pointerleave',()=>skillPreview.leave(row));
       row.addEventListener('mousedown', event => event.preventDefault());
       row.addEventListener('click', () => chooseTool(index));
       toolMenu.append(row);
@@ -470,6 +477,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
         event.preventDefault();
         toolIndex = (toolIndex + (event.key === 'ArrowDown' ? 1 : -1) + toolMatch.items.length) % toolMatch.items.length;
         paintTools();
+        if(toolMatch?.items[toolIndex]&&toolMenu.children[toolIndex])skillPreview.show(toolMatch.items[toolIndex],toolMenu.children[toolIndex]);
         return;
       }
       if ((event.key === 'Enter' && !event.shiftKey) || (event.key === 'Tab' && !event.shiftKey)) {
@@ -1144,7 +1152,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     header.addEventListener('pointercancel', up, { once: true });
   });
 
-  const onResize = () => { if (!docked && visible) applyFloatingPosition(); };
+  const onResize = () => { skillPreview.hide(); if (!docked && visible) applyFloatingPosition(); };
   const outsideSessions = event => {
     if (!sessionsPop.hidden && !sessionsPop.contains(event.target) &&
       event.target !== sessionsButton && !sessionsButton.contains(event.target)) closeSessions();

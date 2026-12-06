@@ -869,3 +869,37 @@ body.aia-applied::after {
 
 .clio-trace-source { margin:0; padding:6px; white-space:pre-wrap; overflow-wrap:anywhere; background:var(--bg-raised); border-radius:5px; font-family:monospace; }
 .clio-visual-value.is-changed { border-inline-start:3px solid #22c55e; }
+
+/* Hover demonstration: same Clio visual vocabulary, isolated from the real editor. */
+.clio-skill-preview { position:fixed; z-index:1100; width:min(358px,calc(100vw - 16px)); max-height:calc(100vh - 16px); box-sizing:border-box; overflow:hidden; padding:10px; display:grid; gap:8px; border:1px solid var(--border); border-radius:12px; background:var(--bg-raised); color:var(--text); box-shadow:0 12px 32px #05081270; pointer-events:none; user-select:none; font-size:12px; }
+.clio-preview-head { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.clio-preview-head span,.clio-preview-caption { font-size:11px; color:var(--text-dim); margin:0; }
+.clio-preview-scene { position:relative; min-width:0; overflow:hidden; border:1px solid var(--border); border-radius:7px; }
+.clio-preview-editor { background:var(--bg); color:var(--text); min-width:0; }
+.clio-preview-tabs { display:flex; align-items:center; gap:5px; padding:5px 8px; border-bottom:1px solid var(--border); font-size:11px; background:var(--bg-raised); }
+.clio-preview-tabs .ui-icon { width:13px; height:13px; }
+.clio-preview-code { padding:6px 3px; min-height:102px; font:11px/19px Consolas,'D2Coding',monospace; overflow:hidden; }
+.clio-preview-line { display:flex; align-items:center; gap:6px; white-space:pre; min-height:19px; }
+.clio-preview-number { text-align:right; width:20px; color:var(--text-dim); flex:none; }
+.clio-preview-source { position:relative; isolation:isolate; }
+.clio-preview-selection { position:absolute; z-index:-1; inset:0 auto 0 0; height:100%; }
+.clio-preview-token-keyword { color:#569cd6; }.clio-preview-token-number { color:#b5cea8; }.clio-preview-token-comment { color:#6a9955; }.clio-preview-token-symbol { color:#4ec9b0; }
+.clio-preview-typing { padding-left:26px; color:#6a9955; min-height:19px; }
+.clio-preview-typing[hidden],.clio-preview-edge[hidden],.clio-preview-note-line[hidden],.clio-preview-ripple[hidden] { display:none; }
+.clio-preview-below { padding:5px; background:var(--bg-raised); font-size:11px; }
+.clio-preview-below .clio-study-card { gap:4px; padding:6px; }
+.clio-preview-below .clio-study-card button { padding:2px 4px; font-size:10px; }
+.clio-preview-below .clio-study-row { gap:4px; }
+.clio-preview-below .clio-visual-node { padding:4px; gap:3px; }
+.clio-preview-below .clio-diff-before,.clio-preview-below .clio-diff-after { padding:4px; font-size:10px; }
+.clio-preview-error { color:#f87171; font:11px/1.4 monospace; padding:5px; border-inline-start:2px solid #ef4444; }
+.clio-preview-diagnostic .clio-preview-source { text-decoration:underline wavy #ef4444; text-underline-offset:3px; }
+.clio-skill-preview .clio-preview-cursor { position:absolute; z-index:5; transform-origin:0 0; }
+.clio-preview-cursor .ui-icon { width:18px;height:18px; }
+.clio-preview-cursor > span { font-size:9px; padding:1px 4px; }
+.clio-skill-preview .clio-preview-note { position:absolute; z-index:3; right:5px; top:66px; width:148px; height:76px; min-width:0; min-height:0; resize:none; font-size:11px; }
+.clio-preview-note .clio-code-note-header .ui-icon { width:11px;height:11px; }
+.clio-skill-preview .clio-preview-note-line { position:absolute; z-index:2; }
+.clio-skill-preview .clio-preview-edge { position:absolute; z-index:2; border:2px solid #38bdf8; border-left:0; border-radius:0 12px 12px 0; pointer-events:none; }
+.clio-skill-preview .clio-preview-ripple { position:absolute; z-index:4; width:18px;height:18px;margin:-9px 0 0 -9px; }
+@media (prefers-reduced-motion: reduce) { .clio-skill-preview * { animation:none!important; transition:none!important; } }

@@ -674,3 +674,21 @@ test('comparison cards show deleted code without presenting adjacent anchor as r
   await new Promise(resolve=>setImmediate(resolve));
   assert.deepEqual(visits,[item]);
 });
+
+test('skill hover preview covers the ten registered skills and clamps to the viewport',async()=>{
+  const {SKILL_PREVIEW_IDS,skillPreviewPosition}=await import('../src/shared/clio-skill-preview.mjs');
+  const {TOOL_MENTIONS}=require('../core/ai/tutor-tools.cjs');
+  assert.deepEqual([...SKILL_PREVIEW_IDS].sort(),TOOL_MENTIONS.map(tool=>tool.id).sort());
+  const menu={left:500,right:700,top:200,bottom:420},row={top:280};
+  assert.deepEqual(skillPreviewPosition(menu,row,{width:300,height:200},{width:1000,height:600}),{left:190,top:280});
+  const small=skillPreviewPosition({left:15,right:240,top:300,bottom:490},row,{width:230,height:250},{width:260,height:500});
+  assert.ok(small.left>=8&&small.left+230<=252&&small.top>=8&&small.top+250<=492);
+});
+test('hover delay cancels before a preview is mounted',async()=>{
+  const {createSkillHoverPreview}=await import('../src/shared/clio-skill-preview.mjs');
+  const menu=new Element('div'),row=new Element('button');menu.append(row);
+  const preview=createSkillHoverPreview({menu,delay:0});
+  preview.show({id:'note'},row);preview.leave(row);
+  await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(menu.children.length,1);
+});
