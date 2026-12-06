@@ -1,0 +1,42 @@
+/* Workflow steps on the home screens and the 도움말 → 사용 방법 안내 dialog. */
+.workflow-steps { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--card-radius); background: var(--bg); }
+.workflow-steps-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.workflow-steps-header h2 { margin: 0; font-size: var(--font-section); }
+.workflow-step-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; counter-reset: none; }
+.workflow-step { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "num label" "num detail"; column-gap: 10px; row-gap: 2px; align-items: start; min-width: 0; padding: 10px 12px; border-radius: var(--radius); background: var(--bg-raised); border: 1px solid var(--border); }
+.workflow-step-number { grid-area: num; display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: var(--accent-text); font-weight: 700; font-size: var(--font-caption); }
+.workflow-step > strong { grid-area: label; color: var(--text-strong); line-height: 24px; }
+.workflow-step > p { grid-area: detail; margin: 0; color: var(--text-dim); font-size: var(--font-caption); line-height: 1.55; word-break: keep-all; overflow-wrap: anywhere; }
+.workflow-step-list.compact { grid-template-columns: minmax(0, 1fr); }
+.start-empty { display: flex; flex-direction: column; gap: 4px; }
+.start-empty > strong { color: var(--text-strong); }
+.start-empty > p { margin: 0; word-break: keep-all; }
+
+.usage-guide-dialog { width: min(720px, calc(100vw - 40px)); max-height: 86vh; display: flex; flex-direction: column; padding: 0; overflow: hidden; color: var(--text); background: var(--bg-raised); border: 1px solid var(--border-strong); border-radius: var(--card-radius); box-shadow: var(--shadow); }
+.usage-guide-dialog[open] { display: flex; }
+.usage-guide-dialog::backdrop { background: var(--dialog-backdrop); }
+.usage-guide-header, .usage-guide-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 20px; flex: none; }
+.usage-guide-header { border-bottom: 1px solid var(--border); }
+.usage-guide-header h2 { margin: 0; font-size: var(--font-heading); }
+.usage-guide-header h2:focus { outline: none; }
+.usage-guide-footer { justify-content: flex-end; border-top: 1px solid var(--border); }
+.usage-guide-body { display: flex; flex-direction: column; gap: 18px; padding: 16px 20px 20px; overflow: auto; min-height: 0; }
+.usage-guide-summary { margin: 0; line-height: 1.6; word-break: keep-all; }
+.usage-guide-section { display: flex; flex-direction: column; gap: 8px; }
+.usage-guide-section h3 { display: flex; align-items: center; gap: 6px; margin: 0; font-size: var(--font-section); color: var(--text-strong); }
+.usage-guide-section h3 > .ui-icon, .usage-guide-section h3 > svg { width: var(--icon-normal); height: var(--icon-normal); color: var(--link); }
+.usage-guide-terms, .usage-guide-shortcuts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; margin: 0; }
+.usage-guide-terms dt, .usage-guide-shortcuts dt { font-weight: 600; color: var(--text-strong); }
+.usage-guide-terms dd, .usage-guide-shortcuts dd { margin: 0; color: var(--text-dim); line-height: 1.55; word-break: keep-all; overflow-wrap: anywhere; }
+.usage-guide-shortcuts dd { display: flex; align-items: center; gap: 3px; flex-wrap: wrap; }
+.usage-guide-shortcuts kbd { padding: 1px 6px; border: 1px solid var(--border-strong); border-bottom-width: 2px; border-radius: var(--radius-small); background: var(--bg); color: var(--text); font-family: var(--mono); font-size: var(--font-caption); }
+@media (max-width: 640px) {
+  .usage-guide-terms, .usage-guide-shortcuts { grid-template-columns: minmax(0, 1fr); }
+  .usage-guide-terms dd, .usage-guide-shortcuts dd { margin-bottom: 6px; }
+}
+
+/* Destructive reset stays quiet until hovered, then reads as a warning. */
+.button.student-reset-action:hover:not(:disabled) { color: var(--warn); border-color: var(--warn); }
+
+/* The score notice stays on one line beside the toolbar buttons; the full text is in its tooltip. */
+.student-learning-actions > .small-muted { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

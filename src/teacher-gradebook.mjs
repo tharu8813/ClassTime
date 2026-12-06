@@ -446,7 +446,15 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
       const row = el('tr'), tools = el('div', 'gradebook-row-actions');
       tools.append(action('제출 보기', () => { if (operationBusy() || comparing) return; studentIdFilter = student.id; search.value = recordSearch.value = ''; recordStatus.value = 'all'; filterRows(); go('submissions'); }, 'button subtle compact', 'file'));
       if (latestReceived) tools.append(action('최신 과제 확인', () => { go('submissions'); openDetail(latestReceived); }, 'button subtle compact', 'code'));
-      tools.append(mutationAction('정보 수정', async () => {
+      // Less frequent student management sits behind one [관리] disclosure so each row stays one line.
+      const more = el('details', 'gradebook-row-more'), moreLabel = el('summary', 'button subtle compact');
+      moreLabel.append(svgIcon('settings'), el('span', '', '관리'));
+      moreLabel.setAttribute('aria-label', `${student.name || '학생'} 관리`);
+      const manage = el('div', 'gradebook-row-more-menu');
+      manage.addEventListener('click', event => { if (event.target?.closest?.('button')) more.open = false; });
+      more.addEventListener('focusout', event => { if (!more.contains?.(event.relatedTarget)) more.open = false; });
+      more.append(moreLabel, manage); tools.append(more);
+      manage.append(mutationAction('정보 수정', async () => {
         const saved = await formDialog({ title: '학생 정보', icon: 'user', submitLabel: '저장',
           groups: [
             [{ key: 'name', label: '이름', value: student.name || '' }],
@@ -455,15 +463,15 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
           submit: values => api.invoke('teacher:student-save', { id: student.id, ...values }) });
         if (saved !== null) { if (saved?.warning) toast(saved.warning, 'warning'); await refresh(); }
       }, 'button subtle compact'));
-      if (student.publicKey && !student.identityConfirmation) tools.append(mutationAction('학생 본인·서명 키 확인', async () => {
+      if (student.publicKey && !student.identityConfirmation) manage.append(mutationAction('학생 본인·서명 키 확인', async () => {
         const result = await api.invoke('teacher:student-key-reset', { id: student.id, op: 'confirm-identity' });
         if (result?.confirmed) { await refresh(); toast('학생 본인과 현재 제출 서명 키를 확인했습니다.', 'success'); }
       }, 'button subtle compact'));
-      if (student.publicKey) tools.append(mutationAction('서명 키 재등록', async () => {
+      if (student.publicKey) manage.append(mutationAction('서명 키 재등록', async () => {
         const result = await api.invoke('teacher:student-key-reset', { id: student.id });
         if (result?.reset) { await refresh(); toast(`서명 키를 초기화했습니다. 다음 제출에서 새 키를 받습니다. 복구용 백업: ${result.backup}`, 'success'); }
       }, 'button subtle compact'));
-      tools.append(mutationAction('학생 기록 삭제', async () => {
+      manage.append(mutationAction('학생 기록 삭제', async () => {
         const result = await api.invoke('teacher:student-delete', { id: student.id });
         if (result) { await refresh(); toast(`학생 기록을 삭제했습니다. 복구용 백업: ${result.backup}`, 'success'); }
       }, 'button danger compact'));

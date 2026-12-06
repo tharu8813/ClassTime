@@ -400,7 +400,7 @@ test('여러 파일 강조는 애니메이션 후에도 유지되고 관련 클�
   assert.equal(host.children.find(node => String(node.className).includes('ide')), frame);
   assert.equal(host.find(node => node.dataset.view === 'properties').find(node => node.tag === 'h3').textContent, '차 구하기');
   assert.ok(host.find(node => node.textContent === '연습 확인'));
-  assert.ok(host.find(node => node.textContent === '점수·진도에 반영되지 않습니다.'));
+  assert.ok(host.find(node => node.textContent?.endsWith('점수·진도에 반영되지 않습니다.') && !node.textContent.includes(' · ')));
   assert.equal(highlighted.size, 2);
   assert.ok(notice(), '여러 파일 문제 진입 시 중앙 안내 표시');
   assert.equal(notice().parentElement.className, 'workbench-editor');

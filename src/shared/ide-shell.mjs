@@ -5,6 +5,8 @@ import { readIdeSettings, writeIdeSettings, applyIdeChrome, matchesShortcut, PAN
 import { openAppSettings } from './app-settings.mjs';
 import { createCommandPalette, isCommandDisabled } from './command-palette.mjs';
 import { mountAppUpdateButton } from './app-update.mjs';
+import { openUsageGuide } from './usage-guide.mjs';
+import { openStartupWizard } from './startup-wizard.mjs';
 
 // A single IDE frame for both roles: menu bar, activity bar, dockable side panel,
 // editor area with file tabs, bottom output panel and a status bar (REWORK 5.1, Q38).
@@ -120,7 +122,9 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
   menubar.setAttribute('aria-label', '주 메뉴');
   const titleCenter = el('div', 'ide-window-title', subtitle);
   const titleActions = el('div', 'ide-title-actions');
-  titleActions.append(frameButton('search', '명령 팔레트', () => { refreshCommands(); palette.open(); }),
+  const openHelp = () => { closeMenus(); openUsageGuide(role, { extraActions: [{ label: '시작 마법사 다시 열기', icon: 'refresh', run: () => openStartupWizard(role) }] }); };
+  titleActions.append(frameButton('info', '사용 방법', openHelp),
+    frameButton('search', '명령 팔레트', () => { refreshCommands(); palette.open(); }),
     frameButton('settings', '앱 설정', () => openAppSettings({ role })));
   const stopAppUpdates = appUpdates ? mountAppUpdateButton(titleActions) : null;
   titlebar.append(brand, menubar, titleCenter, titleActions);
@@ -750,7 +754,14 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     if (keepOpen) openMenuPane(next, { focusFirst: true });
     else { closeMenus(); focusMenuButton(menuPanes.indexOf(next)); }
   }
+  // Every screen ends with the same 도움말 menu so help is always one click away.
+  const helpMenu = () => ({ label: '도움말', icon: 'info', items: [
+    { label: '사용 방법 안내', icon: 'info', run: openHelp },
+    { label: '시작 마법사 다시 열기', icon: 'refresh', run: () => { closeMenus(); openStartupWizard(role); } },
+    { label: '단축키 바꾸기…', icon: 'settings', run: () => openAppSettings({ role, focus: 'shortcuts' }) }
+  ] });
   function setMenus(definitions) {
+    definitions = (definitions || []).some(menu => menu.label === '도움말') ? definitions : [...(definitions || []), helpMenu()];
     currentMenus = definitions;
     closeMenus();
     clear(menubar);

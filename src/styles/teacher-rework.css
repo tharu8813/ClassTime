@@ -1,0 +1,224 @@
+/* Teacher UI rework. Every rule is scoped to the teacher frame (body[data-role="teacher"]) or to
+   teacher-only classes, so the student program keeps its own layout. Loaded last. */
+
+/* ---------- Title bar: workspace / gradebook segmented switch ---------- */
+body[data-role="teacher"] .ide-titlebar > .teacher-mode-switch {
+  flex: none; display: inline-flex; gap: 2px; padding: 2px; margin-inline-start: 6px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--bg-deep);
+  overflow: visible; -webkit-app-region: no-drag;
+}
+body[data-role="teacher"] .teacher-mode-switch .switch-tab {
+  min-height: 25px; padding: 0 12px; gap: 6px; border: 0; border-radius: 6px;
+  font-size: var(--font-label); font-weight: 600; color: var(--text-dim); background: transparent;
+}
+body[data-role="teacher"] .teacher-mode-switch .switch-tab .ui-icon { width: 14px; height: 14px; }
+body[data-role="teacher"] .teacher-mode-switch .switch-tab:hover:not(:disabled) { color: var(--text-strong); background: var(--bg-hover); }
+body[data-role="teacher"] .teacher-mode-switch .switch-tab.active {
+  color: var(--accent-text); background: var(--accent); box-shadow: 0 1px 2px #0003;
+}
+body[data-role="teacher"] .teacher-mode-switch .switch-tab:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+/* The open problem's name is already the page heading; keep the centre as drag space. */
+body[data-role="teacher"] .ide-titlebar > .ide-window-title { visibility: hidden; }
+
+/* ---------- Activity bar ---------- */
+@media (min-width: 1181px) { body[data-role="teacher"] .ide-activitybar { width: 168px; padding: 8px 6px; gap: 3px; } }
+body[data-role="teacher"] .ide-activity-item { min-height: 34px; border-radius: 7px; }
+body[data-role="teacher"] .ide-activity-item.active::before { inset: 7px auto 7px 0; }
+
+/* ---------- Explorer: workspace summary + lesson tree ---------- */
+body[data-role="teacher"] .ide-sidebar-body:has(> .teacher-explorer-summary) { display: flex; flex-direction: column; gap: 10px; }
+.teacher-explorer-summary {
+  display: grid; gap: 6px; padding: 12px; border: 1px solid var(--border); border-radius: 10px;
+  background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 16%, var(--bg)) 0%, var(--bg) 70%);
+}
+.teacher-explorer-title { color: var(--text-strong); font-size: var(--font-section); line-height: 1.3; overflow-wrap: anywhere; }
+.teacher-explorer-meta { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; color: var(--text-dim); font-size: var(--font-caption); }
+.teacher-explorer-progress-label { font-variant-numeric: tabular-nums; }
+.teacher-explorer-summary[data-tone="ok"] .teacher-explorer-progress-label { color: var(--ok); }
+.teacher-explorer-summary[data-tone="warn"] .teacher-explorer-progress-label { color: var(--warn); }
+.teacher-explorer-progress { width: 100%; height: 5px; appearance: none; border: 0; border-radius: 999px; overflow: hidden; background: var(--bg-input); }
+.teacher-explorer-progress::-webkit-progress-bar { background: var(--bg-input); border-radius: 999px; }
+.teacher-explorer-progress::-webkit-progress-value { background: var(--warn); border-radius: 999px; transition: width var(--motion-slow, .2s) ease; }
+.teacher-explorer-summary[data-tone="ok"] .teacher-explorer-progress::-webkit-progress-value { background: var(--ok); }
+.teacher-explorer-summary[data-tone="pending"] .teacher-explorer-progress::-webkit-progress-value { background: var(--text-dim); }
+
+body[data-role="teacher"] .workspace-lesson.result-card {
+  padding: 4px; border: 0; border-radius: 10px; background: transparent; box-shadow: none;
+}
+body[data-role="teacher"] .workspace-lesson + .workspace-lesson { margin-top: 2px; }
+body[data-role="teacher"] .workspace-lesson-head { gap: 4px; min-height: 34px; padding: 2px 4px; border-radius: 7px; }
+body[data-role="teacher"] .workspace-lesson-head:hover { background: var(--bg-hover); }
+body[data-role="teacher"] .workspace-lesson-head:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+body[data-role="teacher"] .workspace-lesson-head h3 { font-size: var(--font-ui); font-weight: 700; color: var(--text-strong); padding: 2px 2px; }
+body[data-role="teacher"] .workspace-lesson-head .ide-icon-button { opacity: .55; }
+body[data-role="teacher"] .workspace-lesson-head:is(:hover, :focus-within) .ide-icon-button { opacity: 1; }
+.teacher-lesson-count {
+  flex: none; min-width: 20px; padding: 0 6px; border-radius: 999px; text-align: center;
+  font-size: var(--font-caption); line-height: 18px; font-variant-numeric: tabular-nums;
+  color: var(--text-dim); background: var(--bg-input);
+}
+body[data-role="teacher"] .phase3-lesson-problems { margin: 2px 0 4px 13px; padding-left: 8px; border-left: 1px solid var(--border); gap: 2px; }
+body[data-role="teacher"] .nav-task.workspace-problem { min-height: 32px; border-radius: 7px; padding-inline: 8px; }
+body[data-role="teacher"] .nav-task.workspace-problem.selected { font-weight: 600; }
+body[data-role="teacher"] .workspace-add-problem { justify-content: flex-start; color: var(--text-dim); padding-inline: 8px; }
+body[data-role="teacher"] .workspace-add-problem:hover { color: var(--text-strong); }
+body[data-role="teacher"] .teacher-add-lesson {
+  width: 100%; justify-content: center; min-height: 36px; border: 1px dashed var(--border-strong);
+  border-radius: 9px; color: var(--text-dim); background: transparent;
+}
+body[data-role="teacher"] .teacher-add-lesson:hover { color: var(--text-strong); border-color: var(--focus); background: var(--bg-hover); }
+
+/* ---------- Problem header: title, readiness chip, publish ---------- */
+body[data-role="teacher"] .workspace-quick-actions {
+  flex-wrap: nowrap; gap: 14px; padding: 12px 20px 12px 22px;
+  background: var(--bg); border-bottom: 1px solid var(--border);
+}
+body[data-role="teacher"] .workspace-heading { display: flex; flex-direction: column; gap: 2px; flex: 1 1 0; }
+/* DOM order stays [title, lesson]; the lesson reads as a breadcrumb above the title. */
+body[data-role="teacher"] .workspace-heading > p {
+  order: -1; display: flex; align-items: center; gap: 6px;
+  font-size: var(--font-caption); font-weight: 600; letter-spacing: .02em; color: var(--link);
+}
+body[data-role="teacher"] .workspace-heading > p::after { content: '›'; color: var(--text-dim); font-weight: 400; }
+body[data-role="teacher"] .workspace-heading h1 { margin: 0; font-size: calc(19px + var(--ui-font-adjust)); line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body[data-role="teacher"] .workspace-heading-actions { flex: none; flex-wrap: nowrap; gap: 6px; }
+.teacher-readiness-chip {
+  flex: 0 1 auto; display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 340px;
+  padding: 5px 11px; border-radius: 999px; border: 1px solid var(--border);
+  background: var(--bg-raised); color: var(--text-dim); font-size: var(--font-caption);
+}
+.teacher-readiness-chip > .phase3-readiness { padding: 0; border: 0; margin: 0; color: inherit; font-size: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.teacher-readiness-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--text-dim); }
+.teacher-readiness-chip[data-tone="ok"] { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); background: color-mix(in srgb, var(--ok) 10%, var(--bg)); }
+.teacher-readiness-chip[data-tone="ok"] .teacher-readiness-dot { background: var(--ok); }
+.teacher-readiness-chip[data-tone="warn"] { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); background: color-mix(in srgb, var(--warn) 10%, var(--bg)); }
+.teacher-readiness-chip[data-tone="warn"] .teacher-readiness-dot { background: var(--warn); }
+.teacher-readiness-chip[data-tone="pending"] .teacher-readiness-dot { animation: teacher-pulse 1.2s ease-in-out infinite; }
+@keyframes teacher-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .teacher-readiness-chip[data-tone="pending"] .teacher-readiness-dot { animation: none; } }
+body[data-role="teacher"] .publication-issues:not([hidden]) { margin: 10px 20px 0; }
+
+/* ---------- Authoring step bar ---------- */
+body[data-role="teacher"] .teacher-authoring-bar { padding: 0 12px 0 16px; gap: 6px 12px; background: var(--bg); min-height: 44px; }
+body[data-role="teacher"] .teacher-authoring-bar .phase3-authoring-workflow { counter-reset: teacher-step; gap: 2px; align-self: stretch; }
+body[data-role="teacher"] .phase3-authoring-workflow .authoring-category-tab {
+  counter-increment: teacher-step; position: relative; align-self: stretch; min-height: 44px; padding: 0 14px;
+  border: 0; border-radius: 0; background: transparent; color: var(--text-dim); font-weight: 600;
+}
+body[data-role="teacher"] .phase3-authoring-workflow .authoring-category-tab::before {
+  content: counter(teacher-step); order: -2; display: inline-grid; place-items: center;
+  width: 19px; height: 19px; border-radius: 50%; font-size: var(--font-micro); font-weight: 700;
+  color: var(--text-dim); background: var(--bg-input); border: 1px solid var(--border-strong);
+}
+/* The number replaces the icon in the step bar; the icon stays in the DOM for other layouts. */
+body[data-role="teacher"] .phase3-authoring-workflow .authoring-category-tab .ui-icon { display: none; }
+body[data-role="teacher"] .phase3-authoring-workflow .authoring-category-tab:hover { color: var(--text-strong); background: transparent; }
+body[data-role="teacher"] .phase3-authoring-workflow .authoring-category-tab:is(.active, [aria-selected="true"]) { color: var(--text-strong); background: transparent; border-color: transparent; }
+body[data-role="teacher"] .phase3-authoring-workflow .authoring-category-tab:is(.active, [aria-selected="true"])::before { color: var(--accent-text); background: var(--accent); border-color: var(--accent); }
+body[data-role="teacher"] .phase3-authoring-workflow .authoring-category-tab:is(.active, [aria-selected="true"])::after {
+  content: ''; position: absolute; inset: auto 10px -1px; height: 2px; border-radius: 2px 2px 0 0; background: var(--accent);
+}
+body[data-role="teacher"] .phase3-authoring-workflow .authoring-category-tab:focus-visible { outline-offset: -3px; }
+body[data-role="teacher"] .teacher-authoring-bar .workspace-problem-actions { gap: 2px; }
+body[data-role="teacher"] .teacher-authoring-bar .workspace-problem-actions > .button:not(.danger) { background: transparent; border-color: transparent; color: var(--text-dim); }
+body[data-role="teacher"] .teacher-authoring-bar .workspace-problem-actions > .button:not(.danger):hover { color: var(--text-strong); background: var(--bg-hover); }
+body[data-role="teacher"] .teacher-authoring-bar .workspace-problem-actions > .button.danger { background: transparent; border-color: transparent; }
+body[data-role="teacher"] .teacher-authoring-bar .workspace-problem-actions > .button.danger:hover { background: color-mix(in srgb, var(--err) 12%, transparent); }
+
+/* Secondary property tabs: pill segmented row instead of a boxed grid. */
+body[data-role="teacher"] .teacher-properties-header { padding: 8px 14px; background: var(--bg-deep); }
+body[data-role="teacher"] .teacher-properties-header .teacher-properties-nav { display: flex; flex-wrap: nowrap; gap: 2px; margin: 0; overflow-x: auto; scrollbar-width: none; }
+body[data-role="teacher"] .teacher-properties-nav .authoring-category-tab { flex: none; gap: 4px; }
+body[data-role="teacher"] .teacher-properties-nav .authoring-category-tab .ui-icon { width: 13px; height: 13px; }
+body[data-role="teacher"] .teacher-properties-nav .authoring-category-tab { border-radius: 999px; padding: 5px 10px; border: 1px solid transparent; white-space: nowrap; }
+body[data-role="teacher"] .teacher-properties-nav .authoring-category-tab[aria-selected="true"] {
+  color: var(--text-strong); background: var(--bg-active); border-color: color-mix(in srgb, var(--focus) 45%, transparent);
+}
+body[data-role="teacher"] .teacher-properties-view > .workspace-authoring { background: var(--bg-deep); }
+body[data-role="teacher"] .teacher-properties-view .authoring-card { border-radius: 12px; }
+
+/* Right dock */
+body[data-role="teacher"] .teacher-settings-dock { border-left: 1px solid var(--border); }
+body[data-role="teacher"] .teacher-settings-header { padding: 12px 16px 0; }
+body[data-role="teacher"] .teacher-settings-header > h2 { font-size: var(--font-section); margin-bottom: 10px; }
+body[data-role="teacher"] .teacher-dock-switch { gap: 4px; padding: 6px 10px; background: var(--bg); }
+body[data-role="teacher"] .teacher-dock-switch > .button { border-radius: 999px; }
+body[data-role="teacher"] .teacher-dock-switch > .button[aria-pressed="true"] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--focus) 45%, transparent); }
+
+/* ---------- Start screen ---------- */
+body[data-role="teacher"] .ide-editor-area > .teacher-start-page {
+  background:
+    radial-gradient(900px 420px at 15% -10%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 70%),
+    var(--bg-deep);
+}
+.teacher-start-shell.start-card { width: min(1040px, 100%); max-width: none; gap: 20px; padding: 0; border: 0; background: transparent; box-shadow: none; }
+.teacher-start-hero { align-items: flex-start; gap: 16px; padding: 4px 2px 6px; }
+.teacher-start-hero .start-heading-icon { width: 48px; height: 48px; padding: 11px; border-radius: 14px; background: var(--accent); color: var(--accent-text); box-shadow: 0 8px 20px color-mix(in srgb, var(--accent) 35%, transparent); }
+.teacher-start-hero-copy { display: grid; gap: 4px; min-width: 0; }
+.teacher-start-eyebrow { font-size: var(--font-caption); font-weight: 700; letter-spacing: .04em; color: var(--link); }
+.teacher-start-hero h1 { font-size: clamp(24px, 3vw, 30px); }
+.teacher-start-lead { margin: 0; color: var(--text-dim); font-size: var(--font-reading); line-height: 1.55; max-width: 62ch; }
+.teacher-start-page .start-columns { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 16px; }
+.teacher-start-page :is(.start-actions, .start-recent) { padding: 18px; gap: 12px; border-radius: 14px; background: var(--bg); }
+.teacher-start-page :is(.start-actions, .start-recent) > h2 { font-size: var(--font-section); }
+.teacher-start-page .teacher-start-primary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.teacher-start-tile {
+  position: relative; display: grid; align-content: start; gap: 6px; min-width: 0; padding: 14px;
+  border: 1px solid var(--border); border-radius: 12px; background: var(--bg-raised);
+  transition: border-color var(--motion-fast, .12s) ease, background-color var(--motion-fast, .12s) ease, transform var(--motion-fast, .12s) ease;
+}
+.teacher-start-tile:hover { border-color: var(--focus); background: var(--bg-hover); }
+.teacher-start-tile:has(.button:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+.teacher-start-tile.is-primary { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); background: color-mix(in srgb, var(--accent) 14%, var(--bg-raised)); }
+.teacher-start-page .teacher-start-primary .teacher-start-tile > .button {
+  position: static; justify-content: flex-start; min-height: 0; padding: 0; gap: 10px;
+  border: 0; background: transparent; color: var(--text-strong); font-size: var(--font-section); font-weight: 700; box-shadow: none;
+}
+.teacher-start-tile > .button:focus-visible { outline: none; }
+.teacher-start-tile > .button .ui-icon { width: 32px; height: 32px; padding: 7px; border-radius: 9px; background: var(--bg-input); color: var(--link); }
+.teacher-start-tile.is-primary > .button .ui-icon { background: var(--accent); color: var(--accent-text); }
+/* Stretch the button's hit area over the whole tile. */
+.teacher-start-tile > .button::after { content: ''; position: absolute; inset: 0; border-radius: inherit; }
+.teacher-start-tile-detail { margin: 0; color: var(--text-dim); font-size: var(--font-caption); line-height: 1.5; padding-inline-start: 42px; }
+.teacher-start-page .start-recent-row { border-top: 0; padding: 2px 0; border-radius: 9px; }
+.teacher-start-page .start-recent-row:hover { background: var(--bg-hover); }
+.teacher-start-page .start-recent-row > .button.full { background: transparent; border-color: transparent; font-weight: 600; color: var(--text-strong); }
+.teacher-start-page .start-recent-meta { padding-bottom: 6px; font-size: var(--font-caption); }
+.teacher-start-page .start-empty { padding: 18px; border: 1px dashed var(--border-strong); border-radius: 12px; }
+.teacher-start-page .workflow-steps { border-radius: 14px; background: color-mix(in srgb, var(--bg) 70%, transparent); }
+@media (max-width: 760px) {
+  .teacher-start-page .start-columns, .teacher-start-page .teacher-start-primary { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ---------- Gradebook polish ---------- */
+body[data-role="teacher"] .gradebook-page { gap: 14px; }
+body[data-role="teacher"] .gradebook-header { border-radius: 14px; }
+body[data-role="teacher"] .gradebook-metric { border-radius: 12px; }
+body[data-role="teacher"] .gradebook-card { border-radius: 14px; }
+body[data-role="teacher"] .gradebook-table tbody tr:hover { background: var(--bg-hover); }
+body[data-role="teacher"] .gradebook-table th { white-space: nowrap; }
+body[data-role="teacher"] .gradebook-table .student-key-tag { display: inline-block; margin: 3px 0 0; }
+body[data-role="teacher"] .gradebook-row-actions { flex-wrap: nowrap; justify-content: flex-end; gap: 2px; }
+.gradebook-row-more { position: relative; flex: none; }
+.gradebook-row-more > summary { list-style: none; display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+.gradebook-row-more > summary::-webkit-details-marker { display: none; }
+.gradebook-row-more > summary .ui-icon { width: 14px; height: 14px; }
+.gradebook-row-more[open] > summary { background: var(--bg-active); color: var(--text-strong); }
+.gradebook-row-more-menu {
+  position: absolute; z-index: 30; top: calc(100% + 4px); right: 0; display: grid; gap: 2px; min-width: 190px; padding: 4px;
+  border: 1px solid var(--border-strong); border-radius: var(--menu-radius, 6px); background: var(--bg-raised); box-shadow: var(--shadow-popup);
+}
+.gradebook-row-more-menu > .button { justify-content: flex-start; width: 100%; white-space: nowrap; }
+.gradebook-row-more-menu > .button.danger { margin-top: 3px; }
+/* The roster table scrolls inside its card; let the open menu escape it. */
+body[data-role="teacher"] .gradebook-table-wrap:has(.gradebook-row-more[open]) { overflow: visible; }
+
+/* Narrow windows: let the header wrap rather than clip the publish button. */
+@media (max-width: 980px) {
+  body[data-role="teacher"] .workspace-quick-actions { flex-wrap: wrap; }
+  body[data-role="teacher"] .workspace-heading { flex-basis: 100%; }
+  body[data-role="teacher"] .ide-titlebar > .ide-window-title { display: none; }
+}
+@media (max-width: 760px) {
+  body[data-role="teacher"] .teacher-mode-switch .switch-tab { padding: 0 8px; }
+}

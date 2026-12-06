@@ -111,7 +111,7 @@ export function createRunConsole(host, api, hooks = {}) {
   config.append(el('summary', '', '실행 구성'));
   const argsField = el('input', 'field-input code-input'); argsField.placeholder = '프로그램 인자 (공백으로 구분, 따옴표로 묶기)'; argsField.setAttribute('aria-label', '프로그램 인자');
   const mainField = el('input', 'field-input code-input'); mainField.placeholder = '메인 클래스 (비우면 자동)'; mainField.setAttribute('aria-label', '메인 클래스');
-  const useFile = el('input'); useFile.type = 'checkbox';
+  const useFile = el('input'); useFile.type = 'checkbox'; useFile.setAttribute('aria-label', '입력 파일에서 읽기');
   const fileLabel = el('label', 'run-config-check'); fileLabel.append(useFile, el('span', '', ' 입력 파일에서 읽기 (아래 내용을 처음에 보내고 입력을 닫음)'));
   const fileText = el('textarea', 'field-input code-input run-input-file'); fileText.rows = 4; fileText.placeholder = '반복해서 넣을 테스트 입력'; fileText.hidden = true;
   useFile.addEventListener('change', () => { fileText.hidden = !useFile.checked; });
@@ -134,10 +134,12 @@ export function createRunConsole(host, api, hooks = {}) {
   const rebuildButton = action('다시 빌드 후 실행', () => run({ rebuild: true }), 'button subtle compact', 'refresh');
   const stopButton = action('중지', () => stop(), 'button subtle compact', 'stop'); stopButton.disabled = true;
   const clearButton = action('출력 지우기', () => { clear(output); size = 0; trimmed = false; setSummary(''); setFollow(true); }, 'button subtle compact', 'trash');
+  runButton.title = '코드를 실행하고 출력을 이 콘솔에 표시합니다. 입력이 필요하면 아래 입력 줄에 쓰고 Enter를 누르세요.';
+  rebuildButton.title = '이전 빌드 결과를 쓰지 않고 처음부터 다시 빌드한 뒤 실행합니다. 결과가 코드와 다르게 보일 때 사용하세요.';
   const followButton = action('자동 스크롤', () => setFollow(!following), 'button subtle compact');
   followButton.title = '새 출력이 들어올 때 마지막 줄로 이동';
   followButton.setAttribute('aria-pressed', 'true');
-  if (batch) { rebuildButton.disabled = true; rebuildButton.title = '이 실행 방식은 별도의 다시 빌드 옵션을 지원하지 않습니다.'; }
+  if (batch) { runButton.title = '실행 구성에 적은 표준 입력으로 실행하고, 끝나면 출력을 표시합니다.'; rebuildButton.disabled = true; rebuildButton.title = '이 실행 방식은 별도의 다시 빌드 옵션을 지원하지 않습니다.'; }
   toolbar.append(runButton, rebuildButton, stopButton, clearButton, followButton, status);
   bindContextMenu(output, () => [...textMenuActions(output, '콘솔 출력 전체 복사'), null, ...[runButton, rebuildButton, stopButton, clearButton].map(button => buttonMenuAction(button))]);
   root.append(toolbar, config, summary, output, inputLine);

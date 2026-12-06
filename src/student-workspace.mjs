@@ -17,6 +17,7 @@ import { isQuiz, QUIZ_LABEL, problemFormat, answerFileId, parseAnswer, answerCon
 import { problemListStatus, PROBLEM_STATUS_LABEL } from './shared/problem-list-status.mjs';
 import { mountAppUpdateButton } from './shared/app-update.mjs';
 import { createAiTutor } from './shared/ai-tutor.mjs';
+import { renderWorkflowSteps, openUsageGuide } from './shared/usage-guide.mjs';
 import { createProjectTree, classSource, projectFilePermissions } from './shared/project-tree.mjs';
 import { inferredForm, isCsharpGui } from '../core/gui-requirements.mjs';
 import { studentSubmissionSummary, formatStudentSubmissionReview, studentSubmissionSavedNotice } from './shared/student-submission-summary.mjs';
@@ -260,19 +261,30 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     if (session) await closeFile();
     session = file = null; pending = {}; selected = lastSaved = null;
     resetLearningView();
-    const layout = renderShell(), page = el('main', 'results-page start-page'); layout.append(page);
-    const card = el('section', 'start-card learning-home view-enter'); page.append(card);
-    const heading = el('header', 'start-heading');
-    heading.append(svgIcon('book', 'start-heading-icon'), el('h1', '', '내 학습 공간'));
-    card.append(heading);
-    const columns = el('div', 'start-columns'); card.append(columns);
+    const layout = renderShell(), page = el('main', 'results-page start-page student-start-page'); layout.append(page);
+    // Same start-screen anatomy as the teacher program: hero, action tiles, recent files, then the overview.
+    const card = el('section', 'start-card learning-home student-start-shell view-enter'); page.append(card);
+    const heading = el('header', 'start-heading student-start-hero');
+    const heroCopy = el('div', 'student-start-hero-copy');
+    heroCopy.append(el('span', 'student-start-eyebrow', '학생용 · 문제 풀이와 제출'), el('h1', '', '내 학습 공간'),
+      el('p', 'student-start-lead', '선생님께 받은 .classtime 파일 하나에 내 코드와 정답 확인 기록이 모두 저장됩니다. 처음 열 때 이름·학년·반·번호와 비밀번호를 정합니다.'));
+    heading.append(svgIcon('book', 'start-heading-icon'), heroCopy);
+    const columns = el('div', 'start-columns');
+    card.append(heading, columns, renderWorkflowSteps('student', { onHelp: () => openUsageGuide('student') }));
     const startColumn = el('section', 'start-actions'), recentColumn = el('section', 'start-recent');
     columns.append(startColumn, recentColumn);
-    startColumn.append(el('h2', '', '수업 시작'),
-      el('p', 'muted', '선생님이 준 .classtime 파일을 여세요. 처음 열면 이름·학년·반·번호와 비밀번호를 정하고, 그 뒤로는 내 코드와 학습 기록이 모두 이 파일에 저장됩니다.'),
-      action('수업 파일 열기', chooseLesson, 'button primary', 'import'),
-      el('p', 'small-muted', '파일을 이 창에 끌어다 놓아도 열 수 있습니다.'),
-      action('실행 환경 관리', () => openAppSettings({ role: 'student', focus: 'runtime' }), 'button', 'settings'));
+    // Each tile is one button whose hit area covers the tile, so the button label stays exact.
+    const tile = (label, detail, run, className, icon) => {
+      const node = el('div', `student-start-tile${className.includes('primary') ? ' is-primary' : ''}`);
+      node.append(action(label, run, className, icon), el('p', 'student-start-tile-detail', detail));
+      return node;
+    };
+    const primaryActions = el('div', 'student-start-primary');
+    primaryActions.append(
+      tile('수업 파일 열기', '선생님이 준 .classtime 파일을 열고 이어서 풉니다.', chooseLesson, 'button primary', 'import'),
+      tile('실행 환경 관리', 'Java·Python·C# 등 코드 실행에 필요한 환경을 확인합니다.', () => openAppSettings({ role: 'student', focus: 'runtime' }), 'button', 'settings'));
+    startColumn.append(el('h2', '', '수업 시작'), primaryActions,
+      el('p', 'small-muted student-start-drop-hint', '파일을 이 창에 끌어다 놓아도 열 수 있습니다.'));
     // Work saved by an older ClassTime on this PC (learning.sqlite): carried into .classtime files on request.
     fileOp('legacy-list').then(list => {
       if (!list?.length || !startColumn.isConnected) return;
@@ -286,7 +298,12 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     }).catch(() => {});
     recentColumn.append(el('h2', '', '최근 수업 파일'));
     const recent = await fileOp('recent');
-    if (!recent.length) recentColumn.append(el('p', 'empty-message muted', '최근에 연 수업 파일이 없습니다.'));
+    if (!recent.length) {
+      const empty = el('div', 'empty-message start-empty');
+      empty.append(el('strong', '', '아직 연 수업 파일이 없습니다'),
+        el('p', 'small-muted', '선생님께 받은 .classtime 파일을 [수업 파일 열기]로 열면 여기에 표시되어 다음부터 한 번에 이어서 할 수 있습니다.'));
+      recentColumn.append(empty);
+    }
     for (const item of recent) {
       const row = el('div', 'start-recent-row');
       const open = action(item.title || item.path, async () => openInfo(await fileOp('inspect', { path: item.path })), 'button subtle full', item.exists ? 'book' : 'warning');
@@ -412,7 +429,9 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       if (ide?.view('explorer')?.parentElement === listViewport && ide.settings.activeView === 'explorer') explorerScroll = listViewport.scrollTop || 0;
     });
     const completed = problems.filter(({ problem }) => session.progress[problem.id].currentPassed).length;
-    const progressCard = el('div', 'lesson-progress');
+    // Explorer header: the open lesson file at a glance, in the same card as the teacher's workspace summary.
+    const progressCard = el('section', 'lesson-progress student-explorer-summary');
+    progressCard.dataset.tone = completed === problems.length ? 'ok' : completed ? 'progress' : 'pending';
     const progressTrack = el('div', 'progress-track'), progressBar = el('div', 'progress-value');
     progressTrack.setAttribute('role', 'progressbar');
     progressTrack.setAttribute('aria-label', '수업 진도');
@@ -421,11 +440,32 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     progressTrack.setAttribute('aria-valuenow', String(completed));
     progressBar.style.width = `${completed / problems.length * 100}%`;
     progressTrack.append(progressBar);
-    progressCard.append(el('strong', '', session.workspace.title), el('span', 'small-muted', `${problems.length}문제 중 ${completed}문제 통과`), progressTrack);
+    const summaryTitle = el('strong', 'student-explorer-title', session.workspace.title);
+    summaryTitle.title = session.workspace.title;
+    const summaryMeta = el('div', 'student-explorer-meta');
+    summaryMeta.append(el('span', '', `수업 ${session.workspace.lessons.length} · 문제 ${problems.length}`),
+      el('span', 'student-explorer-progress-label', `${completed}/${problems.length} 통과`));
+    progressCard.append(summaryTitle, summaryMeta, progressTrack);
+    if (file?.profile) {
+      const profile = file.profile;
+      progressCard.append(el('span', 'student-explorer-profile', `${profile.name} · ${profile.grade ? `${profile.grade}학년 ` : ''}${profile.className}반 ${profile.number}번`));
+    }
     explorer.append(progressCard);
-    const tree = el('div', 'ide-tree');
+    const tree = el('div', 'ide-tree student-lesson-tree');
+    let selectedButton = null;
     for (const lesson of session.workspace.lessons) {
-      tree.append(el('div', 'ide-tree-group', lesson.problems.some(p => p.deferredGrading) ? `${lesson.title} · 추후 채점 포함` : lesson.title));
+      const lessonPassed = lesson.problems.filter(item => session.progress[item.id]?.currentPassed).length;
+      const group = el('div', 'ide-tree-group student-lesson-head');
+      const groupTitle = el('span', 'student-lesson-title', lesson.title);
+      groupTitle.title = lesson.title;
+      group.append(groupTitle);
+      if (lesson.problems.some(p => p.deferredGrading)) group.append(el('span', 'nav-task-kind', '추후 채점 포함'));
+      const count = el('span', `student-lesson-count${lesson.problems.length && lessonPassed === lesson.problems.length ? ' done' : ''}`, `${lessonPassed}/${lesson.problems.length}`);
+      count.title = `${lesson.problems.length}문제 중 ${lessonPassed}문제 통과`;
+      count.setAttribute('aria-label', count.title);
+      group.append(count);
+      const list = el('div', 'student-lesson-problems');
+      tree.append(group, list);
       for (const item of lesson.problems) {
         const state = session.progress[item.id];
         const attemptLimit = item.settings?.attemptLimit ?? lesson.settings?.attemptLimit ?? session.workspace.settings?.attemptLimit ?? 3;
@@ -450,16 +490,14 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         button.title = `${item.title} · 난이도 ${difficulty} · ${format.label} · ${problemState}`;
         button.disabled = !state.unlocked;
         bindContextMenu(button, () => [buttonMenuAction(button, '문제 열기'), copyMenuAction('문제 이름 복사', item.title), copyMenuAction('문제 상태 복사', button.title)]);
-        tree.append(button);
+        if (item.id === selected) selectedButton = button;
+        list.append(button);
       }
     }
     explorer.append(tree);
     if (reuse && ide.settings.activeView === 'explorer') {
       if (sidebarBody) sidebarBody.scrollTop = explorerScroll;
-      if (focusProblem) {
-        const currentProblem = [...tree.children].find(node => String(node.className || '').split(/\s+/).includes('selected'));
-        currentProblem?.focus?.({ preventScroll: true });
-      }
+      if (focusProblem) selectedButton?.focus?.({ preventScroll: true });
     }
     if (preview) explorer.append(el('p', 'notification', '학생 미리보기 · 실제 성적에 반영되지 않습니다.'));
 
@@ -820,7 +858,16 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     }
     let quizButton = null, quizAnswerHost = null;
     let passedBanner = null;
-    const checkNotice = el('p', 'small-muted');
+    const checkNotice = el('p', 'small-muted student-status-text');
+    // Grading state is a status chip beside the actions it describes, like the teacher's readiness chip.
+    const statusChip = el('div', 'student-status-chip');
+    statusChip.setAttribute('role', 'status');
+    statusChip.append(el('span', 'student-status-dot'), checkNotice);
+    const setCheckNotice = (text, tone = '') => {
+      checkNotice.textContent = text;
+      statusChip.dataset.tone = tone;
+      statusChip.title = `${text}\n[실행]은 횟수 제한 없이 출력만 확인하고, [정답 확인]은 선생님의 테스트로 채점합니다.`;
+    };
     if (quiz) {
       clear(ide.tabStrip); clear(ide.breadcrumb);
       ide.tabStrip.append(el('span', 'student-problem-tab', problem.title));
@@ -901,8 +948,9 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       onChange: changed, onSave: saveNow, onRun: () => execute(false), onCheck: manualCheck ? () => execute(true) : undefined, onStop: () => { if (canStop()) return runConsole.stop(); } });
     // The central flex viewport is the feedback boundary, not the content-sized answer card or Monaco host.
     const feedbackHost = theory ? null : ide.editorArea;
-    const resetButton = action('처음부터 다시 풀기', () => reopen(true), 'button subtle compact');
-    const resetToolButton = action('처음부터 다시 풀기', () => reopen(true), 'button subtle full');
+    const resetButton = action('처음부터 다시 풀기', () => reopen(true), 'button subtle compact student-reset-action');
+    const resetToolButton = action('처음부터 다시 풀기', () => reopen(true), 'button subtle full student-reset-action');
+    resetButton.title = resetToolButton.title = '이 문제의 코드와 답안을 시작 상태로 되돌립니다. 사용한 정답 확인 횟수는 돌아오지 않습니다.';
     toolActions.append(resetToolButton);
     if (workbench?.toolbar) {
       if (openExternalIde) { const button = action('IDE 실행', openExternalIde, 'button subtle compact', 'play'); button.disabled = preview; workbench.toolbar.append(button); }
@@ -1009,35 +1057,35 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     scheduleLive?.();
     let checkLabel = '정답 확인';
     let checkRequest = 0;
-    const scoreText = problem.assessmentMode === 'assignment' ? '공개 테스트 연습 점수입니다. 공식 점수는 교사가 채점합니다.' : '점수·진도에 반영됩니다.';
+    const scoreText = problem.assessmentMode === 'assignment' ? '공개 테스트 연습 점수입니다. 공식 점수는 교사가 채점합니다.' : '정답 확인 결과가 점수·진도에 반영됩니다.';
     function showCheckMode(bonus, waiting = false) {
       const practice = remaining === 0 && !bonus && !waiting;
       const previousLabel = checkLabel;
       checkLabel = progress.currentPassed ? '정답 · 통과 완료' : practice ? '연습 확인' : remaining ? `정답 확인 · 남은 ${remaining}회` : bonus ? '추가 확인 · 1회' : '정답 확인';
-      const message = progress.currentPassed ? '답안을 복습할 수 있습니다.' : practice ? '점수·진도에 반영되지 않습니다.' : waiting ? '추가 확인 가능 여부를 확인하는 중입니다.'
+      const message = progress.currentPassed ? '정답을 맞혔습니다. 답안을 복습할 수 있습니다.' : practice ? '정답 확인 횟수를 모두 사용해 연습 확인으로 바뀌었습니다. 점수·진도에 반영되지 않습니다.' : waiting ? '추가 확인 가능 여부를 확인하는 중입니다.'
         : preview ? '미리보기에서 테스트 결과를 확인합니다.' : scoreText;
       checkCaption.textContent = checkLabel;
       checkButton.title = `${checkLabel} (${shortcuts.check})`;
       if (quizButton) { quizButton.textContent = checkLabel; quizButton.append(svgIcon('checkCircle')); }
       workbench?.setCheckLabel(checkLabel);
       attemptInfo.textContent = `${checkLabel} · ${message}`;
-      checkNotice.textContent = message;
+      setCheckNotice(message, progress.currentPassed ? 'ok' : practice ? 'warn' : waiting ? 'pending' : '');
       ide.setStatus('attempts', checkLabel, { tone: progress.currentPassed ? 'ok' : practice ? 'warn' : '' });
       if (checkLabel !== previousLabel) refreshMenus?.();
     }
     if (assessmentOnly) {
       attemptInfo.textContent = '평가 · 교사 공식 채점';
-      checkNotice.textContent = quiz ? '답안을 작성한 뒤 제출 파일을 만들어 주세요. 교사가 정답을 채점합니다.' : '코드를 작성하고 제출 파일을 만들어 주세요. 교사가 비공개 테스트로 채점합니다.';
+      setCheckNotice(quiz ? '답안을 작성한 뒤 제출 파일을 만들어 주세요. 교사가 정답을 채점합니다.' : '코드를 작성하고 제출 파일을 만들어 주세요. 교사가 비공개 테스트로 채점합니다.');
       workbench?.setCheckLabel('공식 채점');
       ide.setStatus('attempts', '공식 채점');
     } else if (problem.deferredGrading) {
       attemptInfo.textContent = '추후 채점 · 소스 코드 제출';
-      checkNotice.textContent = `정답 확인 없이 ${quiz ? '답안을' : '코드를'} 작성하고 제출 파일을 만들어 주세요. 교사가 나중에 채점합니다.`;
+      setCheckNotice(`정답 확인 없이 ${quiz ? '답안을' : '코드를'} 작성하고 제출 파일을 만들어 주세요. 교사가 나중에 채점합니다.`);
       workbench?.setCheckLabel('추후 채점');
       ide.setStatus('attempts', '추후 채점');
     } else if (theory) {
       attemptInfo.textContent = progress.currentPassed ? '읽기 완료' : '본문 끝에 도달하면 점수·진도에 반영됩니다.';
-      checkNotice.textContent = attemptInfo.textContent;
+      setCheckNotice(attemptInfo.textContent, progress.currentPassed ? 'ok' : '');
       ide.setStatus('attempts', null);
     } else refreshCheck = () => {
       const request = ++checkRequest;
@@ -1075,7 +1123,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
           toast(studentSubmissionSavedNotice, 'success');
         }
       } finally { busy = false; refreshStudentCommands?.(); }
-    }, 'button subtle compact submit-work', 'export');
+    }, 'button primary compact submit-work', 'export');
     const savedSubmission = el('section', 'test-card student-saved-submission');
     function renderSavedSubmission() {
       clear(savedSubmission);
@@ -1128,15 +1176,30 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     const nextButton = action('다음', () => moveTo(next), 'button subtle compact', 'right');
     previousButton.setAttribute('aria-label', '이전 문제'); nextButton.setAttribute('aria-label', '다음 문제');
     navigation.append(previousButton, el('span', 'small-muted', `${problemIndex + 1} / ${problems.length}`), nextButton);
-    learningActions.append(checkNotice);
-    if (!preview) learningActions.append(submit);
+    // DOM order stays [title, lesson]; CSS shows the lesson as a breadcrumb above the title (teacher header).
+    const heading = el('div', 'student-problem-heading');
+    const headingTitle = el('h1', '', problem.title);
+    headingTitle.title = problem.title;
+    heading.append(headingTitle, el('p', '', active.lesson.title));
+    learningActions.append(heading, statusChip);
     retrySaveButton = action('저장 다시 시도', saveNow, 'button subtle compact student-save-retry', 'warning');
     retrySaveButton.hidden = true;
     learningActions.append(retrySaveButton);
-    const focusButton = action('집중 모드 전환', () => ide.toggleStudentFocus(), 'button subtle compact', 'maximize');
-    const dockButton = action('설명 / AI 패널 전환', () => ide.toggleStudentDock(), 'button subtle compact', 'dock');
+    const focusButton = action('집중 모드 전환', () => ide.toggleStudentFocus(), 'button subtle compact student-layout-toggle', 'maximize');
+    const dockButton = action('설명 / AI 패널 전환', () => ide.toggleStudentDock(), 'button subtle compact student-layout-toggle', 'dock');
+    const statementButton = action('문제 설명 팝업', () => ide.openProblemStatement(), 'button subtle compact student-layout-toggle', 'book');
+    focusButton.title = '집중 모드 · 문제 목록과 아래 패널을 숨기고 편집기를 넓게 씁니다. 다시 누르면 원래 화면으로 돌아옵니다.';
+    dockButton.title = '설명 / AI 패널 · 오른쪽 영역을 문제 설명과 클리오 AI 튜터 사이에서 전환합니다.';
+    statementButton.title = '문제 설명 팝업 · 문제 설명을 별도 창으로 띄워 코드를 쓰면서 함께 봅니다.';
+    submit.title = '지금까지의 답안으로 선생님께 낼 .classresult 제출 파일을 만듭니다. 제출 전에 문제별 진행 상황을 확인합니다.';
     ide.bindStudentLayoutButtons(focusButton, dockButton);
-    learningActions.append(focusButton, dockButton, action('문제 설명 팝업', () => ide.openProblemStatement(), 'button subtle compact', 'book'), navigation);
+    const layoutGroup = el('div', 'student-layout-group');
+    layoutGroup.setAttribute('role', 'group');
+    layoutGroup.setAttribute('aria-label', '화면 배치');
+    layoutGroup.append(focusButton, dockButton, statementButton);
+    learningActions.append(layoutGroup);
+    if (!preview) learningActions.append(submit);
+    learningActions.append(navigation);
     ide.problemHeader.append(learningActions);
     for (const conflict of (session.conflicts || []).filter(c => c.problemId === selected)) {
       const compare = el('section', 'answer-card conflict-card');

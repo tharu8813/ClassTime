@@ -66,7 +66,10 @@ test('IDE 프레임은 메뉴·사이드 뷰·하단 패널·상태 표시줄을
   assert.ok(ide.element.find(node => node.classList.contains('ide-titlebar')), '제목 줄이 있어야 한다');
   assert.ok(ide.element.find(node => node.classList.contains('ide-activitybar')), '활동 막대가 있어야 한다');
   assert.ok(ide.element.find(node => node.classList.contains('ide-statusbar')), '상태 표시줄이 있어야 한다');
-  assert.equal(ide.element.all(node => node.classList.contains('ide-menu-item')).length, 2);
+  // The declared 파일 menu (2 items) plus the 도움말 menu every screen gets (3 items).
+  assert.equal(ide.element.all(node => node.classList.contains('ide-menu-item')).length, 5);
+  for (const label of ['사용 방법 안내', '시작 마법사 다시 열기', '단축키 바꾸기…'])
+    assert.ok(ide.element.find(node => node.textContent === label && node.classList.contains('ide-menu-label')), `도움말 메뉴에 ${label} 항목이 있어야 한다`);
   ide.element.find(node => node.textContent === '저장' && node.classList.contains('ide-menu-label')).parentElement.dispatchEvent(new Event('click'));
   await Promise.resolve();
   assert.equal(saved, true, '메뉴 항목이 동작을 실행해야 한다');
