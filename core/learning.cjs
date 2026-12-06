@@ -71,7 +71,7 @@ function validateStudentProject(problem, additions = {}, edits = {}) {
   const paths = originals.filter(f => edits[f.id] !== null).map(f => (edits[f.id] ?? f.path).toLowerCase());
   const known = new Set(['', ...(problem.projectFolders || []).map(p => p.toLowerCase())]);
   const includeParents = path => { const parts = path.split('/'); parts.pop(); while (parts.length) { known.add(parts.join('/').toLowerCase()); parts.pop(); } };
-  for (const path of [...paths, ...(problem.projectFolders || []).map(p => p + '/_')]) includeParents(path);
+  for (const path of [...originals.map(f => f.path), ...paths, ...(problem.projectFolders || []).map(p => p + '/_')]) includeParents(path);
   const folderKeys = new Set();
   for (const folder of folders) {
     assert(validSourcePath(folder), '잘못된 폴더 경로입니다.');
@@ -154,7 +154,9 @@ function solutionFiles(session, problem) {
 }
 function updateCodes(session, codes) {
   assert(codes && typeof codes === 'object' && !Array.isArray(codes) && Object.keys(codes).length <= 10000, '코드 저장 형식 오류');
-  const files = new Map(session.workspace.lessons.flatMap(l => l.problems.flatMap(p => [...problemFiles(p), ...projectAdditions(session, p).files].map(f => [f.id, { file: f, problemId: p.id }]))));
+  const entries = session.workspace.lessons.flatMap(l => l.problems.flatMap(p => [...problemFiles(p), ...projectAdditions(session, p).files].map(f => [f.id, { file: f, problemId: p.id }])));
+  const files = new Map(entries);
+  assert(files.size === entries.length, '중복 소스 파일 ID입니다.');
   for (const [id, code] of Object.entries(codes)) {
     const item = files.get(id), file = item?.file; assert(file && typeof code === 'string' && code.length <= 150000, '알 수 없는 파일 또는 코드 크기 오류');
     assert(session.progress[item.problemId].unlocked || code === session.codes[id], '잠긴 문제는 수정할 수 없습니다.');
