@@ -19,6 +19,15 @@ function failureReason(error) {
 }
 const stopReasons = new Set(['budget-limit', 'request-limit', 'policy-blocked', 'timeout']);
 
+// Local inference can include a cold model load on ordinary school PCs.
+function diagnosticTimeoutMs(provider, extended = false) {
+  return provider === 'ollama' ? (extended ? 360000 : 180000) : (extended ? 120000 : 45000);
+}
+function validConnectionResult(result) {
+  return !!result && !result.refused && result.json?.ok === true &&
+    Object.keys(result.json).length === 1;
+}
+
 // Explicit diagnostics only. No workspace, credentials, history, file or tool execution
 // in the prompt. Caller must obtain approval before using a metered service.
 async function probeModel(service, target, { nativeTools = false, roundTrip = false, signal } = {}) {
@@ -28,7 +37,7 @@ async function probeModel(service, target, { nativeTools = false, roundTrip = fa
     signal?.throwIfAborted();
     const start = Date.now();
     try {
-      const result = await runModel(service, target, { ...request, maxTokens: 512, signal: AbortSignal.any([AbortSignal.timeout(120_000), ...(signal ? [signal] : [])]) });
+      const result = await runModel(service, target, { ...request, maxTokens: 512, signal: AbortSignal.any([AbortSignal.timeout(target.provider === 'ollama' ? 180_000 : 120_000), ...(signal ? [signal] : [])]) });
       const ok = !result.refused && validate(result);
       results.push({ kind, status: ok ? 'passed' : 'invalid-response', elapsedMs: Date.now() - start, usage: result.usage || null });
     } catch (error) {
@@ -38,7 +47,7 @@ async function probeModel(service, target, { nativeTools = false, roundTrip = fa
     }
   };
   await attempt('structured', { system: 'Return exactly {"ok":true}.', messages: [{ role: 'user', content: 'Synthetic connection check only.' }], schema: SCHEMA },
-    result => result.json?.ok === true && Object.keys(result.json).length === 1);
+    validConnectionResult);
   const stopped = () => results.find(result => stopReasons.has(result.reason))?.reason;
   if (nativeTools) {
     if (capabilities.nativeToolCalling !== 'model-dependent') results.push({ kind: 'native-tool', status: 'unsupported-by-adapter', elapsedMs: null, usage: null });
@@ -65,7 +74,7 @@ async function probeModel(service, target, { nativeTools = false, roundTrip = fa
           system: 'Call clio_probe once with value "test". After receiving the result, repeat the result exactly without any further tool calls.',
           messages: [{ role: 'user', content: 'Synthetic tool round-trip diagnostic only.' }],
           registry, maxRounds: 1, maxTokens: 512,
-          signal: AbortSignal.any([AbortSignal.timeout(120_000), ...(signal ? [signal] : [])])
+          signal: AbortSignal.any([AbortSignal.timeout(target.provider === 'ollama' ? 300_000 : 120_000), ...(signal ? [signal] : [])])
         });
         results.push({ kind: 'native-round-trip', status: invoked === 1 && result.text?.trim() === 'CLIO_PROBE_CONFIRMED' ? 'passed' : 'invalid-response', elapsedMs: Date.now() - start, usage: result.requestUsage || null });
       } catch (error) {
@@ -76,4 +85,4 @@ async function probeModel(service, target, { nativeTools = false, roundTrip = fa
   }
   return { ...capabilities, checksPassed: results.every(result => result.status === 'passed'), results };
 }
-module.exports = { probeModel };
+module.exports = { probeModel, diagnosticTimeoutMs, validConnectionResult };
