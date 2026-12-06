@@ -29,7 +29,8 @@ export function buildCostPolicy(budget, rows) {
 
 export function renderCostSettings({ status, apply, refresh, onError }) {
   const details = el('details', 'ai-help');
-  const policy = status.preferences.costPolicy, ledger = status.costUsage;
+  const policy = status.preferences.costPolicy;
+  const available = status.providers.filter(item => ELIGIBLE.has(item.id));
   const active = !!policy;
   details.append(el('summary', '', '추정 비용 제한 · ' + (active ? '사용 중' : '사용 안 함')),
     el('p', 'small-muted', '선택 기능입니다. 공급자 공식 가격표에서 확인한 USD 단가를 직접 입력하세요. 설정 전 요청은 포함되지 않으며 앱을 재시작하면 사용량이 초기화됩니다. 실제 결제 한도가 아닙니다.'),
@@ -61,13 +62,12 @@ export function renderCostSettings({ status, apply, refresh, onError }) {
     if (rows.length >= 100) return;
     const row = el('fieldset', 'settings-card');
     row.append(el('legend', 'settings-row-label', '모델 단가 (USD / 100만 토큰)'));
-    const provider = labeled('공급자'), providerSelect = el('select', 'field-input');
-    for (const item of status.providers.filter(item => ELIGIBLE.has(item.id))) {
+    const provider = el('label', 'field'), providerSelect = el('select', 'field-input');
+    provider.append(el('span', 'field-label', '공급자'), providerSelect);
+    for (const item of available) {
       const option = el('option', '', item.label); option.value = item.id; providerSelect.append(option);
     }
-    provider.input.replaceWith(providerSelect);
-    if (rate.provider) providerSelect.value = rate.provider;
-    else if (ELIGIBLE.has(status.preferences.provider)) providerSelect.value = status.preferences.provider;
+    providerSelect.value = rate.provider || (available.some(item => item.id === status.preferences.provider) ? status.preferences.provider : available[0]?.id || '');
     const model = labeled('모델 ID', rate.model || status.preferences.models[providerSelect.value] || '');
     model.input.spellcheck = false;
     providerSelect.addEventListener('change', () => { model.input.value = status.preferences.models[providerSelect.value] || ''; });
@@ -76,12 +76,15 @@ export function renderCostSettings({ status, apply, refresh, onError }) {
     input.input.inputMode = output.input.inputMode = 'decimal';
     const entry = { provider: providerSelect, model: model.input, input: input.input, output: output.input };
     const remove = action('이 모델 삭제', () => { rows.splice(rows.indexOf(entry), 1); row.remove(); }, 'button subtle compact');
-    row.append(provider.wrap, model.wrap, input.wrap, output.wrap, remove);
+    row.append(provider, model.wrap, input.wrap, output.wrap, remove);
     rows.push(entry); list.append(row);
   };
   for (const rate of policy?.rates || []) add(rate);
-  if (!rows.length) add();
-  details.append(list, action('모델 단가 추가', () => add(), 'button subtle compact'));
+  if (!rows.length && available.length) add();
+  const addButton = action('모델 단가 추가', () => add(), 'button subtle compact');
+  addButton.disabled = !available.length;
+  details.append(list, addButton);
+  if (!available.length) details.append(el('p', 'small-muted', '이 앱에서 추정 비용 제한을 지원하는 API 연결이 없습니다.'));
   const errorText = el('p', 'warning-note');
   errorText.hidden = true; errorText.setAttribute('role', 'alert');
   let busy = false;
@@ -94,9 +97,10 @@ export function renderCostSettings({ status, apply, refresh, onError }) {
       if (!ok) return;
       await apply({ costPolicy: next }); toast('비용 정책을 저장했습니다.', 'success');
     } catch (error) { errorText.textContent = error.message; errorText.hidden = false; }
-    finally { busy = false; save.disabled = false; }
+    finally { busy = false; save.disabled = !available.length; }
   }, 'button primary compact');
   const buttons = el('div', 'row-buttons');
+  save.disabled = !available.length;
   buttons.append(save);
   if (active) buttons.append(action('비용 제한 해제', async () => {
     if (busy) return;
