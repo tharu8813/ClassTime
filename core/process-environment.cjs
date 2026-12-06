@@ -6,7 +6,7 @@ const OS_KEYS = new Set(['path', 'pathext', 'systemroot', 'windir', 'systemdrive
   'processor_architecture', 'processor_architew6432', 'os', 'programfiles', 'programfiles(x86)', 'programw6432', 'programdata']);
 const LOGIN_KEYS = new Set(['home', 'userprofile', 'homedrive', 'homepath', 'appdata', 'localappdata',
   'xdg_config_home', 'xdg_data_home', 'xdg_cache_home', 'xdg_state_home', 'username', 'user', 'logname',
-  'ssh_auth_sock', 'term', 'colorterm']);
+  'term', 'colorterm']);
 function inheritedEnvironment(source = process.env, { login = false } = {}) {
   const env = {};
   for (const [key, value] of Object.entries(source)) {

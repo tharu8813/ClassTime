@@ -318,11 +318,29 @@ internal static class ClassTimeSandbox {
         object value; return request.TryGetValue(key,out value)&&value is string?(string)value:fallback;
     }
 
-    static int Execute(Dictionary<string,object> request,string statusFile) {
+    // AI CLI is a separate entry point, not a student sandbox mode. It needs the
+    // signed-in profile/network, but it must never escape the lifetime of its job.
+    static string CliEnvironmentBlock(string work) {
+        SortedDictionary<string,string> env=new SortedDictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+        foreach(string key in new string[]{"PATH","PATHEXT","SystemRoot","WINDIR","SystemDrive","ComSpec","ProgramFiles","ProgramFiles(x86)","ProgramW6432","ProgramData","NUMBER_OF_PROCESSORS","PROCESSOR_ARCHITECTURE","OS","HOME","USERPROFILE","HOMEDRIVE","HOMEPATH","APPDATA","LOCALAPPDATA","USERNAME","USER","LANG","LC_ALL","LC_CTYPE"}) {
+            string value=Environment.GetEnvironmentVariable(key);if(!string.IsNullOrEmpty(value))env[key]=value;
+        }
+        env["TEMP"]=work;env["TMP"]=work;
+        StringBuilder block=new StringBuilder();
+        foreach(var item in env)block.Append(item.Key).Append('=').Append(item.Value).Append('\0');
+        block.Append('\0');return block.ToString();
+    }
+    static bool SafeCliPath(string value) {
+        return !string.IsNullOrEmpty(value)&&System.Text.RegularExpressions.Regex.IsMatch(value,@"^[A-Za-z]:\\")&&
+            value.Substring(2).IndexOf(':')<0&&value.IndexOfAny(new char[]{'%','!','&','|','<','>','^','"','\r','\n','\0'})<0;
+    }
+    static int Execute(Dictionary<string,object> request,string statusFile,bool aiCli=false) {
         string cwd=Path.GetFullPath((string)request["cwd"]), binary=Path.GetFullPath((string)request["binary"]);
         string language=Text(request,"language","java"), mode=Text(request,"mode","batch"), isolation=Text(request,"isolation","appcontainer");
         if(Array.IndexOf(new string[]{"java","python","csharp","c","native"},language)<0)throw new Exception("Invalid sandbox language");
         if(Array.IndexOf(new string[]{"appcontainer","lowintegrity","job"},isolation)<0)throw new Exception("Invalid sandbox isolation");
+        if(aiCli&&(isolation!="job"||language!="native"))throw new Exception("Invalid AI CLI execution policy");
+        if(aiCli)mode="ai-cli";
         bool container=isolation=="appcontainer";
         List<string> roots=new List<string>();
         object rawRoots;
@@ -342,7 +360,7 @@ internal static class ClassTimeSandbox {
 
         string profileName="ClassTime.Run."+Guid.NewGuid().ToString("N");
         IntPtr sid=IntPtr.Zero,lowToken=IntPtr.Zero,lowSid=IntPtr.Zero,attrs=IntPtr.Zero,capsMemory=IntPtr.Zero,handlesMemory=IntPtr.Zero,envMemory=IntPtr.Zero,job=IntPtr.Zero;
-        IntPtr ownerHandle=IntPtr.Zero;
+        IntPtr ownerHandle=IntPtr.Zero,jobAttributeMemory=IntPtr.Zero;
         ProcessInfo process=new ProcessInfo(); SecurityIdentifier identity=null; bool assigned=false;
         FileStream journal=null;string journalPath=null;
         try {
@@ -392,8 +410,10 @@ internal static class ClassTimeSandbox {
             Limits limits=new Limits();limits.basic.flags=0x2000|0x8|0x200;limits.basic.activeProcesses=16;
             limits.jobMemory=new UIntPtr((ulong)memoryMb*1024UL*1024UL);
             Check(SetInformationJobObject(job,9,ref limits,(uint)Marshal.SizeOf(typeof(Limits))));
-            IntPtr size=IntPtr.Zero;InitializeProcThreadAttributeList(IntPtr.Zero,2,0,ref size);
-            attrs=Marshal.AllocHGlobal(size);Check(InitializeProcThreadAttributeList(attrs,2,0,ref size));
+            IntPtr size=IntPtr.Zero;InitializeProcThreadAttributeList(IntPtr.Zero,aiCli?3:2,0,ref size);
+            attrs=Marshal.AllocHGlobal(size);Check(InitializeProcThreadAttributeList(attrs,aiCli?3:2,0,ref size));
+            // Assign the CLI at process creation, even if the helper is killed before ResumeThread.
+            if(aiCli){jobAttributeMemory=Marshal.AllocHGlobal(IntPtr.Size);Marshal.WriteIntPtr(jobAttributeMemory,job);Check(UpdateProcThreadAttribute(attrs,0,new IntPtr(0x2000D),jobAttributeMemory,new IntPtr(IntPtr.Size),IntPtr.Zero,IntPtr.Zero));}
             if(container) {
                 Caps caps=new Caps();caps.Sid=sid;capsMemory=Marshal.AllocHGlobal(Marshal.SizeOf(typeof(Caps)));Marshal.StructureToPtr(caps,capsMemory,false);
                 Check(UpdateProcThreadAttribute(attrs,0,new IntPtr(0x20009),capsMemory,new IntPtr(Marshal.SizeOf(typeof(Caps))),IntPtr.Zero,IntPtr.Zero));
@@ -416,7 +436,20 @@ internal static class ClassTimeSandbox {
             for(int i=0;i<handles.Length;i++){Check(SetHandleInformation(handles[i],1,1));Marshal.WriteIntPtr(handlesMemory,i*IntPtr.Size,handles[i]);}
             Check(UpdateProcThreadAttribute(attrs,0,new IntPtr(0x20002),handlesMemory,new IntPtr(IntPtr.Size*handles.Length),IntPtr.Zero,IntPtr.Zero));
             StringBuilder command=new StringBuilder(Quote(aliases.Apply(binary)));
-            foreach(object argument in (ArrayList)request["args"])command.Append(' ').Append(Quote(aliases.Apply((string)argument)));
+            string shim=aiCli?Text(request,"shim",null):null;
+            if(aiCli){
+                if(!SafeCliPath(binary))throw new Exception("Invalid AI CLI binary path");
+                foreach(object argument in (ArrayList)request["args"])
+                    if(!System.Text.RegularExpressions.Regex.IsMatch((string)argument,@"^[\w.:/=-]*$"))throw new Exception("Invalid AI CLI argument");
+                if(shim!=null){
+                    string cmd=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),"cmd.exe");
+                    if(!string.Equals(binary,cmd,StringComparison.OrdinalIgnoreCase)||!SafeCliPath(shim)||!shim.EndsWith(".cmd",StringComparison.OrdinalIgnoreCase)||!File.Exists(shim))
+                        throw new Exception("Invalid AI CLI shim");
+                    command.Append(" /d /v:off /s /c \"").Append(Quote(shim));
+                    foreach(object argument in (ArrayList)request["args"])command.Append(' ').Append(Quote((string)argument));
+                    command.Append('"');
+                }else foreach(object argument in (ArrayList)request["args"])command.Append(' ').Append(Quote((string)argument));
+            }else foreach(object argument in (ArrayList)request["args"])command.Append(' ').Append(Quote(aliases.Apply((string)argument)));
             // Without a console code page request the child gets its own windowless console (CREATE_NO_WINDOW).
             uint creation=0x80000|0x400|0x4|0x08000000; long codePage=Number(request,"consoleCodePage",0);
             if(codePage>0) {
@@ -424,11 +457,11 @@ internal static class ClassTimeSandbox {
                 Check(SetConsoleOutputCP((uint)codePage));
                 creation&=~0x08000000u;
             }
-            envMemory=Marshal.StringToHGlobalUni(EnvironmentBlock(language,workDrive+"\\",primaryRoot==null?null:primaryRoot.TrimEnd('\\')));
+            envMemory=Marshal.StringToHGlobalUni(aiCli?CliEnvironmentBlock(cwd):EnvironmentBlock(language,workDrive+"\\",primaryRoot==null?null:primaryRoot.TrimEnd('\\')));
             if(WaitForSingleObject(ownerHandle,0)!=258)throw new Exception("Sandbox owner has exited");
             if(lowToken!=IntPtr.Zero)Check(CreateProcessAsUser(lowToken,aliases.Apply(binary),command,IntPtr.Zero,IntPtr.Zero,true,creation,envMemory,workDrive+"\\",ref startup,out process));
             else Check(CreateProcess(aliases.Apply(binary),command,IntPtr.Zero,IntPtr.Zero,true,creation,envMemory,workDrive+"\\",ref startup,out process));
-            Check(AssignProcessToJobObject(job,process.process));assigned=true;
+            if(!aiCli)Check(AssignProcessToJobObject(job,process.process));assigned=true;
             if(WaitForSingleObject(ownerHandle,0)!=258)throw new Exception("Sandbox owner has exited");
             Check(ResumeThread(process.thread)!=0xffffffff);
 
@@ -460,7 +493,7 @@ internal static class ClassTimeSandbox {
             if(QueryInformationJobObject(job,9,out usage,(uint)Marshal.SizeOf(typeof(Limits)),IntPtr.Zero))peakMb=(long)(usage.peakJob.ToUInt64()/(1024UL*1024UL));
             bool memoryLimited=exit!=0&&peakMb>=memoryMb*97/100;
             File.WriteAllText(statusFile,new JavaScriptSerializer().Serialize(new { created=true, exitCode=exit, timedOut=timedOut, canceled=canceled,
-                cpuLimited=cpuLimited, memoryLimited=memoryLimited, ownerExited=ownerExited, cpuMs=cpuMs, peakMemoryMb=peakMb, mode=mode, isolation=isolation }),Encoding.UTF8);
+                cpuLimited=cpuLimited, memoryLimited=memoryLimited, ownerExited=ownerExited, cpuMs=cpuMs, peakMemoryMb=peakMb, mode=mode, isolation=isolation, jobDrained=true }),Encoding.UTF8);
             return unchecked((int)exit);
         } finally {
             if(process.process!=IntPtr.Zero&&!assigned)TerminateProcess(process.process,125);
@@ -470,6 +503,7 @@ internal static class ClassTimeSandbox {
             if(lowToken!=IntPtr.Zero)CloseHandle(lowToken);if(lowSid!=IntPtr.Zero)LocalFree(lowSid);
             if(process.thread!=IntPtr.Zero)CloseHandle(process.thread);if(process.process!=IntPtr.Zero)CloseHandle(process.process);
             if(attrs!=IntPtr.Zero){DeleteProcThreadAttributeList(attrs);Marshal.FreeHGlobal(attrs);}
+            if(jobAttributeMemory!=IntPtr.Zero)Marshal.FreeHGlobal(jobAttributeMemory);
             if(capsMemory!=IntPtr.Zero)Marshal.FreeHGlobal(capsMemory);if(handlesMemory!=IntPtr.Zero)Marshal.FreeHGlobal(handlesMemory);if(envMemory!=IntPtr.Zero)Marshal.FreeHGlobal(envMemory);
             if(containerTemp!=null){ // before the drive letter goes away
                 try{Directory.Delete(containerTemp,true);}catch{}
@@ -522,8 +556,10 @@ internal static class ClassTimeSandbox {
         if(args.Length==1&&args[0]=="--recover"){
             try{return RecoverAbandoned()==0?0:125;}catch(Exception){return 125;}
         }
-        if(args.Length!=2)return 125;
-        try { var request=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(File.ReadAllText(args[0]));return Execute(request,args[1]); }
-        catch(Exception error){File.WriteAllText(args[1],new JavaScriptSerializer().Serialize(new { created=false, error=error.Message }),Encoding.UTF8);return 125;}
+        bool aiCli=args.Length==3&&args[0]=="--ai-cli";
+        if(!aiCli&&args.Length!=2)return 125;
+        int offset=aiCli?1:0;
+        try { var request=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(File.ReadAllText(args[offset]));return Execute(request,args[offset+1],aiCli); }
+        catch(Exception error){File.WriteAllText(args[offset+1],new JavaScriptSerializer().Serialize(new { created=false, error=error.Message }),Encoding.UTF8);return 125;}
     }
 }

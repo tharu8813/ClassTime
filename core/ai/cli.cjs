@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { StringDecoder } = require('node:string_decoder');
 const { inheritedEnvironment } = require('../process-environment.cjs');
+const { prepareWindowsCli, resolveWindowsCli } = require('./cli-process.cjs');
 
 const CLI = Object.freeze({
   'claude-code-cli': Object.freeze({ binary: 'claude', label: 'Claude Code CLI' }),
@@ -17,8 +18,9 @@ const MAX_OUTPUT = 8_000_000;
 function isInstalled(provider) {
   const command = CLI[provider]?.binary;
   if (!command) return false;
-  const finder = process.platform === 'win32' ? 'where.exe' : 'which';
-  const result = spawnSync(finder, [command], { encoding: 'utf8', timeout: 2000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  if (process.platform === 'win32') return !!resolveWindowsCli(command);
+  const finder = 'which';
+  const result = spawnSync(finder, [command], { encoding: 'utf8', timeout: 2000, windowsHide: true, env: inheritedEnvironment(), stdio: ['ignore', 'pipe', 'ignore'] });
   return !result.error && result.status === 0;
 }
 
@@ -68,11 +70,11 @@ async function complete({ provider, model, effort, system, messages, schema = nu
   if (!/^[\w][\w.:/-]{0,99}$/.test(model) || !['low', 'medium', 'high'].includes(effort)) throw new Error('CLI 모델 또는 추론 설정을 확인하세요.');
   signal?.throwIfAborted();
   const workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'classtime-ai-cli-'));
-  let cleanupSafe = true;
+  let cleanupSafe = true, managed = null;
   try {
     signal?.throwIfAborted();
     const prompt = promptText({ system, messages, schema });
-    const toolArgs = platform === 'win32' ? '""' : '';
+    const toolArgs = platform === 'win32' && spawnProcess !== spawn ? '""' : '';
     // Keep prompt text in stdin, including when Windows needs cmd.exe to launch an npm shim.
     let args;
     if (provider === 'claude-code-cli') {
@@ -90,8 +92,10 @@ async function complete({ provider, model, effort, system, messages, schema = nu
       args = ['--ask-for-approval', 'never', 'exec', '--json', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check',
         ...(model === 'default' ? [] : ['--model', model]), '-c', `model_reasoning_effort=${effort}`, '-'];
     }
+    if (platform === 'win32' && spawnProcess === spawn) managed = await prepareWindowsCli({command:command.binary,args,workDir,env:cliEnvironment()});
+    signal?.throwIfAborted();
     return await new Promise((resolve, reject) => {
-      let child, timer, stopTimer, stopping = null, stdoutSize = 0, pending = '', stderr = '', latestText = '', settled = false;
+      let child, timer, stopTimer, stopping = null, stdoutSize = 0, pending = '', latestText = '', settled = false;
       const utf8 = new StringDecoder('utf8');
       const finish = (error, result) => {
         if (settled) return;
@@ -129,8 +133,8 @@ async function complete({ provider, model, effort, system, messages, schema = nu
         stopTimer = setTimeout(() => {
           cleanupSafe = false;
           finish(new Error('AI CLI 종료를 확인하지 못했습니다. 남은 CLI 프로세스를 종료한 뒤 다시 시도하세요.'));
-        }, 5000);
-        try { if (child) stopChild(child, platform); else finish(error); } catch { cleanupSafe = false; finish(error); }
+        }, managed ? 20000 : 5000);
+        try { if (managed) managed.cancel(); else if (child) stopChild(child, platform); else finish(error); } catch { cleanupSafe = false; finish(error); }
       };
       const abort = () => {
         const error = new Error('AI 요청을 취소했습니다.');
@@ -138,7 +142,7 @@ async function complete({ provider, model, effort, system, messages, schema = nu
         requestStop(error);
       };
       try {
-        child = spawnProcess(command.binary, args, {
+        child = managed ? managed.spawn() : spawnProcess(command.binary, args, {
             cwd: workDir, env: cliEnvironment(), shell: platform === 'win32', detached: platform !== 'win32', windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']
         });
       } catch (error) {
@@ -161,14 +165,22 @@ async function complete({ provider, model, effort, system, messages, schema = nu
         pending = lines.pop() || '';
         lines.forEach(consume);
       });
-      child.stderr.on('data', chunk => { stderr = (stderr + chunk.toString('utf8')).slice(-4000); });
+      // Provider stderr may contain credentials or local paths. Drain, do not forward it.
+      child.stderr.on('data', () => {});
       child.on('error', error => { if (!child.pid) finish(stopping || error); else requestStop(error); });
-      child.on('close', (code, exitSignal) => {
+      child.on('close', async (code, exitSignal) => {
+        if (managed) {
+          try {
+            const status = await managed.verify();
+            if (!stopping && (status.timedOut || status.canceled || status.ownerExited || status.memoryLimited)) throw new Error('AI CLI 제한 또는 취소로 실행을 종료했습니다.');
+            code = status.exitCode;
+          } catch (error) { cleanupSafe = false; finish(error); return; }
+        }
         if (stopping) { finish(stopping); return; }
         pending += utf8.end();
         if (pending) consume(pending);
         if (code !== 0) {
-          finish(new Error(`${command.label} 실행 실패 (${code ?? exitSignal}): ${stderr.trim().slice(-1000)}`));
+          finish(new Error(`${command.label} 실행 실패 (${code ?? exitSignal}). CLI 로그인 및 실행 환경을 확인하세요.`));
           return;
         }
         const text = latestText.trim();
@@ -189,7 +201,10 @@ async function complete({ provider, model, effort, system, messages, schema = nu
       else child.stdin.end(prompt);
     });
   } finally {
-    if (cleanupSafe) await fs.rm(workDir, { recursive: true, force: true });
+    if (cleanupSafe) {
+      if (managed) await managed.cleanup();
+      await fs.rm(workDir, { recursive: true, force: true });
+    }
   }
 }
 

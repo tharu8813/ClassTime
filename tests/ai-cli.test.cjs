@@ -108,3 +108,23 @@ test('CLI abort waits for close before cleaning the work directory and ignores l
   await rejected;
   assert.deepEqual(updates,[]); assert.equal(fs.existsSync(work),false);
 });
+
+test('Windows CLI resolution ignores cwd and relative PATH and refuses unsafe shell inputs',()=>{
+  const {resolveWindowsCli,safeShimArgs}=require('../core/ai/cli-process.cjs');
+  const tried=[];
+  const binary=resolveWindowsCli('codex',{Path:'.;relative;C:\\bad%path;C:\\Trusted Tools'},p=>{
+    tried.push(p);return {isFile:()=>p.endsWith('.cmd')};
+  });
+  assert.equal(binary,'C:\\Trusted Tools\\codex.cmd');
+  assert.deepEqual(tried,['C:\\Trusted Tools\\codex.exe','C:\\Trusted Tools\\codex.cmd']);
+  assert.equal(safeShimArgs(['--model','gpt-5.6','']),true);
+  for(const arg of ['&whoami','%PATH%','a!b','x|y','"','a b','<x>'])assert.equal(safeShimArgs([arg]),false);
+});
+test('CLI diagnostics never return raw stderr containing credentials',async()=>{
+  await assert.rejects(cli.complete({provider:'codex-cli',model:'default',effort:'medium',system:'test',messages:[],
+    platform:'linux',spawnProcess:()=>{
+      const child=new EventEmitter();child.stdout=new PassThrough();child.stderr=new PassThrough();child.stdin=new PassThrough();
+      child.stdin.resume();child.stdin.on('end',()=>{child.stderr.end('secret-token-123');child.stdout.end();child.emit('close',1);});
+      return child;
+    }}),error=>error.message.includes('실행 실패')&&!error.message.includes('secret-token'));
+});

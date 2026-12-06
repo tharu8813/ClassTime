@@ -347,7 +347,7 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
       if (!dialog || !win || win.isDestroyed?.()) return false;
       const result = await dialog.showMessageBox(win, { type: 'warning', title: '로컬 AI CLI 실행 권한',
         message: label + '를 이 PC의 사용자 권한으로 실행할까요?',
-        detail: 'ClassTime의 학생 코드 격리와 달리 이 CLI는 PC 계정의 파일·로그인 정보 및 네트워크에 접근할 수 있습니다. 신뢰하는 PC와 설치된 CLI에서만 허용하세요. 이 승인은 현재 앱 실행 중 이 학습 계정과 서비스에만 적용됩니다.',
+        detail: 'Windows에서는 CLI와 자식 프로세스의 수명을 제한하지만 학생 코드 격리와 달리 PC 계정의 파일·로그인 정보 및 네트워크에 접근할 수 있습니다. 신뢰하는 PC와 설치된 CLI에서만 허용하세요. 이 승인은 현재 앱 실행 중 이 학습 계정과 서비스에만 적용됩니다.',
         buttons: ['취소', '이번 앱 실행 중 허용'], defaultId: 0, cancelId: 0, noLink: true });
       return result.response === 1 && !win.isDestroyed?.();
     },
