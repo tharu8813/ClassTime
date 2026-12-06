@@ -13,7 +13,7 @@ const ANNOTATION_TOOLS = Object.freeze([
 const TOOL_MENTIONS = Object.freeze([
   Object.freeze({ id: 'comment', token: '@주석', hint: '편집 가능한 코드에 설명 주석을 추가합니다.' }),
   Object.freeze({ id: 'highlight', token: '@하이라이트', hint: '관련 코드의 줄이나 일부를 강조합니다.' }),
-  Object.freeze({ id: 'note', token: '@하이라이트+메모', hint: '관련 코드를 강조하고 팝업 메모를 붙입니다.' }),
+  Object.freeze({ id: 'note', token: '@하이라이트+메모', hint: '코드를 강조하고 설명, 진단, 질문, 복습 메모를 붙입니다.' }),
   ...ANNOTATION_TOOLS
 ]);
 
@@ -33,7 +33,7 @@ function toolMentionQuery(text, caret) {
   const match = before.match(/(?:^|\s)@([가-힣ㄱ-ㅎㅏ-ㅣa-zA-Z+]*)$/u);
   if (!match) return null;
   const query = match[1].toLowerCase();
-  const items = TOOL_MENTIONS.filter(tool => tool.token.slice(1).includes(query) || tool.label?.includes(query) || tool.category?.includes(query) ||
+  const items = TOOL_MENTIONS.filter(tool => tool.token.slice(1).includes(query) || tool.label?.includes(query) || tool.category?.includes(query) || tool.hint?.includes(query) ||
     (tool.id === 'note' && '메모'.includes(query)));
   return items.length ? { start: before.length - query.length - 1, items } : null;
 }

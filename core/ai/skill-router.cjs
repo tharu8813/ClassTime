@@ -29,7 +29,7 @@ function studentSkills(text, { canFocus, explicit = [], mode = 'autonomous', his
   const q = routeText(text, history);
   if (explicit.length) return [...new Set(explicit.map(id => STUDENT[id]).filter(Boolean))];
   const ids = [];
-  if (mode === 'automatic' || /힌트|설명|개념|오류|debug|error|help/i.test(q)) ids.push('learning-guide');
+  if (mode === 'automatic' || /힌트|설명|개념|오류|이해도|복습|연습\s*문제|자기\s*설명|debug|error|help/i.test(q)) ids.push('learning-guide');
   if (canFocus) {
     if (/하이라이트|강조|표시|highlight/i.test(q)) ids.push('code-highlight');
     if (/메모|note|인라인.*질문|코드.*북마크|개념.*툴팁|AI.*진단|논리.*오류/i.test(q)) ids.push('code-note');

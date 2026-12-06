@@ -243,7 +243,9 @@ test('new student skill mentions and scoped annotation schema', () => {
   assert.equal(ANNOTATION_TOOLS.length, 7);
   assert.equal(parseToolMentions('@진단 @흐름 @질문 @북마크 @구조 @개념 @이해도 @복습 @연습').length, 0);
   for (const id of ['diagnosis','flow','question','bookmark','structure','concept','understanding','review','practice']) assert.equal(createSession('student').load(['code-' + id]).added.length, 0);
-  assert.equal(parseToolMentions('메일@진단').length, 0);
+  assert.equal(parseToolMentions('메일@연결').length, 0);
+  assert.equal(require('../core/ai/tutor-tools.cjs').TOOL_MENTIONS.length, 10);
+  assert.deepEqual(studentProposed({ annotations: [{kind:'diagnosis'},{kind:'flow'},{kind:'practice'}] }), []);
   const session = createSession('student');
   assert.equal(session.load(ids.map(id => 'code-' + id)).added.length, ids.length);
   assert.deepEqual(studentSchema(guard.CODE_REPLY_SCHEMA, session, ['relation']).properties.annotations.items.properties.kind.enum, ['relation']);
