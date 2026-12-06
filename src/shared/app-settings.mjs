@@ -19,17 +19,35 @@ const SECTION_INFO = {
   general: '앱을 열었을 때 처음 보이는 화면을 고릅니다.',
   appearance: '화면 색, 언어별 편집기 모양, 자동완성을 조정합니다.',
   shortcuts: '편집기에서 쓰는 단축키입니다. Ctrl+S, Shift+F5처럼 입력하세요.',
-  runtime: '코드를 실행할 Java·Python·.NET을 설치하고, 인터넷이 없는 PC로 옮길 실행 환경 팩을 만듭니다.',
+  runtime: 'Java, Python, C#, C/C++ 실행 환경을 준비하고 오프라인 실습실용 팩을 관리합니다.',
+  update: '새 버전을 확인하고 다운로드 및 설치 방법을 관리합니다.',
   database: '전국 대회와 같은 DB 설정인지 점검합니다.',
   ai: '서비스를 연결하고 도우미에서 쓸 기본 모델을 선택합니다.',
   storage: '파일 저장 대화상자의 시작 위치와 빌드 캐시를 관리합니다.',
   advanced: '앱 상태를 검사하고 저장된 설정과 로컬 데이터를 초기화합니다.'
 };
 
+// Search destinations only: never index credentials or dynamic provider data.
+const SEARCH_TERMS = {
+  general: '일반 시작 화면 최근 수업 워크스페이스 도움말 마법사 온보딩',
+  appearance: '모양 테마 밝게 어둡게 고대비 강조색 화면 글자 크기 글꼴 폰트 font 편집기 모션 애니메이션 자동완성 줄 번호 탭 문법 색 미니맵',
+  shortcuts: '단축키 키보드 충돌 기본값 ctrl f5',
+  runtime: '실행 환경 런타임 설치 검사 다운로드 Java Python C# C C++ .NET GCC JDK 오프라인 팩 ctpack USB',
+  database: '대회 DB 데이터베이스 SQL',
+  ai: '클리오 AI 모델 서비스 연결',
+  update: '업데이트 버전 다운로드 설치 취소 재시도 안정 베타',
+  storage: '저장 위치 내보내기 폴더 빌드 캐시',
+  advanced: '고급 진단 오류 로그 초기화 복원 기본값 데이터 무결성'
+};
+export function matchesSettingsSearch(key, query) {
+  const terms = (SEARCH_TERMS[key] || '').toLocaleLowerCase();
+  return String(query || '').trim().toLocaleLowerCase().split(/\s+/).every(word => terms.includes(word));
+}
+
 // One settings window for both apps. Changes stay in the form until [설정 저장]; runtime, DB,
 // storage and diagnostics act immediately because they are actions, not preferences.
 export function openAppSettings({ role = document.body.dataset.role || 'teacher', focus = null } = {}) {
-  if (active?.isConnected) { active.focus(); return active; }
+  if (active?.isConnected) { if (focus) active.revealSettingsSection?.(focus); else active.focus(); return active; }
   const previous = document.activeElement, dialog = createDialog('app-settings-dialog settings-dialog', { label: '앱 설정' }); active = dialog;
   let cleaned = false, dirty = false;
   let disposeRuntime = () => {}, disposeUpdate = () => {}, disposeAi = () => {};
@@ -52,14 +70,39 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
   const layout = el('div', 'settings-layout'), nav = el('nav', 'settings-nav'), content = el('div', 'settings-content');
   nav.setAttribute('aria-label', '설정 항목');
   layout.append(nav, content);
-  dialog.append(header, layout, feedback);
+  const searchRow = el('div', 'settings-search-row');
+  const search = el('input', 'field-input settings-search');
+  search.type = 'search'; search.placeholder = '설정 검색 (예: 글꼴, Java, 단축키)';
+  search.setAttribute('aria-label', '설정 검색');
+  const searchStatus = el('span', 'small-muted settings-search-status');
+  searchStatus.setAttribute('role', 'status');
+  searchRow.append(search, searchStatus);
+  dialog.append(header, searchRow, layout, feedback);
 
   const settings = readIdeSettings(), controls = new Map(), sections = new Map(), navButtons = new Map();
-  const status = el('span', 'settings-status small-muted', '');
+  const status = el('span', 'settings-status small-muted', '변경한 개인 설정은 [설정 저장]을 누르면 적용됩니다.');
+  status.setAttribute('role', 'status');
   const footer = el('footer', 'settings-footer');
   let activeSection = 'general';
   const updateFooter = () => { footer.hidden = !dirty && ['ai', 'update'].includes(activeSection); };
   const markDirty = () => { dirty = true; updateFooter(); status.textContent = '저장하지 않은 변경 사항이 있습니다.'; toggleClass(status, 'pending', true); };
+  function filterSettings() {
+    let count = 0;
+    for (const [key, button] of navButtons) {
+      button.hidden = !matchesSettingsSearch(key, search.value);
+      if (!button.hidden) count++;
+    }
+    searchStatus.textContent = search.value.trim() ? (count ? `${count}개 관련 항목 · 왼쪽에서 선택하세요.` : '검색 결과가 없습니다. 다른 단어를 입력하세요.') : '';
+  }
+  search.addEventListener('input', filterSettings);
+  search.addEventListener('keydown', event => {
+    if (event.isComposing) return;
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      const first = [...navButtons].find(([, button]) => !button.hidden);
+      if (first) revealSection(sections.get(first[0]));
+    }
+  });
   function setActive(key) {
     activeSection = key;
     for (const [name, section] of sections) section.hidden = name !== key;
@@ -77,9 +120,13 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
     if (box.left < navBox.left || box.right > navBox.right) nav.scrollLeft += box.left - navBox.left - 8;
   }
   function revealSection(group) {
-    for (const [key, section] of sections) if (section === group) setActive(key);
+    for (const [key, section] of sections) if (section === group) {
+      if (navButtons.get(key)?.hidden) { search.value = ''; filterSettings(); }
+      setActive(key);
+    }
     group.focus?.({ preventScroll: true });
   }
+  dialog.revealSettingsSection = key => { if (sections.has(key)) revealSection(sections.get(key)); };
   function section(key, title, icon) {
     const group = el('section', `settings-section settings-${key}-section`);
     const heading = el('h3', '', title);
@@ -89,6 +136,7 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
     const head = el('div', 'settings-section-head');
     head.append(heading);
     if (SECTION_INFO[key]) head.append(el('p', 'small-muted', SECTION_INFO[key]));
+    if (['runtime', 'database', 'ai', 'update', 'storage', 'advanced'].includes(key)) head.append(el('p', 'small-muted', '이 항목의 관리 작업과 즉시 적용되는 설정은 개인 설정 저장과 별개입니다.'));
     group.append(head);
     content.append(group);
     const button = action(title, () => revealSection(group), 'button subtle settings-nav-button', icon);
@@ -151,7 +199,7 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
   if (role === 'teacher' && !['workspace', 'gradebook'].includes(settings.teacherStart)) controls.get('teacherStart').value = 'workspace';
   if (globalThis.classtimeSettingsScope !== 'preview') {
     const guide = card(sections.get('general'), '도움말');
-    guide.append(settingAction('시작 마법사 다시 열기', async () => {
+    guide.append(settingAction('실행 환경 준비', () => revealSection(sections.get('runtime')), 'button subtle compact', 'box'), settingAction('시작 마법사 다시 열기', async () => {
       if (await requestClose()) return openStartupWizard(role);
     }, 'button subtle compact', 'info'));
   }
@@ -347,8 +395,12 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
   const shortcuts = section('shortcuts', '편집기 단축키', 'key'), shortcutCard = card(shortcuts), shortcutGrid = el('div', 'settings-shortcuts'), shortcutFields = new Map();
   shortcutCard.append(shortcutGrid);
   const bindings = () => Object.fromEntries([...shortcutFields].map(([key, field]) => [key, field.input.value.trim()]));
+  const shortcutSummary = el('p', 'small-muted'); shortcutSummary.setAttribute('role', 'status');
+  shortcutCard.append(shortcutSummary);
   function showShortcutIssues() {
     const issues = shortcutIssues(bindings());
+    const count = Object.keys(issues).length;
+    shortcutSummary.textContent = count ? `확인이 필요한 단축키 ${count}개. 충돌을 해결한 뒤 저장하세요.` : '단축키 충돌 없음';
     for (const [key, field] of shortcutFields) {
       field.warning.textContent = issues[key] || '';
       field.warning.hidden = !issues[key];
@@ -373,6 +425,7 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
     showShortcutIssues(); markDirty();
   }, 'button subtle compact', 'refresh'));
   shortcutCard.append(shortcutTools);
+  showShortcutIssues();
 
   // 실행 환경 · 대회 DB (their own cards)
   const runtime = section('runtime', '실행 환경', 'box');
@@ -479,7 +532,7 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
     next.languageStyles = styles;
     next.completionOptions = { ...prefs, enabled: next.completion, delay: delayValue };
     showShortcutIssues();
-    try { next.shortcuts = validateShortcuts(bindings()); } catch (error) { revealSection(sections.get('shortcuts')); throw error; }
+    try { next.shortcuts = validateShortcuts(bindings()); } catch (error) { revealSection(sections.get('shortcuts')); const first = Object.keys(shortcutIssues(bindings()))[0]; shortcutFields.get(first)?.input.focus(); throw error; }
     writeIdeSettings(next); dirty = false; close(); toast('설정을 저장했습니다.', 'success');
   }, 'button primary', 'save'));
   footer.append(status, footerButtons);
