@@ -28,4 +28,10 @@ function describeExit(result, requestedReason = null) {
   const message = result.error || (reason === 'error' && result.timedOut ? '실행 시간 제한을 초과했습니다.' : '');
   return { reason, ...(message ? { message } : {}) };
 }
-module.exports = { succeeded, describeExit };
+/** A command canceled before launch has no output or infrastructure error.
+ * @returns {ProcessOutcome}
+ */
+function canceledProcess() {
+  return { exitCode: -1, stdout: '', stderr: '', timedOut: false, overflow: false, error: null, canceled: true };
+}
+module.exports = { succeeded, describeExit, canceledProcess };
