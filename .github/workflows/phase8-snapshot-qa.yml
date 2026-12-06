@@ -23,7 +23,6 @@ jobs:
       P5: 'fb7dff98ec5fa20c1677d33412dd5a4a5e7aa0fa'
       P6: '14fc2af02cf3b6a83a8deacb1315b02e0c6f9318'
       P7: 'f7352d7d02eca44883705ab207e57010622a7a71'
-      SNAPSHOT: ${{ runner.temp }}/classtime-phase8-snapshot
       CLASSTIME_CI_NO_LOCAL_DB: '1'
     steps:
       - uses: actions/checkout@v4
@@ -31,6 +30,8 @@ jobs:
         with:
           node-version: '22'
           cache: npm
+      - name: Set snapshot directory
+        run: echo "SNAPSHOT=$RUNNER_TEMP/classtime-phase8-snapshot" >> "$GITHUB_ENV"
       - name: Fetch exact commits
         run: git fetch --no-tags --depth=1 origin "$BASE" "$P1" "$P2" "$P3" "$P4" "$P5" "$P6" "$P7"
       - name: Assemble full disposable source tree
