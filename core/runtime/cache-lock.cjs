@@ -20,7 +20,7 @@ async function withCacheLock(root, operation, { signal, waitMs = 10000, pollMs =
     } catch (error) {
       if (error.code !== 'EEXIST') throw error;
       const remaining = waitMs - (performance.now() - started);
-      if (remaining <= 0) throw Object.assign(new Error('다른 실행이 빌드 캐시를 사용하고 있습니다. 실행을 종료한 뒤 다시 시도하세요.'), { code: 'CACHE_BUSY' });
+      if (remaining <= 0) throw Object.assign(new Error('빌드 캐시가 잠겨 있습니다. 다른 ClassTime 실행을 종료한 뒤 다시 시도하세요. 비정상 종료 후에도 계속 잠겨 있다면 모든 실행 도우미가 종료되었는지 확인해야 합니다.'), { code: 'CACHE_BUSY' });
       await delay(Math.min(pollMs, remaining), undefined, { signal });
     }
   }
