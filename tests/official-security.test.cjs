@@ -199,3 +199,26 @@ test('Windows dedicated SQL Server approval permits only the limited runtime, ne
     withOfficialDatabase:async(_problem,task)=>task({engine:'mssql',officialScratch:true})});
   assert.equal(approved,1);
 });
+
+test('Windows official WinForms with standard designer resources supports approved hidden-desktop grading', {skip:process.platform!=='win32',timeout:180000},async t=>{
+  const vs=await require('../core/external-ide/ide-detect.cjs').detectVisualStudio({framework:'v4.7.2'});
+  if(!vs.msbuild||vs.problems?.some(p=>p.includes('대상 팩'))){t.skip('Visual Studio/MSBuild 대상 팩 없음');return;}
+  const toolchains=officialToolchains(t);
+  const guiCase={id:'g',type:'gui',form:'Sample.Form1',steps:[{action:'read',target:'label',value:'ok'}],weight:1,required:true};
+  const resx='<root><resheader name="resmimetype"><value>text/microsoft-resx</value></resheader><resheader name="version"><value>2.0</value></resheader>'+
+    '<resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader><resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>'+
+    '<assembly alias="System.Drawing" name="System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a" />'+
+    '<data name="Size" type="System.Drawing.Size, System.Drawing"><value>200, 100</value></data><data name="Message"><value>ok</value></data></root>';
+  const options={...officialWorkspace('csharp',{enabled:true,csharp:{projectType:'windows-forms',framework:'v4.7.2'}},[guiCase]),toolchains,files:[
+    {path:'Sample.csproj',content:'<Project><PropertyGroup><OutputType>WinExe</OutputType><RootNamespace>Sample</RootNamespace><AssemblyName>Sample</AssemblyName></PropertyGroup><ItemGroup><Reference Include="System"/><Reference Include="System.Windows.Forms"/><Reference Include="System.Drawing"/><Compile Include="Form1.cs"/><EmbeddedResource Include="Form1.resx"><DependentUpon>Form1.cs</DependentUpon></EmbeddedResource></ItemGroup></Project>'},
+    {path:'Form1.cs',content:'using System; using System.Drawing; using System.Windows.Forms; using System.Resources; namespace Sample { public class Form1 : Form { public Form1() { var r=new ResourceManager("Sample.Form1",typeof(Form1).Assembly); ClientSize=(Size)r.GetObject("Size"); Controls.Add(new Label { Name="label",Text=r.GetString("Message") }); } [STAThread] static void Main(){ Application.Run(new Form1()); } } }'},
+    {path:'Form1.resx',content:resx}
+  ]};
+  await assert.rejects(withOfficialGrading(()=>judgeExternal(options)),/승인하지/);
+  const result=await withOfficialGrading(()=>judgeExternal(options),{confirmLimitedExternal:async()=>true});
+  assert.equal(result.passed,true,JSON.stringify(result));
+  assert.equal(result.runtime.compileIsolation,'lowintegrity');
+  assert.equal(result.runtime.isolation,'lowintegrity');
+  assert.equal(result.runtime.isolated,false);
+  assert.equal(result.runtime.securityPolicy,'teacher-approved-limited');
+});

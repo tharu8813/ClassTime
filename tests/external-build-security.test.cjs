@@ -64,3 +64,18 @@ test('external console isolation uses AppContainer only without GUI or database 
   assert.equal(externalIsolation({manual:true,visible:true}),'lowintegrity');
   assert.ok(MSBUILD_SECURITY_ARGS.includes('-p:BuildProjectReferences=false'));
 });
+
+test('standard WinForms framework aliases work, redirected identities and extra assembly metadata are rejected',()=>{
+  const res=content=>[{path:'App/Form1.resx',content:'<root>'+content+'</root>'}];
+  const drawing='System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a';
+  const alias='<assembly alias="System.Drawing" name="'+drawing+'" />';
+  const data='<data name="Size" type="System.Drawing.Size, System.Drawing"><value>200, 100</value></data>';
+  assert.doesNotThrow(()=>validateBuildXml(res(alias+data)));
+  for(const content of [
+    alias+alias+data,
+    alias.replace('b03f5f7f11d50a3a','0000000000000000')+data,
+    alias.replace('alias="System.Drawing"','alias="mscorlib"')+data,
+    data.replace('System.Drawing.Size, System.Drawing','System.Drawing.Size, mscorlib'),
+    data.replace('System.Drawing.Size, System.Drawing','System.Drawing.Size, '+drawing+', CodeBase=C:\\private.dll')
+  ])assert.throws(()=>validateBuildXml(res(content)),/리소스/);
+});

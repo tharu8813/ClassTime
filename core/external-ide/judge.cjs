@@ -197,8 +197,8 @@ async function judgeExternalProtected({ workspace, lesson, problem, files, tests
   }
   if (!files.length) return { passed: false, score: null, infrastructure: true, details: [], error: '실행할 프로젝트 파일이 없습니다.' };
   const runLimit = Math.max(settings.timeLimitMs, MIN_RUN_LIMIT);
-  const gui = externalGui(kind, problem, tests);
-  const isolation = externalIsolation({engine:db?.engine,gui,manual:tools.manualRun,visible:tools.visible,dedicatedDb:db?.officialScratch===true});
+  const guiProject = externalGui(kind, problem, tests);
+  const isolation = externalIsolation({engine:db?.engine,gui:guiProject,manual:tools.manualRun,visible:tools.visible,dedicatedDb:db?.officialScratch===true});
   if (kind === 'visualstudio') validateBuildXml(files);
   const nativeAvailable = !!toolchains.sandboxHelper && process.platform === 'win32' && fsSync.existsSync(toolchains.sandboxHelper);
   const runtimeIsolation = tools.run || nativeAvailable ? isolation : 'none';
@@ -391,7 +391,7 @@ async function judgeExternalProtected({ workspace, lesson, problem, files, tests
         item = { ...detail, stage: 'run', ...result, stdout: parsed.output.slice(0, 4000), gui: verdict };
         if (result.timedOut) item.gui.error = '시간 제한 안에 시나리오가 끝나지 않았습니다.';
       } else {
-        result = await run({ ...launch, cwd: dir, input: test.input, limit: tools.manualRun && tools.visible ? Math.max(runLimit, 120000) : runLimit, isolation, ...(gui ? { desktop: !tools.visible } : {}), memoryMb: Math.max(512, settings.memoryMb + 512) });
+        result = await run({ ...launch, cwd: dir, input: test.input, limit: tools.manualRun && tools.visible ? Math.max(runLimit, 120000) : runLimit, isolation, ...(guiProject ? { desktop: !tools.visible } : {}), memoryMb: Math.max(512, settings.memoryMb + 512) });
         passed = result.exitCode === 0 && !result.error && !result.timedOut && !result.overflow && !result.canceled && !result.memoryLimited && !result.ownerExited;
         if (passed && test.compareOutput !== false) passed = compare(result.stdout, test.expectedOutput, settings.comparison);
         item = { ...detail, stage: 'run', ...result };
