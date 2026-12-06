@@ -1,7 +1,7 @@
 'use strict';
 
 const { requestUsage, TURN_LIMITS } = require('./context.cjs');
-const { protectRequest } = require('./request-privacy.cjs');
+const { protectRequest, redactCredentials } = require('./request-privacy.cjs');
 const IDLE_TIMEOUT_MS = 180_000;
 const GEMINI_IDLE_MS = 90_000;
 const GEMINI_TOTAL_MS = 240_000;
@@ -67,7 +67,7 @@ async function runModel(service, target, request) {
     if (request.signal?.aborted || error?.name === 'AbortError' || error?.message === 'AI 요청을 취소했습니다.') throw new DOMException('AI 요청을 취소했습니다.', 'AbortError');
     if (!target.provider) throw error;
     // Provider-specific errors are already redacted; retain two concise lines at most.
-    const detail = String(error?.message || error).split('\n').slice(0, 2).map(line => safeDiagnostic(line)).join('\n');
+    const detail = redactCredentials(String(error?.message || error)).split('\n').slice(0, 2).map(line => safeDiagnostic(line)).join('\n');
     const wrapped = new Error(`${label} · 답변 생성 실패${idle.signal.aborted ? ` [${error.code || 'TIMEOUT'}]` : ''}\n${detail}`);
     if (typeof error?.code === 'string' && /^[A-Z0-9_]{1,64}$/.test(error.code)) wrapped.code = error.code;
     throw wrapped;
