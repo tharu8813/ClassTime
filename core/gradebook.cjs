@@ -289,6 +289,8 @@ async function verifySubmission(submission, authority, { toolchains = {}, signal
   if (!authority) return { ...verification, status: 'unavailable', score: null, error: '이 배포 버전의 교사 테스트가 없습니다.' };
   verification.requiresIdentityConfirmation = requiresIdentityConfirmation(authority);
   const environmentCache=new Map();
+  const authoritySourceIds = new Set(authority.lessons.flatMap(l => l.problems.flatMap(p => problemFiles(p).map(f => f.id))));
+  const seenAddedIds = new Set();
   for (const lesson of authority.lessons) for (const problem of lesson.problems) {
     const policy = resolveSettings(authority, lesson, problem), files = [];
     let error, edits = {}, added = { files: [], folders: [] };
@@ -296,6 +298,10 @@ async function verifySubmission(submission, authority, { toolchains = {}, signal
       const learning = require('./learning.cjs');
       edits = learning.validateSourceEdits(problem, submission.session.sourceEdits?.[problem.id] ?? {});
       added = learning.validateStudentProject(problem, submission.session.studentProject?.[problem.id] ?? {}, edits);
+      for (const file of added.files) {
+        if (authoritySourceIds.has(file.id) || seenAddedIds.has(file.id)) throw new Error('중복 학생 소스 파일 ID');
+        seenAddedIds.add(file.id);
+      }
     }
     catch (e) { error = e.message; }
     for (const file of [...problemFiles(problem), ...added.files]) {
