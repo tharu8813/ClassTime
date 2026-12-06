@@ -345,3 +345,7 @@
 .project-root-label > .project-chevron { flex: none; width: 12px; height: 12px; }
 .project-root-label.root-expanded > .project-chevron { transform: rotate(90deg); }
 .project-tree-root[hidden] { display: none; }
+
+.project-empty-folder { display: flex; align-items: center; gap: 6px; min-height: 26px; padding: 3px 8px; color: var(--text-dim); }
+.student-project-create-permission { display: flex; align-items: center; gap: 8px; padding-block: 4px; }
+.student-project-create-permission input { flex: none; margin: 0; }
