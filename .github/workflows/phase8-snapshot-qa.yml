@@ -17,13 +17,13 @@ jobs:
     timeout-minutes: 18
     env:
       BASE: '056c04d177317a88e3294e439e4b20dda7c56e24'
-      P1: 'd91e6eef8d85fa59bb496d5fc461e3856322d2d8'
+      P1: '2ac984d05a651c34007f7d6b394443671c90cc60'
       P2: '1a9eabc04e1262b6c7a2fb378177720728ebd430'
-      P3: '670c29459784742ccd5dfffeeec24e58f07d98e5'
-      P4: '3122d29b239bf90610d67c9191b133af98beead6'
-      P5: '4e5f23bb43c33accd59f15c2442d3031b9019671'
+      P3: 'e361d56d50d31cf3c4d37750e0848fcddb43d75f'
+      P4: '72db11edbbbb331baa1bef69d5e74ae728d7029e'
+      P5: '2f89848c681640357fa7c57258215d33059b7691'
       P6: '787f58ee1c5a18fd0d903417c232dd343afa044c'
-      P7: '72b4d03e20350011d90ae8b1db424596bce585e5'
+      P7: 'ec6b5a436b8ac33afde9d7e9976d4b6f2bd0396a'
       CLASSTIME_CI_NO_LOCAL_DB: '1'
     steps:
       - uses: actions/checkout@v4
@@ -38,15 +38,20 @@ jobs:
       - name: Assemble full disposable source tree
         run: node scripts/qa-phase8-snapshot-check.cjs assemble "$env:SNAPSHOT" $env:BASE $env:P1 $env:P2 $env:P3 $env:P4 $env:P5 $env:P6 $env:P7
       - name: Install dependencies once
+        id: deps
         run: npm ci --prefix "$env:SNAPSHOT"
       - name: Run changed test files and cross-phase regressions
         run: node scripts/qa-phase8-snapshot-check.cjs test "$env:SNAPSHOT"
       - name: Build integrated renderer
+        id: build
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         run: npm --prefix "$env:SNAPSHOT" run build:ui
       - name: Run existing shared Electron smoke
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         working-directory: ${{ env.SNAPSHOT }}
         run: npx --no-install electron scripts/check-design-system-gui.cjs
       - name: Capture actual Student and Editor fresh startup
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         working-directory: ${{ env.SNAPSHOT }}
         run: node scripts/qa-phase8-capture.cjs "$env:RUNNER_TEMP\classtime-phase8-evidence"
       - name: Upload capture evidence

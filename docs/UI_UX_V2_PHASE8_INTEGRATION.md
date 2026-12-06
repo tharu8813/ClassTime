@@ -276,3 +276,11 @@ Phase 1 palette tooltip opt-out과 Phase 4의 commandRevision, stale click, 지�
 실제 source checkout은 임시 스냅샷만, 다른 PR 및 main 병합/수정 없음. 스크립트 구문 파싱 완료, 실제 CI 결과 미확정.
 
 Windows snapshot 실행 [47656744567](https://github.com/tharu8813/ClassTime/actions/runs/47656744567), job 146104824940. 조회 시점 snapshot-windows in_progress/pending. 완료 step: Set up job=success, Run actions/checkout@v4=success, Run actions/setup-node@v4=success, Set snapshot directory=success, Fetch exact commits=success. Phase 7의 72b4d03 개별 CI 47656000335는 후속 조회에서 cancelled이며 PASS 아님. 이 시점 Windows 결과/PNG/실기 승인 없음. 문서 갱신은 CI 재실행을 트리거하지 않는다.
+
+## 8차 검증 — Windows 회귀 결과 및 CSS 교차 변경
+
+7차 [Windows run 47656744567](https://github.com/tharu8813/ClassTime/actions/runs/47656744567): 실제 Git snapshot 86개 경로/7 overlaps/4 reviewed resolutions, 28 test files, 202 tests / 201 PASS / 1 FAIL / 0 SKIP. 실패 #47 gradebook-electron smoke: Expected first student row not present. #66의 기존 72b4d03 fixture에서 서명 배지를 포함한 textContent 비교 문제; 담당 후속 ec6b5a4는 direct text node와 학년/반/번호를 확인하도록 수정했고 개별 ClassTime CI [47656542899](https://github.com/tharu8813/ClassTime/actions/runs/47656542899) 성공. 기존 Windows build/shared smoke/startup capture는 실패 때문에 skipped, evidence 업로드 step 성공이 실제 PNG 존재를 의미하지 않음.
+
+8차 고정 HEAD (main 056c04d 유지): P1 2ac984d / P2 1a9eabc / P3 e361d56 / P4 72db11e / P5 2f89848 / P6 787f58e / P7 ec6b5a4. 각 ClassTime CI 및 Runtime contracts 7/7 성공 확인. 97개 변경 경로, 고유 88개, 중복 9개. 신규 중복 commands.css, ide-frame.css. Phase 1의 디자인 토큰/hover 및 focus 색을 보존하고 Phase 4의 메뉴 최대 크기/스크롤/줄바꿈/forced-colors 및 좁은 화면 대응을 합치는 명시 규칙 추가. commands.css의 460px 규칙 뒤 440px 토큰 규칙 적용. Phase 4 ide-shell 테스트 append-only 추가 확인. 모든 명시 해결은 exact blob guard 사용. 제품/PR 브랜치 직접 수정 없음.
+
+Windows CI는 기존 workflow 재사용. 변경 테스트 실패 시에도 의존성 설치에 성공했다면 UI 빌드 및 독립 GUI 진단을 실행하도록 조건 수정; 테스트 실패 자체는 계속 실패 상태이며 release gate 완화 없음. 빌드 실패 시 GUI는 실행하지 않음. 기존 테스트 삭제/skip 추가 없음. 이후 실제 결과 별도 기록.
