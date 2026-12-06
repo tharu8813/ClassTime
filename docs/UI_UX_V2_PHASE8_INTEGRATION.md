@@ -284,3 +284,9 @@ Windows snapshot 실행 [47656744567](https://github.com/tharu8813/ClassTime/act
 8차 고정 HEAD (main 056c04d 유지): P1 2ac984d / P2 1a9eabc / P3 e361d56 / P4 72db11e / P5 2f89848 / P6 787f58e / P7 ec6b5a4. 각 ClassTime CI 및 Runtime contracts 7/7 성공 확인. 97개 변경 경로, 고유 88개, 중복 9개. 신규 중복 commands.css, ide-frame.css. Phase 1의 디자인 토큰/hover 및 focus 색을 보존하고 Phase 4의 메뉴 최대 크기/스크롤/줄바꿈/forced-colors 및 좁은 화면 대응을 합치는 명시 규칙 추가. commands.css의 460px 규칙 뒤 440px 토큰 규칙 적용. Phase 4 ide-shell 테스트 append-only 추가 확인. 모든 명시 해결은 exact blob guard 사용. 제품/PR 브랜치 직접 수정 없음.
 
 Windows CI는 기존 workflow 재사용. 변경 테스트 실패 시에도 의존성 설치에 성공했다면 UI 빌드 및 독립 GUI 진단을 실행하도록 조건 수정; 테스트 실패 자체는 계속 실패 상태이며 release gate 완화 없음. 빌드 실패 시 GUI는 실행하지 않음. 기존 테스트 삭제/skip 추가 없음. 이후 실제 결과 별도 기록.
+
+### Phase 7 개별 실제 Electron 검증 증거
+
+수정된 ec6b5a4의 Windows shard 2 [job 146104219801](https://github.com/tharu8813/ClassTime/actions/runs/47656542899/job/146104219801) 실제 로그에서 test 180 PASS 확인. 숨겨진 Electron BrowserWindow, 실제 Chromium DOM, SQLite IPC, Monaco 미개방. 101명/501건에서 첫 IPC 88.7ms, 초기 렌더 558.3ms, 초기 조회부터 프레임까지 647ms, 첫 탭 전환 72.2ms, 조회 실패 후 재시도부터 프레임까지 1933.3ms. 초기 카드 0, 첫 페이지 50, 학생 필터 5, 복원 5, 선택 복원 true, 오래된 데이터 숨김 true, queryCalls 3, viewport/rootScrollWidth 1008/1008 (높이 655). 단일 runner/단일 smoke 측정이므로 실제 사용자 PC의 성능이나 기존 대비 개선율로 해석하지 않는다. 이번 통합 결과와 별도 증거.
+
+8차 Windows snapshot [run 47657451860](https://github.com/tharu8813/ClassTime/actions/runs/47657451860) / job 146107051891: 조회 시점 snapshot-windows in_progress/pending. 완료 step: Set up job=success, Run actions/checkout@v4=success, Run actions/setup-node@v4=success, Set snapshot directory=success, Fetch exact commits=success, Assemble full disposable source tree=success. 아직 최종 통합 실행/화면 증거를 성공으로 간주하지 않는다. 문서만 갱신하여 중복 실행 방지.
