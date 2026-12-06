@@ -79,3 +79,14 @@
 - 임시 DB의 생성 예정/생성 중/소유권 확인/검토 필요 상태를 사용자 데이터의 grading-db-sessions에 개별 기록한다. 성공적으로 정리된 기록은 제거한다. 복구 기록 저장 실패 시 새 DB 생성을 중단하고 채점 환경 오류로 처리한다. 교사 DB 정의 창에서 기록을 확인할 수 있다. 기록에는 소유권 비밀 토큰을 저장하지 않는다. PID 상태는 참고용이며 소유권 증명은 아니다. 강제 종료 후 자동 DB 삭제는 구현하지 않았다.
 - 폴더 전송, 재준비, 충돌 파일 보존, 잘못된 입력에서 복사 중단, DB 정리 실패 기록 재조회 회귀 테스트를 추가했다.
 - 검증 명령: node --test tests/nuget-offline.test.cjs tests/db-grading-session.test.cjs 및 npm test / npm run build:ui. 최신 CI를 확인해야 하며 실제 Windows DB 서버 동시 채점, DPI 배율별 GUI, Visual Studio/Eclipse 실기, 전체 NuGet 자산 호환성은 아직 완료하지 않았다.
+
+
+## 5차 변경 및 검증 근거
+
+- 4차 헤드 c2e5843의 CI #47618498119에서 Windows 637개 중 626개 통과/11개 건너뜀/실패 0, Ubuntu 637개 중 586개 통과/51개 건너뜀/실패 0 및 양쪽 UI 빌드 성공을 확인했다.
+- Windows 실제 WinForms 필수 컨트롤 누락·종류 불일치 비차감 및 300ms 지연 한글 이벤트 검사가 통과했다. 기존 Swing 실기 및 MySQL 연동은 JDK 12 고정 경로/Connector 부재, SQL Server 연동은 Windows 인증 실패로 건너뛰었다. 이들을 통과로 계산하지 않는다.
+- 외부 Java 테스트에서 CLASSTIME_TEST_JDK, 기존 JDK 12 경로 및 JAVA_HOME 등 설치된 JDK를 탐지하도록 개선했다. Eclipse/MySQL의 별도 드라이버 요구는 유지한다.
+- C# 스냅샷 재개 시 DLL Buffer를 텍스트로 변환하지 않고 복원하고 생성된 라이브러리/IDE 설정과 스냅샷의 중복 경로를 제거한다. 회귀 테스트 추가.
+- Windows MSBuild로 실제 컴파일한 DLL을 테스트용 NuGet 아카이브에 넣고 SHA-512 잠금 확인, 오프라인 참조 빌드, 실행 결과 및 의존성 기록을 검사하는 통합 테스트를 추가했다.
+- 실제 MySQL/MSSQL 연결이 가능한 Windows 환경에서 두 임시 DB의 동시 초기화, 데이터 독립성, 소유권 확인, 종료 정리를 검증하는 테스트를 추가했다. 서버 접근 불가 시 명시적 skip 처리한다.
+- 5차 변경은 최신 CI 검증 전이다. 다양한 DPI 배율 및 IDE 설치 버전 매트릭스, 실제 DB 서버 접근 가능한 환경, 최소 권한 계정, 강제 종료 후 소유권 증명 기반 정리는 남아 있다. 강제 종료 기록만 근거로 DB를 자동 삭제하지 않는다. 지원하지 않는 NuGet 자산과 Visual Studio 자체 복원 환경은 별도 준비가 필요하다.
