@@ -1,5 +1,6 @@
 // @ts-check
 'use strict';
+const { succeeded } = require('./process-outcome.cjs');
 // Language-neutral grading rules. Keep the published score/required-test semantics unchanged.
 /** @param {unknown} value */
 function normalize(value) { return String(value).replace(/\r\n?/g, '\n'); }
@@ -31,4 +32,17 @@ function scoreTests(problem, tests, details, settings) {
 }
 /** @param {unknown} actual @param {unknown} expected */
 function compareOutput(actual, expected) { return compare(actual, expected, 'trim-lines'); }
-module.exports = { compare, scoreTests, normalizeOutput, compareOutput };
+/** @param {import('./process-outcome.cjs').ProcessOutcome} result @param {unknown} expected @param {string} mode @param {boolean} [compareRequired] */
+function consolePassed(result, expected, mode, compareRequired = true) {
+  return succeeded(result) && (!compareRequired || compare(result.stdout, expected, mode));
+}
+/** @param {{id: string}} test @returns {{id: string, stage: 'run', passed: false, canceled: true}} */
+function canceledDetail(test) {
+  return { id: test.id, stage: 'run', passed: false, canceled: true };
+}
+/** @template T @param {readonly {id:string}[]} tests @param {(T|ReturnType<typeof canceledDetail>)[]} details */
+function completeCanceledDetails(tests, details) {
+  while (details.length < tests.length) details.push(canceledDetail(tests[details.length]));
+  return details;
+}
+module.exports = { compare, scoreTests, normalizeOutput, compareOutput, consolePassed, canceledDetail, completeCanceledDetails };
