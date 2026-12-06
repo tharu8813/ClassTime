@@ -25,13 +25,15 @@ export function renderUpdateSettings(host, { onError = error => toast(strip(erro
   transfer.append(progress, detail);
   transfer.hidden = true;
 
-  let state, pending = false, saving = false, disposed = false, received = false;
+  let state, pending = false, saving = false, disposed = false, received = false, cancelPending = false, statusRequest = 0;
   const actions = el('div', 'row-buttons');
   const primary = action('', () => run({
     downloading: 'app-update:cancel-download', ready: 'app-update:install',
     available: 'app-update:download', error: 'app-update:retry'
   }[state?.status]), 'button primary compact');
   const check = action('업데이트 확인', () => run('app-update:check'), 'button subtle compact', 'refresh');
+  const retryStatus = action('업데이트 정보 다시 불러오기', () => reloadStatus(), 'button subtle compact', 'refresh');
+  retryStatus.hidden = true;
   actions.append(primary, check);
   actions.hidden = true;
 
@@ -39,7 +41,7 @@ export function renderUpdateSettings(host, { onError = error => toast(strip(erro
   notes.append(el('summary', '', '변경 사항'), changes);
   notes.hidden = true;
   const checked = el('p', 'small-muted');
-  info.append(heading, versions, status, transfer, actions, checked, notes);
+  info.append(heading, versions, status, transfer, actions, retryStatus, checked, notes);
   const cache = el('div', 'settings-card update-options');
   const clear = action('캐시 정리', async () => {
     if (await confirmAction('업데이트 다운로드 캐시를 정리할까요?', '캐시 정리', {
@@ -88,14 +90,15 @@ export function renderUpdateSettings(host, { onError = error => toast(strip(erro
     const locked = ['checking', 'downloading', 'installing'].includes(phase);
     current.textContent = next.current || '—';
     latest.textContent = next.latest || (phase === 'up-to-date' ? next.current : '확인 전');
-    const message = !supported ? '업데이트는 설치된 Windows x64 앱에서 사용할 수 있습니다.' : ({
+    retryStatus.hidden = true;
+    const message = cancelPending && downloading ? '다운로드 취소를 요청했습니다. 상태를 확인하고 있습니다.' : !supported ? '업데이트는 설치된 Windows x64 앱에서 사용할 수 있습니다.' : ({
       checking: '새 버전을 확인하고 있습니다.',
       'up-to-date': '최신 버전입니다.',
       available: '다운로드할 새 버전이 있습니다.',
       downloading: '새 버전을 다운로드하고 있습니다.',
       ready: '설치 준비가 끝났습니다. 설치 전에 작업을 저장합니다.',
       installing: '업데이트를 설치하고 있습니다.',
-      error: next.error || '업데이트 작업을 완료하지 못했습니다.'
+      error: `${strip(next.error) || '업데이트 작업을 완료하지 못했습니다.'} 인터넷 연결과 오류 내용을 확인한 뒤 다시 시도하세요.`
     }[phase] || '아직 업데이트를 확인하지 않았습니다.');
     if (status.textContent !== message) status.textContent = message;
     status.classList.toggle('update-error', phase === 'error');
@@ -108,7 +111,7 @@ export function renderUpdateSettings(host, { onError = error => toast(strip(erro
     primary.hidden = !label;
     if (primary.textContent !== label) primary.textContent = label || '';
     // Automatic check waits for its download. Keep cancellation available throughout that request.
-    primary.disabled = pending && !downloading;
+    primary.disabled = cancelPending || (pending && !downloading);
     check.disabled = clear.disabled = pending || locked;
     actions.hidden = options.hidden = cache.hidden = !supported;
     checked.textContent = next.checkedAt ? `마지막 확인 ${new Date(next.checkedAt).toLocaleString('ko-KR')}` : '';
@@ -134,7 +137,10 @@ export function renderUpdateSettings(host, { onError = error => toast(strip(erro
   async function run(channel) {
     if (!channel) return;
     if (channel === 'app-update:cancel-download') {
+      if (cancelPending) return;
+      cancelPending = true; paint();
       try { await api.invoke(channel); } catch (error) { onError(error); }
+      finally { cancelPending = false; paint(); }
       return;
     }
     if (pending) return;
@@ -145,9 +151,24 @@ export function renderUpdateSettings(host, { onError = error => toast(strip(erro
     finally { pending = false; paint(); }
   }
 
+  async function reloadStatus() {
+    const request = ++statusRequest;
+    received = false;
+    retryStatus.hidden = true;
+    status.textContent = '업데이트 정보를 불러오는 중…';
+    try {
+      const next = await api.invoke('app-update:status');
+      if (disposed || request !== statusRequest || received) return;
+      if (!next) throw new Error('업데이트 정보가 없습니다.');
+      paint(next);
+    } catch (error) {
+      if (!disposed && request === statusRequest && !received) {
+        status.textContent = `업데이트 정보를 불러오지 못했습니다: ${strip(error.message)}`;
+        retryStatus.hidden = false;
+      }
+    }
+  }
   const stop = api.onAppUpdate?.(next => { received = true; paint(next); });
-  api.invoke('app-update:status').then(next => { if (!received) paint(next); }).catch(error => {
-    if (!disposed && !received) status.textContent = strip(error.message);
-  });
+  reloadStatus();
   return () => { disposed = true; stop?.(); };
 }
