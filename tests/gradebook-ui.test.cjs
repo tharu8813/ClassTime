@@ -115,6 +115,8 @@ test('성적 관리는 대시보드·학생 관리·제출 기록·통계 화면
   assert.deepEqual(requests.slice(requestStart).filter(request => request.channel === 'teacher:regrade-batch').map(request => request.payload), [
     { ids: ['r2', 'r1'], workspaceId: 'workspace-test', currentCriteria: true, revision: 7 }
   ]);
+  assert.ok(batchHost.text().includes('검증 완료 1건 · 검증 미완료 1건 · 요청 실패 0건 · 결과 미확인 0건'));
+  assert.ok(batchHost.text().includes('선택 1건'));
   data.records = Array.from({ length: 123 }, (_, index) => ({ ...data.records[0], id: `bulk-${index}`, sequence: 123 - index, score: index }));
   const bulk = new Element('main'); await renderGradebook(bulk, monaco);
   const cards = () => bulk.all(node => node.tag === 'article' && node.children.some(child => child.className === 'result-summary'));
@@ -129,6 +131,9 @@ test('성적 관리는 대시보드·학생 관리·제출 기록·통계 화면
   assert.equal(cards().length, 23);
   await click(bulk.find(node => node.textContent === '검색 결과 전체 선택'));
   assert.ok(bulk.text().includes('선택 123건'));
+  await click(bulk.find(node => node.textContent === '새로 고침'));
+  assert.equal(cards().length, 23, '새로 고침 이후 이전 페이지 복원');
+  assert.ok(bulk.text().includes('선택 123건'), '선택 상태 복원');
   const bulkStatus = bulk.find(node => node.attributes['aria-label'] === '제출 검증 상태'); bulkStatus.value = 'unavailable'; bulkStatus.dispatchEvent(new Event('change'));
   assert.equal(cards().length, 0); assert.ok(bulk.text().includes('선택 0건'));
   data.records = []; const empty = new Element('main'); await renderGradebook(empty, monaco);

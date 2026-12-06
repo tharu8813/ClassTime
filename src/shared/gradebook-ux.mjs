@@ -1,0 +1,50 @@
+// Presentation-only helpers. The authoritative eligibility and scores come from the teacher IPC.
+export function searchKey(profile, label = '') {
+  return `${profile.name || ''} ${label} ${profile.grade || ''}학년 ${profile.className || ''}반 ${profile.number || ''}번`.toLocaleLowerCase();
+}
+export function searchWords(query) {
+  return String(query || '').toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
+}
+export function recordMatchesScope(record, scope) {
+  return !scope || record.studentId === scope;
+}
+export function clampPage(page, count, size) {
+  return Math.max(0, Math.min(Number.isInteger(page) ? page : 0, Math.max(0, Math.ceil(count / size) - 1)));
+}
+export function gradebookImportReport(entries) {
+  const result = { kind: 'import', added: 0, duplicate: 0, verified: 0, pending: 0, failed: 0, details: [] };
+  for (const entry of entries) {
+    if (entry.error) {
+      result.failed++;
+      result.details.push(`${entry.filename || '파일'}: ${entry.error}`);
+    } else if (entry.duplicate) result.duplicate++;
+    else if (entry.id) {
+      result.added++;
+      if (entry.verificationStatus === 'verified') result.verified++;
+      else result.pending++;
+      if (entry.verificationError) result.details.push(`등록 완료 · 재채점 필요: ${entry.verificationError}`);
+    }
+    if (entry.warning) result.details.push(entry.warning);
+  }
+  return result;
+}
+export function operationSummary(report) {
+  if (report.kind === 'import') return `등록 ${report.added}건 · 중복(기존 기록 유지) ${report.duplicate}건 · 검증 완료 ${report.verified}건 · 검증 미완료 ${report.pending}건 · 등록 실패 ${report.failed}건`;
+  return `검증 완료 ${report.verified}건 · 검증 미완료 ${report.unavailable}건 · 요청 실패 ${report.failed}건 · 결과 미확인 ${report.remaining}건`;
+}
+export function scorePresentation(record) {
+  if (!Number.isFinite(record?.score)) return '점수 미확정';
+  if (record.scoreEligible === false) return '채점 결과(성적 미반영)';
+  if (record.status !== 'verified') return '이전 점수(최근 검증 미완료)';
+  return record.official === false ? '이전 제출 점수' : '공식 점수';
+}
+export function checkCaseLabel(detail) {
+  if (detail.passed) return '통과';
+  if (detail.stage === 'compile') return '빌드 실패';
+  if (detail.canceled) return '실행 중지';
+  if (detail.timedOut) return '시간 초과';
+  if (detail.memoryLimited) return '메모리 초과';
+  if (detail.overflow) return '출력 한도 초과';
+  if (Number.isFinite(detail.exitCode) && detail.exitCode !== 0) return '실행 오류';
+  return '미통과';
+}
