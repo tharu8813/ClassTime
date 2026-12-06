@@ -26,6 +26,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   fixedDescription = false, hideDescription = false, dynamicTabs = false, showEditor = () => {}, isJavaAnalysisVisible = () => true, onFileSelected = () => {}, onCodeSelection,
   onChange = () => {}, onSave = () => {}, onRun, onCheck, onStop, runLabel = '실행', checkLabel = '정답 확인' }) {
   const settings = readIdeSettings(), models = new Map(), views = new Map(), markers = new Map(), disposables = [];
+  const diagnosticCache = new Map();
   const javaProject = language === 'java' && javaLsp ? {
     id: Date.now() + '-' + ++nextJavaProjectId, libraries, files: () => problem.files,
     modelForPath: path => models.get(problem.files.find(file => file.path === path)?.id)
@@ -130,10 +131,12 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     const model = selected && models.get(selected.id);
     if (!model) return;
     if (javaProject && selected.path.endsWith('.java') && isJavaAnalysisVisible()) javaLsp.open(model, state => {
+      if (disposed || !selected || models.get(selected.id) !== model) return;
       shell?.setStatus?.('language', state?.ready ? 'Java 자동완성 연결됨' : '기본 Java 자동완성',
         { side: 'right', tone: state?.ready ? 'ok' : '' });
     }, javaProject, selected.path);
     if (language === 'csharp' && selected.path.endsWith('.cs') && csharpLsp) csharpLsp.open(model, libraries, nugetPackages, state => {
+      if (disposed || !selected || models.get(selected.id) !== model) return;
       shell?.setStatus?.('language', state?.ready ? (state.warning || 'C# Roslyn 자동완성 연결됨') : `기본 C# 자동완성 · ${(state?.reason || 'Roslyn을 사용할 수 없음').slice(0, 100)}`,
         { side: 'right', tone: state?.ready && !state.warning ? 'ok' : 'warn' });
     }, csharpTargetFramework, () => problem.files.filter(file => file !== selected && /\.cs$/i.test(file.path)).map(file => file.content), editor);
@@ -156,16 +159,26 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   function sourceDiagnostics(file) {
     const model = models.get(file.id);
     const fileLang = fileLanguage(file, language);
-    const warnings = fileLang === 'java' ? javaFileWarnings(file) : [];
-    monaco.editor.setModelMarkers(model, 'classtime-source-name', warnings.map(warning => ({
+    const source = model.getValue();
+    let cached = diagnosticCache.get(file.id);
+    if (!cached || cached.source !== source || cached.path !== file.path || cached.language !== fileLang) {
+      const warnings = fileLang === 'java' ? javaFileWarnings(file) : [];
+      cached = { source, path: file.path, language: fileLang, warnings };
+      diagnosticCache.set(file.id, cached);
+      monaco.editor.setModelMarkers(model, 'classtime-source-name', warnings.map(warning => ({
       severity: monaco.MarkerSeverity?.Warning || 4, message: warning.message, startLineNumber: warning.lineNumber,
       endLineNumber: warning.lineNumber, startColumn: 1, endColumn: 1000
     })));
-    monaco.editor.setModelMarkers(model, 'classtime-syntax', (Object.hasOwn(languages, fileLang) ? syntaxDiagnostics(model.getValue(), fileLang) : []).map(item => ({
+    monaco.editor.setModelMarkers(model, 'classtime-syntax', (Object.hasOwn(languages, fileLang) ? syntaxDiagnostics(source, fileLang) : []).map(item => ({
       severity: monaco.MarkerSeverity?.Error || 8, message: item.message, startLineNumber: item.lineNumber,
       startColumn: item.column, endLineNumber: item.endLineNumber, endColumn: item.endColumn
     })));
-    if (selected?.id === file.id) { sourceWarning.textContent = warnings.map(warning => warning.message).join('\n'); sourceWarning.hidden = !warnings.length; }
+    }
+    if (selected?.id === file.id) {
+      const message = cached.warnings.map(warning => warning.message).join('\n');
+      if (sourceWarning.textContent !== message) sourceWarning.textContent = message;
+      sourceWarning.hidden = !cached.warnings.length;
+    }
   }
   function applyOptions() {
     editor.updateOptions(editorOptionsFor(settings, language));
@@ -800,7 +813,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     if (language === 'csharp') csharpLsp?.disposeModel();
     lifecycleWindow.removeEventListener?.('beforeunload', saveView);
     commandIds.forEach(d => d.dispose()); disposables.forEach(d => d.dispose());
-    editor.dispose(); models.forEach(m => m.dispose());
+    editor.dispose(); models.forEach(m => m.dispose()); diagnosticCache.clear();
     reference?.model.dispose(); referencePreview?.model.dispose();
     if (shell?.tabStrip) clear(shell.tabStrip);
     // The next problem may have no code editor (객관식·빈칸·단답형): drop this editor's status items.

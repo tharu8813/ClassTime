@@ -882,3 +882,22 @@ test('workbench commands follow toolbar availability, preserve locks and ignore 
   editorHost.dispatchEvent(new Event('compositionend'));
   await run.run(); assert.deepEqual(calls, ['check', 'run', 'run']);
 });
+
+
+test('unchanged source selection reuses diagnostics and edits invalidate the cache', async t => {
+  dom(t);
+  const { createCodeWorkbench } = await import('../src/shared/code-workbench.mjs');
+  const monaco = monacoStub();
+  const files = [{ id: 'a', path: 'Main.java', content: 'class Main {}' }, { id: 'b', path: 'Helper.java', content: 'class Helper {}' }];
+  const bench = createCodeWorkbench(monaco, new Element('div'), { problem: { id: 'diagnostic-cache', files } });
+  t.after(() => bench.dispose());
+  const count = () => monaco.markers.filter(m => m.owner === 'classtime-syntax').length;
+  assert.equal(count(), 1);
+  bench.selectFile(files[1]); bench.selectFile(files[0]); bench.selectFile(files[0]);
+  assert.equal(count(), 2);
+  bench.setFileContent('a', 'class Main {');
+  assert.equal(count(), 3);
+  assert.ok(monaco.markers.filter(m => m.owner === 'classtime-syntax').at(-1).values.length);
+  bench.selectFile(files[1]); bench.selectFile(files[0]);
+  assert.equal(count(), 3);
+});
