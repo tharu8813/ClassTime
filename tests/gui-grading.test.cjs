@@ -378,7 +378,7 @@ class Probe {
    Console.WriteLine("SQL probe passed");return 0;
   } catch(SqlException ex) {
    Console.WriteLine("SQL probe failed: number="+ex.Number+" state="+ex.State+" "+ex.Message);
-   try { using(var p=new NamedPipeClientStream(".",endpoint.Substring("np:\\\\.\\pipe\\".Length),PipeDirection.InOut)){p.Connect(1000);Console.WriteLine("Raw named pipe reachable");} }
+   try { using(var p=new NamedPipeClientStream(".",endpoint.Substring(endpoint.IndexOf("LOCALDB#",StringComparison.OrdinalIgnoreCase)),PipeDirection.InOut)){p.Connect(1000);Console.WriteLine("Raw named pipe reachable");} }
    catch(Exception pipeError){Console.WriteLine("Raw named pipe failed: "+pipeError.GetType().Name+" "+pipeError.Message);}
    return 1;
   }
