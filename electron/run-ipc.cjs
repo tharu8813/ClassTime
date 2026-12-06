@@ -60,6 +60,9 @@ function registerRunHandlers(ipcMain, { userData, getToolchains, resolve, canSta
       const request = await resolve(normalized);
       canStart();
       if (!supportsLanguage(request.language)) throw new Error('대화형 실행은 Java·Python·C#·C·C++ 문제에서 사용할 수 있습니다.');
+      // Finish the previous run while its original console is still the event recipient.
+      await manager.stopAll();
+      canStart();
       sender = event.sender;
       return await manager.start({ ...request, config: normalized.config });
     } finally {
