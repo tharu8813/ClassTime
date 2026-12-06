@@ -17,7 +17,7 @@ import { isQuiz, QUIZ_LABEL, problemFormat, answerFileId, parseAnswer, answerCon
 import { problemListStatus, PROBLEM_STATUS_LABEL } from './shared/problem-list-status.mjs';
 import { mountAppUpdateButton } from './shared/app-update.mjs';
 import { createAiTutor } from './shared/ai-tutor.mjs';
-import { createProjectTree } from './shared/project-tree.mjs';
+import { createProjectTree, classSource } from './shared/project-tree.mjs';
 import { studentSubmissionSummary, formatStudentSubmissionReview, studentSubmissionSavedNotice } from './shared/student-submission-summary.mjs';
 
 const studentRoots = new WeakMap();
@@ -347,6 +347,9 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     const problem = structuredClone(active.problem);
     const sourceEdits = session.sourceEdits?.[problem.id] || {};
     problem.files = problem.files.filter(f => !Object.hasOwn(sourceEdits, f.id) || sourceEdits[f.id] !== null).map(f => ({ ...f, path: Object.hasOwn(sourceEdits, f.id) ? sourceEdits[f.id] : f.path }));
+    const addedProject = session.studentProject?.[problem.id] || {};
+    problem.files.push(...(addedProject.files || []).map(file => ({ ...file, content: '', readOnly: false, allowStudentRename: true, allowStudentDelete: true })));
+    problem.projectFolders = [...(problem.projectFolders || []), ...(addedProject.folders || [])];
     const currentSourceFiles = [...problem.files];
     for (const file of problem.files) file.content = session.codes[file.id] ?? file.content;
     const settings = { attemptLimit: 3, exhaustionAction: 'practice', feedback: 'basic', language: 'java',
@@ -755,6 +758,8 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       language: settings.language, files: problem.files, folders: problem.projectFolders, onFile: file => workbench?.selectFile(file),
       operations: external || quiz ? undefined : {
         restricted: true,
+        canCreate: kind => !busy && !progress.currentPassed && progress.unlocked && (kind === 'folder' ? problem.allowStudentCreateFolder === true : problem.allowStudentCreateFile === true),
+        create: (parent, kind, name) => createStudentProjectItem(parent, kind, name),
         canRename: target => !busy && !progress.currentPassed && progress.unlocked && problem.files.find(f => f.id === target.id)?.allowStudentRename === true,
         canRemove: target => !busy && !progress.currentPassed && progress.unlocked && problem.files.find(f => f.id === target.id)?.allowStudentDelete === true,
         rename: (target, name) => applySourceChange(target, 'rename', name),
@@ -762,6 +767,27 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
           if (await confirmAction('파일을 삭제할까요?', '파일 삭제', { detail: target.path, warning: true })) await applySourceChange(target, 'delete');
         }
       } });
+    async function createStudentProjectItem(parent, kind, name) {
+      if (!canChangeProblem() || selected !== problemId || progress.currentPassed || !progress.unlocked) throw new Error('현재 프로젝트 항목을 추가할 수 없습니다.');
+      const folder = kind.kind === 'folder';
+      if (folder ? !problem.allowStudentCreateFolder : !problem.allowStudentCreateFile) throw new Error('교사가 추가를 허용하지 않았습니다.');
+      const path = parent ? parent + '/' + name : name;
+      const content = kind.kind === 'class' ? classSource(settings.language, path) : '';
+      busy = true; refreshStudentCommands?.();
+      try {
+        await flush();
+        const result = await api.invoke('student:source-file', { problemId, operation: folder ? 'create-folder' : 'create-file', parent, name, content });
+        session = result.session;
+        checkDisplays.delete(problemId);
+        busy = false;
+        workspace(); ide.showView('project');
+        if (!folder) {
+          const file = session.studentProject?.[problemId]?.files?.find(f => f.path === path);
+          if (file) workbench?.selectFile(file);
+        }
+        toast(result.warning || (folder ? '폴더를 추가했습니다.' : '파일을 추가했습니다.'), result.warning ? 'info' : 'success');
+      } finally { busy = false; refreshStudentCommands?.(); }
+    }
     async function applySourceChange(target, operation, name) {
       if (!canChangeProblem() || selected !== problemId || progress.currentPassed) throw new Error('현재 파일을 변경할 수 없습니다.');
       busy = true; refreshStudentCommands?.();
