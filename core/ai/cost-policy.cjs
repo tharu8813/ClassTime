@@ -27,7 +27,8 @@ function normalizeCostPolicy(value) {
 }
 function quote(input, output, rate) {
   const numerator = BigInt(input) * BigInt(rate.inputMicrosPerMillion) + BigInt(output) * BigInt(rate.outputMicrosPerMillion);
-  return Number((numerator + 999999n) / 1000000n);
+  const micros = (numerator + 999999n) / 1000000n;
+  return micros > BigInt(Number.MAX_SAFE_INTEGER) ? Number.MAX_SAFE_INTEGER : Number(micros);
 }
 
 // Per-owner, process-lifetime ledger; reservations are synchronous before dispatch,
@@ -54,20 +55,20 @@ function createCostLedger() {
         if (settled) return summary();
         settled = true;
         const usage = result?.usage;
-        if (usage?.source === 'provider-reported') {
+        const actualRate = result?.model && result.model !== target.model
+          ? normalized.rates.find(row => row.provider === target.provider && row.model === result.model) : rate;
+        if (!actualRate) unknown = true;
+        if (actualRate && usage?.source === 'provider-reported') {
           const input = usage.inputTokens, out = usage.outputTokens;
+          let actual = null;
           if (Number.isSafeInteger(input) && input >= 0 && Number.isSafeInteger(out) && out >= 0) {
-            const actualRate = result.model && result.model !== target.model
-              ? normalized.rates.find(row => row.provider === target.provider && row.model === result.model) : rate;
-            if (!actualRate) unknown = true;
-            else accounted = Math.min(Number.MAX_SAFE_INTEGER, accounted + Math.max(0, quote(input, out, actualRate) - reserved));
+            actual = quote(input, out, actualRate);
           } else if (Number.isSafeInteger(usage.totalTokens) && usage.totalTokens >= 0) {
-            const max = Math.max(rate.inputMicrosPerMillion, rate.outputMicrosPerMillion);
-            accounted = Math.min(Number.MAX_SAFE_INTEGER, accounted + Math.max(0, quote(usage.totalTokens, 0, { inputMicrosPerMillion: max, outputMicrosPerMillion: max }) - reserved));
+            const max = Math.max(actualRate.inputMicrosPerMillion, actualRate.outputMicrosPerMillion);
+            actual = quote(usage.totalTokens, 0, { inputMicrosPerMillion: max, outputMicrosPerMillion: max });
           }
+          if (actual !== null) accounted = Math.min(Number.MAX_SAFE_INTEGER, accounted + Math.max(0, actual - reserved));
         }
-        if (result?.model && result.model !== target.model &&
-            !normalized.rates.some(row => row.provider === target.provider && row.model === result.model)) unknown = true;
         return summary();
       };
     }
