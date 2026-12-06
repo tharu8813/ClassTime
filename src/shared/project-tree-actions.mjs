@@ -195,11 +195,13 @@ export function attachTreeActions(host, { language, operations, containers, reve
     input.addEventListener('blur', () => { if (!busy) finish(); });
     input.focus(); input.setSelectionRange(...nameSelection(initial, folder)); input.scrollIntoView?.({ block: 'nearest' });
   }
+  const canCreate = folder => !operations.restricted || operations.canCreate?.(folder ? 'folder' : 'file') === true;
   async function create(path, folder) {
     closeMenu();
+    if (!canCreate(folder)) return;
     if (!folder) {
       await chooseProjectFile(language, operations.forms, { folder: path, create: async kind => {
-        if (!host.isConnected || !containers.has(path)) throw new Error('프로젝트가 변경되었습니다. 다시 시도하세요.');
+        if (!host.isConnected || !containers.has(path) || !canCreate(false)) throw new Error('프로젝트 또는 생성 권한이 변경되었습니다. 다시 시도하세요.');
         return operations.create(path, kind, kind.initial);
       } });
       return;
@@ -228,12 +230,10 @@ export function attachTreeActions(host, { language, operations, containers, reve
       if (hint) button.title = hint;
       popup.append(button);
     };
-    if (!operations.restricted) {
-      item('새 파일', () => create(directory, false));
-      item('새 ' + folderLabel, () => create(directory, true));
-    }
+    if (canCreate(false)) item('새 파일', () => create(directory, false));
+    if (canCreate(true)) item('새 ' + folderLabel, () => create(directory, true));
     if (!addOnly) {
-      if (target.path) {
+      if (target.path && (!operations.restricted || target.kind === 'file')) {
         item('이름 변경', () => editName(row, label, target.path.split('/').at(-1), target.kind === 'folder', value => operations.rename(target, value)), operations.canRename?.(target) === false);
         if (!operations.restricted) {
           if (operations.move) item('다른 ' + folderLabel + '로 이동…', async () => {
@@ -256,7 +256,7 @@ export function attachTreeActions(host, { language, operations, containers, reve
           item(settings.controls.label, settings.controls.run);
         }
       }
-      if (target.path) item('삭제', () => operations.remove(target), operations.canRemove?.(target) === false);
+      if (target.path && (!operations.restricted || target.kind === 'file')) item('삭제', () => operations.remove(target), operations.canRemove?.(target) === false);
     }
     // Keep the popup in the tree: rebuilding the view also disposes stale menus.
     host.append(popup);
@@ -278,11 +278,11 @@ export function attachTreeActions(host, { language, operations, containers, reve
     (popup.querySelector('button:not(:disabled)') || popup).focus();
   }
   return function bind(row, label, target) {
-    if (operations.restricted && target.kind !== 'file') return;
+    if (operations.restricted && target.kind !== 'file' && !canCreate(false) && !canCreate(true)) return;
     row.addEventListener('contextmenu', e => showMenu(row, label, target, e));
     row.addEventListener('keydown', e => {
       if (e.target !== row || e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
-      if (e.key === 'F2' && target.path && operations.canRename?.(target) !== false) { e.preventDefault(); e.stopPropagation(); editName(row, label, target.path.split('/').at(-1), target.kind === 'folder', v => operations.rename(target, v)); }
+      if (e.key === 'F2' && target.path && (!operations.restricted || target.kind === 'file') && operations.canRename?.(target) !== false) { e.preventDefault(); e.stopPropagation(); editName(row, label, target.path.split('/').at(-1), target.kind === 'folder', v => operations.rename(target, v)); }
       if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) { showMenu(row, label, target, e); return; }
       if (operations.restricted || e.repeat || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
       const key = e.key.toLowerCase();
@@ -294,7 +294,7 @@ export function attachTreeActions(host, { language, operations, containers, reve
         Promise.resolve().then(() => operations.paste(directory)).catch(showError);
       }
     });
-    if (!operations.restricted && target.kind === 'folder') {
+    if (target.kind === 'folder' && (canCreate(false) || canCreate(true))) {
       const plus = el('button', 'project-row-add', '+'); plus.type = 'button'; plus.title = '새 항목'; plus.setAttribute('aria-label', '새 항목');
       plus.addEventListener('click', e => showMenu(row, label, target, e, true)); row.append(plus);
     }
