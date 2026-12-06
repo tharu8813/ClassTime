@@ -91,12 +91,13 @@ function createRunSessionManager({ cache, emit, getToolchains = () => ({}), runn
     const options = { owner, problemId, language, files, libraries, settings, toolchains, rebuild: config.rebuild === true, batch: sandbox.batch, signal: session.aborted.signal, consoleShim: true };
     // Production cache leases span compilation, execution and final process cleanup.
     // Legacy/injected caches can still provide prepare alone.
-    if (typeof cache.withPrepared === 'function') return cache.withPrepared(options, built => runBuilt(session, context, built));
+    if (typeof cache.withPrepared === 'function') return cache.withPrepared(options, built => runBuilt(session, context, built), { fallbackOnBusy: true, waitMs: 1000 });
     return runBuilt(session, context, await cache.prepare(options));
   }
 
   async function runBuilt(session, { language, files, settings, gui, config }, built) {
     const diagnostics = built.diagnostics || parseDiagnostics(language, built.output, files);
+    if (built.cacheWarning) session.send('build-output', { text: built.cacheWarning + '\n' });
     if (built.output && !built.cached) session.send('build-output', { text: built.output });
     session.send('diagnostics', { items: diagnostics });
     if (session.stopRequested) { session.send('exit', { exitCode: null, reason: 'stopped', elapsedMs: Date.now() - session.startedAt }); return; }
