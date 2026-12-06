@@ -415,3 +415,45 @@ test('여러 파일 강조는 애니메이션 후에도 유지되고 관련 클�
   for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
   assert.equal(highlighted.size, 0);
 });
+
+test('학생: 문제 이동 시 답안 스크롤을 복원하고 평가 전용 퀴즈의 채점 명령을 숨긴다', async t => {
+  const original = { window: global.window, document: global.document, localStorage: global.localStorage, classtimeSettingsScope: global.classtimeSettingsScope };
+  t.after(() => Object.assign(global, original));
+  const blank = (id, title, extra = {}) => ({ id, title, description: '값을 입력하세요.', points: 10, type: 'blank', files: [], tests: [],
+    quiz: { template: 'print({{}})', code: true, blanks: [{ answers: ['1'] }] }, ...extra });
+  const problems = [blank('a', '연습'), blank('b', '평가', { assessmentMode: 'assessment' }), blank('c', '잠긴 문제')];
+  const session = { workspace: { id: 'nav-w', title: '수업', lessons: [{ id: 'l', title: '1단원', settings: {}, problems }] },
+    progress: { a: { used: 0, unlocked: true }, b: { used: 0, unlocked: true }, c: { used: 0, unlocked: false } },
+    codes: { 'answer.a': '{"values":["1"]}' }, projects: {}, conflicts: [], selectedProblem: 'a', profile: { id: 's' } };
+  const host = new Element('main'), calls = [];
+  global.localStorage = { getItem: () => null, setItem() {} };
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag),
+    body: new Element('body'), documentElement: new Element('html'), getElementById: () => host, querySelector: () => null };
+  global.window = { addEventListener() {}, removeEventListener() {}, classTime: { invoke: async (channel, payload) => {
+    calls.push(channel);
+    if (channel === 'app:info') return { preview: true };
+    if (channel === 'student:current') return session;
+    if (channel === 'student:save') { session.selectedProblem = payload.selectedProblem; return { session }; }
+    throw new Error(channel);
+  } } };
+  const { bootStudentWorkspace } = await import('../src/student-workspace.mjs');
+  await bootStudentWorkspace(null, host);
+  const pane = () => host.find(node => node.className === 'quiz-workbench');
+  const nav = () => host.find(node => node.className === 'student-problem-navigation');
+  const button = label => nav().find(node => node.tag === 'button' && node.textContent === label);
+  assert.equal(button('이전').disabled, true);
+  assert.equal(button('다음').disabled, false);
+  pane().scrollTop = 137;
+  button('다음').dispatchEvent(new Event('click'));
+  for (let i = 0; i < 5; i++) await flush();
+  assert.ok(host.find(node => node.textContent === '평가 · 교사 공식 채점'));
+  assert.equal(button('다음').disabled, true);
+  assert.equal(host.find(node => node.dataset.panel === 'tests').hidden, true);
+  assert.ok(!pane().find(node => node.className?.includes('quiz-check')));
+  button('이전').dispatchEvent(new Event('click'));
+  for (let i = 0; i < 5; i++) await flush();
+  assert.equal(pane().scrollTop, 137);
+  assert.equal(pane().find(node => node.className === 'quiz-blank').value, '1');
+  assert.ok(pane().find(node => node.className?.includes('quiz-check')));
+  assert.ok(!calls.includes('student:check'));
+});
