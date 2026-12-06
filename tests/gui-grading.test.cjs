@@ -91,9 +91,9 @@ const SCENARIOS = (form, grid) => [
 ];
 
 /** Solve in the "IDE" (files in the project folder), check locally, submit, re-grade as the teacher: same result. */
-async function solveCheckRegrade(t, { workspace, edit, db }) {
+async function solveCheckRegrade(t, { workspace, edit, db, studentProfile = profile }) {
   const studentWorkspace = structuredClone(workspace);
-  const session = newSession(profile, studentWorkspace, distribution), lesson = studentWorkspace.lessons[0], sp = lesson.problems[0];
+  const session = newSession(studentProfile, studentWorkspace, distribution), lesson = studentWorkspace.lessons[0], sp = lesson.problems[0];
   const root = temp(t, 'ct-c6proj-');
   await materializeProject(buildProject({ workspace: studentWorkspace, lesson, problem: sp, sources: sources(session, sp) }), root);
   edit(root);
@@ -343,4 +343,62 @@ namespace Scaled {
     const result=await judgeExternal({workspace,lesson,problem,files:gradingFiles({workspace,lesson,problem,sources:problem.files,snapshot:null}),tests:problem.tests,settings:{language:'csharp'},tools:{msbuild:vs.msbuild}});
     assert.equal(result.passed,true,scale+'% '+JSON.stringify(result));
   }
+});
+
+test('Phase 5 real LocalDB WinForms: simultaneous student grading, submission and teacher regrade with independent session databases', {skip:process.platform!=='win32'||process.env.CLASSTIME_DB_TEST_ENGINE!=='mssql',timeout:300_000}, async t=>{
+  const {createDbClient}=require('../core/db/connection.cjs');
+  const {inspectSchema}=require('../core/db/provision.cjs');
+  const {SESSION_DB}=require('../core/db/grading-session.cjs');
+  const {createDbService}=require('../electron/db-ipc.cjs');
+  const server=process.env.CLASSTIME_DB_TEST_MSSQL_SERVER;
+  assert.ok(server && /^\(localdb\)\\ClassTimePhase5$/i.test(server),'Dedicated disposable LocalDB instance required');
+  const client=createDbClient({connections:{mssql:{server,integrated:true}}});
+  const schema='CREATE TABLE Entries (Id INT IDENTITY(1,1) PRIMARY KEY, Name NVARCHAR(40) NOT NULL)';
+  const inspected=await inspectSchema(client,{engine:'mssql',schema});
+  assert.equal(inspected.ok,true,JSON.stringify(inspected));
+  require('../scripts/build-sandbox.cjs').buildSandbox();
+  const service=createDbService({userData:temp(t,'ct-phase5-gui-session-'),client,dialog:{showMessageBox:async()=>assert.fail('isolated grading must not request named DB replacement')}});
+  const code=`using System;
+using System.Data.SqlClient;
+using System.Windows.Forms;
+namespace SessionForms {
+ public class Form1:Form {
+  readonly TextBox input=new TextBox { Name="txtName" };
+  readonly Button add=new Button { Name="btnAdd",Text="등록",Top=35 };
+  readonly Label status=new Label { Name="lblCount",Top=75,AutoSize=true };
+  const string Db=@"Data Source=${server};Initial Catalog=${SESSION_DB};Integrated Security=True;Pooling=False";
+  public Form1(){
+   Controls.Add(input);Controls.Add(add);Controls.Add(status);
+   Load+=(s,e)=>RefreshCount();
+   add.Click+=(s,e)=>{
+    using(var c=new SqlConnection(Db)){c.Open();using(var cmd=new SqlCommand("INSERT INTO Entries(Name) VALUES (@name)",c)){cmd.Parameters.AddWithValue("@name",input.Text);cmd.ExecuteNonQuery();}}
+    RefreshCount();
+   };
+  }
+  void RefreshCount(){using(var c=new SqlConnection(Db)){c.Open();using(var cmd=new SqlCommand("SELECT COUNT(*) FROM Entries",c)){status.Text="회원 수: "+cmd.ExecuteScalar();}}}
+ }
+ static class Program {[STAThread]static void Main(){Application.Run(new Form1());}}
+}`;
+  const workspace=workspaceWith({id:'p-session',title:'독립 DB GUI',settings:{language:'csharp'},externalIde:{enabled:true,projectName:'SessionForms',csharp:{projectType:'windows-forms',framework:'v4.7.2'},database:{engine:'mssql',name:SESSION_DB,schema,structure:inspected.structure,data:{Entries:[[null,'기존회원']]}}},
+    files:[{id:'f-session',path:'Form1.cs',content:code,readOnly:false,guiForm:{className:'SessionForms.Form1',controls:[{name:'btnAdd',type:'Button'}]}}],
+    tests:[gui('g','SessionForms.Form1',[['read','lblCount','회원 수: 1'],['set','txtName','새회원'],['click','btnAdd'],['read','lblCount','회원 수: 2']],{database:{query:'SELECT Name FROM Entries ORDER BY Id',expected:'기존회원\n새회원'}})]},{language:'csharp'});
+  const seen=new Set();
+  const db={service:{forProblem(definition){
+    const facade=service.forProblem(definition);
+    return {...facade,withGradingLease:(task,opts)=>facade.withGradingLease(leased=>{assert.ok(leased.sessionDatabaseName);assert.ok(!seen.has(leased.sessionDatabaseName));seen.add(leased.sessionDatabaseName);return task(leased);},opts)};
+  }}};
+  const results=await Promise.allSettled(['student-A','student-B'].map((id,i)=>solveCheckRegrade(t,{workspace,db,studentProfile:{...profile,id,number:String(i+1)},edit:()=>{}})));
+  for(const outcome of results){
+    assert.equal(outcome.status,'fulfilled',String(outcome.reason?.stack||outcome.reason));
+    const {local,verdict}=outcome.value;
+    assert.equal(local.passed,true,JSON.stringify(local));
+    assert.equal(local.runtime.databaseMode,'session');
+    assert.equal(verdict.status,'verified',JSON.stringify(verdict.problems));
+    assert.equal(verdict.score,10);
+  }
+  assert.equal(seen.size,4);
+  const {databaseExists}=require('../core/db/provision.cjs');
+  for(const name of seen)assert.equal(await databaseExists(client,'mssql',name),false);
+  assert.deepEqual(await service.recoveryRecords(),[]);
+  assert.ok(workspace.lessons[0].problems[0].files[0].content.includes(SESSION_DB));
 });
