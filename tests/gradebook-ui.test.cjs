@@ -27,12 +27,12 @@ test('성적 관리는 대시보드·학생 관리·제출 기록·통계 화면
   const comparison = { before: { sequence: 1, score: 0, status: 'verified', runtime }, after: { sequence: 2, score: 10, status: 'verified', runtime }, scoreChange: { delta: 10, notice: '' },
     files: [{ path: 'Main.java', beforePath: 'Old.java', afterPath: 'Main.java', before: 'before', after: 'after' }, { path: 'Deleted.java', beforePath: 'Deleted.java', afterPath: null, before: 'deleted', after: null }] };
   const requests = [];
-  let approveBatch = false;
+  let approveBatch = false, holdSingle = null;
   global.window = { classTime: { invoke: async (channel, payload) => {
     requests.push({ channel, payload });
     if (channel === 'teacher:gradebook') return data;
     if (channel === 'window:confirm') return approveBatch;
-    if (channel === 'teacher:regrade') return { status: payload.id === 'r1' ? 'unavailable' : 'verified' };
+    if (channel === 'teacher:regrade') { if (holdSingle) await holdSingle; return { status: payload.id === 'r1' ? 'unavailable' : 'verified' }; }
     if (channel === 'teacher:regrade-batch') return { results: payload.ids.map(id => ({ id, status: id === 'r1' ? 'unavailable' : 'verified' })), remaining: 0, warning: null };
     if (channel === 'teacher:compare') return comparison;
     if (channel === 'teacher:submission-detail') return detail;
@@ -103,6 +103,20 @@ test('성적 관리는 대시보드·학생 관리·제출 기록·통계 화면
   await click(host.find(node => node.textContent === '이 시점 복원용 파일 저장'));
   assert.deepEqual(requests.at(-1), { channel: 'teacher:submission-export', payload: { id: 'r2' } });
   await click(host.find(node => node.textContent === '제출 기록으로 돌아가기'));
+  const singleHost = new Element('main'); await renderGradebook(singleHost, monaco);
+  approveBatch = true;
+  let finishSingle; holdSingle = new Promise(resolve => { finishSingle = resolve; });
+  const beforeSingle = requests.length;
+  const singleButton = singleHost.find(node => node.textContent === '배포 당시 기준 재채점');
+  await click(singleButton);
+  assert.equal(singleButton.disabled, true);
+  assert.equal(singleHost.find(node => node.textContent === '제출 파일 가져오기 · 자동 채점').disabled, true);
+  await click(singleButton); await click(singleHost.find(node => node.textContent === '새로 고침'));
+  assert.equal(requests.slice(beforeSingle).filter(r => r.channel === 'teacher:regrade').length, 1);
+  finishSingle(); holdSingle = null; await new Promise(resolve => setImmediate(resolve));
+  assert.ok(singleHost.text().includes('최근 제출 재채점 결과'));
+  assert.ok(singleHost.text().includes('검증 완료 1건'));
+  approveBatch = false;
   const batchHost = new Element('main'); await renderGradebook(batchHost, monaco);
   await click(batchHost.find(node => node.textContent === '검색 결과 전체 선택'));
   batchHost.find(node => node.attributes['aria-label'] === '일괄 재채점 기준').value = 'current';
