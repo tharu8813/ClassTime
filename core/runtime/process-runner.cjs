@@ -27,6 +27,7 @@ function killTree(proc) {
   }
 }
 function runBinary(binary, args, cwd, stdin = '', limit = TIME_LIMIT, signal, onOverflow) {
+  if (signal?.aborted) return Promise.resolve({ exitCode: -1, stdout: '', stderr: '', timedOut: false, overflow: false, error: null, canceled: true });
   return new Promise(resolve => {
     let child; let closed = false, timedOut = false, overflow = false, error = null;
     const out = [], err = []; let size = 0;
@@ -34,14 +35,16 @@ function runBinary(binary, args, cwd, stdin = '', limit = TIME_LIMIT, signal, on
       child = spawn(binary, args, { cwd, shell: false, detached: process.platform !== 'win32',
         stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: cleanEnv() });
     } catch (ex) { resolve({ exitCode: -1, stdout: '', stderr: '', error: ex.message, timedOut: false, overflow: false }); return; }
-    const timer = setTimeout(() => { timedOut = true; killTree(child); }, limit);
-    const abort = () => killTree(child);
+    let stopping = false;
+    const terminate = () => { if (!stopping) { stopping = true; killTree(child); } };
+    const timer = setTimeout(() => { if (!stopping) { timedOut = true; terminate(); } }, limit);
+    const abort = terminate;
     signal?.addEventListener('abort', abort, { once: true });
     if (signal?.aborted) abort();
     const collect = (chunk, target) => {
       const remaining = OUTPUT_LIMIT - size;
       if (remaining > 0) { const part = chunk.subarray(0, remaining); target.push(part); size += part.length; }
-      if (chunk.length > remaining && !overflow) { overflow = true; if (onOverflow) onOverflow(); else killTree(child); }
+      if (chunk.length > remaining && !overflow) { overflow = true; if (onOverflow) onOverflow(); else terminate(); }
     };
     child.stdout.on('data', b => collect(b, out));
     child.stderr.on('data', b => collect(b, err));
