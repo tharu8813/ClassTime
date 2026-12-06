@@ -19,7 +19,7 @@ async function main() {
   const catalog = await get('/api/tags');
   if (!catalog.models?.some(item => item.name === model || item.model === model)) throw new Error('Model not installed; download it explicitly in ClassTime first.');
   const report = await probeModel({ run: (target, request) => complete({ ...request, ...target, baseURL: base + '/v1' }) },
-    { provider: 'ollama', model }, { nativeTools: true });
+    { provider: 'ollama', model }, { nativeTools: true, roundTrip: true });
   // Ollama reports loaded model memory, not total process memory or peak usage.
   try {
     const loaded = (await get('/api/ps')).models?.find(item => item.name === model || item.model === model);
