@@ -106,8 +106,11 @@ test('Windows recovery leaves live runs alone and reclaims the crashed helper ma
 },async t=>{
   const { spawn, spawnSync }=require('node:child_process');
   const { randomUUID }=require('node:crypto');
-  const metadata=fs.mkdtempSync(path.join(os.tmpdir(),'ct-host-'));
-  const work=fs.mkdtempSync(path.join(os.tmpdir(),'ct-recovery-work-'));
+  // Isolate the recovery scan from the parallel CI worker's real temporary journals.
+  const testTemp=fs.mkdtempSync(path.join(os.tmpdir(),'ct-recovery-test-'));
+  const env={...process.env,TEMP:testTemp,TMP:testTemp};
+  const metadata=fs.mkdtempSync(path.join(testTemp,'ct-host-'));
+  const work=fs.mkdtempSync(path.join(testTemp,'ct-recovery-work-'));
   const journal=path.join(metadata,'recovery.jsonl'), request=path.join(metadata,'request.json'),status=path.join(metadata,'status.json');
   const marker='marker-'+randomUUID()+'.txt';
   fs.writeFileSync(path.join(work,marker),'owned by this test');
@@ -115,14 +118,14 @@ test('Windows recovery leaves live runs alone and reclaims the crashed helper ma
   const compiled=spawnSync(path.join(recoveryJdk,'bin','javac.exe'),['-proc:none','Main.java'],{cwd:work,windowsHide:true,encoding:'utf8'});
   assert.equal(compiled.status,0,compiled.stderr);
   fs.writeFileSync(request,JSON.stringify({binary:path.join(recoveryJdk,'bin','java.exe'),args:['-cp','.', 'Main'],cwd:work,language:'java',mode:'batch',isolation:'appcontainer',roots:[recoveryJdk],ownerPid:process.pid,timeLimitMs:45000}));
-  const proc=spawn(helper,[request,status],{windowsHide:true,stdio:['pipe','pipe','pipe']});
+  const proc=spawn(helper,[request,status],{windowsHide:true,stdio:['pipe','pipe','pipe'],env});
   const closed=new Promise((resolve,reject)=>{proc.once('close',resolve);proc.once('error',reject)});
-  const recover=()=>spawnSync(helper,['--recover'],{windowsHide:true,encoding:'utf8',timeout:15000});
+  const recover=()=>spawnSync(helper,['--recover'],{windowsHide:true,encoding:'utf8',timeout:15000,env});
   t.after(async()=>{
     if(proc.exitCode===null){proc.kill();await closed.catch(()=>{});}
     const recovered=recover();
     if(recovered.status===0&&!fs.existsSync(journal)){
-      fs.rmSync(metadata,{recursive:true,force:true});fs.rmSync(work,{recursive:true,force:true});
+      fs.rmSync(testTemp,{recursive:true,force:true,maxRetries:5,retryDelay:100});
     }
   });
   let output='',stderr='';
