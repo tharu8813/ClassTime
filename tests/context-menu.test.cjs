@@ -143,3 +143,18 @@ test('popup removal tolerates another blur handler removing it first', async t =
   removeFocusedPopup(popup);
   assert.equal(popup.removals, 1); assert.equal(popup.parentNode, null);
 });
+
+test('shared context menu restores focus on Escape and dismisses on external keyboard focus', async t => {
+  const { doc, element } = installFocusDom(t);
+  const { bindContextMenu, menuAction } = await import('../src/shared/context-menu.mjs');
+  const anchor = element('button'), other = element('button'); doc.body.append(anchor, other); anchor.focus();
+  bindContextMenu(anchor, () => [menuAction('실행', () => {}), menuAction('삭제', () => {})]);
+  anchor.fire('keydown', { key: 'ContextMenu' });
+  let menu = doc.body.children.at(-1);
+  assert.equal(menu.children[0].tabIndex, -1);
+  menu.fire('keydown', { key: 'End' }); assert.equal(doc.activeElement, menu.children[1]);
+  assert.equal(menu.fire('keydown', { key: 'Escape' }).defaultPrevented, true);
+  assert.equal(doc.activeElement, anchor); assert.equal(menu.parentNode, null);
+  anchor.fire('keydown', { key: 'ContextMenu' }); menu = doc.body.children.at(-1);
+  other.focus(); assert.equal(menu.parentNode, null); assert.equal(doc.activeElement, other);
+});

@@ -1,4 +1,4 @@
-import { api, el, showError, toast } from './dom.mjs';
+import { api, el, showError, toast, restorePopupFocus } from './dom.mjs';
 
 // Menus are opt-in, so Monaco, editable inputs and unrelated native controls keep their own behavior.
 let current = null;
@@ -73,7 +73,7 @@ function showMenu(anchor, entries, x, y) {
     win.removeEventListener('resize', dismiss);
     win.removeEventListener('blur', dismiss);
     removeFocusedPopup(menu);
-    if (restore && !current && previous?.isConnected) previous.focus?.({ preventScroll: true });
+    if (restore && !current) restorePopupFocus(previous, doc);
     return true;
   };
   const outside = event => { if (!menu.contains(event.target)) close(false); };
@@ -86,7 +86,7 @@ function showMenu(anchor, entries, x, y) {
     }
     if (!entry.label || typeof entry.run !== 'function') continue;
     const button = el('button', 'ct-context-item', entry.label);
-    button.type = 'button'; button.setAttribute('role', 'menuitem');
+    button.type = 'button'; button.tabIndex = -1; button.setAttribute('role', 'menuitem');
     button.disabled = !!entry.disabled;
     button.addEventListener('click', () => {
       if (closed || button.disabled) return;
@@ -97,7 +97,11 @@ function showMenu(anchor, entries, x, y) {
     if (!button.disabled) enabled.push(button);
   }
   if (!enabled.length && !menu.children.length) return;
+  menu.addEventListener('focusout', event => {
+    if (!closed && event.relatedTarget && !menu.contains(event.relatedTarget)) close(false);
+  });
   menu.addEventListener('keydown', event => {
+    if (event.isComposing) return;
     if (event.key === 'Escape' || event.key === 'Tab') {
       event.preventDefault(); event.stopPropagation(); close(true); return;
     }

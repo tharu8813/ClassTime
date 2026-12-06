@@ -18,12 +18,12 @@ function paletteChecks(css, check) {
   for (const theme of ['dark','light','contrast']) for (const accent of ['blue','green','orange']) {
     const t = { ...declarations(css, ':root'), ...declarations(css, ":root[data-theme='" + theme + "']"), ...(theme === 'contrast' ? {} : declarations(css, ":root[data-accent='" + accent + "']:not([data-theme='contrast'])")), ...declarations(css, ":root[data-theme='" + theme + "'][data-accent='" + accent + "']") };
     const pair = (a,b,min) => check(contrast(t[a],t[b]),min,theme+'/'+accent+' '+a+'/'+b);
-    for (const bg of ['bg','bg-raised','bg-input']) {
+    for (const bg of ['bg','bg-raised','bg-input','bg-deep','bg-hover']) {
       for (const fg of ['text','text-strong','text-dim','ok','warn','err','link']) pair(fg,bg,4.5);
       pair('control-border',bg,3); pair('focus',bg,3);
     }
-    for (const fill of ['accent','accent-hover']) pair('accent-text',fill,4.5);
-    for (const fill of ['success-fill','success-fill-hover']) pair('success-fill-text',fill,4.5);
+    for (const fill of ['accent','accent-hover']) { pair('accent-text',fill,4.5); pair('focus-on-fill',fill,3); }
+    for (const fill of ['success-fill','success-fill-hover']) { pair('success-fill-text',fill,4.5); pair('focus-on-fill',fill,3); }
   }
 }
 

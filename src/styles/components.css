@@ -19,7 +19,8 @@
 .button:hover:not(:disabled) { background: var(--bg-hover); }
 .button:active:not(:disabled) { background: var(--bg-active); }
 .button:is(.primary, .green):focus-visible { outline-color: var(--focus-on-fill); }
-.button.icon-only { min-width: var(--control-compact-height); padding-inline: var(--space-1); }
+.button.icon-only { min-width: var(--control-compact-height); }
+.button.icon-only:not(.full) { padding-inline: var(--space-1); }
 .button.icon-only > .ui-icon { width: var(--icon-normal); height: var(--icon-normal); }
 .button:disabled { opacity: .6; }
 :root[data-theme='contrast'] .button:disabled { opacity: 1; color: var(--text-dim); background: var(--bg); border-color: var(--border); border-style: dashed; }
@@ -33,6 +34,7 @@
 .button.danger { background: transparent; border-color: color-mix(in srgb, var(--err) 50%, var(--border)); color: var(--err); }
 .button.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--err) 14%, var(--bg)); }
 .button.compact { min-height: var(--control-compact-height); padding: var(--space-half) var(--space-2); font-size: var(--font-label); }
+.button.icon-only.compact:not(.full) { padding-inline: var(--space-1); }
 .button.large { padding: var(--space-2) var(--space-4); }
 .button.full { width: 100%; justify-content: flex-start; overflow: hidden; text-overflow: ellipsis; display: block; text-align: left; }
 .button.full:has(svg) { display: flex; white-space: normal; overflow-wrap: anywhere; }
@@ -119,14 +121,14 @@
 .field input[type='checkbox'] { width: auto; }
 .field textarea { resize: vertical; line-height: 1.5; min-height: 54px; }
 .markdown-editor { display: flex; flex-direction: column; min-width: 0; gap: 6px; }
-.markdown-editor-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--border); }
+.markdown-editor-tabs { display: flex; gap: var(--space-half); border-bottom: 1px solid var(--border); }
 .markdown-editor-tab {
-  padding: 6px 10px; border: 0; border-bottom: 2px solid transparent;
+  padding: var(--space-1-5) var(--space-2-5); min-height: var(--control-compact-height); border: 0; border-bottom: var(--focus-width) solid transparent;
   background: transparent; color: var(--text-dim); font: inherit; font-size: var(--font-label); cursor: pointer;
 }
 .markdown-editor-tab:hover { color: var(--text); background: var(--bg-hover); }
 .markdown-editor-tab.active { border-bottom-color: var(--accent); color: var(--text-strong); font-weight: 600; }
-.markdown-editor-tab:focus-visible, .markdown-tool-button:focus-visible, .markdown-color-input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.markdown-editor-tab:focus-visible, .markdown-tool-button:focus-visible, .markdown-color-input:focus-visible { outline: var(--focus-width) solid var(--focus); outline-offset: 2px; }
 .markdown-editor-toolbar {
   display: flex; flex-wrap: wrap; align-items: center; gap: 0;
   padding: 4px 6px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg-raised);
@@ -147,11 +149,12 @@
 .markdown-color-control { display: inline-flex; align-items: center; gap: 5px; padding: 3px 5px; border: 1px solid transparent; border-radius: 6px; color: var(--text-dim); cursor: pointer; }
 .markdown-color-control:hover { border-color: var(--border-strong); background: var(--bg-hover); color: var(--text-strong); }
 .markdown-color-input { width: 22px; height: 22px; padding: 2px; border: 1px solid var(--border-strong); border-radius: 5px; background: var(--bg-input); cursor: pointer; }
-.markdown-code-menu { position: absolute; z-index: 20; top: calc(100% + 5px); right: 6px; display: flex; flex-direction: column; min-width: 148px; padding: 4px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg-raised); box-shadow: var(--shadow); }
+.markdown-code-menu { position: absolute; z-index: 20; top: calc(100% + 5px); right: 6px; display: flex; flex-direction: column; min-width: min(148px, calc(100vw - 2 * var(--dialog-gutter))); max-height: 60vh; overflow: auto; padding: var(--menu-padding); border: 1px solid var(--border-strong); border-radius: var(--menu-radius); background: var(--bg-raised); box-shadow: var(--menu-shadow); }
 .markdown-code-menu[hidden] { display: none; }
-.markdown-code-menu-item { padding: 6px 9px; border: 0; border-radius: 5px; background: transparent; color: var(--text); font: inherit; font-size: var(--font-label); text-align: left; cursor: pointer; }
+.markdown-code-menu-item { padding: var(--space-1-5) var(--space-2); border: 0; border-radius: var(--menu-item-radius); background: transparent; color: var(--text); font: inherit; font-size: var(--font-label); text-align: left; cursor: pointer; }
 .markdown-code-menu-item:hover, .markdown-code-menu-item:focus-visible { background: var(--bg-active); color: var(--text-strong); }
-.markdown-code-menu-item { min-height: var(--menu-item-height); border-radius: var(--menu-item-radius); }
+.markdown-code-menu-item { min-height: var(--menu-item-height); }
+.markdown-code-menu-item:focus-visible { outline: var(--focus-width) solid var(--focus); outline-offset: -2px; }
 .markdown-editor-preview { min-height: 150px; padding: 10px 12px; overflow-wrap: anywhere; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--bg-input); color: var(--text); }
 .markdown-editor-preview > :first-child { margin-top: 0; }
 .markdown-editor-preview > :last-child { margin-bottom: 0; }

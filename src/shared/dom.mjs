@@ -45,14 +45,17 @@ export function createDialog(className, { label, labelledBy } = {}) {
   else if (label) dialog.setAttribute('aria-label', label);
   return dialog;
 }
+export function restorePopupFocus(previous, doc) {
+  if (!previous?.isConnected || previous.disabled || previous.getAttribute?.('aria-disabled') === 'true' ||
+      previous.closest?.('[inert], [hidden], [aria-hidden="true"]')) return false;
+  const activeModal = doc?.activeElement?.closest?.('dialog[open]');
+  if (activeModal && !activeModal.contains(previous)) return false;
+  previous.focus?.({ preventScroll: true });
+  return true;
+}
 export function removeDialog(dialog, previous) {
   dialog.remove();
-  // Do not steal focus from another modal or return it to an unavailable trigger.
-  if (previous?.isConnected && !previous.disabled && !previous.closest?.('[inert], [hidden], [aria-hidden="true"]')) {
-    const active = dialog.ownerDocument?.activeElement;
-    const activeModal = active?.closest?.('dialog[open]');
-    if (!activeModal || activeModal.contains(previous)) previous.focus?.({ preventScroll: true });
-  }
+  restorePopupFocus(previous, dialog.ownerDocument);
 }
 export function closeDialog(dialog, previous) {
   if (dialog.open) dialog.close();
