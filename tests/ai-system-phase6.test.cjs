@@ -228,3 +228,81 @@ test('phase 6: student data cannot introduce nested reserved context tags', () =
   assert.match(context, /&lt;\/problem_description&gt;/);
   assert.match(context, /class Main \{\}/);
 });
+
+test('phase 6: native tool results are encoded for OpenAI and Anthropic without losing call identity', () => {
+  const { encodeToolTranscript } = require('../core/ai/tool-transcript.cjs');
+  const tools = [{ function: { name: 'lookup' } }];
+  const call = { id: 'call1', name: 'lookup', arguments: '{"value":"test"}' };
+  const messages = [{ role: 'user', content: 'test' }, { role: 'assistant', content: '', toolCalls: [call] },
+    { role: 'tool', toolCallId: 'call1', content: 'denied', isError: true }];
+  const openai = encodeToolTranscript(messages, tools, 'openai');
+  assert.deepEqual(openai[1].tool_calls, [{ id: 'call1', type: 'function', function: { name: 'lookup', arguments: call.arguments } }]);
+  assert.deepEqual(openai[2], { role: 'tool', tool_call_id: 'call1', content: 'denied' });
+  const anthropic = encodeToolTranscript(messages, tools, 'anthropic');
+  assert.deepEqual(anthropic[1].content, [{ type: 'tool_use', id: 'call1', name: 'lookup', input: { value: 'test' } }]);
+  assert.deepEqual(anthropic[2].content, [{ type: 'tool_result', tool_use_id: 'call1', content: 'denied', is_error: true }]);
+  for (const invalid of [messages.slice(0, 2), [...messages, messages[2]], [messages[0], messages[2]]]) {
+    assert.throws(() => encodeToolTranscript(invalid, tools, 'openai'), { code: 'INVALID_TOOL_TRANSCRIPT' });
+  }
+});
+
+test('phase 6: native loop authorizes each proposal, redacts results, and feeds back only registered tool output', async () => {
+  const { runNativeToolLoop } = require('../core/ai/native-tool-loop.cjs');
+  const key = 'sk-' + 'z'.repeat(32);
+  let executed = 0, sent = 0;
+  const definition = { type: 'function', function: { name: 'lookup', parameters: { type: 'object' } } };
+  const registry = new Map([['lookup', {
+    definition, validate: args => typeof args.value === 'string',
+    authorize: args => args.value !== 'denied',
+    execute: () => { executed++; return 'result ' + key; }
+  }]]);
+  const target = { provider: 'openai', model: 'test-model' };
+  const result = await runNativeToolLoop({ run: async (_, request) => {
+    sent++;
+    if (sent === 1) return { text: '', toolCalls: [
+      { id: 'a', name: 'lookup', arguments: '{"value":"test"}' }, { id: 'b', name: 'lookup', arguments: '{"value":"denied"}' }
+    ] };
+    const messages = request.messages;
+    assert.equal(messages.at(-2).content, 'result ' + REDACTED);
+    assert.equal(messages.at(-1).isError, true);
+    assert.equal(messages.at(-1).toolCallId, 'b');
+    return { text: 'done', toolCalls: [] };
+  } }, target, { system: 'test', messages: [{ role: 'user', content: 'test' }], registry });
+  assert.equal(executed, 1);
+  assert.equal(result.text, 'done');
+  assert.equal(result.requestUsage.requests, 2);
+  assert.ok(result.requestUsage.total > 0);
+});
+
+test('phase 6: native loop rejects malformed batches before executing any tool and stops on repeat IDs', async () => {
+  const { runNativeToolLoop } = require('../core/ai/native-tool-loop.cjs');
+  let executed = 0;
+  const registry = new Map([['lookup', {
+    definition: { type: 'function', function: { name: 'lookup', parameters: { type: 'object' } } },
+    validate: args => args.ok === true, authorize: () => true, execute: () => { executed++; return 'ok'; }
+  }]]);
+  const target = { provider: 'ollama', model: 'test-model' };
+  const call = { id: 'a', name: 'lookup', arguments: '{"ok":true}' };
+  const options = { system: 'test', messages: [{ role: 'user', content: 'test' }], registry };
+  await assert.rejects(runNativeToolLoop({ run: async () => ({ toolCalls: [call, { ...call, id: 'b', arguments: '{}' }] }) }, target, options), /입력 검증/);
+  assert.equal(executed, 0);
+  await assert.rejects(runNativeToolLoop({ run: async () => ({ toolCalls: [call] }) }, target, options), /중복 ID/);
+  assert.equal(executed, 1);
+});
+
+test('phase 6: native result transcript goes through both actual adapter request encoders', async () => {
+  const tools = [{ type: 'function', function: { name: 'lookup', parameters: { type: 'object' } } }];
+  const messages = [{ role: 'user', content: 'test' }, { role: 'assistant', content: '', toolCalls: [{ id: 'a', name: 'lookup', arguments: '{}' }] },
+    { role: 'tool', toolCallId: 'a', content: 'result' }];
+  const options = { apiKey: 'test', model: 'test-model', system: 'test', messages, tools };
+  const a = await complete({ ...options, provider: 'anthropic', clients: { fetch: async (_, request) => {
+    assert.equal(JSON.parse(request.body).messages[2].content[0].type, 'tool_result');
+    return Response.json({ content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn' });
+  } } });
+  const b = await complete({ ...options, provider: 'openai', clients: { openai: () => ({ chat: { completions: { create: async body => {
+    assert.deepEqual(body.messages.at(-1), { role: 'tool', tool_call_id: 'a', content: 'result' });
+    return { choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }] };
+  } } } }) } });
+  assert.equal(a.text, 'ok');
+  assert.equal(b.text, 'ok');
+});
