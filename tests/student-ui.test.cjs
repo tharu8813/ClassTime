@@ -426,6 +426,7 @@ test('여러 파일 강조는 애니메이션 후에도 유지되고 관련 클�
   for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
   assert.ok(notice(), '다른 문제에서 다시 진입하면 재안내');
   notice().find(node => node.tag === 'button' && node.textContent === '확인').dispatchEvent(new Event('click'));
+  await Promise.resolve();
   assert.equal(notice(), undefined);
   assert.equal(highlighted.size, 0);
 });
