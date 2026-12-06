@@ -89,7 +89,7 @@ export function mountAppUpdateButton(host) {
     cancel.disabled = cancelPending || cancelRequested;
     retry.disabled = pending;
     button.title = '';
-    button.removeAttribute('aria-label');
+    button.removeAttribute?.('aria-label');
     if (state?.supported === false) { wrap.hidden = true; return; }
     wrap.hidden = false;
     if (statusFailed && !state) {

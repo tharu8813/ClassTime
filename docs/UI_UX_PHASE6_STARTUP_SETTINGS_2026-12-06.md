@@ -75,3 +75,8 @@
 | 통합 후 시작 화면 | Phase 2/3/5 담당 변경과 함께 최근 파일 및 워크스페이스 미개방 AI/IDE 표시 여부 검증 |
 
 코드/자동 테스트 검증과 실제 설치 GUI 검증은 별개다. 이 환경에서 실제 Windows GUI를 실행할 수 없으므로 위 확인표는 합격으로 표시하지 않는다. Draft 유지 및 main 미병합.
+
+## 7차 후속 개선
+- f345230: Runtime contracts PASS. ClassTime CI Ubuntu/Windows shard 1 FAIL, shard 2/3 PASS. 실패 로그의 단일 원인은 학생 UI 통합 테스트에서 사용하는 최소 DOM 구현에 removeAttribute가 없는데 기존 지원 여부 표시가 생략된 설치 상태까지 상단 업데이트 UI가 렌더링하게 되어 TypeError가 발생한 것이다.
+- 상단 업데이트 버튼의 선택적 aria-label 제거를 기존 setAttribute 처리와 일관되게 적용했다. 레거시 설치 상태와 최소 DOM 구현을 함께 검증하는 회귀 테스트를 추가했고 학생 학습 파일 저장/설치 취소 테스트 및 업데이트 보안 정책은 변경하지 않았다.
+- 이번에는 범위 확대 없이 CI 회귀 복구에 집중했다. 최신 CI 재검증 및 실제 Windows 수동 검증은 미완료. Draft 유지, main 미병합.

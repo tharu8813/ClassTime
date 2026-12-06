@@ -174,6 +174,13 @@ test('the title bar shows download progress, cancel and the install button', asy
     return found;
   };
   assert.equal(controls().get('button primary compact app-update-button').hidden, true);
+  // The student workspace integration also accepts legacy status payloads and minimal DOM doubles.
+  const legacyButton = controls().get('button primary compact app-update-button');
+  legacyButton.removeAttribute = undefined;
+  onStatus({ version: '1.0.1', installing: true });
+  assert.equal(legacyButton.hidden, false);
+  assert.equal(legacyButton.disabled, true);
+  assert.equal(legacyButton.textContent, '설치 준비 중…');
 
   onStatus({ supported: true, status: 'downloading', latest: '1.0.1', percent: 42, received: 420, size: 1000, bytesPerSecond: 210, remainingMs: 3000 });
   let parts = controls();
