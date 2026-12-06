@@ -179,12 +179,12 @@ function renderOfflineNuget(host, problem, { teacher = false, changed = () => {}
       try {
         const existing = problem.files?.find(file => file.path.toLowerCase() === 'packages.lock.json');
         if (existing && !await confirmAction('기존 잠금 파일을 바꿀까요?', '교체', { detail: '채점에 사용할 패키지 잠금 정보가 변경됩니다.' })) return;
-        const content = await api.invoke('externalide:nuget-lock');
+        const content = await api.invoke('externalide:nuget-lock', { declared:problem.nugetPackages, framework:problem.externalIde?.csharp?.framework || 'v4.7.2' });
         if (content === null) return;
-        if (existing) { existing.content = content; existing.readOnly = true; existing.path = 'packages.lock.json'; existing.allowStudentDelete = false; }
+        if (existing) { existing.content = content; existing.readOnly = true; existing.path = 'packages.lock.json'; existing.allowStudentDelete = false; existing.allowStudentRename = false; }
         else {
           if (problem.files.length >= 100) throw new Error('파일 수 제한에 도달했습니다.');
-          problem.files.push({ id: crypto.randomUUID(), path: 'packages.lock.json', content, readOnly: true });
+          problem.files.push({ id: crypto.randomUUID(), path: 'packages.lock.json', content, readOnly: true, allowStudentDelete:false, allowStudentRename:false });
         }
         changed(); rerender();
       } catch (error) { status.textContent = error.message; }
