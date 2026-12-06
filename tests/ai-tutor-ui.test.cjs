@@ -713,6 +713,7 @@ test('reduced-motion hover mounts an isolated example and removes it on leave',a
   assert.ok(popup);
   assert.match(textOf(popup),/현재 값을 합계에 더합니다/);
   assert.equal(popup.attributes['aria-hidden'],'true');
+  assert.equal(popup.inert,true);
   preview.leave(row);
   assert.equal(find(body,n=>n.className==='clio-skill-preview'),null);
 });

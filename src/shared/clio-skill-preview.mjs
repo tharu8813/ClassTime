@@ -58,7 +58,9 @@ function makeScene(tool, factories, staticOnly = false) {
   const below=el('div','clio-preview-below');
   const note=el('div','clio-code-note clio-preview-note'+(['relation','error-trace'].includes(tool.id)?' clio-skill-'+tool.id:''));
   const noteHeader=el('div','clio-code-note-header');noteHeader.append(svgIcon('close'));
-  const noteText=el('div','clio-code-note-text');note.append(noteHeader,noteText);note.hidden=true;root.append(note);
+  const noteText=el('div','clio-code-note-text');
+  const noteContent=el('span','clio-preview-note-content'),noteCaret=el('span','clio-code-note-caret',' ');
+  noteText.append(noteContent,noteCaret);note.append(noteHeader,noteText);note.hidden=true;root.append(note);
   const line=el('div','clio-code-note-line clio-preview-note-line');line.hidden=true;root.append(line);
   const edge=el('div','clio-preview-edge');edge.hidden=true;root.append(edge);
   const typing=el('div','clio-typing-row clio-preview-typing');typing.hidden=true;
@@ -85,12 +87,13 @@ function makeScene(tool, factories, staticOnly = false) {
   function point(element,end=false) {
     const r=element?.getBoundingClientRect?.(),b=root.getBoundingClientRect?.();
     if(!r||!b)return {x:28,y:44};
-    return {x:clamp((end?r.right:r.left)-b.left,5,Math.max(5,b.width-106)),y:clamp(r.top-b.top+r.height*.55,5,Math.max(5,b.height-44))};
+    return {x:clamp((end?r.right:r.left)-b.left,5,Math.max(5,b.width-15)),y:clamp(r.top-b.top+r.height*.55,5,Math.max(5,b.height-44))};
   }
-  function place(p) { cursor.style.transform='translate3d('+p.x+'px,'+p.y+'px,0)';cursor.style.opacity='1'; }
+  function place(p) { cursor.style.transform='translate3d('+p.x+'px,'+p.y+'px,0)';cursor.style.opacity='1';cursor.classList.toggle('is-near-right',p.x>(root.clientWidth||320)-118); }
   function fly(a,b,t) {const f=smooth(t);place({x:lerp(a.x,b.x,f),y:lerp(a.y,b.y,f)-Math.sin(Math.PI*f)*10});}
   const button = name => Array.from(card?.querySelectorAll?.('button')||[]).find(b=>b.textContent===name);
-  function clickButton(name) { button(name)?.click?.(); }
+  function clickButton(name) { const b=button(name);if(b&&!b.disabled)b.dispatchEvent(new Event('click')); }
+  function checkBox(index){const box=boxes[index];if(box&&!box.disabled&&!box.checked){box.checked=true;box.dispatchEvent(new Event('change'));}}
   function tick(time, staticOnly=false) {
     // Each stage only acts once. All targets are private, synthetic preview elements.
     const t=staticOnly?5200:time;
@@ -103,12 +106,12 @@ function makeScene(tool, factories, staticOnly = false) {
     if(!staticOnly&&phase!==lastStep){
       if(isCard&&phase>=2&&lastStep<2) {
         if(tool.id==='hint')clickButton('첫 번째 힌트 보기');
-        if(tool.id==='checklist'){boxes[0]?.click?.();}
+        if(tool.id==='checklist')checkBox(0);
       }
       if(tool.id==='trace'&&phase>=3&&lastStep<3)clickButton('다음 단계');
       if(tool.id==='trace'&&phase>=4&&lastStep<4)clickButton('다음 단계');
       if(tool.id==='hint'&&phase>=4&&lastStep<4)clickButton('다음 힌트 보기');
-      if(tool.id==='checklist'&&phase>=4&&lastStep<4)boxes[1]?.click?.();
+      if(tool.id==='checklist'&&phase>=4&&lastStep<4)checkBox(1);
       lastStep=phase;
     }
     let selected=0,activeRow=target;
@@ -131,7 +134,8 @@ function makeScene(tool, factories, staticOnly = false) {
       note.classList.toggle('is-drawing',t>=1450&&t<2100);
       note.style.setProperty('--clio-note-size',(f*100)+'%');
       note.classList.toggle('is-typing',t>=2100&&t<4200);
-      noteText.textContent=letters.slice(0,typedCount(schedule,smooth((t-2100)/2000))).join('');
+      noteContent.textContent=letters.slice(0,typedCount(schedule,smooth((t-2100)/2000))).join('');
+      noteCaret.hidden=t<2100||t>=4200;
       if(t>=2300){
         const a=point(target.content),b=point(note);
         line.style.left=a.x+'px';line.style.top=a.y+'px';line.style.width=Math.hypot(b.x-a.x,b.y-a.y)+'px';line.style.transform='rotate('+Math.atan2(b.y-a.y,b.x-a.x)+'rad)';
@@ -153,7 +157,7 @@ function makeScene(tool, factories, staticOnly = false) {
       if(def.comment)place(point(typed,true));
       else if(second&&t<3100)fly(q,point(second.content),(t-2300)/800);
       else if(second)place(point(second.content,true));
-      else if(def.note)place(point(noteText,true));
+      else if(def.note)place(point(noteCaret.hidden?noteContent:noteCaret,true));
       else if(isCard&&t>=3300&&t<3650)fly(point(activeRow.content,true),cardPoint(),(t-3300)/350);
       else if(isCard&&t>=3650&&t<4150)fly(cardPoint(),point(activeRow.content),(t-3650)/500);
       else place(point(activeRow.content,true));
@@ -176,9 +180,11 @@ export function createSkillHoverPreview({menu,factories={},delay=220}={}){
     stop();anchor=row;const version=serial;
     timer=setTimeout(()=>{
       if(version!==serial||menu.hidden||!row.isConnected||!menu.contains(row))return;
+      const menuBounds=menu.getBoundingClientRect(),rowBounds=row.getBoundingClientRect();
+      if(rowBounds.bottom<=menuBounds.top||rowBounds.top>=menuBounds.bottom)return;
       const reduced=!!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches||!globalThis.requestAnimationFrame;
       const scene=makeScene(tool,factories,reduced);if(!scene)return;
-      popup=el('aside','clio-skill-preview');popup.setAttribute('aria-hidden','true');
+      popup=el('aside','clio-skill-preview');popup.setAttribute('aria-hidden','true');popup.inert=true;
       const title=el('div','clio-preview-head');title.append(el('strong','',tool.label||tool.token),el('span','','동작 미리보기'));
       popup.append(title,scene.root,el('p','clio-preview-caption',scene.description));
       document.body.append(popup);

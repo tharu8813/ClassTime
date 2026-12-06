@@ -907,3 +907,6 @@ body.aia-applied::after {
 .clio-preview-typing.is-typing .clio-typing-caret { opacity:1; }
 .clio-preview-typing .clio-typing-text { display:inline; }
 .clio-skill-preview .clio-preview-note .clio-code-note-text { line-height:1.4; }
+
+.clio-preview-cursor.is-near-right > span { margin-left:-7px; transform:translateX(-100%); }
+.clio-preview-note .clio-code-note-caret[hidden] { display:none; }
