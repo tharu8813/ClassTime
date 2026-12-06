@@ -1,15 +1,15 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { withMysqlAccess, identity, grantDatabase, RIGHTS } = require('../core/db/mysql-scoped.cjs');
+const { withMysqlAccess, prepareMysqlReset, releaseMysqlAccess, identity, grantDatabase, RIGHTS } = require('../core/db/mysql-scoped.cjs');
 const { quoteIdent } = require('../core/db/sql-script.cjs');
 const ok = (...rows) => ({ ok: true, results: rows.map(row => ({ rows: [row] })) });
-function fakeAdmin({ foreign = false, unsafe = false, extraGrant = false, active = false } = {}) {
+function fakeAdmin({ foreign = false, unsafe = false, extraGrant = false, active = false, managed = false } = {}) {
   const calls = [], id = identity('school_db');
   const account = quoteIdent('mysql', id.user) + '@' + quoteIdent('mysql', '127.0.0.1');
   return { calls, id, query: async (_e, { sql }) => {
     if (typeof sql === 'string' && sql.includes('partial_revokes')) return ok(['0','','0','1']);
-    if (typeof sql === 'string' && sql.includes('USER_ATTRIBUTES')) return foreign ? ok(['{}']) : { ok: true, results: [{ rows: [] }] };
+    if (typeof sql === 'string' && sql.includes('USER_ATTRIBUTES')) return foreign ? ok(['{}']) : managed ? ok([JSON.stringify({classtimeScope:id.marker})]) : { ok: true, results: [{ rows: [] }] };
     if (typeof sql === 'string' && sql.includes('PROCESSLIST')) return ok([active ? '1' : '0']);
     if (Array.isArray(sql)) return ok([unsafe ? '1' : '0'], ['0'], ['0'], ['0']);
     if (sql.startsWith('SHOW GRANTS')) return { ok: true, results: [{ rows: [
@@ -68,4 +68,18 @@ test('실제 MySQL: 다른 DB 거부, 밑줄 와일드카드 방지 및 잠긴 D
     const got = await scoped.query('mysql', { database: db, sql: 'SELECT id FROM sample_view' });
     assert.equal(got.ok,true,JSON.stringify(got.error)); assert.equal(got.results[0].rows[0][0],'1');
   });
+});
+
+test('MySQL crash recovery locks the managed account before destructive reset and rejects active sessions',async()=>{
+  const active=fakeAdmin({managed:true,active:true});
+  await assert.rejects(prepareMysqlReset(active,'school_db'),/이전 MySQL/);
+  await assert.rejects(releaseMysqlAccess(active,'school_db'),/이전 MySQL/);
+  assert.ok(active.calls.every(sql=>sql.endsWith('ACCOUNT LOCK')));
+  const foreign=fakeAdmin({foreign:true});
+  await assert.rejects(prepareMysqlReset(foreign,'school_db'),/외부 MySQL 계정/);
+  assert.equal(foreign.calls.length,0);
+  const owned=fakeAdmin({managed:true});
+  await prepareMysqlReset(owned,'school_db');
+  await releaseMysqlAccess(owned,'school_db');
+  assert.match(owned.calls.at(-1),/^DROP USER/);
 });

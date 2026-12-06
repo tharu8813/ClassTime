@@ -44,6 +44,15 @@ async function lock(admin, id) {
     'ALTER USER ' + id.account + " IDENTIFIED BY '" + password() + "' ACCOUNT LOCK"
   ] }), '잠금 및 비밀번호 교체');
 }
+async function assertNoActive(admin, id) {
+  const active = requireOk(await admin.query('mysql', { sql: "SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE USER = '" + id.user + "'" }), '남은 연결 확인');
+  if (String(active.results?.[0]?.rows?.[0]?.[0]) !== '0') throw new Error('이전 MySQL 제한 계정 연결이 남아 있습니다. 해당 연결을 종료한 뒤 다시 시도하세요.');
+}
+async function prepareMysqlReset(admin, database) {
+  const id = await policy(admin, database);
+  if (busy.has(id.user)) throw new Error('다른 MySQL 보안 작업이 진행 중입니다.');
+  if (await owned(admin, id)) { await lock(admin, id); await assertNoActive(admin, id); }
+}
 async function verifyGrants(admin, id) {
   const result = requireOk(await admin.query('mysql', { sql: 'SHOW GRANTS FOR ' + id.account }), '실제 권한 확인');
   const rows = result.results?.[0]?.rows || [];
@@ -82,8 +91,7 @@ async function withMysqlAccess(admin, database, open, task) {
     managed = true;
     // Recovery after an interrupted invocation: invalidate its credential before doing anything else.
     await lock(admin, id);
-    const active = requireOk(await admin.query('mysql', { sql: "SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE USER = '" + id.user + "'" }), '남은 연결 확인');
-    if (String(active.results?.[0]?.rows?.[0]?.[0]) !== '0') throw new Error('이전 MySQL 제한 계정 연결이 남아 있습니다. 해당 연결을 종료한 뒤 다시 시도하세요.');
+    await assertNoActive(admin, id);
     await checkStoredObjects(admin, id);
     requireOk(await admin.execute('mysql', { statements: [
       'REVOKE ALL PRIVILEGES, GRANT OPTION FROM ' + id.account,
@@ -100,7 +108,7 @@ async function withMysqlAccess(admin, database, open, task) {
     if (who?.[0] !== id.user + '@' + HOST || who?.[1] !== 'NONE') throw new Error('MySQL 제한 계정의 실제 로그인 또는 역할이 다릅니다.');
     return await task(scoped);
   } finally {
-    try { if (managed) await lock(admin, id); }
+    try { if (managed) { await lock(admin, id); await assertNoActive(admin, id); } }
     finally { busy.delete(id.user); }
   }
 }
@@ -112,8 +120,9 @@ async function releaseMysqlAccess(admin, database) {
   try {
     if (await owned(admin, id)) {
       await lock(admin, id);
+      await assertNoActive(admin, id);
       requireOk(await admin.execute('mysql', { statements: ['DROP USER ' + id.account] }), '계정 삭제');
     }
   } finally { busy.delete(id.user); }
 }
-module.exports = { withMysqlAccess, releaseMysqlAccess, assertMysqlPolicy: policy, identity, grantDatabase, RIGHTS };
+module.exports = { withMysqlAccess, releaseMysqlAccess, prepareMysqlReset, assertMysqlPolicy: policy, identity, grantDatabase, RIGHTS };

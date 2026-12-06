@@ -4,6 +4,7 @@
 const { checkConsoleScript, splitMssqlBatches, quoteIdent } = require('./sql-script.cjs');
 const { introspect, databaseExists } = require('./provision.cjs');
 const { ROWCOUNT_MARKER } = require('./connection.cjs');
+const { withDatabaseOperation } = require('./operation-lock.cjs');
 
 const MAX_ROWS = 1000;
 const TABLE_ROWS = 200;
@@ -12,7 +13,10 @@ const CHANGES_ROWS = new Set(['insert', 'update', 'delete', 'replace', 'merge'])
 const RETURNS_ROWS = /^\s*(?:select|with|show|desc|describe|explain)\b/i;
 
 /** Structure + row counts of the problem database; { exists:false } when it has not been created yet. */
-async function exploreDatabase(client, { engine, database, schema = '' }) {
+async function exploreDatabase(client, options) {
+  return withDatabaseOperation(client, options.engine, () => exploreDatabaseLocked(client, options));
+}
+async function exploreDatabaseLocked(client, { engine, database, schema = '' }) {
   if (!(await databaseExists(client, engine, database))) return { exists: false };
   if (client.withDatabaseAccess) return client.withDatabaseAccess(engine, database, scoped => exploreExistingDatabase(scoped, { engine, database, schema }));
   return exploreExistingDatabase(client, { engine, database, schema });

@@ -489,7 +489,36 @@ internal static class ClassTimeSandbox {
             }
         }
     }
+    // A machine-wide, per-engine lock intentionally serializes all ClassTime
+    // operations even when server aliases/collations differ. Other OS users may
+    // lack access to this mutex; that is an error, never a reason to run unlocked.
+    static int HoldDatabaseLock(string engine,string owner) {
+        uint pid;
+        if((engine!="mysql"&&engine!="mssql")||!uint.TryParse(owner,out pid)||pid==0)return 125;
+        IntPtr handle=OpenProcess(0x00100000,false,pid);
+        if(handle==IntPtr.Zero)return 125;
+        try{
+            using(Mutex mutex=new Mutex(false,@"Global\ClassTime.DatabaseSecurity.v1."+engine)){
+                bool held;
+                try{held=mutex.WaitOne(0);}catch(AbandonedMutexException){held=true;}
+                if(!held){Console.WriteLine("BUSY");Console.Out.Flush();return 3;}
+                try{
+                    if(WaitForSingleObject(handle,0)!=258)return 125;
+                    using(ManualResetEvent done=new ManualResetEvent(false)){
+                        Thread reader=new Thread(()=>{try{Console.ReadLine();}catch{}finally{try{done.Set();}catch(ObjectDisposedException){}}});
+                        reader.IsBackground=true;reader.Start();
+                        Console.WriteLine("LOCKED");Console.Out.Flush();
+                        while(!done.WaitOne(100)&&WaitForSingleObject(handle,0)==258){}
+                    }
+                    return 0;
+                }finally{mutex.ReleaseMutex();}
+            }
+        }finally{CloseHandle(handle);}
+    }
     public static int Main(string[] args) {
+        if(args.Length==3&&args[0]=="--db-lock"){
+            try{return HoldDatabaseLock(args[1],args[2]);}catch(Exception){return 125;}
+        }
         if(args.Length==1&&args[0]=="--recover"){
             try{return RecoverAbandoned()==0?0:125;}catch(Exception){return 125;}
         }

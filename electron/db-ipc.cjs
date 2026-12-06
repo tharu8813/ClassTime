@@ -15,6 +15,7 @@ const { inspectSchema, provisionDatabase, databaseExists, assertProblemDatabase 
 const { exploreDatabase, readTable, runConsole } = require('../core/db/console.cjs');
 const { readWorkbook } = require('../core/db/xlsx.cjs');
 const { writeAtomic } = require('../core/atomic-file.cjs');
+const { withDatabaseOperation } = require('../core/db/operation-lock.cjs');
 
 const ENGINES = new Set(['mysql', 'mssql']);
 const LABEL = { mysql: 'MySQL', mssql: 'SQL Server' };
@@ -42,7 +43,7 @@ function createDbService({ userData, dialog, client = createDbClient(), log = ()
   /** Drop & re-create; a same-name database that ClassTime did not create needs a confirmation. */
   async function provision({ engine, name, schema, structure, data }) {
     if (!name) throw new Error('DB 이름을 먼저 정하세요.');
-    try {
+    try { return await withDatabaseOperation(client, engine, async () => {
       if (await databaseExists(client, engine, name) && !(await registry.has(engine, name))) {
         const decision = await dialog.showMessageBox({ type: 'warning', buttons: ['지우고 다시 만들기', '취소'], defaultId: 1, cancelId: 1,
           message: `${LABEL[engine]}에 이미 "${name}" DB가 있습니다.`, detail: 'ClassTime이 만든 DB가 아닙니다. 계속하면 이 DB와 안의 데이터를 모두 지우고 수업 정의대로 다시 만듭니다.' });
@@ -51,7 +52,7 @@ function createDbService({ userData, dialog, client = createDbClient(), log = ()
       const result = await provisionDatabase(client, { engine, name, schema: String(schema ?? ''), structure, data: data || {} });
       if (result.ok) await registry.add(engine, name);
       return result;
-    } catch (error) {
+    }); } catch (error) {
       log(`DB 만들기 실패: ${error.message}`);
       return { ok: false, message: connectionHelp(engine, error) };
     }
@@ -87,10 +88,10 @@ function createDbService({ userData, dialog, client = createDbClient(), log = ()
           return { ok: true, columns: rows.columns, rows: rows.rows, truncated: rows.truncated };
         } catch (error) { return { ok: false, message: connectionHelp(engine, error) }; }
       },
-      query: script => exclusive(async () => {
+      query: script => exclusive(() => withDatabaseOperation(client, engine, async () => {
         if (!(await databaseExists(client, engine, database))) return { ok: false, items: [], error: { line: null, message: `"${database}" DB가 아직 없습니다. 먼저 [DB 만들기]를 누르세요.` } };
         return runConsole(client, { engine, database, script: String(script ?? '') });
-      }).catch(error => {
+      })).catch(error => {
         if (/진행 중/.test(error.message)) throw error;
         return { ok: false, items: [], error: { line: null, message: connectionHelp(engine, error) } };
       })

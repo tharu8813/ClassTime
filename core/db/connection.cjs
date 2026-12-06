@@ -8,6 +8,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { spawn } = require('node:child_process');
 const { inheritedEnvironment } = require('../process-environment.cjs');
+const { createDatabaseOperationGuard } = require('./operation-lock.cjs');
 const { COMPETITION, runPowerShell, findMysqlClient } = require('./env-check.cjs');
 
 const DEFAULT_CONNECTIONS = Object.freeze({
@@ -26,6 +27,7 @@ $b = New-Object System.Data.SqlClient.SqlConnectionStringBuilder
 $b['Data Source'] = $req['server']
 if ($req['integrated']) { $b['Integrated Security'] = $true } else { $b['User ID'] = $req['user']; $b['Password'] = $env:CT_PASSWORD }
 $b['Initial Catalog'] = $req['database']; $b['Connect Timeout'] = 10; $b['TrustServerCertificate'] = $true; $b['Pooling'] = $false
+if ($req['principal']) { $b['Application Name'] = 'ClassTime.Scoped.' + [string]$req['principal'] }
 $result = @{ ok = $true; results = (New-Object System.Collections.ArrayList); error = $null }
 $conn = New-Object System.Data.SqlClient.SqlConnection $b.ConnectionString
 $index = -1; $tx = $null
@@ -136,11 +138,12 @@ function parseMysqlXml(xml, maxRows = Infinity) {
   return results;
 }
 
-function createDbClient({ platform = process.platform, powershell = runPowerShell, locateMysql = findMysqlClient, connections = {}, principal = null, mysqlScoped = false } = {}) {
+function createDbClient({ platform = process.platform, powershell = runPowerShell, locateMysql = findMysqlClient, connections = {}, principal = null, mysqlScoped = false, operationGuard = createDatabaseOperationGuard() } = {}) {
   const conn = engine => ({ ...DEFAULT_CONNECTIONS[engine], ...(connections[engine] || {}) });
   let mysqlClient;
 
   async function mssql({ database = 'master', batches, transaction = false, read = false, maxRows = 1000, consoleMode = false, timeout = null }) {
+    operationGuard.assertHeld('mssql');
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-sql-'));
     try {
       const c = conn('mssql');
@@ -158,6 +161,7 @@ function createDbClient({ platform = process.platform, powershell = runPowerShel
   }
 
   async function mysql({ database = null, script, xml = false, maxRows = 1000, timeout = 180_000, batch = false, execute = null }) {
+    operationGuard.assertHeld('mysql');
     mysqlClient ??= await locateMysql();
     if (!mysqlClient) throw new Error('MySQL 클라이언트(mysql.exe)를 찾지 못했습니다. MySQL Server가 설치되어 있는지 확인하세요.');
     const c = conn('mysql');
@@ -237,16 +241,24 @@ function createDbClient({ platform = process.platform, powershell = runPowerShel
     }
   };
   if (!principal && !mysqlScoped) {
-    api.withDatabaseAccess = (engine, database, task) => {
+    const assertLocal = engine => {
+      if (engine === 'mysql' && !['localhost','127.0.0.1'].includes(conn('mysql').host))
+        throw new Error('제한 계정은 로컬 MySQL에서만 지원합니다.');
+      if (engine === 'mssql' && !/^(?:\.|\(local\)|localhost|127\.0\.0\.1)(?:\\[\w-]+|,\d+)?$/i.test(conn('mssql').server))
+        throw new Error('제한 계정은 로컬 SQL Server에서만 지원합니다.');
+    };
+    api.withDatabaseOperation = (engine, task) => { assertLocal(engine); return operationGuard.run(engine, task); };
+    api.withDatabaseAccess = (engine, database, task) => api.withDatabaseOperation(engine, () => {
       if (engine === 'mssql') return require('./scoped-access.cjs').withMssqlAccess(api, database,
-        user => createDbClient({ platform, powershell, locateMysql, connections, principal: user }), task);
+        user => createDbClient({ platform, powershell, locateMysql, connections, principal: user, operationGuard }), task);
       if (engine !== 'mysql' || !['localhost','127.0.0.1'].includes(conn('mysql').host)) throw new Error('제한 계정은 로컬 MySQL 및 SQL Server에서 지원합니다.');
       return require('./mysql-scoped.cjs').withMysqlAccess(api, database,
         credentials => createDbClient({ platform, powershell, locateMysql, mysqlScoped: true,
-          connections: { ...connections, mysql: { ...conn('mysql'), ...credentials } } }), task);
-    };
-    api.assertMysqlPolicy = database => require('./mysql-scoped.cjs').assertMysqlPolicy(api, database);
-    api.releaseMysqlAccess = database => require('./mysql-scoped.cjs').releaseMysqlAccess(api, database);
+          connections: { ...connections, mysql: { ...conn('mysql'), ...credentials } }, operationGuard }), task);
+    });
+    api.assertMysqlPolicy = database => api.withDatabaseOperation('mysql', () => require('./mysql-scoped.cjs').assertMysqlPolicy(api, database));
+    api.prepareMysqlReset = database => api.withDatabaseOperation('mysql', () => require('./mysql-scoped.cjs').prepareMysqlReset(api, database));
+    api.releaseMysqlAccess = database => api.withDatabaseOperation('mysql', () => require('./mysql-scoped.cjs').releaseMysqlAccess(api, database));
     api.assertMssqlServerPolicy = () => require('./scoped-access.cjs').assertMssqlServerPolicy(api);
   }
   return api;
