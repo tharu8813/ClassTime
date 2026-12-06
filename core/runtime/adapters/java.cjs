@@ -8,7 +8,7 @@ function javaMainClasses(files) {
   const found = [];
   for (const file of files) {
     if (!file.path.endsWith('.java') || !/\bstatic\s+void\s+main\s*\(/.test(file.content)) continue;
-    const pkg = /^\s*package\s+([\w.]+)\s*;/m.exec(file.content.replace(/\/\*[\s\S]*?\*\//g, ''))?.[1];
+    const pkg = /^\s*package\s+([\p{L}\p{N}_$.]+)\s*;/mu.exec(file.content.replace(/\/\*[\s\S]*?\*\//g, ''))?.[1];
     const simple = path.posix.basename(file.path, '.java');
     found.push(pkg ? `${pkg}.${simple}` : simple);
   }
