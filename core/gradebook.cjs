@@ -133,7 +133,7 @@ class Gradebook {
     const lessons = session.workspace.lessons.map(lesson => ({ id: lesson.id, title: lesson.title, problems: lesson.problems.map(problem => {
       const record = results.get(problem.id), progress = session.progress?.[problem.id];
       return { id: problem.id, title: problem.title, type: problem.type, points: problem.points,
-        files: problemFiles(problem).map(file => ({ id: file.id, path: file.path, starter: file.content, content: session.codes[file.id] ?? null, readOnly: !!file.readOnly })),
+        files: require('./learning.cjs').sources(session, problem).map(file => ({ id: file.id, path: file.path, starter: problemFiles(problem).find(f => f.id === file.id)?.content ?? '', content: file.content, readOnly: !!file.readOnly })),
         project: session.projects?.[problem.id] ? session.projects[problem.id].files.map(f => ({ path: f.path, content: f.content })) : null,
         result: record ? { state: record.state || null, score: record.score, maxScore: record.maxScore ?? problem.points, error: record.error || null,
           details: (record.result?.details || []).map(d => ({ name: d.label || d.name || d.title || d.id || '', passed: !!d.passed, message: d.message || d.error || '' })) } : null,
@@ -247,7 +247,7 @@ class Gradebook {
     else if ([before.runtime, after.runtime].some(runtime => environments(runtime).some(r => !(r.javaVersion || r.version) || (r.javaVersion || r.version) === 'unknown'
       || typeof r.isolated !== 'boolean' || !r.platform))) notice = '실행 환경 기록이 부족해 점수를 직접 비교할 수 없습니다.';
     else if (environment(before.runtime) !== environment(after.runtime)) notice = '실행 환경이 다릅니다. 같은 환경으로 재채점한 뒤 점수를 비교하세요.';
-    const fileMap = submission => new Map(submission.session.workspace.lessons.flatMap(l => l.problems.flatMap(p => problemFiles(p).map(file => [file.id, file.path]))));
+    const fileMap = submission => new Map(submission.session.workspace.lessons.flatMap(l => l.problems.flatMap(p => require('./learning.cjs').sources(submission.session, p).map(file => [file.id, file.path]))));
     const oldPaths = fileMap(first), newPaths = fileMap(second);
     const ids = new Set([...Object.keys(first.session.codes), ...Object.keys(second.session.codes)]);
     return { before, after, scoreChange: { delta: notice ? null : Math.round((after.score - before.score) * 100) / 100, notice },
@@ -291,10 +291,14 @@ async function verifySubmission(submission, authority, { toolchains = {}, signal
   const environmentCache=new Map();
   for (const lesson of authority.lessons) for (const problem of lesson.problems) {
     const policy = resolveSettings(authority, lesson, problem), files = [];
-    let error, edits = {};
-    try { edits = require('./learning.cjs').validateSourceEdits(problem, submission.session.sourceEdits?.[problem.id] ?? {}); }
+    let error, edits = {}, added = { files: [], folders: [] };
+    try {
+      const learning = require('./learning.cjs');
+      edits = learning.validateSourceEdits(problem, submission.session.sourceEdits?.[problem.id] ?? {});
+      added = learning.validateStudentProject(problem, submission.session.studentProject?.[problem.id] ?? {}, edits);
+    }
     catch (e) { error = e.message; }
-    for (const file of problemFiles(problem)) {
+    for (const file of [...problemFiles(problem), ...added.files]) {
       const content = submission.session.codes[file.id];
       if (typeof content !== 'string' || (file.readOnly && content !== file.content)) { error = '제출 소스 누락 또는 읽기 전용 파일 변경'; break; }
       if (Object.hasOwn(edits, file.id) && edits[file.id] === null) continue;
@@ -310,7 +314,7 @@ async function verifySubmission(submission, authority, { toolchains = {}, signal
     // A problem the student never touched (starter code unchanged, no checks, no project) scores 0
     // without running anything, so a partly finished submission still gets an official score.
     const untouched = problemFiles(problem).every(file => { const content = submission.session.codes[file.id]; return content === undefined || content === file.content; })
-      && !submission.session.progress?.[problem.id]?.attempts?.length && !snapshot && !Object.keys(edits).length && !error;
+      && !submission.session.progress?.[problem.id]?.attempts?.length && !snapshot && !Object.keys(edits).length && !added.files.length && !added.folders.length && !error;
     if (untouched && (isQuiz(problem) || problem.assessmentMode !== 'assessment')) { record.score = 0; record.state = 'unattempted'; verification.problems.push(record); continue; }
     if (isQuiz(problem) && !error) {
       // Objective / fill-in / short answer: graded against the teacher's plaintext answers, no runtime.
