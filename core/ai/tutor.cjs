@@ -30,8 +30,10 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
 
   onProgress('질문을 살펴보고 있습니다…');
   item = guard.withTutorSelection(item);
+  history = guard.tutorHistory(history);
   const context = guard.tutorContext(item);
-  const canFocus = !isQuiz(item.problem) && !!item.files?.length;
+  const visibleFiles = guard.tutorFiles(item.files, item.activeFile, item.codeSelection?.file);
+  const canFocus = !isQuiz(item.problem) && !!visibleFiles.length;
   const requested = new Set(parseToolMentions(question));
   const explicit = requested.size > 0;
   if (explicit && !canFocus) return warning(guard.CODE_ACTION_NOTICE);
@@ -126,12 +128,12 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
     }
     const proposals = key => canFocus && Array.isArray(result.json?.[key]) ? result.json[key].slice(0, 8) : [];
     const highlights = proposals('highlights').flatMap(proposal => {
-      const focus = guard.codeFocus(proposal, item.files, true);
+      const focus = guard.codeFocus(proposal, visibleFiles, true);
       if (!focus) return [];
       const note = typeof proposal.note === 'string' ? proposal.note.trim() : '';
       return [note && note.length <= 500 ? { ...focus, note } : focus];
     }).filter(focus => allowedTools.includes(focus.note ? 'note' : 'highlight') && skills.has(STUDENT[focus.note ? 'note' : 'highlight']));
-    const comments = (!allowedTools.includes('comment') || !skills.has(STUDENT.comment) ? [] : proposals('comments')).map(proposal => guard.codeComment(proposal?.text, guard.codeFocus(proposal?.location, item.files), item)).filter(Boolean);
+    const comments = (!allowedTools.includes('comment') || !skills.has(STUDENT.comment) ? [] : proposals('comments')).map(proposal => guard.codeComment(proposal?.text, guard.codeFocus(proposal?.location, visibleFiles), item)).filter(Boolean);
     const missingNote = wantsNote && (!highlights.some(focus => focus.note) ||
       (wantsNotePerHighlight && highlights.some(focus => !focus.note)));
     const missingTool = explicit && (
