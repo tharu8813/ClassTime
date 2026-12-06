@@ -3,7 +3,6 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { readZip } = require('../db/xlsx.cjs');
-const { writeAtomic } = require('../atomic-file.cjs');
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 const VERSION = /^\d+(?:\.\d+){1,3}(?:-[A-Za-z0-9.-]+)?$/;
@@ -15,6 +14,8 @@ function frameworkRank(value) {
   return m ? Number(m[1]) * 100 + Number(m[2]) * 10 + Number(m[3] || 0) : null;
 }
 function lockedPackages(lockText, framework, declared) {
+  if (typeof lockText !== 'string' || lockText.length > 150_000 || !Array.isArray(declared) || declared.length < 1 || declared.length > 30 || !['v4.7.2','v4.8','v4.8.1'].includes(framework)) fail('패키지 설정 형식 오류');
+  if (declared.some(pkg => !ID.test(pkg?.id || '') || !VERSION.test(pkg?.version || ''))) fail('패키지 ID 또는 버전 오류');
   let lock;
   try { lock = JSON.parse(lockText); } catch { fail('교사의 packages.lock.json 형식 오류'); }
   const target = '.NETFramework,Version=' + framework;
@@ -115,9 +116,9 @@ async function resolveLockedNuget({ lockText, framework, declared, packageRoots,
 }
 
 // Explicitly selected folders only. No recursive traversal, download or restore scripts.
-async function prepareOfflineCache({ lockText, framework, declared, sourceRoot, env = process.env }) {
+async function prepareOfflineCache({ lockText, framework, declared, sourceRoot, destinationRoot, env = process.env }) {
   const entries = lockedPackages(lockText, framework, declared);
-  const root = offlineCache(env);
+  const root = destinationRoot || offlineCache(env);
   if (!root) fail('사용자 캐시 경로를 확인할 수 없습니다.');
   // Validate the complete dependency graph before writing any new archive.
   const verified = [];
@@ -138,7 +139,21 @@ async function prepareOfflineCache({ lockText, framework, declared, sourceRoot, 
   }
   for (const { entry, bytes } of verified) {
     const id = entry.id.toLowerCase(), version = entry.resolved.toLowerCase();
-    await writeAtomic(path.join(root, id, version, id + '.' + version + '.nupkg'), bytes);
+    const target = path.join(root, id, version, id + '.' + version + '.nupkg');
+    // Never overwrite another archive, including an archive in a teacher's export folder.
+    try {
+      const previous = await fs.stat(target);
+      if (!previous.isFile() || previous.size !== bytes.length || sha('sha512', await fs.readFile(target), 'base64') !== entry.contentHash) fail('대상 폴더에 다른 패키지가 있습니다: ' + entry.id);
+      continue;
+    } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    // Exclusive creation; a concurrent writer cannot replace an existing archive.
+    try { await fs.writeFile(target, bytes, { flag: 'wx' }); }
+    catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      const previous = await fs.stat(target);
+      if (!previous.isFile() || previous.size !== bytes.length || sha('sha512', await fs.readFile(target), 'base64') !== entry.contentHash) fail('동시 패키지 준비 충돌: ' + entry.id);
+    }
   }
   return { packages: verified.map(({ entry }) => ({ id: entry.id, version: entry.resolved })), bytes: total };
 }
