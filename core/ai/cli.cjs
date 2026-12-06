@@ -67,15 +67,32 @@ function unexpectedToolEvent(provider, event) {
   return false;
 }
 
-function stopChild(child, platform) {
+// Best-effort tree termination; not a security sandbox. The POSIX group is
+// created only for the real spawned child, never for injected test processes.
+function stopChild(child, platform, { processGroup = false } = {}) {
+  const direct = () => { try { child.kill('SIGKILL'); } catch { /* already exited */ } };
   if (platform === 'win32' && child.pid) {
-    const killer = spawn('taskkill.exe', ['/T', '/F', '/PID', String(child.pid)], { windowsHide: true, stdio: 'ignore' });
-    const fallback = () => { if (child.exitCode == null && child.signalCode == null) child.kill(); };
-    killer.on('error', fallback);
-    killer.on('exit', code => { if (code !== 0) fallback(); });
-    return;
+    return new Promise(resolve => {
+      let killer, timer, done = false;
+      const finish = fallback => {
+        if (done) return;
+        done = true; clearTimeout(timer);
+        if (fallback) direct();
+        resolve();
+      };
+      try {
+        const exe = path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe');
+        killer = spawn(exe, ['/T', '/F', '/PID', String(child.pid)], { windowsHide: true, stdio: 'ignore' });
+        killer.once('error', () => finish(true));
+        killer.once('exit', code => finish(code !== 0));
+        timer = setTimeout(() => { try { killer.kill(); } catch {} finish(true); }, 3000);
+      } catch { finish(true); }
+    });
   }
-  child.kill('SIGTERM');
+  if (processGroup && Number.isSafeInteger(child.pid) && child.pid > 1) {
+    try { process.kill(-child.pid, 'SIGKILL'); } catch { direct(); }
+  } else direct();
+  return Promise.resolve();
 }
 
 async function complete({ provider, model, effort, system, messages, schema = null, signal, onText = null, spawnProcess = spawn, platform = process.platform }) {
@@ -85,6 +102,8 @@ async function complete({ provider, model, effort, system, messages, schema = nu
   if (!/^[\w][\w.:/-]{0,99}$/.test(model) || !['low', 'medium', 'high'].includes(effort)) throw new Error('CLI 모델 또는 추론 설정을 확인하세요.');
   signal?.throwIfAborted();
   const workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'classtime-ai-cli-'));
+  let termination = null;
+  const processGroup = platform !== 'win32' && spawnProcess === spawn;
   try {
     signal?.throwIfAborted();
     const prompt = promptText({ system, messages, schema });
@@ -109,6 +128,21 @@ async function complete({ provider, model, effort, system, messages, schema = nu
     return await new Promise((resolve, reject) => {
       let child, timer, stdoutSize = 0, pending = '', latestText = '', settled = false, usage;
       const utf8 = new StringDecoder('utf8');
+      let closed = false;
+      const terminate = () => {
+        if (!child || termination) return;
+        // Wait briefly for close before deleting the temp directory. Descendants
+        // that escape the process group or retain inherited handles are not guaranteed to exit.
+        termination = (async () => {
+          await stopChild(child, platform, { processGroup });
+          if (closed) return;
+          await new Promise(resolve => {
+            const done = () => { clearTimeout(wait); child.removeListener('close', done); resolve(); };
+            const wait = setTimeout(done, 2000);
+            child.once('close', done);
+          });
+        })();
+      };
       const finish = (error, result) => {
         if (settled) return;
         settled = true;
@@ -130,12 +164,13 @@ async function complete({ provider, model, effort, system, messages, schema = nu
           return;
         }
         if (unexpectedToolEvent(provider, event)) {
-          stopChild(child, platform);
+          terminate();
           finish(new Error('Clio AI에서 허용하지 않는 외부 CLI 도구 동작이 감지되었습니다. 요청을 중단했습니다. 실행 기록과 PC 상태를 확인하세요.'));
           return;
         }
         if (event?.type === 'turn.completed' && event.usage) usage = event.usage;
         if (provider === 'claude-code-cli' && event?.type === 'result' && event.usage) usage = event.usage;
+        if (!event || typeof event !== 'object') return;
         const text = textFromEvent(provider, event);
         const claudeDelta = provider === 'claude-code-cli' &&
           (event.type === 'content_block_delta' || (event.type === 'stream_event' && event.event?.type === 'content_block_delta'));
@@ -145,14 +180,14 @@ async function complete({ provider, model, effort, system, messages, schema = nu
         else emit(text);
       };
       const abort = () => {
-        if (child) stopChild(child, platform);
+        terminate();
         const error = new Error('AI 요청을 취소했습니다.');
         error.name = 'AbortError';
         finish(error);
       };
       try {
         child = spawnProcess(command.binary, args, {
-            cwd: workDir, env: cliEnvironment(), shell: platform === 'win32', windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']
+            cwd: workDir, env: cliEnvironment(), shell: platform === 'win32', detached: processGroup, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']
         });
       } catch (error) {
         finish(error);
@@ -160,14 +195,14 @@ async function complete({ provider, model, effort, system, messages, schema = nu
       }
       signal?.addEventListener('abort', abort, { once: true });
       timer = setTimeout(() => {
-        stopChild(child, platform);
+        terminate();
         finish(new Error(`${command.label} 응답 시간이 초과되었습니다.`));
       }, 10 * 60 * 1000);
       child.stdout.on('data', chunk => {
         if (settled || signal?.aborted) return;
         stdoutSize += chunk.length;
         if (stdoutSize > MAX_OUTPUT) {
-          stopChild(child, platform);
+          terminate();
           finish(new Error(`${command.label} 응답이 너무 큽니다.`));
           return;
         }
@@ -180,6 +215,7 @@ async function complete({ provider, model, effort, system, messages, schema = nu
       child.stderr.on('data', () => {});
       child.on('error', error => finish(error));
       child.on('close', (code, exitSignal) => {
+        closed = true;
         if (settled || signal?.aborted) return;
         pending += utf8.end();
         if (pending) consume(pending);
@@ -200,13 +236,14 @@ async function complete({ provider, model, effort, system, messages, schema = nu
         }
       });
       child.stdin.on('error', error => {
-        if (error.code !== 'EPIPE' && !settled) { stopChild(child, platform); finish(error); }
+        if (error.code !== 'EPIPE' && !settled) { terminate(); finish(error); }
       });
       if (signal?.aborted) { abort(); return; }
       child.stdin.end(prompt);
     });
   } finally {
-    await fs.rm(workDir, { recursive: true, force: true });
+    if (termination) await termination;
+    await fs.rm(workDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   }
 }
 
