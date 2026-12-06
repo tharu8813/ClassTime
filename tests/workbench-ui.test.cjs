@@ -963,3 +963,35 @@ test('compact focus hides only unrelated lines and keeps two lines of context',a
   assert.deepEqual(compactFocusBounds(10,9,10),{first:7,last:10,hidden:[[1,6]]});
   assert.equal(compactFocusBounds(10,9,11),null);
 });
+
+test('Korean Clio typing composes jamo, compound vowels and final consonants in keyboard order',async()=>{
+  const {createTypingSequence,typingFrame,typingDuration}=await import('../src/shared/tutor-selection.mjs');
+  const han=createTypingSequence('한글');
+  assert.deepEqual(han.keys,['ㅎ','ㅏ','ㄴ','ㄱ','ㅡ','ㄹ']);
+  assert.deepEqual(han.frames,['ㅎ','하','한','한ㄱ','한그','한글']);
+  assert.deepEqual(createTypingSequence('하나').frames,['ㅎ','하','한','하나']);
+  assert.deepEqual(createTypingSequence('괜').frames,['ㄱ','고','괘','괜']);
+  assert.deepEqual(createTypingSequence('값').frames,['ㄱ','가','갑','값']);
+  assert.deepEqual(createTypingSequence('갑사').frames,['ㄱ','가','갑','값','갑사']);
+  assert.deepEqual(createTypingSequence('까').frames,['ㄲ','까']);
+  assert.deepEqual(createTypingSequence('a+b;').frames,['a','a+','a+b','a+b;']);
+  assert.equal(typingFrame(han,0),'');
+  assert.equal(typingFrame(han,han.schedule[0]),'ㅎ');
+  assert.equal(typingFrame(han,1),'한글');
+  assert.equal(typingFrame(createTypingSequence(''),1),'');
+  const mixed='// 한글 x = 2; 괜찮아요! \n😀 e\u0301';
+  const seq=createTypingSequence(mixed);
+  assert.equal(seq.frames.at(-1),mixed);
+  assert.equal(typingFrame(seq,1),mixed);
+  assert.ok(typingDuration(createTypingSequence('한글'.repeat(10)),'note')>typingDuration(createTypingSequence('ab'.repeat(10)),'note'));
+  assert.ok(typingDuration(createTypingSequence('한'.repeat(500)),'note')<=6500);
+});
+test('every modern Hangul syllable ends in its unchanged original code point',async()=>{
+  const {createTypingSequence}=await import('../src/shared/tutor-selection.mjs');
+  for(let n=0xac00;n<=0xd7a3;n++){
+    const char=String.fromCodePoint(n);
+    const sequence=createTypingSequence(char);
+    assert.equal(sequence.frames.at(-1),char);
+    assert.equal(sequence.keys.length,sequence.frames.length);
+  }
+});

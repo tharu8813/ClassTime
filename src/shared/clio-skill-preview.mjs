@@ -1,6 +1,6 @@
 import { el } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
-import { typingSchedule, typedCount } from './tutor-selection.mjs';
+import { createTypingSequence, typingFrame, typingDuration } from './tutor-selection.mjs';
 
 const source = Object.freeze(['int total = 0;', 'for (int i = 1; i <= 3; i++) {', '    total += i;', '}', 'System.out.println(total);']);
 const integerSource = Object.freeze(['int count = 2;', 'count += 3;', 'count *= 2;']);
@@ -124,8 +124,6 @@ function makeScene(tool, factories, staticOnly = false) {
   const status=el('span','clio-cursor-status','살펴볼 코드 찾는 중');
   cursor.append(svgIcon('tutorPointer'),el('span','clio-cursor-name','클리오 AI'),status);root.append(cursor);
   const ripple=el('div','clio-click-ripple clio-preview-ripple');ripple.hidden=true;root.append(ripple);
-  const letters=Array.from(def.note||def.comment||'');
-  const schedule=typingSchedule(letters);
   // Coordinates are relative to the same containing block as the cursor.
   // Measure the tip, not the cursor nameplate; use real text/caret rectangles.
   function point(element,where='start') {
@@ -136,7 +134,7 @@ function makeScene(tool, factories, staticOnly = false) {
       y:clamp(r.top-b.top-(root.clientTop||0)+r.height*.5,2,Math.max(2,b.height-4))};
   }
   const origin=()=>point(tabs,'end')||{x:28,y:12};
-  let lastPosition=null, typedLength=-1, noteLength=-1, statusText='';
+  let lastPosition=null, statusText='';
   function say(text) { if(text!==statusText){statusText=text;status.textContent=text;} }
   function place(p,opacity=1) {
     lastPosition=p;
@@ -203,14 +201,11 @@ function makeScene(tool, factories, staticOnly = false) {
     });
   }
   function typeText(text,targetElement,caret,kind){
-    const chars=Array.from(text),timing=typingSchedule(chars);
+    const sequence=createTypingSequence(text);
     const isNote=kind==='note';
-    step(isNote?1550:1650,(p,from,current,dt)=>{
-      const count=typedCount(timing,p);
-      if(count!==(isNote?noteLength:typedLength)){
-        targetElement.textContent=chars.slice(0,count).join('');
-        if(isNote)noteLength=count;else typedLength=count;
-      }
+    step(typingDuration(sequence,kind),(p,from,current,dt)=>{
+      const frame=typingFrame(sequence,p);
+      if(targetElement.textContent!==frame)targetElement.textContent=frame;
       // The target moves as characters are inserted or wrap. Ease toward
       // the measured caret continuously, using the previous rendered point.
       const to=point(caret,'start')||current;
