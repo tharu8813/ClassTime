@@ -46,4 +46,10 @@ function sanitizeStopId(value) {
   const id = record(value).runId;
   return id ? String(id) : undefined;
 }
-module.exports = { sanitizeConfig, sanitizeStart, sanitizeInput, sanitizeRunId, sanitizeStopId };
+/** @param {number} bytes @returns {CacheSize} */
+function cacheSize(bytes) { return { bytes }; }
+/** @param {{ok:boolean,output:string,diagnostics:import('./diagnostics.cjs').Diagnostic[]}} result @returns {DiagnoseResult} */
+function diagnoseResult(result) {
+  return { items: result.diagnostics.slice(0, 100), message: !result.ok && !result.diagnostics.length ? result.output.slice(0, 1000) : '' };
+}
+module.exports = { sanitizeConfig, sanitizeStart, sanitizeInput, sanitizeRunId, sanitizeStopId, cacheSize, diagnoseResult };
