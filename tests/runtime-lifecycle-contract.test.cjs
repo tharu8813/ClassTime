@@ -105,3 +105,22 @@ test('cache clear waits for active compilation and subsequent prepare rebuilds',
   await clear;
   assert.equal((await again).cached, false);
 });
+
+test('stream drain timeout removes all session listeners even without stream end', { timeout: 5000 }, async () => {
+  const events = [], done = deferred(), entered = deferred();
+  const stdin = new PassThrough(), stdout = new PassThrough(), stderr = new PassThrough();
+  const manager = createRunSessionManager({ cache: { prepare: async () => built }, emit: e => events.push(e),
+    runner: { batch() {}, spawn: async () => {
+      entered.resolve();
+      return { stdin, stdout, stderr, result: done.promise, stop: () => done.resolve({ exitCode: 124, canceled: true }) };
+    } } });
+  try {
+    const { runId } = await manager.start(request);
+    await entered.promise;
+    await until(() => events.some(e => e.type === 'started'));
+    done.resolve({ exitCode: 0 });
+    await until(() => events.some(e => e.type === 'exit'));
+    for (const stream of [stdout, stderr]) for (const name of ['data', 'end', 'close', 'error']) assert.equal(stream.listenerCount(name), 0, name);
+    assert.equal(events.filter(e => e.runId === runId && e.type === 'exit').length, 1);
+  } finally { await manager.stopAll(); stdin.destroy(); stdout.destroy(); stderr.destroy(); }
+});
