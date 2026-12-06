@@ -5,7 +5,7 @@ const { randomUUID } = require('node:crypto');
 const { traceIntegerSnippet, normalizeTutorDiagnostics, compareStudentChanges } = require('./tutor-visuals.cjs');
 const { runModel } = require('./request.cjs');
 const { isQuiz } = require('../quiz.cjs');
-const { parseToolMentions, ANNOTATION_TOOLS } = require('./tutor-tools.cjs');
+const { parseToolMentions, ANNOTATION_TOOLS, MAX_ANNOTATION_PROPOSALS } = require('./tutor-tools.cjs');
 const { createSession, parseDiscovery } = require('./skill-engine.cjs');
 const { STUDENT, studentSchema, studentProposed } = require('./tool-registry.cjs');
 const { routeMode, studentSkills, fallbackSkills } = require('./skill-router.cjs');
@@ -133,7 +133,13 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
       attempt--;
       continue;
     }
-    const proposals = key => canFocus && Array.isArray(result.json?.[key]) ? result.json[key].slice(0, 8) : [];
+    // Do not silently drop the end of an annotation group or omit requested tools.
+    if (canFocus && Array.isArray(result.json?.annotations) && result.json.annotations.length > MAX_ANNOTATION_PROPOSALS) {
+      finalNotice = guard.CODE_ACTION_NOTICE;
+      feedback = `전체 코드 표시 제안은 최대 ${MAX_ANNOTATION_PROPOSALS}개로 줄이고 각 스킬의 필수 항목을 유지하세요.`;
+      continue;
+    }
+    const proposals = key => canFocus && Array.isArray(result.json?.[key]) ? result.json[key].slice(0, key === 'annotations' ? MAX_ANNOTATION_PROPOSALS : 8) : [];
     const highlights = proposals('highlights').flatMap(proposal => {
       const focus = guard.codeFocus(proposal, visibleFiles, true);
       if (!focus) return [];

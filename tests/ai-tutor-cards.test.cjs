@@ -25,3 +25,12 @@ test('multi-hunk comparison persists deletion data separately from its navigatio
   assert.deepEqual(entries[0].items.map(x=>[x.changeType,x.before,x.after]),[['delete','old',''],['insert','','int']]);
   assert.equal(chats.tutorCardEntries([{...deletion,after:'int'}]).length,0);
 });
+
+test('full student skill list survives chat storage without truncation',()=>{
+  const {TOOL_MENTIONS}=require('../core/ai/tutor-tools.cjs');
+  const {STUDENT}=require('../core/ai/tool-registry.cjs');
+  const names=TOOL_MENTIONS.map(tool=>STUDENT[tool.id]);
+  const owner='student:00000000-0000-4000-8000-000000000001';
+  const doc=chats.upsert(chats.load(null),{owner,id:'chat-skills',workspaceId:'tutor:w:p',user:'질문',assistant:'답변',entries:[{type:'skill',names,reason:'explicit'}],now:Date.now()});
+  assert.deepEqual(chats.read(doc,owner,'chat-skills').messages[1].entries[0].names,names);
+});

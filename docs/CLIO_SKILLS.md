@@ -46,3 +46,6 @@ Comparison computes deterministic line-LCS hunks in a complete visible file (up 
 
 ### Integration hardening
 Cancelling a pending question no longer invalidates earlier chat-card callbacks. Chat switches wait for approved editor work to settle. Cursor batches settle cancelled visits and in-flight selections/comments; interrupted actions must not report success. Explicit multi-tool requests may load all ten tools subject to the existing 12,000-token skill budget and fail safely if a requested skill cannot load. No new tools or runtime execution privileges are introduced.
+
+### Final review limits
+Annotation proposals are bounded to 16 total per response and retain each skill's own count limits; oversized proposals are regenerated rather than silently truncated. Skill history preserves up to 11 loaded skill identifiers (ten student tools and the common guide). The separate generation/review and token budgets remain in force. This does not add skills or allow arbitrary execution.

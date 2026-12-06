@@ -39,4 +39,5 @@ function toolMentionQuery(text, caret) {
 }
 
 const STUDY_KINDS = Object.freeze(['hint','checklist','trace','compare']);
-module.exports = { TOOL_MENTIONS, ANNOTATION_TOOLS, STUDY_KINDS, parseToolMentions, toolMentionQuery };
+const MAX_ANNOTATION_PROPOSALS = 16; // bounded across groups, with separate per-skill limits
+module.exports = { TOOL_MENTIONS, ANNOTATION_TOOLS, STUDY_KINDS, MAX_ANNOTATION_PROPOSALS, parseToolMentions, toolMentionQuery };

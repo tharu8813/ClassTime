@@ -60,7 +60,7 @@ function tutorCardEntries(highlights) {
 function normalizeEntry(entry) {
   if (entry?.type === 'tutor-card') return normalizeTutorCard(entry);
   if (entry?.type === 'skill') {
-    const names = Array.isArray(entry.names) ? [...new Set(entry.names.filter(name => typeof name === 'string' && /^[a-z][a-z0-9-]{0,63}$/.test(name)))].slice(0, 8) : [];
+    const names = Array.isArray(entry.names) ? [...new Set(entry.names.filter(name => typeof name === 'string' && /^[a-z][a-z0-9-]{0,63}$/.test(name)))].slice(0, 11) : [];
     return names.length ? { type: 'skill', names, reason: ['model','explicit','assisted','automatic','fallback','tool-fallback'].includes(entry.reason) ? entry.reason : 'model' } : null;
   }
   if (entry?.type === 'guidance') {

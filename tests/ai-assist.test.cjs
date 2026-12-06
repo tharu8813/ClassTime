@@ -878,3 +878,15 @@ test('compare uses actual previous source and refuses a student-excluded selecti
   assert.equal(fallback.highlights,undefined);
   assert.doesNotMatch(JSON.stringify(masked.reviews),/int n = 1;/);
 });
+
+test('combined student skill groups above eight annotations remain complete and independently reviewed',async()=>{
+  const file='Main.java',item={problem:codeProblem,files:[{path:file,content:'int count = 0;'}]};
+  const annotation=(kind,note)=>({kind,file,startLine:1,endLine:1,text:'count',note});
+  const annotations=[...Array.from({length:6},(_,i)=>annotation('checklist','확인할 항목 '+(i+1))),
+    annotation('hint','먼저 초기값의 역할을 생각하세요.'),annotation('hint','변수가 사용되는 위치를 확인하세요.'),annotation('focus','변수 선언에 집중해 보세요.')];
+  const {service,reviews}=scriptedService([{json:{reply:'학습 자료를 확인해 보세요.',annotations}}]);
+  const result=await tutorAsk(service,{item,history:[],question:'@체크리스트 @힌트 @집중 확인'});
+  assert.equal(result.highlights.length,9);
+  assert.equal(result.highlights.filter(x=>x.kind==='focus').length,1);
+  assert.equal(JSON.parse(reviews[0].request.messages[0].content).candidate.highlights.length,9);
+});
