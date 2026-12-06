@@ -142,3 +142,12 @@ test('새 파일 창은 경로를 미리 보여 주고 생성 실패 후 이름�
   assert.deepEqual(attempts, ['Member.java', 'Customer.java']);
   assert.equal(body.children.length, 0);
 });
+
+test('교사 프로젝트 파일 권한은 수정·삭제·이름 변경을 독립적으로 표시하며 GUI 및 외부 IDE 구조를 보호한다', async () => {
+  const { projectFilePermissions } = await import('../src/shared/project-tree.mjs');
+  const rights = (file, locked = false) => projectFilePermissions(file, locked).map(({ key, checked, disabled }) => [key, checked, disabled]);
+  assert.deepEqual(rights({}), [['edit', true, false], ['allowStudentDelete', false, false], ['allowStudentRename', false, false]]);
+  assert.deepEqual(rights({ readOnly: true, allowStudentDelete: true, allowStudentRename: true }), [['edit', false, false], ['allowStudentDelete', true, false], ['allowStudentRename', true, false]]);
+  assert.deepEqual(rights({ guiForm: { controls: [] } }), [['edit', true, false], ['allowStudentDelete', false, true], ['allowStudentRename', false, true]]);
+  assert.deepEqual(rights({ allowStudentDelete: true, allowStudentRename: true }, true), [['edit', true, false], ['allowStudentDelete', false, true], ['allowStudentRename', false, true]]);
+});
