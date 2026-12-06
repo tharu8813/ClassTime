@@ -610,3 +610,72 @@ test('phase 6: CLI failure events and broken stream callbacks reject without ret
   await assert.rejects(callback.result, /CLI 응답을 처리할 수 없습니다/);
   assert.equal(callback.killed(), true);
 });
+
+test('phase 6: optional cost ledger reserves estimated spend and accounts for higher reported usage', () => {
+  const { createCostLedger, normalizeCostPolicy } = require('../core/ai/cost-policy.cjs');
+  const target = { provider: 'openai', model: 'test-model' };
+  const policy = normalizeCostPolicy({ sessionBudgetMicros: 100,
+    rates: [{ ...target, inputMicrosPerMillion: 1000000, outputMicrosPerMillion: 2000000 }] });
+  const ledger = createCostLedger();
+  const settle = ledger.reserve(policy, target, { system: 'abcd', maxTokens: 10 });
+  assert.equal(ledger.summary().accountedMicros, 21);
+  settle({ model: target.model, usage: { source: 'provider-reported', inputTokens: 10, outputTokens: 30 } });
+  assert.equal(ledger.summary().accountedMicros, 70);
+  settle({ usage: { source: 'provider-reported', inputTokens: 100, outputTokens: 100 } });
+  assert.equal(ledger.summary().accountedMicros, 70);
+  assert.throws(() => ledger.reserve(policy, target, { system: 'abcd', maxTokens: 15 }), { code: 'AI_COST_LIMIT' });
+  assert.throws(() => ledger.reserve(policy, { ...target, model: 'unknown' }, { maxTokens: 1 }), { code: 'AI_COST_LIMIT' });
+  assert.equal(ledger.summary().requests, 1);
+});
+
+test('phase 6: cost reservations survive missing usage, concurrent calls and changed model names', () => {
+  const { createCostLedger, normalizeCostPolicy } = require('../core/ai/cost-policy.cjs');
+  const target = { provider: 'anthropic', model: 'test-model' };
+  const rate = { ...target, inputMicrosPerMillion: 1000000, outputMicrosPerMillion: 1000000 };
+  const policy = { sessionBudgetMicros: 600, rates: [rate] };
+  const ledger = createCostLedger();
+  const first = ledger.reserve(policy, target, { maxTokens: 1 });
+  const second = ledger.reserve(policy, target, { maxTokens: 1 });
+  assert.equal(ledger.summary().accountedMicros, 512);
+  assert.throws(() => ledger.reserve(policy, target, { maxTokens: 1 }), { code: 'AI_COST_LIMIT' });
+  first(undefined);
+  assert.equal(ledger.summary().accountedMicros, 512);
+  second({ model: 'unknown-version' });
+  assert.equal(ledger.summary().unknown, true);
+  assert.throws(() => ledger.reserve(policy, target, { maxTokens: 1 }), { code: 'AI_COST_LIMIT' });
+  assert.throws(() => normalizeCostPolicy({ ...policy, rates: [rate, rate] }), { code: 'AI_COST_LIMIT' });
+  assert.throws(() => normalizeCostPolicy({ ...policy, rates: [{ ...rate, provider: 'codex-cli' }] }), { code: 'AI_COST_LIMIT' });
+  assert.throws(() => normalizeCostPolicy({ ...policy, rates: [{ ...rate, outputMicrosPerMillion: -1 }] }), { code: 'AI_COST_LIMIT' });
+});
+
+test('phase 6: shared AI service enforces the opt-in policy for the active owner and retains reservations on failure', async t => {
+  const fs = require('node:fs/promises'), os = require('node:os'), path = require('node:path');
+  const { createAiService } = require('../electron/ai-ipc.cjs');
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'clio-cost-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  let who = 'student:11111111-1111-4111-8111-111111111111';
+  let calls = 0;
+  const service = createAiService({ userData: dir, role: 'student', owner: () => who,
+    listModels: async () => ['test-model'], complete: async () => { calls++; throw new Error('network'); } });
+  await service.login({ provider: 'openai', apiKey: 'example-secret-for-cost-test' });
+  const policy = { sessionBudgetMicros: 25, rates: [{ provider: 'openai', model: 'test-model',
+    inputMicrosPerMillion: 1000000, outputMicrosPerMillion: 2000000 }] };
+  await service.setPreferences({ costPolicy: policy });
+  const target = service.resolve({ provider: 'openai', model: 'test-model' });
+  await assert.rejects(service.run(target, { system: 'abcd', messages: [], maxTokens: 10 }), /network/);
+  assert.equal(service.status().costUsage.accountedMicros, 21);
+  await assert.rejects(service.run(target, { system: 'abcd', messages: [], maxTokens: 10 }), { code: 'AI_COST_LIMIT' });
+  assert.equal(calls, 1);
+  await assert.rejects(service.setPreferences({ costPolicy: { sessionBudgetMicros: -1, rates: [] } }), { code: 'AI_COST_LIMIT' });
+  assert.deepEqual(service.status().preferences.costPolicy, policy);
+  who = 'student:22222222-2222-4222-8222-222222222222';
+  assert.equal(service.status().costUsage.accountedMicros, 0);
+  assert.equal(service.status().preferences.costPolicy, undefined);
+  who = target.owner;
+  assert.equal(service.status().costUsage.accountedMicros, 21);
+  await service.setPreferences({ effort: 'medium' });
+  assert.deepEqual(service.status().preferences.costPolicy, policy);
+  await service.setPreferences({ costPolicy: null });
+  assert.equal(service.status().preferences.costPolicy, undefined);
+  assert.equal(service.status().costUsage.accountedMicros, 21);
+});
