@@ -5,6 +5,10 @@
 const TYPES = Object.freeze(['build-start','build-output','diagnostics','started','stdout','stderr','exit']);
 /** @param {unknown} value @returns {value is Record<string,unknown>} */
 function record(value) { return value !== null && typeof value === 'object' && !Array.isArray(value); }
+/** @param {unknown} value @returns {value is {runId:string}} */
+export function isRunStarted(value) {
+  return record(value) && typeof value.runId === 'string' && value.runId.length > 0;
+}
 /** @param {unknown} value @returns {value is RunEvent} */
 export function isRunEvent(value) {
   if (!record(value) || typeof value.runId !== 'string' || !value.runId || typeof value.seq !== 'number' ||
