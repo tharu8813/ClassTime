@@ -139,3 +139,56 @@ test('성적 관리는 대시보드·학생 관리·제출 기록·통계 화면
   data.records = []; const empty = new Element('main'); await renderGradebook(empty, monaco);
   assert.ok(empty.text().includes('가져온 제출이 없습니다.'));
 });
+
+// A reproducible renderer-only large-class check. Timings are observations,
+// never wall-clock assertions; real Electron and SQLite/IPC are separate measurements.
+test('Phase 7: 대규모 데이터 지연 렌더링, 학생 ID 필터, 부분 실패 결과', async t => {
+  const previous = { window: global.window, document: global.document, localStorage: global.localStorage };
+  t.after(() => Object.assign(global, previous));
+  const problems = Array.from({ length: 20 }, (_, i) => ({ id: 'p' + i, title: '문제 ' + i, points: 10 }));
+  const students = Array.from({ length: 1000 }, (_, i) => ({ id: 's' + i, name: i < 2 ? '동명이인' : '학생 ' + i, grade: '2', className: String(1 + i % 10), number: String(i + 1), status: 'approved' }));
+  const records = Array.from({ length: 5000 }, (_, i) => {
+    const { id: studentId, name, grade, className, number } = students[i % students.length];
+    return { id: 'r' + i, sequence: 5000 - i, studentId, profile: { name, grade, className, number }, scoreEligible: true, official: i < students.length, signature: 'signed', status: 'verified', score: i % 101, receivedAt: '2026-12-06T12:00:00Z',
+      summary: { total: 20, attempted: 20, correct: 19, wrong: 1, unattempted: 0, maxScore: 200 }, criteria: { mode: 'distributed', version: 1 },
+      problems: problems.map(p => ({ problemId: p.id, state: 'correct', score: 10, maxScore: 10, error: null })) };
+  });
+  const data = { workspace: { id: 'large-class', revision: 1, title: '수업', lessons: [{ id: 'l', title: '수업', problems }] }, students, records };
+  const requests = [];
+  global.window = { classTime: { invoke: async (channel, payload) => {
+    requests.push({ channel, payload });
+    if (channel === 'teacher:gradebook') return data;
+    if (channel === 'window:confirm') return true;
+    if (channel === 'teacher:import-results') return [{ id: 'new', verificationStatus: 'verified' }, { id: 'r0', duplicate: true }, { filename: 'bad.classresult', error: '손상' }, { id: 'r1', verificationStatus: 'pending-verification', verificationError: '환경' }];
+    if (channel === 'teacher:regrade-batch') return { results: payload.ids.map((id, i) => i === 0 ? { id, status: 'verified' } : i === 1 ? { id, status: 'unavailable' } : { id, error: '실패' }), remaining: 0 };
+    throw Error(channel);
+  } } };
+  const host = new Element('main'); global.document = { createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag), getElementById: () => host, body: host }; global.localStorage = { getItem: () => null };
+  const { renderGradebook, disposeGradebook } = await import('../src/teacher-gradebook.mjs'); t.after(disposeGradebook);
+  const controller = { show() {} }, ide = { settings: { activeView: 'dashboard' }, showView: id => controller.show(id) };
+  const start = performance.now();
+  await renderGradebook(host, {}, { ide, controller });
+  const initialMs = performance.now() - start;
+  const cards = () => host.all(n => n.tag === 'article' && n.children.some(c => c.className === 'result-summary'));
+  const initialNodes = host.all(() => true).length;
+  assert.equal(cards().length, 0, 'dashboard does not mount hidden submission cards');
+  assert.equal(requests.filter(r => r.channel === 'teacher:gradebook').length, 1);
+  const tabStart = performance.now(); controller.show('submissions'); const tabMs = performance.now() - tabStart;
+  assert.equal(cards().length, 50);
+  const search = host.find(n => n.attributes['aria-label'] === '제출 검색');
+  const searchStart = performance.now();
+  for (const q of ['학생 1','학생 12','학생','없는 학생','']) { search.value = q; search.dispatchEvent(new Event('input')); }
+  const searchMs = performance.now() - searchStart;
+  t.diagnostic(JSON.stringify({ students: students.length, records: records.length, problems: problems.length, jsonUtf8Bytes: Buffer.byteLength(JSON.stringify(data), 'utf8'), initialMs, tabMs, searchMs, initialNodes, method: 'mock DOM and mocked IPC, not Electron' }));
+  const click = async node => { node.dispatchEvent(new Event('click')); await new Promise(resolve => setImmediate(resolve)); };
+  controller.show('students');
+  await click(host.find(n => n.textContent === '제출 보기'));
+  assert.equal(cards().length, 5, 'only first student ID, not the other student with identical name');
+  assert.ok(host.text().includes('선택 학생: 2학년 1반 1번 동명이인'));
+  await click(host.find(n => n.textContent === '검색 결과 전체 선택'));
+  await click(host.find(n => n.textContent === '선택 제출 일괄 재채점'));
+  assert.ok(host.text().includes('검증 완료 1건 · 검증 미완료 1건 · 요청 실패 3건 · 결과 미확인 0건'));
+  assert.ok(host.text().includes('선택 4건'));
+  await click(host.find(n => n.textContent === '제출 파일 가져오기 · 자동 채점'));
+  assert.ok(host.text().includes('등록 2건 · 중복(기존 기록 유지) 1건 · 검증 완료 1건 · 검증 미완료 1건 · 등록 실패 1건'));
+});

@@ -29,6 +29,7 @@ export function gradebookImportReport(entries) {
   return result;
 }
 export function operationSummary(report) {
+  if (report.unknown) return '가져오기 결과 미확인 · 새로 고쳐 등록 여부를 확인하세요.';
   if (report.kind === 'import') return `등록 ${report.added}건 · 중복(기존 기록 유지) ${report.duplicate}건 · 검증 완료 ${report.verified}건 · 검증 미완료 ${report.pending}건 · 등록 실패 ${report.failed}건`;
   return `검증 완료 ${report.verified}건 · 검증 미완료 ${report.unavailable}건 · 요청 실패 ${report.failed}건 · 결과 미확인 ${report.remaining}건`;
 }

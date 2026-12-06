@@ -47,7 +47,7 @@ export function renderStudentCheck(host, { result, tests = [], language = 'java'
     bar.append(segment);
     summary.append(counts, bar);
   }
-  if (result.infrastructure && !practice) summary.append(el('p', 'student-check-note', '채점 환경 문제로 정답 여부를 판단하지 못했습니다. 확인 횟수가 복구됩니다.'));
+  if (result.infrastructure && !practice) summary.append(el('p', 'student-check-note', result.requiredControls ? '필수 폼·컨트롤을 확인한 뒤 다시 시도하세요. 확인 횟수가 복구됩니다.' : '채점 환경 문제로 정답 여부를 판단하지 못했습니다. 확인 횟수가 복구됩니다.'));
   if (practice) summary.append(el('p', 'student-check-note', '연습 확인 · 제출용 점수와 진도는 그대로입니다.'));
   if (result.quiz) summary.append(el('p', 'student-check-note', '맞힌 항목: ' + result.quiz.correct + ' / ' + result.quiz.total));
   if (result.error) summary.append(field('확인 오류', result.error, 'error'));
