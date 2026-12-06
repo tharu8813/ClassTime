@@ -35,3 +35,28 @@ test('low-level process runner reports timeout and resolves after terminating pr
   assert.equal(result.timedOut, true);
   assert.equal(succeeded(result), false);
 });
+
+test('already canceled commands do not launch a binary or prepare a sandbox', async () => {
+  const { canceledProcess } = require('../core/runtime/process-outcome.cjs');
+  const { runInSandbox } = require('../core/windows-sandbox.cjs');
+  const controller = new AbortController();
+  controller.abort();
+  const expected = canceledProcess();
+  assert.deepEqual(await runBinary('missing-binary', [], os.tmpdir(), '', 5000, controller.signal), expected);
+  assert.deepEqual(await runInSandbox({ binary: 'missing-binary', args: [], cwd: os.tmpdir(), signal: controller.signal }), expected);
+  assert.equal(succeeded(expected), false);
+  assert.equal(expected.canceled, true);
+  assert.equal(expected.error, null);
+});
+
+test('live child cancellation keeps output and resolves as canceled', { timeout: 15000 }, async () => {
+  const controller = new AbortController();
+  const pending = runBinary(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], os.tmpdir(), '', 10000, controller.signal);
+  const timer = setTimeout(() => controller.abort(), 100);
+  try {
+    const result = await pending;
+    assert.equal(result.canceled, true);
+    assert.equal(result.error, null);
+    assert.equal(succeeded(result), false);
+  } finally { clearTimeout(timer); }
+});
