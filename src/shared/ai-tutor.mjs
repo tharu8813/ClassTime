@@ -2,8 +2,8 @@ import { bindContextMenu, menuAction, buttonMenuAction, buttonMenuActions, copyM
 import { api, el, iconButton, showError } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 import { createAiModelPicker } from './ai-model-picker.mjs';
-import { createAiComposer, createAiComposerControls, createAiContextMeter, isAiComposition, insertAiMention, aiConnectionLabel, createAiFailure } from './ai-composer.mjs';
-import { createAiActivity, createAiDraft, createAiScrollFollower, paintStableMarkdown, createAiSkillView, createAiProblemDrafts } from './ai-response.mjs';
+import { createAiComposer, createAiComposerControls, createAiContextMeter, isAiComposition, insertAiMention, aiConnectionLabel, createAiFailure, createAiInputHint } from './ai-composer.mjs';
+import { createAiActivity, createAiDraft, createAiScrollFollower, paintStableMarkdown, createAiSkillView, createAiProblemDrafts, createAiHistoryPopup } from './ai-response.mjs';
 import { toolMentionQuery } from '../../core/ai/tutor-tools.cjs';
 import { renderMarkdown } from './markdown.mjs';
 import { openAppSettings } from './app-settings.mjs';
@@ -271,8 +271,9 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     ariaLabel: 'Clio 참고 분량'
   });
   const { element: contextMeter, fill: contextFill, label: contextLabel } = contextGauge;
+  const inputHint = createAiInputHint(question, 'aia-student-input-hint');
   const composer = createAiComposer({
-    input: inputRow, status: error, controls, contextMeter
+    input: inputRow, status: error, controls, contextMeter, inputHint: inputHint.element
   });
   panel.append(header, problemContext, connect, logWrap, composer, sessionsPop, consent);
 
@@ -550,6 +551,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
       ? `${aiConnectionLabel(provider, status, modelPicker.choice.model)}. 모델 선택 또는 AI 설정을 확인하세요.`
       : 'AI 연결 상태를 확인하고 있습니다…';
     if (busy || preparing || switchingChat || !context?.codeTools) closeTools();
+    if (busy || preparing || switchingChat) closeSessions();
     sessionsButton.disabled = newChatButton.disabled = busy || preparing || switchingChat;
     connect.hidden = !!connected;
     send.classList.toggle('is-stop', busy || preparing);
@@ -561,10 +563,11 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     }
     send.setAttribute('aria-label', stopping ? '응답 중지 중' : preparing ? '저장 중, 전송 취소' : busy ? '응답 중지' : '보내기');
     send.title = stopping ? '응답 중지 중' : preparing ? '저장 중인 질문 취소' : busy ? '응답 중지' : '보내기';
-    modelPicker.setDisabled(busy || preparing || !status);
+    modelPicker.setDisabled(busy || preparing || switchingChat || !status);
   }
 
   function paintContext(info, draft = '') {
+    inputHint.paint();
     if (info && Number.isFinite(info.used) && Number.isFinite(info.budget) && info.budget > 0) {
       contextUsage = { used: Math.max(0, info.used), budget: info.budget };
     }
@@ -732,36 +735,16 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     });
   }
 
-  function closeSessions() {
-    sessionsPop.hidden = true;
-    sessionsButton.setAttribute('aria-expanded', 'false');
-  }
-
-  function sessionWhen(updatedAt) {
-    const days = Math.floor((Date.now() - updatedAt) / 86400000);
-    if (days <= 0) return '오늘';
-    if (days === 1) return '어제';
-    return `${days}일 전`;
-  }
-
+  const historyPopup = createAiHistoryPopup({
+    element: sessionsPop, trigger: sessionsButton,
+    load: () => api.invoke('ai:tutor-sessions'),
+    isCurrent: () => visible && !!context?.allowed && !busy && !preparing && !switchingChat,
+    onPick: openSession, onError: showError
+  });
+  function closeSessions(options) { historyPopup.close(options); }
   async function toggleSessions() {
-    if (!sessionsPop.hidden) { closeSessions(); return; }
-    modelPicker.close();
-    const version = generation;
-    const sessions = await api.invoke('ai:tutor-sessions');
-    if (!visible || version !== generation || busy || switchingChat) return;
-    sessionsPop.replaceChildren();
-    if (!sessions.length) sessionsPop.append(el('p', 'aia-sessions-note', '저장된 대화가 없습니다.'));
-    for (const session of sessions) {
-      const button = el('button', `aia-session${session.active ? ' is-active' : ''}`);
-      button.type = 'button';
-      button.append(el('span', 'aia-session-title', session.title), el('span', 'aia-session-when', sessionWhen(session.updatedAt)));
-      button.addEventListener('click', () => openSession(session.id).catch(showError));
-      sessionsPop.append(button);
-    }
-    sessionsPop.append(el('p', 'aia-sessions-note', '대화는 7일 동안 이 PC에 저장됩니다.'));
-    sessionsPop.hidden = false;
-    sessionsButton.setAttribute('aria-expanded', 'true');
+    modelPicker.close(); closeTools();
+    await historyPopup.toggle();
   }
 
   async function openSession(id) {
@@ -778,9 +761,8 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
       if (!data.messages?.length) log.append(empty());
       scroll(true);
       paintContext(data.context);
-      question.focus({ preventScroll: true });
     } finally {
-      if (version === generation) { switchingChat = false; updateSend(); }
+      if (version === generation) { switchingChat = false; updateSend(); if (visible) question.focus({ preventScroll: true }); }
     }
   }
 
@@ -794,15 +776,13 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
       if (version !== generation || !visible) return;
       closeSessions();
       log.replaceChildren();
-      question.value = '';
       log.append(empty());
       scroll(true);
       paintContext(result.context);
-      question.focus({ preventScroll: true });
     } catch (cause) {
       if (version === generation) error.textContent = strip(cause.message);
     } finally {
-      if (version === generation) { switchingChat = false; updateSend(); }
+      if (version === generation) { switchingChat = false; updateSend(); if (visible) question.focus({ preventScroll: true }); }
     }
   }
 
@@ -964,6 +944,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     const hadContext = !!context;
     const restored = problemDrafts.switch(context, next, preparing ? pendingText : question.value);
     context = next;
+    closeSessions();
     stopping = false;
     question.value = restored;
     switchingChat = false;

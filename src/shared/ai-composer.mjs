@@ -7,11 +7,12 @@ export function createAiComposerControls({ leading = [], modelPicker }) {
 }
 
 export function createAiComposer({
-  className = '', beforeInput = [], input, status = null, controls, contextMeter
+  className = '', beforeInput = [], input, status = null, controls, contextMeter, inputHint
 }) {
   const classes = ['aia-composer', className].filter(Boolean).join(' ');
   const composer = el('footer', classes);
   composer.append(...beforeInput, input);
+  if (inputHint) composer.append(inputHint);
   if (status) composer.append(status);
   if (controls) composer.append(controls);
   if (contextMeter) {
@@ -93,4 +94,22 @@ export function createAiFailure(message) {
   node.append(el('strong', '', info.title));
   if (info.detail) node.append(el('p', '', info.detail));
   return node;
+}
+
+// Keyboard guidance and a character count near the input limit.
+export function createAiInputHint(input, id) {
+  const element = el('div', 'aia-input-hint');
+  element.id = id;
+  const hint = el('span', '', 'Enter 보내기 · Shift+Enter 줄바꿈');
+  const count = el('span', 'aia-input-count');
+  element.append(hint, count);
+  input.setAttribute('aria-describedby', id);
+  function paint() {
+    const length = (input.value || '').length, max = input.maxLength;
+    count.hidden = !(max > 0 && length >= max * 0.8);
+    count.textContent = max > 0 ? `${length.toLocaleString()}/${max.toLocaleString()}자` : '';
+    count.classList.toggle('is-limit', max > 0 && length >= max);
+  }
+  paint();
+  return { element, paint };
 }

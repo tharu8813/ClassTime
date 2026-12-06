@@ -228,3 +228,93 @@ export function createAiProblemDrafts(limit = 20) {
     clear() { drafts.clear(); currentScope = null; }
   };
 }
+
+/** Search already-authorized metadata locally, not message bodies. */
+export function filterAiSessions(sessions, query = '') {
+  const needle = query.trim().toLocaleLowerCase();
+  return sessions.filter(session => !needle || String(session.title || '').toLocaleLowerCase().includes(needle));
+}
+export function aiSessionWhen(updatedAt, now = Date.now()) {
+  const date = new Date(updatedAt), today = new Date(now);
+  if (updatedAt == null || !Number.isFinite(date.getTime()) || !Number.isFinite(today.getTime())) return '날짜 미확인';
+  const day = value => Date.UTC(value.getFullYear(), value.getMonth(), value.getDate());
+  const days = Math.round((day(today) - day(date)) / 86400000);
+  return days <= 0 ? '오늘' : days === 1 ? '어제' : `${days}일 전`;
+}
+
+/** Shared, cancellable non-modal history popup for the two Clio panels. */
+export function createAiHistoryPopup({ element, trigger, load, isCurrent, onPick, onError, legacyLabel = false }) {
+  let version = 0, sessions = [], pending = false, rows = [];
+  const search = el('input', 'aia-history-search');
+  search.type = 'search'; search.placeholder = '대화 제목 검색';
+  search.setAttribute('aria-label', '대화 제목 검색');
+  const count = el('p', 'aia-sessions-note aia-history-count');
+  count.setAttribute('role', 'status');
+  const list = el('div', 'aia-history-list');
+  const note = el('p', 'aia-sessions-note', '대화는 7일 동안 이 PC에 저장됩니다.');
+  trigger.setAttribute('aria-haspopup', 'dialog');
+  function close({ focus = false } = {}) {
+    version++; pending = false;
+    sessions = []; rows = []; search.value = ''; list.replaceChildren();
+    element.hidden = true;
+    trigger.setAttribute('aria-expanded', 'false');
+    if (focus && !trigger.disabled) trigger.focus({ preventScroll: true });
+  }
+  function paint() {
+    const visible = filterAiSessions(sessions, search.value || '');
+    rows = visible.map(session => {
+      const button = el('button', `aia-session${session.active ? ' is-active' : ''}`);
+      button.type = 'button';
+      if (session.active) button.setAttribute('aria-current', 'true');
+      const title = el('span', 'aia-session-title', session.title || '제목 없는 대화');
+      title.title = title.textContent;
+      const when = legacyLabel && !session.workspaceId ? '이전 형식' : aiSessionWhen(session.updatedAt);
+      button.append(title, el('span', 'aia-session-when', session.active ? '현재 대화 · ' + when : when));
+      button.addEventListener('click', () => {
+        if (pending || element.hidden || !isCurrent()) return;
+        close(); Promise.resolve().then(() => onPick(session.id)).catch(onError);
+      });
+      return button;
+    });
+    list.replaceChildren(...rows);
+    count.textContent = `대화 ${visible.length}/${sessions.length}개`;
+    if (!rows.length) list.append(el('p', 'aia-sessions-note', sessions.length ? '검색 결과가 없습니다.' : '저장된 대화가 없습니다.'));
+  }
+  search.addEventListener('input', event => { if (!event.isComposing && !pending) paint(); });
+  search.addEventListener('compositionend', () => { if (!pending) paint(); });
+  element.addEventListener('keydown', event => {
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close({ focus: true }); return; }
+    if (!['ArrowDown', 'ArrowUp'].includes(event.key) || !rows.length) return;
+    event.preventDefault();
+    const index = rows.indexOf(document.activeElement);
+    const next = index < 0 ? (event.key === 'ArrowDown' ? 0 : rows.length - 1) : index + (event.key === 'ArrowDown' ? 1 : -1);
+    if (next < 0 || next >= rows.length) search.focus(); else rows[next].focus();
+  });
+  async function toggle() {
+    if (!element.hidden) { close({ focus: true }); return; }
+    if (!isCurrent()) return;
+    const request = ++version;
+    pending = true; sessions = []; rows = []; search.value = '';
+    search.disabled = true; count.textContent = '대화 목록을 불러오는 중…'; list.replaceChildren();
+    element.replaceChildren(search, count, list, note);
+    element.hidden = false; trigger.setAttribute('aria-expanded', 'true');
+    try {
+      const result = await load();
+      if (request !== version) return;
+      if (!isCurrent()) { close(); return; }
+      sessions = Array.isArray(result) ? result : [];
+      pending = false; search.disabled = false; paint();
+      if (document.activeElement === trigger || element.contains(document.activeElement)) search.focus({ preventScroll: true });
+    } catch (error) {
+      if (request !== version) return;
+      if (!isCurrent()) { close(); return; }
+      pending = false;
+      count.textContent = '대화 목록을 불러오지 못했습니다.';
+      const retry = el('button', 'aia-card-button', '다시 시도'); retry.type = 'button';
+      retry.addEventListener('click', () => { close(); void toggle(); });
+      list.replaceChildren(retry); onError(error);
+    }
+  }
+  return { toggle, close };
+}

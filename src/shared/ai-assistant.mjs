@@ -2,9 +2,9 @@ import { bindContextMenu, menuAction, buttonMenuAction, buttonMenuActions, copyM
 import { api, el, action, iconButton, toast } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 import { createAiModelPicker } from './ai-model-picker.mjs';
-import { createAiComposer, createAiComposerControls, createAiContextMeter, isAiComposition, insertAiMention, aiConnectionLabel, createAiFailure } from './ai-composer.mjs';
+import { createAiComposer, createAiComposerControls, createAiContextMeter, isAiComposition, insertAiMention, aiConnectionLabel, createAiFailure, createAiInputHint } from './ai-composer.mjs';
 import { mentionDeletion } from './ai-mention-input.mjs';
-import { createAiActivity, createAiDraft, paintStableStep, createAiScrollFollower, paintStableMarkdown, createAiReviewSelection, createAiSkillView } from './ai-response.mjs';
+import { createAiActivity, createAiDraft, paintStableStep, createAiScrollFollower, paintStableMarkdown, createAiReviewSelection, createAiSkillView, createAiHistoryPopup } from './ai-response.mjs';
 import { renderMarkdown } from './markdown.mjs';
 import { SECTIONS, mentionRanges, parseMentions, sectionState } from '../../core/ai/scope.cjs';
 import { BUDGET, COMPRESS_AT, estimateTokens } from '../../core/ai/context.cjs';
@@ -156,11 +156,13 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
   const scopeBar = el('div', 'aia-scope'); scopeBar.hidden = true;
   const scopePop = el('div', 'aia-scope-pop'); scopePop.hidden = true; scopePop.setAttribute('role', 'dialog'); scopePop.setAttribute('aria-label', 'AI가 보는 항목');
   const context = createAiContextMeter({
-    title: '이 대화가 모델에 전달되는 양입니다. 약 70%를 넘으면 이전 대화를 요약으로 압축합니다.'
+    title: '이 대화가 모델에 전달되는 양입니다. 약 70%를 넘으면 이전 대화를 요약으로 압축합니다.',
+    ariaLabel: '클리오 AI 참고 분량'
   });
   const { element: contextMeter, fill: contextFill, label: contextLabel } = context;
+  const inputHint = createAiInputHint(input, 'aia-teacher-input-hint');
   const composer = createAiComposer({
-    beforeInput: [scopeBar, queueRow], input: box, controls: tools, contextMeter
+    beforeInput: [scopeBar, queueRow], input: box, controls: tools, contextMeter, inputHint: inputHint.element
   });
   const askHost = el('div', 'aia-ask-host'); askHost.hidden = true;
   const paintPill = () => {
@@ -349,12 +351,14 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
   let contextBase = { used: 0, budget: BUDGET };
   jump.addEventListener('click', () => scroll(true));
   function paintContext(info) {
+    inputHint.paint();
     if (info && Number.isFinite(info.used) && Number.isFinite(info.budget) && info.budget > 0) contextBase = { used: Math.max(0, info.used), budget: info.budget };
     const ratio = Math.max(0, Math.min(1, (contextBase.used + estimateTokens(input.value)) / contextBase.budget));
     const percent = ratio * 100;
     const label = percent <= 0 ? '0%' : percent < 10 ? `${Math.max(0.1, Math.round(percent * 10) / 10)}%` : `${Math.round(percent)}%`;
     contextFill.style.width = `${Math.max(percent > 0 ? 1.5 : 0, Math.round(percent * 10) / 10)}%`;
     contextLabel.textContent = label;
+    contextMeter.setAttribute('aria-valuenow', String(Math.round(percent)));
     contextMeter.classList.toggle('is-high', ratio >= COMPRESS_AT);
   }
   function userMessage(text, { followEnd = true } = {}) {
@@ -383,32 +387,16 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
     showOutcome(body, message.outcome, message.checkpoint);
     node.append(orb(), body); log.append(node);
   }
-  function closeSessions() { sessionsPop.hidden = true; sessionsButton.setAttribute('aria-expanded', 'false'); }
-  function sessionWhen(updatedAt) {
-    const days = Math.floor((Date.now() - updatedAt) / 86400000);
-    if (days <= 0) return '오늘';
-    if (days === 1) return '어제';
-    return `${days}일 전`;
-  }
+  const historyPopup = createAiHistoryPopup({
+    element: sessionsPop, trigger: sessionsButton, legacyLabel: true,
+    load: () => api.invoke('ai:agent-sessions', { workspaceId }),
+    isCurrent: () => view === 'open' && !!workspaceId && getContext()?.workspace.id === workspaceId && !busy && !switchingChat && !checking && !restoring,
+    onPick: openSession, onError: error => toast(strip(error.message), 'error')
+  });
+  function closeSessions(options) { historyPopup.close(options); }
   async function toggleSessions() {
-    if (!sessionsPop.hidden) { closeSessions(); return; }
-    modelPicker.close(); closeScopePop();
-    const version = viewVersion;
-    const currentWorkspace = workspaceId;
-    const list = await api.invoke('ai:agent-sessions', { workspaceId: currentWorkspace });
-    if (view !== 'open' || version !== viewVersion || currentWorkspace !== workspaceId || busy || switchingChat) return;
-    sessionsPop.replaceChildren();
-    if (!list.length) sessionsPop.append(el('p', 'aia-sessions-note', '저장된 대화가 없습니다.'));
-    for (const session of list) {
-      const button = el('button', `aia-session${session.active ? ' is-active' : ''}`);
-      button.type = 'button';
-      button.append(el('span', 'aia-session-title', session.title), el('span', 'aia-session-when', session.workspaceId ? sessionWhen(session.updatedAt) : '이전 형식'));
-      button.addEventListener('click', () => { openSession(session.id).catch(error => toast(strip(error.message), 'error')); });
-      sessionsPop.append(button);
-    }
-    sessionsPop.append(el('p', 'aia-sessions-note', '대화는 7일 동안 이 PC에 저장됩니다.'));
-    sessionsPop.hidden = false;
-    sessionsButton.setAttribute('aria-expanded', 'true');
+    modelPicker.close(); closeScopePop(); closeMentions();
+    await historyPopup.toggle();
   }
   async function openSession(id) {
     if (busy || switchingChat) return;
@@ -427,9 +415,8 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
       }
       paintContext(data.context);
       scroll(true);
-      if (view === 'open') input.focus();
     } finally {
-      switchingChat = false; paintControls();
+      switchingChat = false; paintControls(); if (view === 'open') input.focus({ preventScroll: true });
     }
   }
   api.invoke('ai:agent-usage').then(info => paintContext(info)).catch(() => {});
@@ -1022,13 +1009,15 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
     sendButton.setAttribute('aria-label', label);
     sendButton.disabled = stopping || switchingChat || checking || restoring;
     sessionsButton.disabled = newChatButton.disabled = busy || switchingChat || checking || restoring;
-    modelPicker.setDisabled(busy);
-    planButton.disabled = busy;
+    modelPicker.setDisabled(busy || switchingChat || checking || restoring);
+    input.disabled = switchingChat || checking || restoring;
+    mentionButton.disabled = input.disabled;
+    planButton.disabled = busy || switchingChat || checking || restoring;
     for (const button of panel.querySelectorAll('.aia-step-restore, .aia-restore, .aia-turn-undo')) {
       if (button.dataset.restored === 'true') continue;
       button.disabled = busy || checking || restoring || switchingChat || (button.classList.contains('aia-restore') && legacyOpen);
     }
-    if (busy) { modelPicker.close(); closeSessions(); }
+    if (busy || switchingChat || checking || restoring) { modelPicker.close(); closeSessions(); closeMentions(); }
     paintPill();
     paintQueue();
     if (panel.dataset.pane === 'checks') paintChecks();
@@ -1044,7 +1033,7 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
     const buttons = [];
     if (!busy && queued.workspaceId === workspaceId) buttons.push(action('보내기', () => sendQueued(), 'aia-card-button'));
     buttons.push(action('취소', () => {
-      if (!input.value.trim()) { input.value = queued.text; paintInput(); paintScope(); paintContext(); }
+      if (queued.workspaceId === workspaceId && !input.value.trim()) { input.value = queued.text; paintInput(); paintScope(); paintContext(); }
       queued = null; paintQueue();
     }, 'aia-card-button'));
     queueRow.replaceChildren(label, ...buttons);
@@ -1138,9 +1127,8 @@ export function createAiAssistant({ getContext, applyWorkspace, revealTarget, sa
       if (workspaceId !== currentWorkspace || (getContext()?.workspace.id || null) !== currentWorkspace) return;
       clearConversation(); selectPane('chat'); paintEmpty();
       paintContext(result.context);
-      if (view === 'open') input.focus();
     } catch (error) { toast(strip(error.message), 'error'); }
-    finally { switchingChat = false; paintControls(); }
+    finally { switchingChat = false; paintControls(); if (view === 'open') input.focus({ preventScroll: true }); }
   }
   const paintInput = () => { box.classList.toggle('has-text', !!input.value.trim()); };
   let mentionItems = [], mentionIndex = 0, mentionAt = -1;

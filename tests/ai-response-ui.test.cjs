@@ -133,3 +133,13 @@ test('unsent drafts are isolated by workspace and student, consumed on return an
   drafts.clear();
   assert.equal(drafts.switch(b, a, ''), '');
 });
+
+test('history title search preserves authorized ordering and labels calendar days', async () => {
+  const { filterAiSessions, aiSessionWhen } = await import('../src/shared/ai-response.mjs');
+  const sessions = [{ title: 'Java 배열', id: 'a' }, { title: 'Python 반복문', id: 'b' }, { title: 'Java 반복문', id: 'c' }];
+  assert.deepEqual(filterAiSessions(sessions, ' java '), [sessions[0], sessions[2]]);
+  assert.deepEqual(filterAiSessions(sessions, '없는 제목'), []);
+  assert.deepEqual(filterAiSessions(sessions, ''), sessions);
+  assert.equal(aiSessionWhen(new Date(2026, 11, 5, 23, 59), new Date(2026, 11, 6, 0, 1)), '어제');
+  assert.equal(aiSessionWhen('invalid'), '날짜 미확인');
+});

@@ -284,6 +284,12 @@ test('학생 Clio는 교사와 같은 모델 선택기·컨텍스트 게이지·
 
   find(panel, node => node.attributes['aria-label'] === '대화 목록').dispatchEvent(new Event('click'));
   await new Promise(resolve => setImmediate(resolve));
+  const historySearch = find(panel, node => node.className === 'aia-history-search');
+  assert.ok(historySearch);
+  historySearch.value = '없는 대화'; historySearch.dispatchEvent(new Event('input'));
+  assert.match(textOf(panel), /검색 결과가 없습니다/);
+  assert.equal(find(panel, node => node.className === 'aia-session'), null);
+  historySearch.value = '저장한'; historySearch.dispatchEvent(new Event('input'));
   const savedChat = find(panel, node => node.className === 'aia-session');
   assert.ok(savedChat);
   savedChat.dispatchEvent(new Event('click'));

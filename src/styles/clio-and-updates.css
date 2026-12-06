@@ -764,3 +764,14 @@ body.aia-applied::after {
 .aia .markdown-code-block { min-width: 0; max-width: 100%; }
 .aia .markdown-code-toolbar { flex-wrap: wrap; }
 .aia .markdown-code-source { max-width: 100%; }
+
+/* Shared history and input guidance, scoped to Clio. */
+.aia .aia-history-search { box-sizing: border-box; width: 100%; min-width: 0; padding: 7px 9px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg-input); color: var(--text); font: inherit; }
+.aia .aia-history-search:focus-visible, .aia .aia-session:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.aia .aia-history-count { margin: 6px 4px; }
+.aia .aia-history-list { display: grid; gap: 3px; }
+.aia .aia-session.is-active { border-inline-start: 2px solid var(--accent); }
+.aia .aia-input-hint { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 2px 8px; padding: 3px 2px 0; color: var(--text-dim); font-size: var(--font-caption); }
+.aia .aia-input-count { font-variant-numeric: tabular-nums; }
+.aia .aia-input-count.is-limit { color: var(--warn); }
+.aia .aia-input-count[hidden] { display: none; }
