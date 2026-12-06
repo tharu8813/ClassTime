@@ -48,7 +48,13 @@ Scope: only section 12 phase 4 of [SYSTEM_REVIEW_2026-12-06.md](SYSTEM_REVIEW_20
 - Previous Runtime contracts CI [47581255100](https://github.com/tharu8813/ClassTime/actions/runs/47581255100) passed. New head requires separate verification.
 - CommonJS main process uses Node 22's synchronous require of the two pure ESM modules; Vite imports those modules directly. Both are located under packaged `core/`. Actual installed Electron execution remains unverified.
 
+## Fifth increment: language compiler adapters
+- Prior full CI [47581617034](https://github.com/tharu8813/ClassTime/actions/runs/47581617034) failed three console tests on both OSes (Ubuntu 573 pass, 49 skipped; Windows 613 pass, 9 skipped). Each failing mocked event lacked the required seq field. Updated all ten fixtures without relaxing production event validation. Prior strict type CI [47581616980](https://github.com/tharu8813/ClassTime/actions/runs/47581616980) passed.
+- Extracted `adapters/java.cjs`, `adapters/python.cjs`, `adapters/csharp.cjs`, and `adapters/native.cjs` (C/C++) from build-cache. Each adapter owns resolve, compile, launch; the shared cache owns source and library staging, cache keys, atomic metadata, batch policy, failure normalization, diagnostics and cleanup. Existing public exports and cache version remain unchanged.
+- Preserved Java launcher and release flags, Python syntax check and buffering, C# response file/runtimeconfig/library copying and method-only fallback, GCC standards/console shim/diagnosis-only mode. This extraction does not change grading or external IDE policies.
+- Added `tests/compiler-adapters.test.cjs` for fake compiler command contracts and compatibility exports. New CI results pending; real compiler and packaged app regression still required.
+
 ## Remaining
-- Full audit of remaining role duplicates, further per-language compilation adapters, typed contracts beyond the five neutral modules (full IPC request/payload, renderer/build/diagnostic shapes), cross-process cache coordination, broader cancellation/IPC lifecycle review and Windows process-tree cleanup.
+- Full audit of remaining role duplicates, further Java judge and external-IDE adapter boundaries, typed contracts beyond the five neutral modules (full IPC request/payload, renderer/build/diagnostic shapes), cross-process cache coordination, broader cancellation/IPC lifecycle review and Windows process-tree cleanup.
 - Full teacher/student/preview regression and real toolchain tests; do not mark phase 4 fully complete before verification.
 - Concurrent phase 1/2/5 changes can affect Java, external IDE or scoring modules. Review and reconcile on merge; do not overwrite their policies.
