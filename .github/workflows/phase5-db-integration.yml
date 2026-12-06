@@ -59,6 +59,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'LocalDB create failed' }
           & $exe start ClassTimePhase5
           if ($LASTEXITCODE -ne 0) { throw 'LocalDB start failed' }
+          # The sandbox intentionally replaces USERPROFILE and LOCALAPPDATA. Resolve
+          # the ephemeral instance pipe in the trusted runner, not inside student code.
+          $info = (& $exe info ClassTimePhase5 | Out-String)
+          $pipe = [regex]::Match($info, 'np:\\\\.\\pipe\\LOCALDB#[A-Za-z0-9]+\\tsql\\query', 'IgnoreCase').Value
+          if (-not $pipe) { throw 'Unable to resolve disposable LocalDB named pipe' }
+          "CLASSTIME_DB_TEST_GUI_SERVER=$pipe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Required real SQL Server session isolation test
         env:
           CLASSTIME_DB_TEST_ENGINE: mssql
