@@ -43,10 +43,12 @@ async function readSubmission(buffer) {
   assert(workspace.libraries.length === 0, '제출에 실행 라이브러리를 포함할 수 없습니다.');
   const distribution = { id: decoded.manifest.metadata.distributionId, contentHash: decoded.manifest.metadata.distributionHash, metadata: { workspaceId: workspace.id, contentVersion: decoded.manifest.metadata.contentVersion } };
   const session = newSession(student, workspace, distribution), expected = new Set(['profile.json', 'progress.json']);
+  const sourceIds = new Set(workspace.lessons.flatMap(l => l.problems.flatMap(p => problemFiles(p).map(f => f.id))));
   for (const lesson of workspace.lessons) for (const problem of lesson.problems) {
     assertPublicProblem(problem);
     const edits = validateSourceEdits(problem, saved.sourceEdits?.[problem.id] ?? {});
     const added = validateStudentProject(problem, saved.studentProject?.[problem.id] ?? {}, edits);
+    for (const file of added.files) { assert(!sourceIds.has(file.id), '중복 학생 소스 파일 ID'); sourceIds.add(file.id); }
     if (added.files.length || added.folders.length) (session.studentProject ||= {})[problem.id] = added;
     for (const file of [...problemFiles(problem), ...added.files]) {
       const key = `submission/${problem.id}/${file.id}.java`; expected.add(key);
