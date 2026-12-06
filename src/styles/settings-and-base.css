@@ -1,4 +1,4 @@
-.app-settings-dialog { width: min(640px, calc(100vw - 40px)); max-height: 85vh; overflow: auto; padding: 22px; color: var(--text); background: var(--bg-raised); border: 1px solid var(--border-strong); border-radius: var(--card-radius); box-shadow: var(--shadow); }
+.app-settings-dialog { width: min(640px, calc(100vw - 40px)); max-height: 85vh; overflow: auto; padding: var(--space-6); color: var(--text); background: var(--bg-raised); border: 1px solid var(--border-strong); border-radius: var(--card-radius); box-shadow: var(--shadow); }
 .app-settings-dialog::backdrop { background: var(--dialog-backdrop); }
 .startup-wizard { width: min(960px, calc(100vw - 36px)); max-height: min(680px, calc(100vh - 48px)); padding: 0; }
 .startup-wizard[open] { display: flex; flex-direction: column; overflow: hidden; }
@@ -92,11 +92,11 @@ html[data-reduced-motion='true'] .settings-content { scroll-behavior: auto; }
 .swatches .swatch::before { content: ''; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; background: var(--swatch); box-shadow: 0 0 0 1px #fff3; }
 .swatch-blue { --swatch: #3f63ce; } .swatch-green { --swatch: #227447; } .swatch-orange { --swatch: #a04e13; }
 /* Toggle switch built on the checkbox so forms, labels and keyboard work unchanged. */
-.app-settings-dialog input.settings-switch[type='checkbox'] { appearance: none; -webkit-appearance: none; order: 0; flex: none; position: relative; width: 36px; height: 20px; margin: 0; border-radius: 999px; background: var(--border-strong); cursor: pointer; transition: background var(--motion-fast) var(--ease-out); }
-.app-settings-dialog input.settings-switch[type='checkbox']::after { content: ''; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px #0005; transition: transform var(--motion-fast) var(--ease-out); }
-.app-settings-dialog input.settings-switch[type='checkbox']:checked { background: var(--accent); }
+.app-settings-dialog input.settings-switch[type='checkbox'] { appearance: none; -webkit-appearance: none; order: 0; flex: none; position: relative; width: 36px; height: 20px; margin: 0; border-radius: var(--radius-pill); background: var(--switch-track); border: 1px solid var(--control-border); cursor: pointer; transition: background var(--motion-fast) var(--ease-out); }
+.app-settings-dialog input.settings-switch[type='checkbox']::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--switch-thumb); transition: transform var(--motion-fast) var(--ease-out); }
+.app-settings-dialog input.settings-switch[type='checkbox']:checked { background: var(--accent); border-color: var(--accent); }
 .app-settings-dialog input.settings-switch[type='checkbox']:checked::after { transform: translateX(16px); }
-.app-settings-dialog input.settings-switch[type='checkbox']:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.app-settings-dialog input.settings-switch[type='checkbox']:focus-visible { outline: var(--focus-width) solid var(--focus); outline-offset: 2px; }
 .settings-shortcuts { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px 16px; margin: 12px 0 4px; }
 .settings-kbd { font-family: var(--mono, Consolas, monospace); font-size: 12px; text-align: center; }
 .settings-kbd[aria-invalid='true'] { border-color: var(--err); }
@@ -286,16 +286,49 @@ body { background: var(--bg); color: var(--text); }
 button, textarea, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
 button:disabled { opacity: .45; cursor: not-allowed; }
-:is(button, input, textarea, select, summary, a, [tabindex]):focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+:is(button, input, textarea, select, summary, a, [tabindex]):focus-visible { outline: var(--focus-width) solid var(--focus); outline-offset: -2px; }
 h1, h2, h3, p { margin-top: 0; }
 h1 { font-size: var(--font-heading); font-weight: 700; letter-spacing: -.015em; }
 h2 { font-size: var(--font-section); font-weight: 600; }
 h3 { font-size: var(--font-ui); font-weight: 600; }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-thumb { background: #4f4f4f66; border-radius: 10px; }
-::-webkit-scrollbar-thumb:hover { background: #6a6a6a99; }
+::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: var(--radius-pill); }
+::-webkit-scrollbar-thumb:hover { background: var(--scrollbar-thumb-hover); }
 ::-webkit-scrollbar-corner, ::-webkit-scrollbar-track { background: transparent; }
-.ui-icon { display: inline-block; flex: none; vertical-align: middle; }
+.ui-icon { display: inline-block; flex: none; vertical-align: middle; width: var(--icon-normal); height: var(--icon-normal); }
 :is(button, .ide-status-item) > .ui-icon { order: -1; }
 .empty-message { padding: 12px; border: 1px dashed var(--border-strong); border-radius: var(--radius); line-height: 1.6; }
 
+
+/* Phase 6: settings navigation search and optional first-run runtime overview. */
+.settings-search-row { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 18px; border-bottom: 1px solid var(--border); }
+.settings-search-row .settings-search { flex: 1 1 220px; min-width: 0; }
+.settings-search-status { overflow-wrap: anywhere; }
+.settings-nav .settings-nav-button[hidden] { display: none; }
+.startup-runtime-list { margin: 0; padding: 12px 28px; border: 1px solid var(--border); border-radius: var(--radius); line-height: 1.8; }
+.runtime-scan-status { margin: 0; }
+@media (max-width: 680px) { .settings-search-row { padding: 8px 12px; } }
+
+/* Phase 6: preview the selected theme without applying it to the application. */
+.settings-font-preview[data-preview-theme='vs'] { color: #253044; background: #fff; }
+.settings-font-preview[data-preview-theme='vs-dark'] { color: #dbe2ef; background: #171b24; }
+.settings-font-preview[data-preview-theme='hc-black'] { color: #fff; background: #000; }
+.settings-font-preview[data-preview-theme] { overflow: auto; text-overflow: clip; }
+.runtime-progress { flex-wrap: wrap; }
+.runtime-progress .small-muted { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .settings-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .settings-nav { flex-direction: row; max-height: 84px; border-right: 0; border-bottom: 1px solid var(--border); }
+  .settings-nav .settings-nav-button { flex: 0 0 auto; white-space: nowrap; }
+  .settings-nav .settings-nav-button.active::before { inset: auto 7px 0; width: auto; height: 3px; }
+  .settings-content { padding: 12px 14px 24px; }
+  .settings-footer { flex-wrap: wrap; padding: 8px 12px; }
+  .settings-footer > .row-buttons { margin-left: auto; }
+  .settings-row { flex-wrap: wrap; gap: 8px; }
+  .settings-row > select.field-input { width: min(220px, 100%); }
+  .settings-choice { flex-wrap: wrap; max-width: 100%; }
+  .settings-shortcuts { grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); }
+  .runtime-head, .runtime-reco, .runtime-row, .runtime-pack-file { flex-wrap: wrap; }
+  .startup-wizard-footer { flex-wrap: wrap; padding: 10px 14px; }
+  .startup-wizard-navigation { margin-left: auto; }
+}

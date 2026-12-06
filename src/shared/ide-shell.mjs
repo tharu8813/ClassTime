@@ -31,7 +31,7 @@ export function bindTabKeys(container, buttons, { vertical = false, select }) {
     const ordered = [...container.children];
     const entries = [...buttons].filter(([, button]) => !button.hidden).sort(([, a], [, b]) => ordered.indexOf(a) - ordered.indexOf(b));
     const index = entries.findIndex(([, button]) => button === event.target);
-    if (index < 0 || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (index < 0 || event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey) return;
     const previous = vertical ? 'ArrowUp' : 'ArrowLeft';
     const next = vertical ? 'ArrowDown' : 'ArrowRight';
     const target = event.key === 'Home' ? 0 : event.key === 'End' ? entries.length - 1
@@ -53,11 +53,15 @@ function dragHandle(className, onMove, onDone, orientation) {
   let active = false;
   const move = event => { if (active) { onMove(event); event.preventDefault?.(); } };
   const stop = () => { if (!active) return; active = false; document.body.classList?.remove('ide-dragging'); onDone(); };
-  handle.addEventListener('mousedown', event => { active = true; document.body.classList?.add('ide-dragging'); event.preventDefault?.(); });
+  handle.addEventListener('mousedown', event => { if (event.button !== undefined && event.button !== 0) return; active = true; document.body.classList?.add('ide-dragging'); event.preventDefault?.(); });
   window.addEventListener('mousemove', move);
   window.addEventListener('mouseup', stop);
+  window.addEventListener('blur', stop);
   handle.addEventListener('keydown', event => {
-    const step = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -16 : event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 16 : 0;
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.ctrlKey || event.altKey || event.metaKey) return;
+    const previous = orientation === 'vertical' ? 'ArrowLeft' : 'ArrowUp';
+    const next = orientation === 'vertical' ? 'ArrowRight' : 'ArrowDown';
+    const step = event.key === previous ? -16 : event.key === next ? 16 : 0;
     if (!step) return;
     event.preventDefault?.();
     onMove({ keyStep: step });
@@ -65,6 +69,8 @@ function dragHandle(className, onMove, onDone, orientation) {
   });
   return { handle, release: () => {
     if (active) document.body.classList?.remove('ide-dragging');
+    active = false;
+    globalThis.window?.removeEventListener?.('blur', stop);
     globalThis.window?.removeEventListener?.('mousemove', move);
     globalThis.window?.removeEventListener?.('mouseup', stop);
   } };
@@ -538,7 +544,11 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
         body.insertBefore(sideSplit.handle, main);
       }
     }
-    outer.className = `ide side-${side}${settings.sidebarCollapsed ? ' sidebar-collapsed' : ''}${settings.panelCollapsed ? ' panel-collapsed' : ''}`;
+    // Preserve independent running/focus state while changing layout classes.
+    outer.classList.toggle('side-left', side === 'left');
+    outer.classList.toggle('side-right', side === 'right');
+    outer.classList.toggle('sidebar-collapsed', !!settings.sidebarCollapsed);
+    outer.classList.toggle('panel-collapsed', !!settings.panelCollapsed);
     outer.style?.setProperty('--ide-sidebar-width', `${settings.sidebarWidth}px`);
     outer.style?.setProperty('--ide-ai-panel-width', `${settings.aiPanelWidth}px`);
     outer.style?.setProperty('--ide-panel-height', `${settings.outputHeight}px`);
@@ -588,6 +598,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     const next = event.keyStep !== undefined ? settings.outputHeight - event.keyStep : (rect?.bottom || 0) - event.clientY;
     settings.outputHeight = Math.max(90, Math.min(640, Math.round(next)));
     outer.style?.setProperty('--ide-panel-height', `${settings.outputHeight}px`);
+    panelSplit.handle.setAttribute?.('aria-valuenow', String(settings.outputHeight));
   }, () => writeIdeSettings(settings), 'horizontal');
 
   const panelFold = frameButton('expand', '하단 패널 접기', togglePanel, 'ide-panel-fold');
@@ -653,9 +664,11 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     };
   }
   const outsideClick = event => { if (openMenu && !menubar.contains?.(event.target)) closeMenus(); };
-  const escapeMenu = event => { if (event.key === 'Escape') closeMenus(); };
+  const escapeMenu = event => { if (!event.defaultPrevented && !event.isComposing && event.keyCode !== 229 && event.key === 'Escape') closeMenus(); };
   window.addEventListener('click', outsideClick);
   window.addEventListener('keydown', escapeMenu);
+  const resizeMenu = () => { if (openMenu) positionMenu(openMenu); };
+  window.addEventListener('resize', resizeMenu);
   const paletteKey = event => {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat || document.querySelector?.('dialog[open]')) return;
     if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key === ',' && !event.defaultPrevented) {
@@ -679,6 +692,17 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     pane.button.focus?.();
     return pane;
   }
+  function positionMenu(list) {
+    list.style.left = '0px';
+    list.style.maxHeight = '';
+    const rect = list.getBoundingClientRect();
+    const width = window.innerWidth, height = window.innerHeight;
+    if (Number.isFinite(width) && Number.isFinite(rect.left) && Number.isFinite(rect.right)) {
+      const left = Math.max(4, Math.min(rect.left, width - (rect.right - rect.left) - 4));
+      list.style.left = (left - rect.left) + 'px';
+    }
+    if (Number.isFinite(height) && Number.isFinite(rect.top)) list.style.maxHeight = Math.max(40, height - rect.top - 4) + 'px';
+  }
   function openMenuPane(pane, { focusFirst = false } = {}) {
     syncMenuAvailability();
     closeMenus();
@@ -686,6 +710,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     openMenu = pane.list;
     openMenuButton = pane.button;
     pane.button.setAttribute('aria-expanded', 'true');
+    positionMenu(pane.list);
     focusMenuButton(menuPanes.indexOf(pane));
     if (focusFirst) focusMenuItem(pane, 0);
   }
@@ -695,12 +720,13 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     if (!items.length) return;
     const target = items[(index + items.length) % items.length];
     pane.activeItem = target;
-    target.focus?.();
+    target.focus?.({ preventScroll: true });
+    target.scrollIntoView?.({ block: 'nearest' });
   }
   function stepMenuItem(pane, delta) {
     const items = enabledItems(pane);
     if (!items.length) return;
-    const current = items.indexOf(pane.activeItem);
+    const current = items.indexOf(document.activeElement || pane.activeItem);
     focusMenuItem(pane, current < 0 ? (delta > 0 ? 0 : items.length - 1) : current + delta);
   }
   function siblingMenu(pane, delta, { keepOpen }) {
@@ -744,9 +770,10 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
         entry.disabled = isCommandDisabled(item);
         entry.tabIndex = -1;
         entry.addEventListener('click', () => {
-          if (isCommandDisabled(item)) return;
+          if (!menuEntries.has(entry) || isCommandDisabled(item)) return;
           closeMenus();
-          Promise.resolve().then(() => { if (!isCommandDisabled(item)) return item.run(); }).catch(showError);
+          button.focus?.({ preventScroll: true });
+          Promise.resolve().then(() => { if (menuEntries.has(entry) && !isCommandDisabled(item)) return item.run(); }).catch(showError);
         });
         list.append(entry);
       }
@@ -757,13 +784,16 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
           syncMenuAvailability();
           list.hidden = false; openMenu = list; openMenuButton = button;
           button.setAttribute('aria-expanded', 'true');
+          positionMenu(list);
         }
       });
       const pane = { button, list, items: list.children ? [...list.children].filter(node => node.tag === 'button' || node.tagName === 'BUTTON') : [], activeItem: null };
       menuPanes.push(pane);
       button.tabIndex = menuPanes.length === 1 ? 0 : -1;
       button.addEventListener('keydown', event => {
-        if (event.key === 'ArrowRight') { event.preventDefault?.(); siblingMenu(pane, 1, { keepOpen: openMenu === pane.list }); }
+        if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.ctrlKey || event.altKey || event.metaKey) return;
+        if (event.key === 'Home' || event.key === 'End') { event.preventDefault?.(); closeMenus(); focusMenuButton(event.key === 'Home' ? 0 : menuPanes.length - 1); }
+        else if (event.key === 'ArrowRight') { event.preventDefault?.(); siblingMenu(pane, 1, { keepOpen: openMenu === pane.list }); }
         else if (event.key === 'ArrowLeft') { event.preventDefault?.(); siblingMenu(pane, -1, { keepOpen: openMenu === pane.list }); }
         else if (event.key === 'ArrowDown' || event.key === 'Enter' || event.key === ' ') {
           event.preventDefault?.();
@@ -772,13 +802,17 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
         } else if (event.key === 'Escape' && openMenu === pane.list) { event.preventDefault?.(); closeMenus(); }
       });
       list.addEventListener('keydown', event => {
+        if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.ctrlKey || event.altKey || event.metaKey) return;
         if (event.key === 'ArrowDown') { event.preventDefault?.(); stepMenuItem(pane, 1); }
         else if (event.key === 'ArrowUp') { event.preventDefault?.(); stepMenuItem(pane, -1); }
         else if (event.key === 'Home') { event.preventDefault?.(); focusMenuItem(pane, 0); }
         else if (event.key === 'End') { event.preventDefault?.(); focusMenuItem(pane, enabledItems(pane).length - 1); }
         else if (event.key === 'ArrowRight') { event.preventDefault?.(); siblingMenu(pane, 1, { keepOpen: true }); }
         else if (event.key === 'ArrowLeft') { event.preventDefault?.(); siblingMenu(pane, -1, { keepOpen: true }); }
-        else if (event.key === 'Escape' || event.key === 'Tab') { closeMenus(); pane.button.focus?.(); }
+        else if (event.key === 'Escape' || event.key === 'Tab') {
+          if (event.key === 'Escape') { event.preventDefault?.(); event.stopPropagation?.(); }
+          closeMenus(); pane.button.focus?.({ preventScroll: true });
+        }
       });
       wrap.append(button, list);
       menubar.append(wrap);
@@ -885,6 +919,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
       globalThis.window?.removeEventListener?.('keydown', paletteKey);
       globalThis.window?.removeEventListener?.('click', outsideClick);
       globalThis.window?.removeEventListener?.('keydown', escapeMenu);
+      globalThis.window?.removeEventListener?.('resize', resizeMenu);
     }
   };
 }

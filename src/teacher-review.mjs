@@ -1,25 +1,29 @@
 import { api, el, action, clear, toast, badge, showError, formatWhen } from './shared/dom.mjs';
 import { svgIcon } from './shared/icons.mjs';
+import { scorePresentation, createReviewLoader, checkCaseLabel } from './shared/gradebook-ux.mjs';
 import { createIdeShell } from './shared/ide-shell.mjs';
 import { readIdeSettings } from './shared/ide-settings.mjs';
 import { applySyntaxTheme, editorOptionsFor } from './shared/editor-style.mjs';
 
 // 과제 확인 window: the same IDE frame students solve problems in (custom title bar, activity bar,
 // side views, file tabs, bottom panel, status bar), read-only, for one submission.
-const STATE = { correct: ['정답', 'success'], wrong: ['오답', 'danger'], unattempted: ['미풀이', ''], error: ['검증 불가', 'warn'] };
+const STATE = { correct: ['정답', 'success'], wrong: ['오답', 'danger'], unattempted: ['미풀이', ''], deferred: ['추후 채점', 'warn'], error: ['검증 불가', 'warn'] };
 const LANG = { java: 'java', py: 'python', c: 'cpp', cpp: 'cpp', h: 'cpp', hpp: 'cpp', cs: 'csharp', sql: 'sql', js: 'javascript', json: 'json', xml: 'xml' };
 const languageOf = path => LANG[String(path).split('.').pop().toLowerCase()] || 'plaintext';
 const when = iso => formatWhen(iso);
 const who = p => `${p.grade ? `${p.grade}학년 ` : ''}${p.className || '-'}반 ${p.number || '-'}번 ${p.name || ''}`.trim();
 
 export async function renderReviewWindow(root, monaco, id) {
-  let ide = null, editor = null, diff = null, models = [];
+  let ide = null, editor = null, diff = null, models = [], openVersion = 0;
+  const load = createReviewLoader((channel, payload) => api.invoke(channel, payload));
   const dispose = () => { editor?.dispose(); diff?.dispose(); editor = diff = null; models.forEach(m => m.dispose()); models = []; };
 
   async function open(submissionId) {
-    const [detail, book] = await Promise.all([api.invoke('teacher:submission-detail', { id: submissionId }), api.invoke('teacher:gradebook')]);
-    const mine = book.records.find(r => r.id === submissionId);
-    const history = book.records.filter(r => r.studentId === mine?.studentId);
+    const version = ++openVersion;
+    const { detail, mine, history } = await load(submissionId);
+    if (version !== openVersion) return;
+    if (!mine) throw new Error('현재 워크스페이스의 제출 기록을 확인할 수 없습니다. 성적 관리에서 다시 열어 주세요.');
+    const scoreTitle = scorePresentation({ ...detail, official: mine.official, scoreEligible: mine.scoreEligible ?? detail.scoreEligible });
     dispose(); ide?.dispose(); clear(root);
     ide = createIdeShell({ role: 'teacher', roleLabel: '과제 확인', views: ['explorer', 'run'], panels: ['tests', 'problems'],
       viewLabels: { explorer: '문제 목록', run: '제출·확인 이력' }, panelNames: { tests: '테스트 결과', problems: '채점 요약' } });
@@ -45,7 +49,7 @@ export async function renderReviewWindow(root, monaco, id) {
         run: () => r.id === submissionId || open(r.id).catch(showError) })) }
     ]);
     ide.setStatus('student', detail.profile.name, { icon: 'user', title: who(detail.profile) });
-    ide.setStatus('score', Number.isFinite(detail.score) ? `공식 ${detail.score}${s ? ` / ${s.maxScore}` : ''}점` : '점수 미확정', { tone: Number.isFinite(detail.score) ? 'ok' : 'warn', icon: 'chart' });
+    ide.setStatus('score', Number.isFinite(detail.score) ? `${scoreTitle} ${detail.score}${s ? ` / ${s.maxScore}` : ''}점` : '점수 미확정', { tone: Number.isFinite(detail.score) ? 'ok' : 'warn', icon: 'chart' });
     if (s) ide.setStatus('counts', `푼 문제 ${s.attempted}/${s.total} · 정답 ${s.correct} · 오답 ${s.wrong}`, { icon: 'checkCircle' });
     ide.setStatus('received', `접수 ${when(detail.receivedAt)}`, { side: 'right', icon: 'history' });
     ide.setStatus('readonly', '읽기 전용', { side: 'right', icon: 'lock' });
@@ -53,11 +57,13 @@ export async function renderReviewWindow(root, monaco, id) {
     // -- 채점 요약 (panel) --
     const summary = ide.clearPanel('problems');
     const grid = el('dl', 'review-summary');
-    for (const [label, value] of [['공식 점수', Number.isFinite(detail.score) ? `${detail.score}${s ? ` / ${s.maxScore}` : ''}점` : '미확정'],
+    for (const [label, value] of [[scoreTitle, Number.isFinite(detail.score) ? `${detail.score}${s ? ` / ${s.maxScore}` : ''}점` : '미확정'],
       ['푼 문제', s ? `${s.attempted} / ${s.total}` : '—'], ['맞은 문제', s ? s.correct : '—'], ['틀린 문제', s ? s.wrong : '—'], ['미풀이', s ? s.unattempted : '—']]) {
       const item = el('div', 'review-summary-item'); item.append(el('dt', '', label), el('dd', '', String(value))); grid.append(item);
     }
-    summary.append(grid);
+    summary.append(grid, el('p', 'small-muted', '채점 요약은 교사의 최근 재채점 결과입니다. 학생 확인 기록 및 제출한 코드는 아래에서 별도로 볼 수 있습니다.'));
+    if (detail.status !== 'verified' && Number.isFinite(detail.score)) summary.append(el('p', 'warning-note', '최근 검증을 완료하지 못했습니다. 표시된 점수는 이전 기록입니다.'));
+    if ((mine.scoreEligible ?? detail.scoreEligible) === false) summary.append(el('p', 'warning-note', '이 제출의 채점 결과는 공식 성적에 반영되지 않습니다.'));
     // Prompt-injection check (core/ai-guard.cjs): instructions to an AI grader, or invisible characters, in the
     // student's work. Shown as text only; the official score never comes from an AI.
     if (detail.promptGuard?.length) {
@@ -107,7 +113,8 @@ export async function renderReviewWindow(root, monaco, id) {
     const source = el('select', 'field-input'); source.setAttribute('aria-label', '풀이 시점');
     const compareWrap = el('label', 'review-check'), compare = el('input'); compare.type = 'checkbox';
     compareWrap.append(compare, el('span', '', '시작 코드와 비교'));
-    toolbar.append(svgIcon('history'), source, compareWrap);
+    const sourceHint = el('span', 'small-muted');
+    toolbar.append(svgIcon('history'), source, compareWrap, sourceHint);
     const host = el('div', 'review-editor');
     ide.editorArea.append(toolbar, host);
 
@@ -138,11 +145,11 @@ export async function renderReviewWindow(root, monaco, id) {
       const panel = ide.clearPanel('tests');
       const [label, tone] = STATE[problem.result?.state] || ['미채점', ''];
       const head = el('div', 'review-tests-head'); head.append(el('strong', '', `${problem.lesson} · ${problem.title}`), badge(label, tone));
-      if (problem.result) head.append(el('span', 'small-muted', `공식 ${problem.result.score ?? '—'} / ${problem.result.maxScore}점`));
+      if (problem.result) head.append(el('span', 'small-muted', `교사 채점 ${problem.result.score ?? '—'} / ${problem.result.maxScore}점`));
       panel.append(head);
       if (problem.result?.error) panel.append(el('p', 'warning-note', problem.result.error));
       const list = el('ul', 'gradebook-test-list');
-      for (const d of problem.result?.details || []) list.append(el('li', d.passed ? 'ok' : 'fail', `${d.passed ? '✔' : '✘'} ${d.name || '테스트'}${d.message ? ` — ${d.message}` : ''}`));
+      for (const d of problem.result?.details || []) list.append(el('li', d.passed ? 'ok' : 'fail', `${d.passed ? '✔' : '✘'} ${d.name || '테스트'} · ${checkCaseLabel(d)}${d.message ? ` · ${d.message}` : ''}`));
       if (list.children.length) panel.append(list);
       else if (!problem.result?.error) panel.append(el('p', 'small-muted', problem.result?.state === 'unattempted' ? '학생이 풀지 않은 문제라 실행하지 않았습니다.' : '테스트 결과가 없습니다.'));
     }
@@ -162,11 +169,13 @@ export async function renderReviewWindow(root, monaco, id) {
       clear(ide.breadcrumb);
       ide.breadcrumb.append(el('span', '', `${current.lesson} › ${current.title}${file ? ` › ${file.path}` : ''} · ${chosen.label}`));
       dispose(); clear(host);
-      if (!file) { host.append(el('p', 'muted review-empty', '표시할 파일이 없습니다.')); return; }
+      if (!file) { compare.disabled = true; sourceHint.textContent = '표시할 파일 없음'; host.append(el('p', 'muted review-empty', '표시할 파일이 없습니다.')); return; }
       const language = languageOf(file.path), settings = readIdeSettings(), look = editorOptionsFor(settings, language);
       const base = { theme: applySyntaxTheme(monaco, settings), readOnly: true, automaticLayout: true, fontSize: look.fontSize, fontFamily: look.fontFamily,
         fontLigatures: look.fontLigatures, lineHeight: look.lineHeight };
       const starter = current.files.find(f => f.path === file.path)?.starter;
+      compare.disabled = typeof starter !== 'string';
+      sourceHint.textContent = compare.disabled ? '이 파일의 시작 코드가 없습니다.' : compare.checked ? '왼쪽: 시작 코드 · 오른쪽: 선택한 풀이 시점' : chosen.label;
       if (compare.checked && typeof starter === 'string') {
         diff = monaco.editor.createDiffEditor(host, { ...base, renderSideBySide: true });
         models = [monaco.editor.createModel(starter, language), monaco.editor.createModel(file.content, language)];

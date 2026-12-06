@@ -23,7 +23,7 @@ import { mountMarkdownEditor } from './shared/markdown-editor.mjs';
 import { chooseNugetPackage } from './shared/nuget-browser.mjs';
 import { createProjectTree, classSource, canAddProjectPath } from './shared/project-tree.mjs';
 import { childPath, parentPath, collectProjectItems, planProjectTransfer } from './shared/project-path-actions.mjs';
-import { planProjectRefactor } from './shared/project-refactor.mjs';
+import { planProjectRefactor, projectRefactorConfirmation } from './shared/project-refactor.mjs';
 import { fileIcon } from './shared/file-types.mjs';
 import { createListReorder, moveRelative } from './shared/list-reorder.mjs';
 
@@ -46,8 +46,8 @@ export function setOpenedWorkspace(saved) {
   status(`저장본 ${state.revision} 열림`);
 }
 export function onWorkspaceStateChange(listener) { workspaceStateListener = listener; }
-let saveStatus = '워크스페이스를 생성하거나 열어 주세요.', statusNode = null, shellStatus = null;
-let closing = false, switching = false;
+let saveStatus = '워크스페이스를 생성하거나 열어 주세요.', saveTone = '', statusNode = null, shellStatus = null;
+let closing = false, switching = false, publicationInFlight = false, previewInFlight = false;
 export async function withWorkspaceSwitch(change) {
   if (switching) return;
   switching = true;
@@ -59,18 +59,45 @@ let releaseTestsSplit = () => {};
 let authoringSection = 'details';
 let authoringCategory = 'basic', authoringProblem = null;
 const AUTHORING_RESUME_KEY = 'classtime.teacher.resume.';
+const LESSON_COLLAPSE_KEY = 'classtime.teacher.collapsed-lessons.';
+const collapsedByWorkspace = new Map();
+function collapsedLessons(workspace) {
+  if (!collapsedByWorkspace.has(workspace.id)) {
+    let ids = [];
+    try { const saved = JSON.parse(globalThis.localStorage?.getItem(LESSON_COLLAPSE_KEY + workspace.id) || '[]'); if (Array.isArray(saved)) ids = saved; } catch { /* optional storage */ }
+    collapsedByWorkspace.set(workspace.id, new Set(ids.filter(id => typeof id === 'string')));
+  }
+  const collapsed = collapsedByWorkspace.get(workspace.id);
+  const valid = new Set(workspace.lessons.map(lesson => lesson.id));
+  for (const id of collapsed) if (!valid.has(id)) collapsed.delete(id);
+  return collapsed;
+}
+function setLessonExpanded(workspace, id, expanded) {
+  const collapsed = collapsedLessons(workspace);
+  if (expanded) collapsed.delete(id); else collapsed.add(id);
+  try { globalThis.localStorage?.setItem(LESSON_COLLAPSE_KEY + workspace.id, JSON.stringify([...collapsed])); } catch { /* optional storage */ }
+}
 export function readAuthoringResume(workspace, storage = globalThis.localStorage) {
   try {
     const saved = JSON.parse(storage?.getItem(AUTHORING_RESUME_KEY + workspace.id) || 'null');
     const problem = workspace.lessons.flatMap(lesson => lesson.problems).find(item => item.id === saved?.problemId);
     if (!problem) return null;
-    const sections = problem.type === 'theory' ? ['details'] : isQuiz(problem) ? ['details', 'tests'] : ['details', 'code', 'tests'];
+    const sections = problemAuthoringSections(problem).map(([id]) => id);
     return { problemId: problem.id, section: sections.includes(saved.section) ? saved.section : 'details', category: problemAuthoringCategories(problem).some(([id]) => id === saved.category) ? saved.category : 'basic' };
   } catch { return null; }
 }
 function rememberAuthoring(workspace, problem) {
   if (!problem || overviewOpen || state?.workspace !== workspace) return;
   try { localStorage.setItem(AUTHORING_RESUME_KEY + workspace.id, JSON.stringify({ problemId: problem.id, section: authoringSection, category: authoringCategory })); } catch { /* storage is optional */ }
+}
+// One capability model for tabs, resume and menu/command-palette entries.
+export function problemAuthoringSections(problem) {
+  if (!problem) return [];
+  return [
+    ['details', '문제 구성·설정', 'book'],
+    ...(!isQuiz(problem) ? [['code', '시작 코드', 'code']] : []),
+    ...(problem.type !== 'theory' ? [['tests', isQuiz(problem) ? '정답 설정' : '채점 테스트', 'checkCircle']] : [])
+  ];
 }
 // Keep problem-writing tabs in the teacher's workflow order, not the storage schema's order.
 export function problemAuthoringCategories(problem) {
@@ -79,7 +106,8 @@ export function problemAuthoringCategories(problem) {
     ['basic', '문제 구성'],
     ...(!quiz ? [['project', '코드·프로젝트']] : []),
     ['grading', problem.type === 'theory' ? '완료·배점' : '채점 설정'],
-    ['ai', '학습 지원']
+    ['ai', '학습 지원'],
+    ...(!quiz ? [['advanced', '고급 설정']] : [])
   ];
 }
 const starters = {
@@ -91,7 +119,9 @@ const starters = {
   cpp: { label: 'C++', path: 'main.cpp', helper: 'helper.cpp', content: '#include <iostream>\n\nint main() {\n    return 0;\n}\n' }
 };
 // Test cards the teacher opened (or just added) stay open across re-renders.
-const openTests = new Set();
+const openTests = new Set(), closedTests = new Set();
+let referenceOutputRun = null;
+const testIsOpen = (test, count) => openTests.has(test.id) || (count <= 2 && !closedTests.has(test.id));
 const referenceFor = (problem, file) => Object.hasOwn(problem.referenceCode || {}, file.id) ? problem.referenceCode[file.id] : '';
 // 완성 코드가 없으면 시작 코드를 그대로 보여 주고, 교사가 그 위에서 고친다.
 const referenceSource = (problem, file) => Object.hasOwn(problem.referenceCode || {}, file.id) ? problem.referenceCode[file.id] : file.content;
@@ -113,9 +143,12 @@ function describeTest(test, index) {
   const parts = [`${index + 1}. ${TEST_TYPE[test.type] || test.type}`, `${test.weight}점`];
   if (test.required) parts.push('필수');
   if (test.officialOnly) parts.push('비공개');
-  if (test.type === 'console') parts.push(`입력 ${test.input ? `「${clip(test.input, 18)}」` : '없음'} → ${test.expectedOutput ? `「${clip(test.expectedOutput, 18)}」` : '출력 미입력'}`);
+  if (test.type === 'console') {
+    parts.push(`입력 ${test.input ? `「${clip(test.input, 18)}」` : '없음'} → ${test.compareOutput === false ? '콘솔 출력 비교 안 함' : test.expectedOutput ? `「${clip(test.expectedOutput, 18)}」` : '출력 미입력'}`);
+    if (test.database?.query) parts.push('DB 검사');
+  }
   else if (test.type === 'method') parts.push(`${test.className || '?'}.${test.methodName || '?'}`);
-  else if (test.type === 'gui') parts.push(`${test.steps?.length || 0}단계`);
+  else if (test.type === 'gui') { parts.push(`${test.steps?.length || 0}단계`); if (test.database?.query) parts.push('DB 검사'); }
   return parts.join(' · ');
 }
 // Monaco editors inside JUnit / unittest test cards; every re-render rebuilds the cards.
@@ -171,7 +204,8 @@ export function chooseNewProblem(lessonTitle, defaultLanguage = null) {
     const preview = el('aside', 'project-create-preview');
     const summary = el('p', 'project-create-summary'), previewFiles = el('div', 'project-create-files');
     const settings = el('div', 'project-create-settings');
-    settings.append(el('h3', 'add-problem-subhead', '2. 언어'), choices, el('h3', 'add-problem-subhead', '3. 프로젝트 유형'), templateList, frameworkField);
+    const templateHeading = el('h3', 'add-problem-subhead', '프로젝트 유형');
+    settings.append(el('h3', 'add-problem-subhead', '언어'), choices, templateHeading, templateList, frameworkField);
     preview.append(el('h3', '', '생성될 프로젝트'), summary, previewFiles);
     languageSection.append(settings, preview);
     const footer = el('footer', 'row-buttons add-problem-foot');
@@ -186,6 +220,7 @@ export function chooseNewProblem(lessonTitle, defaultLanguage = null) {
     function paintPreview() {
       const choice = options().find(item => item[0] === projectType);
       frameworkField.hidden = language !== 'csharp' || !['framework-console', 'windows-forms'].includes(projectType);
+      templateHeading.hidden = templateList.hidden = options().length <= 1;
       clear(previewFiles);
       summary.textContent = choice ? choice[1] + (frameworkField.hidden ? '' : ' · ' + framework.value.slice(1)) : '먼저 언어를 선택하세요.';
       for (const path of choice?.[3] || []) {
@@ -228,7 +263,7 @@ export function chooseNewProblem(lessonTitle, defaultLanguage = null) {
       buttons.set(key, button); choices.append(button);
     }
     const body = el('div', 'project-create-body');
-    body.append(el('h3', 'add-problem-subhead', '1. 문제 형식'), formats, languageSection, name.wrap);
+    body.append(el('h3', 'add-problem-subhead', '문제 형식'), formats, name.wrap, languageSection);
     form.append(head, body, footer);
     pickFormat('code');
     if (starters[defaultLanguage]) pick(defaultLanguage); else paintPreview();
@@ -246,7 +281,7 @@ export function chooseNewProblem(lessonTitle, defaultLanguage = null) {
     dialog.addEventListener('close', () => close(null));
     document.body.append(dialog); dialog.showModal();
     if (language) { name.input.focus?.(); name.input.select?.(); }
-    else buttons.values().next().value?.focus?.();
+    else formatButtons.values().next().value?.focus?.();
   });
 }
 // Lesson popup for [수업 추가] (mode 'add') and [수업 설정] (mode 'edit'). It edits a copy and resolves
@@ -285,7 +320,11 @@ function lessonDialog({ mode, lesson, inherited = {}, manage = null }) {
     policy.append(summary);
     const policyGrid = el('div', 'lesson-policy-grid'); policy.append(policyGrid);
     authoringPolicy(policyGrid, draft, inherited, () => {});
-    body.append(basics, policy);
+    if (adding) {
+      const optionalPolicy = el('details', 'phase3-optional-policy');
+      optionalPolicy.append(el('summary', '', '채점·실행 정책 (선택)'), policy);
+      body.append(basics, optionalPolicy);
+    } else body.append(basics, policy);
     let done = false;
     const close = (result = null) => {
       if (done) return; done = true;
@@ -316,6 +355,48 @@ function lessonDialog({ mode, lesson, inherited = {}, manage = null }) {
     dialog.addEventListener('close', () => close(null));
     dialog.append(form); document.body.append(dialog); dialog.showModal();
     name.input.focus?.(); name.input.select?.();
+  });
+}
+// Review the saved revision without mutating or publishing it.
+export function reviewPublication(workspace, { revision, lessonCount, problemCount, referenceCheck }) {
+  return new Promise(resolve => {
+    const previous = document.activeElement;
+    const dialog = createDialog('app-settings-dialog phase3-publication-dialog', { label: '학생용 수업 파일 배포 전 검토' });
+    const title = el('header', 'phase3-publication-head');
+    title.append(el('h2', '', '학생용 수업 파일 배포 전 검토'), el('p', 'small-muted', `「${workspace.title}」 · 저장본 v${revision}`));
+    const body = el('div', 'phase3-publication-body');
+    const problems = workspace.lessons.flatMap(lesson => lesson.problems);
+    const metrics = el('div', 'phase3-publication-metrics');
+    for (const [label, count] of [['수업', lessonCount], ['문제', problemCount], ['추후 채점', problems.filter(p => p.deferredGrading).length], ['평가 전용', problems.filter(p => p.assessmentMode === 'assessment').length]]) {
+      const item = el('div', 'phase3-publication-metric'); item.append(el('strong', '', String(count)), el('span', 'small-muted', label)); metrics.append(item);
+    }
+    body.append(metrics, el('p', '', '현재 저장본의 필수 배포 항목을 확인했습니다. 파일을 저장한 뒤 학생에게 직접 공유하세요.'));
+    const missing = problems.filter(problem => !String(problem.description || '').trim()).length;
+    if (missing) body.append(el('p', 'small-muted', `권장 사항: 문제 설명 미작성 ${missing}개 (배포를 막지 않습니다.)`));
+    if (referenceCheck) {
+      const skipped = referenceCheck.skipped || [];
+      const checks = el('section', 'phase3-publication-checks');
+      checks.append(el('h3', '', '배포 시 검증 예정'),
+        el('p', '', `완성 코드 자동 검증 ${referenceCheck.automatic}개 (2회 반복)`),
+        el('p', '', `DB 구조·초기 데이터 임시 복원 검증 ${referenceCheck.databaseChecks || 0}개`),
+        el('p', '', `완성 코드 자동 실행 제외 ${skipped.length}개`));
+      if (skipped.length) {
+        const details = el('details', 'phase3-publication-skipped');
+        details.append(el('summary', '', '별도 확인이 필요한 문제 보기'), el('p', 'small-muted', '제외된 문제는 교사가 별도로 확인해야 합니다.'));
+        for (const item of skipped) details.append(el('p', '', `${item.label} · ${item.reason}`));
+        checks.append(details);
+      }
+      body.append(checks);
+    }
+    body.append(el('p', 'small-muted', '학생용 파일에는 기존 배포 정책에 따라 허용된 내용만 포함됩니다. 작업 원본은 교사용으로 보관하세요.'));
+    let done = false;
+    const finish = result => { if (done) return; done = true; closeDialog(dialog, previous); resolve(result); };
+    const footer = el('footer', 'row-buttons phase3-publication-footer');
+    footer.append(action('취소', () => finish(false), 'button subtle'), action('저장 위치 선택', () => finish(true), 'button primary'));
+    dialog.append(title, body, footer);
+    dialog.addEventListener('cancel', event => { event.preventDefault(); finish(false); });
+    dialog.addEventListener('close', () => finish(false));
+    document.body.append(dialog); dialog.showModal();
   });
 }
 function validRelativePath(value) {
@@ -550,8 +631,8 @@ window.addEventListener('beforeunload', event => {
   }).catch(showError);
 });
 function status(message, tone = '') {
-  saveStatus = message;
-  if (statusNode?.isConnected) statusNode.textContent = message;
+  saveStatus = message; saveTone = tone;
+  if (statusNode?.isConnected) { statusNode.textContent = message; statusNode.setAttribute('data-tone', tone); }
   shellStatus?.(message, tone);
 }
 function persist(reason = 'autosave') {
@@ -562,19 +643,21 @@ function persist(reason = 'autosave') {
     status('저장 중…', 'info');
     try {
       const saved = await api.invoke('workspace:save', { workspace: document, revision: state.revision, reason });
+      if (session !== generation) return saved; // Never update the newly opened workspace with an old save response.
       state.revision = saved.revision;
-      status(saved.warning || `${reason === 'manual' ? '저장됨' : '자동 저장됨'} · 저장본 ${saved.revision}`, saved.warning ? 'warn' : '');
+      if (epoch === readinessEpoch) status(saved.warning || `${reason === 'manual' ? '저장됨' : '자동 저장됨'} · 저장본 ${saved.revision}`, saved.warning ? 'warn' : '');
+      else status('변경됨 · 자동 저장 대기', 'info');
       refreshHistory();
       if (session === generation) { savedReadinessEpoch = epoch; if (epoch === readinessEpoch) refreshReadiness(); }
       return saved;
-    } catch (error) { status('저장 실패 · 변경 내용이 아직 저장되지 않았습니다.', 'err'); throw error; }
+    } catch (error) { if (session === generation) status('저장 실패 · 변경 내용이 아직 저장되지 않았습니다.', 'err'); throw error; }
   });
   return queue;
 }
 function changed() {
   readinessEpoch++;
   pendingReadiness();
-  status('변경됨 · 자동 저장 대기');
+  status('변경됨 · 자동 저장 대기', 'info');
   clearTimeout(timer);
   timer = setTimeout(() => { timer = null; persist().catch(showError); }, 500);
 }
@@ -764,7 +847,9 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
   if (!ide) page.classList.add('workspace-page');
   (ide ? ide.editorArea : outer).append(page);
   let painted = false;
-  const lessonRows = new Map(), problemRows = new Map(), testRows = new Map();
+  const lessonRows = new Map(), problemRows = new Map(), testRows = new Map(), lessonVisibility = new Map();
+  let lastVisibleProblem = null;
+  let publicationNotice = null, paintPublicationNotice = () => {};
   const projectFolderState = new Map();
   let projectClipboard = null;
   rerenderWorkspace = () => { if (page.isConnected) render(); };
@@ -772,10 +857,14 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
     if (!page.isConnected) return false;
     const unmarked = clearAiMark(kind, id);
     if (kind === 'problem') {
+      const owner = state?.workspace.lessons.find(lesson => lesson.problems.some(problem => problem.id === id));
+      if (!owner) return false;
+      setLessonExpanded(state.workspace, owner.id, true);
       activeProblem = id; overviewOpen = false; authoringProblem = null;
       authoringSection = testId ? 'tests' : 'details';
       render();
     }
+    if (kind === 'lesson') lessonVisibility.get(id)?.(true);
     const test = testId && testRows.get(testId);
     if (test) test.open = true;
     const row = test?.firstChild || (kind === 'problem' ? problemRows : lessonRows).get(id);
@@ -792,7 +881,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
     refreshReadiness = pendingReadiness = () => {};
     if (painted) ide?.element.classList.add('ide-instant');
     painted = true;
-    lessonRows.clear(); problemRows.clear(); testRows.clear();
+    lessonRows.clear(); problemRows.clear(); testRows.clear(); lessonVisibility.clear();
     disposeWorkspaceEditor();
     clear(page);
     // The editor area also holds the welcome screen and the Monaco workbench, so clear
@@ -893,7 +982,8 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
     controls.append(action('자동 백업 및 복구', recoverLocal, 'button subtle'), action('암호화 백업 복원', restoreEncrypted, 'button subtle'));
     controls.append(action('실행 환경 관리 (Java·Python·.NET)', () => openAppSettings({ role: 'teacher', focus: 'runtime' }), 'button subtle'));
     statusNode = el('p', 'small-muted', saveStatus); statusNode.setAttribute('role', 'status');
-    if (!ide) page.append(statusNode); else shellStatus(saveStatus);
+    statusNode.setAttribute('data-tone', saveTone);
+    if (!ide) page.append(statusNode); else shellStatus(saveStatus, saveTone);
     if (!state) {
       const recent = el('section', ide ? 'start-recent' : 'result-cards workspace-recent');
       recent.append(el(ide ? 'h2' : 'h3', '', '최근 워크스페이스'));
@@ -1009,13 +1099,17 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
     const readinessSummary = el('p', 'phase3-readiness', '배포 준비 상태 확인 중…');
     readinessSummary.setAttribute('role', 'status');
     const overviewIssues = el('div', 'phase3-issues');
+    const overviewRecommendations = el('div', 'phase3-issues phase3-recommendations');
     const overviewRows = new Map();
     let readinessRequest = 0;
     const openIssue = issue => {
-      if (!issue.problemId) { ide?.showView('explorer'); (lessonActions.get(issue.lessonId) || addLesson)?.focus(); return; }
-      overviewOpen = false; activeProblem = issue.problemId; authoringProblem = issue.problemId;
-      authoringSection = issue.section === 'tests' ? 'tests' : 'details';
-      authoringCategory = issue.section === 'details' ? 'project' : 'grading'; render();
+      if (!issue.problemId) { ide?.showView?.('explorer'); lessonVisibility.get(issue.lessonId)?.(true); (lessonActions.get(issue.lessonId) || addLesson)?.focus?.(); return; }
+      const problem = w.lessons.flatMap(lesson => lesson.problems).find(item => item.id === issue.problemId);
+      if (!problem) return;
+      setLessonExpanded(w, w.lessons.find(lesson => lesson.problems.includes(problem)).id, true);
+      overviewOpen = false; activeProblem = problem.id; authoringProblem = problem.id;
+      authoringSection = problemAuthoringSections(problem).some(([id]) => id === issue.section) ? issue.section : 'details';
+      authoringCategory = issue.section === 'details' && !isQuiz(problem) ? 'project' : 'grading'; render();
     };
     const paintReadiness = (issues, message) => {
       const known = Array.isArray(issues);
@@ -1032,8 +1126,14 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         if (badge) badge.textContent = known ? (lesson.problems.length ? `${lessonReady}/${lesson.problems.length} 준비` : '문제 추가 필요') : '확인 대기';
       }
       readinessSummary.textContent = known ? `배포 준비 ${ready}/${count}개 · 수정 항목 ${issues.length}개` : message || '배포 준비 상태 확인 중…';
-      clear(overviewIssues);
-      if (known) for (const issue of issues) overviewIssues.append(action(issue.message, () => openIssue(issue), 'button subtle full'));
+      clear(overviewIssues); clear(overviewRecommendations);
+      if (known) {
+        if (issues.length) overviewIssues.append(el('h3', '', '배포 전 필수 수정'));
+        for (const issue of issues) overviewIssues.append(action(issue.message, () => openIssue(issue), 'button subtle full'));
+        const recommendations = w.lessons.flatMap(lesson => lesson.problems.filter(problem => !String(problem.description || '').trim()).map(problem => ({ lesson, problem })));
+        if (recommendations.length) overviewRecommendations.append(el('h3', '', '권장 사항 · 배포 가능 여부와 별개'), el('p', 'small-muted', '문제 설명을 작성하면 학생이 과제를 이해하기 쉽습니다.'));
+        for (const { lesson, problem } of recommendations) overviewRecommendations.append(action(`${lesson.title} → ${problem.title} → 설명 작성`, () => { activeProblem = problem.id; authoringProblem = problem.id; authoringSection = 'details'; authoringCategory = 'basic'; overviewOpen = false; render(); }, 'button subtle full'));
+      }
     };
     const updateReadiness = async () => {
       const request = ++readinessRequest, epoch = readinessEpoch, revision = state.revision, session = generation;
@@ -1048,15 +1148,37 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
     refreshReadiness = updateReadiness;
     pendingReadiness = () => { readinessRequest++; paintReadiness(null, '변경 사항 저장 후 배포 준비 상태를 확인합니다.'); };
     publication.hidden = true;
+    paintPublicationNotice = () => {
+      if (!publicationNotice || publicationNotice.session !== generation || state?.workspace !== w) return;
+      const { title, detail, tone, warnings } = publicationNotice;
+      clear(publication); publication.hidden = false;
+      publication.append(el('h3', '', title), el('p', tone === 'error' ? 'warning-note' : 'small-muted', detail));
+      for (const warning of warnings || []) publication.append(el('p', 'warning-note', warning));
+      publication.setAttribute('role', tone === 'error' ? 'alert' : 'status');
+    };
+    paintPublicationNotice();
     let addLesson;
     const lessonActions = new Map();
-    let publishing = false;
+    const renderSession = generation;
+    const showPublicationStatus = (title, detail, tone = '', warnings = []) => {
+      if (state?.workspace !== w || generation !== renderSession) return;
+      publicationNotice = { session: renderSession, title, detail, tone, warnings };
+      paintPublicationNotice();
+    };
     const publish = async () => {
-      if (publishing) return;
-      publishing = true;
+      if (publicationInFlight) return;
+      if (state?.workspace !== w || generation !== renderSession) return;
+      publicationInFlight = true;
+      showPublicationStatus('배포 준비 확인 중', '현재 변경 사항을 저장하고 배포 필수 항목을 확인합니다.');
+      const session = generation, epoch = readinessEpoch;
+      const current = () => session === generation && epoch === readinessEpoch && state?.workspace === w;
+      const changedDuringReview = () => { showPublicationStatus('배포 재검토 필요', '수업이 변경되었습니다. 배포 준비 상태를 다시 확인하세요.'); toast('수업이 변경되었습니다. 배포 준비 상태를 다시 확인하세요.', 'warning'); };
       try {
         await flushWorkspace();
+        if (!current()) { changedDuringReview(); return; }
         const { revision, issues, lessonCount, problemCount, referenceCheck } = await api.invoke('workspace:publish-check');
+        if (!current() || state.revision !== revision) { changedDuringReview(); return; }
+        publicationNotice = null;
         clear(publication);
         publication.hidden = !issues.length;
         if (issues.length) {
@@ -1065,31 +1187,40 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           publication.scrollIntoView?.({ block: 'nearest' });
           return;
         }
-        if (!await confirmAction('학생용 수업 파일을 만들까요?', '저장 위치 선택', {
-          detail: `「${w.title}」 전체 · 수업 ${lessonCount}개 · 문제 ${problemCount}개 · v${revision}\n파일을 저장한 뒤 학생에게 공유하세요.${referenceCheck ? `\n\n완성 코드 자동 검증: ${referenceCheck.automatic}개 (2회 반복)\nDB 구조·초기 데이터 임시 복원 검증: ${referenceCheck.databaseChecks || 0}개\n완성 코드 자동 실행 제외: ${referenceCheck.skipped.length}개${referenceCheck.skipped.length ? '\n' + referenceCheck.skipped.slice(0, 8).map(item=>item.label + ' · ' + item.reason).join('\n') + (referenceCheck.skipped.length > 8 ? '\n외 ' + (referenceCheck.skipped.length - 8) + '개' : '') + '\n제외된 문제는 교사가 별도로 확인해야 합니다.' : ''}` : ''}`
-        })) return;
-        await flushWorkspace();
+        if (!await reviewPublication(w, { revision, lessonCount, problemCount, referenceCheck })) { showPublicationStatus('배포 검토 취소', '수업 파일을 만들지 않았습니다. 편집을 이어가거나 다시 배포할 수 있습니다.'); return; }
+        if (!current() || state.revision !== revision) { changedDuringReview(); return; }
+        // Publish only the reviewed revision. A new edit requires a new review.
         if (referenceCheck?.automatic) toast('완성 코드를 반복 채점하여 배포 기준을 확인합니다.', 'info');
+        showPublicationStatus('수업 파일 생성 중', '저장 위치 선택과 배포 검증을 진행합니다.');
         const published = await api.invoke('workspace:publish', { revision });
+        if (!published) { showPublicationStatus('배포 취소', '수업 파일을 만들지 않았습니다. 다시 배포할 수 있습니다.'); return; }
+        showPublicationStatus('배포 완료', `저장본 v${revision}의 학생용 수업 파일을 만들었습니다.`);
         if (published?.warning) toast(published.warning, 'warning');
         if (published?.environmentWarnings?.length) {
           const warnings = published.environmentWarnings;
-          clear(publication);
-          publication.hidden = false;
-          publication.append(el('h3', '', '배포 완료 · 공식 채점 환경 기록 확인 필요'));
-          for (const warning of warnings) {
-            const title = w.lessons.flatMap(lesson=>lesson.problems).find(problem=>problem.id===warning.problemId)?.title || warning.problemId;
-            publication.append(el('p', 'warning-note', `${title} · ${warning.reason}`));
-          }
-          publication.append(el('p','small-muted','평가 문제의 실행 환경 지문을 기록하지 못한 경우 배포 당시 기준으로 공식 채점할 수 없습니다. 교사 PC의 실행 환경을 확인하세요.'));
+          showPublicationStatus('배포 완료 · 공식 채점 환경 기록 확인 필요',
+            '평가 문제의 실행 환경 지문을 기록하지 못한 경우 배포 당시 기준으로 공식 채점할 수 없습니다. 교사 PC의 실행 환경을 확인하세요.', 'warning',
+            warnings.map(warning => {
+              const title = w.lessons.flatMap(lesson => lesson.problems).find(problem => problem.id === warning.problemId)?.title || warning.problemId;
+              return `${title} · ${warning.reason}`;
+            }));
           toast(`실행 환경 지문 기록 실패 ${warnings.length}개 · 배포 후 확인 필요`, 'warn');
         }
-      } finally { publishing = false; }
+      } catch (error) {
+        showPublicationStatus('배포 실패 · 다시 시도 가능', error?.message || String(error), 'error');
+        showError(error);
+      } finally { publicationInFlight = false; }
     };
-    const previewCurrent = async () => {
-      if (!activeProblem) return;
-      await flushWorkspace();
-      await api.invoke('workspace:preview', { problemId: activeProblem });
+    const previewCurrent = async (problemId = activeProblem) => {
+      if (!problemId || previewInFlight || state?.workspace !== w) return;
+      const session = generation, epoch = readinessEpoch;
+      previewInFlight = true;
+      try {
+        await flushWorkspace();
+        if (session !== generation || state?.workspace !== w || !w.lessons.some(lesson => lesson.problems.some(problem => problem.id === problemId))) return;
+        if (epoch !== readinessEpoch) { toast('미리보기 준비 중 편집 내용이 변경되었습니다. 다시 미리보기 하세요.', 'warning'); return; }
+        await api.invoke('workspace:preview', { problemId });
+      } finally { previewInFlight = false; }
     };
     let workspaceTitle = null, workspaceContext = null;
     if (ide) {
@@ -1167,14 +1298,20 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
     }
     addLesson = action('수업 추가', async () => {
       const result = await lessonDialog({ mode: 'add', lesson: { title: `${w.lessons.length + 1}교시`, settings: {} }, inherited: w.settings });
-      if (!result) return;
-      w.lessons.push({ id: crypto.randomUUID(), title: result.title, settings: result.settings, problems: [] }); changed(); render();
+      if (!result || state?.workspace !== w) return;
+      w.lessons.push({ id: crypto.randomUUID(), title: result.title, settings: result.settings, problems: [] }); if (ide) overviewOpen = true; changed(); render();
     }, 'button', 'plus');
     navigation.append(addLesson);
     const bindReorder = createListReorder();
     const reorder = (items, source, target, after) => {
       if (moveRelative(items, items.find(item => item.id === source), items.find(item => item.id === target), after)) { changed(); render(); }
     };
+    const visibleProblem = !overviewOpen ? activeProblem : null;
+    if (ide && visibleProblem && visibleProblem !== lastVisibleProblem) {
+      const owner = w.lessons.find(lesson => lesson.problems.some(problem => problem.id === visibleProblem));
+      if (owner) setLessonExpanded(w, owner.id, true);
+    }
+    lastVisibleProblem = visibleProblem;
     for (const lesson of w.lessons) {
       const section = el('section', 'result-card workspace-lesson');
       const lessonTitle = el('h3', '', lesson.title);
@@ -1182,13 +1319,20 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       const duplicateLesson = () => { const clone = structuredClone(lesson); clone.id = crypto.randomUUID(); clone.title += ' (복사)';
         clone.problems.forEach(renewProblemIds);
         w.lessons.push(clone); changed(); render(); };
-      const deleteLesson = async () => { if (!await confirmAction('수업을 삭제할까요?', '수업 삭제', { detail: '현재 상태를 저장한 뒤 이력에서 복원할 수 있습니다.', warning: true })) return false; await flushWorkspace(); w.lessons = w.lessons.filter(l => l.id !== lesson.id); activeProblem = null; changed(); render(); return true; };
+      const deleteLesson = async () => {
+        if (!await confirmAction('수업을 삭제할까요?', '수업 삭제', { detail: '현재 상태를 저장한 뒤 이력에서 복원할 수 있습니다.', warning: true })) return false;
+        if (state?.workspace !== w || !w.lessons.includes(lesson)) return false;
+        await flushWorkspace();
+        if (state?.workspace !== w || !w.lessons.includes(lesson)) return false;
+        if (lesson.problems.some(problem => problem.id === activeProblem)) { activeProblem = null; authoringProblem = null; overviewOpen = true; }
+        w.lessons = w.lessons.filter(l => l.id !== lesson.id); changed(); render(); return true;
+      };
       // 수업 설정 opens the shared lesson popup on a draft; [저장] applies it, [취소]/Esc discards it.
       const openLessonSettings = async () => {
         const result = await lessonDialog({ mode: 'edit', lesson, inherited: w.settings, manage: close => [
           action('수업 복제', () => { close(); duplicateLesson(); }, 'button subtle compact', 'plus'),
           action('수업 삭제', async () => { if (await deleteLesson()) close(); }, 'button compact danger', 'trash')] });
-        if (!result) return;
+        if (!result || state?.workspace !== w || !w.lessons.includes(lesson)) return;
         lesson.title = result.title; lesson.settings = result.settings; changed(); render();
       };
       const lessonHead = el('div', 'workspace-lesson-head');
@@ -1198,6 +1342,22 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       const moveLessonDown = iconButton('down', '수업 아래로 이동', () => moveLesson(1));
       moveLessonUp.disabled = w.lessons.indexOf(lesson) === 0;
       moveLessonDown.disabled = w.lessons.at(-1) === lesson;
+      const lessonBody = ide ? el('div', 'phase3-lesson-problems') : section;
+      if (ide) {
+        const toggle = action('', () => setExpanded(lessonBody.hidden), 'button subtle compact phase3-lesson-toggle');
+        lessonBody.id = `lesson-problems-${lesson.id}`;
+        toggle.setAttribute('aria-controls', lessonBody.id);
+        const setExpanded = (expanded, remember = true) => {
+          lessonBody.hidden = !expanded;
+          toggle.textContent = expanded ? '▾' : '▸';
+          toggle.title = `${lesson.title} ${expanded ? '접기' : '펼치기'}`;
+          toggle.setAttribute('aria-expanded', String(expanded)); toggle.setAttribute('aria-label', toggle.title);
+          if (remember) setLessonExpanded(w, lesson.id, expanded);
+        };
+        lessonVisibility.set(lesson.id, setExpanded);
+        setExpanded(!collapsedLessons(w).has(lesson.id), false);
+        lessonHead.append(toggle);
+      }
       lessonHead.append(lessonTitle, moveLessonUp, moveLessonDown, iconButton('settings', '수업 설정', openLessonSettings));
       const deferredCount = lesson.problems.filter(p => p.deferredGrading).length;
       if (deferredCount) { const label = el('span', 'nav-task-kind', `추후 채점 ${deferredCount}`); label.title = '테스트 없이 소스 코드를 수집하는 문제 수'; lessonTitle.append(' ', label); }
@@ -1211,7 +1371,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       const addProblemMenu = action('문제 추가', async () => {
         const lastCode = [...lesson.problems].reverse().find(item => !isQuiz(item));
         const picked = await chooseNewProblem(lesson.title, lastCode?.settings?.language || lesson.settings?.language || w.settings?.language || 'java');
-        if (!picked) return;
+        if (!picked || state?.workspace !== w || !w.lessons.includes(lesson)) return;
         const id = crypto.randomUUID();
         if (picked.format && picked.format !== 'code') {
           // 객관식·빈칸·단답형 (src/shared/quiz.mjs): no sources or tests, the answers live in problem.quiz.
@@ -1235,7 +1395,8 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       for (const problem of lesson.problems) {
         if (!ide) edit(section, '문제 이름', problem.title, value => { problem.title = value; });
         const editButton = action('', () => {
-          activeProblem = problem.id; overviewOpen = false; authoringSection = 'details';
+          if (activeProblem !== problem.id) { authoringSection = 'details'; authoringCategory = 'basic'; }
+          activeProblem = problem.id; overviewOpen = false;
           // Opening a problem also means the teacher has looked inside its lesson.
           clearAiMark('problem', problem.id);
           clearAiMark('lesson', lesson.id);
@@ -1267,7 +1428,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         const readiness = el('span', 'phase3-problem-state', '확인 대기'); readyBadges.set(problem.id, readiness); editButton.append(readiness);
         bindReorder(editButton, { group: 'problems:' + lesson.id, id: problem.id, label: problem.title,
           onMove: (source, target, after) => reorder(lesson.problems, source, target, after) });
-        section.append(editButton);
+        lessonBody.append(editButton);
         const moveProblem = offset => { const index = lesson.problems.indexOf(problem), target = index + offset; if (target < 0 || target >= lesson.problems.length) return; lesson.problems.splice(index, 1); lesson.problems.splice(target, 0, problem); changed(); render(); };
         const problemActions = el('div', 'row-buttons workspace-problem-actions');
         const moveProblemUp = iconButton('up', '문제 위로 이동', () => moveProblem(-1));
@@ -1276,12 +1437,25 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         moveProblemDown.disabled = lesson.problems.at(-1) === problem;
         problemActions.append(moveProblemUp, moveProblemDown,
           action('복제', () => { const clone = structuredClone(problem); renewProblemIds(clone); clone.title += ' (복사)'; lesson.problems.push(clone); activeProblem = clone.id; overviewOpen = false; authoringSection = 'details'; changed(); render(); }, 'button compact'),
-          action('문제 삭제', async () => { if (!await confirmAction('문제를 삭제할까요?', '문제 삭제', { detail: '삭제하기 전에 현재 코드를 저장합니다.', warning: true })) return; await flushWorkspace(); lesson.problems = lesson.problems.filter(p => p.id !== problem.id); if (activeProblem === problem.id) activeProblem = null; changed(); render(); }, 'button compact danger', 'trash'));
+          action('문제 삭제', async () => {
+            if (!await confirmAction('문제를 삭제할까요?', '문제 삭제', { detail: '삭제하기 전에 현재 코드를 저장합니다.', warning: true })) return;
+            const current = () => state?.workspace === w && w.lessons.includes(lesson) && lesson.problems.includes(problem);
+            if (!current()) return;
+            await flushWorkspace(); if (!current()) return;
+            if (activeProblem === problem.id) {
+              const index = lesson.problems.indexOf(problem);
+              activeProblem = (lesson.problems[index + 1] || lesson.problems[index - 1])?.id || null;
+              authoringProblem = null; authoringSection = 'details'; authoringCategory = 'basic';
+              if (!activeProblem) overviewOpen = true;
+            }
+            lesson.problems = lesson.problems.filter(p => p.id !== problem.id); changed(); render();
+          }, 'button compact danger', 'trash'));
         bindContextMenu(editButton, () => [buttonMenuAction(editButton, '문제 편집'), copyMenuAction('문제 이름 복사', problem.title), null, ...buttonMenuActions(problemActions)]);
         if (!ide) section.append(problemActions);
         if (problem.id === activeProblem && monaco && (!ide || !overviewOpen)) renderProblem(canvas, lesson, problem, updateRowTitle, problemActions);
       }
-      section.append(addProblemMenu);
+      lessonBody.append(addProblemMenu);
+      if (ide) section.append(lessonBody);
       navigation.append(section);
     }
     if (aiArrivals.size) {
@@ -1292,6 +1466,8 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       aiArrivals.clear();
     }
     if (ide) {
+      const selected = w.lessons.flatMap(lesson => lesson.problems).find(problem => problem.id === activeProblem);
+      const sectionItems = problemAuthoringSections(selected).map(([id, label, icon]) => ({ label, icon, run: () => showSection(id) }));
       ide.setMenus([
         { label: '파일', icon: 'file', items: [
           { label: '새 워크스페이스', run: () => controls.children[0].dispatchEvent(new Event('click')) },
@@ -1329,10 +1505,8 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           { label: '패널 좌우 이동', run: () => { ide.dockSidebar(ide.settings.panelSide === 'left' ? 'right' : 'left'); render(); } },
           { separator: true },
           { label: '워크스페이스 개요', run: () => { overviewOpen = true; render(); } },
-          { label: '문제 작성', icon: 'book', run: () => showSection('details') },
-          { label: '시작 코드', icon: 'code', run: () => showSection('code') },
-          { label: '채점 테스트', icon: 'checkCircle', run: () => showSection('tests') },
-          { label: '콘솔', icon: 'terminal', run: () => { showSection('code'); ide.showPanelTab('console'); } },
+          ...sectionItems,
+          ...(selected && !isQuiz(selected) ? [{ label: '콘솔', icon: 'terminal', run: () => { showSection('code'); ide.showPanelTab('console'); } }] : []),
           { separator: true },
           { label: '실행 환경 팩', icon: 'box', run: () => ide.showView('packs') }
         ] }
@@ -1352,16 +1526,20 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         const lesson = w.lessons.find(item => item.problems.some(problem => problem.id === activeProblem));
         const problem = lesson?.problems.find(item => item.id === activeProblem);
         commands.append(action('이어서 작업하기', () => { overviewOpen = false; render(); }, 'button primary', 'code'));
-        if (problem) home.append(el('p', 'small-muted phase3-resume', `이어서 작업할 문제: ${lesson.title} · ${problem.title} · ${authoringSection === 'code' ? '시작 코드' : authoringSection === 'tests' ? '채점·정답 설정' : '문제 구성·설정'}`));
+        if (problem) {
+          const area = authoringSection === 'details' ? problemAuthoringCategories(problem).find(([id]) => id === authoringCategory)?.[1] : problemAuthoringSections(problem).find(([id]) => id === authoringSection)?.[1];
+          home.append(el('p', 'small-muted phase3-resume', `이어서 작업할 문제: ${lesson.title} · ${problem.title} · ${area || '문제 구성'}`));
+        }
       }
       commands.append(action('수업 추가', () => addLesson.dispatchEvent(new Event('click')), 'button subtle', 'plus'), action('준비 상태 다시 확인', async () => { await flushWorkspace(); }, 'button subtle', 'refresh'));
-      home.append(commands, overviewIssues);
+      home.append(commands, overviewIssues, overviewRecommendations);
       for (const lesson of w.lessons) {
         const group = el('section', 'authoring-card'); group.append(el('h3', '', lesson.title));
-        if (!lesson.problems.length) group.append(el('p', 'small-muted', '문제를 추가하세요.'));
+        if (!lesson.problems.length) group.append(el('p', 'small-muted', '첫 문제를 만들어 수업을 시작하세요.'));
+        group.append(action('문제 추가', () => lessonActions.get(lesson.id)?.dispatchEvent(new Event('click')), 'button subtle compact', 'plus'));
         for (const problem of lesson.problems) {
           const row = el('div', 'phase3-overview-row');
-          const button = action(problem.title, () => { activeProblem = problem.id; overviewOpen = false; authoringSection = 'details'; render(); }, 'button subtle');
+          const button = action(problem.title, () => { if (activeProblem !== problem.id) { authoringSection = 'details'; authoringCategory = 'basic'; } activeProblem = problem.id; overviewOpen = false; render(); }, 'button subtle');
           const label = el('span', 'phase3-problem-state', '확인 대기'); overviewRows.set(problem.id, label); row.append(button, label); group.append(row);
         }
         home.append(group);
@@ -1376,7 +1554,8 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
     if (!ide) { split.append(navigation, canvas); page.append(split, historyHost); }
     if (readinessEpoch !== savedReadinessEpoch) pendingReadiness(); else updateReadiness();
     function renderProblem(host, lesson, problem, updateRowTitle, problemActions) {
-      let syncProjectSelection = () => {}, selectCategory = () => {};
+      let syncProjectSelection = () => {}, selectCategory = () => {}, syncWorkflow = () => {};
+      let workflowNav;
       const updateWorkspaceContext = () => {
         if (workspaceContext) workspaceContext.textContent = `${lesson.title} · ${problem.title}`;
       };
@@ -1390,22 +1569,14 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       const codeHost = ide ? el('section', 'teacher-section teacher-code') : host;
       if (ide) {
         const views = theory ? { details: propertiesHost } : quiz ? { details: propertiesHost, tests: testHost } : { details: propertiesHost, code: codeHost, tests: testHost };
-        const tabs = el('nav', 'authoring-nav'), buttons = new Map();
-        tabs.setAttribute('aria-label', '문제 편집 영역');
-        const sections = [['details', '문제 구성·설정', 'book']];
-        if (!quiz) sections.push(['code', '시작 코드', 'code']);
-        if (!theory) sections.push(['tests', quiz ? '정답 설정' : '채점 테스트', 'checkCircle']);
-        for (const [id, title, icon] of sections) {
-          const button = action(title, () => showSection(id), 'button subtle authoring-tab', icon);
-          buttons.set(id, button); tabs.append(button);
-        }
+        workflowNav = el('nav', 'authoring-nav phase3-authoring-workflow');
+        workflowNav.setAttribute('role', 'tablist');
+        workflowNav.setAttribute('aria-label', '문제 제작 영역');
         showSection = id => {
           if (!views[id]) id = 'details';
           authoringSection = ide.element.dataset.authoringSection = id;
-          for (const [name, node] of Object.entries(views)) {
-            node.hidden = name !== id;
-            buttons.get(name).setAttribute('aria-pressed', String(name === id));
-          }
+          for (const [name, node] of Object.entries(views)) node.hidden = name !== id;
+          syncWorkflow();
           ide.tabStrip.hidden = id !== 'code';
           ide.breadcrumb.hidden = id !== 'code';
           if (id === 'tests') {
@@ -1422,38 +1593,45 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           ide.refreshAiDock?.();
           rememberAuthoring(w, problem);
         };
-        ide.editorArea.append(tabs, ...Object.values(views));
+        ide.editorArea.append(workflowNav, ...Object.values(views));
         if (quiz && !theory) testHost.append(el('h2', '', `정답 설정 · ${QUIZ_LABEL[problem.type]}`), el('p', 'muted', '학생은 실행 환경 없이 [정답 확인]으로 바로 채점받습니다. 학생용 수업 파일에는 정답이 암호화된 해시로만 들어갑니다.'));
         if (ide) ide.element.dataset.authoringQuiz = quiz ? 'true' : '';
-        showSection(authoringSection);
         // Title row: the problem's own actions (move, duplicate, delete) sit next to the heading.
         const titleRow = el('div', 'authoring-title-row');
         titleRow.append(el('h2', '', '문제 작성'), problemActions);
         propertiesHost.append(titleRow, canvas);
       }
       if (!ide) host.append(el('h2', '', problem.title));
-      const groups = { basic: host, support: host, project: host, grading: host, ai: host, notes: host };
+      const groups = { basic: host, support: host, project: host, grading: host, ai: host, notes: host, advanced: host };
       if (ide) {
-        const bar = el('div', 'authoring-categories');
-        bar.setAttribute('role', 'tablist');
-        bar.setAttribute('aria-label', '문제 작성 카테고리');
         const panels = new Map(), buttons = new Map();
-        const select = id => { authoringCategory = panels.has(id) ? id : 'basic'; updateTabs(panels, buttons, authoringCategory); if (authoringCategory === 'project') for (const node of panels.get('project')?.querySelectorAll?.('.source-required-controls') || []) node.refreshRequiredControls?.(); rememberAuthoring(w, problem); };
-        host.append(bar);
-        for (const [id, label] of problemAuthoringCategories(problem)) {
+        const categories = problemAuthoringCategories(problem);
+        const sections = new Map(problemAuthoringSections(problem).map(([id, label]) => [id, label]));
+        const select = id => {
+          if (id === 'code' || id === 'tests') { showSection(id); return; }
+          authoringCategory = categories.some(([key]) => key === id) ? id : 'basic';
+          showSection('details');
+        };
+        const addTab = (id, label, panel) => {
           const button = action(label, () => select(id), 'authoring-category-tab');
-          const panel = el('section', 'authoring-category');
           button.id = `authoring-tab-${id}`; panel.id = `authoring-category-${id}`;
           button.setAttribute('role', 'tab'); button.setAttribute('aria-controls', panel.id);
           panel.setAttribute('role', 'tabpanel'); panel.setAttribute('aria-labelledby', button.id);
-          panel.dataset.category = id;
-          buttons.set(id, button); panels.set(id, panel); groups[id] = panel;
-          bar.append(button); host.append(panel);
+          buttons.set(id, button); panels.set(id, panel); workflowNav.append(button);
+        };
+        for (const [id, label] of categories) {
+          const panel = el('section', 'authoring-category');
+          panel.dataset.category = id; groups[id] = panel; host.append(panel);
+          addTab(id, label, panel);
+          if (id === 'project' && sections.has('code')) addTab('code', sections.get('code'), codeHost);
+          if (id === 'grading' && sections.has('tests')) addTab('tests', sections.get('tests'), testHost);
         }
-        bindTabKeys(bar, buttons, { select });
+        syncWorkflow = () => updateTabs(panels, buttons, authoringSection === 'details' ? authoringCategory : authoringSection);
+        bindTabKeys(workflowNav, buttons, { select });
         groups.support = groups.basic; groups.notes = groups.ai;
         selectCategory = select;
-        select(authoringCategory);
+        if (!categories.some(([id]) => id === authoringCategory)) authoringCategory = 'basic';
+        showSection(authoringSection);
       }
       // Every field keeps the label > span + input shape so clicking a label focuses its field.
       const cardIn = (target, title, hint, className = '') => {
@@ -1489,7 +1667,8 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       const gradeCard = cardIn(groups.grading, '배점'); gradeCard.append(points.wrap);
       if (ide && !theory) gradeCard.append(action(quiz ? '정답 설정 열기' : '채점 테스트·완성 코드 열기', () => showSection('tests'), 'button primary compact', 'checkCircle'));
       if (ide && !quiz) groups.project.append(action('시작 코드 편집', () => showSection('code'), 'button primary compact', 'code'));
-      if (ide && !theory && quiz) testHost.append(action('배점·채점 설정', () => { showSection('details'); selectCategory('grading'); }, 'button subtle compact'));
+      if (ide && !theory && quiz) testHost.append(el('p', 'small-muted phase3-test-guide', '정답과 평가 방식을 설정한 뒤 학생 화면에서 확인하세요.'));
+      if (ide && !theory && quiz) testHost.append(action('배점·채점 설정', () => selectCategory('grading'), 'button subtle compact'));
       const describe = cardIn(groups.basic, '문제 설명', '학생 화면에 Markdown으로 표시됩니다. ## 제목, 목록, `코드`를 쓸 수 있습니다.');
       const description = labeled('문제 설명 (Markdown)', problem.description, true);
       description.input.rows = ide ? 9 : 5; description.input.spellcheck = false;
@@ -1551,7 +1730,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         if (ide) {
           teacherRun?.dispose(); teacherRun = null;
           ide.clearPanel('console').append(el('p', 'muted', '이 문제는 코드를 실행하지 않습니다.'));
-        } else host.prepend(action('학생 화면으로 미리보기', async () => { await flushWorkspace(); await api.invoke('workspace:preview', { problemId: problem.id }); }, 'button primary'));
+        } else host.prepend(action('학생 화면으로 미리보기', () => previewCurrent(problem.id), 'button primary'));
         if (theory) { groups.grading.append(el('p', 'small-muted', automaticCheck)); return; }
         const properties = cardIn(groups.grading, '채점 설정', '비워 둔 항목은 수업·워크스페이스 설정을 그대로 따릅니다. 빈칸이 여러 개면 [부분 점수]로 맞힌 빈칸만큼 점수를 줍니다.');
         const policy = el('div', 'authoring-policy'); properties.append(policy);
@@ -1563,6 +1742,12 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       const problemLanguage = problem.settings.language || lesson.settings.language || w.settings.language || 'java';
       const csharpProject = problem.externalIde?.enabled && problemLanguage === 'csharp';
       const starter = starters[problemLanguage];
+      if (ide) {
+        const context = el('div', 'phase3-project-context');
+        const type = problemLanguage === 'java' && problem.externalIde?.java?.projectType === 'swing' ? 'Swing 화면 앱' : problemLanguage === 'csharp' && problem.externalIde?.csharp?.projectType === 'windows-forms' ? 'Windows Forms' : '코드 프로젝트';
+        context.append(el('strong', '', `${starter?.label || problemLanguage} · ${type}`), el('span', 'small-muted', problem.externalIde?.enabled ? '외부 IDE 연동' : 'ClassTime 내장 편집·실행'));
+        groups.project.prepend(context);
+      }
       let projectTreeView;
       const treeState = projectFolderState.get(problem.id) || { folder: '', expanded: new Map() };
       projectFolderState.set(problem.id, treeState);
@@ -1581,13 +1766,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         await flushWorkspace(); if (!active()) return false;
         const plan = planProjectRefactor(problem, target, path, problemLanguage);
         const fingerprint = JSON.stringify([problem.files, problem.projectFolders, problem.referenceCode, problem.settings, problem.tests]);
-        const detail = [target.path + ' → ' + path,
-          '변경될 파일: ' + plan.changedFiles.length + '개 (시작 코드, 완성 코드 및 채점 참조 포함 검토)',
-          ...plan.mappings.slice(0,12).map(([from,to]) => from + ' → ' + to),
-          ...(plan.mappings.length > 12 ? ['외 ' + (plan.mappings.length - 12) + '개'] : []),
-          ...plan.warnings,
-          ...(target.kind === 'file' && target.path.split('.').at(-1) !== path.split('.').at(-1) ? ['파일 확장명이 변경됩니다. 실행에 영향을 줄 수 있습니다.'] : []),
-          '정적 참조를 자동 변경합니다. 동적 참조, 문자열 및 복잡한 코드의 참조는 변경 후 확인하세요.'].join('\n');
+        const detail = projectRefactorConfirmation(problem, plan, target, path);
         if (!await confirmAction('경로 및 관련 참조를 변경할까요?', '변경', { detail, warning: true }) || !active()) return false;
         if (fingerprint !== JSON.stringify([problem.files, problem.projectFolders, problem.referenceCode, problem.settings, problem.tests])) throw new Error('확인 중 프로젝트가 변경되었습니다. 다시 시도하세요.');
         problem.files = plan.files; problem.projectFolders = plan.projectFolders;
@@ -1697,13 +1876,24 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       }
       sourceActions.append(action('파일 추가', async () => {
         const example = csharpProject ? 'Form2.cs' : starter?.helper || '';
-        const name = await askSourcePath('파일 추가', example); if (!name) return;
+        const name = await askSourcePath('파일 추가', example); if (!name || !active()) return;
+        if (problem.files.length >= 100 || !canAddProjectPath(name, problem.files, problem.projectFolders || [])) { toast('파일 수 제한 또는 중복 파일 경로를 확인하세요.', 'error'); return; }
         problem.files.push({ id: crypto.randomUUID(), path: name, content: '', readOnly: false }); changed(); render();
       }, 'button subtle', 'plus'));
       const sourceHeader = el('div','source-files-header');
       sourceHeader.append(el('strong','','소스 파일 '+problem.files.length+'개'),sourceActions);
       fileDetails.append(sourceHeader,el('p','small-muted','파일별 학생 권한과 필수 컨트롤을 설정합니다. 파일 이름을 누르면 시작 코드가 열립니다.'));
-      const sourceList = el('div','source-file-list'); fileDetails.append(sourceList);
+      const sourceList = el('div','source-file-list'), sourceRows = [];
+      const sourceSearch = labeled('소스 파일 검색'); sourceSearch.input.type = 'search'; sourceSearch.input.placeholder = '파일 이름 또는 경로';
+      const sourceCount = el('p', 'small-muted phase3-file-count'); sourceCount.setAttribute('role', 'status');
+      const filterSourceFiles = () => {
+        const query = sourceSearch.input.value.trim().toLowerCase(); let visible = 0;
+        for (const [file, row] of sourceRows) { row.hidden = !file.path.toLowerCase().includes(query); if (!row.hidden) visible++; }
+        sourceCount.textContent = query ? `${visible}/${sourceRows.length}개 표시${visible ? '' : ' · 검색 결과 없음'}` : `${sourceRows.length}개 파일`;
+      };
+      sourceSearch.input.addEventListener('input', filterSourceFiles);
+      if (problem.files.length > 1) fileDetails.append(sourceSearch.wrap, sourceCount);
+      fileDetails.append(sourceList);
       for (const file of problem.files) {
         const row = el('article', 'source-properties source-file-card');
         const open = action(file.path, () => { showSection('code'); workbench?.selectFile(file); }, 'button subtle compact source-name', 'file');
@@ -1713,7 +1903,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         identity.append(open, el('span', `source-flag ${file.readOnly ? 'locked' : ''}`, file.readOnly ? '읽기 전용' : '학생 수정 가능'));
         controls.append(
           action('이름 변경', async () => { const name = await askSourcePath('이름 변경', file.path); if (!name || name === file.path) return; try { await transferProjectItem({ kind: 'file', id: file.id, path: file.path }, name); } catch (error) { showError(error); } }, 'button subtle compact'),
-          action('파일 삭제', async () => { if (!await confirmAction('코드 파일을 삭제할까요?', '파일 삭제', { detail: `${file.path}\n저장 이력에서 복원할 수 있습니다.`, warning: true })) return; await flushWorkspace();
+          action('파일 삭제', async () => { if (!await confirmAction('코드 파일을 삭제할까요?', '파일 삭제', { detail: `${file.path}\n저장 이력에서 복원할 수 있습니다.`, warning: true }) || !active() || !problem.files.includes(file)) return; await flushWorkspace(); if (!active() || !problem.files.includes(file)) return;
             problem.files = problem.files.filter(f => f.id !== file.id);
             if (problem.referenceCode) delete problem.referenceCode[file.id];
             changed(); render(); }, 'button subtle compact danger-text'));
@@ -1730,9 +1920,10 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         }
         const header = el('div','source-file-header'); header.append(identity,controls);
         row.append(header, permissions);
-        sourceList.append(row);
+        sourceList.append(row); sourceRows.push([file, row]);
         if (csharpProject && problem.externalIde.csharp?.projectType !== 'console') renderRequiredControls(row, problem, file, () => { changed(); workbench?.refreshDescription(); for (const node of testHost.querySelectorAll?.('.gui-scenario-host') || []) node.refreshGuiScenario?.(); });
       }
+      filterSourceFiles();
       const stdin = labeled('표준 입력', '', true), output = el('pre', 'terminal', '[실행] 또는 [정답 확인]을 누르세요.');
       stdin.input.className = 'stdin';
       let running = false, runSource = 'files';
@@ -1827,8 +2018,19 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       if (['java', 'csharp'].includes(problemLanguage)) {
         const dependencies = el('section', 'source-dependencies');
         const libraryActions = el('div', 'row-buttons source-actions');
-        dependencies.append(el('h4', '', '외부 라이브러리'), libraryActions);
-        fileDetails.append(dependencies);
+        const linked = (w.libraries || []).filter(lib => problem.libraryIds?.includes(lib.id));
+        dependencies.append(el('h4', '', '외부 라이브러리'), el('p', 'small-muted', `이 문제에 연결된 라이브러리 ${linked.length}개 · 다른 문제의 연결은 유지됩니다.`), libraryActions);
+        if (!linked.length) dependencies.append(el('p', 'small-muted', '연결된 라이브러리가 없습니다.'));
+        for (const lib of linked) {
+          const row = el('div', 'source-properties phase3-library-row');
+          row.append(el('strong', '', lib.name), el('span', 'small-muted', lib.purpose === 'junit' ? 'JUnit' : problemLanguage === 'java' ? 'JAR' : 'DLL'), action('연결 해제', async () => {
+            if (!await confirmAction('이 문제에서 라이브러리 연결을 해제할까요?', '연결 해제', { detail: `${lib.name}\n워크스페이스의 라이브러리 파일과 다른 문제의 연결은 유지됩니다.` }) || !active() || !problem.libraryIds?.includes(lib.id)) return;
+            problem.libraryIds = problem.libraryIds.filter(id => id !== lib.id); changed(); render();
+          }, 'button subtle compact'));
+          dependencies.append(row);
+        }
+        const dependencyHost = ide ? cardIn(groups.project, '라이브러리 및 패키지', '이 문제의 빌드·실행에 필요한 의존성을 관리합니다.') : fileDetails;
+        dependencyHost.append(dependencies);
         if (problemLanguage === 'java') libraryActions.append(action('JAR 연결', async () => { await flushWorkspace(); const saved = await api.invoke('workspace:library', { problemId: problem.id }); if (saved) { state = saved; generation++; savedReadinessEpoch = ++readinessEpoch; render(); } }, 'button subtle'),
           action('JUnit JAR 연결', async () => { await flushWorkspace(); const saved = await api.invoke('workspace:library', { problemId: problem.id, purpose: 'junit' }); if (saved) { state = saved; generation++; savedReadinessEpoch = ++readinessEpoch; render(); } }, 'button subtle'));
         if (problemLanguage === 'csharp') {
@@ -1860,14 +2062,19 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
             }, 'button subtle compact danger-text'));
             packages.append(row);
           }
-          fileDetails.append(packages);
+          dependencyHost.append(packages);
         }
       }
-      if (!ide) host.prepend(action('학생 화면으로 미리보기', async () => { await flushWorkspace(); await api.invoke('workspace:preview', { problemId: problem.id }); }, 'button primary'));
+      if (!ide) host.prepend(action('학생 화면으로 미리보기', () => previewCurrent(problem.id), 'button primary'));
       // Grading and run policy for this problem. Empty fields inherit the lesson and workspace.
-      const properties = cardIn(groups.grading, '채점·실행 설정', '비워 둔 항목은 수업·워크스페이스 설정을 그대로 따릅니다.');
+      const properties = cardIn(groups.grading, '채점 설정', '비워 둔 항목은 수업·워크스페이스 설정을 그대로 따릅니다.');
       const policy = el('div', 'authoring-policy'); properties.append(policy);
-      authoringPolicy(policy, problem, { ...w.settings, ...lesson.settings }, changed, problemLanguage);
+      let advancedHost;
+      if (ide) {
+        const advancedCard = cardIn(groups.advanced, '실행 및 상세 채점 조건', '상위 설정을 따르는 경우 변경할 필요가 없습니다.');
+        advancedHost = el('div', 'authoring-policy'); advancedCard.append(advancedHost);
+      }
+      authoringPolicy(policy, problem, { ...w.settings, ...lesson.settings }, changed, problemLanguage, { advancedHost });
       renderExternalIdeOptions(groups.project, problem, { language: problemLanguage, changed, rerender: render,
         preview: async () => { await flushWorkspace(); return api.invoke('workspace:external-ide', { lessonId: lesson.id, problemId: problem.id }); } });
       const tests = el('section', 'test-grid'), addTests = el('div', 'row-buttons');
@@ -1876,7 +2083,11 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       const gradingHost = ide ? testHost : el('section', 'teacher-tests-studio embedded');
       if (!ide) host.append(gradingHost);
       const testsPane = el('div', 'teacher-form teacher-tests reference-tests');
-      if (ide) testsPane.append(action('배점·채점 설정 열기', () => { showSection('details'); selectCategory('grading'); }, 'button subtle compact', 'settings'));
+      if (ide) {
+        const shortcuts = el('div', 'row-buttons phase3-test-shortcuts');
+        shortcuts.append(action('배점·채점 설정 열기', () => selectCategory('grading'), 'button subtle compact', 'settings'), action(csharpProject && problem.externalIde.csharp?.projectType !== 'console' ? '파일·필수 컨트롤 설정' : '코드·프로젝트 설정', () => selectCategory('project'), 'button subtle compact', 'file'));
+        testsPane.append(shortcuts);
+      }
       const rememberReference = file => {
         const starter = problem.files.find(item => item.id === file.id);
         const same = !starter || file.content === starter.content;
@@ -1987,11 +2198,17 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       }
       // What the grading looks like at a glance.
       const allTests = problem.tests || [];
-      const summary = el('div', 'test-summary');
-      for (const [label, value, tone] of [['테스트', allTests.length, allTests.length ? '' : 'warn'],
-        ['테스트 배점 합계', allTests.reduce((sum, t) => sum + (Number(t.weight) || 0), 0), ''], ['필수', allTests.filter(t => t.required).length, '']]) {
-        const item = el('div', `test-summary-item ${tone}`); item.append(el('strong', '', String(value)), el('span', 'small-muted', label)); summary.append(item);
+      const summary = el('div', 'test-summary'), summaryValues = new Map();
+      for (const label of ['테스트', '테스트 배점 합계', '필수']) {
+        const item = el('div', `test-summary-item ${label === '테스트' && !allTests.length ? 'warn' : ''}`), value = el('strong');
+        item.append(value, el('span', 'small-muted', label)); summaryValues.set(label, value); summary.append(item);
       }
+      const refreshTestSummary = () => {
+        summaryValues.get('테스트').textContent = String(allTests.length);
+        summaryValues.get('테스트 배점 합계').textContent = String(allTests.reduce((sum, t) => sum + (Number(t.weight) || 0), 0));
+        summaryValues.get('필수').textContent = String(allTests.filter(t => t.required).length);
+      };
+      refreshTestSummary();
       if (problem.deferredGrading) summary.append(el('p', 'warning-note', '추후 채점 모드: 학생에게 테스트를 배포하지 않습니다. 제출을 받은 뒤 테스트를 추가하고 현재 문제 기준으로 재채점하세요.'));
       else if (!allTests.length) summary.append(el('p', 'warning-note', '채점 테스트가 하나 이상 있어야 배포할 수 있습니다.'));
       const modeLabel = el('label', ''); modeLabel.append(el('span', '', '평가 운영 모드 '));
@@ -2030,10 +2247,13 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           problem.gradingVersion = (problem.gradingVersion || 1) + 1; changed(); render();
         } finally { deferCheck.disabled = false; }
       });
-      const expandAll = action(allTests.every(t => openTests.has(t.id)) ? '모두 접기' : '모두 펼치기', () => {
-        const close = allTests.every(t => openTests.has(t.id));
-        for (const t of allTests) close ? openTests.delete(t.id) : openTests.add(t.id);
-        render();
+      const expandAll = action(allTests.every(t => testIsOpen(t, allTests.length)) ? '모두 접기' : '모두 펼치기', () => {
+        const close = allTests.every(t => testIsOpen(t, allTests.length));
+        for (const t of allTests) {
+          if (close) { openTests.delete(t.id); closedTests.add(t.id); } else { closedTests.delete(t.id); openTests.add(t.id); }
+          const row = testRows.get(t.id); if (row) row.open = !close;
+        }
+        expandAll.textContent = close ? '모두 펼치기' : '모두 접기';
       }, 'button subtle compact');
       expandAll.hidden = !allTests.length;
       // Toolbar: add buttons on the left, fold/unfold on the right; the cards follow.
@@ -2050,7 +2270,9 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         releaseTestsSplit = () => { releasePane(); releaseSplit(); };
       } else gradingHost.append(testsPane);
       if (!allTests.length) tests.append(el('p', 'empty-message muted test-empty', '아직 채점 테스트가 없습니다. 위의 버튼으로 테스트를 추가하세요.'));
+      const canAddTest = () => { if ((problem.tests || []).length < 100) return true; toast('문제당 테스트는 100개까지 추가할 수 있습니다.', 'error'); return false; };
       addTests.append(action('콘솔 테스트 추가', () => {
+        if (!canAddTest()) return;
         const id = crypto.randomUUID(); openTests.add(id);
         (problem.tests ||= []).push({ id, type: 'console', input: '', expectedOutput: '', weight: 1, required: true });
         problem.gradingVersion = (problem.gradingVersion || 1) + 1; changed(); render();
@@ -2059,6 +2281,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       if ((external || internalSwing) && !(problemLanguage === 'csharp' && problem.externalIde?.csharp?.projectType === 'console') && !(problemLanguage === 'java' && problem.externalIde?.java?.projectType === 'console')) {
         // C6: GUI scenarios open the student's form and drive it by control name.
         addTests.append(action('화면 테스트 추가', () => {
+          if (!canAddTest()) return;
           const id = crypto.randomUUID(); openTests.add(id);
           const selectedForm = problemLanguage === 'csharp' ? guiForms(problem)[0] : null;
           if (selectedForm && !selectedForm.file.guiForm) selectedForm.file.guiForm = { className: selectedForm.className, controls: [] };
@@ -2069,6 +2292,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         tests.append(el('p', 'small-muted', internalSwing ? 'ClassTime에서 Java 화면 앱을 실행하고 콘솔·화면 테스트로 채점합니다. 화면 테스트는 별도의 숨겨진 데스크톱에서 실행됩니다.' : `외부 IDE 문제는 콘솔 테스트(표준 입력 → 출력)와 화면 테스트(폼을 열어 입력·클릭·확인)로 채점합니다.${usesDb ? ' 테스트마다 DB를 정의대로 다시 만든 뒤 실행하고, "DB 검사 쿼리" 결과도 비교합니다.' : ''} 완성 코드 채점은 왼쪽에 작성한 교사 전용 소스로 실행합니다. 외부 IDE에서 편집한 교사 미리보기 프로젝트는 기존 [정답 확인]으로 별도 채점할 수 있습니다.`));
       }
       function addTest(type, fields, problemType) {
+        if (!canAddTest()) return;
         const id = crypto.randomUUID(); openTests.add(id);
         (problem.tests ||= []).push({ id, type, weight: 1, required: true, ...fields });
         problem.type = problemType; problem.gradingVersion = (problem.gradingVersion || 1) + 1; changed(); render();
@@ -2086,15 +2310,20 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           className: 'MainTest', source: 'import org.junit.jupiter.api.Test;\nimport static org.junit.jupiter.api.Assertions.*;\npublic class MainTest {\n    @Test void test() {\n        // 생성자·메서드·객체 상태를 검사하세요.\n        fail("테스트를 작성하세요.");\n    }\n}\n'
         }, 'class'), 'button', 'plus'));
       }
+      if (allTests.length >= 100) { for (const button of addTests.children) button.disabled = true; toolbar.append(el('p', 'small-muted', '테스트 100개 제한에 도달했습니다.')); }
       for (const [index, test] of (problem.tests || []).entries()) {
         const box = el('details', 'test-card test-item'), head = el('summary', 'test-item-summary', describeTest(test, index));
         testRows.set(test.id, box);
-        box.open = openTests.has(test.id) || allTests.length <= 2;
-        box.addEventListener('toggle', () => { box.open ? openTests.add(test.id) : openTests.delete(test.id); });
+        box.open = testIsOpen(test, allTests.length);
+        box.addEventListener('toggle', () => {
+          if (box.open) { closedTests.delete(test.id); openTests.add(test.id); } else { openTests.delete(test.id); closedTests.add(test.id); }
+          expandAll.textContent = allTests.every(t => testIsOpen(t, allTests.length)) ? '모두 접기' : '모두 펼치기';
+        });
         // Any edit inside the card refreshes its one-line summary.
         box.addEventListener('input', () => { head.textContent = describeTest(test, index); });
         box.addEventListener('change', () => { head.textContent = describeTest(test, index); });
         const body = el('div', 'test-item-body'), io = el('div', 'test-io');
+        let expectedField;
         box.append(head, body);
         if (test.type === 'console') body.append(io);
         if (test.type === 'gui') { body.append(el('h4', '', '화면 테스트')); body.classList.add('gui-scenario-host'); renderGuiScenarioEditor(body, test, { changed: () => { problem.gradingVersion++; changed(); }, language: problemLanguage, usesDb, problem }); }
@@ -2116,7 +2345,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           }
           const multi = test.type === 'console';
           const f = labeled(title, test[key], multi); f.input.addEventListener('input', () => { test[key] = f.input.value; problem.gradingVersion++; changed(); });
-          if (multi) { f.input.spellcheck = false; f.input.classList?.add('code-input'); f.input.rows = 4; io.append(f.wrap); } else body.append(f.wrap);
+          if (multi) { f.input.spellcheck = false; f.input.classList?.add('code-input'); f.input.rows = 4; io.append(f.wrap); if (key === 'expectedOutput') expectedField = f.input; } else body.append(f.wrap);
         }
         // C5: DB state check after the student's program ran (external-IDE DB problems).
         if (test.type === 'console' && usesDb) {
@@ -2135,32 +2364,78 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
             problem.gradingVersion++; changed();
           };
           query.input.addEventListener('input', sync); expected.input.addEventListener('input', sync);
-          body.append(compareOutput.wrap, query.wrap, expected.wrap);
+          const database = el('section', 'phase3-test-db');
+          database.append(el('h4', '', 'DB 상태 검사'), el('p', 'small-muted', '프로그램 실행 후 SELECT 결과를 기대 결과와 비교합니다. 콘솔 출력 비교는 별도로 설정할 수 있습니다.'), compareOutput.wrap, query.wrap, expected.wrap);
+          body.append(database);
         }
-        if (test.type === 'console') body.append(action('완성 코드로 실행해 예상 출력 채우기', async () => {
-          if (test.compareOutput === false) { toast('출력 비교를 켠 뒤 예상 출력을 채우세요.', 'info'); return; }
-          if (!problem.files.length) { toast('소스 파일을 먼저 추가하세요.', 'error'); return; }
-          const input = test.input || '', expected = test.expectedOutput, session = generation;
+        if (test.type === 'console') {
+          const preview = el('section', 'phase3-output-preview');
+          const report = el('p', 'small-muted phase3-output-status', '완성 코드를 실행하면 실제 출력을 확인할 수 있습니다.');
+          report.setAttribute('role', 'status');
+          const comparison = el('div', 'phase3-output-comparison'); comparison.hidden = true;
+          const expectedSnapshot = el('pre', 'phase3-output-value'), actualOutput = el('pre', 'phase3-output-value');
+          const expectedBox = el('div'), actualBox = el('div');
+          expectedBox.append(el('h4', '', '실행 당시 예상 출력'), expectedSnapshot);
+          actualBox.append(el('h4', '', '실제 출력'), actualOutput);
+          comparison.append(expectedBox, actualBox);
+          let snapshot = null;
           const executionConfig = () => JSON.stringify([w.settings, lesson.settings, problem.settings, problem.files, problem.referenceCode, problem.externalIde, problem.libraryIds, w.libraries, problem.nugetPackages]);
-          const code = executionConfig();
-          const stillCurrent = () => session === generation && state.workspace === w && w.lessons.includes(lesson) &&
-            lesson.problems.includes(problem) && problem.tests.includes(test) && test.input === input &&
-            test.expectedOutput === expected && test.compareOutput !== false && executionConfig() === code;
-          await flushWorkspace();
-          if (!stillCurrent()) return;
-          const result = await api.invoke('workspace:execute', { workspaceId: w.id, revision: state.revision, lessonId: lesson.id, problemId: problem.id, mode: 'run-reference', input });
-          if (result.error || result.stage === 'compile' || result.timedOut || result.canceled || result.overflow || result.memoryLimited || result.exitCode !== 0) {
-            toast(`완성 코드를 실행하지 못했습니다. 테스트 탭에서 확인하세요.\n${clip(result.error || result.stderr || (result.timedOut ? '시간 제한 초과' : `종료 코드 ${result.exitCode}`), 200)}`, 'error'); return;
-          }
-          if (typeof result.stdout !== 'string') { toast('완성 코드의 콘솔 출력을 읽지 못했습니다.', 'error'); return; }
-          if (result.stdout.length > 10000) { toast('예상 출력은 10,000자 이하여야 합니다.', 'error'); return; }
-          if (!stillCurrent()) return;
-          if (test.expectedOutput && test.expectedOutput !== result.stdout && !await confirmAction('예상 출력을 실행 결과로 바꿀까요?', '예상 출력 바꾸기', {
-            detail: `현재 예상 출력\n${clip(test.expectedOutput, 120)}\n\n새 실행 결과\n${clip(result.stdout, 120)}` })) return;
-          if (!stillCurrent()) return;
-          test.expectedOutput = result.stdout || ''; problem.gradingVersion = (problem.gradingVersion || 1) + 1; openTests.add(test.id); changed(); render();
-          toast('실행 결과로 예상 출력을 채웠습니다.', 'success');
-        }, 'button subtle compact', 'play'));
+          const current = saved => !!saved && active() && generation === saved.session && testRows.get(test.id) === box &&
+            problem.tests.includes(test) && test.input === saved.input && test.expectedOutput === saved.expected &&
+            test.compareOutput !== false && executionConfig() === saved.code && readinessEpoch === saved.epoch;
+          const display = text => text === '' ? '(빈 출력)' : text;
+          const apply = async () => {
+            const saved = snapshot;
+            if (!current(saved)) { report.textContent = '편집 내용이 달라졌습니다. 완성 코드를 다시 실행하세요.'; applyButton.disabled = true; return; }
+            if (saved.stdout.length > 10000) { report.textContent = '예상 출력은 10,000자 이하여야 합니다.'; return; }
+            if (test.expectedOutput && test.expectedOutput !== saved.stdout && !await confirmAction('예상 출력을 실행 결과로 바꿀까요?', '예상 출력 바꾸기', {
+              detail: `현재 예상 출력\n${clip(test.expectedOutput, 120)}\n\n새 실행 결과\n${clip(saved.stdout, 120)}` })) return;
+            if (!current(saved)) { report.textContent = '편집 내용이 달라졌습니다. 완성 코드를 다시 실행하세요.'; applyButton.disabled = true; return; }
+            test.expectedOutput = saved.stdout; expectedField.value = saved.stdout;
+            problem.gradingVersion = (problem.gradingVersion || 1) + 1;
+            head.textContent = describeTest(test, index); changed();
+            report.textContent = '실제 출력을 예상 출력으로 반영했습니다. 공식 채점 결과는 완성 코드 채점으로 확인하세요.';
+            applyButton.disabled = true; snapshot = null;
+            toast('실행 결과로 예상 출력을 채웠습니다.', 'success');
+          };
+          const execute = async fill => {
+            if (referenceOutputRun || running || teacherRun?.running) { report.textContent = '다른 실행이 끝난 뒤 다시 시도하세요.'; return; }
+            if (test.compareOutput === false) { report.textContent = '출력 비교를 켠 뒤 실행하세요.'; return; }
+            if (!problem.files.length) { report.textContent = '소스 파일을 먼저 추가하세요.'; return; }
+            const saved = { input: test.input, expected: test.expectedOutput, session: generation, code: executionConfig(), epoch: readinessEpoch };
+            const token = {}; referenceOutputRun = token; running = true;
+            snapshot = null; comparison.hidden = true;
+            applyButton.disabled = runButton.disabled = fillButton.disabled = true;
+            report.textContent = '완성 코드 실행 중…'; ide?.refreshCommandAvailability?.();
+            try {
+              await flushWorkspace();
+              if (!current(saved)) { report.textContent = '편집 내용이 달라졌습니다. 다시 실행하세요.'; return; }
+              const result = await api.invoke('workspace:execute', { workspaceId: w.id, revision: state.revision, lessonId: lesson.id, problemId: problem.id, mode: 'run-reference', input: saved.input || '' });
+              if (!current(saved)) { report.textContent = '실행 중 편집 내용이 달라졌습니다. 다시 실행하세요.'; return; }
+              if (result.error || result.stage === 'compile' || result.timedOut || result.canceled || result.overflow || result.memoryLimited || result.exitCode !== 0) {
+                report.textContent = `완성 코드 실행 실패 · ${clip(result.error || result.stderr || (result.timedOut ? '시간 제한 초과' : result.canceled ? '실행 취소' : `종료 코드 ${result.exitCode}`), 300)}`;
+                return;
+              }
+              if (typeof result.stdout !== 'string') { report.textContent = '완성 코드의 콘솔 출력을 읽지 못했습니다.'; return; }
+              const stdout = result.stdout;
+              expectedSnapshot.textContent = display(saved.expected ?? '');
+              actualOutput.textContent = display(stdout.slice(0, 10000)) + (stdout.length > 10000 ? '\n… (10,000자 이후 생략)' : '');
+              comparison.hidden = false;
+              report.textContent = stdout.length > 10000 ? '출력 길이 초과 · 예상 출력으로 반영할 수 없습니다.' :
+                (stdout === (saved.expected ?? '') ? '실행 당시 원문 일치' : '실행 당시 원문 차이 있음') + ' · 공식 채점은 설정된 출력 비교 방식을 따릅니다.';
+              if (stdout.length <= 10000) { snapshot = { ...saved, stdout }; applyButton.disabled = false; if (fill) await apply(); }
+            } catch (error) { report.textContent = '실행 요청 실패 · ' + clip(error?.message || error, 300); }
+            finally {
+              if (referenceOutputRun === token) referenceOutputRun = null;
+              running = false; runButton.disabled = fillButton.disabled = false; ide?.refreshCommandAvailability?.();
+            }
+          };
+          const runButton = action('완성 코드 실행 · 출력 확인', () => execute(false), 'button subtle compact', 'play');
+          const fillButton = action('완성 코드로 실행해 예상 출력 채우기', () => execute(true), 'button subtle compact', 'play');
+          const applyButton = action('실제 출력을 예상 출력으로 반영', apply, 'button subtle compact'); applyButton.disabled = true;
+          const commands = el('div', 'row-buttons phase3-output-actions'); commands.append(runButton, fillButton, applyButton);
+          preview.append(commands, report, comparison); body.append(preview);
+        }
         if (test.type === 'method') {
           for (const [key, title] of [['arguments', '인수 (JSON 배열)'], ['expected', '기대 반환값 (JSON)']]) {
             const f = labeled(title, JSON.stringify(test[key]), true); f.input.addEventListener('change', () => {
@@ -2176,10 +2451,14 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         // Footer: score and required on the left, order / duplicate / delete on the right.
         const foot = el('div', 'test-item-foot');
         const weight = labeled('배점', test.weight); weight.input.type = 'number'; weight.input.min = 1; weight.input.max = 10000; weight.wrap.classList?.add('test-weight');
-        weight.input.addEventListener('change', () => { test.weight = Number(weight.input.value); problem.gradingVersion++; changed(); });
+        weight.input.addEventListener('change', () => {
+          const value = Number(weight.input.value);
+          if (!Number.isFinite(value) || value <= 0 || value > 10000) { weight.input.value = String(test.weight); toast('배점은 0보다 크고 10,000 이하이어야 합니다.', 'error'); return; }
+          test.weight = value; problem.gradingVersion++; changed(); refreshTestSummary(); head.textContent = describeTest(test, index);
+        });
         const required = labeled('필수 테스트'); required.input.type = 'checkbox'; required.input.checked = test.required;
         required.wrap.title = '필수 테스트를 하나라도 통과하지 못하면 이 문제는 통과로 인정되지 않습니다.';
-        required.input.addEventListener('change', () => { test.required = required.input.checked; problem.gradingVersion++; changed(); });
+        required.input.addEventListener('change', () => { test.required = required.input.checked; problem.gradingVersion++; changed(); refreshTestSummary(); head.textContent = describeTest(test, index); });
         const moveTest = offset => {
           const from = problem.tests.indexOf(test), to = from + offset;
           if (to < 0 || to >= problem.tests.length) return;
@@ -2188,6 +2467,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         const up = iconButton('up', '테스트 위로 이동', () => moveTest(-1)), down = iconButton('down', '테스트 아래로 이동', () => moveTest(1));
         up.disabled = index === 0; down.disabled = index === problem.tests.length - 1;
         const duplicate = action('테스트 복제', () => {
+          if (!canAddTest()) return;
           const copy = structuredClone(test); copy.id = crypto.randomUUID(); openTests.add(copy.id);
           problem.tests.splice(problem.tests.indexOf(test) + 1, 0, copy); problem.gradingVersion++; changed(); render();
         }, 'button subtle compact');

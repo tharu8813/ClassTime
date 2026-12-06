@@ -480,7 +480,8 @@ test('팔레트는 닫을 때 초점을 복원하고 Tab 초점을 내부에 유
   const tab = Object.assign(new Event('keydown', { cancelable: true }), { key: 'Tab', shiftKey: true });
   palette.element.dispatchEvent(tab);
   assert.equal(tab.defaultPrevented, true);
-  assert.equal(palette.input.focused, true);
+  const closeButton = palette.element.find(node => node.getAttribute('aria-label') === '명령 팔레트 닫기');
+  assert.equal(closeButton.focused, true);
   palette.element.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Escape' }));
   assert.equal(palette.isOpen, false);
   assert.equal(previous.focused, true);
@@ -710,4 +711,105 @@ test('학생 집중 모드와 패널 접기는 저장된 너비를 변경하지 
   ide.setPanelAvailable('console', true);
   ide.showPanelTab('console');
   assert.equal(ide.settings.activePanelTab, 'console');
+});
+
+test('팔레트는 상태 갱신 시 선택을 보존하고 비활성 및 빈 목록의 ARIA 상태를 정리한다', async t => {
+  installDom(t);
+  const { createCommandPalette } = await import('../src/shared/command-palette.mjs');
+  const palette = createCommandPalette();
+  let unavailable = false, ran = 0;
+  const commands = [{label:'저장',run:()=>{}},{label:'실행',disabled:()=>unavailable,run:()=>ran++},{label:'중지',run:()=>{}}];
+  const key = value => palette.input.dispatchEvent(Object.assign(new Event('keydown',{cancelable:true}),{key:value}));
+  palette.setCommands(commands); palette.open(); key('ArrowDown');
+  palette.setCommands(commands.map(command => ({...command})));
+  assert.equal(palette.list.children[1].getAttribute('aria-selected'),'true');
+  unavailable = true; key('Enter');
+  assert.equal(ran,0); assert.equal(palette.list.children[1].getAttribute('aria-disabled'),'true');
+  assert.equal(palette.input.getAttribute('aria-activedescendant'),'');
+  key('ArrowUp'); assert.equal(palette.list.children[2].getAttribute('aria-selected'),'true');
+  palette.input.value = '일치하지않는명령'; palette.input.dispatchEvent(new Event('input'));
+  assert.equal(palette.input.getAttribute('aria-expanded'),'false');
+  assert.equal(palette.input.getAttribute('aria-activedescendant'),'');
+  palette.element.find(node => node.getAttribute('aria-label') === '명령 팔레트 닫기').dispatchEvent(new Event('click'));
+  await Promise.resolve(); assert.equal(palette.isOpen,false);
+});
+
+
+test('IDE layout changes retain running state and splitters ignore perpendicular and IME keys', async t => {
+  installDom(t);
+  const { createIdeShell } = await import('../src/shared/ide-shell.mjs');
+  const ide = createIdeShell({ role: 'teacher' });
+  t.after(() => ide.dispose());
+  ide.setRunActive(true);
+  ide.toggleSidebar();
+  ide.togglePanel();
+  ide.dockSidebar('right');
+  assert.equal(ide.element.classList.contains('is-running'), true);
+  const splitter = ide.element.find(node => node.classList.contains('ide-splitter-horizontal'));
+  const height = ide.settings.outputHeight;
+  for (const props of [{ key: 'ArrowLeft' }, { key: 'ArrowUp', keyCode: 229 }]) {
+    splitter.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), props));
+    assert.equal(ide.settings.outputHeight, height);
+  }
+  splitter.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'ArrowUp' }));
+  assert.equal(ide.settings.outputHeight, height + 16);
+  assert.equal(splitter.getAttribute('aria-valuenow'), String(height + 16));
+});
+
+test('command refresh preserves the keyboard-selected enabled command', async t => {
+  installDom(t);
+  const { createCommandPalette } = await import('../src/shared/command-palette.mjs');
+  const palette = createCommandPalette();
+  const commands = [{ label: 'First', run() {} }, { label: 'Second', run() {} }];
+  palette.setCommands(commands); palette.open();
+  palette.input.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'ArrowDown' }));
+  const selected = palette.input.getAttribute('aria-activedescendant');
+  palette.setCommands(commands);
+  assert.equal(palette.input.getAttribute('aria-activedescendant'), selected);
+  assert.equal(palette.list.children[1].getAttribute('aria-selected'), 'true');
+  palette.close();
+});
+
+
+test('palette refuses stale queued commands after the workspace command set is replaced', async t => {
+  installDom(t);
+  const { createCommandPalette } = await import('../src/shared/command-palette.mjs');
+  const palette = createCommandPalette(), ran = [];
+  palette.setCommands([{ label: 'old', run: () => ran.push('old') }]);
+  palette.open();
+  palette.input.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Enter' }));
+  palette.setCommands([{ label: 'new', run: () => ran.push('new') }]);
+  await Promise.resolve();
+  assert.deepEqual(ran, []);
+  assert.deepEqual(palette.recent(), []);
+  palette.open();
+  palette.input.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Enter' }));
+  await Promise.resolve();
+  assert.deepEqual(ran, ['new']);
+});
+
+
+test('IDE menu clamps to viewport and protects IME and stale actions', async t => {
+  installDom(t);
+  const { createIdeShell } = await import('../src/shared/ide-shell.mjs');
+  const calls = [];
+  const ide = createIdeShell({ role: 'teacher', menus: [{ label: '파일', items: [{ label: '저장', run: () => calls.push('old') }] }] });
+  t.after(() => ide.dispose());
+  window.innerWidth = 400; window.innerHeight = 240;
+  const button = ide.element.find(node => node.classList.contains('ide-menu-button'));
+  const list = ide.element.find(node => node.classList.contains('ide-menu-list'));
+  list.getBoundingClientRect = () => ({ left: 320, right: 570, top: 35, bottom: 350 });
+  const key = (node, name, extra = {}) => node.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: name, ...extra }));
+  key(button, 'Enter', { isComposing: true }); assert.equal(list.hidden, true);
+  key(button, 'Enter'); assert.equal(list.hidden, false);
+  assert.equal(list.style.left, '-174px');
+  assert.equal(list.style.maxHeight, '201px');
+  key(list, 'Escape', { keyCode: 229 }); assert.equal(list.hidden, false);
+  const entry = list.children[0];
+  entry.dispatchEvent(new Event('click'));
+  ide.setMenus([{ label: '파일', items: [{ label: '저장', run: () => calls.push('new') }] }]);
+  await Promise.resolve(); assert.deepEqual(calls, []);
+  const newEntry = ide.element.find(node => node.classList.contains('ide-menu-item'));
+  newEntry.dispatchEvent(new Event('click')); await Promise.resolve();
+  assert.deepEqual(calls, ['new']);
 });

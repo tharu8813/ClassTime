@@ -416,15 +416,22 @@ function allowed(language) {
   const settings = options();
   return completionEnabled(settings, language) ? settings.completionOptions : null;
 }
+function headerPrefix(language, before) {
+  if (!HEADERS[language]) return null;
+  const lineStart = before.lastIndexOf('\n') + 1;
+  const match = /^\s*#\s*include\s*[<"]([\w.]*)$/.exec(before.slice(lineStart));
+  if (!match || maskSource(before.slice(0, lineStart), language).mode !== 'code') return null;
+  return match[1];
+}
 export function assistSuggestions(language, beforeCaret) {
   const prefs = allowed(language);
   if (!prefs) return [];
   const before = String(beforeCaret);
+  const header = headerPrefix(language, before);
+  if (header !== null) return byPrefix(HEADERS[language].map(name => item(name, name, '헤더', 'Module')), header);
   const { masked, mode } = maskSource(before, language);
   if (mode !== 'code') return [];
   const line = masked.split('\n').at(-1) || '';
-  const include = line.match(/#include\s*[<"]([\w.]*)?$/);
-  if (include && HEADERS[language]) return byPrefix(HEADERS[language].map(name => item(name, name, '헤더', 'Module')), include[1] || '');
   const importing = language === 'python' && line.match(/^\s*(?:import|from)\s+([A-Za-z_]\w*)?$/);
   if (importing) return byPrefix(Object.keys(PY_MODULES).map(name => item(name, name, '모듈', 'Module')), importing[1] || '');
   const fromImport = language === 'python' && line.match(/^\s*from\s+([A-Za-z_]\w*)\s+import\s+([A-Za-z_]\w*)?$/);
@@ -461,32 +468,34 @@ export function assistSuggestions(language, beforeCaret) {
   const snippets = prefs.snippets ? (SNIPPETS[language] || []) : [];
   return byPrefix([...symbols, ...library, ...snippets, ...keywords], typed);
 }
-export function callContext(beforeCaret) {
-  const before = String(beforeCaret);
-  let depth = 0;
-  for (let i = before.length - 1; i >= 0; i--) {
-    const char = before[i];
-    if (char === ')') depth++;
-    else if (char === '(') {
-      if (depth) { depth--; continue; }
-      const name = before.slice(0, i).match(/([A-Za-z_]\w*)$/)?.[1];
-      if (!name) return null;
-      let argument = 0, nested = 0;
-      for (let j = i + 1; j < before.length; j++) {
-        const next = before[j];
-        if (next === '(') nested++;
-        else if (next === ')') nested = Math.max(0, nested - 1);
-        else if (next === ',' && !nested) argument++;
+export function callContext(beforeCaret, language = 'java') {
+  const { masked } = maskSource(String(beforeCaret), language);
+  const stack = [];
+  const closes = { ')': '(', ']': '[', '}': '{' };
+  for (let i = 0; i < masked.length; i++) {
+    const char = masked[i];
+    if (char === '(' || char === '[' || char === '{') {
+      let name = null;
+      if (char === '(') {
+        let end = i;
+        while (end > 0 && /\s/.test(masked[end - 1])) end--;
+        let start = end;
+        while (start > 0 && /\w/.test(masked[start - 1])) start--;
+        const word = masked.slice(start, end);
+        if (/^[A-Za-z_]\w*$/.test(word)) name = word;
       }
-      return { name, argument };
-    }
+      stack.push({ char, name, argument: 0 });
+    } else if (closes[char]) {
+      if (stack.at(-1)?.char === closes[char]) stack.pop();
+    } else if (char === ',' && stack.at(-1)?.char === '(') stack.at(-1).argument++;
   }
-  return null;
+  const call = [...stack].reverse().find(entry => entry.char === '(' && entry.name);
+  return call ? { name: call.name, argument: call.argument } : null;
 }
 export function signatureHelp(language, beforeCaret) {
   const prefs = allowed(language);
   if (!prefs?.parameterHints) return null;
-  const context = callContext(beforeCaret);
+  const context = callContext(beforeCaret, language);
   const user = context && language !== 'java' ? userSignature(language, String(beforeCaret), context.name) : null;
   const signatures = context && (user || SIGNATURES[language]?.[context.name]);
   if (!signatures?.length) return null;
@@ -544,9 +553,9 @@ function userSignature(language, before, name) {
   const params = found.params.filter(param => param.name !== 'self' && param.name !== 'this');
   return [sig(`${name}(${params.map(param => param.type && param.type !== 'var' && param.type !== 'auto' ? `${param.type} ${param.name}` : param.name).join(', ')})`, '이 파일의 함수', params.length)];
 }
-function toMonaco(monaco, entries, model, position) {
+function toMonaco(monaco, entries, model, position, header = null) {
   const word = model.getWordUntilPosition(position);
-  const range = { startLineNumber: position.lineNumber, endLineNumber: position.lineNumber, startColumn: word.startColumn, endColumn: word.endColumn };
+  const range = { startLineNumber: position.lineNumber, endLineNumber: position.lineNumber, startColumn: header === null ? word.startColumn : position.column - header.length, endColumn: header === null ? word.endColumn : position.column };
   return entries.map((entry, index) => ({ label: entry.label, detail: entry.detail, documentation: entry.detail || undefined, kind: monaco.languages.CompletionItemKind[entry.kind] || monaco.languages.CompletionItemKind.Text,
     insertText: entry.insertText, insertTextRules: entry.snippet ? monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet : undefined,
     range, sortText: String(index).padStart(4, '0') }));
@@ -557,10 +566,11 @@ export function registerLanguageAssist(monaco) {
   registered.add(monaco);
   for (const language of ['python', 'c', 'cpp', 'csharp']) {
     const id = monacoLanguageId(language);
-    const triggers = language === 'python' ? ['.'] : language === 'cpp' ? ['.', '>', ':'] : ['.', '>'];
-    monaco.languages.registerCompletionItemProvider(id, { triggerCharacters: triggers, provideCompletionItems(model, position) {
+    const triggers = language === 'python' ? ['.'] : language === 'cpp' ? ['.', '>', ':', '<', '"'] : language === 'c' ? ['.', '>', '<', '"'] : ['.', '>'];
+    monaco.languages.registerCompletionItemProvider(id, { triggerCharacters: triggers, provideCompletionItems(model, position, _context, token) {
+      if (token?.isCancellationRequested) return { suggestions: [] };
       const before = model.getValue().slice(0, model.getOffsetAt(position));
-      return { suggestions: toMonaco(monaco, assistSuggestions(language, before), model, position) };
+      return { suggestions: toMonaco(monaco, assistSuggestions(language, before), model, position, headerPrefix(language, before)) };
     } });
     monaco.languages.registerSignatureHelpProvider?.(id, { signatureHelpTriggerCharacters: ['(', ','], provideSignatureHelp(model, position) {
       const help = signatureHelp(language, model.getValue().slice(0, model.getOffsetAt(position)));

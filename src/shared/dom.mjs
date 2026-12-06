@@ -1,4 +1,5 @@
 import { svgIcon } from './icons.mjs';
+import { bindKeyboardTooltip } from './keyboard-tooltip.mjs';
 
 // Read classTime at call time. A preview window and the tests replace it after this module loads.
 export const api = new Proxy({}, {
@@ -21,10 +22,12 @@ export function action(label, handler, className = 'button', icon) {
   element.addEventListener('click', () => Promise.resolve().then(handler).catch(showError));
   return element;
 }
-export function iconButton(icon, label, handler, className = 'button subtle compact') {
+export function iconButton(icon, label, handler, className = 'button subtle compact', { keyboardTooltip = true } = {}) {
   const element = action('', handler, className, icon);
+  element.classList.add('icon-only');
   element.title = label;
   element.setAttribute('aria-label', label);
+  if (keyboardTooltip) bindKeyboardTooltip(element);
   return element;
 }
 export function labeled(label, value = '', multi = false) {
@@ -44,9 +47,19 @@ export function createDialog(className, { label, labelledBy } = {}) {
   else if (label) dialog.setAttribute('aria-label', label);
   return dialog;
 }
+export function restorePopupFocus(previous, doc) {
+  if (!previous?.isConnected || previous.disabled || previous.matches?.(':disabled') ||
+      previous.getAttribute?.('aria-disabled') === 'true' ||
+      previous.closest?.('[inert], [hidden], [aria-hidden="true"]') ||
+      (previous.getClientRects && !previous.getClientRects().length)) return false;
+  const activeModal = doc?.activeElement?.closest?.('dialog[open]');
+  if (activeModal && !activeModal.contains(previous)) return false;
+  previous.focus?.({ preventScroll: true });
+  return true;
+}
 export function removeDialog(dialog, previous) {
   dialog.remove();
-  if (previous?.isConnected) previous.focus?.({ preventScroll: true });
+  restorePopupFocus(previous, dialog.ownerDocument);
 }
 export function closeDialog(dialog, previous) {
   if (dialog.open) dialog.close();
@@ -69,11 +82,26 @@ export function createToastHost() {
   const host = el('div', 'toast-host'); host.id = 'toast-host'; return host;
 }
 const TOAST_TONES = Object.freeze({ info: 'info', success: 'checkCircle', warning: 'warning', error: 'error' });
+const TOAST_LABELS = Object.freeze({ info: '안내', success: '완료', warning: '주의', error: '오류' });
+export function toastTarget(doc = document) {
+  const modal = doc.activeElement?.closest?.('dialog[open]');
+  if (modal) {
+    let host = modal.querySelector(':scope > .toast-host');
+    if (!host) {
+      host = doc.createElement('div'); host.className = 'toast-host';
+      modal.append(host);
+    }
+    return host;
+  }
+  return doc.getElementById('toast-host') || doc.body;
+}
 export function toast(message, type = 'info') {
-  const box = document.getElementById('toast-host') || document.body;
+  const box = toastTarget();
   const tone = Object.hasOwn(TOAST_TONES, type) ? type : 'info';
   const item = el('div', `toast ${tone}`);
-  item.append(svgIcon(TOAST_TONES[tone]), el('span', '', message));
+  const content = el('span');
+  content.append(el('strong', '', TOAST_LABELS[tone] + ': '), el('span', '', message));
+  item.append(svgIcon(TOAST_TONES[tone]), content);
   item.setAttribute('role', tone === 'error' ? 'alert' : 'status');
   item.setAttribute('aria-atomic', 'true');
   box.append(item);

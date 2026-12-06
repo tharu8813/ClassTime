@@ -32,6 +32,7 @@ class Element extends EventTarget {
   constructor(tag) { super(); this.tag = tag; this.children = []; this.dataset = {}; this.value = ''; this.checked = false; this.disabled = false; this.textContent = ''; this.scrollTop = 0; this.scrollHeight = 0; this.clientHeight = 0; }
   append(...children) { this.children.push(...children); children.forEach(child => { child.parent = this; }); }
   replaceChildren(...children) { this.children = []; this.append(...children); }
+  prepend(child) { this.children.unshift(child); child.parent = this; }
   setAttribute() {}
   focus() {}
   remove() { if (this.parent) this.parent.children = this.parent.children.filter(c => c !== this); }
@@ -247,4 +248,141 @@ test('console reports input rejection without leaving the next input disabled', 
     assert.match(host.find(node => node.className === 'run-sys').textContent, /input transport failed/);
     event({ runId: 'r', seq: 2, type: 'exit', data: { reason: 'normal', exitCode: 0 } });
   } finally { panel.dispose(); }
+});
+
+
+test('large single-stream output keeps its tail and one truncation marker', async t => {
+  const original = global.document; t.after(() => { global.document = original; });
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag) };
+  const { createRunConsole } = await import('../src/shared/run-console.mjs');
+  const host = new Element('div'); let event;
+  const panel = createRunConsole(host, { subscribe: cb => { event = cb; return () => {}; }, start: async () => ({ runId: 'r' }), stop: async () => {} });
+  t.after(() => panel.dispose());
+  await panel.run();
+  event({ runId: 'r', seq: 1, type: 'started', data: {} });
+  for (let seq = 2; seq < 5; seq++) event({ runId: 'r', seq, type: 'stdout', data: { text: '가'.repeat(1100000) + 'TAIL' } });
+  const output = host.find(node => node.className === 'run-output');
+  assert.equal(output.children.filter(node => node.dataset.kind === 'trim').length, 1);
+  const stdout = output.children.filter(node => node.dataset.kind === 'out').map(node => node.textContent).join('');
+  assert.ok(stdout.length > 800000 && stdout.length <= 1024 * 1024);
+  assert.ok(stdout.endsWith('TAIL'));
+});
+
+test('console ignores legacy IME Enter and restores the draft after history navigation', async t => {
+  const original = global.document; t.after(() => { global.document = original; });
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag) };
+  const { createRunConsole } = await import('../src/shared/run-console.mjs');
+  const host = new Element('div'); let event; const sent = [];
+  const panel = createRunConsole(host, { subscribe: cb => { event = cb; return () => {}; }, start: async () => ({ runId: 'r' }), input: async (_id, value) => { sent.push(value); return true; }, stop: async () => {} });
+  t.after(() => panel.dispose()); await panel.run();
+  event({ runId: 'r', seq: 1, type: 'started', data: {} });
+  const input = host.find(node => node.className === 'run-input code-input');
+  const key = (key, props = {}) => input.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key, ...props }));
+  input.value = '한글'; key('Enter', { keyCode: 229 }); assert.deepEqual(sent, []); assert.equal(input.value, '한글');
+  key('Enter'); assert.deepEqual(sent, ['한글\n']);
+  input.value = 'draft'; key('ArrowUp'); assert.equal(input.value, '한글');
+  key('ArrowDown'); assert.equal(input.value, 'draft');
+});
+
+
+test('runtime hints distinguish known exceptions and never guess unknown or unsupported failures', async () => {
+  const { runtimeErrorHint } = await import('../src/shared/run-console.mjs');
+  assert.match(runtimeErrorHint('java', 'java.lang.ArrayIndexOutOfBoundsException: Index 3'), /인덱스/);
+  assert.match(runtimeErrorHint('csharp', 'Unhandled exception. System.NullReferenceException'), /null/);
+  assert.match(runtimeErrorHint('python', 'Traceback\nZeroDivisionError: division by zero'), /0/);
+  assert.equal(runtimeErrorHint('cpp', 'unrecognized message'), '');
+  assert.equal(runtimeErrorHint('python', 'my custom output mentions IndexError: text'), '');
+});
+
+test('runtime hint supplements raw output and clears before the next run', async t => {
+  const original = global.document; t.after(() => { global.document = original; });
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag) };
+  const { createRunConsole } = await import('../src/shared/run-console.mjs');
+  const host = new Element('div'); let event, run = 0;
+  const panel = createRunConsole(host, { subscribe: cb => { event = cb; return () => {}; }, start: async () => ({ runId: 'r' + ++run }), stop: async () => {} }, { language: 'csharp' });
+  t.after(() => panel.dispose());
+  await panel.run();
+  event({ runId: 'r1', seq: 1, type: 'started', data: {} });
+  const raw = 'Unhandled exception. System.IndexOutOfRangeException';
+  event({ runId: 'r1', seq: 2, type: 'stderr', data: { text: raw } });
+  event({ runId: 'r1', seq: 3, type: 'exit', data: { reason: 'normal', exitCode: 1 } });
+  const summary = host.find(node => node.className === 'small-muted run-error-summary');
+  assert.equal(summary.hidden, false); assert.match(summary.textContent, /인덱스/);
+  assert.equal(host.find(node => node.className === 'run-err').textContent, raw);
+  await panel.run(); assert.equal(summary.hidden, true);
+  event({ runId: 'r2', seq: 1, type: 'started', data: {} });
+  event({ runId: 'r2', seq: 2, type: 'stdout', data: { text: raw } });
+  event({ runId: 'r2', seq: 3, type: 'exit', data: { reason: 'normal', exitCode: 0 } });
+  assert.equal(summary.hidden, true);
+});
+
+
+test('console follow mode pauses when scrolling up and resumes on explicit request', async t => {
+  const original = global.document; t.after(() => { global.document = original; });
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag) };
+  const { createRunConsole } = await import('../src/shared/run-console.mjs');
+  const host = new Element('div'); let event;
+  const panel = createRunConsole(host, { subscribe: cb => { event = cb; return () => {}; }, start: async () => ({ runId: 'r' }), stop: async () => {} });
+  t.after(() => panel.dispose()); await panel.run();
+  const output = host.find(node => node.className === 'run-output');
+  const follow = host.find(node => node.textContent === '자동 스크롤 켜짐');
+  event({ runId: 'r', seq: 1, type: 'started', data: {} });
+  output.scrollHeight = 500; output.clientHeight = 100; output.scrollTop = 50;
+  output.dispatchEvent(new Event('scroll'));
+  assert.equal(follow.textContent, '자동 스크롤 꺼짐');
+  event({ runId: 'r', seq: 2, type: 'stdout', data: { text: 'next' } });
+  assert.equal(output.scrollTop, 50);
+  follow.dispatchEvent(new Event('click')); await Promise.resolve();
+  assert.equal(follow.textContent, '자동 스크롤 켜짐');
+  assert.equal(output.scrollTop, 500);
+  output.clientHeight = 0; output.scrollTop = 0; output.dispatchEvent(new Event('scroll'));
+  assert.equal(follow.textContent, '자동 스크롤 켜짐', 'hidden geometry must not disable following');
+  output.scrollHeight = 600; output.clientHeight = 100;
+  event({ runId: 'r', seq: 3, type: 'stdout', data: { text: 'last' } });
+  assert.equal(output.scrollTop, 600);
+});
+
+
+test('alternating output streams keep the DOM span count bounded while retaining the latest text', async t => {
+  const original = global.document; t.after(() => { global.document = original; });
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag) };
+  const { createRunConsole } = await import('../src/shared/run-console.mjs');
+  const host = new Element('div'); let event;
+  const panel = createRunConsole(host, { subscribe: cb => { event = cb; return () => {}; }, start: async () => ({ runId: 'r' }), stop: async () => {} });
+  t.after(() => panel.dispose()); await panel.run();
+  event({ runId: 'r', seq: 1, type: 'started', data: {} });
+  for (let seq = 2; seq <= 10001; seq++) {
+    event({ runId: 'r', seq, type: seq % 2 ? 'stdout' : 'stderr', data: { text: String(seq) + '\n' } });
+  }
+  const output = host.find(node => node.className === 'run-output');
+  assert.ok(output.children.length <= 2048);
+  assert.equal(output.children.filter(node => node.dataset.kind === 'trim').length, 1);
+  assert.equal(output.lastChild.textContent, '10001\n');
+});
+
+test('pre-start output retains control events and bounded recent output', async t => {
+  const original = global.document; t.after(() => { global.document = original; });
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag) };
+  const { createRunConsole } = await import('../src/shared/run-console.mjs');
+  const host = new Element('div'); let event, release;
+  const diagnostics = [];
+  const panel = createRunConsole(host, { subscribe: cb => { event = cb; return () => {}; }, start: () => new Promise(resolve => { release = resolve; }), stop: async () => {} },
+    { onDiagnostics: items => diagnostics.push(items) });
+  t.after(() => panel.dispose());
+  const pending = panel.run(); await Promise.resolve();
+  event({ runId: 'r', seq: 1, type: 'started', data: {} });
+  event({ runId: 'r', seq: 2, type: 'diagnostics', data: { items: [{ message: 'keep' }] } });
+  for (let seq = 3; seq < 605; seq++) {
+    event({ runId: 'r', seq, type: 'stdout', data: { text: 'x'.repeat(4096) + String(seq) } });
+  }
+  event({ runId: 'r', seq: 605, type: 'stdout', data: { text: 'TAIL' } });
+  event({ runId: 'r', seq: 606, type: 'exit', data: { reason: 'normal', exitCode: 0 } });
+  release({ runId: 'r' }); await pending;
+  const output = host.find(node => node.className === 'run-output');
+  const stdout = output.children.filter(node => node.dataset.kind === 'out').map(node => node.textContent).join('');
+  assert.ok(stdout.length <= 1024 * 1024);
+  assert.ok(stdout.endsWith('TAIL'));
+  assert.equal(output.children.filter(node => node.dataset.kind === 'trim').length, 1);
+  assert.ok(diagnostics.some(items => items[0]?.message === 'keep'));
+  assert.equal(panel.running, false);
 });

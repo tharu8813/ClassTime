@@ -225,7 +225,8 @@
 html[data-reduced-motion='true'] *,
 html[data-reduced-motion='true'] *::before,
 html[data-reduced-motion='true'] *::after,
-html[data-reduced-motion='true'] ::details-content {
+html[data-reduced-motion='true'] ::details-content,
+html[data-reduced-motion='true'] dialog::backdrop {
   transition: none !important; animation: none !important; scroll-behavior: auto !important;
 }
 

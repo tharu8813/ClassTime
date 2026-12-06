@@ -36,7 +36,8 @@
 .ide-menu-button:hover, .ide-menu-button[aria-expanded='true'] { background: var(--bg-hover); }
 .ide-menu-list {
   position: absolute; top: calc(100% + 4px); left: 0; z-index: 60;
-  min-width: 250px; padding: var(--menu-padding);
+  min-width: min(250px, calc(100vw - 8px)); max-width: calc(100vw - 8px);
+  max-height: calc(100vh - 43px); overflow: auto; overscroll-behavior: contain; padding: var(--menu-padding);
   background: var(--bg-raised); border: 1px solid var(--border-strong);
   border-radius: var(--menu-radius); box-shadow: var(--menu-shadow);
   display: flex; flex-direction: column;
@@ -45,13 +46,16 @@
 .ide-menu-item {
   display: flex; align-items: center; justify-content: space-between; gap: 24px;
   background: transparent; border: 0; border-radius: var(--menu-item-radius);
-  padding: 7px 8px 7px 27px; text-align: left; font-size: var(--font-label); color: var(--text);
+  min-height: var(--menu-item-height); padding: var(--space-1-5) var(--space-2) var(--space-1-5) 27px; text-align: left; font-size: var(--font-label); color: var(--text);
 }
-.ide-menu-item:hover:not(:disabled) { background: var(--accent); color: var(--accent-text); }
+.ide-menu-item:is(:hover, :focus-visible):not(:disabled) { background: var(--bg-active); color: var(--text-strong); }
 .ide-menu-check { position: absolute; inset-inline-start: 7px; width: 14px; height: 14px; }
 .ide-menu-item { position: relative; }
 .ide-menu-shortcut { color: var(--text-dim); font-size: var(--font-caption); }
-.ide-menu-item:hover:not(:disabled) .ide-menu-shortcut { color: #e9f3ff; }
+.ide-menu-item:is(:hover, :focus-visible):not(:disabled) .ide-menu-shortcut { color: var(--text-strong); }
+.ide-menu-item { flex: none; }
+.ide-menu-label { min-width: 0; overflow-wrap: anywhere; }
+.ide-menu-shortcut { flex: none; }
 .ide-menu-separator { height: 1px; margin: 4px 6px; background: var(--border-strong); }
 .ide-window-title {
   flex: 1; min-width: 0; text-align: center; font-size: var(--font-label); color: var(--text-dim);
@@ -65,7 +69,7 @@
 .app-update-shell { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .app-update-meter { display: grid; gap: 3px; min-width: 0; }
 .app-update-progress { width: 100%; height: 3px; overflow: hidden; border-radius: 999px; background: var(--border-strong); }
-.app-update-progress-fill { display: block; height: 100%; border-radius: inherit; background: var(--focus); transition: width .25s ease; }
+.app-update-progress-fill { display: block; height: 100%; border-radius: inherit; background: var(--focus); transition: width var(--motion-slow) var(--ease-out); }
 .app-update-progress-text { max-width: 250px; overflow: hidden; color: var(--text-dim); font-size: var(--font-caption); line-height: 1.2; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
 .ide-navigation { grid-row: 2; min-width: 0; padding: 4px 14px; background: var(--bg-deep); border-bottom: 1px solid var(--border); }
 .ide-navigation:empty { display: none; }
@@ -88,9 +92,9 @@
 }
 .ide-activity-item > svg { flex: none; width: 18px; height: 18px; }
 .ide-activity-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(12.5px + var(--ui-font-adjust)); }
-.ide-activity-item.active::before { content: ''; position: absolute; inset: 8px auto 8px 0; width: 3px; border-radius: 2px; background: var(--accent); }
+.ide-activity-item.active::before { content: ''; position: absolute; inset: 8px auto 8px 0; width: var(--selection-marker); border-radius: var(--space-half); background: var(--selection-ink); }
 .ide-activity-item.active .ide-activity-label { font-weight: 600; }
-.ide-activity-item.active { background: var(--bg-active); color: var(--text-strong); box-shadow: inset 0 0 0 1px var(--border-strong); }
+.ide-activity-item.active { background: var(--bg-active); color: var(--text-strong); box-shadow: none; }
 .ide-activitybar[hidden], .ide-panel[hidden] { display: none; }
 
 .ide-sidebar {
@@ -107,7 +111,7 @@
 .ide-right-pane-tabs[hidden] { display: none; }
 .ide-right-pane-tab { padding: 5px 9px 6px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--text-dim); font: inherit; font-size: var(--font-caption); cursor: pointer; }
 .ide-right-pane-tab:hover { color: var(--text); background: var(--bg-hover); }
-.ide-right-pane-tab.active, .ide-right-pane-tab[aria-selected='true'] { border-bottom-color: var(--accent); color: var(--text-strong); font-weight: 600; }
+.ide-right-pane-tab.active, .ide-right-pane-tab[aria-selected='true'] { border-bottom-color: var(--selection-ink); color: var(--text-strong); font-weight: 600; }
 .ide-sidebar-title {
   flex: none; height: 41px; display: flex; align-items: center; justify-content: space-between;
   gap: 8px; padding: 0 10px 0 14px;
@@ -179,12 +183,27 @@ body.ide-dragging { user-select: none; }
   background: transparent; border: 0; border-radius: 3px; padding: 2px 6px;
   color: inherit; white-space: nowrap; max-width: 46vw; overflow: hidden; text-overflow: ellipsis;
 }
-button.ide-status-item:hover { background: #ffffff1f; color: var(--text-strong); }
+button.ide-status-item:hover { background: var(--bg-hover); color: var(--text-strong); }
 .ide-status-item.info { color: var(--link); }
 .ide-status-item.ok { color: var(--ok); }
 .ide-status-item.warn { color: var(--warn); }
 .ide-status-item.err { color: var(--err); }
 .ide-status-item[hidden] { display: none; }
 .ide-status-item.has-icon:not([hidden]) { display: inline-flex; align-items: center; gap: 4px; }
-.ide-status-item .ui-icon { width: 12px; height: 12px; }
+.ide-status-item .ui-icon { width: var(--icon-small); height: var(--icon-small); }
 
+
+/* Shared IDE chrome only: leave role-specific editor layout to its owner. */
+@media (max-width: 760px) {
+  .ide-titlebar { gap: 4px; }
+  .ide-menu-button { padding-inline: 5px; }
+  .ide-window-title { min-width: 0; }
+  .ide-status-item { max-width: 34vw; }
+}
+@media (forced-colors: active) {
+  .ide-menu-item:focus-visible:not(:disabled), .ide-activity-item.active, .ide-panel-tab.active, .ide-right-pane-tab.active {
+    outline: 2px solid Highlight; outline-offset: -2px;
+  }
+  .ide-splitter:focus-visible { outline: 2px solid Highlight; outline-offset: -1px; }
+  .ide-menu-list { border-color: CanvasText; }
+}

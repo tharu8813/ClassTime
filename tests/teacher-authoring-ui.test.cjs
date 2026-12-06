@@ -50,9 +50,10 @@ test('교사 작업 화면 상단에 현재 수업과 문제 이름을 표시한
   } } };
   const explorer = new Element('aside'), editorArea = new Element('section');
   root.append(explorer, editorArea);
+  let menus;
   const ide = { element: root, editorArea, tabStrip: {}, breadcrumb: {},
     view() {}, clearView(name) { if (name === 'explorer') { explorer.replaceChildren(); return explorer; } },
-    setMenus() {}, setStatus() {}, setSubtitle() {}, sidebarHeading() {}, clearPanel: () => new Element('section') };
+    setMenus(value) { menus = value; }, setStatus() {}, setSubtitle() {}, sidebarHeading() {}, clearPanel: () => new Element('section') };
   const { renderTeacherWorkspace, flushWorkspace, disposeWorkspaceEditor, revealAiWorkspaceTarget, setOpenedWorkspace, readAuthoringResume } = await import('../src/teacher-workspace.mjs?heading-test');
   t.after(disposeWorkspaceEditor);
   renderTeacherWorkspace(ide, monaco);
@@ -61,14 +62,33 @@ test('교사 작업 화면 상단에 현재 수업과 문제 이름을 표시한
   assert.ok(editorArea.find(node => node.textContent === '워크스페이스 개요'));
   assert.ok(editorArea.find(node => node.textContent === '배포 준비 1/2개 · 수정 항목 1개'));
   assert.ok(editorArea.find(node => node.textContent === '정답 설정 필요'));
+  assert.ok(editorArea.find(node => node.textContent === '배포 전 필수 수정'));
+  assert.ok(editorArea.find(node => node.textContent === '권장 사항 · 배포 가능 여부와 별개'));
+  assert.ok(editorArea.find(node => node.textContent === '입문 → 퀴즈 1 → 설명 작성'));
+  const viewLabels = () => menus.find(menu => menu.label === '보기').items.map(item => item.label);
+  assert.ok(viewLabels().includes('정답 설정'));
+  assert.ok(!viewLabels().includes('시작 코드'));
+  assert.ok(!viewLabels().includes('콘솔'));
   await click(editorArea.find(node => node.textContent === '이어서 작업하기'));
   const heading = () => editorArea.find(node => node.className === 'workspace-heading');
   assert.deepEqual(heading().children.map(node => node.textContent), ['프로그래밍', '입문 · 퀴즈 1']);
   const row = explorer.find(node => node.tag === 'button' && node.title === '퀴즈 1');
   assert.equal(row.find(node => node.className === 'nav-task-kind').textContent, '단답형');
   assert.ok(row.find(node => node.className?.split(' ').includes('nav-task-format-short')));
+  const lessonBody = id => explorer.find(node => node.id === `lesson-problems-${id}`);
+  const lessonToggle = title => explorer.find(node => node.className?.includes('phase3-lesson-toggle') && node.title?.startsWith(title));
+  await click(lessonToggle('실습')); assert.equal(lessonBody('lesson-1').hidden, true);
+  assert.equal(lessonBody('lesson-0').hidden, false);
+  assert.deepEqual(heading().children.map(node => node.textContent), ['프로그래밍', '입문 · 퀴즈 1']);
   const category = id => editorArea.find(node => node.dataset.category === id);
   const tab = text => editorArea.find(node => node.tag === 'button' && node.textContent === text);
+  assert.equal(category('basic').hidden, false);
+  const workflow = editorArea.find(node => node.className === 'authoring-nav phase3-authoring-workflow');
+  assert.deepEqual(workflow.children.map(node => node.textContent), ['문제 구성', '채점 설정', '정답 설정', '학습 지원']);
+  await click(tab('정답 설정'));
+  assert.equal(category('basic').hidden, true);
+  assert.ok(editorArea.find(node => node.id === 'authoring-category-tests' && !node.hidden));
+  await click(tab('문제 구성'));
   assert.equal(category('basic').hidden, false);
   assert.ok(category('basic').find(node => node.textContent === '문제 설명 (Markdown)'));
   assert.ok(category('basic').find(node => node.tag === 'button' && node.textContent === '미리보기'));
@@ -93,7 +113,14 @@ test('교사 작업 화면 상단에 현재 수업과 문제 이름을 표시한
   assert.ok(editorArea.find(node => node.textContent === '이어서 작업하기'));
   await click(editorArea.find(node => node.textContent === '이어서 작업하기'));
   assert.equal(category('ai').hidden, false);
+  assert.equal(lessonBody('lesson-1').hidden, true, '접기 상태는 다시 열어도 유지');
+  assert.equal(revealAiWorkspaceTarget({ workspaceId: workspace.id, kind: 'lesson', id: 'lesson-1' }), true);
+  assert.equal(lessonBody('lesson-1').hidden, false, '대상 수업으로 이동 시 펼침');
   assert.equal(readAuthoringResume({ ...workspace, lessons: [] }), null);
+  const theory = { ...workspace.lessons[0].problems[0], type: 'theory' };
+  const changedType = { ...workspace, lessons: [{ ...workspace.lessons[0], problems: [theory] }] };
+  stored.set('classtime.teacher.resume.' + workspace.id, JSON.stringify({ problemId: theory.id, section: 'code', category: 'project' }));
+  assert.deepEqual(readAuthoringResume(changedType), { problemId: theory.id, section: 'details', category: 'basic' });
   await click(explorer.find(node => node.tag === 'button' && node.title === '퀴즈 2'));
   assert.deepEqual(heading().children.map(node => node.textContent), ['프로그래밍', '실습 · 퀴즈 2']);
   assert.equal(category('basic').hidden, false, '다른 문제는 기본 설정부터 표시');
@@ -111,9 +138,13 @@ test('문제 작성 하위 탭은 문제 유형에 맞는 설정만 표시한다
   const original = global.window;
   t.after(() => { global.window = original; });
   global.window = { addEventListener() {} };
-  const { problemAuthoringCategories } = await import('../src/teacher-workspace.mjs?categories-test');
+  const { problemAuthoringCategories, problemAuthoringSections } = await import('../src/teacher-workspace.mjs?categories-test');
+  assert.deepEqual(problemAuthoringSections(null), []);
+  assert.deepEqual(problemAuthoringSections({ type: 'theory' }).map(([id]) => id), ['details']);
+  for (const type of ['choice', 'blank', 'short']) assert.deepEqual(problemAuthoringSections({ type }).map(([id, label]) => [id, label]), [['details', '문제 구성·설정'], ['tests', '정답 설정']]);
+  assert.deepEqual(problemAuthoringSections({ type: 'console' }).map(([id]) => id), ['details', 'code', 'tests']);
   assert.deepEqual(problemAuthoringCategories({ type: 'console' }), [
-    ['basic', '문제 구성'], ['project', '코드·프로젝트'], ['grading', '채점 설정'], ['ai', '학습 지원']
+    ['basic', '문제 구성'], ['project', '코드·프로젝트'], ['grading', '채점 설정'], ['ai', '학습 지원'], ['advanced', '고급 설정']
   ]);
   for (const type of ['choice', 'blank', 'short']) {
     assert.deepEqual(problemAuthoringCategories({ type }), [
@@ -315,4 +346,92 @@ test('새 문제 만들기에서 프로젝트 선택과 기본 파일 미리보�
   dialog.find(node => node.tag === 'form').dispatchEvent(new Event('submit', { cancelable: true }));
   assert.deepEqual(await pending, { format: 'code', language: 'csharp', projectType: 'windows-forms', framework: 'v4.8', title: '화면 실습' });
   assert.equal(host.find(node => node.tag === 'dialog'), undefined);
+});
+
+
+test('배포 검토는 권장 사항과 예정된 검증을 구분하며 취소 또는 확인만 반환한다', async t => {
+  const original = { window: global.window, document: global.document };
+  t.after(() => Object.assign(global, original));
+  const root = new Element('main');
+  global.window = { addEventListener() {}, classTime: { invoke: async () => { throw new Error('검토 화면에서 IPC를 호출하면 안 됨'); } } };
+  global.document = { createElement: tag => new Element(tag), body: root };
+  const { reviewPublication } = await import('../src/teacher-workspace.mjs?publish-review-test');
+  const workspace = { title: '수업', lessons: [{ problems: [{ description: '', deferredGrading: true }, { description: '설명', assessmentMode: 'assessment' }] }] };
+  const check = { revision: 7, lessonCount: 1, problemCount: 2, referenceCheck: { automatic: 0, databaseChecks: 0, skipped: [{ label: '문제 1', reason: '별도 확인' }] } };
+  const before = JSON.stringify(workspace);
+  let pending = reviewPublication(workspace, check);
+  let dialog = root.find(node => node.tag === 'dialog' && node.open);
+  assert.ok(dialog.find(node => node.textContent === '배포 시 검증 예정'));
+  assert.ok(dialog.find(node => node.textContent === '문제 1 · 별도 확인'));
+  assert.ok(dialog.find(node => node.textContent === '권장 사항: 문제 설명 미작성 1개 (배포를 막지 않습니다.)'));
+  dialog.find(node => node.textContent === '취소').dispatchEvent(new Event('click'));
+  assert.equal(await pending, false);
+  pending = reviewPublication(workspace, check);
+  dialog = root.find(node => node.tag === 'dialog' && node.open);
+  dialog.find(node => node.textContent === '저장 위치 선택').dispatchEvent(new Event('click'));
+  assert.equal(await pending, true);
+  assert.equal(JSON.stringify(workspace), before);
+});
+
+
+test('배포 취소·실패·재시도와 검토 중 편집 변경을 구분하고 미리보기 중복 호출을 막는다', async t => {
+  const original = { window: global.window, document: global.document, localStorage: global.localStorage, setTimeout: global.setTimeout };
+  t.after(() => Object.assign(global, original));
+  global.setTimeout = (fn, ms) => { const timer = original.setTimeout(fn, ms); timer.unref(); return timer; };
+  const root = new Element('main'), explorer = new Element('aside'), editorArea = new Element('section');
+  root.append(explorer, editorArea);
+  global.document = { createElement: tag => new Element(tag), createTextNode: text => Object.assign(new Element('#text'), { textContent: String(text) }), createElementNS: (_, tag) => new Element(tag), getElementById: () => root, body: root };
+  global.localStorage = { getItem: () => null, setItem() {} };
+  const workspace = createWorkspace();
+  workspace.lessons = [{ id: 'l', title: '실습', settings: {}, problems: [{ id: 'p', title: '퀴즈', type: 'short', quiz: { answers: ['답'] }, description: '설명', files: [], tests: [], settings: {} }] }];
+  let revision = 1, publishMode = 'cancel', saveFails = false, previewResolve;
+  const publications = [], previews = [];
+  global.window = { addEventListener() {}, classTime: { invoke: async (channel, payload) => {
+    if (channel === 'workspace:save') { if (saveFails) throw new Error('저장 공간 부족'); return { revision: ++revision }; }
+    if (channel === 'workspace:publish-check') return { revision, issues: [], lessonCount: 1, problemCount: 1 };
+    if (channel === 'workspace:publish') {
+      publications.push(payload.revision);
+      if (publishMode === 'fail') throw new Error('완성 코드 검증 실패');
+      return publishMode === 'cancel' ? null : { path: 'lesson.classtime' };
+    }
+    if (channel === 'workspace:preview') { previews.push(payload.problemId); return new Promise(resolve => { previewResolve = resolve; }); }
+    return [];
+  } } };
+  const ide = { element: root, editorArea, tabStrip: {}, breadcrumb: {}, view() {},
+    clearView(name) { if (name === 'explorer') { explorer.replaceChildren(); return explorer; } },
+    setMenus() {}, setStatus() {}, setSubtitle() {}, sidebarHeading() {}, clearPanel: () => new Element('section') };
+  const { renderTeacherWorkspace, setOpenedWorkspace, flushWorkspace, disposeWorkspaceEditor } = await import('../src/teacher-workspace.mjs?publication-flow-test');
+  t.after(disposeWorkspaceEditor);
+  setOpenedWorkspace({ workspace, revision }); renderTeacherWorkspace(ide, monaco);
+  const click = async node => { assert.ok(node); node.dispatchEvent(new Event('click')); for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve)); };
+  const button = text => editorArea.find(node => node.tag === 'button' && node.textContent === text);
+  const dialog = () => root.find(node => node.tag === 'dialog' && node.open);
+  const notice = text => editorArea.find(node => node.className === 'test-card publication-issues' && !node.hidden)?.find(node => node.textContent === text);
+  const begin = () => click(button('학생용 수업 파일 만들기'));
+  const confirm = () => click(dialog()?.find(node => node.textContent === '저장 위치 선택'));
+  await click(button('이어서 작업하기'));
+  await begin(); await click(dialog().find(node => node.textContent === '취소'));
+  assert.ok(notice('배포 검토 취소')); assert.deepEqual(publications, []);
+  await begin(); await confirm();
+  assert.ok(notice('배포 취소')); assert.equal(publications.length, 1);
+  publishMode = 'fail'; await begin(); await confirm();
+  assert.ok(notice('배포 실패 · 다시 시도 가능')); assert.ok(notice('완성 코드 검증 실패'));
+  await click(button('워크스페이스 개요'));
+  assert.ok(notice('배포 실패 · 다시 시도 가능'), '화면 전환 후에도 실패 원인 유지');
+  await click(button('이어서 작업하기'));
+  saveFails = true; await begin();
+  assert.equal(dialog(), undefined); assert.ok(notice('저장 공간 부족')); assert.equal(publications.length, 2);
+  saveFails = false; publishMode = 'success';
+  await begin();
+  const name = editorArea.find(node => node.tag === 'label' && node.children[0]?.textContent === '문제 이름').children[1];
+  name.value = '수정된 퀴즈'; name.dispatchEvent(new Event('input'));
+  await confirm(); assert.ok(notice('배포 재검토 필요')); assert.equal(publications.length, 2);
+  await begin(); await confirm(); assert.ok(notice('배포 완료')); assert.equal(publications.length, 3);
+  assert.equal(publications.at(-1), revision);
+  await click(button('학생 화면 미리보기')); assert.deepEqual(previews, ['p']);
+  await click(button('워크스페이스 개요')); await click(button('학생 화면 미리보기'));
+  assert.deepEqual(previews, ['p'], '화면 재렌더 이후에도 중복 요청 금지');
+  previewResolve(); await new Promise(resolve => setImmediate(resolve));
+  await click(button('학생 화면 미리보기')); assert.deepEqual(previews, ['p', 'p']);
+  previewResolve(); await flushWorkspace();
 });

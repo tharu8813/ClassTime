@@ -45,6 +45,16 @@ test('authoring policy groups advanced controls, preserves scope and editing beh
       assert.equal(changes, 2);
       assert.equal(control(grid, '출력 비교').value, '');
     }
+    const standalone = new Element('div'), separate = new Element('div'), separateDraft = { settings: { memoryMb: 256 } };
+    authoringPolicy(standalone, separateDraft, { memoryMb: 512 }, () => {}, 'python', { advancedHost: separate });
+    assert.equal(standalone.children.find(child => child.tag === 'details'), undefined);
+    const separateGrid = separate.children.find(child => child.className === 'policy-advanced-grid');
+    assert.ok(labels(separateGrid).includes('출력 비교'));
+    assert.equal(labels(separateGrid).includes('Java 실행 클래스'), false);
+    const separateMemory = control(separateGrid, '메모리 제한 (MB)');
+    separateMemory.value = ''; separateMemory.events.change();
+    assert.equal(Object.hasOwn(separateDraft.settings, 'memoryMb'), false);
+    assert.equal(separateMemory.placeholder, '512 (상속)');
     const host = new Element('div'), draft = { settings: {} };
     authoringPolicy(host, draft, {}, () => {}, undefined, { live: true });
     const grid = host.children.find(child => child.tag === 'details').children.find(child => child.className === 'policy-advanced-grid');

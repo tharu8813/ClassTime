@@ -143,3 +143,39 @@ test('popup removal tolerates another blur handler removing it first', async t =
   removeFocusedPopup(popup);
   assert.equal(popup.removals, 1); assert.equal(popup.parentNode, null);
 });
+
+test('shared context menu restores focus on Escape and dismisses on external keyboard focus', async t => {
+  const { doc, element } = installFocusDom(t);
+  const { bindContextMenu, menuAction } = await import('../src/shared/context-menu.mjs');
+  const anchor = element('button'), other = element('button'); doc.body.append(anchor, other); anchor.focus();
+  bindContextMenu(anchor, () => [menuAction('실행', () => {}), menuAction('삭제', () => {})]);
+  anchor.fire('keydown', { key: 'ContextMenu' });
+  let menu = doc.body.children.at(-1);
+  assert.equal(menu.children[0].tabIndex, -1);
+  menu.fire('keydown', { key: 'End' }); assert.equal(doc.activeElement, menu.children[1]);
+  assert.equal(menu.fire('keydown', { key: 'Escape' }).defaultPrevented, true);
+  assert.equal(doc.activeElement, anchor); assert.equal(menu.parentNode, null);
+  anchor.fire('keydown', { key: 'ContextMenu' }); menu = doc.body.children.at(-1);
+  other.focus(); assert.equal(menu.parentNode, null); assert.equal(doc.activeElement, other);
+});
+
+
+test('project tree menu Home/End skip disabled entries and IME Escape does not close it', async t => {
+  const { doc, element } = installFocusDom(t);
+  const { attachTreeActions } = await import('../src/shared/project-tree-actions.mjs');
+  const host = element('div'), row = element('button'), label = element('span');
+  doc.body.append(host); host.append(row); row.append(label); row.focus();
+  const bind = attachTreeActions(host, { language: 'java', containers: new Map(), revealFolder() {},
+    operations: { canPaste: () => false, canRemove: () => false, copy() {} } });
+  bind(row, label, { kind: 'file', path: 'Main.java' });
+  row.fire('contextmenu', { clientX: 30, clientY: 40 });
+  const popup = host.children.at(-1), enabled = popup.querySelectorAll('button:not(:disabled)');
+  popup.fire('keydown', { key: 'End' });
+  assert.equal(doc.activeElement, enabled.at(-1));
+  popup.fire('keydown', { key: 'Home' });
+  assert.equal(doc.activeElement, enabled[0]);
+  popup.fire('keydown', { key: 'Escape', keyCode: 229 });
+  assert.equal(popup.parentNode, host);
+  popup.fire('keydown', { key: 'Escape' });
+  assert.equal(doc.activeElement, row);
+});

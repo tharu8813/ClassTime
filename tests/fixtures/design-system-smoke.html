@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ko" data-theme="dark" data-reduced-motion="true">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'">
+<title>ClassTime shared UI smoke fixture</title>
+<link rel="stylesheet" href="/src/workspace.css">
+<link rel="stylesheet" href="/src/shared/context-menu.css">
+<style>
+#app { overflow:auto; }
+.smoke-main { padding: 16px; max-width: 460px; margin: 0 auto; }
+.smoke-main > * + * { margin-top: 8px; }
+</style>
+</head>
+<body>
+<div id="app">
+<main class="smoke-main">
+<h1>공통 UI 검증</h1>
+<div class="row-buttons"><button class="button primary" id="trigger">팝업 열기</button><button class="button compact" id="compact">보조 작업</button><button class="button danger" disabled id="disabled">삭제</button></div>
+<label class="field"><span class="field-label">이름</span><input class="field-input" id="field" value="학생"></label>
+<label class="field"><span class="field-label">언어</span><select id="select"><option>Java</option></select></label>
+<div class="row-buttons"><label><input type="checkbox" checked> 확인</label><label><input type="radio" checked> 선택</label></div>
+<button class="nav-task selected" id="selected-neutral"><span class="nav-task-title">선택 문제</span><span class="small-muted">Java</span></button>
+<div class="nav-task selected status-done" id="selected"><span class="nav-task-title">완료 문제</span><span class="small-muted">완료</span></div>
+<div class="pill success" id="pill">완료</div>
+</main>
+</div>
+</body>
+</html>

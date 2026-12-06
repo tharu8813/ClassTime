@@ -212,3 +212,49 @@ export function planProjectRefactor(problem, target, destination, language) {
   });
   return { files:nextFiles, projectFolders:nextFolders, referenceCode, settings, tests, mappings, changedFiles, warnings:[...warnings] };
 }
+
+
+// Read-only presentation of an already computed plan. Do not recompute or apply
+// the refactor, and never include solution or test source in the confirmation.
+export function summarizeProjectRefactor(problem, plan) {
+  const before = new Map(problem.files.map(file => [file.id, file]));
+  const after = new Map(plan.files.map(file => [file.id, file]));
+  const paths = plan.mappings.map(([from, to]) => from + ' → ' + to);
+  const sources = plan.files.filter(file => before.get(file.id)?.content !== file.content).map(file => file.path);
+  const references = Object.entries(plan.referenceCode || {}).filter(([id, code]) => problem.referenceCode?.[id] !== code)
+    .map(([id]) => after.get(id)?.path || before.get(id)?.path || id);
+  const metadata = plan.files.filter(file => before.get(file.id)?.guiForm?.className !== file.guiForm?.className).map(file => file.path);
+  const settings = Object.keys(plan.settings || {}).filter(key => JSON.stringify(problem.settings?.[key]) !== JSON.stringify(plan.settings[key]));
+  const tests = (plan.tests || []).flatMap((test, index) => {
+    const original = problem.tests?.[index];
+    const keys = ['className', 'form', 'source'].filter(key => original?.[key] !== test[key]);
+    if (!keys.length) return [];
+    const labels = { className: '클래스', form: '폼', source: '테스트 코드' };
+    return [(index + 1) + '번 테스트 (' + keys.map(key => labels[key]).join(', ') + ')'];
+  });
+  return { paths, sources, references, metadata, settings, tests, warnings: [...(plan.warnings || [])] };
+}
+
+export function projectRefactorConfirmation(problem, plan, target, destination) {
+  const summary = summarizeProjectRefactor(problem, plan);
+  const lines = [target.path + ' → ' + destination,
+    '경로 변경 ' + summary.paths.length + '개 · 시작 코드 ' + summary.sources.length + '개 · 완성 코드 ' + summary.references.length + '개',
+    '폼 정보 ' + summary.metadata.length + '개 · 실행 설정 ' + summary.settings.length + '개 · 채점 테스트 ' + summary.tests.length + '개'];
+  const section = (label, entries, limit = 4) => {
+    if (!entries.length) return;
+    lines.push('', label + ' (' + entries.length + '개)', ...entries.slice(0, limit).map(entry => '• ' + entry));
+    if (entries.length > limit) lines.push('외 ' + (entries.length - limit) + '개');
+  };
+  section('변경 경로', summary.paths, 8);
+  section('시작 코드', summary.sources);
+  section('완성 코드', summary.references);
+  section('폼 정보', summary.metadata);
+  section('실행 설정', summary.settings.map(key => key === 'mainClass' ? '실행 클래스' : key));
+  section('채점 테스트', summary.tests);
+  const extensionOf = path => /\\.[^./]+$/.exec(path)?.[0].toLowerCase() || '';
+  if (target.kind === 'file' && extensionOf(target.path) !== extensionOf(destination))
+    lines.push('', '주의: 파일 확장명이 변경됩니다. 실행에 영향을 줄 수 있습니다.');
+  section('검토 필요', summary.warnings);
+  lines.push('', '정적 참조를 자동 변경합니다. 동적 참조, 문자열 및 복잡한 코드의 참조는 변경 후 확인하세요.');
+  return lines.join('\n');
+}

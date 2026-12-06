@@ -122,3 +122,79 @@ test('교사용 탐색기의 키보드 잘라내기와 붙여넣기는 기존 �
   assert.equal(paste.defaultPrevented, true);
   assert.deepEqual(calls, [['Main.java', true], 'model']);
 });
+
+
+test('search keeps an empty matching nested folder and its ancestors visible', async t => {
+  const original = global.document; t.after(() => { global.document = original; });
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag) };
+  const { createProjectTree } = await import('../src/shared/project-tree.mjs');
+  const host = new Element('div');
+  const folderOpen = new Map([['parent', false]]);
+  createProjectTree(host, { title: 'Project', language: 'java', files: [], folders: ['parent/target', 'other'], onFile(){}, folderOpen });
+  const search = host.querySelector('.project-search-input');
+  search.value = 'target'; search.dispatchEvent(makeEvent('input'));
+  const branches = host.all(node => node.tag === 'details');
+  assert.equal(branches.filter(node => !node.hidden).length, 2);
+  assert.equal(branches.filter(node => !node.hidden).every(node => node.open), true);
+  search.value = ''; search.dispatchEvent(makeEvent('input'));
+  const parentBranch = branches.find(node => node.children[0]?.title === 'parent');
+  assert.equal(parentBranch.open, false);
+});
+
+
+test('tree rebuild preserves search and scroll for the same problem, not another problem', async t => {
+  const original = global.document; t.after(() => { global.document = original; });
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag) };
+  const { createProjectTree } = await import('../src/shared/project-tree.mjs');
+  const pane = new Element('div'), host = new Element('div'); pane.append(host);
+  const files = [{ id: 'a', path: 'Main.java' }, { id: 'b', path: 'Helper.java' }];
+  const folderOpen = new Map();
+  const make = (scope = folderOpen) => createProjectTree(host, { title: 'Project', language: 'java', files, folders: [], onFile(){}, folderOpen: scope });
+  make();
+  const input = host.querySelector('.project-search-input');
+  input.value = 'helper'; input.dispatchEvent(makeEvent('input'));
+  pane.scrollTop = 42; pane.dispatchEvent(makeEvent('scroll'));
+  const rebuilt = make();
+  assert.equal(host.querySelector('.project-search-input').value, 'helper');
+  assert.equal(rebuilt.buttons.get('a').hidden, true);
+  assert.equal(rebuilt.buttons.get('b').hidden, false);
+  assert.equal(pane.scrollTop, 42);
+  const other = make(new Map());
+  assert.equal(host.querySelector('.project-search-input').value, '');
+  assert.equal(other.buttons.get('a').hidden, false);
+  assert.equal(pane.scrollTop, 0);
+  make(); assert.equal(host.querySelector('.project-search-input').value, 'helper');
+});
+
+test('selection updates only previous and next project file rows', async t => {
+  const original = global.document; t.after(() => { global.document = original; });
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag) };
+  const { createProjectTree } = await import('../src/shared/project-tree.mjs');
+  const files = Array.from({ length: 100 }, (_, id) => ({ id: String(id), path: 'File' + id + '.java' }));
+  const tree = createProjectTree(new Element('div'), { title: 'Project', language: 'java', files, folders: [], onFile(){} });
+  let writes = 0;
+  for (const row of tree.buttons.values()) {
+    const set = row.setAttribute.bind(row);
+    row.setAttribute = (name, value) => { if (name === 'aria-current') writes++; set(name, value); };
+  }
+  tree.select('0'); tree.select('1'); tree.select('1');
+  assert.equal(writes, 3);
+  assert.equal(tree.buttons.get('0').attributes['aria-current'], 'false');
+  assert.equal(tree.buttons.get('1').attributes['aria-current'], 'true');
+});
+
+
+test('a draggable button row is not treated as its own embedded control', async () => {
+  const { attachProjectMove } = await import('../src/shared/project-move.mjs');
+  const host = new Element('div'), row = new Element('button'), input = new Element('input'), folder = new Element('summary');
+  row.append(input); host.append(row, folder);
+  const moves = [], mover = attachProjectMove(host, { move: (...args) => moves.push(args) }, () => true);
+  mover.source(row, { kind: 'file', path: 'Main.java' }); mover.destination(folder, 'pkg');
+  const dataTransfer = { setData(){}, effectAllowed: '', dropEffect: '' };
+  row.dispatchEvent(makeEvent('pointerdown'));
+  const drag = makeEvent('dragstart', { dataTransfer });
+  row.dispatchEvent(drag);
+  assert.equal(drag.defaultPrevented, false);
+  folder.dispatchEvent(makeEvent('drop', { dataTransfer }));
+  assert.equal(moves.length, 1);
+});
