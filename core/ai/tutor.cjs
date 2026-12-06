@@ -1,9 +1,11 @@
 'use strict';
 
 const guard = require('./tutor-guard.cjs');
+const { randomUUID } = require('node:crypto');
+const { traceIntegerSnippet, normalizeTutorDiagnostics } = require('./tutor-visuals.cjs');
 const { runModel } = require('./request.cjs');
 const { isQuiz } = require('../quiz.cjs');
-const { parseToolMentions } = require('./tutor-tools.cjs');
+const { parseToolMentions, ANNOTATION_TOOLS } = require('./tutor-tools.cjs');
 const { createSession, parseDiscovery } = require('./skill-engine.cjs');
 const { STUDENT, studentSchema, studentProposed } = require('./tool-registry.cjs');
 const { routeMode, studentSkills, fallbackSkills } = require('./skill-router.cjs');
@@ -31,10 +33,11 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
   onProgress('질문을 살펴보고 있습니다…');
   item = guard.withTutorSelection(item);
   history = guard.tutorHistory(history);
-  const context = guard.tutorContext(item);
-  const visibleFiles = guard.tutorFiles(item.files, item.activeFile, item.codeSelection?.file);
-  const canFocus = !isQuiz(item.problem) && !!visibleFiles.length;
   const requested = new Set(parseToolMentions(question));
+  const visibleFiles = guard.tutorFiles(item.files, item.activeFile, item.codeSelection?.file);
+  const diagnostics = requested.has('error-trace') ? normalizeTutorDiagnostics(item.diagnostics, visibleFiles).filter(d => guard.codeFocus({file:d.file,startLine:d.line}, visibleFiles, true)) : [];
+  const context = guard.tutorContext({ ...item, diagnostics });
+  const canFocus = !isQuiz(item.problem) && !!visibleFiles.length;
   const explicit = requested.size > 0;
   if (explicit && !canFocus) return warning(guard.CODE_ACTION_NOTICE);
   const target = service.resolve(override);
@@ -45,6 +48,7 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
     requested.has('comment') ? 'comments에 검증 가능한 설명 주석을 하나 이상 지정하세요.' : '',
     requested.has('highlight') ? 'highlights에 note가 빈 강조 위치를 하나 이상 지정하세요.' : '',
     requested.has('note') ? 'highlights에 note가 채워진 강조 위치를 하나 이상 지정하세요.' : '',
+    ...ANNOTATION_TOOLS.filter(tool => requested.has(tool.id)).map(tool => `annotations에 kind가 ${tool.id}인 유효한 위치를 지정하세요.`),
     '학생이 지정한 도구만 사용하세요. 위치가 없으면 선택 코드, 앞 대화와 현재 파일에서 기존 줄을 고르세요. 정답 보호 규칙은 그대로 적용됩니다.'
   ].filter(Boolean).join(' ');
   const ask = explicit ? question.trim() + '\n\n[ClassTime 도구 요청] ' + instructions
@@ -52,7 +56,7 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
   const skills = createSession('student', { canFocus });
   const routing = routeMode(target);
   const usageTracker = createUsageTracker({ maxRequests: 12, ...requestLimits });
-  const allowedTools = canFocus ? (explicit ? [...requested] : Object.keys(STUDENT)) : [];
+  const allowedTools = canFocus ? (explicit ? [...requested] : Object.keys(STUDENT).filter(id => id !== 'error-trace')) : [];
   const allowedSkills = id => !Object.values(STUDENT).includes(id) || allowedTools.some(tool => STUDENT[tool] === id);
   const loadSkills = (ids, reason) => {
     const selection = skills.load(ids.filter(allowedSkills));
@@ -134,13 +138,62 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
       return [note && note.length <= 500 ? { ...focus, note } : focus];
     }).filter(focus => allowedTools.includes(focus.note ? 'note' : 'highlight') && skills.has(STUDENT[focus.note ? 'note' : 'highlight']));
     const comments = (!allowedTools.includes('comment') || !skills.has(STUDENT.comment) ? [] : proposals('comments')).map(proposal => guard.codeComment(proposal?.text, guard.codeFocus(proposal?.location, visibleFiles), item)).filter(Boolean);
-    const missingNote = wantsNote && (!highlights.some(focus => focus.note) ||
-      (wantsNotePerHighlight && highlights.some(focus => !focus.note)));
+    // Atomic, read-only groups; all displayed annotations are independently reviewed.
+    const annotations = [];
+    const rawAnnotations = proposals('annotations');
+    for (const tool of ANNOTATION_TOOLS) {
+      if (!allowedTools.includes(tool.id) || !skills.has(STUDENT[tool.id])) continue;
+      const group = rawAnnotations.filter(entry => entry?.kind === tool.id);
+      const seen = new Set();
+      const study = ['hint', 'checklist'].includes(tool.id);
+      const validated = group.map(entry => {
+        const focus = guard.codeFocus(entry, visibleFiles, true);
+        const note = typeof entry.note === 'string' ? entry.note.trim() : '';
+        if (!focus || !note || note.length > 450 || guard.checkReply(note, item) ||
+            (tool.id === 'question' && !/[?？]$/.test(note))) return null;
+        const key = JSON.stringify([focus.file, focus.startLine, focus.startColumn, focus.endLine, focus.endColumn]);
+        if (!study && seen.has(key)) return null;
+        seen.add(key);
+        return { ...focus, note };
+      });
+      const numbered = ['relation', 'flow', 'structure'].includes(tool.id);
+      const max = { focus: 1, hint: 4, checklist: 6, trace: 1, structure: 6, concept: 4, 'error-trace': 6 }[tool.id] ?? 8;
+      if (validated.length < (numbered || study ? 2 : 1) || validated.length > max || validated.some(focus => !focus)) continue;
+      const groupId = randomUUID();
+      if (tool.id === 'concept' && group.some(entry => !entry.text || entry.startLine !== (entry.endLine || entry.startLine))) continue;
+      if (tool.id === 'error-trace' && !validated.some(focus => diagnostics.some(d => d.file === focus.file && d.line >= focus.startLine && d.line <= focus.endLine))) continue;
+      if (tool.id === 'trace') {
+        const focus = validated[0];
+        const file = visibleFiles.find(f => f.path === focus.file);
+        if (group[0].text || !file) continue;
+        const steps = traceIntegerSnippet(focus.source, item.settings?.language);
+        if (!steps) continue;
+        const anchors = steps.map((step, index) => {
+          const location = guard.codeFocus({ file: focus.file, startLine: focus.startLine + step.line - 1 }, visibleFiles, true);
+          if (!location) return null;
+          const note = Object.entries(step.values).map(([name, value]) => `${name} = ${value}`).join(' · ');
+          return { ...location, kind: 'trace', groupId, order: index, note, values: step.values };
+        });
+        if (anchors.every(Boolean)) annotations.push(...anchors);
+        continue;
+      }
+      validated.forEach((focus, index) => annotations.push({ ...focus, kind: tool.id, groupId, order: index,
+        note: numbered ? `${index + 1}. ${focus.note}` : focus.note }));
+    }
+    highlights.push(...annotations);
+    const missingNote = wantsNote && (!highlights.some(focus => focus.note && !focus.kind) ||
+      (wantsNotePerHighlight && highlights.some(focus => !focus.kind && !focus.note)));
     const missingTool = explicit && (
       (requested.has('comment') && !comments.length) ||
       (requested.has('highlight') && !highlights.some(focus => !focus.note)) ||
-      (requested.has('note') && !highlights.some(focus => focus.note)));
-    const candidate = { reply: spaceLongReply(reply), ...(highlights.length ? { highlights } : {}), ...(comments.length ? { comments } : {}) };
+      (requested.has('note') && !highlights.some(focus => focus.note && !focus.kind)) ||
+      ANNOTATION_TOOLS.some(tool => requested.has(tool.id) && !annotations.some(focus => focus.kind === tool.id) && !(['trace', 'error-trace'].includes(tool.id) && !rawAnnotations.some(entry => entry?.kind === tool.id))));
+    // A progressive hint must not be disclosed early via the free-form reply.
+    const unavailable = requested.has('trace') && !annotations.some(focus => focus.kind === 'trace') ? '현재 코드에서는 지원되는 정수 계산 범위를 찾지 못했어요. 실제 실행값은 제공하지 않습니다.' : requested.has('error-trace') && !annotations.some(focus => focus.kind === 'error-trace') ? '현재 확인할 수 있는 진단 위치가 없어요. 프로그램 실행 또는 컴파일 후 다시 확인해 주세요.' : '';
+    const publicReply = unavailable || (annotations.some(focus => focus.kind === 'hint')
+      ? '단계별 힌트를 준비했어요. 하나씩 확인하며 스스로 생각해 보세요.' : annotations.some(focus => focus.kind === 'trace')
+        ? '선택한 정수 코드의 제한된 단계별 계산을 준비했어요. 실제 프로그램 실행값은 아닙니다.' : spaceLongReply(reply));
+    const candidate = { reply: publicReply, ...(highlights.length ? { highlights } : {}), ...(comments.length ? { comments } : {}) };
     const local = guard.checkReply(reply, item);
     // Candidates that cannot be published under the host's existing checks
     // do not need a second paid or local inference call. Every publishable

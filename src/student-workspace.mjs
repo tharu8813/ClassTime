@@ -44,7 +44,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
   const appInfo = await api.invoke('app:info');
   const preview = appInfo?.preview === true;
   let session = null, file = null, selected = null, workbench = null, timer = null, ide = null;
-  let tutor = null;
+  let tutor = null, tutorDiagnostics = [];
   let queue = Promise.resolve(), pending = {}, busy = false, closing = false, statusNode = null, stopProjectSync = null, runConsole = null;
   let savingOnClose = false;
   let timeline = null, stopLive = null, scheduleLive = null, lastSaved = null, quizCheck = null, refreshCheck = null;
@@ -66,6 +66,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     if (statusNode?.isConnected) statusNode.textContent = message;
   }
   function releaseProblem() {
+    tutorDiagnostics = [];
     clearFileHighlight?.(); clearFileHighlight = null;
     stopTheoryReading?.(); stopTheoryReading = null;
     stopLive?.(); stopLive = scheduleLive = null; quizCheck = refreshCheck = refreshStudentCommands = invalidateCheckDisplay = null;
@@ -115,7 +116,9 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
   async function flush(options) { clearTimeout(timer); timer = null; return save(options); }
   tutor = createAiTutor({ preview, beforeOpen: () => flush(), beforeAsk: () => flush(),
     getActiveFile: () => workbench?.activeFile(),
+    getDiagnostics: () => tutorDiagnostics,
     beginCodeActions: origin => workbench?.beginTutorWork(origin) ?? null,
+    onClearFocus: groupId => workbench?.clearTutorFocus(groupId),
     onFocusCode: (focus, replay, origin, batch) => workbench?.focusTutorCode(focus, replay, origin, batch) ?? false,
     onApplyComment: async (comment, focus, origin, batch) => busy || session?.progress[selected]?.currentPassed ? null : workbench?.applyTutorComment(comment, focus, origin, batch) ?? null });
   window.__classtimeFlush = async (close = true) => { await flush({ checkpoint: true }); if (close) closing = true; };
@@ -126,6 +129,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     toast(result?.warning || '학습 파일을 저장했습니다.', result?.warning ? 'error' : 'success');
   }
   function changed(file) {
+    tutorDiagnostics = [];
     if (busy || session.progress[selected]?.currentPassed) return;
     session.codes[file.id] = file.content; pending[file.id] = file.content;
     invalidateCheckDisplay?.();
@@ -607,6 +611,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     const diagnosticList = el('div', 'diagnostic-results');
     diagnosticsView.append(diagnosticState, diagnosticList);
     const renderCurrentDiagnostics = (items, message, runtime = false) => {
+      tutorDiagnostics = items.slice(0, 12).map(({ file, line, column, severity, message }) => ({ file, line, column, severity, message, runtime }));
       if (!runtime) workbench?.showDiagnostics(items);
       diagnosticState.textContent = message || (items.length ? `진단 ${items.length}개 · 항목을 누르면 코드로 이동합니다.` : '컴파일 진단 항목이 없습니다.');
       if (items.length) renderDiagnosticsList(diagnosticList, items, (file, line, column) => workbench?.reveal(file, line, column), { runtime });

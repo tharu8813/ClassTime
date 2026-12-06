@@ -233,3 +233,20 @@ test('teacher library context exposes metadata only when settings are included',
   assert.doesNotMatch(shown, /DO_NOT_SEND_BINARY/);
   assert.doesNotMatch(agent.systemPrompt(w, null, 'ask', { sections: ['description'] }), /helper\.jar/);
 });
+
+test('new student skill mentions and scoped annotation schema', () => {
+  const { parseToolMentions, toolMentionQuery, ANNOTATION_TOOLS } = require('../core/ai/tutor-tools.cjs');
+  const { studentSchema, studentProposed } = require('../core/ai/tool-registry.cjs');
+  const ids = ANNOTATION_TOOLS.map(tool => tool.id);
+  assert.deepEqual(parseToolMentions('@하이라이트+메모 @진단 @연결 @흐름 @질문 @북마크 @집중 @힌트 @체크리스트 @변수 @구조 @개념 @오류추적'), ['note', ...ids]);
+  assert.equal(toolMentionQuery('@진', 2).items[0].id, 'diagnosis');
+  assert.equal(parseToolMentions('메일@진단').length, 0);
+  const session = createSession('student');
+  assert.equal(session.load(ids.slice(0,8).map(id => 'code-' + id)).added.length, 8);
+  for (const id of ids.slice(8)) assert.equal(createSession('student').load(['code-' + id]).added.length, 1);
+  assert.deepEqual(studentSchema(guard.CODE_REPLY_SCHEMA, session, ['relation']).properties.annotations.items.properties.kind.enum, ['relation']);
+  assert.equal(studentSchema(guard.CODE_REPLY_SCHEMA, session, ['highlight']).properties.annotations, undefined);
+  assert.deepEqual(studentProposed({ annotations: [{ kind: 'diagnosis' }, { kind: 'unknown' }] }), ['diagnosis']);
+  assert.equal(createSession('teacher').load(['code-diagnosis']).added.length, 0);
+  assert.equal(createSession('student', { canFocus: false }).load(['code-diagnosis']).added.length, 0);
+});

@@ -8,6 +8,7 @@ const TEACHER = Object.freeze({
   ...Object.fromEntries(Object.entries(teacherBindings).map(([tool, skill]) => [tool, Object.freeze([skill])]))
 });
 const STUDENT = bindingsFor('student');
+const { ANNOTATION_TOOLS } = require('./tutor-tools.cjs');
 function teacherRequired(action) {
   if (!Object.hasOwn(TEACHER, action?.op)) return [];
   const names = [...TEACHER[action.op]];
@@ -42,12 +43,23 @@ function studentSchema(base, session, allowed = Object.keys(STUDENT)) {
     schema.required.push('comments');
     schema.properties.comments = structuredClone(base.properties.comments);
   }
+  const kinds = ANNOTATION_TOOLS.map(tool => tool.id).filter(id => enabled.has(id));
+  if (kinds.length) {
+    schema.required.push('annotations');
+    schema.properties.annotations = { type: 'array', items: {
+      type: 'object', additionalProperties: false, required: ['kind', 'file', 'startLine', 'endLine', 'text', 'note'],
+      properties: { kind: { type: 'string', enum: kinds }, file: { type: 'string' }, startLine: { type: 'integer' }, endLine: { type: 'integer' }, text: { type: 'string' }, note: { type: 'string' } }
+    } };
+  }
   return schema;
 }
 function studentProposed(result) {
   const out = new Set();
   if (Array.isArray(result?.highlights)) for (const item of result.highlights.slice(0, 8)) {
     if (item && typeof item === 'object') out.add(typeof item.note === 'string' && item.note.trim() ? 'note' : 'highlight');
+  }
+  if (Array.isArray(result?.annotations)) for (const item of result.annotations.slice(0, 8)) {
+    if (ANNOTATION_TOOLS.some(tool => tool.id === item?.kind)) out.add(item.kind);
   }
   if (Array.isArray(result?.comments) && result.comments.length) out.add('comment');
   return [...out];

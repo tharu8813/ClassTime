@@ -638,11 +638,15 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   }
   function sameTutorHint(a, b) {
     return ['file', 'startLine', 'startColumn', 'endLine', 'endColumn', 'source'].every(key => a[key] === b[key]) &&
-      (!b.note || a.note === b.note);
+      a.kind === b.kind && a.groupId === b.groupId && a.order === b.order && (!b.note || a.note === b.note);
   }
   function mountTutorHint(hint, origin, initialPoint, restore = false, batch, complete) {
     const model = editor.getModel(), range = tutorRange(model, hint);
     if (!range) { tutorHints.delete(hint); saveTutorHints(); return false; }
+    if (hint.kind === 'focus') {
+      for (const entry of [...tutorSelections]) if (entry.hint.kind === 'focus') entry.clear();
+      for (const saved of [...tutorHints]) if (saved.kind === 'focus' && saved !== hint) { tutorHints.delete(saved); unmountedHints.delete(saved); }
+    }
     tutorHints.add(hint);
     saveTutorHints();
     if (!restore && !batch) playingTutorHint = true;
@@ -654,7 +658,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
         playingTutorHint = false;
         drainTutorHints();
       }); }, {
-        restore, batch, noteOffset: hint.noteOffset, noteSize: hint.noteSize,
+        restore, batch, kind: hint.kind, groupId: hint.groupId, order: hint.order, noteOffset: hint.noteOffset, noteSize: hint.noteSize,
         onRangeChange: (start, end) => {
           Object.assign(hint, { startLine: start.lineNumber, startColumn: start.column, endLine: end.lineNumber, endColumn: end.column });
           saveTutorHints();
@@ -752,7 +756,12 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     }
     return playTutorHint(focus, origin, undefined, batch);
   }
-  return { editor, toolbar, settings, selectFile: select, setFileContent, toggleDescriptionView, refreshDescription, activateLanguageService,
+  function clearTutorFocus(groupId) {
+    for (const entry of [...tutorSelections]) if (entry.hint.kind === 'focus' && entry.hint.groupId === groupId) entry.clear();
+    for (const hint of [...tutorHints]) if (hint.kind === 'focus' && hint.groupId === groupId) { tutorHints.delete(hint); unmountedHints.delete(hint); }
+    saveTutorHints();
+  }
+  return { clearTutorFocus, editor, toolbar, settings, selectFile: select, setFileContent, toggleDescriptionView, refreshDescription, activateLanguageService,
     applyTutorComment, focusTutorCode, beginTutorWork, activeFile: () => selected?.path,
     setStudentLocked(value) {
       studentLocked = !!value;

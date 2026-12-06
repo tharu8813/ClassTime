@@ -848,7 +848,7 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
     const skillEntries = [];
     try {
       const answer = await tutorAsk(service, {
-        item: { ...item, activeFile: typeof p?.activeFile === 'string' ? p.activeFile : undefined, codeSelection: p?.codeSelection },
+        item: { ...item, activeFile: typeof p?.activeFile === 'string' ? p.activeFile : undefined, codeSelection: p?.codeSelection, diagnostics: p?.diagnostics },
         history: tutor.history, question,
         override: { model: p?.model || undefined, effort: p?.effort || undefined, provider: p?.provider || undefined },
         signal: controller.signal,

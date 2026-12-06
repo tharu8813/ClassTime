@@ -30,8 +30,10 @@ export function readTutorHints(key, files, storage = globalThis.localStorage) {
     return hints.filter(hint => hint && files.some(file => file.path === hint.file) &&
       typeof hint.source === 'string' && hint.source.length > 0 &&
       ['startLine', 'startColumn', 'endLine', 'endColumn'].every(key => Number.isSafeInteger(hint[key]) && hint[key] > 0))
-      .map(({ file, source, startLine, startColumn, endLine, endColumn, note, noteOffset, noteSize }) => ({
+      .map(({ file, source, startLine, startColumn, endLine, endColumn, note, noteOffset, noteSize, kind, groupId, order }) => ({
         file, source, startLine, startColumn, endLine, endColumn,
+        ...(['diagnosis', 'relation', 'flow', 'question', 'bookmark', 'focus', 'hint', 'checklist', 'trace', 'structure', 'concept', 'error-trace'].includes(kind) ? { kind } : {}),
+        ...(typeof groupId === 'string' && /^[a-f0-9-]{36}$/i.test(groupId) && Number.isInteger(order) && order >= 0 && order < 8 ? { groupId, order } : {}),
         ...(typeof note === 'string' && note ? { note } : {}),
         ...(Number.isFinite(noteOffset?.x) && Number.isFinite(noteOffset?.y) ? { noteOffset } : {}),
         ...(Number.isFinite(noteSize?.width) && noteSize.width > 0 && Number.isFinite(noteSize?.height) && noteSize.height > 0 ? { noteSize } : {})
