@@ -16,7 +16,11 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
   };
   let queue = Promise.resolve();
   let processing = 0;
-  let deleting = false;
+  let deleting = false, fileOperations = 0;
+  const trackFileOperation = handler => async (...args) => {
+    fileOperations++;
+    try { return await handler(...args); } finally { fileOperations--; }
+  };
   const requireIdle = () => { if (processing) throw new Error('제출 가져오기·재채점이 끝난 뒤 삭제하세요.'); };
   const backups = new Map();
   function protect(filename, force = false, automatic = false) {
@@ -58,7 +62,7 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
   // A student forgot the password of their .classtime file: the workspace's recovery key opens the file's data
   // key, and the file gets a new password (and a new data key). The file is chosen here, never named by the page.
   let resetFile = null;
-  ipcMain.handle('teacher:student-file', async (_e, p) => {
+  ipcMain.handle('teacher:student-file', trackFileOperation(async (_e, p) => {
     const classtimeFile = require('../core/classtime-file.cjs');
     const filename = workspaceApi.getFilename(), { workspace } = openWorkspace(filename);
     const unlock = async target => {
@@ -96,7 +100,7 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
       return { path: target, name: data.profile.name };
     }
     throw new Error('알 수 없는 작업입니다.');
-  });
+  }));
   ipcMain.handle('teacher:gradebook', () => {
     const filename = workspaceApi.getFilename();
     const { workspace, revision } = openWorkspace(filename);
@@ -114,7 +118,7 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
   // A student lost their .classtime file and now submits with a new key. Without this, every later submission
   // stays "key-changed" and can never become official again. The teacher confirms the student in person; the
   // next signed submission registers the new key and the old key's submissions are shown as key-changed.
-  ipcMain.handle('teacher:student-key-reset', async (_e, p) => {
+  ipcMain.handle('teacher:student-key-reset', trackFileOperation(async (_e, p) => {
     const filename = workspaceApi.getFilename(), id = p?.id;
     requireIdle();
     const student = withBook(filename, book => book.students().find(item => item.id === id));
@@ -128,13 +132,13 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
     const backup = protect(filename, true);
     withBook(filename, book => book.resetStudentKey(id));
     return { reset: true, backup };
-  });
-  ipcMain.handle('teacher:import-results', async (event) => {
+  }));
+  ipcMain.handle('teacher:import-results', trackFileOperation(async (event) => {
     const filename = workspaceApi.getFilename();
     const choice = await dialog.showOpenDialog({ properties: ['openFile', 'multiSelections'], filters: [{ name: 'ClassTime 전체 제출', extensions: ['classresult'] }] });
     if (choice.canceled) return null;
     return importResults(event, filename, choice.filePaths);
-  });
+  }));
   async function importResults(event, filename, paths) {
     const workspaceId = openWorkspace(filename).workspace.id;
     processing++;
@@ -173,7 +177,7 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
   ipcMain.handle('teacher:submission-detail', (_e, p) => withBook(workspaceApi.getFilename(), book => book.detail(p?.id)));
   // Save a stored submission back to a .classresult file. The student opens it with [제출 파일로 복원]
   // to get their work back exactly as it was when they submitted (it carries no student signature).
-  ipcMain.handle('teacher:submission-export', async (_e, p) => {
+  ipcMain.handle('teacher:submission-export', trackFileOperation(async (_e, p) => {
     const { createSubmission } = require('../core/submission.cjs');
     const submission = withBook(workspaceApi.getFilename(), book => book.submission(p?.id));
     const { profile } = submission.session;
@@ -184,7 +188,7 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
     const encoded = await createSubmission(submission.session);
     await writeAtomic(target, encoded.buffer);
     return { path: target };
-  });
+  }));
   ipcMain.handle('teacher:verification-history', (_e, p) => withBook(workspaceApi.getFilename(), book => book.history(p?.id)));
   ipcMain.handle('teacher:regrade', async (_e, p) => {
     const filename = workspaceApi.getFilename(); processing++; queue = queue.catch(() => {}).then(async () => {
@@ -254,7 +258,7 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
   }
   ipcMain.handle('teacher:student-delete', (_e, p) => remove('student', p));
   ipcMain.handle('teacher:submission-delete', (_e, p) => remove('submission', p));
-  ipcMain.handle('teacher:export-csv', async (_e, p) => {
+  ipcMain.handle('teacher:export-csv', trackFileOperation(async (_e, p) => {
     const filename = workspaceApi.getFilename(), scope = p?.scope || 'latest';
     if (!['latest', 'all'].includes(scope)) throw new Error('성적표 내보내기 범위 오류');
     const choice = await dialog.showSaveDialog({ defaultPath: scope === 'latest' ? 'ClassTime_공식성적.csv' : 'ClassTime_제출이력.csv', filters: [{ name: 'CSV 성적표', extensions: ['csv'] }] });
@@ -263,8 +267,8 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
     const rows = withBook(filename, book => book.exportRows(scope));
     await writeAtomic(target, encodeCsv(rows));
     return { path: target, count: rows.length - 1 };
-  });
+  }));
   ipcMain.handle('teacher:compare', (_e, p) => withBook(workspaceApi.getFilename(), book => book.compare(p?.first, p?.second)));
-  return { importResults };
+  return { importResults, busyReason: () => processing ? '제출 가져오기·재채점이 진행 중입니다.' : deleting || fileOperations ? '성적 또는 학생 파일 작업이 진행 중입니다.' : null };
 }
 module.exports = { registerGradebookHandlers };

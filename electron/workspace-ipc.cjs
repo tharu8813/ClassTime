@@ -208,13 +208,13 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     if (!store.history().some(entry => entry.revision === p?.targetRevision)) throw new Error('해당 저장본이 남아 있지 않습니다. 최근 저장 이력이나 백업을 확인하세요.');
     store.backup(workspaceBackupDirectory(filename, userData)); return store.restore(p?.targetRevision, p?.revision);
   }));
-  ipcMain.handle('workspace:backup', async () => {
+  ipcMain.handle('workspace:backup', () => portableOperation(async () => {
     const source = requireFile();
     const selection = await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] });
     if (selection.canceled || !selection.filePaths[0]) return null;
     const store = new WorkspaceStore(editLocks.assertOwned(source));
     try { return store.backup(selection.filePaths[0]); } finally { store.close(); }
-  });
+  }));
   let portableBusy = false;
   async function portableOperation(operation) {
     if (portableBusy) throw new Error('백업 또는 복원이 이미 진행 중입니다.');
@@ -578,6 +578,7 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     });
   });
   return { getFilename: requireFile, hasOpenWorkspace: () => !!filename, chooseWorkspace, openPath,
+    busyReason: () => portableBusy ? '백업·복원·복제 작업이 진행 중입니다.' : changingPassword ? '교사 비밀번호 변경이 진행 중입니다.' : opening ? '워크스페이스 열기·생성이 진행 중입니다.' : null,
     assertOwned: target => editLocks.assertOwned(target), close: () => { editLocks.close(); filename = null; } };
 }
 module.exports = { registerWorkspaceHandlers };

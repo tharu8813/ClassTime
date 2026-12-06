@@ -82,7 +82,7 @@ let externalJdk = null;
 let toolchains = null; // ToolchainManager (core/toolchain/manager.cjs)
 let externalIde = null; // electron/external-ide-ipc.cjs service
 let dbService = null; // electron/db-ipc.cjs service (teacher authoring, student DB tools)
-let fileDialogs = dialog, settingsService = null, workspaceApi = null;
+let fileDialogs = dialog, settingsService = null, workspaceApi = null, gradebookApi = null;
 let aiService = null; // electron/ai-ipc.cjs (optional AI help; docs/AI_ASSIST.md)
 let localAi = null; // core/ai/ollama.cjs (embedded local AI runtime and model store)
 let mainWindow = null, resetPending = null, resetClosing = false;
@@ -90,6 +90,12 @@ let updater = null, updatePending = null, updatePreparing = false, updateLaunchi
 const resetMarker = () => path.join(app.getPath('userData'), 'app-reset.json');
 const updateRecoveryFile = () => path.join(app.getPath('userData'), 'app-update-recovery.json');
 const fromMainWindow = event => event.sender === mainWindow?.webContents;
+const dataQuitGuard = require('./data-quit-guard.cjs').createDataQuitGuard(
+  () => workspaceApi?.busyReason?.() || gradebookApi?.busyReason?.(),
+  reason => {
+    const options = { type: 'info', message: '데이터 작업이 진행 중입니다.', detail: reason + ' 완료하거나 취소한 뒤 다시 종료해 주세요.', buttons: ['확인'] };
+    return mainWindow && !mainWindow.isDestroyed() ? dialog.showMessageBox(mainWindow, options) : dialog.showMessageBox(options);
+  });
 
 ipcMain.handle('app-update:status', event => {
   if (!fromMainWindow(event)) return { supported: false };
@@ -125,11 +131,13 @@ ipcMain.handle('app-update:clear-cache', async event => {
 });
 async function prepareAppUpdate() {
   if (!updater || updatePending || updatePreparing || resetPending || !mainWindow || mainWindow.isDestroyed()) return;
+  dataQuitGuard.assertIdle();
   if (toolchains?.jobs.size) throw new Error('진행 중인 실행 환경 작업을 마친 뒤 업데이트해 주세요.');
   updatePreparing = true;
   mainWindow.setEnabled(false);
   try {
     await mainWindow.webContents.executeJavaScript('window.__classtimeFlush?.(false)', true);
+    dataQuitGuard.assertIdle();
     if (toolchains?.jobs.size) throw new Error('진행 중인 실행 환경 작업을 마친 뒤 업데이트해 주세요.');
     updatePending = await updater.prepareInstaller();
     setImmediate(() => app.quit());
@@ -147,6 +155,7 @@ ipcMain.handle('settings:reset', async (event, id) => {
   if (event.sender !== mainWindow?.webContents) throw new Error('기본 ClassTime 창에서 초기화해 주세요.');
   resetSelection(id);
   if (resetPending || updatePending || updatePreparing) return false;
+  dataQuitGuard.assertIdle();
   if (toolchains?.jobs.size) throw new Error('진행 중인 실행 환경 작업을 마친 뒤 초기화해 주세요.');
   const all = id === 'all';
   const option = resetOptions.find(item => item.id === id);
@@ -160,6 +169,7 @@ ipcMain.handle('settings:reset', async (event, id) => {
   }, mainWindow);
   if (response !== 0 || resetPending || updatePending || updatePreparing || mainWindow?.isDestroyed()) return false;
   if (all && !checkboxChecked) throw new Error('완전 초기화 확인 창에서 삭제 범위를 확인해 주세요.');
+  dataQuitGuard.assertIdle();
   if (toolchains?.jobs.size) throw new Error('진행 중인 실행 환경 작업을 마친 뒤 초기화해 주세요.');
   resetPending = id;
   setImmediate(() => { if (!mainWindow.isDestroyed()) mainWindow.close(); });
@@ -413,7 +423,7 @@ async function registerHandlers() {
   } else {
     const promptPassword = require('./workspace-password-prompt.cjs').createWorkspacePasswordPrompt({ BrowserWindow, ipcMain, getParent: () => mainWindow });
     workspaceApi = require('./workspace-ipc.cjs').registerWorkspaceHandlers(ipcMain, fileDialogs, getToolchains, app.getPath('userData'), undefined, externalIde, dbService, require('electron').shell, keyring, promptPassword);
-    const gradebook = require('./gradebook-ipc.cjs').registerGradebookHandlers(ipcMain, fileDialogs, workspaceApi, getToolchains, dbService, keyring, app.getPath('userData'));
+    const gradebook = gradebookApi = require('./gradebook-ipc.cjs').registerGradebookHandlers(ipcMain, fileDialogs, workspaceApi, getToolchains, dbService, keyring, app.getPath('userData'));
     async function importDroppedResults(event, targets, workspace = null) {
       try {
         return { workspace, submissions: await gradebook.importResults(event, workspaceApi.getFilename(), targets) };
@@ -559,6 +569,13 @@ app.whenReady().then(async () => {
     autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, devTools: !app.isPackaged }
   });
+  win.on('close', event => {
+    if (dataQuitGuard.prevent(event)) {
+      resetPending = null;
+      if (updatePending) { updatePending = null; updater?.cancelInstall(); }
+      if (!win.isDestroyed()) win.setEnabled(true);
+    }
+  });
   win.on('closed', () => { aiService?.closeTutors?.(); if (resetPending || updatePending) setImmediate(() => app.quit()); });
   allowPanelWindows(win);
   win.webContents.on('console-message', event => { if (event.level === 'error') settingsService?.log(event.message); });
@@ -644,6 +661,12 @@ async function installUpdateOnQuit() {
   } finally { updatePreparing = false; }
 }
 app.on('before-quit', event => {
+  if (dataQuitGuard.prevent(event)) {
+    quitting = false; resetPending = null;
+    if (updatePending) { updatePending = null; updater?.cancelInstall(); }
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setEnabled(true);
+    return;
+  }
   javaLanguageServer?.stop();
   csharpCompletion?.close();
   localAi?.dispose().catch(() => {});

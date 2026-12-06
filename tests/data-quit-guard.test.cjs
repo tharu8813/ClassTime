@@ -1,0 +1,22 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { createDataQuitGuard } = require('../electron/data-quit-guard.cjs');
+test('진행 중 데이터 작업은 종료를 거부하며 완료 후 다시 종료할 수 있다', async () => {
+  let busy = '백업 진행 중입니다.', notifications = 0, release;
+  const guard = createDataQuitGuard(() => busy, () => { notifications++; return new Promise(resolve => { release = resolve; }); });
+  let prevented = 0;
+  const event = { preventDefault: () => { prevented++; } };
+  assert.throws(() => guard.assertIdle(), /백업/);
+  assert.equal(guard.prevent(event), true);
+  assert.equal(guard.prevent(event), true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(notifications, 1);
+  assert.equal(prevented, 2);
+  release();
+  await new Promise(resolve => setImmediate(resolve));
+  busy = null;
+  assert.doesNotThrow(() => guard.assertIdle());
+  assert.equal(guard.prevent(event), false);
+  assert.equal(prevented, 2);
+});

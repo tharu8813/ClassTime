@@ -312,3 +312,26 @@ test('생성 실패 후 기존 워크스페이스가 유지되고 잠금 때문�
   assert.notEqual(created.workspace.id, saved.workspace.id);
   api.close();
 });
+
+test('백업 선택 중 종료 보호 상태가 유지되고 취소·실패 후 해제된다', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-backup-busy-'));
+  const filename = path.join(dir, 'teacher.classworkspace'), handlers = new Map();
+  let finish, fail;
+  const api = registerWorkspaceHandlers({ handle: (name, fn) => handlers.set(name, fn) }, {
+    showSaveDialog: async () => ({ canceled: false, filePath: filename }),
+    showOpenDialog: () => new Promise((resolve, reject) => { finish = resolve; fail = reject; })
+  }, undefined, path.join(dir, 'app'));
+  t.after(async () => { api.close(); await fs.rm(dir, { recursive: true, force: true }); });
+  await handlers.get('workspace:create')();
+  assert.equal(api.busyReason(), null);
+  const backup = handlers.get('workspace:backup')();
+  assert.match(api.busyReason(), /백업/);
+  await assert.rejects(handlers.get('workspace:backup')(), /이미 진행/);
+  finish({ canceled: true }); assert.equal(await backup, null);
+  assert.equal(api.busyReason(), null);
+  const failed = handlers.get('workspace:backup')();
+  fail(new Error('device unavailable'));
+  await assert.rejects(failed, /device unavailable/);
+  assert.equal(api.busyReason(), null);
+  assert.ok(await fs.stat(api.getFilename() + '.ct-edit-lock'));
+});

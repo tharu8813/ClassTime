@@ -17,11 +17,11 @@ async function setup(t) {
   book.add({ session: newSession({ id: 's', name: '=테스트', className: '1', number: '1' }, w, { id: 'd', metadata: {} }), manifest: { id: 'submission', contentHash: 'hash', metadata: { distributionId: 'd', distributionHash: 'a'.repeat(64) } } }, w.id);
   book.recordVerification('submission', { id: 'v', status: 'verified', score: 10 }); book.close();
   const state = { response: 0, saveCanceled: false, target: path.join(root, 'export'), notices: [] }, handlers = new Map();
-  registerGradebookHandlers({ handle: (channel, handler) => handlers.set(channel, handler) }, {
+  const api = registerGradebookHandlers({ handle: (channel, handler) => handlers.set(channel, handler) }, {
     showMessageBox: async options => { state.notices.push(options); return { response: state.response }; },
     showSaveDialog: async () => ({ canceled: state.saveCanceled, filePath: state.target })
   }, { getFilename: () => filename }, () => ({}), null, null, userData);
-  return { root, filename, userData, state, invoke: (channel, payload) => handlers.get(channel)({}, payload),
+  return { root, filename, userData, state, api, invoke: (channel, payload) => handlers.get(channel)({}, payload),
     read(callback) { const current = new Gradebook(filename, { shared: true }); try { return callback(current); } finally { current.close(); } } };
 }
 test('교사 삭제 IPC는 취소 시 보존하고 삭제 전 전체 DB 백업을 반환한다', async t => {
@@ -61,8 +61,10 @@ test('CSV IPC는 교사 DB로 생성하고 취소·범위·확장자를 처리�
 test('진행 중인 재채점과 삭제는 겹치지 않는다', async t => {
   const app = await setup(t);
   const grading = app.invoke('teacher:regrade', { id: 'submission' });
+  assert.match(app.api.busyReason(), /재채점/);
   await assert.rejects(app.invoke('teacher:submission-delete', { id: 'submission' }), /재채점이 끝난/);
   await grading;
+  assert.equal(app.api.busyReason(), null);
   assert.equal(app.read(book => book.records().length), 1);
   assert.ok(await app.invoke('teacher:submission-delete', { id: 'submission' }));
   assert.equal(app.read(book => book.records().length), 0);
