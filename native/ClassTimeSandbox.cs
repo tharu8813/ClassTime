@@ -343,7 +343,7 @@ internal static class ClassTimeSandbox {
         string profileName="ClassTime.Run."+Guid.NewGuid().ToString("N");
         IntPtr sid=IntPtr.Zero,lowToken=IntPtr.Zero,lowSid=IntPtr.Zero,attrs=IntPtr.Zero,capsMemory=IntPtr.Zero,handlesMemory=IntPtr.Zero,envMemory=IntPtr.Zero,job=IntPtr.Zero;
         IntPtr ownerHandle=IntPtr.Zero;
-        ProcessInfo process=new ProcessInfo(); SecurityIdentifier identity=null; bool workGranted=false,assigned=false;
+        ProcessInfo process=new ProcessInfo(); SecurityIdentifier identity=null; bool assigned=false;
         FileStream journal=null;string journalPath=null;
         try {
             long ownerPid=Number(request,"ownerPid",0);
@@ -358,6 +358,9 @@ internal static class ClassTimeSandbox {
                 if(!IsJournalDirectory(metadata))throw new Exception("Invalid sandbox metadata directory");
                 journalPath=Path.Combine(metadata,RecoveryFile);
                 journal=new FileStream(journalPath,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None);
+                RecoveryPath(cwd);foreach(string root in roots)RecoveryPath(root);
+                if(!ExistingOrdinaryDirectory(cwd))throw new Exception("Invalid sandbox work directory");
+                foreach(string root in roots)if(!ExistingOrdinaryDirectory(root))throw new Exception("Invalid sandbox root");
                 Record(journal,new {kind="header",version=1,profile=profileName,user=CurrentUser(),session=CurrentSession(),work=cwd,roots=roots});
                 int code=CreateAppContainerProfile(profileName,profileName,"ClassTime isolated execution",IntPtr.Zero,0,out sid);
                 if(code<0)Marshal.ThrowExceptionForHR(code);

@@ -96,6 +96,8 @@
 - Windows API 근거: https://learn.microsoft.com/en-us/windows/win32/api/userenv/nf-userenv-deriveappcontainersidfromappcontainername , https://learn.microsoft.com/en-us/windows/win32/api/userenv/nf-userenv-deleteappcontainerprofile , https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-definedosdevicew .
 - 복구는 새 버전의 기록이 있는 AppContainer 실행만 대상으로 한다. 오래된 기록 없는 자원, 다른 Windows 세션, Low Integrity 라벨, 사용자 작업 폴더/임시 작업 디렉터리의 재귀 삭제, 동일 OS 계정의 악성 프로세스에 의한 기록 변경 및 파일 경로 경쟁은 자동 복구 범위가 아니다. 정상 종료 시 정리 실패는 실행 오류로 처리한다. 실제 Windows 강제 종료 테스트 및 새 CI 확인 전이다.
 
+- Windows 회귀 테스트 추가: 실제 Java AppContainer 실행 중 복구 명령을 호출해 활성 기록을 보존하고, 도우미를 강제 종료한 뒤 정확한 매핑 제거·기록 삭제·원본 파일 보존 및 반복 복구를 검사한다. ACL 경로는 변경 전에도 일반 디렉터리/부모 재분석 지점을 검사하고, 이 조건을 충족하지 않는 경로는 실행을 거부한다. 실제 CI는 아직 미확인이다.
+
 ## 완료 판정
 
 이번 변경은 안전한 기본 정책과 경계의 첫 구현이다. 실제 Windows 테스트 결과와 남은 격리/DB/IPC 감사를 확인하기 전에는 1단계 전체 완료로 표시하지 않는다.

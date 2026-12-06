@@ -99,3 +99,51 @@ test('Windows helper stops the job when its owning host process exits', {skip:!h
   assert.equal(result.ownerExited,true);
   assert.equal(result.timedOut,false);
 });
+
+const recoveryJdk = path.resolve('vendor/jdk');
+test('Windows recovery leaves live runs alone and reclaims the crashed helper mapping and profile record', {
+  skip: !helper || !fs.existsSync(path.join(recoveryJdk,'bin','javac.exe')), timeout:60000
+},async t=>{
+  const { spawn, spawnSync }=require('node:child_process');
+  const { randomUUID }=require('node:crypto');
+  const metadata=fs.mkdtempSync(path.join(os.tmpdir(),'ct-host-'));
+  const work=fs.mkdtempSync(path.join(os.tmpdir(),'ct-recovery-work-'));
+  const journal=path.join(metadata,'recovery.jsonl'), request=path.join(metadata,'request.json'),status=path.join(metadata,'status.json');
+  const marker='marker-'+randomUUID()+'.txt';
+  fs.writeFileSync(path.join(work,marker),'owned by this test');
+  fs.writeFileSync(path.join(work,'Main.java'),'public class Main { public static void main(String[] args) throws Exception { System.out.println("ready"); Thread.sleep(30000); } }');
+  const compiled=spawnSync(path.join(recoveryJdk,'bin','javac.exe'),['-proc:none','Main.java'],{cwd:work,windowsHide:true,encoding:'utf8'});
+  assert.equal(compiled.status,0,compiled.stderr);
+  fs.writeFileSync(request,JSON.stringify({binary:path.join(recoveryJdk,'bin','java.exe'),args:['-cp','.', 'Main'],cwd:work,language:'java',mode:'batch',isolation:'appcontainer',roots:[recoveryJdk],ownerPid:process.pid,timeLimitMs:45000}));
+  const proc=spawn(helper,[request,status],{windowsHide:true,stdio:['pipe','pipe','pipe']});
+  const closed=new Promise((resolve,reject)=>{proc.once('close',resolve);proc.once('error',reject)});
+  const recover=()=>spawnSync(helper,['--recover'],{windowsHide:true,encoding:'utf8',timeout:15000});
+  t.after(async()=>{
+    if(proc.exitCode===null){proc.kill();await closed.catch(()=>{});}
+    const recovered=recover();
+    if(recovered.status===0&&!fs.existsSync(journal)){
+      fs.rmSync(metadata,{recursive:true,force:true});fs.rmSync(work,{recursive:true,force:true});
+    }
+  });
+  let output='',stderr='';
+  proc.stderr.on('data',data=>{stderr+=data.toString()});
+  await new Promise((resolve,reject)=>{
+    proc.stdout.on('data',data=>{output+=data.toString();if(output.includes('ready'))resolve();});
+    proc.once('close',()=>reject(Error('helper closed before ready: '+stderr+' '+(fs.existsSync(status)?fs.readFileSync(status,'utf8'):''))));
+    proc.once('error',reject);
+  });
+  assert.ok(fs.existsSync(journal));
+  assert.equal(recover().status,0,'recovery skips an actively locked journal');
+  assert.ok(fs.existsSync(journal),'live run record must remain');
+  proc.kill();await closed;
+  const records=fs.readFileSync(journal,'utf8').trim().split('\n').map(line=>JSON.parse(line));
+  const mapping=records.find(item=>item.kind==='drive'&&item.path.toLowerCase()===work.toLowerCase());
+  assert.ok(mapping);
+  assert.ok(fs.existsSync(mapping.drive+'\\'+marker),'crashed helper left the temporary mapping');
+  const recovered=recover();
+  assert.equal(recovered.status,0,recovered.stderr);
+  assert.equal(fs.existsSync(journal),false);
+  assert.equal(fs.existsSync(mapping.drive+'\\'+marker),false,'old mapping no longer resolves to the work folder');
+  assert.equal(fs.readFileSync(path.join(work,marker),'utf8'),'owned by this test');
+  assert.equal(recover().status,0,'recovery is idempotent');
+});
