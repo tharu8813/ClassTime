@@ -58,3 +58,11 @@ test('popup focus restoration rejects controls disabled through fieldsets or hid
   assert.equal(restorePopupFocus({ ...base, matches: s => s === ':disabled' }), false);
   assert.equal(restorePopupFocus({ ...base, getClientRects: () => [] }), false);
 });
+
+test('keyboard tooltip placement stays inside the viewport and flips above near the bottom', async () => {
+  const { tooltipPosition } = await import('../src/shared/keyboard-tooltip.mjs');
+  const tip = {width: 100,height: 30};
+  assert.deepEqual(tooltipPosition({left:10,right:30,top:12,bottom:32},tip,300,200),{left:8,top:38});
+  assert.deepEqual(tooltipPosition({left:280,right:300,top:170,bottom:190},tip,300,200),{left:192,top:134});
+  assert.deepEqual(tooltipPosition({left:100,right:120,top:80,bottom:100},tip,300,200),{left:60,top:106});
+});

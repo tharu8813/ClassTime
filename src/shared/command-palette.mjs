@@ -60,7 +60,7 @@ export function createCommandPalette() {
   input.setAttribute('aria-autocomplete', 'list');
   input.setAttribute('aria-controls', optionsId);
   input.setAttribute('aria-expanded', 'false');
-  const closeButton = iconButton('close', '명령 팔레트 닫기', close, 'button subtle compact ide-palette-close');
+  const closeButton = iconButton('close', '명령 팔레트 닫기', close, 'button subtle compact ide-palette-close', { keyboardTooltip: false });
   search.append(svgIcon('search'), input, closeButton);
   const filters = el('div', 'ide-palette-filters');
   filters.setAttribute('role', 'group');

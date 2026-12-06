@@ -1,4 +1,5 @@
 import { el } from './dom.mjs';
+import { bindKeyboardTooltip } from './keyboard-tooltip.mjs';
 import { svgIcon } from './icons.mjs';
 import { renderMarkdown } from './markdown.mjs';
 
@@ -153,6 +154,7 @@ function toolbarButton(group, icon, label, onClick, shortcut = '') {
   if (shortcut) button.setAttribute('aria-keyshortcuts', shortcut);
   button.append(svgIcon(icon));
   button.addEventListener('click', onClick);
+  bindKeyboardTooltip(button);
   group.append(button);
   return button;
 }

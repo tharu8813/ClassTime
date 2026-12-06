@@ -4,6 +4,8 @@ on:
     paths:
       - 'src/styles/**'
       - 'src/shared/dom.mjs'
+      - 'src/shared/keyboard-tooltip.mjs'
+      - 'src/shared/markdown-editor.mjs'
       - 'src/shared/command-palette.mjs'
       - 'src/shared/context-menu.*'
       - 'src/workspace.css'

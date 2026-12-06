@@ -1,4 +1,5 @@
 import { svgIcon } from './icons.mjs';
+import { bindKeyboardTooltip } from './keyboard-tooltip.mjs';
 
 // Read classTime at call time. A preview window and the tests replace it after this module loads.
 export const api = new Proxy({}, {
@@ -21,11 +22,12 @@ export function action(label, handler, className = 'button', icon) {
   element.addEventListener('click', () => Promise.resolve().then(handler).catch(showError));
   return element;
 }
-export function iconButton(icon, label, handler, className = 'button subtle compact') {
+export function iconButton(icon, label, handler, className = 'button subtle compact', { keyboardTooltip = true } = {}) {
   const element = action('', handler, className, icon);
   element.classList.add('icon-only');
   element.title = label;
   element.setAttribute('aria-label', label);
+  if (keyboardTooltip) bindKeyboardTooltip(element);
   return element;
 }
 export function labeled(label, value = '', multi = false) {

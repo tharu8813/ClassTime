@@ -114,3 +114,10 @@ Phase 2의 학생 집중 모드, 복습 배너, 문제 유형별 패널/명령 �
 - 좁은 높이의 팔레트 최대 높이와 여백을 조정하고 고대비에서 비활성 명령은 취소선으로 구분한다. 기존 명령 검색/실행 기능과 데이터는 유지한다.
 - 실제 Electron 72개 모의 해상도/테마/글자 크기 조합에 팔레트 위치 및 포커스 검증을 추가하고 CDP 키 입력으로 비활성 항목 건너뛰기, Tab 닫기 버튼, ESC 복귀를 확인하도록 확장한다.
 - 이전 56e93fc의 ClassTime CI, Runtime contracts, Shared design smoke 성공 확인. 이번 변경의 CI 및 전체 앱 수동 QA는 미완료.
+
+### 2차 Phase 1 후속: 아이콘 버튼의 키보드 툴팁
+
+- 공통 iconButton 및 Markdown 도구 버튼에 키보드 포커스 기반 시각 툴팁을 추가한다. 포인터의 native title은 유지한다. 이미 제공되는 aria-label/aria-keyshortcuts를 중복 낭독하지 않도록 시각 툴팁은 aria-hidden이며 포커스를 갖지 않는다.
+- manual popover top layer로 툴바 overflow 및 native dialog 내부 잘림을 피하고, 화면 경계에 맞게 위치를 계산한다. ESC는 표시된 툴팁만 닫으며 blur/포인터/스크롤/크기 변경/버튼 제거 시 정리한다. 팔레트 닫기 버튼은 기존 ESC 즉시 종료 계약을 위해 키보드 툴팁을 생략한다(접근 가능한 이름 및 native title 유지). Popover 미지원 환경에서는 native title만 유지한다.
+- 글자, 배경, 테두리, 모서리, 간격, 그림자는 공통 디자인 토큰을 사용한다. 위치 단위 테스트 및 실제 Electron 키보드/제거 회귀 테스트를 추가한다. 모든 특수 컴포넌트의 개별 title 및 Monaco 자체 툴팁은 이 변경의 적용 대상이 아니다.
+- 이전 75faead의 ClassTime CI, Runtime contracts 및 72개 조합 Shared design smoke 성공 확인. 최신 CI 및 실제 Windows DPI/IME/스크린리더 수동 검증 필요.

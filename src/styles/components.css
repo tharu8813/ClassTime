@@ -254,3 +254,12 @@ details > summary:hover { color: var(--text-strong); }
 .profile-form { display: flex; flex-direction: column; gap: 12px; max-width: 420px; }
 .profile-form .button { align-self: flex-start; }
 .diff-host { height: 460px; min-height: 240px; border: 1px solid var(--border); }
+
+/* Keyboard equivalent of native icon titles. Manual top layer avoids clipping in toolbars. */
+.ct-keyboard-tooltip {
+  position: fixed; inset: auto; margin: 0; width: max-content; max-width: min(280px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px); padding: var(--space-1) var(--space-2); border: var(--border-width) solid var(--control-border);
+  border-radius: var(--radius-small); background: var(--bg-raised); color: var(--text-strong); box-shadow: var(--shadow-popup);
+  font: inherit; font-size: var(--font-label); font-weight: 400; line-height: var(--line-ui); text-align: left;
+  white-space: normal; overflow-wrap: anywhere; overflow: hidden; pointer-events: none; user-select: none;
+}

@@ -39,6 +39,8 @@ async function setup() {
   document.getElementById('app').append(dom.createToastHost());
   const trigger = document.getElementById('trigger');
   context.bindContextMenu(trigger, () => [context.menuAction('실행', () => {}), context.menuAction('복사', () => {})]);
+  const icon = dom.iconButton('settings','공통 설정',()=>{}); icon.id = 'tooltip-trigger';
+  trigger.after(icon);
 }
 async function inspect(theme,size) {
   const html = document.documentElement;
@@ -130,8 +132,25 @@ async function run() {
   await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
   assert.equal(await exec(() => document.activeElement.id),'trigger');
   assert.equal(await exec(() => window.smoke.palette.input.hasAttribute('aria-activedescendant')),false);
+  // The first Tab from the trigger reaches the adjacent icon. Test the actual top-layer tooltip.
+  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
+  await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
+  const tip = await exec(() => {
+    const node = document.querySelector('.ct-keyboard-tooltip:popover-open');
+    const rect = node?.getBoundingClientRect();
+    return {focused:document.activeElement.id, text:node?.textContent, hidden:node?.getAttribute('aria-hidden'), fits:!!rect && rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth + 1 && rect.bottom <= innerHeight + 1};
+  });
+  assert.deepEqual(tip,{focused:'tooltip-trigger',text:'공통 설정',hidden:'true',fits:true});
+  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  assert.equal(await exec(() => document.activeElement.id),'tooltip-trigger');
+  assert.equal(await exec(() => !!document.querySelector('.ct-keyboard-tooltip')),false);
+  await exec(() => { document.getElementById('trigger').focus(); document.getElementById('tooltip-trigger').focus(); });
+  assert.equal(await exec(() => !!document.querySelector('.ct-keyboard-tooltip:popover-open')),true);
+  await exec(() => document.getElementById('tooltip-trigger').remove());
+  assert.equal(await exec(() => !!document.querySelector('.ct-keyboard-tooltip')),false);
   win.webContents.debugger.detach();
-  console.log('Shared Electron UI smoke: '+cases+' simulated viewport/theme/text-size combinations; context menu and palette keyboard PASS');
+  console.log('Shared Electron UI smoke: '+cases+' simulated viewport/theme/text-size combinations; context menu, palette and tooltip keyboard PASS');
 }
 app.whenReady().then(async () => {
   const timeout = setTimeout(() => { console.error('Shared UI smoke timeout'); app.exit(1); }, 90000);
