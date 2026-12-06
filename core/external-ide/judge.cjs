@@ -256,7 +256,7 @@ async function judgeExternalProtected({ workspace, lesson, problem, files, tests
         const compliance = problem.externalIde?.java?.compliance ?? EXTERNAL_IDE_DEFAULTS.java.compliance;
         const built = await compileJava(['-J-Xmx384m', '-encoding', 'UTF-8', '-proc:none', '--release', String(compliance), '-d', out,
           ...(libraries.length ? ['-cp', libraries.map(file => path.relative(dir, file)).join(path.delimiter)] : []), `@${list}`]);
-        if (built.exitCode !== 0 || built.error || built.timedOut || built.canceled) compilation = built;
+        if (built.exitCode !== 0 || built.error || built.timedOut || built.canceled || built.memoryLimited || built.overflow) compilation = built;
         else {
           // Resources next to the sources (images aren't synced; .properties etc. are) go on the classpath too.
           for (const file of files) {
@@ -307,7 +307,7 @@ async function judgeExternalProtected({ workspace, lesson, problem, files, tests
         const built = await buildCsharp(msbuild, [csproj, ...MSBUILD_SECURITY_ARGS, '-nologo', '-v:minimal', '-nr:false', '-p:Configuration=Debug', '-p:Platform=AnyCPU',
           `-p:OutDir=${out}${path.sep}`, '-p:UseSharedCompilation=false', '-p:GenerateDocumentationFile=false'], dir);
         const exe = path.join(out, `${clean.assemblyName}.exe`);
-        if (built.exitCode !== 0 || built.error || built.timedOut || built.canceled || !fsSync.existsSync(exe)) {
+        if (built.exitCode !== 0 || built.error || built.timedOut || built.canceled || built.memoryLimited || built.overflow || !fsSync.existsSync(exe)) {
           compilation = { ...built, exitCode: built.exitCode || 1, stdout: '', stderr: [built.stdout, built.stderr].filter(Boolean).join('\n').trim() || '빌드한 실행 파일이 없습니다.' };
         } else {
           // .NET Framework reads redirected stdin in the console code page (CP949 here): give it a UTF-8 console.
@@ -387,12 +387,12 @@ async function judgeExternalProtected({ workspace, lesson, problem, files, tests
           : { binary: launch.harness, roots: [], language: 'native', args: [scenario, launch.exe] };
         result = await run({ ...target, cwd: dir, input: '', limit: Math.max(settings.timeLimitMs, GUI_RUN_LIMIT), isolation, desktop: !tools.visible, memoryMb: Math.max(768, settings.memoryMb + 512) });
         const parsed = parseHarnessOutput(result.stdout), verdict = evaluateScenario(test, parsed);
-        passed = verdict.passed && result.exitCode === 0 && !result.error && !result.canceled && !result.timedOut && !result.overflow;
+        passed = verdict.passed && result.exitCode === 0 && !result.error && !result.canceled && !result.timedOut && !result.overflow && !result.memoryLimited && !result.ownerExited;
         item = { ...detail, stage: 'run', ...result, stdout: parsed.output.slice(0, 4000), gui: verdict };
         if (result.timedOut) item.gui.error = '시간 제한 안에 시나리오가 끝나지 않았습니다.';
       } else {
         result = await run({ ...launch, cwd: dir, input: test.input, limit: tools.manualRun && tools.visible ? Math.max(runLimit, 120000) : runLimit, isolation, ...(gui ? { desktop: !tools.visible } : {}), memoryMb: Math.max(512, settings.memoryMb + 512) });
-        passed = result.exitCode === 0 && !result.error && !result.timedOut && !result.overflow && !result.canceled;
+        passed = result.exitCode === 0 && !result.error && !result.timedOut && !result.overflow && !result.canceled && !result.memoryLimited && !result.ownerExited;
         if (passed && test.compareOutput !== false) passed = compare(result.stdout, test.expectedOutput, settings.comparison);
         item = { ...detail, stage: 'run', ...result };
       }

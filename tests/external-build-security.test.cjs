@@ -45,9 +45,14 @@ test('C# build rejects dangerous resource types and XML external definitions',()
     '<root><data name="x" type="System.String, StudentAssembly"><value>abc</value></data></root>',
     '<root><data name="x" type="System&#46;String"><value>abc</value></data></root>',
     '<root><assembly alias="mscorlib" name="StudentAssembly" /></root>',
+    '<root><data name="a>b" type="System.Resources.ResXFileRef, System.Windows.Forms"><value>secret</value></data></root>',
+    '<root><x:data xmlns:x="urn:test" type="Custom.Converter, StudentAssembly"/></root>',
+    '<root><data name="x" type="System.String" type="Custom.Converter"/></root>',
+    '<root><x:assembly xmlns:x="urn:test" alias="mscorlib" name="StudentAssembly"/></root>',
     '<!DOCTYPE root [<!ENTITY ext SYSTEM "file:///private">]><root/>'
   ]) assert.throws(()=>validateBuildXml(resource(content)),/리소스|XML/);
   assert.doesNotThrow(()=>validateBuildXml(resource('<root><xsd:schema><xsd:element type="xsd:string"/></xsd:schema><data name="Text" xml:space="preserve"><value>안녕</value></data><data name="size" type="System.Int32, mscorlib"><value>42</value></data></root>')));
+  assert.doesNotThrow(()=>validateBuildXml(resource('<?xml version="1.0" encoding="utf-8"?><root><!-- harmless --><data name="a>b"><value><![CDATA[<text>]]></value></data></root>')));
   assert.throws(()=>validateBuildXml([{path:'App/file.resources',content:''}]),/리소스/);
 });
 test('external console isolation uses AppContainer only without GUI or database dependencies',()=>{

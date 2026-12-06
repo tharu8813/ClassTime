@@ -77,22 +77,58 @@ function validateBuildXml(files) {
     if (/<\s*!\s*(?:DOCTYPE|ENTITY)\b/i.test(text) || /<\?xml-stylesheet\b/i.test(text))
       throw new Error('외부 XML 엔티티 또는 스타일시트는 허용하지 않습니다: ' + file.path);
     if (!/\.resx$/i.test(file.path)) continue;
-    // Only ordinary XML attribute syntax is accepted. Reject encoded attribute
-    // values rather than risk decoding aliases for unsafe type or MIME values.
-    const attributes = /\b(type|mimetype)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
-    for (const tag of text.matchAll(/<(?:data|metadata)\b[^>]*>/gi)) for (const match of tag[0].matchAll(attributes)) {
-      const value=match[2] ?? match[3];
-      if (/[&<>]/.test(value)) throw new Error('리소스 속성에 XML 참조를 사용할 수 없습니다: '+file.path);
-      if (match[1].toLowerCase()==='type') {
-        const [type,...assembly]=value.split(',').map(v=>v.trim());
-        if (!SAFE_RESOURCE_TYPES.has(type) || (assembly.length && !['mscorlib','System','System.Drawing'].includes(assembly[0])))
-          throw new Error('외부 파일 참조 또는 지원하지 않는 리소스 형식입니다: '+file.path);
-      } else if (value!=='application/x-microsoft.net.object.bytearray.base64') {
-        throw new Error('직렬화된 리소스 객체는 허용하지 않습니다: '+file.path);
+    // Tokenize complete XML tags, including '>' inside quoted attribute values.
+    // This is a restrictive validation pass, not a general XML parser. The
+    // compiler still parses the document; unsupported markup fails closed.
+    const stack=[];
+    const tokens=/<(?:!--[\s\S]*?-->|!\[CDATA\[[\s\S]*?\]\]>|\?xml\s[^?]*\?>|\/?[A-Za-z_][\w.:-]*(?:[^<>"']|"[^"]*"|'[^']*')*>)/gy;
+    let cursor=0;
+    const fail=()=>{throw new Error('지원하지 않는 리소스 XML 형식입니다: '+file.path);};
+    while(cursor<text.length){
+      const next=text.indexOf('<',cursor);
+      if(next<0)break;
+      tokens.lastIndex=next;
+      const token=tokens.exec(text)?.[0];
+      if(!token)fail();
+      cursor=tokens.lastIndex;
+      if(token.startsWith('<!--')||token.startsWith('<![CDATA[')||token.startsWith('<?xml '))continue;
+      const name=/^<\/?([A-Za-z_][\w.:-]*)/.exec(token)?.[1];
+      if(!name)fail();
+      if(token.startsWith('</')){
+        if(!/^<\/[A-Za-z_][\w.:-]*\s*>$/.test(token)||stack.pop()!==name)fail();
+        continue;
+      }
+      const local=name.split(':').at(-1).toLowerCase();
+      if(local==='assembly')throw new Error('리소스 어셈블리 별칭은 허용하지 않습니다: '+file.path);
+      const selfClosing=/\/>$/.test(token);
+      const attributes=token.slice(1+name.length,selfClosing?-2:-1);
+      const attr=/\s+([A-Za-z_][\w.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/gy;
+      const seen=new Set(),values=new Map();
+      let offset=0;
+      while(offset<attributes.length){
+        if(!attributes.slice(offset).trim())break;
+        attr.lastIndex=offset;
+        const match=attr.exec(attributes);
+        if(!match||seen.has(match[1]))fail();
+        offset=attr.lastIndex;seen.add(match[1]);
+        values.set(match[1],match[2]??match[3]);
+      }
+      if(!selfClosing)stack.push(name);
+      if(!['data','metadata'].includes(local))continue;
+      if(name!==local)fail();
+      for(const [key,value] of values){
+        const field=key.split(':').at(-1).toLowerCase();
+        if(!['type','mimetype'].includes(field))continue;
+        if(key!==field||/[&<>]/.test(value))fail();
+        if(field==='type'){
+          const [type,...assembly]=value.split(',').map(v=>v.trim());
+          if(!SAFE_RESOURCE_TYPES.has(type)||(assembly.length&&!['mscorlib','System','System.Drawing'].includes(assembly[0])))
+            throw new Error('외부 파일 참조 또는 지원하지 않는 리소스 형식입니다: '+file.path);
+        }else if(value!=='application/x-microsoft.net.object.bytearray.base64')
+          throw new Error('직렬화된 리소스 객체는 허용하지 않습니다: '+file.path);
       }
     }
-    // Reject assembly aliases: even a whitelisted type must not bind to a student-selected assembly.
-    if (/<\s*assembly\b/i.test(text)) throw new Error('리소스 어셈블리 별칭은 허용하지 않습니다: '+file.path);
+    if(stack.length)fail();
   }
 }
 function externalIsolation({engine,gui,manual=false,visible=false,dedicatedDb=false}={}) {

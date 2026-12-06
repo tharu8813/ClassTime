@@ -266,15 +266,15 @@ async function verifySubmission(submission, authority, { toolchains = {}, signal
       if (record.score === null) record.error = record.result.error;
     } else if (error || (!external && !supportsGrading(policy.language)) || (external && !judgeExternal)) record.error = error || '해당 언어의 공식 검증은 지원하지 않습니다.';
     else {
-      let base = { problem, files, libraries: authority.libraries.filter(l => problem.libraryIds.includes(l.id)), settings: policy, toolchains, signal };
-      let grade = judge;
+      try {
+        let base = { problem, files, libraries: authority.libraries.filter(l => problem.libraryIds.includes(l.id)), settings: policy, toolchains, signal };
+        let grade = judge;
       if (external) {
         const { gradingFiles } = require('./external-ide/project-sync.cjs');
         base = { workspace: authority, lesson, problem, settings: policy, toolchains, signal, db: databaseFor(problem),
           files: gradingFiles({ workspace: authority, lesson, problem, sources: files, snapshot }) };
         grade = judgeExternal;
-      }
-      try {
+        }
         const previous = external ? null : submission.session.progress?.[problem.id]?.attempts?.findLast(attempt =>
           attempt.status === 'finished' && attempt.result?.runtime?.language === policy.language)?.result.runtime;
         if (previous && /^\d+/.test(previous.version) && toolchains.selectForGrading) {
@@ -285,7 +285,7 @@ async function verifySubmission(submission, authority, { toolchains = {}, signal
         }
         // The official score re-runs every test of the problem (the same tests students check with).
         if (problem.tests.length) record.result = await grade({ ...base, tests: problem.tests });
-        record.score = record.result?.available ? record.result.score : null;
+        record.score = record.result?.available && !record.result.infrastructure && !record.result.details?.some(detail => detail.canceled || detail.ownerExited) ? record.result.score : null;
         const environment = record.result?.runtime;
         if (environment) {
           record.runtime = environment;

@@ -186,6 +186,12 @@
 - 15차 CI #47630983439 Windows/Ubuntu 성공 (Windows 653 pass, 0 fail, 13 skip). SQL Server 공식 승인 정책 테스트 성공. 실제 전용 SQL Server/MySQL 통합 테스트는 skip. 16차 Ubuntu 성공, Windows 검사 진행 중.
 - 추가 감사: AI CLI에서 이미 사용하는 PROC_THREAD_ATTRIBUTE_JOB_LIST를 일반 AppContainer/Low Integrity/Job 실행에도 적용한다. 프로세스 생성 시점부터 Job에 속하게 하여 도우미가 CreateProcess와 AssignProcessToJobObject 사이에 종료돼도 미할당 프로세스가 남지 않도록 한다. Windows 10/11에서 기존 실제 테스트로 호환성을 확인할 필요가 있다. Low Integrity 및 Job-only UTF-8 콘솔 테스트에도 실제 격리 보고 검사를 추가했다.
 
+## 18차: 공식 채점 경계 및 C# 리소스 검증 재감사
+
+- C# 리소스 XML의 태그 검사에서 속성에 포함된 '>'로 위험한 후속 속성이 누락될 수 있던 경로를 보강한다. 따옴표를 고려한 완전한 태그 토큰화, 중복 속성 및 비정상 종료 태그 검사, namespace를 통한 data/metadata/assembly 우회 차단을 추가한다. 일반 문자열, 주석, CDATA, 표준 리소스는 허용한다. 범용 XML 파서나 완전한 MSBuild 보안 경계는 아니며 Low Integrity 제한도 유지한다.
+- DB 서비스 준비 및 외부 프로젝트 파일 구성 실패를 문제별 오류로 수집한다. 채점 전체가 예외로 중단되지 않고 나머지 문제는 계속 검사하되 공식 점수는 미확정으로 둔다. 취소/호스트 종료/명시된 인프라 오류 결과는 확정 점수로 저장하지 않는다.
+- 외부 Java/C# 실행에서 메모리 제한 및 호스트 종료 결과를 성공으로 계산하지 않는다. 리소스 우회, DB 준비 실패 이후 다른 문제 검사, 공식 채점 취소 결과에 대한 회귀를 추가한다. 16/17차 Ubuntu CI는 통과했으며 Windows 및 최신 CI 확인 전이다.
+
 ## 완료 판정
 
 이번 변경은 안전한 기본 정책과 경계의 첫 구현이다. 실제 Windows 테스트 결과와 남은 격리/DB/IPC 감사를 확인하기 전에는 1단계 전체 완료로 표시하지 않는다.
