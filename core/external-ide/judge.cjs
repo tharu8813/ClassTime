@@ -256,7 +256,7 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
     } else {
       let msbuild = tools.msbuild;
       if (!msbuild) { const vs = await require('./ide-detect.cjs').detectVisualStudio({ framework: problem.externalIde?.csharp?.framework }); msbuild = vs.msbuild; environment.visualStudio = vs.version || null; }
-      if (!msbuild) throw new Error('Visual Studio의 MSBuild를 찾지 못했습니다. ".NET 데스크톱 개발" 워크로드가 설치된 Visual Studio가 필요합니다.');
+      if (!msbuild) return await dependencyFailure('Visual Studio의 MSBuild를 찾지 못했습니다. ".NET 데스크톱 개발" 워크로드가 설치된 Visual Studio가 필요합니다.');
       const projects = files.filter(file => file.path.toLowerCase().endsWith('.csproj'));
       const project = projects.find(file => file.path.toLowerCase() === `${name}/${name}.csproj`.toLowerCase()) || projects[0];
       if (!project) compilation = { exitCode: 1, stdout: '', stderr: '프로젝트 파일(.csproj)이 없습니다.' };
@@ -270,12 +270,21 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
         const projectDir = path.join(dir, ...path.posix.dirname(project.path).split('/').filter(part => part !== '.'));
         const csproj = path.join(dir, ...project.path.split('/'));
         let projectXml = clean.csproj;
-        if (clean.packageReferences.length || (problem.nugetPackages || []).length) {
-          const declared = problem.nugetPackages || [];
+        const declared = problem.nugetPackages || [];
+        const lock = problem.files.find(file => file.readOnly && file.path === 'packages.lock.json');
+        // Existing packages.config / explicit HintPath projects are a supported school workflow.
+        // Do not require conversion or a new lock file just because teacher metadata lists a package.
+        const legacyOnly = clean.packages.length > 0 && clean.packageReferences.length === 0 && !lock;
+        if (legacyOnly) {
+          const mismatched = declared.find(pkg => !clean.packages.some(ref => ref.id.toLowerCase() === pkg.id.toLowerCase() && ref.version === pkg.version));
+          if (mismatched) return await dependencyFailure('기존 NuGet 참조에서 교사가 지정한 버전을 찾을 수 없습니다: ' + mismatched.id + ' ' + mismatched.version + '. Visual Studio에서 참조를 확인하세요.');
+          environment.nugetMode = 'legacy-local';
+          warnings.push('기존 NuGet DLL 참조로 오프라인 채점합니다. DLL 해시는 기록되지만 잠금 파일 기반 재현성은 보장되지 않습니다.');
+        }
+        if (!legacyOnly && (clean.packageReferences.length || declared.length)) {
           const known = new Set(declared.map(pkg => pkg.id.toLowerCase()));
           if (clean.packageReferences.some(id => !known.has(id.toLowerCase()))) return await dependencyFailure('교사가 지정하지 않은 PackageReference는 채점에서 사용할 수 없습니다.');
           if (clean.packages.length) return await dependencyFailure('PackageReference와 기존 packages HintPath를 함께 사용하는 프로젝트는 잠금 채점으로 변환해야 합니다.');
-          const lock = problem.files.find(file => file.readOnly && file.path === 'packages.lock.json');
           if (!lock) return await dependencyFailure('교사의 읽기 전용 packages.lock.json이 필요합니다. Visual Studio에서 잠금 파일을 생성한 뒤 문제에 추가하세요.');
           try {
             const restored = await resolveLockedNuget({ lockText: lock.content, framework: clean.targetFramework, declared, packageRoots: tools.packageRoots || [] });
