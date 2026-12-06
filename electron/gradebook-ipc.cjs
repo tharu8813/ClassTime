@@ -2,6 +2,7 @@
 const fs = require('node:fs/promises');
 const { Gradebook, verifySubmission } = require('../core/gradebook.cjs');
 const { withOfficialGrading } = require('../core/official-security.cjs');
+const { createHash } = require('node:crypto');
 const { WorkspaceStore, openWorkspace, updateWorkspace } = require('../core/workspace-store.cjs');
 const { readSubmission } = require('../core/submission.cjs');
 const { LIMITS } = require('../core/package-engine.cjs');
@@ -21,6 +22,19 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
   let deleting = false;
   const requireIdle = () => { if (processing) throw new Error('제출 가져오기·재채점이 끝난 뒤 삭제하세요.'); };
   const backups = new Map();
+  // Native confirmation is scoped to this workspace and exact teacher authority, not a renderer flag.
+  const limitedApprovals = new Set(), limitedDenied = new Map();
+  async function confirmLimitedExternal(filename, authority) {
+    const key = filename + ':' + createHash('sha256').update(JSON.stringify(authority)).digest('hex');
+    if (limitedApprovals.has(key)) return true;
+    if ((limitedDenied.get(key) || 0) > Date.now()) return false;
+    const decision = await dialog.showMessageBox({ type:'warning', title:'제한 격리 공식 채점',
+      message:'화면 앱·C# 외부 프로젝트를 제한 격리로 채점할까요?',
+      detail:'학교 수업 호환성을 위해 C# 빌드 및 화면 실행은 Low Integrity와 Job Object를 사용합니다. 일반 사용자 폴더의 쓰기 및 실행 시간·메모리를 제한하지만 파일 읽기와 네트워크까지 차단하지는 못합니다. 신뢰할 수 있는 실습 PC에서만 허용하세요. 이 승인은 현재 앱 실행 중 이 워크스페이스의 동일 채점 기준에만 적용되며, DB 직접 연결은 허용하지 않습니다.',
+      buttons:['검증 대기','제한 격리로 채점'],defaultId:0,cancelId:0,noLink:true });
+    if (decision.response === 1) { limitedApprovals.add(key); limitedDenied.delete(key); return true; }
+    limitedDenied.set(key,Date.now()+60_000); return false;
+  }
   function protect(filename, force = false) {
     if (!force && Date.now() - (backups.get(filename) || 0) < 5 * 60_000) return;
     const store = new WorkspaceStore(filename);
@@ -44,7 +58,8 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
       try { authority = store.deployment(submission.manifest.metadata.distributionId, submission.manifest.metadata.distributionHash)?.workspace; } finally { store.close(); }
       version = submission.manifest.metadata.contentVersion ?? null;
     }
-    const result = await withOfficialGrading(() => verifySubmission(submission, authority, { toolchains: getToolchains(), judgeExternal, databaseFor, currentCriteria }));
+    const result = await withOfficialGrading(() => verifySubmission(submission, authority, { toolchains: getToolchains(), judgeExternal, databaseFor, currentCriteria }),
+      { confirmLimitedExternal: () => confirmLimitedExternal(filename, authority) });
     result.criteria = { mode: currentCriteria ? 'current' : 'distributed', version };
     result.previousScore = submission.score;
     withBook(filename, book => book.recordVerification(id, result)); return result;

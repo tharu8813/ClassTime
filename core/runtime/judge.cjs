@@ -7,7 +7,7 @@ const { isDeepStrictEqual } = require('node:util');
 const { compare, judgeJava, runJava, scoreTests } = require('../java-engine.cjs');
 const { DEFAULT_SETTINGS, isInternalSwing, validSourcePath } = require('../workspace.cjs');
 const { runInSandbox } = require('../windows-sandbox.cjs');
-const { assertOfficialRuntime, assertExternalAllowed } = require('../official-security.cjs');
+const { assertOfficialRuntime } = require('../official-security.cjs');
 const { createBuildCache, compileCsharp, resolveToolchain } = require('./build-cache.cjs');
 
 const LANGUAGES = ['java', 'python', 'csharp', 'c', 'cpp'];
@@ -112,7 +112,6 @@ async function judge(options, { batch = runInSandbox, judgeGui } = {}) {
   const { problem, tests, signal } = options, language = options.settings?.language ?? 'java';
   if (!supportsGrading(language)) throw new Error('ClassTime 채점은 Java·Python·C#·C·C++를 지원합니다.');
   if (isInternalSwing(problem, language) && tests.length) {
-    assertExternalAllowed();
     return judgeInternalSwing(options, tests, { judgeGui });
   }
   if (tests.length) assertOfficialRuntime(options.toolchains, language);

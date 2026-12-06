@@ -16,7 +16,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { runBinary, toolFor } = require('../multi-runner.cjs');
-const { assertExternalAllowed } = require('../official-security.cjs');
+const { assertExternalAllowed, isOfficialGrading, withExternalGrading } = require('../official-security.cjs');
 const { MSBUILD_SECURITY_ARGS, isBuildCustomization, validateProjectFiles, safeRelative, safePackage, buildEnvironment, validateBuildXml, externalIsolation, assertProtectedExternal } = require('./build-security.cjs');
 const { compare, scoreTests } = require('../java-engine.cjs');
 const { DEFAULT_SETTINGS, EXTERNAL_IDE_DEFAULTS } = require('../workspace.cjs');
@@ -166,8 +166,25 @@ async function writeProject(dir, files, kind) {
  * @param db       null, or { engine, reset(), check(sql) } for the problem database
  * @param tools    test seam: { javac, java, jdkHome, msbuild, csc, run, packageRoots, visible (GUI on the user's desktop) }
  */
-async function judgeExternal({ workspace, lesson, problem, files, tests, settings, toolchains = {}, db = null, signal, tools = {}, interactiveLaunch = null }) {
-  // Before layout, writing project files, compiling, or resetting the DB.
+async function judgeExternal(options = {}) {
+  if (!isOfficialGrading()) return judgeExternalProtected(options);
+  // The teacher's authority, not the student snapshot or the presence of a DB callback,
+  // determines the runtime policy. A missing DB service must not downgrade a DB problem.
+  const { workspace, lesson, problem, tests, toolchains = {}, db, tools = {}, interactiveLaunch } = options;
+  if (!workspace || !lesson || !problem || !Array.isArray(tests)) assertExternalAllowed();
+  const {kind} = layout(workspace,lesson,problem);
+  const configuredEngine = problem.externalIde?.database?.engine;
+  const engine = configuredEngine && configuredEngine !== 'none' ? configuredEngine : db?.engine;
+  const gui = externalGui(kind,problem,tests);
+  return withExternalGrading({kind,engine,gui,toolchains,interactive:!!interactiveLaunch || !!tools.manualRun || !!tools.visible,
+    injected:!!tools.run || !!tools.javac || !!tools.java || !!tools.jdkHome || !!tools.msbuild || !!tools.csc || !!tools.packageRoots}, () => judgeExternalProtected(options));
+}
+function externalGui(kind,problem,tests) {
+  return tests.some(t => t.type === 'gui') || (kind === 'eclipse' && problem.externalIde?.java?.projectType === 'swing') ||
+    (kind === 'visualstudio' && (problem.files.some(f => f.guiForm) || problem.externalIde?.csharp?.projectType !== 'console'));
+}
+async function judgeExternalProtected({ workspace, lesson, problem, files, tests, settings, toolchains = {}, db = null, signal, tools = {}, interactiveLaunch = null }) {
+  // Before writing project files, compiling, or resetting the DB.
   assertExternalAllowed();
   assertProtectedExternal(toolchains, { injectedRun: typeof tools.run === 'function' });
   validateProjectFiles(files);
@@ -180,12 +197,14 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
   }
   if (!files.length) return { passed: false, score: null, infrastructure: true, details: [], error: '실행할 프로젝트 파일이 없습니다.' };
   const runLimit = Math.max(settings.timeLimitMs, MIN_RUN_LIMIT);
-  const gui = tests.some(t => t.type === 'gui') || (kind === 'visualstudio' && problem.files.some(f => f.guiForm)) || (kind === 'visualstudio' && problem.externalIde?.csharp?.projectType !== 'console');
+  const gui = externalGui(kind, problem, tests);
   const isolation = externalIsolation({engine:db?.engine,gui,manual:tools.manualRun,visible:tools.visible});
   if (kind === 'visualstudio') validateBuildXml(files);
   const nativeAvailable = !!toolchains.sandboxHelper && process.platform === 'win32' && fsSync.existsSync(toolchains.sandboxHelper);
   const runtimeIsolation = tools.run || nativeAvailable ? isolation : 'none';
-  const environment = { platform: process.platform, isolation: runtimeIsolation, compileIsolation: 'none', kind, isolated: false };
+  const environment = { platform: process.platform, isolation: runtimeIsolation, compileIsolation: 'none', kind, isolated: false,
+    ...(isOfficialGrading() ? { securityPolicy: kind === 'eclipse' && isolation === 'appcontainer' ? 'appcontainer' : 'teacher-approved-limited',
+      securityNotice: kind === 'eclipse' && isolation === 'appcontainer' ? 'AppContainer 컴파일·실행' : '교사 승인 제한 격리: Low Integrity는 호스트 읽기 및 네트워크를 차단하지 않습니다.' } : {}) };
   const buildCsharp = (binary, args, dir) => {
     if (!nativeAvailable) return runBinary(binary, args, dir, '', BUILD_LIMIT, signal, undefined, { env: buildEnvironment(dir) });
     environment.compileIsolation = 'lowintegrity';
@@ -211,6 +230,7 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
           ? await sandboxJdk(jdkHome, toolchains.sandboxRoot) : path.resolve(jdkHome);
         javac = path.join(jdkHome, 'bin', 'javac.exe'); java = path.join(jdkHome, 'bin', 'java.exe');
         environment.compileIsolation = 'appcontainer';
+        environment.isolated = runtimeIsolation === 'appcontainer';
       }
       const compileJava = args => nativeAvailable
         ? require('../windows-sandbox.cjs').runInSandbox({ binary: javac, args, cwd: dir, input: '', limit: BUILD_LIMIT,
@@ -369,7 +389,7 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
         item = { ...detail, stage: 'run', ...result, stdout: parsed.output.slice(0, 4000), gui: verdict };
         if (result.timedOut) item.gui.error = '시간 제한 안에 시나리오가 끝나지 않았습니다.';
       } else {
-        result = await run({ ...launch, cwd: dir, input: test.input, limit: tools.manualRun && tools.visible ? Math.max(runLimit, 120000) : runLimit, isolation, ...(tools.manualRun && tools.visible ? { desktop: false } : {}), memoryMb: Math.max(512, settings.memoryMb + 512) });
+        result = await run({ ...launch, cwd: dir, input: test.input, limit: tools.manualRun && tools.visible ? Math.max(runLimit, 120000) : runLimit, isolation, ...(gui ? { desktop: !tools.visible } : {}), memoryMb: Math.max(512, settings.memoryMb + 512) });
         passed = result.exitCode === 0 && !result.error && !result.timedOut && !result.overflow && !result.canceled;
         if (passed && test.compareOutput !== false) passed = compare(result.stdout, test.expectedOutput, settings.comparison);
         item = { ...detail, stage: 'run', ...result };

@@ -1,7 +1,7 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { withOfficialGrading, isOfficialGrading, assertOfficialIsolation, assertOfficialRuntime, assertExternalAllowed, withSandboxHelper, assertHostProcess } = require('../core/official-security.cjs');
+const { withOfficialGrading, isOfficialGrading, assertOfficialIsolation, assertOfficialRuntime, assertExternalAllowed, withExternalGrading, withSandboxHelper, assertHostProcess } = require('../core/official-security.cjs');
 const { judgeExternal } = require('../core/external-ide/judge.cjs');
 const { judge } = require('../core/runtime/judge.cjs');
 const { runBinary } = require('../core/multi-runner.cjs');
@@ -63,4 +63,36 @@ test('교사 IPC는 등록된 교사 최상위 문서에서만 실행', async ()
   assert.equal(handlers.get('run:start')({ sender: preview, senderFrame: preview.mainFrame }), 'student run');
   guarded.handle('preview:check', () => 'preview');
   assert.equal(handlers.get('preview:check')({ sender: preview, senderFrame: preview.mainFrame }), 'preview');
+});
+
+test('교육용 외부 채점 정책은 DB 및 비격리 우회를 거부하고 기본 콘솔 실행은 승인 없이 허용하는 정책을 사용',async()=>{
+  let asked=0;
+  await withOfficialGrading(async()=>{
+    await assert.rejects(withExternalGrading({kind:'eclipse',engine:'mysql',gui:true,toolchains:{}},()=>{throw Error('must not run')}),/별도 실습 PC/);
+    await assert.rejects(withExternalGrading({kind:'visualstudio',engine:'mssql',toolchains:{}},()=>{throw Error('must not run')}),/별도 실습 PC/);
+    await assert.rejects(withExternalGrading({kind:'eclipse',injected:true,toolchains:{}},()=>{throw Error('must not run')}),/네이티브 보호/);
+    await assert.rejects(withExternalGrading({kind:'eclipse',gui:false,toolchains:{}},()=>{throw Error('must not run')}),/AppContainer/);
+    assert.throws(()=>assertOfficialIsolation('lowintegrity'),/공식 채점 보안 정책/);
+  },{confirmLimitedExternal:async()=>{asked++;return true;}});
+  assert.equal(asked,0);
+});
+test('Windows 공식 외부 경로의 제한 승인은 범위 내에서만 유효하며 Job-only와 호스트 실행은 차단', {skip:process.platform!=='win32'},async()=>{
+  const helper=require('../scripts/build-sandbox.cjs').buildSandbox();
+  const toolchains={sandboxHelper:helper,sandboxRoot:require('node:os').tmpdir()};
+  let asked=0;
+  await withOfficialGrading(async()=>{
+    await withExternalGrading({kind:'eclipse',gui:false,toolchains},()=>{
+      assertExternalAllowed();assertOfficialIsolation('appcontainer');
+      assert.throws(()=>assertOfficialIsolation('lowintegrity'),/공식 채점 보안 정책/);
+    });
+    await withExternalGrading({kind:'visualstudio',gui:true,toolchains},()=>{
+      assertExternalAllowed();assertOfficialIsolation('lowintegrity');assertOfficialIsolation('appcontainer');
+      assert.throws(()=>assertOfficialIsolation('job'),/공식 채점 보안 정책/);
+      assert.throws(()=>assertHostProcess('msbuild.exe'),/호스트 프로세스/);
+      withSandboxHelper(helper,()=>assertHostProcess(helper));
+    });
+    assert.throws(()=>assertOfficialIsolation('lowintegrity'),/공식 채점 보안 정책/);
+  },{confirmLimitedExternal:async()=>{asked++;return true;}});
+  assert.equal(asked,1);
+  await assert.rejects(withOfficialGrading(()=>withExternalGrading({kind:'visualstudio',toolchains},()=>{throw Error('must not run')})),/승인하지/);
 });
