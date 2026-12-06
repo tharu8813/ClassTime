@@ -541,3 +541,71 @@ test('phase 6: provider diagnostics redact complete multiline key bodies and pre
   await assert.rejects(runModel({ run: async () => { throw new Error(key); } },
     { provider: 'openai', model: 'test-model' }, { system: 'test', messages: [] }), error => !error.message.includes('private-body'));
 });
+
+test('phase 6: actual Node process tree termination releases inherited stdio handles', { timeout: 15000 }, async () => {
+  const { spawn } = require('node:child_process');
+  const { once } = require('node:events');
+  const { stopChild } = require('../core/ai/cli.cjs');
+  const processGroup = process.platform !== 'win32';
+  // The fixture owns every process in the test tree. No installed CLI or
+  // network credentials are used. The grandchild keeps inherited stdout open.
+  const source = "const {spawn}=require('node:child_process');const child=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:['ignore',1,2]});child.once('spawn',()=>console.log('ready:'+child.pid));setInterval(()=>{},1000);";
+  const child = spawn(process.execPath, ['-e', source], {
+    detached: processGroup, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']
+  });
+  const close = once(child, 'close');
+  let grandchildPid;
+  let readyTimer, closeTimer;
+  try {
+    await new Promise((resolve, reject) => {
+      readyTimer = setTimeout(() => reject(new Error('Fixture did not start')), 5000);
+      let buffer = '';
+      child.stdout.on('data', chunk => {
+        buffer += chunk.toString();
+        const match = /ready:(\d+)\r?\n/.exec(buffer);
+        if (match) { grandchildPid = Number(match[1]); clearTimeout(readyTimer); resolve(); }
+      });
+      child.once('error', reject);
+      child.once('exit', () => { if (!grandchildPid) reject(new Error('Fixture exited before ready')); });
+    });
+    await stopChild(child, process.platform, { processGroup });
+    await Promise.race([close, new Promise((_, reject) => {
+      closeTimer = setTimeout(() => reject(new Error('Inherited process handles remained open')), 5000);
+    })]);
+    assert.ok(child.exitCode !== null || child.signalCode !== null);
+  } finally {
+    clearTimeout(readyTimer); clearTimeout(closeTimer);
+    // Fallback cleanup only for the fixture's own process IDs.
+    if (child.exitCode === null && child.signalCode === null) await stopChild(child, process.platform, { processGroup });
+    if (grandchildPid && Number.isSafeInteger(grandchildPid) && grandchildPid > 1) {
+      try { process.kill(grandchildPid, 'SIGKILL'); } catch {}
+    }
+    child.stdout.destroy(); child.stderr.destroy();
+  }
+});
+
+test('phase 6: CLI failure events and broken stream callbacks reject without returning partial text', async () => {
+  const { complete } = require('../core/ai/cli.cjs');
+  const { EventEmitter } = require('node:events');
+  const { PassThrough } = require('node:stream');
+  const run = (event, onText) => {
+    let killed = false;
+    const child = new EventEmitter();
+    child.stdin = new PassThrough(); child.stdout = new PassThrough(); child.stderr = new PassThrough();
+    child.kill = () => { killed = true; setImmediate(() => child.emit('close', null, 'SIGKILL')); return true; };
+    const result = complete({ provider: 'codex-cli', model: 'default', effort: 'low',
+      system: 'test', messages: [], platform: 'linux', onText,
+      spawnProcess: () => {
+        setImmediate(() => child.stdout.write(JSON.stringify(event) + '\n'));
+        return child;
+      }
+    });
+    return { result, killed: () => killed };
+  };
+  const failed = run({ type: 'turn.failed', error: { message: 'private provider error' } });
+  await assert.rejects(failed.result, error => /실패 응답/.test(error.message) && !error.message.includes('private provider error'));
+  assert.equal(failed.killed(), true);
+  const callback = run({ type: 'item.completed', item: { type: 'agent_message', text: 'test' } }, () => { throw new Error('private callback error'); });
+  await assert.rejects(callback.result, /CLI 응답을 처리할 수 없습니다/);
+  assert.equal(callback.killed(), true);
+});
