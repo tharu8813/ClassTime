@@ -626,7 +626,8 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
           diagnostic.textContent = extended
             ? (result.diagnostic.checksPassed ? '검사 통과' : '일부 검사 실패') + ' · ' + result.model + ' · ' +
               result.diagnostic.results.map(row => (row.kind === 'structured' ? '구조화 응답' : '도구 왕복') + ': ' +
-                ({ passed: '통과', failed: '실패', 'invalid-response': '응답 불일치', 'unsupported-by-adapter': '연결 방식 미지원' }[row.status] || '확인 불가')).join(' / ')
+                ({ passed: '통과', failed: '실패', skipped: '생략', 'invalid-response': '응답 불일치', 'unsupported-by-adapter': '연결 방식 미지원' }[row.status] || '확인 불가') +
+                (row.reason ? ' (' + ({ 'budget-limit': '추정 비용 한도', 'request-limit': '요청량 한도', 'policy-blocked': '실행 정책 제한', timeout: '응답 시간 초과', 'tool-unsupported': '도구 호출 미지원', 'invalid-output': '불완전한 응답', 'connection-or-provider': '연결 또는 공급자 오류' }[row.reason] || '원인 확인 필요') + ')' : '')).join(' / ')
             : '응답 정상 · ' + result.model + ' · ' + (result.elapsedMs / 1000).toFixed(1) + '초';
         } catch (error) { diagnostic.textContent = strip(error.message); }
         finally { testing = false; test.disabled = !current.loggedIn; advanced.disabled = !current.loggedIn || !supported; }
