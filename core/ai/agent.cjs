@@ -614,7 +614,7 @@ ${lookingAt(workspace, activeProblemId, sections, focus.mentions)}`;
  * Returns { reply, changes, asked, workspace }.
  */
 async function runAgent({ workspace, activeProblemId = null, history = [], message, focus = null, getMode, run, approve, answer, emit = () => {}, signal, plan = false, review, takeGuidance = () => [],
-  commitWorkspace = event => { emit(event); return true; }, modelTarget = {}, onRequest = () => {} }) {
+  commitWorkspace = event => { emit(event); return true; }, modelTarget = {}, onRequest = () => {}, requestLimits }) {
   const text = String(message ?? '').trim();
   check(text, '요청을 입력하세요.');
   check(text.length <= LIMITS.message, `요청은 ${LIMITS.message}자 이내로 입력하세요.`);
@@ -631,7 +631,7 @@ async function runAgent({ workspace, activeProblemId = null, history = [], messa
   const original = current, proposed = [];
   const changes = [], asked = [], guidance = [], messages = [...history, { role: 'user', content: text }];
   const skills = createSession('teacher');
-  const usageTracker = createUsageTracker();
+  const usageTracker = createUsageTracker(requestLimits);
   let discoveryRounds = 0, repairRounds = 0, discovery = true;
   const routing = routeMode(modelTarget);
   const loadSkills = (ids, reason) => {
@@ -698,6 +698,7 @@ async function runAgent({ workspace, activeProblemId = null, history = [], messa
       onText: snapshot => { if (receiving && !signal?.aborted) onText(snapshot); } }); }
     finally { receiving = false; flushDraft(); }
     ensureRunning();
+    usageTracker.record(modelAnswer);
     if (incorporateGuidance()) continue;
     const json = modelAnswer?.json;
     check(isRecord(json) && Array.isArray(json.actions), 'AI 응답을 읽을 수 없습니다. 다시 시도하세요.');
@@ -805,7 +806,7 @@ async function runAgent({ workspace, activeProblemId = null, history = [], messa
             stepEvent('pending');
             const approved = await approve({ id, op: action.op, kind, label: card.label });
             ensureRunning();
-            if (!approved) { rejected.add(key); stepEvent('rejected'); results.push(`${action.op}: 교사가 거부함 (다시 시도하지 말 것)`); continue; }
+            if (approved !== true) { rejected.add(key); stepEvent('rejected'); results.push(`${action.op}: 교사가 거부함 (다시 시도하지 말 것)`); continue; }
           }
           check(writeScope.stage(current, action), '재구성할 수업을 찾을 수 없습니다.');
           changedThisRound = true;
@@ -841,7 +842,7 @@ async function runAgent({ workspace, activeProblemId = null, history = [], messa
         stepEvent('pending', { diff });
         const approved = await approve({ id, op: action.op, kind, label: card.label });
         ensureRunning();
-        if (!approved) {
+        if (approved !== true) {
           rejected.add(key);
           stepEvent('rejected', { diff });
           results.push(`${action.op} ${card.label}: 교사가 거부함 (다시 시도하지 말 것)`); continue;
@@ -852,8 +853,8 @@ async function runAgent({ workspace, activeProblemId = null, history = [], messa
       let committed;
       try {
         committed = await commitWorkspace({ type: 'workspace', id, workspace: applied.workspace, summary: applied.summary });
-        if (!committed) ensureRunning();
-        check(committed, '워크스페이스 변경을 적용하지 못해 작업을 중단했습니다. 열린 워크스페이스와 이미 적용된 변경을 확인해 주세요.');
+        if (committed !== true && committed?.applied !== true) ensureRunning();
+        check(committed === true || committed?.applied === true, '워크스페이스 변경을 적용하지 못해 작업을 중단했습니다. 열린 워크스페이스와 이미 적용된 변경을 확인해 주세요.');
       } catch (error) {
         stepEvent('failed', { error: String(error?.message || error).slice(0, 400) });
         throw error;
@@ -864,6 +865,7 @@ async function runAgent({ workspace, activeProblemId = null, history = [], messa
       failedActions.delete(failureKey(action));
       if (action.op === 'create_problem') scope.includeCreated(action.lessonId, action.created);
       stepEvent('done', { ...updated, target, diff });
+      check(committed?.saved !== false, '워크스페이스 변경은 적용됐지만 저장에 실패했습니다. 추가 변경을 중단했습니다. 저장 후 다시 요청하거나 저장 이력에서 복원하세요.');
       ensureRunning();
       results.push(`${applied.summary}: 적용됨${action.created ? ` (새 ID ${action.created})` : ''}`);
       if (incorporateGuidance(results)) continue rounds;
@@ -897,8 +899,11 @@ async function runAgent({ workspace, activeProblemId = null, history = [], messa
   if (plan && proposed.length) {
     const id = randomUUID();
     const entries = proposed.map(({ id, label, caption, op, diff }) => ({ id, label, caption, op, diff }));
-    const selected = new Set(await review?.({ id, entries }));
+    const selection = await review?.({ id, entries });
     ensureRunning();
+    const validIds = new Set(entries.map(entry => entry.id));
+    check(selection == null || (Array.isArray(selection) && selection.every(id => validIds.has(id))), '계획 검토 응답이 올바르지 않습니다. 변경을 적용하지 않았습니다.');
+    const selected = new Set(selection || []);
     current = original;
     const pending = [];
     for (const item of proposed) {
@@ -913,10 +918,11 @@ async function runAgent({ workspace, activeProblemId = null, history = [], messa
       pending.push({ item, summary: applied.summary });
     }
     ensureRunning();
+    let committed;
     if (pending.length) {
-      const committed = await commitWorkspace({ type: 'workspace', id, workspace: current, count: pending.length, stepIds: pending.map(({ item }) => item.id) });
-      if (!committed) ensureRunning();
-      check(committed, '계획 작성 중 워크스페이스가 바뀌었거나 변경이 적용되지 않았습니다.');
+      committed = await commitWorkspace({ type: 'workspace', id, workspace: current, count: pending.length, stepIds: pending.map(({ item }) => item.id) });
+      if (committed !== true && committed?.applied !== true) ensureRunning();
+      check(committed === true || committed?.applied === true, '계획 작성 중 워크스페이스가 바뀌었거나 변경이 적용되지 않았습니다.');
     }
     for (const item of proposed) {
       if (selected.has(item.id)) item.stepEvent('done', { label: item.label, caption: item.caption, target: item.target, diff: item.diff });
@@ -924,6 +930,7 @@ async function runAgent({ workspace, activeProblemId = null, history = [], messa
     }
     ensureRunning();
     changes.push(...pending.map(item => item.summary));
+    check(committed?.saved !== false, '선택한 계획은 적용됐지만 저장에 실패했습니다. 저장 후 다시 요청하거나 저장 이력에서 복원하세요.');
     outcome.skipped = (outcome.skipped || 0) + proposed.length - changes.length;
     reply = changes.length ? `선택한 변경 ${changes.length}건을 반영했습니다.` : '계획의 변경 사항을 적용하지 않았습니다.';
   }

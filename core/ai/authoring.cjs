@@ -5,6 +5,7 @@
 
 const { LANGUAGES } = require('../course-v2.cjs');
 const { createSession } = require('./skill-engine.cjs');
+const { redactCredentials } = require('./request-privacy.cjs');
 
 const str = { type: 'string' };
 const obj = (properties) => ({ type: 'object', additionalProperties: false, required: Object.keys(properties), properties });
@@ -59,25 +60,69 @@ const TASKS = Object.freeze({
 });
 const { isQuiz } = require('../quiz.cjs');
 
-/** What the AI sees of the problem the teacher is editing (sizes capped; JAR libraries and DB data left out). */
-function problemSummary({ problem, language }) {
-  const quiz = isQuiz(problem);
-  const tests = (problem.tests || []).slice(0, 30).map(test => {
+// Preserve useful problem data, but avoid sending private test cases for tasks
+// that only need the problem statement or starter files. Keep JSON valid even
+// when a large project exceeds the section budgets.
+const TEST_TASKS = new Set(['examples', 'solution', 'tests', 'testCode', 'review']);
+const QUIZ_ANSWER_TASKS = new Set(['hint', 'quiz', 'review']);
+function clip(value, size) {
+  const text = redactCredentials(String(value ?? ''));
+  return text.length > size ? text.slice(0, size) + '\n…(생략)' : text;
+}
+function boundedData(value, depth = 0) {
+  if (typeof value === 'string') return clip(value, 2000);
+  if (value === null || typeof value === 'boolean' || typeof value === 'number') return value;
+  if (depth >= 3) return '[일부 내용 생략]';
+  if (Array.isArray(value)) return value.slice(0, 20).map(item => boundedData(item, depth + 1));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).slice(0, 20)
+    .map(([key, item]) => [clip(key, 100), boundedData(item, depth + 1)]));
+  return null;
+}
+function boundedList(items, limit, budget, convert, omitted, name) {
+  const source = Array.isArray(items) ? items : [];
+  const result = [];
+  let used = 2;
+  for (const item of source.slice(0, limit)) {
+    const entry = convert(item || {});
+    const size = JSON.stringify(entry).length + 1;
+    if (used + size > budget) continue;
+    used += size; result.push(entry);
+  }
+  if (result.length < source.length) omitted.push(name);
+  return result;
+}
+function quizSummary(problem, includeAnswers, omitted) {
+  const quiz = problem.quiz || {};
+  if (problem.type === 'choice') return { multiple: !!quiz.multiple, shuffle: !!quiz.shuffle,
+    options: boundedList(quiz.options, 20, 18000, option => ({ id: clip(option.id, 40), text: clip(option.text, 2000),
+      ...(includeAnswers && !quiz.sealed ? { correct: option.correct === true } : {}) }), omitted, 'quiz.options') };
+  const answers = values => boundedList(values, 20, 4000, value => clip(value, 500), omitted, 'quiz.answers');
+  if (problem.type === 'blank') return { template: clip(quiz.template, 12000), code: !!quiz.code, caseSensitive: !!quiz.caseSensitive,
+    ...(includeAnswers && !quiz.sealed ? { blanks: boundedList(quiz.blanks, 50, 10000, blank => ({ answers: answers(blank.answers) }), omitted, 'quiz.blanks') } : {}) };
+  if (problem.type === 'short') return { caseSensitive: !!quiz.caseSensitive, multiline: !!quiz.multiline,
+    ...(includeAnswers && !quiz.sealed ? { answers: answers(quiz.answers) } : {}) };
+  return {};
+}
+/** Teacher-only authoring context; no binary resources, sealed keys or private metadata. */
+function problemSummary({ problem, language, task = 'review' }) {
+  const quiz = isQuiz(problem), omitted = [];
+  const tests = !quiz && TEST_TASKS.has(task) ? boundedList(problem.tests, 30, 28000, test => {
     if (test.type === 'console') return { type: 'console', input: clip(test.input, 2000), expectedOutput: clip(test.expectedOutput, 2000) };
-    if (test.type === 'method') return { type: 'method', className: test.className, methodName: test.methodName, arguments: test.arguments, expected: test.expected };
+    if (test.type === 'method') return { type: 'method', className: clip(test.className, 200), methodName: clip(test.methodName, 200), arguments: boundedData(test.arguments), expected: boundedData(test.expected) };
     if (test.type === 'junit' || test.type === 'unittest') return { type: test.type, source: clip(test.source, 6000) };
     return { type: test.type };
-  });
-  return {
+  }, omitted, 'tests') : [];
+  const summary = {
     title: clip(problem.title, 150), type: problem.type, language: quiz ? null : (LANGUAGES[language]?.label || language),
-    difficulty: problem.difficulty || '', points: problem.points,
+    difficulty: clip(problem.difficulty, 100), points: problem.points,
     description: clip(problem.description, 12000), learningObjectives: clip(problem.learningObjectives, 3000), hint: clip(problem.hint, 3000),
-    examples: (problem.examples || []).slice(0, 10).map(e => ({ input: clip(e.input, 2000), output: clip(e.output, 2000) })),
-    files: quiz ? [] : (problem.files || []).slice(0, 20).map(f => ({ path: f.path, readOnly: f.readOnly, content: clip(f.content, 12000) })),
-    tests, ...(quiz ? { quiz: problem.quiz } : {})
+    examples: boundedList(problem.examples, 10, 12000, e => ({ input: clip(e.input, 2000), output: clip(e.output, 2000) }), omitted, 'examples'),
+    files: quiz ? [] : boundedList(problem.files, 20, 36000, f => ({ path: clip(f.path, 240), readOnly: !!f.readOnly, content: clip(f.content, 12000) }), omitted, 'files'),
+    tests, ...(quiz ? { quiz: quizSummary(problem, QUIZ_ANSWER_TASKS.has(task), omitted) } : {})
   };
+  if (omitted.length) summary.omitted = [...new Set(omitted)];
+  return summary;
 }
-function clip(value, size) { const text = String(value ?? ''); return text.length > size ? `${text.slice(0, size)}\n…(생략)` : text; }
 
 function authoringRequest({ task, problem, language, instruction = '' }) {
   const spec = TASKS[task];
@@ -99,7 +144,7 @@ function authoringRequest({ task, problem, language, instruction = '' }) {
   ].join('\n');
   const user = [
     ...(instruction.trim() ? ['## 교사의 추가 요청', instruction.trim(), ''] : []),
-    '<problem>', JSON.stringify(problemSummary({ problem, language })).replaceAll('</problem>', '\\u003c/problem>'), '</problem>'
+    '<problem>', JSON.stringify(problemSummary({ problem, language, task })).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e'), '</problem>'
   ].join('\n');
   return { system, messages: [{ role: 'user', content: user }], schema: spec.schema };
 }

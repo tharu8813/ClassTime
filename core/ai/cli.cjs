@@ -14,6 +14,8 @@ const CLI = Object.freeze({
   'github-copilot-cli': Object.freeze({ binary: 'copilot', label: 'GitHub Copilot CLI' })
 });
 const MAX_OUTPUT = 8_000_000;
+const { protectRequest } = require('./request-privacy.cjs');
+const { withUsage } = require('./model-contract.cjs');
 
 function isInstalled(provider) {
   const command = CLI[provider]?.binary;
@@ -34,12 +36,13 @@ function promptText({ system, messages, schema }) {
 }
 
 function textFromEvent(provider, event) {
+  if (!event || typeof event !== 'object') return '';
   if (provider === 'claude-code-cli') {
     const item = event.type === 'stream_event' ? event.event : event;
     if (item?.type === 'content_block_delta' && item.delta?.type === 'text_delta') return item.delta.text;
     if (event.type === 'result' && typeof event.result === 'string') return event.result;
     if (event.type === 'assistant') {
-      return (event.message?.content || []).filter(block => block.type === 'text').map(block => block.text).join('');
+      return (Array.isArray(event.message?.content) ? event.message.content : []).filter(block => block?.type === 'text').map(block => block.text).join('');
     }
     return '';
   }
@@ -52,25 +55,58 @@ function textFromEvent(provider, event) {
   return '';
 }
 
-function stopChild(child, platform) {
-  if (platform === 'win32' && child.pid) {
-    const taskkill = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe');
-    const killer = spawn(taskkill, ['/T', '/F', '/PID', String(child.pid)], { windowsHide: true, stdio: 'ignore', shell: false, env: inheritedEnvironment() });
-    killer.on('error', () => child.kill());
-    killer.on('close', code => { if (code !== 0) child.kill(); });
-    return;
+// CLI events are only a detection layer: a tool might already have executed
+// before the event arrives. Never describe this as an OS sandbox.
+function unexpectedToolEvent(provider, event) {
+  if (!event || typeof event !== 'object') return false;
+  if (provider === 'claude-code-cli') {
+    const item = event.type === 'stream_event' ? event.event : event;
+    return item?.content_block?.type === 'tool_use' ||
+      (event.type === 'assistant' && (Array.isArray(event.message?.content) ? event.message.content : []).some(block => block?.type === 'tool_use'));
   }
-  if (child.pid && platform !== 'win32') { try { process.kill(-child.pid, 'SIGKILL'); return; } catch {} }
-  child.kill('SIGTERM');
+  if (provider === 'codex-cli') return ['command_execution', 'file_change', 'mcp_tool_call', 'web_search', 'collab_tool_call'].includes(event.item?.type);
+  if (provider === 'gemini-cli') return ['tool_use', 'tool_result'].includes(event.type);
+  if (provider === 'github-copilot-cli') return typeof event.type === 'string' && /^tool\.(execution|call)([._]|$)/.test(event.type);
+  return false;
+}
+
+// Best-effort tree termination; not a security sandbox. The POSIX group is
+// created only for the real spawned child, never for injected test processes.
+function stopChild(child, platform, { processGroup = false } = {}) {
+  const direct = () => { try { if (child.exitCode == null && child.signalCode == null) child.kill('SIGKILL'); } catch { /* already exited */ } };
+  if (platform === 'win32' && Number.isSafeInteger(child.pid) && child.pid > 1) {
+    return new Promise(resolve => {
+      let killer, timer, done = false;
+      const finish = fallback => {
+        if (done) return;
+        done = true; clearTimeout(timer);
+        if (fallback) direct();
+        resolve();
+      };
+      try {
+        const exe = path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe');
+        killer = spawn(exe, ['/T', '/F', '/PID', String(child.pid)], { windowsHide: true, stdio: 'ignore', shell:false, env: inheritedEnvironment() });
+        killer.once('error', () => finish(true));
+        killer.once('exit', code => finish(code !== 0));
+        timer = setTimeout(() => { try { killer.kill(); } catch {} finish(true); }, 3000);
+      } catch { finish(true); }
+    });
+  }
+  if (processGroup && Number.isSafeInteger(child.pid) && child.pid > 1) {
+    try { process.kill(-child.pid, 'SIGKILL'); } catch { direct(); }
+  } else direct();
+  return Promise.resolve();
 }
 
 async function complete({ provider, model, effort, system, messages, schema = null, signal, onText = null, spawnProcess = spawn, platform = process.platform }) {
+  ({ system, messages } = protectRequest({ system, messages }));
   const command = CLI[provider];
   if (!command) throw new Error('지원하지 않는 CLI입니다.');
-  if (!/^[\w][\w.:/-]{0,99}$/.test(model) || !['low', 'medium', 'high'].includes(effort)) throw new Error('CLI 모델 또는 추론 설정을 확인하세요.');
+  if (typeof model !== 'string' || !/^[\w][\w.:/-]{0,99}$/.test(model) || !['low', 'medium', 'high'].includes(effort)) throw new Error('CLI 모델 또는 추론 설정을 확인하세요.');
   signal?.throwIfAborted();
   const workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'classtime-ai-cli-'));
   let cleanupSafe = true, managed = null;
+  const processGroup = platform !== 'win32' && spawnProcess === spawn;
   try {
     signal?.throwIfAborted();
     const prompt = promptText({ system, messages, schema });
@@ -95,7 +131,7 @@ async function complete({ provider, model, effort, system, messages, schema = nu
     if (platform === 'win32' && spawnProcess === spawn) managed = await prepareWindowsCli({command:command.binary,args,workDir,env:cliEnvironment()});
     signal?.throwIfAborted();
     return await new Promise((resolve, reject) => {
-      let child, timer, stopTimer, stopping = null, stdoutSize = 0, pending = '', latestText = '', settled = false;
+      let child, timer, stopTimer, stopping = null, stdoutSize = 0, pending = '', latestText = '', settled = false, usage;
       const utf8 = new StringDecoder('utf8');
       const finish = (error, result) => {
         if (settled) return;
@@ -105,19 +141,35 @@ async function complete({ provider, model, effort, system, messages, schema = nu
         if (error) reject(error); else resolve(result);
       };
       const emit = text => {
-        if (stopping || settled || !text || text === latestText) return;
+        if (stopping || settled || signal?.aborted || typeof text !== 'string' || !text || text === latestText) return;
         latestText = text;
-        if (typeof onText === 'function') onText(text);
+        if (typeof onText === 'function') {
+          try { onText(text); } catch { requestStop(new Error('CLI 응답을 처리할 수 없습니다.')); }
+        }
       };
       const consume = line => {
-        if (!line.trim()) return;
+        if (stopping || settled || signal?.aborted || !line.trim()) return;
         let event;
         try { event = JSON.parse(line); } catch {
           // Copilot CLI prints its answer as plain text unless a JSON output format is requested.
           if (provider === 'github-copilot-cli' && !/^\s*\[/.test(line)) emit(latestText ? `${latestText}\n${line}` : line);
           return;
         }
-        const text = textFromEvent(provider, event);
+        if (unexpectedToolEvent(provider, event)) {
+          requestStop(new Error('Clio AI에서 허용하지 않는 외부 CLI 도구 동작이 감지되었습니다. 요청을 중단했습니다. 실행 기록과 PC 상태를 확인하세요.'));
+          return;
+        }
+        if (event?.type === 'turn.completed' && event.usage) usage = event.usage;
+        if (provider === 'claude-code-cli' && event?.type === 'result' && event.usage) usage = event.usage;
+        if (!event || typeof event !== 'object') return;
+        if (event.type === 'error' || event.type === 'turn.failed' || event.is_error === true || event.status === 'error' || event.status === 'failed') {
+          requestStop(new Error(`${command.label}에서 실패 응답을 반환했습니다. CLI 상태를 확인하세요.`));
+          return;
+        }
+        let text;
+        try { text = textFromEvent(provider, event); } catch { requestStop(new Error('CLI 응답 형식이 올바르지 않습니다.')); return; }
+        if (typeof text !== 'string') return;
+
         const claudeDelta = provider === 'claude-code-cli' &&
           (event.type === 'content_block_delta' || (event.type === 'stream_event' && event.event?.type === 'content_block_delta'));
         const delta = (provider === 'codex-cli' && event.type === 'item.delta') ||
@@ -134,7 +186,7 @@ async function complete({ provider, model, effort, system, messages, schema = nu
           cleanupSafe = false;
           finish(new Error('AI CLI 종료를 확인하지 못했습니다. 남은 CLI 프로세스를 종료한 뒤 다시 시도하세요.'));
         }, managed ? 20000 : 5000);
-        try { if (managed) managed.cancel(); else if (child) stopChild(child, platform); else finish(error); } catch { cleanupSafe = false; finish(error); }
+        try { if (managed) managed.cancel(); else if (child) void stopChild(child, platform, {processGroup}); else finish(error); } catch { cleanupSafe = false; finish(error); }
       };
       const abort = () => {
         const error = new Error('AI 요청을 취소했습니다.');
@@ -143,7 +195,7 @@ async function complete({ provider, model, effort, system, messages, schema = nu
       };
       try {
         child = managed ? managed.spawn() : spawnProcess(command.binary, args, {
-            cwd: workDir, env: cliEnvironment(), shell: platform === 'win32', detached: platform !== 'win32', windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']
+            cwd: workDir, env: cliEnvironment(), shell: platform === 'win32', detached: processGroup, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']
         });
       } catch (error) {
         finish(error);
@@ -154,7 +206,7 @@ async function complete({ provider, model, effort, system, messages, schema = nu
         requestStop(new Error(`${command.label} 응답 시간이 초과되었습니다.`));
       }, 10 * 60 * 1000);
       child.stdout.on('data', chunk => {
-        if (stopping || settled) return;
+        if (stopping || settled || signal?.aborted) return;
         stdoutSize += chunk.length;
         if (stdoutSize > MAX_OUTPUT) {
           requestStop(new Error(`${command.label} 응답이 너무 큽니다.`));
@@ -168,6 +220,8 @@ async function complete({ provider, model, effort, system, messages, schema = nu
       // Provider stderr may contain credentials or local paths. Drain, do not forward it.
       child.stderr.on('data', () => {});
       child.on('error', error => { if (!child.pid) finish(stopping || error); else requestStop(error); });
+      child.stdout.on('error', error => requestStop(error));
+      child.stderr.on('error', error => requestStop(error));
       child.on('close', async (code, exitSignal) => {
         if (managed) {
           try {
@@ -179,6 +233,7 @@ async function complete({ provider, model, effort, system, messages, schema = nu
         if (stopping) { finish(stopping); return; }
         pending += utf8.end();
         if (pending) consume(pending);
+        if (stopping || settled) { if(stopping)finish(stopping); return; }
         if (code !== 0) {
           finish(new Error(`${command.label} 실행 실패 (${code ?? exitSignal}). CLI 로그인 및 실행 환경을 확인하세요.`));
           return;
@@ -189,7 +244,7 @@ async function complete({ provider, model, effort, system, messages, schema = nu
           return;
         }
         try {
-          finish(null, { text, json: schema ? JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/gi, '')) : null, model, refused: false });
+          finish(null, withUsage({ text, json: schema ? JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/gi, '')) : null, model, refused: false }, usage));
         } catch {
           finish(new Error('CLI 응답이 올바른 JSON 형식이 아닙니다. 다시 시도하세요.'));
         }
@@ -203,16 +258,16 @@ async function complete({ provider, model, effort, system, messages, schema = nu
   } finally {
     if (cleanupSafe) {
       if (managed) await managed.cleanup();
-      await fs.rm(workDir, { recursive: true, force: true });
+      await fs.rm(workDir, { recursive: true, force: true, maxRetries:3, retryDelay:100 });
     }
   }
 }
 
-function cliEnvironment() {
+function cliEnvironment(source = process.env) {
   // The signed-in CLI still needs its normal profile/config directories; unrelated API keys,
   // database credentials, runtime injection variables, and approval overrides are not inherited.
   // This is environment minimization, NOT an OS filesystem/network sandbox.
-  return inheritedEnvironment(process.env, { login: true });
+  return inheritedEnvironment(source, { login: true });
 }
 
-module.exports = { CLI, isInstalled, complete };
+module.exports = { CLI, isInstalled, complete, cliEnvironment, unexpectedToolEvent, stopChild };

@@ -193,6 +193,8 @@ test('AI 계정: 학생은 열린 학습 파일의 자기 프로필에만 계정
   assert.equal(service.resolve().owner, who);
   assert.equal(service.status().preferences.models.openai, 'gpt-4.1');
   who = 'student:22222222-2222-4222-8222-222222222222';
+  await assert.rejects(service.run(target, { system: 's', messages: [] }), /사용자가 다릅니다/);
+  assert.equal(calls.length, 1);
   assert.equal(service.status().providers.find(p => p.id === 'openai').loggedIn, false, '다른 학생 프로필에는 연결되어 있지 않다');
   assert.throws(() => service.resolve({ provider: 'openai' }), /로그인하지 않았습니다/);
   who = 'teacher';
@@ -219,8 +221,6 @@ test('CLI 연결: 교사와 학생 모두 설치된 CLI를 쓰고, CLI 실행은
   assert.equal(calls[0].provider, 'codex-cli');
   assert.equal(Object.hasOwn(calls[0], 'apiKey'), false);
   who = 'student:22222222-2222-4222-8222-222222222222';
-  await assert.rejects(service.run(target, { system: 's', messages: [] }), /계정이 바뀌/);
-  assert.equal(calls.length, 1);
   assert.equal(service.status().providers.find(p => p.id === 'codex-cli').loggedIn, true, 'CLI 로그인은 OS 사용자 범위이고 설치 상태와 기본 설정은 구분된다');
   assert.equal(service.status().preferences.provider, 'chatgpt');
 });
@@ -354,8 +354,8 @@ test('튜터: 거절된 답변은 노출하지 않고 새로운 힌트를 생성
   const drafts = [];
   const hint = '자료형마다 저장할 수 있는 값이 다릅니다. 정수와 문자열을 비교해 보세요.';
   const { service, calls, reviews } = scriptedService([request => {
-    request.onText('답은 2번이에요.');
-    return ok('답은 2번이에요.');
+    request.onText('정수형 보기를 고르면 됩니다. 그게 제출할 답입니다.');
+    return ok('정수형 보기를 고르면 됩니다. 그게 제출할 답입니다.');
   }, ok(hint)], [{ json: { approved: false, reason: '정답 보기 직접 제시' } }, { json: { approved: true, reason: '' } }]);
   const answer = await tutorAsk(service, { item: tutorItem, history: [], question: '자료형이 헷갈려요', onText: text => drafts.push(text) });
   assert.equal(answer.reply, hint);
