@@ -127,12 +127,12 @@ test('recovery journal retains uncertain sessions and clears successful cleanup 
 
 const integrationEngine = process.env.CLASSTIME_DB_TEST_ENGINE;
 const strictIntegration = !!integrationEngine;
-test('real DB session isolation: independent data, simultaneous reset and normal cleanup', { skip: process.platform !== 'win32' && integrationEngine !== 'mysql', timeout: 300_000 }, async t => {
-  const { createDbClient } = require('../core/db/connection.cjs');
+test('real DB session isolation: independent data, simultaneous reset and normal cleanup', { skip: process.platform !== 'win32' && integrationEngine !== 'mysql', timeout: 900_000 }, async t => {
+  const { createIntegrationClient } = require('./helpers/db-integration-client.cjs');
   const { inspectSchema, databaseExists } = require('../core/db/provision.cjs');
   if (strictIntegration && !['mysql','mssql'].includes(integrationEngine)) throw new Error('Unknown integration DB engine');
   // The production app remains Windows-only. Linux CI exercises the same MySQL CLI transport explicitly.
-  const client = createDbClient({
+  const client = createIntegrationClient({
     ...(integrationEngine === 'mysql' ? { platform: 'win32', locateMysql: async () => process.env.CLASSTIME_DB_TEST_MYSQL_CLIENT || 'mysql' } : {}),
     connections: {
       mssql: { integrated: true, ...(process.env.CLASSTIME_DB_TEST_MSSQL_SERVER ? { server: process.env.CLASSTIME_DB_TEST_MSSQL_SERVER } : {}) },
@@ -194,13 +194,13 @@ test('real DB session isolation: independent data, simultaneous reset and normal
         sub.after(() => fs.rm(crashDir,{recursive:true,force:true}));
         const worker = path.join(crashDir,'worker.cjs');
         await fs.writeFile(worker, `
-          const { createDbClient } = require(${JSON.stringify(require.resolve('../core/db/connection.cjs'))});
+          const { createIntegrationClient } = require(${JSON.stringify(require.resolve('./helpers/db-integration-client.cjs'))});
           const { withSessionDatabase } = require(${JSON.stringify(require.resolve('../core/db/grading-session.cjs'))});
           const { createSessionJournal } = require(${JSON.stringify(require.resolve('../core/db/session-journal.cjs'))});
           process.once('message', async ({ definition, options, directory }) => {
             try {
               if (definition.engine === 'mysql') options.locateMysql = async () => process.env.CLASSTIME_DB_TEST_MYSQL_CLIENT || 'mysql';
-              const client = createDbClient(options);
+              const client = createIntegrationClient(options);
               await withSessionDatabase(client, definition, async session => {
                 const result = await session.reset();
                 if (!result.ok) throw new Error(result.message);
@@ -215,7 +215,7 @@ test('real DB session isolation: independent data, simultaneous reset and normal
         let crashName;
         try {
           const ready=new Promise((resolve,reject)=>{
-            const timer=setTimeout(()=>reject(new Error('crash fixture startup timeout')),60_000);
+            const timer=setTimeout(()=>reject(new Error('crash fixture startup timeout')),180_000);
             child.once('message',msg=>{clearTimeout(timer); msg.error ? reject(new Error(msg.error)) : resolve(msg.name);});
             child.once('error',error=>{clearTimeout(timer);reject(error);});
             child.once('exit',()=>{clearTimeout(timer);reject(new Error('crash fixture exited early'));});

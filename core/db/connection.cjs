@@ -244,7 +244,10 @@ function createDbClient({ platform = process.platform, powershell = runPowerShel
     const assertLocal = engine => {
       if (engine === 'mysql' && !['localhost','127.0.0.1'].includes(conn('mysql').host))
         throw new Error('제한 계정은 로컬 MySQL에서만 지원합니다.');
-      if (engine === 'mssql' && !/^(?:\.|\(local\)|localhost|127\.0\.0\.1)(?:\\[\w-]+|,\d+)?$/i.test(conn('mssql').server))
+      // Named LocalDB uses Windows integrated authentication and is local-only.
+      // Do not accept arbitrary named pipes or remote aliases.
+      if (engine === 'mssql' && !/^(?:\.|\(local\)|localhost|127\.0\.0\.1)(?:\\[\w-]+|,\d+)?$/i.test(conn('mssql').server) &&
+        !(conn('mssql').integrated === true && /^\(localdb\)\\[\w-]{1,128}$/i.test(conn('mssql').server)))
         throw new Error('제한 계정은 로컬 SQL Server에서만 지원합니다.');
     };
     api.withDatabaseOperation = (engine, task) => { assertLocal(engine); return operationGuard.run(engine, task); };

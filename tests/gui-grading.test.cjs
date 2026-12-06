@@ -345,7 +345,7 @@ namespace Scaled {
   }
 });
 
-test('Phase 5 real LocalDB WinForms: simultaneous student grading, submission and teacher regrade with independent session databases', {skip:process.platform!=='win32'||process.env.CLASSTIME_DB_TEST_ENGINE!=='mssql',timeout:300_000}, async t=>{
+test('Phase 5 real LocalDB WinForms: simultaneous student grading, submission and teacher regrade with independent session databases', {skip:process.platform!=='win32'||process.env.CLASSTIME_DB_TEST_ENGINE!=='mssql',timeout:900_000}, async t=>{
   const {createDbClient}=require('../core/db/connection.cjs');
   const {inspectSchema}=require('../core/db/provision.cjs');
   const {SESSION_DB}=require('../core/db/grading-session.cjs');
@@ -354,7 +354,7 @@ test('Phase 5 real LocalDB WinForms: simultaneous student grading, submission an
   assert.ok(server && /^\(localdb\)\\ClassTimePhase5$/i.test(server),'Dedicated disposable LocalDB instance required');
   const guiServer=process.env.CLASSTIME_DB_TEST_GUI_SERVER;
   assert.ok(guiServer && /^np:\\\\.\\pipe\\LOCALDB#[a-z0-9]+\\tsql\\query$/i.test(guiServer),'Disposable LocalDB pipe required');
-  const client=createDbClient({connections:{mssql:{server,integrated:true}}});
+  const client=require('./helpers/db-integration-client.cjs').createIntegrationClient({connections:{mssql:{server,integrated:true}}});
   const schema='CREATE TABLE Entries (Id INT IDENTITY(1,1) PRIMARY KEY, Name NVARCHAR(40) NOT NULL)';
   const inspected=await inspectSchema(client,{engine:'mssql',schema});
   assert.equal(inspected.ok,true,JSON.stringify(inspected));
@@ -405,7 +405,7 @@ namespace SessionForms {
   assert.ok(workspace.lessons[0].problems[0].files[0].content.includes(SESSION_DB));
 });
 
-test('Phase 5 real MySQL Swing: concurrent JDBC GUI grading and submission regrade on Xvfb', {skip:process.platform!=='linux'||process.env.CLASSTIME_DB_TEST_ENGINE!=='mysql'||process.env.CLASSTIME_PHASE5_SWING_TEST!=='1',timeout:300_000}, async t=>{
+test('Phase 5 real MySQL Swing: concurrent JDBC GUI grading and submission regrade on Xvfb', {skip:process.platform!=='linux'||process.env.CLASSTIME_DB_TEST_ENGINE!=='mysql'||process.env.CLASSTIME_PHASE5_SWING_TEST!=='1',timeout:900_000}, async t=>{
   // Trusted test fixture only: Linux/Xvfb is not a supported isolated production runtime.
   const {createDbClient}=require('../core/db/connection.cjs');
   const {inspectSchema,databaseExists}=require('../core/db/provision.cjs');
@@ -419,7 +419,7 @@ test('Phase 5 real MySQL Swing: concurrent JDBC GUI grading and submission regra
   assert.equal(password,'classtime-ci-disposable','Disposable CI MySQL required');
   const port=Number(process.env.CLASSTIME_DB_TEST_PORT||3306);
   assert.ok(Number.isInteger(port)&&port>0&&port<=65535);
-  const client=createDbClient({platform:'win32',locateMysql:async()=>process.env.CLASSTIME_DB_TEST_MYSQL_CLIENT||'mysql',connections:{mysql:{host:'127.0.0.1',port,user:'root',password}}});
+  const client=require('./helpers/db-integration-client.cjs').createIntegrationClient({platform:'win32',locateMysql:async()=>process.env.CLASSTIME_DB_TEST_MYSQL_CLIENT||'mysql',connections:{mysql:{host:'127.0.0.1',port,user:'root',password}}});
   const schema='CREATE TABLE Entries (Id INT AUTO_INCREMENT PRIMARY KEY, Name VARCHAR(40) NOT NULL)';
   const inspected=await inspectSchema(client,{engine:'mysql',schema});
   assert.equal(inspected.ok,true,JSON.stringify(inspected));

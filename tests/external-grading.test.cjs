@@ -411,7 +411,7 @@ test('없는 배포 JAR와 NuGet DLL은 학생 오답이 아닌 환경 오류로
   const javaWs = workspaceWith({ id: 'p-missing-jar', title: 'JAR', files: [], externalIde: { enabled: true }, tests: [test1('t')] });
   const javaLesson = javaWs.lessons[0], javaProblem = javaLesson.problems[0];
   javaProblem.libraryIds = ['missing-jar'];
-  const jarResult = await judgeExternal({ workspace: javaWs, lesson: javaLesson, problem: javaProblem, files: [], tests: javaProblem.tests, settings: { language: 'java' },
+  const jarResult = await judgeExternal({ workspace: javaWs, lesson: javaLesson, problem: javaProblem, files: [{path:'src/Main.java',content:'public class Main { public static void main(String[] args) {} }'}], tests: javaProblem.tests, settings: { language: 'java' },
     tools: { javac: 'not-used', java: 'not-used', jdkHome: os.tmpdir() } });
   assert.equal(jarResult.infrastructure, true);
   assert.equal(jarResult.score, null);

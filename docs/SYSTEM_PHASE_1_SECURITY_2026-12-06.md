@@ -248,6 +248,13 @@
 - 6단계 테스트와 1단계 승인 테스트를 함께 유지하고 통합 CI로 확인한다. Job은 수명 및 자원 제한이며 파일/네트워크 격리를 보장하지 않는다.
 - 최신 통합 CI 및 실제 DB/설치본 실증은 별도 확인이 필요하다. main 직접 수정 없음.
 
+## 24차: 통합 CI 회귀 수정
+
+- 통합 CI #47635359244 Ubuntu 727 pass, 3 fail, 70 skip. 테스트 삽입 위치 오류 및 정상 프로젝트 입력·DB lease 테스트 fixture 수정.
+- DB CI #47635359227 MySQL/SQL Server 실패: Linux에서 Windows 전용 broker 요청, LocalDB 이름 거부. Windows integrated named LocalDB만 추가 허용하며 임의 원격 주소/파이프는 거부한다.
+- Linux 전용 실제 DB CI는 별도 fixture의 커널 flock을 사용하고, Windows CI는 실제 네이티브 broker 및 경쟁 작업 대기를 사용한다. 프로덕션 잠금 및 제한 계정은 그대로 유지한다. MySQL CI 서버를 loopback 전용 host network로 실행해 제한 계정의 127.0.0.1 접속을 Docker bridge 주소 변환과 분리한다.
+- 실제 통합 CI 확인 필요. Linux GUI fixture는 신뢰하는 테스트 코드이며 공식 격리 실행 검증이 아니다. LocalDB 통합은 전용 SQL Server 공식 제한 로그인 경로의 실증과 구분한다.
+
 ## 완료 판정
 
 이번 변경은 안전한 기본 정책과 경계의 첫 구현이다. 실제 Windows 테스트 결과와 남은 격리/DB/IPC 감사를 확인하기 전에는 1단계 전체 완료로 표시하지 않는다.

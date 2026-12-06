@@ -53,7 +53,7 @@ test('DB grading lease blocks a second grading or console on the same name and r
     await assert.rejects(other.withGradingLease(async () => assert.fail('overlapping grade')), { code: 'DB_BUSY' });
     await assert.rejects(other.query('SELECT 1'), { code: 'DB_BUSY' });
     await assert.rejects(other.reset(), { code: 'DB_BUSY' });
-    const grade = await judgeExternal({ db: other });
+    const grade = await judgeExternal({ db: other, files: [] });
     assert.equal(grade.infrastructure, true);
     assert.equal(grade.score, null);
     const independent = service.forProblem({ ...definition, name: 'other' });
