@@ -8,6 +8,7 @@ const { writeAtomic } = require('../core/atomic-file.cjs');
 const { workspaceBackupDirectory } = require('../core/workspace-files.cjs');
 const portableBackup = require('../core/portable-workspace-backup.cjs');
 const { cloneWorkspace } = require('../core/workspace-clone.cjs');
+const { WorkspaceEditLocks } = require('../core/workspace-edit-lock.cjs');
 const classtimeFile = require('../core/classtime-file.cjs');
 const { resolveSettings, isInternalSwing } = require('../core/workspace.cjs');
 const { isQuiz, quizIssue } = require('../core/quiz.cjs');
@@ -71,6 +72,7 @@ function publicationIssues(workspace) {
 
 function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), userData = null, runners = { runProblem, judge }, externalIde = null, dbService = null, shell = null, keyring = null) {
   let filename = null, lastBackup = 0;
+  const editLocks = new WorkspaceEditLocks();
   const recentFile = userData ? require('node:path').join(userData, 'recent-workspaces.json') : null;
   let recent = [];
   if (recentFile) {
@@ -85,7 +87,7 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
   ipcMain.handle('workspace:recent', () => recent);
   ipcMain.handle('workspace:open-recent', async (_e, p) => {
     const record = recent.find(r => r.id === p?.id); if (!record) throw new Error('최근 작업 기록이 없습니다.');
-    const saved = await openTeacherWorkspace(record.path); filename = record.path; lastBackup = 0; return remember(saved);
+    return openPath(record.path);
   });
   function maintain(saved) {
     if (Date.now() - lastBackup < 5 * 60_000) return saved;
@@ -123,14 +125,22 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     // Never overwrite a workspace (even after the system save dialog's overwrite prompt).
     const handle = await fs.open(target, 'wx');
     await handle.close();
+    let acquired;
     try {
-      const store = new WorkspaceStore(target, { create: true });
+      acquired = editLocks.acquire(target);
+      const store = new WorkspaceStore(acquired.target, { create: true });
       let saved;
       try { saved = store.save(workspace, 0, 'create'); } finally { store.close(); }
       if (draft != null && creationPath === selection) creationPath = null;
-      filename = target;
+      filename = acquired.target;
       lastBackup = 0; return remember(maintain(saved));
-    } catch (error) { await fs.unlink(target).catch(() => {}); throw error; }
+    } catch (error) {
+      if (acquired?.fresh) {
+        editLocks.release(acquired.target);
+        await fs.unlink(target).catch(() => {});
+      }
+      throw error;
+    }
   });
   async function chooseWorkspace(title) {
     const result = await dialog.showOpenDialog({ properties: ['openFile'],
@@ -140,15 +150,21 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     return openPath(result.filePaths[0]);
   }
   async function openPath(target) {
-    const saved = await openTeacherWorkspace(target);
-    filename = target;
-    // A workspace made by an older build keeps its recovery private key in plaintext. Encrypt it now that
-    // this PC has a protected store; a failure here must not stop the teacher from opening the workspace.
-    if (keyring) { try { updateWorkspace(target, store => store.protectRecoveryKey(), { keyring }); } catch {} }
-    lastBackup = 0; return remember(saved);
+    const acquired = editLocks.acquire(target);
+    try {
+      const saved = await openTeacherWorkspace(acquired.target);
+      editLocks.assertOwned(acquired.target);
+      filename = acquired.target;
+      // A legacy recovery key is upgraded when the OS protected store is available.
+      if (keyring) { try { updateWorkspace(filename, store => store.protectRecoveryKey(), { keyring }); } catch {} }
+      lastBackup = 0; return remember(saved);
+    } catch (error) {
+      if (acquired.fresh) editLocks.release(acquired.target);
+      throw error;
+    }
   }
   ipcMain.handle('workspace:open', () => chooseWorkspace());
-  const requireFile = () => { if (!filename) throw new Error('워크스페이스를 먼저 열어 주세요.'); return filename; };
+  const requireFile = () => { if (!filename) throw new Error('워크스페이스를 먼저 열어 주세요.'); return editLocks.assertOwned(filename); };
   const clientSaveReason = value => ['manual', 'autosave', 'ai-checkpoint', 'ai-change'].includes(value) ? value : 'save';
   ipcMain.handle('workspace:save', (_event, p) => maintain(updateWorkspace(requireFile(), store => store.save(p?.workspace, p?.revision, clientSaveReason(p?.reason)))));
   ipcMain.handle('workspace:history', () => {
@@ -161,10 +177,10 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     store.backup(workspaceBackupDirectory(filename, userData)); return store.restore(p?.targetRevision, p?.revision);
   }));
   ipcMain.handle('workspace:backup', async () => {
-    requireFile();
+    const source = requireFile();
     const selection = await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] });
     if (selection.canceled || !selection.filePaths[0]) return null;
-    const store = new WorkspaceStore(filename);
+    const store = new WorkspaceStore(editLocks.assertOwned(source));
     try { return store.backup(selection.filePaths[0]); } finally { store.close(); }
   });
   let portableBusy = false;
@@ -190,7 +206,7 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     const source = requireFile();
     const selection = await dialog.showSaveDialog({ title: '암호화 백업 저장', defaultPath: path.basename(source, '.classworkspace') + '.encrypted.classworkspace', filters: workspaceFilter });
     if (selection.canceled || !selection.filePath) return null;
-    return portableBackup.exportPortableBackup(source, extension(selection.filePath), payload?.password, { keyring, ...(userData ? { scratch: userData } : {}) });
+    return portableBackup.exportPortableBackup(editLocks.assertOwned(source), extension(selection.filePath), payload?.password, { keyring, ...(userData ? { scratch: userData } : {}) });
   }));
   ipcMain.handle('workspace:restore-encrypted', (_event, payload) => portableOperation(async () => {
     const input = await dialog.showOpenDialog({ title: '암호화 백업 선택', properties: ['openFile'], filters: workspaceFilter });
@@ -201,14 +217,15 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     return openPath(target);
   }));
   ipcMain.handle('workspace:import-legacy', async () => {
-    requireFile();
+    const source = requireFile();
     const selection = await dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: 'ClassTime 이전 수업', extensions: ['classtime'] }] });
     if (selection.canceled || !selection.filePaths[0]) return null;
     const selected = selection.filePaths[0];
     if ((await fs.stat(selected)).size > 5_000_000) throw new Error('이전 수업은 5MB 이하여야 합니다.');
     const migrated = migrateLesson(await fs.readFile(selected, 'utf8'));
-    return updateWorkspace(filename, store => {
-      store.backup(workspaceBackupDirectory(filename, userData));
+    if (requireFile() !== source) throw new Error('수업을 가져올 워크스페이스가 바뀌었습니다.');
+    return updateWorkspace(source, store => {
+      store.backup(workspaceBackupDirectory(source, userData));
       const current = store.load();
       if (current.workspace.lessons.some(l => migrated.lessons.some(m => m.id === l.id))) throw new Error('이미 가져온 수업입니다.');
       current.workspace.lessons.push(...migrated.lessons);
@@ -246,6 +263,7 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     // The .classtime file (docs/FILE_FORMAT.md): the public lesson read back from the checked package, and
     // the workspace's recovery public key for resetting a forgotten student password.
     const lesson = await readDistribution(encoded.buffer);
+    if (requireFile() !== targetWorkspace) throw new Error('배포할 워크스페이스가 바뀌었습니다.');
     const recovery = updateWorkspace(targetWorkspace, store => {
       if (store.load().revision !== saved.revision) throw new Error('배포 중 수업이 변경되었습니다. 다시 배포하세요.');
       const key = store.recoveryPublicKey();
@@ -428,7 +446,7 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     return require('../core/nuget-search.cjs').searchNuget(payload);
   });
   ipcMain.handle('workspace:library', async (_event, payload) => {
-    requireFile();
+    const source = requireFile();
     const extension = payload?.kind === 'dll' ? 'dll' : 'jar';
     const label = extension === 'dll' ? 'C# DLL' : 'Java JAR';
     const selection = await dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: label, extensions: [extension] }] });
@@ -441,7 +459,8 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     const sha256 = require('node:crypto').createHash('sha256').update(bytes).digest('hex');
     const library = { id: require('node:crypto').randomUUID(), name: require('node:path').basename(target),
       data: bytes.toString('base64'), sha256, ...(extension === 'jar' ? { purpose: payload?.purpose === 'junit' ? 'junit' : 'classpath' } : {}) };
-    return updateWorkspace(filename, store => {
+    if (requireFile() !== source) throw new Error('라이브러리를 추가할 워크스페이스가 바뀌었습니다.');
+    return updateWorkspace(source, store => {
       const current = store.load(), problem = current.workspace.lessons.flatMap(l => l.problems).find(p => p.id === payload?.problemId);
       if (!problem) throw new Error('문제가 없습니다.');
       const language = resolveSettings(current.workspace,
@@ -458,6 +477,7 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
       return store.save(current.workspace, current.revision, 'attach-library');
     });
   });
-  return { getFilename: requireFile, hasOpenWorkspace: () => !!filename, chooseWorkspace, openPath };
+  return { getFilename: requireFile, hasOpenWorkspace: () => !!filename, chooseWorkspace, openPath,
+    assertOwned: target => editLocks.assertOwned(target), close: () => { editLocks.close(); filename = null; } };
 }
 module.exports = { registerWorkspaceHandlers };

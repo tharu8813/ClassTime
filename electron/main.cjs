@@ -709,4 +709,6 @@ app.on('will-quit', event => {
     await dialog.showMessageBox({ type: 'error', message: '초기화를 예약할 수 없습니다.', detail: error.message, buttons: ['닫기'] });
   }).finally(() => { resetPending = null; resetClosing = false; app.quit(); });
 });
+// quit runs after the cancellable shutdown/update guards, so pending saves keep their leases.
+app.on('quit', () => workspaceApi?.close());
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

@@ -20,12 +20,14 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
   const requireIdle = () => { if (processing) throw new Error('제출 가져오기·재채점이 끝난 뒤 삭제하세요.'); };
   const backups = new Map();
   function protect(filename, force = false) {
+    workspaceApi.assertOwned?.(filename);
     if (!force && Date.now() - (backups.get(filename) || 0) < 5 * 60_000) return;
     const store = new WorkspaceStore(filename);
     try { const backup = store.backup(workspaceBackupDirectory(filename, userData)); backups.set(filename, Date.now()); return backup; }
     finally { store.close(); }
   }
   function withBook(filename, callback) {
+    workspaceApi.assertOwned?.(filename);
     updateWorkspace(filename, () => {});
     const book = new Gradebook(filename, { shared: true }); try { return callback(book); } finally { book.close(); }
   }
@@ -54,6 +56,7 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
     const classtimeFile = require('../core/classtime-file.cjs');
     const filename = workspaceApi.getFilename(), { workspace } = openWorkspace(filename);
     const unlock = async target => {
+      workspaceApi.assertOwned?.(filename);
       const stat = await fs.lstat(target);
       if (!stat.isFile() || stat.size > classtimeFile.MAX_FILE_SIZE) throw new Error('지원하지 않는 학생 파일입니다.');
       const original = await fs.readFile(target);

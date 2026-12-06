@@ -240,3 +240,52 @@ test('외부 IDE Java/C#의 완성 코드는 실제 채점 프로젝트를 따�
   assert.ok(files.some(file => file.path === 'Form1.Designer.cs'));
   assert.ok(files.every(file => !file.path.endsWith('.csproj')));
 });
+
+test('교사 편집 잠금은 다른 프로그램의 열기를 거부하고 정상 종료 후 해제한다', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-workspace-edit-lock-'));
+  const file = path.join(dir, 'teacher.classworkspace'), other = path.join(dir, 'other.classworkspace');
+  let selected = file;
+  function instance() {
+    const handlers = new Map();
+    const api = registerWorkspaceHandlers({ handle: (name, handler) => handlers.set(name, handler) }, {
+      showSaveDialog: async () => ({ canceled: false, filePath: selected }),
+      showOpenDialog: async () => ({ canceled: false, filePaths: [selected] })
+    });
+    return { api, invoke: (name, data) => handlers.get(name)(null, data) };
+  }
+  const a = instance(), b = instance();
+  t.after(async () => { a.api.close(); b.api.close(); await fs.rm(dir, { recursive: true, force: true }); });
+  const first = await a.invoke('workspace:create');
+  await assert.rejects(b.invoke('workspace:open'), { code: 'CLASSTIME_WORKSPACE_LOCKED' });
+  assert.equal((await a.invoke('workspace:open')).workspace.id, first.workspace.id);
+  selected = other;
+  await a.invoke('workspace:create');
+  selected = file;
+  // A pending gradebook job may still own the first file, even after opening another.
+  await assert.rejects(b.invoke('workspace:open'), { code: 'CLASSTIME_WORKSPACE_LOCKED' });
+  a.api.close();
+  assert.equal((await b.invoke('workspace:open')).workspace.id, first.workspace.id);
+  const canonical = b.api.getFilename();
+  const lock = canonical + '.ct-edit-lock';
+  await fs.writeFile(lock, JSON.stringify({ token: 'replacement' }));
+  assert.throws(() => b.invoke('workspace:save', first), { code: 'CLASSTIME_WORKSPACE_LOCKED' });
+  b.api.close();
+  assert.equal(JSON.parse(await fs.readFile(lock, 'utf8')).token, 'replacement');
+  await assert.rejects(a.invoke('workspace:open'), { code: 'CLASSTIME_WORKSPACE_LOCKED' });
+});
+test('열기 실패 시 잠금을 해제하고 기존 열린 워크스페이스를 유지한다', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-workspace-lock-failure-'));
+  const file = path.join(dir, 'teacher.classworkspace'), broken = path.join(dir, 'broken.classworkspace');
+  let selected = file;
+  const handlers = new Map();
+  const api = registerWorkspaceHandlers({ handle: (name, handler) => handlers.set(name, handler) }, {
+    showSaveDialog: async () => ({ canceled: false, filePath: selected }),
+    showOpenDialog: async () => ({ canceled: false, filePaths: [selected] })
+  });
+  t.after(async () => { api.close(); await fs.rm(dir, { recursive: true, force: true }); });
+  const saved = await handlers.get('workspace:create')();
+  selected = broken; await fs.writeFile(broken, 'broken');
+  await assert.rejects(handlers.get('workspace:open')());
+  await assert.rejects(fs.access(broken + '.ct-edit-lock'), { code: 'ENOENT' });
+  assert.equal(handlers.get('workspace:history')()[0].revision, saved.revision);
+});
