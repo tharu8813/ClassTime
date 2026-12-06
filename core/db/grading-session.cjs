@@ -78,6 +78,7 @@ async function withSessionDatabase(client, definition, task, { log = () => {}, j
   };
   const reset = async () => {
     if (!active || resetting) return { ok: false, message: '임시 DB 세션이 종료되었거나 초기화 중입니다.' };
+    if (!definition.structure?.tables?.length) return { ok:false, message:'교사가 이 문제의 DB 정의(구조 확인)를 아직 마치지 않았습니다.' };
     resetting = true;
     try {
       if (await databaseExists(client, engine, name)) {
