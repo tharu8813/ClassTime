@@ -109,6 +109,7 @@ test('교사 작업 화면 상단에 현재 수업과 문제 이름을 표시한
   assert.ok(category('grading').find(node => node.textContent === '문제 배점'));
   assert.ok(category('grading').find(node => node.textContent === '정답 확인 횟수'));
   const propertyScroll = () => editorArea.find(node => node.className === 'workspace-authoring');
+  await click(tab('채점 설정'));
   propertyScroll().scrollTop = 155;
   await click(tab('학습 지원'));
   assert.equal(propertyScroll().scrollTop, 0, '새 속성 탭의 스크롤은 독립적');
