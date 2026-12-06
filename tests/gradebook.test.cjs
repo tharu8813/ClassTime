@@ -303,3 +303,23 @@ test('취소·시스템 오류·비정상 점수는 0점 또는 확정 점수가
   const wrong=await verifySubmission({...imported,id:'wrong'},authority,{judge:async()=>({available:true,score:0,passed:false,details:[{timedOut:true}]})});
   assert.equal(wrong.status,'verified');assert.equal(wrong.score,0);
 });
+
+test('과거 배포 JDK 선택은 현재 java/javac 별칭보다 우선하며 원래 설정은 변경하지 않는다',async()=>{
+  const {authority,imported}=fixture();
+  const original={jdk:'current-jdk',java:'current-java',javac:'current-javac',selected:{java:{root:'current-jdk',version:'25'}},selectForGrading:async(language,criteria)=>{
+    assert.equal(language,'java');assert.equal(criteria.version,'21');return {root:'teacher-jdk',version:'21'};
+  }};
+  let ran=0;
+  const result=await verifySubmission({...imported,id:'pinned'},authority,{toolchains:original,gradingToolchains:[{language:'java',version:'21'}],judge:async({toolchains})=>{
+    ran++;assert.equal(toolchains.jdk,'teacher-jdk');assert.equal(toolchains.java,undefined);assert.equal(toolchains.javac,undefined);
+    return {available:true,score:20,passed:true,runtime:{language:'java',version:'21'}};
+  }});
+  assert.equal(ran,1);assert.equal(result.score,20);assert.equal(original.java,'current-java');assert.equal(original.jdk,'current-jdk');
+});
+test('평가 배포의 환경 기록이 일부 누락되면 공식 점수를 확정하지 않되 구버전 배포는 호환한다',async()=>{
+  const {authority,imported}=fixture();authority.lessons[0].problems[0].assessmentMode='assessment';
+  const missing=await verifySubmission({...imported,id:'missing'},authority,{gradingEnvironments:{},judge:async()=>assert.fail('환경 증거 누락')});
+  assert.equal(missing.status,'unavailable');assert.match(missing.problems[0].error,/기록이 누락/);
+  const legacy=await verifySubmission({...imported,id:'legacy'},authority,{judge:async()=>({available:true,score:20,passed:true})});
+  assert.equal(legacy.score,20);
+});

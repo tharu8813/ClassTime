@@ -98,7 +98,7 @@ async function captureDbEvidence(db) {
   return { ...evidence, fingerprint: digest(evidence) };
 }
 async function captureDeploymentEnvironments(workspace,toolchains,{capture=captureEnvironment,databaseFor=()=>null}={}){
-  const result={},cache=new Map();
+  const result=Object.create(null),cache=new Map();
   for(const lesson of workspace.lessons)for(const problem of lesson.problems){
     if(isQuiz(problem)||problem.deferredGrading)continue;
     try{

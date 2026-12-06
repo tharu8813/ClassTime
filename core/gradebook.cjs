@@ -339,8 +339,12 @@ async function verifySubmission(submission, authority, { toolchains = {}, signal
           if (!selected?.root || selected.version !== pin.version) throw new Error(`교사 배포 기준 실행 환경(${pin.version})을 앱 설정에서 준비하세요.`);
           const rootKey = language === 'java' ? 'jdk' : language;
           base.toolchains = { ...toolchains, [rootKey]: selected.root, selected: { ...toolchains.selected, [language]: selected, [policy.language]: selected } };
+          // toolFor checks explicit java/javac overrides before jdk. Historical grading
+          // must resolve both executables from the selected teacher JDK, never the current aliases.
+          if (language === 'java') { delete base.toolchains.java; delete base.toolchains.javac; }
         }
-        const expectedEnvironment = !currentCriteria && gradingEnvironments?.[problem.id];
+        const expectedEnvironment = !currentCriteria && gradingEnvironments && Object.hasOwn(gradingEnvironments,problem.id) ? gradingEnvironments[problem.id] : null;
+        if (!currentCriteria && gradingEnvironments && problem.assessmentMode === 'assessment' && !expectedEnvironment) throw new Error('배포 당시 교사 실행 환경 기록이 누락되었습니다. 현재 기준을 확인하여 재채점하세요.');
         const hasDb = ['mysql','mssql'].includes(problem.externalIde?.database?.engine);
         if (hasDb && !base.db) throw new Error('DB 공식 채점 환경을 먼저 준비하세요.');
         const {captureDbEvidence} = require('./grading-environment.cjs');
