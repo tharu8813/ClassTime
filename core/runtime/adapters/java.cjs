@@ -1,7 +1,7 @@
 'use strict';
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { toolFor } = require('../../multi-runner.cjs');
+const { toolFor } = require('../tool-resolver.cjs');
 const { JAVA_LAUNCHER } = require('../java-launcher.cjs');
 const MEMORY = { javac: 768 };
 function javaMainClasses(files) {
