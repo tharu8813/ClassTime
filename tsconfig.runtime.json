@@ -1,0 +1,20 @@
+{
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "strict": true,
+    "noEmit": true,
+    "target": "ES2022",
+    "module": "Node16",
+    "types": []
+  },
+  "files": [
+    "core/runtime/language-contract.cjs",
+    "core/runtime/grading-rules.cjs",
+    "core/runtime/process-outcome.cjs",
+    "core/runtime/source-location.mjs",
+    "core/runtime/run-event-contract.mjs",
+    "core/runtime/diagnostics.cjs",
+    "core/runtime/run-request-contract.cjs"
+  ]
+}

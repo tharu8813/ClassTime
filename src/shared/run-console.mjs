@@ -2,6 +2,8 @@ import { bindContextMenu, menuAction, buttonMenuAction, buttonMenuActions, copyM
 import { el, action, clear, normalizeStatusTone } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 import { crashNote } from './check-result.mjs';
+import { sourcePath } from '../../core/runtime/source-location.mjs';
+import { isRunEvent, isRunStarted, createRunEventCursor } from '../../core/runtime/run-event-contract.mjs';
 
 // R3 (docs/RUNTIME_DESIGN.md §3.7): the console panel as a terminal. Output streams in as the
 // program prints; the input line at the bottom sends a line on Enter (Ctrl+Z / Ctrl+D = end of
@@ -19,32 +21,6 @@ export function createProblemRunApi(bridge, { language, preview = false, externa
     };
   }
   return { batch, stop: stopBatch };
-}
-
-// Resolve only against the executed problem's own files, never the host filesystem.
-const normalizedPath = value => String(value).replace(/\\/g, '/').replace(/^\.\//, '');
-function sourcePath(name, files, javaPackage) {
-  const path = normalizedPath(name);
-  const windows = /^[A-Za-z]:\//.test(path) || path.startsWith('//');
-  const key = value => windows ? value.toLowerCase() : value;
-  const target = key(path);
-  const absolute = windows || path.startsWith('/');
-  const entries = files.map(file => ({ original: file.path ?? file, normalized: key(normalizedPath(file.path ?? file)) }));
-  let candidates;
-  if (javaPackage !== undefined) {
-    const qualified = javaPackage ? javaPackage + '/' + path : path;
-    candidates = entries.filter(f => f.normalized === qualified || (javaPackage && f.normalized.endsWith('/' + qualified)));
-    // Default-package classes can also be stored under a source root. Never fall back
-    // to an unrelated package for a qualified frame (including JDK/library frames).
-    if (!javaPackage && !candidates.length) candidates = entries.filter(f => f.normalized.endsWith('/' + path));
-  } else {
-    candidates = entries.filter(f => f.normalized === target || target.endsWith('/' + f.normalized));
-    if (candidates.length) {
-      const longest = Math.max(...candidates.map(f => f.normalized.length));
-      candidates = candidates.filter(f => f.normalized.length === longest);
-    } else if (!absolute && !path.includes('/')) candidates = entries.filter(f => f.normalized.endsWith('/' + target));
-  }
-  return candidates?.length === 1 ? candidates[0].original : null;
 }
 
 const MAX_SOURCE_LINKS = 500;
@@ -130,7 +106,7 @@ export function createRunConsole(host, api, hooks = {}) {
   host.append(root);
 
   let runId = null, size = 0, trimmed = false, running = false, starting = false, stopRequested = false, disposed = false, logTail = '';
-  let sourceContext = null;
+  let sourceContext = null, eventCursor = null;
   const early = [];              // events that arrived before run:start returned the runId
   const history = []; let historyIndex = 0;
 
@@ -213,9 +189,9 @@ export function createRunConsole(host, api, hooks = {}) {
   function setStatus(text, tone = '') { status.textContent = text; status.dataset.tone = normalizeStatusTone(tone); hooks.onStatus?.(text, status.dataset.tone); }
 
   function handle(event) {
-    if (disposed || (!starting && !runId)) return;
+    if (disposed || (!starting && !runId) || !isRunEvent(event)) return;
     if (!runId) { early.push(event); if (early.length > 500) early.shift(); return; }
-    if (event.runId !== runId) return;   // late output of an earlier run
+    if (!eventCursor?.accept(event)) return; // stale, duplicate or out-of-order event
     const { type, data } = event;
     if (type === 'build-start') setStatus('빌드 중…', 'info');
     else if (type === 'build-output') write(`${data.text}\n`, 'build');
@@ -228,7 +204,7 @@ export function createRunConsole(host, api, hooks = {}) {
     else if (type === 'stdout') write(data.text, 'out');
     else if (type === 'stderr') write(data.text, 'err');
     else if (type === 'exit') {
-      runId = null;
+      runId = null; eventCursor = null;
       setRunning(false);
       const cpu = Number.isFinite(data.cpuMs) ? ` · CPU ${(data.cpuMs / 1000).toFixed(2)}초` : '';
       const note = data.reason === 'cpu-limit' && Number.isFinite(data.cpuLimitMs)
@@ -283,8 +259,10 @@ export function createRunConsole(host, api, hooks = {}) {
       }
       const settings = { args: parseArgs(argsField.value), rebuild, ...(mainField.value.trim() ? { mainClass: mainField.value.trim() } : {}), ...(useFile.checked ? { input: fileText.value.endsWith('\n') || !fileText.value ? fileText.value : fileText.value + '\n' } : {}) };
       const started = await api.start(settings);
+      if (!isRunStarted(started)) throw new Error('실행 세션 응답이 올바르지 않습니다.');
       if (disposed) { await api.stop(started.runId).catch(() => {}); return; }
       runId = started.runId;
+      eventCursor = createRunEventCursor(runId);
       starting = false; setRunning(false);
       for (const event of early.splice(0)) handle(event);
       if (stopRequested && runId) await api.stop(runId).catch(() => {});
@@ -309,17 +287,38 @@ export function createRunConsole(host, api, hooks = {}) {
 
   input.addEventListener('keydown', async event => {
     if (!runId || !running || input.disabled || event.isComposing) return;
+    const activeRun = runId;
+    const stillActive = () => !disposed && runId === activeRun && running;
     if (event.key === 'Enter') {
       event.preventDefault();
       const text = input.value; input.value = '';
       if (text) { history.push(text); if (history.length > 100) history.shift(); }
       historyIndex = history.length;
       write(`${text}\n`, 'in');
-      await api.input(runId, `${text}\n`);
+      try {
+        const accepted = await api.input(activeRun, `${text}\n`);
+        if (accepted === false && stillActive()) system('입력을 전달하지 못했습니다.');
+      } catch (error) {
+        if (stillActive()) system('입력을 전달하지 못했습니다: ' + (error?.message || error));
+      }
     } else if ((event.key === 'z' || event.key === 'd') && event.ctrlKey) {
       event.preventDefault();
-      if (input.value) { write(input.value, 'in'); await api.input(runId, input.value); input.value = ''; }
-      system('^Z (입력 끝)'); await api.eof(runId); input.disabled = true;
+      // Disable further input immediately. An in-flight IPC reply must never close the next run.
+      const text = input.value; input.value = ''; input.disabled = true;
+      try {
+        if (text) {
+          write(text, 'in');
+          const accepted = await api.input(activeRun, text);
+          if (!stillActive()) return;
+          if (accepted === false) throw new Error('입력을 전달하지 못했습니다.');
+        }
+        if (!stillActive()) return;
+        system('^Z (입력 끝)');
+        const accepted = await api.eof(activeRun);
+        if (accepted === false && stillActive()) throw new Error('입력을 닫지 못했습니다.');
+      } catch (error) {
+        if (stillActive()) { system(String(error?.message || error)); input.disabled = false; }
+      }
     } else if (event.key === 'ArrowUp' && history.length) {
       event.preventDefault(); historyIndex = Math.max(0, historyIndex - 1); input.value = history[historyIndex];
     } else if (event.key === 'ArrowDown' && history.length) {

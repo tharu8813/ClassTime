@@ -5,7 +5,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { TextDecoder } = require('node:util');
-const { compareOutput } = require('./formats.cjs');
+const { compareOutput } = require('./runtime/grading-rules.cjs');
+const { succeeded } = require('./runtime/process-outcome.cjs');
 
 const MAX_CODE = 150000;
 const MAX_INPUT = 10000;
@@ -122,7 +123,7 @@ async function evaluateTask({ code, tests, jdkPath }) {
   for (let index = 0; index < tests.length; index++) {
     const t = tests[index];
     const run = await executeJava({ code, input: t.input, jdkPath });
-    const passed = run.stage === 'run' && run.exitCode === 0 && !run.timedOut && !run.overflow && compareOutput(run.stdout, t.expectedOutput);
+    const passed = run.stage === 'run' && succeeded(run) && compareOutput(run.stdout, t.expectedOutput);
     details.push({ number: index + 1, passed, stage: run.stage, exitCode: run.exitCode,
       stdout: run.stdout, stderr: run.stderr, timedOut: run.timedOut,
       expectedOutput: t.expectedOutput });
