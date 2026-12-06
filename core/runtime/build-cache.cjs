@@ -14,6 +14,7 @@
 const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
 const path = require('node:path');
+const os = require('node:os');
 const { createHash } = require('node:crypto');
 const { validSourcePath } = require('../workspace.cjs');
 const { writeAtomic } = require('../atomic-file.cjs');
@@ -68,8 +69,32 @@ function createBuildCache({ root }) {
    */
   function prepare(options) { return withPrepared(options, built => built); }
   // Keep the same work folder stable until the consumer has stopped using it.
-  function withPrepared(options, use) {
-    return serialize(() => withCacheLock(root, async () => use(await prepareBuild(options)), { signal: options.signal }));
+  function withPrepared(options, use, { fallbackOnBusy = false, waitMs } = {}) {
+    return serialize(async () => {
+      let acquired = false;
+      try {
+        return await withCacheLock(root, async () => {
+          acquired = true;
+          return use(await prepareBuild(options));
+        }, { signal: options.signal, waitMs });
+      } catch (error) {
+        // Only a failed acquisition can trigger fallback, never a failed compile or consumer.
+        if (acquired || !fallbackOnBusy || error.code !== 'CACHE_BUSY') throw error;
+        options.signal?.throwIfAborted();
+        // The original lease and artifacts may still be used by a surviving native helper.
+        // Do not remove them. Build in a unique disposable root instead.
+        const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-cache-fallback-'));
+        try {
+          const temporary = createBuildCache({ root: path.join(folder, 'builds') });
+          return await temporary.withPrepared(options, built => use({
+            ...built, cached: false,
+            cacheWarning: '기존 빌드 캐시를 사용할 수 없어 임시 폴더에서 다시 빌드했습니다. 기존 실행 파일은 변경하지 않습니다.'
+          }));
+        } finally {
+          await fs.rm(folder, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 });
+        }
+      }
+    });
   }
   async function prepareBuild({ owner, problemId, language, files, libraries = [], settings = {}, toolchains = {}, rebuild = false, batch, signal, csharpMethodsOnly = false, consoleShim = false, diagnosticsOnly = false }) {
     if (!supportsLanguage(language)) throw new Error('실행 세션은 Java·Python·C#·C·C++를 지원합니다.');
