@@ -6,6 +6,8 @@ on:
       - 'core/db/**'
       - 'electron/db-ipc.cjs'
       - 'tests/db-grading-session.test.cjs'
+      - 'tests/gui-grading.test.cjs'
+      - 'core/external-ide/**'
       - '.github/workflows/phase5-db-integration.yml'
 permissions:
   contents: read
@@ -62,3 +64,10 @@ jobs:
           CLASSTIME_DB_TEST_ENGINE: mssql
           CLASSTIME_DB_TEST_MSSQL_SERVER: '(localdb)\ClassTimePhase5'
         run: node --test tests/db-grading-session.test.cjs
+
+      - run: npm ci
+      - name: Required real WinForms and LocalDB submission regrade
+        env:
+          CLASSTIME_DB_TEST_ENGINE: mssql
+          CLASSTIME_DB_TEST_MSSQL_SERVER: '(localdb)\ClassTimePhase5'
+        run: node --test --test-name-pattern='Phase 5 real LocalDB WinForms' tests/gui-grading.test.cjs
