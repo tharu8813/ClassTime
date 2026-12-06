@@ -43,11 +43,17 @@ function registerRunHandlers(ipcMain, { userData, getToolchains, resolve, canSta
       const { owner, ...request } = await resolve(payload || {});
       if (request.externalRun) return { items: [], message: '외부 프로젝트는 실행 시 빌드 진단을 표시합니다.' };
       const toolchains = getToolchains();
-      const result = await cache.prepare({ ...request, owner: `diagnostics-${owner}`, toolchains,
-        diagnosticsOnly: true, csharpMethodsOnly: request.language === 'csharp', signal: controller.signal,
-        batch: options => require('../core/windows-sandbox.cjs').runInSandbox({ ...options, helper: toolchains.sandboxHelper }) });
-      if (controller.signal.aborted) return { busy: true };
-      return { items: result.diagnostics.slice(0, 100), message: !result.ok && !result.diagnostics.length ? result.output.slice(0, 1000) : '' };
+      try {
+        return await cache.withPrepared({ ...request, owner: `diagnostics-${owner}`, toolchains,
+          diagnosticsOnly: true, csharpMethodsOnly: request.language === 'csharp', signal: controller.signal,
+          batch: options => require('../core/windows-sandbox.cjs').runInSandbox({ ...options, helper: toolchains.sandboxHelper }) }, result => {
+          if (controller.signal.aborted) return { busy: true };
+          return { items: result.diagnostics.slice(0, 100), message: !result.ok && !result.diagnostics.length ? result.output.slice(0, 1000) : '' };
+        }, { fallbackOnBusy: true, waitMs: 1000 });
+      } catch (error) {
+        if (controller.signal.aborted) return { busy: true };
+        throw error;
+      }
     });
     diagnosis = { controller, done };
     try { return await done; } finally { diagnosis = null; }
