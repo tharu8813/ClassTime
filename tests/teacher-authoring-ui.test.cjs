@@ -339,3 +339,28 @@ test('새 문제 만들기에서 프로젝트 선택과 기본 파일 미리보�
   assert.deepEqual(await pending, { format: 'code', language: 'csharp', projectType: 'windows-forms', framework: 'v4.8', title: '화면 실습' });
   assert.equal(host.find(node => node.tag === 'dialog'), undefined);
 });
+
+
+test('배포 검토는 권장 사항과 예정된 검증을 구분하며 취소 또는 확인만 반환한다', async t => {
+  const original = { window: global.window, document: global.document };
+  t.after(() => Object.assign(global, original));
+  const root = new Element('main');
+  global.window = { addEventListener() {}, classTime: { invoke: async () => { throw new Error('검토 화면에서 IPC를 호출하면 안 됨'); } } };
+  global.document = { createElement: tag => new Element(tag), body: root };
+  const { reviewPublication } = await import('../src/teacher-workspace.mjs?publish-review-test');
+  const workspace = { title: '수업', lessons: [{ problems: [{ description: '', deferredGrading: true }, { description: '설명', assessmentMode: 'assessment' }] }] };
+  const check = { revision: 7, lessonCount: 1, problemCount: 2, referenceCheck: { automatic: 0, databaseChecks: 0, skipped: [{ label: '문제 1', reason: '별도 확인' }] } };
+  const before = JSON.stringify(workspace);
+  let pending = reviewPublication(workspace, check);
+  let dialog = root.find(node => node.tag === 'dialog' && node.open);
+  assert.ok(dialog.find(node => node.textContent === '배포 시 검증 예정'));
+  assert.ok(dialog.find(node => node.textContent === '문제 1 · 별도 확인'));
+  assert.ok(dialog.find(node => node.textContent === '권장 사항: 문제 설명 미작성 1개 (배포를 막지 않습니다.)'));
+  dialog.find(node => node.textContent === '취소').dispatchEvent(new Event('click'));
+  assert.equal(await pending, false);
+  pending = reviewPublication(workspace, check);
+  dialog = root.find(node => node.tag === 'dialog' && node.open);
+  dialog.find(node => node.textContent === '저장 위치 선택').dispatchEvent(new Event('click'));
+  assert.equal(await pending, true);
+  assert.equal(JSON.stringify(workspace), before);
+});

@@ -40,3 +40,19 @@
 .phase3-output-comparison[hidden] { display: none; }
 .phase3-output-comparison > div { min-width: 0; }
 .phase3-output-value { margin: 4px 0 0; padding: 8px; max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg-deep); border: 1px solid var(--border); border-radius: var(--radius); }
+
+/* Round 2: project dependencies and teacher-only publish review. */
+.phase3-project-context, .phase3-library-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.phase3-project-context { padding: 8px; border: 1px solid var(--border); border-radius: var(--radius); }
+.phase3-library-row { justify-content: space-between; overflow-wrap: anywhere; }
+.phase3-publication-dialog { width: min(620px, calc(100vw - 32px)); max-height: calc(100vh - 32px); }
+.phase3-publication-head, .phase3-publication-footer { padding: 14px 18px; }
+.phase3-publication-head h2, .phase3-publication-head p, .phase3-publication-body p, .phase3-publication-checks h3 { margin: 0; }
+.phase3-publication-body { display: grid; gap: 12px; padding: 0 18px 12px; max-height: 60vh; overflow: auto; }
+.phase3-publication-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: 8px; }
+.phase3-publication-metric, .phase3-publication-checks { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius); }
+.phase3-publication-metric strong { font-size: 1.3em; }
+.phase3-publication-skipped { overflow-wrap: anywhere; }
+.phase3-publication-skipped summary { cursor: pointer; }
+.phase3-publication-skipped p { padding-block-start: 6px; }
+.phase3-publication-footer { justify-content: flex-end; border-top: 1px solid var(--border); }
