@@ -140,7 +140,9 @@ async function judgeExternalProtected({ workspace, lesson, problem, files, tests
         stagedRuntime = staged.directory;
         launch = staged.launch;
       } catch (error) {
-        return { passed: false, score: null, infrastructure: true, details: [], error: 'SQL Server 실행 파일 준비 실패: ' + error.message, runtime: environment };
+        const message = 'SQL Server 실행 파일 준비 실패: ' + error.message;
+        return interactiveLaunch ? await interactiveLaunch({ ok: false, cached: false, output: message })
+          : { passed: false, score: null, infrastructure: true, details: [], error: message, runtime: environment };
       }
     }
 

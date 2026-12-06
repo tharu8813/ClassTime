@@ -394,6 +394,24 @@ class Probe {
   assert.equal(sandboxProbe.isolation,'job');
   assert.equal(sandboxProbe.isolationConfirmed,true);
   console.log('[LocalDB WinForms] trusted host and native Job/desktop SQL probes passed');
+  // Reproduce the actual build -> Job-only runtime transition, not just
+  // a host-built executable. Windows may inherit the image's Low IL label.
+  const lowOutput=path.join(probeDir,'low-output');
+  fs.mkdirSync(lowOutput);
+  const lowExe=path.join(lowOutput,'LowProbe.exe');
+  const lowBuilt=await runInSandbox({binary:csc,args:['/nologo','/target:exe','/r:System.Data.dll','/out:'+lowExe,source],
+    cwd:probeDir,input:'',limit:30000,roots:[path.dirname(csc)],language:'native',isolation:'lowintegrity',helper,memoryMb:768});
+  assert.equal(lowBuilt.exitCode,0,'Low Integrity compiler probe: '+JSON.stringify(lowBuilt));
+  assert.equal(lowBuilt.isolation,'lowintegrity');
+  const staged=await require('../core/external-ide/job-runtime.cjs').stageJobRuntime(lowOutput,{binary:lowExe,exe:lowExe});
+  t.after(()=>fs.rmSync(staged.directory,{recursive:true,force:true}));
+  const restored=await runInSandbox({binary:staged.launch.binary,args:[guiServer],cwd:probeDir,input:'',limit:15000,
+    roots:staged.launch.roots,language:'native',isolation:'job',desktop:true,helper,memoryMb:768});
+  assert.equal(restored.exitCode,0,'Staged Job-only SQL probe: '+JSON.stringify(restored));
+  assert.equal(restored.isolation,'job');
+  assert.equal(restored.isolationConfirmed,true);
+  console.log('[LocalDB WinForms] Low Integrity compiler -> staged Job-only SQL probe passed');
+
   const service=createDbService({userData:temp(t,'ct-phase5-gui-session-'),client,dialog:{showMessageBox:async()=>assert.fail('isolated grading must not request named DB replacement')}});
   const code=`using System;
 using System.Data.SqlClient;
