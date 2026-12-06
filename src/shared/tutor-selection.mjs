@@ -17,7 +17,7 @@ function trackTutorSelection(editor, monaco, entry) {
   function paintExtras() {
     const model = editor.getModel?.() ?? entry.model;
     const active = [...state.entries].filter(item => item.model === model && item.span());
-    const connected = active.filter(item => item.groupId && ['relation', 'flow'].includes(item.kind));
+    const connected = active.filter(item => item.groupId && item.kind === 'relation');
     if (!connected.length || !document.createElementNS) { state.lines?.remove(); state.lines = null; return; }
     const box = editor.getDomNode()?.getBoundingClientRect();
     if (!box || !box.width || !box.height) { state.lines?.remove(); state.lines = null; return; }
@@ -69,7 +69,7 @@ function trackTutorSelection(editor, monaco, entry) {
       options: { className: style, stickiness: monaco.editor.TrackedRangeStickiness?.NeverGrowsWhenTypingAtEdges }
     }));
     for (const item of state.entries) {
-      if (item.model !== model || item.kind !== 'concept' || !item.span() || !item.note) continue;
+      if (item.model !== model || item.kind || !item.span() || !item.note) continue;
       const { start, end } = item.range();
       const safe = item.note.replace(/[\\`*_{}\[\]()#+.!<>|~]/g, char => '\\' + char);
       decorations.push({ range: monaco.Range.fromPositions(model.getPositionAt(start), model.getPositionAt(end)),

@@ -96,11 +96,11 @@ export function createTutorStudyCard(kind, items, visit) {
 
 export function createTutorVisualCard(kind, items, visit) {
   const card = el('section', 'clio-study-card clio-visual-card');
-  const trace = kind === 'trace', compare = kind === 'compare';
+  const trace = kind === 'trace';
   const body = el('div'), status = el('div','clio-study-status');
   status.setAttribute('role','status');
-  card.append(el('strong','',trace ? '변수 변화 · 제한된 정수 계산' : compare ? '코드 수정 전후 비교' : 'AI 코드 구조 개요'),
-    el('p','clio-study-status',trace ? '선택한 구간을 순서대로 계산한 예시입니다. 실제 실행·디버거 값이 아닙니다.' : compare ? '직전 질문 당시의 코드와 현재 코드의 실제 변경 구간입니다.' : 'AI가 설명하는 구조이며 컴파일러가 생성한 관계도는 아닙니다.'),body,status);
+  card.append(el('strong','',trace ? '변수 변화 · 제한된 정수 계산' : '코드 수정 전후 비교'),
+    el('p','clio-study-status',trace ? '선택한 구간을 순서대로 계산한 예시입니다. 실제 실행·디버거 값이 아닙니다.' : '직전 질문 당시의 코드와 현재 코드의 실제 변경 구간입니다.'),body,status);
   let index = 0, busy = false;
   async function locate(item) {
     if (busy) return;
@@ -127,12 +127,9 @@ export function createTutorVisualCard(kind, items, visit) {
     }
     paint(); card.append(controls);
   } else items.forEach((item,index) => {
-    if(index) body.append(el('div','clio-visual-link','↓'));
     const node=el('div','clio-visual-node');
     node.append(el('strong','',`${item.file}:${item.startLine}`));
-    if (compare) {
-      node.append(el('span','clio-study-status','이전'),el('pre','clio-diff-before',item.before || '(추가 전 코드 없음)'),el('span','clio-study-status','현재'),el('pre','clio-diff-after',item.source));
-    }
+    node.append(el('span','clio-study-status','이전'),el('pre','clio-diff-before',item.before || '(추가 전 코드 없음)'),el('span','clio-study-status','현재'),el('pre','clio-diff-after',item.source));
     node.append(el('span','',item.note),button('코드 보기',()=>locate(item)));
     body.append(node);
   });
@@ -674,7 +671,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
 
   function appendStudyCard(body, kind, items) {
     const version = generation;
-    const createCard = ['trace','structure','compare'].includes(kind) ? createTutorVisualCard : createTutorStudyCard;
+    const createCard = ['trace','compare'].includes(kind) ? createTutorVisualCard : createTutorStudyCard;
     body.append(createCard(kind, items, async focus => {
       if (version !== generation || !body.isConnected || busy || preparing || switchingChat) return false;
       const pending = codeAction;

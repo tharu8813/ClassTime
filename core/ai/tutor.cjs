@@ -145,22 +145,20 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
       if (!allowedTools.includes(tool.id) || !skills.has(STUDENT[tool.id])) continue;
       const group = rawAnnotations.filter(entry => entry?.kind === tool.id);
       const seen = new Set();
-      const study = ['hint', 'checklist', 'understanding', 'review', 'practice'].includes(tool.id);
+      const study = ['hint', 'checklist'].includes(tool.id);
       const validated = group.map(entry => {
         const focus = guard.codeFocus(entry, visibleFiles, true);
         const note = typeof entry.note === 'string' ? entry.note.trim() : '';
-        if (!focus || !note || note.length > 450 || guard.checkReply(note, item) ||
-            (['question','understanding'].includes(tool.id) && !/[?？]$/.test(note))) return null;
+        if (!focus || !note || note.length > 450 || guard.checkReply(note, item)) return null;
         const key = JSON.stringify([focus.file, focus.startLine, focus.startColumn, focus.endLine, focus.endColumn]);
         if (!study && seen.has(key)) return null;
         seen.add(key);
         return { ...focus, note };
       });
-      const numbered = ['relation', 'flow', 'structure'].includes(tool.id);
-      const max = { focus: 1, hint: 4, checklist: 6, trace: 1, structure: 6, concept: 4, 'error-trace': 6, compare: 1, understanding: 4, review: 5, practice: 3 }[tool.id] ?? 8;
-      if (validated.length < (numbered || (study && tool.id !== 'practice') ? 2 : 1) || validated.length > max || validated.some(focus => !focus)) continue;
+      const numbered = tool.id === 'relation';
+      const max = { focus: 1, hint: 4, checklist: 6, trace: 1, 'error-trace': 6, compare: 1 }[tool.id] ?? 8;
+      if (validated.length < (numbered || study ? 2 : 1) || validated.length > max || validated.some(focus => !focus)) continue;
       const groupId = randomUUID();
-      if (tool.id === 'concept' && group.some(entry => !entry.text || entry.startLine !== (entry.endLine || entry.startLine))) continue;
       if (tool.id === 'error-trace' && !validated.some(focus => diagnostics.some(d => d.file === focus.file && d.line >= focus.startLine && d.line <= focus.endLine))) continue;
       if (tool.id === 'compare') {
         const focus = validated[0];
@@ -201,7 +199,7 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
       ANNOTATION_TOOLS.some(tool => requested.has(tool.id) && !annotations.some(focus => focus.kind === tool.id) && !(['trace', 'error-trace', 'compare'].includes(tool.id))));
     // A progressive hint must not be disclosed early via the free-form reply.
     const unavailable = requested.has('compare') && !annotations.some(focus => focus.kind === 'compare') ? '직전 질문과 비교할 수 있는 작은 코드 변경 구간이 없어요. 같은 대화에서 질문한 뒤 코드를 수정하고 다시 비교해 주세요.' : requested.has('trace') && !annotations.some(focus => focus.kind === 'trace') ? '현재 코드에서는 지원되는 정수 계산 범위를 찾지 못했어요. 실제 실행값은 제공하지 않습니다.' : requested.has('error-trace') && !annotations.some(focus => focus.kind === 'error-trace') ? '현재 확인할 수 있는 진단 위치가 없어요. 프로그램 실행 또는 컴파일 후 다시 확인해 주세요.' : '';
-    const publicReply = unavailable || (annotations.some(focus => focus.kind === 'compare') ? '직전 질문 당시의 코드와 현재 코드를 비교했어요. 실제 변경 내용이며 정답 여부를 판정하지 않습니다.' : annotations.some(focus => ['understanding','review','practice'].includes(focus.kind)) && !annotations.some(focus => focus.kind === 'hint') ? '코드에 연결된 복습 자료를 준비했어요. 직접 확인하고 생각해 보세요.' : annotations.some(focus => focus.kind === 'hint')
+    const publicReply = unavailable || (annotations.some(focus => focus.kind === 'compare') ? '직전 질문 당시의 코드와 현재 코드를 비교했어요. 실제 변경 내용이며 정답 여부를 판정하지 않습니다.' : annotations.some(focus => focus.kind === 'hint')
       ? '단계별 힌트를 준비했어요. 하나씩 확인하며 스스로 생각해 보세요.' : annotations.some(focus => focus.kind === 'trace')
         ? '선택한 정수 코드의 제한된 단계별 계산을 준비했어요. 실제 프로그램 실행값은 아닙니다.' : spaceLongReply(reply));
     const candidate = { reply: publicReply, ...(highlights.length ? { highlights } : {}), ...(comments.length ? { comments } : {}) };
