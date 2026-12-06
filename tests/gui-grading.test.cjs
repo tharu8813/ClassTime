@@ -14,7 +14,10 @@ const { encodeScenario, parseHarnessOutput, evaluateScenario, escape, unescape, 
 const { createSubmission, readSubmission } = require('../core/submission.cjs');
 const { verifySubmission } = require('../core/gradebook.cjs');
 
-const JDK = 'C:/Program Files/Java/jdk-12.0.2';
+const javaExecutable = name => name + (process.platform === 'win32' ? '.exe' : '');
+const JDK = [process.env.CLASSTIME_TEST_JDK, 'C:/Program Files/Java/jdk-12.0.2', process.env.JAVA_HOME, process.env.JAVA_HOME_17_X64]
+  .filter(Boolean).find(root => ['java', 'javac'].every(name => fs.existsSync(path.join(root, 'bin', javaExecutable(name))))) || '';
+
 const CONNECTOR = 'C:/Program Files (x86)/MySQL/Connector J 8.0/mysql-connector-java-8.0.16.jar';
 const helper = path.resolve(__dirname, '..', 'native-bin', 'ClassTimeSandbox.exe');
 const toolchains = { jdk: JDK, sandboxHelper: helper, requireIsolation: true };
@@ -107,7 +110,7 @@ async function solveCheckRegrade(t, { workspace, edit, db }) {
 }
 const steps = detail => JSON.stringify({ error: detail.error, stderr: detail.stderr?.slice(0, 1500), gui: detail.gui, database: detail.database, stdout: detail.stdout }, null, 1);
 
-test('Swing 대화 상자는 창이 뜬 동안 이벤트 스레드에서 읽고 응답한다', { skip: process.platform !== 'win32' || !fs.existsSync(JDK), timeout: 60_000 }, async () => {
+test('Swing 대화 상자는 창이 뜬 동안 이벤트 스레드에서 읽고 응답한다', { skip: process.platform !== 'win32' || !JDK, timeout: 60_000 }, async () => {
   const scenario = gui('dialog', 'Main', [['answer', '', '아니오'], ['click', 'button'], ['message', '', '삭제하시겠습니까'],
     ['read', 'label', '1'], ['answer', '', '예'], ['click', 'button'], ['message', '', '삭제하시겠습니까'], ['read', 'label', '0']]);
   const workspace = workspaceWith({ id: 'p-dialog', title: '대화 상자', files: [], externalIde: { enabled: true }, tests: [scenario] });
@@ -145,7 +148,7 @@ test('Swing 대화 상자는 창이 뜬 동안 이벤트 스레드에서 읽고 
   assert.deepEqual(result.details[0].gui.dialogs.map(dialog => dialog.step), [2, 6]);
 });
 
-test('Swing 상태 검사는 지연된 이벤트를 기다리되 클릭을 반복하지 않는다', { skip: process.platform !== 'win32' || !fs.existsSync(JDK), timeout: 60_000 }, async () => {
+test('Swing 상태 검사는 지연된 이벤트를 기다리되 클릭을 반복하지 않는다', { skip: process.platform !== 'win32' || !JDK, timeout: 60_000 }, async () => {
   const scenario = gui('delayed', 'Main', [['click', 'button'], ['read', 'label', '1']]);
   const workspace = workspaceWith({ id: 'p-delayed', title: '지연 이벤트', files: [], externalIde: { enabled: true }, tests: [scenario] });
   const lesson = workspace.lessons[0], problem = lesson.problems[0];
@@ -173,7 +176,7 @@ test('Swing 상태 검사는 지연된 이벤트를 기다리되 클릭을 반�
   assert.equal(result.details[0].gui.steps[1].actual, '1');
 });
 
-test('실제: 대회 예제(회원 등록·삭제) Swing 폼을 숨은 데스크톱에서 채점하고 교사 재채점과 일치', { skip: process.platform !== 'win32' || !fs.existsSync(JDK) || !fs.existsSync(CONNECTOR), timeout: 300_000 }, async t => {
+test('실제: 대회 예제(회원 등록·삭제) Swing 폼을 숨은 데스크톱에서 채점하고 교사 재채점과 일치', { skip: process.platform !== 'win32' || !JDK || !fs.existsSync(CONNECTOR), timeout: 300_000 }, async t => {
   const schema = 'CREATE TABLE 회원 (번호 INT AUTO_INCREMENT PRIMARY KEY, 이름 VARCHAR(20) NOT NULL);';
   const db = await realDb(t, 'mysql', schema);
   if (!db) { t.skip('MySQL 서버가 없거나 대회 계정이 다름'); return; }
