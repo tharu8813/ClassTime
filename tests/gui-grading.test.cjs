@@ -352,6 +352,8 @@ test('Phase 5 real LocalDB WinForms: simultaneous student grading, submission an
   const {createDbService}=require('../electron/db-ipc.cjs');
   const server=process.env.CLASSTIME_DB_TEST_MSSQL_SERVER;
   assert.ok(server && /^\(localdb\)\\ClassTimePhase5$/i.test(server),'Dedicated disposable LocalDB instance required');
+  const guiServer=process.env.CLASSTIME_DB_TEST_GUI_SERVER;
+  assert.ok(guiServer && /^np:\\\\.\\pipe\\LOCALDB#[a-z0-9]+\\tsql\\query$/i.test(guiServer),'Disposable LocalDB pipe required');
   const client=createDbClient({connections:{mssql:{server,integrated:true}}});
   const schema='CREATE TABLE Entries (Id INT IDENTITY(1,1) PRIMARY KEY, Name NVARCHAR(40) NOT NULL)';
   const inspected=await inspectSchema(client,{engine:'mssql',schema});
@@ -366,7 +368,7 @@ namespace SessionForms {
   readonly TextBox input=new TextBox { Name="txtName" };
   readonly Button add=new Button { Name="btnAdd",Text="등록",Top=35 };
   readonly Label status=new Label { Name="lblCount",Top=75,AutoSize=true };
-  const string Db=@"Data Source=${server};Initial Catalog=${SESSION_DB};Integrated Security=True;Pooling=False";
+  const string Db=@"Data Source=${guiServer};Initial Catalog=${SESSION_DB};Integrated Security=True;Pooling=False";
   public Form1(){
    Controls.Add(input);Controls.Add(add);Controls.Add(status);
    Load+=(s,e)=>RefreshCount();
