@@ -175,7 +175,7 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
         return judgeExternal({ workspace, lesson, problem, files: bound, tests, settings, toolchains, db: leased, signal, tools, interactiveLaunch });
       }, { isolated: !tools.manualRun && !interactiveLaunch });
     } catch (error) {
-      if (error.code !== 'DB_BUSY' || interactiveLaunch) throw error;
+      if (!['DB_BUSY', 'DB_SESSION_JOURNAL'].includes(error.code) || interactiveLaunch) throw error;
       return { passed: false, score: null, infrastructure: true, details: [], error: error.message };
     }
   }
