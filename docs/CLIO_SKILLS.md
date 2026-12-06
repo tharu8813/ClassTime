@@ -43,3 +43,6 @@ The existing ten skills are unchanged. The student composer includes a current-p
 
 ### Comparison and variable card refinements
 Comparison computes deterministic line-LCS hunks in a complete visible file (up to 300 lines, six hunks, five lines per side, 800 chars per side). Any invalid range refuses the whole comparison. Pure deletion uses a validated adjacent current line as its cursor anchor and an explicitly empty after value; no synthetic source. Fully empty files and blank-only/unverifiable hunks remain unsupported. Cards show change type and original/current line numbers. Trace cards display the original statement and changed values, still a bounded simulation, not actual debugger data. No runtime sandbox or toolchain permissions changed.
+
+### Integration hardening
+Cancelling a pending question no longer invalidates earlier chat-card callbacks. Chat switches wait for approved editor work to settle. Cursor batches settle cancelled visits and in-flight selections/comments; interrupted actions must not report success. Explicit multi-tool requests may load all ten tools subject to the existing 12,000-token skill budget and fail safely if a requested skill cannot load. No new tools or runtime execution privileges are introduced.

@@ -63,7 +63,10 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
     if (selection.added.length) onSkill({ names: selection.added, reason });
     return selection;
   };
-  if (explicit) loadSkills([...requested].map(id => STUDENT[id]), 'explicit');
+  if (explicit) {
+    loadSkills([...requested].map(id => STUDENT[id]), 'explicit');
+    if ([...requested].some(id => !skills.has(STUDENT[id]))) return warning(guard.CODE_ACTION_NOTICE);
+  }
   else if (wantsNote) loadSkills(['code-note', 'code-highlight'], 'explicit');
   else if (routing !== 'autonomous') loadSkills(studentSkills(question, { canFocus, mode: routing, history }), routing);
   let discovery = !explicit;
@@ -198,7 +201,7 @@ async function tutorAsk(service, { item, history, question, override = {}, signa
       (wantsNotePerHighlight && highlights.some(focus => !focus.kind && !focus.note)));
     const missingTool = explicit && (
       (requested.has('comment') && !comments.length) ||
-      (requested.has('highlight') && !highlights.some(focus => !focus.note)) ||
+      (requested.has('highlight') && !highlights.some(focus => !focus.note && !focus.kind)) ||
       (requested.has('note') && !highlights.some(focus => focus.note && !focus.kind)) ||
       ANNOTATION_TOOLS.some(tool => requested.has(tool.id) && !annotations.some(focus => focus.kind === tool.id) && !(['trace', 'error-trace', 'compare'].includes(tool.id))));
     // A progressive hint must not be disclosed early via the free-form reply.

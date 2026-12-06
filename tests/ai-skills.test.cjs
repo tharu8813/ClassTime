@@ -254,3 +254,15 @@ test('new student skill mentions and scoped annotation schema', () => {
   assert.equal(createSession('teacher').load(['code-relation']).added.length, 0);
   assert.equal(createSession('student', { canFocus: false }).load(['code-relation']).added.length, 0);
 });
+
+test('all ten student tools can be loaded within the existing token budget',()=>{
+  const {TOOL_MENTIONS}=require('../core/ai/tutor-tools.cjs');
+  const {STUDENT}=require('../core/ai/tool-registry.cjs');
+  const session=createSession('student');
+  const ids=TOOL_MENTIONS.map(tool=>STUDENT[tool.id]);
+  assert.equal(ids.every(Boolean),true);
+  const result=session.load(ids);
+  assert.deepEqual(result.rejected,[]);
+  assert.equal(ids.every(id=>session.has(id)),true);
+  assert.equal(session.usage().estimatedTokens<=session.usage().budget,true);
+});

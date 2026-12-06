@@ -725,7 +725,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
       added++;
       const { file, startLine } = comment.location;
       for (const focus of highlights) {
-        if (focus.file !== file || startLine <= focus.startLine || startLine > focus.endLine || typeof result.insertedLine !== 'string') continue;
+        if (focus.kind === 'compare' || focus.kind === 'trace' || focus.file !== file || startLine <= focus.startLine || startLine > focus.endLine || typeof result.insertedLine !== 'string') continue;
         const lines = focus.source.split('\n');
         lines.splice(startLine - focus.startLine, 0, result.insertedLine);
         focus.source = lines.join('\n');
@@ -799,7 +799,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
       const pending = codeAction;
       const run = async () => {
         await pending;
-        if (version !== generation || !body.isConnected || busy || preparing || switchingChat) return false;
+        if (version !== generation || !body.isConnected || busy || preparing || switchingChat || managing) return false;
         const nextBatch = beginCodeActions(cursorOrigin);
         try { return (await onFocusCode(focus, false, cursorOrigin, nextBatch)) !== false; }
         finally { await nextBatch?.finish(); }
@@ -874,6 +874,8 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     problemTitle.textContent = '문제를 불러오는 중…';
     clearGuidance();
     try {
+      await codeAction;
+      if (version !== generation || !visible) return;
       await api.invoke('ai:tutor-open', { problemId: context.problemId });
       if (version !== generation || !visible) return;
       const info = await api.invoke('ai:tutor-info');
@@ -923,6 +925,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     announcement.say();
     const requestId = `tutor-${++requestSequence}`;
     activeRequestId = requestId;
+    const isCurrent = () => version === generation && activeRequestId === requestId;
     const pendingUser = appendMessage('user', text);
     activeTurn = appendPendingAssistant();
     activeTurn.pendingUser = pendingUser;
@@ -934,9 +937,9 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     updateSend();
     try {
       await codeAction;
-      if (version !== generation) return;
+      if (!isCurrent()) return;
       await beforeAsk();
-      if (version !== generation || !context?.allowed) return;
+      if (!isCurrent() || !context?.allowed) return;
       activeTurn.activity.children[0].textContent = '답변을 준비하고 있습니다…';
       preparing = false;
       pendingText = '';
@@ -949,15 +952,15 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
         ...(attachment ? { codeSelection: { file: attachment.file, start: attachment.start, end: attachment.end,
           excluded: attachment.excluded === true, ...(attachment.changed ? { changed: true } : {}) } } : {})
       });
-      if (version !== generation) return;
+      if (!isCurrent()) return;
       finishPendingAssistant(activeTurn, answer.blocked ? '' : answer.reply);
       showNotice(activeTurn.body, answer.blocked ? 'question-blocked' : answer.notice, answer.blocked ? answer.reply : undefined);
       announcement.say(answer.blocked || answer.notice ? '클리오 AI 안내가 도착했습니다.' : '클리오 AI 답변이 완료되었습니다.');
-      if (answer.comments || answer.highlights) codeAction = addCodeActions(activeTurn.body, answer).catch(showError);
-      if (version !== generation) return;
+      if (!answer.blocked && !answer.notice && (answer.comments || answer.highlights)) codeAction = addCodeActions(activeTurn.body, answer).catch(showError);
+      if (!isCurrent()) return;
       paintContext(answer.context);
     } catch (cause) {
-      if (version === generation) {
+      if (isCurrent()) {
         const detail = strip(cause.message);
         if (!activeTurn) {
           error.textContent = detail;
@@ -976,7 +979,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
         paintContext();
       }
     } finally {
-      if (version === generation) {
+      if (isCurrent()) {
         if (activeRequestId === requestId) {
           activeTurn?.draft.reset();
           activeRequestId = null;
@@ -995,7 +998,6 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
   function cancelAsk() {
     if (stopping || (!busy && !preparing)) return;
     if (preparing) {
-      generation++;
       activeTurn?.pendingUser?.remove();
       activeTurn?.turn.remove();
       activeTurn = null;
@@ -1032,11 +1034,13 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
   }
 
   async function openSession(id) {
-    if (!status || !visible || !context?.allowed || modelPicker.saving || busy || preparing || switchingChat) return;
+    if (!status || !visible || !context?.allowed || modelPicker.saving || busy || preparing || switchingChat || managing) return;
     switchingChat = true;
     updateSend();
     const version = generation;
     try {
+      await codeAction;
+      if (version !== generation || !visible) return;
       const data = await api.invoke('ai:tutor-chat-open', { id });
       if (version !== generation || !visible) return;
       closeSessions();
@@ -1051,11 +1055,13 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
   }
 
   async function newChat() {
-    if (!status || !visible || !context?.allowed || modelPicker.saving || busy || preparing || switchingChat) return;
+    if (!status || !visible || !context?.allowed || modelPicker.saving || busy || preparing || switchingChat || managing) return;
     switchingChat = true;
     updateSend();
     const version = generation;
     try {
+      await codeAction;
+      if (version !== generation || !visible) return;
       const result = await api.invoke('ai:tutor-reset');
       if (version !== generation || !visible) return;
       closeSessions();
@@ -1231,6 +1237,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     context = next;
     announcement.say();
     closeSessions();
+    codeAction = undefined;
     stopping = false;
     question.value = restored;
     switchingChat = false;
@@ -1293,6 +1300,7 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     codeSelection = null;
     selectionSummary.remove();
     generation++;
+    codeAction = undefined;
     busy = false;
     launcher.disabled = true;
     launcher.remove();

@@ -213,21 +213,25 @@ function createTutorCursor(skip = false) {
 
 export function createTutorWorkBatch(getOrigin) {
   const motion = createTutorCursor();
-  let timer, resolve, cancelled = false;
+  let timer, resolve, cancelled = false, finishing = false;
+  const cancellation = new Set();
   const done = new Promise(complete => { resolve = complete; });
   function cancel() {
     if (cancelled) return;
     cancelled = true;
     clearTimeout(timer);
     motion.remove();
+    for (const listener of [...cancellation]) { try { listener(); } catch { /* settle remaining work */ } }
+    cancellation.clear();
     resolve();
   }
   function visit(getTarget) {
-    if (cancelled || motion.reducedMotion) return Promise.resolve(!cancelled);
+    if (cancelled || finishing) return Promise.resolve(false);
+    if (motion.reducedMotion) return Promise.resolve(!!getTarget());
     const target=getTarget(), from=motion.point || getOrigin?.();
     if (!target) return Promise.resolve(false);
     const arrived=new Promise(resolve=>{
-      const finish=()=>{motion.stop();motion.place(getTarget()||target);motion.press();motion.say('');resolve(true);};
+      const finish=()=>{motion.stop();const current=getTarget();if(current){motion.place(current);motion.press();}motion.say('');resolve(!!current);};
       motion.say('코드 위치로 이동 중');
       if(!from){finish();return;}
       motion.place(from);
@@ -236,8 +240,12 @@ export function createTutorWorkBatch(getOrigin) {
     });
     return Promise.race([arrived,done.then(()=>false)]);
   }
-  return { motion, cancel, visit, finish() {
-    if (cancelled) return done;
+  return { motion, cancel, visit, get cancelled() { return cancelled; }, onCancel(listener) {
+    if (cancelled) { listener(); return () => {}; }
+    cancellation.add(listener); return () => cancellation.delete(listener);
+  }, finish() {
+    if (cancelled || finishing) return done;
+    finishing = true;
     const from = motion.point;
     if (!from || motion.reducedMotion) { cancel(); return done; }
     motion.say('작업 완료');
@@ -265,7 +273,9 @@ export function showTutorSelection(editor, monaco, model, range, getOrigin, init
     model, kind, groupId, order, get note() { return note; }, range: () => ({ start, end }), dismiss: dispose,
     span: () => selectedTo > start ? { start, end: selectedTo, style: selectionStyle } : null
   });
-  let returnTimer, landTimer, popup;
+  let returnTimer, landTimer, popup, unsubscribeCancel;
+  let completed = false;
+  function complete(success) { if (completed) return; completed = true; unsubscribeCancel?.(); onFinish(success); }
   const close = el('button', 'clio-clear-selection');
   close.append(svgIcon('close'));
   close.type = 'button';
@@ -348,7 +358,7 @@ export function showTutorSelection(editor, monaco, model, range, getOrigin, init
   function waitToReturn() {
     if (cleared) return;
     motion.stop();
-    if (batch) { phase = 'done'; onFinish(); }
+    if (batch) { phase = 'done'; complete(true); }
     else if (reducedMotion) returnToClio();
     else returnTimer = setTimeout(returnToClio, 1000);
   }
@@ -385,7 +395,7 @@ export function showTutorSelection(editor, monaco, model, range, getOrigin, init
     function finish() {
       motion.remove();
       phase = 'done';
-      onFinish();
+      complete(true);
     }
     if (reducedMotion || !active() || !from || !getOrigin?.()) { finish(); return; }
     animate(460, progress => fly(from, getOrigin?.() || from, progress, Math.min(1, (1 - progress) * 4)), finish, { vignette: false });
@@ -438,11 +448,12 @@ export function showTutorSelection(editor, monaco, model, range, getOrigin, init
   const switched = editor.onDidChangeModel?.(() => {
     close.hidden = true;
     if (active()) selection.paint();
-    else if (phase === 'approach' || phase === 'dragging') finishDrag();
+    else if (phase === 'approach' || phase === 'dragging' || phase === 'noting') { dispose(); return; }
     else selection.paint();
     updateOverlay();
   });
 
+  if (batch) unsubscribeCancel = batch.onCancel?.(() => { if (phase !== 'done') dispose(); });
   if (restore) {
     phase = 'done';
     paintSelection();
@@ -472,7 +483,8 @@ export function showTutorSelection(editor, monaco, model, range, getOrigin, init
     selection.remove();
     close.remove();
     popup?.remove();
-    if (phase !== 'done') onFinish();
+    if (phase !== 'done') complete(false);
+    unsubscribeCancel?.();
     onClose();
   }
   return dispose;

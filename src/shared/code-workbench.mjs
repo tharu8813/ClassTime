@@ -635,7 +635,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   }
   function playTutorHint(focus, origin, initialPoint, batch) {
     const model = editor.getModel(), range = tutorRange(model, focus);
-    if (focus.hidden) return false;
+    if (focus.hidden || batch?.cancelled) return false;
     if (!range) {
       if (tutorHints.delete(focus)) saveTutorHints();
       return false;
@@ -672,7 +672,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   }
   function mountTutorHint(hint, origin, initialPoint, restore = false, batch, complete) {
     const model = editor.getModel(), range = tutorRange(model, hint);
-    if (hint.hidden) return false;
+    if (hint.hidden || batch?.cancelled) return false;
     if (!range) { tutorHints.delete(hint); saveTutorHints(); return false; }
     if (hint.kind === 'focus') {
       clearCompactFocus();
@@ -687,7 +687,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
         tutorSelections.delete(entry);
         if (compactFocus?.hint === hint) clearCompactFocus();
         if (!disposed && !hint.hidden) { tutorHints.delete(hint); saveTutorHints(); }
-      }, () => { if (batch) complete(true); else if (!restore) queueMicrotask(() => {
+      }, success => { if (batch) complete(success !== false); else if (!restore) queueMicrotask(() => {
         playingTutorHint = false;
         drainTutorHints();
       }); }, {
@@ -710,6 +710,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     }
   }
   function beginTutorWork(origin) {
+    activeTutorBatch?.cancel();
     const batch = createTutorWorkBatch(origin);
     activeTutorBatch = batch;
     const finish = batch.finish;
@@ -731,7 +732,7 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
   function applyTutorComment(comment, focus, origin, batch) {
     const location = comment.location;
     const file = problem.files.find(item => item.path === location.file);
-    if (studentLocked || !file || file.readOnly || disposed || cancelTutorComment) return Promise.resolve(null);
+    if (studentLocked || !file || file.readOnly || disposed || batch?.cancelled || cancelTutorComment) return Promise.resolve(null);
     if (file !== selected) select(file);
     const model = editor.getModel(), range = tutorRange(model, location);
     if (!range) return Promise.resolve(null);
@@ -749,10 +750,11 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
     showTutorEditor();
     return new Promise(resolve => {
       const version = model.getVersionId();
+      let unsubscribeCancel;
       const edit = model.onDidChangeContent(() => cancelTutorComment?.());
       const stop = showTutorComment(editor, monaco, range, line, origin, point => {
-        edit.dispose(); cancelTutorComment = undefined;
-        if (disposed || editor.getModel() !== model || model.getVersionId() !== version) { resolve(null); return; }
+        unsubscribeCancel?.(); edit.dispose(); cancelTutorComment = undefined;
+        if (batch?.cancelled || disposed || editor.getModel() !== model || model.getVersionId() !== version) { resolve(null); return; }
         editor.pushUndoStop();
         const applied = editor.executeEdits('classtime-clio-comment', [{ range: new monaco.Range(lineNumber, 1, lineNumber, 1), text: line + model.getEOL() }]);
         if (!applied) { resolve(null); return; }
@@ -771,13 +773,14 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
       }, batch);
       cancelTutorComment = () => {
         cancelTutorComment = undefined;
-        edit.dispose(); stop(); resolve(null);
+        unsubscribeCancel?.(); edit.dispose(); stop(); resolve(null);
       };
+      unsubscribeCancel = batch?.onCancel?.(() => cancelTutorComment?.());
     });
   }
   function focusTutorCode(focus, replay = false, origin, batch) {
     const file = problem.files.find(item => item.path === focus.file);
-    if (!file || disposed) return false;
+    if (!file || disposed || batch?.cancelled) return false;
     if (compactFocus && (compactFocus.hint.file !== focus.file || focus.startLine < compactFocus.first || focus.endLine > compactFocus.last)) clearCompactFocus();
     focus = [...tutorHints].find(hint => sameTutorHint(hint, focus)) || { ...focus };
     if (focus.hidden) { delete focus.hidden; saveTutorHints(); }

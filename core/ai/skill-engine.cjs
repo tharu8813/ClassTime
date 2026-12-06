@@ -107,7 +107,7 @@ const CATALOG = Object.freeze([
     "quickOnly": true
   }
 ].map(Object.freeze));
-const MAX_SKILLS = 8;
+const MAX_SKILLS = 11; // ten student tools plus the common learning guide; token budget still applies
 const MAX_SKILL_TOKENS = 12000;
 const section = (id, spec) => '[Clio Skill: ' + id + ']\n' + spec.body;
 const skillTokens = entries => estimateTokens([...entries].map(([id, spec]) => section(id, spec)).join('\n\n'));
