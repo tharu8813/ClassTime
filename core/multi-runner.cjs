@@ -71,7 +71,7 @@ async function executeCode({ language, code, input = '', toolchains = {} }) {
   if (sandboxed(language, toolchains)) {
     const result = await require('./runtime/judge.cjs').runProblem({ files: [{ ...legacyFile(language), content: code }], settings: { language, timeLimitMs: TIME_LIMIT, memoryMb: 256 }, toolchains, input });
     if (result.stage !== 'compile') return result;
-    const text = require('./sandboxed-runner.cjs').cleanPaths(result.stderr || result.stdout || '');
+    const text = require('./runtime/csharp-support.cjs').cleanPaths(result.stderr || result.stdout || '');
     return { ...result, stdout: text, stderr: text };
   }
   if (nativeIsolated(language, toolchains)) return require('./runtime/judge.cjs').runProblem({ files: nativeFiles(language, code), settings: { language, timeLimitMs: TIME_LIMIT, memoryMb: 256 }, toolchains, input });
