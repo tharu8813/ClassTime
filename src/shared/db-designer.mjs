@@ -253,6 +253,24 @@ export function openDbDesigner({ database, changed, onClose = () => {} }) {
     }, 'button primary'), buildResult);
   dialog.append(buildSection);
 
+  const recoverySection = el('section', 'settings-section');
+  const recoveryResult = el('div', 'db-messages');
+  recoverySection.append(el('h3', '', '4. 임시 채점 DB 복구 기록'),
+    el('p', 'small-muted', '비정상 종료 또는 정리 실패 시 남은 세션 기록입니다. 기록만으로 DB 소유권을 확정할 수 없어 자동으로 삭제하지 않습니다.'),
+    action('복구 기록 확인', async () => {
+      clear(recoveryResult);
+      try {
+        const records = await api.invoke('db:recovery-records');
+        if (!records.length) recoveryResult.append(el('p', 'small-muted', '남은 기록이 없습니다.'));
+        for (const record of records) {
+          const state = { planned: '생성 예정', creating: '생성 중', owned: '소유권 기록 완료', review: '검토 필요' }[record.state];
+          const owner = { running: '프로세스 실행 중 또는 PID 재사용', stopped: '프로세스 종료', unknown: '프로세스 상태 확인 불가' }[record.owner];
+          recoveryResult.append(el('p', 'small-muted', LABEL[record.engine] + ' · ' + record.name + ' · ' + state + ' · ' + owner + ' · ' + new Date(record.updatedAt).toLocaleString('ko-KR')));
+        }
+      } catch (error) { recoveryResult.append(el('p', 'warning-note', error.message)); }
+    }, 'button subtle'), recoveryResult);
+  dialog.append(recoverySection);
+
   dialog.addEventListener('cancel', event => { event.preventDefault?.(); close(); });
   renderStructure(); renderData();
   document.body.append(dialog); dialog.showModal?.();
