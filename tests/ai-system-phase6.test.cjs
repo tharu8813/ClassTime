@@ -555,7 +555,7 @@ test('phase 6: actual Node process tree termination releases inherited stdio han
   });
   const close = once(child, 'close');
   let grandchildPid;
-  let readyTimer, closeTimer;
+  let readyTimer, closeTimer, terminated = false;
   try {
     await new Promise((resolve, reject) => {
       readyTimer = setTimeout(() => reject(new Error('Fixture did not start')), 5000);
@@ -573,11 +573,12 @@ test('phase 6: actual Node process tree termination releases inherited stdio han
       closeTimer = setTimeout(() => reject(new Error('Inherited process handles remained open')), 5000);
     })]);
     assert.ok(child.exitCode !== null || child.signalCode !== null);
+    terminated = true;
   } finally {
     clearTimeout(readyTimer); clearTimeout(closeTimer);
     // Fallback cleanup only for the fixture's own process IDs.
     if (child.exitCode === null && child.signalCode === null) await stopChild(child, process.platform, { processGroup });
-    if (grandchildPid && Number.isSafeInteger(grandchildPid) && grandchildPid > 1) {
+    if (!terminated && grandchildPid && Number.isSafeInteger(grandchildPid) && grandchildPid > 1) {
       try { process.kill(grandchildPid, 'SIGKILL'); } catch {}
     }
     child.stdout.destroy(); child.stderr.destroy();
