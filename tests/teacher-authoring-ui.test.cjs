@@ -70,7 +70,7 @@ test('교사 작업 화면 상단에 현재 수업과 문제 이름을 표시한
   assert.ok(!viewLabels().includes('콘솔'));
   assert.ok(!viewLabels().includes('워크스페이스 개요'));
   const heading = () => editorArea.find(node => node.className === 'workspace-heading');
-  assert.deepEqual(heading().children.map(node => node.textContent), ['프로그래밍', '입문 · 퀴즈 1']);
+  assert.deepEqual(heading().children.map(node => node.textContent), ['퀴즈 1', '입문']);
   const row = explorer.find(node => node.tag === 'button' && node.title === '퀴즈 1');
   assert.equal(row.find(node => node.className === 'nav-task-kind'), undefined);
   assert.ok(row.find(node => node.className?.split(' ').includes('nav-task-format-short')));
@@ -78,12 +78,18 @@ test('교사 작업 화면 상단에 현재 수업과 문제 이름을 표시한
   const lessonToggle = title => explorer.find(node => node.className?.includes('phase3-lesson-toggle') && node.title?.startsWith(title));
   await click(lessonToggle('실습')); assert.equal(lessonBody('lesson-1').hidden, true);
   assert.equal(lessonBody('lesson-0').hidden, false);
-  assert.deepEqual(heading().children.map(node => node.textContent), ['프로그래밍', '입문 · 퀴즈 1']);
+  assert.deepEqual(heading().children.map(node => node.textContent), ['퀴즈 1', '입문']);
   const category = id => editorArea.find(node => node.dataset.category === id);
   const tab = text => editorArea.find(node => node.tag === 'button' && node.textContent === text);
   assert.equal(category('basic').hidden, false);
   const workflow = editorArea.find(node => node.className === 'authoring-nav phase3-authoring-workflow');
-  assert.deepEqual(workflow.children.map(node => node.textContent), ['문제 구성', '채점 설정', '정답 설정', '학습 지원']);
+  assert.deepEqual(workflow.children.map(node => node.textContent), ['문제 구성', '정답 설정']);
+  const settingsNav = editorArea.find(node => node.className === 'teacher-settings-nav');
+  assert.deepEqual(settingsNav.children.map(node => node.textContent), ['채점 설정', '학습 지원']);
+  const dock = editorArea.find(node => node.className?.includes('teacher-settings-dock'));
+  assert.ok(dock.find(node => node.dataset.category === 'grading'));
+  assert.ok(dock.find(node => node.dataset.category === 'ai'));
+  assert.ok(!dock.find(node => node.dataset.category === 'basic'));
   assert.ok(workflow.children.every(node => node.children.length > 0), '각 탭에 아이콘 표시');
   const bar = editorArea.find(node => node.className === 'teacher-authoring-bar');
   assert.equal(bar.children[0], workflow);
@@ -109,7 +115,7 @@ test('교사 작업 화면 상단에 현재 수업과 문제 이름을 표시한
   guidance.value = '개념부터 설명하세요.'; guidance.dispatchEvent(new Event('input'));
   assert.equal(workspace.lessons[0].problems[0].aiTutorGuidance, '개념부터 설명하세요.');
   assert.ok(category('ai').find(node => node.textContent === '교사 전용 메모'));
-  assert.equal(category('basic').hidden, true);
+  assert.equal(category('basic').hidden, false, '문제 구성은 설정을 변경해도 유지');
   assert.deepEqual(readAuthoringResume(workspace), { problemId: 'problem-0', section: 'details', category: 'ai' });
   await flushWorkspace();
   setOpenedWorkspace({ workspace, revision }); renderTeacherWorkspace(ide, monaco);
@@ -124,16 +130,16 @@ test('교사 작업 화면 상단에 현재 수업과 문제 이름을 표시한
   stored.set('classtime.teacher.resume.' + workspace.id, JSON.stringify({ problemId: theory.id, section: 'code', category: 'project' }));
   assert.deepEqual(readAuthoringResume(changedType), { problemId: theory.id, section: 'details', category: 'basic' });
   await click(explorer.find(node => node.tag === 'button' && node.title === '퀴즈 2'));
-  assert.deepEqual(heading().children.map(node => node.textContent), ['프로그래밍', '실습 · 퀴즈 2']);
+  assert.deepEqual(heading().children.map(node => node.textContent), ['퀴즈 2', '실습']);
   assert.equal(category('basic').hidden, false, '다른 문제는 기본 설정부터 표시');
   const name = editorArea.find(node => node.tag === 'label' && node.children[0]?.textContent === '문제 이름').children[1];
   name.value = '새 퀴즈'; name.dispatchEvent(new Event('input'));
   await flushWorkspace();
-  assert.deepEqual(heading().children.map(node => node.textContent), ['프로그래밍', '실습 · 새 퀴즈']);
+  assert.deepEqual(heading().children.map(node => node.textContent), ['새 퀴즈', '실습']);
   assert.equal(revealAiWorkspaceTarget({ workspaceId: 'another-workspace', kind: 'problem', id: 'problem-0' }), false);
   assert.equal(revealAiWorkspaceTarget({ workspaceId: workspace.id, kind: 'lesson', id: 'lesson-1' }), true);
   assert.equal(revealAiWorkspaceTarget({ workspaceId: workspace.id, kind: 'problem', id: 'problem-0' }), true);
-  assert.deepEqual(heading().children.map(node => node.textContent), ['프로그래밍', '입문 · 퀴즈 1']);
+  assert.deepEqual(heading().children.map(node => node.textContent), ['퀴즈 1', '입문']);
 });
 
 test('문제 작성 하위 탭은 문제 유형에 맞는 설정만 표시한다', async t => {
@@ -143,7 +149,7 @@ test('문제 작성 하위 탭은 문제 유형에 맞는 설정만 표시한다
   const { problemAuthoringCategories, problemAuthoringSections } = await import('../src/teacher-workspace.mjs?categories-test');
   assert.deepEqual(problemAuthoringSections(null), []);
   assert.deepEqual(problemAuthoringSections({ type: 'theory' }).map(([id]) => id), ['details']);
-  for (const type of ['choice', 'blank', 'short']) assert.deepEqual(problemAuthoringSections({ type }).map(([id, label]) => [id, label]), [['details', '문제 구성·설정'], ['tests', '정답 설정']]);
+  for (const type of ['choice', 'blank', 'short']) assert.deepEqual(problemAuthoringSections({ type }).map(([id, label]) => [id, label]), [['details', '문제 구성'], ['tests', '정답 설정']]);
   assert.deepEqual(problemAuthoringSections({ type: 'console' }).map(([id]) => id), ['details', 'code', 'tests']);
   assert.deepEqual(problemAuthoringCategories({ type: 'console' }), [
     ['basic', '문제 구성'], ['project', '코드·프로젝트'], ['grading', '채점 설정'], ['ai', '학습 지원'], ['advanced', '고급 설정']

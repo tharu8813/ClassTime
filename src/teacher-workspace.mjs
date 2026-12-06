@@ -41,7 +41,7 @@ export function setOpenedWorkspace(saved) {
   state = saved; generation++; savedReadinessEpoch = ++readinessEpoch;
   const resume = readAuthoringResume(saved.workspace);
   activeProblem = resume?.problemId || null; authoringProblem = activeProblem;
-  authoringSection = resume?.section || 'details'; authoringCategory = resume?.category || 'basic';
+  authoringSection = resume?.section || 'details'; authoringCategory = resume?.category || 'basic'; authoringDockMode = null;
   status(`저장본 ${state.revision} 열림`);
 }
 export function onWorkspaceStateChange(listener) { workspaceStateListener = listener; }
@@ -56,7 +56,7 @@ export async function withWorkspaceSwitch(change) {
 let activeProblem = null, workbench = null, referenceBench = null, teacherRun = null;
 let releaseTestsSplit = () => {};
 let authoringSection = 'details';
-let authoringCategory = 'basic', authoringProblem = null;
+let authoringCategory = 'basic', authoringProblem = null, authoringDockMode = null;
 const AUTHORING_RESUME_KEY = 'classtime.teacher.resume.';
 const LESSON_COLLAPSE_KEY = 'classtime.teacher.collapsed-lessons.';
 const collapsedByWorkspace = new Map();
@@ -93,7 +93,7 @@ function rememberAuthoring(workspace, problem) {
 export function problemAuthoringSections(problem) {
   if (!problem) return [];
   return [
-    ['details', '문제 구성·설정', 'book'],
+    ['details', '문제 구성', 'book'],
     ...(!isQuiz(problem) ? [['code', '시작 코드', 'code']] : []),
     ...(problem.type !== 'theory' ? [['tests', isQuiz(problem) ? '정답 설정' : '채점 테스트', 'checkCircle']] : [])
   ];
@@ -573,7 +573,7 @@ function testsSplit(host) {
   const handle = el('div', 'ide-splitter ide-splitter-vertical reference-split');
   handle.setAttribute('role', 'separator');
   handle.setAttribute('aria-orientation', 'vertical');
-  handle.setAttribute('aria-label', '채점 테스트 너비 조절');
+  handle.setAttribute('aria-label', '오른쪽 패널 너비 조절');
   handle.tabIndex = 0;
   let width = readIdeSettings().testsPaneWidth;
   const apply = value => {
@@ -583,6 +583,7 @@ function testsSplit(host) {
     handle.setAttribute('aria-valuemin', '280');
     handle.setAttribute('aria-valuemax', '720');
     referenceBench?.editor?.layout?.();
+    workbench?.editor?.layout?.();
   };
   apply(width);
   let active = false;
@@ -1221,7 +1222,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
     if (ide) {
       const quickActions = el('header', 'workspace-quick-actions');
       const context = el('div', 'workspace-heading');
-      workspaceTitle = el('h1', '', w.title);
+      workspaceTitle = el('h1', '', '문제를 선택하세요');
       workspaceContext = el('p', 'small-muted', `수업 ${w.lessons.length}개 · 문제 ${w.lessons.reduce((count, lesson) => count + lesson.problems.length, 0)}개`);
       context.append(workspaceTitle, workspaceContext);
       const actions = el('div', 'row-buttons');
@@ -1230,7 +1231,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       actions.append(preview, action('학생용 수업 파일 만들기', publish, 'button primary', 'export'));
       quickActions.append(context, actions);
       page.append(quickActions);
-      ide.setSubtitle(w.title);
+      ide.setSubtitle('');
     }
     page.append(readinessSummary, publication);
     const paintHistory = async ({ flush = false, force = false } = {}) => {
@@ -1278,7 +1279,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       settingsView.append(workspaceSettings);
       workspaceSettings.append(el('p', 'small-muted', '모든 수업과 문제에 기본으로 적용됩니다. 수업·문제에서 따로 정하면 그 값이 우선합니다.'));
     } else if (ide) workspaceSettings.append(el('h3', '', '워크스페이스 설정'));
-    edit(workspaceSettings, '워크스페이스 이름', w.title, value => { w.title = value; if (workspaceTitle) workspaceTitle.textContent = value; ide?.setSubtitle(value); });
+    edit(workspaceSettings, '워크스페이스 이름', w.title, value => { w.title = value; });
     workspaceLanguage(workspaceSettings, w, () => { changed(); render(); });
     progression(workspaceSettings, w, 'free', render);
     const defaults = el('section', 'test-card'); defaults.append(el('h3', '', '워크스페이스 기본 채점 정책'));
@@ -1523,9 +1524,12 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
     if (readinessEpoch !== savedReadinessEpoch) pendingReadiness(); else updateReadiness();
     function renderProblem(host, lesson, problem, updateRowTitle, problemActions) {
       let syncProjectSelection = () => {}, selectCategory = () => {}, syncWorkflow = () => {};
-      let workflowNav;
+      let workflowNav, rightContent, settingsContent, testDockContent, dockSwitch, syncDock = () => {};
+      let dockMode = authoringProblem === problem.id && authoringDockMode ? authoringDockMode : authoringSection === 'tests' ? 'tests' : 'settings';
       const updateWorkspaceContext = () => {
-        if (workspaceContext) workspaceContext.textContent = `${lesson.title} · ${problem.title}`;
+        if (workspaceTitle) workspaceTitle.textContent = problem.title || '이름 없는 문제';
+        if (workspaceContext) workspaceContext.textContent = lesson.title;
+        ide?.setSubtitle(problem.title);
       };
       updateWorkspaceContext();
       const propertiesHost = ide ? el('section', 'teacher-section teacher-form') : host;
@@ -1542,18 +1546,19 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         workflowNav.setAttribute('aria-label', '문제 제작 영역');
         showSection = id => {
           if (!views[id]) id = 'details';
+          if (authoringSection !== id) dockMode = id === 'tests' && !quiz ? 'tests' : 'settings';
           authoringSection = ide.element.dataset.authoringSection = id;
           for (const [name, node] of Object.entries(views)) node.hidden = name !== id;
-          syncWorkflow();
+          syncWorkflow(); syncDock();
           ide.tabStrip.hidden = id !== 'code';
           ide.breadcrumb.hidden = id !== 'code';
           if (id === 'tests') {
             referenceBench?.editor?.layout?.();
             referenceBench?.activateLanguageService();
-            for (const node of testHost.querySelectorAll?.('.gui-scenario-host') || []) node.refreshGuiScenario?.();
+            for (const node of (testDockContent || testHost).querySelectorAll?.('.gui-scenario-host') || []) node.refreshGuiScenario?.();
           }
-          if (id === 'details') for (const node of propertiesHost.querySelectorAll?.('.source-required-controls') || []) node.refreshRequiredControls?.();
-          if (id === 'code') workbench?.activateLanguageService();
+          for (const node of settingsContent?.querySelectorAll?.('.source-required-controls') || []) node.refreshRequiredControls?.();
+          if (id === 'code') { workbench?.activateLanguageService(); workbench?.editor?.layout?.(); }
           // The file tabs and breadcrumb belong to the start-code editor: keep them right above it, under the
           // problem header and these section tabs, instead of at the very top of the editor area.
           if (id === 'code' && codeHost.firstChild !== ide.tabStrip) codeHost.prepend(ide.tabStrip, ide.breadcrumb);
@@ -1563,8 +1568,38 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         };
         const authoringBar = el('div', 'teacher-authoring-bar');
         authoringBar.append(workflowNav, problemActions);
-        ide.editorArea.append(authoringBar, ...Object.values(views));
-        if (quiz && !theory) testHost.append(el('h2', '', `정답 설정 · ${QUIZ_LABEL[problem.type]}`), el('p', 'muted', '학생은 실행 환경 없이 [정답 확인]으로 바로 채점받습니다. 학생용 수업 파일에는 정답이 암호화된 해시로만 들어갑니다.'));
+        const stage = el('div', 'teacher-authoring-stage');
+        const main = el('div', 'teacher-authoring-main');
+        main.append(...Object.values(views));
+        const dock = el('aside', 'editor-right-pane reference-tests-dock teacher-settings-dock');
+        dock.setAttribute('aria-label', '문제 설정 및 채점 테스트');
+        rightContent = el('div', 'teacher-dock-content');
+        dockSwitch = el('div', 'teacher-dock-switch');
+        const showTests = action('테스트 목록', () => { dockMode = 'tests'; syncDock(); for (const node of testDockContent.querySelectorAll?.('.gui-scenario-host') || []) node.refreshGuiScenario?.(); }, 'button subtle compact', 'checkCircle');
+        const showSettings = action('문제 설정', () => { dockMode = 'settings'; syncDock(); }, 'button subtle compact', 'settings');
+        dockSwitch.append(showTests, showSettings);
+        settingsContent = el('div', 'teacher-dock-settings');
+        testDockContent = el('div', 'teacher-dock-tests');
+        rightContent.append(dockSwitch, settingsContent, testDockContent);
+        dock.append(rightContent);
+        stage.append(main, testsSplit(stage), dock);
+        ide.editorArea.append(authoringBar, stage);
+        syncDock = () => {
+          const canShowTests = authoringSection === 'tests' && !quiz;
+          if (!canShowTests) dockMode = 'settings';
+          dockSwitch.hidden = !canShowTests;
+          settingsContent.hidden = dockMode !== 'settings';
+          testDockContent.hidden = dockMode !== 'tests';
+          authoringDockMode = dockMode;
+          showTests.setAttribute('aria-pressed', String(dockMode === 'tests'));
+          showSettings.setAttribute('aria-pressed', String(dockMode === 'settings'));
+        };
+        if (ide.registerEditorRightPane) {
+          const release = ide.registerEditorRightPane(dock, rightContent, '문제 설정 / 채점 테스트');
+          const releaseSplit = releaseTestsSplit;
+          releaseTestsSplit = () => { release(); releaseSplit(); };
+        }
+        if (quiz && !theory) testHost.append(el('h2', '', `정답 설정 · ${QUIZ_LABEL[problem.type]}`), el('p', 'muted', problem.assessmentMode === 'assessment' ? '학생은 답안을 제출하고 교사가 공식 채점합니다. 정답과 검증용 해시는 학생에게 배포하지 않습니다.' : '학생은 실행 환경 없이 [정답 확인]으로 바로 채점받습니다. 학생용 수업 파일에는 정답 검증용 해시가 들어갑니다.'));
         if (ide) ide.element.dataset.authoringQuiz = quiz ? 'true' : '';
         propertiesHost.append(el('h2', '', '문제 작성'), canvas);
       }
@@ -1572,31 +1607,45 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       const groups = { basic: host, support: host, project: host, grading: host, ai: host, notes: host, advanced: host };
       if (ide) {
         const panels = new Map(), buttons = new Map();
+        const settingsPanels = new Map(), settingsButtons = new Map();
         const categories = problemAuthoringCategories(problem);
-        const sections = new Map(problemAuthoringSections(problem).map(([id, label]) => [id, label]));
-        const select = id => {
-          if (id === 'code' || id === 'tests') { showSection(id); return; }
-          authoringCategory = categories.some(([key]) => key === id) ? id : 'basic';
-          showSection('details');
-        };
-        const addTab = (id, label, panel) => {
-          const tabIcons = { basic: 'book', project: 'folder', code: 'code', grading: 'check', tests: 'checkCircle', ai: 'user', advanced: 'settings' };
-          const button = action(label, () => select(id), 'authoring-category-tab', tabIcons[id]);
-          if (['project', 'grading', 'ai'].includes(id)) button.classList.add('authoring-tab-group-start');
+        const basicPanel = el('section', 'authoring-category');
+        basicPanel.dataset.category = 'basic'; groups.basic = basicPanel; host.append(basicPanel);
+        const settingsNav = el('nav', 'teacher-settings-nav');
+        settingsNav.setAttribute('role', 'tablist');
+        settingsNav.setAttribute('aria-label', '문제 설정 종류');
+        settingsContent.append(el('h2', '', '문제 설정'), settingsNav);
+        const icons = { details: 'book', project: 'folder', code: 'code', grading: 'check', tests: 'checkCircle', ai: 'user', advanced: 'settings' };
+        const addTab = (nav, panelMap, buttonMap, id, label, panel, select) => {
+          const button = action(label, () => select(id), 'authoring-category-tab', icons[id]);
           button.id = `authoring-tab-${id}`; panel.id = `authoring-category-${id}`;
           button.setAttribute('role', 'tab'); button.setAttribute('aria-controls', panel.id);
           panel.setAttribute('role', 'tabpanel'); panel.setAttribute('aria-labelledby', button.id);
-          buttons.set(id, button); panels.set(id, panel); workflowNav.append(button);
+          buttonMap.set(id, button); panelMap.set(id, panel); nav.append(button);
         };
-        for (const [id, label] of categories) {
-          const panel = el('section', 'authoring-category');
-          panel.dataset.category = id; groups[id] = panel; host.append(panel);
-          addTab(id, label, panel);
-          if (id === 'project' && sections.has('code')) addTab('code', sections.get('code'), codeHost);
-          if (id === 'grading' && sections.has('tests')) addTab('tests', sections.get('tests'), testHost);
+        for (const [id, label] of problemAuthoringSections(problem)) {
+          addTab(workflowNav, panels, buttons, id, label, { details: propertiesHost, code: codeHost, tests: testHost }[id], showSection);
         }
-        syncWorkflow = () => updateTabs(panels, buttons, authoringSection === 'details' ? authoringCategory : authoringSection);
-        bindTabKeys(workflowNav, buttons, { select });
+        const select = id => {
+          if (!settingsPanels.has(id)) return;
+          authoringCategory = id; dockMode = 'settings';
+          syncWorkflow(); syncDock();
+          for (const node of settingsContent.querySelectorAll?.('.source-required-controls') || []) node.refreshRequiredControls?.();
+          rememberAuthoring(w, problem);
+        };
+        for (const [id, label] of categories.filter(([id]) => id !== 'basic')) {
+          const panel = el('section', 'authoring-category');
+          panel.dataset.category = id; groups[id] = panel; settingsContent.append(panel);
+          addTab(settingsNav, settingsPanels, settingsButtons, id, label, panel, select);
+        }
+        syncWorkflow = () => {
+          updateTabs(panels, buttons, authoringSection);
+          basicPanel.hidden = authoringSection !== 'details';
+          const category = settingsPanels.has(authoringCategory) ? authoringCategory : settingsPanels.keys().next().value;
+          updateTabs(settingsPanels, settingsButtons, category);
+        };
+        bindTabKeys(workflowNav, buttons, { select: showSection });
+        bindTabKeys(settingsNav, settingsButtons, { select });
         groups.support = groups.basic; groups.notes = groups.ai;
         selectCategory = select;
         if (!categories.some(([id]) => id === authoringCategory)) authoringCategory = 'basic';
@@ -1684,7 +1733,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
             if (mode.value === 'assessment') problem.assessmentMode='assessment'; else { delete problem.assessmentMode; delete problem.requireIdentityConfirmation; }
             problem.gradingVersion=(problem.gradingVersion || 1)+1; changed(); render();
           });
-          const label=el('label',''); label.append(el('span','','정답 공개 방식 '),mode); modeCard.append(label);
+          const label=el('label',''); label.append(el('span','','정답 공개 방식 '),mode); modeCard.append(label, el('p', 'small-muted', problem.assessmentMode === 'assessment' ? '평가: 학생은 답안만 제출하고 교사가 공식 채점합니다.' : '학습: 학생이 정답 확인 버튼으로 직접 채점 결과를 확인합니다.'));
           if (problem.assessmentMode === 'assessment') {
             const identityLabel=el('label',''), identityCheck=el('input'); identityCheck.type='checkbox'; identityCheck.checked=problem.requireIdentityConfirmation===true;
             identityLabel.append(identityCheck,' 공식 성적 반영 전에 교사 본인 확인 필요 (선택)');
@@ -1890,7 +1939,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         const header = el('div','source-file-header'); header.append(identity,controls);
         row.append(header, permissions);
         sourceList.append(row); sourceRows.push([file, row]);
-        if (csharpProject && problem.externalIde.csharp?.projectType !== 'console') renderRequiredControls(row, problem, file, () => { changed(); workbench?.refreshDescription(); for (const node of testHost.querySelectorAll?.('.gui-scenario-host') || []) node.refreshGuiScenario?.(); });
+        if (csharpProject && problem.externalIde.csharp?.projectType !== 'console') renderRequiredControls(row, problem, file, () => { changed(); workbench?.refreshDescription(); for (const node of (testDockContent || testHost).querySelectorAll?.('.gui-scenario-host') || []) node.refreshGuiScenario?.(); });
       }
       filterSourceFiles();
       const stdin = labeled('표준 입력', '', true), output = el('pre', 'terminal', '[실행] 또는 [정답 확인]을 누르세요.');
@@ -1927,7 +1976,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         }
         paintReferenceState();
       };
-      workbench = createCodeWorkbench(monaco, codeHost, { problem, workspaceId: w.id, editable: true, shell: ide, fixedDescription: !!ide,
+      workbench = createCodeWorkbench(monaco, codeHost, { problem, workspaceId: w.id, editable: true, shell: ide, fixedDescription: false, hideDescription: !!ide,
         javaLsp, csharpLsp, libraries: (w.libraries || []).filter(lib => problem.libraryIds?.includes(lib.id)),
         nugetPackages: problem.nugetPackages || [], csharpTargetFramework: problem.externalIde?.csharp?.framework,
         showEditor: () => showSection('code'),
@@ -2052,10 +2101,6 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       const gradingHost = ide ? testHost : el('section', 'teacher-tests-studio embedded');
       if (!ide) host.append(gradingHost);
       const testsPane = el('div', 'teacher-form teacher-tests reference-tests');
-      const shortcuts = el('div', 'row-buttons phase3-test-shortcuts');
-      if (ide) {
-        shortcuts.append(action('배점·채점 설정 열기', () => selectCategory('grading'), 'button subtle compact', 'settings'), action(csharpProject && problem.externalIde.csharp?.projectType !== 'console' ? '파일·필수 컨트롤 설정' : '코드·프로젝트 설정', () => selectCategory('project'), 'button subtle compact', 'file'));
-      }
       const rememberReference = file => {
         const starter = problem.files.find(item => item.id === file.id);
         const same = !starter || file.content === starter.content;
@@ -2148,7 +2193,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         paintReferenceState();
         if (authoringSection === 'tests') referenceBench.editor.layout?.();
         syncProjectSelection();
-        gradingHost.append(testsSplit(gradingHost));
+        if (!ide) gradingHost.append(testsSplit(gradingHost));
       }
       if (external && !problem.files.length) {
         const setup = el('section', 'reference-studio reference-setup');
@@ -2179,7 +2224,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       refreshTestSummary();
       if (problem.deferredGrading) summary.append(el('p', 'warning-note', '추후 채점 모드: 학생에게 테스트를 배포하지 않습니다. 제출을 받은 뒤 테스트를 추가하고 현재 문제 기준으로 재채점하세요.'));
       else if (!allTests.length) summary.append(el('p', 'warning-note', '채점 테스트가 하나 이상 있어야 배포할 수 있습니다.'));
-      const modeLabel = el('label', 'teacher-test-mode'); modeLabel.append(el('span', '', '평가 운영 모드 '));
+      const modeLabel = el('label', 'teacher-test-mode'); modeLabel.append(el('span', '', '평가 운영 모드'));
       const assessmentMode = el('select');
       for (const [value, label] of [['learning', '학습 · 전체 공개'], ['assignment', '과제 · 공개/비공개 분리'], ['assessment', '평가 · 교사 공식 채점 전용']]) {
         const option = el('option', '', label); option.value = value; assessmentMode.append(option);
@@ -2192,6 +2237,18 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         problem.gradingVersion = (problem.gradingVersion || 1) + 1; changed(); render();
       });
       modeLabel.append(assessmentMode);
+      const modeDescriptions = {
+        learning: '수업 중 연습에 적합합니다. 공개된 테스트로 학생이 직접 정답을 확인할 수 있습니다.',
+        assignment: '과제에 적합합니다. 학생은 공개 테스트로 연습하고, 교사는 비공개 테스트를 포함한 전체 테스트로 공식 채점합니다.',
+        assessment: '시험에 적합합니다. 학생에게 채점 테스트와 AI 사용 설정을 배포하지 않고, 제출 후 교사가 공식 채점합니다.'
+      };
+      const modeExplanation = el('p', 'teacher-mode-description', modeDescriptions[assessmentMode.value] || modeDescriptions.learning);
+      const modeGuide = el('details', 'teacher-test-guide');
+      modeGuide.append(el('summary', '', '평가 운영 모드 비교'));
+      for (const [title, key] of [['학습', 'learning'], ['과제', 'assignment'], ['평가', 'assessment']]) {
+        const item = el('div', 'teacher-mode-guide-row');
+        item.append(el('strong', '', title), el('p', 'small-muted', modeDescriptions[key])); modeGuide.append(item);
+      }
       if (problem.assessmentMode === 'assessment') summary.append(el('p', 'warning-note', '학생에게 테스트와 AI 사용 설정을 배포하지 않습니다. 제출을 교사 원본으로 채점합니다. 추후 채점 체크는 해제하세요.'));
       else if (problem.assessmentMode === 'assignment') summary.append(el('p', 'small-muted', '공개 테스트 결과는 연습용이며 공식 점수는 교사가 전체 테스트로 재채점합니다.'));
       else if (allTests.some(test => test.officialOnly)) summary.append(el('p', 'warning-note', '비공개 테스트를 공개하려면 직접 공개 범위를 변경하거나 과제 모드를 선택하세요.'));
@@ -2228,18 +2285,11 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       const toolbar = el('div', 'test-toolbar');
       toolbar.append(addTests, expandAll);
       const testSettings = el('details', 'teacher-test-settings');
-      testSettings.open = problem.assessmentMode === 'assessment' || problem.deferredGrading === true;
+      testSettings.open = true;
       const modeText = { learning: '학습', assignment: '과제', assessment: '평가' }[problem.assessmentMode || 'learning'];
-      testSettings.append(el('summary', '', `평가 운영 설정 · ${modeText}${problem.deferredGrading ? ' · 추후 채점' : ''}`), modeLabel, ...(problem.assessmentMode === 'assessment' ? [identityOption] : []), deferLabel);
-      testsPane.append(el('h2', '', '채점 테스트'), ...(ide ? [shortcuts] : []), testSettings, summary, toolbar, tests);
-      if (ide?.registerEditorRightPane && referenceBench) {
-        const rightPane = el('div', 'editor-right-pane reference-tests-dock');
-        rightPane.append(testsPane);
-        gradingHost.append(rightPane);
-        const releasePane = ide.registerEditorRightPane(rightPane, testsPane, '채점 테스트');
-        const releaseSplit = releaseTestsSplit;
-        releaseTestsSplit = () => { releasePane(); releaseSplit(); };
-      } else gradingHost.append(testsPane);
+      testSettings.append(el('summary', '', `평가 운영 설정 · ${modeText}${problem.deferredGrading ? ' · 추후 채점' : ''}`), modeLabel, modeExplanation, modeGuide, ...(problem.assessmentMode === 'assessment' ? [identityOption] : []), deferLabel, el('p', 'small-muted', '추후 채점은 평가 운영 모드와 별도 설정입니다. 테스트를 배포하지 않고 코드만 수집할 때 사용하세요.'));
+      testsPane.append(el('h2', '', '채점 테스트'), el('p', 'small-muted teacher-tests-intro', '완성 코드로 테스트를 검증하고, 학생에게 제공할 채점 방식을 설정하세요.'), testSettings, el('h3', 'teacher-test-list-title', '테스트 목록'), summary, toolbar, tests);
+      if (ide) testDockContent.append(testsPane); else gradingHost.append(testsPane);
       if (!allTests.length) tests.append(el('p', 'empty-message muted test-empty', '아직 채점 테스트가 없습니다. 위의 버튼으로 테스트를 추가하세요.'));
       const canAddTest = () => { if ((problem.tests || []).length < 100) return true; toast('문제당 테스트는 100개까지 추가할 수 있습니다.', 'error'); return false; };
       addTests.append(action('콘솔 테스트 추가', () => {
