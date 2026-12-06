@@ -12,7 +12,7 @@ import { formDialog, SIX_DIGITS } from './shared/student-auth.mjs';
 export const GRADEBOOK_PAGES = Object.freeze(['dashboard', 'students', 'submissions', 'stats']);
 const PAGE_LABELS = { dashboard: '대시보드', students: '학생 관리', submissions: '제출 기록', stats: '통계' };
 const PAGE_ICONS = { dashboard: 'chart', students: 'user', submissions: 'file', stats: 'checkCircle' };
-const SIGNATURE = { signed: ['학생 서명 확인', 'success'], 'key-changed': ['다른 학습 파일에서 만든 제출', 'danger'], unsigned: ['서명 없음(이전 버전)', 'warn'] };
+const SIGNATURE = { signed: ['등록된 서명 키 일치', 'success'], 'key-changed': ['등록된 서명 키와 다름', 'warn'], unsigned: ['서명 없음(이전 버전 등)', 'warn'] };
 // Same wording as the CSV export (core/gradebook.cjs exportRows).
 const STATUS_LABEL = { verified: '검증 완료', unavailable: '검증 불가', 'pending-verification': '검증 대기' };
 const statusLabel = status => STATUS_LABEL[status] || status;
@@ -391,8 +391,8 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
         nameCell.append(tag);
       }
       if (student.publicKey) {
-        const tag = el('span', 'student-key-tag', student.identityConfirmation ? '본인 확인 완료' : '본인 확인 대기');
-        tag.title = '평가 모드는 교사가 본인과 현재 서명 키를 확인해야 공식 성적에 반영됩니다.';
+        const tag = el('span', 'student-key-tag', student.identityConfirmation ? '교사 본인 확인 완료' : '교사 본인 확인 없음');
+        tag.title = '교사가 본인 확인 옵션을 켠 평가에만 필수입니다. 키 일치는 작성자나 부정행위 여부를 증명하지 않습니다.';
         nameCell.append(tag);
       }
       if (student.keyHistory?.length) {

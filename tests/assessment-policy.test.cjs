@@ -60,3 +60,23 @@ test('모든 공개 경로가 교사 메모·완성 코드·비공개 테스트�
  for(const secret of ['HIDDEN_INPUT','HIDDEN_OUTPUT','TEACHER_SECRET','REFERENCE_SECRET']) assert.ok(!JSON.stringify(projected).includes(secret));
  assert.equal(original.tests.length,2);
 });
+
+test('기존 학습 공개 테스트와 교사 허용 AI는 유지하고 본인 확인은 교사 원본 선택으로만 적용한다',async()=>{
+ const {requiresIdentityConfirmation}=require('../core/assessment-policy.cjs');
+ const learning=fixture('learning');delete learning.lessons[0].problems[0].tests[1].officialOnly;
+ const old=await readDistribution((await createDistribution(learning)).buffer);
+ assert.equal(old.workspace.lessons[0].problems[0].tests.length,2);
+ assert.equal(old.workspace.lessons[0].problems[0].aiHelp,true);
+ assert.equal(old.workspace.lessons[0].problems[0].aiTutorGuidance,'지도');
+ assert.equal(requiresIdentityConfirmation(learning),false);
+ const assessment=fixture('assessment');assert.equal(requiresIdentityConfirmation(assessment),false);
+ assessment.lessons[0].problems[0].requireIdentityConfirmation=true;
+ const normalized=normalizeWorkspace(assessment);
+ assert.equal(requiresIdentityConfirmation(normalized),true);
+ const student=await readDistribution((await createDistribution(normalized)).buffer);
+ assert.equal(student.workspace.lessons[0].problems[0].requireIdentityConfirmation,undefined);
+ assert.equal(requiresIdentityConfirmation(student.workspace),false);
+ assert.equal(student.workspace.lessons[0].problems[0].tests.length,0);
+ normalized.lessons[0].problems[0].assessmentMode='assignment';
+ assert.equal(normalizeWorkspace(normalized).lessons[0].problems[0].requireIdentityConfirmation,undefined);
+});

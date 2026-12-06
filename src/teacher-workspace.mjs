@@ -1399,10 +1399,16 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           }
           mode.value=problem.assessmentMode || 'learning';
           mode.addEventListener('change', () => {
-            if (mode.value === 'assessment') problem.assessmentMode='assessment'; else delete problem.assessmentMode;
+            if (mode.value === 'assessment') problem.assessmentMode='assessment'; else { delete problem.assessmentMode; delete problem.requireIdentityConfirmation; }
             problem.gradingVersion=(problem.gradingVersion || 1)+1; changed(); render();
           });
           const label=el('label',''); label.append(el('span','','정답 공개 방식 '),mode); modeCard.append(label);
+          if (problem.assessmentMode === 'assessment') {
+            const identityLabel=el('label',''), identityCheck=el('input'); identityCheck.type='checkbox'; identityCheck.checked=problem.requireIdentityConfirmation===true;
+            identityLabel.append(identityCheck,' 공식 성적 반영 전에 교사 본인 확인 필요 (선택)');
+            identityCheck.addEventListener('change',()=>{if(identityCheck.checked)problem.requireIdentityConfirmation=true;else delete problem.requireIdentityConfirmation;changed();});
+            modeCard.append(identityLabel,el('p','small-muted','기본값은 사용 안 함입니다. 켜면 학생은 평소처럼 제출하고, 교사는 학생 관리에서 본인과 서명 키를 확인합니다. 서명은 코드 작성자를 증명하지 않습니다.'));
+          }
         }
         if (!theory) renderQuizEditor(testHost, problem, { changed, card: (title, hint, className) => cardIn(testHost, title, hint, className),
           check: async values => { await flushWorkspace(); return api.invoke('workspace:execute', { lessonId: lesson.id, problemId: problem.id, mode: 'check', values }); } });
@@ -1863,12 +1869,20 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       assessmentMode.addEventListener('change', () => {
         const value = assessmentMode.value;
         if (value === 'learning') delete problem.assessmentMode; else problem.assessmentMode = value;
+        if (value !== 'assessment') delete problem.requireIdentityConfirmation;
         problem.gradingVersion = (problem.gradingVersion || 1) + 1; changed(); render();
       });
       modeLabel.append(assessmentMode);
       if (problem.assessmentMode === 'assessment') summary.append(el('p', 'warning-note', '학생에게 테스트와 AI 사용 설정을 배포하지 않습니다. 제출을 교사 원본으로 채점합니다. 추후 채점 체크는 해제하세요.'));
       else if (problem.assessmentMode === 'assignment') summary.append(el('p', 'small-muted', '공개 테스트 결과는 연습용이며 공식 점수는 교사가 전체 테스트로 재채점합니다.'));
       else if (allTests.some(test => test.officialOnly)) summary.append(el('p', 'warning-note', '비공개 테스트를 공개하려면 직접 공개 범위를 변경하거나 과제 모드를 선택하세요.'));
+      const identityOption = el('div', '');
+      if (problem.assessmentMode === 'assessment') {
+        const identityLabel=el('label',''), identityCheck=el('input'); identityCheck.type='checkbox'; identityCheck.checked=problem.requireIdentityConfirmation===true;
+        identityLabel.append(identityCheck,' 공식 성적 반영 전에 교사 본인 확인 필요 (선택)');
+        identityCheck.addEventListener('change',()=>{if(identityCheck.checked)problem.requireIdentityConfirmation=true;else delete problem.requireIdentityConfirmation;changed();});
+        identityOption.append(identityLabel,el('p','small-muted','기본값은 사용 안 함입니다. 켜면 학생은 평소처럼 제출하고, 교사는 학생 관리에서 본인과 서명 키를 확인합니다. 서명은 코드 작성자를 증명하지 않습니다.'));
+      }
       const deferLabel = el('label', '');
       const deferCheck = el('input'); deferCheck.type = 'checkbox'; deferCheck.checked = problem.deferredGrading === true;
       deferLabel.append(deferCheck, ' 테스트 없이 학생에게 소스 코드 수집 후 나중에 채점');
@@ -1892,7 +1906,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       const toolbar = el('div', 'test-toolbar');
       toolbar.append(addTests, expandAll);
       testsPane.append(el('h2', '', '채점 테스트'), el('p', 'muted', '학생이 [정답 확인]으로 돌려 보고, 제출물의 공식 채점에도 쓰는 테스트입니다. 콘솔 테스트의 예상 출력은 완성 코드를 실행해 채울 수 있습니다.'),
-        modeLabel, deferLabel, summary, toolbar, tests);
+        modeLabel, ...(problem.assessmentMode === 'assessment' ? [identityOption] : []), deferLabel, summary, toolbar, tests);
       if (ide?.registerEditorRightPane && referenceBench) {
         const rightPane = el('div', 'editor-right-pane reference-tests-dock');
         rightPane.append(testsPane);

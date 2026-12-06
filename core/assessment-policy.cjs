@@ -2,6 +2,8 @@
 const { isQuiz, sealQuiz } = require('./quiz.cjs');
 const modeOf = problem => problem.assessmentMode || 'learning';
 const noLocalCheck = problem => !!problem.deferredGrading || modeOf(problem) === 'assessment';
+// Optional teacher policy; never inferred from student files or merely choosing assessment mode.
+const requiresIdentityConfirmation = workspace => !!workspace?.lessons.some(lesson => lesson.problems.some(problem => modeOf(problem) === 'assessment' && problem.requireIdentityConfirmation === true));
 function assessmentIssue(problem) {
   const mode = modeOf(problem), tests = problem.tests || [];
   if (mode === 'assessment' && problem.deferredGrading) return '평가 모드와 추후 채점 모드를 동시에 사용할 수 없습니다.';
@@ -24,6 +26,7 @@ function projectAssessment(problem) {
 function projectPublicProblem(problem) {
   problem.teacherNotes = '';
   delete problem.referenceCode;
+  delete problem.requireIdentityConfirmation;
   projectAssessment(problem);
   if (isQuiz(problem)) problem.quiz = sealQuiz(problem);
   return problem;
@@ -36,7 +39,7 @@ function assertPublicAssessment(problem) {
 }
 function assertPublicProblem(problem) {
   assertPublicAssessment(problem);
-  if (problem.teacherNotes || problem.referenceCode) throw new Error('교사 전용 정보가 포함된 학생 파일');
+  if (problem.teacherNotes || problem.referenceCode || problem.requireIdentityConfirmation) throw new Error('교사 전용 정보가 포함된 학생 파일');
   if (isQuiz(problem) && !problem.quiz?.sealed) throw new Error('정답이 그대로 들어 있는 학생 파일');
 }
-module.exports = { modeOf, noLocalCheck, assessmentIssue, projectAssessment, assertPublicAssessment, projectPublicProblem, assertPublicProblem };
+module.exports = { modeOf, noLocalCheck, requiresIdentityConfirmation, assessmentIssue, projectAssessment, assertPublicAssessment, projectPublicProblem, assertPublicProblem };

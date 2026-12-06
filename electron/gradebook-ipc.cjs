@@ -2,6 +2,7 @@
 const fs = require('node:fs/promises');
 const { Gradebook, verifySubmission, identity } = require('../core/gradebook.cjs');
 const { captureEnvironment } = require('../core/grading-environment.cjs');
+const { requiresIdentityConfirmation } = require('../core/assessment-policy.cjs');
 const { WorkspaceStore, openWorkspace, updateWorkspace } = require('../core/workspace-store.cjs');
 const { readSubmission } = require('../core/submission.cjs');
 const { LIMITS } = require('../core/package-engine.cjs');
@@ -156,8 +157,7 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
           let authority;
           try { authority = store.deployment(imported.manifest.metadata.distributionId, imported.manifest.metadata.distributionHash)?.workspace; }
           finally { store.close(); }
-          const requiresIdentityConfirmation = !!authority?.lessons.some(lesson => lesson.problems.some(problem => problem.assessmentMode === 'assessment'));
-          const added = withBook(filename, book => book.add(imported, workspaceId, { requiresIdentityConfirmation }));
+          const added = withBook(filename, book => book.add(imported, workspaceId, { requiresIdentityConfirmation: requiresIdentityConfirmation(authority) }));
           if (!added.duplicate) {
             queue = queue.catch(() => {}).then(() => verify(filename, added.id));
             try { const verified = await queue; added.verificationStatus = verified.status; }

@@ -5,6 +5,7 @@ const { sha } = require('./package-engine.cjs');
 const { sourceHash } = require('./java-engine.cjs');
 const { judge: judgeProblem, supportsGrading } = require('./runtime/judge.cjs');
 const { resolveSettings } = require('./workspace.cjs');
+const { requiresIdentityConfirmation } = require('./assessment-policy.cjs');
 const { isQuiz, problemFiles, gradeQuiz } = require('./quiz.cjs');
 const { scanSubmission } = require('./ai-guard.cjs');
 // Text aimed at an AI grader/reviewer, or hidden control characters, in what the student wrote (core/ai-guard.cjs).
@@ -257,10 +258,12 @@ class Gradebook {
     this.db.exec('BEGIN IMMEDIATE');
     try {
       this.db.prepare('INSERT INTO verifications VALUES(?, ?, ?, ?)').run(verification.id || randomUUID(), submissionId, JSON.stringify(verification), new Date().toISOString());
-      if (verification.requiresIdentityConfirmation && !submission.manifest.requiresIdentityConfirmation) {
-        this.db.prepare('UPDATE submissions SET manifest = ? WHERE id = ?').run(JSON.stringify({...submission.manifest,requiresIdentityConfirmation:true}),submissionId);
-      }
       if (verification.status === 'verified' && Number.isFinite(verification.score) && verification.score >= 0) {
+        // Only a successfully verified result adopts the selected teacher criteria.
+        // A failed regrade must not change the previous score's eligibility.
+        if (typeof verification.requiresIdentityConfirmation === 'boolean' && verification.requiresIdentityConfirmation !== !!submission.manifest.requiresIdentityConfirmation) {
+          this.db.prepare('UPDATE submissions SET manifest = ? WHERE id = ?').run(JSON.stringify({...submission.manifest,requiresIdentityConfirmation:verification.requiresIdentityConfirmation}),submissionId);
+        }
         this.db.prepare('UPDATE submissions SET score = ?, status = ? WHERE id = ?').run(verification.score, 'verified', submissionId);
       } else this.db.prepare('UPDATE submissions SET status = ? WHERE id = ?').run(verification.status, submissionId);
       this.db.exec('COMMIT');
@@ -283,7 +286,7 @@ async function verifySubmission(submission, authority, { toolchains = {}, signal
     distributionId: submission.manifest.metadata.distributionId, criteriaHash: authority ? sha(JSON.stringify(authority)) : null,
     runtime: { platform: process.platform, node: process.versions.node, jdk: toolchains.jdk || 'system', policy: currentCriteria ? 'teacher-current' : 'teacher-distribution', requiredToolchains: gradingToolchains }, problems: [] };
   if (!authority) return { ...verification, status: 'unavailable', score: null, error: '이 배포 버전의 교사 테스트가 없습니다.' };
-  verification.requiresIdentityConfirmation = authority.lessons.some(lesson=>lesson.problems.some(problem=>problem.assessmentMode==='assessment'));
+  verification.requiresIdentityConfirmation = requiresIdentityConfirmation(authority);
   const environmentCache=new Map();
   for (const lesson of authority.lessons) for (const problem of lesson.problems) {
     const policy = resolveSettings(authority, lesson, problem), files = [];

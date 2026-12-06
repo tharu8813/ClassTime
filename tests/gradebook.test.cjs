@@ -250,7 +250,10 @@ test('평가 모드에서는 정답 확인 이력 없이 시작 코드를 그대
   authority.lessons[0].problems[0].assessmentMode='assessment';
   imported.session.codes.f='starter';
   const result=await verifySubmission({...imported,id:'eval'},authority,{judge:async()=>({available:true,passed:true,score:20})});
-  assert.equal(result.score,20);assert.equal(result.requiresIdentityConfirmation,true);
+  assert.equal(result.score,20);assert.equal(result.requiresIdentityConfirmation,false);
+  authority.lessons[0].problems[0].requireIdentityConfirmation=true;
+  const strict=await verifySubmission({...imported,id:'eval-confirm'},authority,{judge:async()=>({available:true,passed:true,score:20})});
+  assert.equal(strict.score,20);assert.equal(strict.requiresIdentityConfirmation,true);
 });
 
 test('채점 도중 실행 환경 지문이 변경되면 점수를 확정하지 않는다',async()=>{
@@ -322,4 +325,23 @@ test('평가 배포의 환경 기록이 일부 누락되면 공식 점수를 확
   assert.equal(missing.status,'unavailable');assert.match(missing.problems[0].error,/기록이 누락/);
   const legacy=await verifySubmission({...imported,id:'legacy'},authority,{judge:async()=>({available:true,score:20,passed:true})});
   assert.equal(legacy.score,20);
+});
+
+test('기본 평가는 서명 일치만으로 성적 반영, 본인 확인은 교사 선택이며 실패한 재채점은 기존 자격 유지',async t=>{
+ const book=new Gradebook(':memory:');t.after(()=>book.close());
+ const {authority,imported}=fixture();authority.lessons[0].problems[0].assessmentMode='assessment';
+ const signed={...imported,signer:{id:'s',publicKey:'registered-key'}};
+ book.add(signed,authority.id);
+ const judge=async()=>({available:true,passed:true,score:20});
+ const submission={...signed,id:imported.manifest.id};
+ const initial=await verifySubmission(submission,authority,{judge});
+ book.recordVerification(submission.id,initial);assert.equal(book.records()[0].official,true);
+ authority.lessons[0].problems[0].requireIdentityConfirmation=true;
+ const failed=await verifySubmission(submission,authority,{judge:async()=>({available:false,error:'환경 오류'})});
+ book.recordVerification(submission.id,failed);assert.equal(book.records()[0].official,true);
+ const required=await verifySubmission(submission,authority,{judge});
+ book.recordVerification(submission.id,required);assert.equal(book.records()[0].identityPending,true);assert.equal(book.records()[0].official,false);
+ delete authority.lessons[0].problems[0].requireIdentityConfirmation;
+ const relaxed=await verifySubmission(submission,authority,{judge});
+ book.recordVerification(submission.id,relaxed);assert.equal(book.records()[0].official,true);
 });
