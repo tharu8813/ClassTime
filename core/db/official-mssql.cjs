@@ -16,9 +16,9 @@ function mssqlGradingConfig(env=process.env){
   return {server:'127.0.0.1,1433',user:'sa',password,integrated:false};
 }
 async function assertDedicatedMssqlServer(admin,publicClient,windowsClient){
-  for(const client of [publicClient,windowsClient]){
+  for(const [client,errors] of [[publicClient,[18456]],[windowsClient,[18456,18452]]]){
     const probe=await client.query('mssql',{database:'master',sql:'SELECT 1'});
-    if(probe?.ok||![18456,18452].includes(probe?.error?.number))
+    if(probe?.ok||!errors.includes(probe?.error?.number))
       throw Error('공용 sa 암호 또는 현재 Windows 계정의 SQL Server 인증이 거부되는지 확인하지 못했습니다. 전용 실습 서버 설정을 확인하세요.');
   }
   const catalog=await admin.query('mssql',{database:'master',sql:'SELECT name FROM sys.databases',maxRows:1000});
@@ -49,10 +49,10 @@ async function withMssqlLogin(admin,database,open,task,{makeUser=()=> 'ctdb_'+ra
   let created=false,dbUser=false;
   try{
     requireOk(await admin.execute('mssql',{database:'master',statements:[
-      'CREATE LOGIN '+ident+' WITH PASSWORD = '+quoteText('mssql',password)+', CHECK_POLICY = ON, CHECK_EXPIRATION = OFF, DEFAULT_DATABASE = '+quoteIdent('mssql',database),
-      'DENY VIEW ANY DATABASE TO '+ident
+      'CREATE LOGIN '+ident+' WITH PASSWORD = '+quoteText('mssql',password)+', CHECK_POLICY = ON, CHECK_EXPIRATION = OFF, DEFAULT_DATABASE = '+quoteIdent('mssql',database)
     ]}),'생성');
     created=true;
+    requireOk(await admin.execute('mssql',{database:'master',statements:['DENY VIEW ANY DATABASE TO '+ident]}),'서버 메타데이터 제한');
     requireOk(await admin.execute('mssql',{database,transaction:true,statements:[
       'CREATE USER '+ident+' FOR LOGIN '+ident+' WITH DEFAULT_SCHEMA = dbo',
       'GRANT SELECT, INSERT, UPDATE, DELETE ON SCHEMA::dbo TO '+ident

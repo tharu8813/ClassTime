@@ -185,3 +185,17 @@ test('Windows dedicated MySQL scope passes only temporary connection fields to n
     assert.deepEqual(run.stdout.trim().split(/\r?\n/),[dbConnection.database,dbConnection.user,'True','True']);
   }),{confirmLimitedExternal:async()=>true,withOfficialDatabase:async(_problem,task)=>task({officialScratch:true})});
 });
+
+test('Windows dedicated SQL Server approval permits only the limited runtime, never Job-only', {skip:process.platform!=='win32'},async t=>{
+  const toolchains=officialToolchains(t),problem={files:[{content:'CLASSTIME_DB_NAME CLASSTIME_DB_USER CLASSTIME_DB_PASSWORD'}]};
+  const dbConnection={database:'ct_grade_'+'a'.repeat(32),user:'ctdb_'+'b'.repeat(24),password:'Ct!9'+'c'.repeat(48)};
+  let approved=0;
+  await withOfficialGrading(()=>withExternalGrading({kind:'visualstudio',engine:'mssql',problem,toolchains},db=>{
+    assert.equal(db.engine,'mssql');
+    assertOfficialIsolation('lowintegrity');
+    assertOfficialDatabaseConnection(dbConnection,'lowintegrity');
+    assert.throws(()=>assertOfficialIsolation('job'),/공식 채점 보안 정책/);
+  }),{confirmLimitedExternal:async options=>{assert.equal(options.engine,'mssql');approved++;return true;},
+    withOfficialDatabase:async(_problem,task)=>task({engine:'mssql',officialScratch:true})});
+  assert.equal(approved,1);
+});

@@ -54,6 +54,7 @@ test('external console isolation uses AppContainer only without GUI or database 
   assert.equal(externalIsolation({}),'appcontainer');
   assert.equal(externalIsolation({engine:'mysql'}),'lowintegrity');
   assert.equal(externalIsolation({engine:'mssql'}),'job');
+  assert.equal(externalIsolation({engine:'mssql',dedicatedDb:true}),'lowintegrity');
   assert.equal(externalIsolation({gui:true}),'lowintegrity');
   assert.equal(externalIsolation({manual:true,visible:true}),'lowintegrity');
   assert.ok(MSBUILD_SECURITY_ARGS.includes('-p:BuildProjectReferences=false'));
