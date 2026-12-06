@@ -689,15 +689,22 @@ test('skill hover preview covers the ten registered skills and clamps to the vie
   const small=skillPreviewPosition({left:15,right:240,top:300,bottom:490},row,{width:230,height:250},{width:260,height:500});
   assert.ok(small.left>=8&&small.left+230<=252&&small.top>=8&&small.top+250<=492);
 });
-test('hover delay cancels before a preview is mounted',async()=>{
-  const {createSkillHoverPreview}=await import('../src/shared/clio-skill-preview.mjs');
-  const menu=new Element('div'),row=new Element('button');menu.append(row);
-  const preview=createSkillHoverPreview({menu,delay:0});
-  preview.show({id:'note'},row);preview.leave(row);
-  await new Promise(resolve=>setTimeout(resolve,10));
-  assert.equal(menu.children.length,1);
+test('preview flight and timeline preserve endpoints even across dropped frames',async()=>{
+  const {previewFlight,createPreviewTimeline}=await import('../src/shared/clio-skill-preview.mjs');
+  const a={x:10,y:20},b={x:120,y:60},c={x:50,y:95};
+  assert.deepEqual(previewFlight(a,b,0),a);
+  assert.deepEqual(previewFlight(a,b,1),b);
+  let starts=[];
+  const timeline=createPreviewTimeline([
+    {duration:100,draw:(p,from)=>{if(p===0)starts.push(from);return previewFlight(from,b,p);}},
+    {duration:100,draw:(p,from)=>{if(p===0)starts.push(from);return previewFlight(from,c,p);}}
+  ],a);
+  assert.deepEqual(timeline.tick(0).point,a);
+  assert.deepEqual(timeline.tick(500).point,b);
+  assert.deepEqual(timeline.tick(501).point,b);
+  assert.deepEqual(timeline.tick(601),{point:c,done:true});
+  assert.deepEqual(starts,[a,b]);
 });
-
 test('reduced-motion hover mounts an isolated example and removes it on leave',async t=>{
   const original={document:global.document,matchMedia:global.matchMedia};
   t.after(()=>{global.document=original.document;global.matchMedia=original.matchMedia;});
@@ -706,9 +713,8 @@ test('reduced-motion hover mounts an isolated example and removes it on leave',a
   global.document={body,createElement:tag=>new Element(tag),createElementNS:(_,tag)=>new Element(tag)};
   global.matchMedia=()=>({matches:true});
   const {createSkillHoverPreview}=await import('../src/shared/clio-skill-preview.mjs');
-  const preview=createSkillHoverPreview({menu,delay:0});
+  const preview=createSkillHoverPreview({menu});
   preview.show({id:'comment',token:'@주석'},row);
-  await new Promise(resolve=>setTimeout(resolve,15));
   const popup=find(body,n=>n.className==='clio-skill-preview');
   assert.ok(popup);
   assert.match(textOf(popup),/현재 값을 합계에 더합니다/);
