@@ -1,7 +1,7 @@
 'use strict';
 const cloudflare = require('./cloudflare.cjs');
 const cli = require('./cli.cjs');
-const { protectRequest } = require('./request-privacy.cjs');
+const { protectRequest, redactCredentials } = require('./request-privacy.cjs');
 const { modelCapabilities, withUsage } = require('./model-contract.cjs');
 const { validateToolCalls } = require('./tool-call-contract.cjs');
 const { encodeToolTranscript } = require('./tool-transcript.cjs');
@@ -192,7 +192,7 @@ function describeProviderError(provider, error) {
 function safeDiagnostic(value, secret) {
   let text = String(value || '');
   if (secret) text = text.split(String(secret)).join('[인증 정보 숨김]');
-  return text.replace(/Bearer\s+[^\s,;"']+/gi, 'Bearer [숨김]')
+  return redactCredentials(text).replace(/Bearer\s+[^\s,;"']+/gi, 'Bearer [숨김]')
     .replace(/(?:AIza[\w-]{20,}|(?:sk-|gsk_|xai-)[\w-]{12,})/g, '[인증 정보 숨김]')
     .replace(/([?&](?:key|api_key|token)=)[^&\s]+/gi, '$1[숨김]')
     .replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim().slice(0, 240);
@@ -205,7 +205,9 @@ function friendlyError(provider, error, secret) {
   const detail = safeDiagnostic(error?.error?.message || error?.message, secret);
   const tags = [status, code && code !== String(error?.status) ? code : ''].filter(Boolean).join(' · ');
   const message = `${friendly.message}${tags ? ` [${tags}]` : ''}${detail && !friendly.message.includes(detail) ? `\n원인: ${detail}` : ''}`;
-  return new Error(message);
+  const result = new Error(message);
+  if (typeof error?.code === 'string' && /^[A-Z0-9_]{1,64}$/.test(error.code) && safeDiagnostic(error.code, secret) === error.code) result.code = error.code;
+  return result;
 }
 
 function openaiClient(apiKey, provider, baseURL) {
@@ -405,47 +407,65 @@ async function complete({ provider, apiKey, accountId, model, effort = 'high', s
         if (choice?.delta?.refusal) refused = true;
         const delta = visibleText(choice?.delta?.content);
         if (delta) { buffer += delta; onText(buffer); }
-        if (choice?.delta?.tool_calls) toolCalls = mergeToolCalls(toolCalls, choice.delta.tool_calls);
+        if (choice?.delta?.tool_calls) toolCalls = mergeToolCalls(toolCalls, choice.delta.tool_calls, !!tools?.length);
         if (choice?.finish_reason) finish = choice.finish_reason;
       }
-      if (refused || finish === 'content_filter') return { text: '', json: null, model: modelName, refused: true, toolCalls: [] };
+      signal?.throwIfAborted();
+      if (refused || finish === 'content_filter') return withUsage({ text: '', json: null, model: modelName, refused: true, toolCalls: [] }, usage);
+      if (!finish) throw Object.assign(new Error('AI 응답이 중간에 끊겼습니다. 다시 시도하세요.'), { code: 'INCOMPLETE_RESPONSE' });
       if (finish === 'length' && (schema || toolCalls.length)) throw new Error('AI 응답이 너무 길어 중간에 끊겼습니다. 요청을 더 작게 나누어 보세요.');
-      toolCalls = toolCalls.filter(call => call?.name);
+      toolCalls = toolCalls.filter(Boolean);
       if (tools?.length && toolCalls.length) toolCalls = validateToolCalls(toolCalls, tools);
+      else toolCalls = toolCalls.filter(call => call.name);
+      if (finish === 'tool_calls' && !toolCalls.length) throw Object.assign(new Error('AI 도구 호출 결과가 비어 있습니다.'), { code: 'INVALID_TOOL_CALL' });
       if (!buffer.trim() && !toolCalls.length) throw Object.assign(new Error(`답변 본문 없이 스트림이 종료되었습니다 (종료 사유: ${finish || '없음'}).`), { code: 'EMPTY_RESPONSE' });
-      return withUsage({ text: buffer, json: schema && (buffer.trim() || !toolCalls.length) ? parseJson(buffer) : null, model: modelName, refused: false, toolCalls }, usage);
+      return withUsage({ text: buffer, json: schema && !toolCalls.length ? parseJson(buffer) : null, model: modelName, refused: false, toolCalls }, usage);
     }
     const response = await request(false);
+    signal?.throwIfAborted();
     const choice = response.choices?.[0];
-    if (choice?.message?.refusal || choice?.finish_reason === 'content_filter') return { text: '', json: null, model: response.model, refused: true, toolCalls: [] };
+    if (choice?.message?.refusal || choice?.finish_reason === 'content_filter') return withUsage({ text: '', json: null, model: response.model, refused: true, toolCalls: [] }, response.usage);
     const text = visibleText(choice?.message?.content);
     if (choice?.finish_reason === 'length' && (schema || choice?.message?.tool_calls?.length)) throw new Error('AI 응답이 너무 길어 중간에 끊겼습니다. 요청을 더 작게 나누어 보세요.');
-    let toolCalls = normalizeToolCalls(choice?.message?.tool_calls);
+    let toolCalls = normalizeToolCalls(choice?.message?.tool_calls, !!tools?.length);
     if (tools?.length && toolCalls.length) toolCalls = validateToolCalls(toolCalls, tools);
+    if (choice?.finish_reason === 'tool_calls' && !toolCalls.length) throw Object.assign(new Error('AI 도구 호출 결과가 비어 있습니다.'), { code: 'INVALID_TOOL_CALL' });
     if (!text.trim() && !toolCalls.length) throw Object.assign(new Error(`답변 본문 없이 종료되었습니다 (종료 사유: ${choice?.finish_reason || '없음'}).`), { code: 'EMPTY_RESPONSE' });
-    return withUsage({ text, json: schema && (text.trim() || !toolCalls.length) ? parseJson(text) : null, model: response.model || model, refused: false, toolCalls }, response.usage);
+    return withUsage({ text, json: schema && !toolCalls.length ? parseJson(text) : null, model: response.model || model, refused: false, toolCalls }, response.usage);
   } catch (error) {
     if (error?.classtime) throw error;
     throw friendlyError(provider, error, apiKey);
   }
 }
 
-function normalizeToolCalls(calls) {
-  if (!Array.isArray(calls)) return [];
+const invalidTool = () => Object.assign(new Error('AI 도구 호출 형식이 올바르지 않습니다.'), { classtime: true, code: 'INVALID_TOOL_CALL' });
+function normalizeToolCalls(calls, strict = false) {
+  if (calls == null) return [];
+  if (!Array.isArray(calls) || calls.length > 128) throw invalidTool();
+  if (strict && calls.some(call => !call || typeof call.function?.name !== 'string' || !call.function.name)) throw invalidTool();
   return calls.filter(call => typeof call?.function?.name === 'string' && call.function.name).map(call => ({
     id: call.id || '', name: call.function.name,
     arguments: typeof call.function.arguments === 'string' ? call.function.arguments : JSON.stringify(call.function.arguments ?? {})
   }));
 }
-function mergeToolCalls(current, deltas) {
-  const next = current.map(item => ({ ...item }));
+function mergeToolCalls(current, deltas, strict = false) {
+  if (!Array.isArray(deltas) || deltas.length > 128) throw invalidTool();
+  const next = current.map(item => item && ({ ...item }));
   for (const delta of deltas) {
+    if (!delta || typeof delta !== 'object') throw invalidTool();
+    if (strict && (!Number.isInteger(delta.index) || delta.index < 0 || delta.index >= 128)) throw invalidTool();
     const index = Number.isInteger(delta.index) && delta.index >= 0 && delta.index < 128 ? delta.index : next.length;
+    if (index >= 128) throw invalidTool();
     next[index] ||= { id: '', name: '', arguments: '' };
-    if (delta.id) next[index].id = delta.id;
-    if (delta.function?.name) next[index].name += delta.function.name;
-    if (typeof delta.function?.arguments === 'string') next[index].arguments += delta.function.arguments;
-    else if (delta.function?.arguments && !next[index].arguments) next[index].arguments = JSON.stringify(delta.function.arguments);
+    const item = next[index];
+    if (delta.id) {
+      if (strict && item.id && item.id !== delta.id) throw invalidTool();
+      item.id = delta.id;
+    }
+    if (delta.function?.name) item.name += delta.function.name;
+    if (typeof delta.function?.arguments === 'string') item.arguments += delta.function.arguments;
+    else if (delta.function?.arguments && !item.arguments) item.arguments = JSON.stringify(delta.function.arguments);
+    if (item.arguments.length > 1000000 || item.name.length > 64 || String(item.id).length > 256) throw invalidTool();
   }
   return next;
 }
