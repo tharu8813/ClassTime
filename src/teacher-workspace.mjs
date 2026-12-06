@@ -1626,7 +1626,10 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         const settingsNav = el('nav', 'teacher-settings-nav');
         settingsNav.setAttribute('role', 'tablist');
         settingsNav.setAttribute('aria-label', '문제 설정 종류');
-        settingsContent.append(el('h2', '', '문제 설정'), settingsNav);
+        const settingsHeader = el('header', 'teacher-settings-header');
+        settingsHeader.append(el('h2', '', '문제 설정'), settingsNav);
+        const settingsBody = el('div', 'teacher-settings-body');
+        settingsContent.append(settingsHeader, settingsBody);
         const icons = { details: 'book', project: 'folder', code: 'code', grading: 'check', tests: 'checkCircle', ai: 'user', advanced: 'settings' };
         const addTab = (nav, panelMap, buttonMap, id, label, panel, select) => {
           const button = action(label, () => select(id), 'authoring-category-tab', icons[id]);
@@ -1647,7 +1650,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         };
         for (const [id, label] of categories.filter(([id]) => id !== 'basic')) {
           const panel = el('section', 'authoring-category');
-          panel.dataset.category = id; groups[id] = panel; settingsContent.append(panel);
+          panel.dataset.category = id; groups[id] = panel; settingsBody.append(panel);
           addTab(settingsNav, settingsPanels, settingsButtons, id, label, panel, select);
         }
         syncWorkflow = () => {
@@ -1696,7 +1699,6 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       basics.append(difficultyField);
       const gradeCard = cardIn(groups.grading, '배점'); gradeCard.append(points.wrap);
       if (ide && !theory) gradeCard.append(action(quiz ? '정답 설정 열기' : '채점 테스트·완성 코드 열기', () => showSection('tests'), 'button primary compact', 'checkCircle'));
-      if (ide && !quiz) groups.project.append(action('시작 코드 편집', () => showSection('code'), 'button primary compact', 'code'));
       if (ide && !theory && quiz) testHost.append(el('p', 'small-muted phase3-test-guide', '정답과 평가 방식을 설정한 뒤 학생 화면에서 확인하세요.'));
       if (ide && !theory && quiz) testHost.append(action('배점·채점 설정', () => selectCategory('grading'), 'button subtle compact'));
       const describe = cardIn(groups.basic, '문제 설명', '학생 화면에 Markdown으로 표시됩니다. ## 제목, 목록, `코드`를 쓸 수 있습니다.');
