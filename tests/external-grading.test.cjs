@@ -494,3 +494,15 @@ test('protected teacher source survives missing and altered IDE snapshots', asyn
   const restored=gradingFiles({workspace,lesson,problem,sources:[],snapshot:{files:[{path:'src/Locked.java',content:'class Changed {}'}],missing:['src/Locked.java','src/Main.java']}});
   assert.deepEqual(restored,[{path:'src/Locked.java',content:'class Locked {}'}]);
 });
+
+test('JDK version mismatch is an environment failure before compilation', async t=>{
+  const root=temp(t,'ct-jdk-mismatch-');
+  write(root,'release','JAVA_VERSION="17.0.12"\n');
+  const workspace=workspaceWith({id:'p',title:'Java version',externalIde:{enabled:true,projectName:'VersionCheck',java:{compliance:21}},files:[{id:'f',path:'Main.java',content:'class Main { public static void main(String[] args) {} }',readOnly:false}],tests:[test1('t')]});
+  const lesson=workspace.lessons[0],problem=lesson.problems[0];
+  const result=await judgeExternal({workspace,lesson,problem,files:gradingFiles({workspace,lesson,problem,sources:problem.files,snapshot:null}),tests:problem.tests,settings:{language:'java'},tools:{jdkHome:root,javac:'not-executed',java:'not-executed'}});
+  assert.equal(result.infrastructure,true);
+  assert.equal(result.score,null);
+  assert.equal(result.runtime.javaCompliance,21);
+  assert.match(result.error,/JDK.*17.*Java 21/);
+});
