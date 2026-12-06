@@ -5,6 +5,7 @@ const { withOfficialGrading, isOfficialGrading, assertOfficialIsolation, assertO
 const { judgeExternal } = require('../core/external-ide/judge.cjs');
 const { judge } = require('../core/runtime/judge.cjs');
 const { runBinary } = require('../core/multi-runner.cjs');
+const { runBinary: sharedRunBinary } = require('../core/runtime/process-runner.cjs');
 const { guardTeacherIpc } = require('../electron/ipc-security.cjs');
 
 test('공식 채점은 병렬 연습 실행과 분리되며 비격리 및 약한 격리를 거부', async () => {
@@ -16,6 +17,8 @@ test('공식 채점은 병렬 연습 실행과 분리되며 비격리 및 약한
     for (const mode of ['job', 'lowintegrity', 'none']) assert.throws(() => assertOfficialIsolation(mode), /공식 채점 보안 정책/);
     assert.doesNotThrow(() => assertOfficialIsolation('appcontainer'));
     assert.throws(() => assertOfficialRuntime({}, 'java'), /AppContainer/);
+    assert.equal(runBinary, sharedRunBinary);
+    assert.throws(() => sharedRunBinary('must-not-start', [], '.'), /호스트 프로세스/);
     assert.throws(() => runBinary('must-not-start', [], '.'), /호스트 프로세스/);
     assert.throws(() => assertExternalAllowed(), /외부 IDE/);
     withSandboxHelper('trusted-helper', () => {

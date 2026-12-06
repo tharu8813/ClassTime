@@ -31,9 +31,14 @@ test('restarting from a different console delivers the old exit to its original 
   } });
   try {
     const start = handlers.get('run:start');
-    const first = await start({ sender: sender(firstEvents) }, { problemId: 'first', lessonId: 'l', source: 'reference', language: 'python' });
+    const firstSender = sender(firstEvents), secondSender = sender(secondEvents);
+    const first = await start({ sender: firstSender }, { problemId: 'first', lessonId: 'l', source: 'reference', language: 'python' });
     await ready;
-    const second = await start({ sender: sender(secondEvents) }, { problemId: 'second', lessonId: 'l' });
+    for (const channel of ['run:input', 'run:eof', 'run:stop']) {
+      assert.equal(await handlers.get(channel)({ sender: secondSender }, { runId: first.runId, text: 'foreign input' }), false);
+    }
+    assert.equal(runs.running, true);
+    const second = await start({ sender: secondSender }, { problemId: 'second', lessonId: 'l' });
     for (let i = 0; i < 200 && !secondEvents.some(e => e.type === 'exit'); i++) await new Promise(resolve => setTimeout(resolve, 10));
     assert.ok(firstEvents.some(e => e.runId === first.runId && e.type === 'exit'));
     assert.ok(secondEvents.some(e => e.runId === second.runId && e.type === 'exit'));
