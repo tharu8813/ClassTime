@@ -295,6 +295,7 @@ app.on('web-contents-created', (_event, contents) => {
 });
 const COLOR = /^#[0-9a-f]{6}$/i;
 ipcMain.handle('window:chrome', (event, payload) => {
+  try { require('./ipc-security.cjs').assertAppCaller(event,trustedAppPages); } catch { return false; }
   const win = BrowserWindow.fromWebContents(event.sender);
   if (!win || process.platform !== 'win32' || typeof win.setTitleBarOverlay !== 'function') return false;
   const color = COLOR.test(payload?.color) ? payload.color : '#181818', symbolColor = COLOR.test(payload?.symbolColor) ? payload.symbolColor : '#cccccc';
@@ -496,6 +497,7 @@ async function registerHandlers() {
 function configureOffline() {
   const sess = session.defaultSession;
   sess.setPermissionRequestHandler((_w, _p, callback) => callback(false));
+  sess.setPermissionCheckHandler(() => false);
   sess.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] }, (_details, callback) => callback({ cancel: true }));
 }
 // R6: "ClassTime Student.exe --install-runtime <pack.ctpack> [--allow-unverified]" for school IT admins.
@@ -552,9 +554,9 @@ app.whenReady().then(async () => {
   protocol.handle('classtime', request => {
     try {
       const url = new URL(request.url);
-      if (url.hostname !== 'app') return new Response('Not found', { status: 404 });
+      if (url.host !== 'app' || url.username || url.password) return new Response('Not found', { status: 404 });
       const resource = path.resolve(distRoot, decodeURIComponent(url.pathname.slice(1)));
-      if (!resource.startsWith(distRoot + path.sep)) return new Response('Forbidden', { status: 403 });
+      if (!resource.startsWith(distRoot + path.sep) || !require('./app-page.cjs').canServeAppResource(ROLE,distRoot,resource)) return new Response('Forbidden', { status: 403 });
       return net.fetch(pathToFileURL(resource).href);
     } catch { return new Response('Bad request', { status: 400 }); }
   });

@@ -46,11 +46,14 @@ function assertAppChannel(event, channel, pages) {
 }
 function guardTeacherIpc(ipc, role, trusted, pages = null) {
   return new Proxy(ipc, { get(target, key) {
-    if (key === 'handle') return (channel, handler) => target.handle(channel, (event, ...args) => {
+    if (key === 'handle' || key === 'handleOnce') return (channel, handler) => target[key](channel, (event, ...args) => {
       if (pages) assertAppChannel(event, channel, pages);
       if (teacherChannel(channel, role)) assertTeacherCaller(event, role, trusted);
       return handler(event, ...args);
     });
+    // Event-style/synchronous renderer IPC is not used by this application.
+    // Require an explicit guarded request handler instead of accidentally bypassing authorization.
+    if (['on','once','addListener','prependListener','prependOnceListener'].includes(key)) return () => { throw new Error('보호된 IPC 요청 핸들러를 사용하세요.'); };
     const value = Reflect.get(target, key);
     return typeof value === 'function' ? value.bind(target) : value;
   } });
