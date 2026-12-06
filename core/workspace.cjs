@@ -166,6 +166,7 @@ function normalizeWorkspace(raw) {
         check(Number.isFinite(p.points) && p.points > 0 && p.points <= 10000, '문제 배점 오류');
         check(p.learningObjectives === undefined || text(p.learningObjectives, 10000), '학습 목표 오류');
         check(p.difficulty === undefined || ['', 'beginner', 'intermediate', 'advanced'].includes(p.difficulty), '난이도 오류');
+        for (const key of ['allowStudentCreateFile', 'allowStudentCreateFolder']) check(p[key] === undefined || typeof p[key] === 'boolean', '학생 프로젝트 생성 권한 오류');
         const paths = new Set();
         const folderKeys = new Set();
         const projectFolders = list(p.projectFolders ?? [], 100, '프로젝트 폴더').map(folder => {
@@ -245,6 +246,8 @@ function normalizeWorkspace(raw) {
           }),
           ...(quiz ? { quiz } : {}),
           ...(projectFolders.length ? { projectFolders } : {}),
+          ...(!quiz && p.allowStudentCreateFile === true ? { allowStudentCreateFile: true } : {}),
+          ...(!quiz && p.allowStudentCreateFolder === true ? { allowStudentCreateFolder: true } : {}),
           files: list(quiz ? (p.files ?? []) : p.files, 100, '파일').map(f => {
             check(record(f) && validSourcePath(f.path), '잘못된 소스 상대 경로');
             const key = f.path.toLowerCase();

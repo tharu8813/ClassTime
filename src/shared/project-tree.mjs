@@ -197,7 +197,11 @@ export function createProjectTree(host, { title, language, files, folders, onFil
       details.append(summary); const body = el('div', 'project-folder-children'); details.append(body); containers.set(dir.path, body);
       mover?.source(summary, { kind: 'folder', path: dir.path });
       mover?.destination(summary, dir.path, () => { details.open = true; });
-      visit(dir, body, [...lineage, details]);
+      if (!dir.entries.length) {
+        const emptyFolder = el('div', 'project-empty-folder');
+        emptyFolder.append(projectChevronSlot(), el('span', 'small-muted', '비어있는 폴더'));
+        body.append(emptyFolder);
+      } else visit(dir, body, [...lineage, details]);
       continue;
       }
       const item = entry.item;

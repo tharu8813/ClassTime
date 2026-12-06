@@ -2,7 +2,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { createWorkspace, normalizeWorkspace } = require('../core/workspace.cjs');
-const { newSession, changeSourceFile, sources, reopenProblem } = require('../core/learning.cjs');
+const { newSession, changeSourceFile, createStudentItem, updateCodes, updateSession, sources, reopenProblem } = require('../core/learning.cjs');
 const { createSubmission, readSubmission } = require('../core/submission.cjs');
 function setup() {
   const w = createWorkspace('파일 권한');
@@ -34,4 +34,65 @@ test('제출 파일에 삭제와 이름 변경이 보존된다', async () => {
   changeSourceFile(s, 'p', 'c', 'rename', 'Other.java');
   const loaded = (await readSubmission((await createSubmission(s)).buffer)).session;
   assert.deepEqual(sources(loaded, loaded.workspace.lessons[0].problems[0]).map(f => f.path), ['Main.java', 'Other.java']);
+});
+
+test('학생 파일과 폴더 생성 권한은 독립적이며 원본 배포를 수정하지 않는다', () => {
+  const s = setup(), p = s.workspace.lessons[0].problems[0];
+  assert.throws(() => createStudentItem(s, 'p', 'create-file', '', 'New.java'), /허용/);
+  assert.throws(() => createStudentItem(s, 'p', 'create-folder', '', 'model'), /허용/);
+  p.allowStudentCreateFolder = true;
+  createStudentItem(s, 'p', 'create-folder', '', 'model');
+  assert.throws(() => createStudentItem(s, 'p', 'create-file', 'model', 'Member.java'), /허용/);
+  p.allowStudentCreateFile = true;
+  assert.throws(() => createStudentItem(s, 'p', 'create-file', '', 'main.java'), /충돌/);
+  assert.throws(() => createStudentItem(s, 'p', 'create-file', 'missing', 'Foo.java'), /상위 폴더/);
+  assert.throws(() => createStudentItem(s, 'p', 'create-folder', '', '../escape'));
+  createStudentItem(s, 'p', 'create-file', 'model', 'Member.java', 'package model; class Member {}');
+  const added = sources(s,p).find(f => f.path === 'model/Member.java');
+  assert.equal(p.files.length, 3);
+  updateCodes(s, { [added.id]: 'package model; public class Member {}' });
+  assert.equal(sources(s,p).find(f => f.id === added.id).content, 'package model; public class Member {}');
+  changeSourceFile(s, 'p', added.id, 'rename', 'Person.java');
+  assert.ok(sources(s,p).some(f => f.path === 'model/Person.java'));
+  reopenProblem(s, 'p', true);
+  assert.equal(s.studentProject.p, undefined);
+  assert.equal(s.codes[added.id], undefined);
+});
+test('학생 추가 파일의 제출과 복원은 교사 권한을 검증한다', async () => {
+  const { restoreSubmission } = require('../core/submission.cjs');
+  const s = setup(), p = s.workspace.lessons[0].problems[0];
+  p.allowStudentCreateFolder = p.allowStudentCreateFile = true;
+  createStudentItem(s, 'p', 'create-folder', '', 'model');
+  createStudentItem(s, 'p', 'create-file', 'model', 'Member.java', 'package model; class Member {}');
+  const file = sources(s,p).find(f => f.path === 'model/Member.java');
+  const loaded = (await readSubmission((await createSubmission(s)).buffer)).session;
+  assert.equal(loaded.codes[file.id], 'package model; class Member {}');
+  assert.deepEqual(loaded.studentProject.p.folders, ['model']);
+  const existing = newSession(s.profile, s.workspace, s.distribution);
+  const restored = restoreSubmission(existing, loaded);
+  assert.equal(sources(restored, restored.workspace.lessons[0].problems[0]).find(f => f.id === file.id).content, s.codes[file.id]);
+  const incoming = structuredClone(s.workspace);
+  delete incoming.lessons[0].problems[0].allowStudentCreateFile;
+  const migrated = updateSession(s, incoming, s.distribution);
+  assert.ok(migrated.archived.some(item => item.file?.id === file.id && item.code === s.codes[file.id]));
+});
+
+test('공식 채점은 학생 추가 파일을 포함하되 교사 원본의 생성 권한을 우선한다', async () => {
+  const { verifySubmission } = require('../core/gradebook.cjs');
+  const s = setup(), p = s.workspace.lessons[0].problems[0];
+  p.allowStudentCreateFile = true;
+  createStudentItem(s, 'p', 'create-file', '', 'Member.java', 'class Member {}');
+  const imported = await readSubmission((await createSubmission(s)).buffer);
+  const authority = structuredClone(s.workspace);
+  let ran = false;
+  const result = await verifySubmission({ ...imported, id: 'student-added' }, authority, { judge: async ({files}) => {
+    ran = true;
+    assert.ok(files.some(f => f.path === 'Member.java' && f.content === 'class Member {}'));
+    return { available: true, passed: true, score: 10 };
+  } });
+  assert.equal(ran, true);
+  assert.equal(result.problems[0].score, 10);
+  delete authority.lessons[0].problems[0].allowStudentCreateFile;
+  const rejected = await verifySubmission({ ...imported, id: 'student-added-denied' }, authority, { judge: async () => assert.fail('허용되지 않은 파일을 실행해서는 안 됩니다.') });
+  assert.match(rejected.problems[0].error, /허용/);
 });
