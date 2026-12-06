@@ -3,6 +3,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { readZip } = require('../db/xlsx.cjs');
+const { writeAtomic } = require('../atomic-file.cjs');
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 const VERSION = /^\d+(?:\.\d+){1,3}(?:-[A-Za-z0-9.-]+)?$/;
@@ -43,10 +44,15 @@ function lockedPackages(lockText, framework, declared) {
   return result.sort((a, b) => a.id.localeCompare(b.id));
 }
 
+function offlineCache(env = process.env) {
+  const home = env.LOCALAPPDATA || env.USERPROFILE || env.HOME;
+  return home ? path.join(home, 'ClassTime', 'NuGetOffline') : null;
+}
+
 async function archiveFor(entry, { packageRoots = [], env = process.env } = {}) {
   const id = entry.id.toLowerCase(), version = entry.resolved.toLowerCase();
   const home = env.USERPROFILE || env.HOME;
-  const roots = [...packageRoots, ...(env.NUGET_PACKAGES ? [env.NUGET_PACKAGES] : []), ...(home ? [path.join(home, '.nuget', 'packages')] : [])];
+  const roots = [...packageRoots, ...(offlineCache(env) ? [offlineCache(env)] : []), ...(env.NUGET_PACKAGES ? [env.NUGET_PACKAGES] : []), ...(home ? [path.join(home, '.nuget', 'packages')] : [])];
   for (const root of roots) {
     for (const candidate of [path.join(root, id, version, id + '.' + version + '.nupkg'), path.join(root, entry.id + '.' + entry.resolved, entry.id + '.' + entry.resolved + '.nupkg')]) {
       try {
@@ -108,4 +114,33 @@ async function resolveLockedNuget({ lockText, framework, declared, packageRoots,
   return { libraries: [...libraries.values()], dependencies };
 }
 
-module.exports = { lockedPackages, managedLibraries, resolveLockedNuget };
+// Explicitly selected folders only. No recursive traversal, download or restore scripts.
+async function prepareOfflineCache({ lockText, framework, declared, sourceRoot, env = process.env }) {
+  const entries = lockedPackages(lockText, framework, declared);
+  const root = offlineCache(env);
+  if (!root) fail('사용자 캐시 경로를 확인할 수 없습니다.');
+  // Validate the complete dependency graph before writing any new archive.
+  const verified = [];
+  let total = 0, expanded = 0;
+  const dllHashes = new Map();
+  for (const entry of entries) {
+    const bytes = await archiveFor(entry, { packageRoots: sourceRoot ? [sourceRoot] : [], env });
+    total += bytes.length;
+    if (total > 100_000_000) fail('전체 패키지 크기 제한 초과');
+    for (const dll of managedLibraries(bytes, framework, entry.id)) {
+      expanded += dll.bytes.length;
+      if (expanded > 150_000_000) fail('전체 DLL 크기 제한 초과');
+      const key = dll.name.toLowerCase(), hash = sha('sha256', dll.bytes, 'hex');
+      if (dllHashes.has(key) && dllHashes.get(key) !== hash) fail('동일 DLL 이름에 다른 내용이 있습니다: ' + dll.name);
+      dllHashes.set(key, hash);
+    }
+    verified.push({ entry, bytes });
+  }
+  for (const { entry, bytes } of verified) {
+    const id = entry.id.toLowerCase(), version = entry.resolved.toLowerCase();
+    await writeAtomic(path.join(root, id, version, id + '.' + version + '.nupkg'), bytes);
+  }
+  return { packages: verified.map(({ entry }) => ({ id: entry.id, version: entry.resolved })), bytes: total };
+}
+
+module.exports = { lockedPackages, managedLibraries, resolveLockedNuget, prepareOfflineCache, offlineCache };
