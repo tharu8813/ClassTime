@@ -6,6 +6,8 @@ class Element extends EventTarget {
   append(...nodes) { for (const node of nodes) { node.parentElement = this; this.children.push(node); } }
   replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
   setAttribute(key, value) { this.attributes[key] = value; }
+  removeAttribute(key) { delete this.attributes[key]; }
+  get validity() { return { valid: this.type !== 'number' || (this.value !== '' && Number.isInteger(Number(this.value)) && Number(this.value) >= Number(this.min) && Number(this.value) <= Number(this.max)) }; }
   focus() { this.focused = true; }
   remove() { this.isConnected = false; if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(node => node !== this); }
   showModal() { this.open = true; }
@@ -158,4 +160,47 @@ test('설정 검색은 한글·영문 복수 키워드와 빈 입력을 처리�
   assert.equal(matchesSettingsSearch('appearance', 'font 모션'), true);
   assert.equal(matchesSettingsSearch('shortcuts', '오프라인'), false);
   assert.equal(matchesSettingsSearch('general', ''), true);
+});
+
+test('첫 실행 마법사는 오프라인·미설치 환경에서 설치를 강제하지 않고 개인 설정을 저장한다', async t => {
+  const previous = { window: global.window, document: global.document, localStorage: global.localStorage, classtimeSettingsScope: global.classtimeSettingsScope };
+  t.after(() => Object.assign(global, previous));
+  const store = new Map(), calls = [];
+  const body = new Element('body');
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag), body, documentElement: new Element('html'), activeElement: null, getElementById: () => body };
+  global.window = new EventTarget();
+  global.window.classTime = { invoke: async (channel, payload) => {
+    calls.push({ channel, payload });
+    if (channel === 'settings:wizard-needed') return true;
+    if (channel === 'toolchain:overview') return { languages: [{ label: 'Java', active: null, busy: false }, { label: 'Python', active: null, busy: false }] };
+    if (channel === 'settings:wizard-complete') return true;
+    throw new Error(channel);
+  } };
+  global.localStorage = { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) };
+  global.classtimeSettingsScope = 'teacher';
+  const { showFirstRunWizard, openStartupWizard } = await import('../src/shared/startup-wizard.mjs');
+  const { readIdeSettings } = await import('../src/shared/ide-settings.mjs');
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  const click = async (dialog, label) => { dialog.find(node => node.tag === 'button' && node.textContent === label).dispatchEvent(new Event('click')); await tick(); };
+  const completed = showFirstRunWizard('teacher'); await tick();
+  let dialog = body.find(node => node.tag === 'dialog');
+  await click(dialog, '다음');
+  const field = dialog.find(node => node.tag === 'label' && node.children.some(child => child.textContent === '화면 글자 크기'));
+  field.children[1].value = 'large'; field.children[1].dispatchEvent(new Event('change'));
+  await click(dialog, '다음');
+  assert.ok(dialog.find(node => node.textContent === '현재 사용 가능한 환경: 0/2'));
+  assert.ok(dialog.find(node => node.textContent === 'Java: 준비 필요'));
+  assert.ok(dialog.find(node => node.textContent.includes('.ctpack')));
+  await click(dialog, '다음');
+  assert.ok(dialog.find(node => node.textContent.includes('새 워크스페이스')));
+  await click(dialog, '설정 저장 및 시작'); await completed;
+  assert.equal(readIdeSettings().uiTextSize, 'large');
+  assert.equal(calls.filter(call => call.channel === 'settings:wizard-complete').length, 1);
+  assert.equal(calls.some(call => call.channel === 'toolchain:install'), false);
+  const existing = openStartupWizard('student'); dialog = body.find(node => node.tag === 'dialog');
+  await click(dialog, '다음');
+  const saved = dialog.find(node => node.tag === 'label' && node.children.some(child => child.textContent === '화면 글자 크기'));
+  assert.equal(saved.children[1].value, 'large');
+  await click(dialog, '닫기'); await existing;
+  assert.equal(readIdeSettings().uiTextSize, 'large');
 });
