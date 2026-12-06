@@ -222,6 +222,9 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
         const list = path.join(dir, 'classtime-sources.txt');
         await fs.writeFile(list, sources.map(file => `"${path.join(dir, ...file.path.split('/')).replace(/\\/g, '/')}"`).join('\n'), 'utf8');
         const compliance = problem.externalIde?.java?.compliance ?? EXTERNAL_IDE_DEFAULTS.java.compliance;
+        environment.javaCompliance = compliance;
+        const major = Number(/^(?:1\.)?(\d+)/.exec(environment.javaVersion)?.[1] || 0);
+        if (major && (major < 9 || compliance > major)) return await dependencyFailure(`설치된 JDK ${environment.javaVersion}은(는) 지정된 Java ${compliance} 소스 호환 수준의 --release 빌드를 지원하지 않습니다. 호환되는 JDK를 준비하세요.`);
         const built = await runBinary(javac, ['-J-Xmx384m', '-encoding', 'UTF-8', '-proc:none', '--release', String(compliance), '-d', out,
           ...(libraries.length ? ['-cp', libraries.join(path.delimiter)] : []), `@${list}`], dir, '', BUILD_LIMIT, signal);
         if (built.exitCode !== 0 || built.error || built.timedOut || built.canceled) compilation = built;
@@ -301,6 +304,9 @@ async function judgeExternal({ workspace, lesson, problem, files, tests, setting
         }
         const built = await runBinary(msbuild, [csproj, '-nologo', '-v:minimal', '-nr:false', '-p:Configuration=Debug', '-p:Platform=AnyCPU',
           `-p:OutDir=${out}${path.sep}`, '-p:UseSharedCompilation=false', '-p:GenerateDocumentationFile=false'], dir, '', BUILD_LIMIT, signal);
+        if (!built.canceled && !built.timedOut && /\berror\s+MSB3644\s*:/i.test([built.stdout,built.stderr].filter(Boolean).join('\n'))) {
+          return await dependencyFailure(`.NET Framework ${clean.targetFramework} 대상 팩이 없습니다. Visual Studio Installer에서 해당 대상 팩을 설치한 뒤 다시 시도하세요.`);
+        }
         const exe = path.join(out, `${clean.assemblyName}.exe`);
         if (built.exitCode !== 0 || built.error || built.timedOut || built.canceled || !fsSync.existsSync(exe)) {
           compilation = { ...built, exitCode: built.exitCode || 1, stdout: '', stderr: [built.stdout, built.stderr].filter(Boolean).join('\n').trim() || '빌드한 실행 파일이 없습니다.' };
