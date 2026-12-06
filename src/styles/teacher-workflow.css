@@ -57,7 +57,7 @@
 
 /* Compact teacher explorer: preserve the title, not redundant readiness text. */
 .workspace-lesson-head h3 { white-space: normal; overflow-wrap: anywhere; overflow: visible; line-height: 1.35; }
-.workspace-problem .nav-task-title { flex: 1 1 0; min-width: 0; white-space: normal; overflow-wrap: anywhere; text-align: start; line-height: 1.35; }
+.nav-task.workspace-problem .nav-task-title { flex: 1 1 0; min-width: 0; white-space: normal; overflow-wrap: anywhere; text-align: start; line-height: 1.35; }
 .workspace-problem .phase3-problem-warning[hidden] { display: none; }
 .workspace-problem .phase3-problem-warning { flex: none; }
 /* Actions are outside the ARIA tablist; wrap only when space is insufficient. */
@@ -65,10 +65,10 @@
 .teacher-authoring-bar .phase3-authoring-workflow { flex: 1 1 500px; min-width: 0; padding: 0; border: 0; background: transparent; }
 .teacher-authoring-bar .workspace-problem-actions { margin: 0 0 0 auto; flex-wrap: wrap; justify-content: flex-end; }
 .phase3-authoring-workflow .authoring-category-tab { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; padding-inline: 8px; }
-.phase3-authoring-workflow .authoring-category-tab .ui-icon { width: 14px; height: 14px; flex: none; }
+.phase3-authoring-workflow .authoring-category-tab .ui-icon { width: 14px; height: 14px; flex: none; order: -1; }
 .phase3-authoring-workflow .authoring-tab-group-start { margin-inline-start: 4px; }
 /* Assessment details are accessible without pushing the test cards down. */
-.reference-tests .teacher-test-settings, .reference-tests .teacher-test-guide { display: grid; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 10px; }
+.reference-tests .teacher-test-settings, .reference-tests .teacher-test-guide { display: block; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 10px; }
 .reference-tests .teacher-test-settings > summary, .reference-tests .teacher-test-guide > summary { cursor: pointer; font-weight: 600; }
 .reference-tests .teacher-test-settings[open] > :not(summary), .reference-tests .teacher-test-guide[open] > :not(summary) { margin-top: 8px; }
 .reference-tests .teacher-test-mode { display: grid; gap: 5px; }
