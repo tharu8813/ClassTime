@@ -43,6 +43,11 @@
   display: flex; flex-direction: column;
 }
 .ide-menu-list[hidden] { display: none; }
+.ide-menu-list.ide-menu-submenu { position: fixed; top: 0; left: 0; z-index: 61; max-height: calc(100vh - 8px); animation: none; }
+.ide-menu-item[aria-expanded='true']:not(:disabled) { background: var(--bg-active); color: var(--text-strong); }
+.ide-menu-item .ide-menu-chevron { order: 2; margin-inline-start: auto; flex: none; width: 14px; height: 14px; color: var(--text-dim); }
+.ide-menu-item[aria-haspopup='menu'] .ide-menu-label { margin-inline-end: auto; }
+
 .ide-menu-item {
   display: flex; align-items: center; justify-content: space-between; gap: 24px;
   background: transparent; border: 0; border-radius: var(--menu-item-radius);
