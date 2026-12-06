@@ -166,6 +166,25 @@ test('real DB session isolation: independent data, simultaneous reset and normal
         assert.equal(await a.verify(), true);
       });
       assert.equal(await databaseExists(client, engine, firstName), false);
+      // Simulate loss of the final cleanup operation without crashing or touching unrelated DBs.
+      const fs = require('node:fs/promises'), os = require('node:os'), path = require('node:path');
+      const { createSessionJournal } = require('../core/db/session-journal.cjs');
+      const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-db-real-recovery-'));
+      sub.after(() => fs.rm(folder, {recursive:true,force:true}));
+      const journal = createSessionJournal(folder, {probe:()=> 'stopped'});
+      const interrupted = { ...client, execute: (kind, request) => request.statements.some(sql=>/DROP DATABASE/i.test(sql)) ? Promise.resolve({ok:false}) : client.execute(kind,request) };
+      let leftover;
+      await withSessionDatabase(interrupted, def, async session=>{
+        leftover=session.name;
+        assert.equal((await session.reset()).ok,true);
+      },{journal});
+      assert.equal(await databaseExists(client,engine,leftover),true);
+      assert.equal((await journal.list())[0].verifiable,true);
+      assert.equal((await recoverSessionDatabase(client,journal,leftover,async()=>false)).status,'canceled');
+      assert.equal(await databaseExists(client,engine,leftover),true);
+      assert.equal((await recoverSessionDatabase(client,journal,leftover,async()=>true)).status,'cleaned');
+      assert.equal(await databaseExists(client,engine,leftover),false);
+      assert.deepEqual(await journal.list(),[]);
     });
   }
 });
