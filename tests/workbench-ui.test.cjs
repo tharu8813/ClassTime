@@ -1077,3 +1077,16 @@ test('live relation waits for the second highlight and draws a partial curve bef
   second();first();batch.cancel();
   assert.equal(overlay(),undefined);
 });
+
+test('relation annotations with a minimal editor adapter do not require screen geometry',async t=>{
+  dom(t);
+  const {showTutorSelection}=await import('../src/shared/tutor-selection.mjs');
+  const at=column=>({lineNumber:1,column}),disposable={dispose(){}};
+  const model={getOffsetAt:p=>p.column-1,getPositionAt:n=>at(n+1),onDidChangeContent:()=>disposable};
+  const editor={getModel:()=>model,createDecorationsCollection:()=>({set(){},clear(){}}),onDidScrollChange:()=>disposable,onDidLayoutChange:()=>disposable};
+  const monaco={Range:{fromPositions:()=>({})},editor:{}};
+  const select=(start,end,order)=>showTutorSelection(editor,monaco,model,{getStartPosition:()=>at(start),getEndPosition:()=>at(end)},null,null,'',undefined,undefined,{restore:true,kind:'relation',groupId:'minimal',order});
+  const first=select(2,4,0),second=select(7,10,1);
+  assert.equal(document.body.children.some(node=>node.attributes.class==='clio-relation-lines'),false);
+  second();first();
+});

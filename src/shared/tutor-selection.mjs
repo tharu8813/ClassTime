@@ -17,13 +17,17 @@ function trackTutorSelection(editor, monaco, entry) {
   state.entries.add(entry);
   function relationGeometry() {
     const model=typeof editor.getModel==='function'?editor.getModel():entry.model;
-    const box=editor.getDomNode()?.getBoundingClientRect();
-    if(!model||!box||!box.width||!box.height)return {box:null,edges:[]};
+    if(!model)return {box:null,edges:[]};
     const groups=new Map();
     for(const item of state.entries){
       if(item.model!==model||!item.groupId||item.kind!=='relation'||!item.span())continue;
       const list=groups.get(item.groupId)||[];list.push(item);groups.set(item.groupId,list);
     }
+    // Ordinary highlights and lightweight editor adapters have no relation
+    // overlay to lay out. Do not require geometry APIs in those cases.
+    if(![...groups.values()].some(list=>list.length>=2))return {box:null,edges:[]};
+    const box=editor.getDomNode?.()?.getBoundingClientRect?.();
+    if(!box||!box.width||!box.height||typeof editor.getScrolledVisiblePosition!=='function')return {box:null,edges:[]};
     const point=item=>{
       const first=model.getPositionAt(item.range().start),last=model.getPositionAt(item.span().end);
       const end=first.lineNumber===last.lineNumber?last:{lineNumber:first.lineNumber,column:model.getLineMaxColumn?.(first.lineNumber)||first.column};
