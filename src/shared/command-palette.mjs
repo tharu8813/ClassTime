@@ -1,4 +1,4 @@
-import { el, showError } from './dom.mjs';
+import { el, showError, iconButton, restorePopupFocus } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 
 // Commands may depend on live workspace state, not only the state when menus were built.
@@ -60,7 +60,8 @@ export function createCommandPalette() {
   input.setAttribute('aria-autocomplete', 'list');
   input.setAttribute('aria-controls', optionsId);
   input.setAttribute('aria-expanded', 'false');
-  search.append(svgIcon('search'), input);
+  const closeButton = iconButton('close', '명령 팔레트 닫기', close, 'button subtle compact ide-palette-close');
+  search.append(svgIcon('search'), input, closeButton);
   const filters = el('div', 'ide-palette-filters');
   filters.setAttribute('role', 'group');
   filters.setAttribute('aria-label', '검색 범위');
@@ -103,7 +104,8 @@ export function createCommandPalette() {
     return { prefix, query: value.slice(prefix.length).trim() };
   }
 
-  function render() {
+  function render(preserveSelection = false) {
+    const selectedId = preserveSelection && matches[active] ? commandId(matches[active]) : null;
     const { prefix, query } = parseQuery();
     const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
     const placeholders = { '>': '명령 이름 또는 단축키 검색', '@': '파일 이름 또는 경로 검색', '~': '최근 실행 검색' };
@@ -127,7 +129,9 @@ export function createCommandPalette() {
       });
     matches = results.slice(0, 50).map(entry => entry.command);
     count.textContent = results.length > matches.length ? `${results.length}개 중 ${matches.length}개 표시` : `결과 ${results.length}개`;
-    active = matches.findIndex(command => !isCommandDisabled(command));
+    active = selectedId === null ? -1 : matches.findIndex(command => commandId(command) === selectedId && !isCommandDisabled(command));
+    if (active < 0) active = matches.findIndex(command => !isCommandDisabled(command));
+    input.setAttribute('aria-expanded', String(!overlay.hidden && matches.length > 0));
     list.replaceChildren();
     empty.hidden = matches.length > 0;
     empty.textContent = query ? '일치하는 결과가 없습니다. 검색어를 바꿔 보세요.'
@@ -146,29 +150,34 @@ export function createCommandPalette() {
       if (command.group) row.append(el('span', 'ide-palette-group', command.group));
       if (command.shortcut) row.append(el('kbd', 'ide-palette-shortcut', command.shortcut));
       row.disabled = isCommandDisabled(command);
+      row.setAttribute('aria-disabled', String(row.disabled));
       row.addEventListener('click', () => run(index));
       list.append(row);
     });
     highlight();
   }
   function highlight() {
-    input.setAttribute('aria-activedescendant', active < 0 ? '' : `${optionsId}-${active}`);
+    if (active >= 0 && (!matches[active] || isCommandDisabled(matches[active]))) active = -1;
+    if (active >= 0 && !overlay.hidden) input.setAttribute('aria-activedescendant', `${optionsId}-${active}`);
+    else if (input.removeAttribute) input.removeAttribute('aria-activedescendant');
+    else input.setAttribute('aria-activedescendant', '');
     for (const [index, row] of [...(list.children || [])].entries()) {
+      row.disabled = isCommandDisabled(matches[index]);
+      row.setAttribute('aria-disabled', String(row.disabled));
       row.classList?.toggle('active', index === active);
       row.setAttribute?.('aria-selected', String(index === active));
       if (index === active) row.scrollIntoView?.({ block: 'nearest' });
     }
   }
   function move(delta) {
-    if (!matches.length) return;
     const enabled = matches.map((command, index) => isCommandDisabled(command) ? -1 : index).filter(index => index >= 0);
-    if (!enabled.length) return;
-    active = enabled[(enabled.indexOf(active) + delta + enabled.length) % enabled.length];
+    const current = enabled.indexOf(active);
+    active = !enabled.length ? -1 : current < 0 ? enabled[delta > 0 ? 0 : enabled.length - 1] : enabled[(current + delta + enabled.length) % enabled.length];
     highlight();
   }
   function run(index = active) {
     const command = matches[index];
-    if (!command || isCommandDisabled(command)) return;
+    if (!command || isCommandDisabled(command)) { highlight(); return; }
     recent = [commandId(command), ...recent.filter(id => id !== commandId(command))].slice(0, RECENT_LIMIT);
     writeRecent(recent);
     close();
@@ -189,33 +198,37 @@ export function createCommandPalette() {
     if (overlay.hidden) return;
     overlay.hidden = true;
     input.setAttribute('aria-expanded', 'false');
-    if (previousFocus?.isConnected) previousFocus.focus?.();
+    if (input.removeAttribute) input.removeAttribute('aria-activedescendant');
+    else input.setAttribute('aria-activedescendant', '');
+    restorePopupFocus(previousFocus, document);
     previousFocus = null;
   }
 
-  input.addEventListener('input', render);
+  input.addEventListener('input', () => render());
   input.addEventListener('keydown', event => {
     if (event.isComposing || event.keyCode === 229) return;
     if (event.key === 'ArrowDown') { event.preventDefault?.(); move(1); }
     else if (event.key === 'ArrowUp') { event.preventDefault?.(); move(-1); }
     else if (event.key === 'Enter') { event.preventDefault?.(); run(); }
-    else if (event.key === 'Escape') { event.preventDefault?.(); close(); }
+    else if (event.key === 'Escape') { event.preventDefault?.(); event.stopPropagation?.(); close(); }
   });
   overlay.addEventListener('keydown', event => {
     if (event.isComposing || event.keyCode === 229) return;
     if (event.key === 'Tab') {
       event.preventDefault?.();
-      const stops = filters.hidden ? [input] : [input, ...filterButtons];
-      const current = Math.max(0, stops.indexOf(document.activeElement));
-      stops[(current + (event.shiftKey ? -1 : 1) + stops.length) % stops.length].focus?.();
+      event.stopPropagation?.();
+      const stops = filters.hidden ? [input, closeButton] : [input, closeButton, ...filterButtons];
+      const current = stops.indexOf(document.activeElement);
+      const next = current < 0 ? (event.shiftKey ? stops.length - 1 : 0) : (current + (event.shiftKey ? -1 : 1) + stops.length) % stops.length;
+      stops[next].focus?.();
     }
-    else if (event.key === 'Escape') { event.preventDefault?.(); close(); }
+    else if (event.key === 'Escape') { event.preventDefault?.(); event.stopPropagation?.(); close(); }
   });
   overlay.addEventListener('mousedown', event => { if (event.target === overlay) close(); });
 
   return {
     element: overlay, input, list,
-    setCommands(next) { commands = (next || []).filter(command => command && command.label && typeof command.run === 'function'); if (!overlay.hidden) render(); },
+    setCommands(next) { commands = (next || []).filter(command => command && command.label && typeof command.run === 'function'); if (!overlay.hidden) render(true); },
     open, close, recent: () => recent.slice(),
     toggle() { if (overlay.hidden) open(); else close(); },
     get isOpen() { return !overlay.hidden; },

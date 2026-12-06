@@ -4,6 +4,7 @@ on:
     paths:
       - 'src/styles/**'
       - 'src/shared/dom.mjs'
+      - 'src/shared/command-palette.mjs'
       - 'src/shared/context-menu.*'
       - 'src/workspace.css'
       - 'scripts/check-design-system-gui.cjs'

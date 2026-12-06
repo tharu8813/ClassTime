@@ -480,7 +480,8 @@ test('팔레트는 닫을 때 초점을 복원하고 Tab 초점을 내부에 유
   const tab = Object.assign(new Event('keydown', { cancelable: true }), { key: 'Tab', shiftKey: true });
   palette.element.dispatchEvent(tab);
   assert.equal(tab.defaultPrevented, true);
-  assert.equal(palette.input.focused, true);
+  const closeButton = palette.element.find(node => node.getAttribute('aria-label') === '명령 팔레트 닫기');
+  assert.equal(closeButton.focused, true);
   palette.element.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Escape' }));
   assert.equal(palette.isOpen, false);
   assert.equal(previous.focused, true);
@@ -710,4 +711,25 @@ test('학생 집중 모드와 패널 접기는 저장된 너비를 변경하지 
   ide.setPanelAvailable('console', true);
   ide.showPanelTab('console');
   assert.equal(ide.settings.activePanelTab, 'console');
+});
+
+test('팔레트는 상태 갱신 시 선택을 보존하고 비활성 및 빈 목록의 ARIA 상태를 정리한다', async t => {
+  installDom(t);
+  const { createCommandPalette } = await import('../src/shared/command-palette.mjs');
+  const palette = createCommandPalette();
+  let unavailable = false, ran = 0;
+  const commands = [{label:'저장',run:()=>{}},{label:'실행',disabled:()=>unavailable,run:()=>ran++},{label:'중지',run:()=>{}}];
+  const key = value => palette.input.dispatchEvent(Object.assign(new Event('keydown',{cancelable:true}),{key:value}));
+  palette.setCommands(commands); palette.open(); key('ArrowDown');
+  palette.setCommands(commands.map(command => ({...command})));
+  assert.equal(palette.list.children[1].getAttribute('aria-selected'),'true');
+  unavailable = true; key('Enter');
+  assert.equal(ran,0); assert.equal(palette.list.children[1].getAttribute('aria-disabled'),'true');
+  assert.equal(palette.input.getAttribute('aria-activedescendant'),'');
+  key('ArrowUp'); assert.equal(palette.list.children[2].getAttribute('aria-selected'),'true');
+  palette.input.value = '일치하지않는명령'; palette.input.dispatchEvent(new Event('input'));
+  assert.equal(palette.input.getAttribute('aria-expanded'),'false');
+  assert.equal(palette.input.getAttribute('aria-activedescendant'),'');
+  palette.element.find(node => node.getAttribute('aria-label') === '명령 팔레트 닫기').dispatchEvent(new Event('click'));
+  await Promise.resolve(); assert.equal(palette.isOpen,false);
 });

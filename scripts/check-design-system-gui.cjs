@@ -31,7 +31,11 @@ function serve() {
 async function setup() {
   const dom = await import('/src/shared/dom.mjs');
   const context = await import('/src/shared/context-menu.mjs');
-  window.smoke = { dom, context };
+  const { createCommandPalette } = await import('/src/shared/command-palette.mjs');
+  const palette = createCommandPalette();
+  palette.setCommands([{label:'저장',run:()=>{}},{label:'사용 불가',disabled:true,run:()=>{}},{label:'실행',run:()=>{}}]);
+  document.getElementById('app').append(palette.element);
+  window.smoke = { dom, context, palette };
   document.getElementById('app').append(dom.createToastHost());
   const trigger = document.getElementById('trigger');
   context.bindContextMenu(trigger, () => [context.menuAction('실행', () => {}), context.menuAction('복사', () => {})]);
@@ -56,8 +60,14 @@ async function inspect(theme,size) {
   const dialogFits = dialogRect.left >= -1 && dialogRect.top >= -1 && dialogRect.right <= innerWidth + 1 && dialogRect.bottom <= innerHeight + 1;
   dom.closeDialog(dialog,trigger);
   const style = getComputedStyle(field), active = getComputedStyle(document.getElementById('selected'));
+  window.smoke.palette.open();
+  const paletteBox = window.smoke.palette.element.querySelector('.ide-palette');
+  const paletteRect = paletteBox.getBoundingClientRect();
+  const paletteFits = paletteRect.left >= -1 && paletteRect.top >= -1 && paletteRect.right <= innerWidth + 1 && paletteRect.bottom <= innerHeight + 1;
+  const paletteFocus = document.activeElement === window.smoke.palette.input;
+  window.smoke.palette.close();
   return { width: innerWidth, height: innerHeight, dpr: devicePixelRatio, buttonHeight: rect.height, inputHeight: input.height,
-    border:style.borderTopColor, selected:active.backgroundColor, modalFocus, modalHost, dialogFits,
+    border:style.borderTopColor, selected:active.backgroundColor, modalFocus, modalHost, dialogFits, paletteFits, paletteFocus,
     restored:document.activeElement === trigger, motion:getComputedStyle(trigger).transitionDuration,
     overflow:document.getElementById('app').scrollWidth > document.getElementById('app').clientWidth + 1 };
 }
@@ -84,6 +94,7 @@ async function run() {
         assert.ok(result.buttonHeight >= (size === 'large' ? 34 : 32),label+' button height');
         assert.ok(result.inputHeight >= (size === 'large' ? 34 : 32),label+' input height');
         assert.ok(result.modalFocus && result.modalHost && result.dialogFits && result.restored,label+' modal: '+JSON.stringify(result));
+        assert.ok(result.paletteFits && result.paletteFocus,label+' palette: '+JSON.stringify(result));
         assert.equal(result.motion,'0s',label+' reduced motion');
         assert.equal(result.overflow,false,label+' horizontal overflow');
         assert.notEqual(result.border,'rgba(0, 0, 0, 0)',label+' field border');
@@ -107,8 +118,20 @@ async function run() {
   await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
   assert.equal(await exec(() => document.activeElement.id),'trigger');
   assert.equal(await exec(() => !!document.querySelector('.ct-context-menu')),false);
+  await exec(() => window.smoke.palette.open());
+  assert.equal(await exec(() => window.smoke.palette.list.children[0].getAttribute('aria-selected')),'true');
+  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'ArrowDown',code:'ArrowDown',windowsVirtualKeyCode:40});
+  await send('Input.dispatchKeyEvent',{type:'keyUp',key:'ArrowDown',code:'ArrowDown',windowsVirtualKeyCode:40});
+  assert.equal(await exec(() => window.smoke.palette.list.children[2].getAttribute('aria-selected')),'true');
+  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
+  await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
+  assert.equal(await exec(() => document.activeElement.getAttribute('aria-label')),'명령 팔레트 닫기');
+  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  assert.equal(await exec(() => document.activeElement.id),'trigger');
+  assert.equal(await exec(() => window.smoke.palette.input.hasAttribute('aria-activedescendant')),false);
   win.webContents.debugger.detach();
-  console.log('Shared Electron UI smoke: '+cases+' simulated viewport/theme/text-size combinations; context menu keyboard PASS');
+  console.log('Shared Electron UI smoke: '+cases+' simulated viewport/theme/text-size combinations; context menu and palette keyboard PASS');
 }
 app.whenReady().then(async () => {
   const timeout = setTimeout(() => { console.error('Shared UI smoke timeout'); app.exit(1); }, 90000);
