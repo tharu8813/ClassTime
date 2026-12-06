@@ -272,7 +272,9 @@ export function createAiHistoryPopup({ element, trigger, load, isCurrent, onPick
       button.append(title, el('span', 'aia-session-when', session.active ? '현재 대화 · ' + when : when));
       button.addEventListener('click', () => {
         if (pending || element.hidden || !isCurrent()) return;
-        close(); Promise.resolve().then(() => onPick(session.id)).catch(onError);
+        close();
+        // Start in the same authorized scope, not a deferred event after a context switch.
+        try { Promise.resolve(onPick(session.id)).catch(onError); } catch (error) { onError(error); }
       });
       return button;
     });
