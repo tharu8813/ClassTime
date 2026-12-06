@@ -94,3 +94,61 @@ test('interactive manager holds consumer lease until process result resolves', {
     assert.equal(events.at(-1).type, 'exit');
   } finally { await manager.stopAll(); }
 });
+
+test('stranded cache lock permits a disposable build without touching the old cache', { timeout: 5000 }, async t => {
+  const root = await fixture(t), cache = createBuildCache({ root });
+  await fs.mkdir(root);
+  const sentinel = path.join(root, 'original.txt');
+  await fs.writeFile(sentinel, 'preserved');
+  // Even an incomplete lock (crash before metadata write) must not be stolen.
+  await fs.writeFile(root + '.lock', '');
+  const opts = { owner: 'o', problemId: 'p', language: 'java', files: [{ path: 'Main.java', content: 'class Main {}' }],
+    toolchains: { jdk: path.join(path.dirname(root), 'jdk') }, batch: async () => ({ exitCode: 0, stdout: '', stderr: '' }) };
+  let work;
+  const returned = await cache.withPrepared(opts, async built => {
+    work = built.work;
+    assert.equal(built.ok, true);
+    assert.equal(built.cached, false);
+    assert.match(built.cacheWarning, /임시 폴더/);
+    assert.ok(!work.startsWith(root + path.sep));
+    assert.equal(await fs.readFile(path.join(work, 'Main.java'), 'utf8'), 'class Main {}');
+    return 'done';
+  }, { fallbackOnBusy: true, waitMs: 50 });
+  assert.equal(returned, 'done');
+  assert.equal(await fs.readFile(sentinel, 'utf8'), 'preserved');
+  assert.equal(await fs.readFile(root + '.lock', 'utf8'), '');
+  await assert.rejects(fs.stat(work), { code: 'ENOENT' });
+});
+
+test('temporary fallback never reruns a failing consumer or bypasses cancellation', { timeout: 5000 }, async t => {
+  const root = await fixture(t), cache = createBuildCache({ root });
+  const opts = { owner: 'o', problemId: 'p', language: 'java', files: [{ path: 'Main.java', content: 'class Main {}' }],
+    toolchains: { jdk: path.join(path.dirname(root), 'jdk') }, batch: async () => ({ exitCode: 0, stdout: '', stderr: '' }) };
+  let calls = 0;
+  await assert.rejects(cache.withPrepared(opts, () => {
+    calls++;
+    throw Object.assign(Error('consumer failure'), { code: 'CACHE_BUSY' });
+  }, { fallbackOnBusy: true, waitMs: 50 }), /consumer failure/);
+  assert.equal(calls, 1);
+  await fs.writeFile(root + '.lock', '');
+  const controller = new AbortController();
+  const waiting = cache.withPrepared({ ...opts, signal: controller.signal }, () => assert.fail('canceled consumer'), { fallbackOnBusy: true, waitMs: 1000 });
+  controller.abort();
+  await assert.rejects(waiting, { name: 'AbortError' });
+  assert.equal(await fs.readFile(root + '.lock', 'utf8'), '');
+});
+
+test('disposable cache is removed even if its consumer rejects', { timeout: 5000 }, async t => {
+  const root = await fixture(t), cache = createBuildCache({ root });
+  await fs.writeFile(root + '.lock', '');
+  const opts = { owner: 'o', problemId: 'p', language: 'java', files: [{ path: 'Main.java', content: 'class Main {}' }],
+    toolchains: { jdk: path.join(path.dirname(root), 'jdk') }, batch: async () => ({ exitCode: 0, stdout: '', stderr: '' }) };
+  let work;
+  await assert.rejects(cache.withPrepared(opts, built => {
+    work = built.work;
+    throw Error('temporary consumer failed');
+  }, { fallbackOnBusy: true, waitMs: 50 }), /temporary consumer failed/);
+  assert.ok(work);
+  await assert.rejects(fs.stat(work), { code: 'ENOENT' });
+  assert.equal(await fs.readFile(root + '.lock', 'utf8'), '');
+});
