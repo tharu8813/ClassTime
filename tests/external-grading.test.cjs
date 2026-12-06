@@ -480,3 +480,17 @@ test('Windows MSBuild consumes a verified offline NuGet DLL and runs the compile
   assert.equal(result.runtime.nugetMode,'locked-offline');
   assert.equal(result.runtime.dependencies[0].contentHash,createHash('sha512').update(bytes).digest('base64'));
 });
+
+test('protected teacher source survives missing and altered IDE snapshots', async t => {
+  const workspace = workspaceWith({ id:'p-protected', title:'Protected', externalIde:{enabled:true,projectName:'App'}, files:[
+    {id:'locked',path:'Locked.java',content:'class Locked {}',readOnly:true},
+    {id:'editable',path:'Main.java',content:'class Main {}',readOnly:false}
+  ],tests:[test1('t')] });
+  const lesson=workspace.lessons[0], problem=lesson.problems[0];
+  const split=splitScan({workspace,lesson,problem,current:problem.files,scan:{files:[],skipped:[]}});
+  assert.deepEqual(split.snapshot.missing,['src/Main.java']);
+  assert.ok(split.warnings.some(w=>w.includes('Locked.java')&&w.includes('읽기 전용')));
+  assert.equal(split.canRemove,false);
+  const restored=gradingFiles({workspace,lesson,problem,sources:[],snapshot:{files:[{path:'src/Locked.java',content:'class Changed {}'}],missing:['src/Locked.java','src/Main.java']}});
+  assert.deepEqual(restored,[{path:'src/Locked.java',content:'class Locked {}'}]);
+});
