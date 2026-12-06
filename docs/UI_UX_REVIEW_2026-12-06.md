@@ -1,5 +1,7 @@
 # ClassTime 전체 UI/UX 비판적 평가 및 개선 로드맵
 
+> 당시 평가 문서입니다. 단계별 구현 기록은 [2026-12-06 작업 기록 보관함](archive/2026-12-06/README.md)에서 확인할 수 있습니다.
+
 - 점검일: 2026-12-06
 - 점검 기준: [main, 62b8ffbc](https://github.com/tharu8813/ClassTime/tree/62b8ffbc)
 - 대상: ClassTime Student, ClassTime Editor, 공통 IDE, 프로젝트 탐색기, 코드 편집기, 콘솔, 클리오 AI, 성적 관리, 스타일시트 및 UI 테스트

@@ -1,6 +1,6 @@
 # System review phase 4: shared runtime and architecture
 
-Scope: only section 12 phase 4 of [SYSTEM_REVIEW_2026-12-06.md](SYSTEM_REVIEW_2026-12-06.md). No file format, IPC permission, official evaluation policy, AI, or database changes.
+Scope: only section 12 phase 4 of [SYSTEM_REVIEW_2026-12-06.md](../../SYSTEM_REVIEW_2026-12-06.md). No file format, IPC permission, official evaluation policy, AI, or database changes.
 
 ## Changes and boundaries
 - `core/runtime/grading-rules.cjs`: extracted output comparison and weighted scoring verbatim from Java. Java keeps compatibility exports; runtime and external IDE import the neutral module directly.

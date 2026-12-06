@@ -13,7 +13,6 @@ vendor/jdk/*
 !vendor/jdk/README.md
 
 # distribution and local SDKs
-release/
 .vite/
 .vscode-test/
 vendor/python/*

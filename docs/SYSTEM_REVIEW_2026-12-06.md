@@ -1,5 +1,7 @@
 # ClassTime 기능 및 시스템 종합 평가·개선 로드맵
 
+> 당시 평가 문서입니다. 단계별 구현 기록은 [2026-12-06 작업 기록 보관함](archive/2026-12-06/README.md)에서 확인할 수 있습니다.
+
 - 평가일: 2026-12-06 (KST)
 - 평가 기준: main `c7fc9c7a8273375212eea68dc93a465a1586d680`, 개발 버전 1.1.0
 - 범위: ClassTime Editor / ClassTime Student / 공통 엔진 / 실행 격리 / 공식 채점 / 파일·데이터 / GUI·DB / Clio AI / 테스트 / 설치·업데이트
