@@ -350,6 +350,18 @@ function checkLocalSkills() {
   }
 }
 
+// Backend CLIs (Supabase CLI, Wrangler, Resend CLI): pinned versions and the migration archive, offline.
+function checkBackend() {
+  const file = path.join(ROOT, 'scripts', 'backend-env.cjs');
+  if (!exists(file)) { warn('backend', 'scripts/backend-env.cjs missing; backend CLIs not checked'); return; }
+  const backend = require(file);
+  backend.results.length = 0;
+  backend.checkVersions();
+  backend.checkMigrationsOffline();
+  for (const r of backend.results) record(r.level, 'backend', r.message);
+  info('backend', 'local stack, ports and login state: npm.cmd run backend:check / backend:status');
+}
+
 function checkGlobalDuplicates(manifest) {
   // Read-only: report names that also exist in user-global skill folders.
   const home = os.homedir();
@@ -427,7 +439,7 @@ function main() {
   switch (command) {
     case 'check':
     case 'doctor':
-      checkPlatform(); checkSkills(manifest); checkLocalSkills(); checkLinks(manifest); checkMcp(manifest); checkGit(manifest); checkGlobalDuplicates(manifest);
+      checkPlatform(); checkSkills(manifest); checkLocalSkills(); checkLinks(manifest); checkMcp(manifest); checkGit(manifest); checkGlobalDuplicates(manifest); checkBackend();
       print(flag('json'));
       return exitCode();
     case 'platform':

@@ -23,7 +23,11 @@
     "agent:install": "node scripts/agent-env.cjs install",
     "agent:update": "node scripts/agent-env.cjs update",
     "agent:restore": "node scripts/agent-env.cjs restore",
-    "agent:skills": "node scripts/classtime-skills.cjs"
+    "agent:skills": "node scripts/classtime-skills.cjs",
+    "backend:check": "node scripts/backend-env.cjs check",
+    "backend:status": "node scripts/backend-env.cjs status",
+    "backend:auth": "node scripts/backend-env.cjs auth",
+    "backend:migrations": "node scripts/backend-env.cjs migrations --remote"
   },
   "dependencies": {
     "marked": "14.0.0",
@@ -35,6 +39,9 @@
   "devDependencies": {
     "electron": "^45.0.0",
     "electron-builder": "^26.0.12",
-    "vite": "^7.2.0"
+    "resend-cli": "2.31.0",
+    "supabase": "3.5.0",
+    "vite": "^7.2.0",
+    "wrangler": "4.171.1"
   }
 }

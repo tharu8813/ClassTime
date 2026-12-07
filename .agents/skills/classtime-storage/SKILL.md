@@ -4,7 +4,7 @@ description: ClassTime 파일 저장소 작업 안내. 현재 구현된 로컬 �
 metadata:
   owner: classtime
   surveyed: "2026-12-08"
-  supabase-migration: "20261207162011"
+  supabase-migration: "20261207163617"
   status: "local storage implemented; storage registry built in Supabase; R2 bucket empty, no code"
 ---
 
@@ -27,7 +27,7 @@ metadata:
   - 세부 규칙: `docs/FILE_FORMAT.md` "저장과 복구", "USB 및 외장 저장장치 백업"
 - **[DB만] 객체 등록부(Supabase):** `public.storage_objects`(키·결제 계정·워크스페이스·용도 14종·상태 reserved→ready→delete_pending→deleted·예약 바이트·SHA-256), `public.storage_object_dependencies`(매니페스트→하위 객체 고정), 보존 표 `public.workspace_versions`·`public.student_code_versions`·`public.workspace_backups`·`public.workspace_trash`, 뷰 `public.storage_usage`·`public.storage_live_references`·`public.storage_cleanup_candidates`·`public.storage_retention_status`. 트리거가 용량 한도(요금제·추가 상품), 해시·크기·용도 일치, 보존 기한 전 삭제 금지를 강제한다.
 - DB가 강제하는 학생 객체 키: 제출 `submissions/{workspace_id}/{enrollment_id}/{problem_id}/{submission_id}/…`, 초안·이력 `student-progress/{workspace_id}/{enrollment_id}/{problem_id}/…`. 나머지 용도의 키 규칙은 아직 문서화되지 않았다.
-- **[미구현] R2:** 버킷 `classtime-dev`(2026-12-07 생성) **객체 0개**. Worker에 `CLASSTIME_STORAGE` 바인딩만 있다. 업로드·다운로드 코드, 예약→업로드→검증 흐름, 정리 작업자(플래그 `automatic_storage_cleanup` 꺼짐), 수명 주기·공개 접근 설정은 **없다**(공개 여부는 조사하지 않음 — 사용 전 확인).
+- **[미구현] R2:** 버킷 `classtime-dev`(2026-12-07 생성) **객체 0개**. Worker에 `CLASSTIME_STORAGE` 바인딩만 있다(2026-12-08 MCP 재확인). 로컬 개발은 `wrangler dev`의 R2 에뮬레이션(`.wrangler/state`, git 제외)으로 하며 STEP 7에 put/get 동작을 확인했다. 업로드·다운로드 코드, 예약→업로드→검증 흐름, 정리 작업자(플래그 `automatic_storage_cleanup` 꺼짐), 수명 주기·공개 접근 설정은 **없다**(공개 여부는 조사하지 않음 — 사용 전 확인).
 
 ## 관련 시스템
 
@@ -70,7 +70,7 @@ metadata:
 ## 검증 절차
 
 - 로컬: 위 테스트 목록, `node --test tests/workspace-store.test.cjs`
-- R2(구현 후): `wrangler dev`의 로컬 R2로 업로드→다운로드→해시 일치, 권한 없는 사용자 403, 존재하지 않는 키 404, 크기 초과 413. 원격 버킷으로 테스트하지 않는다.
+- R2(구현 후): `npx.cmd wrangler dev`의 로컬 R2로 업로드→다운로드→해시 일치(원격 대상 `--remote` R2 명령·`wrangler r2 object put/delete` 금지), 권한 없는 사용자 403, 존재하지 않는 키 404, 크기 초과 413. 원격 버킷으로 테스트하지 않는다.
 
 ## 관련 Skills와 문서
 

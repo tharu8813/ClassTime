@@ -167,7 +167,7 @@ Windows 전용 테스트와 일부 실제 언어 런타임 테스트는 환경�
 - [ ] 기존 버전에서 업데이트한 후 사용자 설정, 수업 파일, AI 모델이 보존되는지 확인
 - [ ] 프로그램 재실행 및 제거 동작 확인
 
-내장 JDK는 `fetch:java`로 준비됩니다. `vendor/`의 다른 런타임은 해당 파일이 준비되어 있을 때 패키징 설정에 따라 포함되며, `fetch:java`가 Python·GCC·.NET·JDT LS를 모두 다운로드하는 것은 아닙니다. 추가 실행 환경은 앱의 실행 환경 관리 기능과 [런타임 설계 문서](RUNTIME_DESIGN.md)를 참고하세요.
+내장 JDK는 `fetch:java`로 준비됩니다. `vendor/`의 다른 런타임은 해당 파일이 준비되어 있을 때 패키징 설정에 따라 포함되며, `fetch:java`가 Python·GCC·.NET·JDT LS를 모두 다운로드하는 것은 아닙니다. 추가 실행 환경은 앱의 실행 환경 관리 기능과 [런타임 설계 문서](docs/RUNTIME_DESIGN.md)를 참고하세요.
 
 ### 설치 파일 해시 확인
 
@@ -253,11 +253,11 @@ npm.cmd run dist:windows
 
 ## 8. 관련 문서
 
-- [ClassTime README](../README.md)
-- [VS Code 디버깅 안내](VSCODE_DEBUGGING.md)
-- [실행 환경 설계](RUNTIME_DESIGN.md)
-- [AI 도우미 안내](AI_ASSIST.md)
-- [AI 및 업데이트 개발 기록](AI_UPDATE_ROADMAP.md)
-- [파일 형식](FILE_FORMAT.md)
-- [제3자 라이선스 고지](../THIRD_PARTY_NOTICES.md)
+- [ClassTime README](README.md)
+- [VS Code 디버깅 안내](docs/VSCODE_DEBUGGING.md)
+- [실행 환경 설계](docs/RUNTIME_DESIGN.md)
+- [AI 도우미 안내](docs/AI_ASSIST.md)
+- [AI 및 업데이트 개발 기록](docs/AI_UPDATE_ROADMAP.md)
+- [파일 형식](docs/FILE_FORMAT.md)
+- [제3자 라이선스 고지](THIRD_PARTY_NOTICES.md)
 - [MIT 라이선스](../LICENSE)
