@@ -1,0 +1,36 @@
+{
+  "name": "classtime-api",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ClassTime Cloudflare Worker API (docs/backend/adr/0001-worker-stack.md). Independent npm project: not part of the root Electron package.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "dev": "wrangler dev",
+    "cf-typegen": "wrangler types --strict-vars=false",
+    "typecheck": "wrangler types --strict-vars=false && tsc --noEmit",
+    "lint:openapi": "redocly lint ../../docs/backend/openapi.yaml --config redocly.yaml",
+    "test": "npm run lint:openapi && vitest run",
+    "test:unit": "vitest run --project workers",
+    "test:contract": "vitest run --project contract",
+    "bundle": "wrangler deploy --dry-run --outdir dist",
+    "measure:auth": "node --import ./scripts/resolve-contract-deps.mjs scripts/measure-auth-cpu.ts",
+    "mock:supabase": "node scripts/local-supabase-mock.mjs"
+  },
+  "dependencies": {
+    "hono": "4.13.23",
+    "jose": "6.3.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.10.4",
+    "@redocly/cli": "2.87.0",
+    "typescript": "5.9.3",
+    "vitest": "4.1.12",
+    "wrangler": "4.171.1",
+    "yaml": "2.9.1"
+  }
+}

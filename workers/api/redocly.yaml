@@ -1,0 +1,9 @@
+# Redocly lint for docs/backend/openapi.yaml (docs/backend/TEST_STRATEGY.md 1, "OpenAPI 정적 검사").
+# Errors fail `npm test`. Style rules that planned (not yet implemented) operations do not meet yet are
+# warnings: the phase that implements an operation adds its summary and 4xx responses.
+extends:
+  - recommended
+rules:
+  operation-summary: warn
+  operation-4xx-response: warn
+  tag-description: off
