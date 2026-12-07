@@ -24,3 +24,24 @@ vendor/dotnet/*
 vendor/jdtls/*
 !vendor/jdtls/README.md
 core/csharp-completion-helper/obj/*
+
+# Agent environment (docs/AGENT_ENVIRONMENT.md)
+# .agents/skills, .agents/manifest.json, skills-lock.json and .mcp.json are committed.
+# Per-agent skill folders are machine-local links made by `node scripts/agent-env.cjs link`.
+.claude/skills/
+.grok/skills/
+.claude/settings.local.json
+.mcp.local.json
+# Secrets for Workers / Supabase / Resend never go into git.
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+.wrangler/
+supabase/.temp/
+supabase/.branches/
+
+# Agent skill links point at .agents/skills on this machine; recreate them after cloning.
+.claude/skills/
+.grok/

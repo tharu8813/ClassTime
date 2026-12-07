@@ -17,7 +17,12 @@
     "debug:teacher": "node scripts/vscode-debug-host.cjs teacher --devtools",
     "dist:student": "node scripts/package-windows.cjs student",
     "dist:teacher": "node scripts/package-windows.cjs teacher",
-    "dist:windows": "node scripts/package-windows.cjs all"
+    "dist:windows": "node scripts/package-windows.cjs all",
+    "agent:check": "node scripts/agent-env.cjs check",
+    "agent:link": "node scripts/agent-env.cjs link",
+    "agent:install": "node scripts/agent-env.cjs install",
+    "agent:update": "node scripts/agent-env.cjs update",
+    "agent:restore": "node scripts/agent-env.cjs restore"
   },
   "dependencies": {
     "marked": "14.0.0",
