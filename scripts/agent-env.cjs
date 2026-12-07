@@ -332,22 +332,35 @@ function checkGit(manifest) {
   }
   if (gitTracked('.claude/settings.local.json')) fail('git', '.claude/settings.local.json is tracked; run git rm --cached');
   for (const p of ['.agents/skills/supabase/SKILL.md', '.agents/skills/classtime-architecture/SKILL.md',
-    '.agents/skills/classtime-architecture/assets/survey.json', '.agents/manifest.json', 'skills-lock.json', '.mcp.json']) {
+    '.agents/skills/classtime-architecture/assets/survey.json', '.agents/manifest.json', '.agents/sync-rules.json', 'skills-lock.json', '.mcp.json']) {
     if (gitIgnored(p)) fail('git', `${p} is ignored but must be committed`);
   }
   ok('git', 'canonical and ClassTime skills, manifest, lock file and .mcp.json are committable');
 }
 
 // ClassTime project skills (source "local"): structure, frontmatter, links, survey drift and the
-// offline Supabase docs/snapshot check (no network; remote comparison is `classtime-skills.cjs remote`).
+// offline Supabase docs/snapshot check (no network; remote comparison is `classtime-skills.cjs remote`)
+// and the agent guides check (AGENTS.md single source, skill table, links, personal paths, sync rules).
 function checkLocalSkills() {
   const local = path.join(ROOT, 'scripts', 'classtime-skills.cjs');
   if (!exists(local)) { warn('local-skills', 'scripts/classtime-skills.cjs missing; ClassTime skills not checked'); return; }
-  const { validate, drift, docs } = require(local);
-  for (const r of [...validate(), ...drift(), ...(docs ? docs() : [])]) {
-    const text = (r.area === 'validate' || r.area === 'docs') && r.skill && r.skill !== '*' && r.skill !== '-' ? `${r.skill}: ${r.message}` : r.message;
+  const { validate, drift, docs, guides } = require(local);
+  for (const r of [...validate(), ...drift(), ...(docs ? docs() : []), ...(guides ? guides() : [])]) {
+    const text = ['validate', 'docs', 'guides'].includes(r.area) && r.skill && r.skill !== '*' && r.skill !== '-' ? `${r.skill}: ${r.message}` : r.message;
     record(r.level, 'local-skills', text);
   }
+}
+
+// Backend CLIs (Supabase CLI, Wrangler, Resend CLI): pinned versions and the migration archive, offline.
+function checkBackend() {
+  const file = path.join(ROOT, 'scripts', 'backend-env.cjs');
+  if (!exists(file)) { warn('backend', 'scripts/backend-env.cjs missing; backend CLIs not checked'); return; }
+  const backend = require(file);
+  backend.results.length = 0;
+  backend.checkVersions();
+  backend.checkMigrationsOffline();
+  for (const r of backend.results) record(r.level, 'backend', r.message);
+  info('backend', 'local stack, ports and login state: npm.cmd run backend:check / backend:status');
 }
 
 function checkGlobalDuplicates(manifest) {
@@ -427,7 +440,7 @@ function main() {
   switch (command) {
     case 'check':
     case 'doctor':
-      checkPlatform(); checkSkills(manifest); checkLocalSkills(); checkLinks(manifest); checkMcp(manifest); checkGit(manifest); checkGlobalDuplicates(manifest);
+      checkPlatform(); checkSkills(manifest); checkLocalSkills(); checkLinks(manifest); checkMcp(manifest); checkGit(manifest); checkGlobalDuplicates(manifest); checkBackend();
       print(flag('json'));
       return exitCode();
     case 'platform':

@@ -1,6 +1,6 @@
 # ClassTime v1.0 구현 기록
 
-기준: [REWORK.MD](REWORK.MD), 2026-11-21. 기존 v0.2 로드맵보다 새 v1.0 명세를 우선한다.
+기준: `REWORK.MD`(v1.0 명세, 저장소에 없음), 2026-11-21. 기존 v0.2 로드맵보다 새 v1.0 명세를 우선한다.
 
 
 
@@ -166,7 +166,7 @@
 
 ## 대회 과정 C1 — 대회 DB 환경 점검 (2026-12-02)
 
-- 설계: [COMPETITION_DESIGN.md](COMPETITION_DESIGN.md). 앱 설정 › 대회 DB 환경에서 MSSQL(`.\SQLEXPRESS`, 혼합 인증, `sa` 사용·암호)과 MySQL(서비스, 8.0.x, `localhost:3306`, `root` 접속)을 점검한다. 설정은 바꾸지 않고, 실패한 항목마다 SSMS·서비스·MySQL에서 고치는 경로를 보여 준다.
+- 설계: [COMPETITION_DESIGN.md](../../COMPETITION_DESIGN.md). 앱 설정 › 대회 DB 환경에서 MSSQL(`.\SQLEXPRESS`, 혼합 인증, `sa` 사용·암호)과 MySQL(서비스, 8.0.x, `localhost:3306`, `root` 접속)을 점검한다. 설정은 바꾸지 않고, 실패한 항목마다 SSMS·서비스·MySQL에서 고치는 경로를 보여 준다.
 - MSSQL의 인증 모드·`sa` 사용·암호는 Windows 인증으로 읽어 `sa`로 로그인하지 않고 판정하고, 마지막에 대회 계정으로 한 번만 실제 접속해 본다.
 - 검증: 전체 202개 중 196개 통과, 실패 0개, 6개 건너뜀. 이 PC의 실제 SQL Server 2022 Express·MySQL 8.0.16에 틀린 암호로 점검해 항목별 판정을 확인했다.
 
@@ -179,7 +179,7 @@
 
 ## 실행 런타임 재설계 R1 — 격리 툴체인 관리자 (2026-12-02)
 
-- 설계: [RUNTIME_DESIGN.md](RUNTIME_DESIGN.md). Java·Python·C#을 1등급 언어로 두고, 실행 환경을 앱 전용 저장소(`%LOCALAPPDATA%\ClassTime\toolchains`, Student·Editor 공유)에 설치한다. PATH·레지스트리·환경 변수는 바꾸지 않는다.
+- 설계: [RUNTIME_DESIGN.md](../../RUNTIME_DESIGN.md). Java·Python·C#을 1등급 언어로 두고, 실행 환경을 앱 전용 저장소(`%LOCALAPPDATA%\ClassTime\toolchains`, Student·Editor 공유)에 설치한다. PATH·레지스트리·환경 변수는 바꾸지 않는다.
 - 앱 설정 › 실행 환경: 이 PC의 런타임 감지, 비슷한 고정 버전 추천, PC에서 복사 또는 공식 배포본 내려받기, 사용 선택, 검사, 제거, 진행률·취소를 제공한다. 내려받기는 사용자가 누를 때만 허용 호스트·고정 해시로 수행한다.
 - 설치본은 쓰기·삭제를 거부하는 ACL로 보호하고, 격리 환경 변수만으로 smoke 실행을 통과해야 등록한다.
 - 검증: 전체 186개 중 180개 통과, 실패 0개, 6개 건너뜀. 실제 PC에서 내려받기·복사·검사·보호·제거와 Electron 화면 설치 흐름을 확인했다. 깨끗한 VM·오프라인 PC 검증은 남아 있다.

@@ -4,7 +4,7 @@ description: ClassTime 백엔드(Cloudflare Workers) 개발 규칙. 배포된 �
 metadata:
   owner: classtime
   surveyed: "2026-12-08"
-  supabase-migration: "20261207162011"
+  supabase-migration: "20261207163617"
   status: "Worker API not implemented (empty template); Supabase schema expects it"
 ---
 
@@ -21,7 +21,8 @@ metadata:
 상태 표기: **[구현]** 데스크톱에서 동작 · **[DB만]** Supabase에 구축됨, 프로그램 연동 없음 · **[미구현]**
 
 - **[미구현] API.** 원격 `classtime-api-dev` Worker는 대시보드 기본 템플릿(`Hello World!`)이고, 저장소에 Worker 소스·wrangler 설정이 없다.
-- 원격 바인딩 4개: [references/worker-state.md](references/worker-state.md). API 규칙만 정해 둠: [references/api-conventions.md](references/api-conventions.md)
+- **[구현] 도구:** `wrangler@4.171.1` 개발 의존성(로그인 전). STEP 7에 임시 Worker로 `wrangler dev` 로컬 실행과 `CLASSTIME_STORAGE` 로컬 R2 put/get을 확인했다(workerd 1.20261203.1). 인증·허용 명령: [../classtime-deployment/references/backend-cli.md](../classtime-deployment/references/backend-cli.md)
+- 원격 바인딩 4개(2026-12-08 MCP로 재확인, 변화 없음): [references/worker-state.md](references/worker-state.md). API 규칙만 정해 둠: [references/api-conventions.md](references/api-conventions.md)
 - **[DB만] Worker가 할 일을 기다리는 DB.** Supabase 업무 표(워크스페이스·게시·수강·제출·결제·저장소·지원)는 클라이언트 정책이 없고 `service_role`만 쓸 수 있다. 표 주석마다 "trusted backend must …"로 Worker의 책임(권한 확인, 입장 코드 생성·속도 제한, 결제 검증, 예약 게시 시작)을 적어 두었다. `docs/backend/DATABASE_SECURITY.md`
 - **간극:** 현재 바인딩은 `SUPABASE_PUBLISHABLE_KEY`(공개 키)뿐이라 서버 전용 표에 쓸 수 없다. 서버 secret 키 바인딩이 필요하지만 만들지 않았다(사용자 승인 필요).
 - 서버용 RPC(`service_role` 전용): `public.claim_pro_trial`, `public.grant_beta_pro`, `public.fulfill_paid_invoice`, `public.mark_renewal_payment_failed`, `public.verify_live_session`. `docs/backend/DATABASE_FUNCTIONS.md`
@@ -42,7 +43,7 @@ metadata:
    - 업무 표 쓰기·조회 → JWT 서명·만료 검증 후 `public.verify_live_session(sub, session_id)`로 세션 확인, 검증된 `sub`만 행의 사용자 열(`created_by`, `student_id`, `issued_by` 등)에 넣어 서버 키로 호출. DB 가드 트리거가 그 사용자 ID로 권한(`private.can_edit_workspace` 등)을 다시 검사한다.
    - 서버 secret 키 바인딩은 아직 없다. 필요하면 이름·용도를 적어 사용자에게 요청한다.
    - 가드 트리거 예외(영어)는 사용자용 한국어 오류 코드로 바꾼다.
-6. 로컬 테스트(`wrangler dev`, `.dev.vars`) 후 배포는 `classtime-deployment` 절차와 사용자 승인으로만 한다.
+6. 로컬 테스트(`npx.cmd wrangler dev`, `.dev.vars`, R2는 로컬 에뮬레이션, Supabase는 로컬 스택 `http://127.0.0.1:54321`) 후 배포는 `classtime-deployment` 절차와 사용자 승인으로만 한다.
 
 ## 개발 규칙
 

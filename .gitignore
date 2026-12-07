@@ -29,7 +29,7 @@ core/csharp-completion-helper/obj/*
 # .agents/skills, .agents/manifest.json, skills-lock.json and .mcp.json are committed.
 # Per-agent skill folders are machine-local links made by `node scripts/agent-env.cjs link`.
 .claude/skills/
-.grok/skills/
+.grok/
 .claude/settings.local.json
 .mcp.local.json
 # Secrets for Workers / Supabase / Resend never go into git.
@@ -42,6 +42,3 @@ core/csharp-completion-helper/obj/*
 supabase/.temp/
 supabase/.branches/
 
-# Agent skill links point at .agents/skills on this machine; recreate them after cloning.
-.claude/skills/
-.grok/

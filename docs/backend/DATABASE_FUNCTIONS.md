@@ -1,6 +1,6 @@
 # ClassTime Supabase 함수·트리거
 
-> **조사일 2026-12-08** · **마지막 확인 마이그레이션 `20261207162011`** (총 33개)
+> **조사일 2026-12-08** · **마지막 확인 마이그레이션 `20261207163617`** (총 34개)
 > 함수 85개(`private` 79, `public` 6), 사용자 트리거 111개(`public` 110 + `auth.users` 1), 이벤트 트리거 `ensure_rls`.
 > 함수 본문 앞부분만 읽어 요약했다. 정확한 동작은 원격 정의(`pg_get_functiondef`)를 다시 읽어 확인한다. 재검증: [DATABASE_MIGRATIONS.md](DATABASE_MIGRATIONS.md).
 
@@ -47,7 +47,7 @@
 | 트리거 | 하는 일 |
 |---|---|
 | `billing_accounts.guard_billing_identity` | 결제 계정 ID·범위·소유자 불변 |
-| `subscriptions.guard_paid_subscription` | 식별 열 불변, paid 구독은 청구서·가격 일치 확인 |
+| `subscriptions.guard_paid_subscription` | 식별 열 불변, paid 구독은 청구서·가격 일치 확인. 무료 혜택(paid 외) 부여는 결제 계정 `payment_revision`으로 직렬화하고 미해결 결제(`pending`·`succeeded`인데 반영 기록 없음)가 있으면 거부(`20261207163617`) |
 | `subscriptions.guard_subscription_failure` | `past_due` 전이 시 실제 실패 결제 시각으로 유예 계산 |
 | `subscriptions.require_subscription_fulfillment`, `subscription_addons.require_addon_fulfillment` | DEFERRABLE INITIALLY DEFERRED: 커밋 시점에 paid 구독·추가 상품이 `billing_invoice_fulfillments`로 반영되었는지 확인 |
 | `subscription_addons.guard_paid_addon` | 청구 항목과 일치, 취소·회수 외 변경 금지 |
@@ -57,7 +57,7 @@
 | `billing_invoice_items.guard_invoice_item` | draft 청구서만 수정, 카탈로그 가격 사용 |
 | `billing_invoices.finalize_invoice_redemption` | paid → 프로모션 `redeemed`, void → `released` |
 | `billing_payment_methods.guard_payment_method_identity` | 새 수단은 active, 참조 불변 |
-| `payments.guard_payment` / `payments.guard_checkout_subscription` / `payments.settle_payment_invoice` | open 청구서·금액 일치 / 기간 미경과·구독 상태 확인 / 결제 성공 → 청구서 paid |
+| `payments.guard_payment` / `payments.guard_checkout_subscription` / `payments.settle_payment_invoice` | open 청구서·금액 일치 / 기간 미경과·구독 상태 확인, 결제 계정 `payment_revision`으로 직렬화, 같은 계정에 다른 미해결 결제가 있으면 거부(`20261207163617`) / 결제 성공 → 청구서 paid |
 | `payment_refunds.a_lock_refund_invoice`·`guard_refund` | 청구서 잠금, 성공 결제만·환불 합계 ≤ 결제액 |
 | `payment_webhook_events.guard_webhook_event` | 새 이벤트는 received, 식별 열 불변 |
 | `promotions.guard_promotion`, `promotion_redemptions.guard_redemption` | 쿠폰은 관리자만, 식별 불변 / 자격·한도·할인 계산 |

@@ -4,7 +4,7 @@ description: ClassTime 이메일(Resend) 작업 안내. 현재 이메일 기능�
 metadata:
   owner: classtime
   surveyed: "2026-12-08"
-  supabase-migration: "20261207162011"
+  supabase-migration: "20261207163617"
   status: "not implemented; sending domain not registered; delivery queue table built in Supabase"
 ---
 
@@ -23,6 +23,8 @@ metadata:
 - **[DB만]** `public.email_deliveries`: 수신자 ID·템플릿 코드·`request_id`(유일)·제공자 `resend`·상태(queued→sending→sent→delivered / failed·bounced·cancelled)·시도 횟수·다음 시도·임대(lease)만 저장. 본문·API 키·재설정 토큰 저장 금지(표 주석, 트리거 `guard_email_delivery`). 플래그 `email_dispatch`는 꺼짐. 기관 초대 `public.organization_invitations`는 발송·수락 엔드포인트가 아직 없다.
 - **발송 도메인 미등록.** Resend 계정: 도메인 0, 템플릿 0, 웹훅 0. 자체 도메인이 없으면 실제 사용자에게 보낼 수 없다(테스트 발신 주소는 계정 본인에게만 전달 — 공식 `resend` Skill 참고).
 - Worker `classtime-api-dev`에 `RESEND_API_KEY` secret 바인딩만 있다.
+- STEP 7 재확인(2026-12-08, MCP 읽기): 도메인 0/3, 템플릿 0, 발송 0 — 무료 한도 하루 100통·월 3,000통, API 10회/초.
+- **[구현]** Resend CLI `resend-cli@2.31.0`(명령 `resend`) 설치, 로그인 전. 사용자가 `npx.cmd resend login --web`으로 인증한다. 템플릿은 CLI `resend templates`(초안→게시)로 관리할 수 있지만 아직 만들지 않았다.
 - Supabase Auth 메일(가입 확인, 재설정)을 Supabase 기본 발송으로 할지 Resend SMTP/API로 할지 **정해지지 않았다.**
 - 앱 안의 "비밀번호 재설정"은 교사가 학생 파일 비밀번호를 바꾸는 로컬 기능이며 메일과 무관하다(`classtime-auth`).
 
@@ -38,9 +40,10 @@ metadata:
 2. 메일 종류별로 목적·수신자·발송 트리거·필수 문구를 표로 정한다(`references/messages.md` 새로 작성).
 3. 템플릿은 코드로 관리한다(공식 `react-email` 또는 Resend 템플릿). 한국어 본문, 발신자 표시, 문의처, (마케팅이면) 수신 거부 링크.
 4. 발송 코드는 Worker에서: `public.email_deliveries`에 queued 행(`request_id`) → 임대 획득 → 수신자 이메일은 Auth에서 조회(표에 저장하지 않음) → Resend API 호출(idempotency key = `request_id`) → `provider_message_id`·상태만 기록. `email_dispatch` 플래그가 꺼져 있으면 보내지 않는다.
-5. 재시도: 429/5xx만 지수 백오프로 제한 횟수. 4xx(잘못된 주소 등)는 재시도하지 않고 기록.
-6. 바운스·스팸 신고 처리를 위해 웹훅을 만들 때는 서명 검증 후 데이터로만 처리한다.
-7. 공식 `resend`, `email-best-practices`(SPF/DKIM/DMARC, 전달률)를 따른다.
+5. 개발·테스트 메일: 로컬은 Supabase 로컬 스택의 Mailpit(`127.0.0.1:54324`)이나 Worker 단위 테스트의 가짜 발송기로 확인한다. Resend 실제 발송 시험은 사용자가 요청할 때만, 공식 테스트 주소(`delivered@resend.dev` 등)로 한다.
+6. 재시도: 429/5xx만 지수 백오프로 제한 횟수. 4xx(잘못된 주소 등)는 재시도하지 않고 기록.
+7. 바운스·스팸 신고 처리를 위해 웹훅을 만들 때는 서명 검증 후 데이터로만 처리한다.
+8. 공식 `resend`, `resend-cli`, `email-best-practices`(SPF/DKIM/DMARC, 전달률)를 따른다.
 
 ## 개발 규칙
 
@@ -76,3 +79,4 @@ metadata:
 - `../classtime-architecture/assets/survey.json` (`resend`)
 - `docs/backend/DATABASE_SCHEMA.md` (3.9)
 - `AGENTS.md`
+- `../classtime-deployment/references/backend-cli.md` (CLI 인증·허용 명령)

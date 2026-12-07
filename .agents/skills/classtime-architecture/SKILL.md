@@ -4,7 +4,7 @@ description: ClassTime 전체 구조 안내. Student/Editor 두 Electron 앱, �
 metadata:
   owner: classtime
   surveyed: "2026-12-08"
-  supabase-migration: "20261207162011"
+  supabase-migration: "20261207163617"
   status: "desktop implemented; Supabase schema built but not integrated; Worker/R2/email not implemented"
 ---
 

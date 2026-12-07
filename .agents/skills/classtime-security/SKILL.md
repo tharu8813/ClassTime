@@ -4,7 +4,7 @@ description: ClassTime 보안·개인정보 기준. 인증·권한 검증, IPC �
 metadata:
   owner: classtime
   surveyed: "2026-12-08"
-  supabase-migration: "20261207162011"
+  supabase-migration: "20261207163617"
   status: "desktop controls implemented; Supabase RLS/grants/guards built; Worker-side checks not implemented"
 ---
 

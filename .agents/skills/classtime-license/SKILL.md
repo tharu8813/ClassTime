@@ -4,7 +4,7 @@ description: ClassTime 요금제·구독·라이선스 작업 안내. Supabase�
 metadata:
   owner: classtime
   surveyed: "2026-12-08"
-  supabase-migration: "20261207162011"
+  supabase-migration: "20261207163617"
   status: "Supabase billing schema built and catalog seeded; app and payment integration not implemented"
 ---
 
