@@ -331,10 +331,23 @@ function checkGit(manifest) {
     else fail('git', `${p} is NOT ignored`);
   }
   if (gitTracked('.claude/settings.local.json')) fail('git', '.claude/settings.local.json is tracked; run git rm --cached');
-  for (const p of ['.agents/skills/supabase/SKILL.md', '.agents/manifest.json', 'skills-lock.json', '.mcp.json']) {
+  for (const p of ['.agents/skills/supabase/SKILL.md', '.agents/skills/classtime-architecture/SKILL.md',
+    '.agents/skills/classtime-architecture/assets/survey.json', '.agents/manifest.json', 'skills-lock.json', '.mcp.json']) {
     if (gitIgnored(p)) fail('git', `${p} is ignored but must be committed`);
   }
-  ok('git', 'canonical skills, manifest, lock file and .mcp.json are committable');
+  ok('git', 'canonical and ClassTime skills, manifest, lock file and .mcp.json are committable');
+}
+
+// ClassTime project skills (source "local"): structure, frontmatter, links, survey drift and the
+// offline Supabase docs/snapshot check (no network; remote comparison is `classtime-skills.cjs remote`).
+function checkLocalSkills() {
+  const local = path.join(ROOT, 'scripts', 'classtime-skills.cjs');
+  if (!exists(local)) { warn('local-skills', 'scripts/classtime-skills.cjs missing; ClassTime skills not checked'); return; }
+  const { validate, drift, docs } = require(local);
+  for (const r of [...validate(), ...drift(), ...(docs ? docs() : [])]) {
+    const text = (r.area === 'validate' || r.area === 'docs') && r.skill && r.skill !== '*' && r.skill !== '-' ? `${r.skill}: ${r.message}` : r.message;
+    record(r.level, 'local-skills', text);
+  }
 }
 
 function checkGlobalDuplicates(manifest) {
@@ -414,7 +427,7 @@ function main() {
   switch (command) {
     case 'check':
     case 'doctor':
-      checkPlatform(); checkSkills(manifest); checkLinks(manifest); checkMcp(manifest); checkGit(manifest); checkGlobalDuplicates(manifest);
+      checkPlatform(); checkSkills(manifest); checkLocalSkills(); checkLinks(manifest); checkMcp(manifest); checkGit(manifest); checkGlobalDuplicates(manifest);
       print(flag('json'));
       return exitCode();
     case 'platform':

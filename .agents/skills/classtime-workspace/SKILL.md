@@ -1,0 +1,77 @@
+---
+name: classtime-workspace
+description: ClassTime 워크스페이스·수업·문제와 수업 파일 작업 안내. 교사 .classworkspace(SQLite), 학생 .classtime, 제출 .classresult 형식과 배포(workspace:publish는 파일 내보내기)·학생 열기·제출·가져오기 흐름, 문제 형식과 평가 모드, 그리고 Supabase에 구축만 된 클라우드 초안(workspaces·lessons·problems·tests·project nodes)·불변 게시 스냅샷·게시·입장 코드·수강·공유 구조와 아직 없는 온라인 게시·참여·동기화 연동 규칙을 다룬다. 수업·문제 모델, 배포, 파일 형식, 수업 참여, 동기화 작업에 사용한다. Use for ClassTime workspace, lessons, problems, .classtime/.classworkspace/.classresult, publishing, sync.
+metadata:
+  owner: classtime
+  surveyed: "2026-12-08"
+  supabase-migration: "20261207162011"
+  status: "local files implemented; cloud workspace/publication tables built in Supabase, not integrated"
+---
+
+# ClassTime 워크스페이스와 수업
+
+## 언제 사용하나
+
+- 수업·문제·테스트 모델(`core/workspace.cjs`, `core/course-v2.cjs`, `core/quiz.cjs`)을 바꿀 때
+- 배포·학생 파일·제출 파일 흐름이나 형식을 고칠 때
+- 온라인 게시, 수업 참여(코드로 입장 등), 클라우드 동기화를 설계할 때
+
+## 현재 상태 (2026-12-08 조사)
+
+상태 표기: **[구현]** 데스크톱에서 동작 · **[DB만]** Supabase에 구축됨, 프로그램 연동 없음 · **[미구현]**
+
+- **[구현] 파일 기반 수업 흐름 전체:** [references/file-flow.md](references/file-flow.md). "배포"(`workspace:publish`)는 학생용 `.classtime` 파일을 **디스크에 저장**하는 기능이고, 전달은 USB·학교 파일 공유다. 렌더러는 네트워크가 막혀 있다.
+- **[DB만] 클라우드 초안:** `public.workspaces`(결제 계정·기관 소유, `draft_revision`), `public.lessons`, `public.problems`(유형 7종, 평가 모드 learning·assignment·assessment), `public.problem_private_materials`(교사 전용), `public.problem_project_nodes`, `public.problem_tests`(public·hidden), `public.workspace_libraries`, `public.problem_libraries`, `public.workspace_shares`(clone·edit·grade). 하위 표 변경 시 트리거가 `draft_revision`을 올린다. 로컬 ID용 `legacy_id` 열이 있다.
+- **[DB만] 게시·수강:** 불변 `public.publication_snapshots`(학생용·비공개 매니페스트 분리, 봉인 후 불변)와 `public.publication_snapshot_problems`(시도 한도 기본 10), 워크스페이스당 하나인 `public.publications`(offline·scheduled·published), `public.join_codes`(6자리 코드 HMAC만), `public.enrollments`(pending·active·blocked·withdrawn·rejected), 공개 범위·마감·공지·접속 표. 상태 뷰 `public.publication_status`.
+- **[미구현]:** 업로드·동기화 코드, 게시·입장 코드 API, 예약 게시 시작 작업자, 앱 화면. `docs/REWORK.MD` 1.3은 v1.0 범위에서 온라인 계정·클라우드 동기화를 제외했다. R2 버킷은 비어 있다.
+- 문서: `docs/backend/DATABASE_SCHEMA.md` 3.5–3.6, 관계는 `docs/backend/DATABASE_RELATIONSHIPS.md` 4–5장.
+
+## 관련 시스템
+
+- 교사: `electron/workspace-ipc.cjs`, `src/teacher-workspace.mjs`, `core/workspace-store.cjs`, `core/package-engine.cjs`
+- 학생: `electron/learning-ipc.cjs`, `src/student-workspace.mjs`, `core/classtime-file.cjs`, `core/student-files.cjs`
+- [DB만]: 위 Supabase 표 (`classtime-database`), 파일 본문은 R2(`classtime-storage`), 기관 소속(`classtime-education`), 게시 한도(`classtime-license`)
+
+## 작업 절차
+
+1. `docs/FILE_FORMAT.md`와 [references/file-flow.md](references/file-flow.md)를 읽는다.
+2. 형식을 바꾸면 **읽기 호환**을 먼저 설계한다: 이전 파일 읽기, 새 필드 기본값, 버전 번호(`SCHEMA_VERSION`, `.classtime` 형식 2/3, SQLite `user_version`).
+3. 학생에게 가는 데이터는 반드시 `core/assessment-policy.cjs`의 `projectPublicProblem`/`assertPublicProblem`을 거친다.
+4. 쓰기는 `core/atomic-file.cjs`/`core/publish-new-file.cjs`를 쓴다(임시 파일 → fsync → 이름 바꾸기, 기존 파일 덮어쓰기 방지).
+5. 온라인 기능은 로컬 흐름을 그대로 두고 추가한다. 먼저 `classtime-database` 재검증으로 표를 확인하고, 로컬 문서 ↔ 클라우드 표 매핑(`legacy_id`, 문제 유형·평가 모드 값)과 충돌 해결 규칙을 문서화한 뒤 `classtime-storage`, `classtime-backend` 절차로 구현한다.
+6. 학생에게 가는 매니페스트(`student_manifest_key`)와 교사 전용 매니페스트(`private_manifest_key`)를 섞지 않는다. 숨은 테스트·교사 메모·정답은 비공개 쪽에만.
+
+## 개발 규칙
+
+- 교사 전용 데이터(교사 메모, `referenceCode`, 비공개 테스트, 퀴즈 원본 정답, 전교생 제출)는 학생 파일·업로드 대상에 들어가지 않는다.
+- 기존 학생 코드를 수업 업데이트·복원·충돌 해결로 지우지 않는다(스냅샷 유지).
+- 확인 횟수는 되돌리기로 줄지 않는다(`docs/FILE_FORMAT.md` 부정행위 완화).
+- 동기화를 만들 때 로컬 파일이 원본이다. 서버 사본과 충돌하면 사용자에게 선택을 맡기고 자동 덮어쓰기하지 않는다.
+- 문서 모델 변경은 학생·교사·미리보기 세 호출 경로 모두 테스트한다(`docs/SHARED_ENGINE.md`).
+
+## 금지 사항
+
+- `workspace:publish`를 온라인 게시로 설명하거나 서버 업로드를 끼워 넣기(별도 기능으로 설계)
+- 교사 원본 `.classworkspace` 전체를 클라우드에 업로드
+- 이전 형식 읽기 지원 제거
+- 학생 파일 헤더(평문)에 학생 이름 등 개인정보 추가
+- 존재하지 않는 게시·참여 API를 코드에서 호출, DB 표가 있다고 온라인 게시를 [구현]으로 기록
+- 봉인된 게시 스냅샷을 고치는 흐름(새 스냅샷을 만들고 `public.publications`의 포인터만 바꾼다)
+
+## 검증 절차
+
+- `node --test tests/workspace.test.cjs tests/workspace-store.test.cjs tests/classtime-file.test.cjs tests/package-engine.test.cjs tests/offline-workflow.test.cjs tests/publish-new-file.test.cjs tests/teacher-workspace.test.cjs`
+- 샘플 열기: `samples/*.classtime`
+- 형식 변경 시 이전 버전 픽스처(`tests/fixtures`)로 읽기 테스트 추가
+
+## 관련 Skills와 문서
+
+- ClassTime: `classtime-grading`, `classtime-storage`, `classtime-database`, `classtime-education`, `classtime-security`
+- 문서: `docs/FILE_FORMAT.md`, `docs/SHARED_ENGINE.md`, `docs/PRODUCT_SPEC.md`(v0.2, 오래됨)
+
+## 참조 파일
+
+- `references/file-flow.md`
+- `core/workspace.cjs`, `core/course-v2.cjs`, `core/quiz.cjs`, `core/assessment-policy.cjs`, `core/package-engine.cjs`, `core/classtime-file.cjs`, `core/submission.cjs`
+- `electron/workspace-ipc.cjs`, `electron/learning-ipc.cjs`
+- `docs/backend/DATABASE_SCHEMA.md`(3.5–3.6), `docs/backend/DATABASE_RELATIONSHIPS.md`

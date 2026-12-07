@@ -1,0 +1,126 @@
+# ClassTime Supabase 마이그레이션 현황과 재검증
+
+> **조사일 2026-12-08** (DB 시각 2026-12-07 16:19 UTC) · 프로젝트 `ubwtikzzocuusknonxwp`
+> **마지막 확인 마이그레이션 `20261207162011`** — `classtime_bounded_attempt_and_storage_quota_queries` (총 33개)
+> 기록된 지문: [supabase-snapshot.json](supabase-snapshot.json) · 지문 조회 SQL: [sql/schema-fingerprint.sql](sql/schema-fingerprint.sql)
+
+## 1. 현재 상황
+
+- 마이그레이션 33개가 **원격에만** 있다. 저장소에는 `supabase/` 폴더와 마이그레이션 파일이 없다.
+- 2026-12-07 14:46–16:20 UTC 사이에 연속으로 적용되었다. 다른 세션(ChatGPT)이 스키마를 만드는 중이므로 **이 목록은 계속 늘어날 수 있다.**
+- 원격과 저장소를 일치시키는 일(`supabase db pull` 등으로 파일화)은 아직 하지 않았다. 할지 여부는 사용자와 스키마를 만드는 세션이 정한다.
+
+## 2. 적용된 마이그레이션 (버전 순)
+
+| # | 버전 | 이름 | 영역 |
+|---|---|---|---|
+| 1 | 20261207144639 | classtime_plan_feature_catalog | 요금제·기능 카탈로그 |
+| 2 | 20261207144910 | classtime_subscription_license_addon_schema | 구독·라이선스·추가 상품 |
+| 3 | 20261207144951 | classtime_effective_billing_entitlements | 유효 권한 뷰 |
+| 4 | 20261207145344 | classtime_organization_membership_and_seats | 기관·구성원·좌석 |
+| 5 | 20261207145639 | classtime_workspace_lesson_problem_drafts | 워크스페이스 초안 |
+| 6 | 20261207145704 | classtime_workspace_integrity_guards | 초안 무결성 |
+| 7 | 20261207150002 | classtime_publication_enrollment_schema | 게시·수강 |
+| 8 | 20261207150040 | classtime_publication_enrollment_integrity | 게시·수강 무결성 |
+| 9 | 20261207150434 | classtime_learning_submission_grading_schema | 학습·제출·채점 |
+| 10 | 20261207150530 | classtime_learning_grading_integrity_and_views | 채점 무결성·뷰 |
+| 11 | 20261207150615 | classtime_submission_stable_order | 제출 순서 |
+| 12 | 20261207150926 | classtime_storage_registry_and_retention_schema | 저장소 등록·보존 |
+| 13 | 20261207151010 | classtime_storage_quota_and_reference_integrity | 저장 한도·참조 |
+| 14 | 20261207151043 | classtime_storage_history_and_trash_retention | 이력·휴지통 |
+| 15 | 20261207151856 | classtime_payment_promotion_ledger_schema | 결제·프로모션 |
+| 16 | 20261207151942 | classtime_payment_promotion_integrity | 결제 무결성 |
+| 17 | 20261207152005 | classtime_trial_and_beta_grant_functions | 체험·베타 함수 |
+| 18 | 20261207152056 | classtime_paid_invoice_fulfillment_tracking | 결제 반영 추적 |
+| 19 | 20261207152840 | classtime_support_operations_schema | 지원·운영 |
+| 20 | 20261207152920 | classtime_support_operations_integrity | 지원·운영 무결성 |
+| 21 | 20261207153010 | classtime_operations_permission_hardening | 운영 권한 강화 |
+| 22 | 20261207153732 | classtime_account_role_membership_integrity | 역할·구성원 무결성 |
+| 23 | 20261207153844 | classtime_organization_billing_identity_and_archive_access | 기관 결제 식별·보관 |
+| 24 | 20261207154312 | classtime_attempt_visibility_snapshot_integrity | 시도·공개 범위 |
+| 25 | 20261207154346 | classtime_student_storage_manifest_isolation | 학생 매니페스트 격리 |
+| 26 | 20261207155135 | classtime_paid_subscription_invoice_integrity | 유료 구독·청구서 |
+| 27 | 20261207155208 | classtime_atomic_invoice_fulfillment_and_renewal_failure | 원자적 반영·갱신 실패 |
+| 28 | 20261207155422 | classtime_payment_method_and_checkout_guards | 결제 수단·결제 가드 |
+| 29 | 20261207161142 | classtime_session_and_default_privilege_hardening | 세션·기본 권한 강화 |
+| 30 | 20261207161232 | classtime_privacy_workflow_and_data_minimization | 개인정보 요청·최소화 |
+| 31 | 20261207161245 | classtime_direct_student_file_scope_and_profile_limits | 학생 파일 범위·프로필 제한 |
+| 32 | 20261207161957 | classtime_selective_learning_and_billing_indexes | 학습·결제 조회 인덱스(+17, 중복 2개 삭제) |
+| 33 | 20261207162011 | classtime_bounded_attempt_and_storage_quota_queries | 시도 한도·저장 한도 검사 쿼리 개선 |
+
+조사 중 변화: 이 문서를 쓰는 동안(16:19 UTC 지문) 다른 세션이 32·33번을 추가했다. 재검증 절차(아래 3.2)의 `remote` 비교가 이를 "새 마이그레이션 2개, 인덱스 285→300, 함수·인덱스 정의 해시 변경"으로 잡았고, 바뀐 범위(인덱스, `private.guard_counted_attempt()`·`private.guard_storage_object()` 본문)만 다시 조사해 반영했다. 표·뷰·정책·함수 이름·트리거·클라이언트 권한은 바뀌지 않았다.
+
+`profiles`·`user_roles`와 가입 트리거는 이 33개 이전부터 있던 구조로 보인다(마이그레이션 이름에 없음). 원래 만든 SQL은 확인하지 못했다.
+
+## 3. 재검증 절차
+
+### 3.1 오프라인 검증 (자격 증명 불필요, CI·로컬)
+
+```powershell
+node scripts/classtime-skills.cjs docs
+```
+
+확인하는 것:
+- `docs/backend/` 문서 5개와 `supabase-snapshot.json`, `sql/schema-fingerprint.sql`이 있는지
+- 각 문서 머리말에 조사일과 **스냅샷의 마지막 마이그레이션 버전**이 적혀 있는지(스냅샷만 고치고 문서를 잊으면 실패)
+- `classtime-architecture/assets/survey.json`의 Supabase 기록이 스냅샷과 같은지
+- Skills와 문서에서 `public.이름`·`private.이름()` 형태로 쓴 DB 객체가 스냅샷에 실제로 있는지(오타·삭제된 표 감지)
+- 스냅샷의 모든 표가 `DATABASE_SCHEMA.md`에 나오는지(문서 누락 감지)
+- 저장소에 `supabase/migrations/`가 생기면 파일 목록이 스냅샷 버전과 같은지
+
+### 3.2 원격 검증 (읽기 전용 MCP 필요)
+
+1. Supabase MCP가 `read_only=true`로 연결되었는지 본다(`node scripts/agent-env.cjs check`). 안 되어 있으면 사용자에게 `/mcp` 재인증을 요청한다.
+2. `list_migrations`로 마지막 버전만 먼저 본다. 스냅샷의 `20261207162011`와 같으면 3으로, 다르면 새 마이그레이션이 있다는 뜻이다.
+3. [sql/schema-fingerprint.sql](sql/schema-fingerprint.sql)을 MCP `execute_sql`로 실행한다(카탈로그 SELECT만). 결과 JSON(`fingerprint` 값)을 스크래치 파일로 저장한다. 저장소에 커밋하지 않는다.
+4. 비교한다:
+   ```powershell
+   node scripts/classtime-skills.cjs remote --input <저장한 파일>
+   ```
+   새·삭제된 마이그레이션, 표, 뷰, 정책, 함수, 트리거, 클라이언트 권한, 열·제약·인덱스 해시 차이를 보여 준다. 차이가 없으면 문서가 최신이다.
+5. 차이가 있으면 바뀐 영역만 다시 조사해 `docs/backend/*.md`, `supabase-snapshot.json`(새 지문으로 교체), `survey.json`, 관련 Skill의 "현재 상태"를 **한 변경으로** 고친다. 그 뒤 `node scripts/classtime-skills.cjs`를 실행한다.
+
+`remote` 명령도 네트워크에 접속하지 않는다. MCP로 받은 JSON 파일만 읽는다.
+
+### 3.3 변경 가능성이 큰 정보
+
+| 정보 | 이유 | 다시 볼 곳 |
+|---|---|---|
+| 마이그레이션 목록·표·함수 | 다른 세션이 스키마 작업 중 | `list_migrations`, 지문 |
+| RLS 정책·클라이언트 권한 | 지금은 서버 전용 설계. 클라이언트 기능이 생기면 바뀜 | `pg_policies`, `clientGrants` |
+| 카탈로그 값(가격·한도) | 출시 전 조정 가능, 프로모션 비활성 | `plans`, `addons`, `subscription_policies` SELECT |
+| 기능 플래그 | 모두 꺼짐 | `service_feature_flags` SELECT |
+| 진단 결과 | 데이터·스키마에 따라 변함 | `get_advisors` |
+| Auth 설정 | MCP로 읽을 수 없음 | Supabase 대시보드 |
+
+## 4. 시드된 카탈로그 값
+
+공개 카탈로그(사용자 데이터 아님). 2026-12-08 기준, 원화.
+
+### 요금제 (`plans`)
+| 코드 | 범위 | 월/연 | 교사 좌석 | 동시 게시 | 워크스페이스당 학생 | 저장 | 휴지통/백업 | 워크스페이스 이력 | 학생 코드 이력 | 추가 상품 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `free` | individual | 0 / 0 | 1 | 5 | 30 | 3 GB | 30 / 30일 | 없음 | 없음 | 불가 |
+| `pro` | individual | 9,900 / 99,000 | 1 | 20 | 50 | 10 GB | 90 / 60일 | 90일 | 90일 | 가능 |
+| `education` | organization | 69,000 / 690,000 | 10 | 무제한 | 무제한 | 50 GB | 90 / 90일 | 180일 | 365일 | 가능 |
+
+워크스페이스 수·수업 수·문제 수·제출 보존은 세 요금제 모두 무제한(NULL). 지원 우선순위 0/1/2.
+
+### 기능 (`features` 101개, `plan_features`)
+범주: ai 12, analytics 8, authoring 15, classroom 9, cloud 12, collaboration 7, grades 8, grading 9, history 7, institution 10, institution_analytics 4. 켜진 기능: free 57, pro 83, education 101.
+
+### 추가 상품 (`addons` 17개, 모두 active)
+- 저장 공간: 5 GB(990) · 10 GB(1,900) · 25 GB(3,900) · 50 GB(6,900) · 100 GB(11,900) · 500 GB(49,900) — 월 가격, 연 가격은 10배
+- 동시 게시 +5(1,900) · +10(3,500) — Pro만
+- 워크스페이스당 학생 +10(1,900) · +30(4,900) · +50(6,900) — Pro만
+- 교사 라이선스 +1(6,900) · +5(29,900) · +10(54,900) — Education만
+- 휴지통 +90일(990), 워크스페이스 이력 +90일(1,900), 학생 코드 이력 +90일(2,900)
+- Pro 12종, Education 12종(`plan_addons` 24행). Pro에는 100/500 GB와 교사 좌석이 없고, Education에는 게시·학생 추가가 없다.
+
+### 구독 정책 (`subscription_policies`)
+결제 유예 7일, 기관 유예 30일, Pro 체험 30일(결제 수단 불필요, 자동 갱신 없음, 추가 상품 불가), 출시 첫 결제 할인 30%, 베타 Pro 3개월.
+
+### 프로모션·플래그·구성 요소
+- `promotions`: `launch_first_payment`(first_payment, 30%, base_plan) **비활성**, 쿠폰 없음.
+- `service_feature_flags` 5개 모두 꺼짐: `ai_support`, `automatic_storage_cleanup`, `email_dispatch`, `maintenance_mode`, `payment_checkout`.
+- `service_components` 6개(api, auth, database, email, payment, storage) 모두 `unknown`.

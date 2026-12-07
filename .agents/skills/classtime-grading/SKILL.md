@@ -1,0 +1,80 @@
+---
+name: classtime-grading
+description: ClassTime 채점·학습 진행 작업 안내. 학생 "정답 확인"(학습용, core/learning.cjs)과 교사 "공식 성적" 재채점(core/gradebook.cjs)의 차이, 실행·채점 엔진(problem-execution, judge, AppContainer 샌드박스, 퀴즈, DB·외부 IDE 채점), 확인 횟수 정책, 제출 반영 규칙, 성적표 CSV·통계, 그리고 Supabase에 구축만 된 온라인 학습 진행·시도·제출·채점 실행·성적·피드백·재제출 표와 요약 뷰(앱 연동 없음)의 규칙을 다룬다. 문제 풀이, 제출, 자동 채점, 점수, 진도, 학습 데이터 작업에 사용한다. Use for ClassTime grading, judge, attempts, submissions, gradebook, statistics.
+metadata:
+  owner: classtime
+  surveyed: "2026-12-08"
+  supabase-migration: "20261207162011"
+  status: "local grading implemented; online grading tables built in Supabase, not integrated"
+---
+
+# ClassTime 채점과 학습 진행
+
+## 언제 사용하나
+
+- 정답 확인, 확인 횟수, 피드백 수준, 진도 해제 규칙을 바꿀 때
+- 실행·채점 엔진, 언어 어댑터, 채점 규칙을 고칠 때
+- 제출 가져오기, 재채점, 성적표, 통계를 다룰 때
+- 성적·학습 데이터를 서버로 보내는 기능을 설계할 때
+
+## 현재 상태 (2026-12-08 조사)
+
+상태 표기: **[구현]** 데스크톱에서 동작 · **[DB만]** Supabase에 구축됨, 프로그램 연동 없음 · **[미구현]**
+
+- **[구현] 로컬:** 학습용 확인, 공식 재채점, 성적표 CSV, 제출 비교·검증 이력. [references/grading-pipeline.md](references/grading-pipeline.md)
+- **[DB만] 온라인 학습·채점 구조:**
+  - `public.student_progress`(상태 not_started·in_progress·locally_passed·completed, 초안 리비전, 클라이언트 보고 학습 시간 — **공식 근거 아님**), `public.problem_attempts`(결과 6종, `counted`·`practice`), `public.submissions`(전역 `submission_order`)
+  - `public.grading_runs`(source teacher_local·trusted_server, `engine_version`), `public.grading_test_results`(public·hidden), `public.grades`(manual·verified_run, 추가 전용, 최신이 현재 — 뷰 `public.current_official_grades`)
+  - `public.student_feedback`(줄 단위), `public.resubmission_requests`, 시도 한도·소진 동작은 게시 스냅샷(`public.publication_snapshot_problems`)에 고정
+  - 요약 뷰 `public.student_problem_summary`, `public.student_grade_summary`
+  - 트리거가 학습 맥락(활성 수강·라이브 게시·보이는 문제)·마감·시도 한도·채점 권한·만점 이하를 강제한다.
+- **[미구현]:** 제출 업로드, 서버 채점(`trusted_server`) 작업자, 교사 앱 → 서버 성적 업로드, 온라인 성적 게시·실시간 모니터링(`docs/REWORK.MD` 1.3에서 v1.0 제외).
+
+## 관련 시스템
+
+- `core/runtime/*`, `core/sandboxed-runner.cjs`, `core/windows-sandbox.cjs`, `core/quiz.cjs`, `core/db/*`, `core/external-ide/*`
+- `core/learning.cjs`, `core/gradebook.cjs`, `core/official-security.cjs`, `core/assessment-policy.cjs`
+- `electron/learning-ipc.cjs`, `electron/gradebook-ipc.cjs`, `electron/run-ipc.cjs`
+
+## 작업 절차
+
+1. 변경이 학습용 확인인지 공식 채점인지 먼저 구분한다. 공통 실행은 `core/runtime/problem-execution.cjs` 하나만 고친다(`docs/SHARED_ENGINE.md`).
+2. 실행 격리·자원 제한에 영향이 있으면 `docs/RUNTIME_DESIGN.md`와 `classtime-security`를 읽는다.
+3. 정책 값을 추가하면 `core/workspace.cjs` `normalizeSettings` 허용 목록과 기본값, 교사 설정 UI, 학생 투영을 함께 바꾼다.
+4. 학생·교사·미리보기 세 경로의 회귀 테스트를 추가한다.
+5. 서버로 성적을 보낼 때는 `verifications` 기반 공식 점수만, 교사 동작으로 보낸다. DB에서는 `public.grading_runs`(`source='teacher_local'`, `engine_version`)를 먼저 기록하고 그 실행을 근거로 `public.grades`(`source='verified_run'`)를 추가한다. 수동 조정은 `manual` + `reason`.
+6. 학생 앱의 정답 확인 결과는 `public.problem_attempts`·`public.student_progress`(학습 기록)로만 보낸다. 성적 표에 쓰지 않는다.
+
+## 개발 규칙
+
+- 공식 점수는 교사 원본 기준 재실행 결과뿐이다. 학생 파일의 점수·확인 결과·타임라인을 성적 근거로 쓰지 않는다.
+- 공식 채점은 `withOfficialGrading`/`assertOfficialIsolation` 경계 안에서 실행한다.
+- 채점 환경 오류는 학생 시도로 세지 않는다.
+- 확인 횟수는 되돌리기·복원으로 줄지 않는다(`keepCharges`).
+- 학생 코드 실행은 UI 프로세스에서 직접 하지 않는다. 네트워크 없이 실행한다.
+- AI는 점수를 매기지 않는다. 제출물의 프롬프트 인젝션은 표시만 한다(`core/ai-guard.cjs` `scanSubmission`).
+
+## 금지 사항
+
+- 학생 측 결과를 공식 점수로 업로드·저장(`public.student_progress`·`reported_score`를 성적 근거로 쓰기)
+- 숨은 테스트(`visibility='hidden'`) 결과 상세를 학생 API로 반환
+- 비공개 테스트·원본 정답을 학생 파일이나 학생 대상 API 응답에 포함
+- 샌드박스 우회 실행 경로 추가, 시간·메모리 제한 해제
+- 실제 학생 제출을 테스트 픽스처로 사용
+
+## 검증 절차
+
+- 핵심: `node --test tests/learning.test.cjs tests/gradebook.test.cjs tests/problem-execution.test.cjs tests/runtime-judge.test.cjs tests/quiz.test.cjs tests/anti-cheat.test.cjs tests/assessment-policy.test.cjs`
+- 격리: `tests/sandboxed-runner.test.cjs`, `tests/windows-sandbox.test.cjs`, `tests/official-security.test.cjs`
+- 전체: `npm.cmd test` (Windows에서 직렬 실행, 오래 걸림)
+
+## 관련 Skills와 문서
+
+- ClassTime: `classtime-workspace`, `classtime-security`, `classtime-testing`, `classtime-education`
+- 문서: `docs/RUNTIME_DESIGN.md`, `docs/SHARED_ENGINE.md`, `docs/FILE_FORMAT.md`, `docs/COMPETITION_DESIGN.md`
+
+## 참조 파일
+
+- `references/grading-pipeline.md`
+- `core/runtime/problem-execution.cjs`, `core/runtime/judge.cjs`, `core/runtime/grading-rules.cjs`, `core/learning.cjs`, `core/gradebook.cjs`, `core/official-security.cjs`
+- `docs/backend/DATABASE_SCHEMA.md` (3.7), `docs/backend/DATABASE_FUNCTIONS.md`
