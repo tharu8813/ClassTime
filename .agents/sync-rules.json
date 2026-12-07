@@ -1,0 +1,65 @@
+{
+  "$comment": "Which Skills and docs to review when a path changes (AGENTS.md section 9, docs/AGENT_WORKFLOW.md section 6). Checked by `node scripts/classtime-skills.cjs sync` (changed files) and `guides` (targets exist). Paths are repository-relative; `*` matches within a folder, `**` across folders. Patterns may name files that do not exist yet (planned Worker code).",
+  "rules": [
+    {
+      "id": "database-schema",
+      "label": "데이터베이스 스키마 변경",
+      "paths": ["supabase/migrations/**", "supabase/tests/**", "supabase/migration-manifest.json", "core/workspace-store.cjs", "core/workspace-database.cjs", "core/workspace.cjs"],
+      "review": [".agents/skills/classtime-database", "docs/backend", "docs/cloud-database", ".agents/skills/classtime-architecture/assets/survey.json"]
+    },
+    {
+      "id": "api",
+      "label": "API 추가·수정 (Worker)",
+      "paths": ["workers/**", "worker/**", "**/wrangler.toml", "**/wrangler.json", "**/wrangler.jsonc"],
+      "review": [".agents/skills/classtime-backend", "docs/cloud-database/BACKEND_API_GUIDE.md"]
+    },
+    {
+      "id": "external-service",
+      "label": "새 외부 서비스 연동, MCP·Skills 구성",
+      "paths": [".mcp.json", ".agents/manifest.json", "skills-lock.json", "docs/agent-env/**"],
+      "review": ["docs/AGENT_ENVIRONMENT.md", "docs/AGENT_PERMISSIONS.md", ".agents/skills/classtime-architecture"]
+    },
+    {
+      "id": "env-bindings",
+      "label": "환경 변수·Binding 변경",
+      "paths": ["**/wrangler.toml", "**/wrangler.json", "**/wrangler.jsonc", ".env.example", "**/.dev.vars.example"],
+      "review": [".agents/skills/classtime-backend", ".agents/skills/classtime-deployment"]
+    },
+    {
+      "id": "permissions",
+      "label": "사용자 권한·역할 변경",
+      "paths": ["electron/ipc-security.cjs", "electron/preload.cjs", "core/official-security.cjs", "core/workspace-password.cjs", "supabase/migrations/*role*", "supabase/migrations/*permission*", "supabase/migrations/*membership*", "supabase/migrations/*session*"],
+      "review": [".agents/skills/classtime-security", ".agents/skills/classtime-auth", "docs/cloud-database/ACCESS_MATRIX.md"]
+    },
+    {
+      "id": "billing",
+      "label": "구독·요금제 변경",
+      "paths": ["supabase/migrations/*plan*", "supabase/migrations/*billing*", "supabase/migrations/*subscription*", "supabase/migrations/*payment*", "supabase/migrations/*invoice*", "supabase/migrations/*license*", "supabase/migrations/*trial*"],
+      "review": [".agents/skills/classtime-license", "docs/cloud-database/BILLING_POLICY.md"]
+    },
+    {
+      "id": "file-format",
+      "label": "파일 형식 변경",
+      "paths": ["core/classtime-file.cjs", "core/formats.cjs", "core/package-engine.cjs", "core/submission.cjs", "core/course-v2.cjs", "core/file-security.cjs"],
+      "review": ["docs/FILE_FORMAT.md", ".agents/skills/classtime-workspace"]
+    },
+    {
+      "id": "grading-engine",
+      "label": "채점 엔진 변경",
+      "paths": ["core/runtime/**", "core/learning.cjs", "core/gradebook.cjs", "core/quiz.cjs", "core/assessment-policy.cjs", "core/external-ide/**"],
+      "review": [".agents/skills/classtime-grading", "docs/SHARED_ENGINE.md", "docs/RUNTIME_DESIGN.md"]
+    },
+    {
+      "id": "security-policy",
+      "label": "보안 정책 변경",
+      "paths": ["SECURITY.md", "electron/ipc-security.cjs", "core/windows-sandbox.cjs", "core/sandboxed-runner.cjs", "native/**", "AGENTS.md"],
+      "review": [".agents/skills/classtime-security", "docs/AGENT_PERMISSIONS.md"]
+    },
+    {
+      "id": "deployment",
+      "label": "배포 방식 변경",
+      "paths": ["scripts/package-windows.cjs", "scripts/verify-package-security.cjs", "config/**", "electron/app-update.cjs", ".github/workflows/**"],
+      "review": [".agents/skills/classtime-deployment", "WINDOWS_BUILD.md", ".agents/skills/classtime-testing"]
+    }
+  ]
+}

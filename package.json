@@ -23,7 +23,8 @@
     "agent:install": "node scripts/agent-env.cjs install",
     "agent:update": "node scripts/agent-env.cjs update",
     "agent:restore": "node scripts/agent-env.cjs restore",
-    "agent:skills": "node scripts/classtime-skills.cjs"
+    "agent:skills": "node scripts/classtime-skills.cjs",
+    "agent:sync": "node scripts/classtime-skills.cjs sync"
   },
   "dependencies": {
     "marked": "14.0.0",

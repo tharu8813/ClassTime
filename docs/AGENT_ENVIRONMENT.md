@@ -3,7 +3,8 @@
 여러 코딩 에이전트(Claude Code, Grok, Codex 등)가 같은 Skills, MCP 설정, 규칙을 함께 쓰도록 만든 구성입니다.
 대상 서비스는 Supabase, Cloudflare Workers, Cloudflare R2, Resend입니다.
 
-- 마지막 정리: 2026-12-08 (STEP 5: ClassTime 전용 Skills 13개 추가)
+- 마지막 정리: 2026-12-08 (STEP 6: 공통 개발 규칙·권한·동시 작업 문서, `guides`·`sync` 검사 추가)
+- 공통 규칙: [AGENTS.md](../AGENTS.md) · 작업 흐름 [AGENT_WORKFLOW.md](AGENT_WORKFLOW.md) · 권한 [AGENT_PERMISSIONS.md](AGENT_PERMISSIONS.md) · 동시 작업 [AGENT_COLLABORATION.md](AGENT_COLLABORATION.md)
 - 관리 스크립트: [`scripts/agent-env.cjs`](../scripts/agent-env.cjs), [`scripts/classtime-skills.cjs`](../scripts/classtime-skills.cjs)
 - ClassTime 전용 Skills 안내: [CLASSTIME_SKILLS.md](CLASSTIME_SKILLS.md)
 - 관리 기준 파일: [`.agents/manifest.json`](../.agents/manifest.json), [`skills-lock.json`](../skills-lock.json), [`.mcp.json`](../.mcp.json)
@@ -12,12 +13,16 @@
 
 ```
 ClassTime-main/
-├─ AGENTS.md                  공통 규칙 (Codex·Grok 등이 직접 읽음)
-├─ CLAUDE.md                  "@AGENTS.md" 한 줄. Claude Code가 같은 규칙을 읽게 함
+├─ AGENTS.md                  공통 규칙 단일 기준 (Codex·Cursor·Grok·Copilot 등이 직접 읽음)
+├─ CLAUDE.md                  "@AGENTS.md" + Claude Code 전용 사용법만
+├─ GEMINI.md                  "@./AGENTS.md" 불러오기만 (Gemini CLI)
+├─ .github/copilot-instructions.md  AGENTS.md를 가리키기만 (GitHub Copilot)
+├─ .github/pull_request_template.md 완료 보고 형식 = PR 본문
 ├─ .mcp.json                  MCP 서버 3개 (OAuth, 비밀값 없음)            ← 커밋
 ├─ skills-lock.json           Skill별 출처·커밋·해시 (버전 고정)          ← 커밋
 ├─ .agents/
 │  ├─ manifest.json           유지/제거 Skills, 이유, MCP 기대값          ← 커밋
+│  ├─ sync-rules.json         변경 경로 → 검토할 Skills·문서 (sync 검사)  ← 커밋
 │  └─ skills/<name>/          공식 Skills 14개 + ClassTime 전용 13개(classtime-*) ← 커밋
 ├─ .claude/skills/<name>  ->  ../../.agents/skills/<name>   (생성물, git 제외)
 ├─ .grok/skills/<name>    ->  ../../.agents/skills/<name>   (생성물, git 제외)
@@ -39,7 +44,12 @@ ClassTime-main/
 | Claude Code (CLI·데스크톱) | `CLAUDE.md` → `AGENTS.md` | `.claude/skills` (링크) | `.mcp.json` (프로젝트) | 사용 중, 검증함 |
 | Grok Build | `AGENTS.md` | `.grok/skills` (링크) | Grok 자체 설정 | 링크만 구성 |
 | Codex | `AGENTS.md` | `.agents/skills` (직접 읽음) | `~/.codex/config.toml` | 호환만 유지, **실행·검증하지 않음** |
-| 그 밖의 에이전트 (Cursor 등) | `AGENTS.md` | `.agents/skills` 또는 `manifest.json`에 경로 추가 | 각 도구 설정 | 필요할 때 추가 |
+| Cursor | `AGENTS.md` | `.agents/skills` (AGENTS.md 선택표의 경로를 직접 읽음) | Cursor MCP 설정 | 규칙 파일만 구성, 실행·검증하지 않음 |
+| Gemini CLI | `GEMINI.md` → `AGENTS.md` (`@./AGENTS.md` 불러오기) | `.agents/skills` (직접 읽음) | `~/.gemini/settings.json` | 규칙 파일만 구성, 실행·검증하지 않음 |
+| GitHub Copilot | `.github/copilot-instructions.md` → `AGENTS.md` | `.agents/skills` (직접 읽음) | 저장소·IDE 설정 | 규칙 파일만 구성, 실행·검증하지 않음 |
+| 그 밖의 에이전트 | `AGENTS.md` | `.agents/skills` 또는 `manifest.json`에 경로 추가 | 각 도구 설정 | 필요할 때 추가 |
+
+에이전트별 파일에는 규칙을 쓰지 않습니다. `node scripts/classtime-skills.cjs guides`가 진입 파일이 `AGENTS.md`를 불러오는지, `CLAUDE.md`가 공통 규칙을 중복하지 않는지 검사합니다.
 
 새 에이전트를 추가하려면 `.agents/manifest.json`의 `agentSkillDirs`에 `"이름": "경로"`를 넣고, `.gitignore`에 그 경로를 추가한 뒤 `link`를 실행하면 됩니다.
 
@@ -112,7 +122,7 @@ skills.sh 감사(2026-10~11 기준)와 Skill 파일을 직접 읽은 결과입�
 |---|---|---|
 | Gen Agent Trust Hub | Pass | 명령 실행, 외부 다운로드, 간접 프롬프트 주입 표면이 있지만 용도와 맞음 |
 | Socket | Warn | 불투명한 헬퍼 스크립트에 비밀값(API 토큰, Turnstile secret)을 넘김 |
-| Snyk | Warn (MEDIUM) | W012: `scripts/persist-skill.sh`가 실행 중에 `github.com/cloudflare/skills`의 **고정되지 않은 HEAD**를 clone함 |
+| Snyk | Warn (MEDIUM) | W012: `turnstile-spin/scripts/persist-skill.sh`가 실행 중에 `github.com/cloudflare/skills`의 **고정되지 않은 HEAD**를 clone함 |
 
 실제 원인
 - `auth-probe.sh`가 권한을 확인하려고 Cloudflare API에 **쓰기 요청(POST)**을 보냅니다. 위젯이 실수로 만들어지면 DELETE로 지우도록 되어 있습니다.
@@ -181,7 +191,8 @@ Node 스크립트라서 Windows·Linux·macOS에서 같은 명령으로 동작�
 | 명령 | npm 단축 | 하는 일 |
 |---|---|---|
 | `node scripts/agent-env.cjs check` | `npm.cmd run agent:check` | 운영체제·도구, Skills 누락·lock 불일치, ClassTime 전용 Skills 규격·드리프트(`local-skills`), 링크 상태, MCP 설정·비밀값 노출, Git 제외 상태, 전역 중복 점검. 실패하면 종료 코드 1 |
-| `node scripts/classtime-skills.cjs [validate\|drift]` | `npm.cmd run agent:skills` | ClassTime 전용 Skills만 검사. 자세한 내용은 [CLASSTIME_SKILLS.md](CLASSTIME_SKILLS.md) 6장 |
+| `node scripts/classtime-skills.cjs [validate\|drift\|docs\|guides]` | `npm.cmd run agent:skills` | ClassTime 전용 Skills·Supabase 문서·에이전트 지침 검사. 자세한 내용은 [CLASSTIME_SKILLS.md](CLASSTIME_SKILLS.md) 6장 |
+| `node scripts/classtime-skills.cjs sync [--base <ref>]` | `npm.cmd run agent:sync` | 바뀐 파일 기준으로 검토할 Skills·문서 안내([AGENT_WORKFLOW.md](AGENT_WORKFLOW.md) 6장) |
 | `node scripts/agent-env.cjs link` | `npm.cmd run agent:link` | `.claude/skills`, `.grok/skills`를 `.agents/skills`에 다시 연결. 절대경로·깨진 링크 교체, 제거된 Skill 링크 정리 |
 | `node scripts/agent-env.cjs install` | `npm.cmd run agent:install` | 빠진 Skill을 `skills-lock.json` 기준으로 내려받은 뒤(`--frozen-lockfile`) 링크 |
 | `node scripts/agent-env.cjs update` | `npm.cmd run agent:update` | 공식 CLI로 프로젝트 Skills 업데이트 → 링크 → 점검 |

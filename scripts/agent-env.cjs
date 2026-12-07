@@ -332,20 +332,21 @@ function checkGit(manifest) {
   }
   if (gitTracked('.claude/settings.local.json')) fail('git', '.claude/settings.local.json is tracked; run git rm --cached');
   for (const p of ['.agents/skills/supabase/SKILL.md', '.agents/skills/classtime-architecture/SKILL.md',
-    '.agents/skills/classtime-architecture/assets/survey.json', '.agents/manifest.json', 'skills-lock.json', '.mcp.json']) {
+    '.agents/skills/classtime-architecture/assets/survey.json', '.agents/manifest.json', '.agents/sync-rules.json', 'skills-lock.json', '.mcp.json']) {
     if (gitIgnored(p)) fail('git', `${p} is ignored but must be committed`);
   }
   ok('git', 'canonical and ClassTime skills, manifest, lock file and .mcp.json are committable');
 }
 
 // ClassTime project skills (source "local"): structure, frontmatter, links, survey drift and the
-// offline Supabase docs/snapshot check (no network; remote comparison is `classtime-skills.cjs remote`).
+// offline Supabase docs/snapshot check (no network; remote comparison is `classtime-skills.cjs remote`)
+// and the agent guides check (AGENTS.md single source, skill table, links, personal paths, sync rules).
 function checkLocalSkills() {
   const local = path.join(ROOT, 'scripts', 'classtime-skills.cjs');
   if (!exists(local)) { warn('local-skills', 'scripts/classtime-skills.cjs missing; ClassTime skills not checked'); return; }
-  const { validate, drift, docs } = require(local);
-  for (const r of [...validate(), ...drift(), ...(docs ? docs() : [])]) {
-    const text = (r.area === 'validate' || r.area === 'docs') && r.skill && r.skill !== '*' && r.skill !== '-' ? `${r.skill}: ${r.message}` : r.message;
+  const { validate, drift, docs, guides } = require(local);
+  for (const r of [...validate(), ...drift(), ...(docs ? docs() : []), ...(guides ? guides() : [])]) {
+    const text = ['validate', 'docs', 'guides'].includes(r.area) && r.skill && r.skill !== '*' && r.skill !== '-' ? `${r.skill}: ${r.message}` : r.message;
     record(r.level, 'local-skills', text);
   }
 }

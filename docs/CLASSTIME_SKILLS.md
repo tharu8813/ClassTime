@@ -24,6 +24,14 @@ ClassTime의 구조, 데이터, 백엔드, 외부 서비스 연동을 여러 코
 
 상세: [`.agents/skills/classtime-architecture/references/survey.md`](../.agents/skills/classtime-architecture/references/survey.md), 기계 판독용 [`survey.json`](../.agents/skills/classtime-architecture/assets/survey.json), Supabase 구조 문서 [`docs/backend/`](backend/DATABASE_SCHEMA.md) (스키마·관계·보안·함수·마이그레이션 5개와 [`supabase-snapshot.json`](backend/supabase-snapshot.json)).
 
+### STEP 5-2 반영 상태 (2026-12-08 STEP 6 확인)
+
+- **완료된 범위**: 원격 마이그레이션 33개(`20261207162011`까지)의 실제 스키마 조사와 Skills·`docs/backend/` 보완.
+- **아직 반영되지 않은 것** (Skills와 `survey.json`, `supabase-snapshot.json`은 그대로 `20261207162011` 기준):
+  - 읽기 전용 MCP `list_migrations`로 확인한 원격 마이그레이션은 34개이며 마지막은 `20261207163617_classtime_unresolved_payment_checkout_serialization`입니다. 이 1개의 구조 변화는 지문 SQL로 재조사하지 않았습니다.
+  - 저장소에 `supabase/`(마이그레이션 35개 = 원격 34 + 복원 인증 baseline `20261207144638`, 회귀 SQL, `docs/cloud-database/`)가 PR #91로 들어왔습니다. 위 표의 "저장소에 `supabase/` 없음"과 Skills의 같은 서술은 낡았습니다(`drift`·`docs`가 경고로 알림).
+- 위 차이를 Skills에 반영하기 전까지 `20261207163617`이 바꾼 구조는 마이그레이션 파일을 직접 읽어 확인하고, 추측해서 쓰지 않습니다. 반영 절차는 6장 "스키마·백엔드가 바뀔 때"입니다.
+
 Skills와 문서에 쓴 `public.표`·`private.함수()` 이름은 `docs` 검사가 스냅샷과 대조합니다. 다른 세션이 스키마를 계속 만드는 중이므로 코드를 쓰기 전에는 `classtime-database/references/supabase-verification.md`로 재검증합니다.
 
 ## 2. Skills 목록
@@ -77,7 +85,9 @@ Skills와 문서에 쓴 `public.표`·`private.함수()` 이름은 `docs` 검사
 | 테스트 목록·관례 | testing (`test-map.md`) | 변경 범위 테스트 명령만 |
 | Supabase/Workers/Resend 일반 사용법 | **공식 Skills** | 복제하지 않고 이름만 |
 
-상충 지침 검토 결과(2026-12-08): 원격 쓰기 금지 규칙은 `AGENTS.md` → `classtime-security/references/agent-permissions.md` → 각 Skill "금지 사항" 순으로 같은 내용을 가리키며, 충돌하면 `AGENTS.md`가 우선이라고 명시했습니다.
+상충 지침 검토 결과(2026-12-08, STEP 6 갱신): 원격 쓰기 권한은 `AGENTS.md` 3장(3단계 요약) → [AGENT_PERMISSIONS.md](AGENT_PERMISSIONS.md)(서비스별 표) 한곳에서만 정의합니다. `classtime-security/references/agent-permissions.md`는 그 문서를 가리키기만 하고, 각 Skill "금지 사항"은 해당 영역의 예시입니다. 충돌하면 `AGENTS.md`가 우선입니다.
+
+작업 종류별로 어떤 공식·ClassTime Skill을 함께 읽는지는 `AGENTS.md` 2장 "작업별 Skill 선택표"가 기준입니다. 이 문서 2장 표는 Skill 하나하나의 역할 설명입니다.
 
 ## 5. 공식 Skills와 자체 Skills의 관리 구분
 
@@ -106,8 +116,10 @@ npm.cmd run agent:skills
 | `node scripts/classtime-skills.cjs drift` | 조사 기록과 현재 저장소 비교: 조사 경과일(45일), Supabase 확인 여부·마지막 마이그레이션, `supabase/migrations` 파일, wrangler 설정, SQLite `user_version`·표, `core/workspace.cjs` `SCHEMA_VERSION`, 앱 안의 백엔드 클라이언트 코드 |
 | `node scripts/classtime-skills.cjs docs` | **오프라인** Supabase 문서 검사: `docs/backend` 문서 5개·스냅샷·지문 SQL 존재(SQL은 SELECT만), 문서 머리말의 조사일·마지막 마이그레이션, `survey.json`↔스냅샷 일치, Skills·문서의 `public.x`/`private.x()`가 스냅샷에 있는지, 모든 표·뷰가 `DATABASE_SCHEMA.md`에 있는지, Skill "현재 상태"의 상태 표기, Skill `metadata.supabase-migration`이 스냅샷과 같은지, `supabase/migrations` 파일과 원격 버전 비교 |
 | `node scripts/classtime-skills.cjs remote --input <파일>` | **원격** 비교: 에이전트가 읽기 전용 MCP로 `docs/backend/sql/schema-fingerprint.sql`을 실행해 저장한 JSON을 스냅샷과 비교(새 마이그레이션, 표·뷰·정책·함수·트리거·클라이언트 권한 추가/삭제, 열·제약·인덱스 정의 해시). 스크립트는 네트워크에 접속하지 않음 |
-| `node scripts/classtime-skills.cjs` | `validate` + `drift` + `docs` (오프라인 전체) |
-| `node scripts/agent-env.cjs check` | `validate`·`drift`·`docs`를 `local-skills` 항목으로 함께 실행 |
+| `node scripts/classtime-skills.cjs guides` | 에이전트 지침 검사: 공통·전용 지침 파일 존재, `CLAUDE.md`·`GEMINI.md`·Copilot 파일이 `AGENTS.md`를 불러오는지, `CLAUDE.md`와 `AGENTS.md`의 제목·문장 중복(규칙 이중 관리), `AGENTS.md` Skill 선택표의 이름이 설치된 Skill인지와 설치된 Skill이 모두 표에 있는지, 지침 문서의 상대 링크·저장소 경로, 개인 PC 절대경로, 비밀값 패턴, `.agents/sync-rules.json` 규칙 10종과 검토 대상 경로 |
+| `node scripts/classtime-skills.cjs sync [--base <ref>] [--files a,b]` | 기준 브랜치 대비 바뀐 파일을 `.agents/sync-rules.json`에 맞춰 검토할 Skills·문서를 알려 줌. 규칙이 걸렸는데 검토 대상이 안 바뀌었으면 경고 |
+| `node scripts/classtime-skills.cjs` | `validate` + `drift` + `docs` + `guides` (오프라인 전체) |
+| `node scripts/agent-env.cjs check` | `validate`·`drift`·`docs`·`guides`를 `local-skills` 항목으로 함께 실행 |
 | `node --test tests/classtime-skills.test.cjs` | `npm test`에 포함. 실패 항목이 있으면 테스트 실패 |
 
 `--json`, `--strict` 옵션을 지원합니다.

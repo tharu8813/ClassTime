@@ -11,7 +11,12 @@
  *   node scripts/classtime-skills.cjs remote --input <file>
  *                                                Compare a fingerprint JSON (docs/backend/sql/schema-fingerprint.sql
  *                                                run through the read-only Supabase MCP) with the recorded snapshot
- *   node scripts/classtime-skills.cjs            validate + drift + docs (offline only)
+ *   node scripts/classtime-skills.cjs guides     Agent guides: AGENTS.md is the single rule source, entry files import it,
+ *                                                skill selection table matches installed skills, links, personal paths,
+ *                                                secrets and .agents/sync-rules.json
+ *   node scripts/classtime-skills.cjs sync [--base <ref>] [--files a,b]
+ *                                                Which skills/docs to review for the changed files (default base origin/main)
+ *   node scripts/classtime-skills.cjs            validate + drift + docs + guides (offline only)
  *
  * Options: --json, --strict (warnings fail). Read-only: it never writes files and never contacts
  * Supabase, Cloudflare or Resend. Remote state is fetched by an agent through the read-only MCP servers
@@ -37,6 +42,25 @@ const EXPECTED = [
   'classtime-security', 'classtime-deployment', 'classtime-testing',
 ];
 const REQUIRED_SECTIONS = ['언제 사용하나', '현재 상태', '관련 시스템', '작업 절차', '개발 규칙', '금지 사항', '검증 절차', '관련 Skills와 문서', '참조 파일'];
+
+// Agent guides (AGENTS.md is the single source of shared rules; per-agent files only import/point to it).
+const SYNC_RULES = path.join(ROOT, '.agents', 'sync-rules.json');
+const GUIDE_FILES = [
+  'AGENTS.md', 'CLAUDE.md', 'GEMINI.md', '.github/copilot-instructions.md', '.github/pull_request_template.md',
+  'docs/AGENT_WORKFLOW.md', 'docs/AGENT_PERMISSIONS.md', 'docs/AGENT_COLLABORATION.md',
+  'docs/AGENT_ENVIRONMENT.md', 'docs/CLASSTIME_SKILLS.md',
+];
+/** Per-agent entry files and how each must reach AGENTS.md. */
+const AGENT_ENTRY_FILES = {
+  'CLAUDE.md': /^@AGENTS\.md\s*$/m,
+  'GEMINI.md': /^@\.?\/?AGENTS\.md\s*$/m,
+  '.github/copilot-instructions.md': /AGENTS\.md/,
+};
+/** Sections AGENTS.md must keep (STEP 6 scope). Matched against `## n. title` headings. */
+const AGENTS_SECTIONS = ['프로젝트', 'Skills 사용 규칙', 'MCP와 외부 서비스', '코딩 규칙', 'UI/UX 일관성', '보안과 개인정보', '테스트와 품질 검증', 'Git과 PR', '문서·Skills 동기화', '작업 완료 보고'];
+const SYNC_RULE_IDS = ['database-schema', 'api', 'external-service', 'env-bindings', 'permissions', 'billing', 'file-format', 'grading-engine', 'security-policy', 'deployment'];
+// Absolute paths tied to one machine. Placeholders such as C:/Users/<사용자>/ are allowed.
+const PERSONAL_PATH = [/\b[A-Za-z]:[\\/]{1,2}Users[\\/]{1,2}(?!<)[^\s\\/`'")]+/i, /(^|[\s`'"(])\/(Users|home)\/(?!<)[A-Za-z0-9._-]+\//];
 const MAX_SKILL_LINES = 500;          // Agent Skills guidance: keep SKILL.md short, move detail to references/
 const MAX_DESCRIPTION = 1024;          // Agent Skills spec limit
 const STALE_DAYS = 45;
@@ -411,13 +435,160 @@ function remote(inputFile) {
   return compareFingerprint(JSON.parse(read(SNAPSHOT)).fingerprint, current);
 }
 
+/** `a/**` crosses folders, `*` stays inside one segment. Repository-relative, forward slashes. */
+function globToRegExp(glob) {
+  let re = '';
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i];
+    if (c === '*' && glob[i + 1] === '*') { re += glob[i + 2] === '/' ? '(?:.*/)?' : '.*'; i += glob[i + 2] === '/' ? 2 : 1; }
+    else if (c === '*') re += '[^/]*';
+    else re += c.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
+  }
+  return new RegExp('^' + re + '$');
+}
+
+function loadSyncRules() {
+  const data = JSON.parse(read(SYNC_RULES));
+  return (data.rules || []).map(r => ({ ...r, matchers: (r.paths || []).map(globToRegExp) }));
+}
+
+/** Markdown links that are relative file targets: [x](path) and [x](path#anchor). */
+function relativeLinks(text) {
+  const out = [];
+  for (const m of text.matchAll(/\]\(([^)#\s]+)(#[^)]*)?\)/g)) if (!/^[a-z]+:/.test(m[1])) out.push(m[1]);
+  return out;
+}
+
+function guides() {
+  const results = [];
+  const add = (level, file, message) => results.push({ level, area: 'guides', skill: file, message });
+
+  for (const f of GUIDE_FILES) if (!exists(path.join(ROOT, f))) add('fail', f, 'missing');
+  const text = f => exists(path.join(ROOT, f)) ? read(path.join(ROOT, f)) : '';
+
+  // 1. Per-agent entry files reach AGENTS.md instead of restating rules
+  for (const [f, re] of Object.entries(AGENT_ENTRY_FILES)) {
+    const t = text(f);
+    if (t && !re.test(t)) add('fail', f, 'must import or point to AGENTS.md');
+  }
+  const agents = text('AGENTS.md');
+  const claude = text('CLAUDE.md');
+  if (claude && !/^\s*@AGENTS\.md/.test(claude)) add('fail', 'CLAUDE.md', 'first line must be @AGENTS.md so Claude Code loads the shared rules');
+  const heads = t => [...t.matchAll(/^#{2,3}\s+(?:\d+\.\s*)?(.+?)\s*$/gm)].map(m => m[1]);
+  const agentHeads = heads(agents);
+  for (const s of AGENTS_SECTIONS) if (agents && !agentHeads.includes(s)) add('fail', 'AGENTS.md', `required section "${s}" missing`);
+
+  // 2. Rule conflicts / double maintenance: CLAUDE.md must not repeat AGENTS.md headings or sentences
+  for (const h of heads(claude)) if (agentHeads.includes(h)) add('fail', 'CLAUDE.md', `heading "${h}" duplicates AGENTS.md; keep shared rules only in AGENTS.md`);
+  const agentLines = new Set(agents.split(/\r?\n/).map(l => l.trim()).filter(l => l.length >= 40));
+  for (const l of claude.split(/\r?\n/).map(x => x.trim())) if (agentLines.has(l)) add('fail', 'CLAUDE.md', 'repeats an AGENTS.md line: ' + l.slice(0, 60) + '…');
+
+  // 3. Skill selection table: names exist, are installed (not removed), and every installed skill is covered
+  let manifest = { skills: {}, removed: {} };
+  try { manifest = JSON.parse(read(MANIFEST)); } catch { add('fail', '.agents/manifest.json', 'unreadable'); }
+  const installed = new Set(Object.keys(manifest.skills || {}));
+  const removed = new Set(Object.keys(manifest.removed || {}));
+  const table = (agents.split(/^###\s+작업별 Skill 선택표\s*$/m)[1] || '').split(/^#{2,3}\s/m)[0];
+  if (!table.trim()) add('fail', 'AGENTS.md', 'section "작업별 Skill 선택표" missing');
+  const tableNames = new Set();
+  for (const row of table.split(/\r?\n/).filter(l => l.startsWith('|'))) {
+    const cells = row.split('|').slice(2, 4).join(' ');
+    for (const m of cells.matchAll(/`([a-z0-9]+(?:-[a-z0-9]+)*)`/g)) tableNames.add(m[1]);
+  }
+  for (const n of tableNames) {
+    if (removed.has(n)) add('fail', 'AGENTS.md', `skill "${n}" was removed on purpose (.agents/manifest.json "removed")`);
+    else if (!installed.has(n) || !exists(path.join(SKILLS_DIR, n, 'SKILL.md'))) add('fail', 'AGENTS.md', `skill "${n}" is not installed in .agents/skills`);
+  }
+  const uncovered = [...installed].filter(n => !tableNames.has(n));
+  if (table.trim() && uncovered.length) add('warn', 'AGENTS.md', 'installed skills missing from the selection table: ' + uncovered.join(', '));
+  // classtime-* names anywhere in the guides must exist
+  for (const f of GUIDE_FILES) {
+    for (const m of text(f).matchAll(/`(classtime-[a-z]+(?:-[a-z]+)*)`/g)) {
+      if (/-(dev|staging|prod)$/.test(m[1])) continue; // remote resource names such as classtime-api-dev
+      if (!exists(path.join(SKILLS_DIR, m[1], 'SKILL.md'))) add('fail', f, `unknown skill \`${m[1]}\``);
+    }
+  }
+
+  // 4. Links, repo paths, personal paths and secrets in every guide
+  for (const f of [...GUIDE_FILES, 'docs/README.md', '.agents/skills/classtime-security/references/agent-permissions.md']) {
+    const t = text(f);
+    if (!t) continue;
+    for (const target of relativeLinks(t)) {
+      if (!exists(path.resolve(ROOT, path.dirname(f), target))) add('fail', f, `broken link ${target}`);
+    }
+    for (const p of quotedRepoPaths(t)) {
+      if (exists(path.join(ROOT, p))) continue;
+      if (!/(\.[A-Za-z0-9]+|\/)$/.test(p)) continue; // no extension and no trailing slash: a branch name, not a path
+      const line = t.split(/\r?\n/).find(l => l.includes('`' + p));
+      if (line && /(없|아직|새로|생기면|planned|계획|권장|새 파일|만들)/.test(line)) continue;
+      add('fail', f, `path \`${p}\` does not exist`);
+    }
+    t.split(/\r?\n/).forEach((l, i) => {
+      if (PERSONAL_PATH.some(re => re.test(l))) add('fail', f, `line ${i + 1}: machine-specific absolute path`);
+    });
+    if (SECRET_PATTERNS.some(re => re.test(t))) add('fail', f, 'looks like it contains a credential');
+  }
+
+  // 5. Sync rules: all required kinds present, review targets exist, patterns compile
+  let rules = [];
+  try { rules = loadSyncRules(); } catch (e) { add('fail', '.agents/sync-rules.json', 'unreadable: ' + e.message); }
+  const ids = rules.map(r => r.id);
+  for (const id of SYNC_RULE_IDS) if (rules.length && !ids.includes(id)) add('fail', '.agents/sync-rules.json', `rule "${id}" missing`);
+  for (const r of rules) {
+    if (!r.paths || !r.paths.length || !r.review || !r.review.length) add('fail', '.agents/sync-rules.json', `rule "${r.id}" needs paths and review`);
+    for (const t of r.review || []) if (!exists(path.join(ROOT, t))) add('fail', '.agents/sync-rules.json', `rule "${r.id}": review target ${t} does not exist`);
+  }
+
+  if (!results.some(r => r.level !== 'ok')) {
+    add('ok', '*', `${GUIDE_FILES.length} agent guide files: entry imports, no CLAUDE.md/AGENTS.md duplication, ${tableNames.size} skills in selection table, links, paths, secrets and ${rules.length} sync rules OK`);
+  }
+  return results;
+}
+
+/** Files changed against `base` (merge-base), staged, unstaged and untracked. */
+function changedFiles(base) {
+  const { execFileSync } = require('child_process');
+  const git = args => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  const mb = git(['merge-base', base, 'HEAD']).trim();
+  const files = new Set();
+  for (const l of git(['diff', '--name-only', mb]).split(/\r?\n/)) if (l) files.add(l);
+  for (const l of git(['ls-files', '--others', '--exclude-standard']).split(/\r?\n/)) if (l) files.add(l);
+  return [...files].sort();
+}
+
+function sync({ files, base } = {}) {
+  const results = [];
+  const add = (level, skill, message) => results.push({ level, area: 'sync', skill, message });
+  if (!files) {
+    const ref = base || 'origin/main';
+    try { files = changedFiles(ref); }
+    catch { return [{ level: 'warn', area: 'sync', skill: '-', message: `cannot diff against ${ref} (git missing or ref unknown); pass --base <ref> or --files a,b` }]; }
+  }
+  files = files.map(f => f.split(path.sep).join('/'));
+  let rules;
+  try { rules = loadSyncRules(); } catch (e) { return [{ level: 'fail', area: 'sync', skill: '-', message: '.agents/sync-rules.json unreadable: ' + e.message }]; }
+  const touches = target => files.some(f => f === target || f.startsWith(target.replace(/\/$/, '') + '/'));
+  let hit = 0;
+  for (const r of rules) {
+    const matched = files.filter(f => r.matchers.some(re => re.test(f)));
+    if (!matched.length) continue;
+    hit++;
+    const reviewed = r.review.filter(touches);
+    const sample = matched.slice(0, 3).join(', ') + (matched.length > 3 ? ` (+${matched.length - 3})` : '');
+    if (reviewed.length) add('ok', r.id, `${r.label}: ${sample} → reviewed ${reviewed.join(', ')}`);
+    else add('warn', r.id, `${r.label}: ${sample} changed; review ${r.review.join(', ')} (or say in the PR why no update is needed)`);
+  }
+  if (!hit) add('ok', '*', `${files.length} changed files; no sync rule applies`);
+  return results;
+}
+
 function print(results, asJson) {
   if (asJson) { console.log(JSON.stringify(results, null, 2)); return; }
   const icon = { ok: '[ OK ]', warn: '[WARN]', fail: '[FAIL]' };
   let area = '';
   for (const r of results) {
     if (r.area !== area) { area = r.area; console.log(`\n== ${area}`); }
-    console.log(`${icon[r.level]} ${r.skill && r.skill !== '*' && r.skill !== '-' && (r.area === 'validate' || r.area === 'docs') ? r.skill + ': ' : ''}${r.message}`);
+    console.log(`${icon[r.level]} ${r.skill && r.skill !== '*' && r.skill !== '-' && ['validate', 'docs', 'guides', 'sync'].includes(r.area) ? r.skill + ': ' : ''}${r.message}`);
   }
   const n = l => results.filter(r => r.level === l).length;
   console.log(`\n${n('ok')} ok, ${n('warn')} warnings, ${n('fail')} failures`);
@@ -427,19 +598,23 @@ if (require.main === module) {
   const args = process.argv.slice(2);
   const inputAt = args.indexOf('--input');
   const input = inputAt >= 0 ? args[inputAt + 1] : undefined;
-  const cmd = args.find((a, i) => !a.startsWith('--') && i !== inputAt + 1) || 'all';
+  const valueOf = flag => { const i = args.indexOf(flag); return i >= 0 ? args[i + 1] : undefined; };
+  const valueAt = new Set(['--input', '--base', '--files'].map(f => args.indexOf(f)).filter(i => i >= 0).map(i => i + 1));
+  const cmd = args.find((a, i) => !a.startsWith('--') && !valueAt.has(i)) || 'all';
   let results;
   if (cmd === 'validate') results = validate();
   else if (cmd === 'drift') results = drift();
   else if (cmd === 'docs') results = docs();
   else if (cmd === 'remote') results = remote(input);
-  else if (cmd === 'all') results = [...validate(), ...drift(), ...docs()];
-  else { console.error('Use: validate | drift | docs | remote --input <file>'); process.exit(2); }
+  else if (cmd === 'guides') results = guides();
+  else if (cmd === 'sync') results = sync({ base: valueOf('--base'), files: valueOf('--files') ? valueOf('--files').split(',').filter(Boolean) : undefined });
+  else if (cmd === 'all') results = [...validate(), ...drift(), ...docs(), ...guides()];
+  else { console.error('Use: validate | drift | docs | guides | sync [--base <ref>] [--files a,b] | remote --input <file>'); process.exit(2); }
   print(results, args.includes('--json'));
   process.exitCode = results.some(r => r.level === 'fail') || (args.includes('--strict') && results.some(r => r.level === 'warn')) ? 1 : 0;
 }
 
 module.exports = {
-  EXPECTED, REQUIRED_SECTIONS, validate, drift, docs, remote, parseFrontmatter,
+  EXPECTED, REQUIRED_SECTIONS, validate, drift, docs, remote, guides, sync, globToRegExp, parseFrontmatter,
   compareFingerprint, normalizeFingerprint, loadFingerprintInput, dbReferences, snapshotObjects, SNAPSHOT,
 };
