@@ -260,4 +260,4 @@ npm.cmd run dist:windows
 - [AI 및 업데이트 개발 기록](docs/AI_UPDATE_ROADMAP.md)
 - [파일 형식](docs/FILE_FORMAT.md)
 - [제3자 라이선스 고지](THIRD_PARTY_NOTICES.md)
-- [MIT 라이선스](../LICENSE)
+- [MIT 라이선스](LICENSE)
