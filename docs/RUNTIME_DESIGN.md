@@ -2,7 +2,7 @@
 
 **문서 상태:** 설계 초안 (2026-12-02)
 **대상:** ClassTime Student / ClassTime Editor 공통 코어
-**관련 문서:** [REWORK.MD](REWORK.MD) §3, §6, §13.1 · [REWORK_PROGRESS.md](REWORK_PROGRESS.md)
+**관련 문서:** `REWORK.MD`(v1.0 명세, 저장소에 없음) §3, §6, §13.1 · [REWORK_PROGRESS.md](archive/v1.0/REWORK_PROGRESS.md)
 
 ---
 

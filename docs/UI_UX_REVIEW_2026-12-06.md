@@ -7,7 +7,7 @@
 - 대상: ClassTime Student, ClassTime Editor, 공통 IDE, 프로젝트 탐색기, 코드 편집기, 콘솔, 클리오 AI, 성적 관리, 스타일시트 및 UI 테스트
 - 목적: 처음 설치한 교사와 학생이 별도 설명 없이 프로그램을 사용할 수 있는지 평가하고, 기능 추가 중심 개발에서 사용자 경험 중심의 통합 개선으로 전환하기 위한 기준을 제시한다.
 - 방법: 최신 저장소의 소스 구조와 사용 동선 정적 검토. 실제 Windows GUI 실행, 성능 측정, 사용자 실험은 수행하지 않았다. 아래 점수는 정성적인 평가이며, 화면 예시는 실제 캡처가 아닌 개념도 또는 가상 데이터이다.
-- 기존 기록: [UI_UX_AUDIT.md](UI_UX_AUDIT.md) (2026-11-22). 기존 개선 이력을 보존하며, 이 문서는 별도의 후속 평가이다.
+- 기존 기록: [UI_UX_AUDIT.md](archive/v1.0/UI_UX_AUDIT.md) (2026-11-22). 기존 개선 이력을 보존하며, 이 문서는 별도의 후속 평가이다.
 
 ## 1. 종합 평가
 
@@ -419,7 +419,7 @@ ARIA 속성, 키보드 탐색, 고대비 테마, 모션 감소 설정이 존재�
 - [ ] 드래그 앤 드롭의 키보드 대체 수단.
 - [ ] 모션 감소 설정의 전체 애니메이션 적용.
 
-근거: [workspace.css](https://github.com/tharu8813/ClassTime/blob/62b8ffbc/src/workspace.css), [ide-shell.mjs](https://github.com/tharu8813/ClassTime/blob/62b8ffbc/src/shared/ide-shell.mjs), [기존 UI/UX 점검 기록](UI_UX_AUDIT.md).
+근거: [workspace.css](https://github.com/tharu8813/ClassTime/blob/62b8ffbc/src/workspace.css), [ide-shell.mjs](https://github.com/tharu8813/ClassTime/blob/62b8ffbc/src/shared/ide-shell.mjs), [기존 UI/UX 점검 기록](archive/v1.0/UI_UX_AUDIT.md).
 
 ## 8. 줄여야 할 UI 요소
 
@@ -515,14 +515,14 @@ ARIA 속성, 키보드 탐색, 고대비 테마, 모션 감소 설정이 존재�
 
 ## 관련 문서
 
-- [기존 UI/UX 점검 및 개선 기록](UI_UX_AUDIT.md)
+- [기존 UI/UX 점검 및 개선 기록](archive/v1.0/UI_UX_AUDIT.md)
 - [제품 설계](PRODUCT_SPEC.md)
 - [공통 엔진](SHARED_ENGINE.md)
 - [프로젝트 탐색기 로드맵](PROJECT_EXPLORER_ROADMAP.md)
 - [클리오 AI](AI_ASSIST.md)
 - [클리오 AI Skills](CLIO_SKILLS.md)
-- [리워크 로드맵](REWORK_ROADMAP.md)
-- [리워크 진행 기록](REWORK_PROGRESS.md)
+- [리워크 로드맵](archive/v1.0/REWORK_ROADMAP.md)
+- [리워크 진행 기록](archive/v1.0/REWORK_PROGRESS.md)
 
 ### Phase 1 진행 기록 (2026-12-06)
 
