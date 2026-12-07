@@ -145,6 +145,12 @@ contextBridge.exposeInMainWorld('classTime', Object.freeze({
     ipcRenderer.on('student:open-file', listener);
     return () => ipcRenderer.removeListener('student:open-file', listener);
   },
+  onPublishProgress(callback) {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('workspace:publish-progress', listener);
+    return () => ipcRenderer.removeListener('workspace:publish-progress', listener);
+  },
   onVerificationProgress(callback) {
     if (typeof callback !== 'function') return () => {};
     const listener = (_event, payload) => callback(payload);

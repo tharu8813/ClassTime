@@ -175,13 +175,34 @@ function fakeSafeStorage() {
 }
 const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'classtime-ai-'));
 
+test('AI 계정: 학생은 수업 파일을 열기 전에도 AI를 설정하고, 설정이 없는 프로필은 그 설정으로 시작한다', async () => {
+  const dir = tempDir();
+  let who = 'student';
+  const make = () => createAiService({ userData: dir, safeStorage: fakeSafeStorage(), role: 'student', owner: () => who, listModels: async () => ['gpt-4.1'] });
+  const service = make();
+  assert.equal(service.status().owner, 'student');
+  await service.login({ provider: 'openai', apiKey: 'sk-example-device-api-secret' });
+  await service.setPreferences({ provider: 'openai' });
+  assert.equal(service.status().providers.find(p => p.id === 'openai').loggedIn, true);
+  assert.equal(service.resolve().owner, 'student');
+  who = 'student:33333333-3333-4333-8333-333333333333';
+  assert.equal(service.status().providers.find(p => p.id === 'openai').loggedIn, true, '새 프로필은 PC 설정을 이어받는다');
+  assert.equal(service.resolve().owner, who);
+  await service.logout({ provider: 'openai' });
+  assert.equal(service.status().providers.find(p => p.id === 'openai').loggedIn, false);
+  who = 'student';
+  assert.equal(make().status().providers.find(p => p.id === 'openai').loggedIn, true, '프로필 로그아웃은 PC 설정을 지우지 않는다');
+  who = 'student:33333333-3333-4333-8333-333333333333';
+  assert.equal(make().status().providers.find(p => p.id === 'openai').loggedIn, false, '이미 설정이 있는 프로필은 다시 복사하지 않는다');
+});
+
 test('AI 계정: 학생은 열린 학습 파일의 자기 프로필에만 계정이 연결되어 다른 학생과 공유되지 않는다', async () => {
   const dir = tempDir();
   let who = null;
   const make = () => createAiService({ userData: dir, safeStorage: fakeSafeStorage(), role: 'student', owner: () => who, listModels: async () => ['gpt-4.1'] });
   const service = make();
   assert.equal(service.status().owner, null);
-  await assert.rejects(service.login({ provider: 'openai', apiKey: 'sk-example-student-api-secret' }), /수업 파일을 열고/);
+  await assert.rejects(service.login({ provider: 'openai', apiKey: 'sk-example-student-api-secret' }), /AI 설정을 사용할 수 없습니다/);
   who = 'student:11111111-1111-4111-8111-111111111111';
   assert.equal(service.status().providers.some(provider => provider.id === 'gemini'), true);
   await assert.rejects(service.login({ provider: 'gemini', apiKey: 'AIzaSy-example-account-secret' }), /만 18세/);

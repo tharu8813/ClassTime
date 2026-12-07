@@ -1239,7 +1239,16 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         // Publish only the reviewed revision. A new edit requires a new review.
         if (referenceCheck?.automatic) toast('완성 코드를 반복 채점하여 배포 기준을 확인합니다.', 'info');
         showPublicationStatus('수업 파일 생성 중', '저장 위치 선택과 배포 검증을 진행합니다.');
-        const published = await api.invoke('workspace:publish', { revision });
+        // Saving re-runs every reference solution twice; show which one is running so a long check
+        // does not look like nothing happened.
+        const stopProgress = api.onPublishProgress?.(({ done, total, label } = {}) => {
+          if (!total || !label) return;
+          showPublicationStatus(`완성 코드 검증 중 · ${done}/${total}`,
+            `${label} 확인 중입니다. 문제 수가 많으면 몇 분 걸릴 수 있습니다. 끝나면 파일이 저장됩니다.`);
+        }) || (() => {});
+        let published;
+        try { published = await api.invoke('workspace:publish', { revision }); }
+        finally { stopProgress(); }
         if (!published) { showPublicationStatus('배포 취소', '수업 파일을 만들지 않았습니다. 다시 배포할 수 있습니다.'); return; }
         showPublicationStatus('배포 완료', `저장본 v${revision}의 학생용 수업 파일을 만들었습니다.`);
         if (published?.warning) toast(published.warning, 'warning');

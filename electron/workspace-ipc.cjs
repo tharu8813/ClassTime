@@ -377,6 +377,8 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
       ...(plan ? { referenceCheck: { automatic: plan.checks.length, databaseChecks: plan.databaseChecks.length, skipped: plan.skipped } } : {}) };
   });
   ipcMain.handle('workspace:publish', async (_event, payload) => {
+    // Reference checks can take minutes on a slow PC: tell the teacher how far they are.
+    const report = update => { try { if (_event?.sender && !_event.sender.isDestroyed?.()) _event.sender.send('workspace:publish-progress', update); } catch { /* window closed */ } };
     const targetWorkspace = requireFile(), saved = openWorkspace(targetWorkspace);
     if (payload?.revision !== undefined && payload.revision !== saved.revision) throw new Error('수업이 바뀌었습니다. 배포 범위를 다시 확인하세요.');
     const issues = publicationIssues(saved.workspace);
@@ -406,7 +408,7 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     execution = new AbortController();
     let preflight, teacherEnvironments;
     try {
-      preflight = await validateReferences(saved.workspace, { signal: execution.signal,
+      preflight = await validateReferences(saved.workspace, { signal: execution.signal, onProgress: report,
         validateDatabase: dbService?.preflight,
         run: options => {
           if (!options.external) return executeProblem({ ...options, toolchains, checking: true, runners });

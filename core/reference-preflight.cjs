@@ -44,11 +44,15 @@ function changedOutcome(first, second, tests, settings) {
       (test.type === 'console' && !compare(x.stdout || '', y.stdout || '', settings.comparison));
   });
 }
-async function validateReferences(workspace, { run, validateDatabase, signal } = {}) {
+async function validateReferences(workspace, { run, validateDatabase, signal, onProgress = () => {} } = {}) {
   const { checks, skipped, databaseChecks } = referencePlan(workspace), results = [], issues = [], databases=[];
+  const total = databaseChecks.length + checks.length;
+  let done = 0;
+  const progress = label => { try { onProgress({ done, total, label }); } catch { /* progress is advisory */ } };
   for(const item of databaseChecks){
     const {lessonId,problemId,label,problem,definition}=item;
     const base={lessonId,problemId,label};
+    progress(label);
     try{
       if(signal?.aborted)throw Error('배포 전 검증을 취소했습니다.');
       if(!validateDatabase)throw Error('DB 검증 환경을 먼저 준비하세요.');
@@ -60,10 +64,12 @@ async function validateReferences(workspace, { run, validateDatabase, signal } =
       databases.push({...base,status:'failed'});
       if(signal?.aborted)break;
     }
+    done++;
   }
   for (const item of checks) {
     const {lessonId,problemId,label,lesson,problem,settings,files,external,gui} = item;
     const base = {lessonId,problemId,label};
+    progress(label);
     try {
       if (signal?.aborted) throw new Error('배포 전 검증을 취소했습니다.');
       const first = await run({workspace,lesson,problem,settings,files,external,gui,signal});
@@ -85,7 +91,9 @@ async function validateReferences(workspace, { run, validateDatabase, signal } =
       results.push({...base,status:'failed'});
       if (signal?.aborted) break;
     }
+    done++;
   }
+  progress(null);
   return { results, skipped, issues, databases };
 }
 module.exports = { referencePlan, validateReferences };

@@ -1,6 +1,6 @@
 'use strict';
-// Optional AI features (docs/AI_ASSIST.md). App-stored accounts belong to the teacher or each student's
-// .classtime profile; Claude Code/Codex CLI authentication is shared by the operating-system user:
+// Optional AI features (docs/AI_ASSIST.md). App-stored accounts belong to the teacher, each student's
+// .classtime profile, or the student app on this PC before a file is opened; Claude Code/Codex CLI authentication is shared by the operating-system user:
 //   - ChatGPT plan: OpenAI's official Sign in with ChatGPT (core/ai/chatgpt-auth.cjs), in the system browser.
 //   - Google AI Studio: a Gemini API key; Claude Code and Codex use their locally installed CLIs.
 // Credentials stay in the main process, encrypted with the operating system's protected storage (Electron safeStorage:
@@ -33,13 +33,15 @@ const contextUsage = require('../core/ai/context.cjs');
 const DEFAULT_PREFERENCES = Object.freeze({ provider: 'chatgpt', effort: 'high',
   models: Object.freeze(providers.defaultModels()) });
 const mask = key => `${key.slice(0, Math.min(7, key.length - 4))}…${key.slice(-4)}`;
-const OWNER = /^(teacher|student:[0-9a-f-]{36})$/;
+// 'student' is this PC's student app before a .classtime file is opened, so AI can be set up at any time.
+const OWNER = /^(teacher|student|student:[0-9a-f-]{36})$/;
+const DEVICE_STUDENT = 'student';
 const NOT_CONNECTED = 'ChatGPT에 연결하지 않았습니다. 앱 설정 > 클리오 AI에서 [Continue with ChatGPT]로 연결하세요.';
 
 /**
- * owner(): whose accounts are in use — 'teacher', or `student:<profile id>` of the open .classtime (null when no file
- * is open). A student's accounts belong to that password-protected profile, so on a shared PC another student does not
- * use them.
+ * owner(): whose accounts are in use — 'teacher', `student:<profile id>` of the open .classtime, or 'student' (this
+ * PC's student app) when no file is open. A student's accounts belong to that password-protected profile, so on a shared
+ * PC another student does not use them; a profile that has no AI settings yet starts from a copy of the PC's settings.
  */
 function createAiService({ userData, safeStorage, role, owner = () => (role === 'teacher' ? 'teacher' : null),
   complete = providers.complete, listModels = providers.listModels, plan = chatgpt, router = openrouter,
@@ -90,8 +92,18 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
 
   function currentOwner({ required = true } = {}) {
     const key = owner();
-    if (!key || !OWNER.test(key)) { if (required) throw new Error('수업 파일을 열고 내 학생 정보로 로그인한 뒤 AI 계정을 연결하세요.'); return null; }
+    if (!key || !OWNER.test(key)) { if (required) throw new Error('AI 설정을 사용할 수 없습니다. 앱을 다시 시작하세요.'); return null; }
+    inheritDeviceSettings(key);
     return key;
+  }
+  // A student profile with no AI settings of its own starts from what was set up before a file was opened.
+  function inheritDeviceSettings(key) {
+    if (!key.startsWith('student:') || stored.owners[key] || !stored.owners[DEVICE_STUDENT]) return;
+    stored.owners[key] = structuredClone(stored.owners[DEVICE_STUDENT]);
+    for (const [entry, secret] of sessionSecrets) {
+      if (entry.startsWith(`${DEVICE_STUDENT}:`)) sessionSecrets.set(`${key}:${entry.slice(DEVICE_STUDENT.length + 1)}`, secret);
+    }
+    save().catch(() => {});
   }
   const record = key => (stored.owners[key] ||= { preferences: structuredClone(DEFAULT_PREFERENCES), accounts: {} });
   function normalizePreferences(value = {}) {
@@ -309,7 +321,7 @@ function createAiService({ userData, safeStorage, role, owner = () => (role === 
   async function run(target, request) {
     const assertOwner = () => {
       if (!target || currentOwner({ required: false }) !== target.owner ||
-          (role === 'teacher' ? target.owner !== 'teacher' : !target.owner?.startsWith('student:'))) {
+          (role === 'teacher' ? target.owner !== 'teacher' : !(target.owner === DEVICE_STUDENT || target.owner?.startsWith('student:')))) {
         throw new Error('AI 요청을 시작한 사용자와 현재 사용자가 다릅니다. 다시 요청하세요.');
       }
       request.signal?.throwIfAborted();
@@ -419,7 +431,7 @@ function registerAiHandlers(ipcMain, { userData, role, safeStorage, shell, getMa
         buttons: ['취소', '이번 앱 실행 중 허용'], defaultId: 0, cancelId: 0, noLink: true });
       return result.response === 1 && !win.isDestroyed?.();
     },
-    owner: () => role === 'teacher' ? 'teacher' : (learning?.aiOwner() ? `student:${learning.aiOwner()}` : null) });
+    owner: () => role === 'teacher' ? 'teacher' : (learning?.aiOwner() ? `student:${learning.aiOwner()}` : 'student') });
   const fromMain = event => { const main = getMainWindow(); if (!main || event.sender !== main.webContents) throw new Error('기본 ClassTime 창에서 사용하세요.'); };
   ipcMain.handle('ai:status', () => service.status());
   ipcMain.handle('ai:chatgpt-login', event => { fromMain(event); return service.chatgptLogin(); });
