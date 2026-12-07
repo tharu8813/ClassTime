@@ -20,6 +20,7 @@ metadata:
 
 상태 표기: **[구현]** 데스크톱에서 동작 · **[DB만]** Supabase에 구축됨, 프로그램 연동 없음 · **[미구현]**
 
+- **설계 확정(STEP 10):** 로컬 파일이 기준 원본, 클라우드 초안은 `draft_revision` 낙관적 동시성, 충돌 시 자동 덮어쓰기 금지, 온라인 수업도 로컬 `.classtime`으로 받는다: [docs/backend/OFFLINE_SYNC.md](../../../docs/backend/OFFLINE_SYNC.md), ADR-0007.
 - **[구현] 파일 기반 수업 흐름 전체:** [references/file-flow.md](references/file-flow.md). "배포"(`workspace:publish`)는 학생용 `.classtime` 파일을 **디스크에 저장**하는 기능이고, 전달은 USB·학교 파일 공유다. 렌더러는 네트워크가 막혀 있다.
 - **[DB만] 클라우드 초안:** `public.workspaces`(결제 계정·기관 소유, `draft_revision`), `public.lessons`, `public.problems`(유형 7종, 평가 모드 learning·assignment·assessment), `public.problem_private_materials`(교사 전용), `public.problem_project_nodes`, `public.problem_tests`(public·hidden), `public.workspace_libraries`, `public.problem_libraries`, `public.workspace_shares`(clone·edit·grade). 하위 표 변경 시 트리거가 `draft_revision`을 올린다. 로컬 ID용 `legacy_id` 열이 있다.
 - **[DB만] 게시·수강:** 불변 `public.publication_snapshots`(학생용·비공개 매니페스트 분리, 봉인 후 불변)와 `public.publication_snapshot_problems`(시도 한도 기본 10), 워크스페이스당 하나인 `public.publications`(offline·scheduled·published), `public.join_codes`(6자리 코드 HMAC만), `public.enrollments`(pending·active·blocked·withdrawn·rejected), 공개 범위·마감·공지·접속 표. 상태 뷰 `public.publication_status`.

@@ -21,6 +21,7 @@ metadata:
 
 상태 표기: **[구현]** 데스크톱에서 동작 · **[DB만]** Supabase에 구축됨, 프로그램 연동 없음 · **[미구현]**
 
+- **STEP 10 재확인(2026-12-08):** `profiles`는 `authenticated`에 열 단위 UPDATE(`display_name`·`avatar_url`·`locale`)가 있어 `profiles_update_own` 정책과 일치한다. 뷰 TRUNCATE는 `service_role`의 `billing_refund_review_queue` 하나. 계획된 마이그레이션 M-01~M-11과 API별 접근 등급: [docs/backend/DATABASE_ACCESS.md](../../../docs/backend/DATABASE_ACCESS.md).
 | 저장소 | 상태 |
 |---|---|
 | `.classworkspace` SQLite | **[구현]** `user_version = 4`, 표 9개. [references/local-sqlite.md](references/local-sqlite.md) |

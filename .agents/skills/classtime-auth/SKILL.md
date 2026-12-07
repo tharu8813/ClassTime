@@ -20,6 +20,7 @@ metadata:
 
 상태 표기: **[구현]** 데스크톱에서 동작 · **[DB만]** Supabase에 구축됨, 프로그램 연동 없음 · **[미구현]**
 
+- **설계 확정(STEP 10):** 앱 로그인은 Main이 Supabase Auth REST 호출, refresh token만 `safeStorage` 저장, 메일 링크는 웹 페이지의 `token_hash` 확인, Worker는 JWKS 검증 + 세션 생존 확인. 기준: [docs/backend/AUTH_ARCHITECTURE.md](../../../docs/backend/AUTH_ARCHITECTURE.md), ADR-0004.
 - **[구현] 로컬:** 파일 단위 인증. [references/local-auth.md](references/local-auth.md). 현재 앱의 "역할"은 계정이 아니라 빌드(Student/Editor) 속성이다.
 - **[DB만] Supabase 계정 구조:**
   - `public.profiles`(`id` = `auth.users.id`, `display_name`, `avatar_url`, `locale`)와 `public.user_roles`(`role` ∈ student·teacher·admin, 한 사용자 여러 역할).

@@ -20,6 +20,7 @@ metadata:
 
 상태 표기: **[구현]** 데스크톱에서 동작 · **[DB만]** Supabase에 구축됨, 프로그램 연동 없음 · **[미구현]**
 
+- **설계 확정(STEP 10):** Worker는 Vitest(workers pool)·계약 테스트, DB는 CI 일회용 Supabase 스택의 SQL 회귀, 데스크톱 클라우드 모듈은 `node:test` + 가짜 HTTP 서버. 원격 dev DB는 테스트에 쓰지 않는다: [docs/backend/TEST_STRATEGY.md](../../../docs/backend/TEST_STRATEGY.md).
 - **[구현]:** `tests/*.test.cjs`, `scripts/run-tests.cjs`(Windows 직렬, 그 외 동시 2), CI 5개 워크플로. 지도: [references/test-map.md](references/test-map.md)
 - **[구현] Skills·DB 문서 검사:** `tests/classtime-skills.test.cjs`가 Skills 구조, 저장소 drift, `docs/backend` 문서·스냅샷 일관성, 원격 지문 비교 로직을 오프라인으로 검사한다.
 - **[구현] DB 재구축 회귀:** `supabase/tests/`의 SQL 4개(`schema_contract.sql`, 결제·기관·학습 권한 회귀)를 CI `cloud-database-replay.yml`이 새 로컬 스택(`supabase@2.79.0`, Docker)에 마이그레이션을 다시 적용한 뒤 실행한다. pgTAP는 쓰지 않는다.

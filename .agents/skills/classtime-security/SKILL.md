@@ -22,6 +22,7 @@ metadata:
 
 상태 표기: **[구현]** 데스크톱에서 동작 · **[DB만]** Supabase에 구축됨, 프로그램 연동 없음 · **[미구현]**
 
+- **설계 확정(STEP 10):** 신뢰 경계 표, API별 최소 DB 권한 등급(U/S/R/A), 권한 상승 방지 점검표, 미성년자 보호·법률 미확정 항목: [docs/backend/BACKEND_ARCHITECTURE.md](../../../docs/backend/BACKEND_ARCHITECTURE.md) 3장, [DATABASE_ACCESS.md](../../../docs/backend/DATABASE_ACCESS.md), [TEST_STRATEGY.md](../../../docs/backend/TEST_STRATEGY.md) 4장.
 - **[구현] 데스크톱:** 학생 파일 암호화·서명, 빌드 고정 역할과 교사 IPC 차단, 설치본 변조 방지, 렌더러 네트워크 차단, 실행 샌드박스, AI 요청 비밀값 제거·학생 AI 제한. 근거: [references/data-classification.md](references/data-classification.md)
 - **[DB만] Supabase:** `public` 표 78개 전부 RLS. 정책 9개(카탈로그 공개 읽기 6, 자기 `public.profiles`·`public.user_roles` 3 — `private.current_session_is_live()`로 끊긴 세션 거부). 그 밖의 표는 클라이언트 0행이고 `service_role`만 쓴다. 감사·성적·제출 같은 기록 표는 UPDATE·DELETE 권한이 없다. 결제 수단·웹훅·초대·입장 코드·쿠폰은 참조·다이제스트만 저장. 상세 `docs/backend/DATABASE_SECURITY.md`.
 - 진단(2026-12-08): 보안 INFO `rls_enabled_no_policy` 70건(서버 전용 설계라 의도됨), 그 외 보안 경고 없음. 관찰: `profiles_update_own` 정책은 있으나 UPDATE 권한이 없음, 뷰 하나에 불필요한 TRUNCATE 권한.

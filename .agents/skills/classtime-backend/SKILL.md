@@ -20,6 +20,7 @@ metadata:
 
 상태 표기: **[구현]** 데스크톱에서 동작 · **[DB만]** Supabase에 구축됨, 프로그램 연동 없음 · **[미구현]**
 
+- **설계 확정(STEP 10):** 스택은 TypeScript·Hono·Zod·Vitest(ADR-0001), 소스 위치는 계획된 `workers/api/`·`packages/api-contract/`(ADR-0002), 계약은 [docs/backend/openapi.yaml](../../../docs/backend/openapi.yaml)과 [API_CONTRACT.md](../../../docs/backend/API_CONTRACT.md)가 기준이다(아래 `api-conventions.md`보다 우선). DB 접근 등급(U/S/R)은 [DATABASE_ACCESS.md](../../../docs/backend/DATABASE_ACCESS.md).
 - **[미구현] API.** 원격 `classtime-api-dev` Worker는 대시보드 기본 템플릿(`Hello World!`)이고, 저장소에 Worker 소스·wrangler 설정이 없다.
 - **[구현] 도구:** `wrangler@4.171.1` 개발 의존성(로그인 전). STEP 7에 임시 Worker로 `wrangler dev` 로컬 실행과 `CLASSTIME_STORAGE` 로컬 R2 put/get을 확인했다(workerd 1.20261203.1). 인증·허용 명령: [../classtime-deployment/references/backend-cli.md](../classtime-deployment/references/backend-cli.md)
 - 원격 바인딩 4개(2026-12-08 MCP로 재확인, 변화 없음): [references/worker-state.md](references/worker-state.md). API 규칙만 정해 둠: [references/api-conventions.md](references/api-conventions.md)

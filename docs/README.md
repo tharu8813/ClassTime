@@ -24,6 +24,8 @@
 - [에이전트 개발 환경](AGENT_ENVIRONMENT.md) (코딩 에이전트용 Skills·MCP 설정)
 - [ClassTime 전용 Agent Skills](CLASSTIME_SKILLS.md) (코딩 에이전트용 구조·DB·백엔드 안내 13개)
 - [Supabase DB 구조](backend/DATABASE_SCHEMA.md) · [관계](backend/DATABASE_RELATIONSHIPS.md) · [보안](backend/DATABASE_SECURITY.md) · [함수](backend/DATABASE_FUNCTIONS.md) · [마이그레이션·재검증](backend/DATABASE_MIGRATIONS.md) (2026-12-08 조사, 앱 미연동)
+- [ClassTime 2.0 백엔드 설계](backend/BACKEND_ARCHITECTURE.md) — API 계약([openapi.yaml](backend/openapi.yaml)), 인증, DB 접근, 저장소, 동기화, 메일·결제, 비용·운영, 테스트, [ADR](backend/adr/README.md) (STEP 10 확정, 미구현)
+- [ClassTime 2.0 개발 로드맵](roadmaps/CLASSTIME_2_DEVELOPMENT.md) — Phase·병렬 범위·[에이전트 프롬프트](roadmaps/prompts/README.md)
 - [ClassTime 2.0 DB 기술 문서](cloud-database/README.md) (데이터 사전·FK·제약·트리거·권한·요금제, STEP 8-8 기준)
 - [교사 라이브 DB 암호화 설계 검토](SYSTEM_PHASE3_ENCRYPTED_DB_DESIGN.md) (설계 검토, 전체 암호화 미구현)
 

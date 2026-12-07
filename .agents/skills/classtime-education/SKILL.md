@@ -19,6 +19,7 @@ metadata:
 
 상태 표기: **[구현]** 데스크톱에서 동작 · **[DB만]** Supabase에 구축됨, 프로그램 연동 없음 · **[미구현]**
 
+- **설계 확정(STEP 10):** 기관·구성원·좌석·초대 API 목록과 격리 규칙은 [docs/backend/API_CONTRACT.md](../../../docs/backend/API_CONTRACT.md) 2.4와 [DATABASE_ACCESS.md](../../../docs/backend/DATABASE_ACCESS.md) 3장, 개발은 로드맵 Phase 4B.
 - **[구현] 로컬 학생 명단(워크스페이스 단위):** `.classworkspace`의 `students` 표(`id`, `document`, `status`)에 학생이 `.classtime` 첫 설정에서 입력한 이름·학년·반(`className`)·번호와 서명 키가 있고, 교사가 제출을 가져올 때 등록된다(TOFU).
   - 명단 화면·편집: `src/teacher-gradebook.mjs`, `electron/gradebook-ipc.cjs` (`teacher:student-save`, `teacher:student-delete`, `teacher:student-key-reset`)
   - 저장: `core/gradebook.cjs` (`editStudent`, `resetStudentKey`, `confirmStudentIdentity`, `deleteStudent`)

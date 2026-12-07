@@ -20,6 +20,7 @@ metadata:
 
 상태 표기: **[구현]** 데스크톱에서 동작 · **[DB만]** Supabase에 구축됨, 프로그램 연동 없음 · **[미구현]**
 
+- **설계 확정(STEP 10):** 권한 요약은 `public.billing_entitlements`에서만 계산하고 로컬 기능은 잠그지 않는다. 결제는 대행사 미정 상태의 어댑터 구조: [docs/backend/EMAIL_ARCHITECTURE.md](../../../docs/backend/EMAIL_ARCHITECTURE.md) 6장, 로드맵 Phase 8.
 - **[구현]** 없음. 앱은 MIT 라이선스로 무료 배포되고 모든 기능이 잠금 없이 동작한다(`LICENSE`, `package.json`).
 - **[DB만] 카탈로그(값 시드됨):** `public.plans`(free 0원 / pro 9,900원 / education 69,000원, 월), `public.features` 101개와 `public.plan_features`(free 57·pro 83·education 101 켜짐), `public.addons` 17개와 `public.plan_addons`, `public.subscription_policies`(유예 7·30일, Pro 체험 30일, 베타 3개월). 값: `docs/backend/DATABASE_MIGRATIONS.md` 4장.
 - **[DB만] 구독·결제:** `public.billing_accounts`(개인·기관), `public.subscriptions`(paid·trial·beta·manual, active·past_due·ended·revoked), `public.subscription_addons`, `public.licenses`(교사 좌석), `public.trial_claims`, `public.beta_grants`, `public.billing_invoices`·`public.billing_invoice_items`·`public.billing_invoice_fulfillments`, `public.payments`, `public.payment_refunds`, `public.payment_webhook_events`, `public.promotions`·`public.promotion_redemptions`. 유효 권한은 뷰 `public.billing_entitlements`. RPC `public.claim_pro_trial`, `public.grant_beta_pro`, `public.fulfill_paid_invoice`, `public.mark_renewal_payment_failed`.

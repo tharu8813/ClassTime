@@ -23,7 +23,7 @@
 | 온라인 학습 기록·제출·채점·성적 | **[DB만]** | `public.submissions`, `public.grading_runs`, `public.grades`. 업로드·서버 채점 없음 |
 | 저장소 등록·보존·휴지통 | **[DB만]** | `public.storage_objects` 등. R2 업로드 코드 없음 |
 | 지원·운영·감사·개인정보 요청 | **[DB만]** | `public.support_tickets`, `public.audit_logs`, `public.privacy_requests` |
-| Supabase 마이그레이션 파일(저장소) | **[미구현]** | 원격 33개, 저장소 `supabase/` 없음 |
+| Supabase 마이그레이션 파일(저장소) | **[구현]** | 원격 34개와 저장소 `supabase/migrations/` 일치 + 저장소 전용 Auth baseline 1개(STEP 10 재확인) |
 | Cloudflare Worker API | **[미구현] (빈 Worker만 배포됨)** | `classtime-api-dev`는 대시보드 Hello World 템플릿. 저장소에 소스·wrangler 설정 없음 |
 | Cloudflare R2 | **[미구현] (버킷만 존재)** | `classtime-dev` 버킷, 객체 0개 |
 | Resend 이메일 | **[미구현] · 발송 도메인 미등록** | 도메인 0, 템플릿 0, 웹훅 0. 발송 큐 표 `public.email_deliveries`만 [DB만] |

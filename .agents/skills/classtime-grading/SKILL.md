@@ -21,6 +21,7 @@ metadata:
 
 상태 표기: **[구현]** 데스크톱에서 동작 · **[DB만]** Supabase에 구축됨, 프로그램 연동 없음 · **[미구현]**
 
+- **설계 확정(STEP 10):** 온라인 제출도 공식 채점은 교사 PC의 공통 엔진이 하고 결과만 `public.grading_runs`·`public.grades`에 기록한다(서버 채점 없음). API: [docs/backend/API_CONTRACT.md](../../../docs/backend/API_CONTRACT.md) 2.6, 로드맵 Phase 6.
 - **[구현] 로컬:** 학습용 확인, 공식 재채점, 성적표 CSV, 제출 비교·검증 이력. [references/grading-pipeline.md](references/grading-pipeline.md)
 - **[DB만] 온라인 학습·채점 구조:**
   - `public.student_progress`(상태 not_started·in_progress·locally_passed·completed, 초안 리비전, 클라이언트 보고 학습 시간 — **공식 근거 아님**), `public.problem_attempts`(결과 6종, `counted`·`practice`), `public.submissions`(전역 `submission_order`)

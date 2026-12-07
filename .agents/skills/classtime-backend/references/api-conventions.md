@@ -1,5 +1,7 @@
 # ClassTime API 설계 규칙 (아직 구현된 API 없음)
 
+> STEP 10(2026-12-08)에서 계약이 확정되었다. **기준은 [docs/backend/API_CONTRACT.md](../../../../docs/backend/API_CONTRACT.md)와 [openapi.yaml](../../../../docs/backend/openapi.yaml)** 이며, 이 문서는 요약이다. 둘이 다르면 API_CONTRACT를 따른다(오류 응답에 `details` 배열, `Idempotency-Key`·`If-Match`·`ClassTime-Client` 헤더, 오류 코드 전체 목록은 그쪽에 있다).
+
 아래는 **앞으로 만들 API가 따를 규칙**이다. 현재 존재하는 엔드포인트는 하나도 없다. 첫 API를 만들 때 이 규칙을 확정하고, 실제 엔드포인트 목록은 `references/endpoints.md`(새 파일)에 코드와 함께 유지한다.
 
 ## 경로와 버전

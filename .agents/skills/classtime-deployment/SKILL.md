@@ -21,6 +21,7 @@ metadata:
 
 상태 표기: **[구현]** 데스크톱에서 동작 · **[DB만]** Supabase에 구축됨, 프로그램 연동 없음 · **[미구현]**
 
+- **설계 확정(STEP 10):** dev/prod 분리, 무료 한도(2026-12-08 조사), 장애 대응·백업 계획: [docs/backend/COST_AND_OPERATIONS.md](../../../docs/backend/COST_AND_OPERATIONS.md). 운영 환경 구축은 로드맵 Phase 10(사용자 결정 후).
 | 대상 | 개발 | 운영 |
 |---|---|---|
 | Worker | **[미구현]** `classtime-api-dev` (빈 템플릿, `workers.dev` 켜짐) | **없음** |
