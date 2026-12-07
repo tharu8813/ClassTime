@@ -4,7 +4,7 @@ description: ClassTime 테스트 작업 안내. 기존 node:test 기반 테스�
 metadata:
   owner: classtime
   surveyed: "2026-12-08"
-  supabase-migration: "20261207162011"
+  supabase-migration: "20261207163617"
   status: "desktop tests implemented; DB doc checks implemented; backend/RLS tests not implemented"
 ---
 
@@ -22,7 +22,8 @@ metadata:
 
 - **[구현]:** `tests/*.test.cjs`, `scripts/run-tests.cjs`(Windows 직렬, 그 외 동시 2), CI 5개 워크플로. 지도: [references/test-map.md](references/test-map.md)
 - **[구현] Skills·DB 문서 검사:** `tests/classtime-skills.test.cjs`가 Skills 구조, 저장소 drift, `docs/backend` 문서·스냅샷 일관성, 원격 지문 비교 로직을 오프라인으로 검사한다.
-- **[DB만] 검증 대상:** Supabase에 가드 트리거 110개·CHECK 363개·정책 9개가 있지만 이를 검증하는 pgTAP·RLS 테스트는 없다(`pgtap` 확장 미설치, 저장소에 마이그레이션 파일 없음).
+- **[구현] DB 재구축 회귀:** `supabase/tests/`의 SQL 4개(`schema_contract.sql`, 결제·기관·학습 권한 회귀)를 CI `cloud-database-replay.yml`이 새 로컬 스택(`supabase@2.79.0`, Docker)에 마이그레이션을 다시 적용한 뒤 실행한다. pgTAP는 쓰지 않는다.
+- **[구현] 백엔드 도구 검사:** `tests/backend-env.test.cjs`가 CLI 버전 고정, 마이그레이션 원본 MD5, 출력 비밀값 가림, 점검 스크립트에 원격 변경 명령이 없음을 오프라인으로 검사한다. 로컬 점검은 `npm.cmd run backend:check`.
 - **[미구현]:** Worker API 테스트, Supabase RLS·트리거 테스트, 이메일 테스트.
 
 ## 관련 시스템
@@ -47,7 +48,7 @@ metadata:
 ## 개발 규칙
 
 - 테스트는 네트워크 없이 돌아야 한다. 외부 API는 주입한 가짜 `fetch`/클라이언트로.
-- 원격 Supabase·Worker·R2·Resend를 대상으로 테스트하지 않는다. 로컬 에뮬레이션(`supabase start`, `wrangler dev`)만.
+- 원격 Supabase·Worker·R2·Resend를 대상으로 테스트하지 않는다. 로컬 에뮬레이션(`npx.cmd supabase start` — Docker 필요, `npx.cmd wrangler dev` — Docker 불필요)만. 이 PC에는 Docker가 없어 SQL 회귀는 CI에서만 돈다.
 - 임시 파일은 OS 임시 폴더에 만들고 `t.after`로 지운다. 저장소 안에 산출물을 남기지 않는다.
 - 테스트 데이터는 가상 이름과 생성 UUID. 실제 학생 정보·이메일·키 금지. 키 형태가 필요하면 `'test-token-'.repeat(4)`처럼 명백한 가짜 값.
 - 시간·플랫폼 의존 테스트는 조건부 `skip`으로, 실패를 숨기지 않는다.

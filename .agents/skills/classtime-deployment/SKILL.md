@@ -1,11 +1,11 @@
 ---
 name: classtime-deployment
-description: ClassTime 배포·환경 관리 안내. 현재 원격 리소스는 개발용뿐(Worker classtime-api-dev, R2 classtime-dev, Supabase 프로젝트 하나 — 원격 마이그레이션 33개가 저장소에 파일로 없음)이고 운영 환경·Worker 소스가 없다는 사실, 개발/운영 환경 분리 원칙, Workers 배포, Supabase 마이그레이션 적용, 환경 변수·시크릿 관리, 배포 전 점검, 롤백 절차, 데스크톱 앱(Windows 설치 파일·GitHub Releases) 릴리스를 다룬다. 배포, 릴리스, 환경 변수, 시크릿, 롤백 작업에 사용한다. Use for ClassTime deploy, release, environments, secrets, rollback.
+description: ClassTime 배포·환경 관리 안내. 현재 원격 리소스는 개발용뿐(Worker classtime-api-dev, R2 classtime-dev, Supabase 프로젝트 하나 — 원격 마이그레이션 34개, 저장소 supabase/migrations에 원본 보관)이고 운영 환경·Worker 소스가 없다는 사실, 개발/운영 환경 분리 원칙, Workers 배포, Supabase 마이그레이션 적용, 환경 변수·시크릿 관리, 배포 전 점검, 롤백 절차, 데스크톱 앱(Windows 설치 파일·GitHub Releases) 릴리스를 다룬다. 배포, 릴리스, 환경 변수, 시크릿, 롤백 작업에 사용한다. Use for ClassTime deploy, release, environments, secrets, rollback.
 metadata:
   owner: classtime
   surveyed: "2026-12-08"
-  supabase-migration: "20261207162011"
-  status: "desktop release implemented; backend dev-only, Supabase migrations remote-only, no prod"
+  supabase-migration: "20261207163617"
+  status: "desktop release implemented; backend dev-only, migrations archived, backend CLIs pinned, no prod"
 ---
 
 # ClassTime 배포와 환경
@@ -25,21 +25,23 @@ metadata:
 |---|---|---|
 | Worker | **[미구현]** `classtime-api-dev` (빈 템플릿, `workers.dev` 켜짐) | **없음** |
 | R2 | **[미구현]** `classtime-dev` (비어 있음) | **없음** |
-| Supabase | **[DB만]** 프로젝트 `ubwtikzzocuusknonxwp`: 마이그레이션 33개(마지막 `20261207162011`) 적용, 사용자 0행. dev/prod 구분 미정 | 미확인 |
+| Supabase | **[DB만]** 프로젝트 `ubwtikzzocuusknonxwp`: 마이그레이션 34개(마지막 `20261207163617`) 적용, 사용자 0행. dev/prod 구분 미정 | 미확인 |
 | Resend | **[미구현]** 도메인 없음 | **없음** |
 | 데스크톱 앱 | **[구현]** `npm.cmd run start:student` / `start:teacher` | GitHub Releases (v2.0.1), 자동 업데이트 |
 
-- 저장소에 `wrangler.jsonc`, Worker 소스, `supabase/` 폴더, `.env.example`이 **없다.** Supabase 마이그레이션 33개는 원격에만 있다(다른 세션이 MCP·대시보드로 적용한 것으로 보임). 저장소에서 다시 만들 수 없으므로 운영 프로젝트를 만들기 전에 파일화가 필요하다. `.gitignore`는 `.env*`, `.dev.vars*`, `.wrangler/`, `supabase/.temp/`를 이미 제외한다.
+- 저장소에 `wrangler.jsonc`, Worker 소스, `supabase/config.toml`, `.env.example`이 **없다.** Supabase 마이그레이션은 `supabase/migrations/`에 원격 34개 원본과 복원 baseline 1개가 있고, 새 DB 재구축은 CI `cloud-database-replay.yml`이 검증한다.
+- **[구현]** 백엔드 CLI: `supabase@3.5.0`, `wrangler@4.171.1`, `resend-cli@2.31.0`(개발 의존성, 버전 고정). 로그인 전이며 Docker·WSL2가 없어 로컬 Supabase 스택은 아직 못 띄운다. 사용 기준: [references/backend-cli.md](references/backend-cli.md) `.gitignore`는 `.env*`, `.dev.vars*`, `.wrangler/`, `supabase/.temp/`를 이미 제외한다.
 - CI(`.github/workflows/ci.yml`)는 테스트·UI 빌드만 하며 백엔드 배포 단계가 없다.
 
 ## 관련 시스템
 
 - 데스크톱: `scripts/package-windows.cjs`, `config/electron-builder.cjs`, `config/installer.iss`, `electron/app-update.cjs`, `WINDOWS_BUILD.md`
-- 백엔드: Wrangler(Worker·R2), Supabase CLI(마이그레이션), Cloudflare/Supabase 대시보드 secret
+- 백엔드: Wrangler(Worker·R2), Supabase CLI(마이그레이션), Resend CLI, Cloudflare/Supabase 대시보드 secret
+- 점검: `scripts/backend-env.cjs`(`npm.cmd run backend:check`·`backend:status`)
 
 ## 작업 절차
 
-1. 사용자가 이 배포를 **명시적으로 요청했는지** 확인한다. 아니면 준비(파일·점검)까지만 하고 멈춘다.
+1. 사용자가 이 배포를 **명시적으로 요청했는지** 확인한다. 아니면 준비(파일·점검)까지만 하고 멈춘다. 먼저 `npm.cmd run backend:status`로 CLI 버전·로그인·이력 일치를 본다.
 2. [references/rollback.md](references/rollback.md)의 공통 점검표를 채운다.
 3. 대상별 절차(Supabase / Worker / R2 / 데스크톱)를 따른다.
 4. 배포 후 확인: Worker `GET /v1/health`, Supabase는 지문 SQL로 `remote --input` 비교, 앱은 설치·업데이트 확인.
@@ -56,6 +58,7 @@ metadata:
 ## 금지 사항
 
 - 사용자 요청 없는 `wrangler deploy`, `wrangler secret put`, `supabase db push`, R2 변경, Resend 도메인 등록
+- Supabase CLI v3 확인 질문을 `--yes`로 건너뛰기, 원격 대상(`--remote`) `db reset`·`migration repair`
 - MCP로 원격 DB 마이그레이션 적용(읽기 전용 설정 우회)
 - 시크릿 값을 명령 인수·로그·커밋에 남기기(`wrangler secret put`은 표준 입력으로)
 - 운영 환경이 없는데 "운영 배포 완료"로 보고
@@ -65,7 +68,7 @@ metadata:
 
 - 배포 전: `npm.cmd test`, `node scripts/agent-env.cjs check`, `node scripts/classtime-skills.cjs validate`
 - 데스크톱: `WINDOWS_BUILD.md` 6장, `node scripts/verify-package-security.cjs`
-- 백엔드: 배포 후 health 확인, `wrangler deployments list`, Supabase 지문 비교(`node scripts/classtime-skills.cjs remote --input <파일>`)
+- 백엔드: 배포 전 `npm.cmd run backend:status`, 배포 후 health 확인, `wrangler deployments list`, Supabase 지문 비교(`node scripts/classtime-skills.cjs remote --input <파일>`)
 
 ## 관련 Skills와 문서
 
@@ -75,6 +78,6 @@ metadata:
 
 ## 참조 파일
 
-- `references/rollback.md`
+- `references/rollback.md`, `references/backend-cli.md`
 - `scripts/package-windows.cjs`, `electron/app-update.cjs`, `.github/workflows/ci.yml`, `.gitignore`
 - `docs/backend/DATABASE_MIGRATIONS.md`
