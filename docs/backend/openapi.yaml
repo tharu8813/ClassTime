@@ -1,0 +1,1473 @@
+openapi: 3.1.0
+info:
+  title: ClassTime API
+  version: 1.0.0-draft
+  summary: ClassTime 2.0 backend API contract (design-first)
+  description: |
+    Design contract for the ClassTime Worker API (docs/backend/API_CONTRACT.md is the human-readable companion).
+    Every operation carries `x-status` (planned | implemented | deprecated) and `x-phase`.
+    As of 2026-12-08 NO operation is implemented. Do not call planned operations from app code.
+    Login, logout, token refresh, sign-up and password reset use Supabase Auth directly and are not part of this API.
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: http://127.0.0.1:8787
+    description: local wrangler dev
+  - url: https://classtime-api-dev.example.workers.dev
+    description: dev (placeholder host; the real workers.dev subdomain is configured in the app, not here)
+tags:
+  - name: system
+  - name: account
+  - name: catalog
+  - name: billing
+  - name: organizations
+  - name: workspaces
+  - name: publications
+  - name: learning
+  - name: grading
+  - name: storage
+  - name: notifications
+  - name: admin
+security:
+  - bearerAuth: []
+paths:
+  /v1/health:
+    get:
+      tags: [system]
+      operationId: getHealth
+      summary: Liveness and binding presence (no database call, no secrets)
+      security: []
+      x-status: planned
+      x-phase: 1
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/Health' }
+  /v1/version:
+    get:
+      tags: [system]
+      operationId: getVersion
+      summary: API version and build commit
+      security: []
+      x-status: planned
+      x-phase: 1
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/ApiVersion' }
+  /v1/client-compat:
+    get:
+      tags: [system]
+      operationId: getClientCompat
+      summary: Minimum and recommended desktop versions, maintenance flag
+      security: []
+      x-status: planned
+      x-phase: 1
+      parameters:
+        - $ref: '#/components/parameters/ClassTimeClient'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/ClientCompat' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /v1/service-status:
+    get:
+      tags: [system]
+      operationId: getServiceStatus
+      summary: Public component status, incidents and announcements
+      security: []
+      x-status: planned
+      x-phase: 9
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/ServiceStatus' }
+  /v1/me:
+    get:
+      tags: [account]
+      operationId: getMe
+      summary: Current user's profile and global roles
+      x-status: planned
+      x-phase: 1
+      x-db: "U public.profiles, public.user_roles"
+      responses:
+        '200':
+          description: OK
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/Me' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /v1/me/profile:
+    patch:
+      tags: [account]
+      operationId: patchMyProfile
+      summary: Update display name, locale or avatar
+      x-status: planned
+      x-phase: 3
+      x-db: "U public.profiles (column UPDATE) or S"
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProfilePatch' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/Me' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+  /v1/me/entitlements:
+    get:
+      tags: [account, billing]
+      operationId: getMyEntitlements
+      summary: Effective plan, limits and enabled feature codes (display only; every API re-checks)
+      x-status: planned
+      x-phase: 3
+      x-db: "S public.billing_entitlements, public.plan_features, public.organization_members"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/Entitlements' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /v1/me/sessions:
+    get:
+      tags: [account]
+      operationId: listMySessions
+      summary: Signed-in devices of the current user
+      x-status: planned
+      x-phase: 3
+      x-db: "R api.list_my_sessions (planned migration M-09)"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/DeviceSession' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /v1/me/sessions:revoke-all:
+    post:
+      tags: [account]
+      operationId: revokeAllMySessions
+      summary: Sign out on every device
+      x-status: planned
+      x-phase: 3
+      x-db: "A Supabase Auth admin"
+      responses:
+        '204': { description: Revoked }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /v1/catalog/plans:
+    get:
+      tags: [catalog]
+      operationId: listPlans
+      summary: Plans with limits, features and allowed add-ons
+      security: []
+      x-status: planned
+      x-phase: 3
+      x-db: "P public.plans, public.plan_features, public.plan_addons"
+      responses:
+        '200':
+          description: OK
+          headers:
+            Cache-Control:
+              schema: { type: string, example: 'public, max-age=300' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Plan' }
+  /v1/catalog/features:
+    get:
+      tags: [catalog]
+      operationId: listFeatures
+      security: []
+      x-status: planned
+      x-phase: 3
+      x-db: "P public.features"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Feature' }
+  /v1/billing/trial:claim:
+    post:
+      tags: [billing]
+      operationId: claimProTrial
+      summary: Start the one-time Pro trial (teacher only)
+      x-status: planned
+      x-phase: 3
+      x-db: "R public.claim_pro_trial"
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Trial subscription
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/Subscription' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /v1/organizations:
+    get:
+      tags: [organizations]
+      operationId: listMyOrganizations
+      x-status: planned
+      x-phase: 4B
+      x-db: "S public.organization_members, public.organizations"
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrganizationPage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /v1/organizations/{orgId}/invitations:
+    parameters:
+      - $ref: '#/components/parameters/OrgId'
+    post:
+      tags: [organizations]
+      operationId: createInvitation
+      summary: Invite by email (queues a delivery; the raw token is never stored)
+      x-status: planned
+      x-phase: 4B
+      x-db: "S public.organization_invitations, public.email_deliveries"
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InvitationCreate' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/Invitation' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/LimitExceeded' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/invitations:accept:
+    post:
+      tags: [organizations]
+      operationId: acceptInvitation
+      x-status: planned
+      x-phase: 4B
+      x-db: "R api.accept_invitation (planned migration M-07)"
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token]
+              properties:
+                token: { type: string, minLength: 32, maxLength: 128, description: Invitation token from the email link (sent in the body, never in a query string) }
+      responses:
+        '200':
+          description: Membership
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/OrganizationMembership' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '410': { $ref: '#/components/responses/Gone' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/workspaces:
+    get:
+      tags: [workspaces]
+      operationId: listWorkspaces
+      x-status: planned
+      x-phase: 4C
+      x-db: "S public.workspaces, public.workspace_shares, public.organization_members"
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkspacePage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      tags: [workspaces]
+      operationId: createWorkspace
+      summary: Link a local .classworkspace to a new cloud workspace
+      x-status: planned
+      x-phase: 4C
+      x-db: "S public.workspaces (guard_workspace_owner)"
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkspaceCreate' }
+      responses:
+        '201':
+          description: Created
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/Workspace' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/LimitExceeded' }
+  /v1/workspaces/{wsId}/draft:
+    parameters:
+      - $ref: '#/components/parameters/WsId'
+    get:
+      tags: [workspaces]
+      operationId: getWorkspaceDraft
+      x-status: planned
+      x-phase: 4C
+      x-db: "S public.lessons, public.problems, public.problem_project_nodes, public.problem_tests, public.workspace_libraries, public.problem_libraries, public.problem_private_materials (editors only)"
+      responses:
+        '200':
+          description: Draft
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/WorkspaceDraft' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [workspaces]
+      operationId: applyWorkspaceDraftChanges
+      summary: Apply a batch of draft changes atomically (optimistic concurrency on draftRevision)
+      x-status: planned
+      x-phase: 4C
+      x-db: "R api.apply_draft_changes (planned)"
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DraftChangeBatch' }
+      responses:
+        '200':
+          description: Applied
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [draftRevision]
+                    properties:
+                      draftRevision: { type: integer, minimum: 1 }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+  /v1/workspaces/{wsId}/snapshots:
+    parameters:
+      - $ref: '#/components/parameters/WsId'
+    post:
+      tags: [publications]
+      operationId: createPublicationSnapshot
+      summary: Create and seal an immutable publication snapshot from the current draft
+      x-status: planned
+      x-phase: 5
+      x-db: "R api.create_publication_snapshot (planned migration M-05)"
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '201':
+          description: Sealed snapshot
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/PublicationSnapshot' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/LimitExceeded' }
+  /v1/workspaces/{wsId}/publication:publish:
+    parameters:
+      - $ref: '#/components/parameters/WsId'
+    post:
+      tags: [publications]
+      operationId: publishWorkspace
+      x-status: planned
+      x-phase: 5
+      x-db: "R api.set_publication_state (planned)"
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PublishRequest' }
+      responses:
+        '200':
+          description: Publication
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/Publication' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/LimitExceeded' }
+  /v1/workspaces/{wsId}/publication/join-codes:
+    parameters:
+      - $ref: '#/components/parameters/WsId'
+    post:
+      tags: [publications]
+      operationId: issueJoinCode
+      summary: Issue a six digit join code (the plain code appears only in this response; the database keeps an HMAC digest)
+      x-status: planned
+      x-phase: 5
+      x-db: "S public.join_codes"
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                expiresAt: { type: string, format: date-time }
+      responses:
+        '201':
+          description: Issued
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/JoinCodeIssued' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/enrollments:join:
+    post:
+      tags: [publications]
+      operationId: joinWithCode
+      summary: Student joins a published lesson with a join code (code in body; wrong code and unknown code both return 404)
+      x-status: planned
+      x-phase: 5
+      x-db: "R api.join_publication (planned migration M-04)"
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [code]
+              properties:
+                code: { type: string, pattern: '^[0-9]{6}$' }
+      responses:
+        '200':
+          description: Enrollment (active or pending approval)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/Enrollment' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/LimitExceeded' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/enrollments:
+    get:
+      tags: [learning]
+      operationId: listMyEnrollments
+      x-status: planned
+      x-phase: 5
+      x-db: "S public.enrollments, public.publication_status"
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EnrollmentPage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /v1/enrollments/{enrollmentId}/lesson:
+    parameters:
+      - $ref: '#/components/parameters/EnrollmentId'
+    get:
+      tags: [learning]
+      operationId: getEnrolledLesson
+      summary: Student manifest of the live snapshot, filtered by per-student visibility; never includes private materials
+      x-status: planned
+      x-phase: 5
+      x-db: "S public.publication_snapshots, public.enrollment_problem_visibility, public.problem_deadlines"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/StudentLesson' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /v1/enrollments/{enrollmentId}/submissions:
+    parameters:
+      - $ref: '#/components/parameters/EnrollmentId'
+    post:
+      tags: [learning]
+      operationId: submit
+      summary: Submit a ready manifest object for a problem (idempotent on Idempotency-Key = submissions.request_id)
+      x-status: planned
+      x-phase: 6
+      x-db: "R api.submit (planned migration M-06)"
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SubmissionCreate' }
+      responses:
+        '201':
+          description: Submitted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/Submission' }
+        '200':
+          description: Same Idempotency-Key replayed; the original submission
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/Submission' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/LimitExceeded' }
+    get:
+      tags: [learning]
+      operationId: listMySubmissions
+      summary: Own submissions with current official grade and feedback (hidden test details excluded)
+      x-status: planned
+      x-phase: 6
+      x-db: "S public.submissions, public.current_official_grades, public.student_feedback"
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SubmissionPage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /v1/workspaces/{wsId}/submissions/{submissionId}/grading-runs:
+    parameters:
+      - $ref: '#/components/parameters/WsId'
+      - $ref: '#/components/parameters/SubmissionId'
+    post:
+      tags: [grading]
+      operationId: recordGradingRun
+      summary: Record a teacher-local regrade result (source=teacher_local)
+      x-status: planned
+      x-phase: 6
+      x-db: "S public.grading_runs, public.grading_test_results"
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GradingRunCreate' }
+      responses:
+        '201':
+          description: Recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/GradingRun' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /v1/storage/uploads:
+    post:
+      tags: [storage]
+      operationId: reserveUpload
+      summary: Reserve quota and an object key for one immutable object
+      x-status: planned
+      x-phase: 4A
+      x-db: "R api.reserve_storage_object (planned migration M-08)"
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UploadReservationCreate' }
+      responses:
+        '201':
+          description: Reserved
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/UploadReservation' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '422': { $ref: '#/components/responses/LimitExceeded' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/storage/uploads/{uploadId}:
+    parameters:
+      - name: uploadId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/OpaqueId' }
+    put:
+      tags: [storage]
+      operationId: uploadObjectBody
+      summary: Upload the bytes; R2 verifies the reserved SHA-256
+      x-status: planned
+      x-phase: 4A
+      x-db: "R2 put + R api.complete_storage_object (planned)"
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, contentMediaType: application/octet-stream }
+      responses:
+        '200':
+          description: Ready
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/StoredObject' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '410': { $ref: '#/components/responses/Gone' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+  /v1/storage/objects/{objectId}:
+    parameters:
+      - name: objectId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/OpaqueId' }
+    get:
+      tags: [storage]
+      operationId: downloadObject
+      summary: Stream an object after an authorization check; ETag is the SHA-256
+      x-status: planned
+      x-phase: 4A
+      x-db: "S public.storage_objects, public.storage_live_references"
+      responses:
+        '200':
+          description: Bytes
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/octet-stream:
+              schema: { type: string, contentMediaType: application/octet-stream }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /v1/storage/usage:
+    get:
+      tags: [storage]
+      operationId: getStorageUsage
+      x-status: planned
+      x-phase: 4A
+      x-db: "S public.storage_usage"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/StorageUsage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /v1/webhooks/resend:
+    post:
+      tags: [notifications]
+      operationId: resendWebhook
+      summary: Delivery events from Resend (Svix signature verified before any processing)
+      security: []
+      x-status: planned
+      x-phase: 7
+      x-db: "S public.email_deliveries"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: Accepted }
+        '400': { $ref: '#/components/responses/BadRequest' }
+  /v1/webhooks/payments/{provider}:
+    parameters:
+      - name: provider
+        in: path
+        required: true
+        schema: { type: string, pattern: '^[a-z0-9-]{2,32}$' }
+    post:
+      tags: [billing]
+      operationId: paymentWebhook
+      summary: Payment provider webhook (provider not chosen yet; signature verified by the adapter)
+      security: []
+      x-status: planned
+      x-phase: 8
+      x-db: "R public.payment_webhook_events, public.fulfill_paid_invoice, public.mark_renewal_payment_failed"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: Accepted or duplicate }
+        '400': { $ref: '#/components/responses/BadRequest' }
+  /v1/admin/users/{userId}:suspend:
+    parameters:
+      - name: userId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Uuid' }
+    post:
+      tags: [admin]
+      operationId: suspendUser
+      x-status: planned
+      x-phase: 9
+      x-db: "A Supabase Auth admin + S public.audit_logs"
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reasonCode]
+              properties:
+                reasonCode: { type: string, pattern: '^[a-z_]{3,40}$' }
+                until: { type: string, format: date-time }
+      responses:
+        '204': { description: Suspended }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Supabase Auth access token. Verified with the project JWKS; writes also check public.verify_live_session.
+  headers:
+    X-Request-Id:
+      description: Request identifier echoed on every response and recorded in logs and audit rows
+      schema: { type: string, format: uuid }
+    ETag:
+      description: Quoted revision number (or SHA-256 for stored objects)
+      schema: { type: string, example: '"12"' }
+    Retry-After:
+      schema: { type: integer, minimum: 1 }
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: UUID. Same key and body within 24h returns the first result; same key with a different body returns 409 idempotency_conflict.
+      schema: { type: string, format: uuid }
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: Quoted revision from the last ETag
+      schema: { type: string, pattern: '^"[0-9]+"$' }
+    ClassTimeClient:
+      name: ClassTime-Client
+      in: header
+      required: false
+      description: 'Client identity without personal data, e.g. "student/2.1.0 (win32-x64)"'
+      schema: { type: string, maxLength: 80 }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+    Cursor:
+      name: cursor
+      in: query
+      description: Opaque cursor from page.nextCursor
+      schema: { type: string, maxLength: 512 }
+    OrgId:
+      name: orgId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Uuid' }
+    WsId:
+      name: wsId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Uuid' }
+    EnrollmentId:
+      name: enrollmentId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Uuid' }
+    SubmissionId:
+      name: submissionId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Uuid' }
+  responses:
+    BadRequest:
+      description: invalid_request
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    Unauthorized:
+      description: unauthorized | token_expired | session_revoked
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    Forbidden:
+      description: forbidden | role_required | plan_required | read_only_account
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    NotFound:
+      description: not_found (also returned when the caller may not see the resource)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    Conflict:
+      description: conflict | revision_conflict | idempotency_conflict | state_conflict
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    Gone:
+      description: gone (expired invitation, expired reservation, removed API)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    PreconditionFailed:
+      description: precondition_failed (If-Match missing)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    PayloadTooLarge:
+      description: payload_too_large
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    LimitExceeded:
+      description: quota_exceeded | limit_exceeded
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    RateLimited:
+      description: rate_limited
+      headers:
+        Retry-After: { $ref: '#/components/headers/Retry-After' }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    Unavailable:
+      description: upstream_unavailable | maintenance
+      headers:
+        Retry-After: { $ref: '#/components/headers/Retry-After' }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+  schemas:
+    Uuid: { type: string, format: uuid }
+    OpaqueId: { type: string, pattern: '^[A-Za-z0-9_-]{16,128}$' }
+    Sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+    Timestamp: { type: string, format: date-time }
+    ErrorCode:
+      type: string
+      enum:
+        - invalid_request
+        - unauthorized
+        - token_expired
+        - session_revoked
+        - forbidden
+        - role_required
+        - plan_required
+        - read_only_account
+        - payment_disabled
+        - not_found
+        - conflict
+        - revision_conflict
+        - idempotency_conflict
+        - state_conflict
+        - gone
+        - precondition_failed
+        - payload_too_large
+        - unsupported_media_type
+        - quota_exceeded
+        - limit_exceeded
+        - client_upgrade_required
+        - rate_limited
+        - internal
+        - upstream_unavailable
+        - upstream_timeout
+        - maintenance
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, requestId]
+          properties:
+            code: { $ref: '#/components/schemas/ErrorCode' }
+            message: { type: string, description: Korean, user facing. No SQL, stack or upstream text. }
+            requestId: { type: string }
+            details:
+              type: array
+              maxItems: 50
+              items:
+                type: object
+                required: [issue]
+                properties:
+                  field: { type: string }
+                  issue: { type: string }
+                  currentRevision: { type: integer }
+    PageInfo:
+      type: object
+      required: [nextCursor]
+      properties:
+        nextCursor: { type: [string, 'null'] }
+    Health:
+      type: object
+      required: [status, bindings]
+      properties:
+        status: { type: string, enum: [ok, degraded] }
+        bindings:
+          type: object
+          description: Presence only (true/false). Never values.
+          additionalProperties: { type: boolean }
+    ApiVersion:
+      type: object
+      required: [apiVersion, build]
+      properties:
+        apiVersion: { type: string, example: '1.0' }
+        build: { type: string, description: Short git commit }
+    ClientCompat:
+      type: object
+      required: [minimumVersion, recommendedVersion, maintenance]
+      properties:
+        minimumVersion: { type: string }
+        recommendedVersion: { type: string }
+        maintenance: { type: boolean }
+        upgradeRequired: { type: boolean }
+    ServiceStatus:
+      type: object
+      required: [components]
+      properties:
+        components:
+          type: array
+          items:
+            type: object
+            required: [code, status]
+            properties:
+              code: { type: string, enum: [api, auth, database, storage, email, payment] }
+              status: { type: string, enum: [unknown, operational, degraded, outage, maintenance] }
+        incidents: { type: array, items: { type: object } }
+        announcements: { type: array, items: { type: object } }
+    Me:
+      type: object
+      required: [id, displayName, locale, roles, revision]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        displayName: { type: string, maxLength: 100 }
+        avatarUrl: { type: [string, 'null'], maxLength: 2048 }
+        locale: { type: string, example: ko-KR }
+        roles:
+          type: array
+          items: { type: string, enum: [student, teacher, admin] }
+        revision: { type: integer, description: Derived from updated row state for If-Match }
+    ProfilePatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        displayName: { type: string, maxLength: 100 }
+        locale: { type: string, pattern: '^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8}){0,3}$' }
+        avatarUrl: { type: [string, 'null'], maxLength: 2048, pattern: '^https://' }
+    Entitlements:
+      type: object
+      required: [planCode, accessState, canWrite, features, limits]
+      properties:
+        billingAccountId: { type: [string, 'null'], format: uuid }
+        planCode: { type: string, enum: [free, pro, education] }
+        accessState: { type: string }
+        canWrite: { type: boolean }
+        features:
+          type: array
+          items: { type: string }
+          description: Codes from public.features
+        limits:
+          type: object
+          additionalProperties: { type: [integer, 'null'] }
+    DeviceSession:
+      type: object
+      required: [id, createdAt, current]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
+        userAgent: { type: [string, 'null'] }
+        current: { type: boolean }
+    Plan:
+      type: object
+      required: [code, name, billingScope, monthlyPrice, annualPrice, storageBytes, features]
+      properties:
+        code: { type: string }
+        name: { type: string }
+        billingScope: { type: string, enum: [individual, organization] }
+        monthlyPrice: { type: integer, description: KRW }
+        annualPrice: { type: integer, description: KRW }
+        teacherSeats: { type: integer }
+        storageBytes: { type: integer }
+        maxWorkspaces: { type: [integer, 'null'] }
+        maxPublishedWorkspaces: { type: [integer, 'null'] }
+        maxStudentsPerWorkspace: { type: [integer, 'null'] }
+        features: { type: array, items: { type: string } }
+        addons: { type: array, items: { type: string } }
+    Feature:
+      type: object
+      required: [code, category, nameKo]
+      properties:
+        code: { type: string }
+        category: { type: string }
+        nameKo: { type: string }
+    Subscription:
+      type: object
+      required: [id, planCode, source, status]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        planCode: { type: string }
+        source: { type: string, enum: [paid, trial, beta, manual] }
+        billingCycle: { type: string, enum: [monthly, annual, none] }
+        status: { type: string, enum: [active, past_due, ended, revoked] }
+        periodStart: { $ref: '#/components/schemas/Timestamp' }
+        periodEnd: { $ref: '#/components/schemas/Timestamp' }
+        cancelAtPeriodEnd: { type: boolean }
+    Organization:
+      type: object
+      required: [id, name, organizationType, myRoles]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        name: { type: string }
+        organizationType: { type: string, enum: [school, university, academy, other] }
+        archived: { type: boolean }
+        myRoles:
+          type: array
+          items: { type: string, enum: [owner, admin, teacher, student] }
+    OrganizationPage:
+      type: object
+      required: [data, page]
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/Organization' } }
+        page: { $ref: '#/components/schemas/PageInfo' }
+    OrganizationMembership:
+      type: object
+      required: [organizationId, role]
+      properties:
+        organizationId: { $ref: '#/components/schemas/Uuid' }
+        role: { type: string, enum: [owner, admin, teacher, student] }
+        joinedAt: { $ref: '#/components/schemas/Timestamp' }
+    InvitationCreate:
+      type: object
+      additionalProperties: false
+      required: [email, role]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+        role: { type: string, enum: [admin, teacher, student] }
+        classId: { $ref: '#/components/schemas/Uuid' }
+    Invitation:
+      type: object
+      required: [id, role, expiresAt]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        role: { type: string, enum: [admin, teacher, student] }
+        expiresAt: { $ref: '#/components/schemas/Timestamp' }
+        emailMasked: { type: string, description: 'e.g. k***@example.com; full address is not returned after creation' }
+    WorkspaceCreate:
+      type: object
+      additionalProperties: false
+      required: [title, localWorkspaceId]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        description: { type: string, maxLength: 4000 }
+        localWorkspaceId: { type: string, maxLength: 100, description: Stored in workspaces.legacy_id }
+        organizationId: { $ref: '#/components/schemas/Uuid' }
+    Workspace:
+      type: object
+      required: [id, title, draftRevision, permissions]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        title: { type: string }
+        organizationId: { type: [string, 'null'], format: uuid }
+        draftRevision: { type: integer }
+        permissions:
+          type: array
+          items: { type: string, enum: [owner, edit, grade, clone] }
+        deletedAt: { type: [string, 'null'], format: date-time }
+    WorkspacePage:
+      type: object
+      required: [data, page]
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/Workspace' } }
+        page: { $ref: '#/components/schemas/PageInfo' }
+    WorkspaceDraft:
+      type: object
+      required: [workspace, lessons]
+      properties:
+        workspace: { $ref: '#/components/schemas/Workspace' }
+        lessons:
+          type: array
+          items:
+            type: object
+            required: [id, title, position, problems]
+            properties:
+              id: { $ref: '#/components/schemas/Uuid' }
+              legacyId: { type: [string, 'null'] }
+              title: { type: string }
+              position: { type: integer }
+              problems: { type: array, items: { type: object } }
+    DraftChangeBatch:
+      type: object
+      additionalProperties: false
+      required: [changes]
+      properties:
+        changes:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items:
+            type: object
+            required: [op, entity]
+            properties:
+              op: { type: string, enum: [upsert, delete, move] }
+              entity: { type: string, enum: [workspace, lesson, problem, project_node, test, library, problem_library, private_material] }
+              id: { $ref: '#/components/schemas/Uuid' }
+              legacyId: { type: string }
+              fields: { type: object }
+    PublicationSnapshot:
+      type: object
+      required: [id, versionNumber, sourceDraftRevision, sealedAt]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        versionNumber: { type: integer }
+        sourceDraftRevision: { type: integer }
+        sealedAt: { $ref: '#/components/schemas/Timestamp' }
+    PublishRequest:
+      type: object
+      additionalProperties: false
+      required: [snapshotId]
+      properties:
+        snapshotId: { $ref: '#/components/schemas/Uuid' }
+        approvalRequired: { type: boolean }
+        joinEnabled: { type: boolean }
+        scheduledStartAt: { $ref: '#/components/schemas/Timestamp' }
+        scheduledEndAt: { $ref: '#/components/schemas/Timestamp' }
+    Publication:
+      type: object
+      required: [workspaceId, status, snapshotId]
+      properties:
+        workspaceId: { $ref: '#/components/schemas/Uuid' }
+        snapshotId: { $ref: '#/components/schemas/Uuid' }
+        status: { type: string, enum: [offline, scheduled, published] }
+        isLive: { type: boolean }
+        canJoin: { type: boolean }
+        activeStudents: { type: integer }
+        pendingStudents: { type: integer }
+        studentLimit: { type: [integer, 'null'] }
+    JoinCodeIssued:
+      type: object
+      required: [id, code, expiresAt]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        code: { type: string, pattern: '^[0-9]{6}$', description: Shown once; never retrievable again }
+        expiresAt: { type: [string, 'null'], format: date-time }
+    Enrollment:
+      type: object
+      required: [id, workspaceId, status]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        workspaceId: { $ref: '#/components/schemas/Uuid' }
+        lessonTitle: { type: string }
+        status: { type: string, enum: [pending, active, blocked, withdrawn, rejected] }
+    EnrollmentPage:
+      type: object
+      required: [data, page]
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/Enrollment' } }
+        page: { $ref: '#/components/schemas/PageInfo' }
+    StudentLesson:
+      type: object
+      required: [enrollmentId, snapshotId, manifestObjectId, manifestSha256, problems]
+      properties:
+        enrollmentId: { $ref: '#/components/schemas/Uuid' }
+        snapshotId: { $ref: '#/components/schemas/Uuid' }
+        manifestObjectId: { $ref: '#/components/schemas/OpaqueId' }
+        manifestSha256: { $ref: '#/components/schemas/Sha256' }
+        problems:
+          type: array
+          items:
+            type: object
+            required: [problemId, visible]
+            properties:
+              problemId: { $ref: '#/components/schemas/Uuid' }
+              visible: { type: boolean }
+              dueAt: { type: [string, 'null'], format: date-time }
+              attemptLimit: { type: integer }
+    SubmissionCreate:
+      type: object
+      additionalProperties: false
+      required: [problemId, snapshotId, manifestObjectId, sha256, sizeBytes]
+      properties:
+        problemId: { $ref: '#/components/schemas/Uuid' }
+        snapshotId: { $ref: '#/components/schemas/Uuid' }
+        manifestObjectId: { $ref: '#/components/schemas/OpaqueId' }
+        sha256: { $ref: '#/components/schemas/Sha256' }
+        sizeBytes: { type: integer, minimum: 1, maximum: 25000000 }
+    Submission:
+      type: object
+      required: [id, problemId, submittedAt, order]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        problemId: { $ref: '#/components/schemas/Uuid' }
+        submittedAt: { $ref: '#/components/schemas/Timestamp' }
+        order: { type: integer }
+        officialGrade:
+          type: [object, 'null']
+          properties:
+            score: { type: number }
+            passed: { type: boolean }
+    SubmissionPage:
+      type: object
+      required: [data, page]
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/Submission' } }
+        page: { $ref: '#/components/schemas/PageInfo' }
+    GradingRunCreate:
+      type: object
+      additionalProperties: false
+      required: [outcome, engineVersion, tests]
+      properties:
+        outcome: { type: string, enum: [completed, failed] }
+        score: { type: number }
+        passed: { type: boolean }
+        engineVersion: { type: string, maxLength: 64 }
+        tests:
+          type: array
+          maxItems: 500
+          items:
+            type: object
+            required: [testRef, visibility, outcome, earnedPoints, maxPoints]
+            properties:
+              testRef: { type: string, maxLength: 200 }
+              visibility: { type: string, enum: [public, hidden] }
+              outcome: { type: string, enum: [passed, failed, skipped, error] }
+              earnedPoints: { type: number }
+              maxPoints: { type: number }
+              durationMs: { type: integer }
+    GradingRun:
+      type: object
+      required: [id, submissionId, source, outcome]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        submissionId: { $ref: '#/components/schemas/Uuid' }
+        source: { type: string, enum: [teacher_local, trusted_server] }
+        outcome: { type: string, enum: [completed, failed] }
+        score: { type: [number, 'null'] }
+    UploadReservationCreate:
+      type: object
+      additionalProperties: false
+      required: [purpose, sizeBytes, sha256, scope]
+      properties:
+        purpose:
+          type: string
+          enum: [workspace_file, private_material, test, library, publication_student, publication_private, student_draft, submission, grading, workspace_version, student_version, backup, attachment, organization_logo]
+        sizeBytes: { type: integer, minimum: 0, maximum: 25000000 }
+        sha256: { $ref: '#/components/schemas/Sha256' }
+        scope:
+          type: object
+          additionalProperties: false
+          properties:
+            workspaceId: { $ref: '#/components/schemas/Uuid' }
+            enrollmentId: { $ref: '#/components/schemas/Uuid' }
+            problemId: { $ref: '#/components/schemas/Uuid' }
+            organizationId: { $ref: '#/components/schemas/Uuid' }
+    UploadReservation:
+      type: object
+      required: [uploadId, expiresAt]
+      properties:
+        uploadId: { $ref: '#/components/schemas/OpaqueId' }
+        expiresAt: { $ref: '#/components/schemas/Timestamp' }
+        alreadyStored: { type: boolean, description: True when the same scope already has a ready object with this SHA-256 }
+    StoredObject:
+      type: object
+      required: [objectId, sha256, sizeBytes, status]
+      properties:
+        objectId: { $ref: '#/components/schemas/OpaqueId' }
+        sha256: { $ref: '#/components/schemas/Sha256' }
+        sizeBytes: { type: integer }
+        status: { type: string, enum: [reserved, ready, delete_pending, deleted] }
+    StorageUsage:
+      type: object
+      required: [limitBytes, usedBytes, reservedBytes]
+      properties:
+        limitBytes: { type: integer }
+        usedBytes: { type: integer }
+        reservedBytes: { type: integer }
+        pendingDeleteBytes: { type: integer }
+        overBytes: { type: integer }

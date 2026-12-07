@@ -19,6 +19,7 @@ metadata:
 
 상태 표기: **[구현]** 데스크톱에서 동작 · **[DB만]** Supabase에 구축됨, 프로그램 연동 없음 · **[미구현]**
 
+- **설계 확정(STEP 10):** Auth 메일은 Supabase(도메인 등록 후 Resend SMTP), 서비스 알림은 `public.email_deliveries` outbox → 5분 Cron → Resend API. 결제 공통 구조도 같은 문서에 있다: [docs/backend/EMAIL_ARCHITECTURE.md](../../../docs/backend/EMAIL_ARCHITECTURE.md), ADR-0008.
 - **[미구현]** 저장소에 메일 발송 코드·템플릿이 없다.
 - **[DB만]** `public.email_deliveries`: 수신자 ID·템플릿 코드·`request_id`(유일)·제공자 `resend`·상태(queued→sending→sent→delivered / failed·bounced·cancelled)·시도 횟수·다음 시도·임대(lease)만 저장. 본문·API 키·재설정 토큰 저장 금지(표 주석, 트리거 `guard_email_delivery`). 플래그 `email_dispatch`는 꺼짐. 기관 초대 `public.organization_invitations`는 발송·수락 엔드포인트가 아직 없다.
 - **발송 도메인 미등록.** Resend 계정: 도메인 0, 템플릿 0, 웹훅 0. 자체 도메인이 없으면 실제 사용자에게 보낼 수 없다(테스트 발신 주소는 계정 본인에게만 전달 — 공식 `resend` Skill 참고).

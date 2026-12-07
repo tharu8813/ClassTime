@@ -20,6 +20,7 @@ metadata:
 
 상태 표기: **[구현]** 데스크톱에서 동작 · **[DB만]** Supabase에 구축됨, 프로그램 연동 없음 · **[미구현]**
 
+- **설계 확정(STEP 10):** 용도 14종의 객체 키 규칙, Worker 경유 업로드 + R2 `sha256` 검증, 내부 매니페스트(사용자 파일 형식 아님), 정리 절차는 [docs/backend/STORAGE_ARCHITECTURE.md](../../../docs/backend/STORAGE_ARCHITECTURE.md)와 ADR-0006이 기준이다.
 - **[구현] 로컬:**
   - 원자적 쓰기: `core/atomic-file.cjs` (`writeAtomic`, `writeIfUnchanged`), 새 파일 공개: `core/publish-new-file.cjs`
   - 워크스페이스 이력 80개(`revisions`), 자동 백업(`workspace-backups`, 최근 16 + 날짜별 14), 암호화 백업(`core/portable-workspace-backup.cjs`), 증분 백업 64KiB 블록(`core/incremental-workspace-backup.cjs`), 복구(`core/workspace-recovery.cjs`), 편집 잠금 `.ct-edit-lock`(`core/workspace-edit-lock.cjs`)

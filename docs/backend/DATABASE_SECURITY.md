@@ -36,7 +36,7 @@
 
 - `auth.uid()`를 `(select …)`로 감싸 행마다 재평가하지 않게 했다(Supabase 권장 패턴).
 - `private.current_session_is_live()`는 JWT의 `session_id`가 `auth.sessions`에 살아 있고 사용자가 삭제·차단되지 않았는지 확인한다 → **로그아웃·차단된 토큰은 만료 전이라도 거부**.
-- **관찰:** `profiles_update_own` 정책이 있지만 `authenticated`에 `profiles` UPDATE **테이블 권한이 없고 열 권한도 없다**(마이그레이션 `…161245_…profile_limits`). 따라서 현재 클라이언트는 프로필을 직접 고칠 수 없고, 정책은 권한이 추가될 때를 위한 것이다. 의도인지 다른 세션에 확인이 필요하다.
+- **정정(STEP 10 재조사, `pg_attribute.attacl`):** `authenticated`에 `profiles` 표 단위 UPDATE는 없지만 **열 단위 UPDATE가 `display_name`·`avatar_url`·`locale`에 있다**(마이그레이션 `…161245_…profile_limits`). 그래서 `profiles_update_own` 정책과 권한은 일치하며, 로그인 사용자는 살아 있는 세션으로 자기 행의 이 3개 열만 고칠 수 있다(CHECK: 이름 100자·제어 문자 금지, 아바타 `https://` 2048자, 로캘 형식). 이전 기록의 "열 권한도 없다"는 `information_schema` 조회 역할 한계로 인한 오판이었다. 이 경로를 유지할지는 [DATABASE_ACCESS.md](DATABASE_ACCESS.md) M-02에서 결정한다.
 
 ## 3. 테이블 권한 (GRANT)
 
@@ -44,7 +44,7 @@
 - `service_role`: SELECT 95개(표 78 + 뷰 17), INSERT 78, UPDATE 60, DELETE 35. 추가 전용 표는 UPDATE/DELETE가 빠져 있다:
   - UPDATE·DELETE 없음: `audit_logs`, `organization_audit_logs`, `grades`, `grading_runs`, `grading_test_results`, `problem_attempts`, `submissions`, `student_feedback`, `support_messages`, `support_ticket_events`, `billing_invoice_fulfillments`, `beta_grants`, `trial_claims`, `storage_object_dependencies`, `service_incident_updates`
   - DELETE 없음(상태 열로 종료): `subscriptions`, `licenses`, `organization_members`, `payments`, `storage_objects`, `email_deliveries` 등
-- **관찰:** `service_role`에 뷰 `billing_refund_review_queue`의 TRUNCATE 권한이 있다(뷰라 실제 효과 없음, 기본 권한 정리 누락으로 보임).
+- **관찰:** `service_role`에 뷰 `billing_refund_review_queue`의 TRUNCATE 권한이 있다(뷰라 실제 효과 없음, 기본 권한 정리 누락으로 보임). STEP 10 재조사: `service_role`의 뷰 TRUNCATE는 이 하나뿐이고, 모든 뷰에 MAINTAIN이 있다. 정리 계획은 [DATABASE_ACCESS.md](DATABASE_ACCESS.md) M-01(적용 전).
 - 마이그레이션 `…161142_classtime_session_and_default_privilege_hardening`이 기본 권한(default privileges)을 조였다: 새 표·함수가 클라이언트 역할에 자동 공개되지 않는다.
 
 ## 4. 함수 실행 권한

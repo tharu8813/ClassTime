@@ -11,6 +11,8 @@ Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot, Grok 등 모든 코딩 �
 | [docs/AGENT_COLLABORATION.md](docs/AGENT_COLLABORATION.md) | 여러 세션 동시 작업, 충돌 방지, 인수인계 템플릿 |
 | [docs/AGENT_ENVIRONMENT.md](docs/AGENT_ENVIRONMENT.md) | Skills·MCP 설치, 링크, 점검 스크립트 |
 | [docs/CLASSTIME_SKILLS.md](docs/CLASSTIME_SKILLS.md) | ClassTime 전용 Skills 13개의 역할과 유지보수 |
+| [docs/backend/BACKEND_ARCHITECTURE.md](docs/backend/BACKEND_ARCHITECTURE.md) | ClassTime 2.0 백엔드 설계(아키텍처·API 계약·인증·DB 접근·저장소·동기화·메일·비용·테스트, ADR) |
+| [docs/roadmaps/CLASSTIME_2_DEVELOPMENT.md](docs/roadmaps/CLASSTIME_2_DEVELOPMENT.md) | 실제 개발 Phase, 병렬 개발 범위, Phase별 에이전트 프롬프트 |
 
 ## 1. 프로젝트
 
@@ -18,7 +20,7 @@ Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot, Grok 등 모든 코딩 �
 - 프로그램은 두 개이며 **같은 코드베이스와 공통 엔진**을 씁니다.
   - **ClassTime Student** (`--student`, `src/student.*`): `.classtime` 수업 파일을 열고 실행·정답 확인·제출 파일(`.classresult`) 생성.
   - **ClassTime Editor** (교사, `--teacher`, `src/teacher*.*`): `.classworkspace`(SQLite)에서 문제 작성, 학생용 파일 배포, 제출 재채점·성적표.
-- 클라우드 백엔드(Supabase·Cloudflare Workers·R2·Resend)는 **구축 단계**입니다. DB 스키마만 있고 앱 연동은 없습니다. 무엇이 구현/DB만/미구현인지는 `classtime-architecture` Skill이 기준입니다. DB에 표가 있다고 기능이 있다고 가정하지 않습니다.
+- 클라우드 백엔드(Supabase·Cloudflare Workers·R2·Resend)는 **구축 단계**입니다. DB 스키마만 있고 앱 연동은 없습니다. 백엔드 설계는 STEP 10에서 확정되었고(`docs/backend/BACKEND_ARCHITECTURE.md`, 모든 API는 `planned`), 개발은 `docs/roadmaps/CLASSTIME_2_DEVELOPMENT.md`의 Phase 순서로 합니다. 무엇이 구현/DB만/미구현인지는 `classtime-architecture` Skill이 기준입니다. DB에 표가 있다고 기능이 있다고 가정하지 않습니다.
 
 ### 공통 엔진 규칙
 
@@ -77,6 +79,8 @@ Supabase(Postgres 17, Auth) · Cloudflare Workers + R2 · Resend · GitHub Actio
 | 배포·릴리스·환경 변수·롤백 | `wrangler` (Supabase CLI는 `supabase`) | `classtime-deployment`, `classtime-security` |
 | 테스트 추가·회귀 검증 | – | `classtime-testing` |
 | 데스크톱 UI | – | [docs/UI_DESIGN_SYSTEM.md](docs/UI_DESIGN_SYSTEM.md) (Skill 없음) |
+
+백엔드·클라우드 연동 작업은 위 Skill과 함께 `docs/backend/`의 해당 설계 문서와 담당 Phase 프롬프트(`docs/roadmaps/prompts/`)를 읽고, 그 Phase의 담당 디렉터리 밖을 고치지 않습니다.
 
 Skill 경로·이름은 `node scripts/classtime-skills.cjs guides`가 실제 설치 목록과 대조합니다.
 
