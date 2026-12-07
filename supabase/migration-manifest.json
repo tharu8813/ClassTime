@@ -1,0 +1,239 @@
+{
+  "source": "classtime-dev: supabase_migrations.schema_migrations",
+  "snapshot_stage": "8-6",
+  "reconstructed_baseline": "supabase/migrations/20261207144638_classtime_auth_baseline_reconstructed.sql",
+  "remote_migrations": [
+    {
+      "version": "20261207144639",
+      "name": "classtime_plan_feature_catalog",
+      "bytes": 24336,
+      "md5": "1e891d0d22e9b2f72a49a5ac09326729",
+      "path": "supabase/migrations/20261207144639_classtime_plan_feature_catalog.sql"
+    },
+    {
+      "version": "20261207144910",
+      "name": "classtime_subscription_license_addon_schema",
+      "bytes": 9548,
+      "md5": "e482c434e00f58ca1043c6f7539456d2",
+      "path": "supabase/migrations/20261207144910_classtime_subscription_license_addon_schema.sql"
+    },
+    {
+      "version": "20261207144951",
+      "name": "classtime_effective_billing_entitlements",
+      "bytes": 4355,
+      "md5": "fb50dac865c5e430f7ec9605a84838bc",
+      "path": "supabase/migrations/20261207144951_classtime_effective_billing_entitlements.sql"
+    },
+    {
+      "version": "20261207145344",
+      "name": "classtime_organization_membership_and_seats",
+      "bytes": 12402,
+      "md5": "ee656efecf9a3735aca7797ebc391932",
+      "path": "supabase/migrations/20261207145344_classtime_organization_membership_and_seats.sql"
+    },
+    {
+      "version": "20261207145639",
+      "name": "classtime_workspace_lesson_problem_drafts",
+      "bytes": 11533,
+      "md5": "b8dacd58a9c946ca12bb73d0727c5793",
+      "path": "supabase/migrations/20261207145639_classtime_workspace_lesson_problem_drafts.sql"
+    },
+    {
+      "version": "20261207145704",
+      "name": "classtime_workspace_integrity_guards",
+      "bytes": 6721,
+      "md5": "8f1c7c7515f6090a9dd7fa560a17b6bd",
+      "path": "supabase/migrations/20261207145704_classtime_workspace_integrity_guards.sql"
+    },
+    {
+      "version": "20261207150002",
+      "name": "classtime_publication_enrollment_schema",
+      "bytes": 8016,
+      "md5": "9ae5b8296b41f49a0d471218c30fde77",
+      "path": "supabase/migrations/20261207150002_classtime_publication_enrollment_schema.sql"
+    },
+    {
+      "version": "20261207150040",
+      "name": "classtime_publication_enrollment_integrity",
+      "bytes": 10389,
+      "md5": "204fe36d804c3630297cffc0e60f7b84",
+      "path": "supabase/migrations/20261207150040_classtime_publication_enrollment_integrity.sql"
+    },
+    {
+      "version": "20261207150434",
+      "name": "classtime_learning_submission_grading_schema",
+      "bytes": 12870,
+      "md5": "931e92192a1104ee386a846947de3bea",
+      "path": "supabase/migrations/20261207150434_classtime_learning_submission_grading_schema.sql"
+    },
+    {
+      "version": "20261207150530",
+      "name": "classtime_learning_grading_integrity_and_views",
+      "bytes": 13666,
+      "md5": "4fd830c361a733f284779b87b400c54a",
+      "path": "supabase/migrations/20261207150530_classtime_learning_grading_integrity_and_views.sql"
+    },
+    {
+      "version": "20261207150615",
+      "name": "classtime_submission_stable_order",
+      "bytes": 928,
+      "md5": "3eb8b9f9c0bea86cbd59501c64f29d25",
+      "path": "supabase/migrations/20261207150615_classtime_submission_stable_order.sql"
+    },
+    {
+      "version": "20261207150926",
+      "name": "classtime_storage_registry_and_retention_schema",
+      "bytes": 10221,
+      "md5": "40efd0b3d842a96ccd58bf5427448585",
+      "path": "supabase/migrations/20261207150926_classtime_storage_registry_and_retention_schema.sql"
+    },
+    {
+      "version": "20261207151010",
+      "name": "classtime_storage_quota_and_reference_integrity",
+      "bytes": 12124,
+      "md5": "e54652b8f93ec3bd8beafc51bac759a3",
+      "path": "supabase/migrations/20261207151010_classtime_storage_quota_and_reference_integrity.sql"
+    },
+    {
+      "version": "20261207151043",
+      "name": "classtime_storage_history_and_trash_retention",
+      "bytes": 6242,
+      "md5": "15c60ff5a45952ab649a6ae3aedf9dae",
+      "path": "supabase/migrations/20261207151043_classtime_storage_history_and_trash_retention.sql"
+    },
+    {
+      "version": "20261207151856",
+      "name": "classtime_payment_promotion_ledger_schema",
+      "bytes": 11075,
+      "md5": "82cbc13d9d125010010dd9c9aa1df138",
+      "path": "supabase/migrations/20261207151856_classtime_payment_promotion_ledger_schema.sql"
+    },
+    {
+      "version": "20261207151942",
+      "name": "classtime_payment_promotion_integrity",
+      "bytes": 13893,
+      "md5": "84095485b2462602b0668f9316d094b8",
+      "path": "supabase/migrations/20261207151942_classtime_payment_promotion_integrity.sql"
+    },
+    {
+      "version": "20261207152005",
+      "name": "classtime_trial_and_beta_grant_functions",
+      "bytes": 5147,
+      "md5": "315a7cdbeaf2555468acfb531f072c6c",
+      "path": "supabase/migrations/20261207152005_classtime_trial_and_beta_grant_functions.sql"
+    },
+    {
+      "version": "20261207152056",
+      "name": "classtime_paid_invoice_fulfillment_tracking",
+      "bytes": 3343,
+      "md5": "09cd128cecd2a93e7eb6728c7447f6b0",
+      "path": "supabase/migrations/20261207152056_classtime_paid_invoice_fulfillment_tracking.sql"
+    },
+    {
+      "version": "20261207152840",
+      "name": "classtime_support_operations_schema",
+      "bytes": 13831,
+      "md5": "ecfecb3368907eb889758bb63771951f",
+      "path": "supabase/migrations/20261207152840_classtime_support_operations_schema.sql"
+    },
+    {
+      "version": "20261207152920",
+      "name": "classtime_support_operations_integrity",
+      "bytes": 13735,
+      "md5": "444f0b7c6f05ad9128eaef817c8e6402",
+      "path": "supabase/migrations/20261207152920_classtime_support_operations_integrity.sql"
+    },
+    {
+      "version": "20261207153010",
+      "name": "classtime_operations_permission_hardening",
+      "bytes": 176,
+      "md5": "63a51b13036b30025133c0dc107df2ea",
+      "path": "supabase/migrations/20261207153010_classtime_operations_permission_hardening.sql"
+    },
+    {
+      "version": "20261207153732",
+      "name": "classtime_account_role_membership_integrity",
+      "bytes": 5806,
+      "md5": "da65ac9fee6073bc3fc5df756776876c",
+      "path": "supabase/migrations/20261207153732_classtime_account_role_membership_integrity.sql"
+    },
+    {
+      "version": "20261207153844",
+      "name": "classtime_organization_billing_identity_and_archive_access",
+      "bytes": 7450,
+      "md5": "395411643e326b1a9d7461695a21fbfb",
+      "path": "supabase/migrations/20261207153844_classtime_organization_billing_identity_and_archive_access.sql"
+    },
+    {
+      "version": "20261207154312",
+      "name": "classtime_attempt_visibility_snapshot_integrity",
+      "bytes": 8241,
+      "md5": "28e4d6ffa9fe3e730077dbf283f682b4",
+      "path": "supabase/migrations/20261207154312_classtime_attempt_visibility_snapshot_integrity.sql"
+    },
+    {
+      "version": "20261207154346",
+      "name": "classtime_student_storage_manifest_isolation",
+      "bytes": 2464,
+      "md5": "75c5c6a446bbc2595916d7c895bb4e75",
+      "path": "supabase/migrations/20261207154346_classtime_student_storage_manifest_isolation.sql"
+    },
+    {
+      "version": "20261207155135",
+      "name": "classtime_paid_subscription_invoice_integrity",
+      "bytes": 10733,
+      "md5": "c7ba88efcf0cc140125f051720aff1d3",
+      "path": "supabase/migrations/20261207155135_classtime_paid_subscription_invoice_integrity.sql"
+    },
+    {
+      "version": "20261207155208",
+      "name": "classtime_atomic_invoice_fulfillment_and_renewal_failure",
+      "bytes": 6941,
+      "md5": "6cbdb4967a941406ae193042bed48728",
+      "path": "supabase/migrations/20261207155208_classtime_atomic_invoice_fulfillment_and_renewal_failure.sql"
+    },
+    {
+      "version": "20261207155422",
+      "name": "classtime_payment_method_and_checkout_guards",
+      "bytes": 3248,
+      "md5": "c243324186708e0a787625ffd8b103be",
+      "path": "supabase/migrations/20261207155422_classtime_payment_method_and_checkout_guards.sql"
+    },
+    {
+      "version": "20261207161142",
+      "name": "classtime_session_and_default_privilege_hardening",
+      "bytes": 3153,
+      "md5": "209bbd41dc09e18a87ec0a50dd0b5661",
+      "path": "supabase/migrations/20261207161142_classtime_session_and_default_privilege_hardening.sql"
+    },
+    {
+      "version": "20261207161232",
+      "name": "classtime_privacy_workflow_and_data_minimization",
+      "bytes": 8279,
+      "md5": "7b71261dff39f72e4dffd7e96b703f17",
+      "path": "supabase/migrations/20261207161232_classtime_privacy_workflow_and_data_minimization.sql"
+    },
+    {
+      "version": "20261207161245",
+      "name": "classtime_direct_student_file_scope_and_profile_limits",
+      "bytes": 2068,
+      "md5": "d94451bbd04608b79ce5497ece7778d4",
+      "path": "supabase/migrations/20261207161245_classtime_direct_student_file_scope_and_profile_limits.sql"
+    },
+    {
+      "version": "20261207161957",
+      "name": "classtime_selective_learning_and_billing_indexes",
+      "bytes": 1806,
+      "md5": "3118ef00e914e77b1680886c7bc7c9f2",
+      "path": "supabase/migrations/20261207161957_classtime_selective_learning_and_billing_indexes.sql"
+    },
+    {
+      "version": "20261207162011",
+      "name": "classtime_bounded_attempt_and_storage_quota_queries",
+      "bytes": 4773,
+      "md5": "c6908981f7c1c221f5352b4525c5c2ae",
+      "path": "supabase/migrations/20261207162011_classtime_bounded_attempt_and_storage_quota_queries.sql"
+    }
+  ],
+  "remote_sql_bytes": 269513
+}
