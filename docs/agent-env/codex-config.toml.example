@@ -1,0 +1,23 @@
+# Codex MCP example for ClassTime (not verified: Codex was not run for this setup).
+# Copy the blocks into ~/.codex/config.toml (user) or .codex/config.toml (trusted project).
+# Codex reads skills from .agents/skills and instructions from AGENTS.md without extra setup.
+
+# Option A: OAuth (recommended). After adding, run once per server:
+#   codex mcp login supabase
+#   codex mcp login cloudflare
+#   codex mcp login resend
+
+[mcp_servers.supabase]
+url = "https://mcp.supabase.com/mcp?project_ref=ubwtikzzocuusknonxwp&read_only=true"
+
+[mcp_servers.cloudflare]
+url = "https://mcp.cloudflare.com/mcp"
+
+[mcp_servers.resend]
+url = "https://mcp.resend.com/mcp"
+
+# Option B: token from an environment variable (CI / headless). The value is read
+# from the variable at start-up and never stored in this file.
+# [mcp_servers.supabase]
+# url = "https://mcp.supabase.com/mcp?project_ref=ubwtikzzocuusknonxwp&read_only=true"
+# bearer_token_env_var = "SUPABASE_ACCESS_TOKEN"
