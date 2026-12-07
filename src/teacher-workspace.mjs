@@ -1213,7 +1213,11 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       paintPublicationNotice();
     };
     const publish = async () => {
-      if (publicationInFlight) return;
+      // A publish still running used to make this button do nothing. Say so, and let the teacher stop it.
+      if (publicationInFlight) {
+        if (await confirmAction('학생용 수업 파일을 만드는 중입니다. 진행 중인 배포 검증을 중단할까요?', '배포 중단')) await api.invoke('workspace:stop');
+        return;
+      }
       if (state?.workspace !== w || generation !== renderSession) return;
       publicationInFlight = true;
       showPublicationStatus('배포 준비 확인 중', '현재 변경 사항을 저장하고 배포 필수 항목을 확인합니다.');

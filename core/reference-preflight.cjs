@@ -52,10 +52,11 @@ function runBudgetMs(problem, settings) {
 }
 async function runWithBudget(run, options, budgetMs) {
   const controller = new AbortController(), outer = options.signal;
-  const forward = () => controller.abort();
-  outer?.addEventListener?.('abort', forward, { once: true });
-  let timer;
+  let timer, forward;
+  // Stopping the publish ends the wait at once, even if the runtime ignores the abort.
   const expired = new Promise((_, reject) => {
+    forward = () => { controller.abort(); reject(new Error('배포 전 검증을 취소했습니다.')); };
+    if (outer?.aborted) forward(); else outer?.addEventListener?.('abort', forward, { once: true });
     timer = setTimeout(() => {
       controller.abort();
       reject(new Error(`실행 시간 초과(${Math.round(budgetMs / 60_000)}분): 실행 환경이 응답하지 않습니다. 앱 설정 > 실행 환경에서 해당 언어를 검사한 뒤 다시 배포하세요.`));

@@ -52,4 +52,8 @@ test('멈춘 완성 코드 실행은 시간 초과 오류로 끝나고 실행에
   await assert.rejects(runWithBudget(hang,{},20),/실행 시간 초과/);
   assert.equal(aborted,true);
   assert.deepEqual(await runWithBudget(async()=>({ok:true}),{},1000),{ok:true});
+  const stop=new AbortController();
+  const pending=runWithBudget(()=>new Promise(()=>{}),{signal:stop.signal},60_000);
+  stop.abort();
+  await assert.rejects(pending,/취소/);
 });
