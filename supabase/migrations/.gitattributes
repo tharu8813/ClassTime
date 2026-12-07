@@ -1,0 +1,2 @@
+# Preserve archived migration bytes (including original line endings).
+*.sql -text
