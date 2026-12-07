@@ -1048,7 +1048,7 @@ workspaces_pkey | PRIMARY KEY (id)
 workspace_billing_identity | UNIQUE (id, billing_account_id)
 ~~~
 
-## 인덱스 (300)
+## 인덱스 (301)
 
 ### addons (1)
 
@@ -1316,7 +1316,7 @@ CREATE UNIQUE INDEX payment_refunds_provider_provider_refund_ref_key ON public.p
 CREATE UNIQUE INDEX payment_webhook_events_pkey ON public.payment_webhook_events USING btree (provider, event_id)
 ~~~
 
-### payments (7)
+### payments (8)
 
 ~~~sql
 CREATE UNIQUE INDEX payments_id_provider_key ON public.payments USING btree (id, provider)
@@ -1738,4 +1738,10 @@ CREATE INDEX workspaces_billing_idx ON public.workspaces USING btree (billing_ac
 CREATE INDEX workspaces_creator_idx ON public.workspaces USING btree (created_by)
 CREATE INDEX workspaces_org_idx ON public.workspaces USING btree (organization_id, billing_account_id)
 CREATE UNIQUE INDEX workspaces_pkey ON public.workspaces USING btree (id)
+~~~
+
+## STEP 8-8 추가 인덱스
+
+~~~sql
+CREATE INDEX payments_unresolved_account_idx ON public.payments USING btree (billing_account_id, invoice_id) WHERE status IN ('pending','succeeded');
 ~~~

@@ -1,6 +1,6 @@
 {
   "source": "classtime-dev: supabase_migrations.schema_migrations",
-  "snapshot_stage": "8-6",
+  "snapshot_stage": "8-8",
   "reconstructed_baseline": "supabase/migrations/20261207144638_classtime_auth_baseline_reconstructed.sql",
   "remote_migrations": [
     {
@@ -233,7 +233,14 @@
       "bytes": 4773,
       "md5": "c6908981f7c1c221f5352b4525c5c2ae",
       "path": "supabase/migrations/20261207162011_classtime_bounded_attempt_and_storage_quota_queries.sql"
+    },
+    {
+      "version": "20261207163617",
+      "name": "classtime_unresolved_payment_checkout_serialization",
+      "bytes": 5649,
+      "md5": "1cd3d908967dc200b6be8822a119271d",
+      "path": "supabase/migrations/20261207163617_classtime_unresolved_payment_checkout_serialization.sql"
     }
   ],
-  "remote_sql_bytes": 269513
+  "remote_sql_bytes": 275162
 }

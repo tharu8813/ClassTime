@@ -1,0 +1,34 @@
+-- STEP 8-8 billing regression. All fixtures are rolled back, including successful cases.
+do $$ declare u uuid; ad uuid; a uuid; i uuid; j uuid; pay uuid; sid uuid; b uuid; begin begin
+ insert into auth.users(id) values(gen_random_uuid()) returning id into u;
+ insert into auth.users(id) values(gen_random_uuid()) returning id into ad;
+ execute 'set local role service_role';
+ insert into public.user_roles(user_id,role) values(u,'teacher'),(ad,'admin');
+ insert into public.billing_accounts(scope,owner_user_id) values('individual',u) returning id into a;
+ insert into public.billing_invoices(billing_account_id,billing_scope,plan_code,request_id,kind,billing_cycle,period_start,period_end) values(a,'individual','pro',gen_random_uuid(),'initial','monthly',now(),now()+interval '1 month') returning id into i;
+ insert into public.billing_invoice_items(invoice_id,item_type,quantity,unit_price_krw) values(i,'base_plan',1,9900);
+ insert into public.billing_invoice_items(invoice_id,item_type,addon_code,quantity,unit_price_krw) values(i,'addon','storage_5gb',1,990);
+ update public.billing_invoices set status='open' where id=i;
+ begin perform public.fulfill_paid_invoice(i); raise exception 'Unpaid fulfillment accepted'; exception when raise_exception then if sqlerrm<>'Paid invoice required' then raise; end if; end;
+ insert into public.payments(invoice_id,billing_account_id,provider,idempotency_key,amount_krw) values(i,a,'test',gen_random_uuid(),10890) returning id into pay;
+ begin perform public.claim_pro_trial(u); raise exception 'Pending payment trial accepted'; exception when raise_exception then if sqlerrm<>'Unresolved payment requires reconciliation' then raise; end if; end;
+ update public.payments set status='succeeded',provider_payment_ref='test-'||pay where id=pay;
+ insert into public.billing_invoices(billing_account_id,billing_scope,plan_code,request_id,kind,billing_cycle,period_start,period_end) values(a,'individual','pro',gen_random_uuid(),'initial','monthly',now(),now()+interval '1 month') returning id into j;
+ insert into public.billing_invoice_items(invoice_id,item_type,quantity,unit_price_krw) values(j,'base_plan',1,9900);
+ update public.billing_invoices set status='open' where id=j;
+ begin insert into public.payments(invoice_id,billing_account_id,provider,idempotency_key,amount_krw) values(j,a,'test',gen_random_uuid(),9900); raise exception 'Second checkout accepted'; exception when raise_exception then if sqlerrm<>'Unresolved payment requires reconciliation' then raise; end if; end;
+ begin perform public.claim_pro_trial(u); raise exception 'Trial accepted before fulfillment'; exception when raise_exception then if sqlerrm<>'Unresolved payment requires reconciliation' then raise; end if; end;
+ begin perform public.grant_beta_pro(u,ad); raise exception 'Beta accepted before fulfillment'; exception when raise_exception then if sqlerrm<>'Unresolved payment requires reconciliation' then raise; end if; end;
+ sid:=public.fulfill_paid_invoice(i);
+ if public.fulfill_paid_invoice(i)<>sid then raise exception 'Fulfillment not idempotent'; end if;
+ set constraints all immediate;
+ if not exists(select 1 from public.billing_entitlements where billing_account_id=a and effective_plan_code='pro' and storage_bytes=15000000000) then raise exception 'Paid entitlement mismatch'; end if;
+ begin insert into public.payments(invoice_id,billing_account_id,provider,idempotency_key,amount_krw) values(j,a,'test',gen_random_uuid(),9900); raise exception 'Overlapping checkout accepted'; exception when raise_exception then if sqlerrm<>'Existing subscription must be resolved first' then raise; end if; end;
+ begin update public.subscription_addons set unit_price_krw=1 where subscription_id=sid; raise exception 'Addon price mutation accepted'; exception when raise_exception then if sqlerrm<>'Purchased addon terms immutable' then raise; end if; end;
+ insert into public.payment_refunds(payment_id,provider,idempotency_key,amount_krw) values(pay,'test',gen_random_uuid(),5000);
+ begin insert into public.payment_refunds(payment_id,provider,idempotency_key,amount_krw) values(pay,'test',gen_random_uuid(),6000); raise exception 'Overrefund accepted'; exception when raise_exception then if sqlerrm<>'Refund exceeds captured amount' then raise; end if; end;
+ execute 'reset role';
+ raise exception using errcode='ZX001',message='rollback fixture';
+ exception when sqlstate 'ZX001' then null; end;
+end $$;
+select 'billing regression passed' as result;

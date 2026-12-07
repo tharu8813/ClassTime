@@ -1,4 +1,4 @@
--- STEP 8-6 schema contract. Run in an isolated/restored Supabase project.
+-- STEP 8-8 schema contract. Run in an isolated/restored Supabase project.
 -- Read-only assertions. Update expected counts when a new migration changes the schema.
 do $$
 declare n integer;
@@ -12,7 +12,7 @@ begin
  if (select count(*) from pg_constraint where connamespace='public'::regnamespace)<>654 then raise exception 'Constraint count mismatch'; end if;
  if (select count(*) from pg_constraint where connamespace='public'::regnamespace and contype='f')<>150 then raise exception 'FK count mismatch'; end if;
  if exists(select 1 from pg_constraint where connamespace='public'::regnamespace and not convalidated) then raise exception 'Unvalidated constraint'; end if;
- if (select count(*) from pg_index where indrelid in(select oid from pg_class where relnamespace='public'::regnamespace))<>300 then raise exception 'Index count mismatch'; end if;
+ if (select count(*) from pg_index where indrelid in(select oid from pg_class where relnamespace='public'::regnamespace))<>301 then raise exception 'Index count mismatch'; end if;
  if exists(select 1 from pg_index where not indisvalid and indrelid in(select oid from pg_class where relnamespace='public'::regnamespace)) then raise exception 'Invalid index'; end if;
  if (select count(*) from pg_proc where pronamespace in ('public'::regnamespace,'private'::regnamespace))<>85 then raise exception 'Function count mismatch'; end if;
  if exists(select 1 from pg_proc where pronamespace='public'::regnamespace and (has_function_privilege('anon',oid,'EXECUTE') or has_function_privilege('authenticated',oid,'EXECUTE'))) then raise exception 'Public function grant'; end if;
@@ -23,4 +23,4 @@ begin
  if (select count(*) from public.plans)<>3 or (select count(*) from public.features)<>101 or (select count(*) from public.plan_features)<>303 or (select count(*) from public.addons)<>17 or (select count(*) from public.plan_addons)<>24 then raise exception 'Catalog count mismatch'; end if;
  if (select active from public.promotions where code='launch_first_payment') is distinct from false or exists(select 1 from public.service_feature_flags where enabled) then raise exception 'Initial service flags differ'; end if;
 end $$;
-select 'STEP 8-6 schema contract passed' as result;
+select 'STEP 8-8 schema contract passed' as result;
