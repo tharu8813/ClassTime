@@ -2,15 +2,15 @@
   "$comment": "Recorded Supabase schema fingerprint for ClassTime. Produced by docs/backend/sql/schema-fingerprint.sql through the read-only Supabase MCP (catalog only, no user rows). Compared by `node scripts/classtime-skills.cjs remote --input <new.json>` and checked offline by `node scripts/classtime-skills.cjs docs`. Update it only after a fresh read-only survey, together with docs/backend/*.md and the classtime-* skills. Re-checked at the end of the 2026-12-08 survey (2 index/query migrations added by the schema session).",
   "projectRef": "ubwtikzzocuusknonxwp",
   "surveyedAt": "2026-12-08",
-  "surveyedBy": "STEP 5-2 agent survey (read-only MCP, SELECT on catalogs only)",
+  "surveyedBy": "STEP 5-2 agent survey; fingerprint refreshed in STEP 7 (2026-12-08, migration 20261207163617) — read-only MCP, SELECT on catalogs only",
   "fingerprint": {
     "fingerprintVersion": 1,
-    "collectedAt": "2026-12-07T16:32:50Z",
+    "collectedAt": "2026-12-07T17:35:40Z",
     "migrations": {
-      "count": 33,
+      "count": 34,
       "latest": {
-        "version": "20261207162011",
-        "name": "classtime_bounded_attempt_and_storage_quota_queries"
+        "version": "20261207163617",
+        "name": "classtime_unresolved_payment_checkout_serialization"
       },
       "versions": [
         "20261207144639_classtime_plan_feature_catalog",
@@ -45,7 +45,8 @@
         "20261207161232_classtime_privacy_workflow_and_data_minimization",
         "20261207161245_classtime_direct_student_file_scope_and_profile_limits",
         "20261207161957_classtime_selective_learning_and_billing_indexes",
-        "20261207162011_classtime_bounded_attempt_and_storage_quota_queries"
+        "20261207162011_classtime_bounded_attempt_and_storage_quota_queries",
+        "20261207163617_classtime_unresolved_payment_checkout_serialization"
       ]
     },
     "tables": [
@@ -381,15 +382,15 @@
       "foreignKeys": 150,
       "uniques": 61,
       "checks": 363,
-      "indexes": 300
+      "indexes": 301
     },
     "hashes": {
       "columns": "64c295f1bdb982698fba65f725694787",
       "constraints": "e0327ba8a6abe2a90b64e0c9e72438c0",
       "policies": "04cb002a7052bd2e1494938c1cc41c66",
-      "functions": "2c8a71145aff32012633d2e7181d9c48",
+      "functions": "9da5306f875c0f3797f9c73e6f56823c",
       "triggers": "61e7805d0806b41a2240854da54bc6fd",
-      "indexes": "13e8a1da96f083d6a42ecbaa3bb60cab"
+      "indexes": "bc987ee4fb89b429dd9d74f811192cec"
     }
   },
   "extensions": [

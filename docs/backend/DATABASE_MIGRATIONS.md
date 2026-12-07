@@ -1,14 +1,15 @@
 # ClassTime Supabase 마이그레이션 현황과 재검증
 
 > **조사일 2026-12-08** (DB 시각 2026-12-07 16:19 UTC) · 프로젝트 `ubwtikzzocuusknonxwp`
-> **마지막 확인 마이그레이션 `20261207162011`** — `classtime_bounded_attempt_and_storage_quota_queries` (총 33개)
+> **마지막 확인 마이그레이션 `20261207163617`** — `classtime_unresolved_payment_checkout_serialization` (총 34개)
 > 기록된 지문: [supabase-snapshot.json](supabase-snapshot.json) · 지문 조회 SQL: [sql/schema-fingerprint.sql](sql/schema-fingerprint.sql)
 
 ## 1. 현재 상황
 
-- 마이그레이션 33개가 **원격에만** 있다. 저장소에는 `supabase/` 폴더와 마이그레이션 파일이 없다.
-- 2026-12-07 14:46–16:20 UTC 사이에 연속으로 적용되었다. 다른 세션(ChatGPT)이 스키마를 만드는 중이므로 **이 목록은 계속 늘어날 수 있다.**
-- 원격과 저장소를 일치시키는 일(`supabase db pull` 등으로 파일화)은 아직 하지 않았다. 할지 여부는 사용자와 스키마를 만드는 세션이 정한다.
+- 원격 마이그레이션 34개가 저장소 `supabase/migrations/`에 원본 그대로 있다. STEP 7(2026-12-08)에 `supabase_migrations.schema_migrations`의 문장을 읽기 전용으로 조회해 34/34 바이트 수·MD5가 `supabase/migration-manifest.json`과 일치함을 확인했다.
+- 저장소에는 `20261207144638_classtime_auth_baseline_reconstructed.sql`이 하나 더 있다. 원격 이력에 없는 **복원 baseline**(가입 트리거·`public.profiles`·`public.user_roles`)이며 기존 프로젝트에는 적용하지 않는다(`supabase/README.md`). 새 격리 DB 재구축(CI `cloud-database-replay.yml`)에서만 쓴다.
+- 2026-12-07 14:46–16:36 UTC 사이에 연속으로 적용되었다. 이 목록은 계속 늘어날 수 있다. 원격 이력 변경(`migration repair`)·`db push`는 하지 않았다.
+- 오프라인 확인: `node scripts/backend-env.cjs migrations` · CLI 로그인 후 원격 비교: `npm.cmd run backend:migrations`(`supabase migration list --remote`, 읽기 전용).
 
 ## 2. 적용된 마이그레이션 (버전 순)
 
@@ -47,10 +48,13 @@
 | 31 | 20261207161245 | classtime_direct_student_file_scope_and_profile_limits | 학생 파일 범위·프로필 제한 |
 | 32 | 20261207161957 | classtime_selective_learning_and_billing_indexes | 학습·결제 조회 인덱스(+17, 중복 2개 삭제) |
 | 33 | 20261207162011 | classtime_bounded_attempt_and_storage_quota_queries | 시도 한도·저장 한도 검사 쿼리 개선 |
+| 34 | 20261207163617 | classtime_unresolved_payment_checkout_serialization | 미해결 결제가 있으면 결제·무료 혜택 거부, 부분 인덱스 `payments_unresolved_account_idx` |
 
 조사 중 변화: 이 문서를 쓰는 동안(16:19 UTC 지문) 다른 세션이 32·33번을 추가했다. 재검증 절차(아래 3.2)의 `remote` 비교가 이를 "새 마이그레이션 2개, 인덱스 285→300, 함수·인덱스 정의 해시 변경"으로 잡았고, 바뀐 범위(인덱스, `private.guard_counted_attempt()`·`private.guard_storage_object()` 본문)만 다시 조사해 반영했다. 표·뷰·정책·함수 이름·트리거·클라이언트 권한은 바뀌지 않았다.
 
-`profiles`·`user_roles`와 가입 트리거는 이 33개 이전부터 있던 구조로 보인다(마이그레이션 이름에 없음). 원래 만든 SQL은 확인하지 못했다.
+`profiles`·`user_roles`와 가입 트리거는 이 34개 이전에 수동으로 만든 구조다(STEP 7-1, 원격 이력에 없음). 저장소의 복원 baseline은 실제 구조와 후속 마이그레이션에서 거꾸로 만든 것이며 원본 SQL이 아니다.
+
+STEP 7 재검증(2026-12-08, 17:35 UTC 지문): `remote` 비교가 "새 마이그레이션 1개(34번), 인덱스 300→301, 함수·인덱스 정의 해시 변경"을 보고했다. 34번 파일로 범위를 확인해(`private.guard_checkout_subscription()`·`private.guard_paid_subscription()` 본문, 인덱스 1개) 스냅샷을 새 지문으로 갱신했다. 표·뷰·정책·함수 이름·트리거·클라이언트 권한은 바뀌지 않았다.
 
 ## 3. 재검증 절차
 

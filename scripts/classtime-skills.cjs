@@ -341,9 +341,13 @@ function docs() {
   if (exists(migDir)) {
     const local = fs.readdirSync(migDir).filter(f => f.endsWith('.sql')).map(f => f.split('_')[0]);
     const remoteV = fp.migrations.versions.map(v => v.split('_')[0]);
-    const onlyRemote = remoteV.filter(v => !local.includes(v)), onlyLocal = local.filter(v => !remoteV.includes(v));
-    if (onlyRemote.length || onlyLocal.length) add('warn', 'classtime-database', `supabase/migrations vs snapshot: remote-only [${onlyRemote.join(', ')}], repo-only [${onlyLocal.join(', ')}]`);
-    else add('ok', 'classtime-database', `supabase/migrations match snapshot (${local.length})`);
+    // The reconstructed auth baseline (supabase/migration-manifest.json) is repo-only by design.
+    const manifestFile = path.join(ROOT, 'supabase', 'migration-manifest.json');
+    const baseline = exists(manifestFile) ? path.basename(JSON.parse(read(manifestFile)).reconstructed_baseline || '').split('_')[0] : '';
+    const onlyRemote = remoteV.filter(v => !local.includes(v)), onlyLocal = local.filter(v => !remoteV.includes(v) && v !== baseline);
+    if (!remoteV.length) add('fail', 'classtime-database', 'snapshot lists no remote migrations: nothing to compare against supabase/migrations');
+    else if (onlyRemote.length || onlyLocal.length) add('warn', 'classtime-database', `supabase/migrations vs snapshot: remote-only [${onlyRemote.join(', ')}], repo-only [${onlyLocal.join(', ')}]`);
+    else add('ok', 'classtime-database', `supabase/migrations match snapshot (${remoteV.length}${baseline && local.includes(baseline) ? ` + reconstructed baseline ${baseline}` : ''})`);
   }
 
   if (!results.some(r => r.level === 'fail')) {

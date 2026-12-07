@@ -4,7 +4,7 @@ description: ClassTime 채점·학습 진행 작업 안내. 학생 "정답 확�
 metadata:
   owner: classtime
   surveyed: "2026-12-08"
-  supabase-migration: "20261207162011"
+  supabase-migration: "20261207163617"
   status: "local grading implemented; online grading tables built in Supabase, not integrated"
 ---
 

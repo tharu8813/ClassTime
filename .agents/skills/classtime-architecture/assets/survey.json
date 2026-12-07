@@ -5,8 +5,44 @@
   "repo": {
     "commit": "a43c233",
     "branch": "chore/agent-environment",
-    "supabaseDir": false,
-    "supabaseMigrations": [],
+    "supabaseDir": true,
+    "supabaseMigrations": [
+      "20261207144638_classtime_auth_baseline_reconstructed.sql",
+      "20261207144639_classtime_plan_feature_catalog.sql",
+      "20261207144910_classtime_subscription_license_addon_schema.sql",
+      "20261207144951_classtime_effective_billing_entitlements.sql",
+      "20261207145344_classtime_organization_membership_and_seats.sql",
+      "20261207145639_classtime_workspace_lesson_problem_drafts.sql",
+      "20261207145704_classtime_workspace_integrity_guards.sql",
+      "20261207150002_classtime_publication_enrollment_schema.sql",
+      "20261207150040_classtime_publication_enrollment_integrity.sql",
+      "20261207150434_classtime_learning_submission_grading_schema.sql",
+      "20261207150530_classtime_learning_grading_integrity_and_views.sql",
+      "20261207150615_classtime_submission_stable_order.sql",
+      "20261207150926_classtime_storage_registry_and_retention_schema.sql",
+      "20261207151010_classtime_storage_quota_and_reference_integrity.sql",
+      "20261207151043_classtime_storage_history_and_trash_retention.sql",
+      "20261207151856_classtime_payment_promotion_ledger_schema.sql",
+      "20261207151942_classtime_payment_promotion_integrity.sql",
+      "20261207152005_classtime_trial_and_beta_grant_functions.sql",
+      "20261207152056_classtime_paid_invoice_fulfillment_tracking.sql",
+      "20261207152840_classtime_support_operations_schema.sql",
+      "20261207152920_classtime_support_operations_integrity.sql",
+      "20261207153010_classtime_operations_permission_hardening.sql",
+      "20261207153732_classtime_account_role_membership_integrity.sql",
+      "20261207153844_classtime_organization_billing_identity_and_archive_access.sql",
+      "20261207154312_classtime_attempt_visibility_snapshot_integrity.sql",
+      "20261207154346_classtime_student_storage_manifest_isolation.sql",
+      "20261207155135_classtime_paid_subscription_invoice_integrity.sql",
+      "20261207155208_classtime_atomic_invoice_fulfillment_and_renewal_failure.sql",
+      "20261207155422_classtime_payment_method_and_checkout_guards.sql",
+      "20261207161142_classtime_session_and_default_privilege_hardening.sql",
+      "20261207161232_classtime_privacy_workflow_and_data_minimization.sql",
+      "20261207161245_classtime_direct_student_file_scope_and_profile_limits.sql",
+      "20261207161957_classtime_selective_learning_and_billing_indexes.sql",
+      "20261207162011_classtime_bounded_attempt_and_storage_quota_queries.sql",
+      "20261207163617_classtime_unresolved_payment_checkout_serialization.sql"
+    ],
     "wranglerConfig": false,
     "workerSource": false,
     "emailTemplates": false
@@ -59,8 +95,8 @@
     "method": "read-only MCP: list_migrations, list_tables, list_extensions, list_edge_functions, get_advisors, execute_sql (catalog SELECT only). No user rows read.",
     "snapshot": "docs/backend/supabase-snapshot.json",
     "docs": "docs/backend/",
-    "latestMigration": "20261207162011",
-    "migrationCount": 33,
+    "latestMigration": "20261207163617",
+    "migrationCount": 34,
     "publicTables": 78,
     "publicViews": 17,
     "rlsPolicies": 9,
@@ -72,7 +108,7 @@
     "userRows": 0,
     "accessModel": "anon/authenticated: catalog SELECT + own profiles/user_roles SELECT only; all other writes by service_role (trusted backend)",
     "desktopIntegration": false,
-    "note": "Schema is being built by another session; re-verify with docs/backend/DATABASE_MIGRATIONS.md before relying on it."
+    "note": "Repo supabase/migrations holds the 34 remote originals (byte-identical, MD5 checked against schema_migrations in STEP 7) plus the reconstructed auth baseline 20261207144638 that is not in the remote history. Re-verify with docs/backend/DATABASE_MIGRATIONS.md before relying on it."
   },
   "cloudflare": {
     "workers": [
@@ -126,5 +162,15 @@
     "templates": 0,
     "webhooks": 0,
     "sendingDomainRegistered": false
+  },
+  "backendCli": {
+    "surveyedAt": "2026-12-08",
+    "supabase": "3.5.0",
+    "wrangler": "4.171.1",
+    "resendCli": "2.31.0",
+    "pinnedIn": "package.json devDependencies",
+    "check": "node scripts/backend-env.cjs check|status",
+    "docker": false,
+    "wsl2": false
   }
 }

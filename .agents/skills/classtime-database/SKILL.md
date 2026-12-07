@@ -1,11 +1,11 @@
 ---
 name: classtime-database
-description: ClassTime 데이터베이스 작업 규칙. 로컬 SQLite(.classworkspace, user_version 4)의 실제 스키마와 마이그레이션 방식, 그리고 Supabase Postgres(프로젝트 ubwtikzzocuusknonxwp, 2026-12-08 확인 — 마이그레이션 33개, public 표 78개·뷰 17개, 서버 전용 쓰기 설계, 앱 연동 없음)의 구조·관계·RLS·함수·재검증 절차를 다룬다. 테이블·컬럼·관계·제약 조건을 추가하거나 바꿀 때, Supabase 스키마를 확인하거나 쓸 때, 데이터 무결성 문제를 볼 때 사용한다. Use for ClassTime schema, migrations, RLS, triggers, SQLite workspace DB, Supabase schema drift.
+description: ClassTime 데이터베이스 작업 규칙. 로컬 SQLite(.classworkspace, user_version 4)의 실제 스키마와 마이그레이션 방식, 그리고 Supabase Postgres(프로젝트 ubwtikzzocuusknonxwp, 2026-12-08 확인 — 마이그레이션 34개(저장소 원본과 일치), public 표 78개·뷰 17개, 서버 전용 쓰기 설계, 앱 연동 없음)의 구조·관계·RLS·함수·재검증 절차를 다룬다. 테이블·컬럼·관계·제약 조건을 추가하거나 바꿀 때, Supabase 스키마를 확인하거나 쓸 때, 데이터 무결성 문제를 볼 때 사용한다. Use for ClassTime schema, migrations, RLS, triggers, SQLite workspace DB, Supabase schema drift.
 metadata:
   owner: classtime
   surveyed: "2026-12-08"
-  supabase-migration: "20261207162011"
-  status: "local SQLite implemented; Supabase schema built (33 migrations), not integrated"
+  supabase-migration: "20261207163617"
+  status: "local SQLite implemented; Supabase schema built (34 migrations, archived in supabase/migrations), not integrated"
 ---
 
 # ClassTime 데이터베이스
@@ -24,8 +24,9 @@ metadata:
 | 저장소 | 상태 |
 |---|---|
 | `.classworkspace` SQLite | **[구현]** `user_version = 4`, 표 9개. [references/local-sqlite.md](references/local-sqlite.md) |
-| Supabase Postgres | **[DB만]** 원격 마이그레이션 33개(마지막 `20261207162011`), `public` 표 78·뷰 17·함수 85·트리거 111. 모든 표 RLS 켜짐, 사용자 행 0. 앱·Worker에 연결 코드 없음 |
-| 저장소의 Supabase 마이그레이션 파일 | **[미구현]** `supabase/` 폴더 없음. 원격에만 있다 |
+| Supabase Postgres | **[DB만]** 원격 마이그레이션 34개(마지막 `20261207163617`), `public` 표 78·뷰 17·함수 85·트리거 111. 모든 표 RLS 켜짐, 사용자 행 0. 앱·Worker에 연결 코드 없음 |
+| 저장소의 Supabase 마이그레이션 파일 | **[구현]** `supabase/migrations/`에 원격 34개 원본(바이트·MD5 일치, `supabase/migration-manifest.json`) + 원격 이력에 없는 복원 baseline `20261207144638` 1개. `supabase/config.toml`은 없다(CI가 `supabase init`으로 만듦) |
+| Supabase CLI | **[구현]** `supabase@3.5.0` 개발 의존성(v3: 기본 대상이 로컬, 원격은 `--remote`, 원격 변경은 확인/`--yes` 필요). 로그인은 사용자가 한다. 로컬 스택은 Docker가 필요하며 이 PC에는 아직 없다 |
 
 - 구조·관계·보안·함수·마이그레이션 문서: `docs/backend/DATABASE_SCHEMA.md`, `docs/backend/DATABASE_RELATIONSHIPS.md`, `docs/backend/DATABASE_SECURITY.md`, `docs/backend/DATABASE_FUNCTIONS.md`, `docs/backend/DATABASE_MIGRATIONS.md`
 - 접근 모델: `anon`/`authenticated`는 카탈로그와 자기 `public.profiles`·`public.user_roles` 읽기만. 업무 표 쓰기는 `service_role`(신뢰된 백엔드)만. 업무 API는 아직 없다(`classtime-backend`).
@@ -42,7 +43,7 @@ metadata:
 1. 대상이 로컬 SQLite인지 Supabase인지 정한다. 둘은 독립된 스키마다(대응 관계는 `docs/backend/DATABASE_SCHEMA.md` 6장).
 2. Supabase라면 `node scripts/classtime-skills.cjs docs`로 문서 일관성을 보고, [supabase-verification.md](references/supabase-verification.md)대로 MCP 지문을 받아 `remote --input`으로 원격과 비교한다.
 3. 쓰려는 표·열·함수가 문서에 있는지 확인한다. 서버 전용 표에 클라이언트 접근을 추가하려면 정책·권한 설계부터(`classtime-security`).
-4. 스키마 변경은 공식 `supabase-postgres-best-practices`와 [migration-rules.md](references/migration-rules.md)로 마이그레이션 파일을 쓴다. 현재 원격 마이그레이션이 저장소에 없으므로, 새 파일을 만들기 전에 사용자·스키마 담당 세션과 파일화(`supabase db pull`) 방식을 정한다.
+4. 스키마 변경은 공식 `supabase-postgres-best-practices`와 [migration-rules.md](references/migration-rules.md)로 마이그레이션 파일을 쓴다. 새 파일은 `npx.cmd supabase migration new <이름>`으로 만들고, 먼저 `node scripts/backend-env.cjs migrations --remote`로 원격에만 있는 버전이 없는지 확인한다(있으면 그 파일부터 보관).
 5. 새 표에는 같은 파일에서 RLS·권한·가드 트리거를 둔다. 기존 패턴(복합 FK, `ON DELETE RESTRICT`, `search_path=""`, `private` 함수는 `service_role`만)을 따른다.
 6. 원격 적용은 `classtime-deployment` 절차와 사용자 승인으로만. 적용 후 지문·문서·`survey.json`을 한 변경으로 갱신한다.
 
@@ -67,7 +68,9 @@ metadata:
 - 로컬 SQLite: `node --test tests/workspace-store.test.cjs tests/workspace-database.test.cjs tests/gradebook.test.cjs`
 - 문서·스냅샷 일관성(오프라인): `node scripts/classtime-skills.cjs docs`
 - 원격 비교(MCP 지문 필요): `node scripts/classtime-skills.cjs remote --input <파일>`
-- Supabase 마이그레이션(파일이 생긴 뒤): `supabase db reset`(로컬 Docker)로 처음부터 적용, `get_advisors` 보안 경고 확인
+- 마이그레이션 원본·이력: `node scripts/backend-env.cjs migrations`(오프라인), 로그인 후 `npm.cmd run backend:migrations`(`supabase migration list --remote`, 읽기 전용)
+- 새 DB 재구축: CI `cloud-database-replay.yml`, 또는 Docker가 있는 PC에서 `npx.cmd supabase start` 후 `npx.cmd supabase db reset`(v3는 인자 없이 로컬만 대상) — 원격에는 절대 `--remote`로 reset하지 않는다
+- 타입 생성: `npx.cmd supabase gen types --remote --schema public`(로그인 필요) 또는 MCP `generate_typescript_types`
 - RLS: `classtime-testing`의 정책 테스트(다른 사용자 행 0)
 
 ## 관련 Skills와 문서
