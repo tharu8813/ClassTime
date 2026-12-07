@@ -86,3 +86,44 @@ test('DB 이름 추출은 백틱 안의 public·private 이름만 읽는다', ()
   const refs = dbReferences('`public.profiles(id)` and `private.current_session_is_live()` but not public.plans or `auth.users`').map(r => r.name);
   assert.deepEqual(refs, ['public.profiles', 'private.current_session_is_live']);
 });
+
+const { guides, sync, globToRegExp } = require('../scripts/classtime-skills.cjs');
+
+test('에이전트 지침: AGENTS.md 단일 기준, Skill 선택표, 링크·경로·비밀값·동기화 규칙 검사를 통과한다', () => {
+  assert.deepEqual(guides().filter(r => r.level !== 'ok').map(r => `${r.skill}: ${r.message}`), []);
+});
+
+test('CLAUDE.md는 첫 줄에서 AGENTS.md를 불러온다', () => {
+  const claude = fs.readFileSync(path.join(root, 'CLAUDE.md'), 'utf8');
+  assert.equal(claude.split(/\r?\n/)[0].trim(), '@AGENTS.md');
+});
+
+test('글롭 변환은 ** 는 폴더를 넘고 * 는 한 폴더 안에서만 맞춘다', () => {
+  assert.ok(globToRegExp('supabase/migrations/**').test('supabase/migrations/a/b.sql'));
+  assert.ok(globToRegExp('**/wrangler.toml').test('wrangler.toml'));
+  assert.ok(globToRegExp('**/wrangler.toml').test('workers/api/wrangler.toml'));
+  assert.ok(globToRegExp('supabase/migrations/*payment*').test('supabase/migrations/2026_payment_x.sql'));
+  assert.ok(!globToRegExp('supabase/migrations/*payment*').test('supabase/migrations/x/payment.sql'));
+  assert.ok(!globToRegExp('core/learning.cjs').test('core/learningXcjs'));
+});
+
+test('sync는 변경 파일에 맞는 규칙을 찾고, 검토 대상이 함께 바뀌지 않으면 경고한다', () => {
+  const r1 = sync({ files: ['supabase/migrations/29991231000000_new_payment_table.sql'] });
+  const ids = r1.map(r => r.skill);
+  assert.ok(ids.includes('database-schema') && ids.includes('billing'), ids.join(','));
+  assert.ok(r1.filter(r => r.skill === 'database-schema').every(r => r.level === 'warn'));
+
+  const r2 = sync({ files: ['core/runtime/problem-execution.cjs', '.agents/skills/classtime-grading/SKILL.md'] });
+  assert.deepEqual(r2.map(r => [r.skill, r.level]), [['grading-engine', 'ok']]);
+
+  const r3 = sync({ files: ['README.md'] });
+  assert.deepEqual(r3.map(r => r.level), ['ok']);
+  assert.match(r3[0].message, /no sync rule applies/);
+});
+
+test('sync 규칙은 STEP 6의 변경 종류 10가지를 모두 다룬다', () => {
+  const rules = JSON.parse(fs.readFileSync(path.join(root, '.agents', 'sync-rules.json'), 'utf8')).rules.map(r => r.id);
+  for (const id of ['database-schema', 'api', 'external-service', 'env-bindings', 'permissions', 'billing', 'file-format', 'grading-engine', 'security-policy', 'deployment']) {
+    assert.ok(rules.includes(id), id);
+  }
+});

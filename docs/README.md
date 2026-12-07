@@ -20,6 +20,7 @@
 - [오프라인 Java 언어 서버(JDT LS)](JDTLS_OFFLINE.md)
 - [공통 UI 디자인 시스템](UI_DESIGN_SYSTEM.md)
 - [클리오 Skill 엔진](CLIO_SKILLS.md) (앱 안의 Clio AI 기능)
+- [에이전트 공통 지침](../AGENTS.md) · [작업 흐름](AGENT_WORKFLOW.md) · [외부 서비스 권한](AGENT_PERMISSIONS.md) · [동시 작업](AGENT_COLLABORATION.md) (코딩 에이전트용)
 - [에이전트 개발 환경](AGENT_ENVIRONMENT.md) (코딩 에이전트용 Skills·MCP 설정)
 - [ClassTime 전용 Agent Skills](CLASSTIME_SKILLS.md) (코딩 에이전트용 구조·DB·백엔드 안내 13개)
 - [Supabase DB 구조](backend/DATABASE_SCHEMA.md) · [관계](backend/DATABASE_RELATIONSHIPS.md) · [보안](backend/DATABASE_SECURITY.md) · [함수](backend/DATABASE_FUNCTIONS.md) · [마이그레이션·재검증](backend/DATABASE_MIGRATIONS.md) (2026-12-08 조사, 앱 미연동)

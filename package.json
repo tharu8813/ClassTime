@@ -24,6 +24,7 @@
     "agent:update": "node scripts/agent-env.cjs update",
     "agent:restore": "node scripts/agent-env.cjs restore",
     "agent:skills": "node scripts/classtime-skills.cjs",
+    "agent:sync": "node scripts/classtime-skills.cjs sync",
     "backend:check": "node scripts/backend-env.cjs check",
     "backend:status": "node scripts/backend-env.cjs status",
     "backend:auth": "node scripts/backend-env.cjs auth",
