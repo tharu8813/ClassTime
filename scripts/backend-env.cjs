@@ -350,7 +350,7 @@ function checkAuth() {
       ok('auth', `resend: domains readable (${n})`);
     } else warn('auth', 'resend: domains list failed (key may be sending-only)');
   }
-  info('auth', 'Credentials live in each CLI\'s user store (Supabase/Wrangler config dir, Windows Credential Manager for Resend), never in this repo');
+  info('auth', 'Credentials live in each CLI\'s per-user store, never in this repo: Supabase in the OS credential store (Windows Credential Manager), Wrangler in its user config dir, Resend as a profile in its user config dir (%APPDATA%\\resend on Windows) with the key in the OS secure storage');
 }
 
 /* ------------------------------------------------------------------ output */

@@ -209,6 +209,7 @@ Node 스크립트라서 Windows·Linux·macOS에서 같은 명령으로 동작�
 - `--json`: `check` 결과를 JSON으로 출력합니다(CI용).
 - `--strict`: 경고도 실패로 처리합니다.
 - 환경 변수 `AGENT_ENV_LINK_MODE=symlink|junction|copy`: 링크 방식을 강제합니다.
+- 복사 방식(`copy`)은 Skills 업데이트 때 다시 `link`해야 한다는 경고를 에이전트 폴더마다 하나씩 냅니다. 그래서 복사 방식에서 `check --strict`는 실패(종료 코드 1)하고, `check`는 통과합니다(2026-12-08 새 클론에서 확인: copy=27, 실패 0, 경고 2).
 
 ```powershell
 npm.cmd run agent:check
@@ -389,7 +390,7 @@ Docker 설치는 관리자 권한과 재부팅이 필요해서 자동으로 하�
 다른 worktree와의 충돌 방지
 - 로컬 스택은 PC 전체 포트를 씁니다. 여러 worktree에서 동시에 `supabase start`를 하지 말고, 필요하면 worktree별 `config.toml`의 `[api] port` 등을 바꾸거나 `project_id`를 다르게 둡니다.
 - `wrangler dev`는 기본 8787을 쓰며 사용 중이면 다른 포트를 고릅니다. 상태는 각 worktree의 `.wrangler/`(git 제외)에 따로 저장됩니다.
-- CLI 로그인 정보는 사용자 단위라 worktree마다 다시 로그인할 필요가 없습니다. `supabase link` 결과(`supabase/.temp/`)만 worktree마다 따로입니다.
+- CLI 로그인 정보는 사용자 단위라 worktree마다 다시 로그인할 필요가 없습니다. 저장 위치(2026-12-08 확인): Supabase는 Windows 자격 증명 관리자(OS 보안 저장소), Wrangler는 사용자 설정 폴더, Resend는 `%APPDATA%\resend`의 프로필과 OS 보안 저장소의 키입니다. 그래서 같은 Windows 계정이면 새 클론에서도 기존 로그인이 보이고, 새 계정·새 PC에서는 11.3의 로그인을 한 번씩 해야 합니다. `supabase link` 결과(`supabase/.temp/`)만 worktree마다 따로입니다.
 
 ### 11.6 비밀값과 환경 변수
 
