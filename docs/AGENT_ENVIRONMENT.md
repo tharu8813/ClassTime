@@ -3,8 +3,9 @@
 여러 코딩 에이전트(Claude Code, Grok, Codex 등)가 같은 Skills, MCP 설정, 규칙을 함께 쓰도록 만든 구성입니다.
 대상 서비스는 Supabase, Cloudflare Workers, Cloudflare R2, Resend입니다.
 
-- 마지막 정리: 2026-12-08 (STEP 4)
-- 관리 스크립트: [`scripts/agent-env.cjs`](../scripts/agent-env.cjs)
+- 마지막 정리: 2026-12-08 (STEP 5: ClassTime 전용 Skills 13개 추가)
+- 관리 스크립트: [`scripts/agent-env.cjs`](../scripts/agent-env.cjs), [`scripts/classtime-skills.cjs`](../scripts/classtime-skills.cjs)
+- ClassTime 전용 Skills 안내: [CLASSTIME_SKILLS.md](CLASSTIME_SKILLS.md)
 - 관리 기준 파일: [`.agents/manifest.json`](../.agents/manifest.json), [`skills-lock.json`](../skills-lock.json), [`.mcp.json`](../.mcp.json)
 
 ## 1. 전체 구조
@@ -17,10 +18,11 @@ ClassTime-main/
 ├─ skills-lock.json           Skill별 출처·커밋·해시 (버전 고정)          ← 커밋
 ├─ .agents/
 │  ├─ manifest.json           유지/제거 Skills, 이유, MCP 기대값          ← 커밋
-│  └─ skills/<name>/          공식 Skills 원본 14개 (유일한 기준)          ← 커밋
+│  └─ skills/<name>/          공식 Skills 14개 + ClassTime 전용 13개(classtime-*) ← 커밋
 ├─ .claude/skills/<name>  ->  ../../.agents/skills/<name>   (생성물, git 제외)
 ├─ .grok/skills/<name>    ->  ../../.agents/skills/<name>   (생성물, git 제외)
 ├─ scripts/agent-env.cjs      점검·링크·설치·업데이트·복구
+├─ scripts/classtime-skills.cjs  ClassTime 전용 Skills 규격·드리프트 검사
 └─ docs/agent-env/            Codex 설정 예제, 토큰 방식 MCP 예제
 ```
 
@@ -90,6 +92,15 @@ npx.cmd --yes skills@1.10.1 add cloudflare/skills --skill web-perf -y
 
 - 사용자 전역 Skills 폴더(`~/.claude/skills`, `~/.agents/skills`)에는 위 14개와 이름이 같은 Skill이 없습니다. `check` 명령이 매번 확인하며, 전역 환경은 읽기만 하고 바꾸지 않습니다.
 - Claude Code에서는 Cloudflare·Resend MCP 서버가 같은 Skills를 `cloudflare:*`, `resend:*` 이름으로 따로 제공합니다. 프로젝트 사본은 MCP 연결이 없는 에이전트와 오프라인 환경을 위한 공통 기준이라 그대로 둡니다. 두 쪽 내용이 같은 출처라서 충돌하지 않습니다.
+
+### 3.4 ClassTime 전용 Skills (13, STEP 5)
+
+`classtime-architecture`, `classtime-database`, `classtime-backend`, `classtime-auth`, `classtime-license`, `classtime-education`, `classtime-workspace`, `classtime-grading`, `classtime-storage`, `classtime-email`, `classtime-security`, `classtime-deployment`, `classtime-testing`.
+
+- 같은 `.agents/skills`에 있고 같은 `link` 명령으로 에이전트 폴더에 연결됩니다.
+- `manifest.json`에서 출처가 `local`이며 `skills-lock.json`에는 넣지 않습니다. `update`(공식 CLI)는 lock에 있는 Skill만 갱신하므로 이 Skills를 건드리지 않습니다.
+- 공식 Skills와 달리 직접 수정합니다. 수정 후 `npm.cmd run agent:skills`로 검사합니다.
+- 역할, 사용 조건, 조사 결과, 유지보수 방법: [CLASSTIME_SKILLS.md](CLASSTIME_SKILLS.md)
 
 ## 4. 보안 검토
 
@@ -169,7 +180,8 @@ Node 스크립트라서 Windows·Linux·macOS에서 같은 명령으로 동작�
 
 | 명령 | npm 단축 | 하는 일 |
 |---|---|---|
-| `node scripts/agent-env.cjs check` | `npm.cmd run agent:check` | 운영체제·도구, Skills 누락·lock 불일치, 링크 상태, MCP 설정·비밀값 노출, Git 제외 상태, 전역 중복 점검. 실패하면 종료 코드 1 |
+| `node scripts/agent-env.cjs check` | `npm.cmd run agent:check` | 운영체제·도구, Skills 누락·lock 불일치, ClassTime 전용 Skills 규격·드리프트(`local-skills`), 링크 상태, MCP 설정·비밀값 노출, Git 제외 상태, 전역 중복 점검. 실패하면 종료 코드 1 |
+| `node scripts/classtime-skills.cjs [validate\|drift]` | `npm.cmd run agent:skills` | ClassTime 전용 Skills만 검사. 자세한 내용은 [CLASSTIME_SKILLS.md](CLASSTIME_SKILLS.md) 6장 |
 | `node scripts/agent-env.cjs link` | `npm.cmd run agent:link` | `.claude/skills`, `.grok/skills`를 `.agents/skills`에 다시 연결. 절대경로·깨진 링크 교체, 제거된 Skill 링크 정리 |
 | `node scripts/agent-env.cjs install` | `npm.cmd run agent:install` | 빠진 Skill을 `skills-lock.json` 기준으로 내려받은 뒤(`--frozen-lockfile`) 링크 |
 | `node scripts/agent-env.cjs update` | `npm.cmd run agent:update` | 공식 CLI로 프로젝트 Skills 업데이트 → 링크 → 점검 |
@@ -248,5 +260,5 @@ Linux·macOS도 같은 명령입니다(`npm run agent:check`도 가능). `.agent
 
 규칙
 - 벤더 Skill 파일을 직접 고치지 않습니다. lock 해시가 어긋나고 다음 업데이트에서 덮어써집니다. ClassTime 전용 규칙은 `AGENTS.md`에 씁니다.
-- ClassTime 전용 Skill을 만들 때는 `.agents/skills/<이름>/SKILL.md`에 두고 `manifest.json`의 `skills`에 추가합니다(출처는 `local`).
+- ClassTime 전용 Skill은 `.agents/skills/classtime-<이름>/SKILL.md`에 두고 `manifest.json`의 `skills`에 출처 `local`로 추가한 뒤, `scripts/classtime-skills.cjs`의 `EXPECTED`와 [CLASSTIME_SKILLS.md](CLASSTIME_SKILLS.md)에 등록합니다.
 - 사용자 전역 Skills(`~/.claude/skills`, `~/.agents/skills`)는 이 스크립트가 바꾸지 않습니다.

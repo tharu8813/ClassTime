@@ -1,0 +1,86 @@
+---
+name: classtime-storage
+description: ClassTime 파일 저장소 작업 안내. 현재 구현된 로컬 저장(원자적 쓰기, 자동·암호화·증분 백업, 복구 폴더, 워크스페이스 이력)과, Supabase에 구축만 된 객체 등록·용량 예약·의존성·보존 표(storage_objects 등)와 그 객체 키 규칙, 그리고 미구현인 Cloudflare R2 업로드(버킷 classtime-dev, 바인딩 CLASSTIME_STORAGE, 객체 0개)의 버전 관리·접근 권한·무결성·복구 규칙을 다룬다. 파일 저장, 백업, 복구, R2 업로드·다운로드, 객체 경로, 서명 URL 작업에 사용한다. Use for ClassTime R2 storage, object keys, versioning, backups, recovery, integrity.
+metadata:
+  owner: classtime
+  surveyed: "2026-12-08"
+  supabase-migration: "20261207162011"
+  status: "local storage implemented; storage registry built in Supabase; R2 bucket empty, no code"
+---
+
+# ClassTime 저장소 (로컬과 R2)
+
+## 언제 사용하나
+
+- 로컬 파일 쓰기·백업·복구 코드를 고칠 때
+- R2에 수업·제출 파일을 저장하는 기능을 설계·구현할 때
+- 객체 키, 버전, 접근 권한, 무결성 검사를 정할 때
+
+## 현재 상태 (2026-12-08 조사)
+
+상태 표기: **[구현]** 데스크톱에서 동작 · **[DB만]** Supabase에 구축됨, 프로그램 연동 없음 · **[미구현]**
+
+- **[구현] 로컬:**
+  - 원자적 쓰기: `core/atomic-file.cjs` (`writeAtomic`, `writeIfUnchanged`), 새 파일 공개: `core/publish-new-file.cjs`
+  - 워크스페이스 이력 80개(`revisions`), 자동 백업(`workspace-backups`, 최근 16 + 날짜별 14), 암호화 백업(`core/portable-workspace-backup.cjs`), 증분 백업 64KiB 블록(`core/incremental-workspace-backup.cjs`), 복구(`core/workspace-recovery.cjs`), 편집 잠금 `.ct-edit-lock`(`core/workspace-edit-lock.cjs`)
+  - 학생 파일 복구 폴더(학생·수업별 5개), 본문 스냅샷 10개
+  - 세부 규칙: `docs/FILE_FORMAT.md` "저장과 복구", "USB 및 외장 저장장치 백업"
+- **[DB만] 객체 등록부(Supabase):** `public.storage_objects`(키·결제 계정·워크스페이스·용도 14종·상태 reserved→ready→delete_pending→deleted·예약 바이트·SHA-256), `public.storage_object_dependencies`(매니페스트→하위 객체 고정), 보존 표 `public.workspace_versions`·`public.student_code_versions`·`public.workspace_backups`·`public.workspace_trash`, 뷰 `public.storage_usage`·`public.storage_live_references`·`public.storage_cleanup_candidates`·`public.storage_retention_status`. 트리거가 용량 한도(요금제·추가 상품), 해시·크기·용도 일치, 보존 기한 전 삭제 금지를 강제한다.
+- DB가 강제하는 학생 객체 키: 제출 `submissions/{workspace_id}/{enrollment_id}/{problem_id}/{submission_id}/…`, 초안·이력 `student-progress/{workspace_id}/{enrollment_id}/{problem_id}/…`. 나머지 용도의 키 규칙은 아직 문서화되지 않았다.
+- **[미구현] R2:** 버킷 `classtime-dev`(2026-12-07 생성) **객체 0개**. Worker에 `CLASSTIME_STORAGE` 바인딩만 있다. 업로드·다운로드 코드, 예약→업로드→검증 흐름, 정리 작업자(플래그 `automatic_storage_cleanup` 꺼짐), 수명 주기·공개 접근 설정은 **없다**(공개 여부는 조사하지 않음 — 사용 전 확인).
+
+## 관련 시스템
+
+- 로컬: 위 모듈, `electron/workspace-ipc.cjs`(`workspace:backup*`, `workspace:recovery-*`), `core/temp-recovery.cjs`, `core/workspace-scratch.cjs`
+- R2: Worker 바인딩 `env.CLASSTIME_STORAGE`(`classtime-backend`), 메타데이터는 Supabase(`classtime-database`)
+
+## 작업 절차
+
+### 로컬 저장을 고칠 때
+1. `docs/FILE_FORMAT.md`의 해당 절을 읽는다.
+2. 기존 파일 덮어쓰기·자동 삭제를 하지 않는 원칙을 유지한다.
+3. `tests/atomic-file.test.cjs`, `tests/publish-new-file.test.cjs`, `tests/portable-workspace-backup.test.cjs`, `tests/incremental-workspace-backup.test.cjs`, `tests/workspace-recovery.test.cjs`, `tests/recovery-protection.test.cjs`로 검증한다.
+
+### R2를 처음 쓸 때
+1. Cloudflare MCP GET으로 버킷 설정(공개 접근, CORS, 수명 주기)을 확인한다. 바꾸지 않는다.
+2. `classtime-database` 재검증으로 `public.storage_objects`의 용도 목록과 키 규칙 트리거가 그대로인지 확인한다. 나머지 용도의 객체 키 규칙을 문서로 정한다(`references/object-keys.md` 새로 작성). 원칙:
+   - 키에 사람 이름·이메일·학생 이름을 넣지 않는다. 불투명 ID만.
+   - 소유 범위 접두사로 시작(예: 기관 ID / 워크스페이스 ID / 배포 ID).
+   - 같은 키를 덮어쓰지 않는 **불변 객체**로 버전을 관리한다(새 버전 = 새 키). 현재 버전 포인터는 DB에 둔다.
+3. 업로드·다운로드는 Worker를 거친다. 흐름: `public.storage_objects`에 `reserved` 행(예약 만료·바이트) → R2 업로드 → 해시·크기 확인 후 `ready`(`verified_at`) → 참조 행 기록(트리거가 `ready`·해시 재확인). 직접 접근이 필요하면 만료가 짧은 서명 URL.
+4. 무결성: 업로드 시 SHA-256을 계산해 DB 메타데이터와 R2 `customMetadata`에 기록, 다운로드 후 앱에서 재검증(로컬 `bodyHash`/`contentHash`와 같은 방식).
+5. 공식 `wrangler`, `workers-best-practices`(R2 바인딩 사용), `cloudflare` 참고.
+
+## 개발 규칙
+
+- 업로드 대상은 배포 파일과 제출 파일 같은 **완성된 산출물**이다. 교사 원본 DB 전체, 앱 데이터의 로그인 키·복구 키는 올리지 않는다.
+- 학생 제출·개인정보가 들어간 객체는 비공개 버킷에서만. 공개 `r2.dev` 주소를 쓰지 않는다.
+- 삭제는 DB 상태(`delete_pending`) 후 보존 기간·참조(`public.storage_live_references`)를 확인하고 정리한다. 의존성이 남은 객체는 지우지 않는다.
+- 크기 상한을 둔다(`core/classtime-file.cjs` `MAX_FILE_SIZE`, `core/package-engine.cjs` `LIMITS`와 맞춘다).
+- 로컬 파일이 원본이고 R2는 사본·배포 채널이다(오프라인 우선).
+
+## 금지 사항
+
+- 사용자 요청 없이 R2 객체 쓰기·삭제, 버킷 생성·설정 변경(AGENTS.md)
+- 버킷 공개 접근 켜기, 와일드카드 CORS
+- 객체 키·메타데이터에 개인정보, 토큰
+- 기존 객체 덮어쓰기로 버전 관리
+- 백업·복구 파일 자동 삭제(로컬 정책과 동일)
+
+## 검증 절차
+
+- 로컬: 위 테스트 목록, `node --test tests/workspace-store.test.cjs`
+- R2(구현 후): `wrangler dev`의 로컬 R2로 업로드→다운로드→해시 일치, 권한 없는 사용자 403, 존재하지 않는 키 404, 크기 초과 413. 원격 버킷으로 테스트하지 않는다.
+
+## 관련 Skills와 문서
+
+- 공식: `wrangler`, `workers-best-practices`, `workers-development`, `cloudflare`
+- ClassTime: `classtime-backend`, `classtime-database`, `classtime-workspace`, `classtime-security`
+- 문서: `docs/FILE_FORMAT.md`
+
+## 참조 파일
+
+- `core/atomic-file.cjs`, `core/publish-new-file.cjs`, `core/portable-workspace-backup.cjs`, `core/incremental-workspace-backup.cjs`, `core/workspace-recovery.cjs`, `core/workspace-edit-lock.cjs`
+- `../classtime-backend/references/worker-state.md`
+- `docs/backend/DATABASE_SCHEMA.md` (3.8), `docs/backend/DATABASE_FUNCTIONS.md` (저장소)
+- `../classtime-architecture/assets/survey.json`

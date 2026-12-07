@@ -1,0 +1,78 @@
+---
+name: classtime-testing
+description: ClassTime 테스트 작업 안내. 기존 node:test 기반 테스트 156개 파일과 실행 방법(npm test, Windows 직렬·CI 샤드), 단위·통합·UI·DB 채점 테스트 관례, 회귀 검증, 테스트 데이터 관리, Skills·DB 문서 검사(classtime-skills.cjs validate·drift·docs·remote), 그리고 아직 없는 Worker API·Supabase RLS·트리거·이메일 테스트를 만들 때의 규칙을 다룬다. 테스트를 추가·수정·실행하거나 변경을 검증할 때 사용한다. Use for ClassTime tests, regression checks, API tests, database/RLS tests, test data.
+metadata:
+  owner: classtime
+  surveyed: "2026-12-08"
+  supabase-migration: "20261207162011"
+  status: "desktop tests implemented; DB doc checks implemented; backend/RLS tests not implemented"
+---
+
+# ClassTime 테스트
+
+## 언제 사용하나
+
+- 코드를 바꾼 뒤 무엇을 실행해야 할지 정할 때
+- 새 테스트를 추가하거나 실패를 조사할 때
+- 백엔드(Worker, Supabase, 이메일) 테스트를 처음 만들 때
+
+## 현재 상태 (2026-12-08 조사)
+
+상태 표기: **[구현]** 데스크톱에서 동작 · **[DB만]** Supabase에 구축됨, 프로그램 연동 없음 · **[미구현]**
+
+- **[구현]:** `tests/*.test.cjs`, `scripts/run-tests.cjs`(Windows 직렬, 그 외 동시 2), CI 5개 워크플로. 지도: [references/test-map.md](references/test-map.md)
+- **[구현] Skills·DB 문서 검사:** `tests/classtime-skills.test.cjs`가 Skills 구조, 저장소 drift, `docs/backend` 문서·스냅샷 일관성, 원격 지문 비교 로직을 오프라인으로 검사한다.
+- **[DB만] 검증 대상:** Supabase에 가드 트리거 110개·CHECK 363개·정책 9개가 있지만 이를 검증하는 pgTAP·RLS 테스트는 없다(`pgtap` 확장 미설치, 저장소에 마이그레이션 파일 없음).
+- **[미구현]:** Worker API 테스트, Supabase RLS·트리거 테스트, 이메일 테스트.
+
+## 관련 시스템
+
+- `scripts/run-tests.cjs`, `package.json` `test`, `.github/workflows/*.yml`, `tsconfig.runtime.json`
+- 도우미 `tests/helpers/`, 픽스처 `tests/fixtures/`, 샘플 `samples/`
+
+## 작업 절차
+
+1. 바꾼 모듈의 테스트를 [test-map.md](references/test-map.md)에서 찾아 먼저 실행한다.
+   ```powershell
+   node --test tests/workspace-store.test.cjs
+   ```
+2. 버그 수정은 실패하는 테스트를 먼저 추가한다. 공통 엔진 변경은 학생·교사·미리보기 호출 경로 모두.
+3. 범위 테스트 통과 후 전체 실행(오래 걸림, 2분 초과 가능):
+   ```powershell
+   npm.cmd test
+   ```
+4. UI 모듈 변경은 `npm.cmd run build:ui`도 실행한다.
+5. 백엔드 테스트는 test-map의 "백엔드 테스트" 규칙으로 만들고 이 Skill과 test-map을 갱신한다.
+
+## 개발 규칙
+
+- 테스트는 네트워크 없이 돌아야 한다. 외부 API는 주입한 가짜 `fetch`/클라이언트로.
+- 원격 Supabase·Worker·R2·Resend를 대상으로 테스트하지 않는다. 로컬 에뮬레이션(`supabase start`, `wrangler dev`)만.
+- 임시 파일은 OS 임시 폴더에 만들고 `t.after`로 지운다. 저장소 안에 산출물을 남기지 않는다.
+- 테스트 데이터는 가상 이름과 생성 UUID. 실제 학생 정보·이메일·키 금지. 키 형태가 필요하면 `'test-token-'.repeat(4)`처럼 명백한 가짜 값.
+- 시간·플랫폼 의존 테스트는 조건부 `skip`으로, 실패를 숨기지 않는다.
+- 실행·채점 마감 시간을 테스트 편의로 바꾸지 않는다(`scripts/run-tests.cjs` 주석).
+
+## 금지 사항
+
+- 실패 테스트 삭제·`skip` 처리로 통과시키기
+- 테스트에서 실제 메일 발송, 원격 DB 쓰기, R2 객체 생성
+- 실제 학생 제출·`.classworkspace`를 픽스처로 커밋
+- 테스트 출력에 토큰·키 출력
+
+## 검증 절차
+
+- 변경 범위 테스트 → `npm.cmd test` → (UI) `npm.cmd run build:ui` → (런타임 계약) `npm.cmd exec --yes --package=typescript@5.8.3 -- tsc -p tsconfig.runtime.json`
+- Skills·DB 문서 변경: `node --test tests/classtime-skills.test.cjs`, `node scripts/classtime-skills.cjs`
+- CI 결과 확인은 PR에서.
+
+## 관련 Skills와 문서
+
+- 공식: `workers-development`(로컬 Worker), `supabase`(로컬 개발·pgTAP)
+- ClassTime: `classtime-grading`, `classtime-database`, `classtime-backend`, `classtime-security`
+- 문서: `docs/VSCODE_DEBUGGING.md`, `WINDOWS_BUILD.md` 6장
+
+## 참조 파일
+
+- `references/test-map.md`
+- `scripts/run-tests.cjs`, `.github/workflows/ci.yml`, `tests/helpers/`

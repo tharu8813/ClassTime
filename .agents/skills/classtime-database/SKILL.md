@@ -1,0 +1,84 @@
+---
+name: classtime-database
+description: ClassTime 데이터베이스 작업 규칙. 로컬 SQLite(.classworkspace, user_version 4)의 실제 스키마와 마이그레이션 방식, 그리고 Supabase Postgres(프로젝트 ubwtikzzocuusknonxwp, 2026-12-08 확인 — 마이그레이션 33개, public 표 78개·뷰 17개, 서버 전용 쓰기 설계, 앱 연동 없음)의 구조·관계·RLS·함수·재검증 절차를 다룬다. 테이블·컬럼·관계·제약 조건을 추가하거나 바꿀 때, Supabase 스키마를 확인하거나 쓸 때, 데이터 무결성 문제를 볼 때 사용한다. Use for ClassTime schema, migrations, RLS, triggers, SQLite workspace DB, Supabase schema drift.
+metadata:
+  owner: classtime
+  surveyed: "2026-12-08"
+  supabase-migration: "20261207162011"
+  status: "local SQLite implemented; Supabase schema built (33 migrations), not integrated"
+---
+
+# ClassTime 데이터베이스
+
+## 언제 사용하나
+
+- 테이블·열·인덱스·제약 조건·RLS 정책·트리거를 만들거나 바꿀 때
+- `.classworkspace` SQLite 버전을 올릴 때
+- Supabase 표·함수를 코드(Worker, 데스크톱 주 프로세스)에서 쓰려 할 때
+- 다른 Skill이 "스키마 확인 필요"라고 할 때, 문서와 실제 DB가 어긋났는지 볼 때
+
+## 현재 상태 (2026-12-08 조사)
+
+상태 표기: **[구현]** 데스크톱에서 동작 · **[DB만]** Supabase에 구축됨, 프로그램 연동 없음 · **[미구현]**
+
+| 저장소 | 상태 |
+|---|---|
+| `.classworkspace` SQLite | **[구현]** `user_version = 4`, 표 9개. [references/local-sqlite.md](references/local-sqlite.md) |
+| Supabase Postgres | **[DB만]** 원격 마이그레이션 33개(마지막 `20261207162011`), `public` 표 78·뷰 17·함수 85·트리거 111. 모든 표 RLS 켜짐, 사용자 행 0. 앱·Worker에 연결 코드 없음 |
+| 저장소의 Supabase 마이그레이션 파일 | **[미구현]** `supabase/` 폴더 없음. 원격에만 있다 |
+
+- 구조·관계·보안·함수·마이그레이션 문서: `docs/backend/DATABASE_SCHEMA.md`, `docs/backend/DATABASE_RELATIONSHIPS.md`, `docs/backend/DATABASE_SECURITY.md`, `docs/backend/DATABASE_FUNCTIONS.md`, `docs/backend/DATABASE_MIGRATIONS.md`
+- 접근 모델: `anon`/`authenticated`는 카탈로그와 자기 `public.profiles`·`public.user_roles` 읽기만. 업무 표 쓰기는 `service_role`(신뢰된 백엔드)만. 업무 API는 아직 없다(`classtime-backend`).
+- **다른 세션이 스키마를 만드는 중이다.** 쓰기 전에 [references/supabase-verification.md](references/supabase-verification.md)로 재검증한다.
+
+## 관련 시스템
+
+- 로컬: `core/workspace-database.cjs`, `core/workspace-store.cjs`, `core/workspace-integrity.cjs`, `core/gradebook.cjs`
+- 원격: Supabase 프로젝트 `ubwtikzzocuusknonxwp` (`.mcp.json`, 읽기 전용), Worker 바인딩 `SUPABASE_URL`·`SUPABASE_PUBLISHABLE_KEY` (`classtime-backend`)
+- 기록·검사: `docs/backend/supabase-snapshot.json`, `docs/backend/sql/schema-fingerprint.sql`, `scripts/classtime-skills.cjs` (`docs`, `remote`)
+
+## 작업 절차
+
+1. 대상이 로컬 SQLite인지 Supabase인지 정한다. 둘은 독립된 스키마다(대응 관계는 `docs/backend/DATABASE_SCHEMA.md` 6장).
+2. Supabase라면 `node scripts/classtime-skills.cjs docs`로 문서 일관성을 보고, [supabase-verification.md](references/supabase-verification.md)대로 MCP 지문을 받아 `remote --input`으로 원격과 비교한다.
+3. 쓰려는 표·열·함수가 문서에 있는지 확인한다. 서버 전용 표에 클라이언트 접근을 추가하려면 정책·권한 설계부터(`classtime-security`).
+4. 스키마 변경은 공식 `supabase-postgres-best-practices`와 [migration-rules.md](references/migration-rules.md)로 마이그레이션 파일을 쓴다. 현재 원격 마이그레이션이 저장소에 없으므로, 새 파일을 만들기 전에 사용자·스키마 담당 세션과 파일화(`supabase db pull`) 방식을 정한다.
+5. 새 표에는 같은 파일에서 RLS·권한·가드 트리거를 둔다. 기존 패턴(복합 FK, `ON DELETE RESTRICT`, `search_path=""`, `private` 함수는 `service_role`만)을 따른다.
+6. 원격 적용은 `classtime-deployment` 절차와 사용자 승인으로만. 적용 후 지문·문서·`survey.json`을 한 변경으로 갱신한다.
+
+## 개발 규칙
+
+- 데이터 무결성은 DB 제약(PK, FK, `CHECK`, `NOT NULL`, 유일 인덱스)과 가드 트리거로 먼저 지킨다. 앱 코드 검사는 보조다.
+- 로컬 SQLite: `STRICT` 표, 단일 트랜잭션 마이그레이션, 이전 DB 읽기 전용.
+- Supabase: 마이그레이션 파일로만 변경, 새 표는 RLS 켜짐(이벤트 트리거 `ensure_rls`가 강제), 사람 참조는 `public.profiles(id)`, 파일 참조는 `public.storage_objects(object_key)`.
+- 클라우드 스키마가 있어도 `.classworkspace` 파일 형식은 그대로 동작해야 한다(오프라인 우선). `legacy_id` 열은 로컬 ID 매핑용이며 동기화 코드는 아직 없다.
+- 문서에서 DB 객체를 가리킬 때는 `public.표`·`private.함수()`로 쓴다. 검사 스크립트가 이 형태를 스냅샷과 대조한다.
+
+## 금지 사항
+
+- 원격 Supabase에 DDL/DML 실행(MCP `apply_migration`, `execute_sql`의 쓰기, 대시보드 SQL)
+- 재검증 없이 이 Skill이나 `docs/backend`의 표·열 이름을 근거로 코드를 쓰기(다른 세션이 바꾸는 중)
+- "DB에 표가 있다"를 "기능이 구현되었다"로 기록하기
+- 이미 적용된 마이그레이션 수정, 정책 없는 클라이언트 접근 권한 추가, `service_role`을 데스크톱 앱에 넣기
+- 실제 사용자 행 조회(스키마 조사는 카탈로그만, 공개 카탈로그 표는 예외)
+
+## 검증 절차
+
+- 로컬 SQLite: `node --test tests/workspace-store.test.cjs tests/workspace-database.test.cjs tests/gradebook.test.cjs`
+- 문서·스냅샷 일관성(오프라인): `node scripts/classtime-skills.cjs docs`
+- 원격 비교(MCP 지문 필요): `node scripts/classtime-skills.cjs remote --input <파일>`
+- Supabase 마이그레이션(파일이 생긴 뒤): `supabase db reset`(로컬 Docker)로 처음부터 적용, `get_advisors` 보안 경고 확인
+- RLS: `classtime-testing`의 정책 테스트(다른 사용자 행 0)
+
+## 관련 Skills와 문서
+
+- 공식: `supabase`, `supabase-postgres-best-practices`
+- ClassTime: `classtime-security`(RLS·권한), `classtime-deployment`(적용·롤백), `classtime-testing`, `classtime-license`·`classtime-education`·`classtime-workspace`·`classtime-grading`·`classtime-storage`(영역별 표)
+- 문서: `docs/backend/DATABASE_SCHEMA.md`, `docs/FILE_FORMAT.md`
+
+## 참조 파일
+
+- `references/local-sqlite.md`, `references/supabase-verification.md`, `references/migration-rules.md`
+- `docs/backend/DATABASE_MIGRATIONS.md`, `docs/backend/supabase-snapshot.json`, `docs/backend/sql/schema-fingerprint.sql`
+- `core/workspace-store.cjs`, `core/workspace-database.cjs`, `core/workspace-integrity.cjs`
+- `../classtime-architecture/assets/survey.json`

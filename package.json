@@ -22,7 +22,8 @@
     "agent:link": "node scripts/agent-env.cjs link",
     "agent:install": "node scripts/agent-env.cjs install",
     "agent:update": "node scripts/agent-env.cjs update",
-    "agent:restore": "node scripts/agent-env.cjs restore"
+    "agent:restore": "node scripts/agent-env.cjs restore",
+    "agent:skills": "node scripts/classtime-skills.cjs"
   },
   "dependencies": {
     "marked": "14.0.0",

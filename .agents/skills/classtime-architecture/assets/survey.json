@@ -1,0 +1,130 @@
+{
+  "$comment": "Machine-readable snapshot of the ClassTime system survey. Read by scripts/classtime-skills.cjs drift. Update it (and references/survey.md) whenever you re-survey. Never put secret values here: names and counts only.",
+  "surveyedAt": "2026-12-08",
+  "surveyedBy": "STEP 5 agent survey (read-only); Supabase re-surveyed in STEP 5-2",
+  "repo": {
+    "commit": "a43c233",
+    "branch": "chore/agent-environment",
+    "supabaseDir": false,
+    "supabaseMigrations": [],
+    "wranglerConfig": false,
+    "workerSource": false,
+    "emailTemplates": false
+  },
+  "local": {
+    "workspaceDb": {
+      "applicationId": "0x43545753",
+      "userVersion": 4,
+      "tables": [
+        "revisions",
+        "current",
+        "deployments",
+        "students",
+        "submissions",
+        "verifications",
+        "approvals",
+        "imports",
+        "secrets"
+      ]
+    },
+    "legacyGradebookDb": {
+      "userVersion": 2,
+      "tables": [
+        "students",
+        "submissions",
+        "verifications",
+        "approvals"
+      ]
+    },
+    "legacyLearningDb": {
+      "userVersion": 1,
+      "tables": [
+        "profiles",
+        "sessions",
+        "snapshots",
+        "timeline"
+      ]
+    },
+    "classtimeFileFormats": [
+      2,
+      3
+    ],
+    "workspaceSchemaVersion": 3
+  },
+  "supabase": {
+    "projectRef": "ubwtikzzocuusknonxwp",
+    "mcp": "read_only=true",
+    "schemaVerified": true,
+    "surveyedAt": "2026-12-08",
+    "method": "read-only MCP: list_migrations, list_tables, list_extensions, list_edge_functions, get_advisors, execute_sql (catalog SELECT only). No user rows read.",
+    "snapshot": "docs/backend/supabase-snapshot.json",
+    "docs": "docs/backend/",
+    "latestMigration": "20261207162011",
+    "migrationCount": 33,
+    "publicTables": 78,
+    "publicViews": 17,
+    "rlsPolicies": 9,
+    "rlsDisabledTables": 0,
+    "functions": 85,
+    "triggers": 111,
+    "edgeFunctions": 0,
+    "storageBuckets": 0,
+    "userRows": 0,
+    "accessModel": "anon/authenticated: catalog SELECT + own profiles/user_roles SELECT only; all other writes by service_role (trusted backend)",
+    "desktopIntegration": false,
+    "note": "Schema is being built by another session; re-verify with docs/backend/DATABASE_MIGRATIONS.md before relying on it."
+  },
+  "cloudflare": {
+    "workers": [
+      {
+        "name": "classtime-api-dev",
+        "createdOn": "2026-12-07",
+        "compatibilityDate": "2026-12-07",
+        "handlers": [
+          "fetch"
+        ],
+        "code": "dashboard Hello World template (returns 'Hello World!'); no ClassTime API implemented",
+        "workersDev": true,
+        "bindings": [
+          {
+            "name": "CLASSTIME_STORAGE",
+            "type": "r2_bucket",
+            "bucket": "classtime-dev"
+          },
+          {
+            "name": "RESEND_API_KEY",
+            "type": "secret_text"
+          },
+          {
+            "name": "SUPABASE_URL",
+            "type": "plain_text"
+          },
+          {
+            "name": "SUPABASE_PUBLISHABLE_KEY",
+            "type": "plain_text"
+          }
+        ],
+        "observability": {
+          "logs": true,
+          "persist": true,
+          "redactQueryString": false
+        }
+      }
+    ],
+    "r2Buckets": [
+      {
+        "name": "classtime-dev",
+        "createdOn": "2026-12-07",
+        "objectCount": 0
+      }
+    ],
+    "kvNamespaces": 0,
+    "d1Databases": 0
+  },
+  "resend": {
+    "domains": 0,
+    "templates": 0,
+    "webhooks": 0,
+    "sendingDomainRegistered": false
+  }
+}

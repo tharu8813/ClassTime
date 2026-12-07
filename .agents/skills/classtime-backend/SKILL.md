@@ -1,0 +1,83 @@
+---
+name: classtime-backend
+description: ClassTime 백엔드(Cloudflare Workers) 개발 규칙. 배포된 빈 Worker classtime-api-dev와 실제 바인딩(CLASSTIME_STORAGE R2, RESEND_API_KEY, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY), API 경로·요청·응답·오류 형식, 환경 변수와 시크릿, 그리고 Supabase 스키마가 요구하는 서버 전용 쓰기(service_role, 아직 secret 바인딩 없음)와 결제·체험 RPC 호출 방식을 다룬다. Worker 코드나 wrangler 설정을 만들거나 고칠 때, 데스크톱 앱에서 서버 API를 부를 때 사용한다. Use for ClassTime Worker API design, bindings, error handling, Supabase from Workers.
+metadata:
+  owner: classtime
+  surveyed: "2026-12-08"
+  supabase-migration: "20261207162011"
+  status: "Worker API not implemented (empty template); Supabase schema expects it"
+---
+
+# ClassTime 백엔드 (Cloudflare Workers)
+
+## 언제 사용하나
+
+- ClassTime API Worker 코드, `wrangler.jsonc`, 바인딩, 시크릿을 다룰 때
+- 데스크톱 앱(주 프로세스)에서 서버 API를 호출하는 코드를 쓸 때
+- Worker에서 Supabase·R2·Resend를 부를 때
+
+## 현재 상태 (2026-12-08 조사)
+
+상태 표기: **[구현]** 데스크톱에서 동작 · **[DB만]** Supabase에 구축됨, 프로그램 연동 없음 · **[미구현]**
+
+- **[미구현] API.** 원격 `classtime-api-dev` Worker는 대시보드 기본 템플릿(`Hello World!`)이고, 저장소에 Worker 소스·wrangler 설정이 없다.
+- 원격 바인딩 4개: [references/worker-state.md](references/worker-state.md). API 규칙만 정해 둠: [references/api-conventions.md](references/api-conventions.md)
+- **[DB만] Worker가 할 일을 기다리는 DB.** Supabase 업무 표(워크스페이스·게시·수강·제출·결제·저장소·지원)는 클라이언트 정책이 없고 `service_role`만 쓸 수 있다. 표 주석마다 "trusted backend must …"로 Worker의 책임(권한 확인, 입장 코드 생성·속도 제한, 결제 검증, 예약 게시 시작)을 적어 두었다. `docs/backend/DATABASE_SECURITY.md`
+- **간극:** 현재 바인딩은 `SUPABASE_PUBLISHABLE_KEY`(공개 키)뿐이라 서버 전용 표에 쓸 수 없다. 서버 secret 키 바인딩이 필요하지만 만들지 않았다(사용자 승인 필요).
+- 서버용 RPC(`service_role` 전용): `public.claim_pro_trial`, `public.grant_beta_pro`, `public.fulfill_paid_invoice`, `public.mark_renewal_payment_failed`, `public.verify_live_session`. `docs/backend/DATABASE_FUNCTIONS.md`
+
+## 관련 시스템
+
+- 데스크톱 주 프로세스 → (HTTPS) → Worker → Supabase(PostgREST/Auth, 서버 키), R2(`CLASSTIME_STORAGE`), Resend
+- 렌더러는 직접 호출하지 않는다.
+
+## 작업 절차
+
+1. `worker-state.md`의 원격 상태를 MCP GET으로 다시 확인한다.
+2. 소스 위치를 정한다(권장: 루트 `wrangler.jsonc` 또는 `workers/api/`). 처음 만들 때는 원격 Worker 이름·바인딩과 똑같이 맞춘다.
+3. 공식 `wrangler`, `workers-best-practices`를 읽고 그 규칙을 따른다. 로컬 실행은 `workers-development`.
+4. `api-conventions.md` 형식으로 엔드포인트를 만들고 `references/endpoints.md`에 목록을 남긴다.
+5. Supabase 호출 방식(현재 스키마 기준):
+   - 카탈로그·자기 프로필·역할 읽기 → 요청자 access token(RLS 적용).
+   - 업무 표 쓰기·조회 → JWT 서명·만료 검증 후 `public.verify_live_session(sub, session_id)`로 세션 확인, 검증된 `sub`만 행의 사용자 열(`created_by`, `student_id`, `issued_by` 등)에 넣어 서버 키로 호출. DB 가드 트리거가 그 사용자 ID로 권한(`private.can_edit_workspace` 등)을 다시 검사한다.
+   - 서버 secret 키 바인딩은 아직 없다. 필요하면 이름·용도를 적어 사용자에게 요청한다.
+   - 가드 트리거 예외(영어)는 사용자용 한국어 오류 코드로 바꾼다.
+6. 로컬 테스트(`wrangler dev`, `.dev.vars`) 후 배포는 `classtime-deployment` 절차와 사용자 승인으로만 한다.
+
+## 개발 규칙
+
+- 비밀값은 `wrangler secret`/대시보드 secret, 로컬은 `.dev.vars`(git 제외). `vars`에는 공개 값만.
+- 코드에서 바인딩 이름은 원격과 같게: `env.CLASSTIME_STORAGE`, `env.RESEND_API_KEY`, `env.SUPABASE_URL`, `env.SUPABASE_PUBLISHABLE_KEY`.
+- 입력 검증, 크기 제한, 일관된 오류 형식, `requestId`, 한국어 사용자 메시지.
+- 로그에 토큰·학생 이름·코드 본문을 남기지 않는다. 쿼리 문자열에 민감한 값을 넣지 않는다(현재 `redact_query_string: false`).
+- 외부 호출에는 타임아웃과 재시도 한도를 둔다. 메일 발송은 재시도 시 idempotency key(`classtime-email`).
+- CORS는 기본 닫힘. 데스크톱 앱은 브라우저 Origin이 없으므로 와일드카드 CORS가 필요 없다.
+
+## 금지 사항
+
+- 사용자 요청 없는 `wrangler deploy`, `wrangler secret put`, 바인딩 변경(AGENTS.md)
+- Worker 코드·응답·로그에 시크릿 값 출력
+- `service_role`/secret 키를 데스크톱 앱이나 응답에 포함
+- 서버 키로 조회한 사용자 데이터를 권한 검사 없이 반환하거나, 클라이언트가 보낸 사용자 ID·역할을 행에 그대로 넣기
+- 재검증 없이 `docs/backend`의 표·RPC 이름으로 엔드포인트를 만들기(스키마가 바뀌는 중)
+- 존재하지 않는 엔드포인트를 앱 코드에서 호출하거나 문서에 사실처럼 기록
+
+## 검증 절차
+
+- 단위: Worker 핸들러 테스트(`classtime-testing`의 API 테스트 규칙)
+- 로컬: `npx.cmd wrangler dev` 후 `GET /v1/health`, 인증 없는 요청 401, 잘못된 입력 400 확인
+- 바인딩: `wrangler.jsonc`와 `worker-state.md` 표 일치
+- DB 사용 전: `node scripts/classtime-skills.cjs docs`, 원격 비교는 `classtime-database`
+- 배포 전: `classtime-deployment` 점검표
+
+## 관련 Skills와 문서
+
+- 공식: `wrangler`, `workers-best-practices`, `workers-development`, `cloudflare-app-bootstrap`, `workers-profiling`, `supabase`
+- ClassTime: `classtime-auth`, `classtime-storage`, `classtime-email`, `classtime-security`, `classtime-deployment`
+
+## 참조 파일
+
+- `references/worker-state.md`, `references/api-conventions.md`
+- `docs/backend/DATABASE_SECURITY.md`, `docs/backend/DATABASE_FUNCTIONS.md`
+- `electron/main.cjs` (`configureOffline`), `electron/ipc-security.cjs`
+- `../classtime-architecture/assets/survey.json`
