@@ -2,7 +2,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { createWorkspace, normalizeWorkspace } = require('../core/workspace.cjs');
-const { referencePlan, validateReferences } = require('../core/reference-preflight.cjs');
+const { referencePlan, validateReferences, runWithBudget } = require('../core/reference-preflight.cjs');
 function fixture() {
   const w=createWorkspace();
   w.lessons=[{id:'l',title:'수업',settings:{},problems:[{id:'p',title:'문제',description:'',type:'console',points:10,files:[{id:'f',path:'Main.java',content:'starter',readOnly:false}],referenceCode:{f:'teacher'},assessmentMode:'assignment',
@@ -44,4 +44,16 @@ test('DB 문제는 별도 임시 복원 경로를 사용하고 완성 코드 자
   assert.equal(checks,1);assert.equal(report.databases[0].status,'passed');assert.equal(report.results.length,0);assert.match(report.skipped[0].reason,/별도 교사 확인/);
   const failed=await validateReferences(w,{validateDatabase:async()=>{throw Error('seed failed');}});
   assert.match(failed.issues[0].message,/seed failed/);
+});
+
+test('멈춘 완성 코드 실행은 시간 초과 오류로 끝나고 실행에 중단 신호를 보낸다',async()=>{
+  let aborted=false;
+  const hang=({signal})=>new Promise(()=>{signal.addEventListener('abort',()=>{aborted=true;});});
+  await assert.rejects(runWithBudget(hang,{},20),/실행 시간 초과/);
+  assert.equal(aborted,true);
+  assert.deepEqual(await runWithBudget(async()=>({ok:true}),{},1000),{ok:true});
+  const stop=new AbortController();
+  const pending=runWithBudget(()=>new Promise(()=>{}),{signal:stop.signal},60_000);
+  stop.abort();
+  await assert.rejects(pending,/취소/);
 });

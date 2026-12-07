@@ -44,11 +44,36 @@ function changedOutcome(first, second, tests, settings) {
       (test.type === 'console' && !compare(x.stdout || '', y.stdout || '', settings.comparison));
   });
 }
-async function validateReferences(workspace, { run, validateDatabase, signal } = {}) {
+// One reference run may not wait forever: a stuck runtime or isolation helper would otherwise leave the
+// teacher with no file and no message. The budget covers a cold first build plus every test at its limit.
+function runBudgetMs(problem, settings) {
+  const perTest = Number.isFinite(settings?.timeLimitMs) ? settings.timeLimitMs : 10_000;
+  return 180_000 + (problem.tests?.length || 0) * perTest * 2;
+}
+async function runWithBudget(run, options, budgetMs) {
+  const controller = new AbortController(), outer = options.signal;
+  let timer, forward;
+  // Stopping the publish ends the wait at once, even if the runtime ignores the abort.
+  const expired = new Promise((_, reject) => {
+    forward = () => { controller.abort(); reject(new Error('배포 전 검증을 취소했습니다.')); };
+    if (outer?.aborted) forward(); else outer?.addEventListener?.('abort', forward, { once: true });
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error(`실행 시간 초과(${Math.round(budgetMs / 60_000)}분): 실행 환경이 응답하지 않습니다. 앱 설정 > 실행 환경에서 해당 언어를 검사한 뒤 다시 배포하세요.`));
+    }, budgetMs);
+  });
+  try { return await Promise.race([run({ ...options, signal: controller.signal }), expired]); }
+  finally { clearTimeout(timer); outer?.removeEventListener?.('abort', forward); }
+}
+async function validateReferences(workspace, { run, validateDatabase, signal, onProgress = () => {} } = {}) {
   const { checks, skipped, databaseChecks } = referencePlan(workspace), results = [], issues = [], databases=[];
+  const total = databaseChecks.length + checks.length;
+  let done = 0;
+  const progress = label => { try { onProgress({ done, total, label }); } catch { /* progress is advisory */ } };
   for(const item of databaseChecks){
     const {lessonId,problemId,label,problem,definition}=item;
     const base={lessonId,problemId,label};
+    progress(label);
     try{
       if(signal?.aborted)throw Error('배포 전 검증을 취소했습니다.');
       if(!validateDatabase)throw Error('DB 검증 환경을 먼저 준비하세요.');
@@ -60,15 +85,18 @@ async function validateReferences(workspace, { run, validateDatabase, signal } =
       databases.push({...base,status:'failed'});
       if(signal?.aborted)break;
     }
+    done++;
   }
   for (const item of checks) {
     const {lessonId,problemId,label,lesson,problem,settings,files,external,gui} = item;
     const base = {lessonId,problemId,label};
+    progress(label);
     try {
       if (signal?.aborted) throw new Error('배포 전 검증을 취소했습니다.');
-      const first = await run({workspace,lesson,problem,settings,files,external,gui,signal});
+      const budget = runBudgetMs(problem, settings);
+      const first = await runWithBudget(run, {workspace,lesson,problem,settings,files,external,gui,signal}, budget);
       if (signal?.aborted) throw new Error('배포 전 검증을 취소했습니다.');
-      const second = await run({workspace,lesson,problem,settings,files,external,gui,signal});
+      const second = await runWithBudget(run, {workspace,lesson,problem,settings,files,external,gui,signal}, budget);
       if (signal?.aborted) throw new Error('배포 전 검증을 취소했습니다.');
       for (const r of [first,second]) {
         if (!r?.available || r.infrastructure || r.details?.some(t=>t.error || t.canceled)) throw new Error('실행 환경 또는 채점 오류: 교사 완성 코드 검증 불가');
@@ -85,7 +113,9 @@ async function validateReferences(workspace, { run, validateDatabase, signal } =
       results.push({...base,status:'failed'});
       if (signal?.aborted) break;
     }
+    done++;
   }
+  progress(null);
   return { results, skipped, issues, databases };
 }
-module.exports = { referencePlan, validateReferences };
+module.exports = { referencePlan, validateReferences, runWithBudget };

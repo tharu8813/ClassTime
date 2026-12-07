@@ -399,6 +399,46 @@ export function reviewPublication(workspace, { revision, lessonCount, problemCou
     document.body.append(dialog); dialog.showModal();
   });
 }
+// Shown once the save location is chosen: the reference checks run next and can take minutes, so the
+// teacher sees what is happening and can stop it. It opens on the first progress report and closes
+// when publishing ends either way.
+function publishProgressDialog() {
+  let dialog = null, previous = null, bar, count, current, stop;
+  const open = () => {
+    if (dialog) return;
+    previous = document.activeElement;
+    dialog = createDialog('app-settings-dialog phase3-publication-dialog publish-progress-dialog', { label: '학생용 수업 파일 만드는 중' });
+    const head = el('header', 'phase3-publication-head');
+    head.append(el('h2', '', '학생용 수업 파일 만드는 중'),
+      el('p', 'small-muted', '교사 완성 코드를 문제마다 두 번 채점해 배포 기준을 확인합니다. 문제 수가 많으면 몇 분 걸릴 수 있습니다. 끝나면 파일이 저장되고 이 창이 닫힙니다.'));
+    const body = el('div', 'phase3-publication-body');
+    bar = el('progress', 'publish-progress-bar'); bar.max = 1; bar.value = 0;
+    count = el('p', 'publish-progress-count', '검증 준비 중…');
+    current = el('p', 'small-muted publish-progress-current', '');
+    for (const node of [count, current]) node.setAttribute('role', 'status');
+    body.append(bar, count, current);
+    const footer = el('footer', 'row-buttons phase3-publication-footer');
+    stop = action('중단', async () => {
+      stop.disabled = true; count.textContent = '중단하는 중…';
+      try { await api.invoke('workspace:stop'); } catch { stop.disabled = false; }
+    }, 'button subtle');
+    footer.append(stop);
+    dialog.append(head, body, footer);
+    // Esc must not hide the window while the work goes on; the [중단] button stops it.
+    dialog.addEventListener('cancel', event => event.preventDefault());
+    document.body.append(dialog); dialog.showModal();
+  };
+  return {
+    update({ done = 0, total = 0, label = null } = {}) {
+      if (!total && !dialog) return;
+      open();
+      bar.max = Math.max(1, total); bar.value = Math.min(done, total);
+      if (label) { count.textContent = `완성 코드 검증 ${done + 1}/${total}`; current.textContent = label; }
+      else { bar.removeAttribute('value'); count.textContent = '실행 환경을 기록하고 파일을 저장하는 중…'; current.textContent = ''; }
+    },
+    close() { if (dialog) closeDialog(dialog, previous); dialog = null; }
+  };
+}
 function validRelativePath(value) {
   return typeof value === 'string' && value.length > 0 && value.length <= 240 && !/[\\:\x00-\x1f<>"|?*]/.test(value) &&
     value.split('/').every(part => part && part !== '.' && part !== '..' && !/[. ]$/.test(part) &&
@@ -1213,7 +1253,11 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       paintPublicationNotice();
     };
     const publish = async () => {
-      if (publicationInFlight) return;
+      // A publish still running used to make this button do nothing. Say so, and let the teacher stop it.
+      if (publicationInFlight) {
+        if (await confirmAction('학생용 수업 파일을 만드는 중입니다. 진행 중인 배포 검증을 중단할까요?', '배포 중단')) await api.invoke('workspace:stop');
+        return;
+      }
       if (state?.workspace !== w || generation !== renderSession) return;
       publicationInFlight = true;
       showPublicationStatus('배포 준비 확인 중', '현재 변경 사항을 저장하고 배포 필수 항목을 확인합니다.');
@@ -1239,7 +1283,18 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         // Publish only the reviewed revision. A new edit requires a new review.
         if (referenceCheck?.automatic) toast('완성 코드를 반복 채점하여 배포 기준을 확인합니다.', 'info');
         showPublicationStatus('수업 파일 생성 중', '저장 위치 선택과 배포 검증을 진행합니다.');
-        const published = await api.invoke('workspace:publish', { revision });
+        // Saving re-runs every reference solution twice; show which one is running so a long check
+        // does not look like nothing happened.
+        const progress = publishProgressDialog();
+        const stopProgress = api.onPublishProgress?.(update => {
+          progress.update(update);
+          const { done, total, label } = update || {};
+          if (total && label) showPublicationStatus(`완성 코드 검증 중 · ${done}/${total}`,
+            `${label} 확인 중입니다. 문제 수가 많으면 몇 분 걸릴 수 있습니다. 끝나면 파일이 저장됩니다.`);
+        }) || (() => {});
+        let published;
+        try { published = await api.invoke('workspace:publish', { revision }); }
+        finally { stopProgress(); progress.close(); }
         if (!published) { showPublicationStatus('배포 취소', '수업 파일을 만들지 않았습니다. 다시 배포할 수 있습니다.'); return; }
         showPublicationStatus('배포 완료', `저장본 v${revision}의 학생용 수업 파일을 만들었습니다.`);
         if (published?.warning) toast(published.warning, 'warning');
