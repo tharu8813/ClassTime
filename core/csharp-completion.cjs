@@ -6,6 +6,12 @@ const { spawn } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const readline = require('node:readline');
 
+// A warm Roslyn helper answers in well under a second. The first answer after the helper starts
+// also pays for .NET start-up, JIT and loading every reference assembly, which can take several
+// seconds on a cold or slow machine, so it gets a longer budget.
+const WARM_REQUEST_TIMEOUT_MS = 5000;
+const COLD_REQUEST_TIMEOUT_MS = 30000;
+
 const hash = value => createHash('sha256').update(value).digest('hex');
 const safePackageId = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/.test(value);
 const safePackageVersion = value => typeof value === 'string' && /^\d+(?:\.\d+){1,3}(?:[-+][0-9A-Za-z.-]+)?$/.test(value);
@@ -53,6 +59,7 @@ class CSharpCompletionServer {
     this.nextRequestId = 0;
     this.pending = new Map();
     this.stderr = '';
+    this.warm = false;
   }
   resolveDotnet() {
     const root = this.getToolchains()?.csharp;
@@ -178,6 +185,7 @@ ${refs}
     if (this.process && this.process.exitCode === null) return;
     const child = spawn(this.dotnet, [this.helper], { cwd: this.root, windowsHide: true, shell: false, stdio: ['pipe', 'pipe', 'pipe'] });
     this.process = child;
+    this.warm = false;
     this.lines = readline.createInterface({ input: child.stdout });
     this.lines.on('line', line => {
       let result;
@@ -185,6 +193,7 @@ ${refs}
       const pending = this.pending.get(result.id);
       if (!pending) return;
       clearTimeout(pending.timer); this.pending.delete(result.id);
+      this.warm = true;
       if (result.error) pending.reject(new Error(result.error));
       else pending.resolve(pending.operation === 'definition' ? result.definition ?? null : result.items || []);
     });
@@ -199,6 +208,7 @@ ${refs}
     for (const request of this.pending.values()) { clearTimeout(request.timer); request.reject(error); }
     this.pending.clear();
   }
+  requestTimeoutMs() { return this.warm ? WARM_REQUEST_TIMEOUT_MS : COLD_REQUEST_TIMEOUT_MS; }
   complete(data) { return this.request(data, 'completion'); }
   definition(data) { return this.request(data, 'definition'); }
   async request({ source, offset, prefix = '', sources = [] } = {}, operation) {
@@ -209,7 +219,7 @@ ${refs}
       || sources.reduce((length, item) => length + item.length, 0) > 1_000_000) throw new Error('C# 분석 요청 형식 오류');
     const id = ++this.nextRequestId;
     const result = new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { this.pending.delete(id); reject(new Error('C# 자동완성 응답 시간 제한 초과')); }, 5000);
+      const timer = setTimeout(() => { this.pending.delete(id); reject(new Error('C# 자동완성 응답 시간 제한 초과')); }, this.requestTimeoutMs());
       this.pending.set(id, { resolve, reject, timer, operation });
     });
     this.process.stdin.write(`${JSON.stringify({ id, source, offset, prefix, references: this.references, useRuntimeReferences: this.useRuntimeReferences, operation, sources })}\n`);
@@ -236,4 +246,4 @@ function frameworkReferenceFiles(framework, env = process.env) {
   } catch (_) { return []; }
 }
 
-module.exports = { CSharpCompletionServer, safePackageId, safePackageVersion, frameworkReferenceFiles };
+module.exports = { CSharpCompletionServer, WARM_REQUEST_TIMEOUT_MS, COLD_REQUEST_TIMEOUT_MS, safePackageId, safePackageVersion, frameworkReferenceFiles };
