@@ -1,0 +1,44 @@
+name: Cloud database replay
+on:
+  pull_request:
+    paths:
+      - 'supabase/**'
+      - '.github/workflows/cloud-database-replay.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify archived migration bytes
+        run: node supabase/verify-migration-archive.cjs
+      - name: Initialize disposable Supabase stack
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm exec --yes --package=supabase@2.79.0 -- supabase --version
+          npm exec --yes --package=supabase@2.79.0 -- supabase init
+          sed -i -E 's/^major_version = [0-9]+/major_version = 17/' supabase/config.toml
+          grep -q '^major_version = 17$' supabase/config.toml
+          npm exec --yes --package=supabase@2.79.0 -- supabase start
+          npm exec --yes --package=supabase@2.79.0 -- supabase db reset --local --no-seed
+      - name: Verify rebuilt database and run regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t db < <(docker ps --filter name=supabase_db_ --format '{{.Names}}')
+          test "${#db[@]}" -eq 1
+          for test in supabase/tests/schema_contract.sql supabase/tests/billing_regression.sql supabase/tests/organization_regression.sql supabase/tests/learning_access_regression.sql; do
+            echo "Running $test"
+            docker exec -i "${db[0]}" psql -U postgres -d postgres -v ON_ERROR_STOP=1 < "$test"
+          done
+          docker exec -i "${db[0]}" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "do \$\$ begin if exists(select 1 from auth.users) or exists(select 1 from public.payments) or exists(select 1 from public.workspaces) then raise exception 'Regression fixtures persisted'; end if; end \$\$;"
+      - name: Stop disposable stack
+        if: always()
+        run: npm exec --yes --package=supabase@2.79.0 -- supabase stop --no-backup

@@ -1,0 +1,20 @@
+
+create index attempts_workspace_progress_idx on public.problem_attempts(workspace_id,enrollment_id,problem_id);
+create index attempts_workspace_snapshot_idx on public.problem_attempts(workspace_id,snapshot_id);
+create index submissions_workspace_progress_idx on public.submissions(workspace_id,enrollment_id,problem_id);
+create index submissions_workspace_snapshot_idx on public.submissions(workspace_id,snapshot_id);
+create index progress_workspace_snapshot_idx on public.student_progress(workspace_id,snapshot_id);
+create index student_versions_workspace_snapshot_idx on public.student_code_versions(workspace_id,snapshot_id);
+create index deadlines_workspace_publication_idx on public.problem_deadlines(workspace_id,publication_id);
+create index invoice_items_invoice_idx on public.billing_invoice_items(invoice_id);
+create index invoices_plan_scope_idx on public.billing_invoices(plan_code,billing_scope);
+create index promotions_actor_idx on public.promotions(issued_by);
+create index resubmission_submission_idx on public.resubmission_requests(submission_id);
+create index support_tickets_plan_idx on public.support_tickets(plan_code);
+create index subscriptions_account_scope_idx on public.subscriptions(billing_account_id,billing_scope);
+drop index public.subscriptions_account_idx;
+create index subscription_addons_subscription_terms_idx on public.subscription_addons(subscription_id,plan_code,source,billing_cycle);
+drop index public.subscription_addons_subscription_idx;
+create index attempts_counted_limit_idx on public.problem_attempts(enrollment_id,problem_id) where counted;
+create index submissions_official_order_idx on public.submissions(enrollment_id,problem_id,submission_order desc);
+create index storage_ready_cleanup_idx on public.storage_objects(verified_at) where status='ready';
