@@ -23,8 +23,8 @@
 | `library` | `workspaces/{ws}/private/libraries/{oid}` | **DB CHECK (`workspaces/{ws}/private/`)** |
 | `workspace_version` | `workspaces/{ws}/versions/{oid}` | 설계 |
 | `backup` | `workspaces/{ws}/backups/{oid}` | 설계 |
-| `publication_student` | `publications/{ws}/{snap}/student/{oid}` | 설계 |
-| `publication_private` | `publications/{ws}/{snap}/private/{oid}` | 설계 |
+| `publication_student` | `published/{ws}/{snap}/student/{oid}` | **DB 제약** |
+| `publication_private` | `published/{ws}/{snap}/private/{oid}` | **DB 제약** |
 | `student_draft` | `student-progress/{ws}/{en}/{pr}/{oid}` | **DB 트리거** |
 | `student_version` | `student-progress/{ws}/{en}/{pr}/versions/{oid}` | **DB 트리거**(접두사) |
 | `submission` | `submissions/{ws}/{en}/{pr}/{sub}/{oid}` | **DB 트리거** |

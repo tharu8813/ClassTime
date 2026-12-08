@@ -41,7 +41,7 @@ describe('privileged client boundary', () => {
   });
 
   it('repository functions in privileged modules take a context first (no free-standing actor ids)', () => {
-    for (const f of files.filter((file) => /^db\/(entitlements|billing|sessions|service-flags|workspaces|storage)\.ts$/.test(file.rel))) {
+    for (const f of files.filter((file) => /^db\/(entitlements|billing|sessions|service-flags|workspaces|storage|publications|enrollments)\.ts$/.test(file.rel))) {
       const exported = [...f.text.matchAll(/export async function (\w+)\(([^)]*)\)/g)];
       expect(exported.length, f.rel).toBeGreaterThan(0);
       for (const [, name, params] of exported) expect(params, `${f.rel} ${name}`).toMatch(/^ctx: (DbContext|SystemDbContext)\b/);
@@ -59,8 +59,23 @@ describe('guard message table ↔ migrations', () => {
     }
   });
 
-  it('the messages Phase 3 APIs can hit are mapped', () => {
-    for (const message of ['Teacher role required', 'Trial already claimed', 'Existing subscription must be resolved first', 'Unresolved payment requires reconciliation']) {
+  it('the messages Phase 3 and Phase 5A APIs can hit are mapped', () => {
+    for (const message of [
+      'Teacher role required',
+      'Trial already claimed',
+      'Existing subscription must be resolved first',
+      'Unresolved payment requires reconciliation',
+      'Joining disabled',
+      'Publication required for join code',
+      'Deleted workspace cannot be published',
+      'Sealed snapshot required',
+      'Schedule must start in future',
+      'Snapshot requires at least one problem',
+      'Join code rate limit exceeded',
+      'Enrollment blocked',
+      'Enrollment not active',
+      'Invalid join request',
+    ]) {
       expect(raised).toContain(message);
       expect(DB_GUARD_ERRORS.some((rule) => rule.match.test(message)), message).toBe(true);
     }

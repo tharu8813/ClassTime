@@ -8,4 +8,5 @@
  */
 interface Env {
   SUPABASE_SECRET_KEY?: string;
+  JOIN_CODE_HMAC_SECRET?: string;
 }

@@ -15,6 +15,19 @@ describe('DB error mapping (db/errors.ts)', () => {
     ['Sealed snapshot is immutable', 'state_conflict', 409, 'immutable'],
     ['Workspace missing', 'not_found', 404, 'not_found'],
     ['Administrator required for beta grant', 'forbidden', 403, 'admin_required'],
+    ['Joining disabled', 'forbidden', 403, 'joining_disabled'],
+    ['Publication required for join code', 'state_conflict', 409, 'publication_required'],
+    ['Deleted workspace cannot be published', 'state_conflict', 409, 'workspace_deleted'],
+    ['Sealed snapshot required', 'state_conflict', 409, 'sealed_snapshot_required'],
+    ['Schedule must start in future', 'invalid_request', 400, 'invalid_schedule'],
+    ['Published timestamp cannot be in future', 'invalid_request', 400, 'invalid_schedule'],
+    ['Scheduled start not reached', 'invalid_request', 400, 'invalid_schedule'],
+    ['Publication end already passed', 'invalid_request', 400, 'invalid_schedule'],
+    ['Snapshot requires at least one problem', 'invalid_request', 400, 'empty_snapshot'],
+    ['Join code rate limit exceeded', 'rate_limited', 429, 'join_code_locked'],
+    ['Enrollment blocked', 'forbidden', 403, 'enrollment_blocked'],
+    ['Enrollment not active', 'forbidden', 403, 'enrollment_not_active'],
+    ['Invalid join request', 'invalid_request', 400, 'invalid_request'],
   ])('P0001 %s → %s', (message, code, status, issue) => {
     const error = mapDbError({ status: 400, code: 'P0001', message, grade: 'R' });
     expect(error).toMatchObject({ code, status, details: [{ issue }] });

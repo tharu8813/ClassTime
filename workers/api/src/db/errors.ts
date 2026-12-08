@@ -61,6 +61,18 @@ export const DB_GUARD_ERRORS: readonly GuardRule[] = [
   { match: /^Ready storage object in matching scope required$/, code: 'invalid_request', issue: 'storage_object_not_ready' },
   { match: /^Storage object metadata mismatch$/, code: 'invalid_request', issue: 'storage_metadata_mismatch' },
   { match: /^(Reservation still active|Object cleanup grace period active)$/, code: 'state_conflict', issue: 'cleanup_not_eligible' },
+  // Publication & enrollment guards (Phase 5A)
+  { match: /^Joining disabled$/, code: 'forbidden', issue: 'joining_disabled' },
+  { match: /^Publication required for join code$/, code: 'state_conflict', issue: 'publication_required' },
+  { match: /^Deleted workspace cannot be published$/, code: 'state_conflict', issue: 'workspace_deleted' },
+  { match: /^Sealed snapshot required$/, code: 'state_conflict', issue: 'sealed_snapshot_required' },
+  { match: /^Schedule must start in future$/, code: 'invalid_request', issue: 'invalid_schedule' },
+  { match: /^(Published timestamp cannot be in future|Scheduled start not reached|Publication end already passed)$/, code: 'invalid_request', issue: 'invalid_schedule' },
+  { match: /^Snapshot requires at least one problem$/, code: 'invalid_request', issue: 'empty_snapshot' },
+  { match: /^Join code rate limit exceeded$/, code: 'rate_limited', issue: 'join_code_locked' },
+  { match: /^Enrollment blocked$/, code: 'forbidden', issue: 'enrollment_blocked' },
+  { match: /^Enrollment not active$/, code: 'forbidden', issue: 'enrollment_not_active' },
+  { match: /^Invalid join request$/, code: 'invalid_request', issue: 'invalid_request' },
   // Revisions and lifecycle
   { match: /^(Stale or missing (draft revision|problem version)|Current workspace revision required)$/, code: 'revision_conflict', issue: 'stale_revision' },
   { match: /^(Upload reservation expired|Workspace restore period expired)$/, code: 'gone', issue: 'expired' },

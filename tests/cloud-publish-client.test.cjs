@@ -1,0 +1,145 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const { createApiClient } = require('../electron/cloud/api-client.cjs');
+const { createPublishClient } = require('../electron/cloud/publish/client.cjs');
+const { validateWorkspaceForPublish } = require('../electron/cloud/publish/validate.cjs');
+const { createWorkspace, normalizeWorkspace } = require('../core/workspace.cjs');
+const { startFakePublishCloud, TEACHER_USER } = require('./helpers/cloud-publish-fake-server.cjs');
+
+test('createPublishClient 12개 엔드포인트, Idempotency-Key/If-Match 헤더 및 PII 비노출', async t => {
+  const fake = await startFakePublishCloud();
+  t.after(() => fake.close());
+
+  const tokens = fake.issue(TEACHER_USER);
+  const api = createApiClient({
+    baseUrl: fake.base,
+    fetch: globalThis.fetch,
+    auth: {
+      getAccessToken: async () => tokens.access_token,
+      handleUnauthorized: async () => null
+    }
+  });
+  const client = createPublishClient({ api });
+  const ws = fake.createWorkspaceRecord();
+  const enrollmentId = crypto.randomUUID();
+  const problemId = crypto.randomUUID();
+  ws.enrollments.push({
+    id: enrollmentId,
+    workspaceId: ws.id,
+    userId: 'secret-user-id-must-not-leak',
+    email: 'student@secret.test',
+    displayName: '홍길동',
+    status: 'pending',
+    requestedAt: new Date().toISOString()
+  });
+
+  const snap = await client.createSnapshot({ workspaceId: ws.id, ifMatch: String(ws.draftRevision) });
+  assert.equal(snap.snapshot.versionNumber, 1);
+
+  const snaps = await client.listSnapshots({ workspaceId: ws.id });
+  assert.equal(snaps.items.length, 1);
+
+  const pub = await client.publishWorkspace({ workspaceId: ws.id, snapshotId: snap.snapshot.id });
+  assert.equal(pub.publication.isLive, true);
+  assert.ok(pub.etag);
+
+  const patched = await client.patchPublication({
+    workspaceId: ws.id,
+    approvalRequired: true,
+    joinEnabled: true,
+    ifMatch: pub.etag
+  });
+  assert.equal(patched.publication.approvalRequired, true);
+
+  const code = await client.issueJoinCode({ workspaceId: ws.id, revokeExisting: true });
+  assert.match(code.joinCode.code, /^\d{6}$/);
+
+  const statusAfterCode = await client.getPublication({ workspaceId: ws.id });
+  assert.equal(statusAfterCode.publication.activeJoinCode.hasActiveCode, true);
+  assert.equal('code' in statusAfterCode.publication.activeJoinCode, false);
+
+  const list = await client.listEnrollments({ workspaceId: ws.id, status: 'pending' });
+  assert.equal(list.items.length, 1);
+  assert.equal(list.items[0].displayName, '홍길동');
+  assert.equal('userId' in list.items[0], false);
+  assert.equal('email' in list.items[0], false);
+
+  const approved = await client.updateEnrollment({ workspaceId: ws.id, enrollmentId, status: 'active' });
+  assert.equal(approved.enrollment.status, 'active');
+
+  const vis = await client.setProblemVisibility({ workspaceId: ws.id, enrollmentId, problemId, visible: false });
+  assert.equal(vis.visibility.visible, false);
+
+  const due = await client.setProblemDeadline({ workspaceId: ws.id, problemId, dueAt: '2026-12-31T12:00:00Z' });
+  assert.equal(due.deadline.dueAt, '2026-12-31T12:00:00.000Z');
+
+  const revoked = await client.revokeJoinCode({ workspaceId: ws.id, joinCodeId: code.joinCode.id });
+  assert.equal(revoked.revoked, true);
+
+  const unpub = await client.unpublishWorkspace({ workspaceId: ws.id });
+  assert.equal(unpub.publication.isLive, false);
+
+  const snapPost = fake.state.calls.find(c => c.method === 'POST' && c.path.endsWith('/snapshots'));
+  assert.ok(snapPost.headers['idempotency-key']);
+  const patchCall = fake.state.calls.find(c => c.method === 'PATCH' && c.path.endsWith('/publication'));
+  assert.equal(patchCall.headers['if-match'], pub.etag);
+});
+
+test('createPublishClient 플랜 제한 오류 코드 및 issue 파싱', async t => {
+  const fake = await startFakePublishCloud();
+  t.after(() => fake.close());
+  const tokens = fake.issue(TEACHER_USER);
+  const api = createApiClient({
+    baseUrl: fake.base,
+    fetch: globalThis.fetch,
+    auth: { getAccessToken: async () => tokens.access_token, handleUnauthorized: async () => null }
+  });
+  const client = createPublishClient({ api });
+  const ws = fake.createWorkspaceRecord();
+
+  fake.state.faults.nextError = { status: 422, code: 'limit_exceeded', issue: 'published_workspace_limit' };
+  await assert.rejects(
+    () => client.publishWorkspace({ workspaceId: ws.id }),
+    err => err.code === 'limit_exceeded' && err.details?.[0]?.issue === 'published_workspace_limit'
+  );
+});
+
+test('validateWorkspaceForPublish 빈 워크스페이스, 평가 모드 충돌 및 비공개 테스트 수 검사', () => {
+  const empty = validateWorkspaceForPublish({ title: '빈 수업', lessons: [] });
+  assert.equal(empty.valid, false);
+  assert.ok(empty.issues.some(i => i.level === 'error'));
+
+  const ws = normalizeWorkspace({
+    ...createWorkspace('테스트'),
+    lessons: [{
+      id: crypto.randomUUID(),
+      title: '1교시',
+      problems: [{
+        id: crypto.randomUUID(),
+        title: '문제 1',
+        type: 'console',
+        points: 100,
+        description: '',
+        files: [{ id: crypto.randomUUID(), path: 'Main.java', content: 'class Main {}', readOnly: false }],
+        tests: [{ id: 't1', type: 'console', officialOnly: true, weight: 1, required: true, input: '', expectedOutput: '' }]
+      }]
+    }]
+  });
+  const p = ws.lessons[0].problems[0];
+  p.assessmentMode = 'assessment';
+  p.deferredGrading = true;
+  const invalid = validateWorkspaceForPublish(ws);
+  assert.equal(invalid.valid, false);
+  assert.equal(invalid.summary.hiddenTestsCount, 1);
+  assert.ok(invalid.issues.some(i => i.level === 'error' && i.message.includes('추후 채점')));
+
+  p.deferredGrading = false;
+  p.description = '문제 설명';
+  const valid = validateWorkspaceForPublish(ws);
+  assert.equal(valid.valid, true);
+  assert.equal(valid.summary.lessonsCount, 1);
+  assert.equal(valid.summary.problemsCount, 1);
+  assert.equal(valid.summary.hiddenTestsCount, 1);
+});

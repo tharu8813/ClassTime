@@ -197,10 +197,13 @@ storageRoutes.get('/v1/storage/objects/:objectId', requireAuth({ liveSession: tr
     throw new ApiError('not_found');
   }
 
+  const cacheControl =
+    record.purpose === 'publication_student' ? 'private, max-age=86400, immutable' : 'private, no-store';
+
   if (matchesIfNoneMatch(c.req.header('If-None-Match'), record.sha256)) {
     return c.body(null, 304, {
       ETag: `"${record.sha256}"`,
-      'Cache-Control': 'private, no-store',
+      'Cache-Control': cacheControl,
     });
   }
 
@@ -220,7 +223,7 @@ storageRoutes.get('/v1/storage/objects/:objectId', requireAuth({ liveSession: tr
       'Content-Type': 'application/octet-stream',
       'Content-Length': String(obj.size),
       ETag: `"${record.sha256}"`,
-      'Cache-Control': 'private, no-store',
+      'Cache-Control': cacheControl,
     },
   });
 });

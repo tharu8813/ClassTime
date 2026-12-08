@@ -35,3 +35,10 @@ export const userRateLimit = createMiddleware<AppEnv>(async (c, next) => {
   if (!allowed) throw rateLimitedError();
   return next();
 });
+
+/** Join-code brute-force rate limit, after `requireAuth`: per user (10/60 s). */
+export const joinRateLimit = createMiddleware<AppEnv>(async (c, next) => {
+  const allowed = await c.get('deps').rateLimit(c.env, 'join', `join:${c.get('auth').actorId}`);
+  if (!allowed) throw rateLimitedError();
+  return next();
+});
