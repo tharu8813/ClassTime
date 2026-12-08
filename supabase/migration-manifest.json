@@ -284,8 +284,8 @@
     {
       "version": "20261208130000",
       "name": "classtime_storage_api_rpcs",
-      "bytes": 15573,
-      "md5": "4b5c087c07825c7b9cb10a9a5b7566d4",
+      "bytes": 15621,
+      "md5": "b7617e7f9650be3b8d5642ba18fbc30d",
       "path": "supabase/migrations/20261208130000_classtime_storage_api_rpcs.sql",
       "design": "M-08",
       "phase": "4A"

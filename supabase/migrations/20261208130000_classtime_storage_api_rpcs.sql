@@ -535,12 +535,12 @@ begin
     u.effective_plan_code,
     u.access_state,
     e.can_write,
-    u.limit_bytes,
-    u.used_bytes,
-    u.reserved_bytes,
-    u.cleanup_pending_bytes,
-    u.available_bytes,
-    u.over_limit_bytes
+    u.limit_bytes::bigint,
+    u.used_bytes::bigint,
+    u.reserved_bytes::bigint,
+    u.cleanup_pending_bytes::bigint,
+    u.available_bytes::bigint,
+    u.over_limit_bytes::bigint
   from public.storage_usage u
   join public.billing_entitlements e on e.billing_account_id = u.billing_account_id
   where u.billing_account_id = v_billing_id;
