@@ -41,9 +41,15 @@ const MESSAGES = Object.freeze({
   invalid_response: '서버 응답을 해석할 수 없습니다.',
   session_expired: '로그인이 만료되었습니다. 다시 로그인하세요.',
   busy: '다른 계정 작업을 처리하고 있습니다. 잠시 후 다시 시도하세요.',
-  auth_failed: '로그인하지 못했습니다. 잠시 후 다시 시도하세요.'
+  auth_failed: '로그인하지 못했습니다. 잠시 후 다시 시도하세요.',
+  sync_cancelled: '동기화 작업을 취소했습니다.',
+  account_mismatch: '다른 계정에 연결된 워크스페이스입니다. 연결된 계정으로 로그인하거나 연결을 해제하세요.',
+  integrity_mismatch: '전송된 파일의 무결성 검증에 실패했습니다. 다시 시도하세요.',
+  file_too_large: '파일 크기가 허용 한도를 초과했습니다.',
+  workspace_not_linked: '클라우드에 연결되지 않은 워크스페이스입니다.',
+  conflict_unresolved: '원격 변경 사항과 충돌이 발생했습니다. 해결 방법을 선택하세요.'
 });
-const LOCAL_CODES = Object.freeze(['network_unavailable', 'network_timeout', 'not_configured', 'invalid_response', 'session_expired', 'busy', 'auth_failed']);
+const LOCAL_CODES = Object.freeze(['network_unavailable', 'network_timeout', 'not_configured', 'invalid_response', 'session_expired', 'busy', 'auth_failed', 'sync_cancelled', 'account_mismatch', 'integrity_mismatch', 'file_too_large', 'workspace_not_linked', 'conflict_unresolved']);
 const STATUS_CODES = Object.freeze({ 400: 'invalid_request', 401: 'unauthorized', 403: 'forbidden', 404: 'not_found', 409: 'conflict', 410: 'gone',
   412: 'precondition_failed', 413: 'payload_too_large', 415: 'unsupported_media_type', 422: 'limit_exceeded', 426: 'client_upgrade_required',
   429: 'rate_limited', 500: 'internal', 502: 'upstream_unavailable', 503: 'upstream_unavailable', 504: 'upstream_timeout' });

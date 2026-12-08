@@ -24,7 +24,7 @@ metadata:
 - **STEP 10 재확인(2026-12-08):** `profiles`는 `authenticated`에 열 단위 UPDATE(`display_name`·`avatar_url`·`locale`)가 있어 `profiles_update_own` 정책과 일치한다. 뷰 TRUNCATE는 `service_role`의 `billing_refund_review_queue` 하나. 계획된 마이그레이션 M-01~M-11과 API별 접근 등급: [docs/backend/DATABASE_ACCESS.md](../../../docs/backend/DATABASE_ACCESS.md).
 | 저장소 | 상태 |
 |---|---|
-| `.classworkspace` SQLite | **[구현]** `user_version = 4`, 표 9개. [references/local-sqlite.md](references/local-sqlite.md) |
+| `.classworkspace` SQLite | **[구현]** `user_version = 5`, 표 10개(`cloud_link` 추가, 기존 표 유지). [references/local-sqlite.md](references/local-sqlite.md) |
 | Supabase Postgres | **[DB만]** 원격 마이그레이션 34개(마지막 `20261207163617`), `public` 표 78·뷰 17·함수 85·트리거 111. 모든 표 RLS 켜짐, 사용자 행 0. 앱·Worker에 연결 코드 없음 |
 | 저장소의 Supabase 마이그레이션 파일 | **[구현]** `supabase/migrations/`에 원격 34개 원본(바이트·MD5 일치, `supabase/migration-manifest.json`) + 원격 이력에 없는 복원 baseline `20261207144638` 1개. `supabase/config.toml`은 없다(CI가 `supabase init`으로 만듦) |
 | Supabase CLI | **[구현]** `supabase@3.5.0` 개발 의존성(v3: 기본 대상이 로컬, 원격은 `--remote`, 원격 변경은 확인/`--yes` 필요). 로그인은 사용자가 한다. 로컬 스택은 Docker가 필요하며 이 PC에는 아직 없다 |

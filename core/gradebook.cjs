@@ -36,7 +36,7 @@ class Gradebook {
     try {
       const version = this.db.prepare('PRAGMA user_version').get().user_version;
       if (shared) {
-        if (![3, 4].includes(version) || this.db.prepare('PRAGMA application_id').get().application_id !== APPLICATION_ID) { throw new Error('성적 관리용 워크스페이스 스키마를 먼저 갱신하세요.'); }
+        if (![3, 4, 5].includes(version) || this.db.prepare('PRAGMA application_id').get().application_id !== APPLICATION_ID) { throw new Error('성적 관리용 워크스페이스 스키마를 먼저 갱신하세요.'); }
         this.registerWaiting();
         return;
       }

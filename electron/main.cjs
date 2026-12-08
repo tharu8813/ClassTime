@@ -85,6 +85,7 @@ let dbService = null; // electron/db-ipc.cjs service (teacher authoring, student
 let fileDialogs = dialog, settingsService = null, workspaceApi = null, gradebookApi = null;
 let aiService = null; // electron/ai-ipc.cjs (optional AI help; docs/AI_ASSIST.md)
 let cloudServices = null; // electron/cloud (optional ClassTime account; docs/backend/AUTH_ARCHITECTURE.md)
+let cloudWorkspaceSync = null; // electron/cloud/sync (teacher cloud workspace storage & sync engine)
 let localAi = null; // core/ai/ollama.cjs (embedded local AI runtime and model store)
 let mainWindow = null, resetPending = null, resetClosing = false;
 const trustedTeacherContents = new WeakSet();
@@ -97,7 +98,7 @@ const fromMainWindow = event => {
   try { return require('./ipc-security.cjs').assertAppCaller(event, trustedAppPages) === ROLE; } catch { return false; }
 };
 const dataQuitGuard = require('./data-quit-guard.cjs').createDataQuitGuard(
-  () => workspaceApi?.busyReason?.() || gradebookApi?.busyReason?.(),
+  () => workspaceApi?.busyReason?.() || gradebookApi?.busyReason?.() || cloudWorkspaceSync?.busyReason?.(),
   reason => {
     const options = { type: 'info', message: '데이터 작업이 진행 중입니다.', detail: reason + ' 완료하거나 취소한 뒤 다시 종료해 주세요.', buttons: ['확인'] };
     return mainWindow && !mainWindow.isDestroyed() ? dialog.showMessageBox(options, mainWindow) : dialog.showMessageBox(options);
@@ -510,8 +511,26 @@ async function registerHandlers() {
   cloudServices = require('./cloud/ipc.cjs').createCloudServices({ role: ROLE, version: app.getVersion(), packaged: app.isPackaged,
     userData: app.getPath('userData'), safeStorage, fetch: (url, init) => cloudSession.fetch(url, init), isOnline: () => net.isOnline(),
     log: message => settingsService?.log(message),
-    notify: payload => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('cloud:changed', payload); } });
+    notify: payload => {
+      cloudWorkspaceSync?.handleAccountChange?.(cloudServices.auth.getAccountId?.() || null);
+      cloudWorkspaceSync?.handleConnectivityChange?.(payload?.status?.connectivity);
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('cloud:changed', payload);
+    } });
   require('./cloud/ipc.cjs').registerCloudHandlers(guardedIpc, { services: cloudServices, shell: require('electron').shell });
+  if (ROLE === 'teacher' && workspaceApi) {
+    cloudWorkspaceSync = require('./cloud/sync/engine.cjs').createCloudWorkspaceSyncEngine({
+      auth: cloudServices.auth,
+      api: cloudServices.api,
+      status: cloudServices.status,
+      userData: app.getPath('userData'),
+      log: message => settingsService?.log(message),
+      onEvent: payload => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('cloud:workspace-event', payload); }
+    });
+    cloudWorkspaceSync.recoverOnStartup();
+    cloudServices.status.setQueueProvider(() => cloudWorkspaceSync.getQueueSummary());
+    workspaceApi.setOnSaved(saved => cloudWorkspaceSync.notifyLocalSave(saved));
+    require('./cloud/sync/ipc.cjs').registerCloudWorkspaceHandlers(guardedIpc, { engine: cloudWorkspaceSync, workspaceApi, dialog: fileDialogs });
+  }
 }
 // Renderer pages stay offline. The main process handles app updates, requested toolchain downloads
 // and optional AI requests. Running and grading never use the network.
@@ -769,5 +788,5 @@ app.on('will-quit', event => {
   }).finally(() => { resetPending = null; resetClosing = false; app.quit(); });
 });
 // quit runs after the cancellable shutdown/update guards, so pending saves keep their leases.
-app.on('quit', () => workspaceApi?.close());
+app.on('quit', () => { cloudWorkspaceSync?.close?.(); workspaceApi?.close(); });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

@@ -72,7 +72,7 @@ class WorkspaceStore {
       }
       const version = this.db.prepare('PRAGMA user_version').get().user_version;
       if (this.db.prepare('PRAGMA application_id').get().application_id !== APPLICATION_ID ||
-          ![1, 2, 3, 4].includes(version)) throw new Error('지원하지 않는 워크스페이스 DB 버전');
+          ![1, 2, 3, 4, 5].includes(version)) throw new Error('지원하지 않는 워크스페이스 DB 버전');
       if (!readOnly && this.needsMigration()) this.migrate(version, create);
     } catch (error) { this.db.close(); throw error; }
   }
@@ -85,8 +85,9 @@ class WorkspaceStore {
       (!this.hasTable('imports') || !this.db.prepare('SELECT source FROM imports WHERE source = ?').get('legacy-gradebook'));
   }
   needsMigration() {
-    return this.db.prepare('PRAGMA user_version').get().user_version < 4 ||
+    return this.db.prepare('PRAGMA user_version').get().user_version < 5 ||
       !this.db.prepare("SELECT 1 FROM pragma_table_info('revisions') WHERE name = 'outline'").get() ||
+      !this.hasTable('cloud_link') ||
       this.pendingLegacyGrades();
   }
   migrate(version, creating) {
@@ -116,7 +117,19 @@ class WorkspaceStore {
         if (creating) throw new Error('새 파일 옆에 이전 성적 DB가 있습니다. 다른 저장 위치를 선택하세요.');
         this.importLegacyGrades();
       }
-      this.db.exec('PRAGMA user_version = 4');
+      if (version < 5 || !this.hasTable('cloud_link')) {
+        this.db.exec(`CREATE TABLE IF NOT EXISTS cloud_link (
+          singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+          cloud_workspace_id TEXT NOT NULL,
+          account_id_hash TEXT NOT NULL,
+          last_synced_revision INTEGER NOT NULL,
+          last_synced_digest TEXT NOT NULL,
+          last_synced_at TEXT NOT NULL,
+          remote_etag TEXT,
+          meta TEXT NOT NULL DEFAULT '{}'
+        ) STRICT;`);
+      }
+      this.db.exec('PRAGMA user_version = 5');
       if (!creating) this.validateIntegrity();
       this.db.exec('COMMIT');
     } catch (error) { rollback(this.db); throw error; }
@@ -352,6 +365,65 @@ class WorkspaceStore {
     const row = this.db.prepare('SELECT * FROM deployments WHERE id = ? AND content_hash = ?').get(id, contentHash);
     if (!row) return null;
     return { ...this.decode({ ...row, revision: 0 }), manifest: JSON.parse(row.manifest) };
+  }
+  getCloudLink() {
+    if (!this.hasTable('cloud_link')) return null;
+    const row = this.db.prepare('SELECT cloud_workspace_id, account_id_hash, last_synced_revision, last_synced_digest, last_synced_at, remote_etag, meta FROM cloud_link WHERE singleton = 1').get();
+    if (!row) return null;
+    let meta = {};
+    try { meta = JSON.parse(row.meta || '{}'); } catch { meta = {}; }
+    return {
+      cloudWorkspaceId: row.cloud_workspace_id,
+      accountIdHash: row.account_id_hash,
+      lastSyncedRevision: row.last_synced_revision,
+      lastSyncedDigest: row.last_synced_digest,
+      lastSyncedAt: row.last_synced_at,
+      remoteEtag: row.remote_etag ?? null,
+      meta: meta && typeof meta === 'object' && !Array.isArray(meta) ? meta : {}
+    };
+  }
+  setCloudLink(link) {
+    if (!link || typeof link !== 'object' || Array.isArray(link)) throw new Error('클라우드 연결 정보 형식이 올바르지 않습니다.');
+    const cloudWorkspaceId = String(link.cloudWorkspaceId || '');
+    const accountIdHash = String(link.accountIdHash || '');
+    const lastSyncedRevision = link.lastSyncedRevision;
+    const lastSyncedDigest = String(link.lastSyncedDigest || '');
+    const lastSyncedAt = String(link.lastSyncedAt || '');
+    const remoteEtag = link.remoteEtag === undefined || link.remoteEtag === null ? null : String(link.remoteEtag).slice(0, 200);
+    const metaObj = link.meta === undefined ? {} : link.meta;
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cloudWorkspaceId)) throw new Error('클라우드 워크스페이스 ID 형식이 올바르지 않습니다.');
+    if (!/^[a-f0-9]{64}$/.test(accountIdHash)) throw new Error('계정 식별 해시 형식이 올바르지 않습니다.');
+    if (!Number.isSafeInteger(lastSyncedRevision) || lastSyncedRevision < 0) throw new Error('동기화 리비전 값이 올바르지 않습니다.');
+    if (!/^[a-f0-9]{64}$/.test(lastSyncedDigest)) throw new Error('동기화 다이제스트 형식이 올바르지 않습니다.');
+    if (!lastSyncedAt || Number.isNaN(Date.parse(lastSyncedAt))) throw new Error('동기화 시각 형식이 올바르지 않습니다.');
+    if (!metaObj || typeof metaObj !== 'object' || Array.isArray(metaObj)) throw new Error('클라우드 메타데이터 형식이 올바르지 않습니다.');
+    const meta = JSON.stringify(metaObj);
+    if (Buffer.byteLength(meta) > 16384) throw new Error('클라우드 메타데이터 크기가 너무 큽니다.');
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db.prepare(`INSERT INTO cloud_link(singleton, cloud_workspace_id, account_id_hash, last_synced_revision, last_synced_digest, last_synced_at, remote_etag, meta)
+        VALUES (1, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(singleton) DO UPDATE SET
+          cloud_workspace_id = excluded.cloud_workspace_id,
+          account_id_hash = excluded.account_id_hash,
+          last_synced_revision = excluded.last_synced_revision,
+          last_synced_digest = excluded.last_synced_digest,
+          last_synced_at = excluded.last_synced_at,
+          remote_etag = excluded.remote_etag,
+          meta = excluded.meta`)
+        .run(cloudWorkspaceId, accountIdHash, lastSyncedRevision, lastSyncedDigest, lastSyncedAt, remoteEtag, meta);
+      this.db.exec('COMMIT');
+      return this.getCloudLink();
+    } catch (error) { rollback(this.db); throw error; }
+  }
+  clearCloudLink() {
+    if (!this.hasTable('cloud_link')) return false;
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const info = this.db.prepare('DELETE FROM cloud_link WHERE singleton = 1').run();
+      this.db.exec('COMMIT');
+      return info.changes > 0;
+    } catch (error) { rollback(this.db); throw error; }
   }
 }
 
