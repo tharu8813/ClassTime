@@ -26,6 +26,7 @@ metadata:
 - **[DB만] 구독·결제:** `public.billing_accounts`(개인·기관), `public.subscriptions`(paid·trial·beta·manual, active·past_due·ended·revoked), `public.subscription_addons`, `public.licenses`(교사 좌석), `public.trial_claims`, `public.beta_grants`, `public.billing_invoices`·`public.billing_invoice_items`·`public.billing_invoice_fulfillments`, `public.payments`, `public.payment_refunds`, `public.payment_webhook_events`, `public.promotions`·`public.promotion_redemptions`. 유효 권한은 뷰 `public.billing_entitlements`. RPC `public.claim_pro_trial`, `public.grant_beta_pro`, `public.fulfill_paid_invoice`, `public.mark_renewal_payment_failed`.
 - **[미구현]:** 결제 대행사 선정·연동(표의 `provider`는 비어 있는 문자열 열), 결제 웹훅 Worker, 권한 판정 API, 앱의 기능 잠금·요금제 화면, 구독 알림 메일. 플래그 `payment_checkout`은 꺼져 있고, 출시 프로모션 `launch_first_payment`(30%)는 비활성. 주기 중 추가 상품 결제(`addon_change`)는 트리거가 막아 둠(정책 미정).
 - 혼동 주의: 저장소의 "구독·요금제"는 대부분 **Clio AI 공급자 요금제**(`core/ai/cost-policy.cjs`)다.
+- **[구현·미배포] 권한·카탈로그·체험 API(Phase 3):** `GET /v1/me/entitlements`(개인 구독과 라이선스가 배정된 기관 구독 중 가장 좋은 상태, 없으면 free 기본값), `GET /v1/catalog/plans`·`features`·`addons`, `POST /v1/billing/trial:claim`(`claim_pro_trial`, `Idempotency-Key` 필수). 결제 대행사·결제 API는 여전히 없다.
 
 ## 관련 시스템
 

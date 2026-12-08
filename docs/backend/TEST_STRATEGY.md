@@ -63,7 +63,7 @@
 | 기존 `ci.yml` | 전부 | `npm test`(데스크톱), 문서·Skills 검사 | 유지 |
 | 기존 `cloud-database-replay.yml` | `supabase/**` | 마이그레이션 재구축 + SQL 회귀 | 유지, 새 SQL 파일을 목록에 추가 |
 | 새 `worker-api.yml` | `workers/**`, `packages/**`, `docs/backend/openapi.yaml` | `npm ci --prefix workers/api`, 타입 검사, Vitest, 계약 테스트, 번들 크기 보고 | 1 |
-| 새 통합 작업 | `workers/**`, `supabase/**` | 일회용 Supabase + Worker 통합 테스트 | 3 |
+| `worker-db-integration.yml` (Phase 3 구현) | `workers/**`, `supabase/**`, `packages/**` | 일회용 Supabase CLI 스택(`api` 스키마 노출) + `npm run test:integration`(Vitest `integration` 프로젝트, `CLASSTIME_INTEGRATION=1`일 때만 실행) | 3 |
 | 비밀 검사 | 전부 | 기존 `classtime-skills.cjs` 비밀 패턴 + `.dev.vars`·`*.pem` 커밋 차단 | 1 |
 
 CI에는 원격 Supabase·Cloudflare·Resend 자격 증명을 넣지 않는다(배포 워크플로는 별도, 사용자 승인 후).

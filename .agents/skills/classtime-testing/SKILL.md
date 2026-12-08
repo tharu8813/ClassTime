@@ -27,6 +27,7 @@ metadata:
 - **[구현] 백엔드 도구 검사:** `tests/backend-env.test.cjs`가 CLI 버전 고정, 마이그레이션 원본 MD5, 출력 비밀값 가림, 점검 스크립트에 원격 변경 명령이 없음을 오프라인으로 검사한다. 로컬 점검은 `npm.cmd run backend:check`.
 - **[구현]** Worker API 테스트(Phase 1): `npm.cmd test --prefix workers/api` = Redocly lint + Vitest `workers`(workerd, `@cloudflare/vitest-plugin`) + `contract`(라우트·`x-status`·Zod ↔ `openapi.yaml`). CI `worker-api.yml`. 데스크톱 `npm test`와 분리.
 - **[미구현]:** Supabase RLS·트리거 테스트(Worker 연동), 이메일 테스트.
+- **[구현] Worker DB 통합(Phase 3):** `npm run test:integration --prefix workers/api`(Vitest `integration`, `CLASSTIME_INTEGRATION=1`일 때만). CI `worker-db-integration.yml`이 일회용 Supabase CLI 스택에서 실행한다(로컬 Docker 없으면 건너뜀). 단위 테스트는 `test/helpers/fake-db.ts`로 Supabase를 흉내 낸다. SQL 회귀 `supabase/tests/account_access_regression.sql`.
 
 ## 관련 시스템
 

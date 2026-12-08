@@ -31,7 +31,7 @@
 | vars `API_VERSION`, `BUILD_COMMIT`, `MIN_CLIENT_VERSION`, `RECOMMENDED_CLIENT_VERSION`, `MAINTENANCE_MODE` | **새 공개 값**. 배포하면 추가된다 |
 | `observability.enabled`, `minify`, `upload_source_maps` | 로그는 원격과 같이 켬. `redact_query_string`은 대시보드 설정이라 그대로 |
 
-`SUPABASE_SECRET_KEY`/`service_role` 바인딩은 **없다.** 서버 권한이 필요한 기능을 만들 때는 secret으로 추가하고 이 표를 고친다.
+`SUPABASE_SECRET_KEY`/`service_role` 바인딩은 원격에 **없다**(2026-12-08 Cloudflare MCP GET 재확인: `CLASSTIME_STORAGE`, `RESEND_API_KEY`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_URL`뿐). Phase 3 코드는 이 이름을 `workers/api/src/env.d.ts`에 선언하고 `db/privileged.ts`에서만 읽는다. 등록 전에는 세션 생존·권한·세션 목록·체험 경로가 503 fail-closed다. 등록은 사용자 승인 후 `wrangler secret put SUPABASE_SECRET_KEY`(값은 저장소·로그에 남기지 않음).
 
 ## 다시 확인하는 방법
 

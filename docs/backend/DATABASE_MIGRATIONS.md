@@ -128,3 +128,21 @@ node scripts/classtime-skills.cjs docs
 - `promotions`: `launch_first_payment`(first_payment, 30%, base_plan) **비활성**, 쿠폰 없음.
 - `service_feature_flags` 5개 모두 꺼짐: `ai_support`, `automatic_storage_cleanup`, `email_dispatch`, `maintenance_mode`, `payment_checkout`.
 - `service_components` 6개(api, auth, database, email, payment, storage) 모두 `unknown`.
+
+## 5. 저장소에만 있는 마이그레이션 (원격 미적용)
+
+Phase 3(이슈 #99, 2026-12-08)에서 추가했다. **원격에는 적용하지 않았다.** 적용 전까지 원격 사실(34개, [supabase-snapshot.json](supabase-snapshot.json))이 기준이고, CI `cloud-database-replay.yml`·`worker-db-integration.yml`의 일회용 스택에서만 검증한다.
+
+| 순서 | 버전 | 이름 | 설계 ID | 내용 |
+|---|---|---|---|---|
+| 35 | 20261208120000 | classtime_view_privilege_cleanup | M-01 | 뷰·구체화 뷰에서 `service_role`의 TRUNCATE·MAINTAIN 회수(SELECT 등은 유지) |
+| 36 | 20261208120100 | classtime_api_schema_foundation | M-03 | `api` 스키마, `service_role`만 USAGE, 새 함수·표의 기본 권한을 클라이언트에 닫음 |
+| 37 | 20261208120200 | classtime_list_my_sessions | M-09 | `api.list_my_sessions(p_actor_id)` — 살아 있는 본인 세션의 id·생성 시각·user agent(512자), 최대 100개, `service_role` 전용 |
+| 38 | 20261208120300 | classtime_composite_fk_indexes | M-11 | 복합 FK 인덱스 6개(인덱스 301→307) |
+
+M-02(`profiles` 열 UPDATE)는 **유지**로 결정해 마이그레이션이 없다. 회귀: `supabase/tests/account_access_regression.sql`, `schema_contract.sql`.
+
+원격 적용(사용자 승인 후 별도 작업):
+1. 위 4개를 버전 순서대로 적용(`supabase db push` 또는 리뷰된 `apply_migration`). 기존 34개·복원 baseline은 건드리지 않는다.
+2. 대시보드 API 설정의 노출 스키마에 `api`를 추가한다(없으면 `GET /v1/me/sessions`가 503).
+3. 3.2의 `remote` 재검증으로 지문을 갱신하고 이 절을 2장 표로 옮긴다.
