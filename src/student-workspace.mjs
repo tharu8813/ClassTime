@@ -16,6 +16,7 @@ import { enableFileDrop } from './shared/file-drop.mjs';
 import { isQuiz, QUIZ_LABEL, problemFormat, answerFileId, parseAnswer, answerContent, renderQuizSolver, renderQuizStatement, describeQuiz } from './shared/quiz.mjs';
 import { problemListStatus, PROBLEM_STATUS_LABEL } from './shared/problem-list-status.mjs';
 import { mountAppUpdateButton } from './shared/app-update.mjs';
+import { mountCloudAccountButton } from './shared/cloud-account.mjs';
 import { createAiTutor } from './shared/ai-tutor.mjs';
 import { renderWorkflowSteps, openUsageGuide } from './shared/usage-guide.mjs';
 import { createProjectTree, classSource, projectFilePermissions } from './shared/project-tree.mjs';
@@ -90,7 +91,11 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     const layout = shell('student', '학생용', '');
     applyIdeChrome(readIdeSettings());
     layout.children[0].append(action('앱 설정', () => openAppSettings({ role: 'student' }), 'button subtle', 'settings'));
-    if (!preview) stopHomeUpdates = mountAppUpdateButton(layout.children[0].children[1]);
+    if (!preview) {
+      const stopUpdates = mountAppUpdateButton(layout.children[0].children[1]);
+      const stopAccount = mountCloudAccountButton(layout.children[0].children[1], { onOpen: () => openAppSettings({ role: 'student', focus: 'account' }) });
+      stopHomeUpdates = () => { stopUpdates(); stopAccount(); };
+    }
     root.append(layout); return layout;
   }
   function save({ checkpoint = false } = {}) {

@@ -35,6 +35,7 @@ const allow = new Set([
   'ai:local-status', 'ai:local-install', 'ai:local-cancel-install', 'ai:local-start', 'ai:local-stop',
   'ai:local-pull', 'ai:local-cancel-pull', 'ai:local-remove', 'ai:local-recommend', 'ai:local-server',
   'ai:agent-send', 'ai:agent-approve', 'ai:agent-answer', 'ai:agent-mode', 'ai:agent-cancel', 'ai:agent-reset',
+  'cloud:auth-state', 'cloud:auth-sign-in', 'cloud:auth-sign-out', 'cloud:auth-open-web', 'cloud:status',
   'ai:agent-sessions', 'ai:agent-open', 'ai:agent-usage', 'ai:agent-applied', 'ai:agent-review', 'ai:agent-steer'
 ]);
 contextBridge.exposeInMainWorld('classTime', Object.freeze({
@@ -64,6 +65,7 @@ contextBridge.exposeInMainWorld('classTime', Object.freeze({
   invoke(channel, payload) {
     if (!allow.has(channel)) return Promise.reject(new Error('지원하지 않는 동작입니다.'));
     if (process.argv.includes('--classtime-preview')) {
+      if (channel.startsWith('cloud:')) return Promise.reject(new Error('학생 미리보기에서는 ClassTime 계정을 사용할 수 없습니다.'));
       if (channel === 'app:info') return Promise.all([
         ipcRenderer.invoke('app:info'), ipcRenderer.invoke('preview:info')
       ]).then(([appInfo, previewInfo]) => ({ ...appInfo, ...previewInfo, role: 'student' }));
@@ -76,6 +78,13 @@ contextBridge.exposeInMainWorld('classTime', Object.freeze({
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on('app-update:status', listener);
     return () => ipcRenderer.removeListener('app-update:status', listener);
+  },
+  // ClassTime account and connection changes (no tokens: see electron/cloud/auth.cjs publicState).
+  onCloudChange(callback) {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('cloud:changed', listener);
+    return () => ipcRenderer.removeListener('cloud:changed', listener);
   },
   onJavaDiagnostics(callback) {
     if (typeof callback !== 'function') return () => {};

@@ -84,6 +84,7 @@ let externalIde = null; // electron/external-ide-ipc.cjs service
 let dbService = null; // electron/db-ipc.cjs service (teacher authoring, student DB tools)
 let fileDialogs = dialog, settingsService = null, workspaceApi = null, gradebookApi = null;
 let aiService = null; // electron/ai-ipc.cjs (optional AI help; docs/AI_ASSIST.md)
+let cloudServices = null; // electron/cloud (optional ClassTime account; docs/backend/AUTH_ARCHITECTURE.md)
 let localAi = null; // core/ai/ollama.cjs (embedded local AI runtime and model store)
 let mainWindow = null, resetPending = null, resetClosing = false;
 const trustedTeacherContents = new WeakSet();
@@ -502,6 +503,15 @@ async function registerHandlers() {
   });
   aiService = require('./ai-ipc.cjs').registerAiHandlers(guardedIpc, { userData: app.getPath('userData'), role: ROLE, safeStorage, shell: require('electron').shell, BrowserWindow, localAi, dialog,
     getMainWindow: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null), learning, log: message => settingsService?.log(message), appIcon: APP_ICON });
+  // Optional ClassTime online account. Requests use their own in-memory session, so the renderer's
+  // default session stays fully offline (configureOffline). Tokens never reach a renderer.
+  const cloudSession = session.fromPartition('classtime-cloud-api', { cache: false });
+  cloudSession.setPermissionRequestHandler((_w, _p, callback) => callback(false));
+  cloudServices = require('./cloud/ipc.cjs').createCloudServices({ role: ROLE, version: app.getVersion(), packaged: app.isPackaged,
+    userData: app.getPath('userData'), safeStorage, fetch: (url, init) => cloudSession.fetch(url, init), isOnline: () => net.isOnline(),
+    log: message => settingsService?.log(message),
+    notify: payload => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('cloud:changed', payload); } });
+  require('./cloud/ipc.cjs').registerCloudHandlers(guardedIpc, { services: cloudServices, shell: require('electron').shell });
 }
 // Renderer pages stay offline. The main process handles app updates, requested toolchain downloads
 // and optional AI requests. Running and grading never use the network.
@@ -615,6 +625,8 @@ app.whenReady().then(async () => {
       onChange: state => { if (!win.isDestroyed()) win.webContents.send('app-update:status', { ...state, supported: true }); } });
   }
   await win.loadURL(appPageUrl(ROLE));
+  // Remembered account: read from disk now, verified with the server in the background (never blocks start-up).
+  cloudServices?.start().catch(error => settingsService?.log(`ClassTime 계정 복구 실패: ${error.message}`));
   // Local AI used last time starts in the background; a failure is reported in AI settings, never as a start-up error.
   localAi?.refresh().then(state => {
     if (state?.autoStart && !state.externalUrl && state.installed) return localAi.start();

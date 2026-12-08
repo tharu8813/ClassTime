@@ -1,6 +1,6 @@
 # ClassTime 2.0 인증·세션 설계
 
-> 상태: **설계 확정, 미구현** (2026-12-08) · 결정 근거 [ADR-0004](adr/0004-desktop-auth.md)
+> 상태: **설계 확정** (2026-12-08) · 데스크톱 쪽(§2 Main·렌더러, §3.2~3.5, §4, §8)은 **Phase 2A 구현**(가짜 서버로 검증, 설치본 엔드포인트 미설정 → §11) · Worker·웹 페이지는 각 Phase · 결정 근거 [ADR-0004](adr/0004-desktop-auth.md)
 > DB 근거: `public.profiles`, `public.user_roles`, `private.handle_new_user()`, `private.current_session_is_live()`, `public.verify_live_session()` — [DATABASE_SECURITY.md](DATABASE_SECURITY.md)
 > Supabase Auth 프로젝트 설정(제공자, JWT 서명 키 종류, 만료, 메일 템플릿, 리디렉션 허용 목록)은 MCP로 읽을 수 없어 **미확인**이다. Phase 1 시작 전에 대시보드에서 사용자와 확인한다(§10).
 
@@ -19,10 +19,12 @@
 
 | 위치 | 역할 |
 |---|---|
-| 렌더러 `src/shared/cloud-account.mjs` [계획] | 로그인·가입 안내 폼, 계정 상태 표시. 토큰 없음 |
-| Main `electron/cloud/auth.cjs` [계획] | Supabase Auth REST 호출, 토큰 보관·갱신, 로그아웃 |
-| Main `electron/cloud/session-store.cjs` [계획] | refresh token을 `safeStorage`로 암호화해 앱 데이터 `cloud-session.json`에 저장 |
-| IPC `cloud:*` [계획] | 렌더러 ↔ Main. 역할 경계는 §8 |
+| 렌더러 `src/shared/cloud-account.mjs` [구현] | 앱 설정 › ClassTime 계정(로그인 폼·상태·로그아웃·웹 열기), 제목 표시줄 계정 배지. 토큰 없음 |
+| Main `electron/cloud/auth.cjs` [구현] | Supabase Auth REST 호출, 토큰 보관·갱신, 로그아웃 |
+| Main `electron/cloud/session-store.cjs` [구현] | refresh token을 `safeStorage`로 암호화해 앱 데이터 `cloud-session.json`에 저장 |
+| Main `electron/cloud/api-client.cjs` [구현] | Worker 호출 공통 클라이언트(§11) |
+| Main `electron/cloud/status.cjs`, `config.cjs`, `errors.cjs`, `ipc.cjs` [구현] | 연결 상태, 엔드포인트, 오류 코드·문구, IPC 등록 |
+| IPC `cloud:*` [구현] | 렌더러 ↔ Main. 역할 경계는 §8 |
 | ClassTime Web 계정 페이지 `web/account/` [구현 — 로컬 미리보기·Mock, 미배포] | 가입, 메일 링크 처리(가입 확인·재설정·이메일 변경), 계정 삭제 요청(API 전까지 비활성). 경로·보안: [web/account/README.md](../../web/account/README.md) |
 | Worker `middleware/auth.ts` [계획] | JWT 검증, 세션 생존 확인, 요청 컨텍스트(`actorId`, `sessionId`, `roles`) |
 
@@ -105,7 +107,7 @@
 - 개별 기기 로그아웃: Supabase Auth의 로그아웃 범위는 `global`·`local`·`others`뿐이고 Admin `signOut`도 **대상 사용자의 JWT**를 받으므로 임의 세션 ID 폐기 API가 없다(Supabase 문서 확인 2026-12-08). 그래서 `DELETE /v1/me/sessions/{id}`는 만들지 않고 **`POST /v1/me/sessions:revoke-all`**(사용자 토큰으로 `logout?scope=global`)만 제공한다. 이미 발급된 access token은 `exp`까지 서명상 유효하지만 Worker의 세션 생존 검사가 즉시 거부한다.
 - 데스크톱은 기기 이름을 따로 저장하지 않는다(개인정보 최소화).
 
-## 8. IPC 경계 (계획)
+## 8. IPC 경계 (Phase 2A 구현)
 
 | 채널 | 허용 페이지 | 반환 | 비고 |
 |---|---|---|---|
@@ -136,3 +138,15 @@
 4. 만 14세 미만 가입 허용 여부와 법정대리인 동의 절차(법률 검토 필요, 임의로 정하지 않음). 정해지기 전에는 **학생 온라인 계정 가입을 교사·기관 초대 경유로만 연다**는 안을 기본값으로 제안.
 5. 교사 역할 승인 방식.
 6. 관리자 계정 MFA 필수화.
+
+## 11. 데스크톱 구현 메모 (Phase 2A)
+- **엔드포인트**: `electron/cloud/config.cjs`. 설치본은 코드의 고정값만 쓰며 지금은 **비어 있다**(운영 API·Auth·웹 계정 주소 미결정 → Phase 10, 2B). 그래서 설치본에서는 계정 배지가 숨겨지고 설정에 "아직 사용할 수 없습니다"가 표시된다. 개발 빌드만 `CLASSTIME_API_URL`, `CLASSTIME_SUPABASE_URL`, `CLASSTIME_SUPABASE_PUBLISHABLE_KEY`, `CLASSTIME_ACCOUNT_WEB_URL`로 바꿀 수 있다. https만(개발 빌드의 루프백 http 예외), 비밀 키(`sb_secret_`, service_role JWT)는 거부.
+- **네트워크 경로**: Main이 메모리 전용 세션 `session.fromPartition('classtime-cloud-api')`의 `fetch`로 요청한다. 렌더러가 쓰는 기본 세션의 차단(`configureOffline`)과 CSP는 그대로다. 리디렉션은 따라가지 않는다(토큰이 다른 호스트로 가지 않게).
+- **API 클라이언트**: 상대 경로 `/v1/…`만, `X-Request-Id`(재시도에도 같은 값), `ClassTime-Client: student|editor/<버전> (<플랫폼>)`, 응답 헤더까지 10초·전체 30초(업로드 120초), 네트워크 오류·429·502·503·504만 1·2·4초(+지터) 최대 3회 재시도(POST·PATCH는 `Idempotency-Key`가 있을 때만, `Retry-After` 존중·30초 초과면 바로 반환). 401 `token_expired`/`unauthorized`는 갱신 1회 후 재시도, `session_revoked`는 즉시 로컬 로그아웃.
+- **Auth 호출 타임아웃** 15초. 만료 시각은 `expires_in`(PC 시계와 무관) → `expires_at` → access token의 `exp` 순으로 정하며 고정 수명을 가정하지 않는다. 셋 다 없으면 응답을 거부한다.
+- **로컬 오류 코드**(서버 계약에 없음): `network_unavailable`, `network_timeout`, `not_configured`, `invalid_response`, `session_expired`, `busy`, `auth_failed`, `account_unavailable`. 렌더러는 `{ code, message }`만 받는다.
+- **세션 파일** `cloud-session.json`: `{ format, version, userId, savedAt, secret }`. `secret`은 `safeStorage`로 암호화한 `{ refreshToken, email }`. 복호화 실패(다른 PC·Windows 계정, 손상) 시 파일을 지우고 로그인 화면으로.
+- **시작 시**: 파일만 읽고(네트워크 없음), 창이 뜬 뒤 백그라운드에서 갱신·`/v1/me`를 확인한다. 오프라인이면 로그인 상태를 유지하고 "서버 확인 대기"를 표시한다.
+- **웹 계정 페이지 경로**(Phase 2B와 맞출 것): 웹 루트 기준 `account/signup`, `account/recover`, `account`. 이 세 경로 외에는 열지 않는다.
+- **`cloud:status`**: `GET /v1/client-compat`(공개)로 연결·점검·최소 버전을 확인하고, 동기화 대기열(Phase 4C) 전까지 `queue: { available: false, pending: 0 }`을 돌려준다. 앱 시작 때는 호출하지 않고 계정 화면에서 요청할 때만(10초에 한 번) 호출한다.
+- **테스트**: `tests/cloud-api-client.test.cjs`, `tests/cloud-auth.test.cjs`, `tests/cloud-ipc.test.cjs`, `tests/cloud-account-ui.test.cjs`(가짜 서버 `tests/helpers/cloud-fake-server.cjs`). 실제 Supabase·Worker로는 검증하지 않았다.

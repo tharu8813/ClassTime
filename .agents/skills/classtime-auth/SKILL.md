@@ -1,6 +1,6 @@
 ---
 name: classtime-auth
-description: ClassTime 인증·계정 작업 안내. 현재 구현된 파일 단위 로컬 인증(학생 .classtime 비밀번호·잠금·교사 복구, 교사 워크스페이스 비밀번호, 빌드 고정 역할)과, Supabase에 구축만 된 온라인 계정 구조(auth.users 가입 트리거, public.profiles, public.user_roles 학생·교사·관리자, 세션 생존 확인 함수)와 앱 연동 전인 회원가입·로그인·세션/토큰·이메일 인증·비밀번호 재설정의 규칙을 다룬다. 로그인, 계정, 프로필, 토큰, 역할, 비밀번호 관련 코드를 만들거나 고칠 때 사용한다. Use for ClassTime login, signup, sessions, JWT, roles, password reset.
+description: ClassTime 인증·계정 작업 안내. 현재 구현된 파일 단위 로컬 인증(학생 .classtime 비밀번호·잠금·교사 복구, 교사 워크스페이스 비밀번호, 빌드 고정 역할)과, Supabase에 구축만 된 온라인 계정 구조(auth.users 가입 트리거, public.profiles, public.user_roles 학생·교사·관리자, 세션 생존 확인 함수), 데스크톱 Main 프로세스에 구현된 온라인 계정 기반(electron/cloud: 로그인·토큰 갱신·safeStorage 세션·cloud:* IPC, 설치본 엔드포인트 미설정)과 회원가입·이메일 인증·비밀번호 재설정의 규칙을 다룬다. 로그인, 계정, 프로필, 토큰, 역할, 비밀번호 관련 코드를 만들거나 고칠 때 사용한다. Use for ClassTime login, signup, sessions, JWT, roles, password reset.
 metadata:
   owner: classtime
   surveyed: "2026-12-08"
@@ -21,13 +21,14 @@ metadata:
 상태 표기: **[구현]** 데스크톱에서 동작 · **[DB만]** Supabase에 구축됨, 프로그램 연동 없음 · **[미구현]**
 
 - **설계 확정(STEP 10):** 앱 로그인은 Main이 Supabase Auth REST 호출, refresh token만 `safeStorage` 저장, 메일 링크는 웹 페이지의 `token_hash` 확인, Worker는 JWKS 검증 + 세션 생존 확인. 기준: [docs/backend/AUTH_ARCHITECTURE.md](../../../docs/backend/AUTH_ARCHITECTURE.md), ADR-0004.
+- **[구현] 데스크톱 온라인 계정 기반(Phase 2A):** `electron/cloud/`(Main 전용) — Supabase Auth REST 비밀번호 로그인·refresh 회전·동시 갱신 1회·로그아웃(local/global), refresh token만 `safeStorage`로 `cloud-session.json`에 암호화 저장(불가하면 저장 안 함), access token 만료는 서버 응답(`expires_in`→`expires_at`→JWT `exp`) 기준, IPC `cloud:auth-state`·`cloud:auth-sign-in`·`cloud:auth-sign-out`·`cloud:auth-open-web`·`cloud:status`, 공통 계정 UI `src/shared/cloud-account.mjs`(앱 설정 › ClassTime 계정, 제목 표시줄 배지). **설치본 엔드포인트는 비어 있어 아직 사용 불가**(운영 주소 미결정), 개발 빌드만 `CLASSTIME_API_URL`·`CLASSTIME_SUPABASE_URL`·`CLASSTIME_SUPABASE_PUBLISHABLE_KEY`·`CLASSTIME_ACCOUNT_WEB_URL`로 지정. 검증은 가짜 서버(`tests/cloud-*.test.cjs`)로만 했다.
 - **[구현] 로컬:** 파일 단위 인증. [references/local-auth.md](references/local-auth.md). 현재 앱의 "역할"은 계정이 아니라 빌드(Student/Editor) 속성이다.
 - **[DB만] Supabase 계정 구조:**
   - `public.profiles`(`id` = `auth.users.id`, `display_name`, `avatar_url`, `locale`)와 `public.user_roles`(`role` ∈ student·teacher·admin, 한 사용자 여러 역할).
   - 가입 시 `private.handle_new_user()` 트리거가 프로필과 **student 역할**을 자동 생성. teacher·admin은 서버가 부여한다.
   - 클라이언트(`authenticated`)는 자기 프로필·역할 **읽기만**. 정책이 `private.current_session_is_live()`로 로그아웃·차단된 세션을 거부한다. `profiles_update_own` 정책은 있지만 UPDATE 권한이 없어 지금은 프로필 수정 불가.
   - 서버용 `public.verify_live_session(user, session)`이 있다.
-- **[미구현]:** 앱의 회원가입·로그인 화면과 토큰 보관, Worker 토큰 검증, 역할 부여 API(교사 승격), 이메일 인증·비밀번호 재설정 메일, 미성년자 동의 절차. Auth 제공자·메일 설정은 MCP로 읽을 수 없어 **미확인**.
+- **[미구현]:** 앱 안 회원가입 폼(웹 페이지로 연결만, Phase 2B), 실제 서버와의 연동 확인(Worker 미배포), 권한 요약(`/v1/me/entitlements`, Phase 3), 역할 부여 API(교사 승격), 이메일 인증·비밀번호 재설정 메일, 미성년자 동의 절차. Auth 제공자·메일 설정은 MCP로 읽을 수 없어 **미확인**.
 - 근거: `docs/backend/DATABASE_SCHEMA.md` 3.1, `docs/backend/DATABASE_SECURITY.md` 2장.
 - **[구현·미배포] 계정 API(Phase 3):** `PATCH /v1/me/profile`(If-Match), `GET /v1/me/sessions`(`api.list_my_sessions`, 원격 미적용), `POST /v1/me/sessions:revoke-all`(`logout?scope=global`; 세션 ID 단위 폐기는 Supabase에 없음), 세션 생존 검사 연결. 교사 역할 신청은 정책 미정으로 비활성(항상 403 `teacher_role_request_disabled`). 앱 로그인 UI는 Phase 2A 범위로 미구현.
 
@@ -35,7 +36,8 @@ metadata:
 
 - 로컬: `core/classtime-file.cjs`, `core/student-files.cjs`, `src/shared/student-auth.mjs`, `electron/learning-ipc.cjs`, `core/workspace-password.cjs`, `electron/role.cjs`
 - [DB만]: Supabase Auth(`auth.users`, `auth.sessions`), `public.profiles`, `public.user_roles`, `private.current_session_is_live()`, `public.verify_live_session()`
-- [미구현]: Worker(`classtime-backend`, 토큰 검증·역할 부여), Resend(인증·재설정 메일, `classtime-email`)
+- [구현] 데스크톱: `electron/cloud/{config,api-client,auth,session-store,status,ipc,errors}.cjs`, `src/shared/cloud-account.mjs`
+- [미구현]: 역할 부여 API(`classtime-backend`), Resend(인증·재설정 메일, `classtime-email`)
 
 ## 작업 절차
 

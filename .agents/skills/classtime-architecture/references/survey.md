@@ -14,7 +14,7 @@
 | 로컬 인증 (학생 파일 비밀번호, 교사 워크스페이스 비밀번호) | **[구현]** | `core/classtime-file.cjs`, `core/workspace-password.cjs` |
 | 실행·채점·성적 (로컬) | **[구현]** | `core/runtime/`, `core/gradebook.cjs`, `core/learning.cjs` |
 | 학생용 수업 배포 (`workspace:publish`) | **[구현] — 파일 내보내기** | 온라인 게시가 아니다. `.classtime` 파일을 저장한다 |
-| 온라인 계정·역할 (Supabase Auth, `public.profiles`, `public.user_roles`) | **[DB만]** | 가입 트리거가 프로필·student 역할 생성. 앱 로그인 코드 없음 |
+| 온라인 계정·역할 (Supabase Auth, `public.profiles`, `public.user_roles`) | **[DB만]** + 데스크톱 기반 [구현] | 가입 트리거가 프로필·student 역할 생성. 앱 로그인은 `electron/cloud/`(Phase 2A)에 있으나 설치본 엔드포인트 미설정으로 비활성 |
 | 요금제·기능 카탈로그 | **[DB만] — 값 시드됨** | `public.plans` 3, `public.features` 101, `public.addons` 17 |
 | 구독·라이선스·결제·프로모션 | **[DB만]** | 표·가드·RPC 있음. 결제 대행사·결제 API 없음, `payment_checkout` 플래그 꺼짐 |
 | 교육기관·학급·구성원·초대 | **[DB만]** | `public.organizations` 등 8개 표. 초대 발송·수락 API 없음 |

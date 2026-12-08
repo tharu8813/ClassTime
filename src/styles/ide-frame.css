@@ -69,6 +69,16 @@
 .ide-title-actions { display: flex; gap: 4px; flex: none; -webkit-app-region: no-drag; }
 .ide-title-actions .ide-icon-button { width: 28px; height: 27px; }
 .app-update-button[hidden] { display: none; }
+/* ClassTime 계정 badge (src/shared/cloud-account.mjs): name or 로그인 + connection dot. */
+.cloud-account-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 180px; min-width: 0; }
+.cloud-account-chip[hidden] { display: none; }
+.cloud-account-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cloud-status-dot { flex: none; width: 7px; height: 7px; border-radius: var(--radius-pill); background: var(--text-dim); }
+.cloud-status-dot[data-connectivity='online'] { background: var(--ok); }
+.cloud-status-dot:is([data-connectivity='offline'], [data-connectivity='maintenance'], [data-connectivity='upgrade_required']) { background: var(--warn); }
+.cloud-sign-in { display: grid; gap: 10px; max-width: 420px; }
+.cloud-sign-in .field { display: grid; gap: 4px; }
+.cloud-account-feedback[hidden], .cloud-signed-out [hidden] { display: none; }
 .app-update[hidden], .app-update :is(.app-update-progress, .app-update-progress-text, .app-update-cancel, .app-update-retry)[hidden] { display: none; }
 .app-update { display: flex; align-items: center; min-width: 0; }
 .app-update-shell { display: flex; align-items: center; gap: 6px; min-width: 0; }

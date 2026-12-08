@@ -23,7 +23,7 @@ metadata:
 상태 표기: **[구현]** 데스크톱에서 동작 · **[DB만]** Supabase에 구축됨, 프로그램 연동 없음 · **[미구현]**
 
 - **설계 확정(STEP 10):** 신뢰 경계 표, API별 최소 DB 권한 등급(U/S/R/A), 권한 상승 방지 점검표, 미성년자 보호·법률 미확정 항목: [docs/backend/BACKEND_ARCHITECTURE.md](../../../docs/backend/BACKEND_ARCHITECTURE.md) 3장, [DATABASE_ACCESS.md](../../../docs/backend/DATABASE_ACCESS.md), [TEST_STRATEGY.md](../../../docs/backend/TEST_STRATEGY.md) 4장.
-- **[구현] 데스크톱:** 학생 파일 암호화·서명, 빌드 고정 역할과 교사 IPC 차단, 설치본 변조 방지, 렌더러 네트워크 차단, 실행 샌드박스, AI 요청 비밀값 제거·학생 AI 제한. 근거: [references/data-classification.md](references/data-classification.md)
+- **[구현] 데스크톱:** 학생 파일 암호화·서명, 빌드 고정 역할과 교사 IPC 차단, 설치본 변조 방지, 렌더러 네트워크 차단(온라인 계정 요청은 Main의 별도 세션 `classtime-cloud-api`로만, 토큰은 렌더러에 전달 안 함), `cloud:*` IPC는 Student/Editor 최상위 창만(미리보기·AI 튜터 창 거부, 교사 전용 `cloud:workspace-`·`cloud:publish-`는 교사 경계), 실행 샌드박스, AI 요청 비밀값 제거·학생 AI 제한. 근거: [references/data-classification.md](references/data-classification.md)
 - **[DB만] Supabase:** `public` 표 78개 전부 RLS. 정책 9개(카탈로그 공개 읽기 6, 자기 `public.profiles`·`public.user_roles` 3 — `private.current_session_is_live()`로 끊긴 세션 거부). 그 밖의 표는 클라이언트 0행이고 `service_role`만 쓴다. 감사·성적·제출 같은 기록 표는 UPDATE·DELETE 권한이 없다. 결제 수단·웹훅·초대·입장 코드·쿠폰은 참조·다이제스트만 저장. 상세 `docs/backend/DATABASE_SECURITY.md`.
 - 진단(2026-12-08): 보안 INFO `rls_enabled_no_policy` 70건(서버 전용 설계라 의도됨), 그 외 보안 경고 없음. 관찰: `profiles_update_own` 정책은 있으나 UPDATE 권한이 없음, 뷰 하나에 불필요한 TRUNCATE 권한.
 - **[미구현]:** Worker의 JWT·세션 검증과 권한 검사(DB 가드가 사용자 ID를 다시 검사하지만 ID를 넣는 쪽은 Worker), 서버 secret 키 보관, 개인정보 처리 방침·미성년자 동의 절차(`public.privacy_requests`는 워크플로 기록만), Auth 보안 설정 확인(MCP로 읽을 수 없음).
@@ -64,7 +64,7 @@ metadata:
 
 ## 검증 절차
 
-- 데스크톱: `node --test tests/cli-ipc-security.test.cjs tests/package-role-security.test.cjs tests/packaged-guards.test.cjs tests/file-security.test.cjs tests/anti-cheat.test.cjs tests/official-security.test.cjs tests/process-environment-security.test.cjs tests/windows-sandbox.test.cjs`
+- 데스크톱: `node --test tests/cloud-ipc.test.cjs tests/cloud-auth.test.cjs tests/cli-ipc-security.test.cjs tests/package-role-security.test.cjs tests/packaged-guards.test.cjs tests/file-security.test.cjs tests/anti-cheat.test.cjs tests/official-security.test.cjs tests/process-environment-security.test.cjs tests/windows-sandbox.test.cjs`
 - 비밀값 스캔: `node scripts/agent-env.cjs check`(MCP 설정), `node scripts/classtime-skills.cjs validate`(Skill 파일), `git diff`로 키 패턴 확인
 - Supabase 권한 변화: `node scripts/classtime-skills.cjs remote --input <지문>`의 `clientGrants`·정책 차이, `get_advisors`(security)
 - 백엔드(구현 후): RLS 교차 사용자 테스트, 로그아웃 세션 토큰 거부, 인증 없는 요청 401
