@@ -1,0 +1,127 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
+import { z } from 'zod';
+import * as contract from '../../../../packages/api-contract/src/index.ts';
+import { createApp } from '../../src/app.ts';
+
+/**
+ * Contract tests (ADR-0003, docs/backend/TEST_STRATEGY.md 1): the registered Hono routes, the
+ * `x-status` markers and the shared Zod schemas must agree with docs/backend/openapi.yaml.
+ */
+
+type Json = Record<string, unknown>;
+const specPath = fileURLToPath(new URL('../../../../docs/backend/openapi.yaml', import.meta.url).href);
+const spec = parse(readFileSync(specPath, 'utf8')) as Json;
+const paths = spec['paths'] as Record<string, Record<string, Json>>;
+const schemas = (spec['components'] as Json)['schemas'] as Record<string, Json>;
+const METHODS = ['get', 'post', 'put', 'patch', 'delete'] as const;
+
+interface Operation {
+  key: string;
+  op: Json;
+}
+
+const operations: Operation[] = Object.entries(paths).flatMap(([path, item]) =>
+  METHODS.filter((m) => item[m]).map((m) => ({ key: `${m.toUpperCase()} ${path}`, op: item[m] as Json })),
+);
+
+/** Hono `/v1/x/:id` → OpenAPI `/v1/x/{id}`. */
+const toOpenApiPath = (path: string) => path.replace(/:([A-Za-z0-9_]+)/g, '{$1}');
+
+function registeredRoutes(): string[] {
+  const app = createApp();
+  const keys = new Set<string>();
+  for (const route of app.routes) {
+    if (route.method === 'ALL') continue; // middleware
+    keys.add(`${route.method} ${toOpenApiPath(route.path)}`);
+  }
+  return [...keys].sort();
+}
+
+function resolve(node: unknown): Json {
+  let current = node as Json;
+  while (current && typeof current['$ref'] === 'string') {
+    const name = (current['$ref'] as string).replace('#/components/schemas/', '');
+    current = schemas[name] as Json;
+  }
+  return current;
+}
+
+describe('routes ↔ openapi.yaml', () => {
+  it('every operation has x-status and x-phase', () => {
+    for (const { key, op } of operations) {
+      expect(['planned', 'implemented', 'deprecated'], key).toContain(op['x-status']);
+      expect(op['x-phase'], key).toBeDefined();
+    }
+  });
+
+  it('operationIds are unique', () => {
+    const ids = operations.map(({ op }) => op['operationId']);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('the implemented operations are exactly the registered routes', () => {
+    const implemented = operations.filter(({ op }) => op['x-status'] === 'implemented').map(({ key }) => key).sort();
+    expect(registeredRoutes()).toEqual(implemented);
+  });
+
+  it('Phase 1 implements health, version, client-compat and me', () => {
+    expect(registeredRoutes()).toEqual(['GET /v1/client-compat', 'GET /v1/health', 'GET /v1/me', 'GET /v1/version']);
+  });
+
+  it('every non-public implemented operation documents 401', () => {
+    for (const { key, op } of operations) {
+      if (op['x-status'] !== 'implemented') continue;
+      const isPublic = Array.isArray(op['security']) && (op['security'] as unknown[]).length === 0;
+      if (!isPublic) expect(Object.keys(op['responses'] as Json), key).toContain('401');
+    }
+  });
+});
+
+describe('packages/api-contract ↔ components.schemas', () => {
+  it('ErrorCode enum matches', () => {
+    expect([...contract.ERROR_CODES]).toEqual(schemas['ErrorCode']?.['enum']);
+  });
+
+  it('every error code has a status and a Korean message', () => {
+    for (const code of contract.ERROR_CODES) {
+      expect(contract.ERROR_HTTP_STATUS[code]).toBeGreaterThanOrEqual(400);
+      expect(contract.ERROR_MESSAGES_KO[code]).toMatch(/[가-힣]/);
+    }
+  });
+
+  const compared: [string, z.ZodType][] = [
+    ['ErrorResponse', contract.ErrorResponse],
+    ['PageInfo', contract.PageInfo],
+    ['Health', contract.Health],
+    ['ApiVersion', contract.ApiVersion],
+    ['ClientCompat', contract.ClientCompat],
+    ['Me', contract.Me],
+  ];
+
+  it.each(compared)('%s has the same properties and required fields', (name, schema) => {
+    const yaml = resolve(schemas[name]);
+    const zodJson = z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any' }) as Json;
+    const shape = (node: Json): { props: string[]; required: string[] } => ({
+      props: Object.keys((node['properties'] as Json | undefined) ?? {}).sort(),
+      required: [...((node['required'] as string[] | undefined) ?? [])].sort(),
+    });
+    expect(shape(zodJson), name).toEqual(shape(yaml));
+    // One level down for nested objects (ErrorResponse.error).
+    for (const prop of Object.keys((yaml['properties'] as Json | undefined) ?? {})) {
+      const yamlProp = resolve((yaml['properties'] as Json)[prop]);
+      if (yamlProp?.['type'] !== 'object' || !yamlProp['properties']) continue;
+      expect(shape((zodJson['properties'] as Json)[prop] as Json), `${name}.${prop}`).toEqual(shape(yamlProp));
+    }
+  });
+
+  it('Me.roles and Health.status enums match', () => {
+    const me = schemas['Me'] as Json;
+    const roles = ((me['properties'] as Json)['roles'] as Json)['items'] as Json;
+    expect([...contract.GLOBAL_ROLES]).toEqual(roles['enum']);
+    const health = schemas['Health'] as Json;
+    expect(contract.Health.shape.status.options).toEqual(((health['properties'] as Json)['status'] as Json)['enum']);
+  });
+});

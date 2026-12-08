@@ -25,7 +25,8 @@ metadata:
 - **[구현] Skills·DB 문서 검사:** `tests/classtime-skills.test.cjs`가 Skills 구조, 저장소 drift, `docs/backend` 문서·스냅샷 일관성, 원격 지문 비교 로직을 오프라인으로 검사한다.
 - **[구현] DB 재구축 회귀:** `supabase/tests/`의 SQL 4개(`schema_contract.sql`, 결제·기관·학습 권한 회귀)를 CI `cloud-database-replay.yml`이 새 로컬 스택(`supabase@2.79.0`, Docker)에 마이그레이션을 다시 적용한 뒤 실행한다. pgTAP는 쓰지 않는다.
 - **[구현] 백엔드 도구 검사:** `tests/backend-env.test.cjs`가 CLI 버전 고정, 마이그레이션 원본 MD5, 출력 비밀값 가림, 점검 스크립트에 원격 변경 명령이 없음을 오프라인으로 검사한다. 로컬 점검은 `npm.cmd run backend:check`.
-- **[미구현]:** Worker API 테스트, Supabase RLS·트리거 테스트, 이메일 테스트.
+- **[구현]** Worker API 테스트(Phase 1): `npm.cmd test --prefix workers/api` = Redocly lint + Vitest `workers`(workerd, `@cloudflare/vitest-plugin`) + `contract`(라우트·`x-status`·Zod ↔ `openapi.yaml`). CI `worker-api.yml`. 데스크톱 `npm test`와 분리.
+- **[미구현]:** Supabase RLS·트리거 테스트(Worker 연동), 이메일 테스트.
 
 ## 관련 시스템
 

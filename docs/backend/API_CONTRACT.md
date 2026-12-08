@@ -1,7 +1,7 @@
 # ClassTime 2.0 API 계약
 
-> 상태: **설계 확정, 모든 경로 `planned`** (2026-12-08) · 기계 판독 계약: [openapi.yaml](openapi.yaml) · 결정 근거 [ADR-0003](adr/0003-api-contract-first.md)
-> 구현된 API는 아직 **하나도 없다**. 경로를 구현하면 `openapi.yaml`의 `x-status`를 `implemented`로 바꾸고 이 문서 표의 상태 열도 바꾼다.
+> 상태: **설계 확정** (2026-12-08) · 기계 판독 계약: [openapi.yaml](openapi.yaml) · 결정 근거 [ADR-0003](adr/0003-api-contract-first.md)
+> **구현(Phase 1, `workers/api`, 배포 전):** GET `/v1/health`, `/v1/version`, `/v1/client-compat`, `/v1/me`. 나머지는 모두 `planned`. 경로를 구현하면 `openapi.yaml`의 `x-status`를 `implemented`로 바꾸고 이 문서 표의 상태 열도 바꾼다.
 > 표·함수 이름은 원격 DB(마이그레이션 `20261207163617`)에서 확인한 것만 쓴다. `api.*` 함수는 계획([DATABASE_ACCESS.md](DATABASE_ACCESS.md) 6장).
 
 ## 1. 공통 규격
@@ -120,7 +120,7 @@ DB 가드 예외 → 오류 코드 매핑은 `workers/api/src/errors.ts`에 표�
 
 ## 2. API 목록
 
-열 설명 — **역할**: `public`(비로그인), `user`(로그인 아무나), `student`, `teacher`, `org-admin`(기관 owner/admin), `admin`(서비스 관리자). **DB**: 등급([DATABASE_ACCESS.md](DATABASE_ACCESS.md) 2장) + 표·함수. **클라이언트**: S=Student, E=Editor, W=웹 계정 페이지, A=관리자 웹, C=Cron. **P**: 구현 Phase([로드맵](../roadmaps/CLASSTIME_2_DEVELOPMENT.md)). 모든 경로 상태 `planned`.
+열 설명 — **역할**: `public`(비로그인), `user`(로그인 아무나), `student`, `teacher`, `org-admin`(기관 owner/admin), `admin`(서비스 관리자). **DB**: 등급([DATABASE_ACCESS.md](DATABASE_ACCESS.md) 2장) + 표·함수. **클라이언트**: S=Student, E=Editor, W=웹 계정 페이지, A=관리자 웹, C=Cron. **P**: 구현 Phase([로드맵](../roadmaps/CLASSTIME_2_DEVELOPMENT.md)). Phase 1 경로 4개(2.1 표 3개, 2.2 표 `/v1/me`)만 `implemented`, 나머지는 `planned`.
 요청·응답 스키마 이름은 `openapi.yaml`의 `components.schemas`.
 
 ### 2.1 시스템 공통

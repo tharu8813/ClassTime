@@ -7,7 +7,7 @@
 
 | 계층 | 도구 | 위치 | 실행 | 원격 접근 |
 |---|---|---|---|---|
-| Worker 단위 | Vitest + `@cloudflare/vitest-pool-workers` | `workers/api/test/unit/` | `npm test --prefix workers/api` | 없음 |
+| Worker 단위 | Vitest + `@cloudflare/vitest-plugin`(구 `@cloudflare/vitest-pool-workers`, 2026-12-07 호환일 지원 때문에 새 이름 사용) | `workers/api/test/unit/` | `npm test --prefix workers/api` | 없음 |
 | API 계약 | Vitest: 등록 라우트 ↔ `docs/backend/openapi.yaml`(경로·메서드·`x-status`), 응답을 스키마로 검증 | `workers/api/test/contract/` | 같음 | 없음 |
 | OpenAPI 정적 검사 | Redocly CLI lint + 구조 검사(`$ref` 해석, operationId 유일, `x-status`·`x-phase` 존재, 경로 매개변수 선언) — Phase 1에서 `workers/api`의 개발 의존성으로 추가(루트 `package.json`은 건드리지 않음) | `workers/api/test/contract/` | `npm test --prefix workers/api` | 없음 |
 | Supabase Mock | PostgREST 응답 Mock(`fetchMock`/주입한 저장소 인터페이스) | `workers/api/test/unit/` | 같음 | 없음 |

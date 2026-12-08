@@ -7,7 +7,7 @@
 | compatibility_date | `2026-12-07`, flags 없음 |
 | 핸들러 | `fetch` |
 | 코드 | 대시보드 Hello World 템플릿. 모든 요청에 `Hello World!` |
-| 저장소 소스 | **없음** (`wrangler.*`, Worker 코드 모두 없음) |
+| 저장소 소스 | `workers/api/`(Phase 1, **미배포**). 원격 코드는 아직 위 템플릿 |
 | `workers.dev` | 켜짐, Preview URL 꺼짐 |
 | Observability | 로그 켜짐·보관, traces 꺼짐, `redact_query_string: false` |
 
@@ -19,6 +19,17 @@
 | `RESEND_API_KEY` | secret_text | – | `classtime-email` |
 | `SUPABASE_URL` | plain_text | – | 공개 값 |
 | `SUPABASE_PUBLISHABLE_KEY` | plain_text | – | 공개 키. RLS가 유일한 보호 수단 |
+
+### 저장소 `workers/api/wrangler.jsonc` (배포 전, 2026-12-08)
+
+| 항목 | 원격과 비교 |
+|---|---|
+| 이름 `classtime-api-dev`, `compatibility_date` `2026-12-07` | 같음 |
+| `CLASSTIME_STORAGE` → `classtime-dev`, `SUPABASE_URL`(vars) | 같음 |
+| `RESEND_API_KEY`, `SUPABASE_PUBLISHABLE_KEY` | `secrets.required`에 이름만. 원격에서 `SUPABASE_PUBLISHABLE_KEY`는 plain_text이며 `keep_vars: true`라 배포 시 대시보드 값이 유지된다(값을 저장소에 넣지 않음). 첫 배포 때 이 동작을 다시 확인할 것 |
+| `RATE_LIMIT_PUBLIC`(60/60 s, ns 1001), `RATE_LIMIT_USER`(120/60 s, ns 1002) | **새 바인딩**(원격에 없음). 배포하면 추가된다 |
+| vars `API_VERSION`, `BUILD_COMMIT`, `MIN_CLIENT_VERSION`, `RECOMMENDED_CLIENT_VERSION`, `MAINTENANCE_MODE` | **새 공개 값**. 배포하면 추가된다 |
+| `observability.enabled`, `minify`, `upload_source_maps` | 로그는 원격과 같이 켬. `redact_query_string`은 대시보드 설정이라 그대로 |
 
 `SUPABASE_SECRET_KEY`/`service_role` 바인딩은 **없다.** 서버 권한이 필요한 기능을 만들 때는 secret으로 추가하고 이 표를 고친다.
 

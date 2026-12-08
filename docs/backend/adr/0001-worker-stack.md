@@ -12,7 +12,7 @@
 | 언어 | TypeScript (strict) | API 계약 타입을 Worker 전반에 강제. wrangler가 esbuild로 번들하므로 별도 빌드 도구 불필요 |
 | 라우터 | Hono 4.x | Workers 1급 지원, 작은 번들(콜드 스타트·CPU에 유리), 미들웨어(요청 ID·오류) 구조 |
 | 검증 | Zod 4.x | 요청·응답 스키마 하나로 검증과 타입. `packages/api-contract`에서 공유 |
-| 테스트 | Vitest + `@cloudflare/vitest-pool-workers` | workerd 안에서 실행(R2 로컬 에뮬레이션 포함). 데스크톱 `node:test`와 분리 |
+| 테스트 | Vitest + `@cloudflare/vitest-plugin`(구 `@cloudflare/vitest-pool-workers`. 구 패키지 0.23.0은 workerd 최대 호환일이 2026-08-22라 Phase 1에서 새 이름으로 교체) | workerd 안에서 실행(R2 로컬 에뮬레이션 포함). 데스크톱 `node:test`와 분리 |
 | Supabase 호출 | `@supabase/supabase-js`(PostgREST·RPC) | 공식 SDK. 세션 저장을 끈 서버 모드(`persistSession: false`)로 요청마다 생성 |
 | JWT 검증 | `jose`(JWKS, WebCrypto) | 비대칭 서명 키 검증, 키 캐시 |
 

@@ -1,0 +1,52 @@
+name: Worker API
+# ClassTime Worker API (workers/api) and its shared contract (packages/api-contract).
+# Local-only checks: no Cloudflare, Supabase or Resend credentials are available or needed here.
+# Deploying is a separate, user-approved step (docs/backend/TEST_STRATEGY.md 3).
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'workers/**'
+      - 'packages/**'
+      - 'docs/backend/openapi.yaml'
+      - '.github/workflows/worker-api.yml'
+  pull_request:
+    paths:
+      - 'workers/**'
+      - 'packages/**'
+      - 'docs/backend/openapi.yaml'
+      - '.github/workflows/worker-api.yml'
+permissions:
+  contents: read
+env:
+  WRANGLER_SEND_METRICS: 'false'
+jobs:
+  worker-api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: workers/api/package-lock.json
+      - name: Block committed local secrets
+        run: |
+          found="$(git ls-files | grep -E '(^|/)\.dev\.vars($|\.)|\.pem$' | grep -v '\.dev\.vars\.example$' || true)"
+          if [ -n "$found" ]; then echo "::error::Secret files must not be committed:"; echo "$found"; exit 1; fi
+      - run: npm ci --prefix workers/api
+      - name: Type check
+        run: npm run typecheck --prefix workers/api
+      - name: OpenAPI lint, unit and contract tests
+        run: npm test --prefix workers/api
+      - name: Bundle size (dry run, no deploy)
+        working-directory: workers/api
+        run: |
+          npx wrangler deploy --dry-run --outdir dist | tee bundle.log
+          size="$(grep 'Total Upload' bundle.log || true)"
+          echo "### Worker bundle" >> "$GITHUB_STEP_SUMMARY"
+          echo "${size:-not reported}" >> "$GITHUB_STEP_SUMMARY"
+      - name: Dependency audit (runtime dependencies, report only)
+        continue-on-error: true
+        run: npm audit --omit=dev --prefix workers/api

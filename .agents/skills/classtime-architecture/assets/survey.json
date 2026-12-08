@@ -43,8 +43,8 @@
       "20261207162011_classtime_bounded_attempt_and_storage_quota_queries.sql",
       "20261207163617_classtime_unresolved_payment_checkout_serialization.sql"
     ],
-    "wranglerConfig": false,
-    "workerSource": false,
+    "wranglerConfig": true,
+    "workerSource": true,
     "emailTemplates": false
   },
   "local": {

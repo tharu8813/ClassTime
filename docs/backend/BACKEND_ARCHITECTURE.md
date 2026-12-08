@@ -1,6 +1,6 @@
 # ClassTime 2.0 백엔드 아키텍처
 
-> 상태: **확정된 설계(2026-12-08)** · 구현: **없음**(Phase 1부터 시작) · 기준 커밋 `9e55613`(PR #93 병합 후 `main`)
+> 상태: **확정된 설계(2026-12-08)** · 구현: **Phase 1 Worker 기반**(`workers/api`, 배포 전 — 이슈 #96) · 기준 커밋 `9e55613`(PR #93 병합 후 `main`)
 > 이 문서는 설계 묶음의 입구다. 세부는 아래 문서와 ADR이 기준이며, 서로 다르면 ADR → 이 문서 → 세부 문서 순으로 따르고 어긋난 쪽을 고친다.
 
 | 문서 | 내용 |
@@ -35,7 +35,7 @@ DB 구조 자체는 기존 문서가 기준이다: [DATABASE_SCHEMA.md](DATABASE
 | Worker `classtime-api-dev` | [인프라만] | 대시보드 Hello World, 바인딩 `CLASSTIME_STORAGE`·`RESEND_API_KEY`·`SUPABASE_URL`·`SUPABASE_PUBLISHABLE_KEY`, `workers.dev` 켜짐, 로그 `redact_query_string: false` |
 | R2 `classtime-dev` | [인프라만] | 객체 0, CORS 없음, 수명 주기 = 기본 "미완료 멀티파트 7일 후 중단" 1개 |
 | Resend | [인프라만] | 도메인 0, 웹훅 0 |
-| Worker 소스, API, 앱 로그인, 온라인 게시·동기화, 메일, 결제 연동 | [미구현] | 저장소에 `workers/`·`packages/`·`wrangler.*` 없음 |
+| Worker 소스, API, 앱 로그인, 온라인 게시·동기화, 메일, 결제 연동 | [미구현] | 조사 시점(2026-12-08) 저장소에 `workers/`·`packages/`·`wrangler.*` 없음. 이후 Phase 1이 `workers/api`(경로 4개, 배포 전)를 추가 |
 | CI에서 DB 재구축 회귀 | [구현] | `.github/workflows/cloud-database-replay.yml`(Supabase 로컬 스택 + `supabase/tests/*.sql`) |
 
 ## 2. 전체 구성

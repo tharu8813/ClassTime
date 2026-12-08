@@ -6,7 +6,8 @@ info:
   description: |
     Design contract for the ClassTime Worker API (docs/backend/API_CONTRACT.md is the human-readable companion).
     Every operation carries `x-status` (planned | implemented | deprecated) and `x-phase`.
-    As of 2026-12-08 NO operation is implemented. Do not call planned operations from app code.
+    Implemented (Phase 1, workers/api): GET /v1/health, GET /v1/version, GET /v1/client-compat, GET /v1/me.
+    Every other operation is planned. Do not call planned operations from app code.
     Login, logout, token refresh, sign-up and password reset use Supabase Auth directly and are not part of this API.
   license:
     name: MIT
@@ -37,14 +38,16 @@ paths:
       tags: [system]
       operationId: getHealth
       summary: Liveness and binding presence (no database call, no secrets)
+      description: Not rate limited. The ClassTime-Client header is ignored here.
       security: []
-      x-status: planned
+      x-status: implemented
       x-phase: 1
       responses:
         '200':
-          description: OK
+          description: OK (status is degraded when a binding is missing)
           headers:
             X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+            ClassTime-Api-Version: { $ref: '#/components/headers/ClassTime-Api-Version' }
           content:
             application/json:
               schema:
@@ -58,11 +61,14 @@ paths:
       operationId: getVersion
       summary: API version and build commit
       security: []
-      x-status: planned
+      x-status: implemented
       x-phase: 1
       responses:
         '200':
           description: OK
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+            ClassTime-Api-Version: { $ref: '#/components/headers/ClassTime-Api-Version' }
           content:
             application/json:
               schema:
@@ -70,19 +76,26 @@ paths:
                 required: [data]
                 properties:
                   data: { $ref: '#/components/schemas/ApiVersion' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /v1/client-compat:
     get:
       tags: [system]
       operationId: getClientCompat
       summary: Minimum and recommended desktop versions, maintenance flag
+      description: |
+        Never answers 426: a too-old client gets 200 with upgradeRequired true. A malformed ClassTime-Client
+        header is treated as absent here. Phase 1 reads Worker vars; Phase 3 reads service_feature_flags.
       security: []
-      x-status: planned
+      x-status: implemented
       x-phase: 1
       parameters:
         - $ref: '#/components/parameters/ClassTimeClient'
       responses:
         '200':
           description: OK
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+            ClassTime-Api-Version: { $ref: '#/components/headers/ClassTime-Api-Version' }
           content:
             application/json:
               schema:
@@ -90,6 +103,7 @@ paths:
                 required: [data]
                 properties:
                   data: { $ref: '#/components/schemas/ClientCompat' }
+        '429': { $ref: '#/components/responses/RateLimited' }
         '503': { $ref: '#/components/responses/Unavailable' }
   /v1/service-status:
     get:
@@ -114,13 +128,20 @@ paths:
       tags: [account]
       operationId: getMe
       summary: Current user's profile and global roles
-      x-status: planned
+      description: |
+        Reads public.profiles and public.user_roles with the caller's own access token (RLS), never with a
+        secret key. Session liveness (verify_live_session) is added in Phase 3.
+      x-status: implemented
       x-phase: 1
       x-db: "U public.profiles, public.user_roles"
+      parameters:
+        - $ref: '#/components/parameters/ClassTimeClient'
       responses:
         '200':
           description: OK
           headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+            ClassTime-Api-Version: { $ref: '#/components/headers/ClassTime-Api-Version' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -129,7 +150,14 @@ paths:
                 required: [data]
                 properties:
                   data: { $ref: '#/components/schemas/Me' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '426': { $ref: '#/components/responses/UpgradeRequired' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '502': { $ref: '#/components/responses/Unavailable' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '504': { $ref: '#/components/responses/Unavailable' }
   /v1/me/profile:
     patch:
       tags: [account]
@@ -344,7 +372,7 @@ paths:
               additionalProperties: false
               required: [token]
               properties:
-                token: { type: string, minLength: 32, maxLength: 128, description: Invitation token from the email link (sent in the body, never in a query string) }
+                token: { type: string, minLength: 32, maxLength: 128, description: 'Invitation token from the email link (sent in the body, never in a query string)' }
       responses:
         '200':
           description: Membership
@@ -916,6 +944,9 @@ components:
       schema: { type: string, example: '"12"' }
     Retry-After:
       schema: { type: integer, minimum: 1 }
+    ClassTime-Api-Version:
+      description: 'API contract version "1.<minor>" sent on every response'
+      schema: { type: string, example: '1.0' }
   parameters:
     IdempotencyKey:
       name: Idempotency-Key
@@ -1000,6 +1031,11 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
+    UpgradeRequired:
+      description: client_upgrade_required (ClassTime-Client older than the minimum version; local features keep working)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
     PayloadTooLarge:
       description: payload_too_large
       content:
@@ -1018,7 +1054,7 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
     Unavailable:
-      description: upstream_unavailable | maintenance
+      description: upstream_unavailable | upstream_timeout | maintenance
       headers:
         Retry-After: { $ref: '#/components/headers/Retry-After' }
       content:
@@ -1067,7 +1103,7 @@ components:
           required: [code, message, requestId]
           properties:
             code: { $ref: '#/components/schemas/ErrorCode' }
-            message: { type: string, description: Korean, user facing. No SQL, stack or upstream text. }
+            message: { type: string, description: 'Korean, user facing. No SQL, stack or upstream text.' }
             requestId: { type: string }
             details:
               type: array
@@ -1132,7 +1168,10 @@ components:
         roles:
           type: array
           items: { type: string, enum: [student, teacher, admin] }
-        revision: { type: integer, description: Derived from updated row state for If-Match }
+        revision:
+          type: integer
+          minimum: 0
+          description: Derived from the editable row state for If-Match (equal state, equal revision; compare for equality only)
     ProfilePatch:
       type: object
       additionalProperties: false

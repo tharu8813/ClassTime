@@ -5,7 +5,7 @@ metadata:
   owner: classtime
   surveyed: "2026-12-08"
   supabase-migration: "20261207163617"
-  status: "Worker API not implemented (empty template); Supabase schema expects it"
+  status: "Phase 1 Worker foundation in repo (workers/api: health, version, client-compat, me); not deployed — remote is still the empty template"
 ---
 
 # ClassTime 백엔드 (Cloudflare Workers)
@@ -21,7 +21,8 @@ metadata:
 상태 표기: **[구현]** 데스크톱에서 동작 · **[DB만]** Supabase에 구축됨, 프로그램 연동 없음 · **[미구현]**
 
 - **설계 확정(STEP 10):** 스택은 TypeScript·Hono·Zod·Vitest(ADR-0001), 소스 위치는 계획된 `workers/api/`·`packages/api-contract/`(ADR-0002), 계약은 [docs/backend/openapi.yaml](../../../docs/backend/openapi.yaml)과 [API_CONTRACT.md](../../../docs/backend/API_CONTRACT.md)가 기준이다(아래 `api-conventions.md`보다 우선). DB 접근 등급(U/S/R)은 [DATABASE_ACCESS.md](../../../docs/backend/DATABASE_ACCESS.md).
-- **[미구현] API.** 원격 `classtime-api-dev` Worker는 대시보드 기본 템플릿(`Hello World!`)이고, 저장소에 Worker 소스·wrangler 설정이 없다.
+- **[구현·미배포] Worker 기반(Phase 1, 이슈 #96).** 소스는 [workers/api/](../../../workers/api/README.md), 공통 계약은 [packages/api-contract/](../../../packages/api-contract/README.md). 구현 경로 4개(`GET /v1/health`, `/v1/version`, `/v1/client-compat`, `/v1/me`)와 공통 미들웨어(요청 ID, 오류 형식, 본문 64 KiB 제한, `ClassTime-Client` 426, Rate Limiting 429, JWKS 인증): [references/endpoints.md](references/endpoints.md). 로컬 `wrangler dev`와 CI(`.github/workflows/worker-api.yml`)로만 검증했다.
+- **[인프라만] 원격.** `classtime-api-dev`는 아직 대시보드 기본 템플릿(`Hello World!`)이다. 배포·secret 등록은 사용자 승인 후 `classtime-deployment` 절차로 한다.
 - **[구현] 도구:** `wrangler@4.171.1` 개발 의존성(로그인 전). STEP 7에 임시 Worker로 `wrangler dev` 로컬 실행과 `CLASSTIME_STORAGE` 로컬 R2 put/get을 확인했다(workerd 1.20261203.1). 인증·허용 명령: [../classtime-deployment/references/backend-cli.md](../classtime-deployment/references/backend-cli.md)
 - 원격 바인딩 4개(2026-12-08 MCP로 재확인, 변화 없음): [references/worker-state.md](references/worker-state.md). API 규칙만 정해 둠: [references/api-conventions.md](references/api-conventions.md)
 - **[DB만] Worker가 할 일을 기다리는 DB.** Supabase 업무 표(워크스페이스·게시·수강·제출·결제·저장소·지원)는 클라이언트 정책이 없고 `service_role`만 쓸 수 있다. 표 주석마다 "trusted backend must …"로 Worker의 책임(권한 확인, 입장 코드 생성·속도 제한, 결제 검증, 예약 게시 시작)을 적어 두었다. `docs/backend/DATABASE_SECURITY.md`
@@ -36,9 +37,9 @@ metadata:
 ## 작업 절차
 
 1. `worker-state.md`의 원격 상태를 MCP GET으로 다시 확인한다.
-2. 소스 위치를 정한다(권장: 루트 `wrangler.jsonc` 또는 `workers/api/`). 처음 만들 때는 원격 Worker 이름·바인딩과 똑같이 맞춘다.
+2. 소스는 `workers/api/`(독립 npm 프로젝트, ADR-0002)다. 새 영역은 `workers/api/src/routes/<영역>.ts`를 만들고 `workers/api/src/app.ts`에 **한 줄만** 등록한다. `workers/api/src/middleware/*`와 `wrangler.jsonc` 바인딩은 Phase 1 소유(로드맵 2.1) — 바꿀 일이 있으면 요청한다.
 3. 공식 `wrangler`, `workers-best-practices`를 읽고 그 규칙을 따른다. 로컬 실행은 `workers-development`.
-4. `api-conventions.md` 형식으로 엔드포인트를 만들고 `references/endpoints.md`에 목록을 남긴다.
+4. `openapi.yaml`이 기준이다. 경로를 구현하면 그 operation의 `x-status`를 `implemented`로 바꾸고 `references/endpoints.md` 표에 추가한다. 계약 테스트(`workers/api/test/contract/`)가 등록 라우트와 `implemented` 목록이 정확히 같은지 검사한다.
 5. Supabase 호출 방식(현재 스키마 기준):
    - 카탈로그·자기 프로필·역할 읽기 → 요청자 access token(RLS 적용).
    - 업무 표 쓰기·조회 → JWT 서명·만료 검증 후 `public.verify_live_session(sub, session_id)`로 세션 확인, 검증된 `sub`만 행의 사용자 열(`created_by`, `student_id`, `issued_by` 등)에 넣어 서버 키로 호출. DB 가드 트리거가 그 사용자 ID로 권한(`private.can_edit_workspace` 등)을 다시 검사한다.
@@ -66,8 +67,10 @@ metadata:
 
 ## 검증 절차
 
-- 단위: Worker 핸들러 테스트(`classtime-testing`의 API 테스트 규칙)
-- 로컬: `npx.cmd wrangler dev` 후 `GET /v1/health`, 인증 없는 요청 401, 잘못된 입력 400 확인
+- 전체: `npm.cmd test --prefix workers/api`(Redocly lint + Vitest `workers`·`contract` 프로젝트), `npm.cmd run typecheck --prefix workers/api`
+- 단위: `createApp(overrides)`로 JWKS·PostgREST·Rate Limit를 바꿔 끼운다(`workers/api/test/helpers/`). 원격 Supabase를 부르지 않는다(테스트 바인딩 `SUPABASE_URL=http://supabase.test`).
+- 로컬: `node workers/api/scripts/local-supabase-mock.mjs`가 로컬 JWKS·PostgREST와 서명된 테스트 토큰을 만든다. 출력 값을 `workers/api/.dev.vars`에 넣고 `npm.cmd run dev --prefix workers/api` 후 health 200, `/v1/me` 무토큰 401, 토큰 200 확인
+- 성능: `npm.cmd run measure:auth --prefix workers/api`(인증 경로), `npm.cmd run bundle --prefix workers/api`(번들 크기, 배포 안 함)
 - 바인딩: `wrangler.jsonc`와 `worker-state.md` 표 일치
 - DB 사용 전: `node scripts/classtime-skills.cjs docs`, 원격 비교는 `classtime-database`
 - 배포 전: `classtime-deployment` 점검표
@@ -79,7 +82,8 @@ metadata:
 
 ## 참조 파일
 
-- `references/worker-state.md`, `references/api-conventions.md`
+- `references/worker-state.md`, `references/endpoints.md`, `references/api-conventions.md`
+- `workers/api/README.md`, `packages/api-contract/README.md`
 - `docs/backend/DATABASE_SECURITY.md`, `docs/backend/DATABASE_FUNCTIONS.md`
 - `electron/main.cjs` (`configureOffline`), `electron/ipc-security.cjs`
 - `../classtime-architecture/assets/survey.json`
