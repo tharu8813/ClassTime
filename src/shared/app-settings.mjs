@@ -5,6 +5,7 @@ import { renderDbCheck } from './db-check.mjs';
 import { openStartupWizard } from './startup-wizard.mjs';
 import { renderAiSettings } from './ai-settings.mjs';
 import { renderUpdateSettings } from './update-settings.mjs';
+import { renderCloudAccount } from './cloud-account.mjs';
 
 let active = null;
 function formatBytes(bytes) {
@@ -17,6 +18,7 @@ function formatBytes(bytes) {
 const toggleClass = (node, name, on) => node.classList?.toggle?.(name, on);
 const SECTION_INFO = {
   general: '앱을 열었을 때 처음 보이는 화면을 고릅니다.',
+  account: '온라인 수업과 동기화에 쓰는 선택 계정입니다. 수업 파일 비밀번호와는 별개입니다.',
   appearance: '화면 색, 언어별 편집기 모양, 자동완성을 조정합니다.',
   shortcuts: '편집기에서 쓰는 단축키입니다. Ctrl+S, Shift+F5처럼 입력하세요.',
   runtime: 'Java, Python, C#, C/C++ 실행 환경을 준비하고 오프라인 실습실용 팩을 관리합니다.',
@@ -30,6 +32,7 @@ const SECTION_INFO = {
 // Search destinations only: never index credentials or dynamic provider data.
 const SEARCH_TERMS = {
   general: '일반 시작 화면 최근 수업 워크스페이스 도움말 마법사 온보딩',
+  account: 'ClassTime 계정 로그인 로그아웃 온라인 클라우드 연결 오프라인 회원가입 계정 만들기 비밀번호 재설정 이메일',
   appearance: '모양 테마 밝게 어둡게 고대비 강조색 화면 글자 크기 글꼴 폰트 font 편집기 모션 애니메이션 자동완성 줄 번호 탭 문법 색 미니맵',
   shortcuts: '단축키 키보드 충돌 기본값 ctrl f5',
   runtime: '실행 환경 런타임 설치 검사 다운로드 Java Python C# C C++ .NET GCC JDK 오프라인 팩 ctpack USB',
@@ -50,8 +53,8 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
   if (active?.isConnected) { if (focus) active.revealSettingsSection?.(focus); else active.focus(); return active; }
   const previous = document.activeElement, dialog = createDialog('app-settings-dialog settings-dialog', { label: '앱 설정' }); active = dialog;
   let cleaned = false, dirty = false, closePending = null;
-  let disposeRuntime = () => {}, disposeUpdate = () => {}, disposeAi = () => {};
-  const cleanup = () => { if (cleaned) return; cleaned = true; disposeRuntime(); disposeUpdate(); disposeAi(); if (active === dialog) active = null; removeDialog(dialog, previous); };
+  let disposeRuntime = () => {}, disposeUpdate = () => {}, disposeAi = () => {}, disposeAccount = () => {};
+  const cleanup = () => { if (cleaned) return; cleaned = true; disposeRuntime(); disposeUpdate(); disposeAi(); disposeAccount(); if (active === dialog) active = null; removeDialog(dialog, previous); };
   const close = () => { dialog.close(); cleanup(); };
   const requestClose = () => {
     if (!dirty) { close(); return true; }
@@ -147,7 +150,7 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
     const head = el('div', 'settings-section-head');
     head.append(heading);
     if (SECTION_INFO[key]) head.append(el('p', 'small-muted', SECTION_INFO[key]));
-    if (['runtime', 'database', 'ai', 'update', 'storage', 'advanced'].includes(key)) head.append(el('p', 'small-muted', '이 항목의 관리 작업과 즉시 적용되는 설정은 개인 설정 저장과 별개입니다.'));
+    if (['account', 'runtime', 'database', 'ai', 'update', 'storage', 'advanced'].includes(key)) head.append(el('p', 'small-muted', '이 항목의 관리 작업과 즉시 적용되는 설정은 개인 설정 저장과 별개입니다.'));
     group.append(head);
     content.append(group);
     const button = action(title, () => revealSection(group), 'button subtle settings-nav-button', icon);
@@ -223,6 +226,9 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
       if (await requestClose()) return openStartupWizard(role);
     }, 'button subtle compact', 'info'));
   }
+
+  // ClassTime 계정 (docs/backend/AUTH_ARCHITECTURE.md): optional online account, not in the teacher's student preview.
+  if (globalThis.classtimeSettingsScope !== 'preview') disposeAccount = renderCloudAccount(section('account', 'ClassTime 계정', 'user'), { role });
 
   // 모양과 편집기
   const appearance = section('appearance', '모양과 편집기', 'code');

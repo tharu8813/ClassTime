@@ -201,7 +201,9 @@ test('학생 앱은 수업 파일 열기 화면으로 시작하고, 처음 연 �
   assert.ok(host.find(node => node.textContent === '내 학습 공간'));
   assert.equal(document.body.find(node => node.tag === 'dialog'), undefined, '시작할 때 로그인 창을 띄우지 않음');
   assert.deepEqual(calls.slice(0, 2), ['app:info', 'student:file:launch']);
-  assert.deepEqual(calls.slice(2).sort(), ['app:info', 'student:file:legacy-list', 'student:file:recent']);
+  // The ClassTime account badge reads the main-process snapshot only (no server call, no file sign-in change).
+  assert.deepEqual(calls.slice(2).sort(), ['app:info', 'cloud:auth-state', 'cloud:status', 'student:file:legacy-list', 'student:file:recent']);
+  assert.equal(document.body.find(node => node.tag === 'dialog'), undefined, '계정 배지가 로그인 창을 띄우지 않음');
 
   const info = { path: 'C:/수업/lesson.classtime', title: '자료구조', state: 'fresh', canRemember: true };
   const cancelled = askSetup(info, window.classTime.invoke);

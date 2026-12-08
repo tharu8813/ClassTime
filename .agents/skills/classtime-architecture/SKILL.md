@@ -22,8 +22,9 @@ metadata:
 
 - **설계 확정(2026-12-08, STEP 10):** 전체 백엔드 구조·신뢰 경계·장애 동작은 [docs/backend/BACKEND_ARCHITECTURE.md](../../../docs/backend/BACKEND_ARCHITECTURE.md)와 ADR 8개가 기준이다. 개발 순서·병렬 범위는 [docs/roadmaps/CLASSTIME_2_DEVELOPMENT.md](../../../docs/roadmaps/CLASSTIME_2_DEVELOPMENT.md). 설계는 구현이 아니다(모든 API `planned`).
 - **[구현]** 오프라인 데스크톱 앱 두 개(ClassTime Student, ClassTime Editor)와 공통 엔진. 수업 배포·제출은 파일(`.classtime`, `.classresult`)로 주고받는다.
+- **[구현, 서버 미연결]** 데스크톱 온라인 계정 기반(Phase 2A): Main의 `electron/cloud/`(Auth REST 로그인·토큰 갱신·`safeStorage` 세션·API 클라이언트·`cloud:*` IPC)와 공통 계정 UI `src/shared/cloud-account.mjs`. 설치본 엔드포인트가 비어 있어 실제로는 꺼져 있고, 가짜 서버로만 검증했다. `docs/backend/AUTH_ARCHITECTURE.md` §11
 - **[DB만]** Supabase에 계정·역할, 요금제·구독·결제, 기관·학급, 워크스페이스 초안, 게시·수강, 학습·제출·채점, 저장소 등록, 지원·운영 표가 있다(마이그레이션 34개, 마지막 `20261207163617`). 쓰기는 서버(`service_role`) 전용 설계이고, 그 서버 API와 앱 연동 코드는 없다. `docs/backend/DATABASE_SCHEMA.md`
-- **[미구현]** Worker API(빈 `classtime-api-dev`), R2 업로드(빈 `classtime-dev`), 이메일 발송(Resend 도메인 없음), 결제 대행사 연동, 앱의 로그인·온라인 게시·동기화.
+- **[미구현]** Worker API(빈 `classtime-api-dev`), R2 업로드(빈 `classtime-dev`), 이메일 발송(Resend 도메인 없음), 결제 대행사 연동, 앱의 온라인 게시·동기화.
 - 상세 근거: [references/survey.md](references/survey.md). 스키마는 다른 세션이 계속 바꾸는 중이다.
 
 ## 관련 시스템

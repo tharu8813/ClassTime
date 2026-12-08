@@ -5,6 +5,7 @@ import { readIdeSettings, writeIdeSettings, applyIdeChrome, matchesShortcut, PAN
 import { openAppSettings } from './app-settings.mjs';
 import { createCommandPalette, isCommandDisabled } from './command-palette.mjs';
 import { mountAppUpdateButton } from './app-update.mjs';
+import { mountCloudAccountButton } from './cloud-account.mjs';
 import { openUsageGuide } from './usage-guide.mjs';
 import { openStartupWizard } from './startup-wizard.mjs';
 
@@ -127,6 +128,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     frameButton('search', '명령 팔레트', () => { refreshCommands(); palette.open(); }),
     frameButton('settings', '앱 설정', () => openAppSettings({ role })));
   const stopAppUpdates = appUpdates ? mountAppUpdateButton(titleActions) : null;
+  const stopCloudAccount = studentPreview ? null : mountCloudAccountButton(titleActions, { onOpen: () => openAppSettings({ role, focus: 'account' }) });
   titlebar.append(brand, menubar, titleCenter, titleActions);
   const navigation = el('div', 'ide-navigation');
 
@@ -1021,7 +1023,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
       globalThis.window?.removeEventListener?.('resize', keepStatementInView);
       globalThis.window?.removeEventListener?.('resize', syncStudentLayoutButtons);
       stopSettings();
-      stopAppUpdates?.();
+      stopAppUpdates?.(); stopCloudAccount?.();
       sideSplit.release(); aiSplit.release(); panelSplit.release(); closeMenus(); palette.close();
       globalThis.window?.removeEventListener?.('keydown', paletteKey);
       globalThis.window?.removeEventListener?.('click', outsideClick);
