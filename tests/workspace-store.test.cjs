@@ -231,11 +231,12 @@ test('자동 백업은 중복 사본을 재사용하고 수동 백업과 다른 
   }
 });
 
-test('버전 1/2/3 스키마를 읽기 전용으로 열고 원본 이력을 유지한 채 4로 갱신한다', t => {
-  for (const version of [1, 2, 3]) {
+test('버전 1/2/3/4 스키마를 읽기 전용으로 열고 원본 이력을 유지한 채 5로 갱신한다', t => {
+  for (const version of [1, 2, 3, 4]) {
     const { filename, state } = setup(t);
     const db = new DatabaseSync(filename);
-    db.exec('ALTER TABLE revisions DROP COLUMN outline');
+    if (version < 5) db.exec('DROP TABLE IF EXISTS cloud_link');
+    if (version < 4) db.exec('ALTER TABLE revisions DROP COLUMN outline');
     if (version < 3) db.exec('DROP TABLE students; DROP TABLE submissions; DROP TABLE verifications; DROP TABLE approvals; DROP TABLE imports');
     if (version < 2) db.exec('DROP TABLE deployments');
     db.exec('PRAGMA user_version = ' + version); db.close();
@@ -243,7 +244,7 @@ test('버전 1/2/3 스키마를 읽기 전용으로 열고 원본 이력을 유�
     assert.deepEqual(openWorkspace(filename), state);
     assert.deepEqual(fs.readFileSync(filename), before);
     updateWorkspace(filename, s => {
-      assert.equal(s.db.prepare('PRAGMA user_version').get().user_version, 4);
+      assert.equal(s.db.prepare('PRAGMA user_version').get().user_version, 5);
       assert.deepEqual(s.load(), state);
       assert.equal(s.history()[0].outline.title, state.workspace.title);
       assert.ok(s.validateIntegrity());

@@ -56,7 +56,7 @@
   "local": {
     "workspaceDb": {
       "applicationId": "0x43545753",
-      "userVersion": 4,
+      "userVersion": 5,
       "tables": [
         "revisions",
         "current",
@@ -66,6 +66,7 @@
         "verifications",
         "approvals",
         "imports",
+        "cloud_link",
         "secrets"
       ]
     },

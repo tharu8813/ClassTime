@@ -249,6 +249,7 @@ function createCloudAuth({ config, fetch: fetchImpl, store, status = null, api =
   }
 
   return { signIn, signOut, refresh, getAccessToken, handleUnauthorized, restore, verifyInBackground, loadProfile, publicState,
+    getAccountId: () => session?.userId || null,
     setApi: client => { apiClient = client; } };
 }
 
