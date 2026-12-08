@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' https://cdn.jsdelivr.net; font-src https://cdn.jsdelivr.net; img-src 'self'; connect-src 'self' https://*.supabase.co; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#0a0f2c">
+  <title>ClassTime 계정</title>
+  <link rel="icon" href="./assets/classtime.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.css" integrity="sha384-2nNKoOPayicGa+aRguOQuiZP+RqQ4G3jalfDeOgftkKD7zBM2gJXTwcFqCZltdv0" crossorigin="anonymous" referrerpolicy="no-referrer">
+  <link rel="stylesheet" href="./assets/account.css">
+  <script src="./assets/config.js"></script>
+  <script type="module" src="./assets/js/pages/home.mjs"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">본문 바로가기</a>
+  <header class="acct-header">
+    <div class="inner">
+      <a class="brand" href="./"><img src="./assets/classtime.svg" width="28" height="28" alt="">ClassTime <small>계정</small></a>
+      <nav aria-label="계정 메뉴">
+        <a data-link="home" href="https://tharu8813.github.io/ClassTime/">ClassTime 홈페이지</a>
+      </nav>
+    </div>
+  </header>
+  <div class="mode-banner" role="note" data-mode-banner hidden></div>
+  <main id="main" class="acct-main wide">
+    <section class="card stack" data-page-error hidden aria-labelledby="page-error-title">
+      <div class="status-icon err" aria-hidden="true">!</div>
+      <h1 class="title" id="page-error-title">페이지를 열 수 없습니다</h1>
+      <p data-page-error-text></p>
+      <p class="muted">잠시 후 새로 고침해 보세요. 문제가 계속되면 <a href="https://github.com/tharu8813/ClassTime/issues">문제 신고</a>로 알려 주세요.</p>
+    </section>
+    <section class="stack" data-view="home" data-title="ClassTime 계정" aria-labelledby="home-title">
+      <p class="eyebrow">ClassTime Account</p>
+      <h1 class="title" id="home-title">ClassTime 계정</h1>
+      <p class="lead">온라인 수업 참여·동기화에 쓰는 계정을 만들고 관리합니다. 수업 파일(.classtime)을 여는 비밀번호와는 다른 계정입니다. 계정이 없어도 ClassTime의 오프라인 기능은 그대로 쓸 수 있습니다.</p>
+      <nav class="tiles" aria-label="계정 작업">
+        <a class="tile" href="signup/"><b>계정 만들기</b><span>이메일로 가입하고 메일함에서 확인합니다.</span></a>
+        <a class="tile" href="recover/"><b>비밀번호 재설정</b><span>비밀번호를 잊었을 때 재설정 메일을 받습니다.</span></a>
+        <a class="tile" href="delete/"><b>계정 삭제 요청</b><span>계정과 온라인 데이터 삭제를 요청합니다.</span></a>
+      </nav>
+      <section class="card stack" id="policies" aria-labelledby="policies-title">
+        <h2 id="policies-title">이용약관·개인정보 처리방침</h2>
+        <p class="notice warn"><strong>준비 중</strong>문구는 운영 정책이 확정된 뒤 이 자리에 게시됩니다. 확정 전에는 실제 가입을 받지 않습니다.</p>
+      </section>
+      <section class="card stack mock-links" data-mock-links hidden aria-labelledby="mock-title">
+        <h2 id="mock-title">미리보기용 메일 링크</h2>
+        <p class="muted">Mock 모드에서만 보입니다. 실제 메일 대신 아래 링크로 링크 처리 화면을 확인합니다.</p>
+        <ul>
+          <li><a href="auth/confirm/?token_hash=mock-valid-signup&amp;type=signup">가입 확인 성공</a></li>
+          <li><a href="auth/confirm/?token_hash=mock-valid-recovery&amp;type=recovery">비밀번호 재설정 링크(새 비밀번호 입력)</a></li>
+          <li><a href="auth/confirm/?token_hash=mock-valid-change&amp;type=email_change">이메일 변경 확인</a></li>
+          <li><a href="auth/confirm/?token_hash=mock-expired-0001&amp;type=signup">만료되었거나 이미 사용한 가입 링크</a></li>
+          <li><a href="auth/confirm/?token_hash=mock-expired-0002&amp;type=recovery">만료된 재설정 링크</a></li>
+          <li><a href="auth/confirm/#error=access_denied&amp;error_code=otp_expired&amp;error_description=Email+link+is+invalid+or+has+expired">Supabase 오류 리디렉션(만료)</a></li>
+          <li><a href="auth/confirm/?token_hash=bad%20token!&amp;type=signup">손상된 링크</a></li>
+          <li><a href="auth/confirm/?token_hash=mock-valid-invite&amp;type=invite">지원하지 않는 링크 종류</a></li>
+          <li><a href="auth/confirm/">확인 정보가 없는 링크</a></li>
+          <li><a href="auth/confirm/?token_hash=mock-offline-0001&amp;type=signup">연결 실패(다시 시도)</a></li>
+        </ul>
+      </section>
+    </section>
+    <p class="sr-only" aria-live="polite" data-live></p>
+  </main>
+  <footer class="acct-footer">
+    <div class="inner">
+      <span>© ClassTime · MIT License</span>
+      <nav aria-label="바닥글">
+        <a href="./#policies">이용약관·개인정보 처리방침(준비 중)</a>
+        <a href="https://github.com/tharu8813/ClassTime/issues">문제 신고</a>
+        <a href="https://github.com/tharu8813/ClassTime/security/policy">보안 정책</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

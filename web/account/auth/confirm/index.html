@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' https://cdn.jsdelivr.net; font-src https://cdn.jsdelivr.net; img-src 'self'; connect-src 'self' https://*.supabase.co; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#0a0f2c">
+  <title>링크 확인 | ClassTime 계정</title>
+  <script src="../../assets/link-capture.js"></script>
+  <link rel="icon" href="../../assets/classtime.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.css" integrity="sha384-2nNKoOPayicGa+aRguOQuiZP+RqQ4G3jalfDeOgftkKD7zBM2gJXTwcFqCZltdv0" crossorigin="anonymous" referrerpolicy="no-referrer">
+  <link rel="stylesheet" href="../../assets/account.css">
+  <script src="../../assets/config.js"></script>
+  <script type="module" src="../../assets/js/pages/confirm.mjs"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">본문 바로가기</a>
+  <header class="acct-header">
+    <div class="inner">
+      <a class="brand" href="../../"><img src="../../assets/classtime.svg" width="28" height="28" alt="">ClassTime <small>계정</small></a>
+      <nav aria-label="계정 메뉴">
+        <a data-link="home" href="https://tharu8813.github.io/ClassTime/">ClassTime 홈페이지</a>
+      </nav>
+    </div>
+  </header>
+  <div class="mode-banner" role="note" data-mode-banner hidden></div>
+  <main id="main" class="acct-main">
+    <section class="card stack" data-page-error hidden aria-labelledby="page-error-title">
+      <div class="status-icon err" aria-hidden="true">!</div>
+      <h1 class="title" id="page-error-title">페이지를 열 수 없습니다</h1>
+      <p data-page-error-text></p>
+      <p class="muted">잠시 후 새로 고침해 보세요. 문제가 계속되면 <a href="https://github.com/tharu8813/ClassTime/issues">문제 신고</a>로 알려 주세요.</p>
+    </section>
+    <section class="card stack" data-view="checking" data-title="링크 확인 중" aria-labelledby="checking-title" aria-busy="true">
+      <div class="status-icon info" aria-hidden="true">…</div>
+      <h1 class="title" id="checking-title">링크를 확인하고 있습니다</h1>
+      <p class="lead">잠시만 기다려 주세요. 이 창을 닫지 마세요.</p>
+    </section>
+    <section class="card stack" data-view="signup-done" data-title="가입 완료" hidden aria-labelledby="done-title">
+      <div class="status-icon ok" aria-hidden="true">✓</div>
+      <h1 class="title" id="done-title">가입이 완료되었습니다</h1>
+      <p class="lead">이메일 확인이 끝났습니다. 이제 ClassTime 계정으로 로그인할 수 있습니다.</p>
+        <section class="return-app" aria-labelledby="return-signup">
+          <h3 id="return-signup">ClassTime 프로그램으로 돌아가 로그인하세요</h3>
+          <ol class="steps">
+            <li><b>ClassTime Student</b> 또는 <b>ClassTime Editor</b>를 엽니다.</li>
+            <li>계정 로그인 화면에서 이메일과 비밀번호를 입력합니다.</li>
+            <li>이 브라우저 창은 닫아도 됩니다. 웹에서는 로그인 상태가 유지되지 않습니다.</li>
+          </ol>
+          <p class="muted">프로그램이 없다면 <a data-link="download" href="https://github.com/tharu8813/ClassTime/releases/latest">Windows용 ClassTime 내려받기</a></p>
+        </section>
+    </section>
+    <section class="card stack" data-view="email-changed" data-title="이메일 변경 완료" hidden aria-labelledby="changed-title">
+      <div class="status-icon ok" aria-hidden="true">✓</div>
+      <h1 class="title" id="changed-title">이메일 주소를 확인했습니다</h1>
+      <p class="lead">다음 로그인부터 새 이메일 주소를 사용하세요.</p>
+        <section class="return-app" aria-labelledby="return-change">
+          <h3 id="return-change">ClassTime 프로그램으로 돌아가 로그인하세요</h3>
+          <ol class="steps">
+            <li><b>ClassTime Student</b> 또는 <b>ClassTime Editor</b>를 엽니다.</li>
+            <li>계정 로그인 화면에서 이메일과 비밀번호를 입력합니다.</li>
+            <li>이 브라우저 창은 닫아도 됩니다. 웹에서는 로그인 상태가 유지되지 않습니다.</li>
+          </ol>
+          <p class="muted">프로그램이 없다면 <a data-link="download" href="https://github.com/tharu8813/ClassTime/releases/latest">Windows용 ClassTime 내려받기</a></p>
+        </section>
+    </section>
+    <section class="card stack" data-view="new-password" data-title="새 비밀번호 설정" hidden aria-labelledby="newpw-title">
+      <p class="eyebrow">비밀번호 재설정</p>
+      <h1 class="title" id="newpw-title">새 비밀번호를 정하세요</h1>
+      <p class="lead">ClassTime 계정 비밀번호를 바꿉니다. 수업 파일 비밀번호는 바뀌지 않습니다.</p>
+      <form id="new-password-form" novalidate>
+        <p class="notice err form-alert" role="alert" data-form-alert hidden></p>
+        <input type="text" name="username" autocomplete="username" hidden>
+        <div class="field">
+          <label for="newpw-password">새 비밀번호</label>
+          <p class="hint" id="newpw-password-hint"><span data-min-length>10</span>자 이상. 수업 파일 비밀번호와 다른 비밀번호를 쓰세요.</p>
+          <div class="input-row">
+            <input id="newpw-password" name="password" type="password" autocomplete="new-password" required aria-describedby="newpw-password-hint newpw-password-error">
+            <button class="toggle" type="button" data-toggle-password="newpw-password" aria-label="새 비밀번호 보기">보기</button>
+          </div>
+          <p class="field-error" id="newpw-password-error" hidden></p>
+        </div>
+        <div class="field">
+          <label for="newpw-password-confirm">비밀번호 확인</label>
+          <input id="newpw-password-confirm" name="passwordConfirm" type="password" autocomplete="new-password" required aria-describedby="newpw-password-confirm-error">
+          <p class="field-error" id="newpw-password-confirm-error" hidden></p>
+        </div>
+        <button class="btn btn-primary" type="submit">비밀번호 바꾸기</button>
+        <p class="muted">이 화면을 새로 고치거나 닫으면 재설정 링크를 다시 요청해야 합니다.</p>
+      </form>
+    </section>
+    <section class="card stack" data-view="password-updated" data-title="비밀번호 변경 완료" hidden aria-labelledby="updated-title">
+      <div class="status-icon ok" aria-hidden="true">✓</div>
+      <h1 class="title" id="updated-title">비밀번호를 바꿨습니다</h1>
+      <p class="lead">웹에서는 바로 로그아웃했습니다. 새 비밀번호로 ClassTime 프로그램에 로그인하세요.</p>
+        <section class="return-app" aria-labelledby="return-updated">
+          <h3 id="return-updated">ClassTime 프로그램으로 돌아가 로그인하세요</h3>
+          <ol class="steps">
+            <li><b>ClassTime Student</b> 또는 <b>ClassTime Editor</b>를 엽니다.</li>
+            <li>계정 로그인 화면에서 이메일과 비밀번호를 입력합니다.</li>
+            <li>이 브라우저 창은 닫아도 됩니다. 웹에서는 로그인 상태가 유지되지 않습니다.</li>
+          </ol>
+          <p class="muted">프로그램이 없다면 <a data-link="download" href="https://github.com/tharu8813/ClassTime/releases/latest">Windows용 ClassTime 내려받기</a></p>
+        </section>
+    </section>
+    <section class="card stack" data-view="expired" data-title="만료된 링크" hidden aria-labelledby="expired-title">
+      <div class="status-icon warn" aria-hidden="true">!</div>
+      <h1 class="title" id="expired-title">링크가 만료되었거나 이미 사용되었습니다</h1>
+      <p class="lead">메일 링크는 한 번만 쓸 수 있고, 일정 시간이 지나면 만료됩니다. 메일을 여러 번 요청했다면 가장 최근 메일의 링크만 동작합니다.</p>
+      <div class="stack" data-expired-signup>
+        <p>가입 확인 메일을 다시 받으려면 같은 이메일로 <a href="../../signup/">계정 만들기</a>를 다시 진행하세요. 이미 확인을 마쳤다면 ClassTime 프로그램에서 바로 로그인하면 됩니다.</p>
+        <div class="actions"><a class="btn btn-secondary" href="../../signup/">계정 만들기로 이동</a></div>
+      </div>
+      <div class="stack" data-expired-recovery hidden>
+        <p>비밀번호 재설정 메일을 다시 요청하세요.</p>
+        <div class="actions"><a class="btn btn-secondary" href="../../recover/">재설정 메일 다시 받기</a></div>
+      </div>
+    </section>
+    <section class="card stack" data-view="invalid" data-title="잘못된 링크" hidden aria-labelledby="invalid-title">
+      <div class="status-icon err" aria-hidden="true">×</div>
+      <h1 class="title" id="invalid-title">링크를 열 수 없습니다</h1>
+      <p class="lead" data-invalid-reason></p>
+      <div class="actions">
+        <a class="btn btn-secondary" href="../../signup/">계정 만들기</a>
+        <a class="btn btn-secondary" href="../../recover/">비밀번호 재설정</a>
+      </div>
+    </section>
+    <section class="card stack" data-view="error" data-title="확인 실패" hidden aria-labelledby="error-title">
+      <div class="status-icon err" aria-hidden="true">!</div>
+      <h1 class="title" id="error-title">링크를 확인하지 못했습니다</h1>
+      <p class="lead" data-error-text></p>
+      <div class="actions"><button class="btn btn-secondary" type="button" data-retry>다시 확인</button></div>
+      <p class="muted">이 창을 새로 고치면 링크 정보가 사라집니다. 그때는 메일의 링크를 다시 누르세요.</p>
+    </section>
+    <p class="sr-only" aria-live="polite" data-live></p>
+  </main>
+  <footer class="acct-footer">
+    <div class="inner">
+      <span>© ClassTime · MIT License</span>
+      <nav aria-label="바닥글">
+        <a href="../../#policies">이용약관·개인정보 처리방침(준비 중)</a>
+        <a href="https://github.com/tharu8813/ClassTime/issues">문제 신고</a>
+        <a href="https://github.com/tharu8813/ClassTime/security/policy">보안 정책</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

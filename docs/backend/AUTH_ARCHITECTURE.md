@@ -23,7 +23,7 @@
 | Main `electron/cloud/auth.cjs` [계획] | Supabase Auth REST 호출, 토큰 보관·갱신, 로그아웃 |
 | Main `electron/cloud/session-store.cjs` [계획] | refresh token을 `safeStorage`로 암호화해 앱 데이터 `cloud-session.json`에 저장 |
 | IPC `cloud:*` [계획] | 렌더러 ↔ Main. 역할 경계는 §8 |
-| ClassTime Web 계정 페이지 [계획] | 메일 링크 처리(가입 확인·재설정), 계정 삭제 요청 |
+| ClassTime Web 계정 페이지 `web/account/` [구현 — 로컬 미리보기·Mock, 미배포] | 가입, 메일 링크 처리(가입 확인·재설정·이메일 변경), 계정 삭제 요청(API 전까지 비활성). 경로·보안: [web/account/README.md](../../web/account/README.md) |
 | Worker `middleware/auth.ts` [계획] | JWT 검증, 세션 생존 확인, 요청 컨텍스트(`actorId`, `sessionId`, `roles`) |
 
 ## 3. 흐름
@@ -51,7 +51,7 @@
 - [모든 기기에서 로그아웃]은 `scope=global`. `private.current_session_is_live()`와 `verify_live_session`이 폐기된 세션을 즉시 거부하므로 access token 만료를 기다리지 않는다.
 
 ### 3.5 비밀번호 재설정
-- 앱 [비밀번호를 잊었어요] → 웹 `/account/recover`를 연다. 웹이 `resetPasswordForEmail` → 메일 링크 `/auth/confirm?token_hash=…&type=recovery` → `verifyOtp` 후 새 비밀번호 설정 → 웹 세션 즉시 로그아웃.
+- 앱 [비밀번호를 잊었어요] → 웹 계정 페이지 `/recover/`(설계 초안의 `/account/recover`)를 연다. 웹이 `resetPasswordForEmail` → 메일 링크 `/auth/confirm?token_hash=…&type=recovery` → `verifyOtp` 후 새 비밀번호 설정 → 웹 세션 즉시 로그아웃.
 - 앱의 기존 "학생 비밀번호 재설정"(교사가 학생 파일 비밀번호를 바꾸는 로컬 기능)과 이름·화면을 구분한다.
 
 ### 3.6 소셜·학교 SSO [후순위]
