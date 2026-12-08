@@ -67,8 +67,10 @@ describe('routes ↔ openapi.yaml', () => {
     expect(registeredRoutes()).toEqual(implemented);
   });
 
-  it('Phase 1 and Phase 3 routes are registered', () => {
+  it('Phase 1, Phase 3, and Phase 4A routes are registered', () => {
     expect(registeredRoutes()).toEqual([
+      'DELETE /v1/storage/objects/{objectId}',
+      'DELETE /v1/workspaces/{wsId}',
       'GET /v1/catalog/addons',
       'GET /v1/catalog/features',
       'GET /v1/catalog/plans',
@@ -77,11 +79,26 @@ describe('routes ↔ openapi.yaml', () => {
       'GET /v1/me',
       'GET /v1/me/entitlements',
       'GET /v1/me/sessions',
+      'GET /v1/storage/objects/{objectId}',
+      'GET /v1/storage/usage',
       'GET /v1/version',
+      'GET /v1/workspaces',
+      'GET /v1/workspaces/trash',
+      'GET /v1/workspaces/{wsId}',
+      'GET /v1/workspaces/{wsId}/draft',
+      'GET /v1/workspaces/{wsId}/versions',
       'PATCH /v1/me/profile',
+      'PATCH /v1/workspaces/{wsId}',
+      'PATCH /v1/workspaces/{wsId}/draft',
       'POST /v1/billing/trial:claim',
       'POST /v1/me/roles:request-teacher',
       'POST /v1/me/sessions:revoke-all',
+      'POST /v1/storage/uploads',
+      'POST /v1/workspaces',
+      'POST /v1/workspaces/{wsId}/versions',
+      'POST /v1/workspaces/{wsId}:clone',
+      'POST /v1/workspaces/{wsId}:restore',
+      'PUT /v1/storage/uploads/{uploadId}',
     ]);
   });
 
@@ -120,6 +137,21 @@ describe('packages/api-contract ↔ components.schemas', () => {
     ['Feature', contract.Feature],
     ['Addon', contract.Addon],
     ['Subscription', contract.Subscription],
+    ['UploadReservationCreate', contract.UploadReservationCreate],
+    ['UploadReservation', contract.UploadReservation],
+    ['StoredObject', contract.StoredObject],
+    ['StorageUsage', contract.StorageUsage],
+    ['WorkspaceCreate', contract.WorkspaceCreate],
+    ['WorkspacePatch', contract.WorkspacePatch],
+    ['WorkspaceCloneRequest', contract.WorkspaceCloneRequest],
+    ['Workspace', contract.Workspace],
+    ['WorkspaceCloneResult', contract.WorkspaceCloneResult],
+    ['WorkspaceTrashEntry', contract.WorkspaceTrashEntry],
+    ['WorkspaceVersionCreate', contract.WorkspaceVersionCreate],
+    ['WorkspaceVersion', contract.WorkspaceVersion],
+    ['WorkspaceDraft', contract.WorkspaceDraft],
+    ['DraftChangeBatch', contract.DraftChangeBatch],
+    ['DraftSyncResult', contract.DraftSyncResult],
   ];
 
   it.each(compared)('%s has the same properties and required fields', (name, schema) => {

@@ -99,7 +99,8 @@ Phase 3 상태(2026-12-08): **M-01·M-03·M-09·M-11 파일 작성, 원격 미�
 | M-05 | `api.create_publication_snapshot(p_actor_id, p_workspace_id, p_expected_revision, …)` / `api.seal_snapshot` / `api.set_publication_state` | 게시 원자성 | 5 |
 | M-06 | `api.submit(p_actor_id, p_enrollment_id, p_problem_id, p_request_id, p_manifest_key, p_sha256, p_size)` | 제출·횟수·마감 검사 | 6 |
 | M-07 | `api.accept_invitation(p_actor_id, p_token_hash)` | 초대 수락 + 구성원 + 이메일 삭제 | 4B |
-| M-08 | `api.reserve_storage_object(…)` / `api.complete_storage_object(…)` | 예약·완료 상태 전이 | 4A |
+| M-08 | `api.reserve_storage_object(…)` / `api.complete_storage_object(…)` | 예약·완료·조회·삭제·사용량 (`20261208130000_classtime_storage_api_rpcs.sql`, 저장소만) | 4A |
+| Phase 4A | `api.create_workspace` 외 11개 (`20261208130100_classtime_workspace_api_rpcs.sql`, 저장소만) | 워크스페이스·초안·복제·휴지통·버전 | 4A |
 | M-09 | `api.list_my_sessions(p_actor_id)` — `auth.sessions`에서 본인 세션의 생성 시각·user agent만 | 기기 관리 | 3 |
 | M-10 | `api.lease_email_deliveries(p_limit)` / `api.lease_automation(…)` | Cron 임대 | 7 |
 | M-11 | 성능 INFO의 복합 FK 인덱스 6건 처리 | 데이터가 쌓이기 전 | 3 |

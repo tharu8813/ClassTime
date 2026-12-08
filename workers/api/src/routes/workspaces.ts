@@ -1,0 +1,417 @@
+import { Hono } from 'hono';
+import { z } from 'zod';
+import {
+  DraftChangeBatch,
+  DraftSyncResult,
+  Uuid,
+  Workspace,
+  WorkspaceCloneRequest,
+  WorkspaceCloneResult,
+  WorkspaceCreate,
+  WorkspaceDraft,
+  WorkspacePatch,
+  WorkspaceTrashEntry,
+  WorkspaceVersion,
+  WorkspaceVersionCreate,
+} from '../../../../packages/api-contract/src/index.ts';
+import type { DbContext } from '../db/context.ts';
+import { dbContext } from '../db/context.ts';
+import { isoTimestamp } from '../db/upstream.ts';
+import {
+  applyDraftChanges,
+  cloneWorkspace,
+  createWorkspace,
+  createWorkspaceVersion,
+  getWorkspace,
+  getWorkspaceDraft,
+  listWorkspaceTrash,
+  listWorkspaceVersions,
+  listWorkspaces,
+  restoreWorkspace,
+  trashWorkspace,
+  updateWorkspace,
+  type WorkspaceRow,
+  type WorkspaceTrashRow,
+  type WorkspaceVersionRow,
+} from '../db/workspaces.ts';
+import { ApiError } from '../errors.ts';
+import { readJsonBody } from '../http/body.ts';
+import {
+  decodeCursor,
+  encodeCursor,
+  matchesIfNoneMatch,
+  parseIfMatch,
+  parsePageLimit,
+  parseUuidParam,
+} from '../http/headers.ts';
+import { DRAFT_BODY_LIMIT_BYTES } from '../middleware/body-limit.ts';
+import { requireAuth } from '../middleware/auth.ts';
+import { userRateLimit } from '../middleware/rate-limit.ts';
+import { parseIdempotencyKey, withIdempotency } from '../services/idempotency.ts';
+import { waitUntilFor } from '../services/wait-until.ts';
+import { opaqueIdToUuid, uuidToOpaqueId } from '../storage/opaque-id.ts';
+import type { AppEnv } from '../context.ts';
+
+/**
+ * `/v1/workspaces/*` (WORKSPACE_API_CONTRACT.md).
+ * Static route `/v1/workspaces/trash` is registered before `/v1/workspaces/:wsId`.
+ */
+export const workspaceRoutes = new Hono<AppEnv>();
+
+const WorkspaceListCursor = z.strictObject({ updatedAt: z.string(), id: Uuid });
+const TrashListCursor = z.strictObject({ deletedAt: z.string(), id: Uuid });
+const VersionListCursor = z.strictObject({ revision: z.int().min(1) });
+
+function toWorkspaceDto(row: WorkspaceRow): Workspace {
+  return Workspace.parse({
+    id: row.id,
+    title: row.title,
+    description: row.description ?? '',
+    organizationId: row.organization_id,
+    localWorkspaceId: row.local_workspace_id,
+    sourceSchemaVersion: row.source_schema_version,
+    settings: row.settings ?? {},
+    draftRevision: Number(row.draft_revision),
+    permissions: row.permissions ?? [],
+    createdAt: isoTimestamp(row.created_at),
+    updatedAt: isoTimestamp(row.updated_at),
+    deletedAt: row.deleted_at ? isoTimestamp(row.deleted_at) : null,
+  });
+}
+
+function toTrashDto(row: WorkspaceTrashRow): WorkspaceTrashEntry {
+  return WorkspaceTrashEntry.parse({
+    workspaceId: row.workspace_id,
+    title: row.title,
+    organizationId: row.organization_id,
+    draftRevision: Number(row.draft_revision),
+    deletedAt: isoTimestamp(row.deleted_at),
+    retainUntil: isoTimestamp(row.retain_until),
+    canRestore: row.can_restore,
+  });
+}
+
+function toVersionDto(row: WorkspaceVersionRow): WorkspaceVersion {
+  return WorkspaceVersion.parse({
+    id: row.id,
+    workspaceId: row.workspace_id,
+    draftRevision: Number(row.draft_revision),
+    objectId: uuidToOpaqueId(row.object_request_id),
+    label: row.label ?? '',
+    createdBy: row.created_by,
+    createdAt: isoTimestamp(row.created_at),
+    retainUntil: isoTimestamp(row.retain_until),
+    canRestore: row.can_restore,
+  });
+}
+
+async function rethrowWithCurrentRevision<T>(ctx: DbContext, wsId: string, fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (err instanceof ApiError && err.code === 'revision_conflict') {
+      const current = await getWorkspace(ctx, wsId).catch(() => null);
+      if (current) {
+        throw new ApiError('revision_conflict', {
+          details: [{ field: 'If-Match', issue: 'stale', currentRevision: Number(current.draft_revision) }],
+        });
+      }
+    }
+    throw err;
+  }
+}
+
+/** GET /v1/workspaces — list active cloud workspaces accessible to the teacher. */
+workspaceRoutes.get('/v1/workspaces', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+  const limit = parsePageLimit(c.req.query('limit'));
+  const rawCursor = c.req.query('cursor');
+  const cursor = rawCursor ? decodeCursor(rawCursor, WorkspaceListCursor) : undefined;
+  const rawOrg = c.req.query('organizationId');
+  const organizationId = rawOrg !== undefined ? parseUuidParam(rawOrg, 'organizationId') : undefined;
+  const rawQ = c.req.query('q');
+  const query = rawQ !== undefined ? rawQ.trim() : undefined;
+  if (query !== undefined && query.length > 100) {
+    throw new ApiError('invalid_request', { details: [{ field: 'q', issue: 'too_long' }] });
+  }
+
+  const rows = await listWorkspaces(dbContext(c), {
+    organizationId,
+    query: query && query.length > 0 ? query : undefined,
+    cursorUpdatedAt: cursor?.updatedAt,
+    cursorId: cursor?.id,
+    limit,
+  });
+
+  const hasMore = rows.length > limit;
+  const pageRows = hasMore ? rows.slice(0, limit) : rows;
+  const data = pageRows.map(toWorkspaceDto);
+  const last = pageRows.at(-1);
+  const nextCursor = hasMore && last ? encodeCursor({ updatedAt: isoTimestamp(last.updated_at), id: last.id }) : null;
+  return c.json({ data, page: { nextCursor } });
+});
+
+/** POST /v1/workspaces — create a cloud workspace (unlimited drafts). */
+workspaceRoutes.post('/v1/workspaces', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+  const key = parseIdempotencyKey(c.req.header('Idempotency-Key'));
+  const body = await readJsonBody(c, WorkspaceCreate);
+  const ctx = dbContext(c);
+
+  const result = await withIdempotency(
+    { actorId: ctx.actorId, operation: 'workspaces.create', key, body: JSON.stringify(body), waitUntil: waitUntilFor(c) },
+    async () => {
+      const row = await createWorkspace(ctx, body);
+      const data = toWorkspaceDto(row);
+      return { status: 201, data };
+    },
+  );
+  return c.json({ data: result.data }, 201, {
+    ETag: `"${result.data.draftRevision}"`,
+    ...(result.replayed ? { 'Idempotent-Replayed': 'true' } : {}),
+  });
+});
+
+/** GET /v1/workspaces/trash — list trashed workspaces owned by caller/org. */
+workspaceRoutes.get('/v1/workspaces/trash', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+  const limit = parsePageLimit(c.req.query('limit'));
+  const rawCursor = c.req.query('cursor');
+  const cursor = rawCursor ? decodeCursor(rawCursor, TrashListCursor) : undefined;
+
+  const rows = await listWorkspaceTrash(dbContext(c), {
+    cursorDeletedAt: cursor?.deletedAt,
+    cursorId: cursor?.id,
+    limit,
+  });
+
+  const hasMore = rows.length > limit;
+  const pageRows = hasMore ? rows.slice(0, limit) : rows;
+  const data = pageRows.map(toTrashDto);
+  const last = pageRows.at(-1);
+  const nextCursor = hasMore && last ? encodeCursor({ deletedAt: isoTimestamp(last.deleted_at), id: last.workspace_id }) : null;
+  return c.json({ data, page: { nextCursor } });
+});
+
+/** GET /v1/workspaces/:wsId — workspace metadata and current draftRevision. */
+workspaceRoutes.get('/v1/workspaces/:wsId', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+  const wsId = parseUuidParam(c.req.param('wsId'), 'wsId');
+  const row = await getWorkspace(dbContext(c), wsId);
+  if (!row) throw new ApiError('not_found');
+  const data = toWorkspaceDto(row);
+  return c.json({ data }, 200, { ETag: `"${data.draftRevision}"` });
+});
+
+/** PATCH /v1/workspaces/:wsId — update workspace title, description, settings, or local link. */
+workspaceRoutes.patch('/v1/workspaces/:wsId', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+  const wsId = parseUuidParam(c.req.param('wsId'), 'wsId');
+  const expectedRevision = parseIfMatch(c.req.header('If-Match'), true)!;
+  const patch = await readJsonBody(c, WorkspacePatch);
+  const ctx = dbContext(c);
+
+  const updated = await rethrowWithCurrentRevision(ctx, wsId, () => updateWorkspace(ctx, wsId, expectedRevision, patch));
+  const data = toWorkspaceDto(updated);
+  return c.json({ data }, 200, { ETag: `"${data.draftRevision}"` });
+});
+
+/** DELETE /v1/workspaces/:wsId — soft-delete to trash (unpublishes any live publication). */
+workspaceRoutes.delete('/v1/workspaces/:wsId', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+  const wsId = parseUuidParam(c.req.param('wsId'), 'wsId');
+  const expectedRevision = parseIfMatch(c.req.header('If-Match'), false);
+  const ctx = dbContext(c);
+  const trashed = await rethrowWithCurrentRevision(ctx, wsId, () => trashWorkspace(ctx, wsId, expectedRevision));
+  const data = toTrashDto(trashed);
+  return c.json({ data }, 200);
+});
+
+/** POST /v1/workspaces/:wsId:clone — clone workspace metadata/lessons/problems. */
+workspaceRoutes.post('/v1/workspaces/:wsId:clone', async (c, next) => {
+  if (!c.req.path.endsWith(':clone')) return next();
+  return requireAuth({ liveSession: true })(c, async () => {
+    await userRateLimit(c, async () => {
+      const wsId = parseUuidParam(c.req.path.slice('/v1/workspaces/'.length).replace(/:clone$/, ''), 'wsId');
+      const key = parseIdempotencyKey(c.req.header('Idempotency-Key'));
+      const hasBody = c.req.raw.body !== null && c.req.header('Content-Length') !== '0';
+      const body = hasBody ? await readJsonBody(c, WorkspaceCloneRequest) : {};
+      const ctx = dbContext(c);
+
+      const result = await withIdempotency(
+        { actorId: ctx.actorId, operation: `workspaces.clone:${wsId}`, key, body: JSON.stringify(body), waitUntil: waitUntilFor(c) },
+        async () => {
+          const cloned = await cloneWorkspace(ctx, wsId, body);
+          const data = WorkspaceCloneResult.parse({
+            workspace: toWorkspaceDto(cloned),
+            skippedObjectCount: Number(cloned.skipped_object_count ?? 0),
+          });
+          return { status: 201, data };
+        },
+      );
+      c.res = c.json({ data: result.data }, 201, {
+        ETag: `"${result.data.workspace.draftRevision}"`,
+        ...(result.replayed ? { 'Idempotent-Replayed': 'true' } : {}),
+      });
+    });
+  });
+});
+
+/** POST /v1/workspaces/:wsId:restore — restore a trashed workspace within retention window. */
+workspaceRoutes.post('/v1/workspaces/:wsId:restore', async (c, next) => {
+  if (!c.req.path.endsWith(':restore')) return next();
+  return requireAuth({ liveSession: true })(c, async () => {
+    await userRateLimit(c, async () => {
+      const wsId = parseUuidParam(c.req.path.slice('/v1/workspaces/'.length).replace(/:restore$/, ''), 'wsId');
+      const key = parseIdempotencyKey(c.req.header('Idempotency-Key'));
+      const ctx = dbContext(c);
+
+      const result = await withIdempotency(
+        { actorId: ctx.actorId, operation: `workspaces.restore:${wsId}`, key, body: wsId, waitUntil: waitUntilFor(c) },
+        async () => {
+          const restored = await restoreWorkspace(ctx, wsId);
+          const data = toWorkspaceDto(restored);
+          return { status: 200, data };
+        },
+      );
+      c.res = c.json({ data: result.data }, 200, {
+        ETag: `"${result.data.draftRevision}"`,
+        ...(result.replayed ? { 'Idempotent-Replayed': 'true' } : {}),
+      });
+    });
+  });
+});
+
+function sanitizeDraftForClient(raw: Record<string, unknown>): WorkspaceDraft {
+  const ws = raw['workspace'] as Record<string, unknown>;
+  const mapObjRef = (item: Record<string, unknown>, reqField: string, outField: string): Record<string, unknown> => {
+    const copy = { ...item };
+    const reqId = copy[reqField];
+    delete copy[reqField];
+    if (typeof reqId === 'string') {
+      copy[outField] = uuidToOpaqueId(reqId);
+    } else if (reqId === null) {
+      copy[outField] = null;
+    }
+    return copy;
+  };
+  return WorkspaceDraft.parse({
+    workspace: {
+      ...ws,
+      createdAt: isoTimestamp(String(ws['createdAt'])),
+      updatedAt: isoTimestamp(String(ws['updatedAt'])),
+      deletedAt: ws['deletedAt'] ? isoTimestamp(String(ws['deletedAt'])) : null,
+    },
+    lessons: (raw['lessons'] as Record<string, unknown>[]) ?? [],
+    problems: (raw['problems'] as Record<string, unknown>[]) ?? [],
+    projectNodes: ((raw['projectNodes'] as Record<string, unknown>[]) ?? []).map((n) => mapObjRef(n, 'objectRequestId', 'objectId')),
+    tests: ((raw['tests'] as Record<string, unknown>[]) ?? []).map((t) => mapObjRef(t, 'objectRequestId', 'objectId')),
+    libraries: ((raw['libraries'] as Record<string, unknown>[]) ?? []).map((l) => mapObjRef(l, 'objectRequestId', 'objectId')),
+    problemLibraries: (raw['problemLibraries'] as Record<string, unknown>[]) ?? [],
+    privateMaterials: ((raw['privateMaterials'] as Record<string, unknown>[]) ?? []).map((m) =>
+      mapObjRef(m, 'answerObjectRequestId', 'answerObjectId'),
+    ),
+  });
+}
+
+/** GET /v1/workspaces/:wsId/draft — full draft graph with If-None-Match 304 support. */
+workspaceRoutes.get('/v1/workspaces/:wsId/draft', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+  const wsId = parseUuidParam(c.req.param('wsId'), 'wsId');
+  const raw = await getWorkspaceDraft(dbContext(c), wsId);
+  const data = sanitizeDraftForClient(raw);
+  const revTag = String(data.workspace.draftRevision);
+  if (matchesIfNoneMatch(c.req.header('If-None-Match'), revTag)) {
+    return c.body(null, 304, { ETag: `"${revTag}"` });
+  }
+  return c.json({ data }, 200, { ETag: `"${revTag}"` });
+});
+
+/** PATCH /v1/workspaces/:wsId/draft — atomic batch draft sync (up to 1 MiB, 500 changes). */
+workspaceRoutes.patch('/v1/workspaces/:wsId/draft', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+  const wsId = parseUuidParam(c.req.param('wsId'), 'wsId');
+  const expectedRevision = parseIfMatch(c.req.header('If-Match'), true)!;
+  const key = parseIdempotencyKey(c.req.header('Idempotency-Key'));
+  const batch = await readJsonBody(c, DraftChangeBatch, DRAFT_BODY_LIMIT_BYTES);
+
+  const normalizedChanges = batch.changes.map((change) => {
+    if (!change.fields) return change;
+    const fields = { ...change.fields };
+    if (typeof fields['objectId'] === 'string') {
+      fields['objectRequestId'] = opaqueIdToUuid(fields['objectId'], 'fields.objectId');
+      delete fields['objectId'];
+    }
+    if (typeof fields['answerObjectId'] === 'string') {
+      fields['answerObjectRequestId'] = opaqueIdToUuid(fields['answerObjectId'], 'fields.answerObjectId');
+      delete fields['answerObjectId'];
+    }
+    return { ...change, fields };
+  });
+
+  const ctx = dbContext(c);
+  const result = await withIdempotency(
+    {
+      actorId: ctx.actorId,
+      operation: `workspaces.draft:${wsId}:${expectedRevision}`,
+      key,
+      body: JSON.stringify(batch),
+      waitUntil: waitUntilFor(c),
+    },
+    async () => {
+      const synced = await rethrowWithCurrentRevision(ctx, wsId, () =>
+        applyDraftChanges(ctx, wsId, expectedRevision, normalizedChanges),
+      );
+      const data = DraftSyncResult.parse({
+        draftRevision: Number(synced.draft_revision),
+        updatedAt: isoTimestamp(synced.updated_at),
+        idMap: synced.id_map ?? {},
+      });
+      return { status: 200, data };
+    },
+  );
+  return c.json({ data: result.data }, 200, {
+    ETag: `"${result.data.draftRevision}"`,
+    ...(result.replayed ? { 'Idempotent-Replayed': 'true' } : {}),
+  });
+});
+
+/** GET /v1/workspaces/:wsId/versions — list saved draft version snapshots. */
+workspaceRoutes.get('/v1/workspaces/:wsId/versions', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+  const wsId = parseUuidParam(c.req.param('wsId'), 'wsId');
+  const limit = parsePageLimit(c.req.query('limit'));
+  const rawCursor = c.req.query('cursor');
+  const cursor = rawCursor ? decodeCursor(rawCursor, VersionListCursor) : undefined;
+
+  const rows = await listWorkspaceVersions(dbContext(c), wsId, {
+    cursorRevision: cursor?.revision,
+    limit,
+  });
+
+  const hasMore = rows.length > limit;
+  const pageRows = hasMore ? rows.slice(0, limit) : rows;
+  const data = pageRows.map(toVersionDto);
+  const last = pageRows.at(-1);
+  const nextCursor = hasMore && last ? encodeCursor({ revision: Number(last.draft_revision) }) : null;
+  return c.json({ data, page: { nextCursor } });
+});
+
+/** POST /v1/workspaces/:wsId/versions — create a draft version snapshot for current revision. */
+workspaceRoutes.post('/v1/workspaces/:wsId/versions', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+  const wsId = parseUuidParam(c.req.param('wsId'), 'wsId');
+  const expectedRevision = parseIfMatch(c.req.header('If-Match'), true)!;
+  const key = parseIdempotencyKey(c.req.header('Idempotency-Key'));
+  const body = await readJsonBody(c, WorkspaceVersionCreate);
+  const objectRequestId = opaqueIdToUuid(body.objectId, 'objectId');
+  const ctx = dbContext(c);
+
+  const result = await withIdempotency(
+    {
+      actorId: ctx.actorId,
+      operation: `workspaces.versions:${wsId}:${expectedRevision}`,
+      key,
+      body: JSON.stringify(body),
+      waitUntil: waitUntilFor(c),
+    },
+    async () => {
+      const row = await rethrowWithCurrentRevision(ctx, wsId, () =>
+        createWorkspaceVersion(ctx, wsId, expectedRevision, { objectRequestId, label: body.label }),
+      );
+      const data = toVersionDto(row);
+      return { status: 201, data };
+    },
+  );
+  return c.json({ data: result.data }, 201, result.replayed ? { 'Idempotent-Replayed': 'true' } : {});
+});

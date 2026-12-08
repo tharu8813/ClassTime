@@ -7,7 +7,9 @@ import { requestContext } from './middleware/request-id.ts';
 import { billingTrialRoutes } from './routes/billing-trial.ts';
 import { catalogRoutes } from './routes/catalog.ts';
 import { meRoutes } from './routes/me.ts';
+import { storageRoutes } from './routes/storage.ts';
 import { systemRoutes } from './routes/system.ts';
+import { workspaceRoutes } from './routes/workspaces.ts';
 import type { AppEnv } from './context.ts';
 
 /**
@@ -29,6 +31,8 @@ export function createApp(overrides: Partial<AppDeps> = {}): Hono<AppEnv> {
   // --- routes added by later phases go below, one line each ---
   app.route('/', catalogRoutes); // Phase 3
   app.route('/', billingTrialRoutes); // Phase 3
+  app.route('/', workspaceRoutes); // Phase 4A
+  app.route('/', storageRoutes); // Phase 4A
 
   app.notFound(onNotFound);
   app.onError(onError);
