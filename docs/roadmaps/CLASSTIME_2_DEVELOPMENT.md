@@ -16,7 +16,7 @@
 | 4B | 교육기관·구성원·초대 (및 클라우드 동기화 엔진 통합) | 3 | 4A·4C·7·9와 병렬 | 동기화 엔진 완료 (4D 통합) · 기관 UI 대기 |
 | 4C | 클라우드 워크스페이스 초안 동기화·교사 UI(Editor) | 3, 2A, 4A의 업로드 API 계약 | 4A(구현)·4B·7과 병렬 | 완료 (Phase 4D 원격 E2E 검증) |
 | 5 | 온라인 게시·입장 코드·수강 (5A·5B·5C·5D) | 4A, 4C | 5A·5B·5C 병렬, 7·8·9와 병렬 | 완료 ([Phase 5D 원격 검증](../backend/REMOTE_DEPLOYMENT_PHASE_5D.md)) |
-| 6 | 온라인 학습·제출·교사 재채점 | 5 | 7·8·9와 병렬 | 대기 |
+| 6 | 온라인 학습·제출·교사 재채점 (6A·6B·6C·6D·6E) | 5 | 6A·6B·6C 병렬(6D 부분 병렬), 7·8·9와 병렬 | 준비 완료 ([계획](PHASE_6_DEVELOPMENT_PLAN.md)) |
 | 7 | 이메일 발송(outbox·Cron·웹훅) | 3 (초대 템플릿은 4B 계약) | 4·5·6과 병렬 | 대기 |
 | 8 | 결제 어댑터·구독 | 3, **결제 대행사 결정** | 4~7과 병렬 | 결정 대기 |
 | 9 | 관리자·운영·지원·개인정보 처리 | 3 | 4~8과 병렬 | 대기 |
@@ -123,10 +123,17 @@
 - **과제**: 스냅샷 생성·봉인(학생 매니페스트에서 비공개 자료 제외 검증), 게시 상태·예약, 입장 코드(HMAC secret `JOIN_CODE_HMAC_SECRET`), 참여·승인·차단, 학생별 공개·마감, 학생 수업 받기 → 로컬 `.classtime` 생성(기존 형식, 진도·코드 보존).
 - **금지**: 기존 `workspace:publish`(파일 내보내기) 변경, 학생 응답에 비공개 자료.
 
-### Phase 6 — 온라인 학습·제출·재채점
-- **담당**: `workers/api/src/*/{progress,submissions,grading}*`, 마이그레이션 M-06, `electron/cloud/` 제출·내려받기, Student 제출 경로, Editor 온라인 제출 받기.
-- **과제**: 진행 보고, 시도 기록, 제출(멱등), 교사 제출 목록·내려받기 → 기존 가져오기·재채점(`core/gradebook.cjs`) → `grading_runs`·`grades` 기록, 피드백·재제출 요청, 성적표.
-- **금지**: 서버에서 학생 코드 실행, 공통 엔진 동작 변경(필요하면 두 경로 회귀와 함께 별도 PR), hidden 테스트 상세 노출.
+### Phase 6 — 온라인 학습·제출·재채점 (6A · 6B · 6C · 6D · 6E)
+- **상세 계획 및 병렬 파일 소유권**: [PHASE_6_DEVELOPMENT_PLAN.md](PHASE_6_DEVELOPMENT_PLAN.md)
+- **고정 계약 및 설계**: [ONLINE_GRADING_ARCHITECTURE.md](../backend/ONLINE_GRADING_ARCHITECTURE.md) · [PHASE_6_DATABASE_STORAGE_PLAN.md](../backend/PHASE_6_DATABASE_STORAGE_PLAN.md) · [LEARNING_SUBMISSION_API_CONTRACT.md](../backend/LEARNING_SUBMISSION_API_CONTRACT.md) · [CLOUD_LEARNING_GRADING_IPC.md](../backend/CLOUD_LEARNING_GRADING_IPC.md)
+- **담당**:
+  - **6A (백엔드)**: `workers/api/src/{routes,services,db}/{progress,submissions,grading,announcements}*`, `routes/storage.ts`, `storage/keys.ts` (`grading` 키 정렬), 마이그레이션 M-06A/B/C
+  - **6B (Student)**: `electron/cloud/learning/*`, `src/shared/cloud-learning-*`, `src/student-workspace.mjs`
+  - **6C (Editor)**: `electron/cloud/grading/*`, `src/shared/cloud-grading-*`, `src/teacher-workspace.mjs`
+  - **6D (무결성·보안)**: `tests/phase6-*.test.cjs`, `workers/api/test/security-phase6*.test.ts`, `supabase/tests/*_phase6_security*.sql`
+  - **6E (통합·검증)**: PR 병합, dev 적용, 18개 원격 E2E 검증, `REMOTE_DEPLOYMENT_PHASE_6E.md`
+- **과제**: 학생 디바운스 자동 저장(변경 파일만 업로드)·다중 PC 이어가기·충돌 해결·오프라인 큐·문제별/일괄 제출(`.classresult` 동시 백업), 교사 제출 목록/코드 열람·`withOfficialGrading`+`core/gradebook.cjs` 개별/일괄(`:batch`) 로컬 공식 재채점·수동 성적·피드백·재제출 요청·성적표 통합·수업 공지.
+- **금지**: 서버에서 학생 코드 실행, 공통 엔진(`core/`) 동작 변경(필요하면 두 경로 회귀와 함께 별도 PR), `hidden` 테스트 상세 노출.
 
 ### Phase 7 — 이메일
 - **담당**: `workers/api/src/email/**`, `workers/api/src/jobs/**`, `routes/webhooks-resend.ts`, 마이그레이션 M-10(+ 알림 설정 표 제안).

@@ -1,5 +1,12 @@
 # Phase 6 — 온라인 학습·제출·교사 재채점
 
+> **분할 안내**: Phase 6은 병렬 개발을 위해 5개 하위 단계로 분할되었다. 전체 계획은 [../PHASE_6_DEVELOPMENT_PLAN.md](../PHASE_6_DEVELOPMENT_PLAN.md)를, 실제 실행은 아래 독립 프롬프트를 사용한다.
+> - [PHASE_6A_LEARNING_SUBMISSION_BACKEND.md](PHASE_6A_LEARNING_SUBMISSION_BACKEND.md) — 백엔드 (Supabase M-06A/B/C · Worker API · R2 스코프)
+> - [PHASE_6B_STUDENT_LEARNING_SUBMISSION.md](PHASE_6B_STUDENT_LEARNING_SUBMISSION.md) — ClassTime Student (자동 저장 · 다중 PC 동기화 · 제출 UI/IPC)
+> - [PHASE_6C_EDITOR_GRADING_MANAGEMENT.md](PHASE_6C_EDITOR_GRADING_MANAGEMENT.md) — ClassTime Editor (제출 관리 · 로컬 공식 재채점 · 성적표 UI/IPC)
+> - [PHASE_6D_INTEGRITY_SECURITY_VERIFICATION.md](PHASE_6D_INTEGRITY_SECURITY_VERIFICATION.md) — 무결성 · 채점 신뢰성 · 보안 검증
+> - [PHASE_6E_INTEGRATION_E2E_VERIFICATION.md](PHASE_6E_INTEGRATION_E2E_VERIFICATION.md) — 최종 통합 · 원격 dev 배포 · E2E 검증
+
 당신은 **Phase 6** 담당이다. 목표: 온라인 수강 학생의 진행·시도·제출을 서버에 기록하고, 교사가 기존 공통 엔진으로 재채점해 공식 성적을 기록하게 한다.
 
 ## 먼저 읽을 것
