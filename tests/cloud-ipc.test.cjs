@@ -133,5 +133,39 @@ test('preload exposes the five cloud channels and a change listener, and refuses
   assert.equal(app.listeners.has('cloud:changed'), false);
   const preview = run(['--classtime-preview']);
   await assert.rejects(preview.bridge.invoke('cloud:auth-state'), /미리보기/);
+  await assert.rejects(preview.bridge.invoke('cloud:entitlements'), /미리보기/);
+  await assert.rejects(preview.bridge.invoke('cloud:workspace-list'), /미리보기/);
   assert.equal(preview.requests.length, 0);
+
+  // Phase 4C preload channels and workspace change listener.
+  const wsChannels = [
+    'cloud:workspace-list', 'cloud:workspace-trash', 'cloud:workspace-create', 'cloud:workspace-open',
+    'cloud:workspace-rename', 'cloud:workspace-duplicate', 'cloud:workspace-delete', 'cloud:workspace-restore',
+    'cloud:workspace-import-local', 'cloud:workspace-export-local', 'cloud:workspace-sync',
+    'cloud:workspace-sync-status', 'cloud:workspace-conflict-detail', 'cloud:workspace-conflict-resolve',
+    'cloud:workspace-quota'
+  ];
+  const prevLen = app.requests.length;
+  for (const ch of wsChannels) await app.bridge.invoke(ch, {});
+  assert.deepEqual(app.requests.slice(prevLen).map(([ch]) => ch), wsChannels);
+  const wsSeen = [];
+  const stopWs = app.bridge.onCloudWorkspaceChange(payload => wsSeen.push(payload));
+  app.listeners.get('cloud:workspace-changed')({}, { workspaceId: 'ws-1', syncState: 'saved' });
+  assert.deepEqual(wsSeen, [{ workspaceId: 'ws-1', syncState: 'saved' }]);
+  stopWs();
+  assert.equal(app.listeners.has('cloud:workspace-changed'), false);
+});
+
+test('cloud:entitlements requires configuration and sign-in, and never leaks tokens', async t => {
+  const unconfigured = harness(t, { role: 'teacher' });
+  assert.equal((await unconfigured.invoke('cloud:entitlements')).error.code, 'not_configured');
+
+  const fake = await startFakeCloud(); t.after(fake.close);
+  const env = { CLASSTIME_API_URL: fake.base, CLASSTIME_SUPABASE_URL: fake.base, CLASSTIME_SUPABASE_PUBLISHABLE_KEY: PUBLISHABLE_KEY };
+  const h = harness(t, { role: 'teacher', env });
+  assert.equal((await h.invoke('cloud:entitlements')).error.code, 'unauthorized');
+  await h.invoke('cloud:auth-sign-in', { email: USER.email, password: USER.password });
+  const res = await h.invoke('cloud:entitlements');
+  assert.equal(res.ok, true);
+  assert.equal(res.entitlements.planCode, 'free');
 });

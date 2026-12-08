@@ -22,7 +22,7 @@ applySyntaxTheme(monaco, readIdeSettings());
 const MODE_LABELS = { workspace: '워크스페이스', gradebook: '성적 관리' };
 const MODE_ICONS = { workspace: 'folder', gradebook: 'chart' };
 const root = document.getElementById('app');
-let mode, ide = null, disposePack = () => {}, gradebookTab = null, gradebook = { show() {} }, assistant = null;
+let mode, ide = null, disposePack = () => {}, gradebookTab = null, gradebook = { show() {} }, assistant = null, clioLauncher = null;
 // The gradebook reads the open workspace's grade database, so it stays disabled until a
 // workspace is open. teacher-workspace reports that change from its render pass.
 function updateGradebookTab(open = hasOpenWorkspace()) {
@@ -32,7 +32,11 @@ function updateGradebookTab(open = hasOpenWorkspace()) {
   gradebookTab.setAttribute('aria-disabled', String(!open));
   gradebookTab.title = open ? '성적 관리' : '워크스페이스를 먼저 열어 주세요.';
 }
-onWorkspaceStateChange(open => { updateGradebookTab(open); assistant?.refreshScope(); });
+function updateClioVisibility(open = hasOpenWorkspace()) {
+  if (clioLauncher) clioLauncher.hidden = !open;
+  if (!open) assistant?.close?.();
+}
+onWorkspaceStateChange(open => { updateGradebookTab(open); updateClioVisibility(open); assistant?.refreshScope(); });
 function layout() {
   disposeWorkspaceEditor();
   disposeGradebook();
@@ -64,7 +68,9 @@ function layout() {
   if (titleCenter) ide.titlebar.insertBefore(tabs, titleCenter);
   else ide.navigation.append(tabs);
   // AI 도우미: one floating window for the whole app; the title-bar button opens and closes it.
-  if (assistant) ide.titleActions.prepend(assistant.launcher());
+  clioLauncher = assistant ? assistant.launcher() : null;
+  if (clioLauncher) ide.titleActions.prepend(clioLauncher);
+  updateClioVisibility();
   if (mode === 'workspace') renderTeacherWorkspace(ide, monaco, javaLsp, csharpLsp);
   else {
     const host = el('div', 'ide-page-host view-enter');

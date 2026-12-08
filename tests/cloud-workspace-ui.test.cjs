@@ -1,0 +1,498 @@
+'use strict';
+// Phase 4C: ClassTime Editor online workspace UI/UX, quota, offline, import, and sync conflict tests.
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { createWorkspace } = require('../core/workspace.cjs');
+
+const tick = () => new Promise(resolve => setImmediate(resolve));
+const flush = async (n = 6) => { for (let i = 0; i < n; i++) await tick(); };
+
+class Element extends EventTarget {
+  constructor(tag) {
+    super();
+    this.tag = tag;
+    this.children = [];
+    this.attributes = {};
+    this.dataset = {};
+    this.style = { setProperty() {} };
+    this.isConnected = true;
+    this.value = '';
+    this.textContent = '';
+    this.hidden = false;
+    this.disabled = false;
+    this.open = false;
+    this.inert = false;
+    this.className = '';
+    const classes = new Set();
+    this.classList = {
+      add: (...names) => { for (const n of names) if (n) classes.add(n); this.className = [...classes].join(' '); },
+      remove: (...names) => { for (const n of names) classes.delete(n); this.className = [...classes].join(' '); },
+      toggle: (n, on) => { const next = on === undefined ? !classes.has(n) : !!on; if (next) classes.add(n); else classes.delete(n); this.className = [...classes].join(' '); return next; },
+      contains: n => classes.has(n)
+    };
+  }
+  append(...nodes) {
+    for (const node of nodes) {
+      if (!node || typeof node === 'string') continue;
+      if (node.parentElement) node.parentElement.children = node.parentElement.children.filter(c => c !== node);
+      node.parentElement = this;
+      this.children.push(node);
+      if (this.tag === 'select' && !this.value && node.tag === 'option' && node.value) this.value = node.value;
+    }
+  }
+  replaceChildren(...nodes) {
+    for (const c of this.children) c.parentElement = null;
+    this.children = [];
+    this.append(...nodes);
+  }
+  get firstChild() { return this.children[0] || null; }
+  setAttribute(k, v) { this.attributes[k] = String(v); }
+  getAttribute(k) { return this.attributes[k] ?? null; }
+  removeAttribute(k) { delete this.attributes[k]; }
+  showModal() { this.open = true; }
+  close() { this.open = false; }
+  focus() {}
+  select() {}
+  remove() {
+    this.isConnected = false;
+    if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(c => c !== this);
+  }
+  all(pred) { return [...(pred(this) ? [this] : []), ...this.children.flatMap(c => c.all(pred))]; }
+  find(pred) { return this.all(pred)[0]; }
+  text() { return [this.textContent, ...this.children.map(c => c.text())].join(' '); }
+}
+
+function installDom(t, invoke) {
+  const original = { window: global.window, document: global.document, confirm: global.confirm };
+  const savedTimeout = global.setTimeout;
+  t.after(() => { Object.assign(global, original); global.setTimeout = savedTimeout; });
+  global.setTimeout = (fn, ms) => { const timer = savedTimeout(fn, ms); timer.unref?.(); return timer; };
+
+  const cloudListeners = [];
+  const wsListeners = [];
+  const winEvents = new Map();
+  const body = new Element('body');
+  const doc = {
+    body,
+    documentElement: new Element('html'),
+    activeElement: null,
+    createElement: tag => new Element(tag),
+    createElementNS: (_ns, tag) => new Element(tag),
+    getElementById: () => body
+  };
+  global.document = doc;
+  global.confirm = () => true;
+  global.window = {
+    addEventListener: (name, handler) => winEvents.set(name, handler),
+    removeEventListener: (name) => winEvents.delete(name),
+    close: () => {},
+    classTime: {
+      invoke,
+      onCloudChange: cb => { cloudListeners.push(cb); return () => { const i = cloudListeners.indexOf(cb); if (i >= 0) cloudListeners.splice(i, 1); }; },
+      onCloudWorkspaceChange: cb => { wsListeners.push(cb); return () => { const i = wsListeners.indexOf(cb); if (i >= 0) wsListeners.splice(i, 1); }; }
+    }
+  };
+  return {
+    body,
+    winEvents,
+    emitCloud: payload => cloudListeners.forEach(cb => cb(payload)),
+    emitWorkspace: payload => wsListeners.forEach(cb => cb(payload))
+  };
+}
+
+function createFakeIde() {
+  const views = new Map(['explorer', 'project', 'workspace', 'run', 'packs'].map(id => [id, new Element('div')]));
+  const statuses = new Map();
+  let menus = [];
+  let workAreaVisible = true;
+  return {
+    element: new Element('div'),
+    editorArea: new Element('div'),
+    tabStrip: new Element('div'),
+    breadcrumb: new Element('div'),
+    titlebar: new Element('header'),
+    titleActions: new Element('div'),
+    navigation: new Element('div'),
+    settings: { panelSide: 'left' },
+    view: id => views.get(id),
+    clearView: id => { const v = views.get(id); v?.replaceChildren(); return v; },
+    clearPanel: () => new Element('div'),
+    sidebarHeading: () => {},
+    setSubtitle: () => {},
+    refreshCommandAvailability: () => {},
+    setRunActive: () => {},
+    registerEditorRightPane: () => () => {},
+    refreshAiDock: () => {},
+    setWorkAreaVisible: v => { workAreaVisible = !!v; },
+    getWorkAreaVisible: () => workAreaVisible,
+    setMenus: m => { menus = m; },
+    getMenus: () => menus,
+    setStatus: (id, text, opts = {}) => { statuses.set(id, { text, ...opts }); },
+    getStatus: id => statuses.get(id),
+    showView: () => {},
+    showPanelTab: () => {},
+    openPalette: () => {},
+    dockSidebar: () => {},
+    toggleSidebar: () => {},
+    togglePanel: () => {}
+  };
+}
+
+test('pure helpers: quota policies (Free 3GB / Pro 10GB / Education 50GB), sync states, filter & sort', async () => {
+  const { computeQuotaSummary, describeSyncState, filterAndSortWorkspaces, SYNC_STATES, formatBytes } =
+    await import('../src/shared/cloud-workspace-client.mjs');
+
+  const free = computeQuotaSummary({ planCode: 'free', accessState: 'free', canWrite: true }, { usedBytes: 1.5 * 1024 ** 3 });
+  assert.equal(free.planLabel, 'Free');
+  assert.equal(free.limitBytes, 3 * 1024 ** 3);
+  assert.equal(free.percent, 50);
+  assert.equal(free.warningLevel, 'normal');
+  assert.equal(free.maxWorkspacesUnlimited, true);
+  assert.equal(free.upgradeComingSoon, true);
+
+  const pro = computeQuotaSummary({ planCode: 'pro', accessState: 'active' }, { usedBytes: 9 * 1024 ** 3 });
+  assert.equal(pro.limitBytes, 10 * 1024 ** 3);
+  assert.equal(pro.warningLevel, 'near');
+
+  const edu = computeQuotaSummary({ planCode: 'education', accessState: 'active' }, { usedBytes: 51 * 1024 ** 3 });
+  assert.equal(edu.limitBytes, 50 * 1024 ** 3);
+  assert.equal(edu.isShared, true);
+  assert.equal(edu.warningLevel, 'exceeded');
+  assert.equal(edu.remainingBytes, 0);
+  assert.match(formatBytes(3 * 1024 ** 3), /3(\.0)? GB/);
+
+  for (const state of SYNC_STATES) {
+    const desc = describeSyncState(state, { isCloud: true, pendingCount: 3, lastError: '시간 초과' });
+    assert.ok(desc.label.length > 0);
+    assert.ok(desc.icon.length > 0);
+  }
+  assert.equal(describeSyncState('pending', { pendingCount: 2 }).label, '동기화 대기 (2)');
+
+  const items = [
+    { id: '1', title: '자바 기초', description: '반복문', updatedAt: '2026-12-01T10:00:00Z', createdAt: '2026-11-01T10:00:00Z', sizeBytes: 100 },
+    { id: '2', title: '파이썬', description: '자료구조', updatedAt: '2026-12-05T10:00:00Z', createdAt: '2026-11-10T10:00:00Z', sizeBytes: 500 },
+    { id: '3', title: '삭제됨', description: '', deletedAt: '2026-12-06T10:00:00Z', updatedAt: '2026-12-06T10:00:00Z', createdAt: '2026-11-05T10:00:00Z', sizeBytes: 200 }
+  ];
+  assert.deepEqual(filterAndSortWorkspaces(items, { sortBy: 'updatedDesc' }).map(x => x.id), ['2', '1']);
+  assert.deepEqual(filterAndSortWorkspaces(items, { query: '자료구조' }).map(x => x.id), ['2']);
+  assert.deepEqual(filterAndSortWorkspaces(items, { sortBy: 'titleAsc' }).map(x => x.id), ['1', '2']);
+  assert.deepEqual(filterAndSortWorkspaces(items, { sortBy: 'sizeDesc' }).map(x => x.id), ['2', '1']);
+  assert.deepEqual(filterAndSortWorkspaces(items, { includeDeleted: true }).map(x => x.id), ['3']);
+});
+
+test('cloud workspace manager: list, search, sort, rename, duplicate, delete, trash restore, export, retry', async t => {
+  const calls = [];
+  let failListOnce = true;
+  let activeItems = [
+    { id: 'ws-1', title: '자바 입문', description: '1학기', lessonCount: 3, problemCount: 12, sizeBytes: 2048, updatedAt: '2026-12-07T09:00:00Z', createdAt: '2026-12-01T09:00:00Z', syncState: 'saved' },
+    { id: 'ws-2', title: '알고리즘', description: '심화', lessonCount: 5, problemCount: 20, sizeBytes: 4096, updatedAt: '2026-12-08T09:00:00Z', createdAt: '2026-12-02T09:00:00Z', syncState: 'pending', pendingCount: 2 }
+  ];
+  let trashItems = [
+    { id: 'ws-old', title: '지난 수업', lessonCount: 1, problemCount: 2, sizeBytes: 512, updatedAt: '2026-11-01T00:00:00Z', createdAt: '2026-10-01T00:00:00Z', deletedAt: '2026-12-03T00:00:00Z' }
+  ];
+
+  installDom(t, async (channel, payload) => {
+    calls.push([channel, payload]);
+    if (channel === 'window:confirm') return true;
+    if (channel === 'cloud:auth-state') return { configured: true, signedIn: true, email: 't@example.test' };
+    if (channel === 'cloud:status') return { connectivity: 'online' };
+    if (channel === 'cloud:entitlements') return { ok: true, entitlements: { planCode: 'pro', accessState: 'active', canWrite: true } };
+    if (channel === 'cloud:workspace-quota') return { ok: true, usage: { usedBytes: 9 * 1024 ** 3 } };
+    if (channel === 'cloud:workspace-list') {
+      if (failListOnce) { failListOnce = false; return { ok: false, error: { code: 'upstream_unavailable', message: '일시적 오류' } }; }
+      return { ok: true, items: activeItems };
+    }
+    if (channel === 'cloud:workspace-trash') return { ok: true, items: trashItems };
+    if (channel === 'cloud:workspace-rename') {
+      const target = activeItems.find(x => x.id === payload.workspaceId);
+      if (target) target.title = payload.title;
+      return { ok: true };
+    }
+    if (channel === 'cloud:workspace-duplicate') {
+      activeItems.push({ id: 'ws-3', title: '알고리즘 사본', lessonCount: 5, problemCount: 20, sizeBytes: 4096, updatedAt: '2026-12-08T10:00:00Z', createdAt: '2026-12-08T10:00:00Z', syncState: 'saved' });
+      return { ok: true };
+    }
+    if (channel === 'cloud:workspace-export-local') return { ok: true, path: 'C:/export/ws.classworkspace' };
+    if (channel === 'cloud:workspace-delete') {
+      const idx = activeItems.findIndex(x => x.id === payload.workspaceId);
+      if (idx >= 0) {
+        const [removed] = activeItems.splice(idx, 1);
+        trashItems.push({ ...removed, deletedAt: '2026-12-08T11:00:00Z' });
+      }
+      return { ok: true };
+    }
+    if (channel === 'cloud:workspace-restore') {
+      const idx = trashItems.findIndex(x => x.id === payload.workspaceId);
+      if (idx >= 0) {
+        const [restored] = trashItems.splice(idx, 1);
+        delete restored.deletedAt;
+        activeItems.push(restored);
+      }
+      return { ok: true };
+    }
+    return { ok: true };
+  });
+
+  const { renderCloudWorkspaceManager } = await import('../src/shared/cloud-workspace-ui.mjs');
+  const host = new Element('div');
+  const mgr = renderCloudWorkspaceManager(host);
+  await tick(); await tick();
+  assert.ok(host.text().includes('일시적 오류'));
+  host.find(n => n.tag === 'button' && n.textContent === '다시 시도').dispatchEvent(new Event('click'));
+  await tick(); await tick();
+
+  const text = host.text();
+  assert.ok(text.includes('Pro 플랜'));
+  assert.ok(text.includes('플랜 업그레이드 · 출시 예정'));
+  assert.ok(text.includes('자바 입문'));
+  assert.ok(text.includes('알고리즘'));
+  assert.ok(text.includes('동기화 대기 (2)'));
+
+  // Search filters list
+  const search = host.find(n => n.tag === 'input');
+  search.value = '자바';
+  search.dispatchEvent(new Event('input'));
+  assert.ok(host.text().includes('자바 입문'));
+  assert.ok(!host.text().includes('알고리즘'));
+  search.value = '';
+  search.dispatchEvent(new Event('input'));
+
+  // Duplicate and export
+  const dupBtns = host.all(n => n.tag === 'button' && n.textContent === '복제');
+  dupBtns[0].dispatchEvent(new Event('click'));
+  await tick(); await tick();
+  assert.ok(host.text().includes('알고리즘 사본'));
+
+  const exportBtns = host.all(n => n.tag === 'button' && n.textContent === '로컬 내보내기');
+  exportBtns[0].dispatchEvent(new Event('click'));
+  await tick();
+  assert.ok(calls.some(([ch]) => ch === 'cloud:workspace-export-local'));
+
+  // Delete moves to trash, trash tab restores
+  const delBtns = host.all(n => n.tag === 'button' && n.textContent === '삭제');
+  delBtns[0].dispatchEvent(new Event('click'));
+  await flush();
+  host.find(n => n.tag === 'button' && n.textContent === '휴지통').dispatchEvent(new Event('click'));
+  await flush();
+  assert.ok(host.text().includes('지난 수업'));
+  const oldRow = host.find(n => n.dataset?.workspaceId === 'ws-old');
+  oldRow.find(n => n.tag === 'button' && n.textContent === '복구').dispatchEvent(new Event('click'));
+  await flush();
+  assert.ok(calls.some(([ch, p]) => ch === 'cloud:workspace-restore' && p.workspaceId === 'ws-old'));
+  mgr.dispose();
+});
+
+test('login/logout states in manager and storage quota card in account panel', async t => {
+  let signedIn = false;
+  installDom(t, async channel => {
+    if (channel === 'cloud:auth-state') return { configured: true, signedIn, email: 't@example.test', displayName: '김교사', roles: ['teacher'], profileStatus: 'loaded', verified: true, remembered: true };
+    if (channel === 'cloud:status') return { connectivity: 'online' };
+    if (channel === 'cloud:entitlements') return { ok: true, entitlements: { planCode: 'education', accessState: 'active', canWrite: true } };
+    if (channel === 'cloud:workspace-quota') return { ok: true, usage: { usedBytes: 51 * 1024 ** 3 } };
+    return { ok: true, items: [] };
+  });
+
+  const { renderCloudWorkspaceManager } = await import('../src/shared/cloud-workspace-ui.mjs');
+  const { renderCloudAccount } = await import('../src/shared/cloud-account.mjs');
+
+  const mgrHost = new Element('div');
+  let loginClicked = false;
+  const mgr = renderCloudWorkspaceManager(mgrHost, { onOpenAccount: () => { loginClicked = true; } });
+  await tick(); await tick();
+  assert.ok(mgrHost.text().includes('ClassTime 계정에 로그인하면'));
+  mgrHost.find(n => n.tag === 'button' && n.textContent === 'ClassTime 계정 로그인').dispatchEvent(new Event('click'));
+  await tick();
+  assert.equal(loginClicked, true);
+  mgr.dispose();
+
+  signedIn = true;
+  const accHost = new Element('div');
+  const disposeAcc = renderCloudAccount(accHost, { role: 'teacher' });
+  await tick(); await tick();
+  assert.ok(accHost.text().includes('Education 플랜'));
+  assert.ok(accHost.text().includes('기관 공유 50 GB'));
+  assert.ok(accHost.text().includes('클라우드 저장 용량이 가득 찼습니다'));
+  disposeAcc();
+});
+
+test('create workspace dialog: cloud vs local, login gate, unlimited policy, failure and retry', async t => {
+  let signedIn = false;
+  let failCreateOnce = true;
+  const created = [];
+  const dom = installDom(t, async (channel, payload) => {
+    if (channel === 'cloud:auth-state') return { configured: true, signedIn };
+    if (channel === 'cloud:workspace-create') {
+      if (failCreateOnce) { failCreateOnce = false; return { ok: false, error: { code: 'upstream_unavailable', message: '서버 연결 실패' } }; }
+      created.push(payload);
+      return { ok: true, workspace: createWorkspace(payload.title), revision: 1, cloud: { workspaceId: 'ws-new' } };
+    }
+    return { ok: true };
+  });
+
+  const { createWorkspaceDialog } = await import('../src/teacher-workspace.mjs');
+  const promise = createWorkspaceDialog(null, { defaultStorage: 'cloud' });
+  await tick(); await tick();
+
+  const dialog = dom.body.find(n => n.tag === 'dialog');
+  assert.ok(dialog.text().includes('워크스페이스 생성 수는 Free · Pro · Education 모두 무제한'));
+  assert.ok(dialog.text().includes('로그인해야 합니다'));
+  const submit = dialog.find(n => n.tag === 'button' && n.textContent === '만들기');
+  assert.equal(submit.disabled, true);
+
+  // Switch to local re-enables without login, then switch back to cloud when signed in
+  dialog.find(n => n.dataset?.storage === 'local').dispatchEvent(new Event('click'));
+  assert.equal(submit.disabled, false);
+
+  signedIn = true;
+  const promise2 = (dialog.find(n => n.tag === 'button' && n.textContent === '취소').dispatchEvent(new Event('click')), await promise, createWorkspaceDialog(null, { defaultStorage: 'cloud' }));
+  await tick(); await tick();
+  const d2 = dom.body.find(n => n.tag === 'dialog');
+  const titleInput = d2.find(n => n.tag === 'input');
+  const descInput = d2.find(n => n.tag === 'textarea');
+  titleInput.value = '새 클라우드 수업';
+  descInput.value = '2026 2학기';
+  d2.find(n => n.tag === 'form').dispatchEvent(new Event('submit'));
+  await tick(); await tick();
+  assert.ok(d2.text().includes('서버 연결 실패'));
+
+  // Retry succeeds
+  d2.find(n => n.tag === 'form').dispatchEvent(new Event('submit'));
+  await tick(); await tick();
+  const result = await promise2;
+  assert.equal(result.cloud.workspaceId, 'ws-new');
+  assert.equal(created[0].title, '새 클라우드 수업');
+  assert.equal(created[0].description, '2026 2학기');
+});
+
+test('import dialog: progress, duplicate handling, and original local file preservation', async t => {
+  let attempt = 0;
+  const payloads = [];
+  const dom = installDom(t, async (channel, payload) => {
+    if (channel === 'cloud:workspace-import-local') {
+      if (payload?.step === 'pick') return { ok: true, path: 'C:/수업/원본.classworkspace', title: '원본 수업' };
+      attempt++;
+      payloads.push(payload);
+      if (attempt === 1) return { ok: false, error: { code: 'duplicate_workspace', message: '같은 이름의 워크스페이스가 이미 있습니다.' } };
+      return { ok: true, workspaceId: 'ws-imp' };
+    }
+    return { ok: true };
+  });
+
+  const { openCloudImportDialog } = await import('../src/shared/cloud-workspace-ui.mjs');
+  const promise = openCloudImportDialog();
+  const dialog = dom.body.find(n => n.tag === 'dialog');
+  assert.ok(dialog.text().includes('원본 로컬 파일은 수정되거나 삭제되지 않고 그대로 보존'));
+
+  dialog.find(n => n.tag === 'button' && n.textContent === '파일 선택').dispatchEvent(new Event('click'));
+  await tick(); await tick();
+  dialog.find(n => n.tag === 'form').dispatchEvent(new Event('submit'));
+  await tick(); await tick();
+  assert.ok(dialog.text().includes('같은 이름의 워크스페이스가 이미 있습니다'));
+
+  dialog.find(n => n.tag === 'form').dispatchEvent(new Event('submit'));
+  await tick(); await tick();
+  const res = await promise;
+  assert.equal(res.workspaceId, 'ws-imp');
+  assert.equal(payloads[1].onDuplicate, 'create_copy');
+});
+
+test('sync conflict dialog: compares versions and resolves without auto-overwrite', async t => {
+  const resolutions = [];
+  const dom = installDom(t, async (channel, payload) => {
+    if (channel === 'cloud:workspace-conflict-resolve') {
+      resolutions.push(payload);
+      return { ok: true };
+    }
+    return { ok: true };
+  });
+
+  const { openSyncConflictDialog } = await import('../src/shared/cloud-workspace-ui.mjs');
+  const promise = openSyncConflictDialog({
+    workspaceId: 'ws-1',
+    local: { revision: 4, updatedAt: '2026-12-08T10:00:00Z', lessonCount: 2, problemCount: 6 },
+    cloud: { revision: 5, updatedAt: '2026-12-08T10:05:00Z', lessonCount: 2, problemCount: 7 },
+    diffs: [{ change: 'added', title: '문제 7', detail: '클라우드에서 추가됨' }]
+  });
+
+  const dialog = dom.body.find(n => n.tag === 'dialog');
+  const text = dialog.text();
+  assert.ok(text.includes('로컬 버전 (이 PC)'));
+  assert.ok(text.includes('클라우드 버전'));
+  assert.ok(text.includes('저장본 4'));
+  assert.ok(text.includes('저장본 5'));
+  assert.ok(text.includes('문제 7'));
+  assert.ok(text.includes('자동으로 로컬 백업으로 안전하게 보관'));
+
+  dialog.find(n => n.tag === 'button' && n.textContent === '별도 복사본 저장').dispatchEvent(new Event('click'));
+  await tick();
+  const resolved = await promise;
+  assert.equal(resolved.strategy, 'save_copy');
+  assert.deepEqual(resolutions, [{ workspaceId: 'ws-1', strategy: 'save_copy' }]);
+});
+
+test('start screen, offline UX, session expiry preservation, and status bar sync states', async t => {
+  let syncCalls = 0;
+  let stored = createWorkspace('클라우드 수업');
+  const dom = installDom(t, async (channel, payload) => {
+    if (channel === 'workspace:recent') {
+      return [
+        { id: 'r1', title: '로컬 수업', path: 'C:/수업/로컬.classworkspace', source: 'local' },
+        { id: 'r2', title: '온라인 수업', cloudWorkspaceId: 'ws-cloud-1', source: 'cloud', updatedAt: '2026-12-08T09:00:00Z' }
+      ];
+    }
+    if (channel === 'cloud:workspace-open') {
+      return { workspace: structuredClone(stored), revision: 2, cloud: { workspaceId: payload.workspaceId } };
+    }
+    if (channel === 'workspace:save') {
+      stored = structuredClone(payload.workspace);
+      return { workspace: stored, revision: payload.revision + 1 };
+    }
+    if (channel === 'cloud:workspace-sync') {
+      syncCalls++;
+      return { ok: true, cloud: { workspaceId: payload.workspaceId } };
+    }
+    return { ok: true };
+  });
+
+  const { renderTeacherWorkspace } = await import('../src/teacher-workspace.mjs');
+  const ide = createFakeIde();
+  renderTeacherWorkspace(ide);
+  await tick(); await tick();
+
+  // Start screen shows cloud/local actions, trash, import, and recent badges
+  const startText = ide.editorArea.text();
+  assert.ok(startText.includes('새 워크스페이스'));
+  assert.ok(startText.includes('클라우드 워크스페이스'));
+  assert.ok(startText.includes('워크스페이스 열기'));
+  assert.ok(startText.includes('기존 워크스페이스 가져오기'));
+  assert.ok(startText.includes('휴지통'));
+  assert.ok(startText.includes('로컬'));
+  assert.ok(startText.includes('클라우드'));
+  assert.equal(ide.getWorkAreaVisible(), false);
+  assert.deepEqual(ide.getMenus().map(m => m.label), ['파일', '보기']);
+
+  // Open cloud recent item
+  ide.editorArea.find(n => n.tag === 'button' && n.textContent === '온라인 수업').dispatchEvent(new Event('click'));
+  await flush();
+  assert.equal(ide.getWorkAreaVisible(), true);
+  assert.equal(ide.getStatus('sync').text, '클라우드 저장됨');
+
+  // Offline event keeps editing enabled and marks pending/offline
+  dom.emitCloud({ status: { connectivity: 'offline' } });
+  assert.match(ide.getStatus('sync').text, /오프라인/);
+
+  // Recovery triggers sync
+  dom.emitCloud({ status: { connectivity: 'online' } });
+  await tick();
+  assert.equal(syncCalls, 1);
+  assert.equal(ide.getStatus('sync').text, '클라우드 저장됨');
+
+  // Session expiry preserves local work and shows auth_expired status
+  dom.emitCloud({ account: { signedIn: false, reason: { code: 'session_expired' } } });
+  await tick();
+  assert.match(ide.getStatus('sync').text, /로그인 만료/);
+
+  // Conflict event surfaces conflict status
+  dom.emitWorkspace({ workspaceId: 'ws-cloud-1', syncState: 'conflict', conflict: { local: { revision: 2 }, cloud: { revision: 3 } } });
+  assert.equal(ide.getStatus('sync').text, '충돌 발생');
+});

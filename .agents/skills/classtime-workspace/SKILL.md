@@ -26,7 +26,8 @@ metadata:
 - **[DB만] 게시·수강:** 불변 `public.publication_snapshots`(학생용·비공개 매니페스트 분리, 봉인 후 불변)와 `public.publication_snapshot_problems`(시도 한도 기본 10), 워크스페이스당 하나인 `public.publications`(offline·scheduled·published), `public.join_codes`(6자리 코드 HMAC만), `public.enrollments`(pending·active·blocked·withdrawn·rejected), 공개 범위·마감·공지·접속 표. 상태 뷰 `public.publication_status`.
 - **[구현·미배포] 클라우드 워크스페이스 API(Phase 4A):** `workers/api/src/routes/workspaces.ts`, `db/workspaces.ts`, 계약 [WORKSPACE_API_CONTRACT.md](../../../docs/backend/WORKSPACE_API_CONTRACT.md), 마이그레이션 `20261208130100`(저장소 `pending_migrations`).
 - **[구현, Mock API 검증] 데스크톱 클라우드 저장·동기화 엔진(Phase 4B):** `core/workspace-store.cjs` `user_version 5`(`cloud_link`), `electron/cloud/sync/*`(R2 저장소 클라이언트, 증분 diff·중복 방지, 오프라인 대기열 `cloud-queue.sqlite`, 계정별 캐시 격리, 409 충돌 감지·해결, `cloud:workspace-*` 교사 IPC). IPC 계약: `docs/backend/CLOUD_WORKSPACE_SYNC_IPC.md`.
-- **[미구현]:** 교사 UI 통합(Phase 4C), 게시·입장 코드·예약 게시(Phase 5). R2 원격 버킷은 비어 있다.
+- **[구현] 교사 Editor 온라인 워크스페이스 UI/UX (Phase 4C):** 시작 화면 클라우드 관리·휴지통·가져오기/내보내기·새 워크스페이스 저장 방식 선택·저장/동기화 상태 표시·오프라인/충돌 해결 UI·저장 용량/구독 카드(`src/shared/cloud-workspace-client.mjs`, `src/shared/cloud-workspace-ui.mjs`, `src/teacher-workspace.mjs`, `electron/preload.cjs`의 `cloud:workspace-*`·`cloud:entitlements` 경계).
+- **[미구현]:** 게시·입장 코드 API, 예약 게시 시작 작업자, 학생 온라인 학습 화면(Phase 5). R2 원격 버킷은 비어 있다.
 - 문서: `docs/backend/DATABASE_SCHEMA.md` 3.5–3.6, 관계는 `docs/backend/DATABASE_RELATIONSHIPS.md` 4–5장.
 
 ## 관련 시스템

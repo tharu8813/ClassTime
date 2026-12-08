@@ -3,6 +3,8 @@
 // { signedIn, email, displayName, roles, ... }. The account is optional and separate from the
 // .classtime file sign-in (name + PIN/password), which this module does not touch.
 import { api, el, action, confirmAction } from './dom.mjs';
+import { computeQuotaSummary } from './cloud-workspace-client.mjs';
+import { renderStorageQuotaCard } from './cloud-workspace-ui.mjs';
 
 const ROLE_LABELS = { student: '학생', teacher: '교사', admin: '관리자' };
 const CONNECTIVITY = {
@@ -167,6 +169,22 @@ export function renderCloudAccount(host, { role = 'student' } = {}) {
     signOut.disabled = signOutAll.disabled = busy;
     buttons.append(manage, signOut, signOutAll);
     children.push(buttons);
+    if (role === 'teacher') {
+      const quotaSection = el('div', 'cloud-subscription-card');
+      quotaSection.hidden = true;
+      children.push(quotaSection);
+      Promise.all([
+        invoke('cloud:entitlements').catch(() => null),
+        invoke('cloud:workspace-quota').catch(() => null)
+      ]).then(([entRes, quotaRes]) => {
+        if (disposed || !quotaSection.isConnected) return;
+        if (entRes?.ok !== true && quotaRes?.ok !== true) return;
+        const entitlements = entRes?.ok === true ? entRes.entitlements : null;
+        const usage = quotaRes?.ok === true ? (quotaRes.usage || quotaRes.data || quotaRes) : null;
+        quotaSection.hidden = false;
+        renderStorageQuotaCard(quotaSection, computeQuotaSummary(entitlements, usage));
+      });
+    }
     accountCard.replaceChildren(...children);
   }
 

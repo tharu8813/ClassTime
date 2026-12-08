@@ -13,7 +13,7 @@ const { CloudError, toPublicError } = require('./errors.cjs');
 // Pages of the ClassTime web account site (Phase 2B) the apps may open. Nothing else.
 // Relative to the configured web root, so a path prefix in the root is kept.
 const WEB_PAGES = Object.freeze({ signup: 'account/signup', recover: 'account/recover', account: 'account' });
-const CHANNELS = Object.freeze(['cloud:auth-state', 'cloud:auth-sign-in', 'cloud:auth-sign-out', 'cloud:auth-open-web', 'cloud:status']);
+const CHANNELS = Object.freeze(['cloud:auth-state', 'cloud:auth-sign-in', 'cloud:auth-sign-out', 'cloud:auth-open-web', 'cloud:status', 'cloud:entitlements']);
 const STATUS_CHECK_INTERVAL_MS = 10_000;
 
 function createCloudServices({ role, version, packaged, userData, safeStorage, fetch, isOnline, env = process.env, log = () => {}, notify = () => {}, now = Date.now }) {
@@ -74,6 +74,14 @@ function registerCloudHandlers(ipc, { services, shell }) {
       if (target.origin !== base.origin) throw new CloudError('invalid_request');
       await shell.openExternal(target.href);
       return { ok: true };
+    } catch (error) { return failure(error); }
+  });
+  ipc.handle('cloud:entitlements', async () => {
+    try {
+      if (!config.apiConfigured || !services.api) throw new CloudError('not_configured');
+      if (!auth.publicState().signedIn) throw new CloudError('unauthorized');
+      const result = await services.api.request('GET', '/v1/me/entitlements');
+      return { ok: true, entitlements: result?.data ?? null };
     } catch (error) { return failure(error); }
   });
 }

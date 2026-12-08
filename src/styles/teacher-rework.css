@@ -222,3 +222,125 @@ body[data-role="teacher"] .gradebook-table-wrap:has(.gradebook-row-more[open]) {
 @media (max-width: 760px) {
   body[data-role="teacher"] .teacher-mode-switch .switch-tab { padding: 0 8px; }
 }
+
+/* ---------- Phase 4C: Cloud Workspace Manager, Quota, Import & Conflict UI ---------- */
+.teacher-start-quick-links { flex-wrap: wrap; gap: var(--space-2); }
+.teacher-recent-row .start-recent-badge { flex: none; margin-inline-start: auto; }
+.workspace-storage-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
+.workspace-create-cloud-status {
+  display: grid; gap: var(--space-2); padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border); border-radius: 8px; background: var(--bg-deep);
+}
+.workspace-create-cloud-status > p { margin: 0; }
+
+.cloud-manager { display: grid; gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--border); border-radius: 14px; background: var(--bg); }
+.cloud-manager-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); }
+.cloud-manager-title-group { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.cloud-manager-title-group h1 { margin: 0; font-size: var(--font-heading); color: var(--text-strong); }
+.cloud-manager-actions { flex-wrap: wrap; gap: var(--space-2); }
+
+.cloud-manager-tabs { display: flex; gap: var(--space-1); border-bottom: 1px solid var(--border); padding-bottom: var(--space-1); }
+.cloud-manager-tab {
+  display: inline-flex; align-items: center; gap: var(--space-1); min-height: 32px; padding: 0 var(--space-3);
+  border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--text-dim);
+  font-size: var(--font-control); font-weight: 600; cursor: pointer;
+}
+.cloud-manager-tab:hover { color: var(--text-strong); background: var(--bg-hover); }
+.cloud-manager-tab.active { color: var(--text-strong); background: var(--bg-active); border-color: var(--control-border); }
+.cloud-manager-tab:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+.cloud-manager-banner {
+  display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3);
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--border)); border-radius: 8px;
+  background: color-mix(in srgb, var(--warn) 10%, var(--bg)); color: var(--text-strong); font-size: var(--font-label);
+}
+.cloud-manager-toolbar { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.cloud-manager-search-wrap { flex: 1 1 220px; min-width: 0; }
+.cloud-manager-search { width: 100%; }
+.cloud-manager-sort { flex: 0 1 180px; min-width: 140px; }
+
+.cloud-workspace-list { display: grid; gap: var(--space-2); }
+.cloud-workspace-row {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-3);
+  padding: var(--space-3); border: 1px solid var(--border); border-radius: 10px; background: var(--bg-raised);
+  transition: border-color var(--motion-fast, .12s) ease, background-color var(--motion-fast, .12s) ease;
+}
+.cloud-workspace-row:hover { border-color: var(--border-strong); background: var(--bg-hover); }
+.cloud-workspace-row-main { display: grid; gap: 4px; flex: 1 1 280px; min-width: 0; }
+.cloud-workspace-row-title { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); min-width: 0; }
+.cloud-workspace-row-title h3 { margin: 0; font-size: var(--font-section); color: var(--text-strong); overflow-wrap: anywhere; }
+.cloud-workspace-desc { margin: 0; overflow-wrap: anywhere; }
+.cloud-workspace-row-meta { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); font-size: var(--font-caption); color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.cloud-workspace-row-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1); flex: none; }
+.cloud-ws-pill { display: inline-flex; align-items: center; gap: 4px; }
+.cloud-ws-pill-icon { width: 12px; height: 12px; flex: none; }
+
+.cloud-subscription-card { margin-top: var(--space-3); }
+.cloud-quota-card {
+  display: grid; gap: var(--space-2); padding: var(--space-3);
+  border: 1px solid var(--border); border-radius: 10px; background: var(--bg-raised);
+}
+.cloud-quota-card.is-compact { padding: var(--space-2) var(--space-3); }
+.cloud-quota-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); }
+.cloud-quota-title-wrap { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
+.cloud-quota-plan { font-size: var(--font-section); color: var(--text-strong); }
+.cloud-quota-head-actions { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.cloud-quota-upgrade-badge {
+  font-size: var(--font-caption); color: var(--text-dim); padding: 2px 8px;
+  border: 1px solid var(--border); border-radius: 999px; background: var(--bg-deep);
+}
+.cloud-quota-meter-track {
+  width: 100%; height: 8px; border-radius: 999px; overflow: hidden;
+  background: var(--bg-input); border: 1px solid var(--border);
+}
+.cloud-quota-meter-fill {
+  height: 100%; border-radius: 999px; background: var(--accent);
+  transition: width var(--motion-slow, .2s) ease;
+}
+.cloud-quota-meter-fill.is-near { background: var(--warn); }
+.cloud-quota-meter-fill.is-exceeded { background: var(--err); }
+.cloud-quota-stats { display: flex; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); font-size: var(--font-caption); color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.cloud-quota-policy, .cloud-quota-near, .cloud-quota-warning { margin: 0; }
+
+.cloud-import-dialog { width: min(560px, calc(100vw - 32px)); }
+.cloud-import-body { display: grid; gap: var(--space-3); }
+.cloud-import-preserve { margin: 0; }
+.cloud-import-duplicate { display: grid; gap: var(--space-2); padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: 8px; background: var(--bg-deep); }
+.cloud-import-progress {
+  display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border); border-radius: 8px; background: var(--bg-raised);
+  color: var(--text-strong); font-size: var(--font-label);
+}
+
+.cloud-conflict-dialog { width: min(720px, calc(100vw - 32px)); }
+.cloud-conflict-body { display: grid; gap: var(--space-3); }
+.cloud-conflict-compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
+.cloud-conflict-card {
+  display: grid; gap: var(--space-2); padding: var(--space-3);
+  border: 1px solid var(--border); border-radius: 10px; background: var(--bg-raised);
+}
+.cloud-conflict-card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.cloud-conflict-card-head h3 { margin: 0; font-size: var(--font-section); color: var(--text-strong); }
+.cloud-conflict-meta { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px var(--space-3); margin: 0; font-size: var(--font-caption); }
+.cloud-conflict-meta dt { color: var(--text-dim); }
+.cloud-conflict-meta dd { margin: 0; color: var(--text-strong); overflow-wrap: anywhere; }
+.cloud-conflict-subhead { margin: 0 0 var(--space-1); font-size: var(--font-label); color: var(--text-strong); }
+.cloud-conflict-diff-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 180px; overflow-y: auto; }
+.cloud-conflict-diff-item {
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2);
+  padding: 6px var(--space-2); border: 1px solid var(--border); border-radius: 6px; background: var(--bg-deep);
+}
+.cloud-conflict-diff-title { font-weight: 600; color: var(--text-strong); }
+.cloud-conflict-safety { margin: 0; }
+.cloud-conflict-actions { flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
+
+@media (max-width: 760px) {
+  .workspace-storage-choices, .cloud-conflict-compare { grid-template-columns: minmax(0, 1fr); }
+  .cloud-manager { padding: var(--space-3); }
+  .cloud-workspace-row-actions { width: 100%; justify-content: flex-start; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cloud-workspace-row, .cloud-quota-meter-fill { transition: none; }
+}
+:root[data-reduced-motion='true'] .cloud-workspace-row,
+:root[data-reduced-motion='true'] .cloud-quota-meter-fill { transition: none; }
