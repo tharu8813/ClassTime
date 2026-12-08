@@ -10,7 +10,7 @@ const { createApiClient } = require('../electron/cloud/api-client.cjs');
 const { createCloudAuth } = require('../electron/cloud/auth.cjs');
 const { createCloudStatus } = require('../electron/cloud/status.cjs');
 const { createSessionStore } = require('../electron/cloud/session-store.cjs');
-const { createCloudWorkspaceSyncEngine } = require('../electron/cloud/sync/engine.cjs');
+const { createCloudWorkspaceSyncEngine, MAX_CONCURRENT_BLOB_UPLOADS } = require('../electron/cloud/sync/engine.cjs');
 const { createSyncQueue } = require('../electron/cloud/sync/queue.cjs');
 const { accountIdHash } = require('../electron/cloud/sync/cache.cjs');
 const { startFakeWorkspaceCloud, TEACHER_USER, SECOND_USER, PUBLISHABLE_KEY } = require('./helpers/cloud-workspace-fake-server.cjs');
@@ -52,7 +52,7 @@ function makeSampleWorkspace(title = 'Java 기초 수업') {
   return ws;
 }
 
-async function createTestHarness(t, { online = true, fakeServer = null } = {}) {
+async function createTestHarness(t, { online = true, fakeServer = null, fetchImpl = globalThis.fetch } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-sync-engine-'));
   const fake = fakeServer || await startFakeWorkspaceCloud();
 
@@ -68,8 +68,8 @@ async function createTestHarness(t, { online = true, fakeServer = null } = {}) {
   };
   const status = createCloudStatus({ config, isOnline: () => isOnlineFlag });
   const store = createSessionStore({ userData: dir, safeStorage: fakeSafeStorage() });
-  const auth = createCloudAuth({ config, fetch: globalThis.fetch, store, status });
-  const api = createApiClient({ baseUrl: fake.base, fetch: globalThis.fetch, role: 'teacher', version: '2.0.1', auth, status, sleep: async () => {} });
+  const auth = createCloudAuth({ config, fetch: fetchImpl, store, status });
+  const api = createApiClient({ baseUrl: fake.base, fetch: fetchImpl, role: 'teacher', version: '2.0.1', auth, status, sleep: async () => {} });
   auth.setApi(api);
 
   const engine = createCloudWorkspaceSyncEngine({
@@ -333,4 +333,245 @@ test('클라우드 워크스페이스 삭제·복원, 버전, 백업 및 취소 
   const p = h.engine.uploadWorkspace({ filename: file2, transferId });
   setTimeout(() => h.engine.cancelTransfer({ transferId }), 30);
   await assert.rejects(() => p, err => err.code === 'sync_cancelled');
+});
+
+function makeManyBlobsWorkspace(title, blobCount, { prefix = 'blob', startIndex = 0 } = {}) {
+  const ws = createWorkspace(title);
+  for (let i = 0; i < blobCount; i++) {
+    const idx = startIndex + i;
+    const jarBytes = Buffer.concat([
+      Buffer.from([0x50, 0x4b, 0x03, 0x04]),
+      Buffer.from(`${prefix}-${idx}-`.padEnd(128, String.fromCharCode(65 + (idx % 26))))
+    ]);
+    ws.libraries.push({
+      id: `${prefix}-lib-${idx}`,
+      name: `${prefix}-${idx}.jar`,
+      data: jarBytes.toString('base64'),
+      purpose: 'classpath'
+    });
+  }
+  return ws;
+}
+
+test('블롭 병렬 업로드 동시성 상한(MAX_CONCURRENT_BLOB_UPLOADS = 3) 및 RATE_LIMIT_USER 한도 준수', async t => {
+  assert.equal(MAX_CONCURRENT_BLOB_UPLOADS, 3);
+  let inFlight = 0;
+  let maxInFlight = 0;
+  let totalApiRequests = 0;
+
+  const instrumentedFetch = async (url, init = {}) => {
+    const target = String(url);
+    const method = (init.method || 'GET').toUpperCase();
+    if (target.includes('/v1/')) totalApiRequests++;
+    if (method === 'PUT' && target.includes('/v1/storage/uploads/')) {
+      inFlight++;
+      if (inFlight > maxInFlight) maxInFlight = inFlight;
+      try {
+        await new Promise((resolve, reject) => {
+          const timer = setTimeout(resolve, 40);
+          init.signal?.addEventListener('abort', () => {
+            clearTimeout(timer);
+            const err = new Error('Aborted');
+            err.name = 'AbortError';
+            reject(err);
+          }, { once: true });
+        });
+        return await globalThis.fetch(url, init);
+      } finally {
+        inFlight--;
+      }
+    }
+    return globalThis.fetch(url, init);
+  };
+
+  const h = await createTestHarness(t, { fetchImpl: instrumentedFetch });
+  await h.auth.signIn({ email: TEACHER_USER.email, password: TEACHER_USER.password });
+
+  const file = path.join(h.dir, 'parallel-10.classworkspace');
+  const s = new WorkspaceStore(file, { create: true });
+  s.save(makeManyBlobsWorkspace('병렬 업로드 수업', 10), 0, 'create');
+  s.close();
+
+  const uploaded = await h.engine.uploadWorkspace({ filename: file });
+  assert.equal(uploaded.status, 'synced');
+  assert.equal(maxInFlight, MAX_CONCURRENT_BLOB_UPLOADS, 'concurrent PUT uploads must reach MAX_CONCURRENT_BLOB_UPLOADS (3)');
+  assert.ok(maxInFlight <= MAX_CONCURRENT_BLOB_UPLOADS, 'concurrent PUT uploads must not exceed cap');
+  assert.ok(totalApiRequests <= 120, `total API requests (${totalApiRequests}) must stay well within RATE_LIMIT_USER (120/60s)`);
+  assert.equal(h.fake.state.calls.filter(c => c.method === 'PUT' && c.path.startsWith('/v1/storage/uploads/')).length, 10);
+
+  const downloadedFile = path.join(h.dir, 'parallel-10-dl.classworkspace');
+  await h.engine.downloadWorkspace({ cloudWorkspaceId: uploaded.cloudWorkspaceId, targetPath: downloadedFile });
+  assert.equal(openWorkspace(downloadedFile).workspace.libraries.length, 10);
+});
+
+test('병렬 업로드 중 POST /v1/storage/uploads 동일 해시 중복 생략(alreadyStored: true) 및 신규 블롭 병렬 처리', async t => {
+  const hA = await createTestHarness(t);
+  const hB = await createTestHarness(t, { fakeServer: hA.fake });
+  await hA.auth.signIn({ email: TEACHER_USER.email, password: TEACHER_USER.password });
+  await hB.auth.signIn({ email: TEACHER_USER.email, password: TEACHER_USER.password });
+
+  const fileA = path.join(hA.dir, 'dedup-a.classworkspace');
+  const wsA = makeManyBlobsWorkspace('중복 생략 테스트', 4, { prefix: 'shared' });
+  const sA = new WorkspaceStore(fileA, { create: true });
+  sA.save(wsA, 0, 'create');
+  sA.close();
+
+  const up = await hA.engine.uploadWorkspace({ filename: fileA });
+
+  // Download on engine B (empty knownObjects cache) and add 3 duplicate-content libs + 3 brand-new libs.
+  const fileB = path.join(hB.dir, 'dedup-b.classworkspace');
+  await hB.engine.downloadWorkspace({ cloudWorkspaceId: up.cloudWorkspaceId, targetPath: fileB });
+  updateWorkspace(fileB, store => {
+    const cur = store.load();
+    const next = structuredClone(cur.workspace);
+    for (let i = 0; i < 3; i++) {
+      next.libraries.push({
+        id: `dup-alias-${i}`,
+        name: `dup-alias-${i}.jar`,
+        data: wsA.libraries[i].data,
+        purpose: 'classpath'
+      });
+    }
+    const newWs = makeManyBlobsWorkspace('extra', 3, { prefix: 'fresh' });
+    next.libraries.push(...newWs.libraries);
+    store.save(next, cur.revision, 'manual');
+  });
+
+  const postBefore = hA.fake.state.calls.filter(c => c.method === 'POST' && c.path === '/v1/storage/uploads').length;
+  const putBefore = hA.fake.state.calls.filter(c => c.method === 'PUT' && c.path.startsWith('/v1/storage/uploads/')).length;
+
+  const synced = await hB.engine.syncWorkspace({ filename: fileB });
+  assert.equal(synced.status, 'synced');
+  assert.equal(synced.blobsUploaded, 3, 'only the 3 new blobs should require PUT upload');
+  assert.equal(synced.blobsSkipped, 4, '1 unchanged unique blob + 3 alreadyStored deduplicated blobs should be skipped');
+
+  const postAfter = hA.fake.state.calls.filter(c => c.method === 'POST' && c.path === '/v1/storage/uploads').length;
+  const putAfter = hA.fake.state.calls.filter(c => c.method === 'PUT' && c.path.startsWith('/v1/storage/uploads/')).length;
+  assert.equal(postAfter - postBefore, 6, 'all 6 new/alias blobs reserve via POST');
+  assert.equal(putAfter - putBefore, 3, 'alreadyStored: true blobs must skip PUT');
+});
+
+test('병렬 블롭 업로드 중 AbortSignal 취소 전파 시 나머지 블롭 업로드를 중단하고 sync_cancelled 반환', async t => {
+  let putStarted = 0;
+  const instrumentedFetch = async (url, init = {}) => {
+    const target = String(url);
+    const method = (init.method || 'GET').toUpperCase();
+    if (method === 'PUT' && target.includes('/v1/storage/uploads/')) {
+      putStarted++;
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(resolve, 150);
+        init.signal?.addEventListener('abort', () => {
+          clearTimeout(timer);
+          const err = new Error('Aborted');
+          err.name = 'AbortError';
+          reject(err);
+        }, { once: true });
+      });
+    }
+    return globalThis.fetch(url, init);
+  };
+
+  const h = await createTestHarness(t, { fetchImpl: instrumentedFetch });
+  await h.auth.signIn({ email: TEACHER_USER.email, password: TEACHER_USER.password });
+
+  const file = path.join(h.dir, 'cancel-parallel.classworkspace');
+  const s = new WorkspaceStore(file, { create: true });
+  s.save(makeManyBlobsWorkspace('병렬 취소 테스트', 9), 0, 'create');
+  s.close();
+
+  const transferId = 'tx-parallel-cancel';
+  const p = h.engine.uploadWorkspace({ filename: file, transferId });
+  setTimeout(() => h.engine.cancelTransfer({ transferId }), 35);
+  await assert.rejects(() => p, err => err.code === 'sync_cancelled');
+  assert.ok(putStarted <= MAX_CONCURRENT_BLOB_UPLOADS, `remaining queued blobs must not start after abort (started=${putStarted})`);
+});
+
+test('병렬 블롭 업로드 부분 실패 시 일관된 오류 전파 및 대기열 재시도/중단 분류 유지', async t => {
+  let putCounter = 0;
+  let injectedErrorStatus = null;
+  const instrumentedFetch = async (url, init = {}) => {
+    const target = String(url);
+    const method = (init.method || 'GET').toUpperCase();
+    if (method === 'PUT' && target.includes('/v1/storage/uploads/')) {
+      const idx = ++putCounter;
+      if (injectedErrorStatus && idx >= 2) {
+        const status = injectedErrorStatus;
+        const code = status === 503 ? 'upstream_unavailable' : 'quota_exceeded';
+        return new Response(JSON.stringify({ error: { code, message: 'injected failure' } }), {
+          status,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(resolve, 25);
+        init.signal?.addEventListener('abort', () => {
+          clearTimeout(timer);
+          const err = new Error('Aborted');
+          err.name = 'AbortError';
+          reject(err);
+        }, { once: true });
+      });
+    }
+    return globalThis.fetch(url, init);
+  };
+
+  const h = await createTestHarness(t, { fetchImpl: instrumentedFetch });
+  await h.auth.signIn({ email: TEACHER_USER.email, password: TEACHER_USER.password });
+
+  // 1) Direct uploadWorkspace partial failure -> preserves original CloudError (not sync_cancelled) and aborts remaining blobs
+  const file1 = path.join(h.dir, 'partial-fail-direct.classworkspace');
+  const s1 = new WorkspaceStore(file1, { create: true });
+  s1.save(makeManyBlobsWorkspace('부분 실패 직접 업로드', 9), 0, 'create');
+  s1.close();
+
+  injectedErrorStatus = 503;
+  putCounter = 0;
+  await assert.rejects(
+    () => h.engine.uploadWorkspace({ filename: file1 }),
+    err => err.code === 'upstream_unavailable'
+  );
+  assert.ok(putCounter < 9, `sibling workers must stop without uploading all remaining blobs (putCounter=${putCounter})`);
+  assert.equal(h.fake.state.calls.filter(c => c.method === 'PATCH').length, 0, 'PATCH /draft must not be called on blob failure');
+
+  // 2) Queue classification: retryable 503 -> pending with retry backoff; non-retryable 422 -> failed
+  injectedErrorStatus = null;
+  const file2 = path.join(h.dir, 'partial-fail-queue.classworkspace');
+  const s2 = new WorkspaceStore(file2, { create: true });
+  s2.save(makeManyBlobsWorkspace('대기열 실패 분류', 1, { prefix: 'base' }), 0, 'create');
+  s2.close();
+  await h.engine.uploadWorkspace({ filename: file2 });
+
+  updateWorkspace(file2, store => {
+    const cur = store.load();
+    const next = structuredClone(cur.workspace);
+    const extra = makeManyBlobsWorkspace('extra', 6, { prefix: 'q1' });
+    next.libraries.push(...extra.libraries);
+    store.save(next, cur.revision, 'manual');
+  });
+
+  h.engine.enqueueSync(file2);
+  injectedErrorStatus = 503;
+  putCounter = 0;
+  await h.engine.flushQueue();
+  let qItems = h.engine.getQueueState().items;
+  assert.equal(qItems.length, 1);
+  assert.equal(qItems[0].status, 'pending', 'retryable 503 during parallel blob upload must schedule retry');
+  assert.equal(qItems[0].lastErrorCode, 'upstream_unavailable');
+
+  // Make retry immediately due by re-enqueueing with a new local change and failing with non-retryable 422
+  updateWorkspace(file2, store => {
+    const cur = store.load();
+    const next = structuredClone(cur.workspace);
+    const extra2 = makeManyBlobsWorkspace('extra2', 1, { prefix: 'q2' });
+    next.libraries.push(...extra2.libraries);
+    store.save(next, cur.revision, 'manual');
+  });
+  h.engine.enqueueSync(file2);
+  injectedErrorStatus = 422;
+  putCounter = 0;
+  await h.engine.flushQueue();
+  qItems = h.engine.getQueueState().items;
+  assert.equal(qItems.length, 1);
+  assert.equal(qItems[0].status, 'failed', 'non-retryable 422 during parallel blob upload must pause item as failed');
+  assert.equal(qItems[0].lastErrorCode, 'quota_exceeded');
 });

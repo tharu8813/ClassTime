@@ -21,6 +21,8 @@ const { createCloudCache, accountIdHash } = require('./cache.cjs');
 const { createSyncQueue } = require('./queue.cjs');
 const { compareWorkspaces, resolveConflictLocally } = require('./conflict.cjs');
 
+const MAX_CONCURRENT_BLOB_UPLOADS = 3;
+
 function createCloudWorkspaceSyncEngine({
   auth,
   api,
@@ -134,25 +136,80 @@ function createCloudWorkspaceSyncEngine({
   }
 
   async function uploadRequiredBlobs({ accountId, cloudWorkspaceId, requiredBlobs, signal, onProgress }) {
+    throwIfAborted(signal);
     const uploadedBlobs = new Map();
+    const uniqueBlobs = [];
+    const seenSha256 = new Set();
+    for (const blob of requiredBlobs) {
+      if (!blob?.sha256 || seenSha256.has(blob.sha256)) continue;
+      seenSha256.add(blob.sha256);
+      uniqueBlobs.push(blob);
+    }
+    if (uniqueBlobs.length === 0) {
+      return { uploadedBlobs, uploadedCount: 0, deduplicatedCount: 0 };
+    }
+
+    const poolController = new AbortController();
+    const onExternalAbort = () => poolController.abort();
+    if (signal) {
+      if (signal.aborted) {
+        poolController.abort();
+      } else {
+        signal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+    }
+
     let uploadedCount = 0;
     let deduplicatedCount = 0;
-    let index = 0;
-    for (const blob of requiredBlobs) {
-      throwIfAborted(signal);
-      const res = await storage.uploadBlob({
-        purpose: blob.purpose,
-        buffer: blob.buffer,
-        scope: { workspaceId: cloudWorkspaceId },
-        signal,
-        onProgress: p => onProgress?.({ blobIndex: index, blobTotal: requiredBlobs.length, loaded: p.loaded, total: p.total })
-      });
-      await cache.putBlob(accountId, blob.sha256, blob.buffer);
-      uploadedBlobs.set(blob.sha256, res.objectId);
-      if (res.alreadyStored) deduplicatedCount++;
-      else uploadedCount++;
-      index++;
+    let nextIndex = 0;
+    let firstError = null;
+    const workerCount = Math.min(MAX_CONCURRENT_BLOB_UPLOADS, uniqueBlobs.length);
+
+    async function worker() {
+      while (!poolController.signal.aborted) {
+        const blobIndex = nextIndex++;
+        if (blobIndex >= uniqueBlobs.length) return;
+        const blob = uniqueBlobs[blobIndex];
+        try {
+          const res = await storage.uploadBlob({
+            purpose: blob.purpose,
+            buffer: blob.buffer,
+            scope: { workspaceId: cloudWorkspaceId },
+            signal: poolController.signal,
+            onProgress: p => {
+              if (!poolController.signal.aborted) {
+                onProgress?.({
+                  blobIndex,
+                  blobTotal: uniqueBlobs.length,
+                  loaded: p.loaded,
+                  total: p.total
+                });
+              }
+            }
+          });
+          if (poolController.signal.aborted) return;
+          await cache.putBlob(accountId, blob.sha256, blob.buffer);
+          uploadedBlobs.set(blob.sha256, res.objectId);
+          if (res.alreadyStored) deduplicatedCount++;
+          else uploadedCount++;
+        } catch (error) {
+          if (!firstError && !signal?.aborted) {
+            firstError = error;
+          }
+          poolController.abort();
+          return;
+        }
+      }
     }
+
+    try {
+      await Promise.all(Array.from({ length: workerCount }, () => worker()));
+    } finally {
+      signal?.removeEventListener('abort', onExternalAbort);
+    }
+
+    throwIfAborted(signal);
+    if (firstError) throw firstError;
     return { uploadedBlobs, uploadedCount, deduplicatedCount };
   }
 
@@ -1050,4 +1107,4 @@ function createCloudWorkspaceSyncEngine({
   };
 }
 
-module.exports = { createCloudWorkspaceSyncEngine };
+module.exports = { createCloudWorkspaceSyncEngine, MAX_CONCURRENT_BLOB_UPLOADS };
