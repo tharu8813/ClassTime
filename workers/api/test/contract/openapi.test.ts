@@ -120,6 +120,21 @@ describe('packages/api-contract ↔ components.schemas', () => {
     ['Feature', contract.Feature],
     ['Addon', contract.Addon],
     ['Subscription', contract.Subscription],
+    ['UploadReservationCreate', contract.UploadReservationCreate],
+    ['UploadReservation', contract.UploadReservation],
+    ['StoredObject', contract.StoredObject],
+    ['StorageUsage', contract.StorageUsage],
+    ['WorkspaceCreate', contract.WorkspaceCreate],
+    ['WorkspacePatch', contract.WorkspacePatch],
+    ['WorkspaceCloneRequest', contract.WorkspaceCloneRequest],
+    ['Workspace', contract.Workspace],
+    ['WorkspaceCloneResult', contract.WorkspaceCloneResult],
+    ['WorkspaceTrashEntry', contract.WorkspaceTrashEntry],
+    ['WorkspaceVersionCreate', contract.WorkspaceVersionCreate],
+    ['WorkspaceVersion', contract.WorkspaceVersion],
+    ['WorkspaceDraft', contract.WorkspaceDraft],
+    ['DraftChangeBatch', contract.DraftChangeBatch],
+    ['DraftSyncResult', contract.DraftSyncResult],
   ];
 
   it.each(compared)('%s has the same properties and required fields', (name, schema) => {

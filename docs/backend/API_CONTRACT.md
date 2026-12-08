@@ -181,17 +181,22 @@ DB 가드 예외 → 오류 코드 매핑은 `workers/api/src/errors.ts`에 표�
 | GET `/v1/organizations/{orgId}/audit-logs` | 기관 감사 기록 | org-admin | S `organization_audit_logs` | – | W | 9 |
 
 ### 2.5 워크스페이스·수업
+상세 계약은 [WORKSPACE_API_CONTRACT.md](WORKSPACE_API_CONTRACT.md) 참조.
+
 | 메서드·경로 | 목적 | 역할 | DB | 주요 오류 | 클라이언트 | P |
 |---|---|---|---|---|---|---|
-| GET `/v1/workspaces` | 내 클라우드 워크스페이스 | teacher | S `workspaces`(소유·공유·기관) | – | E | 4C |
-| POST `/v1/workspaces` | 클라우드 워크스페이스 연결 생성(로컬 `legacy_id` 매핑) | teacher | S `workspaces`(트리거가 권한·한도) | 403 `plan_required`, 422 | E | 4C |
-| GET `/v1/workspaces/{wsId}` | 헤더 + `draftRevision` | 편집·채점 권한 | S + `private.can_edit_workspace` | 404 | E | 4C |
-| GET `/v1/workspaces/{wsId}/draft` | 초안 전체(수업·문제·노드·테스트 메타, 객체 키) | 편집 권한 | S `lessons`, `problems`, `problem_project_nodes`, `problem_tests`, `workspace_libraries`, `problem_libraries` (+ `problem_private_materials`는 편집자에게만) | 404 | E | 4C |
-| PATCH `/v1/workspaces/{wsId}/draft` | 변경 묶음 적용(`If-Match: draftRevision`) | 편집 권한 | R `api.apply_draft_changes`(계획) | 409 `revision_conflict`, 413 | E | 4C |
-| DELETE `/v1/workspaces/{wsId}` | 휴지통으로 | 소유자 | S `workspaces.deleted_at`, `workspace_trash` | 409 | E | 4C |
-| POST `/v1/workspaces/{wsId}:restore` | 휴지통 복원 | 소유자 | S `workspace_trash.restored_at` | 410 | E | 4C |
-| GET `/v1/workspaces/{wsId}/versions` | 초안 버전 목록 | 편집 권한 | S `workspace_versions` | – | E | 4C |
-| POST `/v1/workspaces/{wsId}/versions` | 현재 초안 버전 저장(매니페스트) | 편집 권한 | S `workspace_versions` + 저장소 | 422 | E | 4C |
+| GET `/v1/workspaces` | 내 클라우드 워크스페이스 | teacher | R `api.list_workspaces` | 403 | E | 4A |
+| POST `/v1/workspaces` | 클라우드 워크스페이스 생성(로컬 `legacy_id` 매핑) | teacher | R `api.create_workspace` | 403 `role_required`·`read_only_account` | E | 4A |
+| GET `/v1/workspaces/trash` | 휴지통 목록 | teacher | R `api.list_workspace_trash` | 403 | E | 4A |
+| GET `/v1/workspaces/{wsId}` | 헤더 + `draftRevision` + 권한 | 읽기 권한 | R `api.get_workspace` | 404 | E | 4A |
+| PATCH `/v1/workspaces/{wsId}` | 이름·설명·설정 수정(`If-Match`) | 편집 권한 | R `api.update_workspace` | 409 `revision_conflict`, 412 | E | 4A |
+| POST `/v1/workspaces/{wsId}:clone` | 워크스페이스 복제 | 읽기 + 쓰기 | R `api.clone_workspace` | 403, 404, 409 | E | 4A |
+| DELETE `/v1/workspaces/{wsId}` | 휴지통으로 | 소유자 | R `api.trash_workspace` | 409 | E | 4A |
+| POST `/v1/workspaces/{wsId}:restore` | 휴지통 복원 | 소유자 | R `api.restore_workspace` | 410 `gone` | E | 4A |
+| GET `/v1/workspaces/{wsId}/draft` | 초안 전체(수업·문제·노드·테스트·라이브러리·비공개 자료, `If-None-Match` 304) | 읽기 권한 | R `api.get_workspace_draft` | 404 | E | 4A |
+| PATCH `/v1/workspaces/{wsId}/draft` | 변경 묶음 적용(`If-Match: draftRevision`) | 편집 권한 | R `api.apply_draft_changes` | 409 `revision_conflict`, 413 | E | 4A |
+| GET `/v1/workspaces/{wsId}/versions` | 초안 버전 목록 | 읽기 권한 | R `api.list_workspace_versions` | 404 | E | 4A |
+| POST `/v1/workspaces/{wsId}/versions` | 현재 초안 버전 저장(매니페스트, `If-Match`) | 편집 권한 | R `api.create_workspace_version` | 403 `plan_required`, 409, 412 | E | 4A |
 | GET/POST/DELETE `/v1/workspaces/{wsId}/shares` | 공유(clone/edit/grade) | 소유자 | S `workspace_shares` | 403 | E | 4C |
 | POST `/v1/workspaces/{wsId}/snapshots` | 게시본 생성(`If-Match`) | 편집 권한 | R `api.create_publication_snapshot`(계획 M-05) | 409, 422 | E | 5 |
 | GET `/v1/workspaces/{wsId}/snapshots` | 게시 버전 목록 | 편집 권한 | S `publication_snapshots` | – | E | 5 |
@@ -229,11 +234,11 @@ DB 가드 예외 → 오류 코드 매핑은 `workers/api/src/errors.ts`에 표�
 ### 2.7 파일·저장소
 | 메서드·경로 | 목적 | 역할 | DB | 주요 오류 | 클라이언트 | P |
 |---|---|---|---|---|---|---|
-| POST `/v1/storage/uploads` | 업로드 예약(용도·크기·SHA-256·범위) | 범위별 권한 | R `api.reserve_storage_object`(계획 M-08) | 422 `quota_exceeded`, 403 | S, E | 4A |
-| PUT `/v1/storage/uploads/{objectKeyId}` | 본문 업로드(R2 `sha256` 검증) | 예약한 사용자 | R2 + R `api.complete_storage_object`(계획 M-08) | 400 해시 불일치, 410 예약 만료, 413 | S, E | 4A |
-| GET `/v1/storage/objects/{objectKeyId}` | 다운로드(권한 확인 후 스트리밍, `ETag`=SHA-256) | 범위별 권한 | S `storage_objects`, `storage_live_references` | 404 | S, E | 4A |
-| DELETE `/v1/storage/objects/{objectKeyId}` | 삭제 요청(`delete_pending`) | 소유 범위 | S `storage_objects` | 409 참조 중 | E | 4A |
-| GET `/v1/storage/usage` | 결제 계정 사용량 | 계정 소유자·org-admin | S `storage_usage` | – | E, W | 4A |
+| POST `/v1/storage/uploads` | 업로드 예약(용도·크기·SHA-256·범위) | 범위별 권한 | R `api.reserve_storage_object` | 422 `quota_exceeded`, 403 | S, E | 4A |
+| PUT `/v1/storage/uploads/{objectKeyId}` | 본문 업로드(R2 `sha256` 검증) | 예약한 사용자 | R2 + R `api.complete_storage_object` | 400 해시 불일치, 410 예약 만료, 413 | S, E | 4A |
+| GET `/v1/storage/objects/{objectKeyId}` | 다운로드(권한 확인 후 스트리밍, `ETag`=SHA-256, `If-None-Match` 304) | 범위별 권한 | R `api.get_storage_object_for_actor` | 404 | S, E | 4A |
+| DELETE `/v1/storage/objects/{objectKeyId}` | 삭제 요청(`delete_pending`) | 소유 범위 | R `api.request_delete_storage_object` | 409 참조 중 | E | 4A |
+| GET `/v1/storage/usage` | 결제 계정 사용량 | 계정 소유자·기관 staff | R `api.get_storage_usage` | – | E, W | 4A |
 | GET `/v1/workspaces/{wsId}/backups` / POST | 클라우드 백업 목록·생성 | 소유자 | S `workspace_backups` | 422 | E | 4C |
 
 `objectKeyId`는 객체 키를 그대로 노출하지 않는 불투명 ID(=`storage_objects.request_id` 기반 base64url)다. 상세는 [STORAGE_ARCHITECTURE.md](STORAGE_ARCHITECTURE.md).
