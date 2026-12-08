@@ -4,7 +4,7 @@ description: ClassTime 워크스페이스·수업·문제와 수업 파일 작�
 metadata:
   owner: classtime
   surveyed: "2026-12-08"
-  supabase-migration: "20261207163617"
+  supabase-migration: "20261208120300"
   status: "local files implemented; cloud workspace/publication tables built in Supabase, not integrated"
 ---
 

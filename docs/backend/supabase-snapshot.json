@@ -7,10 +7,10 @@
     "fingerprintVersion": 1,
     "collectedAt": "2026-12-07T17:35:40Z",
     "migrations": {
-      "count": 34,
+      "count": 38,
       "latest": {
-        "version": "20261207163617",
-        "name": "classtime_unresolved_payment_checkout_serialization"
+        "version": "20261208120300",
+        "name": "classtime_composite_fk_indexes"
       },
       "versions": [
         "20261207144639_classtime_plan_feature_catalog",
@@ -46,7 +46,11 @@
         "20261207161245_classtime_direct_student_file_scope_and_profile_limits",
         "20261207161957_classtime_selective_learning_and_billing_indexes",
         "20261207162011_classtime_bounded_attempt_and_storage_quota_queries",
-        "20261207163617_classtime_unresolved_payment_checkout_serialization"
+        "20261207163617_classtime_unresolved_payment_checkout_serialization",
+        "20261208120000_classtime_view_privilege_cleanup",
+        "20261208120100_classtime_api_schema_foundation",
+        "20261208120200_classtime_list_my_sessions",
+        "20261208120300_classtime_composite_fk_indexes"
       ]
     },
     "tables": [
@@ -161,6 +165,7 @@
       "user_roles.roles_select_own"
     ],
     "functions": [
+      "api.list_my_sessions(p_actor_id uuid)",
       "private.bump_workspace_draft()",
       "private.bump_workspace_header()",
       "private.can_edit_workspace(w uuid, u uuid)",

@@ -4,8 +4,8 @@ description: ClassTime 데이터베이스 작업 규칙. 로컬 SQLite(.classwor
 metadata:
   owner: classtime
   surveyed: "2026-12-08"
-  supabase-migration: "20261207163617"
-  status: "local SQLite implemented; Supabase schema built (34 migrations, archived in supabase/migrations), not integrated"
+  supabase-migration: "20261208120300"
+  status: "local SQLite implemented; Supabase 38 migrations applied to dev (api schema exposed), Phase 3.5 account access verified"
 ---
 
 # ClassTime 데이터베이스
