@@ -139,6 +139,8 @@ Phase 3(이슈 #99, 2026-12-08)에서 추가했다. **원격에는 적용하지 
 | 36 | 20261208120100 | classtime_api_schema_foundation | M-03 | `api` 스키마, `service_role`만 USAGE, 새 함수·표의 기본 권한을 클라이언트에 닫음 |
 | 37 | 20261208120200 | classtime_list_my_sessions | M-09 | `api.list_my_sessions(p_actor_id)` — 살아 있는 본인 세션의 id·생성 시각·user agent(512자), 최대 100개, `service_role` 전용 |
 | 38 | 20261208120300 | classtime_composite_fk_indexes | M-11 | 복합 FK 인덱스 6개(인덱스 301→307) |
+| 39 | 20261208130000 | classtime_storage_api_rpcs | M-08 | Phase 4A 저장소 예약·완료·조회·삭제·사용량 `api.*` RPC 및 인덱스 (`pending_migrations`, Phase 4D 적용 예정) |
+| 40 | 20261208130100 | classtime_workspace_api_rpcs | Phase-4A | Phase 4A 워크스페이스·초안·복제·휴지통·버전 `api.*` RPC (`pending_migrations`, Phase 4D 적용 예정) |
 
 네 파일은 `supabase/migration-manifest.json`의 `pending_migrations`에 바이트·MD5로 기록되어 있어 검토 후 바뀌면 `backend-env.cjs` 검사가 실패한다.
 

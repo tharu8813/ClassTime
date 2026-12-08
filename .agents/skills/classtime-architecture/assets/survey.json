@@ -45,7 +45,9 @@
       "20261208120000_classtime_view_privilege_cleanup.sql",
       "20261208120100_classtime_api_schema_foundation.sql",
       "20261208120200_classtime_list_my_sessions.sql",
-      "20261208120300_classtime_composite_fk_indexes.sql"
+      "20261208120300_classtime_composite_fk_indexes.sql",
+      "20261208130000_classtime_storage_api_rpcs.sql",
+      "20261208130100_classtime_workspace_api_rpcs.sql"
     ],
     "wranglerConfig": true,
     "workerSource": true,
@@ -54,7 +56,7 @@
   "local": {
     "workspaceDb": {
       "applicationId": "0x43545753",
-      "userVersion": 4,
+      "userVersion": 5,
       "tables": [
         "revisions",
         "current",
@@ -64,6 +66,7 @@
         "verifications",
         "approvals",
         "imports",
+        "cloud_link",
         "secrets"
       ]
     },

@@ -1,0 +1,272 @@
+import type { DbContext } from './context.ts';
+import { privilegedDb } from './privileged.ts';
+
+/**
+ * Grade R repository for cloud workspaces, drafts, trash, clones, and version snapshots.
+ * Every exported function takes `ctx: DbContext` first and passes `ctx.actorId` to `api.*` RPCs.
+ */
+
+export interface WorkspaceRow {
+  id: string;
+  title: string;
+  description: string;
+  organization_id: string | null;
+  local_workspace_id: string | null;
+  source_schema_version: number | null;
+  settings: Record<string, unknown>;
+  draft_revision: number | string;
+  permissions: ('owner' | 'edit' | 'grade' | 'clone')[];
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+}
+
+export interface WorkspaceCloneRow extends WorkspaceRow {
+  skipped_object_count: number;
+}
+
+export interface WorkspaceTrashRow {
+  workspace_id: string;
+  title: string;
+  organization_id: string | null;
+  draft_revision: number | string;
+  deleted_at: string;
+  retain_until: string;
+  can_restore: boolean;
+}
+
+export interface WorkspaceVersionRow {
+  id: string;
+  workspace_id: string;
+  draft_revision: number | string;
+  object_request_id: string;
+  label: string;
+  created_by: string;
+  created_at: string;
+  retain_until: string;
+  can_restore: boolean;
+}
+
+export interface DraftSyncRow {
+  draft_revision: number | string;
+  updated_at: string;
+  id_map: Record<string, string>;
+}
+
+export async function createWorkspace(ctx: DbContext, input: {
+    title: string;
+    description?: string | undefined;
+    localWorkspaceId?: string | undefined;
+    organizationId?: string | null | undefined;
+    settings?: Record<string, unknown> | undefined;
+    sourceSchemaVersion?: number | undefined;
+  },
+): Promise<WorkspaceRow> {
+  const rows = await privilegedDb(ctx).rpc<WorkspaceRow[]>(
+    'create_workspace',
+    {
+      p_actor_id: ctx.actorId,
+      p_title: input.title,
+      p_description: input.description ?? '',
+      p_local_workspace_id: input.localWorkspaceId ?? null,
+      p_organization_id: input.organizationId ?? null,
+      p_settings: input.settings ?? {},
+      p_source_schema_version: input.sourceSchemaVersion ?? null,
+    },
+    { schema: 'api', readOnly: false },
+  );
+  if (!Array.isArray(rows) || rows.length === 0) {
+    throw new Error('create_workspace returned no row');
+  }
+  return rows[0]!;
+}
+
+export async function listWorkspaces(ctx: DbContext, input: {
+    organizationId?: string | undefined;
+    query?: string | undefined;
+    cursorUpdatedAt?: string | undefined;
+    cursorId?: string | undefined;
+    limit: number;
+  },
+): Promise<WorkspaceRow[]> {
+  return privilegedDb(ctx).rpc<WorkspaceRow[]>(
+    'list_workspaces',
+    {
+      p_actor_id: ctx.actorId,
+      p_organization_id: input.organizationId ?? null,
+      p_query: input.query ?? null,
+      p_cursor_updated_at: input.cursorUpdatedAt ?? null,
+      p_cursor_id: input.cursorId ?? null,
+      p_limit: input.limit,
+    },
+    { schema: 'api', readOnly: true },
+  );
+}
+
+export async function getWorkspace(ctx: DbContext, workspaceId: string): Promise<WorkspaceRow | null> {
+  const rows = await privilegedDb(ctx).rpc<WorkspaceRow[]>(
+    'get_workspace',
+    {
+      p_actor_id: ctx.actorId,
+      p_workspace_id: workspaceId,
+    },
+    { schema: 'api', readOnly: true },
+  );
+  return Array.isArray(rows) && rows.length > 0 ? rows[0]! : null;
+}
+
+export async function updateWorkspace(ctx: DbContext, workspaceId: string, expectedRevision: number, patch: Record<string, unknown>): Promise<WorkspaceRow> {
+  const rows = await privilegedDb(ctx).rpc<WorkspaceRow[]>(
+    'update_workspace',
+    {
+      p_actor_id: ctx.actorId,
+      p_workspace_id: workspaceId,
+      p_expected_revision: expectedRevision,
+      p_patch: patch,
+    },
+    { schema: 'api', readOnly: false },
+  );
+  if (!Array.isArray(rows) || rows.length === 0) {
+    throw new Error('update_workspace returned no row');
+  }
+  return rows[0]!;
+}
+
+export async function cloneWorkspace(ctx: DbContext, workspaceId: string, input: {
+    title?: string | undefined;
+    localWorkspaceId?: string | undefined;
+    organizationId?: string | null | undefined;
+  },
+): Promise<WorkspaceCloneRow> {
+  const rows = await privilegedDb(ctx).rpc<WorkspaceCloneRow[]>(
+    'clone_workspace',
+    {
+      p_actor_id: ctx.actorId,
+      p_source_workspace_id: workspaceId,
+      p_title: input.title ?? null,
+      p_local_workspace_id: input.localWorkspaceId ?? null,
+      p_organization_id: input.organizationId ?? null,
+    },
+    { schema: 'api', readOnly: false },
+  );
+  if (!Array.isArray(rows) || rows.length === 0) {
+    throw new Error('clone_workspace returned no row');
+  }
+  return rows[0]!;
+}
+
+export async function trashWorkspace(ctx: DbContext, workspaceId: string, expectedRevision?: number): Promise<WorkspaceTrashRow> {
+  const rows = await privilegedDb(ctx).rpc<WorkspaceTrashRow[]>(
+    'trash_workspace',
+    {
+      p_actor_id: ctx.actorId,
+      p_workspace_id: workspaceId,
+      p_expected_revision: expectedRevision ?? null,
+    },
+    { schema: 'api', readOnly: false },
+  );
+  if (!Array.isArray(rows) || rows.length === 0) {
+    throw new Error('trash_workspace returned no row');
+  }
+  return rows[0]!;
+}
+
+export async function listWorkspaceTrash(ctx: DbContext, input: {
+    cursorDeletedAt?: string | undefined;
+    cursorId?: string | undefined;
+    limit: number;
+  },
+): Promise<WorkspaceTrashRow[]> {
+  return privilegedDb(ctx).rpc<WorkspaceTrashRow[]>(
+    'list_workspace_trash',
+    {
+      p_actor_id: ctx.actorId,
+      p_cursor_deleted_at: input.cursorDeletedAt ?? null,
+      p_cursor_id: input.cursorId ?? null,
+      p_limit: input.limit,
+    },
+    { schema: 'api', readOnly: true },
+  );
+}
+
+export async function restoreWorkspace(ctx: DbContext, workspaceId: string): Promise<WorkspaceRow> {
+  const rows = await privilegedDb(ctx).rpc<WorkspaceRow[]>(
+    'restore_workspace',
+    {
+      p_actor_id: ctx.actorId,
+      p_workspace_id: workspaceId,
+    },
+    { schema: 'api', readOnly: false },
+  );
+  if (!Array.isArray(rows) || rows.length === 0) {
+    throw new Error('restore_workspace returned no row');
+  }
+  return rows[0]!;
+}
+
+export async function getWorkspaceDraft(ctx: DbContext, workspaceId: string): Promise<Record<string, unknown>> {
+  return privilegedDb(ctx).rpc<Record<string, unknown>>(
+    'get_workspace_draft',
+    {
+      p_actor_id: ctx.actorId,
+      p_workspace_id: workspaceId,
+    },
+    { schema: 'api', readOnly: true },
+  );
+}
+
+export async function applyDraftChanges(ctx: DbContext, workspaceId: string, expectedRevision: number, changes: unknown[]): Promise<DraftSyncRow> {
+  const rows = await privilegedDb(ctx).rpc<DraftSyncRow[]>(
+    'apply_draft_changes',
+    {
+      p_actor_id: ctx.actorId,
+      p_workspace_id: workspaceId,
+      p_expected_revision: expectedRevision,
+      p_changes: changes,
+    },
+    { schema: 'api', readOnly: false },
+  );
+  if (!Array.isArray(rows) || rows.length === 0) {
+    throw new Error('apply_draft_changes returned no row');
+  }
+  return rows[0]!;
+}
+
+export async function listWorkspaceVersions(ctx: DbContext, workspaceId: string, input: {
+    cursorRevision?: number | undefined;
+    limit: number;
+  },
+): Promise<WorkspaceVersionRow[]> {
+  return privilegedDb(ctx).rpc<WorkspaceVersionRow[]>(
+    'list_workspace_versions',
+    {
+      p_actor_id: ctx.actorId,
+      p_workspace_id: workspaceId,
+      p_cursor_revision: input.cursorRevision ?? null,
+      p_limit: input.limit,
+    },
+    { schema: 'api', readOnly: true },
+  );
+}
+
+export async function createWorkspaceVersion(ctx: DbContext, workspaceId: string, expectedRevision: number, input: {
+    objectRequestId: string;
+    label?: string | undefined;
+  },
+): Promise<WorkspaceVersionRow> {
+  const rows = await privilegedDb(ctx).rpc<WorkspaceVersionRow[]>(
+    'create_workspace_version',
+    {
+      p_actor_id: ctx.actorId,
+      p_workspace_id: workspaceId,
+      p_expected_revision: expectedRevision,
+      p_object_request_id: input.objectRequestId,
+      p_label: input.label ?? '',
+    },
+    { schema: 'api', readOnly: false },
+  );
+  if (!Array.isArray(rows) || rows.length === 0) {
+    throw new Error('create_workspace_version returned no row');
+  }
+  return rows[0]!;
+}

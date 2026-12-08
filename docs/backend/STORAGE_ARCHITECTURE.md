@@ -17,10 +17,10 @@
 
 | 용도(`purpose`) | 키 | 강제 |
 |---|---|---|
-| `workspace_file` | `workspaces/{ws}/files/{oid}` | 설계 |
-| `private_material` | `workspaces/{ws}/private/{oid}` | 설계 |
-| `test` | `workspaces/{ws}/tests/{oid}` | 설계 |
-| `library` | `workspaces/{ws}/libraries/{oid}` | 설계 |
+| `workspace_file` | `workspaces/{ws}/student/files/{oid}` | **DB CHECK (`workspaces/{ws}/student/`)** |
+| `private_material` | `workspaces/{ws}/private/materials/{oid}` | **DB CHECK (`workspaces/{ws}/private/`)** |
+| `test` | `workspaces/{ws}/private/tests/{oid}` | **DB CHECK (`workspaces/{ws}/private/`)** |
+| `library` | `workspaces/{ws}/private/libraries/{oid}` | **DB CHECK (`workspaces/{ws}/private/`)** |
 | `workspace_version` | `workspaces/{ws}/versions/{oid}` | 설계 |
 | `backup` | `workspaces/{ws}/backups/{oid}` | 설계 |
 | `publication_student` | `publications/{ws}/{snap}/student/{oid}` | 설계 |
@@ -29,7 +29,7 @@
 | `student_version` | `student-progress/{ws}/{en}/{pr}/versions/{oid}` | **DB 트리거**(접두사) |
 | `submission` | `submissions/{ws}/{en}/{pr}/{sub}/{oid}` | **DB 트리거** |
 | `grading` | `grading/{ws}/{sub}/{oid}` | 설계 |
-| `attachment` | `accounts/{acct}/attachments/{oid}` | 설계 |
+| `attachment` | `workspaces/{ws}/attachments/{oid}` | 설계 |
 | `organization_logo` | `organizations/{acct}/logo/{oid}` | 설계 |
 
 - "설계" 키 규칙도 Worker `storage/keys.ts` 한 곳에서만 만들고, 단위 테스트로 형식을 고정한다. DB 강제가 필요해지면 `private.guard_storage_object` 확장 마이그레이션을 제안한다.

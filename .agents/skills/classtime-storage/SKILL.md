@@ -28,7 +28,8 @@ metadata:
   - 세부 규칙: `docs/FILE_FORMAT.md` "저장과 복구", "USB 및 외장 저장장치 백업"
 - **[DB만] 객체 등록부(Supabase):** `public.storage_objects`(키·결제 계정·워크스페이스·용도 14종·상태 reserved→ready→delete_pending→deleted·예약 바이트·SHA-256), `public.storage_object_dependencies`(매니페스트→하위 객체 고정), 보존 표 `public.workspace_versions`·`public.student_code_versions`·`public.workspace_backups`·`public.workspace_trash`, 뷰 `public.storage_usage`·`public.storage_live_references`·`public.storage_cleanup_candidates`·`public.storage_retention_status`. 트리거가 용량 한도(요금제·추가 상품), 해시·크기·용도 일치, 보존 기한 전 삭제 금지를 강제한다.
 - DB가 강제하는 학생 객체 키: 제출 `submissions/{workspace_id}/{enrollment_id}/{problem_id}/{submission_id}/…`, 초안·이력 `student-progress/{workspace_id}/{enrollment_id}/{problem_id}/…`. 나머지 용도의 키 규칙은 아직 문서화되지 않았다.
-- **[미구현] R2:** 버킷 `classtime-dev`(2026-12-07 생성) **객체 0개**. Worker에 `CLASSTIME_STORAGE` 바인딩만 있다(2026-12-08 MCP 재확인). 로컬 개발은 `wrangler dev`의 R2 에뮬레이션(`.wrangler/state`, git 제외)으로 하며 STEP 7에 put/get 동작을 확인했다. 업로드·다운로드 코드, 예약→업로드→검증 흐름, 정리 작업자(플래그 `automatic_storage_cleanup` 꺼짐), 수명 주기·공개 접근 설정은 **없다**(공개 여부는 조사하지 않음 — 사용 전 확인).
+- **[구현·미배포] Worker 저장소 API(Phase 4A):** `workers/api/src/routes/storage.ts`, `db/storage.ts`, `storage/keys.ts`, `storage/opaque-id.ts` 및 마이그레이션 `20261208130000`(저장소 `pending_migrations`). R2 원격 버킷(`classtime-dev`) 쓰기 및 원격 배포는 Phase 4D 예정.
+- **[구현, Mock API 검증] 데스크톱 저장소 클라이언트(Phase 4B):** `electron/cloud/sync/storage-client.cjs`(업로드 예약→PUT→SHA-256 검증, `alreadyStored` 중복 생략, 다운로드 SHA-256·ETag 무결성 검증, 취소·진행률·할당량 오류 처리)와 계정별 블롭 캐시(`electron/cloud/sync/cache.cjs`).
 
 ## 관련 시스템
 

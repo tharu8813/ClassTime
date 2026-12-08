@@ -81,7 +81,7 @@ function publicationIssues(workspace) {
 }
 
 function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), userData = null, runners = { runProblem, judge }, externalIde = null, dbService = null, shell = null, keyring = null, promptPassword = null) {
-  let filename = null, lastBackup = 0, opening = false, changingPassword = false;
+  let filename = null, lastBackup = 0, opening = false, changingPassword = false, onSavedHook = null;
   const editLocks = new WorkspaceEditLocks();
   const recentFile = userData ? require('node:path').join(userData, 'recent-workspaces.json') : null;
   let recent = [];
@@ -204,7 +204,13 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     } finally { changingPassword = false; }
   });
   const clientSaveReason = value => ['manual', 'autosave', 'ai-checkpoint', 'ai-change'].includes(value) ? value : 'save';
-  ipcMain.handle('workspace:save', (_event, p) => maintain(updateWorkspace(requireFile(), store => store.save(p?.workspace, p?.revision, clientSaveReason(p?.reason))), { force: p?.reason === 'manual' }));
+  ipcMain.handle('workspace:save', (_event, p) => {
+    const target = requireFile();
+    const reason = clientSaveReason(p?.reason);
+    const saved = maintain(updateWorkspace(target, store => store.save(p?.workspace, p?.revision, reason)), { force: p?.reason === 'manual' });
+    if (onSavedHook) { try { onSavedHook({ filename: target, workspace: saved.workspace, revision: saved.revision, reason }); } catch {} }
+    return saved;
+  });
   ipcMain.handle('workspace:history', () => {
     const store = new WorkspaceStore(requireFile());
     try { return store.history(); } finally { store.close(); }
@@ -651,6 +657,7 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     });
   });
   return { getFilename: requireFile, hasOpenWorkspace: () => !!filename, chooseWorkspace, openPath,
+    setOnSaved: fn => { onSavedHook = typeof fn === 'function' ? fn : null; },
     busyReason: () => portableBusy ? '백업·복원·복제 작업이 진행 중입니다.' : changingPassword ? '교사 비밀번호 변경이 진행 중입니다.' : opening ? '워크스페이스 열기·생성이 진행 중입니다.' : null,
     assertOwned: target => editLocks.assertOwned(target), close: () => { editLocks.close(); filename = null; } };
 }

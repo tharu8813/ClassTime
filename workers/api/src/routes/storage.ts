@@ -1,0 +1,263 @@
+import { Hono } from 'hono';
+import {
+  MAX_STORAGE_OBJECT_BYTES,
+  StorageUsage,
+  StoredObject,
+  UploadReservation,
+  UploadReservationCreate,
+} from '../../../../packages/api-contract/src/index.ts';
+import { dbContext } from '../db/context.ts';
+import {
+  completeStorageObject,
+  getStorageObjectForActor,
+  getStorageUsage,
+  requestDeleteStorageObject,
+  reserveStorageObject,
+} from '../db/storage.ts';
+import { isoTimestamp } from '../db/upstream.ts';
+import { ApiError } from '../errors.ts';
+import { readJsonBody } from '../http/body.ts';
+import { matchesIfNoneMatch, parseUuidParam } from '../http/headers.ts';
+import { requireAuth } from '../middleware/auth.ts';
+import { userRateLimit } from '../middleware/rate-limit.ts';
+import { parseIdempotencyKey } from '../services/idempotency.ts';
+import { buildStorageObjectKey } from '../storage/keys.ts';
+import { opaqueIdToUuid, uuidToOpaqueId } from '../storage/opaque-id.ts';
+import type { AppEnv } from '../context.ts';
+
+/**
+ * `/v1/storage/*` (WORKSPACE_API_CONTRACT.md §1.2, §7).
+ * Phase 4A scope: workspace files, private materials, tests, libraries, workspace versions, backups,
+ * attachments, and organization logos. Student progress/submission upload routes are Phase 5/6.
+ */
+export const storageRoutes = new Hono<AppEnv>();
+
+const PHASE_4A_PURPOSES = new Set([
+  'workspace_file',
+  'private_material',
+  'test',
+  'library',
+  'workspace_version',
+  'backup',
+  'attachment',
+  'organization_logo',
+]);
+
+async function sha256HexBytes(bytes: Uint8Array): Promise<string> {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  const digest = await crypto.subtle.digest('SHA-256', copy.buffer);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function readBinaryBody(
+  body: ReadableStream<Uint8Array> | null,
+  maxBytes: number,
+): Promise<Uint8Array> {
+  if (!body) {
+    return new Uint8Array(0);
+  }
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel();
+      throw new ApiError('payload_too_large', { details: [{ field: 'body', issue: `max_bytes_${maxBytes}` }] });
+    }
+    chunks.push(value);
+  }
+  const result = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    result.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return result;
+}
+
+/** POST /v1/storage/uploads — reserve quota and an object key (DB idempotency via request_id). */
+storageRoutes.post('/v1/storage/uploads', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+  const key = parseIdempotencyKey(c.req.header('Idempotency-Key'));
+  const input = await readJsonBody(c, UploadReservationCreate);
+
+  if (!PHASE_4A_PURPOSES.has(input.purpose)) {
+    throw new ApiError('forbidden', { details: [{ field: 'purpose', issue: 'unsupported_purpose' }] });
+  }
+
+  const objectKey = buildStorageObjectKey({
+    purpose: input.purpose,
+    objectUuid: key,
+    workspaceId: input.scope.workspaceId,
+    organizationId: input.scope.organizationId,
+    enrollmentId: input.scope.enrollmentId,
+    problemId: input.scope.problemId,
+  });
+
+  const ctx = dbContext(c);
+  const reserved = await reserveStorageObject(ctx, {
+    requestId: key,
+    purpose: input.purpose,
+    sizeBytes: input.sizeBytes,
+    sha256: input.sha256,
+    workspaceId: input.scope.workspaceId,
+    organizationId: input.scope.organizationId,
+    objectKey,
+  });
+
+  const data = UploadReservation.parse({
+    uploadId: uuidToOpaqueId(reserved.request_id),
+    expiresAt: isoTimestamp(reserved.expires_at),
+    ...(reserved.already_stored ? { alreadyStored: true } : {}),
+  });
+  return c.json({ data }, 201);
+});
+
+/** PUT /v1/storage/uploads/:uploadId — upload binary body, verify SHA-256 & size, store in R2, mark ready. */
+storageRoutes.put('/v1/storage/uploads/:uploadId', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+  const contentType = (c.req.header('Content-Type') ?? '').split(';')[0]?.trim().toLowerCase();
+  if (contentType !== 'application/octet-stream') {
+    throw new ApiError('unsupported_media_type');
+  }
+
+  const requestId = opaqueIdToUuid(c.req.param('uploadId'), 'uploadId');
+  const ctx = dbContext(c);
+  const record = await getStorageObjectForActor(ctx, requestId, true);
+  if (!record) {
+    throw new ApiError('not_found');
+  }
+
+  const bytes = await readBinaryBody(c.req.raw.body, MAX_STORAGE_OBJECT_BYTES);
+  if (bytes.byteLength !== Number(record.reserved_bytes)) {
+    throw new ApiError('invalid_request', { details: [{ field: 'body', issue: 'size_mismatch' }] });
+  }
+
+  const actualSha256 = await sha256HexBytes(bytes);
+
+  if (record.status === 'ready') {
+    if (record.sha256 === actualSha256 && Number(record.size_bytes) === bytes.byteLength) {
+      const data = StoredObject.parse({
+        objectId: uuidToOpaqueId(record.request_id),
+        sha256: record.sha256,
+        sizeBytes: Number(record.size_bytes),
+        status: record.status,
+      });
+      return c.json({ data }, 200);
+    }
+    throw new ApiError('state_conflict', { details: [{ issue: 'already_completed' }] });
+  }
+
+  if (record.status !== 'reserved') {
+    throw new ApiError('state_conflict');
+  }
+
+  if (new Date(record.reservation_expires_at).getTime() <= Date.now()) {
+    throw new ApiError('gone', { details: [{ issue: 'expired' }] });
+  }
+
+  const bucket = c.env.CLASSTIME_STORAGE;
+  if (!bucket) {
+    throw new ApiError('upstream_unavailable', { status: 503, cause: new Error('CLASSTIME_STORAGE binding missing') });
+  }
+
+  try {
+    await bucket.put(record.object_key, bytes, {
+      sha256: actualSha256,
+      httpMetadata: { contentType: 'application/octet-stream' },
+      customMetadata: { requestId: record.request_id },
+    });
+  } catch (error) {
+    throw new ApiError('upstream_unavailable', { status: 502, cause: error });
+  }
+
+  const completed = await completeStorageObject(ctx, {
+    requestId: record.request_id,
+    sizeBytes: bytes.byteLength,
+    sha256: actualSha256,
+  });
+
+  const data = StoredObject.parse({
+    objectId: uuidToOpaqueId(completed.request_id),
+    sha256: completed.sha256,
+    sizeBytes: completed.size_bytes === null ? null : Number(completed.size_bytes),
+    status: completed.status,
+  });
+  return c.json({ data }, 200);
+});
+
+/** GET /v1/storage/objects/:objectId — authorize and stream object from R2 with ETag and If-None-Match 304. */
+storageRoutes.get('/v1/storage/objects/:objectId', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+  const requestId = opaqueIdToUuid(c.req.param('objectId'), 'objectId');
+  const ctx = dbContext(c);
+  const record = await getStorageObjectForActor(ctx, requestId, false);
+  if (!record || record.status !== 'ready' || !record.sha256) {
+    throw new ApiError('not_found');
+  }
+
+  if (matchesIfNoneMatch(c.req.header('If-None-Match'), record.sha256)) {
+    return c.body(null, 304, {
+      ETag: `"${record.sha256}"`,
+      'Cache-Control': 'private, no-store',
+    });
+  }
+
+  const bucket = c.env.CLASSTIME_STORAGE;
+  if (!bucket) {
+    throw new ApiError('upstream_unavailable', { status: 503, cause: new Error('CLASSTIME_STORAGE binding missing') });
+  }
+
+  const obj = await bucket.get(record.object_key);
+  if (!obj) {
+    throw new ApiError('not_found');
+  }
+
+  return new Response(obj.body, {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/octet-stream',
+      'Content-Length': String(obj.size),
+      ETag: `"${record.sha256}"`,
+      'Cache-Control': 'private, no-store',
+    },
+  });
+});
+
+/** DELETE /v1/storage/objects/:objectId — mark unreferenced object past grace period as delete_pending. */
+storageRoutes.delete('/v1/storage/objects/:objectId', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+  const requestId = opaqueIdToUuid(c.req.param('objectId'), 'objectId');
+  const ctx = dbContext(c);
+  const deleted = await requestDeleteStorageObject(ctx, requestId);
+  const data = StoredObject.parse({
+    objectId: uuidToOpaqueId(deleted.request_id),
+    sha256: deleted.sha256,
+    sizeBytes: deleted.size_bytes === null ? null : Number(deleted.size_bytes),
+    status: deleted.status,
+  });
+  return c.json({ data }, 200);
+});
+
+/** GET /v1/storage/usage — storage usage and plan limits for personal or organization billing account. */
+storageRoutes.get('/v1/storage/usage', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+  const rawOrg = c.req.query('organizationId');
+  const organizationId = rawOrg !== undefined ? parseUuidParam(rawOrg, 'organizationId') : undefined;
+  const row = await getStorageUsage(dbContext(c), organizationId);
+  if (!row) {
+    throw new ApiError('not_found');
+  }
+  const data = StorageUsage.parse({
+    billingAccountId: row.billing_account_id,
+    planCode: row.plan_code,
+    accessState: row.access_state,
+    canWrite: row.can_write,
+    limitBytes: Number(row.limit_bytes),
+    usedBytes: Number(row.used_bytes),
+    reservedBytes: Number(row.reserved_bytes),
+    pendingDeleteBytes: Number(row.pending_delete_bytes),
+    availableBytes: Number(row.available_bytes),
+    overBytes: Number(row.over_bytes),
+  });
+  return c.json({ data }, 200);
+});

@@ -510,26 +510,37 @@ paths:
     get:
       tags: [workspaces]
       operationId: listWorkspaces
-      x-status: planned
-      x-phase: 4C
-      x-db: "S public.workspaces, public.workspace_shares, public.organization_members"
+      summary: List active cloud workspaces accessible to the teacher
+      x-status: implemented
+      x-phase: 4A
+      x-db: "R api.list_workspaces"
       parameters:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
+        - name: organizationId
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/Uuid' }
+        - name: q
+          in: query
+          required: false
+          schema: { type: string, maxLength: 100 }
       responses:
         '200':
           description: OK
           content:
             application/json:
               schema: { $ref: '#/components/schemas/WorkspacePage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
     post:
       tags: [workspaces]
       operationId: createWorkspace
-      summary: Link a local .classworkspace to a new cloud workspace
-      x-status: planned
-      x-phase: 4C
-      x-db: "S public.workspaces (guard_workspace_owner)"
+      summary: Create a cloud workspace (optionally linked to a local .classworkspace)
+      x-status: implemented
+      x-phase: 4A
+      x-db: "R api.create_workspace (guard_workspace_owner)"
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -552,16 +563,234 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '422': { $ref: '#/components/responses/LimitExceeded' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /v1/workspaces/trash:
+    get:
+      tags: [workspaces]
+      operationId: listWorkspaceTrash
+      summary: List trashed workspaces eligible for restore
+      x-status: implemented
+      x-phase: 4A
+      x-db: "R api.list_workspace_trash"
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkspaceTrashPage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /v1/workspaces/{wsId}:
+    parameters:
+      - $ref: '#/components/parameters/WsId'
+    get:
+      tags: [workspaces]
+      operationId: getWorkspace
+      summary: Get workspace metadata and current draft revision
+      x-status: implemented
+      x-phase: 4A
+      x-db: "R api.get_workspace"
+      responses:
+        '200':
+          description: OK
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/Workspace' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [workspaces]
+      operationId: updateWorkspace
+      summary: Update workspace title, description, settings, or local link metadata
+      x-status: implemented
+      x-phase: 4A
+      x-db: "R api.update_workspace"
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkspacePatch' }
+      responses:
+        '200':
+          description: Updated
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/Workspace' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+    delete:
+      tags: [workspaces]
+      operationId: trashWorkspace
+      summary: Move workspace to trash (unpublishes any live publication)
+      x-status: implemented
+      x-phase: 4A
+      x-db: "R api.trash_workspace"
+      parameters:
+        - $ref: '#/components/parameters/IfMatchOptional'
+      responses:
+        '200':
+          description: Trashed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/WorkspaceTrashEntry' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /v1/workspaces/{wsId}:clone:
+    parameters:
+      - $ref: '#/components/parameters/WsId'
+    post:
+      tags: [workspaces]
+      operationId: cloneWorkspace
+      summary: Clone an accessible workspace and its lessons/problems metadata
+      x-status: implemented
+      x-phase: 4A
+      x-db: "R api.clone_workspace"
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkspaceCloneRequest' }
+      responses:
+        '201':
+          description: Cloned
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/WorkspaceCloneResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /v1/workspaces/{wsId}:restore:
+    parameters:
+      - $ref: '#/components/parameters/WsId'
+    post:
+      tags: [workspaces]
+      operationId: restoreWorkspace
+      summary: Restore a trashed workspace within its plan retention window
+      x-status: implemented
+      x-phase: 4A
+      x-db: "R api.restore_workspace"
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Restored
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/Workspace' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '410': { $ref: '#/components/responses/Gone' }
+  /v1/workspaces/{wsId}/versions:
+    parameters:
+      - $ref: '#/components/parameters/WsId'
+    get:
+      tags: [workspaces]
+      operationId: listWorkspaceVersions
+      summary: List saved workspace draft versions
+      x-status: implemented
+      x-phase: 4A
+      x-db: "R api.list_workspace_versions"
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkspaceVersionPage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [workspaces]
+      operationId: createWorkspaceVersion
+      summary: Record a version snapshot for the current draftRevision
+      x-status: implemented
+      x-phase: 4A
+      x-db: "R api.create_workspace_version"
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkspaceVersionCreate' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/WorkspaceVersion' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
   /v1/workspaces/{wsId}/draft:
     parameters:
       - $ref: '#/components/parameters/WsId'
     get:
       tags: [workspaces]
       operationId: getWorkspaceDraft
-      x-status: planned
-      x-phase: 4C
-      x-db: "S public.lessons, public.problems, public.problem_project_nodes, public.problem_tests, public.workspace_libraries, public.problem_libraries, public.problem_private_materials (editors only)"
+      summary: Get full workspace draft graph (supports If-None-Match 304)
+      x-status: implemented
+      x-phase: 4A
+      x-db: "R api.get_workspace_draft"
+      parameters:
+        - $ref: '#/components/parameters/IfNoneMatch'
       responses:
         '200':
           description: Draft
@@ -574,15 +803,20 @@ paths:
                 required: [data]
                 properties:
                   data: { $ref: '#/components/schemas/WorkspaceDraft' }
+        '304':
+          description: Not Modified
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
     patch:
       tags: [workspaces]
       operationId: applyWorkspaceDraftChanges
       summary: Apply a batch of draft changes atomically (optimistic concurrency on draftRevision)
-      x-status: planned
-      x-phase: 4C
-      x-db: "R api.apply_draft_changes (planned)"
+      x-status: implemented
+      x-phase: 4A
+      x-db: "R api.apply_draft_changes"
       parameters:
         - $ref: '#/components/parameters/IfMatch'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -602,13 +836,10 @@ paths:
                 type: object
                 required: [data]
                 properties:
-                  data:
-                    type: object
-                    required: [draftRevision]
-                    properties:
-                      draftRevision: { type: integer, minimum: 1 }
+                  data: { $ref: '#/components/schemas/DraftSyncResult' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
@@ -877,7 +1108,7 @@ paths:
       tags: [storage]
       operationId: reserveUpload
       summary: Reserve quota and an object key for one immutable object
-      x-status: planned
+      x-status: implemented
       x-phase: 4A
       x-db: "R api.reserve_storage_object (planned migration M-08)"
       parameters:
@@ -913,7 +1144,7 @@ paths:
       tags: [storage]
       operationId: uploadObjectBody
       summary: Upload the bytes; R2 verifies the reserved SHA-256
-      x-status: planned
+      x-status: implemented
       x-phase: 4A
       x-db: "R2 put + R api.complete_storage_object (planned)"
       requestBody:
@@ -946,9 +1177,11 @@ paths:
       tags: [storage]
       operationId: downloadObject
       summary: Stream an object after an authorization check; ETag is the SHA-256
-      x-status: planned
+      x-status: implemented
       x-phase: 4A
-      x-db: "S public.storage_objects, public.storage_live_references"
+      x-db: "R api.get_storage_object_for_actor"
+      parameters:
+        - $ref: '#/components/parameters/IfNoneMatch'
       responses:
         '200':
           description: Bytes
@@ -957,15 +1190,48 @@ paths:
           content:
             application/octet-stream:
               schema: { type: string, contentMediaType: application/octet-stream }
+        '304':
+          description: Not Modified
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [storage]
+      operationId: requestDeleteObject
+      summary: Request deletion (delete_pending) for an unreferenced object past its grace period
+      x-status: implemented
+      x-phase: 4A
+      x-db: "R api.request_delete_storage_object"
+      responses:
+        '200':
+          description: Deletion pending
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/StoredObject' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /v1/storage/usage:
     get:
       tags: [storage]
       operationId: getStorageUsage
-      x-status: planned
+      summary: Get billing account storage usage and plan limits
+      x-status: implemented
       x-phase: 4A
-      x-db: "S public.storage_usage"
+      x-db: "R api.get_storage_usage"
+      parameters:
+        - name: organizationId
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/Uuid' }
       responses:
         '200':
           description: OK
@@ -976,7 +1242,10 @@ paths:
                 required: [data]
                 properties:
                   data: { $ref: '#/components/schemas/StorageUsage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /v1/webhooks/resend:
     post:
       tags: [notifications]
@@ -1078,6 +1347,18 @@ components:
       required: true
       description: Quoted revision from the last ETag
       schema: { type: string, pattern: '^"[0-9]+"$' }
+    IfMatchOptional:
+      name: If-Match
+      in: header
+      required: false
+      description: Optional quoted revision from the last ETag
+      schema: { type: string, pattern: '^"[0-9]+"$' }
+    IfNoneMatch:
+      name: If-None-Match
+      in: header
+      required: false
+      description: Quoted ETag from a previous response for 304 Not Modified
+      schema: { type: string, maxLength: 128 }
     ClassTimeClient:
       name: ClassTime-Client
       in: header
@@ -1414,46 +1695,116 @@ components:
     WorkspaceCreate:
       type: object
       additionalProperties: false
-      required: [title, localWorkspaceId]
+      required: [title]
       properties:
-        title: { type: string, minLength: 1, maxLength: 200 }
-        description: { type: string, maxLength: 4000 }
-        localWorkspaceId: { type: string, maxLength: 100, description: Stored in workspaces.legacy_id }
-        organizationId: { $ref: '#/components/schemas/Uuid' }
+        title: { type: string, minLength: 1, maxLength: 150 }
+        description: { type: string, maxLength: 20000 }
+        localWorkspaceId: { type: string, maxLength: 100, pattern: '^[A-Za-z0-9_-]{1,100}$', description: Stored in workspaces.legacy_id }
+        organizationId: { type: [string, 'null'], format: uuid }
+        settings: { type: object, additionalProperties: true }
+        sourceSchemaVersion: { type: integer, minimum: 1, maximum: 3 }
+    WorkspacePatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        title: { type: string, minLength: 1, maxLength: 150 }
+        description: { type: string, maxLength: 20000 }
+        localWorkspaceId: { type: [string, 'null'], maxLength: 100 }
+        settings: { type: object, additionalProperties: true }
+        sourceSchemaVersion: { type: [integer, 'null'], minimum: 1, maximum: 3 }
+    WorkspaceCloneRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        title: { type: string, minLength: 1, maxLength: 150 }
+        localWorkspaceId: { type: string, maxLength: 100, pattern: '^[A-Za-z0-9_-]{1,100}$' }
+        organizationId: { type: [string, 'null'], format: uuid }
     Workspace:
       type: object
-      required: [id, title, draftRevision, permissions]
+      required: [id, title, description, organizationId, localWorkspaceId, sourceSchemaVersion, settings, draftRevision, permissions, createdAt, updatedAt, deletedAt]
       properties:
         id: { $ref: '#/components/schemas/Uuid' }
         title: { type: string }
+        description: { type: string }
         organizationId: { type: [string, 'null'], format: uuid }
-        draftRevision: { type: integer }
+        localWorkspaceId: { type: [string, 'null'] }
+        sourceSchemaVersion: { type: [integer, 'null'] }
+        settings: { type: object, additionalProperties: true }
+        draftRevision: { type: integer, minimum: 1 }
         permissions:
           type: array
           items: { type: string, enum: [owner, edit, grade, clone] }
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
+        updatedAt: { $ref: '#/components/schemas/Timestamp' }
         deletedAt: { type: [string, 'null'], format: date-time }
+    WorkspaceCloneResult:
+      type: object
+      required: [workspace, skippedObjectCount]
+      properties:
+        workspace: { $ref: '#/components/schemas/Workspace' }
+        skippedObjectCount: { type: integer, minimum: 0 }
     WorkspacePage:
       type: object
       required: [data, page]
       properties:
         data: { type: array, items: { $ref: '#/components/schemas/Workspace' } }
         page: { $ref: '#/components/schemas/PageInfo' }
+    WorkspaceTrashEntry:
+      type: object
+      required: [workspaceId, title, organizationId, draftRevision, deletedAt, retainUntil, canRestore]
+      properties:
+        workspaceId: { $ref: '#/components/schemas/Uuid' }
+        title: { type: string }
+        organizationId: { type: [string, 'null'], format: uuid }
+        draftRevision: { type: integer, minimum: 1 }
+        deletedAt: { $ref: '#/components/schemas/Timestamp' }
+        retainUntil: { $ref: '#/components/schemas/Timestamp' }
+        canRestore: { type: boolean }
+    WorkspaceTrashPage:
+      type: object
+      required: [data, page]
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/WorkspaceTrashEntry' } }
+        page: { $ref: '#/components/schemas/PageInfo' }
+    WorkspaceVersionCreate:
+      type: object
+      additionalProperties: false
+      required: [objectId]
+      properties:
+        objectId: { $ref: '#/components/schemas/OpaqueId' }
+        label: { type: string, maxLength: 150 }
+    WorkspaceVersion:
+      type: object
+      required: [id, workspaceId, draftRevision, objectId, label, createdBy, createdAt, retainUntil, canRestore]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        workspaceId: { $ref: '#/components/schemas/Uuid' }
+        draftRevision: { type: integer, minimum: 1 }
+        objectId: { $ref: '#/components/schemas/OpaqueId' }
+        label: { type: string }
+        createdBy: { $ref: '#/components/schemas/Uuid' }
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
+        retainUntil: { $ref: '#/components/schemas/Timestamp' }
+        canRestore: { type: boolean }
+    WorkspaceVersionPage:
+      type: object
+      required: [data, page]
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/WorkspaceVersion' } }
+        page: { $ref: '#/components/schemas/PageInfo' }
     WorkspaceDraft:
       type: object
-      required: [workspace, lessons]
+      required: [workspace, lessons, problems, projectNodes, tests, libraries, problemLibraries, privateMaterials]
       properties:
         workspace: { $ref: '#/components/schemas/Workspace' }
-        lessons:
-          type: array
-          items:
-            type: object
-            required: [id, title, position, problems]
-            properties:
-              id: { $ref: '#/components/schemas/Uuid' }
-              legacyId: { type: [string, 'null'] }
-              title: { type: string }
-              position: { type: integer }
-              problems: { type: array, items: { type: object } }
+        lessons: { type: array, items: { type: object } }
+        problems: { type: array, items: { type: object } }
+        projectNodes: { type: array, items: { type: object } }
+        tests: { type: array, items: { type: object } }
+        libraries: { type: array, items: { type: object } }
+        problemLibraries: { type: array, items: { type: object } }
+        privateMaterials: { type: array, items: { type: object } }
     DraftChangeBatch:
       type: object
       additionalProperties: false
@@ -1465,6 +1816,7 @@ components:
           maxItems: 500
           items:
             type: object
+            additionalProperties: false
             required: [op, entity]
             properties:
               op: { type: string, enum: [upsert, delete, move] }
@@ -1472,6 +1824,15 @@ components:
               id: { $ref: '#/components/schemas/Uuid' }
               legacyId: { type: string }
               fields: { type: object }
+    DraftSyncResult:
+      type: object
+      required: [draftRevision, updatedAt, idMap]
+      properties:
+        draftRevision: { type: integer, minimum: 1 }
+        updatedAt: { $ref: '#/components/schemas/Timestamp' }
+        idMap:
+          type: object
+          additionalProperties: { $ref: '#/components/schemas/Uuid' }
     PublicationSnapshot:
       type: object
       required: [id, versionNumber, sourceDraftRevision, sealedAt]
@@ -1631,15 +1992,20 @@ components:
       required: [objectId, sha256, sizeBytes, status]
       properties:
         objectId: { $ref: '#/components/schemas/OpaqueId' }
-        sha256: { $ref: '#/components/schemas/Sha256' }
-        sizeBytes: { type: integer }
+        sha256: { type: [string, 'null'], pattern: '^[0-9a-f]{64}$' }
+        sizeBytes: { type: [integer, 'null'], minimum: 0 }
         status: { type: string, enum: [reserved, ready, delete_pending, deleted] }
     StorageUsage:
       type: object
-      required: [limitBytes, usedBytes, reservedBytes]
+      required: [planCode, accessState, canWrite, limitBytes, usedBytes, reservedBytes, pendingDeleteBytes, availableBytes, overBytes]
       properties:
-        limitBytes: { type: integer }
-        usedBytes: { type: integer }
-        reservedBytes: { type: integer }
-        pendingDeleteBytes: { type: integer }
-        overBytes: { type: integer }
+        billingAccountId: { type: [string, 'null'], format: uuid }
+        planCode: { type: string, enum: [free, pro, education] }
+        accessState: { type: string, enum: [free, active, organization_grace, read_only] }
+        canWrite: { type: boolean }
+        limitBytes: { type: integer, minimum: 0 }
+        usedBytes: { type: integer, minimum: 0 }
+        reservedBytes: { type: integer, minimum: 0 }
+        pendingDeleteBytes: { type: integer, minimum: 0 }
+        availableBytes: { type: integer, minimum: 0 }
+        overBytes: { type: integer, minimum: 0 }

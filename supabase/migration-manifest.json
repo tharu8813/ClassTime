@@ -280,5 +280,24 @@
   ],
   "remote_sql_bytes": 279434,
   "pending_note": "Reviewed repo-only migrations awaiting a user-approved remote apply. Move each entry into remote_migrations once applied; never edit a listed file.",
-  "pending_migrations": []
+  "pending_migrations": [
+    {
+      "version": "20261208130000",
+      "name": "classtime_storage_api_rpcs",
+      "bytes": 15621,
+      "md5": "b7617e7f9650be3b8d5642ba18fbc30d",
+      "path": "supabase/migrations/20261208130000_classtime_storage_api_rpcs.sql",
+      "design": "M-08",
+      "phase": "4A"
+    },
+    {
+      "version": "20261208130100",
+      "name": "classtime_workspace_api_rpcs",
+      "bytes": 54894,
+      "md5": "014194faac18833ce2196caf38024189",
+      "path": "supabase/migrations/20261208130100_classtime_workspace_api_rpcs.sql",
+      "design": "Phase-4A",
+      "phase": "4A"
+    }
+  ]
 }
