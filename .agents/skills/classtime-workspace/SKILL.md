@@ -24,7 +24,7 @@ metadata:
 - **[구현] 파일 기반 수업 흐름 전체:** [references/file-flow.md](references/file-flow.md). "배포"(`workspace:publish`)는 학생용 `.classtime` 파일을 **디스크에 저장**하는 기능이고, 전달은 USB·학교 파일 공유다. 렌더러는 네트워크가 막혀 있다.
 - **[DB만] 클라우드 초안:** `public.workspaces`(결제 계정·기관 소유, `draft_revision`), `public.lessons`, `public.problems`(유형 7종, 평가 모드 learning·assignment·assessment), `public.problem_private_materials`(교사 전용), `public.problem_project_nodes`, `public.problem_tests`(public·hidden), `public.workspace_libraries`, `public.problem_libraries`, `public.workspace_shares`(clone·edit·grade). 하위 표 변경 시 트리거가 `draft_revision`을 올린다. 로컬 ID용 `legacy_id` 열이 있다.
 - **[DB만] 게시·수강:** 불변 `public.publication_snapshots`(학생용·비공개 매니페스트 분리, 봉인 후 불변)와 `public.publication_snapshot_problems`(시도 한도 기본 10), 워크스페이스당 하나인 `public.publications`(offline·scheduled·published), `public.join_codes`(6자리 코드 HMAC만), `public.enrollments`(pending·active·blocked·withdrawn·rejected), 공개 범위·마감·공지·접속 표. 상태 뷰 `public.publication_status`.
-- **[미구현]:** 업로드·동기화 코드, 게시·입장 코드 API, 예약 게시 시작 작업자, 앱 화면. `docs/REWORK.MD` 1.3은 v1.0 범위에서 온라인 계정·클라우드 동기화를 제외했다. R2 버킷은 비어 있다.
+- **[구현·미배포] 클라우드 워크스페이스 API(Phase 4A):** `workers/api/src/routes/workspaces.ts`, `db/workspaces.ts`, 계약 [WORKSPACE_API_CONTRACT.md](../../../docs/backend/WORKSPACE_API_CONTRACT.md), 마이그레이션 `20261208130100`(저장소 `pending_migrations`). 데스크톱 동기화 엔진(Phase 4B), 교사 UI(Phase 4C), 게시·입장 코드·예약 게시(Phase 5)는 미구현. R2 버킷은 비어 있다.
 - 문서: `docs/backend/DATABASE_SCHEMA.md` 3.5–3.6, 관계는 `docs/backend/DATABASE_RELATIONSHIPS.md` 4–5장.
 
 ## 관련 시스템
