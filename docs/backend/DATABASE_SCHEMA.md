@@ -1,7 +1,7 @@
 # ClassTime Supabase 데이터베이스 구조
 
 > **조사일 2026-12-08** (DB 시각 2026-12-07 16:19 UTC) · 프로젝트 `ubwtikzzocuusknonxwp`
-> **마지막 확인 마이그레이션 `20261208130200`** (`classtime_workspace_draft_rpc_fixes`, 총 41개)
+> **마지막 확인 마이그레이션 `20261209100300`** (`classtime_publication_detail_student_limit_cast`, 총 45개)
 > 방법: 읽기 전용 Supabase MCP, 시스템 카탈로그 SELECT만. 사용자 행은 읽지 않았다.
 > 이 문서는 **변할 수 있다.** 다른 세션이 스키마를 계속 만들고 있다. 쓰기 전에 [DATABASE_MIGRATIONS.md](DATABASE_MIGRATIONS.md)의 재검증 절차로 확인한다.
 
@@ -115,6 +115,7 @@
 | `publication_snapshot_problems` | PK (`snapshot_id`, `problem_id`): `grading_version`, `max_points`, `attempt_limit =10`, `exhaustion_action` ∈ {auto, manual, practice} |
 | `publications` | 워크스페이스당 1개(UNIQUE `workspace_id`): `snapshot_id`, `status` ∈ {offline, scheduled, published}, `approval_required`, `join_enabled`, `scheduled_start_at/end_at`, `published_at`, `enrollment_revision` |
 | `join_codes` | `publication_id`, `code_digest`(HMAC-SHA256, 6자리 코드), `issued_by`, `expires_at`, `revoked_at` |
+| `join_code_attempt_guards` | 입장 코드 10회 연속 실패 잠금(1시간, Phase 5A M-04) |
 | `enrollments` | `publication_id`, `workspace_id`, `student_id`(→ profiles), `status` ∈ {pending, active, blocked, withdrawn, rejected}, `requested_at`, `approved_at`. UNIQUE (publication, student) |
 | `enrollment_problem_visibility` | PK (enrollment, problem): `visible`, `changed_by` |
 | `problem_deadlines` | PK (publication, problem): `due_at`, `updated_by` |

@@ -34,7 +34,7 @@ import {
   type PublicationSnapshotRow,
   type WorkspaceEnrollmentRow,
 } from '../db/publications.ts';
-import { completeStorageObject, reserveStorageObject } from '../db/storage.ts';
+import { completeStorageObject, getStorageObjectForActor, reserveStorageObject } from '../db/storage.ts';
 import { isoTimestamp } from '../db/upstream.ts';
 import { getWorkspaceDraft } from '../db/workspaces.ts';
 import { ApiError } from '../errors.ts';
@@ -197,7 +197,22 @@ publicationRoutes.post('/v1/workspaces/:wsId/snapshots', requireAuth({ liveSessi
       if (!rawDraft) {
         throw new ApiError('not_found');
       }
-      const draft = WorkspaceDraft.parse(rawDraft);
+      const rawWs = (rawDraft['workspace'] ?? {}) as Record<string, unknown>;
+      const draft = WorkspaceDraft.parse({
+        workspace: {
+          ...rawWs,
+          createdAt: isoTimestamp(String(rawWs['createdAt'])),
+          updatedAt: isoTimestamp(String(rawWs['updatedAt'])),
+          deletedAt: rawWs['deletedAt'] ? isoTimestamp(String(rawWs['deletedAt'])) : null,
+        },
+        lessons: (rawDraft['lessons'] as Record<string, unknown>[]) ?? [],
+        problems: (rawDraft['problems'] as Record<string, unknown>[]) ?? [],
+        projectNodes: (rawDraft['projectNodes'] as Record<string, unknown>[]) ?? [],
+        tests: (rawDraft['tests'] as Record<string, unknown>[]) ?? [],
+        libraries: (rawDraft['libraries'] as Record<string, unknown>[]) ?? [],
+        problemLibraries: (rawDraft['problemLibraries'] as Record<string, unknown>[]) ?? [],
+        privateMaterials: (rawDraft['privateMaterials'] as Record<string, unknown>[]) ?? [],
+      });
       if (Number(draft.workspace.draftRevision) !== expectedRevision) {
         throw new ApiError('revision_conflict', {
           details: [
@@ -209,6 +224,31 @@ publicationRoutes.post('/v1/workspaces/:wsId/snapshots', requireAuth({ liveSessi
           ],
         });
       }
+
+      // Inline public test payloads from R2 into the student manifest so students never need `purpose = 'test'` R2 access.
+      const probModes = new Map<string, string>();
+      for (const p of draft.problems) {
+        probModes.set(String(p['id'] ?? ''), String(p['assessmentMode'] ?? 'learning'));
+      }
+      const hydratedTests = await Promise.all(
+        draft.tests.map(async (rawTest) => {
+          const mode = probModes.get(String(rawTest['problemId'] ?? '')) ?? 'learning';
+          const isPublic = mode !== 'assessment' && rawTest['visibility'] !== 'hidden' && rawTest['officialOnly'] !== true;
+          const reqId = typeof rawTest['objectRequestId'] === 'string' ? rawTest['objectRequestId'] : null;
+          if (!isPublic || !reqId || rawTest['config']) return rawTest;
+          const obj = await getStorageObjectForActor(ctx, reqId, false);
+          if (!obj || obj.status !== 'ready') return rawTest;
+          const r2Obj = await bucket.get(obj.object_key);
+          if (!r2Obj) return rawTest;
+          try {
+            const parsedConfig = JSON.parse(await r2Obj.text()) as Record<string, unknown>;
+            return { ...rawTest, config: parsedConfig };
+          } catch {
+            return rawTest;
+          }
+        }),
+      );
+      draft.tests = hydratedTests;
 
       const snapshotId = crypto.randomUUID();
       const built = await buildSnapshotManifests(draft, snapshotId);

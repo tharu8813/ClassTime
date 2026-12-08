@@ -136,6 +136,7 @@ export async function buildSnapshotManifests(
         legacyId: t['legacyId'] ?? null,
         testType: t['testType'],
         visibility: 'public',
+        required: t['required'] !== false,
         weight: t['weight'] ?? 1,
         position: t['position'] ?? 0,
         config: t['config'] ?? {},

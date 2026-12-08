@@ -4,7 +4,7 @@ description: ClassTime 교육기관·교사·학생·학급 관리 안내. 현�
 metadata:
   owner: classtime
   surveyed: "2026-12-08"
-  supabase-migration: "20261208130200"
+  supabase-migration: "20261209100300"
   status: "local roster implemented; institution tables built in Supabase, not integrated"
 ---
 

@@ -1,6 +1,6 @@
 {
   "source": "classtime-dev: supabase_migrations.schema_migrations",
-  "snapshot_stage": "phase-4d",
+  "snapshot_stage": "phase-5d",
   "reconstructed_baseline": "supabase/migrations/20261207144638_classtime_auth_baseline_reconstructed.sql",
   "remote_migrations": [
     {
@@ -303,11 +303,7 @@
       "path": "supabase/migrations/20261208130200_classtime_workspace_draft_rpc_fixes.sql",
       "design": "Phase-4D",
       "phase": "4D"
-    }
-  ],
-  "remote_sql_bytes": 373158,
-  "pending_note": "Reviewed repo-only migrations awaiting a user-approved remote apply. Move each entry into remote_migrations once applied; never edit a listed file.",
-  "pending_migrations": [
+    },
     {
       "version": "20261209100000",
       "name": "classtime_join_code_guard_and_rpc",
@@ -325,6 +321,27 @@
       "path": "supabase/migrations/20261209100100_classtime_publication_enrollment_rpcs.sql",
       "design": "M-05",
       "phase": "5A"
+    },
+    {
+      "version": "20261209100200",
+      "name": "classtime_publication_rpc_variable_conflict",
+      "bytes": 7802,
+      "md5": "f89fa3bdd4b2f5257f8f3ff52490c3fc",
+      "path": "supabase/migrations/20261209100200_classtime_publication_rpc_variable_conflict.sql",
+      "design": "Phase-5D",
+      "phase": "5D"
+    },
+    {
+      "version": "20261209100300",
+      "name": "classtime_publication_detail_student_limit_cast",
+      "bytes": 3361,
+      "md5": "dc99e8fde12aa6139d17ab89da9c6db6",
+      "path": "supabase/migrations/20261209100300_classtime_publication_detail_student_limit_cast.sql",
+      "design": "Phase-5D",
+      "phase": "5D"
     }
-  ]
+  ],
+  "remote_sql_bytes": 426214,
+  "pending_note": "Reviewed repo-only migrations awaiting a user-approved remote apply. Move each entry into remote_migrations once applied; never edit a listed file.",
+  "pending_migrations": []
 }
