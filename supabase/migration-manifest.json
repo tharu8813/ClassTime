@@ -307,5 +307,24 @@
   ],
   "remote_sql_bytes": 373158,
   "pending_note": "Reviewed repo-only migrations awaiting a user-approved remote apply. Move each entry into remote_migrations once applied; never edit a listed file.",
-  "pending_migrations": []
+  "pending_migrations": [
+    {
+      "version": "20261209100000",
+      "name": "classtime_join_code_guard_and_rpc",
+      "bytes": 5824,
+      "md5": "31141c14d73e755e688d934ba42d03b5",
+      "path": "supabase/migrations/20261209100000_classtime_join_code_guard_and_rpc.sql",
+      "design": "M-04",
+      "phase": "5A"
+    },
+    {
+      "version": "20261209100100",
+      "name": "classtime_publication_enrollment_rpcs",
+      "bytes": 36069,
+      "md5": "d9621c040cab67b284a1aaa25ed3f00b",
+      "path": "supabase/migrations/20261209100100_classtime_publication_enrollment_rpcs.sql",
+      "design": "M-05",
+      "phase": "5A"
+    }
+  ]
 }
