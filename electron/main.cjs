@@ -535,6 +535,7 @@ async function registerHandlers() {
     cloudServices.status.setQueueProvider(() => cloudWorkspaceSync.getQueueSummary());
     workspaceApi.setOnSaved(saved => cloudWorkspaceSync.notifyLocalSave(saved));
     require('./cloud/sync/ipc.cjs').registerCloudWorkspaceHandlers(guardedIpc, { engine: cloudWorkspaceSync, workspaceApi, dialog: fileDialogs });
+    require('./cloud/publish/ipc.cjs').registerCloudPublishHandlers(guardedIpc, { api: cloudServices.api, auth: cloudServices.auth, syncEngine: cloudWorkspaceSync, workspaceApi, log: message => settingsService?.log(message), onEvent: payload => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('cloud:publish-event', payload); } });
   }
 }
 // Renderer pages stay offline. The main process handles app updates, requested toolchain downloads

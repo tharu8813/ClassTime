@@ -29,6 +29,8 @@ import { fileIcon } from './shared/file-types.mjs';
 import { createListReorder, moveRelative } from './shared/list-reorder.mjs';
 import { createCloudWorkspaceClient, describeSyncState } from './shared/cloud-workspace-client.mjs';
 import { renderCloudWorkspaceManager, openCloudImportDialog, openSyncConflictDialog } from './shared/cloud-workspace-ui.mjs';
+import { createCloudPublishClient, describePublishStatus } from './shared/cloud-publish-client.mjs';
+import { createPublishStatusBadge, openCloudPublishDialog } from './shared/cloud-publish-ui.mjs';
 
 // This view owns the new local workspace format; legacy course editing stays independent.
 let state = null, timer = null, queue = Promise.resolve(), generation = 0, historyToken = 0;
@@ -39,18 +41,34 @@ let revealWorkspaceItem = () => false;
 let workspaceStateListener = null;
 let cloudClient = null;
 const getCloudClient = () => (cloudClient ||= createCloudWorkspaceClient());
-let cloudMeta = null, syncState = 'saved', pendingSyncCount = 0, syncError = '', conflictInfo = null;
+let publishClient = null;
+const getPublishClient = () => (publishClient ||= createCloudPublishClient());
+let cloudMeta = null, publishMeta = null, syncState = 'saved', pendingSyncCount = 0, syncError = '', conflictInfo = null;
 let connectivity = 'unknown', authExpired = false;
 let startScreenView = 'home', disposeCloudManager = () => {}, ideRef = null;
-let cloudEventUnsub = null;
+let cloudEventUnsub = null, publishEventUnsub = null;
+let refreshPublishBadge = () => {};
+async function refreshPublishStatus() {
+  const wsId = cloudMeta?.workspaceId;
+  if (!wsId) { publishMeta = null; refreshPublishBadge(); return; }
+  try {
+    const res = await getPublishClient().getStatus(wsId);
+    if (cloudMeta?.workspaceId === wsId && res?.ok) {
+      publishMeta = res.publication || null;
+      refreshPublishBadge();
+    }
+  } catch { /* offline or not ready: keep last known badge */ }
+}
 // The mode switch outside this module needs to know whether a workspace is open: the
 // gradebook tab stays disabled until there is one.
 export function hasOpenWorkspace() { return !!state; }
 export function setOpenedWorkspace(saved) {
   state = saved; generation++; savedReadinessEpoch = ++readinessEpoch;
   cloudMeta = saved?.cloud || (saved?.workspace?.cloudWorkspaceId ? { workspaceId: saved.workspace.cloudWorkspaceId } : null);
+  publishMeta = null;
   syncState = connectivity === 'offline' ? 'offline' : 'saved';
   pendingSyncCount = 0; syncError = ''; conflictInfo = null; startScreenView = 'home';
+  void refreshPublishStatus();
   const resume = readAuthoringResume(saved.workspace);
   activeProblem = resume?.problemId || null; authoringProblem = activeProblem;
   authoringSection = resume?.section || 'details'; authoringCategory = resume?.category || 'basic'; authoringDockMode = null;
@@ -1068,6 +1086,12 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
   ideRef = ide;
   shellStatus = ide ? (message, tone = '') => ide.setStatus('save', message, { side: 'right', tone }) : null;
   cloudEventUnsub?.();
+  publishEventUnsub?.();
+  publishEventUnsub = getPublishClient().subscribe(event => {
+    if (!state || !cloudMeta?.workspaceId) return;
+    if (event?.cloudWorkspaceId && event.cloudWorkspaceId !== cloudMeta.workspaceId) return;
+    void refreshPublishStatus();
+  });
   cloudEventUnsub = getCloudClient().subscribe(event => {
     if (event?.type === 'cloud') {
       const nextConn = event.payload?.status?.connectivity;
@@ -1593,7 +1617,34 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       const actions = el('div', 'row-buttons workspace-heading-actions');
       const preview = action('학생 화면 미리보기', previewCurrent, 'button subtle', 'book');
       preview.disabled = !activeProblem;
-      actions.append(preview, action('학생용 수업 파일 만들기', publish, 'button primary', 'export'));
+      const publishBadgeSlot = el('span', 'cloud-publish-badge-slot');
+      const openOnlinePublish = async (initialTab = 'publish') => {
+        if (!cloudMeta?.workspaceId) {
+          toast('온라인 게시는 클라우드 워크스페이스에서 사용할 수 있습니다. 먼저 클라우드에 업로드하세요.', 'info');
+          return;
+        }
+        await flushWorkspace();
+        await openCloudPublishDialog({
+          client: getPublishClient(),
+          cloudWorkspaceId: cloudMeta.workspaceId,
+          workspace: w,
+          initialTab,
+          onUpdated: updated => {
+            publishMeta = updated || publishMeta;
+            refreshPublishBadge();
+          }
+        });
+        void refreshPublishStatus();
+      };
+      refreshPublishBadge = () => {
+        if (!publishBadgeSlot.isConnected) return;
+        clear(publishBadgeSlot);
+        if (!cloudMeta?.workspaceId) return;
+        publishBadgeSlot.append(createPublishStatusBadge(publishMeta, { onClick: () => openOnlinePublish('publish') }));
+      };
+      refreshPublishBadge();
+      const onlinePublishBtn = action('온라인 게시', () => openOnlinePublish('publish'), 'button subtle', 'cloud');
+      actions.append(preview, publishBadgeSlot, onlinePublishBtn, action('학생용 수업 파일 만들기', publish, 'button primary', 'export'));
       // Readiness is a status chip beside the publish button it gates, not a separate strip.
       readinessChip = el('div', 'teacher-readiness-chip');
       readinessChip.append(el('span', 'teacher-readiness-dot'), readinessSummary);
