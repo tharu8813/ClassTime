@@ -284,8 +284,8 @@
     {
       "version": "20261208130000",
       "name": "classtime_storage_api_rpcs",
-      "bytes": 15565,
-      "md5": "828f3c0d6f15fc0acb574ce25d493991",
+      "bytes": 15573,
+      "md5": "4b5c087c07825c7b9cb10a9a5b7566d4",
       "path": "supabase/migrations/20261208130000_classtime_storage_api_rpcs.sql",
       "design": "M-08",
       "phase": "4A"
@@ -293,8 +293,8 @@
     {
       "version": "20261208130100",
       "name": "classtime_workspace_api_rpcs",
-      "bytes": 54908,
-      "md5": "aa6e71d7fde625781ed71cc65e60b14d",
+      "bytes": 54894,
+      "md5": "014194faac18833ce2196caf38024189",
       "path": "supabase/migrations/20261208130100_classtime_workspace_api_rpcs.sql",
       "design": "Phase-4A",
       "phase": "4A"

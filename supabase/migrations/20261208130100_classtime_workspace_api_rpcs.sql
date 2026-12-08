@@ -555,7 +555,7 @@ begin
   into v_tmp;
   v_skipped := coalesce(v_tmp, 0);
 
-  select * into v_dst from public.workspaces where public.workspaces.id = v_dst.id;
+  select * into v_dst from public.workspaces w where w.id = v_dst.id;
 
   return query select
     v_dst.id,

@@ -353,11 +353,11 @@ begin
     raise exception 'Storage object metadata mismatch';
   end if;
 
-  update public.storage_objects
+  update public.storage_objects o
   set status = 'ready',
       size_bytes = p_size_bytes,
       sha256 = p_sha256
-  where object_key = v_row.object_key
+  where o.object_key = v_row.object_key
   returning * into v_updated;
 
   return query select v_updated.request_id, v_updated.object_key, v_updated.status, v_updated.sha256, v_updated.size_bytes;
@@ -468,9 +468,9 @@ begin
     return;
   end if;
 
-  update public.storage_objects
+  update public.storage_objects o
   set status = 'delete_pending'
-  where object_key = v_row.object_key
+  where o.object_key = v_row.object_key
   returning * into v_updated;
 
   return query select v_updated.request_id, v_updated.status, v_updated.sha256, v_updated.size_bytes;
