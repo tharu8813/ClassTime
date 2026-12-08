@@ -82,6 +82,12 @@ async function startFakeCloud(options = {}) {
       if (token.expired) return apiError(res, 401, 'token_expired', requestId);
       return send(res, 200, { data: { id: token.userId, displayName: state.displayName, avatarUrl: null, locale: 'ko-KR', roles: state.roles, revision: 1 } }, { 'X-Request-Id': requestId });
     }
+    if (url.pathname === '/v1/me/entitlements') {
+      const token = state.accessTokens.get(bearer);
+      if (!token) return apiError(res, 401, 'unauthorized', requestId);
+      if (token.expired) return apiError(res, 401, 'token_expired', requestId);
+      return send(res, 200, { data: { billingAccountId: null, planCode: 'free', accessState: 'free', accessEnd: null, canWrite: true, features: [], limits: { storageBytes: 3 * 1024 ** 3, maxWorkspaces: null } } }, { 'X-Request-Id': requestId });
+    }
     if (url.pathname === '/v1/redirect') { res.writeHead(302, { Location: 'http://127.0.0.2/steal' }); return res.end(); }
     return apiError(res, 404, 'not_found', requestId);
   });

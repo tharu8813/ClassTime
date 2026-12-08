@@ -27,6 +27,8 @@ import { childPath, parentPath, collectProjectItems, planProjectTransfer } from 
 import { planProjectRefactor, projectRefactorConfirmation } from './shared/project-refactor.mjs';
 import { fileIcon } from './shared/file-types.mjs';
 import { createListReorder, moveRelative } from './shared/list-reorder.mjs';
+import { createCloudWorkspaceClient, describeSyncState } from './shared/cloud-workspace-client.mjs';
+import { renderCloudWorkspaceManager, openCloudImportDialog, openSyncConflictDialog } from './shared/cloud-workspace-ui.mjs';
 
 // This view owns the new local workspace format; legacy course editing stays independent.
 let state = null, timer = null, queue = Promise.resolve(), generation = 0, historyToken = 0;
@@ -35,11 +37,20 @@ let refreshReadiness = () => {}, pendingReadiness = () => {}, readinessEpoch = 0
 let rerenderWorkspace = () => {};
 let revealWorkspaceItem = () => false;
 let workspaceStateListener = null;
+let cloudClient = null;
+const getCloudClient = () => (cloudClient ||= createCloudWorkspaceClient());
+let cloudMeta = null, syncState = 'saved', pendingSyncCount = 0, syncError = '', conflictInfo = null;
+let connectivity = 'unknown', authExpired = false;
+let startScreenView = 'home', disposeCloudManager = () => {}, ideRef = null;
+let cloudEventUnsub = null;
 // The mode switch outside this module needs to know whether a workspace is open: the
 // gradebook tab stays disabled until there is one.
 export function hasOpenWorkspace() { return !!state; }
 export function setOpenedWorkspace(saved) {
   state = saved; generation++; savedReadinessEpoch = ++readinessEpoch;
+  cloudMeta = saved?.cloud || (saved?.workspace?.cloudWorkspaceId ? { workspaceId: saved.workspace.cloudWorkspaceId } : null);
+  syncState = connectivity === 'offline' ? 'offline' : 'saved';
+  pendingSyncCount = 0; syncError = ''; conflictInfo = null; startScreenView = 'home';
   const resume = readAuthoringResume(saved.workspace);
   activeProblem = resume?.problemId || null; authoringProblem = activeProblem;
   authoringSection = resume?.section || 'details'; authoringCategory = resume?.category || 'basic'; authoringDockMode = null;
@@ -661,7 +672,15 @@ function testsSplit(host) {
 window.addEventListener('beforeunload', event => {
   if (!state || closing) return;
   event.preventDefault(); event.returnValue = false;
-  flushWorkspace().then(() => { closing = true; window.close(); }).catch(async error => {
+  flushWorkspace().then(async () => {
+    if (cloudMeta && (syncState === 'syncing' || pendingSyncCount > 0 || conflictInfo)) {
+      const ok = await confirmAction('클라우드 동기화가 완료되지 않았습니다.', '그래도 종료', {
+        detail: '로컬 파일은 저장되었지만 클라우드에 아직 반영되지 않은 변경 사항이 있습니다.', warning: true
+      });
+      if (!ok) return;
+    }
+    closing = true; window.close();
+  }).catch(async error => {
     if (await api.invoke('app-update:cancel')) { showError(error); return; }
     await api.invoke('settings:reset-cancel');
     showError(error);
@@ -671,6 +690,70 @@ window.addEventListener('beforeunload', event => {
     }
   }).catch(showError);
 });
+function updateSyncStatusBar() {
+  if (!ideRef) return;
+  if (!state) { ideRef.setStatus('sync', ''); return; }
+  const effective = conflictInfo || syncState === 'conflict' ? 'conflict'
+    : authExpired ? 'auth_expired'
+    : connectivity === 'offline' ? 'offline'
+    : syncState;
+  const shouldShow = Boolean(cloudMeta) || ['offline', 'auth_expired', 'conflict', 'failed', 'pending', 'syncing'].includes(effective);
+  if (!shouldShow) { ideRef.setStatus('sync', ''); return; }
+  const info = describeSyncState(effective, { isCloud: !!cloudMeta, pendingCount: pendingSyncCount, lastError: syncError });
+  let run;
+  if (effective === 'conflict') run = () => openConflictResolution();
+  else if (effective === 'failed' || effective === 'pending') run = () => syncWorkspaceNow();
+  else if (effective === 'auth_expired') run = () => openAppSettings({ role: 'teacher', focus: 'account' });
+  else if (effective === 'offline') run = () => toast(info.detail, 'info');
+  ideRef.setStatus('sync', info.label, { side: 'right', tone: info.tone, title: info.detail, icon: info.icon, run });
+}
+async function openConflictResolution() {
+  if (!state) return;
+  const wsId = cloudMeta?.workspaceId || state.workspace.id;
+  let detail = conflictInfo;
+  if (!detail?.local || !detail?.cloud) {
+    const res = await getCloudClient().getConflictDetail({ workspaceId: wsId });
+    if (res?.ok === false) { toast(res.error?.message || '충돌 정보를 불러오지 못했습니다.', 'error'); return; }
+    detail = res?.conflict || res?.data || res || detail || { workspaceId: wsId };
+  }
+  await openSyncConflictDialog({ ...detail, workspaceId: wsId }, {
+    client: getCloudClient(),
+    onResolved: ({ result }) => {
+      if (result?.workspace) { setOpenedWorkspace(result); rerenderWorkspace(); }
+      else { conflictInfo = null; syncState = 'saved'; pendingSyncCount = 0; updateSyncStatusBar(); }
+    }
+  });
+}
+async function syncWorkspaceNow() {
+  if (!state || !cloudMeta) return;
+  if (connectivity === 'offline') {
+    syncState = 'pending';
+    pendingSyncCount = Math.max(1, pendingSyncCount);
+    updateSyncStatusBar();
+    return;
+  }
+  syncState = 'syncing'; syncError = ''; updateSyncStatusBar();
+  const res = await getCloudClient().syncNow({
+    workspaceId: cloudMeta.workspaceId,
+    workspace: structuredClone(state.workspace),
+    revision: state.revision
+  });
+  if (res?.ok === false) {
+    const code = res.error?.code;
+    if (code === 'revision_conflict') {
+      syncState = 'conflict';
+      conflictInfo = res.conflict || { workspaceId: cloudMeta.workspaceId };
+    } else if (code === 'unauthorized' || code === 'session_expired') {
+      authExpired = true; syncState = 'auth_expired';
+    } else {
+      syncState = 'failed'; syncError = res.error?.message || '동기화에 실패했습니다.';
+    }
+  } else {
+    syncState = 'saved'; pendingSyncCount = 0; syncError = ''; conflictInfo = null;
+    if (res?.cloud) cloudMeta = res.cloud;
+  }
+  updateSyncStatusBar();
+}
 function status(message, tone = '') {
   saveStatus = message; saveTone = tone;
   if (statusNode?.isConnected) { statusNode.textContent = message; statusNode.setAttribute('data-tone', tone); }
@@ -682,16 +765,27 @@ function persist(reason = 'autosave') {
   queue = queue.catch(() => {}).then(async () => {
     if (session !== generation) return;
     status('저장 중…', 'info');
+    if (cloudMeta) { syncState = 'saving'; updateSyncStatusBar(); }
     try {
       const saved = await api.invoke('workspace:save', { workspace: document, revision: state.revision, reason });
       if (session !== generation) return saved; // Never update the newly opened workspace with an old save response.
       state.revision = saved.revision;
       if (epoch === readinessEpoch) status(saved.warning || `${reason === 'manual' ? '저장됨' : '자동 저장됨'} · 저장본 ${saved.revision}`, saved.warning ? 'warn' : '');
       else status('변경됨 · 자동 저장 대기', 'info');
+      if (cloudMeta) {
+        syncState = connectivity === 'offline' ? 'offline' : authExpired ? 'auth_expired' : conflictInfo ? 'conflict' : 'saved';
+        updateSyncStatusBar();
+      }
       refreshHistory();
       if (session === generation) { savedReadinessEpoch = epoch; if (epoch === readinessEpoch) refreshReadiness(); }
       return saved;
-    } catch (error) { if (session === generation) status('저장 실패 · 변경 내용이 아직 저장되지 않았습니다.', 'err'); throw error; }
+    } catch (error) {
+      if (session === generation) {
+        status('저장 실패 · 변경 내용이 아직 저장되지 않았습니다.', 'err');
+        if (cloudMeta) { syncState = 'failed'; syncError = '로컬 저장 실패'; updateSyncStatusBar(); }
+      }
+      throw error;
+    }
   });
   return queue;
 }
@@ -699,6 +793,10 @@ function changed() {
   readinessEpoch++;
   pendingReadiness();
   status('변경됨 · 자동 저장 대기', 'info');
+  if (cloudMeta && connectivity === 'offline') {
+    pendingSyncCount = Math.max(1, pendingSyncCount);
+    updateSyncStatusBar();
+  }
   clearTimeout(timer);
   timer = setTimeout(() => { timer = null; persist().catch(showError); }, 500);
 }
@@ -795,10 +893,11 @@ function workspaceLanguage(host, target, onChange) {
   field.append(el('span', 'field-label', '기본 언어'), select); host.append(field);
 }
 
-function createWorkspaceDialog(currentSettings) {
+export function createWorkspaceDialog(currentSettings, { defaultStorage = 'local' } = {}) {
   return new Promise(resolve => {
     const draft = { settings: {} };
-    let pending = false, closed = false;
+    let pending = false, closed = false, storageMode = defaultStorage === 'cloud' ? 'cloud' : 'local';
+    let cloudAuth = null, cloudAuthChecked = false;
     const previous = document.activeElement;
     const dialog = createDialog('app-settings-dialog lesson-settings-dialog workspace-create-dialog', { labelledBy: 'workspace-create-title' });
     const form = el('form', 'lesson-settings-form');
@@ -808,6 +907,30 @@ function createWorkspaceDialog(currentSettings) {
     const body = el('div', 'lesson-settings-body');
     const name = labeled('워크스페이스 이름', '새 워크스페이스');
     name.input.required = true; name.input.maxLength = 150; name.input.autocomplete = 'off';
+    const description = labeled('설명 (선택)', '', true);
+    description.input.maxLength = 500;
+    description.input.rows = 2;
+    description.input.placeholder = '수업 대상, 주차 등 간단한 설명을 입력하세요.';
+
+    const storageSection = el('div', 'workspace-create-storage');
+    storageSection.append(el('span', 'field-label', '저장 방식'));
+    const storageGroup = el('div', 'add-problem-choices workspace-storage-choices');
+    storageGroup.setAttribute('role', 'radiogroup');
+    storageGroup.setAttribute('aria-label', '저장 방식');
+    const localBtn = el('button', 'add-problem-choice'); localBtn.type = 'button'; localBtn.dataset.storage = 'local'; localBtn.setAttribute('role', 'radio');
+    localBtn.append(el('strong', '', '로컬 파일 (.classworkspace)'), el('span', 'small-muted', '이 PC에 파일로 저장합니다. 오프라인에서도 바로 사용할 수 있습니다.'));
+    const cloudBtn = el('button', 'add-problem-choice'); cloudBtn.type = 'button'; cloudBtn.dataset.storage = 'cloud'; cloudBtn.setAttribute('role', 'radio');
+    cloudBtn.append(el('strong', '', '클라우드 워크스페이스'), el('span', 'small-muted', '계정에 저장되어 다른 PC에서도 이어서 작업할 수 있습니다.'));
+    storageGroup.append(localBtn, cloudBtn);
+    storageSection.append(storageGroup);
+
+    const cloudStatusBox = el('div', 'workspace-create-cloud-status');
+    const cloudPolicyNote = el('p', 'small-muted', '워크스페이스 생성 수는 Free · Pro · Education 모두 무제한입니다.');
+    const cloudAuthWarning = el('p', 'warning-note'); cloudAuthWarning.hidden = true;
+    const cloudLoginBtn = action('ClassTime 계정 로그인', () => openAppSettings({ role: 'teacher', focus: 'account' }), 'button subtle compact', 'user');
+    cloudLoginBtn.hidden = true;
+    cloudStatusBox.append(cloudPolicyNote, cloudAuthWarning, cloudLoginBtn);
+
     const location = labeled('저장 경로', '');
     location.input.readOnly = true; location.input.placeholder = '.classworkspace 파일 선택';
     const pathRow = el('div', 'workspace-create-path');
@@ -831,7 +954,7 @@ function createWorkspaceDialog(currentSettings) {
       draft.settings = structuredClone(currentSettings); paintSettings();
     }, 'button subtle compact'));
     policies.append(policyHead, settings);
-    body.append(name.wrap, pathRow, basics, policies);
+    body.append(name.wrap, description.wrap, storageSection, cloudStatusBox, pathRow, basics, policies);
     paintSettings();
     const footer = el('footer', 'lesson-settings-foot workspace-create-footer');
     const notice = el('p', 'field-warning workspace-create-error');
@@ -842,6 +965,50 @@ function createWorkspaceDialog(currentSettings) {
     buttons.append(cancel, submit);
     footer.append(notice, buttons);
     form.append(header, body, footer);
+
+    const paintStorageMode = () => {
+      const isCloud = storageMode === 'cloud';
+      localBtn.classList.toggle('selected', !isCloud);
+      localBtn.setAttribute('aria-checked', String(!isCloud));
+      cloudBtn.classList.toggle('selected', isCloud);
+      cloudBtn.setAttribute('aria-checked', String(isCloud));
+      pathRow.hidden = isCloud;
+      cloudStatusBox.hidden = !isCloud;
+      if (!isCloud) {
+        cloudAuthWarning.hidden = true;
+        cloudLoginBtn.hidden = true;
+        if (!pending) submit.disabled = false;
+      } else {
+        if (!cloudAuthChecked) {
+          cloudAuthWarning.hidden = true;
+          cloudLoginBtn.hidden = true;
+          void refreshCloudAuth();
+        } else if (!cloudAuth?.configured) {
+          cloudAuthWarning.textContent = '이 버전에서는 아직 온라인 계정이 설정되지 않았습니다. 로컬 파일 방식을 선택하세요.';
+          cloudAuthWarning.hidden = false;
+          cloudLoginBtn.hidden = true;
+          if (!pending) submit.disabled = true;
+        } else if (!cloudAuth?.signedIn) {
+          cloudAuthWarning.textContent = '클라우드 워크스페이스를 만들려면 ClassTime 계정에 로그인해야 합니다.';
+          cloudAuthWarning.hidden = false;
+          cloudLoginBtn.hidden = false;
+          if (!pending) submit.disabled = true;
+        } else {
+          cloudAuthWarning.hidden = true;
+          cloudLoginBtn.hidden = true;
+          if (!pending) submit.disabled = false;
+        }
+      }
+    };
+    async function refreshCloudAuth() {
+      cloudAuth = await getCloudClient().getAuthState().catch(() => ({ configured: false, signedIn: false }));
+      cloudAuthChecked = true;
+      if (!closed) paintStorageMode();
+    }
+    localBtn.addEventListener('click', () => { storageMode = 'local'; notice.hidden = true; paintStorageMode(); });
+    cloudBtn.addEventListener('click', () => { storageMode = 'cloud'; notice.hidden = true; paintStorageMode(); });
+    paintStorageMode();
+
     function finish(result) {
       if (closed) return;
       closed = true;
@@ -860,22 +1027,37 @@ function createWorkspaceDialog(currentSettings) {
           ? '이 이름의 파일이 이미 있습니다. 다른 저장 경로를 선택하세요.' : message);
       } finally {
         pending = false; body.inert = false; cancel.disabled = submit.disabled = false;
+        paintStorageMode();
         if (dialog.open && previousControl?.isConnected) previousControl.focus?.();
       }
     }
     form.addEventListener('submit', event => {
       event.preventDefault();
-      const title = name.input.value.trim(), path = location.input.value;
+      const title = name.input.value.trim(), desc = description.input.value.trim(), path = location.input.value;
       if (!title) { showProblem('워크스페이스 이름을 입력하세요.'); name.input.focus(); return; }
+      if (storageMode === 'cloud') {
+        perform(async () => {
+          const res = await getCloudClient().createWorkspace({ title, description: desc, settings: draft.settings });
+          if (!res || res.ok === false) {
+            showProblem(res?.error?.message || '클라우드 워크스페이스 생성에 실패했습니다. 다시 시도해 주세요.');
+            return;
+          }
+          const loaded = res.workspace ? res : { workspace: res.data || res, revision: res.revision || 1, cloud: res.cloud || { workspaceId: res.id || res.data?.id } };
+          finish(loaded);
+        });
+        return;
+      }
       if (!path) { showProblem('저장 경로를 선택하세요.'); browse.focus(); return; }
       perform(async () => {
-        const saved = await api.invoke('workspace:create', { title, path, settings: draft.settings });
+        const saved = await api.invoke('workspace:create', { title, ...(desc ? { description: desc } : {}), path, settings: draft.settings });
         if (saved) finish(saved);
       });
     });
     dialog.addEventListener('cancel', event => { event.preventDefault(); if (!pending) finish(null); });
     dialog.addEventListener('close', () => finish(null));
-    dialog.append(form); document.body.append(dialog); dialog.showModal();
+    dialog.append(form); document.body.append(dialog);
+    if (typeof dialog.showModal === 'function') dialog.showModal();
+    else dialog.open = true;
     name.input.focus?.(); name.input.select?.();
   });
 }
@@ -883,7 +1065,36 @@ function createWorkspaceDialog(currentSettings) {
 // The plain-host path keeps the headless save-boundary tests working without the IDE chrome.
 export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp = null) {
   const ide = typeof outer?.view === 'function' ? outer : null;
+  ideRef = ide;
   shellStatus = ide ? (message, tone = '') => ide.setStatus('save', message, { side: 'right', tone }) : null;
+  cloudEventUnsub?.();
+  cloudEventUnsub = getCloudClient().subscribe(event => {
+    if (event?.type === 'cloud') {
+      const nextConn = event.payload?.status?.connectivity;
+      const prevConn = connectivity;
+      if (nextConn) connectivity = nextConn;
+      if (nextConn === 'offline' && state && cloudMeta && syncState !== 'conflict') syncState = 'offline';
+      if (event.payload?.account?.reason?.code === 'session_expired') {
+        authExpired = true;
+        if (state) void flushWorkspace('autosave').catch(() => {});
+      } else if (event.payload?.account?.signedIn) {
+        authExpired = false;
+      }
+      if (prevConn === 'offline' && connectivity === 'online' && state && cloudMeta && (pendingSyncCount > 0 || syncState === 'offline')) {
+        void syncWorkspaceNow();
+      } else {
+        updateSyncStatusBar();
+      }
+    } else if (event?.type === 'workspace') {
+      const p = event.payload || {};
+      if (!state || (p.workspaceId && cloudMeta?.workspaceId && p.workspaceId !== cloudMeta.workspaceId)) return;
+      if (p.syncState) syncState = p.syncState;
+      if (typeof p.pendingCount === 'number') pendingSyncCount = p.pendingCount;
+      if (p.syncState === 'conflict') conflictInfo = p.conflict || { workspaceId: cloudMeta?.workspaceId };
+      if (p.lastError !== undefined) syncError = p.lastError || '';
+      updateSyncStatusBar();
+    }
+  });
   const page = el('main', ide ? 'ide-toolbar-wrap' : 'results-page');
   if (!ide) page.classList.add('workspace-page');
   (ide ? ide.editorArea : outer).append(page);
@@ -932,6 +1143,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
     painted = true;
     lessonRows.clear(); problemRows.clear(); testRows.clear(); lessonVisibility.clear();
     disposeWorkspaceEditor();
+    disposeCloudManager(); disposeCloudManager = () => {};
     clear(page);
     // The editor area also holds the welcome screen and the Monaco workbench, so clear
     // everything except this view's toolbar before drawing the next state.
@@ -1001,6 +1213,9 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       { label: '파일', items: [
         { label: '새 워크스페이스', icon: 'plus', run: () => controls.children[0].dispatchEvent(new Event('click')) },
         { label: '워크스페이스 열기', icon: 'folderOpen', run: () => controls.children[1].dispatchEvent(new Event('click')) },
+        { label: '클라우드 워크스페이스…', icon: 'cloud', run: () => { startScreenView = 'cloud'; render(); } },
+        { label: '기존 워크스페이스 가져오기…', icon: 'import', run: () => openCloudImportDialog({ client: getCloudClient(), onImported: () => { startScreenView = 'cloud'; render(); } }) },
+        { label: '휴지통…', icon: 'trash', run: () => { startScreenView = 'trash'; render(); } },
         { separator: true },
         { label: '백업 및 복구', icon: 'history', items: [
           { label: '자동 백업 및 복구…', icon: 'history', run: recoverLocal },
@@ -1043,11 +1258,38 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       recent.append(el(ide ? 'h2' : 'h3', '', '최근 워크스페이스'));
       if (ide) {
         const welcome = el('main', 'results-page start-page teacher-start-page');
+        if (startScreenView === 'cloud' || startScreenView === 'trash') {
+          const managerHost = el('section', 'start-card teacher-start-shell view-enter');
+          disposeCloudManager = renderCloudWorkspaceManager(managerHost, {
+            client: getCloudClient(),
+            initialTab: startScreenView === 'trash' ? 'trash' : 'active',
+            onBack: () => { startScreenView = 'home'; render(); },
+            onOpenWorkspace: loaded => withWorkspaceSwitch(async () => {
+              if (loaded) { setOpenedWorkspace(loaded); render(); }
+            }),
+            onCreateNew: () => withWorkspaceSwitch(async () => {
+              const loaded = await createWorkspaceDialog(state?.workspace.settings, { defaultStorage: 'cloud' });
+              if (loaded) { setOpenedWorkspace(loaded); render(); }
+            }),
+            onOpenAccount: () => openAppSettings({ role: 'teacher', focus: 'account' }),
+            onImportLocal: () => openCloudImportDialog({
+              client: getCloudClient(),
+              onImported: () => { startScreenView = 'cloud'; render(); }
+            })
+          }).dispose;
+          welcome.append(managerHost);
+          ide.editorArea.append(welcome);
+          ide.setMenus(baseMenus());
+          ide.setStatus('workspace', '열린 워크스페이스 없음');
+          ide.setStatus('counts', '');
+          updateSyncStatusBar();
+          return;
+        }
         const card = el('section', 'start-card learning-home teacher-start-shell view-enter');
         const heading = el('header', 'start-heading teacher-start-hero');
         const heroCopy = el('div', 'teacher-start-hero-copy');
         heroCopy.append(el('span', 'teacher-start-eyebrow', '교사용 · 수업 제작과 채점'), el('h1', '', '내 워크스페이스'),
-          el('p', 'teacher-start-lead', '수업과 문제, 채점 테스트를 한 파일에서 만들고 학생 제출물까지 이어서 관리합니다.'));
+          el('p', 'teacher-start-lead', '수업과 문제, 채점 테스트를 한 파일에서 만들고 클라우드 또는 로컬에서 이어서 관리합니다.'));
         heading.append(svgIcon('folderOpen', 'start-heading-icon'), heroCopy);
         const columns = el('div', 'start-columns');
         const start = el('section', 'start-actions');
@@ -1060,8 +1302,13 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           return node;
         };
         primaryActions.append(
-          tile('새 워크스페이스', '빈 수업 파일을 만들고 첫 수업과 문제를 추가합니다.', () => controls.children[0].dispatchEvent(new Event('click')), 'button primary', 'plus'),
-          tile('워크스페이스 열기', '컴퓨터에 저장된 .classworkspace 파일을 엽니다.', () => controls.children[1].dispatchEvent(new Event('click')), 'button', 'folderOpen'));
+          tile('새 워크스페이스', '클라우드 또는 로컬에 새 수업 워크스페이스를 만듭니다.', () => controls.children[0].dispatchEvent(new Event('click')), 'button primary', 'plus'),
+          tile('클라우드 워크스페이스', '계정에 저장된 온라인 워크스페이스를 열고 관리합니다.', () => { startScreenView = 'cloud'; render(); }, 'button', 'cloud'),
+          tile('워크스페이스 열기', '컴퓨터에 저장된 .classworkspace 파일을 엽니다.', () => controls.children[1].dispatchEvent(new Event('click')), 'button', 'folderOpen'),
+          tile('기존 워크스페이스 가져오기', '로컬 .classworkspace 파일을 클라우드로 가져옵니다.', () => openCloudImportDialog({
+            client: getCloudClient(),
+            onImported: () => { startScreenView = 'cloud'; render(); }
+          }), 'button', 'import'));
         const recovery = el('details', 'teacher-start-recovery');
         const recoveryActions = el('div', 'teacher-start-recovery-actions');
         recoveryActions.append(
@@ -1071,8 +1318,11 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           action('암호화 백업 검사', inspectEncrypted, 'button subtle', 'checkCircle'));
         recovery.append(el('summary', '', '백업 및 복구'), recoveryActions);
         const management = el('section', 'teacher-start-management');
-        management.append(el('h3', '', '관리 도구'), recovery,
+        const quickLinks = el('div', 'row-buttons teacher-start-quick-links');
+        quickLinks.append(
+          action('휴지통', () => { startScreenView = 'trash'; render(); }, 'button subtle', 'trash'),
           action('실행 환경 관리', () => openAppSettings({ role: 'teacher', focus: 'runtime' }), 'button subtle', 'settings'));
+        management.append(el('h3', '', '관리 도구'), recovery, quickLinks);
         start.append(el('h2', '', '워크스페이스 시작'),
           primaryActions,
           el('p', 'small-muted teacher-start-drop-hint', '.classworkspace 또는 .classresult 파일을 이 창에 끌어다 놓을 수도 있습니다.'),
@@ -1082,6 +1332,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         ide.setMenus(baseMenus());
         ide.setStatus('workspace', '열린 워크스페이스 없음');
         ide.setStatus('counts', '');
+        updateSyncStatusBar();
       } else page.append(recent);
       api.invoke('workspace:recent').then(records => {
         if (!records.length) {
@@ -1091,17 +1342,25 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           recent.append(empty);
         }
         for (const record of records) {
+          const isCloudRecord = record.source === 'cloud' || Boolean(record.cloudWorkspaceId);
           const open = action(record.title || record.path, () => withWorkspaceSwitch(async () => {
-            const loaded = await api.invoke('workspace:open-recent', { id: record.id });
+            const loaded = isCloudRecord
+              ? await getCloudClient().openWorkspace({ workspaceId: record.cloudWorkspaceId || record.id })
+              : await api.invoke('workspace:open-recent', { id: record.id });
+            if (loaded?.ok === false) { toast(loaded.error?.message || '워크스페이스를 열지 못했습니다.', 'error'); return; }
             if (loaded) { setOpenedWorkspace(loaded); render(); }
-          }), 'button subtle full', 'history');
-          open.title = record.path;
+          }), 'button subtle full', isCloudRecord ? 'cloud' : 'history');
+          open.title = isCloudRecord ? `클라우드 워크스페이스 · ${record.title || ''}` : record.path;
           if (ide) {
             const row = el('div', 'start-recent-row teacher-recent-row');
-            const meta = el('span', 'small-muted start-recent-meta', record.path);
-            meta.title = record.path;
-            row.append(open, meta); recent.append(row);
-            bindContextMenu(row, () => [buttonMenuAction(open, '워크스페이스 열기'), copyMenuAction('파일 경로 복사', record.path)]);
+            const badge = el('span', `pill ${isCloudRecord ? 'info' : ''} start-recent-badge`, isCloudRecord ? '클라우드' : '로컬');
+            const meta = el('span', 'small-muted start-recent-meta', isCloudRecord ? (record.updatedAt ? '클라우드 저장본' : '클라우드') : record.path);
+            meta.title = record.path || record.title || '';
+            row.append(open, badge, meta); recent.append(row);
+            bindContextMenu(row, () => [
+              buttonMenuAction(open, '워크스페이스 열기'),
+              ...(record.path ? [copyMenuAction('파일 경로 복사', record.path)] : [])
+            ]);
           } else recent.append(open);
         }
       }).catch(showError);
@@ -1589,6 +1848,15 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           { label: '새 워크스페이스', icon: 'plus', run: () => controls.children[0].dispatchEvent(new Event('click')) },
           { label: '워크스페이스 열기', icon: 'folderOpen', run: () => controls.children[1].dispatchEvent(new Event('click')) },
           { label: '지금 저장', icon: 'save', shortcutKey: 'save', shortcut: 'Ctrl+S', run: saveNow },
+          ...(cloudMeta ? [
+            { label: '지금 클라우드 동기화', icon: 'cloud', run: syncWorkspaceNow },
+            ...(conflictInfo ? [{ label: '동기화 충돌 해결…', icon: 'warning', run: openConflictResolution }] : []),
+            { label: '로컬 파일(.classworkspace)로 내보내기…', icon: 'export', run: async () => {
+              const res = await getCloudClient().exportLocalWorkspace({ workspaceId: cloudMeta.workspaceId });
+              if (res?.ok === false) toast(res.error?.message || '내보내기에 실패했습니다.', 'error');
+              else if (res?.path) toast(`.classworkspace 파일로 내보냈습니다: ${res.path}`, 'success');
+            } }
+          ] : []),
           { separator: true },
           { label: '수업만 복제…', icon: 'file', run: cloneCurrent },
           { label: '기존 수업 이관', icon: 'import', run: importLegacy },
@@ -1635,6 +1903,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       ]);
       ide.setStatus('workspace', `${w.title} · 저장본 ${state.revision}`);
       ide.setStatus('counts', `수업 ${w.lessons.length} · 문제 ${w.lessons.reduce((sum, l) => sum + l.problems.length, 0)}`);
+      updateSyncStatusBar();
       const run = ide.view('run');
       if (run) { clear(run); run.append(historyHost); }
       historyHost.append(el('p', 'small-muted', '저장 이력을 불러오는 중…'));

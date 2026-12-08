@@ -35,7 +35,16 @@ const allow = new Set([
   'ai:local-status', 'ai:local-install', 'ai:local-cancel-install', 'ai:local-start', 'ai:local-stop',
   'ai:local-pull', 'ai:local-cancel-pull', 'ai:local-remove', 'ai:local-recommend', 'ai:local-server',
   'ai:agent-send', 'ai:agent-approve', 'ai:agent-answer', 'ai:agent-mode', 'ai:agent-cancel', 'ai:agent-reset',
-  'cloud:auth-state', 'cloud:auth-sign-in', 'cloud:auth-sign-out', 'cloud:auth-open-web', 'cloud:status',
+  'cloud:auth-state', 'cloud:auth-sign-in', 'cloud:auth-sign-out', 'cloud:auth-open-web', 'cloud:status', 'cloud:entitlements',
+  'cloud:workspace-list', 'cloud:workspace-trash', 'cloud:workspace-create', 'cloud:workspace-open', 'cloud:workspace-rename',
+  'cloud:workspace-duplicate', 'cloud:workspace-delete', 'cloud:workspace-restore', 'cloud:workspace-import-local',
+  'cloud:workspace-export-local', 'cloud:workspace-sync', 'cloud:workspace-sync-status', 'cloud:workspace-conflict-detail',
+  'cloud:workspace-conflict-resolve', 'cloud:workspace-quota',
+  'cloud:workspace-status', 'cloud:workspace-upload', 'cloud:workspace-pull', 'cloud:workspace-download',
+  'cloud:workspace-export', 'cloud:workspace-cancel', 'cloud:workspace-unlink', 'cloud:workspace-versions',
+  'cloud:workspace-version-create', 'cloud:workspace-backups', 'cloud:workspace-backup-create',
+  'cloud:workspace-storage-usage', 'cloud:workspace-queue-state', 'cloud:workspace-queue-retry',
+  'cloud:workspace-queue-flush', 'cloud:workspace-auto-sync',
   'ai:agent-sessions', 'ai:agent-open', 'ai:agent-usage', 'ai:agent-applied', 'ai:agent-review', 'ai:agent-steer'
 ]);
 contextBridge.exposeInMainWorld('classTime', Object.freeze({
@@ -85,6 +94,18 @@ contextBridge.exposeInMainWorld('classTime', Object.freeze({
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on('cloud:changed', listener);
     return () => ipcRenderer.removeListener('cloud:changed', listener);
+  },
+  onCloudWorkspaceEvent(callback) {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('cloud:workspace-event', listener);
+    return () => ipcRenderer.removeListener('cloud:workspace-event', listener);
+  },
+  onCloudWorkspaceChange(callback) {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('cloud:workspace-changed', listener);
+    return () => ipcRenderer.removeListener('cloud:workspace-changed', listener);
   },
   onJavaDiagnostics(callback) {
     if (typeof callback !== 'function') return () => {};
