@@ -26,6 +26,7 @@ metadata:
 - **[구현] DB 재구축 회귀:** `supabase/tests/`의 SQL 4개(`schema_contract.sql`, 결제·기관·학습 권한 회귀)를 CI `cloud-database-replay.yml`이 새 로컬 스택(`supabase@2.79.0`, Docker)에 마이그레이션을 다시 적용한 뒤 실행한다. pgTAP는 쓰지 않는다.
 - **[구현] 백엔드 도구 검사:** `tests/backend-env.test.cjs`가 CLI 버전 고정, 마이그레이션 원본 MD5, 출력 비밀값 가림, 점검 스크립트에 원격 변경 명령이 없음을 오프라인으로 검사한다. 로컬 점검은 `npm.cmd run backend:check`.
 - **[구현]** Worker API 테스트(Phase 1): `npm.cmd test --prefix workers/api` = Redocly lint + Vitest `workers`(workerd, `@cloudflare/vitest-plugin`) + `contract`(라우트·`x-status`·Zod ↔ `openapi.yaml`). CI `worker-api.yml`. 데스크톱 `npm test`와 분리.
+- **[구현]** 웹 계정 페이지 테스트(Phase 2B): `npm.cmd run check --prefix web/account`(정적 검사: CSP·SRI·접근성 기본·비밀값·console·브라우저 저장소) + `npm.cmd test --prefix web/account`(node:test, Mock Auth로 가입·링크 처리·재설정·삭제 요청, 링크 매개변수 제거, 미리보기 서버). CI `web-account.yml`. 의존성 없음, 데스크톱 `npm test`와 분리.
 - **[미구현]:** Supabase RLS·트리거 테스트(Worker 연동), 이메일 테스트.
 
 ## 관련 시스템

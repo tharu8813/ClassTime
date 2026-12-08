@@ -1,0 +1,28 @@
+name: Web account pages
+# ClassTime web account pages (web/account): static checks and Mock Auth unit tests.
+# No Supabase, Resend or hosting credentials are used. Deploying is a separate, user-approved step.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'web/account/**'
+      - '.github/workflows/web-account.yml'
+  pull_request:
+    paths:
+      - 'web/account/**'
+      - '.github/workflows/web-account.yml'
+permissions:
+  contents: read
+jobs:
+  web-account:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Static checks (CSP, SRI, accessibility basics, secrets)
+        run: npm run check --prefix web/account
+      - name: Unit tests (Mock Auth)
+        run: npm test --prefix web/account

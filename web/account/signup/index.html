@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' https://cdn.jsdelivr.net; font-src https://cdn.jsdelivr.net; img-src 'self'; connect-src 'self' https://*.supabase.co; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#0a0f2c">
+  <title>계정 만들기 | ClassTime 계정</title>
+  <link rel="icon" href="../assets/classtime.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.css" integrity="sha384-2nNKoOPayicGa+aRguOQuiZP+RqQ4G3jalfDeOgftkKD7zBM2gJXTwcFqCZltdv0" crossorigin="anonymous" referrerpolicy="no-referrer">
+  <link rel="stylesheet" href="../assets/account.css">
+  <script src="../assets/config.js"></script>
+  <script type="module" src="../assets/js/pages/signup.mjs"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">본문 바로가기</a>
+  <header class="acct-header">
+    <div class="inner">
+      <a class="brand" href="../"><img src="../assets/classtime.svg" width="28" height="28" alt="">ClassTime <small>계정</small></a>
+      <nav aria-label="계정 메뉴">
+        <a data-link="home" href="https://tharu8813.github.io/ClassTime/">ClassTime 홈페이지</a>
+      </nav>
+    </div>
+  </header>
+  <div class="mode-banner" role="note" data-mode-banner hidden></div>
+  <main id="main" class="acct-main">
+    <section class="card stack" data-page-error hidden aria-labelledby="page-error-title">
+      <div class="status-icon err" aria-hidden="true">!</div>
+      <h1 class="title" id="page-error-title">페이지를 열 수 없습니다</h1>
+      <p data-page-error-text></p>
+      <p class="muted">잠시 후 새로 고침해 보세요. 문제가 계속되면 <a href="https://github.com/tharu8813/ClassTime/issues">문제 신고</a>로 알려 주세요.</p>
+    </section>
+    <section class="card stack" data-view="form" data-title="계정 만들기" aria-labelledby="signup-title">
+      <p class="eyebrow">Step 1 / 2</p>
+      <h1 class="title" id="signup-title">ClassTime 계정 만들기</h1>
+      <p class="lead">가입하면 확인 메일이 갑니다. 메일의 링크를 눌러야 가입이 끝납니다.</p>
+      <div class="notice warn" data-policy-blocked hidden><strong>지금은 가입을 받지 않습니다</strong>이용약관·개인정보 처리방침과 연령 확인 절차가 확정되면 가입할 수 있습니다.</div>
+      <form id="signup-form" novalidate>
+        <p class="notice err form-alert" role="alert" data-form-alert hidden></p>
+        <div class="field">
+          <label for="signup-email">이메일</label>
+          <p class="hint" id="signup-email-hint">확인 메일을 받을 수 있는 주소를 입력하세요.</p>
+          <input id="signup-email" name="email" type="email" autocomplete="email" inputmode="email" spellcheck="false" required aria-describedby="signup-email-hint signup-email-error">
+          <p class="field-error" id="signup-email-error" hidden></p>
+        </div>
+        <div class="field">
+          <label for="signup-password">비밀번호</label>
+          <p class="hint" id="signup-password-hint"><span data-min-length>10</span>자 이상. 수업 파일 비밀번호와 다른 비밀번호를 쓰세요.</p>
+          <div class="input-row">
+            <input id="signup-password" name="password" type="password" autocomplete="new-password" required aria-describedby="signup-password-hint signup-password-error">
+            <button class="toggle" type="button" data-toggle-password="signup-password" aria-label="비밀번호 보기">보기</button>
+          </div>
+          <p class="field-error" id="signup-password-error" hidden></p>
+        </div>
+        <div class="field">
+          <label for="signup-password-confirm">비밀번호 확인</label>
+          <input id="signup-password-confirm" name="passwordConfirm" type="password" autocomplete="new-password" required aria-describedby="signup-password-confirm-error">
+          <p class="field-error" id="signup-password-confirm-error" hidden></p>
+        </div>
+        <fieldset class="consents">
+          <legend class="legend">약관 동의</legend>
+          <label class="check all"><input type="checkbox" name="consentAll"> 아래 필수 항목에 모두 동의합니다</label>
+          <label class="check"><input type="checkbox" id="consent-terms" name="consentTerms" data-consent-item aria-describedby="consent-terms-error"> <span><span class="tag">필수</span>ClassTime 이용약관에 동의합니다</span></label>
+          <details>
+            <summary>이용약관 보기</summary>
+            <div class="placeholder"><span class="tag pending">자리표시자</span>이용약관 문구는 운영 정책 확정 후 들어갑니다.</div>
+          </details>
+          <p class="field-error" id="consent-terms-error" hidden></p>
+          <label class="check"><input type="checkbox" id="consent-privacy" name="consentPrivacy" data-consent-item aria-describedby="consent-privacy-error"> <span><span class="tag">필수</span>개인정보 수집·이용에 동의합니다</span></label>
+          <details>
+            <summary>수집 항목·목적·보관 기간 보기</summary>
+            <div class="placeholder"><span class="tag pending">자리표시자</span>수집 항목, 이용 목적, 보관 기간은 개인정보 처리방침 확정 후 들어갑니다.</div>
+          </details>
+          <p class="field-error" id="consent-privacy-error" hidden></p>
+          <div class="notice info" role="note"><strong>연령 확인 <span class="tag pending">정책 결정 대기</span></strong>만 14세 미만 가입과 법정대리인 동의 절차는 정책이 정해진 뒤 이 자리에 표시됩니다.</div>
+        </fieldset>
+        <button class="btn btn-primary" type="submit">계정 만들기</button>
+        <p class="muted">이미 계정이 있나요? ClassTime 프로그램에서 로그인하세요. 비밀번호를 잊었다면 <a href="../recover/">비밀번호 재설정</a>.</p>
+      </form>
+    </section>
+    <section class="card stack" data-view="check-email" data-title="메일함을 확인하세요" hidden aria-labelledby="check-title">
+      <div class="status-icon info" aria-hidden="true">✉</div>
+      <p class="eyebrow">Step 2 / 2</p>
+      <h1 class="title" id="check-title">메일함을 확인하세요</h1>
+      <p><strong data-email-masked></strong> 주소로 확인 메일을 보냈습니다.</p>
+      <ol class="steps">
+        <li>메일함에서 <b>ClassTime 가입 확인</b> 메일을 엽니다.</li>
+        <li>메일의 <b>가입 확인</b> 링크를 누릅니다.</li>
+        <li>“가입이 완료되었습니다” 화면이 나오면 ClassTime 프로그램에서 로그인합니다.</li>
+      </ol>
+      <div class="notice info"><strong>메일이 오지 않나요?</strong>스팸함·프로모션함을 확인하세요. 학교 메일은 도착까지 몇 분 걸릴 수 있습니다. 이미 가입된 주소라면 새 메일 대신 비밀번호 재설정을 이용하세요.</div>
+      <form id="resend-form" novalidate>
+        <p class="notice err form-alert" role="alert" data-form-alert hidden></p>
+        <p class="notice ok" role="status" data-resend-status hidden>확인 메일을 다시 보냈습니다. 가장 최근 메일의 링크를 누르세요.</p>
+        <div class="actions">
+          <button class="btn btn-secondary" type="submit">메일 다시 보내기</button>
+          <button class="link-button" type="button" data-edit-email>이메일 주소 고치기</button>
+        </div>
+      </form>
+    </section>
+    <p class="sr-only" aria-live="polite" data-live></p>
+  </main>
+  <footer class="acct-footer">
+    <div class="inner">
+      <span>© ClassTime · MIT License</span>
+      <nav aria-label="바닥글">
+        <a href="../#policies">이용약관·개인정보 처리방침(준비 중)</a>
+        <a href="https://github.com/tharu8813/ClassTime/issues">문제 신고</a>
+        <a href="https://github.com/tharu8813/ClassTime/security/policy">보안 정책</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,77 @@
+// 인증 어댑터. 페이지 코드는 이 인터페이스만 쓴다.
+//   signUp, resend, verifyOtp, resetPasswordForEmail, updatePassword, signInWithPassword, signOut
+// 모든 메서드는 { ok: true } 또는 { ok: false, error: { code, status } }를 돌려준다.
+// 세션·토큰은 supabase-js 메모리 안에만 있고(persistSession: false) 어댑터 밖으로 내보내지 않는다.
+
+import { SUPABASE_JS } from './config.mjs';
+import { normalizeError } from './errors.mjs';
+import { createMockAuth } from './mock-auth.mjs';
+
+async function call(run) {
+  try {
+    const result = await run();
+    if (result && result.error) return { ok: false, error: normalizeError(result.error) };
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: normalizeError(error) };
+  }
+}
+
+/** @param {any} client supabase-js 클라이언트 */
+export function createSupabaseAdapter(client) {
+  const auth = client.auth;
+  return Object.freeze({
+    kind: 'live',
+    signUp: ({ email, password, redirectTo }) => call(() => auth.signUp({ email, password, options: { emailRedirectTo: redirectTo } })),
+    resend: ({ email, redirectTo }) => call(() => auth.resend({ type: 'signup', email, options: { emailRedirectTo: redirectTo } })),
+    verifyOtp: ({ tokenHash, type }) => call(() => auth.verifyOtp({ token_hash: tokenHash, type })),
+    resetPasswordForEmail: ({ email, redirectTo }) => call(() => auth.resetPasswordForEmail(email, { redirectTo })),
+    updatePassword: ({ password }) => call(() => auth.updateUser({ password })),
+    signInWithPassword: ({ email, password }) => call(() => auth.signInWithPassword({ email, password })),
+    signOut: () => call(() => auth.signOut({ scope: 'local' })),
+  });
+}
+
+/** supabase-js UMD를 고정 버전·SRI로 한 번만 불러온다. */
+function loadSupabaseScript(doc, win) {
+  if (win.supabase && typeof win.supabase.createClient === 'function') return Promise.resolve(win.supabase);
+  return new Promise((resolve, reject) => {
+    const script = doc.createElement('script');
+    script.src = SUPABASE_JS.src;
+    script.integrity = SUPABASE_JS.integrity;
+    script.crossOrigin = 'anonymous';
+    script.referrerPolicy = 'no-referrer';
+    script.async = true;
+    script.onload = () => (win.supabase && typeof win.supabase.createClient === 'function'
+      ? resolve(win.supabase)
+      : reject(new Error('sdk_load_failed')));
+    script.onerror = () => reject(new Error('sdk_load_failed'));
+    doc.head.append(script);
+  });
+}
+
+/**
+ * @param {ReturnType<import('./config.mjs').resolveConfig>} config
+ * @returns {Promise<{ ok: true, auth: object } | { ok: false, error: { code: string } }>}
+ */
+export async function createAuth(config, { doc = globalThis.document, win = globalThis.window } = {}) {
+  if (config.mode === 'mock') return { ok: true, auth: createMockAuth() };
+  if (config.mode !== 'live') return { ok: false, error: { code: 'config_error', status: 0 } };
+  try {
+    const sdk = await loadSupabaseScript(doc, win);
+    const client = sdk.createClient(config.supabaseUrl, config.publishableKey, {
+      auth: {
+        // 웹 세션은 이 탭의 메모리에만 둔다. 앱으로 넘기지 않고, 저장소에 남기지 않는다.
+        persistSession: false,
+        autoRefreshToken: false,
+        detectSessionInUrl: false,
+        // 메일 링크는 token_hash + verifyOtp로 처리한다. 링크를 다른 기기·브라우저에서 열어도
+        // 동작해야 하므로 PKCE code_verifier에 묶지 않는다(AUTH_ARCHITECTURE.md 3.7).
+        flowType: 'implicit',
+      },
+    });
+    return { ok: true, auth: createSupabaseAdapter(client) };
+  } catch {
+    return { ok: false, error: { code: 'sdk_load_failed', status: 0 } };
+  }
+}
