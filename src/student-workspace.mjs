@@ -17,6 +17,8 @@ import { isQuiz, QUIZ_LABEL, problemFormat, answerFileId, parseAnswer, answerCon
 import { problemListStatus, PROBLEM_STATUS_LABEL } from './shared/problem-list-status.mjs';
 import { mountAppUpdateButton } from './shared/app-update.mjs';
 import { mountCloudAccountButton } from './shared/cloud-account.mjs';
+import { createCloudEnrollmentClient, formatEnrollmentError } from './shared/cloud-enrollment-client.mjs';
+import { renderOnlineEnrollmentSection, mountOnlineLessonSyncControl } from './shared/cloud-enrollment-ui.mjs';
 import { createAiTutor } from './shared/ai-tutor.mjs';
 import { renderWorkflowSteps, openUsageGuide } from './shared/usage-guide.mjs';
 import { createProjectTree, classSource, projectFilePermissions } from './shared/project-tree.mjs';
@@ -51,7 +53,13 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
   let queue = Promise.resolve(), pending = {}, busy = false, closing = false, statusNode = null, stopProjectSync = null, runConsole = null;
   let savingOnClose = false;
   let timeline = null, stopLive = null, scheduleLive = null, lastSaved = null, quizCheck = null, refreshCheck = null;
-  let stopHomeUpdates = null;
+  let stopHomeUpdates = null, stopHomeEnrollment = null, stopWorkspaceSync = null, activeCloudEnrollment = null, lastCloudAccount = null;
+  const enrollmentClient = preview ? null : createCloudEnrollmentClient(api);
+  if (!preview) {
+    api.onCloudChange?.(payload => {
+      if (payload?.account) lastCloudAccount = payload.account;
+    });
+  }
   let clearFileHighlight = null, stopTheoryReading = null, refreshStudentCommands = null;
   let ideEditing = null, lastIdeResult = null, lastSubmissionPath = null;
   const problemViews = new Map(), checkDisplays = new Map(), projectFolderStates = new Map();
@@ -83,6 +91,8 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     ideEditing?.close(); ideEditing = null;
     releaseProblem();
     stopHomeUpdates?.(); stopHomeUpdates = null;
+    stopHomeEnrollment?.dispose?.(); stopHomeEnrollment = null;
+    stopWorkspaceSync?.(); stopWorkspaceSync = null;
     tutor?.detach();
     ide?.dispose(); ide = null; statusNode = null; clear(root);
   }
@@ -223,7 +233,65 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
   async function chooseLesson() {
     if (busy) return;
     const info = await fileOp('choose');
-    if (info) await openInfo(info);
+    if (info) {
+      activeCloudEnrollment = null;
+      await openInfo(info);
+    }
+  }
+  async function openCloudEnrollment(res) {
+    if (!res?.opened?.lesson) return;
+    const cloud = res.cloud || null;
+    const opened = await openInfo(res.opened.lesson, { existingOnly: true });
+    if (!opened) return;
+    activeCloudEnrollment = cloud;
+    if (res.opened.pendingUpdate && res.opened.stagedPath) {
+      await flush();
+      finishLessonUpdate(await api.invoke('student:import', { path: res.opened.stagedPath, targetPath: res.opened.path }));
+    } else if (cloud?.updated) {
+      toast(`온라인 수업을 v${cloud.versionNumber}(으)로 동기화했습니다. 기존 코드와 진도는 유지됩니다.`, 'success');
+    }
+    workspace();
+  }
+  async function syncActiveCloudLesson() {
+    if (preview || !activeCloudEnrollment || !enrollmentClient || busy || ideEditing || runConsole?.running) return;
+    busy = true; refreshStudentCommands?.();
+    try {
+      await flush({ checkpoint: true });
+      const enrollmentId = activeCloudEnrollment.enrollmentId;
+      let res;
+      if (file?.remembered) {
+        const targetPath = file.path;
+        await fileOp('close');
+        res = await enrollmentClient.sync(enrollmentId);
+        const reopened = await fileOp('remembered', { path: targetPath });
+        if (reopened) {
+          session = reopened.session;
+          file = reopened.file;
+          pending = {};
+        }
+      } else {
+        res = await enrollmentClient.sync(enrollmentId);
+        if (res?.ok && res.needsUnlock && res.stagedPath) {
+          finishLessonUpdate(await api.invoke('student:import', { path: res.stagedPath, targetPath: file.path }));
+          activeCloudEnrollment = { ...activeCloudEnrollment, versionNumber: res.currentVersion };
+          workspace();
+          return;
+        }
+      }
+      if (!res?.ok) {
+        toast(formatEnrollmentError(res?.error), 'error');
+        return;
+      }
+      activeCloudEnrollment = {
+        ...activeCloudEnrollment,
+        versionNumber: res.currentVersion || activeCloudEnrollment.versionNumber,
+        lastSyncedAt: new Date().toISOString()
+      };
+      workspace();
+      toast(res.updated ? `온라인 수업을 v${res.currentVersion}(으)로 동기화했습니다.` : '이미 최신 버전의 온라인 수업입니다.', res.updated ? 'success' : 'info');
+    } finally {
+      busy = false; refreshStudentCommands?.();
+    }
   }
   async function closeFile() {
     await flush(); await fileOp('close'); session = file = null;
@@ -249,6 +317,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     if (ideEditing) return;
     try {
       if (busy || runConsole?.running) { toast('실행 또는 정답 확인이 끝난 뒤 파일을 다시 열어 주세요.', 'error'); return; }
+      activeCloudEnrollment = null;
       await openInfo(await fileOp('inspect', { path }));
     } catch (error) { showError(error); }
   });
@@ -264,7 +333,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
   });
   async function home() {
     if (session) await closeFile();
-    session = file = null; pending = {}; selected = lastSaved = null;
+    session = file = null; pending = {}; selected = lastSaved = null; activeCloudEnrollment = null;
     resetLearningView();
     const layout = renderShell(), page = el('main', 'results-page start-page student-start-page'); layout.append(page);
     // Same start-screen anatomy as the teacher program: hero, action tiles, recent files, then the overview.
@@ -275,7 +344,17 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       el('p', 'student-start-lead', '선생님께 받은 .classtime 파일 하나에 내 코드와 정답 확인 기록이 모두 저장됩니다. 처음 열 때 이름·학년·반·번호와 비밀번호를 정합니다.'));
     heading.append(svgIcon('book', 'start-heading-icon'), heroCopy);
     const columns = el('div', 'start-columns');
-    card.append(heading, columns, renderWorkflowSteps('student', { onHelp: () => openUsageGuide('student') }));
+    const onlineHost = el('div', '');
+    card.append(heading, columns, onlineHost, renderWorkflowSteps('student', { onHelp: () => openUsageGuide('student') }));
+    if (!preview && enrollmentClient) {
+      stopHomeEnrollment = renderOnlineEnrollmentSection(onlineHost, {
+        client: enrollmentClient,
+        initialAccount: lastCloudAccount,
+        deferInitialAccountFetch: true,
+        onOpenAccountSettings: () => openAppSettings({ role: 'student', focus: 'account' }),
+        onOpenLesson: openCloudEnrollment
+      });
+    }
     const startColumn = el('section', 'start-actions'), recentColumn = el('section', 'start-recent');
     columns.append(startColumn, recentColumn);
     // Each tile is one button whose hit area covers the tile, so the button label stays exact.
@@ -1204,6 +1283,13 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     layoutGroup.append(focusButton, dockButton, statementButton);
     learningActions.append(layoutGroup);
     if (!preview) learningActions.append(submit);
+    if (!preview && activeCloudEnrollment) {
+      stopWorkspaceSync?.();
+      stopWorkspaceSync = mountOnlineLessonSyncControl(learningActions, {
+        cloud: activeCloudEnrollment,
+        onSync: syncActiveCloudLesson
+      });
+    }
     learningActions.append(navigation);
     ide.problemHeader.append(learningActions);
     for (const conflict of (session.conflicts || []).filter(c => c.problemId === selected)) {

@@ -1,0 +1,416 @@
+'use strict';
+// Orchestrates student online enrollment, lesson assembly, caching, and version-preserving sync.
+const fs = require('node:fs/promises');
+const classtimeFile = require('../../../core/classtime-file.cjs');
+const { updateSession } = require('../../../core/learning.cjs');
+const { CloudError } = require('../errors.cjs');
+const { createEnrollmentClient } = require('./client.cjs');
+const { createEnrollmentCache } = require('./cache.cjs');
+const { buildStudentLesson } = require('./lesson-builder.cjs');
+
+const OFFLINE_ERRORS = new Set(['network_unavailable', 'network_timeout']);
+
+function createEnrollmentService({
+  auth,
+  api,
+  status = null,
+  userData,
+  learning = null,
+  log = () => {},
+  onEvent = () => {},
+  now = Date.now
+} = {}) {
+  if (!auth || !api || !userData) throw new TypeError('auth, api, and userData are required');
+
+  const client = createEnrollmentClient({ api });
+  const cache = createEnrollmentCache({ userData });
+  let activeEnrollment = null;
+
+  function requireAccountId() {
+    const accountId = auth.getAccountId?.();
+    if (!accountId) throw new CloudError('unauthorized');
+    return accountId;
+  }
+
+  function emit(payload) {
+    try {
+      onEvent({ ...payload, at: new Date(now()).toISOString() });
+    } catch {
+      /* closed window must not break service */
+    }
+  }
+
+  async function enrichItem(accountId, item, syncMetaMap) {
+    const meta = syncMetaMap?.[item.id] || null;
+    const offlineCached = cache.hasLessonFile(accountId, item.id);
+    const localVersion = meta?.versionNumber ?? null;
+    const hasUpdate = Boolean(
+      offlineCached
+      && item.status === 'active'
+      && item.snapshotId
+      && (
+        (meta?.snapshotId && meta.snapshotId !== item.snapshotId)
+        || (item.versionNumber && localVersion && item.versionNumber > localVersion)
+      )
+    );
+    return {
+      ...item,
+      offlineCached,
+      localVersion,
+      hasUpdate,
+      lastSyncedAt: meta?.syncedAt || null,
+      lastOpenedAt: meta?.lastOpenedAt || null
+    };
+  }
+
+  async function join({ code } = {}) {
+    const accountId = requireAccountId();
+    const enrollment = await client.joinByCode({ code });
+    await cache.upsertEnrollmentItem(accountId, enrollment, new Date(now()).toISOString());
+    emit({
+      type: 'enrollment_status_changed',
+      enrollmentId: enrollment.id,
+      status: enrollment.status,
+      workspaceId: enrollment.workspaceId
+    });
+    return { enrollment };
+  }
+
+  async function list({ cursor, limit } = {}) {
+    const accountId = requireAccountId();
+    try {
+      const { items, page } = await client.listMyEnrollments({ cursor, limit });
+      const updatedAt = new Date(now()).toISOString();
+      await cache.writeEnrollmentList(accountId, items, updatedAt);
+      const index = await cache.readIndex(accountId);
+      const enriched = [];
+      for (const item of items) {
+        enriched.push(await enrichItem(accountId, item, index.syncMeta));
+      }
+      return { items: enriched, page, cached: false, updatedAt };
+    } catch (error) {
+      if (error instanceof CloudError && OFFLINE_ERRORS.has(error.code)) {
+        const index = await cache.readIndex(accountId);
+        const enriched = [];
+        for (const item of index.items) {
+          enriched.push(await enrichItem(accountId, item, index.syncMeta));
+        }
+        return {
+          items: enriched,
+          page: { nextCursor: null, hasMore: false },
+          cached: true,
+          updatedAt: index.updatedAt
+        };
+      }
+      throw error;
+    }
+  }
+
+  async function withdraw({ enrollmentId } = {}) {
+    const accountId = requireAccountId();
+    const enrollment = await client.withdrawEnrollment({ enrollmentId });
+    await cache.upsertEnrollmentItem(accountId, enrollment, new Date(now()).toISOString());
+    if (activeEnrollment?.enrollmentId === enrollment.id) activeEnrollment = null;
+    emit({
+      type: 'enrollment_status_changed',
+      enrollmentId: enrollment.id,
+      status: enrollment.status,
+      workspaceId: enrollment.workspaceId
+    });
+    return { enrollment };
+  }
+
+  async function downloadAndAssemble(accountId, enrollmentId, studentLesson, signal) {
+    emit({ type: 'download_progress', enrollmentId, phase: 'manifest', completed: 0, total: 1 });
+    const manifestObj = await client.downloadObject({
+      objectId: studentLesson.manifestObjectId,
+      expectedSha256: studentLesson.manifestSha256,
+      signal
+    });
+    emit({ type: 'download_progress', enrollmentId, phase: 'manifest', completed: 1, total: 1 });
+
+    return buildStudentLesson({
+      studentLesson,
+      manifestBuffer: manifestObj.buffer,
+      downloadObject: ({ objectId, expectedSha256 }) => client.downloadObject({ objectId, expectedSha256, signal }),
+      onProgress: progress => emit({ type: 'download_progress', enrollmentId, ...progress }),
+      signal
+    });
+  }
+
+  async function inspectCachedFile(cachePath) {
+    if (learning?.files?.inspect) {
+      return learning.files.inspect(cachePath);
+    }
+    const raw = await fs.readFile(cachePath);
+    const parsed = classtimeFile.parse(raw);
+    return {
+      path: cachePath,
+      state: parsed.header.state,
+      workspaceId: parsed.header.workspaceId,
+      title: parsed.header.title,
+      contentVersion: parsed.header.contentVersion ?? 1,
+      distributionId: parsed.header.distributionId,
+      remembered: false,
+      recovery: null
+    };
+  }
+
+  async function mergeIntoLockedCache(cachePath, built, { password, name } = {}) {
+    if (!learning?.files) return { merged: false, preservedProblemsCount: 0 };
+    let doc = null;
+    try {
+      doc = await learning.files.openRemembered(cachePath).catch(() => null);
+      if (!doc && typeof password === 'string' && typeof name === 'string') {
+        doc = await learning.files.login(cachePath, { name, password, remember: false });
+      }
+      if (!doc) return { merged: false, preservedProblemsCount: 0 };
+      const current = doc.get(doc.profile.id, doc.workspaceId);
+      const merged = updateSession(current, built.workspace, built.distribution);
+      const preservedProblemsCount = Object.keys(current.progress || {}).filter(
+        id => merged.progress && Object.hasOwn(merged.progress, id)
+      ).length;
+      doc.replace(merged, 'course-update');
+      await doc.flush();
+      return { merged: true, preservedProblemsCount };
+    } finally {
+      await doc?.close?.().catch(() => {});
+    }
+  }
+
+  async function open({ enrollmentId, password, name, signal } = {}) {
+    const accountId = requireAccountId();
+    const cachePath = cache.lessonPath(accountId, enrollmentId);
+    const hasLocal = cache.hasLessonFile(accountId, enrollmentId);
+    const existingMeta = await cache.getSyncMeta(accountId, enrollmentId);
+
+    let studentLesson = null;
+    let offline = false;
+    try {
+      const res = await client.getStudentLesson({ enrollmentId, signal });
+      studentLesson = res.lesson;
+    } catch (error) {
+      if (error instanceof CloudError && OFFLINE_ERRORS.has(error.code) && hasLocal) {
+        offline = true;
+      } else {
+        throw error;
+      }
+    }
+
+    let updated = false;
+    let previousVersion = existingMeta?.versionNumber ?? null;
+    let preservedProblemsCount = 0;
+    let pendingUpdate = false;
+    let stagedPath = null;
+    let snapshotId = existingMeta?.snapshotId ?? null;
+    let versionNumber = existingMeta?.versionNumber ?? 1;
+    let syncedAt = existingMeta?.syncedAt ?? new Date(now()).toISOString();
+
+    if (studentLesson && !offline) {
+      const needsDownload = !hasLocal
+        || existingMeta?.snapshotId !== studentLesson.snapshotId
+        || existingMeta?.manifestSha256 !== studentLesson.manifestSha256
+        || (studentLesson.versionNumber && existingMeta?.versionNumber && studentLesson.versionNumber > existingMeta.versionNumber);
+
+      if (needsDownload) {
+        const built = await downloadAndAssemble(accountId, enrollmentId, studentLesson, signal);
+        let state = 'missing';
+        if (hasLocal) {
+          const parsed = classtimeFile.parse(await fs.readFile(cachePath));
+          state = parsed.header.state;
+          previousVersion = parsed.header.contentVersion ?? previousVersion;
+        }
+
+        if (state === 'locked') {
+          const mergeRes = await mergeIntoLockedCache(cachePath, built, { password, name });
+          if (mergeRes.merged) {
+            updated = true;
+            preservedProblemsCount = mergeRes.preservedProblemsCount;
+            await cache.removeStagedLesson(accountId, enrollmentId);
+            emit({
+              type: 'lesson_updated',
+              enrollmentId,
+              previousVersion,
+              currentVersion: built.versionNumber,
+              preservedProblemsCount
+            });
+          } else {
+            stagedPath = await cache.writeStagedLesson(accountId, enrollmentId, built.buffer);
+            learning?.allow?.(stagedPath);
+            pendingUpdate = true;
+          }
+        } else {
+          await cache.writeFreshLesson(accountId, enrollmentId, built.buffer);
+          updated = hasLocal;
+        }
+
+        if (!pendingUpdate) {
+          snapshotId = studentLesson.snapshotId;
+          versionNumber = built.versionNumber;
+          syncedAt = new Date(now()).toISOString();
+          await cache.setSyncMeta(accountId, enrollmentId, {
+            snapshotId,
+            versionNumber,
+            manifestSha256: studentLesson.manifestSha256,
+            workspaceId: built.workspace.id,
+            syncedAt
+          });
+        }
+      }
+    }
+
+    learning?.allow?.(cachePath);
+    const inspected = await inspectCachedFile(cachePath);
+    const openedAt = new Date(now()).toISOString();
+    await cache.setSyncMeta(accountId, enrollmentId, { lastOpenedAt: openedAt });
+
+    const cachedIndex = await cache.readIndex(accountId);
+    const enrolledItem = cachedIndex.items.find(item => item.id === enrollmentId);
+
+    activeEnrollment = {
+      enrollmentId,
+      snapshotId,
+      versionNumber: inspected.contentVersion ?? versionNumber,
+      isLive: enrolledItem ? enrolledItem.isLive : !offline,
+      lastSyncedAt: syncedAt,
+      offlineCached: true
+    };
+
+    return {
+      opened: {
+        path: cachePath,
+        lesson: inspected,
+        pendingUpdate,
+        ...(stagedPath ? { stagedPath } : {})
+      },
+      cloud: {
+        ...activeEnrollment,
+        updated,
+        ...(previousVersion !== null ? { previousVersion } : {}),
+        preservedProblemsCount
+      }
+    };
+  }
+
+  async function sync({ enrollmentId, password, name, signal } = {}) {
+    const accountId = requireAccountId();
+    const cachePath = cache.lessonPath(accountId, enrollmentId);
+    const hasLocal = cache.hasLessonFile(accountId, enrollmentId);
+    const existingMeta = await cache.getSyncMeta(accountId, enrollmentId);
+
+    try {
+      const { lesson: studentLesson } = await client.getStudentLesson({ enrollmentId, signal });
+      let previousVersion = existingMeta?.versionNumber ?? null;
+      let localState = 'missing';
+      if (hasLocal) {
+        const parsed = classtimeFile.parse(await fs.readFile(cachePath));
+        localState = parsed.header.state;
+        previousVersion = parsed.header.contentVersion ?? previousVersion;
+      }
+
+      const unchanged = hasLocal
+        && existingMeta?.snapshotId === studentLesson.snapshotId
+        && existingMeta?.manifestSha256 === studentLesson.manifestSha256;
+
+      if (unchanged) {
+        const syncedAt = new Date(now()).toISOString();
+        await cache.setSyncMeta(accountId, enrollmentId, { syncedAt });
+        if (activeEnrollment?.enrollmentId === enrollmentId) {
+          activeEnrollment = { ...activeEnrollment, lastSyncedAt: syncedAt };
+        }
+        return {
+          updated: false,
+          currentVersion: previousVersion ?? studentLesson.versionNumber ?? 1,
+          preservedProblemsCount: 0
+        };
+      }
+
+      const built = await downloadAndAssemble(accountId, enrollmentId, studentLesson, signal);
+      let preservedProblemsCount = 0;
+
+      if (localState === 'locked') {
+        const mergeRes = await mergeIntoLockedCache(cachePath, built, { password, name });
+        if (!mergeRes.merged) {
+          const stagedPath = await cache.writeStagedLesson(accountId, enrollmentId, built.buffer);
+          learning?.allow?.(stagedPath);
+          return {
+            updated: false,
+            needsUnlock: true,
+            stagedPath,
+            previousVersion,
+            currentVersion: built.versionNumber,
+            preservedProblemsCount: 0
+          };
+        }
+        preservedProblemsCount = mergeRes.preservedProblemsCount;
+        await cache.removeStagedLesson(accountId, enrollmentId);
+      } else {
+        await cache.writeFreshLesson(accountId, enrollmentId, built.buffer);
+      }
+
+      const syncedAt = new Date(now()).toISOString();
+      await cache.setSyncMeta(accountId, enrollmentId, {
+        snapshotId: studentLesson.snapshotId,
+        versionNumber: built.versionNumber,
+        manifestSha256: studentLesson.manifestSha256,
+        workspaceId: built.workspace.id,
+        syncedAt
+      });
+
+      if (activeEnrollment?.enrollmentId === enrollmentId) {
+        activeEnrollment = {
+          ...activeEnrollment,
+          snapshotId: studentLesson.snapshotId,
+          versionNumber: built.versionNumber,
+          lastSyncedAt: syncedAt,
+          offlineCached: true
+        };
+      }
+
+      emit({
+        type: 'lesson_updated',
+        enrollmentId,
+        previousVersion,
+        currentVersion: built.versionNumber,
+        preservedProblemsCount
+      });
+
+      return {
+        updated: true,
+        previousVersion,
+        currentVersion: built.versionNumber,
+        preservedProblemsCount
+      };
+    } catch (error) {
+      log(`온라인 수업 동기화 실패(${enrollmentId}): ${error?.code || error?.message}`);
+      emit({
+        type: 'sync_error',
+        enrollmentId,
+        code: error instanceof CloudError ? error.code : 'internal'
+      });
+      throw error;
+    }
+  }
+
+  function getStatus() {
+    return { activeEnrollment: activeEnrollment ? { ...activeEnrollment } : null };
+  }
+
+  function handleAccountChange() {
+    activeEnrollment = null;
+  }
+
+  return {
+    join,
+    list,
+    withdraw,
+    open,
+    sync,
+    status: getStatus,
+    handleAccountChange,
+    cache,
+    client
+  };
+}
+
+module.exports = { createEnrollmentService };

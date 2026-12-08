@@ -48,6 +48,8 @@ const allow = new Set([
   'cloud:publish-status', 'cloud:publish-validate', 'cloud:publish-publish', 'cloud:publish-unpublish',
   'cloud:publish-settings', 'cloud:publish-snapshots', 'cloud:publish-join-code-issue', 'cloud:publish-join-code-revoke',
   'cloud:publish-enrollments', 'cloud:publish-enrollment-update', 'cloud:publish-visibility-set', 'cloud:publish-deadline-set',
+  'cloud:enrollment-join', 'cloud:enrollment-list', 'cloud:enrollment-withdraw',
+  'cloud:enrollment-open', 'cloud:enrollment-sync', 'cloud:enrollment-status',
   'ai:agent-sessions', 'ai:agent-open', 'ai:agent-usage', 'ai:agent-applied', 'ai:agent-review', 'ai:agent-steer'
 ]);
 contextBridge.exposeInMainWorld('classTime', Object.freeze({
@@ -115,6 +117,12 @@ contextBridge.exposeInMainWorld('classTime', Object.freeze({
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on('cloud:publish-event', listener);
     return () => ipcRenderer.removeListener('cloud:publish-event', listener);
+  },
+  onCloudEnrollmentEvent(callback) {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('cloud:enrollment-event', listener);
+    return () => ipcRenderer.removeListener('cloud:enrollment-event', listener);
   },
   onJavaDiagnostics(callback) {
     if (typeof callback !== 'function') return () => {};
