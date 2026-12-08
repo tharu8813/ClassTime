@@ -1,5 +1,11 @@
 # Phase 5 — 온라인 게시·입장 코드·수강
 
+> **병렬 개발 안내**: Phase 5는 [PHASE_5_DEVELOPMENT_PLAN.md](../PHASE_5_DEVELOPMENT_PLAN.md)에 따라 독립 실행 프롬프트 4개로 분리되었다. 병렬 세션에는 아래 개별 프롬프트를 전달한다:
+> - 백엔드: [PHASE_5A_PUBLICATION_BACKEND.md](PHASE_5A_PUBLICATION_BACKEND.md)
+> - 교사 Editor: [PHASE_5B_EDITOR_PUBLISH_UI.md](PHASE_5B_EDITOR_PUBLISH_UI.md)
+> - 학생 Student: [PHASE_5C_STUDENT_ENROLLMENT_UI.md](PHASE_5C_STUDENT_ENROLLMENT_UI.md)
+> - 최종 통합·검증: [PHASE_5D_INTEGRATION_VERIFICATION.md](PHASE_5D_INTEGRATION_VERIFICATION.md)
+
 당신은 **Phase 5** 담당이다. 목표: 교사가 클라우드 초안을 불변 스냅샷으로 게시하고, 학생이 입장 코드로 참여해 수업을 로컬 `.classtime`으로 받게 한다.
 
 ## 먼저 읽을 것
