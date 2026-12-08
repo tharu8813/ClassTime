@@ -15,7 +15,7 @@
 | 4A | 저장소(R2 업로드·다운로드) 및 워크스페이스 API | 3 | 4B·4C·7·9와 병렬 | 완료 (Phase 4D 원격 배포) |
 | 4B | 교육기관·구성원·초대 (및 클라우드 동기화 엔진 통합) | 3 | 4A·4C·7·9와 병렬 | 동기화 엔진 완료 (4D 통합) · 기관 UI 대기 |
 | 4C | 클라우드 워크스페이스 초안 동기화·교사 UI(Editor) | 3, 2A, 4A의 업로드 API 계약 | 4A(구현)·4B·7과 병렬 | 완료 (Phase 4D 원격 E2E 검증) |
-| 5 | 온라인 게시·입장 코드·수강 | 4A, 4C | 7·8·9와 병렬 | 대기 |
+| 5 | 온라인 게시·입장 코드·수강 (5A·5B·5C·5D) | 4A, 4C | 5A·5B·5C 병렬, 7·8·9와 병렬 | 착수 준비 완료 ([상세 계획](PHASE_5_DEVELOPMENT_PLAN.md)) |
 | 6 | 온라인 학습·제출·교사 재채점 | 5 | 7·8·9와 병렬 | 대기 |
 | 7 | 이메일 발송(outbox·Cron·웹훅) | 3 (초대 템플릿은 4B 계약) | 4·5·6과 병렬 | 대기 |
 | 8 | 결제 어댑터·구독 | 3, **결제 대행사 결정** | 4~7과 병렬 | 결정 대기 |
@@ -112,9 +112,15 @@
 - **금지**: 로컬 파일 자동 덮어쓰기, 기존 로컬 표 변경, 학생 프로그램 수정.
 - **완료**: 409에서 로컬 불변 테스트, 로컬 SQLite 4→5 호환 테스트, 이전 버전 파일 열기 테스트.
 
-### Phase 5 — 온라인 게시·참여
-- **담당**: `workers/api/src/*/publications*`, `*/enrollments*`, 마이그레이션 M-04·M-05, `electron/cloud/` 게시·참여 모듈, Editor 게시 화면, Student 참여 화면.
-- **과제**: 스냅샷 생성·봉인(학생 매니페스트에서 비공개 자료 제외 검증), 게시 상태·예약, 입장 코드(HMAC secret `JOIN_CODE_HMAC_SECRET` — 등록 승인 필요, 로컬은 `.dev.vars`), 참여·승인·차단, 학생별 공개·마감, 학생 수업 받기 → 로컬 `.classtime` 생성(기존 형식).
+### Phase 5 — 온라인 게시·참여 (5A · 5B · 5C · 5D)
+- **상세 계획 및 병렬 파일 소유권**: [PHASE_5_DEVELOPMENT_PLAN.md](PHASE_5_DEVELOPMENT_PLAN.md)
+- **고정 계약**: [PUBLICATION_ENROLLMENT_API_CONTRACT.md](../backend/PUBLICATION_ENROLLMENT_API_CONTRACT.md) · [CLOUD_PUBLICATION_ENROLLMENT_IPC.md](../backend/CLOUD_PUBLICATION_ENROLLMENT_IPC.md)
+- **담당**:
+  - **5A (백엔드)**: `workers/api/src/{routes,services,db}/{publications,enrollments}*`, `storage/keys.ts` (`published/` 정렬), 마이그레이션 M-04·M-05, `JOIN_CODE_HMAC_SECRET`(dev 등록 완료)
+  - **5B (Editor)**: `electron/cloud/publish/*`, `src/shared/cloud-publish-*`, `src/teacher-workspace.mjs`
+  - **5C (Student)**: `electron/cloud/enrollment/*`, `src/shared/cloud-enrollment-*`, `src/student-workspace.mjs`
+  - **5D (통합·검증)**: PR 병합, dev 적용, 실제 교사·학생 E2E 검증
+- **과제**: 스냅샷 생성·봉인(학생 매니페스트에서 비공개 자료 제외 검증), 게시 상태·예약, 입장 코드(HMAC secret `JOIN_CODE_HMAC_SECRET`), 참여·승인·차단, 학생별 공개·마감, 학생 수업 받기 → 로컬 `.classtime` 생성(기존 형식, 진도·코드 보존).
 - **금지**: 기존 `workspace:publish`(파일 내보내기) 변경, 학생 응답에 비공개 자료.
 
 ### Phase 6 — 온라인 학습·제출·재채점

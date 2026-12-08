@@ -1,0 +1,77 @@
+# ClassTime 2.0 온라인 게시·수강 IPC 계약 (Phase 5B · 5C)
+
+> 상태: **설계 확정** (2026-12-09) · 백엔드 계약: [PUBLICATION_ENROLLMENT_API_CONTRACT.md](PUBLICATION_ENROLLMENT_API_CONTRACT.md)
+> 목적: 교사 Editor 게시/수강생 관리 UI(Phase 5B)와 학생 Student 참여/수업 동기화 UI(Phase 5C)의 Main 프로세스 IPC 채널·이벤트·캐시 계약을 고정한다.
+
+---
+
+## 1. 보안 및 역할 경계 (`electron/ipc-security.cjs`, `electron/preload.cjs`)
+
+1. **교사 전용 게시 채널 (`cloud:publish-*`)**:
+   - `electron/ipc-security.cjs`의 `teacherChannel(channel, role)`이 이미 `/^(...|cloud:publish-)/`를 포함하고 있다.
+   - 학생 앱(`--student`), 교사 학생 미리보기(`--classtime-preview`), AI 튜터 창, iframe에서는 호출이 거부된다.
+2. **학생 전용 수강 채널 (`cloud:enrollment-*`)**:
+   - `electron/ipc-security.cjs`에 학생 전용 경계 규칙을 추가한다:
+     - `page !== 'student'`(교사 Editor 및 학생 미리보기 포함)에서 `cloud:enrollment-*` 호출을 거부한다.
+     - `preload.cjs`의 `allow` Set에 모든 `cloud:publish-*`와 `cloud:enrollment-*` 채널을 명시 등록한다.
+3. **토큰 및 개인정보 보호**:
+   - 모든 IPC 응답·이벤트·로그에는 액세스 토큰, 리프레시 토큰, 사용자 ID(`userId`), 이메일을 포함하지 않는다.
+   - 학생에게 내려주는 `.classtime` 및 `cloud:enrollment-*` 응답에는 `teacherNotes`, `referenceCode`, `officialOnly` 테스트, `private_material`이 절대 포함되지 않는다.
+
+---
+
+## 2. 교사 전용 IPC (`cloud:publish-*`, Phase 5B)
+
+모든 채널은 성공 시 `{ ok: true, ... }`, 실패 시 `{ ok: false, error: { code, message, issue?, requestId? } }`를 반환한다.
+
+| 채널 | 요청 `payload` | 주요 응답 필드 | 설명 |
+|---|---|---|---|
+| `cloud:publish-status` | `{ cloudWorkspaceId }` | `publication: { workspaceId, status, snapshotId, isLive, canJoin, approvalRequired, joinEnabled, scheduledStartAt, scheduledEndAt, activeStudents, pendingStudents, studentLimit, activeJoinCode, currentDraftRevision, publishedDraftRevision, hasUnpublishedChanges }` | 현재 게시 상태·미게시 변경 여부·활성 코드 메타 조회 |
+| `cloud:publish-validate` | `{ cloudWorkspaceId? }` | `valid: boolean, issues: Array<{ level: 'error'\|'warning', message, lessonId?, problemId? }>, summary: { lessonsCount, problemsCount, hiddenTestsCount }` | 게시 전 로컬/클라우드 초안 유효성 검사(빈 문제, 평가 모드 충돌 등) |
+| `cloud:publish-publish` | `{ cloudWorkspaceId, createSnapshot?: boolean, snapshotId?, approvalRequired?, joinEnabled?, scheduledStartAt?, scheduledEndAt? }` | `publication, snapshot?` | (필요 시 동기화 + 스냅샷 생성 후) 온라인 게시 또는 예약 게시 |
+| `cloud:publish-unpublish` | `{ cloudWorkspaceId }` | `publication` | 게시 종료(`offline`) |
+| `cloud:publish-settings` | `{ cloudWorkspaceId, approvalRequired?, joinEnabled?, scheduledStartAt?, scheduledEndAt? }` | `publication` | 승인 필요·참여 허용·예약 시각 수정 |
+| `cloud:publish-snapshots` | `{ cloudWorkspaceId, cursor?, limit? }` | `items, page` | 게시 스냅샷 버전 이력 조회 |
+| `cloud:publish-join-code-issue` | `{ cloudWorkspaceId, expiresAt?, revokeExisting?: boolean }` | `joinCode: { id, code, expiresAt, createdAt }` | 6자리 입장 코드 발급/재발급(`code` 원문 1회 반환) |
+| `cloud:publish-join-code-revoke` | `{ cloudWorkspaceId, joinCodeId }` | `revoked: true` | 활성 입장 코드 폐기 |
+| `cloud:publish-enrollments` | `{ cloudWorkspaceId, status?, cursor?, limit? }` | `items: Array<{ id, displayName, status, requestedAt, approvedAt }>, page` | 수강생·승인 대기 목록 조회 |
+| `cloud:publish-enrollment-update` | `{ cloudWorkspaceId, enrollmentId, status: 'active'\|'rejected'\|'blocked' }` | `enrollment` | 수강 승인·거절·차단 |
+| `cloud:publish-visibility-set` | `{ cloudWorkspaceId, enrollmentId, problemId, visible: boolean }` | `visibility` | 학생별 문제 공개/숨김 설정 |
+| `cloud:publish-deadline-set` | `{ cloudWorkspaceId, problemId, dueAt: string \| null }` | `deadline` | 문제별 마감 시각 설정/해제 |
+
+### 교사 이벤트 (`cloud:publish-event`)
+`window.classTime.onCloudPublishEvent(callback)`로 수신:
+- `{ type: 'published' | 'unpublished' | 'snapshot_created' | 'join_code_issued' | 'join_code_revoked' | 'enrollment_updated' | 'publish_error', cloudWorkspaceId, at, ... }`
+
+---
+
+## 3. 학생 전용 IPC (`cloud:enrollment-*`, Phase 5C)
+
+| 채널 | 요청 `payload` | 주요 응답 필드 | 설명 |
+|---|---|---|---|
+| `cloud:enrollment-join` | `{ code }` | `enrollment: { id, workspaceId, lessonTitle, status, isLive, approvalRequired, snapshotId, versionNumber }` | 6자리 입장 코드로 수업 참여 신청/즉시 입장 |
+| `cloud:enrollment-list` | `{ cursor?, limit? }` | `items, page, cached: boolean, updatedAt?` | 내 참여 수업 목록(오프라인 시 계정 캐시 반환) |
+| `cloud:enrollment-withdraw` | `{ enrollmentId }` | `enrollment` | 수강 취소 |
+| `cloud:enrollment-open` | `{ enrollmentId, password? }` | `opened` (기존 `student:file` (`op: 'open'`) 호환 결과 + `cloud: { enrollmentId, snapshotId, versionNumber, syncedAt }`) | 온라인 수업 다운로드·로컬 `.classtime` 캐시 생성/병합 후 열기 |
+| `cloud:enrollment-sync` | `{ enrollmentId }` | `updated: boolean, previousVersion?, currentVersion?, preservedProblemsCount` | 게시된 수업 변경 사항 확인 및 학생 코드·진도 보존 병합 |
+| `cloud:enrollment-status` | `{}` | `activeEnrollment: { enrollmentId, snapshotId, versionNumber, isLive, lastSyncedAt, offlineCached } \| null` | 현재 열린 온라인 수업의 동기화 상태 |
+
+### 학생 이벤트 (`cloud:enrollment-event`)
+`window.classTime.onCloudEnrollmentEvent(callback)`로 수신:
+- `{ type: 'download_progress' | 'lesson_updated' | 'enrollment_status_changed' | 'sync_error', enrollmentId, at, ... }`
+
+---
+
+## 4. 학생 로컬 캐시(`.classtime`) 및 진도 보존 정책
+
+1. **캐시 경로**: `app.getPath('userData')/cloud-lessons/<accountIdHash>/<enrollmentId>.classtime`
+   - 계정 전환 시 다른 학생의 캐시에 접근하지 않도록 `accountIdHash`(SHA-256 앞 16자)로 디렉터리를 격리한다.
+2. **표준 `.classtime` 조립 (`core/classtime-file.cjs`, `core/assessment-policy.cjs` 재사용)**:
+   - 서버에서 받은 `student_manifest` 및 파일 객체를 기반으로 `projectPublicProblem` / `assertPublicProblem` 검증을 통과한 워크스페이스 객체를 구성한다.
+   - 기존 `core/classtime-file.cjs`의 `encodeFresh` + `lockFresh` 흐름(또는 학생 계정 로컬 잠금 규칙)을 사용해 표준 `.classtime` 파일로 원자적 저장(`core/atomic-file.cjs`)한다.
+3. **수업 변경 사항 자동 동기화 및 진도 보존**:
+   - 서버의 `snapshotId` 또는 `versionNumber`가 로컬 캐시의 `distribution.metadata.contentVersion`보다 크면 새 게시본을 내려받아 `fresh` `.classtime` 버퍼를 조립한 뒤, 기존 `electron/learning-ipc.cjs`의 `updateLesson` 병합 로직을 재사용한다.
+   - 학생이 작성한 풀이 코드, 학습 진도, 정답 확인 횟수(`checkCount`)는 절대 삭제하거나 초기화하지 않으며, 업데이트 전 상태는 로컬 작업 기록(`history`)에 보관한다.
+4. **오프라인 호환성**:
+   - 온라인 수업 목록에서 한 번 연 수업은 오프라인 상태에서도 로컬 캐시 `.classtime`으로 열기·코드 실행·정답 확인이 가능해야 한다.
+   - 기존 로컬 `.classtime` 파일 직접 열기 및 교사 `workspace:publish`(파일 내보내기) 기능은 그대로 유지한다.
