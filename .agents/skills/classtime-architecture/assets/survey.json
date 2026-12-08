@@ -47,7 +47,8 @@
       "20261208120200_classtime_list_my_sessions.sql",
       "20261208120300_classtime_composite_fk_indexes.sql",
       "20261208130000_classtime_storage_api_rpcs.sql",
-      "20261208130100_classtime_workspace_api_rpcs.sql"
+      "20261208130100_classtime_workspace_api_rpcs.sql",
+      "20261208130200_classtime_workspace_draft_rpc_fixes.sql"
     ],
     "wranglerConfig": true,
     "workerSource": true,
@@ -102,8 +103,8 @@
     "method": "read-only MCP: list_migrations, list_tables, list_extensions, list_edge_functions, get_advisors, execute_sql (catalog SELECT only). No user rows read.",
     "snapshot": "docs/backend/supabase-snapshot.json",
     "docs": "docs/backend/",
-    "latestMigration": "20261208120300",
-    "migrationCount": 38,
+    "latestMigration": "20261208130200",
+    "migrationCount": 41,
     "publicTables": 78,
     "publicViews": 17,
     "rlsPolicies": 9,

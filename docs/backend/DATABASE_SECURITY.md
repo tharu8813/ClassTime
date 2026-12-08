@@ -1,6 +1,6 @@
 # ClassTime Supabase 보안·RLS·접근 권한
 
-> **조사일 2026-12-08** · **마지막 확인 마이그레이션 `20261208120300`** (총 38개)
+> **조사일 2026-12-08** · **마지막 확인 마이그레이션 `20261208130200`** (총 41개)
 > 읽기 전용 조사: `pg_policies`, `pg_class.relacl`(aclexplode), `pg_proc.proacl`, `get_advisors`. 쓰기 작업 없음.
 > 정책·권한은 다른 세션이 계속 바꿀 수 있다. 쓰기 전에 [DATABASE_MIGRATIONS.md](DATABASE_MIGRATIONS.md)의 재검증 절차를 따른다.
 

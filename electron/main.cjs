@@ -524,7 +524,12 @@ async function registerHandlers() {
       status: cloudServices.status,
       userData: app.getPath('userData'),
       log: message => settingsService?.log(message),
-      onEvent: payload => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('cloud:workspace-event', payload); }
+      onEvent: payload => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('cloud:workspace-event', payload);
+          mainWindow.webContents.send('cloud:workspace-changed', payload);
+        }
+      }
     });
     cloudWorkspaceSync.recoverOnStartup();
     cloudServices.status.setQueueProvider(() => cloudWorkspaceSync.getQueueSummary());

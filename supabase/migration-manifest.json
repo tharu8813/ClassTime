@@ -1,6 +1,6 @@
 {
   "source": "classtime-dev: supabase_migrations.schema_migrations",
-  "snapshot_stage": "8-8",
+  "snapshot_stage": "phase-4d",
   "reconstructed_baseline": "supabase/migrations/20261207144638_classtime_auth_baseline_reconstructed.sql",
   "remote_migrations": [
     {
@@ -276,11 +276,7 @@
       "path": "supabase/migrations/20261208120300_classtime_composite_fk_indexes.sql",
       "design": "M-11",
       "issue": 99
-    }
-  ],
-  "remote_sql_bytes": 279434,
-  "pending_note": "Reviewed repo-only migrations awaiting a user-approved remote apply. Move each entry into remote_migrations once applied; never edit a listed file.",
-  "pending_migrations": [
+    },
     {
       "version": "20261208130000",
       "name": "classtime_storage_api_rpcs",
@@ -298,6 +294,18 @@
       "path": "supabase/migrations/20261208130100_classtime_workspace_api_rpcs.sql",
       "design": "Phase-4A",
       "phase": "4A"
+    },
+    {
+      "version": "20261208130200",
+      "name": "classtime_workspace_draft_rpc_fixes",
+      "bytes": 23209,
+      "md5": "8b100cafa4cba07e1f2caf088a7d12f9",
+      "path": "supabase/migrations/20261208130200_classtime_workspace_draft_rpc_fixes.sql",
+      "design": "Phase-4D",
+      "phase": "4D"
     }
-  ]
+  ],
+  "remote_sql_bytes": 373158,
+  "pending_note": "Reviewed repo-only migrations awaiting a user-approved remote apply. Move each entry into remote_migrations once applied; never edit a listed file.",
+  "pending_migrations": []
 }

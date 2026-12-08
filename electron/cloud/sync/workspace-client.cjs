@@ -23,19 +23,56 @@ function query(params = {}) {
 function createWorkspaceClient({ api, uuid = randomUUID } = {}) {
   if (!api) throw new TypeError('api client is required');
 
-  async function listWorkspaces({ limit, cursor, signal } = {}) {
-    const res = await api.request('GET', `/v1/workspaces${query({ limit, cursor })}`, { signal });
+  async function listWorkspaces({ limit, cursor, q, organizationId, signal } = {}) {
+    const res = await api.request('GET', `/v1/workspaces${query({ limit, cursor, q, organizationId })}`, { signal });
     return { items: Array.isArray(res.data) ? res.data : [], page: res.page || { nextCursor: null } };
   }
 
-  async function createWorkspace({ title, description, localWorkspaceId, organizationId, idempotencyKey = uuid(), signal } = {}) {
-    if (typeof title !== 'string' || !title.trim() || title.length > 200) throw new CloudError('invalid_request');
-    if (typeof localWorkspaceId !== 'string' || !localWorkspaceId || localWorkspaceId.length > 100) throw new CloudError('invalid_request');
-    const body = { title: title.trim(), localWorkspaceId };
-    if (description !== undefined) body.description = String(description).slice(0, 4000);
+  async function listTrash({ limit, cursor, signal } = {}) {
+    const res = await api.request('GET', `/v1/workspaces/trash${query({ limit, cursor })}`, { signal });
+    return { items: Array.isArray(res.data) ? res.data : [], page: res.page || { nextCursor: null } };
+  }
+
+  async function createWorkspace({ title, description, localWorkspaceId, organizationId, settings, sourceSchemaVersion, idempotencyKey = uuid(), signal } = {}) {
+    if (typeof title !== 'string' || !title.trim() || title.length > 150) throw new CloudError('invalid_request');
+    const body = { title: title.trim() };
+    if (localWorkspaceId !== undefined && localWorkspaceId !== null) {
+      if (typeof localWorkspaceId !== 'string' || !localWorkspaceId || localWorkspaceId.length > 100) throw new CloudError('invalid_request');
+      body.localWorkspaceId = localWorkspaceId;
+    }
+    if (description !== undefined) body.description = String(description).slice(0, 20000);
     if (organizationId !== undefined && organizationId !== null) body.organizationId = assertUuid(organizationId);
+    if (settings !== undefined) body.settings = settings;
+    if (sourceSchemaVersion !== undefined) body.sourceSchemaVersion = sourceSchemaVersion;
     const res = await api.request('POST', '/v1/workspaces', { body, idempotencyKey, signal });
     return { workspace: res.data, etag: res.etag };
+  }
+
+  async function patchWorkspace({ workspaceId, title, description, localWorkspaceId, settings, sourceSchemaVersion, ifMatch, signal } = {}) {
+    const id = assertUuid(workspaceId);
+    if (ifMatch === undefined || ifMatch === null || String(ifMatch).trim() === '') throw new CloudError('precondition_failed');
+    const body = {};
+    if (title !== undefined) {
+      if (typeof title !== 'string' || !title.trim() || title.length > 150) throw new CloudError('invalid_request');
+      body.title = title.trim();
+    }
+    if (description !== undefined) body.description = String(description).slice(0, 20000);
+    if (localWorkspaceId !== undefined) body.localWorkspaceId = localWorkspaceId;
+    if (settings !== undefined) body.settings = settings;
+    if (sourceSchemaVersion !== undefined) body.sourceSchemaVersion = sourceSchemaVersion;
+    if (!Object.keys(body).length) throw new CloudError('invalid_request');
+    const res = await api.request('PATCH', `/v1/workspaces/${id}`, { body, ifMatch: String(ifMatch), signal });
+    return { workspace: res.data, etag: res.etag };
+  }
+
+  async function cloneWorkspace({ workspaceId, title, localWorkspaceId, organizationId, idempotencyKey = uuid(), signal } = {}) {
+    const id = assertUuid(workspaceId);
+    const body = {};
+    if (title !== undefined) body.title = String(title).trim().slice(0, 150);
+    if (localWorkspaceId !== undefined) body.localWorkspaceId = localWorkspaceId;
+    if (organizationId !== undefined) body.organizationId = organizationId === null ? null : assertUuid(organizationId);
+    const res = await api.request('POST', `/v1/workspaces/${id}:clone`, { body, idempotencyKey, signal });
+    return { workspace: res.data?.workspace || res.data, skippedObjectCount: res.data?.skippedObjectCount ?? 0, etag: res.etag };
   }
 
   async function getWorkspace({ workspaceId, signal } = {}) {
@@ -81,12 +118,18 @@ function createWorkspaceClient({ api, uuid = randomUUID } = {}) {
     return { items: Array.isArray(res.data) ? res.data : [], page: res.page || { nextCursor: null } };
   }
 
-  async function createVersion({ workspaceId, label, manifestObjectId, idempotencyKey = uuid(), signal } = {}) {
+  async function createVersion({ workspaceId, label, objectId, manifestObjectId, ifMatch, idempotencyKey = uuid(), signal } = {}) {
     const id = assertUuid(workspaceId);
+    const resolvedObjectId = objectId || manifestObjectId;
     const body = {};
+    if (resolvedObjectId !== undefined) body.objectId = String(resolvedObjectId);
     if (label !== undefined) body.label = String(label).slice(0, 150);
-    if (manifestObjectId !== undefined) body.manifestObjectId = String(manifestObjectId);
-    const res = await api.request('POST', `/v1/workspaces/${id}/versions`, { body, idempotencyKey, signal });
+    const res = await api.request('POST', `/v1/workspaces/${id}/versions`, {
+      body,
+      ...(ifMatch !== undefined && ifMatch !== null ? { ifMatch: String(ifMatch) } : {}),
+      idempotencyKey,
+      signal
+    });
     return res.data;
   }
 
@@ -105,7 +148,7 @@ function createWorkspaceClient({ api, uuid = randomUUID } = {}) {
   }
 
   return {
-    listWorkspaces, createWorkspace, getWorkspace, getDraft, patchDraft,
+    listWorkspaces, listTrash, createWorkspace, patchWorkspace, cloneWorkspace, getWorkspace, getDraft, patchDraft,
     deleteWorkspace, restoreWorkspace, listVersions, createVersion, listBackups, createBackup
   };
 }
