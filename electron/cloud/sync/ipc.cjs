@@ -6,12 +6,21 @@ const { CONFLICT_STRATEGIES } = require('./conflict.cjs');
 
 const WORKSPACE_CLOUD_CHANNELS = Object.freeze([
   'cloud:workspace-status',
+  'cloud:workspace-sync-status',
   'cloud:workspace-list',
+  'cloud:workspace-trash',
+  'cloud:workspace-create',
+  'cloud:workspace-open',
+  'cloud:workspace-rename',
+  'cloud:workspace-duplicate',
   'cloud:workspace-upload',
   'cloud:workspace-sync',
   'cloud:workspace-pull',
   'cloud:workspace-download',
   'cloud:workspace-export',
+  'cloud:workspace-export-local',
+  'cloud:workspace-import-local',
+  'cloud:workspace-conflict-detail',
   'cloud:workspace-conflict-resolve',
   'cloud:workspace-cancel',
   'cloud:workspace-unlink',
@@ -22,11 +31,18 @@ const WORKSPACE_CLOUD_CHANNELS = Object.freeze([
   'cloud:workspace-backups',
   'cloud:workspace-backup-create',
   'cloud:workspace-storage-usage',
+  'cloud:workspace-quota',
   'cloud:workspace-queue-state',
   'cloud:workspace-queue-retry',
   'cloud:workspace-queue-flush',
   'cloud:workspace-auto-sync'
 ]);
+
+const CONFLICT_STRATEGY_ALIASES = Object.freeze({
+  keep_local: 'force_push_local_over_remote',
+  use_cloud: 'replace_local_with_remote',
+  save_copy: 'save_local_copy_and_pull'
+});
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const plainObject = value => value === undefined || value === null ||
@@ -74,10 +90,67 @@ function registerCloudWorkspaceHandlers(ipc, { engine, workspaceApi, dialog = nu
     } catch (error) { return failure(error); }
   });
 
+  ipc.handle('cloud:workspace-sync-status', async (_e, payload) => {
+    try {
+      assertKeys(payload, ['workspaceId']);
+      return { ok: true, status: engine.getStatus(openFilename()) };
+    } catch (error) { return failure(error); }
+  });
+
   ipc.handle('cloud:workspace-list', async (_e, payload) => {
     try {
+      assertKeys(payload, ['cursor', 'limit', 'q', 'organizationId']);
+      const res = await engine.listCloudWorkspaces({ cursor: payload?.cursor, limit: payload?.limit, q: payload?.q, organizationId: payload?.organizationId });
+      return { ok: true, ...res };
+    } catch (error) { return failure(error); }
+  });
+
+  ipc.handle('cloud:workspace-trash', async (_e, payload) => {
+    try {
       assertKeys(payload, ['cursor', 'limit']);
-      const res = await engine.listCloudWorkspaces({ cursor: payload?.cursor, limit: payload?.limit });
+      const res = await engine.listCloudTrash({ cursor: payload?.cursor, limit: payload?.limit });
+      return { ok: true, ...res };
+    } catch (error) { return failure(error); }
+  });
+
+  ipc.handle('cloud:workspace-create', async (_e, payload) => {
+    try {
+      assertKeys(payload, ['title', 'description', 'settings', 'organizationId']);
+      const created = await engine.createCloudWorkspace({
+        title: payload?.title,
+        description: payload?.description,
+        settings: payload?.settings,
+        organizationId: payload?.organizationId
+      });
+      const opened = workspaceApi.openPath ? await workspaceApi.openPath(created.targetPath) : {};
+      return { ok: true, ...opened, cloud: { workspaceId: created.cloudWorkspaceId, draftRevision: created.draftRevision } };
+    } catch (error) { return failure(error); }
+  });
+
+  ipc.handle('cloud:workspace-open', async (_e, payload) => {
+    try {
+      assertKeys(payload, ['workspaceId', 'cloudWorkspaceId']);
+      const cloudWorkspaceId = assertUuid(payload?.cloudWorkspaceId || payload?.workspaceId);
+      const res = await engine.openCloudWorkspace({ cloudWorkspaceId });
+      const opened = workspaceApi.openPath ? await workspaceApi.openPath(res.targetPath) : {};
+      return { ok: true, ...opened, cloud: { workspaceId: cloudWorkspaceId, draftRevision: res.draftRevision ?? res.link?.lastSyncedRevision ?? 1 } };
+    } catch (error) { return failure(error); }
+  });
+
+  ipc.handle('cloud:workspace-rename', async (_e, payload) => {
+    try {
+      assertKeys(payload, ['workspaceId', 'cloudWorkspaceId', 'title']);
+      const cloudWorkspaceId = assertUuid(payload?.cloudWorkspaceId || payload?.workspaceId);
+      const workspace = await engine.renameCloudWorkspace({ cloudWorkspaceId, title: payload?.title });
+      return { ok: true, workspace };
+    } catch (error) { return failure(error); }
+  });
+
+  ipc.handle('cloud:workspace-duplicate', async (_e, payload) => {
+    try {
+      assertKeys(payload, ['workspaceId', 'cloudWorkspaceId', 'title']);
+      const cloudWorkspaceId = assertUuid(payload?.cloudWorkspaceId || payload?.workspaceId);
+      const res = await engine.duplicateCloudWorkspace({ cloudWorkspaceId, title: payload?.title });
       return { ok: true, ...res };
     } catch (error) { return failure(error); }
   });
@@ -92,7 +165,7 @@ function registerCloudWorkspaceHandlers(ipc, { engine, workspaceApi, dialog = nu
 
   ipc.handle('cloud:workspace-sync', async (_e, payload) => {
     try {
-      assertKeys(payload, ['force', 'transferId']);
+      assertKeys(payload, ['force', 'transferId', 'workspaceId', 'workspace', 'revision']);
       const filename = workspaceApi.getFilename();
       return { ok: true, ...(await engine.syncWorkspace({ filename, force: payload?.force === true, transferId: payload?.transferId })) };
     } catch (error) { return failure(error); }
@@ -118,25 +191,79 @@ function registerCloudWorkspaceHandlers(ipc, { engine, workspaceApi, dialog = nu
 
   ipc.handle('cloud:workspace-export', async (_e, payload) => {
     try {
-      assertKeys(payload, ['cloudWorkspaceId', 'targetPath', 'title', 'transferId']);
-      const cloudWorkspaceId = assertUuid(payload?.cloudWorkspaceId);
+      assertKeys(payload, ['cloudWorkspaceId', 'workspaceId', 'targetPath', 'title', 'transferId']);
+      const cloudWorkspaceId = assertUuid(payload?.cloudWorkspaceId || payload?.workspaceId);
       const targetPath = typeof payload?.targetPath === 'string' && payload.targetPath ? path.resolve(payload.targetPath) : await chooseTargetPath(payload?.title);
       if (!targetPath) return { ok: true, canceled: true };
-      return { ok: true, ...(await engine.exportWorkspace({ cloudWorkspaceId, targetPath, transferId: payload?.transferId })) };
+      const res = await engine.exportWorkspace({ cloudWorkspaceId, targetPath, transferId: payload?.transferId });
+      return { ok: true, path: res.targetPath, ...res };
+    } catch (error) { return failure(error); }
+  });
+
+  ipc.handle('cloud:workspace-export-local', async (_e, payload) => {
+    try {
+      assertKeys(payload, ['cloudWorkspaceId', 'workspaceId', 'targetPath', 'title', 'transferId']);
+      const cloudWorkspaceId = assertUuid(payload?.cloudWorkspaceId || payload?.workspaceId);
+      const targetPath = typeof payload?.targetPath === 'string' && payload.targetPath ? path.resolve(payload.targetPath) : await chooseTargetPath(payload?.title);
+      if (!targetPath) return { ok: true, canceled: true };
+      const res = await engine.exportWorkspace({ cloudWorkspaceId, targetPath, transferId: payload?.transferId });
+      return { ok: true, path: res.targetPath, ...res };
+    } catch (error) { return failure(error); }
+  });
+
+  ipc.handle('cloud:workspace-import-local', async (_e, payload) => {
+    try {
+      assertKeys(payload, ['step', 'path', 'filePath', 'title', 'organizationId', 'duplicateMode']);
+      if (payload?.step === 'pick') {
+        if (!dialog?.showOpenDialog) throw new CloudError('invalid_request', { message: '파일 선택 창을 열 수 없습니다.' });
+        const picked = await dialog.showOpenDialog({
+          title: '가져올 .classworkspace 파일 선택',
+          filters: [{ name: 'ClassTime 교사 워크스페이스', extensions: ['classworkspace'] }],
+          properties: ['openFile']
+        });
+        if (picked.canceled || !picked.filePaths?.length) return { ok: true, canceled: true };
+        const filePath = picked.filePaths[0];
+        const { WorkspaceStore } = require('../../../core/workspace-store.cjs');
+        const store = new WorkspaceStore(filePath, { readOnly: true });
+        try {
+          const loaded = store.load();
+          const lessons = loaded.workspace?.lessons || [];
+          return {
+            ok: true,
+            canceled: false,
+            path: filePath,
+            title: loaded.workspace?.title || path.basename(filePath, '.classworkspace'),
+            lessonCount: lessons.length,
+            problemCount: lessons.reduce((n, l) => n + (l.problems?.length || 0), 0)
+          };
+        } finally { store.close(); }
+      }
+      const sourcePath = payload?.path || payload?.filePath;
+      const res = await engine.importLocalFile({ sourcePath, title: payload?.title, organizationId: payload?.organizationId });
+      return { ok: true, ...res };
+    } catch (error) { return failure(error); }
+  });
+
+  ipc.handle('cloud:workspace-conflict-detail', async (_e, payload) => {
+    try {
+      assertKeys(payload, ['workspaceId', 'cloudWorkspaceId']);
+      const detail = engine.getConflictDetail({ filename: openFilename(), cloudWorkspaceId: payload?.cloudWorkspaceId || payload?.workspaceId });
+      return { ok: true, conflict: detail };
     } catch (error) { return failure(error); }
   });
 
   ipc.handle('cloud:workspace-conflict-resolve', async (_e, payload) => {
     try {
-      assertKeys(payload, ['strategy', 'copyTargetPath', 'transferId']);
-      if (!CONFLICT_STRATEGIES.includes(payload?.strategy)) throw new CloudError('invalid_request');
+      assertKeys(payload, ['strategy', 'workspaceId', 'cloudWorkspaceId', 'copyTargetPath', 'transferId']);
+      const strategy = CONFLICT_STRATEGY_ALIASES[payload?.strategy] || payload?.strategy;
+      if (!CONFLICT_STRATEGIES.includes(strategy)) throw new CloudError('invalid_request');
       const filename = workspaceApi.getFilename();
       let copyTargetPath = typeof payload?.copyTargetPath === 'string' && payload.copyTargetPath ? path.resolve(payload.copyTargetPath) : null;
-      if (['keep_local_save_remote_copy', 'save_local_copy_and_pull'].includes(payload.strategy) && !copyTargetPath) {
+      if (['keep_local_save_remote_copy', 'save_local_copy_and_pull'].includes(strategy) && !copyTargetPath) {
         copyTargetPath = await chooseTargetPath(`${path.basename(filename, '.classworkspace')}_copy`);
         if (!copyTargetPath) return { ok: true, canceled: true };
       }
-      return { ok: true, ...(await engine.resolveConflict({ filename, strategy: payload.strategy, copyTargetPath, transferId: payload?.transferId })) };
+      return { ok: true, ...(await engine.resolveConflict({ filename, strategy, copyTargetPath, transferId: payload?.transferId })) };
     } catch (error) { return failure(error); }
   });
 
@@ -157,15 +284,15 @@ function registerCloudWorkspaceHandlers(ipc, { engine, workspaceApi, dialog = nu
 
   ipc.handle('cloud:workspace-delete', async (_e, payload) => {
     try {
-      assertKeys(payload, ['cloudWorkspaceId']);
-      return { ok: true, data: await engine.deleteCloudWorkspace({ cloudWorkspaceId: assertUuid(payload?.cloudWorkspaceId) }) };
+      assertKeys(payload, ['cloudWorkspaceId', 'workspaceId']);
+      return { ok: true, data: await engine.deleteCloudWorkspace({ cloudWorkspaceId: assertUuid(payload?.cloudWorkspaceId || payload?.workspaceId) }) };
     } catch (error) { return failure(error); }
   });
 
   ipc.handle('cloud:workspace-restore', async (_e, payload) => {
     try {
-      assertKeys(payload, ['cloudWorkspaceId']);
-      return { ok: true, data: await engine.restoreCloudWorkspace({ cloudWorkspaceId: assertUuid(payload?.cloudWorkspaceId) }) };
+      assertKeys(payload, ['cloudWorkspaceId', 'workspaceId']);
+      return { ok: true, data: await engine.restoreCloudWorkspace({ cloudWorkspaceId: assertUuid(payload?.cloudWorkspaceId || payload?.workspaceId) }) };
     } catch (error) { return failure(error); }
   });
 
@@ -198,6 +325,13 @@ function registerCloudWorkspaceHandlers(ipc, { engine, workspaceApi, dialog = nu
   });
 
   ipc.handle('cloud:workspace-storage-usage', async (_e, payload) => {
+    try {
+      assertKeys(payload, []);
+      return { ok: true, usage: await engine.getStorageUsage() };
+    } catch (error) { return failure(error); }
+  });
+
+  ipc.handle('cloud:workspace-quota', async (_e, payload) => {
     try {
       assertKeys(payload, []);
       return { ok: true, usage: await engine.getStorageUsage() };

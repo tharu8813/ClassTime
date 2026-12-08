@@ -4,8 +4,8 @@ description: ClassTime 배포·환경 관리 안내. 현재 원격 리소스는 
 metadata:
   owner: classtime
   surveyed: "2026-12-08"
-  supabase-migration: "20261208120300"
-  status: "desktop release implemented; dev backend deployed (Supabase 38 migrations, classtime-api-dev Worker, classtime-account-dev Pages), no prod"
+  supabase-migration: "20261208130200"
+  status: "desktop release implemented; dev backend deployed (Supabase 41 migrations, classtime-api-dev Worker, classtime-dev R2, classtime-account-dev Pages), no prod"
 ---
 
 # ClassTime 배포와 환경

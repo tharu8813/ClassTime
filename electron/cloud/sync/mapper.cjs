@@ -54,9 +54,10 @@ function buildEntitySnapshot(rawWorkspace) {
 
   const wsHeader = {
     legacyId: workspace.id,
+    localWorkspaceId: workspace.id,
     title: workspace.title,
     settings: workspace.settings || {},
-    schemaVersion: workspace.schemaVersion
+    sourceSchemaVersion: workspace.schemaVersion
   };
   const snapshot = {
     workspaceId: workspace.id,
@@ -85,18 +86,25 @@ function buildEntitySnapshot(rawWorkspace) {
 
     (lesson.problems || []).forEach((problem, problemPos) => {
       const { text: description, attachmentRefs } = extractInlineAttachments(problem.description || '', blobs);
+      const projectSettings = {
+        gradingVersion: problem.gradingVersion || 1,
+        projectFolders: problem.projectFolders || [],
+        ...(problem.nugetPackages ? { nugetPackages: problem.nugetPackages } : {}),
+        ...(problem.externalIde ? { externalIde: problem.externalIde } : {}),
+        ...(attachmentRefs.length ? { attachmentRefs } : {})
+      };
       const problemFields = {
         legacyId: problem.id,
         lessonLegacyId: lesson.id,
         position: problemPos,
         title: problem.title,
         description,
-        attachmentRefs,
-        type: problem.type,
+        problemType: problem.type,
+        language: problem.settings?.language || workspace.settings?.language || 'java',
         points: problem.points,
         settings: problem.settings || {},
         learningObjectives: problem.learningObjectives || '',
-        difficulty: problem.difficulty || '',
+        difficulty: problem.difficulty || null,
         examples: problem.examples || [],
         hint: problem.hint || '',
         aiHelp: problem.aiHelp === true,
@@ -104,13 +112,10 @@ function buildEntitySnapshot(rawWorkspace) {
         deferredGrading: problem.deferredGrading === true,
         assessmentMode: problem.assessmentMode || 'learning',
         requireIdentityConfirmation: problem.requireIdentityConfirmation === true,
-        gradingVersion: problem.gradingVersion || 1,
-        projectFolders: problem.projectFolders || [],
         allowStudentCreateFile: problem.allowStudentCreateFile === true,
         allowStudentCreateFolder: problem.allowStudentCreateFolder === true,
-        ...(problem.quiz ? { quiz: problem.quiz } : {}),
-        ...(problem.nugetPackages ? { nugetPackages: problem.nugetPackages } : {}),
-        ...(problem.externalIde ? { externalIde: problem.externalIde } : {})
+        projectSettings,
+        ...(problem.quiz ? { quizPrompt: problem.quiz } : {})
       };
       snapshot.problems[problem.id] = { fields: problemFields, hash: entityHash(problemFields) };
 
@@ -121,7 +126,7 @@ function buildEntitySnapshot(rawWorkspace) {
           legacyId: problem.id,
           problemLegacyId: problem.id,
           teacherNotes: problem.teacherNotes || '',
-          referenceCode: problem.referenceCode || {}
+          gradingSettings: problem.referenceCode ? { referenceCode: problem.referenceCode } : {}
         };
         snapshot.privateMaterials[problem.id] = { fields: pmFields, hash: entityHash(pmFields) };
       }
@@ -134,22 +139,18 @@ function buildEntitySnapshot(rawWorkspace) {
 
       (problem.files || []).forEach((file, filePos) => {
         const contentBuf = Buffer.from(file.content || '', 'utf8');
-        let contentFields;
-        if (contentBuf.length >= LARGE_TEXT_THRESHOLD_BYTES) {
-          const sha256 = sha256Hex(contentBuf);
-          if (!blobs.has(sha256)) blobs.set(sha256, { sha256, purpose: 'workspace_file', buffer: contentBuf, sizeBytes: contentBuf.length });
-          contentFields = { blobSha256: sha256, sizeBytes: contentBuf.length };
-        } else {
-          contentFields = { content: file.content };
-        }
+        const sha256 = sha256Hex(contentBuf);
+        if (!blobs.has(sha256)) blobs.set(sha256, { sha256, purpose: 'workspace_file', buffer: contentBuf, sizeBytes: contentBuf.length });
         const nodeFields = {
           legacyId: file.id,
           problemLegacyId: problem.id,
           position: filePos,
           path: file.path,
+          nodeType: 'file',
           readOnly: file.readOnly === true,
-          ...contentFields,
-          ...(file.guiForm ? { guiForm: file.guiForm } : {}),
+          blobSha256: sha256,
+          sizeBytes: contentBuf.length,
+          ...(file.guiForm ? { requiredGuiForm: file.guiForm } : {}),
           ...(file.allowStudentDelete ? { allowStudentDelete: true } : {}),
           ...(file.allowStudentRename ? { allowStudentRename: true } : {})
         };
@@ -157,11 +158,20 @@ function buildEntitySnapshot(rawWorkspace) {
       });
 
       (problem.tests || []).forEach((test, testPos) => {
+        const testBuf = Buffer.from(canonicalJson(test), 'utf8');
+        const sha256 = sha256Hex(testBuf);
+        if (!blobs.has(sha256)) blobs.set(sha256, { sha256, purpose: 'test', buffer: testBuf, sizeBytes: testBuf.length });
         const testFields = {
           legacyId: test.id,
           problemLegacyId: problem.id,
           position: testPos,
-          ...test
+          testType: test.type,
+          visibility: test.visibility || (test.officialOnly ? 'hidden' : 'public'),
+          officialOnly: test.officialOnly === true,
+          weight: test.weight ?? 1,
+          required: test.required === true,
+          testSha256: sha256,
+          sizeBytes: testBuf.length
         };
         snapshot.tests[test.id] = { fields: testFields, hash: entityHash(testFields) };
       });
@@ -194,10 +204,17 @@ function attachBlobRefs(fields, uploadedBlobs) {
   const out = { ...fields };
   if (out.sha256 && uploadedBlobs.has(out.sha256)) out.objectId = uploadedBlobs.get(out.sha256);
   if (out.blobSha256 && uploadedBlobs.has(out.blobSha256)) out.objectId = uploadedBlobs.get(out.blobSha256);
-  if (Array.isArray(out.attachmentRefs) && out.attachmentRefs.length) {
-    out.attachmentObjectIds = {};
-    for (const sha of out.attachmentRefs) {
-      if (uploadedBlobs.has(sha)) out.attachmentObjectIds[sha] = uploadedBlobs.get(sha);
+  if (out.testSha256 && uploadedBlobs.has(out.testSha256)) out.objectId = uploadedBlobs.get(out.testSha256);
+  const refs = out.projectSettings?.attachmentRefs || out.attachmentRefs;
+  if (Array.isArray(refs) && refs.length) {
+    const map = {};
+    for (const sha of refs) {
+      if (uploadedBlobs.has(sha)) map[sha] = uploadedBlobs.get(sha);
+    }
+    if (out.projectSettings) {
+      out.projectSettings = { ...out.projectSettings, attachmentObjectIds: map };
+    } else {
+      out.attachmentObjectIds = map;
     }
   }
   return out;
@@ -211,8 +228,10 @@ function collectRequiredBlobs(fields, blobs, requiredBlobs, uploadedBlobs) {
   };
   add(fields.sha256);
   add(fields.blobSha256);
-  if (Array.isArray(fields.attachmentRefs)) {
-    for (const sha of fields.attachmentRefs) add(sha);
+  add(fields.testSha256);
+  const refs = fields.projectSettings?.attachmentRefs || fields.attachmentRefs;
+  if (Array.isArray(refs)) {
+    for (const sha of refs) add(sha);
   }
 }
 
@@ -281,7 +300,10 @@ async function reconstructWorkspaceFromDraft(draft, { resolveBlob } = {}) {
   if (!draft || typeof draft !== 'object' || !draft.workspace) throw new CloudError('invalid_response');
   const wsMeta = draft.workspace;
   const libraries = [];
+  const libIdToLegacy = new Map();
   for (const lib of draft.libraries || []) {
+    const legacy = lib.legacyId || lib.id;
+    if (lib.id) libIdToLegacy.set(lib.id, legacy);
     let data = lib.data;
     if (!data && lib.objectId) {
       if (!resolveBlob) throw new CloudError('invalid_response');
@@ -289,22 +311,62 @@ async function reconstructWorkspaceFromDraft(draft, { resolveBlob } = {}) {
       data = buf.toString('base64');
     }
     libraries.push({
-      id: lib.legacyId || lib.id,
+      id: legacy,
       name: lib.name,
       data,
       ...(lib.purpose ? { purpose: lib.purpose } : {})
     });
   }
 
+  // Index flat top-level arrays (Phase 4A API shape) by parent UUID if present.
+  const isFlatShape = Array.isArray(draft.problems);
+  const problemsByLesson = new Map();
+  if (isFlatShape) {
+    for (const p of draft.problems) {
+      const lid = p.lessonId || p.lessonLegacyId;
+      if (!problemsByLesson.has(lid)) problemsByLesson.set(lid, []);
+      problemsByLesson.get(lid).push(p);
+    }
+  }
+  const nodesByProblem = new Map();
+  for (const n of draft.projectNodes || []) {
+    const pid = n.problemId || n.problemLegacyId;
+    if (!nodesByProblem.has(pid)) nodesByProblem.set(pid, []);
+    nodesByProblem.get(pid).push(n);
+  }
+  const testsByProblem = new Map();
+  for (const t of draft.tests || []) {
+    const pid = t.problemId || t.problemLegacyId;
+    if (!testsByProblem.has(pid)) testsByProblem.set(pid, []);
+    testsByProblem.get(pid).push(t);
+  }
+  const libIdsByProblem = new Map();
+  for (const pl of draft.problemLibraries || []) {
+    const pid = pl.problemId || pl.problemLegacyId;
+    const lid = libIdToLegacy.get(pl.libraryId) || pl.libraryLegacyId || pl.libraryId;
+    if (!libIdsByProblem.has(pid)) libIdsByProblem.set(pid, []);
+    if (lid) libIdsByProblem.get(pid).push(lid);
+  }
+  const privateByProblem = new Map();
+  for (const pm of draft.privateMaterials || []) {
+    const pid = pm.problemId || pm.problemLegacyId;
+    if (pid) privateByProblem.set(pid, pm);
+  }
+
   const lessons = [];
   const rawLessons = [...(draft.lessons || [])].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
   for (const lesson of rawLessons) {
     const problems = [];
-    const rawProblems = [...(lesson.problems || [])].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+    const lessonProblems = isFlatShape
+      ? (problemsByLesson.get(lesson.id) || problemsByLesson.get(lesson.legacyId) || [])
+      : (lesson.problems || []);
+    const rawProblems = [...lessonProblems].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
     for (const p of rawProblems) {
+      const ps = p.projectSettings || {};
       let description = p.description || '';
-      if (p.attachmentObjectIds && typeof p.attachmentObjectIds === 'object') {
-        for (const [sha, objectId] of Object.entries(p.attachmentObjectIds)) {
+      const attachmentMap = ps.attachmentObjectIds || p.attachmentObjectIds;
+      if (attachmentMap && typeof attachmentMap === 'object') {
+        for (const [sha, objectId] of Object.entries(attachmentMap)) {
           if (description.includes(`classtime-blob://${sha}`) && resolveBlob) {
             const buf = await resolveBlob({ objectId, expectedSha256: sha });
             description = description.split(`classtime-blob://${sha}`).join(`data:image/png;base64,${buf.toString('base64')}`);
@@ -312,7 +374,10 @@ async function reconstructWorkspaceFromDraft(draft, { resolveBlob } = {}) {
         }
       }
       const files = [];
-      const rawNodes = [...(p.projectNodes || p.files || [])].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+      const rawNodeList = isFlatShape
+        ? (nodesByProblem.get(p.id) || nodesByProblem.get(p.legacyId) || [])
+        : (p.projectNodes || p.files || []);
+      const rawNodes = [...rawNodeList].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
       for (const f of rawNodes) {
         let content = f.content;
         if (content === undefined && f.objectId) {
@@ -320,32 +385,57 @@ async function reconstructWorkspaceFromDraft(draft, { resolveBlob } = {}) {
           const buf = await resolveBlob({ objectId: f.objectId, expectedSha256: f.blobSha256 || f.sha256 });
           content = buf.toString('utf8');
         }
+        const guiForm = f.requiredGuiForm || f.guiForm;
         files.push({
           id: f.legacyId || f.id,
           path: f.path,
           content: content ?? '',
           readOnly: f.readOnly === true,
-          ...(f.guiForm ? { guiForm: f.guiForm } : {}),
+          ...(guiForm ? { guiForm } : {}),
           ...(f.allowStudentDelete ? { allowStudentDelete: true } : {}),
           ...(f.allowStudentRename ? { allowStudentRename: true } : {})
         });
       }
-      const tests = [...(p.tests || [])]
-        .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
-        .map(t => {
+      const rawTestList = isFlatShape
+        ? (testsByProblem.get(p.id) || testsByProblem.get(p.legacyId) || [])
+        : (p.tests || []);
+      const tests = [];
+      for (const t of [...rawTestList].sort((a, b) => (a.position ?? 0) - (b.position ?? 0))) {
+        let parsed = null;
+        if (t.objectId && resolveBlob) {
+          const buf = await resolveBlob({ objectId: t.objectId, expectedSha256: t.testSha256 || t.sha256 });
+          try { parsed = JSON.parse(buf.toString('utf8')); } catch { parsed = null; }
+        }
+        if (parsed && typeof parsed === 'object') {
+          tests.push({ ...parsed, id: t.legacyId || parsed.id || t.id });
+        } else {
           const copy = { ...t, id: t.legacyId || t.id };
+          if (!copy.type && copy.testType) copy.type = copy.testType;
           delete copy.legacyId;
           delete copy.problemLegacyId;
+          delete copy.problemId;
           delete copy.position;
-          return copy;
-        });
+          delete copy.testType;
+          delete copy.testSha256;
+          delete copy.sha256;
+          delete copy.sizeBytes;
+          delete copy.objectId;
+          tests.push(copy);
+        }
+      }
 
-      const pm = p.privateMaterial || {};
+      const pm = p.privateMaterial || privateByProblem.get(p.id) || privateByProblem.get(p.legacyId) || {};
+      const refCode = p.referenceCode || pm.referenceCode || pm.gradingSettings?.referenceCode;
+      const quiz = p.quizPrompt || p.quiz;
+      const projectFolders = ps.projectFolders || p.projectFolders;
+      const nugetPackages = ps.nugetPackages || p.nugetPackages;
+      const externalIde = ps.externalIde || p.externalIde;
+      const libraryIds = p.libraryIds || libIdsByProblem.get(p.id) || libIdsByProblem.get(p.legacyId) || [];
       const problemObj = {
         id: p.legacyId || p.id,
         title: p.title,
         description,
-        type: p.type,
+        type: p.problemType || p.type,
         points: p.points,
         settings: p.settings || {},
         learningObjectives: p.learningObjectives || '',
@@ -358,17 +448,17 @@ async function reconstructWorkspaceFromDraft(draft, { resolveBlob } = {}) {
         ...(p.deferredGrading ? { deferredGrading: true } : {}),
         ...(p.assessmentMode && p.assessmentMode !== 'learning' ? { assessmentMode: p.assessmentMode } : {}),
         ...(p.requireIdentityConfirmation ? { requireIdentityConfirmation: true } : {}),
-        gradingVersion: p.gradingVersion || 1,
-        libraryIds: p.libraryIds || [],
-        ...(p.nugetPackages ? { nugetPackages: p.nugetPackages } : {}),
+        gradingVersion: ps.gradingVersion || p.gradingVersion || 1,
+        libraryIds,
+        ...(nugetPackages ? { nugetPackages } : {}),
         tests,
-        ...(p.quiz ? { quiz: p.quiz } : {}),
-        ...(p.projectFolders?.length ? { projectFolders: p.projectFolders } : {}),
+        ...(quiz ? { quiz } : {}),
+        ...(projectFolders?.length ? { projectFolders } : {}),
         ...(p.allowStudentCreateFile ? { allowStudentCreateFile: true } : {}),
         ...(p.allowStudentCreateFolder ? { allowStudentCreateFolder: true } : {}),
         files,
-        ...(p.referenceCode || pm.referenceCode ? { referenceCode: p.referenceCode || pm.referenceCode } : {}),
-        ...(p.externalIde ? { externalIde: p.externalIde } : {})
+        ...(refCode ? { referenceCode: refCode } : {}),
+        ...(externalIde ? { externalIde } : {})
       };
       problems.push(problemObj);
     }
@@ -382,7 +472,7 @@ async function reconstructWorkspaceFromDraft(draft, { resolveBlob } = {}) {
 
   return normalizeWorkspace({
     kind: 'classtime.workspace',
-    schemaVersion: wsMeta.schemaVersion || 3,
+    schemaVersion: wsMeta.sourceSchemaVersion || wsMeta.schemaVersion || 3,
     id: wsMeta.legacyId || wsMeta.localWorkspaceId || wsMeta.id,
     title: wsMeta.title,
     settings: wsMeta.settings || {},

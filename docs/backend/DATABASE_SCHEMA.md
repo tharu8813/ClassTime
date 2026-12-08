@@ -1,7 +1,7 @@
 # ClassTime Supabase 데이터베이스 구조
 
 > **조사일 2026-12-08** (DB 시각 2026-12-07 16:19 UTC) · 프로젝트 `ubwtikzzocuusknonxwp`
-> **마지막 확인 마이그레이션 `20261208120300`** (`classtime_composite_fk_indexes`, 총 38개)
+> **마지막 확인 마이그레이션 `20261208130200`** (`classtime_workspace_draft_rpc_fixes`, 총 41개)
 > 방법: 읽기 전용 Supabase MCP, 시스템 카탈로그 SELECT만. 사용자 행은 읽지 않았다.
 > 이 문서는 **변할 수 있다.** 다른 세션이 스키마를 계속 만들고 있다. 쓰기 전에 [DATABASE_MIGRATIONS.md](DATABASE_MIGRATIONS.md)의 재검증 절차로 확인한다.
 

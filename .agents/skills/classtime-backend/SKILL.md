@@ -4,8 +4,8 @@ description: ClassTime 백엔드(Cloudflare Workers) 개발 규칙. 배포된 �
 metadata:
   owner: classtime
   surveyed: "2026-12-08"
-  supabase-migration: "20261208120300"
-  status: "Phase 1+3 Worker deployed to classtime-api-dev.classtime.workers.dev with SUPABASE_SECRET_KEY and E2E verified"
+  supabase-migration: "20261208130200"
+  status: "Phase 1+3+4A Worker deployed to classtime-api-dev.classtime.workers.dev with SUPABASE_SECRET_KEY + R2 and E2E verified"
 ---
 
 # ClassTime 백엔드 (Cloudflare Workers)
