@@ -1,7 +1,7 @@
 # ClassTime Supabase 마이그레이션 현황과 재검증
 
 > **조사일 2026-12-08** (DB 시각 2026-12-07 16:19 UTC) · 프로젝트 `ubwtikzzocuusknonxwp`
-> **마지막 확인 마이그레이션 `20261208130200`** — `classtime_workspace_draft_rpc_fixes` (총 41개)
+> **마지막 확인 마이그레이션 `20261209100300`** — `classtime_publication_detail_student_limit_cast` (총 45개)
 > 기록된 지문: [supabase-snapshot.json](supabase-snapshot.json) · 지문 조회 SQL: [sql/schema-fingerprint.sql](sql/schema-fingerprint.sql)
 
 ## 1. 현재 상황

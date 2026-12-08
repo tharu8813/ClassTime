@@ -4,7 +4,7 @@ description: ClassTime 인증·계정 작업 안내. 현재 구현된 파일 단
 metadata:
   owner: classtime
   surveyed: "2026-12-08"
-  supabase-migration: "20261208130200"
+  supabase-migration: "20261209100300"
   status: "local file auth implemented; Phase 3.5 dev online account system deployed & E2E verified (Supabase Auth + Worker + Pages + electron/cloud)"
 ---
 

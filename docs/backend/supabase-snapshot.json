@@ -7,10 +7,10 @@
     "fingerprintVersion": 1,
     "collectedAt": "2026-12-08T15:28:00Z",
     "migrations": {
-      "count": 41,
+      "count": 45,
       "latest": {
-        "version": "20261208130200",
-        "name": "classtime_workspace_draft_rpc_fixes"
+        "version": "20261209100300",
+        "name": "classtime_publication_detail_student_limit_cast"
       },
       "versions": [
         "20261207144639_classtime_plan_feature_catalog",
@@ -53,7 +53,11 @@
         "20261208120300_classtime_composite_fk_indexes",
         "20261208130000_classtime_storage_api_rpcs",
         "20261208130100_classtime_workspace_api_rpcs",
-        "20261208130200_classtime_workspace_draft_rpc_fixes"
+        "20261208130200_classtime_workspace_draft_rpc_fixes",
+        "20261209100000_classtime_join_code_guard_and_rpc",
+        "20261209100100_classtime_publication_enrollment_rpcs",
+        "20261209100200_classtime_publication_rpc_variable_conflict",
+        "20261209100300_classtime_publication_detail_student_limit_cast"
       ]
     },
     "tables": [
@@ -73,6 +77,7 @@
       "features",
       "grades",
       "grading_runs",
+      "join_code_attempt_guards",
       "grading_test_results",
       "help_articles",
       "join_codes",
