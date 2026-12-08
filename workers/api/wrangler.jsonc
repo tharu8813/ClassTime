@@ -38,7 +38,8 @@
   // Workers Rate Limiting (docs/backend/API_CONTRACT.md 1.10). Approximate, per location. New in Phase 1.
   "ratelimits": [
     { "name": "RATE_LIMIT_PUBLIC", "namespace_id": "1001", "simple": { "limit": 60, "period": 60 } },
-    { "name": "RATE_LIMIT_USER", "namespace_id": "1002", "simple": { "limit": 120, "period": 60 } }
+    { "name": "RATE_LIMIT_USER", "namespace_id": "1002", "simple": { "limit": 120, "period": 60 } },
+    { "name": "RATE_LIMIT_JOIN", "namespace_id": "1003", "simple": { "limit": 10, "period": 60 } }
   ],
 
   // Minify the bundle (~500 KiB instead of ~1.1 MiB; zod's locale namespace cannot be tree-shaken).

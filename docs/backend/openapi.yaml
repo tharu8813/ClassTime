@@ -851,9 +851,9 @@ paths:
       tags: [publications]
       operationId: createPublicationSnapshot
       summary: Create and seal an immutable publication snapshot from the current draft
-      x-status: planned
+      x-status: implemented
       x-phase: 5
-      x-db: "R api.create_publication_snapshot (planned migration M-05)"
+      x-db: "R api.create_publication_snapshot (M-05)"
       parameters:
         - $ref: '#/components/parameters/IfMatch'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -867,19 +867,98 @@ paths:
                 required: [data]
                 properties:
                   data: { $ref: '#/components/schemas/PublicationSnapshot' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
-        '422': { $ref: '#/components/responses/LimitExceeded' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+    get:
+      tags: [publications]
+      operationId: listPublicationSnapshots
+      summary: List sealed publication snapshots for a workspace
+      x-status: implemented
+      x-phase: 5
+      x-db: "R api.list_publication_snapshots (M-05)"
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Snapshot page
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PublicationSnapshotPage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /v1/workspaces/{wsId}/publication:
+    parameters:
+      - $ref: '#/components/parameters/WsId'
+    get:
+      tags: [publications]
+      operationId: getPublicationDetail
+      summary: Get current publication status, snapshot pointer, student counts, and active join code metadata
+      x-status: implemented
+      x-phase: 5
+      x-db: "R api.get_publication_detail (M-05)"
+      responses:
+        '200':
+          description: Publication detail
+          headers:
+            ETag:
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/PublicationDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [publications]
+      operationId: updatePublicationSettings
+      summary: Update publication approval, join enabled, or schedule settings
+      x-status: implemented
+      x-phase: 5
+      x-db: "R api.set_publication_state (M-05)"
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PublicationPatch' }
+      responses:
+        '200':
+          description: Updated publication detail
+          headers:
+            ETag:
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/PublicationDetail' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
   /v1/workspaces/{wsId}/publication:publish:
     parameters:
       - $ref: '#/components/parameters/WsId'
     post:
       tags: [publications]
       operationId: publishWorkspace
-      x-status: planned
+      summary: Publish or schedule a workspace using a sealed snapshot
+      x-status: implemented
       x-phase: 5
-      x-db: "R api.set_publication_state (planned)"
+      x-db: "R api.set_publication_state (M-05)"
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -890,17 +969,50 @@ paths:
       responses:
         '200':
           description: Publication
+          headers:
+            ETag:
+              schema: { type: string }
           content:
             application/json:
               schema:
                 type: object
                 required: [data]
                 properties:
-                  data: { $ref: '#/components/schemas/Publication' }
+                  data: { $ref: '#/components/schemas/PublicationDetail' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/LimitExceeded' }
+  /v1/workspaces/{wsId}/publication:unpublish:
+    parameters:
+      - $ref: '#/components/parameters/WsId'
+    post:
+      tags: [publications]
+      operationId: unpublishWorkspace
+      summary: Take a workspace publication offline
+      x-status: implemented
+      x-phase: 5
+      x-db: "R api.set_publication_state (M-05)"
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Offline publication
+          headers:
+            ETag:
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/PublicationDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /v1/workspaces/{wsId}/publication/join-codes:
     parameters:
       - $ref: '#/components/parameters/WsId'
@@ -908,19 +1020,15 @@ paths:
       tags: [publications]
       operationId: issueJoinCode
       summary: Issue a six digit join code (the plain code appears only in this response; the database keeps an HMAC digest)
-      x-status: planned
+      x-status: implemented
       x-phase: 5
-      x-db: "S public.join_codes"
+      x-db: "R api.issue_join_code (M-05)"
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         content:
           application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              properties:
-                expiresAt: { type: string, format: date-time }
+            schema: { $ref: '#/components/schemas/JoinCodeCreate' }
       responses:
         '201':
           description: Issued
@@ -935,31 +1043,178 @@ paths:
                 properties:
                   data: { $ref: '#/components/schemas/JoinCodeIssued' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/workspaces/{wsId}/publication/join-codes/{joinCodeId}:
+    parameters:
+      - $ref: '#/components/parameters/WsId'
+      - $ref: '#/components/parameters/JoinCodeId'
+    delete:
+      tags: [publications]
+      operationId: revokeJoinCode
+      summary: Revoke an active join code immediately
+      x-status: implemented
+      x-phase: 5
+      x-db: "R api.revoke_join_code (M-05)"
+      responses:
+        '200':
+          description: Revoked
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/JoinCodeRevoked' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /v1/workspaces/{wsId}/enrollments:
+    parameters:
+      - $ref: '#/components/parameters/WsId'
+    get:
+      tags: [publications]
+      operationId: listWorkspaceEnrollments
+      summary: List workspace enrollments (display name and status only; email is never exposed)
+      x-status: implemented
+      x-phase: 5
+      x-db: "R api.list_workspace_enrollments (M-05)"
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [pending, active, blocked, withdrawn, rejected] }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Enrollment page
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkspaceEnrollmentPage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /v1/workspaces/{wsId}/enrollments/{enrollmentId}:
+    parameters:
+      - $ref: '#/components/parameters/WsId'
+      - $ref: '#/components/parameters/EnrollmentId'
+    patch:
+      tags: [publications]
+      operationId: updateEnrollmentStatus
+      summary: Approve, reject, or block a student enrollment
+      x-status: implemented
+      x-phase: 5
+      x-db: "R api.update_enrollment_status (M-05)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EnrollmentStatusPatch' }
+      responses:
+        '200':
+          description: Updated enrollment
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/WorkspaceEnrollment' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/LimitExceeded' }
+  /v1/workspaces/{wsId}/enrollments/{enrollmentId}/visibility/{problemId}:
+    parameters:
+      - $ref: '#/components/parameters/WsId'
+      - $ref: '#/components/parameters/EnrollmentId'
+      - $ref: '#/components/parameters/ProblemId'
+    put:
+      tags: [publications]
+      operationId: setEnrollmentProblemVisibility
+      summary: Show or hide a specific problem for an enrolled student
+      x-status: implemented
+      x-phase: 5
+      x-db: "R api.set_enrollment_visibility (M-05)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProblemVisibilityPut' }
+      responses:
+        '200':
+          description: Updated visibility
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/ProblemVisibility' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /v1/workspaces/{wsId}/publication/deadlines/{problemId}:
+    parameters:
+      - $ref: '#/components/parameters/WsId'
+      - $ref: '#/components/parameters/ProblemId'
+    put:
+      tags: [publications]
+      operationId: setProblemDeadline
+      summary: Set or clear a problem deadline on a workspace publication
+      x-status: implemented
+      x-phase: 5
+      x-db: "R api.set_problem_deadline (M-05)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProblemDeadlinePut' }
+      responses:
+        '200':
+          description: Updated deadline
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/ProblemDeadline' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /v1/enrollments:join:
     post:
       tags: [publications]
       operationId: joinWithCode
-      summary: Student joins a published lesson with a join code (code in body; wrong code and unknown code both return 404)
-      x-status: planned
+      summary: Student joins a published lesson with a join code (wrong code and unknown code both return 404)
+      x-status: implemented
       x-phase: 5
-      x-db: "R api.join_publication (planned migration M-04)"
+      x-db: "R api.join_publication (M-04)"
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [code]
-              properties:
-                code: { type: string, pattern: '^[0-9]{6}$' }
+            schema: { $ref: '#/components/schemas/JoinWithCodeRequest' }
       responses:
         '200':
-          description: Enrollment (active or pending approval)
+          description: Existing active or pending enrollment
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/Enrollment' }
+        '201':
+          description: Newly created or re-applied enrollment
           content:
             application/json:
               schema:
@@ -968,6 +1223,7 @@ paths:
                 properties:
                   data: { $ref: '#/components/schemas/Enrollment' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/LimitExceeded' }
         '429': { $ref: '#/components/responses/RateLimited' }
@@ -975,9 +1231,10 @@ paths:
     get:
       tags: [learning]
       operationId: listMyEnrollments
-      x-status: planned
+      summary: List student enrollments with live status and latest snapshot version
+      x-status: implemented
       x-phase: 5
-      x-db: "S public.enrollments, public.publication_status"
+      x-db: "R api.list_my_enrollments (M-05)"
       parameters:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
@@ -988,6 +1245,32 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/EnrollmentPage' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /v1/enrollments/{enrollmentId}:withdraw:
+    parameters:
+      - $ref: '#/components/parameters/EnrollmentId'
+    post:
+      tags: [learning]
+      operationId: withdrawEnrollment
+      summary: Withdraw from an enrolled lesson
+      x-status: implemented
+      x-phase: 5
+      x-db: "R api.withdraw_enrollment (M-05)"
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Withdrawn enrollment
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/Enrollment' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /v1/enrollments/{enrollmentId}/lesson:
     parameters:
       - $ref: '#/components/parameters/EnrollmentId'
@@ -995,12 +1278,15 @@ paths:
       tags: [learning]
       operationId: getEnrolledLesson
       summary: Student manifest of the live snapshot, filtered by per-student visibility; never includes private materials
-      x-status: planned
+      x-status: implemented
       x-phase: 5
-      x-db: "S public.publication_snapshots, public.enrollment_problem_visibility, public.problem_deadlines"
+      x-db: "R api.get_student_lesson (M-05)"
       responses:
         '200':
           description: OK
+          headers:
+            ETag:
+              schema: { type: string }
           content:
             application/json:
               schema:
@@ -1008,9 +1294,12 @@ paths:
                 required: [data]
                 properties:
                   data: { $ref: '#/components/schemas/StudentLesson' }
+        '304':
+          description: Not Modified
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /v1/enrollments/{enrollmentId}/submissions:
     parameters:
       - $ref: '#/components/parameters/EnrollmentId'
@@ -1386,6 +1675,16 @@ components:
       schema: { $ref: '#/components/schemas/Uuid' }
     EnrollmentId:
       name: enrollmentId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Uuid' }
+    JoinCodeId:
+      name: joinCodeId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Uuid' }
+    ProblemId:
+      name: problemId
       in: path
       required: true
       schema: { $ref: '#/components/schemas/Uuid' }
@@ -1838,9 +2137,15 @@ components:
       required: [id, versionNumber, sourceDraftRevision, sealedAt]
       properties:
         id: { $ref: '#/components/schemas/Uuid' }
-        versionNumber: { type: integer }
-        sourceDraftRevision: { type: integer }
+        versionNumber: { type: integer, minimum: 1 }
+        sourceDraftRevision: { type: integer, minimum: 1 }
         sealedAt: { $ref: '#/components/schemas/Timestamp' }
+    PublicationSnapshotPage:
+      type: object
+      required: [data, page]
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/PublicationSnapshot' } }
+        page: { $ref: '#/components/schemas/PageInfo' }
     PublishRequest:
       type: object
       additionalProperties: false
@@ -1851,57 +2156,182 @@ components:
         joinEnabled: { type: boolean }
         scheduledStartAt: { $ref: '#/components/schemas/Timestamp' }
         scheduledEndAt: { $ref: '#/components/schemas/Timestamp' }
-    Publication:
+    PublicationPatch:
       type: object
-      required: [workspaceId, status, snapshotId]
+      additionalProperties: false
+      properties:
+        approvalRequired: { type: boolean }
+        joinEnabled: { type: boolean }
+        scheduledStartAt: { type: [string, 'null'], format: date-time }
+        scheduledEndAt: { type: [string, 'null'], format: date-time }
+    ActiveJoinCodeMeta:
+      type: object
+      required: [id, createdAt, expiresAt]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
+        expiresAt: { type: [string, 'null'], format: date-time }
+    PublicationDetail:
+      type: object
+      required:
+        - workspaceId
+        - snapshotId
+        - publishedDraftRevision
+        - currentDraftRevision
+        - settingsRevision
+        - status
+        - isLive
+        - canJoin
+        - approvalRequired
+        - joinEnabled
+        - scheduledStartAt
+        - scheduledEndAt
+        - publishedAt
+        - activeStudents
+        - pendingStudents
+        - studentLimit
+        - activeJoinCode
       properties:
         workspaceId: { $ref: '#/components/schemas/Uuid' }
-        snapshotId: { $ref: '#/components/schemas/Uuid' }
+        snapshotId: { type: [string, 'null'], format: uuid }
+        publishedDraftRevision: { type: [integer, 'null'], minimum: 1 }
+        currentDraftRevision: { type: integer, minimum: 1 }
+        settingsRevision: { type: integer, minimum: 1 }
         status: { type: string, enum: [offline, scheduled, published] }
         isLive: { type: boolean }
         canJoin: { type: boolean }
-        activeStudents: { type: integer }
-        pendingStudents: { type: integer }
-        studentLimit: { type: [integer, 'null'] }
+        approvalRequired: { type: boolean }
+        joinEnabled: { type: boolean }
+        scheduledStartAt: { type: [string, 'null'], format: date-time }
+        scheduledEndAt: { type: [string, 'null'], format: date-time }
+        publishedAt: { type: [string, 'null'], format: date-time }
+        activeStudents: { type: integer, minimum: 0 }
+        pendingStudents: { type: integer, minimum: 0 }
+        studentLimit: { type: [integer, 'null'], minimum: 0 }
+        activeJoinCode:
+          anyOf:
+            - { $ref: '#/components/schemas/ActiveJoinCodeMeta' }
+            - { type: 'null' }
+    JoinCodeCreate:
+      type: object
+      additionalProperties: false
+      properties:
+        expiresAt: { $ref: '#/components/schemas/Timestamp' }
+        revokeExisting: { type: boolean }
     JoinCodeIssued:
       type: object
-      required: [id, code, expiresAt]
+      required: [id, code, createdAt, expiresAt]
       properties:
         id: { $ref: '#/components/schemas/Uuid' }
         code: { type: string, pattern: '^[0-9]{6}$', description: Shown once; never retrievable again }
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
         expiresAt: { type: [string, 'null'], format: date-time }
+    JoinCodeRevoked:
+      type: object
+      required: [id, revokedAt]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        revokedAt: { $ref: '#/components/schemas/Timestamp' }
+    WorkspaceEnrollment:
+      type: object
+      required: [id, displayName, status, requestedAt, approvedAt, statusChangedAt]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        displayName: { type: string }
+        status: { type: string, enum: [pending, active, blocked, withdrawn, rejected] }
+        requestedAt: { $ref: '#/components/schemas/Timestamp' }
+        approvedAt: { type: [string, 'null'], format: date-time }
+        statusChangedAt: { $ref: '#/components/schemas/Timestamp' }
+    WorkspaceEnrollmentPage:
+      type: object
+      required: [data, page]
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/WorkspaceEnrollment' } }
+        page: { $ref: '#/components/schemas/PageInfo' }
+    EnrollmentStatusPatch:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status: { type: string, enum: [active, rejected, blocked] }
+    ProblemVisibilityPut:
+      type: object
+      additionalProperties: false
+      required: [visible]
+      properties:
+        visible: { type: boolean }
+    ProblemVisibility:
+      type: object
+      required: [enrollmentId, problemId, visible, updatedAt]
+      properties:
+        enrollmentId: { $ref: '#/components/schemas/Uuid' }
+        problemId: { $ref: '#/components/schemas/Uuid' }
+        visible: { type: boolean }
+        updatedAt: { $ref: '#/components/schemas/Timestamp' }
+    ProblemDeadlinePut:
+      type: object
+      additionalProperties: false
+      required: [dueAt]
+      properties:
+        dueAt: { type: [string, 'null'], format: date-time }
+    ProblemDeadline:
+      type: object
+      required: [workspaceId, publicationId, problemId, dueAt, updatedAt]
+      properties:
+        workspaceId: { $ref: '#/components/schemas/Uuid' }
+        publicationId: { $ref: '#/components/schemas/Uuid' }
+        problemId: { $ref: '#/components/schemas/Uuid' }
+        dueAt: { type: [string, 'null'], format: date-time }
+        updatedAt: { $ref: '#/components/schemas/Timestamp' }
+    JoinWithCodeRequest:
+      type: object
+      additionalProperties: false
+      required: [code]
+      properties:
+        code: { type: string, pattern: '^[0-9]{6}$' }
     Enrollment:
       type: object
-      required: [id, workspaceId, status]
+      required: [id, workspaceId, lessonTitle, status, isLive, approvalRequired, snapshotId, versionNumber, requestedAt, approvedAt, statusChangedAt]
       properties:
         id: { $ref: '#/components/schemas/Uuid' }
         workspaceId: { $ref: '#/components/schemas/Uuid' }
         lessonTitle: { type: string }
         status: { type: string, enum: [pending, active, blocked, withdrawn, rejected] }
+        isLive: { type: boolean }
+        approvalRequired: { type: boolean }
+        snapshotId: { type: [string, 'null'], format: uuid }
+        versionNumber: { type: [integer, 'null'], minimum: 1 }
+        requestedAt: { $ref: '#/components/schemas/Timestamp' }
+        approvedAt: { type: [string, 'null'], format: date-time }
+        statusChangedAt: { $ref: '#/components/schemas/Timestamp' }
     EnrollmentPage:
       type: object
       required: [data, page]
       properties:
         data: { type: array, items: { $ref: '#/components/schemas/Enrollment' } }
         page: { $ref: '#/components/schemas/PageInfo' }
+    StudentLessonProblem:
+      type: object
+      required: [problemId, visible, dueAt, attemptLimit, exhaustionAction]
+      properties:
+        problemId: { $ref: '#/components/schemas/Uuid' }
+        visible: { type: boolean }
+        dueAt: { type: [string, 'null'], format: date-time }
+        attemptLimit: { type: integer, minimum: 0 }
+        exhaustionAction: { type: string, enum: [auto, manual, practice] }
     StudentLesson:
       type: object
-      required: [enrollmentId, snapshotId, manifestObjectId, manifestSha256, problems]
+      required: [enrollmentId, workspaceId, snapshotId, versionNumber, manifestObjectId, manifestSha256, problems]
       properties:
         enrollmentId: { $ref: '#/components/schemas/Uuid' }
+        workspaceId: { $ref: '#/components/schemas/Uuid' }
         snapshotId: { $ref: '#/components/schemas/Uuid' }
+        versionNumber: { type: integer, minimum: 1 }
         manifestObjectId: { $ref: '#/components/schemas/OpaqueId' }
         manifestSha256: { $ref: '#/components/schemas/Sha256' }
         problems:
           type: array
-          items:
-            type: object
-            required: [problemId, visible]
-            properties:
-              problemId: { $ref: '#/components/schemas/Uuid' }
-              visible: { type: boolean }
-              dueAt: { type: [string, 'null'], format: date-time }
-              attemptLimit: { type: integer }
+          items: { $ref: '#/components/schemas/StudentLessonProblem' }
     SubmissionCreate:
       type: object
       additionalProperties: false
