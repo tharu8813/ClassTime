@@ -511,7 +511,7 @@ paths:
       tags: [workspaces]
       operationId: listWorkspaces
       summary: List active cloud workspaces accessible to the teacher
-      x-status: planned
+      x-status: implemented
       x-phase: 4A
       x-db: "R api.list_workspaces"
       parameters:
@@ -538,7 +538,7 @@ paths:
       tags: [workspaces]
       operationId: createWorkspace
       summary: Create a cloud workspace (optionally linked to a local .classworkspace)
-      x-status: planned
+      x-status: implemented
       x-phase: 4A
       x-db: "R api.create_workspace (guard_workspace_owner)"
       parameters:
@@ -569,7 +569,7 @@ paths:
       tags: [workspaces]
       operationId: listWorkspaceTrash
       summary: List trashed workspaces eligible for restore
-      x-status: planned
+      x-status: implemented
       x-phase: 4A
       x-db: "R api.list_workspace_trash"
       parameters:
@@ -590,7 +590,7 @@ paths:
       tags: [workspaces]
       operationId: getWorkspace
       summary: Get workspace metadata and current draft revision
-      x-status: planned
+      x-status: implemented
       x-phase: 4A
       x-db: "R api.get_workspace"
       responses:
@@ -612,7 +612,7 @@ paths:
       tags: [workspaces]
       operationId: updateWorkspace
       summary: Update workspace title, description, settings, or local link metadata
-      x-status: planned
+      x-status: implemented
       x-phase: 4A
       x-db: "R api.update_workspace"
       parameters:
@@ -644,7 +644,7 @@ paths:
       tags: [workspaces]
       operationId: trashWorkspace
       summary: Move workspace to trash (unpublishes any live publication)
-      x-status: planned
+      x-status: implemented
       x-phase: 4A
       x-db: "R api.trash_workspace"
       parameters:
@@ -670,7 +670,7 @@ paths:
       tags: [workspaces]
       operationId: cloneWorkspace
       summary: Clone an accessible workspace and its lessons/problems metadata
-      x-status: planned
+      x-status: implemented
       x-phase: 4A
       x-db: "R api.clone_workspace"
       parameters:
@@ -704,7 +704,7 @@ paths:
       tags: [workspaces]
       operationId: restoreWorkspace
       summary: Restore a trashed workspace within its plan retention window
-      x-status: planned
+      x-status: implemented
       x-phase: 4A
       x-db: "R api.restore_workspace"
       parameters:
@@ -733,7 +733,7 @@ paths:
       tags: [workspaces]
       operationId: listWorkspaceVersions
       summary: List saved workspace draft versions
-      x-status: planned
+      x-status: implemented
       x-phase: 4A
       x-db: "R api.list_workspace_versions"
       parameters:
@@ -752,7 +752,7 @@ paths:
       tags: [workspaces]
       operationId: createWorkspaceVersion
       summary: Record a version snapshot for the current draftRevision
-      x-status: planned
+      x-status: implemented
       x-phase: 4A
       x-db: "R api.create_workspace_version"
       parameters:
@@ -786,7 +786,7 @@ paths:
       tags: [workspaces]
       operationId: getWorkspaceDraft
       summary: Get full workspace draft graph (supports If-None-Match 304)
-      x-status: planned
+      x-status: implemented
       x-phase: 4A
       x-db: "R api.get_workspace_draft"
       parameters:
@@ -814,7 +814,7 @@ paths:
       tags: [workspaces]
       operationId: applyWorkspaceDraftChanges
       summary: Apply a batch of draft changes atomically (optimistic concurrency on draftRevision)
-      x-status: planned
+      x-status: implemented
       x-phase: 4A
       x-db: "R api.apply_draft_changes"
       parameters:
@@ -1108,7 +1108,7 @@ paths:
       tags: [storage]
       operationId: reserveUpload
       summary: Reserve quota and an object key for one immutable object
-      x-status: planned
+      x-status: implemented
       x-phase: 4A
       x-db: "R api.reserve_storage_object (planned migration M-08)"
       parameters:
@@ -1144,7 +1144,7 @@ paths:
       tags: [storage]
       operationId: uploadObjectBody
       summary: Upload the bytes; R2 verifies the reserved SHA-256
-      x-status: planned
+      x-status: implemented
       x-phase: 4A
       x-db: "R2 put + R api.complete_storage_object (planned)"
       requestBody:
@@ -1177,7 +1177,7 @@ paths:
       tags: [storage]
       operationId: downloadObject
       summary: Stream an object after an authorization check; ETag is the SHA-256
-      x-status: planned
+      x-status: implemented
       x-phase: 4A
       x-db: "R api.get_storage_object_for_actor"
       parameters:
@@ -1201,7 +1201,7 @@ paths:
       tags: [storage]
       operationId: requestDeleteObject
       summary: Request deletion (delete_pending) for an unreferenced object past its grace period
-      x-status: planned
+      x-status: implemented
       x-phase: 4A
       x-db: "R api.request_delete_storage_object"
       responses:
@@ -1224,7 +1224,7 @@ paths:
       tags: [storage]
       operationId: getStorageUsage
       summary: Get billing account storage usage and plan limits
-      x-status: planned
+      x-status: implemented
       x-phase: 4A
       x-db: "R api.get_storage_usage"
       parameters:

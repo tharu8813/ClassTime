@@ -16,6 +16,10 @@
 | POST `/v1/me/roles:request-teacher` | 3 | JWT | 사용자 | 없음. 정책 미정 → 항상 403 `teacher_role_request_disabled`(`services/teacher-role.ts`) | `routes/me.ts` |
 | GET `/v1/catalog/plans`·`features`·`addons` | 3 | 없음 | IP | P: 카탈로그 표(anon RLS). Cache API 300 s, `Cache-Control: public, max-age=300` | `routes/catalog.ts`, `services/catalog.ts` |
 | POST `/v1/billing/trial:claim` | 3 | JWT + 세션 생존 | 사용자 | R: `public.claim_pro_trial(p_user_id = 검증된 sub)` + S `subscriptions`(본인 개인 계정 범위). `Idempotency-Key`(UUID) 필수, 재요청은 `Idempotent-Replayed: true` | `routes/billing-trial.ts`, `db/billing.ts`, `services/idempotency.ts` |
+| GET/POST `/v1/workspaces`, GET `/v1/workspaces/trash` | 4A | JWT + 세션 생존 | 사용자 | R: `api.list_workspaces`, `api.create_workspace`, `api.list_workspace_trash` | `routes/workspaces.ts`, `db/workspaces.ts` |
+| GET/PATCH/DELETE `/v1/workspaces/{wsId}`, `:clone`, `:restore` | 4A | JWT + 세션 생존 | 사용자 | R: `api.get_workspace`, `api.update_workspace`, `api.trash_workspace`, `api.clone_workspace`, `api.restore_workspace` | `routes/workspaces.ts`, `db/workspaces.ts` |
+| GET/PATCH `/v1/workspaces/{wsId}/draft`, GET/POST `/versions` | 4A | JWT + 세션 생존 | 사용자 | R: `api.get_workspace_draft`, `api.apply_draft_changes`(1 MiB), `api.list_workspace_versions`, `api.create_workspace_version` | `routes/workspaces.ts`, `db/workspaces.ts` |
+| POST/PUT `/v1/storage/uploads*`, GET/DELETE `/objects/*`, GET `/usage` | 4A | JWT + 세션 생존 | 사용자 | R: `api.reserve_storage_object`, `api.complete_storage_object`, `api.get_storage_object_for_actor`, `api.request_delete_storage_object`, `api.get_storage_usage` + R2(`CLASSTIME_STORAGE`) | `routes/storage.ts`, `db/storage.ts`, `storage/keys.ts` |
 
 DB 접근 규칙(Phase 3): 라우트는 `db/*` 저장소 함수만 부른다. 저장소 함수는 첫 인자로 `DbContext`(검증된 `actorId`)를 받는다. `SUPABASE_SECRET_KEY`는 `db/privileged.ts`만 읽고(없으면 503), DB 오류는 `db/errors.ts`의 `mapDbError`로 공통 오류 코드가 된다(가드 트리거 P0001 문구 표 포함). 경계는 `test/contract/db-boundary.test.ts`가 검사한다.
 
@@ -34,4 +38,4 @@ DB 접근 규칙(Phase 3): 라우트는 `db/*` 저장소 함수만 부른다. �
 ## 측정 (2026-12-08, 로컬)
 
 - 인증 경로(`parseBearer` + ES256 검증 + 클레임 검사): p95 0.15 ms(Node 26, 5000회, 워밍 후). 콜드 isolate의 JWKS 가져오기·키 가져오기는 제외.
-- 번들(`wrangler deploy --dry-run`, minify): 625.97 KiB / gzip 129.53 KiB. 대부분 zod(locale 네임스페이스가 트리 셰이킹되지 않음).
+- 번들(`wrangler deploy --dry-run`, minify): 674.32 KiB / gzip 141.59 KiB(Phase 4A 포함). 대부분 zod(locale 네임스페이스가 트리 셰이킹되지 않음).

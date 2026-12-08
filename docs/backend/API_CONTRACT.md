@@ -1,7 +1,7 @@
 # ClassTime 2.0 API 계약
 
 > 상태: **설계 확정** (2026-12-08) · 기계 판독 계약: [openapi.yaml](openapi.yaml) · 결정 근거 [ADR-0003](adr/0003-api-contract-first.md)
-> **구현(`workers/api`, 배포 전):** Phase 1 — GET `/v1/health`, `/v1/version`, `/v1/client-compat`, `/v1/me`. Phase 3 — PATCH `/v1/me/profile`, GET `/v1/me/entitlements`, GET `/v1/me/sessions`, POST `/v1/me/sessions:revoke-all`, POST `/v1/me/roles:request-teacher`(비활성 플래그), GET `/v1/catalog/plans`·`features`·`addons`, POST `/v1/billing/trial:claim`. 나머지는 모두 `planned`. 경로를 구현하면 `openapi.yaml`의 `x-status`를 `implemented`로 바꾸고 이 문서 표의 상태 열도 바꾼다.
+> **구현(`workers/api`, 배포 전):** Phase 1 — GET `/v1/health`, `/v1/version`, `/v1/client-compat`, `/v1/me`. Phase 3 — PATCH `/v1/me/profile`, GET `/v1/me/entitlements`, GET `/v1/me/sessions`, POST `/v1/me/sessions:revoke-all`, POST `/v1/me/roles:request-teacher`(비활성 플래그), GET `/v1/catalog/plans`·`features`·`addons`, POST `/v1/billing/trial:claim`. Phase 4A — `/v1/workspaces*` 12개, `/v1/storage/*` 5개([WORKSPACE_API_CONTRACT.md](WORKSPACE_API_CONTRACT.md)). 나머지는 모두 `planned`. 경로를 구현하면 `openapi.yaml`의 `x-status`를 `implemented`로 바꾸고 이 문서 표의 상태 열도 바꾼다.
 > 표·함수 이름은 원격 DB(마이그레이션 `20261207163617`)에서 확인한 것만 쓴다. `api.*` 함수는 계획([DATABASE_ACCESS.md](DATABASE_ACCESS.md) 6장).
 
 ## 1. 공통 규격
