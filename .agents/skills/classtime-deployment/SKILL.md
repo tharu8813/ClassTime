@@ -31,8 +31,10 @@ metadata:
 | 데스크톱 앱 | **[구현]** `npm.cmd run start:student` / `start:teacher` | GitHub Releases (v2.0.1), 자동 업데이트 |
 
 - 저장소에 `supabase/config.toml`, `.env.example`이 **없다.** Worker 소스와 설정은 `workers/api/`(`wrangler.jsonc`, Phase 1)에 있지만 **배포 전**이다. 배포하면 원격에 Rate Limiting 바인딩 2개와 공개 vars가 추가된다([../classtime-backend/references/worker-state.md](../classtime-backend/references/worker-state.md)). CI `worker-api.yml`은 테스트·번들 크기만 보고하고 배포하지 않는다. Supabase 마이그레이션은 `supabase/migrations/`에 원격 34개 원본과 복원 baseline 1개가 있고, 새 DB 재구축은 CI `cloud-database-replay.yml`이 검증한다.
+- 웹 계정 페이지 `web/account/`(Phase 2B, 정적)는 **배포 전**이다. 도메인·호스팅이 정해지지 않았고 CI `web-account.yml`은 검사·테스트만 한다. 배포 때 `assets/config.js`에 Supabase 주소·공개 키를 넣고(저장소 값은 비워 둠), 호스팅 보안 헤더와 Supabase Auth Site URL·Redirect URL·메일 템플릿 변경(승인 필요)을 함께 한다([web/account/README.md](../../../web/account/README.md) 3·5장). GitHub Pages(`site/`) 배포 대상이 아니다.
 - **[구현]** 백엔드 CLI: `supabase@3.5.0`, `wrangler@4.171.1`, `resend-cli@2.31.0`(개발 의존성, 버전 고정). 로그인 전이며 Docker·WSL2가 없어 로컬 Supabase 스택은 아직 못 띄운다. 사용 기준: [references/backend-cli.md](references/backend-cli.md) `.gitignore`는 `.env*`, `.dev.vars*`, `.wrangler/`, `supabase/.temp/`를 이미 제외한다.
 - CI(`.github/workflows/ci.yml`)는 테스트·UI 빌드만 하며 백엔드 배포 단계가 없다.
+- **원격 적용 대기(Phase 3, 사용자 승인 필요):** 마이그레이션 4개(`20261208120000`~`20261208120300`), PostgREST 노출 스키마에 `api` 추가(대시보드), Worker secret `SUPABASE_SECRET_KEY` 등록. 적용 순서와 확인 방법은 `docs/backend/DATABASE_MIGRATIONS.md` 5장.
 
 ## 관련 시스템
 

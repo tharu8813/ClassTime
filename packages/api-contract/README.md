@@ -13,3 +13,4 @@ ClassTime Worker API의 공통 계약(오류 코드, 공통 응답·페이지 �
 | `src/errors.ts` | Phase 1 | 오류 코드 **추가만**(삭제·의미 변경 금지). 추가할 때 `openapi.yaml`의 `ErrorCode`도 같은 PR에서 고칩니다. |
 | `src/common.ts` | Phase 1 | 변경은 Phase 1 담당에게 요청 |
 | `src/system.ts`, `src/account.ts` | Phase 1 | 자기 영역 스키마는 새 파일(`src/<영역>.ts`)로 추가 |
+| `src/me.ts`, `src/catalog.ts`, `src/billing.ts` | Phase 3 | 계정·권한·카탈로그·체험. 결제(Phase 8)는 `billing.ts`에 스키마를 **추가만** |

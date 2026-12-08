@@ -10,6 +10,8 @@ const TEST_BINDINGS = {
   SUPABASE_URL: 'http://supabase.test',
   SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test_only',
   RESEND_API_KEY: 'test-resend-key-not-real',
+  // Fake server key so grade S/R code paths run against the fake PostgREST (never a real key).
+  SUPABASE_SECRET_KEY: 'test-server-key-not-real',
   BUILD_COMMIT: 'test',
 };
 
@@ -28,6 +30,16 @@ export default defineConfig({
         test: {
           name: 'workers',
           include: ['test/unit/**/*.test.ts'],
+        },
+      },
+      {
+        // Worker ↔ disposable local Supabase (CI only; skipped unless CLASSTIME_INTEGRATION=1).
+        resolve: { alias },
+        test: {
+          name: 'integration',
+          environment: 'node',
+          include: ['test/integration/**/*.test.ts'],
+          testTimeout: 30000,
         },
       },
       {

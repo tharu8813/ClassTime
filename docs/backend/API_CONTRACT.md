@@ -1,7 +1,7 @@
 # ClassTime 2.0 API 계약
 
 > 상태: **설계 확정** (2026-12-08) · 기계 판독 계약: [openapi.yaml](openapi.yaml) · 결정 근거 [ADR-0003](adr/0003-api-contract-first.md)
-> **구현(Phase 1, `workers/api`, 배포 전):** GET `/v1/health`, `/v1/version`, `/v1/client-compat`, `/v1/me`. 나머지는 모두 `planned`. 경로를 구현하면 `openapi.yaml`의 `x-status`를 `implemented`로 바꾸고 이 문서 표의 상태 열도 바꾼다.
+> **구현(`workers/api`, 배포 전):** Phase 1 — GET `/v1/health`, `/v1/version`, `/v1/client-compat`, `/v1/me`. Phase 3 — PATCH `/v1/me/profile`, GET `/v1/me/entitlements`, GET `/v1/me/sessions`, POST `/v1/me/sessions:revoke-all`, POST `/v1/me/roles:request-teacher`(비활성 플래그), GET `/v1/catalog/plans`·`features`·`addons`, POST `/v1/billing/trial:claim`. 나머지는 모두 `planned`. 경로를 구현하면 `openapi.yaml`의 `x-status`를 `implemented`로 바꾸고 이 문서 표의 상태 열도 바꾼다.
 > 표·함수 이름은 원격 DB(마이그레이션 `20261207163617`)에서 확인한 것만 쓴다. `api.*` 함수는 계획([DATABASE_ACCESS.md](DATABASE_ACCESS.md) 6장).
 
 ## 1. 공통 규격
@@ -120,7 +120,7 @@ DB 가드 예외 → 오류 코드 매핑은 `workers/api/src/errors.ts`에 표�
 
 ## 2. API 목록
 
-열 설명 — **역할**: `public`(비로그인), `user`(로그인 아무나), `student`, `teacher`, `org-admin`(기관 owner/admin), `admin`(서비스 관리자). **DB**: 등급([DATABASE_ACCESS.md](DATABASE_ACCESS.md) 2장) + 표·함수. **클라이언트**: S=Student, E=Editor, W=웹 계정 페이지, A=관리자 웹, C=Cron. **P**: 구현 Phase([로드맵](../roadmaps/CLASSTIME_2_DEVELOPMENT.md)). Phase 1 경로 4개(2.1 표 3개, 2.2 표 `/v1/me`)만 `implemented`, 나머지는 `planned`.
+열 설명 — **역할**: `public`(비로그인), `user`(로그인 아무나), `student`, `teacher`, `org-admin`(기관 owner/admin), `admin`(서비스 관리자). **DB**: 등급([DATABASE_ACCESS.md](DATABASE_ACCESS.md) 2장) + 표·함수. **클라이언트**: S=Student, E=Editor, W=웹 계정 페이지, A=관리자 웹, C=Cron. **P**: 구현 Phase([로드맵](../roadmaps/CLASSTIME_2_DEVELOPMENT.md)). Phase 1 경로 4개와 Phase 3 경로 9개가 `implemented`(머리말 목록), 나머지는 `planned`.
 요청·응답 스키마 이름은 `openapi.yaml`의 `components.schemas`.
 
 ### 2.1 시스템 공통
@@ -137,11 +137,11 @@ DB 가드 예외 → 오류 코드 매핑은 `workers/api/src/errors.ts`에 표�
 | 메서드·경로 | 목적 | 역할 | DB | 요청 → 응답 | 주요 오류 | 클라이언트 | P | 선행 |
 |---|---|---|---|---|---|---|---|---|
 | GET `/v1/me` | 내 프로필·역할 | user | U `profiles`, `user_roles` | → `Me` | 401 | S, E, W | 1 | Auth 설정 확인 |
-| PATCH `/v1/me/profile` | 표시 이름·로캘·아바타 변경 | user | U(열 권한) 또는 S `profiles` | `ProfilePatch` → `Me` | 400, 412 | S, E, W | 3 | 1 |
-| GET `/v1/me/entitlements` | 요금제·기능·한도 요약 | user | S `billing_entitlements`, `plan_features`, `organization_members` | → `Entitlements` | 401 | S, E | 3 | 1 |
-| GET `/v1/me/sessions` | 로그인된 기기 목록 | user | R `api.list_my_sessions`(계획 M-09) | → `SessionList` | 401 | E, W | 3 | M-09 |
-| POST `/v1/me/sessions:revoke-all` | 모든 기기 로그아웃 | user | A Auth Admin(또는 Auth `logout?scope=global`) | → 204 | 401 | S, E, W | 3 | 1 |
-| POST `/v1/me/roles:request-teacher` | 교사 역할 신청 | student | S `user_roles`, `audit_logs` | `TeacherRoleRequest` → `Me` | 409, 403 | E, W | 3 | 승인 방식 결정 |
+| PATCH `/v1/me/profile` | 표시 이름·로캘·아바타 변경 | user | U(열 권한, M-02 유지) `profiles` | `ProfilePatch` + `If-Match` → `Me` | 400, 404, 409 `revision_conflict`, 412 | S, E, W | 3 | 1 |
+| GET `/v1/me/entitlements` | 요금제·기능·한도 요약 | user | S `billing_entitlements`, `licenses`, `organization_members`, `organizations` + P `plans`·`plan_features` | → `Entitlements` | 401, 503 | S, E | 3 | 1 |
+| GET `/v1/me/sessions` | 로그인된 기기 목록 | user | R `api.list_my_sessions`(M-09, 원격 미적용) | → `SessionList` | 401, 503 | E, W | 3 | M-09 |
+| POST `/v1/me/sessions:revoke-all` | 모든 기기 로그아웃 | user | U Auth `logout?scope=global`(사용자 토큰) | → 204 | 401 | S, E, W | 3 | 1 |
+| POST `/v1/me/roles:request-teacher` | 교사 역할 신청 | student | 없음(정책 미정, 비활성) | → 403 `teacher_role_request_disabled` | 403 | E, W | 3 | 승인 방식 결정 |
 | POST `/v1/me/deletion-request` | 탈퇴 요청 | user | S `privacy_requests` | `PrivacyRequestCreate` → `PrivacyRequest` | 409 | W | 9 | 보존 정책 결정 |
 | GET `/v1/me/privacy-requests` | 내 개인정보 요청 상태 | user | S `privacy_requests` | → 목록 | – | W | 9 | – |
 
@@ -152,7 +152,7 @@ DB 가드 예외 → 오류 코드 매핑은 `workers/api/src/errors.ts`에 표�
 | GET `/v1/catalog/features` | 기능 카탈로그 | public | P `features` | `FeatureList` | – | E, W | 3 | 1 |
 | GET `/v1/catalog/addons` | 추가 상품 | public | P `addons` | `AddonList` | – | W | 3 | 1 |
 | GET `/v1/billing/accounts/me` | 내 개인 결제 계정·구독 | teacher | S `billing_accounts`, `subscriptions`, `subscription_addons`, `billing_entitlements` | `BillingAccount` | 404 | E, W | 8 | 3 |
-| POST `/v1/billing/trial:claim` | Pro 체험 시작(1회) | teacher | R `public.claim_pro_trial` | → `Subscription` | 409 `state_conflict` | E, W | 3 | 3 |
+| POST `/v1/billing/trial:claim` | Pro 체험 시작(1회) | teacher | R `public.claim_pro_trial` + S `subscriptions` (필수 `Idempotency-Key`) | → `Subscription` | 403 `role_required`, 409 `state_conflict`·`idempotency_conflict` | E, W | 3 | 3 |
 | POST `/v1/billing/checkout` | 결제 시작(청구서·결제 의도) | teacher, org-admin | R `billing_invoices`, `payments` + 결제 어댑터 | `CheckoutRequest` → `CheckoutSession` | 403 `payment_disabled`(플래그), 409 | W | 8 | 결제사 결정 |
 | POST `/v1/billing/subscriptions/{id}:cancel` | 기간 말 해지 | 소유자 | S `subscriptions.cancel_at_period_end` | → `Subscription` | 409 | W | 8 | 8 |
 | GET `/v1/billing/invoices` | 청구서 목록 | 소유자 | S `billing_payment_summary` | → 목록 | – | W | 8 | 8 |
@@ -272,7 +272,7 @@ DB 가드 예외 → 오류 코드 매핑은 `workers/api/src/errors.ts`에 표�
 |---|---|---|
 | 알림 수신 설정 | 표 없음 | Phase 7에서 마이그레이션 제안 |
 | 입장 코드 실패 누적 잠금 | 실패 기록 표 없음 | Rate Limiting 바인딩으로 시작, 부족하면 표 추가 제안 |
-| 기기별 세션 개별 폐기 | Auth Admin API 지원 범위 미확인 | Phase 3에서 확인 |
+| 기기별 세션 개별 폐기 | Supabase Auth에 세션 ID 단위 폐기 API 없음(Phase 3 확인) | `sessions:revoke-all`만 제공 |
 | 서버 채점(`grading_runs.source='trusted_server'`) | DB는 허용하지만 구현 계획 없음 | 교사 로컬 채점만 |
 | `billing_invoices.kind='addon_change'` | DB 트리거가 정책 미정으로 막음 | 결제 Phase에서 정책 결정 후 |
 | 원자적 다중 표 작업 | `api.*` 함수 없음 | M-03~M-10 |

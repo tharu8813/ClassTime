@@ -202,8 +202,22 @@ function checkMigrationsOffline() {
     }
   }
   const known = new Set(manifest.remote_migrations.map(m => path.basename(m.path)));
+  // Reviewed repo-only migrations awaiting a user-approved remote apply: pinned by bytes/MD5 like the
+  // originals so they cannot change silently after review. Unlisted new files still warn below.
+  const pending = manifest.pending_migrations || [];
+  for (const m of pending) {
+    const p = path.join(ROOT, m.path);
+    if (known.has(path.basename(m.path))) { fail('migrations', `${path.basename(m.path)} is listed as both applied and pending`); continue; }
+    if (!exists(p)) { fail('migrations', `missing pending ${m.path}`); continue; }
+    const bytes = fs.readFileSync(p);
+    if (bytes.length !== m.bytes || crypto.createHash('md5').update(bytes).digest('hex') !== m.md5) {
+      fail('migrations', `${path.basename(m.path)} differs from its reviewed pending record (add a new migration instead)`);
+    }
+  }
+  if (pending.length) info('migrations', `${pending.length} reviewed migrations not yet applied remotely: ${pending.map(m => m.version).join(', ')} (apply only with user approval + classtime-deployment)`);
+  const pendingNames = new Set(pending.map(m => path.basename(m.path)));
   const baseline = manifest.reconstructed_baseline && path.basename(manifest.reconstructed_baseline);
-  const extra = files.filter(f => !known.has(f) && f !== baseline);
+  const extra = files.filter(f => !known.has(f) && !pendingNames.has(f) && f !== baseline);
   if (!bad) ok('migrations', `${manifest.remote_migrations.length} archived originals match manifest bytes/MD5`);
   if (baseline) {
     if (files.includes(baseline)) info('migrations', `${baseline.slice(0, 14)} is the reconstructed auth baseline: not in the remote history by design, never push it to the existing project`);

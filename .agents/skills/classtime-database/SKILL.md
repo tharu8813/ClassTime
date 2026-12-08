@@ -32,6 +32,7 @@ metadata:
 - 구조·관계·보안·함수·마이그레이션 문서: `docs/backend/DATABASE_SCHEMA.md`, `docs/backend/DATABASE_RELATIONSHIPS.md`, `docs/backend/DATABASE_SECURITY.md`, `docs/backend/DATABASE_FUNCTIONS.md`, `docs/backend/DATABASE_MIGRATIONS.md`
 - 접근 모델: `anon`/`authenticated`는 카탈로그와 자기 `public.profiles`·`public.user_roles` 읽기만. 업무 표 쓰기는 `service_role`(신뢰된 백엔드)만. 업무 API는 아직 없다(`classtime-backend`).
 - **다른 세션이 스키마를 만드는 중이다.** 쓰기 전에 [references/supabase-verification.md](references/supabase-verification.md)로 재검증한다.
+- **[저장소만] Phase 3 마이그레이션 4개(원격 미적용, 2026-12-08):** `20261208120000_classtime_view_privilege_cleanup`(M-01 뷰 TRUNCATE·MAINTAIN 회수), `…120100_classtime_api_schema_foundation`(M-03 `api` 스키마, `service_role`만), `…120200_classtime_list_my_sessions`(M-09), `…120300_classtime_composite_fk_indexes`(M-11, 인덱스 301→307). M-02는 `profiles` 열 UPDATE 유지 결정. 회귀 `supabase/tests/account_access_regression.sql`. 원격 사실(`supabase-snapshot.json`)은 적용 전까지 34개 그대로다. `docs/backend/DATABASE_MIGRATIONS.md` 5장
 
 ## 관련 시스템
 

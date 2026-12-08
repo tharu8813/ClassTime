@@ -8,7 +8,7 @@ import type { AppEnv } from '../context.ts';
 export interface RequireAuthOptions {
   /**
    * Also require `public.verify_live_session` (writes, personal data and grades, admin APIs —
-   * AUTH_ARCHITECTURE.md 5.3). Connected in Phase 3; until then such routes answer 503.
+   * AUTH_ARCHITECTURE.md 5.3). Uses the server key (Phase 3); without it such routes answer 503.
    */
   liveSession?: boolean;
 }
@@ -46,6 +46,8 @@ export const requireAuth = (options: RequireAuthOptions = {}) =>
         actorId: claims.sub,
         sessionId: claims.sessionId,
         requestId: c.get('requestId'),
+        env: c.env,
+        deps,
       });
       if (!live) throw new ApiError('session_revoked');
     }

@@ -1,4 +1,4 @@
-# Workers API 연동 가이드 (설계, 미구현)
+# Workers API 연동 가이드 (설계, Phase 3 일부 구현)
 
 > **STEP 10(2026-12-08)에서 HTTP 계약이 확정되어 이 문서의 역할은 아래 문서로 옮겨졌다.** 이 파일은 DB 영역 ↔ API 영역 대응표만 남긴다.
 > - 공통 규격·API 목록: [docs/backend/API_CONTRACT.md](../backend/API_CONTRACT.md), [openapi.yaml](../backend/openapi.yaml)
@@ -10,8 +10,8 @@
 
 | DB 기준 | API 영역(API_CONTRACT 절) | 주요 검증 |
 |---|---|---|
-| profiles, user_roles, verify_live_session | 2.2 사용자·인증 | JWT, 자기 자신, 관리자 역할 |
-| billing_entitlements, claim_pro_trial | 2.3 구독 | 교사, 유효 구독, quota |
+| profiles, user_roles, verify_live_session, api.list_my_sessions | 2.2 사용자·인증 (Phase 3 구현·미배포) | JWT, 자기 자신, 세션 생존 |
+| billing_entitlements, claim_pro_trial, 카탈로그 표 | 2.3 구독 (권한·카탈로그·체험은 Phase 3 구현·미배포) | 교사, 유효 구독, quota |
 | organizations, organization_members, licenses | 2.4 교육기관 | 기관별 관리자, 교사 좌석, 보관 상태 |
 | workspaces, lessons, problems | 2.5 워크스페이스 | 편집 권한, draft_revision 충돌 |
 | publication_snapshots, publications, join_codes | 2.5 게시 | 스냅샷 seal, 버전 일치, 발급자 |

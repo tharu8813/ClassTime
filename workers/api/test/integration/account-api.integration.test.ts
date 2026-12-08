@@ -1,0 +1,209 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+import { z } from 'zod';
+import {
+  Addon,
+  DeviceSession,
+  Entitlements,
+  ErrorResponse,
+  Feature,
+  Me,
+  Plan,
+  Subscription,
+  dataEnvelope,
+} from '../../../../packages/api-contract/src/index.ts';
+import { createApp } from '../../src/app.ts';
+import { ApiError } from '../../src/errors.ts';
+
+/**
+ * Worker ↔ real Postgres/PostgREST/Auth integration (docs/backend/TEST_STRATEGY.md 1, Phase 3).
+ * Runs only in CI against a DISPOSABLE local Supabase stack (.github/workflows/worker-db-integration.yml), never
+ * against the remote dev project. Without CLASSTIME_INTEGRATION=1 the suite is skipped.
+ *
+ * Token signature checks are covered by the unit tests (JWKS path). Here the local Auth server validates the token
+ * (`GET /auth/v1/user`) because a local CLI stack may sign with a key type the Worker does not accept.
+ * Users are synthetic (`*@example.test`), created through the local Auth admin API.
+ */
+
+const enabled = process.env['CLASSTIME_INTEGRATION'] === '1';
+const SUPABASE_URL = process.env['SUPABASE_URL'] ?? '';
+const PUBLISHABLE = process.env['SUPABASE_PUBLISHABLE_KEY'] ?? '';
+const SECRET = process.env['SUPABASE_SECRET_KEY'] ?? '';
+
+const bindings = {
+  SUPABASE_URL,
+  SUPABASE_PUBLISHABLE_KEY: PUBLISHABLE,
+  SUPABASE_SECRET_KEY: SECRET,
+  API_VERSION: '1.0',
+  BUILD_COMMIT: 'integration',
+  MIN_CLIENT_VERSION: '2.0.0',
+  RECOMMENDED_CLIENT_VERSION: '2.0.1',
+  MAINTENANCE_MODE: 'false',
+} as unknown as Env;
+
+function serverHeaders(): Record<string, string> {
+  return SECRET.startsWith('eyJ') ? { apikey: SECRET, Authorization: `Bearer ${SECRET}` } : { apikey: SECRET };
+}
+
+function claimsOf(token: string): { sub: string; session_id: string; exp: number } {
+  const payload = token.split('.')[1] ?? '';
+  return JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+}
+
+// Stand-in for the production JWKS check (the local stack may still sign HS256). A signature stays
+// valid until `exp` even after logout, so a token is checked against Auth once and then trusted, exactly
+// like a cached JWKS verification. Revocation must therefore come from the Worker's live-session check.
+const signatureVerified = new Set<string>();
+
+const app = createApp({
+  rateLimit: async () => true,
+  async verifyAccessToken(token) {
+    if (!signatureVerified.has(token)) {
+      const res = await fetch(`${SUPABASE_URL}/auth/v1/user`, { headers: { apikey: PUBLISHABLE, Authorization: `Bearer ${token}` } });
+      await res.body?.cancel();
+      if (!res.ok) throw new ApiError('unauthorized');
+      signatureVerified.add(token);
+    }
+    const claims = claimsOf(token);
+    return { sub: claims.sub, sessionId: claims.session_id, exp: claims.exp };
+  },
+});
+
+const request = (path: string, init: RequestInit = {}) => app.request(path, init, bindings);
+
+interface TestUser {
+  id: string;
+  token: string;
+}
+
+async function createUser(label: string): Promise<TestUser> {
+  const email = `ct-it-${label}-${crypto.randomUUID()}@example.test`;
+  const password = `It-${crypto.randomUUID()}`;
+  const created = await fetch(`${SUPABASE_URL}/auth/v1/admin/users`, {
+    method: 'POST',
+    headers: { ...serverHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password, email_confirm: true }),
+  });
+  expect(created.status, 'admin create user').toBeLessThan(300);
+  return signIn(email, password);
+}
+
+async function signIn(email: string, password: string): Promise<TestUser> {
+  const res = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=password`, {
+    method: 'POST',
+    headers: { apikey: PUBLISHABLE, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  });
+  expect(res.status, 'password sign-in').toBe(200);
+  const body = (await res.json()) as { access_token: string; user: { id: string } };
+  return { id: body.user.id, token: body.access_token };
+}
+
+async function grantTeacher(userId: string): Promise<void> {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/user_roles`, {
+    method: 'POST',
+    headers: { ...serverHeaders(), 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+    body: JSON.stringify({ user_id: userId, role: 'teacher' }),
+  });
+  expect(res.status, 'grant teacher').toBe(201);
+}
+
+const auth = (user: TestUser, extra: Record<string, string> = {}) => ({ Authorization: `Bearer ${user.token}`, ...extra });
+
+function jsonInit(method: string, body: unknown, headers: Record<string, string>): RequestInit {
+  const text = JSON.stringify(body);
+  return { method, body: text, headers: { ...headers, 'Content-Type': 'application/json', 'Content-Length': String(Buffer.byteLength(text)) } };
+}
+
+describe.skipIf(!enabled)('Worker ↔ disposable Supabase (Phase 3)', () => {
+  let alice: TestUser;
+  let bob: TestUser;
+
+  beforeAll(async () => {
+    expect(SUPABASE_URL).toMatch(/^http:\/\/(127\.0\.0\.1|localhost):\d+$/); // never a remote project
+    alice = await createUser('alice');
+    bob = await createUser('bob');
+  });
+
+  it('GET /v1/me reads the caller’s own profile through RLS', async () => {
+    const res = await request('/v1/me', { headers: auth(alice) });
+    expect(res.status).toBe(200);
+    const me = dataEnvelope(Me).parse(await res.json()).data;
+    expect(me).toMatchObject({ id: alice.id, roles: ['student'] });
+  });
+
+  it('PATCH /v1/me/profile changes only the caller’s row', async () => {
+    const before = dataEnvelope(Me).parse(await (await request('/v1/me', { headers: auth(bob) })).json()).data;
+    const current = dataEnvelope(Me).parse(await (await request('/v1/me', { headers: auth(alice) })).json()).data;
+    const res = await request('/v1/me/profile', jsonInit('PATCH', { displayName: 'Integration A', locale: 'en-US' }, auth(alice, { 'If-Match': `"${current.revision}"` })));
+    expect(res.status).toBe(200);
+    expect(dataEnvelope(Me).parse(await res.json()).data).toMatchObject({ id: alice.id, displayName: 'Integration A', locale: 'en-US' });
+    const after = dataEnvelope(Me).parse(await (await request('/v1/me', { headers: auth(bob) })).json()).data;
+    expect(after).toEqual(before);
+
+    const stale = await request('/v1/me/profile', jsonInit('PATCH', { locale: 'ko-KR' }, auth(alice, { 'If-Match': `"${current.revision}"` })));
+    expect(stale.status).toBe(409);
+    const injected = await request('/v1/me/profile', jsonInit('PATCH', { id: bob.id }, auth(alice, { 'If-Match': '"0"' })));
+    expect(injected.status).toBe(400);
+  });
+
+  it('entitlements, trial claim and DB guard mapping', async () => {
+    const free = dataEnvelope(Entitlements).parse(await (await request('/v1/me/entitlements', { headers: auth(alice) })).json()).data;
+    expect(free).toMatchObject({ planCode: 'free', accessState: 'free', billingAccountId: null });
+    expect(free.features.length).toBeGreaterThan(0);
+
+    const student = await request('/v1/billing/trial:claim', { method: 'POST', headers: auth(alice, { 'Idempotency-Key': crypto.randomUUID() }) });
+    expect(student.status).toBe(403);
+    expect(ErrorResponse.parse(await student.json()).error.code).toBe('role_required');
+
+    await grantTeacher(alice.id);
+    const claimed = await request('/v1/billing/trial:claim', { method: 'POST', headers: auth(alice, { 'Idempotency-Key': crypto.randomUUID() }) });
+    expect(claimed.status).toBe(200);
+    expect(dataEnvelope(Subscription).parse(await claimed.json()).data).toMatchObject({ planCode: 'pro', source: 'trial', status: 'active' });
+
+    const again = await request('/v1/billing/trial:claim', { method: 'POST', headers: auth(alice, { 'Idempotency-Key': crypto.randomUUID() }) });
+    expect(again.status).toBe(409);
+    expect(ErrorResponse.parse(await again.json()).error.details).toEqual([{ issue: 'trial_already_claimed' }]);
+
+    const pro = dataEnvelope(Entitlements).parse(await (await request('/v1/me/entitlements', { headers: auth(alice) })).json()).data;
+    expect(pro).toMatchObject({ planCode: 'pro', accessState: 'active' });
+    // Bob is unaffected by Alice's subscription.
+    const bobs = dataEnvelope(Entitlements).parse(await (await request('/v1/me/entitlements', { headers: auth(bob) })).json()).data;
+    expect(bobs.planCode).toBe('free');
+  });
+
+  it('lists only the caller’s sessions and revoke-all ends them', async () => {
+    const res = await request('/v1/me/sessions', { headers: auth(bob) });
+    expect(res.status).toBe(200);
+    const sessions = z.object({ data: z.array(DeviceSession) }).parse(await res.json()).data;
+    expect(sessions.filter((s) => s.current)).toHaveLength(1);
+    expect(sessions.map((s) => s.id)).toContain(claimsOf(bob.token).session_id);
+    expect(sessions.map((s) => s.id)).not.toContain(claimsOf(alice.token).session_id);
+
+    expect((await request('/v1/me/sessions:revoke-all', { method: 'POST', headers: auth(bob) })).status).toBe(204);
+    const afterwards = await request('/v1/me/sessions', { headers: auth(bob) });
+    expect(afterwards.status).toBe(401);
+    expect(ErrorResponse.parse(await afterwards.json()).error.code).toBe('session_revoked');
+    // Alice is still signed in.
+    expect((await request('/v1/me/sessions', { headers: auth(alice) })).status).toBe(200);
+  });
+
+  it('serves the catalog with the publishable key', async () => {
+    const plans = z.object({ data: z.array(Plan) }).parse(await (await request('/v1/catalog/plans')).json()).data;
+    expect(plans.map((p) => p.code).sort()).toEqual(['education', 'free', 'pro']);
+    const features = z.object({ data: z.array(Feature) }).parse(await (await request('/v1/catalog/features')).json()).data;
+    expect(features.length).toBe(101);
+    const addons = z.object({ data: z.array(Addon) }).parse(await (await request('/v1/catalog/addons')).json()).data;
+    expect(addons.length).toBeGreaterThan(0);
+  });
+
+  it('reads the maintenance flag from the DB', async () => {
+    const res = await request('/v1/client-compat');
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { data: { maintenance: boolean } }).data.maintenance).toBe(false);
+  });
+
+  it('keeps the teacher role request disabled', async () => {
+    const res = await request('/v1/me/roles:request-teacher', { method: 'POST', headers: auth(alice) });
+    expect(res.status).toBe(403);
+  });
+});

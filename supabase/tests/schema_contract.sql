@@ -12,9 +12,12 @@ begin
  if (select count(*) from pg_constraint where connamespace='public'::regnamespace)<>654 then raise exception 'Constraint count mismatch'; end if;
  if (select count(*) from pg_constraint where connamespace='public'::regnamespace and contype='f')<>150 then raise exception 'FK count mismatch'; end if;
  if exists(select 1 from pg_constraint where connamespace='public'::regnamespace and not convalidated) then raise exception 'Unvalidated constraint'; end if;
- if (select count(*) from pg_index where indrelid in(select oid from pg_class where relnamespace='public'::regnamespace))<>301 then raise exception 'Index count mismatch'; end if;
+ if (select count(*) from pg_index where indrelid in(select oid from pg_class where relnamespace='public'::regnamespace))<>307 then raise exception 'Index count mismatch'; end if;
  if exists(select 1 from pg_index where not indisvalid and indrelid in(select oid from pg_class where relnamespace='public'::regnamespace)) then raise exception 'Invalid index'; end if;
  if (select count(*) from pg_proc where pronamespace in ('public'::regnamespace,'private'::regnamespace))<>85 then raise exception 'Function count mismatch'; end if;
+ -- Phase 3 (M-03, M-09): schema api with one service_role-only function; M-11 added 6 indexes (301 -> 307).
+ if (select count(*) from pg_proc where pronamespace='api'::regnamespace)<>1 then raise exception 'api function count mismatch'; end if;
+ if exists(select 1 from pg_proc where pronamespace='api'::regnamespace and (has_function_privilege('anon',oid,'EXECUTE') or has_function_privilege('authenticated',oid,'EXECUTE'))) then raise exception 'api function grant'; end if;
  if exists(select 1 from pg_proc where pronamespace='public'::regnamespace and (has_function_privilege('anon',oid,'EXECUTE') or has_function_privilege('authenticated',oid,'EXECUTE'))) then raise exception 'Public function grant'; end if;
  if (select count(*) from pg_trigger where not tgisinternal and tgrelid in(select oid from pg_class where relnamespace='public'::regnamespace))<>110 then raise exception 'Trigger count mismatch'; end if;
  if exists(select 1 from pg_trigger where not tgisinternal and tgenabled='D' and tgrelid in(select oid from pg_class where relnamespace='public'::regnamespace)) then raise exception 'Disabled trigger'; end if;
