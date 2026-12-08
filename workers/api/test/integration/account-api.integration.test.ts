@@ -49,12 +49,20 @@ function claimsOf(token: string): { sub: string; session_id: string; exp: number
   return JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
 }
 
+// Stand-in for the production JWKS check (the local stack may still sign HS256). A signature stays
+// valid until `exp` even after logout, so a token is checked against Auth once and then trusted, exactly
+// like a cached JWKS verification. Revocation must therefore come from the Worker's live-session check.
+const signatureVerified = new Set<string>();
+
 const app = createApp({
   rateLimit: async () => true,
   async verifyAccessToken(token) {
-    const res = await fetch(`${SUPABASE_URL}/auth/v1/user`, { headers: { apikey: PUBLISHABLE, Authorization: `Bearer ${token}` } });
-    await res.body?.cancel();
-    if (!res.ok) throw new ApiError('unauthorized');
+    if (!signatureVerified.has(token)) {
+      const res = await fetch(`${SUPABASE_URL}/auth/v1/user`, { headers: { apikey: PUBLISHABLE, Authorization: `Bearer ${token}` } });
+      await res.body?.cancel();
+      if (!res.ok) throw new ApiError('unauthorized');
+      signatureVerified.add(token);
+    }
     const claims = claimsOf(token);
     return { sub: claims.sub, sessionId: claims.session_id, exp: claims.exp };
   },

@@ -140,9 +140,11 @@ Phase 3(이슈 #99, 2026-12-08)에서 추가했다. **원격에는 적용하지 
 | 37 | 20261208120200 | classtime_list_my_sessions | M-09 | `api.list_my_sessions(p_actor_id)` — 살아 있는 본인 세션의 id·생성 시각·user agent(512자), 최대 100개, `service_role` 전용 |
 | 38 | 20261208120300 | classtime_composite_fk_indexes | M-11 | 복합 FK 인덱스 6개(인덱스 301→307) |
 
+네 파일은 `supabase/migration-manifest.json`의 `pending_migrations`에 바이트·MD5로 기록되어 있어 검토 후 바뀌면 `backend-env.cjs` 검사가 실패한다.
+
 M-02(`profiles` 열 UPDATE)는 **유지**로 결정해 마이그레이션이 없다. 회귀: `supabase/tests/account_access_regression.sql`, `schema_contract.sql`.
 
 원격 적용(사용자 승인 후 별도 작업):
 1. 위 4개를 버전 순서대로 적용(`supabase db push` 또는 리뷰된 `apply_migration`). 기존 34개·복원 baseline은 건드리지 않는다.
 2. 대시보드 API 설정의 노출 스키마에 `api`를 추가한다(없으면 `GET /v1/me/sessions`가 503).
-3. 3.2의 `remote` 재검증으로 지문을 갱신하고 이 절을 2장 표로 옮긴다.
+3. 3.2의 `remote` 재검증으로 지문을 갱신하고, manifest 항목을 `pending_migrations`에서 `remote_migrations`로 옮기며, 이 절을 2장 표로 옮긴다.

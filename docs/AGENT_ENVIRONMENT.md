@@ -351,6 +351,7 @@ npm.cmd run backend:status
 마이그레이션 원격 비교(`backend:migrations`, `backend:status`)는 `supabase migration list --remote --output-format json`을 읽어 세 집합을 따로 확인합니다.
 
 - 원격 이력 = `supabase/migration-manifest.json`의 `remote_migrations`(34개) = 그 파일들. 하나라도 어긋나면 실패입니다.
+- 오프라인 검사(`node scripts/backend-env.cjs migrations`)는 `pending_migrations`(검토 완료, 원격 미적용 — Phase 3의 4개)도 바이트·MD5로 고정해 확인하고 정보로만 보고합니다. 어느 목록에도 없는 새 파일은 경고입니다. 원격에 적용하면 해당 항목을 `remote_migrations`로 옮깁니다.
 - 복원 baseline `20261207144638`은 로컬에만 있어야 합니다. 원격 이력에 나타나면 실패입니다.
 - 행을 하나도 읽지 못했거나 원격 버전이 0개면 실패입니다(비교 없이 통과하지 않음). STEP 8 이전에는 CLI 2.x 이상이 표의 버전을 백틱으로 감싸 출력해 0행을 읽고도 `0 shared`로 통과했습니다.
 - 성공 예: `remote history matches the archive: 34 remote = 34 manifest originals = 34 local files (last 20261207163617); reconstructed baseline 20261207144638 is local-only by design`
