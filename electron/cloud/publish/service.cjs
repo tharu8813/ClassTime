@@ -1,0 +1,345 @@
+'use strict';
+// Orchestration service for ClassTime Editor online publication, join codes, and enrollment management.
+const { CloudError } = require('../errors.cjs');
+const { createPublishClient } = require('./client.cjs');
+const { validateWorkspaceFile } = require('./validate.cjs');
+
+function extractIssue(error) {
+  const details = error?.details;
+  if (Array.isArray(details)) {
+    const first = details.find(item => item && typeof item.issue === 'string' && item.issue);
+    return first ? first.issue : null;
+  }
+  if (details && typeof details === 'object' && typeof details.issue === 'string' && details.issue) {
+    return details.issue;
+  }
+  return null;
+}
+
+function createCloudPublishService({
+  api,
+  auth,
+  syncEngine = null,
+  workspaceApi = null,
+  onEvent = () => {},
+  log = () => {}
+} = {}) {
+  const client = api ? createPublishClient({ api }) : null;
+  const etagCache = new Map(); // cloudWorkspaceId -> etag
+
+  function requireClient() {
+    if (!client) throw new CloudError('not_configured');
+    const accountId = auth?.getAccountId?.();
+    if (!accountId) throw new CloudError('unauthorized');
+    return client;
+  }
+
+  function emit(type, payload = {}) {
+    try {
+      onEvent({ type, at: new Date().toISOString(), ...payload });
+    } catch {
+      /* event listeners must never break service calls */
+    }
+  }
+
+  function emitError(cloudWorkspaceId, error) {
+    const issue = extractIssue(error);
+    emit('publish_error', {
+      cloudWorkspaceId: cloudWorkspaceId || null,
+      code: error?.code || 'internal',
+      ...(issue ? { issue } : {})
+    });
+  }
+
+  function openFilename() {
+    try {
+      return workspaceApi?.hasOpenWorkspace?.() ? workspaceApi.getFilename() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function readSyncInfo(cloudWorkspaceId) {
+    const filename = openFilename();
+    if (!filename || !syncEngine?.getStatus) return null;
+    try {
+      const st = syncEngine.getStatus(filename);
+      if (st?.linked && st.cloudWorkspaceId === cloudWorkspaceId) return st;
+    } catch {
+      /* ignore local read errors when querying remote publication */
+    }
+    return null;
+  }
+
+  function enrichPublication(pub, cloudWorkspaceId) {
+    const syncInfo = readSyncInfo(cloudWorkspaceId);
+    const currentDraftRevision = Number.isFinite(Number(pub?.currentDraftRevision))
+      ? Number(pub.currentDraftRevision)
+      : (Number.isFinite(Number(syncInfo?.lastSyncedRevision)) ? Number(syncInfo.lastSyncedRevision) : null);
+    const publishedDraftRevision = Number.isFinite(Number(pub?.publishedDraftRevision))
+      ? Number(pub.publishedDraftRevision)
+      : null;
+
+    let hasUnpublishedChanges = false;
+    if (syncInfo?.hasLocalChanges) {
+      hasUnpublishedChanges = true;
+    } else if (
+      currentDraftRevision !== null &&
+      publishedDraftRevision !== null &&
+      currentDraftRevision > publishedDraftRevision
+    ) {
+      hasUnpublishedChanges = true;
+    } else if (currentDraftRevision !== null && publishedDraftRevision === null && pub?.snapshotId === null) {
+      hasUnpublishedChanges = true;
+    }
+
+    return {
+      ...pub,
+      workspaceId: pub?.workspaceId || cloudWorkspaceId,
+      currentDraftRevision,
+      publishedDraftRevision,
+      hasUnpublishedChanges
+    };
+  }
+
+  function cacheEtag(cloudWorkspaceId, etag) {
+    if (cloudWorkspaceId && etag) etagCache.set(cloudWorkspaceId, etag);
+  }
+
+  async function ensureEtag(cloudWorkspaceId) {
+    const cached = etagCache.get(cloudWorkspaceId);
+    if (cached) return cached;
+    const res = await requireClient().getPublication({ workspaceId: cloudWorkspaceId });
+    cacheEtag(cloudWorkspaceId, res.etag);
+    return res.etag || null;
+  }
+
+  async function getStatus({ cloudWorkspaceId } = {}) {
+    const c = requireClient();
+    try {
+      const res = await c.getPublication({ workspaceId: cloudWorkspaceId });
+      cacheEtag(cloudWorkspaceId, res.etag);
+      return { publication: enrichPublication(res.publication, cloudWorkspaceId) };
+    } catch (error) {
+      emitError(cloudWorkspaceId, error);
+      throw error;
+    }
+  }
+
+  async function validate({ cloudWorkspaceId } = {}) {
+    const filename = openFilename();
+    if (!filename) {
+      return {
+        valid: false,
+        issues: [{ level: 'error', message: '먼저 워크스페이스를 열어 주세요.' }],
+        summary: { lessonsCount: 0, problemsCount: 0, hiddenTestsCount: 0 }
+      };
+    }
+    const result = validateWorkspaceFile(filename);
+    if (cloudWorkspaceId) {
+      const syncInfo = readSyncInfo(cloudWorkspaceId);
+      if (syncInfo?.hasConflict) {
+        result.issues.unshift({
+          level: 'error',
+          message: '클라우드 동기화 충돌을 먼저 해결해야 게시할 수 있습니다.'
+        });
+        result.valid = false;
+      }
+    }
+    return result;
+  }
+
+  async function publish({
+    cloudWorkspaceId,
+    createSnapshot = true,
+    snapshotId,
+    approvalRequired,
+    joinEnabled,
+    scheduledStartAt,
+    scheduledEndAt
+  } = {}) {
+    const c = requireClient();
+    try {
+      const filename = openFilename();
+      const syncInfo = readSyncInfo(cloudWorkspaceId);
+      if (filename && syncInfo?.hasLocalChanges && syncEngine?.syncWorkspace) {
+        log(`온라인 게시 전 로컬 변경 사항 동기화 시작: ${cloudWorkspaceId}`);
+        const syncRes = await syncEngine.syncWorkspace({ filename });
+        if (syncRes?.status === 'conflict') {
+          throw new CloudError('conflict_unresolved');
+        }
+      }
+
+      let targetSnapshotId = snapshotId || null;
+      let createdSnapshot = null;
+      if (!targetSnapshotId && createSnapshot !== false) {
+        let expectedDraftRevision = syncInfo?.lastSyncedRevision ?? null;
+        if (!Number.isFinite(Number(expectedDraftRevision))) {
+          const pubDetail = await c.getPublication({ workspaceId: cloudWorkspaceId });
+          cacheEtag(cloudWorkspaceId, pubDetail.etag);
+          expectedDraftRevision = pubDetail.publication?.currentDraftRevision ?? null;
+        }
+        const snapRes = await c.createSnapshot({
+          workspaceId: cloudWorkspaceId,
+          ...(Number.isFinite(Number(expectedDraftRevision)) ? { ifMatch: String(expectedDraftRevision) } : {})
+        });
+        createdSnapshot = snapRes.snapshot;
+        targetSnapshotId = createdSnapshot?.id || null;
+        emit('snapshot_created', {
+          cloudWorkspaceId,
+          snapshotId: targetSnapshotId,
+          versionNumber: createdSnapshot?.versionNumber ?? null
+        });
+      }
+
+      const pubRes = await c.publishWorkspace({
+        workspaceId: cloudWorkspaceId,
+        snapshotId: targetSnapshotId || undefined,
+        approvalRequired,
+        joinEnabled,
+        scheduledStartAt,
+        scheduledEndAt
+      });
+      cacheEtag(cloudWorkspaceId, pubRes.etag);
+      const publication = enrichPublication(pubRes.publication, cloudWorkspaceId);
+      emit('published', {
+        cloudWorkspaceId,
+        snapshotId: publication.snapshotId,
+        status: publication.status,
+        isLive: publication.isLive
+      });
+      return {
+        publication,
+        ...(createdSnapshot ? { snapshot: createdSnapshot } : {})
+      };
+    } catch (error) {
+      emitError(cloudWorkspaceId, error);
+      throw error;
+    }
+  }
+
+  async function unpublish({ cloudWorkspaceId } = {}) {
+    const c = requireClient();
+    try {
+      const res = await c.unpublishWorkspace({ workspaceId: cloudWorkspaceId });
+      cacheEtag(cloudWorkspaceId, res.etag);
+      const publication = enrichPublication(res.publication, cloudWorkspaceId);
+      emit('unpublished', { cloudWorkspaceId, status: publication.status });
+      return { publication };
+    } catch (error) {
+      emitError(cloudWorkspaceId, error);
+      throw error;
+    }
+  }
+
+  async function updateSettings({
+    cloudWorkspaceId,
+    approvalRequired,
+    joinEnabled,
+    scheduledStartAt,
+    scheduledEndAt
+  } = {}) {
+    const c = requireClient();
+    try {
+      const ifMatch = await ensureEtag(cloudWorkspaceId);
+      const res = await c.patchPublication({
+        workspaceId: cloudWorkspaceId,
+        approvalRequired,
+        joinEnabled,
+        scheduledStartAt,
+        scheduledEndAt,
+        ifMatch
+      });
+      cacheEtag(cloudWorkspaceId, res.etag);
+      return { publication: enrichPublication(res.publication, cloudWorkspaceId) };
+    } catch (error) {
+      if (error instanceof CloudError && error.code === 'precondition_failed') {
+        etagCache.delete(cloudWorkspaceId);
+      }
+      emitError(cloudWorkspaceId, error);
+      throw error;
+    }
+  }
+
+  async function listSnapshots({ cloudWorkspaceId, cursor, limit } = {}) {
+    const c = requireClient();
+    return c.listSnapshots({ workspaceId: cloudWorkspaceId, cursor, limit });
+  }
+
+  async function issueJoinCode({ cloudWorkspaceId, expiresAt, revokeExisting } = {}) {
+    const c = requireClient();
+    try {
+      const res = await c.issueJoinCode({ workspaceId: cloudWorkspaceId, expiresAt, revokeExisting });
+      // Never emit the plain 6-digit code in events or logs.
+      emit('join_code_issued', {
+        cloudWorkspaceId,
+        joinCodeId: res.joinCode.id,
+        expiresAt: res.joinCode.expiresAt
+      });
+      return res;
+    } catch (error) {
+      emitError(cloudWorkspaceId, error);
+      throw error;
+    }
+  }
+
+  async function revokeJoinCode({ cloudWorkspaceId, joinCodeId } = {}) {
+    const c = requireClient();
+    try {
+      const res = await c.revokeJoinCode({ workspaceId: cloudWorkspaceId, joinCodeId });
+      emit('join_code_revoked', { cloudWorkspaceId, joinCodeId });
+      return res;
+    } catch (error) {
+      emitError(cloudWorkspaceId, error);
+      throw error;
+    }
+  }
+
+  async function listEnrollments({ cloudWorkspaceId, status, cursor, limit } = {}) {
+    const c = requireClient();
+    return c.listEnrollments({ workspaceId: cloudWorkspaceId, status, cursor, limit });
+  }
+
+  async function updateEnrollment({ cloudWorkspaceId, enrollmentId, status } = {}) {
+    const c = requireClient();
+    try {
+      const res = await c.updateEnrollment({ workspaceId: cloudWorkspaceId, enrollmentId, status });
+      emit('enrollment_updated', {
+        cloudWorkspaceId,
+        enrollmentId,
+        status: res.enrollment?.status || status
+      });
+      return res;
+    } catch (error) {
+      emitError(cloudWorkspaceId, error);
+      throw error;
+    }
+  }
+
+  async function setProblemVisibility({ cloudWorkspaceId, enrollmentId, problemId, visible } = {}) {
+    const c = requireClient();
+    return c.setProblemVisibility({ workspaceId: cloudWorkspaceId, enrollmentId, problemId, visible });
+  }
+
+  async function setProblemDeadline({ cloudWorkspaceId, problemId, dueAt } = {}) {
+    const c = requireClient();
+    return c.setProblemDeadline({ workspaceId: cloudWorkspaceId, problemId, dueAt });
+  }
+
+  return {
+    getStatus,
+    validate,
+    publish,
+    unpublish,
+    updateSettings,
+    listSnapshots,
+    issueJoinCode,
+    revokeJoinCode,
+    listEnrollments,
+    updateEnrollment,
+    setProblemVisibility,
+    setProblemDeadline
+  };
+}
+
+module.exports = { createCloudPublishService, extractIssue };
