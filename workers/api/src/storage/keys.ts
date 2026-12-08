@@ -68,12 +68,12 @@ export function buildStorageObjectKey(input: KeyInput): string {
     case 'publication_student': {
       const ws = reqUuid(input.workspaceId, 'workspaceId');
       const snap = reqUuid(input.snapshotId, 'snapshotId');
-      return `publications/${ws}/${snap}/student/${oid}`;
+      return `published/${ws}/${snap}/student/${oid}`;
     }
     case 'publication_private': {
       const ws = reqUuid(input.workspaceId, 'workspaceId');
       const snap = reqUuid(input.snapshotId, 'snapshotId');
-      return `publications/${ws}/${snap}/private/${oid}`;
+      return `published/${ws}/${snap}/private/${oid}`;
     }
     case 'student_draft': {
       const ws = reqUuid(input.workspaceId, 'workspaceId');

@@ -6,7 +6,9 @@ import { onError, onNotFound } from './middleware/errors.ts';
 import { requestContext } from './middleware/request-id.ts';
 import { billingTrialRoutes } from './routes/billing-trial.ts';
 import { catalogRoutes } from './routes/catalog.ts';
+import { enrollmentRoutes } from './routes/enrollments.ts';
 import { meRoutes } from './routes/me.ts';
+import { publicationRoutes } from './routes/publications.ts';
 import { storageRoutes } from './routes/storage.ts';
 import { systemRoutes } from './routes/system.ts';
 import { workspaceRoutes } from './routes/workspaces.ts';
@@ -33,6 +35,8 @@ export function createApp(overrides: Partial<AppDeps> = {}): Hono<AppEnv> {
   app.route('/', billingTrialRoutes); // Phase 3
   app.route('/', workspaceRoutes); // Phase 4A
   app.route('/', storageRoutes); // Phase 4A
+  app.route('/', publicationRoutes); // Phase 5A
+  app.route('/', enrollmentRoutes); // Phase 5A
 
   app.notFound(onNotFound);
   app.onError(onError);

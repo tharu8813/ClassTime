@@ -46,9 +46,9 @@ describe('storage/keys', () => {
     expect(buildStorageObjectKey({ purpose: 'organization_logo', organizationId: ORG, objectUuid: OID }))
       .toBe(`organizations/${ORG}/logo/${OID}`);
     expect(buildStorageObjectKey({ purpose: 'publication_student', workspaceId: WS, snapshotId: SNAP, objectUuid: OID }))
-      .toBe(`publications/${WS}/${SNAP}/student/${OID}`);
+      .toBe(`published/${WS}/${SNAP}/student/${OID}`);
     expect(buildStorageObjectKey({ purpose: 'publication_private', workspaceId: WS, snapshotId: SNAP, objectUuid: OID }))
-      .toBe(`publications/${WS}/${SNAP}/private/${OID}`);
+      .toBe(`published/${WS}/${SNAP}/private/${OID}`);
     expect(buildStorageObjectKey({ purpose: 'student_draft', workspaceId: WS, enrollmentId: EN, problemId: PR, objectUuid: OID }))
       .toBe(`student-progress/${WS}/${EN}/${PR}/${OID}`);
     expect(buildStorageObjectKey({ purpose: 'student_version', workspaceId: WS, enrollmentId: EN, problemId: PR, objectUuid: OID }))
