@@ -45,6 +45,8 @@ const allow = new Set([
   'cloud:workspace-version-create', 'cloud:workspace-backups', 'cloud:workspace-backup-create',
   'cloud:workspace-storage-usage', 'cloud:workspace-queue-state', 'cloud:workspace-queue-retry',
   'cloud:workspace-queue-flush', 'cloud:workspace-auto-sync',
+  'cloud:enrollment-join', 'cloud:enrollment-list', 'cloud:enrollment-withdraw',
+  'cloud:enrollment-open', 'cloud:enrollment-sync', 'cloud:enrollment-status',
   'ai:agent-sessions', 'ai:agent-open', 'ai:agent-usage', 'ai:agent-applied', 'ai:agent-review', 'ai:agent-steer'
 ]);
 contextBridge.exposeInMainWorld('classTime', Object.freeze({
@@ -106,6 +108,12 @@ contextBridge.exposeInMainWorld('classTime', Object.freeze({
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on('cloud:workspace-changed', listener);
     return () => ipcRenderer.removeListener('cloud:workspace-changed', listener);
+  },
+  onCloudEnrollmentEvent(callback) {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('cloud:enrollment-event', listener);
+    return () => ipcRenderer.removeListener('cloud:enrollment-event', listener);
   },
   onJavaDiagnostics(callback) {
     if (typeof callback !== 'function') return () => {};

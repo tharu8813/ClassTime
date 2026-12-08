@@ -46,7 +46,7 @@ function assertAppChannel(event, channel, pages) {
       !channel.startsWith('csharp:completion:') && !PREVIEW_READ.has(channel))
     throw new Error('학생 미리보기에서 사용할 수 없는 동작입니다.');
   if (page !== 'preview' && channel.startsWith('preview:')) throw new Error('미리보기 창에서만 사용할 수 있습니다.');
-  if (page !== 'student' && /^(student:|progress:|code:|result:)/.test(channel)) throw new Error('학생 프로그램에서만 사용할 수 있습니다.');
+  if (page !== 'student' && /^(student:|progress:|code:|result:|cloud:enrollment-)/.test(channel)) throw new Error('학생 프로그램에서만 사용할 수 있습니다.');
   return page;
 }
 function guardTeacherIpc(ipc, role, trusted, pages = null) {

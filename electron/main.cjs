@@ -86,6 +86,7 @@ let fileDialogs = dialog, settingsService = null, workspaceApi = null, gradebook
 let aiService = null; // electron/ai-ipc.cjs (optional AI help; docs/AI_ASSIST.md)
 let cloudServices = null; // electron/cloud (optional ClassTime account; docs/backend/AUTH_ARCHITECTURE.md)
 let cloudWorkspaceSync = null; // electron/cloud/sync (teacher cloud workspace storage & sync engine)
+let cloudEnrollment = null; // electron/cloud/enrollment (student online enrollment & lesson sync)
 let localAi = null; // core/ai/ollama.cjs (embedded local AI runtime and model store)
 let mainWindow = null, resetPending = null, resetClosing = false;
 const trustedTeacherContents = new WeakSet();
@@ -514,6 +515,7 @@ async function registerHandlers() {
     notify: payload => {
       cloudWorkspaceSync?.handleAccountChange?.(cloudServices.auth.getAccountId?.() || null);
       cloudWorkspaceSync?.handleConnectivityChange?.(payload?.status?.connectivity);
+      cloudEnrollment?.service?.handleAccountChange?.();
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('cloud:changed', payload);
     } });
   require('./cloud/ipc.cjs').registerCloudHandlers(guardedIpc, { services: cloudServices, shell: require('electron').shell });
@@ -535,6 +537,17 @@ async function registerHandlers() {
     cloudServices.status.setQueueProvider(() => cloudWorkspaceSync.getQueueSummary());
     workspaceApi.setOnSaved(saved => cloudWorkspaceSync.notifyLocalSave(saved));
     require('./cloud/sync/ipc.cjs').registerCloudWorkspaceHandlers(guardedIpc, { engine: cloudWorkspaceSync, workspaceApi, dialog: fileDialogs });
+  }
+  if (ROLE === 'student' && learning) {
+    cloudEnrollment = require('./cloud/enrollment/ipc.cjs').registerCloudEnrollmentHandlers(guardedIpc, {
+      auth: cloudServices.auth,
+      api: cloudServices.api,
+      status: cloudServices.status,
+      userData: app.getPath('userData'),
+      learning,
+      log: message => settingsService?.log(message),
+      onEvent: payload => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('cloud:enrollment-event', payload); }
+    });
   }
 }
 // Renderer pages stay offline. The main process handles app updates, requested toolchain downloads
