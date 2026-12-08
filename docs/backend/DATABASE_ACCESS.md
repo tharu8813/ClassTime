@@ -1,8 +1,9 @@
 # ClassTime 2.0 DB 접근·권한 설계
 
-> 상태: **설계 확정, 미구현** (2026-12-08) · 결정 근거 [ADR-0005](adr/0005-database-access.md)
+> 상태: **설계 확정, Phase 3 접근 계층 구현**(`workers/api/src/db/`, 배포 전) (2026-12-08) · 결정 근거 [ADR-0005](adr/0005-database-access.md)
 > 기준 DB: 원격 마이그레이션 34개(마지막 `20261207163617`), 표 78·뷰 17·정책 9·함수 85. 이 문서 작성 중 MCP 읽기 전용 SELECT로 재확인했다.
-> **이번 단계에서 원격 DB를 바꾸지 않았고 마이그레이션도 적용하지 않았다.** §6의 변경은 계획이다.
+> **원격 DB는 바뀌지 않았다.** Phase 3에서 M-01·M-03·M-09·M-11 마이그레이션 파일을 저장소에 추가했지만 원격에는 적용하지 않았다(사용자 승인 필요, §6).
+> 구현 위치: 등급 P·U `db/user-client.ts`, 등급 S·R `db/privileged.ts`(secret 키를 읽는 유일한 모듈), 오류 매핑 `db/errors.ts`, 요청 문맥 `db/context.ts`. 경계는 `workers/api/test/contract/db-boundary.test.ts`가 검사한다.
 
 ## 1. 현재 접근 권한 (확인된 사실)
 
@@ -78,6 +79,16 @@
 - 모든 기록에 `request_id`를 넣어 Worker 로그와 연결한다.
 
 ## 6. 계획된 마이그레이션 (적용하지 않음)
+
+Phase 3 상태(2026-12-08): **M-01·M-03·M-09·M-11 파일 작성, 원격 미적용.** M-02는 **열 UPDATE 유지**로 결정(마이그레이션 없음 — Worker도 같은 RLS·열 권한 경로(등급 U)로 고치므로 쓰기 경로가 하나다. 회귀: `supabase/tests/account_access_regression.sql`).
+
+| ID | 파일 |
+|---|---|
+| M-01 | `20261208120000_classtime_view_privilege_cleanup.sql` |
+| M-03 | `20261208120100_classtime_api_schema_foundation.sql` (PostgREST `api` 노출은 대시보드 설정 — 승인 필요) |
+| M-09 | `20261208120200_classtime_list_my_sessions.sql` |
+| M-11 | `20261208120300_classtime_composite_fk_indexes.sql` |
+
 
 | ID | 내용 | 이유 | Phase |
 |---|---|---|---|

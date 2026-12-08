@@ -103,7 +103,18 @@ test('저장소 마이그레이션 원본이 manifest와 일치하고 복원 bas
   assert.ok(off);
   assert.deepEqual(backend.results.filter(r => r.level === 'fail').map(r => r.message), []);
   assert.deepEqual(backend.results.filter(r => r.level === 'warn').map(r => r.message), []);
-  assert.equal(off.files.length, off.manifest.remote_migrations.length + 1);
+  assert.equal(off.files.length, off.manifest.remote_migrations.length + (off.manifest.pending_migrations || []).length + 1);
+});
+
+test('검토된 원격 미적용 마이그레이션은 원본과 겹치지 않고 원본보다 뒤 버전이다', () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, 'supabase', 'migration-manifest.json'), 'utf8'));
+  const applied = manifest.remote_migrations.map(m => m.version);
+  const last = applied.slice().sort().at(-1);
+  for (const m of manifest.pending_migrations || []) {
+    assert.ok(!applied.includes(m.version), `${m.version} is already applied`);
+    assert.ok(m.version > last, `${m.version} must sort after the last applied migration ${last}`);
+    assert.match(path.basename(m.path), new RegExp(`^${m.version}_${m.name}\.sql$`));
+  }
 });
 
 test('자동화 스크립트는 원격 변경 명령을 실행하지 않는다', () => {

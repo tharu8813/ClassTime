@@ -22,6 +22,12 @@
 | `public.verify_live_session(p_user_id uuid, p_session_id uuid)` | bool | 세션이 살아 있는지(Worker가 JWT 검증 후 추가 확인용) |
 | `public.rls_auto_enable()` | event_trigger | `public`에 새 표가 생기면 RLS 자동 활성화 |
 
+### 2.1 `api` 스키마 (Phase 3, 저장소에만 — 원격 미적용)
+
+| 함수 | 반환 | 하는 일 |
+|---|---|---|
+| `api.list_my_sessions(p_actor_id uuid)` | `table(id, created_at, user_agent)` | 살아 있는(`not_after` 미경과, 사용자 미삭제) 본인 세션을 최신순 100개, user agent 512자. SECURITY DEFINER, `search_path=''`, `service_role`만 실행 |
+
 ## 3. 권한 판정 함수 (`private`)
 
 | 함수 | 판정 |

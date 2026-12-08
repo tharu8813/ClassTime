@@ -17,6 +17,7 @@ describe('GET /v1/health', () => {
       RESEND_API_KEY: true,
       SUPABASE_URL: true,
       SUPABASE_PUBLISHABLE_KEY: true,
+      SUPABASE_SECRET_KEY: true,
       RATE_LIMIT_PUBLIC: true,
       RATE_LIMIT_USER: true,
     });

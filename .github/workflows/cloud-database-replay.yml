@@ -34,7 +34,7 @@ jobs:
           set -euo pipefail
           mapfile -t db < <(docker ps --filter name=supabase_db_ --format '{{.Names}}')
           test "${#db[@]}" -eq 1
-          for test in supabase/tests/schema_contract.sql supabase/tests/billing_regression.sql supabase/tests/organization_regression.sql supabase/tests/learning_access_regression.sql; do
+          for test in supabase/tests/schema_contract.sql supabase/tests/billing_regression.sql supabase/tests/organization_regression.sql supabase/tests/learning_access_regression.sql supabase/tests/account_access_regression.sql; do
             echo "Running $test"
             docker exec -i "${db[0]}" psql -U postgres -d postgres -v ON_ERROR_STOP=1 < "$test"
           done

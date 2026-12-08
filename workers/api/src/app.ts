@@ -4,6 +4,8 @@ import { bodyLimit } from './middleware/body-limit.ts';
 import { clientVersion } from './middleware/client-version.ts';
 import { onError, onNotFound } from './middleware/errors.ts';
 import { requestContext } from './middleware/request-id.ts';
+import { billingTrialRoutes } from './routes/billing-trial.ts';
+import { catalogRoutes } from './routes/catalog.ts';
 import { meRoutes } from './routes/me.ts';
 import { systemRoutes } from './routes/system.ts';
 import type { AppEnv } from './context.ts';
@@ -25,6 +27,8 @@ export function createApp(overrides: Partial<AppDeps> = {}): Hono<AppEnv> {
   app.route('/', systemRoutes);
   app.route('/', meRoutes);
   // --- routes added by later phases go below, one line each ---
+  app.route('/', catalogRoutes); // Phase 3
+  app.route('/', billingTrialRoutes); // Phase 3
 
   app.notFound(onNotFound);
   app.onError(onError);

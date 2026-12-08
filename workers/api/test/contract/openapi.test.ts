@@ -28,7 +28,7 @@ const operations: Operation[] = Object.entries(paths).flatMap(([path, item]) =>
 );
 
 /** Hono `/v1/x/:id` → OpenAPI `/v1/x/{id}`. */
-const toOpenApiPath = (path: string) => path.replace(/:([A-Za-z0-9_]+)/g, '{$1}');
+const toOpenApiPath = (path: string) => path.replace(/\/:([A-Za-z0-9_]+)/g, '/{$1}');
 
 function registeredRoutes(): string[] {
   const app = createApp();
@@ -67,8 +67,22 @@ describe('routes ↔ openapi.yaml', () => {
     expect(registeredRoutes()).toEqual(implemented);
   });
 
-  it('Phase 1 implements health, version, client-compat and me', () => {
-    expect(registeredRoutes()).toEqual(['GET /v1/client-compat', 'GET /v1/health', 'GET /v1/me', 'GET /v1/version']);
+  it('Phase 1 and Phase 3 routes are registered', () => {
+    expect(registeredRoutes()).toEqual([
+      'GET /v1/catalog/addons',
+      'GET /v1/catalog/features',
+      'GET /v1/catalog/plans',
+      'GET /v1/client-compat',
+      'GET /v1/health',
+      'GET /v1/me',
+      'GET /v1/me/entitlements',
+      'GET /v1/me/sessions',
+      'GET /v1/version',
+      'PATCH /v1/me/profile',
+      'POST /v1/billing/trial:claim',
+      'POST /v1/me/roles:request-teacher',
+      'POST /v1/me/sessions:revoke-all',
+    ]);
   });
 
   it('every non-public implemented operation documents 401', () => {
@@ -99,6 +113,13 @@ describe('packages/api-contract ↔ components.schemas', () => {
     ['ApiVersion', contract.ApiVersion],
     ['ClientCompat', contract.ClientCompat],
     ['Me', contract.Me],
+    ['ProfilePatch', contract.ProfilePatch],
+    ['Entitlements', contract.Entitlements],
+    ['DeviceSession', contract.DeviceSession],
+    ['Plan', contract.Plan],
+    ['Feature', contract.Feature],
+    ['Addon', contract.Addon],
+    ['Subscription', contract.Subscription],
   ];
 
   it.each(compared)('%s has the same properties and required fields', (name, schema) => {

@@ -5,7 +5,7 @@ metadata:
   owner: classtime
   surveyed: "2026-12-08"
   supabase-migration: "20261207163617"
-  status: "Phase 1 Worker foundation in repo (workers/api: health, version, client-compat, me); not deployed — remote is still the empty template"
+  status: "Phase 1 foundation + Phase 3 DB access layer and account/catalog/trial APIs in repo (workers/api); not deployed — remote is still the empty template, SUPABASE_SECRET_KEY not registered"
 ---
 
 # ClassTime 백엔드 (Cloudflare Workers)
@@ -21,12 +21,12 @@ metadata:
 상태 표기: **[구현]** 데스크톱에서 동작 · **[DB만]** Supabase에 구축됨, 프로그램 연동 없음 · **[미구현]**
 
 - **설계 확정(STEP 10):** 스택은 TypeScript·Hono·Zod·Vitest(ADR-0001), 소스 위치는 계획된 `workers/api/`·`packages/api-contract/`(ADR-0002), 계약은 [docs/backend/openapi.yaml](../../../docs/backend/openapi.yaml)과 [API_CONTRACT.md](../../../docs/backend/API_CONTRACT.md)가 기준이다(아래 `api-conventions.md`보다 우선). DB 접근 등급(U/S/R)은 [DATABASE_ACCESS.md](../../../docs/backend/DATABASE_ACCESS.md).
-- **[구현·미배포] Worker 기반(Phase 1, 이슈 #96).** 소스는 [workers/api/](../../../workers/api/README.md), 공통 계약은 [packages/api-contract/](../../../packages/api-contract/README.md). 구현 경로 4개(`GET /v1/health`, `/v1/version`, `/v1/client-compat`, `/v1/me`)와 공통 미들웨어(요청 ID, 오류 형식, 본문 64 KiB 제한, `ClassTime-Client` 426, Rate Limiting 429, JWKS 인증): [references/endpoints.md](references/endpoints.md). 로컬 `wrangler dev`와 CI(`.github/workflows/worker-api.yml`)로만 검증했다.
+- **[구현·미배포] Worker 기반(Phase 1, 이슈 #96).** 소스는 [workers/api/](../../../workers/api/README.md), 공통 계약은 [packages/api-contract/](../../../packages/api-contract/README.md). Phase 1 경로 4개(`GET /v1/health`, `/v1/version`, `/v1/client-compat`, `/v1/me`), Phase 3(이슈 #99) DB 접근 계층(`workers/api/src/db/`: P·U `user-client.ts`, S·R `privileged.ts`, 오류 매핑 `errors.ts`)과 계정·카탈로그·체험 경로 9개, 공통 미들웨어(요청 ID, 오류 형식, 본문 64 KiB 제한, `ClassTime-Client` 426, Rate Limiting 429, JWKS 인증): [references/endpoints.md](references/endpoints.md). 로컬 `wrangler dev`와 CI(`.github/workflows/worker-api.yml`)로만 검증했다.
 - **[인프라만] 원격.** `classtime-api-dev`는 아직 대시보드 기본 템플릿(`Hello World!`)이다. 배포·secret 등록은 사용자 승인 후 `classtime-deployment` 절차로 한다.
 - **[구현] 도구:** `wrangler@4.171.1` 개발 의존성(로그인 전). STEP 7에 임시 Worker로 `wrangler dev` 로컬 실행과 `CLASSTIME_STORAGE` 로컬 R2 put/get을 확인했다(workerd 1.20261203.1). 인증·허용 명령: [../classtime-deployment/references/backend-cli.md](../classtime-deployment/references/backend-cli.md)
 - 원격 바인딩 4개(2026-12-08 MCP로 재확인, 변화 없음): [references/worker-state.md](references/worker-state.md). API 규칙만 정해 둠: [references/api-conventions.md](references/api-conventions.md)
 - **[DB만] Worker가 할 일을 기다리는 DB.** Supabase 업무 표(워크스페이스·게시·수강·제출·결제·저장소·지원)는 클라이언트 정책이 없고 `service_role`만 쓸 수 있다. 표 주석마다 "trusted backend must …"로 Worker의 책임(권한 확인, 입장 코드 생성·속도 제한, 결제 검증, 예약 게시 시작)을 적어 두었다. `docs/backend/DATABASE_SECURITY.md`
-- **간극:** 현재 바인딩은 `SUPABASE_PUBLISHABLE_KEY`(공개 키)뿐이라 서버 전용 표에 쓸 수 없다. 서버 secret 키 바인딩이 필요하지만 만들지 않았다(사용자 승인 필요).
+- **간극:** 원격 바인딩은 `SUPABASE_PUBLISHABLE_KEY`(공개 키)뿐이다. 코드는 `SUPABASE_SECRET_KEY`를 `db/privileged.ts`에서만 읽도록 준비되어 있지만 secret은 등록하지 않았다(사용자 승인 필요). 없으면 서버 권한 경로는 503.
 - 서버용 RPC(`service_role` 전용): `public.claim_pro_trial`, `public.grant_beta_pro`, `public.fulfill_paid_invoice`, `public.mark_renewal_payment_failed`, `public.verify_live_session`. `docs/backend/DATABASE_FUNCTIONS.md`
 
 ## 관련 시스템
@@ -43,7 +43,7 @@ metadata:
 5. Supabase 호출 방식(현재 스키마 기준):
    - 카탈로그·자기 프로필·역할 읽기 → 요청자 access token(RLS 적용).
    - 업무 표 쓰기·조회 → JWT 서명·만료 검증 후 `public.verify_live_session(sub, session_id)`로 세션 확인, 검증된 `sub`만 행의 사용자 열(`created_by`, `student_id`, `issued_by` 등)에 넣어 서버 키로 호출. DB 가드 트리거가 그 사용자 ID로 권한(`private.can_edit_workspace` 등)을 다시 검사한다.
-   - 서버 secret 키 바인딩은 아직 없다. 필요하면 이름·용도를 적어 사용자에게 요청한다.
+   - 서버 secret 키(`SUPABASE_SECRET_KEY`)는 `db/privileged.ts`만 읽는다. 라우트·서비스에서 직접 import하지 않는다(계약 테스트가 막음). 새 저장소 함수는 `DbContext`의 검증된 `actorId`로만 범위를 좁힌다.
    - 가드 트리거 예외(영어)는 사용자용 한국어 오류 코드로 바꾼다.
 6. 로컬 테스트(`npx.cmd wrangler dev`, `.dev.vars`, R2는 로컬 에뮬레이션, Supabase는 로컬 스택 `http://127.0.0.1:54321`) 후 배포는 `classtime-deployment` 절차와 사용자 승인으로만 한다.
 

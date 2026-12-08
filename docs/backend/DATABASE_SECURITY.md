@@ -87,3 +87,10 @@
 - Supabase MCP는 `read_only=true`. `execute_sql`에는 카탈로그 SELECT만, 사용자 행은 읽지 않는다.
 - 정책·권한·함수 변경은 마이그레이션 파일과 리뷰로만(`AGENTS.md`). 다른 세션이 스키마를 만들고 있으므로 이 문서를 근거로 원격을 고치지 않는다.
 - 클라이언트용 정책을 새로 만들 때는 `classtime-security` Skill과 공식 `supabase-postgres-best-practices`의 RLS 규칙을 따르고, "다른 사용자·다른 기관으로 0행" 테스트를 함께 만든다(`classtime-testing`).
+
+## 8. 저장소에만 있는 권한 변경 (Phase 3, 원격 미적용)
+
+- M-01: 뷰의 `service_role` TRUNCATE·MAINTAIN 회수(§3 관찰 정리).
+- M-03: `api` 스키마 — `anon`·`authenticated`에 USAGE·EXECUTE 없음, `service_role`만. 새 함수의 기본 EXECUTE를 모두 회수하므로 함수마다 명시적으로 `grant execute … to service_role`.
+- M-02: `profiles` 열 UPDATE(`display_name`·`avatar_url`·`locale`)는 **유지**. Worker `PATCH /v1/me/profile`도 사용자 토큰으로 같은 RLS·열 권한·CHECK를 거친다.
+- 회귀: `supabase/tests/account_access_regression.sql`. 상세: [DATABASE_MIGRATIONS.md](DATABASE_MIGRATIONS.md) 5장.

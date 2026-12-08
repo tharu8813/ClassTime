@@ -28,6 +28,7 @@ metadata:
 - **[구현]** Worker API 테스트(Phase 1): `npm.cmd test --prefix workers/api` = Redocly lint + Vitest `workers`(workerd, `@cloudflare/vitest-plugin`) + `contract`(라우트·`x-status`·Zod ↔ `openapi.yaml`). CI `worker-api.yml`. 데스크톱 `npm test`와 분리.
 - **[구현]** 웹 계정 페이지 테스트(Phase 2B): `npm.cmd run check --prefix web/account`(정적 검사: CSP·SRI·접근성 기본·비밀값·console·브라우저 저장소) + `npm.cmd test --prefix web/account`(node:test, Mock Auth로 가입·링크 처리·재설정·삭제 요청, 링크 매개변수 제거, 미리보기 서버). CI `web-account.yml`. 의존성 없음, 데스크톱 `npm test`와 분리.
 - **[미구현]:** Supabase RLS·트리거 테스트(Worker 연동), 이메일 테스트.
+- **[구현] Worker DB 통합(Phase 3):** `npm run test:integration --prefix workers/api`(Vitest `integration`, `CLASSTIME_INTEGRATION=1`일 때만). CI `worker-db-integration.yml`이 일회용 Supabase CLI 스택에서 실행한다(로컬 Docker 없으면 건너뜀). 단위 테스트는 `test/helpers/fake-db.ts`로 Supabase를 흉내 낸다. SQL 회귀 `supabase/tests/account_access_regression.sql`.
 
 ## 관련 시스템
 

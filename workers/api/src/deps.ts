@@ -1,5 +1,6 @@
 import { verifyAgainstSupabase, type VerifiedToken } from './auth/jwt.ts';
-import { notConnectedLiveSessionVerifier, type LiveSessionVerifier } from './auth/live-session.ts';
+import type { LiveSessionVerifier } from './auth/live-session.ts';
+import { supabaseLiveSessionVerifier } from './db/live-session.ts';
 
 export type RateLimitScope = 'public' | 'user';
 
@@ -18,7 +19,7 @@ export interface AppDeps {
 
 export const defaultDeps: AppDeps = {
   verifyAccessToken: (token, env, waitUntil) => verifyAgainstSupabase(token, env.SUPABASE_URL, waitUntil),
-  liveSession: notConnectedLiveSessionVerifier,
+  liveSession: supabaseLiveSessionVerifier,
   async rateLimit(env, scope, key) {
     const binding = scope === 'public' ? env.RATE_LIMIT_PUBLIC : env.RATE_LIMIT_USER;
     // A missing binding is reported by /v1/health as degraded; requests are not blocked.
