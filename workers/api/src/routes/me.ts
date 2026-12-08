@@ -1,22 +1,91 @@
 import { Hono } from 'hono';
-import { Me } from '../../../../packages/api-contract/src/index.ts';
-import { loadMe } from '../db/profiles.ts';
+import {
+  DeviceSession,
+  Entitlements,
+  Me,
+  ProfilePatch,
+} from '../../../../packages/api-contract/src/index.ts';
+import { dbContext } from '../db/context.ts';
+import { loadMe, updateMyProfile } from '../db/profiles.ts';
+import { listMySessions, revokeAllMySessions } from '../db/sessions.ts';
 import { ApiError } from '../errors.ts';
+import { readJsonBody } from '../http/body.ts';
 import { requireAuth } from '../middleware/auth.ts';
 import { userRateLimit } from '../middleware/rate-limit.ts';
+import { buildMyEntitlements } from '../services/entitlements.ts';
+import { TEACHER_ROLE_REQUEST_POLICY } from '../services/teacher-role.ts';
 import type { AppEnv } from '../context.ts';
 
+/**
+ * `/v1/me/*` (API_CONTRACT.md 2.2). The user id always comes from the verified token (`dbContext(c)`), never from the
+ * request. Routes that change state or read billing/session data also require a live session (server key, grade S).
+ */
 export const meRoutes = new Hono<AppEnv>();
 
-/**
- * GET /v1/me — the caller's profile and global roles (DB grade U: user token + RLS, no secret key).
- * Session liveness (`verify_live_session`) is added in Phase 3 together with the server key.
- */
+const IF_MATCH = /^"(\d{1,10})"$/;
+
+/** GET /v1/me — profile and global roles (grade U; the RLS policies already require a live session). */
 meRoutes.get('/v1/me', requireAuth(), userRateLimit, async (c) => {
-  const auth = c.get('auth');
-  const me = await loadMe({ env: c.env, deps: c.get('deps'), accessToken: auth.accessToken }, auth.actorId);
+  const me = await loadMe(dbContext(c));
   // The trigger `private.handle_new_user()` always creates the row; a missing row means RLS hid it.
   if (!me) throw new ApiError('not_found');
   const data = Me.parse(me);
   return c.json({ data }, 200, { ETag: `"${data.revision}"` });
+});
+
+/**
+ * PATCH /v1/me/profile — display name, locale, avatar (grade U: column UPDATE grant + `profiles_update_own`, M-02).
+ * `If-Match` is required; a stale revision answers 409 `revision_conflict` with `details.currentRevision`.
+ * The revision is read-compare-then-write: two devices of the same user saving within the same few milliseconds can
+ * still both succeed (last write wins). Only the owner can edit the row, so this window is accepted.
+ */
+meRoutes.patch('/v1/me/profile', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+  const ifMatch = c.req.header('If-Match');
+  if (ifMatch === undefined) throw new ApiError('precondition_failed', { details: [{ field: 'If-Match', issue: 'required' }] });
+  const match = IF_MATCH.exec(ifMatch.trim());
+  if (!match) throw new ApiError('invalid_request', { details: [{ field: 'If-Match', issue: 'invalid_format' }] });
+  const expected = Number(match[1]);
+
+  const patch = await readJsonBody(c, ProfilePatch);
+  const ctx = dbContext(c);
+  const current = await loadMe(ctx);
+  if (!current) throw new ApiError('not_found');
+  if (current.revision !== expected) {
+    throw new ApiError('revision_conflict', { details: [{ field: 'If-Match', issue: 'stale', currentRevision: current.revision }] });
+  }
+  const updated = await updateMyProfile(ctx, patch, current.roles);
+  if (!updated) throw new ApiError('not_found');
+  const data = Me.parse(updated);
+  return c.json({ data }, 200, { ETag: `"${data.revision}"` });
+});
+
+/** GET /v1/me/entitlements — effective plan, limits, enabled feature codes (grade S, display only). */
+meRoutes.get('/v1/me/entitlements', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+  const data = Entitlements.parse(await buildMyEntitlements(dbContext(c)));
+  return c.json({ data });
+});
+
+/** GET /v1/me/sessions — signed-in devices (grade R `api.list_my_sessions`, M-09). */
+meRoutes.get('/v1/me/sessions', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+  const ctx = dbContext(c);
+  const rows = await listMySessions(ctx);
+  const data = rows.map((row) => DeviceSession.parse({ ...row, current: row.id === ctx.sessionId }));
+  return c.json({ data });
+});
+
+/** POST /v1/me/sessions:revoke-all — sign out on every device, including this one. Idempotent. */
+meRoutes.post('/v1/me/sessions:revoke-all', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+  await revokeAllMySessions(dbContext(c));
+  return c.body(null, 204);
+});
+
+/**
+ * POST /v1/me/roles:request-teacher — disabled until the approval method is decided (services/teacher-role.ts).
+ * Answers 403 `forbidden` with `details[].issue = teacher_role_request_disabled`; nothing is written.
+ */
+meRoutes.post('/v1/me/roles:request-teacher', requireAuth(), userRateLimit, async () => {
+  if (TEACHER_ROLE_REQUEST_POLICY === 'disabled') {
+    throw new ApiError('forbidden', { details: [{ issue: 'teacher_role_request_disabled' }] });
+  }
+  throw new ApiError('internal');
 });

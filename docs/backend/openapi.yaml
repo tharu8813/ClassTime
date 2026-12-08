@@ -7,6 +7,9 @@ info:
     Design contract for the ClassTime Worker API (docs/backend/API_CONTRACT.md is the human-readable companion).
     Every operation carries `x-status` (planned | implemented | deprecated) and `x-phase`.
     Implemented (Phase 1, workers/api): GET /v1/health, GET /v1/version, GET /v1/client-compat, GET /v1/me.
+    Implemented (Phase 3, workers/api): PATCH /v1/me/profile, GET /v1/me/entitlements, GET /v1/me/sessions,
+    POST /v1/me/sessions:revoke-all, POST /v1/me/roles:request-teacher (disabled, always 403),
+    GET /v1/catalog/plans, GET /v1/catalog/features, GET /v1/catalog/addons, POST /v1/billing/trial:claim.
     Every other operation is planned. Do not call planned operations from app code.
     Login, logout, token refresh, sign-up and password reset use Supabase Auth directly and are not part of this API.
   license:
@@ -84,7 +87,8 @@ paths:
       summary: Minimum and recommended desktop versions, maintenance flag
       description: |
         Never answers 426: a too-old client gets 200 with upgradeRequired true. A malformed ClassTime-Client
-        header is treated as absent here. Phase 1 reads Worker vars; Phase 3 reads service_feature_flags.
+        header is treated as absent here. maintenance = Worker var MAINTENANCE_MODE OR
+        public.service_feature_flags.maintenance_mode (grade S); without the server key or DB the var alone decides.
       security: []
       x-status: implemented
       x-phase: 1
@@ -130,7 +134,7 @@ paths:
       summary: Current user's profile and global roles
       description: |
         Reads public.profiles and public.user_roles with the caller's own access token (RLS), never with a
-        secret key. Session liveness (verify_live_session) is added in Phase 3.
+        secret key. The RLS policies themselves require a live session (private.current_session_is_live).
       x-status: implemented
       x-phase: 1
       x-db: "U public.profiles, public.user_roles"
@@ -163,11 +167,16 @@ paths:
       tags: [account]
       operationId: patchMyProfile
       summary: Update display name, locale or avatar
-      x-status: planned
+      description: |
+        Grade U: the caller's own token with the column UPDATE grant (display_name, avatar_url, locale) and policy
+        profiles_update_own (decision M-02: the grant is kept). Requires a live session. If-Match is required;
+        a stale revision answers 409 revision_conflict with details[].currentRevision.
+      x-status: implemented
       x-phase: 3
-      x-db: "U public.profiles (column UPDATE) or S"
+      x-db: "U public.profiles (column UPDATE)"
       parameters:
         - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/ClassTimeClient'
       requestBody:
         required: true
         content:
@@ -176,6 +185,8 @@ paths:
       responses:
         '200':
           description: Updated
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
               schema:
@@ -183,18 +194,29 @@ paths:
                 required: [data]
                 properties:
                   data: { $ref: '#/components/schemas/Me' }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '426': { $ref: '#/components/responses/UpgradeRequired' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '502': { $ref: '#/components/responses/Unavailable' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '504': { $ref: '#/components/responses/Unavailable' }
   /v1/me/entitlements:
     get:
       tags: [account, billing]
       operationId: getMyEntitlements
       summary: Effective plan, limits and enabled feature codes (display only; every API re-checks)
-      x-status: planned
+      description: |
+        Candidates: the caller's individual billing account and organization billing accounts where the caller has an
+        active licence and an active owner/admin/teacher membership. Highest access state wins (active >
+        organization_grace > free > read_only), ties go to the individual account. No account at all: free plan.
+      x-status: implemented
       x-phase: 3
-      x-db: "S public.billing_entitlements, public.plan_features, public.organization_members"
+      x-db: "S public.billing_entitlements, public.licenses, public.organization_members, public.organizations; P public.plans, public.plan_features"
       responses:
         '200':
           description: OK
@@ -205,15 +227,22 @@ paths:
                 required: [data]
                 properties:
                   data: { $ref: '#/components/schemas/Entitlements' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '426': { $ref: '#/components/responses/UpgradeRequired' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '502': { $ref: '#/components/responses/Unavailable' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '504': { $ref: '#/components/responses/Unavailable' }
   /v1/me/sessions:
     get:
       tags: [account]
       operationId: listMySessions
       summary: Signed-in devices of the current user
-      x-status: planned
+      description: Live sessions only, newest first, at most 100. Never returns IP addresses or token data.
+      x-status: implemented
       x-phase: 3
-      x-db: "R api.list_my_sessions (planned migration M-09)"
+      x-db: "R api.list_my_sessions (migration M-09)"
       responses:
         '200':
           description: OK
@@ -226,25 +255,61 @@ paths:
                   data:
                     type: array
                     items: { $ref: '#/components/schemas/DeviceSession' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '426': { $ref: '#/components/responses/UpgradeRequired' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '502': { $ref: '#/components/responses/Unavailable' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '504': { $ref: '#/components/responses/Unavailable' }
   /v1/me/sessions:revoke-all:
     post:
       tags: [account]
       operationId: revokeAllMySessions
-      summary: Sign out on every device
-      x-status: planned
+      summary: Sign out on every device (including this one)
+      description: |
+        Supabase Auth POST /logout?scope=global with the caller's own token (all refresh tokens revoked). Access tokens
+        stay valid until exp at Supabase, but every live-session route of this API rejects them at once.
+        Revoking one specific other device is not offered (Auth sign-out takes a JWT and a scope, not a session id).
+      x-status: implemented
       x-phase: 3
-      x-db: "A Supabase Auth admin"
+      x-db: "U Supabase Auth logout (scope=global)"
       responses:
         '204': { description: Revoked }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '426': { $ref: '#/components/responses/UpgradeRequired' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '502': { $ref: '#/components/responses/Unavailable' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '504': { $ref: '#/components/responses/Unavailable' }
+  /v1/me/roles:request-teacher:
+    post:
+      tags: [account]
+      operationId: requestTeacherRole
+      summary: Request the teacher role (disabled until the approval method is decided)
+      description: |
+        Always answers 403 forbidden with details[].issue = teacher_role_request_disabled. Nothing is written.
+        Enabling it needs the approval policy decision and an api.* RPC that grants the role and writes audit_logs.
+      x-status: implemented
+      x-phase: 3
+      x-db: "none while disabled (planned: R api RPC on public.user_roles + public.audit_logs)"
+      responses:
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '426': { $ref: '#/components/responses/UpgradeRequired' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '502': { $ref: '#/components/responses/Unavailable' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '504': { $ref: '#/components/responses/Unavailable' }
   /v1/catalog/plans:
     get:
       tags: [catalog]
       operationId: listPlans
       summary: Plans with limits, features and allowed add-ons
       security: []
-      x-status: planned
+      x-status: implemented
       x-phase: 3
       x-db: "P public.plans, public.plan_features, public.plan_addons"
       responses:
@@ -262,17 +327,26 @@ paths:
                   data:
                     type: array
                     items: { $ref: '#/components/schemas/Plan' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '502': { $ref: '#/components/responses/Unavailable' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '504': { $ref: '#/components/responses/Unavailable' }
   /v1/catalog/features:
     get:
       tags: [catalog]
       operationId: listFeatures
+      summary: Feature catalog (codes from public.features)
       security: []
-      x-status: planned
+      x-status: implemented
       x-phase: 3
       x-db: "P public.features"
       responses:
         '200':
           description: OK
+          headers:
+            Cache-Control:
+              schema: { type: string, example: 'public, max-age=300' }
           content:
             application/json:
               schema:
@@ -282,14 +356,52 @@ paths:
                   data:
                     type: array
                     items: { $ref: '#/components/schemas/Feature' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '502': { $ref: '#/components/responses/Unavailable' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '504': { $ref: '#/components/responses/Unavailable' }
+  /v1/catalog/addons:
+    get:
+      tags: [catalog]
+      operationId: listAddons
+      summary: Active add-on products
+      security: []
+      x-status: implemented
+      x-phase: 3
+      x-db: "P public.addons"
+      responses:
+        '200':
+          description: OK
+          headers:
+            Cache-Control:
+              schema: { type: string, example: 'public, max-age=300' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Addon' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '502': { $ref: '#/components/responses/Unavailable' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '504': { $ref: '#/components/responses/Unavailable' }
   /v1/billing/trial:claim:
     post:
       tags: [billing]
       operationId: claimProTrial
       summary: Start the one-time Pro trial (teacher only)
-      x-status: planned
+      description: |
+        Grade R public.claim_pro_trial with the verified user id. Optional body must be {}. 403 role_required for
+        non-teachers, 409 state_conflict (details[].issue trial_already_claimed | subscription_exists |
+        payment_unresolved). Idempotency-Key replays the first result for 24 h (best effort, Cache API).
+      x-status: implemented
       x-phase: 3
-      x-db: "R public.claim_pro_trial"
+      x-db: "R public.claim_pro_trial; S public.billing_accounts, public.subscriptions"
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       responses:
@@ -302,9 +414,15 @@ paths:
                 required: [data]
                 properties:
                   data: { $ref: '#/components/schemas/Subscription' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '426': { $ref: '#/components/responses/UpgradeRequired' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '502': { $ref: '#/components/responses/Unavailable' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '504': { $ref: '#/components/responses/Unavailable' }
   /v1/organizations:
     get:
       tags: [organizations]
@@ -1186,7 +1304,8 @@ components:
       properties:
         billingAccountId: { type: [string, 'null'], format: uuid }
         planCode: { type: string, enum: [free, pro, education] }
-        accessState: { type: string }
+        accessState: { type: string, enum: [free, active, organization_grace, read_only] }
+        accessEnd: { type: [string, 'null'], format: date-time }
         canWrite: { type: boolean }
         features:
           type: array
@@ -1195,6 +1314,10 @@ components:
         limits:
           type: object
           additionalProperties: { type: [integer, 'null'] }
+          description: |
+            teacherSeats, maxWorkspaces, maxPublishedWorkspaces, maxStudentsPerWorkspace, maxLessonsPerWorkspace,
+            maxProblemsPerLesson, storageBytes, workspaceHistoryDays, studentHistoryDays, trashRetentionDays,
+            backupRetentionDays, submissionRetentionDays (null = unlimited)
     DeviceSession:
       type: object
       required: [id, createdAt, current]
@@ -1219,6 +1342,16 @@ components:
         maxStudentsPerWorkspace: { type: [integer, 'null'] }
         features: { type: array, items: { type: string } }
         addons: { type: array, items: { type: string } }
+    Addon:
+      type: object
+      required: [code, nameKo, metric, increment, monthlyPrice, annualPrice]
+      properties:
+        code: { type: string }
+        nameKo: { type: string }
+        metric: { type: string }
+        increment: { type: integer }
+        monthlyPrice: { type: integer, description: KRW }
+        annualPrice: { type: integer, description: KRW }
     Feature:
       type: object
       required: [code, category, nameKo]

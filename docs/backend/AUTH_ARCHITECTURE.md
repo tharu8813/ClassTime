@@ -86,7 +86,7 @@
 1. `Authorization: Bearer <jwt>` 형식 확인. 없으면 401 `unauthorized`.
 2. **JWKS 검증**: `{SUPABASE_URL}/auth/v1/.well-known/jwks.json`을 `jose`의 원격 키셋으로 캐시(Worker 인스턴스 메모리 + Cache API 10분). 서명, `iss = {SUPABASE_URL}/auth/v1`, `aud = authenticated`, `exp`(시계 오차 30초), `sub`(UUID), `session_id`(UUID), `role = authenticated` 확인.
    - 프로젝트가 아직 대칭(HS256) 레거시 JWT secret을 쓰면 비대칭 서명 키로 전환한다(사용자 결정 §10). Worker에 JWT secret을 넣는 방식은 쓰지 않는다.
-3. **세션 생존**(`public.verify_live_session(sub, session_id)`, 등급 S): 쓰기 요청, 개인정보·성적 조회, 관리자 API에서 매번. 단순 읽기(카탈로그 등)는 생략. 결과를 같은 요청 안에서만 재사용(캐시하지 않음 — 로그아웃 즉시 반영).
+3. **세션 생존**(`public.verify_live_session(sub, session_id)`, 등급 S — Phase 3에서 `db/live-session.ts`로 연결, secret 키가 없으면 503 fail-closed): 쓰기 요청, 개인정보·성적 조회, 관리자 API에서 매번. 단순 읽기(카탈로그 등)는 생략. 결과를 같은 요청 안에서만 재사용(캐시하지 않음 — 로그아웃 즉시 반영).
 4. 역할: `public.user_roles`에서 읽는다(등급 S, 요청 범위 캐시). JWT의 `user_metadata`·`app_metadata` 역할 값은 쓰지 않는다.
 5. 계정 상태: 탈퇴 처리 중(`privacy_requests` deletion 진행) 또는 차단(`auth.users.banned_until`)이면 `verify_live_session`이 거짓 → 401 `session_revoked`.
 
@@ -95,14 +95,14 @@
 | 동작 | 누가 | 방법 |
 |---|---|---|
 | student 역할 | 자동 | 가입 트리거 |
-| teacher 역할 | 본인 신청 → 자동 승인(개인 교사) 또는 기관 관리자 초대 수락 | `POST /v1/me/roles:request-teacher` [계획], `public.audit_logs` 기록. 교사 인증 절차(학교 메일 확인 등)는 **사용자 결정** |
+| teacher 역할 | 본인 신청 → 자동 승인(개인 교사) 또는 기관 관리자 초대 수락 | `POST /v1/me/roles:request-teacher` [경로만 구현, 승인 정책 미정으로 비활성 — 항상 403 `teacher_role_request_disabled`], `public.audit_logs` 기록. 교사 인증 절차(학교 메일 확인 등)는 **사용자 결정** |
 | admin 역할 | 기존 관리자 | 관리자 API + 감사 로그. 최초 관리자는 운영자가 마이그레이션 밖 수동 절차(승인 필요) |
 | 정지 | 관리자 | Supabase Auth Admin API `ban_duration`(등급 S, 서버 전용) + 감사 로그 |
 | 탈퇴 | 본인 | `POST /v1/me/deletion-request` → `privacy_requests(kind=deletion)` → 보존 정책 확인 후 처리(§[DATABASE_ACCESS.md](DATABASE_ACCESS.md) 8장). 즉시 삭제하지 않는다 |
 
 ## 7. 기기별 세션
-- Supabase 세션 1개 = 기기 1대 로그인. `auth.sessions`의 `user_agent`·`ip`·`created_at`을 서버 API로 보여 준다(`GET /v1/me/sessions`, 등급 S, `auth` 스키마 읽기는 전용 RPC로 — 계획).
-- 개별 기기 로그아웃(`DELETE /v1/me/sessions/{id}`)은 Auth Admin API의 세션 폐기 지원 범위가 **미확인** → Phase 3에서 확인 후 확정, 안 되면 "모든 기기 로그아웃"만 제공.
+- Supabase 세션 1개 = 기기 1대 로그인. `GET /v1/me/sessions`(Phase 3 구현)는 전용 RPC `api.list_my_sessions`(M-09, 등급 R)로 본인 세션의 `id`·`created_at`·`user_agent`(512자)만 보여 준다. IP는 내보내지 않는다(개인정보 최소화).
+- 개별 기기 로그아웃: Supabase Auth의 로그아웃 범위는 `global`·`local`·`others`뿐이고 Admin `signOut`도 **대상 사용자의 JWT**를 받으므로 임의 세션 ID 폐기 API가 없다(Supabase 문서 확인 2026-12-08). 그래서 `DELETE /v1/me/sessions/{id}`는 만들지 않고 **`POST /v1/me/sessions:revoke-all`**(사용자 토큰으로 `logout?scope=global`)만 제공한다. 이미 발급된 access token은 `exp`까지 서명상 유효하지만 Worker의 세션 생존 검사가 즉시 거부한다.
 - 데스크톱은 기기 이름을 따로 저장하지 않는다(개인정보 최소화).
 
 ## 8. IPC 경계 (계획)

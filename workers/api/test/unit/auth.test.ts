@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ErrorResponse } from '../../../../packages/api-contract/src/index.ts';
 import { parseBearer, resetRemoteKeySets, verifyAgainstSupabase } from '../../src/auth/jwt.ts';
+import { notConnectedLiveSessionVerifier } from '../../src/auth/live-session.ts';
 import { requireAuth } from '../../src/middleware/auth.ts';
 import { bearer, makeTestApp } from '../helpers/app.ts';
 import {
@@ -136,9 +137,9 @@ describe('parseBearer', () => {
   });
 });
 
-describe('verify_live_session interface (connected in Phase 3)', () => {
-  it('fails closed with 503 while not connected', async () => {
-    const { app, request, signer } = await makeTestApp();
+describe('verify_live_session interface', () => {
+  it('fails closed with 503 when no verifier is connected', async () => {
+    const { app, request, signer } = await makeTestApp({ liveSession: notConnectedLiveSessionVerifier });
     app.get('/v1/test-live', requireAuth({ liveSession: true }), (c) => c.json({ data: {} }));
     const res = await request('/v1/test-live', { headers: bearer(await signer.sign(validClaims())) });
     expect(res.status).toBe(503);

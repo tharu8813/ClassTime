@@ -7,8 +7,17 @@
 |---|---|---|---|---|---|
 | GET `/v1/health` | 1 | 없음 | 없음 | 없음(바인딩 존재만) | `workers/api/src/routes/system.ts` |
 | GET `/v1/version` | 1 | 없음 | IP 60/60 s | 없음 | `workers/api/src/routes/system.ts` |
-| GET `/v1/client-compat` | 1 | 없음 | IP 60/60 s | 없음(Worker vars, Phase 3부터 `service_feature_flags`) | `workers/api/src/routes/system.ts` |
+| GET `/v1/client-compat` | 1·3 | 없음 | IP 60/60 s | var `MAINTENANCE_MODE` OR S `service_feature_flags.maintenance_mode`(isolate 30 s 캐시, 오류 시 마지막 값/false) | `workers/api/src/routes/system.ts`, `src/services/maintenance.ts` |
 | GET `/v1/me` | 1 | JWT(JWKS) | 사용자 120/60 s | U: 사용자 토큰으로 `profiles`·`user_roles`(RLS) | `workers/api/src/routes/me.ts` |
+| PATCH `/v1/me/profile` | 3 | JWT + 세션 생존 | 사용자 | U: `profiles` 3개 열(RLS·열 권한, M-02 유지). `If-Match` 필수(없음 412, 형식 오류 400, 불일치 409 `revision_conflict`) | `routes/me.ts`, `db/profiles.ts` |
+| GET `/v1/me/entitlements` | 3 | JWT + 세션 생존 | 사용자 | S: `billing_entitlements`(개인·라이선스가 있는 기관), `licenses`, `organization_members`, `organizations` — 모두 actor 필터. 계정 없으면 free 기본값 | `services/entitlements.ts`, `db/entitlements.ts` |
+| GET `/v1/me/sessions` | 3 | JWT + 세션 생존 | 사용자 | R: `api.list_my_sessions(p_actor_id)`(M-09, 원격 미적용이면 503) | `db/sessions.ts` |
+| POST `/v1/me/sessions:revoke-all` | 3 | JWT + 세션 생존 | 사용자 | U: Auth `POST /auth/v1/logout?scope=global`(사용자 토큰) → 204 | `db/sessions.ts` |
+| POST `/v1/me/roles:request-teacher` | 3 | JWT | 사용자 | 없음. 정책 미정 → 항상 403 `teacher_role_request_disabled`(`services/teacher-role.ts`) | `routes/me.ts` |
+| GET `/v1/catalog/plans`·`features`·`addons` | 3 | 없음 | IP | P: 카탈로그 표(anon RLS). Cache API 300 s, `Cache-Control: public, max-age=300` | `routes/catalog.ts`, `services/catalog.ts` |
+| POST `/v1/billing/trial:claim` | 3 | JWT + 세션 생존 | 사용자 | R: `public.claim_pro_trial(p_user_id = 검증된 sub)` + S `subscriptions`(본인 개인 계정 범위). `Idempotency-Key`(UUID) 필수, 재요청은 `Idempotent-Replayed: true` | `routes/billing-trial.ts`, `db/billing.ts`, `services/idempotency.ts` |
+
+DB 접근 규칙(Phase 3): 라우트는 `db/*` 저장소 함수만 부른다. 저장소 함수는 첫 인자로 `DbContext`(검증된 `actorId`)를 받는다. `SUPABASE_SECRET_KEY`는 `db/privileged.ts`만 읽고(없으면 503), DB 오류는 `db/errors.ts`의 `mapDbError`로 공통 오류 코드가 된다(가드 트리거 P0001 문구 표 포함). 경계는 `test/contract/db-boundary.test.ts`가 검사한다.
 
 ## 공통 동작 (Phase 1 미들웨어, 다른 Phase는 변경 금지)
 
@@ -20,7 +29,7 @@
 | 클라이언트 버전 | `workers/api/src/middleware/client-version.ts` | `ClassTime-Client: student|editor|web/x.y.z (플랫폼)`. 형식 오류 400, `MIN_CLIENT_VERSION` 미만 426. health·version·client-compat은 제외 |
 | 속도 제한 | `workers/api/src/middleware/rate-limit.ts` | 비인증은 `CF-Connecting-IP` 해시, 인증은 사용자 ID. 429 + `Retry-After: 60`. 인증 실패도 IP 한도에 센다 |
 | 인증 | `workers/api/src/middleware/auth.ts`, `workers/api/src/auth/jwt.ts` | ES256·RS256만(HS256·none 거부). `iss`·`aud=authenticated`·`exp`(30 s)·`sub`·`session_id` UUID·`role=authenticated`. 만료 401 `token_expired`, JWKS 장애 503. JWKS는 isolate 메모리 + Cache API 10분 |
-| 세션 생존 | `workers/api/src/auth/live-session.ts` | `requireAuth({ liveSession: true })` 인터페이스만. Phase 3에서 `verify_live_session` 연결 전까지는 **503으로 닫힘**(조용히 통과하지 않음) |
+| 세션 생존 | `workers/api/src/auth/live-session.ts`, `workers/api/src/db/live-session.ts` | `requireAuth({ liveSession: true })` → `public.verify_live_session`(등급 S). secret 키가 없거나 DB 오류면 **503으로 닫힘**(조용히 통과하지 않음), 거짓이면 401 `session_revoked` |
 
 ## 측정 (2026-12-08, 로컬)
 

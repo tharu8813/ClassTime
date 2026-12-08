@@ -4,7 +4,9 @@ import {
   ClientCompat,
   Health,
 } from '../../../../packages/api-contract/src/index.ts';
+import { systemDbContext } from '../db/context.ts';
 import { publicRateLimit } from '../middleware/rate-limit.ts';
+import { isMaintenance } from '../services/maintenance.ts';
 import { compareVersions, parseClientHeader } from '../version.ts';
 import type { AppEnv } from '../context.ts';
 
@@ -14,6 +16,8 @@ export const HEALTH_BINDINGS = [
   'RESEND_API_KEY',
   'SUPABASE_URL',
   'SUPABASE_PUBLISHABLE_KEY',
+  // Server key for DB grades S/R (Phase 3). Presence only; the value is read by db/privileged.ts alone.
+  'SUPABASE_SECRET_KEY',
   'RATE_LIMIT_PUBLIC',
   'RATE_LIMIT_USER',
 ] as const satisfies readonly (keyof Env)[];
@@ -43,14 +47,15 @@ systemRoutes.get('/v1/version', publicRateLimit, (c) => {
 
 /**
  * GET /v1/client-compat — minimum/recommended desktop versions and the maintenance flag.
- * Phase 1 reads Worker vars; Phase 3 moves `maintenance` to `service_feature_flags.maintenance_mode`.
+ * `maintenance` = Worker var `MAINTENANCE_MODE` OR DB flag `service_feature_flags.maintenance_mode` (Phase 3, grade S,
+ * falls back to the var alone when the server key or the DB is unavailable — services/maintenance.ts).
  */
-systemRoutes.get('/v1/client-compat', publicRateLimit, (c) => {
+systemRoutes.get('/v1/client-compat', publicRateLimit, async (c) => {
   const client = parseClientHeader(c.req.header('ClassTime-Client'));
   const data: ClientCompat = {
     minimumVersion: c.env.MIN_CLIENT_VERSION,
     recommendedVersion: c.env.RECOMMENDED_CLIENT_VERSION,
-    maintenance: c.env.MAINTENANCE_MODE === 'true',
+    maintenance: await isMaintenance(systemDbContext(c)),
     upgradeRequired: Boolean(client && client.kind !== 'web'
       && compareVersions(client.version, c.env.MIN_CLIENT_VERSION) < 0),
   };

@@ -1,0 +1,65 @@
+name: Worker DB integration
+# Phase 3: Worker API against a DISPOSABLE local Supabase stack (docs/backend/TEST_STRATEGY.md 1, 3).
+# No remote Supabase, Cloudflare or Resend credentials exist here; the keys come from the throwaway local stack.
+on:
+  pull_request:
+    paths:
+      - 'workers/**'
+      - 'packages/**'
+      - 'supabase/**'
+      - '.github/workflows/worker-db-integration.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  WRANGLER_SEND_METRICS: 'false'
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: workers/api/package-lock.json
+      - name: Verify archived migration bytes
+        run: node supabase/verify-migration-archive.cjs
+      - name: Start disposable Supabase stack (Postgres 17, `api` schema exposed)
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm exec --yes --package=supabase@2.79.0 -- supabase init
+          sed -i -E 's/^major_version = [0-9]+/major_version = 17/' supabase/config.toml
+          grep -q '^major_version = 17$' supabase/config.toml
+          # M-03: PostgREST must expose the api schema (hosted project: dashboard setting, needs approval).
+          sed -i -E 's/^schemas = \["public", "graphql_public"\]/schemas = ["public", "graphql_public", "api"]/' supabase/config.toml
+          grep -q '^schemas = \["public", "graphql_public", "api"\]' supabase/config.toml
+          npm exec --yes --package=supabase@2.79.0 -- supabase start -x studio,imgproxy,realtime,storage-api,edge-runtime,logflare,vector,supavisor,postgres-meta,mailpit
+      - name: Export local stack keys (disposable values only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm exec --yes --package=supabase@2.79.0 -- supabase status -o env > "$RUNNER_TEMP/stack.env"
+          get() { grep -E "^$1=" "$RUNNER_TEMP/stack.env" | head -n1 | cut -d= -f2- | tr -d '"'; }
+          api_url="$(get API_URL)"
+          publishable="$(get PUBLISHABLE_KEY)"; [ -n "$publishable" ] || publishable="$(get ANON_KEY)"
+          secret="$(get SECRET_KEY)"; [ -n "$secret" ] || secret="$(get SERVICE_ROLE_KEY)"
+          test -n "$api_url" && test -n "$publishable" && test -n "$secret"
+          echo "::add-mask::$publishable"
+          echo "::add-mask::$secret"
+          {
+            echo "SUPABASE_URL=$api_url"
+            echo "SUPABASE_PUBLISHABLE_KEY=$publishable"
+            echo "SUPABASE_SECRET_KEY=$secret"
+          } >> "$GITHUB_ENV"
+          rm -f "$RUNNER_TEMP/stack.env"
+      - run: npm ci --prefix workers/api
+      - name: Worker integration tests
+        env:
+          CLASSTIME_INTEGRATION: '1'
+        run: npm run test:integration --prefix workers/api
+      - name: Stop disposable stack
+        if: always()
+        run: npm exec --yes --package=supabase@2.79.0 -- supabase stop --no-backup

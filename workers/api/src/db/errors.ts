@@ -1,0 +1,138 @@
+import type { ErrorCode } from '../../../../packages/api-contract/src/index.ts';
+import { ApiError } from '../errors.ts';
+
+/**
+ * Supabase / Postgres error → API error mapping (docs/backend/API_CONTRACT.md 1.5, DATABASE_ACCESS.md 2.1-5).
+ *
+ * - DB guard triggers raise English messages (`raise exception '…'`, SQLSTATE P0001). The table below turns the ones
+ *   an API can hit into a common error code plus a stable `details[].issue` slug. The raw message never reaches the
+ *   client and is not logged either: logs get the SQLSTATE and a short fingerprint only.
+ * - Anything not in the table is 500 `internal`.
+ * - Roadmap 2.1: other phases may only ADD rows here.
+ */
+
+/** DB access grade of the call (DATABASE_ACCESS.md 2). Decides how 401/403 from the gateway are read. */
+export type DbGrade = 'P' | 'U' | 'S' | 'R' | 'A';
+
+export interface GuardRule {
+  match: RegExp;
+  code: ErrorCode;
+  issue: string;
+}
+
+/** Guard-trigger / function messages (P0001). First match wins, so specific rules come first. */
+export const DB_GUARD_ERRORS: readonly GuardRule[] = [
+  // Roles and permissions
+  { match: /^Teacher role required/, code: 'role_required', issue: 'teacher_role_required' },
+  { match: /^Student role required$/, code: 'role_required', issue: 'student_role_required' },
+  { match: /^Licensed institution teacher required$/, code: 'role_required', issue: 'licensed_teacher_required' },
+  { match: /^Matching global account role required$/, code: 'role_required', issue: 'global_role_required' },
+  { match: /^Administrator required/, code: 'forbidden', issue: 'admin_required' },
+  { match: /^Authorized (workspace editor|grader) required$/, code: 'forbidden', issue: 'workspace_permission_required' },
+  { match: /^Teacher approval required$/, code: 'forbidden', issue: 'teacher_approval_required' },
+  { match: /^Active organization required$/, code: 'forbidden', issue: 'active_organization_required' },
+  { match: /^(Student file scope mismatch|Private object in student publication|Private or unsupported student dependency)$/, code: 'forbidden', issue: 'storage_scope_violation' },
+  { match: /^Submission deadline passed$/, code: 'forbidden', issue: 'deadline_passed' },
+  // Billing state and limits
+  { match: /^Billing account is read-only$/, code: 'read_only_account', issue: 'read_only_account' },
+  { match: /^Storage quota exceeded$/, code: 'quota_exceeded', issue: 'storage_quota_exceeded' },
+  { match: /^Teacher seat limit exceeded$/, code: 'limit_exceeded', issue: 'teacher_seat_limit' },
+  { match: /^Student limit exceeded$/, code: 'limit_exceeded', issue: 'student_limit' },
+  { match: /^Published workspace limit exceeded$/, code: 'limit_exceeded', issue: 'published_workspace_limit' },
+  { match: /^Attempt limit exceeded$/, code: 'limit_exceeded', issue: 'attempt_limit' },
+  { match: /^Promotion limit exceeded$/, code: 'limit_exceeded', issue: 'promotion_limit' },
+  { match: /^Scheduled (publication|end) requires eligible plan$/, code: 'plan_required', issue: 'plan_required' },
+  // Benefits (trial / beta)
+  { match: /^Trial already claimed$/, code: 'state_conflict', issue: 'trial_already_claimed' },
+  { match: /^Beta already granted$/, code: 'state_conflict', issue: 'beta_already_granted' },
+  { match: /^Existing subscription must be resolved first$/, code: 'state_conflict', issue: 'subscription_exists' },
+  { match: /^Unresolved payment requires reconciliation$/, code: 'state_conflict', issue: 'payment_unresolved' },
+  { match: /^Manual grants disabled pending policy$/, code: 'state_conflict', issue: 'manual_grants_disabled' },
+  // Revisions and lifecycle
+  { match: /^(Stale or missing (draft revision|problem version)|Current workspace revision required)$/, code: 'revision_conflict', issue: 'stale_revision' },
+  { match: /^(Upload reservation expired|Workspace restore period expired)$/, code: 'gone', issue: 'expired' },
+  { match: /^Object is still referenced$/, code: 'state_conflict', issue: 'object_referenced' },
+  { match: /^Publication not live$/, code: 'state_conflict', issue: 'publication_not_live' },
+  { match: /immutable/i, code: 'state_conflict', issue: 'immutable' },
+  { match: /^(Workspace unavailable|[A-Z][a-z]+( [a-z]+)* missing)$/, code: 'not_found', issue: 'not_found' },
+];
+
+/** SQLSTATE → code for errors that are not guard messages. */
+export const SQLSTATE_ERRORS: Readonly<Record<string, { code: ErrorCode; issue: string }>> = {
+  '23505': { code: 'conflict', issue: 'unique_violation' },
+  '23503': { code: 'conflict', issue: 'reference_violation' },
+  '23514': { code: 'invalid_request', issue: 'check_violation' },
+  '23502': { code: 'invalid_request', issue: 'not_null_violation' },
+  '22P02': { code: 'invalid_request', issue: 'invalid_value' },
+  '22001': { code: 'invalid_request', issue: 'value_too_long' },
+  '40001': { code: 'conflict', issue: 'serialization_failure' },
+  '40P01': { code: 'conflict', issue: 'deadlock' },
+  '55P03': { code: 'conflict', issue: 'lock_not_available' },
+  '57014': { code: 'upstream_timeout', issue: 'statement_timeout' },
+};
+
+/** PostgREST errors meaning "this schema/function/table is not deployed (yet)": a server-side gap, not a client bug. */
+const NOT_DEPLOYED = new Set(['PGRST106', 'PGRST202', 'PGRST205', '42883', '42P01', '3F000']);
+
+/** A cause whose `name` carries only the SQLSTATE and a fingerprint; the error handler logs `cause.name` only. */
+export class DbErrorCause extends Error {
+  constructor(status: number, sqlstate: string | undefined, message: string | undefined) {
+    super('db error');
+    this.name = `DbError[${status}:${sqlstate ?? '-'}:${fingerprint(message ?? '')}]`;
+  }
+}
+
+/** 32-bit FNV-1a, hex. Lets operators correlate repeated errors without logging the text. */
+export function fingerprint(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+export interface UpstreamFailure {
+  status: number;
+  /** SQLSTATE or PostgREST/Auth error code from the response body. */
+  code?: string | undefined;
+  message?: string | undefined;
+  grade: DbGrade;
+}
+
+export function lookupGuardRule(message: string): GuardRule | undefined {
+  return DB_GUARD_ERRORS.find((rule) => rule.match.test(message));
+}
+
+/** Maps a non-2xx Supabase response to an ApiError. Never copies upstream text into the error. */
+export function mapDbError(failure: UpstreamFailure): ApiError {
+  const { status, code, message, grade } = failure;
+  const cause = new DbErrorCause(status, code, message);
+  const userGrade = grade === 'U';
+
+  if (code === 'P0001' && message) {
+    const rule = lookupGuardRule(message);
+    if (rule) return new ApiError(rule.code, { cause, details: [{ issue: rule.issue }] });
+    return new ApiError('internal', { cause });
+  }
+  if (status >= 500 && code !== '57014') return new ApiError('upstream_unavailable', { status: 502, cause });
+  if (status === 401 || code === 'PGRST301' || code === 'PGRST302') {
+    // U: Supabase rejected the caller's token. S/R/P: our own key was rejected (misconfiguration).
+    return userGrade ? new ApiError('unauthorized', { cause }) : new ApiError('upstream_unavailable', { status: 503, cause });
+  }
+  if (status === 403) {
+    // 42501 for a server key means a missing GRANT: a server bug, never the caller's fault.
+    return userGrade && code !== '42501' ? new ApiError('unauthorized', { cause }) : new ApiError('internal', { cause });
+  }
+  if (code && SQLSTATE_ERRORS[code]) {
+    const mapped = SQLSTATE_ERRORS[code];
+    return new ApiError(mapped.code, { cause, details: [{ issue: mapped.issue }] });
+  }
+  if (code && NOT_DEPLOYED.has(code)) {
+    return new ApiError('upstream_unavailable', { status: 503, cause });
+  }
+  if (code === 'PGRST116') return new ApiError('not_found', { cause });
+  if (status === 408 || status === 504) return new ApiError('upstream_timeout', { cause });
+  if (status === 429) return new ApiError('upstream_unavailable', { status: 503, cause, headers: { 'Retry-After': '30' } });
+  return new ApiError('internal', { cause });
+}

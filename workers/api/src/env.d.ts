@@ -1,0 +1,11 @@
+/**
+ * Bindings that `wrangler types` cannot see because they are not in wrangler.jsonc yet.
+ *
+ * SUPABASE_SECRET_KEY — Supabase secret API key (`sb_secret_…`), DB access grades S/R (docs/backend/DATABASE_ACCESS.md 2.1).
+ * Not registered on the remote Worker: registering it needs explicit user approval. Optional on purpose: without it the
+ * server-key paths fail closed with 503 (`db/privileged.ts`). Only `src/db/privileged.ts` may read the value
+ * (enforced by test/contract/db-boundary.test.ts).
+ */
+interface Env {
+  SUPABASE_SECRET_KEY?: string;
+}

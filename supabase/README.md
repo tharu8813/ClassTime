@@ -1,7 +1,7 @@
 # 데이터베이스 재구축 및 복구 가이드
 
 ## 구성 및 원본
-- `migrations/`: 34개 실제 원본 마이그레이션 + 1개 복원된 인증 baseline. timestamp 순서대로 적용한다.
+- `migrations/`: 34개 실제 원본 마이그레이션 + 1개 복원된 인증 baseline + 검토된 원격 미적용 4개(`migration-manifest.json`의 `pending_migrations`, Phase 3). timestamp 순서대로 적용한다.
 - `migration-manifest.json`: 원본 version/name/byte length/MD5. 원본 파일의 Git blob SHA-1도 원격 DB에서 계산해 GitHub tree와 34/34 일치 검증했다.
 - `verify-migration-archive.cjs`: 로컬 파일 원본 바이트 검사. 실행 가능한 SQL의 안전성이나 의미적 동등성을 보증하지 않는다.
 - `tests/schema_contract.sql`: STEP 8-8 기준 읽기 전용 구조/권한/카탈로그 검사.
