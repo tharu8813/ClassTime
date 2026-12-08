@@ -4,7 +4,7 @@ description: ClassTime 이메일(Resend) 작업 안내. 현재 이메일 기능�
 metadata:
   owner: classtime
   surveyed: "2026-12-08"
-  supabase-migration: "20261207163617"
+  supabase-migration: "20261208120300"
   status: "not implemented; sending domain not registered; delivery queue table built in Supabase"
 ---
 

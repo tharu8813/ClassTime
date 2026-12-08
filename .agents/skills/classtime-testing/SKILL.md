@@ -4,8 +4,8 @@ description: ClassTime 테스트 작업 안내. 기존 node:test 기반 테스�
 metadata:
   owner: classtime
   surveyed: "2026-12-08"
-  supabase-migration: "20261207163617"
-  status: "desktop tests implemented; DB doc checks implemented; backend/RLS tests not implemented"
+  supabase-migration: "20261208120300"
+  status: "desktop tests, DB replay/integration & doc checks implemented; Phase 3.5 remote dev E2E verified; email tests not implemented"
 ---
 
 # ClassTime 테스트

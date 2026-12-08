@@ -1,7 +1,7 @@
 # ClassTime Supabase 함수·트리거
 
-> **조사일 2026-12-08** · **마지막 확인 마이그레이션 `20261207163617`** (총 34개)
-> 함수 85개(`private` 79, `public` 6), 사용자 트리거 111개(`public` 110 + `auth.users` 1), 이벤트 트리거 `ensure_rls`.
+> **조사일 2026-12-08** · **마지막 확인 마이그레이션 `20261208120300`** (총 38개)
+> 함수 86개(`private` 79, `public` 6, `api` 1), 사용자 트리거 111개(`public` 110 + `auth.users` 1), 이벤트 트리거 `ensure_rls`.
 > 함수 본문 앞부분만 읽어 요약했다. 정확한 동작은 원격 정의(`pg_get_functiondef`)를 다시 읽어 확인한다. 재검증: [DATABASE_MIGRATIONS.md](DATABASE_MIGRATIONS.md).
 
 ## 1. 공통 사항

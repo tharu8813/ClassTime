@@ -4,7 +4,7 @@ description: ClassTime 파일 저장소 작업 안내. 현재 구현된 로컬 �
 metadata:
   owner: classtime
   surveyed: "2026-12-08"
-  supabase-migration: "20261207163617"
+  supabase-migration: "20261208120300"
   status: "local storage implemented; storage registry built in Supabase; R2 bucket empty, no code"
 ---
 

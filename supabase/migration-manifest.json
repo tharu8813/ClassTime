@@ -240,11 +240,7 @@
       "bytes": 5649,
       "md5": "1cd3d908967dc200b6be8822a119271d",
       "path": "supabase/migrations/20261207163617_classtime_unresolved_payment_checkout_serialization.sql"
-    }
-  ],
-  "remote_sql_bytes": 275162,
-  "pending_note": "Reviewed repo-only migrations awaiting a user-approved remote apply. Move each entry into remote_migrations once applied; never edit a listed file.",
-  "pending_migrations": [
+    },
     {
       "version": "20261208120000",
       "name": "classtime_view_privilege_cleanup",
@@ -281,5 +277,8 @@
       "design": "M-11",
       "issue": 99
     }
-  ]
+  ],
+  "remote_sql_bytes": 279434,
+  "pending_note": "Reviewed repo-only migrations awaiting a user-approved remote apply. Move each entry into remote_migrations once applied; never edit a listed file.",
+  "pending_migrations": []
 }

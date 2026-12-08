@@ -1,15 +1,14 @@
-# Worker 현재 상태 (2026-12-08, Cloudflare MCP GET 조회)
+# Worker 현재 상태 (2026-12-08, Phase 3.5 배포 완료)
 
 | 항목 | 값 |
 |---|---|
 | 이름 | `classtime-api-dev` |
-| 생성·수정 | 2026-12-07 |
+| URL | `https://classtime-api-dev.classtime.workers.dev` |
 | compatibility_date | `2026-12-07`, flags 없음 |
 | 핸들러 | `fetch` |
-| 코드 | 대시보드 Hello World 템플릿. 모든 요청에 `Hello World!` |
-| 저장소 소스 | `workers/api/`(Phase 1, **미배포**). 원격 코드는 아직 위 템플릿 |
-| `workers.dev` | 켜짐, Preview URL 꺼짐 |
-| Observability | 로그 켜짐·보관, traces 꺼짐, `redact_query_string: false` |
+| 코드 | `workers/api/` (Phase 1 + Phase 3 배포 완료, Version `8692987a-7592-4725-8f67-38085f9517df`) |
+| `workers.dev` | 켜짐 |
+| Observability | 로그 켜짐·보관, `redact_query_string: false` |
 
 ## 바인딩 (이름과 종류만. 값은 기록하지 않는다)
 
@@ -17,8 +16,11 @@
 |---|---|---|---|
 | `CLASSTIME_STORAGE` | R2 bucket | `classtime-dev` | `classtime-storage` |
 | `RESEND_API_KEY` | secret_text | – | `classtime-email` |
+| `SUPABASE_SECRET_KEY` | secret_text | – | Phase 3.5 등록 (`sb_secret_...`, grade S/R) |
 | `SUPABASE_URL` | plain_text | – | 공개 값 |
-| `SUPABASE_PUBLISHABLE_KEY` | plain_text | – | 공개 키. RLS가 유일한 보호 수단 |
+| `SUPABASE_PUBLISHABLE_KEY` | plain_text | – | 공개 키 (`keep_vars: true`로 유지) |
+| `RATE_LIMIT_PUBLIC` | ratelimit | ns 1001 | 60 req/60s |
+| `RATE_LIMIT_USER` | ratelimit | ns 1002 | 120 req/60s |
 
 ### 저장소 `workers/api/wrangler.jsonc` (배포 전, 2026-12-08)
 
