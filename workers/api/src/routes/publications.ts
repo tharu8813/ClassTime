@@ -47,6 +47,7 @@ import {
   parseUuidParam,
 } from '../http/headers.ts';
 import { requireAuth } from '../middleware/auth.ts';
+import { requireClassroomOwner } from '../middleware/classroom-owner.ts';
 import { userRateLimit } from '../middleware/rate-limit.ts';
 import { parseIdempotencyKey, withIdempotency } from '../services/idempotency.ts';
 import {
@@ -170,7 +171,7 @@ async function uploadManifestObject(
 }
 
 /** POST /v1/workspaces/:wsId/snapshots — build separated student/private manifests, upload to R2, and seal snapshot. */
-publicationRoutes.post('/v1/workspaces/:wsId/snapshots', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+publicationRoutes.post('/v1/workspaces/:wsId/snapshots', requireAuth({ liveSession: true }), userRateLimit, requireClassroomOwner, async (c) => {
   const wsId = parseUuidParam(c.req.param('wsId'), 'wsId');
   const expectedRevision = parseIfMatch(c.req.header('If-Match'), true)!;
   const key = parseIdempotencyKey(c.req.header('Idempotency-Key'));
@@ -289,7 +290,7 @@ publicationRoutes.post('/v1/workspaces/:wsId/snapshots', requireAuth({ liveSessi
 });
 
 /** GET /v1/workspaces/:wsId/snapshots — list sealed snapshots (version_number desc). */
-publicationRoutes.get('/v1/workspaces/:wsId/snapshots', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+publicationRoutes.get('/v1/workspaces/:wsId/snapshots', requireAuth({ liveSession: true }), userRateLimit, requireClassroomOwner, async (c) => {
   const wsId = parseUuidParam(c.req.param('wsId'), 'wsId');
   const limit = parsePageLimit(c.req.query('limit'));
   const rawCursor = c.req.query('cursor');
@@ -311,7 +312,7 @@ publicationRoutes.get('/v1/workspaces/:wsId/snapshots', requireAuth({ liveSessio
 });
 
 /** GET /v1/workspaces/:wsId/publication — current publication status, counts, and active join code metadata. */
-publicationRoutes.get('/v1/workspaces/:wsId/publication', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+publicationRoutes.get('/v1/workspaces/:wsId/publication', requireAuth({ liveSession: true }), userRateLimit, requireClassroomOwner, async (c) => {
   const wsId = parseUuidParam(c.req.param('wsId'), 'wsId');
   const row = await getPublicationDetail(dbContext(c), wsId);
   if (!row) {
@@ -322,7 +323,7 @@ publicationRoutes.get('/v1/workspaces/:wsId/publication', requireAuth({ liveSess
 });
 
 /** PATCH /v1/workspaces/:wsId/publication — update approvalRequired, joinEnabled, or schedule times. */
-publicationRoutes.patch('/v1/workspaces/:wsId/publication', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+publicationRoutes.patch('/v1/workspaces/:wsId/publication', requireAuth({ liveSession: true }), userRateLimit, requireClassroomOwner, async (c) => {
   const wsId = parseUuidParam(c.req.param('wsId'), 'wsId');
   const expectedRevision = parseIfMatch(c.req.header('If-Match'), true)!;
   const body = await readJsonBody(c, PublicationPatch);
@@ -359,7 +360,7 @@ function parseJsonPayload<T>(raw: string, schema: z.ZodType<T>): T {
 }
 
 /** POST /v1/workspaces/:wsId/publication:publish — publish or schedule a sealed snapshot. */
-publicationRoutes.post('/v1/workspaces/:wsId/publication:publish', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+publicationRoutes.post('/v1/workspaces/:wsId/publication:publish', requireAuth({ liveSession: true }), userRateLimit, requireClassroomOwner, async (c) => {
   const wsId = parseUuidParam(c.req.param('wsId'), 'wsId');
   const key = parseIdempotencyKey(c.req.header('Idempotency-Key'));
   const rawBody = await c.req.text();
@@ -390,7 +391,7 @@ publicationRoutes.post('/v1/workspaces/:wsId/publication:publish', requireAuth({
 });
 
 /** POST /v1/workspaces/:wsId/publication:unpublish — take publication offline. */
-publicationRoutes.post('/v1/workspaces/:wsId/publication:unpublish', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+publicationRoutes.post('/v1/workspaces/:wsId/publication:unpublish', requireAuth({ liveSession: true }), userRateLimit, requireClassroomOwner, async (c) => {
   const wsId = parseUuidParam(c.req.param('wsId'), 'wsId');
   const key = parseIdempotencyKey(c.req.header('Idempotency-Key'));
 
@@ -412,7 +413,7 @@ publicationRoutes.post('/v1/workspaces/:wsId/publication:unpublish', requireAuth
 });
 
 /** POST /v1/workspaces/:wsId/publication/join-codes — issue 6-digit join code (returned once, stored as HMAC-SHA256). */
-publicationRoutes.post('/v1/workspaces/:wsId/publication/join-codes', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+publicationRoutes.post('/v1/workspaces/:wsId/publication/join-codes', requireAuth({ liveSession: true }), userRateLimit, requireClassroomOwner, async (c) => {
   const wsId = parseUuidParam(c.req.param('wsId'), 'wsId');
   const key = parseIdempotencyKey(c.req.header('Idempotency-Key'));
   const rawBody = await c.req.text();
@@ -461,7 +462,7 @@ publicationRoutes.post('/v1/workspaces/:wsId/publication/join-codes', requireAut
 });
 
 /** DELETE /v1/workspaces/:wsId/publication/join-codes/:joinCodeId — revoke join code immediately. */
-publicationRoutes.delete('/v1/workspaces/:wsId/publication/join-codes/:joinCodeId', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+publicationRoutes.delete('/v1/workspaces/:wsId/publication/join-codes/:joinCodeId', requireAuth({ liveSession: true }), userRateLimit, requireClassroomOwner, async (c) => {
   const wsId = parseUuidParam(c.req.param('wsId'), 'wsId');
   const joinCodeId = parseUuidParam(c.req.param('joinCodeId'), 'joinCodeId');
 
@@ -474,7 +475,7 @@ publicationRoutes.delete('/v1/workspaces/:wsId/publication/join-codes/:joinCodeI
 });
 
 /** GET /v1/workspaces/:wsId/enrollments — list workspace enrollments (display name & status only). */
-publicationRoutes.get('/v1/workspaces/:wsId/enrollments', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+publicationRoutes.get('/v1/workspaces/:wsId/enrollments', requireAuth({ liveSession: true }), userRateLimit, requireClassroomOwner, async (c) => {
   const wsId = parseUuidParam(c.req.param('wsId'), 'wsId');
   const limit = parsePageLimit(c.req.query('limit'));
   const rawStatus = c.req.query('status');
@@ -503,7 +504,7 @@ publicationRoutes.get('/v1/workspaces/:wsId/enrollments', requireAuth({ liveSess
 });
 
 /** PATCH /v1/workspaces/:wsId/enrollments/:enrollmentId — approve, reject, or block an enrollment. */
-publicationRoutes.patch('/v1/workspaces/:wsId/enrollments/:enrollmentId', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+publicationRoutes.patch('/v1/workspaces/:wsId/enrollments/:enrollmentId', requireAuth({ liveSession: true }), userRateLimit, requireClassroomOwner, async (c) => {
   const wsId = parseUuidParam(c.req.param('wsId'), 'wsId');
   const enrollmentId = parseUuidParam(c.req.param('enrollmentId'), 'enrollmentId');
   const body = await readJsonBody(c, EnrollmentStatusPatch);
@@ -513,7 +514,7 @@ publicationRoutes.patch('/v1/workspaces/:wsId/enrollments/:enrollmentId', requir
 });
 
 /** PUT /v1/workspaces/:wsId/enrollments/:enrollmentId/visibility/:problemId — toggle problem visibility per student. */
-publicationRoutes.put('/v1/workspaces/:wsId/enrollments/:enrollmentId/visibility/:problemId', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+publicationRoutes.put('/v1/workspaces/:wsId/enrollments/:enrollmentId/visibility/:problemId', requireAuth({ liveSession: true }), userRateLimit, requireClassroomOwner, async (c) => {
   const wsId = parseUuidParam(c.req.param('wsId'), 'wsId');
   const enrollmentId = parseUuidParam(c.req.param('enrollmentId'), 'enrollmentId');
   const problemId = parseUuidParam(c.req.param('problemId'), 'problemId');
@@ -530,7 +531,7 @@ publicationRoutes.put('/v1/workspaces/:wsId/enrollments/:enrollmentId/visibility
 });
 
 /** PUT /v1/workspaces/:wsId/publication/deadlines/:problemId — set or clear problem deadline. */
-publicationRoutes.put('/v1/workspaces/:wsId/publication/deadlines/:problemId', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+publicationRoutes.put('/v1/workspaces/:wsId/publication/deadlines/:problemId', requireAuth({ liveSession: true }), userRateLimit, requireClassroomOwner, async (c) => {
   const wsId = parseUuidParam(c.req.param('wsId'), 'wsId');
   const problemId = parseUuidParam(c.req.param('problemId'), 'problemId');
   const body = await readJsonBody(c, ProblemDeadlinePut);

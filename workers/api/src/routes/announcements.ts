@@ -6,6 +6,7 @@ import { createAnnouncement, listAnnouncements, withdrawAnnouncement } from '../
 import { readJsonBody } from '../http/body.ts';
 import { decodeCursor, encodeCursor, parsePageLimit, parseUuidParam } from '../http/headers.ts';
 import { requireAuth } from '../middleware/auth.ts';
+import { requireClassroomOwner } from '../middleware/classroom-owner.ts';
 import { userRateLimit } from '../middleware/rate-limit.ts';
 import { toAnnouncement } from '../services/announcements.ts';
 import { parseIdempotencyKey, withIdempotency } from '../services/idempotency.ts';
@@ -53,6 +54,7 @@ announcementRoutes.post(
   '/v1/workspaces/:wsId/publication/announcements',
   requireAuth({ liveSession: true }),
   userRateLimit,
+  requireClassroomOwner,
   async (c) => {
     const workspaceId = parseUuidParam(c.req.param('wsId'), 'wsId');
     const key = parseIdempotencyKey(c.req.header('Idempotency-Key'));
@@ -85,6 +87,7 @@ announcementRoutes.delete(
   '/v1/workspaces/:wsId/publication/announcements/:announcementId',
   requireAuth({ liveSession: true }),
   userRateLimit,
+  requireClassroomOwner,
   async (c) => {
     const workspaceId = parseUuidParam(c.req.param('wsId'), 'wsId');
     const announcementId = parseUuidParam(c.req.param('announcementId'), 'announcementId');

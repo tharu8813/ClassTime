@@ -20,6 +20,7 @@ import { ApiError } from '../errors.ts';
 import { readJsonBody } from '../http/body.ts';
 import { parseUuidParam } from '../http/headers.ts';
 import { requireAuth } from '../middleware/auth.ts';
+import { requireClassroomOwner } from '../middleware/classroom-owner.ts';
 import { userRateLimit } from '../middleware/rate-limit.ts';
 import {
   recordGradingRunsBatch,
@@ -45,6 +46,7 @@ gradingRoutes.post(
   '/v1/workspaces/:wsId/submissions/:submissionId/grading-runs',
   requireAuth({ liveSession: true }),
   userRateLimit,
+  requireClassroomOwner,
   async (c) => {
     const workspaceId = parseUuidParam(c.req.param('wsId'), 'wsId');
     const submissionId = parseUuidParam(c.req.param('submissionId'), 'submissionId');
@@ -90,6 +92,7 @@ gradingRoutes.post(
   '/v1/workspaces/:wsId/grading-runs:batch',
   requireAuth({ liveSession: true }),
   userRateLimit,
+  requireClassroomOwner,
   async (c) => {
     const workspaceId = parseUuidParam(c.req.param('wsId'), 'wsId');
     const key = parseIdempotencyKey(c.req.header('Idempotency-Key'));
@@ -121,6 +124,7 @@ gradingRoutes.post(
   '/v1/workspaces/:wsId/submissions/:submissionId/grades',
   requireAuth({ liveSession: true }),
   userRateLimit,
+  requireClassroomOwner,
   async (c) => {
     const workspaceId = parseUuidParam(c.req.param('wsId'), 'wsId');
     const submissionId = parseUuidParam(c.req.param('submissionId'), 'submissionId');
@@ -156,6 +160,7 @@ gradingRoutes.post(
   '/v1/workspaces/:wsId/submissions/:submissionId/feedback',
   requireAuth({ liveSession: true }),
   userRateLimit,
+  requireClassroomOwner,
   async (c) => {
     const workspaceId = parseUuidParam(c.req.param('wsId'), 'wsId');
     const submissionId = parseUuidParam(c.req.param('submissionId'), 'submissionId');
@@ -199,6 +204,7 @@ gradingRoutes.post(
   '/v1/workspaces/:wsId/submissions/:submissionId/resubmission-requests',
   requireAuth({ liveSession: true }),
   userRateLimit,
+  requireClassroomOwner,
   async (c) => {
     const workspaceId = parseUuidParam(c.req.param('wsId'), 'wsId');
     const submissionId = parseUuidParam(c.req.param('submissionId'), 'submissionId');
@@ -233,6 +239,7 @@ gradingRoutes.delete(
   '/v1/workspaces/:wsId/submissions/:submissionId/resubmission-requests/:requestId',
   requireAuth({ liveSession: true }),
   userRateLimit,
+  requireClassroomOwner,
   async (c) => {
     const workspaceId = parseUuidParam(c.req.param('wsId'), 'wsId');
     const submissionId = parseUuidParam(c.req.param('submissionId'), 'submissionId');
@@ -248,6 +255,7 @@ gradingRoutes.get(
   '/v1/workspaces/:wsId/gradebook',
   requireAuth({ liveSession: true }),
   userRateLimit,
+  requireClassroomOwner,
   async (c) => {
     const workspaceId = parseUuidParam(c.req.param('wsId'), 'wsId');
     const raw = await getWorkspaceGradebook(dbContext(c), workspaceId);

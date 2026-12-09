@@ -8,6 +8,8 @@
  */
 interface Env {
   SUPABASE_SECRET_KEY?: string;
+  /** Server-only UUID of the single approved teacher/operator. Missing or invalid denies privileged routes. */
+  PRIVATE_CLASSROOM_OWNER_ID?: string;
   JOIN_CODE_HMAC_SECRET?: string;
   RESEND_WEBHOOK_SECRET?: string;
   EMAIL_FROM_NOTICE?: string;

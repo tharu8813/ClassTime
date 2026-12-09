@@ -13,6 +13,7 @@ const TEST_BINDINGS = {
   // Fake server key so grade S/R code paths run against the fake PostgREST (never a real key).
   SUPABASE_SECRET_KEY: 'test-server-key-not-real',
   BUILD_COMMIT: 'test',
+  PRIVATE_CLASSROOM_OWNER_ID: '6f1c2d3e-4a5b-4c6d-8e7f-90a1b2c3d4e5',
 };
 
 export default defineConfig({

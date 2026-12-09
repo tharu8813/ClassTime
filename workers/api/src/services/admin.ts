@@ -55,10 +55,11 @@ import type {
 } from '../db/service-status.ts';
 import { isoTimestamp } from '../db/upstream.ts';
 import { ApiError } from '../errors.ts';
+import { isClassroomOwner } from '../middleware/classroom-owner.ts';
 import { redactSensitiveText, toSupportMessage, toSupportTicketSummary } from './support.ts';
 
 /**
- * Enforces global service operator role (`public.user_roles` with `role = 'admin'`).
+ * Enforces the configured owner UUID AND global service operator role (`public.user_roles` with `role = 'admin'`).
  * Organization admins (`organization_members`) are NOT service admins and receive 403.
  * Denied attempts are recorded in `audit_logs`.
  */
@@ -66,7 +67,7 @@ export async function assertServiceAdmin(
   ctx: DbContext,
   waitUntil?: (promise: Promise<unknown>) => void,
 ): Promise<void> {
-  const ok = await isServiceAdmin(ctx);
+  const ok = isClassroomOwner(ctx.env, ctx.actorId) && await isServiceAdmin(ctx);
   if (!ok) {
     const logPromise = insertAuditLog(ctx, {
       actorKind: 'user',

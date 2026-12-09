@@ -106,6 +106,24 @@ describe('minimal admin API (/v1/admin/*)', () => {
     expect(ErrorResponse.parse(await revokedRes.json()).error.code).toBe('session_revoked');
   });
 
+  it('denies another valid admin and missing/invalid owner binding without removing the DB admin check', async () => {
+    const db = fakeDb({ roles: ['admin'] }, { 'POST /rest/v1/audit_logs': () => new Response(null, { status: 201 }) });
+    const app = await makeTestApp({ fetch: db.fetch });
+    const owner = bearer(await app.signer.sign(validClaims()));
+    const other = bearer(await app.signer.sign(validClaims({ sub: OTHER_USER_ID, user_metadata: { role: 'admin', ownerId: TEST_USER_ID } })));
+    const binding = serverEnv();
+    expect((await app.request('/v1/admin/overview', { headers: other }, binding)).status).toBe(403);
+    expect((await app.request('/v1/admin/overview', { headers: owner }, { ...binding, PRIVATE_CLASSROOM_OWNER_ID: '' })).status).toBe(403);
+    expect((await app.request('/v1/admin/overview', { headers: owner }, { ...binding, PRIVATE_CLASSROOM_OWNER_ID: TEST_USER_ID + ',' + OTHER_USER_ID })).status).toBe(403);
+    const missing = { ...binding };
+    delete missing.PRIVATE_CLASSROOM_OWNER_ID;
+    expect((await app.request('/v1/admin/overview', { headers: owner }, missing)).status).toBe(403);
+    expect(db.callsTo('GET', '/rest/v1/user_roles')).toHaveLength(0);
+    db.state.roles = ['teacher'];
+    expect((await app.request('/v1/admin/overview', { headers: owner }, binding)).status).toBe(403);
+    expect(db.callsTo('GET', '/rest/v1/user_roles')).toHaveLength(1);
+  });
+
   it('serves overview & redacted error logs and enforces audit logs on operational mutations', async () => {
     const auditInserts: Record<string, unknown>[] = [];
     const db = fakeDb(
