@@ -30,7 +30,7 @@
 | `cloud:publish-validate` | `{ cloudWorkspaceId? }` | `valid: boolean, issues: Array<{ level: 'error'\|'warning', message, lessonId?, problemId? }>, summary: { lessonsCount, problemsCount, hiddenTestsCount }` | 게시 전 로컬/클라우드 초안 유효성 검사(빈 문제, 평가 모드 충돌 등) |
 | `cloud:publish-publish` | `{ cloudWorkspaceId, createSnapshot?: boolean, snapshotId?, approvalRequired?, joinEnabled?, scheduledStartAt?, scheduledEndAt? }` | `publication, snapshot?` | (필요 시 동기화 + 스냅샷 생성 후) 온라인 게시 또는 예약 게시 |
 | `cloud:publish-unpublish` | `{ cloudWorkspaceId }` | `publication` | 게시 종료(`offline`) |
-| `cloud:publish-settings` | `{ cloudWorkspaceId, approvalRequired?, joinEnabled?, scheduledStartAt?, scheduledEndAt? }` | `publication` | 승인 필요·참여 허용·예약 시각 수정 |
+| `cloud:publish-settings` | `{ cloudWorkspaceId, approvalRequired?, joinEnabled?, scheduledStartAt?, scheduledEndAt? }` | `publication` | 참여 허용·예약 시각 수정. 비공개 운영에서는 교사 승인 필수, 기존 호환용 approvalRequired 값은 서버에서 true로 강제 |
 | `cloud:publish-snapshots` | `{ cloudWorkspaceId, cursor?, limit? }` | `items, page` | 게시 스냅샷 버전 이력 조회 |
 | `cloud:publish-join-code-issue` | `{ cloudWorkspaceId, expiresAt?, revokeExisting?: boolean }` | `joinCode: { id, code, expiresAt, createdAt }` | 6자리 입장 코드 발급/재발급(`code` 원문 1회 반환) |
 | `cloud:publish-join-code-revoke` | `{ cloudWorkspaceId, joinCodeId }` | `revoked: true` | 활성 입장 코드 폐기 |

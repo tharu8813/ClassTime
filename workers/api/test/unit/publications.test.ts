@@ -349,6 +349,7 @@ describe('publications API (/v1/workspaces/:wsId/*)', () => {
         'POST /rest/v1/rpc/get_publication_detail': () => Response.json([pubDetailRow()]),
         'POST /rest/v1/rpc/set_publication_state': (call) => {
           const body = call.body as Record<string, unknown>;
+          expect(body['p_approval_required']).toBe(true);
           if (body['p_action'] === 'publish' && body['p_scheduled_start_at']) {
             return pgError(400, 'P0001', 'Scheduled publication requires eligible plan');
           }
@@ -380,11 +381,21 @@ describe('publications API (/v1/workspaces/:wsId/*)', () => {
 
     const patchRes = await request(
       `/v1/workspaces/${WS_ID}/publication`,
-      jsonReq('PATCH', { approvalRequired: true }, { ...bearer(token), 'If-Match': '"1"' }),
+      jsonReq('PATCH', { approvalRequired: false }, { ...bearer(token), 'If-Match': '"1"' }),
       pubEnv(),
     );
     expect(patchRes.status).toBe(200);
     expect(patchRes.headers.get('ETag')).toBe('"2"');
+    expect(dataEnvelope(PublicationDetail).parse(await patchRes.json()).data.approvalRequired).toBe(true);
+
+    // An older client may send false explicitly. The server must still send true to the DB.
+    const publishRes = await request(
+      `/v1/workspaces/${WS_ID}/publication:publish`,
+      jsonReq('POST', { snapshotId: SNAP_ID, approvalRequired: false }, { ...bearer(token), 'Idempotency-Key': crypto.randomUUID() }),
+      pubEnv(),
+    );
+    expect(publishRes.status).toBe(200);
+    expect(dataEnvelope(PublicationDetail).parse(await publishRes.json()).data.approvalRequired).toBe(true);
 
     const schedRes = await request(
       `/v1/workspaces/${WS_ID}/publication:publish`,

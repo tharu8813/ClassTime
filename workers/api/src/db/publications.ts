@@ -137,7 +137,6 @@ export async function getPublicationDetail(ctx: DbContext, workspaceId: string):
 export async function setPublicationState(ctx: DbContext, workspaceId: string, input: {
     action: 'publish' | 'unpublish' | 'patch';
     snapshotId?: string | undefined;
-    approvalRequired?: boolean | undefined;
     joinEnabled?: boolean | undefined;
     scheduledStartAt?: string | null | undefined;
     scheduledEndAt?: string | null | undefined;
@@ -151,7 +150,8 @@ export async function setPublicationState(ctx: DbContext, workspaceId: string, i
       p_workspace_id: workspaceId,
       p_action: input.action,
       p_snapshot_id: input.snapshotId ?? null,
-      p_approval_required: input.approvalRequired ?? null,
+      // Preserve the legacy request schema, but never allow an online publication to opt out of approval.
+      p_approval_required: true,
       p_join_enabled: input.joinEnabled ?? null,
       p_scheduled_start_at: input.scheduledStartAt ?? null,
       p_scheduled_end_at: input.scheduledEndAt ?? null,
