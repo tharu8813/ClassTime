@@ -1,6 +1,6 @@
 # ClassTime 2.0 현재 개발 현황 (GitHub 기준)
 
-> 기준일: 2026-12-09 · 기준 브랜치: `origin/main` (`2d3286a`, PR #146)  
+> 기준일: 2026-12-09 · 기준 브랜치: `origin/main` (`015471e`, PR #147)  
 > 관련 문서: [DEVELOPMENT_HANDOFF.md](DEVELOPMENT_HANDOFF.md) · [LOCAL_WORK_RECOVERY_2026-12-09.md](LOCAL_WORK_RECOVERY_2026-12-09.md) · [CLASSTIME_2_DEVELOPMENT.md](CLASSTIME_2_DEVELOPMENT.md) · [RELEASE_READINESS_TRACKING.md](../backend/RELEASE_READINESS_TRACKING.md)
 
 ---
@@ -9,8 +9,8 @@
 
 - **출시 전략**: ClassTime 2.0은 **로그인 기반 무료 온라인 서비스**를 먼저 출시한다([FREE_LAUNCH_POLICY.md](../backend/FREE_LAUNCH_POLICY.md)).
 - **보류 정책**: 구독제, 정기 결제, 유료 상품 구매 기능(기존 Phase 8, `#106`)과 교육기관 관리 UI(Phase 4B UI, `#101`)는 출시 이후 버전으로 보류한다. 이미 구축된 Supabase 요금제·구독·결제 테이블 및 `billing_entitlements` 뷰는 삭제·훼손하지 않고 유지한다([BILLING_DEFERMENT.md](../backend/BILLING_DEFERMENT.md)).
-- **최신 `main` 커밋**: `2d3286a` (`Merge pull request #146 from tharu8813/docs/free-launch-strategy-roadmap`, 2026-12-09 병합)
-  - Phase 6E 통합·원격 E2E 검증 완료 커밋은 `5f9b06d` (PR #137)이며, 이후 PR #146에서는 무료 온라인 출시 전략 문서 및 Phase 7~10 로드맵·프롬프트 재구성만 반영되었다.
+- **최신 `main` 커밋**: `015471e` (`Merge pull request #147 from tharu8813/fix/java-home-javapath-shim`, 2026-12-09 병합)
+  - Phase 6E 통합·원격 E2E 검증 완료(`5f9b06d`, PR #137), 무료 온라인 출시 전략 문서(`2d3286a`, PR #146), 인수인계 문서(`e3a56ca`, PR #148), Oracle `javapath` shim JDK 탐색 수정(`015471e`, PR #147)이 `main`에 반영되었다.
 
 ---
 
@@ -34,7 +34,7 @@
 | **필수 이메일 기능** | **개발 준비 완료** | Supabase `email_deliveries` 표와 `email_dispatch` 플래그만 존재(비활성). Worker outbox·Cron·Resend 웹훅·이메일 템플릿 구현은 Phase 7A(`#138`), Resend 도메인·Custom SMTP 연결은 사용자 설정 대기(`REL-01`, `REL-02`). |
 | **무료 온라인 공개 정책** | **개발 준비 완료** | 정책 문서([FREE_LAUNCH_POLICY.md](../backend/FREE_LAUNCH_POLICY.md)) 및 프롬프트(`PHASE_8A_FREE_LAUNCH_POLICY.md`) 작성 완료, 이슈 `#140` 등록. `free_launch_mode` 서버 오버라이드, 무료 한도 수치 확정 및 구독 UI 숨김 구현은 Phase 8A 대기. |
 | **구독제 및 결제 보류 상태** | **출시 이후 보류** | Supabase 카탈로그·구독·결제 테이블 및 `billing_entitlements` 뷰는 보존 중. `payment_checkout` 플래그 `false` 유지, PG 연동·구독 UI는 `#106`으로 출시 이후 보류([BILLING_DEFERMENT.md](../backend/BILLING_DEFERMENT.md)). |
-| **JDK 경로 탐색 오류** | **구현 완료 및 PR 검증 대기** | `fix/java-home-javapath-shim` 브랜치(`133fce4`, Draft PR [#147](https://github.com/tharu8813/ClassTime/pull/147))에서 `core/runtime/java-home.cjs` 구현 완료. 단, 현재 재검증에서 `java-home.test.cjs` 5/5 통과, `offline-workflow.test.cjs` 1/2 통과(line 58 `run:diagnose` 실패)로 총 6/7 통과 상태. 추가 수정·검증 후 병합 필요. |
+| **JDK 경로 탐색 오류** | **구현 완료 및 main 병합** | `fix/java-home-javapath-shim`([PR #147](https://github.com/tharu8813/ClassTime/pull/147), `015471e`)에서 `core/runtime/java-home.cjs` 구현·`main` 병합 및 GitHub Actions CI 전체 통과(`REL-09` 해결). 이전 로컬 재검증의 `tests/offline-workflow.test.cjs:58` 실패는 로컬 에이전트 셸의 격리 데스크톱(`WinSta0\exebox-*`) DACL로 인한 `0xC0000142`로 규명되어 `.agents/skills/classtime-testing/SKILL.md`에 문서화했다. |
 | **학생 동기화 충돌 처리** | **미착수** | 현재 Student 충돌 대화 상자가 첫 번째 충돌 문제만 처리하는 한계 존재([REMOTE_DEPLOYMENT_PHASE_6E.md](../backend/REMOTE_DEPLOYMENT_PHASE_6E.md) 5장). 다중 문제 일괄/순차 충돌 해결 UI는 Phase 8B(`#141`, `REL-10`) 예정. |
 | **교사 공지 작성 UI** | **미착수** | Worker API·DB·학생 공지 표시만 존재하며 Editor 내 공지 작성·관리 UI는 없음. Phase 8B(`#141`, `REL-11`) 예정. |
 | **실제 데스크톱 GUI 테스트** | **미착수** | 현재까지 Main 서비스 + 렌더러 단위 테스트 및 원격 API E2E만 수행. 실제 Electron 교사/학생 앱 GUI E2E, 비로그인 오프라인 회귀, 네트워크 단절/재연결 검증은 Phase 9A(`#143`, `REL-13`) 예정. |
@@ -45,8 +45,8 @@
 
 ## 3. 문서와 실제 코드/이슈 간 불일치 사항
 
-1. **완료된 Phase의 GitHub 이슈 미종료**: Phase 4A(`#100`), Phase 4C(`#102`), Phase 5(`#103`) 이슈가 코드 병합·원격 검증 완료 후에도 `OPEN` 상태로 남아 있다(이슈 정리 시 닫기 권장).
-2. **`fix/java-home-javapath-shim` 테스트 상태 차이**: 이전 세션 로그(`dbfd93fc`)에서는 번들 JDK 제외 `npm test` 통과를 보고했으나, 2026-12-09 커밋 `133fce4` 기준 직접 재검증에서는 `tests/offline-workflow.test.cjs:58`(`run:diagnose` 검증) 1건이 실패해 6/7 통과 상태이다(Draft PR [#147](https://github.com/tharu8813/ClassTime/pull/147)에 상세 기록).
+1. **완료된 Phase의 GitHub 이슈 정리 완료**: Phase 4A(`#100`), Phase 4C(`#102`), Phase 5(`#103`) 이슈는 완료 내역을 남기고 종료 처리했다.
+2. **`fix/java-home-javapath-shim` 테스트 원인 규명 및 병합 완료**: 이전 로컬 재검증에서 실패한 `tests/offline-workflow.test.cjs:58`(`run:diagnose`)은 `WinSta0\exebox-*` 격리 데스크톱 DACL 제약(`0xC0000142`)으로 확인되어 `.agents/skills/classtime-testing/SKILL.md`에 문서화했고, PR [#147](https://github.com/tharu8813/ClassTime/pull/147)은 최신 CI 전체 통과 후 `main`에 병합되었다.
 3. **설치본 기본 엔드포인트**: 온라인 기능 코드(Phase 1~6E)는 모두 `main`에 병합되어 있으나, `electron/cloud/config.cjs`의 `DEFAULT_ENDPOINTS`가 빈 문자열이므로 환경 변수 주입 없이는 설치본에서 클라우드 로그인이 비활성 상태로 동작한다(의도된 보류 상태, `REL-03`).
 
 ---
