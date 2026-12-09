@@ -956,6 +956,21 @@ paths:
       parameters:
         - $ref: '#/components/parameters/IfMatch'
         - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                lessonIds:
+                  type: array
+                  description: Complete selection of cloud lesson UUIDs; omitted preserves legacy full-draft publishing.
+                  minItems: 1
+                  maxItems: 500
+                  uniqueItems: true
+                  items: { type: string, format: uuid }
       responses:
         '201':
           description: Sealed snapshot

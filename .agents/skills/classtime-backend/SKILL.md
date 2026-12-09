@@ -89,3 +89,5 @@ metadata:
 - `docs/backend/DATABASE_SECURITY.md`, `docs/backend/DATABASE_FUNCTIONS.md`
 - `electron/main.cjs` (`configureOffline`), `electron/ipc-security.cjs`
 - `../classtime-architecture/assets/survey.json`
+
+- 개별 수업 게시 기반: snapshot POST의 선택적 `lessonIds`는 전체 공개 수업 UUID 집합이다. 선택 필터는 공개 테스트 R2 hydration/manifest/의존성 생성 이전에 적용한다. 생략은 기존 전체 초안 호환; 빈/중복/미존재/문제 없는 수업 선택은 거부. 교사 UI·선택 복원·실제 통합 검증은 후속이며 기존 수강 기록을 삭제하지 않는다.

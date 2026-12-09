@@ -53,6 +53,41 @@ function assertNoPrivateDataInStudentManifest(node: unknown, path = '$'): void {
   }
 }
 
+/**
+ * Select the complete set of lessons for a new immutable course snapshot.
+ * IDs are cloud lesson UUIDs, never local legacy IDs. Preserve original order.
+ * Filter before any test hydration, upload or dependency registration.
+ */
+export function selectSnapshotLessons(draft: WorkspaceDraft, lessonIds: readonly string[]): WorkspaceDraft {
+  const selected = new Set(lessonIds.map(id => id.toLowerCase()));
+  if (selected.size === 0 || selected.size !== lessonIds.length) {
+    throw new ApiError('invalid_request', { details: [{ field: 'lessonIds', issue: 'empty_or_duplicate_selection' }] });
+  }
+  const lessons = draft.lessons.filter(l => typeof l['id'] === 'string' && selected.has(l['id'].toLowerCase()));
+  if (lessons.length !== selected.size) {
+    throw new ApiError('invalid_request', { details: [{ field: 'lessonIds', issue: 'unknown_lesson' }] });
+  }
+  const problems = draft.problems.filter(p => typeof p['lessonId'] === 'string' && selected.has(p['lessonId'].toLowerCase()));
+  const populated = new Set(problems.map(p => String(p['lessonId']).toLowerCase()));
+  if ([...selected].some(id => !populated.has(id))) {
+    throw new ApiError('invalid_request', { details: [{ field: 'lessonIds', issue: 'empty_lesson' }] });
+  }
+  const problemIds = new Set(problems.map(p => p['id']));
+  const belongs = (row: Record<string, unknown>) => problemIds.has(row['problemId']);
+  const problemLibraries = draft.problemLibraries.filter(belongs);
+  const libraryIds = new Set(problemLibraries.map(row => row['libraryId']));
+  return {
+    ...draft,
+    lessons,
+    problems,
+    projectNodes: draft.projectNodes.filter(belongs),
+    tests: draft.tests.filter(belongs),
+    privateMaterials: draft.privateMaterials.filter(belongs),
+    problemLibraries,
+    libraries: draft.libraries.filter(l => libraryIds.has(l['id'])),
+  };
+}
+
 export async function buildSnapshotManifests(
   draft: WorkspaceDraft,
   snapshotId: string,
