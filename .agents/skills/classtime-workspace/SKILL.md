@@ -80,3 +80,5 @@ metadata:
 - `core/workspace.cjs`, `core/course-v2.cjs`, `core/quiz.cjs`, `core/assessment-policy.cjs`, `core/package-engine.cjs`, `core/classtime-file.cjs`, `core/submission.cjs`
 - `electron/workspace-ipc.cjs`, `electron/learning-ipc.cjs`
 - `docs/backend/DATABASE_SCHEMA.md`(3.5–3.6), `docs/backend/DATABASE_RELATIONSHIPS.md`
+
+- 개별 게시 로컬 ID 매핑: `electron/cloud/publish/lesson-index.cjs`의 초안 범위/리비전 검증, `legacyId` 우선 식별 규칙을 사용한다. 미존재 게시 수업을 `missingCloudIds`로 보존하고 복원 불완전 상태에서 임의 재게시 금지. 아직 UI/IPC 연결 전이다.
