@@ -148,3 +148,7 @@ Phase 5A 구현 시 아래 `P0001` 가드 예외 매핑을 `DB_GUARD_ERRORS`에 
   - `api.withdraw_enrollment(p_actor_id, p_enrollment_id)`
   - `api.get_student_lesson(p_actor_id, p_enrollment_id)`
   - `api.get_storage_object_for_actor(p_actor_id, p_request_id, p_require_write)` (기존 Storage RPC 갱신: 활성 수강생의 `publication_student`·`workspace_file`·`library` 읽기 허용, `private_material`·`test`·`publication_private` 차단)
+
+## 비공개 강의의 수업 선택 스냅샷 (서버 기반)
+
+`POST /v1/workspaces/{wsId}/snapshots`는 선택적으로 `{ "lessonIds": ["<cloud-lesson-uuid>"] }`를 받는다. 이 배열은 새 게시 버전에 포함할 **전체** 수업 집합이며 추가분만 보내는 API가 아니다. 누락/빈 body/`{}`는 구버전의 전체 초안 게시 호환 동작이다. 빈 배열, 중복, 다른 워크스페이스/삭제된 수업 ID, 문제가 없는 선택 수업은 400이며 파일 예약 이전에 거부한다. 선택은 DB 초안의 UUID를 기준으로 하고 원래 순서를 유지한다. 선택한 문제에 연결된 노드·공개/비공개 테스트·비공개 자료·라이브러리 관계 및 해당 라이브러리만 스냅샷에 포함한다. If-Match와 Idempotency-Key 유지, 선택 집합도 멱등성 해시에 포함한다. 동일 publication의 스냅샷 교체를 재사용하므로 강의 코드와 등록 ID를 바꿀 필요는 없다. 이 PR은 서버 기반 기능이며 교사 UI/IPC, 기존 공개 수업 선택 복원 및 재게시 UX, 실제 DB/다중 PC 검증은 후속 작업이다. 선택하지 않은 수업의 기존 학습 기록은 삭제하지 않는다.

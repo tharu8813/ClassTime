@@ -19,6 +19,11 @@ const WS_ID = '22222222-3333-4444-8555-666666666666';
 const SNAP_ID = '33333333-4444-4555-8666-777777777777';
 const CODE_ID = '44444444-5555-4666-8777-888888888888';
 const EN_ID = '55555555-6666-4777-8888-999999999999';
+const LESSON_ONE = '12121212-1212-4121-8121-121212121212';
+const LESSON_TWO = '23232323-2323-4232-8232-232323232323';
+const EMPTY_LESSON = '34343434-3434-4343-8343-343434343434';
+const DRAFT_NODE = '45454545-4545-4454-8454-454545454545';
+const DRAFT_LIB = '56565656-5656-4565-8565-565656565656';
 const PROB_LEARNING_ID = '66666666-7777-4888-9999-aaaaaaaaaaaa';
 const PROB_ASSESS_ID = '77777777-8888-4999-aaaa-bbbbbbbbbbbb';
 const NODE_REQ_ID = '88888888-9999-4aaa-bbbb-cccccccccccc';
@@ -94,16 +99,18 @@ describe('publications API (/v1/workspaces/:wsId/*)', () => {
               updatedAt: '2026-12-09T00:10:00Z',
               deletedAt: null,
             },
-            lessons: [{ id: '12121212-1212-4121-8121-121212121212', title: '1강', position: 1 }],
+            lessons: [{ id: LESSON_ONE, title: '1강', position: 1 }, { id: LESSON_TWO, title: '미게시 초안', position: 2 }, { id: EMPTY_LESSON, title: '빈 수업', position: 3 }],
             problems: [
               {
                 id: PROB_LEARNING_ID,
+                lessonId: LESSON_ONE,
                 title: '연습 문제',
                 assessmentMode: 'learning',
                 gradingVersion: 1,
               },
               {
                 id: PROB_ASSESS_ID,
+                lessonId: LESSON_TWO,
                 title: '시험 문제',
                 assessmentMode: 'assessment',
                 gradingVersion: 2,
@@ -119,6 +126,7 @@ describe('publications API (/v1/workspaces/:wsId/*)', () => {
                 sha256: 'a'.repeat(64),
                 sizeBytes: 42,
               },
+              { id: crypto.randomUUID(), problemId: PROB_ASSESS_ID, path: 'draft-secret.py', nodeType: 'file', objectRequestId: DRAFT_NODE, sha256: 'd'.repeat(64), sizeBytes: 1 },
             ],
             tests: [
               {
@@ -155,8 +163,9 @@ describe('publications API (/v1/workspaces/:wsId/*)', () => {
                 sha256: 'b'.repeat(64),
                 sizeBytes: 100,
               },
+              { id: DRAFT_LIB, name: 'draft-secret.jar', purpose: 'classpath', objectRequestId: DRAFT_LIB, sha256: 'e'.repeat(64), sizeBytes: 1 },
             ],
-            problemLibraries: [{ problemId: PROB_LEARNING_ID, libraryId: '17171717-1717-4171-8171-171717171717' }],
+            problemLibraries: [{ problemId: PROB_LEARNING_ID, libraryId: '17171717-1717-4171-8171-171717171717' }, { problemId: PROB_ASSESS_ID, libraryId: DRAFT_LIB }],
             privateMaterials: [
               {
                 problemId: PROB_LEARNING_ID,
@@ -263,7 +272,39 @@ describe('publications API (/v1/workspaces/:wsId/*)', () => {
     expect(privateJson.hiddenTests).toHaveLength(2);
 
     // Check dependencies passed to RPC exclude private material
+    expect(capturedSnapshotRpc?.['p_student_dependency_request_ids']).toEqual([NODE_REQ_ID, DRAFT_NODE, LIB_REQ_ID, DRAFT_LIB]);
+
+    // Explicit selection must filter before upload, including dependency and private manifest scope.
+    const selectedHeaders = { ...bearer(token), 'If-Match': '"3"', 'Idempotency-Key': crypto.randomUUID() };
+    const selected = await request(
+      `/v1/workspaces/${WS_ID}/snapshots`,
+      jsonReq('POST', { lessonIds: [LESSON_ONE] }, selectedHeaders), pubEnv(),
+    );
+    expect(selected.status).toBe(201);
+    const selectedStudent = await (await env.CLASSTIME_STORAGE.get(reservedObjects['publication_student']!))!.text();
+    const selectedPrivate = await (await env.CLASSTIME_STORAGE.get(reservedObjects['publication_private']!))!.text();
+    const manifest = JSON.parse(selectedStudent);
+    expect(manifest.lessons.map((l: { id: string }) => l.id)).toEqual([LESSON_ONE]);
+    expect(manifest.problems.map((p: { id: string }) => p.id)).toEqual([PROB_LEARNING_ID]);
+    expect(manifest.projectNodes).toHaveLength(1);
+    expect(manifest.libraries).toHaveLength(1);
+    expect(manifest.problemLibraries).toHaveLength(1);
+    for (const forbidden of [LESSON_TWO, PROB_ASSESS_ID, DRAFT_NODE, DRAFT_LIB, '미게시 초안', 'draft-secret', 'exam-out']) {
+      expect(selectedStudent).not.toContain(forbidden);
+      expect(selectedPrivate).not.toContain(forbidden);
+    }
+    expect(capturedSnapshotRpc?.['p_problems']).toEqual([{ problemId: PROB_LEARNING_ID, gradingVersion: 1 }]);
     expect(capturedSnapshotRpc?.['p_student_dependency_request_ids']).toEqual([NODE_REQ_ID, LIB_REQ_ID]);
+
+    const reservationCount = db.callsTo('POST', '/rest/v1/rpc/reserve_storage_object').length;
+    for (const lessonIds of [[], [LESSON_ONE, LESSON_ONE], [EMPTY_LESSON], [crypto.randomUUID()]]) {
+      const denied = await request(
+        `/v1/workspaces/${WS_ID}/snapshots`,
+        jsonReq('POST', { lessonIds }, { ...selectedHeaders, 'Idempotency-Key': crypto.randomUUID() }), pubEnv(),
+      );
+      expect(denied.status).toBe(400);
+    }
+    expect(db.callsTo('POST', '/rest/v1/rpc/reserve_storage_object')).toHaveLength(reservationCount);
   });
 
   it('rejects empty draft snapshot with 400 invalid_request and stale revision with 409', async () => {

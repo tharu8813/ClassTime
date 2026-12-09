@@ -52,6 +52,7 @@ import { userRateLimit } from '../middleware/rate-limit.ts';
 import { parseIdempotencyKey, withIdempotency } from '../services/idempotency.ts';
 import {
   buildSnapshotManifests,
+  selectSnapshotLessons,
   generateSixDigitJoinCode,
   hmacJoinCode,
 } from '../services/publications.ts';
@@ -65,6 +66,7 @@ import type { AppEnv } from '../context.ts';
 export const publicationRoutes = new Hono<AppEnv>();
 
 const SnapshotCursor = z.strictObject({ versionNumber: z.int().min(1) });
+const SnapshotCreateBody = z.strictObject({ lessonIds: z.array(Uuid).min(1).max(500).optional() });
 const EnrollmentListCursor = z.strictObject({ requestedAt: z.string(), id: Uuid });
 const EnrollmentStatusFilter = z.enum(ENROLLMENT_STATUSES);
 
@@ -175,6 +177,9 @@ publicationRoutes.post('/v1/workspaces/:wsId/snapshots', requireAuth({ liveSessi
   const wsId = parseUuidParam(c.req.param('wsId'), 'wsId');
   const expectedRevision = parseIfMatch(c.req.header('If-Match'), true)!;
   const key = parseIdempotencyKey(c.req.header('Idempotency-Key'));
+  // Old clients sent no body or {}. Retain full-draft behavior only for those requests.
+  const body = c.req.raw.body ? await readJsonBody(c, SnapshotCreateBody) : undefined;
+  const lessonIds = body?.lessonIds?.map(id => id.toLowerCase()).sort();
   const ctx = dbContext(c);
 
   const bucket = c.env.CLASSTIME_STORAGE;
@@ -190,7 +195,7 @@ publicationRoutes.post('/v1/workspaces/:wsId/snapshots', requireAuth({ liveSessi
       actorId: c.get('auth').actorId,
       operation: `snapshot-create:${wsId}`,
       key,
-      body: String(expectedRevision),
+      body: lessonIds === undefined ? String(expectedRevision) : JSON.stringify({ expectedRevision, lessonIds }),
       waitUntil: waitUntilFor(c),
     },
     async () => {
@@ -199,7 +204,7 @@ publicationRoutes.post('/v1/workspaces/:wsId/snapshots', requireAuth({ liveSessi
         throw new ApiError('not_found');
       }
       const rawWs = (rawDraft['workspace'] ?? {}) as Record<string, unknown>;
-      const draft = WorkspaceDraft.parse({
+      let draft = WorkspaceDraft.parse({
         workspace: {
           ...rawWs,
           createdAt: isoTimestamp(String(rawWs['createdAt'])),
@@ -225,6 +230,8 @@ publicationRoutes.post('/v1/workspaces/:wsId/snapshots', requireAuth({ liveSessi
           ],
         });
       }
+
+      if (lessonIds !== undefined) draft = selectSnapshotLessons(draft, lessonIds);
 
       // Inline public test payloads from R2 into the student manifest so students never need `purpose = 'test'` R2 access.
       const probModes = new Map<string, string>();
