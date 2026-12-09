@@ -151,6 +151,10 @@ export function createCloudGradingClient({
     closeResubmission: payload => call('cloud:grading-close-resubmission', payload),
     getGradebook: cloudWorkspaceId => call('cloud:grading-get-gradebook', { cloudWorkspaceId }),
     exportGradebookCsv: cloudWorkspaceId => call('cloud:grading-export-gradebook-csv', { cloudWorkspaceId }),
+    listAnnouncements: payload => call('cloud:grading-list-announcements', typeof payload === 'string' ? { cloudWorkspaceId: payload } : payload),
+    createAnnouncement: payload => call('cloud:grading-create-announcement', payload),
+    updateAnnouncement: payload => call('cloud:grading-update-announcement', payload),
+    withdrawAnnouncement: payload => call('cloud:grading-withdraw-announcement', payload),
     subscribe(callback) { return onCloudGradingEvent(payload => callback?.(payload)); }
   };
 }

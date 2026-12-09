@@ -8,7 +8,11 @@ const ISSUE_MESSAGES = Object.freeze({
   resubmission_already_open: '이미 열린 재제출 요청이 있습니다.',
   storage_scope_violation: '저장소 접근 범위를 벗어났습니다.',
   workspace_permission_required: '이 작업에 대한 권한이 없습니다.',
-  plan_required: '현재 요금제에서는 사용할 수 없는 기능입니다.'
+  plan_required: '현재 요금제에서는 사용할 수 없는 기능입니다.',
+  publication_offline: '선생님이 수업을 종료했거나 비공개로 전환했습니다. 로컬 작업 내용은 그대로 안전하게 보존됩니다.',
+  enrollment_blocked: '이 수업의 참여 권한이 제한되었습니다. 선생님에게 문의하세요.',
+  enrollment_withdrawn: '이 수업에서 수강 철회 상태입니다.',
+  enrollment_pending: '선생님의 참여 승인을 기다리고 있습니다.'
 });
 
 const CODE_MESSAGES = Object.freeze({
@@ -19,7 +23,16 @@ const CODE_MESSAGES = Object.freeze({
   unauthorized: 'ClassTime 계정으로 먼저 로그인하세요.',
   session_expired: '로그인이 만료되었습니다. 다시 로그인하세요.',
   network_unavailable: '인터넷에 연결할 수 없습니다. 오프라인 대기열에 저장되어 연결 시 다시 전송됩니다.',
-  network_timeout: '서버 응답 시간이 초과되었습니다. 잠시 후 다시 시도하세요.'
+  network_timeout: '서버 응답 시간이 초과되었습니다. 잠시 후 다시 시도하세요.',
+  upstream_unavailable: '서버 연결이 일시적으로 원활하지 않습니다. 대기열에 저장되어 자동으로 다시 시도합니다.',
+  upstream_timeout: '서버 응답이 지연되고 있습니다. 잠시 후 자동으로 다시 시도합니다.',
+  rate_limited: '요청이 많아 잠시 대기 중입니다. 곧 자동으로 다시 전송됩니다.',
+  maintenance: '온라인 서비스 점검 중입니다. 오프라인에서 계속 풀 수 있습니다.',
+  idempotency_conflict: '이미 처리된 요청과 다른 내용입니다. 새로 고친 뒤 다시 시도하세요.',
+  gone: '수업이 종료되었거나 더 이상 접근할 수 없습니다. 로컬 파일은 그대로 유지됩니다.',
+  forbidden: '이 수업에 대한 접근 권한이 변경되었습니다. 선생님에게 참여 상태를 확인하세요.',
+  not_found: '수업 또는 문제 정보를 찾을 수 없습니다. 수업을 다시 동기화하세요.',
+  state_conflict: '현재 수업 상태에서는 이 작업을 진행할 수 없습니다. 수업 상태를 새로 고침하세요.'
 });
 
 export function formatLearningError(error) {
@@ -30,9 +43,15 @@ export function formatLearningError(error) {
   return error.message || '요청을 처리하지 못했습니다.';
 }
 
-export function describeAutosaveState({ status = 'idle', pending = 0, draftRevision = null } = {}) {
-  if (status === 'conflict') {
-    return { label: '클라우드 충돌', tone: 'warn' };
+export function describeAutosaveState({ status = 'idle', pending = 0, draftRevision = null, conflictCount = 0 } = {}) {
+  if (conflictCount > 0 || status === 'conflict') {
+    return { label: conflictCount > 1 ? `클라우드 충돌 (${conflictCount}문제)` : '클라우드 충돌', tone: 'warn' };
+  }
+  if (status === 'access_changed') {
+    return { label: '수업 상태 변경됨', tone: 'warn' };
+  }
+  if (status === 'offline') {
+    return { label: pending > 0 ? `오프라인 · 대기 ${pending}건` : '오프라인 (로컬 저장됨)', tone: 'warn' };
   }
   if (pending > 0) {
     return { label: `오프라인 대기 ${pending}건`, tone: 'warn' };
@@ -91,6 +110,8 @@ export function createCloudLearningClient(ipc = api) {
       invoke('cloud:learning-save-draft', { enrollmentId, problemId, reason, recordVersion }),
     resolveConflict: (enrollmentId, problemId, resolution) =>
       invoke('cloud:learning-resolve-conflict', { enrollmentId, problemId, resolution }),
+    compareConflict: (enrollmentId, problemId) =>
+      invoke('cloud:learning-compare-conflict', { enrollmentId, problemId }),
     recordAttempt: (enrollmentId, { problemId, outcome, practice = false, reportedScore = null, durationMs = 0 }) =>
       invoke('cloud:learning-record-attempt', { enrollmentId, problemId, outcome, practice, reportedScore, durationMs }),
     prepareSubmit: (enrollmentId, problemIds = null) =>

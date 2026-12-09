@@ -35,7 +35,9 @@ async function startFakeLearningCloud(options = {}) {
     uploadCount: 0,
     faults: {
       forceOffline: false,
-      forceStatusOnce: null
+      forceStatusOnce: null,
+      forceStatusQueue: [],
+      dropAfterSubmissionCommitOnce: false
     },
     ...options
   };
@@ -110,7 +112,12 @@ async function startFakeLearningCloud(options = {}) {
     if (state.faults.forceStatusOnce) {
       const fault = state.faults.forceStatusOnce;
       state.faults.forceStatusOnce = null;
-      return sendError(res, fault.status, fault.code, fault.message || '강제 오류');
+      return sendError(res, fault.status, fault.code, fault.message || '강제 오류', fault.details);
+    }
+
+    if (Array.isArray(state.faults.forceStatusQueue) && state.faults.forceStatusQueue.length > 0) {
+      const fault = state.faults.forceStatusQueue.shift();
+      return sendError(res, fault.status, fault.code, fault.message || '강제 오류', fault.details);
     }
 
     const authHeader = String(req.headers.authorization || '');
@@ -335,8 +342,13 @@ async function startFakeLearningCloud(options = {}) {
         const idemKey = req.headers['idempotency-key'];
         if (!idemKey) return sendError(res, 400, 'invalid_request', 'Idempotency-Key 필수');
         const cacheKey = `${session.userId}:POST:${url.pathname}:${idemKey}`;
+        const reqBodyHash = sha256(rawBody);
         if (state.idempotency.has(cacheKey)) {
-          return sendJson(res, 200, state.idempotency.get(cacheKey).body);
+          const cached = state.idempotency.get(cacheKey);
+          if (cached.bodyHash && cached.bodyHash !== reqBodyHash) {
+            return sendError(res, 409, 'idempotency_conflict', '같은 요청이 다른 내용으로 이미 처리되었습니다.');
+          }
+          return sendJson(res, 200, cached.body);
         }
 
         const body = JSON.parse(rawBody.toString('utf8'));
@@ -388,7 +400,13 @@ async function startFakeLearningCloud(options = {}) {
             officialGrade: null
           }
         };
-        state.idempotency.set(cacheKey, { status: 201, body: payload });
+        state.idempotency.set(cacheKey, { status: 201, bodyHash: reqBodyHash, body: payload });
+        if (state.faults.dropAfterSubmissionCommitOnce) {
+          state.faults.dropAfterSubmissionCommitOnce = false;
+          state.faults.forceOffline = true;
+          req.socket.destroy();
+          return;
+        }
         return sendJson(res, 201, payload);
       }
     }

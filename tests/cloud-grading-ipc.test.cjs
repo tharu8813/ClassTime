@@ -68,7 +68,7 @@ async function harness(t, { role = 'teacher', fake: shared = null, linked = true
 }
 
 test('cloud:grading-* IPC는 교사 Editor 메인 창에서만 허용되고 학생 앱·미리보기·AI 튜터 창은 거부된다', async t => {
-  assert.equal(GRADING_CLOUD_CHANNELS.length, 12);
+  assert.equal(GRADING_CLOUD_CHANNELS.length, 16);
   for (const ch of GRADING_CLOUD_CHANNELS) assert.equal(teacherChannel(ch, 'teacher'), true, ch);
   const teacher = await harness(t);
   for (const ch of GRADING_CLOUD_CHANNELS) {
@@ -432,4 +432,60 @@ test('정렬은 서버가 전체 제출 목록 기준으로 하고 다음 페이
   assert.equal(detail.ok, true);
   assert.equal(detail.submission.isLate, true);
   assert.equal(detail.dueAt, '2026-12-08T00:00:00.000Z');
+});
+
+test('교사 공지 작성·조회·수정·삭제가 동작하고 입력 검증 및 권한 오류를 차단한다', async t => {
+  const h = await harness(t);
+  await h.signIn();
+
+  // Validation
+  const emptyTitle = await h.invoke('cloud:grading-create-announcement', { cloudWorkspaceId: h.ws.id, title: '  ', body: '내용' });
+  assert.equal(emptyTitle.ok, false);
+  assert.equal(emptyTitle.error.code, 'invalid_request');
+
+  // Create
+  const created = await h.invoke('cloud:grading-create-announcement', {
+    cloudWorkspaceId: h.ws.id,
+    title: '1차 공지',
+    body: '제출 기한을 확인하세요.'
+  });
+  assert.equal(created.ok, true);
+  assert.equal(created.announcement.title, '1차 공지');
+
+  // List
+  const listed1 = await h.invoke('cloud:grading-list-announcements', { cloudWorkspaceId: h.ws.id });
+  assert.equal(listed1.ok, true);
+  assert.equal(listed1.items.length, 1);
+
+  // Update (creates new, then withdraws old)
+  const updated = await h.invoke('cloud:grading-update-announcement', {
+    cloudWorkspaceId: h.ws.id,
+    announcementId: created.announcement.id,
+    title: '1차 공지 (수정)',
+    body: '수정된 안내입니다.'
+  });
+  assert.equal(updated.ok, true);
+  assert.equal(updated.announcement.title, '1차 공지 (수정)');
+  assert.equal(updated.replacedId, created.announcement.id);
+
+  const listed2 = await h.invoke('cloud:grading-list-announcements', { cloudWorkspaceId: h.ws.id });
+  assert.equal(listed2.items.length, 1);
+  assert.equal(listed2.items[0].id, updated.announcement.id);
+
+  // Withdraw (delete)
+  const deleted = await h.invoke('cloud:grading-withdraw-announcement', {
+    cloudWorkspaceId: h.ws.id,
+    announcementId: updated.announcement.id
+  });
+  assert.equal(deleted.ok, true);
+  assert.ok(deleted.announcement.withdrawnAt);
+
+  const listed3 = await h.invoke('cloud:grading-list-announcements', { cloudWorkspaceId: h.ws.id });
+  assert.equal(listed3.items.length, 0);
+
+  // Permission error regression
+  h.fake.state.nextError = { status: 403, code: 'forbidden', issue: 'workspace_permission_required' };
+  const denied = await h.invoke('cloud:grading-create-announcement', { cloudWorkspaceId: h.ws.id, title: '권한 없음', body: '테스트' });
+  assert.equal(denied.ok, false);
+  assert.equal(denied.error.issue, 'workspace_permission_required');
 });

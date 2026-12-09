@@ -285,9 +285,16 @@ function createCloudGradingService({
         return { gradingRun: null, officialGrade: null, requiresLimitedConfirm: true };
       }
       const recorded = await grading.recordGradingRun({ workspaceId: cloudWorkspaceId, submissionId, run: result.run, idempotencyKey: uuid() });
+      let officialGrade = recorded.officialGrade;
+      if (recordAsOfficialGrade && !officialGrade) {
+        try {
+          const refreshed = await grading.getSubmissionDetail({ workspaceId: cloudWorkspaceId, submissionId });
+          officialGrade = refreshed.grades?.[0] || null;
+        } catch { /* best effort refresh */ }
+      }
       return {
         gradingRun: recorded.gradingRun,
-        officialGrade: recorded.officialGrade,
+        officialGrade,
         requiresLimitedConfirm: false,
         verification: result.verification,
         criteriaChanged: result.criteriaChanged,
@@ -455,6 +462,39 @@ function createCloudGradingService({
     return { path: target, count: rows.length - 1 };
   }
 
+  async function listAnnouncements({ cloudWorkspaceId, cursor, limit } = {}) {
+    const res = await requireClient().listAnnouncements({ workspaceId: cloudWorkspaceId, cursor, limit });
+    return {
+      items: res.items.filter(item => !item.withdrawnAt),
+      page: res.page
+    };
+  }
+
+  async function createAnnouncement({ cloudWorkspaceId, title, body } = {}) {
+    return requireClient().createAnnouncement({ workspaceId: cloudWorkspaceId, title, body, idempotencyKey: uuid() });
+  }
+
+  async function updateAnnouncement({ cloudWorkspaceId, announcementId, title, body } = {}) {
+    const c = requireClient();
+    // Create the replacement announcement before withdrawing the old one so a failure never leaves the class without a notice.
+    const created = await c.createAnnouncement({ workspaceId: cloudWorkspaceId, title, body, idempotencyKey: uuid() });
+    let withdrawWarning = null;
+    try {
+      await c.withdrawAnnouncement({ workspaceId: cloudWorkspaceId, announcementId });
+    } catch (error) {
+      withdrawWarning = error?.message || '이전 공지를 정리하지 못했습니다.';
+    }
+    return {
+      announcement: created.announcement,
+      replacedId: announcementId,
+      ...(withdrawWarning ? { withdrawWarning } : {})
+    };
+  }
+
+  async function withdrawAnnouncement({ cloudWorkspaceId, announcementId } = {}) {
+    return requireClient().withdrawAnnouncement({ workspaceId: cloudWorkspaceId, announcementId });
+  }
+
   function handleAccountChange() {
     codeCache.clear();
     problemMaps.clear();
@@ -465,6 +505,7 @@ function createCloudGradingService({
   return {
     listSubmissions, getSubmissionDetail, loadSubmissionCode, gradeSubmission, gradeBatch, cancelBatch,
     recordManualGrade, addFeedback, requestResubmission, closeResubmission, getGradebook, exportGradebookCsv,
+    listAnnouncements, createAnnouncement, updateAnnouncement, withdrawAnnouncement,
     handleAccountChange, gradebookRows,
     busyReason: () => (active ? '온라인 제출 채점이 진행 중입니다.' : null)
   };

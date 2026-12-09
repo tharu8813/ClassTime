@@ -22,7 +22,7 @@ import { renderOnlineEnrollmentSection, mountOnlineLessonSyncControl } from './s
 import { createCloudLearningClient, formatLearningError } from './shared/cloud-learning-client.mjs';
 import {
   mountCloudLearningControls,
-  openConflictResolveDialog,
+  openMultiConflictResolveDialog,
   openOnlineSubmitDialog,
   openSubmissionHistoryDialog,
   openAnnouncementsDialog
@@ -62,8 +62,10 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
   let savingOnClose = false;
   let timeline = null, stopLive = null, scheduleLive = null, lastSaved = null, quizCheck = null, refreshCheck = null;
   let stopHomeUpdates = null, stopHomeEnrollment = null, stopWorkspaceSync = null, activeCloudEnrollment = null, lastCloudAccount = null;
-  let stopCloudLearningControls = null, cloudAutosaveTimer = null, cloudLearningState = { status: 'idle', pending: 0, draftRevision: null };
+  let stopCloudLearningControls = null, cloudAutosaveTimer = null, cloudLearningState = { status: 'idle', pending: 0, draftRevision: null, conflictCount: 0 };
   const lastCloudSaveAt = new Map();
+  const pendingConflicts = new Map(); // problemId -> { problemId, problemTitle, serverRevision, serverUpdatedAt, localSavedAt }
+  let conflictDialogOpen = false;
   const CLOUD_AUTOSAVE_IDLE_MS = 20_000;
   const CLOUD_AUTOSAVE_MIN_INTERVAL_MS = 60_000;
   const enrollmentClient = preview ? null : createCloudEnrollmentClient(api);
@@ -85,7 +87,15 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         cloudLearningState = { ...cloudLearningState, pending: payload.pending ?? 0 };
         stopCloudLearningControls?.update?.(cloudLearningState);
       } else if (payload.type === 'sync_conflict') {
-        cloudLearningState = { ...cloudLearningState, status: 'conflict' };
+        const title = session?.workspace?.lessons?.flatMap(l => l.problems || []).find(p => p.id === payload.problemId)?.title || '문제';
+        pendingConflicts.set(payload.problemId, {
+          problemId: payload.problemId,
+          problemTitle: title,
+          serverRevision: payload.serverRevision,
+          serverUpdatedAt: payload.serverUpdatedAt || null,
+          localSavedAt: payload.localSavedAt || null
+        });
+        cloudLearningState = { ...cloudLearningState, status: 'conflict', conflictCount: pendingConflicts.size };
         stopCloudLearningControls?.update?.(cloudLearningState);
       }
     });
@@ -125,6 +135,8 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     stopWorkspaceSync?.(); stopWorkspaceSync = null;
     stopCloudLearningControls?.dispose?.(); stopCloudLearningControls = null;
     clearTimeout(cloudAutosaveTimer); cloudAutosaveTimer = null;
+    pendingConflicts.clear();
+    conflictDialogOpen = false;
     tutor?.detach();
     ide?.dispose(); ide = null; statusNode = null; clear(root);
   }
@@ -199,41 +211,72 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     scheduleCloudAutosave(selected);
     scheduleLive?.();
   }
-  async function handleCloudConflict({ enrollmentId, problemId, serverRevision, serverUpdatedAt }) {
+  function updateConflictStatus() {
+    cloudLearningState = {
+      ...cloudLearningState,
+      conflictCount: pendingConflicts.size,
+      status: pendingConflicts.size > 0 ? 'conflict' : (cloudLearningState.status === 'conflict' ? 'idle' : cloudLearningState.status)
+    };
+    stopCloudLearningControls?.update?.(cloudLearningState);
+  }
+  async function resolveOneCloudConflict(enrollmentId, problemId, resolution) {
+    await flush({ checkpoint: true });
+    if (resolution === 'use-cloud' && file?.remembered) {
+      const targetPath = file.path;
+      await fileOp('close');
+      const res = await learningClient.resolveConflict(enrollmentId, problemId, resolution);
+      const reopened = await fileOp('remembered', { path: targetPath });
+      if (reopened) {
+        session = reopened.session;
+        file = reopened.file;
+        pending = {};
+      }
+      if (!res?.ok) throw res?.error || new Error('충돌을 해결하지 못했습니다.');
+      pendingConflicts.delete(problemId);
+      updateConflictStatus();
+      return;
+    }
+    const res = await learningClient.resolveConflict(enrollmentId, problemId, resolution);
+    if (!res?.ok) throw res?.error || new Error('충돌을 해결하지 못했습니다.');
+    if (resolution === 'use-cloud') {
+      session = await api.invoke('student:current');
+    }
+    pendingConflicts.delete(problemId);
+    updateConflictStatus();
+  }
+  function openPendingConflictsDialog() {
+    if (!activeCloudEnrollment || !learningClient || !session || conflictDialogOpen || !pendingConflicts.size) return;
+    const enrollmentId = activeCloudEnrollment.enrollmentId;
+    const conflicts = [...pendingConflicts.values()];
+    let usedCloud = false;
+    conflictDialogOpen = true;
+    openMultiConflictResolveDialog({
+      conflicts,
+      client: learningClient,
+      enrollmentId,
+      onResolveOne: async (problemId, resolution) => {
+        if (resolution === 'use-cloud') usedCloud = true;
+        await resolveOneCloudConflict(enrollmentId, problemId, resolution);
+      },
+      onClose: () => {
+        conflictDialogOpen = false;
+        updateConflictStatus();
+        if (usedCloud) workspace();
+      }
+    });
+  }
+  async function handleCloudConflict({ enrollmentId, problemId, serverRevision, serverUpdatedAt, localSavedAt = null }) {
     if (!activeCloudEnrollment || !learningClient || !session) return;
     const problem = session.workspace?.lessons?.flatMap(l => l.problems || []).find(p => p.id === problemId);
-    openConflictResolveDialog({
+    pendingConflicts.set(problemId, {
+      problemId,
       problemTitle: problem?.title || '문제',
       serverRevision,
       serverUpdatedAt,
-      onResolve: async resolution => {
-        await flush({ checkpoint: true });
-        if (resolution === 'use-cloud' && file?.remembered) {
-          const targetPath = file.path;
-          await fileOp('close');
-          const res = await learningClient.resolveConflict(enrollmentId, problemId, resolution);
-          const reopened = await fileOp('remembered', { path: targetPath });
-          if (reopened) {
-            session = reopened.session;
-            file = reopened.file;
-            pending = {};
-          }
-          if (!res?.ok) throw res?.error || new Error('충돌을 해결하지 못했습니다.');
-          toast('클라우드 코드를 적용했습니다. 이전 로컬 상태는 작업 기록에 백업되었습니다.', 'success');
-          workspace();
-          return;
-        }
-        const res = await learningClient.resolveConflict(enrollmentId, problemId, resolution);
-        if (!res?.ok) throw res?.error || new Error('충돌을 해결하지 못했습니다.');
-        if (resolution === 'use-cloud') {
-          session = await api.invoke('student:current');
-          toast('클라우드 코드를 적용했습니다. 이전 로컬 상태는 작업 기록에 백업되었습니다.', 'success');
-          workspace();
-        } else {
-          toast('내 로컬 코드를 클라우드에 반영했습니다.', 'success');
-        }
-      }
+      localSavedAt
     });
+    updateConflictStatus();
+    openPendingConflictsDialog();
   }
   async function flushCloudDraft({ reason = 'flush', problemId = selected } = {}) {
     if (preview || !activeCloudEnrollment || !learningClient || !problemId || !session) return null;
@@ -248,6 +291,10 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         serverRevision: res.conflict.serverRevision,
         serverUpdatedAt: res.conflict.serverUpdatedAt
       });
+    } else if (res && !res.ok && res.error) {
+      if (['gone', 'forbidden', 'not_found', 'state_conflict'].includes(res.error.code)) {
+        toast(formatLearningError(res.error), 'warning');
+      }
     }
     return res;
   }
@@ -266,15 +313,20 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     if (preview || !learningClient || !enrollmentId) return;
     const res = await learningClient.syncProgress(enrollmentId).catch(() => null);
     if (!res?.ok || !Array.isArray(res.items)) return;
-    const conflictItem = res.items.find(item => item.hasConflict || item.remoteNewer);
-    if (conflictItem) {
-      await handleCloudConflict({
-        enrollmentId,
-        problemId: conflictItem.problemId,
-        serverRevision: conflictItem.draftRevision,
-        serverUpdatedAt: null
+    const conflictItems = res.items.filter(item => item.hasConflict || item.remoteNewer);
+    if (!conflictItems.length) return;
+    for (const item of conflictItems) {
+      const problem = session?.workspace?.lessons?.flatMap(l => l.problems || []).find(p => p.id === item.problemId);
+      pendingConflicts.set(item.problemId, {
+        problemId: item.problemId,
+        problemTitle: problem?.title || '문제',
+        serverRevision: item.draftRevision,
+        serverUpdatedAt: item.serverUpdatedAt || null,
+        localSavedAt: item.localSavedAt || null
       });
     }
+    updateConflictStatus();
+    openPendingConflictsDialog();
   }
   window.addEventListener('beforeunload', event => {
     if (!session || closing) return;
@@ -1454,6 +1506,12 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
           const res = await learningClient.retryQueue(activeCloudEnrollment.enrollmentId);
           if (!res?.ok) { toast(formatLearningError(res?.error), 'error'); return; }
           toast(`대기열 처리 완료: ${res.processed}건 (남은 항목 ${res.remaining}건)`, res.remaining ? 'warning' : 'success');
+        },
+        onOpenConflicts: () => openPendingConflictsDialog(),
+        onRetrySave: async () => {
+          const res = await flushCloudDraft({ reason: 'manual', problemId: selected });
+          if (!res?.ok && res?.error) toast(formatLearningError(res.error), 'error');
+          else if (res?.saved) toast('클라우드에 저장했습니다.', 'success');
         }
       });
       stopCloudLearningControls.update(cloudLearningState);
