@@ -50,3 +50,7 @@ Do not enable global dispatch merely to test. Use a dedicated synthetic dev acco
 ## Auth templates
 
 See [template inventory and backup procedure](../auth-email-templates/README.md). Existing dashboard HTML has not been exported; do not replace it with generated lookalikes. Worker templates are separate. Auth links must follow supported token_hash types; invite/magic link are not supported by current account link handler. Confirm security notification templates contain no action token. Keep link tracking disabled for Auth confirmation if it rewrites links. Record template subjects, exact HTML and dashboard type, verify in dev, apply only with approval.
+
+## Local rescue follow-up (repository only)
+
+The dev custom domain route and `workers_dev: true` are declared together in `workers/api/wrangler.jsonc`. The Pages `_headers` file preserves the current API-capable CSP (rather than the older Supabase-only snapshot) and matches preview security headers, including global `Cache-Control: no-store`. Include `_headers` in the static deployment artifact and verify headers on both account hostnames after separately approved deployment. Existing exact-origin CORS stays in place; negative preflight coverage is extended. No remote deployment, binding, DNS, database or mail operation was performed as part of this recovery.
