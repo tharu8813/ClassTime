@@ -47,6 +47,23 @@ describe('privileged client boundary', () => {
       for (const [, name, params] of exported) expect(params, `${f.rel} ${name}`).toMatch(/^ctx: (DbContext|SystemDbContext)\b/);
     }
   });
+
+  it('admin modules never reference student code, submissions, grades, or deferred billing refund tables', () => {
+    const adminFiles = files.filter((f) => f.rel === 'routes/admin.ts' || f.rel === 'db/admin.ts' || f.rel === 'services/admin.ts');
+    expect(adminFiles.length).toBe(3);
+    const combined = adminFiles.map((f) => f.text).join('\n');
+    for (const forbidden of [
+      'student_progress',
+      'student_code_versions',
+      'grading_runs',
+      'billing_refund_review_queue',
+      'billing_fulfillment_queue',
+      'billing_payment_summary',
+      'submissions',
+    ]) {
+      expect(combined).not.toContain(forbidden);
+    }
+  });
 });
 
 describe('guard message table ↔ migrations', () => {

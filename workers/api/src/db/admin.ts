@@ -141,7 +141,7 @@ export async function isServiceAdmin(ctx: DbContext): Promise<boolean> {
     role: 'eq.admin',
     limit: '1',
   });
-  return rows.length > 0;
+  return rows.some((r) => r.role === 'admin');
 }
 
 export async function insertAuditLog(ctx: DbContext | SystemDbContext,

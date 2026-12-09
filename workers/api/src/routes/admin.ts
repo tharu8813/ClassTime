@@ -55,7 +55,7 @@ import { waitUntilFor } from '../services/wait-until.ts';
 /**
  * Minimal service operator routes (`/v1/admin/*`).
  * Strictly requires global `user_roles.role = 'admin'` and live session.
- * Never exposes student source code, submissions, or grades.
+ * Never exposes student source code, submission bodies, or grades.
  */
 export const adminRoutes = new Hono<AppEnv>();
 
@@ -179,7 +179,9 @@ adminRoutes.get('/v1/admin/users', async (c) => {
 });
 
 async function handleUserRestriction(c: Context<AppEnv>, suspend: boolean) {
-  const userId = parseUuidParam(c.req.param('userId'), 'userId');
+  const suffix = suspend ? ':suspend' : ':unsuspend';
+  const rawUserId = c.req.path.slice('/v1/admin/users/'.length);
+  const userId = parseUuidParam(rawUserId.endsWith(suffix) ? rawUserId.slice(0, -suffix.length) : rawUserId, 'userId');
   const rawBody = await c.req.text();
   if (rawBody.trim().length > 0) {
     let parsedJson: unknown;
@@ -195,9 +197,15 @@ async function handleUserRestriction(c: Context<AppEnv>, suspend: boolean) {
   return c.json({ data }, 200);
 }
 
-adminRoutes.post('/v1/admin/users/:userId:suspend', async (c) => handleUserRestriction(c, true));
+adminRoutes.post('/v1/admin/users/:userId:suspend', async (c, next) => {
+  if (!c.req.path.endsWith(':suspend')) return next();
+  return handleUserRestriction(c, true);
+});
 
-adminRoutes.post('/v1/admin/users/:userId:unsuspend', async (c) => handleUserRestriction(c, false));
+adminRoutes.post('/v1/admin/users/:userId:unsuspend', async (c, next) => {
+  if (!c.req.path.endsWith(':unsuspend')) return next();
+  return handleUserRestriction(c, false);
+});
 
 adminRoutes.get('/v1/admin/support-tickets', async (c) => {
   const limit = parsePageLimit(c.req.query('limit'));
