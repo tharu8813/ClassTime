@@ -16,10 +16,20 @@ import { supabaseRequest, type UpstreamEnv } from './upstream.ts';
 export interface PrivilegedDb {
   /** Grade S read. `query` must contain the actor scope filter. */
   select<Row>(table: string, query: Record<string, string>): Promise<Row[]>;
+  /** Grade S insert (or upsert when `upsertOnConflict` is set). */
+  insert<Row>(
+    table: string,
+    body: Record<string, unknown>,
+    options?: { returnRepresentation?: boolean; upsertOnConflict?: string },
+  ): Promise<Row[]>;
+  /** Grade S patch with `Prefer: return=representation`. */
+  patch<Row>(table: string, query: Record<string, string>, body: Record<string, unknown>): Promise<Row[]>;
   /** Grade R/S RPC. `schema` selects the PostgREST profile (`api` needs to be an exposed schema). */
   rpc<Result>(fn: string, args: Record<string, unknown>, options: { schema: 'public' | 'api'; readOnly: boolean }): Promise<Result>;
   /** Grade S Auth Admin read (e.g., `/auth/v1/admin/users/:id`). Never log returned email addresses. */
   authAdminGet<Result>(path: string): Promise<Result>;
+  /** Grade A Supabase Auth Admin API call (`/auth/v1/admin/...`). */
+  authAdmin<Result>(method: 'GET' | 'PUT' | 'POST', path: string, body?: unknown): Promise<Result>;
 }
 
 function secretHeaders(env: Env): Record<string, string> {
@@ -44,6 +54,45 @@ export function privilegedDb(ctx: UpstreamEnv): PrivilegedDb {
       if (!Array.isArray(body)) throw new ApiError('upstream_unavailable', { status: 502, cause: new Error('Unexpected PostgREST body') });
       return body as Row[];
     },
+    async insert<Row>(
+      table: string,
+      body: Record<string, unknown>,
+      options: { returnRepresentation?: boolean; upsertOnConflict?: string } = {},
+    ) {
+      const returnRepresentation = options.returnRepresentation !== false;
+      const preferParts = [returnRepresentation ? 'return=representation' : 'return=minimal'];
+      const query: Record<string, string> = {};
+      if (options.upsertOnConflict) {
+        preferParts.push('resolution=merge-duplicates');
+        query['on_conflict'] = options.upsertOnConflict;
+      }
+      const res = await supabaseRequest(ctx, {
+        grade: 'S',
+        method: 'POST',
+        path: `/rest/v1/${table}`,
+        query,
+        headers: { ...secretHeaders(ctx.env), Prefer: preferParts.join(',') },
+        body,
+        expect: returnRepresentation ? 'json' : 'none',
+        retry: false,
+      });
+      if (!returnRepresentation) return [] as Row[];
+      if (!Array.isArray(res)) throw new ApiError('upstream_unavailable', { status: 502, cause: new Error('Unexpected PostgREST body') });
+      return res as Row[];
+    },
+    async patch<Row>(table: string, query: Record<string, string>, body: Record<string, unknown>) {
+      const res = await supabaseRequest(ctx, {
+        grade: 'S',
+        method: 'PATCH',
+        path: `/rest/v1/${table}`,
+        query,
+        headers: { ...secretHeaders(ctx.env), Prefer: 'return=representation' },
+        body,
+        retry: false,
+      });
+      if (!Array.isArray(res)) throw new ApiError('upstream_unavailable', { status: 502, cause: new Error('Unexpected PostgREST body') });
+      return res as Row[];
+    },
     async rpc<Result>(fn: string, args: Record<string, unknown>, options: { schema: 'public' | 'api'; readOnly: boolean }) {
       const profile: Record<string, string> = options.schema === 'public' ? {} : { 'Content-Profile': options.schema, 'Accept-Profile': options.schema };
       return (await supabaseRequest(ctx, {
@@ -62,6 +111,19 @@ export function privilegedDb(ctx: UpstreamEnv): PrivilegedDb {
         path,
         headers: secretHeaders(ctx.env),
         retry: true,
+      })) as Result;
+    },
+    async authAdmin<Result>(method: 'GET' | 'PUT' | 'POST', path: string, body?: unknown) {
+      if (!path.startsWith('/auth/v1/admin/')) {
+        throw new ApiError('internal', { cause: new Error('Invalid authAdmin path') });
+      }
+      return (await supabaseRequest(ctx, {
+        grade: 'A',
+        method,
+        path,
+        headers: secretHeaders(ctx.env),
+        ...(body === undefined ? {} : { body }),
+        retry: method === 'GET',
       })) as Result;
     },
   };

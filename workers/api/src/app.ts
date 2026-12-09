@@ -18,6 +18,9 @@ import { submissionRoutes } from './routes/submissions.ts';
 import { systemRoutes } from './routes/system.ts';
 import { resendWebhookRoutes } from './routes/webhooks-resend.ts';
 import { workspaceRoutes } from './routes/workspaces.ts';
+import { serviceStatusRoutes } from './routes/service-status.ts';
+import { supportRoutes } from './routes/support.ts';
+import { adminRoutes } from './routes/admin.ts';
 import type { AppEnv } from './context.ts';
 
 /**
@@ -49,6 +52,10 @@ export function createApp(overrides: Partial<AppDeps> = {}): Hono<AppEnv> {
   app.route('/', announcementRoutes); // Phase 6A
   app.route('/', resendWebhookRoutes); // Phase 7A
   app.route('/', privacyRoutes); // Phase 7B
+
+  app.route('/', serviceStatusRoutes); // Phase 8C
+  app.route('/', supportRoutes); // Phase 8C
+  app.route('/', adminRoutes); // Phase 8C
 
   app.notFound(onNotFound);
   app.onError(onError);

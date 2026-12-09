@@ -1,0 +1,55 @@
+.support-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  background: #e8f5e9;
+  color: #1b5e20;
+}
+
+.status-pill[data-state="degraded"],
+.status-pill[data-state="maintenance"] {
+  background: #fff3e0;
+  color: #e65100;
+}
+
+.status-pill[data-state="outage"] {
+  background: #ffebee;
+  color: #b71c1c;
+}
+
+.components-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+}
+
+.component-card,
+.ticket-card,
+.msg-card,
+.notice-card {
+  border: 1px solid var(--border, #d8dee9);
+  border-radius: 10px;
+  padding: 12px;
+  background: #fff;
+}
+
+.detail-box {
+  border-top: 1px solid var(--border, #d8dee9);
+  padding-top: 16px;
+}
+
+.form-feedback {
+  min-height: 1.25em;
+  font-size: 0.9rem;
+}

@@ -115,8 +115,9 @@ paths:
       operationId: getServiceStatus
       summary: Public component status, incidents and announcements
       security: []
-      x-status: planned
-      x-phase: 9
+      x-status: implemented
+      x-phase: 8C
+      x-db: "S public.service_components, public.service_incidents, public.service_incident_updates, public.active_service_announcements, public.service_feature_flags"
       responses:
         '200':
           description: OK
@@ -126,7 +127,8 @@ paths:
                 type: object
                 required: [data]
                 properties:
-                  data: { $ref: '#/components/schemas/ServiceStatus' }
+                  data: { $ref: '#/components/schemas/ServiceStatusResponse' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /v1/me:
     get:
       tags: [account]
@@ -2202,27 +2204,773 @@ paths:
     post:
       tags: [admin]
       operationId: suspendUser
-      x-status: planned
-      x-phase: 9
+      summary: Suspend a user account via Supabase Auth admin ban
+      x-status: implemented
+      x-phase: 8C
       x-db: "A Supabase Auth admin + S public.audit_logs"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminUserRestrictionRequest' }
+      responses:
+        '200':
+          description: Suspended
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/AdminUserRestrictionResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/support/tickets:
+    post:
+      tags: [support]
+      operationId: createSupportTicket
+      summary: Create a support ticket or bug report
+      x-status: implemented
+      x-phase: 8C
+      x-db: "S public.support_tickets, public.support_messages"
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [reasonCode]
-              properties:
-                reasonCode: { type: string, pattern: '^[a-z_]{3,40}$' }
-                until: { type: string, format: date-time }
+            schema: { $ref: '#/components/schemas/SupportTicketCreate' }
       responses:
-        '204': { description: Suspended }
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/SupportTicketDetail' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    get:
+      tags: [support]
+      operationId: listMySupportTickets
+      summary: List caller's support tickets
+      x-status: implemented
+      x-phase: 8C
+      x-db: "S public.support_tickets"
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, page]
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/SupportTicketSummary' } }
+                  page: { $ref: '#/components/schemas/PageInfo' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/support/tickets/{ticketId}:
+    parameters:
+      - name: ticketId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Uuid' }
+    get:
+      tags: [support]
+      operationId: getMySupportTicket
+      summary: Get caller's support ticket detail and customer-visible messages
+      x-status: implemented
+      x-phase: 8C
+      x-db: "S public.support_tickets, public.support_messages"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/SupportTicketDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/support/tickets/{ticketId}/messages:
+    parameters:
+      - name: ticketId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Uuid' }
+    post:
+      tags: [support]
+      operationId: addMySupportMessage
+      summary: Add customer reply to caller's support ticket
+      x-status: implemented
+      x-phase: 8C
+      x-db: "S public.support_tickets, public.support_messages"
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SupportMessageCreate' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/SupportMessage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/admin/overview:
+    get:
+      tags: [admin]
+      operationId: getAdminOverview
+      summary: Operator overview metrics, queues, component status and budget alerts
+      x-status: implemented
+      x-phase: 8C
+      x-db: "S public.operations_queue_summary, public.service_budget_status, public.service_components, public.profiles, public.publications, public.storage_objects"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/AdminOverview' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/admin/errors:
+    get:
+      tags: [admin]
+      operationId: getAdminErrorLogs
+      summary: List redacted failure and error logs
+      x-status: implemented
+      x-phase: 8C
+      x-db: "S public.automation_runs, public.email_deliveries, public.audit_logs"
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/AdminErrorLogItem' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/admin/audit-logs:
+    get:
+      tags: [admin]
+      operationId: listAdminAuditLogs
+      summary: List operator and security audit logs
+      x-status: implemented
+      x-phase: 8C
+      x-db: "S public.audit_logs"
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, page]
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/AdminAuditLogItem' } }
+                  page: { $ref: '#/components/schemas/PageInfo' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/admin/feature-flags:
+    get:
+      tags: [admin]
+      operationId: listAdminFeatureFlags
+      summary: List service feature flags
+      x-status: implemented
+      x-phase: 8C
+      x-db: "S public.service_feature_flags"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/AdminFeatureFlag' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/admin/feature-flags/{code}:
+    parameters:
+      - name: code
+        in: path
+        required: true
+        schema: { type: string }
+    patch:
+      tags: [admin]
+      operationId: updateAdminFeatureFlag
+      summary: Toggle a service feature flag (payment_checkout blocked)
+      x-status: implemented
+      x-phase: 8C
+      x-db: "S public.service_feature_flags, public.audit_logs"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminFeatureFlagPatch' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/AdminFeatureFlag' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/admin/components:
+    get:
+      tags: [admin]
+      operationId: listAdminComponents
+      summary: List service components
+      x-status: implemented
+      x-phase: 8C
+      x-db: "S public.service_components"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/ServiceComponent' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/admin/components/{code}:
+    parameters:
+      - name: code
+        in: path
+        required: true
+        schema: { type: string }
+    patch:
+      tags: [admin]
+      operationId: updateAdminComponentStatus
+      summary: Update service component health status
+      x-status: implemented
+      x-phase: 8C
+      x-db: "S public.service_components, public.audit_logs"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminComponentPatch' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/ServiceComponent' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/admin/incidents:
+    get:
+      tags: [admin]
+      operationId: listAdminIncidents
+      summary: List service incidents
+      x-status: implemented
+      x-phase: 8C
+      x-db: "S public.service_incidents, public.service_incident_updates"
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, page]
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/ServiceIncident' } }
+                  page: { $ref: '#/components/schemas/PageInfo' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    post:
+      tags: [admin]
+      operationId: createAdminIncident
+      summary: Create a service incident
+      x-status: implemented
+      x-phase: 8C
+      x-db: "S public.service_incidents, public.service_incident_updates, public.audit_logs"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminIncidentCreate' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/ServiceIncident' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/admin/incidents/{incidentId}:
+    parameters:
+      - name: incidentId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Uuid' }
+    patch:
+      tags: [admin]
+      operationId: patchAdminIncident
+      summary: Update or resolve a service incident
+      x-status: implemented
+      x-phase: 8C
+      x-db: "S public.service_incidents, public.audit_logs"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminIncidentPatch' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/ServiceIncident' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/admin/incidents/{incidentId}/updates:
+    parameters:
+      - name: incidentId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Uuid' }
+    post:
+      tags: [admin]
+      operationId: createAdminIncidentUpdate
+      summary: Append status update to a service incident
+      x-status: implemented
+      x-phase: 8C
+      x-db: "S public.service_incident_updates, public.audit_logs"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminIncidentUpdateCreate' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/ServiceIncidentUpdate' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/admin/announcements:
+    get:
+      tags: [admin]
+      operationId: listAdminAnnouncements
+      summary: List service announcements
+      x-status: implemented
+      x-phase: 8C
+      x-db: "S public.service_announcements"
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, page]
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/ServiceAnnouncement' } }
+                  page: { $ref: '#/components/schemas/PageInfo' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    post:
+      tags: [admin]
+      operationId: createAdminAnnouncement
+      summary: Create a service announcement
+      x-status: implemented
+      x-phase: 8C
+      x-db: "S public.service_announcements, public.audit_logs"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminAnnouncementCreate' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/ServiceAnnouncement' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/admin/announcements/{announcementId}:
+    parameters:
+      - name: announcementId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Uuid' }
+    patch:
+      tags: [admin]
+      operationId: patchAdminAnnouncement
+      summary: Update or withdraw a service announcement
+      x-status: implemented
+      x-phase: 8C
+      x-db: "S public.service_announcements, public.audit_logs"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminAnnouncementPatch' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/ServiceAnnouncement' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/admin/users:
+    get:
+      tags: [admin]
+      operationId: listAdminUsers
+      summary: Search minimal user account metadata (no student code or grades)
+      x-status: implemented
+      x-phase: 8C
+      x-db: "S public.profiles, public.user_roles"
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, page]
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/AdminUserSummary' } }
+                  page: { $ref: '#/components/schemas/PageInfo' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/admin/users/{userId}:unsuspend:
+    parameters:
+      - name: userId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Uuid' }
+    post:
+      tags: [admin]
+      operationId: unsuspendUser
+      summary: Lift suspension on a user account
+      x-status: implemented
+      x-phase: 8C
+      x-db: "A Supabase Auth admin + S public.audit_logs"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminUserRestrictionRequest' }
+      responses:
+        '200':
+          description: Unsuspended
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/AdminUserRestrictionResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/admin/support-tickets:
+    get:
+      tags: [admin]
+      operationId: listAdminSupportTickets
+      summary: List support tickets queue for operators
+      x-status: implemented
+      x-phase: 8C
+      x-db: "S public.support_tickets, public.support_messages"
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, page]
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/AdminSupportTicketItem' } }
+                  page: { $ref: '#/components/schemas/PageInfo' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/admin/support-tickets/{ticketId}:
+    parameters:
+      - name: ticketId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Uuid' }
+    get:
+      tags: [admin]
+      operationId: getAdminSupportTicket
+      summary: Get support ticket detail including internal operator notes
+      x-status: implemented
+      x-phase: 8C
+      x-db: "S public.support_tickets, public.support_messages"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/AdminSupportTicketDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    patch:
+      tags: [admin]
+      operationId: patchAdminSupportTicket
+      summary: Update support ticket status or assignment
+      x-status: implemented
+      x-phase: 8C
+      x-db: "S public.support_tickets, public.audit_logs"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminSupportTicketPatch' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/AdminSupportTicketDetail' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/admin/support-tickets/{ticketId}/messages:
+    parameters:
+      - name: ticketId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Uuid' }
+    post:
+      tags: [admin]
+      operationId: postAdminSupportMessage
+      summary: Post operator reply or internal note on a support ticket
+      x-status: implemented
+      x-phase: 8C
+      x-db: "S public.support_messages, public.audit_logs"
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminSupportMessageCreate' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/SupportMessage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/admin/privacy-requests:
+    get:
+      tags: [admin]
+      operationId: listAdminPrivacyRequests
+      summary: List privacy / account deletion requests
+      x-status: implemented
+      x-phase: 8C
+      x-db: "S public.privacy_requests"
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, page]
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/AdminPrivacyRequest' } }
+                  page: { $ref: '#/components/schemas/PageInfo' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/admin/privacy-requests/{requestId}:
+    parameters:
+      - name: requestId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Uuid' }
+    patch:
+      tags: [admin]
+      operationId: patchAdminPrivacyRequest
+      summary: Transition privacy request workflow status
+      x-status: implemented
+      x-phase: 8C
+      x-db: "S public.privacy_requests, public.audit_logs"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminPrivacyRequestPatch' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/AdminPrivacyRequest' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/admin/usage:collect:
+    post:
+      tags: [admin]
+      operationId: collectAdminUsage
+      summary: Collect daily service usage samples and queue budget alerts
+      x-status: implemented
+      x-phase: 8C
+      x-db: "S public.service_usage_samples, public.service_budget_status, public.email_deliveries, public.audit_logs"
+      responses:
+        '200':
+          description: Collected
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/AdminUsageCollectResult' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
 components:
   securitySchemes:
     bearerAuth:
@@ -3557,3 +4305,324 @@ components:
         pendingDeleteBytes: { type: integer, minimum: 0 }
         availableBytes: { type: integer, minimum: 0 }
         overBytes: { type: integer, minimum: 0 }
+    ServiceComponent:
+      type: object
+      required: [code, name, status, observedAt]
+      properties:
+        code: { type: string }
+        name: { type: string }
+        status: { type: string, enum: [unknown, operational, degraded, outage, maintenance] }
+        observedAt: { type: [string, 'null'], format: date-time }
+    ServiceIncidentUpdate:
+      type: object
+      required: [id, incidentId, body, publicVisible, createdAt]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        incidentId: { $ref: '#/components/schemas/Uuid' }
+        body: { type: string }
+        publicVisible: { type: boolean }
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
+    ServiceIncident:
+      type: object
+      required: [id, componentCode, title, severity, status, publicVisible, openedAt, resolvedAt, updates]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        componentCode: { type: string }
+        title: { type: string }
+        severity: { type: string, enum: [minor, major, critical] }
+        status: { type: string, enum: [investigating, identified, monitoring, resolved] }
+        publicVisible: { type: boolean }
+        openedAt: { $ref: '#/components/schemas/Timestamp' }
+        resolvedAt: { type: [string, 'null'], format: date-time }
+        updates: { type: array, items: { $ref: '#/components/schemas/ServiceIncidentUpdate' } }
+    ServiceAnnouncement:
+      type: object
+      required: [id, title, body, audience, kind, status, startsAt, endsAt, updatedAt]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        title: { type: string }
+        body: { type: string }
+        audience: { type: string, enum: [all, student, teacher, institution] }
+        kind: { type: string, enum: [general, release, maintenance, security] }
+        status: { type: string, enum: [draft, published, withdrawn] }
+        startsAt: { $ref: '#/components/schemas/Timestamp' }
+        endsAt: { type: [string, 'null'], format: date-time }
+        updatedAt: { $ref: '#/components/schemas/Timestamp' }
+    ServiceStatusResponse:
+      type: object
+      required: [overallStatus, maintenanceMode, components, incidents, announcements]
+      properties:
+        overallStatus: { type: string, enum: [operational, degraded, outage, maintenance] }
+        maintenanceMode: { type: boolean }
+        components: { type: array, items: { $ref: '#/components/schemas/ServiceComponent' } }
+        incidents: { type: array, items: { $ref: '#/components/schemas/ServiceIncident' } }
+        announcements: { type: array, items: { $ref: '#/components/schemas/ServiceAnnouncement' } }
+    SupportTicketCreate:
+      type: object
+      additionalProperties: false
+      required: [category, subject, body]
+      properties:
+        category: { type: string, enum: [question, bug, feature, billing, account, security, other] }
+        subject: { type: string, minLength: 1, maxLength: 200 }
+        body: { type: string, minLength: 1, maxLength: 20000 }
+    SupportTicketSummary:
+      type: object
+      required: [id, category, subject, status, priority, createdAt, updatedAt, resolvedAt, closedAt]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        category: { type: string, enum: [question, bug, feature, billing, account, security, other] }
+        subject: { type: string }
+        status: { type: string, enum: [open, in_progress, waiting_user, resolved, closed] }
+        priority: { type: integer, minimum: 0, maximum: 2 }
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
+        updatedAt: { $ref: '#/components/schemas/Timestamp' }
+        resolvedAt: { type: [string, 'null'], format: date-time }
+        closedAt: { type: [string, 'null'], format: date-time }
+    SupportMessageCreate:
+      type: object
+      additionalProperties: false
+      required: [body]
+      properties:
+        body: { type: string, minLength: 1, maxLength: 20000 }
+    SupportMessage:
+      type: object
+      required: [id, ticketId, senderKind, visibility, body, createdAt]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        ticketId: { $ref: '#/components/schemas/Uuid' }
+        senderKind: { type: string, enum: [requester, admin, ai, system] }
+        visibility: { type: string, enum: [customer, internal] }
+        body: { type: string }
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
+    SupportTicketDetail:
+      type: object
+      required: [ticket, messages]
+      properties:
+        ticket: { $ref: '#/components/schemas/SupportTicketSummary' }
+        messages: { type: array, items: { $ref: '#/components/schemas/SupportMessage' } }
+    AdminFeatureFlag:
+      type: object
+      required: [code, description, enabled, updatedAt]
+      properties:
+        code: { type: string }
+        description: { type: string }
+        enabled: { type: boolean }
+        updatedAt: { $ref: '#/components/schemas/Timestamp' }
+    AdminFeatureFlagPatch:
+      type: object
+      additionalProperties: false
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
+    AdminComponentPatch:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status: { type: string, enum: [unknown, operational, degraded, outage, maintenance] }
+    AdminIncidentCreate:
+      type: object
+      additionalProperties: false
+      required: [componentCode, title, severity]
+      properties:
+        componentCode: { type: string, minLength: 1, maxLength: 64 }
+        title: { type: string, minLength: 1, maxLength: 200 }
+        severity: { type: string, enum: [minor, major, critical] }
+        publicVisible: { type: boolean, default: true }
+        initialMessage: { type: string, minLength: 1, maxLength: 10000 }
+    AdminIncidentPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        status: { type: string, enum: [investigating, identified, monitoring, resolved] }
+        severity: { type: string, enum: [minor, major, critical] }
+        publicVisible: { type: boolean }
+        title: { type: string, minLength: 1, maxLength: 200 }
+    AdminIncidentUpdateCreate:
+      type: object
+      additionalProperties: false
+      required: [body]
+      properties:
+        body: { type: string, minLength: 1, maxLength: 10000 }
+        publicVisible: { type: boolean, default: true }
+    AdminAnnouncementCreate:
+      type: object
+      additionalProperties: false
+      required: [title, body, kind]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        body: { type: string, minLength: 1, maxLength: 30000 }
+        audience: { type: string, enum: [all, student, teacher, institution], default: all }
+        kind: { type: string, enum: [general, release, maintenance, security] }
+        status: { type: string, enum: [draft, published, withdrawn], default: published }
+        startsAt: { $ref: '#/components/schemas/Timestamp' }
+        endsAt: { type: [string, 'null'], format: date-time }
+    AdminAnnouncementPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        body: { type: string, minLength: 1, maxLength: 30000 }
+        audience: { type: string, enum: [all, student, teacher, institution] }
+        kind: { type: string, enum: [general, release, maintenance, security] }
+        status: { type: string, enum: [draft, published, withdrawn] }
+        endsAt: { type: [string, 'null'], format: date-time }
+    AdminSupportTicketItem:
+      type: object
+      required: [id, category, subject, status, priority, createdAt, updatedAt, resolvedAt, closedAt, requesterId, assignedAdminId, customerMessageCount]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        category: { type: string, enum: [question, bug, feature, billing, account, security, other] }
+        subject: { type: string }
+        status: { type: string, enum: [open, in_progress, waiting_user, resolved, closed] }
+        priority: { type: integer, minimum: 0, maximum: 2 }
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
+        updatedAt: { $ref: '#/components/schemas/Timestamp' }
+        resolvedAt: { type: [string, 'null'], format: date-time }
+        closedAt: { type: [string, 'null'], format: date-time }
+        requesterId: { $ref: '#/components/schemas/Uuid' }
+        assignedAdminId: { type: [string, 'null'], format: uuid }
+        customerMessageCount: { type: integer, minimum: 0 }
+    AdminSupportTicketDetail:
+      type: object
+      required: [ticket, messages]
+      properties:
+        ticket: { $ref: '#/components/schemas/AdminSupportTicketItem' }
+        messages: { type: array, items: { $ref: '#/components/schemas/SupportMessage' } }
+    AdminSupportTicketPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        status: { type: string, enum: [open, in_progress, waiting_user, resolved, closed] }
+        assignToMe: { type: boolean }
+        unassign: { type: boolean }
+    AdminSupportMessageCreate:
+      type: object
+      additionalProperties: false
+      required: [body]
+      properties:
+        body: { type: string, minLength: 1, maxLength: 20000 }
+        visibility: { type: string, enum: [customer, internal], default: customer }
+    AdminUserSummary:
+      type: object
+      required: [id, displayName, locale, roles, createdAt]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        displayName: { type: string }
+        locale: { type: string }
+        roles: { type: array, items: { type: string } }
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
+    AdminUserRestrictionRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 500 }
+    AdminUserRestrictionResult:
+      type: object
+      required: [userId, suspended, updatedAt]
+      properties:
+        userId: { $ref: '#/components/schemas/Uuid' }
+        suspended: { type: boolean }
+        updatedAt: { $ref: '#/components/schemas/Timestamp' }
+    AdminPrivacyRequest:
+      type: object
+      required: [id, subjectUserId, kind, status, verifiedBy, verifiedAt, resolvedBy, resolvedAt, resolutionCode, createdAt, updatedAt]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        subjectUserId: { $ref: '#/components/schemas/Uuid' }
+        kind: { type: string, enum: [access, correction, deletion, restriction, withdrawal] }
+        status: { type: string, enum: [received, verified, processing, completed, denied, withdrawn] }
+        verifiedBy: { type: [string, 'null'], format: uuid }
+        verifiedAt: { type: [string, 'null'], format: date-time }
+        resolvedBy: { type: [string, 'null'], format: uuid }
+        resolvedAt: { type: [string, 'null'], format: date-time }
+        resolutionCode: { type: [string, 'null'], enum: [fulfilled, identity_unverified, legal_retention, out_of_scope, request_withdrawn, partially_fulfilled, null] }
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
+        updatedAt: { $ref: '#/components/schemas/Timestamp' }
+    AdminPrivacyRequestPatch:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status: { type: string, enum: [verified, processing, completed, denied, withdrawn] }
+        resolutionCode: { type: string, enum: [fulfilled, identity_unverified, legal_retention, out_of_scope, request_withdrawn, partially_fulfilled] }
+    AdminAuditLogItem:
+      type: object
+      required: [id, actorUserId, actorKind, action, targetType, targetId, result, requestId, details, createdAt]
+      properties:
+        id: { type: integer }
+        actorUserId: { type: [string, 'null'], format: uuid }
+        actorKind: { type: string, enum: [user, admin, system] }
+        action: { type: string }
+        targetType: { type: string }
+        targetId: { type: [string, 'null'], format: uuid }
+        result: { type: string, enum: [success, denied, failure] }
+        requestId: { type: [string, 'null'], format: uuid }
+        details: { type: object }
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
+    AdminBudgetStatusItem:
+      type: object
+      required: [id, componentCode, metric, unit, limitAmount, warningPercent, observedAmount, budgetStatus, collectedAt]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        componentCode: { type: string }
+        metric: { type: string }
+        unit: { type: string }
+        limitAmount: { type: number }
+        warningPercent: { type: integer }
+        observedAmount: { type: [number, 'null'] }
+        budgetStatus: { type: string, enum: [no_data, normal, warning, exceeded] }
+        collectedAt: { type: [string, 'null'], format: date-time }
+    AdminOperationsQueueSummary:
+      type: object
+      required: [supportPending, supportWaitingUser, emailPending, emailStaleSends, staleJobs, activeIncidents, budgetAlerts]
+      properties:
+        supportPending: { type: integer }
+        supportWaitingUser: { type: integer }
+        emailPending: { type: integer }
+        emailStaleSends: { type: integer }
+        staleJobs: { type: integer }
+        activeIncidents: { type: integer }
+        budgetAlerts: { type: integer }
+    AdminAbuseIndicator:
+      type: object
+      required: [code, severity, count, message]
+      properties:
+        code: { type: string }
+        severity: { type: string, enum: [info, warning, critical] }
+        count: { type: integer }
+        message: { type: string }
+    AdminOverview:
+      type: object
+      required: [metrics, queues, components, budgets, abuseIndicators]
+      properties:
+        metrics:
+          type: object
+          required: [registeredUsers, recentActiveUsers, publishedWorkspaces, totalStorageBytes]
+          properties:
+            registeredUsers: { type: integer }
+            recentActiveUsers: { type: integer }
+            publishedWorkspaces: { type: integer }
+            totalStorageBytes: { type: number }
+        queues: { $ref: '#/components/schemas/AdminOperationsQueueSummary' }
+        components: { type: array, items: { $ref: '#/components/schemas/ServiceComponent' } }
+        budgets: { type: array, items: { $ref: '#/components/schemas/AdminBudgetStatusItem' } }
+        abuseIndicators: { type: array, items: { $ref: '#/components/schemas/AdminAbuseIndicator' } }
+    AdminUsageCollectResult:
+      type: object
+      required: [collectedAt, samplesWritten, alertsQueued, storageBytes, dailyEmails]
+      properties:
+        collectedAt: { $ref: '#/components/schemas/Timestamp' }
+        samplesWritten: { type: integer }
+        alertsQueued: { type: integer }
+        storageBytes: { type: number }
+        dailyEmails: { type: integer }
+    AdminErrorLogItem:
+      type: object
+      required: [source, id, code, summary, occurredAt]
+      properties:
+        source: { type: string, enum: [automation_run, email_delivery, audit_log] }
+        id: { type: string }
+        code: { type: string }
+        summary: { type: string }
+        occurredAt: { $ref: '#/components/schemas/Timestamp' }

@@ -93,6 +93,18 @@ export const DB_GUARD_ERRORS: readonly GuardRule[] = [
   // Privacy & deletion requests (Phase 7B)
   { match: /^Active deletion request already exists$/, code: 'conflict', issue: 'deletion_request_already_active' },
   { match: /^Invalid privacy request$/, code: 'invalid_request', issue: 'invalid_privacy_request' },
+  // Support, operations & privacy guards (Phase 8C)
+  { match: /^Administrator (identity verification|resolution) required$/, code: 'forbidden', issue: 'admin_required' },
+  { match: /^Closed ticket immutable$/, code: 'state_conflict', issue: 'ticket_closed' },
+  { match: /^Resolve ticket before closing$/, code: 'state_conflict', issue: 'resolve_before_closing' },
+  { match: /^Open ticket required$/, code: 'state_conflict', issue: 'open_ticket_required' },
+  { match: /^Ticket requester mismatch$/, code: 'forbidden', issue: 'ticket_requester_mismatch' },
+  { match: /^Resolved privacy request immutable$/, code: 'state_conflict', issue: 'privacy_request_resolved' },
+  { match: /^Invalid privacy request transition$/, code: 'state_conflict', issue: 'invalid_privacy_transition' },
+  { match: /^Verified fulfillment required$/, code: 'invalid_request', issue: 'verified_fulfillment_required' },
+  { match: /^Denial reason required$/, code: 'invalid_request', issue: 'denial_reason_required' },
+  { match: /^Withdrawal reason required$/, code: 'invalid_request', issue: 'withdrawal_reason_required' },
+  { match: /^AI support disabled$/, code: 'state_conflict', issue: 'ai_support_disabled' },
   // Revisions and lifecycle
   { match: /^(Stale or missing (draft revision|problem version)|Current workspace revision required)$/, code: 'revision_conflict', issue: 'stale_revision' },
   { match: /^(Upload reservation expired|Workspace restore period expired)$/, code: 'gone', issue: 'expired' },

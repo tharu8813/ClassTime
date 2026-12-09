@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' https://cdn.jsdelivr.net; font-src https://cdn.jsdelivr.net; img-src 'self'; connect-src 'self' https://*.supabase.co https://*.workers.dev; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#0a0f2c">
+  <title>ClassTime 서비스 상태 및 고객 지원</title>
+  <link rel="icon" href="../assets/classtime.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.css" integrity="sha384-2nNKoOPayicGa+aRguOQuiZP+RqQ4G3jalfDeOgftkKD7zBM2gJXTwcFqCZltdv0" crossorigin="anonymous" referrerpolicy="no-referrer">
+  <link rel="stylesheet" href="../assets/account.css">
+  <link rel="stylesheet" href="./support.css">
+  <script src="../assets/config.js"></script>
+  <script type="module" src="./support.mjs"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">본문 바로가기</a>
+  <header class="acct-header">
+    <div class="inner">
+      <a class="brand" href="../"><img src="../assets/classtime.svg" width="28" height="28" alt="">ClassTime <small>고객 지원</small></a>
+      <nav aria-label="지원 메뉴">
+        <a href="../">계정 홈</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="acct-main wide stack">
+    <section class="card stack" aria-labelledby="status-title">
+      <div class="support-row">
+        <div>
+          <p class="eyebrow">Service Status</p>
+          <h1 class="title" id="status-title">서비스 상태 및 공지</h1>
+        </div>
+        <span class="status-pill" id="overall-pill" data-state="operational">확인 중…</span>
+      </div>
+      <p class="muted" id="status-note">오프라인 수업 파일(.classtime, .classworkspace)은 온라인 장애와 무관하게 정상 동작합니다.</p>
+      <div class="components-grid" id="components-list" aria-live="polite"></div>
+      <div class="stack" id="incidents-list"></div>
+      <div class="stack" id="announcements-list"></div>
+    </section>
+
+    <section class="card stack" aria-labelledby="auth-token-title">
+      <h2 id="auth-token-title">문의 접수·조회 연결</h2>
+      <p class="muted">로그인 후 발급받은 액세스 토큰을 입력하면 내 문의 내역 조회 및 새 문의 등록이 가능합니다(브라우저 저장소에 보관하지 않습니다).</p>
+      <div class="field">
+        <label for="support-token">액세스 토큰 (Bearer)</label>
+        <input id="support-token" type="password" autocomplete="off" placeholder="eyJ...">
+      </div>
+      <div class="actions">
+        <button type="button" class="btn secondary" id="btn-load-tickets">내 문의 불러오기</button>
+      </div>
+    </section>
+
+    <section class="card stack" aria-labelledby="ticket-form-title">
+      <h2 id="ticket-form-title">문의 및 오류 제보 등록</h2>
+      <form id="ticket-form" class="stack">
+        <div class="field">
+          <label for="ticket-category">분류</label>
+          <select id="ticket-category" name="category">
+            <option value="bug">오류 제보</option>
+            <option value="question">사용 문의</option>
+            <option value="account">계정 문의</option>
+            <option value="feature">기능 제안</option>
+            <option value="security">보안 제보</option>
+            <option value="other">기타</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="ticket-subject">제목</label>
+          <input id="ticket-subject" name="subject" type="text" maxlength="200" required placeholder="예: 수업 파일 동기화 중 오류가 발생합니다">
+        </div>
+        <div class="field">
+          <label for="ticket-body">내용</label>
+          <textarea id="ticket-body" name="body" rows="5" maxlength="20000" required placeholder="발생한 상황과 오류 메시지를 입력해 주세요. 학생 개인정보나 비밀번호는 입력하지 마세요."></textarea>
+        </div>
+        <div class="actions">
+          <button type="submit" class="btn primary">문의 등록</button>
+        </div>
+        <p class="form-feedback" id="ticket-feedback" role="status" aria-live="polite"></p>
+      </form>
+    </section>
+
+    <section class="card stack" aria-labelledby="my-tickets-title">
+      <h2 id="my-tickets-title">내 문의 내역</h2>
+      <div id="tickets-list" class="stack" aria-live="polite">
+        <p class="muted">토큰을 입력하고 "내 문의 불러오기"를 누르세요.</p>
+      </div>
+      <div id="ticket-detail" class="stack detail-box" hidden>
+        <h3 id="detail-subject"></h3>
+        <p class="muted" id="detail-meta"></p>
+        <div id="detail-messages" class="stack"></div>
+        <form id="reply-form" class="stack">
+          <div class="field">
+            <label for="reply-body">추가 답변 작성</label>
+            <textarea id="reply-body" rows="3" maxlength="20000" required></textarea>
+          </div>
+          <button type="submit" class="btn primary">답변 보내기</button>
+        </form>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

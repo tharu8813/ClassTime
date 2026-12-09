@@ -129,7 +129,7 @@ DB 가드 예외 → 오류 코드 매핑은 `workers/api/src/errors.ts`에 표�
 | GET `/v1/health` | 생존 확인(바인딩 존재만, DB 호출 없음) | public | 없음 | `Health` | – | 모두, 모니터링 | 1 | – |
 | GET `/v1/version` | API 버전, 빌드 커밋 | public | 없음 | `ApiVersion` | – | 모두 | 1 | – |
 | GET `/v1/client-compat` | 최소·권장 앱 버전, 유지보수 여부 | public | Phase 1: Worker `vars`(DB 없음) / Phase 3부터 S `service_feature_flags`(`maintenance_mode`, 서버 전용 표) | `ClientCompat` | 503 | S, E | 1 | – |
-| GET `/v1/service-status` | 구성 요소 상태·공개 장애·공지 | public | P→S `service_components`, `service_incidents`(public_visible), `active_service_announcements` | `ServiceStatus` | – | S, E, W | 9 | 3 |
+| GET `/v1/service-status` | 구성 요소 상태·공개 장애·공지 | public | S `service_components`, `service_incidents`(public_visible), `active_service_announcements`, `service_feature_flags` | `ServiceStatusResponse` | 429 | S, E, W | **8C (구현)** | 3 |
 
 ### 2.2 사용자·인증
 로그인·로그아웃·토큰 갱신·가입·재설정은 **Supabase Auth를 직접** 쓴다(Worker 경로 없음, [AUTH_ARCHITECTURE.md](AUTH_ARCHITECTURE.md)).
@@ -265,24 +265,26 @@ DB 가드 예외 → 오류 코드 매핑은 `workers/api/src/errors.ts`에 표�
 | POST `/v1/webhooks/resend` | 전달·반송 이벤트 | Svix 서명 검증 (`RESEND_WEBHOOK_SECRET`) | R `api.apply_resend_webhook` (M-10) → `email_deliveries`, `email_suppressions`, `email_webhook_events` | Resend | 7A |
 | GET/PATCH `/v1/me/notification-settings` | 알림 수신 설정 | user | **DB에 표 없음 → 설계상 차이**(계획 마이그레이션 필요) | S, E, W | 7 |
 
-### 2.9 관리자
-모든 관리자 API: `admin` 역할 + 살아 있는 세션 + (결정 시) MFA. 감사 로그 필수. 학생 코드·제출 본문 조회 API는 두지 않는다.
+### 2.9 관리자·고객 문의 (Phase 8C 최소 운영 구현)
+모든 관리자 API: `admin` 역할(`user_roles.role = 'admin'`) + 살아 있는 세션. 감사 로그(`audit_logs`) 필수. 학생 코드·제출 본문 조회 API는 두지 않는다. 결제·환불 검토(`/v1/admin/billing/*`) 및 `payment_checkout` 플래그 활성화는 비공개 교육 운영에서는 비활성/보류된다. 단일 승인 교사 권한 강제는 #140에서 별도로 검증한다.
 
 | 메서드·경로 | 목적 | DB | P |
 |---|---|---|---|
-| GET `/v1/admin/users?q=` | 사용자 검색(이메일 부분 일치는 관리자만, 결과 최소 필드) | A + S `profiles`, `user_roles` | 9 |
-| POST `/v1/admin/users/{userId}:suspend` / `:unsuspend` | 정지(Auth ban) | A + `audit_logs` | 9 |
-| POST/DELETE `/v1/admin/users/{userId}/roles/{role}` | 역할 부여·회수 | S `user_roles` + `audit_logs` | 9 |
-| POST `/v1/admin/users/{userId}/beta-pro` | 베타 Pro 지급 | R `public.grant_beta_pro` | 9 |
-| GET/PATCH `/v1/admin/feature-flags` | 서비스 플래그 | S `service_feature_flags` | 9 |
-| CRUD `/v1/admin/incidents`, `/v1/admin/announcements`, `/v1/admin/components` | 서비스 상태 | S `service_incidents`, `service_incident_updates`, `service_announcements`, `service_components` | 9 |
-| GET `/v1/admin/operations` | 큐·예산 요약 | S `operations_queue_summary`, `service_budget_status` | 9 |
-| GET `/v1/admin/audit-logs` | 운영 로그 | S `audit_logs` | 9 |
-| GET/PATCH `/v1/admin/support-tickets` (+ messages) | 신고·문의·제재 처리 | S `support_tickets`, `support_messages`, `support_queue` | 9 |
-| GET `/v1/admin/billing/*` | 구독·결제·환불 검토 | S `billing_payment_summary`, `billing_fulfillment_queue`, `billing_refund_review_queue` | 8–9 |
-| GET/PATCH `/v1/admin/privacy-requests` | 개인정보 요청 처리 | S `privacy_requests` | 9 |
+| GET `/v1/admin/overview` | 가입·활성 사용자, 게시 수업, R2 사용량, 큐·예산·비정상 요청 지표 | S `operations_queue_summary`, `service_budget_status`, `service_components`, `profiles`, `publications`, `storage_objects` | **8C (구현)** |
+| GET `/v1/admin/errors` | 비밀값·개인정보가 마스킹된 오류·장애 로그 조회 | S `automation_runs`, `email_deliveries`, `audit_logs` | **8C (구현)** |
+| POST `/v1/admin/usage:collect` | 일일 사용량 집계(`service_usage_samples`) 및 80%/90% 한도 경보 큐 등록 | S `service_usage_samples`, `service_budget_status`, `email_deliveries`, `audit_logs` | **8C (구현)** |
+| GET `/v1/admin/users?q=` | 사용자 최소 메타데이터 검색(표시 이름·로캘·역할만, 학생 코드 없음) | S `profiles`, `user_roles` | **8C (구현)** |
+| POST `/v1/admin/users/{userId}:suspend` / `:unsuspend` | 이용 제한/해제(Auth ban, 자기 자신 및 다른 admin 정지 금지) | A + `audit_logs` | **8C (구현)** |
+| POST/DELETE `/v1/admin/users/{userId}/roles/{role}` | 역할 부여·회수 | S `user_roles` + `audit_logs` | 9 (보류) |
+| POST `/v1/admin/users/{userId}/beta-pro` | 베타 Pro 지급 | R `public.grant_beta_pro` | 9 (보류) |
+| GET/PATCH `/v1/admin/feature-flags` (`/{code}`) | 서비스 플래그 조회·전환(`payment_checkout` 전환 차단) | S `service_feature_flags` + `audit_logs` | **8C (구현)** |
+| GET/POST/PATCH `/v1/admin/incidents`, `/updates`, `/announcements`, `/components` | 서비스 상태·장애·공지 관리 | S `service_incidents`, `service_incident_updates`, `service_announcements`, `service_components` + `audit_logs` | **8C (구현)** |
+| GET `/v1/admin/audit-logs` | 운영·보안 감사 로그 조회 | S `audit_logs` | **8C (구현)** |
+| GET/PATCH `/v1/admin/support-tickets` (`/{ticketId}`, `/messages`) | 신고·문의·답변·내부 메모 처리 | S `support_tickets`, `support_messages` + `audit_logs` | **8C (구현)** |
+| GET `/v1/admin/billing/*` | 구독·결제·환불 검토 | S `billing_payment_summary`, `billing_fulfillment_queue`, `billing_refund_review_queue` | 8–9 (보류) |
+| GET/PATCH `/v1/admin/privacy-requests` (`/{requestId}`) | 개인정보·회원 탈퇴 요청 상태 처리 | S `privacy_requests` + `audit_logs` | **8C (구현)** |
 
-사용자용 지원 API(`POST /v1/support/tickets`, `GET /v1/support/tickets`, 메시지)는 P9, DB `support_tickets`·`support_messages`(`visibility=customer`만).
+사용자용 지원 API(`POST /v1/support/tickets`, `GET /v1/support/tickets`, `GET /v1/support/tickets/{ticketId}`, `POST /v1/support/tickets/{ticketId}/messages`)는 **Phase 8C 구현 완료**(`support_tickets`·`support_messages`, `visibility='customer'`만 반환).
 
 ## 3. 현재 DB와 맞지 않는 설계상 차이
 

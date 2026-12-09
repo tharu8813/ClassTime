@@ -15,7 +15,7 @@ const MAX_ERROR_BODY_CHARS = 4096;
 
 export interface UpstreamRequest {
   grade: DbGrade;
-  method: 'GET' | 'POST' | 'PATCH';
+  method: 'GET' | 'POST' | 'PATCH' | 'PUT';
   /** Path below SUPABASE_URL, e.g. `/rest/v1/profiles`, `/rest/v1/rpc/verify_live_session`, `/auth/v1/logout`. */
   path: string;
   query?: Record<string, string>;
