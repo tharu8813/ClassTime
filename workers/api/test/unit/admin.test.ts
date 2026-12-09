@@ -286,6 +286,31 @@ describe('minimal admin API (/v1/admin/*)', () => {
     expect(payRes.status).toBe(403);
     expect(ErrorResponse.parse(await payRes.json()).error.code).toBe('payment_disabled');
 
+    // Protected flags cannot be enabled via the generic admin API. Disabling an
+    // already-enabled automatic operation remains possible as an emergency stop.
+    const patchCount = db.callsTo('PATCH', '/rest/v1/service_feature_flags').length;
+    for (const [code, enabled] of [
+      ['email_dispatch', true],
+      ['automatic_storage_cleanup', true],
+      ['free_launch_mode', false],
+      ['free_launch_mode', true],
+    ] as const) {
+      const denied = await app.request(
+        '/v1/admin/feature-flags/' + code, jsonReq('PATCH', { enabled }, adminAuth), serverEnv(),
+      );
+      expect(denied.status, code).toBe(403);
+      expect(ErrorResponse.parse(await denied.json()).error.code).toBe('forbidden');
+      expect(auditInserts.some(a => a['target_type'] === 'feature_flag.' + code && a['result'] === 'denied')).toBe(true);
+    }
+    expect(db.callsTo('PATCH', '/rest/v1/service_feature_flags')).toHaveLength(patchCount);
+    for (const code of ['email_dispatch', 'automatic_storage_cleanup']) {
+      const stopped = await app.request(
+        '/v1/admin/feature-flags/' + code, jsonReq('PATCH', { enabled: false }, adminAuth), serverEnv(),
+      );
+      expect(stopped.status, code).toBe(200);
+      expect(dataEnvelope(AdminFeatureFlag).parse(await stopped.json()).data.enabled).toBe(false);
+    }
+
     // Create & resolve incident
     const incCreate = await app.request(
       '/v1/admin/incidents',

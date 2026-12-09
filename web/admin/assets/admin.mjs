@@ -15,6 +15,17 @@ function setStatus(text) {
   if (el) el.textContent = text;
 }
 
+// UI mirrors the server guard; it is not an authorization boundary.
+function featureFlagAction(flag) {
+  if (flag.code === 'payment_checkout' || flag.code === 'free_launch_mode') {
+    return { disabled: true, label: '잠금 (운영 정책)' };
+  }
+  if (['email_dispatch', 'automatic_storage_cleanup'].includes(flag.code) && !flag.enabled) {
+    return { disabled: true, label: '잠금 (별도 승인 필요)' };
+  }
+  return { disabled: false, label: flag.enabled ? '끄기' : '켜기' };
+}
+
 function formatBytes(bytes) {
   const n = Number(bytes || 0);
   if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(2)} GB`;
@@ -134,11 +145,10 @@ async function loadAllPanels() {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'ops-btn';
-      if (flag.code === 'payment_checkout') {
-        btn.disabled = true;
-        btn.textContent = '잠금 (출시 후 보류)';
-      } else {
-        btn.textContent = flag.enabled ? '끄기' : '켜기';
+      const action = featureFlagAction(flag);
+      btn.disabled = action.disabled;
+      btn.textContent = action.label;
+      if (!action.disabled) {
         btn.addEventListener('click', () => {
           adminFetch(`/v1/admin/feature-flags/${flag.code}`, {
             method: 'PATCH',
@@ -429,4 +439,4 @@ if (typeof document !== 'undefined') {
   document.addEventListener('DOMContentLoaded', init);
 }
 
-export { formatBytes };
+export { formatBytes, featureFlagAction };
