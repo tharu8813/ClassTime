@@ -108,7 +108,7 @@ export function resolveConfig(raw, env) {
     minPasswordLength,
     policyReady: input.policyReady === true,
     downloadUrl: 'https://github.com/tharu8813/ClassTime/releases/latest',
-    homeUrl: 'https://tharu8813.github.io/ClassTime/',
+    homeUrl: 'https://class-time.app/',
     features: Object.freeze({ accountDeletion: deletion }),
   });
 }

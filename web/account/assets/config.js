@@ -9,9 +9,10 @@ window.CLASSTIME_ACCOUNT_CONFIG = {
   supabaseUrl: '',
   // 예: 'sb_publishable_...' (공개 키)
   supabasePublishableKey: '',
-  // Worker API 주소. 예: 'https://classtime-api-dev.classtime.workers.dev' (비우면 프로필·탈퇴 API 비활성)
+  // 개발 배포 때 apiUrl: 'https://api-dev.class-time.app' 주입. 기존 workers.dev 주소도 호환.
+  // 저장소는 Mock/미설정 상태를 유지한다(비우면 프로필·탈퇴 API 비활성).
   apiUrl: '',
-  // 웹 계정 페이지 루트 주소. 비우면 현재 페이지 위치에서 계산한다.
+  // 개발 배포 때 siteUrl: 'https://account-dev.class-time.app' 주입. 비우면 현재 위치에서 계산.
   // 메일 링크의 리디렉션 주소(<siteUrl>/auth/confirm/)가 되므로 Auth 허용 목록과 같아야 한다.
   siteUrl: '',
   // Supabase Auth의 최소 비밀번호 길이와 맞춘다(원격 설정 미확인, 설계 권장 10).

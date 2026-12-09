@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { defaultDeps, type AppDeps } from './deps.ts';
 import { bodyLimit } from './middleware/body-limit.ts';
 import { clientVersion } from './middleware/client-version.ts';
+import { accountCors } from './middleware/account-cors.ts';
 import { onError, onNotFound } from './middleware/errors.ts';
 import { requestContext } from './middleware/request-id.ts';
 import { billingTrialRoutes } from './routes/billing-trial.ts';
@@ -22,7 +23,7 @@ import type { AppEnv } from './context.ts';
 
 /**
  * Builds the API. Route modules are registered here, one line each (roadmap 2.1: other phases add
- * their own line and nothing else). Middleware order: request context → body limit → client version.
+ * their own line and nothing else). Middleware order: request context → account CORS → body limit → client version.
  * Auth and rate limiting are per route.
  */
 export function createApp(overrides: Partial<AppDeps> = {}): Hono<AppEnv> {
@@ -30,6 +31,7 @@ export function createApp(overrides: Partial<AppDeps> = {}): Hono<AppEnv> {
   const app = new Hono<AppEnv>({ strict: true });
 
   app.use('*', requestContext(deps));
+  app.use('/v1/*', accountCors);
   app.use('*', bodyLimit());
   app.use('*', clientVersion);
 

@@ -109,3 +109,7 @@
    - 비밀번호 재설정 메일 수신 및 새 비밀번호 설정 후 기존 세션 정리
    - Outbox 발송(`email_dispatch=true`) 후 Resend `email.delivered` 웹훅이 `email_deliveries.status = 'delivered'`로 반영되는지 확인
 4. Resend 테스트 주소(`delivered@resend.dev`, `bounced@resend.dev`, `complained@resend.dev`) 외에 임의의 가짜 이메일 주소(`test@gmail.com` 등)로 발송하지 않는다.
+
+## Dev external integration checkpoint (2026-12-10 KST)
+
+User-reported custom domains, SMTP, eight Auth templates and Resend webhook configuration are recorded in [DEV_EXTERNAL_INTEGRATION_RUNBOOK.md](DEV_EXTERNAL_INTEGRATION_RUNBOOK.md). This checkpoint supersedes older domain-not-configured statements; deployment identity, remote DB migration status, signed webhook/outbox and desktop login E2E remain unverified. No remote deployment, mail dispatch or secret changes authorized by this checkpoint.
