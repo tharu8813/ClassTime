@@ -22,7 +22,7 @@ import { bearer, makeTestApp } from '../helpers/app.ts';
 import { fakeDb, OTHER_USER_ID, PERSONAL_ACCOUNT_ID, pgError } from '../helpers/fake-db.ts';
 import { TEST_USER_ID, validClaims } from '../helpers/tokens.ts';
 
-const serverEnv = () => ({ ...env, SUPABASE_SECRET_KEY: 'sb_secret_test' } as Env);
+const serverEnv = () => ({ ...env, SUPABASE_SECRET_KEY: 'sb_secret_test', PRIVATE_CLASSROOM_OWNER_ID: OTHER_USER_ID } as Env);
 const WS_ID = '11111111-1111-4111-8111-111111111111';
 const EN_ID = '22222222-2222-4222-8222-222222222222';
 const PR_ID = '33333333-3333-4333-8333-333333333333';

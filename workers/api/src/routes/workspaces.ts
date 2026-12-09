@@ -46,6 +46,7 @@ import {
 } from '../http/headers.ts';
 import { DRAFT_BODY_LIMIT_BYTES } from '../middleware/body-limit.ts';
 import { requireAuth } from '../middleware/auth.ts';
+import { requireClassroomOwner, assertClassroomOwner } from '../middleware/classroom-owner.ts';
 import { userRateLimit } from '../middleware/rate-limit.ts';
 import { parseIdempotencyKey, withIdempotency } from '../services/idempotency.ts';
 import { waitUntilFor } from '../services/wait-until.ts';
@@ -122,7 +123,7 @@ async function rethrowWithCurrentRevision<T>(ctx: DbContext, wsId: string, fn: (
 }
 
 /** GET /v1/workspaces — list active cloud workspaces accessible to the teacher. */
-workspaceRoutes.get('/v1/workspaces', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+workspaceRoutes.get('/v1/workspaces', requireAuth({ liveSession: true }), userRateLimit, requireClassroomOwner, async (c) => {
   const limit = parsePageLimit(c.req.query('limit'));
   const rawCursor = c.req.query('cursor');
   const cursor = rawCursor ? decodeCursor(rawCursor, WorkspaceListCursor) : undefined;
@@ -151,7 +152,7 @@ workspaceRoutes.get('/v1/workspaces', requireAuth({ liveSession: true }), userRa
 });
 
 /** POST /v1/workspaces — create a cloud workspace (unlimited drafts). */
-workspaceRoutes.post('/v1/workspaces', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+workspaceRoutes.post('/v1/workspaces', requireAuth({ liveSession: true }), userRateLimit, requireClassroomOwner, async (c) => {
   const key = parseIdempotencyKey(c.req.header('Idempotency-Key'));
   const body = await readJsonBody(c, WorkspaceCreate);
   const ctx = dbContext(c);
@@ -171,7 +172,7 @@ workspaceRoutes.post('/v1/workspaces', requireAuth({ liveSession: true }), userR
 });
 
 /** GET /v1/workspaces/trash — list trashed workspaces owned by caller/org. */
-workspaceRoutes.get('/v1/workspaces/trash', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+workspaceRoutes.get('/v1/workspaces/trash', requireAuth({ liveSession: true }), userRateLimit, requireClassroomOwner, async (c) => {
   const limit = parsePageLimit(c.req.query('limit'));
   const rawCursor = c.req.query('cursor');
   const cursor = rawCursor ? decodeCursor(rawCursor, TrashListCursor) : undefined;
@@ -191,7 +192,7 @@ workspaceRoutes.get('/v1/workspaces/trash', requireAuth({ liveSession: true }), 
 });
 
 /** GET /v1/workspaces/:wsId — workspace metadata and current draftRevision. */
-workspaceRoutes.get('/v1/workspaces/:wsId', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+workspaceRoutes.get('/v1/workspaces/:wsId', requireAuth({ liveSession: true }), userRateLimit, requireClassroomOwner, async (c) => {
   const wsId = parseUuidParam(c.req.param('wsId'), 'wsId');
   const row = await getWorkspace(dbContext(c), wsId);
   if (!row) throw new ApiError('not_found');
@@ -200,7 +201,7 @@ workspaceRoutes.get('/v1/workspaces/:wsId', requireAuth({ liveSession: true }), 
 });
 
 /** PATCH /v1/workspaces/:wsId — update workspace title, description, settings, or local link. */
-workspaceRoutes.patch('/v1/workspaces/:wsId', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+workspaceRoutes.patch('/v1/workspaces/:wsId', requireAuth({ liveSession: true }), userRateLimit, requireClassroomOwner, async (c) => {
   const wsId = parseUuidParam(c.req.param('wsId'), 'wsId');
   const expectedRevision = parseIfMatch(c.req.header('If-Match'), true)!;
   const patch = await readJsonBody(c, WorkspacePatch);
@@ -212,7 +213,7 @@ workspaceRoutes.patch('/v1/workspaces/:wsId', requireAuth({ liveSession: true })
 });
 
 /** DELETE /v1/workspaces/:wsId — soft-delete to trash (unpublishes any live publication). */
-workspaceRoutes.delete('/v1/workspaces/:wsId', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+workspaceRoutes.delete('/v1/workspaces/:wsId', requireAuth({ liveSession: true }), userRateLimit, requireClassroomOwner, async (c) => {
   const wsId = parseUuidParam(c.req.param('wsId'), 'wsId');
   const expectedRevision = parseIfMatch(c.req.header('If-Match'), false);
   const ctx = dbContext(c);
@@ -226,6 +227,7 @@ workspaceRoutes.post('/v1/workspaces/:wsId:clone', async (c, next) => {
   if (!c.req.path.endsWith(':clone')) return next();
   return requireAuth({ liveSession: true })(c, async () => {
     await userRateLimit(c, async () => {
+      assertClassroomOwner(c.env, c.get('auth').actorId);
       const wsId = parseUuidParam(c.req.path.slice('/v1/workspaces/'.length).replace(/:clone$/, ''), 'wsId');
       const key = parseIdempotencyKey(c.req.header('Idempotency-Key'));
       const hasBody = c.req.raw.body !== null && c.req.header('Content-Length') !== '0';
@@ -256,6 +258,7 @@ workspaceRoutes.post('/v1/workspaces/:wsId:restore', async (c, next) => {
   if (!c.req.path.endsWith(':restore')) return next();
   return requireAuth({ liveSession: true })(c, async () => {
     await userRateLimit(c, async () => {
+      assertClassroomOwner(c.env, c.get('auth').actorId);
       const wsId = parseUuidParam(c.req.path.slice('/v1/workspaces/'.length).replace(/:restore$/, ''), 'wsId');
       const key = parseIdempotencyKey(c.req.header('Idempotency-Key'));
       const ctx = dbContext(c);
@@ -309,7 +312,7 @@ function sanitizeDraftForClient(raw: Record<string, unknown>): WorkspaceDraft {
 }
 
 /** GET /v1/workspaces/:wsId/draft — full draft graph with If-None-Match 304 support. */
-workspaceRoutes.get('/v1/workspaces/:wsId/draft', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+workspaceRoutes.get('/v1/workspaces/:wsId/draft', requireAuth({ liveSession: true }), userRateLimit, requireClassroomOwner, async (c) => {
   const wsId = parseUuidParam(c.req.param('wsId'), 'wsId');
   const raw = await getWorkspaceDraft(dbContext(c), wsId);
   const data = sanitizeDraftForClient(raw);
@@ -321,7 +324,7 @@ workspaceRoutes.get('/v1/workspaces/:wsId/draft', requireAuth({ liveSession: tru
 });
 
 /** PATCH /v1/workspaces/:wsId/draft — atomic batch draft sync (up to 1 MiB, 500 changes). */
-workspaceRoutes.patch('/v1/workspaces/:wsId/draft', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+workspaceRoutes.patch('/v1/workspaces/:wsId/draft', requireAuth({ liveSession: true }), userRateLimit, requireClassroomOwner, async (c) => {
   const wsId = parseUuidParam(c.req.param('wsId'), 'wsId');
   const expectedRevision = parseIfMatch(c.req.header('If-Match'), true)!;
   const key = parseIdempotencyKey(c.req.header('Idempotency-Key'));
@@ -369,7 +372,7 @@ workspaceRoutes.patch('/v1/workspaces/:wsId/draft', requireAuth({ liveSession: t
 });
 
 /** GET /v1/workspaces/:wsId/versions — list saved draft version snapshots. */
-workspaceRoutes.get('/v1/workspaces/:wsId/versions', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+workspaceRoutes.get('/v1/workspaces/:wsId/versions', requireAuth({ liveSession: true }), userRateLimit, requireClassroomOwner, async (c) => {
   const wsId = parseUuidParam(c.req.param('wsId'), 'wsId');
   const limit = parsePageLimit(c.req.query('limit'));
   const rawCursor = c.req.query('cursor');
@@ -389,7 +392,7 @@ workspaceRoutes.get('/v1/workspaces/:wsId/versions', requireAuth({ liveSession: 
 });
 
 /** POST /v1/workspaces/:wsId/versions — create a draft version snapshot for current revision. */
-workspaceRoutes.post('/v1/workspaces/:wsId/versions', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+workspaceRoutes.post('/v1/workspaces/:wsId/versions', requireAuth({ liveSession: true }), userRateLimit, requireClassroomOwner, async (c) => {
   const wsId = parseUuidParam(c.req.param('wsId'), 'wsId');
   const expectedRevision = parseIfMatch(c.req.header('If-Match'), true)!;
   const key = parseIdempotencyKey(c.req.header('Idempotency-Key'));

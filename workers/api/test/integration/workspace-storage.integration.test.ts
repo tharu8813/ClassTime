@@ -103,7 +103,8 @@ const app = createApp({
   },
 });
 
-const request = (path: string, init: RequestInit = {}) => app.request(path, init, bindings);
+const request = (path: string, init: RequestInit = {}, ownerId = bindings.PRIVATE_CLASSROOM_OWNER_ID) =>
+  app.request(path, init, { ...bindings, PRIVATE_CLASSROOM_OWNER_ID: ownerId });
 
 interface TestUser {
   id: string;
@@ -164,6 +165,7 @@ describe.skipIf(!enabled)('Worker ↔ disposable Supabase (Phase 4A)', () => {
     teacherB = await createUser('teacher-b');
     await grantTeacher(teacherA.id);
     await grantTeacher(teacherB.id);
+    bindings.PRIVATE_CLASSROOM_OWNER_ID = teacherA.id;
   });
 
   it('enforces student block, cross-teacher isolation, CRUD, storage upload/download, draft sync, clone, trash & restore', async () => {
@@ -177,10 +179,17 @@ describe.skipIf(!enabled)('Worker ↔ disposable Supabase (Phase 4A)', () => {
     expect(cRes.status).toBe(201);
     const ws = dataEnvelope(Workspace).parse(await cRes.json()).data;
 
-    // Teacher B cannot see Teacher A's workspace
-    const bList = pageEnvelope(Workspace).parse(await (await request('/v1/workspaces', { headers: auth(teacherB) })).json());
+    // Only the configured teacher can access teacher routes, even if B still holds a teacher role.
+    expect((await request('/v1/workspaces', { headers: auth(teacherB) })).status).toBe(403);
+    expect((await request(`/v1/workspaces/${ws.id}`, { headers: auth(teacherB) })).status).toBe(403);
+    // Exercise the existing DB role/ownership boundary in a separate test configuration.
+    // Changing the binding is test harness only, never a request-controlled production switch.
+    const bList = pageEnvelope(Workspace).parse(await (await request('/v1/workspaces', { headers: auth(teacherB) }, teacherB.id)).json());
     expect(bList.data.map((w) => w.id)).not.toContain(ws.id);
-    expect((await request(`/v1/workspaces/${ws.id}`, { headers: auth(teacherB) })).status).toBe(404);
+    expect((await request(`/v1/workspaces/${ws.id}`, { headers: auth(teacherB) }, teacherB.id)).status).toBe(404);
+    const studentAsOwner = await request('/v1/workspaces', { headers: auth(student) }, student.id);
+    expect(studentAsOwner.status).toBe(403);
+    expect(ErrorResponse.parse(await studentAsOwner.json()).error.code).toBe('role_required');
 
     // Storage reserve -> PUT -> GET -> usage
     const payload = new TextEncoder().encode('public class Main {}');

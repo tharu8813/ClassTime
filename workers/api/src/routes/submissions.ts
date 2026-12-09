@@ -19,6 +19,7 @@ import { ApiError } from '../errors.ts';
 import { readJsonBody } from '../http/body.ts';
 import { decodeCursor, encodeCursor, parsePageLimit, parseUuidParam } from '../http/headers.ts';
 import { requireAuth } from '../middleware/auth.ts';
+import { requireClassroomOwner } from '../middleware/classroom-owner.ts';
 import { userRateLimit } from '../middleware/rate-limit.ts';
 import { parseIdempotencyKey, withIdempotency } from '../services/idempotency.ts';
 import {
@@ -147,6 +148,7 @@ submissionRoutes.get(
   '/v1/workspaces/:wsId/submissions',
   requireAuth({ liveSession: true }),
   userRateLimit,
+  requireClassroomOwner,
   async (c) => {
     const workspaceId = parseUuidParam(c.req.param('wsId'), 'wsId');
     const rawProblem = c.req.query('problemId');
@@ -213,6 +215,7 @@ submissionRoutes.get(
   '/v1/workspaces/:wsId/submissions/:submissionId',
   requireAuth({ liveSession: true }),
   userRateLimit,
+  requireClassroomOwner,
   async (c) => {
     const workspaceId = parseUuidParam(c.req.param('wsId'), 'wsId');
     const submissionId = parseUuidParam(c.req.param('submissionId'), 'submissionId');
@@ -229,6 +232,7 @@ submissionRoutes.get(
   '/v1/workspaces/:wsId/submissions/:submissionId/manifest',
   requireAuth({ liveSession: true }),
   userRateLimit,
+  requireClassroomOwner,
   async (c) => {
     const workspaceId = parseUuidParam(c.req.param('wsId'), 'wsId');
     const submissionId = parseUuidParam(c.req.param('submissionId'), 'submissionId');
