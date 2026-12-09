@@ -205,6 +205,7 @@ DB 가드 예외 → 오류 코드 매핑은 `workers/api/src/errors.ts`에 표�
 | POST `/v1/workspaces/{wsId}/snapshots` | 게시본 생성(`If-Match`) | 편집 권한 | R `api.create_publication_snapshot`(계획 M-05) | 409, 422 | E | 5 |
 | GET `/v1/workspaces/{wsId}/snapshots` | 게시 버전 목록 | 편집 권한 | S `publication_snapshots` | – | E | 5 |
 | GET/PATCH `/v1/workspaces/{wsId}/publication` | 게시 상태·승인 필요·참여 허용·예약 | 편집 권한 | S `publications`, `publication_status` | 409 | E | 5 |
+| GET `/v1/workspaces/{wsId}/publication/lessons` | 현재 봉인된 수업 UUID 집합 복원 | 단일 승인 교사 및 스냅샷 작성자 | R `api.get_publication_detail`, S `publication_snapshots` (actor/workspace/snapshot 범위) | 403, 404, 502, 503 | E | 5 |
 | POST `/v1/workspaces/{wsId}/publication:publish` / `:unpublish` | 게시·중지(스냅샷 지정) | 편집 권한 | R `api.set_publication_state`(계획) | 409, 422 `limit_exceeded` | E | 5 |
 | POST `/v1/workspaces/{wsId}/publication/join-codes` | 입장 코드 발급(원문은 이 응답에서 한 번만) | 편집 권한 | S `join_codes`(HMAC) | 429 | E | 5 |
 | DELETE `/v1/workspaces/{wsId}/publication/join-codes/{id}` | 코드 폐기 | 편집 권한 | S `revoked_at` | – | E | 5 |
