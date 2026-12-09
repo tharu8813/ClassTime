@@ -25,7 +25,7 @@ test('검사기가 실제로 위반을 잡는다', () => {
   assert.match(secrets, /secret 키/);
   assert.match(secrets, /console/);
   assert.match(secrets, /브라우저 저장소/);
-  assert.equal(checkCommittedConfig("supabaseUrl: 'https://x',").length, 3);
+  assert.equal(checkCommittedConfig("supabaseUrl: 'https://x',").length, 4);
 });
 
 test('모든 페이지: 한 개의 h1, 본문 바로가기, 모드 안내 영역, 상태 알림 영역', () => {

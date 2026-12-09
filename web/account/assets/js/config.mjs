@@ -88,17 +88,21 @@ export function resolveConfig(raw, env) {
   if (problems.length > 0) mode = 'invalid';
 
   const siteRoot = checkUrl(typeof input.siteUrl === 'string' ? input.siteUrl.trim() : '', '사이트', problems) || String(env?.siteRoot || '').replace(/\/+$/, '');
+  const apiUrl = checkUrl(typeof input.apiUrl === 'string' ? input.apiUrl.trim() : '', 'API', problems);
   if (problems.length > 0) mode = 'invalid';
 
   const minRaw = Number(input.minPasswordLength);
   const minPasswordLength = Number.isInteger(minRaw) && minRaw >= 6 && minRaw <= MAX_MIN_PASSWORD_LENGTH ? minRaw : DEFAULT_MIN_PASSWORD_LENGTH;
-  const deletion = input.features?.accountDeletion === 'mock' && mode === 'mock' ? 'mock' : 'disabled';
+  let deletion = 'disabled';
+  if (mode === 'mock' && input.features?.accountDeletion === 'mock') deletion = 'mock';
+  else if (mode === 'live' && apiUrl && input.features?.accountDeletion !== 'disabled') deletion = 'live';
 
   return Object.freeze({
     mode,
     problems: Object.freeze(problems),
     supabaseUrl: mode === 'live' ? supabaseUrl : '',
     publishableKey: mode === 'live' ? String(input.supabasePublishableKey).trim() : '',
+    apiUrl: mode === 'live' ? apiUrl : '',
     siteRoot,
     confirmUrl: `${siteRoot}/auth/confirm/`,
     minPasswordLength,

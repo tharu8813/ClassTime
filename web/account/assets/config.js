@@ -9,6 +9,8 @@ window.CLASSTIME_ACCOUNT_CONFIG = {
   supabaseUrl: '',
   // 예: 'sb_publishable_...' (공개 키)
   supabasePublishableKey: '',
+  // Worker API 주소. 예: 'https://classtime-api-dev.classtime.workers.dev' (비우면 프로필·탈퇴 API 비활성)
+  apiUrl: '',
   // 웹 계정 페이지 루트 주소. 비우면 현재 페이지 위치에서 계산한다.
   // 메일 링크의 리디렉션 주소(<siteUrl>/auth/confirm/)가 되므로 Auth 허용 목록과 같아야 한다.
   siteUrl: '',

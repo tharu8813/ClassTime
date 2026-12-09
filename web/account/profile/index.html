@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' https://cdn.jsdelivr.net; font-src https://cdn.jsdelivr.net; img-src 'self'; connect-src 'self' https://*.supabase.co https://*.workers.dev; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#0a0f2c">
+  <title>프로필·기기 세션 관리 | ClassTime 계정</title>
+  <link rel="icon" href="../assets/classtime.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.css" integrity="sha384-2nNKoOPayicGa+aRguOQuiZP+RqQ4G3jalfDeOgftkKD7zBM2gJXTwcFqCZltdv0" crossorigin="anonymous" referrerpolicy="no-referrer">
+  <link rel="stylesheet" href="../assets/account.css">
+  <script src="../assets/config.js"></script>
+  <script type="module" src="../assets/js/pages/profile.mjs"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">본문 바로가기</a>
+  <header class="acct-header">
+    <div class="inner">
+      <a class="brand" href="../"><img src="../assets/classtime.svg" width="28" height="28" alt="">ClassTime <small>계정</small></a>
+      <nav aria-label="계정 메뉴">
+        <a href="../privacy/">개인정보·회원 탈퇴</a>
+        <a data-link="home" href="https://tharu8813.github.io/ClassTime/">ClassTime 홈페이지</a>
+      </nav>
+    </div>
+  </header>
+  <div class="mode-banner" role="note" data-mode-banner hidden></div>
+  <main id="main" class="acct-main">
+    <section class="card stack" data-page-error hidden aria-labelledby="page-error-title">
+      <div class="status-icon err" aria-hidden="true">!</div>
+      <h1 class="title" id="page-error-title">페이지를 열 수 없습니다</h1>
+      <p data-page-error-text></p>
+      <p class="muted">잠시 후 새로 고침해 보세요. 문제가 계속되면 <a href="https://github.com/tharu8813/ClassTime/issues">문제 신고</a>로 알려 주세요.</p>
+    </section>
+
+    <section class="card stack" data-view="signin" data-title="프로필·기기 세션 관리" aria-labelledby="signin-title">
+      <p class="eyebrow">계정 관리</p>
+      <h1 class="title" id="signin-title">프로필·기기 세션 관리</h1>
+      <p class="lead">로그인 후 표시 이름, 이메일, 비밀번호, 로그인된 기기 세션을 관리합니다. 웹 로그인은 이 탭 메모리에만 유지됩니다.</p>
+      <form id="signin-form" novalidate>
+        <p class="notice err form-alert" role="alert" data-form-alert hidden></p>
+        <div class="field">
+          <label for="signin-email">이메일</label>
+          <input id="signin-email" name="email" type="email" autocomplete="email" inputmode="email" spellcheck="false" required aria-describedby="signin-email-error">
+          <p class="field-error" id="signin-email-error" hidden></p>
+        </div>
+        <div class="field">
+          <label for="signin-password">비밀번호</label>
+          <div class="input-row">
+            <input id="signin-password" name="password" type="password" autocomplete="current-password" required aria-describedby="signin-password-error">
+            <button class="toggle" type="button" data-toggle-password="signin-password" aria-label="비밀번호 보기">보기</button>
+          </div>
+          <p class="field-error" id="signin-password-error" hidden></p>
+        </div>
+        <button class="btn btn-primary" type="submit">로그인하여 계속</button>
+      </form>
+    </section>
+
+    <section class="stack" data-view="manage" data-title="프로필·기기 세션 관리" hidden aria-labelledby="manage-title">
+      <section class="card stack">
+        <div class="row">
+          <div>
+            <p class="eyebrow">내 계정</p>
+            <h1 class="title" id="manage-title">프로필·기기 세션 관리</h1>
+            <p class="muted">로그인 계정: <strong data-signed-in-email></strong> · 역할: <span data-account-roles>-</span></p>
+          </div>
+          <button class="btn" type="button" id="signout-btn">웹 로그아웃</button>
+        </div>
+        <div class="notice warn" data-api-disabled hidden><strong>프로필 API 연결 대기</strong>현재 설정에서는 프로필·세션 API 주소가 비어 있습니다. 이메일·비밀번호 변경만 이용할 수 있습니다.</div>
+      </section>
+
+      <section class="card stack" aria-labelledby="profile-heading">
+        <h2 id="profile-heading">프로필 정보</h2>
+        <form id="profile-form" novalidate>
+          <p class="notice err form-alert" role="alert" data-form-alert hidden></p>
+          <p class="notice ok" data-profile-ok hidden>프로필을 저장했습니다.</p>
+          <div class="field">
+            <label for="profile-name">표시 이름</label>
+            <input id="profile-name" name="displayName" type="text" maxlength="100" required aria-describedby="profile-name-error">
+            <p class="field-error" id="profile-name-error" hidden></p>
+          </div>
+          <div class="field">
+            <label for="profile-locale">언어(로캘)</label>
+            <input id="profile-locale" name="locale" type="text" maxlength="35" placeholder="ko-KR" required aria-describedby="profile-locale-error">
+            <p class="field-error" id="profile-locale-error" hidden></p>
+          </div>
+          <button class="btn btn-primary" type="submit">프로필 저장</button>
+        </form>
+      </section>
+
+      <section class="card stack" aria-labelledby="email-heading">
+        <h2 id="email-heading">이메일 변경 (재인증 필요)</h2>
+        <p class="muted">새 이메일로 확인 메일이 발송되며, 메일 링크를 누르기 전까지 기존 이메일이 유지됩니다.</p>
+        <form id="email-form" novalidate>
+          <p class="notice err form-alert" role="alert" data-form-alert hidden></p>
+          <p class="notice ok" data-email-ok hidden>새 이메일 주소로 확인 메일을 보냈습니다. 메일함에서 변경을 완료하세요.</p>
+          <div class="field">
+            <label for="email-current-password">현재 비밀번호</label>
+            <div class="input-row">
+              <input id="email-current-password" name="currentPassword" type="password" autocomplete="current-password" required aria-describedby="email-current-password-error">
+              <button class="toggle" type="button" data-toggle-password="email-current-password" aria-label="비밀번호 보기">보기</button>
+            </div>
+            <p class="field-error" id="email-current-password-error" hidden></p>
+          </div>
+          <div class="field">
+            <label for="email-new">새 이메일</label>
+            <input id="email-new" name="newEmail" type="email" autocomplete="email" inputmode="email" spellcheck="false" required aria-describedby="email-new-error">
+            <p class="field-error" id="email-new-error" hidden></p>
+          </div>
+          <button class="btn btn-primary" type="submit">이메일 변경 메일 보내기</button>
+        </form>
+      </section>
+
+      <section class="card stack" aria-labelledby="password-heading">
+        <h2 id="password-heading">비밀번호 변경 (재인증 필요)</h2>
+        <p class="muted">비밀번호를 변경하면 보안을 위해 웹에서 로그아웃됩니다.</p>
+        <form id="password-form" novalidate>
+          <p class="notice err form-alert" role="alert" data-form-alert hidden></p>
+          <p class="notice ok" data-password-ok hidden>비밀번호를 변경했습니다. 다시 로그인하세요.</p>
+          <div class="field">
+            <label for="pw-current">현재 비밀번호</label>
+            <div class="input-row">
+              <input id="pw-current" name="currentPassword" type="password" autocomplete="current-password" required aria-describedby="pw-current-error">
+              <button class="toggle" type="button" data-toggle-password="pw-current" aria-label="비밀번호 보기">보기</button>
+            </div>
+            <p class="field-error" id="pw-current-error" hidden></p>
+          </div>
+          <div class="field">
+            <label for="pw-new">새 비밀번호</label>
+            <div class="input-row">
+              <input id="pw-new" name="newPassword" type="password" autocomplete="new-password" required aria-describedby="pw-new-error">
+              <button class="toggle" type="button" data-toggle-password="pw-new" aria-label="비밀번호 보기">보기</button>
+            </div>
+            <p class="field-error" id="pw-new-error" hidden></p>
+          </div>
+          <div class="field">
+            <label for="pw-confirm">새 비밀번호 확인</label>
+            <div class="input-row">
+              <input id="pw-confirm" name="newPasswordConfirm" type="password" autocomplete="new-password" required aria-describedby="pw-confirm-error">
+              <button class="toggle" type="button" data-toggle-password="pw-confirm" aria-label="비밀번호 보기">보기</button>
+            </div>
+            <p class="field-error" id="pw-confirm-error" hidden></p>
+          </div>
+          <button class="btn btn-primary" type="submit">비밀번호 변경</button>
+        </form>
+      </section>
+
+      <section class="card stack" aria-labelledby="sessions-heading">
+        <h2 id="sessions-heading">로그인된 기기 세션</h2>
+        <p class="muted">IP 주소는 수집·표시하지 않으며, 생성 시각과 기기(브라우저) 정보만 표시합니다.</p>
+        <p class="notice err" data-sessions-err hidden role="alert"></p>
+        <ul class="bullets" data-session-list></ul>
+        <div class="actions">
+          <button class="btn" type="button" id="refresh-sessions-btn">목록 새로 고침</button>
+          <button class="btn btn-danger" type="button" id="revoke-all-btn">모든 기기에서 로그아웃</button>
+        </div>
+      </section>
+    </section>
+    <p class="sr-only" aria-live="polite" data-live></p>
+  </main>
+  <footer class="acct-footer">
+    <div class="inner">
+      <span>© ClassTime · MIT License</span>
+      <nav aria-label="바닥글">
+        <a href="../privacy/">개인정보·회원 탈퇴</a>
+        <a href="../#policies">이용약관·개인정보 처리방침(준비 중)</a>
+        <a href="https://github.com/tharu8813/ClassTime/issues">문제 신고</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

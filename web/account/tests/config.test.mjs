@@ -55,10 +55,13 @@ test('https가 아닌 주소(로컬 제외)와 불완전한 live 설정은 inval
   assert.equal(resolveConfig({ supabaseUrl: 'nope' }, env).mode, 'invalid');
 });
 
-test('계정 삭제 Mock은 Mock 모드에서만 켜진다', () => {
+test('계정 삭제 Mock은 Mock 모드에서만 켜지고, live에서는 apiUrl이 있을 때 켜진다', () => {
   assert.equal(resolveConfig({ features: { accountDeletion: 'mock' } }, env).features.accountDeletion, 'mock');
-  const live = resolveConfig({ supabaseUrl: 'https://example.supabase.co', supabasePublishableKey: FAKE_PUBLISHABLE, features: { accountDeletion: 'mock' } }, env);
-  assert.equal(live.features.accountDeletion, 'disabled');
+  const liveNoApi = resolveConfig({ supabaseUrl: 'https://example.supabase.co', supabasePublishableKey: FAKE_PUBLISHABLE, features: { accountDeletion: 'mock' } }, env);
+  assert.equal(liveNoApi.features.accountDeletion, 'disabled');
+  const liveWithApi = resolveConfig({ supabaseUrl: 'https://example.supabase.co', supabasePublishableKey: FAKE_PUBLISHABLE, apiUrl: 'https://api.example.workers.dev' }, env);
+  assert.equal(liveWithApi.features.accountDeletion, 'live');
+  assert.equal(liveWithApi.apiUrl, 'https://api.example.workers.dev');
 });
 
 test('정책 확정 전에는 실제 모드에서 가입을 막는다', () => {

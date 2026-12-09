@@ -104,9 +104,10 @@ export async function submitNewPassword({ auth, config, input }) {
   return { view: 'password-updated' };
 }
 
-/** 계정 삭제 요청. 실제 API 전에는 disabled, 미리보기에서만 Mock. */
+/** 계정 삭제 요청. 실제 API가 연결되지 않았으면 disabled. */
 export async function submitDeletionRequest({ auth, config, deletionApi, input }) {
-  if (config.features.accountDeletion !== 'mock' || !deletionApi) {
+  const mode = config.features.accountDeletion;
+  if ((mode !== 'mock' && mode !== 'live') || !deletionApi) {
     return { view: 'form', error: describeError({ code: 'feature_disabled', status: 403 }) };
   }
   const email = normalizeEmail(input.email);
@@ -119,8 +120,132 @@ export async function submitDeletionRequest({ auth, config, deletionApi, input }
 
   const signIn = await auth.signInWithPassword({ email, password: input.password });
   if (!signIn.ok) return { view: 'form', error: describeError(signIn.error) };
-  const result = await deletionApi.requestDeletion({ signedIn: true });
+  const idempotencyKey = input.idempotencyKey || crypto.randomUUID();
+  const result = await deletionApi.requestDeletion({
+    signedIn: true,
+    idempotencyKey,
+    acknowledge: true,
+  });
+  if (!result.ok) {
+    await auth.signOut();
+    return { view: 'form', error: describeError(result.error), idempotencyKey };
+  }
   await auth.signOut();
-  if (!result.ok) return { view: 'form', error: describeError(result.error) };
-  return { view: 'received' };
+  return result.data ? { view: 'received', request: result.data } : { view: 'received' };
+}
+
+/** 계정 관리 페이지 로그인. 웹 세션은 탭 메모리에만 유지한다. */
+export async function signInAccount({ auth, input }) {
+  const email = normalizeEmail(input.email);
+  const fieldErrors = {
+    email: checkEmail(email),
+    password: input.password ? '' : '비밀번호를 입력하세요.',
+  };
+  if (hasErrors(fieldErrors)) return { ok: false, fieldErrors };
+  const result = await auth.signInWithPassword({ email, password: input.password });
+  if (!result.ok) return { ok: false, error: describeError(result.error) };
+  return { ok: true, email };
+}
+
+/** 프로필 표시 이름·언어 수정(If-Match 낙관적 잠금). */
+export async function submitProfileUpdate({ accountApi, input, revision }) {
+  const displayName = typeof input.displayName === 'string' ? input.displayName.trim() : '';
+  const locale = typeof input.locale === 'string' ? input.locale.trim() : '';
+  const fieldErrors = {
+    displayName: displayName.length >= 1 && displayName.length <= 100 ? '' : '표시 이름은 1~100자로 입력하세요.',
+    locale: /^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8}){0,3}$/.test(locale) ? '' : '언어 코드 형식을 확인하세요. 예: ko-KR',
+  };
+  if (hasErrors(fieldErrors)) return { ok: false, fieldErrors };
+  const result = await accountApi.updateProfile({ displayName, locale, revision });
+  if (!result.ok) return { ok: false, error: describeError(result.error) };
+  return { ok: true, data: result.data };
+}
+
+/** 이메일 변경 요청: 현재 비밀번호 재인증 후 새 이메일로 확인 메일 발송. */
+export async function submitEmailChange({ auth, config, input }) {
+  const currentEmail = normalizeEmail(input.currentEmail);
+  const newEmail = normalizeEmail(input.newEmail);
+  const fieldErrors = {
+    currentEmail: checkEmail(currentEmail),
+    currentPassword: input.currentPassword ? '' : '현재 비밀번호를 입력하세요.',
+    newEmail: checkEmail(newEmail),
+  };
+  if (!fieldErrors.newEmail && newEmail.toLowerCase() === currentEmail.toLowerCase()) {
+    fieldErrors.newEmail = '현재 이메일과 다른 새 이메일 주소를 입력하세요.';
+  }
+  if (hasErrors(fieldErrors)) return { ok: false, fieldErrors };
+
+  const reauth = await auth.signInWithPassword({ email: currentEmail, password: input.currentPassword });
+  if (!reauth.ok) return { ok: false, error: describeError(reauth.error) };
+  const updated = await auth.updateEmail({ email: newEmail, redirectTo: config.confirmUrl });
+  if (!updated.ok) return { ok: false, error: describeError(updated.error) };
+  return { ok: true, newEmail };
+}
+
+/** 비밀번호 변경: 현재 비밀번호 재인증 후 새 비밀번호 저장 → 웹 세션 로그아웃. */
+export async function submitPasswordChange({ auth, config, input }) {
+  const currentEmail = normalizeEmail(input.currentEmail);
+  const fieldErrors = {
+    currentEmail: checkEmail(currentEmail),
+    currentPassword: input.currentPassword ? '' : '현재 비밀번호를 입력하세요.',
+    newPassword: checkPassword(input.newPassword, { minLength: config.minPasswordLength, email: currentEmail }),
+    newPasswordConfirm: '',
+  };
+  if (!fieldErrors.newPassword) {
+    fieldErrors.newPasswordConfirm = checkPasswordConfirm(input.newPassword, input.newPasswordConfirm);
+  }
+  if (hasErrors(fieldErrors)) return { ok: false, fieldErrors };
+
+  const reauth = await auth.signInWithPassword({ email: currentEmail, password: input.currentPassword });
+  if (!reauth.ok) return { ok: false, error: describeError(reauth.error) };
+  const updated = await auth.updatePassword({ password: input.newPassword });
+  if (!updated.ok) {
+    const error = describeError(updated.error);
+    if (error.code === 'weak_password' || error.code === 'same_password') {
+      return { ok: false, fieldErrors: { newPassword: error.message } };
+    }
+    return { ok: false, error };
+  }
+  await auth.signOut();
+  return { ok: true };
+}
+
+/** 모든 기기 로그아웃. */
+export async function revokeAllSessionsFlow({ accountApi, auth }) {
+  const result = await accountApi.revokeAllSessions();
+  if (!result.ok) return { ok: false, error: describeError(result.error) };
+  if (auth) await auth.signOut();
+  return { ok: true };
+}
+
+/**
+ * 개인정보·탈퇴 페이지의 최종 확인 탈퇴 신청.
+ * 체크박스 + 확인 문구('탈퇴 요청') + 비밀번호 재인증을 거치며,
+ * 일시적 네트워크 오류 시 재시도에 같은 Idempotency-Key를 재사용한다.
+ */
+export async function submitPrivacyDeletionFlow({ auth, accountApi, config, input }) {
+  const mode = config.features.accountDeletion;
+  if ((mode !== 'mock' && mode !== 'live') || !accountApi) {
+    return { ok: false, error: describeError({ code: 'feature_disabled', status: 403 }) };
+  }
+  const email = normalizeEmail(input.email);
+  const confirmText = typeof input.confirmText === 'string' ? input.confirmText.trim() : '';
+  const fieldErrors = {
+    email: checkEmail(email),
+    password: input.password ? '' : '본인 확인을 위해 비밀번호를 입력하세요.',
+    confirmText: confirmText === '탈퇴 요청' ? '' : "'탈퇴 요청'을 정확히 입력하세요.",
+    acknowledge: input.acknowledge ? '' : '탈퇴 안내를 확인했다고 표시하세요.',
+  };
+  if (hasErrors(fieldErrors)) return { ok: false, fieldErrors };
+
+  const reauth = await auth.signInWithPassword({ email, password: input.password });
+  if (!reauth.ok) return { ok: false, error: describeError(reauth.error) };
+
+  const idempotencyKey = input.idempotencyKey || crypto.randomUUID();
+  const result = await accountApi.requestDeletion({ idempotencyKey, acknowledge: true });
+  if (!result.ok) {
+    return { ok: false, error: describeError(result.error), idempotencyKey };
+  }
+  await auth.signOut();
+  return { ok: true, request: result.data, idempotencyKey };
 }

@@ -18,7 +18,7 @@ async function call(run) {
 }
 
 /** @param {any} client supabase-js 클라이언트 */
-export function createSupabaseAdapter(client) {
+export function createSupabaseAdapter(client, fetchImpl = globalThis.fetch) {
   const auth = client.auth;
   return Object.freeze({
     kind: 'live',
@@ -27,8 +27,23 @@ export function createSupabaseAdapter(client) {
     verifyOtp: ({ tokenHash, type }) => call(() => auth.verifyOtp({ token_hash: tokenHash, type })),
     resetPasswordForEmail: ({ email, redirectTo }) => call(() => auth.resetPasswordForEmail(email, { redirectTo })),
     updatePassword: ({ password }) => call(() => auth.updateUser({ password })),
+    updateEmail: ({ email, redirectTo }) => call(() => auth.updateUser({ email }, { emailRedirectTo: redirectTo })),
     signInWithPassword: ({ email, password }) => call(() => auth.signInWithPassword({ email, password })),
     signOut: () => call(() => auth.signOut({ scope: 'local' })),
+    // 토큰 문자열은 어댑터 클로저 안에서만 읽고 외부로 반환하지 않는다.
+    async authorizedFetch(url, options = {}) {
+      const result = await auth.getSession();
+      const token = result?.data?.session?.access_token;
+      if (!token) {
+        return new Response(JSON.stringify({ error: { code: 'unauthorized' } }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      const headers = new Headers(options.headers || {});
+      headers.set('Authorization', `Bearer ${token}`);
+      return fetchImpl(url, { ...options, headers });
+    },
   });
 }
 
