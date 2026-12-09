@@ -35,3 +35,7 @@
 | 기존 migration archive, schema contract, 권한/RLS regression | 통과 |
 
 원격 DB 변경/실제 운영자 지정/Worker·Pages 배포는 별도 승인 전 금지. 로컬 CLI가 없는 원격 GitHub 세션에서 SQL 적용 또는 새 migration 이력을 추정하지 않는다. 테스트에는 가짜 UUID/계정만 사용한다. 실제 학생 데이터 조회 없이 집계 및 스키마 수준에서 전환 영향도를 검토한다.
+
+## 승인 강제 SQL 검토본 (2026-12-10)
+
+`supabase/review/private_classroom_approval.sql`은 CLI 생성 전 검토용이며 migration ledger에 포함되지 않는다. 최신 8A/5D 함수의 기존 권한, 한도 및 상태 가드를 유지하면서 승인-only 전환, 기본값/제약, 신규 및 재참여 pending을 제안한다. `cloud-database-replay.yml`은 기존 replay와 회귀를 실행한 뒤 별도 트랜잭션에서 legacy fixture → 검토본 → 회귀 → ROLLBACK 순서로 실행한다. CI 성공만으로 실제 배포하지 않는다. 단일 DB 운영자 지정, 혼합 storage/공지 권한은 별도 미완료. CLI에서 정식 migration 생성 및 테스트, 승인된 점검 시간에 실제 적용이 필요하다.
