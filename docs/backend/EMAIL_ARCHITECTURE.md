@@ -1,6 +1,7 @@
 # ClassTime 2.0 이메일·결제 설계
 
-> 상태: **설계 확정, 미구현** (2026-12-08) · 근거 [ADR-0008](adr/0008-background-jobs.md)
+> 상태: **설계 확정, 미구현** (2026-12-08) · 근거 [ADR-0008](adr/0008-background-jobs.md)  
+> **2026-12-09 전략 변경**: 무료 온라인 우선 출시([FREE_LAUNCH_POLICY.md](FREE_LAUNCH_POLICY.md), [BILLING_DEFERMENT.md](BILLING_DEFERMENT.md))에 따라 **§6 결제 공통 구조 및 구독 알림 메일(`trial_ending`, `payment_failed`, `subscription_renewed`)은 추후 버전으로 보류**되었다. Phase 7A에서는 인증·비밀번호 재설정·계정 보안·서비스 공지·핵심 수업 알림만 우선 구현한다.  
 > 원격 확인(읽기만): Resend 도메인 0, 웹훅 0. `public.email_deliveries` 표와 꺼진 `email_dispatch` 플래그만 있다. **이번 단계에서 도메인 등록·메일 발송을 하지 않았다.**
 
 ## 1. 역할 구분

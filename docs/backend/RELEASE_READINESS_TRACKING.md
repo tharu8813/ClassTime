@@ -1,40 +1,77 @@
-# ClassTime 2.0 출시 준비 추적 (Phase 3.5 / Phase 4D / Phase 5D 미검증 항목)
+# ClassTime 2.0 출시 준비 추적 (무료 온라인 우선 출시 기준)
 
-> 기준일: 2026-12-09 · 대상: 운영(prod) 전환 및 출시 전 해결 필요 항목  
-> 원칙: 운영 도메인은 임의로 구매·확정하지 않으며, 사용자 결정 및 DNS 설정이 필요한 항목은 절차만 안내한다.
+> 기준일: 2026-12-09 · 대상: 무료 온라인 서비스 운영(`prod`) 전환 및 출시 전 해결 필요 항목  
+> 원칙: 운영 도메인은 임의로 구매·확정하지 않으며, 사용자 결정·외부 서비스 설정·법률 문서가 필요한 항목은 절차만 안내한다.  
+> 관련 문서: [FREE_LAUNCH_POLICY.md](FREE_LAUNCH_POLICY.md) · [BILLING_DEFERMENT.md](BILLING_DEFERMENT.md) · [CLASSTIME_2_DEVELOPMENT.md](../roadmaps/CLASSTIME_2_DEVELOPMENT.md)
 
 ---
 
-## 1. 추적 항목 요약
+## 1. 추적 항목 요약: 출시 차단(Blocker) vs 출시 후 개선(Post-Launch)
 
-| ID | 항목 | 현재 상태 | 차단 범위 | 담당 |
+### 1.1 출시 차단 항목 (Release Blockers — 출시 전 반드시 완료)
+
+| ID | 영역 | 항목 | 현재 상태 | 담당 Phase / 주체 |
 |---|---|---|---|---|
-| REL-01 | **실제 외부 이메일 수신 검증** | 미검증 (`generate_link` + `/auth/v1/verify`로 대체 검증) | 실제 메일함(가입·비밀번호 재설정·초대) 전달 확인 | Phase 7 / 운영 전 |
-| REL-02 | **Resend 발송 도메인 미등록** | Resend 등록 도메인 0개, Supabase 기본 메일(시간당 2건 제한) | 대량 발송, 스팸함 방지(SPF/DKIM/DMARC) | 사용자 DNS 설정 |
-| REL-03 | **설치본 기본 엔드포인트 미설정** | `electron/cloud/config.cjs` `DEFAULT_ENDPOINTS` 빈 값 유지 | 일반 설치본(`packaged: true`)의 기본 클라우드 연결 | Phase 10 (운영 배포 시) |
-| REL-04 | **R2 보존·정리 및 Supabase Auth 설정** | `automatic_storage_cleanup` 꺼짐, `storage_objects` 삭제 정책(`service_role` DELETE 차단) | 휴지통/고아 객체 자동 정리, 운영 Auth SMTP 전환 | Phase 7 / Phase 10 |
+| **REL-01** | 이메일 | 실제 외부 이메일함(가입 인증·비밀번호 재설정·보안 알림) 수신 검증 | 미검증 (`generate_link`로만 대체 검증) | Phase 7A + 사용자 |
+| **REL-02** | 이메일 | Resend 발송 도메인 등록·DNS(DKIM/SPF/DMARC) + Supabase Custom SMTP 연결 | 미등록 (도메인 0개, 기본 메일 시간당 2건) | **사용자 직접 설정** |
+| **REL-03** | 설치본 | `electron/cloud/config.cjs` `DEFAULT_ENDPOINTS`에 운영 URL 설정 | 빈 값 유지 | Phase 9C / Phase 10 |
+| **REL-04** | 저장소·Auth | `automatic_storage_cleanup` 보존 정리 정책 활성화 + 운영 Auth 설정(Site URL/Redirect/Leaked Password Protection) | 플래그 꺼짐, Auth 보호 WARN 1건 | Phase 8A / Phase 10 |
+| **REL-05** | 인프라 분리 | 운영(`prod`) Supabase·Cloudflare Worker(`classtime-api`)·R2(`classtime-prod`)·Pages·서비스 도메인·HTTPS·Secrets 구축 | dev만 존재, prod 미생성 | Phase 10 + **사용자** |
+| **REL-06** | 백업·모니터링 | 운영 DB 백업(Supabase Pro 또는 주간 암호화 덤프)·복구 훈련·오류/사용량 모니터링(`service_usage_samples`) | 미구축 | Phase 8C / Phase 10 |
+| **REL-07** | 무료 정책 | `free_launch_mode` 서버 정책, 무료 공개 한도 최종 수치 확정, 구독/결제 UI 비활성화 | 설계 완료, 구현 대기 | Phase 8A + **사용자 결정** |
+| **REL-08** | 법률·계정 | 개인정보 처리방침, 서비스 이용약관, 만 14세 미만(학생) 개인정보 보호·보존 기간 확정 및 회원 탈퇴·삭제 요청 흐름 | 미확정 / 미구현 | Phase 7B / 9B + **사용자** |
+| **REL-09** | Phase 6 후속 | Oracle `javapath` 환경 JDK 탐색 오류 수정 | **별도 세션 진행 중** (`fix/java-home-javapath-shim`) | 별도 세션 (중복 금지) |
+| **REL-10** | Phase 6 후속 | Student 다중 문제 충돌 해결 UI 개선(현재 첫 번째 충돌만 처리) | 미구현 | Phase 8B |
+| **REL-11** | Phase 6 후속 | Editor 수업 공지 작성 및 관리 UI 추가(API·학생 표시만 존재) | 미구현 | Phase 8B |
+| **REL-12** | Phase 6 후속 | 마감 시간 변경에 따른 지각 제출 판정 정책 정리(제출 시점 스냅샷 vs 현재 마감 기준) | 미정 | Phase 8B + 사용자 결정 |
+| **REL-13** | 품질 검증 | 실제 Windows 데스크톱 교사·학생 GUI E2E 검증, 기존 오프라인 기능 전체 회귀, 네트워크 단절·재연결 안정성 | 단위·원격 API E2E만 완료, GUI E2E 미실행 | Phase 9A |
+| **REL-14** | 릴리스·지원 | 홈페이지(`site/`) 개편, 사용자 가이드·FAQ, 고객 문의/오류 제보 경로, Windows 설치 프로그램·자동 업데이트 확인 | 기존 v2.0.1 기준(온라인 안내 부재) | Phase 8C / 9B / 9C |
+
+### 1.2 출시 후 개선 및 보류 항목 (Post-Launch / Deferred — 출시를 막지 않음)
+
+| ID | 항목 | 분류 | 비고 |
+|---|---|---|---|
+| **POST-01** | 구독제·결제 시스템(가입·정기결제·환불·쿠폰·PG 연동) | 보류 (`#106`) | 추후 버전, [BILLING_DEFERMENT.md](BILLING_DEFERMENT.md) |
+| **POST-02** | 교육기관 관리 UI·구성원·초대·좌석 관리 (Phase 4B UI) | 출시 이후 (`#101`) | 동기화 엔진만 4D 완료 |
+| **POST-03** | 고급 학습 분석(약점 분석·성취도 시각화·AI 리포트) 및 기관 통합 통계 | 출시 이후 | 피드백 수렴 후 우선순위 결정 |
+| **POST-04** | 전체 관리자 웹 대시보드 고도화 (Phase 9 풀 스펙) | 출시 이후 | 출시 전에는 8C 최소 운영 기능만 구현 |
 
 ---
 
-## 2. 사용자 직접 설정 안내: Resend 발송 도메인 및 Supabase Custom SMTP
+## 2. 사용자가 직접 설정해야 하는 외부 서비스 절차
 
-운영 또는 테스트 발송 도메인(예: `mail.example.edu`)을 확보한 뒤 아래 순서로 설정한다.
+운영 전환 및 실제 메일/로그인 서비스 가동을 위해 아래 4가지는 사용자가 직접(또는 대시보드 로그인 후 승인하여) 설정해야 한다.
 
-1. **도메인 등록 (Resend)**
-   - [Resend Dashboard → Domains](https://resend.com/domains)에서 **Add Domain** 선택
-   - 발송 전용 서브도메인 입력 권장(예: `mail.<도메인>`), 리전 선택(예: `ap-northeast-1`)
-2. **DNS 레코드 추가 (도메인 DNS 관리자)**
-   - Resend가 발급한 아래 레코드를 DNS에 그대로 등록한다:
-     - **DKIM** (`TXT` 레코드 `resend._domainkey.<서브도메인>`)
-     - **SPF** (`TXT` 및 `MX` 레코드 — `send.<서브도메인>`)
-     - **DMARC** (`TXT` 레코드 `_dmarc.<도메인>`, 초기 `v=DMARC1; p=none;` 권장)
-   - Resend 대시보드에서 **Verify DNS Records**가 `Verified`로 바뀔 때까지 대기한다.
-3. **Supabase Auth Custom SMTP 연결**
-   - Supabase Dashboard → **Authentication → SMTP Settings**에서 **Enable Custom SMTP** 활성화
-   - Host: `smtp.resend.com`, Port: `465` (또는 `587`), Username: `resend`, Password: Resend API Key
-   - Sender email: 등록한 도메인 주소(예: `noreply@mail.<도메인>`), Sender name: `ClassTime`
-4. **외부 수신함 검증**
-   - `https://classtime-account-dev.pages.dev/signup/` 및 `/recover/`에서 실제 외부 메일(Gmail/Naver 등)로 가입·재설정 메일 수신 및 링크 클릭 확인.
+### 2.1 도메인 및 DNS 설정
+1. 서비스용 루트 도메인 확보 (예: `classtime.kr` 또는 소유 도메인).
+2. 서브도메인 역할 분리 권장:
+   - API Worker: `api.<도메인>`
+   - 웹 계정/법률/문의 페이지: `account.<도메인>` (Cloudflare Pages)
+   - 인증 메일 발신: `mail.<도메인>` (Supabase Custom SMTP)
+   - 서비스 알림 메일 발신: `notify.<도메인>` (Worker Outbox)
+
+### 2.2 Resend 발송 도메인 및 Supabase Custom SMTP 연결 (REL-01, REL-02)
+1. **도메인 등록 (Resend)**: [Resend Dashboard → Domains](https://resend.com/domains)에서 **Add Domain** → 발송 전용 서브도메인 입력(`mail.<도메인>`, `notify.<도메인>`), 리전(`ap-northeast-1` 권장) 선택.
+2. **DNS 레코드 추가**: Resend가 발급한 DKIM(`TXT`), SPF(`TXT`/`MX`), DMARC(`TXT _dmarc.<도메인>`, 초기 `v=DMARC1; p=none;`) 등록 후 `Verified` 상태 확인.
+3. **Resend 웹훅 등록**: `https://<API_도메인>/v1/webhooks/resend` 등록 후 Signing Secret을 Worker secret `RESEND_WEBHOOK_SECRET`으로 저장.
+4. **Supabase Auth Custom SMTP 연결**:
+   - Supabase Dashboard → **Authentication → SMTP Settings** → **Enable Custom SMTP**
+   - Host: `smtp.resend.com`, Port: `465` (또는 `587`), Username: `resend`, Password: 인증 전용 Resend API Key
+   - Sender email: `noreply@mail.<도메인>`, Sender name: `ClassTime`
+   - **Authentication → Providers / Attack Protection**에서 Leaked Password Protection 활성화, Site URL 및 Redirect URLs(`https://account.<도메인>/auth/confirm*`) 등록.
+5. **외부 수신함 검증**: Gmail/Naver 등 외부 메일함으로 가입·비밀번호 재설정 메일 수신 및 링크 동작 확인.
+
+### 2.3 운영(`prod`) 환경 및 Secrets 구축 (REL-05, REL-06)
+1. **운영 Supabase 프로젝트 생성** (무료 플랜의 1주 비활성 중지·백업 부재를 피하기 위해 실사용자 오픈 시 **Supabase Pro** 권장).
+2. **Cloudflare 운영 리소스 생성**:
+   - R2 버킷 `classtime-prod` 생성
+   - Pages 프로젝트 `classtime-account-prod` 생성
+   - Worker `classtime-api` 배포 및 `wrangler.jsonc` `env.production` Secret 등록:
+     - `SUPABASE_SECRET_KEY` (prod 전용)
+     - `JOIN_CODE_HMAC_SECRET` (prod 전용, 32바이트 이상 난수)
+     - `RESEND_API_KEY` (Worker 발송 전용 키)
+     - `RESEND_WEBHOOK_SECRET`
+3. **GitHub Releases / 코드 서명**: Windows 설치본 빌드 및 자동 업데이트 피드 확인.
 
 ---
 
@@ -46,4 +83,4 @@
   - `CLASSTIME_SUPABASE_PUBLISHABLE_KEY=<dev publishable key>`
   - `CLASSTIME_CLOUD_API_URL=https://classtime-api-dev.classtime.workers.dev`
   - `CLASSTIME_CLOUD_WEB_URL=https://classtime-account-dev.pages.dev`
-- Phase 10에서 운영 Worker/Pages/Supabase URL이 확정되면 `DEFAULT_ENDPOINTS`를 채워 설치본 릴리스를 빌드한다.
+- Phase 9C에서 엔드포인트 주입/검증 체계를 준비하고, Phase 10에서 운영 URL이 확정되면 `DEFAULT_ENDPOINTS`를 채워 Windows 설치본을 릴리스한다.

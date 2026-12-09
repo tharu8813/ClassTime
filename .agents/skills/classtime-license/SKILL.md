@@ -20,7 +20,10 @@ metadata:
 
 상태 표기: **[구현]** 데스크톱에서 동작 · **[DB만]** Supabase에 구축됨, 프로그램 연동 없음 · **[미구현]**
 
-- **설계 확정(STEP 10):** 권한 요약은 `public.billing_entitlements`에서만 계산하고 로컬 기능은 잠그지 않는다. 결제는 대행사 미정 상태의 어댑터 구조: [docs/backend/EMAIL_ARCHITECTURE.md](../../../docs/backend/EMAIL_ARCHITECTURE.md) 6장, 로드맵 Phase 8.
+- **2026-12-09 전략 변경 (무료 온라인 우선 출시 · 결제 보류):** ClassTime 2.0 첫 온라인 출시는 로그인 기반 **무료 온라인 서비스**로 먼저 출시하며, 구독·결제 개발(기존 Phase 8, `#106`)은 추후 버전으로 보류했다.
+  - 기존 Supabase 요금제·구독·결제 테이블과 `plans`/`plan_features` 시드는 **삭제하거나 덮어쓰지 않고 유지**한다([docs/backend/BILLING_DEFERMENT.md](../../../docs/backend/BILLING_DEFERMENT.md)).
+  - 무료 공개 기간에는 `free_launch_mode` 서버 정책 계층이 핵심 교육 기능과 무료 공개 한도를 일관되게 관리하며, 앱·웹에서는 구독/결제/체험 UI를 숨긴다([docs/backend/FREE_LAUNCH_POLICY.md](../../../docs/backend/FREE_LAUNCH_POLICY.md)).
+- **설계 확정(STEP 10):** 권한 요약은 `public.billing_entitlements`에서만 계산하고 로컬 기능은 잠그지 않는다. 결제는 대행사 미정 상태의 어댑터 구조: [docs/backend/EMAIL_ARCHITECTURE.md](../../../docs/backend/EMAIL_ARCHITECTURE.md) 6장, 로드맵 추후 Phase 8.
 - **[구현]** 없음. 앱은 MIT 라이선스로 무료 배포되고 모든 기능이 잠금 없이 동작한다(`LICENSE`, `package.json`).
 - **[DB만] 카탈로그(값 시드됨):** `public.plans`(free 0원 / pro 9,900원 / education 69,000원, 월), `public.features` 101개와 `public.plan_features`(free 57·pro 83·education 101 켜짐), `public.addons` 17개와 `public.plan_addons`, `public.subscription_policies`(유예 7·30일, Pro 체험 30일, 베타 3개월). 값: `docs/backend/DATABASE_MIGRATIONS.md` 4장.
 - **[DB만] 구독·결제:** `public.billing_accounts`(개인·기관), `public.subscriptions`(paid·trial·beta·manual, active·past_due·ended·revoked), `public.subscription_addons`, `public.licenses`(교사 좌석), `public.trial_claims`, `public.beta_grants`, `public.billing_invoices`·`public.billing_invoice_items`·`public.billing_invoice_fulfillments`, `public.payments`, `public.payment_refunds`, `public.payment_webhook_events`, `public.promotions`·`public.promotion_redemptions`. 유효 권한은 뷰 `public.billing_entitlements`. RPC `public.claim_pro_trial`, `public.grant_beta_pro`, `public.fulfill_paid_invoice`, `public.mark_renewal_payment_failed`.
