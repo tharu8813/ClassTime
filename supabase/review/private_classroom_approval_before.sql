@@ -19,9 +19,21 @@ begin
   select * into r from api.create_workspace(t,'Approval migration fixture','','approval-review',null,'{}'::jsonb,2);
   ws := r.id; rev := r.draft_revision;
   select * into r from api.apply_draft_changes(t,ws,rev,jsonb_build_array(
-    jsonb_build_object('op','upsert_lesson','legacyId','l1','title','Lesson 1','sortOrder',1),
-    jsonb_build_object('op','upsert_problem','legacyId','p1','lessonRef','l1','title','Problem 1','language','python','problemType','coding','assessmentMode','learning','points',10,'sortOrder',1)));
-  rev := r.draft_revision; p := (r.id_map->>'p1')::uuid;
+    jsonb_build_object('op','upsert','entity','lesson','legacyId','l1',
+      'fields',jsonb_build_object('title','Lesson 1','position',1)),
+    jsonb_build_object('op','upsert','entity','problem','legacyId','p1',
+      'fields',jsonb_build_object('lessonLegacyId','l1','title','Problem 1','language','python',
+        'problemType','console','assessmentMode','learning','points',10,'position',1))));
+  rev := r.draft_revision;
+  p := (r.id_map->>'problem:p1')::uuid;
+  if p is null or not exists(
+    select 1 from public.problems pr join public.lessons le on le.id=pr.lesson_id
+    where pr.id=p and pr.workspace_id=ws and le.workspace_id=ws
+      and pr.deleted_at is null and le.deleted_at is null
+      and pr.grading_version=1 and le.id=(r.id_map->>'lesson:l1')::uuid
+  ) then
+    raise exception 'Approval fixture draft sync did not create expected lesson/problem';
+  end if;
   ks := 'published/'||ws||'/'||snap||'/student/'||rs;
   kp := 'published/'||ws||'/'||snap||'/private/'||rp;
   perform * from api.reserve_storage_object(t,rs,'publication_student',1,h1,ws,null,ks);
