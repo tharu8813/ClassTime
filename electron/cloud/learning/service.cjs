@@ -23,7 +23,8 @@ const OFFLINE_ERRORS = new Set([
   'network_unavailable',
   'network_timeout',
   'upstream_unavailable',
-  'upstream_timeout'
+  'upstream_timeout',
+  'maintenance'
 ]);
 
 const RETRYABLE_QUEUE_ERRORS = new Set([
@@ -31,6 +32,30 @@ const RETRYABLE_QUEUE_ERRORS = new Set([
   'rate_limited',
   'internal'
 ]);
+
+const ACCESS_CHANGED_ERRORS = new Set([
+  'gone',
+  'forbidden',
+  'not_found',
+  'state_conflict',
+  'publication_offline',
+  'enrollment_blocked',
+  'enrollment_withdrawn',
+  'enrollment_pending'
+]);
+
+function hasLocalEditsAgainstStarter(problem, payload) {
+  if (!problem || !payload) return false;
+  const starterMap = new Map((problem.files || []).map(f => [f.id, String(f.content ?? '')]));
+  if (Object.keys(payload.sourceEdits || {}).length > 0) return true;
+  if ((payload.studentProject?.files?.length || 0) > 0 || (payload.studentProject?.folders?.length || 0) > 0) return true;
+  if ((payload.quizAnswer?.values?.length || 0) > 0) return true;
+  for (const f of payload.files || []) {
+    if (f.origin === 'student' || f.origin === 'external') return true;
+    if (starterMap.has(f.fileId) && f.content !== starterMap.get(f.fileId)) return true;
+  }
+  return false;
+}
 
 function createLearningService({
   auth,
@@ -42,6 +67,7 @@ function createLearningService({
   openDocument = null,
   idleDebounceMs = DEFAULT_IDLE_DEBOUNCE_MS,
   minIntervalMs = DEFAULT_MIN_INTERVAL_MS,
+  reconnectJitterMs = 0,
   log = () => {},
   onEvent = () => {},
   now = Date.now,
@@ -61,6 +87,10 @@ function createLearningService({
   });
   let cachedPending = 0;
   let lastAccountId = auth.getAccountId?.() || null;
+  const dirtyDrafts = new Set(); // `${accountId}::${enrollmentId}::${problemId}`
+  const inFlightSubmissions = new Map(); // `${accountId}::${enrollmentId}::${problemId}` -> Promise
+  let activeRetryPromise = null;
+  let reconnectTimer = null;
 
   function requireAccountId() {
     const accountId = auth.getAccountId?.();
@@ -176,8 +206,8 @@ function createLearningService({
         if (localState.lastContentFingerprint && payload.contentFingerprint !== localState.lastContentFingerprint) {
           hasLocalChanges = true;
         } else if (!localState.lastContentFingerprint && remote && remote.draftRevision > 0) {
-          // Opened on a second PC or before first local cloud save: treat as local vs remote check
-          hasLocalChanges = false;
+          // Opened on a second PC or before first local cloud save: protect any local edits against starter code.
+          hasLocalChanges = hasLocalEditsAgainstStarter(payload.problem, payload);
         }
       } catch {
         hasLocalChanges = false;
@@ -201,7 +231,8 @@ function createLearningService({
           enrollmentId,
           problemId: pId,
           serverRevision: remoteRevision,
-          serverUpdatedAt: remote.updatedAt
+          serverUpdatedAt: remote.updatedAt,
+          localSavedAt: localState.lastSavedAt || null
         });
       }
 
@@ -209,6 +240,9 @@ function createLearningService({
         problemId: pId,
         state: remote?.state || (session.progress?.[pId]?.currentPassed ? 'locally_passed' : 'in_progress'),
         draftRevision: remoteRevision,
+        localRevision,
+        localSavedAt: localState.lastSavedAt || null,
+        serverUpdatedAt: remote?.updatedAt || null,
         draftObjectId: remote?.draftObjectId || null,
         activeSeconds: remote?.activeSeconds ?? 0,
         hasConflict,
@@ -233,34 +267,36 @@ function createLearningService({
     }
 
     emit({ type: 'autosave_status', enrollmentId, problemId, status: 'saving', reason });
-
-    const { session, workspaceId, snapshotId } = await readSessionForEnrollment(accountId, enrollmentId);
-    const uploaded = await uploadProblemManifest({
-      client,
-      session,
-      workspaceId,
-      enrollmentId,
-      problemId,
-      snapshotId,
-      kind: 'student_draft',
-      knownFileObjects: localState.fileObjects || {},
-      lastContentFingerprint: localState.lastContentFingerprint || null,
-      forceUpload: reason === 'manual',
-      now,
-      signal
-    });
-
-    if (uploaded.skipped) {
-      emit({ type: 'autosave_status', enrollmentId, problemId, status: 'idle', skipped: true });
-      return { saved: false, skipped: true, draftRevision: localState.draftRevision };
-    }
-
-    const problemProgress = uploaded.progress;
-    const stateValue = problemProgress.currentPassed
-      ? 'locally_passed'
-      : (problemProgress.used > 0 || uploaded.contentFingerprint ? 'in_progress' : 'not_started');
+    const draftKey = `${accountId}::${enrollmentId}::${problemId}`;
 
     try {
+      const { session, workspaceId, snapshotId } = await readSessionForEnrollment(accountId, enrollmentId);
+      const uploaded = await uploadProblemManifest({
+        client,
+        session,
+        workspaceId,
+        enrollmentId,
+        problemId,
+        snapshotId,
+        kind: 'student_draft',
+        knownFileObjects: localState.fileObjects || {},
+        lastContentFingerprint: localState.lastContentFingerprint || null,
+        forceUpload: reason === 'manual',
+        now,
+        signal
+      });
+
+      if (uploaded.skipped) {
+        dirtyDrafts.delete(draftKey);
+        emit({ type: 'autosave_status', enrollmentId, problemId, status: 'idle', skipped: true });
+        return { saved: false, skipped: true, draftRevision: localState.draftRevision };
+      }
+
+      const problemProgress = uploaded.progress;
+      const stateValue = problemProgress.currentPassed
+        ? 'locally_passed'
+        : (problemProgress.used > 0 || uploaded.contentFingerprint ? 'in_progress' : 'not_started');
+
       const updated = await client.putProblemProgress({
         enrollmentId,
         problemId,
@@ -276,6 +312,7 @@ function createLearningService({
         signal
       });
 
+      dirtyDrafts.delete(draftKey);
       autosave.markSaved(enrollmentId, problemId);
       await store.updateProblemState(accountId, enrollmentId, problemId, {
         draftRevision: updated.draftRevision,
@@ -304,6 +341,7 @@ function createLearningService({
       };
     } catch (error) {
       if (error instanceof CloudError && error.code === 'revision_conflict') {
+        dirtyDrafts.delete(draftKey);
         let serverProgress = null;
         try {
           serverProgress = await client.getProblemProgress({ enrollmentId, problemId, signal });
@@ -324,13 +362,24 @@ function createLearningService({
           enrollmentId,
           problemId,
           serverRevision,
-          serverUpdatedAt
+          serverUpdatedAt,
+          localSavedAt: localState.lastSavedAt || null
         });
         emit({ type: 'autosave_status', enrollmentId, problemId, status: 'conflict' });
         return {
           saved: false,
           conflict: { serverRevision, serverUpdatedAt }
         };
+      }
+      if (error instanceof CloudError && OFFLINE_ERRORS.has(error.code)) {
+        dirtyDrafts.add(draftKey);
+        emit({ type: 'autosave_status', enrollmentId, problemId, status: 'offline', code: error.code });
+        throw error;
+      }
+      if (error instanceof CloudError && ACCESS_CHANGED_ERRORS.has(error.code)) {
+        dirtyDrafts.delete(draftKey);
+        emit({ type: 'autosave_status', enrollmentId, problemId, status: 'access_changed', code: error.code });
+        throw error;
       }
       emit({ type: 'autosave_status', enrollmentId, problemId, status: 'error', code: error?.code || 'internal' });
       throw error;
@@ -435,6 +484,79 @@ function createLearningService({
       draftRevision: updated.draftRevision,
       applied: true,
       backupSnapshotCreated: false
+    };
+  }
+
+  // ---- 3b. compareConflict (read-only) -----------------------------------------------------------
+
+  async function compareConflict({ enrollmentId, problemId, signal } = {}) {
+    const accountId = requireAccountId();
+    const { session } = await readSessionForEnrollment(accountId, enrollmentId);
+    const localState = await store.getProblemState(accountId, enrollmentId, problemId);
+    const localPayload = extractProblemPayload(session, problemId);
+    const remote = await client.getProblemProgress({ enrollmentId, problemId, signal });
+
+    let cloudFiles = [];
+    if (remote?.draftObjectId) {
+      const downloaded = await downloadManifestWithFiles({
+        client,
+        objectId: remote.draftObjectId,
+        expectedSha256: remote.draftSha256 || null,
+        signal
+      });
+      cloudFiles = downloaded.files || [];
+    }
+
+    const localByPath = new Map((localPayload.files || []).map(f => [f.path, f]));
+    const cloudByPath = new Map(cloudFiles.map(f => [f.path, f]));
+    const allPaths = [...new Set([...localByPath.keys(), ...cloudByPath.keys()])];
+
+    let modifiedCount = 0;
+    let localOnlyCount = 0;
+    let cloudOnlyCount = 0;
+    let sameCount = 0;
+
+    const files = allPaths.map(filePath => {
+      const localFile = localByPath.get(filePath) || null;
+      const cloudFile = cloudByPath.get(filePath) || null;
+      let status = 'same';
+      if (localFile && cloudFile) {
+        status = localFile.sha256 === cloudFile.sha256 ? 'same' : 'modified';
+      } else if (localFile && !cloudFile) {
+        status = 'local_only';
+      } else {
+        status = 'cloud_only';
+      }
+      if (status === 'modified') modifiedCount++;
+      else if (status === 'local_only') localOnlyCount++;
+      else if (status === 'cloud_only') cloudOnlyCount++;
+      else sameCount++;
+
+      return {
+        path: filePath,
+        status,
+        localContent: localFile ? localFile.content : null,
+        cloudContent: cloudFile ? cloudFile.content : null,
+        localBytes: localFile ? localFile.sizeBytes : 0,
+        cloudBytes: cloudFile ? cloudFile.sizeBytes : 0
+      };
+    });
+
+    return {
+      problemId,
+      problemTitle: localPayload.problem?.title || '문제',
+      localRevision: localState.draftRevision ?? 0,
+      localSavedAt: localState.lastSavedAt || null,
+      serverRevision: remote?.draftRevision ?? 0,
+      serverUpdatedAt: remote?.updatedAt || null,
+      files,
+      summary: {
+        totalFiles: files.length,
+        modifiedCount,
+        localOnlyCount,
+        cloudOnlyCount,
+        sameCount
+      }
     };
   }
 
@@ -566,92 +688,160 @@ function createLearningService({
     signal
   } = {}) {
     const accountId = requireAccountId();
-    const idempotencyKey = uuid();
-    const submissionId = uuid();
+    const flightKey = `${accountId}::${enrollmentId}::${problemId}`;
+    if (inFlightSubmissions.has(flightKey)) {
+      return inFlightSubmissions.get(flightKey);
+    }
 
-    let localResultPath = _existingLocalResultPath || null;
-    let sessionInfo;
-    await withLessonDocument(accountId, enrollmentId, async doc => {
-      await doc.flush().catch(() => {});
-      const session = doc.get(doc.profile.id, doc.workspaceId);
-      const syncMeta = await enrollmentCache.getSyncMeta(accountId, enrollmentId);
-      sessionInfo = {
-        session,
-        workspaceId: doc.workspaceId,
-        snapshotId: syncMeta?.snapshotId || session.distribution?.metadata?.snapshotId || session.distribution?.id || null
-      };
-      if (alsoSaveLocalResult !== false && !localResultPath) {
-        localResultPath = await createLocalResultBackup(accountId, enrollmentId, doc);
-      }
-    });
-
-    const localState = await store.getProblemState(accountId, enrollmentId, problemId);
-    try {
-      const uploaded = await uploadProblemManifest({
-        client,
-        session: sessionInfo.session,
-        workspaceId: sessionInfo.workspaceId,
-        enrollmentId,
-        problemId,
-        snapshotId: sessionInfo.snapshotId,
-        kind: 'submission',
-        submissionId,
-        knownFileObjects: localState.fileObjects || {},
-        forceUpload: true,
-        now,
-        signal
+    const run = (async () => {
+      let localResultPath = _existingLocalResultPath || null;
+      let sessionInfo;
+      await withLessonDocument(accountId, enrollmentId, async doc => {
+        await doc.flush().catch(() => {});
+        const session = doc.get(doc.profile.id, doc.workspaceId);
+        const syncMeta = await enrollmentCache.getSyncMeta(accountId, enrollmentId);
+        sessionInfo = {
+          session,
+          workspaceId: doc.workspaceId,
+          snapshotId: syncMeta?.snapshotId || session.distribution?.metadata?.snapshotId || session.distribution?.id || null
+        };
+        if (alsoSaveLocalResult !== false && !localResultPath) {
+          localResultPath = await createLocalResultBackup(accountId, enrollmentId, doc);
+        }
       });
 
-      const submission = await client.createSubmission({
-        enrollmentId,
-        idempotencyKey,
-        body: {
-          problemId,
-          snapshotId: sessionInfo.snapshotId,
-          manifestObjectId: uploaded.manifestObjectId,
-          sha256: uploaded.sha256,
-          sizeBytes: uploaded.sizeBytes,
-          childObjectIds: uploaded.childObjectIds
-        },
-        signal
-      });
+      const localPayload = extractProblemPayload(sessionInfo.session, problemId);
+      const contentFingerprint = localPayload.contentFingerprint;
+      const queuedItems = await store.listQueue(accountId, { enrollmentId });
+      const existingQueued = queuedItems.find(
+        item => item.kind === 'submission'
+          && item.problemId === problemId
+          && item.payload?.contentFingerprint === contentFingerprint
+      ) || null;
 
-      await store.updateProblemState(accountId, enrollmentId, problemId, {
-        fileObjects: uploaded.fileObjects,
-        lastContentFingerprint: uploaded.contentFingerprint
-      });
+      const idempotencyKey = existingQueued?.idempotencyKey || uuid();
+      const submissionId = existingQueued?.payload?.submissionId || uuid();
+      const localState = await store.getProblemState(accountId, enrollmentId, problemId);
 
-      return {
-        submission: {
-          id: submission.id,
-          order: submission.order,
-          submittedAt: submission.submittedAt
-        },
-        queued: false,
-        ...(localResultPath ? { localResultPath } : {})
-      };
-    } catch (error) {
-      if (error instanceof CloudError && OFFLINE_ERRORS.has(error.code)) {
-        await store.enqueue(accountId, {
-          kind: 'submission',
-          enrollmentId,
-          problemId,
-          idempotencyKey,
-          localResultPath,
-          payload: {
+      let uploadedManifest = existingQueued?.payload?.manifestObjectId
+        ? {
+            manifestObjectId: existingQueued.payload.manifestObjectId,
+            sha256: existingQueued.payload.sha256,
+            sizeBytes: existingQueued.payload.sizeBytes,
+            childObjectIds: existingQueued.payload.childObjectIds || [],
+            fileObjects: localState.fileObjects || {},
+            contentFingerprint
+          }
+        : null;
+
+      try {
+        if (!uploadedManifest) {
+          uploadedManifest = await uploadProblemManifest({
+            client,
+            session: sessionInfo.session,
+            workspaceId: sessionInfo.workspaceId,
+            enrollmentId,
             problemId,
             snapshotId: sessionInfo.snapshotId,
-            submissionId
-          }
+            kind: 'submission',
+            submissionId,
+            knownFileObjects: localState.fileObjects || {},
+            forceUpload: true,
+            now,
+            signal
+          });
+        }
+
+        const submission = await client.createSubmission({
+          enrollmentId,
+          idempotencyKey,
+          body: {
+            problemId,
+            snapshotId: sessionInfo.snapshotId,
+            manifestObjectId: uploadedManifest.manifestObjectId,
+            sha256: uploadedManifest.sha256,
+            sizeBytes: uploadedManifest.sizeBytes,
+            childObjectIds: uploadedManifest.childObjectIds
+          },
+          signal
         });
-        await refreshPendingCount(accountId);
-        emit({ type: 'queue_updated', enrollmentId, problemId, pending: cachedPending });
+
+        await store.updateProblemState(accountId, enrollmentId, problemId, {
+          fileObjects: uploadedManifest.fileObjects,
+          lastContentFingerprint: uploadedManifest.contentFingerprint
+        });
+
+        if (existingQueued) {
+          await store.markCompleted(accountId, existingQueued.id);
+          await refreshPendingCount(accountId);
+          emit({ type: 'queue_updated', enrollmentId, problemId, pending: cachedPending });
+        }
+
         return {
-          queued: true,
+          submission: {
+            id: submission.id,
+            order: submission.order,
+            submittedAt: submission.submittedAt
+          },
+          queued: false,
           ...(localResultPath ? { localResultPath } : {})
         };
+      } catch (error) {
+        if (error instanceof CloudError && RETRYABLE_QUEUE_ERRORS.has(error.code)) {
+          const manifestPatch = uploadedManifest
+            ? {
+                manifestObjectId: uploadedManifest.manifestObjectId,
+                sha256: uploadedManifest.sha256,
+                sizeBytes: uploadedManifest.sizeBytes,
+                childObjectIds: uploadedManifest.childObjectIds
+              }
+            : {};
+
+          if (existingQueued) {
+            await store.markFailed(accountId, existingQueued.id, {
+              status: 'pending',
+              errorCode: error.code,
+              errorMessage: error.message || '',
+              payloadPatch: {
+                snapshotId: sessionInfo.snapshotId,
+                contentFingerprint,
+                ...manifestPatch
+              }
+            });
+          } else {
+            await store.enqueue(accountId, {
+              kind: 'submission',
+              enrollmentId,
+              problemId,
+              idempotencyKey,
+              localResultPath,
+              payload: {
+                problemId,
+                snapshotId: sessionInfo.snapshotId,
+                submissionId,
+                contentFingerprint,
+                ...manifestPatch
+              }
+            });
+          }
+          await refreshPendingCount(accountId);
+          emit({ type: 'queue_updated', enrollmentId, problemId, pending: cachedPending });
+          return {
+            queued: true,
+            ...(localResultPath ? { localResultPath } : {})
+          };
+        }
+        throw error;
       }
-      throw error;
+    })();
+
+    inFlightSubmissions.set(flightKey, run);
+    try {
+      return await run;
+    } finally {
+      if (inFlightSubmissions.get(flightKey) === run) {
+        inFlightSubmissions.delete(flightKey);
+      }
     }
   }
 
@@ -708,90 +898,109 @@ function createLearningService({
   // ---- 8. retryQueue ----------------------------------------------------------------------------
 
   async function retryQueue({ enrollmentId = null, signal } = {}) {
-    const accountId = requireAccountId();
-    await store.resetForRetry(accountId, { enrollmentId });
-    const items = await store.listQueue(accountId, { enrollmentId, status: 'pending' });
-    let processed = 0;
-    const errors = [];
-
-    for (const item of items) {
-      try {
-        if (item.kind === 'attempt') {
-          let attemptBody = item.payload;
-          if (!attemptBody?.snapshotId) {
-            const info = await readSessionForEnrollment(accountId, item.enrollmentId).catch(() => null);
-            attemptBody = { ...attemptBody, snapshotId: info?.snapshotId || null };
-          }
-          await client.recordAttempt({
-            enrollmentId: item.enrollmentId,
-            body: attemptBody,
-            idempotencyKey: item.idempotencyKey,
-            signal
-          });
-          await store.markCompleted(accountId, item.id);
-          processed++;
-        } else if (item.kind === 'submission') {
-          let manifestObjectId = item.payload?.manifestObjectId || null;
-          let sha256 = item.payload?.sha256 || null;
-          let sizeBytes = item.payload?.sizeBytes || null;
-          let childObjectIds = item.payload?.childObjectIds || [];
-          let snapshotId = item.payload?.snapshotId || null;
-
-          if (!manifestObjectId) {
-            const sessionInfo = await readSessionForEnrollment(accountId, item.enrollmentId);
-            snapshotId = snapshotId || sessionInfo.snapshotId;
-            const localState = await store.getProblemState(accountId, item.enrollmentId, item.problemId);
-            const uploaded = await uploadProblemManifest({
-              client,
-              session: sessionInfo.session,
-              workspaceId: sessionInfo.workspaceId,
-              enrollmentId: item.enrollmentId,
-              problemId: item.problemId,
-              snapshotId,
-              kind: 'submission',
-              submissionId: item.payload?.submissionId || uuid(),
-              knownFileObjects: localState.fileObjects || {},
-              forceUpload: true,
-              now,
-              signal
-            });
-            manifestObjectId = uploaded.manifestObjectId;
-            sha256 = uploaded.sha256;
-            sizeBytes = uploaded.sizeBytes;
-            childObjectIds = uploaded.childObjectIds;
-          }
-
-          await client.createSubmission({
-            enrollmentId: item.enrollmentId,
-            idempotencyKey: item.idempotencyKey,
-            body: {
-              problemId: item.problemId,
-              snapshotId,
-              manifestObjectId,
-              sha256,
-              sizeBytes,
-              childObjectIds
-            },
-            signal
-          });
-          await store.markCompleted(accountId, item.id);
-          processed++;
-        }
-      } catch (error) {
-        const code = error instanceof CloudError ? error.code : 'internal';
-        const statusLabel = RETRYABLE_QUEUE_ERRORS.has(code) ? 'pending' : 'failed';
-        await store.markFailed(accountId, item.id, {
-          status: statusLabel,
-          errorCode: code,
-          errorMessage: error?.message || ''
-        });
-        errors.push({ id: item.id, problemId: item.problemId, code, message: error?.message || '재전송 실패' });
-      }
+    if (activeRetryPromise) {
+      return activeRetryPromise;
     }
 
-    const remaining = await refreshPendingCount(accountId);
-    emit({ type: 'queue_updated', enrollmentId, pending: remaining });
-    return { processed, remaining, errors };
+    const run = (async () => {
+      const accountId = requireAccountId();
+      await store.resetForRetry(accountId, { enrollmentId });
+      const items = await store.listQueue(accountId, { enrollmentId, status: 'pending' });
+      let processed = 0;
+      const errors = [];
+
+      for (const item of items) {
+        let uploadedPayloadPatch = null;
+        try {
+          if (item.kind === 'attempt') {
+            let attemptBody = item.payload;
+            if (!attemptBody?.snapshotId) {
+              const info = await readSessionForEnrollment(accountId, item.enrollmentId).catch(() => null);
+              attemptBody = { ...attemptBody, snapshotId: info?.snapshotId || null };
+            }
+            await client.recordAttempt({
+              enrollmentId: item.enrollmentId,
+              body: attemptBody,
+              idempotencyKey: item.idempotencyKey,
+              signal
+            });
+            await store.markCompleted(accountId, item.id);
+            processed++;
+          } else if (item.kind === 'submission') {
+            let manifestObjectId = item.payload?.manifestObjectId || null;
+            let sha256 = item.payload?.sha256 || null;
+            let sizeBytes = item.payload?.sizeBytes || null;
+            let childObjectIds = item.payload?.childObjectIds || [];
+            let snapshotId = item.payload?.snapshotId || null;
+
+            if (!manifestObjectId) {
+              const sessionInfo = await readSessionForEnrollment(accountId, item.enrollmentId);
+              snapshotId = snapshotId || sessionInfo.snapshotId;
+              const localState = await store.getProblemState(accountId, item.enrollmentId, item.problemId);
+              const uploaded = await uploadProblemManifest({
+                client,
+                session: sessionInfo.session,
+                workspaceId: sessionInfo.workspaceId,
+                enrollmentId: item.enrollmentId,
+                problemId: item.problemId,
+                snapshotId,
+                kind: 'submission',
+                submissionId: item.payload?.submissionId || uuid(),
+                knownFileObjects: localState.fileObjects || {},
+                forceUpload: true,
+                now,
+                signal
+              });
+              manifestObjectId = uploaded.manifestObjectId;
+              sha256 = uploaded.sha256;
+              sizeBytes = uploaded.sizeBytes;
+              childObjectIds = uploaded.childObjectIds;
+              uploadedPayloadPatch = { snapshotId, manifestObjectId, sha256, sizeBytes, childObjectIds };
+            }
+
+            await client.createSubmission({
+              enrollmentId: item.enrollmentId,
+              idempotencyKey: item.idempotencyKey,
+              body: {
+                problemId: item.problemId,
+                snapshotId,
+                manifestObjectId,
+                sha256,
+                sizeBytes,
+                childObjectIds
+              },
+              signal
+            });
+            await store.markCompleted(accountId, item.id);
+            processed++;
+          }
+        } catch (error) {
+          const code = error instanceof CloudError ? error.code : 'internal';
+          const statusLabel = RETRYABLE_QUEUE_ERRORS.has(code) ? 'pending' : 'failed';
+          await store.markFailed(accountId, item.id, {
+            status: statusLabel,
+            errorCode: code,
+            errorMessage: error?.message || '',
+            payloadPatch: uploadedPayloadPatch
+          });
+          errors.push({ id: item.id, problemId: item.problemId, code, message: error?.message || '재전송 실패' });
+        }
+      }
+
+      const remaining = await refreshPendingCount(accountId);
+      const failedItems = await store.listQueue(accountId, { enrollmentId, status: 'failed' });
+      emit({ type: 'queue_updated', enrollmentId, pending: remaining, failed: failedItems.length });
+      return { processed, remaining, errors };
+    })();
+
+    activeRetryPromise = run;
+    try {
+      return await run;
+    } finally {
+      if (activeRetryPromise === run) {
+        activeRetryPromise = null;
+      }
+    }
   }
 
   // ---- 9 & 10. listSubmissions & getSubmissionDetail --------------------------------------------
@@ -840,9 +1049,25 @@ function createLearningService({
 
   // ---- Lifecycle --------------------------------------------------------------------------------
 
+  async function flushDirtyDrafts() {
+    const currentAccountId = auth.getAccountId?.();
+    if (!currentAccountId || !dirtyDrafts.size) return;
+    const keys = [...dirtyDrafts];
+    for (const key of keys) {
+      const [acct, enrollmentId, problemId] = key.split('::');
+      if (acct !== currentAccountId) continue;
+      await saveDraft({ enrollmentId, problemId, reason: 'flush' }).catch(() => {});
+    }
+  }
+
   function handleAccountChange(nextAccountId = auth.getAccountId?.() || null) {
     if (nextAccountId !== lastAccountId) {
       lastAccountId = nextAccountId;
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      dirtyDrafts.clear();
       autosave.dispose();
       client.clearKnownObjects();
       void refreshPendingCount(nextAccountId).catch(() => {});
@@ -850,12 +1075,28 @@ function createLearningService({
   }
 
   function handleConnectivityChange(connectivity) {
-    if (connectivity === 'online' && auth.getAccountId?.()) {
-      void retryQueue().catch(() => {});
+    if (connectivity !== 'online' || !auth.getAccountId?.()) return;
+    const runReconnect = () => {
+      reconnectTimer = null;
+      void retryQueue()
+        .then(() => flushDirtyDrafts())
+        .catch(() => {});
+    };
+    if (reconnectJitterMs > 0) {
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      const delayMs = Math.floor(Math.random() * reconnectJitterMs);
+      reconnectTimer = setTimeout(runReconnect, delayMs);
+      reconnectTimer.unref?.();
+    } else {
+      runReconnect();
     }
   }
 
   async function close() {
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
     await autosave.flushAll({ reason: 'flush' }).catch(() => {});
     autosave.dispose();
   }
@@ -866,6 +1107,7 @@ function createLearningService({
     syncProgress,
     saveDraft,
     resolveConflict,
+    compareConflict,
     recordAttempt,
     prepareSubmit,
     submitProblem,

@@ -57,6 +57,7 @@ const allow = new Set([
   'cloud:enrollment-open', 'cloud:enrollment-sync', 'cloud:enrollment-status',
   // Phase 6B: Student online learning sync and submission channels
   'cloud:learning-sync-progress', 'cloud:learning-save-draft', 'cloud:learning-resolve-conflict',
+  'cloud:learning-compare-conflict',
   'cloud:learning-record-attempt', 'cloud:learning-prepare-submit', 'cloud:learning-submit-problem',
   'cloud:learning-submit-lesson', 'cloud:learning-retry-queue', 'cloud:learning-list-submissions',
   'cloud:learning-get-submission-detail', 'cloud:learning-list-announcements',
