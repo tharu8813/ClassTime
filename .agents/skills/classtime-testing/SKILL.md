@@ -57,6 +57,9 @@ metadata:
 - 테스트 데이터는 가상 이름과 생성 UUID. 실제 학생 정보·이메일·키 금지. 키 형태가 필요하면 `'test-token-'.repeat(4)`처럼 명백한 가짜 값.
 - 시간·플랫폼 의존 테스트는 조건부 `skip`으로, 실패를 숨기지 않는다.
 - 실행·채점 마감 시간을 테스트 편의로 바꾸지 않는다(`scripts/run-tests.cjs` 주석).
+- **Windows 격리 데스크톱(`WinSta0\exebox-*`) 환경 한계**: `AppContainer` 또는 `Low Integrity`로 자식 프로세스를 실행하는 테스트(`tests/offline-workflow.test.cjs`, `tests/windows-sandbox.test.cjs`)는 `desktop: false`일 때 호출자의 Windows 데스크톱을 상속한다. 에이전트 셸이 기본 데스크톱(`WinSta0\Default`)이 아닌 격리 데스크톱(`WinSta0\exebox-*`)에서 실행되면 데스크톱 DACL이 `AppContainer`/`Low Integrity` 토큰의 접근을 차단해 `java.exe`/`javac.exe`(`user32.dll`)가 `3221225794`(`0xC0000142`, `STATUS_DLL_INIT_FAILED`), `.NET Framework` 콘솔 테스트가 `2147943514`(`0x8007045A`)로 즉시 종료되고 `stdout`/`stderr`가 비어 `offline-workflow.test.cjs:58`(`run:diagnose`) 등에서 `items: []`로 실패할 수 있다.
+  - 재현·확인: `GetProcessWindowStation()` 및 `GetThreadDesktop(GetCurrentThreadId())`로 현재 데스크톱이 `WinSta0\Default`인지 확인한다.
+  - 금지: 이 환경 차이를 피하려고 샌드박스 보안을 약화하거나 테스트를 `skip`·우회하지 않는다. 일반 Windows 데스크톱(`WinSta0\Default`) 또는 GitHub Actions `windows-latest` CI에서 검증한다.
 
 ## 금지 사항
 
