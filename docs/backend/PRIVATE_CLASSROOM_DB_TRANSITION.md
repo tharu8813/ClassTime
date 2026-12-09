@@ -1,0 +1,37 @@
+# 비공개 운영 DB 권한 전환 및 검증 계획
+
+2026-12-10 / #140, #143, #118. **설계 및 배포 차단 조건. 실행된 마이그레이션이 아니다.**
+
+## 현재 확인된 경계
+
+- Worker: #159에서 단일 승인 UUID 검사를 교사 전용 경로 및 admin에 추가. 후속 Worker 변경은 저장소의 교사용 쓰기/삭제/사용량/비공개 읽기와 게시 승인 파라미터를 보호한다.
+- DB: `20261208130100_classtime_workspace_api_rpcs.sql` 및 `20261209100100_classtime_publication_enrollment_rpcs.sql`의 교사/워크스페이스 권한, `20261209120000_classtime_storage_phase6_scope_rpcs.sql`의 저장소 RPC는 기존 역할, 공유, 소유권, 수강 상태를 검사한다.
+- `api.get_storage_object_for_actor`는 교사/공유 권한 경로와 학생 수강 경로를 합쳐 판단한다. 학생이 정상적으로 읽는 공개 manifest, workspace_file, library 및 자기 풀이/제출을 막지 않으면서 비지정 교사의 과거 권한 경로를 제거하려면 DB에서 분리해야 한다. 공용 공지 조회 또한 staff/student 분기 검토 필요.
+- `public.publications.approval_required`는 과거 기본 false. `api.set_publication_state`는 NULL이면 기존 값을 유지한다. Worker가 true를 보내도 이미 존재하는 게시 및 코드로 신규 학생이 자동 승인되는 경로는 아직 닫히지 않았다.
+- 위 사실은 저장소 SQL에서 확인한 내용이며 원격 적용 상태를 뜻하지 않는다.
+
+## 다음 새 마이그레이션의 필수 조건
+
+1. 로컬 disposable Supabase에서 CLI 도움말을 확인하고 `supabase migration new <name>`으로 생성한다. 적용된 migration과 manifest 원본은 수정하지 않는다. 새 migration을 검토하고 pending 목록/해시를 갱신한다. 기존 migration 전부 replay 및 회귀를 통과해야 한다.
+2. DB의 신뢰된 단일 운영자 지정 방식을 확정한다. private schema에 단일 UUID 설정을 보관하는 방식 또는 기존 권한 모델의 동등한 안전한 대안을 검토. 실제 UUID 값은 별도 사용자 승인으로 등록하고 Worker binding과 일치 확인. 누락 시 privileged 접근 fail-closed; authenticated/anon은 설정을 읽거나 수정할 수 없어야 한다. service_role 이외의 staff RPC 직접 실행 권한 검사. 운영자 ID 일치만으로 기존 teacher/admin 권한, 소유권, 세션 검사 우회 금지.
+3. 전역 teacher/admin role 및 기관/공유 권한 기반 helper/정책 전체를 조사하고, 비지정 계정은 해당 staff 경로를 얻지 못하게 한다. 학생 수강 권한과 본인 데이터 접근은 유지한다. 기존 RLS, 직접 RPC 권한, SECURITY DEFINER search_path 및 EXECUTE ACL을 유지/강화한다. 역할·공유·기관·워크스페이스 기록을 일괄 삭제하지 않는다. 별도 설정 초기화 및 로컬 fixture로 기존 역할/소유권 테스트도 보존한다.
+4. publication 승인 필드의 새 기본값 true와 DB 수준 opt-out 차단을 구현한다. 기존 publication의 false는 true로 보정하되 trigger/설정 revision 및 기존 스냅샷·코드 보존 검증. 기존 active enrollment를 일괄 pending/삭제하지 않는다. 기존 active 학생은 실제 사용 전에 운영자가 승인 상태를 검토할 대상으로 분리한다. 신규/재가입/거절·차단 후 재시도/동시 join의 상태 전이를 SQL에서 확인하고 승인 없이 active가 되는 경우 차단한다. 기존 join code에도 동일하게 적용되어야 한다.
+5. 동시 접근, stale client 및 API idempotency를 고려한다. 이미 발급된 코드의 권한은 DB가 판단하고, UI에서 승인 체크박스를 숨기는 것만으로 완료 처리하지 않는다. DB replay + Worker integration + 실제 dev test는 구분한다.
+
+## 테스트 및 운영 차단 조건
+
+| 시나리오 | 기대 결과 |
+| --- | --- |
+| 지정 계정 + 기존 role/권한 | 관리 허용 |
+| 지정 계정이나 role 없음 / 세션 해지 | 거부 |
+| 비지정 teacher/admin/기관 관리자/공유 사용자 | teacher-only API 및 DB/RPC 직접 접근 거부 |
+| 미설정 / 불일치 DB·Worker UUID | staff 거부, 운영 중단 및 구성 오류 해결 |
+| 학생 A의 파일·진도·수강 | 기존 권한 내 정상 동작 |
+| 학생 A가 B의 파일/제출 또는 교사용 비공개 자료에 접근 | 거부 |
+| 미승인 학생의 공개 manifest/라이브 자료/공지/진도 접근 | 거부 |
+| 기존 승인된 학생, 재게시, 학습 이어하기 | ID/코드/제출/진도 보존 |
+| approvalRequired=false 또는 생략, 구버전 코드 | 신규 가입 pending |
+| 차단·거절 후 재가입, 동시 join, 재시도 | 승인 우회/중복 방지 |
+| 기존 migration archive, schema contract, 권한/RLS regression | 통과 |
+
+원격 DB 변경/실제 운영자 지정/Worker·Pages 배포는 별도 승인 전 금지. 로컬 CLI가 없는 원격 GitHub 세션에서 SQL 적용 또는 새 migration 이력을 추정하지 않는다. 테스트에는 가짜 UUID/계정만 사용한다. 실제 학생 데이터 조회 없이 집계 및 스키마 수준에서 전환 영향도를 검토한다.

@@ -196,12 +196,15 @@ test('openCloudPublishDialog 게시, 6자리 코드 1회 표시·복사, 수강�
   const dialog = dom.body.find(node => node.tag === 'dialog');
   assert.ok(dialog);
   assert.ok(dialog.text().includes('게시 가능 · 문제 없음'));
+  assert.ok(dialog.text().includes('교사 승인 필수'));
+  const requiredApproval = dialog.find(n => n.tag === 'input' && n.type === 'checkbox' && n.disabled && n.checked);
+  assert.ok(requiredApproval, 'mandatory teacher approval cannot be disabled');
 
   // Click 온라인 게시
   const pubBtn = dialog.find(n => n.tag === 'button' && n.textContent === '온라인 게시');
   pubBtn.dispatchEvent(new Event('click'));
   await flush();
-  assert.ok(calls.some(c => c.channel === 'cloud:publish-publish'));
+  assert.ok(calls.some(c => c.channel === 'cloud:publish-publish' && c.payload.approvalRequired === true));
   assert.ok(dialog.text().includes('게시 중'));
 
   // Switch to 입장 코드 tab, issue & copy 6-digit code

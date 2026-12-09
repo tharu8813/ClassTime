@@ -9,7 +9,7 @@ import {
 } from '../../../../packages/api-contract/src/index.ts';
 import { uuidToOpaqueId } from '../../src/storage/opaque-id.ts';
 import { bearer, makeTestApp } from '../helpers/app.ts';
-import { fakeDb, PERSONAL_ACCOUNT_ID, pgError } from '../helpers/fake-db.ts';
+import { fakeDb, OTHER_USER_ID, PERSONAL_ACCOUNT_ID, pgError } from '../helpers/fake-db.ts';
 import { TEST_USER_ID, validClaims } from '../helpers/tokens.ts';
 
 const serverEnv = () => ({ ...env, SUPABASE_SECRET_KEY: 'sb_secret_test' } as Env);
@@ -32,6 +32,77 @@ function jsonReq(method: string, body: unknown, headers: Record<string, string>)
 }
 
 describe('storage API (/v1/storage/*)', () => {
+  it('denies legacy staff storage operations even when DB scope would permit them', async () => {
+    const id = crypto.randomUUID();
+    const opaque = uuidToOpaqueId(id);
+    const hash = 'a'.repeat(64);
+    let purpose = 'private_material';
+    const db = fakeDb({ roles: ['teacher'] }, {
+      'POST /rest/v1/rpc/get_storage_object_for_actor': () => Response.json([{
+        request_id: id, object_key: 'test-only-object', billing_account_id: PERSONAL_ACCOUNT_ID,
+        workspace_id: WS_ID, purpose, status: 'ready', reserved_bytes: 1, size_bytes: 1,
+        sha256: hash, reservation_expires_at: new Date(Date.now() + 60_000).toISOString(),
+      }]),
+    });
+    const { request, signer } = await makeTestApp({ fetch: db.fetch });
+    const other = bearer(await signer.sign(validClaims({ sub: OTHER_USER_ID })));
+    const owner = bearer(await signer.sign(validClaims()));
+    const binding = { ...serverEnv(), PRIVATE_CLASSROOM_OWNER_ID: TEST_USER_ID };
+    const reserve = await request('/v1/storage/uploads', jsonReq('POST', {
+      purpose: 'workspace_file', sizeBytes: 1, sha256: hash, scope: { workspaceId: WS_ID },
+    }, { ...other, 'Idempotency-Key': crypto.randomUUID() }), binding);
+    expect(reserve.status).toBe(403);
+    expect(ErrorResponse.parse(await reserve.json()).error.code).toBe('role_required');
+    expect((await request('/v1/storage/uploads/' + opaque, {
+      method: 'PUT', headers: { ...other, 'Content-Type': 'application/octet-stream', 'Content-Length': '1' },
+      body: new Uint8Array([1]),
+    }, binding)).status).toBe(403);
+    expect((await request('/v1/storage/objects/' + opaque, { method: 'DELETE', headers: other }, binding)).status).toBe(403);
+    expect((await request('/v1/storage/usage', { headers: other }, binding)).status).toBe(403);
+    for (const blockedPurpose of ['private_material', 'test', 'publication_private', 'grading', 'backup', 'workspace_version', 'organization_logo']) {
+      purpose = blockedPurpose;
+      const response = await request('/v1/storage/objects/' + opaque, {
+        headers: { ...other, 'If-None-Match': '"' + hash + '"' },
+      }, binding);
+      expect(response.status, blockedPurpose).toBe(404);
+    }
+    expect(db.callsTo('POST', '/rest/v1/rpc/reserve_storage_object')).toHaveLength(0);
+    expect(db.callsTo('POST', '/rest/v1/rpc/complete_storage_object')).toHaveLength(0);
+    expect(db.callsTo('POST', '/rest/v1/rpc/request_delete_storage_object')).toHaveLength(0);
+    expect(db.callsTo('POST', '/rest/v1/rpc/get_storage_usage')).toHaveLength(0);
+    // For the configured owner, the existing DB scope and conditional GET still work.
+    purpose = 'private_material';
+    expect((await request('/v1/storage/objects/' + opaque, {
+      headers: { ...owner, 'If-None-Match': '"' + hash + '"' },
+    }, binding)).status).toBe(304);
+    // Student-readable data must still pass the existing DB authorization.
+    purpose = 'publication_student';
+    expect((await request('/v1/storage/objects/' + opaque, {
+      headers: { ...other, 'If-None-Match': '"' + hash + '"' },
+    }, binding)).status).toBe(304);
+  });
+
+  it('preserves non-owner student draft reservation through existing enrollment-scoped RPC', async () => {
+    const id = crypto.randomUUID();
+    const db = fakeDb({ roles: ['student'] }, {
+      'POST /rest/v1/rpc/reserve_storage_object': () => Response.json([{
+        request_id: id, object_key: 'test-only-student-object', status: 'reserved',
+        expires_at: new Date(Date.now() + 60_000).toISOString(), already_stored: false, sha256: null, size_bytes: null,
+      }]),
+    });
+    const { request, signer } = await makeTestApp({ fetch: db.fetch });
+    const other = bearer(await signer.sign(validClaims({ sub: OTHER_USER_ID })));
+    const binding = { ...serverEnv(), PRIVATE_CLASSROOM_OWNER_ID: TEST_USER_ID };
+    const response = await request('/v1/storage/uploads', jsonReq('POST', {
+      purpose: 'student_draft', sizeBytes: 1, sha256: 'a'.repeat(64),
+      scope: { workspaceId: WS_ID, enrollmentId: crypto.randomUUID(), problemId: crypto.randomUUID() },
+    }, { ...other, 'Idempotency-Key': id }), binding);
+    expect(response.status).toBe(201);
+    expect(db.callsTo('POST', '/rest/v1/rpc/reserve_storage_object')[0]?.body).toMatchObject({
+      p_actor_id: OTHER_USER_ID, p_purpose: 'student_draft',
+    });
+  });
+
   it('reserves, uploads to R2, verifies SHA-256, downloads with ETag/304, and deletes', async () => {
     const payload = new TextEncoder().encode('print("hello classtime")\n');
     const hash = await sha256Hex(payload);

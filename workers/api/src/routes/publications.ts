@@ -322,7 +322,7 @@ publicationRoutes.get('/v1/workspaces/:wsId/publication', requireAuth({ liveSess
   return c.json({ data }, 200, { ETag: `"${data.settingsRevision}"` });
 });
 
-/** PATCH /v1/workspaces/:wsId/publication — update approvalRequired, joinEnabled, or schedule times. */
+/** PATCH /v1/workspaces/:wsId/publication — update joinEnabled or schedule times; approval is always required. */
 publicationRoutes.patch('/v1/workspaces/:wsId/publication', requireAuth({ liveSession: true }), userRateLimit, requireClassroomOwner, async (c) => {
   const wsId = parseUuidParam(c.req.param('wsId'), 'wsId');
   const expectedRevision = parseIfMatch(c.req.header('If-Match'), true)!;
@@ -330,7 +330,6 @@ publicationRoutes.patch('/v1/workspaces/:wsId/publication', requireAuth({ liveSe
 
   const row = await setPublicationState(dbContext(c), wsId, {
     action: 'patch',
-    approvalRequired: body.approvalRequired,
     joinEnabled: body.joinEnabled,
     scheduledStartAt: body.scheduledStartAt,
     scheduledEndAt: body.scheduledEndAt,
@@ -378,7 +377,6 @@ publicationRoutes.post('/v1/workspaces/:wsId/publication:publish', requireAuth({
       const row = await setPublicationState(dbContext(c), wsId, {
         action: 'publish',
         snapshotId: body.snapshotId,
-        approvalRequired: body.approvalRequired,
         joinEnabled: body.joinEnabled,
         scheduledStartAt: body.scheduledStartAt,
         scheduledEndAt: body.scheduledEndAt,

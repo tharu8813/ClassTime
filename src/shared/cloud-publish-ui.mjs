@@ -206,7 +206,7 @@ export async function openCloudPublishDialog({
             toast('게시 전 유효성 검사 오류를 먼저 해결해 주세요.', 'warning');
             return;
           }
-          const res = await client.publish({ cloudWorkspaceId, createSnapshot: true });
+          const res = await client.publish({ cloudWorkspaceId, createSnapshot: true, approvalRequired: true });
           if (!res?.ok) {
             showPublishError(res?.error);
             return;
@@ -290,8 +290,9 @@ export async function openCloudPublishDialog({
       const approvalLabel = el('label', 'field checkbox-field');
       const approvalCheck = el('input');
       approvalCheck.type = 'checkbox';
-      approvalCheck.checked = Boolean(pub?.approvalRequired);
-      approvalLabel.append(approvalCheck, el('span', '', '교사 승인 후 수강 시작 (승인 대기 목록 사용)'));
+      approvalCheck.checked = true;
+      approvalCheck.disabled = true;
+      approvalLabel.append(approvalCheck, el('span', '', '교사 승인 필수 (승인 후 수강 시작)'));
 
       const joinLabel = el('label', 'field checkbox-field');
       const joinCheck = el('input');
@@ -318,7 +319,7 @@ export async function openCloudPublishDialog({
         try {
           const res = await client.updateSettings({
             cloudWorkspaceId,
-            approvalRequired: approvalCheck.checked,
+            approvalRequired: true,
             joinEnabled: joinCheck.checked,
             scheduledStartAt: toIsoOrNull(startInput.value),
             scheduledEndAt: toIsoOrNull(endInput.value)

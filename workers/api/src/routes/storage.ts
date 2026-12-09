@@ -21,6 +21,7 @@ import { ApiError } from '../errors.ts';
 import { readJsonBody } from '../http/body.ts';
 import { matchesIfNoneMatch, parseUuidParam } from '../http/headers.ts';
 import { requireAuth } from '../middleware/auth.ts';
+import { assertClassroomOwner, isClassroomOwner, requireClassroomOwner } from '../middleware/classroom-owner.ts';
 import { userRateLimit } from '../middleware/rate-limit.ts';
 import { parseIdempotencyKey } from '../services/idempotency.ts';
 import { buildStorageObjectKey } from '../storage/keys.ts';
@@ -45,6 +46,14 @@ const ALLOWED_PURPOSES = new Set([
   'student_version',
   'submission',
   'grading',
+]);
+
+// Student writes are still checked by the existing enrollment/problem-scoped DB RPCs.
+const STUDENT_WRITE_PURPOSES = new Set(['student_draft', 'student_version', 'submission']);
+// These reads may legitimately belong to an enrolled student. The existing DB scope checks
+// still apply; distinguishing legacy staff grants on these mixed reads requires DB hardening.
+const STUDENT_READ_PURPOSES = new Set([
+  ...STUDENT_WRITE_PURPOSES, 'workspace_file', 'library', 'publication_student',
 ]);
 
 async function sha256HexBytes(bytes: Uint8Array): Promise<string> {
@@ -90,6 +99,10 @@ storageRoutes.post('/v1/storage/uploads', requireAuth({ liveSession: true }), us
 
   if (!ALLOWED_PURPOSES.has(input.purpose)) {
     throw new ApiError('forbidden', { details: [{ field: 'purpose', issue: 'unsupported_purpose' }] });
+  }
+
+  if (!STUDENT_WRITE_PURPOSES.has(input.purpose)) {
+    assertClassroomOwner(c.env, c.get('auth').actorId);
   }
 
   const objectKey = buildStorageObjectKey({
@@ -142,6 +155,10 @@ storageRoutes.put('/v1/storage/uploads/:uploadId', requireAuth({ liveSession: tr
   const record = await getStorageObjectForActor(ctx, requestId, true);
   if (!record) {
     throw new ApiError('not_found');
+  }
+
+  if (!STUDENT_WRITE_PURPOSES.has(record.purpose)) {
+    assertClassroomOwner(c.env, ctx.actorId);
   }
 
   const bytes = await readBinaryBody(c.req.raw.body, MAX_STORAGE_OBJECT_BYTES);
@@ -211,6 +228,11 @@ storageRoutes.get('/v1/storage/objects/:objectId', requireAuth({ liveSession: tr
     throw new ApiError('not_found');
   }
 
+  // Do not disclose whether a staff-only object exists to another account.
+  if (!STUDENT_READ_PURPOSES.has(record.purpose) && !isClassroomOwner(c.env, ctx.actorId)) {
+    throw new ApiError('not_found');
+  }
+
   const cacheControl =
     record.purpose === 'publication_student' ? 'private, max-age=86400, immutable' : 'private, no-store';
 
@@ -243,7 +265,7 @@ storageRoutes.get('/v1/storage/objects/:objectId', requireAuth({ liveSession: tr
 });
 
 /** DELETE /v1/storage/objects/:objectId — mark unreferenced object past grace period as delete_pending. */
-storageRoutes.delete('/v1/storage/objects/:objectId', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+storageRoutes.delete('/v1/storage/objects/:objectId', requireAuth({ liveSession: true }), userRateLimit, requireClassroomOwner, async (c) => {
   const requestId = opaqueIdToUuid(c.req.param('objectId'), 'objectId');
   const ctx = dbContext(c);
   const deleted = await requestDeleteStorageObject(ctx, requestId);
@@ -257,7 +279,7 @@ storageRoutes.delete('/v1/storage/objects/:objectId', requireAuth({ liveSession:
 });
 
 /** GET /v1/storage/usage — storage usage and plan limits for personal or organization billing account. */
-storageRoutes.get('/v1/storage/usage', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+storageRoutes.get('/v1/storage/usage', requireAuth({ liveSession: true }), userRateLimit, requireClassroomOwner, async (c) => {
   const rawOrg = c.req.query('organizationId');
   const organizationId = rawOrg !== undefined ? parseUuidParam(rawOrg, 'organizationId') : undefined;
   const row = await getStorageUsage(dbContext(c), organizationId);
