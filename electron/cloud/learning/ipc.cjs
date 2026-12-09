@@ -9,6 +9,7 @@ const LEARNING_CLOUD_CHANNELS = Object.freeze([
   'cloud:learning-sync-progress',
   'cloud:learning-save-draft',
   'cloud:learning-resolve-conflict',
+  'cloud:learning-compare-conflict',
   'cloud:learning-record-attempt',
   'cloud:learning-prepare-submit',
   'cloud:learning-submit-problem',
@@ -28,7 +29,11 @@ const ISSUE_MESSAGES = Object.freeze({
   resubmission_already_open: '이미 열린 재제출 요청이 있습니다.',
   storage_scope_violation: '저장소 접근 범위를 벗어났습니다.',
   workspace_permission_required: '이 작업에 대한 권한이 없습니다.',
-  plan_required: '현재 요금제에서는 사용할 수 없는 기능입니다.'
+  plan_required: '현재 요금제에서는 사용할 수 없는 기능입니다.',
+  publication_offline: '선생님이 수업을 종료했거나 비공개로 전환했습니다. 로컬 작업 내용은 그대로 안전하게 보존됩니다.',
+  enrollment_blocked: '이 수업의 참여 권한이 제한되었습니다. 선생님에게 문의하세요.',
+  enrollment_withdrawn: '이 수업에서 수강 철회 상태입니다.',
+  enrollment_pending: '선생님의 참여 승인을 기다리고 있습니다.'
 });
 
 const CODE_MESSAGES = Object.freeze({
@@ -39,7 +44,16 @@ const CODE_MESSAGES = Object.freeze({
   unauthorized: 'ClassTime 계정으로 먼저 로그인하세요.',
   session_expired: '로그인이 만료되었습니다. 다시 로그인하세요.',
   network_unavailable: '인터넷에 연결할 수 없습니다. 오프라인 대기열에 저장되어 연결 시 다시 전송됩니다.',
-  network_timeout: '서버 응답 시간이 초과되었습니다. 잠시 후 다시 시도하세요.'
+  network_timeout: '서버 응답 시간이 초과되었습니다. 잠시 후 다시 시도하세요.',
+  upstream_unavailable: '서버 연결이 일시적으로 원활하지 않습니다. 대기열에 저장되어 자동으로 다시 시도합니다.',
+  upstream_timeout: '서버 응답이 지연되고 있습니다. 잠시 후 자동으로 다시 시도합니다.',
+  rate_limited: '요청이 많아 잠시 대기 중입니다. 곧 자동으로 다시 전송됩니다.',
+  maintenance: '온라인 서비스 점검 중입니다. 오프라인에서 계속 풀 수 있습니다.',
+  idempotency_conflict: '이미 처리된 요청과 다른 내용입니다. 새로 고친 뒤 다시 시도하세요.',
+  gone: '수업이 종료되었거나 더 이상 접근할 수 없습니다. 로컬 파일은 그대로 유지됩니다.',
+  forbidden: '이 수업에 대한 접근 권한이 변경되었습니다. 선생님에게 참여 상태를 확인하세요.',
+  not_found: '수업 또는 문제 정보를 찾을 수 없습니다. 수업을 다시 동기화하세요.',
+  state_conflict: '현재 수업 상태에서는 이 작업을 진행할 수 없습니다. 수업 상태를 새로 고침하세요.'
 });
 
 const plainObject = value => value === undefined || value === null
@@ -135,6 +149,18 @@ function registerCloudLearningHandlers(ipc, options = {}) {
         throw new CloudError('invalid_request');
       }
       const result = await service.resolveConflict({ enrollmentId, problemId, resolution });
+      return { ok: true, ...result };
+    } catch (error) {
+      return failure(error);
+    }
+  });
+
+  ipc.handle('cloud:learning-compare-conflict', async (_event, payload) => {
+    try {
+      assertKeys(payload, ['enrollmentId', 'problemId']);
+      const enrollmentId = assertUuid(payload?.enrollmentId, '수강 ID 형식이 올바르지 않습니다.');
+      const problemId = assertUuid(payload?.problemId, '문제 ID 형식이 올바르지 않습니다.');
+      const result = await service.compareConflict({ enrollmentId, problemId });
       return { ok: true, ...result };
     } catch (error) {
       return failure(error);

@@ -318,9 +318,47 @@ function createGradingClient({ api, uuid = randomUUID } = {}) {
     return sanitizeGradebook(res.data);
   }
 
+  function sanitizeAnnouncement(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const id = uuidOrNull(raw.id);
+    if (!id) return null;
+    return {
+      id,
+      title: text(raw.title, 200) || '공지',
+      body: text(raw.body, 5000) || '',
+      createdAt: iso(raw.createdAt),
+      withdrawnAt: iso(raw.withdrawnAt)
+    };
+  }
+
+  async function listAnnouncements({ workspaceId, cursor, limit, signal } = {}) {
+    const lim = limit === undefined || limit === null ? undefined : Math.min(100, Math.max(1, Math.trunc(Number(limit)) || 50));
+    const res = await api.request('GET', `${base(workspaceId)}/publication/announcements${query({
+      cursor: typeof cursor === 'string' ? cursor.slice(0, 500) : undefined,
+      limit: lim
+    })}`, { signal });
+    const items = list(res.data).map(sanitizeAnnouncement).filter(Boolean);
+    return { items, page: { nextCursor: typeof res.page?.nextCursor === 'string' ? res.page.nextCursor : null } };
+  }
+
+  async function createAnnouncement({ workspaceId, title, body, idempotencyKey = uuid(), signal } = {}) {
+    const res = await api.request('POST', `${base(workspaceId)}/publication/announcements`, {
+      body: { title, body },
+      idempotencyKey,
+      signal
+    });
+    return { announcement: sanitizeAnnouncement(res.data) };
+  }
+
+  async function withdrawAnnouncement({ workspaceId, announcementId, signal } = {}) {
+    const res = await api.request('DELETE', `${base(workspaceId)}/publication/announcements/${assertUuid(announcementId)}`, { signal });
+    return { announcement: sanitizeAnnouncement(res.data) };
+  }
+
   return {
     listSubmissions, getSubmissionDetail, getManifestRef, getDraftProblemMap, getDraftProblemIndex, recordGradingRun, recordGradingRunsBatch,
-    recordManualGrade, addFeedback, createResubmissionRequest, closeResubmissionRequest, getGradebook
+    recordManualGrade, addFeedback, createResubmissionRequest, closeResubmissionRequest, getGradebook,
+    listAnnouncements, createAnnouncement, withdrawAnnouncement
   };
 }
 

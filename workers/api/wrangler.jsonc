@@ -42,6 +42,11 @@
     { "name": "RATE_LIMIT_JOIN", "namespace_id": "1003", "simple": { "limit": 10, "period": 60 } }
   ],
 
+  // Cron trigger for background outbox dispatch and scheduled jobs (ADR-0008, Phase 7A).
+  "triggers": {
+    "crons": ["*/5 * * * *"]
+  },
+
   // Minify the bundle (~500 KiB instead of ~1.1 MiB; zod's locale namespace cannot be tree-shaken).
   // Source maps are uploaded, so stack traces in logs stay readable.
   "minify": true,

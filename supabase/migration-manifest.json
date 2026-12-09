@@ -381,10 +381,17 @@
   "pending_migrations": [
     {
       "version": "20261209150000",
+      "name": "classtime_phase7a_email_outbox_rpcs",
+      "bytes": 17132,
+      "md5": "7ad58701e183f93de8c420cae7fadbbd",
+      "path": "supabase/migrations/20261209150000_classtime_phase7a_email_outbox_rpcs.sql"
+    },
+    {
+      "version": "20261209150100",
       "name": "classtime_phase7b_privacy_rpcs",
-      "path": "supabase/migrations/20261209150000_classtime_phase7b_privacy_rpcs.sql",
       "bytes": 4933,
-      "md5": "07de155506415d9d766be314a236b72e"
+      "md5": "07de155506415d9d766be314a236b72e",
+      "path": "supabase/migrations/20261209150100_classtime_phase7b_privacy_rpcs.sql"
     }
   ]
 }

@@ -25,11 +25,17 @@ export function mountCloudLearningControls(container, {
   onOpenSubmit,
   onOpenHistory,
   onOpenAnnouncements,
-  onRetryQueue
+  onRetryQueue,
+  onOpenConflicts,
+  onRetrySave
 } = {}) {
   if (!container) return { update: () => {}, dispose: () => {} };
 
   const statusPill = makePill('클라우드 대기', '');
+  const conflictBtn = action('충돌 해결', () => { void onOpenConflicts?.(); }, 'button subtle compact', 'warning');
+  conflictBtn.hidden = true;
+  const retrySaveBtn = action('다시 저장', () => { void onRetrySave?.(); }, 'button subtle compact', 'refresh');
+  retrySaveBtn.hidden = true;
   const submitBtn = action('온라인 제출', () => { void onOpenSubmit?.(); }, 'button primary compact', 'export');
   submitBtn.title = '문제를 선택해 온라인으로 제출하고 로컬 .classresult 백업도 함께 저장합니다.';
   const historyBtn = action('내 제출 기록', () => { void onOpenHistory?.(); }, 'button subtle compact', 'history');
@@ -37,12 +43,18 @@ export function mountCloudLearningControls(container, {
   const retryBtn = action('대기열 재전송', () => { void onRetryQueue?.(); }, 'button subtle compact', 'refresh');
   retryBtn.hidden = true;
 
-  container.append(statusPill, retryBtn, submitBtn, historyBtn, announceBtn);
+  container.append(statusPill, conflictBtn, retrySaveBtn, retryBtn, submitBtn, historyBtn, announceBtn);
 
   function update(state = {}) {
     const desc = describeAutosaveState(state);
     statusPill.textContent = desc.label;
     statusPill.className = `pill${desc.tone ? ` ${desc.tone}` : ''}`;
+    const conflictCount = Number.isSafeInteger(state.conflictCount) ? state.conflictCount : (state.status === 'conflict' ? 1 : 0);
+    conflictBtn.hidden = !(onOpenConflicts && conflictCount > 0);
+    if (conflictCount > 0) {
+      conflictBtn.textContent = `충돌 해결 (${conflictCount})`;
+    }
+    retrySaveBtn.hidden = !(onRetrySave && (state.status === 'error' || state.status === 'offline'));
     const pending = Number.isSafeInteger(state.pending) ? state.pending : 0;
     retryBtn.hidden = pending <= 0;
     if (pending > 0) {
@@ -54,6 +66,8 @@ export function mountCloudLearningControls(container, {
     update,
     dispose() {
       statusPill.remove();
+      conflictBtn.remove();
+      retrySaveBtn.remove();
       retryBtn.remove();
       submitBtn.remove();
       historyBtn.remove();
@@ -121,6 +135,245 @@ export function openConflictResolveDialog({
   document.body.append(dialog);
   dialog.showModal();
   keepLocalBtn.focus();
+  return dialog;
+}
+
+const DIFF_STATUS_META = Object.freeze({
+  same: { label: '동일', tone: '' },
+  modified: { label: '변경됨', tone: 'warn' },
+  local_only: { label: '로컬 전용', tone: 'info' },
+  cloud_only: { label: '클라우드 전용', tone: 'info' }
+});
+
+export function openMultiConflictResolveDialog({
+  conflicts = [],
+  client = null,
+  enrollmentId = null,
+  onResolveOne,
+  onClose
+} = {}) {
+  const previous = document.activeElement;
+  const dialog = createDialog('student-cloud-dialog', { label: '다중 클라우드 충돌 해결' });
+  const heading = el('h2', '', `다른 PC와 작업 충돌이 발생했습니다 (${conflicts.length}개 문제)`);
+  const intro = el(
+    'p',
+    'small-muted',
+    '충돌이 발생한 문제의 로컬 코드와 클라우드 코드를 비교한 뒤 유지할 버전을 선택하세요. 로컬 코드는 자동으로 덮어쓰지 않으며, 클라우드 코드를 적용해도 이전 로컬 스냅샷이 먼저 백업됩니다.'
+  );
+
+  const items = conflicts.map(c => ({
+    ...c,
+    status: 'pending', // 'pending' | 'keep-local' | 'use-cloud' | 'error'
+    errorMessage: '',
+    comparison: null,
+    diffOpen: false
+  }));
+
+  const summaryPill = makePill(`미해결 ${items.length}건`, 'warn');
+  const batchRow = el('div', 'row-buttons');
+  const batchLocalBtn = action('남은 문제 모두 로컬 유지', () => { void resolveRemaining('keep-local'); }, 'button subtle');
+  const batchCloudBtn = action('남은 문제 모두 클라우드 적용 (백업 후)', () => { void resolveRemaining('use-cloud'); }, 'button primary');
+  const laterBtn = action('나중에 결정', () => {
+    if (busy) return;
+    const remaining = items.filter(i => i.status === 'pending' || i.status === 'error');
+    removeDialog(dialog, previous);
+    onClose?.(remaining);
+  }, 'button subtle');
+
+  batchRow.append(summaryPill, batchLocalBtn, batchCloudBtn, laterBtn);
+
+  const listHost = el('div', 'stack-gap');
+  const diffHost = el('div', 'stack-gap');
+  let busy = false;
+
+  function setBusy(nextBusy) {
+    busy = nextBusy;
+    batchLocalBtn.disabled = nextBusy;
+    batchCloudBtn.disabled = nextBusy;
+    laterBtn.disabled = nextBusy;
+    renderList();
+  }
+
+  function updateSummary() {
+    const unresolved = items.filter(i => i.status === 'pending' || i.status === 'error').length;
+    if (unresolved === 0) {
+      summaryPill.textContent = '모든 충돌 해결됨';
+      summaryPill.className = 'pill success';
+      batchLocalBtn.disabled = true;
+      batchCloudBtn.disabled = true;
+      laterBtn.textContent = '닫기';
+    } else {
+      summaryPill.textContent = `미해결 ${unresolved}건`;
+      summaryPill.className = 'pill warn';
+    }
+  }
+
+  async function resolveOne(item, resolution) {
+    if (item.status === 'keep-local' || item.status === 'use-cloud') return true;
+    try {
+      await onResolveOne?.(item.problemId, resolution);
+      item.status = resolution;
+      item.errorMessage = '';
+      return true;
+    } catch (error) {
+      item.status = 'error';
+      item.errorMessage = formatLearningError(error);
+      toast(item.errorMessage, 'error');
+      return false;
+    }
+  }
+
+  async function resolveSingle(item, resolution) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const ok = await resolveOne(item, resolution);
+      updateSummary();
+      if (ok && items.every(i => i.status === 'keep-local' || i.status === 'use-cloud')) {
+        toast('모든 문제의 충돌을 해결했습니다.', 'success');
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function resolveRemaining(resolution) {
+    if (busy) return;
+    const targets = items.filter(i => i.status === 'pending' || i.status === 'error');
+    if (!targets.length) return;
+    setBusy(true);
+    let succeeded = 0;
+    try {
+      for (const item of targets) {
+        const ok = await resolveOne(item, resolution);
+        if (ok) succeeded++;
+      }
+      updateSummary();
+      const remaining = items.filter(i => i.status === 'pending' || i.status === 'error').length;
+      toast(
+        remaining === 0
+          ? `${succeeded}개 문제의 충돌을 모두 해결했습니다.`
+          : `${succeeded}건 해결, ${remaining}건은 오류가 있어 남아 있습니다.`,
+        remaining === 0 ? 'success' : 'warning'
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function toggleCompare(item) {
+    if (item.diffOpen) {
+      item.diffOpen = false;
+      renderDiff(null);
+      return;
+    }
+    for (const it of items) it.diffOpen = false;
+    item.diffOpen = true;
+    if (!item.comparison && client?.compareConflict && enrollmentId) {
+      clear(diffHost);
+      diffHost.append(el('p', 'small-muted', `「${item.problemTitle || '문제'}」 코드 차이를 불러오는 중…`));
+      const res = await client.compareConflict(enrollmentId, item.problemId);
+      if (!res?.ok) {
+        clear(diffHost);
+        diffHost.append(el('p', 'field-warning', formatLearningError(res?.error)));
+        return;
+      }
+      item.comparison = res;
+    }
+    renderDiff(item);
+  }
+
+  function renderDiff(item) {
+    clear(diffHost);
+    if (!item || !item.comparison) return;
+    const comp = item.comparison;
+    const box = el('section', 'answer-card');
+    const title = el('h3', '', `코드 비교 · ${comp.problemTitle || item.problemTitle || '문제'}`);
+    const meta = el(
+      'p',
+      'small-muted',
+      `로컬(r${comp.localRevision ?? 0}${comp.localSavedAt ? `, ${formatWhen(comp.localSavedAt)}` : ''}) ↔ 클라우드(r${comp.serverRevision ?? '?'}${comp.serverUpdatedAt ? `, ${formatWhen(comp.serverUpdatedAt)}` : ''})`
+    );
+    box.append(title, meta);
+
+    const files = Array.isArray(comp.files) ? comp.files : [];
+    if (!files.length) {
+      box.append(el('p', 'small-muted', '비교할 파일이 없습니다.'));
+    } else {
+      for (const file of files) {
+        const fileCard = el('div', 'test-card');
+        const statusMeta = DIFF_STATUS_META[file.status] || { label: file.status, tone: '' };
+        const fileHeader = el('div', 'row-buttons');
+        fileHeader.append(el('strong', '', file.path), makePill(statusMeta.label, statusMeta.tone));
+        fileCard.append(fileHeader);
+
+        if (file.status !== 'same') {
+          if (file.localContent !== null && file.localContent !== undefined) {
+            fileCard.append(el('p', 'small-muted', `내 로컬 코드 (${file.localBytes ?? 0} B)`));
+            fileCard.append(el('pre', 'code-preview', file.localContent));
+          }
+          if (file.cloudContent !== null && file.cloudContent !== undefined) {
+            fileCard.append(el('p', 'small-muted', `클라우드 코드 (${file.cloudBytes ?? 0} B)`));
+            fileCard.append(el('pre', 'code-preview', file.cloudContent));
+          }
+        }
+        box.append(fileCard);
+      }
+    }
+    diffHost.append(box);
+  }
+
+  function renderList() {
+    clear(listHost);
+    for (const item of items) {
+      const card = el('section', 'test-card');
+      const top = el('div', 'start-recent-row');
+      const info = el('div', 'stack-gap');
+      const titleRow = el('div', 'row-buttons');
+      titleRow.append(el('strong', '', item.problemTitle || item.problemId));
+
+      if (item.status === 'keep-local') titleRow.append(makePill('로컬 유지 완료', 'success'));
+      else if (item.status === 'use-cloud') titleRow.append(makePill('클라우드 적용 완료', 'success'));
+      else if (item.status === 'error') titleRow.append(makePill('오류', 'err'));
+      else titleRow.append(makePill('미해결', 'warn'));
+
+      const subText = `서버 리비전 ${item.serverRevision ?? '?'}${item.serverUpdatedAt ? ` (${formatWhen(item.serverUpdatedAt)})` : ''}${item.localSavedAt ? ` · 로컬 저장 ${formatWhen(item.localSavedAt)}` : ''}`;
+      info.append(titleRow, el('p', 'small-muted', subText));
+      if (item.errorMessage) info.append(el('p', 'field-warning', item.errorMessage));
+
+      const btns = el('div', 'row-buttons');
+      if (client?.compareConflict && enrollmentId) {
+        const cmpBtn = action(item.diffOpen ? '비교 닫기' : '코드 비교', () => { void toggleCompare(item); }, 'button subtle compact');
+        cmpBtn.disabled = busy;
+        btns.append(cmpBtn);
+      }
+      const resolved = item.status === 'keep-local' || item.status === 'use-cloud';
+      const localBtn = action('내 로컬 유지', () => { void resolveSingle(item, 'keep-local'); }, 'button subtle compact');
+      const cloudBtn = action('클라우드 적용', () => { void resolveSingle(item, 'use-cloud'); }, 'button primary compact');
+      localBtn.disabled = busy || resolved;
+      cloudBtn.disabled = busy || resolved;
+      btns.append(localBtn, cloudBtn);
+
+      top.append(info, btns);
+      card.append(top);
+      listHost.append(card);
+    }
+    updateSummary();
+  }
+
+  dialog.append(heading, intro, batchRow, listHost, diffHost);
+  dialog.addEventListener('cancel', event => {
+    if (busy) {
+      event.preventDefault();
+      return;
+    }
+    const remaining = items.filter(i => i.status === 'pending' || i.status === 'error');
+    removeDialog(dialog, previous);
+    onClose?.(remaining);
+  });
+  document.body.append(dialog);
+  dialog.showModal();
+  renderList();
   return dialog;
 }
 
@@ -376,19 +629,32 @@ export async function openAnnouncementsDialog({ client, cloudWorkspaceId } = {})
   const dialog = createDialog('student-cloud-dialog', { label: '수업 공지사항' });
   const heading = el('h2', '', '수업 공지사항');
   const listHost = el('div', 'stack-gap');
+  const footer = el('div', 'row-buttons');
+  const refreshBtn = action('새로 고침', () => { void loadAnnouncements(); }, 'button subtle compact', 'refresh');
   const closeBtn = action('닫기', () => removeDialog(dialog, previous), 'button subtle');
-  dialog.append(heading, listHost, closeBtn);
+  footer.append(refreshBtn, closeBtn);
+  dialog.append(heading, listHost, footer);
   document.body.append(dialog);
   dialog.showModal();
 
-  const res = await client.listAnnouncements(cloudWorkspaceId);
-  clear(listHost);
-  if (!res?.ok) {
-    listHost.append(el('p', 'field-warning', formatLearningError(res?.error)));
-  } else if (!res.items?.length) {
-    listHost.append(el('p', 'small-muted', '등록된 공지사항이 없습니다.'));
-  } else {
-    for (const item of res.items) {
+  async function loadAnnouncements() {
+    clear(listHost);
+    listHost.append(el('p', 'small-muted', '공지사항을 불러오는 중…'));
+    refreshBtn.disabled = true;
+    const res = await client.listAnnouncements(cloudWorkspaceId);
+    refreshBtn.disabled = false;
+    clear(listHost);
+    if (!res?.ok) {
+      listHost.append(el('p', 'field-warning', formatLearningError(res?.error)));
+      listHost.append(action('다시 시도', () => { void loadAnnouncements(); }, 'button subtle compact', 'refresh'));
+      return;
+    }
+    const activeItems = (res.items || []).filter(item => !item.withdrawnAt);
+    if (!activeItems.length) {
+      listHost.append(el('p', 'small-muted', '등록된 공지사항이 없습니다.'));
+      return;
+    }
+    for (const item of activeItems) {
       const card = el('section', 'answer-card');
       card.append(
         el('strong', '', item.title || '공지'),
@@ -400,5 +666,6 @@ export async function openAnnouncementsDialog({ client, cloudWorkspaceId } = {})
   }
 
   dialog.addEventListener('cancel', () => removeDialog(dialog, previous));
+  await loadAnnouncements();
   return dialog;
 }

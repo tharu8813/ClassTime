@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' https://cdn.jsdelivr.net; font-src https://cdn.jsdelivr.net; img-src 'self'; connect-src 'self' https://*.supabase.co; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#0a0f2c">
+  <title>개인정보 처리방침 (초안) | ClassTime</title>
+  <link rel="icon" href="../../assets/classtime.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.css" integrity="sha384-2nNKoOPayicGa+aRguOQuiZP+RqQ4G3jalfDeOgftkKD7zBM2gJXTwcFqCZltdv0" crossorigin="anonymous" referrerpolicy="no-referrer">
+  <link rel="stylesheet" href="../../assets/account.css">
+  <link rel="stylesheet" href="../legal.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">본문 바로가기</a>
+  <header class="acct-header">
+    <div class="inner">
+      <a class="brand" href="../../"><img src="../../assets/classtime.svg" width="28" height="28" alt="">ClassTime <small>계정</small></a>
+      <nav aria-label="계정 메뉴">
+        <a href="../">약관·정책 허브</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="acct-main wide">
+    <article class="card stack" aria-labelledby="privacy-title">
+      <p class="eyebrow">Privacy Policy Draft</p>
+      <h1 class="title" id="privacy-title">ClassTime 개인정보 처리방침 (초안)</h1>
+      <div class="legal-meta">
+        <span>상태: <strong>초안 (법률 검토 및 운영자 정보 입력 필요)</strong></span>
+        <span>공고일: <span class="placeholder-tag">[공고일 확정 필요]</span></span>
+        <span>시행일: <span class="placeholder-tag">[시행일 확정 필요]</span></span>
+      </div>
+
+      <div class="legal-banner" role="note">
+        <strong>초안 안내</strong>
+        이 문서는 ClassTime 2.0의 실제 아키텍처를 기반으로 작성한 개인정보 처리방침 초안입니다. 운영자 정보, 보존 기간 수치, 국외 이전 리전 고지, 만 14세 미만 동의 절차는 정식 출시 전 법률 검토 및 운영자 확인을 거쳐 확정됩니다.
+      </div>
+
+      <nav class="legal-toc" aria-label="목차">
+        <h2>목차</h2>
+        <ol>
+          <li><a href="#s1">오프라인 모드와 온라인 모드의 구분</a></li>
+          <li><a href="#s2">수집하는 개인정보 항목 및 수집 방법</a></li>
+          <li><a href="#s3">개인정보의 처리 목적</a></li>
+          <li><a href="#s4">개인정보의 보유 및 이용 기간</a></li>
+          <li><a href="#s5">개인정보 처리 위탁 및 국외 이전 안내</a></li>
+          <li><a href="#s6">Clio AI 기능과 개인정보 보호</a></li>
+          <li><a href="#s7">이용자의 권리·행사 방법 및 회원 탈퇴</a></li>
+          <li><a href="#s8">만 14세 미만 아동의 개인정보 처리</a></li>
+          <li><a href="#s9">개인정보 안전성 확보 조치</a></li>
+          <li><a href="#s10">개인정보 보호책임자 및 문의처</a></li>
+        </ol>
+      </nav>
+
+      <section class="legal-section" id="s1">
+        <h2>1. 오프라인 모드와 온라인 모드의 구분</h2>
+        <p>ClassTime 데스크톱 프로그램(Student / Editor)은 오프라인 우선으로 동작합니다.</p>
+        <ul>
+          <li><strong>오프라인 모드</strong>: 계정 로그인 없이 <code>.classtime</code>, <code>.classworkspace</code>, <code>.classresult</code> 파일을 로컬 PC에서 직접 주고받는 경우, ClassTime 운영 서버로 어떠한 개인정보나 학습 데이터도 전송·수집하지 않습니다.</li>
+          <li><strong>온라인 모드</strong>: 사용자가 온라인 계정에 가입하고 로그인하여 클라우드 워크스페이스 동기화, 온라인 수업 게시·입장, 온라인 제출·채점 기능을 이용할 때에만 본 방침에 따라 최소한의 개인정보를 처리합니다.</li>
+        </ul>
+      </section>
+
+      <section class="legal-section" id="s2">
+        <h2>2. 수집하는 개인정보 항목 및 수집 방법</h2>
+        <div class="legal-table-wrap">
+          <table class="legal-table">
+            <thead>
+              <tr><th>구분</th><th>수집 항목</th><th>수집·생성 시점</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><strong>계정 및 인증</strong></td><td>이메일 주소, 비밀번호(일방향 해시 저장), 계정 식별자(UUID), 역할(<code>student</code> / <code>teacher</code>)</td><td>웹 회원가입 및 인증 시</td></tr>
+              <tr><td><strong>프로필</strong></td><td>표시 이름 등 사용자가 입력한 프로필 정보</td><td>가입 또는 프로필 설정 시</td></tr>
+              <tr><td><strong>기기 세션</strong></td><td>세션 식별자, 생성 시각, 브라우저/클라이언트 정보(<code>user_agent</code>) — 기기 세션 조회 화면에서 IP 주소는 노출하지 않습니다.</td><td>온라인 로그인 시</td></tr>
+              <tr><td><strong>교사 수업 데이터</strong></td><td>워크스페이스·수업·문제·테스트케이스·수업 자료 및 공지 내용</td><td>클라우드 동기화·온라인 게시 시</td></tr>
+              <tr><td><strong>학생 학습·제출</strong></td><td>수강 등록 정보, 자동 저장 코드, 제출 코드, 실행·채점 결과, 교사 점수 및 피드백</td><td>수업 참여·자동 저장·제출·채점 시</td></tr>
+              <tr><td><strong>고객지원·권리 행사</strong></td><td>문의 이메일, 문의 내용, 탈퇴·개인정보 요청 기록</td><td>지원 문의 또는 탈퇴 요청 시</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="muted">웹 계정 페이지(<code>web/account/</code>)는 <code>localStorage</code>, <code>sessionStorage</code>, <code>document.cookie</code>에 계정 토큰을 남기지 않으며, 데스크톱 앱은 OS 보호 저장소(<code>safeStorage</code>)를 통해 세션을 안전하게 보관합니다.</p>
+      </section>
+
+      <section class="legal-section" id="s3">
+        <h2>3. 개인정보의 처리 목적</h2>
+        <ul>
+          <li>회원 식별, 이메일 인증, 비밀번호 재설정, 다중 기기 세션 관리 및 부정 이용 방지</li>
+          <li>교사 워크스페이스 동기화, 6자리 입장 코드 기반 수업 게시 및 학생 참여 관리</li>
+          <li>학생의 다중 PC 작업 이어가기, 온라인 제출, 교사의 공식 채점 및 성적 관리 지원</li>
+          <li>오류 문의 대응, 서비스 장애 모니터링 및 법적 의무 이행(개인정보 요청 처리 등)</li>
+        </ul>
+      </section>
+
+      <section class="legal-section" id="s4">
+        <h2>4. 개인정보의 보유 및 이용 기간</h2>
+        <p>원칙적으로 개인정보 처리 목적이 달성되거나 회원이 탈퇴를 요청하면 지체 없이 파기합니다. 아래 세부 보존 기간은 운영 통합 및 법률 검토 단계에서 최종 확정됩니다.</p>
+        <ul>
+          <li>계정 정보 및 프로필: 회원 탈퇴 완료 시까지 (탈퇴 요청 접수 후 유예 기간: <span class="placeholder-tag">[보존·유예 기간 확정 필요]</span>)</li>
+          <li>학생 코드 변경 이력: <span class="placeholder-tag">[보존 기간 확정 필요 (권장안 검토 중)]</span></li>
+          <li>수업 제출물 및 성적 기록: <span class="placeholder-tag">[보존 기간 확정 필요 (권장안 검토 중)]</span></li>
+          <li>휴지통 삭제 대기 파일: <span class="placeholder-tag">[보존 기간 확정 필요]</span></li>
+          <li>보안·감사 로그: <span class="placeholder-tag">[관련 법령 및 운영 정책에 따라 확정 필요]</span></li>
+        </ul>
+      </section>
+
+      <section class="legal-section" id="s5">
+        <h2>5. 개인정보 처리 위탁 및 국외 이전 안내</h2>
+        <p>ClassTime 2.0 온라인 서비스는 안정적인 인증·저장·이메일 발송을 위해 아래 클라우드 인프라 서비스를 사용합니다.</p>
+        <div class="legal-table-wrap">
+          <table class="legal-table">
+            <thead>
+              <tr><th>수탁자 / 서비스</th><th>위탁 업무 내용</th><th>리전 및 국외 이전 고지</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><strong>Supabase</strong></td><td>회원 인증(Auth), 관계형 데이터베이스(Postgres) 운영</td><td><span class="placeholder-tag">[프로젝트 리전 및 국외 이전 법정 고지사항 확정 필요]</span></td></tr>
+              <tr><td><strong>Cloudflare (Workers / R2 / Pages)</strong></td><td>API 게이트웨이, 수업·제출 파일 객체 저장, 정적 웹 계정 페이지 호스팅</td><td><span class="placeholder-tag">[처리 리전 및 국외 이전 법정 고지사항 확정 필요]</span></td></tr>
+              <tr><td><strong>Resend</strong></td><td>가입 확인·비밀번호 재설정·계정 보안 알림 이메일 발송(활성화 시)</td><td><span class="placeholder-tag">[발송 리전 및 국외 이전 법정 고지사항 확정 필요]</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="legal-section" id="s6">
+        <h2>6. Clio AI 기능과 개인정보 보호</h2>
+        <ul>
+          <li>Clio AI는 사용자가 직접 연결한 개인 AI API 키 또는 Cloudflare Workers AI 계정을 통해 동작합니다.</li>
+          <li>API 키는 사용자 PC의 OS 보호 저장소에 암호화되어 저장되며, ClassTime 운영 서버나 <code>.classtime</code>/<code>.classworkspace</code> 파일에 업로드되지 않습니다.</li>
+          <li>AI 요청 전송 시 비밀값과 불필요한 개인 식별 정보를 제거하며, 학생의 AI 질문 기능은 교사가 문제별로 허용한 경우에만 동작합니다.</li>
+        </ul>
+      </section>
+
+      <section class="legal-section" id="s7">
+        <h2>7. 이용자의 권리·행사 방법 및 회원 탈퇴</h2>
+        <ul>
+          <li>이용자는 언제든지 본인의 개인정보 열람, 정정, 삭제, 처리정지 및 회원 탈퇴를 요청할 수 있습니다.</li>
+          <li><strong>회원 탈퇴 경로</strong>: <a href="../../delete/">계정 삭제 요청 페이지</a> (현재 출시 전 통합 단계인 Phase 7B에서 <code>/privacy/</code> 요청 포털과 연결될 예정입니다.)</li>
+          <li>다중 기기 세션은 앱 내 계정 설정의 전체 기기 로그아웃 기능으로 즉시 무효화할 수 있습니다.</li>
+        </ul>
+      </section>
+
+      <section class="legal-section" id="s8">
+        <h2>8. 만 14세 미만 아동의 개인정보 처리</h2>
+        <p>만 14세 미만 아동의 온라인 계정 가입 및 개인정보 처리에는 법정대리인의 동의가 필요합니다. 상세 기준과 오프라인 모드 권장 정책은 <a href="../minors/">만 14세 미만 학생 보호 안내(초안)</a>에서 확인할 수 있으며, 구체적인 동의 확인 절차는 <span class="placeholder-tag">[법률 검토 및 정책 확정 필요]</span> 상태입니다.</p>
+      </section>
+
+      <section class="legal-section" id="s9">
+        <h2>9. 개인정보 안전성 확보 조치</h2>
+        <ul>
+          <li>전송 구간 암호화(HTTPS/TLS) 및 데스크톱 세션 토큰의 OS 보호 저장소(<code>safeStorage</code>) 보관</li>
+          <li>데이터베이스 전 테이블 행 수준 보안(RLS) 적용 및 서버 전용 쓰기 키 분리(클라이언트 앱 번들에 서버 비밀 키 미포함)</li>
+          <li>학생용 앱과 교사용 앱의 빌드 역할 분리 및 IPC 권한 경계 검증</li>
+          <li>학생 코드 실행 시 Windows AppContainer 샌드박스 격리 적용</li>
+        </ul>
+      </section>
+
+      <section class="legal-section" id="s10">
+        <h2>10. 개인정보 보호책임자 및 문의처</h2>
+        <ul>
+          <li><strong>운영자 / 서비스 제공자</strong>: <span class="placeholder-tag">[운영자 또는 기관명 입력 필요]</span></li>
+          <li><strong>개인정보 보호책임자</strong>: <span class="placeholder-tag">[성명 입력 필요]</span></li>
+          <li><strong>문의 이메일</strong>: <span class="placeholder-tag">[공식 개인정보 문의 이메일 입력 필요]</span></li>
+          <li><strong>주소 / 연락처</strong>: <span class="placeholder-tag">[운영자 연락처 입력 필요]</span></li>
+        </ul>
+      </section>
+
+      <nav class="legal-nav" aria-label="관련 문서">
+        <a href="../terms/">서비스 이용약관(초안) →</a>
+        <a href="../minors/">만 14세 미만 보호 안내(초안) →</a>
+      </nav>
+    </article>
+  </main>
+
+  <footer class="acct-footer">
+    <div class="inner">
+      <span>© ClassTime · MIT License</span>
+      <nav aria-label="바닥글">
+        <a href="../">약관·정책 허브</a>
+        <a href="../../">계정 홈</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

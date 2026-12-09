@@ -260,9 +260,9 @@ DB 가드 예외 → 오류 코드 매핑은 `workers/api/src/errors.ts`에 표�
 | 메서드·경로 | 목적 | 역할 | DB | 클라이언트 | P |
 |---|---|---|---|---|---|
 | (Supabase Auth) | 가입 확인·비밀번호 재설정 메일 | – | `auth.*` | W | 2(웹), 7(SMTP) |
-| (내부) 큐 기록 | 초대·수업·구독 알림 | API 내부 | S `email_deliveries` | – | 7 |
-| Cron `*/5 * * * *` | 발송 처리 | C | R `api.lease_email_deliveries`(계획 M-10) | – | 7 |
-| POST `/v1/webhooks/resend` | 전달·반송 이벤트 | Svix 서명 검증 | S `email_deliveries.status` | Resend | 7 |
+| (내부) 큐 기록 | 보안·공지·탈퇴·수업 핵심 알림 | API 내부 (`enqueueEssentialEmail`) | R `api.enqueue_email_delivery` (M-10) | – | 7A |
+| Cron `*/5 * * * *` | 발송 처리 | C (`email_dispatch` + 일일 예산 가드) | R `api.lease_email_deliveries` / `complete_email_delivery` (M-10) | Resend | 7A |
+| POST `/v1/webhooks/resend` | 전달·반송 이벤트 | Svix 서명 검증 (`RESEND_WEBHOOK_SECRET`) | R `api.apply_resend_webhook` (M-10) → `email_deliveries`, `email_suppressions`, `email_webhook_events` | Resend | 7A |
 | GET/PATCH `/v1/me/notification-settings` | 알림 수신 설정 | user | **DB에 표 없음 → 설계상 차이**(계획 마이그레이션 필요) | S, E, W | 7 |
 
 ### 2.9 관리자

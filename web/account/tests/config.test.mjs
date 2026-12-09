@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { inspectKey, resolveConfig, signupAllowed, SUPABASE_JS } from '../assets/js/config.mjs';
+import { inspectKey, resolveConfig, signupAllowed, isAllowedAuthRedirect, SUPABASE_JS } from '../assets/js/config.mjs';
 
 const jwt = payload => ['eyJhbGciOiJIUzI1NiJ9', Buffer.from(JSON.stringify(payload)).toString('base64url'), 'signature'].join('.');
 const env = { siteRoot: 'http://127.0.0.1:4178/' };
@@ -82,4 +82,13 @@ test('supabase-js는 고정 버전과 SRI로 불러온다', () => {
   assert.match(SUPABASE_JS.version, /^\d+\.\d+\.\d+$/);
   assert.ok(SUPABASE_JS.src.startsWith('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@' + SUPABASE_JS.version + '/'));
   assert.match(SUPABASE_JS.integrity, /^sha384-[A-Za-z0-9+/]{64}$/);
+});
+
+test('isAllowedAuthRedirect: 동일 출처 /auth/confirm/만 허용하고 열린 리디렉션을 차단한다', () => {
+  assert.equal(isAllowedAuthRedirect('https://account.classtime.kr/auth/confirm/', 'https://account.classtime.kr'), true);
+  assert.equal(isAllowedAuthRedirect('http://127.0.0.1:4178/auth/confirm/', 'http://127.0.0.1:4178/'), true);
+  assert.equal(isAllowedAuthRedirect('https://evil.example/auth/confirm/', 'https://account.classtime.kr'), false);
+  assert.equal(isAllowedAuthRedirect('https://account.classtime.kr/recover/', 'https://account.classtime.kr'), false);
+  assert.equal(isAllowedAuthRedirect('https://user:pass@account.classtime.kr/auth/confirm/', 'https://account.classtime.kr'), false);
+  assert.equal(isAllowedAuthRedirect('http://account.classtime.kr/auth/confirm/', 'https://account.classtime.kr'), false);
 });

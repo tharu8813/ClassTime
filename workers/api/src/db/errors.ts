@@ -52,6 +52,10 @@ export const DB_GUARD_ERRORS: readonly GuardRule[] = [
   { match: /^Manual grants disabled pending policy$/, code: 'state_conflict', issue: 'manual_grants_disabled' },
   // Workspace & storage guards (Phase 4A)
   { match: /^Idempotency parameter mismatch$/, code: 'idempotency_conflict', issue: 'idempotency_conflict' },
+  // Email outbox guards (Phase 7A)
+  { match: /^Email template disabled$/, code: 'forbidden', issue: 'email_template_disabled' },
+  { match: /^Auth email managed by Supabase Auth$/, code: 'invalid_request', issue: 'auth_email_managed_by_supabase' },
+  { match: /^Email dispatch disabled$/, code: 'state_conflict', issue: 'email_dispatch_disabled' },
   { match: /^(Invalid reservation request|Storage object key required)$/, code: 'invalid_request', issue: 'invalid_request' },
   { match: /^Invalid (personal|organization) workspace owner$/, code: 'forbidden', issue: 'workspace_owner_invalid' },
   { match: /^Active workspace required$/, code: 'not_found', issue: 'workspace_not_active' },
