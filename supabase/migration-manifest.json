@@ -378,5 +378,13 @@
   ],
   "remote_sql_bytes": 539854,
   "pending_note": "Reviewed repo-only migrations awaiting a user-approved remote apply. Move each entry into remote_migrations once applied; never edit a listed file.",
-  "pending_migrations": []
+  "pending_migrations": [
+    {
+      "version": "20261209150000",
+      "name": "classtime_phase7b_privacy_rpcs",
+      "path": "supabase/migrations/20261209150000_classtime_phase7b_privacy_rpcs.sql",
+      "bytes": 4933,
+      "md5": "07de155506415d9d766be314a236b72e"
+    }
+  ]
 }
