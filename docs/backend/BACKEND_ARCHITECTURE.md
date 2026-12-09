@@ -1,6 +1,7 @@
 # ClassTime 2.0 백엔드 아키텍처
 
 > 상태: **확정된 설계(2026-12-08)** · 구현: **Phase 1 Worker 기반**(`workers/api`, 배포 전 — 이슈 #96) · 기준 커밋 `9e55613`(PR #93 병합 후 `main`)
+> 아래 2026-12-08 조사·구성도는 역사적 설계 기준이며 현재 배포 상태를 나타내지 않는다. 후속 도메인·통합 상태는 [DEV_EXTERNAL_INTEGRATION_RUNBOOK.md](DEV_EXTERNAL_INTEGRATION_RUNBOOK.md), 운영 범위는 [PRIVATE_CLASSROOM_POLICY.md](PRIVATE_CLASSROOM_POLICY.md), 로컬 복구 기록은 [LOCAL_RESCUE_AUDIT_2026-12-10.md](LOCAL_RESCUE_AUDIT_2026-12-10.md)를 우선한다.
 > 이 문서는 설계 묶음의 입구다. 세부는 아래 문서와 ADR이 기준이며, 서로 다르면 ADR → 이 문서 → 세부 문서 순으로 따르고 어긋난 쪽을 고친다.
 
 | 문서 | 내용 |
