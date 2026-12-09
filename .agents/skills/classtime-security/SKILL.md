@@ -87,3 +87,8 @@ metadata:
 - `references/data-classification.md`, `references/agent-permissions.md`
 - `electron/ipc-security.cjs`, `electron/role.cjs`, `core/assessment-policy.cjs`, `core/ai-guard.cjs`
 - `docs/backend/DATABASE_SECURITY.md`
+
+## 계정 웹 호스팅 보안 회귀
+
+- `web/account/_headers`는 정적 Pages 배포에 포함하며 HTML CSP와 미리보기 헤더를 일치시킨다. 인증 링크·계정 응답에 `no-store`, `no-referrer`, `frame-ancestors 'none'`을 유지한다. 배포 후 실제 응답 검증은 별도 승인 필요.
+- Worker 브라우저 Origin은 `account-cors.ts`의 정확한 계정 도메인 두 개에만 허용한다. 와일드카드 및 credentials 금지, 인증·인가 경계는 별개다. 허용되지 않은 Origin의 일반 요청·사전 요청을 `account-cors.test.ts`에서 검증한다.
