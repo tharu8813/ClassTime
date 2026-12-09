@@ -14,6 +14,7 @@ import {
   PublicationDetail,
   PublicationPatch,
   PublicationSnapshot,
+  PublishedLessonSelection,
   PublishRequest,
   Uuid,
   WorkspaceDraft,
@@ -340,7 +341,7 @@ publicationRoutes.get('/v1/workspaces/:wsId/publication/lessons', requireAuth({ 
   if (!row) throw new ApiError('not_found');
   const detail = toPublicationDetailDto(row);
   const base = { workspaceId: wsId, snapshotId: detail.snapshotId, sourceDraftRevision: detail.publishedDraftRevision, settingsRevision: detail.settingsRevision };
-  if (!detail.snapshotId) return c.json({ data: { ...base, lessonIds: [] } }, 200, { 'Cache-Control': 'private, no-store' });
+  if (!detail.snapshotId) return c.json({ data: PublishedLessonSelection.parse({ ...base, lessonIds: [] }) }, 200, { 'Cache-Control': 'private, no-store' });
   const ref = await getOwnedStudentManifestRef(ctx, wsId, detail.snapshotId);
   const unavailable = () => new ApiError('upstream_unavailable', { status: 502, details: [{ issue: 'published_selection_unavailable' }] });
   if (!ref || detail.publishedDraftRevision === null) throw unavailable();
@@ -353,7 +354,7 @@ publicationRoutes.get('/v1/workspaces/:wsId/publication/lessons', requireAuth({ 
   const lessonIds = await readSealedLessonIds(new Uint8Array(await object.arrayBuffer()), {
     workspaceId: wsId, snapshotId: detail.snapshotId, sourceDraftRevision: detail.publishedDraftRevision, sha256: ref.student_manifest_sha256,
   });
-  return c.json({ data: { ...base, lessonIds } }, 200, { 'Cache-Control': 'private, no-store' });
+  return c.json({ data: PublishedLessonSelection.parse({ ...base, lessonIds }) }, 200, { 'Cache-Control': 'private, no-store' });
 });
 
 /** PATCH /v1/workspaces/:wsId/publication — update joinEnabled or schedule times; approval is always required. */
