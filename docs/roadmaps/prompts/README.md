@@ -1,30 +1,42 @@
 # Phase별 에이전트 전달 프롬프트
 
-각 파일은 그대로 복사해 Claude Code나 다른 에이전트에게 줄 수 있는 **독립 프롬프트**다. 모든 프롬프트 끝에 같은 "공통 규칙"이 붙어 있다. 순서·의존 관계는 [../CLASSTIME_2_DEVELOPMENT.md](../CLASSTIME_2_DEVELOPMENT.md)를 따른다.
+각 파일은 그대로 복사해 다른 에이전트 세션에 줄 수 있는 **독립 프롬프트**다. 모든 프롬프트 끝에 같은 "공통 규칙"이 붙어 있다.  
+2026-12-09 전략 개편(구독제·결제 보류, 무료 온라인 우선 출시)에 따른 순서·의존 관계는 [../CLASSTIME_2_DEVELOPMENT.md](../CLASSTIME_2_DEVELOPMENT.md)를 따른다.
 
-| 파일 | Phase | 병렬 |
+## 1. 완료된 Phase (1 ~ 6E)
+
+| 파일 | Phase | 상태 |
 |---|---|---|
-| [PHASE_1_WORKER_FOUNDATION.md](PHASE_1_WORKER_FOUNDATION.md) | 1 Worker 기반·인증 계약 | 2A·2B와 |
-| [PHASE_2A_DESKTOP_CLOUD_FOUNDATION.md](PHASE_2A_DESKTOP_CLOUD_FOUNDATION.md) | 2A 데스크톱 클라우드 기반 | 1·2B와 |
-| [PHASE_2B_WEB_ACCOUNT.md](PHASE_2B_WEB_ACCOUNT.md) | 2B 웹 계정 페이지 | 1·2A와 |
-| [PHASE_3_DB_ACCESS_ACCOUNT_API.md](PHASE_3_DB_ACCESS_ACCOUNT_API.md) | 3 DB 접근·계정 API | – |
-| [PHASE_4A_STORAGE.md](PHASE_4A_STORAGE.md) | 4A 저장소 | 4B·4C·7·9와 |
-| [PHASE_4B_ORGANIZATIONS.md](PHASE_4B_ORGANIZATIONS.md) | 4B 교육기관 | 4A·4C·7·9와 |
-| [PHASE_4C_WORKSPACE_SYNC.md](PHASE_4C_WORKSPACE_SYNC.md) | 4C 초안 동기화 | 4A·4B·7과 |
-| [PHASE_5_PUBLICATION_ENROLLMENT.md](PHASE_5_PUBLICATION_ENROLLMENT.md) | 5 게시·참여 (개요) | 7·8·9와 |
-| [PHASE_5A_PUBLICATION_BACKEND.md](PHASE_5A_PUBLICATION_BACKEND.md) | 5A 게시·수강 백엔드 | 5B·5C와 |
-| [PHASE_5B_EDITOR_PUBLISH_UI.md](PHASE_5B_EDITOR_PUBLISH_UI.md) | 5B Editor 게시 UI | 5A·5C와 |
-| [PHASE_5C_STUDENT_ENROLLMENT_UI.md](PHASE_5C_STUDENT_ENROLLMENT_UI.md) | 5C Student 수강 UI | 5A·5B와 |
-| [PHASE_5D_INTEGRATION_VERIFICATION.md](PHASE_5D_INTEGRATION_VERIFICATION.md) | 5D 통합·E2E 검증 | 5A~5C 완료 후 |
-| [PHASE_6_LEARNING_SUBMISSION.md](PHASE_6_LEARNING_SUBMISSION.md) | 6 학습·제출·재채점 (개요) | 7·8·9와 |
-| [PHASE_6A_LEARNING_SUBMISSION_BACKEND.md](PHASE_6A_LEARNING_SUBMISSION_BACKEND.md) | 6A 학습·제출·채점 백엔드 | 6B·6C와 |
-| [PHASE_6B_STUDENT_LEARNING_SUBMISSION.md](PHASE_6B_STUDENT_LEARNING_SUBMISSION.md) | 6B Student 온라인 학습·제출 UI | 6A·6C와 |
-| [PHASE_6C_EDITOR_GRADING_MANAGEMENT.md](PHASE_6C_EDITOR_GRADING_MANAGEMENT.md) | 6C Editor 제출 관리·재채점 UI | 6A·6B와 |
-| [PHASE_6D_INTEGRITY_SECURITY_VERIFICATION.md](PHASE_6D_INTEGRITY_SECURITY_VERIFICATION.md) | 6D 무결성·채점 신뢰성·보안 검증 | 6A~6C와 부분 병렬 |
-| [PHASE_6E_INTEGRATION_E2E_VERIFICATION.md](PHASE_6E_INTEGRATION_E2E_VERIFICATION.md) | 6E 최종 통합·E2E 검증 | 6A~6D 완료 후 |
-| [PHASE_7_EMAIL.md](PHASE_7_EMAIL.md) | 7 이메일 | 4~6과 |
-| [PHASE_8_BILLING.md](PHASE_8_BILLING.md) | 8 결제 | 결제사 결정 후 |
-| [PHASE_9_ADMIN_OPERATIONS.md](PHASE_9_ADMIN_OPERATIONS.md) | 9 관리자·운영 | 4~8과 |
-| [PHASE_10_PRODUCTION_RELEASE.md](PHASE_10_PRODUCTION_RELEASE.md) | 10 운영·릴리스 | 결정 후 |
+| [PHASE_1_WORKER_FOUNDATION.md](PHASE_1_WORKER_FOUNDATION.md) | 1 Worker 기반·인증 계약 | 완료 |
+| [PHASE_2A_DESKTOP_CLOUD_FOUNDATION.md](PHASE_2A_DESKTOP_CLOUD_FOUNDATION.md) | 2A 데스크톱 클라우드 기반 | 완료 |
+| [PHASE_2B_WEB_ACCOUNT.md](PHASE_2B_WEB_ACCOUNT.md) | 2B 웹 계정 페이지 | 완료 |
+| [PHASE_3_DB_ACCESS_ACCOUNT_API.md](PHASE_3_DB_ACCESS_ACCOUNT_API.md) | 3 DB 접근·계정 API | 완료 |
+| [PHASE_4A_STORAGE.md](PHASE_4A_STORAGE.md) | 4A 저장소 | 완료 |
+| [PHASE_4B_ORGANIZATIONS.md](PHASE_4B_ORGANIZATIONS.md) | 4B 교육기관 | 동기화 엔진 완료 · 기관 UI 출시 이후(`#101`) |
+| [PHASE_4C_WORKSPACE_SYNC.md](PHASE_4C_WORKSPACE_SYNC.md) | 4C 초안 동기화 | 완료 |
+| [PHASE_5_PUBLICATION_ENROLLMENT.md](PHASE_5_PUBLICATION_ENROLLMENT.md) | 5 게시·참여 (5A~5D) | 완료 |
+| [PHASE_6_LEARNING_SUBMISSION.md](PHASE_6_LEARNING_SUBMISSION.md) | 6 학습·제출·재채점 (6A~6E) | 완료 (dev E2E 18/18) |
+
+## 2. 무료 온라인 출시 로드맵 (Phase 7A ~ 10)
+
+| 파일 | Phase | 병렬 가능 | 상태 |
+|---|---|---|---|
+| [PHASE_7A_ESSENTIAL_EMAIL.md](PHASE_7A_ESSENTIAL_EMAIL.md) | 7A 필수 이메일 발송 (구독 메일 제외) | 7B·8A·8B·8C·9B와 | 대기 |
+| [PHASE_7B_ACCOUNT_PRIVACY.md](PHASE_7B_ACCOUNT_PRIVACY.md) | 7B 계정 관리·개인정보·탈퇴 요청 | 7A·8A·8B·8C·9B와 | 대기 |
+| [PHASE_8A_FREE_LAUNCH_POLICY.md](PHASE_8A_FREE_LAUNCH_POLICY.md) | 8A 무료 공개 정책·사용량 제한·구독 UI 숨김 | 7A·7B·8B·8C·9B와 | 대기 |
+| [PHASE_8B_PHASE6_FOLLOWUP_STABILIZATION.md](PHASE_8B_PHASE6_FOLLOWUP_STABILIZATION.md) | 8B Phase 6 후속·충돌 해결·공지 UI·안정화 | 7A·7B·8A·8C·9B와 | 대기 |
+| [PHASE_8C_ADMIN_OPERATIONS_MINIMAL.md](PHASE_8C_ADMIN_OPERATIONS_MINIMAL.md) | 8C 최소 관리자·운영 모니터링·고객 문의 | 7A·7B·8A·8B·9B와 | 대기 |
+| [PHASE_9A_QA_GUI_E2E_REGRESSION.md](PHASE_9A_QA_GUI_E2E_REGRESSION.md) | 9A Windows GUI E2E·오프라인 회귀·네트워크 검증 | 9B와 | 대기 |
+| [PHASE_9B_SITE_DOCS_LEGAL_SUPPORT.md](PHASE_9B_SITE_DOCS_LEGAL_SUPPORT.md) | 9B 홈페이지·사용자 가이드·FAQ·법률 문서 | 7A~9A와 | 대기 |
+| [PHASE_9C_RELEASE_PACKAGING_ENDPOINTS.md](PHASE_9C_RELEASE_PACKAGING_ENDPOINTS.md) | 9C Windows 설치본·기본 엔드포인트·업데이트 준비 | – | 대기 |
+| [PHASE_10_PRODUCTION_RELEASE.md](PHASE_10_PRODUCTION_RELEASE.md) | 10 운영 환경 구축 및 무료 온라인 실제 배포 | – | 결정·설정 대기 |
+
+## 3. 상위 개요 및 보류 문서
+
+| 파일 | 역할 | 비고 |
+|---|---|---|
+| [PHASE_7_EMAIL.md](PHASE_7_EMAIL.md) | Phase 7 상위 개요 | 실행은 7A·7B 프롬프트 사용 |
+| [PHASE_9_ADMIN_OPERATIONS.md](PHASE_9_ADMIN_OPERATIONS.md) | 관리자 풀 스펙 개요 | 출시 전 8C만 구현, 나머지는 출시 이후 |
+| [PHASE_8_BILLING.md](PHASE_8_BILLING.md) | **구독제 및 결제 시스템 [보류]** | 추후 버전 재개 (`#106`, [BILLING_DEFERMENT.md](../../backend/BILLING_DEFERMENT.md)) |
 
 병렬 세션이 같은 체크아웃을 쓰지 않도록 Phase마다 별도 worktree를 쓴다([../../AGENT_COLLABORATION.md](../../AGENT_COLLABORATION.md)).

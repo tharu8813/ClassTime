@@ -146,6 +146,8 @@ DB 가드 예외 → 오류 코드 매핑은 `workers/api/src/errors.ts`에 표�
 | GET `/v1/me/privacy-requests` | 내 개인정보 요청 상태 | user | S `privacy_requests` | → 목록 | – | W | 9 | – |
 
 ### 2.3 구독·라이선스
+> **[보류 — 추후 버전]**: 무료 온라인 우선 출시 전략([FREE_LAUNCH_POLICY.md](FREE_LAUNCH_POLICY.md), [BILLING_DEFERMENT.md](BILLING_DEFERMENT.md))에 따라 아래 결제·구독 변경 경로(`/v1/billing/checkout`, `:cancel`, `/invoices`, `/webhooks/payments/*`)는 **추후 버전으로 보류**되었다. 무료 공개 기간(`free_launch_mode = true`) 동안 `GET /v1/me/entitlements`는 무료 공개 권한과 `serviceMode: 'free_open_launch'`를 반환하며, `POST /v1/billing/trial:claim`은 1회성 체험권 소진을 막기 위해 비활성화된다.
+
 | 메서드·경로 | 목적 | 역할 | DB | 응답 | 주요 오류 | 클라이언트 | P | 선행 |
 |---|---|---|---|---|---|---|---|---|
 | GET `/v1/catalog/plans` | 요금제·한도 | public | P `plans`, `plan_features`, `plan_addons` | `PlanList` | – | E, W | 3 | 1 |

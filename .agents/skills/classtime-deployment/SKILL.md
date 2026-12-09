@@ -21,7 +21,7 @@ metadata:
 
 상태 표기: **[구현]** 데스크톱에서 동작 · **[DB만]** Supabase에 구축됨, 프로그램 연동 없음 · **[미구현]**
 
-- **설계 확정(STEP 10):** dev/prod 분리, 무료 한도(2026-12-08 조사), 장애 대응·백업 계획: [docs/backend/COST_AND_OPERATIONS.md](../../../docs/backend/COST_AND_OPERATIONS.md). 운영 환경 구축은 로드맵 Phase 10(사용자 결정 후).
+- **설계 확정(STEP 10) 및 2026-12-09 무료 온라인 출시 기준:** dev/prod 분리, 무료 한도(2026-12-08 조사), 장애 대응·백업 계획: [docs/backend/COST_AND_OPERATIONS.md](../../../docs/backend/COST_AND_OPERATIONS.md). 2026-12-09 전략 개편으로 Phase 10(운영 환경 구축·실제 배포)에서 **결제 대행사(PG) 결정은 더 이상 선행 조건이 아니며**, `free_launch_mode = true` 및 무료 공개 한도·Resend/SMTP·`DEFAULT_ENDPOINTS`·법률 문서가 출시 차단 기준이다([docs/backend/RELEASE_READINESS_TRACKING.md](../../../docs/backend/RELEASE_READINESS_TRACKING.md)).
 | 대상 | 개발 | 운영 |
 |---|---|---|
 | Worker | **[미구현]** `classtime-api-dev` (빈 템플릿, `workers.dev` 켜짐) | **없음** |

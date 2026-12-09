@@ -1,30 +1,39 @@
-# Phase 10 — 운영 환경·릴리스
+# Phase 10 — 무료 온라인 운영 환경 구축 및 실제 배포
 
-당신은 **Phase 10** 담당이다. 사용자가 운영 결정(Supabase 요금제·백업, 도메인, 법률 문서)을 내린 뒤에만 시작한다.
+당신은 **Phase 10** 담당이다. 사용자가 운영 결정(Supabase 요금제·백업, 서비스 도메인, Resend 도메인·Custom SMTP, 법률 문서)을 내리고 Phase 7A~9C가 완료된 뒤에만 시작한다. **결제 대행사(PG) 결정은 더 이상 Phase 10의 선행 조건이 아니다.**
 
 ## 먼저 읽을 것
-`docs/backend/COST_AND_OPERATIONS.md`(전체), Skills `classtime-deployment`, `classtime-security`, 공식 `wrangler`.
+- `docs/backend/COST_AND_OPERATIONS.md` (전체)
+- `docs/backend/FREE_LAUNCH_POLICY.md`, `docs/backend/RELEASE_READINESS_TRACKING.md` (전체)
+- Skills: `classtime-deployment`, `classtime-security`, 공식 `wrangler`
 
 ## 담당 범위
-`workers/api/wrangler.jsonc`의 env 분리, 배포 워크플로(수동 승인 게이트), `docs/backend/`·Skills 운영 절차, 데스크톱 릴리스 설정의 API 주소.
+- `workers/api/wrangler.jsonc`의 `env.dev` / `env.production` 환경 분리
+- `.github/workflows/` 배포 워크플로(수동 승인 게이트) 및 DB 백업 워크플로(필요 시)
+- `electron/cloud/config.cjs`의 `DEFAULT_ENDPOINTS` 운영 URL 반영(Phase 9C 구조 활용)
+- `docs/backend/`·Skills 운영 절차 및 배포 점검표
 
 ## 세부 과제
-1. prod 리소스 생성 **요청서**(Worker·R2·Supabase·secret 목록) — 생성은 사용자가 승인한 뒤 별도 작업.
-2. 원격 마이그레이션 적용 절차서(dev → prod 순서, 사전 백업, 롤백 = 보정 마이그레이션).
-3. 배포 전 점검표(바인딩 일치, `redact_query_string`, 로그 개인정보, 비용 한도).
-4. DB 백업·복구 훈련 절차.
+1. **prod 리소스 생성 요청서 및 환경 분리**:
+   - prod Supabase 프로젝트, Worker(`classtime-api`), R2(`classtime-prod`), Pages(`classtime-account-prod`), Secret 목록(`SUPABASE_SECRET_KEY`, `JOIN_CODE_HMAC_SECRET`, `RESEND_API_KEY`, `RESEND_WEBHOOK_SECRET`) 정리. (실제 생성·등록은 사용자 승인 후 실행)
+2. **원격 마이그레이션 적용 및 플래그 확인**:
+   - dev → prod 순서로 마이그레이션 적용 절차서 작성, prod에서 `free_launch_mode = true`, `payment_checkout = false`, `email_dispatch = true` 확인.
+3. **Resend·Auth·도메인 연결 최종 확인 (REL-01, REL-02)**:
+   - 사용자 DNS/Resend/Custom SMTP 설정 완료 후 실제 외부 메일함(가입 인증·재설정·보안 알림) 수신 검증.
+4. **백업·모니터링·복구 훈련 (REL-06)**:
+   - Supabase Pro 자동 백업 또는 GitHub Actions 암호화 덤프 확인, 빈 스택 복구 훈련 1회, `/v1/health` 외부 생존 감시 확인.
+5. **Windows 설치본 릴리스 (`DEFAULT_ENDPOINTS` 활성화, REL-03)**:
+   - 운영 URL을 `DEFAULT_ENDPOINTS`에 반영해 Windows Student/Editor 설치본 빌드, `verify-package-security.cjs` 통과, GitHub Releases 배포 준비.
+
+## 테스트·완료 조건
+- 배포 전 점검표 전 항목(바인딩 일치, `redact_query_string`, 로그 개인정보 배제, 무료 한도 경보, `free_launch_mode` 검증) 완료.
+- `npm test`, `npm test --prefix workers/api`, `npm run build:ui`, `node scripts/verify-package-security.cjs`, `npm.cmd run agent:check` 통과.
 
 ## 하지 말 것
-승인 없는 리소스 생성·배포·secret 등록·DNS 변경.
+- 사용자 승인 없는 리소스 생성·배포·secret 등록·DNS 변경·원격 DB 쓰기 금지.
+- 결제·구독 기능 활성화(`payment_checkout = true`) 금지.
 
-## 공통 규칙 (모든 Phase 공통 — 그대로 지킬 것)
-- 저장소: ClassTime. 먼저 `AGENTS.md`를 읽고 그 규칙이 이 프롬프트보다 우선한다. 설계 기준은 `docs/backend/BACKEND_ARCHITECTURE.md`, ADR(`docs/backend/adr/`), 로드맵 `docs/roadmaps/CLASSTIME_2_DEVELOPMENT.md`.
-- 최신 `origin/main`에서 새 worktree·브랜치를 만든다. `main`에 직접 커밋·병합하지 않는다. 커밋·푸시·PR은 사용자가 요청했을 때만.
-- **담당 범위 밖의 기능을 만들지 않는다.** 다른 Phase의 API·화면·마이그레이션이 필요하면 직접 만들지 말고 가짜(Mock)로 대신한 뒤 보고서에 "필요한 선행 작업"으로 적는다. 이미 있는 헬퍼·모듈을 찾은 뒤에 새로 만든다.
-- 공유 파일은 로드맵 2.1 표의 규칙만 따른다(소유 Phase가 아니면 항목 추가만).
-- API 계약은 `docs/backend/openapi.yaml`이 기준이다. 계약을 바꿔야 하면 같은 PR에서 YAML·`docs/backend/API_CONTRACT.md`를 고치고 이유를 적는다. 구현한 경로만 `x-status: implemented`.
-- 금지(원격): 원격 Supabase 쓰기·마이그레이션 적용, secret 생성·등록, Worker 배포, R2 객체 쓰기·삭제·설정 변경, Resend 발송·도메인·API 키, DNS, 결제 서비스 가입, Codex 실행. 필요하면 멈추고 요청 내용을 정리해 보고한다.
-- 금지(로컬): 오프라인 기능 제거·변경, 렌더러 네트워크 허용·CSP 완화, IPC 역할 경계 완화, `core/` 이동·대규모 리팩터링, 비밀값 출력·커밋, 학생 개인정보를 로그·테스트 픽스처에 실명으로.
-- Supabase 사실은 MCP 읽기 전용 SELECT로 재확인한 것만 쓴다(`classtime-database` Skill). 원격 dev DB를 테스트 대상으로 쓰지 않는다.
-- 검증: 변경 범위 테스트 + `npm test`(데스크톱을 건드렸으면) + `npm test --prefix workers/api`(Worker를 건드렸으면) + `npm.cmd run agent:check` + `npm.cmd run agent:sync`. 실행 못 한 검증은 이유와 함께 보고.
-- 완료 보고: `AGENTS.md` 10장 형식(한국어).
+## 공통 규칙 (모든 Phase 공통)
+- `AGENTS.md`가 최우선 기준이다. 최신 `origin/main`에서 새 worktree·브랜치를 만든다(`main` 직접 커밋 금지).
+- 담당 디렉터리 밖을 고치지 않는다.
+- 완료 보고는 `AGENTS.md` 10장 형식(한국어).
