@@ -22,6 +22,8 @@
   <p><a href="https://tharu8813.github.io/ClassTime/">홈페이지</a> · <a href="https://tharu8813.github.io/ClassTime/student/">학생 안내</a> · <a href="https://tharu8813.github.io/ClassTime/teacher/">교사 안내</a> · <a href="https://tharu8813.github.io/ClassTime/clio/">Clio AI</a></p>
 </div>
 
+> **ClassTime 2.0 개발 안내:** 단일 교사 기반 비공개 무료 교육 프로그램으로 안정화 중입니다. 기존 오프라인 기능은 유지합니다. 온라인 강의 및 계정 동기화는 개발·검증 단계이며 일반 공개 서비스나 유료 구독을 제공한다는 의미가 아닙니다. [운영 정책](docs/backend/PRIVATE_CLASSROOM_POLICY.md) · [개발 현황](docs/roadmaps/CURRENT_DEVELOPMENT_STATUS.md)
+
 ---
 
 ## 내 역할에 맞는 앱

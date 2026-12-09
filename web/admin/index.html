@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://*.workers.dev; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <title>ClassTime 운영자 콘솔</title>
+  <link rel="stylesheet" href="./assets/admin.css">
+  <script src="./assets/config.js"></script>
+  <script type="module" src="./assets/admin.mjs"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">본문 바로가기</a>
+  <header class="ops-header">
+    <div class="ops-header-inner">
+      <strong>ClassTime 운영자 콘솔 <small>Minimal Ops</small></strong>
+      <span class="ops-badge">서비스 운영자(admin) 전용 · 학생 코드 열람 불가</span>
+    </div>
+  </header>
+
+  <main id="main" class="ops-main">
+    <section class="ops-card ops-auth-bar" aria-labelledby="auth-title">
+      <h1 id="auth-title">운영자 세션 연결</h1>
+      <p class="ops-muted">토큰은 브라우저 메모리에만 보관되며 저장소(localStorage/cookie)에 남지 않습니다.</p>
+      <div class="ops-row">
+        <div class="ops-field ops-grow">
+          <label for="admin-token">운영자 액세스 토큰 (Bearer)</label>
+          <input id="admin-token" type="password" autocomplete="off" placeholder="eyJ...">
+        </div>
+        <button type="button" class="ops-btn primary" id="btn-connect">연결 및 새로 고침</button>
+      </div>
+      <p id="ops-status-msg" class="ops-status" role="status" aria-live="polite"></p>
+    </section>
+
+    <nav class="ops-tabs" aria-label="운영 섹션">
+      <button type="button" class="ops-tab active" data-tab="overview">개요·모니터링</button>
+      <button type="button" class="ops-tab" data-tab="incidents">장애·공지·플래그</button>
+      <button type="button" class="ops-tab" data-tab="support">고객 문의</button>
+      <button type="button" class="ops-tab" data-tab="users">사용자·탈퇴 요청</button>
+      <button type="button" class="ops-tab" data-tab="logs">오류·감사 로그</button>
+    </nav>
+
+    <section class="ops-panel" data-panel="overview" aria-labelledby="tab-overview-title">
+      <div class="ops-row ops-between">
+        <h2 id="tab-overview-title">서비스 개요 및 무료 한도 모니터링</h2>
+        <button type="button" class="ops-btn" id="btn-collect-usage">사용량 수집 실행</button>
+      </div>
+      <div class="ops-grid" id="overview-metrics"></div>
+      <h3>비정상 요청 및 한도 경보</h3>
+      <div id="overview-alerts" class="ops-stack"></div>
+      <h3>무료 플랜 예산 상태 (80% 경고)</h3>
+      <div id="overview-budgets" class="ops-stack"></div>
+    </section>
+
+    <section class="ops-panel" data-panel="incidents" hidden aria-labelledby="tab-incidents-title">
+      <h2 id="tab-incidents-title">기능 플래그 · 구성 요소 · 장애 · 공지</h2>
+      <h3>기능 플래그 (결제 플래그 잠금)</h3>
+      <div id="flags-list" class="ops-stack"></div>
+
+      <h3>구성 요소 상태</h3>
+      <div id="components-admin-list" class="ops-grid"></div>
+
+      <h3>새 장애 등록</h3>
+      <form id="incident-form" class="ops-stack ops-card-sub">
+        <div class="ops-row">
+          <div class="ops-field">
+            <label for="inc-component">구성 요소</label>
+            <select id="inc-component">
+              <option value="api">api</option>
+              <option value="auth">auth</option>
+              <option value="database">database</option>
+              <option value="storage">storage</option>
+              <option value="email">email</option>
+            </select>
+          </div>
+          <div class="ops-field">
+            <label for="inc-severity">심각도</label>
+            <select id="inc-severity">
+              <option value="minor">minor</option>
+              <option value="major">major</option>
+              <option value="critical">critical</option>
+            </select>
+          </div>
+        </div>
+        <div class="ops-field">
+          <label for="inc-title">장애 제목</label>
+          <input id="inc-title" type="text" maxlength="200" required>
+        </div>
+        <div class="ops-field">
+          <label for="inc-message">초기 안내 문구 (선택)</label>
+          <textarea id="inc-message" rows="2" maxlength="10000"></textarea>
+        </div>
+        <button type="submit" class="ops-btn primary">장애 등록</button>
+      </form>
+      <div id="incidents-admin-list" class="ops-stack"></div>
+
+      <h3>서비스 공지 등록</h3>
+      <form id="announcement-form" class="ops-stack ops-card-sub">
+        <div class="ops-row">
+          <div class="ops-field">
+            <label for="ann-kind">유형</label>
+            <select id="ann-kind">
+              <option value="maintenance">maintenance</option>
+              <option value="general">general</option>
+              <option value="release">release</option>
+              <option value="security">security</option>
+            </select>
+          </div>
+          <div class="ops-field">
+            <label for="ann-audience">대상</label>
+            <select id="ann-audience">
+              <option value="all">all</option>
+              <option value="teacher">teacher</option>
+              <option value="student">student</option>
+            </select>
+          </div>
+        </div>
+        <div class="ops-field">
+          <label for="ann-title">공지 제목</label>
+          <input id="ann-title" type="text" maxlength="200" required>
+        </div>
+        <div class="ops-field">
+          <label for="ann-body">공지 내용</label>
+          <textarea id="ann-body" rows="3" maxlength="30000" required></textarea>
+        </div>
+        <button type="submit" class="ops-btn primary">공지 게시</button>
+      </form>
+      <div id="announcements-admin-list" class="ops-stack"></div>
+    </section>
+
+    <section class="ops-panel" data-panel="support" hidden aria-labelledby="tab-support-title">
+      <h2 id="tab-support-title">고객 문의 처리</h2>
+      <div id="support-admin-list" class="ops-stack"></div>
+      <div id="support-admin-detail" class="ops-card-sub ops-stack" hidden>
+        <h3 id="admin-ticket-subject"></h3>
+        <div class="ops-row">
+          <button type="button" class="ops-btn" id="btn-ticket-progress">처리 중</button>
+          <button type="button" class="ops-btn" id="btn-ticket-resolve">해결됨</button>
+          <button type="button" class="ops-btn" id="btn-ticket-close">종료</button>
+        </div>
+        <div id="admin-ticket-messages" class="ops-stack"></div>
+        <form id="admin-reply-form" class="ops-stack">
+          <div class="ops-field">
+            <label for="admin-reply-vis">공개 범위</label>
+            <select id="admin-reply-vis">
+              <option value="customer">customer (사용자 공개)</option>
+              <option value="internal">internal (운영 내부 메모)</option>
+            </select>
+          </div>
+          <div class="ops-field">
+            <label for="admin-reply-body">답변 내용</label>
+            <textarea id="admin-reply-body" rows="3" maxlength="20000" required></textarea>
+          </div>
+          <button type="submit" class="ops-btn primary">답변 등록</button>
+        </form>
+      </div>
+    </section>
+
+    <section class="ops-panel" data-panel="users" hidden aria-labelledby="tab-users-title">
+      <h2 id="tab-users-title">사용자 계정 제한 및 탈퇴/개인정보 요청</h2>
+      <form id="user-search-form" class="ops-row">
+        <div class="ops-field ops-grow">
+          <label for="user-search-q">사용자 검색 (표시 이름 또는 UUID)</label>
+          <input id="user-search-q" type="text" maxlength="100" placeholder="표시 이름 또는 UUID">
+        </div>
+        <button type="submit" class="ops-btn">검색</button>
+      </form>
+      <div id="users-admin-list" class="ops-stack"></div>
+
+      <h3>개인정보·회원 탈퇴 요청</h3>
+      <div id="privacy-requests-list" class="ops-stack"></div>
+    </section>
+
+    <section class="ops-panel" data-panel="logs" hidden aria-labelledby="tab-logs-title">
+      <h2 id="tab-logs-title">오류 로그 및 감사 로그</h2>
+      <h3>최근 오류·장애 로그 (마스킹됨)</h3>
+      <div id="errors-admin-list" class="ops-stack"></div>
+      <h3>운영 감사 로그 (audit_logs)</h3>
+      <div id="audit-admin-list" class="ops-stack"></div>
+    </section>
+  </main>
+</body>
+</html>

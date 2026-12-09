@@ -16,11 +16,12 @@ Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot, Grok 등 모든 코딩 �
 
 ## 1. 프로젝트
 
-- ClassTime은 학생과 교사가 수업 파일을 주고받으며 코딩(Java·Python·C#·C·C++)을 연습·채점하는 **오프라인 Electron 데스크톱 앱**입니다. MIT 라이선스, Windows 11 x64 배포.
+- ClassTime은 코딩(Java·Python·C#·C·C++)을 연습·채점하는 Electron 데스크톱 앱입니다. 오프라인 파일 학습과 온라인 학습 기반을 유지하며, 2.0은 단일 교사 기반 비공개 교육 운영을 목표로 안정화 중입니다. MIT 라이선스, Windows 11 x64 배포.
 - 프로그램은 두 개이며 **같은 코드베이스와 공통 엔진**을 씁니다.
   - **ClassTime Student** (`--student`, `src/student.*`): `.classtime` 수업 파일을 열고 실행·정답 확인·제출 파일(`.classresult`) 생성.
   - **ClassTime Editor** (교사, `--teacher`, `src/teacher*.*`): `.classworkspace`(SQLite)에서 문제 작성, 학생용 파일 배포, 제출 재채점·성적표.
-- 클라우드 백엔드(Supabase·Cloudflare Workers·R2·Resend)는 **구축 단계**입니다. DB 스키마만 있고 앱 연동은 없습니다. 백엔드 설계는 STEP 10에서 확정되었고(`docs/backend/BACKEND_ARCHITECTURE.md`, 모든 API는 `planned`), 개발은 `docs/roadmaps/CLASSTIME_2_DEVELOPMENT.md`의 Phase 순서로 합니다. 무엇이 구현/DB만/미구현인지는 `classtime-architecture` Skill이 기준입니다. DB에 표가 있다고 기능이 있다고 가정하지 않습니다.
+- 클라우드 백엔드(Supabase·Cloudflare Workers·R2·Resend)는 Phase 1~6E 개발 환경 검증 기록이 있으며, 이후 이메일·계정·안정화 구현이 main에 병합되었습니다. 최신 원격 배포/실동작과 설치본 검증은 별도입니다. 현재 운영 방향은 [비공개 운영 정책](docs/backend/PRIVATE_CLASSROOM_POLICY.md), 최신 상태는 [개발 현황](docs/roadmaps/CURRENT_DEVELOPMENT_STATUS.md) 및 [인수인계](docs/roadmaps/DEVELOPMENT_HANDOFF.md)를 따릅니다.
+- 2026-12-10부터 공개 출시·구독·결제·기관/다중 교사 개발은 장기 보류합니다. 교사 인증은 유지하되 단일 승인 계정 정책을 목표로 합니다. 기존 코드를 보존하고 #95의 남은 작업을 순차 처리합니다. 로컬 에이전트의 진행 중 작업과 보존 브랜치를 건드리지 않습니다.
 
 ### 공통 엔진 규칙
 

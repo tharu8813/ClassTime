@@ -1,4 +1,4 @@
-import type { DbContext } from './context.ts';
+import type { DbContext, SystemDbContext } from './context.ts';
 import { privilegedDb } from './privileged.ts';
 import { inList } from './upstream.ts';
 
@@ -83,6 +83,57 @@ export async function loadMyEntitlementRows(ctx: DbContext): Promise<Entitlement
     scope: 'eq.organization',
   });
   return [...personal, ...organizationRows];
+}
+
+export interface FreeLaunchPolicyRow {
+  code: string;
+  active: boolean;
+  launch_notice: string;
+  max_workspaces: number | string | null;
+  max_published_workspaces: number | string | null;
+  max_students_per_workspace: number | string | null;
+  storage_bytes: number | string;
+  max_workspace_storage_bytes: number | string | null;
+  max_file_bytes: number | string | null;
+  workspace_history_days: number | string;
+  student_history_days: number | string;
+  trash_retention_days: number | string;
+  backup_retention_days: number | string;
+  submission_retention_days: number | string | null;
+}
+
+export interface FreeLaunchPolicyData {
+  policy: FreeLaunchPolicyRow | null;
+  features: string[];
+}
+
+const LAUNCH_POLICY_COLUMNS = [
+  'code', 'active', 'launch_notice', 'max_workspaces', 'max_published_workspaces', 'max_students_per_workspace',
+  'storage_bytes', 'max_workspace_storage_bytes', 'max_file_bytes', 'workspace_history_days',
+  'student_history_days', 'trash_retention_days', 'backup_retention_days', 'submission_retention_days',
+].join(',');
+
+export async function loadFreeLaunchPolicy(ctx: SystemDbContext): Promise<FreeLaunchPolicyData> {
+  const db = privilegedDb(ctx);
+  const [policies, features] = await Promise.all([
+    db.select<FreeLaunchPolicyRow>('service_launch_policies', {
+      select: LAUNCH_POLICY_COLUMNS,
+      code: 'eq.free_open_launch',
+      active: 'is.true',
+      limit: '1',
+    }),
+    db.select<{ feature_code: string }>('service_launch_policy_features', {
+      select: 'feature_code',
+      policy_code: 'eq.free_open_launch',
+      enabled: 'is.true',
+      order: 'feature_code.asc',
+      limit: '500',
+    }),
+  ]);
+  return {
+    policy: policies[0] ?? null,
+    features: features.map((row) => row.feature_code),
+  };
 }
 
 const unique = (values: string[]) => [...new Set(values)].slice(0, MAX_ORG_ACCOUNTS);

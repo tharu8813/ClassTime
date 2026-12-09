@@ -71,3 +71,16 @@ test('미리보기 서버: 127.0.0.1 전용, 보안 헤더, Mock 설정, 내부 
     server.close();
   }
 });
+
+
+test('문의 페이지: 계정 CSP와 정식 API 설정 사용, 연결 실패는 미확인', async () => {
+  const file = path.join(ROOT, 'support/index.html');
+  assert.deepEqual(checkHtml(file, readFileSync(file, 'utf8')), []);
+  const { apiBaseUrl, unavailableServiceStatus } = await import('../support/support.mjs');
+  const live = { mode: 'live', supabaseUrl: 'https://supabase.example', supabasePublishableKey: 'sb_' + 'publishable_test_only', apiUrl: 'https://api-dev.class-time.app/' };
+  assert.equal(apiBaseUrl(live), 'https://api-dev.class-time.app');
+  assert.equal(apiBaseUrl({ ...live, mode: 'mock' }), '');
+  assert.equal(apiBaseUrl({ ...live, apiUrl: '', apiBaseUrl: 'https://unused.example' }), '');
+  assert.equal(apiBaseUrl({ ...live, apiUrl: 'http://unsafe.example' }), '');
+  assert.deepEqual(unavailableServiceStatus(), { overallStatus: 'unknown', components: [], incidents: [], announcements: [] });
+});
