@@ -39,3 +39,7 @@
 ## 승인 강제 SQL 검토본 (2026-12-10)
 
 `supabase/review/private_classroom_approval.sql`은 CLI 생성 전 검토용이며 migration ledger에 포함되지 않는다. 최신 8A/5D 함수의 기존 권한, 한도 및 상태 가드를 유지하면서 승인-only 전환, 기본값/제약, 신규 및 재참여 pending을 제안한다. `cloud-database-replay.yml`은 기존 replay와 회귀를 실행한 뒤 별도 트랜잭션에서 legacy fixture → 검토본 → 회귀 → ROLLBACK 순서로 실행한다. CI 성공만으로 실제 배포하지 않는다. 단일 DB 운영자 지정, 혼합 storage/공지 권한은 별도 미완료. CLI에서 정식 migration 생성 및 테스트, 승인된 점검 시간에 실제 적용이 필요하다.
+
+## 단일 운영자 SQL 검토본
+
+`supabase/review/private_classroom_owner.sql`은 운영자 미설정 시 닫히는 private 단일 행 설정, 기존 staff helper 7개(워크스페이스 읽기·편집·채점·소유·수강 조회·관리자·저장소 staff scope) 및 생성/목록 RPC에 기존 권한 AND 운영자 조건을 제안한다. 설정은 DB 관리자만 변경하고 service_role은 읽기만 가능하게 한다. 기존 역할·공유·워크스페이스를 삭제하지 않으며 학생 storage fallback은 그대로 유지한다. 승인 후보와 함께 별도 일회용 DB transaction에서 기존 공유/교사/관리자 차단, 미설정/단일 행, 학생 manifest 접근 및 pending 차단을 검증한다. 전체 DB 권한 전환 완료는 아니다: 공지 조회/다른 staff RPC 및 Worker의 직접 service_role 접근, 기관·관리 기능 전체 조사, 설정 일치 확인과 실제 배포 절차가 추가로 필요하다. 실제 owner UUID를 커밋하지 않으며 CLI 생성 정식 migration은 후속 작업이다.

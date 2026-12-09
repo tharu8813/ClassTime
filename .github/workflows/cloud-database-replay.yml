@@ -53,6 +53,22 @@ jobs:
             printf 'ROLLBACK;\n'
           } | docker exec -i "${db[0]}" psql -U postgres -d postgres -v ON_ERROR_STOP=1
           docker exec -i "${db[0]}" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "do \$\$ begin if exists(select 1 from auth.users) or exists(select 1 from public.workspaces) then raise exception 'Review fixtures persisted'; end if; end \$\$;"
+      - name: Test private classroom owner candidate (rollback only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t db < <(docker ps --filter name=supabase_db_ --format '{{.Names}}')
+          test "${#db[@]}" -eq 1
+          {
+            printf 'BEGIN;\n'
+            cat supabase/review/private_classroom_approval_before.sql
+            cat supabase/review/private_classroom_owner_before.sql
+            cat supabase/review/private_classroom_approval.sql
+            cat supabase/review/private_classroom_owner.sql
+            cat supabase/review/private_classroom_owner_after.sql
+            printf 'ROLLBACK;\n'
+          } | docker exec -i "${db[0]}" psql -U postgres -d postgres -v ON_ERROR_STOP=1
+          docker exec -i "${db[0]}" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "do \$\$ begin if to_regclass('private.classroom_owner') is not null or exists(select 1 from auth.users) or exists(select 1 from public.workspaces) then raise exception 'Owner review fixtures persisted'; end if; end \$\$;"
       - name: Stop disposable stack
         if: always()
         run: npm exec --yes --package=supabase@2.79.0 -- supabase stop --no-backup
