@@ -23,11 +23,12 @@ metadata:
 상태 표기: **[구현]** 데스크톱에서 동작 · **[DB만]** Supabase에 구축됨, 프로그램 연동 없음 · **[미구현]**
 
 - **설계 확정(STEP 10):** 신뢰 경계 표, API별 최소 DB 권한 등급(U/S/R/A), 권한 상승 방지 점검표, 미성년자 보호·법률 미확정 항목: [docs/backend/BACKEND_ARCHITECTURE.md](../../../docs/backend/BACKEND_ARCHITECTURE.md) 3장, [DATABASE_ACCESS.md](../../../docs/backend/DATABASE_ACCESS.md), [TEST_STRATEGY.md](../../../docs/backend/TEST_STRATEGY.md) 4장.
-- **[구현] 데스크톱:** 학생 파일 암호화·서명, 빌드 고정 역할과 교사 IPC 차단, 설치본 변조 방지, 렌더러 네트워크 차단(온라인 계정 요청은 Main의 별도 세션 `classtime-cloud-api`로만, 토큰은 렌더러에 전달 안 함), `cloud:*` IPC는 Student/Editor 최상위 창만(미리보기·AI 튜터 창 거부, 교사 전용 `cloud:workspace-`·`cloud:publish-`는 교사 경계), 실행 샌드박스, AI 요청 비밀값 제거·학생 AI 제한. 근거: [references/data-classification.md](references/data-classification.md)
+- **[구현] 데스크톱:** 학생 파일 암호화·서명, 빌드 고정 역할과 교사 IPC 차단, 설치본 변조 방지, 렌더러 네트워크 차단(온라인 계정 요청은 Main의 별도 세션 `classtime-cloud-api`로만, 토큰은 렌더러에 전달 안 함), `cloud:*` IPC는 Student/Editor 최상위 창만(미리보기·AI 튜터 창 거부, 교사 전용 `cloud:workspace-`·`cloud:publish-`는 교사 경계), 클라우드 워크스페이스 동기화 엔진(`electron/cloud/sync/`, `cloud:workspace-*` 교사 전용 IPC, 계정별 `sha256(accountId)` 캐시·대기열 격리), 실행 샌드박스, AI 요청 비밀값 제거·학생 AI 제한. 근거: [references/data-classification.md](references/data-classification.md)
 - **[DB만] Supabase:** `public` 표 78개 전부 RLS. 정책 9개(카탈로그 공개 읽기 6, 자기 `public.profiles`·`public.user_roles` 3 — `private.current_session_is_live()`로 끊긴 세션 거부). 그 밖의 표는 클라이언트 0행이고 `service_role`만 쓴다. 감사·성적·제출 같은 기록 표는 UPDATE·DELETE 권한이 없다. 결제 수단·웹훅·초대·입장 코드·쿠폰은 참조·다이제스트만 저장. 상세 `docs/backend/DATABASE_SECURITY.md`.
 - 진단(2026-12-08): 보안 INFO `rls_enabled_no_policy` 70건(서버 전용 설계라 의도됨), 그 외 보안 경고 없음. 관찰: `profiles_update_own` 정책은 있으나 UPDATE 권한이 없음, 뷰 하나에 불필요한 TRUNCATE 권한.
 - **[미구현]:** Worker의 JWT·세션 검증과 권한 검사(DB 가드가 사용자 ID를 다시 검사하지만 ID를 넣는 쪽은 Worker), 서버 secret 키 보관, 개인정보 처리 방침·미성년자 동의 절차(`public.privacy_requests`는 워크플로 기록만), Auth 보안 설정 확인(MCP로 읽을 수 없음).
-- 원격 관찰: Worker `workers.dev` 공개 켜짐, 로그 `redact_query_string: false`. 지금은 빈 템플릿이라 영향이 없지만 API를 만들 때 고려해야 한다.
+- 원격 관찰: Worker `workers.dev` 공개 켜짐, 맞춤 도메인 `api-dev.class-time.app`도 공개(2026-12-09), 로그 `redact_query_string: false`. 인증 없는 데이터 엔드포인트를 두지 않는 원칙을 두 주소 모두에 적용한다.
+- 웹 계정 Origin: 계정 페이지(`https://account-dev.class-time.app`, `https://classtime-account-dev.pages.dev`)는 Supabase Auth만 호출하고 Worker API는 부르지 않는다. Worker는 CORS 헤더를 내보내지 않으며(데스크톱은 Main에서 호출), 브라우저 호출자를 추가할 때만 정확한 Origin 허용 목록을 쓰고 `*`는 쓰지 않는다. 계정 페이지 CSP `connect-src`는 `'self'` + `https://*.supabase.co`다.
 - **[구현·미배포] Worker 쪽 검사(Phase 3, `workers/api/src/db/`):** 모든 DB 호출은 검증된 JWT `sub`(`DbContext.actorId`)로만 범위를 정하고 클라이언트가 보낸 사용자 ID를 받지 않는다. `SUPABASE_SECRET_KEY`는 `db/privileged.ts` 하나만 읽고(원격 미등록 → 503 fail-closed), 프로필 수정은 사용자 토큰(RLS·열 권한·가드)으로 한다. 세션 생존은 `verify_live_session`. 경계는 `test/contract/db-boundary.test.ts`가 검사한다.
 
 ## 관련 시스템

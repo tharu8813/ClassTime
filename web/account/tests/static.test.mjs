@@ -3,11 +3,36 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { once } from 'node:events';
-import { runChecks, checkHtml, checkSource, checkCommittedConfig, ROOT, PAGES } from '../scripts/check.mjs';
+import { runChecks, checkHtml, checkSource, checkCommittedConfig, checkHeaders, ROOT, PAGES, HEADERS_FILE, EXPECTED_HEADER_CSP } from '../scripts/check.mjs';
 import { createPreviewServer, SECURITY_HEADERS } from '../scripts/serve.mjs';
 
 test('정적 검사 전체 통과(접근성 기본·CSP·SRI·비밀값·콘솔·저장소)', () => {
   assert.deepEqual(runChecks(), []);
+});
+
+test('배포용 _headers가 미리보기와 같은 보안 헤더를 정의한다', () => {
+  const text = readFileSync(path.join(ROOT, HEADERS_FILE), 'utf8');
+  assert.deepEqual(checkHeaders(text), []);
+  for (const name of ['Content-Security-Policy', 'Referrer-Policy', 'X-Content-Type-Options', 'X-Frame-Options']) {
+    assert.ok(text.includes(`${name}: ${SECURITY_HEADERS[name]}`), name);
+  }
+  assert.equal(EXPECTED_HEADER_CSP, SECURITY_HEADERS['Content-Security-Policy']);
+  assert.match(text, /\/auth\/confirm[\s\S]*Cache-Control: no-store/);
+});
+
+test('헤더 검사기가 CORS 와일드카드·프레임 허용·캐시 누락을 잡는다', () => {
+  const problems = checkHeaders([
+    '/*',
+    '  Content-Security-Policy: default-src *',
+    '  Access-Control-Allow-Origin: *',
+    '  Referrer-Policy: unsafe-url',
+    '  X-Frame-Options: ALLOWALL',
+    '/auth/confirm',
+    '  Cache-Control: public',
+  ].join('\n')).join('\n');
+  for (const expected of ['Content-Security-Policy', 'CORS 와일드카드', 'Referrer-Policy', 'X-Frame-Options', 'Cache-Control: no-store', 'X-Content-Type-Options']) {
+    assert.ok(problems.includes(expected), expected);
+  }
 });
 
 test('검사기가 실제로 위반을 잡는다', () => {

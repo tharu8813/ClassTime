@@ -24,7 +24,7 @@ metadata:
 - **설계 확정(STEP 10):** dev/prod 분리, 무료 한도(2026-12-08 조사), 장애 대응·백업 계획: [docs/backend/COST_AND_OPERATIONS.md](../../../docs/backend/COST_AND_OPERATIONS.md). 운영 환경 구축은 로드맵 Phase 10(사용자 결정 후).
 | 대상 | 개발 | 운영 |
 |---|---|---|
-| Worker | **[미구현]** `classtime-api-dev` (빈 템플릿, `workers.dev` 켜짐) | **없음** |
+| Worker | **[구현]** `classtime-api-dev` (배포 완료, `workers.dev` 유지 + 맞춤 도메인 `api-dev.class-time.app`) | **없음** |
 | R2 | **[미구현]** `classtime-dev` (비어 있음) | **없음** |
 | Supabase | **[DB만]** 프로젝트 `ubwtikzzocuusknonxwp`: 마이그레이션 34개(마지막 `20261207163617`) 적용, 사용자 0행. dev/prod 구분 미정 | 미확인 |
 | Resend | **[미구현]** 도메인 없음 | **없음** |

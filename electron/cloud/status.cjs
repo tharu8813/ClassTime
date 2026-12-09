@@ -6,7 +6,7 @@ const CONNECTIVITY = Object.freeze(['unknown', 'online', 'offline', 'not_configu
 
 function createCloudStatus({ config, isOnline = () => true, now = Date.now, onChange = () => {} } = {}) {
   let state = config?.authConfigured || config?.apiConfigured ? 'unknown' : 'not_configured';
-  let lastError = null, checkedAt = null, checking = null, compat = null;
+  let lastError = null, checkedAt = null, checking = null, compat = null, queueProvider = null;
   const set = (next, error = null) => {
     if (state === 'not_configured') return;
     const changed = next !== state || error !== lastError;
@@ -17,8 +17,7 @@ function createCloudStatus({ config, isOnline = () => true, now = Date.now, onCh
   function snapshot() {
     return { connectivity: systemOffline() && state !== 'not_configured' ? 'offline' : state, lastError, checkedAt,
       maintenance: compat?.maintenance === true, upgradeRequired: compat?.upgradeRequired === true,
-      // The online sync queue arrives in Phase 4C; until then nothing waits to be sent.
-      queue: { available: false, pending: 0 } };
+      queue: typeof queueProvider === 'function' ? queueProvider() : { available: false, pending: 0 } };
   }
   // GET /v1/client-compat (public, implemented in Phase 1 but not deployed): reachability, maintenance, minimum version.
   function check(api) {
@@ -45,7 +44,8 @@ function createCloudStatus({ config, isOnline = () => true, now = Date.now, onCh
   return {
     snapshot, check, systemOffline,
     reportOnline: () => { if (!['maintenance', 'upgrade_required'].includes(state)) set('online'); },
-    reportOffline: code => set('offline', code || 'network_unavailable')
+    reportOffline: code => set('offline', code || 'network_unavailable'),
+    setQueueProvider: provider => { queueProvider = typeof provider === 'function' ? provider : null; }
   };
 }
 module.exports = { createCloudStatus, CONNECTIVITY };

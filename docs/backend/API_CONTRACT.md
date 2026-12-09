@@ -7,9 +7,10 @@
 ## 1. 공통 규격
 
 ### 1.1 기본 주소와 버전
-- dev: `https://classtime-api-dev.<계정 하위 도메인>.workers.dev` (사용자 지정 도메인은 사용자 결정). 앱은 설정 파일의 기본 주소를 쓰고 환경 변수로만 바꿀 수 있다(설치본은 고정).
+- dev: `https://api-dev.class-time.app` (맞춤 도메인, 2026-12-09 연결). 기존 `https://classtime-api-dev.classtime.workers.dev`도 유지한다. 앱은 설정 파일의 기본 주소를 쓰고 환경 변수로만 바꿀 수 있다(설치본은 고정).
 - 모든 경로는 `/v1/…`. 버전 없는 경로는 404.
 - 응답 헤더 `ClassTime-Api-Version: 1.<minor>`(하위 호환 추가 시 minor 증가).
+- 브라우저 CORS: Worker API는 `Access-Control-Allow-Origin`을 내보내지 않는다. 호출자는 Electron Main이라 Origin이 없고, 웹 계정 페이지는 Supabase Auth만 부른다. 브라우저 호출자가 생기면 정확한 Origin 허용 목록을 추가하며 `*`는 쓰지 않는다.
 
 ### 1.2 경로 명명
 - 리소스는 kebab-case 복수 명사: `/v1/workspaces/{workspaceId}/lessons`. ID는 UUID(문자열).

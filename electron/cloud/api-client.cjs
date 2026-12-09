@@ -63,8 +63,16 @@ function errorFromResponse(status, body, headers, now) {
   const error = body && typeof body === 'object' ? body.error : null;
   const code = typeof error?.code === 'string' && /^[a-z_]{1,64}$/.test(error.code) ? error.code : (STATUS_CODES[status] || (status >= 500 ? 'internal' : 'invalid_request'));
   const requestId = typeof error?.requestId === 'string' ? error.requestId.slice(0, 100) : headers?.get?.('x-request-id') || null;
-  const details = Array.isArray(error?.details) ? error.details.slice(0, 20).filter(item => item && typeof item === 'object')
-    .map(item => ({ field: String(item.field ?? '').slice(0, 100), issue: String(item.issue ?? '').slice(0, 100) })) : null;
+  let details = null;
+  if (Array.isArray(error?.details)) {
+    details = error.details.slice(0, 20).filter(item => item && typeof item === 'object')
+      .map(item => ({ field: String(item.field ?? '').slice(0, 100), issue: String(item.issue ?? '').slice(0, 100) }));
+  } else if (error?.details && typeof error.details === 'object') {
+    const safe = {};
+    if (Number.isSafeInteger(error.details.currentRevision)) safe.currentRevision = error.details.currentRevision;
+    if (typeof error.details.etag === 'string') safe.etag = error.details.etag.slice(0, 200);
+    if (Object.keys(safe).length) details = safe;
+  }
   return new CloudError(code, { status, message: safeServerMessage(error?.message) || undefined, requestId,
     details, retryAfterMs: parseRetryAfter(headers?.get?.('retry-after'), now) });
 }
@@ -84,10 +92,11 @@ function createApiClient({ baseUrl, fetch: fetchImpl, role = 'student', version 
   // One HTTP attempt with the contract's two timeouts: response headers within connectMs
   // (covers DNS, TCP/TLS and the server starting to answer) and the whole exchange within totalMs.
   async function attempt(url, init, { totalMs }) {
+    const external = init.signal;
+    if (external?.aborted) throw Object.assign(new Error('요청을 취소했습니다.'), { name: 'AbortError' });
     const controller = new AbortController();
     const connectTimer = setTimeout(() => controller.abort(), limits.connectMs);
     const totalTimer = setTimeout(() => controller.abort(), totalMs);
-    const external = init.signal;
     const onExternal = () => controller.abort();
     external?.addEventListener?.('abort', onExternal, { once: true });
     try {
@@ -173,9 +182,174 @@ function createApiClient({ baseUrl, fetch: fetchImpl, role = 'student', version 
       throw error;
     }
   }
+  async function readBinaryBody(response, signal, { maxBytes, onProgress }) {
+    const declared = Number(response.headers?.get?.('content-length'));
+    if (Number.isFinite(declared) && declared > maxBytes) throw new CloudError('payload_too_large', { status: response.status });
+    const total = Number.isFinite(declared) && declared >= 0 ? declared : null;
+    if (response.body && typeof response.body.getReader === 'function') {
+      const reader = response.body.getReader();
+      const chunks = [];
+      let loaded = 0;
+      for (;;) {
+        if (signal?.aborted) { try { await reader.cancel(); } catch {} throw Object.assign(new Error('aborted'), { name: 'AbortError' }); }
+        const { done, value } = await reader.read();
+        if (done) break;
+        const chunk = Buffer.from(value);
+        loaded += chunk.length;
+        if (loaded > maxBytes) { try { await reader.cancel(); } catch {} throw new CloudError('payload_too_large', { status: response.status }); }
+        chunks.push(chunk);
+        onProgress?.({ loaded, total });
+      }
+      return Buffer.concat(chunks);
+    }
+    const buf = Buffer.from(await response.arrayBuffer());
+    if (signal?.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+    if (buf.length > maxBytes) throw new CloudError('payload_too_large', { status: response.status });
+    onProgress?.({ loaded: buf.length, total: total ?? buf.length });
+    return buf;
+  }
+
+  async function uploadBinary(path, body, { contentType = 'application/octet-stream', auth: useAuth = true, idempotencyKey, signal, onProgress, retry = true } = {}) {
+    if (!baseUrl) throw new CloudError('not_configured');
+    if (typeof path !== 'string' || !PATH.test(path) || path.includes('..') || path.includes('//')) throw new TypeError('API 경로가 올바르지 않습니다.');
+    if (!Buffer.isBuffer(body) && !(body instanceof Uint8Array)) throw new TypeError('업로드 본문은 Buffer여야 합니다.');
+    if (idempotencyKey !== undefined && !/^[0-9a-f-]{36}$/i.test(String(idempotencyKey))) throw new TypeError('Idempotency-Key는 UUID여야 합니다.');
+    const payload = Buffer.isBuffer(body) ? body : Buffer.from(body);
+    const url = `${baseUrl}${path}`;
+    const requestId = uuid();
+    let retries = 0, refreshed = false;
+    for (;;) {
+      const headers = { Accept: 'application/json', 'Content-Type': contentType, 'Content-Length': String(payload.length), 'X-Request-Id': requestId, 'ClassTime-Client': header };
+      if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
+      let token = null;
+      if (useAuth) {
+        if (!auth) throw new CloudError('unauthorized');
+        token = await auth.getAccessToken();
+        if (!token) throw new CloudError('unauthorized');
+        headers.Authorization = `Bearer ${token}`;
+      }
+      const started = now();
+      onProgress?.({ loaded: 0, total: payload.length });
+      let result;
+      try {
+        result = await attempt(url, { method: 'PUT', headers, body: payload, signal }, { totalMs: limits.uploadMs });
+      } catch (error) {
+        if (!(error instanceof CloudError)) throw error;
+        logger(`PUT ${path.split('?')[0]} ${error.code} ${now() - started}ms req=${requestId}`);
+        if (['network_unavailable', 'network_timeout'].includes(error.code)) status?.reportOffline?.(error.code);
+        if (retry && retries < MAX_RETRIES && ['network_unavailable', 'network_timeout'].includes(error.code)) {
+          await sleep(backoff(retries++)); continue;
+        }
+        error.requestId = error.requestId || requestId;
+        throw error;
+      }
+      const { response, body: data } = result;
+      logger(`PUT ${path.split('?')[0]} ${response.status} ${now() - started}ms req=${requestId}`);
+      status?.reportOnline?.();
+      if (response.ok) {
+        onProgress?.({ loaded: payload.length, total: payload.length });
+        if (data === undefined) throw new CloudError('invalid_response', { status: response.status, requestId });
+        return { status: response.status, requestId: response.headers?.get?.('x-request-id') || requestId,
+          data: data && typeof data === 'object' && 'data' in data ? data.data : data,
+          etag: response.headers?.get?.('etag') || null };
+      }
+      const error = errorFromResponse(response.status, data, response.headers, now);
+      if (response.status === 401 && useAuth && auth && !refreshed && ['token_expired', 'unauthorized'].includes(error.code)) {
+        refreshed = true;
+        const next = await auth.handleUnauthorized(token, error.code);
+        if (next) continue;
+        throw new CloudError('session_expired', { status: 401, requestId: error.requestId });
+      }
+      if (response.status === 401 && useAuth && auth && error.code === 'session_revoked') await auth.handleUnauthorized(token, error.code);
+      if (retry && retries < MAX_RETRIES && RETRY_STATUS.has(response.status)) {
+        const wait = error.retryAfterMs;
+        if (wait !== null && wait > MAX_RETRY_AFTER_MS) throw error;
+        await sleep(wait !== null ? wait : backoff(retries)); retries++; continue;
+      }
+      throw error;
+    }
+  }
+
+  async function downloadBinary(path, { auth: useAuth = true, signal, onProgress, maxBytes = 25_000_000, retry = true } = {}) {
+    if (!baseUrl) throw new CloudError('not_configured');
+    if (typeof path !== 'string' || !PATH.test(path) || path.includes('..') || path.includes('//')) throw new TypeError('API 경로가 올바르지 않습니다.');
+    const url = `${baseUrl}${path}`;
+    const requestId = uuid();
+    let retries = 0, refreshed = false;
+    for (;;) {
+      const headers = { Accept: 'application/octet-stream, application/json', 'X-Request-Id': requestId, 'ClassTime-Client': header };
+      let token = null;
+      if (useAuth) {
+        if (!auth) throw new CloudError('unauthorized');
+        token = await auth.getAccessToken();
+        if (!token) throw new CloudError('unauthorized');
+        headers.Authorization = `Bearer ${token}`;
+      }
+      const started = now();
+      if (signal?.aborted) throw Object.assign(new Error('요청을 취소했습니다.'), { name: 'AbortError' });
+      const controller = new AbortController();
+      const connectTimer = setTimeout(() => controller.abort(), limits.connectMs);
+      const totalTimer = setTimeout(() => controller.abort(), limits.uploadMs);
+      const onExternal = () => controller.abort();
+      signal?.addEventListener?.('abort', onExternal, { once: true });
+      let response;
+      try {
+        try { response = await fetchImpl(url, { method: 'GET', headers, signal: controller.signal, redirect: 'error' }); }
+        finally { clearTimeout(connectTimer); }
+        if (response.ok) {
+          const buffer = await readBinaryBody(response, controller.signal, { maxBytes, onProgress });
+          logger(`GET ${path.split('?')[0]} ${response.status} ${now() - started}ms req=${requestId}`);
+          status?.reportOnline?.();
+          return {
+            status: response.status,
+            requestId: response.headers?.get?.('x-request-id') || requestId,
+            buffer,
+            etag: response.headers?.get?.('etag') || null,
+            contentType: response.headers?.get?.('content-type') || 'application/octet-stream'
+          };
+        }
+        const errBody = await readBody(response, controller.signal);
+        logger(`GET ${path.split('?')[0]} ${response.status} ${now() - started}ms req=${requestId}`);
+        status?.reportOnline?.();
+        const error = errorFromResponse(response.status, errBody, response.headers, now);
+        if (response.status === 401 && useAuth && auth && !refreshed && ['token_expired', 'unauthorized'].includes(error.code)) {
+          refreshed = true;
+          const next = await auth.handleUnauthorized(token, error.code);
+          if (next) continue;
+          throw new CloudError('session_expired', { status: 401, requestId: error.requestId });
+        }
+        if (response.status === 401 && useAuth && auth && error.code === 'session_revoked') await auth.handleUnauthorized(token, error.code);
+        if (retry && retries < MAX_RETRIES && RETRY_STATUS.has(response.status)) {
+          const wait = error.retryAfterMs;
+          if (wait !== null && wait > MAX_RETRY_AFTER_MS) throw error;
+          await sleep(wait !== null ? wait : backoff(retries)); retries++; continue;
+        }
+        throw error;
+      } catch (error) {
+        if (error instanceof CloudError) {
+          if (['network_unavailable', 'network_timeout'].includes(error.code)) status?.reportOffline?.(error.code);
+          if (retry && retries < MAX_RETRIES && ['network_unavailable', 'network_timeout'].includes(error.code)) {
+            await sleep(backoff(retries++)); continue;
+          }
+          error.requestId = error.requestId || requestId;
+          throw error;
+        }
+        if (signal?.aborted) throw Object.assign(new Error('요청을 취소했습니다.'), { name: 'AbortError' });
+        const netErr = new CloudError(isAbort(error) || controller.signal.aborted ? 'network_timeout' : 'network_unavailable', { requestId });
+        logger(`GET ${path.split('?')[0]} ${netErr.code} ${now() - started}ms req=${requestId}`);
+        status?.reportOffline?.(netErr.code);
+        if (retry && retries < MAX_RETRIES) { await sleep(backoff(retries++)); continue; }
+        throw netErr;
+      } finally {
+        clearTimeout(totalTimer);
+        signal?.removeEventListener?.('abort', onExternal);
+      }
+    }
+  }
+
   // 1, 2, 4 s plus up to 30 % jitter.
   function backoff(n) { const base = 1000 * 2 ** n; return Math.round(base + base * 0.3 * random()); }
-  return { request, clientHeader: header, get: (path, options) => request('GET', path, options) };
+  return { request, uploadBinary, downloadBinary, clientHeader: header, get: (path, options) => request('GET', path, options) };
 }
 
 module.exports = { createApiClient, clientHeader, redactText, redactHeaders, createCloudLogger, DEFAULT_TIMEOUTS, MAX_RETRIES, errorFromResponse, readBody, parseRetryAfter };

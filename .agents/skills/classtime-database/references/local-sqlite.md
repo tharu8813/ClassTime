@@ -6,7 +6,7 @@
 
 - 열기: `core/workspace-database.cjs` (`APPLICATION_ID = 0x43545753`)
 - 생성·마이그레이션: `core/workspace-store.cjs` `constructor` / `migrate()`
-- 현재 `PRAGMA user_version = 4`, 모든 표 `STRICT`
+- 현재 `PRAGMA user_version = 5`, 모든 표 `STRICT`
 
 | 표 | 추가된 버전 | 열 | 용도 |
 |---|---|---|---|
@@ -18,6 +18,7 @@
 | `verifications` | 3 | `id` PK, `submission_id`, `document`, `created_at` | 재채점 결과 이력 |
 | `approvals` | 3 | `id` PK, `profile_id`, `target_id`, `action`, `created_at` | 교사 승인 기록 |
 | `imports` | 3 | `source` PK | 이전 성적 DB 이관 표시(`legacy-gradebook`) |
+| `cloud_link` | 5 | `singleton` PK `CHECK(singleton = 1)`, `cloud_workspace_id`, `account_id_hash`, `last_synced_revision`, `last_synced_digest`, `last_synced_at`, `remote_etag`, `meta` | 클라우드 워크스페이스 연결 상태(`electron/cloud/sync`) |
 | `secrets` | 필요 시 생성 | `name` PK, `document` | 복구 키(`recovery`), 교사 비밀번호 검증자. `core/workspace-store.cjs`, `core/workspace-password.cjs` |
 
 규칙(코드에서 확인):

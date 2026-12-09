@@ -67,6 +67,16 @@ function validateStoredRecords(db, workspaceId) {
           typeof record.digest !== 'string' || !/^[a-f0-9]{64}$/.test(record.digest)) throw new Error('교사 비밀번호 보호 정보가 손상되었습니다.');
     }
   }
+  if (has('cloud_link')) for (const row of db.prepare('SELECT singleton, cloud_workspace_id, account_id_hash, last_synced_revision, last_synced_digest, last_synced_at, meta FROM cloud_link').iterate()) {
+    if (row.singleton !== 1 || typeof row.cloud_workspace_id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(row.cloud_workspace_id) ||
+        typeof row.account_id_hash !== 'string' || !/^[a-f0-9]{64}$/.test(row.account_id_hash) ||
+        !Number.isSafeInteger(row.last_synced_revision) || row.last_synced_revision < 0 ||
+        typeof row.last_synced_digest !== 'string' || !/^[a-f0-9]{64}$/.test(row.last_synced_digest) ||
+        typeof row.last_synced_at !== 'string' || !row.last_synced_at) {
+      throw new Error('클라우드 연결 정보가 손상되었습니다.');
+    }
+    object(row.meta, '클라우드 연결 정보');
+  }
   return true;
 }
 module.exports = { validateStoredRecords };
