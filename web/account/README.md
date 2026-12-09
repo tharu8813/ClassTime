@@ -63,8 +63,9 @@ CI: `.github/workflows/web-account.yml`(`web/account/**` 변경 시 위 두 명�
 - **계정 존재 여부 비노출**: 가입(이미 가입된 주소)과 재설정 요청(없는 주소)은 성공과 같은 안내를 보여 준다. 서버 오류 `message` 원문은 쓰지 않고 코드로 한국어 문구를 고른다(`errors.mjs`).
 - **로그·저장 금지**: 브라우저 코드에 `console` 출력, `localStorage`·`sessionStorage`·`indexedDB`·`document.cookie`가 없다(검사기가 강제). 이메일·비밀번호를 URL에 넣지 않는다(화면 전환은 같은 페이지 안에서). 화면에는 이메일을 가려서 보여 준다.
 - **외부 자원**: jsDelivr의 고정 버전 + SRI(`sha384`) + `crossorigin="anonymous"` + `referrerpolicy="no-referrer"`만 쓴다. supabase-js UMD `2.120.0`은 실제 모드에서만 동적으로 불러온다(Mock은 외부 요청 없음). Pretendard 글꼴 CSS는 jsDelivr가 즉석 압축하지 않은 원본 파일을 쓴다(SRI 유지).
-- **CSP**: 모든 페이지 `<meta http-equiv="Content-Security-Policy">` — `script-src 'self' https://cdn.jsdelivr.net`, `connect-src 'self' https://*.supabase.co`, `object-src 'none'`, `base-uri 'none'`, `form-action 'self'`. 인라인 스크립트·이벤트 처리기·`style` 속성 없음. `<meta name="referrer" content="no-referrer">`로 토큰이 외부로 새지 않게 한다.
-- **호스팅 헤더(배포 때 설정)**: `scripts/serve.mjs`의 `SECURITY_HEADERS`와 같게 — CSP(+`frame-ancestors 'none'`), `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Cache-Control: no-store`(최소 `/auth/confirm/`).
+- **CSP**: 모든 페이지 `<meta http-equiv="Content-Security-Policy">` — `script-src 'self' https://cdn.jsdelivr.net`, `connect-src 'self' https://*.supabase.co https://*.workers.dev https://api-dev.class-time.app`, `object-src 'none'`, `base-uri 'none'`, `form-action 'self'`. 인라인 스크립트·이벤트 처리기·`style` 속성 없음. `<meta name="referrer" content="no-referrer">`로 토큰이 외부로 새지 않게 한다.
+- **호스팅 헤더**: Cloudflare Pages 정적 출력 루트에 `_headers`를 포함한다. `scripts/serve.mjs`의 `SECURITY_HEADERS`와 HTML CSP에 맞추고, `frame-ancestors 'none'`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, Permissions-Policy 및 모든 계정 페이지 응답의 `Cache-Control: no-store`를 검사한다. `npm run check` 및 `npm test`가 불일치를 검출한다. 실제 Pages 배포 및 응답 검증은 별도 승인 후 수행한다.
+- **Worker CORS**: 프로필·개인정보·문의 기능은 Worker API를 사용한다. 서버는 `https://account-dev.class-time.app`과 `https://classtime-account-dev.pages.dev`만 허용하고, 와일드카드 Origin·쿠키 credentials는 허용하지 않는다. 인증과 권한 검사는 별도로 유지한다.
 
 ### supabase-js 버전 올리기
 ```bash
