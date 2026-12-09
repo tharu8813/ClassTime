@@ -7,6 +7,7 @@ const { registerLearningHandlers } = require('../electron/learning-ipc.cjs');
 const { registerGradebookHandlers } = require('../electron/gradebook-ipc.cjs');
 const { readSubmission } = require('../core/submission.cjs');
 const classtimeFile = require('../core/classtime-file.cjs');
+const { resolveJavaHome } = require('../core/runtime/java-home.cjs');
 const hasJava = spawnSync('javac', ['-version'], { timeout: 5000, windowsHide: true }).status === 0;
 const FAST = { N: 1 << 14, r: 8, p: 1 };
 const identity = { name: '통합 학생', grade: '2', className: '1', number: '1' };
@@ -23,10 +24,11 @@ test('교사 배포(.classtime) → 학생 설정·풀이·서명된 제출 → 
   const teacherIpc = { handle: (name, handler) => teacherHandlers.set(name, handler) }, studentIpc = { handle: (name, handler) => studentHandlers.set(name, handler) };
   const invokeTeacher = (name, p) => teacherHandlers.get(name)({}, p), invokeStudent = (name, p) => studentHandlers.get(name)({}, p);
   // A full JDK (javac): the bundled one if present, else the one that owns `javac` on PATH. The `java` on
-  // PATH can be a JRE without javac, so it is not asked.
+  // PATH can be a JRE without javac, so it is not asked. The `javac` on PATH can be Oracle's javapath shim,
+  // so the engine's resolver finds its real home.
   const javaHome = require('node:fs').existsSync(path.resolve('vendor/jdk/bin/javac.exe')) ? path.resolve('vendor/jdk')
-    : (() => { const where = spawnSync(process.platform === 'win32' ? 'where' : 'which', ['javac'], { encoding: 'utf8', windowsHide: true }).stdout.split(/\r?\n/)[0].trim();
-      return where ? path.dirname(path.dirname(require('node:fs').realpathSync(where))) : undefined; })();
+    : await (async () => { const where = spawnSync(process.platform === 'win32' ? 'where' : 'which', ['javac'], { encoding: 'utf8', windowsHide: true }).stdout.split(/\r?\n/)[0].trim();
+      return where ? resolveJavaHome(where) : undefined; })();
   const toolchains = process.platform === 'win32' ? { jdk: javaHome, sandboxRoot: path.resolve('.runtime-test'), sandboxHelper: require('../scripts/build-sandbox.cjs').buildSandbox() } : {};
   const workspaceApi = registerWorkspaceHandlers(teacherIpc, dialog, () => toolchains); registerGradebookHandlers(teacherIpc, dialog, workspaceApi, () => toolchains);
   const created = await invokeTeacher('workspace:create'), workspace = created.workspace;
