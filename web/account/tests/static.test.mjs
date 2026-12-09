@@ -3,11 +3,27 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { once } from 'node:events';
-import { runChecks, checkHtml, checkSource, checkCommittedConfig, ROOT, PAGES } from '../scripts/check.mjs';
+import { runChecks, checkHtml, checkSource, checkCommittedConfig, checkHeaders, HEADERS_FILE, ROOT, PAGES } from '../scripts/check.mjs';
 import { createPreviewServer, SECURITY_HEADERS } from '../scripts/serve.mjs';
 
 test('정적 검사 전체 통과(접근성 기본·CSP·SRI·비밀값·콘솔·저장소)', () => {
   assert.deepEqual(runChecks(), []);
+});
+
+test('배포용 보안 헤더가 미리보기 및 HTML CSP와 일치한다', () => {
+  const text = readFileSync(path.join(ROOT, HEADERS_FILE), 'utf8');
+  assert.deepEqual(checkHeaders(text), []);
+  for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
+    assert.ok(text.includes(name + ': ' + value), name);
+  }
+  for (const invalid of [
+    text.replace('frame-ancestors', 'frame-src'),
+    text.replace('https://api-dev.class-time.app', ''),
+    text.replace('Cache-Control: no-store', 'Cache-Control: public'),
+    text + '\n/auth/confirm/*\n  Cache-Control: public\n',
+    text + '\n  X-Frame-Options: SAMEORIGIN\n',
+    '',
+  ]) assert.ok(checkHeaders(invalid).length > 0);
 });
 
 test('검사기가 실제로 위반을 잡는다', () => {
@@ -63,7 +79,7 @@ test('미리보기 서버: 127.0.0.1 전용, 보안 헤더, Mock 설정, 내부 
     const redirect = await fetch(`${base}/auth/confirm?token_hash=abc&type=signup`, { redirect: 'manual' });
     assert.equal(redirect.status, 301);
     assert.equal(redirect.headers.get('location'), '/auth/confirm/?token_hash=abc&type=signup');
-    for (const blocked of ['/scripts/check.mjs', '/tests/static.test.mjs', '/docs/screenshots/01-home.jpg', '/package.json', '/../package.json', '/%2e%2e/README.md']) {
+    for (const blocked of ['/_headers', '/scripts/check.mjs', '/tests/static.test.mjs', '/docs/screenshots/01-home.jpg', '/package.json', '/../package.json', '/%2e%2e/README.md']) {
       assert.equal((await fetch(`${base}${blocked}`)).status, 404, blocked);
     }
     assert.equal((await fetch(`${base}/`, { method: 'POST' })).status, 405);
