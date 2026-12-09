@@ -20,7 +20,7 @@
 | **REL-06** | 백업·모니터링 | 운영 DB 백업(Supabase Pro 또는 주간 암호화 덤프)·복구 훈련·오류/사용량 모니터링(`service_usage_samples`) | 미구축 | Phase 8C / Phase 10 |
 | **REL-07** | 무료 정책 | `free_launch_mode` 서버 정책, 무료 공개 한도 최종 수치 확정, 구독/결제 UI 비활성화 | 설계 완료, 구현 대기 | Phase 8A + **사용자 결정** |
 | **REL-08** | 법률·계정 | 개인정보 처리방침, 서비스 이용약관, 만 14세 미만(학생) 개인정보 보호·보존 기간 확정 및 회원 탈퇴·삭제 요청 흐름 | 미확정 / 미구현 | Phase 7B / 9B + **사용자** |
-| **REL-09** | Phase 6 후속 | Oracle `javapath` 환경 JDK 탐색 오류 수정 | **Draft PR [#147](https://github.com/tharu8813/ClassTime/pull/147)** (`fix/java-home-javapath-shim`, `133fce4`, `java-home` 5/5 통과 · `offline-workflow` 1/2 통과) | 별도 세션 / PR #147 (중복 금지) |
+| **REL-09** | Phase 6 후속 | Oracle `javapath` 환경 JDK 탐색 오류 수정 | **완료 (`main` 병합, [PR #147](https://github.com/tharu8813/ClassTime/pull/147), `015471e`)** — CI 전체 통과; 로컬 격리 데스크톱(`WinSta0\exebox-*`) 한계는 `classtime-testing` Skill에 문서화 | PR #147 완료 |
 | **REL-10** | Phase 6 후속 | Student 다중 문제 충돌 해결 UI 개선(현재 첫 번째 충돌만 처리) | 미구현 | Phase 8B |
 | **REL-11** | Phase 6 후속 | Editor 수업 공지 작성 및 관리 UI 추가(API·학생 표시만 존재) | 미구현 | Phase 8B |
 | **REL-12** | Phase 6 후속 | 마감 시간 변경에 따른 지각 제출 판정 정책 정리(제출 시점 스냅샷 vs 현재 마감 기준) | 미정 | Phase 8B + 사용자 결정 |

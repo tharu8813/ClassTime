@@ -41,7 +41,7 @@
        ├──▶ 8C (최소 관리자·모니터링·문의) ─────────┤                         │
        └──▶ 9B (홈페이지·가이드·FAQ·법률) ─────────┴─────────────────────────┘
 
-[별도 진행 중] fix/java-home-javapath-shim (Oracle javapath JDK 탐색 오류, Draft PR #147)
+[완료] fix/java-home-javapath-shim (Oracle javapath JDK 탐색 오류, PR #147 병합 완료)
 [출시 이후 보류] Phase 4B 기관 관리 UI (#101) · 기존 Phase 8 구독/결제 (#106)
 ```
 
