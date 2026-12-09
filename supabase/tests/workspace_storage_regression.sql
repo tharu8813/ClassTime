@@ -26,6 +26,8 @@ begin
     insert into public.user_roles(user_id, role) values (u_teacher_a, 'teacher'), (u_teacher_b, 'teacher');
 
     execute 'set local role service_role';
+    -- Exercise legacy plan behavior independently of the new free-launch defaults. Rolled back with fixtures.
+    update public.service_feature_flags set enabled=false where code='free_launch_mode';
 
     -- 1. Student blocked from teacher workspace APIs
     begin

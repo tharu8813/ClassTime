@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { Subscription } from '../../../../packages/api-contract/src/index.ts';
 import { claimMyProTrial, loadMyIndividualSubscription } from '../db/billing.ts';
 import { dbContext } from '../db/context.ts';
+import { readServiceFlag } from '../db/service-flags.ts';
 import { isoTimestamp } from '../db/upstream.ts';
 import { ApiError } from '../errors.ts';
 import { readJsonBody } from '../http/body.ts';
@@ -27,6 +28,9 @@ billingTrialRoutes.post('/v1/billing/trial:claim', requireAuth({ liveSession: tr
   const hasBody = c.req.raw.body !== null && c.req.header('Content-Length') !== '0';
   if (hasBody) await readJsonBody(c, TrialClaimBody);
   const ctx = dbContext(c);
+  if ((await readServiceFlag(ctx, 'free_launch_mode')) === true) {
+    throw new ApiError('trial_disabled_during_free_launch');
+  }
 
   const result = await withIdempotency(
     { actorId: ctx.actorId, operation: 'billing.trial_claim', key, body: '{}', waitUntil: waitUntilFor(c) },

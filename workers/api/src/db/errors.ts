@@ -35,7 +35,10 @@ export const DB_GUARD_ERRORS: readonly GuardRule[] = [
   { match: /^Submission deadline passed$/, code: 'forbidden', issue: 'deadline_passed' },
   // Billing state and limits
   { match: /^Billing account is read-only$/, code: 'read_only_account', issue: 'read_only_account' },
+  { match: /^Workspace storage quota exceeded$/, code: 'quota_exceeded', issue: 'workspace_storage_quota_exceeded' },
   { match: /^Storage quota exceeded$/, code: 'quota_exceeded', issue: 'storage_quota_exceeded' },
+  { match: /^File size limit exceeded$/, code: 'payload_too_large', issue: 'max_file_bytes_exceeded' },
+  { match: /^Workspace limit exceeded$/, code: 'limit_exceeded', issue: 'workspace_limit' },
   { match: /^Teacher seat limit exceeded$/, code: 'limit_exceeded', issue: 'teacher_seat_limit' },
   { match: /^Student limit exceeded$/, code: 'limit_exceeded', issue: 'student_limit' },
   { match: /^Published workspace limit exceeded$/, code: 'limit_exceeded', issue: 'published_workspace_limit' },

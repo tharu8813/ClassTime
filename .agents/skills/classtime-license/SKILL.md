@@ -30,6 +30,7 @@ metadata:
 - **[미구현]:** 결제 대행사 선정·연동(표의 `provider`는 비어 있는 문자열 열), 결제 웹훅 Worker, 권한 판정 API, 앱의 기능 잠금·요금제 화면, 구독 알림 메일. 플래그 `payment_checkout`은 꺼져 있고, 출시 프로모션 `launch_first_payment`(30%)는 비활성. 주기 중 추가 상품 결제(`addon_change`)는 트리거가 막아 둠(정책 미정).
 - 혼동 주의: 저장소의 "구독·요금제"는 대부분 **Clio AI 공급자 요금제**(`core/ai/cost-policy.cjs`)다.
 - **[구현·미배포] 권한·카탈로그·체험 API(Phase 3):** `GET /v1/me/entitlements`(개인 구독과 라이선스가 배정된 기관 구독 중 가장 좋은 상태, 없으면 free 기본값), `GET /v1/catalog/plans`·`features`·`addons`, `POST /v1/billing/trial:claim`(`claim_pro_trial`, `Idempotency-Key` 필수). 결제 대행사·결제 API는 여전히 없다.
+- **[구현·미배포] 무료 공개 정책 오버라이드(Phase 8A):** `service_feature_flags.free_launch_mode`가 `true`일 때 `service_launch_policies`·`service_launch_policy_features`가 기존 `plans`·`plan_features`·`subscriptions` 시드를 덮어쓰지 않고 무료 공개 한도(200 MB/50 MB/10 MB/게시 5개/학생 40명)와 핵심 기능을 활성화하며, `POST /v1/billing/trial:claim`은 `403 trial_disabled_during_free_launch`를 반환한다. 데스크톱·웹 UI는 구독·결제·업그레이드·기관 관리 UI를 숨기고 무료 공개 배너와 사용량만 표시한다.
 
 ## 관련 시스템
 

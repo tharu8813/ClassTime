@@ -392,6 +392,13 @@
       "bytes": 4933,
       "md5": "07de155506415d9d766be314a236b72e",
       "path": "supabase/migrations/20261209150100_classtime_phase7b_privacy_rpcs.sql"
+    },
+    {
+      "version": "20261209150200",
+      "name": "classtime_free_launch_policy",
+      "bytes": 29866,
+      "md5": "31a8d87a5c0bb63464cb5bea723ee612",
+      "path": "supabase/migrations/20261209150200_classtime_free_launch_policy.sql"
     }
   ]
 }
