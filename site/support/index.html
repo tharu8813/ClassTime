@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="ClassTime 고객지원, 오류 제보 방법, 보안 취약점 신고, 개인정보 처리방침·이용약관·만 14세 미만 보호 안내(초안) 연결 페이지.">
+  <meta property="og:title" content="고객지원 및 법률 안내 | ClassTime">
+  <meta property="og:description" content="오류 제보, 보안 취약점 신고, 사용자 가이드 및 법률 문서 초안을 확인하세요.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://tharu8813.github.io/ClassTime/support/">
+  <meta name="theme-color" content="#0a0f2c">
+  <title>고객지원 | ClassTime</title>
+  <link rel="icon" href="../assets/classtime.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+  <link rel="stylesheet" href="../assets/ct.css">
+  <link rel="stylesheet" href="../assets/pages.css">
+  <script>document.documentElement.classList.add('js')</script>
+  <script src="../assets/ct.js" defer></script>
+  <script src="../assets/pages.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">본문 바로가기</a>
+  <header class="site-header is-dark">
+    <div class="wrap-wide header-inner">
+      <a class="brand" href="../"><img src="../assets/classtime.svg" width="30" height="30" alt="">ClassTime</a>
+      <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="main-nav" aria-label="메뉴 열기"><span></span></button>
+      <nav class="main-nav" id="main-nav" aria-label="주 메뉴">
+        <div class="nav-group">
+          <button type="button" aria-expanded="false">기술 소개</button>
+          <div class="nav-menu">
+            <a href="../online/"><span class="ico ico-online">☁</span><b>온라인 수업</b><small>클라우드 동기화·6자리 코드·자동 채점</small></a>
+            <a href="../offline/"><span class="ico ico-file">⇄</span><b>오프라인 수업</b><small>파일 하나로 이어지는 수업</small></a>
+            <a href="../clio/"><span class="ico ico-clio">✦</span><b>Clio AI</b><small>수업을 만들고, 스스로 풀게 돕는 AI</small></a>
+            <a href="../lens/"><span class="ico ico-lens">◎</span><b>Clio Lens</b><small>코드 위에 그려 주는 시각적 학습</small></a>
+            <a href="../integrity/"><span class="ico ico-shield">✓</span><b>부정행위 방지</b><small>제출 서명과 원본 기준 재채점</small></a>
+          </div>
+        </div>
+        <a href="../free-launch/">무료 출시 정책</a>
+        <a href="../student/">학생 가이드</a>
+        <a href="../teacher/">교사 가이드</a>
+        <a href="./" aria-current="page">고객지원</a>
+        <a class="header-cta" href="../download/">다운로드</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="fx-hero on-dark" aria-labelledby="page-title">
+      <div class="glow glow-a"></div><div class="glow glow-b"></div>
+      <div class="wrap fx-hero-inner stack hero-in">
+        <span class="chip"><i></i>Support · 고객지원 · 오류 제보</span>
+        <h1 id="page-title" class="h-xl">문제가 생겼을 때<br><span class="grad-text">빠르게 도움을 받으세요.</span></h1>
+        <p class="lead">실행 환경 오류, 수업 파일 문제, 기능 제안은 아래 절차에 따라 제보해 주세요. 먼저 <a href="../#faq" style="color:var(--lime)">자주 묻는 질문</a>과 <a href="../student/#help" style="color:var(--lime)">학생</a>·<a href="../teacher/#help" style="color:var(--lime)">교사</a> 문제 해결 가이드를 확인하면 더 빠르게 해결할 수 있습니다.</p>
+      </div>
+    </section>
+
+    <!-- ISSUE & SECURITY -->
+    <section class="sec sec-white" aria-labelledby="report-title">
+      <div class="wrap">
+        <div class="sec-head rv">
+          <span class="kicker">Bug report &amp; inquiry</span>
+          <h2 id="report-title" class="h-lg">오류 제보 및 문의 경로</h2>
+        </div>
+
+        <div class="notice-box warn rv" style="margin-bottom:1.5rem">
+          <p><strong>공개 이슈 등록 전 개인정보 주의사항</strong></p>
+          <p>GitHub 이슈는 누구나 볼 수 있는 공개 공간입니다. 학생 실명·학번, 실제 학생 제출물(<code>.classresult</code>)이나 수업 파일(<code>.classtime</code>), 비밀번호, API 키, 접속 토큰은 절대 첨부하지 마세요.</p>
+        </div>
+
+        <div class="cards">
+          <article class="card rv">
+            <span class="icon">!</span>
+            <h3>오류 제보 · 기능 제안 (GitHub Issues)</h3>
+            <p>아래 정보를 함께 적어 주시면 원인 파악이 빨라집니다: 프로그램 종류(Student / Editor), 버전, Windows 11 버전, 사용한 언어(Java/Python/C#/C/C++), 재현 순서, 오류 메시지.</p>
+            <div style="margin-top:1rem">
+              <a class="link-arrow" href="https://github.com/tharu8813/ClassTime/issues">GitHub 이슈 열기</a>
+            </div>
+          </article>
+
+          <article class="card rv">
+            <span class="icon">✓</span>
+            <h3>보안 취약점 비공개 신고</h3>
+            <p>인증 우회, 샌드박스 탈출, 개인정보 노출 등 보안 취약점은 공개 이슈에 올리지 말고 저장소의 보안 정책 절차에 따라 비공개로 제보해 주세요.</p>
+            <div style="margin-top:1rem">
+              <a class="link-arrow" href="https://github.com/tharu8813/ClassTime/security/policy">보안 정책(SECURITY.md) 보기</a>
+            </div>
+          </article>
+
+          <article class="card rv">
+            <span class="icon">☁</span>
+            <h3>온라인 계정 문의 · 회원 탈퇴 포털</h3>
+            <p>온라인 고객 문의 티켓(Phase 8C) 및 개인정보 열람·회원 탈퇴 요청 화면(Phase 7B)은 웹 계정 도메인(<code>[운영 도메인 확정 필요]</code>) 구축과 함께 연결될 예정입니다.</p>
+            <div style="margin-top:1rem">
+              <span class="status-pill pending">출시 전 통합 준비 중</span>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- LEGAL DRAFTS -->
+    <section class="sec" id="legal" aria-labelledby="legal-title">
+      <div class="wrap">
+        <div class="sec-head rv">
+          <span class="kicker">Legal &amp; privacy drafts</span>
+          <h2 id="legal-title" class="h-lg">개인정보 처리방침 · 이용약관 · 미성년자 보호 안내</h2>
+          <p class="lead">ClassTime 2.0 온라인 서비스 출시에 맞춰 준비 중인 법률 문서 초안입니다. 운영자 정보, 데이터 보존 기간, 만 14세 미만 보호자 동의 절차 등 미확정 항목은 운영 통합 및 법률 검토 후 최종 확정됩니다.</p>
+        </div>
+        <div class="cards">
+          <article class="card rv">
+            <h3>개인정보 처리방침 (초안)</h3>
+            <p>오프라인/온라인 모드별 수집 항목, Supabase·Cloudflare·Resend 처리 구조, Clio AI 개인정보 보호 및 보존 기간 기준 초안.</p>
+            <div style="margin-top:1rem">
+              <a class="link-arrow" href="https://github.com/tharu8813/ClassTime/blob/main/web/account/legal/privacy/index.html">초안 소스 보기 (GitHub)</a>
+            </div>
+          </article>
+          <article class="card rv">
+            <h3>서비스 이용약관 (초안)</h3>
+            <p>MIT 오픈소스 데스크톱 앱과 온라인 서비스의 적용 범위, 무료 출시 정책, 교사·학생 역할 책임 및 제한 사항 초안.</p>
+            <div style="margin-top:1rem">
+              <a class="link-arrow" href="https://github.com/tharu8813/ClassTime/blob/main/web/account/legal/terms/index.html">초안 소스 보기 (GitHub)</a>
+            </div>
+          </article>
+          <article class="card rv">
+            <h3>만 14세 미만 보호 안내 (초안)</h3>
+            <p>아동·청소년 학생의 개인정보 최소 수집 원칙, 오프라인 우선 권장, 법정대리인 동의 정책 검토 항목 안내.</p>
+            <div style="margin-top:1rem">
+              <a class="link-arrow" href="https://github.com/tharu8813/ClassTime/blob/main/web/account/legal/minors/index.html">초안 소스 보기 (GitHub)</a>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-grid">
+      <div><a class="brand" href="../"><img src="../assets/classtime.svg" width="30" height="30" alt="">ClassTime</a><p>오프라인 우선 + 무료 온라인 코딩 수업. Windows 11 x64 · Java · Python · C# · C · C++</p></div>
+      <nav class="footer-col" aria-label="기능 소개"><h4>FEATURES</h4><a href="../online/">온라인 수업</a><a href="../offline/">오프라인 수업</a><a href="../clio/">Clio AI</a><a href="../lens/">Clio Lens</a><a href="../integrity/">부정행위 방지</a></nav>
+      <nav class="footer-col" aria-label="가이드와 지원"><h4>GUIDES</h4><a href="../download/">다운로드</a><a href="../student/">학생 가이드</a><a href="../teacher/">교사 가이드</a><a href="../free-launch/">무료 출시 정책</a><a href="./">고객지원 · FAQ</a></nav>
+      <nav class="footer-col" aria-label="프로젝트와 약관"><h4>PROJECT</h4><a href="https://github.com/tharu8813/ClassTime">GitHub 저장소</a><a href="https://github.com/tharu8813/ClassTime/releases">릴리스</a><a href="https://github.com/tharu8813/ClassTime/issues">오류 제보</a><a href="https://github.com/tharu8813/ClassTime/security/policy">보안 정책</a><a href="#legal">약관 · 개인정보(초안)</a><a href="https://github.com/tharu8813/ClassTime/blob/main/LICENSE">MIT 라이선스</a></nav>
+    </div>
+    <div class="wrap footer-bottom"><span>© ClassTime · MIT License</span><span>고객지원</span></div>
+  </footer>
+</body>
+</html>

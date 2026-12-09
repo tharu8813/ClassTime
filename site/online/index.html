@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="ClassTime 2.0 온라인 수업 안내. 클라우드 워크스페이스 동기화, 6자리 입장 코드 게시, 학생 자동 저장 및 다중 PC 이어가기, 교사 PC 샌드박스 공식 채점과 성적표.">
+  <meta property="og:title" content="온라인 수업 | ClassTime 2.0">
+  <meta property="og:description" content="오프라인의 안정성 위에 클라우드 동기화·6자리 입장 코드·자동 채점을 더한 ClassTime 2.0 온라인 수업.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://tharu8813.github.io/ClassTime/online/">
+  <meta name="theme-color" content="#0a0f2c">
+  <title>온라인 수업 | ClassTime</title>
+  <link rel="icon" href="../assets/classtime.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+  <link rel="stylesheet" href="../assets/ct.css">
+  <link rel="stylesheet" href="../assets/pages.css">
+  <script>document.documentElement.classList.add('js')</script>
+  <script src="../assets/ct.js" defer></script>
+  <script src="../assets/pages.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">본문 바로가기</a>
+  <header class="site-header is-dark">
+    <div class="wrap-wide header-inner">
+      <a class="brand" href="../"><img src="../assets/classtime.svg" width="30" height="30" alt="">ClassTime</a>
+      <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="main-nav" aria-label="메뉴 열기"><span></span></button>
+      <nav class="main-nav" id="main-nav" aria-label="주 메뉴">
+        <div class="nav-group" data-current>
+          <button type="button" aria-expanded="false">기술 소개</button>
+          <div class="nav-menu">
+            <a href="./" aria-current="page"><span class="ico ico-online">☁</span><b>온라인 수업</b><small>클라우드 동기화·6자리 코드·자동 채점</small></a>
+            <a href="../offline/"><span class="ico ico-file">⇄</span><b>오프라인 수업</b><small>파일 하나로 이어지는 수업</small></a>
+            <a href="../clio/"><span class="ico ico-clio">✦</span><b>Clio AI</b><small>수업을 만들고, 스스로 풀게 돕는 AI</small></a>
+            <a href="../lens/"><span class="ico ico-lens">◎</span><b>Clio Lens</b><small>코드 위에 그려 주는 시각적 학습</small></a>
+            <a href="../integrity/"><span class="ico ico-shield">✓</span><b>부정행위 방지</b><small>제출 서명과 원본 기준 재채점</small></a>
+          </div>
+        </div>
+        <a href="../free-launch/">무료 출시 정책</a>
+        <a href="../student/">학생 가이드</a>
+        <a href="../teacher/">교사 가이드</a>
+        <a href="../support/">고객지원</a>
+        <a class="header-cta" href="../download/">다운로드</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="fx-hero on-dark" aria-labelledby="page-title">
+      <div class="glow glow-a" style="background:#0ea5e9;opacity:.35"></div><div class="glow glow-b"></div>
+      <div class="wrap fx-hero-inner stack hero-in">
+        <span class="chip"><i></i>ClassTime 2.0 · Online Classroom</span>
+        <h1 id="page-title" class="h-xl">6자리 코드로 만나고,<br><span class="grad-text">어디서나 이어가는 수업.</span></h1>
+        <p class="lead">기존 오프라인 파일(<code>.classtime</code>) 방식에 로그인 기반 클라우드 동기화, 온라인 수업 게시, 자동 저장, 교사 PC 샌드박스 공식 채점을 더했습니다. 인터넷이 끊겨도 로컬에 저장되었다가 다시 연결되면 자동으로 동기화됩니다.</p>
+        <div class="fx-actions">
+          <a class="btn btn-lime btn-lg" href="#flow">온라인 수업 4단계</a>
+          <a class="btn btn-ghost btn-lg" href="../free-launch/">무료 출시 정책 보기</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4-STEP ONLINE FLOW -->
+    <section class="sec sec-white" id="flow" aria-labelledby="flow-title">
+      <div class="wrap">
+        <div class="sec-head center rv">
+          <span class="kicker">Online flow</span>
+          <h2 id="flow-title" class="h-lg">온라인 수업 한 바퀴.</h2>
+          <p class="lead">교사가 만든 워크스페이스를 게시하면 학생은 6자리 코드로 입장해 실습하고, 교사는 제출물을 받아 샌드박스에서 공식 채점합니다.</p>
+        </div>
+        <div class="cards">
+          <article class="card rv">
+            <span class="icon">1</span>
+            <h3>클라우드 워크스페이스 동기화 (교사)</h3>
+            <p>로컬 SQLite(<code>.classworkspace</code>)를 기본으로 유지하면서 클라우드에 초안을 동기화합니다. 오프라인에서 수정한 내용도 충돌을 감지해 안전하게 병합합니다.</p>
+          </article>
+          <article class="card rv">
+            <span class="icon">2</span>
+            <h3>불변 게시 및 6자리 입장 코드 (교사)</h3>
+            <p>수업을 게시하면 불변 스냅샷이 생성되며 비공개 테스트와 참조 답안은 학생 payload에서 완전히 제외됩니다. 6자리 입장 코드 발급·재발급, 예약 게시, 학생 승인·차단을 지원합니다.</p>
+          </article>
+          <article class="card rv">
+            <span class="icon">3</span>
+            <h3>코드 입장 · 자동 저장 · 제출 (학생)</h3>
+            <p>학생은 6자리 코드로 수업에 참여하고, 변경된 파일만 자동 저장되어 다른 PC에서도 이어서 풀 수 있습니다. 제출 시 온라인 제출과 동시에 로컬 <code>.classresult</code> 백업도 생성됩니다.</p>
+          </article>
+          <article class="card rv">
+            <span class="icon">4</span>
+            <h3>샌드박스 공식 재채점 · 성적표 (교사)</h3>
+            <p>교사는 학생 제출물을 내려받아 Windows AppContainer 샌드박스에서 비공개 테스트까지 포함해 일괄 재채점합니다. 수동 점수, 줄 단위 피드백, 재제출 요청과 성적표 CSV 내보내기를 지원합니다.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- OFFLINE-FIRST COMPATIBILITY -->
+    <section class="sec" aria-labelledby="compat-title">
+      <div class="wrap split">
+        <div class="split-copy rv">
+          <span class="kicker">Offline-first</span>
+          <h2 id="compat-title" class="h-lg">오프라인 우선 원칙은<br>그대로 지킵니다.</h2>
+          <p class="lead">온라인 수업 중 네트워크가 끊겨도 학생의 코드 실행과 정답 확인은 로컬에서 계속 동작합니다. 온라인 제출이나 저장은 오프라인 대기열에 보관되었다가 연결이 복구되면 다시 전송됩니다.</p>
+          <ul class="ticks">
+            <li>온라인 계정이 없어도 기존 <code>.classtime</code> / <code>.classworkspace</code> / <code>.classresult</code> 흐름은 100% 그대로 사용 가능</li>
+            <li>학생 코드 실행·채점은 외부 서버가 아닌 학생/교사 PC 로컬 환경과 Windows AppContainer 샌드박스에서 수행</li>
+            <li>온라인 수업과 별개로 언제든 로컬 백업 파일(<code>.classresult</code>, 성적표 CSV)을 보관 가능</li>
+          </ul>
+        </div>
+        <div class="notice-box rv">
+          <p><strong>ClassTime 2.0 개발 및 출시 준비 현황</strong></p>
+          <p><span class="status-pill ready">개발 환경 검증 완료</span> 계정 로그인·세션, 클라우드 워크스페이스 동기화, 6자리 코드 게시·입장, 자동 저장·오프라인 큐·온라인 제출, 샌드박스 재채점·성적표·CSV 내보내기(Phase 1~6E).</p>
+          <p><span class="status-pill progress">출시 전 마무리 중</span> 외부 이메일 실발송(Phase 7A), 웹 탈퇴·개인정보 요청 포털(Phase 7B), 무료 한도 서버 적용(Phase 8A), 다중 문제 충돌 해결 UI·교사 공지 작성 UI(Phase 8B), 웹 고객지원 포털(Phase 8C), 운영 URL 및 설치본 연결(Phase 9C/10).</p>
+          <p><span class="status-pill pending">출시 이후 보류</span> 유료 구독·결제 시스템, 교육기관(학교/학원) 관리 UI.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- CTA -->
+    <section class="sec-tight">
+      <div class="wrap">
+        <div class="next-band on-dark rv-scale">
+          <div class="glow glow-a"></div>
+          <div class="next-band-inner">
+            <div>
+              <span class="kicker">User Guides</span>
+              <h2 class="h-lg">교사와 학생 가이드를<br><span class="grad-text">바로 확인해 보세요.</span></h2>
+              <p class="lead">온라인 수업 참여, 워크스페이스 동기화, 오프라인 전환 방법을 단계별로 정리했습니다.</p>
+            </div>
+            <div class="fx-actions">
+              <a class="btn btn-lime btn-lg" href="../teacher/#online">교사 온라인 가이드</a>
+              <a class="btn btn-ghost btn-lg" href="../student/#online">학생 온라인 가이드</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-grid">
+      <div><a class="brand" href="../"><img src="../assets/classtime.svg" width="30" height="30" alt="">ClassTime</a><p>오프라인 우선 + 무료 온라인 코딩 수업. Windows 11 x64 · Java · Python · C# · C · C++</p></div>
+      <nav class="footer-col" aria-label="기능 소개"><h4>FEATURES</h4><a href="./">온라인 수업</a><a href="../offline/">오프라인 수업</a><a href="../clio/">Clio AI</a><a href="../lens/">Clio Lens</a><a href="../integrity/">부정행위 방지</a></nav>
+      <nav class="footer-col" aria-label="가이드와 지원"><h4>GUIDES</h4><a href="../download/">다운로드</a><a href="../student/">학생 가이드</a><a href="../teacher/">교사 가이드</a><a href="../free-launch/">무료 출시 정책</a><a href="../support/">고객지원 · FAQ</a></nav>
+      <nav class="footer-col" aria-label="프로젝트와 약관"><h4>PROJECT</h4><a href="https://github.com/tharu8813/ClassTime">GitHub 저장소</a><a href="https://github.com/tharu8813/ClassTime/releases">릴리스</a><a href="https://github.com/tharu8813/ClassTime/issues">오류 제보</a><a href="https://github.com/tharu8813/ClassTime/security/policy">보안 정책</a><a href="../support/#legal">약관 · 개인정보(초안)</a><a href="https://github.com/tharu8813/ClassTime/blob/main/LICENSE">MIT 라이선스</a></nav>
+    </div>
+    <div class="wrap footer-bottom"><span>© ClassTime · MIT License</span><span>온라인 수업</span></div>
+  </footer>
+</body>
+</html>
