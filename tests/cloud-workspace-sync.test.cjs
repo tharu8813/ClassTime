@@ -1,6 +1,7 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { EventEmitter, once } = require('node:events');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -58,6 +59,7 @@ async function createTestHarness(t, { online = true, fakeServer = null, fetchImp
 
   let isOnlineFlag = online;
   const events = [];
+  const eventBus = new EventEmitter();
   const config = {
     authConfigured: true,
     apiConfigured: true,
@@ -78,7 +80,10 @@ async function createTestHarness(t, { online = true, fakeServer = null, fetchImp
     status,
     userData: dir,
     backoffOptions: { baseMs: 20, maxMs: 200 },
-    onEvent: ev => events.push(ev)
+    onEvent: ev => {
+      events.push(ev);
+      eventBus.emit(ev.type, ev);
+    }
   });
   t.after(async () => {
     engine.close();
@@ -93,6 +98,7 @@ async function createTestHarness(t, { online = true, fakeServer = null, fetchImp
     status,
     engine,
     events,
+    eventBus,
     setOnline: val => { isOnlineFlag = val; }
   };
 }
@@ -240,7 +246,8 @@ test('오프라인 편집, 자동 동기화 debounce·병합, 재연결 시 자�
     });
   }
 
-  await new Promise(resolve => setTimeout(resolve, 200));
+  // Wait for the debounced enqueue, not an assumed wall-clock delay.
+  await once(h.eventBus, 'queue_updated', { signal: AbortSignal.timeout(10_000) });
   const qState = h.engine.getQueueState();
   assert.equal(qState.pending, 1, 'rapid saves should coalesce into one queue entry');
   assert.equal(openWorkspace(file).workspace.title, '오프라인 수정 3');
@@ -255,10 +262,12 @@ test('오프라인 편집, 자동 동기화 debounce·병합, 재연결 시 자�
   assert.equal(recovered.resetInFlight, 1);
 
   // Reconnect -> handleConnectivityChange('online') flushes queue automatically
+  // Subscribe before reconnect so even a fast flush cannot race the listener.
+  const flushed = once(h.eventBus, 'queue_updated', { signal: AbortSignal.timeout(10_000) });
   h.setOnline(true);
   h.engine.handleConnectivityChange('online');
-  await new Promise(resolve => setTimeout(resolve, 120));
-  assert.equal(h.engine.getQueueState().pending, 0);
+  await flushed;
+  assert.equal(h.engine.getQueueState().pending, 0, 'automatic reconnect must drain the queue');
 
   // Verify remote received the latest coalesced edit
   const exported = path.join(h.dir, 'verify-export.classworkspace');
