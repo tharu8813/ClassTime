@@ -1,7 +1,7 @@
 'use strict';
 // Orchestration service for ClassTime Editor online publication, join codes, and enrollment management.
 const { CloudError } = require('../errors.cjs');
-const { createPublishClient } = require('./client.cjs');
+const { createPublishClient, revisionOrNull } = require('./client.cjs');
 const { validateWorkspaceFile } = require('./validate.cjs');
 
 function extractIssue(error) {
@@ -73,12 +73,8 @@ function createCloudPublishService({
 
   function enrichPublication(pub, cloudWorkspaceId) {
     const syncInfo = readSyncInfo(cloudWorkspaceId);
-    const currentDraftRevision = Number.isFinite(Number(pub?.currentDraftRevision))
-      ? Number(pub.currentDraftRevision)
-      : (Number.isFinite(Number(syncInfo?.lastSyncedRevision)) ? Number(syncInfo.lastSyncedRevision) : null);
-    const publishedDraftRevision = Number.isFinite(Number(pub?.publishedDraftRevision))
-      ? Number(pub.publishedDraftRevision)
-      : null;
+    const currentDraftRevision = revisionOrNull(pub?.currentDraftRevision) ?? revisionOrNull(syncInfo?.lastSyncedRevision);
+    const publishedDraftRevision = revisionOrNull(pub?.publishedDraftRevision);
 
     let hasUnpublishedChanges = false;
     if (syncInfo?.hasLocalChanges) {
@@ -162,26 +158,31 @@ function createCloudPublishService({
     try {
       const filename = openFilename();
       const syncInfo = readSyncInfo(cloudWorkspaceId);
+      let expectedDraftRevision = revisionOrNull(syncInfo?.lastSyncedRevision);
       if (filename && syncInfo?.hasLocalChanges && syncEngine?.syncWorkspace) {
         log(`온라인 게시 전 로컬 변경 사항 동기화 시작: ${cloudWorkspaceId}`);
         const syncRes = await syncEngine.syncWorkspace({ filename });
         if (syncRes?.status === 'conflict') {
           throw new CloudError('conflict_unresolved');
         }
+        // The successful sync response identifies the exact revision we just saved.
+        // Never fetch and silently publish a potentially newer concurrent draft.
+        expectedDraftRevision = revisionOrNull(syncRes?.draftRevision);
+        if (expectedDraftRevision === null) throw new CloudError('precondition_failed');
       }
 
       let targetSnapshotId = snapshotId || null;
       let createdSnapshot = null;
       if (!targetSnapshotId && createSnapshot !== false) {
-        let expectedDraftRevision = syncInfo?.lastSyncedRevision ?? null;
-        if (!Number.isFinite(Number(expectedDraftRevision))) {
+        if (expectedDraftRevision === null) {
           const pubDetail = await c.getPublication({ workspaceId: cloudWorkspaceId });
           cacheEtag(cloudWorkspaceId, pubDetail.etag);
-          expectedDraftRevision = pubDetail.publication?.currentDraftRevision ?? null;
+          expectedDraftRevision = revisionOrNull(pubDetail.publication?.currentDraftRevision);
         }
+        if (expectedDraftRevision === null) throw new CloudError('precondition_failed');
         const snapRes = await c.createSnapshot({
           workspaceId: cloudWorkspaceId,
-          ...(Number.isFinite(Number(expectedDraftRevision)) ? { ifMatch: String(expectedDraftRevision) } : {})
+          ifMatch: String(expectedDraftRevision)
         });
         createdSnapshot = snapRes.snapshot;
         targetSnapshotId = createdSnapshot?.id || null;
