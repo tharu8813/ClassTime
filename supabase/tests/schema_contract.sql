@@ -18,7 +18,8 @@ begin
  -- Phase 3 (M-03, M-09) + Phase 4A + Phase 5A (M-04, M-05): schema api with 32 service_role-only functions; Phase 5A added 1 table (78 -> 79), 4 constraints (654 -> 658, 1 FK 150 -> 151), 1 index (310 -> 311), 1 private helper (89 -> 90), and 14 api functions (18 -> 32).
  -- Phase 6 (M-06A/B/C, 6E M-06E/M-06F, verified on dev 2026-12-09): private storage scope helpers 90 -> 91, api functions 32 -> 52; tables, constraints, indexes and triggers unchanged.
  -- Phase 7A (M-10): added 2 tables (79 -> 81), 11 constraints (658 -> 669, 2 FKs 151 -> 153), 3 indexes (311 -> 314), 8 api functions (52 -> 60).
- if (select count(*) from pg_proc where pronamespace='api'::regnamespace)<>60 then raise exception 'api function count mismatch'; end if;
+ -- Phase 7B: api functions 60 -> 62 (create_deletion_request, get_my_privacy_export_summary); tables, constraints, indexes and triggers unchanged.
+ if (select count(*) from pg_proc where pronamespace='api'::regnamespace)<>62 then raise exception 'api function count mismatch'; end if;
  if exists(select 1 from pg_proc where pronamespace='api'::regnamespace and (has_function_privilege('anon',oid,'EXECUTE') or has_function_privilege('authenticated',oid,'EXECUTE'))) then raise exception 'api function grant'; end if;
  if exists(select 1 from pg_proc where pronamespace='public'::regnamespace and (has_function_privilege('anon',oid,'EXECUTE') or has_function_privilege('authenticated',oid,'EXECUTE'))) then raise exception 'Public function grant'; end if;
  if (select count(*) from pg_trigger where not tgisinternal and tgrelid in(select oid from pg_class where relnamespace='public'::regnamespace))<>110 then raise exception 'Trigger count mismatch'; end if;

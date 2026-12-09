@@ -10,6 +10,7 @@ import { enrollmentRoutes } from './routes/enrollments.ts';
 import { announcementRoutes } from './routes/announcements.ts';
 import { gradingRoutes } from './routes/grading.ts';
 import { meRoutes } from './routes/me.ts';
+import { privacyRoutes } from './routes/privacy.ts';
 import { progressRoutes } from './routes/progress.ts';
 import { publicationRoutes } from './routes/publications.ts';
 import { storageRoutes } from './routes/storage.ts';
@@ -47,6 +48,7 @@ export function createApp(overrides: Partial<AppDeps> = {}): Hono<AppEnv> {
   app.route('/', gradingRoutes); // Phase 6A
   app.route('/', announcementRoutes); // Phase 6A
   app.route('/', resendWebhookRoutes); // Phase 7A
+  app.route('/', privacyRoutes); // Phase 7B
 
   app.notFound(onNotFound);
   app.onError(onError);

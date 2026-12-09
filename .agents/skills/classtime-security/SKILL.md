@@ -29,7 +29,7 @@ metadata:
 - 진단(2026-12-08): 보안 INFO `rls_enabled_no_policy` 70건(서버 전용 설계라 의도됨), 그 외 보안 경고 없음. 관찰: `profiles_update_own` 정책은 있으나 UPDATE 권한이 없음, 뷰 하나에 불필요한 TRUNCATE 권한.
 - **[미구현]:** Worker의 JWT·세션 검증과 권한 검사(DB 가드가 사용자 ID를 다시 검사하지만 ID를 넣는 쪽은 Worker), 서버 secret 키 보관, 개인정보 처리 방침·미성년자 동의 절차(`public.privacy_requests`는 워크플로 기록만), Auth 보안 설정 확인(MCP로 읽을 수 없음).
 - 원격 관찰: Worker `workers.dev` 공개 켜짐, 로그 `redact_query_string: false`. 지금은 빈 템플릿이라 영향이 없지만 API를 만들 때 고려해야 한다.
-- **[구현·미배포] Worker 쪽 검사(Phase 3, `workers/api/src/db/`):** 모든 DB 호출은 검증된 JWT `sub`(`DbContext.actorId`)로만 범위를 정하고 클라이언트가 보낸 사용자 ID를 받지 않는다. `SUPABASE_SECRET_KEY`는 `db/privileged.ts` 하나만 읽고(원격 미등록 → 503 fail-closed), 프로필 수정은 사용자 토큰(RLS·열 권한·가드)으로 한다. 세션 생존은 `verify_live_session`. 경계는 `test/contract/db-boundary.test.ts`가 검사한다.
+- **[구현·미배포] Worker 쪽 검사(Phase 3·7B, `workers/api/src/db/`):** 모든 DB 호출은 검증된 JWT `sub`(`DbContext.actorId`)로만 범위를 정하고 클라이언트가 보낸 사용자 ID를 받지 않는다. `SUPABASE_SECRET_KEY`는 `db/privileged.ts` 하나만 읽고(원격 미등록 → 503 fail-closed), 프로필 수정은 사용자 토큰(RLS·열 권한·가드)으로 한다. 세션 생존은 `verify_live_session`. Phase 7B에서 `db/privacy.ts`·`routes/privacy.ts`(`POST /v1/me/deletion-request`, `GET /v1/me/privacy-requests`, `GET /v1/me/privacy-export`)와 관계별 탈퇴·최소 수집 정책 문서(`docs/backend/ACCOUNT_PRIVACY_POLICY.md`)를 추가했다. 경계는 `test/contract/db-boundary.test.ts`가 검사한다.
 
 ## 관련 시스템
 

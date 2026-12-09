@@ -1,0 +1,201 @@
+import { startPage } from './common.mjs';
+import { createAccountApi } from '../account-api.mjs';
+import { signInAccount, submitPrivacyDeletionFlow } from '../flows.mjs';
+import { maskEmail } from '../validate.mjs';
+import {
+  $,
+  bindPasswordToggles,
+  clearFormErrors,
+  resetFieldErrorOnInput,
+  setBusy,
+  showFieldErrors,
+  showFormAlert,
+  showView,
+} from '../ui.mjs';
+
+const STATUS_KO = {
+  received: '접수됨',
+  verified: '본인 확인 완료',
+  processing: '처리 중',
+  completed: '완료됨',
+  denied: '반려됨',
+  withdrawn: '철회됨',
+};
+
+function renderSummary(listEl, data) {
+  listEl.innerHTML = '';
+  const summary = data?.dataSummary || {};
+  const rows = [
+    `표시 이름: ${data?.account?.displayName || '-'}`,
+    `소유 워크스페이스: ${summary.ownedWorkspaceCount ?? 0}개`,
+    `수강 이력: ${summary.enrollmentCount ?? 0}건`,
+    `온라인 제출: ${summary.submissionCount ?? 0}건`,
+    `클라우드 저장 객체: ${summary.storageObjectCount ?? 0}개 (${summary.storageTotalBytes ?? 0} bytes)`,
+  ];
+  for (const text of rows) {
+    const li = document.createElement('li');
+    li.textContent = text;
+    listEl.append(li);
+  }
+}
+
+function renderRequests(listEl, items) {
+  listEl.innerHTML = '';
+  if (!Array.isArray(items) || items.length === 0) {
+    const li = document.createElement('li');
+    li.textContent = '접수된 개인정보 요청이 없습니다.';
+    listEl.append(li);
+    return;
+  }
+  for (const req of items) {
+    const li = document.createElement('li');
+    const when = req.createdAt ? new Date(req.createdAt).toLocaleString('ko-KR') : '-';
+    const status = STATUS_KO[req.status] || req.status;
+    li.textContent = `${when} · ${req.kind} · 상태: ${status}`;
+    listEl.append(li);
+  }
+}
+
+function downloadJson(payload) {
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `classtime-privacy-export-${new Date().toISOString().slice(0, 10)}.json`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function main() {
+  const page = await startPage();
+  if (!page) return;
+  const { config, auth } = page;
+  const accountApi = createAccountApi({ auth, config });
+
+  const enabled = config.features.accountDeletion === 'mock' || config.features.accountDeletion === 'live';
+  $('[data-deletion-disabled]').hidden = enabled;
+  $('[data-deletion-mock]').hidden = config.features.accountDeletion !== 'mock';
+
+  const signinForm = $('#privacy-signin-form');
+  const deleteForm = $('#privacy-delete-form');
+  bindPasswordToggles(signinForm);
+  bindPasswordToggles(deleteForm);
+  resetFieldErrorOnInput(signinForm);
+  resetFieldErrorOnInput(deleteForm);
+
+  if (!enabled) {
+    $('button[type="submit"]', signinForm).disabled = true;
+    return;
+  }
+
+  let currentEmail = '';
+  let cachedExport = null;
+  let pendingIdempotencyKey = '';
+
+  async function refreshPrivacyState() {
+    const [exportRes, reqRes] = await Promise.all([
+      accountApi.exportMyData(),
+      accountApi.listPrivacyRequests(),
+    ]);
+    const exportErr = $('[data-export-err]');
+    exportErr.hidden = true;
+    if (exportRes.ok) {
+      cachedExport = exportRes.data;
+      renderSummary($('[data-export-summary]'), exportRes.data);
+    } else {
+      exportErr.textContent = '개인정보 요약을 불러오지 못했습니다.';
+      exportErr.hidden = false;
+    }
+
+    const reqErr = $('[data-requests-err]');
+    reqErr.hidden = true;
+    if (reqRes.ok) {
+      renderRequests($('[data-request-list]'), reqRes.data?.items);
+    } else {
+      reqErr.textContent = '개인정보 요청 목록을 불러오지 못했습니다.';
+      reqErr.hidden = false;
+    }
+  }
+
+  signinForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    clearFormErrors(signinForm);
+    const btn = $('button[type="submit"]', signinForm);
+    setBusy(btn, true, '확인 중…');
+    const result = await signInAccount({
+      auth,
+      input: {
+        email: signinForm.elements.namedItem('email').value,
+        password: signinForm.elements.namedItem('password').value,
+      },
+    });
+    setBusy(btn, false);
+    if (!result.ok) {
+      if (result.fieldErrors) showFieldErrors(signinForm, result.fieldErrors);
+      else if (result.error) showFormAlert(signinForm, result.error.message);
+      return;
+    }
+    currentEmail = result.email;
+    signinForm.reset();
+    $('[data-signed-in-email]').textContent = maskEmail(currentEmail);
+    showView('manage');
+    await refreshPrivacyState();
+  });
+
+  $('#privacy-signout-btn').addEventListener('click', async () => {
+    await auth.signOut();
+    currentEmail = '';
+    cachedExport = null;
+    pendingIdempotencyKey = '';
+    showView('signin');
+  });
+
+  $('#export-btn').addEventListener('click', async () => {
+    const btn = $('#export-btn');
+    setBusy(btn, true, '준비 중…');
+    const res = cachedExport ? { ok: true, data: cachedExport } : await accountApi.exportMyData();
+    setBusy(btn, false);
+    if (!res.ok) {
+      const err = $('[data-export-err]');
+      err.textContent = '데이터 내보내기에 실패했습니다. 잠시 후 다시 시도하세요.';
+      err.hidden = false;
+      return;
+    }
+    cachedExport = res.data;
+    downloadJson(res.data);
+  });
+
+  deleteForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    clearFormErrors(deleteForm);
+    const btn = $('button[type="submit"]', deleteForm);
+    setBusy(btn, true, '요청 중…');
+    const result = await submitPrivacyDeletionFlow({
+      auth,
+      accountApi,
+      config,
+      input: {
+        email: currentEmail,
+        password: deleteForm.elements.namedItem('password').value,
+        confirmText: deleteForm.elements.namedItem('confirmText').value,
+        acknowledge: deleteForm.elements.namedItem('acknowledge').checked,
+        idempotencyKey: pendingIdempotencyKey || undefined,
+      },
+    });
+    setBusy(btn, false);
+    if (!result.ok) {
+      if (result.idempotencyKey) pendingIdempotencyKey = result.idempotencyKey;
+      if (result.fieldErrors) showFieldErrors(deleteForm, result.fieldErrors);
+      else if (result.error) showFormAlert(deleteForm, result.error.message);
+      return;
+    }
+    pendingIdempotencyKey = '';
+    deleteForm.reset();
+    $('[data-received-status]').textContent = STATUS_KO[result.request?.status] || result.request?.status || '접수됨';
+    showView('received');
+  });
+}
+
+main();

@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' https://cdn.jsdelivr.net; font-src https://cdn.jsdelivr.net; img-src 'self'; connect-src 'self' https://*.supabase.co https://*.workers.dev; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#0a0f2c">
+  <title>개인정보·회원 탈퇴 | ClassTime 계정</title>
+  <link rel="icon" href="../assets/classtime.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.css" integrity="sha384-2nNKoOPayicGa+aRguOQuiZP+RqQ4G3jalfDeOgftkKD7zBM2gJXTwcFqCZltdv0" crossorigin="anonymous" referrerpolicy="no-referrer">
+  <link rel="stylesheet" href="../assets/account.css">
+  <script src="../assets/config.js"></script>
+  <script type="module" src="../assets/js/pages/privacy.mjs"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">본문 바로가기</a>
+  <header class="acct-header">
+    <div class="inner">
+      <a class="brand" href="../"><img src="../assets/classtime.svg" width="28" height="28" alt="">ClassTime <small>계정</small></a>
+      <nav aria-label="계정 메뉴">
+        <a href="../profile/">프로필·기기 세션 관리</a>
+        <a data-link="home" href="https://tharu8813.github.io/ClassTime/">ClassTime 홈페이지</a>
+      </nav>
+    </div>
+  </header>
+  <div class="mode-banner" role="note" data-mode-banner hidden></div>
+  <main id="main" class="acct-main">
+    <section class="card stack" data-page-error hidden aria-labelledby="page-error-title">
+      <div class="status-icon err" aria-hidden="true">!</div>
+      <h1 class="title" id="page-error-title">페이지를 열 수 없습니다</h1>
+      <p data-page-error-text></p>
+      <p class="muted">잠시 후 새로 고침해 보세요. 문제가 계속되면 <a href="https://github.com/tharu8813/ClassTime/issues">문제 신고</a>로 알려 주세요.</p>
+    </section>
+
+    <section class="stack" data-view="signin" data-title="개인정보·회원 탈퇴" aria-labelledby="privacy-title">
+      <section class="card stack">
+        <p class="eyebrow">개인정보 보호</p>
+        <h1 class="title" id="privacy-title">개인정보·회원 탈퇴</h1>
+        <p class="lead">내 온라인 데이터 요약 내보내기, 개인정보 요청 처리 상태 확인, 회원 탈퇴 신청을 진행합니다.</p>
+        <div class="notice warn" data-deletion-disabled hidden><strong>온라인 요청 API 준비 중</strong>현재 설정에서는 탈퇴·조회 API 주소가 비어 있습니다.</div>
+        <div class="notice info" data-deletion-mock hidden><strong>미리보기(Mock)</strong>요청은 실제로 저장되거나 계정이 삭제되지 않습니다.</div>
+
+        <h2 class="legend">역할별 탈퇴 처리 및 데이터 안전 안내</h2>
+        <ul class="bullets">
+          <li><strong>로컬 파일 안전:</strong> 내 PC의 수업 파일(.classtime), 워크스페이스(.classworkspace), 제출 파일(.classresult)은 절대 삭제되지 않습니다.</li>
+          <li><strong>학생 계정 탈퇴 시:</strong> 본인 프로필과 개인 식별 정보는 처리 정책에 따라 분리·삭제되며, 다른 학생의 성적이나 교사의 수업 자료는 영향받지 않습니다.</li>
+          <li><strong>교사 계정 탈퇴 시:</strong> 게시된 수업에 이미 제출된 학생의 학습·성적 기록이 의도치 않게 손실되지 않도록 관계별 보존 정책을 따릅니다.</li>
+          <li><strong>만 14세 미만(미성년 학생):</strong> 최소한의 정보만 수집하며 법정대리인 동의 및 상세 보존 기간 문구는 법률 검토 후 확정됩니다.</li>
+        </ul>
+      </section>
+
+      <section class="card stack" aria-labelledby="privacy-signin-heading">
+        <h2 id="privacy-signin-heading">본인 확인 로그인</h2>
+        <form id="privacy-signin-form" novalidate>
+          <p class="notice err form-alert" role="alert" data-form-alert hidden></p>
+          <div class="field">
+            <label for="ps-email">이메일</label>
+            <input id="ps-email" name="email" type="email" autocomplete="email" inputmode="email" spellcheck="false" required aria-describedby="ps-email-error">
+            <p class="field-error" id="ps-email-error" hidden></p>
+          </div>
+          <div class="field">
+            <label for="ps-password">비밀번호</label>
+            <div class="input-row">
+              <input id="ps-password" name="password" type="password" autocomplete="current-password" required aria-describedby="ps-password-error">
+              <button class="toggle" type="button" data-toggle-password="ps-password" aria-label="비밀번호 보기">보기</button>
+            </div>
+            <p class="field-error" id="ps-password-error" hidden></p>
+          </div>
+          <button class="btn btn-primary" type="submit">본인 확인 후 열기</button>
+        </form>
+      </section>
+    </section>
+
+    <section class="stack" data-view="manage" data-title="개인정보·회원 탈퇴" hidden aria-labelledby="privacy-manage-title">
+      <section class="card stack">
+        <div class="row">
+          <div>
+            <p class="eyebrow">개인정보 관리</p>
+            <h1 class="title" id="privacy-manage-title">내 개인정보 및 탈퇴 요청</h1>
+            <p class="muted">확인된 계정: <strong data-signed-in-email></strong></p>
+          </div>
+          <button class="btn" type="button" id="privacy-signout-btn">웹 로그아웃</button>
+        </div>
+      </section>
+
+      <section class="card stack" aria-labelledby="export-heading">
+        <h2 id="export-heading">개인정보 조회 및 내보내기</h2>
+        <p class="muted">프로필, 활성 기기 세션, 개인정보 요청 이력 및 온라인 데이터 건수를 JSON 파일로 내려받습니다.</p>
+        <p class="notice err" data-export-err hidden role="alert"></p>
+        <ul class="bullets" data-export-summary></ul>
+        <div class="actions">
+          <button class="btn btn-primary" type="button" id="export-btn">내 데이터 JSON 내려받기</button>
+        </div>
+      </section>
+
+      <section class="card stack" aria-labelledby="requests-heading">
+        <h2 id="requests-heading">개인정보 요청 처리 상태</h2>
+        <p class="notice err" data-requests-err hidden role="alert"></p>
+        <ul class="bullets" data-request-list></ul>
+      </section>
+
+      <section class="card stack" aria-labelledby="deletion-heading">
+        <h2 id="deletion-heading">회원 탈퇴 신청 (최종 확인)</h2>
+        <p class="muted">탈퇴 요청은 즉시 물리 삭제되지 않고 `received` 상태로 접수되며, 확인 절차 및 보존 정책에 따라 처리됩니다.</p>
+        <form id="privacy-delete-form" novalidate>
+          <p class="notice err form-alert" role="alert" data-form-alert hidden></p>
+          <div class="field">
+            <label for="pd-password">비밀번호 재확인</label>
+            <div class="input-row">
+              <input id="pd-password" name="password" type="password" autocomplete="current-password" required aria-describedby="pd-password-error">
+              <button class="toggle" type="button" data-toggle-password="pd-password" aria-label="비밀번호 보기">보기</button>
+            </div>
+            <p class="field-error" id="pd-password-error" hidden></p>
+          </div>
+          <div class="field">
+            <label for="pd-confirm-text">확인 문구 입력 (탈퇴 요청)</label>
+            <input id="pd-confirm-text" name="confirmText" type="text" autocomplete="off" placeholder="탈퇴 요청" required aria-describedby="pd-confirm-text-error">
+            <p class="field-error" id="pd-confirm-text-error" hidden></p>
+          </div>
+          <label class="check"><input type="checkbox" id="pd-acknowledge" name="acknowledge" aria-describedby="pd-acknowledge-error"> <span>로컬 파일은 유지되며, 온라인 계정 삭제 요청이 접수된 후 철회·보존 기준에 따라 처리됨을 확인했습니다.</span></label>
+          <p class="field-error" id="pd-acknowledge-error" hidden></p>
+          <button class="btn btn-danger" type="submit">회원 탈퇴 최종 신청</button>
+        </form>
+      </section>
+    </section>
+
+    <section class="card stack" data-view="received" data-title="탈퇴 요청 접수" hidden aria-labelledby="received-title">
+      <div class="status-icon ok" aria-hidden="true">✓</div>
+      <h1 class="title" id="received-title">회원 탈퇴 요청이 접수되었습니다</h1>
+      <p class="lead">접수 상태: <strong data-received-status>received</strong> · 보안을 위해 웹에서는 즉시 로그아웃했습니다.</p>
+      <p class="muted">내 PC의 `.classtime`, `.classworkspace`, `.classresult` 파일은 그대로 유지됩니다.</p>
+    </section>
+    <p class="sr-only" aria-live="polite" data-live></p>
+  </main>
+  <footer class="acct-footer">
+    <div class="inner">
+      <span>© ClassTime · MIT License</span>
+      <nav aria-label="바닥글">
+        <a href="../profile/">프로필·기기 세션 관리</a>
+        <a href="../#policies">이용약관·개인정보 처리방침(준비 중)</a>
+        <a href="https://github.com/tharu8813/ClassTime/issues">문제 신고</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

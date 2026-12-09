@@ -17,7 +17,9 @@ ClassTime 계정의 가입, 메일 링크(가입 확인·비밀번호 재설정�
 | `/signup/` | 회원가입 → 메일 확인 안내 | `signUp({ email, password, options: { emailRedirectTo: <루트>/auth/confirm/ } })`, 확인 메일 다시 보내기(`resend`) |
 | `/auth/confirm/` | 메일 링크 처리 | `verifyOtp({ token_hash, type })`. 가입·이메일 변경 확인, 재설정이면 새 비밀번호 입력 → `updateUser` → 웹 로그아웃 |
 | `/recover/` | 비밀번호 재설정 요청 | `resetPasswordForEmail(email, { redirectTo: <루트>/auth/confirm/ })`. 설계 문서의 `/account/recover`에 해당 |
-| `/delete/` | 계정 삭제 요청 | 서버 API(`POST /v1/me/deletion-request`, Phase 9)가 없어 **비활성**. 미리보기에서만 Mock |
+| `/profile/` | 프로필·세션 관리 | 표시 이름·언어 변경(`PATCH /v1/me/profile`), 재인증 후 이메일·비밀번호 변경, 활성 기기 목록·전체 로그아웃 |
+| `/privacy/` | 개인정보·회원 탈퇴 | 개인정보 요약 조회·JSON 내보내기(`GET /v1/me/privacy-export`), 요청 상태(`GET /v1/me/privacy-requests`), 최종 탈퇴 신청(`POST /v1/me/deletion-request`) |
+| `/delete/` | 계정 삭제 빠른 요청 | `POST /v1/me/deletion-request` 연결(`apiUrl` 미설정 시 비활성, 미리보기에서는 Mock) |
 
 앱(Phase 2A `cloud:auth-open-web`)이 열 수 있는 경로는 `/signup/`, `/recover/`, `/delete/` 세 개다.
 **웹 세션은 앱으로 넘기지 않는다.** 모든 완료 화면은 "ClassTime 프로그램으로 돌아가 로그인" 안내로 끝난다.
