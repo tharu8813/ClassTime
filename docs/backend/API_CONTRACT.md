@@ -278,7 +278,7 @@ DB 가드 예외 → 오류 코드 매핑은 `workers/api/src/errors.ts`에 표�
 | POST `/v1/admin/users/{userId}:suspend` / `:unsuspend` | 이용 제한/해제(Auth ban, 자기 자신 및 다른 admin 정지 금지) | A + `audit_logs` | **8C (구현)** |
 | POST/DELETE `/v1/admin/users/{userId}/roles/{role}` | 역할 부여·회수 | S `user_roles` + `audit_logs` | 9 (보류) |
 | POST `/v1/admin/users/{userId}/beta-pro` | 베타 Pro 지급 | R `public.grant_beta_pro` | 9 (보류) |
-| GET/PATCH `/v1/admin/feature-flags` (`/{code}`) | 서비스 플래그 조회·전환(`payment_checkout` 전환 차단) | S `service_feature_flags` + `audit_logs` | **8C (구현)** |
+| GET/PATCH `/v1/admin/feature-flags` (`/{code}`) | 서비스 플래그 조회·전환(`payment_checkout`·`free_launch_mode` 전환 차단, `email_dispatch`·`automatic_storage_cleanup` 활성화 차단; 비활성화 허용) | S `service_feature_flags` + `audit_logs` | **8C (구현)** |
 | GET/POST/PATCH `/v1/admin/incidents`, `/updates`, `/announcements`, `/components` | 서비스 상태·장애·공지 관리 | S `service_incidents`, `service_incident_updates`, `service_announcements`, `service_components` + `audit_logs` | **8C (구현)** |
 | GET `/v1/admin/audit-logs` | 운영·보안 감사 로그 조회 | S `audit_logs` | **8C (구현)** |
 | GET/PATCH `/v1/admin/support-tickets` (`/{ticketId}`, `/messages`) | 신고·문의·답변·내부 메모 처리 | S `support_tickets`, `support_messages` + `audit_logs` | **8C (구현)** |

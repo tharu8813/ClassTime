@@ -77,6 +77,47 @@ begin
      or not exists(select 1 from public.workspace_shares where workspace_id=f.workspace and grantee_user_id=x.other_teacher and revoked_at is null) then
     raise exception 'Legacy records were removed';
   end if;
-end $$;
+end $;
+-- The existing announcement RPC uses the restricted edit/grade helpers for
+-- staff and a separate enrollment path for approved students.
+do $
+declare f private_approval_fixture%rowtype; x private_owner_fixture%rowtype;
+  n integer; announcement uuid; res jsonb;
+begin
+  select * into strict f from private_approval_fixture;
+  select * into strict x from private_owner_fixture;
+  select a.id into strict announcement from api.create_announcement(f.teacher,f.workspace,'Approval review notice','Synthetic announcement for permission regression') a;
+  select count(*) into n from api.list_announcements(f.teacher,f.workspace);
+  if n <> 1 then raise exception 'Owner announcement access denied'; end if;
+  select count(*) into n from api.list_announcements(f.legacy_student,f.workspace);
+  if n <> 1 then raise exception 'Approved student announcement access denied'; end if;
+  begin
+    perform * from api.list_announcements(x.other_teacher,f.workspace);
+    raise exception 'Legacy staff announcement read accepted';
+  exception when raise_exception then
+    if sqlerrm <> 'Workspace unavailable' then raise; end if;
+  end;
+  begin
+    perform * from api.list_announcements(f.fresh_student,f.workspace);
+    raise exception 'Pending student announcement read accepted';
+  exception when raise_exception then
+    if sqlerrm <> 'Workspace unavailable' then raise; end if;
+  end;
+  begin
+    perform * from api.create_announcement(x.other_teacher,f.workspace,'Denied','Denied');
+    raise exception 'Legacy staff announcement write accepted';
+  exception when raise_exception then
+    if sqlerrm <> 'Authorized workspace editor required' then raise; end if;
+  end;
+  perform * from api.withdraw_announcement(f.teacher,f.workspace,announcement);
+  select count(*) into n from api.list_announcements(f.legacy_student,f.workspace);
+  if n <> 0 then raise exception 'Withdrawn announcement leaked to student'; end if;
+  select count(*) into n from api.list_announcements(f.teacher,f.workspace);
+  if n <> 1 then raise exception 'Withdrawn announcement staff history lost'; end if;
+  if has_function_privilege('authenticated','api.list_announcements(uuid,uuid,integer,timestamptz,uuid)','EXECUTE')
+     or has_function_privilege('anon','api.list_announcements(uuid,uuid,integer,timestamptz,uuid)','EXECUTE') then
+    raise exception 'Direct announcement RPC grant';
+  end if;
+end $;
 reset role;
 select 'private classroom owner candidate regression passed' as result;
