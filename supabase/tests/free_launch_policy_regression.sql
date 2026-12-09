@@ -2,6 +2,7 @@
 do $$
 declare
   u uuid;
+  operator_id uuid;
   b uuid;
   w uuid;
   l uuid;
@@ -12,6 +13,8 @@ declare
 begin
   begin
     insert into auth.users(id) values(gen_random_uuid()) returning id into u;
+    insert into auth.users(id) values(gen_random_uuid()) returning id into operator_id;
+    insert into public.user_roles(user_id, role) values(operator_id, 'admin');
     execute 'set local role service_role';
 
     -- 1. Existing catalog seeds (plans & plan_features) must remain untouched.
@@ -37,8 +40,16 @@ begin
     insert into public.user_roles(user_id, role) values(u, 'teacher');
     insert into public.billing_accounts(scope, owner_user_id) values('individual', u) returning id into b;
 
+    -- The administrator guard must remain active after schema bootstrap.
+    begin
+      update public.service_feature_flags set enabled=false, updated_by=u where code='free_launch_mode';
+      raise exception 'Non-admin flag change accepted';
+    exception when raise_exception then
+      if sqlerrm <> 'Administrator required' then raise; end if;
+    end;
+
     -- 2. With free_launch_mode = true, billing_entitlements applies free open launch limits.
-    update public.service_feature_flags set enabled = true where code = 'free_launch_mode';
+    update public.service_feature_flags set enabled = true, updated_by=operator_id where code = 'free_launch_mode';
     if not exists(
       select 1 from public.billing_entitlements
       where billing_account_id = b
@@ -107,7 +118,7 @@ begin
     end;
 
     -- 5. Toggling free_launch_mode = false restores original free plan limits (3 GB, 30 students, no hidden tests).
-    update public.service_feature_flags set enabled = false where code = 'free_launch_mode';
+    update public.service_feature_flags set enabled = false, updated_by=operator_id where code = 'free_launch_mode';
     if not exists(
       select 1 from public.billing_entitlements
       where billing_account_id = b
@@ -132,7 +143,7 @@ begin
     end;
 
     -- 6. automatic_storage_cleanup = false skips cleanup safely.
-    update public.service_feature_flags set enabled = false where code = 'automatic_storage_cleanup';
+    update public.service_feature_flags set enabled = false, updated_by=operator_id where code = 'automatic_storage_cleanup';
     select r.skipped, r.reason into v_skipped, v_reason from api.run_storage_retention_cleanup(10) r;
     if v_skipped is not true or v_reason <> 'flag_disabled' then
       raise exception 'Cleanup should skip when automatic_storage_cleanup is false';

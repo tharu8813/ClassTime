@@ -5,6 +5,7 @@ declare
   u_student uuid;
   u_teacher_a uuid;
   u_teacher_b uuid;
+  operator_id uuid;
   ws_id uuid;
   ws_clone_id uuid;
   ws_rev bigint;
@@ -25,9 +26,11 @@ begin
     insert into auth.users(id) values(gen_random_uuid()) returning id into u_teacher_b;
     insert into public.user_roles(user_id, role) values (u_teacher_a, 'teacher'), (u_teacher_b, 'teacher');
 
+    insert into auth.users(id) values(gen_random_uuid()) returning id into operator_id;
+    insert into public.user_roles(user_id, role) values(operator_id, 'admin');
     execute 'set local role service_role';
     -- Exercise legacy plan behavior independently of the new free-launch defaults. Rolled back with fixtures.
-    update public.service_feature_flags set enabled=false where code='free_launch_mode';
+    update public.service_feature_flags set enabled=false, updated_by=operator_id where code='free_launch_mode';
 
     -- 1. Student blocked from teacher workspace APIs
     begin
