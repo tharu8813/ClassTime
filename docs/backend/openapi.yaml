@@ -3614,6 +3614,13 @@ components:
         versionNumber: { type: integer, minimum: 1 }
         sourceDraftRevision: { type: integer, minimum: 1 }
         sealedAt: { $ref: '#/components/schemas/Timestamp' }
+        lessonIds:
+          type: array
+          description: Acknowledged sealed lesson UUID set; present on explicitly selected snapshot creation only, absent for legacy creation and history listing.
+          minItems: 1
+          maxItems: 500
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/Uuid' }
     PublishedLessonSelection:
       type: object
       required: [workspaceId, snapshotId, sourceDraftRevision, settingsRevision, lessonIds]
