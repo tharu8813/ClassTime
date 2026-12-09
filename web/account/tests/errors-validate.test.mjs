@@ -16,7 +16,7 @@ test('오류 정규화: 서버 message 원문을 버리고 코드만 남긴다',
 });
 
 test('사용자 문구: 한국어 해결 방법 안내, 알 수 없는 코드는 코드만 노출', () => {
-  for (const code of ['network_error', 'over_email_send_rate_limit', 'otp_expired', 'weak_password', 'same_password', 'invalid_credentials', 'email_not_confirmed', 'signup_disabled']) {
+  for (const code of ['network_error', 'over_email_send_rate_limit', 'otp_expired', 'flow_state_expired', 'otp_disabled', 'email_provider_disabled', 'user_banned', 'reauthentication_needed', 'unexpected_failure', 'weak_password', 'same_password', 'invalid_credentials', 'email_not_confirmed', 'signup_disabled']) {
     const { message } = describeError({ code, status: 400 });
     assert.match(message, /[가-힣]/, code);
     assert.ok(message.endsWith('.') || message.endsWith('요.'), code);

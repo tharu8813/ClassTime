@@ -114,3 +114,28 @@ export function signupAllowed(config) {
   if (config.mode === 'mock') return true;
   return config.mode === 'live' && config.policyReady;
 }
+
+/**
+ * 이메일 인증/재설정 링크의 리디렉션 대상이 현재 계정 사이트의 `/auth/confirm/`인지 검증한다.
+ * 열린 리디렉션(외부 호스트, 사용자 정보 포함 URL, 비-HTTPS)을 차단한다.
+ */
+export function isAllowedAuthRedirect(candidateUrl, siteRoot) {
+  if (typeof candidateUrl !== 'string' || !candidateUrl.trim()) return false;
+  if (typeof siteRoot !== 'string' || !siteRoot.trim()) return false;
+  let target;
+  let base;
+  try {
+    target = new URL(candidateUrl.trim());
+    base = new URL(siteRoot.trim());
+  } catch {
+    return false;
+  }
+  if (target.username || target.password) return false;
+  if (target.protocol !== 'https:' && !(target.protocol === 'http:' && isLocalHost(target.hostname))) {
+    return false;
+  }
+  if (target.origin !== base.origin) return false;
+  const basePath = base.pathname.replace(/\/+$/, '');
+  const expectedPath = `${basePath}/auth/confirm/`;
+  return target.pathname === expectedPath || target.pathname === `${basePath}/auth/confirm`;
+}

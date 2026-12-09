@@ -4,20 +4,21 @@ do $$
 declare n integer;
 begin
  select count(*) into n from pg_class where relnamespace='public'::regnamespace and relkind='r';
- if n<>79 then raise exception 'Expected 79 public tables, got %',n; end if;
+ if n<>81 then raise exception 'Expected 81 public tables, got %',n; end if;
  if exists(select 1 from pg_class where relnamespace='public'::regnamespace and relkind='r' and not relrowsecurity) then raise exception 'RLS disabled'; end if;
  select count(*) into n from pg_class where relnamespace='public'::regnamespace and relkind='v';
  if n<>17 then raise exception 'Expected 17 public views, got %',n; end if;
  if exists(select 1 from pg_class where relnamespace='public'::regnamespace and relkind='v' and not coalesce(reloptions @> array['security_invoker=true'],false)) then raise exception 'Non-invoker view'; end if;
- if (select count(*) from pg_constraint where connamespace='public'::regnamespace)<>658 then raise exception 'Constraint count mismatch'; end if;
- if (select count(*) from pg_constraint where connamespace='public'::regnamespace and contype='f')<>151 then raise exception 'FK count mismatch'; end if;
+ if (select count(*) from pg_constraint where connamespace='public'::regnamespace)<>669 then raise exception 'Constraint count mismatch'; end if;
+ if (select count(*) from pg_constraint where connamespace='public'::regnamespace and contype='f')<>153 then raise exception 'FK count mismatch'; end if;
  if exists(select 1 from pg_constraint where connamespace='public'::regnamespace and not convalidated) then raise exception 'Unvalidated constraint'; end if;
- if (select count(*) from pg_index where indrelid in(select oid from pg_class where relnamespace='public'::regnamespace))<>311 then raise exception 'Index count mismatch'; end if;
+ if (select count(*) from pg_index where indrelid in(select oid from pg_class where relnamespace='public'::regnamespace))<>314 then raise exception 'Index count mismatch'; end if;
  if exists(select 1 from pg_index where not indisvalid and indrelid in(select oid from pg_class where relnamespace='public'::regnamespace)) then raise exception 'Invalid index'; end if;
  if (select count(*) from pg_proc where pronamespace in ('public'::regnamespace,'private'::regnamespace))<>91 then raise exception 'Function count mismatch'; end if;
  -- Phase 3 (M-03, M-09) + Phase 4A + Phase 5A (M-04, M-05): schema api with 32 service_role-only functions; Phase 5A added 1 table (78 -> 79), 4 constraints (654 -> 658, 1 FK 150 -> 151), 1 index (310 -> 311), 1 private helper (89 -> 90), and 14 api functions (18 -> 32).
  -- Phase 6 (M-06A/B/C, 6E M-06E/M-06F, verified on dev 2026-12-09): private storage scope helpers 90 -> 91, api functions 32 -> 52; tables, constraints, indexes and triggers unchanged.
- if (select count(*) from pg_proc where pronamespace='api'::regnamespace)<>52 then raise exception 'api function count mismatch'; end if;
+ -- Phase 7A (M-10): added 2 tables (79 -> 81), 11 constraints (658 -> 669, 2 FKs 151 -> 153), 3 indexes (311 -> 314), 8 api functions (52 -> 60).
+ if (select count(*) from pg_proc where pronamespace='api'::regnamespace)<>60 then raise exception 'api function count mismatch'; end if;
  if exists(select 1 from pg_proc where pronamespace='api'::regnamespace and (has_function_privilege('anon',oid,'EXECUTE') or has_function_privilege('authenticated',oid,'EXECUTE'))) then raise exception 'api function grant'; end if;
  if exists(select 1 from pg_proc where pronamespace='public'::regnamespace and (has_function_privilege('anon',oid,'EXECUTE') or has_function_privilege('authenticated',oid,'EXECUTE'))) then raise exception 'Public function grant'; end if;
  if (select count(*) from pg_trigger where not tgisinternal and tgrelid in(select oid from pg_class where relnamespace='public'::regnamespace))<>110 then raise exception 'Trigger count mismatch'; end if;

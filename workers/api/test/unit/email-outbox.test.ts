@@ -1,0 +1,445 @@
+import { env } from 'cloudflare:test';
+import { describe, expect, it } from 'vitest';
+import { defaultDeps } from '../../src/deps.ts';
+import type { SystemDbContext } from '../../src/db/context.ts';
+import { enqueueEssentialEmail, processEmailOutbox } from '../../src/email/outbox.ts';
+import { ApiError } from '../../src/errors.ts';
+
+interface OutboxRow {
+  id: string;
+  recipient_user_id: string;
+  template_code: string;
+  request_id: string;
+  related_entity_id: string | null;
+  status: 'queued' | 'sending' | 'sent' | 'delivered' | 'failed' | 'bounced' | 'cancelled';
+  attempt_count: number;
+  next_attempt_at: string | null;
+  lease_until: string | null;
+  last_error_code: string | null;
+  provider_message_id: string | null;
+  sent_at: string | null;
+  created_at: string;
+}
+
+interface MockState {
+  emailDispatchEnabled: boolean;
+  sentTodayOverride?: number;
+  rows: OutboxRow[];
+  suppressedUserIds: Set<string>;
+  authEmails: Map<string, { email: string; confirmed: boolean }>;
+  usageSamples: number[];
+  resendResponses: Array<
+    | { ok: true; id: string }
+    | { ok: false; status: number; name?: string; retryAfter?: string; throwError?: Error }
+  >;
+}
+
+function createFakeEmailEnv(state: MockState, rateLimitFn: typeof defaultDeps.rateLimit = async () => true) {
+  const resendCalls: Array<{ idempotencyKey: string | null; to: string[]; subject: string }> = [];
+
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+    const headers = new Headers(init?.headers);
+
+    if (url.hostname === 'api.resend.com' && url.pathname === '/emails') {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { to: string[]; subject: string };
+      resendCalls.push({
+        idempotencyKey: headers.get('Idempotency-Key'),
+        to: body.to,
+        subject: body.subject,
+      });
+      const next = state.resendResponses.shift() ?? { ok: true, id: `re_msg_${resendCalls.length}` };
+      if (!next.ok && next.throwError) throw next.throwError;
+      if (next.ok) return Response.json({ id: next.id }, { status: 200 });
+      return Response.json(
+        { name: next.name ?? 'api_error' },
+        {
+          status: next.status,
+          headers: next.retryAfter ? { 'Retry-After': next.retryAfter } : {},
+        },
+      );
+    }
+
+    if (url.pathname === '/rest/v1/service_feature_flags') {
+      return Response.json([{ enabled: state.emailDispatchEnabled }]);
+    }
+
+    if (url.pathname.startsWith('/auth/v1/admin/users/')) {
+      const userId = decodeURIComponent(url.pathname.split('/').pop() ?? '');
+      const user = state.authEmails.get(userId);
+      if (!user) return Response.json({ message: 'not found' }, { status: 404 });
+      return Response.json({
+        id: userId,
+        email: user.email,
+        email_confirmed_at: user.confirmed ? '2026-12-09T00:00:00Z' : null,
+      });
+    }
+
+    if (url.pathname === '/rest/v1/rpc/get_email_daily_usage') {
+      const count =
+        state.sentTodayOverride ??
+        state.rows.filter((r) => r.sent_at !== null).length;
+      return Response.json([{ sent_today: count }]);
+    }
+
+    if (url.pathname === '/rest/v1/rpc/record_email_usage_sample') {
+      const args = JSON.parse(String(init?.body ?? '{}')) as { p_amount: number };
+      state.usageSamples.push(args.p_amount);
+      return Response.json(null);
+    }
+
+    if (url.pathname === '/rest/v1/rpc/enqueue_email_delivery') {
+      const args = JSON.parse(String(init?.body ?? '{}')) as {
+        p_recipient_user_id: string;
+        p_template_code: string;
+        p_request_id: string;
+        p_related_entity_id: string | null;
+      };
+      const existing = state.rows.find((r) => r.request_id === args.p_request_id);
+      if (existing) {
+        return Response.json([{ delivery_id: existing.id, status: existing.status, already_existed: true }]);
+      }
+      if (state.suppressedUserIds.has(args.p_recipient_user_id)) {
+        return Response.json([{ delivery_id: null, status: 'suppressed', already_existed: false }]);
+      }
+      const row: OutboxRow = {
+        id: `deliv-${state.rows.length + 1}`,
+        recipient_user_id: args.p_recipient_user_id,
+        template_code: args.p_template_code,
+        request_id: args.p_request_id,
+        related_entity_id: args.p_related_entity_id,
+        status: 'queued',
+        attempt_count: 0,
+        next_attempt_at: null,
+        lease_until: null,
+        last_error_code: null,
+        provider_message_id: null,
+        sent_at: null,
+        created_at: new Date().toISOString(),
+      };
+      state.rows.push(row);
+      return Response.json([{ delivery_id: row.id, status: 'queued', already_existed: false }]);
+    }
+
+    if (url.pathname === '/rest/v1/rpc/lease_email_deliveries') {
+      const args = JSON.parse(String(init?.body ?? '{}')) as {
+        p_limit: number;
+        p_lease_seconds: number;
+        p_max_attempts: number;
+        p_allow_non_critical: boolean;
+      };
+      if (!state.emailDispatchEnabled) return Response.json([]);
+
+      const nowMs = Date.now();
+      for (const r of state.rows) {
+        if (r.status === 'sending' && r.lease_until && Date.parse(r.lease_until) <= nowMs && !r.provider_message_id) {
+          r.status = 'failed';
+          r.lease_until = null;
+          r.last_error_code = 'lease_expired';
+          r.next_attempt_at = r.attempt_count < args.p_max_attempts ? new Date(nowMs).toISOString() : null;
+        }
+        if ((r.status === 'queued' || r.status === 'failed') && state.suppressedUserIds.has(r.recipient_user_id)) {
+          r.status = 'cancelled';
+          r.last_error_code = 'recipient_suppressed';
+          r.next_attempt_at = null;
+        }
+      }
+
+      const critical = new Set(['security_alert', 'account_deletion_received']);
+      const eligible = state.rows
+        .filter((r) => {
+          if (r.status !== 'queued' && r.status !== 'failed') return false;
+          if (r.provider_message_id !== null) return false;
+          if (r.attempt_count >= args.p_max_attempts) return false;
+          if (r.next_attempt_at && Date.parse(r.next_attempt_at) > nowMs) return false;
+          if (!args.p_allow_non_critical && !critical.has(r.template_code)) return false;
+          return true;
+        })
+        .slice(0, args.p_limit);
+
+      const leaseUntil = new Date(nowMs + args.p_lease_seconds * 1000).toISOString();
+      for (const r of eligible) {
+        r.status = 'sending';
+        r.lease_until = leaseUntil;
+        r.attempt_count += 1;
+      }
+      return Response.json(eligible);
+    }
+
+    if (url.pathname === '/rest/v1/rpc/complete_email_delivery') {
+      const args = JSON.parse(String(init?.body ?? '{}')) as {
+        p_delivery_id: string;
+        p_outcome: 'sent' | 'retry' | 'failed' | 'cancelled';
+        p_provider_message_id: string | null;
+        p_error_code: string | null;
+        p_next_attempt_at: string | null;
+      };
+      const row = state.rows.find((r) => r.id === args.p_delivery_id);
+      if (!row) return Response.json([], { status: 400 });
+      row.lease_until = null;
+      if (args.p_outcome === 'sent') {
+        row.status = 'sent';
+        row.provider_message_id = args.p_provider_message_id;
+        row.sent_at = new Date().toISOString();
+        row.last_error_code = null;
+        row.next_attempt_at = null;
+      } else if (args.p_outcome === 'retry') {
+        row.status = 'failed';
+        row.last_error_code = args.p_error_code;
+        row.next_attempt_at = args.p_next_attempt_at;
+      } else if (args.p_outcome === 'failed') {
+        row.status = 'failed';
+        row.last_error_code = args.p_error_code;
+        row.next_attempt_at = null;
+      } else {
+        row.status = 'cancelled';
+        row.last_error_code = args.p_error_code;
+        row.next_attempt_at = null;
+      }
+      return Response.json([
+        {
+          id: row.id,
+          status: row.status,
+          attempt_count: row.attempt_count,
+          next_attempt_at: row.next_attempt_at,
+        },
+      ]);
+    }
+
+    return new Response('unexpected path', { status: 404 });
+  };
+
+  const ctx: SystemDbContext = {
+    requestId: 'req-test-1',
+    env: { ...env, RESEND_API_KEY: 're_test_mock_key', SUPABASE_SECRET_KEY: 'sb_secret_test' },
+    deps: { ...defaultDeps, fetch: fetchImpl, rateLimit: rateLimitFn },
+  };
+
+  return { ctx, resendCalls };
+}
+
+const USER_1 = '11111111-1111-4111-8111-111111111111';
+const USER_2 = '22222222-2222-4222-8222-222222222222';
+
+describe('email outbox processing and abuse protection', () => {
+  it('does not lease or send when email_dispatch flag is disabled', async () => {
+    const state: MockState = {
+      emailDispatchEnabled: false,
+      rows: [
+        {
+          id: 'd1',
+          recipient_user_id: USER_1,
+          template_code: 'security_alert',
+          request_id: 'req-1',
+          related_entity_id: null,
+          status: 'queued',
+          attempt_count: 0,
+          next_attempt_at: null,
+          lease_until: null,
+          last_error_code: null,
+          provider_message_id: null,
+          sent_at: null,
+          created_at: '2026-12-09T00:00:00Z',
+        },
+      ],
+      suppressedUserIds: new Set(),
+      authEmails: new Map([[USER_1, { email: 'user1@example.test', confirmed: true }]]),
+      usageSamples: [],
+      resendResponses: [],
+    };
+    const { ctx, resendCalls } = createFakeEmailEnv(state);
+    const res = await processEmailOutbox(ctx);
+    expect(res.dispatched).toBe(false);
+    expect(res.reason).toBe('flag_disabled');
+    expect(resendCalls).toHaveLength(0);
+    expect(state.rows[0]!.status).toBe('queued');
+  });
+
+  it('sends once per request_id with Idempotency-Key and avoids leaking raw email addresses in result', async () => {
+    const state: MockState = {
+      emailDispatchEnabled: true,
+      rows: [],
+      suppressedUserIds: new Set(),
+      authEmails: new Map([[USER_1, { email: 'teacher@example.test', confirmed: true }]]),
+      usageSamples: [],
+      resendResponses: [{ ok: true, id: 're_sent_100' }],
+    };
+    const { ctx, resendCalls } = createFakeEmailEnv(state);
+
+    const first = await enqueueEssentialEmail(ctx, {
+      recipientUserId: USER_1,
+      templateCode: 'security_alert',
+      requestId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    });
+    const second = await enqueueEssentialEmail(ctx, {
+      recipientUserId: USER_1,
+      templateCode: 'security_alert',
+      requestId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    });
+    expect(first.already_existed).toBe(false);
+    expect(second.already_existed).toBe(true);
+    expect(state.rows).toHaveLength(1);
+
+    const result = await processEmailOutbox(ctx);
+    expect(result).toMatchObject({ dispatched: true, leased: 1, sent: 1, retried: 0, failed: 0 });
+    expect(JSON.stringify(result)).not.toContain('teacher@example.test');
+    expect(resendCalls).toHaveLength(1);
+    expect(resendCalls[0]!.idempotencyKey).toBe('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+    expect(state.rows[0]!.status).toBe('sent');
+    expect(state.rows[0]!.provider_message_id).toBe('re_sent_100');
+  });
+
+  it('reclaims expired leases and retries 429/5xx with backoff, while failing 4xx immediately', async () => {
+    const state: MockState = {
+      emailDispatchEnabled: true,
+      rows: [
+        {
+          id: 'd-stale',
+          recipient_user_id: USER_1,
+          template_code: 'security_alert',
+          request_id: 'req-stale',
+          related_entity_id: null,
+          status: 'sending',
+          attempt_count: 1,
+          next_attempt_at: null,
+          lease_until: '2020-01-01T00:00:00Z',
+          last_error_code: null,
+          provider_message_id: null,
+          sent_at: null,
+          created_at: '2026-12-09T00:00:00Z',
+        },
+        {
+          id: 'd-4xx',
+          recipient_user_id: USER_2,
+          template_code: 'service_notice',
+          request_id: 'req-4xx',
+          related_entity_id: null,
+          status: 'queued',
+          attempt_count: 0,
+          next_attempt_at: null,
+          lease_until: null,
+          last_error_code: null,
+          provider_message_id: null,
+          sent_at: null,
+          created_at: '2026-12-09T00:01:00Z',
+        },
+      ],
+      suppressedUserIds: new Set(),
+      authEmails: new Map([
+        [USER_1, { email: 'u1@example.test', confirmed: true }],
+        [USER_2, { email: 'u2@example.test', confirmed: true }],
+      ]),
+      usageSamples: [],
+      resendResponses: [
+        { ok: false, status: 429, name: 'rate_limit_exceeded', retryAfter: '120' },
+        { ok: false, status: 422, name: 'validation_error' },
+      ],
+    };
+    const { ctx } = createFakeEmailEnv(state);
+    const fixedNow = new Date('2026-12-09T12:00:00Z');
+    const result = await processEmailOutbox(ctx, { now: fixedNow });
+
+    expect(result).toMatchObject({ dispatched: true, leased: 2, sent: 0, retried: 1, failed: 1 });
+    // Stale lease reclaimed (attempt_count 1 -> 2) and scheduled for retry with backoff >= 300s (or Retry-After).
+    expect(state.rows[0]!.status).toBe('failed');
+    expect(state.rows[0]!.attempt_count).toBe(2);
+    expect(state.rows[0]!.next_attempt_at).toBe('2026-12-09T12:05:00.000Z');
+    // 4xx does not schedule a retry.
+    expect(state.rows[1]!.status).toBe('failed');
+    expect(state.rows[1]!.next_attempt_at).toBeNull();
+  });
+
+  it('defers non-critical notifications at 90% daily budget and pauses all sends at 100%', async () => {
+    const state: MockState = {
+      emailDispatchEnabled: true,
+      sentTodayOverride: 77, // >= 90% of 85 (ceil(76.5) = 77)
+      rows: [
+        {
+          id: 'd-noncrit',
+          recipient_user_id: USER_2,
+          template_code: 'lesson_published',
+          request_id: 'req-noncrit',
+          related_entity_id: null,
+          status: 'queued',
+          attempt_count: 0,
+          next_attempt_at: null,
+          lease_until: null,
+          last_error_code: null,
+          provider_message_id: null,
+          sent_at: null,
+          created_at: '2026-12-09T00:00:00Z',
+        },
+        {
+          id: 'd-crit',
+          recipient_user_id: USER_1,
+          template_code: 'security_alert',
+          request_id: 'req-crit',
+          related_entity_id: null,
+          status: 'queued',
+          attempt_count: 0,
+          next_attempt_at: null,
+          lease_until: null,
+          last_error_code: null,
+          provider_message_id: null,
+          sent_at: null,
+          created_at: '2026-12-09T00:01:00Z',
+        },
+      ],
+      suppressedUserIds: new Set(),
+      authEmails: new Map([
+        [USER_1, { email: 'u1@example.test', confirmed: true }],
+        [USER_2, { email: 'u2@example.test', confirmed: true }],
+      ]),
+      usageSamples: [],
+      resendResponses: [{ ok: true, id: 're_crit_1' }],
+    };
+    const { ctx, resendCalls } = createFakeEmailEnv(state);
+    const at90 = await processEmailOutbox(ctx);
+    expect(at90.leased).toBe(1);
+    expect(at90.sent).toBe(1);
+    expect(state.rows[0]!.status).toBe('queued');
+    expect(state.rows[1]!.status).toBe('sent');
+
+    state.sentTodayOverride = 85; // 100% of 85
+    const at100 = await processEmailOutbox(ctx);
+    expect(at100.dispatched).toBe(false);
+    expect(at100.reason).toBe('budget_exhausted');
+    expect(resendCalls).toHaveLength(1);
+  });
+
+  it('rejects deferred billing, Auth-managed templates, and rate-limited enqueue requests', async () => {
+    const state: MockState = {
+      emailDispatchEnabled: true,
+      rows: [],
+      suppressedUserIds: new Set(),
+      authEmails: new Map(),
+      usageSamples: [],
+      resendResponses: [],
+    };
+    const { ctx } = createFakeEmailEnv(state, async () => false);
+
+    await expect(
+      enqueueEssentialEmail(ctx, {
+        recipientUserId: USER_1,
+        templateCode: 'trial_ending',
+        requestId: 'req-bill',
+      }),
+    ).rejects.toMatchObject({ code: 'forbidden', status: 403 });
+
+    await expect(
+      enqueueEssentialEmail(ctx, {
+        recipientUserId: USER_1,
+        templateCode: 'password_reset',
+        requestId: 'req-auth',
+      }),
+    ).rejects.toMatchObject({ code: 'invalid_request', status: 400 });
+
+    await expect(
+      enqueueEssentialEmail(ctx, {
+        recipientUserId: USER_1,
+        templateCode: 'security_alert',
+        requestId: 'req-rl',
+      }),
+    ).rejects.toBeInstanceOf(ApiError);
+  });
+});

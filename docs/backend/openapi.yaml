@@ -2065,9 +2065,9 @@ paths:
       operationId: resendWebhook
       summary: Delivery events from Resend (Svix signature verified before any processing)
       security: []
-      x-status: planned
-      x-phase: 7
-      x-db: "S public.email_deliveries"
+      x-status: implemented
+      x-phase: 7A
+      x-db: "R api.apply_resend_webhook -> public.email_deliveries, public.email_suppressions, public.email_webhook_events"
       requestBody:
         required: true
         content:
