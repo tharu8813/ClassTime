@@ -30,7 +30,7 @@ metadata:
   - 서버용 `public.verify_live_session(user, session)`이 있다.
 - **[미구현]:** 앱 안 회원가입 폼(웹 페이지로 연결만, Phase 2B), 실제 서버와의 연동 확인(Worker 미배포), 권한 요약(`/v1/me/entitlements`, Phase 3), 역할 부여 API(교사 승격), 이메일 인증·비밀번호 재설정 메일, 미성년자 동의 절차. Auth 제공자·메일 설정은 MCP로 읽을 수 없어 **미확인**.
 - 근거: `docs/backend/DATABASE_SCHEMA.md` 3.1, `docs/backend/DATABASE_SECURITY.md` 2장.
-- **[구현·미배포] 계정 API(Phase 3):** `PATCH /v1/me/profile`(If-Match), `GET /v1/me/sessions`(`api.list_my_sessions`, 원격 미적용), `POST /v1/me/sessions:revoke-all`(`logout?scope=global`; 세션 ID 단위 폐기는 Supabase에 없음), 세션 생존 검사 연결. 교사 역할 신청은 정책 미정으로 비활성(항상 403 `teacher_role_request_disabled`). 앱 로그인 UI는 Phase 2A 범위로 미구현.
+- **[구현·미배포] 계정 API(Phase 3·7B):** `PATCH /v1/me/profile`(If-Match), `GET /v1/me/sessions`(`api.list_my_sessions`), `POST /v1/me/sessions:revoke-all`(`logout?scope=global`), `POST /v1/me/deletion-request`(Phase 7B, `Idempotency-Key`, `privacy_requests` 접수 전용), `GET /v1/me/privacy-requests`, `GET /v1/me/privacy-export`, 세션 생존 검사 연결. 웹 계정 페이지(`web/account/profile/`, `web/account/privacy/`, `web/account/delete/`)에 프로필·이메일/비밀번호 재인증 변경·세션·내보내기·탈퇴 신청 UI 구현(Mock 검증). 교사 역할 신청은 정책 미정으로 비활성(항상 403 `teacher_role_request_disabled`).
 
 ## 관련 시스템
 
