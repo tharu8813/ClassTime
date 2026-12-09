@@ -212,3 +212,29 @@ test('온라인 게시 전체 흐름, 미게시 변경 감지, 플랜 제한 iss
   assert.equal(serialized.includes('hidden@student.test'), false);
   assert.equal(serialized.includes('Bearer '), false);
 });
+
+test('teacher publish IPC validates and forwards complete cloud lesson selection', async () => {
+  const handlers = new Map();
+  const calls = [];
+  registerCloudPublishHandlers({ handle: (name, handler) => handlers.set(name, handler) }, {
+    service: { publish: async payload => { calls.push(payload); return { publication: {} }; } }
+  });
+  const invoke = payload => handlers.get('cloud:publish-publish')({}, payload);
+  const cloudWorkspaceId = crypto.randomUUID();
+  const first = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const second = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  assert.equal((await invoke({ cloudWorkspaceId, lessonIds: [second, first.toUpperCase()] })).ok, true);
+  assert.deepEqual(calls[0].lessonIds, [first, second]);
+  for (const invalid of [
+    { lessonIds: [] }, { lessonIds: null }, { lessonIds: 'local-id' },
+    { lessonIds: [first, first.toUpperCase()] }, { lessonIds: Array(1) },
+    { lessonIds: [first], createSnapshot: false }, { lessonIds: [first], snapshotId: crypto.randomUUID() }
+  ]) {
+    const result = await invoke({ cloudWorkspaceId, ...invalid });
+    assert.equal(result.ok, false);
+    assert.equal(result.error.code, 'invalid_request');
+  }
+  assert.equal(calls.length, 1);
+  assert.equal((await invoke({ cloudWorkspaceId })).ok, true);
+  assert.equal(Object.hasOwn(calls[1], 'lessonIds'), false);
+});
