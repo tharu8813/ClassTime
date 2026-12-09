@@ -378,5 +378,13 @@
   ],
   "remote_sql_bytes": 539854,
   "pending_note": "Reviewed repo-only migrations awaiting a user-approved remote apply. Move each entry into remote_migrations once applied; never edit a listed file.",
-  "pending_migrations": []
+  "pending_migrations": [
+    {
+      "version": "20261209150000",
+      "name": "classtime_phase7a_email_outbox_rpcs",
+      "bytes": 17132,
+      "md5": "7ad58701e183f93de8c420cae7fadbbd",
+      "path": "supabase/migrations/20261209150000_classtime_phase7a_email_outbox_rpcs.sql"
+    }
+  ]
 }
