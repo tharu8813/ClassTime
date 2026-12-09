@@ -39,6 +39,8 @@
 | `cloud:publish-visibility-set` | `{ cloudWorkspaceId, enrollmentId, problemId, visible: boolean }` | `visibility` | 학생별 문제 공개/숨김 설정 |
 | `cloud:publish-deadline-set` | `{ cloudWorkspaceId, problemId, dueAt: string \| null }` | `deadline` | 문제별 마감 시각 설정/해제 |
 
+스냅샷 생성은 동기화 성공 응답의 `draftRevision`을 `If-Match`로 전달한다. 동기화하지 않은 경우 연결된 로컬 리비전 또는 원격 게시 상태의 현재 리비전을 사용하며, 유효한 리비전이 없으면 `precondition_failed`로 게시를 중단한다. 동기화 직후 더 최신의 원격 리비전을 다시 가져와 자동 게시하지 않는다.
+
 ### 교사 이벤트 (`cloud:publish-event`)
 `window.classTime.onCloudPublishEvent(callback)`로 수신:
 - `{ type: 'published' | 'unpublished' | 'snapshot_created' | 'join_code_issued' | 'join_code_revoked' | 'enrollment_updated' | 'publish_error', cloudWorkspaceId, at, ... }`
