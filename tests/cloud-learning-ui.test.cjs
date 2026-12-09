@@ -36,7 +36,7 @@ describe('cloud learning renderer client helpers and student workspace integrati
     assert.ok(ws.includes('cloud-learning-client.mjs'));
     assert.ok(ws.includes('cloud-learning-ui.mjs'));
     assert.ok(ws.includes('mountCloudLearningControls'));
-    assert.ok(ws.includes('openConflictResolveDialog'));
+    assert.ok(ws.includes('openMultiConflictResolveDialog'));
     assert.ok(ws.includes('openOnlineSubmitDialog'));
     assert.ok(ws.includes('openSubmissionHistoryDialog'));
     assert.ok(ws.includes('openAnnouncementsDialog'));
