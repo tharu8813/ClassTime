@@ -131,8 +131,8 @@ function createPublishClient({ api, uuid = randomUUID } = {}) {
       try { acknowledged = normalizeLessonIds(res.data.lessonIds); }
       catch { throw new CloudError('invalid_response'); }
       if (acknowledged.length !== selection.length || acknowledged.some((id, i) => id !== selection[i])
-        || !UUID.test(String(snapshot?.id || '')) || snapshot.sourceDraftRevision !== expectedRevision
-        || (snapshot.workspaceId && snapshot.workspaceId.toLowerCase() !== id.toLowerCase())) {
+        || typeof snapshot?.id !== 'string' || !UUID.test(snapshot.id) || snapshot.sourceDraftRevision !== expectedRevision
+        || (res.data.workspaceId != null && (typeof res.data.workspaceId !== 'string' || res.data.workspaceId.toLowerCase() !== id.toLowerCase()))) {
         throw new CloudError('invalid_response');
       }
       snapshot.lessonIds = acknowledged;
