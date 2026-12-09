@@ -470,4 +470,321 @@ describe('cloud learning service: autosave, conflict backup, offline queue, subm
       err => err.code === 'limit_exceeded'
     );
   });
+
+  it('detects 3-problem multi-PC conflict, compares diffs read-only, and resolves all with snapshot backup', async () => {
+    fake = await startFakeLearningCloud();
+    const userDataA = await fsp.mkdtemp(path.join(os.tmpdir(), 'classtime-8b-pcA-'));
+    const userDataB = await fsp.mkdtemp(path.join(os.tmpdir(), 'classtime-8b-pcB-'));
+    tempDirs.push(userDataA, userDataB);
+
+    const enrollmentId = crypto.randomUUID();
+    const workspaceId = crypto.randomUUID();
+    const snapshotId = crypto.randomUUID();
+    const probs = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+
+    fake.seedEnrollment({
+      enrollmentId,
+      workspaceId,
+      snapshotId,
+      problems: probs.map(problemId => ({ problemId, visible: true, dueAt: null, attemptLimit: 3 }))
+    });
+
+    const problemDefs = probs.map((id, i) => ({
+      id,
+      title: `문제 ${i + 1}`,
+      description: `문제 ${i + 1} 설명`,
+      type: 'console',
+      points: 100,
+      settings: { language: 'java', attemptLimit: 3 },
+      files: [{ id: `main-${i}`, path: 'Main.java', content: `class Main { int x = ${i}; }`, readOnly: false }],
+      tests: [{ id: `t-${i}`, type: 'console', input: '', expectedOutput: 'ok', weight: 1, required: true }]
+    }));
+
+    // PC A saves all 3 problems to cloud (draftRevision = 1)
+    const pcADoc = await createLockedLessonDoc({ userData: userDataA, accountId: STUDENT_ONE.id, enrollmentId, workspaceId, snapshotId, problems: problemDefs });
+    const { service: svcA } = buildContext(fake, { userData: userDataA, openDocument: pcADoc.openDocument });
+    for (const [i, pId] of probs.entries()) {
+      const doc = await pcADoc.openDocument(pcADoc.cachePath);
+      doc.mutate(doc.profile.id, doc.workspaceId, s => {
+        s.codes[`main-${i}`] = `// PC A cloud code ${i}\nclass Main { int x = ${i + 100}; }`;
+      });
+      await doc.flush();
+      await doc.close();
+      await svcA.saveDraft({ enrollmentId, problemId: pId, reason: 'manual' });
+    }
+
+    // PC B has local edits against starter code on all 3 problems without prior cloud sync
+    const pcBDoc = await createLockedLessonDoc({ userData: userDataB, accountId: STUDENT_ONE.id, enrollmentId, workspaceId, snapshotId, problems: problemDefs });
+    for (const [i, pId] of probs.entries()) {
+      const doc = await pcBDoc.openDocument(pcBDoc.cachePath);
+      doc.mutate(doc.profile.id, doc.workspaceId, s => {
+        s.codes[`main-${i}`] = `// PC B local code ${i}\nclass Main { int x = ${i + 200}; }`;
+      });
+      await doc.flush();
+      await doc.close();
+    }
+    const { service: svcB, events: eventsB } = buildContext(fake, { userData: userDataB, openDocument: pcBDoc.openDocument });
+
+    const syncRes = await svcB.syncProgress({ enrollmentId });
+    const conflicts = syncRes.items.filter(item => item.hasConflict);
+    assert.equal(conflicts.length, 3, 'all 3 problems must be flagged as conflicts on second PC');
+    assert.equal(eventsB.filter(e => e.type === 'sync_conflict').length, 3);
+
+    // compareConflict must be read-only and return accurate file diffs
+    const cmp = await svcB.compareConflict({ enrollmentId, problemId: probs[0] });
+    assert.equal(cmp.problemTitle, '문제 1');
+    assert.equal(cmp.summary.modifiedCount, 1);
+    assert.match(cmp.files[0].localContent, /PC B local code 0/);
+    assert.match(cmp.files[0].cloudContent, /PC A cloud code 0/);
+
+    // Verify .classtime was NOT modified by compareConflict
+    {
+      const doc = await pcBDoc.openDocument(pcBDoc.cachePath);
+      const sess = doc.get(doc.profile.id, doc.workspaceId);
+      assert.match(sess.codes['main-0'], /PC B local code 0/);
+      await doc.close();
+    }
+
+    // Resolve problem 0 & 1 with use-cloud (creates snapshot backup), problem 2 with keep-local
+    const r0 = await svcB.resolveConflict({ enrollmentId, problemId: probs[0], resolution: 'use-cloud' });
+    const r1 = await svcB.resolveConflict({ enrollmentId, problemId: probs[1], resolution: 'use-cloud' });
+    const r2 = await svcB.resolveConflict({ enrollmentId, problemId: probs[2], resolution: 'keep-local' });
+    assert.equal(r0.backupSnapshotCreated, true);
+    assert.equal(r1.backupSnapshotCreated, true);
+    assert.equal(r2.backupSnapshotCreated, false);
+
+    // Verify final codes and snapshot backup
+    {
+      const doc = await pcBDoc.openDocument(pcBDoc.cachePath);
+      const sess = doc.get(doc.profile.id, doc.workspaceId);
+      assert.match(sess.codes['main-0'], /PC A cloud code 0/);
+      assert.match(sess.codes['main-1'], /PC A cloud code 1/);
+      assert.match(sess.codes['main-2'], /PC B local code 2/);
+      assert.ok((doc.data.snapshots || []).some(sn => sn.reason === 'cloud-conflict-backup'));
+      await doc.close();
+    }
+  });
+
+  it('prevents duplicate submissions on uncertain timeout and concurrent double-submit', async () => {
+    fake = await startFakeLearningCloud();
+    const userData = await fsp.mkdtemp(path.join(os.tmpdir(), 'classtime-8b-idem-'));
+    tempDirs.push(userData);
+
+    const enrollmentId = crypto.randomUUID();
+    const workspaceId = crypto.randomUUID();
+    const snapshotId = crypto.randomUUID();
+    const prob1 = crypto.randomUUID();
+    const prob2 = crypto.randomUUID();
+
+    fake.seedEnrollment({
+      enrollmentId,
+      workspaceId,
+      snapshotId,
+      problems: [
+        { problemId: prob1, visible: true, dueAt: null, attemptLimit: 3 },
+        { problemId: prob2, visible: true, dueAt: null, attemptLimit: 3 }
+      ]
+    });
+
+    const { cachePath, openDocument } = await createLockedLessonDoc({
+      userData,
+      accountId: STUDENT_ONE.id,
+      enrollmentId,
+      workspaceId,
+      snapshotId,
+      problems: [
+        {
+          id: prob1,
+          title: '문제1',
+          description: '문제1 설명',
+          type: 'console',
+          points: 100,
+          settings: { language: 'java', attemptLimit: 3 },
+          files: [{ id: 'f1', path: 'Main.java', content: 'class Main {}', readOnly: false }],
+          tests: [{ id: 't1', type: 'console', input: '', expectedOutput: 'ok', weight: 1, required: true }]
+        },
+        {
+          id: prob2,
+          title: '문제2',
+          description: '문제2 설명',
+          type: 'console',
+          points: 100,
+          settings: { language: 'java', attemptLimit: 3 },
+          files: [{ id: 'f2', path: 'Main.java', content: 'class Main {}', readOnly: false }],
+          tests: [{ id: 't2', type: 'console', input: '', expectedOutput: 'ok', weight: 1, required: true }]
+        }
+      ]
+    });
+
+    const { service } = buildContext(fake, { userData, openDocument });
+
+    // 1. Uncertain outcome: server commits submission + idempotency record, then drops connection
+    fake.state.faults.dropAfterSubmissionCommitOnce = true;
+    const firstTry = await service.submitProblem({ enrollmentId, problemId: prob1, alsoSaveLocalResult: false });
+    assert.equal(firstTry.queued, true);
+    assert.equal(fake.state.submissions.size, 1);
+
+    const queued = await service.store.listQueue(STUDENT_ONE.id, { enrollmentId });
+    assert.equal(queued.length, 1);
+    assert.ok(queued[0].payload.manifestObjectId, 'uploaded manifest metadata is preserved on uncertain failure');
+
+    // Re-submitting same unchanged problem once network returns reuses the queued idempotencyKey + manifestObjectId without 409 or duplicate
+    fake.state.faults.forceOffline = false;
+    const secondTry = await service.submitProblem({ enrollmentId, problemId: prob1, alsoSaveLocalResult: false });
+    assert.equal(secondTry.queued, false);
+    assert.equal(fake.state.submissions.size, 1, 'server must not create duplicate submission');
+    assert.equal((await service.store.listQueue(STUDENT_ONE.id, { enrollmentId })).length, 0);
+
+    // 2. Concurrent double-submit for prob2 uses single-flight guard
+    const [a, b] = await Promise.all([
+      service.submitProblem({ enrollmentId, problemId: prob2, alsoSaveLocalResult: false }),
+      service.submitProblem({ enrollmentId, problemId: prob2, alsoSaveLocalResult: false })
+    ]);
+    assert.equal(a.submission.id, b.submission.id);
+    assert.equal(fake.state.submissions.size, 2);
+    assert.ok(cachePath);
+  });
+
+  it('recovers local code, offline queue, and unresolved conflicts after force-quit and reconnects cleanly', async () => {
+    fake = await startFakeLearningCloud();
+    const userData = await fsp.mkdtemp(path.join(os.tmpdir(), 'classtime-8b-crash-'));
+    tempDirs.push(userData);
+
+    const enrollmentId = crypto.randomUUID();
+    const workspaceId = crypto.randomUUID();
+    const snapshotId = crypto.randomUUID();
+    const prob1 = crypto.randomUUID();
+
+    fake.seedEnrollment({
+      enrollmentId,
+      workspaceId,
+      snapshotId,
+      problems: [{ problemId: prob1, visible: true, dueAt: null, attemptLimit: 3 }]
+    });
+
+    const { cachePath, openDocument } = await createLockedLessonDoc({
+      userData,
+      accountId: STUDENT_ONE.id,
+      enrollmentId,
+      workspaceId,
+      snapshotId,
+      problems: [{
+        id: prob1,
+        title: '문제1',
+        description: '문제1 설명',
+        type: 'console',
+        points: 100,
+        settings: { language: 'java', attemptLimit: 3 },
+        files: [{ id: 'f1', path: 'Main.java', content: 'class Main {}', readOnly: false }],
+        tests: [{ id: 't1', type: 'console', input: '', expectedOutput: 'ok', weight: 1, required: true }]
+      }]
+    });
+
+    // Session 1: student edits, goes offline, queues attempt + submission, and "crashes" (no close() call)
+    {
+      const { service, events } = buildContext(fake, { userData, openDocument });
+      const doc = await openDocument(cachePath);
+      doc.mutate(doc.profile.id, doc.workspaceId, s => {
+        s.codes.f1 = 'class Main { int crashSafe = 42; }';
+      });
+      await doc.flush();
+      await doc.close();
+
+      fake.state.faults.forceOffline = true;
+      await assert.rejects(() => service.saveDraft({ enrollmentId, problemId: prob1, reason: 'manual' }));
+      assert.ok(events.some(e => e.type === 'autosave_status' && e.status === 'offline'));
+
+      const attRes = await service.recordAttempt({ enrollmentId, problemId: prob1, outcome: 'passed', reportedScore: 100 });
+      const subRes = await service.submitProblem({ enrollmentId, problemId: prob1, alsoSaveLocalResult: true });
+      assert.equal(attRes.queued, true);
+      assert.equal(subRes.queued, true);
+      assert.ok(fs.existsSync(subRes.localResultPath));
+    }
+
+    // Session 2 (restart after force-quit): network is back, transient 503 once then succeeds
+    fake.state.faults.forceOffline = false;
+    fake.state.faults.forceStatusQueue.push({ status: 503, code: 'upstream_unavailable', message: '일시 오류' });
+
+    const { service: recovered } = buildContext(fake, { userData, openDocument });
+    assert.equal((await recovered.store.countPending(STUDENT_ONE.id)) >= 2, true);
+
+    // Concurrent retryQueue calls share single-flight execution
+    const [r1, r2] = await Promise.all([
+      recovered.retryQueue({ enrollmentId }),
+      recovered.retryQueue({ enrollmentId })
+    ]);
+    assert.equal(r1.processed, r2.processed);
+    // First item hit 503 -> still pending; second retry drains it cleanly
+    const r3 = await recovered.retryQueue({ enrollmentId });
+    assert.equal(r3.remaining, 0);
+    assert.equal(fake.state.submissions.size, 1);
+
+    // Verify student code in .classtime is intact
+    const doc = await openDocument(cachePath);
+    assert.match(doc.get(doc.profile.id, doc.workspaceId).codes.f1, /crashSafe = 42/);
+    await doc.close();
+  });
+
+  it('handles lesson unpublish (410 gone) and enrollment block (403 forbidden) without losing local work', async () => {
+    fake = await startFakeLearningCloud();
+    const userData = await fsp.mkdtemp(path.join(os.tmpdir(), 'classtime-8b-access-'));
+    tempDirs.push(userData);
+
+    const enrollmentId = crypto.randomUUID();
+    const workspaceId = crypto.randomUUID();
+    const snapshotId = crypto.randomUUID();
+    const prob1 = crypto.randomUUID();
+
+    fake.seedEnrollment({
+      enrollmentId,
+      workspaceId,
+      snapshotId,
+      problems: [{ problemId: prob1, visible: true, dueAt: null, attemptLimit: 3 }]
+    });
+
+    const { cachePath, openDocument } = await createLockedLessonDoc({
+      userData,
+      accountId: STUDENT_ONE.id,
+      enrollmentId,
+      workspaceId,
+      snapshotId,
+      problems: [{
+        id: prob1,
+        title: '문제1',
+        description: '문제1 설명',
+        type: 'console',
+        points: 100,
+        settings: { language: 'java', attemptLimit: 3 },
+        files: [{ id: 'f1', path: 'Main.java', content: 'class Main {}', readOnly: false }],
+        tests: [{ id: 't1', type: 'console', input: '', expectedOutput: 'ok', weight: 1, required: true }]
+      }]
+    });
+
+    const doc = await openDocument(cachePath);
+    doc.mutate(doc.profile.id, doc.workspaceId, s => {
+      s.codes.f1 = 'class Main { int preserved = 1; }';
+    });
+    await doc.flush();
+    await doc.close();
+
+    const { service, events } = buildContext(fake, { userData, openDocument });
+
+    fake.state.faults.forceStatusOnce = { status: 410, code: 'gone', message: '수업 종료' };
+    await assert.rejects(
+      () => service.saveDraft({ enrollmentId, problemId: prob1, reason: 'manual' }),
+      err => err.code === 'gone'
+    );
+    assert.ok(events.some(e => e.type === 'autosave_status' && e.status === 'access_changed' && e.code === 'gone'));
+
+    fake.state.faults.forceStatusOnce = { status: 403, code: 'forbidden', message: '차단됨' };
+    await assert.rejects(
+      () => service.saveDraft({ enrollmentId, problemId: prob1, reason: 'manual' }),
+      err => err.code === 'forbidden'
+    );
+    assert.ok(events.some(e => e.type === 'autosave_status' && e.status === 'access_changed' && e.code === 'forbidden'));
+
+    const docAfter = await openDocument(cachePath);
+    assert.match(docAfter.get(docAfter.profile.id, docAfter.workspaceId).codes.f1, /preserved = 1/);
+    await docAfter.close();
+  });
 });
