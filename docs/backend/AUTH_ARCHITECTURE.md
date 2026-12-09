@@ -69,6 +69,13 @@
 | 웹 계정 페이지 자체 로그인 | 사용(supabase-js 기본 PKCE) | 브라우저 클라이언트 |
 | 데스크톱 소셜·SSO | 사용 | RFC 8252 |
 
+### 3.8 개발 계정 도메인·CORS·호스팅 헤더
+
+- 계정 주소는 `https://account-dev.class-time.app`과 기존 `https://classtime-account-dev.pages.dev`를 유지한다. 기존 인증 링크 호환을 위해 두 주소의 `/auth/confirm/` 리디렉션 허용 여부를 확인한다. 현재 설정 및 사용자 검증 보고는 [DEV_EXTERNAL_INTEGRATION_RUNBOOK.md](DEV_EXTERNAL_INTEGRATION_RUNBOOK.md)를 우선하며 대시보드 값은 별도 확인한다.
+- 웹 프로필·개인정보·문의 기능은 Worker API도 호출한다. `account-cors.ts`는 위 두 정확한 Origin만 허용하고 와일드카드·credentials는 허용하지 않는다. 인증·인가는 별도이며 Electron Main의 Origin 없는 요청은 유지한다.
+- Pages 배포용 `web/account/_headers`는 HTML CSP 및 미리보기와 일치해야 한다. CSP에는 현재 Worker API 연결 대상이 포함되며, 프레임 차단·no-referrer·no-store를 유지한다. 실제 배포 응답은 별도로 검증한다.
+- 테스트는 `workers/api/test/unit/account-cors.test.ts`와 `web/account/tests/static.test.mjs`를 기준으로 한다.
+
 ## 4. 토큰 보관
 
 | 비교 | Main 메모리 + `safeStorage` 파일 (채택) | OS 자격 증명 관리자(keytar) | 렌더러 localStorage |

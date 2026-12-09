@@ -90,3 +90,8 @@ metadata:
 - `references/local-auth.md`
 - `core/classtime-file.cjs`, `src/shared/student-auth.mjs`, `electron/learning-ipc.cjs`, `core/workspace-password.cjs`, `electron/role.cjs`
 - `docs/backend/DATABASE_SCHEMA.md`, `docs/backend/DATABASE_FUNCTIONS.md`
+
+## 개발 계정 도메인 및 현재 웹 정책
+
+- 개발 계정 웹 주소는 `account-dev.class-time.app` 및 `classtime-account-dev.pages.dev`를 유지한다. 실제 Site URL/Redirect URL/SMTP 상태는 [개발 통합 기록](../../../docs/backend/DEV_EXTERNAL_INTEGRATION_RUNBOOK.md)을 우선한다.
+- 최신 웹은 Worker API도 호출한다. 정확한 두 Origin만 허용하며 인증·인가 및 no-store/no-referrer CSP 정책을 유지한다. Pages `_headers`는 저장소에 복구되었으며 실제 배포 여부는 별도 검증한다. 자세한 기준은 [인증 설계](../../../docs/backend/AUTH_ARCHITECTURE.md) 3.8과 [계정 웹 README](../../../web/account/README.md) 3장.

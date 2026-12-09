@@ -68,3 +68,7 @@ node scripts/classtime-skills.cjs drift
 ```
 
 저장소 쪽 변화(마이그레이션 폴더 생김, wrangler 설정 생김, 로컬 SQLite 버전 변경)는 자동으로 잡는다. Supabase 문서 일관성은 `node scripts/classtime-skills.cjs docs`, 원격과의 차이는 MCP로 받은 지문을 `remote --input`으로 비교한다. Cloudflare·Resend 원격 상태는 MCP로 읽기 전용 조회한 뒤 `survey.json`과 이 문서를 함께 고친다.
+
+## 후속 기록 안내
+
+이 조사 시점 이후 dev 맞춤 도메인과 계정·메일 구성이 변경되었다. 최신 사용자 보고 및 검증 범위는 [개발 통합 기록](../../../../docs/backend/DEV_EXTERNAL_INTEGRATION_RUNBOOK.md), 로컬 백업 대조는 [복구 감사](../../../../docs/backend/LOCAL_RESCUE_AUDIT_2026-12-10.md)를 참조한다. 기계 판독용 survey.json은 이번 저장소 비교를 원격 재조사로 오인하지 않도록 그대로 둔다.

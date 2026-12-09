@@ -18,8 +18,10 @@ info:
 servers:
   - url: http://127.0.0.1:8787
     description: local wrangler dev
-  - url: https://classtime-api-dev.example.workers.dev
-    description: dev (placeholder host; the real workers.dev subdomain is configured in the app, not here)
+  - url: https://api-dev.class-time.app
+    description: dev custom domain (deployment identity must be verified separately)
+  - url: https://classtime-api-dev.classtime.workers.dev
+    description: legacy dev workers.dev alias (retained)
 tags:
   - name: system
   - name: account
