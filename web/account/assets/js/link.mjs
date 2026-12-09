@@ -43,7 +43,7 @@ export function normalizeType(type) {
 export function classifyLink(parsed) {
   const linkType = SUPPORTED_TYPES.includes(parsed.type) ? normalizeType(parsed.type) : '';
   if (parsed.errorCode) {
-    return parsed.errorCode === 'otp_expired'
+    return parsed.errorCode === 'otp_expired' || parsed.errorCode === 'flow_state_expired'
       ? { kind: 'expired', linkType }
       : { kind: 'invalid', reason: 'provider_error', linkType };
   }
