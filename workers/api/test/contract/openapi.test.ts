@@ -118,6 +118,7 @@ describe('routes ↔ openapi.yaml', () => {
       'POST /v1/me/roles:request-teacher',
       'POST /v1/me/sessions:revoke-all',
       'POST /v1/storage/uploads',
+      'POST /v1/webhooks/resend',
       'POST /v1/workspaces',
       'POST /v1/workspaces/{wsId}/grading-runs:batch',
       'POST /v1/workspaces/{wsId}/publication/announcements',
