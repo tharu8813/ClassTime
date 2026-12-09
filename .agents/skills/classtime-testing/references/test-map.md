@@ -28,7 +28,7 @@
 
 | 워크플로 | 하는 일 |
 |---|---|
-| `ci.yml` | Ubuntu: `npm test` + `build:ui`. Windows: 3샤드(`CLASSTIME_TEST_SHARD`) + 빌드 |
+| `ci.yml` | Ubuntu: `npm test` + `build:ui`. Windows: 3샤드(`CLASSTIME_TEST_SHARD`) + 빌드. 각 GitHub Actions runner 안에서는 테스트 파일 직렬 실행 |
 | `phase5-db-integration.yml` | 일회용 MySQL로 `db-grading-session.test.cjs` |
 | `runtime-contracts.yml` | `tsc -p tsconfig.runtime.json` 타입 계약 |
 | `shared-design-smoke.yml` | Electron GUI 스모크 |

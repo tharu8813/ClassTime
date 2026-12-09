@@ -21,7 +21,7 @@ metadata:
 상태 표기: **[구현]** 데스크톱에서 동작 · **[DB만]** Supabase에 구축됨, 프로그램 연동 없음 · **[미구현]**
 
 - **설계 확정(STEP 10):** Worker는 Vitest(workers pool)·계약 테스트, DB는 CI 일회용 Supabase 스택의 SQL 회귀, 데스크톱 클라우드 모듈은 `node:test` + 가짜 HTTP 서버. 원격 dev DB는 테스트에 쓰지 않는다: [docs/backend/TEST_STRATEGY.md](../../../docs/backend/TEST_STRATEGY.md).
-- **[구현]:** `tests/*.test.cjs`, `scripts/run-tests.cjs`(Windows 직렬, 그 외 동시 2), CI 5개 워크플로. 지도: [references/test-map.md](references/test-map.md)
+- **[구현]:** `tests/*.test.cjs`, `scripts/run-tests.cjs`(Windows 및 GitHub Actions 직렬, 그 외 로컬 동시 2), CI 5개 워크플로. 지도: [references/test-map.md](references/test-map.md)
 - **[구현] Skills·DB 문서 검사:** `tests/classtime-skills.test.cjs`가 Skills 구조, 저장소 drift, `docs/backend` 문서·스냅샷 일관성, 원격 지문 비교 로직을 오프라인으로 검사한다.
 - **[구현] DB 재구축 회귀:** `supabase/tests/`의 SQL 4개(`schema_contract.sql`, 결제·기관·학습 권한 회귀)를 CI `cloud-database-replay.yml`이 새 로컬 스택(`supabase@2.79.0`, Docker)에 마이그레이션을 다시 적용한 뒤 실행한다. pgTAP는 쓰지 않는다.
 - **[구현] 백엔드 도구 검사:** `tests/backend-env.test.cjs`가 CLI 버전 고정, 마이그레이션 원본 MD5, 출력 비밀값 가림, 점검 스크립트에 원격 변경 명령이 없음을 오프라인으로 검사한다. 로컬 점검은 `npm.cmd run backend:check`.
@@ -56,7 +56,8 @@ metadata:
 - 임시 파일은 OS 임시 폴더에 만들고 `t.after`로 지운다. 저장소 안에 산출물을 남기지 않는다.
 - 테스트 데이터는 가상 이름과 생성 UUID. 실제 학생 정보·이메일·키 금지. 키 형태가 필요하면 `'test-token-'.repeat(4)`처럼 명백한 가짜 값.
 - 시간·플랫폼 의존 테스트는 조건부 `skip`으로, 실패를 숨기지 않는다.
-- 실행·채점 마감 시간을 테스트 편의로 바꾸지 않는다(`scripts/run-tests.cjs` 주석).
+- 실행·채점 마감 시간을 테스트 편의로 바꾸지 않는다(`scripts/run-tests.cjs` 주석). GitHub Actions에서 테스트 파일을 직렬 실행하여 도구 프로세스 간 자원 경쟁을 줄인다(Windows 샤드는 유지).
+- 비동기 동기화 테스트는 고정 sleep 뒤 완료를 가정하지 말고 실제 완료/대기열 이벤트를 구독한 후 제한된 시간 동안 기다린다. 대기 한도는 테스트 자체의 실패 감지용이며 제품 실행 제한과 무관하다. 기존 결과·데이터 보존 검증을 유지한다.
 - **Windows 격리 데스크톱(`WinSta0\exebox-*`) 환경 한계**: `AppContainer` 또는 `Low Integrity`로 자식 프로세스를 실행하는 테스트(`tests/offline-workflow.test.cjs`, `tests/windows-sandbox.test.cjs`)는 `desktop: false`일 때 호출자의 Windows 데스크톱을 상속한다. 에이전트 셸이 기본 데스크톱(`WinSta0\Default`)이 아닌 격리 데스크톱(`WinSta0\exebox-*`)에서 실행되면 데스크톱 DACL이 `AppContainer`/`Low Integrity` 토큰의 접근을 차단해 `java.exe`/`javac.exe`(`user32.dll`)가 `3221225794`(`0xC0000142`, `STATUS_DLL_INIT_FAILED`), `.NET Framework` 콘솔 테스트가 `2147943514`(`0x8007045A`)로 즉시 종료되고 `stdout`/`stderr`가 비어 `offline-workflow.test.cjs:58`(`run:diagnose`) 등에서 `items: []`로 실패할 수 있다.
   - 재현·확인: `GetProcessWindowStation()` 및 `GetThreadDesktop(GetCurrentThreadId())`로 현재 데스크톱이 `WinSta0\Default`인지 확인한다.
   - 금지: 이 환경 차이를 피하려고 샌드박스 보안을 약화하거나 테스트를 `skip`·우회하지 않는다. 일반 Windows 데스크톱(`WinSta0\Default`) 또는 GitHub Actions `windows-latest` CI에서 검증한다.
