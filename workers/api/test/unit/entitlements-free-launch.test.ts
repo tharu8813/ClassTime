@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Entitlements, ErrorResponse } from '../../../../packages/api-contract/src/index.ts';
 import type { SystemDbContext } from '../../src/db/context.ts';
+import { DEFAULT_FREE_LAUNCH_NOTICE, normalizeFreeLaunchNotice } from '../../src/services/entitlements.ts';
 import { runAutomaticStorageCleanup } from '../../src/services/storage-cleanup.ts';
 import { bearer, makeTestApp } from '../helpers/app.ts';
 import { fakeDb, type Handler } from '../helpers/fake-db.ts';
@@ -9,6 +10,7 @@ import { TEST_USER_ID, validClaims } from '../helpers/tokens.ts';
 function freeLaunchFakeDb(options: {
   freeLaunchEnabled?: boolean;
   cleanupEnabled?: boolean;
+  launchNotice?: string;
   cleanupRow?: Record<string, unknown>;
 } = {}) {
   const freeLaunchEnabled = options.freeLaunchEnabled ?? true;
@@ -25,7 +27,7 @@ function freeLaunchFakeDb(options: {
         {
           code: 'free_open_launch',
           active: true,
-          launch_notice: '무료 공개 기간 운영 안내',
+          launch_notice: options.launchNotice ?? '비공개 교육 운영 안내',
           max_workspaces: null,
           max_published_workspaces: 5,
           max_students_per_workspace: 40,
@@ -87,6 +89,23 @@ function makeSystemCtx(requestId: string, fetcher: typeof fetch): SystemDbContex
 }
 
 describe('Phase 8A free launch policy', () => {
+  it('normalizes the archived public-launch notice while preserving custom notices and safe defaults', async () => {
+    const legacy = '현재 ClassTime 2.0은 정식 출시 기념 무료 공개 기간으로 운영 중이며, 모든 주요 수업·채점·동기화 기능을 결제 없이 이용하실 수 있습니다. 서비스 안정화를 위해 계정별 저장 용량 및 동시 운영 수업 수에는 기본 한도가 적용됩니다. 추후 유료 요금제 또는 정책 변경이 도입될 경우 최소 30일 전에 공지하며, 로컬 수업 파일(.classtime/.classworkspace) 및 기존 학습 기록은 안전하게 보존됩니다.';
+    expect(normalizeFreeLaunchNotice(legacy)).toBe(DEFAULT_FREE_LAUNCH_NOTICE);
+    expect(normalizeFreeLaunchNotice('   ')).toBe(DEFAULT_FREE_LAUNCH_NOTICE);
+    expect(normalizeFreeLaunchNotice(null)).toBe(DEFAULT_FREE_LAUNCH_NOTICE);
+    expect(normalizeFreeLaunchNotice('사용자 지정 공지')).toBe('사용자 지정 공지');
+    const db = freeLaunchFakeDb({ launchNotice: legacy });
+    const { request, signer } = await makeTestApp({ fetch: db.fetch });
+    const res = await request('/v1/me/entitlements', { headers: bearer(await signer.sign(validClaims())) });
+    expect(res.status).toBe(200);
+    const { data } = (await res.json()) as { data: unknown };
+    const parsed = Entitlements.parse(data);
+    expect(parsed.serviceMode).toBe('free_open_launch');
+    expect(parsed.launchNotice).toBe(DEFAULT_FREE_LAUNCH_NOTICE);
+    expect(parsed.launchNotice).not.toContain('정식 출시 기념');
+  });
+
   it('applies free_launch_mode overrides to GET /v1/me/entitlements without mutating catalog', async () => {
     const db = freeLaunchFakeDb({ freeLaunchEnabled: true });
     const { request, signer } = await makeTestApp({ fetch: db.fetch });
@@ -98,7 +117,7 @@ describe('Phase 8A free launch policy', () => {
     const { data } = (await res.json()) as { data: unknown };
     const parsed = Entitlements.parse(data);
     expect(parsed.serviceMode).toBe('free_open_launch');
-    expect(parsed.launchNotice).toBe('무료 공개 기간 운영 안내');
+    expect(parsed.launchNotice).toBe('비공개 교육 운영 안내');
     expect(parsed.planCode).toBe('free');
     expect(parsed.features).toContain('grading.hidden_tests');
     expect(parsed.features).toContain('cloud.schedule_publish');

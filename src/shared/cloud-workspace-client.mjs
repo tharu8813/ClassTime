@@ -86,7 +86,7 @@ export function computeQuotaSummary(entitlements, usage) {
   const percent = limitBytes > 0 ? Math.min(100, Math.round((usedBytes / limitBytes) * 100)) : 0;
   const warningLevel = usedBytes >= limitBytes ? 'exceeded' : percent >= 85 ? 'near' : 'normal';
   const accessState = entitlements?.accessState || (policy.code === 'free' ? 'free' : 'active');
-  const accessLabel = isFreeLaunch ? '무료 공개 운영 중' : (ACCESS_LABELS[accessState] || '무료 플랜');
+  const accessLabel = isFreeLaunch ? '무료 교육 정책 적용' : (ACCESS_LABELS[accessState] || '무료 플랜');
   const canWrite = entitlements?.canWrite !== false;
 
   const numOrNull = value => {
@@ -100,7 +100,7 @@ export function computeQuotaSummary(entitlements, usage) {
     isFreeLaunch,
     launchNotice: entitlements?.launchNotice || null,
     planCode: policy.code,
-    planLabel: isFreeLaunch ? '무료 공개' : policy.label,
+    planLabel: isFreeLaunch ? '무료 교육' : policy.label,
     isShared: isFreeLaunch ? false : policy.shared,
     usedBytes,
     limitBytes,

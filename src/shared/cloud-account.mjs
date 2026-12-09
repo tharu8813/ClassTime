@@ -185,7 +185,7 @@ export function renderCloudAccount(host, { role = 'student' } = {}) {
         const entitlements = entRes?.ok === true ? entRes.entitlements : null;
         if (entitlements?.serviceMode === 'free_open_launch') {
           launchBanner.textContent = entitlements.launchNotice
-            || '현재 ClassTime 2.0은 무료 공개 기간으로 운영 중입니다. 결제 없이 온라인 수업·채점·동기화 기능을 이용할 수 있으며, 오프라인 수업 파일 기능은 로그인 없이도 그대로 사용할 수 있습니다.';
+            || 'ClassTime 2.0은 비공개 교육 운영을 목표로 안정화 중입니다. 오프라인 수업 파일 기능은 로그인 없이도 그대로 사용할 수 있습니다.';
           launchBanner.hidden = false;
         }
         if (entRes?.ok !== true && quotaRes?.ok !== true) return;
@@ -199,7 +199,7 @@ export function renderCloudAccount(host, { role = 'student' } = {}) {
         const entitlements = entRes?.ok === true ? entRes.entitlements : null;
         if (entitlements?.serviceMode === 'free_open_launch') {
           launchBanner.textContent = entitlements.launchNotice
-            || '현재 ClassTime 2.0은 무료 공개 기간으로 운영 중입니다. 결제 없이 온라인 수업에 참여할 수 있으며, 오프라인 수업 파일(.classtime)은 로그인 없이도 그대로 사용할 수 있습니다.';
+            || 'ClassTime 2.0은 비공개 교육 운영을 목표로 안정화 중입니다. 오프라인 수업 파일(.classtime)은 로그인 없이도 그대로 사용할 수 있습니다.';
           launchBanner.hidden = false;
         }
       });

@@ -21,8 +21,18 @@ const ACCESS_RANK: Record<string, number> = { active: 3, organization_grace: 2, 
 type PlanCode = (typeof PLAN_CODES)[number];
 type AccessState = Entitlements['accessState'];
 
-export const DEFAULT_FREE_LAUNCH_NOTICE =
+// Preserve the original seeded value for recognition without rewriting an archived migration.
+const LEGACY_FREE_LAUNCH_NOTICE =
   '현재 ClassTime 2.0은 정식 출시 기념 무료 공개 기간으로 운영 중이며, 모든 주요 수업·채점·동기화 기능을 결제 없이 이용하실 수 있습니다. 서비스 안정화를 위해 계정별 저장 용량 및 동시 운영 수업 수에는 기본 한도가 적용됩니다. 추후 유료 요금제 또는 정책 변경이 도입될 경우 최소 30일 전에 공지하며, 로컬 수업 파일(.classtime/.classworkspace) 및 기존 학습 기록은 안전하게 보존됩니다.';
+
+export const DEFAULT_FREE_LAUNCH_NOTICE =
+  'ClassTime 2.0은 비공개 교육 운영을 목표로 안정화 중입니다. 온라인 기능은 별도 구독이나 결제 없이 제공하는 방향이며, 저장 용량과 사용량에는 안전 한도가 적용됩니다. 오프라인 수업 파일은 기존 방식으로 이용할 수 있습니다.';
+
+// The historical free_open_launch identifier is a quota/feature override, not an access-control policy.
+export function normalizeFreeLaunchNotice(notice?: string | null): string {
+  const value = notice?.trim();
+  return !value || value === LEGACY_FREE_LAUNCH_NOTICE ? DEFAULT_FREE_LAUNCH_NOTICE : value;
+}
 
 export const DEFAULT_FREE_LAUNCH_FEATURES = [
   'grading.hidden_tests',
@@ -79,7 +89,7 @@ export interface ResolvedFreeLaunchPolicy {
 export async function resolveFreeLaunchPolicy(ctx: SystemDbContext): Promise<ResolvedFreeLaunchPolicy> {
   const { policy, features } = await loadFreeLaunchPolicy(ctx);
   return {
-    launchNotice: policy?.launch_notice || DEFAULT_FREE_LAUNCH_NOTICE,
+    launchNotice: normalizeFreeLaunchNotice(policy?.launch_notice),
     features: features.length > 0 ? features : DEFAULT_FREE_LAUNCH_FEATURES,
     limits: {
       maxWorkspaces: policy ? limitValue(policy.max_workspaces) : DEFAULT_FREE_LAUNCH_LIMITS.maxWorkspaces,

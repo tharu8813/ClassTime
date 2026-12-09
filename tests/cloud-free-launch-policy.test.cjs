@@ -102,7 +102,7 @@ test('computeQuotaSummary handles free_open_launch mode and standard mode consis
       planCode: 'free',
       accessState: 'free',
       canWrite: true,
-      launchNotice: '무료 공개 기간 안내 문구',
+      launchNotice: '무료 교육 안내 문구',
       limits: {
         storageBytes: 200_000_000,
         maxWorkspaceStorageBytes: 50_000_000,
@@ -117,8 +117,8 @@ test('computeQuotaSummary handles free_open_launch mode and standard mode consis
 
   assert.equal(freeLaunch.isFreeLaunch, true);
   assert.equal(freeLaunch.serviceMode, 'free_open_launch');
-  assert.equal(freeLaunch.planLabel, '무료 공개');
-  assert.equal(freeLaunch.accessLabel, '무료 공개 운영 중');
+  assert.equal(freeLaunch.planLabel, '무료 교육');
+  assert.equal(freeLaunch.accessLabel, '무료 교육 정책 적용');
   assert.equal(freeLaunch.isShared, false);
   assert.equal(freeLaunch.upgradeComingSoon, false);
   assert.equal(freeLaunch.limitBytes, 200_000_000);
@@ -149,7 +149,7 @@ test('renderStorageQuotaCard hides subscription/upgrade/org UI in free_open_laun
       planCode: 'free',
       accessState: 'free',
       canWrite: true,
-      launchNotice: '무료 공개 기간 공지입니다.',
+      launchNotice: '무료 교육 정책 공지입니다.',
       limits: {
         storageBytes: 200_000_000,
         maxWorkspaceStorageBytes: 50_000_000,
@@ -164,11 +164,11 @@ test('renderStorageQuotaCard hides subscription/upgrade/org UI in free_open_laun
   renderStorageQuotaCard(host, summary, { compact: false });
   const text = host.text();
 
-  assert.ok(text.includes('무료 공개 기간'));
+  assert.ok(text.includes('무료 교육 정책'));
   assert.ok(text.includes('결제 없이 이용 가능'));
   assert.ok(text.includes('동시 게시 5개'));
   assert.ok(text.includes('수업당 학생 40명'));
-  assert.ok(text.includes('무료 공개 기간 공지입니다.'));
+  assert.ok(text.includes('무료 교육 정책 공지입니다.'));
   assert.ok(text.includes('로컬 편집(.classtime/.classworkspace)과 오프라인 저장은 한도 없이'));
 
   assert.equal(text.includes('플랜 업그레이드'), false);
@@ -203,7 +203,7 @@ test('renderCloudAccount shows free-launch notice for student and teacher withou
             planCode: 'free',
             accessState: 'free',
             canWrite: true,
-            launchNotice: '현재 무료 공개 기간으로 운영 중입니다.',
+            launchNotice: '비공개 교육 운영을 목표로 안정화 중입니다.',
             features: ['grading.hidden_tests'],
             limits: { storageBytes: 200_000_000, maxPublishedWorkspaces: 5, maxStudentsPerWorkspace: 40 }
           }
@@ -223,7 +223,7 @@ test('renderCloudAccount shows free-launch notice for student and teacher withou
     await flush();
 
     const text = host.text();
-    assert.ok(text.includes('현재 무료 공개 기간으로 운영 중입니다.'));
+    assert.ok(text.includes('비공개 교육 운영을 목표로 안정화 중입니다.'));
     assert.equal(text.includes('플랜 업그레이드'), false);
     assert.equal(text.includes('구독'), false);
     assert.equal(text.includes('결제 수단'), false);

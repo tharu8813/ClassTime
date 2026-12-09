@@ -90,13 +90,13 @@ export function renderStorageQuotaCard(host, quotaInput, { compact = false, onRe
   clear(host);
   const quota = quotaInput || computeQuotaSummary(null, null);
   const card = el('section', `cloud-quota-card${compact ? ' is-compact' : ''}`);
-  card.setAttribute('aria-label', quota.isFreeLaunch ? '클라우드 저장 용량 및 무료 공개 한도' : '클라우드 저장 용량 및 구독');
+  card.setAttribute('aria-label', quota.isFreeLaunch ? '클라우드 저장 용량 및 무료 교육 한도' : '클라우드 저장 용량 및 구독');
 
   const top = el('div', 'cloud-quota-head');
   const titleWrap = el('div', 'cloud-quota-title-wrap');
   if (quota.isFreeLaunch) {
     titleWrap.append(
-      el('strong', 'cloud-quota-plan', '무료 공개 기간'),
+      el('strong', 'cloud-quota-plan', '무료 교육 정책'),
       createPill('결제 없이 이용 가능', 'success')
     );
   } else {
@@ -146,7 +146,7 @@ export function renderStorageQuotaCard(host, quotaInput, { compact = false, onRe
       if (quota.maxStudentsPerWorkspace != null) limitParts.push(`수업당 학생 ${quota.maxStudentsPerWorkspace}명`);
       if (quota.maxFileBytes) limitParts.push(`파일당 최대 ${formatBytes(quota.maxFileBytes)}`);
       if (limitParts.length) {
-        card.append(el('p', 'small-muted cloud-quota-policy', `무료 공개 기본 한도: ${limitParts.join(' · ')}`));
+        card.append(el('p', 'small-muted cloud-quota-policy', `무료 교육 기본 한도: ${limitParts.join(' · ')}`));
       }
       if (quota.launchNotice) {
         card.append(el('p', 'small-muted cloud-quota-notice', quota.launchNotice));
