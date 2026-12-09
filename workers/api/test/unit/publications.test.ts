@@ -76,6 +76,61 @@ const pubDetailRow = (overrides: Record<string, unknown> = {}) => ({
 });
 
 describe('publications API (/v1/workspaces/:wsId/*)', () => {
+  it('restores only the current sealed student lesson IDs with owner scope and integrity checks', async () => {
+    const key = `published/${WS_ID}/${SNAP_ID}/student/${crypto.randomUUID()}`;
+    const text = JSON.stringify({
+      format: 'classtime.manifest', version: 1, kind: 'publication_student',
+      meta: { workspaceId: WS_ID, snapshotId: SNAP_ID, sourceDraftRevision: 3 },
+      lessons: [{ id: LESSON_TWO, title: 'not returned' }, { id: LESSON_ONE }],
+      problems: [{ description: 'not returned' }],
+    });
+    const bytes = new TextEncoder().encode(text);
+    const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(b => b.toString(16).padStart(2, '0')).join('');
+    await env.CLASSTIME_STORAGE.put(key, bytes);
+    let row = pubDetailRow({ current_draft_revision: 9 });
+    let refs = [{ student_manifest_key: key, student_manifest_sha256: hash }];
+    const db = fakeDb({ roles: ['teacher'] }, {
+      'POST /rest/v1/rpc/get_publication_detail': (call) => {
+        expect(call.body).toEqual({ p_actor_id: TEST_USER_ID, p_workspace_id: WS_ID });
+        return Response.json([row]);
+      },
+      'GET /rest/v1/publication_snapshots': (call) => {
+        expect(call.url.searchParams.get('id')).toBe(`eq.${SNAP_ID}`);
+        expect(call.url.searchParams.get('workspace_id')).toBe(`eq.${WS_ID}`);
+        expect(call.url.searchParams.get('created_by')).toBe(`eq.${TEST_USER_ID}`);
+        expect(call.url.searchParams.get('sealed_at')).toBe('not.is.null');
+        return Response.json(refs);
+      },
+    });
+    const { request, signer } = await makeTestApp({ fetch: db.fetch });
+    const token = await signer.sign(validClaims());
+    const url = `/v1/workspaces/${WS_ID}/publication/lessons`;
+    const get = () => request(url, { headers: bearer(token) }, pubEnv());
+    const restored = await get();
+    expect(restored.status).toBe(200);
+    expect(restored.headers.get('Cache-Control')).toBe('private, no-store');
+    expect(await restored.json()).toEqual({ data: {
+      workspaceId: WS_ID, snapshotId: SNAP_ID, sourceDraftRevision: 3, settingsRevision: 1, lessonIds: [LESSON_TWO, LESSON_ONE],
+    } });
+    row = pubDetailRow({ status: 'offline', is_live: false });
+    expect((await get()).status).toBe(200);
+    refs = [{ student_manifest_key: key, student_manifest_sha256: '0'.repeat(64) }];
+    expect((await get()).status).toBe(502);
+    refs = [{ student_manifest_key: key.replace('/student/', '/private/'), student_manifest_sha256: hash }];
+    expect((await get()).status).toBe(502);
+    refs = [];
+    expect((await get()).status).toBe(502);
+    row = pubDetailRow({ snapshot_id: null, published_draft_revision: null });
+    const reads = db.callsTo('GET', '/rest/v1/publication_snapshots').length;
+    expect(await (await get()).json()).toEqual({ data: {
+      workspaceId: WS_ID, snapshotId: null, sourceDraftRevision: null, settingsRevision: 1, lessonIds: [],
+    } });
+    expect(db.callsTo('GET', '/rest/v1/publication_snapshots')).toHaveLength(reads);
+    const denied = await request(url, { headers: bearer(token) }, { ...pubEnv(), PRIVATE_CLASSROOM_OWNER_ID: crypto.randomUUID() });
+    expect(denied.status).toBe(403);
+    expect(db.callsTo('GET', '/rest/v1/publication_snapshots')).toHaveLength(reads);
+  });
+
   it('creates sealed snapshot with strict student/private manifest separation', async () => {
     let capturedSnapshotRpc: Record<string, unknown> | undefined;
     const reservedObjects: Record<string, string> = {};
