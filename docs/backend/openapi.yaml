@@ -1082,18 +1082,7 @@ paths:
                 type: object
                 required: [data]
                 properties:
-                  data:
-                    type: object
-                    required: [workspaceId, snapshotId, sourceDraftRevision, settingsRevision, lessonIds]
-                    properties:
-                      workspaceId: { $ref: '#/components/schemas/Uuid' }
-                      snapshotId: { type: [string, 'null'], format: uuid }
-                      sourceDraftRevision: { type: [integer, 'null'], minimum: 1 }
-                      settingsRevision: { type: integer, minimum: 1 }
-                      lessonIds:
-                        type: array
-                        uniqueItems: true
-                        items: { $ref: '#/components/schemas/Uuid' }
+                  data: { $ref: '#/components/schemas/PublishedLessonSelection' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -3625,6 +3614,18 @@ components:
         versionNumber: { type: integer, minimum: 1 }
         sourceDraftRevision: { type: integer, minimum: 1 }
         sealedAt: { $ref: '#/components/schemas/Timestamp' }
+    PublishedLessonSelection:
+      type: object
+      required: [workspaceId, snapshotId, sourceDraftRevision, settingsRevision, lessonIds]
+      properties:
+        workspaceId: { $ref: '#/components/schemas/Uuid' }
+        snapshotId: { type: [string, 'null'], format: uuid }
+        sourceDraftRevision: { type: [integer, 'null'], minimum: 1 }
+        settingsRevision: { type: integer, minimum: 1 }
+        lessonIds:
+          type: array
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/Uuid' }
     PublicationSnapshotPage:
       type: object
       required: [data, page]
