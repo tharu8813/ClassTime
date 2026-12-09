@@ -1,5 +1,22 @@
 # ClassTime 2.0 실제 개발 로드맵
 
+> **2026-12-10 현재 기준:** [단일 교사·비공개 교육 운영 정책](../backend/PRIVATE_CLASSROOM_POLICY.md) 및 [#95](https://github.com/tharu8813/ClassTime/issues/95)가 아래 과거 공개 출시 계획보다 우선한다. 기존 Phase/파일 소유권/프롬프트는 역사적 기록으로 보존하며 대기 표시나 병렬 작업 지시를 현재 상태로 사용하지 않는다. 최신 실제 상태는 [CURRENT_DEVELOPMENT_STATUS.md](CURRENT_DEVELOPMENT_STATUS.md) 참조.
+
+## 현재 순차 안정화 계획
+
+| 순서 | 범위 | 추적 |
+|---|---|---|
+| 1 | 기존 PR 통합과 문서 정리 | #155, #154, #156, #95 |
+| 2 | 단일 교사 및 학생 승인, 기존 강의 구조 재사용 검토/최소 구현 | #140, #142 |
+| 3 | 인증·이메일 및 dev 배포 검증(별도 승인) | #105, #118 |
+| 4 | Windows GUI, 동기화·보안·백업·오프라인 회귀 | #143 |
+| 5 | 홈페이지/사용자 안내, 개인정보 정책, 설치본 | #144, #145 |
+| 6 | 승인된 비공개 사용 및 유지보수 | #107 |
+
+장기 보류: #101, #106, #108. 아래 원래 로드맵은 현재 실행 지시가 아니다.
+
+## 과거 Phase 계획 (2026-12-09 기록)
+
 > 최초 작성 2026-12-08 · **2026-12-09 전략 개편**: 구독제·결제(기존 Phase 8)를 추후 버전으로 보류하고, **로그인 기반 무료 온라인 서비스 우선 출시** 기준으로 Phase 7~10을 재구성했다.  
 > 기준 문서: [BACKEND_ARCHITECTURE.md](../backend/BACKEND_ARCHITECTURE.md) · [FREE_LAUNCH_POLICY.md](../backend/FREE_LAUNCH_POLICY.md) · [BILLING_DEFERMENT.md](../backend/BILLING_DEFERMENT.md) · [API_CONTRACT.md](../backend/API_CONTRACT.md)  
 > 현황 및 인수인계: [CURRENT_DEVELOPMENT_STATUS.md](CURRENT_DEVELOPMENT_STATUS.md) · [DEVELOPMENT_HANDOFF.md](DEVELOPMENT_HANDOFF.md) · [LOCAL_WORK_RECOVERY_2026-12-09.md](LOCAL_WORK_RECOVERY_2026-12-09.md)  
