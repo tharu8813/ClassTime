@@ -98,13 +98,23 @@ async function signIn(email: string, password: string): Promise<TestUser> {
   return { id: body.user.id, token: body.access_token };
 }
 
-async function grantTeacher(userId: string): Promise<void> {
+async function grantRole(userId: string, role: 'teacher' | 'admin' = 'teacher'): Promise<void> {
   const res = await fetch(`${SUPABASE_URL}/rest/v1/user_roles`, {
     method: 'POST',
     headers: { ...serverHeaders(), 'Content-Type': 'application/json', Prefer: 'return=minimal' },
-    body: JSON.stringify({ user_id: userId, role: 'teacher' }),
+    body: JSON.stringify({ user_id: userId, role }),
   });
-  expect(res.status, 'grant teacher').toBe(201);
+  expect(res.status, 'grant test role').toBe(201);
+}
+
+async function setFreeLaunch(operatorId: string, enabled: boolean): Promise<void> {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/service_feature_flags?code=eq.free_launch_mode`, {
+    method: 'PATCH',
+    headers: { ...serverHeaders(), 'Content-Type': 'application/json', Prefer: 'return=representation' },
+    body: JSON.stringify({ enabled, updated_by: operatorId }),
+  });
+  expect(res.status).toBe(200);
+  expect(await res.json()).toMatchObject([{ code: 'free_launch_mode', enabled }]);
 }
 
 const auth = (user: TestUser, extra: Record<string, string> = {}) => ({ Authorization: `Bearer ${user.token}`, ...extra });
@@ -150,25 +160,37 @@ describe.skipIf(!enabled)('Worker ↔ disposable Supabase (Phase 3)', () => {
     const free = dataEnvelope(Entitlements).parse(await (await request('/v1/me/entitlements', { headers: auth(alice) })).json()).data;
     expect(free).toMatchObject({ planCode: 'free', accessState: 'free', billingAccountId: null });
     expect(free.features.length).toBeGreaterThan(0);
+    expect(free.serviceMode).toBe('free_open_launch');
+    expect(free.limits.storageBytes).toBe(200_000_000);
+    const disabled = await request('/v1/billing/trial:claim', { method: 'POST', headers: auth(alice, { 'Idempotency-Key': crypto.randomUUID() }) });
+    expect(disabled.status).toBe(403);
+    expect(ErrorResponse.parse(await disabled.json()).error.code).toBe('trial_disabled_during_free_launch');
+    const operator = await createUser('operator');
+    await grantRole(operator.id, 'admin');
+    // Exercise the legacy policy only on the disposable DB, then restore the launch default.
+    await setFreeLaunch(operator.id, false);
+    try {
+      const student = await request('/v1/billing/trial:claim', { method: 'POST', headers: auth(alice, { 'Idempotency-Key': crypto.randomUUID() }) });
+      expect(student.status).toBe(403);
+      expect(ErrorResponse.parse(await student.json()).error.code).toBe('role_required');
 
-    const student = await request('/v1/billing/trial:claim', { method: 'POST', headers: auth(alice, { 'Idempotency-Key': crypto.randomUUID() }) });
-    expect(student.status).toBe(403);
-    expect(ErrorResponse.parse(await student.json()).error.code).toBe('role_required');
+      await grantRole(alice.id);
+      const claimed = await request('/v1/billing/trial:claim', { method: 'POST', headers: auth(alice, { 'Idempotency-Key': crypto.randomUUID() }) });
+      expect(claimed.status).toBe(200);
+      expect(dataEnvelope(Subscription).parse(await claimed.json()).data).toMatchObject({ planCode: 'pro', source: 'trial', status: 'active' });
 
-    await grantTeacher(alice.id);
-    const claimed = await request('/v1/billing/trial:claim', { method: 'POST', headers: auth(alice, { 'Idempotency-Key': crypto.randomUUID() }) });
-    expect(claimed.status).toBe(200);
-    expect(dataEnvelope(Subscription).parse(await claimed.json()).data).toMatchObject({ planCode: 'pro', source: 'trial', status: 'active' });
+      const again = await request('/v1/billing/trial:claim', { method: 'POST', headers: auth(alice, { 'Idempotency-Key': crypto.randomUUID() }) });
+      expect(again.status).toBe(409);
+      expect(ErrorResponse.parse(await again.json()).error.details).toEqual([{ issue: 'trial_already_claimed' }]);
 
-    const again = await request('/v1/billing/trial:claim', { method: 'POST', headers: auth(alice, { 'Idempotency-Key': crypto.randomUUID() }) });
-    expect(again.status).toBe(409);
-    expect(ErrorResponse.parse(await again.json()).error.details).toEqual([{ issue: 'trial_already_claimed' }]);
-
-    const pro = dataEnvelope(Entitlements).parse(await (await request('/v1/me/entitlements', { headers: auth(alice) })).json()).data;
-    expect(pro).toMatchObject({ planCode: 'pro', accessState: 'active' });
-    // Bob is unaffected by Alice's subscription.
-    const bobs = dataEnvelope(Entitlements).parse(await (await request('/v1/me/entitlements', { headers: auth(bob) })).json()).data;
-    expect(bobs.planCode).toBe('free');
+      const pro = dataEnvelope(Entitlements).parse(await (await request('/v1/me/entitlements', { headers: auth(alice) })).json()).data;
+      expect(pro).toMatchObject({ planCode: 'pro', accessState: 'active' });
+      // Bob is unaffected by Alice's subscription.
+      const bobs = dataEnvelope(Entitlements).parse(await (await request('/v1/me/entitlements', { headers: auth(bob) })).json()).data;
+      expect(bobs.planCode).toBe('free');
+    } finally {
+      await setFreeLaunch(operator.id, true);
+    }
   });
 
   it('lists only the caller’s sessions and revoke-all ends them', async () => {

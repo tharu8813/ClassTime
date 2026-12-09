@@ -20,6 +20,7 @@ export type ProfilePatch = z.infer<typeof ProfilePatch>;
 
 export const PLAN_CODES = ['free', 'pro', 'education'] as const;
 export const ACCESS_STATES = ['free', 'active', 'organization_grace', 'read_only'] as const;
+export const SERVICE_MODES = ['standard', 'free_open_launch'] as const;
 
 /** `components.schemas.Entitlements` — display only; every API re-checks on the server. */
 export const Entitlements = z.object({
@@ -28,6 +29,8 @@ export const Entitlements = z.object({
   accessState: z.enum(ACCESS_STATES),
   accessEnd: Timestamp.nullable().optional(),
   canWrite: z.boolean(),
+  serviceMode: z.enum(SERVICE_MODES).optional(),
+  launchNotice: z.string().nullable().optional(),
   features: z.array(z.string()),
   limits: z.record(z.string(), z.int().nullable()),
 });

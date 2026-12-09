@@ -90,19 +90,28 @@ export function renderStorageQuotaCard(host, quotaInput, { compact = false, onRe
   clear(host);
   const quota = quotaInput || computeQuotaSummary(null, null);
   const card = el('section', `cloud-quota-card${compact ? ' is-compact' : ''}`);
-  card.setAttribute('aria-label', '클라우드 저장 용량 및 구독');
+  card.setAttribute('aria-label', quota.isFreeLaunch ? '클라우드 저장 용량 및 무료 교육 한도' : '클라우드 저장 용량 및 구독');
 
   const top = el('div', 'cloud-quota-head');
   const titleWrap = el('div', 'cloud-quota-title-wrap');
-  titleWrap.append(
-    el('strong', 'cloud-quota-plan', `${quota.planLabel} 플랜`),
-    createPill(quota.accessLabel, quota.accessState === 'read_only' ? 'warn' : (quota.accessState === 'active' ? 'success' : ''))
-  );
-  if (quota.isShared) titleWrap.append(createPill('기관 공유 50 GB', 'info'));
+  if (quota.isFreeLaunch) {
+    titleWrap.append(
+      el('strong', 'cloud-quota-plan', '무료 교육 정책'),
+      createPill('결제 없이 이용 가능', 'success')
+    );
+  } else {
+    titleWrap.append(
+      el('strong', 'cloud-quota-plan', `${quota.planLabel} 플랜`),
+      createPill(quota.accessLabel, quota.accessState === 'read_only' ? 'warn' : (quota.accessState === 'active' ? 'success' : ''))
+    );
+    if (quota.isShared) titleWrap.append(createPill('기관 공유 50 GB', 'info'));
+  }
   top.append(titleWrap);
 
   const actionsWrap = el('div', 'cloud-quota-head-actions');
-  actionsWrap.append(el('span', 'cloud-quota-upgrade-badge', '플랜 업그레이드 · 출시 예정'));
+  if (!quota.isFreeLaunch) {
+    actionsWrap.append(el('span', 'cloud-quota-upgrade-badge', '플랜 업그레이드 · 출시 예정'));
+  }
   if (typeof onRefresh === 'function') {
     const refreshBtn = action('새로 고침', onRefresh, 'button subtle compact', 'refresh');
     actionsWrap.append(refreshBtn);
@@ -130,14 +139,28 @@ export function renderStorageQuotaCard(host, quotaInput, { compact = false, onRe
   card.append(meterWrap, stats);
 
   if (!compact) {
-    const policyList = el('p', 'small-muted cloud-quota-policy',
-      '워크스페이스 생성 수: Free · Pro · Education 모두 무제한 · 기본 용량(Free 3GB · Pro 10GB · Education 기관 공유 50GB)');
-    card.append(policyList);
+    if (quota.isFreeLaunch) {
+      const limitParts = [];
+      if (quota.maxWorkspaceStorageBytes) limitParts.push(`워크스페이스당 최대 ${formatBytes(quota.maxWorkspaceStorageBytes)}`);
+      if (quota.maxPublishedWorkspaces != null) limitParts.push(`동시 게시 ${quota.maxPublishedWorkspaces}개`);
+      if (quota.maxStudentsPerWorkspace != null) limitParts.push(`수업당 학생 ${quota.maxStudentsPerWorkspace}명`);
+      if (quota.maxFileBytes) limitParts.push(`파일당 최대 ${formatBytes(quota.maxFileBytes)}`);
+      if (limitParts.length) {
+        card.append(el('p', 'small-muted cloud-quota-policy', `무료 교육 기본 한도: ${limitParts.join(' · ')}`));
+      }
+      if (quota.launchNotice) {
+        card.append(el('p', 'small-muted cloud-quota-notice', quota.launchNotice));
+      }
+    } else {
+      const policyList = el('p', 'small-muted cloud-quota-policy',
+        '워크스페이스 생성 수: Free · Pro · Education 모두 무제한 · 기본 용량(Free 3GB · Pro 10GB · Education 기관 공유 50GB)');
+      card.append(policyList);
+    }
   }
 
   if (quota.warningLevel === 'exceeded') {
     const warn = el('p', 'warning-note cloud-quota-warning',
-      '클라우드 저장 용량이 가득 찼습니다. 새 클라우드 업로드가 제한될 수 있으며, 기존 로컬 편집과 오프라인 저장은 계속 사용할 수 있습니다.');
+      '클라우드 저장 용량이 가득 찼습니다. 불필요한 클라우드 워크스페이스나 휴지통을 정리해 공간을 확보하세요. 기존 로컬 편집(.classtime/.classworkspace)과 오프라인 저장은 한도 없이 계속 사용할 수 있습니다.');
     warn.setAttribute('role', 'status');
     card.append(warn);
   } else if (quota.warningLevel === 'near') {
@@ -148,7 +171,7 @@ export function renderStorageQuotaCard(host, quotaInput, { compact = false, onRe
 
   if (quota.accessState === 'read_only') {
     const ro = el('p', 'warning-note cloud-quota-warning',
-      '구독이 만료되어 클라우드 쓰기가 제한됩니다. 클라우드 워크스페이스 읽기 및 로컬 내보내기는 계속 가능합니다.');
+      '현재 계정은 읽기 전용 상태입니다. 클라우드 워크스페이스 읽기 및 로컬 내보내기는 계속 가능합니다.');
     card.append(ro);
   }
 
