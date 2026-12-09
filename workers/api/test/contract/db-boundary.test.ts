@@ -41,7 +41,7 @@ describe('privileged client boundary', () => {
   });
 
   it('repository functions in privileged modules take a context first (no free-standing actor ids)', () => {
-    for (const f of files.filter((file) => /^db\/(entitlements|billing|sessions|service-flags|workspaces|storage|publications|enrollments|progress|submissions|grading|announcements)\.ts$/.test(file.rel))) {
+    for (const f of files.filter((file) => /^db\/(entitlements|billing|sessions|service-flags|workspaces|storage|publications|enrollments|progress|submissions|grading|announcements|privacy)\.ts$/.test(file.rel))) {
       const exported = [...f.text.matchAll(/export async function (\w+)\(([^)]*)\)/g)];
       expect(exported.length, f.rel).toBeGreaterThan(0);
       for (const [, name, params] of exported) expect(params, `${f.rel} ${name}`).toMatch(/^ctx: (DbContext|SystemDbContext)\b/);
@@ -87,6 +87,8 @@ describe('guard message table ↔ migrations', () => {
       'Submission deadline passed',
       'Attempt limit exceeded',
       'Student file scope mismatch',
+      'Active deletion request already exists',
+      'Invalid privacy request',
     ]) {
       expect(raised).toContain(message);
       expect(DB_GUARD_ERRORS.some((rule) => rule.match.test(message)), message).toBe(true);

@@ -88,6 +88,8 @@ describe('routes ↔ openapi.yaml', () => {
       'GET /v1/health',
       'GET /v1/me',
       'GET /v1/me/entitlements',
+      'GET /v1/me/privacy-export',
+      'GET /v1/me/privacy-requests',
       'GET /v1/me/sessions',
       'GET /v1/storage/objects/{objectId}',
       'GET /v1/storage/usage',
@@ -115,6 +117,7 @@ describe('routes ↔ openapi.yaml', () => {
       'POST /v1/enrollments/{enrollmentId}/submissions',
       'POST /v1/enrollments/{enrollmentId}:withdraw',
       'POST /v1/enrollments:join',
+      'POST /v1/me/deletion-request',
       'POST /v1/me/roles:request-teacher',
       'POST /v1/me/sessions:revoke-all',
       'POST /v1/storage/uploads',
@@ -251,6 +254,11 @@ describe('packages/api-contract ↔ components.schemas', () => {
     ['AnnouncementCreate', contract.AnnouncementCreate],
     ['Announcement', contract.Announcement],
     ['AnnouncementPage', contract.AnnouncementPage],
+    ['DeletionRequestCreate', contract.DeletionRequestCreate],
+    ['PrivacyRequest', contract.PrivacyRequest],
+    ['PrivacyRequestList', contract.PrivacyRequestList],
+    ['PrivacyDataSummary', contract.PrivacyDataSummary],
+    ['PrivacyExportSummary', contract.PrivacyExportSummary],
   ];
 
   it.each(compared)('%s has the same properties and required fields', (name, schema) => {

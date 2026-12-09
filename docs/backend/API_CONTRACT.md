@@ -142,8 +142,9 @@ DB 가드 예외 → 오류 코드 매핑은 `workers/api/src/errors.ts`에 표�
 | GET `/v1/me/sessions` | 로그인된 기기 목록 | user | R `api.list_my_sessions`(M-09, 원격 미적용) | → `SessionList` | 401, 503 | E, W | 3 | M-09 |
 | POST `/v1/me/sessions:revoke-all` | 모든 기기 로그아웃 | user | U Auth `logout?scope=global`(사용자 토큰) | → 204 | 401 | S, E, W | 3 | 1 |
 | POST `/v1/me/roles:request-teacher` | 교사 역할 신청 | student | 없음(정책 미정, 비활성) | → 403 `teacher_role_request_disabled` | 403 | E, W | 3 | 승인 방식 결정 |
-| POST `/v1/me/deletion-request` | 탈퇴 요청 | user | S `privacy_requests` | `PrivacyRequestCreate` → `PrivacyRequest` | 409 | W | 9 | 보존 정책 결정 |
-| GET `/v1/me/privacy-requests` | 내 개인정보 요청 상태 | user | S `privacy_requests` | → 목록 | – | W | 9 | – |
+| POST `/v1/me/deletion-request` | 탈퇴 요청 | user | R `api.create_deletion_request` (`privacy_requests`, `audit_logs`, 필수 `Idempotency-Key`) | `DeletionRequestCreate` → `PrivacyRequest` | 400, 401, 409 `conflict`·`idempotency_conflict` | W | 7B | 3 |
+| GET `/v1/me/privacy-requests` | 내 개인정보 요청 상태 | user | S `privacy_requests` | → `PrivacyRequestList` | 401 | W | 7B | 3 |
+| GET `/v1/me/privacy-export` | 내 개인정보 요약 내보내기 | user | U+R+S `profiles`, `user_roles`, `api.list_my_sessions`, `privacy_requests`, `api.get_my_privacy_export_summary` | → `PrivacyExportSummary` | 401, 404 | W | 7B | 3 |
 
 ### 2.3 구독·라이선스
 > **[보류 — 추후 버전]**: 무료 온라인 우선 출시 전략([FREE_LAUNCH_POLICY.md](FREE_LAUNCH_POLICY.md), [BILLING_DEFERMENT.md](BILLING_DEFERMENT.md))에 따라 아래 결제·구독 변경 경로(`/v1/billing/checkout`, `:cancel`, `/invoices`, `/webhooks/payments/*`)는 **추후 버전으로 보류**되었다. 무료 공개 기간(`free_launch_mode = true`) 동안 `GET /v1/me/entitlements`는 무료 공개 권한과 `serviceMode: 'free_open_launch'`를 반환하며, `POST /v1/billing/trial:claim`은 1회성 체험권 소진을 막기 위해 비활성화된다.

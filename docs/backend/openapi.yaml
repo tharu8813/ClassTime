@@ -303,6 +303,100 @@ paths:
         '502': { $ref: '#/components/responses/Unavailable' }
         '503': { $ref: '#/components/responses/Unavailable' }
         '504': { $ref: '#/components/responses/Unavailable' }
+  /v1/me/deletion-request:
+    post:
+      tags: [account]
+      operationId: createDeletionRequest
+      summary: Submit an account deletion request (idempotent, workflow only)
+      description: |
+        Records a deletion request in public.privacy_requests without immediately deleting auth.users.
+        Requires a live session and an Idempotency-Key UUID. Returns 409 conflict if an active deletion request already exists.
+      x-status: implemented
+      x-phase: 7B
+      x-db: "R api.create_deletion_request (public.privacy_requests + public.audit_logs)"
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DeletionRequestCreate' }
+      responses:
+        '200':
+          description: Idempotent replay of existing deletion request
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/PrivacyRequest' }
+        '201':
+          description: Deletion request received
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/PrivacyRequest' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '426': { $ref: '#/components/responses/UpgradeRequired' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '502': { $ref: '#/components/responses/Unavailable' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '504': { $ref: '#/components/responses/Unavailable' }
+  /v1/me/privacy-requests:
+    get:
+      tags: [account]
+      operationId: listMyPrivacyRequests
+      summary: List caller's own privacy requests
+      x-status: implemented
+      x-phase: 7B
+      x-db: "S public.privacy_requests (subject_user_id = actorId)"
+      responses:
+        '200':
+          description: Caller's privacy requests, newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/PrivacyRequestList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '426': { $ref: '#/components/responses/UpgradeRequired' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '502': { $ref: '#/components/responses/Unavailable' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '504': { $ref: '#/components/responses/Unavailable' }
+  /v1/me/privacy-export:
+    get:
+      tags: [account]
+      operationId: exportMyPrivacyData
+      summary: Export caller's own account and privacy summary (JSON)
+      x-status: implemented
+      x-phase: 7B
+      x-db: "U profiles/roles + R api.list_my_sessions + S privacy_requests + R api.get_my_privacy_export_summary"
+      responses:
+        '200':
+          description: Self-service personal data export summary
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/PrivacyExportSummary' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '426': { $ref: '#/components/responses/UpgradeRequired' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '502': { $ref: '#/components/responses/Unavailable' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '504': { $ref: '#/components/responses/Unavailable' }
   /v1/catalog/plans:
     get:
       tags: [catalog]
@@ -2440,6 +2534,56 @@ components:
         createdAt: { $ref: '#/components/schemas/Timestamp' }
         userAgent: { type: [string, 'null'] }
         current: { type: boolean }
+    DeletionRequestCreate:
+      type: object
+      additionalProperties: false
+      required: [acknowledge]
+      properties:
+        acknowledge: { type: boolean, enum: [true] }
+    PrivacyRequest:
+      type: object
+      required: [id, kind, status, resolutionCode, createdAt, updatedAt, resolvedAt]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        kind: { type: string, enum: [access, correction, deletion, restriction, withdrawal] }
+        status: { type: string, enum: [received, verified, processing, completed, denied, withdrawn] }
+        resolutionCode:
+          type: [string, 'null']
+          enum: [fulfilled, identity_unverified, legal_retention, out_of_scope, request_withdrawn, partially_fulfilled, null]
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
+        updatedAt: { $ref: '#/components/schemas/Timestamp' }
+        resolvedAt: { type: [string, 'null'], format: date-time }
+    PrivacyRequestList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/PrivacyRequest' }
+    PrivacyDataSummary:
+      type: object
+      required: [ownedWorkspaceCount, enrollmentCount, submissionCount, storageObjectCount, storageTotalBytes, openPrivacyRequestCount]
+      properties:
+        ownedWorkspaceCount: { type: integer, minimum: 0 }
+        enrollmentCount: { type: integer, minimum: 0 }
+        submissionCount: { type: integer, minimum: 0 }
+        storageObjectCount: { type: integer, minimum: 0 }
+        storageTotalBytes: { type: integer, minimum: 0 }
+        openPrivacyRequestCount: { type: integer, minimum: 0 }
+    PrivacyExportSummary:
+      type: object
+      required: [exportedAt, account, sessions, privacyRequests, dataSummary, localDataNotice]
+      properties:
+        exportedAt: { $ref: '#/components/schemas/Timestamp' }
+        account: { $ref: '#/components/schemas/Me' }
+        sessions:
+          type: array
+          items: { $ref: '#/components/schemas/DeviceSession' }
+        privacyRequests:
+          type: array
+          items: { $ref: '#/components/schemas/PrivacyRequest' }
+        dataSummary: { $ref: '#/components/schemas/PrivacyDataSummary' }
+        localDataNotice: { type: string }
     Plan:
       type: object
       required: [code, name, billingScope, monthlyPrice, annualPrice, storageBytes, features]

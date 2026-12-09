@@ -82,7 +82,10 @@ export const DB_GUARD_ERRORS: readonly GuardRule[] = [
   { match: /^(Practice mode not available|Practice cannot record a score)$/, code: 'invalid_request', issue: 'practice_not_available' },
   { match: /^Active time cannot decrease$/, code: 'invalid_request', issue: 'active_time_decreased' },
   { match: /^Authorized teacher required$/, code: 'forbidden', issue: 'workspace_permission_required' },
-  { match: /^(Cross-student or cross-problem dependency denied|Invalid student manifest scope)$/, code: 'forbidden', issue: 'storage_scope_violation' },
+  { match: /^Cross-student or cross-problem dependency denied|Invalid student manifest scope$/, code: 'forbidden', issue: 'storage_scope_violation' },
+  // Privacy & deletion requests (Phase 7B)
+  { match: /^Active deletion request already exists$/, code: 'conflict', issue: 'deletion_request_already_active' },
+  { match: /^Invalid privacy request$/, code: 'invalid_request', issue: 'invalid_privacy_request' },
   // Revisions and lifecycle
   { match: /^(Stale or missing (draft revision|problem version)|Current workspace revision required)$/, code: 'revision_conflict', issue: 'stale_revision' },
   { match: /^(Upload reservation expired|Workspace restore period expired)$/, code: 'gone', issue: 'expired' },
