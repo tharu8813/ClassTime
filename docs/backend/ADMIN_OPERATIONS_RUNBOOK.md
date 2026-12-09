@@ -1,5 +1,7 @@
 # ClassTime 2.0 최소 운영·장애 대응 및 무료 플랜 모니터링 매뉴얼
 
+> 2026-12-10: [비공개 교육 운영 정책](PRIVATE_CLASSROOM_POLICY.md)이 우선한다. 이 관리 기능은 기존 admin 역할 기준 구현이며 단일 승인 교사 강제는 #140에서 검증한다. 자동 메일 발송, 저장소 정리, 원격 변경 및 비용 발생 작업은 별도 승인 전 활성화하지 않는다. 아래 무료 플랜 수치는 당시 설계 참고값이며 운영 확정값이 아니다.
+
 > 기준일: 2026-12-09 · 대상: Phase 8C 1인 개발자 최소 운영 체계 (`#142`)  
 > 관련 문서: [COST_AND_OPERATIONS.md](COST_AND_OPERATIONS.md) · [FREE_LAUNCH_POLICY.md](FREE_LAUNCH_POLICY.md) · [API_CONTRACT.md](API_CONTRACT.md) · [DATABASE_SECURITY.md](DATABASE_SECURITY.md)
 
@@ -25,12 +27,13 @@
 | 서비스 | 무료 한도 (2026-12-08 기준) | 80% 경보 기준 | 90%+/한도 도달 시 대응 |
 |---|---|---|---|
 | **Cloudflare Workers** | 100,000 req/일, CPU 10ms/요청 | 80,000 req/일 | 비정상 IP/토큰 요청 차단, 필요 시 Workers Paid($5/월) 전환 |
-| **Cloudflare R2** | 저장 10 GB-월, Class A 100만/월, Class B 1,000만/월 | 8 GB | `automatic_storage_cleanup` 활성화, 불필요 휴지통·만료 버전 정리 |
-| **Supabase Free** | DB 500 MB, MAU 50,000, 송신 5 GB, **7일 비활성 시 일시 중지**, 자동 백업 없음 | DB 400 MB | 일일 헬스/수집 Cron으로 비활성 중지 방지, 실운영 시 Supabase Pro($25/월) 또는 주간 암호화 덤프 백업 |
+| **Cloudflare R2** | 저장 10 GB-월, Class A 100만/월, Class B 1,000만/월 | 8 GB | 사용량 확인 및 백업 검증 후 정리 여부 별도 승인 |
+| **Supabase Free** | DB 500 MB, MAU 50,000, 송신 5 GB, **7일 비활성 시 일시 중지**, 자동 백업 없음 | DB 400 MB | 중지 정책 확인 및 암호화 백업·복구 검증; 유료 전환 별도 승인 |
 | **Resend Free** | 100통/일, 3,000통/월 | 80~85통/일 | 일반 알림 메일 지연 처리, 인증·비밀번호 재설정 메일만 우선 발송 |
 
-### 자동/수동 사용량 수집 (`service_usage_samples`)
-- `collectDailyUsageMetrics` (`workers/api/src/services/usage.ts`)가 매일(Phase 7A Cron `daily_usage_collect`) 또는 운영자 수동 실행(`POST /v1/admin/usage:collect`)으로 R2 저장 바이트, DB 행 수 추정치, 일일 이메일 발송 수를 `service_usage_samples`에 기록한다.
+### 수동 사용량 수집 (`service_usage_samples`)
+- `daily_usage_collect` Cron 연결은 검증 및 별도 승인까지 보류한다. 기존 이메일 Cron과 자동 저장소 정리 플래그는 변경하지 않는다.
+- `collectDailyUsageMetrics` (`workers/api/src/services/usage.ts`)가 현재 운영자 수동 실행(`POST /v1/admin/usage:collect`)으로 R2 저장 바이트, DB 행 수 추정치, 일일 이메일 발송 수를 `service_usage_samples`에 기록한다.
 - `service_budget_status`가 `warning`(80% 이상) 또는 `exceeded` 상태가 되면 운영자 대상 `ops_budget_alert` 메일 큐(`email_deliveries`)에 멱등하게 적재한다.
 
 ---

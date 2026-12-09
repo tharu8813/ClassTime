@@ -16,7 +16,11 @@ metadata:
 - 온라인 회원가입·로그인·프로필·역할·세션을 설계하거나 구현할 때
 - 비밀번호 재설정, 이메일 인증 흐름을 만들 때
 
-## 현재 상태 (2026-12-08 조사)
+## 현재 상태 (2026-12-10)
+
+**[미구현/검증 필요]** [비공개 운영 정책](../../../docs/backend/PRIVATE_CLASSROOM_POLICY.md)과 #140을 우선한다. 단일 승인 교사 겸 관리자 계정, 공개 교사 가입·승격 차단, 학생 가입/로그인 및 강의 참여 승인, 기존 인증·세션·IPC 경계 유지가 목표다. 서버 권한 강제는 아직 구현 검증이 필요하다. 운영자 ID/비밀값은 저장소에 넣지 않는다. **[구현]** #152 계정 기능은 main 병합되었으나 최신 원격 검증은 #105/#118에서 추적한다. 아래 조사 기록의 미구현/미배포 표시는 당시 상태이며 현재 상태는 개발 현황 및 실제 코드를 우선한다.
+
+## 기존 조사 및 구현 기록 (2026-12-08 이후)
 
 상태 표기: **[구현]** 데스크톱에서 동작 · **[DB만]** Supabase에 구축됨, 프로그램 연동 없음 · **[미구현]**
 
@@ -30,7 +34,7 @@ metadata:
   - 서버용 `public.verify_live_session(user, session)`이 있다.
 - **[미구현]:** 앱 안 회원가입 폼(웹 페이지로 연결만, Phase 2B), 실제 서버와의 연동 확인(Worker 미배포), 권한 요약(`/v1/me/entitlements`, Phase 3), 역할 부여 API(교사 승격), 이메일 인증·비밀번호 재설정 메일, 미성년자 동의 절차. Auth 제공자·메일 설정은 MCP로 읽을 수 없어 **미확인**.
 - 근거: `docs/backend/DATABASE_SCHEMA.md` 3.1, `docs/backend/DATABASE_SECURITY.md` 2장.
-- **[구현·미배포] 계정 API(Phase 3):** `PATCH /v1/me/profile`(If-Match), `GET /v1/me/sessions`(`api.list_my_sessions`, 원격 미적용), `POST /v1/me/sessions:revoke-all`(`logout?scope=global`; 세션 ID 단위 폐기는 Supabase에 없음), 세션 생존 검사 연결. 교사 역할 신청은 정책 미정으로 비활성(항상 403 `teacher_role_request_disabled`). 앱 로그인 UI는 Phase 2A 범위로 미구현.
+- **[구현·미배포] 계정 API(Phase 3·7B):** `PATCH /v1/me/profile`(If-Match), `GET /v1/me/sessions`(`api.list_my_sessions`), `POST /v1/me/sessions:revoke-all`(`logout?scope=global`), `POST /v1/me/deletion-request`(Phase 7B, `Idempotency-Key`, `privacy_requests` 접수 전용), `GET /v1/me/privacy-requests`, `GET /v1/me/privacy-export`, 세션 생존 검사 연결. 웹 계정 페이지(`web/account/profile/`, `web/account/privacy/`, `web/account/delete/`)에 프로필·이메일/비밀번호 재인증 변경·세션·내보내기·탈퇴 신청 UI 구현(Mock 검증). 교사 역할 신청은 정책 미정으로 비활성(항상 403 `teacher_role_request_disabled`).
 
 ## 관련 시스템
 
@@ -49,7 +53,7 @@ metadata:
 ### 온라인 계정을 처음 만들 때
 1. 공식 `supabase` Skill의 Auth 안내를 읽는다(Supabase Auth는 자주 바뀌므로 공식 문서 확인).
 2. `classtime-database`의 재검증으로 `public.profiles`·`public.user_roles`·정책이 문서와 같은지 확인한다. Auth 제공자·메일·JWT 만료 설정은 대시보드에서 사용자와 함께 확인한다.
-3. 역할은 이미 서버 전용 `public.user_roles`에 있다. `user_metadata`나 클라이언트 입력으로 역할을 정하지 않는다. 교사 승격·관리자 부여는 Worker가 `service_role`로 기록하고 `public.audit_logs`에 남긴다. 기관 내 역할(owner·admin·teacher·student)은 별도 표 `public.organization_members`(`classtime-education`).
+3. 역할은 이미 서버 전용 `public.user_roles`에 있다. `user_metadata`나 클라이언트 입력으로 역할을 정하지 않는다. 교사·관리자 권한은 승인된 단일 운영자로 제한하는 정책을 적용할 예정이며 공개 승격 경로는 만들지 않는다. 권한 변경은 서버 측 승인·감사 로그로 관리한다. 기관 내 역할(owner·admin·teacher·student)은 별도 표 `public.organization_members`(`classtime-education`).
 4. 데스크톱 앱 로그인은 주 프로세스에서 처리하고, 토큰은 `safeStorage`로 보관한다. 렌더러에는 토큰을 넘기지 않는다.
 5. 이메일 인증·재설정 메일은 발송 도메인 등록 이후에만 실사용 가능하다(`classtime-email`).
 6. 미성년자 가입 조건(보호자 동의 등)을 정책 문서로 먼저 정한다(`classtime-security`).

@@ -3,8 +3,7 @@
 [AGENTS.md](../AGENTS.md) 3장의 권한 3단계를 서비스·작업별로 펼친 표입니다. 이 문서와 `AGENTS.md`가 다르면 `AGENTS.md`가 우선이며 이 문서를 고칩니다.
 `classtime-security` Skill의 `references/agent-permissions.md`는 이 문서를 가리키기만 합니다.
 
-- 기준일: 2026-12-08
-- 현재 원격 리소스(조사: `classtime-architecture` Skill): Supabase 프로젝트 1개(개발 DB, 사용자 행 없음), Worker `classtime-api-dev`(빈 템플릿), R2 버킷 `classtime-dev`(객체 0), Resend(도메인 0). **운영 환경은 아직 없습니다.**
+- 2026-12-10 운영 방향: [비공개 교육 운영 정책](backend/PRIVATE_CLASSROOM_POLICY.md)에 따라 기존 dev 인프라를 유지하고 공개 prod 구축은 보류합니다. 최신 원격 구성과 검증 상태는 [개발 현황](roadmaps/CURRENT_DEVELOPMENT_STATUS.md) 및 #118에서 확인합니다. 이 문서 변경은 외부 서비스 권한 확대나 배포 승인을 의미하지 않습니다.
 
 ## 1. 단계 정의
 

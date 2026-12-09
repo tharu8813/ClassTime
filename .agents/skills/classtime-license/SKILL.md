@@ -20,9 +20,9 @@ metadata:
 
 상태 표기: **[구현]** 데스크톱에서 동작 · **[DB만]** Supabase에 구축됨, 프로그램 연동 없음 · **[미구현]**
 
-- **2026-12-09 전략 변경 (무료 온라인 우선 출시 · 결제 보류):** ClassTime 2.0 첫 온라인 출시는 로그인 기반 **무료 온라인 서비스**로 먼저 출시하며, 구독·결제 개발(기존 Phase 8, `#106`)은 추후 버전으로 보류했다.
+- **2026-12-10 전략 변경 (비공개 교육 운영 · 결제 장기 보류):** [비공개 운영 정책](../../../docs/backend/PRIVATE_CLASSROOM_POLICY.md)에 따라 단일 교사·승인된 학생 대상 무료 교육 운영을 목표로 한다. 구독·결제 및 공개 운영은 장기 보류한다.
   - 기존 Supabase 요금제·구독·결제 테이블과 `plans`/`plan_features` 시드는 **삭제하거나 덮어쓰지 않고 유지**한다([docs/backend/BILLING_DEFERMENT.md](../../../docs/backend/BILLING_DEFERMENT.md)).
-  - 무료 공개 기간에는 `free_launch_mode` 서버 정책 계층이 핵심 교육 기능과 무료 공개 한도를 일관되게 관리하며, 앱·웹에서는 구독/결제/체험 UI를 숨긴다([docs/backend/FREE_LAUNCH_POLICY.md](../../../docs/backend/FREE_LAUNCH_POLICY.md)).
+  - 기존 `free_launch_mode` 서버 정책 계층은 비공개 접근 제어와 별개로 핵심 교육 기능과 무료 공개 한도를 일관되게 관리하며, 앱·웹에서는 구독/결제/체험 UI를 숨긴다([docs/backend/FREE_LAUNCH_POLICY.md](../../../docs/backend/FREE_LAUNCH_POLICY.md)).
 - **설계 확정(STEP 10):** 권한 요약은 `public.billing_entitlements`에서만 계산하고 로컬 기능은 잠그지 않는다. 결제는 대행사 미정 상태의 어댑터 구조: [docs/backend/EMAIL_ARCHITECTURE.md](../../../docs/backend/EMAIL_ARCHITECTURE.md) 6장, 로드맵 추후 Phase 8.
 - **[구현]** 없음. 앱은 MIT 라이선스로 무료 배포되고 모든 기능이 잠금 없이 동작한다(`LICENSE`, `package.json`).
 - **[DB만] 카탈로그(값 시드됨):** `public.plans`(free 0원 / pro 9,900원 / education 69,000원, 월), `public.features` 101개와 `public.plan_features`(free 57·pro 83·education 101 켜짐), `public.addons` 17개와 `public.plan_addons`, `public.subscription_policies`(유예 7·30일, Pro 체험 30일, 베타 3개월). 값: `docs/backend/DATABASE_MIGRATIONS.md` 4장.
@@ -30,6 +30,7 @@ metadata:
 - **[미구현]:** 결제 대행사 선정·연동(표의 `provider`는 비어 있는 문자열 열), 결제 웹훅 Worker, 권한 판정 API, 앱의 기능 잠금·요금제 화면, 구독 알림 메일. 플래그 `payment_checkout`은 꺼져 있고, 출시 프로모션 `launch_first_payment`(30%)는 비활성. 주기 중 추가 상품 결제(`addon_change`)는 트리거가 막아 둠(정책 미정).
 - 혼동 주의: 저장소의 "구독·요금제"는 대부분 **Clio AI 공급자 요금제**(`core/ai/cost-policy.cjs`)다.
 - **[구현·미배포] 권한·카탈로그·체험 API(Phase 3):** `GET /v1/me/entitlements`(개인 구독과 라이선스가 배정된 기관 구독 중 가장 좋은 상태, 없으면 free 기본값), `GET /v1/catalog/plans`·`features`·`addons`, `POST /v1/billing/trial:claim`(`claim_pro_trial`, `Idempotency-Key` 필수). 결제 대행사·결제 API는 여전히 없다.
+- **[구현·미배포] 무료 공개 정책 오버라이드(Phase 8A):** `service_feature_flags.free_launch_mode`가 `true`일 때 `service_launch_policies`·`service_launch_policy_features`가 기존 `plans`·`plan_features`·`subscriptions` 시드를 덮어쓰지 않고 무료 공개 한도(200 MB/50 MB/10 MB/게시 5개/학생 40명)와 핵심 기능을 활성화하며, `POST /v1/billing/trial:claim`은 `403 trial_disabled_during_free_launch`를 반환한다. 데스크톱·웹 UI는 구독·결제·업그레이드·기관 관리 UI를 숨기고 무료 교육 안내와 사용량을 표시한다. 식별자와 기존 마이그레이션은 보존하고 단일 교사 및 학생 승인 권한은 #140에서 별도로 강제한다.
 
 ## 관련 시스템
 

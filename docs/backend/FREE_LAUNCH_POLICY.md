@@ -1,5 +1,7 @@
 # ClassTime 2.0 무료 온라인 서비스 출시 정책 및 운영 비용 설계
 
+> **2026-12-10 정책 변경:** 공개 무료 온라인 서비스 출시는 보류되었다. 현재 기준은 [단일 교사·비공개 교육 운영 정책](PRIVATE_CLASSROOM_POLICY.md) 및 #95/#140이다. 아래 내용은 기존 Phase 8A 및 향후 상용화 재검토를 위한 역사적 설계이며, 무료 공개 가입·권한 활성화나 운영 한도 확정을 지시하지 않는다. 재사용 가능한 비용 가드와 기존 DB/카탈로그는 보존한다.
+
 > 작성일: 2026-12-09 · 상태: **전략 확정(세부 수치는 사용자 최종 결정 대기)**  
 > 관련 문서: [BILLING_DEFERMENT.md](BILLING_DEFERMENT.md) · [COST_AND_OPERATIONS.md](COST_AND_OPERATIONS.md) · [CLASSTIME_2_DEVELOPMENT.md](../roadmaps/CLASSTIME_2_DEVELOPMENT.md) · [RELEASE_READINESS_TRACKING.md](RELEASE_READINESS_TRACKING.md)
 

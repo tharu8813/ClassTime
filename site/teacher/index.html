@@ -27,16 +27,18 @@
         <div class="nav-group">
           <button type="button" aria-expanded="false">기술 소개</button>
           <div class="nav-menu">
+            <a href="../online/"><span class="ico ico-online">☁</span><b>온라인 수업</b><small>클라우드 동기화·6자리 코드·자동 채점</small></a>
+            <a href="../offline/"><span class="ico ico-file">⇄</span><b>오프라인 수업</b><small>파일 하나로 이어지는 수업</small></a>
             <a href="../clio/"><span class="ico ico-clio">✦</span><b>Clio AI</b><small>수업을 만들고, 스스로 풀게 돕는 AI</small></a>
             <a href="../lens/"><span class="ico ico-lens">◎</span><b>Clio Lens</b><small>코드 위에 그려 주는 시각적 학습</small></a>
             <a href="../integrity/"><span class="ico ico-shield">✓</span><b>부정행위 방지</b><small>제출 서명과 원본 기준 재채점</small></a>
-            <a href="../offline/"><span class="ico ico-file">⇄</span><b>오프라인 수업</b><small>파일 하나로 이어지는 수업</small></a>
           </div>
         </div>
+        <a href="../free-launch/">무료 출시 정책</a>
         <a href="../student/">학생 가이드</a>
         <a href="./" aria-current="page">교사 가이드</a>
-        <a href="https://github.com/tharu8813/ClassTime">GitHub</a>
-        <a class="header-cta" href="https://github.com/tharu8813/ClassTime/releases/latest">다운로드</a>
+        <a href="../support/">고객지원</a>
+        <a class="header-cta" href="../download/">다운로드</a>
       </nav>
     </div>
   </header>
@@ -110,6 +112,7 @@
           <a href="#policy"><i>⚙</i><b>확인 횟수·피드백</b><small>정답 확인 횟수, 공개 범위, 출력 비교 방식.</small></a>
           <a href="#ai"><i>✦</i><b>Clio AI로 문제 만들기</b><small>설명 다듬기, 테스트·힌트 생성, 학생 AI 허용.</small></a>
           <a href="#publish"><i>⇪</i><b>학생에게 배포</b><small>미리보기로 확인하고 <code>.classtime</code>으로 내보냅니다.</small></a>
+          <a href="#online"><i>☁</i><b>온라인 동기화·게시</b><small>클라우드 동기화, 6자리 코드 게시, 온라인 채점.</small></a>
           <a href="#gradebook"><i>▤</i><b>채점과 성적표</b><small>제출을 가져와 재채점하고 CSV로 저장합니다.</small></a>
           <a href="#review"><i>⇄</i><b>풀이 과정 살펴보기</b><small>제출 코드, 확인 기록, 제출 간 코드 차이.</small></a>
           <a href="#external"><i>▣</i><b>대회형 문제</b><small>Eclipse·Visual Studio, 화면 테스트, DB 문제.</small></a>
@@ -652,6 +655,29 @@
           </tbody>
         </table></div>
         <div class="co"><b>완전 초기화를 해도 수업 파일은 안전합니다</b><p>완전 초기화는 설정과 앱 데이터를 지우고 앱을 다시 시작하지만, 직접 저장한 수업·워크스페이스·제출 파일과 외부 DB는 보존됩니다.</p></div>
+      </article>
+
+      <article class="wiki-page" id="online" data-group="온라인 수업" data-title="클라우드 동기화와 온라인 게시">
+        <h1>클라우드 동기화와 온라인 게시</h1>
+        <p class="summary">ClassTime 2.0에서는 교사 워크스페이스를 클라우드에 동기화하고, 6자리 입장 코드로 수업을 게시해 온라인 제출을 받아 공식 재채점할 수 있습니다.</p>
+        <div class="co warn"><b>출시 전 활성화 안내</b><p>클라우드 동기화·게시·온라인 채점 기능은 개발 환경 검증을 마쳤으며, 정식 온라인 출시 시점(운영 서버 주소 연결 후)에 설치본에서 기본 활성화됩니다. 기존 <code>.classtime</code> 파일 배포와 <code>.classresult</code> 수집은 오프라인에서 항상 동작합니다.</p></div>
+        <h2>1. 클라우드 워크스페이스 연결 및 동기화</h2>
+        <ol class="steps">
+          <li><b>교사 계정 로그인</b>ClassTime Editor에서 온라인 계정으로 로그인합니다.</li>
+          <li><b>워크스페이스 연결</b>로컬 <code>.classworkspace</code>(SQLite)를 클라우드 워크스페이스와 연결하면 문제·테스트·자료 변경 사항을 동기화할 수 있습니다.</li>
+          <li><b>충돌 감지</b>다른 PC에서 수정된 이력이 있으면 로컬 파일을 자동으로 덮어쓰지 않고 충돌 안내를 표시합니다.</li>
+        </ol>
+        <h2>2. 온라인 수업 게시와 6자리 입장 코드</h2>
+        <p>수업을 온라인으로 게시하면 그 시점의 <strong>불변 스냅샷</strong>이 생성됩니다. 교사 전용 비공개(<code>hidden</code>) 테스트와 참조 답안은 학생에게 전달되는 게시물에 포함되지 않습니다.</p>
+        <ul class="defs">
+          <li><b>6자리 입장 코드</b><span>발급된 6자리 코드를 학생에게 공유합니다. 필요 시 코드를 재발급해 기존 코드 입장을 막을 수 있습니다.</span></li>
+          <li><b>예약 게시 · 게시 해제</b><span>수업 공개 시작 시각과 마감 시각을 설정하거나 게시를 중지할 수 있습니다.</span></li>
+          <li><b>학생 참여 관리</b><span>참여 요청한 학생을 승인하거나 차단할 수 있습니다.</span></li>
+        </ul>
+        <div class="co"><b>수업 공지 작성 UI 안내</b><p>학생 화면의 공지 표시와 서버 API는 준비되어 있으며, Editor 내 공지 작성·관리 UI는 출시 전 안정화 단계(Phase 8B)에서 추가 중입니다.</p></div>
+        <h2>3. 온라인 제출 확인 및 공식 샌드박스 채점</h2>
+        <p>성적 관리 화면에서 학생들의 온라인 제출 목록을 불러온 뒤, 교사 PC의 <strong>Windows AppContainer 샌드박스</strong>에서 개별 또는 일괄 공식 재채점을 실행합니다.</p>
+        <p>수동 점수 입력, 코드 줄 단위 피드백, 재제출 요청을 기록할 수 있으며, 전체 성적표는 언제든 CSV 파일로 내보내 로컬에 보관할 수 있습니다.</p>
       </article>
 
       <article class="wiki-page" id="help" data-group="관리와 설정" data-title="문제 해결">

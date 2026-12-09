@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' https://cdn.jsdelivr.net; font-src https://cdn.jsdelivr.net; img-src 'self'; connect-src 'self' https://*.supabase.co; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' https://cdn.jsdelivr.net; font-src https://cdn.jsdelivr.net; img-src 'self'; connect-src 'self' https://*.supabase.co https://*.workers.dev; object-src 'none'; base-uri 'none'; form-action 'self'">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex, nofollow">
   <meta name="theme-color" content="#0a0f2c">
@@ -36,10 +36,16 @@
       <p class="eyebrow">ClassTime Account</p>
       <h1 class="title" id="home-title">ClassTime 계정</h1>
       <p class="lead">온라인 수업 참여·동기화에 쓰는 계정을 만들고 관리합니다. 수업 파일(.classtime)을 여는 비밀번호와는 다른 계정입니다. 계정이 없어도 ClassTime의 오프라인 기능은 그대로 쓸 수 있습니다.</p>
+      <div class="notice info" role="note" data-free-launch-banner>
+        <strong>비공개 교육 운영 안내</strong>
+        ClassTime 2.0은 승인된 학생 대상 비공개 교육 운영을 목표로 안정화 중입니다. 일반 공개 서비스와 구독·결제는 보류합니다. 오프라인 수업 파일(.classtime/.classworkspace)은 로그인 없이 이용할 수 있습니다.
+      </div>
       <nav class="tiles" aria-label="계정 작업">
         <a class="tile" href="signup/"><b>계정 만들기</b><span>이메일로 가입하고 메일함에서 확인합니다.</span></a>
         <a class="tile" href="recover/"><b>비밀번호 재설정</b><span>비밀번호를 잊었을 때 재설정 메일을 받습니다.</span></a>
-        <a class="tile" href="delete/"><b>계정 삭제 요청</b><span>계정과 온라인 데이터 삭제를 요청합니다.</span></a>
+        <a class="tile" href="profile/"><b>프로필·기기 세션 관리</b><span>표시 이름, 이메일·비밀번호 변경과 로그인된 기기를 관리합니다.</span></a>
+        <a class="tile" href="privacy/"><b>개인정보·회원 탈퇴</b><span>내 정보 요약 확인·내보내기 및 회원 탈퇴를 요청합니다.</span></a>
+        <a class="tile" href="delete/"><b>계정 삭제 빠른 요청</b><span>본인 확인 후 계정 삭제 요청을 접수합니다.</span></a>
       </nav>
       <section class="card stack" id="policies" aria-labelledby="policies-title">
         <h2 id="policies-title">이용약관·개인정보 처리방침</h2>

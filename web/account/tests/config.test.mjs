@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { inspectKey, resolveConfig, signupAllowed, SUPABASE_JS } from '../assets/js/config.mjs';
+import { inspectKey, resolveConfig, signupAllowed, isAllowedAuthRedirect, SUPABASE_JS } from '../assets/js/config.mjs';
 
 const jwt = payload => ['eyJhbGciOiJIUzI1NiJ9', Buffer.from(JSON.stringify(payload)).toString('base64url'), 'signature'].join('.');
 const env = { siteRoot: 'http://127.0.0.1:4178/' };
@@ -55,10 +55,13 @@ test('https가 아닌 주소(로컬 제외)와 불완전한 live 설정은 inval
   assert.equal(resolveConfig({ supabaseUrl: 'nope' }, env).mode, 'invalid');
 });
 
-test('계정 삭제 Mock은 Mock 모드에서만 켜진다', () => {
+test('계정 삭제 Mock은 Mock 모드에서만 켜지고, live에서는 apiUrl이 있을 때 켜진다', () => {
   assert.equal(resolveConfig({ features: { accountDeletion: 'mock' } }, env).features.accountDeletion, 'mock');
-  const live = resolveConfig({ supabaseUrl: 'https://example.supabase.co', supabasePublishableKey: FAKE_PUBLISHABLE, features: { accountDeletion: 'mock' } }, env);
-  assert.equal(live.features.accountDeletion, 'disabled');
+  const liveNoApi = resolveConfig({ supabaseUrl: 'https://example.supabase.co', supabasePublishableKey: FAKE_PUBLISHABLE, features: { accountDeletion: 'mock' } }, env);
+  assert.equal(liveNoApi.features.accountDeletion, 'disabled');
+  const liveWithApi = resolveConfig({ supabaseUrl: 'https://example.supabase.co', supabasePublishableKey: FAKE_PUBLISHABLE, apiUrl: 'https://api.example.workers.dev' }, env);
+  assert.equal(liveWithApi.features.accountDeletion, 'live');
+  assert.equal(liveWithApi.apiUrl, 'https://api.example.workers.dev');
 });
 
 test('정책 확정 전에는 실제 모드에서 가입을 막는다', () => {
@@ -79,4 +82,13 @@ test('supabase-js는 고정 버전과 SRI로 불러온다', () => {
   assert.match(SUPABASE_JS.version, /^\d+\.\d+\.\d+$/);
   assert.ok(SUPABASE_JS.src.startsWith('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@' + SUPABASE_JS.version + '/'));
   assert.match(SUPABASE_JS.integrity, /^sha384-[A-Za-z0-9+/]{64}$/);
+});
+
+test('isAllowedAuthRedirect: 동일 출처 /auth/confirm/만 허용하고 열린 리디렉션을 차단한다', () => {
+  assert.equal(isAllowedAuthRedirect('https://account.classtime.kr/auth/confirm/', 'https://account.classtime.kr'), true);
+  assert.equal(isAllowedAuthRedirect('http://127.0.0.1:4178/auth/confirm/', 'http://127.0.0.1:4178/'), true);
+  assert.equal(isAllowedAuthRedirect('https://evil.example/auth/confirm/', 'https://account.classtime.kr'), false);
+  assert.equal(isAllowedAuthRedirect('https://account.classtime.kr/recover/', 'https://account.classtime.kr'), false);
+  assert.equal(isAllowedAuthRedirect('https://user:pass@account.classtime.kr/auth/confirm/', 'https://account.classtime.kr'), false);
+  assert.equal(isAllowedAuthRedirect('http://account.classtime.kr/auth/confirm/', 'https://account.classtime.kr'), false);
 });

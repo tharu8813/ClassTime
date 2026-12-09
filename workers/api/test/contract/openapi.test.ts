@@ -67,7 +67,7 @@ describe('routes ↔ openapi.yaml', () => {
     expect(registeredRoutes()).toEqual(implemented);
   });
 
-  it('Phase 1, Phase 3, Phase 4A, Phase 5A, Phase 6A, and Phase 8C routes are registered', () => {
+  it('Phase 1–8C implemented routes are registered', () => {
     expect(registeredRoutes()).toEqual([
       'DELETE /v1/storage/objects/{objectId}',
       'DELETE /v1/workspaces/{wsId}',
@@ -99,6 +99,8 @@ describe('routes ↔ openapi.yaml', () => {
       'GET /v1/health',
       'GET /v1/me',
       'GET /v1/me/entitlements',
+      'GET /v1/me/privacy-export',
+      'GET /v1/me/privacy-requests',
       'GET /v1/me/sessions',
       'GET /v1/service-status',
       'GET /v1/storage/objects/{objectId}',
@@ -142,11 +144,13 @@ describe('routes ↔ openapi.yaml', () => {
       'POST /v1/enrollments/{enrollmentId}/submissions',
       'POST /v1/enrollments/{enrollmentId}:withdraw',
       'POST /v1/enrollments:join',
+      'POST /v1/me/deletion-request',
       'POST /v1/me/roles:request-teacher',
       'POST /v1/me/sessions:revoke-all',
       'POST /v1/storage/uploads',
       'POST /v1/support/tickets',
       'POST /v1/support/tickets/{ticketId}/messages',
+      'POST /v1/webhooks/resend',
       'POST /v1/workspaces',
       'POST /v1/workspaces/{wsId}/grading-runs:batch',
       'POST /v1/workspaces/{wsId}/publication/announcements',
@@ -280,6 +284,11 @@ describe('packages/api-contract ↔ components.schemas', () => {
     ['AnnouncementCreate', contract.AnnouncementCreate],
     ['Announcement', contract.Announcement],
     ['AnnouncementPage', contract.AnnouncementPage],
+    ['DeletionRequestCreate', contract.DeletionRequestCreate],
+    ['PrivacyRequest', contract.PrivacyRequest],
+    ['PrivacyRequestList', contract.PrivacyRequestList],
+    ['PrivacyDataSummary', contract.PrivacyDataSummary],
+    ['PrivacyExportSummary', contract.PrivacyExportSummary],
     ['ServiceComponent', contract.ServiceComponent],
     ['ServiceIncidentUpdate', contract.ServiceIncidentUpdate],
     ['ServiceIncident', contract.ServiceIncident],

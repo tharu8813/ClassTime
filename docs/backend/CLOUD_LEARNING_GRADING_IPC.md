@@ -30,6 +30,7 @@
 | `cloud:learning-sync-progress` | `{ enrollmentId, problemId? }` | `items: Array<{ problemId, state, draftRevision, draftObjectId, activeSeconds, hasConflict, remoteNewer }>`, `syncedAt` | 다중 PC 이어가기용 서버 진도·초안 포인터 조회 및 로컬 상태 비교 |
 | `cloud:learning-save-draft` | `{ enrollmentId, problemId, reason?: 'autosave'\|'manual'\|'flush', recordVersion?: boolean }` | `saved: boolean, skipped?: boolean, draftRevision?, conflict?: { serverRevision, serverUpdatedAt }` | 디바운스/수동 초안 R2 업로드(변경 파일만) + `PUT .../progress/{problemId}` |
 | `cloud:learning-resolve-conflict` | `{ enrollmentId, problemId, resolution: 'keep-local'\|'use-cloud' }` | `draftRevision, applied: boolean, backupSnapshotCreated: boolean` | 충돌 해결 (`use-cloud` 시 로컬 `.classtime` 스냅샷 자동 백업 후 덮어쓰기, `keep-local` 시 `If-Match` 재업로드) |
+| `cloud:learning-compare-conflict` | `{ enrollmentId, problemId }` | `problemTitle, localRevision, localSavedAt, serverRevision, serverUpdatedAt, files, summary` | 읽기 전용 로컬 ↔ 클라우드 파일별 코드 비교(Phase 8B) |
 | `cloud:learning-record-attempt` | `{ enrollmentId, problemId, outcome, practice, reportedScore, durationMs }` | `queued: boolean, synced: boolean, remainingAttempts?: number` | 정답 확인 결과 서버 보고(오프라인 시 로컬 큐 적재) |
 | `cloud:learning-prepare-submit` | `{ enrollmentId, problemIds?: string[] }` | `problems: Array<{ problemId, title, visible, dueAt, isPastDue, hasOpenResubmission, hasSubmission, hasLocalChanges, canSubmit }>` | 제출 전 문제별 상태·마감·재제출 요청·변경 여부 검토 |
 | `cloud:learning-submit-problem` | `{ enrollmentId, problemId, alsoSaveLocalResult?: boolean }` | `submission?: { id, order, submittedAt }, queued?: boolean, localResultPath?` | 단일 문제 온라인 제출(멱등키 고정) + 로컬 `.classresult` 동시 생성 |
@@ -60,6 +61,10 @@
 | `cloud:grading-request-resubmission` | `{ cloudWorkspaceId, submissionId, message, expiresAt? }` | `resubmissionRequest` | 재제출 요청 생성 |
 | `cloud:grading-close-resubmission` | `{ cloudWorkspaceId, submissionId, requestId }` | `resubmissionRequest` | 열린 재제출 요청 종료 |
 | `cloud:grading-get-gradebook` | `{ cloudWorkspaceId }` | `problems, students: Array<{ enrollmentId, displayName, officialScoreTotal, gradedMaxPointsTotal, problems: Array<{ problemId, status, officialScore, maxPoints, submissionId, isLate, hasFeedback }> }>, problemStats, stats` | 온라인 성적표 조회(기존 로컬 `Gradebook` 성적표·CSV 내보내기와 통합 표시) |
+| `cloud:grading-list-announcements` | `{ cloudWorkspaceId, cursor?, limit? }` | `items: Array<{ id, title, body, createdAt, withdrawnAt }>`, `page` | 교사 수업 공지 목록 조회(Phase 8B) |
+| `cloud:grading-create-announcement` | `{ cloudWorkspaceId, title, body }` | `announcement` | 교사 수업 공지 작성(Phase 8B) |
+| `cloud:grading-update-announcement` | `{ cloudWorkspaceId, announcementId, title, body }` | `announcement, replacedId, withdrawWarning?` | 교사 수업 공지 수정 — 새 공지 작성 후 이전 공지 철회(Phase 8B) |
+| `cloud:grading-withdraw-announcement` | `{ cloudWorkspaceId, announcementId }` | `announcement` | 교사 수업 공지 삭제/철회(Phase 8B) |
 
 ### 교사 이벤트 (`cloud:grading-event`)
 `window.classTime.onCloudGradingEvent(callback)`로 수신:

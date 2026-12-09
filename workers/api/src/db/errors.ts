@@ -35,7 +35,10 @@ export const DB_GUARD_ERRORS: readonly GuardRule[] = [
   { match: /^Submission deadline passed$/, code: 'forbidden', issue: 'deadline_passed' },
   // Billing state and limits
   { match: /^Billing account is read-only$/, code: 'read_only_account', issue: 'read_only_account' },
+  { match: /^Workspace storage quota exceeded$/, code: 'quota_exceeded', issue: 'workspace_storage_quota_exceeded' },
   { match: /^Storage quota exceeded$/, code: 'quota_exceeded', issue: 'storage_quota_exceeded' },
+  { match: /^File size limit exceeded$/, code: 'payload_too_large', issue: 'max_file_bytes_exceeded' },
+  { match: /^Workspace limit exceeded$/, code: 'limit_exceeded', issue: 'workspace_limit' },
   { match: /^Teacher seat limit exceeded$/, code: 'limit_exceeded', issue: 'teacher_seat_limit' },
   { match: /^Student limit exceeded$/, code: 'limit_exceeded', issue: 'student_limit' },
   { match: /^Published workspace limit exceeded$/, code: 'limit_exceeded', issue: 'published_workspace_limit' },
@@ -52,6 +55,10 @@ export const DB_GUARD_ERRORS: readonly GuardRule[] = [
   { match: /^Manual grants disabled pending policy$/, code: 'state_conflict', issue: 'manual_grants_disabled' },
   // Workspace & storage guards (Phase 4A)
   { match: /^Idempotency parameter mismatch$/, code: 'idempotency_conflict', issue: 'idempotency_conflict' },
+  // Email outbox guards (Phase 7A)
+  { match: /^Email template disabled$/, code: 'forbidden', issue: 'email_template_disabled' },
+  { match: /^Auth email managed by Supabase Auth$/, code: 'invalid_request', issue: 'auth_email_managed_by_supabase' },
+  { match: /^Email dispatch disabled$/, code: 'state_conflict', issue: 'email_dispatch_disabled' },
   { match: /^(Invalid reservation request|Storage object key required)$/, code: 'invalid_request', issue: 'invalid_request' },
   { match: /^Invalid (personal|organization) workspace owner$/, code: 'forbidden', issue: 'workspace_owner_invalid' },
   { match: /^Active workspace required$/, code: 'not_found', issue: 'workspace_not_active' },
@@ -82,7 +89,10 @@ export const DB_GUARD_ERRORS: readonly GuardRule[] = [
   { match: /^(Practice mode not available|Practice cannot record a score)$/, code: 'invalid_request', issue: 'practice_not_available' },
   { match: /^Active time cannot decrease$/, code: 'invalid_request', issue: 'active_time_decreased' },
   { match: /^Authorized teacher required$/, code: 'forbidden', issue: 'workspace_permission_required' },
-  { match: /^(Cross-student or cross-problem dependency denied|Invalid student manifest scope)$/, code: 'forbidden', issue: 'storage_scope_violation' },
+  { match: /^Cross-student or cross-problem dependency denied|Invalid student manifest scope$/, code: 'forbidden', issue: 'storage_scope_violation' },
+  // Privacy & deletion requests (Phase 7B)
+  { match: /^Active deletion request already exists$/, code: 'conflict', issue: 'deletion_request_already_active' },
+  { match: /^Invalid privacy request$/, code: 'invalid_request', issue: 'invalid_privacy_request' },
   // Support, operations & privacy guards (Phase 8C)
   { match: /^Administrator (identity verification|resolution) required$/, code: 'forbidden', issue: 'admin_required' },
   { match: /^Closed ticket immutable$/, code: 'state_conflict', issue: 'ticket_closed' },

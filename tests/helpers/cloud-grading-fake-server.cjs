@@ -20,6 +20,8 @@ async function startFakeGradingCloud() {
     grades: [],
     feedback: [],
     resubmissions: [],
+    announcements: [],
+    idempotency: new Map(),
     nextError: null
   };
 
@@ -163,6 +165,39 @@ async function startFakeGradingCloud() {
 
     if (req.method === 'GET' && rest === '/draft') {
       return send(res, 200, { data: { problems: ws.problems.map(p => ({ id: p.id, legacyId: p.legacyId, title: p.title })) } });
+    }
+    if (req.method === 'GET' && rest === '/publication/announcements') {
+      const active = state.announcements.filter(a => a.workspaceId === ws.id && !a.withdrawnAt);
+      return send(res, 200, { data: active, page: { nextCursor: null } });
+    }
+    if (req.method === 'POST' && rest === '/publication/announcements') {
+      const idemKey = req.headers['idempotency-key'];
+      if (!idemKey) return apiError(res, 400, 'invalid_request');
+      const cacheKey = `${session.userId}:${ws.id}:announcement:${idemKey}`;
+      if (state.idempotency.has(cacheKey)) {
+        return send(res, 200, { data: state.idempotency.get(cacheKey) });
+      }
+      if (!body || typeof body.title !== 'string' || !body.title.trim() || typeof body.body !== 'string' || !body.body.trim()) {
+        return apiError(res, 400, 'invalid_request');
+      }
+      const item = {
+        id: crypto.randomUUID(),
+        workspaceId: ws.id,
+        title: body.title.trim(),
+        body: body.body.trim(),
+        createdAt: new Date().toISOString(),
+        withdrawnAt: null
+      };
+      state.announcements.unshift(item);
+      state.idempotency.set(cacheKey, item);
+      return send(res, 201, { data: item });
+    }
+    const annDeleteMatch = /^\/publication\/announcements\/([0-9a-f-]{36})$/.exec(rest);
+    if (req.method === 'DELETE' && annDeleteMatch) {
+      const item = state.announcements.find(a => a.id === annDeleteMatch[1] && a.workspaceId === ws.id);
+      if (!item) return apiError(res, 404, 'not_found');
+      item.withdrawnAt = new Date().toISOString();
+      return send(res, 200, { data: item });
     }
     if (req.method === 'GET' && rest === '/submissions') {
       let rows = ws.submissions.map(s => row(ws, s));

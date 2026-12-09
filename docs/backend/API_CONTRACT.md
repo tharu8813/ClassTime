@@ -142,8 +142,9 @@ DB 가드 예외 → 오류 코드 매핑은 `workers/api/src/errors.ts`에 표�
 | GET `/v1/me/sessions` | 로그인된 기기 목록 | user | R `api.list_my_sessions`(M-09, 원격 미적용) | → `SessionList` | 401, 503 | E, W | 3 | M-09 |
 | POST `/v1/me/sessions:revoke-all` | 모든 기기 로그아웃 | user | U Auth `logout?scope=global`(사용자 토큰) | → 204 | 401 | S, E, W | 3 | 1 |
 | POST `/v1/me/roles:request-teacher` | 교사 역할 신청 | student | 없음(정책 미정, 비활성) | → 403 `teacher_role_request_disabled` | 403 | E, W | 3 | 승인 방식 결정 |
-| POST `/v1/me/deletion-request` | 탈퇴 요청 | user | S `privacy_requests` | `PrivacyRequestCreate` → `PrivacyRequest` | 409 | W | 9 | 보존 정책 결정 |
-| GET `/v1/me/privacy-requests` | 내 개인정보 요청 상태 | user | S `privacy_requests` | → 목록 | – | W | 9 | – |
+| POST `/v1/me/deletion-request` | 탈퇴 요청 | user | R `api.create_deletion_request` (`privacy_requests`, `audit_logs`, 필수 `Idempotency-Key`) | `DeletionRequestCreate` → `PrivacyRequest` | 400, 401, 409 `conflict`·`idempotency_conflict` | W | 7B | 3 |
+| GET `/v1/me/privacy-requests` | 내 개인정보 요청 상태 | user | S `privacy_requests` | → `PrivacyRequestList` | 401 | W | 7B | 3 |
+| GET `/v1/me/privacy-export` | 내 개인정보 요약 내보내기 | user | U+R+S `profiles`, `user_roles`, `api.list_my_sessions`, `privacy_requests`, `api.get_my_privacy_export_summary` | → `PrivacyExportSummary` | 401, 404 | W | 7B | 3 |
 
 ### 2.3 구독·라이선스
 > **[보류 — 추후 버전]**: 무료 온라인 우선 출시 전략([FREE_LAUNCH_POLICY.md](FREE_LAUNCH_POLICY.md), [BILLING_DEFERMENT.md](BILLING_DEFERMENT.md))에 따라 아래 결제·구독 변경 경로(`/v1/billing/checkout`, `:cancel`, `/invoices`, `/webhooks/payments/*`)는 **추후 버전으로 보류**되었다. 무료 공개 기간(`free_launch_mode = true`) 동안 `GET /v1/me/entitlements`는 무료 공개 권한과 `serviceMode: 'free_open_launch'`를 반환하며, `POST /v1/billing/trial:claim`은 1회성 체험권 소진을 막기 위해 비활성화된다.
@@ -259,13 +260,13 @@ DB 가드 예외 → 오류 코드 매핑은 `workers/api/src/errors.ts`에 표�
 | 메서드·경로 | 목적 | 역할 | DB | 클라이언트 | P |
 |---|---|---|---|---|---|
 | (Supabase Auth) | 가입 확인·비밀번호 재설정 메일 | – | `auth.*` | W | 2(웹), 7(SMTP) |
-| (내부) 큐 기록 | 초대·수업·구독 알림 | API 내부 | S `email_deliveries` | – | 7 |
-| Cron `*/5 * * * *` | 발송 처리 | C | R `api.lease_email_deliveries`(계획 M-10) | – | 7 |
-| POST `/v1/webhooks/resend` | 전달·반송 이벤트 | Svix 서명 검증 | S `email_deliveries.status` | Resend | 7 |
+| (내부) 큐 기록 | 보안·공지·탈퇴·수업 핵심 알림 | API 내부 (`enqueueEssentialEmail`) | R `api.enqueue_email_delivery` (M-10) | – | 7A |
+| Cron `*/5 * * * *` | 발송 처리 | C (`email_dispatch` + 일일 예산 가드) | R `api.lease_email_deliveries` / `complete_email_delivery` (M-10) | Resend | 7A |
+| POST `/v1/webhooks/resend` | 전달·반송 이벤트 | Svix 서명 검증 (`RESEND_WEBHOOK_SECRET`) | R `api.apply_resend_webhook` (M-10) → `email_deliveries`, `email_suppressions`, `email_webhook_events` | Resend | 7A |
 | GET/PATCH `/v1/me/notification-settings` | 알림 수신 설정 | user | **DB에 표 없음 → 설계상 차이**(계획 마이그레이션 필요) | S, E, W | 7 |
 
 ### 2.9 관리자·고객 문의 (Phase 8C 최소 운영 구현)
-모든 관리자 API: `admin` 역할(`user_roles.role = 'admin'`) + 살아 있는 세션. 감사 로그(`audit_logs`) 필수. 학생 코드·제출 본문 조회 API는 두지 않는다. 결제·환불 검토(`/v1/admin/billing/*`) 및 `payment_checkout` 플래그 활성화는 무료 공개 기간 중 비활성/보류된다.
+모든 관리자 API: `admin` 역할(`user_roles.role = 'admin'`) + 살아 있는 세션. 감사 로그(`audit_logs`) 필수. 학생 코드·제출 본문 조회 API는 두지 않는다. 결제·환불 검토(`/v1/admin/billing/*`) 및 `payment_checkout` 플래그 활성화는 비공개 교육 운영에서는 비활성/보류된다. 단일 승인 교사 권한 강제는 #140에서 별도로 검증한다.
 
 | 메서드·경로 | 목적 | DB | P |
 |---|---|---|---|

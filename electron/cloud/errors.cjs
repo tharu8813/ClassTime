@@ -13,6 +13,7 @@ const MESSAGES = Object.freeze({
   plan_required: '현재 요금제에서는 사용할 수 없습니다.',
   read_only_account: '결제 계정이 읽기 전용 상태입니다.',
   payment_disabled: '지금은 결제를 진행할 수 없습니다.',
+  trial_disabled_during_free_launch: '현재 무료 교육 정책에서는 Pro 체험을 신청할 수 없습니다.',
   not_found: '찾을 수 없습니다.',
   conflict: '다른 곳에서 먼저 바뀌었습니다. 새로 고친 뒤 다시 시도하세요.',
   revision_conflict: '다른 곳에서 먼저 바뀌었습니다. 새로 고친 뒤 다시 시도하세요.',

@@ -7,6 +7,8 @@ import {
   UploadReservationCreate,
 } from '../../../../packages/api-contract/src/index.ts';
 import { dbContext } from '../db/context.ts';
+import { readServiceFlag } from '../db/service-flags.ts';
+import { resolveFreeLaunchPolicy } from '../services/entitlements.ts';
 import {
   completeStorageObject,
   getStorageObjectForActor,
@@ -102,6 +104,14 @@ storageRoutes.post('/v1/storage/uploads', requireAuth({ liveSession: true }), us
   });
 
   const ctx = dbContext(c);
+  if ((await readServiceFlag(ctx, 'free_launch_mode')) === true) {
+    const policy = await resolveFreeLaunchPolicy(ctx);
+    const maxFileBytes = policy.limits.maxFileBytes;
+    if (maxFileBytes !== null && input.sizeBytes > maxFileBytes) {
+      throw new ApiError('payload_too_large', { details: [{ field: 'sizeBytes', issue: 'max_file_bytes_exceeded' }] });
+    }
+  }
+
   const reserved = await reserveStorageObject(ctx, {
     requestId: key,
     purpose: input.purpose,

@@ -9,4 +9,9 @@
 interface Env {
   SUPABASE_SECRET_KEY?: string;
   JOIN_CODE_HMAC_SECRET?: string;
+  RESEND_WEBHOOK_SECRET?: string;
+  EMAIL_FROM_NOTICE?: string;
+  EMAIL_REPLY_TO?: string;
+  EMAIL_DAILY_BUDGET_LIMIT?: string;
+  ACCOUNT_WEB_URL?: string;
 }

@@ -26,6 +26,8 @@ export interface PrivilegedDb {
   patch<Row>(table: string, query: Record<string, string>, body: Record<string, unknown>): Promise<Row[]>;
   /** Grade R/S RPC. `schema` selects the PostgREST profile (`api` needs to be an exposed schema). */
   rpc<Result>(fn: string, args: Record<string, unknown>, options: { schema: 'public' | 'api'; readOnly: boolean }): Promise<Result>;
+  /** Grade S Auth Admin read (e.g., `/auth/v1/admin/users/:id`). Never log returned email addresses. */
+  authAdminGet<Result>(path: string): Promise<Result>;
   /** Grade A Supabase Auth Admin API call (`/auth/v1/admin/...`). */
   authAdmin<Result>(method: 'GET' | 'PUT' | 'POST', path: string, body?: unknown): Promise<Result>;
 }
@@ -100,6 +102,15 @@ export function privilegedDb(ctx: UpstreamEnv): PrivilegedDb {
         headers: { ...secretHeaders(ctx.env), ...profile },
         body: args,
         retry: options.readOnly,
+      })) as Result;
+    },
+    async authAdminGet<Result>(path: string) {
+      return (await supabaseRequest(ctx, {
+        grade: 'S',
+        method: 'GET',
+        path,
+        headers: secretHeaders(ctx.env),
+        retry: true,
       })) as Result;
     },
     async authAdmin<Result>(method: 'GET' | 'PUT' | 'POST', path: string, body?: unknown) {

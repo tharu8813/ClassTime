@@ -54,8 +54,8 @@ describe('cloud learning IPC security, preload, status queue providers, and vali
     );
   });
 
-  it('registers all 11 cloud:learning-* channels and onCloudLearningEvent in electron/preload.cjs', () => {
-    assert.equal(LEARNING_CLOUD_CHANNELS.length, 11);
+  it('registers all 12 cloud:learning-* channels and onCloudLearningEvent in electron/preload.cjs', () => {
+    assert.equal(LEARNING_CLOUD_CHANNELS.length, 12);
     const preloadSource = fs.readFileSync(path.resolve(__dirname, '../electron/preload.cjs'), 'utf8');
     for (const channel of LEARNING_CLOUD_CHANNELS) {
       assert.ok(preloadSource.includes(`'${channel}'`), `preload.cjs missing ${channel}`);

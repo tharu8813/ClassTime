@@ -69,6 +69,12 @@ export function createMockAuth({ delayMs = 250 } = {}) {
       if (password === SAME_PASSWORD) return fail('same_password', 422);
       return passwordScenario(password) || ok();
     },
+    async updateEmail({ email, redirectTo }) {
+      record({ method: 'updateEmail', redirectTo });
+      await wait();
+      if (!session) return fail('session_not_found', 401);
+      return emailScenario(email) || ok();
+    },
     async signInWithPassword({ email }) {
       record({ method: 'signInWithPassword' });
       await wait();
@@ -99,6 +105,122 @@ export function createMockDeletionApi({ delayMs = 250 } = {}) {
       if (delayMs > 0) await new Promise(resolve => setTimeout(resolve, delayMs));
       if (!signedIn) return fail('unauthorized', 401);
       return { ok: true, status: 'received' };
+    },
+  });
+}
+
+/**
+ * 프로필·세션·개인정보 요청·내보내기 Mock API.
+ * 실제 Worker API 계약을 흉내 내며 브라우저 저장소에 아무것도 남기지 않는다.
+ */
+export function createMockAccountApi({ delayMs = 150, auth } = {}) {
+  const wait = () => (delayMs > 0 ? new Promise(resolve => setTimeout(resolve, delayMs)) : Promise.resolve());
+  let me = {
+    id: '00000000-0000-4000-8000-000000000001',
+    displayName: '홍길동(미리보기)',
+    avatarUrl: null,
+    locale: 'ko-KR',
+    roles: ['student'],
+    revision: 1001,
+  };
+  let sessions = [
+    { id: '10000000-0000-4000-8000-000000000001', createdAt: '2026-12-09T09:00:00.000Z', userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) ClassTime-Preview', current: true },
+    { id: '10000000-0000-4000-8000-000000000002', createdAt: '2026-12-08T14:30:00.000Z', userAgent: 'ClassTime Desktop / Windows 11', current: false },
+  ];
+  const privacyRequests = [];
+  const usedIdempotencyKeys = new Map();
+
+  const ensureAuth = () => {
+    if (auth && typeof auth.hasSession === 'function' && !auth.hasSession()) {
+      return { ok: false, error: { code: 'unauthorized', status: 401 } };
+    }
+    return null;
+  };
+
+  return Object.freeze({
+    kind: 'mock',
+    async getMe() {
+      await wait();
+      return ensureAuth() || { ok: true, data: { ...me, roles: [...me.roles] } };
+    },
+    async updateProfile({ displayName, locale, revision }) {
+      await wait();
+      const unauth = ensureAuth();
+      if (unauth) return unauth;
+      if (revision !== me.revision) {
+        return { ok: false, error: { code: 'revision_conflict', status: 409 } };
+      }
+      me = {
+        ...me,
+        displayName: displayName !== undefined ? displayName.trim() : me.displayName,
+        locale: locale !== undefined ? locale : me.locale,
+        revision: me.revision + 1,
+      };
+      return { ok: true, data: { ...me, roles: [...me.roles] } };
+    },
+    async listSessions() {
+      await wait();
+      return ensureAuth() || { ok: true, data: sessions.map(s => ({ ...s })) };
+    },
+    async revokeAllSessions() {
+      await wait();
+      const unauth = ensureAuth();
+      if (unauth) return unauth;
+      sessions = [];
+      if (auth) await auth.signOut();
+      return { ok: true };
+    },
+    async listPrivacyRequests() {
+      await wait();
+      return ensureAuth() || { ok: true, data: { items: privacyRequests.map(r => ({ ...r })) } };
+    },
+    async requestDeletion({ idempotencyKey, acknowledge }) {
+      await wait();
+      const unauth = ensureAuth();
+      if (unauth) return unauth;
+      if (!acknowledge) return { ok: false, error: { code: 'invalid_request', status: 400 } };
+      if (idempotencyKey && usedIdempotencyKeys.has(idempotencyKey)) {
+        return { ok: true, replayed: true, data: { ...usedIdempotencyKeys.get(idempotencyKey) } };
+      }
+      if (privacyRequests.some(r => r.kind === 'deletion' && ['received', 'verified', 'processing'].includes(r.status))) {
+        return { ok: false, error: { code: 'conflict', status: 409 } };
+      }
+      const now = new Date().toISOString();
+      const created = {
+        id: '20000000-0000-4000-8000-000000000001',
+        kind: 'deletion',
+        status: 'received',
+        resolutionCode: null,
+        createdAt: now,
+        updatedAt: now,
+        resolvedAt: null,
+      };
+      privacyRequests.unshift(created);
+      if (idempotencyKey) usedIdempotencyKeys.set(idempotencyKey, created);
+      return { ok: true, replayed: false, data: { ...created } };
+    },
+    async exportMyData() {
+      await wait();
+      const unauth = ensureAuth();
+      if (unauth) return unauth;
+      return {
+        ok: true,
+        data: {
+          exportedAt: new Date().toISOString(),
+          account: { ...me, roles: [...me.roles] },
+          sessions: sessions.map(s => ({ ...s })),
+          privacyRequests: privacyRequests.map(r => ({ ...r })),
+          dataSummary: {
+            ownedWorkspaceCount: 0,
+            enrollmentCount: 1,
+            submissionCount: 3,
+            storageObjectCount: 2,
+            storageTotalBytes: 2048,
+            openPrivacyRequestCount: privacyRequests.filter(r => ['received', 'verified', 'processing'].includes(r.status)).length,
+          },
+          localDataNotice: '내 PC에 저장된 수업 파일(.classtime), 워크스페이스(.classworkspace), 제출 파일(.classresult)은 온라인 계정과 별도이며 탈퇴 요청 시에도 삭제되지 않습니다.',
+        },
+      };
     },
   });
 }

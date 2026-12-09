@@ -1,5 +1,7 @@
 # Phase별 에이전트 전달 프롬프트
 
+> **2026-12-10:** 이 목록의 Phase별 프롬프트는 과거 설계/구현 기록이다. [비공개 운영 정책](../../backend/PRIVATE_CLASSROOM_POLICY.md), [현재 로드맵](../CLASSTIME_2_DEVELOPMENT.md), [인수인계](../DEVELOPMENT_HANDOFF.md)를 우선한다. 이전 공개 출시/병렬 개발 프롬프트를 그대로 재실행하지 않는다. #101/#106/#108은 장기 보류.
+
 각 파일은 그대로 복사해 다른 에이전트 세션에 줄 수 있는 **독립 프롬프트**다. 모든 프롬프트 끝에 같은 "공통 규칙"이 붙어 있다.  
 2026-12-09 전략 개편(구독제·결제 보류, 무료 온라인 우선 출시)에 따른 순서·의존 관계는 [../CLASSTIME_2_DEVELOPMENT.md](../CLASSTIME_2_DEVELOPMENT.md)를 따른다.
 

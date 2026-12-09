@@ -29,8 +29,9 @@ test('잘못된 링크는 이유와 함께 invalid로 분류한다', () => {
   assert.equal(classify('', '#access_token=x&refresh_token=y&type=recovery').reason, 'unsupported_link');
 });
 
-test('Supabase 오류 리디렉션: otp_expired는 만료, 그 밖은 invalid', () => {
+test('Supabase 오류 리디렉션: otp_expired·flow_state_expired는 만료, 그 밖은 invalid', () => {
   assert.deepEqual(classify('', '#error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid'), { kind: 'expired', linkType: '' });
+  assert.deepEqual(classify('?error=access_denied&error_code=flow_state_expired&type=recovery'), { kind: 'expired', linkType: 'recovery' });
   assert.equal(classify('?error=access_denied&error_code=otp_expired&type=recovery').linkType, 'recovery');
   assert.deepEqual(classify('?error=server_error'), { kind: 'invalid', reason: 'provider_error', linkType: '' });
   // 오류 코드에 이상한 문자가 있으면 그대로 쓰지 않는다.

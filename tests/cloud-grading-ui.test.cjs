@@ -90,9 +90,24 @@ test('온라인 제출 대화상자: 목록·필터·일괄 채점 진행률·�
     { id: null, enrollmentId: 'e2', studentName: '이학생', problemId: PROB, problemTitle: '윈폼 계산기', status: 'not_submitted', maxPoints: 10 }
   ];
   let dom;
+  let announcements = [{ id: '9a2b7c1d-0000-4000-8000-0000000000d1', title: '기존 공지', body: '안내 본문', createdAt: '2026-12-09T00:00:00Z', withdrawnAt: null }];
   const invoke = async (channel, payload) => {
     calls.push({ channel, payload });
     switch (channel) {
+      case 'cloud:grading-list-announcements': return { ok: true, items: announcements, page: { nextCursor: null } };
+      case 'cloud:grading-create-announcement': {
+        const created = { id: '9a2b7c1d-0000-4000-8000-0000000000d2', title: payload.title, body: payload.body, createdAt: '2026-12-09T02:00:00Z', withdrawnAt: null };
+        announcements = [created, ...announcements];
+        return { ok: true, announcement: created };
+      }
+      case 'cloud:grading-update-announcement': {
+        const updated = { id: '9a2b7c1d-0000-4000-8000-0000000000d3', title: payload.title, body: payload.body, createdAt: '2026-12-09T03:00:00Z', withdrawnAt: null };
+        announcements = [updated, ...announcements.filter(a => a.id !== payload.announcementId)];
+        return { ok: true, announcement: updated, replacedId: payload.announcementId };
+      }
+      case 'cloud:grading-withdraw-announcement':
+        announcements = announcements.filter(a => a.id !== payload.announcementId);
+        return { ok: true, announcement: { id: payload.announcementId, withdrawnAt: '2026-12-09T04:00:00Z' } };
       case 'cloud:grading-list-submissions': return { ok: true, items: payload.status === 'graded' ? [] : rows, page: { nextCursor: null } };
       case 'cloud:grading-get-gradebook': return { ok: true, problems: [{ id: PROB, title: '윈폼 계산기', maxPoints: 10 }],
         students: [{ enrollmentId: 'e1', displayName: '김학생', officialScoreTotal: 0, gradedMaxPointsTotal: 0, problems: [{ problemId: PROB, status: 'submitted', submissionId: SUB }] }],
@@ -175,15 +190,29 @@ test('온라인 제출 대화상자: 목록·필터·일괄 채점 진행률·�
   assert.ok(calls.some(c => c.channel === 'window:confirm'));
   assert.equal(calls.filter(c => c.channel === 'cloud:grading-grade-submission').at(-1).payload.confirmLimitedExternal, true);
 
-  // Gradebook tab
+  // Gradebook tab + late policy note
   click(button(dialog, '제출 목록'));
   await flush();
   click(button(dialog, '온라인 성적표'));
   await flush();
   assert.ok(dialog.text().includes('수강생'));
+  assert.ok(dialog.text().includes('현재 설정된 마감 시각을 기준으로'));
   click(button(dialog, 'CSV로 내보내기'));
   await flush();
   assert.ok(calls.some(c => c.channel === 'cloud:grading-export-gradebook-csv' && c.payload.cloudWorkspaceId === WS));
+
+  // Announcements tab: list, create, edit, withdraw
+  click(button(dialog, '수업 공지'));
+  await flush();
+  assert.ok(dialog.text().includes('기존 공지'));
+  const annTitle = dialog.find(n => n.tag === 'input' && n.type === 'text');
+  const annBody = dialog.find(n => n.tag === 'textarea');
+  annTitle.value = '새 공지 제목';
+  annBody.value = '새 공지 내용';
+  click(button(dialog, '공지 등록'));
+  await flush();
+  assert.ok(calls.some(c => c.channel === 'cloud:grading-create-announcement' && c.payload.title === '새 공지 제목'));
+  assert.ok(dialog.text().includes('새 공지 제목'));
 
   click(button(dialog, '닫기'));
   await done;

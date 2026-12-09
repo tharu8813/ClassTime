@@ -305,6 +305,100 @@ paths:
         '502': { $ref: '#/components/responses/Unavailable' }
         '503': { $ref: '#/components/responses/Unavailable' }
         '504': { $ref: '#/components/responses/Unavailable' }
+  /v1/me/deletion-request:
+    post:
+      tags: [account]
+      operationId: createDeletionRequest
+      summary: Submit an account deletion request (idempotent, workflow only)
+      description: |
+        Records a deletion request in public.privacy_requests without immediately deleting auth.users.
+        Requires a live session and an Idempotency-Key UUID. Returns 409 conflict if an active deletion request already exists.
+      x-status: implemented
+      x-phase: 7B
+      x-db: "R api.create_deletion_request (public.privacy_requests + public.audit_logs)"
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DeletionRequestCreate' }
+      responses:
+        '200':
+          description: Idempotent replay of existing deletion request
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/PrivacyRequest' }
+        '201':
+          description: Deletion request received
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/PrivacyRequest' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '426': { $ref: '#/components/responses/UpgradeRequired' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '502': { $ref: '#/components/responses/Unavailable' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '504': { $ref: '#/components/responses/Unavailable' }
+  /v1/me/privacy-requests:
+    get:
+      tags: [account]
+      operationId: listMyPrivacyRequests
+      summary: List caller's own privacy requests
+      x-status: implemented
+      x-phase: 7B
+      x-db: "S public.privacy_requests (subject_user_id = actorId)"
+      responses:
+        '200':
+          description: Caller's privacy requests, newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/PrivacyRequestList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '426': { $ref: '#/components/responses/UpgradeRequired' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '502': { $ref: '#/components/responses/Unavailable' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '504': { $ref: '#/components/responses/Unavailable' }
+  /v1/me/privacy-export:
+    get:
+      tags: [account]
+      operationId: exportMyPrivacyData
+      summary: Export caller's own account and privacy summary (JSON)
+      x-status: implemented
+      x-phase: 7B
+      x-db: "U profiles/roles + R api.list_my_sessions + S privacy_requests + R api.get_my_privacy_export_summary"
+      responses:
+        '200':
+          description: Self-service personal data export summary
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/PrivacyExportSummary' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '426': { $ref: '#/components/responses/UpgradeRequired' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '502': { $ref: '#/components/responses/Unavailable' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '504': { $ref: '#/components/responses/Unavailable' }
   /v1/catalog/plans:
     get:
       tags: [catalog]
@@ -398,7 +492,8 @@ paths:
       operationId: claimProTrial
       summary: Start the one-time Pro trial (teacher only)
       description: |
-        Grade R public.claim_pro_trial with the verified user id. Optional body must be {}. 403 role_required for
+        Grade R public.claim_pro_trial with the verified user id. Optional body must be {}. 403
+        trial_disabled_during_free_launch when free_launch_mode is active, 403 role_required for
         non-teachers, 409 state_conflict (details[].issue trial_already_claimed | subscription_exists |
         payment_unresolved). Idempotency-Key replays the first result for 24 h (best effort, Cache API).
       x-status: implemented
@@ -2067,9 +2162,9 @@ paths:
       operationId: resendWebhook
       summary: Delivery events from Resend (Svix signature verified before any processing)
       security: []
-      x-status: planned
-      x-phase: 7
-      x-db: "S public.email_deliveries"
+      x-status: implemented
+      x-phase: 7A
+      x-db: "R api.apply_resend_webhook -> public.email_deliveries, public.email_suppressions, public.email_webhook_events"
       requestBody:
         required: true
         content:
@@ -2100,6 +2195,39 @@ paths:
       responses:
         '200': { description: Accepted or duplicate }
         '400': { $ref: '#/components/responses/BadRequest' }
+  /v1/admin/users/{userId}:suspend:
+    parameters:
+      - name: userId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Uuid' }
+    post:
+      tags: [admin]
+      operationId: suspendUser
+      summary: Suspend a user account via Supabase Auth admin ban
+      x-status: implemented
+      x-phase: 8C
+      x-db: "A Supabase Auth admin + S public.audit_logs"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminUserRestrictionRequest' }
+      responses:
+        '200':
+          description: Suspended
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/AdminUserRestrictionResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /v1/support/tickets:
     post:
       tags: [support]
@@ -2613,39 +2741,6 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '429': { $ref: '#/components/responses/RateLimited' }
-  /v1/admin/users/{userId}:suspend:
-    parameters:
-      - name: userId
-        in: path
-        required: true
-        schema: { $ref: '#/components/schemas/Uuid' }
-    post:
-      tags: [admin]
-      operationId: suspendUser
-      summary: Suspend a user account via Supabase Auth admin ban
-      x-status: implemented
-      x-phase: 8C
-      x-db: "A Supabase Auth admin + S public.audit_logs"
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/AdminUserRestrictionRequest' }
-      responses:
-        '200':
-          description: Suspended
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [data]
-                properties:
-                  data: { $ref: '#/components/schemas/AdminUserRestrictionResult' }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '409': { $ref: '#/components/responses/Conflict' }
-        '429': { $ref: '#/components/responses/RateLimited' }
   /v1/admin/users/{userId}:unsuspend:
     parameters:
       - name: userId
@@ -2875,6 +2970,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '429': { $ref: '#/components/responses/RateLimited' }
+
 components:
   securitySchemes:
     bearerAuth:
@@ -3056,6 +3152,7 @@ components:
         - plan_required
         - read_only_account
         - payment_disabled
+        - trial_disabled_during_free_launch
         - not_found
         - conflict
         - revision_conflict
@@ -3168,6 +3265,8 @@ components:
         accessState: { type: string, enum: [free, active, organization_grace, read_only] }
         accessEnd: { type: [string, 'null'], format: date-time }
         canWrite: { type: boolean }
+        serviceMode: { type: string, enum: [standard, free_open_launch] }
+        launchNotice: { type: [string, 'null'] }
         features:
           type: array
           items: { type: string }
@@ -3177,8 +3276,8 @@ components:
           additionalProperties: { type: [integer, 'null'] }
           description: |
             teacherSeats, maxWorkspaces, maxPublishedWorkspaces, maxStudentsPerWorkspace, maxLessonsPerWorkspace,
-            maxProblemsPerLesson, storageBytes, workspaceHistoryDays, studentHistoryDays, trashRetentionDays,
-            backupRetentionDays, submissionRetentionDays (null = unlimited)
+            maxProblemsPerLesson, storageBytes, maxWorkspaceStorageBytes, maxFileBytes, workspaceHistoryDays,
+            studentHistoryDays, trashRetentionDays, backupRetentionDays, submissionRetentionDays (null = unlimited)
     DeviceSession:
       type: object
       required: [id, createdAt, current]
@@ -3187,6 +3286,56 @@ components:
         createdAt: { $ref: '#/components/schemas/Timestamp' }
         userAgent: { type: [string, 'null'] }
         current: { type: boolean }
+    DeletionRequestCreate:
+      type: object
+      additionalProperties: false
+      required: [acknowledge]
+      properties:
+        acknowledge: { type: boolean, enum: [true] }
+    PrivacyRequest:
+      type: object
+      required: [id, kind, status, resolutionCode, createdAt, updatedAt, resolvedAt]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        kind: { type: string, enum: [access, correction, deletion, restriction, withdrawal] }
+        status: { type: string, enum: [received, verified, processing, completed, denied, withdrawn] }
+        resolutionCode:
+          type: [string, 'null']
+          enum: [fulfilled, identity_unverified, legal_retention, out_of_scope, request_withdrawn, partially_fulfilled, null]
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
+        updatedAt: { $ref: '#/components/schemas/Timestamp' }
+        resolvedAt: { type: [string, 'null'], format: date-time }
+    PrivacyRequestList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/PrivacyRequest' }
+    PrivacyDataSummary:
+      type: object
+      required: [ownedWorkspaceCount, enrollmentCount, submissionCount, storageObjectCount, storageTotalBytes, openPrivacyRequestCount]
+      properties:
+        ownedWorkspaceCount: { type: integer, minimum: 0 }
+        enrollmentCount: { type: integer, minimum: 0 }
+        submissionCount: { type: integer, minimum: 0 }
+        storageObjectCount: { type: integer, minimum: 0 }
+        storageTotalBytes: { type: integer, minimum: 0 }
+        openPrivacyRequestCount: { type: integer, minimum: 0 }
+    PrivacyExportSummary:
+      type: object
+      required: [exportedAt, account, sessions, privacyRequests, dataSummary, localDataNotice]
+      properties:
+        exportedAt: { $ref: '#/components/schemas/Timestamp' }
+        account: { $ref: '#/components/schemas/Me' }
+        sessions:
+          type: array
+          items: { $ref: '#/components/schemas/DeviceSession' }
+        privacyRequests:
+          type: array
+          items: { $ref: '#/components/schemas/PrivacyRequest' }
+        dataSummary: { $ref: '#/components/schemas/PrivacyDataSummary' }
+        localDataNotice: { type: string }
     Plan:
       type: object
       required: [code, name, billingScope, monthlyPrice, annualPrice, storageBytes, features]

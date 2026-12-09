@@ -61,26 +61,47 @@ export function formatRelativeTime(iso, now = Date.now()) {
   return formatDateTime(iso);
 }
 
+export const FREE_LAUNCH_DEFAULTS = Object.freeze({
+  storageBytes: 200_000_000,
+  maxWorkspaceStorageBytes: 50_000_000,
+  maxFileBytes: 10_000_000,
+  maxPublishedWorkspaces: 5,
+  maxStudentsPerWorkspace: 40,
+  maxWorkspaces: null
+});
+
 export function computeQuotaSummary(entitlements, usage) {
+  const serviceMode = entitlements?.serviceMode === 'free_open_launch' ? 'free_open_launch' : 'standard';
+  const isFreeLaunch = serviceMode === 'free_open_launch';
   const rawPlan = String(entitlements?.planCode || usage?.planCode || 'free').toLowerCase();
   const policy = PLAN_POLICIES[rawPlan] || PLAN_POLICIES.free;
   const limitFromEntitlements = Number(entitlements?.limits?.storageBytes);
   const limitFromUsage = Number(usage?.limitBytes);
+  const fallbackBytes = isFreeLaunch ? FREE_LAUNCH_DEFAULTS.storageBytes : policy.storageBytes;
   const limitBytes = Number.isFinite(limitFromEntitlements) && limitFromEntitlements > 0
     ? limitFromEntitlements
-    : (Number.isFinite(limitFromUsage) && limitFromUsage > 0 ? limitFromUsage : policy.storageBytes);
+    : (Number.isFinite(limitFromUsage) && limitFromUsage > 0 ? limitFromUsage : fallbackBytes);
   const usedBytes = Math.max(0, Number(usage?.usedBytes ?? usage?.storageUsedBytes ?? 0) || 0);
   const remainingBytes = Math.max(0, limitBytes - usedBytes);
   const percent = limitBytes > 0 ? Math.min(100, Math.round((usedBytes / limitBytes) * 100)) : 0;
   const warningLevel = usedBytes >= limitBytes ? 'exceeded' : percent >= 85 ? 'near' : 'normal';
   const accessState = entitlements?.accessState || (policy.code === 'free' ? 'free' : 'active');
-  const accessLabel = ACCESS_LABELS[accessState] || '무료 플랜';
+  const accessLabel = isFreeLaunch ? '무료 교육 정책 적용' : (ACCESS_LABELS[accessState] || '무료 플랜');
   const canWrite = entitlements?.canWrite !== false;
 
+  const numOrNull = value => {
+    if (value === null || value === undefined) return null;
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+  };
+
   return {
+    serviceMode,
+    isFreeLaunch,
+    launchNotice: entitlements?.launchNotice || null,
     planCode: policy.code,
-    planLabel: policy.label,
-    isShared: policy.shared,
+    planLabel: isFreeLaunch ? '무료 교육' : policy.label,
+    isShared: isFreeLaunch ? false : policy.shared,
     usedBytes,
     limitBytes,
     remainingBytes,
@@ -90,8 +111,13 @@ export function computeQuotaSummary(entitlements, usage) {
     accessLabel,
     accessEnd: entitlements?.accessEnd || null,
     canWrite,
-    upgradeComingSoon: true,
-    maxWorkspacesUnlimited: true
+    upgradeComingSoon: !isFreeLaunch,
+    maxWorkspacesUnlimited: entitlements?.limits?.maxWorkspaces == null,
+    maxWorkspaces: numOrNull(entitlements?.limits?.maxWorkspaces),
+    maxPublishedWorkspaces: numOrNull(entitlements?.limits?.maxPublishedWorkspaces) ?? (isFreeLaunch ? FREE_LAUNCH_DEFAULTS.maxPublishedWorkspaces : null),
+    maxStudentsPerWorkspace: numOrNull(entitlements?.limits?.maxStudentsPerWorkspace) ?? (isFreeLaunch ? FREE_LAUNCH_DEFAULTS.maxStudentsPerWorkspace : null),
+    maxWorkspaceStorageBytes: numOrNull(entitlements?.limits?.maxWorkspaceStorageBytes) ?? (isFreeLaunch ? FREE_LAUNCH_DEFAULTS.maxWorkspaceStorageBytes : null),
+    maxFileBytes: numOrNull(entitlements?.limits?.maxFileBytes) ?? (isFreeLaunch ? FREE_LAUNCH_DEFAULTS.maxFileBytes : null)
   };
 }
 

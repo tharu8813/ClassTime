@@ -18,7 +18,13 @@ metadata:
 - 부정행위 방지 기능을 고칠 때
 - 에이전트가 원격 서비스에 쓰기 작업을 하려 할 때(먼저 [references/agent-permissions.md](references/agent-permissions.md))
 
-## 현재 상태 (2026-12-08 조사)
+## 현재 상태 (2026-12-10)
+
+**[미구현/검증 필요]** [비공개 운영 정책](../../../docs/backend/PRIVATE_CLASSROOM_POLICY.md)과 #140을 우선한다. 단일 교사/관리자 권한은 서버에서 강제하고, 일반 계정의 역할 위조 및 교사 직접 API 호출 우회를 거부해야 한다. 강의 참여 승인과 학생 간 데이터 격리, 미게시 초안 비노출, 세션 해지·차단 및 학생 코드 보존을 검증한다. 이는 신규 정책의 수락 기준이며 원격에서 강제된 상태로 간주하지 않는다. 학교 승인과 개인정보/미성년자 보호 및 백업 복원 전 실제 학생 사용을 시작하지 않는다. **[구현]** 기존 RLS/IPC/샌드박스/세션 경계와 원격 변경 승인 절차는 그대로 유지한다.
+
+## 기존 조사 및 구현 기록 (2026-12-08 이후)
+
+아래에는 초기 조사 당시 상태가 포함되어 있다. 현재 상태는 개발 현황과 최신 소스·실제 검증 결과를 우선한다.
 
 상태 표기: **[구현]** 데스크톱에서 동작 · **[DB만]** Supabase에 구축됨, 프로그램 연동 없음 · **[미구현]**
 
@@ -29,7 +35,7 @@ metadata:
 - 진단(2026-12-08): 보안 INFO `rls_enabled_no_policy` 70건(서버 전용 설계라 의도됨), 그 외 보안 경고 없음. 관찰: `profiles_update_own` 정책은 있으나 UPDATE 권한이 없음, 뷰 하나에 불필요한 TRUNCATE 권한.
 - **[미구현]:** Worker의 JWT·세션 검증과 권한 검사(DB 가드가 사용자 ID를 다시 검사하지만 ID를 넣는 쪽은 Worker), 서버 secret 키 보관, 개인정보 처리 방침·미성년자 동의 절차(`public.privacy_requests`는 워크플로 기록만), Auth 보안 설정 확인(MCP로 읽을 수 없음).
 - 원격 관찰: Worker `workers.dev` 공개 켜짐, 로그 `redact_query_string: false`. 지금은 빈 템플릿이라 영향이 없지만 API를 만들 때 고려해야 한다.
-- **[구현·미배포] Worker 쪽 검사(Phase 3, `workers/api/src/db/`):** 모든 DB 호출은 검증된 JWT `sub`(`DbContext.actorId`)로만 범위를 정하고 클라이언트가 보낸 사용자 ID를 받지 않는다. `SUPABASE_SECRET_KEY`는 `db/privileged.ts` 하나만 읽고(원격 미등록 → 503 fail-closed), 프로필 수정은 사용자 토큰(RLS·열 권한·가드)으로 한다. 세션 생존은 `verify_live_session`. 경계는 `test/contract/db-boundary.test.ts`가 검사한다.
+- **[구현·미배포] Worker 쪽 검사(Phase 3·7B, `workers/api/src/db/`):** 모든 DB 호출은 검증된 JWT `sub`(`DbContext.actorId`)로만 범위를 정하고 클라이언트가 보낸 사용자 ID를 받지 않는다. `SUPABASE_SECRET_KEY`는 `db/privileged.ts` 하나만 읽고(원격 미등록 → 503 fail-closed), 프로필 수정은 사용자 토큰(RLS·열 권한·가드)으로 한다. 세션 생존은 `verify_live_session`. Phase 7B에서 `db/privacy.ts`·`routes/privacy.ts`(`POST /v1/me/deletion-request`, `GET /v1/me/privacy-requests`, `GET /v1/me/privacy-export`)와 관계별 탈퇴·최소 수집 정책 문서(`docs/backend/ACCOUNT_PRIVACY_POLICY.md`)를 추가했다. 경계는 `test/contract/db-boundary.test.ts`가 검사한다.
 
 ## 관련 시스템
 

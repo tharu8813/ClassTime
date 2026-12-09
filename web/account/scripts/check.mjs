@@ -10,8 +10,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-export const EXPECTED_CSP = "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' https://cdn.jsdelivr.net; font-src https://cdn.jsdelivr.net; img-src 'self'; connect-src 'self' https://*.supabase.co; object-src 'none'; base-uri 'none'; form-action 'self'";
-export const PAGES = ['index.html', 'signup/index.html', 'auth/confirm/index.html', 'recover/index.html', 'delete/index.html'];
+export const EXPECTED_CSP = "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' https://cdn.jsdelivr.net; font-src https://cdn.jsdelivr.net; img-src 'self'; connect-src 'self' https://*.supabase.co https://*.workers.dev; object-src 'none'; base-uri 'none'; form-action 'self'";
+export const PAGES = ['index.html', 'signup/index.html', 'auth/confirm/index.html', 'recover/index.html', 'delete/index.html', 'profile/index.html', 'privacy/index.html'];
 
 const SECRET_PATTERNS = [
   ['Supabase secret 키', /sb_secret_[A-Za-z0-9_-]{8,}/],
@@ -120,7 +120,8 @@ export function checkCommittedConfig(text) {
   const problems = [];
   if (!/supabaseUrl:\s*'',/.test(text)) problems.push('assets/config.js: 저장소의 supabaseUrl은 비워 두고 배포 때 넣습니다.');
   if (!/supabasePublishableKey:\s*'',/.test(text)) problems.push('assets/config.js: 저장소의 공개 키 값은 비워 두고 배포 때 넣습니다.');
-  if (!/accountDeletion:\s*'disabled'/.test(text)) problems.push('assets/config.js: 계정 삭제 요청은 API 전까지 disabled여야 합니다.');
+  if (!/apiUrl:\s*'',/.test(text)) problems.push('assets/config.js: 저장소의 apiUrl은 비워 두고 배포 때 넣습니다.');
+  if (!/accountDeletion:\s*'disabled'/.test(text)) problems.push('assets/config.js: 계정 삭제 요청은 배포 설정 전까지 disabled여야 합니다.');
   return problems;
 }
 

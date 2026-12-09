@@ -1,5 +1,7 @@
 # ClassTime 2.0 구독제 및 결제 시스템 보류 정책
 
+> **2026-12-10:** 구독·결제는 비공개 교육 운영을 위한 장기 보류로 전환했다. 공개 출시 예정이나 재개 날짜는 없다. 기존 보존 규칙은 유지하며 [단일 교사·비공개 운영 정책](PRIVATE_CLASSROOM_POLICY.md)이 현재 기준이다.
+
 > 작성일: 2026-12-09 · 상태: **보류 확정 (추후 버전 재개 예정)**  
 > 관련 문서: [FREE_LAUNCH_POLICY.md](FREE_LAUNCH_POLICY.md) · [CLASSTIME_2_DEVELOPMENT.md](../roadmaps/CLASSTIME_2_DEVELOPMENT.md) · [PHASE_8_BILLING.md](../roadmaps/prompts/PHASE_8_BILLING.md)  
 > 관련 이슈: [#106](https://github.com/tharu8813/ClassTime/issues/106) (`deferred`, `post-launch`)
