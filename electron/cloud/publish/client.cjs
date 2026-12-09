@@ -29,13 +29,20 @@ function query(params = {}) {
   return parts.length ? `?${parts.join('&')}` : '';
 }
 
+// Null, blank or malformed revisions must never become an If-Match value of 0.
+function revisionOrNull(value) {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return null;
+  const revision = Number(value);
+  return Number.isSafeInteger(revision) && revision >= 0 ? revision : null;
+}
+
 function sanitizeSnapshot(raw) {
   if (!raw || typeof raw !== 'object') return null;
   return {
     id: raw.id || null,
     workspaceId: raw.workspaceId || null,
     versionNumber: Number.isFinite(Number(raw.versionNumber)) ? Number(raw.versionNumber) : null,
-    sourceDraftRevision: Number.isFinite(Number(raw.sourceDraftRevision)) ? Number(raw.sourceDraftRevision) : null,
+    sourceDraftRevision: revisionOrNull(raw.sourceDraftRevision),
     sealedAt: raw.sealedAt || null,
     createdAt: raw.createdAt || null,
     problemCount: Number.isFinite(Number(raw.problemCount)) ? Number(raw.problemCount) : null
@@ -59,8 +66,8 @@ function sanitizePublication(raw) {
     status: raw.status || 'offline',
     snapshotId: raw.snapshotId || null,
     versionNumber: Number.isFinite(Number(raw.versionNumber)) ? Number(raw.versionNumber) : null,
-    publishedDraftRevision: Number.isFinite(Number(raw.publishedDraftRevision)) ? Number(raw.publishedDraftRevision) : null,
-    currentDraftRevision: Number.isFinite(Number(raw.currentDraftRevision)) ? Number(raw.currentDraftRevision) : null,
+    publishedDraftRevision: revisionOrNull(raw.publishedDraftRevision),
+    currentDraftRevision: revisionOrNull(raw.currentDraftRevision),
     isLive: Boolean(raw.isLive),
     canJoin: Boolean(raw.canJoin),
     approvalRequired: Boolean(raw.approvalRequired),
@@ -256,6 +263,7 @@ function createPublishClient({ api, uuid = randomUUID } = {}) {
 
 module.exports = {
   createPublishClient,
+  revisionOrNull,
   sanitizePublication,
   sanitizeSnapshot,
   sanitizeEnrollment,
