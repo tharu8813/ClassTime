@@ -396,7 +396,8 @@ paths:
       operationId: claimProTrial
       summary: Start the one-time Pro trial (teacher only)
       description: |
-        Grade R public.claim_pro_trial with the verified user id. Optional body must be {}. 403 role_required for
+        Grade R public.claim_pro_trial with the verified user id. Optional body must be {}. 403
+        trial_disabled_during_free_launch when free_launch_mode is active, 403 role_required for
         non-teachers, 409 state_conflict (details[].issue trial_already_claimed | subscription_exists |
         payment_unresolved). Idempotency-Key replays the first result for 24 h (best effort, Cache API).
       x-status: implemented
@@ -2309,6 +2310,7 @@ components:
         - plan_required
         - read_only_account
         - payment_disabled
+        - trial_disabled_during_free_launch
         - not_found
         - conflict
         - revision_conflict
@@ -2421,6 +2423,8 @@ components:
         accessState: { type: string, enum: [free, active, organization_grace, read_only] }
         accessEnd: { type: [string, 'null'], format: date-time }
         canWrite: { type: boolean }
+        serviceMode: { type: string, enum: [standard, free_open_launch] }
+        launchNotice: { type: [string, 'null'] }
         features:
           type: array
           items: { type: string }
@@ -2430,8 +2434,8 @@ components:
           additionalProperties: { type: [integer, 'null'] }
           description: |
             teacherSeats, maxWorkspaces, maxPublishedWorkspaces, maxStudentsPerWorkspace, maxLessonsPerWorkspace,
-            maxProblemsPerLesson, storageBytes, workspaceHistoryDays, studentHistoryDays, trashRetentionDays,
-            backupRetentionDays, submissionRetentionDays (null = unlimited)
+            maxProblemsPerLesson, storageBytes, maxWorkspaceStorageBytes, maxFileBytes, workspaceHistoryDays,
+            studentHistoryDays, trashRetentionDays, backupRetentionDays, submissionRetentionDays (null = unlimited)
     DeviceSession:
       type: object
       required: [id, createdAt, current]

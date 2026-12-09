@@ -169,6 +169,10 @@ export function renderCloudAccount(host, { role = 'student' } = {}) {
     signOut.disabled = signOutAll.disabled = busy;
     buttons.append(manage, signOut, signOutAll);
     children.push(buttons);
+    const launchBanner = el('p', 'small-muted cloud-free-launch-banner');
+    launchBanner.hidden = true;
+    children.push(launchBanner);
+
     if (role === 'teacher') {
       const quotaSection = el('div', 'cloud-subscription-card');
       quotaSection.hidden = true;
@@ -178,11 +182,26 @@ export function renderCloudAccount(host, { role = 'student' } = {}) {
         invoke('cloud:workspace-quota').catch(() => null)
       ]).then(([entRes, quotaRes]) => {
         if (disposed || !quotaSection.isConnected) return;
-        if (entRes?.ok !== true && quotaRes?.ok !== true) return;
         const entitlements = entRes?.ok === true ? entRes.entitlements : null;
+        if (entitlements?.serviceMode === 'free_open_launch') {
+          launchBanner.textContent = entitlements.launchNotice
+            || '현재 ClassTime 2.0은 무료 공개 기간으로 운영 중입니다. 결제 없이 온라인 수업·채점·동기화 기능을 이용할 수 있으며, 오프라인 수업 파일 기능은 로그인 없이도 그대로 사용할 수 있습니다.';
+          launchBanner.hidden = false;
+        }
+        if (entRes?.ok !== true && quotaRes?.ok !== true) return;
         const usage = quotaRes?.ok === true ? (quotaRes.usage || quotaRes.data || quotaRes) : null;
         quotaSection.hidden = false;
         renderStorageQuotaCard(quotaSection, computeQuotaSummary(entitlements, usage));
+      });
+    } else {
+      invoke('cloud:entitlements').catch(() => null).then(entRes => {
+        if (disposed || !launchBanner.isConnected) return;
+        const entitlements = entRes?.ok === true ? entRes.entitlements : null;
+        if (entitlements?.serviceMode === 'free_open_launch') {
+          launchBanner.textContent = entitlements.launchNotice
+            || '현재 ClassTime 2.0은 무료 공개 기간으로 운영 중입니다. 결제 없이 온라인 수업에 참여할 수 있으며, 오프라인 수업 파일(.classtime)은 로그인 없이도 그대로 사용할 수 있습니다.';
+          launchBanner.hidden = false;
+        }
       });
     }
     accountCard.replaceChildren(...children);
