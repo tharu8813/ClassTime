@@ -143,3 +143,51 @@ test('validateWorkspaceForPublish 빈 워크스페이스, 평가 모드 충돌 �
   assert.equal(valid.summary.problemsCount, 1);
   assert.equal(valid.summary.hiddenTestsCount, 1);
 });
+
+test('publication uses the exact post-sync revision and rejects an unknown revision', async () => {
+  const { createCloudPublishService } = require('../electron/cloud/publish/service.cjs');
+  const workspaceId = crypto.randomUUID();
+  const snapshotId = crypto.randomUUID();
+  const calls = [];
+  let syncedRevision = 8;
+  let remoteRevision = 9;
+  const api = { request: async (method, url, opts) => {
+    calls.push({ method, url, opts });
+    if (method === 'GET') return { data: { workspaceId, currentDraftRevision: remoteRevision, publishedDraftRevision: null } };
+    if (url.endsWith('/snapshots')) return { data: { id: snapshotId, workspaceId, sourceDraftRevision: Number(opts.ifMatch) } };
+    if (url.endsWith('/publication:publish')) return { data: { workspaceId, snapshotId, currentDraftRevision: 8, publishedDraftRevision: 8, isLive: true } };
+    throw new Error('Unexpected request');
+  } };
+  const auth = { getAccountId: () => 'synthetic-account' };
+  const linked = createCloudPublishService({
+    api, auth,
+    workspaceApi: { hasOpenWorkspace: () => true, getFilename: () => 'synthetic.classworkspace' },
+    syncEngine: {
+      getStatus: () => ({ linked: true, cloudWorkspaceId: workspaceId, lastSyncedRevision: 7, hasLocalChanges: true }),
+      syncWorkspace: async () => ({ status: 'synced', draftRevision: syncedRevision })
+    }
+  });
+  await linked.publish({ cloudWorkspaceId: workspaceId });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].opts.ifMatch, '8');
+  assert.equal(calls[1].opts.body.snapshotId, snapshotId);
+
+  calls.length = 0;
+  syncedRevision = null;
+  await assert.rejects(linked.publish({ cloudWorkspaceId: workspaceId }), { code: 'precondition_failed' });
+  assert.equal(calls.length, 0);
+
+  const remote = createCloudPublishService({ api, auth });
+  await remote.publish({ cloudWorkspaceId: workspaceId });
+  assert.equal(calls[0].method, 'GET');
+  assert.equal(calls[1].opts.ifMatch, '9');
+
+  calls.length = 0;
+  remoteRevision = null;
+  await assert.rejects(remote.publish({ cloudWorkspaceId: workspaceId }), { code: 'precondition_failed' });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].method, 'GET');
+  const status = await remote.getStatus({ cloudWorkspaceId: workspaceId });
+  assert.equal(status.publication.currentDraftRevision, null);
+  assert.equal(status.publication.publishedDraftRevision, null);
+});
