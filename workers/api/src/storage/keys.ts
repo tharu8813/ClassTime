@@ -12,6 +12,7 @@ export interface KeyInput {
   problemId?: string | undefined;
   snapshotId?: string | undefined;
   submissionId?: string | undefined;
+  gradingRunId?: string | undefined;
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -95,9 +96,9 @@ export function buildStorageObjectKey(input: KeyInput): string {
       return `submissions/${ws}/${en}/${pr}/${sub}/${oid}`;
     }
     case 'grading': {
-      const ws = reqUuid(input.workspaceId, 'workspaceId');
       const sub = reqUuid(input.submissionId, 'submissionId');
-      return `grading/${ws}/${sub}/${oid}`;
+      const run = reqUuid(input.gradingRunId, 'gradingRunId');
+      return `grading/${sub}/${run}/private/${oid}`;
     }
   }
 }

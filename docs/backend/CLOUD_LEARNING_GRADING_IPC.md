@@ -49,8 +49,8 @@
 
 | 채널 | 요청 `payload` | 주요 응답 필드 | 설명 |
 |---|---|---|---|
-| `cloud:grading-list-submissions` | `{ cloudWorkspaceId, problemId?, enrollmentId?, status?, search?, sort?, cursor?, limit? }` | `items: Array<{ id, enrollmentId, studentName, problemId, problemTitle, order, submittedAt, status, officialScore, maxPoints, passed, isLate, hasFeedback, openResubmission }>`, `page` | 수업별·문제별 제출 목록 및 검색/필터/정렬 |
-| `cloud:grading-get-submission-detail` | `{ cloudWorkspaceId, submissionId }` | `submission, snapshotId, gradingVersion, gradingRuns, testResults, grades, feedback, resubmissionRequests` | 제출 상세(hidden 포함 테스트 결과·성적 이력) |
+| `cloud:grading-list-submissions` | `{ cloudWorkspaceId, problemId?, enrollmentId?, status?, search?, sort?, cursor?, limit? }` | `items: Array<{ id, enrollmentId, studentName, problemId, problemTitle, order, submittedAt, status, officialScore, maxPoints, passed, isLate, hasFeedback, openResubmission }>`, `page` | 수업별·문제별 제출 목록 및 검색/필터/정렬. `sort`는 `submitted_desc`·`submitted_asc`·`student`(학생 이름 순)·`problem`(문제 순)·`score_desc`·`score_asc`이며, 서버(`api.list_workspace_submissions`)가 **필터된 전체 목록**을 정렬하고 정렬 키를 담은 커서로 다음 페이지를 이어 준다(한 페이지 안에서만 정렬하지 않는다). `status`(`not_submitted`·`submitted`·`pending`·`graded`)는 API 값(`unsubmitted`·`submitted`·`pending_grading`·`graded`)으로 바꿔 보낸다. `problemTitle`은 API에 없으므로 교사 초안(`GET /draft`)에서 채우고, `isLate`(문제의 현재 마감 이후 제출)·`hasFeedback`(`feedbackCount > 0`)은 API 필드로 만든다(M-06F). |
+| `cloud:grading-get-submission-detail` | `{ cloudWorkspaceId, submissionId }` | `submission`(`isLate` 포함), `snapshotId, gradingVersion, dueAt, gradingRuns, testResults, grades, feedback, resubmissionRequests` | 제출 상세(hidden 포함 테스트 결과·성적 이력) |
 | `cloud:grading-load-submission-code` | `{ cloudWorkspaceId, submissionId }` | `manifest, files: Array<{ path, content, sha256, origin }>` | R2 제출 매니페스트 및 소스 파일 다운로드·SHA-256 검증·열람 |
 | `cloud:grading-grade-submission` | `{ cloudWorkspaceId, submissionId, recordAsOfficialGrade?: boolean, confirmLimitedExternal?: boolean }` | `gradingRun, officialGrade?, requiresLimitedConfirm?: boolean` | 제출본 다운로드 → `withOfficialGrading` + `core/gradebook.cjs` `verifySubmission` 실행 → 결과 업로드 |
 | `cloud:grading-grade-batch` | `{ cloudWorkspaceId, submissionIds: string[], recordAsOfficialGrade?: boolean, confirmLimitedExternal?: boolean }` | `jobId, total, completed, failed, skippedLimited: string[]` | 선택/전체 제출본 일괄 재채점 + `grading-runs:batch` 업로드 |
@@ -59,7 +59,7 @@
 | `cloud:grading-add-feedback` | `{ cloudWorkspaceId, submissionId, body, filePath?, lineStart?, lineEnd? }` | `feedback` | 제출 피드백 작성 |
 | `cloud:grading-request-resubmission` | `{ cloudWorkspaceId, submissionId, message, expiresAt? }` | `resubmissionRequest` | 재제출 요청 생성 |
 | `cloud:grading-close-resubmission` | `{ cloudWorkspaceId, submissionId, requestId }` | `resubmissionRequest` | 열린 재제출 요청 종료 |
-| `cloud:grading-get-gradebook` | `{ cloudWorkspaceId }` | `students: Array<{ enrollmentId, displayName, officialScoreTotal, gradedMaxPointsTotal, problems }>, stats` | 온라인 성적표 조회(기존 로컬 `Gradebook` 성적표·CSV 내보내기와 통합 표시) |
+| `cloud:grading-get-gradebook` | `{ cloudWorkspaceId }` | `problems, students: Array<{ enrollmentId, displayName, officialScoreTotal, gradedMaxPointsTotal, problems: Array<{ problemId, status, officialScore, maxPoints, submissionId, isLate, hasFeedback }> }>, problemStats, stats` | 온라인 성적표 조회(기존 로컬 `Gradebook` 성적표·CSV 내보내기와 통합 표시) |
 
 ### 교사 이벤트 (`cloud:grading-event`)
 `window.classTime.onCloudGradingEvent(callback)`로 수신:
@@ -77,5 +77,6 @@
 3. **수업 업데이트 및 충돌 시 코드 보존**:
    - 게시 버전 업데이트 시 Phase 5C에서 연결된 `core/learning.cjs`의 `updateSession`을 그대로 유지한다.
    - 다중 PC 초안 충돌 시 로컬 `.classtime`을 자동 덮어쓰지 않고, 사용자가 클라우드 버전 적용을 선택한 경우에도 먼저 로컬 스냅샷(`snapshots`)을 백업한 뒤 적용한다.
-4. **제출 후 수정 분리**:
+4. **제출 파일 객체**: 제출 매니페스트만 `purpose = 'submission'`이고 소스 파일은 언제나 `student_draft` 객체로 올린다(`electron/cloud/learning/manifest.cjs`). `private.guard_manifest_scope`가 제출 매니페스트의 자식으로 같은 (수업, 수강, 문제)의 `student_draft`만 허용하기 때문이다(Phase 6E 원격 E2E에서 발견·수정).
+5. **제출 후 수정 분리**:
    - 제출 직후 `.classtime` 내 학생의 작업 코드는 자유롭게 계속 수정할 수 있으며, 공식 제출본은 R2 불변 매니페스트(`submissions.manifest_object_key`)로 별도 열람한다.

@@ -48,8 +48,18 @@ const allow = new Set([
   'cloud:publish-status', 'cloud:publish-validate', 'cloud:publish-publish', 'cloud:publish-unpublish',
   'cloud:publish-settings', 'cloud:publish-snapshots', 'cloud:publish-join-code-issue', 'cloud:publish-join-code-revoke',
   'cloud:publish-enrollments', 'cloud:publish-enrollment-update', 'cloud:publish-visibility-set', 'cloud:publish-deadline-set',
+  // Phase 6C: teacher online submission management and official regrading (teacher boundary in ipc-security.cjs).
+  'cloud:grading-list-submissions', 'cloud:grading-get-submission-detail', 'cloud:grading-load-submission-code',
+  'cloud:grading-grade-submission', 'cloud:grading-grade-batch', 'cloud:grading-cancel-batch',
+  'cloud:grading-record-manual-grade', 'cloud:grading-add-feedback', 'cloud:grading-request-resubmission',
+  'cloud:grading-close-resubmission', 'cloud:grading-get-gradebook', 'cloud:grading-export-gradebook-csv',
   'cloud:enrollment-join', 'cloud:enrollment-list', 'cloud:enrollment-withdraw',
   'cloud:enrollment-open', 'cloud:enrollment-sync', 'cloud:enrollment-status',
+  // Phase 6B: Student online learning sync and submission channels
+  'cloud:learning-sync-progress', 'cloud:learning-save-draft', 'cloud:learning-resolve-conflict',
+  'cloud:learning-record-attempt', 'cloud:learning-prepare-submit', 'cloud:learning-submit-problem',
+  'cloud:learning-submit-lesson', 'cloud:learning-retry-queue', 'cloud:learning-list-submissions',
+  'cloud:learning-get-submission-detail', 'cloud:learning-list-announcements',
   'ai:agent-sessions', 'ai:agent-open', 'ai:agent-usage', 'ai:agent-applied', 'ai:agent-review', 'ai:agent-steer'
 ]);
 contextBridge.exposeInMainWorld('classTime', Object.freeze({
@@ -118,11 +128,25 @@ contextBridge.exposeInMainWorld('classTime', Object.freeze({
     ipcRenderer.on('cloud:publish-event', listener);
     return () => ipcRenderer.removeListener('cloud:publish-event', listener);
   },
+  // Phase 6C: batch_progress, limited_external_confirm (teacher Editor only).
+  onCloudGradingEvent(callback) {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('cloud:grading-event', listener);
+    return () => ipcRenderer.removeListener('cloud:grading-event', listener);
+  },
   onCloudEnrollmentEvent(callback) {
     if (typeof callback !== 'function') return () => {};
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on('cloud:enrollment-event', listener);
     return () => ipcRenderer.removeListener('cloud:enrollment-event', listener);
+  },
+  // Phase 6B: Student online learning events
+  onCloudLearningEvent(callback) {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('cloud:learning-event', listener);
+    return () => ipcRenderer.removeListener('cloud:learning-event', listener);
   },
   onJavaDiagnostics(callback) {
     if (typeof callback !== 'function') return () => {};

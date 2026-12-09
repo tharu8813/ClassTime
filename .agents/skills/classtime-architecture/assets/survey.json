@@ -52,7 +52,12 @@
       "20261209100000_classtime_join_code_guard_and_rpc.sql",
       "20261209100100_classtime_publication_enrollment_rpcs.sql",
       "20261209100200_classtime_publication_rpc_variable_conflict.sql",
-      "20261209100300_classtime_publication_detail_student_limit_cast.sql"
+      "20261209100300_classtime_publication_detail_student_limit_cast.sql",
+      "20261209120000_classtime_storage_phase6_scope_rpcs.sql",
+      "20261209120100_classtime_learning_submission_rpcs.sql",
+      "20261209120200_classtime_grading_gradebook_rpcs.sql",
+      "20261209130000_classtime_phase6e_grading_fixes.sql",
+      "20261209140000_classtime_phase6e_submission_sort_badges.sql"
     ],
     "wranglerConfig": true,
     "workerSource": true,
@@ -103,24 +108,24 @@
     "projectRef": "ubwtikzzocuusknonxwp",
     "mcp": "read_only=true",
     "schemaVerified": true,
-    "surveyedAt": "2026-12-08",
+    "surveyedAt": "2026-12-09",
     "method": "read-only MCP: list_migrations, list_tables, list_extensions, list_edge_functions, get_advisors, execute_sql (catalog SELECT only). No user rows read.",
     "snapshot": "docs/backend/supabase-snapshot.json",
     "docs": "docs/backend/",
-    "latestMigration": "20261209100300",
-    "migrationCount": 45,
+    "latestMigration": "20261209140000",
+    "migrationCount": 50,
     "publicTables": 79,
     "publicViews": 17,
     "rlsPolicies": 9,
     "rlsDisabledTables": 0,
-    "functions": 86,
+    "functions": 91,
     "triggers": 111,
     "edgeFunctions": 0,
     "storageBuckets": 0,
     "userRows": 0,
     "accessModel": "anon/authenticated: catalog SELECT + own profiles/user_roles SELECT/UPDATE(display_name,avatar_url,locale); all other writes by service_role (trusted backend); api schema exposed for server RPCs",
     "desktopIntegration": true,
-    "note": "Repo supabase/migrations holds the 38 remote originals (byte-identical, MD5 checked against schema_migrations) plus the reconstructed auth baseline 20261207144638 that is not in the remote history."
+    "note": "Repo supabase/migrations holds the 50 remote originals (byte-identical, MD5 checked against schema_migrations) plus the reconstructed auth baseline 20261207144638 that is not in the remote history."
   },
   "cloudflare": {
     "workers": [

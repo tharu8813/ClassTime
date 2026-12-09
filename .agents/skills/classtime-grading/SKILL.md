@@ -4,8 +4,8 @@ description: ClassTime 채점·학습 진행 작업 안내. 학생 "정답 확�
 metadata:
   owner: classtime
   surveyed: "2026-12-08"
-  supabase-migration: "20261209100300"
-  status: "local grading implemented; online grading tables built in Supabase, not integrated"
+  supabase-migration: "20261209140000"
+  status: "local grading implemented; Phase 6 online submission + teacher-local official regrading deployed to dev and verified by remote E2E 18/18 (2026-12-09)"
 ---
 
 # ClassTime 채점과 학습 진행
@@ -23,6 +23,7 @@ metadata:
 
 - **설계 확정(STEP 10):** 온라인 제출도 공식 채점은 교사 PC의 공통 엔진이 하고 결과만 `public.grading_runs`·`public.grades`에 기록한다(서버 채점 없음). API: [docs/backend/API_CONTRACT.md](../../../docs/backend/API_CONTRACT.md) 2.6, 로드맵 Phase 6.
 - **[구현] 로컬:** 학습용 확인, 공식 재채점, 성적표 CSV, 제출 비교·검증 이력. [references/grading-pipeline.md](references/grading-pipeline.md)
+- **[구현·dev 배포·원격 E2E] 온라인 제출·재채점 (Phase 6A~6D, 6E 통합 2026-12-09):** 학생 정답 확인 기록·제출은 `electron/cloud/learning/*`(오프라인 큐·멱등키, `snapshotId` 필수), 교사 제출 목록·코드 열람·`withOfficialGrading` + `core/gradebook.cjs` `verifySubmission` 공식 재채점(개별·`grading-runs:batch` 최대 25건)·수동 성적·줄 단위 피드백·재제출 요청은 `electron/cloud/grading/*`. 서버는 채점하지 않고 결과만 기록한다. 학생 응답에는 `hidden` 테스트가 없다. 교사 제출 목록은 제출 시각·학생·문제·점수 순 정렬을 서버가 전체 목록 기준으로 하고, `마감 후`(문제의 현재 마감 이후 제출)·`피드백` 표시는 API 필드(`isLate`·`feedbackCount`)로 만든다. 원격 E2E 18/18([docs/backend/REMOTE_DEPLOYMENT_PHASE_6E.md](../../../docs/backend/REMOTE_DEPLOYMENT_PHASE_6E.md)).
 - **[DB만] 온라인 학습·채점 구조:**
   - `public.student_progress`(상태 not_started·in_progress·locally_passed·completed, 초안 리비전, 클라이언트 보고 학습 시간 — **공식 근거 아님**), `public.problem_attempts`(결과 6종, `counted`·`practice`), `public.submissions`(전역 `submission_order`)
   - `public.grading_runs`(source teacher_local·trusted_server, `engine_version`), `public.grading_test_results`(public·hidden), `public.grades`(manual·verified_run, 추가 전용, 최신이 현재 — 뷰 `public.current_official_grades`)

@@ -4,8 +4,8 @@ description: ClassTime 워크스페이스·수업·문제와 수업 파일 작�
 metadata:
   owner: classtime
   surveyed: "2026-12-08"
-  supabase-migration: "20261209100300"
-  status: "local files & Phase 4D cloud workspace sync (4A+4B+4C) deployed to dev and E2E verified; online publish/enrollment (Phase 5) pending"
+  supabase-migration: "20261209140000"
+  status: "local files & cloud workspace sync (Phase 4D) and online publish/enrollment (Phase 5D) deployed to dev; Phase 6 student autosave/multi-PC sync/submission deployed to dev and verified by remote E2E 18/18"
 ---
 
 # ClassTime 워크스페이스와 수업
@@ -27,6 +27,7 @@ metadata:
 - **[구현·미배포] 클라우드 워크스페이스 API(Phase 4A):** `workers/api/src/routes/workspaces.ts`, `db/workspaces.ts`, 계약 [WORKSPACE_API_CONTRACT.md](../../../docs/backend/WORKSPACE_API_CONTRACT.md), 마이그레이션 `20261208130100`(저장소 `pending_migrations`).
 - **[구현, Mock API 검증] 데스크톱 클라우드 저장·동기화 엔진(Phase 4B):** `core/workspace-store.cjs` `user_version 5`(`cloud_link`), `electron/cloud/sync/*`(R2 저장소 클라이언트, 증분 diff·중복 방지, 오프라인 대기열 `cloud-queue.sqlite`, 계정별 캐시 격리, 409 충돌 감지·해결, `cloud:workspace-*` 교사 IPC). IPC 계약: `docs/backend/CLOUD_WORKSPACE_SYNC_IPC.md`.
 - **[구현] 교사 Editor 온라인 워크스페이스 UI/UX (Phase 4C):** 시작 화면 클라우드 관리·휴지통·가져오기/내보내기·새 워크스페이스 저장 방식 선택·저장/동기화 상태 표시·오프라인/충돌 해결 UI·저장 용량/구독 카드(`src/shared/cloud-workspace-client.mjs`, `src/shared/cloud-workspace-ui.mjs`, `src/teacher-workspace.mjs`, `electron/preload.cjs`의 `cloud:workspace-*`·`cloud:entitlements` 경계).
+- **[구현·dev 배포·원격 E2E] 학생 온라인 학습 동기화 (Phase 6A~6D, 6E 통합 2026-12-09):** 자동 저장(변경 파일만 업로드, `PUT /v1/enrollments/{id}/progress/{problemId}` + `If-Match` 초안 리비전), 다중 PC 이어가기, 409 충돌 시 로컬 유지/클라우드 적용(스냅샷 백업), 오프라인 큐, 문제별·수업 전체 제출과 `.classresult` 로컬 백업: `electron/cloud/learning/*`, `src/shared/cloud-learning-*.mjs`. 학생 .classtime의 로컬 문제 ID는 클라우드 UUID로 바꿔 보낸다(`withCloudProblemIds`). 원격 E2E 18/18([docs/backend/REMOTE_DEPLOYMENT_PHASE_6E.md](../../../docs/backend/REMOTE_DEPLOYMENT_PHASE_6E.md)). 남은 한계: 충돌 대화 상자는 첫 충돌 문제만 처리한다.
 - **[미구현]:** 게시·입장 코드 API, 예약 게시 시작 작업자, 학생 온라인 학습 화면(Phase 5). R2 원격 버킷은 비어 있다.
 - 문서: `docs/backend/DATABASE_SCHEMA.md` 3.5–3.6, 관계는 `docs/backend/DATABASE_RELATIONSHIPS.md` 4–5장.
 

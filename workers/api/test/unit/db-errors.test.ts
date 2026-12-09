@@ -28,6 +28,9 @@ describe('DB error mapping (db/errors.ts)', () => {
     ['Enrollment blocked', 'forbidden', 403, 'enrollment_blocked'],
     ['Enrollment not active', 'forbidden', 403, 'enrollment_not_active'],
     ['Invalid join request', 'invalid_request', 400, 'invalid_request'],
+    ['Invalid submission list request', 'invalid_request', 400, 'invalid_request'],
+    ['Authorized workspace grader required', 'forbidden', 403, 'workspace_permission_required'],
+    ['Referenced manifest dependencies immutable', 'state_conflict', 409, 'immutable'],
   ])('P0001 %s → %s', (message, code, status, issue) => {
     const error = mapDbError({ status: 400, code: 'P0001', message, grade: 'R' });
     expect(error).toMatchObject({ code, status, details: [{ issue }] });

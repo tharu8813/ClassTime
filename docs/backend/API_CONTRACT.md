@@ -1,7 +1,7 @@
 # ClassTime 2.0 API 계약
 
 > 상태: **설계 확정** (2026-12-08) · 기계 판독 계약: [openapi.yaml](openapi.yaml) · 결정 근거 [ADR-0003](adr/0003-api-contract-first.md)
-> **구현(`workers/api`, 배포 전):** Phase 1 — GET `/v1/health`, `/v1/version`, `/v1/client-compat`, `/v1/me`. Phase 3 — PATCH `/v1/me/profile`, GET `/v1/me/entitlements`, GET `/v1/me/sessions`, POST `/v1/me/sessions:revoke-all`, POST `/v1/me/roles:request-teacher`(비활성 플래그), GET `/v1/catalog/plans`·`features`·`addons`, POST `/v1/billing/trial:claim`. Phase 4A — `/v1/workspaces*` 12개, `/v1/storage/*` 5개([WORKSPACE_API_CONTRACT.md](WORKSPACE_API_CONTRACT.md)). 나머지는 모두 `planned`. 경로를 구현하면 `openapi.yaml`의 `x-status`를 `implemented`로 바꾸고 이 문서 표의 상태 열도 바꾼다.
+> **구현(`workers/api`, 배포 전):** Phase 1 — GET `/v1/health`, `/v1/version`, `/v1/client-compat`, `/v1/me`. Phase 3 — PATCH `/v1/me/profile`, GET `/v1/me/entitlements`, GET `/v1/me/sessions`, POST `/v1/me/sessions:revoke-all`, POST `/v1/me/roles:request-teacher`(비활성 플래그), GET `/v1/catalog/plans`·`features`·`addons`, POST `/v1/billing/trial:claim`. Phase 4A — `/v1/workspaces*` 12개, `/v1/storage/*` 5개([WORKSPACE_API_CONTRACT.md](WORKSPACE_API_CONTRACT.md)). Phase 5A — 게시·수강 14개. Phase 6A — 학습·제출·채점·성적표·공지 21개([LEARNING_SUBMISSION_API_CONTRACT.md](LEARNING_SUBMISSION_API_CONTRACT.md)). 나머지는 모두 `planned`. 경로를 구현하면 `openapi.yaml`의 `x-status`를 `implemented`로 바꾸고 이 문서 표의 상태 열도 바꾼다.
 > 표·함수 이름은 원격 DB(마이그레이션 `20261207163617`)에서 확인한 것만 쓴다. `api.*` 함수는 계획([DATABASE_ACCESS.md](DATABASE_ACCESS.md) 6장).
 
 ## 1. 공통 규격
@@ -215,19 +215,29 @@ DB 가드 예외 → 오류 코드 매핑은 `workers/api/src/errors.ts`에 표�
 | GET/POST/DELETE `/v1/workspaces/{wsId}/publication/announcements` | 수업 공지 | 편집 권한(작성) / 수강생(조회) | S `classroom_announcements` | – | E, S | 6 |
 
 ### 2.6 학습·채점
+상세 계약은 [LEARNING_SUBMISSION_API_CONTRACT.md](LEARNING_SUBMISSION_API_CONTRACT.md) 참조.
+
 | 메서드·경로 | 목적 | 역할 | DB | 주요 오류 | 클라이언트 | P |
 |---|---|---|---|---|---|---|
-| PUT `/v1/enrollments/{enrollmentId}/progress/{problemId}` | 진행 상태·초안 객체 보고(`If-Match`) | student | S `student_progress`(트리거 `private.learning_context_ok`) | 409, 403 | S | 6 |
-| POST `/v1/enrollments/{enrollmentId}/attempts` | 정답 확인 시도 기록 | student | S `problem_attempts`(`request_id`) | 422 횟수 초과 | S | 6 |
-| POST `/v1/enrollments/{enrollmentId}/submissions` | 제출(매니페스트 객체 지정) | student | R `api.submit`(계획 M-06) | 409, 422, 403 마감 | S | 6 |
-| GET `/v1/enrollments/{enrollmentId}/submissions` | 내 제출·공식 성적·피드백 | student | S `submissions`, `current_official_grades`, `student_feedback` (hidden 테스트 상세 제외) | – | S | 6 |
-| GET `/v1/workspaces/{wsId}/submissions` | 제출 목록(`?problemId=&enrollmentId=`) | 채점 권한 | S `submissions`, `student_problem_summary` | – | E | 6 |
-| GET `/v1/workspaces/{wsId}/submissions/{submissionId}/manifest` | 제출 다운로드(교사 로컬 재채점용) | 채점 권한 | S + 저장소 | 404 | E | 6 |
-| POST `/v1/workspaces/{wsId}/submissions/{submissionId}/grading-runs` | 교사 로컬 재채점 결과 기록(`source=teacher_local`) | 채점 권한 | S `grading_runs`, `grading_test_results` | 409 | E | 6 |
-| POST `/v1/workspaces/{wsId}/submissions/{submissionId}/grades` | 공식 성적 기록(검증 실행 또는 수동+사유) | 채점 권한 | S `grades`, `audit_logs` | 409 | E | 6 |
-| POST `/v1/workspaces/{wsId}/submissions/{submissionId}/feedback` | 피드백 | 채점 권한 | S `student_feedback` | – | E | 6 |
-| POST `/v1/workspaces/{wsId}/submissions/{submissionId}/resubmission-requests` | 재제출 요청 | 채점 권한 | S `resubmission_requests` | 409 | E | 6 |
-| GET `/v1/workspaces/{wsId}/gradebook` | 성적표·통계 | 채점 권한 | S `student_grade_summary`, `current_official_grades` | – | E | 6 |
+| GET `/v1/enrollments/{enrollmentId}/progress` | 수강 전체 진도 목록 | student | R `api.list_enrollment_progress` | 403, 404 | S | 6A |
+| GET `/v1/enrollments/{enrollmentId}/progress/{problemId}` | 단일 문제 진도·초안 포인터 | student | R `api.get_student_progress` | 403, 404 | S | 6A |
+| PUT `/v1/enrollments/{enrollmentId}/progress/{problemId}` | 진행 상태·초안 객체 보고(`If-Match`) | student | R `api.upsert_student_progress` | 409 `revision_conflict`, 403 | S | 6A |
+| GET `/v1/enrollments/{enrollmentId}/progress/{problemId}/versions` | 학생 코드 이력 목록 | student (Pro+) | R `api.list_student_code_versions` | 403 `plan_required` | S | 6A |
+| POST `/v1/enrollments/{enrollmentId}/attempts` | 정답 확인 시도 기록 | student | R `api.record_problem_attempt` | 422 `attempt_limit` | S | 6A |
+| POST `/v1/enrollments/{enrollmentId}/submissions` | 제출(매니페스트 객체 지정) | student | R `api.submit` | 409, 422, 403 `deadline_passed` | S | 6A |
+| GET `/v1/enrollments/{enrollmentId}/submissions` | 내 제출 목록(hidden 테스트 제외) | student | R `api.list_my_submissions` | – | S | 6A |
+| GET `/v1/enrollments/{enrollmentId}/submissions/{submissionId}` | 내 제출 상세(hidden 테스트 제외) | student | R `api.get_my_submission` | 404 | S | 6A |
+| GET `/v1/workspaces/{wsId}/submissions` | 제출 목록(`?problemId=&enrollmentId=&status=&search=&sort=`). `sort`: `submitted_desc`·`submitted_asc`·`student`·`problem`·`score_desc`·`score_asc` — 필터된 전체 목록을 정렬하고 정렬 키 커서로 페이지를 잇는다. 행에 `isLate`·`feedbackCount` | 채점 권한 | R `api.list_workspace_submissions` | 403 | E | 6A |
+| GET `/v1/workspaces/{wsId}/submissions/{submissionId}` | 제출 상세(hidden 테스트 포함, `dueAt`·`isLate`) | 채점 권한 | R `api.get_workspace_submission_detail` | 403, 404 | E | 6A |
+| GET `/v1/workspaces/{wsId}/submissions/{submissionId}/manifest` | 제출 다운로드(교사 로컬 재채점용) | 채점 권한 | R `api.get_workspace_submission_manifest` | 404 | E | 6A |
+| POST `/v1/workspaces/{wsId}/submissions/{submissionId}/grading-runs` | 교사 로컬 재채점 결과 기록(`source=teacher_local`) | 채점 권한 | R `api.record_grading_run` | 403, 409 | E | 6A |
+| POST `/v1/workspaces/{wsId}/grading-runs:batch` | 일괄 재채점 결과 기록(최대 25건) | 채점 권한 | R `api.record_grading_run` | 403 | E | 6A |
+| POST `/v1/workspaces/{wsId}/submissions/{submissionId}/grades` | 수동 공식 성적 기록(사유 필수) | 채점 권한 | R `api.record_manual_grade` | 400, 403 | E | 6A |
+| POST `/v1/workspaces/{wsId}/submissions/{submissionId}/feedback` | 피드백 작성 | 채점 권한 | R `api.create_student_feedback` | 403, 404 | E | 6A |
+| POST `/v1/workspaces/{wsId}/submissions/{submissionId}/resubmission-requests` | 재제출 요청 생성 | 채점 권한 | R `api.create_resubmission_request` | 409 `resubmission_already_open` | E | 6A |
+| DELETE `/v1/workspaces/{wsId}/submissions/{submissionId}/resubmission-requests/{requestId}` | 재제출 요청 종료 | 채점 권한 | R `api.close_resubmission_request` | 403, 404 | E | 6A |
+| GET `/v1/workspaces/{wsId}/gradebook` | 성적표·통계(셀에 `isLate`·`feedbackCount`, 미채점 셀은 최신 제출 ID) | 채점 권한 | R `api.get_workspace_gradebook` | 403 | E | 6A |
+| GET/POST/DELETE `/v1/workspaces/{wsId}/publication/announcements` | 수업 공지 | 편집 권한(작성/철회) / 수강생(조회) | R `api.*_announcement*` | 403, 404 | E, S | 6A |
 
 서버 채점(`source=trusted_server`)은 **계획하지 않는다**(학생 코드 실행 격리를 서버에 두지 않음). 공식 채점은 기존처럼 교사 PC의 공통 엔진(`core/gradebook.cjs`)이 하고 결과만 기록한다.
 

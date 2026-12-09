@@ -41,7 +41,7 @@ describe('privileged client boundary', () => {
   });
 
   it('repository functions in privileged modules take a context first (no free-standing actor ids)', () => {
-    for (const f of files.filter((file) => /^db\/(entitlements|billing|sessions|service-flags|workspaces|storage|publications|enrollments)\.ts$/.test(file.rel))) {
+    for (const f of files.filter((file) => /^db\/(entitlements|billing|sessions|service-flags|workspaces|storage|publications|enrollments|progress|submissions|grading|announcements)\.ts$/.test(file.rel))) {
       const exported = [...f.text.matchAll(/export async function (\w+)\(([^)]*)\)/g)];
       expect(exported.length, f.rel).toBeGreaterThan(0);
       for (const [, name, params] of exported) expect(params, `${f.rel} ${name}`).toMatch(/^ctx: (DbContext|SystemDbContext)\b/);
@@ -75,6 +75,18 @@ describe('guard message table ↔ migrations', () => {
       'Enrollment blocked',
       'Enrollment not active',
       'Invalid join request',
+      'Draft revision conflict',
+      'Resubmission request already open',
+      'Manual grade reason required',
+      'Score exceeds published maximum',
+      'Reported score exceeds maximum',
+      'Current visible live problem required',
+      'Practice mode not available',
+      'Active time cannot decrease',
+      'Authorized grader required',
+      'Submission deadline passed',
+      'Attempt limit exceeded',
+      'Student file scope mismatch',
     ]) {
       expect(raised).toContain(message);
       expect(DB_GUARD_ERRORS.some((rule) => rule.match.test(message)), message).toBe(true);

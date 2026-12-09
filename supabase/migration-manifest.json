@@ -1,6 +1,6 @@
 {
   "source": "classtime-dev: supabase_migrations.schema_migrations",
-  "snapshot_stage": "phase-5d",
+  "snapshot_stage": "phase-6e",
   "reconstructed_baseline": "supabase/migrations/20261207144638_classtime_auth_baseline_reconstructed.sql",
   "remote_migrations": [
     {
@@ -339,9 +339,44 @@
       "path": "supabase/migrations/20261209100300_classtime_publication_detail_student_limit_cast.sql",
       "design": "Phase-5D",
       "phase": "5D"
+    },
+    {
+      "version": "20261209120000",
+      "name": "classtime_storage_phase6_scope_rpcs",
+      "bytes": 19922,
+      "md5": "b861726784517553fcc9005500d5edd0",
+      "path": "supabase/migrations/20261209120000_classtime_storage_phase6_scope_rpcs.sql"
+    },
+    {
+      "version": "20261209120100",
+      "name": "classtime_learning_submission_rpcs",
+      "bytes": 32268,
+      "md5": "eabf9790fc07a86c2e0024d946b02bdc",
+      "path": "supabase/migrations/20261209120100_classtime_learning_submission_rpcs.sql"
+    },
+    {
+      "version": "20261209120200",
+      "name": "classtime_grading_gradebook_rpcs",
+      "bytes": 34846,
+      "md5": "beb49c04d5b84834c4906e1f6a23ac20",
+      "path": "supabase/migrations/20261209120200_classtime_grading_gradebook_rpcs.sql"
+    },
+    {
+      "version": "20261209130000",
+      "name": "classtime_phase6e_grading_fixes",
+      "bytes": 6574,
+      "md5": "342bc5e0c63ef5ad67c846cec7497acb",
+      "path": "supabase/migrations/20261209130000_classtime_phase6e_grading_fixes.sql"
+    },
+    {
+      "version": "20261209140000",
+      "name": "classtime_phase6e_submission_sort_badges",
+      "bytes": 20249,
+      "md5": "c74b591f5853bcf3d101cf564121a714",
+      "path": "supabase/migrations/20261209140000_classtime_phase6e_submission_sort_badges.sql"
     }
   ],
-  "remote_sql_bytes": 426214,
+  "remote_sql_bytes": 539854,
   "pending_note": "Reviewed repo-only migrations awaiting a user-approved remote apply. Move each entry into remote_migrations once applied; never edit a listed file.",
   "pending_migrations": []
 }

@@ -61,8 +61,8 @@ export function encodeCursor(payload: unknown): string {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 }
 
-export function decodeCursor<T>(cursor: string, schema: z.ZodType<T>): T {
-  if (!/^[A-Za-z0-9_-]{1,512}$/.test(cursor)) {
+export function decodeCursor<T>(cursor: string, schema: z.ZodType<T>, maxLength = 512): T {
+  if (cursor.length > maxLength || !/^[A-Za-z0-9_-]+$/.test(cursor)) {
     throw new ApiError('invalid_request', { details: [{ field: 'cursor', issue: 'invalid_cursor' }] });
   }
   try {

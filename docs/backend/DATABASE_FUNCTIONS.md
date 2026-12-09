@@ -1,6 +1,6 @@
 # ClassTime Supabase 함수·트리거
 
-> **조사일 2026-12-08** · **마지막 확인 마이그레이션 `20261209100300`** (총 45개)
+> **조사일 2026-12-09** · **마지막 확인 마이그레이션 `20261209140000`** (총 50개)
 > 함수 86개(`private` 79, `public` 6, `api` 1), 사용자 트리거 111개(`public` 110 + `auth.users` 1), 이벤트 트리거 `ensure_rls`.
 > 함수 본문 앞부분만 읽어 요약했다. 정확한 동작은 원격 정의(`pg_get_functiondef`)를 다시 읽어 확인한다. 재검증: [DATABASE_MIGRATIONS.md](DATABASE_MIGRATIONS.md).
 
@@ -27,6 +27,18 @@
 | 함수 | 반환 | 하는 일 |
 |---|---|---|
 | `api.list_my_sessions(p_actor_id uuid)` | `table(id, created_at, user_agent)` | 살아 있는(`not_after` 미경과, 사용자 미삭제) 본인 세션을 최신순 100개, user agent 512자. SECURITY DEFINER, `search_path=''`, `service_role`만 실행 |
+
+### 2.2 `api` 스키마 — Phase 6 학습·제출·채점 (원격 dev 적용 2026-12-09)
+
+모두 SECURITY DEFINER, `search_path = ''`, `service_role`만 실행한다. 첫 인자는 Worker가 검증한 JWT `sub`(`p_actor_id`)이고 함수 안에서 수강·편집·채점 권한을 다시 확인한다.
+
+| 영역 | 함수 |
+|---|---|
+| 학생 진도·초안(M-06B) | `api.list_enrollment_progress`, `api.get_student_progress`, `api.upsert_student_progress`(초안 리비전 낙관적 동시성), `api.list_student_code_versions` |
+| 정답 확인·제출(M-06B) | `api.record_problem_attempt`(시도 한도·`practice`), `api.submit`(서버 마감 판정·멱등), `api.list_my_submissions`, `api.get_my_submission`(`hidden` 테스트 제외) |
+| 교사 제출 관리·채점(M-06C, M-06E 수정, M-06F 정렬·배지) | `api.list_workspace_submissions`(전체 목록 기준 6가지 정렬, 정렬 키 커서 `p_cursor_k1`·`p_cursor_text`·`p_cursor_k2`·`p_cursor_k3`·`p_cursor_id`, `is_late`·`feedback_count`), `api.get_workspace_submission_detail`, `api.get_workspace_submission_manifest`, `api.record_grading_run`, `api.record_manual_grade`, `api.create_student_feedback`, `api.create_resubmission_request`, `api.close_resubmission_request`, `api.get_workspace_gradebook` |
+| 수업 공지(M-06C) | `api.list_announcements`, `api.create_announcement`, `api.withdraw_announcement` |
+| 저장소 스코프(M-06A, `private`) | `private.can_student_access_object_key`, `private.can_access_storage_scope` |
 
 ## 3. 권한 판정 함수 (`private`)
 

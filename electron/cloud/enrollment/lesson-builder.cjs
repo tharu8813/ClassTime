@@ -271,14 +271,23 @@ async function buildStudentLesson({ studentLesson, manifestBuffer, downloadObjec
 
   const buffer = classtimeFile.encodeFresh({ workspace: normalized, distribution });
 
+  // The .classtime keeps the teacher local problem ids; Phase 6 learning APIs need the cloud problem UUIDs.
+  const problemIds = {};
+  for (const p of Array.isArray(manifest.problems) ? manifest.problems : []) {
+    if (p && typeof p.legacyId === 'string' && p.legacyId && typeof p.id === 'string' && UUID_RE.test(p.id)) problemIds[p.legacyId] = p.id.toLowerCase();
+  }
+
   return {
     buffer,
     workspace: normalized,
     distribution,
     versionNumber,
-    problemsCount
+    problemsCount,
+    problemIds
   };
 }
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 module.exports = {
   buildStudentLesson,
