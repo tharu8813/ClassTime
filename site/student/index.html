@@ -27,16 +27,18 @@
         <div class="nav-group">
           <button type="button" aria-expanded="false">기술 소개</button>
           <div class="nav-menu">
+            <a href="../online/"><span class="ico ico-online">☁</span><b>온라인 수업</b><small>클라우드 동기화·6자리 코드·자동 채점</small></a>
+            <a href="../offline/"><span class="ico ico-file">⇄</span><b>오프라인 수업</b><small>파일 하나로 이어지는 수업</small></a>
             <a href="../clio/"><span class="ico ico-clio">✦</span><b>Clio AI</b><small>수업을 만들고, 스스로 풀게 돕는 AI</small></a>
             <a href="../lens/"><span class="ico ico-lens">◎</span><b>Clio Lens</b><small>코드 위에 그려 주는 시각적 학습</small></a>
             <a href="../integrity/"><span class="ico ico-shield">✓</span><b>부정행위 방지</b><small>제출 서명과 원본 기준 재채점</small></a>
-            <a href="../offline/"><span class="ico ico-file">⇄</span><b>오프라인 수업</b><small>파일 하나로 이어지는 수업</small></a>
           </div>
         </div>
+        <a href="../free-launch/">무료 출시 정책</a>
         <a href="./" aria-current="page">학생 가이드</a>
         <a href="../teacher/">교사 가이드</a>
-        <a href="https://github.com/tharu8813/ClassTime">GitHub</a>
-        <a class="header-cta" href="https://github.com/tharu8813/ClassTime/releases/latest">다운로드</a>
+        <a href="../support/">고객지원</a>
+        <a class="header-cta" href="../download/">다운로드</a>
       </nav>
     </div>
   </header>
@@ -97,6 +99,7 @@
         <h2>무엇을 찾고 있나요?</h2>
         <div class="wiki-cards">
           <a href="#open"><i>1</i><b>수업 파일 열기</b><small>처음 열 때 학생 정보와 비밀번호를 정합니다.</small></a>
+          <a href="#online"><i>☁</i><b>온라인 수업 참여</b><small>6자리 코드 입장, 자동 저장, 온라인 제출.</small></a>
           <a href="#run"><i>▶</i><b>코드 실행하기</b><small><kbd>F5</kbd>로 실행하고 콘솔에 입력합니다.</small></a>
           <a href="#check"><i>✓</i><b>정답 확인</b><small>테스트 결과 읽는 법과 남은 확인 횟수.</small></a>
           <a href="#ai"><i>✦</i><b>Clio AI · Lens</b><small>선생님이 허용한 문제에서 힌트를 받습니다.</small></a>
@@ -513,6 +516,29 @@
             <tr><td>사이드바 / 패널 표시</td><td><kbd>Ctrl</kbd>+<kbd>B</kbd> / <kbd>Ctrl</kbd>+<kbd>J</kbd></td></tr>
           </tbody>
         </table></div>
+      </article>
+
+      <article class="wiki-page" id="online" data-group="온라인 수업" data-title="온라인 수업 참여와 제출">
+        <h1>온라인 수업 참여와 제출</h1>
+        <p class="summary">ClassTime 2.0에서는 온라인 계정으로 로그인해 선생님이 발급한 6자리 입장 코드로 수업에 참여하고, 자동 저장 및 온라인 제출을 사용할 수 있습니다.</p>
+        <div class="co warn"><b>출시 전 활성화 안내</b><p>온라인 로그인·입장·제출 기능은 개발 환경 검증을 마쳤으며, 정식 온라인 출시 시점(운영 서버 주소 연결 후)에 설치본에서 기본 활성화됩니다. 오프라인 <code>.classtime</code> 수업 파일은 지금도 로그인 없이 바로 사용할 수 있습니다.</p></div>
+        <h2>1. 온라인 계정과 파일 비밀번호의 차이</h2>
+        <ul class="defs">
+          <li><b>온라인 계정</b><span>이메일과 비밀번호로 로그인해 클라우드 수업 참여·자동 저장·다른 PC 이어가기를 쓸 때 사용합니다.</span></li>
+          <li><b>수업 파일 비밀번호(숫자 6자리)</b><span>오프라인 <code>.classtime</code> 파일을 이 PC에서 잠그고 여는 비밀번호입니다. 온라인 계정과 별개입니다.</span></li>
+        </ul>
+        <h2>2. 6자리 입장 코드로 수업 참여</h2>
+        <ol class="steps">
+          <li><b>온라인 로그인</b>첫 화면 또는 계정 패널에서 온라인 계정으로 로그인합니다.</li>
+          <li><b>입장 코드 입력</b>선생님에게 받은 <strong>6자리 입장 코드</strong>를 입력해 수업에 참여합니다. 교사 승인 정책에 따라 승인 대기 상태가 될 수 있습니다.</li>
+          <li><b>수업 열기</b>입장이 완료되면 수업 자료가 로컬 학습 파일(<code>.classtime</code>) 형태로 내려받아져 기존 편집기에서 바로 풀 수 있습니다.</li>
+        </ol>
+        <h2>3. 자동 저장, 다중 PC 이어가기 및 오프라인 큐</h2>
+        <p>코드를 수정하면 변경된 파일만 주기적으로 클라우드에 자동 저장됩니다. 다른 PC에서 같은 계정으로 로그인하면 최신 작업 상태를 이어서 풀 수 있습니다.</p>
+        <p>수업 중 인터넷이 끊겨도 실행과 정답 확인은 로컬에서 계속 동작하며, 저장·제출 요청은 오프라인 대기열에 보관되었다가 연결이 복구되면 자동으로 다시 전송됩니다.</p>
+        <div class="co"><b>충돌 해결 안내</b><p>여러 PC에서 같은 문제를 동시에 수정한 경우 동기화 충돌 안내가 표시됩니다. 다중 문제 일괄 충돌 해결 UI는 출시 전 안정화 단계(Phase 8B)에서 추가로 개선 중입니다.</p></div>
+        <h2>4. 온라인 제출과 .classresult 백업</h2>
+        <p>문제별 제출 또는 일괄 제출을 실행하면 서버로 제출이 전송되는 동시에 내 PC에도 <code>.classresult</code> 백업 파일이 함께 생성됩니다. 필요할 때 언제든 오프라인 제출 파일로도 활용할 수 있습니다.</p>
       </article>
 
       <article class="wiki-page" id="help" data-group="제출과 관리" data-title="자주 막히는 상황">
