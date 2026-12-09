@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import {
   ENROLLMENT_STATUSES,
+  MAX_STORAGE_OBJECT_BYTES,
   EnrollmentStatusPatch,
   JoinCodeCreate,
   JoinCodeIssued,
