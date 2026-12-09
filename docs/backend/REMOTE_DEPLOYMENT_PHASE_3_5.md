@@ -42,3 +42,9 @@
 
 - **실제 메일 수신함 전달**: Resend 발송 도메인 미등록(0개) 및 Supabase 기본 메일 제한(시간당 2건)으로 실제 외부 메일함 수신은 미검증(OTP 검증은 `generate_link` + `/auth/v1/verify`로 대체 검증).
 - **설치본 기본 엔드포인트**: `electron/cloud/config.cjs`의 `DEFAULT_ENDPOINTS`는 운영 환경 확정(Phase 10) 전까지 빈 값 유지(개발 빌드 환경변수로 dev 원격 연결).
+
+## 후속 개발 도메인 기록 (백업에서 복원, 2026-12-09 관찰)
+
+백업 커밋 `bc99b3e`에 따르면 `api-dev.class-time.app`과 기존 Workers 주소의 `/v1/health`는 당시 200이었고, 맞춤 도메인 TLS 검증 및 계정 Pages 양쪽 주소의 기본 경로 응답도 확인되었다. 이는 당시 에이전트 기록을 보존한 것이며 이번 복구에서 재실측하지 않았다. 당시 웹은 Supabase Auth만 사용하여 Worker CORS를 열지 않았지만, 이후 프로필·개인정보·문의 기능이 추가되어 두 정확한 계정 Origin만 허용하는 정책으로 변경되었다. 이전 CSP/CORS 정책을 복원하지 않는다.
+
+백업에는 당시 맞춤 계정 도메인 응답에 Cloudflare Web Analytics beacon이 삽입되었고 CSP가 실행을 막았다는 관찰도 있다. 인증 링크 페이지에서 분석을 켜지 않는 원칙을 유지하고 현재 동작은 승인된 배포 이후 확인한다. Supabase Site URL/Redirect URL과 SMTP의 후속 사용자 보고, 원격 배포 버전 및 승인 절차는 [DEV_EXTERNAL_INTEGRATION_RUNBOOK.md](DEV_EXTERNAL_INTEGRATION_RUNBOOK.md)를 우선한다. #161은 저장소 route 및 `_headers`만 복구했으며 실제 서버에 배포하지 않았다.
