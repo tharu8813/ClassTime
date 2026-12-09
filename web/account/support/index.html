@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' https://cdn.jsdelivr.net; font-src https://cdn.jsdelivr.net; img-src 'self'; connect-src 'self' https://*.supabase.co https://*.workers.dev; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' https://cdn.jsdelivr.net; font-src https://cdn.jsdelivr.net; img-src 'self'; connect-src 'self' https://*.supabase.co https://*.workers.dev https://api-dev.class-time.app; object-src 'none'; base-uri 'none'; form-action 'self'">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex, nofollow">
   <meta name="theme-color" content="#0a0f2c">
@@ -33,7 +33,7 @@
           <p class="eyebrow">Service Status</p>
           <h1 class="title" id="status-title">서비스 상태 및 공지</h1>
         </div>
-        <span class="status-pill" id="overall-pill" data-state="operational">확인 중…</span>
+        <span class="status-pill" id="overall-pill" data-state="unknown">확인 중…</span>
       </div>
       <p class="muted" id="status-note">오프라인 수업 파일(.classtime, .classworkspace)은 온라인 장애와 무관하게 정상 동작합니다.</p>
       <div class="components-grid" id="components-list" aria-live="polite"></div>

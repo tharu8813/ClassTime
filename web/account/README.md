@@ -96,3 +96,7 @@ v=2.x.y; curl -sf "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@$v/dist/um
    - 이메일 변경: `{{ .SiteURL }}/auth/confirm/?token_hash={{ .TokenHash }}&type=email_change`
 3. 이메일 확인 필수 켜기, 최소 비밀번호 길이(권장 10 — `config.js` `minPasswordLength`와 같게), 유출 비밀번호 차단(가능한 플랜이면).
 4. 사용자 지정 SMTP(Resend, 발송 도메인 결정 후 — [EMAIL_ARCHITECTURE.md](../../docs/backend/EMAIL_ARCHITECTURE.md) 2장).
+
+## Dev external integration checkpoint (2026-12-10 KST)
+
+User-reported custom domains, SMTP, eight Auth templates and Resend webhook configuration are recorded in [DEV_EXTERNAL_INTEGRATION_RUNBOOK.md](../../docs/backend/DEV_EXTERNAL_INTEGRATION_RUNBOOK.md). This checkpoint supersedes older domain-not-configured statements; deployment identity, remote DB migration status, signed webhook/outbox and desktop login E2E remain unverified. No remote deployment, mail dispatch or secret changes authorized by this checkpoint.

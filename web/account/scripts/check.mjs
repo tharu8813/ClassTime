@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-export const EXPECTED_CSP = "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' https://cdn.jsdelivr.net; font-src https://cdn.jsdelivr.net; img-src 'self'; connect-src 'self' https://*.supabase.co https://*.workers.dev; object-src 'none'; base-uri 'none'; form-action 'self'";
+export const EXPECTED_CSP = "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' https://cdn.jsdelivr.net; font-src https://cdn.jsdelivr.net; img-src 'self'; connect-src 'self' https://*.supabase.co https://*.workers.dev https://api-dev.class-time.app; object-src 'none'; base-uri 'none'; form-action 'self'";
 export const PAGES = ['index.html', 'signup/index.html', 'auth/confirm/index.html', 'recover/index.html', 'delete/index.html', 'profile/index.html', 'privacy/index.html'];
 
 const SECRET_PATTERNS = [

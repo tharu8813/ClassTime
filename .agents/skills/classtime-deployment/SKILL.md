@@ -84,3 +84,7 @@ metadata:
 - `references/rollback.md`, `references/backend-cli.md`
 - `scripts/package-windows.cjs`, `electron/app-update.cjs`, `.github/workflows/ci.yml`, `.gitignore`
 - `docs/backend/DATABASE_MIGRATIONS.md`
+
+## Dev external integration checkpoint (2026-12-10 KST)
+
+User-reported custom domains, SMTP, eight Auth templates and Resend webhook configuration are recorded in [DEV_EXTERNAL_INTEGRATION_RUNBOOK.md](../../../docs/backend/DEV_EXTERNAL_INTEGRATION_RUNBOOK.md). This checkpoint supersedes older domain-not-configured statements; deployment identity, remote DB migration status, signed webhook/outbox and desktop login E2E remain unverified. No remote deployment, mail dispatch or secret changes authorized by this checkpoint.

@@ -81,3 +81,7 @@ metadata:
 - `docs/backend/DATABASE_SCHEMA.md` (3.9)
 - `AGENTS.md`
 - `../classtime-deployment/references/backend-cli.md` (CLI 인증·허용 명령)
+
+## Dev external integration checkpoint (2026-12-10 KST)
+
+User-reported custom domains, SMTP, eight Auth templates and Resend webhook configuration are recorded in [DEV_EXTERNAL_INTEGRATION_RUNBOOK.md](../../../docs/backend/DEV_EXTERNAL_INTEGRATION_RUNBOOK.md). This checkpoint supersedes older domain-not-configured statements; deployment identity, remote DB migration status, signed webhook/outbox and desktop login E2E remain unverified. No remote deployment, mail dispatch or secret changes authorized by this checkpoint.

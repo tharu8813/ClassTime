@@ -7,6 +7,8 @@
 // The production API, Auth project and web account page are not decided yet (Phase 10, Phase 2B), so
 // the fixed values are empty and an installed app reports "온라인 계정을 아직 사용할 수 없습니다".
 const DEFAULT_ENDPOINTS = Object.freeze({ apiBaseUrl: '', supabaseUrl: '', publishableKey: '', webAccountUrl: '' });
+// Opt-in dev endpoints: never use these as packaged production defaults.
+const DEV_ENDPOINTS = Object.freeze({ apiBaseUrl: 'https://api-dev.class-time.app', webAccountUrl: 'https://account-dev.class-time.app' });
 const ENV_NAMES = Object.freeze({
   apiBaseUrl: 'CLASSTIME_API_URL',
   supabaseUrl: 'CLASSTIME_SUPABASE_URL',
@@ -74,4 +76,4 @@ function safeResolveCloudConfig(options = {}, log = () => {}) {
   }
 }
 
-module.exports = { DEFAULT_ENDPOINTS, ENV_NAMES, resolveCloudConfig, safeResolveCloudConfig, normalizeBaseUrl, normalizePublishableKey, decodeJwtPayload };
+module.exports = { DEFAULT_ENDPOINTS, DEV_ENDPOINTS, ENV_NAMES, resolveCloudConfig, safeResolveCloudConfig, normalizeBaseUrl, normalizePublishableKey, decodeJwtPayload };

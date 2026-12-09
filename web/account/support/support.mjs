@@ -1,3 +1,5 @@
+import { resolveConfig } from '../assets/js/config.mjs';
+
 const STATUS_LABELS = {
   operational: '정상 운영 중',
   degraded: '일부 기능 지연',
@@ -16,9 +18,13 @@ const TICKET_STATUS_LABELS = {
 
 let activeTicketId = null;
 
-function apiBaseUrl() {
-  const cfg = globalThis.CLASSTIME_ACCOUNT_CONFIG || {};
-  return typeof cfg.apiBaseUrl === 'string' ? cfg.apiBaseUrl.replace(/\/+$/, '') : '';
+export function apiBaseUrl(raw = globalThis.CLASSTIME_ACCOUNT_CONFIG) {
+  const config = resolveConfig(raw, { siteRoot: '' });
+  return config.mode === 'live' ? config.apiUrl : '';
+}
+
+export function unavailableServiceStatus() {
+  return { overallStatus: 'unknown', components: [], incidents: [], announcements: [] };
 }
 
 function getToken() {
@@ -107,17 +113,8 @@ async function loadServiceStatus() {
     const res = await fetchJson('/v1/service-status');
     renderServiceStatus(res.data);
   } catch {
-    renderServiceStatus({
-      overallStatus: 'operational',
-      components: [
-        { code: 'api', name: 'ClassTime API', status: 'operational' },
-        { code: 'auth', name: 'Supabase Auth', status: 'operational' },
-        { code: 'database', name: 'Supabase Database', status: 'operational' },
-        { code: 'storage', name: 'Cloudflare R2', status: 'operational' },
-      ],
-      incidents: [],
-      announcements: [],
-    });
+    // A failed or unconfigured request is not evidence that the service is healthy.
+    renderServiceStatus(unavailableServiceStatus());
   }
 }
 

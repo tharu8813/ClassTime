@@ -1,4 +1,6 @@
-# ClassTime 2.0 출시 준비 추적 (무료 온라인 우선 출시 기준)
+# ClassTime 2.0 출시 준비 추적 (기존 무료 공개 계획 보존)
+
+> 2026-12-10 정책 변경: [비공개 교육 운영 정책](PRIVATE_CLASSROOM_POLICY.md), #95 및 #140이 아래 과거 공개 출시 기준보다 우선한다. 공개 prod와 상용 출시, 자동 저장소 정리는 보류한다. 현재 필수 항목은 단일 승인 교사, 학생 참여 승인, 강의 게시·동기화, 개인정보·백업·GUI·설치본 및 승인된 dev 통합 검증이다. #155/#157 병합, #154/#156 통합 검증은 최신 PR 및 #95 참조. 외부 도메인/메일 설정 및 Worker 구버전 근거는 #118과 [DEV_EXTERNAL_INTEGRATION_RUNBOOK.md](DEV_EXTERNAL_INTEGRATION_RUNBOOK.md) 참조. 아래 표는 당시 설계와 추적 ID 보존용이며 현재 실행 지시가 아니다.
 
 > 기준일: 2026-12-09 · 대상: 무료 온라인 서비스 운영(`prod`) 전환 및 출시 전 해결 필요 항목  
 > 원칙: 운영 도메인은 임의로 구매·확정하지 않으며, 사용자 결정·외부 서비스 설정·법률 문서가 필요한 항목은 절차만 안내한다.  
@@ -84,3 +86,7 @@
   - `CLASSTIME_CLOUD_API_URL=https://classtime-api-dev.classtime.workers.dev`
   - `CLASSTIME_CLOUD_WEB_URL=https://classtime-account-dev.pages.dev`
 - Phase 9C에서 엔드포인트 주입/검증 체계를 준비하고, Phase 10에서 운영 URL이 확정되면 `DEFAULT_ENDPOINTS`를 채워 Windows 설치본을 릴리스한다.
+
+## Dev external integration checkpoint (2026-12-10 KST)
+
+User-reported custom domains, SMTP, eight Auth templates and Resend webhook configuration are recorded in [DEV_EXTERNAL_INTEGRATION_RUNBOOK.md](DEV_EXTERNAL_INTEGRATION_RUNBOOK.md). This checkpoint supersedes older domain-not-configured statements; deployment identity, remote DB migration status, signed webhook/outbox and desktop login E2E remain unverified. No remote deployment, mail dispatch or secret changes authorized by this checkpoint.
