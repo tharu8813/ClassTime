@@ -28,7 +28,7 @@
 | `student_draft` | `student-progress/{ws}/{en}/{pr}/{oid}` | **DB 트리거** |
 | `student_version` | `student-progress/{ws}/{en}/{pr}/versions/{oid}` | **DB 트리거**(접두사) |
 | `submission` | `submissions/{ws}/{en}/{pr}/{sub}/{oid}` | **DB 트리거** |
-| `grading` | `grading/{ws}/{sub}/{oid}` | 설계 |
+| `grading` | `grading/{sub}/{run}/private/{oid}` | **DB CHECK** |
 | `attachment` | `workspaces/{ws}/attachments/{oid}` | 설계 |
 | `organization_logo` | `organizations/{acct}/logo/{oid}` | 설계 |
 

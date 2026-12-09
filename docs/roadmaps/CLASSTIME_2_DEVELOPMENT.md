@@ -16,7 +16,7 @@
 | 4B | 교육기관·구성원·초대 (및 클라우드 동기화 엔진 통합) | 3 | 4A·4C·7·9와 병렬 | 동기화 엔진 완료 (4D 통합) · 기관 UI 대기 |
 | 4C | 클라우드 워크스페이스 초안 동기화·교사 UI(Editor) | 3, 2A, 4A의 업로드 API 계약 | 4A(구현)·4B·7과 병렬 | 완료 (Phase 4D 원격 E2E 검증) |
 | 5 | 온라인 게시·입장 코드·수강 (5A·5B·5C·5D) | 4A, 4C | 5A·5B·5C 병렬, 7·8·9와 병렬 | 완료 ([Phase 5D 원격 검증](../backend/REMOTE_DEPLOYMENT_PHASE_5D.md)) |
-| 6 | 온라인 학습·제출·교사 재채점 (6A·6B·6C·6D·6E) | 5 | 6A·6B·6C 병렬(6D 부분 병렬), 7·8·9와 병렬 | 준비 완료 ([계획](PHASE_6_DEVELOPMENT_PLAN.md)) |
+| 6 | 온라인 학습·제출·교사 재채점 (6A·6B·6C·6D·6E) | 5 | 6A·6B·6C 병렬(6D 부분 병렬), 7·8·9와 병렬 | 완료 ([Phase 6E 원격 검증](../backend/REMOTE_DEPLOYMENT_PHASE_6E.md), dev E2E 18/18) |
 | 7 | 이메일 발송(outbox·Cron·웹훅) | 3 (초대 템플릿은 4B 계약) | 4·5·6과 병렬 | 대기 |
 | 8 | 결제 어댑터·구독 | 3, **결제 대행사 결정** | 4~7과 병렬 | 결정 대기 |
 | 9 | 관리자·운영·지원·개인정보 처리 | 3 | 4~8과 병렬 | 대기 |
@@ -132,6 +132,7 @@
   - **6C (Editor)**: `electron/cloud/grading/*`, `src/shared/cloud-grading-*`, `src/teacher-workspace.mjs`
   - **6D (무결성·보안)**: `tests/phase6-*.test.cjs`, `workers/api/test/security-phase6*.test.ts`, `supabase/tests/*_phase6_security*.sql`
   - **6E (통합·검증)**: PR 병합, dev 적용, 18개 원격 E2E 검증, `REMOTE_DEPLOYMENT_PHASE_6E.md`
+- **결과(2026-12-09)**: Supabase dev 마이그레이션 50개(M-06A/B/C + 6E 수정 M-06E·M-06F), Worker `classtime-api-dev` 배포, 실제 원격 API E2E 18/18. 교사 제출 목록은 학생·문제·점수·제출 시각 정렬을 서버가 전체 목록 기준으로 하고 지각·피드백 표시를 API로 받는다. 남은 한계: Editor 공지 작성 화면 없음, Student 충돌 대화 상자는 첫 문제만, GUI 조작 E2E 미실행 ([기록](../backend/REMOTE_DEPLOYMENT_PHASE_6E.md)).
 - **과제**: 학생 디바운스 자동 저장(변경 파일만 업로드)·다중 PC 이어가기·충돌 해결·오프라인 큐·문제별/일괄 제출(`.classresult` 동시 백업), 교사 제출 목록/코드 열람·`withOfficialGrading`+`core/gradebook.cjs` 개별/일괄(`:batch`) 로컬 공식 재채점·수동 성적·피드백·재제출 요청·성적표 통합·수업 공지.
 - **금지**: 서버에서 학생 코드 실행, 공통 엔진(`core/`) 동작 변경(필요하면 두 경로 회귀와 함께 별도 PR), `hidden` 테스트 상세 노출.
 

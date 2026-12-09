@@ -4,8 +4,8 @@ description: ClassTime 파일 저장소 작업 안내. 현재 구현된 로컬 �
 metadata:
   owner: classtime
   surveyed: "2026-12-08"
-  supabase-migration: "20261209100300"
-  status: "local storage implemented; Phase 4D Worker + R2 classtime-dev + desktop storage client deployed and E2E verified"
+  supabase-migration: "20261209140000"
+  status: "local storage implemented; Phase 4D Worker + R2 classtime-dev + desktop storage client deployed; Phase 6 student_draft/submission/grading scopes deployed to dev and verified by remote E2E"
 ---
 
 # ClassTime 저장소 (로컬과 R2)
@@ -30,6 +30,7 @@ metadata:
 - DB가 강제하는 학생 객체 키: 제출 `submissions/{workspace_id}/{enrollment_id}/{problem_id}/{submission_id}/…`, 초안·이력 `student-progress/{workspace_id}/{enrollment_id}/{problem_id}/…`. 나머지 용도의 키 규칙은 아직 문서화되지 않았다.
 - **[구현·미배포] Worker 저장소 API(Phase 4A):** `workers/api/src/routes/storage.ts`, `db/storage.ts`, `storage/keys.ts`, `storage/opaque-id.ts` 및 마이그레이션 `20261208130000`(저장소 `pending_migrations`). R2 원격 버킷(`classtime-dev`) 쓰기 및 원격 배포는 Phase 4D 예정.
 - **[구현, Mock API 검증] 데스크톱 저장소 클라이언트(Phase 4B):** `electron/cloud/sync/storage-client.cjs`(업로드 예약→PUT→SHA-256 검증, `alreadyStored` 중복 생략, 다운로드 SHA-256·ETag 무결성 검증, 취소·진행률·할당량 오류 처리)와 계정별 블롭 캐시(`electron/cloud/sync/cache.cjs`).
+- **[구현·dev 배포] Phase 6 학생·채점 스코프 (Phase 6A~6D, 6E 통합 2026-12-09):** 학생 초안·버전·제출 객체는 `(enrollment_id, problem_id)` 스코프로 키가 나뉘고(`workers/api/src/storage/keys.ts`), SHA-256 중복 생략도 같은 스코프 안에서만 한다. 채점 비공개 객체는 `grading/{submissionId}/{gradingRunId}/private/{oid}`. 학생·제출·채점 객체 응답은 공유 캐시 금지. 마이그레이션 `20261209120000`. 제출 매니페스트가 가리키는 파일은 반드시 같은 수강·문제의 `student_draft` 객체여야 한다(`private.guard_manifest_scope`; 6E에서 `submission` 목적으로 올리던 버그를 고침).
 
 ## 관련 시스템
 

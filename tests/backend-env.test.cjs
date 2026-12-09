@@ -63,12 +63,12 @@ function migrationFixture() {
 }
 const levels = out => out.map(r => r.level);
 
-test('원격 45개·manifest 원본·복원 baseline을 구분해 일치할 때만 통과한다', () => {
+test('원격 50개·manifest 원본·복원 baseline을 구분해 일치할 때만 통과한다', () => {
   const { manifest, versions, baseline, baselineV, rows } = migrationFixture();
-  assert.equal(versions.length, 45);
+  assert.equal(versions.length, 50);
   const out = backend.compareMigrationHistory(rows, manifest, baseline);
   assert.deepEqual(levels(out), ['ok'], JSON.stringify(out));
-  assert.match(out[0].message, /45 remote = 45 manifest originals/);
+  assert.match(out[0].message, /50 remote = 50 manifest originals/);
   assert.match(out[0].message, new RegExp(baselineV + ' is local-only by design'));
 });
 

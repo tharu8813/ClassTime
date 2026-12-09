@@ -319,4 +319,83 @@ describe('storage API (/v1/storage/*)', () => {
     const res = await request(`/v1/storage/objects/${uuidToOpaqueId(crypto.randomUUID())}`, { headers: bearer(token) }, serverEnv());
     expect(res.status).toBe(404);
   });
+
+  it('reserves student_draft, student_version, submission, and grading objects with scope validation', async () => {
+    const payload = new TextEncoder().encode('{"format":"classtime.manifest","version":1}');
+    const hash = await sha256Hex(payload);
+    const enId = crypto.randomUUID();
+    const prId = crypto.randomUUID();
+    const subId = crypto.randomUUID();
+    const runId = crypto.randomUUID();
+
+    const reservedKeys: string[] = [];
+    const db = fakeDb(
+      { roles: ['student', 'teacher'] },
+      {
+        'POST /rest/v1/rpc/reserve_storage_object': (call) => {
+          const body = call.body as Record<string, unknown>;
+          reservedKeys.push(String(body['p_object_key']));
+          return Response.json([{
+            request_id: body['p_request_id'],
+            object_key: body['p_object_key'],
+            status: 'reserved',
+            expires_at: new Date(Date.now() + 30 * 60_000).toISOString(),
+            already_stored: false,
+            sha256: null,
+            size_bytes: null,
+          }]);
+        },
+      },
+    );
+
+    const { request, signer } = await makeTestApp({ fetch: db.fetch });
+    const token = await signer.sign(validClaims());
+
+    const draftReq = crypto.randomUUID();
+    const r1 = await request(
+      '/v1/storage/uploads',
+      jsonReq('POST', { purpose: 'student_draft', sizeBytes: payload.byteLength, sha256: hash, scope: { workspaceId: WS_ID, enrollmentId: enId, problemId: prId } }, { ...bearer(token), 'Idempotency-Key': draftReq }),
+      serverEnv(),
+    );
+    expect(r1.status).toBe(201);
+
+    const verReq = crypto.randomUUID();
+    const r2 = await request(
+      '/v1/storage/uploads',
+      jsonReq('POST', { purpose: 'student_version', sizeBytes: payload.byteLength, sha256: hash, scope: { workspaceId: WS_ID, enrollmentId: enId, problemId: prId } }, { ...bearer(token), 'Idempotency-Key': verReq }),
+      serverEnv(),
+    );
+    expect(r2.status).toBe(201);
+
+    const subReq = crypto.randomUUID();
+    const r3 = await request(
+      '/v1/storage/uploads',
+      jsonReq('POST', { purpose: 'submission', sizeBytes: payload.byteLength, sha256: hash, scope: { workspaceId: WS_ID, enrollmentId: enId, problemId: prId, submissionId: subId } }, { ...bearer(token), 'Idempotency-Key': subReq }),
+      serverEnv(),
+    );
+    expect(r3.status).toBe(201);
+
+    const gradeReq = crypto.randomUUID();
+    const r4 = await request(
+      '/v1/storage/uploads',
+      jsonReq('POST', { purpose: 'grading', sizeBytes: payload.byteLength, sha256: hash, scope: { workspaceId: WS_ID, submissionId: subId, gradingRunId: runId } }, { ...bearer(token), 'Idempotency-Key': gradeReq }),
+      serverEnv(),
+    );
+    expect(r4.status).toBe(201);
+
+    expect(reservedKeys).toEqual([
+      `student-progress/${WS_ID}/${enId}/${prId}/${draftReq}`,
+      `student-progress/${WS_ID}/${enId}/${prId}/versions/${verReq}`,
+      `submissions/${WS_ID}/${enId}/${prId}/${subId}/${subReq}`,
+      `grading/${subId}/${runId}/private/${gradeReq}`,
+    ]);
+
+    // Missing gradingRunId on grading purpose returns 400
+    const bad = await request(
+      '/v1/storage/uploads',
+      jsonReq('POST', { purpose: 'grading', sizeBytes: payload.byteLength, sha256: hash, scope: { workspaceId: WS_ID, submissionId: subId } }, { ...bearer(token), 'Idempotency-Key': crypto.randomUUID() }),
+      serverEnv(),
+    );
+    expect(bad.status).toBe(400);
+  });
 });

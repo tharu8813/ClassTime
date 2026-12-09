@@ -87,6 +87,7 @@ let aiService = null; // electron/ai-ipc.cjs (optional AI help; docs/AI_ASSIST.m
 let cloudServices = null; // electron/cloud (optional ClassTime account; docs/backend/AUTH_ARCHITECTURE.md)
 let cloudWorkspaceSync = null; // electron/cloud/sync (teacher cloud workspace storage & sync engine)
 let cloudEnrollment = null; // electron/cloud/enrollment (student online enrollment & lesson sync)
+let cloudLearning = null; // electron/cloud/learning (Phase 6B: student online sync & submissions)
 let localAi = null; // core/ai/ollama.cjs (embedded local AI runtime and model store)
 let mainWindow = null, resetPending = null, resetClosing = false;
 const trustedTeacherContents = new WeakSet();
@@ -516,6 +517,8 @@ async function registerHandlers() {
       cloudWorkspaceSync?.handleAccountChange?.(cloudServices.auth.getAccountId?.() || null);
       cloudWorkspaceSync?.handleConnectivityChange?.(payload?.status?.connectivity);
       cloudEnrollment?.service?.handleAccountChange?.();
+      cloudLearning?.service?.handleAccountChange?.(cloudServices.auth.getAccountId?.() || null);
+      cloudLearning?.service?.handleConnectivityChange?.(payload?.status?.connectivity);
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('cloud:changed', payload);
     } });
   require('./cloud/ipc.cjs').registerCloudHandlers(guardedIpc, { services: cloudServices, shell: require('electron').shell });
@@ -538,6 +541,8 @@ async function registerHandlers() {
     workspaceApi.setOnSaved(saved => cloudWorkspaceSync.notifyLocalSave(saved));
     require('./cloud/sync/ipc.cjs').registerCloudWorkspaceHandlers(guardedIpc, { engine: cloudWorkspaceSync, workspaceApi, dialog: fileDialogs });
     require('./cloud/publish/ipc.cjs').registerCloudPublishHandlers(guardedIpc, { api: cloudServices.api, auth: cloudServices.auth, syncEngine: cloudWorkspaceSync, workspaceApi, log: message => settingsService?.log(message), onEvent: payload => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('cloud:publish-event', payload); } });
+    // Phase 6C: online submission management and official regrading with the shared core/gradebook.cjs engine.
+    require('./cloud/grading/ipc.cjs').registerCloudGradingHandlers(guardedIpc, { api: cloudServices.api, auth: cloudServices.auth, syncEngine: cloudWorkspaceSync, workspaceApi, gradebookApi, getToolchains, dbService, dialog: fileDialogs, appVersion: app.getVersion(), log: message => settingsService?.log(message), onEvent: payload => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('cloud:grading-event', payload); } });
   }
   if (ROLE === 'student' && learning) {
     cloudEnrollment = require('./cloud/enrollment/ipc.cjs').registerCloudEnrollmentHandlers(guardedIpc, {
@@ -549,6 +554,18 @@ async function registerHandlers() {
       log: message => settingsService?.log(message),
       onEvent: payload => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('cloud:enrollment-event', payload); }
     });
+    // Phase 6B: Student online learning sync & submissions
+    cloudLearning = require('./cloud/learning/ipc.cjs').registerCloudLearningHandlers(guardedIpc, {
+      auth: cloudServices.auth,
+      api: cloudServices.api,
+      status: cloudServices.status,
+      userData: app.getPath('userData'),
+      learning,
+      enrollmentService: cloudEnrollment.service,
+      log: message => settingsService?.log(message),
+      onEvent: payload => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('cloud:learning-event', payload); }
+    });
+    cloudServices.status.addQueueProvider?.('learning', () => cloudLearning.service.getQueueSummary());
   }
 }
 // Renderer pages stay offline. The main process handles app updates, requested toolchain downloads
@@ -807,5 +824,5 @@ app.on('will-quit', event => {
   }).finally(() => { resetPending = null; resetClosing = false; app.quit(); });
 });
 // quit runs after the cancellable shutdown/update guards, so pending saves keep their leases.
-app.on('quit', () => { cloudWorkspaceSync?.close?.(); workspaceApi?.close(); });
+app.on('quit', () => { cloudLearning?.service?.close?.(); cloudWorkspaceSync?.close?.(); workspaceApi?.close(); });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

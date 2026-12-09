@@ -37,6 +37,8 @@ export const UploadReservationCreate = z.strictObject({
     workspaceId: Uuid.optional(),
     enrollmentId: Uuid.optional(),
     problemId: Uuid.optional(),
+    submissionId: Uuid.optional(),
+    gradingRunId: Uuid.optional(),
     organizationId: Uuid.optional(),
   }),
 });

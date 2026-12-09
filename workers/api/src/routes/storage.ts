@@ -26,13 +26,11 @@ import { opaqueIdToUuid, uuidToOpaqueId } from '../storage/opaque-id.ts';
 import type { AppEnv } from '../context.ts';
 
 /**
- * `/v1/storage/*` (WORKSPACE_API_CONTRACT.md §1.2, §7).
- * Phase 4A scope: workspace files, private materials, tests, libraries, workspace versions, backups,
- * attachments, and organization logos. Student progress/submission upload routes are Phase 5/6.
+ * `/v1/storage/*` (WORKSPACE_API_CONTRACT.md §1.2, §7, LEARNING_SUBMISSION_API_CONTRACT.md §1.4).
  */
 export const storageRoutes = new Hono<AppEnv>();
 
-const PHASE_4A_PURPOSES = new Set([
+const ALLOWED_PURPOSES = new Set([
   'workspace_file',
   'private_material',
   'test',
@@ -41,6 +39,10 @@ const PHASE_4A_PURPOSES = new Set([
   'backup',
   'attachment',
   'organization_logo',
+  'student_draft',
+  'student_version',
+  'submission',
+  'grading',
 ]);
 
 async function sha256HexBytes(bytes: Uint8Array): Promise<string> {
@@ -84,7 +86,7 @@ storageRoutes.post('/v1/storage/uploads', requireAuth({ liveSession: true }), us
   const key = parseIdempotencyKey(c.req.header('Idempotency-Key'));
   const input = await readJsonBody(c, UploadReservationCreate);
 
-  if (!PHASE_4A_PURPOSES.has(input.purpose)) {
+  if (!ALLOWED_PURPOSES.has(input.purpose)) {
     throw new ApiError('forbidden', { details: [{ field: 'purpose', issue: 'unsupported_purpose' }] });
   }
 
@@ -95,6 +97,8 @@ storageRoutes.post('/v1/storage/uploads', requireAuth({ liveSession: true }), us
     organizationId: input.scope.organizationId,
     enrollmentId: input.scope.enrollmentId,
     problemId: input.scope.problemId,
+    submissionId: input.scope.submissionId,
+    gradingRunId: input.scope.gradingRunId,
   });
 
   const ctx = dbContext(c);

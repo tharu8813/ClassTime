@@ -4,8 +4,8 @@ description: ClassTime 보안·개인정보 기준. 인증·권한 검증, IPC �
 metadata:
   owner: classtime
   surveyed: "2026-12-08"
-  supabase-migration: "20261209100300"
-  status: "desktop controls implemented; Supabase RLS/grants/guards active; Worker JWKS + live session + SUPABASE_SECRET_KEY verified in dev"
+  supabase-migration: "20261209140000"
+  status: "desktop controls implemented; Supabase RLS/grants/guards active; Worker JWKS + live session + SUPABASE_SECRET_KEY verified in dev; Phase 6 cloud:learning-/cloud:grading- IPC boundaries added and cross-student/teacher isolation verified on dev (E2E scenario 16)"
 ---
 
 # ClassTime 보안
@@ -24,6 +24,7 @@ metadata:
 
 - **설계 확정(STEP 10):** 신뢰 경계 표, API별 최소 DB 권한 등급(U/S/R/A), 권한 상승 방지 점검표, 미성년자 보호·법률 미확정 항목: [docs/backend/BACKEND_ARCHITECTURE.md](../../../docs/backend/BACKEND_ARCHITECTURE.md) 3장, [DATABASE_ACCESS.md](../../../docs/backend/DATABASE_ACCESS.md), [TEST_STRATEGY.md](../../../docs/backend/TEST_STRATEGY.md) 4장.
 - **[구현] 데스크톱:** 학생 파일 암호화·서명, 빌드 고정 역할과 교사 IPC 차단, 설치본 변조 방지, 렌더러 네트워크 차단(온라인 계정 요청은 Main의 별도 세션 `classtime-cloud-api`로만, 토큰은 렌더러에 전달 안 함), `cloud:*` IPC는 Student/Editor 최상위 창만(미리보기·AI 튜터 창 거부, 교사 전용 `cloud:workspace-`·`cloud:publish-`는 교사 경계), 클라우드 워크스페이스 동기화 엔진(`electron/cloud/sync/`, `cloud:workspace-*` 교사 전용 IPC, 계정별 `sha256(accountId)` 캐시·대기열 격리), 실행 샌드박스, AI 요청 비밀값 제거·학생 AI 제한. 근거: [references/data-classification.md](references/data-classification.md)
+- **[구현] Phase 6 IPC 경계 (Phase 6A~6D, 6E 통합 2026-12-09):** `cloud:learning-*`은 학생 창 전용(`assertAppChannel`), `cloud:grading-*`은 교사 경계(`teacherChannel`)다. 교사 측 공식 채점은 `withOfficialGrading`(AppContainer)로만 하고, `limited` 외부 채점은 교사 확인 이벤트(`limited_external_confirm`)를 거친다. 학생 진도·제출 동기화 토큰은 Main에만 있다. 회귀: `tests/phase6-*.test.cjs`, `workers/api/test/unit/security-phase6-storage-guards.test.ts`, `supabase/tests/learning_phase6_security_regression.sql`.
 - **[DB만] Supabase:** `public` 표 78개 전부 RLS. 정책 9개(카탈로그 공개 읽기 6, 자기 `public.profiles`·`public.user_roles` 3 — `private.current_session_is_live()`로 끊긴 세션 거부). 그 밖의 표는 클라이언트 0행이고 `service_role`만 쓴다. 감사·성적·제출 같은 기록 표는 UPDATE·DELETE 권한이 없다. 결제 수단·웹훅·초대·입장 코드·쿠폰은 참조·다이제스트만 저장. 상세 `docs/backend/DATABASE_SECURITY.md`.
 - 진단(2026-12-08): 보안 INFO `rls_enabled_no_policy` 70건(서버 전용 설계라 의도됨), 그 외 보안 경고 없음. 관찰: `profiles_update_own` 정책은 있으나 UPDATE 권한이 없음, 뷰 하나에 불필요한 TRUNCATE 권한.
 - **[미구현]:** Worker의 JWT·세션 검증과 권한 검사(DB 가드가 사용자 ID를 다시 검사하지만 ID를 넣는 쪽은 Worker), 서버 secret 키 보관, 개인정보 처리 방침·미성년자 동의 절차(`public.privacy_requests`는 워크플로 기록만), Auth 보안 설정 확인(MCP로 읽을 수 없음).

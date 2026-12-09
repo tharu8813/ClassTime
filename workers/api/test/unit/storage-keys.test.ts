@@ -9,6 +9,7 @@ const EN = 'bbbbbbbb-cccc-4ddd-8eee-ffffffffffff';
 const PR = '12121212-3434-4567-89ab-cdef01234567';
 const SNAP = '99999999-8888-4777-8666-555555555555';
 const SUB = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+const RUN = '77777777-6666-4555-8444-333333333333';
 const OID = 'abcdef01-2345-4678-9abc-def012345678';
 
 describe('storage/opaque-id', () => {
@@ -55,8 +56,8 @@ describe('storage/keys', () => {
       .toBe(`student-progress/${WS}/${EN}/${PR}/versions/${OID}`);
     expect(buildStorageObjectKey({ purpose: 'submission', workspaceId: WS, enrollmentId: EN, problemId: PR, submissionId: SUB, objectUuid: OID }))
       .toBe(`submissions/${WS}/${EN}/${PR}/${SUB}/${OID}`);
-    expect(buildStorageObjectKey({ purpose: 'grading', workspaceId: WS, submissionId: SUB, objectUuid: OID }))
-      .toBe(`grading/${WS}/${SUB}/${OID}`);
+    expect(buildStorageObjectKey({ purpose: 'grading', submissionId: SUB, gradingRunId: RUN, objectUuid: OID }))
+      .toBe(`grading/${SUB}/${RUN}/private/${OID}`);
   });
 
   it('requires scope IDs and rejects missing scope with 400 invalid_request', () => {

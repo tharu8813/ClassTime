@@ -7,8 +7,8 @@ function teacherChannel(channel, role) {
   // can load the teacher reference solution. Preview uses preview:run/check instead.
   // Phase 5 recovery is scoped to the local role's journal and native confirmation.
   if(role==='student'&&['db:recovery-records','db:recover-session'].includes(channel))return false;
-  // Future teacher-only cloud channels (workspace sync, online publishing) share the teacher boundary.
-  return /^(teacher:|workspace:|db:|ai:agent-|cloud:workspace-|cloud:publish-)/.test(channel) || channel === 'ai:author' || channel === 'ai:cancel'
+  // Teacher-only cloud channels (workspace sync, online publishing, Phase 6C online grading) share the teacher boundary.
+  return /^(teacher:|workspace:|db:|ai:agent-|cloud:workspace-|cloud:publish-|cloud:grading-)/.test(channel) || channel === 'ai:author' || channel === 'ai:cancel'
     || (role === 'teacher' && channel.startsWith('run:'));
 }
 function assertTeacherCaller(event, role, trusted) {
@@ -46,7 +46,7 @@ function assertAppChannel(event, channel, pages) {
       !channel.startsWith('csharp:completion:') && !PREVIEW_READ.has(channel))
     throw new Error('학생 미리보기에서 사용할 수 없는 동작입니다.');
   if (page !== 'preview' && channel.startsWith('preview:')) throw new Error('미리보기 창에서만 사용할 수 있습니다.');
-  if (page !== 'student' && /^(student:|progress:|code:|result:|cloud:enrollment-)/.test(channel)) throw new Error('학생 프로그램에서만 사용할 수 있습니다.');
+  if (page !== 'student' && /^(student:|progress:|code:|result:|cloud:enrollment-|cloud:learning-)/.test(channel)) throw new Error('학생 프로그램에서만 사용할 수 있습니다.');
   return page;
 }
 function guardTeacherIpc(ipc, role, trusted, pages = null) {

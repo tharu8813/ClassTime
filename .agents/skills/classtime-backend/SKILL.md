@@ -4,8 +4,8 @@ description: ClassTime 백엔드(Cloudflare Workers) 개발 규칙. 배포된 �
 metadata:
   owner: classtime
   surveyed: "2026-12-08"
-  supabase-migration: "20261209100300"
-  status: "Phase 1+3+4A Worker deployed to classtime-api-dev.classtime.workers.dev with SUPABASE_SECRET_KEY + R2 and E2E verified"
+  supabase-migration: "20261209140000"
+  status: "Phase 1+3+4A+5A+6A Worker deployed to classtime-api-dev; Phase 6 learning/submission/grading/announcement routes verified by remote E2E 18/18 (2026-12-09)"
 ---
 
 # ClassTime 백엔드 (Cloudflare Workers)
@@ -22,6 +22,7 @@ metadata:
 
 - **설계 확정(STEP 10):** 스택은 TypeScript·Hono·Zod·Vitest(ADR-0001), 소스 위치는 계획된 `workers/api/`·`packages/api-contract/`(ADR-0002), 계약은 [docs/backend/openapi.yaml](../../../docs/backend/openapi.yaml)과 [API_CONTRACT.md](../../../docs/backend/API_CONTRACT.md)가 기준이다(아래 `api-conventions.md`보다 우선). DB 접근 등급(U/S/R)은 [DATABASE_ACCESS.md](../../../docs/backend/DATABASE_ACCESS.md).
 - **[구현·미배포] Worker 기반(Phase 1·3·4A).** 소스는 [workers/api/](../../../workers/api/README.md), 공통 계약은 [packages/api-contract/](../../../packages/api-contract/README.md), 워크스페이스 계약은 [WORKSPACE_API_CONTRACT.md](../../../docs/backend/WORKSPACE_API_CONTRACT.md). Phase 1 경로 4개, Phase 3 경로 9개, Phase 4A 경로 17개(`workspaces*` 12개, `storage*` 5개) 구현 및 단위·계약 테스트 통과. 원격 배포 및 신규 마이그레이션 적용은 Phase 4D 예정. [references/endpoints.md](references/endpoints.md).
+- **[구현·dev 배포] Phase 6A 학습·제출·채점 API (Phase 6A~6D, 6E 통합 2026-12-09):** `workers/api/src/routes/{progress,submissions,grading,announcements}.ts`(+ `services/`·`db/` 같은 이름), 계약 `packages/api-contract/src/learning.ts`와 [LEARNING_SUBMISSION_API_CONTRACT.md](../../../docs/backend/LEARNING_SUBMISSION_API_CONTRACT.md). 요청 스키마는 모두 `strictObject`(모르는 필드는 400)이고, DB 가드 문구는 `db/errors.ts`가 고정 코드로 바꾼다(`Referenced manifest dependencies immutable` → 409 `immutable`). RPC는 마이그레이션 `20261209120000`~`20261209140000`(원격 dev 적용)이다. 교사 제출 목록 `sort`는 `submitted_desc`·`submitted_asc`·`student`·`problem`·`score_desc`·`score_asc`이며 DB가 필터된 **전체 목록**을 정렬하고 정렬 키 커서(`k1`·`t`·`k2`·`k3`·`id`, 최대 2048자)로 페이지를 잇는다. 응답 행은 `isLate`·`feedbackCount`를 준다. Worker 배포는 마이그레이션 적용 **뒤에** 한다(응답 스키마가 새 RPC 열을 요구). 기록: [docs/backend/REMOTE_DEPLOYMENT_PHASE_6E.md](../../../docs/backend/REMOTE_DEPLOYMENT_PHASE_6E.md).
 - **[인프라만] 원격.** `classtime-api-dev`는 아직 대시보드 기본 템플릿(`Hello World!`)이다. 배포·secret 등록은 사용자 승인 후 `classtime-deployment` 절차로 한다.
 - **[구현] 도구:** `wrangler@4.171.1` 개발 의존성(로그인 전). STEP 7에 임시 Worker로 `wrangler dev` 로컬 실행과 `CLASSTIME_STORAGE` 로컬 R2 put/get을 확인했다(workerd 1.20261203.1). 인증·허용 명령: [../classtime-deployment/references/backend-cli.md](../classtime-deployment/references/backend-cli.md)
 - 원격 바인딩 4개(2026-12-08 MCP로 재확인, 변화 없음): [references/worker-state.md](references/worker-state.md). API 규칙만 정해 둠: [references/api-conventions.md](references/api-conventions.md)

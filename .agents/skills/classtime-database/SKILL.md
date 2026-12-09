@@ -4,8 +4,8 @@ description: ClassTime 데이터베이스 작업 규칙. 로컬 SQLite(.classwor
 metadata:
   owner: classtime
   surveyed: "2026-12-08"
-  supabase-migration: "20261209100300"
-  status: "local SQLite v5 implemented; Supabase 41 migrations applied to dev (api schema exposed), Phase 4D workspace/storage RPCs verified"
+  supabase-migration: "20261209140000"
+  status: "local SQLite v5 implemented; Supabase 50 migrations applied to dev (Phase 6 M-06A/B/C/E/F, 20261209120000~140000); schema fingerprint refreshed 2026-12-09"
 ---
 
 # ClassTime 데이터베이스
@@ -31,6 +31,7 @@ metadata:
 
 - 구조·관계·보안·함수·마이그레이션 문서: `docs/backend/DATABASE_SCHEMA.md`, `docs/backend/DATABASE_RELATIONSHIPS.md`, `docs/backend/DATABASE_SECURITY.md`, `docs/backend/DATABASE_FUNCTIONS.md`, `docs/backend/DATABASE_MIGRATIONS.md`
 - 접근 모델: `anon`/`authenticated`는 카탈로그와 자기 `public.profiles`·`public.user_roles` 읽기만. 업무 표 쓰기는 `service_role`(신뢰된 백엔드)만. 업무 API는 아직 없다(`classtime-backend`).
+- **[원격 dev 적용] Phase 6 마이그레이션 5개 (Phase 6A~6D, 6E 통합 2026-12-09):** `20261209120000_classtime_storage_phase6_scope_rpcs`(M-06A), `…120100_classtime_learning_submission_rpcs`(M-06B, `api.*` 8개), `…120200_classtime_grading_gradebook_rpcs`(M-06C, `api.*` 12개), `…130000_classtime_phase6e_grading_fixes`(M-06E: 수동 성적 감사 메타데이터 키, 성적표 중첩 집계), `…140000_classtime_phase6e_submission_sort_badges`(M-06F: 교사 제출 목록 전체 기준 6가지 정렬·정렬 키 커서, 지각·피드백 표시). 함수만 바꾸고 표·RLS는 그대로이며 실행 권한은 `service_role`뿐이다. 원격 dev(`ubwtikzzocuusknonxwp`) 50개, manifest `remote_migrations` 50개, 지문 재검증 완료([docs/backend/REMOTE_DEPLOYMENT_PHASE_6E.md](../../../docs/backend/REMOTE_DEPLOYMENT_PHASE_6E.md)). 회귀 SQL: `supabase/tests/phase6_learning_grading_regression.sql`, `supabase/tests/learning_phase6_security_regression.sql`.
 - **다른 세션이 스키마를 만드는 중이다.** 쓰기 전에 [references/supabase-verification.md](references/supabase-verification.md)로 재검증한다.
 - **[저장소만] Phase 3 마이그레이션 4개(원격 미적용, 2026-12-08):** `20261208120000_classtime_view_privilege_cleanup`(M-01 뷰 TRUNCATE·MAINTAIN 회수), `…120100_classtime_api_schema_foundation`(M-03 `api` 스키마, `service_role`만), `…120200_classtime_list_my_sessions`(M-09), `…120300_classtime_composite_fk_indexes`(M-11, 인덱스 301→307). M-02는 `profiles` 열 UPDATE 유지 결정. 회귀 `supabase/tests/account_access_regression.sql`. 원격 사실(`supabase-snapshot.json`)은 적용 전까지 34개 그대로다. `docs/backend/DATABASE_MIGRATIONS.md` 5장
 

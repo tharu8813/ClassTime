@@ -4,8 +4,8 @@ description: ClassTime 전체 구조 안내. Student/Editor 두 Electron 앱, �
 metadata:
   owner: classtime
   surveyed: "2026-12-08"
-  supabase-migration: "20261209100300"
-  status: "desktop implemented; Phase 4D dev online workspace deployed and E2E verified (Supabase 41 migrations, Worker, R2, Pages)"
+  supabase-migration: "20261209140000"
+  status: "desktop implemented; Phase 5D dev online publish/enrollment and Phase 6E online learning/submission/grading deployed to dev (Supabase 50 migrations, Worker, R2, Pages); remote E2E 18/18"
 ---
 
 # ClassTime 아키텍처
@@ -24,6 +24,7 @@ metadata:
 - **[구현]** 오프라인 데스크톱 앱 두 개(ClassTime Student, ClassTime Editor)와 공통 엔진. 수업 배포·제출은 파일(`.classtime`, `.classresult`)로 주고받는다.
 - **[구현, 서버 미연결]** 데스크톱 온라인 계정 기반(Phase 2A): Main의 `electron/cloud/`(Auth REST 로그인·토큰 갱신·`safeStorage` 세션·API 클라이언트·`cloud:*` IPC)와 공통 계정 UI `src/shared/cloud-account.mjs`. 설치본 엔드포인트가 비어 있어 실제로는 꺼져 있고, 가짜 서버로만 검증했다. `docs/backend/AUTH_ARCHITECTURE.md` §11
 - **[DB만]** Supabase에 계정·역할, 요금제·구독·결제, 기관·학급, 워크스페이스 초안, 게시·수강, 학습·제출·채점, 저장소 등록, 지원·운영 표가 있다(마이그레이션 34개, 마지막 `20261207163617`). 쓰기는 서버(`service_role`) 전용 설계이고, 그 서버 API와 앱 연동 코드는 없다. `docs/backend/DATABASE_SCHEMA.md`
+- **[구현·dev 배포·원격 E2E 18/18] Phase 6 온라인 학습·제출·재채점 (Phase 6A~6D, 6E 통합 2026-12-09):** Worker 학습·제출·채점·공지 API(6A), Student 자동 저장·다중 PC·오프라인 큐·제출(6B, `electron/cloud/learning/`), Editor 제출 관리·로컬 공식 재채점(6C, `electron/cloud/grading/`), 무결성·보안 회귀(6D). 원격 dev(Supabase 50개, Worker `classtime-api-dev`)에서 18개 시나리오를 실제 API로 검증했다([docs/backend/REMOTE_DEPLOYMENT_PHASE_6E.md](../../../docs/backend/REMOTE_DEPLOYMENT_PHASE_6E.md)). 교사 공지 작성 UI는 아직 없다(API만). 아래 [미구현] 줄의 Worker·R2 항목은 Phase 4D~5D에서 dev 배포로 바뀌었다([docs/backend/REMOTE_DEPLOYMENT_PHASE_5D.md](../../../docs/backend/REMOTE_DEPLOYMENT_PHASE_5D.md)).
 - **[미구현]** Worker API(빈 `classtime-api-dev`), R2 업로드(빈 `classtime-dev`), 이메일 발송(Resend 도메인 없음), 결제 대행사 연동, 앱의 온라인 게시·동기화.
 - 상세 근거: [references/survey.md](references/survey.md). 스키마는 다른 세션이 계속 바꾸는 중이다.
 

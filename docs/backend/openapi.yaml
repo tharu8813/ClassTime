@@ -1300,6 +1300,153 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /v1/enrollments/{enrollmentId}/progress:
+    parameters:
+      - $ref: '#/components/parameters/EnrollmentId'
+    get:
+      tags: [learning]
+      operationId: listEnrollmentProgress
+      summary: List all visible problems' progress and latest draft pointers for an enrollment
+      x-status: implemented
+      x-phase: 6A
+      x-db: "R api.list_enrollment_progress (M-06B)"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/EnrollmentProgressList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /v1/enrollments/{enrollmentId}/progress/{problemId}:
+    parameters:
+      - $ref: '#/components/parameters/EnrollmentId'
+      - $ref: '#/components/parameters/ProblemId'
+    get:
+      tags: [learning]
+      operationId: getStudentProgress
+      summary: Get single-problem progress, latest draft pointer, and attempt summary
+      x-status: implemented
+      x-phase: 6A
+      x-db: "R api.get_student_progress (M-06B)"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/StudentProgressDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [learning]
+      operationId: upsertStudentProgress
+      summary: Report student progress and draft manifest with optimistic concurrency (If-Match)
+      x-status: implemented
+      x-phase: 6A
+      x-db: "R api.upsert_student_progress (M-06B)"
+      parameters:
+        - name: If-Match
+          in: header
+          required: false
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StudentProgressPut' }
+      responses:
+        '200':
+          description: Updated
+          headers:
+            ETag:
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/StudentProgress' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /v1/enrollments/{enrollmentId}/progress/{problemId}/versions:
+    parameters:
+      - $ref: '#/components/parameters/EnrollmentId'
+      - $ref: '#/components/parameters/ProblemId'
+    get:
+      tags: [learning]
+      operationId: listStudentCodeVersions
+      summary: List student code history versions (Pro/Education plan)
+      x-status: implemented
+      x-phase: 6A
+      x-db: "R api.list_student_code_versions (M-06B)"
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StudentCodeVersionPage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /v1/enrollments/{enrollmentId}/attempts:
+    parameters:
+      - $ref: '#/components/parameters/EnrollmentId'
+    post:
+      tags: [learning]
+      operationId: recordProblemAttempt
+      summary: Record a learning check attempt (idempotent on Idempotency-Key)
+      x-status: implemented
+      x-phase: 6A
+      x-db: "R api.record_problem_attempt (M-06B)"
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProblemAttemptCreate' }
+      responses:
+        '201':
+          description: Recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/ProblemAttempt' }
+        '200':
+          description: Same Idempotency-Key replayed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/ProblemAttempt' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/LimitExceeded' }
   /v1/enrollments/{enrollmentId}/submissions:
     parameters:
       - $ref: '#/components/parameters/EnrollmentId'
@@ -1307,9 +1454,9 @@ paths:
       tags: [learning]
       operationId: submit
       summary: Submit a ready manifest object for a problem (idempotent on Idempotency-Key = submissions.request_id)
-      x-status: planned
-      x-phase: 6
-      x-db: "R api.submit (planned migration M-06)"
+      x-status: implemented
+      x-phase: 6A
+      x-db: "R api.submit (M-06B)"
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -1346,10 +1493,14 @@ paths:
       tags: [learning]
       operationId: listMySubmissions
       summary: Own submissions with current official grade and feedback (hidden test details excluded)
-      x-status: planned
-      x-phase: 6
-      x-db: "S public.submissions, public.current_official_grades, public.student_feedback"
+      x-status: implemented
+      x-phase: 6A
+      x-db: "R api.list_my_submissions (M-06B)"
       parameters:
+        - name: problemId
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/Uuid' }
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
       responses:
@@ -1357,8 +1508,124 @@ paths:
           description: OK
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/SubmissionPage' }
+              schema: { $ref: '#/components/schemas/StudentSubmissionPage' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /v1/enrollments/{enrollmentId}/submissions/{submissionId}:
+    parameters:
+      - $ref: '#/components/parameters/EnrollmentId'
+      - $ref: '#/components/parameters/SubmissionId'
+    get:
+      tags: [learning]
+      operationId: getMySubmission
+      summary: Own submission detail (official grade, public tests only, feedback, resubmission requests)
+      x-status: implemented
+      x-phase: 6A
+      x-db: "R api.get_my_submission (M-06B)"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/StudentSubmissionDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /v1/workspaces/{wsId}/submissions:
+    parameters:
+      - $ref: '#/components/parameters/WsId'
+    get:
+      tags: [grading]
+      operationId: listWorkspaceSubmissions
+      summary: List workspace submissions or unsubmitted students with filters and search
+      x-status: implemented
+      x-phase: 6A
+      x-db: "R api.list_workspace_submissions (M-06C)"
+      parameters:
+        - name: problemId
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/Uuid' }
+        - name: enrollmentId
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/Uuid' }
+        - name: status
+          in: query
+          required: false
+          schema: { type: string, enum: [unsubmitted, submitted, pending_grading, graded] }
+        - name: search
+          in: query
+          required: false
+          schema: { type: string, maxLength: 100 }
+        - name: sort
+          in: query
+          required: false
+          description: Sorts the whole filtered list (keyset cursor), never one page. student = name then lesson/problem order; problem = lesson/problem order then name; score_* = official score with ungraded last; ties fall back to newest submission.
+          schema: { type: string, enum: [submitted_desc, submitted_asc, student, problem, score_desc, score_asc], default: submitted_desc }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkspaceSubmissionPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /v1/workspaces/{wsId}/submissions/{submissionId}:
+    parameters:
+      - $ref: '#/components/parameters/WsId'
+      - $ref: '#/components/parameters/SubmissionId'
+    get:
+      tags: [grading]
+      operationId: getWorkspaceSubmissionDetail
+      summary: Full submission detail for graders (includes hidden tests, grading runs, grades, feedback)
+      x-status: implemented
+      x-phase: 6A
+      x-db: "R api.get_workspace_submission_detail (M-06C)"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/WorkspaceSubmissionDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /v1/workspaces/{wsId}/submissions/{submissionId}/manifest:
+    parameters:
+      - $ref: '#/components/parameters/WsId'
+      - $ref: '#/components/parameters/SubmissionId'
+    get:
+      tags: [grading]
+      operationId: getWorkspaceSubmissionManifest
+      summary: Submission manifest metadata and objectId for teacher-local regrading
+      x-status: implemented
+      x-phase: 6A
+      x-db: "R api.get_workspace_submission_manifest (M-06C)"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/SubmissionManifestRef' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
   /v1/workspaces/{wsId}/submissions/{submissionId}/grading-runs:
     parameters:
@@ -1368,9 +1635,9 @@ paths:
       tags: [grading]
       operationId: recordGradingRun
       summary: Record a teacher-local regrade result (source=teacher_local)
-      x-status: planned
-      x-phase: 6
-      x-db: "S public.grading_runs, public.grading_test_results"
+      x-status: implemented
+      x-phase: 6A
+      x-db: "R api.record_grading_run (M-06C)"
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -1388,10 +1655,267 @@ paths:
                 required: [data]
                 properties:
                   data: { $ref: '#/components/schemas/GradingRun' }
+        '200':
+          description: Same Idempotency-Key replayed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/GradingRun' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /v1/workspaces/{wsId}/grading-runs:batch:
+    parameters:
+      - $ref: '#/components/parameters/WsId'
+    post:
+      tags: [grading]
+      operationId: recordGradingRunsBatch
+      summary: Record up to 25 teacher-local grading runs with per-item success/failure results
+      x-status: implemented
+      x-phase: 6A
+      x-db: "R api.record_grading_run (M-06C)"
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BatchGradingRunCreate' }
+      responses:
+        '200':
+          description: Batch processed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/BatchGradingRunResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /v1/workspaces/{wsId}/submissions/{submissionId}/grades:
+    parameters:
+      - $ref: '#/components/parameters/WsId'
+      - $ref: '#/components/parameters/SubmissionId'
+    post:
+      tags: [grading]
+      operationId: recordManualGrade
+      summary: Record a manual official grade override with mandatory reason and audit log
+      x-status: implemented
+      x-phase: 6A
+      x-db: "R api.record_manual_grade (M-06C)"
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ManualGradeCreate' }
+      responses:
+        '201':
+          description: Recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/OfficialGrade' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /v1/workspaces/{wsId}/submissions/{submissionId}/feedback:
+    parameters:
+      - $ref: '#/components/parameters/WsId'
+      - $ref: '#/components/parameters/SubmissionId'
+    post:
+      tags: [grading]
+      operationId: createStudentFeedback
+      summary: Add submission or file/line-range feedback
+      x-status: implemented
+      x-phase: 6A
+      x-db: "R api.create_student_feedback (M-06C)"
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StudentFeedbackCreate' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/StudentFeedback' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /v1/workspaces/{wsId}/submissions/{submissionId}/resubmission-requests:
+    parameters:
+      - $ref: '#/components/parameters/WsId'
+      - $ref: '#/components/parameters/SubmissionId'
+    post:
+      tags: [grading]
+      operationId: createResubmissionRequest
+      summary: Create an open resubmission request (allows post-deadline resubmission)
+      x-status: implemented
+      x-phase: 6A
+      x-db: "R api.create_resubmission_request (M-06C)"
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ResubmissionRequestCreate' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/ResubmissionRequest' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /v1/workspaces/{wsId}/submissions/{submissionId}/resubmission-requests/{requestId}:
+    parameters:
+      - $ref: '#/components/parameters/WsId'
+      - $ref: '#/components/parameters/SubmissionId'
+      - $ref: '#/components/parameters/RequestId'
+    delete:
+      tags: [grading]
+      operationId: closeResubmissionRequest
+      summary: Close an open resubmission request
+      x-status: implemented
+      x-phase: 6A
+      x-db: "R api.close_resubmission_request (M-06C)"
+      responses:
+        '200':
+          description: Closed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/ResubmissionRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /v1/workspaces/{wsId}/gradebook:
+    parameters:
+      - $ref: '#/components/parameters/WsId'
+    get:
+      tags: [grading]
+      operationId: getWorkspaceGradebook
+      summary: Get workspace gradebook summary and per-problem statistics
+      x-status: implemented
+      x-phase: 6A
+      x-db: "R api.get_workspace_gradebook (M-06C)"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/WorkspaceGradebook' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /v1/workspaces/{wsId}/publication/announcements:
+    parameters:
+      - $ref: '#/components/parameters/WsId'
+    get:
+      tags: [learning]
+      operationId: listAnnouncements
+      summary: List classroom announcements (active only for students; all for workspace staff)
+      x-status: implemented
+      x-phase: 6A
+      x-db: "R api.list_announcements (M-06C)"
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AnnouncementPage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [learning]
+      operationId: createAnnouncement
+      summary: Create a classroom announcement (workspace editor only)
+      x-status: implemented
+      x-phase: 6A
+      x-db: "R api.create_announcement (M-06C)"
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AnnouncementCreate' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/Announcement' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /v1/workspaces/{wsId}/publication/announcements/{announcementId}:
+    parameters:
+      - $ref: '#/components/parameters/WsId'
+      - $ref: '#/components/parameters/AnnouncementId'
+    delete:
+      tags: [learning]
+      operationId: withdrawAnnouncement
+      summary: Withdraw a classroom announcement (workspace editor only)
+      x-status: implemented
+      x-phase: 6A
+      x-db: "R api.withdraw_announcement (M-06C)"
+      responses:
+        '200':
+          description: Withdrawn
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/Announcement' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /v1/storage/uploads:
     post:
       tags: [storage]
@@ -1690,6 +2214,16 @@ components:
       schema: { $ref: '#/components/schemas/Uuid' }
     SubmissionId:
       name: submissionId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Uuid' }
+    RequestId:
+      name: requestId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Uuid' }
+    AnnouncementId:
+      name: announcementId
       in: path
       required: true
       schema: { $ref: '#/components/schemas/Uuid' }
@@ -2332,6 +2866,129 @@ components:
         problems:
           type: array
           items: { $ref: '#/components/schemas/StudentLessonProblem' }
+    EnrollmentProgressItem:
+      type: object
+      required: [problemId, snapshotId, state, draftRevision, draftObjectId, draftSha256, draftSizeBytes, activeSeconds, attemptLimit, exhaustionAction, attempts, countedAttempts, updatedAt]
+      properties:
+        problemId: { $ref: '#/components/schemas/Uuid' }
+        snapshotId: { $ref: '#/components/schemas/Uuid' }
+        state: { type: string, enum: [not_started, in_progress, locally_passed, completed] }
+        draftRevision: { type: [integer, 'null'], minimum: 1 }
+        draftObjectId: { type: [string, 'null'] }
+        draftSha256: { type: [string, 'null'] }
+        draftSizeBytes: { type: [integer, 'null'], minimum: 0 }
+        activeSeconds: { type: integer, minimum: 0 }
+        attemptLimit: { type: integer, minimum: 0 }
+        exhaustionAction: { type: string, enum: [auto, manual, practice] }
+        attempts: { type: integer, minimum: 0 }
+        countedAttempts: { type: integer, minimum: 0 }
+        updatedAt: { type: [string, 'null'], format: date-time }
+    EnrollmentProgressList:
+      type: object
+      required: [enrollmentId, items]
+      properties:
+        enrollmentId: { $ref: '#/components/schemas/Uuid' }
+        items: { type: array, items: { $ref: '#/components/schemas/EnrollmentProgressItem' } }
+    StudentProgressDetail:
+      type: object
+      required: [enrollmentId, workspaceId, problemId, snapshotId, state, draftRevision, draftObjectId, draftSha256, draftSizeBytes, activeSeconds, attemptLimit, exhaustionAction, attempts, countedAttempts, updatedAt]
+      properties:
+        enrollmentId: { $ref: '#/components/schemas/Uuid' }
+        workspaceId: { $ref: '#/components/schemas/Uuid' }
+        problemId: { $ref: '#/components/schemas/Uuid' }
+        snapshotId: { $ref: '#/components/schemas/Uuid' }
+        state: { type: string, enum: [not_started, in_progress, locally_passed, completed] }
+        draftRevision: { type: [integer, 'null'], minimum: 1 }
+        draftObjectId: { type: [string, 'null'] }
+        draftSha256: { type: [string, 'null'] }
+        draftSizeBytes: { type: [integer, 'null'], minimum: 0 }
+        activeSeconds: { type: integer, minimum: 0 }
+        attemptLimit: { type: integer, minimum: 0 }
+        exhaustionAction: { type: string, enum: [auto, manual, practice] }
+        attempts: { type: integer, minimum: 0 }
+        countedAttempts: { type: integer, minimum: 0 }
+        updatedAt: { type: [string, 'null'], format: date-time }
+    StudentProgressPut:
+      type: object
+      additionalProperties: false
+      required: [snapshotId, activeSeconds]
+      properties:
+        snapshotId: { $ref: '#/components/schemas/Uuid' }
+        state: { type: string, enum: [not_started, in_progress, locally_passed, completed] }
+        activeSeconds: { type: integer, minimum: 0, maximum: 10000000 }
+        draftObjectId: { type: [string, 'null'] }
+        childObjectIds: { type: array, maxItems: 5000, items: { $ref: '#/components/schemas/OpaqueId' } }
+        recordVersion: { type: boolean }
+    StudentProgress:
+      type: object
+      required: [enrollmentId, problemId, snapshotId, state, draftRevision, draftObjectId, draftSha256, draftSizeBytes, activeSeconds, updatedAt]
+      properties:
+        enrollmentId: { $ref: '#/components/schemas/Uuid' }
+        problemId: { $ref: '#/components/schemas/Uuid' }
+        snapshotId: { $ref: '#/components/schemas/Uuid' }
+        state: { type: string, enum: [not_started, in_progress, locally_passed, completed] }
+        draftRevision: { type: integer, minimum: 1 }
+        draftObjectId: { type: [string, 'null'] }
+        draftSha256: { type: [string, 'null'] }
+        draftSizeBytes: { type: [integer, 'null'], minimum: 0 }
+        activeSeconds: { type: integer, minimum: 0 }
+        updatedAt: { $ref: '#/components/schemas/Timestamp' }
+    StudentCodeVersion:
+      type: object
+      required: [id, snapshotId, draftRevision, objectId, sha256, sizeBytes, createdAt, retainUntil]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        snapshotId: { $ref: '#/components/schemas/Uuid' }
+        draftRevision: { type: integer, minimum: 1 }
+        objectId: { $ref: '#/components/schemas/OpaqueId' }
+        sha256: { $ref: '#/components/schemas/Sha256' }
+        sizeBytes: { type: integer, minimum: 0 }
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
+        retainUntil: { $ref: '#/components/schemas/Timestamp' }
+    StudentCodeVersionPage:
+      type: object
+      required: [data, page]
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/StudentCodeVersion' } }
+        page: { $ref: '#/components/schemas/PageInfo' }
+    ProblemAttemptCreate:
+      type: object
+      additionalProperties: false
+      required: [problemId, snapshotId, outcome]
+      properties:
+        problemId: { $ref: '#/components/schemas/Uuid' }
+        snapshotId: { $ref: '#/components/schemas/Uuid' }
+        outcome: { type: string, enum: [passed, failed, compile_error, runtime_error, validation_error, cancelled] }
+        practice: { type: boolean }
+        reportedScore: { type: [number, 'null'], minimum: 0, maximum: 10000 }
+        durationMs: { type: [integer, 'null'], minimum: 0, maximum: 86400000 }
+    ProblemAttempt:
+      type: object
+      required: [id, problemId, snapshotId, outcome, counted, practice, reportedScore, durationMs, recordedAt, countedAttempts, attemptLimit, remainingAttempts, exhaustionAction]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        problemId: { $ref: '#/components/schemas/Uuid' }
+        snapshotId: { $ref: '#/components/schemas/Uuid' }
+        outcome: { type: string, enum: [passed, failed, compile_error, runtime_error, validation_error, cancelled] }
+        counted: { type: boolean }
+        practice: { type: boolean }
+        reportedScore: { type: [number, 'null'], minimum: 0 }
+        durationMs: { type: [integer, 'null'], minimum: 0 }
+        recordedAt: { $ref: '#/components/schemas/Timestamp' }
+        countedAttempts: { type: integer, minimum: 0 }
+        attemptLimit: { type: integer, minimum: 0 }
+        remainingAttempts: { type: [integer, 'null'], minimum: 0 }
+        exhaustionAction: { type: string, enum: [auto, manual, practice] }
+    OfficialGradeSummary:
+      type: object
+      required: [gradeId, score, maxPoints, passed, source, recordedAt]
+      properties:
+        gradeId: { type: integer, minimum: 1 }
+        score: { type: number, minimum: 0 }
+        maxPoints: { type: number, minimum: 0 }
+        passed: { type: boolean }
+        source: { type: string, enum: [manual, verified_run] }
+        recordedAt: { $ref: '#/components/schemas/Timestamp' }
     SubmissionCreate:
       type: object
       additionalProperties: false
@@ -2341,57 +2998,368 @@ components:
         snapshotId: { $ref: '#/components/schemas/Uuid' }
         manifestObjectId: { $ref: '#/components/schemas/OpaqueId' }
         sha256: { $ref: '#/components/schemas/Sha256' }
-        sizeBytes: { type: integer, minimum: 1, maximum: 25000000 }
+        sizeBytes: { type: integer, minimum: 0 }
+        childObjectIds: { type: array, maxItems: 5000, items: { $ref: '#/components/schemas/OpaqueId' } }
     Submission:
       type: object
-      required: [id, problemId, submittedAt, order]
+      required: [id, problemId, snapshotId, submittedAt, order, manifestObjectId, officialGrade]
       properties:
         id: { $ref: '#/components/schemas/Uuid' }
         problemId: { $ref: '#/components/schemas/Uuid' }
+        snapshotId: { $ref: '#/components/schemas/Uuid' }
         submittedAt: { $ref: '#/components/schemas/Timestamp' }
-        order: { type: integer }
+        order: { type: integer, minimum: 1 }
+        manifestObjectId: { $ref: '#/components/schemas/OpaqueId' }
         officialGrade:
-          type: [object, 'null']
-          properties:
-            score: { type: number }
-            passed: { type: boolean }
-    SubmissionPage:
+          anyOf:
+            - { $ref: '#/components/schemas/OfficialGradeSummary' }
+            - { type: 'null' }
+    StudentSubmissionSummary:
+      type: object
+      required: [id, problemId, snapshotId, submittedAt, order, manifestObjectId, officialGrade, feedbackCount, hasOpenResubmissionRequest]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        problemId: { $ref: '#/components/schemas/Uuid' }
+        snapshotId: { $ref: '#/components/schemas/Uuid' }
+        submittedAt: { $ref: '#/components/schemas/Timestamp' }
+        order: { type: integer, minimum: 1 }
+        manifestObjectId: { $ref: '#/components/schemas/OpaqueId' }
+        officialGrade:
+          anyOf:
+            - { $ref: '#/components/schemas/OfficialGradeSummary' }
+            - { type: 'null' }
+        feedbackCount: { type: integer, minimum: 0 }
+        hasOpenResubmissionRequest: { type: boolean }
+    StudentSubmissionPage:
       type: object
       required: [data, page]
       properties:
-        data: { type: array, items: { $ref: '#/components/schemas/Submission' } }
+        data: { type: array, items: { $ref: '#/components/schemas/StudentSubmissionSummary' } }
         page: { $ref: '#/components/schemas/PageInfo' }
+    PublicTestResult:
+      type: object
+      required: [testRef, outcome, earnedPoints, maxPoints, durationMs]
+      properties:
+        testRef: { type: string }
+        outcome: { type: string, enum: [passed, failed, skipped, error] }
+        earnedPoints: { type: number, minimum: 0 }
+        maxPoints: { type: number, minimum: 0 }
+        durationMs: { type: [integer, 'null'], minimum: 0 }
+    StudentFeedback:
+      type: object
+      required: [id, submissionId, authorId, body, filePath, lineStart, lineEnd, createdAt]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        submissionId: { $ref: '#/components/schemas/Uuid' }
+        authorId: { $ref: '#/components/schemas/Uuid' }
+        body: { type: string }
+        filePath: { type: [string, 'null'] }
+        lineStart: { type: [integer, 'null'], minimum: 1 }
+        lineEnd: { type: [integer, 'null'], minimum: 1 }
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
+    StudentFeedbackCreate:
+      type: object
+      additionalProperties: false
+      required: [body]
+      properties:
+        body: { type: string, minLength: 1, maxLength: 20000 }
+        filePath: { type: [string, 'null'], minLength: 1, maxLength: 240 }
+        lineStart: { type: [integer, 'null'], minimum: 1 }
+        lineEnd: { type: [integer, 'null'], minimum: 1 }
+    ResubmissionRequest:
+      type: object
+      required: [id, submissionId, message, requestedAt, expiresAt, fulfilledBy, closedAt]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        submissionId: { $ref: '#/components/schemas/Uuid' }
+        requestedBy: { type: [string, 'null'], format: uuid }
+        message: { type: string }
+        requestedAt: { $ref: '#/components/schemas/Timestamp' }
+        expiresAt: { type: [string, 'null'], format: date-time }
+        fulfilledBy: { type: [string, 'null'], format: uuid }
+        closedAt: { type: [string, 'null'], format: date-time }
+    ResubmissionRequestCreate:
+      type: object
+      additionalProperties: false
+      properties:
+        message: { type: string, maxLength: 20000 }
+        expiresAt: { type: [string, 'null'], format: date-time }
+    StudentSubmissionDetail:
+      type: object
+      required: [id, enrollmentId, workspaceId, problemId, snapshotId, submittedAt, order, manifestObjectId, sha256, sizeBytes, officialGrade, publicTests, feedback, resubmissionRequests]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        enrollmentId: { $ref: '#/components/schemas/Uuid' }
+        workspaceId: { $ref: '#/components/schemas/Uuid' }
+        problemId: { $ref: '#/components/schemas/Uuid' }
+        snapshotId: { $ref: '#/components/schemas/Uuid' }
+        submittedAt: { $ref: '#/components/schemas/Timestamp' }
+        order: { type: integer, minimum: 1 }
+        manifestObjectId: { $ref: '#/components/schemas/OpaqueId' }
+        sha256: { $ref: '#/components/schemas/Sha256' }
+        sizeBytes: { type: integer, minimum: 0 }
+        officialGrade:
+          anyOf:
+            - { $ref: '#/components/schemas/OfficialGradeSummary' }
+            - { type: 'null' }
+        publicTests: { type: array, items: { $ref: '#/components/schemas/PublicTestResult' } }
+        feedback: { type: array, items: { $ref: '#/components/schemas/StudentFeedback' } }
+        resubmissionRequests: { type: array, items: { $ref: '#/components/schemas/ResubmissionRequest' } }
+    WorkspaceSubmissionItem:
+      type: object
+      required: [enrollmentId, studentId, studentDisplayName, problemId, submissionId, snapshotId, submittedAt, order, status, officialScore, maxPoints, officialPassed, hasOpenResubmissionRequest, isLate, feedbackCount]
+      properties:
+        enrollmentId: { $ref: '#/components/schemas/Uuid' }
+        studentId: { $ref: '#/components/schemas/Uuid' }
+        studentDisplayName: { type: string }
+        problemId: { $ref: '#/components/schemas/Uuid' }
+        submissionId: { type: [string, 'null'], format: uuid }
+        snapshotId: { $ref: '#/components/schemas/Uuid' }
+        submittedAt: { type: [string, 'null'], format: date-time }
+        order: { type: [integer, 'null'], minimum: 1 }
+        status: { type: string, enum: [unsubmitted, submitted, pending_grading, graded] }
+        officialScore: { type: [number, 'null'], minimum: 0 }
+        maxPoints: { type: number, minimum: 0 }
+        officialPassed: { type: [boolean, 'null'] }
+        hasOpenResubmissionRequest: { type: boolean }
+        isLate: { type: boolean, description: "Submitted after the problem's current deadline (false for unsubmitted rows)." }
+        feedbackCount: { type: integer, minimum: 0 }
+    WorkspaceSubmissionPage:
+      type: object
+      required: [data, page]
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/WorkspaceSubmissionItem' } }
+        page: { $ref: '#/components/schemas/PageInfo' }
+    SubmissionManifestRef:
+      type: object
+      required: [submissionId, manifestObjectId, sha256, sizeBytes, snapshotId, problemId, enrollmentId]
+      properties:
+        submissionId: { $ref: '#/components/schemas/Uuid' }
+        manifestObjectId: { $ref: '#/components/schemas/OpaqueId' }
+        sha256: { $ref: '#/components/schemas/Sha256' }
+        sizeBytes: { type: integer, minimum: 0 }
+        snapshotId: { $ref: '#/components/schemas/Uuid' }
+        problemId: { $ref: '#/components/schemas/Uuid' }
+        enrollmentId: { $ref: '#/components/schemas/Uuid' }
+    GradingTestResultInput:
+      type: object
+      additionalProperties: false
+      required: [testRef, visibility, outcome, earnedPoints, maxPoints]
+      properties:
+        testRef: { type: string, minLength: 1, maxLength: 100 }
+        visibility: { type: string, enum: [public, hidden] }
+        outcome: { type: string, enum: [passed, failed, skipped, error] }
+        earnedPoints: { type: number, minimum: 0 }
+        maxPoints: { type: number, minimum: 0 }
+        durationMs: { type: [integer, 'null'], minimum: 0 }
+    GradingTestResult:
+      type: object
+      required: [testRef, visibility, outcome, earnedPoints, maxPoints, durationMs]
+      properties:
+        testRef: { type: string }
+        visibility: { type: string, enum: [public, hidden] }
+        outcome: { type: string, enum: [passed, failed, skipped, error] }
+        earnedPoints: { type: number, minimum: 0 }
+        maxPoints: { type: number, minimum: 0 }
+        durationMs: { type: [integer, 'null'], minimum: 0 }
     GradingRunCreate:
       type: object
       additionalProperties: false
-      required: [outcome, engineVersion, tests]
+      required: [outcome, score, passed, engineVersion]
       properties:
         outcome: { type: string, enum: [completed, failed] }
-        score: { type: number }
-        passed: { type: boolean }
-        engineVersion: { type: string, maxLength: 64 }
-        tests:
-          type: array
-          maxItems: 500
-          items:
-            type: object
-            required: [testRef, visibility, outcome, earnedPoints, maxPoints]
-            properties:
-              testRef: { type: string, maxLength: 200 }
-              visibility: { type: string, enum: [public, hidden] }
-              outcome: { type: string, enum: [passed, failed, skipped, error] }
-              earnedPoints: { type: number }
-              maxPoints: { type: number }
-              durationMs: { type: integer }
+        score: { type: [number, 'null'], minimum: 0 }
+        passed: { type: [boolean, 'null'] }
+        engineVersion: { type: string, minLength: 1, maxLength: 100 }
+        detailsObjectId: { type: [string, 'null'] }
+        recordAsOfficialGrade: { type: boolean }
+        tests: { type: array, maxItems: 500, items: { $ref: '#/components/schemas/GradingTestResultInput' } }
     GradingRun:
       type: object
-      required: [id, submissionId, source, outcome]
+      required: [id, submissionId, source, graderUserId, outcome, score, passed, engineVersion, detailsObjectId, gradedAt, tests]
       properties:
         id: { $ref: '#/components/schemas/Uuid' }
         submissionId: { $ref: '#/components/schemas/Uuid' }
         source: { type: string, enum: [teacher_local, trusted_server] }
+        graderUserId: { type: [string, 'null'], format: uuid }
         outcome: { type: string, enum: [completed, failed] }
-        score: { type: [number, 'null'] }
+        score: { type: [number, 'null'], minimum: 0 }
+        passed: { type: [boolean, 'null'] }
+        engineVersion: { type: string }
+        detailsObjectId: { type: [string, 'null'] }
+        gradedAt: { $ref: '#/components/schemas/Timestamp' }
+        tests: { type: array, items: { $ref: '#/components/schemas/GradingTestResult' } }
+    OfficialGrade:
+      type: object
+      required: [id, submissionId, gradingRunId, source, recordedBy, score, maxPoints, passed, reason, recordedAt]
+      properties:
+        id: { type: integer, minimum: 1 }
+        submissionId: { $ref: '#/components/schemas/Uuid' }
+        gradingRunId: { type: [string, 'null'], format: uuid }
+        source: { type: string, enum: [manual, verified_run] }
+        recordedBy: { $ref: '#/components/schemas/Uuid' }
+        score: { type: number, minimum: 0 }
+        maxPoints: { type: number, minimum: 0 }
+        passed: { type: boolean }
+        reason: { type: string }
+        recordedAt: { $ref: '#/components/schemas/Timestamp' }
+    WorkspaceSubmissionDetail:
+      type: object
+      required: [id, workspaceId, enrollmentId, studentId, studentDisplayName, problemId, snapshotId, gradingVersion, maxPoints, submittedAt, order, manifestObjectId, sha256, sizeBytes, dueAt, isLate, officialGrade, gradingRuns, grades, feedback, resubmissionRequests]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        workspaceId: { $ref: '#/components/schemas/Uuid' }
+        enrollmentId: { $ref: '#/components/schemas/Uuid' }
+        studentId: { $ref: '#/components/schemas/Uuid' }
+        studentDisplayName: { type: string }
+        problemId: { $ref: '#/components/schemas/Uuid' }
+        snapshotId: { $ref: '#/components/schemas/Uuid' }
+        gradingVersion: { type: integer, minimum: 1 }
+        maxPoints: { type: number, minimum: 0 }
+        submittedAt: { $ref: '#/components/schemas/Timestamp' }
+        order: { type: integer, minimum: 1 }
+        manifestObjectId: { $ref: '#/components/schemas/OpaqueId' }
+        sha256: { $ref: '#/components/schemas/Sha256' }
+        sizeBytes: { type: integer, minimum: 0 }
+        dueAt: { type: [string, 'null'], format: date-time, description: "The problem's current deadline." }
+        isLate: { type: boolean }
+        officialGrade:
+          anyOf:
+            - { $ref: '#/components/schemas/OfficialGradeSummary' }
+            - { type: 'null' }
+        gradingRuns: { type: array, items: { $ref: '#/components/schemas/GradingRun' } }
+        grades: { type: array, items: { $ref: '#/components/schemas/OfficialGrade' } }
+        feedback: { type: array, items: { $ref: '#/components/schemas/StudentFeedback' } }
+        resubmissionRequests: { type: array, items: { $ref: '#/components/schemas/ResubmissionRequest' } }
+    BatchGradingRunItem:
+      type: object
+      additionalProperties: false
+      required: [submissionId, requestId, outcome, score, passed, engineVersion]
+      properties:
+        submissionId: { $ref: '#/components/schemas/Uuid' }
+        requestId: { $ref: '#/components/schemas/Uuid' }
+        outcome: { type: string, enum: [completed, failed] }
+        score: { type: [number, 'null'], minimum: 0 }
+        passed: { type: [boolean, 'null'] }
+        engineVersion: { type: string, minLength: 1, maxLength: 100 }
+        detailsObjectId: { type: [string, 'null'] }
+        recordAsOfficialGrade: { type: boolean }
+        tests: { type: array, maxItems: 500, items: { $ref: '#/components/schemas/GradingTestResultInput' } }
+    BatchGradingRunCreate:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: { type: array, minItems: 1, maxItems: 25, items: { $ref: '#/components/schemas/BatchGradingRunItem' } }
+    BatchGradingRunItemResult:
+      type: object
+      required: [submissionId, ok]
+      properties:
+        submissionId: { $ref: '#/components/schemas/Uuid' }
+        ok: { type: boolean }
+        gradingRun:
+          anyOf:
+            - { $ref: '#/components/schemas/GradingRun' }
+            - { type: 'null' }
+        officialGrade:
+          anyOf:
+            - { $ref: '#/components/schemas/OfficialGrade' }
+            - { type: 'null' }
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+    BatchGradingRunResult:
+      type: object
+      required: [results]
+      properties:
+        results: { type: array, items: { $ref: '#/components/schemas/BatchGradingRunItemResult' } }
+    ManualGradeCreate:
+      type: object
+      additionalProperties: false
+      required: [score, passed, reason]
+      properties:
+        score: { type: number, minimum: 0 }
+        passed: { type: boolean }
+        reason: { type: string, minLength: 1, maxLength: 2000 }
+    GradebookProblemCell:
+      type: object
+      required: [problemId, snapshotId, learningState, attempts, countedAttempts, reportedActiveSeconds, officialScore, officialMaxPoints, officialPassed, currentMaxPoints, latestSubmissionId, isLate, feedbackCount]
+      properties:
+        problemId: { $ref: '#/components/schemas/Uuid' }
+        snapshotId: { $ref: '#/components/schemas/Uuid' }
+        learningState: { type: string, enum: [not_started, in_progress, locally_passed, completed] }
+        attempts: { type: integer, minimum: 0 }
+        countedAttempts: { type: integer, minimum: 0 }
+        reportedActiveSeconds: { type: integer, minimum: 0 }
+        officialScore: { type: [number, 'null'], minimum: 0 }
+        officialMaxPoints: { type: [number, 'null'], minimum: 0 }
+        officialPassed: { type: [boolean, 'null'] }
+        currentMaxPoints: { type: number, minimum: 0 }
+        latestSubmissionId: { type: [string, 'null'], format: uuid }
+        isLate: { type: boolean, description: The newest submission was submitted after the current deadline. }
+        feedbackCount: { type: integer, minimum: 0 }
+    GradebookStudentRow:
+      type: object
+      required: [enrollmentId, studentId, displayName, visibleProblems, completedOrGradedProblems, gradedProblems, officiallyPassedProblems, officialScoreTotal, gradedMaxPointsTotal, currentMaxPointsTotal, reportedActiveSeconds, countedAttempts, problems]
+      properties:
+        enrollmentId: { $ref: '#/components/schemas/Uuid' }
+        studentId: { $ref: '#/components/schemas/Uuid' }
+        displayName: { type: string }
+        visibleProblems: { type: integer, minimum: 0 }
+        completedOrGradedProblems: { type: integer, minimum: 0 }
+        gradedProblems: { type: integer, minimum: 0 }
+        officiallyPassedProblems: { type: integer, minimum: 0 }
+        officialScoreTotal: { type: number, minimum: 0 }
+        gradedMaxPointsTotal: { type: number, minimum: 0 }
+        currentMaxPointsTotal: { type: number, minimum: 0 }
+        reportedActiveSeconds: { type: integer, minimum: 0 }
+        countedAttempts: { type: integer, minimum: 0 }
+        problems: { type: array, items: { $ref: '#/components/schemas/GradebookProblemCell' } }
+    GradebookProblemStat:
+      type: object
+      required: [problemId, submittedStudents, gradedStudents, passedStudents, averageScore, averageActiveSeconds]
+      properties:
+        problemId: { $ref: '#/components/schemas/Uuid' }
+        submittedStudents: { type: integer, minimum: 0 }
+        gradedStudents: { type: integer, minimum: 0 }
+        passedStudents: { type: integer, minimum: 0 }
+        averageScore: { type: [number, 'null'], minimum: 0 }
+        averageActiveSeconds: { type: [number, 'null'], minimum: 0 }
+    WorkspaceGradebook:
+      type: object
+      required: [workspaceId, students, problemStats]
+      properties:
+        workspaceId: { $ref: '#/components/schemas/Uuid' }
+        students: { type: array, items: { $ref: '#/components/schemas/GradebookStudentRow' } }
+        problemStats: { type: array, items: { $ref: '#/components/schemas/GradebookProblemStat' } }
+    AnnouncementCreate:
+      type: object
+      additionalProperties: false
+      required: [title, body]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 150 }
+        body: { type: string, minLength: 1, maxLength: 20000 }
+    Announcement:
+      type: object
+      required: [id, publicationId, authorId, authorDisplayName, title, body, createdAt, withdrawnAt]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        publicationId: { $ref: '#/components/schemas/Uuid' }
+        authorId: { $ref: '#/components/schemas/Uuid' }
+        authorDisplayName: { type: string }
+        title: { type: string }
+        body: { type: string }
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
+        withdrawnAt: { type: [string, 'null'], format: date-time }
+    AnnouncementPage:
+      type: object
+      required: [data, page]
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/Announcement' } }
+        page: { $ref: '#/components/schemas/PageInfo' }
     UploadReservationCreate:
       type: object
       additionalProperties: false
@@ -2409,6 +3377,8 @@ components:
             workspaceId: { $ref: '#/components/schemas/Uuid' }
             enrollmentId: { $ref: '#/components/schemas/Uuid' }
             problemId: { $ref: '#/components/schemas/Uuid' }
+            submissionId: { $ref: '#/components/schemas/Uuid' }
+            gradingRunId: { $ref: '#/components/schemas/Uuid' }
             organizationId: { $ref: '#/components/schemas/Uuid' }
     UploadReservation:
       type: object

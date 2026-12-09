@@ -1,7 +1,7 @@
 # ClassTime Supabase 마이그레이션 현황과 재검증
 
-> **조사일 2026-12-08** (DB 시각 2026-12-07 16:19 UTC) · 프로젝트 `ubwtikzzocuusknonxwp`
-> **마지막 확인 마이그레이션 `20261209100300`** — `classtime_publication_detail_student_limit_cast` (총 45개)
+> **조사일 2026-12-09** (DB 시각 2026-12-07 16:19 UTC) · 프로젝트 `ubwtikzzocuusknonxwp`
+> **마지막 확인 마이그레이션 `20261209140000`** — `classtime_phase6e_submission_sort_badges` (총 50개, 2026-12-09 MCP 조회·지문 재검증)
 > 기록된 지문: [supabase-snapshot.json](supabase-snapshot.json) · 지문 조회 SQL: [sql/schema-fingerprint.sql](sql/schema-fingerprint.sql)
 
 ## 1. 현재 상황
@@ -150,3 +150,17 @@ M-02(`profiles` 열 UPDATE)는 **유지**로 결정해 마이그레이션이 없
 1. 위 4개를 버전 순서대로 적용(`supabase db push` 또는 리뷰된 `apply_migration`). 기존 34개·복원 baseline은 건드리지 않는다.
 2. 대시보드 API 설정의 노출 스키마에 `api`를 추가한다(없으면 `GET /v1/me/sessions`가 503).
 3. 3.2의 `remote` 재검증으로 지문을 갱신하고, manifest 항목을 `pending_migrations`에서 `remote_migrations`로 옮기며, 이 절을 2장 표로 옮긴다.
+
+## 6. Phase 6 마이그레이션 (2026-12-09 원격 dev 적용, 총 50개)
+
+Phase 6A가 작성하고 Phase 6E가 검토해 `ubwtikzzocuusknonxwp`에 적용했다. 세 파일 모두 **함수만** 추가하며 표·열·RLS 정책은 바꾸지 않는다. 새 `api.*` 함수는 `service_role`만 실행할 수 있고(`authenticated` 실행 권한 없음 확인), 모두 `search_path = ''`다. 적용 방식: 각 파일과 `supabase_migrations.schema_migrations` 기록을 한 트랜잭션으로 묶어 `supabase db query --remote --yes -f`로 실행(사용자가 직접 실행). 기록은 [REMOTE_DEPLOYMENT_PHASE_6E.md](REMOTE_DEPLOYMENT_PHASE_6E.md).
+
+| 순서 | 버전 | 이름 | 설계 ID | 내용 |
+|---|---|---|---|---|
+| 46 | 20261209120000 | classtime_storage_phase6_scope_rpcs | M-06A | 학생 초안·버전·제출·채점 객체 스코프 판정(`private.can_student_access_object_key`, `private.can_access_storage_scope`)과 저장소 RPC의 `(enrollment_id, problem_id)` 격리 |
+| 47 | 20261209120100 | classtime_learning_submission_rpcs | M-06B | 학생 진도·초안 낙관적 갱신, 코드 이력, 정답 확인 기록(시도 한도), 제출·내 제출 조회 `api.*` 8개 |
+| 48 | 20261209120200 | classtime_grading_gradebook_rpcs | M-06C | 교사 제출 목록·상세·매니페스트, 채점 실행·수동 성적·피드백·재제출 요청, 성적표, 수업 공지 `api.*` 12개 |
+| 49 | 20261209130000 | classtime_phase6e_grading_fixes | M-06E | 원격 E2E에서 찾은 오류 수정: `api.record_manual_grade` 감사 메타데이터를 허용 키(`reason_code`)로 바꿈(모든 수동 성적이 500), `api.get_workspace_gradebook` 문제 통계의 중첩 집계(42803) 제거 |
+| 50 | 20261209140000 | classtime_phase6e_submission_sort_badges | M-06F | 교사 제출 목록 정렬 복구(`student`·`problem`·`score_desc`·`score_asc`, 필터된 전체 목록을 정렬하고 정렬 키 커서로 페이지 연결), 목록 `is_late`·`feedback_count`, 상세 `dueAt`·`isLate`, 성적표 셀 `isLate`·`feedbackCount`(미채점 셀은 최신 제출 ID). 함수만 바꾸며 표·RLS는 그대로 |
+
+적용 후 `remote` 재검증으로 [supabase-snapshot.json](supabase-snapshot.json) 지문을 교체했다(이전 지문은 Phase 5A의 표 추가 전 해시가 남아 있었다). 회귀 SQL: `supabase/tests/phase6_learning_grading_regression.sql`, `supabase/tests/learning_phase6_security_regression.sql`.

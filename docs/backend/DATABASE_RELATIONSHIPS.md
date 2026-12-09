@@ -1,6 +1,6 @@
 # ClassTime Supabase 테이블 관계
 
-> **조사일 2026-12-08** · **마지막 확인 마이그레이션 `20261209100300`** (총 45개) · FK 151개
+> **조사일 2026-12-09** · **마지막 확인 마이그레이션 `20261209140000`** (총 50개) · FK 151개
 > 읽기 전용 카탈로그 조사(`pg_constraint`). 바뀌었을 수 있으니 쓰기 전에 [DATABASE_MIGRATIONS.md](DATABASE_MIGRATIONS.md)의 재검증 절차를 따른다.
 
 열 정의는 [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md). 이 문서는 "무엇이 무엇을 가리키는가"와 그 규칙만 다룬다.

@@ -7,9 +7,13 @@ import { requestContext } from './middleware/request-id.ts';
 import { billingTrialRoutes } from './routes/billing-trial.ts';
 import { catalogRoutes } from './routes/catalog.ts';
 import { enrollmentRoutes } from './routes/enrollments.ts';
+import { announcementRoutes } from './routes/announcements.ts';
+import { gradingRoutes } from './routes/grading.ts';
 import { meRoutes } from './routes/me.ts';
+import { progressRoutes } from './routes/progress.ts';
 import { publicationRoutes } from './routes/publications.ts';
 import { storageRoutes } from './routes/storage.ts';
+import { submissionRoutes } from './routes/submissions.ts';
 import { systemRoutes } from './routes/system.ts';
 import { workspaceRoutes } from './routes/workspaces.ts';
 import type { AppEnv } from './context.ts';
@@ -37,6 +41,10 @@ export function createApp(overrides: Partial<AppDeps> = {}): Hono<AppEnv> {
   app.route('/', storageRoutes); // Phase 4A
   app.route('/', publicationRoutes); // Phase 5A
   app.route('/', enrollmentRoutes); // Phase 5A
+  app.route('/', progressRoutes); // Phase 6A
+  app.route('/', submissionRoutes); // Phase 6A
+  app.route('/', gradingRoutes); // Phase 6A
+  app.route('/', announcementRoutes); // Phase 6A
 
   app.notFound(onNotFound);
   app.onError(onError);

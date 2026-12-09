@@ -31,6 +31,8 @@ import { createCloudWorkspaceClient, describeSyncState } from './shared/cloud-wo
 import { renderCloudWorkspaceManager, openCloudImportDialog, openSyncConflictDialog } from './shared/cloud-workspace-ui.mjs';
 import { createCloudPublishClient, describePublishStatus } from './shared/cloud-publish-client.mjs';
 import { createPublishStatusBadge, openCloudPublishDialog } from './shared/cloud-publish-ui.mjs';
+import { createCloudGradingClient } from './shared/cloud-grading-client.mjs';
+import { openCloudGradingDialog } from './shared/cloud-grading-ui.mjs';
 
 // This view owns the new local workspace format; legacy course editing stays independent.
 let state = null, timer = null, queue = Promise.resolve(), generation = 0, historyToken = 0;
@@ -43,6 +45,8 @@ let cloudClient = null;
 const getCloudClient = () => (cloudClient ||= createCloudWorkspaceClient());
 let publishClient = null;
 const getPublishClient = () => (publishClient ||= createCloudPublishClient());
+let gradingClient = null;
+const getGradingClient = () => (gradingClient ||= createCloudGradingClient());
 let cloudMeta = null, publishMeta = null, syncState = 'saved', pendingSyncCount = 0, syncError = '', conflictInfo = null;
 let connectivity = 'unknown', authExpired = false;
 let startScreenView = 'home', disposeCloudManager = () => {}, ideRef = null;
@@ -1644,7 +1648,17 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       };
       refreshPublishBadge();
       const onlinePublishBtn = action('온라인 게시', () => openOnlinePublish('publish'), 'button subtle', 'cloud');
-      actions.append(preview, publishBadgeSlot, onlinePublishBtn, action('학생용 수업 파일 만들기', publish, 'button primary', 'export'));
+      // Phase 6C: online submissions and official regrading for the linked cloud workspace.
+      const openOnlineGrading = async () => {
+        if (!cloudMeta?.workspaceId) {
+          toast('온라인 제출은 클라우드 워크스페이스에서 사용할 수 있습니다. 먼저 클라우드에 업로드하세요.', 'info');
+          return;
+        }
+        await flushWorkspace();
+        await openCloudGradingDialog({ client: getGradingClient(), cloudWorkspaceId: cloudMeta.workspaceId, workspace: w });
+      };
+      const onlineGradingBtn = action('온라인 제출', openOnlineGrading, 'button subtle', 'chart');
+      actions.append(preview, publishBadgeSlot, onlinePublishBtn, onlineGradingBtn, action('학생용 수업 파일 만들기', publish, 'button primary', 'export'));
       // Readiness is a status chip beside the publish button it gates, not a separate strip.
       readinessChip = el('div', 'teacher-readiness-chip');
       readinessChip.append(el('span', 'teacher-readiness-dot'), readinessSummary);
