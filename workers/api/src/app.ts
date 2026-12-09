@@ -16,6 +16,9 @@ import { storageRoutes } from './routes/storage.ts';
 import { submissionRoutes } from './routes/submissions.ts';
 import { systemRoutes } from './routes/system.ts';
 import { workspaceRoutes } from './routes/workspaces.ts';
+import { serviceStatusRoutes } from './routes/service-status.ts';
+import { supportRoutes } from './routes/support.ts';
+import { adminRoutes } from './routes/admin.ts';
 import type { AppEnv } from './context.ts';
 
 /**
@@ -45,6 +48,9 @@ export function createApp(overrides: Partial<AppDeps> = {}): Hono<AppEnv> {
   app.route('/', submissionRoutes); // Phase 6A
   app.route('/', gradingRoutes); // Phase 6A
   app.route('/', announcementRoutes); // Phase 6A
+  app.route('/', serviceStatusRoutes); // Phase 8C
+  app.route('/', supportRoutes); // Phase 8C
+  app.route('/', adminRoutes); // Phase 8C
 
   app.notFound(onNotFound);
   app.onError(onError);
