@@ -149,7 +149,7 @@ npm.cmd run agent:skills
 - 로컬 Supabase 스택(Docker)이 이 PC에 없습니다. SQL 회귀는 CI(`cloud-database-replay.yml`, CLI v2.79.0)에서만 돕니다. 로컬 개발용 CLI는 v3.5.0이라 두 버전을 함께 관리합니다.
 - 서버 전용 쓰기 설계인데 Worker에 Supabase secret 키 바인딩이 없습니다(`classtime-backend`).
 - 관찰 사항(확인 필요): `profiles_update_own` 정책은 있으나 `authenticated`에 UPDATE 권한이 없음, 뷰 `billing_refund_review_queue`에 `service_role` TRUNCATE 권한, 성능 진단 `unindexed_foreign_keys` 18건. Supabase Auth 설정은 MCP로 읽을 수 없어 미확인.
-- Worker 로그 `redact_query_string: false`, `workers.dev` 공개 켜짐: 실제 API를 배포하기 전에 검토가 필요합니다(`classtime-security`).
+- Worker 로그 `redact_query_string: false`, `workers.dev` 공개 켜짐: 실제 API를 배포하기 전에 검토가 필요합니다(`classtime-security`). 맞춤 도메인 `api-dev.class-time.app`도 같은 Worker를 공개 노출합니다(2026-12-09).
 - 운영 환경이 없습니다. dev/prod 분리 방식은 첫 운영 배포 전에 정해야 합니다(`classtime-deployment`).
 - 미성년자 개인정보 정책(가입 연령, 보호자 동의, 보존 기간)이 문서화되지 않았습니다.
 - 결제 대행사, Supabase Auth 메일 발송 경로(Supabase 기본 / Resend)가 정해지지 않았습니다.

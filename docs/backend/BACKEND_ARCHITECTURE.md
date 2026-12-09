@@ -32,7 +32,7 @@ DB 구조 자체는 기존 문서가 기준이다: [DATABASE_SCHEMA.md](DATABASE
 | Supabase 스키마: 표 78·뷰 17·정책 9·함수 85(public 6 + private 79) | [DB만] | MCP 읽기(이 문서 작성일). 원격 마이그레이션 34개 = 저장소 34개 + 저장소 전용 Auth baseline 1개 |
 | 클라이언트 접근: 카탈로그 6표 읽기, 자기 `profiles`·`user_roles` 읽기, 자기 `profiles` 3개 열 수정 | [DB만] | `pg_class.relacl`·열 ACL 조회 |
 | 서비스 플래그 5개(`maintenance_mode`, `ai_support`, `email_dispatch`, `payment_checkout`, `automatic_storage_cleanup`) 모두 꺼짐 | [DB만] | `public.service_feature_flags` |
-| Worker `classtime-api-dev` | [인프라만] | 대시보드 Hello World, 바인딩 `CLASSTIME_STORAGE`·`RESEND_API_KEY`·`SUPABASE_URL`·`SUPABASE_PUBLISHABLE_KEY`, `workers.dev` 켜짐, 로그 `redact_query_string: false` |
+| Worker `classtime-api-dev` | [구현] | Phase 1+3 배포, 바인딩 `CLASSTIME_STORAGE`·`RESEND_API_KEY`·`SUPABASE_URL`·`SUPABASE_PUBLISHABLE_KEY`·`SUPABASE_SECRET_KEY`, `workers.dev` 유지, 맞춤 도메인 `api-dev.class-time.app`(2026-12-09), 로그 `redact_query_string: false` |
 | R2 `classtime-dev` | [인프라만] | 객체 0, CORS 없음, 수명 주기 = 기본 "미완료 멀티파트 7일 후 중단" 1개 |
 | Resend | [인프라만] | 도메인 0, 웹훅 0 |
 | Worker 소스, API, 앱 로그인, 온라인 게시·동기화, 메일, 결제 연동 | [미구현] | 조사 시점(2026-12-08) 저장소에 `workers/`·`packages/`·`wrangler.*` 없음. 이후 Phase 1이 `workers/api`(경로 4개, 배포 전)를 추가 |
@@ -54,7 +54,7 @@ DB 구조 자체는 기존 문서가 기준이다: [DATABASE_SCHEMA.md](DATABASE
  │ Worker classtime-api(-dev)  (TypeScript + Hono + Zod) │
  │   인증(JWKS 검증) → 권한 → 서비스 → 저장소 계층        │
  │   바인딩: R2 CLASSTIME_STORAGE, Rate Limit, Cron        │
- │ Web(계정 페이지, 정적)  classtime-web(-dev) [계획]       │
+ │ Web(계정 페이지, 정적)  classtime-account-dev [dev 배포]  │
  └───────│─────────────────│──────────────│──────────────┘
          │ PostgREST/RPC   │ R2 binding   │ HTTPS
  ┌───────▼────────┐  ┌─────▼─────┐  ┌─────▼─────┐   ┌────────────┐

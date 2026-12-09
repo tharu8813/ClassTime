@@ -7,6 +7,12 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-12-07",
 
+  // Dev custom domain (docs/backend/API_CONTRACT.md 1.1). Attached 2026-12-09 with the Workers Domains API;
+  // the workers.dev URL stays enabled. `wrangler deploy` would attach the same domain, not replace it.
+  "routes": [
+    { "pattern": "api-dev.class-time.app", "custom_domain": true }
+  ],
+
   // `packages/api-contract` has no node_modules of its own; its `zod` import resolves to this project's copy.
   "alias": {
     "zod": "./node_modules/zod"

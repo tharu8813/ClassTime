@@ -3,11 +3,13 @@
 | 항목 | 값 |
 |---|---|
 | 이름 | `classtime-api-dev` |
-| URL | `https://classtime-api-dev.classtime.workers.dev` |
+| URL | `https://api-dev.class-time.app` (맞춤 도메인, 2026-12-09) |
+| 별칭 URL | `https://classtime-api-dev.classtime.workers.dev` (유지) |
 | compatibility_date | `2026-12-07`, flags 없음 |
 | 핸들러 | `fetch` |
 | 코드 | `workers/api/` (Phase 1 + Phase 3 배포 완료, Version `8692987a-7592-4725-8f67-38085f9517df`) |
 | `workers.dev` | 켜짐 |
+| 맞춤 도메인 | `api-dev.class-time.app` → `classtime-api-dev` (Zone `class-time.app`, Workers Domains API, TLS `*.class-time.app`, 2026-12-09) |
 | Observability | 로그 켜짐·보관, `redact_query_string: false` |
 
 ## 바인딩 (이름과 종류만. 값은 기록하지 않는다)

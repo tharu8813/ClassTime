@@ -69,6 +69,12 @@
 | 웹 계정 페이지 자체 로그인 | 사용(supabase-js 기본 PKCE) | 브라우저 클라이언트 |
 | 데스크톱 소셜·SSO | 사용 | RFC 8252 |
 
+### 3.8 오리진·CORS·허용 목록
+- 웹 계정 페이지는 dev에서 `https://classtime-account-dev.pages.dev`와 `https://account-dev.class-time.app` 두 주소를 쓴다. 메일 링크의 `redirect_to`는 두 주소의 `/auth/confirm/`을 모두 허용해야 기존 메일이 깨지지 않는다.
+- 계정 페이지는 Supabase Auth만 호출한다. CSP `connect-src`는 `'self'` + `https://*.supabase.co`다. Worker API를 브라우저에서 부르지 않으므로 Worker에 CORS 허용 목록을 두지 않는다.
+- 데스크톱 앱은 Electron Main에서 Worker를 호출해 Origin이 없다. Worker는 `Access-Control-Allow-Origin`을 내보내지 않으며, 브라우저 호출자가 생기면 정확한 Origin 목록을 명시하고 `*`를 쓰지 않는다(회귀 테스트 `workers/api/test/unit/cors.test.ts`).
+- Supabase Auth 자체의 CORS는 요청 Origin을 돌려주고 preflight에는 `*`를 쓴다(프로젝트 CORS 설정이 아니라 Auth 기능). 인증은 `apikey`(공개 키)로 하고 쿠키를 쓰지 않는다.
+
 ## 4. 토큰 보관
 
 | 비교 | Main 메모리 + `safeStorage` 파일 (채택) | OS 자격 증명 관리자(keytar) | 렌더러 localStorage |

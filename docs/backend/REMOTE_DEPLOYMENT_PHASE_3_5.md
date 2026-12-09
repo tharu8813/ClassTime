@@ -42,3 +42,25 @@
 
 - **실제 메일 수신함 전달**: Resend 발송 도메인 미등록(0개) 및 Supabase 기본 메일 제한(시간당 2건)으로 실제 외부 메일함 수신은 미검증(OTP 검증은 `generate_link` + `/auth/v1/verify`로 대체 검증).
 - **설치본 기본 엔드포인트**: `electron/cloud/config.cjs`의 `DEFAULT_ENDPOINTS`는 운영 환경 확정(Phase 10) 전까지 빈 값 유지(개발 빌드 환경변수로 dev 원격 연결).
+
+## 5. 후속 변경: 개발 Worker 맞춤 도메인 (2026-12-09)
+
+- `classtime-api-dev`에 `https://api-dev.class-time.app`을 연결했습니다(Cloudflare Workers Domains API `PUT /accounts/{account_id}/workers/domains`, zone `class-time.app`).
+- 기존 `https://classtime-api-dev.classtime.workers.dev`는 유지합니다. Worker 코드·바인딩·secret은 변경하지 않았습니다.
+- TLS: Let's Encrypt `*.class-time.app`(TLS 1.3), chain 검증 통과.
+- 검증: `GET /v1/health`가 두 주소 모두 `200`, 바인딩 7개 `true`로 동일. DNS는 `api-dev.class-time.app` → Cloudflare 프록시 IP.
+- 저장소 설정: `workers/api/wrangler.jsonc`의 `routes`에 `{ "pattern": "api-dev.class-time.app", "custom_domain": true }` 추가.
+
+## 6. 후속 변경: 계정 페이지 맞춤 도메인과 인증·CORS 호환성 (2026-12-09)
+
+- Cloudflare Pages `classtime-account-dev`의 도메인은 `https://classtime-account-dev.pages.dev`와 `https://account-dev.class-time.app`이며, `/`·`/signup/`·`/auth/confirm/`·`/recover/`·`/delete/`·`/assets/config.js`가 두 주소 모두 `200`이다. DNS는 두 주소 모두 Cloudflare 프록시 IP를 가리킨다.
+- 계정 페이지의 실제 호출 대상은 **Supabase Auth뿐**이다(`web/account/assets/js/auth-client.mjs`). Worker API 호출은 없다(계정 삭제 API는 Phase 9). 따라서 Worker CORS 허용 목록을 열지 않았고, Worker 코드·배포도 바꾸지 않았다.
+- Supabase Auth CORS: `POST /auth/v1/signup`·`/auth/v1/verify`가 두 Origin 모두에서 응답하며 `Access-Control-Allow-Origin`은 요청 Origin을 돌려준다. preflight는 Supabase Auth 기본값으로 `Access-Control-Allow-Origin: *`다(우리 Worker 설정이 아니다). 허용 헤더는 `apikey, content-type, x-client-info`.
+- Worker: `OPTIONS /v1/me`에 CORS 헤더가 없고 Origin을 되돌려 주지 않는다. 데스크톱은 Electron Main에서 호출하므로 CORS가 필요 없다. 회귀 방지는 `workers/api/test/unit/cors.test.ts`가 한다.
+- CSP: 계정 페이지의 `connect-src`는 `'self'`와 `https://*.supabase.co`만이라 두 도메인 모두 Auth를 호출할 수 있다. Worker 주소는 넣지 않았다.
+- 맞춤 도메인 응답 HTML에는 Cloudflare Web Analytics beacon(`https://static.cloudflareinsights.com/...`)이 자동 삽입된다(`pages.dev`에는 없음). CSP `script-src`에 그 출처가 없어 실행되지 않는다. 계정 페이지는 `noindex`이고 메일 토큰이 URL을 거치므로 분석을 켜지 않는다. 끄려면 zone 설정 변경이 필요하다(원격 변경, 사용자 승인).
+- 호스팅 헤더: 저장소에 `web/account/_headers`를 추가했다. 다음 Pages 배포부터 CSP(response header, `frame-ancestors 'none'`), `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Permissions-Policy` 최소화, `/auth/confirm*` `Cache-Control: no-store`가 적용된다. 현재 배포 응답에는 아직 없다.
+- 남은 작업(모두 사용자 승인 필요):
+  1. Pages 재배포로 `_headers` 적용.
+  2. 배포 스테이징의 `assets/config.js` `siteUrl`이 아직 `https://classtime-account-dev.pages.dev`다. 메일 링크가 기존 주소로 가도 동작하지만, Supabase Auth Site URL·Redirect URLs에 `https://account-dev.class-time.app/auth/confirm/`을 먼저 추가한 뒤 `siteUrl`을 맞춤 도메인으로 바꾼다(두 주소 모두 허용해 기존 링크 호환 유지).
+  3. Supabase Auth의 Site URL·Redirect URLs 실제 값은 대시보드 접근 권한이 없어 **미확인**이다. `redirect_to`를 임의 주소로 보낸 요청이 `200`을 돌려주는 것은 Supabase가 허용 목록 밖 값을 조용히 Site URL로 바꾸는 동작이라, 허용 목록 존재 여부를 이 방법으로 판별할 수 없다.

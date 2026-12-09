@@ -45,6 +45,7 @@
 | Worker | `classtime-api-dev` (생성 2026-12-07, compatibility_date 2026-12-07, `fetch` 핸들러만) |
 | 코드 | 대시보드 기본 템플릿. 모든 요청에 `Hello World!` 응답 |
 | `workers.dev` | 켜짐 (공개 주소로 접근 가능) |
+| 맞춤 도메인 | `api-dev.class-time.app` → `classtime-api-dev` (Zone `class-time.app`, 2026-12-09) |
 | 바인딩 | `CLASSTIME_STORAGE` (R2 → `classtime-dev`), `RESEND_API_KEY` (secret_text), `SUPABASE_URL` (plain_text), `SUPABASE_PUBLISHABLE_KEY` (plain_text) |
 | Observability | 로그 켜짐·보관, `redact_query_string: false` |
 | R2 | `classtime-dev` 하나, 객체 0개 |

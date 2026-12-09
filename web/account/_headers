@@ -1,0 +1,15 @@
+# Cloudflare Pages headers for web/account (README 3장, scripts/serve.mjs SECURITY_HEADERS).
+# The CSP meta tag stays for page-level defense; this header adds frame-ancestors and covers non-HTML responses.
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' https://cdn.jsdelivr.net; font-src https://cdn.jsdelivr.net; img-src 'self'; connect-src 'self' https://*.supabase.co; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+  Referrer-Policy: no-referrer
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+
+# Mail links carry token_hash in the URL. Never let a browser or shared cache keep this page.
+/auth/confirm
+  Cache-Control: no-store
+
+/auth/confirm/*
+  Cache-Control: no-store

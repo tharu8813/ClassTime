@@ -1,7 +1,8 @@
 # ClassTime 웹 계정 페이지 (`web/account`)
 
-> 상태: **Phase 2B 구현 — 로컬 미리보기·Mock 검증까지** (2026-12-08, 이슈 #98)
-> 웹 도메인·호스팅과 Resend 발송 도메인이 정해지지 않아 **배포하지 않았고 실제 메일도 보내지 않았다.**
+> 상태: **Phase 2B 구현 — dev 배포 완료** (2026-12-08, 이슈 #98 · 2026-12-09 맞춤 도메인 연결)
+> 개발용 Cloudflare Pages `classtime-account-dev`: `https://classtime-account-dev.pages.dev`와 `https://account-dev.class-time.app`(둘 다 유지).
+> Resend 발송 도메인이 없어 **실제 메일 수신은 미검증**이다.
 > 설계 기준: [AUTH_ARCHITECTURE.md](../../docs/backend/AUTH_ARCHITECTURE.md) 3장, [EMAIL_ARCHITECTURE.md](../../docs/backend/EMAIL_ARCHITECTURE.md) 1·2장.
 
 ClassTime 계정의 가입, 메일 링크(가입 확인·비밀번호 재설정·이메일 변경) 처리, 계정 삭제 요청을 맡는 **정적 웹 페이지**다.
@@ -9,7 +10,7 @@ ClassTime 계정의 가입, 메일 링크(가입 확인·비밀번호 재설정�
 
 ## 1. 경로
 
-이 폴더가 웹 계정 사이트의 루트다(배포 위치는 미정).
+이 폴더가 웹 계정 사이트의 루트이며 Cloudflare Pages `classtime-account-dev`로 배포한다.
 
 | 경로 | 화면 | 비고 |
 |---|---|---|
@@ -62,7 +63,9 @@ CI: `.github/workflows/web-account.yml`(`web/account/**` 변경 시 위 두 명�
 - **로그·저장 금지**: 브라우저 코드에 `console` 출력, `localStorage`·`sessionStorage`·`indexedDB`·`document.cookie`가 없다(검사기가 강제). 이메일·비밀번호를 URL에 넣지 않는다(화면 전환은 같은 페이지 안에서). 화면에는 이메일을 가려서 보여 준다.
 - **외부 자원**: jsDelivr의 고정 버전 + SRI(`sha384`) + `crossorigin="anonymous"` + `referrerpolicy="no-referrer"`만 쓴다. supabase-js UMD `2.120.0`은 실제 모드에서만 동적으로 불러온다(Mock은 외부 요청 없음). Pretendard 글꼴 CSS는 jsDelivr가 즉석 압축하지 않은 원본 파일을 쓴다(SRI 유지).
 - **CSP**: 모든 페이지 `<meta http-equiv="Content-Security-Policy">` — `script-src 'self' https://cdn.jsdelivr.net`, `connect-src 'self' https://*.supabase.co`, `object-src 'none'`, `base-uri 'none'`, `form-action 'self'`. 인라인 스크립트·이벤트 처리기·`style` 속성 없음. `<meta name="referrer" content="no-referrer">`로 토큰이 외부로 새지 않게 한다.
-- **호스팅 헤더(배포 때 설정)**: `scripts/serve.mjs`의 `SECURITY_HEADERS`와 같게 — CSP(+`frame-ancestors 'none'`), `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Cache-Control: no-store`(최소 `/auth/confirm/`).
+- **호스팅 헤더**: `_headers` 파일을 Cloudflare Pages가 응답에 적용한다 — CSP(response header, `frame-ancestors 'none'` 추가), `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Permissions-Policy: camera=(), microphone=(), geolocation=()`, `/auth/confirm`·`/auth/confirm/*` `Cache-Control: no-store`. 값은 `scripts/serve.mjs`의 `SECURITY_HEADERS`와 같고 `check`가 대조한다. 저장소 파일은 **다음 Pages 배포부터** 적용된다.
+- **호출 대상과 CORS**: 계정 페이지는 Supabase Auth(`https://*.supabase.co`)만 호출하고 Worker API는 부르지 않는다(계정 삭제 API는 Phase 9). 그래서 Worker의 CORS 허용 목록에 이 Origin을 추가하지 않았고, Worker는 어떤 Origin에도 `Access-Control-Allow-Origin`을 내보내지 않는다(데스크톱은 Main 프로세스에서 호출). 브라우저 호출자가 생기면 그때 Origin 허용 목록을 명시하며 `*`는 쓰지 않는다.
+- **Cloudflare 자동 삽입**: 맞춤 도메인(`account-dev.class-time.app`) 응답에는 Cloudflare Web Analytics beacon 스크립트가 자동으로 붙는다(`pages.dev`에는 없음). CSP `script-src`에 그 출처가 없어 실행되지 않으며, `noindex`·메일 토큰 URL 페이지이므로 켜지 않는다.
 
 ### supabase-js 버전 올리기
 ```bash
@@ -80,14 +83,15 @@ v=2.x.y; curl -sf "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@$v/dist/um
 
 | 항목 | 현재 처리 | 필요한 것 |
 |---|---|---|
-| 웹 계정 페이지 도메인·호스팅 | 로컬 미리보기만 | 사용자 결정 후 배포 PR(헤더 포함) |
+| 웹 계정 페이지 도메인·호스팅 | dev 배포 완료: `classtime-account-dev.pages.dev` + `account-dev.class-time.app` | 다음 Pages 배포에서 `_headers` 적용(승인 필요) |
+| 배포 때 주입하는 `siteUrl` | dev 배포본은 아직 `https://classtime-account-dev.pages.dev` — 메일 링크가 기존 주소로 간다 | Auth 허용 목록에 `account-dev.class-time.app`을 추가한 뒤 `siteUrl`을 맞춤 도메인으로 (두 주소 모두 허용해 호환 유지) |
 | 이용약관·개인정보 처리방침 문구 | 자리표시자. `policyReady: false`면 **실제 모드에서 가입 버튼 잠김** | 문구 확정 → 화면 반영 → `policyReady: true` |
 | 만 14세 미만 가입·법정대리인 동의 | "정책 결정 대기" 안내만, 체크 항목 없음 | 법률 검토·정책 결정([AUTH_ARCHITECTURE.md](../../docs/backend/AUTH_ARCHITECTURE.md) §10-4) |
-| 계정 삭제 요청 API | 실제 모드 비활성(양식 잠김, 문의 안내) | Phase 9 `POST /v1/me/deletion-request` 구현 후 연결 |
-| Supabase Auth 설정(대시보드, **승인 필요**) | 미확인·미변경 | 아래 요청서 |
+| 계정 삭제 요청 API | 실제 모드 비활성(양식 잠김, 문의 안내) | Phase 9 `POST /v1/me/deletion-request` 구현 후 연결 + 그때 Worker CORS 허용 목록 검토 |
+| Supabase Auth 설정(대시보드, **승인 필요**) | dev는 `pages.dev` 기준 적용([REMOTE_DEPLOYMENT_PHASE_3_5.md](../../docs/backend/REMOTE_DEPLOYMENT_PHASE_3_5.md)) · `account-dev.class-time.app` 허용 여부는 **미확인** | 아래 요청서 |
 
 ### Supabase Auth 설정 요청서 (적용은 사용자 승인 후)
-1. **Site URL**을 웹 계정 페이지 루트로, **Redirect URLs**에 `<루트>/auth/confirm/`(개발: `http://127.0.0.1:4178/auth/confirm/`)를 추가.
+1. **Site URL**을 웹 계정 페이지 루트로, **Redirect URLs**에 두 주소의 `<루트>/auth/confirm/`(`https://account-dev.class-time.app/auth/confirm/`, `https://classtime-account-dev.pages.dev/auth/confirm/`, 개발 `http://127.0.0.1:4178/auth/confirm/`)를 추가.
 2. 메일 템플릿 링크를 `token_hash` 형식으로 변경:
    - 가입 확인: `{{ .SiteURL }}/auth/confirm/?token_hash={{ .TokenHash }}&type=signup`
    - 비밀번호 재설정: `{{ .SiteURL }}/auth/confirm/?token_hash={{ .TokenHash }}&type=recovery`

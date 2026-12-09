@@ -5,7 +5,7 @@ metadata:
   owner: classtime
   surveyed: "2026-12-08"
   supabase-migration: "20261208120300"
-  status: "Phase 1+3 Worker deployed to classtime-api-dev.classtime.workers.dev with SUPABASE_SECRET_KEY and E2E verified"
+  status: "Phase 1+3 Worker deployed to classtime-api-dev (api-dev.class-time.app + workers.dev) with SUPABASE_SECRET_KEY and E2E verified"
 ---
 
 # ClassTime 백엔드 (Cloudflare Workers)
@@ -25,6 +25,7 @@ metadata:
 - **[인프라만] 원격.** `classtime-api-dev`는 아직 대시보드 기본 템플릿(`Hello World!`)이다. 배포·secret 등록은 사용자 승인 후 `classtime-deployment` 절차로 한다.
 - **[구현] 도구:** `wrangler@4.171.1` 개발 의존성(로그인 전). STEP 7에 임시 Worker로 `wrangler dev` 로컬 실행과 `CLASSTIME_STORAGE` 로컬 R2 put/get을 확인했다(workerd 1.20261203.1). 인증·허용 명령: [../classtime-deployment/references/backend-cli.md](../classtime-deployment/references/backend-cli.md)
 - 원격 바인딩 4개(2026-12-08 MCP로 재확인, 변화 없음): [references/worker-state.md](references/worker-state.md). API 규칙만 정해 둠: [references/api-conventions.md](references/api-conventions.md)
+- **[구현] 맞춤 도메인(2026-12-09):** `https://api-dev.class-time.app`을 Workers Domains API로 `classtime-api-dev`에 연결했다. Zone은 `class-time.app`, TLS는 `*.class-time.app`, 기존 `workers.dev` 주소는 유지한다. 저장소 설정은 `wrangler.jsonc`의 `routes`(`custom_domain: true`)다.
 - **[DB만] Worker가 할 일을 기다리는 DB.** Supabase 업무 표(워크스페이스·게시·수강·제출·결제·저장소·지원)는 클라이언트 정책이 없고 `service_role`만 쓸 수 있다. 표 주석마다 "trusted backend must …"로 Worker의 책임(권한 확인, 입장 코드 생성·속도 제한, 결제 검증, 예약 게시 시작)을 적어 두었다. `docs/backend/DATABASE_SECURITY.md`
 - **간극:** 원격 바인딩은 `SUPABASE_PUBLISHABLE_KEY`(공개 키)뿐이다. 코드는 `SUPABASE_SECRET_KEY`를 `db/privileged.ts`에서만 읽도록 준비되어 있지만 secret은 등록하지 않았다(사용자 승인 필요). 없으면 서버 권한 경로는 503.
 - 서버용 RPC(`service_role` 전용): `public.claim_pro_trial`, `public.grant_beta_pro`, `public.fulfill_paid_invoice`, `public.mark_renewal_payment_failed`, `public.verify_live_session`. `docs/backend/DATABASE_FUNCTIONS.md`

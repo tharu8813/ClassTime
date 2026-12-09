@@ -11,6 +11,9 @@ import { fileURLToPath } from 'node:url';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const EXPECTED_CSP = "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' https://cdn.jsdelivr.net; font-src https://cdn.jsdelivr.net; img-src 'self'; connect-src 'self' https://*.supabase.co; object-src 'none'; base-uri 'none'; form-action 'self'";
+export const HEADERS_FILE = '_headers';
+// frame-ancestors는 meta CSP에서 무시되므로 응답 헤더에만 넣는다.
+export const EXPECTED_HEADER_CSP = `${EXPECTED_CSP}; frame-ancestors 'none'`;
 export const PAGES = ['index.html', 'signup/index.html', 'auth/confirm/index.html', 'recover/index.html', 'delete/index.html'];
 
 const SECRET_PATTERNS = [
@@ -116,6 +119,62 @@ export function checkSource(file, text) {
   return problems;
 }
 
+export function checkHeaders(text) {
+  const problems = [];
+  const rules = new Map();
+  let current = null;
+  for (const raw of text.split(/\r?\n/)) {
+    if (!raw.trim() || raw.trimStart().startsWith('#')) continue;
+    if (!/^\s/.test(raw)) {
+      const rule = raw.trim();
+      if (!rule.startsWith('/')) {
+        problems.push(`${HEADERS_FILE}: 경로가 '/'로 시작하지 않습니다: ${rule}`);
+        current = null;
+        continue;
+      }
+      current = rule;
+      if (!rules.has(current)) rules.set(current, []);
+      continue;
+    }
+    if (!current) {
+      problems.push(`${HEADERS_FILE}: 경로 없는 헤더: ${raw.trim()}`);
+      continue;
+    }
+    const match = raw.trim().match(/^([A-Za-z-]+):\s*(.+)$/);
+    if (!match) {
+      problems.push(`${HEADERS_FILE}: 헤더 형식 오류: ${raw.trim()}`);
+      continue;
+    }
+    rules.get(current).push([match[1].toLowerCase(), match[2].trim()]);
+  }
+
+  const values = name => {
+    const found = [];
+    for (const headers of rules.values()) {
+      for (const [key, value] of headers) if (key === name.toLowerCase()) found.push(value);
+    }
+    return found;
+  };
+  const requireValue = (name, expected) => {
+    const found = values(name);
+    if (!found.length) problems.push(`${HEADERS_FILE}: ${name} 헤더가 없습니다.`);
+    else if (!found.includes(expected)) problems.push(`${HEADERS_FILE}: ${name} 헤더가 기준과 다릅니다.`);
+  };
+
+  requireValue('Content-Security-Policy', EXPECTED_HEADER_CSP);
+  requireValue('Referrer-Policy', 'no-referrer');
+  requireValue('X-Content-Type-Options', 'nosniff');
+  requireValue('X-Frame-Options', 'DENY');
+  if (values('Access-Control-Allow-Origin').includes('*')) {
+    problems.push(`${HEADERS_FILE}: CORS 와일드카드 Origin은 허용하지 않습니다.`);
+  }
+  for (const path of ['/auth/confirm', '/auth/confirm/*']) {
+    const noStore = (rules.get(path) || []).some(([key, value]) => key === 'cache-control' && value.toLowerCase() === 'no-store');
+    if (!noStore) problems.push(`${HEADERS_FILE}: ${path} 경로에 Cache-Control: no-store가 없습니다.`);
+  }
+  return problems;
+}
+
 export function checkCommittedConfig(text) {
   const problems = [];
   if (!/supabaseUrl:\s*'',/.test(text)) problems.push('assets/config.js: 저장소의 supabaseUrl은 비워 두고 배포 때 넣습니다.');
@@ -154,6 +213,11 @@ export function runChecks() {
     if (/\.(html|m?js|css|json|md)$/.test(file)) problems.push(...checkSource(file, readFileSync(file, 'utf8')));
   }
   problems.push(...checkCommittedConfig(readFileSync(path.join(ROOT, 'assets/config.js'), 'utf8')));
+  try {
+    problems.push(...checkHeaders(readFileSync(path.join(ROOT, HEADERS_FILE), 'utf8')));
+  } catch {
+    problems.push(`${HEADERS_FILE}: 파일이 없습니다.`);
+  }
   problems.push(...checkSyntax(files));
   return problems;
 }
