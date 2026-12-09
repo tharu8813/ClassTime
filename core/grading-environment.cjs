@@ -7,6 +7,7 @@ const { createHash } = require('node:crypto');
 const { resolveSettings } = require('./workspace.cjs');
 const { isQuiz } = require('./quiz.cjs');
 const { toolFor } = require('./multi-runner.cjs');
+const { resolveJavaHome } = require('./runtime/java-home.cjs');
 const sha = value => createHash('sha256').update(value).digest('hex');
 
 async function hashFile(filename, cache = new Map()) {
@@ -33,7 +34,7 @@ async function captureEnvironment({workspace,lesson,problem,settings,toolchains=
   let version=null;
   if(language==='java') {
     const java=toolFor('java','java',toolchains),javac=toolFor('java','javac',toolchains);
-    const home=path.dirname(path.dirname(await fs.realpath(java)));
+    const home=await resolveJavaHome(java);
     const release=await fs.readFile(path.join(home,'release'),'utf8');
     version=/^JAVA_VERSION="(.*)"$/m.exec(release)?.[1] || null;
     await add('java',java); await add('javac',javac);

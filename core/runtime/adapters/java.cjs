@@ -2,6 +2,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { toolFor } = require('../tool-resolver.cjs');
+const { resolveJavaHome } = require('../java-home.cjs');
 const { JAVA_LAUNCHER } = require('../java-launcher.cjs');
 const MEMORY = { javac: 768 };
 function javaMainClasses(files) {
@@ -23,7 +24,7 @@ function pickJavaMain(files, preferred) {
 }
 async function resolve(language, toolchains) {
     const javac = toolFor('java', 'javac', toolchains), java = toolFor('java', 'java', toolchains);
-    let home = toolchains.jdk ? path.resolve(toolchains.jdk) : path.dirname(path.dirname(await fs.realpath(java).catch(() => java)));
+    let home = toolchains.jdk ? path.resolve(toolchains.jdk) : await resolveJavaHome(java);
     let version = 'unknown';
     try { version = /^JAVA_VERSION="(.*)"/m.exec(await fs.readFile(path.join(home, 'release'), 'utf8'))?.[1] || 'unknown'; } catch {}
     let bin = { java, javac };

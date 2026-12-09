@@ -5,6 +5,7 @@ const { runBinary } = require('../../runtime/process-runner.cjs');
 const { succeeded } = require('../../runtime/process-outcome.cjs');
 const { buildEnvironment } = require('../build-security.cjs');
 const { toolFor } = require('../../runtime/tool-resolver.cjs');
+const { resolveJavaHome } = require('../../runtime/java-home.cjs');
 const { EXTERNAL_IDE_DEFAULTS } = require('../../workspace.cjs');
 const { JAVA_HARNESS } = require('../gui-harness.cjs');
 const { createHash } = require('node:crypto');
@@ -33,7 +34,7 @@ async function buildProject({ workspace, problem, files, settings, toolchains, t
   let compilation = null, launch = null, guiError = null;
   const dependencyFailure = message => ({ dependencyError: message });
   let javac = tools.javac || toolFor('java', 'javac', toolchains), java = tools.java || toolFor('java', 'java', toolchains);
-  let jdkHome = tools.jdkHome || path.dirname(path.dirname(await fs.realpath(java).catch(() => java)));
+  let jdkHome = tools.jdkHome || await resolveJavaHome(java);
   if (nativeAvailable) {
     const { sandboxJdk, inStore } = require('../../windows-sandbox.cjs');
     jdkHome = toolchains.sandboxRoot && !inStore(jdkHome, toolchains.storeRoot)

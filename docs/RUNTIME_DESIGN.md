@@ -367,6 +367,7 @@ R1·R2를 먼저 하는 이유: 실행 세션(R3)은 "어떤 런타임을 어디
 - 감지: JAVA_HOME, 레지스트리(JavaSoft/Adoptium/Microsoft/Azul/Corretto, PythonCore), `py -0p`, PATH(WindowsApps 스텁 제외), 흔한 설치 폴더. 실행 파일은 실행하지 않고 `release`·`patchlevel.h`·`dotnet.runtimeconfig.json`으로 버전을 읽는다. JRE는 "컴파일러 없음"으로 표시한다.
 - 설치: 내려받기(허용 호스트 리디렉션만, 이어받기, 크기·해시 검증, `tar.exe`로 경로 검사 후 압축 해제), PC에서 복사(Java `src.zip`/`jmods`, Python 사용자 패키지·`Scripts`·캐시 제외, .NET은 해당 SDK·런타임·참조 팩·apphost 팩만), 격리 환경 변수로 smoke 실행(Java 컴파일·실행, Python 표준 라이브러리, .NET SDK 목록·Roslyn `csc`). 이후 원자적 등록과 쓰기 보호를 적용한다.
 - 해석 순서: 저장소에서 선택한 항목 → 저장소의 최신 정상 항목 → 설치 파일 번들 JDK → (이전 호환) 사용자가 지정한 외부 JDK → vendor 폴더. PATH는 보지 않는다.
+- 툴체인 없이 `java`/`javac` 경로만 있을 때(개발 모드·테스트의 PATH 탐색) JDK 홈은 `core/runtime/java-home.cjs` `resolveJavaHome()`이 찾는다. 실제 경로의 두 단계 위에 `bin/<실행 파일>`이 있으면 그대로 쓰고, 없으면(Oracle `Common Files\Oracle\Java\javapath` 런처 심) JVM에 `-XshowSettings:properties`로 `java.home`을 묻고, 그다음 `JAVA_HOME`, vendor JDK 순으로 찾는다. Java 엔진·런타임 어댑터·Eclipse 어댑터·채점 환경 지문이 이 함수를 쓴다.
 - 기존 "외부 JDK 선택"은 선택한 JDK를 저장소로 **복사**해 사용한다. 원본 JDK를 지우거나 업데이트해도 수업이 깨지지 않는다. 학생·교사 화면의 버튼은 "실행 환경 관리"로 바꾸었다.
 
 **설계와 달라진 점**

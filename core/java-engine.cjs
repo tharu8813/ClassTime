@@ -5,6 +5,7 @@ const os = require('node:os');
 const { createHash } = require('node:crypto');
 const { runBinary } = require('./runtime/process-runner.cjs');
 const { toolFor } = require('./runtime/tool-resolver.cjs');
+const { resolveJavaHome } = require('./runtime/java-home.cjs');
 const { methodHarness, runJavaHarness } = require('./runtime/java-test-harness.cjs');
 const { validSourcePath, DEFAULT_SETTINGS } = require('./workspace.cjs');
 const { compare, scoreTests, consolePassed, completeCanceledDetails } = require('./runtime/grading-rules.cjs');
@@ -50,7 +51,7 @@ async function prepared({ files, libraries = [], settings, toolchains = {}, sign
     let javac = toolFor('java', 'javac', toolchains), java = toolFor('java', 'java', toolchains), sandbox = null;
     if (toolchains.sandboxRoot) {
       const { sandboxJdk, runInSandbox, inStore } = require('./windows-sandbox.cjs');
-      const original = toolchains.jdk || path.dirname(path.dirname(await fs.realpath(javac)));
+      const original = toolchains.jdk || await resolveJavaHome(javac);
       // A JDK from ClassTime's store is protected and AppContainer-readable: use it in place.
       const cached = inStore(original, toolchains.storeRoot) ? path.resolve(original) : await sandboxJdk(original, toolchains.sandboxRoot);
       javac = path.join(cached, 'bin', 'javac.exe'); java = path.join(cached, 'bin', 'java.exe');
@@ -62,7 +63,7 @@ async function prepared({ files, libraries = [], settings, toolchains = {}, sign
     const result = await compile([]);
     let javaVersion = 'unknown';
     try {
-      const home = path.dirname(path.dirname(await fs.realpath(java)));
+      const home = await resolveJavaHome(java);
       const release = await fs.readFile(path.join(home, 'release'), 'utf8'); javaVersion = /^JAVA_RUNTIME_VERSION="(.*)"/m.exec(release)?.[1] || /^JAVA_VERSION="(.*)"/m.exec(release)?.[1] || 'unknown';
     } catch {}
     const runtime = { java, javac, settings, dir, out, classpath, junit, compile, execute, signal, toolchains,
