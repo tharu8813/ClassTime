@@ -77,10 +77,10 @@ begin
      or not exists(select 1 from public.workspace_shares where workspace_id=f.workspace and grantee_user_id=x.other_teacher and revoked_at is null) then
     raise exception 'Legacy records were removed';
   end if;
-end $;
+end $$;
 -- The existing announcement RPC uses the restricted edit/grade helpers for
 -- staff and a separate enrollment path for approved students.
-do $
+do $$
 declare f private_approval_fixture%rowtype; x private_owner_fixture%rowtype;
   n integer; announcement uuid; res jsonb;
 begin
@@ -118,6 +118,6 @@ begin
      or has_function_privilege('anon','api.list_announcements(uuid,uuid,integer,timestamptz,uuid)','EXECUTE') then
     raise exception 'Direct announcement RPC grant';
   end if;
-end $;
+end $$;
 reset role;
 select 'private classroom owner candidate regression passed' as result;
