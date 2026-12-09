@@ -56,7 +56,7 @@ async function resolveFile(urlPath) {
   if (target !== ROOT && !target.startsWith(ROOT + path.sep)) return null;
   // 미리보기 서버 밖 파일(scripts/, tests/)은 내주지 않는다.
   const relative = path.relative(ROOT, target).split(path.sep)[0];
-  if (['scripts', 'tests', 'docs', 'node_modules', 'package.json', 'README.md'].includes(relative) || relative.startsWith('.')) return null;
+  if (['scripts', 'tests', 'docs', 'node_modules', 'package.json', 'README.md', '_headers'].includes(relative) || relative.startsWith('.')) return null;
   try {
     const info = await stat(target);
     if (info.isDirectory()) {
