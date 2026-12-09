@@ -1,4 +1,6 @@
-# Worker 현재 상태 (2026-12-08, Phase 3.5 배포 완료)
+# Worker 상태 기록 (2026-12-08, Phase 3.5 역사 기록)
+
+> 최신 개발 도메인·배포 상태 및 승인 게이트는 [DEV_EXTERNAL_INTEGRATION_RUNBOOK.md](../../../../docs/backend/DEV_EXTERNAL_INTEGRATION_RUNBOOK.md)를 우선한다. 아래 표는 당시 기록이며 최신 원격 바인딩 상태로 간주하지 않는다. 현재 저장소 설정은 `api-dev.class-time.app` 맞춤 도메인 route와 `workers_dev: true`를 함께 보존한다. 실제 원격 변경 없음.
 
 | 항목 | 값 |
 |---|---|
