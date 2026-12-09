@@ -14,7 +14,7 @@
 | **학생 (`student`)** | `user_roles.role = 'student'` | 수업 참여, 학습/제출, 본인 문의 접수·조회 (`/v1/support/tickets`) | 타인 문의 열람, 내부 메모 열람, `/v1/admin/*` 접근 (403) |
 | **교사 (`teacher`)** | `user_roles.role = 'teacher'` | 본인 워크스페이스·게시·학생 제출 재채점, 본인 문의 | `/v1/admin/*` 접근 (403), 타 교사 워크스페이스 접근 |
 | **기관 관리자 (`org admin`)** | `organization_members` (`owner`/`admin`) | 소속 기관 관리(출시 후 보류 `#101`) | `/v1/admin/*` 접근 (403 — 전역 `user_roles.admin`과 엄격 분리) |
-| **서비스 운영자 (`admin`)** | `user_roles.role = 'admin'` + `verify_live_session` | 서비스 상태/장애/공지, 운영 플래그(`payment_checkout` 잠금), 문의 답변, 탈퇴 요청 상태, 계정 이용 제한/해제, 마스킹된 오류/감사 로그 | **학생 소스코드·제출 본문·성적 열람 API 없음**, 결제/환불 관리 비활성, 자기 자신 또는 다른 `admin` 정지 금지 |
+| **서비스 운영자 (`admin`)** | `user_roles.role = 'admin'` + `verify_live_session` | 서비스 상태/장애/공지, 운영 플래그(`payment_checkout`·`free_launch_mode` 잠금, 이메일 자동 발송 및 자동 정리 활성화 금지·긴급 비활성화 허용), 문의 답변, 탈퇴 요청 상태, 계정 이용 제한/해제, 마스킹된 오류/감사 로그 | **학생 소스코드·제출 본문·성적 열람 API 없음**, 결제/환불 관리 비활성, 자기 자신 또는 다른 `admin` 정지 금지 |
 
 ### 감사 로그 및 비밀값·개인정보 마스킹 원칙
 - 모든 `/v1/admin/*` 변경 작업과 권한 거부(`403`) 시도는 `public.audit_logs`에 기록된다(`private.guard_audit_metadata`가 구조화된 코드와 허용 키만 저장하도록 강제).

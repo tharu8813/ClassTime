@@ -43,3 +43,7 @@
 ## 단일 운영자 SQL 검토본
 
 `supabase/review/private_classroom_owner.sql`은 운영자 미설정 시 닫히는 private 단일 행 설정, 기존 staff helper 7개(워크스페이스 읽기·편집·채점·소유·수강 조회·관리자·저장소 staff scope) 및 생성/목록 RPC에 기존 권한 AND 운영자 조건을 제안한다. 설정은 DB 관리자만 변경하고 service_role은 읽기만 가능하게 한다. 기존 역할·공유·워크스페이스를 삭제하지 않으며 학생 storage fallback은 그대로 유지한다. 승인 후보와 함께 별도 일회용 DB transaction에서 기존 공유/교사/관리자 차단, 미설정/단일 행, 학생 manifest 접근 및 pending 차단을 검증한다. 전체 DB 권한 전환 완료는 아니다: 공지 조회/다른 staff RPC 및 Worker의 직접 service_role 접근, 기관·관리 기능 전체 조사, 설정 일치 확인과 실제 배포 절차가 추가로 필요하다. 실제 owner UUID를 커밋하지 않으며 CLI 생성 정식 migration은 후속 작업이다.
+
+### 운영 플래그 및 공지 경계 후속 검증
+
+기존 `api.list_announcements`는 staff edit/grade helper와 별도의 active/completed 수강 경로를 사용한다. owner 후보와 함께 승인 학생 조회, 미승인·기존 교사 거부, 철회 공지 비노출 및 기존 교사 기록 유지, anon/authenticated 직접 RPC 거부를 검증한다. 관리자 generic flag PATCH는 결제/무료 정책 전환 및 자동 이메일/정리 활성화를 막고 이메일/정리 긴급 중지는 허용한다. 기존 플래그 실제 값은 바꾸지 않는다. Worker의 직접 privileged DB 호출은 아직 DB owner 설정 일치 검증 및 원격 검증 대상이다.

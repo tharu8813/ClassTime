@@ -2441,7 +2441,8 @@ paths:
     patch:
       tags: [admin]
       operationId: updateAdminFeatureFlag
-      summary: Toggle a service feature flag (payment_checkout blocked)
+      summary: Toggle a service feature flag (private classroom policy restrictions)
+      description: payment_checkout and free_launch_mode are locked; enabling email_dispatch or automatic_storage_cleanup is forbidden while disabling them remains allowed.
       x-status: implemented
       x-phase: 8C
       x-db: "S public.service_feature_flags, public.audit_logs"

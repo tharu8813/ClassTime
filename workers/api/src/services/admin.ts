@@ -295,17 +295,20 @@ export async function setAdminFeatureFlag(
   code: string,
   enabled: boolean,
 ): Promise<AdminFeatureFlag> {
-  if (code === 'payment_checkout') {
+  // Do not use the generic admin toggle to bypass the separately approved deployment/retention policy.
+  const policyLocked = code === 'free_launch_mode'
+    || (enabled && (code === 'email_dispatch' || code === 'automatic_storage_cleanup'));
+  if (code === 'payment_checkout' || policyLocked) {
     await insertAuditLog(ctx, {
       actorKind: 'admin',
       actorUserId: ctx.actorId,
       action: 'feature_flag.update',
-      targetType: 'feature_flag.payment_checkout',
+      targetType: `feature_flag.${code}`,
       targetId: null,
       result: 'denied',
       details: { reason_code: 'permission_denied' },
     });
-    throw new ApiError('payment_disabled');
+    throw new ApiError(code === 'payment_checkout' ? 'payment_disabled' : 'forbidden');
   }
   const row = await updateFeatureFlag(ctx, code, enabled);
   await insertAuditLog(ctx, {
