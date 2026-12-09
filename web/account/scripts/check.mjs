@@ -8,6 +8,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { SECURITY_HEADERS } from './serve.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const EXPECTED_CSP = "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' https://cdn.jsdelivr.net; font-src https://cdn.jsdelivr.net; img-src 'self'; connect-src 'self' https://*.supabase.co https://*.workers.dev https://api-dev.class-time.app; object-src 'none'; base-uri 'none'; form-action 'self'";
@@ -137,6 +138,40 @@ export function checkSyntax(files) {
   return problems;
 }
 
+
+// Cloudflare Pages uses _headers for deployed static assets; compare with the preview
+// server instead of the older pre-API policy (profile/privacy/support need API access).
+export const HEADERS_FILE = '_headers';
+export function checkHeaders(text) {
+  const problems = [];
+  const expected = new Map(Object.entries(SECURITY_HEADERS).map(([key, value]) => [key.toLowerCase(), value]));
+  const seen = new Map();
+  let rules = 0;
+  for (const raw of text.split(/\r?\n/)) {
+    if (!raw.trim() || raw.trimStart().startsWith('#')) continue;
+    if (!/^\s/.test(raw)) {
+      if (raw.trim() !== '/*' || ++rules !== 1) problems.push('_headers: only one global /* rule is permitted');
+      continue;
+    }
+    const match = raw.trim().match(/^([^:]+):\s*(.+)$/);
+    if (!match || rules !== 1) { problems.push('_headers: invalid header rule'); continue; }
+    const key = match[1].toLowerCase();
+    if (seen.has(key)) problems.push('_headers: duplicate ' + key);
+    seen.set(key, match[2]);
+  }
+  if (rules !== 1) problems.push('_headers: missing global /* rule');
+  for (const [key, value] of expected) {
+    if (seen.get(key) !== value) problems.push('_headers: missing or incorrect ' + key);
+  }
+  for (const key of seen.keys()) {
+    if (!expected.has(key)) problems.push('_headers: unexpected ' + key);
+  }
+  if (seen.get('content-security-policy') !== EXPECTED_CSP + "; frame-ancestors 'none'") {
+    problems.push('_headers: CSP must match HTML policy and deny framing');
+  }
+  return problems;
+}
+
 export function runChecks() {
   const files = listFiles();
   const problems = [];
@@ -155,6 +190,11 @@ export function runChecks() {
     if (/\.(html|m?js|css|json|md)$/.test(file)) problems.push(...checkSource(file, readFileSync(file, 'utf8')));
   }
   problems.push(...checkCommittedConfig(readFileSync(path.join(ROOT, 'assets/config.js'), 'utf8')));
+  try {
+    problems.push(...checkHeaders(readFileSync(path.join(ROOT, HEADERS_FILE), 'utf8')));
+  } catch {
+    problems.push('_headers: file is missing or unreadable');
+  }
   problems.push(...checkSyntax(files));
   return problems;
 }

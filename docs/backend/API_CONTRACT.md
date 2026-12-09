@@ -7,7 +7,8 @@
 ## 1. 공통 규격
 
 ### 1.1 기본 주소와 버전
-- dev: `https://classtime-api-dev.<계정 하위 도메인>.workers.dev` (사용자 지정 도메인은 사용자 결정). 앱은 설정 파일의 기본 주소를 쓰고 환경 변수로만 바꿀 수 있다(설치본은 고정).
+- dev: `https://api-dev.class-time.app` 및 기존 별칭 `https://classtime-api-dev.classtime.workers.dev`. 두 주소는 `workers/api/wrangler.jsonc`에 보존한다(`workers_dev: true`, 맞춤 도메인 route). 실제 배포는 별도 승인 필요. 설치본의 환경별 설정 원칙은 유지한다.
+- 계정 웹 CORS: 정확히 `https://account-dev.class-time.app`, `https://classtime-account-dev.pages.dev`만 허용한다. credentials 및 와일드카드 Origin은 허용하지 않으며 API 인증·인가와 별개다. 데스크톱의 Origin 없는 호출은 유지한다.
 - 모든 경로는 `/v1/…`. 버전 없는 경로는 404.
 - 응답 헤더 `ClassTime-Api-Version: 1.<minor>`(하위 호환 추가 시 minor 증가).
 

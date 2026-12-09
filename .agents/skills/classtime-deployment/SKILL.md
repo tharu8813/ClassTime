@@ -88,3 +88,8 @@ metadata:
 ## Dev external integration checkpoint (2026-12-10 KST)
 
 User-reported custom domains, SMTP, eight Auth templates and Resend webhook configuration are recorded in [DEV_EXTERNAL_INTEGRATION_RUNBOOK.md](../../../docs/backend/DEV_EXTERNAL_INTEGRATION_RUNBOOK.md). This checkpoint supersedes older domain-not-configured statements; deployment identity, remote DB migration status, signed webhook/outbox and desktop login E2E remain unverified. No remote deployment, mail dispatch or secret changes authorized by this checkpoint.
+
+## 개발 도메인 및 계정 헤더 보존 (복구 작업)
+
+- `workers/api/wrangler.jsonc`에는 `api-dev.class-time.app` custom domain route 및 `workers_dev: true`를 함께 둔다. 기존 dev 연결을 보존하기 위한 선언이며 실제 배포·DNS 변경은 승인 필요.
+- Pages 정적 배포 출력에는 `web/account/_headers`를 포함하고 `npm run check --prefix web/account`와 `npm test --prefix web/account`로 미리보기 보안 헤더 및 HTML CSP 일치를 확인한다. 실제 응답은 승인된 배포 후 확인한다. 최신 상태와 순서는 [DEV_EXTERNAL_INTEGRATION_RUNBOOK.md](../../../docs/backend/DEV_EXTERNAL_INTEGRATION_RUNBOOK.md)를 우선한다.

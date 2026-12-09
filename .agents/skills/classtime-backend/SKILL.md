@@ -55,7 +55,8 @@ metadata:
 - 입력 검증, 크기 제한, 일관된 오류 형식, `requestId`, 한국어 사용자 메시지.
 - 로그에 토큰·학생 이름·코드 본문을 남기지 않는다. 쿼리 문자열에 민감한 값을 넣지 않는다(현재 `redact_query_string: false`).
 - 외부 호출에는 타임아웃과 재시도 한도를 둔다. 메일 발송은 재시도 시 idempotency key(`classtime-email`).
-- CORS는 기본 닫힘. 데스크톱 앱은 브라우저 Origin이 없으므로 와일드카드 CORS가 필요 없다.
+- 계정 웹 CORS는 `account-cors.ts`의 정확한 두 Origin(`https://account-dev.class-time.app`, `https://classtime-account-dev.pages.dev`)에만 허용한다. 와일드카드·credentials 금지, API 인증·인가 유지, 데스크톱은 Origin 없이 호출한다. 회귀 검사는 `workers/api/test/unit/account-cors.test.ts`.
+- dev 맞춤 도메인 route와 `workers_dev: true`를 함께 유지한다. 실제 연결·배포 상태는 [DEV_EXTERNAL_INTEGRATION_RUNBOOK.md](../../../docs/backend/DEV_EXTERNAL_INTEGRATION_RUNBOOK.md) 및 별도 원격 검증으로 확인한다.
 
 ## 금지 사항
 
