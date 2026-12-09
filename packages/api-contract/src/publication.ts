@@ -14,6 +14,8 @@ export const PublicationSnapshot = z.object({
   versionNumber: z.int().min(1),
   sourceDraftRevision: z.int().min(1),
   sealedAt: Timestamp,
+  // Present only on explicitly selected snapshot creation; not on history listing.
+  lessonIds: z.array(Uuid).min(1).max(500).optional(),
 });
 export type PublicationSnapshot = z.infer<typeof PublicationSnapshot>;
 

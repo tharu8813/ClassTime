@@ -240,6 +240,7 @@ describe('publications API (/v1/workspaces/:wsId/*)', () => {
     const parsed = dataEnvelope(PublicationSnapshot).parse(await res.json());
     expect(parsed.data.versionNumber).toBe(1);
     expect(parsed.data.sourceDraftRevision).toBe(3);
+    expect(parsed.data.lessonIds).toBeUndefined();
 
     // Check R2 keys use `published/` prefix
     expect(reservedObjects['publication_student']).toMatch(new RegExp(`^published/${WS_ID}/[0-9a-f-]+/student/`));
@@ -281,6 +282,9 @@ describe('publications API (/v1/workspaces/:wsId/*)', () => {
       jsonReq('POST', { lessonIds: [LESSON_ONE] }, selectedHeaders), pubEnv(),
     );
     expect(selected.status).toBe(201);
+    const selectedDto = dataEnvelope(PublicationSnapshot).parse(await selected.json());
+    expect(selectedDto.data.lessonIds).toEqual([LESSON_ONE]);
+    expect(selectedDto.data.sourceDraftRevision).toBe(3);
     const selectedStudent = await (await env.CLASSTIME_STORAGE.get(reservedObjects['publication_student']!))!.text();
     const selectedPrivate = await (await env.CLASSTIME_STORAGE.get(reservedObjects['publication_private']!))!.text();
     const manifest = JSON.parse(selectedStudent);

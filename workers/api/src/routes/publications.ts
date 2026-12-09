@@ -289,7 +289,14 @@ publicationRoutes.post('/v1/workspaces/:wsId/snapshots', requireAuth({ liveSessi
         studentDependencyRequestIds: built.studentDependencyRequestIds,
       });
 
-      return { status: 201, data: toSnapshotDto(sealed) };
+      // A selected publish client must receive proof of the filtered lesson set.
+      // Derive it from the draft actually used to build the sealed manifests.
+      const snapshot = toSnapshotDto(sealed);
+      const data = lessonIds === undefined ? snapshot : PublicationSnapshot.parse({
+        ...snapshot,
+        lessonIds: draft.lessons.map(lesson => String(lesson['id']).toLowerCase()).sort(),
+      });
+      return { status: 201, data };
     },
   );
 
