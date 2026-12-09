@@ -68,7 +68,7 @@ async function harness(t, { role = 'teacher', fake: shared = null, linked = true
 }
 
 test('cloud:grading-* IPC는 교사 Editor 메인 창에서만 허용되고 학생 앱·미리보기·AI 튜터 창은 거부된다', async t => {
-  assert.equal(GRADING_CLOUD_CHANNELS.length, 12);
+  assert.equal(GRADING_CLOUD_CHANNELS.length, 16);
   for (const ch of GRADING_CLOUD_CHANNELS) assert.equal(teacherChannel(ch, 'teacher'), true, ch);
   const teacher = await harness(t);
   for (const ch of GRADING_CLOUD_CHANNELS) {

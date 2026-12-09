@@ -92,6 +92,8 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
       filters: { search: '', status: '', problemId: '', sort: 'submitted_desc' },
       rows: [], nextCursor: null, loading: false, selected: new Set(),
       gradebook: null, detailId: null, detail: null, code: null, activeFile: 0, lineSelection: null,
+      announcements: [], announcementsLoading: false, announcementsLoaded: false, editingAnnouncementId: null,
+      announcementDraft: { title: '', body: '' },
       job: null
     };
     let closed = false, searchTimer = null, listToken = 0;
@@ -151,11 +153,12 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
 
     function renderTabs() {
       clear(tabsNav);
-      for (const [id, label] of [['submissions', '제출 목록'], ['gradebook', '온라인 성적표']]) {
+      for (const [id, label] of [['submissions', '제출 목록'], ['gradebook', '온라인 성적표'], ['announcements', '수업 공지']]) {
         const btn = action(label, () => {
           state.tab = id; state.detailId = null;
           renderTabs(); renderBody();
           if (id === 'gradebook') void loadGradebook();
+          if (id === 'announcements' && !state.announcementsLoaded) void loadAnnouncements();
         }, state.tab === id && !state.detailId ? 'button primary compact' : 'button subtle compact');
         btn.setAttribute('role', 'tab');
         btn.setAttribute('aria-selected', state.tab === id ? 'true' : 'false');
@@ -201,6 +204,18 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
 
     async function confirmLimited(problems) {
       return confirmAction('제한 격리로 채점할까요?', '제한 격리로 채점', { detail: limitedConfirmDetail(problems), warning: true });
+    }
+
+    async function loadAnnouncements() {
+      state.announcementsLoading = true;
+      renderBody();
+      const res = await client.listAnnouncements({ cloudWorkspaceId, limit: 100 });
+      if (closed) return;
+      state.announcementsLoading = false;
+      state.announcementsLoaded = true;
+      if (!res?.ok) { showError(res?.error); renderBody(); return; }
+      state.announcements = (res.items || []).filter(item => !item.withdrawnAt);
+      renderBody();
     }
 
     async function gradeBatch(ids, confirmLimitedExternal = false) {
@@ -328,7 +343,21 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
       const v = res.verification || {};
       toast(v.status === 'verified' ? `공식 점수 ${formatScore(v.score, v.maxScore)}점을 기록했습니다.` : `채점하지 못했습니다: ${v.error || '실행 환경을 확인하세요.'}`, v.status === 'verified' ? 'success' : 'warning');
       if (res.criteriaChanged) toast('학생이 제출한 게시본 이후 채점 기준이 바뀌었습니다. 현재 기준으로 채점했습니다.', 'warning');
+      if (res.officialGrade) {
+        const idx = state.rows.findIndex(r => r.id === submissionId);
+        if (idx >= 0) {
+          state.rows[idx] = {
+            ...state.rows[idx],
+            status: 'graded',
+            officialScore: res.officialGrade.score,
+            maxPoints: res.officialGrade.maxPoints ?? state.rows[idx].maxPoints,
+            passed: res.officialGrade.passed
+          };
+        }
+      }
       await refreshDetail();
+      void loadSubmissions();
+      if (state.gradebook) void loadGradebook();
     }
 
     function renderCodeViewer() {
@@ -514,6 +543,7 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
         if (res.path) toast(`학생 ${res.count}명의 온라인 공식 성적을 CSV로 저장했습니다.`, 'success');
       }, 'button subtle compact', 'export'));
       card.append(tools, el('p', 'small-muted', '온라인 수업의 공식 성적입니다. 파일(.classresult)로 받은 제출은 기존 성적표에서 관리합니다.'));
+      card.append(el('p', 'small-muted', '마감 후(지각) 표시는 현재 설정된 마감 시각을 기준으로 표시됩니다.'));
       if (!book) { card.append(el('p', 'small-muted', '성적표를 불러오는 중…')); return card; }
       const s = book.stats || {};
       card.append(metricGrid([
@@ -542,11 +572,110 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
       return card;
     }
 
+    function renderAnnouncementsTab() {
+      const wrap = el('div', 'lesson-settings-form');
+      const formCard = el('section', 'test-card');
+      const editing = Boolean(state.editingAnnouncementId);
+      formCard.append(el('h3', '', editing ? '공지 수정' : '새 수업 공지 작성'));
+      const titleInput = el('input', 'field-input');
+      titleInput.type = 'text';
+      titleInput.maxLength = 200;
+      titleInput.placeholder = '예: 3번 문제 입력 형식 안내';
+      titleInput.value = state.announcementDraft.title;
+      titleInput.addEventListener('input', () => { state.announcementDraft.title = titleInput.value; });
+
+      const bodyInput = el('textarea', 'field-input');
+      bodyInput.rows = 4;
+      bodyInput.maxLength = 5000;
+      bodyInput.placeholder = '학생들에게 전달할 공지 내용을 입력하세요.';
+      bodyInput.value = state.announcementDraft.body;
+      bodyInput.addEventListener('input', () => { state.announcementDraft.body = bodyInput.value; });
+
+      const formButtons = el('div', 'row-buttons');
+      formButtons.append(action(editing ? '수정 저장' : '공지 등록', async () => {
+        const title = titleInput.value.trim();
+        const bodyText = bodyInput.value.trim();
+        if (!title) { toast('공지 제목을 입력하세요.', 'warning'); return; }
+        if (!bodyText) { toast('공지 내용을 입력하세요.', 'warning'); return; }
+        const res = editing
+          ? await run(() => client.updateAnnouncement({ cloudWorkspaceId, announcementId: state.editingAnnouncementId, title, body: bodyText }))
+          : await run(() => client.createAnnouncement({ cloudWorkspaceId, title, body: bodyText }));
+        if (!res) return;
+        if (!res.ok) { showError(res.error); return; }
+        if (res.withdrawWarning) toast(res.withdrawWarning, 'warning');
+        toast(editing ? '수업 공지를 수정했습니다.' : '수업 공지를 등록했습니다.', 'success');
+        state.editingAnnouncementId = null;
+        state.announcementDraft = { title: '', body: '' };
+        await loadAnnouncements();
+      }, 'button primary compact', 'plus'));
+
+      if (editing) {
+        formButtons.append(action('수정 취소', () => {
+          state.editingAnnouncementId = null;
+          state.announcementDraft = { title: '', body: '' };
+          renderBody();
+        }, 'button subtle compact'));
+      }
+      formCard.append(field('공지 제목', titleInput), field('공지 내용', bodyInput), formButtons);
+
+      const listCard = el('section', 'test-card');
+      const listTop = el('div', 'row-buttons');
+      listTop.append(el('h3', '', '등록된 공지사항'), action('새로 고침', () => loadAnnouncements(), 'button subtle compact', 'refresh'));
+      listCard.append(listTop);
+
+      if (state.announcementsLoading) {
+        listCard.append(el('p', 'small-muted', '공지사항을 불러오는 중…'));
+      } else if (!state.announcements.length) {
+        listCard.append(el('p', 'small-muted', '등록된 공지사항이 없습니다.'));
+      } else {
+        for (const item of state.announcements) {
+          const itemCard = el('section', 'answer-card');
+          const row = el('div', 'start-recent-row');
+          const info = el('div', 'stack-gap');
+          info.append(
+            el('strong', '', item.title || '공지'),
+            el('p', 'small-muted', item.createdAt ? formatDateTime(item.createdAt) : ''),
+            el('p', '', item.body || '')
+          );
+          const itemBtns = el('div', 'row-buttons');
+          itemBtns.append(
+            action('수정', () => {
+              state.editingAnnouncementId = item.id;
+              state.announcementDraft = { title: item.title || '', body: item.body || '' };
+              renderBody();
+            }, 'button subtle compact'),
+            action('삭제', async () => {
+              if (!await confirmAction(`「${item.title || '공지'}」 공지를 삭제할까요?`, '삭제', {
+                detail: '삭제한 공지는 학생 공지 목록에서 더 이상 보이지 않습니다.',
+                warning: true
+              })) return;
+              const res = await run(() => client.withdrawAnnouncement({ cloudWorkspaceId, announcementId: item.id }));
+              if (!res) return;
+              if (!res.ok) { showError(res.error); return; }
+              if (state.editingAnnouncementId === item.id) {
+                state.editingAnnouncementId = null;
+                state.announcementDraft = { title: '', body: '' };
+              }
+              toast('수업 공지를 삭제했습니다.', 'success');
+              await loadAnnouncements();
+            }, 'button subtle compact')
+          );
+          row.append(info, itemBtns);
+          itemCard.append(row);
+          listCard.append(itemCard);
+        }
+      }
+
+      wrap.append(formCard, listCard);
+      return wrap;
+    }
+
     function renderBody() {
       if (closed) return;
       clear(body);
       if (state.detailId) body.append(renderDetail());
       else if (state.tab === 'gradebook') body.append(renderGradebookTab());
+      else if (state.tab === 'announcements') body.append(renderAnnouncementsTab());
       else body.append(renderSubmissionsTab());
     }
 

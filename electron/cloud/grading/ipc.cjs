@@ -18,7 +18,11 @@ const GRADING_CLOUD_CHANNELS = Object.freeze([
   'cloud:grading-close-resubmission',
   'cloud:grading-get-gradebook',
   // Local addition: writes the online gradebook through a native save dialog (same as teacher:export-csv).
-  'cloud:grading-export-gradebook-csv'
+  'cloud:grading-export-gradebook-csv',
+  'cloud:grading-list-announcements',
+  'cloud:grading-create-announcement',
+  'cloud:grading-update-announcement',
+  'cloud:grading-withdraw-announcement'
 ]);
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -146,6 +150,30 @@ function registerCloudGradingHandlers(ipc, { service = null, onEvent = () => {},
   handle('cloud:grading-get-gradebook', ['cloudWorkspaceId'], p => svc.getGradebook({ cloudWorkspaceId: uuid(p.cloudWorkspaceId) }));
 
   handle('cloud:grading-export-gradebook-csv', ['cloudWorkspaceId'], p => svc.exportGradebookCsv({ cloudWorkspaceId: uuid(p.cloudWorkspaceId) }));
+
+  handle('cloud:grading-list-announcements', ['cloudWorkspaceId', 'cursor', 'limit'], p => {
+    if (p.cursor !== undefined && p.cursor !== null && (typeof p.cursor !== 'string' || p.cursor.length > 500)) throw new CloudError('invalid_request');
+    if (p.limit !== undefined && p.limit !== null && (!Number.isInteger(p.limit) || p.limit < 1 || p.limit > 100)) throw new CloudError('invalid_request');
+    return svc.listAnnouncements({ cloudWorkspaceId: uuid(p.cloudWorkspaceId), cursor: p.cursor || undefined, limit: p.limit ?? undefined });
+  });
+
+  handle('cloud:grading-create-announcement', ['cloudWorkspaceId', 'title', 'body'], p =>
+    svc.createAnnouncement({
+      cloudWorkspaceId: uuid(p.cloudWorkspaceId),
+      title: requiredText(p.title, 200, '공지 제목을 입력하세요.'),
+      body: requiredText(p.body, 5000, '공지 내용을 입력하세요.')
+    }));
+
+  handle('cloud:grading-update-announcement', ['cloudWorkspaceId', 'announcementId', 'title', 'body'], p =>
+    svc.updateAnnouncement({
+      cloudWorkspaceId: uuid(p.cloudWorkspaceId),
+      announcementId: uuid(p.announcementId),
+      title: requiredText(p.title, 200, '공지 제목을 입력하세요.'),
+      body: requiredText(p.body, 5000, '공지 내용을 입력하세요.')
+    }));
+
+  handle('cloud:grading-withdraw-announcement', ['cloudWorkspaceId', 'announcementId'], p =>
+    svc.withdrawAnnouncement({ cloudWorkspaceId: uuid(p.cloudWorkspaceId), announcementId: uuid(p.announcementId) }));
 
   return { service: svc };
 }

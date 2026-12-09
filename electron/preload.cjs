@@ -53,6 +53,7 @@ const allow = new Set([
   'cloud:grading-grade-submission', 'cloud:grading-grade-batch', 'cloud:grading-cancel-batch',
   'cloud:grading-record-manual-grade', 'cloud:grading-add-feedback', 'cloud:grading-request-resubmission',
   'cloud:grading-close-resubmission', 'cloud:grading-get-gradebook', 'cloud:grading-export-gradebook-csv',
+  'cloud:grading-list-announcements', 'cloud:grading-create-announcement', 'cloud:grading-update-announcement', 'cloud:grading-withdraw-announcement',
   'cloud:enrollment-join', 'cloud:enrollment-list', 'cloud:enrollment-withdraw',
   'cloud:enrollment-open', 'cloud:enrollment-sync', 'cloud:enrollment-status',
   // Phase 6B: Student online learning sync and submission channels
