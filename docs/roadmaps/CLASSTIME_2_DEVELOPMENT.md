@@ -2,6 +2,7 @@
 
 > 최초 작성 2026-12-08 · **2026-12-09 전략 개편**: 구독제·결제(기존 Phase 8)를 추후 버전으로 보류하고, **로그인 기반 무료 온라인 서비스 우선 출시** 기준으로 Phase 7~10을 재구성했다.  
 > 기준 문서: [BACKEND_ARCHITECTURE.md](../backend/BACKEND_ARCHITECTURE.md) · [FREE_LAUNCH_POLICY.md](../backend/FREE_LAUNCH_POLICY.md) · [BILLING_DEFERMENT.md](../backend/BILLING_DEFERMENT.md) · [API_CONTRACT.md](../backend/API_CONTRACT.md)  
+> 현황 및 인수인계: [CURRENT_DEVELOPMENT_STATUS.md](CURRENT_DEVELOPMENT_STATUS.md) · [DEVELOPMENT_HANDOFF.md](DEVELOPMENT_HANDOFF.md) · [LOCAL_WORK_RECOVERY_2026-12-09.md](LOCAL_WORK_RECOVERY_2026-12-09.md)  
 > 각 Phase의 에이전트 전달 프롬프트: [prompts/](prompts/README.md). 상태가 바뀌면 이 표를 같은 PR에서 고친다.
 
 ---
@@ -40,7 +41,7 @@
        ├──▶ 8C (최소 관리자·모니터링·문의) ─────────┤                         │
        └──▶ 9B (홈페이지·가이드·FAQ·법률) ─────────┴─────────────────────────┘
 
-[별도 진행 중] fix/java-home-javapath-shim (Oracle javapath JDK 탐색 오류)
+[별도 진행 중] fix/java-home-javapath-shim (Oracle javapath JDK 탐색 오류, Draft PR #147)
 [출시 이후 보류] Phase 4B 기관 관리 UI (#101) · 기존 Phase 8 구독/결제 (#106)
 ```
 
