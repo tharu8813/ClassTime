@@ -9,7 +9,7 @@ const { createSubmission, readSubmission } = require('../../../core/submission.c
 const { writeAtomic } = require('../../../core/atomic-file.cjs');
 const { CloudError } = require('../errors.cjs');
 const { createEnrollmentCache } = require('../enrollment/cache.cjs');
-const { createLearningClient, filterPublicTestResults } = require('./client.cjs');
+const { createLearningClient, filterPublicTestResults, UUID_RE } = require('./client.cjs');
 const {
   extractProblemPayload,
   uploadProblemManifest,
@@ -153,6 +153,16 @@ function createLearningService({
     }
   }
 
+  async function cloudWorkspaceId(accountId, enrollmentId, localWorkspaceId, metadata = {}) {
+    const index = await enrollmentCache.readIndex(accountId);
+    const indexed = index.items.find(item => item.id === enrollmentId)?.workspaceId;
+    const recorded = index.syncMeta[enrollmentId]?.cloudWorkspaceId || metadata.cloudWorkspaceId;
+    if (indexed && recorded && indexed.toLowerCase() !== String(recorded).toLowerCase()) throw new CloudError('integrity_mismatch');
+    const candidate = indexed || recorded || localWorkspaceId;
+    if (typeof candidate !== 'string' || !UUID_RE.test(candidate)) throw new CloudError('state_conflict', { message: '온라인 수업 정보를 다시 동기화해 주세요.' });
+    return candidate.toLowerCase();
+  }
+
   async function readSessionForEnrollment(accountId, enrollmentId) {
     return withLessonDocument(accountId, enrollmentId, async doc => {
       const session = doc.get(doc.profile.id, doc.workspaceId);
@@ -160,7 +170,7 @@ function createLearningService({
       return {
         session,
         profile: doc.profile,
-        workspaceId: doc.workspaceId,
+        workspaceId: await cloudWorkspaceId(accountId, enrollmentId, doc.workspaceId, session.distribution?.metadata),
         snapshotId: syncMeta?.snapshotId || session.distribution?.metadata?.snapshotId || session.distribution?.id || null
       };
     });
@@ -204,7 +214,7 @@ function createLearningService({
         const buffer = await fs.readFile(replayFile(accountId, p.submissionId));
         if (sha256Buffer(buffer) !== p.replaySha256) throw Error('checksum');
         const { session } = await readSubmission(buffer);
-        info = { session, workspaceId: session.workspace.id, snapshotId: session.distribution.id };
+        info = { session, workspaceId: await cloudWorkspaceId(accountId, item.enrollmentId, session.workspace.id), snapshotId: session.distribution.id };
       } catch {
         throw new CloudError('state_conflict', { message: '대기 중인 제출 원본을 확인할 수 없습니다. 로컬 제출 기록을 보존했습니다.' });
       }
@@ -830,7 +840,7 @@ function createLearningService({
         const syncMeta = await enrollmentCache.getSyncMeta(accountId, enrollmentId);
         sessionInfo = {
           session: structuredClone(session),
-          workspaceId: doc.workspaceId,
+          workspaceId: await cloudWorkspaceId(accountId, enrollmentId, doc.workspaceId, session.distribution?.metadata),
           snapshotId: syncMeta?.snapshotId || session.distribution?.metadata?.snapshotId || session.distribution?.id || null
         };
         if (alsoSaveLocalResult !== false && !localResultPath) {
@@ -1298,7 +1308,9 @@ function withCloudProblemIds(client, { problemIdMap }) {
   const toCloud = async (enrollmentId, id) => {
     if (typeof id !== 'string' || !id) return id;
     const map = await problemIdMap(enrollmentId);
-    return (map && map[id]) || id;
+    const mapped = map && Object.hasOwn(map, id) ? map[id] : id;
+    if (typeof mapped !== 'string' || !UUID_RE.test(mapped)) throw new CloudError('invalid_request', { message: '온라인 문제 ID를 확인할 수 없습니다. 수업을 다시 동기화해 주세요.' });
+    return mapped.toLowerCase();
   };
   const toLocalFn = async enrollmentId => {
     const map = await problemIdMap(enrollmentId);
