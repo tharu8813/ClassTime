@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import {
   ENROLLMENT_STATUSES,
+  MAX_STORAGE_OBJECT_BYTES,
   EnrollmentStatusPatch,
   JoinCodeCreate,
   JoinCodeIssued,
@@ -13,6 +14,7 @@ import {
   PublicationDetail,
   PublicationPatch,
   PublicationSnapshot,
+  PublishedLessonSelection,
   PublishRequest,
   Uuid,
   WorkspaceDraft,
@@ -22,6 +24,7 @@ import { dbContext } from '../db/context.ts';
 import {
   createPublicationSnapshot,
   getPublicationDetail,
+  getOwnedStudentManifestRef,
   issueJoinCode,
   listPublicationSnapshots,
   listWorkspaceEnrollments,
@@ -52,6 +55,7 @@ import { userRateLimit } from '../middleware/rate-limit.ts';
 import { parseIdempotencyKey, withIdempotency } from '../services/idempotency.ts';
 import {
   buildSnapshotManifests,
+  readSealedLessonIds,
   selectSnapshotLessons,
   generateSixDigitJoinCode,
   hmacJoinCode,
@@ -334,6 +338,30 @@ publicationRoutes.get('/v1/workspaces/:wsId/publication', requireAuth({ liveSess
   }
   const data = toPublicationDetailDto(row);
   return c.json({ data }, 200, { ETag: `"${data.settingsRevision}"` });
+});
+
+/** GET /v1/workspaces/:wsId/publication/lessons — restore the selected sealed set, not the mutable draft. */
+publicationRoutes.get('/v1/workspaces/:wsId/publication/lessons', requireAuth({ liveSession: true }), userRateLimit, requireClassroomOwner, async (c) => {
+  const wsId = parseUuidParam(c.req.param('wsId'), 'wsId');
+  const ctx = dbContext(c);
+  const row = await getPublicationDetail(ctx, wsId);
+  if (!row) throw new ApiError('not_found');
+  const detail = toPublicationDetailDto(row);
+  const base = { workspaceId: wsId, snapshotId: detail.snapshotId, sourceDraftRevision: detail.publishedDraftRevision, settingsRevision: detail.settingsRevision };
+  if (!detail.snapshotId) return c.json({ data: PublishedLessonSelection.parse({ ...base, lessonIds: [] }) }, 200, { 'Cache-Control': 'private, no-store' });
+  const ref = await getOwnedStudentManifestRef(ctx, wsId, detail.snapshotId);
+  const unavailable = () => new ApiError('upstream_unavailable', { status: 502, details: [{ issue: 'published_selection_unavailable' }] });
+  if (!ref || detail.publishedDraftRevision === null) throw unavailable();
+  const prefix = `published/${wsId}/${detail.snapshotId}/student/`;
+  if (typeof ref.student_manifest_key !== 'string' || !ref.student_manifest_key.startsWith(prefix)) throw unavailable();
+  const bucket = c.env.CLASSTIME_STORAGE;
+  if (!bucket) throw new ApiError('upstream_unavailable', { status: 503 });
+  const object = await bucket.get(ref.student_manifest_key);
+  if (!object || object.size > MAX_STORAGE_OBJECT_BYTES) throw unavailable();
+  const lessonIds = await readSealedLessonIds(new Uint8Array(await object.arrayBuffer()), {
+    workspaceId: wsId, snapshotId: detail.snapshotId, sourceDraftRevision: detail.publishedDraftRevision, sha256: ref.student_manifest_sha256,
+  });
+  return c.json({ data: PublishedLessonSelection.parse({ ...base, lessonIds }) }, 200, { 'Cache-Control': 'private, no-store' });
 });
 
 /** PATCH /v1/workspaces/:wsId/publication — update joinEnabled or schedule times; approval is always required. */
