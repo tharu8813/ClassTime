@@ -21,6 +21,7 @@ import { readJsonBody } from '../http/body.ts';
 import { parseUuidParam } from '../http/headers.ts';
 import { requireAuth } from '../middleware/auth.ts';
 import { requireClassroomOwner } from '../middleware/classroom-owner.ts';
+import { requireReviewStaff } from '../middleware/review-staff-access.ts';
 import { userRateLimit } from '../middleware/rate-limit.ts';
 import {
   recordGradingRunsBatch,
@@ -39,14 +40,19 @@ import type { AppEnv } from '../context.ts';
  * Teacher grading, feedback, resubmission requests, and gradebook routes
  * (LEARNING_SUBMISSION_API_CONTRACT.md §1.2).
  */
-export const gradingRoutes = new Hono<AppEnv>();
 
+
+/** Shared routes; review mode is chosen only by isolated app construction. */
+export function createGradingRoutes(review = false): Hono<AppEnv> {
+const gradingRoutes = new Hono<AppEnv>();
+const gate = (action:'grade') => review === true ? requireReviewStaff(true,action) : requireClassroomOwner;
+const operation = (name:string) => review === true ? 'review-multi-teacher:'+name : name;
 /** POST /v1/workspaces/:wsId/submissions/:submissionId/grading-runs — record teacher-local grading run. */
 gradingRoutes.post(
   '/v1/workspaces/:wsId/submissions/:submissionId/grading-runs',
   requireAuth({ liveSession: true }),
   userRateLimit,
-  requireClassroomOwner,
+  gate('grade'),
   async (c) => {
     const workspaceId = parseUuidParam(c.req.param('wsId'), 'wsId');
     const submissionId = parseUuidParam(c.req.param('submissionId'), 'submissionId');
@@ -58,7 +64,7 @@ gradingRoutes.post(
     const { status, data } = await withIdempotency(
       {
         actorId: c.get('auth').actorId,
-        operation: `grading-run:${workspaceId}:${submissionId}`,
+        operation: operation(`grading-run:${workspaceId}:${submissionId}`),
         key,
         body: JSON.stringify(body),
         waitUntil: waitUntilFor(c),
@@ -92,7 +98,7 @@ gradingRoutes.post(
   '/v1/workspaces/:wsId/grading-runs:batch',
   requireAuth({ liveSession: true }),
   userRateLimit,
-  requireClassroomOwner,
+  gate('grade'),
   async (c) => {
     const workspaceId = parseUuidParam(c.req.param('wsId'), 'wsId');
     const key = parseIdempotencyKey(c.req.header('Idempotency-Key'));
@@ -101,7 +107,7 @@ gradingRoutes.post(
     const { status, data } = await withIdempotency(
       {
         actorId: c.get('auth').actorId,
-        operation: `grading-batch:${workspaceId}`,
+        operation: operation(`grading-batch:${workspaceId}`),
         key,
         body: JSON.stringify(body),
         waitUntil: waitUntilFor(c),
@@ -124,7 +130,7 @@ gradingRoutes.post(
   '/v1/workspaces/:wsId/submissions/:submissionId/grades',
   requireAuth({ liveSession: true }),
   userRateLimit,
-  requireClassroomOwner,
+  gate('grade'),
   async (c) => {
     const workspaceId = parseUuidParam(c.req.param('wsId'), 'wsId');
     const submissionId = parseUuidParam(c.req.param('submissionId'), 'submissionId');
@@ -134,7 +140,7 @@ gradingRoutes.post(
     const { status, data } = await withIdempotency(
       {
         actorId: c.get('auth').actorId,
-        operation: `manual-grade:${workspaceId}:${submissionId}`,
+        operation: operation(`manual-grade:${workspaceId}:${submissionId}`),
         key,
         body: JSON.stringify(body),
         waitUntil: waitUntilFor(c),
@@ -160,7 +166,7 @@ gradingRoutes.post(
   '/v1/workspaces/:wsId/submissions/:submissionId/feedback',
   requireAuth({ liveSession: true }),
   userRateLimit,
-  requireClassroomOwner,
+  gate('grade'),
   async (c) => {
     const workspaceId = parseUuidParam(c.req.param('wsId'), 'wsId');
     const submissionId = parseUuidParam(c.req.param('submissionId'), 'submissionId');
@@ -177,7 +183,7 @@ gradingRoutes.post(
     const { status, data } = await withIdempotency(
       {
         actorId: c.get('auth').actorId,
-        operation: `feedback:${workspaceId}:${submissionId}`,
+        operation: operation(`feedback:${workspaceId}:${submissionId}`),
         key,
         body: JSON.stringify(body),
         waitUntil: waitUntilFor(c),
@@ -204,7 +210,7 @@ gradingRoutes.post(
   '/v1/workspaces/:wsId/submissions/:submissionId/resubmission-requests',
   requireAuth({ liveSession: true }),
   userRateLimit,
-  requireClassroomOwner,
+  gate('grade'),
   async (c) => {
     const workspaceId = parseUuidParam(c.req.param('wsId'), 'wsId');
     const submissionId = parseUuidParam(c.req.param('submissionId'), 'submissionId');
@@ -214,7 +220,7 @@ gradingRoutes.post(
     const { status, data } = await withIdempotency(
       {
         actorId: c.get('auth').actorId,
-        operation: `resubmission-request:${workspaceId}:${submissionId}`,
+        operation: operation(`resubmission-request:${workspaceId}:${submissionId}`),
         key,
         body: JSON.stringify(body),
         waitUntil: waitUntilFor(c),
@@ -239,7 +245,7 @@ gradingRoutes.delete(
   '/v1/workspaces/:wsId/submissions/:submissionId/resubmission-requests/:requestId',
   requireAuth({ liveSession: true }),
   userRateLimit,
-  requireClassroomOwner,
+  gate('grade'),
   async (c) => {
     const workspaceId = parseUuidParam(c.req.param('wsId'), 'wsId');
     const submissionId = parseUuidParam(c.req.param('submissionId'), 'submissionId');
@@ -255,10 +261,15 @@ gradingRoutes.get(
   '/v1/workspaces/:wsId/gradebook',
   requireAuth({ liveSession: true }),
   userRateLimit,
-  requireClassroomOwner,
+  gate('grade'),
   async (c) => {
     const workspaceId = parseUuidParam(c.req.param('wsId'), 'wsId');
     const raw = await getWorkspaceGradebook(dbContext(c), workspaceId);
     return c.json({ data: toWorkspaceGradebook(raw) }, 200);
   },
 );
+
+return gradingRoutes;
+}
+
+export const gradingRoutes = createGradingRoutes();

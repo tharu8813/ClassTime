@@ -20,6 +20,7 @@ import { readJsonBody } from '../http/body.ts';
 import { decodeCursor, encodeCursor, parsePageLimit, parseUuidParam } from '../http/headers.ts';
 import { requireAuth } from '../middleware/auth.ts';
 import { requireClassroomOwner } from '../middleware/classroom-owner.ts';
+import { requireReviewStaff } from '../middleware/review-staff-access.ts';
 import { userRateLimit } from '../middleware/rate-limit.ts';
 import { parseIdempotencyKey, withIdempotency } from '../services/idempotency.ts';
 import {
@@ -37,7 +38,7 @@ import type { AppEnv } from '../context.ts';
 /**
  * Student & teacher submission routes (LEARNING_SUBMISSION_API_CONTRACT.md §1.1, §1.2).
  */
-export const submissionRoutes = new Hono<AppEnv>();
+
 
 const OrderCursor = z.strictObject({ order: z.int().min(1) });
 /** Keyset over the whole sorted teacher list (see api.list_workspace_submissions): numbers are decimal strings. */
@@ -52,6 +53,10 @@ const ListCursor = z.strictObject({
   id: Uuid,
 });
 
+/** Shared routes; review mode is chosen only by isolated app construction. */
+export function createSubmissionRoutes(review = false): Hono<AppEnv> {
+const submissionRoutes = new Hono<AppEnv>();
+const gate = (action:'grade') => review === true ? requireReviewStaff(true,action) : requireClassroomOwner;
 /** POST /v1/enrollments/:enrollmentId/submissions — create immutable submission (idempotent). */
 submissionRoutes.post(
   '/v1/enrollments/:enrollmentId/submissions',
@@ -148,7 +153,7 @@ submissionRoutes.get(
   '/v1/workspaces/:wsId/submissions',
   requireAuth({ liveSession: true }),
   userRateLimit,
-  requireClassroomOwner,
+  gate('grade'),
   async (c) => {
     const workspaceId = parseUuidParam(c.req.param('wsId'), 'wsId');
     const rawProblem = c.req.query('problemId');
@@ -215,7 +220,7 @@ submissionRoutes.get(
   '/v1/workspaces/:wsId/submissions/:submissionId',
   requireAuth({ liveSession: true }),
   userRateLimit,
-  requireClassroomOwner,
+  gate('grade'),
   async (c) => {
     const workspaceId = parseUuidParam(c.req.param('wsId'), 'wsId');
     const submissionId = parseUuidParam(c.req.param('submissionId'), 'submissionId');
@@ -232,7 +237,7 @@ submissionRoutes.get(
   '/v1/workspaces/:wsId/submissions/:submissionId/manifest',
   requireAuth({ liveSession: true }),
   userRateLimit,
-  requireClassroomOwner,
+  gate('grade'),
   async (c) => {
     const workspaceId = parseUuidParam(c.req.param('wsId'), 'wsId');
     const submissionId = parseUuidParam(c.req.param('submissionId'), 'submissionId');
@@ -243,3 +248,8 @@ submissionRoutes.get(
     return c.json({ data: toSubmissionManifestRef(row) }, 200);
   },
 );
+
+return submissionRoutes;
+}
+
+export const submissionRoutes = createSubmissionRoutes();
