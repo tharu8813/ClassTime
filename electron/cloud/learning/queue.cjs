@@ -3,11 +3,28 @@
 // <userData>/cloud-learning/<accountIdHash>/{queue.json, state.json}
 // Written atomically with core/atomic-file.cjs; lazy-created on first write.
 const fs = require('node:fs/promises');
-const fsSync = require('node:fs');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
 const { writeAtomic } = require('../../../core/atomic-file.cjs');
 const { CloudError } = require('../errors.cjs');
+
+// Shared across store instances in this main process. Atomic rename alone does not
+// make a read-modify-write transaction atomic; serialize the complete transaction.
+const fileTails = new Map();
+function serialize(file, operation) {
+  const previous = fileTails.get(file) || Promise.resolve();
+  const run = previous.catch(() => {}).then(operation);
+  fileTails.set(file, run);
+  return run.finally(() => {
+    if (fileTails.get(file) === run) fileTails.delete(file);
+  });
+}
+const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const own = (obj, key) => Object.hasOwn(obj, key) ? obj[key] : undefined;
+const setOwn = (obj, key, value) => Object.defineProperty(obj, key, { value, enumerable: true, writable: true, configurable: true });
+function damagedStore() {
+  return new CloudError('integrity_mismatch', { message: '로컬 동기화 기록을 읽을 수 없습니다. 기존 기록을 덮어쓰지 않았습니다.' });
+}
 
 function accountIdHash(accountId) {
   if (typeof accountId !== 'string' || !accountId.trim()) throw new CloudError('unauthorized');
@@ -40,9 +57,11 @@ function createLearningStore({ userData, now = Date.now, uuid = randomUUID } = {
     try {
       const raw = await fs.readFile(file, 'utf8');
       const parsed = JSON.parse(raw);
-      return parsed && typeof parsed === 'object' ? parsed : fallback;
-    } catch {
-      return fallback;
+      if (!record(parsed)) throw damagedStore();
+      return parsed;
+    } catch (error) {
+      if (error.code === 'ENOENT') return fallback;
+      throw damagedStore();
     }
   }
 
@@ -55,9 +74,10 @@ function createLearningStore({ userData, now = Date.now, uuid = randomUUID } = {
 
   async function readQueue(accountId) {
     const file = queuePath(accountId);
-    if (!fsSync.existsSync(file)) return [];
-    const data = await readJson(file, { items: [] });
-    return Array.isArray(data.items) ? data.items : [];
+    const data = await readJson(file, { version: 1, items: [] });
+    if (data.version !== 1 || !Array.isArray(data.items)
+      || data.items.some(item => !record(item) || typeof item.id !== 'string' || typeof item.idempotencyKey !== 'string')) throw damagedStore();
+    return data.items;
   }
 
   async function writeQueue(accountId, items) {
@@ -108,8 +128,6 @@ function createLearningStore({ userData, now = Date.now, uuid = randomUUID } = {
 
   async function countPending(accountId, { enrollmentId = null } = {}) {
     if (!accountId) return 0;
-    const file = queuePath(accountId);
-    if (!fsSync.existsSync(file)) return 0;
     const items = await readQueue(accountId);
     return items.filter(item => (!enrollmentId || item.enrollmentId === enrollmentId) && item.status !== 'completed').length;
   }
@@ -160,14 +178,15 @@ function createLearningStore({ userData, now = Date.now, uuid = randomUUID } = {
 
   async function readState(accountId) {
     const file = statePath(accountId);
-    if (!fsSync.existsSync(file)) return { enrollments: {} };
     const data = await readJson(file, { enrollments: {} });
-    return { enrollments: data.enrollments && typeof data.enrollments === 'object' ? data.enrollments : {} };
+    if (!record(data.enrollments) || Object.values(data.enrollments).some(problems =>
+      !record(problems) || Object.values(problems).some(item => !record(item)))) throw damagedStore();
+    return { enrollments: data.enrollments };
   }
 
   async function getProblemState(accountId, enrollmentId, problemId) {
     const state = await readState(accountId);
-    return state.enrollments?.[enrollmentId]?.[problemId] || {
+    return own(own(state.enrollments, enrollmentId) || {}, problemId) || {
       draftRevision: 0,
       lastContentFingerprint: null,
       fileObjects: {},
@@ -178,20 +197,19 @@ function createLearningStore({ userData, now = Date.now, uuid = randomUUID } = {
 
   async function updateProblemState(accountId, enrollmentId, problemId, patch) {
     const state = await readState(accountId);
-    if (!state.enrollments[enrollmentId]) state.enrollments[enrollmentId] = {};
-    const prev = state.enrollments[enrollmentId][problemId] || {
+    if (!Object.hasOwn(state.enrollments, enrollmentId)) setOwn(state.enrollments, enrollmentId, {});
+    const problems = state.enrollments[enrollmentId];
+    const prev = own(problems, problemId) || {
       draftRevision: 0,
       lastContentFingerprint: null,
       fileObjects: {},
       lastSavedAt: null,
       conflict: null
     };
-    state.enrollments[enrollmentId][problemId] = {
-      ...prev,
-      ...patch
-    };
+    const next = { ...prev, ...patch };
+    setOwn(problems, problemId, next);
     await writeJson(statePath(accountId), state);
-    return state.enrollments[enrollmentId][problemId];
+    return next;
   }
 
   return {
@@ -199,14 +217,14 @@ function createLearningStore({ userData, now = Date.now, uuid = randomUUID } = {
     queuePath,
     statePath,
     submissionsDir,
-    enqueue,
-    listQueue,
-    countPending,
-    markCompleted,
-    markFailed,
-    resetForRetry,
-    getProblemState,
-    updateProblemState
+    enqueue: (accountId, ...args) => serialize(queuePath(accountId), () => enqueue(accountId, ...args)),
+    listQueue: (accountId, ...args) => serialize(queuePath(accountId), () => listQueue(accountId, ...args)),
+    countPending: (accountId, ...args) => !accountId ? Promise.resolve(0) : serialize(queuePath(accountId), () => countPending(accountId, ...args)),
+    markCompleted: (accountId, ...args) => serialize(queuePath(accountId), () => markCompleted(accountId, ...args)),
+    markFailed: (accountId, ...args) => serialize(queuePath(accountId), () => markFailed(accountId, ...args)),
+    resetForRetry: (accountId, ...args) => serialize(queuePath(accountId), () => resetForRetry(accountId, ...args)),
+    getProblemState: (accountId, ...args) => serialize(statePath(accountId), () => getProblemState(accountId, ...args)),
+    updateProblemState: (accountId, ...args) => serialize(statePath(accountId), () => updateProblemState(accountId, ...args))
   };
 }
 
