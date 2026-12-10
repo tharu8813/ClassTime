@@ -238,3 +238,18 @@ test('teacher publish IPC validates and forwards complete cloud lesson selection
   assert.equal((await invoke({ cloudWorkspaceId })).ok, true);
   assert.equal(Object.hasOwn(calls[1], 'lessonIds'), false);
 });
+
+test('published selection IPC is read-only, validates workspace scope and forwards only the ID', async () => {
+  const handlers = new Map(), calls = [];
+  registerCloudPublishHandlers({ handle: (name, handler) => handlers.set(name, handler) }, {
+    service: { getLessonSelection: async payload => { calls.push(payload); return { selection: { complete: true } }; } }
+  });
+  const workspaceId = crypto.randomUUID();
+  const invoke = payload => handlers.get('cloud:publish-lesson-selection')({}, payload);
+  assert.equal((await invoke({ cloudWorkspaceId: workspaceId })).ok, true);
+  assert.deepEqual(calls, [{ cloudWorkspaceId: workspaceId }]);
+  for (const payload of [null, [], { cloudWorkspaceId: 'invalid' }, { cloudWorkspaceId: workspaceId, actorId: crypto.randomUUID() }]) {
+    assert.equal((await invoke(payload)).error.code, 'invalid_request');
+  }
+  assert.equal(calls.length, 1);
+});
