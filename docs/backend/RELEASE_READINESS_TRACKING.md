@@ -26,7 +26,7 @@
 | **REL-10** | Phase 6 후속 | Student 다중 문제 충돌 해결 UI 개선(현재 첫 번째 충돌만 처리) | 미구현 | Phase 8B |
 | **REL-11** | Phase 6 후속 | Editor 수업 공지 작성 및 관리 UI 추가(API·학생 표시만 존재) | 미구현 | Phase 8B |
 | **REL-12** | Phase 6 후속 | 마감 시간 변경에 따른 지각 제출 판정 정책 정리(제출 시점 스냅샷 vs 현재 마감 기준) | 미정 | Phase 8B + 사용자 결정 |
-| **REL-13** | 품질 검증 | 실제 Windows 데스크톱 교사·학생 GUI E2E 검증, 기존 오프라인 기능 전체 회귀, 네트워크 단절·재연결 안정성 | 단위·원격 API E2E만 완료, GUI E2E 미실행 | Phase 9A |
+| **REL-13** | 품질 검증 | 실제 Windows 데스크톱 교사·학생 GUI E2E 검증, 기존 오프라인 기능 전체 회귀, 네트워크 단절·재연결 안정성 | 이전 단위·원격 API E2E 및 #181까지 통합 CI; 실제 전체 GUI E2E 미실행. [Windows 검증 체크리스트](../roadmaps/PRIVATE_CLASSROOM_WINDOWS_QA.md) 참조 | Phase 9A |
 | **REL-14** | 릴리스·지원 | 홈페이지(`site/`) 개편, 사용자 가이드·FAQ, 고객 문의/오류 제보 경로, Windows 설치 프로그램·자동 업데이트 확인 | 기존 v2.0.1 기준(온라인 안내 부재) | Phase 8C / 9B / 9C |
 
 ### 1.2 출시 후 개선 및 보류 항목 (Post-Launch / Deferred — 출시를 막지 않음)
