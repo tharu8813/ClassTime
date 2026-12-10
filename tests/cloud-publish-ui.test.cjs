@@ -151,6 +151,7 @@ test('openCloudPublishDialog 게시, 6자리 코드 1회 표시·복사, 수강�
     hasUnpublishedChanges: true,
     activeJoinCode: null
   };
+  let selectedIds = [], revision = 1, selectionError = null, failWrite = false;
   let enrollments = [
     { id: '22222222-2222-4222-8222-222222222222', displayName: '이학생', status: 'pending', requestedAt: '2026-12-09T01:00:00Z' }
   ];
@@ -162,10 +163,19 @@ test('openCloudPublishDialog 게시, 6자리 코드 1회 표시·복사, 수강�
     if (channel === 'cloud:publish-validate') {
       return { ok: true, valid: true, issues: [], summary: { lessonsCount: 1, problemsCount: 1, hiddenTestsCount: 0 } };
     }
-    if (channel === 'cloud:publish-publish') {
+    if (channel === 'cloud:publish-lesson-selection') {
+      if (selectionError) return { ok: false, error: selectionError };
+      return { ok: true, selection: { workspaceId: publication.workspaceId, localIds: selectedIds, missingCloudIds: [],
+        complete: true, draftRevision: 2, localRevision: 1, settingsRevision: revision } };
+    }
+    if (channel === 'cloud:publish-local-selection') {
+      if (failWrite) return { ok: false, error: { code: 'revision_conflict' } };
+      selectedIds = payload.localLessonIds;
+      revision += 1;
       publication = { ...publication, status: 'published', isLive: true, snapshotId: 'snap-1', publishedDraftRevision: 2, hasUnpublishedChanges: false };
       return { ok: true, publication };
     }
+    if (channel === 'cloud:publish-publish') throw Error('unsafe full-draft fallback');
     if (channel === 'cloud:publish-join-code-issue') {
       publication = { ...publication, activeJoinCode: { hasActiveCode: true, joinCodeId: 'jc-1', createdAt: '2026-12-09T01:05:00Z', expiresAt: null } };
       return { ok: true, joinCode: { id: 'jc-1', code: '482913', expiresAt: null, createdAt: '2026-12-09T01:05:00Z' } };
@@ -200,12 +210,37 @@ test('openCloudPublishDialog 게시, 6자리 코드 1회 표시·복사, 수강�
   const requiredApproval = dialog.find(n => n.tag === 'input' && n.type === 'checkbox' && n.disabled && n.checked);
   assert.ok(requiredApproval, 'mandatory teacher approval cannot be disabled');
 
-  // Click 온라인 게시
-  const pubBtn = dialog.find(n => n.tag === 'button' && n.textContent === '온라인 게시');
-  pubBtn.dispatchEvent(new Event('click'));
+  const publishButton = () => dialog.find(n => n.tag === 'button' && n.textContent === '선택 수업 게시');
+  const lessonCheck = () => dialog.find(n => n.tag === 'input' && n.getAttribute('data-publish-lesson-id') === ws.lessons[0].id);
+  assert.equal(lessonCheck().checked, false, 'first publication never defaults to all lessons');
+  assert.equal(publishButton().disabled, true);
+  lessonCheck().checked = true;
+  lessonCheck().dispatchEvent(new Event('change'));
+  assert.equal(publishButton().disabled, false);
+  publishButton().dispatchEvent(new Event('click'));
   await flush();
-  assert.ok(calls.some(c => c.channel === 'cloud:publish-publish' && c.payload.approvalRequired === true));
+  assert.deepEqual(calls.find(c => c.channel === 'cloud:publish-local-selection').payload, {
+    cloudWorkspaceId: publication.workspaceId, localLessonIds: [ws.lessons[0].id],
+    expectedDraftRevision: 2, expectedLocalRevision: 1, expectedSettingsRevision: 1
+  });
   assert.ok(dialog.text().includes('게시 중'));
+  assert.equal(lessonCheck().checked, true, 'published selection is restored after success');
+  failWrite = true;
+  publishButton().dispatchEvent(new Event('click'));
+  await flush();
+  assert.equal(calls.filter(c => c.channel === 'cloud:publish-local-selection').length, 2);
+  assert.ok(dialog.text().includes('게시 기준이 변경됨'));
+  assert.equal(publishButton(), undefined, 'failed write requires explicit refresh');
+  selectionError = { code: 'not_found' };
+  dialog.find(n => n.tag === 'button' && n.textContent === '게시 목록 새로고침').dispatchEvent(new Event('click'));
+  await flush();
+  assert.equal(publishButton(), undefined, 'failed read does not expose full-draft fallback');
+  assert.equal(calls.filter(c => c.channel === 'cloud:publish-publish').length, 0);
+  failWrite = false;
+  selectionError = null;
+  dialog.find(n => n.tag === 'button' && n.textContent === '게시 목록 새로고침').dispatchEvent(new Event('click'));
+  await flush();
+  assert.equal(lessonCheck().checked, true);
 
   // Switch to 입장 코드 tab, issue & copy 6-digit code
   const codeTab = dialog.find(n => n.tag === 'button' && n.textContent === '입장 코드');
