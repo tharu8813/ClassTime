@@ -10,6 +10,7 @@ import {
   nowSeconds,
   TEST_SUPABASE_URL,
   TEST_USER_ID,
+  TEST_SESSION_ID,
   unsignedToken,
   validClaims,
 } from '../helpers/tokens.ts';
@@ -214,7 +215,18 @@ describe('remote JWKS (Supabase /auth/v1/.well-known/jwks.json)', () => {
 
 describe('verified password AMR for future admin challenge service', () => {
   it('propagates signed password AMR after normal token/session verification', async () => {
-    const { app, request, signer } = await makeTestApp();
+    const sessionCalls: unknown[] = [];
+    let live = true;
+    const { app, request, signer } = await makeTestApp({
+      fetch: async (input, init) => {
+        const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+        expect(url.origin).toBe(TEST_SUPABASE_URL);
+        expect(url.pathname).toBe('/rest/v1/rpc/verify_live_session');
+        expect(init?.method).toBe('POST');
+        sessionCalls.push(JSON.parse(String(init?.body)));
+        return Response.json(live);
+      },
+    });
     app.get('/v1/test-admin-amr', requireAuth({ liveSession: true }), c =>
       c.json({ passwordAuthenticatedAt: c.get('auth').passwordAuthenticatedAt ?? null }));
     const now = nowSeconds();
@@ -232,5 +244,13 @@ describe('verified password AMR for future admin challenge service', () => {
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({ passwordAuthenticatedAt: expected });
     }
+    expect(sessionCalls).toHaveLength(7);
+    for (const call of sessionCalls) expect(call).toEqual({ p_user_id: TEST_USER_ID, p_session_id: TEST_SESSION_ID });
+    live = false;
+    const token = await signer.sign(validClaims({
+      is_anonymous: false, iat: now, amr: [{ method: 'password', timestamp: now-1 }],
+    }));
+    await expect401(await request('/v1/test-admin-amr', { headers: bearer(token) }), 'session_revoked');
+    expect(sessionCalls).toHaveLength(8);
   });
 });

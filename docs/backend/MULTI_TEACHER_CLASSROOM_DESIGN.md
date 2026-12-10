@@ -93,3 +93,8 @@ CI 48577538484 job 149262009610은 B1/B2와 초대 수락/권한 검사를 지�
 ## Phase C2a Worker 관리자 인증 서비스 연결 기반
 
 #207 head 7416936 전체 CI 4/4, Cloud replay 48583707629 job 149284142744 durable challenge lifecycle PASS 및 55 migration 복원 성공. Supabase JWT 공식 AMR 문서(https://supabase.com/docs/guides/auth/jwt-fields) 기준 서명 검증 후 password timestamp를 선택적으로 AuthContext에 전달(일반 JWT 접근 정책은 변경하지 않음). anonymous 또는 OAuth client claim은 관리자 password 증명에서 제외. 관리자 인증 서비스에 15분 이내 password AMR 및 만료되지 않은 JWT, 명시적 enabled/전용 secret, live admin 재검사 포트를 강제한다. issue/reserve/digest/send/finish와 verify/read/HMAC/consume 경로, 코드·이메일·digest 비노출, 실패 시 fail closed. 테스트는 fake port로만 실행. 기존 관리자 라우트와 singleton 정책 변경 없음. 현재 store/send는 인터페이스이고 실제 PostgREST RPC/Resend adapter, Auth 변경 trigger 권한 및 AMR 실제 세션 검증, DB 권한 엔진 cutover는 아직 필요. 실제 route 등록과 새 secret/메일 발송은 검증/별도 승인 전 금지. 15분 password fresh는 제안값이며 proof 30분과 구분; 운영 재인증 UX와 proof expiry 검토 필요. CI 대기. DEVFLOW_STOP.
+
+
+### C2a CI fixture correction
+
+Worker API 48586583833 job 149294635851: typecheck succeeded; seven challenge-service tests passed, 420 passed/1 failed/8 skipped overall. The signed AMR route requires live session but the default fake Supabase responds 404 to verify_live_session, producing DbError[404] and HTTP 500. Supply a specific fake HTTP RPC response, assert verified actor/session arguments on every request, and test revocation with an actual false RPC response. Keep production middleware and all AMR assertions unchanged. Bundle and audit were skipped; rerun required. DEVFLOW_STOP.
