@@ -786,6 +786,61 @@ describe('cloud learning service: autosave, conflict backup, offline queue, subm
     assert.equal(fake.state.submissions.size, 3);
   });
 
+  it('persists fresh online submission before upload and recovers interruption before POST or after server acknowledgement', async () => {
+    fake = await startFakeLearningCloud();
+    const userData = await fsp.mkdtemp(path.join(os.tmpdir(), 'ct-durable-submit-'));
+    tempDirs.push(userData);
+    const enrollmentId = crypto.randomUUID(), workspaceId = crypto.randomUUID(), snapshotId = crypto.randomUUID(), problemId = crypto.randomUUID();
+    fake.seedEnrollment({ enrollmentId, workspaceId, snapshotId, problems: [{ problemId, visible: true, attemptLimit: 3 }] });
+    const { cachePath, openDocument } = await createLockedLessonDoc({ userData, accountId: STUDENT_ONE.id, enrollmentId, workspaceId, snapshotId,
+      problems: [{ id: problemId, title: '제출 복구', description: '', type: 'console', points: 100,
+        files: [{ id: 'f1', path: 'Main.java', content: 'class Main {}', readOnly: false }],
+        tests: [{ id: 't1', type: 'console', input: '', expectedOutput: '', weight: 1, required: true }] }]
+    });
+    const options = { enrollmentId, problemId, alsoSaveLocalResult: false };
+    const first = buildContext(fake, { userData, openDocument }).service;
+    // Interrupt before writing the manifest metadata, after the upload.
+    first.store.updateQueuedPayload = async () => { throw new Error('simulated interruption before POST'); };
+    await assert.rejects(first.submitProblem(options), /simulated interruption before POST/);
+    assert.equal(fake.state.submissions.size, 0);
+    const [intent] = await first.store.listQueue(STUDENT_ONE.id);
+    assert.equal(intent.payload.snapshotId, snapshotId);
+    assert.ok(intent.payload.replaySha256);
+    assert.equal(intent.payload.manifestObjectId, undefined);
+    assert.equal(intent.status, 'pending');
+    const frozenPath = path.join(first.store.submissionsDir(STUDENT_ONE.id), 'pending-' + intent.payload.submissionId + '.classresult');
+    assert.ok(fs.existsSync(frozenPath));
+
+    const doc = await openDocument(cachePath);
+    doc.mutate(doc.profile.id, doc.workspaceId, session => { session.codes.f1 = 'class Main { int later; }'; });
+    await doc.flush(); await doc.close();
+
+    const second = buildContext(fake, { userData, openDocument }).service;
+    assert.equal((await second.retryQueue({ enrollmentId })).processed, 1);
+    const originalId = [...fake.state.submissions.keys()][0];
+    assert.equal((await second.getSubmissionDetail({ enrollmentId, submissionId: originalId })).files[0].content, 'class Main {}');
+    assert.equal(fs.existsSync(frozenPath), false);
+
+    // A fresh request now commits at the server, but local acknowledgement cleanup is interrupted.
+    second.store.markCompleted = async () => { throw new Error('simulated interruption after POST'); };
+    await assert.rejects(second.submitProblem(options), /simulated interruption after POST/);
+    assert.equal(fake.state.submissions.size, 2);
+    const [committed] = await second.store.listQueue(STUDENT_ONE.id);
+    assert.ok(committed.payload.manifestObjectId);
+    assert.ok(committed.payload.replaySha256);
+    assert.notEqual(committed.idempotencyKey, intent.idempotencyKey);
+    const committedId = [...fake.state.submissions.keys()].find(id => id !== originalId);
+    assert.equal(fake.state.submissions.get(committedId).manifestObjectId, committed.payload.manifestObjectId);
+
+    const restarted = buildContext(fake, { userData, openDocument }).service;
+    assert.equal((await restarted.retryQueue({ enrollmentId })).processed, 1);
+    assert.equal(fake.state.submissions.size, 2, 'replay must not create a third submission');
+    assert.equal((await restarted.getSubmissionDetail({ enrollmentId, submissionId: committedId })).files[0].content, 'class Main { int later; }');
+    assert.equal((await restarted.store.listQueue(STUDENT_ONE.id)).length, 0);
+    const posts = fake.state.calls.filter(c => c.method === 'POST' && c.path.endsWith('/submissions'));
+    assert.deepEqual(posts.map(c => c.headers['idempotency-key']), [intent.idempotencyKey, committed.idempotencyKey, committed.idempotencyKey]);
+  });
+
   it('recovers local code, offline queue, and unresolved conflicts after force-quit and reconnects cleanly', async () => {
     fake = await startFakeLearningCloud();
     const userData = await fsp.mkdtemp(path.join(os.tmpdir(), 'classtime-8b-crash-'));
