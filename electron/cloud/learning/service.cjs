@@ -281,7 +281,7 @@ function createLearningService({
 
   // ---- 2. saveDraft -----------------------------------------------------------------------------
 
-  function saveDraft(args = {}) { return serializeDraft(args, saveDraftNow); }
+  async function saveDraft(args = {}) { return serializeDraft(args, saveDraftNow); }
 
   async function saveDraftNow({ enrollmentId, problemId, reason = 'manual', recordVersion = false, signal }, accountId, assertCurrent) {
     const localState = await store.getProblemState(accountId, enrollmentId, problemId);
@@ -420,7 +420,7 @@ function createLearningService({
 
   // ---- 3. resolveConflict -----------------------------------------------------------------------
 
-  function resolveConflict(args = {}) { return serializeDraft(args, resolveConflictNow); }
+  async function resolveConflict(args = {}) { return serializeDraft(args, resolveConflictNow); }
 
   async function resolveConflictNow({ enrollmentId, problemId, resolution, signal }, accountId, assertCurrent) {
     if (!['keep-local', 'use-cloud'].includes(resolution)) {
