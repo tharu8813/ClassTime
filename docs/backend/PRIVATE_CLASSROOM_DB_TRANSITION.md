@@ -47,3 +47,9 @@
 ### 운영 플래그 및 공지 경계 후속 검증
 
 기존 `api.list_announcements`는 staff edit/grade helper와 별도의 active/completed 수강 경로를 사용한다. owner 후보와 함께 승인 학생 조회, 미승인·기존 교사 거부, 철회 공지 비노출 및 기존 교사 기록 유지, anon/authenticated 직접 RPC 거부를 검증한다. 관리자 generic flag PATCH는 결제/무료 정책 전환 및 자동 이메일/정리 활성화를 막고 이메일/정리 긴급 중지는 허용한다. 기존 플래그 실제 값은 바꾸지 않는다. Worker의 직접 privileged DB 호출은 아직 DB owner 설정 일치 검증 및 원격 검증 대상이다.
+
+## CLI 마이그레이션 승격 리허설 (2026-12-10)
+
+Cloud database replay CI의 일회용 checkout에서 기존 전체 migration replay 및 종전 정책 회귀를 먼저 실행하고, 고정된 Supabase CLI 2.79.0의 `migration new classtime_private_classroom_rehearsal`로 새 파일을 생성한다. CLI 생성 버전이 기존 SQL보다 최신인지 확인하고 승인/owner 검토본을 순서대로 결합한다. 동일 생성 파일을 legacy fixture 전환 트랜잭션에서 검증한 뒤 rollback하고, `migration up --local`로 실제 일회용 DB 이력에 적용한다. 이력 등록 및 새 운영자/학생 권한, 미설정 시 fail-closed, 새 참여 승인 강제, private 자료 접근 차단, blocked 재참여 차단, fixture rollback을 별도 확인한다. 성공한 파일은 CI artifact로만 7일 보관한다.
+
+이 단계는 정식 migration 커밋/manifest 갱신이나 원격 적용이 아니다. 기존 3개 pending migration 포함 전체 replay가 선행된다. 기존 schema_contract 및 과거 정책 회귀를 삭제/완화하지 않으며 전환 전 검증과 전환 후 비공개 정책 검증을 구분한다. 결과 및 생성 SQL 검토 후 CLI 생성 버전의 정식 파일을 별도 PR로 승격하고 manifest pending에 등록할 필요가 있다. Worker의 직접 privileged 호출과 DB/Worker owner 일치, 기존 승인 학생 검토, 로컬/원격 실제 GUI 검증은 남아 있다. 운영자 ID 등록, remote migration up/db push/repair 및 원격 배포는 별도 승인 전 금지.
