@@ -62,3 +62,21 @@ acceptance and independent operator authorization are still required before
 promotion. Test uses only a restored synthetic database and rolls back.
 Nonempty grade/submission preservation, account deletion/retention, and
 deployment/dispatch cutover remain follow-up gates.
+
+## C3d-4b-2 populated learning rehearsal: existing RPC defect
+
+PR #232 Cloud database replay 48672327064, job 149601339843, reached the
+restored populated-course fixture after all earlier review checks passed.
+The legacy api.upsert_student_progress record-version branch failed with
+ambiguous enrollment_id (OUT parameter versus ON CONFLICT inference
+column). The review-only repair resolves the exact existing unique
+constraint by its ordered columns and replaces only the conflict target
+with ON CONFLICT ON CONSTRAINT. It checks the original function owner,
+ACL, security mode and configuration remain unchanged and refuses an
+unexpected body/constraint. No historical migration bytes were changed.
+The disposable rollback rehearsal applies the repair before creating
+the legacy history fixture, keeps the real history creation assertion
+and also checks a stale revision retry does not create a second history
+row. New CI required; later grading and migration assertions have not
+yet executed. Promote a separately reviewed forward migration before
+any live repair. DEVFLOW_STOP.
