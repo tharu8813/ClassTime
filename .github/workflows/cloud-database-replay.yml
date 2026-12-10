@@ -66,11 +66,15 @@ jobs:
           file="${generated[0]}"
           test "$(basename "$file")" = "$(find supabase/migrations -maxdepth 1 -name '*.sql' -printf '%f\n' | LC_ALL=C sort | tail -1)"
           {
+            printf 'BEGIN;\n'
             printf '%s\n' '-- CLI-generated rehearsal only; not approved for deployment.'
             cat supabase/review/private_classroom_approval.sql
             printf '\n'
             cat supabase/review/private_classroom_owner.sql
+            printf '\nCOMMIT;\n'
           } > "$file"
+          test "$(head -1 "$file")" = 'BEGIN;'
+          test "$(tail -1 "$file")" = 'COMMIT;'
           sha256sum "$file"
           printf 'CLASSROOM_REHEARSAL_MIGRATION=%s\n' "$file" >> "$GITHUB_ENV"
       - name: Test private classroom owner candidate (rollback only)
@@ -83,7 +87,11 @@ jobs:
             printf 'BEGIN;\n'
             cat supabase/review/private_classroom_approval_before.sql
             cat supabase/review/private_classroom_owner_before.sql
-            cat "$CLASSROOM_REHEARSAL_MIGRATION"
+            # The surrounding fixture transaction owns rollback. Strip only the
+            # generated file's outer BEGIN/COMMIT, never statements in its body.
+            test "$(head -1 "$CLASSROOM_REHEARSAL_MIGRATION")" = 'BEGIN;'
+            test "$(tail -1 "$CLASSROOM_REHEARSAL_MIGRATION")" = 'COMMIT;'
+            sed '1d;$d' "$CLASSROOM_REHEARSAL_MIGRATION"
             cat supabase/review/private_classroom_owner_after.sql
             printf 'ROLLBACK;\n'
           } | docker exec -i "${db[0]}" psql -U postgres -d postgres -v ON_ERROR_STOP=1
