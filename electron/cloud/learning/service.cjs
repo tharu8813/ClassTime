@@ -5,7 +5,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const classtimeFile = require('../../../core/classtime-file.cjs');
-const { createSubmission } = require('../../../core/submission.cjs');
+const { createSubmission, readSubmission } = require('../../../core/submission.cjs');
 const { writeAtomic } = require('../../../core/atomic-file.cjs');
 const { CloudError } = require('../errors.cjs');
 const { createEnrollmentCache } = require('../enrollment/cache.cjs');
@@ -14,7 +14,8 @@ const {
   extractProblemPayload,
   uploadProblemManifest,
   downloadManifestWithFiles,
-  applyManifestToSession
+  applyManifestToSession,
+  sha256Buffer
 } = require('./manifest.cjs');
 const { createLearningStore } = require('./queue.cjs');
 const { createAutosaveScheduler, DEFAULT_IDLE_DEBOUNCE_MS, DEFAULT_MIN_INTERVAL_MS } = require('./autosave.cjs');
@@ -170,6 +171,49 @@ function createLearningService({
     const target = path.join(dir, `${enrollmentId}-${stamp}.classresult`);
     await writeAtomic(target, encoded.buffer);
     return target;
+  }
+
+  function replayFile(accountId, submissionId) {
+    if (typeof submissionId !== 'string' || !/^[0-9a-f-]{36}$/i.test(submissionId)) throw new CloudError('invalid_request');
+    return path.join(store.submissionsDir(accountId), 'pending-' + submissionId + '.classresult');
+  }
+
+  async function freezeSubmission(accountId, submissionId, session) {
+    const target = replayFile(accountId, submissionId);
+    const encoded = await createSubmission(session);
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await writeAtomic(target, encoded.buffer);
+    return sha256Buffer(encoded.buffer);
+  }
+
+  async function readFrozenSubmission(accountId, item) {
+    const p = item.payload || {};
+    if (!p.snapshotId || !p.contentFingerprint) throw new CloudError('state_conflict', { message: '원래 제출 기준을 확인할 수 없습니다. 로컬 기록을 확인해 주세요.' });
+    let info;
+    if (p.replaySha256) {
+      try {
+        const buffer = await fs.readFile(replayFile(accountId, p.submissionId));
+        if (sha256Buffer(buffer) !== p.replaySha256) throw Error('checksum');
+        const { session } = await readSubmission(buffer);
+        info = { session, workspaceId: session.workspace.id, snapshotId: session.distribution.id };
+      } catch {
+        throw new CloudError('state_conflict', { message: '대기 중인 제출 원본을 확인할 수 없습니다. 로컬 제출 기록을 보존했습니다.' });
+      }
+    } else {
+      // Legacy queue entries may only be retried if their current content is provably identical.
+      info = await readSessionForEnrollment(accountId, item.enrollmentId);
+    }
+    let fingerprint;
+    try { fingerprint = extractProblemPayload(info.session, item.problemId).contentFingerprint; } catch { /* excluded or invalid */ }
+    if (info.snapshotId !== p.snapshotId || info.session.distribution.id !== p.snapshotId || fingerprint !== p.contentFingerprint) {
+      throw new CloudError('state_conflict', { message: '제출 당시 수업 또는 코드가 변경되었습니다. 기존 제출 기록을 확인해 주세요.' });
+    }
+    return info;
+  }
+
+  async function removeFrozenSubmission(accountId, item) {
+    if (!item?.payload?.replaySha256) return;
+    await fs.rm(replayFile(accountId, item.payload.submissionId), { force: true }).catch(() => {});
   }
 
   const autosave = createAutosaveScheduler({
@@ -701,7 +745,7 @@ function createLearningService({
         const session = doc.get(doc.profile.id, doc.workspaceId);
         const syncMeta = await enrollmentCache.getSyncMeta(accountId, enrollmentId);
         sessionInfo = {
-          session,
+          session: structuredClone(session),
           workspaceId: doc.workspaceId,
           snapshotId: syncMeta?.snapshotId || session.distribution?.metadata?.snapshotId || session.distribution?.id || null
         };
@@ -710,12 +754,14 @@ function createLearningService({
         }
       });
 
+      if (sessionInfo.snapshotId !== sessionInfo.session.distribution.id) throw new CloudError('state_conflict', { message: '현재 수업 게시본을 다시 열어 주세요.' });
       const localPayload = extractProblemPayload(sessionInfo.session, problemId);
       const contentFingerprint = localPayload.contentFingerprint;
       const queuedItems = await store.listQueue(accountId, { enrollmentId });
       const existingQueued = queuedItems.find(
         item => item.kind === 'submission'
           && item.problemId === problemId
+          && item.payload?.snapshotId === sessionInfo.snapshotId
           && item.payload?.contentFingerprint === contentFingerprint
       ) || null;
 
@@ -767,12 +813,13 @@ function createLearningService({
         });
 
         await store.updateProblemState(accountId, enrollmentId, problemId, {
-          fileObjects: uploadedManifest.fileObjects,
-          lastContentFingerprint: uploadedManifest.contentFingerprint
+          // A submission is immutable history, not an acknowledged draft write.
+          fileObjects: uploadedManifest.fileObjects
         });
 
         if (existingQueued) {
           await store.markCompleted(accountId, existingQueued.id);
+          await removeFrozenSubmission(accountId, existingQueued);
           await refreshPendingCount(accountId);
           emit({ type: 'queue_updated', enrollmentId, problemId, pending: cachedPending });
         }
@@ -797,6 +844,10 @@ function createLearningService({
               }
             : {};
 
+          const replaySha256 = !uploadedManifest && !existingQueued?.payload?.replaySha256
+            ? await freezeSubmission(accountId, submissionId, sessionInfo.session)
+            : existingQueued?.payload?.replaySha256;
+          const replayPatch = replaySha256 ? { replaySha256 } : {};
           if (existingQueued) {
             await store.markFailed(accountId, existingQueued.id, {
               status: 'pending',
@@ -805,6 +856,7 @@ function createLearningService({
               payloadPatch: {
                 snapshotId: sessionInfo.snapshotId,
                 contentFingerprint,
+                ...replayPatch,
                 ...manifestPatch
               }
             });
@@ -820,6 +872,7 @@ function createLearningService({
                 snapshotId: sessionInfo.snapshotId,
                 submissionId,
                 contentFingerprint,
+                ...replayPatch,
                 ...manifestPatch
               }
             });
@@ -934,8 +987,8 @@ function createLearningService({
             let snapshotId = item.payload?.snapshotId || null;
 
             if (!manifestObjectId) {
-              const sessionInfo = await readSessionForEnrollment(accountId, item.enrollmentId);
-              snapshotId = snapshotId || sessionInfo.snapshotId;
+              const sessionInfo = await readFrozenSubmission(accountId, item);
+              snapshotId = sessionInfo.snapshotId;
               const localState = await store.getProblemState(accountId, item.enrollmentId, item.problemId);
               const uploaded = await uploadProblemManifest({
                 client,
@@ -956,6 +1009,8 @@ function createLearningService({
               sizeBytes = uploaded.sizeBytes;
               childObjectIds = uploaded.childObjectIds;
               uploadedPayloadPatch = { snapshotId, manifestObjectId, sha256, sizeBytes, childObjectIds };
+              // Persist the actual uploaded manifest before the potentially uncertain submission request.
+              await store.markFailed(accountId, item.id, { status: 'pending', payloadPatch: uploadedPayloadPatch });
             }
 
             await client.createSubmission({
@@ -972,6 +1027,7 @@ function createLearningService({
               signal
             });
             await store.markCompleted(accountId, item.id);
+            await removeFrozenSubmission(accountId, item);
             processed++;
           }
         } catch (error) {
