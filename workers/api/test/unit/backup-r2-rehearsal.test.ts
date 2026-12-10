@@ -12,6 +12,12 @@ type BackupEntry = RegistryRow & {
   httpMetadata: R2HTTPMetadata;
   customMetadata: Record<string, string>;
 };
+// Copy fixture bytes into a non-shared buffer for R2 and Web Crypto.
+function ownedBuffer(bytes: Uint8Array): ArrayBuffer {
+  const buffer = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(buffer).set(bytes);
+  return buffer;
+}
 async function hash(bytes: ArrayBuffer): Promise<string> {
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
     b => b.toString(16).padStart(2, '0')).join('');
@@ -75,9 +81,9 @@ async function restore(bucket: R2Bucket, prefix: string, entries: BackupEntry[])
 async function fixture() {
   const prefix = 'synthetic-backup/' + crypto.randomUUID() + '/';
   const values = [
-    { key: prefix + 'published/lesson.json', bytes: new TextEncoder().encode('{"synthetic":true}').buffer,
+    { key: prefix + 'published/lesson.json', bytes: ownedBuffer(new TextEncoder().encode('{"synthetic":true}')),
       httpMetadata: { contentType: 'application/json', cacheControl: 'private, no-store' }, customMetadata: { kind: 'student', fixture: 'true' } },
-    { key: prefix + 'published/../CON/과제.bin', bytes: new Uint8Array([0, 1, 128, 255]).buffer,
+    { key: prefix + 'published/../CON/과제.bin', bytes: ownedBuffer(new Uint8Array([0, 1, 128, 255])),
       httpMetadata: { contentType: 'application/octet-stream', contentDisposition: 'attachment' }, customMetadata: { kind: 'private', fixture: 'true' } },
     { key: prefix + 'submission/empty', bytes: new ArrayBuffer(0),
       httpMetadata: { contentType: 'application/octet-stream' }, customMetadata: { kind: 'submission', fixture: 'true' } },
