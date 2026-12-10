@@ -7,6 +7,8 @@ const { version } = require('../package.json');
 const { lockPackaging, verifyUnpackedSecurity } = require('./package-role-security.cjs');
 
 const root = path.resolve(__dirname, '..');
+const { parsePackageProfile } = require('./package-cloud-profile.cjs');
+const { BUILD_CLOUD_MARKER } = require('../electron/cloud/config.cjs');
 
 function findCompiler() {
   if (process.env.INNO_SETUP_COMPILER) {
@@ -28,12 +30,17 @@ function run(command, args) {
   if (result.status !== 0) throw new Error(`${path.basename(command)} 실행 실패 (${result.status ?? result.signal})`);
 }
 
-async function main(role) {
-  if (!['teacher', 'student', 'all'].includes(role)) throw new Error('Usage: node scripts/package-windows.cjs student|teacher|all');
+async function main(role, args) {
+  if (!['teacher', 'student', 'all'].includes(role)) throw new Error('Usage: node scripts/package-windows.cjs student|teacher|all [--private-config <absolute JSON>]');
   if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('Windows x64 환경에서 빌드하세요.');
+  const cloudProfile = parsePackageProfile(args, root);
+  const privateBuild = cloudProfile.profile === 'private-classroom';
   const unlock=lockPackaging(root);
+  let wroteCloudMarker = false;
   const roleMarker = path.join(root, 'electron', 'build-role.json');
   try {
+  fs.writeFileSync(BUILD_CLOUD_MARKER, JSON.stringify(cloudProfile) + '\n', { flag: 'wx' });
+  wroteCloudMarker = true;
   const compiler = findCompiler();
   for (const file of ['bin/java.exe', 'bin/javac.exe', 'legal/java.base/LICENSE']) {
     if (!fs.existsSync(path.join(root, 'vendor', 'jdk', file))) {
@@ -55,18 +62,22 @@ async function main(role) {
     const configPath = require.resolve('../config/electron-builder.cjs');
     delete require.cache[configPath];
     const config = require(configPath);
-    await build({ projectDir: root, targets: Platform.WINDOWS.createTarget('dir', Arch.x64), config: { ...config, electronDist } });
+    const output = privateBuild ? path.join('release', 'private', appRole) : path.join('release', appRole);
+    const unpacked = path.join(root, output, 'win-unpacked');
+    await build({ projectDir: root, targets: Platform.WINDOWS.createTarget('dir', Arch.x64), config: { ...config, directories: { ...config.directories, output }, electronDist } });
     const files = [`${config.executableName}.exe`, 'resources/app.asar', 'resources/jdk/bin/javac.exe', 'resources/native/ClassTimeSandbox.exe'];
     for (const file of files) {
-      if (!fs.existsSync(path.join(root, 'release', appRole, 'win-unpacked', file))) throw new Error(`앱 빌드 파일 누락: ${file}`);
+      if (!fs.existsSync(path.join(unpacked, file))) throw new Error(`앱 빌드 파일 누락: ${file}`);
     }
-    await verifyUnpackedSecurity(path.join(root,'release',appRole,'win-unpacked'),appRole);
+    await verifyUnpackedSecurity(unpacked,appRole,cloudProfile);
     console.log('[ClassTime] '+appRole+' ASAR 역할 및 Electron 보안 설정 검증 완료');
-    run(compiler, ['/Qp', `/DAppRole=${appRole}`, `/DAppVersion=${version}`, path.join(root, 'config', 'installer.iss')]);
+    run(compiler, ['/Qp', `/DAppRole=${appRole}`, `/DAppVersion=${version}`, ...(privateBuild ? ['/DPrivateClassroom=1'] : []), path.join(root, 'config', 'installer.iss')]);
   }
   } finally {
-    try { fs.rmSync(roleMarker,{force:true}); } finally { unlock(); }
+    try { if (wroteCloudMarker) fs.rmSync(BUILD_CLOUD_MARKER,{force:true}); } finally {
+      try { fs.rmSync(roleMarker,{force:true}); } finally { unlock(); }
+    }
   }
 }
 
-main(process.argv[2]).catch(error => { console.error(error.message); process.exitCode = 1; });
+main(process.argv[2], process.argv.slice(3)).catch(error => { console.error(error.message); process.exitCode = 1; });

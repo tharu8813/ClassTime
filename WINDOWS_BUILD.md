@@ -261,3 +261,36 @@ npm.cmd run dist:windows
 - [파일 형식](docs/FILE_FORMAT.md)
 - [제3자 라이선스 고지](THIRD_PARTY_NOTICES.md)
 - [MIT 라이선스](LICENSE)
+
+## 9. 비공개 교육용 설치본 후보 (Phase 9C, 승인 및 실제 검증 필요)
+
+일반 `dist:student` / `dist:teacher` / `dist:windows`는 기본 오프라인 빌드를 유지한다. 개발 환경변수는 설치본에 주입하지 않는다. #95의 비공개 운영 정책에 따라 실제 서버와 계정 설정은 승인 후에만 사용하며, 이 절차 자체는 원격 배포 또는 학생 사용 승인이 아니다.
+
+별도 승인된 비공개 후보를 만들 때만 저장소 밖 절대 경로에 JSON을 준비한다. 아래 주소와 키는 **테스트 예시**이며 실제 값이 아니다. 실제 빌드 전 #118에서 서버 버전/권한/DB/백업을 검증하고 승인된 주소 및 Supabase 공개 키로 교체한다. Secret, service_role 키, 운영자 ID, 메일 API 키 및 토큰은 입력 금지. JSON에는 다음 다섯 항목(프로필과 네 엔드포인트)만 허용한다.
+
+```json
+{
+  "profile": "private-classroom",
+  "endpoints": {
+    "apiBaseUrl": "https://api.example.test",
+    "supabaseUrl": "https://auth.example.test",
+    "webAccountUrl": "https://account.example.test",
+    "publishableKey": "sb_publishable_testfixture"
+  }
+}
+```
+
+```powershell
+# 실제 승인된 로컬 설정 파일 경로로 변경
+$profile = 'C:\\ClassTime-QA\\private-profile.json'
+node scripts/package-windows.cjs all --private-config $profile
+node scripts/verify-package-security.cjs all --private-config $profile
+Get-ChildItem .\\release\\private-windows\\*-Setup.exe | Get-FileHash -Algorithm SHA256
+Get-ChildItem .\\release\\private-windows\\*-Setup.exe | Get-AuthenticodeSignature | Select-Object Path, Status
+```
+
+- 빌드 시 고정 프로필 `electron/build-cloud.json`을 ASAR 안에 넣고 실제 ASAR의 프로필·값, 역할 및 Electron fuse를 확인한다. 일반 빌드에서는 주소/키가 비어 있어야 한다. 프로필은 빌드 종료 시 삭제한다. 이전 비정상 종료로 남은 marker가 있으면 빌드를 중단한다. 빌드가 완전히 끝났는지 확인 후 생성 marker만 정리한다. 소스에 값을 커밋하지 않는다.
+- 비공개 후보의 unpacked 앱은 `release/private/<role>/win-unpacked`, 설치 파일은 `release/private-windows/ClassTime-{Student|Teacher}-Private-<version>-x64-Setup.exe`에 생성된다. 일반 설치본과 섞어 업로드하지 않는다. 공개 GitHub Releases에 비공개 후보를 등록하지 않는다.
+- 비공개 설치본은 공개 GitHub 업데이트를 조회/다운로드/설치하지 않는다. 일반 오프라인 설치본의 stable/beta 업데이트 동작은 유지한다. 비공개 업데이트는 승인된 수동 설치본 교체로만 준비하며 별도의 자동 업데이트 배포 채널은 구현하지 않았다.
+- 역할별 기존 AppId, 설치 경로와 사용자 데이터 위치는 유지한다. 별도 병행 설치가 아니므로 실제 운영 PC에서 시험하지 않는다. 테스트 환경에서 일반판 → 비공개 후보 및 비공개 후보 → 다음 승인 후보의 수동 설치 후 데이터, safeStorage 세션(동일 승인 Auth 환경에서만), 학습/제출 큐와 파일 연결을 확인한다. 다른 Auth 환경의 기존 세션 재사용을 가정하지 않는다. 기존 일반판으로 돌아가려면 백업과 승인된 복구 절차를 사용한다.
+- 실제 설치 파일 생성, Authenticode 서명 상태와 서명자 검토, 설치/업그레이드/제거, Windows GUI, 두 PC/원격 검증은 로컬 담당자가 증적을 남겨야 한다. SHA-256은 파일 일치 확인이며 코드 서명이나 서버 승인 자체를 보장하지 않는다. ASAR 검사 범위는 역할·프로필·필수 파일·fuse이며 모든 종속성의 비밀값 검사를 대체하지 않는다.

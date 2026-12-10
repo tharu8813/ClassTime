@@ -28,8 +28,13 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\{#AppExe}
 SetupIconFile=..\electron\icons\{#AppRole}.ico
+#ifdef PrivateClassroom
+OutputDir=..\release\private-windows
+OutputBaseFilename={#DownloadName}-Private-{#AppVersion}-x64-Setup
+#else
 OutputDir=..\release\windows
 OutputBaseFilename={#DownloadName}-{#AppVersion}-x64-Setup
+#endif
 Compression=lzma2
 ChangesAssociations=yes
 SolidCompression=yes
@@ -46,7 +51,11 @@ Name: "relaunch"; Description: "설치가 끝나면 {#AppName} 시작"; GroupDes
 
 [Files]
 ; Let Setup replace these files transactionally. Pre-deleting the installed bundle bypasses its rollback.
+#ifdef PrivateClassroom
+Source: "..\release\private\{#AppRole}\win-unpacked\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+#else
 Source: "..\release\{#AppRole}\win-unpacked\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+#endif
 
 #if AppRole == "student"
 Source: "..\electron\icons\lesson.ico"; DestDir: "{app}"; Flags: ignoreversion
