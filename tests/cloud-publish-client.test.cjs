@@ -191,3 +191,73 @@ test('publication uses the exact post-sync revision and rejects an unknown revis
   assert.equal(status.publication.currentDraftRevision, null);
   assert.equal(status.publication.publishedDraftRevision, null);
 });
+
+test('selected publication requires matching sealed lesson IDs and revision before changing the pointer', async () => {
+  const { createCloudPublishService } = require('../electron/cloud/publish/service.cjs');
+  const workspaceId = crypto.randomUUID();
+  const snapshotId = crypto.randomUUID();
+  const first = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const second = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const calls = [];
+  const base = { id: snapshotId, sourceDraftRevision: 8 };
+  let response = { ...base, lessonIds: [second, first.toUpperCase()] };
+  const api = { request: async (method, url, opts) => {
+    calls.push({ method, url, opts });
+    if (url.endsWith('/snapshots')) return { data: response };
+    if (url.endsWith('/publication:publish')) return { data: { workspaceId, snapshotId, currentDraftRevision: 8, publishedDraftRevision: 8, isLive: true } };
+    throw new Error('Unexpected request');
+  } };
+  let syncs = 0;
+  const service = createCloudPublishService({
+    api, auth: { getAccountId: () => 'synthetic-account' },
+    workspaceApi: { hasOpenWorkspace: () => true, getFilename: () => 'synthetic.classworkspace' },
+    syncEngine: {
+      getStatus: () => ({ linked: true, cloudWorkspaceId: workspaceId, lastSyncedRevision: 7, hasLocalChanges: true }),
+      syncWorkspace: async () => { syncs++; return { status: 'synced', draftRevision: 8 }; }
+    }
+  });
+  const selection = { cloudWorkspaceId: workspaceId, lessonIds: [second, first.toUpperCase()] };
+  const success = await service.publish(selection);
+  assert.deepEqual(calls[0].opts.body, { lessonIds: [first, second] });
+  assert.equal(calls[0].opts.ifMatch, '8');
+  assert.equal(calls[1].opts.body.snapshotId, snapshotId);
+  assert.deepEqual(success.snapshot.lessonIds, [first, second]);
+  assert.equal(syncs, 1);
+
+  for (const [value, code] of [
+    [base, 'client_upgrade_required'],
+    [{ ...base, lessonIds: null }, 'invalid_response'],
+    [{ ...base, lessonIds: [first] }, 'invalid_response'],
+    [{ ...base, lessonIds: [first, second, crypto.randomUUID()] }, 'invalid_response'],
+    [{ ...base, lessonIds: [first, first.toUpperCase()] }, 'invalid_response'],
+    [{ ...base, lessonIds: [first, second], sourceDraftRevision: 7 }, 'invalid_response'],
+    [{ ...base, lessonIds: [first, second], id: null }, 'invalid_response'],
+    [{ ...base, lessonIds: [first, second], workspaceId: crypto.randomUUID() }, 'invalid_response'],
+    [{ ...base, lessonIds: [first, second], workspaceId: 42 }, 'invalid_response']
+  ]) {
+    calls.length = 0;
+    response = value;
+    await assert.rejects(service.publish(selection), { code });
+    assert.equal(calls.length, 1);
+    assert.ok(calls[0].url.endsWith('/snapshots'));
+  }
+
+  calls.length = 0;
+  const before = syncs;
+  for (const invalid of [
+    { lessonIds: [] }, { lessonIds: null }, { lessonIds: 'local-id' },
+    { lessonIds: ['local-id'] }, { lessonIds: [first, first.toUpperCase()] },
+    { lessonIds: Array(1) }, { lessonIds: Array.from({ length: 501 }, () => crypto.randomUUID()) },
+    { createSnapshot: false }, { createSnapshot: null }, { snapshotId }
+  ]) {
+    await assert.rejects(service.publish({ ...selection, ...invalid }), { code: 'invalid_request' });
+  }
+  assert.equal(calls.length, 0);
+  assert.equal(syncs, before);
+
+  // Old callers continue sending an empty body; acknowledgement is not required.
+  response = base;
+  await service.publish({ cloudWorkspaceId: workspaceId });
+  assert.deepEqual(calls[0].opts.body, {});
+  assert.ok(calls[1].url.endsWith('/publication:publish'));
+});

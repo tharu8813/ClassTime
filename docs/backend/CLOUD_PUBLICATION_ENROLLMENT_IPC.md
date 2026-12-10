@@ -28,7 +28,7 @@
 |---|---|---|---|
 | `cloud:publish-status` | `{ cloudWorkspaceId }` | `publication: { workspaceId, status, snapshotId, isLive, canJoin, approvalRequired, joinEnabled, scheduledStartAt, scheduledEndAt, activeStudents, pendingStudents, studentLimit, activeJoinCode, currentDraftRevision, publishedDraftRevision, hasUnpublishedChanges }` | 현재 게시 상태·미게시 변경 여부·활성 코드 메타 조회 |
 | `cloud:publish-validate` | `{ cloudWorkspaceId? }` | `valid: boolean, issues: Array<{ level: 'error'\|'warning', message, lessonId?, problemId? }>, summary: { lessonsCount, problemsCount, hiddenTestsCount }` | 게시 전 로컬/클라우드 초안 유효성 검사(빈 문제, 평가 모드 충돌 등) |
-| `cloud:publish-publish` | `{ cloudWorkspaceId, createSnapshot?: boolean, snapshotId?, approvalRequired?, joinEnabled?, scheduledStartAt?, scheduledEndAt? }` | `publication, snapshot?` | (필요 시 동기화 + 스냅샷 생성 후) 온라인 게시 또는 예약 게시 |
+| `cloud:publish-publish` | `{ cloudWorkspaceId, createSnapshot?: boolean, snapshotId?, lessonIds?: string[], approvalRequired?, joinEnabled?, scheduledStartAt?, scheduledEndAt? }` | `publication, snapshot?` | (필요 시 동기화 + 스냅샷 생성 후) 온라인 게시 또는 예약 게시 |
 | `cloud:publish-unpublish` | `{ cloudWorkspaceId }` | `publication` | 게시 종료(`offline`) |
 | `cloud:publish-settings` | `{ cloudWorkspaceId, approvalRequired?, joinEnabled?, scheduledStartAt?, scheduledEndAt? }` | `publication` | 참여 허용·예약 시각 수정. 비공개 운영에서는 교사 승인 필수, 기존 호환용 approvalRequired 값은 서버에서 true로 강제 |
 | `cloud:publish-snapshots` | `{ cloudWorkspaceId, cursor?, limit? }` | `items, page` | 게시 스냅샷 버전 이력 조회 |
@@ -40,6 +40,8 @@
 | `cloud:publish-deadline-set` | `{ cloudWorkspaceId, problemId, dueAt: string \| null }` | `deadline` | 문제별 마감 시각 설정/해제 |
 
 스냅샷 생성은 동기화 성공 응답의 `draftRevision`을 `If-Match`로 전달한다. 동기화하지 않은 경우 연결된 로컬 리비전 또는 원격 게시 상태의 현재 리비전을 사용하며, 유효한 리비전이 없으면 `precondition_failed`로 게시를 중단한다. 동기화 직후 더 최신의 원격 리비전을 다시 가져와 자동 게시하지 않는다.
+
+선택적 `lessonIds`는 새 스냅샷에 포함할 전체 수업의 클라우드 UUID 집합이다(1~500개, 대소문자 무관 중복 불가). 로컬 legacy ID, 빈 배열, 기존 `snapshotId` 또는 `createSnapshot: false`와 동시 지정은 거부한다. 미지정은 기존 전체 초안 게시 방식이다. Main 프로세스는 생성 응답의 `lessonIds`와 `sourceDraftRevision`을 검증하고 일치할 때만 `publication:publish`를 호출한다. 구버전 서버의 확인 누락은 `client_upgrade_required`, 불일치/잘못된 응답은 `invalid_response`로 종료한다. 봉인만 완료된 미게시 스냅샷은 자동 삭제하지 않는다. 이 IPC는 교사 전용이며 기존 채널 경계를 유지한다. 실제 UI의 수업 UUID 매핑, 현재 게시 집합 복원, 동시 게시 및 학생 데이터 보존 검증은 후속이다.
 
 ### 교사 이벤트 (`cloud:publish-event`)
 `window.classTime.onCloudPublishEvent(callback)`로 수신:

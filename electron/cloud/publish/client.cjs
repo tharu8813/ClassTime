@@ -12,6 +12,14 @@ function assertUuid(value) {
   return value;
 }
 
+// Explicit selection is the complete cloud UUID set, never an empty list or local legacy IDs.
+function normalizeLessonIds(value) {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 500) throw new CloudError('invalid_request');
+  const ids = Array.from(value, id => assertUuid(id).toLowerCase()).sort();
+  if (new Set(ids).size !== ids.length) throw new CloudError('invalid_request');
+  return ids;
+}
+
 function assertOptionalIsoDate(value) {
   if (value === undefined) return undefined;
   if (value === null || value === '') return null;
@@ -101,14 +109,35 @@ function sanitizeEnrollment(raw) {
 function createPublishClient({ api, uuid = randomUUID } = {}) {
   if (!api) throw new TypeError('api client is required');
 
-  async function createSnapshot({ workspaceId, ifMatch, idempotencyKey = uuid(), signal } = {}) {
+  async function createSnapshot({ workspaceId, ifMatch, lessonIds, idempotencyKey = uuid(), signal } = {}) {
     const id = assertUuid(workspaceId);
-    const opts = { body: {}, idempotencyKey, signal };
+    const selection = lessonIds === undefined ? undefined : normalizeLessonIds(lessonIds);
+    const expectedRevision = revisionOrNull(ifMatch);
+    if (selection !== undefined && (expectedRevision === null || expectedRevision < 1)) {
+      throw new CloudError('precondition_failed');
+    }
+    const opts = { body: selection === undefined ? {} : { lessonIds: selection }, idempotencyKey, signal };
     if (ifMatch !== undefined && ifMatch !== null && String(ifMatch).trim() !== '') {
       opts.ifMatch = String(ifMatch);
     }
     const res = await api.request('POST', `/v1/workspaces/${id}/snapshots`, opts);
-    return { snapshot: sanitizeSnapshot(res.data), etag: res.etag || null };
+    const snapshot = sanitizeSnapshot(res.data);
+    if (selection !== undefined) {
+      // Older Workers may ignore the body and seal the entire draft. Never publish that snapshot.
+      if (res.data?.lessonIds === undefined) throw new CloudError('client_upgrade_required', {
+        message: '서버가 수업 선택을 확인하지 못했습니다. 게시하지 않았습니다.'
+      });
+      let acknowledged;
+      try { acknowledged = normalizeLessonIds(res.data.lessonIds); }
+      catch { throw new CloudError('invalid_response'); }
+      if (acknowledged.length !== selection.length || acknowledged.some((id, i) => id !== selection[i])
+        || typeof snapshot?.id !== 'string' || !UUID.test(snapshot.id) || snapshot.sourceDraftRevision !== expectedRevision
+        || (res.data.workspaceId != null && (typeof res.data.workspaceId !== 'string' || res.data.workspaceId.toLowerCase() !== id.toLowerCase()))) {
+        throw new CloudError('invalid_response');
+      }
+      snapshot.lessonIds = acknowledged;
+    }
+    return { snapshot, etag: res.etag || null };
   }
 
   async function listSnapshots({ workspaceId, cursor, limit, signal } = {}) {
@@ -264,6 +293,7 @@ function createPublishClient({ api, uuid = randomUUID } = {}) {
 module.exports = {
   createPublishClient,
   revisionOrNull,
+  normalizeLessonIds,
   sanitizePublication,
   sanitizeSnapshot,
   sanitizeEnrollment,
