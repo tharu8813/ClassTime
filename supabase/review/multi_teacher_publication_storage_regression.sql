@@ -31,7 +31,7 @@ grant select on cutover_fixture to service_role;
 set local role service_role;
 do $$
 declare f cutover_fixture%rowtype; w uuid; w2 uuid; bill uuid; bill2 uuid; inv uuid; j jsonb; r record;
-  rev bigint; pub_rev bigint; prob uuid; en uuid; snap uuid:=gen_random_uuid();
+  rev bigint; pub_rev bigint; grading_rev bigint; prob uuid; en uuid; snap uuid:=gen_random_uuid();
   file_req uuid:=gen_random_uuid(); private_req uuid:=gen_random_uuid(); student_req uuid:=gen_random_uuid();
   later_req uuid:=gen_random_uuid(); file_key text; private_key text; student_key text;
   h text:=repeat('a',64); hp text:=repeat('b',64); hs text:=repeat('c',64); code_hash text:=repeat('d',64);
@@ -74,17 +74,26 @@ begin
  select * into r from api.complete_storage_object(f.c,file_req,128,h);
  if r.status is distinct from 'ready' then raise exception 'Collaborator complete failed'; end if;
  select * into r from api.apply_draft_changes(f.c,w,rev,jsonb_build_array(
-   jsonb_build_object('op','upsert_lesson','legacyId','l1','title','Lesson','sortOrder',1),
-   jsonb_build_object('op','upsert_problem','legacyId','p1','lessonRef','l1','title','Problem','language','python','problemType','coding','assessmentMode','learning','points',10,'sortOrder',1),
-   jsonb_build_object('op','upsert_project_node','problemRef','p1','path','main.py','nodeType','file','objectKey',file_key,'sha256',h,'sizeBytes',128)
+   jsonb_build_object('op','upsert','entity','lesson','legacyId','l1',
+     'fields',jsonb_build_object('title','Lesson','position',1)),
+   jsonb_build_object('op','upsert','entity','problem','legacyId','p1',
+     'fields',jsonb_build_object('lessonLegacyId','l1','title','Problem','language','python','problemType','console','assessmentMode','learning','points',10,'position',1)),
+   jsonb_build_object('op','upsert','entity','project_node','legacyId','n1',
+     'fields',jsonb_build_object('problemLegacyId','p1','path','main.py','nodeType','file','objectRequestId',file_req))
  ));
- rev:=r.draft_revision; prob:=(r.id_map->>'p1')::uuid;
+ rev:=r.draft_revision; prob:=(r.id_map->>'problem:p1')::uuid;
+ if prob is null or r.id_map->>'lesson:l1' is null or r.id_map->>'project_node:n1' is null
+   or not exists(select 1 from public.problems p where p.id=prob and p.workspace_id=w and p.deleted_at is null)
+   or not exists(select 1 from public.problem_project_nodes n where n.problem_id=prob and n.workspace_id=w
+     and n.path='main.py' and n.object_key=file_key and n.sha256=h and n.size_bytes=128)
+ then raise exception 'Collaborator draft sync failed to create expected entities'; end if;
+ select p.grading_version into strict grading_rev from public.problems p where p.id=prob and p.workspace_id=w;
  perform api.reserve_storage_object(f.c,student_req,'publication_student',256,hs,w,null,student_key);
  perform api.complete_storage_object(f.c,student_req,256,hs);
  perform api.reserve_storage_object(f.c,private_req,'publication_private',256,hp,w,null,private_key);
  perform api.complete_storage_object(f.c,private_req,256,hp);
  select * into r from api.create_publication_snapshot(f.c,w,rev,student_key,hs,private_key,hp,
-   jsonb_build_array(jsonb_build_object('problemId',prob,'gradingVersion',1)),array[file_key]);
+   jsonb_build_array(jsonb_build_object('problemId',prob,'gradingVersion',grading_rev)),array[file_key]);
  if r.id is distinct from snap or r.sealed_at is null then raise exception 'Collaborator snapshot failed'; end if;
  select * into r from api.set_publication_state(f.c,w,'publish',snap,false,true,null,null,null);
  if r.status is distinct from 'published' or r.approval_required is distinct from true or r.is_live is distinct from true
