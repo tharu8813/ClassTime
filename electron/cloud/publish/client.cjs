@@ -153,6 +153,29 @@ function createPublishClient({ api, uuid = randomUUID } = {}) {
     return { publication: sanitizePublication(res.data), etag: res.etag || null };
   }
 
+  async function getPublishedLessonSelection({ workspaceId, signal } = {}) {
+    const id = assertUuid(workspaceId).toLowerCase();
+    const res = await api.request('GET', `/v1/workspaces/${id}/publication/lessons`, { signal });
+    const raw = res.data;
+    const invalid = () => new CloudError('invalid_response');
+    if (!raw || typeof raw.workspaceId !== 'string' || raw.workspaceId.toLowerCase() !== id
+      || !Number.isSafeInteger(raw.settingsRevision) || raw.settingsRevision < 1
+      || !Array.isArray(raw.lessonIds)) throw invalid();
+    if (raw.snapshotId === null) {
+      if (raw.sourceDraftRevision !== null || raw.lessonIds.length !== 0) throw invalid();
+    } else if (typeof raw.snapshotId !== 'string' || !UUID.test(raw.snapshotId)
+      || !Number.isSafeInteger(raw.sourceDraftRevision) || raw.sourceDraftRevision < 1 || raw.lessonIds.length === 0) {
+      throw invalid();
+    }
+    const lessonIds = Array.from(raw.lessonIds, value => {
+      if (typeof value !== 'string' || !UUID.test(value)) throw invalid();
+      return value.toLowerCase();
+    });
+    if (new Set(lessonIds).size !== lessonIds.length) throw invalid();
+    return { workspaceId: id, snapshotId: raw.snapshotId?.toLowerCase() ?? null,
+      sourceDraftRevision: raw.sourceDraftRevision, settingsRevision: raw.settingsRevision, lessonIds };
+  }
+
   async function patchPublication({ workspaceId, approvalRequired, joinEnabled, scheduledStartAt, scheduledEndAt, ifMatch, signal } = {}) {
     const id = assertUuid(workspaceId);
     if (ifMatch === undefined || ifMatch === null || String(ifMatch).trim() === '') {
@@ -278,6 +301,7 @@ function createPublishClient({ api, uuid = randomUUID } = {}) {
     createSnapshot,
     listSnapshots,
     getPublication,
+    getPublishedLessonSelection,
     patchPublication,
     publishWorkspace,
     unpublishWorkspace,
