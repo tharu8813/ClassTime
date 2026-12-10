@@ -139,6 +139,16 @@ function createLearningStore({ userData, now = Date.now, uuid = randomUUID } = {
     return next.length !== items.length;
   }
 
+  async function updateQueuedPayload(accountId, id, patch) {
+    const items = await readQueue(accountId);
+    const index = items.findIndex(item => item.id === id);
+    if (index < 0) throw new CloudError('state_conflict', { message: '대기 중인 제출 기록을 찾을 수 없습니다.' });
+    const item = items[index];
+    items[index] = { ...item, payload: { ...item.payload, ...patch }, updatedAt: new Date(now()).toISOString() };
+    await writeQueue(accountId, items);
+    return items[index];
+  }
+
   async function markFailed(accountId, id, { status = 'failed', errorCode = 'network_unavailable', errorMessage = '', payloadPatch = null } = {}) {
     const items = await readQueue(accountId);
     const ts = new Date(now()).toISOString();
@@ -221,6 +231,7 @@ function createLearningStore({ userData, now = Date.now, uuid = randomUUID } = {
     listQueue: (accountId, ...args) => serialize(queuePath(accountId), () => listQueue(accountId, ...args)),
     countPending: (accountId, ...args) => !accountId ? Promise.resolve(0) : serialize(queuePath(accountId), () => countPending(accountId, ...args)),
     markCompleted: (accountId, ...args) => serialize(queuePath(accountId), () => markCompleted(accountId, ...args)),
+    updateQueuedPayload: (accountId, ...args) => serialize(queuePath(accountId), () => updateQueuedPayload(accountId, ...args)),
     markFailed: (accountId, ...args) => serialize(queuePath(accountId), () => markFailed(accountId, ...args)),
     resetForRetry: (accountId, ...args) => serialize(queuePath(accountId), () => resetForRetry(accountId, ...args)),
     getProblemState: (accountId, ...args) => serialize(statePath(accountId), () => getProblemState(accountId, ...args)),
