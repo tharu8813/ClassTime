@@ -169,3 +169,8 @@ Cloud replay 48607437311 job 149370177947 passed every earlier review through wo
 ### C3c-2c repository signature correction
 
 Worker API 48622650895 job 149424837427: 457 passed, 8 skipped, one static db-boundary contract failure caused by missing space in `ctx:DbContext`. Correct all three new repository signatures (announcements, storage, publications), preserving existing context-first test and authorization logic. Verify all exported async signatures in changed modules against the existing contract regex before commit. Fresh CI required; prior Cloud replay and Windows checks were still running. No deployment, remote data or email changes. DEVFLOW_STOP.
+
+
+### C3c-2c SQL ACL regression correction
+
+Head 4674bc9 Worker API passed. Cloud replay 48623233305 job 149426871056 passed earlier rollback reviews and the new mixed-access business regression DO block, then failed at the trailing ACL DO block: SQL text contained single-dollar delimiters (`do $ begin ... end $;`). The generated replacement had collapsed double-dollar delimiters. Use paired named `$acl$` delimiters and verify both anon/authenticated lack EXECUTE on all four new routines and service_role retains EXECUTE; verify rollback removes all four routines. Preserve all business assertions and actual authorization definitions. Fresh CI required; no production SQL, remote data, deploy or email change. DEVFLOW_STOP.

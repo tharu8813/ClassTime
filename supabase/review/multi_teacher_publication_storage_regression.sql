@@ -157,11 +157,18 @@ begin
  then raise exception 'Revocation damaged student or owner access'; end if;
 end $$;
 reset role;
-do $ begin
- if has_function_privilege('anon','api.review_storage_lookup(uuid,uuid,uuid,boolean)','execute')
- or has_function_privilege('authenticated','api.review_current_student_manifest(uuid,uuid,uuid,uuid)','execute')
- or has_function_privilege('authenticated','private.review_current_student_manifest(uuid,uuid,uuid,uuid)','execute')
- or has_function_privilege('authenticated','api.review_list_announcements(uuid,uuid,uuid,integer,timestamptz,uuid)','execute')
- then raise exception 'Mixed RPC exposed to clients'; end if;
-end $;
+-- Verify every new mixed-access entry point for both untrusted client roles.
+do $acl$
+declare signature text;
+begin
+ foreach signature in array array['api.review_storage_lookup(uuid,uuid,uuid,boolean)',
+   'api.review_current_student_manifest(uuid,uuid,uuid,uuid)',
+   'private.review_current_student_manifest(uuid,uuid,uuid,uuid)',
+   'api.review_list_announcements(uuid,uuid,uuid,integer,timestamptz,uuid)'] loop
+   if has_function_privilege('anon',signature,'execute')
+      or has_function_privilege('authenticated',signature,'execute')
+      or not has_function_privilege('service_role',signature,'execute')
+   then raise exception 'Mixed RPC ACL mismatch: %',signature; end if;
+ end loop;
+end $acl$;
 select 'PASS: review-only publication enrollment gradebook storage and mixed access cutover' as result;
