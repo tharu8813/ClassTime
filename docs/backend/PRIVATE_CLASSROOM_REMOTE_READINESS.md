@@ -58,3 +58,12 @@
 ### 잔여 캐시 검토
 
 `enrollment-join`의 서버 idempotency cache는 최대 24시간 기존 응답을 재생하므로 승인/차단 후 상태 표시가 오래될 수 있다. 실제 자료/진도/제출 접근은 별도 DB 권한 검사가 필요하고, 이를 접근 권한 증거로 사용하면 안 된다. 동일 키·다른 본문 충돌 및 재참여 멱등성 계약을 보존하는 방안을 설계한 뒤 합성 테스트로 검증한다. 캐시 삭제나 새 RPC가 이번 문서에서 실행된 것은 아니다. #192의 HTTP cache-control 수정과 구분한다.
+
+
+## 최종 통합 및 백업 게이트 (2026-12-10 KST)
+
+기준 main `23577a07808760937d547c30d9abd623876c384c`. #192~195 병합 및 main CI Runtime contracts 48513296043, Worker API 48513295983, ClassTime CI 48513296031 성공. 위 잔여 join cache 검토는 #194에서 해결하고 #195에서 withdraw replay의 현재 상태 검사를 추가했다. cache hit의 과거 성공은 권한 증명이 아니며 cache miss/만료의 영구 멱등성은 보장하지 않는다. #185는 자동 Pages 배포 경계로 보류.
+
+직전 읽기 전용 조회: remote ledger 50개와 manifest version/name 일치(누락/추가 0), pending 4개, baseline 제외. public 테이블 79개 RLS on; 정책 없는 71개는 anon/authenticated의 SELECT/INSERT/UPDATE/DELETE/TRUNCATE 테이블 권한 없음. anon/authenticated 실행 가능 api RPC 0, 조회 가능 non-invoker public view 0. 보안 advisor INFO 1/WARN 1/ERROR 0 (유출 비밀번호 검사 미활성). 실제 dev 승인 기본 false 및 owner table 미생성; active enrollment 27건(실제/합성 여부 미확인, 보존). 위험 플래그 3개 false. 이 기록은 metadata 검사이며 전체 RLS 의미/실사용 검증이 아니다.
+
+다음 차단 조건: [DB·R2 일관 백업 및 복구 계획](PRIVATE_CLASSROOM_BACKUP_RECOVERY.md). 실제 플랜/백업 목록, 복구 가능성 및 로컬 Windows QA 미확인. 개인 데이터 백업 추출, 새 자원/토큰 생성, 유지보수/복원/원격 적용은 별도 승인. 이전 Worker 조회는 배포 직전 재확인한다. DEVFLOW_STOP 유지.

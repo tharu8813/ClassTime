@@ -1,0 +1,53 @@
+# 비공개 ClassTime 백업·복구 승인 게이트
+
+2026-12-10 KST / #95 #118 #143 #145. **계획서, 미실행.** 기준 main `23577a07808760937d547c30d9abd623876c384c`. 이 문서는 실제 데이터 조회·추출·다운로드, 백업 생성, 비용 발생, 자격 증명 생성, DB/R2 변경 또는 복구 승인에 해당하지 않는다.
+
+## 1. 백업 범위와 차단 조건
+
+| 대상 | 필요한 증거 |
+|---|---|
+| Supabase | 프로젝트/플랜, 백업 방식/시각 UTC, schema·roles·data·migration ledger 및 custom auth/storage 변경, 복구 결과 |
+| R2 classtime-dev | 같은 유지보수 시점의 key·bytes·SHA-256·필요한 HTTP/custom metadata 및 복구 매핑, 별도 암호화 사본 |
+| Worker / 계정 웹 | Git commit, 배포 버전, binding 이름/타입, domain, auth redirect/SMTP/template 등 설정 복원 절차; secret 값은 GitHub에 금지 |
+| 로컬 앱 | 별도 테스트 프로필의 워크스페이스·학습 기록 보존 및 설치본/업그레이드 검증 |
+
+Supabase의 자동 DB 백업은 Pro 이상(일일); Free는 별도 CLI logical export가 권장된다. 실제 플랜 및 백업 목록은 아직 미확인. DB 백업만으로 R2 파일을 복원할 수 없다. Supabase 관리형 백업을 사용할 수 있어도 최신 복구 시각, 보존 기간, 복구 대상 및 R2 동시점 사본을 확인한다. 자동 백업이 없다면 직접 암호화 백업을 고려할 수 있으며 유료 전환은 강제하지 않는다.
+
+## 2. 실행 전 사용자에게 확인할 항목
+
+- Supabase Dashboard > Database > Backups에서 실제 플랜, 이용 가능한 복원 지점 및 시각을 확인. 실제 연결 문자열/비밀번호/토큰은 채팅에 공유하지 않는다.
+- 사용자와 허용 가능한 데이터 손실 범위(RPO), 복구 목표 시간(RTO), 보존 기간, 백업 책임자 및 접근 권한 결정. 수업 데이터가 있을 수 있으므로 개인정보 처리·학교/보호자 절차도 검토.
+- 실제 데이터가 포함된 백업은 별도 명시적 승인 후 사용자 PC의 접근 제한된 암호화 저장소에 생성. 평문 dump, object 목록, 학생 코드/성적, 키/비밀번호를 GitHub(비공개 포함), Actions artifact, 채팅, 외부 AI에 올리지 않는다. 외부 보관 및 비용은 별도 승인.
+- 새 키 발급/폐기, 비용 발생, 원격 유지보수 및 복원은 각각 별도 승인. CLI 버전/도구 준비와 합성 fixture 리허설은 실제 데이터 추출과 분리.
+
+## 3. 승인된 수동 백업 계획
+
+1. 대상 프로젝트/버킷 및 원격 ledger를 재확인한다. 실제 서비스와 Cron을 포함한 쓰기를 승인된 유지보수 절차로 중지하고 진행 중 upload/DB 쓰기를 정리한다. 단순히 DB dump 시각과 R2 copy 시작 시각이 같다고 일관 스냅샷을 가정하지 않는다.
+2. Supabase CLI 버전, `supabase db dump --help`, Docker 환경, PostgreSQL 클라이언트 버전 및 공식 문서를 확인한다. 공식 절차의 roles/schema/data-only dump와 별도 migration history(schema/data)를 검토하고 auth/storage custom 변경, 필요한 extensions, Vault/암호화 키 및 설정 복원 범위를 확인한다. 실제 비밀값이 커맨드라인/기록/로그에 노출되지 않는 로컬 실행 방식을 먼저 확정한다. 여기서는 실제 연결 문자열과 실행 명령을 제공하거나 실행하지 않는다.
+3. Cloudflare 공식 rclone/S3 API 문서로 읽기 전용 bucket scope 인증 방법과 복사 방법을 검토한다. 승인된 경우에만 R2 원본에서 암호화 로컬 저장소 또는 승인된 별도 사본으로 복사한다. 키와 메타데이터의 손실 없는 보존 방식을 시험한다(Windows 파일명/대소문자 충돌 및 flat key 주의). 원본 delete/sync/overwrite 금지. 파일 SHA-256을 계산하고 DB의 ready 객체 레지스트리 SHA-256·size와 일치 여부를 검사한다. multipart ETag가 SHA-256이라고 가정하지 않는다. 파일명·키·메타데이터 원문은 외부 보고 금지.
+4. 백업의 완료 시간, 건수·바이트·해시 검증 결과, 백업 암호화/접근 제한, 누락/불일치 건수를 기록. DB와 R2 모두 복구 검증이 가능한 사본 없으면 전환 중단. 단순 Git migration archive는 실제 사용자 데이터 백업이 아니다.
+
+## 4. 격리 복구 리허설
+
+- 먼저 합성 데이터로 disposable Supabase/R2 또는 동등하게 격리된 환경에 복구 훈련. 실제 백업을 이용한 복구는 별도 승인된 환경과 개인정보 보호 절차가 필요하며 새로운 클라우드 프로젝트/버킷 비용 및 생성은 승인 전 금지.
+- 연결 대상이 원본이 아닌 것을 독립적으로 확인하고 역할/스키마/데이터/이력/설정 복원 순서를 확정한다. migration history 별도 복원이 필요할 수 있다. `ON_ERROR_STOP` 등 실패 중단 사용 및 복원 종료 상태 검사. 원격 원본에 db reset, repair, restore 또는 임의 역방향 SQL 금지.
+- 복원한 DB와 파일의 count/size/hash, FK/권한/RLS/트리거 및 migration ledger를 비교한다. synthetic teacher/student A/B로 승인/차단/재참여, 타인 접근 제한, 파일 읽기, 기존 제출/진도 보존을 시험한다. 실제 계정 인증의 설정/비밀번호/암호화 키 복구 가능성은 별도 확인. 실제 발송 금지.
+- R2 복구 시 original key, bytes, SHA-256 및 필수 metadata가 보존된 사본으로 앱 파일 다운로드가 정상임을 확인. 새 환경의 auth/session/Worker 설정은 원본 자격 증명 자동 재사용을 가정하지 않는다.
+- 승인 후 실제 마이그레이션에서 실패하면 접근 제한을 유지하고 증거 보존. 승인된 복구 또는 검증된 forward fix를 결정한다. DB가 새 버전이면 Worker 단독 rollback의 호환성을 다시 확인한다.
+
+## 5. 기록 양식 (공개 가능한 집계만)
+
+| 항목 | 현재 상태 |
+|---|---|
+| 원격 ledger/manifest 50개 version/name 일치 | 직전 읽기 전용 점검 완료 |
+| pending 4개 / reconstructed baseline 제외 | 직전 점검 완료 |
+| 플랜/백업 목록/복구 지점 | NOT RUN — 대시보드 확인 필요 |
+| RPO/RTO/보존/접근 승인 | NOT RUN |
+| DB 백업 생성/암호화/검사 | NOT RUN |
+| R2 일관 사본/해시/메타데이터 검사 | NOT RUN |
+| 합성 복구 훈련(실제 백업 복원과 구분) | NOT RUN |
+| 실제 백업 격리 복구 검증 | NOT RUN |
+| 최종 Windows GUI QA | NOT RUN |
+| 실제 dev migration/owner/Worker 배포 승인 | NOT RUN |
+
+참조 (2026-12-10 조회): [Supabase Database Backups](https://supabase.com/docs/guides/platform/backups), [Supabase CLI Backup and Restore](https://supabase.com/docs/guides/platform/migrating-within-supabase/backup-restore), [Cloudflare R2 rclone](https://developers.cloudflare.com/r2/examples/rclone/), [R2 object metadata](https://developers.cloudflare.com/r2/api/), [원격 전환 게이트](PRIVATE_CLASSROOM_REMOTE_READINESS.md). 기존 운영 계획의 GitHub Actions/R2 백업 자동화 예시는 이번 비공개 운영의 승인 및 개인정보 보호 게이트를 대체하지 않는다. DEVFLOW_STOP.

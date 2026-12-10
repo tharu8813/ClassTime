@@ -52,3 +52,10 @@
 | #185 | Draft 유지 | 홈페이지 병합 시 자동 Pages 배포, 별도 승인 필요 |
 
 현재 원격 재조회/배포/실제 사용자 변경 없음. manifest에는 pending 4개. [원격 전환 게이트](../backend/PRIVATE_CLASSROOM_REMOTE_READINESS.md) 및 [Windows QA](PRIVATE_CLASSROOM_WINDOWS_QA.md) 우선. DEVFLOW_STOP 유지. 다음은 #192 리뷰·병합 승인, 최신 CI, 오프라인 실제 앱 QA, 읽기 전용 원격 사전 점검 및 백업/복구 증거 검토. 이후 별도 원격 적용 승인 요청.
+
+
+## 5. 최종 코드 통합 완료 (2026-12-10)
+
+기준 main `23577a07808760937d547c30d9abd623876c384c`, push CI 3종 성공. #192~195 모두 병합: 다운로드 HTTP no-store, 전환 게이트 정리, join/withdraw cache hit 현재 상태 재검증. #185 홈페이지 자동 Pages 배포는 승인 전 보류. #95/#118/#143 인수인계 댓글 갱신. #101/#106/#108 장기 보류 유지.
+
+다음 단계는 [DB·R2 백업 및 복구](../backend/PRIVATE_CLASSROOM_BACKUP_RECOVERY.md), 실제 Windows QA, 사용자 승인된 DB/owner 전환과 별도 Worker 배포, 합성 계정 E2E, 개인정보/학교/보호자 절차, 비공개 설치본 검증. 코드 통합/CI 성공이 실제 원격 운영 준비 완료를 의미하지 않는다. 실제 플랜·백업 목록/복구 테스트 및 Windows GUI 아직 미확인. DEVFLOW_STOP 유지.

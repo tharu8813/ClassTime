@@ -99,3 +99,7 @@ User-reported custom domains, SMTP, eight Auth templates and Resend webhook conf
 
 ### 통합 후 비공개 교육 전환 게이트 (2026-12-10)
 - #188/#189/#190/#191 병합, 최신 main CI 성공. #192 사용자 리뷰 대기. #185 자동 Pages 배포 경계로 보류. 최신 [원격 전환 게이트](../../../docs/backend/PRIVATE_CLASSROOM_REMOTE_READINESS.md) 및 [Windows QA](../../../docs/roadmaps/PRIVATE_CLASSROOM_WINDOWS_QA.md)를 우선한다. Manifest 55개(이전 원격 50, baseline 1, pending 4), 실제 원격 재조회 전 적용 개수 확정 금지. DB/운영자 설정과 Worker 배포는 별도 승인. DEVFLOW_STOP 유지.
+
+
+### 최종 통합 후 백업/복구 차단 조건 (2026-12-10)
+- #192~195 main 병합 및 CI 3종 성공. #185 자동 Pages 배포는 보류. [백업·복구 계획](../../../docs/backend/PRIVATE_CLASSROOM_BACKUP_RECOVERY.md)과 [원격 전환 게이트](../../../docs/backend/PRIVATE_CLASSROOM_REMOTE_READINESS.md)를 우선한다. 무료 플랜 대안은 별도 승인된 암호화 logical export + R2 사본 + 격리 복구 리허설이며, GitHub Actions/artifact/repository에 실제 학생 백업을 올리지 않는다. 원격 DB·R2 내용 추출, 신규 토큰/리소스, 복원, 유지보수, 원격 적용은 각각 승인 필요. 실제 백업 및 복구 증거가 없으면 원격 마이그레이션 중단. DEVFLOW_STOP.
