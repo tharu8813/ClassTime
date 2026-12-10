@@ -1,4 +1,4 @@
-import type { CompleteEmailInput } from './email.ts';
+import type { CompleteEmailInput, LeasedEmailDelivery } from './email.ts';
 import type { DbContext, SystemDbContext } from './context.ts';
 import { privilegedDb } from './privileged.ts';
 import { ApiError } from '../errors.ts';
@@ -40,4 +40,29 @@ export async function completeReviewOutbox(ctx: SystemDbContext, input: Complete
  },{schema:'api',readOnly:false});
  if(typeof result!=='boolean')throw new ApiError('upstream_unavailable',{status:502});
  return result;
+}
+
+/** Review-only lease and recovery RPC. Never fall back to the legacy lease
+ * on missing RPC, timeout, or malformed response: its recovery rules differ. */
+export async function leaseReviewOutbox(ctx: SystemDbContext, options: {
+ limit:number; leaseSeconds:number; maxAttempts:number; allowNonCritical:boolean;
+}): Promise<LeasedEmailDelivery[]> {
+ const result=await privilegedDb(ctx).rpc<unknown>('review_lease_outbox',{
+  p_limit:options.limit,p_lease_seconds:options.leaseSeconds,p_max_attempts:options.maxAttempts,
+  p_allow_non_critical:options.allowNonCritical,
+ },{schema:'api',readOnly:false});
+ if(!Array.isArray(result)||result.length>options.limit||!result.every(isReviewLease))
+   throw new ApiError('upstream_unavailable',{status:502});
+ if(new Set(result.map(x=>x.id)).size!==result.length)
+   throw new ApiError('upstream_unavailable',{status:502});
+ return result;
+}
+function isReviewLease(value:unknown): value is LeasedEmailDelivery {
+ if(!value||typeof value!=='object')return false;
+ const r=value as Record<string,unknown>;
+ return ['id','recipient_user_id','template_code','request_id'].every(k=>typeof r[k]==='string'&&(r[k] as string).length>0)
+ &&(r.related_entity_id===null||typeof r.related_entity_id==='string')
+ &&typeof r.attempt_count==='number'&&Number.isInteger(r.attempt_count)&&r.attempt_count>=1&&r.attempt_count<=10
+ &&typeof r.lease_until==='string'&&Number.isFinite(Date.parse(r.lease_until))
+ &&typeof r.created_at==='string'&&Number.isFinite(Date.parse(r.created_at));
 }
