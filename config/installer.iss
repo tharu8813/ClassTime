@@ -28,8 +28,13 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\{#AppExe}
 SetupIconFile=..\electron\icons\{#AppRole}.ico
+#ifdef PrivateClassroom
+OutputDir=..\release\private-windows
+OutputBaseFilename={#DownloadName}-Private-{#AppVersion}-x64-Setup
+#else
 OutputDir=..\release\windows
 OutputBaseFilename={#DownloadName}-{#AppVersion}-x64-Setup
+#endif
 Compression=lzma2
 ChangesAssociations=yes
 SolidCompression=yes
