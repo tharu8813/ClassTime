@@ -9,6 +9,7 @@ import {
   recordEmailUsageSample,
   type EnqueueEmailRow,
 } from '../db/email.ts';
+import { reserveReviewEmailPermit } from '../db/review-email-budget.ts';
 import { readServiceFlag } from '../db/service-flags.ts';
 import { evaluateDailyBudget } from './budget.ts';
 import { sendEmailViaResend } from './resend-client.ts';
@@ -72,6 +73,7 @@ export async function enqueueEssentialEmail(
 export async function processEmailOutbox(
   ctx: SystemDbContext,
   options: OutboxProcessOptions = {},
+  reviewSharedBudget = false,
 ): Promise<OutboxProcessResult> {
   const now = options.now ?? new Date();
   const limit = options.limit ?? 20;
@@ -148,6 +150,22 @@ export async function processEmailOutbox(
       ...(ctx.env.ACCOUNT_WEB_URL ? { accountWebUrl: ctx.env.ACCOUNT_WEB_URL } : {}),
     });
 
+    if(reviewSharedBudget===true){
+      const permit=await reserveReviewEmailPermit(ctx,{kind:'outbox',entityId:item.id,attempt:item.attempt_count,recipient:recipient.email});
+      if(permit!=='allowed'){
+        if(permit==='suppressed'||permit==='denied'){
+          await completeEmailDelivery(ctx,{deliveryId:item.id,outcome:'cancelled',errorCode:'recipient_'+permit});
+          cancelled+=1;
+        }else{
+          // Preserve queued intent; current lease RPC already increments attempts.
+          // Review-only: separate defer-without-attempt lifecycle needed before promotion.
+          const nextAttemptAt=permit==='budget_exhausted'?evaluateDailyBudget(0,undefined,new Date()).dayEnd:new Date(Date.now()+120000).toISOString();
+          await completeEmailDelivery(ctx,{deliveryId:item.id,outcome:'retry',errorCode:'email_'+permit,nextAttemptAt});
+          retried+=1;
+        }
+        continue;
+      }
+    }
     const outcome = await sendEmailViaResend(ctx, {
       to: recipient.email,
       subject: rendered.subject,

@@ -59,11 +59,21 @@ describe('admin challenge sender (fake network)',()=>{
    expect(f.calls).toHaveLength(1);
  });
  it('uses challenge id as idempotency key and trusted recipient',async()=>{
-   const f=fixture([[{enabled:true}],{id:'fake-provider-id'}]);
+   const f=fixture([[{enabled:true}],'allowed',{id:'fake-provider-id'}]);
    expect(await sendAdminChallengeEmail(f.ctx,true,input)).toBe(true);
-   expect(f.calls).toHaveLength(2);
-   expect(f.calls[1]?.url).toBe('https://api.resend.com/emails');
-   expect(f.calls[1]?.headers.get('Idempotency-Key')).toBe(challengeId);
-   expect(f.calls[1]?.body).toMatchObject({to:[input.recipient],text:expect.stringContaining(input.code)});
+   expect(f.calls).toHaveLength(3);
+   expect(f.calls[1]?.body).toMatchObject({p_kind:'admin',p_actor_id:actorId,p_session_id:sessionId,p_entity_id:challengeId,p_attempt:1,p_recipient_hash:expect.stringMatching(/^[0-9a-f]{64}$/)});
+   expect(f.calls[2]?.url).toBe('https://api.resend.com/emails');
+   expect(f.calls[2]?.headers.get('Idempotency-Key')).toBe(challengeId);
+   expect(f.calls[2]?.body).toMatchObject({to:[input.recipient],text:expect.stringContaining(input.code)});
  });
+ it('never contacts provider if shared permit is denied, suppressed, exhausted or already used',async()=>{
+   for(const status of ['denied','suppressed','budget_exhausted','duplicate','disabled']){
+     const f=fixture([[{enabled:true}],status]);
+     expect(await sendAdminChallengeEmail(f.ctx,true,input)).toBe(false);
+     expect(f.calls).toHaveLength(2);
+     expect(f.calls.some(c=>c.url.includes('api.resend.com'))).toBe(false);
+   }
+ });
+
 });
