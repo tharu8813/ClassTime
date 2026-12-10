@@ -28,6 +28,17 @@ export async function assertClassroomOwnerAgreement(ctx: DbContext): Promise<voi
   if (!await hasClassroomOwnerAgreement(ctx)) throw new ApiError('role_required');
 }
 
+/**
+ * Mixed student/staff reads use DB-side enrollment fallback. A DB-designated
+ * owner whose Worker binding is missing or different must not use the staff
+ * branch of that RPC. Other actors still face the existing student scope.
+ */
+export async function assertMixedReadOwnerAgreement(ctx: DbContext): Promise<void> {
+  if (await databaseOwnerMatches(ctx) && !isClassroomOwner(ctx.env, ctx.actorId)) {
+    throw new ApiError('not_found');
+  }
+}
+
 /** Apply only to staff-only routes, after verified auth/live session and user rate limiting. */
 export const requireClassroomOwner = createMiddleware<AppEnv>(async (c, next) => {
   await assertClassroomOwnerAgreement(dbContext(c));
