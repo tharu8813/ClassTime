@@ -211,20 +211,21 @@ describe('enrollments API (/v1/enrollments*)', () => {
     expect(dataEnvelope(Enrollment).parse(await wdRes.json()).data.status).toBe('withdrawn');
   });
 
-  it('allows active student to download publication_student with immutable Cache-Control and blocks private objects (404)', async () => {
+  it('allows active student to download publication_student without HTTP storage and rechecks access on conditional GET', async () => {
     const manifestBytes = new TextEncoder().encode('{"format":"classtime.manifest"}');
     const digestBuf = await crypto.subtle.digest('SHA-256', manifestBytes);
     const manifestSha = [...new Uint8Array(digestBuf)].map((b) => b.toString(16).padStart(2, '0')).join('');
     const manifestKey = `published/${WS_ID}/${SNAP_ID}/student/${MANIFEST_REQ_ID}`;
 
     await env.CLASSTIME_STORAGE.put(manifestKey, manifestBytes);
+    let active = true;
 
     const db = fakeDb(
       { roles: ['student'] },
       {
         'POST /rest/v1/rpc/get_storage_object_for_actor': (call) => {
           const reqId = (call.body as Record<string, unknown>)['p_request_id'];
-          if (reqId === MANIFEST_REQ_ID) {
+          if (active && reqId === MANIFEST_REQ_ID) {
             return Response.json([
               {
                 request_id: MANIFEST_REQ_ID,
@@ -255,7 +256,7 @@ describe('enrollments API (/v1/enrollments*)', () => {
       pubEnv(),
     );
     expect(okRes.status).toBe(200);
-    expect(okRes.headers.get('Cache-Control')).toBe('private, max-age=86400, immutable');
+    expect(okRes.headers.get('Cache-Control')).toBe('private, no-store');
     expect(okRes.headers.get('ETag')).toBe(`"${manifestSha}"`);
 
     const notModRes = await request(
@@ -264,7 +265,17 @@ describe('enrollments API (/v1/enrollments*)', () => {
       pubEnv(),
     );
     expect(notModRes.status).toBe(304);
-    expect(notModRes.headers.get('Cache-Control')).toBe('private, max-age=86400, immutable');
+    expect(notModRes.headers.get('Cache-Control')).toBe('private, no-store');
+
+    active = false;
+    for (const conditional of [false, true]) {
+      const revokedRes = await request(
+        `/v1/storage/objects/${uuidToOpaqueId(MANIFEST_REQ_ID)}`,
+        { headers: { ...bearer(token), ...(conditional ? { 'If-None-Match': `"${manifestSha}"` } : {}) } },
+        pubEnv(),
+      );
+      expect(revokedRes.status).toBe(404);
+    }
 
     const deniedRes = await request(
       `/v1/storage/objects/${uuidToOpaqueId(PRIV_REQ_ID)}`,
