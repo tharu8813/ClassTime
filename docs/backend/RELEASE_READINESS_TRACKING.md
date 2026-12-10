@@ -14,8 +14,8 @@
 
 | ID | 영역 | 항목 | 현재 상태 | 담당 Phase / 주체 |
 |---|---|---|---|---|
-| **REL-01** | 이메일 | 실제 외부 이메일함(가입 인증·비밀번호 재설정·보안 알림) 수신 검증 | 미검증 (`generate_link`로만 대체 검증) | Phase 7A + 사용자 |
-| **REL-02** | 이메일 | Resend 발송 도메인 등록·DNS(DKIM/SPF/DMARC) + Supabase Custom SMTP 연결 | 미등록 (도메인 0개, 기본 메일 시간당 2건) | **사용자 직접 설정** |
+| **REL-01** | 이메일 | 실제 외부 이메일함(가입 인증·비밀번호 재설정·보안 알림) 수신 검증 | 사용자 보고: 가입·재설정·보안 알림 수신 확인; 이번 읽기 전용 점검에서는 재발송 미실행 | Phase 7A + 사용자 |
+| **REL-02** | 이메일 | Resend 발송 도메인 등록·DNS(DKIM/SPF/DMARC) + Supabase Custom SMTP 연결 | Resend 두 도메인 verified 확인; SMTP 설정은 사용자 보고, 재검증 필요 | **사용자 직접 설정** |
 | **REL-03** | 설치본 | `electron/cloud/config.cjs` `DEFAULT_ENDPOINTS`에 운영 URL 설정 | 빈 값 유지 | Phase 9C / Phase 10 |
 | **REL-04** | 저장소·Auth | `automatic_storage_cleanup` 보존 정리 정책 활성화 + 운영 Auth 설정(Site URL/Redirect/Leaked Password Protection) | 플래그 꺼짐, Auth 보호 WARN 1건 | Phase 8A / Phase 10 |
 | **REL-05** | 인프라 분리 | 운영(`prod`) Supabase·Cloudflare Worker(`classtime-api`)·R2(`classtime-prod`)·Pages·서비스 도메인·HTTPS·Secrets 구축 | dev만 존재, prod 미생성 | Phase 10 + **사용자** |
@@ -90,3 +90,7 @@
 ## Dev external integration checkpoint (2026-12-10 KST)
 
 User-reported custom domains, SMTP, eight Auth templates and Resend webhook configuration are recorded in [DEV_EXTERNAL_INTEGRATION_RUNBOOK.md](DEV_EXTERNAL_INTEGRATION_RUNBOOK.md). This checkpoint supersedes older domain-not-configured statements; deployment identity, remote DB migration status, signed webhook/outbox and desktop login E2E remain unverified. No remote deployment, mail dispatch or secret changes authorized by this checkpoint.
+
+## 최신 dev 비공개 운영 차단 조건 (2026-12-10)
+
+[PRIVATE_CLASSROOM_REMOTE_READINESS.md](PRIVATE_CLASSROOM_REMOTE_READINESS.md) 참조. 원격 이력 50/50 일치, pending 3개, 별도 승인 및 단일 운영자 정식 migration 필요. Worker owner binding 누락 및 DB approval 기본 false로 실제 학생 사용 불가. email_dispatch/automatic_storage_cleanup/payment_checkout 모두 false 유지. BUILD_COMMIT=dev라 최신 소스 SHA 증명 불가. #184 검증 절차 main 병합, #185 홈페이지 변경 별도 배포 승인 필요, #186 비공개 설치본 후보 재검증 중. 실제 설치 및 GUI·원격 검증은 미실행. 공개 prod 및 상용화 장기 보류.
