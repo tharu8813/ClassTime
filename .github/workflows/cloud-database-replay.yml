@@ -185,7 +185,19 @@ jobs:
             cat supabase/review/admin_email_challenge_bridge.sql
             cat supabase/review/admin_email_challenge_bridge_regression.sql
             printf 'ROLLBACK;\n'
-          } | docker exec -i "${db[0]}" psql -X --no-password -U supabase_admin -d postgres -v ON_ERROR_STOP=1
+          } | docker exec -i "${db[0]}" sh -eu -c '
+            # Use only credentials already provided to this ephemeral DB container.
+            # Keep the password inside the container environment, never in arguments,
+            # GitHub output or a file. No password reset, trust auth or remote host.
+            set +x
+            unset PGHOST PGHOSTADDR PGSERVICE PGSERVICEFILE PGOPTIONS PGPORT
+            export PGPASSWORD="${POSTGRES_PASSWORD:-${PGPASSWORD:-}}"
+            if [ -z "$PGPASSWORD" ]; then
+              printf "%s\n" "Local disposable database credential unavailable" >&2
+              exit 1
+            fi
+            exec psql -X --no-password -h /run/postgresql -p 5432 -U supabase_admin -d postgres -v ON_ERROR_STOP=1
+          '
           docker exec -i "${db[0]}" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "do \$\$ begin if to_regprocedure('api.review_admin_challenge_bridge(uuid,uuid,text,uuid,text,boolean)') is not null or to_regclass('private.review_admin_email_challenges') is not null or exists(select 1 from auth.users) then raise exception 'Bridge fixtures persisted'; end if; end \$\$;"
       - name: Review teacher and collaboration server-only bridge (rollback only)
         shell: bash
