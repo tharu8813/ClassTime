@@ -18,6 +18,7 @@ import {
 } from '../../../../packages/api-contract/src/index.ts';
 import type { AppEnv } from '../context.ts';
 import { dbContext } from '../db/context.ts';
+import { hasReviewAdminProof } from '../db/admin-email-challenge.ts';
 import { ApiError } from '../errors.ts';
 import { readJsonBody } from '../http/body.ts';
 import { decodeCursor, encodeCursor, parsePageLimit, parseUuidParam } from '../http/headers.ts';
@@ -57,12 +58,20 @@ import { waitUntilFor } from '../services/wait-until.ts';
  * Strictly requires global `user_roles.role = 'admin'` and live session.
  * Never exposes student source code, submission bodies, or grades.
  */
-export const adminRoutes = new Hono<AppEnv>();
-
 const AuditCursor = z.strictObject({ id: z.number().int().positive() });
 
+/** The existing singleton path remains the default. Only a disposable review
+ * app explicitly chooses the additional proof gate. No client toggle.
+ */
+export function createAdminRoutes(review = false): Hono<AppEnv> {
+const adminRoutes = new Hono<AppEnv>();
 adminRoutes.use('/v1/admin/*', requireAuth({ liveSession: true }), userRateLimit, async (c, next) => {
-  await assertServiceAdmin(dbContext(c), waitUntilFor(c));
+  if (review === true) c.header('Cache-Control', 'private, no-store');
+  const ctx = dbContext(c);
+  await assertServiceAdmin(ctx, waitUntilFor(c));
+  if (review === true && !await hasReviewAdminProof(ctx)) {
+    throw new ApiError('forbidden', { details: [{ issue: 'admin_email_verification_required' }] });
+  }
   return next();
 });
 
@@ -267,3 +276,7 @@ adminRoutes.post('/v1/admin/usage:collect', async (c) => {
   const data = await collectDailyUsageMetrics(dbContext(c));
   return c.json({ data }, 200);
 });
+
+return adminRoutes;
+}
+export const adminRoutes = createAdminRoutes();

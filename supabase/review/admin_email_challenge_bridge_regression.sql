@@ -44,8 +44,29 @@ begin
  if j->>'status' is distinct from 'verified' then raise exception 'Consume bridge failed'; end if;
  j:=api.review_admin_challenge_bridge(f.a,f.s,'proof',null,null,null);
  if j->>'status' is distinct from 'verified' then raise exception 'Proof bridge failed'; end if;
+ if api.review_admin_challenge_bridge(f.a,f.s2,'proof',null,null,null) is distinct from '{"status":"unavailable"}'::jsonb
+ or api.review_admin_challenge_bridge(f.b,f.t,'proof',null,null,null) is distinct from '{"status":"denied"}'::jsonb
+ or api.review_admin_challenge_bridge(f.a,f.t,'proof',null,null,null) is distinct from '{"status":"denied"}'::jsonb
+ or api.review_admin_challenge_bridge(null,null,'proof',null,null,null) is distinct from '{"status":"denied"}'::jsonb
+ then raise exception 'Proof escaped identity/session scope'; end if;
  j:=api.review_admin_challenge_bridge(f.a,f.s,'consume',ch,mac,true);
  if j->>'status' is distinct from 'unavailable' then raise exception 'Replay accepted'; end if;
 end $$;
 reset role;
+-- Exercise durable proof invalidation independent of the HTTP gate.
+do $expiry$
+declare f bridge_fixture%rowtype;
+begin
+ select * into strict f from bridge_fixture;
+ update private.review_admin_email_proofs set verified_at=now()-interval '31 minutes',expires_at=now()-interval '1 minute' where session_id=f.s;
+ if api.review_admin_challenge_bridge(f.a,f.s,'proof',null,null,null) is distinct from '{"status":"unavailable"}'::jsonb
+ then raise exception 'Expired proof accepted'; end if;
+ update private.review_admin_email_proofs set verified_at=now(),expires_at=now()+interval '15 minutes' where session_id=f.s;
+ update auth.users set encrypted_password='synthetic-changed' where id=f.a;
+ if api.review_admin_challenge_bridge(f.a,f.s,'proof',null,null,null) is distinct from '{"status":"unavailable"}'::jsonb
+ then raise exception 'Password change retained proof'; end if;
+ delete from auth.sessions where id=f.s;
+ if api.review_admin_challenge_bridge(f.a,f.s,'proof',null,null,null) is distinct from '{"status":"denied"}'::jsonb
+ then raise exception 'Revoked session retained proof'; end if;
+end $expiry$;
 select 'PASS: review-only admin challenge service-role RPC bridge' as result;

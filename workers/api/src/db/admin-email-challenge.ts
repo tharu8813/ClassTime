@@ -68,3 +68,23 @@ export function adminChallengeStore(ctx: DbContext): AdminChallengeStore {
     },
   };
 }
+
+/** Current proof for this verified actor/session; never cache positive results. */
+export async function hasReviewAdminProof(ctx: DbContext): Promise<boolean> {
+  const owner = ctx.env.PRIVATE_CLASSROOM_OWNER_ID;
+  if (typeof owner !== 'string' || !UUID.test(owner.toLowerCase()) ||
+      owner.toLowerCase() !== ctx.actorId || !UUID.test(ctx.actorId) ||
+      !UUID.test(ctx.sessionId) || ctx.actorId === '00000000-0000-0000-0000-000000000000' ||
+      ctx.sessionId === '00000000-0000-0000-0000-000000000000') return false;
+  const result = await privilegedDb(ctx).rpc<unknown>('review_admin_challenge_bridge', {
+    p_actor_id: ctx.actorId, p_session_id: ctx.sessionId, p_action: 'proof',
+    p_challenge_id: null, p_digest: null, p_match: null,
+  }, { schema: 'api', readOnly: true });
+  if (!result || typeof result !== 'object' || Array.isArray(result)) return malformed();
+  const row = result as Row;
+  // Only the proof status is allowed, no recipient, code, digest or other metadata.
+  if (Object.keys(row).length !== 1) return malformed();
+  if (row.status === 'verified') return true;
+  if (row.status === 'denied' || row.status === 'unavailable') return false;
+  return malformed();
+}
