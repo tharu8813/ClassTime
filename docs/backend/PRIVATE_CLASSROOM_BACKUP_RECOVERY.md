@@ -51,3 +51,8 @@ Supabase의 자동 DB 백업은 Pro 이상(일일); Free는 별도 CLI logical e
 | 실제 dev migration/owner/Worker 배포 승인 | NOT RUN |
 
 참조 (2026-12-10 조회): [Supabase Database Backups](https://supabase.com/docs/guides/platform/backups), [Supabase CLI Backup and Restore](https://supabase.com/docs/guides/platform/migrating-within-supabase/backup-restore), [Cloudflare R2 rclone](https://developers.cloudflare.com/r2/examples/rclone/), [R2 object metadata](https://developers.cloudflare.com/r2/api/), [원격 전환 게이트](PRIVATE_CLASSROOM_REMOTE_READINESS.md). 기존 운영 계획의 GitHub Actions/R2 백업 자동화 예시는 이번 비공개 운영의 승인 및 개인정보 보호 게이트를 대체하지 않는다. DEVFLOW_STOP.
+
+
+## 6. 합성 파일 백업 검증 도구
+
+`node scripts/backup-rehearsal.cjs`는 임시 폴더에 네 개의 가상 SQL 텍스트와 두 개의 가상 파일을 생성한 후 복사·복원 및 SHA-256/크기/레지스트리 일치를 검사한다. 인수와 실제 연결을 받지 않으며 임시 폴더를 정리한다. `node --test tests/backup-rehearsal.test.cjs`로 누락·변조·경로·레지스트리 검증을 실행한다. 이는 파일 복사 및 무결성 리허설이지 실제 SQL 실행/복원, R2 metadata 복원, 암호화, 인증된 manifest, 실제 백업 또는 스트리밍 대용량 검증이 아니다. manifest/registry는 신뢰된 독립적인 증적을 전제로 한다. 실제 데이터에 적용하기 전에 별도 검토와 승인 필요. 조직 조회 결과 실제 dev는 Free 플랜, 기존 백업 파일 유무 미확인. DEVFLOW_STOP.
