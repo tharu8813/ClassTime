@@ -29,9 +29,10 @@ function createAutosaveScheduler({
         enrollmentId,
         problemId,
         timer: null,
-        lastSavedAt: 0,
+        lastSavedAt: null,
         inFlight: null,
-        dirty: false
+        dirty: false,
+        generation: 0
       };
       entries.set(key, entry);
     }
@@ -43,45 +44,45 @@ function createAutosaveScheduler({
       clearTimer(entry.timer);
       entry.timer = null;
     }
-    if (entry.inFlight) {
-      await entry.inFlight.catch(() => {});
-    }
-    const exec = Promise.resolve().then(() => onSave({
-      enrollmentId: entry.enrollmentId,
-      problemId: entry.problemId,
-      reason
-    }));
-    entry.inFlight = exec;
-    try {
-      const result = await exec;
-      if (result && result.saved !== false && !result.skipped) {
-        entry.lastSavedAt = now();
-        entry.dirty = false;
-      } else if (result?.skipped) {
-        entry.dirty = false;
-      }
+    const previous = entry.inFlight || Promise.resolve();
+    // Register the next operation before awaiting, so several waiting flushes cannot run together.
+    const exec = previous.catch(() => {}).then(async () => {
+      if (entries.get(keyOf(entry.enrollmentId, entry.problemId)) !== entry) return { saved: false, cancelled: true };
+      const generation = entry.generation;
+      const result = await onSave({ enrollmentId: entry.enrollmentId, problemId: entry.problemId, reason });
+      if (entries.get(keyOf(entry.enrollmentId, entry.problemId)) !== entry) return result;
+      if (result?.saved === true) entry.lastSavedAt = now();
+      if ((result?.saved === true || (result?.skipped && !result.retryAfterMs)) && entry.generation === generation) entry.dirty = false;
+      if (result?.retryAfterMs && entry.dirty && !entry.timer) arm(entry, result.retryAfterMs);
       return result;
-    } finally {
-      if (entry.inFlight === exec) entry.inFlight = null;
-    }
+    });
+    entry.inFlight = exec;
+    try { return await exec; }
+    finally { if (entry.inFlight === exec) entry.inFlight = null; }
   }
 
-  function schedule(enrollmentId, problemId) {
-    const entry = ensureEntry(enrollmentId, problemId);
-    entry.dirty = true;
+  function arm(entry, minimumWait = 0) {
     if (entry.timer) {
       clearTimer(entry.timer);
       entry.timer = null;
     }
-    const elapsed = entry.lastSavedAt ? now() - entry.lastSavedAt : minIntervalMs;
-    const waitMs = Math.max(idleDebounceMs, Math.max(0, minIntervalMs - elapsed));
+    const waitMs = Math.max(idleDebounceMs, cooldownRemaining(entry.enrollmentId, entry.problemId), minimumWait);
     entry.timer = setTimer(() => {
       entry.timer = null;
-      if (!entry.dirty) return;
+      if (!entry.dirty || entries.get(keyOf(entry.enrollmentId, entry.problemId)) !== entry) return;
+      const remaining = cooldownRemaining(entry.enrollmentId, entry.problemId);
+      if (remaining > 0) { arm(entry, remaining); return; }
       void runSave(entry, 'autosave').catch(() => {});
     }, waitMs);
     entry.timer?.unref?.();
     return { scheduledInMs: waitMs };
+  }
+
+  function schedule(enrollmentId, problemId) {
+    const entry = ensureEntry(enrollmentId, problemId);
+    entry.generation++;
+    entry.dirty = true;
+    return arm(entry);
   }
 
   async function flush(enrollmentId, problemId, { reason = 'flush' } = {}) {
@@ -96,23 +97,25 @@ function createAutosaveScheduler({
   async function flushAll({ reason = 'flush' } = {}) {
     const results = [];
     for (const entry of entries.values()) {
-      if (entry.timer || entry.dirty) {
+      if (entry.timer || entry.dirty || entry.inFlight) {
         results.push(await flush(entry.enrollmentId, entry.problemId, { reason }).catch(error => ({ error })));
       }
     }
     return results;
   }
 
-  function canAutosaveNow(enrollmentId, problemId) {
+  function cooldownRemaining(enrollmentId, problemId) {
     const entry = entries.get(keyOf(enrollmentId, problemId));
-    if (!entry || !entry.lastSavedAt) return true;
-    return (now() - entry.lastSavedAt) >= minIntervalMs;
+    return entry?.lastSavedAt == null ? 0 : Math.max(0, minIntervalMs - (now() - entry.lastSavedAt));
+  }
+  function canAutosaveNow(enrollmentId, problemId) {
+    return cooldownRemaining(enrollmentId, problemId) === 0;
   }
 
   function markSaved(enrollmentId, problemId) {
     const entry = ensureEntry(enrollmentId, problemId);
     entry.lastSavedAt = now();
-    entry.dirty = false;
+    // External saves have no captured scheduler generation: do not discard pending edits.
   }
 
   function dispose() {
@@ -128,6 +131,7 @@ function createAutosaveScheduler({
     flush,
     flushAll,
     canAutosaveNow,
+    cooldownRemaining,
     markSaved,
     dispose
   };
