@@ -48,6 +48,24 @@ fixture=supabase/review/private_classroom_promoted_regression.sql
 [[ "$(grep -cx 'rollback;' "$fixture")" == 1 ]]
 sed 's/^rollback;$/commit;/' "$fixture" | sql postgres
 sql postgres < supabase/review/backup_recovery_verify.sql
+# Preserve database ownership: public schema may be owned by pg_database_owner,
+# whose implicit membership is specific to the current database.
+source_owner="$(sql postgres -Atc "select pg_get_userbyid(datdba) from pg_database where datname=current_database()")"
+[[ "$source_owner" =~ ^[a-zA-Z_][a-zA-Z_0-9]*$ ]]
+# Exercise the same authorized DDL role against both source and restored DB.
+probe_rls() {
+  sql "$1" <<'SQL'
+BEGIN;
+SET LOCAL ROLE postgres;
+CREATE TABLE public.backup_recovery_rls_probe(id integer);
+DO $$ BEGIN
+  IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid='public.backup_recovery_rls_probe'::regclass)
+    THEN RAISE EXCEPTION 'Automatic RLS event trigger did not fire'; END IF;
+END $$;
+ROLLBACK;
+SQL
+}
+probe_rls postgres
 sql postgres -At < supabase/review/backup_recovery_snapshot.sql > "$temp/source.snapshot"
 test -s "$temp/source.snapshot"
 # Supabase's managed GraphQL wrapper is initialized outside CREATE EXTENSION;
@@ -59,7 +77,7 @@ local_db_exec pg_dump -U "$db_role" --no-password -Fc \
   postgres > "$temp/classtime.dump"
 test -s "$temp/classtime.dump"
 (cd "$temp" && sha256sum classtime.dump > checksum && sha256sum -c checksum)
-local_db_exec createdb --no-password -U "$db_role" --template=template0 "$target"
+local_db_exec createdb --no-password -U "$db_role" --owner="$source_owner" --template=template0 "$target"
 created=1
 [[ "$(sql "$target" -Atc "select to_regclass('public.workspaces') is null")" == t ]]
 # Supautils requires event triggers and their functions to have matching
@@ -87,18 +105,13 @@ local_db_exec pg_restore -U "$db_role" --no-password --exit-on-error --single-tr
 while IFS='|' read -r name owner; do
   local_db_exec pg_restore -U "$db_role" --no-password --exit-on-error --single-transaction --role="$owner" --use-list="$restore_lists/$name.list" -d "$target" < "$temp/classtime.dump"
 done < "$temp/event-owners"
-# Verify the automatic RLS event trigger actually fires on new public tables.
-sql "$target" <<'SQL'
-BEGIN;
-SET LOCAL ROLE postgres;
-CREATE TABLE public.backup_recovery_rls_probe(id integer);
-DO $ BEGIN
-  IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid='public.backup_recovery_rls_probe'::regclass)
-    THEN RAISE EXCEPTION 'Restored automatic RLS event trigger did not fire'; END IF;
-END $;
-ROLLBACK;
-SQL
+# Compare fingerprints before probing restored DDL.
 sql "$target" -At < supabase/review/backup_recovery_snapshot.sql > "$temp/target.snapshot"
-cmp "$temp/source.snapshot" "$temp/target.snapshot"
+if ! cmp -s "$temp/source.snapshot" "$temp/target.snapshot"; then
+  # Only table names, counts and hashes, never raw fixture rows.
+  diff -u "$temp/source.snapshot" "$temp/target.snapshot" || true
+  exit 1
+fi
+probe_rls "$target"
 sql "$target" < supabase/review/backup_recovery_verify.sql
 echo 'PASS: ClassTime 55-migration logical backup/restore, data fingerprints, ACL, RLS and owner/student RPC regression.'

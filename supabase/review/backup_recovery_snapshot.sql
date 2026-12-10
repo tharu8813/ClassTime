@@ -33,3 +33,14 @@ FROM (
   JOIN pg_namespace n ON n.oid=p.pronamespace
   WHERE n.nspname NOT IN ('graphql','graphql_public')
 ) s;
+
+-- Check the database owner and schema ownership/effective grants too.
+SELECT 'database_owner|' || pg_get_userbyid(datdba)
+FROM pg_database WHERE datname=current_database();
+SELECT 'schema|' || n.nspname || '|' || pg_get_userbyid(n.nspowner) || '|' ||
+  coalesce((SELECT string_agg(concat_ws(':', CASE WHEN a.grantee=0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END,
+    pg_get_userbyid(a.grantor),a.privilege_type,a.is_grantable), ',' ORDER BY a.grantee,a.grantor,a.privilege_type,a.is_grantable)
+    FROM aclexplode(coalesce(n.nspacl,acldefault('n',n.nspowner))) a),'') || '|' ||
+  has_schema_privilege('postgres',n.oid,'CREATE') || '|' || has_schema_privilege('postgres',n.oid,'USAGE')
+FROM pg_namespace n WHERE n.nspname IN ('public','private','api','auth','supabase_migrations')
+ORDER BY n.nspname COLLATE "C";
