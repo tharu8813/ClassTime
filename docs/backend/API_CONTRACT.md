@@ -156,7 +156,7 @@ DB 가드 예외 → 오류 코드 매핑은 `workers/api/src/errors.ts`에 표�
 | GET `/v1/catalog/features` | 기능 카탈로그 | public | P `features` | `FeatureList` | – | E, W | 3 | 1 |
 | GET `/v1/catalog/addons` | 추가 상품 | public | P `addons` | `AddonList` | – | W | 3 | 1 |
 | GET `/v1/billing/accounts/me` | 내 개인 결제 계정·구독 | teacher | S `billing_accounts`, `subscriptions`, `subscription_addons`, `billing_entitlements` | `BillingAccount` | 404 | E, W | 8 | 3 |
-| POST `/v1/billing/trial:claim` | Pro 체험 시작(1회) | teacher | R `public.claim_pro_trial` + S `subscriptions` (필수 `Idempotency-Key`) | → `Subscription` | 403 `role_required`, 409 `state_conflict`·`idempotency_conflict` | E, W | 3 | 3 |
+| POST `/v1/billing/trial:claim` | Pro 체험 장기 보류 | 인증 및 live session | 신청 RPC 호출 없음 (필수 `Idempotency-Key`) | 기존 응답 계약 보존 | 403 `trial_disabled_during_free_launch` (무료 한도 플래그와 무관) | E, W | 3 | 3 |
 | POST `/v1/billing/checkout` | 결제 시작(청구서·결제 의도) | teacher, org-admin | R `billing_invoices`, `payments` + 결제 어댑터 | `CheckoutRequest` → `CheckoutSession` | 403 `payment_disabled`(플래그), 409 | W | 8 | 결제사 결정 |
 | POST `/v1/billing/subscriptions/{id}:cancel` | 기간 말 해지 | 소유자 | S `subscriptions.cancel_at_period_end` | → `Subscription` | 409 | W | 8 | 8 |
 | GET `/v1/billing/invoices` | 청구서 목록 | 소유자 | S `billing_payment_summary` | → 목록 | – | W | 8 | 8 |
