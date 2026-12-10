@@ -37,8 +37,10 @@ end \$\$;"
 temp="$(mktemp -d)"
 target=classtime_recovery_fixture
 created=0
+restore_lists=""
 cleanup() {
   if [[ "$created" == 1 ]]; then local_db_exec dropdb --no-password -U "$db_role" --if-exists "$target" >/dev/null 2>&1 || true; fi
+  if [[ -n "$restore_lists" ]]; then docker exec "$container_id" rm -rf -- "$restore_lists" >/dev/null 2>&1 || true; fi
   rm -rf -- "$temp"
 }
 trap cleanup EXIT
@@ -60,7 +62,42 @@ test -s "$temp/classtime.dump"
 local_db_exec createdb --no-password -U "$db_role" --template=template0 "$target"
 created=1
 [[ "$(sql "$target" -Atc "select to_regclass('public.workspaces') is null")" == t ]]
-local_db_exec pg_restore -U "$db_role" --no-password --exit-on-error --single-transaction -d "$target" < "$temp/classtime.dump"
+# Supautils requires event triggers and their functions to have matching
+# privilege classes. Restore non-superuser-owned event triggers under their
+# original owner after all dependencies have been restored as administrator.
+# Preserve the exact archive TOC records (including comments), not rewritten DDL.
+local_db_exec pg_restore --list < "$temp/classtime.dump" > "$temp/toc"
+sql postgres -At -F '|' -c "select e.evtname, r.rolname from pg_event_trigger e join pg_roles r on r.oid=e.evtowner where not r.rolsuper order by e.evtname" > "$temp/event-owners"
+test -s "$temp/event-owners"
+cp "$temp/toc" "$temp/main-list"
+restore_lists="$(docker exec "$container_id" mktemp -d)"
+while IFS='|' read -r name owner; do
+  [[ "$name" =~ ^[a-zA-Z_][a-zA-Z_0-9]*$ && "$owner" =~ ^[a-zA-Z_][a-zA-Z_0-9]*$ ]]
+  # Exactly one trigger TOC entry must exist. Other associated entries are
+  # restored with the same role. No unrelated TOC entry is discarded.
+  awk -v n="$name" -v o="$owner" '$0 ~ (" EVENT TRIGGER - " n " " o "$") {print}' "$temp/main-list" > "$temp/trigger-$name"
+  [[ "$(wc -l < "$temp/trigger-$name")" -eq 1 ]]
+  awk -v n="$name" '$0 ~ (" (COMMENT|SECURITY LABEL) - EVENT TRIGGER " n "( |$)") {print}' "$temp/main-list" >> "$temp/trigger-$name"
+  awk 'NR==FNR {a[$0]=1;next} !($0 in a)' "$temp/trigger-$name" "$temp/main-list" > "$temp/next-list"
+  mv "$temp/next-list" "$temp/main-list"
+  docker exec -i "$container_id" sh -c 'cat > "$1"' sh "$restore_lists/$name.list" < "$temp/trigger-$name"
+done < "$temp/event-owners"
+docker exec -i "$container_id" sh -c 'cat > "$1"' sh "$restore_lists/main.list" < "$temp/main-list"
+local_db_exec pg_restore -U "$db_role" --no-password --exit-on-error --single-transaction --use-list="$restore_lists/main.list" -d "$target" < "$temp/classtime.dump"
+while IFS='|' read -r name owner; do
+  local_db_exec pg_restore -U "$db_role" --no-password --exit-on-error --single-transaction --role="$owner" --use-list="$restore_lists/$name.list" -d "$target" < "$temp/classtime.dump"
+done < "$temp/event-owners"
+# Verify the automatic RLS event trigger actually fires on new public tables.
+sql "$target" <<'SQL'
+BEGIN;
+SET LOCAL ROLE postgres;
+CREATE TABLE public.backup_recovery_rls_probe(id integer);
+DO $ BEGIN
+  IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid='public.backup_recovery_rls_probe'::regclass)
+    THEN RAISE EXCEPTION 'Restored automatic RLS event trigger did not fire'; END IF;
+END $;
+ROLLBACK;
+SQL
 sql "$target" -At < supabase/review/backup_recovery_snapshot.sql > "$temp/target.snapshot"
 cmp "$temp/source.snapshot" "$temp/target.snapshot"
 sql "$target" < supabase/review/backup_recovery_verify.sql

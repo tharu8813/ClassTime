@@ -71,3 +71,8 @@ Cloud database replay의 55개 SQL 적용 및 rollback regression 직후 GitHub-
 ### GraphQL 관리 영역 분리 (CI 후속)
 
 전체 DB 덤프 자체와 SHA-256 검증은 성공했으나 새 template0 DB 복원에서 Supabase 관리 함수 `graphql_public.graphql(text,text,jsonb,jsonb)`의 GRANT가 실패했다. 이 함수는 플랫폼의 별도 초기화/확장 처리에 의존할 수 있다. 현재 리허설의 범위는 ClassTime 애플리케이션 DB 복구로 제한하고 `pg_graphql` 확장 및 `graphql`, `graphql_public` 관리 스키마를 명시적으로 덤프에서 제외한다. 원본의 확장/스키마는 변경하지 않고, 애플리케이션 스키마(public/private/api), auth 및 migration ledger의 fingerprint와 권한/RLS/RPC 검증은 유지한다. 복원 오류 무시, ACL/owner 생략 금지. 이전 '전체 DB' 서술은 이 범위로 정정한다. GraphQL과 전체 Supabase 플랫폼 복구는 별도의 미검증 영역이며, 실제 환경에서 동일한 제외 방법을 그대로 사용하라는 지시가 아니다. PostgreSQL 17 pg_dump 옵션: https://www.postgresql.org/docs/17/app-pgdump.html . CI 재검증 대기. DEVFLOW_STOP.
+
+
+### 이벤트 트리거의 원래 소유자 복원 (CI 후속)
+
+GraphQL 제외 후 백업/해시 검사는 성공했으나 superuser인 supabase_admin이 non-superuser 소유 함수 public.rls_auto_enable의 이벤트 트리거 ensure_rls를 생성할 때 Supautils 권한 규칙에 의해 실패했다. [Supabase event triggers](https://supabase.com/docs/guides/database/postgres/event-triggers), [Supautils](https://github.com/supabase/supautils), [PostgreSQL 17 pg_restore](https://www.postgresql.org/docs/17/app-pgrestore.html) 참고. non-superuser 소유 이벤트 트리거는 원본 카탈로그에서 확인하고 archive TOC에서 정확히 한 건씩 분리한다. 나머지 객체 복원 후 각 원래 소유자 역할로 해당 TOC 항목을 복원하며 관련 COMMENT/SECURITY LABEL도 함께 처리한다. 기존 권한 및 strict restore 유지, 원본 DB/역할 변경 없음. 분리된 트랜잭션은 일회용 대상 DB에서만 사용하며 오류 시 전체 대상 폐기. 이벤트 트리거 메타데이터 fingerprint 비교와 실제 새 public 테이블 자동 RLS 활성화 테스트를 추가했다. CI 재검증 필요. GraphQL 제외 범위는 유지하며 실제 Supabase 복구를 보장하지 않는다. DEVFLOW_STOP.

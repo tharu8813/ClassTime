@@ -23,3 +23,13 @@ FROM (
   SELECT concat_ws('|','policy',schemaname,tablename,policyname,permissive,roles::text,cmd,qual,with_check)
   FROM pg_policies WHERE schemaname IN ('public','private','api')
 ) s;
+
+-- Include all non-extension-owned event triggers in the equality check.
+SELECT 'event_triggers|' || encode(sha256(convert_to(coalesce(string_agg(line, E'\n' ORDER BY line COLLATE "C"),''),'UTF8')),'hex')
+FROM (
+  SELECT concat_ws('|',e.evtname,e.evtevent,pg_get_userbyid(e.evtowner),e.evtenabled,
+    e.evttags::text,n.nspname,p.proname,pg_get_userbyid(p.proowner),p.prosecdef) AS line
+  FROM pg_event_trigger e JOIN pg_proc p ON p.oid=e.evtfoid
+  JOIN pg_namespace n ON n.oid=p.pronamespace
+  WHERE n.nspname NOT IN ('graphql','graphql_public')
+) s;
