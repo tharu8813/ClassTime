@@ -31,7 +31,7 @@ function run(command, args) {
 }
 
 async function main(role, args) {
-  if (!['teacher', 'student', 'all'].includes(role)) throw new Error('Usage: node scripts/package-windows.cjs student|teacher|all');
+  if (!['teacher', 'student', 'all'].includes(role)) throw new Error('Usage: node scripts/package-windows.cjs student|teacher|all [--private-config <absolute JSON>]');
   if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('Windows x64 환경에서 빌드하세요.');
   const cloudProfile = parsePackageProfile(args, root);
   const privateBuild = cloudProfile.profile === 'private-classroom';
@@ -62,12 +62,14 @@ async function main(role, args) {
     const configPath = require.resolve('../config/electron-builder.cjs');
     delete require.cache[configPath];
     const config = require(configPath);
-    await build({ projectDir: root, targets: Platform.WINDOWS.createTarget('dir', Arch.x64), config: { ...config, electronDist } });
+    const output = privateBuild ? path.join('release', 'private', appRole) : path.join('release', appRole);
+    const unpacked = path.join(root, output, 'win-unpacked');
+    await build({ projectDir: root, targets: Platform.WINDOWS.createTarget('dir', Arch.x64), config: { ...config, directories: { ...config.directories, output }, electronDist } });
     const files = [`${config.executableName}.exe`, 'resources/app.asar', 'resources/jdk/bin/javac.exe', 'resources/native/ClassTimeSandbox.exe'];
     for (const file of files) {
-      if (!fs.existsSync(path.join(root, 'release', appRole, 'win-unpacked', file))) throw new Error(`앱 빌드 파일 누락: ${file}`);
+      if (!fs.existsSync(path.join(unpacked, file))) throw new Error(`앱 빌드 파일 누락: ${file}`);
     }
-    await verifyUnpackedSecurity(path.join(root,'release',appRole,'win-unpacked'),appRole,cloudProfile);
+    await verifyUnpackedSecurity(unpacked,appRole,cloudProfile);
     console.log('[ClassTime] '+appRole+' ASAR 역할 및 Electron 보안 설정 검증 완료');
     run(compiler, ['/Qp', `/DAppRole=${appRole}`, `/DAppVersion=${version}`, ...(privateBuild ? ['/DPrivateClassroom=1'] : []), path.join(root, 'config', 'installer.iss')]);
   }
