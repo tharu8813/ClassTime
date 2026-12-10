@@ -253,6 +253,7 @@ function createEnrollmentService({
             versionNumber,
             manifestSha256: studentLesson.manifestSha256,
             workspaceId: built.workspace.id,
+            ...(built.distribution.metadata.cloudWorkspaceId ? { cloudWorkspaceId: built.distribution.metadata.cloudWorkspaceId } : {}),
             problemIds: built.problemIds || {},
             syncedAt
           });
@@ -355,6 +356,7 @@ function createEnrollmentService({
         versionNumber: built.versionNumber,
         manifestSha256: studentLesson.manifestSha256,
         workspaceId: built.workspace.id,
+            ...(built.distribution.metadata.cloudWorkspaceId ? { cloudWorkspaceId: built.distribution.metadata.cloudWorkspaceId } : {}),
         problemIds: built.problemIds || {},
         syncedAt
       });
