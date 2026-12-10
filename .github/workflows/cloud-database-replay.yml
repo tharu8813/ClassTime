@@ -102,6 +102,19 @@ jobs:
           docker exec -i "${db[0]}" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "do \$\$ begin if not exists(select 1 from supabase_migrations.schema_migrations where version='$version') then raise exception 'Generated migration absent from local ledger'; end if; end \$\$;"
           docker exec -i "${db[0]}" psql -U postgres -d postgres -v ON_ERROR_STOP=1 < supabase/review/private_classroom_promoted_regression.sql
           docker exec -i "${db[0]}" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "do \$\$ begin if exists(select 1 from private.classroom_owner) or exists(select 1 from auth.users) or exists(select 1 from public.workspaces) then raise exception 'Promoted regression fixtures persisted'; end if; end \$\$;"
+      - name: Review multi-teacher data model without activating access (rollback only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t db < <(docker ps --filter name=supabase_db_ --format '{{.Names}}')
+          test "${#db[@]}" -eq 1
+          {
+            printf 'BEGIN;\n'
+            cat supabase/review/multi_teacher_foundation.sql
+            cat supabase/review/multi_teacher_foundation_regression.sql
+            printf 'ROLLBACK;\n'
+          } | docker exec -i "${db[0]}" psql -U postgres -d postgres -v ON_ERROR_STOP=1
+          docker exec -i "${db[0]}" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "do \$\$ begin if to_regclass('private.teacher_applications') is not null or to_regclass('private.approved_teachers') is not null or to_regclass('private.classroom_teacher_invitations') is not null or exists(select 1 from auth.users) or exists(select 1 from public.workspaces) or exists(select 1 from private.classroom_owner) then raise exception 'Candidate fixtures persisted'; end if; end \$\$;"
       - name: Rehearse actual ClassTime schema and synthetic data backup
         shell: bash
         run: bash scripts/classtime-db-recovery-rehearsal.sh
