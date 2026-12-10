@@ -40,3 +40,21 @@
 5. #185 홈페이지 수정은 main 병합 시 자동 Pages 배포되므로 별도 명시적 승인 전 draft 유지.
 
 현재 원격 서비스가 접근 가능하다는 사실과 최신 기능이 배포되어 안전하게 동작한다는 사실은 별개다. 이 점검은 공개 HTTP health/version 요청, Pages 배포 버전, 실제 로그인, 이메일 발송, 웹훅, R2 쓰기, 학생 데이터 및 GUI E2E를 새로 실행하지 않았다. 외부 서비스 연결 상태는 변경될 수 있으므로 배포 직전에 다시 점검한다.
+
+## 저장소 통합 후 재확인 (2026-12-10 KST)
+
+기준 main `876e2db311aa51fdad074030c3f9586573949265`. 위 원격 조회 기록은 과거 시점의 증거이며 이번에는 원격 재조회하지 않았다. #188 CLI disposable 리허설 및 #189 정식 pending SQL/Worker–DB 운영자 일치 검사, #190 레거시 C# 빌드 격리, #191 체험 신청 차단은 main에 병합되었다. main의 Runtime contracts 48488374712, Worker API 48488374691, ClassTime CI 48488374805 성공. #192 HTTP 캐시 보안 PR은 검증 4종 통과, 사용자 병합 승인 대기. #185 홈페이지 PR은 자동 Pages 배포 경계 때문에 별도 승인 전 보류.
+
+현재 **저장소 manifest 기준** 총 55개(과거 원격 50개, baseline 1개, pending 4개). 위 3개에 추가된 pending은 `20261210042218_classtime_private_classroom_rehearsal.sql` (MD5 `708a03aa01d2d5c950f5b6679d4076d3`, SHA-256 `39cab6bbbb57d0501306a8cc150dbf9d6d2e134e5dff338ab2b15b5eceb92439`). 최신 원격 ledger와 비교하기 전 적용 가능한 목록을 확정하지 않는다. #189의 Cloud database replay 48482490527 및 Worker DB integration 48482490481 성공은 일회용 DB 증거이며 원격 증거가 아니다.
+
+### 승인 및 전환 게이트 (실행 계획, 미실행)
+
+1. #192 사용자 리뷰/병합, 최신 main CI, archive 검증 및 필요 시 disposable replay. 실제 Windows 오프라인 QA는 원격 변경 승인과 독립적으로 진행 가능. C# 30초 컴파일/성적 Electron smoke 간헐 실패는 재실행 성공이 근본 원인 해결을 뜻하지 않음.
+2. 읽기 전용 사전 확인: dev 프로젝트/ledger/manifest 일치, 기존 4개 pending 및 baseline 제외, 현재 Worker 버전과 bindings 이름, 위험 플래그 비활성, 기존 active 학생 검토 대상 집계, DB 백업/복구 가능 여부 및 복원 테스트 증거. 학생 정보·owner UUID·secret 원문은 GitHub에 남기지 않는다. 계획에 불일치나 복구 불가가 있으면 중단.
+3. 사용자 별도 승인: dev 유지보수 시간과 대상, 백업/복구 계획, 4개 SQL 적용 및 실제 운영자 계정 지정. 검증된 CLI/명령은 연결 대상과 dry-run을 확인한 후 별도 제시. baseline 재적용/ledger repair/reset 금지. 데이터베이스 설정과 Worker binding을 일치시키는 동안 학생 접근 중단; 빈 설정에서 staff 접근이 닫히는 것이 정상. 기존 역할 및 학생 기록 일괄 변경 금지.
+4. 별도 Worker 배포 승인: 정확한 main SHA, 이전 배포 버전과 DB 호환성 확인, owner binding 및 필수 secret은 대시보드 또는 안전한 입력 경로 사용. 이전 Worker 단독 복귀는 신규 DB 권한과 호환되는 경우에만 승인된 절차로 수행. DB 변경 후 임의 역방향 SQL/ledger 조작을 롤백으로 간주하지 않는다. 문제가 있으면 접근을 차단하고 확인된 백업/복구 또는 검토된 forward fix를 승인받는다.
+5. 합성 계정으로 권한/차단/세션/자료/학생 간 분리/캐시·조건부 GET/게시 및 재참여 E2E를 확인. 실제 인증·메일 발송·Pages 배포는 별도 승인 범위. 기존 파일은 원격 회수되지 않으며 앱 오프라인 보존 정책과 구분한다. #143 Windows 두 PC와 #145 설치본, 학교/보호자/개인정보 절차 및 실제 학생 사용은 각 승인 전 미완료.
+
+### 잔여 캐시 검토
+
+`enrollment-join`의 서버 idempotency cache는 최대 24시간 기존 응답을 재생하므로 승인/차단 후 상태 표시가 오래될 수 있다. 실제 자료/진도/제출 접근은 별도 DB 권한 검사가 필요하고, 이를 접근 권한 증거로 사용하면 안 된다. 동일 키·다른 본문 충돌 및 재참여 멱등성 계약을 보존하는 방안을 설계한 뒤 합성 테스트로 검증한다. 캐시 삭제나 새 RPC가 이번 문서에서 실행된 것은 아니다. #192의 HTTP cache-control 수정과 구분한다.

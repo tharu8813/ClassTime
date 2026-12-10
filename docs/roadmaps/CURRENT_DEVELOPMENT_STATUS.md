@@ -36,3 +36,19 @@
 - 로컬 조사/백업은 별도 에이전트 보고 기준. 보존 브랜치 `chore/preserve-local-work-20261210`(a954ebd)는 archive 전용, 병합 금지. 로컬 정리 완료 여부는 미확인.
 - 열린 이슈 및 완료 조건은 착수 시 재조회한다. 세부 작업은 #95 및 [인수인계](DEVELOPMENT_HANDOFF.md).
 - #182/#183 통합 → [Windows 검증 체크리스트](PRIVATE_CLASSROOM_WINDOWS_QA.md) 실행 → 승인된 계정·메일/원격/두 PC/백업 검증 → 문서·설치본 → 승인된 비공개 사용.
+
+## 4. 통합 진행 갱신 (2026-12-10)
+
+조회 기준 main `876e2db311aa51fdad074030c3f9586573949265`. 이전 절은 역사적 기록이다.
+
+| PR | 상태 | 증거/남은 조건 |
+|---|---|---|
+| #182/#183 | 병합 | 제출 의도 내구성 및 기존 ID 호환, 실제 GUI/두 PC 필요 |
+| #186 | 병합 | 비공개 설치본 프로필, 실제 Windows 빌드/설치/업그레이드 미검증 |
+| #188/#189 | 병합 | CLI disposable replay 및 Worker–DB 운영자 일치, 원격 미적용 |
+| #190 | 병합 | 레거시 C# 빌드 격리, 간헐 timeout 원인 미확정 |
+| #191 | 병합 | 무료 체험 Worker 차단, main CI 3종 성공 |
+| #192 | Draft, CI 4종 성공 | 인증 다운로드 캐시 보안, 사용자 리뷰/병합 대기 |
+| #185 | Draft 유지 | 홈페이지 병합 시 자동 Pages 배포, 별도 승인 필요 |
+
+현재 원격 재조회/배포/실제 사용자 변경 없음. manifest에는 pending 4개. [원격 전환 게이트](../backend/PRIVATE_CLASSROOM_REMOTE_READINESS.md) 및 [Windows QA](PRIVATE_CLASSROOM_WINDOWS_QA.md) 우선. DEVFLOW_STOP 유지. 다음은 #192 리뷰·병합 승인, 최신 CI, 오프라인 실제 앱 QA, 읽기 전용 원격 사전 점검 및 백업/복구 증거 검토. 이후 별도 원격 적용 승인 요청.
