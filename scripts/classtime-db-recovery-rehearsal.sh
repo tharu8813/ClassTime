@@ -122,13 +122,13 @@ echo 'PASS: ClassTime 55-migration logical backup/restore, data fingerprints, AC
 [[ "$(docker exec -i "$container_id" psql -X -U postgres -d "$target" -Atc 'select current_database()')" == "$target" ]]
 {
   printf 'BEGIN;\n'
-  for name in multi_teacher_foundation multi_teacher_approval_lifecycle admin_email_challenge_lifecycle shared_email_budget shared_email_outbox_lifecycle shared_email_outbox_recovery shared_email_outbox_webhook admin_email_bounce concurrent_email_fixture; do
+  for name in multi_teacher_foundation multi_teacher_approval_lifecycle multi_teacher_course_collaboration admin_email_challenge_lifecycle multi_teacher_bridge shared_email_budget shared_email_outbox_lifecycle shared_email_outbox_recovery shared_email_outbox_webhook admin_email_bounce concurrent_email_fixture; do
     cat "supabase/review/$name.sql"
   done
   printf 'COMMIT;\n'
 } | docker exec -i "$container_id" psql -X -U postgres -d "$target" -v ON_ERROR_STOP=1
 python3 supabase/review/concurrent_email_replay.py "$container_id"
-sql postgres -Atc "select to_regclass('private.review_email_send_permits') is null and to_regclass('private.review_admin_provider_messages') is null and not exists(select 1 from public.email_deliveries) and not exists(select 1 from public.email_webhook_events);" | grep -qx t
+sql postgres -Atc "select to_regclass('private.review_email_send_permits') is null and to_regclass('private.review_admin_provider_messages') is null and to_regclass('private.teacher_applications') is null and to_regprocedure('api.review_teacher_bridge(uuid,uuid,text,uuid,uuid,text)') is null and not exists(select 1 from public.email_deliveries) and not exists(select 1 from public.email_webhook_events);" | grep -qx t
 # Make cleanup failure a hard failure on the successful path too.
 local_db_exec dropdb --no-password -U "$db_role" "$target"
 created=0
