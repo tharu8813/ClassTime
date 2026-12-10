@@ -58,6 +58,12 @@ function hasLocalEditsAgainstStarter(problem, payload) {
   return false;
 }
 
+function hasUnsyncedContent(payload, localState) {
+  return localState.lastContentFingerprint
+    ? payload.contentFingerprint !== localState.lastContentFingerprint
+    : hasLocalEditsAgainstStarter(payload.problem, payload);
+}
+
 function createLearningService({
   auth,
   api,
@@ -229,18 +235,21 @@ function createLearningService({
 
   async function syncProgress({ enrollmentId, problemId = null, signal } = {}) {
     const accountId = requireAccountId();
-    const { session } = await readSessionForEnrollment(accountId, enrollmentId);
+    const generation = accountGeneration;
+    const assertCurrent = () => {
+      if (auth.getAccountId?.() !== accountId || generation !== accountGeneration || signal?.aborted) throw new CloudError('sync_cancelled');
+    };
+    const { session, snapshotId } = await readSessionForEnrollment(accountId, enrollmentId);
+    assertCurrent();
     const remoteItems = problemId
       ? [await client.getProblemProgress({ enrollmentId, problemId, signal })]
       : await client.listProgress({ enrollmentId, signal });
 
+    assertCurrent();
     const remoteMap = new Map(remoteItems.map(item => [item.problemId, item]));
-    const allProblemIds = problemId
-      ? [problemId]
-      : [...new Set([
-          ...Object.keys(session.progress || {}),
-          ...remoteMap.keys()
-        ])];
+    // Historical rows for excluded lessons must not become active recovery candidates.
+    const activeIds = new Set(session.workspace.lessons.flatMap(l => l.problems.map(p => p.id)));
+    const allProblemIds = problemId ? (activeIds.has(problemId) ? [problemId] : []) : [...activeIds];
 
     const items = [];
     for (const pId of allProblemIds) {
@@ -249,12 +258,7 @@ function createLearningService({
       let hasLocalChanges = false;
       try {
         const payload = extractProblemPayload(session, pId);
-        if (localState.lastContentFingerprint && payload.contentFingerprint !== localState.lastContentFingerprint) {
-          hasLocalChanges = true;
-        } else if (!localState.lastContentFingerprint && remote && remote.draftRevision > 0) {
-          // Opened on a second PC or before first local cloud save: protect any local edits against starter code.
-          hasLocalChanges = hasLocalEditsAgainstStarter(payload.problem, payload);
-        }
+        hasLocalChanges = hasUnsyncedContent(payload, localState);
       } catch {
         hasLocalChanges = false;
       }
@@ -262,7 +266,10 @@ function createLearningService({
       const remoteRevision = remote?.draftRevision ?? 0;
       const localRevision = localState.draftRevision ?? 0;
       const remoteNewer = Boolean(remote && remoteRevision > localRevision);
+      assertCurrent();
       const hasConflict = Boolean(localState.conflict) || (remoteNewer && hasLocalChanges);
+      const needsUpload = hasLocalChanges && !hasConflict && remoteRevision === localRevision
+        && !!snapshotId && session.distribution?.id === snapshotId;
 
       if (hasConflict && remote) {
         await store.updateProblemState(accountId, enrollmentId, pId, {
@@ -292,7 +299,8 @@ function createLearningService({
         draftObjectId: remote?.draftObjectId || null,
         activeSeconds: remote?.activeSeconds ?? 0,
         hasConflict,
-        remoteNewer
+        remoteNewer,
+        needsUpload
       });
     }
 
@@ -343,6 +351,18 @@ function createLearningService({
     try {
       const { session, workspaceId, snapshotId } = await readSessionForEnrollment(accountId, enrollmentId);
       assertCurrent();
+      if (reason === 'recovery') {
+        // Recheck the actual local content and remote revision inside the ordered write,
+        // since the read-only scan may already be stale.
+        if (!snapshotId || session.distribution?.id !== snapshotId) throw new CloudError('state_conflict');
+        const payload = extractProblemPayload(session, problemId);
+        if (!hasUnsyncedContent(payload, localState)) return { saved: false, skipped: true, draftRevision: localState.draftRevision };
+        const remote = await client.getProblemProgress({ enrollmentId, problemId, signal });
+        assertCurrent();
+        if (remote.problemId !== problemId || (remote.enrollmentId && remote.enrollmentId !== enrollmentId)) throw new CloudError('invalid_response');
+        if (remote.draftRevision > (localState.draftRevision ?? 0)) throw new CloudError('revision_conflict', { details: { currentRevision: remote.draftRevision } });
+        if (remote.draftRevision !== (localState.draftRevision ?? 0)) throw new CloudError('state_conflict');
+      }
       const uploaded = await uploadProblemManifest({
         client,
         session,
