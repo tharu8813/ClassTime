@@ -92,3 +92,5 @@ metadata:
 - 비공개 운영 DB 전환: Cloud database replay의 disposable CI에서 기존 54개 SQL 및 기존 회귀를 먼저 실행하고 고정 Supabase CLI로 신규 승인/owner 결합 리허설 파일을 생성한다. 기존 데이터 보존 rollback 검증 후 local migration up, 신규 owner 미설정/설정·학생 승인·격리 회귀와 local ledger 검증. 생성 SQL은 CI artifact이며 정식 pending migration/원격 배포가 아니다. [전환 계획](../../../docs/backend/PRIVATE_CLASSROOM_DB_TRANSITION.md)을 따른다. 실제 owner ID 및 원격 설정은 별도 승인 전 변경 금지.
 
 - CLI 생성 리허설 파일은 명시적 BEGIN/COMMIT으로 LOCK TABLE과 전환을 함께 수행한다. legacy fixture의 외부 rollback에 넣을 때 검증된 첫/마지막 트랜잭션 경계만 제거한다. `api.classroom_owner_matches(uuid)` 검토본은 service_role 전용 boolean 응답이며 운영자 UUID를 반환하지 않는다. Worker 연동 및 실제 원격 적용은 별도 작업이다.
+
+- #188 성공한 CLI 생성 SQL `20261210042218_classtime_private_classroom_rehearsal.sql`을 동일 SHA-256으로 복원해 pending 등록. 역사적 54개 SQL 회귀 후 정확한 파일을 복원하고 local migration up 및 비공개 회귀를 검증한다. 원격 이력/owner는 변경하지 않는다.
