@@ -48,3 +48,8 @@ F. 통합: DB+R2 합성 복구와 감사 기록, 기존 학생 승인/학습/채
 미인증/미승인/거절/정지 교사, 다른 강의 UUID 추측, 이전 share/만료 초대, 다른 수락자, 중복/동시 요청, 초대 철회 및 승인 취소 후 기존 JWT/cache/다운로드, student vs teacher 혼합 읽기, 직접 RPC 호출, 관리자 비밀번호만 통과/이메일 코드 만료/재사용/다른 session/메일 변경, 마지막 관리자 보호, 역할 자기 승격, 이전 idempotency replay, 공동 편집 충돌, 학생 기존 등록/자료/성적 보존. 실제 계정이나 민감 데이터를 fixture로 사용하지 않는다.
 
 DEVFLOW_STOP: 원격 DB/Worker/R2/Pages/DNS/Secret/실제 사용자 이메일·데이터/비용 변경은 별도 승인. 개발용 새 PR과 격리 CI만 진행한다.
+
+
+## Phase B1 검토용 DB 기반
+
+supabase/review/multi_teacher_foundation.sql과 multi_teacher_foundation_regression.sql: teacher_applications, approved_teachers, classroom_teacher_invitations 상태 모델/외래 키/제약/인덱스/서버 전용 조회 ACL 및 has_reviewed_teacher_approval 후보 조건. 55개 기존 마이그레이션 적용 후 하나의 rollback 트랜잭션에서 fixture로 검증하고 복구 테스트 전에 원상태 확인. 기존 user_roles, singleton, workspace_shares 및 기관 라이선스 guard 변경 없음. 신규 migration 또는 운영 RPC 아님. 이 단계의 제약은 행 단위 상태 일관성만 보호하며 관리자 확인/이메일 인증/상태 전이/감사/멱등성/동시성/초대 수락 권한은 후속 RPC에서 강제해야 한다. 실제 role 부여/초대 활성화 없음. 계정 삭제 시 FK restrict 영향 및 보존/삭제 정책은 승격 전에 검토. CI 미검증, DEVFLOW_STOP.
