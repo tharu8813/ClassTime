@@ -71,7 +71,7 @@ export async function listMyEnrollments(ctx: DbContext, input: {
   );
 }
 
-/** Read the current actor's enrollment for a cached join, without another join attempt or state mutation.
+/** Read the current actor's enrollment for a cached action, without repeating its state mutation.
  * Reuse the role-checked RPC. Bound the search to five pages (1000 records) for the private classroom;
  * fail closed rather than return stale state if the limit is exhausted.
  */
