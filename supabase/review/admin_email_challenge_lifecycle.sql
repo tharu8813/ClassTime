@@ -28,23 +28,69 @@ alter table private.review_admin_email_challenges enable row level security;
 revoke all on private.review_admin_email_identities,private.review_admin_email_challenges from public,anon,authenticated,service_role;
 alter table private.review_admin_email_proofs add column email_revision uuid not null;
 
--- Candidate only: test managed-auth integration and privileges before promotion.
--- Rotate revision on changes, including A -> B -> A, and erase open digests.
-create function private.review_invalidate_admin_identity()
-returns trigger language plpgsql security invoker set search_path='' as $$
+-- Narrow trigger-only invalidation. The Auth service has no direct access to
+-- private proof tables. Run as the trusted function owner, not the Auth role;
+-- never expose the trigger functions or the helper as a client RPC.
+-- Use the same account lock as reserve/finish/consume. Role/owner changes
+-- invalidate all sessions and pending codes without resetting issuance history.
+create function private.review_invalidate_admin_state(p_user uuid)
+returns void language plpgsql security invoker set search_path='' as $invalidate$
 begin
-  if (new.email,new.email_confirmed_at,new.encrypted_password)
-      is distinct from (old.email,old.email_confirmed_at,old.encrypted_password) then
-    update private.review_admin_email_identities set revision=gen_random_uuid() where user_id=new.id;
-    update private.review_admin_email_challenges set status='invalidated',digest=null
-      where user_id=new.id and status in ('reserved','delivered');
-    delete from private.review_admin_email_proofs where user_id=new.id;
+  if p_user is null then return; end if;
+  perform 1 from auth.users where id=p_user for update;
+  update private.review_admin_email_identities set revision=gen_random_uuid() where user_id=p_user;
+  update private.review_admin_email_challenges set status='invalidated',digest=null
+    where user_id=p_user and status in ('reserved','delivered');
+  delete from private.review_admin_email_proofs where user_id=p_user;
+end $invalidate$;
+create function private.review_invalidate_admin_identity()
+returns trigger language plpgsql security definer set search_path='' as $invalidate$
+begin
+  if (new.email,new.email_confirmed_at,new.encrypted_password,new.banned_until,new.deleted_at)
+      is distinct from (old.email,old.email_confirmed_at,old.encrypted_password,old.banned_until,old.deleted_at) then
+    perform private.review_invalidate_admin_state(new.id);
   end if;
   return new;
-end $$;
+end $invalidate$;
 create trigger review_invalidate_admin_identity
-  after update of email,email_confirmed_at,encrypted_password on auth.users
+  after update of email,email_confirmed_at,encrypted_password,banned_until,deleted_at on auth.users
   for each row execute function private.review_invalidate_admin_identity();
+
+create function private.review_invalidate_admin_role()
+returns trigger language plpgsql security definer set search_path='' as $invalidate$
+begin
+  if tg_op='DELETE' then
+    if old.role='admin' then perform private.review_invalidate_admin_state(old.user_id); end if;
+    return old;
+  end if;
+  if new.role='admin' then perform private.review_invalidate_admin_state(new.user_id); end if;
+  return new;
+end $invalidate$;
+create trigger review_invalidate_admin_role after insert or delete on public.user_roles
+  for each row execute function private.review_invalidate_admin_role();
+
+create function private.review_invalidate_admin_owner()
+returns trigger language plpgsql security definer set search_path='' as $invalidate$
+begin
+  if tg_op='DELETE' then
+    perform private.review_invalidate_admin_state(old.owner_id);
+    return old;
+  elsif tg_op='INSERT' then
+    perform private.review_invalidate_admin_state(new.owner_id);
+    return new;
+  end if;
+  if new.owner_id is distinct from old.owner_id then
+    -- Consistent order for the two accounts.
+    perform private.review_invalidate_admin_state(least(old.owner_id,new.owner_id));
+    perform private.review_invalidate_admin_state(greatest(old.owner_id,new.owner_id));
+  end if;
+  return new;
+end $invalidate$;
+create trigger review_invalidate_admin_owner after insert or update or delete on private.classroom_owner
+  for each row execute function private.review_invalidate_admin_owner();
+revoke all on function private.review_invalidate_admin_state(uuid),
+  private.review_invalidate_admin_identity(),private.review_invalidate_admin_role(),private.review_invalidate_admin_owner()
+  from public,anon,authenticated,service_role,supabase_auth_admin;
 
 create or replace function private.review_admin_verified(p_actor uuid,p_session uuid)
 returns boolean language sql stable security invoker set search_path='' as $$
@@ -64,10 +110,10 @@ create function private.review_reserve_admin_challenge(p_actor uuid,p_session uu
 returns uuid language plpgsql security invoker set search_path='' as $$
 declare t bigint; rev uuid; result uuid;
 begin
-  if not private.is_service_admin(p_actor) or not private.review_confirmed_identity(p_actor,p_session)
+  if private.is_service_admin(p_actor) is distinct from true or private.review_confirmed_identity(p_actor,p_session) is distinct from true
     then raise exception 'Verified administrator required'; end if;
   perform 1 from auth.users where id=p_actor for update;
-  if not private.is_service_admin(p_actor) or not private.review_confirmed_identity(p_actor,p_session)
+  if private.is_service_admin(p_actor) is distinct from true or private.review_confirmed_identity(p_actor,p_session) is distinct from true
     then raise exception 'Verified administrator required'; end if;
   t:=floor(extract(epoch from clock_timestamp())*1000)::bigint;
   if exists(select 1 from private.review_admin_email_challenges c
@@ -91,7 +137,7 @@ returns text language plpgsql security invoker set search_path='' as $$
 declare c private.review_admin_email_challenges%rowtype; t bigint;
 begin
   perform 1 from auth.users where id=p_actor for update;
-  if not private.is_service_admin(p_actor) or not private.review_confirmed_identity(p_actor,p_session)
+  if private.is_service_admin(p_actor) is distinct from true or private.review_confirmed_identity(p_actor,p_session) is distinct from true
     then raise exception 'Verified administrator required'; end if;
   select * into c from private.review_admin_email_challenges where id=p_id and user_id=p_actor and session_id=p_session for update;
   if not found or c.status<>'reserved' or not exists(select 1 from private.review_admin_email_identities i
@@ -118,7 +164,7 @@ returns text language plpgsql security invoker set search_path='' as $$
 declare c private.review_admin_email_challenges%rowtype; t timestamptz; next_attempt integer;
 begin
   perform 1 from auth.users where id=p_actor for update;
-  if not private.is_service_admin(p_actor) or not private.review_confirmed_identity(p_actor,p_session)
+  if private.is_service_admin(p_actor) is distinct from true or private.review_confirmed_identity(p_actor,p_session) is distinct from true
     then raise exception 'Verified administrator required'; end if;
   select * into c from private.review_admin_email_challenges where id=p_id and user_id=p_actor and session_id=p_session for update;
   if not found or c.status<>'delivered' or not exists(select 1 from private.review_admin_email_identities i
