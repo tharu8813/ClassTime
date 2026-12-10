@@ -15,6 +15,16 @@ function revision(value, code) {
   return value;
 }
 
+function normalizeLocalLessonIds(ids) {
+  if (!Array.isArray(ids) || ids.length < 1 || ids.length > 500) throw new CloudError('invalid_request');
+  const result = Array.from(ids, id => {
+    if (typeof id !== 'string' || !LEGACY_ID.test(id)) throw new CloudError('invalid_request');
+    return id;
+  });
+  if (new Set(result.map(id => id.toLowerCase())).size !== result.length) throw new CloudError('invalid_request');
+  return result;
+}
+
 function createLessonIndex(draft, { workspaceId, expectedDraftRevision } = {}) {
   const wsId = uuid(workspaceId, 'invalid_request');
   const expected = revision(expectedDraftRevision, 'precondition_failed');
@@ -36,8 +46,7 @@ function createLessonIndex(draft, { workspaceId, expectedDraftRevision } = {}) {
   }
 
   function resolveLocalSelection(localIds) {
-    if (!Array.isArray(localIds) || localIds.length < 1 || localIds.length > 500) throw new CloudError('invalid_request');
-    const selected = Array.from(localIds, localId => {
+    const selected = normalizeLocalLessonIds(localIds).map(localId => {
       // Exact identity only. Do not guess from title, position or UUID-looking legacy IDs.
       if (typeof localId !== 'string' || !localToCloud.has(localId)) throw new CloudError('invalid_request');
       return localToCloud.get(localId);
@@ -70,4 +79,4 @@ async function loadLessonIndex(api, { workspaceId, expectedDraftRevision, signal
   return createLessonIndex(res.data, { workspaceId: id, expectedDraftRevision });
 }
 
-module.exports = { createLessonIndex, loadLessonIndex };
+module.exports = { createLessonIndex, loadLessonIndex, normalizeLocalLessonIds };

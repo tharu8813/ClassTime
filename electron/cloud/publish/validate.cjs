@@ -4,7 +4,7 @@ const { assessmentIssue, modeOf } = require('../../../core/assessment-policy.cjs
 const { isQuiz } = require('../../../core/quiz.cjs');
 const { WorkspaceStore } = require('../../../core/workspace-store.cjs');
 
-function validateWorkspaceForPublish(workspace) {
+function validateWorkspaceForPublish(workspace, { lessonIds } = {}) {
   const issues = [];
   if (!workspace || typeof workspace !== 'object') {
     return {
@@ -14,7 +14,12 @@ function validateWorkspaceForPublish(workspace) {
     };
   }
 
-  const lessons = Array.isArray(workspace.lessons) ? workspace.lessons : [];
+  const allLessons = Array.isArray(workspace.lessons) ? workspace.lessons : [];
+  const selection = lessonIds === undefined ? null : new Set(lessonIds);
+  const lessons = selection ? allLessons.filter(lesson => selection.has(lesson.id)) : allLessons;
+  if (selection && lessons.length !== selection.size) {
+    issues.push({ level: 'error', message: '선택한 수업이 현재 워크스페이스에 없습니다.' });
+  }
   let problemsCount = 0;
   let hiddenTestsCount = 0;
 
@@ -31,7 +36,7 @@ function validateWorkspaceForPublish(workspace) {
       issues.push({ level: 'warning', message: '이름이 비어 있는 수업이 있습니다.', lessonId });
     }
     if (!problems.length) {
-      issues.push({ level: 'warning', message: `「${lessonTitle || '이름 없는 수업'}」에 문제가 없습니다.`, lessonId });
+      issues.push({ level: selection ? 'error' : 'warning', message: `「${lessonTitle || '이름 없는 수업'}」에 문제가 없습니다.`, lessonId });
     }
 
     for (const problem of problems) {
@@ -103,14 +108,14 @@ function validateWorkspaceForPublish(workspace) {
   };
 }
 
-function validateWorkspaceFile(filename) {
+function validateWorkspaceFile(filename, options) {
   if (!filename) {
     return validateWorkspaceForPublish(null);
   }
   const store = new WorkspaceStore(filename, { readOnly: true });
   try {
     const loaded = store.load();
-    return validateWorkspaceForPublish(loaded.workspace);
+    return validateWorkspaceForPublish(loaded.workspace, options);
   } finally {
     store.close();
   }

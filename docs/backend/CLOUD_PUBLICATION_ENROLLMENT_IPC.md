@@ -27,7 +27,8 @@
 | 채널 | 요청 `payload` | 주요 응답 필드 | 설명 |
 |---|---|---|---|
 | `cloud:publish-status` | `{ cloudWorkspaceId }` | `publication: { workspaceId, status, snapshotId, isLive, canJoin, approvalRequired, joinEnabled, scheduledStartAt, scheduledEndAt, activeStudents, pendingStudents, studentLimit, activeJoinCode, currentDraftRevision, publishedDraftRevision, hasUnpublishedChanges }` | 현재 게시 상태·미게시 변경 여부·활성 코드 메타 조회 |
-| `cloud:publish-lesson-selection` | `{ cloudWorkspaceId }` | `selection: { workspaceId, snapshotId, sourceDraftRevision, settingsRevision, lessonIds, draftRevision, localIds, missingCloudIds, complete }` | 봉인 게시 목록을 동기화된 로컬 수업 ID로 복원 (읽기 전용) |
+| `cloud:publish-lesson-selection` | `{ cloudWorkspaceId }` | `selection: { workspaceId, snapshotId, sourceDraftRevision, settingsRevision, lessonIds, draftRevision, localRevision, localIds, missingCloudIds, complete }` | 봉인 게시 목록을 동기화된 로컬 수업 ID로 복원 (읽기 전용) |
+| `cloud:publish-local-selection` | `{ cloudWorkspaceId, localLessonIds, expectedDraftRevision, expectedLocalRevision, expectedSettingsRevision }` | `publication, snapshot` | 동기화된 로컬 수업 선택을 안전하게 즉시 게시 |
 | `cloud:publish-validate` | `{ cloudWorkspaceId? }` | `valid: boolean, issues: Array<{ level: 'error'\|'warning', message, lessonId?, problemId? }>, summary: { lessonsCount, problemsCount, hiddenTestsCount }` | 게시 전 로컬/클라우드 초안 유효성 검사(빈 문제, 평가 모드 충돌 등) |
 | `cloud:publish-publish` | `{ cloudWorkspaceId, createSnapshot?: boolean, snapshotId?, lessonIds?: string[], expectedSettingsRevision?: number, approvalRequired?, joinEnabled?, scheduledStartAt?, scheduledEndAt? }` | `publication, snapshot?` | (필요 시 동기화 + 스냅샷 생성 후) 온라인 게시 또는 예약 게시 |
 | `cloud:publish-unpublish` | `{ cloudWorkspaceId }` | `publication` | 게시 종료(`offline`) |
@@ -84,6 +85,10 @@
 게시 선택 복원 IPC는 열린 연결 워크스페이스의 계정·충돌·동기화 상태를 확인한다. 로컬 수정이 있으면 먼저 동기화해야 하며, 봉인 게시 집합 → 일치 리비전의 초안 ID 매핑 → 현재 게시 포인터 및 리비전 재확인 순으로 조회한다. 조회 도중 계정/파일/로컬 리비전 변경도 거부한다. 현재 초안에서 삭제된 게시 수업은 `missingCloudIds`, `complete: false`로 명시한다. 조회 실패를 빈 게시 집합으로 바꾸지 않는다. 반환 `settingsRevision`은 추후 선택 게시의 기준으로 사용하며, 실제 쓰기 IPC 통합 및 UI는 #172 이후에 진행한다.
 
 선택 수업 게시에는 `expectedSettingsRevision`(선택 편집 전에 조회한 게시 설정 리비전, 양의 안전한 정수)이 필수다. Main은 값을 자동 갱신하거나 충돌 시 재시도하지 않는다. 스냅샷 생성의 `draftRevision`과 게시 포인터 전환의 `expectedSettingsRevision`은 별개다. 오래된 설정 리비전은 409 `revision_conflict`로 종료하며 봉인된 미게시 스냅샷은 보존한다. 기존 전체 게시 호출은 호환성을 위해 생략 가능하다. UI는 현재 게시 집합 조회와 함께 얻은 설정 리비전을 사용해야 한다.
+
+### 로컬 수업 선택 게시
+
+새 `cloud:publish-local-selection`은 교사 창에서만 호출하며 선택 편집 전에 받은 초안/로컬/게시 설정 리비전을 모두 요구한다. 조회를 반복하여 기존 게시 집합 복원 완전성 및 세 리비전을 비교하고, local ID를 정확히 cloud UUID로 변환한 다음 선택 수업만 로컬에서 검증한다. 다른 미게시 수업의 미완성 문제는 검증 대상이 아니다. 이미 게시된 수업이 현재 초안에서 사라진 상태, 기존 예약 게시 설정, 동기화되지 않은 로컬 변경, 계정/파일 변경은 쓰기를 거부한다. 자동 동기화나 최신 리비전 자동 재시도 대신 동기화 후 다시 선택하도록 한다. 스냅샷의 If-Match와 선택 확인 응답, 포인터 전환의 expectedSettingsRevision을 재사용하며, 스냅샷 생성 후 로컬 상태도 재확인한다. 경합으로 생성만 된 스냅샷은 보존한다. 실제 UI는 선택 제거의 명시적 확인 및 새로고침 UX를 구현해야 한다. 기존 전체 게시 및 오프라인 IPC는 유지한다.
 
 ### 개별 게시 수업 제외 및 재포함 시 학습 데이터 보존
 

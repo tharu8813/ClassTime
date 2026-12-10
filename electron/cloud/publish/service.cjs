@@ -3,7 +3,7 @@
 const { CloudError } = require('../errors.cjs');
 const { createPublishClient, revisionOrNull, normalizeLessonIds } = require('./client.cjs');
 const { validateWorkspaceFile } = require('./validate.cjs');
-const { loadLessonIndex } = require('./lesson-index.cjs');
+const { loadLessonIndex, normalizeLocalLessonIds } = require('./lesson-index.cjs');
 
 function extractIssue(error) {
   const details = error?.details;
@@ -123,7 +123,7 @@ function createCloudPublishService({
     }
   }
 
-  async function getLessonSelection({ cloudWorkspaceId } = {}) {
+  async function readLessonSelection({ cloudWorkspaceId } = {}) {
     const c = requireClient();
     const accountId = auth.getAccountId();
     const filename = openFilename();
@@ -147,14 +147,49 @@ function createCloudPublishService({
       || (pub.snapshotId?.toLowerCase() ?? null) !== selected.snapshotId
       || pub.revision !== selected.settingsRevision || pub.currentDraftRevision !== draftRevision
       || pub.publishedDraftRevision !== selected.sourceDraftRevision) throw new CloudError('revision_conflict');
-    if (auth.getAccountId() !== accountId || openFilename() !== filename) throw new CloudError('conflict_unresolved');
-    const final = readSyncInfo(cloudWorkspaceId);
-    assertCleanLink(final);
-    if (final.lastSyncedRevision !== draftRevision || final.localRevision !== initial.localRevision) {
-      throw new CloudError('revision_conflict');
+    function assertCurrent() {
+      if (auth.getAccountId() !== accountId || openFilename() !== filename) throw new CloudError('conflict_unresolved');
+      const final = readSyncInfo(cloudWorkspaceId);
+      assertCleanLink(final);
+      if (final.lastSyncedRevision !== draftRevision || final.localRevision !== initial.localRevision) {
+        throw new CloudError('revision_conflict');
+      }
     }
+    assertCurrent();
     const restored = index.restorePublishedSelection(selected.lessonIds);
-    return { selection: { ...selected, draftRevision, ...restored } };
+    return { selection: { ...selected, draftRevision, localRevision: initial.localRevision, ...restored },
+      index, assertCurrent, filename, publication: pub };
+  }
+
+  async function getLessonSelection(params) {
+    const { selection } = await readLessonSelection(params);
+    return { selection };
+  }
+
+  async function publishLocalSelection({ cloudWorkspaceId, localLessonIds, expectedDraftRevision,
+    expectedLocalRevision, expectedSettingsRevision } = {}) {
+    const ids = normalizeLocalLessonIds(localLessonIds);
+    for (const revision of [expectedDraftRevision, expectedLocalRevision, expectedSettingsRevision]) {
+      if (!Number.isSafeInteger(revision) || revision < 1) throw new CloudError('precondition_failed');
+    }
+    const context = await readLessonSelection({ cloudWorkspaceId });
+    const { selection, index, publication } = context;
+    if (selection.draftRevision !== expectedDraftRevision || selection.localRevision !== expectedLocalRevision
+      || selection.settingsRevision !== expectedSettingsRevision) throw new CloudError('revision_conflict');
+    if (!selection.complete) throw new CloudError('state_conflict', {
+      details: [{ issue: 'published_selection_incomplete' }]
+    });
+    if (publication.status === 'scheduled' || publication.scheduledStartAt || publication.scheduledEndAt) {
+      throw new CloudError('state_conflict', { details: [{ issue: 'publication_schedule_present' }] });
+    }
+    const lessonIds = index.resolveLocalSelection(ids);
+    const validation = validateWorkspaceFile(context.filename, { lessonIds: ids });
+    if (!validation.valid) throw new CloudError('invalid_request', {
+      message: '선택한 수업의 게시 준비 상태를 확인해 주세요.',
+      details: [{ issue: 'selected_lessons_invalid' }]
+    });
+    context.assertCurrent();
+    return publish({ cloudWorkspaceId, lessonIds, expectedSettingsRevision, selectionContext: context });
   }
 
   async function validate({ cloudWorkspaceId } = {}) {
@@ -186,6 +221,7 @@ function createCloudPublishService({
     snapshotId,
     lessonIds,
     expectedSettingsRevision,
+    selectionContext,
     approvalRequired,
     joinEnabled,
     scheduledStartAt,
@@ -209,7 +245,10 @@ function createCloudPublishService({
         throw new CloudError('precondition_failed');
       }
       let expectedDraftRevision = revisionOrNull(syncInfo?.lastSyncedRevision);
-      if (filename && syncInfo?.hasLocalChanges && syncEngine?.syncWorkspace) {
+      if (selectionContext) {
+        selectionContext.assertCurrent();
+        expectedDraftRevision = selectionContext.selection.draftRevision;
+      } else if (filename && syncInfo?.hasLocalChanges && syncEngine?.syncWorkspace) {
         log(`온라인 게시 전 로컬 변경 사항 동기화 시작: ${cloudWorkspaceId}`);
         const syncRes = await syncEngine.syncWorkspace({ filename });
         if (syncRes?.status === 'conflict') {
@@ -244,6 +283,7 @@ function createCloudPublishService({
         });
       }
 
+      if (selectionContext) selectionContext.assertCurrent();
       const pubRes = await c.publishWorkspace({
         workspaceId: cloudWorkspaceId,
         snapshotId: targetSnapshotId || undefined,
@@ -382,6 +422,7 @@ function createCloudPublishService({
   return {
     getStatus,
     getLessonSelection,
+    publishLocalSelection,
     validate,
     publish,
     unpublish,
