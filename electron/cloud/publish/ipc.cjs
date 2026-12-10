@@ -3,10 +3,12 @@
 const { CloudError, toPublicError } = require('../errors.cjs');
 const { createCloudPublishService, extractIssue } = require('./service.cjs');
 const { normalizeLessonIds } = require('./client.cjs');
+const { normalizeLocalLessonIds } = require('./lesson-index.cjs');
 
 const PUBLISH_CLOUD_CHANNELS = Object.freeze([
   'cloud:publish-status',
   'cloud:publish-lesson-selection',
+  'cloud:publish-local-selection',
   'cloud:publish-validate',
   'cloud:publish-publish',
   'cloud:publish-unpublish',
@@ -69,6 +71,21 @@ function registerCloudPublishHandlers(ipc, {
     try {
       assertKeys(payload, ['cloudWorkspaceId']);
       return { ok: true, ...(await svc.getLessonSelection({ cloudWorkspaceId: assertUuid(payload?.cloudWorkspaceId) })) };
+    } catch (error) { return failure(error); }
+  });
+
+  ipc.handle('cloud:publish-local-selection', async (_e, payload) => {
+    try {
+      assertKeys(payload, ['cloudWorkspaceId', 'localLessonIds', 'expectedDraftRevision', 'expectedLocalRevision', 'expectedSettingsRevision']);
+      const cloudWorkspaceId = assertUuid(payload?.cloudWorkspaceId);
+      const localLessonIds = normalizeLocalLessonIds(payload?.localLessonIds);
+      const { expectedDraftRevision, expectedLocalRevision, expectedSettingsRevision } = payload;
+      for (const revision of [expectedDraftRevision, expectedLocalRevision, expectedSettingsRevision]) {
+        if (!Number.isSafeInteger(revision) || revision < 1) throw new CloudError('precondition_failed');
+      }
+      return { ok: true, ...(await svc.publishLocalSelection({
+        cloudWorkspaceId, localLessonIds, expectedDraftRevision, expectedLocalRevision, expectedSettingsRevision
+      })) };
     } catch (error) { return failure(error); }
   });
 
