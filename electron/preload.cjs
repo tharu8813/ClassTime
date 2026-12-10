@@ -45,7 +45,7 @@ const allow = new Set([
   'cloud:workspace-version-create', 'cloud:workspace-backups', 'cloud:workspace-backup-create',
   'cloud:workspace-storage-usage', 'cloud:workspace-queue-state', 'cloud:workspace-queue-retry',
   'cloud:workspace-queue-flush', 'cloud:workspace-auto-sync',
-  'cloud:publish-status', 'cloud:publish-validate', 'cloud:publish-publish', 'cloud:publish-unpublish',
+  'cloud:publish-status', 'cloud:publish-lesson-selection', 'cloud:publish-validate', 'cloud:publish-publish', 'cloud:publish-unpublish',
   'cloud:publish-settings', 'cloud:publish-snapshots', 'cloud:publish-join-code-issue', 'cloud:publish-join-code-revoke',
   'cloud:publish-enrollments', 'cloud:publish-enrollment-update', 'cloud:publish-visibility-set', 'cloud:publish-deadline-set',
   // Phase 6C: teacher online submission management and official regrading (teacher boundary in ipc-security.cjs).
