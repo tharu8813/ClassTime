@@ -93,3 +93,5 @@ metadata:
 - 개별 수업 게시 기반: snapshot POST의 선택적 `lessonIds`는 전체 공개 수업 UUID 집합이다. 선택 필터는 공개 테스트 R2 hydration/manifest/의존성 생성 이전에 적용한다. 생략은 기존 전체 초안 호환; 빈/중복/미존재/문제 없는 수업 선택은 거부. 교사 UI·선택 복원·실제 통합 검증은 후속이며 기존 수강 기록을 삭제하지 않는다.
 
 - 명시적 선택 스냅샷의 201 응답 `lessonIds`는 봉인에 사용된 UUID 집합(정렬/소문자) 확인용이다. 선택 게시 클라이언트는 누락/불일치 응답에서 게시 포인터를 변경하지 않는다. 기존 전체 초안 생성 및 이력 조회는 필드를 생략한다.
+
+- 게시 포인터 변경의 `expectedSettingsRevision`은 기존 `api.set_publication_state` 행 잠금 및 `p_expected_revision`으로 원자 검사한다. JSON body에 포함해 구버전 strict 서버의 묵시적 무시 방지 및 멱등성 범위에 포함한다. 409 시 포인터 유지, 기존 전체 게시 호환 경로는 별도.
