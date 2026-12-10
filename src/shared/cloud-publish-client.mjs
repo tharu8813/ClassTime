@@ -46,7 +46,7 @@ export function describePublishStatus(publication) {
       shortLabel: '게시 중',
       tone: 'ok',
       icon: 'checkCircle',
-      detail: '최신 초안이 온라인으로 게시되어 학생이 입장 코드로 참여할 수 있습니다.',
+      detail: '현재 게시본에 포함된 수업을 학생이 이용할 수 있습니다. 게시할 수업은 게시 관리에서 확인하세요.',
       hasUnpublishedChanges: false
     };
   }
@@ -159,7 +159,19 @@ export function describePublishError(error) {
       issue
     };
   }
-  if (code === 'conflict_unresolved' || code === 'revision_conflict') {
+  if (issue === 'published_selection_incomplete') {
+    return { title: '기존 게시 수업 복원 필요', message: '현재 초안에서 누락된 게시 수업을 복원한 뒤 다시 선택하세요.', isPlanLimit: false, code, issue };
+  }
+  if (issue === 'selected_lessons_invalid') {
+    return { title: '선택한 수업의 게시 준비 상태 확인', message: '선택한 수업의 문제, 시작 코드 및 평가 설정을 확인한 뒤 다시 게시하세요.', isPlanLimit: false, code, issue };
+  }
+  if (issue === 'publication_schedule_present') {
+    return { title: '예약 게시 설정 확인', message: '기존 예약 게시 설정을 먼저 정리한 뒤 수업을 다시 선택하세요.', isPlanLimit: false, code, issue };
+  }
+  if (code === 'revision_conflict') {
+    return { title: '게시 기준이 변경됨', message: '다른 PC에서 게시 상태 또는 초안이 변경되었거나 로컬 저장본이 바뀌었습니다. 동기화 상태를 확인하고 게시 목록을 새로고침한 뒤 다시 선택하세요.', isPlanLimit: false, code, issue };
+  }
+  if (code === 'conflict_unresolved') {
     return {
       title: '동기화 충돌 해결 필요',
       message: '클라우드 초안과 충돌이 있어 게시할 수 없습니다. 먼저 동기화 충돌을 해결하세요.',
