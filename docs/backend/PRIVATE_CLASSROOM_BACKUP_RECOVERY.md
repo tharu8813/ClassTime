@@ -61,3 +61,23 @@ Supabase의 자동 DB 백업은 Pro 이상(일일); Free는 별도 CLI logical e
 ## 7. 독립 PostgreSQL 합성 SQL 복구 리허설
 
 `scripts/backup-db-rehearsal.sh` 및 `.github/workflows/backup-db-rehearsal.yml`은 실제 원격 연결 없이 네트워크가 없는 신규 PostgreSQL 17 컨테이너 두 개를 만들고 합성 DB를 custom-format pg_dump로 추출, SHA-256 확인, 별도 빈 DB에 pg_restore(--exit-on-error --single-transaction)한다. 원본/대상 행 및 가상 ledger/identity sequence 스냅샷을 비교하고 학생 A/B/미등록·교사 역할의 RLS/권한, 대상 identity 증가 및 FK/CHECK 제약을 검사한다. 임시 파일/컨테이너는 종료 시 정리하며 artifact 업로드나 secrets 사용 없음. 이미지는 17 major tag에서 한 번 해석한 image ID를 양쪽에 공통 사용한다(패치 버전은 움직일 수 있음). 역할은 양쪽에서 동일 fixture SQL로 별도 생성하므로 실제 globals/roles dump, Supabase Auth/스토리지/설정, 실제 ClassTime schema/ledger, R2 metadata, 실제 데이터·암호화 백업 복원을 검증하는 것은 아니다. 실제 schema의 migration replay는 기존 별도 CI에서 검증한다. CI 성공 여부는 별도 확인. DEVFLOW_STOP.
+
+
+## 8. 실제 ClassTime 마이그레이션 기반 논리 복구 리허설
+
+Cloud database replay의 55개 SQL 적용 및 rollback regression 직후 GitHub-hosted Linux CI 전용 `scripts/classtime-db-recovery-rehearsal.sh`가 기존 promoted fixture를 합성 데이터로만 commit하고 전체 DB를 custom-format pg_dump 한다. 같은 일회용 Supabase PostgreSQL 17 클러스터에서 template0의 독립 빈 DB로 pg_restore(--exit-on-error --single-transaction)하며 owner/ACL 생략이나 오류 무시를 사용하지 않는다. 원본/복원 대상 public/private/api, migration ledger, auth.users 행 fingerprint와 ACL/RLS/정책 메타데이터 및 실제 owner/student RPC를 검사한다. 실제 원격 접속 입력을 받지 않는다. 전역 역할과 extension binary는 같은 클러스터에서 공유하므로 독립 Supabase 프로젝트 복원, 관리형 서비스 설정, Auth 실제 로그인, R2 객체, 암호화 및 실제 백업의 증거가 아니다. 관리형 스키마 복원 오류 시 실패로 기록한다. CI 미검증 상태로 추가하며 실제 데이터 추출/원격 변경은 별도 승인. DEVFLOW_STOP.
+
+
+### GraphQL 관리 영역 분리 (CI 후속)
+
+전체 DB 덤프 자체와 SHA-256 검증은 성공했으나 새 template0 DB 복원에서 Supabase 관리 함수 `graphql_public.graphql(text,text,jsonb,jsonb)`의 GRANT가 실패했다. 이 함수는 플랫폼의 별도 초기화/확장 처리에 의존할 수 있다. 현재 리허설의 범위는 ClassTime 애플리케이션 DB 복구로 제한하고 `pg_graphql` 확장 및 `graphql`, `graphql_public` 관리 스키마를 명시적으로 덤프에서 제외한다. 원본의 확장/스키마는 변경하지 않고, 애플리케이션 스키마(public/private/api), auth 및 migration ledger의 fingerprint와 권한/RLS/RPC 검증은 유지한다. 복원 오류 무시, ACL/owner 생략 금지. 이전 '전체 DB' 서술은 이 범위로 정정한다. GraphQL과 전체 Supabase 플랫폼 복구는 별도의 미검증 영역이며, 실제 환경에서 동일한 제외 방법을 그대로 사용하라는 지시가 아니다. PostgreSQL 17 pg_dump 옵션: https://www.postgresql.org/docs/17/app-pgdump.html . CI 재검증 대기. DEVFLOW_STOP.
+
+
+### 이벤트 트리거의 원래 소유자 복원 (CI 후속)
+
+GraphQL 제외 후 백업/해시 검사는 성공했으나 superuser인 supabase_admin이 non-superuser 소유 함수 public.rls_auto_enable의 이벤트 트리거 ensure_rls를 생성할 때 Supautils 권한 규칙에 의해 실패했다. [Supabase event triggers](https://supabase.com/docs/guides/database/postgres/event-triggers), [Supautils](https://github.com/supabase/supautils), [PostgreSQL 17 pg_restore](https://www.postgresql.org/docs/17/app-pgrestore.html) 참고. non-superuser 소유 이벤트 트리거는 원본 카탈로그에서 확인하고 archive TOC에서 정확히 한 건씩 분리한다. 나머지 객체 복원 후 각 원래 소유자 역할로 해당 TOC 항목을 복원하며 관련 COMMENT/SECURITY LABEL도 함께 처리한다. 기존 권한 및 strict restore 유지, 원본 DB/역할 변경 없음. 분리된 트랜잭션은 일회용 대상 DB에서만 사용하며 오류 시 전체 대상 폐기. 이벤트 트리거 메타데이터 fingerprint 비교와 실제 새 public 테이블 자동 RLS 활성화 테스트를 추가했다. CI 재검증 필요. GraphQL 제외 범위는 유지하며 실제 Supabase 복구를 보장하지 않는다. DEVFLOW_STOP.
+
+
+### 데이터베이스 소유자 및 스키마 권한 복원 (CI 후속)
+
+이벤트 트리거를 원래 역할로 복원한 실행은 모든 pg_restore 명령을 통과했으나 postgres 역할의 신규 public 테이블 생성 권한이 없어 RLS probe에서 실패했다. 원본 DB owner와 복원 DB owner의 차이(특히 pg_database_owner의 DB별 implicit membership)를 가능한 원인으로 보고 원본 catalog owner를 읽어 createdb --owner에 명시한다. 원본/복원 양쪽에 동일 postgres DDL probe를 rollback으로 실행하고, database owner 및 public/private/api/auth/supabase_migrations schema owner/ACL/유효 CREATE/USAGE도 비교한다. probe의 DO $$ 구문을 바로잡고 snapshot 차이 발생 시 이름/집계/해시/권한 메타데이터만 출력한다. 권한 추가 GRANT, 실제 원격 변경 및 검사 우회는 하지 않는다. 정확한 원인은 새 CI 결과로 확인할 필요가 있다. DEVFLOW_STOP.
