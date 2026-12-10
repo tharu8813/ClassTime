@@ -88,3 +88,5 @@ metadata:
 - `docs/backend/DATABASE_MIGRATIONS.md`, `docs/backend/supabase-snapshot.json`, `docs/backend/sql/schema-fingerprint.sql`
 - `core/workspace-store.cjs`, `core/workspace-database.cjs`, `core/workspace-integrity.cjs`
 - `../classtime-architecture/assets/survey.json`
+
+- 비공개 운영 DB 전환: Cloud database replay의 disposable CI에서 기존 54개 SQL 및 기존 회귀를 먼저 실행하고 고정 Supabase CLI로 신규 승인/owner 결합 리허설 파일을 생성한다. 기존 데이터 보존 rollback 검증 후 local migration up, 신규 owner 미설정/설정·학생 승인·격리 회귀와 local ledger 검증. 생성 SQL은 CI artifact이며 정식 pending migration/원격 배포가 아니다. [전환 계획](../../../docs/backend/PRIVATE_CLASSROOM_DB_TRANSITION.md)을 따른다. 실제 owner ID 및 원격 설정은 별도 승인 전 변경 금지.
