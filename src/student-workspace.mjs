@@ -363,6 +363,9 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     try { return await run; }
     finally { if (recoveryScan?.run === run) recoveryScan = null; }
   }
+  window.addEventListener('online', () => {
+    if (activeCloudEnrollment && session) void syncCloudProgressOnOpen(activeCloudEnrollment.enrollmentId).catch(() => {});
+  });
   window.addEventListener('beforeunload', event => {
     if (!session || closing) return;
     event.preventDefault(); event.returnValue = false;
@@ -457,7 +460,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       toast(`온라인 수업을 v${cloud.versionNumber}(으)로 동기화했습니다. 기존 코드와 진도는 유지됩니다.`, 'success');
     }
     workspace();
-    if (cloud?.enrollmentId) void syncCloudProgressOnOpen(cloud.enrollmentId);
+    if (cloud?.enrollmentId) void syncCloudProgressOnOpen(cloud.enrollmentId).catch(() => {});
   }
   async function syncActiveCloudLesson() {
     if (preview || !activeCloudEnrollment || !enrollmentClient || busy || ideEditing || runConsole?.running) return;
@@ -496,7 +499,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       };
       workspace();
       toast(res.updated ? `온라인 수업을 v${res.currentVersion}(으)로 동기화했습니다.` : '이미 최신 버전의 온라인 수업입니다.', res.updated ? 'success' : 'info');
-      void syncCloudProgressOnOpen(enrollmentId);
+      void syncCloudProgressOnOpen(enrollmentId).catch(() => {});
     } finally {
       busy = false; refreshStudentCommands?.();
     }
