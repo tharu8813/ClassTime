@@ -29,6 +29,7 @@ export type PublicationSnapshotPage = z.infer<typeof PublicationSnapshotPage>;
 /** `components.schemas.PublishRequest` */
 export const PublishRequest = z.strictObject({
   snapshotId: Uuid,
+  expectedSettingsRevision: z.int().min(1).max(Number.MAX_SAFE_INTEGER).optional(),
   approvalRequired: z.boolean().optional(),
   joinEnabled: z.boolean().optional(),
   scheduledStartAt: Timestamp.optional(),
