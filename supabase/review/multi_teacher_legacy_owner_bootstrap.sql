@@ -8,6 +8,8 @@ create table private.review_legacy_owner_approval (
  revoked_at timestamptz,
  check(revoked_at is null or revoked_at>=approved_at)
 );
+-- At most one bootstrap record ever, including retired records.
+create unique index review_legacy_owner_approval_once on private.review_legacy_owner_approval ((true));
 alter table private.review_legacy_owner_approval enable row level security;
 revoke all on private.review_legacy_owner_approval from public,anon,authenticated,service_role;
 
