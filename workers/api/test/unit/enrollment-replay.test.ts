@@ -86,3 +86,60 @@ describe('cached enrollment join receipt', () => {
     expect(writes).toBe(1);
   });
 });
+
+describe('cached enrollment withdrawal receipt', () => {
+  it('never withdraws a later enrollment again or returns stale cancellation success', async () => {
+    let state = { ...row };
+    let visible = true;
+    let reads = 0;
+    let writes = 0;
+    const db = fakeDb({ roles: ['student'] }, {
+      'POST /rest/v1/rpc/withdraw_enrollment': (call) => {
+        writes++;
+        expect(call.body).toMatchObject({ p_actor_id: TEST_USER_ID, p_enrollment_id: row.id });
+        state = { ...state, status: 'withdrawn' };
+        return Response.json([state]);
+      },
+      'POST /rest/v1/rpc/list_my_enrollments': (call) => {
+        reads++;
+        expect(call.body).toMatchObject({ p_actor_id: TEST_USER_ID });
+        return Response.json(visible ? [state] : []);
+      },
+    });
+    const { request, signer } = await makeTestApp({ fetch: db.fetch });
+    const token = await signer.sign(validClaims());
+    const key = crypto.randomUUID();
+    const bindings = { ...env, SUPABASE_SECRET_KEY: 'sb_secret_test', JOIN_CODE_HMAC_SECRET: 'synthetic-join-secret' } as Env;
+    const withdraw = (idempotencyKey = key) => request(`/v1/enrollments/${row.id}:withdraw`, {
+      method: 'POST',
+      headers: { ...bearer(token), 'Idempotency-Key': idempotencyKey },
+    }, bindings);
+    const first = await withdraw();
+    expect(first.status).toBe(200);
+    expect(dataEnvelope(Enrollment).parse(await first.json()).data.status).toBe('withdrawn');
+    expect(reads).toBe(0);
+    expect(writes).toBe(1);
+
+    state = { ...state, is_live: false };
+    const replay = await withdraw();
+    expect(replay.status).toBe(200);
+    expect(dataEnvelope(Enrollment).parse(await replay.json()).data).toMatchObject({ status: 'withdrawn', isLive: false });
+    for (const status of ['pending', 'active', 'rejected']) {
+      state = { ...state, status };
+      expect((await withdraw()).status).toBe(409);
+      expect(state.status).toBe(status);
+    }
+    state = { ...state, status: 'blocked' };
+    expect((await withdraw()).status).toBe(403);
+    visible = false;
+    expect((await withdraw()).status).toBe(404);
+    expect(writes).toBe(1);
+
+    // A new intentional withdrawal has its own key and still runs normally.
+    visible = true;
+    state = { ...state, status: 'active' };
+    expect((await withdraw(crypto.randomUUID())).status).toBe(200);
+    expect(writes).toBe(2);
+    expect(state.status).toBe('withdrawn');
+  });
+});

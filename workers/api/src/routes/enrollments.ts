@@ -144,6 +144,17 @@ enrollmentRoutes.post('/v1/enrollments/:enrollmentId:withdraw', requireAuth({ li
       const row = await withdrawEnrollment(dbContext(c), enrollmentId);
       return { status: 200, data: toEnrollmentDto(row) };
     },
+    async () => {
+      // A retry of the old withdrawal must not withdraw a later re-enrollment
+      // or tell the desktop that a currently active enrollment was cancelled.
+      const row = await findMyEnrollmentForReplay(dbContext(c), enrollmentId);
+      if (!row) throw new ApiError('not_found');
+      if (row.status === 'blocked') throw new ApiError('forbidden', { details: [{ issue: 'enrollment_blocked' }] });
+      if (row.status !== 'withdrawn') {
+        throw new ApiError('state_conflict', { details: [{ issue: 'enrollment_status_changed' }] });
+      }
+      return { status: 200, data: toEnrollmentDto(row) };
+    },
   );
 
   return c.json({ data }, status as 200);

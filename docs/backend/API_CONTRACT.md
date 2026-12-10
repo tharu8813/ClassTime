@@ -101,6 +101,7 @@ DB 가드 예외 → 오류 코드 매핑은 `workers/api/src/errors.ts`에 표�
 - 저장: DB의 `request_id` UNIQUE 열이 있는 리소스는 그 열을 키로 쓴다. 없는 동작은 `automation_runs` 같은 표를 쓰지 않고 Worker Cache API에 24시간 결과를 보관(최선 노력) — 부작용이 큰 동작은 반드시 DB 키가 있는 경로로 설계한다.
 - 오프라인 대기열은 처음 만든 키를 재전송 때 그대로 쓴다.
 - 비공개 운영의 `POST /v1/enrollments:join`은 캐시 hit 시 동일 키·본문 충돌 검사 이후 현재 본인의 수강 정보를 기존 읽기 RPC로 재조회한다. 이전 성공은 참여 권한 증명이 아니다. active/pending은 현재 DTO와 원래 HTTP 성공 코드, withdrawn/rejected는 현재 DTO와 200, blocked는 403, 없는 등록은 404. 최대 1000개 범위에서 찾지 못하고 페이지가 남거나 DB 조회 실패하면 stale 성공 대신 오류로 종료한다. 캐시 hit에서 재가입/쓰기 RPC를 호출하지 않는다. 캐시 miss/만료는 기존 DB join 정책을 따른다.
+- `POST /v1/enrollments/{enrollmentId}:withdraw`의 캐시 hit도 현재 본인 수강 정보를 재조회한다. withdrawn이면 현재 DTO와 200, blocked면 403, 없으면 404, 재참여 등으로 상태가 달라졌으면 409 `state_conflict` (`enrollment_status_changed`). 이전 취소를 다시 실행하지 않으며, 새로운 취소 의도는 새 키를 사용한다. 위 조회 상한 및 오류 처리 동일. 캐시 miss/만료에서 DB 자체의 영구 멱등성을 보장하지 않는다.
 
 ### 1.12 타임아웃·재시도
 | 구간 | 타임아웃 | 재시도 |
