@@ -64,6 +64,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
   let stopHomeUpdates = null, stopHomeEnrollment = null, stopWorkspaceSync = null, activeCloudEnrollment = null, lastCloudAccount = null;
   let stopCloudLearningControls = null, cloudAutosaveTimer = null, cloudLearningState = { status: 'idle', pending: 0, draftRevision: null, conflictCount: 0 };
   const lastCloudSaveAt = new Map();
+  let cloudViewGeneration = 0;
   const pendingConflicts = new Map(); // problemId -> { problemId, problemTitle, serverRevision, serverUpdatedAt, localSavedAt }
   let conflictDialogOpen = false;
   const CLOUD_AUTOSAVE_IDLE_MS = 20_000;
@@ -135,6 +136,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     stopWorkspaceSync?.(); stopWorkspaceSync = null;
     stopCloudLearningControls?.dispose?.(); stopCloudLearningControls = null;
     clearTimeout(cloudAutosaveTimer); cloudAutosaveTimer = null;
+    cloudViewGeneration++;
     pendingConflicts.clear();
     conflictDialogOpen = false;
     tutor?.detach();
@@ -280,13 +282,20 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
   }
   async function flushCloudDraft({ reason = 'flush', problemId = selected } = {}) {
     if (preview || !activeCloudEnrollment || !learningClient || !problemId || !session) return null;
+    const enrollmentId = activeCloudEnrollment.enrollmentId;
+    const view = cloudViewGeneration;
+    const current = () => view === cloudViewGeneration && activeCloudEnrollment?.enrollmentId === enrollmentId && !!session;
     await flush();
-    const res = await learningClient.saveDraft(activeCloudEnrollment.enrollmentId, problemId, { reason });
+    if (!current()) return null;
+    const res = await learningClient.saveDraft(enrollmentId, problemId, { reason });
+    if (!current()) return res;
     if (res?.ok && res.saved) {
-      lastCloudSaveAt.set(`${activeCloudEnrollment.enrollmentId}:${problemId}`, Date.now());
+      lastCloudSaveAt.set(`${enrollmentId}:${problemId}`, Date.now());
+    } else if (res?.ok && res.retryAfterMs > 0 && reason === 'autosave' && selected === problemId && !cloudAutosaveTimer) {
+      scheduleCloudAutosave(problemId, res.retryAfterMs);
     } else if (res?.ok && res.conflict) {
       await handleCloudConflict({
-        enrollmentId: activeCloudEnrollment.enrollmentId,
+        enrollmentId,
         problemId,
         serverRevision: res.conflict.serverRevision,
         serverUpdatedAt: res.conflict.serverUpdatedAt
@@ -298,14 +307,17 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     }
     return res;
   }
-  function scheduleCloudAutosave(problemId) {
+  function scheduleCloudAutosave(problemId, minimumWait = 0) {
     if (preview || !activeCloudEnrollment || !learningClient || !problemId) return;
     clearTimeout(cloudAutosaveTimer);
-    const key = `${activeCloudEnrollment.enrollmentId}:${problemId}`;
+    const enrollmentId = activeCloudEnrollment.enrollmentId;
+    const view = cloudViewGeneration;
+    const key = `${enrollmentId}:${problemId}`;
     const lastAt = lastCloudSaveAt.get(key) || 0;
-    const waitMs = Math.max(CLOUD_AUTOSAVE_IDLE_MS, Math.max(0, CLOUD_AUTOSAVE_MIN_INTERVAL_MS - (Date.now() - lastAt)));
+    const waitMs = Math.max(CLOUD_AUTOSAVE_IDLE_MS, minimumWait, Math.max(0, CLOUD_AUTOSAVE_MIN_INTERVAL_MS - (Date.now() - lastAt)));
     cloudAutosaveTimer = setTimeout(() => {
       cloudAutosaveTimer = null;
+      if (view !== cloudViewGeneration || activeCloudEnrollment?.enrollmentId !== enrollmentId || selected !== problemId) return;
       void flushCloudDraft({ reason: 'autosave', problemId }).catch(() => {});
     }, waitMs);
   }
