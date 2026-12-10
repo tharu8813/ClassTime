@@ -60,10 +60,10 @@ async function fixture(enabled=true,live=true){
   const now=nowSeconds();
   const token=await app.signer.sign(validClaims({iat:now,is_anonymous:false,amr:[{method:'password',timestamp:now-1}]}));
   const request=(path:string,method='GET',body?:unknown)=>app.request(prefix+path,{
-    method,headers:{...bearer(token),...(body===undefined?{}:{'Content-Type':'application/json'})},
+    method,headers:{...bearer(token),...(body===undefined?{}:{'Content-Type':'application/json','Content-Length':String(new TextEncoder().encode(JSON.stringify(body)).byteLength)})},
     ...(body===undefined?{}:{body:JSON.stringify(body)}),
   });
-  return {app,request,calls,send,code:()=>sentCode,reply:(r:Row)=>{reply=r;},deny:()=>{denied=true;}};
+  return {app,request,token,calls,send,code:()=>sentCode,reply:(r:Row)=>{reply=r;},deny:()=>{denied=true;}};
 }
 describe('multi-teacher candidate HTTP routes (disposable test app only)',()=>{
   it('production createApp does not expose any candidate path',async()=>{
@@ -82,6 +82,16 @@ describe('multi-teacher candidate HTTP routes (disposable test app only)',()=>{
     expect((await f.app.request(prefix+'/application')).status).toBe(401);
     expect((await f.request('/application')).status).toBe(401);
     expect(f.calls).toHaveLength(0);
+  });
+  it('retains global missing-length rejection without privileged effects',async()=>{
+    const f=await fixture();
+    const res=await f.app.request(prefix+'/application',{
+      method:'POST',headers:{...bearer(f.token),'Content-Type':'application/json'},body:'{}',
+    });
+    expect(res.status).toBe(411);
+    expect(res.headers.get('Cache-Control')).toBe('no-store');
+    expect(f.calls).toHaveLength(0);
+    expect(f.send).not.toHaveBeenCalled();
   });
   it('validates strict input, never trusts supplied actor identity',async()=>{
     const f=await fixture();
