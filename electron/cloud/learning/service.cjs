@@ -90,6 +90,8 @@ function createLearningService({
   const dirtyDrafts = new Set(); // `${accountId}::${enrollmentId}::${problemId}`
   const inFlightSubmissions = new Map(); // `${accountId}::${enrollmentId}::${problemId}` -> Promise
   let activeRetryPromise = null;
+  const draftOperations = new Map();
+  let accountGeneration = 0;
   let reconnectTimer = null;
 
   function requireAccountId() {
@@ -256,14 +258,39 @@ function createLearningService({
     };
   }
 
+  // Serialize draft writes and explicit conflict resolution for the same problem.
+  // Capture account identity before queueing, never run a queued action under a new login.
+  function serializeDraft(args, operation) {
+    const accountId = requireAccountId();
+    const generation = accountGeneration;
+    const key = JSON.stringify([accountId, args.enrollmentId, args.problemId]);
+    const assertCurrent = () => {
+      if (auth.getAccountId?.() !== accountId || generation !== accountGeneration) throw new CloudError('sync_cancelled');
+      if (args.signal?.aborted) throw new CloudError('sync_cancelled');
+    };
+    const previous = draftOperations.get(key) || Promise.resolve();
+    const run = previous.catch(() => {}).then(() => {
+      assertCurrent();
+      return operation(args, accountId, assertCurrent);
+    });
+    draftOperations.set(key, run);
+    return run.finally(() => {
+      if (draftOperations.get(key) === run) draftOperations.delete(key);
+    });
+  }
+
   // ---- 2. saveDraft -----------------------------------------------------------------------------
 
-  async function saveDraft({ enrollmentId, problemId, reason = 'manual', recordVersion = false, signal } = {}) {
-    const accountId = requireAccountId();
+  function saveDraft(args = {}) { return serializeDraft(args, saveDraftNow); }
+
+  async function saveDraftNow({ enrollmentId, problemId, reason = 'manual', recordVersion = false, signal }, accountId, assertCurrent) {
     const localState = await store.getProblemState(accountId, enrollmentId, problemId);
 
-    if (reason === 'autosave' && !autosave.canAutosaveNow(enrollmentId, problemId)) {
-      return { saved: false, skipped: true, draftRevision: localState.draftRevision };
+    assertCurrent();
+    if (localState.conflict) return { saved: false, conflict: localState.conflict };
+    const retryAfterMs = reason === 'autosave' ? autosave.cooldownRemaining(enrollmentId, problemId) : 0;
+    if (retryAfterMs > 0) {
+      return { saved: false, skipped: true, retryAfterMs, draftRevision: localState.draftRevision };
     }
 
     emit({ type: 'autosave_status', enrollmentId, problemId, status: 'saving', reason });
@@ -271,6 +298,7 @@ function createLearningService({
 
     try {
       const { session, workspaceId, snapshotId } = await readSessionForEnrollment(accountId, enrollmentId);
+      assertCurrent();
       const uploaded = await uploadProblemManifest({
         client,
         session,
@@ -286,6 +314,7 @@ function createLearningService({
         signal
       });
 
+      assertCurrent();
       if (uploaded.skipped) {
         dirtyDrafts.delete(draftKey);
         emit({ type: 'autosave_status', enrollmentId, problemId, status: 'idle', skipped: true });
@@ -312,6 +341,7 @@ function createLearningService({
         signal
       });
 
+      assertCurrent();
       dirtyDrafts.delete(draftKey);
       autosave.markSaved(enrollmentId, problemId);
       await store.updateProblemState(accountId, enrollmentId, problemId, {
@@ -340,6 +370,7 @@ function createLearningService({
         reusedFileCount: uploaded.reusedFileCount
       };
     } catch (error) {
+      assertCurrent();
       if (error instanceof CloudError && error.code === 'revision_conflict') {
         dirtyDrafts.delete(draftKey);
         let serverProgress = null;
@@ -348,6 +379,7 @@ function createLearningService({
         } catch {
           /* best effort */
         }
+        assertCurrent();
         const serverRevision = serverProgress?.draftRevision ?? error.details?.currentRevision ?? (localState.draftRevision + 1);
         const serverUpdatedAt = serverProgress?.updatedAt ?? null;
         await store.updateProblemState(accountId, enrollmentId, problemId, {
@@ -388,12 +420,14 @@ function createLearningService({
 
   // ---- 3. resolveConflict -----------------------------------------------------------------------
 
-  async function resolveConflict({ enrollmentId, problemId, resolution, signal } = {}) {
+  function resolveConflict(args = {}) { return serializeDraft(args, resolveConflictNow); }
+
+  async function resolveConflictNow({ enrollmentId, problemId, resolution, signal }, accountId, assertCurrent) {
     if (!['keep-local', 'use-cloud'].includes(resolution)) {
       throw new CloudError('invalid_request', { message: '충돌 해결 방식이 올바르지 않습니다.' });
     }
-    const accountId = requireAccountId();
     const remote = await client.getProblemProgress({ enrollmentId, problemId, signal });
+    assertCurrent();
 
     if (resolution === 'use-cloud') {
       if (!remote.draftObjectId) {
@@ -412,7 +446,9 @@ function createLearningService({
         if (f.sha256 && f.objectId) nextFileObjects[f.sha256] = f.objectId;
       }
 
+      assertCurrent();
       await withLessonDocument(accountId, enrollmentId, async doc => {
+        assertCurrent();
         const current = doc.get(doc.profile.id, doc.workspaceId);
         // Always back up local .classtime snapshot before applying cloud code.
         doc.snapshot(current, 'cloud-conflict-backup');
@@ -423,6 +459,7 @@ function createLearningService({
         await doc.flush();
       });
 
+      assertCurrent();
       autosave.markSaved(enrollmentId, problemId);
       await store.updateProblemState(accountId, enrollmentId, problemId, {
         draftRevision: remote.draftRevision,
@@ -442,6 +479,7 @@ function createLearningService({
     // resolution === 'keep-local'
     const localState = await store.getProblemState(accountId, enrollmentId, problemId);
     const { session, workspaceId, snapshotId } = await readSessionForEnrollment(accountId, enrollmentId);
+    assertCurrent();
     const uploaded = await uploadProblemManifest({
       client,
       session,
@@ -456,6 +494,7 @@ function createLearningService({
       signal
     });
 
+    assertCurrent();
     const updated = await client.putProblemProgress({
       enrollmentId,
       problemId,
@@ -471,6 +510,7 @@ function createLearningService({
       signal
     });
 
+    assertCurrent();
     autosave.markSaved(enrollmentId, problemId);
     await store.updateProblemState(accountId, enrollmentId, problemId, {
       draftRevision: updated.draftRevision,
@@ -1063,6 +1103,7 @@ function createLearningService({
   function handleAccountChange(nextAccountId = auth.getAccountId?.() || null) {
     if (nextAccountId !== lastAccountId) {
       lastAccountId = nextAccountId;
+      accountGeneration++;
       if (reconnectTimer) {
         clearTimeout(reconnectTimer);
         reconnectTimer = null;
