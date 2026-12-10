@@ -1,5 +1,6 @@
 import type { DbContext } from '../db/context.ts';
 import { reserveReviewEmailPermit } from '../db/review-email-budget.ts';
+import { bindReviewAdminProvider } from '../db/admin-email-challenge.ts';
 import { readServiceFlag } from '../db/service-flags.ts';
 import { sendEmailViaResend } from './resend-client.ts';
 
@@ -21,5 +22,8 @@ export async function sendAdminChallengeEmail(ctx: DbContext, enabled: boolean,
     html:'<p>관리자 인증 코드: <strong>'+input.code+'</strong></p><p>5분 이내에 사용하세요. 요청하지 않았다면 사용하지 마세요.</p>',
     requestId:input.challengeId,templateCode:'admin_email_challenge',
   });
-  return result.ok===true;
+  if(result.ok!==true)return false;
+  // Provider acceptance must be correlated before finish can enable the OTP.
+  // A negative/ambiguous response never triggers a second send.
+  return bindReviewAdminProvider(ctx, input.challengeId, result.providerMessageId);
 }
