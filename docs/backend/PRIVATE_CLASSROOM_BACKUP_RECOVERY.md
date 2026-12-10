@@ -81,3 +81,8 @@ GraphQL 제외 후 백업/해시 검사는 성공했으나 superuser인 supabase
 ### 데이터베이스 소유자 및 스키마 권한 복원 (CI 후속)
 
 이벤트 트리거를 원래 역할로 복원한 실행은 모든 pg_restore 명령을 통과했으나 postgres 역할의 신규 public 테이블 생성 권한이 없어 RLS probe에서 실패했다. 원본 DB owner와 복원 DB owner의 차이(특히 pg_database_owner의 DB별 implicit membership)를 가능한 원인으로 보고 원본 catalog owner를 읽어 createdb --owner에 명시한다. 원본/복원 양쪽에 동일 postgres DDL probe를 rollback으로 실행하고, database owner 및 public/private/api/auth/supabase_migrations schema owner/ACL/유효 CREATE/USAGE도 비교한다. probe의 DO $$ 구문을 바로잡고 snapshot 차이 발생 시 이름/집계/해시/권한 메타데이터만 출력한다. 권한 추가 GRANT, 실제 원격 변경 및 검사 우회는 하지 않는다. 정확한 원인은 새 CI 결과로 확인할 필요가 있다. DEVFLOW_STOP.
+
+
+## 9. R2 로컬 합성 객체 복구 리허설
+
+#199 최종 head b5a9843의 Cloud database replay 48551143915 및 다른 CI 3종 성공, main squash 0b7b4144. ClassTime schema 데이터/권한 복원 성공(관리 GraphQL 제외, 동일 disposable cluster의 전역 역할/extension 공유). 실제 백업/독립 hosted 프로젝트 복원은 미검증. `workers/api/test/unit/backup-r2-rehearsal.test.ts`는 테스트 전용 Miniflare R2 원본/복원 버킷에서 가상 객체 3개(텍스트/바이너리/빈 파일)로 pagination, 원래 key, size, SHA-256, HTTP/custom metadata 보존 및 독립 registry 대조를 검증한다. 중복/누락/추가 key, 동일 크기 변조, 백업 손상, destination overwrite 거절 테스트 포함. 실제 배포 config 수정 없음. 합성 데이터만 메모리에 저장하며 실제 R2/S3 접근, 파일 기반 대용량 스트리밍, 암호화, 멀티파트/업로드 시간/ETag/버전/스토리지 클래스/버킷 설정, 실제 DB+R2 일관 시점 백업 및 재해 복구는 미검증이다. 대상은 일회용 로컬 namespace이며 중간 PUT 실패 시 부분 복원 가능(실제 복구 도구 아님). CI 결과 확인 전 검증 성공으로 표시하지 않는다. [R2 Workers API](https://developers.cloudflare.com/r2/api/workers/workers-api-reference/). DEVFLOW_STOP.
