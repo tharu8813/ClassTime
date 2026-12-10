@@ -134,3 +134,13 @@ Worker API 48586583833 job 149294635851: typecheck succeeded; seven challenge-se
 ## C3b-1 기존 workspace DB RPC 전환 리허설
 
 #211 b4dbfef 전체 CI 4/4 성공(기존 C# timeout 재현 안 됨). 신규 rollback SQL은 기존 can_read/edit/grade_workspace, can_view_workspace_enrollments, is_workspace_owner, workspace_permissions 및 create/list_workspace 정의를 교체한다. 승인된 활성·confirmed 교사, 개인 강의 소유 관계 또는 accepted 초대만 인정. 기존 clone share나 singleton/admin role만으로 교사 접근을 열지 않으며 기관 생성은 차단. 기존 API revision 및 billing guards 보존. 권한 helper는 private definer, 제한된 service_role EXECUTE만 부여, 실제 서비스 role로 create/list/get/update/trash denial/초대 전후/철회/정지 테스트. 삭제된 강의 소유권은 restore 검사용으로 유지하고 공동 관리자의 clone 표시를 제거한다. 기존 2인자 DB guard는 session ID가 없으므로 Worker live-session gate가 필수이고 session/동시성 재검사와 기존 RPC 전체 audit가 미완료. 특히 저장소/R2, 게시/성적/학생 혼합 경로, clone/export 실제 RPC, 기존 owner bootstrap/교사 겸직 정책, Worker singleton gates, production migration/rollback/route registration은 후속 작업. 실제 schema 교체는 disposable CI transaction에서만 수행하고 종료 후 기존 singleton 정의 확인. DEVFLOW_STOP.
+
+
+## C3b-2 게시·학생 승인·채점 조회·저장소 DB 전환 리허설
+
+#212 head a91e58c 전체 CI 4/4, Cloud replay 48604354457 job 149358995698 existing workspace cutover 및 55-migration restore PASS. 기존 private.can_access_storage_scope를 후보 개인 강의 권한에 연결, billing account/workspace 일치, organization/unknown purpose 차단, edit/grade 구분, 학생 draft/version/submission은 grader 읽기만 허용. 기존 학생 object-key/enrollment fallback 유지. 실제 service_role DB RPC로 공동 관리자 reserve/complete/draft/snapshot/publish/join-code/학생 승인/gradebook/공지, 미수락·타 강의·미승인·관리자 단독 접근, mandatory approval, stale publication revision, 학생 private manifest 및 write 차단, 철회 후 기존 예약 완료/게시/gradebook 차단, 정상 학생 접근 유지 검증을 작성했다. 실제 R2 파일 I/O, 학생 제출·성적 기록 전체, delete/grading artifact 삭제·quota/회계 정책, 혼합 접근의 학생 겸직, 동시 요청 및 Worker 전체 경계 전환은 별도 검증 필요. 합성 metadata만 사용하는 rollback 리허설이고 production migrations/Worker/R2 변경 없음. CI 대기. DEVFLOW_STOP.
+
+
+### C3b-2 CI fixture correction
+
+Cloud replay 48607437311 job 149370177947 passed every earlier review through workspace cutover, then failed snapshot creation with Problem missing. The test borrowed a historical draft request format (upsert_lesson/upsert_problem) rather than current api.apply_draft_changes op/entity/fields contract (20261208130200); actual routine ignores unrecognized entities and returned no problem ID. Correct to upsert+entity, lessonLegacyId/problemLegacyId, console problem type, objectRequestId, namespaced id_map keys. Assert lesson/problem/node IDs and actual matching persisted project file before snapshot; obtain actual grading_version. Existing draft, snapshot, storage and permission routines unchanged. Later publish/student/gradebook/revocation and backup tests still need successful replay. DEVFLOW_STOP.
