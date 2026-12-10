@@ -2129,6 +2129,7 @@ paths:
       tags: [storage]
       operationId: downloadObject
       summary: Stream an object after an authorization check; ETag is the SHA-256
+      description: All authenticated object responses (200 and 304) use private, no-store because enrollment and session access may be revoked.
       x-status: implemented
       x-phase: 4A
       x-db: "R api.get_storage_object_for_actor"

@@ -235,8 +235,9 @@ storageRoutes.get('/v1/storage/objects/:objectId', requireAuth({ liveSession: tr
     throw new ApiError('not_found');
   }
 
-  const cacheControl =
-    record.purpose === 'publication_student' ? 'private, max-age=86400, immutable' : 'private, no-store';
+  // Immutable bytes do not imply immutable access: enrollment and live sessions can be revoked.
+  // Do not let HTTP caches satisfy a later request without the authorization checks above.
+  const cacheControl = 'private, no-store';
 
   if (matchesIfNoneMatch(c.req.header('If-None-Match'), record.sha256)) {
     return c.body(null, 304, {
