@@ -145,3 +145,60 @@ if query("select to_regprocedure('api.review_teacher_bridge(uuid,uuid,text,uuid,
     print("PASS: collaboration request, conflicting decision, invite deduplication, revoke and suspension races",flush=True)
 else:
     raise RuntimeError("Collaboration review bridge missing")
+
+# Remaining security races: provider IDs must be unique across both review
+# channels; an already-consumed OTP must not retain proof after its bounce.
+def admin_bridge(action,challenge,digest="null",matched="null"):
+    return "select api.review_admin_challenge_bridge("+",".join((a,s,"'"+action+"'",challenge,digest,matched))+")->>'status'"
+def bind(challenge,provider):
+    return "select api.review_bind_admin_provider("+",".join((a,s,challenge,"'"+provider+"'"))+")"
+def complete(l,provider):
+    return "select api.review_complete_outbox("+l+",'sent','"+provider+"',null,null)"
+def bounce(event,provider):
+    return "select duplicate::text||'|'||applied::text from api.review_apply_outbox_webhook('"+event+"','email.bounced','"+provider+"',repeat('b',64))"
+def as_service(sql):
+    return query("set role service_role; "+sql+";")
+def fresh_challenge():
+    # Advance only synthetic historical issuance timestamps to bypass cooldown.
+    query("update private.review_admin_email_challenges set issued_at_ms=issued_at_ms-61000,expires_at_ms=expires_at_ms-61000 where user_id="+a+";")
+    query("delete from public.email_suppressions where user_id="+a+";")
+    new=uuid(query("select private.review_reserve_admin_challenge("+a+","+s+");"))
+    assert as_service("select api.review_email_send_permit('admin',"+new+",1,"+a+","+s+","+ah+",85)")=="allowed"
+    return new
+
+student=uuid("c3000000-0000-4000-8000-000000000002")
+query("delete from public.email_suppressions where user_id="+student+";")
+assert as_service(permit(l2,85))=="allowed"
+ch2=fresh_challenge()
+race("admin_id_first",bind(ch2,"collision-admin"),complete(l2,"collision-admin"),"t","f")
+assert query("select count(*) from public.email_deliveries where provider_message_id='collision-admin';")=="0"
+assert query("select count(*) from private.review_admin_provider_messages where provider_message_id='collision-admin';")=="1"
+# A collision rejected after the provider call must not refund the attempt.
+assert query("select count(*) from private.review_email_send_permits where kind='outbox';")=="2"
+digest="'"+("ab"*32)+"'"
+assert as_service(admin_bridge("finish",ch2,digest,"true"))=="delivered"
+race("consume_then_bounce",admin_bridge("consume",ch2,digest,"true"),bounce("otp-race-1","collision-admin"),"verified","false|true","row")
+assert as_service(admin_bridge("proof","null"))=="unavailable"
+assert query("select count(*) from private.review_admin_email_proofs where user_id="+a+";")=="0"
+
+ch3=fresh_challenge()
+# Create a distinct outbox delivery, preserving the rejected lease for later
+# ambiguity recovery. Use a fresh request, never send any real email.
+rid=uuid(query("select delivery_id from api.enqueue_email_delivery("+student+",'security_alert','c3000000-0000-4000-8000-000000000005',null,null);"))
+query("select * from api.review_lease_outbox(10,600,5,true);")
+l3=lease(query("select id||'|'||attempt_count||'|'||lease_until from public.email_deliveries where id="+rid+";"))
+assert as_service(permit(l3,85))=="allowed"
+race("outbox_id_first",complete(l3,"collision-outbox"),bind(ch3,"collision-outbox"),"t","f")
+assert query("select count(*) from private.review_admin_provider_messages where provider_message_id='collision-outbox';")=="0"
+assert query("select count(*) from public.email_deliveries where provider_message_id='collision-outbox';")=="1"
+assert as_service(admin_bridge("finish",ch3,digest,"true"))=="unavailable"
+# Same-channel collision is also rejected; original ID remains unmodified.
+assert as_service(complete(l2,"collision-outbox"))=="f"
+assert query("select count(*) from public.email_deliveries where provider_message_id='collision-outbox';")=="1"
+# Bind a distinct provider ID, then reverse the OTP race order.
+assert as_service(bind(ch3,"race-bounce-first"))=="t"
+assert as_service(admin_bridge("finish",ch3,digest,"true"))=="delivered"
+race("bounce_then_consume",bounce("otp-race-2","race-bounce-first"),admin_bridge("consume",ch3,digest,"true"),"false|true","unavailable","row")
+assert as_service(admin_bridge("proof","null"))=="unavailable"
+assert query("select status from private.review_admin_email_challenges where id="+ch3+";")=="invalidated"
+print("PASS: provider identity collision in both directions, same-channel duplicate, and OTP/bounce races",flush=True)

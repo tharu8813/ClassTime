@@ -122,7 +122,7 @@ echo 'PASS: ClassTime 55-migration logical backup/restore, data fingerprints, AC
 [[ "$(docker exec -i "$container_id" psql -X -U postgres -d "$target" -Atc 'select current_database()')" == "$target" ]]
 {
   printf 'BEGIN;\n'
-  for name in multi_teacher_foundation multi_teacher_approval_lifecycle multi_teacher_course_collaboration admin_email_challenge_lifecycle multi_teacher_bridge shared_email_budget shared_email_outbox_lifecycle shared_email_outbox_recovery shared_email_outbox_webhook admin_email_bounce concurrent_email_fixture; do
+  for name in multi_teacher_foundation multi_teacher_approval_lifecycle multi_teacher_course_collaboration admin_email_challenge_lifecycle admin_email_challenge_bridge multi_teacher_bridge shared_email_budget shared_email_outbox_lifecycle shared_email_outbox_recovery shared_email_outbox_webhook admin_email_bounce shared_email_provider_integrity concurrent_email_fixture; do
     cat "supabase/review/$name.sql"
   done
   printf 'COMMIT;\n'
