@@ -9,6 +9,7 @@ import {
 import { dbContext } from '../db/context.ts';
 import {
   getStudentLesson,
+  findMyEnrollmentForReplay,
   joinPublication,
   listMyEnrollments,
   withdrawEnrollment,
@@ -66,7 +67,7 @@ enrollmentRoutes.post(
     const body = await readJsonBody(c, JoinWithCodeRequest);
     const codeDigest = await hmacJoinCode(c.env.JOIN_CODE_HMAC_SECRET, body.code);
 
-    const { status, data } = await withIdempotency(
+    const { status, data } = await withIdempotency<Enrollment>(
       {
         actorId: c.get('auth').actorId,
         operation: 'enrollment-join',
@@ -86,6 +87,13 @@ enrollmentRoutes.post(
           status: result.outcome === 'existing' ? 200 : 201,
           data: toEnrollmentDto(result.enrollment),
         };
+      },
+      async (stored) => {
+        // The cached result is a receipt, not current authorization. Do not reapply a withdrawn/rejected join.
+        const row = await findMyEnrollmentForReplay(dbContext(c), Enrollment.parse(stored.data).id);
+        if (!row) throw new ApiError('not_found');
+        if (row.status === 'blocked') throw new ApiError('forbidden', { details: [{ issue: 'enrollment_blocked' }] });
+        return { status: row.status === 'active' || row.status === 'pending' ? stored.status : 200, data: toEnrollmentDto(row) };
       },
     );
 

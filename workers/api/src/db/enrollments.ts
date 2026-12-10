@@ -1,5 +1,6 @@
 import type { DbContext } from './context.ts';
 import { privilegedDb } from './privileged.ts';
+import { ApiError } from '../errors.ts';
 
 /**
  * Grade R repository for student enrollments, join code attempts, withdrawal, and lesson manifest lookup.
@@ -68,6 +69,31 @@ export async function listMyEnrollments(ctx: DbContext, input: {
     },
     { schema: 'api', readOnly: true },
   );
+}
+
+/** Read the current actor's enrollment for a cached join, without another join attempt or state mutation.
+ * Reuse the role-checked RPC. Bound the search to five pages (1000 records) for the private classroom;
+ * fail closed rather than return stale state if the limit is exhausted.
+ */
+export async function findMyEnrollmentForReplay(ctx: DbContext, enrollmentId: string): Promise<StudentEnrollmentRow | null> {
+  const limit = 200;
+  let cursorRequestedAt: string | undefined;
+  let cursorId: string | undefined;
+  for (let page = 0; page < 5; page++) {
+    const rows = await listMyEnrollments(ctx, { limit, cursorRequestedAt, cursorId });
+    if (!Array.isArray(rows)) throw new ApiError('upstream_unavailable', { status: 502 });
+    const pageRows = rows.slice(0, limit);
+    const found = pageRows.find(row => row.id === enrollmentId);
+    if (found) return found;
+    if (rows.length <= limit) return null;
+    const last = pageRows[pageRows.length - 1]!;
+    if (last.requested_at === cursorRequestedAt && last.id === cursorId) {
+      throw new ApiError('upstream_unavailable', { status: 502 });
+    }
+    cursorRequestedAt = last.requested_at;
+    cursorId = last.id;
+  }
+  throw new ApiError('upstream_unavailable', { status: 503 });
 }
 
 export async function withdrawEnrollment(ctx: DbContext, enrollmentId: string): Promise<StudentEnrollmentRow> {
