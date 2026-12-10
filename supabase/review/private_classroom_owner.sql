@@ -510,3 +510,18 @@ grant execute on function private.is_classroom_owner(uuid),
   private.can_access_storage_scope(uuid,text,uuid,uuid,uuid,boolean),
   api.create_workspace(uuid,text,text,text,uuid,jsonb,integer),
   api.list_workspaces(uuid,uuid,text,timestamptz,uuid,integer) to service_role;
+
+-- Service-role-only identity agreement check for the Worker. Return only a
+-- boolean, never the configured UUID. The caller must use the verified JWT
+-- subject after the server-binding check, not an ID supplied by the request.
+create function api.classroom_owner_matches(p_actor_id uuid)
+returns boolean
+language sql
+stable
+security invoker
+set search_path = ''
+as $$
+  select private.is_classroom_owner(p_actor_id)
+$$;
+revoke all on function api.classroom_owner_matches(uuid) from public, anon, authenticated, service_role;
+grant execute on function api.classroom_owner_matches(uuid) to service_role;
