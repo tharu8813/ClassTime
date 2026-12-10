@@ -99,9 +99,9 @@ begin
     raise exception 'Teacher role missing'; end if;
   update private.approved_teachers set status=p_status,status_changed_by=p_admin,status_changed_at=now() where user_id=p_target;
   if p_status in ('suspended','revoked') then
-    update private.classroom_teacher_invitations set status='canceled',ended_at=now()
+    update private.classroom_teacher_invitations set status='canceled',ended_at=clock_timestamp()
       where status='pending' and (inviter_id=p_target or invitee_id=p_target);
-    update private.classroom_teacher_invitations set status='revoked',ended_at=now()
+    update private.classroom_teacher_invitations set status='revoked',ended_at=clock_timestamp()
       where status='accepted' and (inviter_id=p_target or invitee_id=p_target);
   end if;
   if p_status='revoked' then
