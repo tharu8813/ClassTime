@@ -263,23 +263,31 @@ function updateSession(session, incoming, distribution) {
   incoming = normalizeWorkspace(incoming); assert(incoming.id === session.workspace.id, '다른 워크스페이스입니다.');
   const fresh = newSession(session.profile, incoming, distribution), oldProblems = new Map(session.workspace.lessons.flatMap(l => l.problems.map(p => [p.id, p])));
   fresh.archived = [...(session.archived || [])]; fresh.conflicts = [...(session.conflicts || [])];
+  const activeFileIds = new Set(incoming.lessons.flatMap(l => l.problems.flatMap(p => problemFiles(p).map(f => f.id))));
   for (const lesson of incoming.lessons) for (const problem of lesson.problems) {
-    const archived = [...(session.archived || [])].reverse().find(a => a.problem?.id === problem.id);
-    const old = oldProblems.get(problem.id) || archived?.problem; if (!old) continue;
+    const active = oldProblems.get(problem.id);
+    // Only consult historical archives when the problem is actually returning, not on later active updates.
+    const archived = active ? null : [...(session.archived || [])].reverse().find(a => a.problem?.id === problem.id);
+    const old = active || archived?.problem; if (!old) continue;
+    const archivedCode = id => {
+      const value = archived?.files?.find?.(f => f.id === id)?.content ?? archived?.deletedCodes?.[id];
+      return typeof value === 'string' && value.length <= 150000 ? value : undefined;
+    };
+    const previousCode = id => active ? session.codes[id] : archivedCode(id);
     const unlocked = fresh.progress[problem.id].unlocked;
     fresh.progress[problem.id] = structuredClone(session.progress[problem.id] || archived.progress);
     fresh.progress[problem.id].unlocked ||= unlocked;
     const oldFiles = new Map(problemFiles(old).map(f => [f.id, f]));
     for (const file of problemFiles(problem)) {
       const previous = oldFiles.get(file.id); if (!previous) continue;
-      const code = session.codes[file.id] ?? archived?.files?.find(f => f.id === file.id)?.content ?? previous.content;
+      const code = previousCode(file.id) ?? previous.content;
       if (code !== previous.content) {
         fresh.codes[file.id] = code;
         if (file.content !== previous.content || file.path !== previous.path || file.readOnly !== previous.readOnly) fresh.conflicts.push({ problemId: problem.id, fileId: file.id, path: file.path, previousStarter: previous.content, incomingStarter: file.content, studentCode: code });
       }
       oldFiles.delete(file.id);
     }
-    for (const file of oldFiles.values()) fresh.archived.push({ problemId: old.id, file, code: session.codes[file.id] ?? file.content });
+    for (const file of oldFiles.values()) fresh.archived.push({ problemId: old.id, file, code: previousCode(file.id) ?? file.content });
     const oldLesson = session.workspace.lessons.find(l => l.problems.some(p => p.id === problem.id));
     const oldSettings = archived?.settings && !oldLesson ? archived.settings : resolveSettings(session.workspace, oldLesson, old);
     const settings = resolveSettings(incoming, lesson, problem);
@@ -288,23 +296,32 @@ function updateSession(session, incoming, distribution) {
     const criteriaChanged = modeOf(old) !== modeOf(problem) || !!old.deferredGrading !== !!problem.deferredGrading || JSON.stringify(old.tests) !== JSON.stringify(problem.tests) || old.gradingVersion !== problem.gradingVersion
       || old.type !== problem.type || JSON.stringify(old.quiz ?? null) !== JSON.stringify(problem.quiz ?? null) || old.points !== problem.points || gradingKeys.some(key => oldSettings[key] !== settings[key])
       || JSON.stringify(libraries(session.workspace, old)) !== JSON.stringify(libraries(incoming, problem));
-    if (session.projects?.[problem.id]) fresh.projects[problem.id] = structuredClone(session.projects[problem.id]);
+    const previousSnapshot = active ? session.projects?.[problem.id] : archived?.project;
+    if (previousSnapshot && problem.externalIde?.enabled) {
+      // Archived submission content is untrusted: validate before returning it to the active project.
+      try { fresh.projects[problem.id] = require('./external-ide/project-sync.cjs').checkSnapshot(previousSnapshot); }
+      catch { /* invalid or incompatible snapshots remain historical */ }
+    }
     // Reapply only edits still allowed by the incoming teacher's policy and paths.
     const edits = {};
-    for (const [id, value] of Object.entries(session.sourceEdits?.[problem.id] || {})) {
+    for (const [id, value] of Object.entries((active ? session.sourceEdits?.[problem.id] : archived?.sourceEdits) || {})) {
       try { validateSourceEdits(problem, { ...edits, [id]: value }); edits[id] = value; } catch { /* new teacher policy takes precedence */ }
     }
     if (Object.keys(edits).length) (fresh.sourceEdits ||= {})[problem.id] = edits;
-    const previousProject = session.studentProject?.[problem.id] || {};
+    const previousProject = (active ? session.studentProject?.[problem.id] : archived?.studentProject) || {};
     const added = { files: [], folders: [] };
-    for (const folder of [...(previousProject.folders || [])].sort((a,b) => a.split('/').length - b.split('/').length)) {
+    const previousFolders = Array.isArray(previousProject.folders) ? previousProject.folders.filter(f => typeof f === 'string') : [];
+    for (const folder of [...previousFolders].sort((a,b) => a.split('/').length - b.split('/').length)) {
       try { validateStudentProject(problem, { ...added, folders: [...added.folders, folder] }, edits); added.folders.push(folder); } catch { /* new policy takes precedence */ }
     }
-    for (const file of previousProject.files || []) {
+    for (const file of Array.isArray(previousProject.files) ? previousProject.files : []) {
+      if (!file || typeof file.id !== 'string') continue;
+      const code = previousCode(file.id) ?? '';
       try {
+        assert(!activeFileIds.has(file.id), '중복 학생 소스 파일 ID');
         validateStudentProject(problem, { ...added, files: [...added.files, file] }, edits);
-        added.files.push(file); fresh.codes[file.id] = session.codes[file.id] ?? '';
-      } catch { fresh.archived.push({ problemId: problem.id, file, code: session.codes[file.id] ?? '' }); }
+        added.files.push(file); activeFileIds.add(file.id); fresh.codes[file.id] = code;
+      } catch { fresh.archived.push({ problemId: problem.id, file, code }); }
     }
     if (added.files.length || added.folders.length) (fresh.studentProject ||= {})[problem.id] = validateStudentProject(problem, added, edits);
     if (criteriaChanged || fresh.progress[problem.id].lastPassedHash !== sourceHash(solutionFiles(fresh, problem))) {
@@ -312,8 +329,18 @@ function updateSession(session, incoming, distribution) {
     }
     oldProblems.delete(problem.id);
   }
-  for (const problem of oldProblems.values()) fresh.archived.push({ problem, progress: session.progress[problem.id], files: sources(session, problem),
-    settings: resolveSettings(session.workspace, session.workspace.lessons.find(l => l.problems.some(p => p.id === problem.id)), problem) });
+  for (const problem of oldProblems.values()) {
+    const sourceEdits = session.sourceEdits?.[problem.id] || {};
+    // Preserve the code of explicitly deleted teacher files too, in case policy later restores them.
+    const deletedCodes = Object.fromEntries(problemFiles(problem).filter(f => sourceEdits[f.id] === null)
+      .map(f => [f.id, session.codes[f.id] ?? f.content]));
+    fresh.archived.push(structuredClone({
+      problem, progress: session.progress[problem.id], files: sources(session, problem), sourceEdits, deletedCodes,
+      studentProject: session.studentProject?.[problem.id] || { files: [], folders: [] },
+      ...(session.projects?.[problem.id] ? { project: session.projects[problem.id] } : {}),
+      settings: resolveSettings(session.workspace, session.workspace.lessons.find(l => l.problems.some(p => p.id === problem.id)), problem)
+    }));
+  }
   for (const lesson of incoming.lessons) lesson.problems.forEach((problem, index) => {
     if (noLocalCheck(problem) && fresh.progress[problem.id].unlocked && lesson.problems[index + 1]) fresh.progress[lesson.problems[index + 1].id].unlocked = true;
   });

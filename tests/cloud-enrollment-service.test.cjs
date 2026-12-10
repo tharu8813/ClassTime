@@ -294,6 +294,93 @@ describe('cloud enrollment service & lesson assembly', () => {
     await reopened.close();
   });
 
+  it('keeps enrollment, locked work and project files through selected lesson removal and return', async () => {
+    fake = await startFakeEnrollmentCloud();
+    const userData = await makeTempDir();
+    const workspaceId = crypto.randomUUID();
+    const { createStudentItem, sources } = require('../core/learning.cjs');
+    const lessons = [1, 2, 3].map(i => ({
+      id: 'lesson-' + i, title: '수업 ' + i, problems: [{
+        id: 'prob-' + i, title: '문제 ' + i, description: '설명', type: 'console', points: 100,
+        settings: { language: 'java', attemptLimit: 3 }, allowStudentCreateFile: true, allowStudentCreateFolder: true,
+        tests: [{ id: 't-' + i, type: 'console', input: '', expectedOutput: 'Hello', weight: 1, required: true }],
+        files: [{ id: 'file-' + i, path: 'Main.java', content: 'class Main {}', readOnly: false }]
+      }]
+    }));
+    const manifest = (versionNumber, indices) => ({
+      format: 'classtime.manifest', version: 1, kind: 'publication_student', workspaceId,
+      title: '개별 게시 검증', versionNumber, lessons: indices.map(i => lessons[i])
+    });
+    const pub = fake.seedPublication({ workspaceId, code: '565656', manifest: manifest(1, [0, 1]) });
+    const files = createStudentFiles({ userData, kdf: { N: 1 << 14, r: 8, p: 1 } });
+    const { service } = makeService({ server: fake, userData, learning: { files, allow: () => {} } });
+    const { enrollment } = await service.join({ code: '565656' });
+    const opened = await service.open({ enrollmentId: enrollment.id });
+    const cachePath = opened.opened.path;
+    const credentials = { name: '테스트 학생', password: '123456', remember: false };
+    const doc = await files.setup(cachePath, {
+      identity: { name: credentials.name, grade: '1', className: '1', number: '1' }, password: credentials.password, remember: false
+    });
+    let studentFile;
+    doc.mutate(doc.profile.id, doc.workspaceId, session => {
+      session.codes['file-1'] = 'class Main { int saved; }';
+      session.codes['file-2'] = 'class Main { int kept; }';
+      createStudentItem(session, 'prob-1', 'create-folder', '', 'model');
+      createStudentItem(session, 'prob-1', 'create-file', 'model', 'Member.java', 'package model; class Member {}');
+      studentFile = session.studentProject['prob-1'].files[0].id;
+      session.progress['prob-1'].used = 2;
+      session.progress['prob-1'].bonusUsed = true;
+      session.progress['prob-1'].bestScore = 100;
+      session.progress['prob-1'].everPassed = true;
+      session.progress['prob-2'].used = 1;
+    });
+    await doc.flush(); await doc.close();
+    function publish(versionNumber, indices) {
+      const snapshotId = crypto.randomUUID();
+      const data = manifest(versionNumber, indices);
+      const obj = fake.registerObject('man_selected_' + versionNumber, 'publication_student', JSON.stringify(data));
+      pub.snapshots.set(snapshotId, { snapshotId, versionNumber, manifestObjectId: obj.objectId, manifestSha256: obj.sha256,
+        problems: data.lessons.flatMap(l => l.problems.map(p => ({ problemId: p.id, visible: true, dueAt: null }))) });
+      pub.currentSnapshotId = snapshotId;
+    }
+    publish(2, [1, 2]);
+    const pending = await service.sync({ enrollmentId: enrollment.id });
+    assert.equal(pending.needsUnlock, true);
+    assert.equal(pending.updated, false);
+    const stillV1 = await files.login(cachePath, credentials);
+    assert.equal(stillV1.get(stillV1.profile.id, stillV1.workspaceId).codes['file-1'], 'class Main { int saved; }');
+    await stillV1.close();
+    const v2 = await service.sync({ enrollmentId: enrollment.id, ...credentials });
+    assert.equal(v2.updated, true);
+    const second = await files.login(cachePath, credentials);
+    const hidden = second.get(second.profile.id, second.workspaceId);
+    assert.deepEqual(hidden.workspace.lessons.map(l => l.id), ['lesson-2', 'lesson-3']);
+    assert.equal(hidden.progress['prob-1'], undefined);
+    assert.ok(hidden.archived.some(a => a.problem?.id === 'prob-1' && a.progress.used === 2));
+    assert.equal(hidden.codes['file-2'], 'class Main { int kept; }');
+    assert.equal(hidden.progress['prob-3'].used, 0);
+    await second.close();
+    publish(3, [0, 1, 2]);
+    const v3 = await service.sync({ enrollmentId: enrollment.id, ...credentials });
+    assert.equal(v3.updated, true);
+    const third = await files.login(cachePath, credentials);
+    const restored = third.get(third.profile.id, third.workspaceId);
+    assert.equal(restored.codes['file-1'], 'class Main { int saved; }');
+    assert.equal(restored.codes['file-2'], 'class Main { int kept; }');
+    assert.equal(restored.progress['prob-1'].used, 2);
+    assert.equal(restored.progress['prob-1'].bonusUsed, true);
+    assert.equal(restored.progress['prob-1'].bestScore, 100);
+    assert.equal(restored.progress['prob-2'].used, 1);
+    assert.deepEqual(restored.studentProject['prob-1'].folders, ['model']);
+    assert.equal(sources(restored, restored.workspace.lessons[0].problems[0]).find(f => f.id === studentFile).content, 'package model; class Member {}');
+    assert.ok(third.history(third.profile.id, third.workspaceId).filter(h => h.reason === 'course-update').length >= 2);
+    await third.close();
+    const list = await service.list();
+    assert.equal(list.items.length, 1);
+    assert.equal(list.items[0].id, enrollment.id);
+    assert.equal(list.items[0].versionNumber, 3);
+  });
+
   it('falls back to cached enrollment list and local .classtime when offline', async () => {
     fake = await startFakeEnrollmentCloud();
     const userData = await makeTempDir();

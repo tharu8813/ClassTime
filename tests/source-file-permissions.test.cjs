@@ -98,3 +98,57 @@ test('공식 채점은 학생 추가 파일을 포함하되 교사 원본의 생
   const rejected = await verifySubmission({ ...imported, id: 'student-added-denied' }, authority, { judge: async () => assert.fail('허용되지 않은 파일을 실행해서는 안 됩니다.') });
   assert.match(rejected.problems[0].error, /허용/);
 });
+
+test('excluded lesson restores student files, folders, renames, deleted code and progress after re-publication', async () => {
+  const s = setup(), p = s.workspace.lessons[0].problems[0];
+  p.allowStudentCreateFolder = p.allowStudentCreateFile = true;
+  updateCodes(s, { a: 'class Main { int student; }', b: 'class Helper { int saved; }', c: 'class Extra { int changed; }' });
+  changeSourceFile(s, 'p', 'b', 'delete');
+  changeSourceFile(s, 'p', 'c', 'rename', 'Renamed.java');
+  createStudentItem(s, 'p', 'create-folder', '', 'model');
+  createStudentItem(s, 'p', 'create-folder', '', 'empty');
+  createStudentItem(s, 'p', 'create-file', 'model', 'Member.java', 'package model; class Member {}');
+  const member = sources(s,p).find(f => f.path === 'model/Member.java');
+  s.progress.p.used = 2; s.progress.p.bonusUsed = true; s.progress.p.everPassed = true; s.progress.p.bestScore = 10;
+  const original = structuredClone(s.workspace);
+  const other = { ...structuredClone(p), id: 'other', title: '다른 수업', files: [{ id: 'other_file', path: 'Main.java', content: '', readOnly: false }] };
+  original.lessons.push({ id: 'second', title: '다른 수업', problems: [other] });
+  const excluded = structuredClone(original);
+  excluded.lessons.shift();
+  const hidden = updateSession(s, excluded, { ...s.distribution, id: 'd2' });
+  assert.equal(hidden.progress.p, undefined);
+  assert.equal(hidden.codes[member.id], undefined);
+  assert.ok(hidden.archived.some(a => a.problem?.id === 'p'));
+  // Persist the archive through the normal submission package, not just an in-memory update.
+  const loaded = (await readSubmission((await createSubmission(hidden)).buffer)).session;
+  const restored = updateSession(loaded, original, { ...s.distribution, id: 'd3' });
+  assert.deepEqual(restored.sourceEdits.p, { b: null, c: 'Renamed.java' });
+  assert.deepEqual(restored.studentProject.p.folders.sort(), ['empty','model']);
+  assert.equal(restored.codes[member.id], 'package model; class Member {}');
+  assert.equal(restored.codes.b, 'class Helper { int saved; }');
+  assert.equal(restored.codes.a, s.codes.a);
+  assert.equal(restored.progress.p.used, 2);
+  assert.equal(restored.progress.p.bonusUsed, true);
+  assert.equal(restored.progress.p.bestScore, 10);
+  assert.deepEqual(sources(restored, restored.workspace.lessons[0].problems[0]).map(f => f.path), ['Main.java','Renamed.java','model/Member.java']);
+  // New teacher permissions still take priority; never resurrect files into an active forbidden project.
+  const restricted = structuredClone(original);
+  const rp = restricted.lessons[0].problems[0];
+  delete rp.allowStudentCreateFile; delete rp.allowStudentCreateFolder;
+  delete rp.files[1].allowStudentDelete; delete rp.files[2].allowStudentRename;
+  const denied = updateSession(loaded, restricted, { ...s.distribution, id: 'd4' });
+  assert.equal(denied.studentProject?.p, undefined);
+  assert.equal(denied.sourceEdits?.p, undefined);
+  assert.equal(denied.codes[member.id], undefined);
+  assert.ok(denied.archived.some(a => a.file?.id === member.id && a.code === s.codes[member.id]));
+  assert.equal(denied.progress.p.used, 2);
+  // Restoring again while active must not use older archived structural edits.
+  const reset = structuredClone(restored);
+  reset.progress.p.currentPassed = false;
+  reopenProblem(reset, 'p', true);
+  const later = updateSession(reset, original, { ...s.distribution, id: 'd5' });
+  assert.equal(later.studentProject?.p, undefined);
+  assert.equal(later.sourceEdits?.p, undefined);
+  assert.equal(later.codes.a, 'class Main {}');
+  assert.equal(later.progress.p.used, 2);
+});
