@@ -53,6 +53,30 @@ function assertNoPrivateDataInStudentManifest(node: unknown, path = '$'): void {
   }
 }
 
+/** Verify the immutable student manifest before restoring selection; never infer it from the mutable draft. */
+export async function readSealedLessonIds(bytes: Uint8Array, expected: {
+  workspaceId: string; snapshotId: string; sourceDraftRevision: number; sha256: string;
+}): Promise<string[]> {
+  const invalid = () => new ApiError('upstream_unavailable', { status: 502, details: [{ issue: 'published_selection_unavailable' }] });
+  if (!/^[a-f0-9]{64}$/.test(expected.sha256) || await sha256HexBytes(bytes) !== expected.sha256) throw invalid();
+  let manifest: unknown;
+  try { manifest = JSON.parse(new TextDecoder().decode(bytes)); } catch { throw invalid(); }
+  if (!manifest || typeof manifest !== 'object') throw invalid();
+  const raw = manifest as Record<string, unknown>;
+  const meta = raw['meta'] as Record<string, unknown> | undefined;
+  if (raw['format'] !== 'classtime.manifest' || raw['version'] !== 1 || raw['kind'] !== 'publication_student'
+    || meta?.['workspaceId'] !== expected.workspaceId || meta?.['snapshotId'] !== expected.snapshotId
+    || meta?.['sourceDraftRevision'] !== expected.sourceDraftRevision || !Array.isArray(raw['lessons']) || raw['lessons'].length === 0) throw invalid();
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const ids: string[] = [];
+  for (const lesson of raw['lessons']) {
+    if (!lesson || typeof lesson.id !== 'string' || !uuid.test(lesson.id)) throw invalid();
+    ids.push(lesson.id.toLowerCase());
+  }
+  if (new Set(ids).size !== ids.length) throw invalid();
+  return ids;
+}
+
 /**
  * Select the complete set of lessons for a new immutable course snapshot.
  * IDs are cloud lesson UUIDs, never local legacy IDs. Preserve original order.
