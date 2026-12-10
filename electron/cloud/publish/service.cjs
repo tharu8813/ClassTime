@@ -150,6 +150,7 @@ function createCloudPublishService({
     createSnapshot = true,
     snapshotId,
     lessonIds,
+    expectedSettingsRevision,
     approvalRequired,
     joinEnabled,
     scheduledStartAt,
@@ -161,6 +162,11 @@ function createCloudPublishService({
       if (selection !== undefined && (createSnapshot !== true || snapshotId != null)) {
         throw new CloudError('invalid_request');
       }
+      // Use the revision observed before the teacher edited the selection, not a newer fetched value.
+      if (expectedSettingsRevision !== undefined && (!Number.isSafeInteger(expectedSettingsRevision) || expectedSettingsRevision < 1)) {
+        throw new CloudError('invalid_request');
+      }
+      if (selection !== undefined && expectedSettingsRevision === undefined) throw new CloudError('precondition_failed');
       const filename = openFilename();
       const syncInfo = readSyncInfo(cloudWorkspaceId);
       if (selection !== undefined && syncInfo?.hasConflict) throw new CloudError('conflict_unresolved');
@@ -206,6 +212,7 @@ function createCloudPublishService({
       const pubRes = await c.publishWorkspace({
         workspaceId: cloudWorkspaceId,
         snapshotId: targetSnapshotId || undefined,
+        ...(expectedSettingsRevision !== undefined ? { expectedSettingsRevision } : {}),
         approvalRequired,
         joinEnabled,
         scheduledStartAt,
