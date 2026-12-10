@@ -124,7 +124,7 @@ function registerCloudLearningHandlers(ipc, options = {}) {
       const enrollmentId = assertUuid(payload?.enrollmentId, '수강 ID 형식이 올바르지 않습니다.');
       const problemId = assertUuid(payload?.problemId, '문제 ID 형식이 올바르지 않습니다.');
       const reason = payload?.reason ?? 'manual';
-      if (!['autosave', 'manual', 'flush'].includes(reason)) {
+      if (!['autosave', 'manual', 'flush', 'recovery'].includes(reason)) {
         throw new CloudError('invalid_request');
       }
       const result = await service.saveDraft({
