@@ -99,3 +99,5 @@ metadata:
 - 현재 게시 수업 복원은 `GET /v1/workspaces/{wsId}/publication/lessons`로 봉인 학생 매니페스트의 UUID만 읽는다. R 권한 검사 후 S 조회는 actor(created_by)/workspace/snapshot/sealed 조건을 모두 적용한다. R2 키·해시·스냅샷 리비전 검증 실패는 502, 포인터 부재만 빈 배열이다. 전체 초안 대체 금지, 원격 적용 검증 및 UI는 후속.
 
 - 비공개 staff API는 검증된 JWT subject와 Worker owner binding 일치 이후 DB service-role-only boolean `api.classroom_owner_matches` true가 필요하다. 기존 role/ownership/live session은 유지한다. mixed storage/announcement read는 DB owner와 Worker 불일치 시 staff fallback을 차단하고 일반 학생의 DB enrollment 검사를 유지한다. 미배포/비정상 RPC 응답은 fail-closed, 요청 간 캐시 금지. 실제 원격 migration/owner/배포 승인 전 배포하지 않는다.
+
+- 비공개 수강 join의 멱등성 캐시는 이전 응답을 권한으로 사용하지 않는다. 동일 본문 replay 시 기존 actor-scoped list RPC로 현재 상태를 다시 조회하며 blocked는 403, withdrawn/rejected는 현재 상태만 반환한다. 재가입 mutation 없음. 읽기 실패/탐색 상한 초과 시 stale 성공 금지. API_CONTRACT 1.11 참고.
