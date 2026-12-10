@@ -1,3 +1,15 @@
+-- The disposable bridge harness connects as the local superuser only to
+-- switch roles. Creation, fixture checks and SECURITY DEFINER ownership
+-- must still use the same postgres role as the other migration reviews.
+do $harness$
+begin
+ if current_user <> 'postgres' or session_user <> 'supabase_admin'
+ then raise exception 'Unexpected review execution identity'; end if;
+ if exists(select 1 from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+   where n.nspname='private' and p.proname in ('review_invalidate_admin_identity','review_invalidate_admin_role','review_invalidate_admin_owner','review_admin_challenge_bridge')
+   and pg_get_userbyid(p.proowner)<>'postgres')
+ then raise exception 'Review function owner changed'; end if;
+end $harness$;
 -- Test actual service role privileges and response contract in isolated DB.
 create temporary table bridge_fixture(a uuid,b uuid,s uuid,s2 uuid,t uuid) on commit drop;
 do $$
@@ -52,7 +64,7 @@ begin
  j:=api.review_admin_challenge_bridge(f.a,f.s,'consume',ch,mac,true);
  if j->>'status' is distinct from 'unavailable' then raise exception 'Replay accepted'; end if;
 end $$;
-reset role;
+set local role postgres;
 -- Exercise durable proof invalidation independent of the HTTP gate.
 do $expiry$
 declare f bridge_fixture%rowtype;
@@ -116,17 +128,35 @@ begin
  then raise exception 'Auth role received direct credential table access'; end if;
 end $acl$;
 set local role supabase_auth_admin;
-update auth.users set banned_until=now()+interval '1 hour' where email='admin@example.invalid';
-update auth.users set banned_until=null where email='admin@example.invalid';
-reset role;
+do $auth$
+declare changed bigint;
+begin
+ if current_user <> 'supabase_auth_admin' then raise exception 'Auth role not active'; end if;
+ update auth.users set banned_until=now()+interval '1 hour' where email='admin@example.invalid';
+ get diagnostics changed=row_count;
+ if changed<>1 then raise exception 'Ban fixture update did not run'; end if;
+ update auth.users set banned_until=null where email='admin@example.invalid';
+ get diagnostics changed=row_count;
+ if changed<>1 then raise exception 'Unban fixture update did not run'; end if;
+end $auth$;
+set local role postgres;
 select pg_temp.assert_admin_invalidation_fixture(id) from invalidation_challenge;
 truncate invalidation_challenge;
 insert into invalidation_challenge select pg_temp.seed_admin_invalidation_fixture();
 set local role supabase_auth_admin;
-update auth.users set encrypted_password='synthetic-managed-auth-change' where email='admin@example.invalid';
--- Non-admin change must also succeed without private-table grants.
-update auth.users set encrypted_password='synthetic-normal-account-change' where email='other@example.invalid';
-reset role;
+do $auth$
+declare changed bigint;
+begin
+ if current_user <> 'supabase_auth_admin' then raise exception 'Auth role not active'; end if;
+ update auth.users set encrypted_password='synthetic-managed-auth-change' where email='admin@example.invalid';
+ get diagnostics changed=row_count;
+ if changed<>1 then raise exception 'Admin password fixture update did not run'; end if;
+ -- Non-admin change must also succeed without private-table grants.
+ update auth.users set encrypted_password='synthetic-normal-account-change' where email='other@example.invalid';
+ get diagnostics changed=row_count;
+ if changed<>1 then raise exception 'Normal password fixture update did not run'; end if;
+end $auth$;
+set local role postgres;
 select pg_temp.assert_admin_invalidation_fixture(id) from invalidation_challenge;
 
 -- Role and singleton changes must not resurrect earlier proofs after restoration.
