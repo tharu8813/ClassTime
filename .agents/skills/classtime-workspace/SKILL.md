@@ -83,4 +83,6 @@ metadata:
 
 - 선택 수업 게시의 교사 IPC는 `cloud:publish-publish`에 선택적 `lessonIds`(전체 공개 대상 cloud UUID 집합)를 받는다. 빈 배열/중복/잘못된 ID/기존 snapshotId와 동시 지정은 거부한다. Main 프로세스는 실제 봉인된 수업 목록 및 초안 리비전 확인이 일치할 때만 게시 포인터를 변경한다. 구버전 서버의 확인 누락은 게시 중단으로 처리하고 기존 전체 게시 호출은 보존한다. 서버 확인 응답(#168), 현재 게시 집합 복원 및 교사 UI는 별도 통합/검증이 필요하다.
 
+- 개별 게시 로컬 ID 매핑: `electron/cloud/publish/lesson-index.cjs`의 초안 범위/리비전 검증, `legacyId` 우선 식별 규칙을 사용한다. 미존재 게시 수업을 `missingCloudIds`로 보존하고 복원 불완전 상태에서 임의 재게시 금지. 아직 UI/IPC 연결 전이다.
+
 - 선택 게시 요청에는 선택 편집 전 관측한 `expectedSettingsRevision` 필수. 스냅샷의 초안 리비전과 구분하며, 실패 시 최신 리비전으로 자동 재시도하지 않는다. 기존 전체 게시 호환 경로는 유지한다.

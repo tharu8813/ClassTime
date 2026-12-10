@@ -175,3 +175,7 @@
 | **초안 버전 보존 기간 (`workspace_history_days`)** | 카탈로그 값(0이면 비활성) | 카탈로그 값 | 카탈로그 값 | `private.guard_version_retention()` (`403 plan_required`) |
 | **숨은 테스트 (`grading.hidden_tests`)** | 비활성 | 활성 | 활성 | `private.guard_problem_project_child()` (`403 plan_required`) |
 | **다운그레이드/만료 (`can_write = false`)** | 읽기·다운로드 허용, 쓰기/생성/삭제/업로드 차단 | 동일 | 동일 | `403 read_only_account` |
+
+## 개별 게시 수업 ID 매핑 (데스크톱 기반)
+
+`electron/cloud/publish/lesson-index.cjs`는 인증된 워크스페이스 초안의 `workspace.id`, `draftRevision`을 요청 범위와 정확히 비교한다. 로컬 수업 ID는 기존 재구성 규칙의 `legacyId` (없으면 cloud UUID)이며 이름·순서·유사 UUID로 추측하지 않는다. 중복 cloud UUID, 대소문자 무관 중복 legacy ID, 잘못된 응답은 거부한다. 로컬 선택은 명시적인 1~500개 집합을 cloud UUID로 변환한다. 봉인 게시 집합 복원 시 현재 초안에 없는 ID는 `missingCloudIds`에 유지하고 `complete: false`로 반환하므로 UI가 임의로 수업을 내리지 않도록 해야 한다. 이 모듈은 아직 IPC/UI에 연결하지 않았으며, 동기화 완료 리비전과 현재 게시 포인터의 동시성 검증은 후속 단계다.
