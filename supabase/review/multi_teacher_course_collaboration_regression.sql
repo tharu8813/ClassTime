@@ -2,7 +2,7 @@
 do $$
 declare a uuid:=gen_random_uuid(); b uuid:=gen_random_uuid(); c uuid:=gen_random_uuid(); d uuid:=gen_random_uuid();
   sa uuid:=gen_random_uuid(); sb uuid:=gen_random_uuid(); sc uuid:=gen_random_uuid(); sd uuid:=gen_random_uuid();
-  req uuid; w uuid; w2 uuid; bill uuid; bill2 uuid; inv uuid; fresh uuid; expired uuid; outcome text; action text; f regprocedure;
+  req uuid; w uuid; w2 uuid; bill uuid; bill2 uuid; inv uuid; fresh uuid; expired uuid; outcome text; permission_name text; f regprocedure;
 begin
   foreach f in array array['private.review_teacher_active(uuid)'::regprocedure,
     'private.review_course_owner(uuid,uuid)'::regprocedure,'private.review_course_permission(uuid,uuid,uuid,text)'::regprocedure,
@@ -48,15 +48,15 @@ begin
     exception when raise_exception then if sqlerrm<>'Invitation unavailable' then raise; end if; end;
   outcome:=private.review_respond_invitation(inv,c,sc,'accepted');
   if outcome is distinct from 'accepted' then raise exception 'Acceptance failed'; end if;
-  foreach action in array array['read','edit','publish','enrollments','grade','announcements'] loop
-    if not private.review_course_permission(w,c,sc,action) then raise exception 'Missing collaboration permission: %',action; end if;
+  foreach permission_name in array array['read','edit','publish','enrollments','grade','announcements'] loop
+    if not private.review_course_permission(w,c,sc,permission_name) then raise exception 'Missing collaboration permission: %',permission_name; end if;
   end loop;
   if private.review_course_permission(w,c,sc,'invite') or private.review_course_permission(w,c,sc,'delete')
     or private.review_course_permission(w2,b,sb,'read') or private.can_read_workspace(w,c)
     or exists(select 1 from public.workspace_shares where workspace_id=w and permission in ('edit','grade'))
     then raise exception 'Scope leaked or active guard changed'; end if;
   outcome:=private.review_respond_invitation(inv,c,sc,'accepted');
-  if outcome is distinct from 'accepted' or (select count(*) from public.audit_logs where target_id=inv::text and action='classroom.teacher.accepted')<>1
+  if outcome is distinct from 'accepted' or (select count(*) from public.audit_logs l where l.target_id=inv::text and l.action='classroom.teacher.accepted')<>1
     then raise exception 'Acceptance retry duplicated event'; end if;
   begin perform private.review_end_invitation(inv,c,sc); raise exception 'Collaborator revoked invitation';
     exception when raise_exception then if sqlerrm<>'Invitation unavailable' then raise; end if; end;
