@@ -345,7 +345,7 @@ test('local selected publish keeps observed revisions and rejects stale or incom
     ...createWorkspace('선택 게시'),
     lessons: [{ id: 'lesson_1', title: '게시 가능한 수업', problems: [{
       id: 'problem_1', title: '문제', type: 'console', points: 100, description: '설명',
-      files: [{ id: 'file_1', path: 'Main.java', content: 'class Main {}' }],
+      files: [{ id: 'file_1', path: 'Main.java', content: 'class Main {}', readOnly: false }],
       tests: [{ id: 't1', type: 'console', weight: 1, required: true, input: '', expectedOutput: '' }]
     }] }, { id: 'lesson_2', title: '아직 준비되지 않은 수업', problems: [] }]
   });
