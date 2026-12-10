@@ -70,7 +70,7 @@ export async function withdrawAnnouncement(ctx: DbContext, workspaceId: string, 
   return rows[0]!;
 }
 
-export async function reviewListAnnouncements(ctx:DbContext,input:{workspaceId:string;limit:number;cursorCreatedAt?:string|undefined;cursorId?:string|undefined}):Promise<AnnouncementRow[]>{
+export async function reviewListAnnouncements(ctx: DbContext, input: { workspaceId: string; limit: number; cursorCreatedAt?: string | undefined; cursorId?: string | undefined }): Promise<AnnouncementRow[]> {
  return privilegedDb(ctx).rpc<AnnouncementRow[]>('review_list_announcements',{
    p_actor_id:ctx.actorId,p_session_id:ctx.sessionId,p_workspace_id:input.workspaceId,p_limit:input.limit,
    p_cursor_created_at:input.cursorCreatedAt??null,p_cursor_id:input.cursorId??null,
