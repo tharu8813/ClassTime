@@ -1,6 +1,8 @@
 import { createMiddleware } from 'hono/factory';
 import type { AppEnv } from '../context.ts';
 import { ApiError } from '../errors.ts';
+import { dbContext, type DbContext } from '../db/context.ts';
+import { databaseOwnerMatches } from '../db/classroom-owner.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -17,8 +19,17 @@ export function assertClassroomOwner(env: Pick<Env, 'PRIVATE_CLASSROOM_OWNER_ID'
   if (!isClassroomOwner(env, actorId)) throw new ApiError('role_required');
 }
 
+/** Verify both independent owner configurations. Never cache agreement across requests. */
+export async function hasClassroomOwnerAgreement(ctx: DbContext): Promise<boolean> {
+  return isClassroomOwner(ctx.env, ctx.actorId) && await databaseOwnerMatches(ctx);
+}
+
+export async function assertClassroomOwnerAgreement(ctx: DbContext): Promise<void> {
+  if (!await hasClassroomOwnerAgreement(ctx)) throw new ApiError('role_required');
+}
+
 /** Apply only to staff-only routes, after verified auth/live session and user rate limiting. */
 export const requireClassroomOwner = createMiddleware<AppEnv>(async (c, next) => {
-  assertClassroomOwner(c.env, c.get('auth').actorId);
+  await assertClassroomOwnerAgreement(dbContext(c));
   return next();
 });
