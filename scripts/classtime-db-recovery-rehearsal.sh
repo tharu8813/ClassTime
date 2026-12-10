@@ -7,7 +7,18 @@ cd "$root"
 mapfile -t db < <(docker ps --filter name=supabase_db_ --format '{{.ID}}')
 [[ ${#db[@]} -eq 1 ]]
 container_id="${db[0]}"
-sql() { docker exec -i "$container_id" psql -X -U "$db_role" -d "$1" -v ON_ERROR_STOP=1 "${@:2}"; }
+# Use only the disposable container's own initialization password. Never
+# export it to the runner, print it, or read any linked project credentials.
+local_db_exec() {
+  docker exec -i "$container_id" sh -c '
+    if [ "$1" = supabase_admin ]; then
+      export PGPASSWORD="${POSTGRES_PASSWORD:?Missing disposable initialization password}"
+    fi
+    shift
+    exec "$@"
+  ' sh "$db_role" "$@"
+}
+sql() { local_db_exec psql -X --no-password -U "$db_role" -d "$1" -v ON_ERROR_STOP=1 "${@:2}"; }
 db_role=postgres
 if [[ "$(sql postgres -Atc "select rolsuper from pg_roles where rolname=current_user")" != t ]]; then
   db_role=supabase_admin
@@ -27,7 +38,7 @@ temp="$(mktemp -d)"
 target=classtime_recovery_fixture
 created=0
 cleanup() {
-  if [[ "$created" == 1 ]]; then docker exec "$container_id" dropdb -U "$db_role" --if-exists "$target" >/dev/null 2>&1 || true; fi
+  if [[ "$created" == 1 ]]; then local_db_exec dropdb --no-password -U "$db_role" --if-exists "$target" >/dev/null 2>&1 || true; fi
   rm -rf -- "$temp"
 }
 trap cleanup EXIT
@@ -38,13 +49,13 @@ sql postgres < supabase/review/backup_recovery_verify.sql
 sql postgres -At < supabase/review/backup_recovery_snapshot.sql > "$temp/source.snapshot"
 test -s "$temp/source.snapshot"
 # Stop on any managed-schema conflict. Preserve ownership and ACL.
-docker exec "$container_id" pg_dump -U "$db_role" --no-password -Fc postgres > "$temp/classtime.dump"
+local_db_exec pg_dump -U "$db_role" --no-password -Fc postgres > "$temp/classtime.dump"
 test -s "$temp/classtime.dump"
 (cd "$temp" && sha256sum classtime.dump > checksum && sha256sum -c checksum)
-docker exec "$container_id" createdb -U "$db_role" --template=template0 "$target"
+local_db_exec createdb --no-password -U "$db_role" --template=template0 "$target"
 created=1
 [[ "$(sql "$target" -Atc "select to_regclass('public.workspaces') is null")" == t ]]
-docker exec -i "$container_id" pg_restore -U "$db_role" --no-password --exit-on-error --single-transaction -d "$target" < "$temp/classtime.dump"
+local_db_exec pg_restore -U "$db_role" --no-password --exit-on-error --single-transaction -d "$target" < "$temp/classtime.dump"
 sql "$target" -At < supabase/review/backup_recovery_snapshot.sql > "$temp/target.snapshot"
 cmp "$temp/source.snapshot" "$temp/target.snapshot"
 sql "$target" < supabase/review/backup_recovery_verify.sql
