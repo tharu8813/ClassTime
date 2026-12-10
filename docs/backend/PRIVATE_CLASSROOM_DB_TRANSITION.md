@@ -59,3 +59,11 @@ Cloud database replay CI의 일회용 checkout에서 기존 전체 migration rep
 첫 #188 리허설에서 CLI 생성과 legacy rollback은 성공했지만 실제 `migration up --local`은 SQLSTATE 25P01 (LOCK TABLE requires transaction block)으로 실패했다. 생성 파일을 명시적 BEGIN/COMMIT으로 감싸 잠금과 권한 전환을 동일 트랜잭션으로 실행하도록 수정했다. legacy fixture 검증은 검증된 파일의 첫 BEGIN과 마지막 COMMIT만 제외하고 동일 본문을 외부 rollback 트랜잭션으로 실행한다. 원격 적용은 하지 않았다. CLI 재검증 성공 전 정식 마이그레이션으로 승격하지 않는다.
 
 owner SQL 검토본에 `api.classroom_owner_matches(p_actor_id uuid) returns boolean`을 추가했다. SECURITY INVOKER, 빈 search_path, service_role EXECUTE만 허용. UUID 원문은 반환하지 않는다. 빈 설정/NULL/비지정 교사/학생은 false, 지정 계정 일치는 true. 기존 역할·소유권·세션 검사를 대체하지 않는다. Worker의 staff-only 요청과 혼합 경로에서 이미 검증된 JWT subject 및 Worker binding 확인 이후 이 RPC를 호출하고 오류/불일치 시 fail-closed하도록 연결하는 작업은 아직 남아 있다. 권한 검토본과 실제 CLI 적용 후 SQL 회귀에 모두 검사 추가.
+
+## 정식 pending SQL 및 Worker 일치 검사 (2026-12-10)
+
+#188의 성공한 Cloud database replay (run 48471169312, artifact 16366581818)에서 CLI가 생성한 `supabase/migrations/20261210042218_classtime_private_classroom_rehearsal.sql`을 생성 당시의 정확한 bytes로 복원했다. SHA-256 `39cab6bbbb57d0501306a8cc150dbf9d6d2e134e5dff338ab2b15b5eceb92439` 일치 확인 후 manifest pending에 추가한다. 이름의 rehearsal 및 파일 내 review-only 주석은 검증한 바이트를 보존하기 위해 유지한다. **원격 적용 미승인**. 원격 50개, pending 4개, 로컬 baseline 1개로 총 55개. 기존 적용 SQL/remote ledger는 변경하지 않는다.
+
+DB replay는 이 파일을 잠시 runner 임시 경로에 옮겨 과거 54개 SQL과 기존 회귀를 검증하고, 복구한 동일 bytes를 legacy fixture 전환 rollback 및 실제 local migration up에 사용한다. Worker integration도 과거 계정/결제 보류 관련 회귀를 먼저 실행하고, migration 적용 후 synthetic owner를 DB 관리자 경로로 등록한 실제 PostgREST workspace/storage 통합을 실행한다. 실제 학생/운영자 없음. 변경 후 CI 통과를 별도 확인해야 한다.
+
+Worker staff-only 경로는 JWT 및 live session 검증, binding 일치 후 server-only `api.classroom_owner_matches`의 정확한 boolean true가 필요하다. 기존 DB 역할/소유권 검사 유지, admin 불일치 감사 처리 유지. 혼합 storage read 및 announcement read에서는 DB owner인데 Worker binding이 불일치할 때 기존 staff fallback 사용을 막고, 비운영자는 기존 enrollment 범위 검사를 거친다. RPC 미배포/오류/비정상 응답 시 접근을 허용하지 않는다. 요청 간 결과 캐시 없음. 별도 DB 호출의 순간적인 구성 변경까지 원자적으로 보장하는 것은 아니므로 owner 변경은 서비스 중단 및 검증 후에만 수행한다. 이미 발송된 요청과 모든 legacy service-role 경로에 대한 포괄적 보안 감사는 별도다. 원격 DB 적용, owner 등록 및 Worker 배포 승인 전 학생 사용 금지.
