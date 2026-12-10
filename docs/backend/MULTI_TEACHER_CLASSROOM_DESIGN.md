@@ -68,3 +68,13 @@ CI 48568386362에서 기존 `private.guard_audit_metadata()`가 decision 키를 
 ### B2 승인 직후 상태 검증 수정
 
 CI 48571203860은 기존 감사 allowlist 오류를 지나 첫 승인 후 `Teacher approval failed`에서 중단됐다. 쓰기 함수와 STABLE 권한 조건이 동일 IF SQL expression에 존재하여 호출 쿼리 시작 snapshot을 읽을 가능성이 있다([PostgreSQL 17 function volatility](https://www.postgresql.org/docs/17/xfunc-volatility.html)). 쓰기 결과를 먼저 변수에 대입한 뒤 별도 SQL command에서 반환값, 실제 신청/승인 상태, 역할 및 초대 기록을 검사하도록 모든 관련 테스트를 분리한다. 권한 함수의 volatility, 쓰기 로직, 감사 allowlist는 그대로 유지한다. 실패 시 상태 enum 및 role 존재 여부만 출력한다. 원인 확정은 다음 CI에서 판단한다. DEVFLOW_STOP.
+
+
+## Phase B3 강의별 공동 관리 검토
+
+#204 head e81d77f Cloud replay 48573900955 job 149249070911 B1/B2/55-migration 복구 PASS, 전체 CI 성공. B3 `multi_teacher_course_collaboration.sql`과 회귀 SQL은 무료 개인 workspace에 한정한 후보 권한 검사, 초대/수락/거절/취소/철회, 7일 만료(제안값), 세션 및 현역 승인 확인, 감사 코드, 동일 응답 중복 방지 및 재초대 ID 분리를 검토한다. 관리자 전용 역할만으로 교육 접근 불가. 수락 기록을 후보 멤버십으로 사용하며 기존 workspace_shares에는 edit/grade를 쓰지 않는다(기관 Education guard 보존). 기존 clone share로 후보 권한 부여하지 않음. 소유자/수락 교사/무관 교사/미승인 및 다른 세션/철회/정지/만료/강의 삭제를 검사한다. B2 초대 종료 시간을 clock_timestamp()로 맞춰 동일 트랜잭션의 새 초대 제약 위반을 예방한다. 모든 새 함수 DB 소유자 전용, rollback. 승인된 다른 교사의 실제 강의 생성 API, 개인강의 공유 데이터 모델 최종 결정, Worker/R2/DB 전체 권한 가드 연결, 이메일 초대 전달, 동시 트랜잭션 경쟁, 세션/계정 변경 타이밍, 실제 권한 부여 및 새 migration은 미검증/미구현. 소유자 잠금과 초대 만료/취소 정책은 후속 운영 검토. DEVFLOW_STOP.
+
+
+### B3 회귀 SQL 변수 충돌 수정
+
+CI 48577538484 job 149262009610은 B1/B2와 초대 수락/권한 검사를 지나 중복 수락 감사 검사에서 PL/pgSQL `action` 변수와 audit_logs.action 열 이름의 모호성으로 실패했다. 반복 변수를 permission_name으로 변경하고 감사 열을 별칭으로 한정한다. 기존 권한 검사/감사 조건/테스트 강도 유지. 이후 철회·만료·정지·세션 종료 검증 및 복구 테스트는 수정 CI에서 확인한다. DEVFLOW_STOP.
