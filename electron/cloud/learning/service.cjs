@@ -863,6 +863,25 @@ function createLearningService({
       const idempotencyKey = existingQueued?.idempotencyKey || uuid();
       const submissionId = existingQueued?.payload?.submissionId || uuid();
       const localState = await store.getProblemState(accountId, enrollmentId, problemId);
+      // Write the intent and its immutable source before any upload or submission POST.
+      // A lost response or a process exit cannot lose the idempotency key.
+      assertCurrent();
+      let queuedItem = existingQueued;
+      if (!queuedItem) {
+        const replaySha256 = await freezeSubmission(accountId, submissionId, sessionInfo.session);
+        assertCurrent();
+        queuedItem = await store.enqueue(accountId, {
+          kind: 'submission', enrollmentId, problemId, idempotencyKey, localResultPath,
+          payload: { problemId, snapshotId: sessionInfo.snapshotId, submissionId, contentFingerprint, replaySha256 }
+        });
+      } else if (!queuedItem.payload?.manifestObjectId && !queuedItem.payload?.replaySha256) {
+        // Legacy records can be upgraded here because their snapshot and fingerprint matched above.
+        const replaySha256 = await freezeSubmission(accountId, submissionId, sessionInfo.session);
+        assertCurrent();
+        queuedItem = await store.updateQueuedPayload(accountId, queuedItem.id, { submissionId, replaySha256 });
+      }
+      let postStarted = false;
+      let acknowledged = false;
 
       let uploadedManifest = existingQueued?.payload?.manifestObjectId
         ? {
@@ -895,13 +914,14 @@ function createLearningService({
         }
 
         assertCurrent();
-        if (existingQueued && !existingQueued.payload?.manifestObjectId) {
-          await store.markFailed(accountId, existingQueued.id, { status: 'pending', payloadPatch: {
+        if (!queuedItem.payload?.manifestObjectId) {
+          queuedItem = await store.updateQueuedPayload(accountId, queuedItem.id, {
             manifestObjectId: uploadedManifest.manifestObjectId, sha256: uploadedManifest.sha256,
             sizeBytes: uploadedManifest.sizeBytes, childObjectIds: uploadedManifest.childObjectIds
-          } });
+          });
         }
         assertCurrent();
+        postStarted = true;
         const submission = await client.createSubmission({
           enrollmentId,
           idempotencyKey,
@@ -916,18 +936,17 @@ function createLearningService({
           signal
         });
 
+        acknowledged = true;
         assertCurrent();
         await store.updateProblemState(accountId, enrollmentId, problemId, {
           // A submission is immutable history, not an acknowledged draft write.
           fileObjects: uploadedManifest.fileObjects
         });
 
-        if (existingQueued) {
-          await store.markCompleted(accountId, existingQueued.id);
-          await removeFrozenSubmission(accountId, existingQueued);
-          await refreshPendingCount(accountId);
-          emit({ type: 'queue_updated', enrollmentId, problemId, pending: cachedPending });
-        }
+        await store.markCompleted(accountId, queuedItem.id);
+        await removeFrozenSubmission(accountId, queuedItem);
+        await refreshPendingCount(accountId);
+        emit({ type: 'queue_updated', enrollmentId, problemId, pending: cachedPending });
 
         return {
           submission: {
@@ -939,57 +958,28 @@ function createLearningService({
           ...(localResultPath ? { localResultPath } : {})
         };
       } catch (error) {
+        // On account change or failed local cleanup after a successful POST, leave
+        // the durable intent intact. Retry will use the original POST and key.
         assertCurrent();
-        if (error instanceof CloudError && RETRYABLE_QUEUE_ERRORS.has(error.code)) {
-          const manifestPatch = uploadedManifest
-            ? {
-                manifestObjectId: uploadedManifest.manifestObjectId,
-                sha256: uploadedManifest.sha256,
-                sizeBytes: uploadedManifest.sizeBytes,
-                childObjectIds: uploadedManifest.childObjectIds
-              }
-            : {};
-
-          const replaySha256 = !uploadedManifest && !existingQueued?.payload?.replaySha256
-            ? await freezeSubmission(accountId, submissionId, sessionInfo.session)
-            : existingQueued?.payload?.replaySha256;
-          const replayPatch = replaySha256 ? { replaySha256 } : {};
-          if (existingQueued) {
-            await store.markFailed(accountId, existingQueued.id, {
-              status: 'pending',
-              errorCode: error.code,
-              errorMessage: error.message || '',
-              payloadPatch: {
-                snapshotId: sessionInfo.snapshotId,
-                contentFingerprint,
-                ...replayPatch,
-                ...manifestPatch
-              }
-            });
-          } else {
-            await store.enqueue(accountId, {
-              kind: 'submission',
-              enrollmentId,
-              problemId,
-              idempotencyKey,
-              localResultPath,
-              payload: {
-                problemId,
-                snapshotId: sessionInfo.snapshotId,
-                submissionId,
-                contentFingerprint,
-                ...replayPatch,
-                ...manifestPatch
-              }
-            });
-          }
+        if (acknowledged) throw error;
+        const retryable = error instanceof CloudError && (RETRYABLE_QUEUE_ERRORS.has(error.code)
+          || (postStarted && error.code === 'invalid_response'));
+        if (retryable) {
+          await store.markFailed(accountId, queuedItem.id, {
+            status: 'pending', errorCode: error.code, errorMessage: error.message || ''
+          });
           await refreshPendingCount(accountId);
           emit({ type: 'queue_updated', enrollmentId, problemId, pending: cachedPending });
-          return {
-            queued: true,
-            ...(localResultPath ? { localResultPath } : {})
-          };
+          return { queued: true, ...(localResultPath ? { localResultPath } : {}) };
         }
+        // A fresh request explicitly rejected by the server must not be silently
+        // submitted later. Keep pre-existing queue items and ambiguous outcomes.
+        if (!existingQueued && error instanceof CloudError && error.status >= 400 && error.status < 500
+          && error.code !== 'idempotency_conflict') {
+          await store.markCompleted(accountId, queuedItem.id);
+          await removeFrozenSubmission(accountId, queuedItem);
+        }
+        await refreshPendingCount(accountId);
         throw error;
       }
     });
@@ -1121,7 +1111,7 @@ function createLearningService({
               childObjectIds = uploaded.childObjectIds;
               uploadedPayloadPatch = { snapshotId, manifestObjectId, sha256, sizeBytes, childObjectIds };
               // Persist the actual uploaded manifest before the potentially uncertain submission request.
-              await store.markFailed(accountId, item.id, { status: 'pending', payloadPatch: uploadedPayloadPatch });
+              await store.updateQueuedPayload(accountId, item.id, uploadedPayloadPatch);
             }
 
             assertCurrent();
