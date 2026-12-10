@@ -115,6 +115,22 @@ fi
 probe_rls "$target"
 sql "$target" < supabase/review/backup_recovery_verify.sql
 echo 'PASS: ClassTime 55-migration logical backup/restore, data fingerprints, ACL, RLS and owner/student RPC regression.'
+# Read-only aggregate inventory and rollback rehearsal on the populated clone.
+docker exec -i "$container_id" psql -X -U postgres -d "$target" -v ON_ERROR_STOP=1 < supabase/review/multi_teacher_migration_preflight.sql
+{
+  printf 'BEGIN;\n'
+  cat supabase/review/multi_teacher_migration_before.sql
+  for name in multi_teacher_foundation multi_teacher_approval_lifecycle multi_teacher_course_collaboration admin_email_challenge_lifecycle admin_email_challenge_bridge multi_teacher_bridge multi_teacher_workspace_cutover multi_teacher_storage_cutover multi_teacher_worker_gate multi_teacher_mixed_access shared_email_budget shared_email_outbox_lifecycle shared_email_outbox_recovery shared_email_outbox_webhook admin_email_bounce shared_email_provider_integrity; do
+    cat "supabase/review/$name.sql"
+  done
+  cat supabase/review/multi_teacher_migration_after.sql
+  printf 'ROLLBACK;\n'
+} | docker exec -i "$container_id" psql -X -U postgres -d "$target" -v ON_ERROR_STOP=1
+sql "$target" -At < supabase/review/backup_recovery_snapshot.sql > "$temp/post-migration-review.snapshot"
+cmp "$temp/target.snapshot" "$temp/post-migration-review.snapshot"
+sql "$target" < supabase/review/backup_recovery_verify.sql
+echo 'PASS: populated migration rehearsal rolled back; legacy fingerprints and access restored.'
+
 # Only AFTER backup/restore fingerprint equality has been proven. Independent
 # connections require committed schema/fixtures; the restored DB is disposable
 # and the enclosing EXIT trap drops it. Never commit review DDL on postgres.

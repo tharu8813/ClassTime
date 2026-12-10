@@ -1,0 +1,47 @@
+# Multi-teacher migration rehearsal gate
+
+Review only. DEVFLOW_STOP. Do not execute against the linked Supabase project.
+The existing 55 archived migrations remain unchanged. This is not a migration
+file or permission to activate the new Worker routes.
+
+## Preflight
+- Inventory legacy teacher roles, administrator/teacher overlap, unconfirmed or
+  unavailable accounts, course ownership discrepancies, organizations, legacy
+  shares and unresolved email sends using the read-only aggregate SQL.
+- Do not publish account identities, email addresses, password hashes or
+  student records. Inventory output is counts only.
+- Restore an authorized synthetic snapshot and compare every pre-existing
+  application table and Auth identity fingerprint before/after candidate DDL.
+- Preserve legacy roles, workspace IDs, ownership, enrollments, submissions,
+  grades and storage references. Never convert existing shares to accepted
+  invitations or infer approval from teacher role alone.
+
+## Activation blockers
+The current configured singleton administrator cannot approve their own
+teacher application. If they own existing workspaces, the new staff predicate
+will deny them until a separately approved, audited bootstrap procedure exists.
+Do not bypass that rule, silently transfer ownership or activate the candidate
+guards. An explicit decision is required about which existing accounts should
+be approved and how independent authorization for the initial administrator
+teacher is established. Existing legacy teachers without approved ledger
+entries remain unapproved. Organization workspaces and inconsistent personal
+billing ownership require separate decisions; do not rewrite them.
+
+The rehearsal intentionally proves fail-closed behavior on populated data,
+then rolls back and verifies original data and access. The snapshot has a
+published course, blocked enrollment and storage metadata; it does not prove
+preservation of nonempty submission/grade histories or real R2 objects.
+Additional populated fixtures, retention/deletion FK policy, provider
+reconciliation, exclusive legacy/review dispatch transition, Auth SMTP
+accounting, full migration generation and actual Auth/Worker cutover remain
+gates. No remote SQL, live mail, PR merge or deployment is authorized.
+
+## Eventual cutover (not performed)
+1. Obtain separately approved account mapping and operational freeze/backup.
+2. Rehearse audited approval bootstrap and rollback on isolated snapshots.
+3. Generate a new migration using the pinned CLI on a disposable database;
+   verify historical bytes, schema, ACL, data invariants and restore.
+4. Validate matching Worker version and disabled dispatch, resolve ambiguous
+   sends and validate Auth/SMTP budget; never mix old and new send paths.
+5. Activate only after explicit approval and agreed rollback/forward recovery.
+   Do not roll back database data destructively after new user writes.
