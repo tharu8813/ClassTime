@@ -56,3 +56,8 @@ Supabase의 자동 DB 백업은 Pro 이상(일일); Free는 별도 CLI logical e
 ## 6. 합성 파일 백업 검증 도구
 
 `node scripts/backup-rehearsal.cjs`는 임시 폴더에 네 개의 가상 SQL 텍스트와 두 개의 가상 파일을 생성한 후 복사·복원 및 SHA-256/크기/레지스트리 일치를 검사한다. 인수와 실제 연결을 받지 않으며 임시 폴더를 정리한다. `node --test tests/backup-rehearsal.test.cjs`로 누락·변조·경로·레지스트리 검증을 실행한다. 이는 파일 복사 및 무결성 리허설이지 실제 SQL 실행/복원, R2 metadata 복원, 암호화, 인증된 manifest, 실제 백업 또는 스트리밍 대용량 검증이 아니다. manifest/registry는 신뢰된 독립적인 증적을 전제로 한다. 실제 데이터에 적용하기 전에 별도 검토와 승인 필요. 조직 조회 결과 실제 dev는 Free 플랜, 기존 백업 파일 유무 미확인. DEVFLOW_STOP.
+
+
+## 7. 독립 PostgreSQL 합성 SQL 복구 리허설
+
+`scripts/backup-db-rehearsal.sh` 및 `.github/workflows/backup-db-rehearsal.yml`은 실제 원격 연결 없이 네트워크가 없는 신규 PostgreSQL 17 컨테이너 두 개를 만들고 합성 DB를 custom-format pg_dump로 추출, SHA-256 확인, 별도 빈 DB에 pg_restore(--exit-on-error --single-transaction)한다. 원본/대상 행 및 가상 ledger/identity sequence 스냅샷을 비교하고 학생 A/B/미등록·교사 역할의 RLS/권한, 대상 identity 증가 및 FK/CHECK 제약을 검사한다. 임시 파일/컨테이너는 종료 시 정리하며 artifact 업로드나 secrets 사용 없음. 이미지는 17 major tag에서 한 번 해석한 image ID를 양쪽에 공통 사용한다(패치 버전은 움직일 수 있음). 역할은 양쪽에서 동일 fixture SQL로 별도 생성하므로 실제 globals/roles dump, Supabase Auth/스토리지/설정, 실제 ClassTime schema/ledger, R2 metadata, 실제 데이터·암호화 백업 복원을 검증하는 것은 아니다. 실제 schema의 migration replay는 기존 별도 CI에서 검증한다. CI 성공 여부는 별도 확인. DEVFLOW_STOP.
