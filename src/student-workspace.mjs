@@ -65,6 +65,8 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
   let stopCloudLearningControls = null, cloudAutosaveTimer = null, cloudLearningState = { status: 'idle', pending: 0, draftRevision: null, conflictCount: 0 };
   const lastCloudSaveAt = new Map();
   let cloudViewGeneration = 0;
+  let lastCloudConnectivity = null;
+  let recoveryScan = null;
   const pendingConflicts = new Map(); // problemId -> { problemId, problemTitle, serverRevision, serverUpdatedAt, localSavedAt }
   let conflictDialogOpen = false;
   const CLOUD_AUTOSAVE_IDLE_MS = 20_000;
@@ -74,6 +76,12 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
   if (!preview) {
     api.onCloudChange?.(payload => {
       if (payload?.account) lastCloudAccount = payload.account;
+      const connectivity = payload?.status?.connectivity;
+      const wasDisconnected = ['offline', 'maintenance', 'unknown'].includes(lastCloudConnectivity);
+      if (connectivity) lastCloudConnectivity = connectivity;
+      if (connectivity === 'online' && wasDisconnected && activeCloudEnrollment && session) {
+        void syncCloudProgressOnOpen(activeCloudEnrollment.enrollmentId).catch(() => {});
+      }
     });
     learningClient?.onEvent?.(payload => {
       if (!activeCloudEnrollment || (payload?.enrollmentId && payload.enrollmentId !== activeCloudEnrollment.enrollmentId)) return;
@@ -322,24 +330,42 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     }, waitMs);
   }
   async function syncCloudProgressOnOpen(enrollmentId) {
-    if (preview || !learningClient || !enrollmentId) return;
-    const res = await learningClient.syncProgress(enrollmentId).catch(() => null);
-    if (!res?.ok || !Array.isArray(res.items)) return;
-    const conflictItems = res.items.filter(item => item.hasConflict || item.remoteNewer);
-    if (!conflictItems.length) return;
-    for (const item of conflictItems) {
-      const problem = session?.workspace?.lessons?.flatMap(l => l.problems || []).find(p => p.id === item.problemId);
-      pendingConflicts.set(item.problemId, {
-        problemId: item.problemId,
-        problemTitle: problem?.title || '문제',
-        serverRevision: item.draftRevision,
-        serverUpdatedAt: item.serverUpdatedAt || null,
-        localSavedAt: item.localSavedAt || null
-      });
-    }
-    updateConflictStatus();
-    openPendingConflictsDialog();
+    if (preview || !learningClient || !enrollmentId || !session) return;
+    const view = cloudViewGeneration;
+    const current = () => view === cloudViewGeneration && activeCloudEnrollment?.enrollmentId === enrollmentId && !!session;
+    if (!current()) return;
+    if (recoveryScan?.view === view && recoveryScan.enrollmentId === enrollmentId) return recoveryScan.run;
+    const run = (async () => {
+      await flush();
+      if (!current()) return;
+      const res = await learningClient.syncProgress(enrollmentId).catch(() => null);
+      if (!current() || !res?.ok || !Array.isArray(res.items)) return;
+      const conflictItems = res.items.filter(item => item.hasConflict || item.remoteNewer);
+      for (const item of conflictItems) {
+        const problem = session.workspace?.lessons?.flatMap(l => l.problems || []).find(p => p.id === item.problemId);
+        if (!problem) continue;
+        pendingConflicts.set(item.problemId, {
+          problemId: item.problemId, problemTitle: problem.title || '문제',
+          serverRevision: item.draftRevision, serverUpdatedAt: item.serverUpdatedAt || null,
+          localSavedAt: item.localSavedAt || null
+        });
+      }
+      updateConflictStatus();
+      openPendingConflictsDialog();
+      // Only recover active, locally modified, conflict-free drafts. The main process rechecks the revision.
+      for (const item of res.items) {
+        if (!current()) return;
+        if (!item.needsUpload || item.hasConflict || item.remoteNewer || pendingConflicts.has(item.problemId)) continue;
+        await flushCloudDraft({ reason: 'recovery', problemId: item.problemId }).catch(() => {});
+      }
+    })();
+    recoveryScan = { view, enrollmentId, run };
+    try { return await run; }
+    finally { if (recoveryScan?.run === run) recoveryScan = null; }
   }
+  window.addEventListener('online', () => {
+    if (activeCloudEnrollment && session) void syncCloudProgressOnOpen(activeCloudEnrollment.enrollmentId).catch(() => {});
+  });
   window.addEventListener('beforeunload', event => {
     if (!session || closing) return;
     event.preventDefault(); event.returnValue = false;
@@ -434,7 +460,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       toast(`온라인 수업을 v${cloud.versionNumber}(으)로 동기화했습니다. 기존 코드와 진도는 유지됩니다.`, 'success');
     }
     workspace();
-    if (cloud?.enrollmentId) void syncCloudProgressOnOpen(cloud.enrollmentId);
+    if (cloud?.enrollmentId) void syncCloudProgressOnOpen(cloud.enrollmentId).catch(() => {});
   }
   async function syncActiveCloudLesson() {
     if (preview || !activeCloudEnrollment || !enrollmentClient || busy || ideEditing || runConsole?.running) return;
@@ -473,7 +499,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       };
       workspace();
       toast(res.updated ? `온라인 수업을 v${res.currentVersion}(으)로 동기화했습니다.` : '이미 최신 버전의 온라인 수업입니다.', res.updated ? 'success' : 'info');
-      void syncCloudProgressOnOpen(enrollmentId);
+      void syncCloudProgressOnOpen(enrollmentId).catch(() => {});
     } finally {
       busy = false; refreshStudentCommands?.();
     }
