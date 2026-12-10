@@ -1,5 +1,6 @@
 import type { SystemDbContext } from './context.ts';
 import { privilegedDb } from './privileged.ts';
+import { ApiError } from '../errors.ts';
 
 /**
  * Grade S/R repository for Phase 7A email outbox, suppressions, Resend webhooks, and automation_runs.
@@ -137,6 +138,28 @@ export async function applyResendWebhook(
     { schema: 'api', readOnly: false },
   );
   return rows[0] ?? { duplicate: false, applied: false, delivery_status: null };
+}
+
+/** Review-only, invoked after signed webhook verification. Never fall back
+ * to legacy processing, and never acknowledge a malformed RPC response. */
+export async function applyReviewResendWebhook(
+  ctx: SystemDbContext, input: ApplyWebhookInput,
+): Promise<ApplyWebhookRow> {
+  const rows = await privilegedDb(ctx).rpc<unknown>('review_apply_outbox_webhook', {
+    p_event_id: input.eventId, p_event_type: input.eventType,
+    p_provider_message_id: input.providerMessageId, p_payload_sha256: input.payloadSha256,
+  }, { schema: 'api', readOnly: false });
+  if (!Array.isArray(rows) || rows.length !== 1 || !rows[0] || typeof rows[0] !== 'object') {
+    throw new ApiError('upstream_unavailable', { status: 502 });
+  }
+  const { duplicate, applied, delivery_status } = rows[0] as Record<string, unknown>;
+  if (typeof duplicate !== 'boolean' || typeof applied !== 'boolean' ||
+      (duplicate && (applied || delivery_status !== null)) ||
+      !(delivery_status === null || (typeof delivery_status === 'string' &&
+        ['queued','sending','sent','delivered','failed','bounced','cancelled'].includes(delivery_status)))) {
+    throw new ApiError('upstream_unavailable', { status: 502 });
+  }
+  return { duplicate, applied, delivery_status } as ApplyWebhookRow;
 }
 
 export async function getEmailDailyUsage(

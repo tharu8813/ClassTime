@@ -30,7 +30,7 @@ import type { AppEnv } from './context.ts';
  * Auth and rate limiting are per route.
  */
 export function createApp(overrides: Partial<AppDeps> = {}, workspaceRouter: Hono<AppEnv> = workspaceRoutes,
-  reviewRouters: Partial<{publication:Hono<AppEnv>;grading:Hono<AppEnv>;submission:Hono<AppEnv>;announcement:Hono<AppEnv>;storage:Hono<AppEnv>;admin:Hono<AppEnv>}> = {}): Hono<AppEnv> {
+  reviewRouters: Partial<{publication:Hono<AppEnv>;grading:Hono<AppEnv>;submission:Hono<AppEnv>;announcement:Hono<AppEnv>;storage:Hono<AppEnv>;admin:Hono<AppEnv>;resendWebhook:Hono<AppEnv>}> = {}): Hono<AppEnv> {
   const deps: AppDeps = { ...defaultDeps, ...overrides };
   const app = new Hono<AppEnv>({ strict: true });
 
@@ -53,7 +53,7 @@ export function createApp(overrides: Partial<AppDeps> = {}, workspaceRouter: Hon
   app.route('/', reviewRouters.submission ?? submissionRoutes); // Phase 6A
   app.route('/', reviewRouters.grading ?? gradingRoutes); // Phase 6A
   app.route('/', reviewRouters.announcement ?? announcementRoutes); // Phase 6A
-  app.route('/', resendWebhookRoutes); // Phase 7A
+  app.route('/', reviewRouters.resendWebhook ?? resendWebhookRoutes); // Phase 7A
   app.route('/', privacyRoutes); // Phase 7B
 
   app.route('/', serviceStatusRoutes); // Phase 8C
