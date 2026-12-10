@@ -48,11 +48,14 @@ describe('cached enrollment join receipt', () => {
     const token = await signer.sign(validClaims());
     const key = crypto.randomUUID();
     const bindings = { ...env, SUPABASE_SECRET_KEY: 'sb_secret_test', JOIN_CODE_HMAC_SECRET: 'synthetic-join-secret' } as Env;
-    const join = (code = '123456') => request('/v1/enrollments:join', {
-      method: 'POST',
-      headers: { ...bearer(token), 'Idempotency-Key': key, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code }),
-    }, bindings);
+    const join = (code = '123456') => {
+      const body = JSON.stringify({ code });
+      return request('/v1/enrollments:join', {
+        method: 'POST',
+        headers: { ...bearer(token), 'Idempotency-Key': key, 'Content-Type': 'application/json', 'Content-Length': String(new TextEncoder().encode(body).byteLength) },
+        body,
+      }, bindings);
+    };
     const first = await join();
     expect(first.status).toBe(201);
     expect(dataEnvelope(Enrollment).parse(await first.json()).data.status).toBe('active');
