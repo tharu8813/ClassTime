@@ -35,6 +35,67 @@ jobs:
           npm exec --yes --package=supabase@2.79.0 -- supabase init
           sed -i -E 's/^major_version = [0-9]+/major_version = 17/' supabase/config.toml
           grep -q '^major_version = 17$' supabase/config.toml
+          # Generated CI-only config. Avoid the default host ports and keep
+          # the database container's internal 5432 unchanged.
+          python3 - <<'PY'
+          import pathlib, re, socket, tomllib
+          path = pathlib.Path("supabase/config.toml")
+          raw = path.read_text()
+          config = tomllib.loads(raw)
+          keys = {
+              "api": ("port",), "db": ("port", "shadow_port"),
+              "db.pooler": ("port",), "studio": ("port",),
+              "inbucket": ("port", "smtp_port", "pop3_port"),
+              "analytics": ("port",), "edge_runtime": ("inspector_port",),
+          }
+          ports = {}
+          held = []
+          try:
+              for section, names in keys.items():
+                  table = config
+                  for part in section.split("."):
+                      table = table.get(part, {})
+                  for name in names:
+                      old = table.get(name)
+                      if old is None:
+                          continue
+                      if type(old) is not int or old in ports:
+                          raise SystemExit("Unexpected local port configuration")
+                      sock = socket.socket()
+                      held.append(sock)
+                      sock.bind(("0.0.0.0", 0))
+                      ports[old] = sock.getsockname()[1]
+              if not {54321, 54322, 54324}.issubset(ports):
+                  raise SystemExit("Expected pinned CLI local ports missing")
+              # Rewrite only active port assignments in the known sections.
+              section = ""
+              lines = []
+              for line in raw.splitlines(keepends=True):
+                  header = re.match(r"^\s*\[([\w.]+)\]", line)
+                  if header:
+                      section = header[1]
+                  match = re.match(r"^(\s*(\w+)\s*=\s*)(\d+)(\s*(?:#.*)?\n?)$", line)
+                  if match and match[2] in keys.get(section, ()):
+                      line = match[1] + str(ports[int(match[3])]) + match[4]
+                  lines.append(line)
+              updated = "".join(lines)
+              # Keep any generated localhost URLs consistent with new ports.
+              updated = re.sub(r"(https?://(?:localhost|127\.0\.0\.1):)(\d+)",
+                               lambda m: m[1] + str(ports.get(int(m[2]), int(m[2]))), updated)
+              check = tomllib.loads(updated)
+              for section, names in keys.items():
+                  before, after = config, check
+                  for part in section.split("."):
+                      before, after = before.get(part, {}), after.get(part, {})
+                  for name in names:
+                      if name in before and after.get(name) != ports[before[name]]:
+                          raise SystemExit("Local port rewrite did not match config")
+              path.write_text(updated)
+              print("Disposable host ports:", ports)
+          finally:
+              for sock in held:
+                  sock.close()
+          PY
           npm exec --yes --package=supabase@2.79.0 -- supabase start
           npm exec --yes --package=supabase@2.79.0 -- supabase db reset --local --no-seed
       - name: Verify rebuilt database and run regressions
