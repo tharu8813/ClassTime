@@ -45,3 +45,20 @@ gates. No remote SQL, live mail, PR merge or deployment is authorized.
    sends and validate Auth/SMTP budget; never mix old and new send paths.
 5. Activate only after explicit approval and agreed rollback/forward recovery.
    Do not roll back database data destructively after new user writes.
+
+## Proposed one-time legacy owner bootstrap (C3d-4b-1)
+
+Review candidate only: separate provenance ledger, one historical approval
+record, existing configured admin + legacy teacher + confirmed current
+identity + live session + additional proof + existing personal workspace.
+The DB owner must separately validate an authorized external change record
+and supply its UUID. A UUID by itself does not authenticate an independent
+approver. No API, service-role execution, automatic bootstrap, self-approved
+application, or invented approver profile. Ordinary teacher applications
+remain unchanged. Retirement on owner assignment removal/replacement or
+admin/teacher role deletion prevents automatic restoration. The candidate
+does not choose an actual approver or approve any actual account; policy
+acceptance and independent operator authorization are still required before
+promotion. Test uses only a restored synthetic database and rolls back.
+Nonempty grade/submission preservation, account deletion/retention, and
+deployment/dispatch cutover remain follow-up gates.

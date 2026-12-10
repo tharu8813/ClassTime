@@ -124,6 +124,8 @@ docker exec -i "$container_id" psql -X -U postgres -d "$target" -v ON_ERROR_STOP
     cat "supabase/review/$name.sql"
   done
   cat supabase/review/multi_teacher_migration_after.sql
+  cat supabase/review/multi_teacher_legacy_owner_bootstrap.sql
+  cat supabase/review/multi_teacher_legacy_owner_bootstrap_regression.sql
   printf 'ROLLBACK;\n'
 } | docker exec -i "$container_id" psql -X -U postgres -d "$target" -v ON_ERROR_STOP=1
 sql "$target" -At < supabase/review/backup_recovery_snapshot.sql > "$temp/post-migration-review.snapshot"
