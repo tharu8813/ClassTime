@@ -29,7 +29,8 @@ import type { AppEnv } from './context.ts';
  * their own line and nothing else). Middleware order: request context → account CORS → body limit → client version.
  * Auth and rate limiting are per route.
  */
-export function createApp(overrides: Partial<AppDeps> = {}, workspaceRouter: Hono<AppEnv> = workspaceRoutes): Hono<AppEnv> {
+export function createApp(overrides: Partial<AppDeps> = {}, workspaceRouter: Hono<AppEnv> = workspaceRoutes,
+  reviewRouters: Partial<{publication:Hono<AppEnv>;grading:Hono<AppEnv>;submission:Hono<AppEnv>;announcement:Hono<AppEnv>}> = {}): Hono<AppEnv> {
   const deps: AppDeps = { ...defaultDeps, ...overrides };
   const app = new Hono<AppEnv>({ strict: true });
 
@@ -46,12 +47,12 @@ export function createApp(overrides: Partial<AppDeps> = {}, workspaceRouter: Hon
   app.route('/', billingTrialRoutes); // Phase 3
   app.route('/', workspaceRouter); // Phase 4A (default singleton; injected only for isolated review)
   app.route('/', storageRoutes); // Phase 4A
-  app.route('/', publicationRoutes); // Phase 5A
+  app.route('/', reviewRouters.publication ?? publicationRoutes); // Phase 5A
   app.route('/', enrollmentRoutes); // Phase 5A
   app.route('/', progressRoutes); // Phase 6A
-  app.route('/', submissionRoutes); // Phase 6A
-  app.route('/', gradingRoutes); // Phase 6A
-  app.route('/', announcementRoutes); // Phase 6A
+  app.route('/', reviewRouters.submission ?? submissionRoutes); // Phase 6A
+  app.route('/', reviewRouters.grading ?? gradingRoutes); // Phase 6A
+  app.route('/', reviewRouters.announcement ?? announcementRoutes); // Phase 6A
   app.route('/', resendWebhookRoutes); // Phase 7A
   app.route('/', privacyRoutes); // Phase 7B
 
