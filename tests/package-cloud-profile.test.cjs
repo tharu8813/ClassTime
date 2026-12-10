@@ -66,8 +66,14 @@ test('actual ASAR profile is verified against explicit expected values, never in
   const { root, dir } = fixture(t);
   const asar = require(require.resolve('@electron/asar', { paths: [path.dirname(require.resolve('app-builder-lib'))] }));
   const marker = path.join(root, 'electron', 'build-cloud.json'); fs.mkdirSync(path.dirname(marker));
-  const archive = path.join(dir, 'app.asar');
-  const pack = async value => { fs.writeFileSync(marker, JSON.stringify(value)); fs.rmSync(archive, { force: true }); await asar.createPackage(root, archive); };
+  // @electron/asar caches headers by archive path. Each simulated package
+  // must have its own path, just as the distinct role/profile outputs do.
+  let archive, serial = 0;
+  const pack = async value => {
+    fs.writeFileSync(marker, JSON.stringify(value));
+    archive = path.join(dir, 'fixture-' + (++serial) + '.asar');
+    await asar.createPackage(root, archive);
+  };
   await pack(privateProfile);
   assert.equal(verifyPackagedCloudProfile(archive, asar.extractFile, privateProfile), 'private-classroom');
   assert.throws(() => verifyPackagedCloudProfile(archive, asar.extractFile), /요청한 설정/);
@@ -76,6 +82,6 @@ test('actual ASAR profile is verified against explicit expected values, never in
   assert.equal(verifyPackagedCloudProfile(archive, asar.extractFile), 'offline');
   await pack({ ...privateProfile, endpoints: { ...privateProfile.endpoints, publishableKey: 'sb_secret_fixture' } });
   assert.throws(() => verifyPackagedCloudProfile(archive, asar.extractFile, privateProfile), /검증 실패/);
-  fs.rmSync(marker); fs.rmSync(archive); await asar.createPackage(root, archive);
+  fs.rmSync(marker); archive = path.join(dir, 'missing.asar'); await asar.createPackage(root, archive);
   assert.throws(() => verifyPackagedCloudProfile(archive, asar.extractFile), /누락/);
 });
