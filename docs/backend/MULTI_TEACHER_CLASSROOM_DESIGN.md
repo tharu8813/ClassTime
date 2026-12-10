@@ -53,3 +53,8 @@ DEVFLOW_STOP: 원격 DB/Worker/R2/Pages/DNS/Secret/실제 사용자 이메일·�
 ## Phase B1 검토용 DB 기반
 
 supabase/review/multi_teacher_foundation.sql과 multi_teacher_foundation_regression.sql: teacher_applications, approved_teachers, classroom_teacher_invitations 상태 모델/외래 키/제약/인덱스/서버 전용 조회 ACL 및 has_reviewed_teacher_approval 후보 조건. 55개 기존 마이그레이션 적용 후 하나의 rollback 트랜잭션에서 fixture로 검증하고 복구 테스트 전에 원상태 확인. 기존 user_roles, singleton, workspace_shares 및 기관 라이선스 guard 변경 없음. 신규 migration 또는 운영 RPC 아님. 이 단계의 제약은 행 단위 상태 일관성만 보호하며 관리자 확인/이메일 인증/상태 전이/감사/멱등성/동시성/초대 수락 권한은 후속 RPC에서 강제해야 한다. 실제 role 부여/초대 활성화 없음. 계정 삭제 시 FK restrict 영향 및 보존/삭제 정책은 승격 전에 검토. CI 미검증, DEVFLOW_STOP.
+
+
+## Phase B2 검토용 승인 상태 전이
+
+`multi_teacher_approval_lifecycle.sql` 및 회귀 SQL: 이메일 확인·live session, singleton 관리자 역할 + 세션/현재 이메일/만료에 바인딩된 추가 인증 증명, 중복 신청·승인 재시도, 승인/거절, 정지/복귀/철회 및 감사 로그를 하나의 트랜잭션으로 검토한다. 상태 변경 시 pending/accepted 초대를 취소/철회하며 revoked에서 자동 재활성화하지 않는다. 철회는 기존 teacher 역할 삭제 트리거를 활용해 기존 의존 권한을 철회하고 student 역할을 유지한다. 철회 후 재가입은 명시적 정책 검토 대상. 합성 proof의 유효 기간은 코드 자체 만료와 별개인 최대 30분(검토값). 증명은 fixture에서만 삽입하며 실제 이메일 OTP 발급/검증/시도 제한/재인증 또는 JWT 검증 기능이 아니다. 모든 새 변경 함수와 proof table은 DB 소유자 전용, service_role 포함 외부 호출/쓰기 금지. 운영 서비스에 노출할 RPC가 아니며 실제 발급·JWT 검증·권한 최소화·경합/감사/세션/권한 전환을 후속 구현 및 검증해야 한다. B1/B2는 각각 rollback, 기존 55 migration backup test 유지. CI 미검증. DEVFLOW_STOP.
