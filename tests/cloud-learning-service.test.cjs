@@ -369,6 +369,14 @@ describe('cloud learning service: autosave, conflict backup, offline queue, subm
     const savedSubKey = qItems[1].idempotencyKey;
     assert.match(savedSubKey, /^[0-9a-f-]{36}$/i);
 
+    assert.ok(qItems[1].payload.replaySha256);
+    const replayPath = path.join(service.store.submissionsDir(STUDENT_ONE.id), 'pending-' + qItems[1].payload.submissionId + '.classresult');
+    assert.ok(fs.existsSync(replayPath));
+    const cachePath = createEnrollmentCache({ userData }).lessonPath(STUDENT_ONE.id, enrollmentId);
+    const doc = await openDocument(cachePath);
+    doc.mutate(doc.profile.id, doc.workspaceId, session => { session.codes.f1 = 'edited while offline after submission'; });
+    await doc.flush(); await doc.close();
+
     // Back online -> retryQueue processes both with exact Idempotency-Key
     fake.state.faults.forceOffline = false;
     const retried = await service.retryQueue({ enrollmentId });
@@ -379,6 +387,57 @@ describe('cloud learning service: autosave, conflict backup, offline queue, subm
     const subCalls = fake.state.calls.filter(c => c.method === 'POST' && c.path.endsWith('/submissions'));
     assert.equal(subCalls.length, 1);
     assert.equal(subCalls[0].headers['idempotency-key'], savedSubKey);
+    const submitted = [...fake.state.submissions.values()][0];
+    const detail = await service.getSubmissionDetail({ enrollmentId, submissionId: submitted.id });
+    assert.equal(detail.files[0].content, 'offline code', 'replay must use the submitted code, not the later edit');
+    assert.equal(fs.existsSync(replayPath), false);
+    const after = await openDocument(cachePath);
+    assert.equal(after.get(after.profile.id, after.workspaceId).codes.f1, 'edited while offline after submission');
+    await after.close();
+    // A replay with no acknowledged draft must not prevent the edited code from being saved.
+    assert.equal((await service.store.getProblemState(STUDENT_ONE.id, enrollmentId, prob1)).lastContentFingerprint, null);
+    assert.equal((await service.saveDraft({ enrollmentId, problemId: prob1, reason: 'flush' })).saved, true);
+
+  });
+
+  it('preserves an offline submission even without optional export and refuses a damaged replay file', async () => {
+    fake = await startFakeLearningCloud();
+    const userData = await fsp.mkdtemp(path.join(os.tmpdir(), 'classtime-frozen-submit-'));
+    tempDirs.push(userData);
+    const enrollmentId = crypto.randomUUID(), workspaceId = crypto.randomUUID(), snapshotId = crypto.randomUUID(), problemId = crypto.randomUUID();
+    fake.seedEnrollment({ enrollmentId, workspaceId, snapshotId, problems: [{ problemId, visible: true, attemptLimit: 3 }] });
+    const { cachePath, openDocument } = await createLockedLessonDoc({
+      userData, accountId: STUDENT_ONE.id, enrollmentId, workspaceId, snapshotId,
+      problems: [{ id: problemId, title: '제출 보존', description: '', type: 'console', points: 100,
+        files: [{ id: 'f1', path: 'Main.java', content: 'original submission', readOnly: false }],
+        tests: [{ id: 't1', type: 'console', input: '', expectedOutput: '', weight: 1, required: true }] }]
+    });
+    const { service } = buildContext(fake, { userData, openDocument });
+    fake.state.faults.forceOffline = true;
+    const queued = await service.submitProblem({ enrollmentId, problemId, alsoSaveLocalResult: false });
+    assert.equal(queued.queued, true);
+    assert.equal(queued.localResultPath, undefined);
+    const [item] = await service.store.listQueue(STUDENT_ONE.id);
+    const replay = path.join(service.store.submissionsDir(STUDENT_ONE.id), 'pending-' + item.payload.submissionId + '.classresult');
+    const original = await fsp.readFile(replay);
+    const doc = await openDocument(cachePath);
+    doc.mutate(doc.profile.id, doc.workspaceId, session => { session.codes.f1 = 'later edit'; });
+    await doc.flush(); await doc.close();
+    await fsp.writeFile(replay, 'corrupted');
+    fake.state.faults.forceOffline = false;
+    const { service: restarted } = buildContext(fake, { userData, openDocument });
+    const failed = await restarted.retryQueue({ enrollmentId });
+    assert.equal(failed.processed, 0);
+    assert.equal(failed.errors[0].code, 'state_conflict');
+    assert.equal(fake.state.submissions.size, 0);
+    assert.equal((await restarted.store.listQueue(STUDENT_ONE.id))[0].status, 'failed');
+    await fsp.writeFile(replay, original);
+    const retried = await restarted.retryQueue({ enrollmentId });
+    assert.equal(retried.processed, 1);
+    const sub = [...fake.state.submissions.values()][0];
+    const detail = await restarted.getSubmissionDetail({ enrollmentId, submissionId: sub.id });
+    assert.equal(detail.files[0].content, 'original submission');
+    assert.equal(fs.existsSync(replay), false);
   });
 
   it('reuses student_draft objects on submit, separates post-submit edits, enforces deadline 403 & resubmission, and hides hidden tests', async () => {
