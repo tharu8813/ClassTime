@@ -50,7 +50,9 @@ do $$
 declare f promoted_fixture%rowtype;
 begin
   select * into strict f from promoted_fixture;
-  if private.is_classroom_owner(f.teacher) or private.is_service_admin(f.teacher) then
+  if api.classroom_owner_matches(f.teacher) is distinct from false
+     or api.classroom_owner_matches(null) is distinct from false
+     or private.is_classroom_owner(f.teacher) or private.is_service_admin(f.teacher) then
     raise exception 'Unconfigured database allowed privileged access';
   end if;
   begin
@@ -71,7 +73,10 @@ declare f promoted_fixture%rowtype; ws uuid; rev bigint; p uuid; snap uuid:=gen_
   r record; res jsonb; en uuid; n integer;
 begin
   select * into strict f from promoted_fixture;
-  if not private.is_classroom_owner(f.teacher) or not private.is_service_admin(f.teacher)
+  if api.classroom_owner_matches(f.teacher) is distinct from true
+     or api.classroom_owner_matches(f.other_teacher) is distinct from false
+     or api.classroom_owner_matches(f.student) is distinct from false
+     or not private.is_classroom_owner(f.teacher) or not private.is_service_admin(f.teacher)
      or private.is_classroom_owner(f.other_teacher) or private.is_service_admin(f.other_teacher) then
     raise exception 'Configured owner mismatch';
   end if;
