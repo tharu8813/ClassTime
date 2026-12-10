@@ -55,7 +55,7 @@ import type {
 } from '../db/service-status.ts';
 import { isoTimestamp } from '../db/upstream.ts';
 import { ApiError } from '../errors.ts';
-import { isClassroomOwner } from '../middleware/classroom-owner.ts';
+import { hasClassroomOwnerAgreement } from '../middleware/classroom-owner.ts';
 import { redactSensitiveText, toSupportMessage, toSupportTicketSummary } from './support.ts';
 
 /**
@@ -67,7 +67,7 @@ export async function assertServiceAdmin(
   ctx: DbContext,
   waitUntil?: (promise: Promise<unknown>) => void,
 ): Promise<void> {
-  const ok = isClassroomOwner(ctx.env, ctx.actorId) && await isServiceAdmin(ctx);
+  const ok = await hasClassroomOwnerAgreement(ctx) && await isServiceAdmin(ctx);
   if (!ok) {
     const logPromise = insertAuditLog(ctx, {
       actorKind: 'user',
