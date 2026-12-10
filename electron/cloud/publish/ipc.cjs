@@ -76,17 +76,23 @@ function registerCloudPublishHandlers(ipc, {
 
   ipc.handle('cloud:publish-publish', async (_e, payload) => {
     try {
-      assertKeys(payload, ['cloudWorkspaceId', 'createSnapshot', 'snapshotId', 'lessonIds', 'approvalRequired', 'joinEnabled', 'scheduledStartAt', 'scheduledEndAt']);
+      assertKeys(payload, ['cloudWorkspaceId', 'createSnapshot', 'snapshotId', 'lessonIds', 'expectedSettingsRevision', 'approvalRequired', 'joinEnabled', 'scheduledStartAt', 'scheduledEndAt']);
       const lessonIds = payload?.lessonIds === undefined ? undefined : normalizeLessonIds(payload.lessonIds);
       if (lessonIds !== undefined && ((payload.createSnapshot !== undefined && payload.createSnapshot !== true) || payload.snapshotId != null)) {
         throw new CloudError('invalid_request');
       }
+      const expectedSettingsRevision = payload?.expectedSettingsRevision;
+      if (expectedSettingsRevision !== undefined && (!Number.isSafeInteger(expectedSettingsRevision) || expectedSettingsRevision < 1)) {
+        throw new CloudError('invalid_request');
+      }
+      if (lessonIds !== undefined && expectedSettingsRevision === undefined) throw new CloudError('precondition_failed');
       return {
         ok: true,
         ...(await svc.publish({
           cloudWorkspaceId: assertUuid(payload?.cloudWorkspaceId),
           createSnapshot: payload?.createSnapshot,
           ...(lessonIds !== undefined ? { lessonIds } : {}),
+          ...(expectedSettingsRevision !== undefined ? { expectedSettingsRevision } : {}),
           snapshotId: payload?.snapshotId !== undefined && payload?.snapshotId !== null ? assertUuid(payload.snapshotId) : undefined,
           approvalRequired: payload?.approvalRequired,
           joinEnabled: payload?.joinEnabled,
