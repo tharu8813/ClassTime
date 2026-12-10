@@ -6,7 +6,7 @@ import { createAnnouncement, listAnnouncements, withdrawAnnouncement } from '../
 import { readJsonBody } from '../http/body.ts';
 import { decodeCursor, encodeCursor, parsePageLimit, parseUuidParam } from '../http/headers.ts';
 import { requireAuth } from '../middleware/auth.ts';
-import { requireClassroomOwner } from '../middleware/classroom-owner.ts';
+import { requireClassroomOwner, assertMixedReadOwnerAgreement } from '../middleware/classroom-owner.ts';
 import { userRateLimit } from '../middleware/rate-limit.ts';
 import { toAnnouncement } from '../services/announcements.ts';
 import { parseIdempotencyKey, withIdempotency } from '../services/idempotency.ts';
@@ -32,7 +32,9 @@ announcementRoutes.get(
     const rawCursor = c.req.query('cursor');
     const cursor = rawCursor ? decodeCursor(rawCursor, AnnouncementCursor) : undefined;
 
-    const rows = await listAnnouncements(dbContext(c), {
+    const ctx = dbContext(c);
+    await assertMixedReadOwnerAgreement(ctx);
+    const rows = await listAnnouncements(ctx, {
       workspaceId,
       limit,
       cursorCreatedAt: cursor?.createdAt,
