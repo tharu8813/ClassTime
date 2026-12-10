@@ -25,6 +25,8 @@ export interface FakeDbState {
   profile: { id: string; display_name: string; avatar_url: string | null; locale: string } | null;
   roles: string[];
   live: boolean;
+  /** Synthetic DB response; mismatch and malformed cases override it in tests. */
+  ownerAgreement: boolean;
   entitlements: Record<string, unknown>[];
   licenses: { billing_account_id: string }[];
   memberships: { organization_id: string }[];
@@ -83,6 +85,7 @@ export function fakeDb(initial: Partial<FakeDbState> = {}, overrides: Record<str
     profile: { id: TEST_USER_ID, display_name: '테스트 사용자', avatar_url: null, locale: 'ko-KR' },
     roles: ['student'],
     live: true,
+    ownerAgreement: true,
     entitlements: [],
     licenses: [],
     memberships: [],
@@ -105,6 +108,7 @@ export function fakeDb(initial: Partial<FakeDbState> = {}, overrides: Record<str
     },
     'GET /rest/v1/user_roles': () => json(state.roles.map((role) => ({ role }))),
     'POST /rest/v1/rpc/verify_live_session': () => json(state.live),
+    'POST /rest/v1/rpc/classroom_owner_matches': () => json(state.ownerAgreement),
     'GET /rest/v1/billing_entitlements': (call) => {
       const scope = call.url.searchParams.get('scope');
       return json(state.entitlements.filter((row) => `eq.${row['scope']}` === scope));
