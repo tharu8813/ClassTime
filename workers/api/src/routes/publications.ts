@@ -391,6 +391,7 @@ publicationRoutes.post('/v1/workspaces/:wsId/publication:publish', requireAuth({
       const row = await setPublicationState(dbContext(c), wsId, {
         action: 'publish',
         snapshotId: body.snapshotId,
+        expectedRevision: body.expectedSettingsRevision,
         joinEnabled: body.joinEnabled,
         scheduledStartAt: body.scheduledStartAt,
         scheduledEndAt: body.scheduledEndAt,
