@@ -96,7 +96,8 @@ function createLearningService({
   let lastAccountId = auth.getAccountId?.() || null;
   const dirtyDrafts = new Set(); // `${accountId}::${enrollmentId}::${problemId}`
   const inFlightSubmissions = new Map(); // `${accountId}::${enrollmentId}::${problemId}` -> Promise
-  let activeRetryPromise = null;
+  const submissionLanes = new Map(); // account -> tail, shared by submit and retry
+  const retryFlights = new Map(); // account/generation/scope -> run + replay receipts
   const draftOperations = new Map();
   let accountGeneration = 0;
   let reconnectTimer = null;
@@ -782,6 +783,21 @@ function createLearningService({
     return { problems };
   }
 
+  function submissionLane(accountId, operation) {
+    const prior = submissionLanes.get(accountId) || Promise.resolve();
+    const run = prior.catch(() => {}).then(operation);
+    submissionLanes.set(accountId, run);
+    return run.finally(() => {
+      if (submissionLanes.get(accountId) === run) submissionLanes.delete(accountId);
+    });
+  }
+
+  function submissionGuard(accountId, generation, signal) {
+    return () => {
+      if (auth.getAccountId?.() !== accountId || accountGeneration !== generation || signal?.aborted) throw new CloudError('sync_cancelled');
+    };
+  }
+
   // ---- 6. submitProblem -------------------------------------------------------------------------
 
   async function submitProblem({
@@ -792,16 +808,24 @@ function createLearningService({
     signal
   } = {}) {
     const accountId = requireAccountId();
-    const flightKey = `${accountId}::${enrollmentId}::${problemId}`;
+    const generation = accountGeneration;
+    const assertCurrent = submissionGuard(accountId, generation, signal);
+    const flightKey = JSON.stringify([accountId, generation, enrollmentId, problemId]);
     if (inFlightSubmissions.has(flightKey)) {
       return inFlightSubmissions.get(flightKey);
     }
 
-    const run = (async () => {
+    // Retain receipts only from retry operations already queued/running when this
+    // submit was requested. A subsequent intentional submission is not deduplicated.
+    const overlappingRetries = [...retryFlights.values()].filter(f => f.accountId === accountId && f.generation === generation
+      && (!f.enrollmentId || f.enrollmentId === enrollmentId));
+    const prepare = (async () => {
+      assertCurrent();
       let localResultPath = _existingLocalResultPath || null;
       let sessionInfo;
       await withLessonDocument(accountId, enrollmentId, async doc => {
-        await doc.flush().catch(() => {});
+        assertCurrent();
+        await doc.flush();
         const session = doc.get(doc.profile.id, doc.workspaceId);
         const syncMeta = await enrollmentCache.getSyncMeta(accountId, enrollmentId);
         sessionInfo = {
@@ -814,9 +838,20 @@ function createLearningService({
         }
       });
 
+      assertCurrent();
       if (sessionInfo.snapshotId !== sessionInfo.session.distribution.id) throw new CloudError('state_conflict', { message: '현재 수업 게시본을 다시 열어 주세요.' });
-      const localPayload = extractProblemPayload(sessionInfo.session, problemId);
-      const contentFingerprint = localPayload.contentFingerprint;
+      const contentFingerprint = extractProblemPayload(sessionInfo.session, problemId).contentFingerprint;
+      return { sessionInfo, localResultPath, contentFingerprint };
+    })().then(value => ({ value }), error => ({ error }));
+
+    const run = submissionLane(accountId, async () => {
+      const prepared = await prepare;
+      assertCurrent();
+      if (prepared.error) throw prepared.error;
+      const { sessionInfo, localResultPath, contentFingerprint } = prepared.value;
+      const receipt = overlappingRetries.flatMap(f => f.receipts).find(r => r.enrollmentId === enrollmentId && r.problemId === problemId
+        && r.snapshotId === sessionInfo.snapshotId && r.contentFingerprint === contentFingerprint);
+      if (receipt) return { submission: receipt.submission, queued: false, ...(localResultPath ? { localResultPath } : {}) };
       const queuedItems = await store.listQueue(accountId, { enrollmentId });
       const existingQueued = queuedItems.find(
         item => item.kind === 'submission'
@@ -841,6 +876,7 @@ function createLearningService({
         : null;
 
       try {
+        assertCurrent();
         if (!uploadedManifest) {
           uploadedManifest = await uploadProblemManifest({
             client,
@@ -858,6 +894,14 @@ function createLearningService({
           });
         }
 
+        assertCurrent();
+        if (existingQueued && !existingQueued.payload?.manifestObjectId) {
+          await store.markFailed(accountId, existingQueued.id, { status: 'pending', payloadPatch: {
+            manifestObjectId: uploadedManifest.manifestObjectId, sha256: uploadedManifest.sha256,
+            sizeBytes: uploadedManifest.sizeBytes, childObjectIds: uploadedManifest.childObjectIds
+          } });
+        }
+        assertCurrent();
         const submission = await client.createSubmission({
           enrollmentId,
           idempotencyKey,
@@ -872,6 +916,7 @@ function createLearningService({
           signal
         });
 
+        assertCurrent();
         await store.updateProblemState(accountId, enrollmentId, problemId, {
           // A submission is immutable history, not an acknowledged draft write.
           fileObjects: uploadedManifest.fileObjects
@@ -894,6 +939,7 @@ function createLearningService({
           ...(localResultPath ? { localResultPath } : {})
         };
       } catch (error) {
+        assertCurrent();
         if (error instanceof CloudError && RETRYABLE_QUEUE_ERRORS.has(error.code)) {
           const manifestPatch = uploadedManifest
             ? {
@@ -946,7 +992,7 @@ function createLearningService({
         }
         throw error;
       }
-    })();
+    });
 
     inFlightSubmissions.set(flightKey, run);
     try {
@@ -1011,18 +1057,21 @@ function createLearningService({
   // ---- 8. retryQueue ----------------------------------------------------------------------------
 
   async function retryQueue({ enrollmentId = null, signal } = {}) {
-    if (activeRetryPromise) {
-      return activeRetryPromise;
-    }
-
-    const run = (async () => {
-      const accountId = requireAccountId();
+    const accountId = requireAccountId();
+    const generation = accountGeneration;
+    const assertCurrent = submissionGuard(accountId, generation, signal);
+    const key = JSON.stringify([accountId, generation, enrollmentId]);
+    if (retryFlights.has(key)) return retryFlights.get(key).run;
+    const flight = { accountId, generation, enrollmentId, receipts: [], run: null };
+    const run = submissionLane(accountId, async () => {
+      assertCurrent();
       await store.resetForRetry(accountId, { enrollmentId });
       const items = await store.listQueue(accountId, { enrollmentId, status: 'pending' });
       let processed = 0;
       const errors = [];
 
       for (const item of items) {
+        assertCurrent();
         let uploadedPayloadPatch = null;
         try {
           if (item.kind === 'attempt') {
@@ -1031,6 +1080,7 @@ function createLearningService({
               const info = await readSessionForEnrollment(accountId, item.enrollmentId).catch(() => null);
               attemptBody = { ...attemptBody, snapshotId: info?.snapshotId || null };
             }
+            assertCurrent();
             await client.recordAttempt({
               enrollmentId: item.enrollmentId,
               body: attemptBody,
@@ -1050,6 +1100,7 @@ function createLearningService({
               const sessionInfo = await readFrozenSubmission(accountId, item);
               snapshotId = sessionInfo.snapshotId;
               const localState = await store.getProblemState(accountId, item.enrollmentId, item.problemId);
+              assertCurrent();
               const uploaded = await uploadProblemManifest({
                 client,
                 session: sessionInfo.session,
@@ -1073,7 +1124,8 @@ function createLearningService({
               await store.markFailed(accountId, item.id, { status: 'pending', payloadPatch: uploadedPayloadPatch });
             }
 
-            await client.createSubmission({
+            assertCurrent();
+            const submission = await client.createSubmission({
               enrollmentId: item.enrollmentId,
               idempotencyKey: item.idempotencyKey,
               body: {
@@ -1086,11 +1138,17 @@ function createLearningService({
               },
               signal
             });
+            // Capture the same server receipt for a matching manual submission
+            // waiting behind this retry, before removing the queue entry.
+            flight.receipts.push({ enrollmentId: item.enrollmentId, problemId: item.problemId,
+              snapshotId, contentFingerprint: item.payload?.contentFingerprint,
+              submission: { id: submission.id, order: submission.order, submittedAt: submission.submittedAt } });
             await store.markCompleted(accountId, item.id);
             await removeFrozenSubmission(accountId, item);
             processed++;
           }
         } catch (error) {
+          assertCurrent();
           const code = error instanceof CloudError ? error.code : 'internal';
           const statusLabel = RETRYABLE_QUEUE_ERRORS.has(code) ? 'pending' : 'failed';
           await store.markFailed(accountId, item.id, {
@@ -1103,20 +1161,17 @@ function createLearningService({
         }
       }
 
+      assertCurrent();
       const remaining = await refreshPendingCount(accountId);
       const failedItems = await store.listQueue(accountId, { enrollmentId, status: 'failed' });
       emit({ type: 'queue_updated', enrollmentId, pending: remaining, failed: failedItems.length });
       return { processed, remaining, errors };
-    })();
+    });
 
-    activeRetryPromise = run;
-    try {
-      return await run;
-    } finally {
-      if (activeRetryPromise === run) {
-        activeRetryPromise = null;
-      }
-    }
+    flight.run = run;
+    retryFlights.set(key, flight);
+    try { return await run; }
+    finally { if (retryFlights.get(key) === flight) retryFlights.delete(key); }
   }
 
   // ---- 9 & 10. listSubmissions & getSubmissionDetail --------------------------------------------
