@@ -5,7 +5,7 @@ create function private.review_admin_challenge_bridge(a uuid,s uuid,op text,ch u
 returns jsonb language plpgsql security definer set search_path='' as $$
 declare r private.review_admin_email_challenges%rowtype; id_new uuid; outcome text; result jsonb;
 begin
-  if not private.is_service_admin(a) or not private.review_confirmed_identity(a,s) then
+  if private.is_service_admin(a) is distinct from true or private.review_confirmed_identity(a,s) is distinct from true then
     return jsonb_build_object('status','denied');
   end if;
   if op='authorize' then return jsonb_build_object('status','authorized'); end if;

@@ -30,7 +30,7 @@ import type { AppEnv } from './context.ts';
  * Auth and rate limiting are per route.
  */
 export function createApp(overrides: Partial<AppDeps> = {}, workspaceRouter: Hono<AppEnv> = workspaceRoutes,
-  reviewRouters: Partial<{publication:Hono<AppEnv>;grading:Hono<AppEnv>;submission:Hono<AppEnv>;announcement:Hono<AppEnv>;storage:Hono<AppEnv>}> = {}): Hono<AppEnv> {
+  reviewRouters: Partial<{publication:Hono<AppEnv>;grading:Hono<AppEnv>;submission:Hono<AppEnv>;announcement:Hono<AppEnv>;storage:Hono<AppEnv>;admin:Hono<AppEnv>}> = {}): Hono<AppEnv> {
   const deps: AppDeps = { ...defaultDeps, ...overrides };
   const app = new Hono<AppEnv>({ strict: true });
 
@@ -58,7 +58,7 @@ export function createApp(overrides: Partial<AppDeps> = {}, workspaceRouter: Hon
 
   app.route('/', serviceStatusRoutes); // Phase 8C
   app.route('/', supportRoutes); // Phase 8C
-  app.route('/', adminRoutes); // Phase 8C
+  app.route('/', reviewRouters.admin ?? adminRoutes); // Phase 8C
 
   app.notFound(onNotFound);
   app.onError(onError);
