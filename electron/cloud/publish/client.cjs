@@ -170,10 +170,14 @@ function createPublishClient({ api, uuid = randomUUID } = {}) {
     return { publication: sanitizePublication(res.data), etag: res.etag || null };
   }
 
-  async function publishWorkspace({ workspaceId, snapshotId, approvalRequired, joinEnabled, scheduledStartAt, scheduledEndAt, idempotencyKey = uuid(), signal } = {}) {
+  async function publishWorkspace({ workspaceId, snapshotId, expectedSettingsRevision, approvalRequired, joinEnabled, scheduledStartAt, scheduledEndAt, idempotencyKey = uuid(), signal } = {}) {
     const id = assertUuid(workspaceId);
     const body = {};
     if (snapshotId !== undefined && snapshotId !== null) body.snapshotId = assertUuid(snapshotId);
+    if (expectedSettingsRevision !== undefined) {
+      if (!Number.isSafeInteger(expectedSettingsRevision) || expectedSettingsRevision < 1) throw new CloudError('invalid_request');
+      body.expectedSettingsRevision = expectedSettingsRevision;
+    }
     if (approvalRequired !== undefined) body.approvalRequired = Boolean(approvalRequired);
     if (joinEnabled !== undefined) body.joinEnabled = Boolean(joinEnabled);
     const startAt = assertOptionalIsoDate(scheduledStartAt);
