@@ -166,3 +166,28 @@ begin
  return query select false,effect,final_status;
 end $webhook$;
 
+
+create or replace function private.review_finish_admin_delivery(p_actor uuid,p_session uuid,p_id uuid,p_digest bytea,p_delivered boolean)
+returns text language plpgsql security invoker set search_path='' as $$
+declare c private.review_admin_email_challenges%rowtype; t bigint;
+begin
+  perform 1 from auth.users where id=p_actor for update;
+  if private.is_service_admin(p_actor) is distinct from true or private.review_confirmed_identity(p_actor,p_session) is distinct from true
+    then raise exception 'Verified administrator required'; end if;
+  select * into c from private.review_admin_email_challenges where id=p_id and user_id=p_actor and session_id=p_session for update;
+  if not found or c.status<>'reserved' or not exists(select 1 from private.review_admin_email_identities i
+      where i.user_id=p_actor and i.revision=c.email_revision) then return 'unavailable'; end if;
+  t:=floor(extract(epoch from clock_timestamp())*1000)::bigint;
+  if t>=c.expires_at_ms then
+    update private.review_admin_email_challenges set status='expired' where id=p_id;
+    return 'expired';
+  end if;
+  if p_delivered is distinct from true then
+    update private.review_admin_email_challenges set status='failed' where id=p_id;
+    return 'failed';
+  end if;
+  if not exists(select 1 from private.review_admin_provider_messages m where m.challenge_id=p_id) then return 'unavailable'; end if;
+  if p_digest is null or octet_length(p_digest)<>32 then raise exception 'Invalid challenge digest'; end if;
+  update private.review_admin_email_challenges set status='delivered',digest=p_digest where id=p_id;
+  return 'delivered';
+end $$;
