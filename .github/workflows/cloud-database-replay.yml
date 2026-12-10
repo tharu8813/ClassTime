@@ -347,9 +347,11 @@ jobs:
             cat supabase/review/shared_email_budget.sql
             cat supabase/review/shared_email_outbox_lifecycle.sql
             cat supabase/review/shared_email_budget_regression.sql
+            cat supabase/review/shared_email_outbox_recovery.sql
+            cat supabase/review/shared_email_outbox_recovery_regression.sql
             printf 'ROLLBACK;\n'
           } | docker exec -i "${db[0]}" psql -U postgres -d postgres -v ON_ERROR_STOP=1
-          docker exec -i "${db[0]}" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "do \$\$ begin if to_regclass('private.review_email_send_permits') is not null or to_regprocedure('api.review_email_send_permit(text,uuid,integer,uuid,uuid,text,integer)') is not null or exists(select 1 from auth.users) or to_regprocedure('api.review_defer_outbox(uuid,integer,timestamptz,text)') is not null or to_regprocedure('api.review_outbox_permit(uuid,integer,timestamptz,text,integer)') is not null or to_regprocedure('api.review_complete_outbox(uuid,integer,timestamptz,text,text,text,timestamptz)') is not null or position('review_budget_deferred' in pg_get_functiondef('private.guard_email_delivery()'::regprocedure))>0 then raise exception 'Email budget fixture persisted'; end if; end \$\$;"
+          docker exec -i "${db[0]}" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "do \$\$ begin if to_regclass('private.review_email_send_permits') is not null or to_regprocedure('api.review_email_send_permit(text,uuid,integer,uuid,uuid,text,integer)') is not null or exists(select 1 from auth.users) or to_regprocedure('api.review_defer_outbox(uuid,integer,timestamptz,text)') is not null or to_regprocedure('api.review_outbox_permit(uuid,integer,timestamptz,text,integer)') is not null or to_regprocedure('api.review_complete_outbox(uuid,integer,timestamptz,text,text,text,timestamptz)') is not null or position('review_budget_deferred' in pg_get_functiondef('private.guard_email_delivery()'::regprocedure))>0 or to_regclass('private.review_outbox_leases') is not null or to_regprocedure('api.review_lease_outbox(integer,integer,integer,boolean)') is not null or to_regprocedure('private.review_lease_outbox(integer,integer,integer,boolean)') is not null or position('review_expired_before_permit' in pg_get_functiondef('private.guard_email_delivery()'::regprocedure))>0 then raise exception 'Email budget fixture persisted'; end if; end \$\$;"
       - name: Rehearse actual ClassTime schema and synthetic data backup
         shell: bash
         run: bash scripts/classtime-db-recovery-rehearsal.sh
