@@ -353,6 +353,14 @@ describe('cloud learning service: autosave, conflict backup, offline queue, subm
     const savedSubKey = qItems[1].idempotencyKey;
     assert.match(savedSubKey, /^[0-9a-f-]{36}$/i);
 
+    assert.ok(qItems[1].payload.replaySha256);
+    const replayPath = path.join(service.store.submissionsDir(STUDENT_ONE.id), 'pending-' + qItems[1].payload.submissionId + '.classresult');
+    assert.ok(fs.existsSync(replayPath));
+    const cachePath = createEnrollmentCache({ userData }).lessonPath(STUDENT_ONE.id, enrollmentId);
+    const doc = await openDocument(cachePath);
+    doc.mutate(doc.profile.id, doc.workspaceId, session => { session.codes.f1 = 'edited while offline after submission'; });
+    await doc.flush(); await doc.close();
+
     // Back online -> retryQueue processes both with exact Idempotency-Key
     fake.state.faults.forceOffline = false;
     const retried = await service.retryQueue({ enrollmentId });
@@ -363,6 +371,17 @@ describe('cloud learning service: autosave, conflict backup, offline queue, subm
     const subCalls = fake.state.calls.filter(c => c.method === 'POST' && c.path.endsWith('/submissions'));
     assert.equal(subCalls.length, 1);
     assert.equal(subCalls[0].headers['idempotency-key'], savedSubKey);
+    const submitted = [...fake.state.submissions.values()][0];
+    const detail = await service.getSubmissionDetail({ enrollmentId, submissionId: submitted.id });
+    assert.equal(detail.files[0].content, 'offline code', 'replay must use the submitted code, not the later edit');
+    assert.equal(fs.existsSync(replayPath), false);
+    const after = await openDocument(cachePath);
+    assert.equal(after.get(after.profile.id, after.workspaceId).codes.f1, 'edited while offline after submission');
+    await after.close();
+    // A replay with no acknowledged draft must not prevent the edited code from being saved.
+    assert.equal((await service.store.getProblemState(STUDENT_ONE.id, enrollmentId, prob1)).lastContentFingerprint, null);
+    assert.equal((await service.saveDraft({ enrollmentId, problemId: prob1, reason: 'flush' })).saved, true);
+
   });
 
   it('reuses student_draft objects on submit, separates post-submit edits, enforces deadline 403 & resubmission, and hides hidden tests', async () => {
