@@ -79,7 +79,7 @@ begin
       values(target,p_application,'active',p_admin);
   end if;
   insert into public.audit_logs(actor_user_id,actor_kind,action,target_type,target_id,result,details)
-    values(p_admin,'admin','teacher.application.decision','teacher_application',p_application::text,'success',jsonb_build_object('decision',p_decision));
+    values(p_admin,'admin','teacher.application.'||p_decision,'teacher_application',p_application::text,'success','{}'::jsonb);
   return p_decision;
 end $$;
 
@@ -109,7 +109,7 @@ begin
     delete from public.user_roles where user_id=p_target and role='teacher';
   end if;
   insert into public.audit_logs(actor_user_id,actor_kind,action,target_type,target_id,result,details)
-    values(p_admin,'admin','teacher.status.change','teacher',p_target::text,'success',jsonb_build_object('from',t.status,'to',p_status));
+    values(p_admin,'admin','teacher.status.'||t.status||'.' ||p_status,'teacher',p_target::text,'success','{}'::jsonb);
   return p_status;
 end $$;
 

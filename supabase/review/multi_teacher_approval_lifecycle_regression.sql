@@ -47,13 +47,15 @@ begin
   if private.review_decide_teacher(a,sa,req,'approved')<>'approved' or not private.has_reviewed_teacher_approval(b) then
     raise exception 'Teacher approval failed'; end if;
   if private.review_decide_teacher(a,sa,req,'approved')<>'approved' then raise exception 'Approval retry failed'; end if;
-  select count(*) into n from public.audit_logs where action='teacher.application.decision' and target_id=req::text;
+  select count(*) into n from public.audit_logs where action='teacher.application.approved' and target_id=req::text;
   if n<>1 then raise exception 'Approval retry duplicated audit'; end if;
   begin perform private.review_decide_teacher(a,sa,req,'rejected'); raise exception 'Approval overwritten';
     exception when raise_exception then if sqlerrm<>'Application already decided' then raise; end if; end;
   rejected:=private.review_request_teacher(s,ss);
   if private.review_decide_teacher(a,sa,rejected,'rejected')<>'rejected' or private.has_reviewed_teacher_approval(s)
     then raise exception 'Rejected application qualified'; end if;
+  if (select count(*) from public.audit_logs where action='teacher.application.rejected' and target_id=rejected::text and actor_user_id=a and actor_kind='admin' and details='{}'::jsonb)<>1 then
+    raise exception 'Rejection audit missing'; end if;
   select * into r from api.create_workspace(a,'Approval lifecycle fixture');
   w:=r.id;
   insert into private.classroom_teacher_invitations(workspace_id,inviter_id,invitee_id,expires_at) values(w,a,b,now()+interval '1 day');
@@ -72,6 +74,17 @@ begin
     exception when raise_exception then if sqlerrm<>'Revoked teacher requires new review policy' then raise; end if; end;
   begin perform private.review_change_teacher_status(a,sa,a,'revoked'); raise exception 'Owner revoked';
     exception when raise_exception then if sqlerrm<>'Protected administrator' then raise; end if; end;
+  if (select count(*) from public.audit_logs where target_id=b::text and actor_user_id=a and actor_kind='admin'
+      and action in ('teacher.status.active.suspended','teacher.status.suspended.active','teacher.status.active.revoked') and details='{}'::jsonb)<>3 then
+    raise exception 'Teacher state transition audit missing'; end if;
+  -- Existing privacy allowlist remains enforced. An invalid audit must roll back the surrounding change.
+  begin
+    update private.approved_teachers set status='active' where user_id=b;
+    insert into public.audit_logs(actor_user_id,actor_kind,action,target_type,target_id,result,details)
+      values(a,'admin','teacher.status.invalid','teacher',b::text,'success',jsonb_build_object('decision','invalid'));
+    raise exception 'Forbidden audit details accepted';
+  exception when raise_exception then if sqlerrm<>'Audit metadata key not allowed' then raise; end if; end;
+  if (select status from private.approved_teachers where user_id=b)<>'revoked' then raise exception 'State write survived invalid audit'; end if;
   delete from auth.sessions where id=sa;
   if private.review_admin_verified(a,sa) or exists(select 1 from private.review_admin_email_proofs where session_id=sa)
     then raise exception 'Revoked session proof survived'; end if;
