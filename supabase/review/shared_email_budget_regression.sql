@@ -83,6 +83,12 @@ begin
  then raise exception 'Disabled dispatch deferral RPC failed'; end if;
  if not exists(select 1 from public.email_deliveries x where x.id=rid and x.attempt_count=0 and x.status='failed' and x.lease_until is null and x.next_attempt_at>clock_timestamp())
  then raise exception 'Disabled dispatch persisted state mismatch'; end if;
+ -- Restore the synthetic dispatch flag before the actual service_role
+ -- authorization checks. Otherwise the earlier disabled guard masks scope.
+ update public.service_feature_flags set enabled=true,updated_by=a where code='email_dispatch';
+ if not found then raise exception 'Dispatch flag missing during fixture reset'; end if;
+ if not exists(select 1 from public.service_feature_flags where code='email_dispatch' and enabled is true)
+ then raise exception 'Dispatch flag fixture reset failed'; end if;
  if (select count(*) from private.review_email_send_permits)<>2 then raise exception 'Denied permit consumed budget'; end if;
  if has_table_privilege('service_role','private.review_email_send_permits','SELECT,INSERT,UPDATE,DELETE')
  or has_function_privilege('anon','api.review_email_send_permit(text,uuid,integer,uuid,uuid,text,integer)','execute')
@@ -107,8 +113,19 @@ do $acl$
 begin
  if api.review_email_send_permit('admin',gen_random_uuid(),1,null,null,repeat('a',64),2) is distinct from 'denied'
  then raise exception 'Invalid service-role permit scope accepted'; end if;
+ if api.review_outbox_permit(gen_random_uuid(),1,clock_timestamp()+interval '120 seconds',repeat('a',64),2) is distinct from 'stale'
+ then raise exception 'Invalid service-role outbox lease accepted'; end if;
+ if api.review_defer_outbox(gen_random_uuid(),1,clock_timestamp()+interval '120 seconds','disabled') is distinct from 'stale'
+ then raise exception 'Invalid service-role outbox deferral accepted'; end if;
+ if api.review_complete_outbox(gen_random_uuid(),1,clock_timestamp()+interval '120 seconds','sent','invalid-id',null,null) is distinct from false
+ then raise exception 'Invalid service-role outbox completion accepted'; end if;
 end $acl$;
 reset role;
+do $ledger$
+begin
+ if (select count(*) from private.review_email_send_permits)<>2
+ then raise exception 'Invalid service-role requests consumed permits'; end if;
+end $ledger$;
 select 'PASS: review-only shared admin and outbox email attempt budget' as result;
 
 select 'PASS: review-only lease-bound outbox permit completion and pre-provider deferral' as result;
