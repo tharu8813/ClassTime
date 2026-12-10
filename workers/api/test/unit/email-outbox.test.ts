@@ -28,6 +28,7 @@ interface MockState {
   suppressedUserIds: Set<string>;
   authEmails: Map<string, { email: string; confirmed: boolean }>;
   usageSamples: number[];
+  permitReplies?: string[];
   resendResponses: Array<
     | { ok: true; id: string }
     | { ok: false; status: number; name?: string; retryAfter?: string; throwError?: Error }
@@ -166,9 +167,24 @@ function createFakeEmailEnv(state: MockState, rateLimitFn: typeof defaultDeps.ra
       return Response.json(eligible);
     }
 
-    if (url.pathname === '/rest/v1/rpc/complete_email_delivery') {
+    if(url.pathname==='/rest/v1/rpc/review_outbox_permit'){
+      const args=JSON.parse(String(init?.body)) as {p_delivery_id:string;p_attempt:number;p_lease_until:string};
+      const r=state.rows.find(x=>x.id===args.p_delivery_id);
+      if(!r||r.status!=='sending'||r.attempt_count!==args.p_attempt||r.lease_until!==args.p_lease_until)return Response.json('stale');
+      return Response.json(state.permitReplies?.shift()??'allowed');
+    }
+    if(url.pathname==='/rest/v1/rpc/review_defer_outbox'){
+      const args=JSON.parse(String(init?.body)) as {p_delivery_id:string;p_attempt:number;p_lease_until:string;p_reason:string};
+      const r=state.rows.find(x=>x.id===args.p_delivery_id);
+      if(!r||r.status!=='sending'||r.attempt_count!==args.p_attempt||r.lease_until!==args.p_lease_until)return Response.json('stale');
+      r.status='failed';r.attempt_count-=1;r.lease_until=null;r.next_attempt_at=new Date(Date.now()+3600000).toISOString();r.last_error_code=args.p_reason;
+      return Response.json('deferred');
+    }
+    if (url.pathname === '/rest/v1/rpc/complete_email_delivery' || url.pathname === '/rest/v1/rpc/review_complete_outbox') {
       const args = JSON.parse(String(init?.body ?? '{}')) as {
         p_delivery_id: string;
+        p_attempt?:number;
+        p_lease_until?:string;
         p_outcome: 'sent' | 'retry' | 'failed' | 'cancelled';
         p_provider_message_id: string | null;
         p_error_code: string | null;
@@ -176,6 +192,8 @@ function createFakeEmailEnv(state: MockState, rateLimitFn: typeof defaultDeps.ra
       };
       const row = state.rows.find((r) => r.id === args.p_delivery_id);
       if (!row) return Response.json([], { status: 400 });
+      const review=url.pathname.endsWith('/review_complete_outbox');
+      if(review&&(row.status!=='sending'||row.attempt_count!==args.p_attempt||row.lease_until!==args.p_lease_until))return Response.json(false);
       row.lease_until = null;
       if (args.p_outcome === 'sent') {
         row.status = 'sent';
@@ -196,6 +214,7 @@ function createFakeEmailEnv(state: MockState, rateLimitFn: typeof defaultDeps.ra
         row.last_error_code = args.p_error_code;
         row.next_attempt_at = null;
       }
+      if(review)return Response.json(true);
       return Response.json([
         {
           id: row.id,
@@ -441,5 +460,41 @@ describe('email outbox processing and abuse protection', () => {
         requestId: 'req-rl',
       }),
     ).rejects.toBeInstanceOf(ApiError);
+  });
+});
+
+describe('review outbox lease-bound permit and deferral',()=>{
+  async function fixture(permitReplies:string[]){
+    const state:MockState={emailDispatchEnabled:true,rows:[],suppressedUserIds:new Set(),
+      authEmails:new Map([[USER_1,{email:'review@example.invalid',confirmed:true}]]),usageSamples:[],resendResponses:[],permitReplies};
+    const f=createFakeEmailEnv(state);
+    await enqueueEssentialEmail(f.ctx,{recipientUserId:USER_1,templateCode:'security_alert',requestId:crypto.randomUUID()});
+    return {...f,state};
+  }
+  it('budget and disabled deferral preserve attempt count, including final attempt',async()=>{
+    for(const status of ['budget_exhausted','disabled']){
+      const f=await fixture([status]);f.state.rows[0]!.attempt_count=4;
+      const r=await processEmailOutbox(f.ctx,{},true);
+      expect(r).toMatchObject({deferred:1,retried:0,sent:0,failed:0});
+      expect(f.resendCalls).toHaveLength(0);expect(f.state.rows[0]).toMatchObject({status:'failed',attempt_count:4,lease_until:null});
+      expect(f.state.rows[0]!.next_attempt_at).not.toBeNull();
+      // Simulate passage of time, then actual provider attempt.
+      f.state.rows[0]!.next_attempt_at=null;f.state.permitReplies=['allowed'];
+      expect(await processEmailOutbox(f.ctx,{},true)).toMatchObject({sent:1,deferred:0});
+      expect(f.state.rows[0]!.attempt_count).toBe(5);
+    }
+  });
+  it('stale or duplicate permit does not send or complete another worker lease',async()=>{
+    for(const status of ['stale','duplicate']){
+      const f=await fixture([status]);const r=await processEmailOutbox(f.ctx,{},true);
+      expect(r).toMatchObject({sent:0,deferred:0,retried:0,cancelled:0});
+      expect(f.resendCalls).toHaveLength(0);
+      expect(f.state.rows[0]).toMatchObject({status:'sending',attempt_count:1});
+    }
+  });
+  it('actual provider error still consumes attempt and schedules retry',async()=>{
+    const f=await fixture(['allowed']);f.state.resendResponses=[{ok:false,status:503}];
+    expect(await processEmailOutbox(f.ctx,{},true)).toMatchObject({retried:1,deferred:0});
+    expect(f.resendCalls).toHaveLength(1);expect(f.state.rows[0]).toMatchObject({status:'failed',attempt_count:1});
   });
 });

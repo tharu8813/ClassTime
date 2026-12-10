@@ -1,6 +1,6 @@
 -- Rollback-only fixtures. No provider calls.
 do $fixture$
-declare a uuid:=gen_random_uuid(); u uuid:=gen_random_uuid(); s uuid:=gen_random_uuid(); ch uuid; rid uuid; rec record;
+declare sig text; a uuid:=gen_random_uuid(); u uuid:=gen_random_uuid(); s uuid:=gen_random_uuid(); ch uuid; rid uuid; rec record;
  h text:=encode(sha256(convert_to('admin@example.invalid','UTF8')),'hex');
  h2 text:=encode(sha256(convert_to('student@example.invalid','UTF8')),'hex');
  t timestamptz:=clock_timestamp();
@@ -37,14 +37,36 @@ begin
  then raise exception 'Admin permit or duplicate mismatch'; end if;
  select delivery_id into strict rid from api.enqueue_email_delivery(u,'security_alert',gen_random_uuid(),null,null);
  select * into strict rec from api.lease_email_deliveries(10,120,5,true) x where x.id=rid;
- if api.review_email_send_permit('outbox',rid,rec.attempt_count,null,null,h2,2) is distinct from 'allowed'
- or api.review_email_send_permit('outbox',rid,rec.attempt_count,null,null,h2,2) is distinct from 'duplicate'
+ if api.review_outbox_permit(rid,rec.attempt_count,rec.lease_until,h2,2) is distinct from 'allowed'
+ or api.review_outbox_permit(rid,rec.attempt_count,rec.lease_until,h2,2) is distinct from 'duplicate'
  then raise exception 'Outbox permit mismatch'; end if;
- perform api.complete_email_delivery(rid,'sent','synthetic-id',null,null);
+ if api.review_defer_outbox(rid,rec.attempt_count,rec.lease_until,'budget_exhausted') is distinct from 'already_reserved'
+ or api.review_complete_outbox(rid,rec.attempt_count,rec.lease_until+interval '1 second','sent','synthetic-id',null,null) is distinct from false
+ or api.review_complete_outbox(rid,rec.attempt_count,rec.lease_until,'sent','synthetic-id',null,null) is distinct from true
+ then raise exception 'Reserved or stale lease lifecycle mismatch'; end if;
  select delivery_id into strict rid from api.enqueue_email_delivery(u,'security_alert',gen_random_uuid(),null,null);
  select * into strict rec from api.lease_email_deliveries(10,120,5,true) x where x.id=rid;
- if api.review_email_send_permit('outbox',rid,rec.attempt_count,null,null,h2,2) is distinct from 'budget_exhausted'
+ if api.review_outbox_permit(rid,rec.attempt_count,rec.lease_until,h2,2) is distinct from 'budget_exhausted'
  then raise exception 'Shared cap bypass'; end if;
+ if api.review_email_send_permit('outbox',rid,rec.attempt_count,null,null,h2,85) is distinct from 'denied'
+ or api.review_outbox_permit(rid,rec.attempt_count,rec.lease_until+interval '1 second',h2,85) is distinct from 'stale'
+ or api.review_defer_outbox(rid,rec.attempt_count,rec.lease_until+interval '1 second','budget_exhausted') is distinct from 'stale'
+ or api.review_complete_outbox(rid,rec.attempt_count,rec.lease_until,'sent','unreserved-id',null,null) is distinct from false
+ then raise exception 'Unbound or stale lease accepted'; end if;
+ if api.review_defer_outbox(rid,rec.attempt_count,rec.lease_until,'budget_exhausted') is distinct from 'deferred'
+ or not exists(select 1 from public.email_deliveries x where x.id=rid and x.status='failed' and x.attempt_count=rec.attempt_count-1
+   and x.lease_until is null and x.next_attempt_at>clock_timestamp())
+ or api.review_defer_outbox(rid,rec.attempt_count,rec.lease_until,'budget_exhausted') is distinct from 'stale'
+ or api.review_outbox_permit(rid,rec.attempt_count,rec.lease_until,h2,85) is distinct from 'stale'
+ then raise exception 'Pre-provider deferral failed'; end if;
+ -- A separate queued delivery is deferred when the dispatch flag is disabled.
+ select delivery_id into strict rid from api.enqueue_email_delivery(u,'security_alert',gen_random_uuid(),null,null);
+ select * into strict rec from api.lease_email_deliveries(10,120,5,true) x where x.id=rid;
+ update public.service_feature_flags set enabled=false,updated_by=a where code='email_dispatch';
+ if api.review_outbox_permit(rid,rec.attempt_count,rec.lease_until,h2,85) is distinct from 'disabled'
+ or api.review_defer_outbox(rid,rec.attempt_count,rec.lease_until,'disabled') is distinct from 'deferred'
+ or not exists(select 1 from public.email_deliveries x where x.id=rid and x.attempt_count=0 and x.status='failed' and x.lease_until is null and x.next_attempt_at>clock_timestamp())
+ then raise exception 'Disabled dispatch deferral failed'; end if;
  if (select count(*) from private.review_email_send_permits)<>2 then raise exception 'Denied permit consumed budget'; end if;
  if has_table_privilege('service_role','private.review_email_send_permits','SELECT,INSERT,UPDATE,DELETE')
  or has_function_privilege('anon','api.review_email_send_permit(text,uuid,integer,uuid,uuid,text,integer)','execute')
@@ -54,6 +76,13 @@ begin
  or not has_function_privilege('service_role','api.review_email_send_permit(text,uuid,integer,uuid,uuid,text,integer)','execute')
  or not has_function_privilege('service_role','private.review_email_send_permit(text,uuid,integer,uuid,uuid,text,integer)','execute')
  then raise exception 'Permit ACL mismatch'; end if;
+ foreach sig in array array[
+ 'private.review_outbox_permit(uuid,integer,timestamptz,text,integer)','api.review_outbox_permit(uuid,integer,timestamptz,text,integer)',
+ 'private.review_defer_outbox(uuid,integer,timestamptz,text)','api.review_defer_outbox(uuid,integer,timestamptz,text)',
+ 'private.review_complete_outbox(uuid,integer,timestamptz,text,text,text,timestamptz)','api.review_complete_outbox(uuid,integer,timestamptz,text,text,text,timestamptz)'] loop
+ if has_function_privilege('anon',sig,'execute') or has_function_privilege('authenticated',sig,'execute')
+ or not has_function_privilege('service_role',sig,'execute') then raise exception 'Outbox lifecycle ACL mismatch: %',sig; end if;
+ end loop;
 end $fixture$;
 -- Confirm actual service_role can call the wrapper without direct table access.
 -- No extra permit may be allocated for an invalid scope.
@@ -65,3 +94,5 @@ begin
 end $acl$;
 reset role;
 select 'PASS: review-only shared admin and outbox email attempt budget' as result;
+
+select 'PASS: review-only lease-bound outbox permit completion and pre-provider deferral' as result;
