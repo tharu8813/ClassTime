@@ -51,6 +51,7 @@ export const requireAuth = (options: RequireAuthOptions = {}) =>
       });
       if (!live) throw new ApiError('session_revoked');
     }
-    c.set('auth', { actorId: claims.sub, sessionId: claims.sessionId, accessToken: token, expiresAt: claims.exp });
+    c.set('auth', { actorId: claims.sub, sessionId: claims.sessionId, accessToken: token, expiresAt: claims.exp,
+      ...(claims.passwordAuthenticatedAt === undefined ? {} : { passwordAuthenticatedAt: claims.passwordAuthenticatedAt }) });
     return next();
   });
