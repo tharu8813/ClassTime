@@ -51,7 +51,11 @@ Name: "relaunch"; Description: "설치가 끝나면 {#AppName} 시작"; GroupDes
 
 [Files]
 ; Let Setup replace these files transactionally. Pre-deleting the installed bundle bypasses its rollback.
+#ifdef PrivateClassroom
+Source: "..\release\private\{#AppRole}\win-unpacked\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+#else
 Source: "..\release\{#AppRole}\win-unpacked\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+#endif
 
 #if AppRole == "student"
 Source: "..\electron\icons\lesson.ico"; DestDir: "{app}"; Flags: ignoreversion
