@@ -223,14 +223,18 @@ test('teacher publish IPC validates and forwards complete cloud lesson selection
   const cloudWorkspaceId = crypto.randomUUID();
   const first = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
   const second = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
-  assert.equal((await invoke({ cloudWorkspaceId, lessonIds: [second, first.toUpperCase()] })).ok, true);
+  assert.equal((await invoke({ cloudWorkspaceId, lessonIds: [second, first.toUpperCase()], expectedSettingsRevision: 4 })).ok, true);
   assert.deepEqual(calls[0].lessonIds, [first, second]);
+  assert.equal(calls[0].expectedSettingsRevision, 4);
+  const missing = await invoke({ cloudWorkspaceId, lessonIds: [first] });
+  assert.equal(missing.error.code, 'precondition_failed');
   for (const invalid of [
     { lessonIds: [] }, { lessonIds: null }, { lessonIds: 'local-id' },
     { lessonIds: [first, first.toUpperCase()] }, { lessonIds: Array(1) },
-    { lessonIds: [first], createSnapshot: false }, { lessonIds: [first], snapshotId: crypto.randomUUID() }
+    { lessonIds: [first], createSnapshot: false }, { lessonIds: [first], snapshotId: crypto.randomUUID() },
+    { lessonIds: [first], expectedSettingsRevision: 0 }, { lessonIds: [first], expectedSettingsRevision: '4' }
   ]) {
-    const result = await invoke({ cloudWorkspaceId, ...invalid });
+    const result = await invoke({ cloudWorkspaceId, expectedSettingsRevision: 4, ...invalid });
     assert.equal(result.ok, false);
     assert.equal(result.error.code, 'invalid_request');
   }

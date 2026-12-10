@@ -3645,6 +3645,11 @@ components:
       required: [snapshotId]
       properties:
         snapshotId: { $ref: '#/components/schemas/Uuid' }
+        expectedSettingsRevision:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+          description: Publication settings revision observed before editing the selected lesson set; checked atomically when switching the pointer.
         approvalRequired: { type: boolean }
         joinEnabled: { type: boolean }
         scheduledStartAt: { $ref: '#/components/schemas/Timestamp' }

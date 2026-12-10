@@ -216,11 +216,12 @@ test('selected publication requires matching sealed lesson IDs and revision befo
       syncWorkspace: async () => { syncs++; return { status: 'synced', draftRevision: 8 }; }
     }
   });
-  const selection = { cloudWorkspaceId: workspaceId, lessonIds: [second, first.toUpperCase()] };
+  const selection = { cloudWorkspaceId: workspaceId, lessonIds: [second, first.toUpperCase()], expectedSettingsRevision: 4 };
   const success = await service.publish(selection);
   assert.deepEqual(calls[0].opts.body, { lessonIds: [first, second] });
   assert.equal(calls[0].opts.ifMatch, '8');
   assert.equal(calls[1].opts.body.snapshotId, snapshotId);
+  assert.equal(calls[1].opts.body.expectedSettingsRevision, 4);
   assert.deepEqual(success.snapshot.lessonIds, [first, second]);
   assert.equal(syncs, 1);
 
@@ -248,10 +249,14 @@ test('selected publication requires matching sealed lesson IDs and revision befo
     { lessonIds: [] }, { lessonIds: null }, { lessonIds: 'local-id' },
     { lessonIds: ['local-id'] }, { lessonIds: [first, first.toUpperCase()] },
     { lessonIds: Array(1) }, { lessonIds: Array.from({ length: 501 }, () => crypto.randomUUID()) },
-    { createSnapshot: false }, { createSnapshot: null }, { snapshotId }
+    { createSnapshot: false }, { createSnapshot: null }, { snapshotId },
+    { expectedSettingsRevision: null }, { expectedSettingsRevision: 0 }, { expectedSettingsRevision: 1.5 }, { expectedSettingsRevision: '4' }
   ]) {
     await assert.rejects(service.publish({ ...selection, ...invalid }), { code: 'invalid_request' });
   }
+  assert.equal(calls.length, 0);
+  assert.equal(syncs, before);
+  await assert.rejects(service.publish({ ...selection, expectedSettingsRevision: undefined }), { code: 'precondition_failed' });
   assert.equal(calls.length, 0);
   assert.equal(syncs, before);
 

@@ -9,6 +9,7 @@ declare
   ws_id uuid;
   ws_id_2 uuid;
   ws_rev bigint;
+  pub_revision bigint;
   lesson_id uuid;
   prob_id uuid;
   snap_id uuid := gen_random_uuid();
@@ -128,6 +129,28 @@ begin
     );
     if r.status <> 'published' or r.is_live is not true or r.can_join is not true then
       raise exception 'Expected live publication';
+    end if;
+
+    -- A second editor with the prior settings revision cannot replace the live pointer.
+    -- Republish the same sealed snapshot with an exact revision; a stale request must roll back.
+    pub_revision := r.settings_revision;
+    select * into r from api.set_publication_state(
+      u_teacher_a, ws_id, 'publish', snap_id, false, true, null, null, pub_revision
+    );
+    if r.settings_revision <> pub_revision + 1 or r.snapshot_id is distinct from snap_id then
+      raise exception 'Expected guarded publish to advance settings revision';
+    end if;
+    begin
+      perform * from api.set_publication_state(
+        u_teacher_a, ws_id, 'publish', snap_id, false, false, null, null, pub_revision
+      );
+      raise exception 'Stale publication settings revision accepted';
+    exception when raise_exception then
+      if sqlerrm <> 'Current workspace revision required' then raise; end if;
+    end;
+    select * into r from api.get_publication_detail(u_teacher_a, ws_id);
+    if r.settings_revision <> pub_revision + 1 or r.snapshot_id is distinct from snap_id or r.join_enabled is not true then
+      raise exception 'Stale publication changed live settings';
     end if;
 
     -- 5. Cross-teacher isolation: Teacher B cannot publish or issue join code

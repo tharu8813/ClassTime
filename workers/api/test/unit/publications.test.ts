@@ -421,6 +421,37 @@ describe('publications API (/v1/workspaces/:wsId/*)', () => {
     expect(emptyRes.status).toBe(400);
   });
 
+  it('guards publish pointer changes with the supplied settings revision', async () => {
+    let revision = 4;
+    let pointer = SNAP_ID;
+    const next = crypto.randomUUID();
+    const db = fakeDb({ roles: ['teacher'] }, {
+      'POST /rest/v1/rpc/set_publication_state': (call) => {
+        const body = call.body as Record<string, unknown>;
+        if (body['p_expected_revision'] !== revision) return pgError(400, 'P0001', 'Current workspace revision required');
+        pointer = String(body['p_snapshot_id']);
+        revision += 1;
+        return Response.json([pubDetailRow({ snapshot_id: pointer, settings_revision: revision })]);
+      },
+    });
+    const { request, signer } = await makeTestApp({ fetch: db.fetch });
+    const token = await signer.sign(validClaims());
+    const url = `/v1/workspaces/${WS_ID}/publication:publish`;
+    const publish = (snapshotId: string, expectedSettingsRevision: unknown) => request(
+      url, jsonReq('POST', { snapshotId, expectedSettingsRevision }, { ...bearer(token), 'Idempotency-Key': crypto.randomUUID() }), pubEnv(),
+    );
+    const result = await publish(next, 4);
+    expect(result.status).toBe(200);
+    expect(result.headers.get('ETag')).toBe('"5"');
+    expect((await publish(SNAP_ID, 4)).status).toBe(409);
+    expect(pointer).toBe(next);
+    expect(revision).toBe(5);
+    for (const value of [0, null, '5', 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      expect((await publish(SNAP_ID, value)).status).toBe(400);
+    }
+    expect(db.callsTo('POST', '/rest/v1/rpc/set_publication_state')).toHaveLength(2);
+  });
+
   it('supports snapshot list, publication detail/patch/publish/unpublish, and enforces plan/limit errors', async () => {
     const db = fakeDb(
       { roles: ['teacher'] },
