@@ -63,3 +63,8 @@ supabase/review/multi_teacher_foundation.sql과 multi_teacher_foundation_regress
 ### B2 감사 코드 호환 수정
 
 CI 48568386362에서 기존 `private.guard_audit_metadata()`가 decision 키를 차단했다. 감사 허용 목록은 수정하지 않는다. 검증된 enum을 action 코드(`teacher.application.approved/rejected`, `teacher.status.active.suspended` 등)로 표현하고 details는 빈 JSON object로 유지한다. 승인 재시도 중복 감사 및 거절/정지/복귀/철회 감사, 금지된 메타데이터 실패 시 주변 상태 변경 rollback을 검사한다. 실제 발급 구현에서는 이메일 변경 후 이전 주소로 복원해도 과거 proof가 부활하지 않도록 변경 이벤트/세션 재인증으로 무효화해야 한다(현재 fixture 비교는 현재 이메일 hash 일치만 검토). CI 재검증 필요. DEVFLOW_STOP.
+
+
+### B2 승인 직후 상태 검증 수정
+
+CI 48571203860은 기존 감사 allowlist 오류를 지나 첫 승인 후 `Teacher approval failed`에서 중단됐다. 쓰기 함수와 STABLE 권한 조건이 동일 IF SQL expression에 존재하여 호출 쿼리 시작 snapshot을 읽을 가능성이 있다([PostgreSQL 17 function volatility](https://www.postgresql.org/docs/17/xfunc-volatility.html)). 쓰기 결과를 먼저 변수에 대입한 뒤 별도 SQL command에서 반환값, 실제 신청/승인 상태, 역할 및 초대 기록을 검사하도록 모든 관련 테스트를 분리한다. 권한 함수의 volatility, 쓰기 로직, 감사 allowlist는 그대로 유지한다. 실패 시 상태 enum 및 role 존재 여부만 출력한다. 원인 확정은 다음 CI에서 판단한다. DEVFLOW_STOP.
