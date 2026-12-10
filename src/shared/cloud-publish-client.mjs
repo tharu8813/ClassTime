@@ -209,6 +209,7 @@ export function createCloudPublishClient({
   return {
     getStatus: cloudWorkspaceId => call('cloud:publish-status', { cloudWorkspaceId }),
     getLessonSelection: cloudWorkspaceId => call('cloud:publish-lesson-selection', { cloudWorkspaceId }),
+    publishLocalSelection: payload => call('cloud:publish-local-selection', payload),
     validate: cloudWorkspaceId => call('cloud:publish-validate', cloudWorkspaceId ? { cloudWorkspaceId } : {}),
     publish: payload => call('cloud:publish-publish', payload),
     unpublish: cloudWorkspaceId => call('cloud:publish-unpublish', { cloudWorkspaceId }),

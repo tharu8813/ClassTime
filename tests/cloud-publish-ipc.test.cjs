@@ -257,3 +257,24 @@ test('published selection IPC is read-only, validates workspace scope and forwar
   }
   assert.equal(calls.length, 1);
 });
+
+test('local selection write IPC forwards only explicit local IDs and observed revisions', async () => {
+  const handlers = new Map(), calls = [];
+  registerCloudPublishHandlers({ handle: (name, handler) => handlers.set(name, handler) }, {
+    service: { publishLocalSelection: async payload => { calls.push(payload); return { publication: {} }; } }
+  });
+  const invoke = payload => handlers.get('cloud:publish-local-selection')({}, payload);
+  const payload = { cloudWorkspaceId: crypto.randomUUID(), localLessonIds: ['lesson_1'],
+    expectedDraftRevision: 7, expectedLocalRevision: 1, expectedSettingsRevision: 4 };
+  assert.equal((await invoke(payload)).ok, true);
+  assert.deepEqual(calls, [payload]);
+  for (const change of [{ localLessonIds: [] }, { localLessonIds: ['lesson_1','LESSON_1'] },
+    { localLessonIds: Array(1) }, { localLessonIds: [null] }, { lessonIds: [crypto.randomUUID()] },
+    { snapshotId: crypto.randomUUID() }, { approvalRequired: false }]) {
+    assert.equal((await invoke({ ...payload, ...change })).error.code, 'invalid_request');
+  }
+  for (const change of [{ expectedDraftRevision: undefined }, { expectedLocalRevision: 0 }, { expectedSettingsRevision: '4' }]) {
+    assert.equal((await invoke({ ...payload, ...change })).error.code, 'precondition_failed');
+  }
+  assert.equal(calls.length, 1);
+});
