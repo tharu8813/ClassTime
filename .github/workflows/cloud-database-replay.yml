@@ -115,6 +115,20 @@ jobs:
             printf 'ROLLBACK;\n'
           } | docker exec -i "${db[0]}" psql -U postgres -d postgres -v ON_ERROR_STOP=1
           docker exec -i "${db[0]}" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "do \$\$ begin if to_regclass('private.teacher_applications') is not null or to_regclass('private.approved_teachers') is not null or to_regclass('private.classroom_teacher_invitations') is not null or exists(select 1 from auth.users) or exists(select 1 from public.workspaces) or exists(select 1 from private.classroom_owner) then raise exception 'Candidate fixtures persisted'; end if; end \$\$;"
+      - name: Review teacher approval lifecycle and admin proof (rollback only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t db < <(docker ps --filter name=supabase_db_ --format '{{.Names}}')
+          test "${#db[@]}" -eq 1
+          {
+            printf 'BEGIN;\n'
+            cat supabase/review/multi_teacher_foundation.sql
+            cat supabase/review/multi_teacher_approval_lifecycle.sql
+            cat supabase/review/multi_teacher_approval_lifecycle_regression.sql
+            printf 'ROLLBACK;\n'
+          } | docker exec -i "${db[0]}" psql -U postgres -d postgres -v ON_ERROR_STOP=1
+          docker exec -i "${db[0]}" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "do \$\$ begin if to_regclass('private.review_admin_email_proofs') is not null or to_regclass('private.teacher_applications') is not null or to_regprocedure('private.review_decide_teacher(uuid,uuid,uuid,text)') is not null or exists(select 1 from auth.users) or exists(select 1 from public.workspaces) or exists(select 1 from private.classroom_owner) then raise exception 'Lifecycle fixture persisted'; end if; end \$\$;"
       - name: Rehearse actual ClassTime schema and synthetic data backup
         shell: bash
         run: bash scripts/classtime-db-recovery-rehearsal.sh

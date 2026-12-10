@@ -53,3 +53,18 @@ DEVFLOW_STOP: 원격 DB/Worker/R2/Pages/DNS/Secret/실제 사용자 이메일·�
 ## Phase B1 검토용 DB 기반
 
 supabase/review/multi_teacher_foundation.sql과 multi_teacher_foundation_regression.sql: teacher_applications, approved_teachers, classroom_teacher_invitations 상태 모델/외래 키/제약/인덱스/서버 전용 조회 ACL 및 has_reviewed_teacher_approval 후보 조건. 55개 기존 마이그레이션 적용 후 하나의 rollback 트랜잭션에서 fixture로 검증하고 복구 테스트 전에 원상태 확인. 기존 user_roles, singleton, workspace_shares 및 기관 라이선스 guard 변경 없음. 신규 migration 또는 운영 RPC 아님. 이 단계의 제약은 행 단위 상태 일관성만 보호하며 관리자 확인/이메일 인증/상태 전이/감사/멱등성/동시성/초대 수락 권한은 후속 RPC에서 강제해야 한다. 실제 role 부여/초대 활성화 없음. 계정 삭제 시 FK restrict 영향 및 보존/삭제 정책은 승격 전에 검토. CI 미검증, DEVFLOW_STOP.
+
+
+## Phase B2 검토용 승인 상태 전이
+
+`multi_teacher_approval_lifecycle.sql` 및 회귀 SQL: 이메일 확인·live session, singleton 관리자 역할 + 세션/현재 이메일/만료에 바인딩된 추가 인증 증명, 중복 신청·승인 재시도, 승인/거절, 정지/복귀/철회 및 감사 로그를 하나의 트랜잭션으로 검토한다. 상태 변경 시 pending/accepted 초대를 취소/철회하며 revoked에서 자동 재활성화하지 않는다. 철회는 기존 teacher 역할 삭제 트리거를 활용해 기존 의존 권한을 철회하고 student 역할을 유지한다. 철회 후 재가입은 명시적 정책 검토 대상. 합성 proof의 유효 기간은 코드 자체 만료와 별개인 최대 30분(검토값). 증명은 fixture에서만 삽입하며 실제 이메일 OTP 발급/검증/시도 제한/재인증 또는 JWT 검증 기능이 아니다. 모든 새 변경 함수와 proof table은 DB 소유자 전용, service_role 포함 외부 호출/쓰기 금지. 운영 서비스에 노출할 RPC가 아니며 실제 발급·JWT 검증·권한 최소화·경합/감사/세션/권한 전환을 후속 구현 및 검증해야 한다. B1/B2는 각각 rollback, 기존 55 migration backup test 유지. CI 미검증. DEVFLOW_STOP.
+
+
+### B2 감사 코드 호환 수정
+
+CI 48568386362에서 기존 `private.guard_audit_metadata()`가 decision 키를 차단했다. 감사 허용 목록은 수정하지 않는다. 검증된 enum을 action 코드(`teacher.application.approved/rejected`, `teacher.status.active.suspended` 등)로 표현하고 details는 빈 JSON object로 유지한다. 승인 재시도 중복 감사 및 거절/정지/복귀/철회 감사, 금지된 메타데이터 실패 시 주변 상태 변경 rollback을 검사한다. 실제 발급 구현에서는 이메일 변경 후 이전 주소로 복원해도 과거 proof가 부활하지 않도록 변경 이벤트/세션 재인증으로 무효화해야 한다(현재 fixture 비교는 현재 이메일 hash 일치만 검토). CI 재검증 필요. DEVFLOW_STOP.
+
+
+### B2 승인 직후 상태 검증 수정
+
+CI 48571203860은 기존 감사 allowlist 오류를 지나 첫 승인 후 `Teacher approval failed`에서 중단됐다. 쓰기 함수와 STABLE 권한 조건이 동일 IF SQL expression에 존재하여 호출 쿼리 시작 snapshot을 읽을 가능성이 있다([PostgreSQL 17 function volatility](https://www.postgresql.org/docs/17/xfunc-volatility.html)). 쓰기 결과를 먼저 변수에 대입한 뒤 별도 SQL command에서 반환값, 실제 신청/승인 상태, 역할 및 초대 기록을 검사하도록 모든 관련 테스트를 분리한다. 권한 함수의 volatility, 쓰기 로직, 감사 allowlist는 그대로 유지한다. 실패 시 상태 enum 및 role 존재 여부만 출력한다. 원인 확정은 다음 CI에서 판단한다. DEVFLOW_STOP.
