@@ -11,7 +11,7 @@
 | DB 기준 | API 영역(API_CONTRACT 절) | 주요 검증 |
 |---|---|---|
 | profiles, user_roles, verify_live_session, api.list_my_sessions | 2.2 사용자·인증 (Phase 3 구현·미배포) | JWT, 자기 자신, 세션 생존 |
-| billing_entitlements, claim_pro_trial, 카탈로그 표 | 2.3 구독 (권한·카탈로그·체험은 Phase 3 구현·미배포) | 교사, 유효 구독, quota |
+| billing_entitlements, claim_pro_trial, 카탈로그 표 | 2.3 구독 (권한·카탈로그 유지, 비공개 운영에서 Worker 체험 신청 거부) | 기존 DB 함수 보존, 유효 구독, quota |
 | organizations, organization_members, licenses | 2.4 교육기관 | 기관별 관리자, 교사 좌석, 보관 상태 |
 | workspaces, lessons, problems | 2.5 워크스페이스 | 편집 권한, draft_revision 충돌 |
 | publication_snapshots, publications, join_codes | 2.5 게시 | 스냅샷 seal, 버전 일치, 발급자 |

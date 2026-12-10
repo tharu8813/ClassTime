@@ -15,7 +15,7 @@
 | POST `/v1/me/sessions:revoke-all` | 3 | JWT + 세션 생존 | 사용자 | U: Auth `POST /auth/v1/logout?scope=global`(사용자 토큰) → 204 | `db/sessions.ts` |
 | POST `/v1/me/roles:request-teacher` | 3 | JWT | 사용자 | 없음. 정책 미정 → 항상 403 `teacher_role_request_disabled`(`services/teacher-role.ts`) | `routes/me.ts` |
 | GET `/v1/catalog/plans`·`features`·`addons` | 3 | 없음 | IP | P: 카탈로그 표(anon RLS). Cache API 300 s, `Cache-Control: public, max-age=300` | `routes/catalog.ts`, `services/catalog.ts` |
-| POST `/v1/billing/trial:claim` | 3 | JWT + 세션 생존 | 사용자 | R: `public.claim_pro_trial(p_user_id = 검증된 sub)` + S `subscriptions`(본인 개인 계정 범위). `Idempotency-Key`(UUID) 필수, 재요청은 `Idempotent-Replayed: true` | `routes/billing-trial.ts`, `db/billing.ts`, `services/idempotency.ts` |
+| POST `/v1/billing/trial:claim` | 3 | JWT + 세션 생존 | 사용자 | 비공개 정책: `Idempotency-Key`(UUID) 검증 후 403 `trial_disabled_during_free_launch`, 신청 RPC/캐시 재생 없음. 상용 구현은 테스트 전용으로 보존 | `routes/billing-trial.ts`, `db/billing.ts`, `services/idempotency.ts` |
 | GET/POST `/v1/workspaces`, GET `/v1/workspaces/trash` | 4A | JWT + 세션 생존 | 사용자 | R: `api.list_workspaces`, `api.create_workspace`, `api.list_workspace_trash` | `routes/workspaces.ts`, `db/workspaces.ts` |
 | GET/PATCH/DELETE `/v1/workspaces/{wsId}`, `:clone`, `:restore` | 4A | JWT + 세션 생존 | 사용자 | R: `api.get_workspace`, `api.update_workspace`, `api.trash_workspace`, `api.clone_workspace`, `api.restore_workspace` | `routes/workspaces.ts`, `db/workspaces.ts` |
 | GET/PATCH `/v1/workspaces/{wsId}/draft`, GET/POST `/versions` | 4A | JWT + 세션 생존 | 사용자 | R: `api.get_workspace_draft`, `api.apply_draft_changes`(1 MiB), `api.list_workspace_versions`, `api.create_workspace_version` | `routes/workspaces.ts`, `db/workspaces.ts` |

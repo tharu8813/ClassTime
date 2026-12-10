@@ -6,6 +6,7 @@ import { resetMaintenanceCache } from '../../src/services/maintenance.ts';
 import { cacheKey } from '../../src/services/cache.ts';
 import { fakeDb, TRIAL_SUBSCRIPTION_ID } from '../helpers/fake-db.ts';
 import { bearer, makeTestApp } from '../helpers/app.ts';
+import { makeLegacyBillingApp } from '../helpers/legacy-billing-app.ts';
 import { TEST_USER_ID, validClaims } from '../helpers/tokens.ts';
 
 async function clearCatalogCache() {
@@ -61,8 +62,8 @@ describe('GET /v1/catalog/*', () => {
   });
 });
 
-async function claim(db = fakeDb(), headers: Record<string, string> = {}, body?: string) {
-  const { request, signer } = await makeTestApp({ fetch: db.fetch });
+async function claim(db = fakeDb(), headers: Record<string, string> = {}, body?: string, legacy = true) {
+  const { request, signer } = await makeTestApp({ fetch: db.fetch }, undefined, legacy ? makeLegacyBillingApp : undefined);
   const res = await request('/v1/billing/trial:claim', {
     method: 'POST',
     headers: {
@@ -76,7 +77,7 @@ async function claim(db = fakeDb(), headers: Record<string, string> = {}, body?:
   return { res, db };
 }
 
-describe('POST /v1/billing/trial:claim', () => {
+describe('archived commercial POST /v1/billing/trial:claim (isolated router)', () => {
   it('claims the trial for the verified user only and returns the subscription', async () => {
     const { res, db } = await claim(fakeDb({ roles: ['student', 'teacher'] }), {}, '{}');
     expect(res.status).toBe(200);
@@ -137,6 +138,36 @@ describe('POST /v1/billing/trial:claim', () => {
     expect(second.res.status).toBe(200);
     expect(second.res.headers.get('Idempotent-Replayed')).toBe('true');
     expect(await second.res.json()).toEqual(await first.res.json());
+    expect(db.callsTo('POST', '/rest/v1/rpc/claim_pro_trial')).toHaveLength(1);
+  });
+});
+
+describe('private classroom POST /v1/billing/trial:claim (production app)', () => {
+  it('denies claims for teacher and student regardless of the quota flag or its absence', async () => {
+    for (const roles of [['teacher'], ['student'], ['teacher', 'admin']]) {
+      for (const flagRows of [[{ enabled: true }], [{ enabled: false }], []]) {
+        const db = fakeDb({ roles }, {
+          'GET /rest/v1/service_feature_flags': () => Response.json(flagRows),
+        });
+        const { res } = await claim(db, {}, '{}', false);
+        expect(res.status).toBe(403);
+        expect(ErrorResponse.parse(await res.json()).error.code).toBe('trial_disabled_during_free_launch');
+        expect(db.callsTo('POST', '/rest/v1/rpc/claim_pro_trial')).toHaveLength(0);
+        expect(db.callsTo('GET', '/rest/v1/billing_accounts')).toHaveLength(0);
+        expect(db.callsTo('GET', '/rest/v1/subscriptions')).toHaveLength(0);
+        expect(db.callsTo('GET', '/rest/v1/service_feature_flags')).toHaveLength(0);
+      }
+    }
+  });
+
+  it('does not replay a successful legacy idempotency result', async () => {
+    const db = fakeDb({ roles: ['teacher'] });
+    const headers = { 'Idempotency-Key': crypto.randomUUID() };
+    const legacy = await claim(db, headers);
+    expect(legacy.res.status).toBe(200);
+    const denied = await claim(db, headers, undefined, false);
+    expect(denied.res.status).toBe(403);
+    expect(denied.res.headers.get('Idempotent-Replayed')).toBeNull();
     expect(db.callsTo('POST', '/rest/v1/rpc/claim_pro_trial')).toHaveLength(1);
   });
 });

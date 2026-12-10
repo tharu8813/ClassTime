@@ -492,12 +492,11 @@ paths:
     post:
       tags: [billing]
       operationId: claimProTrial
-      summary: Start the one-time Pro trial (teacher only)
+      summary: Pro trial claim (deferred in private classroom)
       description: |
-        Grade R public.claim_pro_trial with the verified user id. Optional body must be {}. 403
-        trial_disabled_during_free_launch when free_launch_mode is active, 403 role_required for
-        non-teachers, 409 state_conflict (details[].issue trial_already_claimed | subscription_exists |
-        payment_unresolved). Idempotency-Key replays the first result for 24 h (best effort, Cache API).
+        Private classroom policy: valid authenticated requests return 403 trial_disabled_during_free_launch
+        regardless of free_launch_mode, with no claim RPC or idempotent success replay. Optional body must be {}.
+        Historical commercial response schemas are retained for compatibility; the legacy handler is not mounted.
       x-status: implemented
       x-phase: 3
       x-db: "R public.claim_pro_trial; S public.billing_accounts, public.subscriptions"

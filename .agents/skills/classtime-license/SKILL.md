@@ -22,6 +22,7 @@ metadata:
 
 - **2026-12-10 전략 변경 (비공개 교육 운영 · 결제 장기 보류):** [비공개 운영 정책](../../../docs/backend/PRIVATE_CLASSROOM_POLICY.md)에 따라 단일 교사·승인된 학생 대상 무료 교육 운영을 목표로 한다. 구독·결제 및 공개 운영은 장기 보류한다.
   - 기존 Supabase 요금제·구독·결제 테이블과 `plans`/`plan_features` 시드는 **삭제하거나 덮어쓰지 않고 유지**한다([docs/backend/BILLING_DEFERMENT.md](../../../docs/backend/BILLING_DEFERMENT.md)).
+  - 비공개 운영 Worker는 체험 신청을 무료 한도 플래그와 무관하게 403으로 거부한다. 상용 체험 라우터는 테스트에서만 사용하며 신청 RPC·구독 이력은 보존한다. 원격 배포는 별도 승인 사항이다.
   - 기존 `free_launch_mode` 서버 정책 계층은 비공개 접근 제어와 별개로 핵심 교육 기능과 무료 공개 한도를 일관되게 관리하며, 앱·웹에서는 구독/결제/체험 UI를 숨긴다([docs/backend/FREE_LAUNCH_POLICY.md](../../../docs/backend/FREE_LAUNCH_POLICY.md)).
 - **설계 확정(STEP 10):** 권한 요약은 `public.billing_entitlements`에서만 계산하고 로컬 기능은 잠그지 않는다. 결제는 대행사 미정 상태의 어댑터 구조: [docs/backend/EMAIL_ARCHITECTURE.md](../../../docs/backend/EMAIL_ARCHITECTURE.md) 6장, 로드맵 추후 Phase 8.
 - **[구현]** 없음. 앱은 MIT 라이선스로 무료 배포되고 모든 기능이 잠금 없이 동작한다(`LICENSE`, `package.json`).

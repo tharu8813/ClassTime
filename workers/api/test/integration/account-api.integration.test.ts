@@ -13,6 +13,8 @@ import {
 } from '../../../../packages/api-contract/src/index.ts';
 import { createApp } from '../../src/app.ts';
 import { ApiError } from '../../src/errors.ts';
+import type { AppDeps } from '../../src/deps.ts';
+import { makeLegacyBillingApp } from '../helpers/legacy-billing-app.ts';
 
 /**
  * Worker ↔ real Postgres/PostgREST/Auth integration (docs/backend/TEST_STRATEGY.md 1, Phase 3).
@@ -54,7 +56,7 @@ function claimsOf(token: string): { sub: string; session_id: string; exp: number
 // like a cached JWKS verification. Revocation must therefore come from the Worker's live-session check.
 const signatureVerified = new Set<string>();
 
-const app = createApp({
+const deps: Partial<AppDeps> = {
   rateLimit: async () => true,
   async verifyAccessToken(token) {
     if (!signatureVerified.has(token)) {
@@ -66,9 +68,12 @@ const app = createApp({
     const claims = claimsOf(token);
     return { sub: claims.sub, sessionId: claims.session_id, exp: claims.exp };
   },
-});
+};
+const app = createApp(deps);
+const legacyBillingApp = makeLegacyBillingApp(deps);
 
 const request = (path: string, init: RequestInit = {}) => app.request(path, init, bindings);
+const legacyRequest = (path: string, init: RequestInit = {}) => legacyBillingApp.request(path, init, bindings);
 
 interface TestUser {
   id: string;
@@ -170,16 +175,24 @@ describe.skipIf(!enabled)('Worker ↔ disposable Supabase (Phase 3)', () => {
     // Exercise the legacy policy only on the disposable DB, then restore the launch default.
     await setFreeLaunch(operator.id, false);
     try {
-      const student = await request('/v1/billing/trial:claim', { method: 'POST', headers: auth(alice, { 'Idempotency-Key': crypto.randomUUID() }) });
+      const deniedStudent = await request('/v1/billing/trial:claim', { method: 'POST', headers: auth(alice, { 'Idempotency-Key': crypto.randomUUID() }) });
+      expect(deniedStudent.status).toBe(403);
+      expect(ErrorResponse.parse(await deniedStudent.json()).error.code).toBe('trial_disabled_during_free_launch');
+      const student = await legacyRequest('/v1/billing/trial:claim', { method: 'POST', headers: auth(alice, { 'Idempotency-Key': crypto.randomUUID() }) });
       expect(student.status).toBe(403);
       expect(ErrorResponse.parse(await student.json()).error.code).toBe('role_required');
 
       await grantRole(alice.id);
-      const claimed = await request('/v1/billing/trial:claim', { method: 'POST', headers: auth(alice, { 'Idempotency-Key': crypto.randomUUID() }) });
+      const deniedTeacher = await request('/v1/billing/trial:claim', { method: 'POST', headers: auth(alice, { 'Idempotency-Key': crypto.randomUUID() }) });
+      expect(deniedTeacher.status).toBe(403);
+      expect(ErrorResponse.parse(await deniedTeacher.json()).error.code).toBe('trial_disabled_during_free_launch');
+      const unchanged = dataEnvelope(Entitlements).parse(await (await request('/v1/me/entitlements', { headers: auth(alice) })).json()).data;
+      expect(unchanged.planCode).toBe('free');
+      const claimed = await legacyRequest('/v1/billing/trial:claim', { method: 'POST', headers: auth(alice, { 'Idempotency-Key': crypto.randomUUID() }) });
       expect(claimed.status).toBe(200);
       expect(dataEnvelope(Subscription).parse(await claimed.json()).data).toMatchObject({ planCode: 'pro', source: 'trial', status: 'active' });
 
-      const again = await request('/v1/billing/trial:claim', { method: 'POST', headers: auth(alice, { 'Idempotency-Key': crypto.randomUUID() }) });
+      const again = await legacyRequest('/v1/billing/trial:claim', { method: 'POST', headers: auth(alice, { 'Idempotency-Key': crypto.randomUUID() }) });
       expect(again.status).toBe(409);
       expect(ErrorResponse.parse(await again.json()).error.details).toEqual([{ issue: 'trial_already_claimed' }]);
 
