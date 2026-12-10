@@ -63,4 +63,6 @@ export interface OutboxProcessResult {
   failed: number;
   cancelled: number;
   sentToday: number;
+  /** Review-only: deferred before a provider attempt. */
+  deferred?: number;
 }
