@@ -247,7 +247,7 @@ test('학생 앱은 수업 파일 열기 화면으로 시작하고, 처음 연 �
   assert.equal(await retry, null);
 
   await bootStudentWorkspace(null, host);
-  assert.deepEqual(listeners, ['beforeunload', 'keydown'], '학습 공간을 다시 그려도 전역 리스너는 한 번만 등록');
+  assert.deepEqual(listeners, ['online', 'beforeunload', 'keydown'], '학습 공간을 다시 그려도 전역 리스너는 한 번만 등록');
 });
 
 test('학생: 일반 문제의 문제 도구에 제한과 실행·정답 확인이 있다', async t => {
