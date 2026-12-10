@@ -140,6 +140,7 @@ describe('cloud learning service: autosave, conflict backup, offline queue, subm
     // Autosave within 60s cooldown is skipped
     const skippedCooldown = await service.saveDraft({ enrollmentId, problemId: prob1, reason: 'autosave' });
     assert.equal(skippedCooldown.skipped, true);
+    assert.equal(skippedCooldown.retryAfterMs, 60_000);
     assert.equal(fake.state.uploadCount, 3);
 
     // Modify only f1; f2 stays unchanged -> only 1 file + 1 manifest uploaded
@@ -161,6 +162,17 @@ describe('cloud learning service: autosave, conflict backup, offline queue, subm
     const third = await service.saveDraft({ enrollmentId, problemId: prob1, reason: 'flush' });
     assert.equal(third.skipped, true);
     assert.equal(fake.state.uploadCount, 5);
+
+    // Independent IPC flush requests for one problem must read the latest acknowledged revision.
+    const changed = await openDocument(cachePath);
+    changed.mutate(changed.profile.id, changed.workspaceId, s => { s.codes.f1 = 'third revision'; });
+    await changed.flush(); await changed.close();
+    const concurrent = await Promise.all(Array.from({ length: 3 }, () =>
+      service.saveDraft({ enrollmentId, problemId: prob1, reason: 'flush' })));
+    assert.equal(concurrent.filter(r => r.saved).length, 1);
+    assert.equal(concurrent.filter(r => r.skipped).length, 2);
+    assert.ok(concurrent.every(r => r.draftRevision === 3 && !r.conflict));
+    assert.equal(fake.state.uploadCount, 7);
   });
 
   it('detects 409 revision_conflict without auto-overwriting and backs up .classtime snapshot on use-cloud', async () => {
@@ -267,6 +279,10 @@ describe('cloud learning service: autosave, conflict backup, offline queue, subm
     assert.equal(saveConflict.saved, false);
     assert.equal(saveConflict.conflict.serverRevision, 2);
     assert.ok(events.some(e => e.type === 'sync_conflict'));
+    const beforeBlocked = fake.state.uploadCount;
+    const blocked = await service.saveDraft({ enrollmentId, problemId: prob1, reason: 'manual' });
+    assert.equal(blocked.conflict.serverRevision, 2);
+    assert.equal(fake.state.uploadCount, beforeBlocked);
 
     // Verify local code was NOT overwritten
     const docCheck = await openDocument(cachePath);
