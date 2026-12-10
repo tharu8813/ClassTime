@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'supabase/**'
+      - 'scripts/classtime-db-recovery-rehearsal.sh'
       - '.github/workflows/cloud-database-replay.yml'
   workflow_dispatch:
 permissions:
@@ -101,6 +102,9 @@ jobs:
           docker exec -i "${db[0]}" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "do \$\$ begin if not exists(select 1 from supabase_migrations.schema_migrations where version='$version') then raise exception 'Generated migration absent from local ledger'; end if; end \$\$;"
           docker exec -i "${db[0]}" psql -U postgres -d postgres -v ON_ERROR_STOP=1 < supabase/review/private_classroom_promoted_regression.sql
           docker exec -i "${db[0]}" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "do \$\$ begin if exists(select 1 from private.classroom_owner) or exists(select 1 from auth.users) or exists(select 1 from public.workspaces) then raise exception 'Promoted regression fixtures persisted'; end if; end \$\$;"
+      - name: Rehearse actual ClassTime schema and synthetic data backup
+        shell: bash
+        run: bash scripts/classtime-db-recovery-rehearsal.sh
       - name: Retain verified pending SQL for review (not for deployment)
         uses: actions/upload-artifact@v4
         with:
