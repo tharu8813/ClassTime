@@ -93,3 +93,6 @@ User-reported custom domains, SMTP, eight Auth templates and Resend webhook conf
 
 - `workers/api/wrangler.jsonc`에는 `api-dev.class-time.app` custom domain route 및 `workers_dev: true`를 함께 둔다. 기존 dev 연결을 보존하기 위한 선언이며 실제 배포·DNS 변경은 승인 필요.
 - Pages 정적 배포 출력에는 `web/account/_headers`를 포함하고 `npm run check --prefix web/account`와 `npm test --prefix web/account`로 미리보기 보안 헤더 및 HTML CSP 일치를 확인한다. 실제 응답은 승인된 배포 후 확인한다. 최신 상태와 순서는 [DEV_EXTERNAL_INTEGRATION_RUNBOOK.md](../../../docs/backend/DEV_EXTERNAL_INTEGRATION_RUNBOOK.md)를 우선한다.
+
+### 비공개 교육용 설치본 후보 (#145)
+- #95의 단일 교사 비공개 교육 정책 우선. 일반 패키징은 빈 `DEFAULT_ENDPOINTS`의 오프라인 프로필을 유지한다. 승인된 비공개 후보에만 저장소 밖 JSON을 명시하는 `--private-config <absolute path>`를 사용한다. 정확히 네 공개 설정만 허용하며 secret/service_role/운영자 ID를 넣지 않는다. ASAR에 고정된 프로필을 검증하고 런타임 환경변수 무시, 비공개 후보는 별도 출력과 이름, 공개 업데이트 비활성화. 기존 AppId 및 데이터 경로 유지하므로 테스트 환경에서 업그레이드 검증. 자세한 명령과 승인/검증 조건은 [WINDOWS_BUILD.md](../../../WINDOWS_BUILD.md) 9절. 실제 빌드/서명/배포는 별도 검증·승인 전 완료 처리 금지.
