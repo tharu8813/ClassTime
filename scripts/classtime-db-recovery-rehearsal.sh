@@ -115,3 +115,23 @@ fi
 probe_rls "$target"
 sql "$target" < supabase/review/backup_recovery_verify.sql
 echo 'PASS: ClassTime 55-migration logical backup/restore, data fingerprints, ACL, RLS and owner/student RPC regression.'
+# Only AFTER backup/restore fingerprint equality has been proven. Independent
+# connections require committed schema/fixtures; the restored DB is disposable
+# and the enclosing EXIT trap drops it. Never commit review DDL on postgres.
+[[ "$target" == classtime_recovery_fixture ]]
+[[ "$(docker exec -i "$container_id" psql -X -U postgres -d "$target" -Atc 'select current_database()')" == "$target" ]]
+{
+  printf 'BEGIN;\n'
+  for name in multi_teacher_foundation multi_teacher_approval_lifecycle admin_email_challenge_lifecycle shared_email_budget shared_email_outbox_lifecycle shared_email_outbox_recovery shared_email_outbox_webhook admin_email_bounce concurrent_email_fixture; do
+    cat "supabase/review/$name.sql"
+  done
+  printf 'COMMIT;\n'
+} | docker exec -i "$container_id" psql -X -U postgres -d "$target" -v ON_ERROR_STOP=1
+python3 supabase/review/concurrent_email_replay.py "$container_id"
+sql postgres -Atc "select to_regclass('private.review_email_send_permits') is null and to_regclass('private.review_admin_provider_messages') is null and not exists(select 1 from public.email_deliveries) and not exists(select 1 from public.email_webhook_events);" | grep -qx t
+# Make cleanup failure a hard failure on the successful path too.
+local_db_exec dropdb --no-password -U "$db_role" "$target"
+created=0
+[[ "$(sql postgres -Atc "select count(*) from pg_database where datname='classtime_recovery_fixture'")" == 0 ]]
+echo 'PASS: multi-session review DB removed; original database contains no email review fixtures.'
+
