@@ -224,10 +224,12 @@ jobs:
             cat supabase/review/multi_teacher_bridge.sql
             cat supabase/review/multi_teacher_workspace_cutover.sql
             cat supabase/review/multi_teacher_storage_cutover.sql
+            cat supabase/review/multi_teacher_worker_gate.sql
+            cat supabase/review/multi_teacher_mixed_access.sql
             cat supabase/review/multi_teacher_publication_storage_regression.sql
             printf 'ROLLBACK;\n'
           } | docker exec -i "${db[0]}" psql -U postgres -d postgres -v ON_ERROR_STOP=1
-          docker exec -i "${db[0]}" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "do \$\$ begin if to_regprocedure('private.review_staff_scope(uuid,uuid,text)') is not null or position('is_classroom_owner' in pg_get_functiondef('private.can_access_storage_scope(uuid,text,uuid,uuid,uuid,boolean)'::regprocedure))=0 or exists(select 1 from auth.users) or exists(select 1 from public.workspaces) then raise exception 'Publication/storage cutover fixture persisted'; end if; end \$\$;"
+          docker exec -i "${db[0]}" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "do \$\$ begin if to_regprocedure('private.review_staff_scope(uuid,uuid,text)') is not null or position('is_classroom_owner' in pg_get_functiondef('private.can_access_storage_scope(uuid,text,uuid,uuid,uuid,boolean)'::regprocedure))=0 or exists(select 1 from auth.users) or exists(select 1 from public.workspaces) or to_regprocedure('api.review_storage_lookup(uuid,uuid,uuid,boolean)') is not null or to_regprocedure('api.review_current_student_manifest(uuid,uuid,uuid,uuid)') is not null or to_regprocedure('private.review_current_student_manifest(uuid,uuid,uuid,uuid)') is not null or to_regprocedure('api.review_list_announcements(uuid,uuid,uuid,integer,timestamptz,uuid)') is not null then raise exception 'Publication/storage cutover fixture persisted'; end if; end \$\$;"
       - name: Review live-session Worker staff scope bridge (rollback only)
         shell: bash
         run: |

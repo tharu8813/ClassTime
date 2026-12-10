@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { AnnouncementCreate, Uuid } from '../../../../packages/api-contract/src/index.ts';
 import { dbContext } from '../db/context.ts';
-import { createAnnouncement, listAnnouncements, withdrawAnnouncement } from '../db/announcements.ts';
+import { createAnnouncement, listAnnouncements, reviewListAnnouncements, withdrawAnnouncement } from '../db/announcements.ts';
 import { readJsonBody } from '../http/body.ts';
 import { decodeCursor, encodeCursor, parsePageLimit, parseUuidParam } from '../http/headers.ts';
 import { requireAuth } from '../middleware/auth.ts';
@@ -39,8 +39,9 @@ announcementRoutes.get(
     const cursor = rawCursor ? decodeCursor(rawCursor, AnnouncementCursor) : undefined;
 
     const ctx = dbContext(c);
-    await assertMixedReadOwnerAgreement(ctx);
-    const rows = await listAnnouncements(ctx, {
+    if(review!==true)await assertMixedReadOwnerAgreement(ctx);
+    else c.header('Cache-Control','private, no-store');
+    const rows = await (review===true?reviewListAnnouncements:listAnnouncements)(ctx, {
       workspaceId,
       limit,
       cursorCreatedAt: cursor?.createdAt,

@@ -22,6 +22,10 @@ import { readJsonBody } from '../http/body.ts';
 import { matchesIfNoneMatch, parseUuidParam } from '../http/headers.ts';
 import { requireAuth } from '../middleware/auth.ts';
 import { assertClassroomOwnerAgreement, assertMixedReadOwnerAgreement, hasClassroomOwnerAgreement, requireClassroomOwner } from '../middleware/classroom-owner.ts';
+import { reviewStaffAccess } from '../db/review-staff-access.ts';
+import { requireReviewStaff } from '../middleware/review-staff-access.ts';
+import type { DbContext } from '../db/context.ts';
+import { reviewStorageLookup } from '../db/storage.ts';
 import { userRateLimit } from '../middleware/rate-limit.ts';
 import { parseIdempotencyKey } from '../services/idempotency.ts';
 import { buildStorageObjectKey } from '../storage/keys.ts';
@@ -31,7 +35,7 @@ import type { AppEnv } from '../context.ts';
 /**
  * `/v1/storage/*` (WORKSPACE_API_CONTRACT.md §1.2, §7, LEARNING_SUBMISSION_API_CONTRACT.md §1.4).
  */
-export const storageRoutes = new Hono<AppEnv>();
+
 
 const ALLOWED_PURPOSES = new Set([
   'workspace_file',
@@ -92,6 +96,15 @@ async function readBinaryBody(
   return result;
 }
 
+const REVIEW_STAFF_PURPOSES=new Set(['workspace_file','private_material','test','library','workspace_version','publication_student','publication_private','grading']);
+/** Review mode only via isolated app construction. */
+export function createStorageRoutes(review=false):Hono<AppEnv>{
+const storageRoutes=new Hono<AppEnv>();
+const lookup=review===true?reviewStorageLookup:getStorageObjectForActor;
+async function staffScope(ctx:DbContext,purpose:string,workspaceId:string|null|undefined,write:boolean){
+ if(!workspaceId||!REVIEW_STAFF_PURPOSES.has(purpose))throw new ApiError('not_found');
+ if(!await reviewStaffAccess(ctx,{workspaceId,action:purpose==='grading'?'grade':write?'edit':'read'}))throw new ApiError('not_found');
+}
 /** POST /v1/storage/uploads — reserve quota and an object key (DB idempotency via request_id). */
 storageRoutes.post('/v1/storage/uploads', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
   const key = parseIdempotencyKey(c.req.header('Idempotency-Key'));
@@ -101,7 +114,11 @@ storageRoutes.post('/v1/storage/uploads', requireAuth({ liveSession: true }), us
     throw new ApiError('forbidden', { details: [{ field: 'purpose', issue: 'unsupported_purpose' }] });
   }
 
-  if (!STUDENT_WRITE_PURPOSES.has(input.purpose)) {
+  if(review===true){
+    c.header('Cache-Control','private, no-store');
+    if(input.scope.organizationId!=null)throw new ApiError('forbidden');
+    if(!STUDENT_WRITE_PURPOSES.has(input.purpose))await staffScope(dbContext(c),input.purpose,input.scope.workspaceId,true);
+  } else if (!STUDENT_WRITE_PURPOSES.has(input.purpose)) {
     await assertClassroomOwnerAgreement(dbContext(c));
   }
 
@@ -152,12 +169,16 @@ storageRoutes.put('/v1/storage/uploads/:uploadId', requireAuth({ liveSession: tr
 
   const requestId = opaqueIdToUuid(c.req.param('uploadId'), 'uploadId');
   const ctx = dbContext(c);
-  const record = await getStorageObjectForActor(ctx, requestId, true);
+  const record = await lookup(ctx, requestId, true);
   if (!record) {
     throw new ApiError('not_found');
   }
 
-  if (!STUDENT_WRITE_PURPOSES.has(record.purpose)) {
+  if(review===true){
+    c.header('Cache-Control','private, no-store');
+    if(record.request_id!==requestId)throw new ApiError('not_found');
+    if(!STUDENT_WRITE_PURPOSES.has(record.purpose))await staffScope(ctx,record.purpose,record.workspace_id,true);
+  } else if (!STUDENT_WRITE_PURPOSES.has(record.purpose)) {
     await assertClassroomOwnerAgreement(ctx);
   }
 
@@ -167,6 +188,11 @@ storageRoutes.put('/v1/storage/uploads/:uploadId', requireAuth({ liveSession: tr
   }
 
   const actualSha256 = await sha256HexBytes(bytes);
+  if(review===true){
+    const fresh=await lookup(ctx,requestId,true);
+    if(!fresh||fresh.request_id!==requestId||fresh.object_key!==record.object_key||fresh.purpose!==record.purpose||fresh.workspace_id!==record.workspace_id||fresh.status!==record.status||Number(fresh.reserved_bytes)!==Number(record.reserved_bytes)||fresh.sha256!==record.sha256)throw new ApiError('not_found');
+    if(!STUDENT_WRITE_PURPOSES.has(fresh.purpose))await staffScope(ctx,fresh.purpose,fresh.workspace_id,true);
+  }
 
   if (record.status === 'ready') {
     if (record.sha256 === actualSha256 && Number(record.size_bytes) === bytes.byteLength) {
@@ -223,13 +249,17 @@ storageRoutes.put('/v1/storage/uploads/:uploadId', requireAuth({ liveSession: tr
 storageRoutes.get('/v1/storage/objects/:objectId', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
   const requestId = opaqueIdToUuid(c.req.param('objectId'), 'objectId');
   const ctx = dbContext(c);
-  const record = await getStorageObjectForActor(ctx, requestId, false);
+  const record = await lookup(ctx, requestId, false);
   if (!record || record.status !== 'ready' || !record.sha256) {
     throw new ApiError('not_found');
   }
 
   // Do not disclose whether a staff-only object exists to another account.
-  if (STUDENT_READ_PURPOSES.has(record.purpose)) {
+  if(review===true){
+    if(record.request_id!==requestId)throw new ApiError('not_found');
+    // Mixed purposes already require DB enrollment or current staff scope.
+    if(!STUDENT_READ_PURPOSES.has(record.purpose))await staffScope(ctx,record.purpose,record.workspace_id,false);
+  } else if (STUDENT_READ_PURPOSES.has(record.purpose)) {
     await assertMixedReadOwnerAgreement(ctx);
   } else if (!await hasClassroomOwnerAgreement(ctx)) {
     throw new ApiError('not_found');
@@ -268,7 +298,10 @@ storageRoutes.get('/v1/storage/objects/:objectId', requireAuth({ liveSession: tr
 });
 
 /** DELETE /v1/storage/objects/:objectId — mark unreferenced object past grace period as delete_pending. */
-storageRoutes.delete('/v1/storage/objects/:objectId', requireAuth({ liveSession: true }), userRateLimit, requireClassroomOwner, async (c) => {
+storageRoutes.delete('/v1/storage/objects/:objectId', requireAuth({ liveSession: true }), userRateLimit, async (c,next)=>{
+  if(review===true)throw new ApiError('forbidden');
+  return requireClassroomOwner(c,next);
+}, async (c) => {
   const requestId = opaqueIdToUuid(c.req.param('objectId'), 'objectId');
   const ctx = dbContext(c);
   const deleted = await requestDeleteStorageObject(ctx, requestId);
@@ -282,9 +315,10 @@ storageRoutes.delete('/v1/storage/objects/:objectId', requireAuth({ liveSession:
 });
 
 /** GET /v1/storage/usage — storage usage and plan limits for personal or organization billing account. */
-storageRoutes.get('/v1/storage/usage', requireAuth({ liveSession: true }), userRateLimit, requireClassroomOwner, async (c) => {
+storageRoutes.get('/v1/storage/usage', requireAuth({ liveSession: true }), userRateLimit, review===true?requireReviewStaff(true,'staff'):requireClassroomOwner, async (c) => {
   const rawOrg = c.req.query('organizationId');
   const organizationId = rawOrg !== undefined ? parseUuidParam(rawOrg, 'organizationId') : undefined;
+  if(review===true&&organizationId!==undefined)throw new ApiError('forbidden');
   const row = await getStorageUsage(dbContext(c), organizationId);
   if (!row) {
     throw new ApiError('not_found');
@@ -303,3 +337,7 @@ storageRoutes.get('/v1/storage/usage', requireAuth({ liveSession: true }), userR
   });
   return c.json({ data }, 200);
 });
+
+return storageRoutes;
+}
+export const storageRoutes=createStorageRoutes();
