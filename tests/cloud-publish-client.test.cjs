@@ -290,7 +290,7 @@ test('restores only verified published lessons against the clean linked draft, p
     syncEngine: { getStatus: () => link } });
   const restore = () => service.getLessonSelection({ cloudWorkspaceId: workspaceId });
   const result = await restore();
-  assert.deepEqual(result.selection, { ...base, draftRevision: 7, localIds: ['lesson_1'], missingCloudIds: [missing], complete: false });
+  assert.deepEqual(result.selection, { ...base, draftRevision: 7, localRevision: 3, localIds: ['lesson_1'], missingCloudIds: [missing], complete: false });
   assert.equal(calls.length, 3);
   assert.ok(calls.every(c => c.method === 'GET'));
   for (const invalid of [
@@ -328,4 +328,96 @@ test('restores only verified published lessons against the clean linked draft, p
   publication = { ...publication, snapshotId: null, publishedDraftRevision: null };
   assert.deepEqual((await restore()).selection.localIds, []);
   assert.equal((await restore()).selection.complete, true);
+});
+
+test('local selected publish keeps observed revisions and rejects stale or incomplete selections', async t => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { WorkspaceStore } = require('../core/workspace-store.cjs');
+  const { createCloudPublishService } = require('../electron/cloud/publish/service.cjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-local-selected-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const filename = path.join(dir, 'selection.classworkspace');
+  const workspaceId = crypto.randomUUID(), snapshotId = crypto.randomUUID(), next = crypto.randomUUID();
+  const first = crypto.randomUUID(), second = crypto.randomUUID(), removed = crypto.randomUUID();
+  const ws = normalizeWorkspace({
+    ...createWorkspace('선택 게시'),
+    lessons: [{ id: 'lesson_1', title: '게시 가능한 수업', problems: [{
+      id: 'problem_1', title: '문제', type: 'console', points: 100, description: '설명',
+      files: [{ id: 'file_1', path: 'Main.java', content: 'class Main {}' }],
+      tests: [{ id: 't1', type: 'console', weight: 1, required: true, input: '', expectedOutput: '' }]
+    }] }, { id: 'lesson_2', title: '아직 준비되지 않은 수업', problems: [] }]
+  });
+  const store = new WorkspaceStore(filename, { create: true });
+  store.save(ws, 0, 'init');
+  store.close();
+  assert.equal(validateWorkspaceForPublish(ws, { lessonIds: ['lesson_1'] }).valid, true);
+  assert.equal(validateWorkspaceForPublish(ws, { lessonIds: ['lesson_2'] }).valid, false);
+  assert.equal(validateWorkspaceForPublish(ws, { lessonIds: ['absent'] }).valid, false);
+  const calls = [];
+  let link = { linked: true, cloudWorkspaceId: workspaceId, lastSyncedRevision: 7, localRevision: 1, hasLocalChanges: false };
+  let selected = { workspaceId, snapshotId, sourceDraftRevision: 3, settingsRevision: 4, lessonIds: [first] };
+  let pub = { workspaceId, snapshotId, currentDraftRevision: 7, publishedDraftRevision: 3, settingsRevision: 4, status: 'published' };
+  let afterSeal = () => {}, failPublish = false;
+  const api = { request: async (method, url, opts) => {
+    calls.push({ method, url, opts });
+    if (url.endsWith('/publication/lessons')) return { data: selected };
+    if (url.endsWith('/draft')) return { data: { workspace: { id: workspaceId, draftRevision: 7 }, lessons: [
+      { id: first, legacyId: 'lesson_1' }, { id: second, legacyId: 'lesson_2' }
+    ] } };
+    if (url.endsWith('/publication')) return { data: pub };
+    if (url.endsWith('/snapshots')) {
+      afterSeal();
+      return { data: { id: next, sourceDraftRevision: 7, lessonIds: [first] } };
+    }
+    if (url.endsWith('/publication:publish')) {
+      if (failPublish) throw new (require('../electron/cloud/errors.cjs').CloudError)('revision_conflict');
+      return { data: { ...pub, snapshotId: next, settingsRevision: 5, publishedDraftRevision: 7 } };
+    }
+    throw new Error('unexpected request');
+  } };
+  const service = createCloudPublishService({ api, auth: { getAccountId: () => 'synthetic' },
+    workspaceApi: { hasOpenWorkspace: () => true, getFilename: () => filename },
+    syncEngine: { getStatus: () => link, syncWorkspace: async () => { throw Error('unexpected implicit sync'); } } });
+  const args = { cloudWorkspaceId: workspaceId, localLessonIds: ['lesson_1'],
+    expectedDraftRevision: 7, expectedLocalRevision: 1, expectedSettingsRevision: 4 };
+  const write = change => service.publishLocalSelection({ ...args, ...change });
+  const posts = () => calls.filter(c => c.method === 'POST');
+  const success = await write();
+  assert.equal(success.publication.snapshotId, next);
+  assert.equal(posts().length, 2);
+  assert.deepEqual(posts()[0].opts.body, { lessonIds: [first] });
+  assert.equal(posts()[0].opts.ifMatch, '7');
+  assert.equal(posts()[1].opts.body.expectedSettingsRevision, 4);
+  calls.length = 0;
+  for (const [change, code] of [
+    [{ expectedSettingsRevision: 3 }, 'revision_conflict'],
+    [{ expectedDraftRevision: 6 }, 'revision_conflict'],
+    [{ expectedLocalRevision: 2 }, 'revision_conflict'],
+    [{ expectedSettingsRevision: undefined }, 'precondition_failed'],
+    [{ localLessonIds: [] }, 'invalid_request'],
+    [{ localLessonIds: [first] }, 'invalid_request'],
+    [{ localLessonIds: ['lesson_2'] }, 'invalid_request']
+  ]) await assert.rejects(write(change), { code });
+  assert.equal(posts().length, 0);
+  selected = { ...selected, lessonIds: [first, removed] };
+  await assert.rejects(write(), { code: 'state_conflict' });
+  selected = { ...selected, lessonIds: [first] };
+  pub = { ...pub, status: 'scheduled' };
+  await assert.rejects(write(), { code: 'state_conflict' });
+  pub = { ...pub, status: 'published' };
+  link = { ...link, hasLocalChanges: true };
+  await assert.rejects(write(), { code: 'precondition_failed' });
+  assert.equal(posts().length, 0);
+  link = { ...link, hasLocalChanges: false };
+  afterSeal = () => { link = { ...link, localRevision: 2 }; };
+  await assert.rejects(write(), { code: 'revision_conflict' });
+  assert.equal(posts().length, 1);
+  link = { ...link, localRevision: 1 };
+  afterSeal = () => {};
+  calls.length = 0;
+  failPublish = true;
+  await assert.rejects(write(), { code: 'revision_conflict' });
+  assert.equal(posts().length, 2);
 });
