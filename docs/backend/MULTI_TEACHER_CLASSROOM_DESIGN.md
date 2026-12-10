@@ -1,0 +1,50 @@
+# ClassTime 2.0 관리자 승인형 다중 교사 전환
+
+2026-12-10 사용자 요청. 추적: [#201](https://github.com/tharu8813/ClassTime/issues/201). 기존 단일 교사 정책의 **목표를 변경**한다. 이 문서는 설계 및 구현 수락 조건이다. 현재 런타임과 원격 상태는 변경하지 않는다. 새 정책이 원격에서 강제된다고 주장하지 않는다. 기존 무료 비공개 교육, 학생 참여 승인, 결제·공개 상용 출시·기관 운영 보류, DEVFLOW_STOP 유지.
+
+## 기존 구현과 재사용
+
+- public.profiles, public.user_roles (student/teacher/admin), Auth 신규 사용자 기본 student 부여, live session, desktop safeStorage 및 계정별 cache.
+- public.workspace_shares(workspace_id,grantee_user_id,granted_by,permission,created_at,revoked_at), permission=clone/edit/grade. 기존 설명은 edit/grade에 Education 기관 라이선스가 필요하므로 무료 개인 강의 공동 관리에 그대로 적용 불가. 실제 guard/entitlement/trigger/RPC를 전수 조사하고 최소 새 migration으로 수정. 기존 share 데이터 자동 활성화 금지.
+- web/admin 기존 개요, 모니터링, 플래그, 장애, 공지, 문의, 최소 계정 정보 및 제한, 개인정보 요청, 오류·감사 로그. 현재 브라우저 개발용 수동 access token 입력; 사용자용 로그인으로 교체해야 함.
+- workers/api/src/services/admin.ts assertServiceAdmin은 owner agreement + admin role, routes/admin.ts는 live session/rate limit. DB private.is_service_admin도 singleton owner로 제한됨.
+- 20261210042218_classtime_private_classroom_rehearsal.sql 및 Worker classroom-owner middleware는 단일 UUID 강제. 기존 migration bytes/ledger 변경 금지. 새 DB+Worker+UI 권한 모델을 검증하기 전 제거하지 않는다.
+
+## 제품 동작 및 기본값
+
+1. 회원가입: 신규/기존 본인 계정이 Auth 이메일 확인 후 교사 신청(이름, 이메일, 최소 신청 사유 선택). 가입 Auth identity와 활성 teacher 권한은 별개. 기존 student 역할은 그대로 유지할 수 있으나 Editor 온라인 권한 없음. pending/approved/rejected/withdrawn; 승인 후 teacher 상태 active/suspended/revoked. 비밀번호는 Supabase Auth만 처리한다. 신청자 직접 역할 설정, metadata 역할 신뢰, 관리자 자기 등록 금지.
+2. 관리자 승인: 기존 단일 관리자 UUID + DB 관리자 등록/역할 + live session + 별도 관리자 이메일 확인 증명. 승인/거절/정지/해제/철회에 감사 이벤트를 같은 DB 트랜잭션으로 작성; 이메일 재확인 및 현재 계정 상태를 검사. 동시 중복 승인과 재전송 멱등성, 정지·철회 후 즉시 온라인 권한 거부. 기존 legacy teacher 역할만으로 활성 교사가 되지 않도록 승인 ledger가 필요하다. 실제 기존 계정 승격 및 최초 관리자 등록은 별도 승인.
+3. 공동 관리: 개별 강의는 기존 workspace에 매핑. 소유 교사가 승인된 교사를 이메일 정확 일치 또는 승인 교사 식별자로 지정하고 초대; 받은 교사가 로그인 후 수락/거절. 수락 전 권한 없음. 만료/취소/재전송/중복/철회 상태, 수락자 verified UUID 및 현역 교사 검증, 초대 공개 검색·학생 코드 교사 승격 금지. 기존 workspace_shares는 수락된 edit/grade grant에 재사용 검토. 초대는 별도 상태 모델, 재초대에 이전 토큰/권한 부활 금지. 무료 개인 강의 한정, 기존 기관/유료 기능을 활성화하지 않는다.
+4. 기본 공동 관리자는 해당 강의에서 내용 편집, 게시, 학생 승인·차단, 제출/공식 채점, 공지(편집 및 채점 권한 조합) 가능. 소유자만 교사 추가/제거, 강의 영구 삭제, 소유권 변경(초기 버전 미지원), 비용/저장소 계정 설정. 공동 관리자가 자신/타인 권한을 확장할 수 없음. 보기/채점만 등 세부 역할은 별도 옵션으로 설계; 우선 공동 관리 권한을 명시적으로 부여한다.
+5. Editor는 내 강의/공동 관리 강의, 초대 받은 강의, 참여 교사 탭과 승인 대기 UI. 두 교사가 같은 강의 수정 시 기존 draft_revision/If-Match 경합과 재동기화 활용. 충돌 덮어쓰기 금지. 제거된 교사는 다음 온라인 요청부터 차단, 저장된 로컬 복사본 원격 회수 보장 없음. 계정별 캐시 격리, 비공개 자료/정답의 학생 노출 금지.
+6. 서비스 관리자 웹: 기존 web/admin을 확장. 별도 관리자 경로 또는 후보 admin-dev.class-time.app(도메인 생성/DNS/Pages 배포 미승인). 이메일+비밀번호 로그인, 계정 이메일 확인 필수, 새 관리자 세션에서 별도 이메일 확인 코드(제안: 단일 사용, 5분 만료, 5회 시도 제한, 재전송 쿨다운 및 일일 한도, 세션/사용자/목적 바인딩, 서버 비밀 HMAC, 발급/소비 원자적, 이메일 변경/세션 해지 시 무효). 구체적 인증 provider 구현은 최신 Supabase/Resend 문서 및 설정 검증 후 확정. OTP는 이메일 인증이지 피싱 방지 MFA 보장이 아님; TOTP 추가 선택 검토. 코드 평문 DB/log/URL 금지, 재사용·다른 session 탈취 거부. 일반 관리자 API는 검증된 live JWT + UUID allowlist + admin DB role + 유효한 추가 인증 증명 강제. 비밀번호 재설정/로그아웃/세션 종료, 브라우저 자동 로그아웃; 기존 메모리 토큰 원칙 유지 또는 검토된 HttpOnly Secure SameSite 세션 설계 + CSRF 보호. 수동 토큰 로그인 제거; 서비스 키/비밀번호를 브라우저나 repo에 넣지 않는다. 로그인 시 별도 이메일 확인을 기본으로 해석했다.
+7. 관리자 메뉴: 대시보드, 교사 신청 승인/거절, 승인 교사 상태 관리, 학생 최소 계정 관리, 강의 메타데이터 및 운영 상태, 용량/사용량, 서비스 공지·점검·장애, 문의, 개인정보 요청, 감사/오류 로그, 안전한 기능 플래그, 백업 상태. 관리자 역할만으로 학생 소스/성적/숨은 테스트에 무제한 접근시키지 않는다. 임의 SQL/비밀값 표시/결제 활성화/자동 삭제/원격 배포 버튼을 제공하지 않는다. 위험 작업은 확인/감사/별도 승인. 관리자가 교사로 활동할 때도 명시적 teacher 승인 및 강의 scope 필요.
+
+## 권한 수락 표
+
+| 작업 | 미승인 교사 | 승인 교사(무관) | 초대 수락 공동 관리 | 강의 소유자 | 서비스 관리자만 |
+|---|---|---|---|---|---|
+| 교사용 온라인 기능 | 거부 | 허용(자기 강의) | 허용(공유 범위) | 허용 | 거부(teacher 별도) |
+| 타인 강의 조회/수정/게시 | 거부 | 거부 | 부여 범위만 | 자기 강의 | 거부 |
+| 학생 참여/채점/비공개 파일 | 거부 | 자기 강의만 | 부여 범위만 | 자기 강의 | 거부 |
+| 교사 초대/철회 | 거부 | 자기 강의만 | 거부 | 허용 | 운영상 제한/계정 조치만 |
+| 강의 삭제/소유권 | 거부 | 자기 강의만 | 거부 | 삭제 확인/이전 미지원 | 별도 운영 절차 |
+| 교사 계정 승인/정지/철회 | 거부 | 거부 | 거부 | 거부 | 추가 인증 완료 후 허용 |
+| 서비스 운영 API | 거부 | 거부 | 거부 | 거부 | 추가 인증 완료 후 허용 |
+
+학생 접근은 기존 enrollment scope, 게시된 자료, 본인 진도/제출만 유지한다.
+
+## 구현 순서와 cutover
+
+A. 이 문서 및 정책 전환 기록. #200 백업 PR은 독립 유지. #185 Pages 자동 배포 HOLD. 아래 단계는 미구현.
+B. DB schema/권한: 실제 기존 role/approval/share/guard/entitlement 조사. 신규 승인/초대 상태와 감사/제약/RLS, service-role만 호출하는 RPC, race/idempotency. 새 migration은 기존 55개 replay 및 기존 pending 4개를 건너뛰지 않고 후속으로 검증. singleton 관리자는 유지하고 교사 scope 분리; 기존 데이터/승인된 학생 enrollment 및 legacy share 보존. 기본 비활성 전환 장치 및 기존 정책 회귀, 새 정책 로컬 matrix. 원격 DDL 금지.
+C. Worker 인증/승인 API: 기존 admin API guard 및 live session, 이메일 확인 증명/발송 제한, 승인/철회/초대/수락/거절/목록, tenant scope RPC. /v1/me 역할 상태/entitlements 및 legacy routes/storage/mixed read/idempotency/cron/direct service-role paths 일관성. Worker/DB 전환 불일치 시 fail closed. 새 teacher 권한 활성화 이전 관리자 인증 및 DB 검증 필수. OpenAPI, contracts, fake + local DB integration.
+D. 계정 웹/관리자 웹: 가입/인증/승인 대기/거절 상태, 관리자 로그인 및 코드 검증, 승인 큐, 관리 메뉴, 세션 삭제, CSP/no-store/로그 보호. Mock email 및 로컬 테스트; 실제 SMTP/메일/페이지 배포 금지.
+E. Editor UX: 초대, 참여 교사, 내/공유 강의, 권한 상태, offline/sync/revision, 기존 Student/Editor IPC 및 보안 회귀. 실제 2교사+2학생 테스트; 두 PC GUI 검증.
+F. 통합: DB+R2 합성 복구와 감사 기록, 기존 학생 승인/학습/채점 유지, Windows 패키지, 문서/Skills/가이드. 전환 순서/복구 및 backup, 실제 관리자 ID/계정/메일/도메인/배포/데이터 적용은 각각 승인 전 금지. 단일 교사 제한을 먼저 풀어 실제 권한 공백을 만들지 않는다.
+
+## 필수 부정 테스트
+
+미인증/미승인/거절/정지 교사, 다른 강의 UUID 추측, 이전 share/만료 초대, 다른 수락자, 중복/동시 요청, 초대 철회 및 승인 취소 후 기존 JWT/cache/다운로드, student vs teacher 혼합 읽기, 직접 RPC 호출, 관리자 비밀번호만 통과/이메일 코드 만료/재사용/다른 session/메일 변경, 마지막 관리자 보호, 역할 자기 승격, 이전 idempotency replay, 공동 편집 충돌, 학생 기존 등록/자료/성적 보존. 실제 계정이나 민감 데이터를 fixture로 사용하지 않는다.
+
+DEVFLOW_STOP: 원격 DB/Worker/R2/Pages/DNS/Secret/실제 사용자 이메일·데이터/비용 변경은 별도 승인. 개발용 새 PR과 격리 CI만 진행한다.
