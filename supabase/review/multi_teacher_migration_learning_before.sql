@@ -21,6 +21,11 @@ begin
  perform * from api.complete_storage_object(s,d,20,dh);
  select * into strict r from api.upsert_student_progress(s,e,p,snap,0,'in_progress',30,d,null,true);
  if r.conflict or r.draft_revision<>1 then raise exception 'Legacy draft fixture failed'; end if;
+ -- A stale replay must not create a second version or advance revision.
+ select * into strict r from api.upsert_student_progress(s,e,p,snap,0,'in_progress',30,d,null,true);
+ if r.conflict is distinct from true or r.draft_revision<>1
+ or (select count(*) from public.student_code_versions v where v.enrollment_id=e and v.problem_id=p)<>1
+ then raise exception 'Legacy code history duplicate/revision regression'; end if;
  perform * from api.record_problem_attempt(s,e,p,snap,gen_random_uuid(),'passed',false,10,100);
  perform * from api.reserve_storage_object(s,m,'submission',20,mh,w,null,'submissions/'||w||'/'||e||'/'||p||'/'||sub||'/'||m);
  perform * from api.complete_storage_object(s,m,20,mh);
