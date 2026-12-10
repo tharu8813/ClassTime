@@ -25,6 +25,7 @@ import {
   createPublicationSnapshot,
   getPublicationDetail,
   getOwnedStudentManifestRef,
+  reviewCurrentStudentManifestRef,
   issueJoinCode,
   listPublicationSnapshots,
   listWorkspaceEnrollments,
@@ -347,7 +348,7 @@ publicationRoutes.get('/v1/workspaces/:wsId/publication', requireAuth({ liveSess
 });
 
 /** GET /v1/workspaces/:wsId/publication/lessons — restore the selected sealed set, not the mutable draft. */
-publicationRoutes.get('/v1/workspaces/:wsId/publication/lessons', requireAuth({ liveSession: true }), userRateLimit, requireClassroomOwner, async (c) => {
+publicationRoutes.get('/v1/workspaces/:wsId/publication/lessons', requireAuth({ liveSession: true }), userRateLimit, gate('read'), async (c) => {
   const wsId = parseUuidParam(c.req.param('wsId'), 'wsId');
   const ctx = dbContext(c);
   const row = await getPublicationDetail(ctx, wsId);
@@ -355,7 +356,7 @@ publicationRoutes.get('/v1/workspaces/:wsId/publication/lessons', requireAuth({ 
   const detail = toPublicationDetailDto(row);
   const base = { workspaceId: wsId, snapshotId: detail.snapshotId, sourceDraftRevision: detail.publishedDraftRevision, settingsRevision: detail.settingsRevision };
   if (!detail.snapshotId) return c.json({ data: PublishedLessonSelection.parse({ ...base, lessonIds: [] }) }, 200, { 'Cache-Control': 'private, no-store' });
-  const ref = await getOwnedStudentManifestRef(ctx, wsId, detail.snapshotId);
+  const ref = await (review===true?reviewCurrentStudentManifestRef:getOwnedStudentManifestRef)(ctx, wsId, detail.snapshotId);
   const unavailable = () => new ApiError('upstream_unavailable', { status: 502, details: [{ issue: 'published_selection_unavailable' }] });
   if (!ref || detail.publishedDraftRevision === null) throw unavailable();
   const prefix = `published/${wsId}/${detail.snapshotId}/student/`;

@@ -33,7 +33,7 @@ do $$
 declare f cutover_fixture%rowtype; w uuid; w2 uuid; bill uuid; bill2 uuid; inv uuid; j jsonb; r record;
   rev bigint; pub_rev bigint; grading_rev bigint; prob uuid; en uuid; snap uuid:=gen_random_uuid();
   file_req uuid:=gen_random_uuid(); private_req uuid:=gen_random_uuid(); student_req uuid:=gen_random_uuid();
-  later_req uuid:=gen_random_uuid(); file_key text; private_key text; student_key text;
+  notice uuid; later_req uuid:=gen_random_uuid(); file_key text; private_key text; student_key text;
   h text:=repeat('a',64); hp text:=repeat('b',64); hs text:=repeat('c',64); code_hash text:=repeat('d',64);
 begin
  select * into strict f from cutover_fixture;
@@ -117,14 +117,29 @@ begin
  then raise exception 'Student fallback isolation mismatch'; end if;
  j:=api.get_workspace_gradebook(f.c,w);
  if j->>'workspaceId' is distinct from w::text then raise exception 'Collaborator gradebook failed'; end if;
- perform api.create_announcement(f.c,w,'Notice','Synthetic collaboration notice');
+ select x.id into strict notice from api.create_announcement(f.c,w,'Notice','Synthetic collaboration notice') x;
+ if not exists(select 1 from api.review_storage_lookup(f.c,f.sc,private_req,false))
+ or exists(select 1 from api.review_storage_lookup(f.c,f.sd,private_req,false))
+ or exists(select 1 from api.review_storage_lookup(f.d,f.sd,private_req,false))
+ or not exists(select 1 from api.review_storage_lookup(f.d,f.sd,student_req,false))
+ or not exists(select 1 from api.review_current_student_manifest(f.b,f.sb,w,snap) x where x.student_manifest_key=student_key and x.student_manifest_sha256=hs)
+ or not exists(select 1 from api.review_current_student_manifest(f.c,f.sc,w,snap))
+ or exists(select 1 from api.review_current_student_manifest(f.d,f.sd,w,snap))
+ or exists(select 1 from api.review_current_student_manifest(f.c,f.sc,w,gen_random_uuid()))
+ then raise exception 'Review mixed storage or current manifest boundary failed'; end if;
+ perform api.withdraw_announcement(f.c,w,notice);
+ if not exists(select 1 from api.review_list_announcements(f.c,f.sc,w,50,null,null) x where x.id=notice and x.withdrawn_at is not null)
+ or exists(select 1 from api.review_list_announcements(f.d,f.sd,w,50,null,null) x where x.id=notice)
+ then raise exception 'Withdrawn notice scope failed'; end if;
  if not exists(select 1 from api.get_storage_object_for_actor(f.c,private_req,false)) then raise exception 'Collaborator private manifest denied'; end if;
  -- Reserve a separate object before revocation; completion must check new rights.
  perform api.reserve_storage_object(f.c,later_req,'workspace_file',32,repeat('e',64),w,null,
    'workspaces/'||w||'/student/files/'||later_req);
  j:=api.review_teacher_bridge(f.b,f.sb,'end',inv,null,null);
  if j->>'status' is distinct from 'revoked' then raise exception 'Revoke failed'; end if;
- if exists(select 1 from api.get_storage_object_for_actor(f.c,private_req,false))
+ if exists(select 1 from api.review_storage_lookup(f.c,f.sc,private_req,false))
+ or exists(select 1 from api.review_current_student_manifest(f.c,f.sc,w,snap))
+ or exists(select 1 from api.get_storage_object_for_actor(f.c,private_req,false))
  or exists(select 1 from api.get_storage_object_for_actor(f.c,later_req,true))
  then raise exception 'Revoked storage access survived'; end if;
  begin
@@ -142,4 +157,11 @@ begin
  then raise exception 'Revocation damaged student or owner access'; end if;
 end $$;
 reset role;
-select 'PASS: review-only publication enrollment gradebook and storage scope cutover' as result;
+do $ begin
+ if has_function_privilege('anon','api.review_storage_lookup(uuid,uuid,uuid,boolean)','execute')
+ or has_function_privilege('authenticated','api.review_current_student_manifest(uuid,uuid,uuid,uuid)','execute')
+ or has_function_privilege('authenticated','private.review_current_student_manifest(uuid,uuid,uuid,uuid)','execute')
+ or has_function_privilege('authenticated','api.review_list_announcements(uuid,uuid,uuid,integer,timestamptz,uuid)','execute')
+ then raise exception 'Mixed RPC exposed to clients'; end if;
+end $;
+select 'PASS: review-only publication enrollment gradebook storage and mixed access cutover' as result;

@@ -33,6 +33,7 @@ async function fixture(review=true){
   'POST /rest/v1/rpc/issue_join_code':()=>Response.json([{id:codeId,created_at:stamp,expires_at:null}]),
   'POST /rest/v1/rpc/get_publication_detail':()=>Response.json([{workspace_id:ws,can_join:true,active_join_code_id:activeCode,active_join_code_expires_at:null}]),
   'POST /rest/v1/rpc/list_announcements':()=>Response.json([]),
+  'POST /rest/v1/rpc/review_list_announcements':()=>Response.json([]),
  });
  const f=await makeTestApp({fetch:db.fetch},undefined,o=>review?createApp(o,createWorkspaceRoutes(true),{
    publication:createPublicationRoutes(true),grading:createGradingRoutes(true),submission:createSubmissionRoutes(true),announcement:createAnnouncementRoutes(true),
@@ -92,10 +93,10 @@ describe('review publication and grading route scopes',()=>{
   expect((await f.request('/publication/join-codes','POST',{},headers)).status).toBe(404);
   expect(f.count('issue_join_code')).toBe(1);
  });
- it('leaves mixed announcement list and owner-bound lesson restore on original boundaries',async()=>{
+ it('allows mixed announcement list but denies lesson restore without staff scope',async()=>{
   const f=await fixture();f.allow();
   expect((await f.request('/publication/announcements')).status).toBe(200);
-  expect((await f.request('/publication/lessons')).status).toBe(403);
-  expect(f.scopes).toEqual([]);
+  expect((await f.request('/publication/lessons')).status).toBe(404);
+  expect(f.scopes).toEqual(['read']);
  });
 });

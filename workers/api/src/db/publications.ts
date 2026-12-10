@@ -292,3 +292,10 @@ export async function setProblemDeadline(ctx: DbContext, workspaceId: string, pr
   }
   return rows[0]!;
 }
+
+export async function reviewCurrentStudentManifestRef(ctx:DbContext,workspaceId:string,snapshotId:string):Promise<{student_manifest_key:string;student_manifest_sha256:string}|null>{
+ const rows=await privilegedDb(ctx).rpc<{student_manifest_key:string;student_manifest_sha256:string}[]>('review_current_student_manifest',{
+   p_actor_id:ctx.actorId,p_session_id:ctx.sessionId,p_workspace_id:workspaceId,p_snapshot_id:snapshotId,
+ },{schema:'api',readOnly:true});
+ return Array.isArray(rows)&&rows.length===1?rows[0]!:null;
+}
