@@ -35,6 +35,9 @@ begin
  if (select count(*) from api.get_student_lesson(student,en))<>1
  or (select count(*) from api.get_storage_object_for_actor(student,req,false))<>1
  or exists(select 1 from api.get_storage_object_for_actor(student,priv,false)) then raise exception 'Student access regression'; end if;
+ -- Compare actual legacy student and teacher API responses after the owner
+ -- transition. This fixture is populated before the candidate DDL.
+ perform pg_temp.verify_migration_learning();
  -- Assignment removal and restoration must not revive retired approval.
  delete from private.classroom_owner where owner_id=a;
  insert into private.classroom_owner(owner_id) values(a);
