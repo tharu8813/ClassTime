@@ -78,3 +78,8 @@ CI 48571203860은 기존 감사 allowlist 오류를 지나 첫 승인 후 `Teach
 ### B3 회귀 SQL 변수 충돌 수정
 
 CI 48577538484 job 149262009610은 B1/B2와 초대 수락/권한 검사를 지나 중복 수락 감사 검사에서 PL/pgSQL `action` 변수와 audit_logs.action 열 이름의 모호성으로 실패했다. 반복 변수를 permission_name으로 변경하고 감사 열을 별칭으로 한정한다. 기존 권한 검사/감사 조건/테스트 강도 유지. 이후 철회·만료·정지·세션 종료 검증 및 복구 테스트는 수정 CI에서 확인한다. DEVFLOW_STOP.
+
+
+## Phase C1a 관리자 이메일 인증 암호학 기반
+
+`workers/api/src/auth/admin-email-challenge.ts`와 단위 테스트: unbiased CSPRNG 6자리(선행 0 유지), 전용 32바이트 hex secret HMAC-SHA256, 관리자 UUID/session UUID/challenge UUID/서버 email identity revision/만료 시각/목적 바인딩, Web Crypto verify, 잘못된 입력·키·만료 거절. 코드 5분, 시도 5회, 재발급 60초, 계정당 일일 10회, 검증 증명 30분은 검토 정책 상수이다. 암호학 helper 자체는 시도 횟수/한 번 사용/재전송/계정별 한도/메일 전달 상태를 강제하지 않으며 실제 인증 endpoint가 아니다. C1b에서 DB transaction의 compare-and-consume 및 durable throttling, 동일 계정/세션 proof, 이메일 변경 후 이전 주소 복귀도 막는 영구 revision 변경, 현재 verified password session 검증 및 발급/전송 상태를 구현해야 한다. 전용 secret 생성/등록 및 실제 Resend 전송은 미실행. Worker route/binding/배포 설정 미변경. #205 수정 CI 및 이 PR CI 대기. DEVFLOW_STOP.
