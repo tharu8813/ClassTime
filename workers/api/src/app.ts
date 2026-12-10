@@ -29,7 +29,7 @@ import type { AppEnv } from './context.ts';
  * their own line and nothing else). Middleware order: request context → account CORS → body limit → client version.
  * Auth and rate limiting are per route.
  */
-export function createApp(overrides: Partial<AppDeps> = {}): Hono<AppEnv> {
+export function createApp(overrides: Partial<AppDeps> = {}, workspaceRouter: Hono<AppEnv> = workspaceRoutes): Hono<AppEnv> {
   const deps: AppDeps = { ...defaultDeps, ...overrides };
   const app = new Hono<AppEnv>({ strict: true });
 
@@ -44,7 +44,7 @@ export function createApp(overrides: Partial<AppDeps> = {}): Hono<AppEnv> {
   // --- routes added by later phases go below, one line each ---
   app.route('/', catalogRoutes); // Phase 3
   app.route('/', billingTrialRoutes); // Phase 3
-  app.route('/', workspaceRoutes); // Phase 4A
+  app.route('/', workspaceRouter); // Phase 4A (default singleton; injected only for isolated review)
   app.route('/', storageRoutes); // Phase 4A
   app.route('/', publicationRoutes); // Phase 5A
   app.route('/', enrollmentRoutes); // Phase 5A
