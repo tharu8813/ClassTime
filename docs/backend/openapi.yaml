@@ -1063,6 +1063,32 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
+  /v1/workspaces/{wsId}/publication/lessons:
+    parameters:
+      - $ref: '#/components/parameters/WsId'
+    get:
+      tags: [publications]
+      operationId: getPublishedLessonSelection
+      summary: Restore current sealed lesson IDs for the classroom owner
+      x-status: implemented
+      x-phase: 5
+      x-db: "R api.get_publication_detail; S publication_snapshots (actor and workspace scoped)"
+      responses:
+        '200':
+          description: Sealed lesson IDs and publication revisions, or empty selection when no snapshot exists
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/PublishedLessonSelection' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '502': { description: Sealed selection unavailable or failed integrity verification }
+        '503': { description: Storage unavailable }
   /v1/workspaces/{wsId}/publication:publish:
     parameters:
       - $ref: '#/components/parameters/WsId'
@@ -3593,6 +3619,18 @@ components:
           description: Acknowledged sealed lesson UUID set; present on explicitly selected snapshot creation only, absent for legacy creation and history listing.
           minItems: 1
           maxItems: 500
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/Uuid' }
+    PublishedLessonSelection:
+      type: object
+      required: [workspaceId, snapshotId, sourceDraftRevision, settingsRevision, lessonIds]
+      properties:
+        workspaceId: { $ref: '#/components/schemas/Uuid' }
+        snapshotId: { type: [string, 'null'], format: uuid }
+        sourceDraftRevision: { type: [integer, 'null'], minimum: 1 }
+        settingsRevision: { type: integer, minimum: 1 }
+        lessonIds:
+          type: array
           uniqueItems: true
           items: { $ref: '#/components/schemas/Uuid' }
     PublicationSnapshotPage:

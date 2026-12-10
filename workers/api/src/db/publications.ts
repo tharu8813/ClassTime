@@ -134,6 +134,21 @@ export async function getPublicationDetail(ctx: DbContext, workspaceId: string):
   return Array.isArray(rows) && rows.length > 0 ? rows[0]! : null;
 }
 
+/** Scoped single-row read (Grade S) after the publication detail RPC authorizes the workspace.
+ * Require the verified actor to be the snapshot creator; never expose object keys to callers.
+ */
+export async function getOwnedStudentManifestRef(ctx: DbContext, workspaceId: string, snapshotId: string): Promise<{ student_manifest_key: string; student_manifest_sha256: string } | null> {
+  const rows = await privilegedDb(ctx).select<{ student_manifest_key: string; student_manifest_sha256: string }>('publication_snapshots', {
+    select: 'student_manifest_key,student_manifest_sha256',
+    id: `eq.${snapshotId}`,
+    workspace_id: `eq.${workspaceId}`,
+    created_by: `eq.${ctx.actorId}`,
+    sealed_at: 'not.is.null',
+    limit: '1',
+  });
+  return rows[0] ?? null;
+}
+
 export async function setPublicationState(ctx: DbContext, workspaceId: string, input: {
     action: 'publish' | 'unpublish' | 'patch';
     snapshotId?: string | undefined;

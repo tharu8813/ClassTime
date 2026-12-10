@@ -19,6 +19,16 @@ export const PublicationSnapshot = z.object({
 });
 export type PublicationSnapshot = z.infer<typeof PublicationSnapshot>;
 
+/** Current sealed selection (not a draft or a visibility decision for an individual student). */
+export const PublishedLessonSelection = z.object({
+  workspaceId: Uuid,
+  snapshotId: Uuid.nullable(),
+  sourceDraftRevision: z.int().min(1).nullable(),
+  settingsRevision: z.int().min(1),
+  lessonIds: z.array(Uuid),
+});
+export type PublishedLessonSelection = z.infer<typeof PublishedLessonSelection>;
+
 /** `components.schemas.PublicationSnapshotPage` */
 export const PublicationSnapshotPage = z.object({
   data: z.array(PublicationSnapshot),

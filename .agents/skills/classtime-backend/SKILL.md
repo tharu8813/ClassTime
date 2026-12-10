@@ -95,3 +95,5 @@ metadata:
 - 명시적 선택 스냅샷의 201 응답 `lessonIds`는 봉인에 사용된 UUID 집합(정렬/소문자) 확인용이다. 선택 게시 클라이언트는 누락/불일치 응답에서 게시 포인터를 변경하지 않는다. 기존 전체 초안 생성 및 이력 조회는 필드를 생략한다.
 
 - 게시 포인터 변경의 `expectedSettingsRevision`은 기존 `api.set_publication_state` 행 잠금 및 `p_expected_revision`으로 원자 검사한다. JSON body에 포함해 구버전 strict 서버의 묵시적 무시 방지 및 멱등성 범위에 포함한다. 409 시 포인터 유지, 기존 전체 게시 호환 경로는 별도.
+
+- 현재 게시 수업 복원은 `GET /v1/workspaces/{wsId}/publication/lessons`로 봉인 학생 매니페스트의 UUID만 읽는다. R 권한 검사 후 S 조회는 actor(created_by)/workspace/snapshot/sealed 조건을 모두 적용한다. R2 키·해시·스냅샷 리비전 검증 실패는 502, 포인터 부재만 빈 배열이다. 전체 초안 대체 금지, 원격 적용 검증 및 UI는 후속.

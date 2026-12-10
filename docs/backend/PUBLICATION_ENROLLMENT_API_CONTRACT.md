@@ -158,3 +158,7 @@ Phase 5A 구현 시 아래 `P0001` 가드 예외 매핑을 `DB_GUARD_ERRORS`에 
 ### 게시 포인터의 동시성 보호
 
 `POST /v1/workspaces/{wsId}/publication:publish` 요청에 선택적 `expectedSettingsRevision`을 추가한다. 선택 게시의 데스크톱 IPC에서는 필수이며 선택 편집 전에 조회한 값을 전달한다. 엄격한 JSON body의 일부로 보내므로 필드를 모르는 구버전 Worker는 거부하며, 요청 멱등성 해시에도 포함된다. 기존 `api.set_publication_state`의 `p_expected_revision`을 재사용한다. DB는 publication 행 잠금 후 `settings_revision` 불일치 시 `Current workspace revision required`를 발생시키며 Worker는 409 `revision_conflict`로 매핑한다. 기존 무조건 게시 호출은 호환용으로 유지한다. 새 UI를 활성화하기 전에 서버/데스크톱 통합과 원격 검증이 필요하며, 구버전 클라이언트의 무조건 게시까지 강제 차단하는 정책 전환은 별도 작업이다.
+
+### 현재 게시 집합 복원
+
+`GET /v1/workspaces/{wsId}/publication/lessons`는 교사 전용 읽기 경로다. 기존 권한 검사 RPC로 현재 게시 포인터를 읽고, 해당 workspace/snapshot/verified actor(created_by)/sealed 조건으로 학생용 매니페스트 키와 해시만 조회한다. 키는 학생용 접두사를 검증하고 R2 객체 크기 제한, SHA-256, 매니페스트 형식 및 workspace/snapshot/초안 리비전 일치, UUID 중복을 확인한다. 응답은 `workspaceId`, `snapshotId`, `sourceDraftRevision`, `settingsRevision`, `lessonIds`만 포함한다. 게시를 중지했더라도 포인터가 있으면 복원하고, 포인터가 없을 때만 빈 배열을 반환한다. 객체가 없거나 검증에 실패하거나 과거 다른 교사가 만든 봉인본이면 502이며 전체 초안으로 대체하지 않는다. 응답은 no-store. 원격 스키마 변경 없이 기존 읽기 권한을 사용하며 원격 적용 검증은 후속이다. 조회 후 동시 게시 충돌 방지와 로컬 UUID 매핑은 별도 과제다.
