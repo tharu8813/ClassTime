@@ -88,3 +88,5 @@ metadata:
 - `cloud:publish-lesson-selection`은 승인 교사 창 전용 읽기 IPC다. 깨끗하게 동기화된 연결 워크스페이스에서 봉인 집합과 초안 매핑을 읽고 게시 포인터·설정/초안 리비전 및 로컬 파일/계정 재확인 후 최소 DTO만 반환한다. 불완전 복원은 명시하고 자동 게시하지 않는다. 쓰기 통합 및 UI는 별도.
 
 - 선택 게시 요청에는 선택 편집 전 관측한 `expectedSettingsRevision` 필수. 스냅샷의 초안 리비전과 구분하며, 실패 시 최신 리비전으로 자동 재시도하지 않는다. 기존 전체 게시 호환 경로는 유지한다.
+
+- 개별 게시에서 빠진 문제는 `core/learning.cjs` updateSession으로 보관한다. 기존 보관 형식에 선택적 sourceEdits/studentProject/deletedCodes/project를 보존하고 동일 문제 ID 재포함 시 현재 교사 정책·파일 ID 충돌·외부 스냅샷 검증 후 활성화한다. 이전 보관을 활성 문제에 임의 재적용하지 않는다. DB의 학습 기록·공식 성적·수강 관계·입장 코드·참조 객체는 게시본 교체로 삭제하지 않는다. 회귀 검증은 폐기 가능한 DB와 synthetic 로컬 파일에서 수행한다.
