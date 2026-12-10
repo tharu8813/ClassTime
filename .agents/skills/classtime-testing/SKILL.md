@@ -85,3 +85,5 @@ metadata:
 
 - `references/test-map.md`
 - `scripts/run-tests.cjs`, `.github/workflows/ci.yml`, `tests/helpers/`
+
+- 레거시 `core/multi-runner.cjs` C# 임시 MSBuild 프로젝트는 persistent build servers, Roslyn shared compilation, MSBuild node reuse를 비활성화한다. Windows 30초 timeout 회귀를 줄이되 실제 제한/테스트를 완화하지 않는다. 호출 계약 테스트와 기존 실제 실행·채점 테스트 모두 유지한다.

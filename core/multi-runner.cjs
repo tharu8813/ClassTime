@@ -46,7 +46,11 @@ async function prepare(language, code, dir, toolchains) {
     await fs.writeFile(path.join(dir, 'ClassTimeConsole.cs'), csharpConsoleBootstrap(), 'utf8');
     await fs.writeFile(path.join(dir, 'NuGet.Config'), '<configuration><packageSources><clear /></packageSources></configuration>', 'utf8');
     const dotnet = toolFor('csharp', 'dotnet', toolchains);
-    const compile = await runBinary(dotnet, ['build', 'ClassTime.csproj', '-o', path.join(dir, 'out'), '--nologo', '-v:q', '--ignore-failed-sources'], dir, '', COMPILE_LIMIT);
+    // This legacy build owns a temporary project. Do not share persistent MSBuild
+    // or Roslyn servers with previous runs (or their inherited pipe handles).
+    // Keep the compilation deadline and offline NuGet policy unchanged.
+    const compile = await runBinary(dotnet, ['build', 'ClassTime.csproj', '-o', path.join(dir, 'out'), '--nologo', '-v:q',
+      '--ignore-failed-sources', '--disable-build-servers', '-p:UseSharedCompilation=false', '-nr:false'], dir, '', COMPILE_LIMIT);
     if (compile.exitCode !== 0 || compile.timedOut || compile.overflow) return { compile };
     return { launch: dotnet, args: [path.join(dir, 'out', 'ClassTime.dll')], dir };
   }

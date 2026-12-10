@@ -17,3 +17,48 @@ test('C# ModuleInitializer로 UTF-8 콘솔 초기화 준비', () => {
   assert.match(content, /OutputEncoding = utf8/);
   assert.match(content, /InputEncoding = utf8/);
 });
+
+test('legacy C# execution and grading disable reusable build servers without increasing deadlines', async () => {
+  const fs = require('node:fs/promises');
+  const path = require('node:path');
+  const runnerPath = require.resolve('../core/runtime/process-runner.cjs');
+  const modulePath = require.resolve('../core/multi-runner.cjs');
+  const originalRunner = require(runnerPath);
+  const originalModule = require.cache[modulePath];
+  const calls = [];
+  let compileFails = false;
+  let isolated;
+  try {
+    require.cache[runnerPath].exports = { ...originalRunner, runBinary: async (binary, args, cwd, input, limit) => {
+      calls.push({ binary, args, cwd, input, limit });
+      if (args[0] === 'build') {
+        assert.match(await fs.readFile(path.join(cwd, 'NuGet.Config'), 'utf8'), /<packageSources><clear \/><\/packageSources>/);
+        return { exitCode: compileFails ? 1 : 0, stdout: '', stderr: '', timedOut: compileFails, overflow: false, canceled: false };
+      }
+      return { exitCode: 0, stdout: 'OK\n', stderr: '', timedOut: false, overflow: false, canceled: false };
+    } };
+    delete require.cache[modulePath];
+    isolated = require(modulePath);
+  } finally {
+    require.cache[runnerPath].exports = originalRunner;
+    require.cache[modulePath] = originalModule;
+  }
+  const options = { language: 'csharp', code: 'Console.WriteLine("OK");' };
+  assert.equal((await isolated.executeCode(options)).stdout, 'OK\n');
+  assert.equal((await isolated.gradeCode({ ...options, tests: [{ input: '', expectedOutput: 'OK' }] })).passed, true);
+  compileFails = true;
+  const failed = await isolated.executeCode(options);
+  assert.equal(failed.stage, 'compile');
+  assert.equal(failed.timedOut, true);
+  const builds = calls.filter(c => c.args[0] === 'build');
+  assert.equal(builds.length, 3);
+  assert.equal(calls.length, 5, 'failed build must not launch student code');
+  assert.equal(new Set(builds.map(c => c.cwd)).size, 3);
+  for (const build of builds) {
+    for (const flag of ['--disable-build-servers', '-p:UseSharedCompilation=false', '-nr:false', '--ignore-failed-sources']) {
+      assert.ok(build.args.includes(flag), flag);
+    }
+    assert.equal(build.limit, 30000);
+    await assert.rejects(fs.stat(build.cwd), { code: 'ENOENT' });
+  }
+});
