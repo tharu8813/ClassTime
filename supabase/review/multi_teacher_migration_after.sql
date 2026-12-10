@@ -17,7 +17,12 @@ begin
  if not private.is_service_admin(a) then raise exception 'Configured service administrator lost role'; end if;
  select request_id into strict req from public.storage_objects where object_key like 'published/%/student/%';
  if exists(select 1 from api.get_storage_object_for_actor(s,req,false)) then raise exception 'Blocked legacy student gained access'; end if;
- if exists(select 1 from api.get_student_lesson(s,e)) then raise exception 'Blocked legacy student gained lesson'; end if;
+ begin
+   perform * from api.get_student_lesson(s,e);
+   raise exception 'Blocked legacy student gained lesson';
+ exception when raise_exception then
+   if sqlerrm<>'Enrollment not active' then raise; end if;
+ end;
  -- A populated legacy course without explicit owner approval is a cutover
  -- blocker, not a reason to invent an administrator self-approval path.
  if not exists(select 1 from public.workspaces x where x.organization_id is null and not private.review_staff_active(x.created_by))
