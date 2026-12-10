@@ -10,7 +10,7 @@ import {
   type EnqueueEmailRow,
   type CompleteEmailInput,
 } from '../db/email.ts';
-import { reserveReviewEmailPermit, deferReviewOutbox, completeReviewOutbox } from '../db/review-email-budget.ts';
+import { reserveReviewEmailPermit, deferReviewOutbox, completeReviewOutbox, leaseReviewOutbox } from '../db/review-email-budget.ts';
 import { readServiceFlag } from '../db/service-flags.ts';
 import { evaluateDailyBudget } from './budget.ts';
 import { sendEmailViaResend } from './resend-client.ts';
@@ -113,12 +113,12 @@ export async function processEmailOutbox(
     };
   }
 
-  const leased = await leaseEmailDeliveries(ctx, {
-    limit,
-    leaseSeconds,
-    maxAttempts,
-    allowNonCritical: budget.allowNonCritical,
-  });
+  const leaseOptions = { limit, leaseSeconds, maxAttempts, allowNonCritical: budget.allowNonCritical };
+  // Review-only mode must use the provenance-aware lease RPC. Do not mix
+  // legacy reclamation with review permits or terminal failure semantics.
+  const leased = reviewSharedBudget === true
+    ? await leaseReviewOutbox(ctx, leaseOptions)
+    : await leaseEmailDeliveries(ctx, leaseOptions);
 
   let sent = 0;
   let retried = 0;
