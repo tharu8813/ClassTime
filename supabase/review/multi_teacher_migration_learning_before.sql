@@ -33,7 +33,14 @@ begin
  if r.id is distinct from sub then raise exception 'Legacy submission fixture failed'; end if;
  run:=api.record_grading_run(a,w,sub,gen_random_uuid(),'completed',10,true,'migration-fixture',null,
  '[{"testRef":"fixture-public","visibility":"public","outcome":"passed","earnedPoints":5,"maxPoints":5},{"testRef":"fixture-hidden","visibility":"hidden","outcome":"passed","earnedPoints":5,"maxPoints":5}]'::jsonb,true);
- if run->'officialGrade'->>'score' is distinct from '10' then raise exception 'Legacy grading fixture failed'; end if;
+ -- grades.score is numeric(12,4); compare numeric values, not JSON text.
+ if jsonb_typeof(run->'officialGrade'->'score') is distinct from 'number'
+ or (run->'officialGrade'->>'score')::numeric is distinct from 10::numeric
+ or run->'officialGrade'->>'source' is distinct from 'verified_run'
+ or run->'officialGrade'->>'passed' is distinct from 'true'
+ then raise exception 'Legacy grading fixture failed (official grade type/value/source/pass)'; end if;
+ if (select count(*) from public.grades g where g.submission_id=sub and g.source='verified_run' and g.score=10 and g.passed)<>1
+ then raise exception 'Verified grade not persisted'; end if;
  perform * from api.record_manual_grade(a,w,sub,9,true,'Synthetic migration review');
  perform * from api.create_student_feedback(a,w,sub,'Synthetic feedback','main.py',1,2);
  select id into strict rr from api.create_resubmission_request(a,w,sub,'Synthetic resubmission',null);
@@ -42,14 +49,22 @@ begin
  staff:=api.get_workspace_submission_detail(a,w,sub);
  book:=api.get_workspace_gradebook(a,w);
  select jsonb_agg(to_jsonb(x) order by x.id) into history from api.list_student_code_versions(s,e,p) x;
- if history is null or jsonb_array_length(history)<>1
- or (detail->'officialGrade'->>'score')::numeric is distinct from 9
- or jsonb_array_length(detail->'publicTests')<>1
+ if jsonb_array_length(history) is distinct from 1 then raise exception 'Legacy code history missing'; end if;
+ if (detail->'officialGrade'->>'score')::numeric is distinct from 9::numeric
+ or detail->'officialGrade'->>'source' is distinct from 'manual'
+ then raise exception 'Legacy current manual grade mismatch'; end if;
+ if jsonb_array_length(detail->'publicTests') is distinct from 1
  or detail->'publicTests'->0->>'testRef' is distinct from 'fixture-public'
- or jsonb_array_length(staff->'grades')<>2
- or jsonb_array_length(staff->'gradingRuns'->0->'tests')<>2
- or not exists(select 1 from public.storage_object_dependencies where parent_key=(select object_key from public.storage_objects where request_id=m) and child_key=(select object_key from public.storage_objects where request_id=d))
- then raise exception 'Legacy learning fixture not populated'; end if;
+ then raise exception 'Legacy student public/hidden test boundary mismatch'; end if;
+ if jsonb_array_length(staff->'grades') is distinct from 2
+ or jsonb_array_length(staff->'gradingRuns'->0->'tests') is distinct from 2
+ then raise exception 'Legacy staff grade/run history missing'; end if;
+ if jsonb_array_length(detail->'feedback') is distinct from 1
+ or jsonb_array_length(detail->'resubmissionRequests') is distinct from 1
+ or detail->'resubmissionRequests'->0->>'closedAt' is null
+ then raise exception 'Legacy feedback/resubmission history missing'; end if;
+ if not exists(select 1 from public.storage_object_dependencies where parent_key=(select object_key from public.storage_objects where request_id=m) and child_key=(select object_key from public.storage_objects where request_id=d))
+ then raise exception 'Legacy submission dependency missing'; end if;
  insert into migration_learning_fixture values(a,s,e,w,p,sub,d,m,detail,staff,book,history);
  perform * from api.update_enrollment_status(a,w,e,'blocked');
 end $seed$;
