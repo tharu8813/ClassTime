@@ -108,3 +108,24 @@ Worker API 48586583833 job 149294635851: typecheck succeeded; seven challenge-se
 ## C2c 교사 신청 및 공동 관리 서버 전용 연결 후보
 
 #208 전체 CI 재실행 성공. #209 5/5 성공, Cloud replay 48593090557 job 149318137030 bridge 및 55 migration restore PASS, Worker API 48593091035 adapter 5/5 성공. 신규 review_teacher_bridge: verified actor/session, admin proof 및 auth user lock, 신청/본인 상태/승인 대기 100건/승인·거절/정지·복귀·철회/UUID 대상 강의 초대·응답·취소/본인 inbox 100건. 기존 B2/B3 규칙 재사용, private definer 및 api invoker service_role only, 좁은 Worker DTO, 예외 mapping. SQL rollback 회귀는 실제 service_role에서 신청, 다른 사용자/세션 격리, proof 없는 승인 차단, synthetic proof 후 승인, 범위 밖 초대 및 정지 검사. Worker fake HTTP 4 tests. 아직 route 등록, 페이지네이션, 이메일 기반 교사 검색, 관리자 전체 교사 목록, 신청 취소, 실제 공동 관리 create/publish/grade/storage ACL 전환, production Auth/PostgREST/동시성 검증 및 마이그레이션 없음. 서버 전용 검토 SQL을 실제 운영에 적용하지 않는다. DEVFLOW_STOP.
+
+
+## C3a HTTP API 검토용 라우트
+
+#210 head b9cec43 전체 CI 5/5 성공. `createMultiTeacherReviewRoutes`는 11개 신규 HTTP operation을 구현한다. 기본 운영 createApp에는 등록하지 않으며, disposable test factory에서만 명시적으로 mount. `enabled`는 서버 코드 옵션이며 클라이언트 입력으로 변경 불가. 모든 경로는 no-store, 기존 signed JWT/live session/user rate limit, 엄격한 body 및 UUID 검증, DbContext를 사용한다. 관리자 심사/계정 변경은 DB 추가 인증 증명으로 제한한다. OTP issue/verify는 실제 crypto + fake HTTP DB + fake sender 테스트만 사용. 기존 /v1/admin/* 및 /v1/me/roles:request-teacher의 동작은 변경하지 않았다.
+
+| Method | Candidate path below /v1/multi-teacher | Purpose |
+|---|---|---|
+| POST | /admin/email/issue | reserve, generate, send, finish |
+| POST | /admin/email/verify | verify/consume |
+| POST | /application | request |
+| GET | /application | own status |
+| GET | /admin/applications | pending review list |
+| POST | /admin/applications/:applicationId/decision | approve/reject |
+| PATCH | /admin/teachers/:teacherId/status | status change |
+| POST | /courses/:courseId/invitations | invite UUID |
+| GET | /invitations | own inbox |
+| POST | /invitations/:invitationId/response | accept/decline |
+| DELETE | /invitations/:invitationId | cancel/revoke |
+
+운영 등록 전 OpenAPI/shared DTO/별도 관리자 origin CORS, proof를 기존 전체 관리자 endpoint에 적용, DB migration promotion, 실제 Supabase Auth/PostgREST 및 shared mail quota/suppression, 권한 cutover (workspace/publish/grade/storage), concurrency, pagination/email lookup 검증 필요. 이번 PR은 운영 라우터 변경 없음, 실제 발송/배포 없음. CI 대기. DEVFLOW_STOP.
