@@ -28,7 +28,7 @@
 |---|---|---|---|
 | `cloud:publish-status` | `{ cloudWorkspaceId }` | `publication: { workspaceId, status, snapshotId, isLive, canJoin, approvalRequired, joinEnabled, scheduledStartAt, scheduledEndAt, activeStudents, pendingStudents, studentLimit, activeJoinCode, currentDraftRevision, publishedDraftRevision, hasUnpublishedChanges }` | 현재 게시 상태·미게시 변경 여부·활성 코드 메타 조회 |
 | `cloud:publish-validate` | `{ cloudWorkspaceId? }` | `valid: boolean, issues: Array<{ level: 'error'\|'warning', message, lessonId?, problemId? }>, summary: { lessonsCount, problemsCount, hiddenTestsCount }` | 게시 전 로컬/클라우드 초안 유효성 검사(빈 문제, 평가 모드 충돌 등) |
-| `cloud:publish-publish` | `{ cloudWorkspaceId, createSnapshot?: boolean, snapshotId?, lessonIds?: string[], approvalRequired?, joinEnabled?, scheduledStartAt?, scheduledEndAt? }` | `publication, snapshot?` | (필요 시 동기화 + 스냅샷 생성 후) 온라인 게시 또는 예약 게시 |
+| `cloud:publish-publish` | `{ cloudWorkspaceId, createSnapshot?: boolean, snapshotId?, lessonIds?: string[], expectedSettingsRevision?: number, approvalRequired?, joinEnabled?, scheduledStartAt?, scheduledEndAt? }` | `publication, snapshot?` | (필요 시 동기화 + 스냅샷 생성 후) 온라인 게시 또는 예약 게시 |
 | `cloud:publish-unpublish` | `{ cloudWorkspaceId }` | `publication` | 게시 종료(`offline`) |
 | `cloud:publish-settings` | `{ cloudWorkspaceId, approvalRequired?, joinEnabled?, scheduledStartAt?, scheduledEndAt? }` | `publication` | 참여 허용·예약 시각 수정. 비공개 운영에서는 교사 승인 필수, 기존 호환용 approvalRequired 값은 서버에서 true로 강제 |
 | `cloud:publish-snapshots` | `{ cloudWorkspaceId, cursor?, limit? }` | `items, page` | 게시 스냅샷 버전 이력 조회 |
@@ -79,3 +79,5 @@
 4. **오프라인 호환성**:
    - 온라인 수업 목록에서 한 번 연 수업은 오프라인 상태에서도 로컬 캐시 `.classtime`으로 열기·코드 실행·정답 확인이 가능해야 한다.
    - 기존 로컬 `.classtime` 파일 직접 열기 및 교사 `workspace:publish`(파일 내보내기) 기능은 그대로 유지한다.
+
+선택 수업 게시에는 `expectedSettingsRevision`(선택 편집 전에 조회한 게시 설정 리비전, 양의 안전한 정수)이 필수다. Main은 값을 자동 갱신하거나 충돌 시 재시도하지 않는다. 스냅샷 생성의 `draftRevision`과 게시 포인터 전환의 `expectedSettingsRevision`은 별개다. 오래된 설정 리비전은 409 `revision_conflict`로 종료하며 봉인된 미게시 스냅샷은 보존한다. 기존 전체 게시 호출은 호환성을 위해 생략 가능하다. UI는 현재 게시 집합 조회와 함께 얻은 설정 리비전을 사용해야 한다.
