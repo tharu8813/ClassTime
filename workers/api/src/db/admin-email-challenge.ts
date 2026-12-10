@@ -88,3 +88,17 @@ export async function hasReviewAdminProof(ctx: DbContext): Promise<boolean> {
   if (row.status === 'denied' || row.status === 'unavailable') return false;
   return malformed();
 }
+
+/** Correlate provider acceptance with the verified server-side identity.
+ * A negative or malformed reply must never make a challenge available. */
+export async function bindReviewAdminProvider(ctx: DbContext, challengeId: string, providerMessageId: string): Promise<boolean> {
+  if (!UUID.test(ctx.actorId) || !UUID.test(ctx.sessionId) || !UUID.test(challengeId)
+      || ctx.env.PRIVATE_CLASSROOM_OWNER_ID?.toLowerCase() !== ctx.actorId
+      || typeof providerMessageId !== 'string' || providerMessageId.length > 255
+      || providerMessageId.trim().length === 0) return false;
+  const bound = await privilegedDb(ctx).rpc<unknown>('review_bind_admin_provider', {
+    p_actor_id: ctx.actorId, p_session_id: ctx.sessionId, p_challenge_id: challengeId,
+    p_provider_message_id: providerMessageId,
+  }, { schema: 'api', readOnly: false });
+  return bound === true;
+}
