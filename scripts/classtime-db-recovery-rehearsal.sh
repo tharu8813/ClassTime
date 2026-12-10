@@ -48,8 +48,13 @@ sed 's/^rollback;$/commit;/' "$fixture" | sql postgres
 sql postgres < supabase/review/backup_recovery_verify.sql
 sql postgres -At < supabase/review/backup_recovery_snapshot.sql > "$temp/source.snapshot"
 test -s "$temp/source.snapshot"
-# Stop on any managed-schema conflict. Preserve ownership and ACL.
-local_db_exec pg_dump -U "$db_role" --no-password -Fc postgres > "$temp/classtime.dump"
+# Supabase's managed GraphQL wrapper is initialized outside CREATE EXTENSION;
+# an empty database cannot reconstruct it via pg_dump alone. Explicitly
+# scope this application recovery drill to the database excluding GraphQL.
+# Do not drop or change GraphQL on the source, or ignore restore errors.
+local_db_exec pg_dump -U "$db_role" --no-password -Fc \
+  --exclude-extension=pg_graphql --exclude-schema=graphql --exclude-schema=graphql_public \
+  postgres > "$temp/classtime.dump"
 test -s "$temp/classtime.dump"
 (cd "$temp" && sha256sum classtime.dump > checksum && sha256sum -c checksum)
 local_db_exec createdb --no-password -U "$db_role" --template=template0 "$target"

@@ -66,3 +66,8 @@ Supabase의 자동 DB 백업은 Pro 이상(일일); Free는 별도 CLI logical e
 ## 8. 실제 ClassTime 마이그레이션 기반 논리 복구 리허설
 
 Cloud database replay의 55개 SQL 적용 및 rollback regression 직후 GitHub-hosted Linux CI 전용 `scripts/classtime-db-recovery-rehearsal.sh`가 기존 promoted fixture를 합성 데이터로만 commit하고 전체 DB를 custom-format pg_dump 한다. 같은 일회용 Supabase PostgreSQL 17 클러스터에서 template0의 독립 빈 DB로 pg_restore(--exit-on-error --single-transaction)하며 owner/ACL 생략이나 오류 무시를 사용하지 않는다. 원본/복원 대상 public/private/api, migration ledger, auth.users 행 fingerprint와 ACL/RLS/정책 메타데이터 및 실제 owner/student RPC를 검사한다. 실제 원격 접속 입력을 받지 않는다. 전역 역할과 extension binary는 같은 클러스터에서 공유하므로 독립 Supabase 프로젝트 복원, 관리형 서비스 설정, Auth 실제 로그인, R2 객체, 암호화 및 실제 백업의 증거가 아니다. 관리형 스키마 복원 오류 시 실패로 기록한다. CI 미검증 상태로 추가하며 실제 데이터 추출/원격 변경은 별도 승인. DEVFLOW_STOP.
+
+
+### GraphQL 관리 영역 분리 (CI 후속)
+
+전체 DB 덤프 자체와 SHA-256 검증은 성공했으나 새 template0 DB 복원에서 Supabase 관리 함수 `graphql_public.graphql(text,text,jsonb,jsonb)`의 GRANT가 실패했다. 이 함수는 플랫폼의 별도 초기화/확장 처리에 의존할 수 있다. 현재 리허설의 범위는 ClassTime 애플리케이션 DB 복구로 제한하고 `pg_graphql` 확장 및 `graphql`, `graphql_public` 관리 스키마를 명시적으로 덤프에서 제외한다. 원본의 확장/스키마는 변경하지 않고, 애플리케이션 스키마(public/private/api), auth 및 migration ledger의 fingerprint와 권한/RLS/RPC 검증은 유지한다. 복원 오류 무시, ACL/owner 생략 금지. 이전 '전체 DB' 서술은 이 범위로 정정한다. GraphQL과 전체 Supabase 플랫폼 복구는 별도의 미검증 영역이며, 실제 환경에서 동일한 제외 방법을 그대로 사용하라는 지시가 아니다. PostgreSQL 17 pg_dump 옵션: https://www.postgresql.org/docs/17/app-pgdump.html . CI 재검증 대기. DEVFLOW_STOP.
