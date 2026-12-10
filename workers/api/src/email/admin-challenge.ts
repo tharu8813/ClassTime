@@ -1,6 +1,6 @@
 import type { DbContext } from '../db/context.ts';
 import { reserveReviewEmailPermit } from '../db/review-email-budget.ts';
-import { privilegedDb } from '../db/privileged.ts';
+import { bindReviewAdminProvider } from '../db/admin-email-challenge.ts';
 import { readServiceFlag } from '../db/service-flags.ts';
 import { sendEmailViaResend } from './resend-client.ts';
 
@@ -25,9 +25,5 @@ export async function sendAdminChallengeEmail(ctx: DbContext, enabled: boolean,
   if(result.ok!==true)return false;
   // Provider acceptance must be correlated before finish can enable the OTP.
   // A negative/ambiguous response never triggers a second send.
-  const bound=await privilegedDb(ctx).rpc<unknown>('review_bind_admin_provider',{
-    p_actor_id:ctx.actorId,p_session_id:ctx.sessionId,p_challenge_id:input.challengeId,
-    p_provider_message_id:result.providerMessageId,
-  },{schema:'api',readOnly:false});
-  return bound===true;
+  return bindReviewAdminProvider(ctx, input.challengeId, result.providerMessageId);
 }
