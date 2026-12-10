@@ -83,3 +83,8 @@ CI 48577538484 job 149262009610은 B1/B2와 초대 수락/권한 검사를 지�
 ## Phase C1a 관리자 이메일 인증 암호학 기반
 
 `workers/api/src/auth/admin-email-challenge.ts`와 단위 테스트: unbiased CSPRNG 6자리(선행 0 유지), 전용 32바이트 hex secret HMAC-SHA256, 관리자 UUID/session UUID/challenge UUID/서버 email identity revision/만료 시각/목적 바인딩, Web Crypto verify, 잘못된 입력·키·만료 거절. 코드 5분, 시도 5회, 재발급 60초, 계정당 일일 10회, 검증 증명 30분은 검토 정책 상수이다. 암호학 helper 자체는 시도 횟수/한 번 사용/재전송/계정별 한도/메일 전달 상태를 강제하지 않으며 실제 인증 endpoint가 아니다. C1b에서 DB transaction의 compare-and-consume 및 durable throttling, 동일 계정/세션 proof, 이메일 변경 후 이전 주소 복귀도 막는 영구 revision 변경, 현재 verified password session 검증 및 발급/전송 상태를 구현해야 한다. 전용 secret 생성/등록 및 실제 Resend 전송은 미실행. Worker route/binding/배포 설정 미변경. #205 수정 CI 및 이 PR CI 대기. DEVFLOW_STOP.
+
+
+## Phase C1b 관리자 이메일 인증 DB 상태 검토
+
+#205 Cloud replay 48580198168 / job 149271523352 공동 관리 및 기존 55 migration 복원 PASS. #206 Worker API 48580477821 / job 149272515610 crypto 단위 테스트 6/6 성공, 전체 CI 성공. `admin_email_challenge_lifecycle.sql` 및 회귀 SQL: 계정별 DB 행 lock, 60초 cooldown, rolling 24h 최대 10회 발급, 5분 만료, 최대 5회, 전달 성공 전 인증 불가, 저장 digest와 신뢰된 Worker crypto 결과의 원자 소비, 성공/실패/만료/재발급 시 digest 삭제, 30분 session-bound proof, 이메일/확인시각/비밀번호 변경 시 revision 회전 및 증명 삭제, logout 후에도 발급 quota 보존. 이메일 변경 A→B→A 회귀 포함. 기존 B2/B3 별도 rollback 테스트 유지. 새 SQL은 DB 소유자 전용 검토 함수와 합성 digest/verification 결과만 사용. 실제 인증 방식(password AMR/JWT), Resend 전달, Worker↔DB RPC, 다중 트랜잭션 경합/계정 삭제 보존, 관리형 auth.users trigger 실행 권한과 Auth API의 실제 동작, production privilege review 및 migration은 미구현/미검증. 특히 실제 auth 관리자 역할에 대한 trigger 권한을 확인하기 전 원격 적용 금지. challenge history 보존 기간 및 정리 정책 필요. CI 대기. DEVFLOW_STOP.
