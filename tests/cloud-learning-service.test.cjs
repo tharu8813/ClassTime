@@ -59,7 +59,7 @@ async function createLockedLessonDoc({ userData, accountId, enrollmentId, worksp
   return { cachePath, openDocument };
 }
 
-function buildContext(fakeServer, { userData, openDocument, idleDebounceMs = 20, minIntervalMs = 50, now = Date.now } = {}) {
+function buildContext(fakeServer, { userData, openDocument, idleDebounceMs = 20, minIntervalMs = 50, now = Date.now, fetchImpl = fetch } = {}) {
   const issued = fakeServer.issue(STUDENT_ONE);
   const auth = {
     getAccountId: () => STUDENT_ONE.id,
@@ -68,7 +68,7 @@ function buildContext(fakeServer, { userData, openDocument, idleDebounceMs = 20,
   };
   const api = createApiClient({
     baseUrl: fakeServer.baseUrl,
-    fetch: (url, init) => fetch(url, init),
+    fetch: (url, init) => fetchImpl(url, init),
     role: 'student',
     version: '2.0.0',
     auth
@@ -718,6 +718,72 @@ describe('cloud learning service: autosave, conflict backup, offline queue, subm
     assert.equal(a.submission.id, b.submission.id);
     assert.equal(fake.state.submissions.size, 2);
     assert.ok(cachePath);
+  });
+
+  it('coalesces overlapping manual submission and queue replay without suppressing later intentional submissions', async () => {
+    fake = await startFakeLearningCloud();
+    const userData = await fsp.mkdtemp(path.join(os.tmpdir(), 'ct-replay-race-'));
+    tempDirs.push(userData);
+    const enrollmentId = crypto.randomUUID(), workspaceId = crypto.randomUUID(), snapshotId = crypto.randomUUID(), problemId = crypto.randomUUID();
+    fake.seedEnrollment({ enrollmentId, workspaceId, snapshotId, problems: [{ problemId, visible: true, attemptLimit: 3 }] });
+    const { cachePath, openDocument } = await createLockedLessonDoc({ userData, accountId: STUDENT_ONE.id, enrollmentId, workspaceId, snapshotId,
+      problems: [{ id: problemId, title: '제출 경합', description: '', type: 'console', points: 100,
+        files: [{ id: 'f1', path: 'Main.java', content: 'class Main {}', readOnly: false }],
+        tests: [{ id: 't1', type: 'console', input: '', expectedOutput: '', weight: 1, required: true }] }]
+    });
+    function gate() {
+      let entered, release;
+      const started = new Promise(r => { entered = r; });
+      const wait = new Promise(r => { release = r; });
+      let used = false;
+      return { started, release, fetchImpl: async (url, init) => {
+        if (!used && init?.method === 'POST' && String(url).endsWith('/submissions')) {
+          used = true; entered(); await wait;
+        }
+        return fetch(url, init);
+      } };
+    }
+    const options = { enrollmentId, problemId, alsoSaveLocalResult: false };
+    const initial = buildContext(fake, { userData, openDocument }).service;
+    fake.state.faults.forceOffline = true;
+    assert.equal((await initial.submitProblem(options)).queued, true);
+    fake.state.faults.forceOffline = false;
+    const g = gate();
+    const { service } = buildContext(fake, { userData, openDocument, fetchImpl: g.fetchImpl });
+    const replay = service.retryQueue({ enrollmentId });
+    await g.started;
+    const manual = service.submitProblem(options);
+    const sameScope = service.retryQueue({ enrollmentId });
+    g.release();
+    const [r1, m1, r2] = await Promise.all([replay, manual, sameScope]);
+    assert.equal(r1.processed, 1);
+    assert.equal(r2.processed, 1);
+    assert.equal(m1.queued, false);
+    assert.equal(fake.state.submissions.size, 1);
+    assert.equal(m1.submission.id, [...fake.state.submissions.keys()][0]);
+    assert.equal((await service.store.listQueue(STUDENT_ONE.id)).length, 0);
+    const later = await service.submitProblem(options);
+    assert.notEqual(later.submission.id, m1.submission.id);
+    assert.equal(fake.state.submissions.size, 2);
+
+    // Opposite ordering: manual retry takes ownership of the pending item before queue replay.
+    const doc = await openDocument(cachePath);
+    doc.mutate(doc.profile.id, doc.workspaceId, session => { session.codes.f1 = 'class Main { int next; }'; });
+    await doc.flush(); await doc.close();
+    fake.state.faults.forceOffline = true;
+    assert.equal((await service.submitProblem(options)).queued, true);
+    fake.state.faults.forceOffline = false;
+    const h = gate();
+    const second = buildContext(fake, { userData, openDocument, fetchImpl: h.fetchImpl }).service;
+    const manualFirst = second.submitProblem(options);
+    await h.started;
+    const retrySecond = second.retryQueue({ enrollmentId });
+    h.release();
+    const [m2, r3] = await Promise.all([manualFirst, retrySecond]);
+    assert.equal(m2.queued, false);
+    assert.equal(r3.processed, 0);
+    assert.equal(r3.remaining, 0);
+    assert.equal(fake.state.submissions.size, 3);
   });
 
   it('recovers local code, offline queue, and unresolved conflicts after force-quit and reconnects cleanly', async () => {
