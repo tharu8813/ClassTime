@@ -10,9 +10,19 @@ begin
  insert into public.user_roles(user_id,role) values(a,'admin');
  insert into private.classroom_owner(owner_id) values(a);
  ch:=private.review_reserve_admin_challenge(a,s);
- update public.service_feature_flags set enabled=false where code='email_dispatch';
+ -- Existing administrator trigger requires the recorded updater, not just
+ -- the database owner. Prove the non-admin path is still denied.
+ begin
+   update public.service_feature_flags set enabled=true,updated_by=u where code='email_dispatch';
+   raise exception 'Non-admin flag change accepted';
+ exception when raise_exception then
+   if sqlerrm<>'Administrator required' then raise; end if;
+ end;
+ update public.service_feature_flags set enabled=false,updated_by=a where code='email_dispatch';
+ if not found then raise exception 'Dispatch flag missing'; end if;
  if api.review_email_send_permit('admin',ch,1,a,s,h,2) is distinct from 'disabled' then raise exception 'Flag bypass'; end if;
- update public.service_feature_flags set enabled=true where code='email_dispatch';
+ update public.service_feature_flags set enabled=true,updated_by=a where code='email_dispatch';
+ if not found then raise exception 'Dispatch flag missing'; end if;
  if api.review_email_send_permit('admin',ch,1,a,gen_random_uuid(),h,2) is distinct from 'denied'
  or api.review_email_send_permit('admin',ch,1,a,s,h2,2) is distinct from 'denied'
  then raise exception 'Admin binding bypass'; end if;
@@ -39,6 +49,19 @@ begin
  if has_table_privilege('service_role','private.review_email_send_permits','SELECT,INSERT,UPDATE,DELETE')
  or has_function_privilege('anon','api.review_email_send_permit(text,uuid,integer,uuid,uuid,text,integer)','execute')
  or has_function_privilege('authenticated','api.review_email_send_permit(text,uuid,integer,uuid,uuid,text,integer)','execute')
+ or has_function_privilege('anon','private.review_email_send_permit(text,uuid,integer,uuid,uuid,text,integer)','execute')
+ or has_function_privilege('authenticated','private.review_email_send_permit(text,uuid,integer,uuid,uuid,text,integer)','execute')
+ or not has_function_privilege('service_role','api.review_email_send_permit(text,uuid,integer,uuid,uuid,text,integer)','execute')
+ or not has_function_privilege('service_role','private.review_email_send_permit(text,uuid,integer,uuid,uuid,text,integer)','execute')
  then raise exception 'Permit ACL mismatch'; end if;
 end $fixture$;
+-- Confirm actual service_role can call the wrapper without direct table access.
+-- No extra permit may be allocated for an invalid scope.
+set local role service_role;
+do $acl$
+begin
+ if api.review_email_send_permit('admin',gen_random_uuid(),1,null,null,repeat('a',64),2) is distinct from 'denied'
+ then raise exception 'Invalid service-role permit scope accepted'; end if;
+end $acl$;
+reset role;
 select 'PASS: review-only shared admin and outbox email attempt budget' as result;
