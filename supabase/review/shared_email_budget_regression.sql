@@ -1,4 +1,7 @@
 -- Rollback-only fixtures. No provider calls.
+-- Keep state-changing RPC assertions and subsequent reads in separate SQL
+-- statements: boolean expression evaluation order and snapshots are not a
+-- reliable sequence for checking writes performed by volatile functions.
 do $fixture$
 declare sig text; a uuid:=gen_random_uuid(); u uuid:=gen_random_uuid(); s uuid:=gen_random_uuid(); ch uuid; rid uuid; rec record;
  h text:=encode(sha256(convert_to('admin@example.invalid','UTF8')),'hex');
@@ -24,8 +27,9 @@ begin
  update public.service_feature_flags set enabled=true,updated_by=a where code='email_dispatch';
  if not found then raise exception 'Dispatch flag missing'; end if;
  if api.review_email_send_permit('admin',ch,1,a,gen_random_uuid(),h,2) is distinct from 'denied'
- or api.review_email_send_permit('admin',ch,1,a,s,h2,2) is distinct from 'denied'
- then raise exception 'Admin binding bypass'; end if;
+ then raise exception 'Admin session binding bypass'; end if;
+ if api.review_email_send_permit('admin',ch,1,a,s,h2,2) is distinct from 'denied'
+ then raise exception 'Admin recipient binding bypass'; end if;
  insert into public.email_suppressions(user_id,reason) values(a,'manual');
  if api.review_email_send_permit('admin',ch,1,a,s,h,2) is distinct from 'suppressed' then raise exception 'Admin suppression bypass'; end if;
  delete from public.email_suppressions where user_id=a;
@@ -33,40 +37,52 @@ begin
  if t>=date_trunc('day',t at time zone 'UTC') at time zone 'UTC'+interval '1 day'-interval '15 seconds'
  then raise exception 'Fixture too close to UTC rollover; rerun isolated CI'; end if;
  if api.review_email_send_permit('admin',ch,1,a,s,h,2) is distinct from 'allowed'
- or api.review_email_send_permit('admin',ch,1,a,s,h,2) is distinct from 'duplicate'
- then raise exception 'Admin permit or duplicate mismatch'; end if;
+ then raise exception 'Admin permit allocation failed'; end if;
+ if api.review_email_send_permit('admin',ch,1,a,s,h,2) is distinct from 'duplicate'
+ then raise exception 'Admin duplicate permit accepted'; end if;
  select delivery_id into strict rid from api.enqueue_email_delivery(u,'security_alert',gen_random_uuid(),null,null);
  select * into strict rec from api.lease_email_deliveries(10,120,5,true) x where x.id=rid;
  if api.review_outbox_permit(rid,rec.attempt_count,rec.lease_until,h2,2) is distinct from 'allowed'
- or api.review_outbox_permit(rid,rec.attempt_count,rec.lease_until,h2,2) is distinct from 'duplicate'
- then raise exception 'Outbox permit mismatch'; end if;
+ then raise exception 'Outbox permit allocation failed'; end if;
+ if api.review_outbox_permit(rid,rec.attempt_count,rec.lease_until,h2,2) is distinct from 'duplicate'
+ then raise exception 'Outbox duplicate permit accepted'; end if;
  if api.review_defer_outbox(rid,rec.attempt_count,rec.lease_until,'budget_exhausted') is distinct from 'already_reserved'
- or api.review_complete_outbox(rid,rec.attempt_count,rec.lease_until+interval '1 second','sent','synthetic-id',null,null) is distinct from false
- or api.review_complete_outbox(rid,rec.attempt_count,rec.lease_until,'sent','synthetic-id',null,null) is distinct from true
- then raise exception 'Reserved or stale lease lifecycle mismatch'; end if;
+ then raise exception 'Reserved permit deferral accepted'; end if;
+ if api.review_complete_outbox(rid,rec.attempt_count,rec.lease_until+interval '1 second','sent','synthetic-id',null,null) is distinct from false
+ then raise exception 'Stale lease completion accepted'; end if;
+ if api.review_complete_outbox(rid,rec.attempt_count,rec.lease_until,'sent','synthetic-id',null,null) is distinct from true
+ then raise exception 'Reserved lease completion failed'; end if;
  select delivery_id into strict rid from api.enqueue_email_delivery(u,'security_alert',gen_random_uuid(),null,null);
  select * into strict rec from api.lease_email_deliveries(10,120,5,true) x where x.id=rid;
  if api.review_outbox_permit(rid,rec.attempt_count,rec.lease_until,h2,2) is distinct from 'budget_exhausted'
  then raise exception 'Shared cap bypass'; end if;
  if api.review_email_send_permit('outbox',rid,rec.attempt_count,null,null,h2,85) is distinct from 'denied'
- or api.review_outbox_permit(rid,rec.attempt_count,rec.lease_until+interval '1 second',h2,85) is distinct from 'stale'
- or api.review_defer_outbox(rid,rec.attempt_count,rec.lease_until+interval '1 second','budget_exhausted') is distinct from 'stale'
- or api.review_complete_outbox(rid,rec.attempt_count,rec.lease_until,'sent','unreserved-id',null,null) is distinct from false
- then raise exception 'Unbound or stale lease accepted'; end if;
+ then raise exception 'Legacy unbound permit accepted'; end if;
+ if api.review_outbox_permit(rid,rec.attempt_count,rec.lease_until+interval '1 second',h2,85) is distinct from 'stale'
+ then raise exception 'Stale lease permit accepted'; end if;
+ if api.review_defer_outbox(rid,rec.attempt_count,rec.lease_until+interval '1 second','budget_exhausted') is distinct from 'stale'
+ then raise exception 'Stale lease deferral accepted'; end if;
+ if api.review_complete_outbox(rid,rec.attempt_count,rec.lease_until,'sent','unreserved-id',null,null) is distinct from false
+ then raise exception 'Unreserved send completion accepted'; end if;
  if api.review_defer_outbox(rid,rec.attempt_count,rec.lease_until,'budget_exhausted') is distinct from 'deferred'
- or not exists(select 1 from public.email_deliveries x where x.id=rid and x.status='failed' and x.attempt_count=rec.attempt_count-1
+ then raise exception 'Pre-provider deferral RPC failed'; end if;
+ if not exists(select 1 from public.email_deliveries x where x.id=rid and x.status='failed' and x.attempt_count=rec.attempt_count-1
    and x.lease_until is null and x.next_attempt_at>clock_timestamp())
- or api.review_defer_outbox(rid,rec.attempt_count,rec.lease_until,'budget_exhausted') is distinct from 'stale'
- or api.review_outbox_permit(rid,rec.attempt_count,rec.lease_until,h2,85) is distinct from 'stale'
- then raise exception 'Pre-provider deferral failed'; end if;
+ then raise exception 'Pre-provider deferral persisted state mismatch'; end if;
+ if api.review_defer_outbox(rid,rec.attempt_count,rec.lease_until,'budget_exhausted') is distinct from 'stale'
+ then raise exception 'Duplicate deferral accepted'; end if;
+ if api.review_outbox_permit(rid,rec.attempt_count,rec.lease_until,h2,85) is distinct from 'stale'
+ then raise exception 'Deferred lease permit accepted'; end if;
  -- A separate queued delivery is deferred when the dispatch flag is disabled.
  select delivery_id into strict rid from api.enqueue_email_delivery(u,'security_alert',gen_random_uuid(),null,null);
  select * into strict rec from api.lease_email_deliveries(10,120,5,true) x where x.id=rid;
  update public.service_feature_flags set enabled=false,updated_by=a where code='email_dispatch';
  if api.review_outbox_permit(rid,rec.attempt_count,rec.lease_until,h2,85) is distinct from 'disabled'
- or api.review_defer_outbox(rid,rec.attempt_count,rec.lease_until,'disabled') is distinct from 'deferred'
- or not exists(select 1 from public.email_deliveries x where x.id=rid and x.attempt_count=0 and x.status='failed' and x.lease_until is null and x.next_attempt_at>clock_timestamp())
- then raise exception 'Disabled dispatch deferral failed'; end if;
+ then raise exception 'Disabled dispatch permit accepted'; end if;
+ if api.review_defer_outbox(rid,rec.attempt_count,rec.lease_until,'disabled') is distinct from 'deferred'
+ then raise exception 'Disabled dispatch deferral RPC failed'; end if;
+ if not exists(select 1 from public.email_deliveries x where x.id=rid and x.attempt_count=0 and x.status='failed' and x.lease_until is null and x.next_attempt_at>clock_timestamp())
+ then raise exception 'Disabled dispatch persisted state mismatch'; end if;
  if (select count(*) from private.review_email_send_permits)<>2 then raise exception 'Denied permit consumed budget'; end if;
  if has_table_privilege('service_role','private.review_email_send_permits','SELECT,INSERT,UPDATE,DELETE')
  or has_function_privilege('anon','api.review_email_send_permit(text,uuid,integer,uuid,uuid,text,integer)','execute')
