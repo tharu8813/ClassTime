@@ -59,3 +59,8 @@
 기준 main `23577a07808760937d547c30d9abd623876c384c`, push CI 3종 성공. #192~195 모두 병합: 다운로드 HTTP no-store, 전환 게이트 정리, join/withdraw cache hit 현재 상태 재검증. #185 홈페이지 자동 Pages 배포는 승인 전 보류. #95/#118/#143 인수인계 댓글 갱신. #101/#106/#108 장기 보류 유지.
 
 다음 단계는 [DB·R2 백업 및 복구](../backend/PRIVATE_CLASSROOM_BACKUP_RECOVERY.md), 실제 Windows QA, 사용자 승인된 DB/owner 전환과 별도 Worker 배포, 합성 계정 E2E, 개인정보/학교/보호자 절차, 비공개 설치본 검증. 코드 통합/CI 성공이 실제 원격 운영 준비 완료를 의미하지 않는다. 실제 플랜·백업 목록/복구 테스트 및 Windows GUI 아직 미확인. DEVFLOW_STOP 유지.
+
+
+## 6. 후속 사용자 결정: 다중 교사 및 운영자 콘솔
+
+기준 main 0b7b4144bcb25a2755a73152eda2163970170270, #199 병합 및 main CI 2종 성공. #200 head 0238a43 R2 합성 복원 5/5 및 전체 CI 성공, draft 병합 대기. #201은 [관리자 승인형 다중 교사 전환](../backend/MULTI_TEACHER_CLASSROOM_DESIGN.md): 설계 단계. 기존 단일 교사 제한은 전환 전 유지, 구독·결제·기관·공개 운영 보류. 실제 서비스 관리자 로그인/이메일 확인, 교사 승인/초대/공유 구현 및 검증은 미완료. #185 Pages 자동 배포는 승인 전 HOLD. DEVFLOW_STOP.

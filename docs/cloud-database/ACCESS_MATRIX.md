@@ -1,5 +1,7 @@
 # ClassTime 2.0 실제 스키마 인벤토리
 
+> [#201 다중 교사 전환 설계](../backend/MULTI_TEACHER_CLASSROOM_DESIGN.md)의 권한 표는 목표이며 아래 실제 스키마 인벤토리를 변경하지 않는다. 새 교사 승인/초대 상태와 기존 workspace_shares 활성 권한의 분리, 관리자 인증 및 전환 후 검증 필요.
+
 STEP 8-6 완료 시점의 classtime-dev PostgreSQL 카탈로그에서 추출. 사용자 데이터가 아닌 구조 정보만 포함한다. 이 파일은 참고용이며 실행 가능한 마이그레이션은 `supabase/migrations/`에 있다.
 
 ## 테이블 및 View 권한
