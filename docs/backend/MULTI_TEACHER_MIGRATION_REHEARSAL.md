@@ -80,3 +80,18 @@ and also checks a stale revision retry does not create a second history
 row. New CI required; later grading and migration assertions have not
 yet executed. Promote a separately reviewed forward migration before
 any live repair. DEVFLOW_STOP.
+
+### C3d-4b-2 grading fixture numeric comparison
+
+Cloud replay 48673937499 job 149606909740 reached the grading result
+assertion after successful progress version creation, stale-revision
+check, attempt and submission. The previous SQL conflict-target failure
+did not recur. The fixture compared the JSON text score with '10',
+whereas public.grades.score is numeric(12,4); scale-preserving JSON
+serialization can produce '10.0000'. Compare the numeric value, require
+a JSON number, verified_run source, passed flag and persisted matching
+grade. Split subsequent fixture checks into specific failures with
+null-safe counts and explicit feedback/closed-resubmission checks.
+No scoring logic, authorization, archived migration or acceptance
+threshold changed. CI must confirm the diagnosis and remaining rehearsal.
+DEVFLOW_STOP.
