@@ -193,6 +193,23 @@ jobs:
             printf 'ROLLBACK;\n'
           } | docker exec -i "${db[0]}" psql -U postgres -d postgres -v ON_ERROR_STOP=1
           docker exec -i "${db[0]}" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "do \$\$ begin if to_regprocedure('api.review_teacher_bridge(uuid,uuid,text,uuid,uuid,text)') is not null or to_regclass('private.teacher_applications') is not null or exists(select 1 from auth.users) then raise exception 'Teacher bridge fixtures persisted'; end if; end \$\$;"
+      - name: Review existing workspace RPC multi-teacher cutover (rollback only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t db < <(docker ps --filter name=supabase_db_ --format '{{.Names}}')
+          test "${#db[@]}" -eq 1
+          {
+            printf 'BEGIN;\n'
+            cat supabase/review/multi_teacher_foundation.sql
+            cat supabase/review/multi_teacher_approval_lifecycle.sql
+            cat supabase/review/multi_teacher_course_collaboration.sql
+            cat supabase/review/multi_teacher_bridge.sql
+            cat supabase/review/multi_teacher_workspace_cutover.sql
+            cat supabase/review/multi_teacher_workspace_cutover_regression.sql
+            printf 'ROLLBACK;\n'
+          } | docker exec -i "${db[0]}" psql -U postgres -d postgres -v ON_ERROR_STOP=1
+          docker exec -i "${db[0]}" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "do \$\$ begin if to_regprocedure('private.review_staff_scope(uuid,uuid,text)') is not null or position('is_classroom_owner' in pg_get_functiondef('private.can_read_workspace(uuid,uuid)'::regprocedure))=0 or exists(select 1 from auth.users) or exists(select 1 from public.workspaces) then raise exception 'Cutover fixture persisted'; end if; end \$\$;"
       - name: Rehearse actual ClassTime schema and synthetic data backup
         shell: bash
         run: bash scripts/classtime-db-recovery-rehearsal.sh

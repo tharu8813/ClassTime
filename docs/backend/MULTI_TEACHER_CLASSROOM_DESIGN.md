@@ -129,3 +129,8 @@ Worker API 48586583833 job 149294635851: typecheck succeeded; seven challenge-se
 | DELETE | /invitations/:invitationId | cancel/revoke |
 
 운영 등록 전 OpenAPI/shared DTO/별도 관리자 origin CORS, proof를 기존 전체 관리자 endpoint에 적용, DB migration promotion, 실제 Supabase Auth/PostgREST 및 shared mail quota/suppression, 권한 cutover (workspace/publish/grade/storage), concurrency, pagination/email lookup 검증 필요. 이번 PR은 운영 라우터 변경 없음, 실제 발송/배포 없음. CI 대기. DEVFLOW_STOP.
+
+
+## C3b-1 기존 workspace DB RPC 전환 리허설
+
+#211 b4dbfef 전체 CI 4/4 성공(기존 C# timeout 재현 안 됨). 신규 rollback SQL은 기존 can_read/edit/grade_workspace, can_view_workspace_enrollments, is_workspace_owner, workspace_permissions 및 create/list_workspace 정의를 교체한다. 승인된 활성·confirmed 교사, 개인 강의 소유 관계 또는 accepted 초대만 인정. 기존 clone share나 singleton/admin role만으로 교사 접근을 열지 않으며 기관 생성은 차단. 기존 API revision 및 billing guards 보존. 권한 helper는 private definer, 제한된 service_role EXECUTE만 부여, 실제 서비스 role로 create/list/get/update/trash denial/초대 전후/철회/정지 테스트. 삭제된 강의 소유권은 restore 검사용으로 유지하고 공동 관리자의 clone 표시를 제거한다. 기존 2인자 DB guard는 session ID가 없으므로 Worker live-session gate가 필수이고 session/동시성 재검사와 기존 RPC 전체 audit가 미완료. 특히 저장소/R2, 게시/성적/학생 혼합 경로, clone/export 실제 RPC, 기존 owner bootstrap/교사 겸직 정책, Worker singleton gates, production migration/rollback/route registration은 후속 작업. 실제 schema 교체는 disposable CI transaction에서만 수행하고 종료 후 기존 singleton 정의 확인. DEVFLOW_STOP.
