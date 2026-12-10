@@ -97,3 +97,5 @@ metadata:
 - 게시 포인터 변경의 `expectedSettingsRevision`은 기존 `api.set_publication_state` 행 잠금 및 `p_expected_revision`으로 원자 검사한다. JSON body에 포함해 구버전 strict 서버의 묵시적 무시 방지 및 멱등성 범위에 포함한다. 409 시 포인터 유지, 기존 전체 게시 호환 경로는 별도.
 
 - 현재 게시 수업 복원은 `GET /v1/workspaces/{wsId}/publication/lessons`로 봉인 학생 매니페스트의 UUID만 읽는다. R 권한 검사 후 S 조회는 actor(created_by)/workspace/snapshot/sealed 조건을 모두 적용한다. R2 키·해시·스냅샷 리비전 검증 실패는 502, 포인터 부재만 빈 배열이다. 전체 초안 대체 금지, 원격 적용 검증 및 UI는 후속.
+
+- 비공개 staff API는 검증된 JWT subject와 Worker owner binding 일치 이후 DB service-role-only boolean `api.classroom_owner_matches` true가 필요하다. 기존 role/ownership/live session은 유지한다. mixed storage/announcement read는 DB owner와 Worker 불일치 시 staff fallback을 차단하고 일반 학생의 DB enrollment 검사를 유지한다. 미배포/비정상 RPC 응답은 fail-closed, 요청 간 캐시 금지. 실제 원격 migration/owner/배포 승인 전 배포하지 않는다.

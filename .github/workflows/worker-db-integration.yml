@@ -26,6 +26,11 @@ jobs:
           cache-dependency-path: workers/api/package-lock.json
       - name: Verify archived migration bytes
         run: node supabase/verify-migration-archive.cjs
+      - name: Stage pre-transition account regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          mv supabase/migrations/20261210042218_classtime_private_classroom_rehearsal.sql "$RUNNER_TEMP/private-classroom-promoted.sql"
       - name: Start disposable Supabase stack (Postgres 17, `api` schema exposed)
         shell: bash
         run: |
@@ -56,10 +61,23 @@ jobs:
           } >> "$GITHUB_ENV"
           rm -f "$RUNNER_TEMP/stack.env"
       - run: npm ci --prefix workers/api
-      - name: Worker integration tests
+      - name: Historical account API regression
         env:
           CLASSTIME_INTEGRATION: '1'
-        run: npm run test:integration --prefix workers/api
+        run: npm run test:integration --prefix workers/api -- account-api.integration.test.ts
+      - name: Apply private classroom migration to disposable stack
+        shell: bash
+        run: |
+          set -euo pipefail
+          mv "$RUNNER_TEMP/private-classroom-promoted.sql" supabase/migrations/20261210042218_classtime_private_classroom_rehearsal.sql
+          npm exec --yes --package=supabase@2.79.0 -- supabase migration up --local
+          mapfile -t db < <(docker ps --filter name=supabase_db_ --format '{{.Names}}')
+          test "${#db[@]}" -eq 1
+          docker exec -i "${db[0]}" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "notify pgrst, 'reload schema';"
+      - name: Worker private classroom integration
+        env:
+          CLASSTIME_INTEGRATION: '1'
+        run: npm run test:integration --prefix workers/api -- workspace-storage.integration.test.ts
       - name: Stop disposable stack
         if: always()
         run: npm exec --yes --package=supabase@2.79.0 -- supabase stop --no-backup

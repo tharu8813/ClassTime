@@ -46,7 +46,7 @@ import {
 } from '../http/headers.ts';
 import { DRAFT_BODY_LIMIT_BYTES } from '../middleware/body-limit.ts';
 import { requireAuth } from '../middleware/auth.ts';
-import { requireClassroomOwner, assertClassroomOwner } from '../middleware/classroom-owner.ts';
+import { requireClassroomOwner, assertClassroomOwnerAgreement } from '../middleware/classroom-owner.ts';
 import { userRateLimit } from '../middleware/rate-limit.ts';
 import { parseIdempotencyKey, withIdempotency } from '../services/idempotency.ts';
 import { waitUntilFor } from '../services/wait-until.ts';
@@ -227,7 +227,7 @@ workspaceRoutes.post('/v1/workspaces/:wsId:clone', async (c, next) => {
   if (!c.req.path.endsWith(':clone')) return next();
   return requireAuth({ liveSession: true })(c, async () => {
     await userRateLimit(c, async () => {
-      assertClassroomOwner(c.env, c.get('auth').actorId);
+      await assertClassroomOwnerAgreement(dbContext(c));
       const wsId = parseUuidParam(c.req.path.slice('/v1/workspaces/'.length).replace(/:clone$/, ''), 'wsId');
       const key = parseIdempotencyKey(c.req.header('Idempotency-Key'));
       const hasBody = c.req.raw.body !== null && c.req.header('Content-Length') !== '0';
@@ -258,7 +258,7 @@ workspaceRoutes.post('/v1/workspaces/:wsId:restore', async (c, next) => {
   if (!c.req.path.endsWith(':restore')) return next();
   return requireAuth({ liveSession: true })(c, async () => {
     await userRateLimit(c, async () => {
-      assertClassroomOwner(c.env, c.get('auth').actorId);
+      await assertClassroomOwnerAgreement(dbContext(c));
       const wsId = parseUuidParam(c.req.path.slice('/v1/workspaces/'.length).replace(/:restore$/, ''), 'wsId');
       const key = parseIdempotencyKey(c.req.header('Idempotency-Key'));
       const ctx = dbContext(c);

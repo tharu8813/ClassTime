@@ -75,8 +75,13 @@ describe('storage API (/v1/storage/*)', () => {
     expect((await request('/v1/storage/objects/' + opaque, {
       headers: { ...owner, 'If-None-Match': '"' + hash + '"' },
     }, binding)).status).toBe(304);
-    // Student-readable data must still pass the existing DB authorization.
+    // A DB owner with the wrong Worker binding cannot use mixed reads.
     purpose = 'publication_student';
+    expect((await request('/v1/storage/objects/' + opaque, {
+      headers: { ...other, 'If-None-Match': '"' + hash + '"' },
+    }, binding)).status).toBe(404);
+    // A non-owner student's existing enrollment-scoped authorization still works.
+    db.state.ownerAgreement = false;
     expect((await request('/v1/storage/objects/' + opaque, {
       headers: { ...other, 'If-None-Match': '"' + hash + '"' },
     }, binding)).status).toBe(304);

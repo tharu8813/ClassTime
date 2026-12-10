@@ -18,6 +18,14 @@ jobs:
           node-version: '22'
       - name: Verify archived migration bytes
         run: node supabase/verify-migration-archive.cjs
+      - name: Verify promoted migration and stage historical replay
+        shell: bash
+        run: |
+          set -euo pipefail
+          file=supabase/migrations/20261210042218_classtime_private_classroom_rehearsal.sql
+          echo "39cab6bbbb57d0501306a8cc150dbf9d6d2e134e5dff338ab2b15b5eceb92439  $file" | sha256sum --check
+          mv "$file" "$RUNNER_TEMP/private-classroom-promoted.sql"
+          printf 'CLASSROOM_REHEARSAL_MIGRATION=%s\n' "$file" >> "$GITHUB_ENV"
       - name: Initialize disposable Supabase stack
         shell: bash
         run: |
@@ -53,30 +61,12 @@ jobs:
             printf 'ROLLBACK;\n'
           } | docker exec -i "${db[0]}" psql -U postgres -d postgres -v ON_ERROR_STOP=1
           docker exec -i "${db[0]}" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "do \$\$ begin if exists(select 1 from auth.users) or exists(select 1 from public.workspaces) then raise exception 'Review fixtures persisted'; end if; end \$\$;"
-      - name: Generate private classroom migration with pinned CLI (disposable checkout)
+      - name: Restore exact promoted migration after historical regression
         shell: bash
         run: |
           set -euo pipefail
-          cli=(npm exec --yes --package=supabase@2.79.0 -- supabase)
-          "${cli[@]}" migration new --help
-          test -z "$(find supabase/migrations -maxdepth 1 -name '*_classtime_private_classroom_rehearsal.sql' -print)"
-          "${cli[@]}" migration new classtime_private_classroom_rehearsal
-          mapfile -t generated < <(find supabase/migrations -maxdepth 1 -name '*_classtime_private_classroom_rehearsal.sql' -print)
-          test "${#generated[@]}" -eq 1
-          file="${generated[0]}"
-          test "$(basename "$file")" = "$(find supabase/migrations -maxdepth 1 -name '*.sql' -printf '%f\n' | LC_ALL=C sort | tail -1)"
-          {
-            printf 'BEGIN;\n'
-            printf '%s\n' '-- CLI-generated rehearsal only; not approved for deployment.'
-            cat supabase/review/private_classroom_approval.sql
-            printf '\n'
-            cat supabase/review/private_classroom_owner.sql
-            printf '\nCOMMIT;\n'
-          } > "$file"
-          test "$(head -1 "$file")" = 'BEGIN;'
-          test "$(tail -1 "$file")" = 'COMMIT;'
-          sha256sum "$file"
-          printf 'CLASSROOM_REHEARSAL_MIGRATION=%s\n' "$file" >> "$GITHUB_ENV"
+          mv "$RUNNER_TEMP/private-classroom-promoted.sql" "$CLASSROOM_REHEARSAL_MIGRATION"
+          cmp "$CLASSROOM_REHEARSAL_MIGRATION" <(printf 'BEGIN;\n'; printf '%s\n' '-- CLI-generated rehearsal only; not approved for deployment.'; cat supabase/review/private_classroom_approval.sql; printf '\n'; cat supabase/review/private_classroom_owner.sql; printf '\nCOMMIT;\n')
       - name: Test private classroom owner candidate (rollback only)
         shell: bash
         run: |
@@ -96,7 +86,7 @@ jobs:
             printf 'ROLLBACK;\n'
           } | docker exec -i "${db[0]}" psql -U postgres -d postgres -v ON_ERROR_STOP=1
           docker exec -i "${db[0]}" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "do \$\$ begin if to_regclass('private.classroom_owner') is not null or exists(select 1 from auth.users) or exists(select 1 from public.workspaces) then raise exception 'Owner review fixtures persisted'; end if; end \$\$;"
-      - name: Apply generated migration through local CLI and verify post-transition behavior
+      - name: Apply promoted migration through local CLI and verify post-transition behavior
         shell: bash
         run: |
           set -euo pipefail
@@ -111,7 +101,7 @@ jobs:
           docker exec -i "${db[0]}" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "do \$\$ begin if not exists(select 1 from supabase_migrations.schema_migrations where version='$version') then raise exception 'Generated migration absent from local ledger'; end if; end \$\$;"
           docker exec -i "${db[0]}" psql -U postgres -d postgres -v ON_ERROR_STOP=1 < supabase/review/private_classroom_promoted_regression.sql
           docker exec -i "${db[0]}" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "do \$\$ begin if exists(select 1 from private.classroom_owner) or exists(select 1 from auth.users) or exists(select 1 from public.workspaces) then raise exception 'Promoted regression fixtures persisted'; end if; end \$\$;"
-      - name: Retain generated SQL for review (not for deployment)
+      - name: Retain verified pending SQL for review (not for deployment)
         uses: actions/upload-artifact@v4
         with:
           name: private-classroom-migration-rehearsal

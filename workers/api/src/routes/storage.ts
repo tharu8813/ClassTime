@@ -21,7 +21,7 @@ import { ApiError } from '../errors.ts';
 import { readJsonBody } from '../http/body.ts';
 import { matchesIfNoneMatch, parseUuidParam } from '../http/headers.ts';
 import { requireAuth } from '../middleware/auth.ts';
-import { assertClassroomOwner, isClassroomOwner, requireClassroomOwner } from '../middleware/classroom-owner.ts';
+import { assertClassroomOwnerAgreement, assertMixedReadOwnerAgreement, hasClassroomOwnerAgreement, requireClassroomOwner } from '../middleware/classroom-owner.ts';
 import { userRateLimit } from '../middleware/rate-limit.ts';
 import { parseIdempotencyKey } from '../services/idempotency.ts';
 import { buildStorageObjectKey } from '../storage/keys.ts';
@@ -51,7 +51,7 @@ const ALLOWED_PURPOSES = new Set([
 // Student writes are still checked by the existing enrollment/problem-scoped DB RPCs.
 const STUDENT_WRITE_PURPOSES = new Set(['student_draft', 'student_version', 'submission']);
 // These reads may legitimately belong to an enrolled student. The existing DB scope checks
-// still apply; distinguishing legacy staff grants on these mixed reads requires DB hardening.
+// still apply, and the DB owner must agree with the Worker binding.
 const STUDENT_READ_PURPOSES = new Set([
   ...STUDENT_WRITE_PURPOSES, 'workspace_file', 'library', 'publication_student',
 ]);
@@ -102,7 +102,7 @@ storageRoutes.post('/v1/storage/uploads', requireAuth({ liveSession: true }), us
   }
 
   if (!STUDENT_WRITE_PURPOSES.has(input.purpose)) {
-    assertClassroomOwner(c.env, c.get('auth').actorId);
+    await assertClassroomOwnerAgreement(dbContext(c));
   }
 
   const objectKey = buildStorageObjectKey({
@@ -158,7 +158,7 @@ storageRoutes.put('/v1/storage/uploads/:uploadId', requireAuth({ liveSession: tr
   }
 
   if (!STUDENT_WRITE_PURPOSES.has(record.purpose)) {
-    assertClassroomOwner(c.env, ctx.actorId);
+    await assertClassroomOwnerAgreement(ctx);
   }
 
   const bytes = await readBinaryBody(c.req.raw.body, MAX_STORAGE_OBJECT_BYTES);
@@ -229,7 +229,9 @@ storageRoutes.get('/v1/storage/objects/:objectId', requireAuth({ liveSession: tr
   }
 
   // Do not disclose whether a staff-only object exists to another account.
-  if (!STUDENT_READ_PURPOSES.has(record.purpose) && !isClassroomOwner(c.env, ctx.actorId)) {
+  if (STUDENT_READ_PURPOSES.has(record.purpose)) {
+    await assertMixedReadOwnerAgreement(ctx);
+  } else if (!await hasClassroomOwnerAgreement(ctx)) {
     throw new ApiError('not_found');
   }
 

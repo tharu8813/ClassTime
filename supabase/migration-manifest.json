@@ -399,6 +399,13 @@
       "bytes": 30234,
       "md5": "710b32b88c40269c9849c413c0db38eb",
       "path": "supabase/migrations/20261209150200_classtime_free_launch_policy.sql"
+    },
+    {
+      "version": "20261210042218",
+      "name": "classtime_private_classroom_rehearsal",
+      "bytes": 32582,
+      "md5": "708a03aa01d2d5c950f5b6679d4076d3",
+      "path": "supabase/migrations/20261210042218_classtime_private_classroom_rehearsal.sql"
     }
   ]
 }
