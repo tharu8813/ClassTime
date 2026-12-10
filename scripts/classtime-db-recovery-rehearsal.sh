@@ -119,6 +119,7 @@ echo 'PASS: ClassTime 55-migration logical backup/restore, data fingerprints, AC
 docker exec -i "$container_id" psql -X -U postgres -d "$target" -v ON_ERROR_STOP=1 < supabase/review/multi_teacher_migration_preflight.sql
 {
   printf 'BEGIN;\n'
+  cat supabase/review/student_progress_history_conflict_fix.sql
   cat supabase/review/multi_teacher_migration_learning_before.sql
   cat supabase/review/multi_teacher_migration_before.sql
   for name in multi_teacher_foundation multi_teacher_approval_lifecycle multi_teacher_course_collaboration admin_email_challenge_lifecycle admin_email_challenge_bridge multi_teacher_bridge multi_teacher_workspace_cutover multi_teacher_storage_cutover multi_teacher_worker_gate multi_teacher_mixed_access shared_email_budget shared_email_outbox_lifecycle shared_email_outbox_recovery shared_email_outbox_webhook admin_email_bounce shared_email_provider_integrity; do
