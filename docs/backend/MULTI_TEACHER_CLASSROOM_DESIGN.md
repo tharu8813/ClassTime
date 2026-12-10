@@ -98,3 +98,8 @@ CI 48577538484 job 149262009610은 B1/B2와 초대 수락/권한 검사를 지�
 ### C2a CI fixture correction
 
 Worker API 48586583833 job 149294635851: typecheck succeeded; seven challenge-service tests passed, 420 passed/1 failed/8 skipped overall. The signed AMR route requires live session but the default fake Supabase responds 404 to verify_live_session, producing DbError[404] and HTTP 500. Supply a specific fake HTTP RPC response, assert verified actor/session arguments on every request, and test revocation with an actual false RPC response. Keep production middleware and all AMR assertions unchanged. Bundle and audit were skipped; rerun required. DEVFLOW_STOP.
+
+
+## C2b 관리자 인증 서버 전용 RPC/발송 연결 후보
+
+#208 head 8364f00 Worker API 48589520485: 421 pass/8 skip, typecheck/bundle/audit 성공, 0 vulnerabilities. 일반 Ubuntu C# compile timeout(48589520275 job 149305199839)은 별도 재실행. 신규 rollback SQL은 private SECURITY DEFINER bridge(고정 search_path/관리자 및 live identity 확인/정해진 작업만)와 api SECURITY INVOKER wrapper를 service_role에만 허용한다. 기존 private 테이블 직접 접근 금지와 외부 client EXECUTE 금지 유지. Worker repository는 verified DbContext 및 configured owner로 고정하고 결과 DTO/상태 검사, quota mapping, retry 없는 쓰기. Resend adapter는 명시적 enable, 기존 email_dispatch, 명시적 발신자/키, 고정 형식과 challenge ID idempotency를 적용한다. CI에서는 실제 service_role SQL 및 fake HTTP만 사용. **미등록 route, 검토용 SQL**, 원격 migration/배포 없음. Bridge는 Worker crypto 결과를 신뢰하므로 서버 키 유출 방지와 최소 권한 검토가 필수. Auth trigger 실제 실행 권한, password AMR 실계정 검증, shared global email quota/suppression의 원자적 통합, send 후 계정 변경 및 provider 수락/실제 전달 차이, 동시 트랜잭션, PostgREST 실통합 및 promotion은 남아 있다. 실제 발송을 활성화하지 않는다. Supabase API grants/functions 문서 확인, changelog.md 조회 불가. DEVFLOW_STOP.
