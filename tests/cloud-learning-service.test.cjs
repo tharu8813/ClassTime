@@ -800,6 +800,56 @@ describe('cloud learning service: autosave, conflict backup, offline queue, subm
     await doc.close();
   });
 
+  it('recovers persisted unsent edits after restart, never uploads pristine or excluded problems, and rechecks remote revision', async () => {
+    fake = await startFakeLearningCloud();
+    const userData = await fsp.mkdtemp(path.join(os.tmpdir(), 'ct-recover-unsent-'));
+    tempDirs.push(userData);
+    const enrollmentId = crypto.randomUUID(), workspaceId = crypto.randomUUID(), snapshotId = crypto.randomUUID();
+    const [edited, clean, excluded] = Array.from({ length: 3 }, () => crypto.randomUUID());
+    fake.seedEnrollment({ enrollmentId, workspaceId, snapshotId, problems: [edited, clean, excluded].map(problemId => ({ problemId, visible: true, attemptLimit: 3 })) });
+    const problems = [edited, clean].map((id, i) => ({ id, title: '문제 ' + i, description: '', type: 'console', points: 100,
+      files: [{ id: 'f' + i, path: 'Main.java', content: 'class Main {}', readOnly: false }],
+      tests: [{ id: 't' + i, type: 'console', input: '', expectedOutput: '', weight: 1, required: true }] }));
+    const { cachePath, openDocument } = await createLockedLessonDoc({ userData, accountId: STUDENT_ONE.id, enrollmentId, workspaceId, snapshotId, problems });
+    const edit = async value => {
+      const doc = await openDocument(cachePath);
+      doc.mutate(doc.profile.id, doc.workspaceId, session => { session.codes.f0 = value; });
+      await doc.flush(); await doc.close();
+    };
+    // Persist a local edit before any cloud save request, then recreate the service.
+    await edit('class Main { int first; }');
+    const { service } = buildContext(fake, { userData, openDocument });
+    fake.state.progress.set(enrollmentId + ':' + excluded, {
+      enrollmentId, problemId: excluded, snapshotId, draftRevision: 8, state: 'in_progress', updatedAt: new Date().toISOString()
+    });
+    let scan = await service.syncProgress({ enrollmentId });
+    assert.deepEqual(scan.items.map(x => x.problemId).sort(), [edited, clean].sort());
+    assert.equal(scan.items.find(x => x.problemId === edited).needsUpload, true);
+    assert.equal(scan.items.find(x => x.problemId === clean).needsUpload, false);
+    assert.equal(fake.state.uploadCount, 0);
+    assert.equal((await service.saveDraft({ enrollmentId, problemId: edited, reason: 'recovery' })).draftRevision, 1);
+    assert.equal((await service.saveDraft({ enrollmentId, problemId: clean, reason: 'recovery' })).skipped, true);
+    assert.equal(fake.state.uploadCount, 2);
+    // Restart again: compare against the acknowledged fingerprint, not only starter text.
+    await edit('class Main {}');
+    const { service: restarted } = buildContext(fake, { userData, openDocument });
+    scan = await restarted.syncProgress({ enrollmentId });
+    assert.equal(scan.items.find(x => x.problemId === edited).needsUpload, true);
+    const remote = fake.state.progress.get(enrollmentId + ':' + edited);
+    remote.draftRevision = 2;
+    const uploads = fake.state.uploadCount;
+    const refused = await restarted.saveDraft({ enrollmentId, problemId: edited, reason: 'recovery' });
+    assert.equal(refused.conflict.serverRevision, 2);
+    assert.equal(fake.state.uploadCount, uploads);
+    assert.equal(fake.state.progress.get(enrollmentId + ':' + edited).draftRevision, 2);
+    scan = await restarted.syncProgress({ enrollmentId });
+    assert.equal(scan.items.find(x => x.problemId === edited).needsUpload, false);
+    assert.equal(scan.items.find(x => x.problemId === edited).hasConflict, true);
+    const doc = await openDocument(cachePath);
+    assert.equal(doc.get(doc.profile.id, doc.workspaceId).codes.f0, 'class Main {}');
+    await doc.close();
+  });
+
   it('handles lesson unpublish (410 gone) and enrollment block (403 forbidden) without losing local work', async () => {
     fake = await startFakeLearningCloud();
     const userData = await fsp.mkdtemp(path.join(os.tmpdir(), 'classtime-8b-access-'));
