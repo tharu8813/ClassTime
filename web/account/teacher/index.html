@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' https://cdn.jsdelivr.net; font-src https://cdn.jsdelivr.net; img-src 'self'; connect-src 'self' https://*.supabase.co https://*.workers.dev https://api-dev.class-time.app; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#0a0f2c">
+  <title>교사 승인 신청 | ClassTime 계정</title>
+  <link rel="icon" href="../assets/classtime.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.css" integrity="sha384-2nNKoOPayicGa+aRguOQuiZP+RqQ4G3jalfDeOgftkKD7zBM2gJXTwcFqCZltdv0" crossorigin="anonymous" referrerpolicy="no-referrer">
+  <link rel="stylesheet" href="../assets/account.css">
+  <script src="../assets/config.js"></script>
+  <script type="module" src="../assets/js/pages/teacher.mjs"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">본문 바로가기</a>
+  <header class="acct-header">
+    <div class="inner">
+      <a class="brand" href="../"><img src="../assets/classtime.svg" width="28" height="28" alt="">ClassTime <small>계정</small></a>
+      <nav aria-label="계정 메뉴">
+        <a href="../privacy/">개인정보·회원 탈퇴</a>
+        <a data-link="home" href="https://tharu8813.github.io/ClassTime/">ClassTime 홈페이지</a>
+      </nav>
+    </div>
+  </header>
+  <div class="mode-banner" role="note" data-mode-banner hidden></div>
+  <main id="main" class="acct-main">
+    <section class="card stack" data-page-error hidden aria-labelledby="page-error-title">
+      <div class="status-icon err" aria-hidden="true">!</div>
+      <h1 class="title" id="page-error-title">페이지를 열 수 없습니다</h1>
+      <p data-page-error-text></p>
+      <p class="muted">잠시 후 새로 고침해 보세요. 문제가 계속되면 <a href="https://github.com/tharu8813/ClassTime/issues">문제 신고</a>로 알려 주세요.</p>
+    </section>
+
+    <section class="card stack" data-view="disabled" data-title="교사 승인 신청" aria-labelledby="disabled-title">
+      <p class="eyebrow">ClassTime Editor</p>
+      <h1 class="title" id="disabled-title">교사 승인 신청 준비 중</h1>
+      <p class="lead">다중 교사 계정 기능을 준비하고 있습니다. 현재 실제 교사 승인 신청은 열려 있지 않습니다.</p>
+      <a class="btn" href="../">계정 홈으로</a>
+    </section>
+    <section class="card stack" data-view="signin" hidden data-title="교사 승인 신청" aria-labelledby="signin-title">
+      <p class="eyebrow">계정 관리</p>
+      <h1 class="title" id="signin-title">교사 승인 신청</h1>
+      <p class="lead">가입 및 이메일 확인을 완료한 뒤 교사 권한을 신청합니다. 이 화면은 가상 계정만 사용하는 미리보기입니다. 실제 비밀번호를 입력하지 마세요.</p>
+      <form id="signin-form" novalidate>
+        <p class="notice err form-alert" role="alert" data-form-alert hidden></p>
+        <div class="field">
+          <label for="signin-email">이메일</label>
+          <input id="signin-email" name="email" type="email" autocomplete="email" inputmode="email" spellcheck="false" required aria-describedby="signin-email-error">
+          <p class="field-error" id="signin-email-error" hidden></p>
+        </div>
+        <div class="field">
+          <label for="signin-password">비밀번호</label>
+          <div class="input-row">
+            <input id="signin-password" name="password" type="password" autocomplete="current-password" required aria-describedby="signin-password-error">
+            <button class="toggle" type="button" data-toggle-password="signin-password" aria-label="비밀번호 보기">보기</button>
+          </div>
+          <p class="field-error" id="signin-password-error" hidden></p>
+        </div>
+        <button class="btn btn-primary" type="submit">로그인하여 계속</button>
+      </form>
+      <p class="muted">계정이 없다면 <a href="../signup/">계정 만들기</a>에서 가입 흐름을 확인하세요. 이메일 확인 후 이 화면으로 돌아오세요.</p>
+      <p class="muted">예시 이메일: teacher@example.invalid · 비밀번호: 임의의 미리보기용 값</p>
+    </section>
+
+    <section class="card stack" data-view="application" data-title="교사 승인 상태" hidden aria-labelledby="application-title">
+      <p class="eyebrow">ClassTime Editor · 미리보기</p>
+      <h1 class="title" id="application-title" data-teacher-title>교사 승인 신청</h1>
+      <p class="lead" data-teacher-description></p>
+      <p class="notice info" role="note">가상 신청 상태입니다. 실제 교사 권한이나 강의 접근이 부여되지 않습니다.</p>
+      <div class="actions">
+        <button class="btn btn-primary" type="button" id="apply-btn" disabled>교사 권한 신청</button>
+        <button class="btn" type="button" id="refresh-btn">상태 새로 고침</button>
+        <button class="btn" type="button" id="signout-btn">로그아웃</button>
+      </div>
+      <p class="notice err" role="alert" data-teacher-error hidden></p>
+      <fieldset class="stack">
+        <legend>미리보기 전용 상태 전환</legend>
+        <p class="muted">관리자의 심사 결과를 가상으로 확인합니다. 실제 승인 기능이 아닙니다.</p>
+        <label for="preview-state">가상 신청 상태</label>
+        <select id="preview-state">
+          <option value="none">미신청</option>
+          <option value="pending">승인 대기</option>
+          <option value="active">승인 완료</option>
+          <option value="rejected">거절</option>
+          <option value="withdrawn">철회</option>
+          <option value="suspended">권한 정지</option>
+          <option value="revoked">권한 철회</option>
+        </select>
+      </fieldset>
+    </section>
+    <p class="sr-only" aria-live="polite" data-live></p>
+  </main>
+  <footer class="acct-footer">
+    <div class="inner">
+      <span>© ClassTime · MIT License</span>
+      <nav aria-label="바닥글">
+        <a href="../privacy/">개인정보·회원 탈퇴</a>
+        <a href="../#policies">이용약관·개인정보 처리방침(준비 중)</a>
+        <a href="https://github.com/tharu8813/ClassTime/issues">문제 신고</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>
