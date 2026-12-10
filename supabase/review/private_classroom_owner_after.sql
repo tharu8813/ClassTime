@@ -5,7 +5,9 @@ declare f private_approval_fixture%rowtype; x private_owner_fixture%rowtype; n i
 begin
   select * into strict f from private_approval_fixture;
   select * into strict x from private_owner_fixture;
-  if private.is_classroom_owner(f.teacher) or private.can_edit_workspace(f.workspace,f.teacher)
+  if api.classroom_owner_matches(f.teacher) is distinct from false
+     or api.classroom_owner_matches(null) is distinct from false
+     or private.is_classroom_owner(f.teacher) or private.can_edit_workspace(f.workspace,f.teacher)
      or private.is_service_admin(f.teacher) then raise exception 'Missing config allowed staff'; end if;
   select count(*) into n from api.get_storage_object_for_actor(f.legacy_student,x.manifest_request,false);
   if n <> 1 then raise exception 'Missing owner config broke student read'; end if;
@@ -16,7 +18,10 @@ begin
      or has_table_privilege('authenticated','private.classroom_owner','SELECT')
      or has_table_privilege('anon','private.classroom_owner','SELECT')
      or has_function_privilege('authenticated','private.is_classroom_owner(uuid)','EXECUTE')
-     or has_function_privilege('anon','private.is_classroom_owner(uuid)','EXECUTE') then
+     or has_function_privilege('anon','private.is_classroom_owner(uuid)','EXECUTE')
+     or has_function_privilege('authenticated','api.classroom_owner_matches(uuid)','EXECUTE')
+     or has_function_privilege('anon','api.classroom_owner_matches(uuid)','EXECUTE')
+     or not has_function_privilege('service_role','api.classroom_owner_matches(uuid)','EXECUTE') then
     raise exception 'Owner configuration ACL too broad';
   end if;
 end $$;
@@ -36,7 +41,10 @@ declare f private_approval_fixture%rowtype; x private_owner_fixture%rowtype; n i
 begin
   select * into strict f from private_approval_fixture;
   select * into strict x from private_owner_fixture;
-  if not private.is_classroom_owner(f.teacher)
+  if api.classroom_owner_matches(f.teacher) is distinct from true
+     or api.classroom_owner_matches(x.other_teacher) is distinct from false
+     or api.classroom_owner_matches(f.fresh_student) is distinct from false
+     or not private.is_classroom_owner(f.teacher)
      or not private.can_read_workspace(f.workspace,f.teacher)
      or not private.can_edit_workspace(f.workspace,f.teacher)
      or not private.can_grade_workspace(f.workspace,f.teacher)
