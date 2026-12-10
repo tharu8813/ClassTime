@@ -2,6 +2,7 @@
 // Teacher-only cloud:publish-* IPC handlers (electron/ipc-security.cjs enforces teacher boundary).
 const { CloudError, toPublicError } = require('../errors.cjs');
 const { createCloudPublishService, extractIssue } = require('./service.cjs');
+const { normalizeLessonIds } = require('./client.cjs');
 
 const PUBLISH_CLOUD_CHANNELS = Object.freeze([
   'cloud:publish-status',
@@ -75,12 +76,17 @@ function registerCloudPublishHandlers(ipc, {
 
   ipc.handle('cloud:publish-publish', async (_e, payload) => {
     try {
-      assertKeys(payload, ['cloudWorkspaceId', 'createSnapshot', 'snapshotId', 'approvalRequired', 'joinEnabled', 'scheduledStartAt', 'scheduledEndAt']);
+      assertKeys(payload, ['cloudWorkspaceId', 'createSnapshot', 'snapshotId', 'lessonIds', 'approvalRequired', 'joinEnabled', 'scheduledStartAt', 'scheduledEndAt']);
+      const lessonIds = payload?.lessonIds === undefined ? undefined : normalizeLessonIds(payload.lessonIds);
+      if (lessonIds !== undefined && ((payload.createSnapshot !== undefined && payload.createSnapshot !== true) || payload.snapshotId != null)) {
+        throw new CloudError('invalid_request');
+      }
       return {
         ok: true,
         ...(await svc.publish({
           cloudWorkspaceId: assertUuid(payload?.cloudWorkspaceId),
           createSnapshot: payload?.createSnapshot,
+          ...(lessonIds !== undefined ? { lessonIds } : {}),
           snapshotId: payload?.snapshotId !== undefined && payload?.snapshotId !== null ? assertUuid(payload.snapshotId) : undefined,
           approvalRequired: payload?.approvalRequired,
           joinEnabled: payload?.joinEnabled,

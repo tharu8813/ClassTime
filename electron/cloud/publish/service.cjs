@@ -1,7 +1,7 @@
 'use strict';
 // Orchestration service for ClassTime Editor online publication, join codes, and enrollment management.
 const { CloudError } = require('../errors.cjs');
-const { createPublishClient, revisionOrNull } = require('./client.cjs');
+const { createPublishClient, revisionOrNull, normalizeLessonIds } = require('./client.cjs');
 const { validateWorkspaceFile } = require('./validate.cjs');
 
 function extractIssue(error) {
@@ -149,6 +149,7 @@ function createCloudPublishService({
     cloudWorkspaceId,
     createSnapshot = true,
     snapshotId,
+    lessonIds,
     approvalRequired,
     joinEnabled,
     scheduledStartAt,
@@ -156,8 +157,16 @@ function createCloudPublishService({
   } = {}) {
     const c = requireClient();
     try {
+      const selection = lessonIds === undefined ? undefined : normalizeLessonIds(lessonIds);
+      if (selection !== undefined && (createSnapshot !== true || snapshotId != null)) {
+        throw new CloudError('invalid_request');
+      }
       const filename = openFilename();
       const syncInfo = readSyncInfo(cloudWorkspaceId);
+      if (selection !== undefined && syncInfo?.hasConflict) throw new CloudError('conflict_unresolved');
+      if (selection !== undefined && syncInfo?.hasLocalChanges && !syncEngine?.syncWorkspace) {
+        throw new CloudError('precondition_failed');
+      }
       let expectedDraftRevision = revisionOrNull(syncInfo?.lastSyncedRevision);
       if (filename && syncInfo?.hasLocalChanges && syncEngine?.syncWorkspace) {
         log(`온라인 게시 전 로컬 변경 사항 동기화 시작: ${cloudWorkspaceId}`);
@@ -182,7 +191,8 @@ function createCloudPublishService({
         if (expectedDraftRevision === null) throw new CloudError('precondition_failed');
         const snapRes = await c.createSnapshot({
           workspaceId: cloudWorkspaceId,
-          ifMatch: String(expectedDraftRevision)
+          ifMatch: String(expectedDraftRevision),
+          ...(selection !== undefined ? { lessonIds: selection } : {})
         });
         createdSnapshot = snapRes.snapshot;
         targetSnapshotId = createdSnapshot?.id || null;
