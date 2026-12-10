@@ -266,3 +266,66 @@ test('selected publication requires matching sealed lesson IDs and revision befo
   assert.deepEqual(calls[0].opts.body, {});
   assert.ok(calls[1].url.endsWith('/publication:publish'));
 });
+
+test('restores only verified published lessons against the clean linked draft, preserving missing IDs', async () => {
+  const { createCloudPublishService } = require('../electron/cloud/publish/service.cjs');
+  const workspaceId = crypto.randomUUID(), snapshotId = crypto.randomUUID();
+  const first = crypto.randomUUID(), missing = crypto.randomUUID();
+  const calls = [];
+  let accountId = 'synthetic-account', filename = 'synthetic.classworkspace';
+  let link = { linked: true, cloudWorkspaceId: workspaceId, lastSyncedRevision: 7, localRevision: 3, hasLocalChanges: false };
+  const base = { workspaceId, snapshotId, sourceDraftRevision: 3, settingsRevision: 4, lessonIds: [first, missing] };
+  let selected = { ...base, privateMaterials: ['must-not-leak'] };
+  let publication = { workspaceId, snapshotId, currentDraftRevision: 7, publishedDraftRevision: 3, settingsRevision: 4 };
+  let draftRevision = 7, afterRead = () => {};
+  const api = { request: async (method, url) => {
+    calls.push({ method, url });
+    if (url.endsWith('/publication/lessons')) return { data: selected };
+    if (url.endsWith('/draft')) return { data: { workspace: { id: workspaceId, draftRevision }, lessons: [{ id: first, legacyId: 'lesson_1' }] } };
+    if (url.endsWith('/publication')) { afterRead(); return { data: publication }; }
+    throw new Error('Unexpected request');
+  } };
+  const service = createCloudPublishService({ api, auth: { getAccountId: () => accountId },
+    workspaceApi: { hasOpenWorkspace: () => true, getFilename: () => filename },
+    syncEngine: { getStatus: () => link } });
+  const restore = () => service.getLessonSelection({ cloudWorkspaceId: workspaceId });
+  const result = await restore();
+  assert.deepEqual(result.selection, { ...base, draftRevision: 7, localIds: ['lesson_1'], missingCloudIds: [missing], complete: false });
+  assert.equal(calls.length, 3);
+  assert.ok(calls.every(c => c.method === 'GET'));
+  for (const invalid of [
+    { ...base, workspaceId: crypto.randomUUID() }, { ...base, snapshotId: null }, { ...base, settingsRevision: '4' },
+    { ...base, lessonIds: [] }, { ...base, lessonIds: [first, first.toUpperCase()] }, { ...base, sourceDraftRevision: null },
+    { ...base, lessonIds: ['local_1'] }, { ...base, lessonIds: Array(1) }
+  ]) {
+    selected = invalid;
+    await assert.rejects(restore(), { code: 'invalid_response' });
+  }
+  selected = base;
+  publication = { ...publication, settingsRevision: 5 };
+  await assert.rejects(restore(), { code: 'revision_conflict' });
+  publication = { ...publication, settingsRevision: 4 };
+  draftRevision = 8;
+  await assert.rejects(restore(), { code: 'revision_conflict' });
+  draftRevision = 7;
+  afterRead = () => { filename = 'other.classworkspace'; };
+  await assert.rejects(restore(), { code: 'conflict_unresolved' });
+  afterRead = () => { accountId = 'other-account'; };
+  filename = 'synthetic.classworkspace';
+  await assert.rejects(restore(), { code: 'conflict_unresolved' });
+  afterRead = () => {};
+  const before = calls.length;
+  for (const [change, code] of [
+    [{ hasLocalChanges: true }, 'precondition_failed'], [{ accountMismatch: true }, 'account_mismatch'],
+    [{ hasConflict: true }, 'conflict_unresolved'], [{ linked: false }, 'workspace_not_linked']
+  ]) {
+    const saved = link; link = { ...link, ...change };
+    await assert.rejects(restore(), { code });
+    link = saved;
+  }
+  assert.equal(calls.length, before);
+  selected = { workspaceId, snapshotId: null, sourceDraftRevision: null, settingsRevision: 4, lessonIds: [] };
+  publication = { ...publication, snapshotId: null, publishedDraftRevision: null };
+  assert.deepEqual((await restore()).selection.localIds, []);
+  assert.equal((await restore()).selection.complete, true);
+});

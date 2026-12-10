@@ -6,6 +6,7 @@ const { normalizeLessonIds } = require('./client.cjs');
 
 const PUBLISH_CLOUD_CHANNELS = Object.freeze([
   'cloud:publish-status',
+  'cloud:publish-lesson-selection',
   'cloud:publish-validate',
   'cloud:publish-publish',
   'cloud:publish-unpublish',
@@ -61,6 +62,13 @@ function registerCloudPublishHandlers(ipc, {
     try {
       assertKeys(payload, ['cloudWorkspaceId']);
       return { ok: true, ...(await svc.getStatus({ cloudWorkspaceId: assertUuid(payload?.cloudWorkspaceId) })) };
+    } catch (error) { return failure(error); }
+  });
+
+  ipc.handle('cloud:publish-lesson-selection', async (_e, payload) => {
+    try {
+      assertKeys(payload, ['cloudWorkspaceId']);
+      return { ok: true, ...(await svc.getLessonSelection({ cloudWorkspaceId: assertUuid(payload?.cloudWorkspaceId) })) };
     } catch (error) { return failure(error); }
   });
 

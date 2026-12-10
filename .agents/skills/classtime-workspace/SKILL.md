@@ -85,4 +85,6 @@ metadata:
 
 - 개별 게시 로컬 ID 매핑: `electron/cloud/publish/lesson-index.cjs`의 초안 범위/리비전 검증, `legacyId` 우선 식별 규칙을 사용한다. 미존재 게시 수업을 `missingCloudIds`로 보존하고 복원 불완전 상태에서 임의 재게시 금지. 아직 UI/IPC 연결 전이다.
 
+- `cloud:publish-lesson-selection`은 승인 교사 창 전용 읽기 IPC다. 깨끗하게 동기화된 연결 워크스페이스에서 봉인 집합과 초안 매핑을 읽고 게시 포인터·설정/초안 리비전 및 로컬 파일/계정 재확인 후 최소 DTO만 반환한다. 불완전 복원은 명시하고 자동 게시하지 않는다. 쓰기 통합 및 UI는 별도.
+
 - 선택 게시 요청에는 선택 편집 전 관측한 `expectedSettingsRevision` 필수. 스냅샷의 초안 리비전과 구분하며, 실패 시 최신 리비전으로 자동 재시도하지 않는다. 기존 전체 게시 호환 경로는 유지한다.

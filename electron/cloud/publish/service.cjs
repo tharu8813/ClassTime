@@ -3,6 +3,7 @@
 const { CloudError } = require('../errors.cjs');
 const { createPublishClient, revisionOrNull, normalizeLessonIds } = require('./client.cjs');
 const { validateWorkspaceFile } = require('./validate.cjs');
+const { loadLessonIndex } = require('./lesson-index.cjs');
 
 function extractIssue(error) {
   const details = error?.details;
@@ -120,6 +121,40 @@ function createCloudPublishService({
       emitError(cloudWorkspaceId, error);
       throw error;
     }
+  }
+
+  async function getLessonSelection({ cloudWorkspaceId } = {}) {
+    const c = requireClient();
+    const accountId = auth.getAccountId();
+    const filename = openFilename();
+    const initial = readSyncInfo(cloudWorkspaceId);
+    function assertCleanLink(info) {
+      if (!info || !filename) throw new CloudError('workspace_not_linked');
+      if (info.accountMismatch) throw new CloudError('account_mismatch');
+      if (info.hasConflict) throw new CloudError('conflict_unresolved');
+      if (info.hasLocalChanges || !Number.isSafeInteger(info.lastSyncedRevision) || info.lastSyncedRevision < 1) {
+        throw new CloudError('precondition_failed');
+      }
+    }
+    assertCleanLink(initial);
+    const draftRevision = initial.lastSyncedRevision;
+    const selected = await c.getPublishedLessonSelection({ workspaceId: cloudWorkspaceId });
+    const index = await loadLessonIndex(api, { workspaceId: cloudWorkspaceId, expectedDraftRevision: draftRevision });
+    // Recheck publication pointer after reading draft, never adopt a newer settings revision implicitly.
+    const latest = await c.getPublication({ workspaceId: cloudWorkspaceId });
+    const pub = latest.publication;
+    if (pub?.workspaceId?.toLowerCase() !== selected.workspaceId
+      || (pub.snapshotId?.toLowerCase() ?? null) !== selected.snapshotId
+      || pub.revision !== selected.settingsRevision || pub.currentDraftRevision !== draftRevision
+      || pub.publishedDraftRevision !== selected.sourceDraftRevision) throw new CloudError('revision_conflict');
+    if (auth.getAccountId() !== accountId || openFilename() !== filename) throw new CloudError('conflict_unresolved');
+    const final = readSyncInfo(cloudWorkspaceId);
+    assertCleanLink(final);
+    if (final.lastSyncedRevision !== draftRevision || final.localRevision !== initial.localRevision) {
+      throw new CloudError('revision_conflict');
+    }
+    const restored = index.restorePublishedSelection(selected.lessonIds);
+    return { selection: { ...selected, draftRevision, ...restored } };
   }
 
   async function validate({ cloudWorkspaceId } = {}) {
@@ -346,6 +381,7 @@ function createCloudPublishService({
 
   return {
     getStatus,
+    getLessonSelection,
     validate,
     publish,
     unpublish,
