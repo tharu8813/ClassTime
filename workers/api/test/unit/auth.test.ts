@@ -210,3 +210,27 @@ describe('remote JWKS (Supabase /auth/v1/.well-known/jwks.json)', () => {
       .rejects.toMatchObject({ code: 'upstream_unavailable' });
   });
 });
+
+
+describe('verified password AMR for future admin challenge service', () => {
+  it('propagates signed password AMR after normal token/session verification', async () => {
+    const { app, request, signer } = await makeTestApp();
+    app.get('/v1/test-admin-amr', requireAuth({ liveSession: true }), c =>
+      c.json({ passwordAuthenticatedAt: c.get('auth').passwordAuthenticatedAt ?? null }));
+    const now = nowSeconds();
+    for (const [claims, expected] of [
+      [{ is_anonymous: false, iat: now, amr: [{ method: 'password', timestamp: now-1 }] }, now-1],
+      [{ is_anonymous: false, iat: now, amr: [{ method: 'otp', timestamp: now-1 }] }, null],
+      [{ is_anonymous: false, iat: now, user_metadata: { amr: [{ method: 'password', timestamp: now-1 }] } }, null],
+      [{ is_anonymous: true, iat: now, amr: [{ method: 'password', timestamp: now-1 }] }, null],
+      [{ is_anonymous: false, iat: now, client_id: 'oauth-client', amr: [{ method: 'password', timestamp: now-1 }] }, null],
+      [{ is_anonymous: false, iat: now, amr: [{ method: 'password', timestamp: now+1 }] }, null],
+      [{ is_anonymous: false, iat: now, amr: [{ method: 'password', timestamp: String(now-1) }] }, null],
+    ] as const) {
+      const token = await signer.sign(validClaims(claims));
+      const res = await request('/v1/test-admin-amr', { headers: bearer(token) });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ passwordAuthenticatedAt: expected });
+    }
+  });
+});

@@ -10,6 +10,8 @@ export interface AuthContext {
   accessToken: string;
   /** Token expiry (seconds since epoch). */
   expiresAt: number;
+  /** Optional signed password AMR timestamp; never derived from metadata. */
+  passwordAuthenticatedAt?: number;
 }
 
 export interface AppVariables {
