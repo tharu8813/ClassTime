@@ -66,9 +66,63 @@ function resolveCloudConfig({ packaged = true, env = process.env, defaults = DEF
   return Object.freeze(config);
 }
 
+// Packaging writes a fixed profile inside the integrity-checked ASAR. Never
+// read runtime environment variables or external configuration for installed apps.
+const BUILD_CLOUD_MARKER = require('node:path').join(__dirname, '..', 'build-cloud.json');
+const OFFLINE_PROFILE = Object.freeze({ profile: 'offline', endpoints: DEFAULT_ENDPOINTS });
+function validateBuildCloudProfile(value) {
+  const exact = (obj, keys) => obj && typeof obj === 'object' && !Array.isArray(obj)
+    && Object.keys(obj).length === keys.length && keys.every(key => Object.hasOwn(obj, key));
+  if (!exact(value, ['profile', 'endpoints']) || !exact(value.endpoints, Object.keys(DEFAULT_ENDPOINTS))) {
+    throw new Error('설치본 클라우드 설정 형식이 올바르지 않습니다.');
+  }
+  const { profile, endpoints } = value;
+  if (profile === 'offline') {
+    if (Object.values(endpoints).some(v => v !== '')) throw new Error('오프라인 설치본은 클라우드 주소를 포함할 수 없습니다.');
+    return OFFLINE_PROFILE;
+  }
+  if (profile !== 'private-classroom' || Object.values(endpoints).some(v => typeof v !== 'string' || !v.trim())) {
+    throw new Error('비공개 교육용 설치본 설정이 완전하지 않습니다.');
+  }
+  const normalized = resolveCloudConfig({ packaged: true, defaults: endpoints });
+  const clean = {};
+  for (const key of ['apiBaseUrl', 'supabaseUrl', 'webAccountUrl']) {
+    const url = new URL(normalized[key]);
+    if (url.pathname !== '/' || url.port || !url.hostname.includes('.') || require('node:net').isIP(url.hostname)
+      || url.hostname.endsWith('.localhost') || url.hostname.endsWith('.local')) {
+      throw new Error('비공개 설치본에는 승인된 HTTPS 서비스 origin만 지정하세요.');
+    }
+    clean[key] = url.origin;
+  }
+  if (new Set(Object.values(clean)).size !== 3) throw new Error('비공개 설치본의 API·인증·계정 주소를 구분하세요.');
+  clean.publishableKey = normalized.publishableKey;
+  return Object.freeze({ profile, endpoints: Object.freeze(clean) });
+}
+
+function readPackagedCloudProfile(filename = BUILD_CLOUD_MARKER) {
+  let raw;
+  try { raw = require('node:fs').readFileSync(filename, 'utf8'); }
+  catch (error) {
+    // Backward compatibility with already released offline packages.
+    if (error.code === 'ENOENT') return OFFLINE_PROFILE;
+    throw new Error('설치본 클라우드 설정을 읽을 수 없습니다.');
+  }
+  try { return validateBuildCloudProfile(JSON.parse(raw)); }
+  catch { throw new Error('설치본 클라우드 설정이 올바르지 않습니다.'); }
+}
+
+function allowsPublicAppUpdates(filename = BUILD_CLOUD_MARKER) {
+  try { return readPackagedCloudProfile(filename).profile === 'offline'; }
+  catch { return false; }
+}
+
 // A broken development override must not stop the app: fall back to "not configured".
 function safeResolveCloudConfig(options = {}, log = () => {}) {
-  try { return resolveCloudConfig(options); }
+  try {
+    const defaults = options.packaged !== false && options.defaults === undefined
+      ? readPackagedCloudProfile().endpoints : options.defaults;
+    return resolveCloudConfig({ ...options, ...(defaults ? { defaults } : {}) });
+  }
   catch (error) {
     log(`클라우드 설정을 사용할 수 없습니다: ${error.message}`);
     const fallback = resolveCloudConfig({ packaged: true, defaults: DEFAULT_ENDPOINTS });
@@ -76,4 +130,4 @@ function safeResolveCloudConfig(options = {}, log = () => {}) {
   }
 }
 
-module.exports = { DEFAULT_ENDPOINTS, DEV_ENDPOINTS, ENV_NAMES, resolveCloudConfig, safeResolveCloudConfig, normalizeBaseUrl, normalizePublishableKey, decodeJwtPayload };
+module.exports = { BUILD_CLOUD_MARKER, OFFLINE_PROFILE, validateBuildCloudProfile, readPackagedCloudProfile, allowsPublicAppUpdates, DEFAULT_ENDPOINTS, DEV_ENDPOINTS, ENV_NAMES, resolveCloudConfig, safeResolveCloudConfig, normalizeBaseUrl, normalizePublishableKey, decodeJwtPayload };
