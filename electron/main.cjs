@@ -675,7 +675,8 @@ app.whenReady().then(async () => {
   if (javaLanguageServer) javaLanguageServer.on('diagnostics', result => {
     if (!win.isDestroyed()) win.webContents.send('java:lsp:diagnostics', result);
   });
-  if (app.isPackaged && process.platform === 'win32' && process.arch === 'x64') {
+  if (app.isPackaged && process.platform === 'win32' && process.arch === 'x64'
+    && require('./cloud/config.cjs').allowsPublicAppUpdates()) {
     updater = createAppUpdater({ role: ROLE, version: app.getVersion(), directory: path.join(app.getPath('userData'), 'app-updates'),
       onChange: state => { if (!win.isDestroyed()) win.webContents.send('app-update:status', { ...state, supported: true }); } });
   }
