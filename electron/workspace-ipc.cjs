@@ -103,6 +103,8 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     return openPath(record.path);
   });
   function maintain(saved, { force = false, source = filename } = {}) {
+    // Never create a detached automatic snapshot of a cloud-linked file.
+    if(cloudReviewPolicy&&!cloudReviewPolicy.recentVisible({path:source}))return saved;
     if (!force && Date.now() - lastBackup < 5 * 60_000) return saved;
     try {
       const store = new WorkspaceStore(editLocks.assertOwned(source));
@@ -258,6 +260,17 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
       }) };
     } finally { changingPassword = false; }
   });
+  function standaloneSource(source){
+    return cloudReviewPolicy ? cloudReviewPolicy.assertStandalone(source) : source;
+  }
+  function assertPortableCurrent(source){
+    const current=requireFile();
+    if(current!==source)throw new Error('워크스페이스가 바뀌었습니다.');
+    standaloneSource(source);
+  }
+  function requireInspectableArchive(){
+    if(cloudReviewPolicy)throw Object.assign(new Error('검토 모드에서는 출처를 확인할 수 없는 백업 형식을 사용할 수 없습니다.'),{code:'feature_disabled'});
+  }
   const clientSaveReason = value => ['manual', 'autosave', 'ai-checkpoint', 'ai-change'].includes(value) ? value : 'save';
   ipcMain.handle('workspace:save', (_event, p) => {
     const target = requireFile();
@@ -272,15 +285,16 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     const store = new WorkspaceStore(requireFile());
     try { return store.history(); } finally { store.close(); }
   });
-  ipcMain.handle('workspace:restore', (_event, p) => updateWorkspace(requireFile(), store => {
+  ipcMain.handle('workspace:restore', (_event, p) => updateWorkspace(standaloneSource(requireFile()), store => {
     if (p?.workspaceId !== undefined && store.load().workspace.id !== p.workspaceId) throw new Error('복원할 워크스페이스가 바뀌었습니다.');
     if (!store.history().some(entry => entry.revision === p?.targetRevision)) throw new Error('해당 저장본이 남아 있지 않습니다. 최근 저장 이력이나 백업을 확인하세요.');
     store.backup(workspaceBackupDirectory(filename, userData)); return store.restore(p?.targetRevision, p?.revision);
   }));
   ipcMain.handle('workspace:backup', () => portableOperation(async () => {
-    const source = requireFile();
+    const source = standaloneSource(requireFile());
     const selection = await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] });
     if (selection.canceled || !selection.filePaths[0]) return null;
+    assertPortableCurrent(source);
     const store = new WorkspaceStore(editLocks.assertOwned(source));
     try { return store.backup(selection.filePaths[0]); } finally { store.close(); }
   }));
@@ -296,6 +310,7 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
   ipcMain.handle('workspace:recovery-list', event => portableOperation(async () => {
     recoverySelection = null;
     const listing = listLocalBackups(userData);
+    if(cloudReviewPolicy){listing.entries=listing.entries.filter(e=>e.valid&&cloudReviewPolicy.recentVisible({path:e.source}));listing.omitted=0;}
     const token = require('node:crypto').randomUUID();
     recoverySelection = { token, sender: event?.sender, entries: listing.entries };
     return { token, root: listing.root, omitted: listing.omitted, entries: listing.entries.map(
@@ -307,8 +322,10 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     const entry = selection.entries.find(item => item.id === payload?.id && item.valid);
     if (!entry) throw new Error('복원할 백업을 다시 선택하세요.');
     recoverySelection = null;
+    standaloneSource(entry.source);
     const result = await dialog.showSaveDialog({ title: '백업을 복원할 새 워크스페이스', defaultPath: '복원.classworkspace', filters: workspaceFilter });
     if (result.canceled || !result.filePath) return null;
+    standaloneSource(entry.source);
     const target = restoreLocalBackup(entry, extension(result.filePath));
     try {
       const workspace = await openPath(target);
@@ -320,7 +337,7 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
   ipcMain.handle('workspace:recover-locked', () => portableOperation(async () => {
     const selected = await dialog.showOpenDialog({ title: '편집 잠금이 남아 있는 원본 워크스페이스', properties: ['openFile'], filters: workspaceFilter });
     if (selected.canceled || !selected.filePaths[0]) return null;
-    const entry = inspectLockedWorkspace(selected.filePaths[0]);
+    const entry = inspectLockedWorkspace(standaloneSource(selected.filePaths[0]));
     if (entry.passwordRecord) {
       if (!promptPassword) throw new Error('교사 비밀번호 확인 기능을 사용할 수 없습니다.');
       const password = await promptPassword();
@@ -333,6 +350,7 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     if (confirmation.response !== 0) return null;
     const output = await dialog.showSaveDialog({ title: '복구할 새 파일 저장 위치', defaultPath: path.basename(entry.source, '.classworkspace') + '.recovered.classworkspace', filters: workspaceFilter });
     if (output.canceled || !output.filePath) return null;
+    standaloneSource(entry.source);
     const target = restoreLocalBackup(entry, extension(output.filePath));
     try {
       const workspace = await openPath(target);
@@ -342,14 +360,15 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     }
   }));
   ipcMain.handle('workspace:backup-incremental', () => portableOperation(async () => {
-    const source = requireFile();
+    const source = standaloneSource(requireFile());
     const selection = await dialog.showOpenDialog({ title: '증분 백업을 보관할 폴더', properties: ['openDirectory', 'createDirectory'] });
     if (selection.canceled || !selection.filePaths[0]) return null;
-    if (requireFile() !== source) throw new Error('백업할 워크스페이스가 바뀌었습니다.');
+    assertPortableCurrent(source);
     return createIncrementalBackup(source, selection.filePaths[0], userData ? { scratch: scratchRoot(userData, true) } : {});
   }));
   let incrementalSelection = null;
   ipcMain.handle('workspace:incremental-list', event => portableOperation(async () => {
+    requireInspectableArchive();
     incrementalSelection = null;
     const input = await dialog.showOpenDialog({ title: 'ClassTime-incremental 폴더가 들어 있는 백업 폴더', properties: ['openDirectory'] });
     if (input.canceled || !input.filePaths[0]) return null;
@@ -360,6 +379,7 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     return { token, omitted: listing.omitted, entries: listing.entries.map(({ fingerprint, ...entry }) => entry) };
   }));
   ipcMain.handle('workspace:restore-incremental', (event, payload) => portableOperation(async () => {
+    requireInspectableArchive();
     const selection = incrementalSelection;
     if (!selection || selection.token !== payload?.token || selection.sender !== event?.sender) throw new Error('백업 폴더를 다시 선택하세요.');
     const entry = selection.entries.find(item => item.name === payload?.snapshot && item.valid);
@@ -371,19 +391,20 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     return openPath(target);
   }));
   ipcMain.handle('workspace:clone', (_event, payload) => portableOperation(async () => {
-    const source = requireFile();
+    const source = standaloneSource(requireFile());
     const current = openWorkspace(source);
     if (current.workspace.id !== payload?.workspaceId || current.revision !== payload?.revision) throw new Error('복제할 워크스페이스가 변경되었습니다. 다시 저장해 주세요.');
     const selection = await dialog.showSaveDialog({ title: '수업만 복제할 새 워크스페이스 저장 위치',
       defaultPath: path.basename(source, '.classworkspace') + '.copy.classworkspace', filters: workspaceFilter });
     if (selection.canceled || !selection.filePath) return null;
-    if (requireFile() !== source) throw new Error('복제할 워크스페이스가 바뀌었습니다.');
+    assertPortableCurrent(source);
     const target = await cloneWorkspace(source, extension(selection.filePath), { workspaceId: payload.workspaceId, revision: payload.revision });
     return openPath(target);
   }));
   ipcMain.handle('workspace:transfer-status', () => transferStatus(requireFile(), keyring));
-  ipcMain.handle('workspace:scratch-list', () => portableOperation(async () => listScratch(userData)));
+  ipcMain.handle('workspace:scratch-list', () => portableOperation(async () => {requireInspectableArchive();return listScratch(userData);}));
   ipcMain.handle('workspace:scratch-open', (_event, payload) => portableOperation(async () => {
+    requireInspectableArchive();
     if (!shell?.openPath) throw new Error('폴더 열기 기능을 사용할 수 없습니다.');
     const listing = listScratch(userData);
     const target = payload?.legacy === true ? listing.legacyRoot : listing.root;
@@ -392,17 +413,20 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     return true;
   }));
   ipcMain.handle('workspace:inspect-encrypted', (_event, payload) => portableOperation(async () => {
+    requireInspectableArchive();
     const input = await dialog.showOpenDialog({ title: '검사할 암호화 백업 선택', properties: ['openFile'], filters: workspaceFilter });
     if (input.canceled || !input.filePaths[0]) return null;
     return portableBackup.inspectPortableBackup(input.filePaths[0], payload?.password, { keyring, ...(userData ? { scratch: scratchRoot(userData, true) } : {}) });
   }));
   ipcMain.handle('workspace:backup-encrypted', (_event, payload) => portableOperation(async () => {
-    const source = requireFile();
+    const source = standaloneSource(requireFile());
     const selection = await dialog.showSaveDialog({ title: '암호화 백업 저장', defaultPath: path.basename(source, '.classworkspace') + '.encrypted.classworkspace', filters: workspaceFilter });
     if (selection.canceled || !selection.filePath) return null;
+    assertPortableCurrent(source);
     return portableBackup.exportPortableBackup(editLocks.assertOwned(source), extension(selection.filePath), payload?.password, { keyring, ...(userData ? { scratch: scratchRoot(userData, true) } : {}) });
   }));
   ipcMain.handle('workspace:restore-encrypted', (_event, payload) => portableOperation(async () => {
+    requireInspectableArchive();
     const input = await dialog.showOpenDialog({ title: '암호화 백업 선택', properties: ['openFile'], filters: workspaceFilter });
     if (input.canceled || !input.filePaths[0]) return null;
     const output = await dialog.showSaveDialog({ title: '복원할 새 워크스페이스 저장 위치', defaultPath: '복원.classworkspace', filters: workspaceFilter });
@@ -719,6 +743,7 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
       cloudReviewPolicy = policy;
     },
     checkActiveCloudAccess, revalidateActiveCloudAccess,
+    assertStandaloneSource: standaloneSource,
     setOnReviewInvalidated: fn => { reviewInvalidated=typeof fn==='function'?fn:null; },
     setOnSaved: fn => { onSavedHook = typeof fn === 'function' ? fn : null; },
     busyReason: () => portableBusy ? '백업·복원·복제 작업이 진행 중입니다.' : changingPassword ? '교사 비밀번호 변경이 진행 중입니다.' : opening ? '워크스페이스 열기·생성이 진행 중입니다.' : null,
