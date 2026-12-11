@@ -192,3 +192,17 @@ read, membership revocation and session removal are asserted.
 The harness closes in finally. This is not evidence of passing runtime
 integration until the new CI succeeds; real browser and Electron
 integration remains outstanding.
+
+
+Runtime first-run evidence: #256 at 22103c6 passed all four workflows.
+#257 at 23eed54 passed the three non-integration workflows, but the first
+valid synthetic student request returned 503 instead of 403. The rejected
+untrusted Auth token check preceding it completed. The log does not establish
+whether the valid JWT, live-session RPC or upstream transport failed.
+The runtime test now addresses the named Worker directly (no proxy routing
+needed for this API-only fixture), uses explicit global fetch, and returns
+only fixed diagnostic stage labels for JWT, live-session and upstream
+transport to its test caller. Neither the production entrypoint nor
+authorization policy changes. The expected student result remains 403
+with verified JWT, live session and successful upstream response.
+Do not mark the runtime gate passed until CI confirms it.
