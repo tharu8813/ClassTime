@@ -334,6 +334,10 @@ test('수동 성적은 사유가 필수이고 피드백·재제출 요청 생성
   const sub = h.fake.addSubmission(h.ws, { enrollment: h.fake.addEnrollment(h.ws, '김학생'), problem: h.problem('code1'), files: [{ fileId: 'main-java', path: 'Main.java', content: 'class Main {}' }] });
   const base = { cloudWorkspaceId: h.ws.id, submissionId: sub.id };
 
+  for (const expectedRevision of [null, 0, '', '-1', '00', 'abc', '9223372036854775808']) {
+    const invalid = await h.invoke('cloud:grading-record-manual-grade', { ...base, score: 7, passed: false, reason: 'fixture', expectedRevision });
+    assert.equal(invalid.error.code, 'invalid_request');
+  }
   const noReason = await h.invoke('cloud:grading-record-manual-grade', { ...base, score: 7, passed: false, reason: '   ' });
   assert.equal(noReason.error.code, 'invalid_request');
   assert.match(noReason.error.message, /사유/);
