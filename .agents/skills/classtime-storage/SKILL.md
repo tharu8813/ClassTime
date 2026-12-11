@@ -115,3 +115,5 @@ metadata:
 - Learning relation preflight checks captured parent and composite identities, historical snapshot scores, grading/feedback/resubmission references and exact decimal order. External account IDs are evidence only. No target IDs or archive/restore writes yet. DEVFLOW_STOP.
 
 - Review restore ID plan allocates typed fresh UUIDs, canonical target keys and opaque IDs for captured registry objects; rekeys dependency edges without copying bytes. Source hash/size are evidence only; manifests need rewriting and rehashing. Historical embedded IDs, target uniqueness and durable plan persistence remain open. DEVFLOW_STOP.
+
+- Bounded student rewrite candidate uses verified historical public starter IDs/paths, preserves legacy IDs and raw student file hashes, rehashes rewritten manifest bytes. Reject unsupported edits/quiz/external/student-created files or missing historical mappings. 20 objects/25 MB source, 10 MB output, no writes. DEVFLOW_STOP.
