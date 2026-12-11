@@ -34,7 +34,10 @@ jobs:
           set -euo pipefail
           npm ci
           command -v xvfb-run
-          test -x node_modules/electron/dist/electron
+          # Electron 45 downloads the binary on demand; npm ci only installs its package.
+          ./node_modules/.bin/install-electron
+          test -x node_modules/electron/dist/electron || { echo '::error::Locked Electron binary missing after installation'; exit 1; }
+          xvfb-run -a node_modules/electron/dist/electron --no-sandbox --version
           node --input-type=module <<'JS'
           import { SUPABASE_JS } from './web/account/assets/js/config.mjs';
           import { createHash } from 'node:crypto';
