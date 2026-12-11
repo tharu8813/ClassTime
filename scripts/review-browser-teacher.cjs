@@ -3,8 +3,15 @@
 const {app,BrowserWindow,session}=require('electron');
 const readline=require('node:readline');
 const assert=require('node:assert/strict');
+const {writeSync}=require('node:fs');
+// Fixed protocol markers only; never print credentials, DOM text or tokens.
+const mark=value=>writeSync(1,value+'\n');
 if(process.env.GITHUB_ACTIONS!=='true'||process.env.CLASSTIME_BROWSER_REVIEW!=='1'||!process.env.CLASSTIME_REVIEW_PROFILE)process.exit(1);
 app.setPath('userData',process.env.CLASSTIME_REVIEW_PROFILE);
+// The default last-window behavior can exit with code 0 while finally is
+// awaiting clearStorageData(), swallowing the original failure and marker.
+app.on('window-all-closed',()=>{});
+mark('REVIEW_STARTED');
 const lines=readline.createInterface({input:process.stdin,crlfDelay:Infinity})[Symbol.asyncIterator]();
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 let stage='setup';
@@ -16,6 +23,7 @@ async function until(win,expression){
  throw Error('UI state timeout');
 }
 async function run(){
+ mark('REVIEW_READY');
  const input=JSON.parse((await lines.next()).value);
  const origin=new URL(input.origin);
  assert.match(origin.origin,/^http:\/\/127\.0\.0\.1:\d+$/);
@@ -35,9 +43,11 @@ async function run(){
  win.webContents.on('will-navigate',(event,url)=>{if(new URL(url).origin!==origin.origin)event.preventDefault();});
  try{
   stage='load';
+  mark('REVIEW_STAGE load');
   await win.loadURL(origin.origin+'/account/teacher/');
   await until(win,"!document.querySelector('[data-view=signin]').hidden && !document.getElementById('signin-email').disabled");
   stage='login';
+  mark('REVIEW_STAGE login');
   await win.webContents.executeJavaScript(`(() => {
    document.getElementById('signin-email').value=${JSON.stringify(input.email)};
    document.getElementById('signin-password').value=${JSON.stringify(input.password)};
@@ -46,18 +56,22 @@ async function run(){
   await until(win,"!document.querySelector('[data-view=application]').hidden && !document.getElementById('apply-btn').disabled");
   assert.equal(await win.webContents.executeJavaScript("document.querySelector('[data-teacher-preview-controls]').hidden && document.getElementById('preview-state').disabled && document.getElementById('signin-password').value===''"),true);
   stage='apply';
+  mark('REVIEW_STAGE apply');
   await win.webContents.executeJavaScript("document.getElementById('apply-btn').click()");
   await until(win,"document.querySelector('[data-teacher-title]').textContent==='승인 대기 중' && document.getElementById('apply-btn').disabled && !document.getElementById('refresh-btn').disabled");
-  process.stdout.write('REVIEW_PENDING\n');
+  mark('REVIEW_PENDING');
   stage='approval';
+  mark('REVIEW_STAGE approval');
   assert.equal((await lines.next()).value,'approved');
   await win.webContents.executeJavaScript("document.getElementById('refresh-btn').click()");
   await until(win,"document.querySelector('[data-teacher-title]').textContent==='교사 승인 완료' && document.getElementById('apply-btn').disabled");
   stage='logout';
+  mark('REVIEW_STAGE logout');
   await win.webContents.executeJavaScript("document.getElementById('signout-btn').click()");
   await until(win,"!document.querySelector('[data-view=signin]').hidden");
   assert.equal(await win.webContents.executeJavaScript("!Object.keys(localStorage).some(k=>k.includes('auth-token')) && !Object.keys(sessionStorage).some(k=>k.includes('auth-token'))"),true);
-  process.stdout.write('REVIEW_COMPLETE\n');
+  stage='cleanup';
  }finally{win.destroy();await isolated.clearStorageData();}
+ mark('REVIEW_COMPLETE');
 }
-app.whenReady().then(run).then(()=>app.exit(0),()=>{process.stdout.write('REVIEW_FAILED '+stage+'\n');app.exit(1);});
+app.whenReady().then(run).then(()=>app.exit(0),()=>{mark('REVIEW_FAILED '+stage);app.exit(1);});
