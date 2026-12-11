@@ -761,18 +761,20 @@ async function syncWorkspaceNow() {
     updateSyncStatusBar();
     return;
   }
+  const session = generation, epoch = readinessEpoch;
   syncState = 'syncing'; syncError = ''; updateSyncStatusBar();
   const res = await getCloudClient().syncNow({
     workspaceId: cloudMeta.workspaceId,
     workspace: structuredClone(state.workspace),
     revision: state.revision
   });
-  if (res?.ok === false) {
+  if (session !== generation || epoch !== readinessEpoch) return;
+  if (res?.status === 'conflict' || res?.error?.code === 'revision_conflict') {
+    syncState = 'conflict';
+    conflictInfo = res.conflict || { workspaceId: cloudMeta.workspaceId };
+  } else if (res?.ok === false) {
     const code = res.error?.code;
-    if (code === 'revision_conflict') {
-      syncState = 'conflict';
-      conflictInfo = res.conflict || { workspaceId: cloudMeta.workspaceId };
-    } else if (code === 'unauthorized' || code === 'session_expired') {
+    if (code === 'unauthorized' || code === 'session_expired') {
       authExpired = true; syncState = 'auth_expired';
     } else {
       syncState = 'failed'; syncError = res.error?.message || '동기화에 실패했습니다.';
@@ -1139,10 +1141,12 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         }
         return;
       }
-      if (!state || (p.workspaceId && cloudMeta?.workspaceId && p.workspaceId !== cloudMeta.workspaceId)) return;
-      if (p.syncState) syncState = p.syncState;
+      const eventWorkspaceId = p.cloudWorkspaceId ?? p.workspaceId;
+      if (!state || (eventWorkspaceId && eventWorkspaceId !== cloudMeta?.workspaceId)) return;
+      const nextSyncState = p.type === 'conflict_detected' ? 'conflict' : p.syncState;
+      if (nextSyncState) syncState = nextSyncState;
       if (typeof p.pendingCount === 'number') pendingSyncCount = p.pendingCount;
-      if (p.syncState === 'conflict') conflictInfo = p.conflict || { workspaceId: cloudMeta?.workspaceId };
+      if (nextSyncState === 'conflict') conflictInfo = p.conflict || { workspaceId: cloudMeta?.workspaceId };
       if (p.lastError !== undefined) syncError = p.lastError || '';
       updateSyncStatusBar();
     }

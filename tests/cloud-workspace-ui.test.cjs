@@ -449,6 +449,7 @@ test('start screen, offline UX, session expiry preservation, and status bar sync
     }
     if (channel === 'cloud:workspace-sync') {
       syncCalls++;
+      if (syncCalls === 2) return { ok: true, status: 'conflict', conflict: { local: { revision: 2 }, cloud: { revision: 3 } } };
       return { ok: true, cloud: { workspaceId: payload.workspaceId } };
     }
     return { ok: true };
@@ -492,9 +493,16 @@ test('start screen, offline UX, session expiry preservation, and status bar sync
   await tick();
   assert.match(ide.getStatus('sync').text, /로그인 만료/);
 
-  // Conflict event surfaces conflict status
-  dom.emitWorkspace({ workspaceId: 'ws-cloud-1', syncState: 'conflict', conflict: { local: { revision: 2 }, cloud: { revision: 3 } } });
+  // A real engine event carries cloudWorkspaceId and the event type.
+  const conflict = { local: { revision: 2 }, cloud: { revision: 3 } };
+  dom.emitWorkspace({ type: 'conflict_detected', cloudWorkspaceId: 'unrelated-course', conflict });
+  assert.match(ide.getStatus('sync').text, /로그인 만료/);
+  dom.emitWorkspace({ type: 'conflict_detected', cloudWorkspaceId: 'ws-cloud-1', conflict });
   assert.equal(ide.getStatus('sync').text, '충돌 발생');
+  dom.emitCloud({ account: { signedIn: true }, status: { connectivity: 'online' } });
+  await ide.getMenus().flatMap(menu => menu.items).find(item => item.label === '지금 클라우드 동기화').run();
+  assert.equal(syncCalls, 2);
+  assert.equal(ide.getStatus('sync').text, '충돌 발생', 'A direct sync conflict must survive the IPC response');
 });
 
 test('review cloud manager separates owner/shared courses and disables owner-only actions', async t => {
