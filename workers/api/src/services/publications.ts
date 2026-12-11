@@ -14,6 +14,7 @@ export interface SnapshotManifestBuildResult {
   privateSha256: string;
   problems: { problemId: string; gradingVersion: number }[];
   studentDependencyRequestIds: string[];
+  privateDependencyRequestIds: string[];
 }
 
 const FORBIDDEN_STUDENT_KEYS = new Set([
@@ -249,6 +250,15 @@ export async function buildSnapshotManifests(
     }),
   };
 
+  const privateDeps = new Set<string>();
+  for (const material of privateManifest.privateMaterials) {
+    const id=material['answerObjectRequestId'];
+    if(typeof id==='string') privateDeps.add(id.toLowerCase());
+  }
+  for (const test of privateManifest.hiddenTests) {
+    const id=test['objectRequestId'];
+    if(typeof id==='string') privateDeps.add(id.toLowerCase());
+  }
   const encoder = new TextEncoder();
   const studentBytes = encoder.encode(JSON.stringify(studentManifest));
   const privateBytes = encoder.encode(JSON.stringify(privateManifest));
@@ -265,6 +275,7 @@ export async function buildSnapshotManifests(
     privateSha256,
     problems: problemRefs,
     studentDependencyRequestIds: [...depRequestIds],
+    privateDependencyRequestIds: [...privateDeps],
   };
 }
 
