@@ -37,7 +37,14 @@ export default {
     const u=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
     if(u.origin!==env.SUPABASE_URL||u.username||u.password||u.hash||!/^\/rest\/v1\/(?:rpc\/)?[a-z_][a-z0-9_]*$/.test(u.pathname)){upstreamState='origin-denied';throw Error('Non-local fixture upstream denied');}
     try{
-     const response=await globalThis.fetch(u.href,{...init,redirect:'error'});
+     // Compatibility date 2026-12-07 predates default support for
+     // redirect:'error'. Manual mode never follows a redirect; reject
+     // the redirect explicitly before any credential can be forwarded.
+     const response=await globalThis.fetch(u.href,{...init,redirect:'manual'});
+     if([301,302,303,307,308].includes(response.status)){
+      await response.body?.cancel();
+      throw new Error('Fixture upstream redirect denied');
+     }
      upstreamState='http-'+response.status;
      return response;
     }catch(error){
