@@ -22,9 +22,40 @@ const Source = z.strictObject({
   totalBytes: z.int().min(0).max(MAX_TOTAL_BYTES),
 });
 
-function invalidSource(): never {
+export function invalidBackupSource(): never {
   // Never attach keys, data, hashes or upstream errors to public diagnostics.
   throw new ApiError('state_conflict', {message:'백업 원본의 파일 무결성을 확인하지 못했습니다.'});
+}
+
+export async function verifyR2ObjectBytes(
+  bucket: Pick<R2Bucket, 'get'>,
+  object: { key: string; sizeBytes: number; sha256: string },
+): Promise<void> {
+  const stored = await bucket.get(object.key);
+  if (!stored) return invalidBackupSource();
+  if (stored.size !== object.sizeBytes) {
+    await stored.body.cancel();
+    return invalidBackupSource();
+  }
+  const bytes = new Uint8Array(object.sizeBytes);
+  const reader = stored.body.getReader();
+  let offset = 0;
+  try {
+    for (;;) {
+      const {done,value} = await reader.read();
+      if (done) break;
+      if (offset + value.byteLength > bytes.byteLength) {
+        await reader.cancel();
+        return invalidBackupSource();
+      }
+      bytes.set(value,offset);
+      offset += value.byteLength;
+    }
+  } finally { reader.releaseLock(); }
+  if (offset !== bytes.byteLength) return invalidBackupSource();
+  const digest = await crypto.subtle.digest('SHA-256',bytes.buffer);
+  const hash = [...new Uint8Array(digest)].map(b=>b.toString(16).padStart(2,'0')).join('');
+  if (hash !== object.sha256) return invalidBackupSource();
 }
 
 /** Internal candidate only. Not mounted on HTTP. Reads without writing R2.
@@ -33,45 +64,21 @@ function invalidSource(): never {
  */
 export async function verifyReviewBackupDraftSource(bucket: Pick<R2Bucket,'get'>, workspaceId: string, raw: unknown) {
   const parsed = Source.safeParse(raw);
-  if (!parsed.success) return invalidSource();
+  if (!parsed.success) return invalidBackupSource();
   const source = parsed.data;
   if (source.workspaceId !== workspaceId || source.draft.workspace.id !== workspaceId ||
       source.objectCount !== source.objects.length ||
-      source.totalBytes !== source.objects.reduce((sum,o)=>sum+o.sizeBytes,0)) return invalidSource();
+      source.totalBytes !== source.objects.reduce((sum,o)=>sum+o.sizeBytes,0)) return invalidBackupSource();
   const seen = new Set<string>();
   // Validate every registry row before performing any bucket read.
   for (const object of source.objects) {
     if (seen.has(object.objectRequestId) || object.key !== buildStorageObjectKey({
       purpose:object.purpose,workspaceId,objectUuid:object.objectRequestId
-    })) return invalidSource();
+    })) return invalidBackupSource();
     seen.add(object.objectRequestId);
   }
   for (const object of source.objects) {
-    const stored = await bucket.get(object.key);
-    if (!stored) return invalidSource();
-    if (stored.size !== object.sizeBytes) {
-      await stored.body.cancel();
-      return invalidSource();
-    }
-    const bytes = new Uint8Array(object.sizeBytes);
-    const reader = stored.body.getReader();
-    let offset = 0;
-    try {
-      for (;;) {
-        const {done,value} = await reader.read();
-        if (done) break;
-        if (offset + value.byteLength > bytes.byteLength) {
-          await reader.cancel();
-          return invalidSource();
-        }
-        bytes.set(value,offset);
-        offset += value.byteLength;
-      }
-    } finally { reader.releaseLock(); }
-    if (offset !== bytes.byteLength) return invalidSource();
-    const digest = await crypto.subtle.digest('SHA-256',bytes.buffer);
-    const hash = [...new Uint8Array(digest)].map(b=>b.toString(16).padStart(2,'0')).join('');
-    if (hash !== object.sha256) return invalidSource();
+    await verifyR2ObjectBytes(bucket, object);
   }
   return {draftRevision:source.draftRevision,objectCount:source.objectCount,totalBytes:source.totalBytes};
 }

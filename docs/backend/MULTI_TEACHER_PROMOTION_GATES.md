@@ -632,3 +632,34 @@ archive encoding/pinning, quota/retention, and authorization-safe restore are
 open. No HTTP exposure or backup creation activation. Disposable integration
 checks row counts, grade identity precision, scope, permission denial and
 cross-workspace isolation. CI pending. DEVFLOW_STOP.
+
+
+### F3f-2a-2b-2. Transitive backup dependency closure
+
+The review-only service-role RPC `api.review_capture_backup_closure_source`
+reuses `api.review_capture_backup_learning_source` in a single stable MVCC
+snapshot, collects object roots across the draft, publication snapshots,
+student progress, student code versions, submissions, grading runs, and
+workspace versions, and recursively traverses `storage_object_dependencies`.
+Every root and transitive child must belong to the target workspace, have
+`ready` status, an allowlisted backup purpose, a 64-char SHA-256 hex digest,
+and non-null byte size. Cycles and cross-workspace references fail closed as
+`invalid_source`; depth >= 32, > 5000 objects, > 10 MB per object, or > 250 MB
+total fail closed as `too_large` without truncation. The Worker verifier
+validates the full inventory and canonical workspace-scoped keys before reading
+R2, then streams and checks every object's size and SHA-256 sequentially.
+Deleted draft entities, restore ID remapping, durable archive packaging, and
+actual restore remain open. Backup POST stays blocked. DEVFLOW_STOP.
+
+Review handoff hardening: retain Gemini's imported 11 files as exact Git blobs
+before follow-up fixes. Capture traverses each distinct vertex once and bounds
+edge expansion to 20,000 edges; topological peeling detects cycles and rejects
+paths beyond the depth budget. Check workspace billing account, historical root
+key identities, and the student-manifest edge purpose rule. Disposable tests
+materialize all synthetic historical manifest bytes and cover shared descendants,
+a rolled-back cyclic registry, missing and same-size corrupted R2 files. This
+verifies registry-declared closure and captured bytes only: manifest-content
+reference reconciliation, unsupported attachment/legacy formats, durable copies,
+free-plan Worker subrequest limits (5000 objects is an inventory ceiling, not a
+single-request execution budget), deleted draft content and restore mapping
+remain promotion gates. Backup POST remains blocked. CI pending. DEVFLOW_STOP.

@@ -132,3 +132,24 @@ DEVFLOW_STOP.
 파일의 전체 의존성 검사, 삭제된 초안 내용, ID 매핑, 일관된 사본 생성 및 실제 복구는
 후속 검증 대상이다. HTTP 백업 생성 차단 유지. 실제 데이터 추출 없음. CI 대기.
 DEVFLOW_STOP.
+
+
+### F3f-2a-2b-2 백업 파일 의존성 클로저 검증
+
+`api.review_capture_backup_closure_source`는 `review_capture_backup_learning_source`와
+동일한 `STABLE` MVCC 스냅샷에서 초안, 게시본(`publication_snapshots`), 학습 진도
+(`student_progress`), 학생 코드 이력(`student_code_versions`), 제출물(`submissions`),
+채점 상세(`grading_runs`), 워크스페이스 버전(`workspace_versions`)의 객체 루트를
+수집하고 `storage_object_dependencies`를 재귀 탐색한다. 순환 참조와 타 워크스페이스
+객체 참조·미준비·해시 불일치는 `invalid_source`로 차단하며, 깊이 32 이상·객체 5,000개·
+개별 10MB·총 250MB 초과는 `too_large`로 실패한다. Worker 검증기
+(`verifyReviewBackupClosureSource`)는 R2 읽기 전 전체 키 범위와 예산을 검사한 뒤
+실제 스트림 크기와 SHA-256을 순차 검증한다. 삭제된 초안 엔티티, 복구 ID 매핑,
+지속 아카이브 생성 및 실제 복원은 후속 단계로 남는다. DEVFLOW_STOP.
+
+인수 검토 보완: 객체별 중복 탐색을 제거하고 간선 20,000개 상한, 순환·깊이 검사,
+과거 레코드의 파일 경로 및 결제 계정 범위, 학생 게시본의 공개 파일 범위를 재검증한다.
+합성 통합 테스트에서는 실제 R2 테스트 바이트를 생성하고 공통 의존성, 순환, 파일 누락,
+동일 크기 변조를 검증한다. 현재는 DB에 등록된 의존성과 바이트 검증이며 매니페스트
+본문 참조의 완전성, 미지원 형식, Worker 요청 예산, 일관된 사본 및 복원은 별도 게이트다.
+CI 대기. DEVFLOW_STOP.

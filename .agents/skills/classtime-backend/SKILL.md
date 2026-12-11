@@ -118,3 +118,7 @@ metadata:
 - #201 review-only backup source capture RPC is internal and service-role only, scoped to the current owner/edit/session. Do not expose source DTO or raw keys through HTTP; verify bytes and build consistent archive provenance before enabling creation. See [promotion gates](../../../docs/backend/MULTI_TEACHER_PROMOTION_GATES.md). DEVFLOW_STOP.
 
 - #201 internal learning-source RPC uses the existing owner/edit/live-session gate and 17 explicitly scoped relations; no HTTP exposure, account credentials or receipt export. Keep backup POST blocked pending object closure, archive provenance and restore validation. See [promotion gates](../../../docs/backend/MULTI_TEACHER_PROMOTION_GATES.md). DEVFLOW_STOP.
+
+- #201 internal backup closure RPC (`review_capture_backup_closure_source`) reuses `review_capture_backup_learning_source`, traverses `storage_object_dependencies` recursively with cycle/workspace-scope/budget guards, and `verifyReviewBackupClosureSource` verifies all R2 stream bytes and SHA-256 digests before any future archive packaging. Keep backup POST blocked. DEVFLOW_STOP.
+
+- Closure capture edge budget is 20,000, distinct object budget 5,000. These are capture ceilings, not a Worker single-request subrequest allowance. Keep internal-only verification and no archive registration until manifest reconciliation, bounded execution and restore gates pass. DEVFLOW_STOP.
