@@ -604,7 +604,7 @@ function createCloudWorkspaceSyncEngine({
 
     const { transferId, signal } = startTransfer('download', cloudWorkspaceId, externalTransferId);
     try {
-      const internal=linkToCloud&&path.resolve(targetPath)===path.resolve(managedWorkspacePath(accHash,cloudWorkspaceId));
+      const internal=linkToCloud&&path.resolve(targetPath)===path.resolve(userData,'cloud-workspaces',accHash,cloudWorkspaceId+'.classworkspace');
       if(!internal)await requireReviewOwner(cloudWorkspaceId,{signal});
       const remoteRes = await workspaces.getDraft({ workspaceId: cloudWorkspaceId, signal });
       const resolveBlob = makeBlobResolver(accountId);
