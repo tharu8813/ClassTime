@@ -61,7 +61,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  update public.service_feature_flags set enabled=true,updated_by='${admin.id}' where code='email_dispatch';`);
  // Only the dedicated local test config, never the project's deploy config.
  const platform=await getPlatformProxy<{CLASSTIME_STORAGE:R2Bucket}>({
-  configPath:fileURLToPath(new URL('./wrangler.r2-review.jsonc',import.meta.url)),
+  configPath:fileURLToPath(new URL('./wrangler.r2-review.jsonc',import.meta.url).href),
   persist:false,remoteBindings:false
  });
  try {
