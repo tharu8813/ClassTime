@@ -18,12 +18,12 @@ const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const prefix='/v1/multi-teacher';
 type Row=Record<string,unknown>;
 type User={id:string;token:string;sessionId:string;email:string};
-function localFetch(input:RequestInfo|URL,init?:RequestInit):Promise<Response>{
+const localFetch:typeof fetch=(input,init)=>{
  const u=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
  if(!/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(base)||u.origin!==base||u.username||u.password)throw Error('Non-local endpoint denied');
  return fetch(input,{...init,redirect:'error'});
 }
-const serverHeaders=()=>secret.startsWith('eyJ')?{apikey:secret,Authorization:'Bearer '+secret}:{apikey:secret};
+const serverHeaders=():Record<string,string>=>secret.startsWith('eyJ')?{apikey:secret,Authorization:'Bearer '+secret}:{apikey:secret};
 function claims(token:string):Row{return JSON.parse(Buffer.from(token.split('.')[1]??'','base64url').toString('utf8')) as Row;}
 async function createUser(label:string):Promise<User>{
  const email='ct-multi-'+label+'-'+crypto.randomUUID()+'@example.invalid';
