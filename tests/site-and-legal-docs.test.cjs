@@ -163,3 +163,31 @@ test('docs/user-guide/ files exist and all relative markdown links resolve', () 
     }
   }
 });
+
+test('private classroom guidance distinguishes approved education from public availability', () => {
+  for (const page of EXPECTED_SITE_PAGES) {
+    const html = fs.readFileSync(path.join(SITE_DIR, page), 'utf8');
+    assert.match(html, /비공개 운영 정책/, page);
+    for (const phrase of ['무료 출시 정책', '무료 온라인 우선 출시', '무료 온라인 서비스를 먼저 공개', '무료 온라인 서비스로 우선 출시']) {
+      assert.ok(!html.includes(phrase), page + ': outdated policy ' + phrase);
+    }
+  }
+  const home = fs.readFileSync(path.join(SITE_DIR, 'index.html'), 'utf8');
+  assert.match(home, /비공개 무료 환경/);
+  assert.match(home, /교사의 승인을 받은 뒤/);
+  assert.match(home, /실제 Windows 앱/);
+  const policy = fs.readFileSync(path.join(SITE_DIR, 'free-launch', 'index.html'), 'utf8');
+  assert.match(policy, /단일 지정 교사/);
+  assert.match(policy, /필수 교사 승인/);
+  assert.match(policy, /장기 보류/);
+  const student = fs.readFileSync(path.join(USER_GUIDE_DIR, 'student-guide.md'), 'utf8');
+  assert.match(student, /승인을 기다립니다/);
+  assert.match(student, /다시 코드를 등록할 필요가 없습니다/);
+  assert.doesNotMatch(student, /자동 승인을 설정한 경우/);
+  for (const page of EXPECTED_LEGAL_PAGES) {
+    const html = fs.readFileSync(path.join(LEGAL_DIR, page), 'utf8');
+    assert.match(html, /초안/);
+    assert.match(html, /비공개/);
+    assert.match(html, /placeholder-tag/);
+  }
+});
