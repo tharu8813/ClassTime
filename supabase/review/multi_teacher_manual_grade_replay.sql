@@ -16,17 +16,17 @@ revoke all on private.review_manual_grade_receipts from public,anon,authenticate
 -- A grade cell is an enrollment/problem, not just one submitted file.
 -- Lock before grade ID allocation; compare revisions in the same transaction.
 create function private.review_grade_cell_revision(w uuid,e uuid,p uuid)
-returns bigint language sql security invoker set search_path='' as $
+returns bigint language sql security invoker set search_path='' as $$
   select coalesce(max(g.id),0) from public.submissions s
   join public.grades g on g.submission_id=s.id
   where s.workspace_id=w and s.enrollment_id=e and s.problem_id=p
-$;
+$$;
 revoke all on function private.review_grade_cell_revision(uuid,uuid,uuid)
   from public,anon,authenticated,service_role;
 
 create function api.review_read_grade_revision(
   p_actor_id uuid,p_session_id uuid,p_workspace_id uuid,p_submission_id uuid
-) returns jsonb language plpgsql security definer set search_path='' as $
+) returns jsonb language plpgsql security definer set search_path='' as $$
 declare target public.submissions%rowtype;
 begin
   if not private.review_worker_staff_access(p_actor_id,p_session_id,p_workspace_id,'grade') then
@@ -37,7 +37,7 @@ begin
   if not found then return jsonb_build_object('status','denied'); end if;
   return jsonb_build_object('status','ok','revision',
     private.review_grade_cell_revision(p_workspace_id,target.enrollment_id,target.problem_id)::text);
-end $;
+end $$;
 revoke all on function api.review_read_grade_revision(uuid,uuid,uuid,uuid)
   from public,anon,authenticated,service_role;
 grant execute on function api.review_read_grade_revision(uuid,uuid,uuid,uuid)
