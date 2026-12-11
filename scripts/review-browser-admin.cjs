@@ -71,7 +71,7 @@ module.exports = async function reviewAdmin({ win, origin, input, lines, until, 
 
   setStage('admin-decisions');
   // Accept the real page's confirmation dialog in this synthetic review.
-  await run('window.confirm = () => true');
+  await run('void (window.confirm = () => true)');
   for (const [name, label] of [['Synthetic browser approval', '승인'], ['Synthetic browser rejection', '거절']]) {
     const findRow = `[...document.querySelectorAll('#applications-list .ops-card-sub')].find(row => row.querySelector('strong').textContent === ${JSON.stringify(name)})`;
     await ready(`Boolean(${findRow})`);
