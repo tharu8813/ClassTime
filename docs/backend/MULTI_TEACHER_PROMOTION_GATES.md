@@ -89,3 +89,25 @@ protection only: previously copied/exported files and OS-level access are not
 retroactively controlled. Remaining work: provenance-aware opaque archive
 restore, UI capability consistency, publication and other async IPC commands,
 secondary windows, and actual local server end-to-end verification.
+
+
+### Composed Worker lifecycle regression (F3c-1)
+
+The test `workers/api/test/unit/multi-teacher-lifecycle-integration.test.ts`
+composes the review routes with existing workspace, publication and grading
+routers in one test app. It uses three distinct synthetic signed identities,
+the real JWT verification/middleware, a stateful fake PostgREST boundary and
+in-memory challenge delivery. It checks application, failed/successful admin
+proof, approval, course creation, teacher search, invitation/acceptance,
+owner-only roster, edit/idempotent replay, gradebook/snapshots, membership
+revocation, denied replay, and session revocation. It does not implement
+database policy in production or send any email.
+
+Evidence remains layered: Worker composition tests exercise HTTP contracts;
+existing disposable database replay tests exercise SQL grants, cutover and
+legacy learning; desktop and web suites exercise their respective adapters.
+These do not constitute a connected end-to-end rehearsal. Before promotion,
+run actual disposable Auth + Worker + reviewed SQL + object storage and
+synthetic delivery, then exercise both browser pages and Electron in that
+environment, including student regression. No production credentials,
+provider sends, linked database, or production proxy are permitted.
