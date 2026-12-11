@@ -554,6 +554,10 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
   perform api.reserve_storage_object(a,'${closureChild}','workspace_file',${closureBytes.byteLength},'${closureSha}',w,null,'${closureChildKey}');
   perform api.complete_storage_object(a,'${closureChild}',${closureBytes.byteLength},'${closureSha}');
   insert into public.storage_object_dependencies(parent_key,child_key) values('${closureParentKey}','${closureChildKey}');
+  insert into public.storage_object_dependencies(parent_key,child_key)
+    select ps.private_manifest_key,'${closureParentKey}' from public.publication_snapshots ps where ps.workspace_id=w;
+  insert into public.storage_object_dependencies(parent_key,child_key)
+    select ps.student_manifest_key,'${closureChildKey}' from public.publication_snapshots ps where ps.workspace_id=w;
   insert into public.workspace_versions(workspace_id,draft_revision,object_key,created_by,retain_until,label)
   values(w,rev,'${closureParentKey}',a,now()+interval '1 day','closure-test');
  end $closure$;`);
@@ -564,8 +568,23 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(closureKeys).toContain(closureParentKey);
  expect(closureKeys).toContain(closureChildKey);
  expect(closureKeys.sort()).toEqual([objectKey,...historicalKeys,closureParentKey,closureChildKey].sort());
- expect(closureSource.dependencyCount).toBeGreaterThanOrEqual(1);
+ expect(closureSource.dependencyCount).toBe(3);
  expect(await verifyReviewBackupClosureSource(bucket,ws.id,closureSource)).toMatchObject({draftRevision:source.draftRevision,objectCount:closureSource.objectCount,totalBytes:closureSource.totalBytes,dependencyCount:closureSource.dependencyCount});
+ // Deliberately corrupt only the disposable registry inside a rolled-back
+ // transaction to exercise capture's independent cycle protection.
+ const cycleStatus=sql(`begin;
+ alter table public.storage_object_dependencies disable trigger guard_storage_dependency;
+ insert into public.storage_object_dependencies(parent_key,child_key)
+   select '${closureParentKey}',ps.private_manifest_key from public.publication_snapshots ps where ps.workspace_id='${ws.id}';
+ select api.review_capture_backup_closure_source('${owner.id}','${owner.sessionId}','${ws.id}')->>'status';
+ rollback;`);
+ expect(cycleStatus.split('\n').filter(s=>s==='invalid_source')).toEqual(['invalid_source']);
+ await bucket.delete(closureChildKey);
+ try {
+   await expect(verifyReviewBackupClosureSource(bucket,ws.id,closureSource)).rejects.toMatchObject({code:'state_conflict'});
+   await bucket.put(closureChildKey,new Uint8Array(closureBytes.byteLength));
+   await expect(verifyReviewBackupClosureSource(bucket,ws.id,closureSource)).rejects.toMatchObject({code:'state_conflict'});
+ } finally { await bucket.put(closureChildKey,closureBytes); }
  for(const u of [teacher,student]){
    expect(await rpc('review_capture_backup_closure_source',{...captureArgs,p_actor_id:u.id,p_session_id:u.sessionId})).toEqual({status:'denied'});
  }
