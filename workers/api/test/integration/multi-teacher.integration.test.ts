@@ -10,6 +10,7 @@ import { createStorageRoutes } from '../../src/routes/storage.ts';
 import { createApp } from '../../src/app.ts';
 import { ApiError } from '../../src/errors.ts';
 import { createWorkspaceRoutes } from '../../src/routes/workspaces.ts';
+import { createPublicationRoutes } from '../../src/routes/publications.ts';
 import { createSubmissionRoutes } from '../../src/routes/submissions.ts';
 import { createGradingRoutes } from '../../src/routes/grading.ts';
 import { verifyReviewBackupDraftSource } from '../../src/services/backup-draft-source.ts';
@@ -92,7 +93,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    }
    return {sub,sessionId,exp,...(passwordAuthenticatedAt===undefined?{}:{passwordAuthenticatedAt})};
   },
- },createWorkspaceRoutes(true),{grading:createGradingRoutes(true),submission:createSubmissionRoutes(true),storage:createStorageRoutes(true)});
+ },createWorkspaceRoutes(true),{grading:createGradingRoutes(true),submission:createSubmissionRoutes(true),storage:createStorageRoutes(true),publication:createPublicationRoutes(true)});
  app.route('/',createMultiTeacherReviewRoutes({enabled:true,secretHex:'01'.repeat(32),send:async input=>{
   if(input.recipient!==admin.email||!uuid.test(input.challengeId))throw Error('Unexpected local mail fixture');
   const sessionId=sql(`select session_id from private.review_admin_email_challenges where id='${input.challengeId}' and user_id='${admin.id}';`);
@@ -660,6 +661,47 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  const emptyLearning=await rpc('review_capture_backup_learning_source',{...captureArgs,p_workspace_id:otherId}) as Row;
  expect(emptyLearning).toMatchObject({status:'ok',workspaceId:otherId,recordCount:0});
  expect(Object.values(emptyLearning.records as Record<string,Row[]>).every(rows=>rows.length===0)).toBe(true);
+ // Positive roundtrip: the actual review publication route seals both
+ // manifests and pins private answer/test bytes before the snapshot exists.
+ const pinLesson=crypto.randomUUID(),pinProblem=crypto.randomUUID(),pinAnswer=crypto.randomUUID(),pinTest=crypto.randomUUID();
+ const pinAnswerKey='workspaces/'+otherId+'/private/materials/'+pinAnswer;
+ const pinTestKey='workspaces/'+otherId+'/private/tests/'+pinTest;
+ const pinAnswerBytes=new TextEncoder().encode('synthetic answer');
+ const pinTestBytes=new TextEncoder().encode(JSON.stringify({input:'1',expected:'2'}));
+ const pinAnswerSha=createHash('sha256').update(pinAnswerBytes).digest('hex');
+ const pinTestSha=createHash('sha256').update(pinTestBytes).digest('hex');
+ await bucket.put(pinAnswerKey,pinAnswerBytes);
+ await bucket.put(pinTestKey,pinTestBytes);
+ sql(`do $pins$
+ begin
+  insert into public.lessons(id,workspace_id,title,position) values('${pinLesson}','${otherId}','Synthetic pin lesson',0);
+  insert into public.problems(id,workspace_id,lesson_id,title,problem_type,language,points,position)
+    values('${pinProblem}','${otherId}','${pinLesson}','Synthetic pin problem','console','python',10,0);
+  perform api.reserve_storage_object('${owner.id}','${pinAnswer}','private_material',${pinAnswerBytes.byteLength},'${pinAnswerSha}','${otherId}',null,'${pinAnswerKey}');
+  perform api.complete_storage_object('${owner.id}','${pinAnswer}',${pinAnswerBytes.byteLength},'${pinAnswerSha}');
+  perform api.reserve_storage_object('${owner.id}','${pinTest}','test',${pinTestBytes.byteLength},'${pinTestSha}','${otherId}',null,'${pinTestKey}');
+  perform api.complete_storage_object('${owner.id}','${pinTest}',${pinTestBytes.byteLength},'${pinTestSha}');
+  insert into public.problem_private_materials(problem_id,workspace_id,answer_object_key,answer_sha256)
+    values('${pinProblem}','${otherId}','${pinAnswerKey}','${pinAnswerSha}');
+  insert into public.problem_tests(workspace_id,problem_id,test_type,visibility,official_only,weight,position,payload_object_key,sha256,size_bytes)
+    values('${otherId}','${pinProblem}','console','hidden',true,1,0,'${pinTestKey}','${pinTestSha}',${pinTestBytes.byteLength});
+ end $pins$;`);
+ const pinRevision=sql(`select draft_revision from public.workspaces where id='${otherId}';`);
+ const pinHeaders={'If-Match':'"'+pinRevision+'"','Idempotency-Key':crypto.randomUUID()};
+ const pinRoute='/v1/workspaces/'+otherId+'/snapshots';
+ await request(teacher,pinRoute,404,'POST',{lessonIds:[pinLesson]},pinHeaders);
+ const pinPublished=await (await request(owner,pinRoute,201,'POST',{lessonIds:[pinLesson]},pinHeaders)).json() as {data:{id:string}};
+ const pinSnapshot=pinPublished.data.id;
+ expect(uuid.test(pinSnapshot)).toBe(true);
+ const pinRoots=sql(`select student_manifest_key||chr(10)||private_manifest_key from public.publication_snapshots where id='${pinSnapshot}';`).split('\n');
+ expect(pinRoots).toHaveLength(2);
+ const [pinPublicKey,pinPrivateKey]=pinRoots;
+ expect(sql(`select child_key from public.storage_object_dependencies where parent_key='${pinPrivateKey}' order by child_key;`).split('\n')).toEqual([pinAnswerKey,pinTestKey].sort());
+ expect(sql(`select count(*) from public.storage_object_dependencies where parent_key='${pinPublicKey}';`)).toBe('0');
+ const pinSource=await rpc('review_capture_backup_closure_source',{...captureArgs,p_workspace_id:otherId});
+ expect(await verifyReviewBackupPublicationManifests(bucket,otherId,pinSource)).toMatchObject({publicationManifestCount:2,publicationFileReferenceCount:2,objectCount:4});
+ expect(sql("select not has_function_privilege('anon','api.review_create_publication_snapshot(uuid,uuid,uuid,bigint,text,text,text,text,jsonb,uuid[],uuid[])','EXECUTE') and not has_function_privilege('authenticated','api.review_create_publication_snapshot(uuid,uuid,uuid,bigint,text,text,text,text,jsonb,uuid[],uuid[])','EXECUTE') and has_function_privilege('service_role','api.review_create_publication_snapshot(uuid,uuid,uuid,bigint,text,text,text,text,jsonb,uuid[],uuid[])','EXECUTE');")).toBe('t');
+ historicalKeys.push(pinAnswerKey,pinTestKey,...pinRoots);
  await request(owner,'/v1/workspaces/'+otherId+'/backups?cursor='+encodeURIComponent(firstBackupPage.page.nextCursor),400);
  await request(teacher,'/v1/workspaces/'+otherId+'/submissions/'+submissionId+'/grades',404,'POST',manualBody,manualKey);
  await request(owner,prefix+'/invitations/'+invitation,200,'DELETE');
